@@ -10,7 +10,7 @@ cmake --build build-editor --config Release
 .\build-editor\Release\32blit-editor.exe --project ..\32blit-platformer
 ```
 
-On Linux, use the same configure and build commands without `SDL2_DIR` if SDL2 development files are installed, then run `./build-editor/32blit-editor`. CMake downloads pinned ImGui, nlohmann/json, and stb sources for this tool only.
+On Linux, use the same configure and build commands without `SDL2_DIR` if SDL2 development files are installed, then run `./build-editor/32blit-editor`. CMake downloads pinned ImGui, nlohmann/json, and stb sources. The scene runtime shares the nlohmann/json and stb pins when their headers are not vendored.
 
 The desktop editor uses the operating system's standard title bar and window controls. On Windows it requests per-monitor DPI awareness and rebuilds its font atlas when the window's DPI changes. The **File** menu lives inside the editor, below the native title bar.
 

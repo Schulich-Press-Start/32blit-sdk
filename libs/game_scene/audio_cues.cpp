@@ -3,6 +3,7 @@
 #ifdef BLIT_SCENE_SDL_AUDIO
 #include "Audio.hpp"
 #include "game_scene.hpp"
+#include "../world/audio_descriptor.hpp"
 
 #include <cstring>
 #include <filesystem>
@@ -12,14 +13,12 @@
 #include <map>
 #include <stdexcept>
 #include <utility>
-#include <nlohmann/json.hpp>
 #endif
 
 namespace sdk {
 #ifdef BLIT_SCENE_SDL_AUDIO
   namespace {
     namespace fs = std::filesystem;
-    using Json = nlohmann::json;
 
     void free_wav(Uint8 *data) { SDL_FreeWAV(data); }
     void free_converted(Uint8 *data) { SDL_free(data); }
@@ -101,35 +100,27 @@ namespace sdk {
     };
 
     auto next = std::make_unique<Player>();
+    std::ifstream input;
     try {
       const auto resolved = regular_asset(game, path);
-      std::ifstream input(fs::u8path(resolved), std::ios::binary);
+      input.open(fs::u8path(resolved), std::ios::binary);
       if(!input) return fail("Cannot open audio descriptor.");
-      // The DOM parser otherwise silently keeps only the last value of a duplicate key.
-      bool duplicate = false;
-      const auto json = Json::parse(input, [&](int depth, Json::parse_event_t event, Json &value) {
-        if(depth == 1 && event == Json::parse_event_t::key) {
-          if(!next->clips.try_emplace(value.get_ref<const std::string &>()).second) duplicate = true;
-        }
-        return true;
-      }, false);
+      const auto json = parse_audio_descriptor(input);
       if(input.bad()) return fail("Cannot read audio descriptor.");
-      if(json.is_discarded()) return fail("Invalid audio descriptor JSON.");
-      if(!json.is_object()) return fail("Expected a JSON object mapping cue IDs to WAV paths.");
-      if(duplicate) return fail("Audio cue IDs must be unique.");
-      for(auto &entry : next->clips) {
-        const auto &id = entry.first;
-        if(id.empty()) return fail("Audio cue IDs must not be empty.");
-        const auto &value = json.at(id);
-        if(!value.is_string()) return fail("Expected a WAV path for cue '" + id + "'.");
-        const auto &wav = value.get_ref<const std::string &>();
+      for(auto item = json.begin(); item != json.end(); ++item) {
+        const auto &id = item.key();
+        const auto &wav = audio_cue_path(id, *item);
         try {
-          entry.second = load_wav(game, wav);
+          auto clip = load_wav(game, wav);
+          next->clips.emplace(id, std::move(clip));
         } catch(const std::runtime_error &error) {
           return fail("Cue '" + id + "', '" + wav + "': " + error.what());
         }
       }
+    } catch(const nlohmann::json::parse_error &) {
+      return fail(input.bad() ? "Cannot read audio descriptor." : "Invalid audio descriptor JSON.");
     } catch(const std::exception &error) {
+      if(input.bad()) return fail("Cannot read audio descriptor.");
       return fail(error.what());
     }
     if(!next->clips.empty() && !Audio::cues_available()) return fail("SDL simulator audio output is unavailable.");

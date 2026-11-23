@@ -23,10 +23,18 @@ namespace editor {
     struct TileEdit {
       size_t layer, cell;
       uint8_t tile, transform;
-      uint64_t revision;
+      uint64_t revision = 0;
       std::string added_layer{};
       std::optional<int32_t> order{};
     };
+
+    void record_edit(TileEdit edit) {
+      edit.revision = revision;
+      if(undo.size() == 20) undo.erase(undo.begin());
+      undo.push_back(std::move(edit));
+      redo.clear();
+      revision = ++next_revision;
+    }
     TilePreview tiles;
     fs::path path;
     std::string tileset, metadata_error, save_error;
@@ -253,7 +261,9 @@ namespace editor {
   TilePreview &ScenePreview::tiles() { return map_->tiles; }
   const TilePreview &ScenePreview::tiles() const { return map_->tiles; }
   bool ScenePreview::paint_mode() const { return tiles().map() && map_->paint; }
-  bool ScenePreview::dirty(bool map) const { return map ? map_->revision != map_->saved_revision : dirty_; }
+  bool ScenePreview::dirty(bool map) const {
+    return map ? map_->revision != map_->saved_revision : revision_ != saved_revision_;
+  }
   bool ScenePreview::can_history(bool map, bool redo) const {
     return map ? !(redo ? map_->redo : map_->undo).empty() : !(redo ? redo_ : undo_).empty();
   }
@@ -284,7 +294,7 @@ namespace editor {
     loaded_ = true;
     error_.clear();
     notice_.clear();
-    dirty_ = writable_ = false;
+    writable_ = false;
     undo_.clear();
     redo_.clear();
     revision_ = saved_revision_ = next_revision_ = 0;
@@ -373,7 +383,6 @@ namespace editor {
       output.resize(static_cast<size_t>(size));
       original_ = std::move(output);
       saved_revision_ = revision_;
-      dirty_ = false;
       notice_ = "Scene saved.";
     } catch(const std::exception &error) { notice_ = error.what(); }
   }
@@ -404,7 +413,6 @@ namespace editor {
 
   void ScenePreview::changed(bool ok, const sdk::SceneError &error) {
     if(ok) {
-      dirty_ = revision_ != saved_revision_;
       markers_dirty_ = true;
       notice_.clear();
     } else notice_ = error.message;
@@ -1155,12 +1163,9 @@ namespace editor {
     auto &layer = map->layers.at(map->layer_order[map_->layer]);
     const auto tile = static_cast<uint8_t>(map_->brush);
     if(layer.tiles[cell] == tile && !layer.transforms[cell]) return;
-    if(map_->undo.size() == 20) map_->undo.erase(map_->undo.begin());
-    map_->undo.push_back({map_->layer, cell, layer.tiles[cell], layer.transforms[cell], map_->revision});
-    map_->redo.clear();
+    map_->record_edit({map_->layer, cell, layer.tiles[cell], layer.transforms[cell]});
     layer.tiles[cell] = tile;
     layer.transforms[cell] = 0;
-    map_->revision = ++map_->next_revision;
   }
 
   void ScenePreview::draw_layers(const Project &project) {
@@ -1180,10 +1185,7 @@ namespace editor {
         if(ImGui::Button("Create") || enter) {
           try {
             tiles().append_layer(map_->new_layer);
-            if(map_->undo.size() == 20) map_->undo.erase(map_->undo.begin());
-            map_->undo.push_back({map_->layer, 0, 0, 0, map_->revision, map_->new_layer});
-            map_->redo.clear();
-            map_->revision = ++map_->next_revision;
+            map_->record_edit({map_->layer, 0, 0, 0, 0, map_->new_layer});
             map_->layer = tiles().map()->layer_order.size() - 1;
             ImGui::CloseCurrentPopup();
           } catch(const std::exception &error) { map_->layer_error = error.what(); }
@@ -1207,11 +1209,8 @@ namespace editor {
           int32_t updated;
           map_->order_error = !sdk::parse_value(sdk::FieldType::Int32, value, &updated);
           if(!map_->order_error && updated != order) {
-            if(map_->undo.size() == 20) map_->undo.erase(map_->undo.begin());
-            map_->undo.push_back({map_->layer, 0, 0, 0, map_->revision, {}, order});
-            map_->redo.clear();
+            map_->record_edit({map_->layer, 0, 0, 0, 0, {}, order});
             order = updated;
-            map_->revision = ++map_->next_revision;
             map_->save_error.clear();
           }
         }

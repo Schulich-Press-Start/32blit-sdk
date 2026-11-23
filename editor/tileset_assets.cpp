@@ -81,33 +81,44 @@ namespace editor {
           throw std::runtime_error("Atlas does not contain all tiles with properties.");
     }
 
-    PreviewImage load_preview(SDL_Renderer *renderer, const fs::path &path, int size, std::string_view transparent = {}) {
+    std::vector<uint8_t> read_png(const fs::path &path) {
       if(!is_png(path)) throw std::runtime_error("The tileset image must be a PNG.");
+      return read_asset<std::vector<uint8_t>>(path);
+    }
+
+    PreviewImage decode_preview(SDL_Renderer *renderer, const std::vector<uint8_t> &bytes, int size,
+                                std::string_view transparent = {}) {
       PreviewImage image;
-      const auto error = image.load_png(renderer, read_asset<std::vector<uint8_t>>(path), transparent);
+      const auto error = image.load_png(renderer, bytes, transparent);
       if(!error.empty()) throw std::runtime_error(error);
       check_atlas(image, size);
       return image;
     }
 
-    void write_descriptor(const fs::path &path, const std::string &text, const std::string *original = nullptr) {
+    PreviewImage load_preview(SDL_Renderer *renderer, const fs::path &path, int size, std::string_view transparent = {}) {
+      return decode_preview(renderer, read_png(path), size, transparent);
+    }
+
+    void write_asset(const fs::path &path, std::string_view bytes, const std::string *original = nullptr) {
+      const bool png = is_png(path);
       auto directory = path;
       directory += ".editor-save";
-      if(!fs::create_directory(directory)) throw std::runtime_error("Tileset save staging directory already exists.");
+      if(!fs::create_directory(directory))
+        throw std::runtime_error(png ? "PNG copy staging directory already exists." : "Tileset save staging directory already exists.");
       const auto staged = directory / path.filename();
       struct Cleanup {
         const fs::path &file, &directory;
         ~Cleanup() { std::error_code error; fs::remove(file, error); fs::remove(directory, error); }
       } cleanup{staged, directory};
       std::ofstream out(staged, std::ios::binary);
-      out.write(text.data(), static_cast<std::streamsize>(text.size()));
+      out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
       out.close();
-      if(!out) throw std::runtime_error("Could not write staged tileset.");
+      if(!out) throw std::runtime_error(png ? "Could not write staged PNG." : "Could not write staged tileset.");
       if(original) {
         if(read_asset<std::string>(path) != *original) throw std::runtime_error("Tileset changed on disk; reopen before editing.");
         fs::rename(staged, path);
       } else if(!fs::copy_file(staged, path)) {
-        throw std::runtime_error("Tileset descriptor already exists.");
+        throw std::runtime_error(png ? "Could not copy PNG without overwriting." : "Tileset descriptor already exists.");
       }
     }
   }
@@ -193,7 +204,7 @@ namespace editor {
       tab.descriptor.transparent = transparent;
       sdk::write_tileset_descriptor(json, tab.descriptor);
       auto text = json.dump(2) + '\n';
-      write_descriptor(project_path(root_, fs::u8path(path)), text, &tab.original);
+      write_asset(project_path(root_, fs::u8path(path)), text, &tab.original);
       tab.original = std::move(text);
       if(preview.texture) tab.preview = std::move(preview);
       tab.selected_tile = std::min(tab.selected_tile, count);
@@ -453,7 +464,8 @@ namespace editor {
                             : relative_path(import_source_);
     const auto image_path = project_path(root_, image);
     if(!is_png(image)) throw std::runtime_error("The tileset image path must end with .png.");
-    auto preview = load_preview(renderer_, copy ? source : image_path, import_tile_size_);
+    auto bytes = read_png(copy ? source : image_path);
+    auto preview = decode_preview(renderer_, bytes, import_tile_size_);
     sdk::TilesetDescriptor asset;
     asset.image = image.generic_u8string();
     asset.tile_size = import_tile_size_;
@@ -463,9 +475,9 @@ namespace editor {
     if(copy) {
       if(fs::symlink_status(image_path).type() != fs::file_type::not_found) throw std::runtime_error("PNG copy destination already exists.");
       if(!fs::is_directory(image_path.parent_path())) throw std::runtime_error("The PNG copy folder must already exist.");
-      if(!fs::copy_file(source, image_path)) throw std::runtime_error("Could not copy PNG without overwriting.");
+      write_asset(image_path, {reinterpret_cast<const char *>(bytes.data()), bytes.size()});
     }
-    try { write_descriptor(output, text); }
+    try { write_asset(output, text); }
     catch(...) {
       if(copy) { std::error_code error; fs::remove(image_path, error); }
       throw;

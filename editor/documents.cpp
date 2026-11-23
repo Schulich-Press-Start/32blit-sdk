@@ -1,5 +1,6 @@
 #include "documents.hpp"
 #include "tabs.hpp"
+#include "../libs/world/audio_descriptor.hpp"
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
 #include <nlohmann/json.hpp>
@@ -10,7 +11,6 @@
 #include <cstring>
 #include <fstream>
 #include <memory>
-#include <set>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -201,25 +201,15 @@ namespace editor {
   }
 
   void Documents::AudioEditor::parse(const std::string &source) {
-    using Json = nlohmann::json;
     const auto previous = selected < cues.size() ? cues[selected].first : std::string{};
     needs_parse = false;
     parse_error.clear();
     cues.clear();
     try {
-      std::set<std::string> ids;
-      const auto json = Json::parse(source, [&](int depth, Json::parse_event_t event, Json &value) {
-        if(depth == 1 && event == Json::parse_event_t::key && !ids.insert(value.get_ref<const std::string &>()).second)
-          throw std::runtime_error("Cue IDs must be unique.");
-        return true;
-      });
-      if(!json.is_object()) throw std::runtime_error("Expected a JSON object mapping cue IDs to WAV paths.");
+      const auto json = sdk::parse_audio_descriptor(source);
       cues.reserve(json.size());
-      for(auto item = json.begin(); item != json.end(); ++item) {
-        if(item.key().empty() || !item->is_string())
-          throw std::runtime_error("Each cue needs a non-empty ID and a WAV path string.");
-        cues.emplace_back(item.key(), item->get_ref<const std::string &>());
-      }
+      for(auto item = json.begin(); item != json.end(); ++item)
+        cues.emplace_back(item.key(), sdk::audio_cue_path(item.key(), *item));
     } catch(const std::exception &error) {
       cues.clear();
       parse_error = error.what();

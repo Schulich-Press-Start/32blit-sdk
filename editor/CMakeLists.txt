@@ -24,16 +24,7 @@ FetchContent_Declare(imgui
   DOWNLOAD_NAME imgui.tar.gz
   URL_HASH SHA256=466fdef9b18de15f0bb6e288e3d00ffa3d82200ec458ce5e4f724a161d9528a5
 )
-FetchContent_Declare(nlohmann_json
-  # v3.12.0
-  URL https://codeload.github.com/nlohmann/json/tar.gz/55f93686c01528224f448c19128836e7df245f72
-  DOWNLOAD_NAME nlohmann-json.tar.gz
-  URL_HASH SHA256=67f4cdd9ca930c9c1e130af4a437c7fc98fab77a2846fc2d2a14b4943831f8ef
-)
-FetchContent_Declare(stb
-  URL https://codeload.github.com/nothings/stb/tar.gz/f0569113c93ad095470c54bf34a17b36646bbbb5
-  URL_HASH SHA256=4d05c96640ae3a8cbdafdad8d344b50ce610802f78aee80154acdb8e266282e0
-)
+include(../libs/game_scene/AssetDependencies.cmake)
 FetchContent_MakeAvailable(imgui nlohmann_json stb)
 
 if(EMSCRIPTEN)

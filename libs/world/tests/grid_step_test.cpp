@@ -1,6 +1,7 @@
 #include "grid_step.hpp"
 
 #include <gtest/gtest.h>
+#include <limits>
 
 namespace {
   constexpr int tile = 16, step_ms = 200;
@@ -74,6 +75,15 @@ TEST(GridStep, StepInterpolatesThenLandsCentred) {
   EXPECT_TRUE(finished.finished);
   EXPECT_EQ(f.state.moving, sdk::StepDirection::none);
   EXPECT_EQ(f.cell().y, 1);
+  EXPECT_FLOAT_EQ(f.position.y, float(tile));
+}
+
+TEST(GridStep, LargeElapsedTimeFinishesTheActiveStep) {
+  Fixture f;
+  f.step(sdk::StepDirection::down, step_ms / 2);
+  const auto result = f.step(sdk::StepDirection::down, std::numeric_limits<int>::max());
+  EXPECT_TRUE(result.finished);
+  EXPECT_FALSE(result.started);
   EXPECT_FLOAT_EQ(f.position.y, float(tile));
 }
 

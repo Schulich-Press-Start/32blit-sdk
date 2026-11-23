@@ -40,7 +40,7 @@ namespace editor {
     void select_brush(int tile);
     int selected_brush() const;
     bool other_map_view(const ScenePreview &other) const { return this != &other && map_ == other.map_; }
-    bool dirty() const { return dirty_ || dirty(true); }
+    bool dirty() const { return dirty(false) || dirty(true); }
     bool paint_mode() const;
     bool dirty(bool map) const;
     bool can_history(bool map, bool redo) const;
@@ -123,7 +123,7 @@ namespace editor {
     };
     std::array<InitialField, sdk::max_component_fields> initial_fields_;
     uint16_t add_component_type_ = UINT16_MAX;
-    bool writable_ = false, dirty_ = false;
+    bool writable_ = false;
     bool loaded_ = false;
     SDL_Renderer *renderer_;
     MapDocuments &maps_;

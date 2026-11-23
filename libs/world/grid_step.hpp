@@ -38,8 +38,7 @@ namespace sdk {
     }
   }
 
-  /// Box top-left that centres `shape` inside `cell`. Offsets are honoured, so a collider
-  /// anchored at the actor's feet still lands in the right cell.
+  /// Transform origin that centres the collider inside `cell`, accounting for its offset.
   inline blit::Vec2 grid_box_origin(blit::Point cell, int tile_size, const BoxCollider2D &shape) {
     const float slack_x = (float(tile_size) - shape.width) * 0.5f;
     const float slack_y = (float(tile_size) - shape.height) * 0.5f;
@@ -100,21 +99,16 @@ namespace sdk {
       state.facing = requested;
       const auto target = step_detail::neighbour(state.cell, requested);
       if(target.x >= 0 && target.y >= 0 && target.x < columns && target.y < rows && is_walkable(target)) {
-        state.cell = grid_cell(position, shape, tile_size);
         state.destination = target;
         state.moving = requested;
         state.elapsed_ms = 0;
-        const auto origin = grid_box_origin(state.cell, tile_size, shape);
-        position.x = origin.x;
-        position.y = origin.y;
         result.started = true;
       } else result.blocked = true;
     }
 
     if(state.moving == StepDirection::none) return result;
 
-    state.elapsed_ms += elapsed_ms;
-    if(state.elapsed_ms >= step_ms) {
+    if(elapsed_ms >= step_ms - state.elapsed_ms) {
       state.cell = state.destination;
       state.moving = StepDirection::none;
       state.elapsed_ms = 0;
@@ -124,6 +118,7 @@ namespace sdk {
       result.finished = true;
       return result;
     }
+    state.elapsed_ms += elapsed_ms;
 
     const auto from = grid_box_origin(state.cell, tile_size, shape);
     const auto to = grid_box_origin(state.destination, tile_size, shape);

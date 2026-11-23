@@ -12,8 +12,8 @@ Build reusable primitives, not a module for each reference game. The engine supp
 
 ## Track the gaps
 
-- [x] **2D movement against solid tiles.** `move_against_tiles` sweeps a `BoxCollider2D` along X then Y, slides along the unblocked axis, and returns actual displacement and blocked axes. Garden Walk and the existing platformer use the same solver. The games still own input, acceleration, gravity, ladders, water, and jump policy.
-- [x] **Tile-locked stepping.** `grid_step` advances one actor one cell per press and lands it exactly cell-centred, with no per-tick allocation and no HAL. The caller supplies the walkable predicate, grid size, and step duration; Garden Walk uses it for overworld stepping and door warps. Separate from `move_against_tiles`, which slides continuously; games pick the mover that fits their genre.
+- [x] **2D movement against solid tiles.** `move_against_tiles` sweeps a `BoxCollider2D` along X then Y, slides along the unblocked axis, and returns actual displacement and blocked axes. The platformer uses it; games still own input, acceleration, gravity, ladders, water, and jump policy.
+- [x] **Tile-locked stepping.** `grid_step` interpolates one cardinal step at a time, landing exactly cell-centred, without per-tick allocation or HAL dependencies. The caller supplies walkability, bounds, timing, and input policy. Garden Walk uses it for overworld movement and implements its own door-warp policy.
 - [x] **Contact lifecycle.** `OverlapTracker` samples one actor’s overlaps and returns enter, stay, and exit events without allocating per tick. Garden Walk uses it to detect door entry. A collider remains data; doors, pickups, and damage remain game rules.
 - [x] **Collision categories and first-hit sweeps.** Named categories label entity boxes; each query supplies its own mask. `GameScene::sweep` finds the first eligible entity or solid tile across the requested travel. No automatic tick or all-pairs pass. Garden Walk opts into a door mask; actor sweeps use current target positions.
 - [ ] **Broader collision shapes and surfaces, as needed.** Use overlapping gameplay examples to drive one-way surfaces or moving-solid support; don't promise a rigid-body solver when kinematic movement suffices.
@@ -28,3 +28,7 @@ Build reusable primitives, not a module for each reference game. The engine supp
 ## Reassessment gate
 
 Ask the original question again: **If we wanted to reimplement the reference games in Godot or Unity, what would the engine already provide, what would we still write in game code, and does our SDK/editor now provide those same general building blocks?** Review at least two genres with actual projects; separate missing mechanisms from game rules and editor convenience.
+
+Garden Walk tests cardinal steps, named arrivals, and collision-driven transitions. Tower Defense tests authored path/buildable properties and route validation without needing actor grid stepping. Keep genre rules (encounters, capture math, tower placement, waves) in the games.
+
+The next overworld test should use original content: one town, one connected route, one interior, a persistent NPC interaction, one encounter, and a save/restart. Test 8 px art tiles with a 16 px movement grid, directional traversal, and a map-edge connection as distinct from a door warp. Measure which editor operations require hand-editing data before adding new SDK APIs. A Game Boy recompiler exercises a different boundary: framebuffer, input, audio, timing, and save I/O; it does not exercise native scene authoring.

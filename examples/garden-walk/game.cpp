@@ -98,8 +98,9 @@ namespace {
     const Size map = game.map_size();
     navigation.resize(tile ? map.w / tile : 0, tile ? map.h / tile : 0);
     requested_route = false;
-    if (auto *player = game.position("player"); player && game.collider("player"))
-      sdk::grid_place(stepping, *player, *game.collider("player"), game.tile_size());
+    auto *player = game.position("player");
+    const auto *collider = game.collider("player");
+    if (player && collider) sdk::grid_place(stepping, *player, *collider, tile);
     contacts.update(game.world.find("player"), door_mask, is_door);
   }
 
@@ -113,7 +114,7 @@ namespace {
       }
     }
     const Door *door = game.world.get<Door>(entered);
-    if (door) game.travel(door->scene, "player", door->arrival);
+    if (door && game.travel(door->scene, "player", door->arrival)) door_latch = true;
   }
   // Search only on request. The tilemap tells us which cells are walkable.
   void find_fountain_route(const sdk::Transform2D &player) {
