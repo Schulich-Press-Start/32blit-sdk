@@ -37,6 +37,32 @@ ssh -i ~/.ssh/sps-vm -p 2222 sps@localhost    # 2223 for the ARM VM
 only the public half into the VM. Everything lives in `~/sps-vm` (and
 `~/sps-vm-arm`), outside the repository.
 
+### Syncing your project into the VM
+
+If you have all of your SPS repos side-by-side in your filesystem (e.g. under `~/Projects/SPS/` or similar), use `rsync` over SSH to copy all of them into the VM:
+
+```
+Host machine (your PC)          VM (via SSH on localhost:2222)
+┌─────────────────────────┐     ┌─────────────────────────┐
+│ /home/jgourley/         │     │ /home/sps/              │
+│ └── Projects/           │ ──► │ └── 32blit-sdk/         │
+│   └── SPS/              │     │ └── 32blit-examples     │
+│      └── 32blit-sdk/    │     │ └── ...                 │
+|      └── 32blit-examples|     |                         |
+└─────────────────────────┘     └─────────────────────────┘
+```
+
+```sh
+rsync -avz -e "ssh -i ~/.ssh/sps-vm -p 2222" \ # use 2223 for arm vm
+  <path/to/SPS_dir/> \
+  sps@localhost:~
+```
+
+- No trailing slash on dest (`:~`) puts it in the VM's home directory
+- The dependencies should exist inside the VM to build and run projects as needed
+
+For the ARM VM, change the port to `2223`.
+
 **Games run on the VM's own text console (`tty1`), not over SSH.** There is no
 framebuffer on an SSH session. Build over SSH, run on the console.
 

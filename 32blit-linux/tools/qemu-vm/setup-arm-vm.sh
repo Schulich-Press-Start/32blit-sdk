@@ -41,7 +41,7 @@ users:
     plain_text_passwd: sps
     ssh_authorized_keys:
       - $(cat ~/.ssh/sps-vm.pub)
-packages: [build-essential, cmake, ninja-build, git, python3-venv, pulseaudio]
+packages: [build-essential, cmake, ninja-build, git, python3-venv, pulseaudio, libdrm-dev, pkg-config]
 write_files:
   # log "sps" in automatically on the VM window's console (tty1)
   - path: /etc/systemd/system/getty@tty1.service.d/autologin.conf
