@@ -1,0 +1,9 @@
+scene 1 SpriteWorkshopPrefabs
+
+prefab workshop_box
+  Transform3D
+  MeshRenderer3D mesh=assets/mesh/box.mesh.json material=assets/material/slate.material.json
+
+prefab lantern_sprite
+  Transform3D
+  Sprite3D asset=assets/sprite/lantern clip=idle width=2.1 height=1.4 pivot_x=0.5 pivot_y=0 billboard=1 blend=0 alpha_cutoff=128

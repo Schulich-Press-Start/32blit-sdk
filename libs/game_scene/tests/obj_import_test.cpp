@@ -1,0 +1,645 @@
+#include <gtest/gtest.h>
+#include "obj_import.hpp"
+#include "project_assets.hpp"
+#include "scene_3d_assets.hpp"
+
+#include <atomic>
+#include <array>
+#include <iomanip>
+#include <sstream>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <string>
+#include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace {
+  namespace fs = std::filesystem;
+  using Json = nlohmann::json;
+
+  std::string read(const fs::path &file) {
+    std::ifstream input(file,std::ios::binary);
+    return {std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>()};
+  }
+  void put(const fs::path &file,const std::string &bytes) {
+    fs::create_directories(file.parent_path());
+    std::ofstream output(file,std::ios::binary);
+    output.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));
+    ASSERT_TRUE(output.good()) << file;
+  }
+  std::map<std::string,std::string> snapshot(const fs::path &root) {
+    std::map<std::string,std::string> files;
+    for(const auto &entry : fs::recursive_directory_iterator(root))
+      if(entry.is_regular_file()) files.emplace(entry.path().lexically_relative(root).generic_u8string(),read(entry.path()));
+    return files;
+  }
+  std::string explanation(const sdk::ObjImportResult &result) {
+    std::string text;
+    for(const auto &diagnostic : result.diagnostics)
+      text+=diagnostic.file.u8string()+":"+std::to_string(diagnostic.line)+" "+diagnostic.message+"\n";
+    return text;
+  }
+
+  // Independent unkeyed SHA-256 reproduces a project author's ability to
+  // recompute the former integrity checksum; it is not ownership evidence.
+  std::string sha256(std::string_view bytes) {
+    constexpr std::array<uint32_t,64> k{{
+      0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+      0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+      0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+      0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+      0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+      0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+      0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+      0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2}};
+    std::array<uint32_t,8> h{{0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19}};
+    const auto rotate=[](uint32_t value,unsigned bits){return (value>>bits)|(value<<(32-bits));};
+    std::string padded(bytes); padded+=char(0x80);
+    while(padded.size()%64!=56) padded+='\0';
+    for(int shift=56;shift>=0;shift-=8) padded+=char((uint64_t(bytes.size())*8)>>shift);
+    for(size_t offset=0;offset<padded.size();offset+=64) {
+      std::array<uint32_t,64> w{};
+      for(size_t i=0;i<64;++i) w[i/4]|=uint32_t(static_cast<unsigned char>(padded[offset+i]))<<(24-8*(i%4));
+      for(size_t i=16;i<64;++i) w[i]=w[i-16]+(rotate(w[i-15],7)^rotate(w[i-15],18)^(w[i-15]>>3))+
+        w[i-7]+(rotate(w[i-2],17)^rotate(w[i-2],19)^(w[i-2]>>10));
+      auto a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],last=h[7];
+      for(size_t i=0;i<64;++i) {
+        const auto t1=last+(rotate(e,6)^rotate(e,11)^rotate(e,25))+((e&f)^((~e)&g))+k[i]+w[i];
+        const auto t2=(rotate(a,2)^rotate(a,13)^rotate(a,22))+((a&b)^(a&c)^(b&c));
+        last=g;g=f;f=e;e=d+t1;d=c;c=b;b=a;a=t1+t2;
+      }
+      h[0]+=a;h[1]+=b;h[2]+=c;h[3]+=d;h[4]+=e;h[5]+=f;h[6]+=g;h[7]+=last;
+    }
+    std::ostringstream result; result<<std::hex<<std::setfill('0');
+    for(auto word:h) result<<std::setw(8)<<word;
+    return result.str();
+  }
+  std::string hmac256(std::string_view key,std::string_view bytes) {
+    std::string inner(64,char(0x36)),outer(64,char(0x5c));
+    for(size_t i=0;i<key.size();++i) {inner[i]^=key[i];outer[i]^=key[i];}
+    inner+=bytes;
+    const auto hash=sha256(inner);
+    for(size_t i=0;i<hash.size();i+=2) outer+=char(std::stoul(hash.substr(i,2),nullptr,16));
+    return sha256(outer);
+  }
+
+  // Actual PNG fixtures, encoded as uncompressed zlib streams. This exercises
+  // the production ProjectAssets decoder, including alpha and POT rejection.
+  void be32(std::string &out,uint32_t value) {
+    for(int shift=24;shift>=0;shift-=8) out+=char(value>>shift);
+  }
+  uint32_t crc32(const std::string &bytes) {
+    uint32_t crc=0xffffffff;
+    for(unsigned char byte : bytes) {
+      crc^=byte;
+      for(int bit=0;bit<8;++bit) crc=(crc>>1)^((crc&1)?0xedb88320:0);
+    }
+    return ~crc;
+  }
+  void chunk(std::string &png,const std::string &type,const std::string &bytes) {
+    be32(png,static_cast<uint32_t>(bytes.size()));
+    png+=type; png+=bytes; be32(png,crc32(type+bytes));
+  }
+  std::string png(unsigned width,unsigned height,unsigned char alpha=255) {
+    std::string result="\x89PNG\r\n\x1a\n";
+    std::string header;
+    be32(header,width); be32(header,height);
+    header+=char(8); header+=char(6); header.append(3,'\0');
+    chunk(result,"IHDR",header);
+    std::string pixels;
+    for(unsigned y=0;y<height;++y) {
+      pixels+='\0';
+      for(unsigned x=0;x<width;++x) { pixels+=char(255); pixels+=char(100); pixels+=char(20); pixels+=char(alpha); }
+    }
+    std::string deflate="\x78\x01";
+    deflate+=char(1);
+    const uint16_t size=static_cast<uint16_t>(pixels.size()),inverse=uint16_t(~size);
+    deflate+=char(size); deflate+=char(size>>8); deflate+=char(inverse); deflate+=char(inverse>>8);
+    deflate+=pixels;
+    uint32_t a=1,b=0;
+    for(unsigned char byte : pixels) { a=(a+byte)%65521; b=(b+a)%65521; }
+    be32(deflate,(b<<16)|a);
+    chunk(result,"IDAT",deflate); chunk(result,"IEND",{});
+    return result;
+  }
+
+  class ObjImportBoundary : public testing::Test {
+  protected:
+    fs::path workspace,root,source;
+    sdk::ObjImportOptions options;
+    static constexpr const char *mesh="assets/model.mesh.json";
+    void SetUp() override {
+      static std::atomic<unsigned> serial{0};
+      for(;;) {
+        workspace=fs::temp_directory_path()/("sdk-obj-import-test-"+std::to_string(serial.fetch_add(1)));
+        if(fs::create_directory(workspace)) break;
+      }
+      root=workspace/"project"; source=workspace/"external";
+      fs::create_directory(root); fs::create_directory(source);
+      options.trusted_state_directory=workspace/"private-state";
+    }
+    void TearDown() override { std::error_code ignored; fs::remove_all(workspace,ignored); }
+    std::string triangle(float x=1) {
+      return "v 0 0 0\nv "+std::to_string(x)+" 0 0\nv 0 1 0\nf 1 2 3\n";
+    }
+    void textured() {
+      put(source/"model.obj","mtllib model.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl paint\nf 1/1 2/2 3/3\n");
+      put(source/"model.mtl","newmtl paint\nKd 0.5 1 0\nmap_Kd paint.png\n");
+      put(source/"paint.png",png(2,2));
+    }
+    sdk::ObjImportResult first() { return sdk::import_obj(source/"model.obj",root,mesh,options); }
+    sdk::ObjImportResult again(const fs::path &override_source={}) { return sdk::reimport_obj(root,mesh,override_source,options); }
+    Json provenance() { return Json::parse(read(root/fs::u8path(std::string(mesh)+".import.json"))); }
+  };
+}
+
+TEST_F(ObjImportBoundary, ConcaveNegativeIndicesPreserveAreaWindingAndUvFlip) {
+  put(source/"model.obj","o concave\ng left right\nv 0 0 0\nv 2 0 0\nv 2 2 0\nv 1 1 0\nv 0 2 0\n"
+                          "vt 0 0\nvt 1 0\nvt 1 1\nvt .5 .5\nvt 0 1\n"
+                          "f -5/-5 -4/-4 -3/-3 -2/-2 -1/-1\n");
+  const auto imported=first();
+  ASSERT_TRUE(imported) << explanation(imported);
+  sdk::ProjectAssets assets(root);
+  const auto decoded=assets.mesh3d(mesh);
+  ASSERT_EQ(decoded->primitives.size(),1u);
+  EXPECT_EQ(decoded->primitives[0].name,"o:concave | g:left right");
+  const auto descriptor=Json::parse(read(root/mesh));
+  const auto &indices=descriptor["primitives"][0]["indices"];
+  ASSERT_EQ(indices.size(),9u);
+  double area=0;
+  for(size_t i=0;i<indices.size();i+=3) {
+    const auto &a=descriptor["vertices"][indices[i].get<size_t>()];
+    const auto &b=descriptor["vertices"][indices[i+1].get<size_t>()];
+    const auto &c=descriptor["vertices"][indices[i+2].get<size_t>()];
+    const double signed_area=((b[0].get<double>()-a[0].get<double>())*(c[1].get<double>()-a[1].get<double>())-
+                              (b[1].get<double>()-a[1].get<double>())*(c[0].get<double>()-a[0].get<double>()))*.5;
+    EXPECT_GT(signed_area,0); area+=signed_area;
+  }
+  EXPECT_DOUBLE_EQ(area,3);
+  for(const auto &v : descriptor["vertices"])
+    if(v[0]==0 && v[1]==0) EXPECT_EQ(v[7],1);
+}
+
+TEST_F(ObjImportBoundary, SmoothingNormalCrossesUvSeamsButOffKeepsHardEdges) {
+  const std::string geometry="v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nvt 0 0\nvt 1 0\nvt 0 1\nvt .5 .5\n";
+  put(source/"model.obj",geometry+"s 7\nf 1/1 2/2 3/3\nf 1/4 4/3 2/2\n");
+  ASSERT_TRUE(first());
+  auto descriptor=Json::parse(read(root/mesh));
+  unsigned at_origin=0;
+  for(const auto &v : descriptor["vertices"]) if(v[0]==0 && v[1]==0 && v[2]==0) {
+    ++at_origin;
+    EXPECT_NEAR(v[4].get<double>(),std::sqrt(.5),1e-6);
+    EXPECT_NEAR(v[5].get<double>(),std::sqrt(.5),1e-6);
+  }
+  EXPECT_EQ(at_origin,2u);
+  put(source/"model.obj",geometry+"s off\nf 1/1 2/2 3/3\nf 1/4 4/3 2/2\n");
+  const auto changed=again();
+  ASSERT_TRUE(changed) << explanation(changed);
+  descriptor=Json::parse(read(root/mesh));
+  at_origin=0;
+  for(const auto &v : descriptor["vertices"]) if(v[0]==0 && v[1]==0 && v[2]==0) {
+    ++at_origin;
+    EXPECT_TRUE((v[4]==1 && v[5]==0)||(v[4]==0 && v[5]==1));
+  }
+  EXPECT_EQ(at_origin,2u);
+}
+
+TEST_F(ObjImportBoundary, RelatedFileCollisionCannotPublishPartialFirstImport) {
+  textured();
+  const auto imported=first();
+  ASSERT_TRUE(imported) << explanation(imported);
+  fs::remove(root/mesh); fs::remove(root/fs::u8path(imported.provenance_path));
+  const auto before=snapshot(root);
+  const auto collision=first();
+  EXPECT_FALSE(collision);
+  EXPECT_EQ(snapshot(root),before);
+  EXPECT_FALSE(fs::exists(root/mesh));
+  EXPECT_FALSE(collision.diagnostics.empty());
+}
+
+TEST_F(ObjImportBoundary, ReimportChangesOwnedFilesRetiresRemovedMaterialAndPreservesUnrelatedFiles) {
+  textured();
+  put(source/"model.mtl",read(source/"model.mtl")+"newmtl unused\nKd 0 0 1\n");
+  ASSERT_TRUE(first());
+  const auto previous=provenance();
+  std::string removed;
+  for(const auto &entry : previous["owned"]) {
+    const auto path=entry["path"].get<std::string>();
+    if(path.find("m1.material.json")!=std::string::npos) removed=path;
+  }
+  ASSERT_FALSE(removed.empty());
+  const auto unrelated=fs::u8path(removed).parent_path()/"user.dat";
+  put(root/unrelated,"user-authored bytes");
+  put(source/"model.mtl","newmtl paint\nKd 1 0 0\nmap_Kd paint.png\n");
+  put(source/"model.obj",read(source/"model.obj")+"o second\ng retained\nf -3/-3 -2/-2 -1/-1\n");
+  const auto changed=again();
+  ASSERT_TRUE(changed) << explanation(changed);
+  EXPECT_FALSE(fs::exists(root/fs::u8path(removed)));
+  EXPECT_EQ(read(root/unrelated),"user-authored bytes");
+  sdk::ProjectAssets assets(root);
+  EXPECT_EQ(assets.mesh3d(mesh)->primitives.size(),2u);
+}
+
+TEST_F(ObjImportBoundary, ExternalGeneratedEditsRefuseReimportWithoutChangingAnyAssets) {
+  textured();
+  ASSERT_TRUE(first());
+  const auto original_mesh=read(root/mesh);
+  put(root/mesh,original_mesh+" ");
+  put(source/"model.obj",read(source/"model.obj")+"o changed\nf 1/1 2/2 3/3\n");
+  auto before=snapshot(root);
+  EXPECT_FALSE(again());
+  EXPECT_EQ(snapshot(root),before);
+  put(root/mesh,original_mesh);
+  const auto current=provenance();
+  for(const auto &entry : current["owned"]) {
+    const auto path=entry["path"].get<std::string>();
+    if(path.find(".material.json")!=std::string::npos) { put(root/fs::u8path(path),read(root/fs::u8path(path))+" "); break; }
+  }
+  before=snapshot(root);
+  EXPECT_FALSE(again());
+  EXPECT_EQ(snapshot(root),before);
+}
+
+TEST_F(ObjImportBoundary, DecoderRejectsAlphaNonPotAndCorruptTexturesBeforePublication) {
+  textured();
+  for(const auto &bytes : std::vector<std::string>{png(2,2,100),png(3,2),"not an image"}) {
+    put(source/"paint.png",bytes);
+    const auto rejected=first();
+    EXPECT_FALSE(rejected);
+    EXPECT_TRUE(snapshot(root).empty());
+    ASSERT_FALSE(rejected.diagnostics.empty());
+    EXPECT_EQ(rejected.diagnostics.back().file,source/"model.mtl");
+    EXPECT_EQ(rejected.diagnostics.back().line,3u);
+  }
+  put(source/"paint.png",png(2,2));
+  ASSERT_TRUE(first());
+  const auto before=snapshot(root);
+  put(source/"paint.png",png(2,2,0));
+  EXPECT_FALSE(again());
+  EXPECT_EQ(snapshot(root),before);
+}
+
+TEST_F(ObjImportBoundary, LocalSourceEditsRemainSelectedAcrossRepeatedReimports) {
+  put(source/"model.obj",triangle());
+  ASSERT_TRUE(first());
+  const auto local=root/fs::u8path(provenance()["source_snapshot"].get<std::string>());
+  put(local,triangle(3));
+  const auto changed=again();
+  ASSERT_TRUE(changed) << explanation(changed);
+  const auto authored=read(root/mesh);
+  const auto again_result=again();
+  ASSERT_TRUE(again_result) << explanation(again_result);
+  EXPECT_EQ(read(root/mesh),authored);
+  EXPECT_EQ(provenance()["source_mode"],"snapshot");
+  EXPECT_EQ(read(local),triangle(3));
+}
+
+TEST_F(ObjImportBoundary, EditedSnapshotsMayAddMaterialAndTextureDependencies) {
+  put(source/"model.obj",triangle());
+  ASSERT_TRUE(first());
+  const auto local=root/fs::u8path(provenance()["source_snapshot"].get<std::string>());
+  put(local,"mtllib added.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl added\nf 1/1 2/2 3/3\n");
+  put(local.parent_path()/"added.mtl","newmtl added\nKd 1 1 1\nmap_Kd added.png\n");
+  put(local.parent_path()/"added.png",png(2,2));
+  const auto changed=again();
+  ASSERT_TRUE(changed) << explanation(changed);
+  sdk::ProjectAssets assets(root);
+  ASSERT_TRUE(assets.mesh3d(mesh)->primitives[0].material->texture);
+}
+
+TEST_F(ObjImportBoundary, MissingOriginalFallsBackToEditableSnapshot) {
+  put(source/"model.obj",triangle());
+  ASSERT_TRUE(first());
+  const auto original=read(root/mesh);
+  fs::remove(source/"model.obj");
+  const auto fallback=again();
+  ASSERT_TRUE(fallback) << explanation(fallback);
+  EXPECT_EQ(read(root/mesh),original);
+}
+
+TEST_F(ObjImportBoundary, ProjectLocalOriginalSourceSurvivesProjectRelocation) {
+  const auto local_original=root/"sources"/"model.obj";
+  put(local_original,triangle());
+  const auto imported=sdk::import_obj(local_original,root,mesh,options);
+  ASSERT_TRUE(imported) << explanation(imported);
+  EXPECT_EQ(provenance()["original_source_project"],"sources/model.obj");
+  const auto relocated=workspace/"relocated";
+  fs::rename(root,relocated); root=relocated;
+  put(root/"sources"/"model.obj",triangle(5));
+  const auto changed=again();
+  ASSERT_TRUE(changed) << explanation(changed);
+  const auto descriptor=Json::parse(read(root/mesh));
+  bool updated=false;
+  for(const auto &vertex : descriptor["vertices"]) updated=updated || vertex[0]==5;
+  EXPECT_TRUE(updated);
+  EXPECT_EQ(provenance()["source_mode"],"original");
+}
+
+TEST_F(ObjImportBoundary, UnsupportedGeometryAndUnsafeDependenciesFailWithSourceLine) {
+  const std::vector<std::pair<std::string,size_t>> invalid={
+    {"v 0 0 0\nv 1 1 0\nv 0 1 0\nv 1 0 0\nf 1 2 3 4\n",5},
+    {"v 0 0 0\nv 1 0 0\nv 1 1 1\nv 0 1 0\nf 1 2 3 4\n",5},
+    {"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 0 2 3\n",4},
+    {"mtllib ../escape.mtl\n",1},
+    {"v 0 0 0\nl 1 1\n",2}
+  };
+  for(const auto &[bytes,line] : invalid) {
+    put(source/"model.obj",bytes);
+    const auto rejected=first();
+    EXPECT_FALSE(rejected);
+    EXPECT_TRUE(snapshot(root).empty());
+    ASSERT_FALSE(rejected.diagnostics.empty());
+    EXPECT_EQ(rejected.diagnostics.back().file,source/"model.obj");
+    EXPECT_EQ(rejected.diagnostics.back().line,line);
+  }
+}
+
+TEST_F(ObjImportBoundary, EditedProvenanceCannotChangeOwnershipOrSourceChoice) {
+  put(source/"model.obj",triangle());
+  const auto imported=first();
+  ASSERT_TRUE(imported) << explanation(imported);
+  auto metadata=provenance();
+  metadata["original_source"]=(source/"another.obj").u8string();
+  put(root/fs::u8path(imported.provenance_path),metadata.dump(2));
+  const auto before=snapshot(root);
+  const auto rejected=again();
+  EXPECT_FALSE(rejected);
+  EXPECT_EQ(snapshot(root),before);
+  EXPECT_NE(explanation(rejected).find("provenance was edited"),std::string::npos);
+}
+
+TEST_F(ObjImportBoundary, ExplicitSourceOverrideCannotDiscardEditedLocalSource) {
+  put(source/"model.obj",triangle());
+  ASSERT_TRUE(first());
+  const auto local=root/fs::u8path(provenance()["source_snapshot"].get<std::string>());
+  put(local,triangle(4));
+  const auto before=snapshot(root);
+  const auto rejected=again(source/"model.obj");
+  EXPECT_FALSE(rejected);
+  EXPECT_EQ(snapshot(root),before);
+  const auto local_import=again();
+  EXPECT_TRUE(local_import) << explanation(local_import);
+  EXPECT_EQ(read(local),triangle(4));
+}
+
+TEST_F(ObjImportBoundary, TransparentAndUnsupportedMaterialMapsAreNotSilentlyLost) {
+  textured();
+  for(const auto &property : std::vector<std::string>{"d 0.5","map_Ks paint.png","bump paint.png","illum 4"}) {
+    put(source/"model.mtl","newmtl paint\n"+property+"\n");
+    const auto rejected=first();
+    EXPECT_FALSE(rejected);
+    EXPECT_TRUE(snapshot(root).empty());
+    ASSERT_FALSE(rejected.diagnostics.empty());
+    EXPECT_EQ(rejected.diagnostics.back().file,source/"model.mtl");
+    EXPECT_EQ(rejected.diagnostics.back().line,2u);
+  }
+}
+
+#if defined(_WIN32)
+TEST_F(ObjImportBoundary, LockedFinalProvenanceRollsBackAlreadyReplacedDependenciesAndMesh) {
+  textured();
+  ASSERT_TRUE(first());
+  const auto before=snapshot(root);
+  put(source/"model.mtl","newmtl paint\nKd 1 0 0\nmap_Kd paint.png\n");
+  put(source/"model.obj",read(source/"model.obj")+"o updated\nf 1/1 2/2 3/3\n");
+  const auto sidecar=root/fs::u8path(std::string(mesh)+".import.json");
+  const HANDLE locked=CreateFileW(sidecar.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+  ASSERT_NE(locked,INVALID_HANDLE_VALUE);
+  struct Close { HANDLE file; ~Close(){CloseHandle(file);} } close{locked};
+  const auto rejected=again();
+  EXPECT_FALSE(rejected);
+  EXPECT_EQ(snapshot(root),before) << explanation(rejected);
+}
+#endif
+
+TEST_F(ObjImportBoundary, OwnershipIsHmacAuthenticatedWithPrivateExternalKey) {
+  EXPECT_EQ(sha256("abc"),"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  put(source/"model.obj",triangle());
+  ASSERT_TRUE(first());
+  auto metadata=provenance();
+  EXPECT_EQ(metadata["version"],2);
+  EXPECT_FALSE(metadata.contains("integrity"));
+  const auto authentication=metadata["authentication"].get<std::string>();
+  metadata.erase("authentication");
+  const auto key=read(options.trusted_state_directory/"ownership.key");
+  ASSERT_EQ(key.size(),32u);
+  EXPECT_EQ(authentication,hmac256(key,metadata.dump()));
+  EXPECT_NE(authentication,sha256(metadata.dump()));
+  for(const auto &entry:snapshot(root)) EXPECT_NE(entry.second,key);
+#if !defined(_WIN32)
+  const auto private_bits=fs::perms::group_all|fs::perms::others_all;
+  EXPECT_EQ(fs::status(options.trusted_state_directory).permissions()&private_bits,fs::perms::none);
+  EXPECT_EQ(fs::status(options.trusted_state_directory/"ownership.key").permissions()&private_bits,fs::perms::none);
+#endif
+}
+
+TEST_F(ObjImportBoundary, RecomputedShaCannotForgeOwnershipIncludingCanonicalGeneratedNames) {
+  textured();
+  const auto imported=first();
+  ASSERT_TRUE(imported) << explanation(imported);
+  const auto original=provenance();
+  std::string generated_directory;
+  for(const auto &entry:original["owned"]) {
+    const auto path=entry["path"].get<std::string>();
+    if(path!=mesh) {generated_directory=fs::u8path(path).parent_path().generic_u8string();break;}
+  }
+  ASSERT_FALSE(generated_directory.empty());
+  for(const auto &name:{"user.dat","m9.material.json"}) {
+    const auto claimed=generated_directory+"/"+name;
+    const std::string authored="unrelated authored file";
+    put(root/fs::u8path(claimed),authored);
+    auto forged=original;
+    forged["owned"].push_back({{"path",claimed},{"sha256",sha256(authored)}});
+    forged.erase("authentication");
+    const auto recomputed=sha256(forged.dump());
+    forged["integrity"]=recomputed;
+    forged["authentication"]=recomputed; // Unkeyed SHA is never a valid HMAC.
+    put(root/fs::u8path(imported.provenance_path),forged.dump(2));
+    const auto before=snapshot(root);
+    const auto rejected=again();
+    EXPECT_FALSE(rejected);
+    EXPECT_EQ(snapshot(root),before);
+    EXPECT_EQ(read(root/fs::u8path(claimed)),authored);
+    EXPECT_NE(explanation(rejected).find("No ownership claims were accepted"),std::string::npos);
+    EXPECT_NE(explanation(rejected).find("new output path"),std::string::npos);
+  }
+}
+
+TEST_F(ObjImportBoundary, CopiedProjectRetainsRelativeAuthenticatedOwnershipButForeignKeyCannotAdoptIt) {
+  put(source/"model.obj",triangle());
+  put(root/"sources"/"model.obj",triangle());
+  ASSERT_TRUE(sdk::import_obj(root/"sources"/"model.obj",root,mesh,options));
+  const auto copied=workspace/"copied";
+  fs::copy(root,copied,fs::copy_options::recursive);
+  put(copied/"sources"/"model.obj",triangle(7));
+  const auto changed=sdk::reimport_obj(copied,mesh,{},options);
+  ASSERT_TRUE(changed) << explanation(changed);
+  EXPECT_NE(read(copied/mesh),read(root/mesh));
+  auto foreign=options;
+  foreign.trusted_state_directory=workspace/"foreign-state";
+  const auto foreign_project=workspace/"foreign-project";
+  fs::create_directory(foreign_project);
+  ASSERT_TRUE(sdk::import_obj(source/"model.obj",foreign_project,mesh,foreign));
+  const auto before=snapshot(copied);
+  const auto rejected=sdk::reimport_obj(copied,mesh,{},foreign);
+  EXPECT_FALSE(rejected);
+  EXPECT_EQ(snapshot(copied),before);
+  EXPECT_NE(explanation(rejected).find("another user/workstation"),std::string::npos);
+}
+
+TEST_F(ObjImportBoundary, UnsignedSidecarAndMissingPrivateKeyRequireNewOutputWithoutChangingProject) {
+  put(source/"model.obj",triangle());
+  ASSERT_TRUE(first());
+  const auto original=provenance();
+  auto unsigned_metadata=original;
+  unsigned_metadata.erase("authentication"); unsigned_metadata["version"]=1;
+  unsigned_metadata["integrity"]=sha256(unsigned_metadata.dump());
+  put(root/fs::u8path(std::string(mesh)+".import.json"),unsigned_metadata.dump());
+  auto before=snapshot(root);
+  const auto unsigned_result=again();
+  EXPECT_FALSE(unsigned_result);
+  EXPECT_EQ(snapshot(root),before);
+  EXPECT_NE(explanation(unsigned_result).find("new output path"),std::string::npos);
+  put(root/fs::u8path(std::string(mesh)+".import.json"),original.dump());
+  options.trusted_state_directory=workspace/"missing-state";
+  before=snapshot(root);
+  const auto missing=again();
+  EXPECT_FALSE(missing);
+  EXPECT_EQ(snapshot(root),before);
+  EXPECT_FALSE(fs::exists(options.trusted_state_directory));
+  EXPECT_NE(explanation(missing).find("new output path"),std::string::npos);
+}
+
+TEST_F(ObjImportBoundary, ReservedStagingNamespaceRejectsBeforeAnyWrites) {
+  put(source/"model.obj",triangle());
+  for(const auto &path:{".obj-import-0/model.mesh.json",".OBJ-IMPORT-0/model.mesh.json","assets/.obj-import-1/model.mesh.json"}) {
+    const auto rejected=sdk::import_obj(source/"model.obj",root,path,options);
+    EXPECT_FALSE(rejected);
+    EXPECT_TRUE(fs::is_empty(root));
+    EXPECT_FALSE(fs::exists(options.trusted_state_directory));
+    EXPECT_NE(explanation(rejected).find("reserved"),std::string::npos);
+  }
+}
+
+TEST_F(ObjImportBoundary, OwnershipKeyCannotBeStoredInOrAboveImportedProject) {
+  put(source/"model.obj",triangle());
+  for(const auto &state:{root/"private-state",workspace}) {
+    options.trusted_state_directory=state;
+    const auto rejected=first();
+    EXPECT_FALSE(rejected);
+    EXPECT_TRUE(fs::is_empty(root));
+    EXPECT_NE(explanation(rejected).find("separate from"),std::string::npos);
+  }
+}
+
+TEST_F(ObjImportBoundary, PinnedParentsPreventSwappedLinkPublicationOnFirstImportAndReimport) {
+  put(source/"model.obj",triangle());
+  for(bool reimport:{false,true}) {
+    if(reimport) ASSERT_TRUE(first());
+    fs::create_directories(root/"assets");
+#if !defined(_WIN32)
+    const auto assets_before=snapshot(root/"assets");
+#endif
+    const auto outside=workspace/(reimport?"outside-reimport":"outside-first");
+    fs::create_directory(outside);
+    put(outside/"model.mesh.json",reimport?read(root/mesh):"outside authored bytes");
+    put(outside/"sentinel","untouched");
+    const auto outside_before=snapshot(outside);
+    const auto detached=workspace/(reimport?"detached-reimport":"detached-first");
+    bool attempted=false,blocked=false;
+    options.checkpoint=[&](sdk::ObjImportCheckpoint checkpoint,std::string_view) {
+      if(checkpoint!=sdk::ObjImportCheckpoint::ParentsPinned) return;
+      attempted=true;
+      std::error_code error;
+      fs::rename(root/"assets",detached,error);
+      if(error) {blocked=true;return;}
+      fs::create_directory_symlink(outside,root/"assets");
+    };
+    const auto result=reimport?again():first();
+    options.checkpoint={};
+    EXPECT_TRUE(attempted);
+    EXPECT_EQ(snapshot(outside),outside_before);
+#if defined(_WIN32)
+    EXPECT_TRUE(blocked); // Live directory handles deny FILE_SHARE_DELETE.
+    EXPECT_TRUE(result) << explanation(result);
+#else
+    EXPECT_FALSE(blocked);
+    EXPECT_FALSE(result);
+    EXPECT_NE(explanation(result).find("parent changed"),std::string::npos);
+    EXPECT_EQ(snapshot(detached),assets_before); // Also protect the relocated pinned directory itself.
+    fs::remove(root/"assets"); fs::rename(detached,root/"assets");
+#endif
+    if(!reimport && result) {
+      // Reset only importer-created outputs so the second case is legitimate.
+      fs::remove_all(root); fs::create_directory(root);
+    }
+  }
+}
+
+TEST_F(ObjImportBoundary, ConcurrentEditDuringRollbackKeepsAuthoredOutputAndRecoveryBackup) {
+  put(source/"model.obj",triangle());
+  ASSERT_TRUE(first());
+  const auto original_mesh=read(root/mesh);
+  const auto sidecar=root/fs::u8path(std::string(mesh)+".import.json");
+  put(source/"model.obj",triangle(3));
+  bool changed=false;
+  const auto edit_live=[](const fs::path &path,const std::string &bytes) {
+#ifdef _WIN32
+    const auto handle=CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                                 nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    ASSERT_NE(handle,INVALID_HANDLE_VALUE);
+    DWORD written=0;
+    const bool complete=WriteFile(handle,bytes.data(),DWORD(bytes.size()),&written,nullptr)&&written==bytes.size();
+    CloseHandle(handle);
+    ASSERT_TRUE(complete);
+#else
+    put(path,bytes);
+#endif
+  };
+  options.checkpoint=[&](sdk::ObjImportCheckpoint checkpoint,std::string_view path) {
+    if(checkpoint!=sdk::ObjImportCheckpoint::FilePublished || path!=mesh) return;
+    changed=true;
+    edit_live(root/mesh,"concurrent authored output");
+    // A real late provenance hash mismatch forces rollback, not a mocked error.
+    edit_live(sidecar,read(sidecar)+" ");
+  };
+  const auto rejected=again();
+  EXPECT_TRUE(changed);
+  EXPECT_FALSE(rejected);
+  EXPECT_EQ(read(root/mesh),"concurrent authored output");
+  bool recovered=false;
+  for(const auto &entry:fs::directory_iterator(root)) {
+    if(entry.path().filename().u8string().compare(0,12,".obj-import-")!=0) continue;
+    const auto backup=entry.path()/"backup"/mesh;
+    if(fs::exists(backup)) {EXPECT_EQ(read(backup),original_mesh);recovered=true;}
+  }
+  EXPECT_TRUE(recovered);
+}
+
+TEST_F(ObjImportBoundary, RemainingIndexBudgetRejectsLargeFaceBeforeCornerParsingAndTriangulation) {
+  std::string obj="v 0 0 0\nv 1 0 0\nv 0 1 0\ns 1\n";
+  for(size_t i=0;i<65534;++i) obj+="f 1 2 3\n";
+  // One triangle remains: invalid references must never reach index parsing or
+  // quadratic polygon validation because 4096 corners exceed that allowance.
+  obj+='f';
+  for(size_t i=0;i<4096;++i) obj+=" 999999";
+  obj+='\n';
+  put(source/"model.obj",obj);
+  const auto rejected=first();
+  EXPECT_FALSE(rejected);
+  EXPECT_TRUE(fs::is_empty(root));
+  EXPECT_FALSE(fs::exists(options.trusted_state_directory));
+  EXPECT_NE(explanation(rejected).find("face workload rejected before triangulation"),std::string::npos);
+  ASSERT_FALSE(rejected.diagnostics.empty());
+  EXPECT_EQ(rejected.diagnostics.back().line,65539u);
+}

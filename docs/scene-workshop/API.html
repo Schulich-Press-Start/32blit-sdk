@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Offline C++ API glossary and reference for the 32blit Scene Workshop.">
+  <title>Scene API Reference | 32blit Scene Workshop</title>
+  <link rel="stylesheet" href="workshop.css">
+</head>
+<body id="top">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="layout">
+    <nav class="sidebar" aria-label="Workshop documentation">
+      <p class="site-title">32blit Scene Workshop</p>
+      <ul>
+        <li><a href="Guide.html">Windows guide</a></li>
+        <li><a href="API.html" aria-current="page">Scene API reference</a></li>
+        <li><a href="CoreAPI.html">Core SDK reference</a></li>
+      </ul>
+      <p class="nav-label">Getting started</p>
+      <ul>
+        <li><a href="Guide.html#start">Quickstart</a></li>
+        <li><a href="Guide.html#garden">Garden Walk</a></li>
+      </ul>
+      <p class="nav-label">Editor</p>
+      <ul>
+        <li><a href="Guide.html#editor">Author a scene</a></li>
+        <li><a href="Guide.html#fonts">Import a bitmap font</a></li>
+      </ul>
+      <p class="nav-label">Programming</p>
+      <ul>
+        <li><a href="Guide.html#compiler">Install a compiler and build</a></li>
+        <li><a href="#loop">Game loop</a></li>
+        <li><a href="#input">Input</a></li>
+        <li><a href="#font">Graphics and bitmap fonts</a></li>
+        <li><a href="#world">World and scenes</a></li>
+        <li><a href="#maps">Maps, movement, and collision</a></li>
+        <li><a href="#ui">Dialogue and UI</a></li>
+        <li><a href="#effects">Visual effects and audio</a></li>
+        <li><a href="#progress">Save progress</a></li>
+        <li><a href="#debug">Debug tools</a></li>
+      </ul>
+      <p class="nav-label">Reference</p>
+      <ul>
+        <li><a href="#glossary">Glossary</a></li>
+        <li><a href="Guide.html#reference">Source and local references</a></li>
+      </ul>
+    </nav>
+    <main id="main" class="page" tabindex="-1">
+      <header>
+        <p class="eyebrow">32blit Scene Workshop / Programming reference</p>
+        <h1>Scene API reference</h1>
+        <p class="lead">C++ interfaces for the native scene player and its authored assets. For general-purpose engine functions, see the <a href="CoreAPI.html">core SDK reference</a>. For editor and compiler steps, see the <a href="Guide.html">Windows guide</a>.</p>
+      </header>
+
+      <section id="glossary">
+        <h2>Glossary</h2>
+        <table>
+          <thead><tr><th scope="col">Term</th><th scope="col">Meaning</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><a href="#input">Action / press edge</a></th><td>An action names a game intent mapped to controls. A press edge is true for the update in which an input goes from up to down; a held state stays true.</td></tr>
+            <tr><th scope="row"><a href="#graphics">Surface / pen</a></th><td>A pixel buffer with drawing state. Its pen sets the color of subsequent primitives and text.</td></tr>
+            <tr><th scope="row"><a href="#font">Bitmap font / glyph</a></th><td>A font holds one-bit raster shapes and spacing; a glyph is the bitmap for a character slot.</td></tr>
+            <tr><th scope="row"><a href="#world">World / entity / component</a></th><td>The world owns an entity table and coordinates component pools. An entity is a runtime handle; components are the typed data attached to it.</td></tr>
+            <tr><th scope="row"><a href="#scene-assets">Scene / prefab</a></th><td>A scene declares placed entities and their components. A prefab is a reusable declaration; an instance can override its values.</td></tr>
+            <tr><th scope="row"><a href="#scene-draw">Sprite / clip</a></th><td>A sprite references a PNG sheet through a descriptor. A clip is a named sequence of sheet cells and frame durations.</td></tr>
+            <tr><th scope="row"><a href="#scene-draw">Camera origin</a></th><td>The world pixel displayed at screen coordinate <code>(0, 0)</code>. Subtract it to draw a world-space overlay on the screen.</td></tr>
+            <tr><th scope="row"><a href="#maps">Atlas / tile ID / cell</a></th><td>An atlas holds tile images. An ID selects an image; a cell is a column and row on the map. They are not interchangeable.</td></tr>
+            <tr><th scope="row"><a href="#collision">Collider / overlap / sweep</a></th><td>A collider describes a shape. An overlap samples two shapes at their current positions; a sweep finds a contact along a proposed movement.</td></tr>
+            <tr><th scope="row"><a href="#ui">Widget / focus</a></th><td>A widget is an authored UI element. The focused button receives the next accept action.</td></tr>
+            <tr><th scope="row"><a href="#effects">Cue / one-shot effect</a></th><td>A cue is a named sound. An effect plays one timeline of sprite layers and optional cues per start.</td></tr>
+            <tr><th scope="row"><a href="#progress">Progress file / snapshot</a></th><td>A progress file stores a game-defined payload for players. A Debug snapshot captures registered world state for development and is not a progress format.</td></tr>
+          </tbody>
+        </table>
+        <p>In the signatures below, each member is shown under its owning type. Engine APIs are in <code>blit</code>; Workshop APIs are in <code>sdk</code>. The <a href="../../32blit-sdk/32blit/32blit.hpp"><code>32blit.hpp</code></a> umbrella header covers the engine, not all Workshop modules.</p>
+      </section>
+
+      <section id="loop">
+        <h2>Game loop</h2>
+        <p class="headers">Include <a href="../../32blit-sdk/libs/game_scene/game_scene.hpp"><code>game_scene.hpp</code></a>. See the <a href="CoreAPI.html">core SDK reference</a> for engine timing and platform details.</p>
+        <p>Define these callbacks in the global namespace of your game. The engine owns the loop. It schedules simulation in 10 ms increments; <code>time</code> is a millisecond timestamp, not a frame delta. Updates can run more than once between draws.</p>
+        <table class="signatures">
+          <thead><tr><th scope="col">Callback</th><th scope="col">Contract</th></tr></thead>
+          <tbody>
+            <tr><td><code>void init()</code></td><td>Called once on startup. Set the screen mode, construct game-owned state and component pools, then load assets.</td></tr>
+            <tr><td><code>void update(uint32_t time)</code></td><td>Read inputs and advance game state. For fixed-speed movement in pixels per second, multiply speed by <code>0.010f</code> per update.</td></tr>
+            <tr><td><code>void render(uint32_t time)</code></td><td>Draw the current state. Use the render timestamp for visual sampling and draw HUD, menus, or dialogue after the world. Do not advance physics or consume input here.</td></tr>
+          </tbody>
+        </table>
+        <h3>A complete scene-game loop</h3>
+        <p>Replace <code>game.cpp</code> in a <a href="Guide.html#start">starter project</a> with this example. Put a sprite named <code>coin</code> in its startup scene to see movement. The build uses <code>blit_scene_game(game SOURCES game.cpp)</code>.</p>
+        <pre><code>#include "game_scene.hpp"
+
+namespace {
+  sdk::GameScene game;
+  bool ready = false;
+}
+
+void init() {
+  blit::set_screen_mode(blit::ScreenMode::hires, {320, 240});
+  ready = game.open();
+}
+
+void update(uint32_t) {
+  if (!ready) return;
+  const int direction = sdk::button_down(blit::Button::DPAD_RIGHT)
+                      - sdk::button_down(blit::Button::DPAD_LEFT);
+  if (auto *coin = game.position("coin"))
+    coin-&gt;x += direction * 80.0f * 0.010f;
+}
+
+void render(uint32_t time) {
+  blit::screen.pen = blit::Pen(20, 22, 30);
+  blit::screen.clear();
+  game.draw(time); // Shows the scene diagnostic if the initial load failed.
+}</code></pre>
+      </section>
+
+      <section id="input">
+        <h2>Scene input and named actions</h2>
+        <p class="headers">Include <a href="../../32blit-sdk/libs/game_scene/game_scene.hpp"><code>game_scene.hpp</code></a> for the button helpers or <a href="../../32blit-sdk/libs/world/input_actions.hpp"><code>input_actions.hpp</code></a> for desktop actions. See the <a href="../../32blit-sdk/libs/world/input_actions.cpp">action implementation</a> and the <a href="CoreAPI.html">core SDK reference</a> for lower-level input.</p>
+        <table class="signatures">
+          <thead><tr><th scope="col">Declaration</th><th scope="col">Contract</th></tr></thead>
+          <tbody>
+            <tr><td><code>bool button_down(blit::Button button)</code><br><code>bool button_pressed(blit::Button button)</code></td><td>Read held state or a press edge from the raw masks. Use held state for motion, and an edge for an interaction that should fire once.</td></tr>
+            <tr><td><code>InputActions::Handle action(std::string_view name)</code><br><code>bool bind(Handle action, Device device, const char *physical)</code><br><code>bool load(const std::string &amp;path)</code></td><td>Find or register a case-sensitive action. Bind an SDL scancode or controller button name, or replace all bindings from a UTF-8 file path. Bad files return false and retain the old bindings. Handles remain valid across a load but belong to the instance that issued them.</td></tr>
+            <tr><td><code>void update()</code><br><code>bool down(Handle action) const</code><br><code>bool pressed(Handle action) const</code><br><code>bool released(Handle action) const</code></td><td>On <code>sdk::InputActions</code>, call <code>update()</code> once at the start of each game update. Edges are computed from the combined state of all bindings for that action. Releasing just one binding does not release an action that is still held by another.</td></tr>
+          </tbody>
+        </table>
+        <p><code>InputActions</code> requires the native SDL port. Use it on the game thread. It does not remap <code>blit::buttons</code>; use raw logical buttons as a fallback when shipping for another port or when a binding file cannot be loaded.</p>
+        <h3>Bind a named action</h3>
+        <p>Save these lines to <code>assets/input.bindings</code>. Full-line comments start with <code>#</code>; SDL names such as <code>Left Shift</code> can contain a space. The shipped <a href="../../Garden%20Walk/assets/input.bindings">Garden Walk binding file</a> shows a larger set.</p>
+        <pre><code>interact keyboard Z
+interact gamepad a</code></pre>
+        <pre><code>#include "game_scene.hpp"
+#include "input_actions.hpp"
+
+sdk::InputActions input;
+sdk::InputActions::Handle interact;
+bool mapped = false;
+
+// Call after game.open() succeeds.
+void load_controls(const sdk::GameScene &amp;game) {
+  interact = input.action("interact");
+  mapped = input.load(game.project_asset_path("assets/input.bindings"));
+}
+
+// Call once per update to obtain the press for this tick.
+bool interact_pressed() {
+  if (!mapped) return sdk::button_pressed(blit::Button::A);
+  input.update();
+  return input.pressed(interact);
+}</code></pre>
+      </section>
+
+      <section id="graphics">
+        <h2 id="font">Graphics and bitmap fonts</h2>
+        <p class="headers">Include <a href="../../32blit-sdk/32blit/32blit.hpp"><code>32blit.hpp</code></a> for <a href="../../32blit-sdk/32blit/graphics/font.hpp"><code>blit::Font</code></a>, and <a href="../../32blit-sdk/libs/game_scene/font_asset.hpp"><code>font_asset.hpp</code></a> for packed font loading (<a href="../../32blit-sdk/libs/game_scene/font_asset.cpp">implementation</a>).</p>
+        <p>Draw world art with <a href="#scene-draw"><code>GameScene</code></a>, then draw a HUD or dialogue to the same surface in screen pixels. Use the <a href="CoreAPI.html">core SDK reference</a> for drawing primitives, setting a clip, measuring text, or wrapping it with <code>Surface</code>.</p>
+        <table class="signatures">
+          <thead><tr><th scope="col">Declaration</th><th scope="col">Contract</th></tr></thead>
+          <tbody>
+            <tr><td><code>constexpr Font(const uint8_t *data)</code><br><code>constexpr Font(const uint8_t *data, const uint8_t *char_w_variable, uint8_t char_w, uint8_t char_h, uint8_t spacing_y = 1)</code></td><td><code>blit::Font</code> borrows packed bytes or raw glyph data and advances. The constructors do not validate the input. Built-in <code>minimal_font</code>, <code>fat_font</code>, and <code>outline_font</code> stay valid throughout the game.</td></tr>
+            <tr><td><code>bool load(const std::filesystem::path &amp;path, std::string *error = nullptr)</code><br><code>bool load_project(const std::filesystem::path &amp;root, std::string_view relative, std::string *error = nullptr)</code></td><td><code>sdk::FontAsset</code> validates and owns the packed bytes. <code>load</code> takes a trusted or already resolved filesystem path. <code>load_project</code> requires a project-relative <code>.font</code> path. Both preserve the old font on failure.</td></tr>
+            <tr><td><code>blit::Font font() const</code></td><td>Return a view of the owned font, or <code>minimal_font</code> when empty. Keep the asset alive and do not move or reload it while a view is in use, including by open dialogue.</td></tr>
+          </tbody>
+        </table>
+        <p>The scene loader expects a packed <code>FONT</code> file with nonzero cell dimensions and at least 96 slots for ASCII 32-127. Text is not Unicode-shaped. The editor converts a project PNG grid to a one-bit <code>.font</code>; it does not load TTF or OTF. See <a href="Guide.html#fonts">Import and preview a bitmap font</a>.</p>
+        <pre><code>#include "game_scene.hpp"
+#include "font_asset.hpp"
+#include &lt;filesystem&gt;
+
+sdk::FontAsset hud_font;
+
+// Call after opening the project. Test the result or show the error.
+bool load_hud_font(const sdk::GameScene &amp;game, std::string &amp;error) {
+  return hud_font.load_project(std::filesystem::u8path(game.project_asset_path(".")),
+                               "assets/font/menu.font", &amp;error);
+}
+
+void draw_score() {
+  blit::screen.pen = blit::Pen(255, 255, 255);
+  blit::screen.text("SCORE 0", hud_font.font(), blit::Point(8, 8));
+}</code></pre>
+      </section>
+
+      <section id="world">
+        <h2>World and scenes</h2>
+        <p class="headers">Include <a href="../../32blit-sdk/libs/game_scene/game_scene.hpp"><code>game_scene.hpp</code></a> for the native scene player (<a href="../../32blit-sdk/libs/game_scene/game_scene.cpp">implementation</a>). See <a href="../../32blit-sdk/libs/world/world.hpp"><code>world.hpp</code></a>, <a href="../../32blit-sdk/libs/world/registry.hpp"><code>registry.hpp</code></a>, and <a href="../../32blit-sdk/libs/world/scene.hpp"><code>scene.hpp</code></a> for lower-level interfaces.</p>
+        <h3 id="scene-assets">Projects and scene loads</h3>
+        <p>Keep one <code>sdk::GameScene</code> alive for the game loop. It owns the live <code>world</code>, the scene loading workspace, and the current scene's art. Use <code>blit_scene_game</code> for the native desktop player, not a handheld target. A failed initial load has a diagnostic; failed reload or travel leaves the previous playable scene intact.</p>
+        <table class="signatures">
+          <thead><tr><th scope="col"><code>sdk::GameScene</code> member</th><th scope="col">Contract</th></tr></thead>
+          <tbody>
+            <tr><td><code>explicit GameScene(uint16_t capacity = 256)</code><br><code>bool open(void (*on_loaded)() = nullptr)</code></td><td>Set the world entity budget and load the startup scene from <code>blit-project.json</code>. Attach custom pools before opening. The optional callback runs after each successful authored load, including travel and Debug scene reload. Rebuild scene-local game caches there.</td></tr>
+            <tr><td><code>std::string project_asset_path(std::string_view project_relative) const</code></td><td>After a successful open, resolve a project-relative path to an absolute UTF-8 string. The special argument <code>"."</code> gives the project root. An empty result is failure; a nonempty result does not prove the file exists.</td></tr>
+            <tr><td><code>Transform2D *position(const char *name)</code><br><code>const BoxCollider2D *collider(const char *name) const</code></td><td>Borrow a named entity's component, or get <code>nullptr</code> if the name or component is absent. Reacquire after structural changes and successful scene loads.</td></tr>
+            <tr><td><code>bool travel(std::string_view scene, std::string_view actor, std::string_view arrival)</code></td><td>Replace the current scene and move the destination actor to the destination arrival's position before the load callback. Both named entities must exist with <code>Transform2D</code>. Other actor data comes from the destination; the game owns persistent state. Call outside world queries.</td></tr>
+          </tbody>
+        </table>
+        <table>
+          <thead><tr><th scope="col">Project file</th><th scope="col">Responsibility</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>blit-project.json</code></th><td>Startup <code>scene</code>, optional per-scene <code>sprite_preloads</code>, and editor launch settings. The installed game reads staged content under <code>data/</code> beside its executable.</td></tr>
+            <tr><th scope="row"><code>.scene</code> / <code>registry.json</code></th><td>Authored entities, prefabs, and component values / exported schema the editor reads. The compiled game registers its actual C++ types. An instance override takes precedence over its prefab value, then the C++ default.</td></tr>
+            <tr><th scope="row"><code>.sprite.json</code></th><td>Project PNG, rectangular grid, and optional named animation clips. <code>Sprite::asset</code> stores the descriptor stem without <code>.sprite.json</code>; <code>Sprite::clip</code> selects a clip. Blank chooses the first named clip, or cell zero if none exist.</td></tr>
+            <tr><th scope="row"><code>.map</code> / <code>.map.json</code> / <code>.tileset.json</code></th><td>Tile placements / tileset reference, overrides, and links / atlas, tile size, base properties, and visual animations. A scene can omit the map.</td></tr>
+          </tbody>
+        </table>
+        <p>Descriptor paths use <code>/</code> and resolve from the project root. To swap sprite art in game code, add the target stem to the destination scene's <code>sprite_preloads</code> if the art is not already referenced there. Stems contain up to 63 UTF-8 bytes; names and clip names up to 23.</p>
+
+        <h3 id="scene-draw">Drawing and cameras</h3>
+        <table class="signatures">
+          <thead><tr><th scope="col"><code>sdk::GameScene</code> member</th><th scope="col">Contract</th></tr></thead>
+          <tbody>
+            <tr><td><code>bool draw(uint32_t time, blit::Point world_origin = {})</code><br><code>bool draw_to(blit::Surface &amp;target, uint32_t time, blit::Point world_origin = {})</code></td><td>Draw to <code>blit::screen</code> or a caller-owned surface. Larger layer values draw first; tiles draw before sprites at equal values. Pass an engine timestamp and clear the background yourself. Live <code>Sprite::layer</code> changes affect the next draw.</td></tr>
+            <tr><td><code>bool camera_origin(const char *name, blit::Point &amp;origin) const</code><br><code>bool camera_origin(const char *name, blit::Size view, blit::Point &amp;origin) const</code><br><code>bool draw_from_camera(uint32_t time, const char *name)</code></td><td>Resolve a named <code>Camera2D</code> for the screen or an explicit viewport, or resolve and draw in one call. Use the followed entity's transform, falling back to the camera's own. Clamping includes connected map extents. Failure leaves the output origin unchanged or draws nothing.</td></tr>
+          </tbody>
+        </table>
+        <pre><code>blit::Point origin;
+if (game.camera_origin("camera", origin)) {
+  game.draw(time, origin);
+  // Draw an effect or other world-space overlay with the same origin.
+} else {
+  game.draw(time); // A named camera is optional.
+}
+// Draw HUD in screen coordinates, without subtracting origin.</code></pre>
+
+        <h3 id="entities">Entity handles and components</h3>
+        <table class="signatures">
+          <thead><tr><th scope="col">Declaration</th><th scope="col">Contract</th></tr></thead>
+          <tbody>
+            <tr><td><code>Entity World::create(const char *name = nullptr)</code><br><code>Entity World::find(const char *name) const</code><br><code>bool World::alive(Entity entity) const</code><br><code>bool World::destroy(Entity entity)</code></td><td>Create, look up, validate, or remove an entity. Creation returns an invalid handle if its budget is exhausted; names require a <code>Name</code> pool and must be nonempty, short, and unique. A nonempty handle can still be stale; check <code>alive()</code> before using it if the world may have changed. Never persist a raw handle.</td></tr>
+            <tr><td><code>template&lt;class T&gt; T *add(Entity entity)</code><br><code>template&lt;class T&gt; T *get(Entity entity)</code><br><code>template&lt;class T&gt; const T *get(Entity entity) const</code><br><code>template&lt;class T&gt; bool remove(Entity entity)</code></td><td><code>World</code> accesses a registered component in its attached pool. <code>add</code> returns an existing value or default-constructs one if possible. <code>add</code> or <code>get</code> may return <code>nullptr</code>. Pool structural changes can move component storage.</td></tr>
+            <tr><td><code>template&lt;class... C, class F&gt; void each(F &amp;&amp;fn)</code></td><td><code>World</code> calls <code>fn(Entity, C&amp;...)</code> for matches. Edit fields in the callback; do not create, remove, load scenes, or keep component references from the iteration. Iteration order is unspecified.</td></tr>
+            <tr><td><code>ComponentPool(World &amp;world, uint16_t capacity)</code><br><code>SDK_COMPONENT(Type, field, ...)</code></td><td>A pool allocates storage once; choose a budget no greater than <code>world.capacity()</code> and keep the pool alive while required. Register the plain type once at namespace scope. Registration provides metadata, not storage. The registry allows 64 types and 16 fields per type.</td></tr>
+          </tbody>
+        </table>
+        <p><code>GameScene</code> attaches the built-in <code>Name</code>, <code>Transform2D</code>, <code>Sprite</code>, <code>BoxCollider2D</code>, and <code>Camera2D</code> pools. These describe state, not rules. For example, a collider's position is its transform plus its offset, and adding one does not enable physics.</p>
+        <h4>Register a custom component</h4>
+        <p>Declare the type in <code>patrol.hpp</code> and include that header in <code>game.cpp</code> and <code>patrol.cpp</code>.</p>
+        <pre><code>// patrol.hpp
+#pragma once
+struct Patrol { float speed = 40.0f; };
+
+// patrol.cpp
+#include "patrol.hpp"
+#include "registry.hpp"
+SDK_COMPONENT(Patrol, speed);</code></pre>
+        <p>In <code>init()</code>, before <code>game.open()</code>, construct a persistent pool such as <code>static sdk::ComponentPool&lt;Patrol&gt; patrols(game.world, game.world.capacity());</code>. Query it in <code>update()</code>:</p>
+        <pre><code>game.world.each&lt;sdk::Transform2D, Patrol&gt;(
+  [](sdk::Entity, sdk::Transform2D &amp;position, const Patrol &amp;patrol) {
+    position.x += patrol.speed * 0.010f;
+  });</code></pre>
+        <p>Replace the existing <code>blit_scene_game</code> line in the starter's <code>CMakeLists.txt</code> and add the metadata target:</p>
+        <pre><code>blit_scene_game(game SOURCES game.cpp patrol.cpp)
+blit_component_metadata(game_registry registry.json patrol.cpp)
+add_dependencies(game game_registry)</code></pre>
+        <p>Build the <code>game_registry</code> target, copy the exported <code>registry.json</code> over the project-root copy, and reopen the project. Add the <code>Patrol</code> component to an entity that also has a <code>Transform2D</code>. See Garden Walk's <a href="../../Garden%20Walk/door.hpp"><code>Door</code> type</a> and <a href="../../Garden%20Walk/CMakeLists.txt">CMake setup</a> for another working registration.</p>
+
+        <h3>Lower-level scene runtime</h3>
+        <table class="signatures">
+          <thead><tr><th scope="col"><code>sdk::SceneRuntime</code> member</th><th scope="col">Contract</th></tr></thead>
+          <tbody>
+            <tr><td><code>SceneRuntime(World &amp;world, SceneLimits limits, SceneReader reader)</code><br><code>bool load(std::string_view path, SceneError &amp;error)</code><br><code>Entity spawn(std::string_view prefab, float x, float y, SceneError &amp;error)</code></td><td>Supply a reader and choose document budgets if not using <code>GameScene</code>. <code>load</code> replaces authored placements on success. <code>spawn</code> creates one instance from the active prefab catalogue; an invalid handle indicates failure. <code>SceneError</code> supplies a file, line, and message. The <code>World</code> must outlive the runtime.</td></tr>
+            <tr><td><code>int save(char *buf, int cap) const</code><br><code>bool restore(std::string_view text, SceneError &amp;error)</code></td><td>Write and restore a runtime snapshot, not the authored scene. Save returns the byte count excluding the terminator, or <code>-1</code> for an invalid state or insufficient space. Restore returns false and sets the error if it cannot replace the world. Snapshots remap entity references but do not capture game globals or timers.</td></tr>
+          </tbody>
+        </table>
+        <p>For <code>SceneReader::read</code>, keep the returned text views alive for the entire load, including any include files. A reader with custom resource loading can stage assets in <code>prepare</code> and publish them from <code>finish</code> only if the load succeeded. See <a href="../../32blit-sdk/libs/world/scene_world.cpp"><code>scene_world.cpp</code></a> for load and restore behavior.</p>
+      </section>
+
+      <section id="maps">
+        <h2>Maps, movement, and collision</h2>
+        <p class="headers">Include <a href="../../32blit-sdk/libs/game_scene/game_scene.hpp"><code>game_scene.hpp</code></a>, <a href="../../32blit-sdk/libs/world/grid_step.hpp"><code>grid_step.hpp</code></a>, <a href="../../32blit-sdk/libs/world/grid_navigation.hpp"><code>grid_navigation.hpp</code></a>, or <a href="../../32blit-sdk/32blit/types/map.hpp"><code>types/map.hpp</code></a> for lower-level map data.</p>
+        <p>Use world pixels for transforms and collider bounds, and integer cells for tile property and route queries. Tile IDs are one-based with <code>0</code> reserved for empty; sprite sheet indices are zero-based. Properties read the base tile IDs, not the current visual animation frame. A map may be absent even if the scene loaded.</p>
+        <table class="signatures">
+          <thead><tr><th scope="col">Declaration</th><th scope="col">Contract</th></tr></thead>
+          <tbody>
+            <tr><td><code>blit::Size map_size() const</code><br><code>int tile_size() const</code><br><code>bool tile_has_property(blit::Point cell, std::string_view name) const</code></td><td><code>GameScene</code> reports pixel dimensions and the square cell size, or zero for no map. Properties check all layers. Outside cells are false; for <code>"solid"</code>, an explicit cell override takes precedence, including on an empty cell.</td></tr>
+            <tr><td><code>bool can_cross_map(const char *actor, blit::Point world_point)</code><br><code>bool cross_map(std::string_view actor, blit::Point world_point)</code></td><td><code>GameScene</code> probes or executes travel into a connected map. Pass a point outside the active map in its pixel coordinates. A blocked destination returns false. Successful crossing replaces the scene and translates the destination actor before the load callback. Neighbor art may draw before crossing, but the neighbor's entities do not.</td></tr>
+            <tr><td><code>void grid_place(GridStepState &amp;state, Transform2D &amp;position, const BoxCollider2D &amp;shape, int tile_size)</code><br><code>template&lt;class IsWalkable&gt; GridStepResult grid_step(GridStepState &amp;state, Transform2D &amp;position, const BoxCollider2D &amp;shape, StepDirection requested, int tile_size, int step_ms, int columns, int rows, IsWalkable is_walkable, int elapsed_ms)</code></td><td>Use a separate state per actor. Place it at a cell center after load or teleport. Stepping interpolates one cardinal move at a time, accepts a supplied in-bounds walkability predicate, and reports <code>started</code>, <code>finished</code>, or <code>blocked</code>. A new direction does not interrupt an active step.</td></tr>
+            <tr><td><code>void GridNavigation::resize(int columns, int rows)</code><br><code>template&lt;class Walkable&gt; const std::vector&lt;RouteCell&gt; &amp;find(RouteCell start, RouteCell goal, Walkable walkable)</code></td><td>Prepare scratch storage when the grid dimensions change. Search for a shortest four-direction route with uniform cost. The result includes both endpoints, or is empty if unreachable. It is borrowed until the next search or resize. The game supplies walkability and decides how to follow the path.</td></tr>
+            <tr><td><code>std::unique_ptr&lt;Map&gt; load_tiled_map(const uint8_t *data, std::size_t size)</code><br><code>std::vector&lt;uint8_t&gt; write_map(const Map &amp;map)</code></td><td>Decode BTMP v1 or v2, or get null for invalid data. The returned map owns its layer data. Writing produces v2 in layer document order or an empty vector if the map is invalid.</td></tr>
+            <tr><td><code>bool Map::set_tile_size(int size)</code><br><code>Point Map::cell_at(Point pixel) const</code><br><code>Rect Map::cell_rect(Point cell) const</code><br><code>bool Map::set_tile(const std::string &amp;layer, Point cell, uint8_t tile, uint8_t transform = 0)</code></td><td>Set the cell size from the tileset, since BTMP omits it. An invalid size returns false. Convert between cells and world pixels without clipping to map bounds. To edit a lower-level map, use the existing layer name and an in-bounds cell. Invalid coordinates, layer, or transform return false.</td></tr>
+            <tr><td><code>uint8_t MapLayer::tile_at(Point p)</code><br><code>void MapLayer::draw(Surface &amp;dest, Surface &amp;atlas, Rect viewport, Point destination = {}, const TileFrameMap *frame_ids = nullptr)</code></td><td>Read an ID at a cell, or zero outside the map. Draw an area described in world pixels, mapping its top left to <code>destination</code>. Supply an optional 256-entry frame map to substitute visual IDs without changing stored tile IDs. The source atlas must live through the draw call.</td></tr>
+          </tbody>
+        </table>
+        <p>Give native maps the same folder and basename as their scene. Define neighbor edges in the map sidecar's <code>connections</code>, with a project-relative destination scene and pixel offset. For return travel, author the reciprocal edge with its offset negated. See <a href="../../32blit-sdk/docs/SDKConventions.md">SDK conventions</a> for the sidecar format and <a href="../../Garden%20Walk/game.cpp">Garden Walk's game source</a> for the crossing logic.</p>
+        <h3>Find a route around solid cells</h3>
+        <pre><code>#include "game_scene.hpp"
+#include "grid_navigation.hpp"
+
+sdk::GridNavigation navigation;
+
+// Rebuild scratch once after a scene load, not for every path request.
+void size_navigation(const sdk::GameScene &amp;game) {
+  const int tile = game.tile_size();
+  const auto pixels = game.map_size();
+  navigation.resize(tile ? pixels.w / tile : 0, tile ? pixels.h / tile : 0);
+}
+
+const std::vector&lt;sdk::RouteCell&gt; &amp;find_route(const sdk::GameScene &amp;game,
+                                               sdk::RouteCell from, sdk::RouteCell to) {
+  return navigation.find(from, to, [&amp;](sdk::RouteCell cell) {
+    return !game.tile_has_property({cell.x, cell.y}, "solid");
+  });
+}</code></pre>
+
+        <h3 id="collision">Continuous and sampled collision</h3>
+        <p class="headers">See <a href="../../32blit-sdk/libs/world/box_collision.hpp"><code>box_collision.hpp</code></a>, <a href="../../32blit-sdk/libs/world/collision_query.hpp"><code>collision_query.hpp</code></a>, <a href="../../32blit-sdk/libs/world/tile_movement.hpp"><code>tile_movement.hpp</code></a>, and <a href="../../32blit-sdk/libs/world/overlap_tracker.hpp"><code>overlap_tracker.hpp</code></a>.</p>
+        <table class="signatures">
+          <thead><tr><th scope="col">Declaration</th><th scope="col">Contract</th></tr></thead>
+          <tbody>
+            <tr><td><code>Box bounds(const Transform2D &amp;position, const BoxCollider2D &amp;collider)</code><br><code>bool overlaps(Box a, Box b)</code><br><code>constexpr CollisionMask collision_bit(uint32_t category)</code></td><td>Construct an axis-aligned box and detect overlap with positive area. Touching alone is not overlap. Collider categories are indices 0-31, not masks or drawing layers. OR category bits to query multiple groups.</td></tr>
+            <tr><td><code>TileMoveResult move_against_tiles(Transform2D &amp;position, const BoxCollider2D &amp;shape, blit::Vec2 delta, std::string_view property = "solid", bool block_edges = true) const</code></td><td><code>GameScene</code> sweeps X then Y, updates the position, and returns <code>moved</code>, <code>hit_x</code>, and <code>hit_y</code>. No map means no movement. It neither resolves initial overlaps nor tests other actors.</td></tr>
+            <tr><td><code>SceneSweepHit sweep(Box moving, blit::Vec2 delta, CollisionMask mask = all_collision_categories, Entity ignore = {}, bool solid_tiles = true)</code></td><td><code>GameScene</code> finds the first contact without moving anything. The result kind is <code>None</code>, <code>Entity</code>, or <code>Tile</code>; contact gives fraction <code>[0, 1]</code> and entry normal. Initial overlap gives fraction zero with a zero normal. Tiles win exact ties; map edges do not block. The mask filters entities only.</td></tr>
+            <tr><td><code>explicit OverlapTracker(World &amp;world)</code><br><code>const std::vector&lt;OverlapEvent&gt; &amp;update(Entity observer, CollisionMask mask = all_collision_categories)</code><br><code>void reset()</code></td><td>Sample a single observer after movement and report <code>Enter</code>, <code>Stay</code>, and <code>Exit</code>. This is not a sweep. Keep the world alive longer than the tracker. Use results before the next update or reset, and check handles before access: an exit can refer to a destroyed entity. Reset after scene replacement.</td></tr>
+          </tbody>
+        </table>
+        <h4>Move a box against solid tiles</h4>
+        <pre><code>sdk::TileMoveResult move_player(sdk::GameScene &amp;game, blit::Vec2 delta) {
+  auto *position = game.position("player");
+  const auto *shape = game.collider("player");
+  if (!position || !shape) return {};
+  return game.move_against_tiles(*position, *shape, delta);
+}</code></pre>
+        <p>Pass the movement requested for this update in pixels, not a velocity. Use <code>hit_x</code> and <code>hit_y</code> to change velocity or play an impact. To check a trigger, sample overlaps after movement instead.</p>
+      </section>
+
+      <section id="ui">
+        <h2>Dialogue and UI</h2>
+        <p class="headers">Include <a href="../../32blit-sdk/libs/game_scene/dialogue_box.hpp"><code>dialogue_box.hpp</code></a> (<a href="../../32blit-sdk/libs/game_scene/dialogue_box.cpp">implementation</a>) or <a href="../../32blit-sdk/libs/game_scene/ui_screen.hpp"><code>ui_screen.hpp</code></a> (<a href="../../32blit-sdk/libs/game_scene/ui_screen.cpp">implementation</a>). These helpers work in screen pixels, independently of the scene camera.</p>
+        <table class="signatures">
+          <thead><tr><th scope="col">Declaration</th><th scope="col">Contract</th></tr></thead>
+          <tbody>
+            <tr><td><code>bool DialogueBox::open(const blit::Rect &amp;bounds, const blit::Font &amp;font, std::initializer_list&lt;std::string_view&gt; pages)</code><br><code>bool DialogueBox::open(const blit::Rect &amp;bounds, const blit::Font &amp;font, const std::vector&lt;std::string_view&gt; &amp;pages)</code></td><td>Copy and lay out the text. Each authored page starts on a fresh display page; long text wraps and can span more pages. Invalid input leaves any current dialogue intact. The source text can go away after the call, but the font's glyph data must remain valid while open.</td></tr>
+            <tr><td><code>bool active() const</code><br><code>AdvanceResult advance()</code><br><code>void close()</code><br><code>void draw(blit::Surface &amp;surface, const blit::Pen &amp;pen) const</code></td><td><code>DialogueBox</code> advances one page per call, returning <code>inactive</code>, <code>next_page</code>, or <code>finished</code>. The last advance closes it. <code>close()</code> dismisses it. Drawing paints clipped text only; game code owns the panel or backdrop, input, and dialogue rules.</td></tr>
+            <tr><td><code>bool UiScreen::load(const std::string &amp;path, const std::filesystem::path &amp;project_root = std::filesystem::path())</code><br><code>void reset_focus()</code><br><code>std::string_view focused_id() const</code></td><td>Load a <code>.ui.json</code> and reset focus. Omit a font in the layout for <code>minimal_font</code>; if the layout names a project-relative <code>.font</code>, pass the project root as the second argument. A bad layout or font preserves the previous screen. Focus only lands on visible, enabled buttons.</td></tr>
+            <tr><td><code>std::string_view update(int dx, int dy, bool accept)</code><br><code>void draw(blit::Surface &amp;surface) const</code></td><td><code>UiScreen</code> takes press edges. It moves focus at most one step, horizontal before vertical, then accepts. The returned activated ID or focused ID is borrowed until successful reload or destruction. The canvas draws centered at authored size, without scaling.</td></tr>
+          </tbody>
+        </table>
+        <p>The game owns menu activation, pausing, and handling widget IDs. In an authored label or button, <code>"wrap": true</code> wraps within the widget's text bounds without changing its size or focus behavior. Larger widget layer values draw earlier; draw order does not change focus order.</p>
+        <h3>Load a menu and show a conversation</h3>
+        <pre><code>#include "game_scene.hpp"
+#include "ui_screen.hpp"
+#include "dialogue_box.hpp"
+
+sdk::UiScreen pause_menu;
+sdk::DialogueBox dialogue;
+
+bool load_menu(const sdk::GameScene &amp;game) {
+  return pause_menu.load(game.project_asset_path("assets/pause.ui.json"),
+                         std::filesystem::u8path(game.project_asset_path(".")));
+}
+
+bool talk_to_guide() {
+  return dialogue.open({16, 180, 288, 40}, blit::minimal_font,
+                       {"The fountain is north of here.", "Use the path by the hedge."});
+}
+
+void update_dialogue(bool accept_pressed) {
+  if (dialogue.active() &amp;&amp; accept_pressed) dialogue.advance();
+}</code></pre>
+        <p>Use a new press after opening the box; do not also advance on the opening press. Call <code>pause_menu.reset_focus()</code> when entering a menu and <code>pause_menu.update(dx, dy, accept)</code> on subsequent menu updates. In <code>render</code>, call <code>pause_menu.draw(blit::screen)</code> when the menu is open, or draw your dialogue panel and call <code>dialogue.draw(blit::screen, blit::Pen(255, 255, 255))</code> while speaking.</p>
+      </section>
+
+      <section id="effects">
+        <h2>Visual effects and audio</h2>
+        <p class="headers">Include <a href="../../32blit-sdk/libs/game_scene/vfx.hpp"><code>vfx.hpp</code></a> (<a href="../../32blit-sdk/libs/game_scene/vfx.cpp">implementation</a>) and <a href="../../32blit-sdk/libs/game_scene/audio_cues.hpp"><code>audio_cues.hpp</code></a> (<a href="../../32blit-sdk/libs/game_scene/audio_cues.cpp">implementation</a>). The <a href="CoreAPI.html">core SDK reference</a> covers the synth voice API.</p>
+        <table class="signatures">
+          <thead><tr><th scope="col">Declaration</th><th scope="col">Contract</th></tr></thead>
+          <tbody>
+            <tr><td><code>bool AudioCues::load(const std::string &amp;path, const GameScene &amp;game)</code><br><code>bool AudioCues::play(std::string_view cue)</code><br><code>const std::string &amp;last_error() const</code></td><td>Load a project-relative <code>.audio.json</code> after opening the scene. Cue names map to project-relative WAVs, preloaded as 22050 Hz mono. A failed load keeps the previous cues. One shared cue channel replaces the previous cue, not synth voices. WAV cues require native SDL audio; standalone Linux does not output them.</td></tr>
+            <tr><td><code>bool Vfx::load(std::string_view path, const GameScene &amp;game)</code><br><code>bool start(uint32_t now, blit::Point position = {})</code><br><code>void update(uint32_t now)</code></td><td>Load a project-relative <code>.vfx.json</code> and preload its art and audio. A failed load keeps the previous effect and playback. Start or restart at a world pixel; zero-time cues fire immediately. Advance with an engine millisecond timestamp so crossed cue times fire even if a draw is skipped.</td></tr>
+            <tr><td><code>void draw(blit::Surface &amp;target, blit::Point view_origin = {}) const</code><br><code>void stop()</code><br><code>bool playing() const</code><br><code>std::string_view name() const</code><br><code>const std::string &amp;last_error() const</code></td><td><code>Vfx</code> draws using the most recent update time. Pass the same camera origin used for the scene. Stop cancels visuals and future cues, but a cue already playing can finish. Keep the effect alive as game state; it owns its resources independently of scene reload. Its name view belongs to the loaded effect.</td></tr>
+          </tbody>
+        </table>
+        <p>Load these assets once on the game thread, not when a frame needs them. A VFX instance plays a single run at a time. Platforms without cue output can load sprite-only effects. See <a href="../../Garden%20Walk/assets/vfx/fountain-pop.vfx.json">the fountain effect</a> and <a href="../../Garden%20Walk/assets/menu.audio.json">the menu cue map</a> for local examples of both formats.</p>
+        <h3>Trigger a loaded effect at a world position</h3>
+        <pre><code>#include "game_scene.hpp"
+#include "vfx.hpp"
+
+sdk::Vfx fountain;
+
+bool load_fountain(const sdk::GameScene &amp;game) {
+  return fountain.load("assets/vfx/fountain-pop.vfx.json", game);
+}
+
+void update_fountain(uint32_t time, bool triggered, blit::Point position) {
+  if (triggered) fountain.start(time, position);
+  fountain.update(time);
+}
+
+void draw_fountain(blit::Point origin) {
+  fountain.draw(blit::screen, origin); // After the world, before the HUD.
+}</code></pre>
+        <h3>Play a menu cue on a press edge</h3>
+        <pre><code>#include "game_scene.hpp"
+#include "audio_cues.hpp"
+
+sdk::AudioCues menu_audio;
+
+// Call after opening the project. Examine last_error() if load fails.
+bool load_menu_audio(const sdk::GameScene &amp;game) {
+  return menu_audio.load("assets/menu.audio.json", game);
+}
+
+// Call for an accepted menu action, not every tick the button is held.
+bool play_menu_confirmation() {
+  return menu_audio.play("menu_confirm");
+}</code></pre>
+      </section>
+
+      <section id="progress">
+        <h2>Save progress</h2>
+        <p class="headers">Include <a href="../../32blit-sdk/libs/game_scene/progress_store.hpp"><code>progress_store.hpp</code></a> in a native scene game (<a href="../../32blit-sdk/libs/game_scene/progress_store.cpp">implementation</a>). For the engine's separate slot API see <a href="../../32blit-sdk/32blit/engine/save.hpp"><code>engine/save.hpp</code></a>.</p>
+        <table class="signatures">
+          <thead><tr><th scope="col">Declaration</th><th scope="col">Contract</th></tr></thead>
+          <tbody>
+            <tr><td><code>ProgressReadResult read_progress(std::string_view filename, std::size_t max_bytes, std::string &amp;payload, std::string &amp;error)</code></td><td>Read bounded data from the HAL save directory, not from project assets. Returns <code>loaded</code>, <code>missing</code>, or <code>error</code>. Missing and error clear the payload; only a failure sets the error.</td></tr>
+            <tr><td><code>bool write_progress(std::string_view filename, std::string_view payload, std::string &amp;error)</code></td><td>Stage and close the complete payload before replacing the existing file. A write failure preserves the previous file. Success does not guarantee durability across power loss.</td></tr>
+          </tbody>
+        </table>
+        <p>Use a portable UTF-8 filename such as <code>checkpoint.txt</code>, with no directory component or Windows device name. Reads and writes are synchronous; call them at save points or in menus. Your game owns the format: include a version, bound the read, validate the contents, and avoid persisting entity handles.</p>
+        <h3>Store and restore a named arrival</h3>
+        <pre><code>#include "game_scene.hpp"
+#include "progress_store.hpp"
+
+bool save_shed_checkpoint(std::string &amp;error) {
+  return sdk::write_progress("checkpoint.txt", "v1:shed", error);
+}
+
+bool restore_checkpoint(sdk::GameScene &amp;game, std::string &amp;error) {
+  std::string payload;
+  switch (sdk::read_progress("checkpoint.txt", 64, payload, error)) {
+    case sdk::ProgressReadResult::missing: return false; // Nothing saved yet.
+    case sdk::ProgressReadResult::error: return false;
+    case sdk::ProgressReadResult::loaded: break;
+  }
+  if (payload != "v1:shed") {
+    error = "Unknown checkpoint format or location.";
+    return false;
+  }
+  if (game.travel("scenes/shed.scene", "player", "from_garden")) return true;
+  error = "Checkpoint arrival could not be loaded.";
+  return false;
+}</code></pre>
+      </section>
+
+      <section id="debug">
+        <h2>Debug tools</h2>
+        <p class="headers">Include <a href="../../32blit-sdk/32blit/32blit.hpp"><code>32blit.hpp</code></a> for logging. The native Debug bridge interface is in <a href="../../32blit-sdk/libs/bridge/bridge.hpp"><code>bridge.hpp</code></a> (<a href="../../32blit-sdk/libs/bridge/bridge.cpp">implementation</a>).</p>
+        <table class="signatures">
+          <thead><tr><th scope="col">Declaration</th><th scope="col">Contract</th></tr></thead>
+          <tbody>
+            <tr><td><code>void blit::debug(std::string message)</code><br><code>int blit::debugf(const char *psFormatString, ...)</code></td><td>Send text through the platform logger. Use the editor's Build / Game Log for a game launched by the editor; a bridge client can receive best-effort log notifications.</td></tr>
+            <tr><td><code>void sdk::bridge_attach(World &amp;world, SceneRuntime *scenes = nullptr)</code></td><td>Attach live registered state in game initialization. Both objects must outlive the simulation. <code>GameScene::open</code> handles this automatically when the bridge is compiled in. Custom runtimes should guard the include and call with <code>BLIT_DEV_BRIDGE</code>.</td></tr>
+          </tbody>
+        </table>
+        <p>The bridge defaults to enabled for native SDL Debug builds; configure <code>BLIT_DEV_BRIDGE=OFF</code> to omit it. It is not linked in Release, handheld, or browser builds. Start a bridge-enabled executable with <code>--bridge 127.0.0.1:6132</code>, or use the editor's <strong>Dev</strong> mode. Connections are IPv4 loopback only.</p>
+        <h3>Inspect a live game from a terminal</h3>
+        <p>After <a href="Guide.html#compiler">building Garden Walk in Debug and installing the Dev CLI</a>, run the first command in the project folder. Run the second in another developer shell. Each <code>step</code> advances one 10 ms simulation update while paused.</p>
+        <pre><code>.\build-windows\Debug\game.exe --bridge 127.0.0.1:6132
+blit console --exec "pause" --exec "get player.Transform2D" --exec "step" --exec "resume"</code></pre>
+        <p>Live edits change the running world, not authored files. Dev can watch authored scenes and rebuild C++; its restart snapshot restores registered World data only, not other game globals, audio, or timers. See <a href="../../32blit-sdk/docs/Tools.md">development tools</a> for watch paths, console actions, and process behavior.</p>
+      </section>
+      <footer><a href="#top">Back to top</a> · <a href="Guide.html">Windows guide</a> · <a href="CoreAPI.html">Core SDK reference</a></footer>
+    </main>
+  </div>
+</body>
+</html>

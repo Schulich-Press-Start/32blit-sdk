@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="An offline guide to the 32blit Scene Workshop Windows kit, Garden Walk, scene authoring, and building your own game.">
+  <title>Windows Guide | 32blit Scene Workshop</title>
+  <link rel="stylesheet" href="workshop.css">
+</head>
+<body id="top">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="layout">
+    <nav class="sidebar" aria-label="Workshop documentation">
+      <p class="site-title">32blit Scene Workshop</p>
+      <ul>
+        <li><a href="Guide.html" aria-current="page">Windows guide</a></li>
+        <li><a href="API.html">Scene API reference</a></li>
+        <li><a href="CoreAPI.html">Core SDK reference</a></li>
+      </ul>
+      <p class="nav-label">Getting started</p>
+      <ul>
+        <li><a href="#start">Quickstart</a></li>
+        <li><a href="#garden">Garden Walk</a></li>
+      </ul>
+      <p class="nav-label">Editor</p>
+      <ul>
+        <li><a href="#editor">Author a scene</a></li>
+        <li><a href="#fonts">Import a bitmap font</a></li>
+        <li><a href="#run">Choose a launch mode</a></li>
+      </ul>
+      <p class="nav-label">Programming</p>
+      <ul>
+        <li><a href="#compiler">Install a compiler and build</a></li>
+        <li><a href="#code">Add a C++ rule</a></li>
+      </ul>
+      <p class="nav-label">Reference</p>
+      <ul>
+        <li><a href="#help">Troubleshoot a project</a></li>
+        <li><a href="API.html#glossary">API glossary</a></li>
+        <li><a href="#reference">Source and local references</a></li>
+      </ul>
+    </nav>
+
+    <main id="main" class="page" tabindex="-1">
+      <header>
+        <p class="eyebrow">32blit Scene Workshop / Windows x64</p>
+        <h1>Windows guide</h1>
+        <p class="lead">Instructions for running Garden Walk, creating a project in the editor, and building a C++ scene game on Windows.</p>
+      </header>
+    <section id="start">
+      <h2>Quickstart: play a game or make a scene</h2>
+      <p>Extract the <strong>entire ZIP</strong> to a writable folder, such as <code>C:\Games\Scene Workshop</code>. Do not run programs from inside the ZIP viewer or move the editor EXE away from its neighbors.</p>
+      <h3>Open Garden Walk</h3>
+      <ol>
+        <li>From File Explorer, run <code>Editor\32blit-editor.exe</code>.</li>
+        <li>Choose <strong>File → Open Project…</strong> and select <code>Garden Walk</code>, the folder that contains <code>blit-project.json</code>.</li>
+        <li>Click <strong>Play</strong>. A separate game window opens with the packaged C++ rules already built in. Click the game window to give it keyboard focus.</li>
+        <li>Close the window or click <strong>Stop</strong> in the editor before switching projects.</li>
+      </ol>
+      <p>To skip the editor, double-click <code>Garden Walk\Runtime\game.exe</code> in File Explorer. Use the editor’s <strong>Play</strong> to try saved edits in the editable project.</p>
+      <h3>Create a project and preview a sprite</h3>
+      <ol>
+        <li>Choose <strong>File → New Project…</strong>, enter <code>My Game</code>, and pick the extracted kit folder as its parent. The editor creates a new child folder, not a copy of Garden Walk.</li>
+        <li>In <strong>Sprites → + → Browse for PNG…</strong>, choose the included <code>32blit-sdk\docs\scene-workshop\Import These PNGs\coin.png</code> or a small PNG of your own. Accept the project copy path and click <strong>Import</strong>. For the coin, set the frame grid to <strong>8 × 8</strong>, choose cell <strong>0</strong>, and add a named clip. For a single-image sprite, the default full-image frame is fine.</li>
+        <li><strong>Save All</strong>, then drag the saved <code>.sprite.json</code> from <strong>Project Files</strong> onto the game rectangle in the <code>scenes/main.scene</code> viewport.</li>
+        <li><strong>Save All → Preview Viewport</strong>. Your image appears. Stop or save and use <strong>Restart Viewport Preview</strong> to check a new placement.</li>
+      </ol>
+      <p class="callout"><strong>What was created?</strong> <code>blit-project.json</code> names the startup scene, <code>registry.json</code> describes available components, <code>scenes/</code> and <code>assets/</code> hold your content, <code>Runtime/</code> holds the generic preview, and <code>game.cpp</code> and the CMake files are the source project. A blank starter scene gives a blank preview until you place art.</p>
+    </section>
+
+    <section id="garden">
+      <h2>Tutorial: explore Garden Walk</h2>
+      <p>Garden Walk is both a playable top-down example and a working source project. The examples below use the default <code>assets/input.bindings</code> in the packaged desktop game.</p>
+      <div class="grid">
+        <figure>
+          <a href="images/garden-editor.png"><img src="images/garden-editor.png" alt="View the full-size Garden Walk editor screenshot, showing its map and authoring panels."></a>
+          <figcaption>The same project in the editor: inspect scene objects, map layers, and authored assets without a running game.</figcaption>
+        </figure>
+        <figure>
+          <a href="images/garden-play.png"><img src="images/garden-play.png" alt="View the full-size Garden Walk gameplay screenshot, showing the pixel-art world and status bar."></a>
+          <figcaption>The running game draws a scrolling world and a fixed instruction bar.</figcaption>
+        </figure>
+      </div>
+      <ol>
+        <li><strong>Walk the garden.</strong> Use <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, the arrow keys, or the controller D-pad. The gardener steps one tile at a time. Walk into a wall to see authored <code>solid</code> tiles block movement while the camera follows you.</li>
+        <li><strong>Trace a route and trigger the fountain.</strong> In the garden press <kbd>Z</kbd> or controller <kbd>A</kbd> to show a route around solid tiles. Stop next to the fountain and press <kbd>Z</kbd>, <kbd>Enter</kbd>, or controller <kbd>A</kbd> to trigger a layered one-shot effect with timed sounds.</li>
+        <li><strong>Try both kinds of travel.</strong> Walk south from the starting position into the shed door, release the direction after arriving, then walk south in the shed to return. Follow the path east out of the garden to reach the connected meadow; return by walking west. In the meadow, use the ford and try the low hedge to compare walkable and solid cells. Watch the animated tile art.</li>
+        <li><strong>Talk to the meadow guide.</strong> Stop beside the guide and press <kbd>Z</kbd>, <kbd>Enter</kbd>, or controller <kbd>A</kbd>. The guide changes the gardener’s coat and delivers several pages of dialogue, including the device’s UTC time when available. Press the same button again to advance; <kbd>X</kbd> or controller <kbd>B</kbd> dismisses the conversation.</li>
+        <li><strong>Save and restore.</strong> Open the pause menu with <kbd>Esc</kbd> or controller <kbd>Start</kbd>; move focus with the arrows or D-pad and activate with <kbd>Enter</kbd> or controller <kbd>A</kbd>. Listen for focus and confirmation cues. Choose <strong>Save checkpoint</strong> in the shed, then relaunch and choose <strong>Restore checkpoint</strong>. It restores the room’s named arrival, not your exact pixel position.</li>
+      </ol>
+      <p>Back in the editor, inspect <code>scenes/main.scene</code>, <code>scenes/shed.scene</code>, and <code>scenes/connected/meadow.scene</code>. Open <code>assets/pause.ui.json</code>, <code>assets/menu.audio.json</code>, and <code>assets/vfx/fountain-pop.vfx.json</code> to see how the menu, sound IDs, and fountain timeline are authored. In <strong>2D Viewport → View → Show Tile Property → solid</strong>, compare collision with the visible art.</p>
+    </section>
+
+    <section id="editor">
+      <h2>How to author a scene</h2>
+      <p><strong>Project Files</strong> routes files to the right workspace: scene and map tabs to <strong>2D Viewport</strong>, PNGs to read-only <strong>Images</strong>, and asset descriptors to their dedicated panels. Open ordinary text files, including <code>game.cpp</code>, CMake files, map sidecars, and input bindings, in <strong>Documents</strong>. A dock’s <strong>+</strong> reopens or moves panels; a panel’s own <strong>+</strong> usually creates an asset or tab. Drag tabs to move them, or drag dividers to resize the workspace.</p>
+      <p>Middle-drag to pan the scene, scroll to zoom, and press <kbd>F</kbd> to frame the selected entity. <strong>View → Grid / Snap</strong> uses world pixels outside map painting. <kbd>Ctrl</kbd>+<kbd>S</kbd> saves the active asset; <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> saves all dirty assets, including inactive tabs. Use <strong>Reload</strong> on clean files changed outside the editor. <strong>Live</strong> is for temporary runtime changes, not asset authoring.</p>
+      <h3>Sprites and animation</h3>
+      <p>Choose <strong>Sprites → +</strong> for a project PNG or browse to import one. External PNGs are copied into the project; internal PNGs stay in place. In <strong>Sheet settings</strong>, set a rectangular frame size that divides the sheet exactly and apply the grid. Pick cells, add a named clip, append or reorder frames, set durations in milliseconds, and choose whether to loop.</p>
+      <p>Save the <code>.sprite.json</code>, then drag that descriptor (not the PNG) into a writable scene with the entity overlay visible. It creates <code>Transform2D</code> and <code>Sprite</code>. The <code>asset</code> field stores a project-relative stem, such as <code>assets/sprite/player</code>; a blank clip uses the default. Change <code>flip_x</code> to mirror the image.</p>
+      <h3>Entities, prefabs, and cameras</h3>
+      <p>Add one object with <strong>Entities → Add Entity</strong>. For repeated setups, use <strong>Prefabs → Add Prefab</strong>, give the prefab components, then select it when creating an entity. Values resolve from instance override to prefab to C++ default; <strong>Reset</strong> removes the local override.</p>
+      <p><code>Transform2D</code> places the object; <code>BoxCollider2D</code> supplies a shape and category. <code>Camera2D</code> uses its transform for a fixed view or follows a reference such as <code>@player</code>. The game must explicitly select the camera and decide how to use a collider.</p>
+      <h3>Tilesets, maps, and collision</h3>
+      <p>Import an atlas in <strong>Tilesets → +</strong> and set a square tile size that divides the PNG. In <strong>2D Viewport → + → New Tilemap</strong>, create a map with the same folder and basename as the scene, such as <code>scenes/main.map</code>. Keep its <code>.map.json</code> sidecar pointing to the right tileset. Map tile IDs are one-based (<code>0</code> is empty); sprite cells start at zero.</p>
+      <p>Click a layer’s <em>name</em> in <strong>Layers</strong> to target it, pick a tile or Eraser in <strong>Tilesets</strong>, and turn on <strong>Paint</strong>. A checkbox only changes editor visibility. Layers with larger numbers draw earlier; a canopy at <code>0</code> can cover a sprite at <code>1</code> and ground at <code>2</code>.</p>
+      <p>Assign tileset properties such as <code>solid</code> by base tile ID. Paint <strong>Solid</strong>, <strong>Walkable</strong>, or <strong>Inherit</strong> for a per-cell override without changing the art. Hidden art can still be solid. Set up frames in <strong>Tile Animation</strong>, then paint the base tile; the displayed frames do not change its properties.</p>
+      <h3>UI, audio, and effects</h3>
+      <p>Open or create a <code>.ui.json</code> layout and use <strong>UI → Add Widget</strong> for panels, labels, and buttons. Set bounds, order, text, and initial focus. The layout owns the IDs and appearance; game code handles button actions. Garden Walk’s pause menu uses a packed <code>.font</code> and wraps a label inside a button.</p>
+      <p>Open a <code>.audio.json</code> file in <strong>Audio</strong>, add or edit a cue, and select a project WAV. Use <strong>Play Preview</strong>, then apply and save. A cue’s ID stays stable if you swap its sound.</p>
+      <p>Open or create a <code>.vfx.json</code> effect in <strong>VFX</strong>. Add sprite cells or clips as layers, set offsets and start times, and bind cue IDs from a saved audio descriptor. Scrub the timeline to inspect art, or use <strong>Play effect</strong> to audition the timed cues too. The game still decides when and where the effect starts.</p>
+      <p class="callout"><strong>Keep paths portable.</strong> Paths in authored data use <code>/</code> and are relative to the project root, not to the containing descriptor. Keep descriptors and their PNGs together when copying a project. Opening a different scene tab does not change the startup scene in <code>blit-project.json</code>.</p>
+    </section>
+
+    <section id="fonts">
+      <h2>How to import and preview a bitmap font</h2>
+      <figure><a href="images/Fonts.png"><img src="images/Fonts.png" alt="Fonts workspace showing the imported font, its 5 by 8 pixel cells, and sample text."></a><figcaption>Inspect a packed font and type sample text in the Fonts workspace.</figcaption></figure>
+      <ol>
+        <li>Put the source PNG inside your project. Copy a sheet from outside the project into <code>assets/</code> first. Use one equal-size cell per glyph, starting at the top-left and reading left to right, then down. The first 96 cells must represent byte values <strong>ASCII 32-127</strong>: put a blank space in the first cell, <code>!</code> in the second, and reserve the last cell for DEL. A 16-column by 6-row sheet of 8&nbsp;×&nbsp;8 cells is 128&nbsp;×&nbsp;48 pixels with no gaps.</li>
+        <li>Choose <strong>File → Import Font...</strong>, or click <strong>Import Font...</strong> in the <strong>Fonts</strong> tab if it is already open. In <strong>Import Bitmap Font</strong>, choose the project file under <strong>PNG sheet</strong>. Set <strong>Frame width / height</strong> to the cell size and <strong>Sheet gap X / Y</strong> to the spacing between cells. The grid starts at the sheet edge, with no outer margin. The sheet must contain whole cells; cells after the first 96 are ignored.</li>
+        <li>Set <strong>Glyph spacing</strong> for extra horizontal advance and <strong>Line spacing</strong> for extra space between lines. Use a transparent background: alpha of 128 or more becomes ink and the source RGB colors are discarded. The game supplies the ink color when it draws the font.</li>
+        <li>Choose a project-relative <strong>Font file</strong> destination, such as <code>assets/font/menu.font</code>, and click <strong>Import</strong> to write the packed <code>.font</code>. The editor opens the new font and makes it available to the UI font picker. Import does not overwrite an existing font.</li>
+        <li>Open an existing <code>.font</code>, such as Garden Walk’s <code>assets/font/garden.font</code>, from <strong>Project Files</strong> to see its glyph grid and type a sample in the <strong>Fonts</strong> preview. To change the glyphs, edit the source PNG and import again to a new destination. The packed font preview is read-only.</li>
+      </ol>
+      <p>Frame dimensions are 1-255 pixels. The frame width plus glyph spacing cannot exceed 255 pixels. Line spacing is 0-255 pixels. If the grid does not fit, check that each dimension equals the total frame widths or heights plus the gaps between them.</p>
+      <p>The editor imports bitmap sheets only, not TTF or OTF. In the UI editor, choose the saved font for your layout; in C++, load it with <a href="API.html#font"><code>sdk::FontAsset</code></a>. To see a layout using a packed font, open Garden Walk’s <code>assets/pause.ui.json</code>.</p>
+    </section>
+
+    <section id="run">
+      <h2>How to choose a launch mode</h2>
+      <dl>
+        <dt>Play: run the packaged game</dt>
+        <dd>Starts the EXE named in <code>windows.play_exe</code>, with no compiler and no build. Garden Walk’s packaged EXE includes its existing C++ rules. In the editor it runs from the project folder and reads saved project data; changing <code>game.cpp</code> does not change that binary. Relaunch after saving data changes.</dd>
+        <dt>Preview Viewport: check authored art without compiling</dt>
+        <dd>Starts the generic player at <code>windows.preview_exe</code>. It loads built-in components, maps, and animations, not your <code>game.cpp</code> or custom components. While it runs, <strong>Restart Viewport Preview</strong> reloads the saved scene by restarting the preview process.</dd>
+        <dt>Build &amp; Run: compile and run your game’s C++</dt>
+        <dd>Uses CMake to configure the project preset, build the <code>game</code> target in Debug, and launch the manifest’s build output. Use this for new game rules and components even if a prebuilt option is visible. A failed build does not fall back to a different executable.</dd>
+        <dt>Dev: watch a Debug build while you edit</dt>
+        <dd>Starts <code>blit dev</code> with build-on-save and the local Debug bridge. It can reload the startup scene and associated map; list additional project-relative dependencies in the manifest’s <code>scene_watch</code> when needed. Initial loading and game rules still live in your code. Stop the watcher before building in its folder from a separate terminal.</dd>
+      </dl>
+      <p><strong>Save All</strong> before launching or restarting. Check <strong>Tools → Build / Game Log</strong> for configure, build, and game output. With a bridge-enabled Debug game, the editor can connect <strong>Live</strong> for inspection and temporary edits. Prebuilt Play and Preview Viewport do not request a bridge.</p>
+    </section>
+
+    <section id="code">
+      <h2>Tutorial: add a C++ game rule</h2>
+      <p>A scene supplies data, not behavior. The starter uses <code>blit_scene_game(game SOURCES game.cpp)</code> to link the desktop scene runtime. The SDK calls <code>init()</code> once, <code>update(time)</code> for simulation, and <code>render(time)</code> for drawing; the timestamp is in milliseconds. Open the project in <code>init()</code>, change runtime state in <code>update()</code>, and draw the world before HUD, UI, or dialogue in <code>render()</code>.</p>
+      <p>Before continuing, <a href="#compiler">set up a compiler</a> and make sure you can build the starter project.</p>
+      <h3>Move an authored sprite</h3>
+      <p>In your starter scene, select the dropped sprite and read its name in <strong>Entities</strong>. In <code>game.cpp</code>, replace the empty <code>update</code> with this function, using that name in place of <code>coin</code>. Save and use <strong>Build &amp; Run</strong>. With the game window focused, hold <kbd>→</kbd>, <kbd>D</kbd>, or D-pad right to move the sprite. This example deliberately has no collision.</p>
+      <pre><code>void update(uint32_t) {
+  if (auto *p = game.position("coin")) {
+    if (sdk::button_down(blit::Button::DPAD_RIGHT)) p-&gt;x += 1.0f;
+  }
+}</code></pre>
+      <p>See the <a href="API.html#loop">complete starter loop</a> for all three callbacks, the <a href="API.html#world">scene reference</a> for entity and component queries, or the <a href="CoreAPI.html">core SDK reference</a> for drawing and timing. The <a href="../../Garden%20Walk/game.cpp">Garden Walk game source</a> uses both layers.</p>
+    </section>
+
+    <section id="compiler">
+      <h2>How to install a compiler and build</h2>
+      <p>Compiler tools are optional for authoring and playing the supplied builds. Install a current <strong>CMake</strong> (at least 3.21, and new enough to recognize your compiler) and one x64 C++ toolchain. You may need internet to install public tooling; the kit contains the SDK source and scene build dependencies. Basic scene builds use PNGs directly: no Python, asset packer, or <code>assets.yml</code> is required.</p>
+      <h3>Recommended: Visual Studio Build Tools (MSVC)</h3>
+      <ol>
+        <li>In the Visual Studio Build Tools Installer select <strong>Desktop development with C++</strong>. Keep the <strong>MSVC x64/x86 build tools</strong> and a <strong>Windows SDK</strong> selected. The full Visual Studio IDE is optional.</li>
+        <li>Install CMake and add it to <code>PATH</code> (or use the workload’s CMake tools if they are available in your developer shell). Open a fresh <strong>Developer PowerShell for Visual Studio</strong> using the x64 developer environment. Check <code>where.exe cl</code> and <code>cmake --version</code>.</li>
+        <li>Use these commands, changing the kit location and project name as needed. Use <code>Garden Walk</code> instead of <code>My Game</code> to build the example.</li>
+      </ol>
+      <pre><code>Set-Location 'C:\Games\Scene Workshop'
+$kit = (Get-Location).Path
+$sdk = Join-Path $kit '32blit-sdk'
+Set-Location "$kit\My Game"
+cmake --preset windows "-D32BLIT_DIR=$sdk" "-DSDL2_DIR=$sdk/vs/sdl"
+cmake --build build-windows --config Debug --target game
+.\build-windows\Debug\game.exe</code></pre>
+      <p>These commands assume the <code>windows</code> preset selects an x64 Visual Studio generator; avoid a <code>CMAKE_GENERATOR</code> override that selects a different build system. For editor builds, launch <code>&amp; "$kit\Editor\32blit-editor.exe"</code> from that same shell so it inherits tool paths. The kit-aware editor finds its sibling SDK unless <code>32BLIT_DIR</code> is set; the command above also records the SDK and SDL paths in the project’s CMake cache.</p>
+      <h3>Alternative: MSYS2 UCRT64 (MinGW GCC)</h3>
+      <p>Install MSYS2 and open the <strong>MSYS2 UCRT64</strong> shell, not plain MSYS or MINGW64. Run <code>pacman -Syu</code>; if asked to close the terminal, reopen UCRT64 and run it again. Install the matching compiler, build tools, and SDL packages:</p>
+      <pre><code>pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,SDL2,SDL2_image,SDL2_net}
+echo "$MSYSTEM"
+which g++ cmake ninja</code></pre>
+      <p>Expect <code>UCRT64</code> and tools under <code>/ucrt64/bin/</code>. Stay in that shell and use a separate directory from any MSVC build:</p>
+      <pre><code>cd '/c/Games/Scene Workshop'
+kit="$PWD"
+sdk="$(cygpath -m "$kit/32blit-sdk")"
+cd "$kit/My Game"
+cmake --preset windows-mingw "-D32BLIT_DIR=$sdk" "-DCMAKE_PREFIX_PATH=$(cygpath -m "$MINGW_PREFIX")"
+cmake --build build-mingw --target game
+./build-mingw/Debug/game.exe</code></pre>
+      <p>To use UCRT64 from the editor, set <code>windows.preset</code> to <code>windows-mingw</code>, <code>windows.build_dir</code> to <code>build-mingw</code>, and <code>windows.exe</code> to <code>build-mingw/Debug/game.exe</code> in <code>blit-project.json</code>. Then launch <code>"$kit/Editor/32blit-editor.exe"</code> from that shell and reopen the project. Do not change <code>play_exe</code> or <code>preview_exe</code> to select a compiler.</p>
+      <h3>Optional: install the Dev CLI</h3>
+      <p>Dev additionally needs Python 3.9+ and the SDK’s <code>blit</code> CLI (not the older <code>32blit</code> asset packer). In Developer PowerShell, with <code>$sdk</code> defined above:</p>
+      <pre><code>py -m pip install -e "$sdk\tools\blit-tools"
+blit --help</code></pre>
+      <p>If installed into a virtual environment, activate it before launching the editor. Otherwise ensure the Python Scripts directory that contains <code>blit.exe</code> is on <code>PATH</code>. Open the editor from the same environment and choose <strong>Dev</strong> instead of <strong>Build &amp; Run</strong>.</p>
+      <h3>Make a shareable Release build</h3>
+      <p>Close the running game, then build and install from the project. With MSVC:</p>
+      <pre><code>cmake --build build-windows --config Release --target game
+cmake --install build-windows --config Release --prefix dist</code></pre>
+      <p>With UCRT64, configure a separate Release directory from the same shell and project:</p>
+      <pre><code>cmake --preset windows-mingw -B build-mingw-release -DCMAKE_BUILD_TYPE=Release "-D32BLIT_DIR=$sdk" "-DCMAKE_PREFIX_PATH=$(cygpath -m "$MINGW_PREFIX")"
+cmake --build build-mingw-release --target game
+cmake --install build-mingw-release --prefix dist</code></pre>
+      <p class="callout"><strong>Share all of <code>dist/bin/</code>.</strong> Keep the EXE, matching runtime DLLs, and sibling <code>data/</code> together, and carry the relevant dependency licenses. Test the installed EXE from outside the source project. Do not redistribute the MSVC Debug runtime. To send an editable project instead, include the manifest, source and CMake files, registry, scenes, assets, and preview runtime if provided.</p>
+    </section>
+
+    <section id="help">
+      <h2>How to troubleshoot a project</h2>
+      <dl>
+        <dt>The editor cannot create a project, or Preview Viewport is missing.</dt>
+        <dd>Extract all files, including <code>Editor/SceneStarter</code>. A generated project needs its copied <code>Runtime/</code> and DLLs for compiler-free preview. Garden Walk uses packaged <strong>Play</strong>; not every project offers both prebuilt modes.</dd>
+        <dt>Play, Preview Viewport, Restart Viewport Preview, or Open Project is unavailable.</dt>
+        <dd>Save or discard pending edits. Stop a running game or Dev watcher and disconnect Live before switching projects. Select the directory containing <code>blit-project.json</code>, not the outer kit or <code>scenes/</code> folder.</dd>
+        <dt>The preview is blank or the sprite does not appear.</dt>
+        <dd>Check that the entity is in the manifest’s startup scene, has both <code>Transform2D</code> and <code>Sprite</code>, and is inside the game rectangle. Check the saved descriptor stem, PNG path, and clip name. Use the build/game log or on-screen diagnostic for a file or scene error. Use <strong>Build &amp; Run</strong> for scenes that need custom components.</dd>
+        <dt>A wall draws but does not block, or an empty-looking cell blocks.</dt>
+        <dd>Inspect the <code>solid</code> overlay, the tile’s base property, and any cell override. Hiding a render layer does not remove its collision. In your own code, make sure movement actually checks solidity; adding a collider or setting a tile flag does not attach movement or physics.</dd>
+        <dt>My C++ change is absent from the running game.</dt>
+        <dd>Use <strong>Build &amp; Run</strong> or run your newly built EXE. Packaged Play and Preview Viewport never compile. After asset changes, save and restart Play, or build the <code>game</code> target again to refresh the standalone build’s staged <code>data/</code>.</dd>
+        <dt>CMake cannot find the compiler, SDK, or SDL.</dt>
+        <dd>Read the first configure error in <strong>Tools → Build / Game Log</strong>. Verify the developer shell and <code>cmake --version</code>, confirm <code>32BLIT_DIR</code> points to the kit’s SDK folder containing <code>32blit-config.cmake</code>, and use the SDL path for your compiler, not the other toolchain’s binaries. If a build directory was configured with another generator or copied from another PC, stop the game, move that generated directory aside, and configure again.</dd>
+        <dt>Windows cannot replace the executable, or the exported game is missing a DLL or data.</dt>
+        <dd>Close all running copies and stop Dev before rebuilding. For distribution, use the whole installed <code>dist/bin/</code> directory; copying only the EXE breaks runtime discovery. Keep an x64 build with its matching runtime DLLs.</dd>
+        <dt>The font imported, but some characters appear in the wrong place.</dt>
+        <dd>Check the <a href="#fonts">sheet grid and ASCII slot order</a>, including blank space at 32, and compare the preview glyphs before assigning the font. Check the cell size and gaps if glyphs are clipped or shifted.</dd>
+      </dl>
+    </section>
+
+    <section id="reference">
+      <h2>Source and local references</h2>
+      <p>All links here point to local files in the extracted kit. Your browser may display Markdown or C++ as plain text, or offer to open it in another program.</p>
+      <ul>
+        <li><a href="API.html">Scene API reference</a>: module glossary, public signatures, lifetimes, platform limits, and examples.</li>
+        <li><a href="CoreAPI.html">Core SDK reference</a>: engine functions for timing, input, graphics, and sound.</li>
+        <li><a href="../../32blit-sdk/editor/README.md">Editor reference</a>: workspace controls, asset formats, and Live inspection.</li>
+        <li><a href="../../32blit-sdk/docs/SDKConventions.md">SDK coding conventions</a> and <a href="../../32blit-sdk/docs/Tools.md">development tools</a>: scene and game-loop usage, file formats, input, and the Debug watcher.</li>
+        <li><a href="../../32blit-sdk/32blit/32blit.hpp">32blit umbrella header</a>, <a href="../../32blit-sdk/libs/game_scene/game_scene.hpp">GameScene declarations</a>, and <a href="../../32blit-sdk/templates/scene-game/game.cpp">scene-game template source</a>: headers and the generated C++ starting point.</li>
+        <li><a href="../../Garden%20Walk/game.cpp">Garden Walk game.cpp</a>, <a href="../../Garden%20Walk/door.hpp">Door component</a>, <a href="../../Garden%20Walk/CMakeLists.txt">build and registry recipe</a>, and <a href="../../Garden%20Walk/assets/input.bindings">default bindings</a>: the example’s rules and integration as shipped.</li>
+        <li><a href="../../32blit-sdk/docs/Pong.md">Pong workshop</a>: an additional scene-first authoring exercise and seven C++ checkpoints.</li>
+      </ul>
+    </section>
+      <footer><a href="#top">Back to top</a> · <a href="API.html">Scene API reference</a> · <a href="CoreAPI.html">Core SDK reference</a></footer>
+    </main>
+  </div>
+</body>
+</html>

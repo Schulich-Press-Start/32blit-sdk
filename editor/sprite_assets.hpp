@@ -9,6 +9,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace editor {
@@ -16,8 +17,11 @@ namespace editor {
   public:
     SpriteAssets(SDL_Renderer *renderer, const std::filesystem::path &root);
     void open(const std::string &path);
+    void request_vfx_sprite(std::string effect_path);
+    using BindVfx = std::function<std::string(const std::string &effect, const std::string &sprite,
+                                              std::string_view clip, unsigned cell)>;
     void draw(const std::function<std::vector<std::string>()> &list_pngs,
-              const std::function<void()> &refresh_files);
+              const std::function<void()> &refresh_files, const BindVfx &bind_vfx);
     const std::string &active_path() const { return active_tab_; }
     bool active_dirty() const;
     bool playing() const;
@@ -43,7 +47,7 @@ namespace editor {
       sdk::SpriteClips descriptor;
       std::optional<std::string> original;
       PreviewImage preview;
-      std::string error, clip;
+      std::string error, clip, vfx_path;
       std::array<char, 128> clip_name{};
       int width = 8, height = 8;
       unsigned cell = 0;
@@ -56,6 +60,8 @@ namespace editor {
     };
 
     void load(const std::string &path, Tab &tab);
+    bool save_tab(const std::string &path, Tab &tab);
+    void draw_vfx_binding(const std::string &path, Tab &tab, const BindVfx &bind_vfx);
     void suggest_draft(std::string image);
     void create();
     void draw_tab(Tab &tab, const std::function<std::vector<std::string>()> &list_pngs);
@@ -68,6 +74,7 @@ namespace editor {
     std::filesystem::path root_;
     std::map<std::string, Tab> tabs_;
     std::string active_tab_, pending_tab_, error_, new_path_, new_image_, new_error_;
+    std::string vfx_request_, new_vfx_path_;
     std::vector<std::string> pngs_;
     bool new_external_ = false;
     bool refresh_pending_ = false;

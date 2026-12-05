@@ -18,9 +18,10 @@ namespace editor {
   }
 
   void TilePreview::load(SDL_Renderer *renderer, const std::filesystem::path &map, const std::filesystem::path &atlas,
-                         std::string_view transparent, int tile_size) {
+                         std::string_view transparent, int tile_size, std::vector<sdk::TileAnimation> animations) {
     error_.clear();
     atlas_ = {};
+    animations_.clear();
     if(!map_) {
       if(map.empty()) { error_ = "Map file is missing or outside the project."; return; }
       original_ = read_asset(map);
@@ -40,7 +41,10 @@ namespace editor {
     if(!tile_count()) {
       error_ = "Atlas must contain at most 256 whole square cells of the selected size: " + atlas.filename().u8string();
       atlas_ = {};
-    }
+    } else if(!sdk::tile_animations_fit_atlas(animations, tile_count())) {
+      error_ = "A tile animation uses a cell outside the PNG atlas: " + atlas.filename().u8string();
+      atlas_ = {};
+    } else animations_ = std::move(animations);
   }
 
   void TilePreview::append_layer(const std::string &name) {
@@ -76,9 +80,13 @@ namespace editor {
     }
   }
 
+  bool TilePreview::unchanged(const std::filesystem::path &path) const {
+    return map_ && read_asset(path) == original_;
+  }
+
   bool TilePreview::save(const std::filesystem::path &path, std::string &error) {
     try {
-      if(!map_ || read_asset(path) != original_) throw std::runtime_error("Map changed on disk; reload before saving.");
+      if(!unchanged(path)) throw std::runtime_error("Map changed on disk; reload before saving.");
       auto output = blit::write_map(*map_);
       if(output.empty() || output.size() > 16 * 1024 * 1024) throw std::runtime_error("Cannot serialize native map.");
       auto directory = path;
@@ -93,7 +101,7 @@ namespace editor {
       out.write(reinterpret_cast<const char *>(output.data()), static_cast<std::streamsize>(output.size()));
       out.close();
       if(!out) throw std::runtime_error("Could not write staged map.");
-      if(read_asset(path) != original_) throw std::runtime_error("Map changed on disk; reload before saving.");
+      if(!unchanged(path)) throw std::runtime_error("Map changed on disk; reload before saving.");
       std::filesystem::rename(staged, path);
       original_ = std::move(output);
       error.clear();
@@ -102,18 +110,28 @@ namespace editor {
   }
 
   void TilePreview::draw_layer(ImDrawList &draw, const blit::MapLayer &layer, ImVec2 top, ImVec2 bottom,
-                               double x, double y, double zoom) const {
-    this->draw(draw, top, bottom, x, y, zoom, &layer, nullptr);
+                               double x, double y, double zoom, const blit::TileFrameMap *frame_ids) const {
+    this->draw(draw, top, bottom, x, y, zoom, &layer, frame_ids, nullptr, false);
   }
 
-  void TilePreview::draw_property(ImDrawList &draw, const std::bitset<256> *property, ImVec2 top, ImVec2 bottom,
-                                  double x, double y, double zoom) const {
-    if(property && property->any()) this->draw(draw, top, bottom, x, y, zoom, nullptr, property);
+  void TilePreview::draw_tile(ImDrawList &draw, uint8_t tile, ImVec2 min, ImVec2 max, ImU32 tint) const {
+    if(!map_ || !atlas_.texture || !tile || tile > tile_count()) return;
+    const int size = map_->tile_size(), columns = atlas_.width / size;
+    const int sx = (tile - 1) % columns * size, sy = (tile - 1) / columns * size;
+    draw.AddImage(reinterpret_cast<ImTextureID>(atlas_.texture.get()), min, max,
+                  {float(sx) / atlas_.width, float(sy) / atlas_.height},
+                  {float(sx + size) / atlas_.width, float(sy + size) / atlas_.height}, tint);
+  }
+
+  void TilePreview::draw_property(ImDrawList &draw, const sdk::TilesetDescriptor::Assignments *property, bool solid,
+                                  ImVec2 top, ImVec2 bottom, double x, double y, double zoom) const {
+    if(solid || (property && property->any())) this->draw(draw, top, bottom, x, y, zoom, nullptr, nullptr, property, solid);
   }
 
   void TilePreview::draw(ImDrawList &draw, ImVec2 top, ImVec2 bottom, double x, double y, double zoom,
-                         const blit::MapLayer *layer, const std::bitset<256> *property) const {
-    if(!atlas_.texture) return;
+                         const blit::MapLayer *layer, const blit::TileFrameMap *frame_ids,
+                         const sdk::TilesetDescriptor::Assignments *property, bool solid) const {
+    if(!map_ || (layer && !atlas_.texture)) return;
     const ImVec2 center((top.x + bottom.x) * .5f, (top.y + bottom.y) * .5f);
     const auto pos = [&](double px, double py) {
       return ImVec2(float(center.x + (px - x) * zoom), float(center.y + (py - y) * zoom));
@@ -136,8 +154,9 @@ namespace editor {
       for(int row = first; row < last; ++row) {
         auto index = row * map_->bounds.w + left;
         for(int col = left; col < right; ++col, ++index) {
-          const int tile = int(layer->tiles[index]) - 1;
-          if(tile < 0 || tile >= tile_count) continue;
+          const auto base = layer->tiles[index];
+          if(!base || base > tile_count) continue;
+          const int tile = (frame_ids ? (*frame_ids)[base] : base) - 1;
           const auto a = pos(col * tile_size, row * tile_size);
           const auto b = pos((col + 1) * tile_size, (row + 1) * tile_size);
           const int sx = (tile % columns) * tile_size, sy = (tile / columns) * tile_size;
@@ -156,6 +175,11 @@ namespace editor {
       return;
     }
     const auto matches = [&](int index) {
+      if(solid) {
+        const auto value = sdk::solid_override_at(solid_overrides_, index);
+        if(value != sdk::SolidOverride::Inherit) return value == sdk::SolidOverride::Solid;
+      }
+      if(!property) return false;
       for(const auto &entry : map_->layers) {
         const auto id = entry.second.tiles[index];
         if(id && id <= tile_count && (*property)[id]) return true;

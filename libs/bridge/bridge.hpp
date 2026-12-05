@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 
 namespace sdk {
   class World;
@@ -31,7 +32,8 @@ namespace sdk {
     bool enabled();
     /// Simulation-thread startup: restore (if requested) before listening.
     bool after_init();
-    Tick poll(const Info &info);
+    /// Simulation-thread poll. Replace the sampled SDL button state only if an override is active.
+    Tick poll(const Info &info, uint32_t &buttons);
     /// Simulation thread only. Logs are limited to 4096 bytes; clients with
     /// pending output (or a reply being written) may miss log events.
     void log(const char *message);

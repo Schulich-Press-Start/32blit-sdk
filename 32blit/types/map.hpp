@@ -30,7 +30,8 @@ namespace blit {
     uint8_t transform_at(blit::Point p);
 
     // Draw tiles intersecting the world-space viewport, mapping its origin to destination.
-    void draw(Surface &dest, Surface &atlas, Rect viewport, Point destination = {});
+    // Optionally remap one-based tile IDs through a 256-entry visual frame table.
+    void draw(Surface &dest, Surface &atlas, Rect viewport, Point destination = {}, const TileFrameMap *frame_ids = nullptr);
     void mipmap_texture_span(blit::Surface *dest, blit::Point s, uint16_t c, blit::Surface *sprites, Vec2 swc, Vec2 ewc);
     void texture_span(blit::Surface *dest, blit::Point s, uint16_t c, blit::Surface *sprites, Vec2 swc, Vec2 ewc, uint8_t mipmap_index = 0);
 
@@ -78,7 +79,7 @@ namespace blit {
   std::string_view tiled_map_path(std::string_view generated_scene);
 }
 
-inline void blit::MapLayer::draw(Surface &dest, Surface &atlas, Rect viewport, Point destination) {
+inline void blit::MapLayer::draw(Surface &dest, Surface &atlas, Rect viewport, Point destination, const TileFrameMap *frame_ids) {
   const int size = map->tile_size();
   const int count = atlas_tile_count(atlas.bounds.w, atlas.bounds.h, size);
   if(!count || viewport.empty()) return;
@@ -93,7 +94,9 @@ inline void blit::MapLayer::draw(Surface &dest, Surface &atlas, Rect viewport, P
     for(int y = first.y; y <= last.y; ++y) {
       for(int x = first.x; x <= last.x; ++x) {
         const Point cell(x, y);
-        const int id = tile_at(cell) - 1;
+        const auto base = tile_at(cell);
+        if(!base || base > count) continue;
+        const int id = (frame_ids ? (*frame_ids)[base] : base) - 1;
         if(id < 0 || id >= count) continue;
         // BTMP stores horizontal/vertical/swap in bits 2/1/0; Surface uses 0/1/2.
         const auto bits = transform_at(cell);

@@ -1,0 +1,7 @@
+{
+  "name": "3D Workshop",
+  "scene": "scenes/workshop.scene",
+  "registry": "registry.json",
+  "windows": {"preview_exe": "Runtime/game.exe"},
+  "linux": {"preview_exe": "Runtime/game"}
+}

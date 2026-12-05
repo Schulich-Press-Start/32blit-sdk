@@ -27,6 +27,7 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace sdk::dev_bridge {
@@ -178,6 +179,7 @@ namespace sdk::dev_bridge {
     std::array<Client, client_limit> clients;
     size_t next_client = 0;
     bool listening = false, paused = false, attach_failed = false, poll_error_reported = false;
+    std::optional<uint32_t> held_buttons;
     World *world = nullptr;
     SceneRuntime *scenes = nullptr;
     std::unique_ptr<Workspace> workspace;
@@ -302,8 +304,8 @@ namespace sdk::dev_bridge {
         std::memcpy(&value, data, sizeof(value));
         if(world->alive(value)) out.number(value.index());
         else out.append("null");
-      } else if(field.type == FieldType::String) {
-        out.string(bounded_text(data, string_field_size));
+      } else if(const auto capacity = text_field_size(field.type)) {
+        out.string(bounded_text(data, capacity));
       } else {
         if(field.type == FieldType::Float) {
           float value;
@@ -386,12 +388,13 @@ namespace sdk::dev_bridge {
         const auto op = request.op;
         const auto &payload = request.payload;
         const bool takes_text = op == "console" || op == "get" || op == "restore";
-        const bool known = takes_text || op == "hello" || op == "entities" || op == "components" || op == "snapshot" ||
-                           op == "pause" || op == "step" || op == "resume" || op == "stats";
+        const bool takes_mask = op == "buttons";
+        const bool known = takes_text || takes_mask || op == "hello" || op == "entities" || op == "components" ||
+                           op == "snapshot" || op == "pause" || op == "step" || op == "resume" || op == "stats";
         if(!known) {
           error.message = "unknown operation";
-        } else if(takes_text ? payload.kind != json::Kind::String || payload.text.find('\0') != payload.text.npos
-                             : payload.kind != json::Kind::Number || payload.text != "1") {
+        } else if(!takes_mask && (takes_text ? payload.kind != json::Kind::String || payload.text.find('\0') != payload.text.npos
+                                             : payload.kind != json::Kind::Number || payload.text != "1")) {
           error.message = takes_text ? "operation requires a string with no NUL bytes" : "operation requires the number 1";
         } else if(!world && (takes_text || op == "entities" || op == "snapshot")) {
           error.message = "no World attached";
@@ -420,6 +423,11 @@ namespace sdk::dev_bridge {
           } else if(op == "resume") {
             paused = false;
             tick = Tick::Run;
+          } else if(takes_mask) {
+            uint32_t mask;
+            if(payload.kind == json::Kind::Null) held_buttons.reset();
+            else if(payload.unsigned_integer(mask)) held_buttons = mask;
+            else error.message = "buttons require an unsigned 32-bit integer or null";
           } else if(op == "console") {
             Action action;
             if(parse_console(payload.text.data(), action, action_result)) action_result = apply(*world, action, scenes);
@@ -448,6 +456,7 @@ namespace sdk::dev_bridge {
         }
       }
       if(error.message.empty()) {
+        out.append(paused ? ",\"paused\":true" : ",\"paused\":false");
         out.append("}\n");
         if(!out.ok()) error.message = "response exceeds frame limit";
       }
@@ -597,7 +606,7 @@ namespace sdk::dev_bridge {
     return true;
   }
 
-  Tick poll(const Info &info) {
+  Tick poll(const Info &info, uint32_t &buttons) {
     Tick tick = paused ? Tick::Pause : Tick::Run;
     if(!listening) return tick;
 
@@ -654,6 +663,7 @@ namespace sdk::dev_bridge {
       respond(client, info, tick);
       break;
     }
+    if(held_buttons) buttons = *held_buttons;
     return tick;
   }
 
@@ -689,6 +699,7 @@ namespace sdk::dev_bridge {
     winsock_started = false;
 #endif
     listening = paused = attach_failed = poll_error_reported = false;
+    held_buttons.reset();
     next_client = 0;
     world = nullptr;
     scenes = nullptr;

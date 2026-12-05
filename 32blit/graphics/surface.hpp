@@ -111,7 +111,7 @@ namespace blit {
 
   struct Surface {
 
-    uint8_t                        *data;                     // pointer to pixel data (for `rgba` format has pre-multiplied alpha)
+    uint8_t                        *data;                     // pointer to pixel data (RGBA uses straight, unassociated alpha)
     Size                            bounds;                   // size of surface in pixels
 
     Rect                            clip;                     // clipping rectangle for drawing operations

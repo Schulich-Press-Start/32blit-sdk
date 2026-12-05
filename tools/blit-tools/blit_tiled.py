@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Optional, Set
 
 
-_TYPES = {'bool', 'int32', 'uint32', 'float', 'string', 'entity'}
+_TYPES = {'bool', 'int32', 'uint32', 'float', 'string', 'path', 'entity'}
 _PROPERTY_TYPES = {'bool': 'bool', 'int32': 'int', 'uint32': 'int',
-                   'float': 'float', 'string': 'string', 'entity': 'object'}
+                   'float': 'float', 'string': 'string', 'path': 'string', 'entity': 'object'}
 _GEOMETRY = {'$x', '$y', '$width', '$height', '$rotation'}
 _IDENT = re.compile(r'[A-Za-z_][A-Za-z_0-9]*\Z')
 _DECIMAL = re.compile(r'-?[0-9]+\Z')
@@ -215,6 +215,115 @@ def _neutral_layer(element, label):
              f'{label}: unsupported tint or blend mode')
 
 
+def _atlas_cell(tile_id, count, label, *, empty=False):
+    """Use the same source row-major atlas mapping as BTMP and tile flags."""
+    local = _integer(tile_id, -1 if empty else 0, count - 1, label)
+    if local == -1:
+        return 0
+    _require(local < 255, f'{label}: tile ID {local} exceeds the 8-bit runtime limit')
+    return local + 1
+
+
+def _terrain_name(value, label):
+    _require(value and '\x00' not in value, f'{label}: expected a nonempty name')
+    return value
+
+
+def _wang_color(element, count, label):
+    _children(element, ('properties',), label)
+    name = _terrain_name(element.get('name'), label)
+    color = element.get('color', '')
+    # Tiled also writes opaque ARGB colors; the native schema stores RGB only.
+    if re.fullmatch(r'#ff[0-9a-fA-F]{6}', color, re.IGNORECASE):
+        color = '#' + color[3:]
+    _require(re.fullmatch(r'#[0-9a-fA-F]{6}', color),
+             f'{label}: color must be #RRGGBB (or opaque #FFRRGGBB)')
+    return {'name': name, 'color': color.lower(),
+            'cell': _atlas_cell(element.get('tile', '-1'), count, f'{label} representative tile', empty=True)}
+
+
+def _wang_id(text, label):
+    if text is not None and re.fullmatch(r'0x[0-9a-fA-F]{1,8}', text):
+        # Before Tiled 1.5, each slot was a nibble, starting at the low nibble.
+        packed = int(text, 16)
+        return [(packed >> (4 * slot)) & 15 for slot in range(8)]
+    values = text.split(',') if text is not None else []
+    _require(len(values) == 8, f'{label}: wangid must contain exactly eight color IDs')
+    return [_integer(value.strip(), 0, 255, f'{label} wangid slot {slot}')
+            for slot, value in enumerate(values)]
+
+
+def _terrains(tileset, count, label):
+    containers = tileset.findall('wangsets')
+    _require(len(containers) <= 1, f'{label}: duplicate wangsets element')
+    if not containers:
+        return []
+    _children(containers[0], ('wangset',), f'{label} wangsets')
+    result, names = [], set()
+    for element in containers[0]:
+        name = _terrain_name(element.get('name'), f'{label} Wang set')
+        context = f'{label} Wang set {name!r}'
+        _require(name not in names, f'{context}: duplicate set name')
+        names.add(name)
+        _children(element, ('wangcolor', 'wangcornercolor', 'wangedgecolor', 'wangtile', 'properties'), context)
+        modern = element.findall('wangcolor')
+        corners, edges = element.findall('wangcornercolor'), element.findall('wangedgecolor')
+        _require(not (modern and (corners or edges)), f'{context}: cannot mix current and legacy Wang colors')
+        legacy = bool(corners or edges)
+        kind = element.get('type')
+        if kind is None and legacy:
+            kind = 'mixed' if corners and edges else 'corner' if corners else 'edge'
+        _require(kind in ('corner', 'edge', 'mixed'),
+                 f'{context}: unsupported or missing Wang type {kind!r}; expected corner, edge, or mixed')
+        _require(not legacy or kind == 'mixed' or (kind == 'corner' and not edges) or (kind == 'edge' and not corners),
+                 f'{context}: legacy Wang colors disagree with type {kind!r}')
+        colors, color_names, legacy_ids = [], {}, {'wangcornercolor': [0], 'wangedgecolor': [0]}
+        for color_element in element:
+            if color_element.tag not in ('wangcolor', 'wangcornercolor', 'wangedgecolor'):
+                continue
+            color = _wang_color(color_element, count, f'{context} color {len(colors) + 1}')
+            previous = color_names.get(color['name'])
+            if previous is not None:
+                # Old mixed sets had separate edge/corner color tables. Merge
+                # equivalent entries, but never lose distinct named colors.
+                _require(legacy and color == colors[previous - 1] and
+                         previous not in legacy_ids[color_element.tag],
+                         f'{context}: duplicate color name {color["name"]!r}')
+                color_id = previous
+            else:
+                _require(len(colors) < 255, f'{context}: at most 255 Wang colors are supported')
+                colors.append(color)
+                color_id = len(colors)
+                color_names[color['name']] = color_id
+            if legacy:
+                legacy_ids[color_element.tag].append(color_id)
+        tiles, cells = [], set()
+        for tile in element.findall('wangtile'):
+            _children(tile, (), context)
+            cell = _atlas_cell(tile.get('tileid'), count, f'{context} Wang tile')
+            tile_label = f'{context} tile {tile.get("tileid")}'
+            _require(cell not in cells, f'{tile_label}: duplicate tile assignment')
+            cells.add(cell)
+            for flag in ('hflip', 'vflip', 'dflip'):
+                _require(tile.get(flag, '0') in ('0', 'false'),
+                         f'{tile_label}: transformed legacy Wang tiles are unsupported; assign the untransformed art')
+            signature = _wang_id(tile.get('wangid'), tile_label)
+            for slot, color_id in enumerate(signature):
+                active = kind == 'mixed' or slot % 2 == (1 if kind == 'corner' else 0)
+                _require(active or color_id == 0,
+                         f'{tile_label}: {kind} wangid slot {slot} must be zero')
+                if legacy:
+                    ids = legacy_ids['wangcornercolor' if slot % 2 else 'wangedgecolor']
+                    _require(color_id < len(ids), f'{tile_label}: wangid slot {slot} references undefined color {color_id}')
+                    signature[slot] = ids[color_id]
+                else:
+                    _require(color_id <= len(colors), f'{tile_label}: wangid slot {slot} references undefined color {color_id}')
+            tiles.append({'cell': cell, 'colors': signature})
+        representative = _atlas_cell(element.get('tile', '-1'), count, f'{context} representative tile', empty=True)
+        result.append({'name': name, 'kind': kind, 'cell': representative, 'colors': colors, 'tiles': tiles})
+    return result
+
+
 def _atlas(project, tmx, root, flags):
     tilesets = root.findall('tileset')
     _require(len(tilesets) == 1, 'expected exactly one atlas tileset')
@@ -224,7 +333,9 @@ def _atlas(project, tmx, root, flags):
     if tsx is not None:
         _children(reference, (), 'external tileset reference')
     tileset = _xml(tsx, 'tileset') if tsx is not None else reference
-    _children(tileset, ('image', 'tile', 'properties', 'grid'), 'tileset')
+    _require(tileset.find('terraintypes') is None,
+             'legacy terraintypes are unsupported; open and resave the tileset in Tiled 1.5+ to convert it to Wang sets')
+    _children(tileset, ('image', 'tile', 'properties', 'grid', 'wangsets', 'transformations'), 'tileset')
     images = tileset.findall('image')
     _require(len(images) == 1 and images[0].get('source') and not len(images[0]),
              'tileset must have one external atlas image')
@@ -240,37 +351,80 @@ def _atlas(project, tmx, root, flags):
             _integer(images[0].get(key), expected, expected, f'atlas image {key}')
     image = _inside(project, (tsx or tmx).parent / _relative(images[0].get('source'), allow_parent=True))
     atlas = [image.relative_to(project).as_posix(), images[0].get('trans', '')]
+    terrains = _terrains(tileset, count, str(tsx or tmx))
+    if terrains:
+        _require(count <= 256, 'terrain atlas must contain at most 256 cells (only IDs 1..255 are usable)')
+    transformations = tileset.findall('transformations')
+    _require(len(transformations) <= 1, 'tileset: duplicate transformations element')
+    for transformation in transformations:
+        _children(transformation, (), 'tileset transformations')
+        for key in ('hflip', 'vflip', 'rotate', 'preferuntransformed'):
+            value = transformation.get(key, '0')
+            _require(value in ('0', '1', 'false', 'true'), f'tileset transformations: {key} must be a bool')
+            if terrains and key != 'preferuntransformed':
+                _require(value in ('0', 'false'),
+                         f'tileset transformations: automatic Wang {key} variants are unsupported; assign the explicit tile art')
     grids = tileset.findall('grid')
     _require(len(grids) <= 1 and all(grid.get('orientation') == 'orthogonal' for grid in grids),
              'tileset grid must be orthogonal')
     values = [0] * 256  # runtime IDs are one-based; 0 is empty
     labels = dict(flags)
     seen = set()
+    native_properties, assignments, animations, animation_names = set(labels), {}, [], set()
     for tile in tileset.findall('tile'):
         tile_id = _integer(tile.get('id'), 0, count - 1, 'tileset tile id')
         _require(tile_id not in seen, f'duplicate tileset tile id {tile_id}')
         seen.add(tile_id)
         label = f'{tsx or tmx}: tileset tile {tile_id}'
-        _children(tile, ('properties',), label)
+        _require('terrain' not in tile.attrib,
+                 f'{label}: legacy terrain attributes are unsupported; convert them to Wang sets in Tiled')
+        _children(tile, ('properties', 'animation'), label)
+        animation = tile.findall('animation')
+        _require(len(animation) <= 1, f'{label}: duplicate animation element')
+        if animation:
+            _require(count <= 256, f'{label}: animated atlas must contain at most 256 cells')
+            _children(animation[0], ('frame',), f'{label} animation')
+            _require(1 <= len(animation[0]) <= 1024, f'{label}: animation needs 1..1024 frames')
+            animation_name = tile.get('class') or tile.get('type') or f'tile_{tile_id}'
+            _terrain_name(animation_name, f'{label} animation')
+            _require(animation_name not in animation_names, f'{label}: duplicate animation name {animation_name!r}')
+            animation_names.add(animation_name)
+            frames = []
+            for frame in animation[0]:
+                _children(frame, (), f'{label} animation frame')
+                frames.append({'cell': _atlas_cell(frame.get('tileid'), count, f'{label} animation frame'),
+                               'duration_ms': _integer(frame.get('duration'), 1, 60000, f'{label} frame duration')})
+            animations.append({'name': animation_name, 'cell': _atlas_cell(str(tile_id), count, label), 'frames': frames})
         properties = tile.findall('properties')
         _require(len(properties) <= 1, f'{label}: duplicate properties element')
-        if not properties:
-            continue
         seen_flags = set()
-        for prop in properties[0]:
+        for prop in properties[0] if properties else ():
             name = prop.get('name')
-            if name not in labels:
+            if name not in labels and prop.get('type') != 'bool':
                 continue
+            _terrain_name(name, f'{label} property')
             _require(name not in seen_flags, f'{label}: duplicate flag {name!r}')
             seen_flags.add(name)
             raw = prop.get('value', prop.text or '')
             _require(prop.tag == 'property' and not len(prop) and prop.get('type') == 'bool' and
                      raw in ('true', 'false', '1', '0'), f'{label}: {name!r} must be a bool')
-            _require(tile_id < 255, f'{label}: {name!r} exceeds the 8-bit runtime limit')
+            cell = _atlas_cell(str(tile_id), count, f'{label} flag {name!r}')
+            native_properties.add(name)
             if raw in ('true', '1'):
-                values[tile_id + 1] |= 1 << labels[name]
+                assignments.setdefault(str(cell), {})[name] = True
+                if name in labels:
+                    values[cell] |= 1 << labels[name]
     _require(first + count - 1 <= 0x0FFFFFFF, 'tileset GIDs overlap transform flags')
-    return first, count, tsx, struct.pack('<4sQ256I', b'BTP1', _flag_schema(flags), *values), atlas
+    descriptor = {'image': atlas[0], 'tile_size': 8, 'properties': sorted(native_properties)}
+    if atlas[1]:
+        descriptor['transparent'] = atlas[1]
+    if assignments:
+        descriptor['tiles'] = assignments
+    if terrains:
+        descriptor['terrains'] = terrains
+    if animations:
+        descriptor['animations'] = animations
+    return first, count, tsx, struct.pack('<4sQ256I', b'BTP1', _flag_schema(flags), *values), atlas, descriptor
 
 
 def _gids(data, count, label):
@@ -319,9 +473,7 @@ def _pack_layer(layer, name, encoded, width, height, first, tile_count, order):
         tile, flags = gid & 0x0FFFFFFF, gid >> 29
         if tile:
             _require(first <= tile < first + tile_count, f'{name}: tile GID {tile} outside atlas')
-            local = tile - first + 1
-            _require(local <= 255, f'{name}: tile GID {tile} exceeds the 8-bit runtime limit')
-            tiles[index] = local
+            tiles[index] = _atlas_cell(str(tile - first), tile_count, f'{name} tile GID {tile}')
             # Tiled swaps axes before flipping; Map swaps after flipping.
             transforms[index] = (1 | ((flags & 2) << 1) | ((flags & 4) >> 1)) if flags & 1 else flags
         else:
@@ -348,7 +500,7 @@ def _short_string(value, label):
 
 
 def _default_text(kind, value, label):
-    types = {'bool': (bool,), 'string': (str,), 'float': (int, float)}.get(kind, (int,))
+    types = {'bool': (bool,), 'string': (str,), 'path': (str,), 'float': (int, float)}.get(kind, (int,))
     _require(type(value) in types, f'{label}: expected a {kind} default')
     if kind == 'bool':
         return 'true' if value else 'false'
@@ -358,6 +510,12 @@ def _default_text(kind, value, label):
 def _scalar(kind, text, label, keys, geometry=False):
     if kind == 'string':
         return _short_string(text, label)
+    if kind == 'path':
+        _require(len(text.encode('utf-8')) < 64, f'{label}: path too long (max 63 UTF-8 bytes)')
+        _require(not text or (not any(ord(c) < 32 or ord(c) == 127 or c in '\\:' for c in text)
+                              and all(part not in ('', '.', '..') for part in text.split('/'))),
+                 f'{label}: expected a project-relative path using /')
+        return _quoted(text)
     if kind == 'bool':
         _require(text in ('true', 'false', '1', '0'), f'{label}: invalid bool')
         return 'true' if text in ('true', '1') else 'false'
@@ -456,7 +614,7 @@ def _compile(project, source, tmx, classes, registry, flags):
     width = _integer(root.get('width'), 1, 0xFFFF, 'map width')
     height = _integer(root.get('height'), 1, 0xFFFF, 'map height')
     _require(width * height <= 0x7FFFFFFF, 'map exceeds signed engine tile index range')
-    first, tile_count, tsx, tile_props, atlas = _atlas(project, tmx, root, flags)
+    first, tile_count, tsx, tile_props, atlas, descriptor = _atlas(project, tmx, root, flags)
     layer_count = len(root.findall('layer'))
     _require(layer_count, 'expected at least one tile layer')
     _require(layer_count <= 0xFFFF, 'too many tile layers')
@@ -489,7 +647,7 @@ def _compile(project, source, tmx, classes, registry, flags):
     for obj, key, label in objects:
         lines.extend(_entity(obj, key, label, keys, classes, registry))
     packed = struct.pack('<4sHHHH', b'BTMP', 2, width, height, layer_count) + b''.join(layers)
-    return packed, lines, tsx, tile_props, atlas
+    return packed, lines, tsx, tile_props, atlas, descriptor
 
 
 def _replace(path, content):
@@ -526,7 +684,7 @@ def import_map(project: Path, source: str, schema: Path, registry: Path,
     schema, registry = schema.resolve(), registry.resolve()
     try:
         classes, components = _contract(schema, registry)
-        packed, lines, tsx, tile_props, atlas = _compile(project, source, tmx, classes, components, _tile_flags(schema))
+        packed, lines, tsx, tile_props, atlas, descriptor = _compile(project, source, tmx, classes, components, _tile_flags(schema))
     except ValueError as exc:
         raise ValueError(f'{source}: {exc}') from exc
     generation = hashlib.sha256(packed)
@@ -535,26 +693,44 @@ def import_map(project: Path, source: str, schema: Path, registry: Path,
     map_name = 'generated/' + source[:-4] + '-' + digest + '.map'
     map_file = _inside(project, project / map_name)
     props_file = _inside(project, project / (map_name + '.props'))
+    descriptor_text = (json.dumps(descriptor, ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode('utf-8')
+    descriptor_digest = hashlib.sha256(descriptor_text).hexdigest()[:32]
+    descriptor_name = 'generated/' + source[:-4] + '-' + descriptor_digest + '.tileset.json'
+    descriptor_file = _inside(project, project / descriptor_name)
+    native_map = scene_file.with_suffix('.map')
+    native_props = Path(str(native_map) + '.props')
+    association_text = (json.dumps({'tileset': descriptor_name}, sort_keys=True, indent=2) + '\n').encode('utf-8')
+    sidecar_file = Path(str(map_file) + '.json')
+    native_sidecar = Path(str(native_map) + '.json')
+    immutable = ((map_file, packed), (props_file, tile_props), (descriptor_file, descriptor_text))
     scene_text = '\n'.join(['scene 1 Tiled', '# blit-map ' + map_name,
                             '# blit-atlas ' + json.dumps([*atlas, source], ensure_ascii=False), *lines, '']).encode('utf-8')
     inputs = {tmx, schema, registry}
     if tsx is not None:
         inputs.add(tsx)
-    outputs = {map_file, props_file, scene_file}
-    _require(len(outputs) == 3 and not (outputs & inputs),
+    outputs = {path for path, _ in immutable} | {sidecar_file, scene_file, native_map, native_props, native_sidecar}
+    _require(len(outputs) == 8 and not (outputs & inputs),
              'generated output conflicts with another import path')
     if depfile is not None:
         depfile = depfile.resolve()
         _require(depfile not in inputs | outputs, 'depfile conflicts with an import path')
         target = dep_target.resolve() if dep_target is not None else scene_file
         dep_text = _dep_word(target) + ': ' + ' '.join(map(_dep_word, sorted(inputs))) + '\n'
-    for path, content in ((map_file, packed), (props_file, tile_props)):
+    # Validate every immutable asset before creating any output. A rejected
+    # import must not leave a new map behind or alter the previously published scene.
+    for path, content in immutable:
         try:
             existing = path.read_bytes()
         except FileNotFoundError:
-            _replace(path, content)
-        else:
-            _require(existing == content, f'content-addressed asset has unexpected contents: {path}')
+            continue
+        _require(existing == content, f'content-addressed asset has unexpected contents: {path}')
+    for path, content in immutable:
+        _replace(path, content)
+    # Native scenes associate maps by basename. Keep the legacy content-addressed
+    # marker for SceneReader consumers, without repacking or duplicating the atlas.
+    for path, content in ((sidecar_file, association_text), (native_map, packed),
+                          (native_props, tile_props), (native_sidecar, association_text)):
+        _replace(path, content)
     if depfile is not None:
         _replace(depfile, dep_text.encode('utf-8'))
     _replace(scene_file, scene_text)

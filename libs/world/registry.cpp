@@ -15,8 +15,9 @@ namespace sdk {
   SDK_COMPONENT(Name, value);
   SDK_COMPONENT(Transform2D, x, y, rotation);
   SDK_COMPONENT(BoxCollider2D, offset_x, offset_y, width, height, category);
-  SDK_COMPONENT(Sprite, asset, clip, offset_x, offset_y, layer);
+  SDK_COMPONENT(Sprite, asset, clip, offset_x, offset_y, layer, flip_x);
   SDK_COMPONENT(Camera2D, clamp_to_map, follow);
+  SDK_COMPONENT(ScreenUi, asset, layer, dim, visible, interactive, modal, menu_toggles);
 
   namespace {
     const ComponentInfo *registry[max_components];
@@ -62,8 +63,20 @@ namespace sdk {
     }
   }
 
+  bool valid_project_relative_path(std::string_view path) {
+    for(unsigned char c : path)
+      if(c < ' ' || c == 127 || c == '\\' || c == ':') return false;
+    for(;;) {
+      const auto slash = path.find('/');
+      const auto part = path.substr(0, slash);
+      if(part.empty() || part == "." || part == "..") return false;
+      if(slash == path.npos) return true;
+      path.remove_prefix(slash + 1);
+    }
+  }
+
   bool parse_value(FieldType type, const char *text, void *dst) {
-    if(!text || !*text || !dst)
+    if(!text || !dst || (!*text && type != FieldType::Path))
       return false;
 
     switch(type) {
@@ -102,15 +115,16 @@ namespace sdk {
         return true;
       }
 
-      case FieldType::String: {
-        const size_t length = strlen(text);
-
-        if(length >= string_field_size)  // no room for the terminator
+      case FieldType::String:
+      case FieldType::Path: {
+        const auto capacity = static_cast<size_t>(text_field_size(type));
+        const std::string_view value(text, strnlen(text, capacity));
+        if(value.size() >= capacity || (type == FieldType::Path && !value.empty() && !valid_project_relative_path(value)))
           return false;
 
         auto chars = static_cast<char *>(dst);
-        memcpy(chars, text, length);
-        memset(chars + length, 0, string_field_size - length);
+        memcpy(chars, text, value.size());
+        memset(chars + value.size(), 0, capacity - value.size());
         return true;
       }
 
@@ -144,6 +158,13 @@ namespace sdk {
         return copy_text(chars, length, buf, cap);
       }
 
+      case FieldType::Path: {
+        const auto *chars = static_cast<const char *>(src);
+        const auto length = static_cast<int>(strnlen(chars, path_field_size));
+        if(length == path_field_size || (length && !valid_project_relative_path({chars, static_cast<size_t>(length)}))) return -1;
+        return copy_text(chars, length, buf, cap);
+      }
+
       case FieldType::Entity: return -1;
     }
 
@@ -158,6 +179,7 @@ namespace sdk {
       case FieldType::Float:  return "float";
       case FieldType::String: return "string";
       case FieldType::Entity: return "entity";
+      case FieldType::Path:   return "path";
     }
 
     return "?";

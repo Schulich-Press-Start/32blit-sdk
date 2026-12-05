@@ -107,11 +107,12 @@ namespace editor {
           if(!text) text = field_on(scene_, sprite_base, index);
           if(text) sdk::parse_value(kind, text, value);
         };
-        load_sprite("asset", sdk::FieldType::String, marker.sprite.asset);
+        load_sprite("asset", sdk::FieldType::Path, marker.sprite.asset);
         load_sprite("clip", sdk::FieldType::String, marker.sprite.clip);
         load_sprite("offset_x", sdk::FieldType::Float, &marker.sprite.offset_x);
         load_sprite("offset_y", sdk::FieldType::Float, &marker.sprite.offset_y);
         load_sprite("layer", sdk::FieldType::Int32, &marker.sprite.layer);
+        load_sprite("flip_x", sdk::FieldType::Bool, &marker.sprite.flip_x);
       }
       markers_.push_back(marker);
     }
@@ -136,8 +137,12 @@ namespace editor {
   }
 
   void ScenePreview::place_sprite(std::string_view stem, float x, float y) {
-    if(stem.empty() || stem.size() >= sdk::string_field_size) {
-      notice_ = "Sprite path is too long for Sprite.asset; shorten the descriptor name or folder.";
+    if(stem.size() >= sdk::path_field_size) {
+      notice_ = "Sprite.asset path is too long (max " + std::to_string(sdk::path_field_size - 1) + " UTF-8 bytes).";
+      return;
+    }
+    if(!sdk::valid_project_relative_path(stem)) {
+      notice_ = "Sprite.asset must be a project-relative path using /.";
       return;
     }
     const sdk::ComponentInfo *sprite = nullptr;
@@ -145,13 +150,13 @@ namespace editor {
       if(std::string_view(sprite->name) == "Sprite") break;
     const auto *transform = scene_.type(transform_);
     const auto *asset = sprite ? sdk::find_field(*sprite, "asset") : nullptr;
-    if(!asset || asset->type != sdk::FieldType::String || !transform || std::string_view(transform->name) != "Transform2D") {
+    if(!asset || asset->type != sdk::FieldType::Path || !transform || std::string_view(transform->name) != "Transform2D") {
       notice_ = "Placing a sprite requires the built-in Transform2D and Sprite components.";
       return;
     }
     std::string base(stem.substr(stem.find_last_of('/') + 1));
     for(char &c : base) if(!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) c = '_';
-    std::string name = base;
+    std::string name = base.substr(0, sdk::string_field_size - 1);
     const auto &objects = scene_.objects();
     for(unsigned n = 2; std::any_of(objects.begin(), objects.end(), [&](const auto &object) {
       return !object.prefab && (name == object.key || name == object.name);
@@ -181,10 +186,14 @@ namespace editor {
     const float width = ImGui::GetContentRegionAvail().x;
     const float height = ImGui::GetContentRegionAvail().y;
     const float inset = ImGui::GetFontSize();
-    if(width <= 2 * inset || height <= 2 * inset) return;
+    if(width <= 2 * inset || height <= 2 * inset) {
+      if(owns_paint_stroke()) finish_paint_stroke();
+      return;
+    }
     const auto top = ImGui::GetCursorScreenPos();
     const ImVec2 bottom(top.x + width, top.y + height);
-    ImGui::InvisibleButton("scene canvas", {width, height}, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
+    ImGui::InvisibleButton("scene canvas", {width, height},
+                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle | ImGuiButtonFlags_MouseButtonRight);
     ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
     const bool hovered = ImGui::IsItemHovered();
     const bool active = ImGui::IsItemActive();
@@ -198,12 +207,14 @@ namespace editor {
     const int world_width = map_only_ && map ? std::max(1, map_size.w) : screen_size_[0];
     const int world_height = map_only_ && map ? std::max(1, map_size.h) : screen_size_[1];
     if(!zoom_ || frame_screen) {
+      if(owns_paint_stroke()) finish_paint_stroke();
       camera_x_ = world_width * .5;
       camera_y_ = world_height * .5;
       zoom_ = std::min((width - 2 * inset) / world_width, (height - 2 * inset) / world_height);
     }
     frame_selection |= !map_only_ && hovered && !io.WantTextInput && ImGui::IsKeyPressed(frame_key, false);
     if(frame_selection) {
+      if(owns_paint_stroke()) finish_paint_stroke();
       const auto marker = std::find_if(markers_.begin(), markers_.end(), [&](const auto &m) { return m.object == selected_; });
       if(marker != markers_.end()) { camera_x_ = marker->x; camera_y_ = marker->y; }
     }
@@ -244,10 +255,11 @@ namespace editor {
       if(!columns || cell / columns >= image.height / asset.frame_height) return {};
       const double x = pos.x + m.sprite.offset_x * zoom_, y = pos.y + m.sprite.offset_y * zoom_;
       const auto sx = cell % columns * asset.frame_width, sy = cell / columns * asset.frame_height;
+      auto u0 = float(sx) / image.width, u1 = float(sx + asset.frame_width) / image.width;
+      if(m.sprite.flip_x) std::swap(u0, u1);
       return {reinterpret_cast<ImTextureID>(image.texture.get()),
               {float(x), float(y)}, {float(x + asset.frame_width * zoom_), float(y + asset.frame_height * zoom_)},
-              {float(sx) / image.width, float(sy) / image.height},
-              {float(sx + asset.frame_width) / image.width, float(sy + asset.frame_height) / image.height}};
+              {u0, float(sy) / image.height}, {u1, float(sy + asset.frame_height) / image.height}};
     };
     const auto in_frame = [&](const SpriteFrame &frame) {
       return frame.texture && frame.min.x < bottom.x && frame.max.x > top.x &&
@@ -280,10 +292,17 @@ namespace editor {
       pan_button_ = ImGuiMouseButton_Left;
     if(!active || (pan_button_ >= 0 && !ImGui::IsMouseDown(pan_button_))) pan_button_ = -1;
     const bool panning = pan_button_ >= 0;
-    if(paint && hovered && !panning && !paint_problem()) {
-      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-      if(active && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-        paint_cell(camera_x_ + (mouse.x - center.x) / zoom_, camera_y_ + (mouse.y - center.y) / zoom_);
+    const bool released = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
+    if(owns_paint_stroke() && (!paint || panning || io.AppFocusLost || paint_problem() ||
+        (!active && !released) || (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && !released)))
+      finish_paint_stroke();
+    const double mouse_x = camera_x_ + (mouse.x - center.x) / zoom_;
+    const double mouse_y = camera_y_ + (mouse.y - center.y) / zoom_;
+    const bool paint_hovered = paint && hovered && !panning && !io.AppFocusLost;
+    paint_input(paint_hovered, paint && !panning, active, released, mouse_x, mouse_y);
+    if(owns_paint_stroke()) {
+      touch_paint_stroke();
+      if(released) finish_paint_stroke();
     }
     if((hovered && pan_modifier) || panning) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
     if(dragging_ == sdk::scene_end) {
@@ -292,6 +311,7 @@ namespace editor {
         camera_y_ -= io.MouseDelta.y / zoom_;
       }
       if(hovered && io.MouseWheel && !panning) {
+        if(owns_paint_stroke()) finish_paint_stroke();
         const double next = std::clamp(zoom_ * std::pow(1.25, io.MouseWheel), .005, 64.0);
         camera_x_ += (io.MousePos.x - center.x) * (1 / zoom_ - 1 / next);
         camera_y_ += (io.MousePos.y - center.y) * (1 / zoom_ - 1 / next);
@@ -325,7 +345,6 @@ namespace editor {
         dragging_ = writable_ && scene_.objects()[selected_].source == 0 ? selected_ : sdk::scene_end;
       }
     }
-    const bool released = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
     const auto delta = ImGui::GetMouseDragDelta();
     const auto marker_world = [&](const Marker &m) {
       double x = m.x, y = m.y;
@@ -365,11 +384,17 @@ namespace editor {
       if(bool(a.tile) != bool(b.tile)) return a.tile != nullptr;
       return a.index < b.index;
     });
+    blit::TileFrameMap tile_frames;
+    const blit::TileFrameMap *frame_ids = nullptr;
+    if(!tiles().animations().empty()) {
+      tile_frames = sdk::tile_animation_frames(tiles().animations(), uint64_t(ImGui::GetTime() * 1000));
+      frame_ids = &tile_frames;
+    }
     for(const auto &item : world_draw_) {
-      if(item.tile) tiles().draw_layer(*draw, *item.tile, top, bottom, camera_x_, camera_y_, zoom_);
+      if(item.tile) tiles().draw_layer(*draw, *item.tile, top, bottom, camera_x_, camera_y_, zoom_, frame_ids);
       else draw->AddImage(item.texture, item.min, item.max, item.uv_min, item.uv_max);
     }
-    tiles().draw_property(*draw, shown_tile_property(), top, bottom, camera_x_, camera_y_, zoom_);
+    tiles().draw_property(*draw, shown_tile_property(), show_solid_overlay(), top, bottom, camera_x_, camera_y_, zoom_);
     const auto origin = project(0, 0);
     const auto bounds = project(world_width, world_height);
     if(show_grid_) {
@@ -383,6 +408,7 @@ namespace editor {
       for(float x = top.x + phase(camera_x_, width); x < bottom.x; x += spacing) draw->AddLine({x, top.y}, {x, bottom.y}, grid);
       for(float y = top.y + phase(camera_y_, height); y < bottom.y; y += spacing) draw->AddLine({top.x, y}, {bottom.x, y}, grid);
     }
+    if(paint_hovered) draw_brush_preview(*draw, top, bottom, mouse_x, mouse_y);
     std::optional<ImVec2> selected_pos;
     float selected_radius = radius;
     if(entities_visible) {

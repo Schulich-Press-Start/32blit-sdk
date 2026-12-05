@@ -6,6 +6,8 @@
 
 namespace blit {
 
+  PointerState pointer{};
+
   /**
    * Return pressed state of a button or buttons.
    *

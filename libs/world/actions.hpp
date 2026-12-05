@@ -9,7 +9,7 @@ namespace sdk {
     ActionType type = ActionType::Set;
     char target[scene_path_size] = {};  ///< Entity name, prefab key, or project-relative scene path.
     char path[48] = {};  ///< Component.Field for set; Component for add/remove; x for spawn.
-    char value[48] = {};  ///< Value for set; y for spawn.
+    char value[path_field_size] = {};  ///< Value for set; y for spawn.
   };
 
   struct Result {

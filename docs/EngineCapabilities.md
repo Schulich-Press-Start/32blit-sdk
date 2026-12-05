@@ -20,6 +20,7 @@ Build reusable primitives, not a module for each reference game. The engine supp
 - [x] **Grid navigation.** `GridNavigation` finds shortest four-direction paths on a uniform-cost grid. The caller chooses the goal and walkability; Garden Walk can trace a path to the fountain around authored `solid` tiles. Separate from the single-lane validator.
 - [x] **Input actions and bindings.** Native SDL games can bind named actions to keyboard scancodes and gamepad buttons. Garden Walk and the platformer read project bindings at launch; games still decide what each action does. Raw `blit::buttons` remains available.
 - [x] **Reusable UI and focus.** `.ui.json` layouts provide editable screen-space panels, labels, and buttons. `UiScreen` draws them and manages directional focus; Garden Walk uses it for its keyboard and controller pause menu. The game owns screen transitions and button behavior.
+- [x] **Paged dialogue.** [`DialogueBox`](SDKConventions.md#dialogue-boxes) wraps and paginates screen-space text, then advances only when the game asks. The game owns the conversation, input, and panel styling.
 - [x] **Authored audio cues.** Assign and preview WAVs in the editor. Garden Walk plays named focus and confirm cues through native SDL; the game decides when to play them.
 - [x] **Save integration.** Bounded reads and staged replacements use the HAL save directory. Garden Walk saves stable checkpoint IDs and restores authored arrivals across scene loads and restarts.
 

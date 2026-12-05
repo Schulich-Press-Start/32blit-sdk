@@ -7,7 +7,9 @@
 #endif
 
 #include "SDL.h"
+#include <algorithm>
 #include <cstdlib>
+#include <cstdio>
 #include <iostream>
 
 #ifndef __EMSCRIPTEN__
@@ -67,6 +69,17 @@ void handle_event(SDL_Event &event) {
 			if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
 				blit_input->handle_focus_lost();
 			}
+      #ifndef __EMSCRIPTEN__
+      else if(event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
+        blit_input->handle_focus_gained();
+      }
+      else if(event.window.event == SDL_WINDOWEVENT_LEAVE) {
+        blit_input->handle_mouse_leave();
+      } else if(event.window.event == SDL_WINDOWEVENT_RESIZED ||
+                event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+        blit_input->refresh_pointer();
+      }
+      #endif
 #ifdef __EMSCRIPTEN__
 			else if (event.window.event == SDL_WINDOWEVENT_RESIZED) {
 				blit_renderer->resize(event.window.data1, event.window.data2);
@@ -80,9 +93,7 @@ void handle_event(SDL_Event &event) {
 			break;
 
 		case SDL_MOUSEMOTION:
-			if (event.motion.state & SDL_BUTTON_LMASK) {
-				blit_input->handle_mouse(SDL_BUTTON_LEFT, event.motion.state & SDL_MOUSEBUTTONDOWN, event.motion.x, event.motion.y);
-			}
+      blit_input->handle_mouse_motion(event.motion.state, event.motion.x, event.motion.y);
 			break;
 
 		case SDL_KEYDOWN: // fall-though
@@ -136,6 +147,9 @@ void handle_event(SDL_Event &event) {
 		default:
 			if(event.type == System::loop_event) {
 				blit_renderer->update(blit_system);
+        #ifndef __EMSCRIPTEN__
+        blit_input->refresh_pointer();
+        #endif
 				blit_system->notify_redraw();
 				blit_renderer->present();
 #ifdef VIDEO_CAPTURE
@@ -196,6 +210,10 @@ static bool parse_panel_size(std::string_view value, char separator) {
 #endif
 
 int main(int argc, char *argv[]) {
+#if !defined(__EMSCRIPTEN__)
+  // Captured editor stdout is a pipe: newline alone does not flush it.
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+#endif
   int x = SDL_WINDOWPOS_UNDEFINED, y = SDL_WINDOWPOS_UNDEFINED;
   bool fullscreen = false;
 #ifdef BLIT_DEV_BRIDGE
@@ -309,11 +327,28 @@ int main(int argc, char *argv[]) {
 		}
 	}
 
+#ifdef _WIN32
+	// Otherwise Windows draws a display-scaled game at 100% and smooth-stretches the
+	// window, blurring every pixel. Aware, the panel keeps whole-pixel scaling.
+	SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+#endif
 	if (SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMECONTROLLER|SDL_INIT_AUDIO) < 0) {
 		std::cerr << "could not initialize SDL2: " << SDL_GetError() << std::endl;
 		return 1;
 	}
 
+	// Open at twice the panel size in display-scaled units, rounded to a whole
+	// multiple of the panel's pixels and kept within the display's usable area.
+	int window_scale = 2;
+#ifdef _WIN32
+	float display_dpi = 0;
+	SDL_Rect usable{};
+	if(SDL_GetDisplayDPI(0, &display_dpi, nullptr, nullptr) == 0 && display_dpi > 0)
+		window_scale = std::max(1, int(2.0f * display_dpi / 96.0f + .5f));
+	if(SDL_GetDisplayUsableBounds(0, &usable) == 0)
+		while(window_scale > 1 && (System::width * window_scale > usable.w || System::height * window_scale > usable.h))
+			--window_scale;
+#endif
 	Uint32 window_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
 	                     (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
 #ifdef __EMSCRIPTEN__
@@ -322,7 +357,7 @@ int main(int argc, char *argv[]) {
 	window = SDL_CreateWindow(
 		metadata_title,
 		x, y,
-		System::width*2, System::height*2,
+		System::width*window_scale, System::height*window_scale,
 		window_flags
 	);
 
@@ -353,11 +388,11 @@ int main(int argc, char *argv[]) {
 #endif
 
   blit_system = new System();
-  blit_input = new Input(blit_system);
 	blit_multiplayer = new Multiplayer(mp_mode, mp_address);
 #ifdef __EMSCRIPTEN__
 	blit_renderer = new Renderer(window, System::width, System::height);
 #endif
+  blit_input = new Input(blit_system, blit_renderer);
 	blit_audio = new Audio();
 
 #ifdef VIDEO_CAPTURE

@@ -348,6 +348,8 @@ namespace blit_linux {
       nullptr,
       // set_framebuffer
       nullptr,
+      // get_wall_clock
+      nullptr,
     };
 
     /// Live state the engine reads (buttons, joystick, tilt...) and the game can set (LED, vibration).

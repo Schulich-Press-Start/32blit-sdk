@@ -2,8 +2,10 @@
 #ifndef __EMSCRIPTEN__
 #include "process.hpp"
 #endif
+#include "../libs/world/render_profile.hpp"
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace editor {
@@ -13,14 +15,17 @@ namespace editor {
     bool loaded() const { return !root_.empty(); }
 #ifndef __EMSCRIPTEN__
     bool build_configured() const { return !target_.empty(); }
-    bool has_scene_preview() const { return !preview_exe_.empty(); }
+    bool has_scene_preview() const { return render_profile_.selected() || !preview_exe_.empty(); }
+    const std::string &scene_preview_executable() const { return preview_exe_; }
+    const std::string &scene_preview_prerequisite() const { return preview_error_; }
     bool has_packaged_game() const { return !play_exe_.empty(); }
     bool active() const { return process_.active(); }
     bool running() const;
     bool scene_preview_running() const;
     enum class Launch { ScenePreview, PackagedGame, Build, Dev };
-    void start(Launch mode, const std::string &address);
+    void start(Launch mode, const std::string &address, std::string_view scene = {});
     void restart_scene_preview();
+    const std::string &preview_scene() const { return preview_scene_; }
     void reconfigure();
     void stop();
     void tick();
@@ -32,10 +37,15 @@ namespace editor {
     const std::string &scene() const { return scene_; }
     const std::string &registry() const { return registry_; }
     const std::vector<std::string> &collision_categories() const { return collision_categories_; }
+    sdk::RenderProfile3D render_profile3d() const { return render_profile_; }
+    // Call only after saving/discarding authoring edits and stopping external processes.
+    void set_render_profile3d(sdk::RenderProfile3D profile);
   private:
+    void load_configuration(const nlohmann::json &config);
     std::filesystem::path root_;
     std::string name_, scene_, registry_, status_;
     std::vector<std::string> collision_categories_;
+    sdk::RenderProfile3D render_profile_;
 #ifndef __EMSCRIPTEN__
     enum class Phase { Idle, Configure, Build, Play, Dev };
     void configure();
@@ -44,7 +54,8 @@ namespace editor {
     Process process_;
     Phase phase_ = Phase::Idle;
     Launch mode_ = Launch::Build;
-    std::string preset_, build_, exe_, play_exe_, preview_exe_, target_, address_, log_;
+    std::string preset_, build_, exe_, play_exe_, preview_exe_, target_, address_, log_, preview_scene_;
+    std::string preview_error_;
     std::vector<std::string> scene_watch_;
     bool ready_ = false;
     bool configure_only_ = false;

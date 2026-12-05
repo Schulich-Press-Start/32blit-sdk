@@ -4,7 +4,7 @@ Open **Project Files → game.cpp** in the editor, or open **`My Game/game.cpp`*
 
 **How to apply the blocks:** Each function has a one-line `//` comment above it explaining its job. Treat the comment and function as one block. **Insert above** means paste before the existing function’s comment. **Replace** or **delete** means select from its comment through its matching closing `}`; leave the next function and its comment alone. Look for a definition such as `void update(`, not a call such as `move_player();`. Use the previous checkpoint link if you need to compare.
 
-Save and build **after the last edit in each checkpoint**; halfway through, functions may still be missing. Use your compiler’s build/run commands or **Build & Run**. **Play Scene** previews the assets but does not run your C++ changes.
+Save and build **after the last edit in each checkpoint**; halfway through, functions may still be missing. Use your compiler’s build/run commands or **Build & Run**. **Preview Viewport** previews the assets but does not run your C++ changes.
 
 ## 1. Clear the game window
 
@@ -36,7 +36,7 @@ void render(uint32_t) {
 
 [Complete checkpoint 1 source](Checkpoints/01-blank/game.cpp).
 
-**Check:** Build and launch your executable: the window is navy, with no court, coins or score. If the court still appears, you launched Play Scene instead of your executable.
+**Check:** Build and launch your executable: the window is navy, with no court, coins or score. If the court still appears, you launched Preview Viewport instead of your executable.
 
 ## 2. Draw your own startup scene
 
@@ -675,7 +675,7 @@ void render(uint32_t time) {
 
 **What changed:** `render()` still draws the court and actors first. It now draws the current score and controls on top, and shows “PRESS Z TO SERVE” only while the ball is waiting. If the scene fails to draw, it leaves the SDK’s error message visible instead of covering it with a scoreboard.
 
-**7c — connect the authored paddles.** Build `game` once so the editor receives the new component schema. Stop the game and reopen `My Game` with **File → Open Project…**. Select the `paddle` prefab, add **PaddleDrive** and leave its fields unchecked (`speed=170`, `computer=false` at runtime). Select the `opponent` instance and override `speed=92`, `computer=true`. Save All. The `player` inherits the defaults. From now on use **Build & Run** or your own executable, not the built-in-only **Play Scene** runner.
+**7c — connect the authored paddles.** Build `game` once so the editor receives the new component schema. Stop the game and reopen `My Game` with **File → Open Project…**. Select the `paddle` prefab, add **PaddleDrive** and leave its fields unchecked (`speed=170`, `computer=false` at runtime). Select the `opponent` instance and override `speed=92`, `computer=true`. Save All. The `player` inherits the defaults. From now on use **Build & Run** or your own executable, not the built-in-only **Preview Viewport** runner.
 
 **What changed:** Both paddle instances inherit keyboard control from the prefab, but the opponent’s overrides give it CPU control at 92 pixels per second. On the next launch the same game code reads those different settings and controls each paddle accordingly.
 
@@ -689,7 +689,7 @@ void render(uint32_t time) {
 
 | Symptom | Check |
 |---|---|
-| Animation works but none of my C++ changes do | **Play Scene** runs the built-in player. Use **Build & Run** or build and launch your own `game` target. |
+| Animation works but none of my C++ changes do | **Preview Viewport** runs the built-in player. Use **Build & Run** or build and launch your own `game` target. |
 | The player reports an unknown component | If you have added `PaddleDrive`, use checkpoint 7's compiled executable, not the generic preview or an earlier checkpoint. |
 | A sprite is missing or a reload fails | Read the file and clip name in the runtime error/Build & Game Log. `Sprite.asset` is a project-relative descriptor stem, e.g. `assets/coin`, without `.sprite.json` or `.png`. The clip name must match exactly. |
 | CMake can't find 32BLIT or SDL | Pass the full extracted `32blit-sdk` path; use matching MSVC or UCRT64 SDL settings. Do not reuse the other compiler's build folder. |

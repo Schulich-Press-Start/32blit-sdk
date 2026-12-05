@@ -2,6 +2,7 @@
 
 #include "32blit.hpp"
 #include "collision_query.hpp"
+#include "screen_ui.hpp"
 #include "tile_movement.hpp"
 
 #include <memory>
@@ -9,6 +10,10 @@
 #include <string_view>
 
 namespace sdk {
+  class ProjectAssets;
+  class SceneDocument;
+  class SceneRuntime;
+  struct SceneError;
   enum class SceneHitKind { None, Entity, Tile };
 
   struct SceneSweepHit {
@@ -22,12 +27,40 @@ namespace sdk {
   class GameScene {
   public:
     explicit GameScene(uint16_t capacity = 256);
+    struct LoadHooks {
+      void *context = nullptr;
+      /// `retained` is what retain/preload kept for this scene when it is loaded from the travel cache, else empty.
+      bool (*prepare)(void *, const SceneDocument &, std::shared_ptr<ProjectAssets>, SceneError &,
+                      std::shared_ptr<const void> retained) = nullptr;
+      void (*finish)(void *, bool, const SceneRuntime *) noexcept = nullptr;
+      bool (*preload)(void *, const SceneDocument &, std::shared_ptr<ProjectAssets>, SceneError &,
+                      std::shared_ptr<const void> &retained, size_t &bytes) = nullptr;
+      /// Return already-prepared CPU ownership for the catalogue cache, without uploading twice.
+      void (*retain)(void *, std::shared_ptr<const void> &retained, size_t &bytes) noexcept = nullptr;
+      bool (*prepare_restore)(void *, const SceneDocument &snapshot, const SceneDocument &catalogue,
+                              std::shared_ptr<ProjectAssets>, SceneError &) = nullptr;
+      /// Opt into eighteen built-ins / 126 reflected fields per entity; 2D workspaces stay unchanged.
+      bool three_d = false;
+    };
+    /// Attach before open; the hook context must outlive the attachment.
+    void set_load_hooks(LoadHooks hooks) noexcept { load_hooks_ = hooks; }
+    SceneRuntime *scene_runtime() const noexcept;
+    const SceneError *last_error() const noexcept;
     ~GameScene();
 
     /// Attach any game-defined component pools to world before calling open() in init().
-    /// Loads the manifest's startup scene. on_loaded runs after each successful scene load.
+    /// Loads startup_scene when supplied, otherwise the manifest scene; on_loaded runs after successful loads.
     /// A failed reload leaves the last playable scene and its assets intact.
-    bool open(void (*on_loaded)() = nullptr);
+    bool open(void (*on_loaded)() = nullptr, std::string_view startup_scene = {});
+    /// Retain validated scene assets/catalogues for fast travel. No entities are created.
+    /// Travel to a retained scene reuses its validated 3D assets without resolving their paths again.
+    /// Returns false if loading fails or the scene exceeds the configured cache budget.
+    bool preload_scene(std::string_view scene);
+    /// Optional retention budget; active scenes and externally held effects are separate.
+    /// Changing it clears retained scenes. Zero disables retention.
+    void set_scene_cache_budget(size_t bytes);
+    size_t cached_scene_bytes() const;
+    std::shared_ptr<ProjectAssets> project_assets() const;
 
     /// Resolve a project-relative asset after open() (also valid in on_loaded).
     /// Returns an absolute UTF-8 path, or an empty string if the path cannot be resolved.
@@ -40,6 +73,14 @@ namespace sdk {
     /// other state is authored by the destination. Failure leaves the current scene intact.
     bool travel(std::string_view scene, std::string_view actor, std::string_view arrival);
 
+    /// Probe an actor's proposed step outside the active map without changing scenes.
+    bool can_cross_map(const char *actor, blit::Point world_point);
+
+    /// Move an actor into the connected scene containing `world_point` in the current map's coordinates.
+    /// The point must be outside this map and inside a neighbor. Solid destination cells block entry.
+    /// Translates the point into the new map before on_loaded. Failure leaves the current scene intact.
+    bool cross_map(std::string_view actor, blit::Point world_point);
+
     /// Draw map layers and sprites together, larger layer numbers first.
     /// At equal numbers, tiles draw first and both types keep their usual order.
     /// Sprite::layer edits take effect on the next draw. Pass the engine timestamp in milliseconds.
@@ -47,22 +88,38 @@ namespace sdk {
     /// Select the screen mode and clear the background in game code. On initial load
     /// failure this displays the diagnostic instead and returns false.
     bool draw(uint32_t time, blit::Point world_origin = {});
+    /// Draw the same scene into a caller-owned surface, with the same world coordinates.
+    bool draw_to(blit::Surface &target, uint32_t time, blit::Point world_origin = {});
 
     /// Find a named Camera2D and resolve its view's top-left using the current screen size.
     /// Uses the followed entity's Transform2D, or the camera's own if that is unavailable.
-    /// With clamp_to_map, each axis is limited to [0, max(0, map size - screen size)]
-    /// when a map is present. Returns false without changing origin if no view is available.
+    /// With clamp_to_map, the camera stays in the map's bounds extended by its connected neighbors.
+    /// Returns false without changing origin if no view is available.
     bool camera_origin(const char *name, blit::Point &origin) const;
+    /// Use an explicit viewport size, for example when drawing to a pixel-art surface.
+    bool camera_origin(const char *name, blit::Size view, blit::Point &origin) const;
     /// Draw through the selected camera. Returns false without drawing if no view is available.
     bool draw_from_camera(uint32_t time, const char *name);
+
+    /// Route input to the scene's ScreenUi layouts, sized to blit::screen. Call once per
+    /// update before world input: skip world input when `consumed`, and pause world
+    /// simulation while `blocks_world`. The game decides what each activated ID does.
+    ScreenUiResult update_ui(const ScreenUiInput &input);
+    /// The same, from this frame's SDK input: D-pad moves, A accepts, MENU toggles.
+    ScreenUiResult update_ui();
+    /// Draw visible ScreenUi layouts over whatever the target already holds.
+    void draw_ui(blit::Surface &target);
+    void draw_ui() { draw_ui(blit::screen); }
 
     /// Return zero size (or zero cell size) if the current scene has no map.
     blit::Size map_size() const;
     int tile_size() const;
-    /// True if any layer at this cell has the authored property. Empty and out-of-map cells are false.
+    /// True if any layer's base atlas cell has the property, except a per-cell solid override wins for "solid".
+    /// Outside the map is false; an empty in-bounds cell can be explicitly solid.
     bool tile_has_property(blit::Point cell, std::string_view name) const;
 
     /// Sweep x then y against the named tile property on any layer. Map edges block by default.
+    /// The "solid" property respects per-cell overrides.
     /// A scene without a tilemap does not move the box; use direct transform edits for free motion.
     TileMoveResult move_against_tiles(Transform2D &position, const BoxCollider2D &shape,
                                      blit::Vec2 delta, std::string_view property = "solid",
@@ -82,6 +139,8 @@ namespace sdk {
 
   private:
     struct Player;
+    size_t scene_cache_budget_ = 2 * 1024 * 1024;
+    LoadHooks load_hooks_;
     std::unique_ptr<Player> player_;
   };
 

@@ -165,7 +165,8 @@ namespace sdk {
       }
       char text[max_value_text];
       const int length = format_value(field.type, data, text, sizeof(text));
-      if(length < 0 || (field.type == FieldType::String && length >= string_field_size)) return false;
+      const auto capacity = text_field_size(field.type);
+      if(length < 0 || (capacity && length >= capacity)) return false;
       out.token({text, static_cast<size_t>(length)});
       return true;
     }
@@ -257,7 +258,8 @@ namespace sdk {
 
   SceneRuntime::SceneRuntime(World &world, SceneLimits limits, SceneReader reader)
     : world_(world), reader_(reader), active_(limits), staging_(limits), snapshot_(limits),
-      bindings_(limits.objects), staging_bindings_(limits.objects), snapshot_keys_(world.capacity()) {}
+      bindings_(limits.objects), staging_bindings_(limits.objects), effective_bindings_(limits.objects),
+      snapshot_keys_(world.capacity()) {}
 
   void SceneDocument::swap(SceneDocument &other) noexcept {
     std::swap(limits_, other.limits_);
@@ -290,6 +292,29 @@ namespace sdk {
     if(!instantiate_scene(world_, staging_, staging_bindings_.data(), staging_bindings_.size(), error)) return false;
     active_.swap(staging_);
     bindings_.swap(staging_bindings_);
+    effective_count_ = active_.objects().size();
+    std::copy_n(bindings_.begin(), effective_count_, effective_bindings_.begin());
+    attempt.success = true;
+    return true;
+  }
+
+  bool SceneRuntime::load(const SceneDocument &catalogue, SceneError &error) {
+    SceneReadAttempt attempt{&reader_};
+    const auto limits = staging_.limits_;
+    const auto path = catalogue.sources_.empty() ? std::string_view{} : catalogue.sources_.front().path;
+    if(catalogue.snapshot_ || catalogue.uses_external_metadata() || catalogue.sources_.empty())
+      return scene_error(error, path, 0, "expected a validated native scene catalogue");
+    if(catalogue.objects_.size() > limits.objects || catalogue.components_.size() > limits.components ||
+       catalogue.fields_.size() > limits.fields || catalogue.sources_.size() > limits.sources)
+      return scene_error(error, path, 0, "cached catalogue exceeds scene limits");
+    staging_.restore_from(catalogue);
+    staging_.limits_ = limits;
+    if(reader_.prepare && !reader_.prepare(reader_.context, staging_, error)) return false;
+    if(!instantiate_scene(world_, staging_, staging_bindings_.data(), staging_bindings_.size(), error)) return false;
+    active_.swap(staging_);
+    bindings_.swap(staging_bindings_);
+    effective_count_ = active_.objects().size();
+    std::copy_n(bindings_.begin(), effective_count_, effective_bindings_.begin());
     attempt.success = true;
     return true;
   }
@@ -304,18 +329,23 @@ namespace sdk {
 
   bool SceneRuntime::restore(std::string_view text, SceneError &error) {
     constexpr std::string_view path = "snapshot.scene";
+    SceneReadAttempt attempt{&reader_};
     if(!read_scene(snapshot_, text, path, {}, error)) return false;
     if(!snapshot_.snapshot()) return scene_error(error, path, 1, "expected a runtime snapshot");
 
     const auto source = snapshot_.snapshot_source();
     const bool new_catalogue = !source.empty() && (active_.sources().empty() || source != active_.sources()[0].path);
-    SceneReadAttempt attempt{new_catalogue ? &reader_ : nullptr};
     if(new_catalogue) {
       if(!read_scene_file(staging_, source, reader_, error)) return false;
       if(staging_.snapshot()) return scene_error(error, source, 1, "expected an authored scene");
-      if(reader_.prepare && !reader_.prepare(reader_.context, staging_, error)) return false;
     }
+    const auto &catalogue = new_catalogue ? staging_ : active_;
+    if(reader_.prepare_restore) {
+      if(!reader_.prepare_restore(reader_.context, snapshot_, catalogue, error)) return false;
+    } else if(reader_.prepare && !reader_.prepare(reader_.context, snapshot_, error)) return false;
     if(!instantiate_scene(world_, snapshot_, staging_bindings_.data(), staging_bindings_.size(), error)) return false;
+    effective_count_ = snapshot_.objects().size();
+    std::copy_n(staging_bindings_.begin(), effective_count_, effective_bindings_.begin());
     if(new_catalogue) active_.swap(staging_);
 
     std::fill(bindings_.begin(), bindings_.end(), Entity{});

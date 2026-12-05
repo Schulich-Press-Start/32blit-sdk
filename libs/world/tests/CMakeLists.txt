@@ -1,6 +1,8 @@
 # Unit tests for sdk::world, built only with -DBLIT_WORLD_TESTS=ON.
 
 include(FetchContent)
+# Reuse the editor/runtime's pinned JSON dependency for descriptor tests only.
+include(${CMAKE_CURRENT_LIST_DIR}/../../game_scene/AssetDependencies.cmake)
 
 # GoogleTest, pinned to a release and checked against its hash.
 FetchContent_Declare(googletest
@@ -14,7 +16,7 @@ set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
 set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
 # match the runtime library MSVC uses for the rest of the build
 set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(googletest)
+FetchContent_MakeAvailable(googletest nlohmann_json)
 
 add_executable(blit_world_tests
 	actions_test.cpp
@@ -25,14 +27,18 @@ add_executable(blit_world_tests
 	map_test.cpp
 	overlap_tracker_test.cpp
 	registry_test.cpp
+	render_profile_test.cpp
 	scene_test.cpp
 	tile_movement_test.cpp
+	terrain_tiles_test.cpp
 	tile_props_test.cpp
 	value_test.cpp
 	world_test.cpp
+	../../../editor/tests/scene_rename_test.cpp
+	../../../editor/scene_rename.cpp
 	../../../32blit/types/map.cpp
 )
-target_link_libraries(blit_world_tests PRIVATE BlitWorld GTest::gtest_main)
+target_link_libraries(blit_world_tests PRIVATE BlitWorld GTest::gtest_main nlohmann_json::nlohmann_json)
 if(WIN32)
 	target_compile_definitions(blit_world_tests PRIVATE WIN32)
 endif()
@@ -45,3 +51,13 @@ gtest_discover_tests(blit_world_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
 add_executable(blit_world_alloc_check no_allocation_check.cpp)
 target_link_libraries(blit_world_alloc_check PRIVATE BlitWorld)
 add_test(NAME NoAllocation.RuntimeWorldOperations COMMAND blit_world_alloc_check)
+
+# Reflection and scene-reference semantics remain CPU-only World coverage.
+add_executable(blit_physics_3d_components_tests
+    physics_3d_components_test.cpp
+    ../physics_3d_components.cpp)
+target_link_libraries(blit_physics_3d_components_tests PRIVATE BlitWorld)
+set_target_properties(blit_physics_3d_components_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME BlitWorld.Physics3DComponents COMMAND blit_physics_3d_components_tests)
+set_tests_properties(BlitWorld.Physics3DComponents PROPERTIES TIMEOUT 120)

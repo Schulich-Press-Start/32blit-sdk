@@ -42,12 +42,24 @@ else()
 endif()
 
 add_subdirectory(../libs/world world)
+if(NOT EMSCRIPTEN)
+  enable_language(C)
+  add_subdirectory(../3rd-party third-party)
+  add_subdirectory(../32blit engine)
+  target_compile_features(BlitEngine PUBLIC cxx_std_17)
+  add_subdirectory(../libs/three_d three-d)
+  include(../libs/game_scene/UiScreen.cmake)
+  blit_ui_screen_target()
+  include(../libs/game_scene/Scene3D.cmake)
+  blit_scene_3d_targets()
+endif()
 
 add_executable(${editor_target}
   main.cpp
   appearance.cpp
   project.cpp
   documents.cpp
+  font_workspace.cpp
   ui_preview.cpp
   scene_canvas.cpp
   scene_preview.cpp
@@ -55,7 +67,9 @@ add_executable(${editor_target}
   tile_preview.cpp
   tileset_assets.cpp
   sprite_assets.cpp
-  ../32blit/types/map.cpp
+  vfx_preview.cpp
+  ../libs/world/three_d_components.cpp
+  ../libs/world/physics_3d_components.cpp
   ${imgui_SOURCE_DIR}/imgui.cpp
   ${imgui_SOURCE_DIR}/imgui_draw.cpp
   ${imgui_SOURCE_DIR}/imgui_tables.cpp
@@ -66,10 +80,11 @@ add_executable(${editor_target}
 )
 target_compile_features(${editor_target} PRIVATE cxx_std_17)
 target_compile_definitions(${editor_target} PRIVATE SDL_MAIN_HANDLED)
-target_include_directories(${editor_target} PRIVATE ${imgui_SOURCE_DIR} ${stb_SOURCE_DIR})
+target_include_directories(${editor_target} PRIVATE ${imgui_SOURCE_DIR} ${stb_SOURCE_DIR} ../libs/game_scene ../32blit)
 target_link_libraries(${editor_target} PRIVATE BlitWorld nlohmann_json::nlohmann_json)
 
 if(EMSCRIPTEN)
+  target_sources(${editor_target} PRIVATE ../libs/game_scene/font_asset.cpp ../32blit/graphics/font.cpp ../32blit/types/map.cpp)
   set(web_shell ${CMAKE_CURRENT_SOURCE_DIR}/web_shell.html)
   set(web_script ${CMAKE_CURRENT_SOURCE_DIR}/web_shell.js)
   set_target_properties(${editor_target} PROPERTIES SUFFIX ".html" LINK_DEPENDS "${web_shell};${web_script}")
@@ -83,8 +98,34 @@ if(EMSCRIPTEN)
     "SHELL:--shell-file \"${web_shell}\"" "SHELL:--pre-js \"${web_script}\""
   )
 else()
-  target_sources(${editor_target} PRIVATE bridge_client.cpp process.cpp)
+  target_link_libraries(${editor_target} PRIVATE BlitUiScreen)
+  target_sources(${editor_target} PRIVATE bridge_client.cpp process.cpp scene_rename.cpp)
+  target_sources(${editor_target} PRIVATE sdk_api.cpp three_d_preview.cpp three_d_documents.cpp project_references.cpp three_d_grid.cpp three_d_rotation.cpp three_d_game_frame.cpp)
+  target_sources(${editor_target} PRIVATE three_d_transform.cpp)
+  target_link_libraries(${editor_target} PRIVATE BlitScene3D BlitObjImport)
   target_link_libraries(${editor_target} PRIVATE ${editor_sdl} Threads::Threads)
+  option(BLIT_EDITOR_TESTS "Build native 3D editor interaction tests" OFF)
+  if(BLIT_EDITOR_TESTS)
+    enable_testing()
+    add_executable(three_d_transform_test tests/three_d_transform_test.cpp three_d_transform.cpp three_d_rotation.cpp
+      ../libs/world/three_d_components.cpp ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp
+      ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
+    target_compile_features(three_d_transform_test PRIVATE cxx_std_17)
+    target_include_directories(three_d_transform_test PRIVATE ${imgui_SOURCE_DIR})
+    target_link_libraries(three_d_transform_test PRIVATE BlitWorld)
+    add_test(NAME Editor3D.TransformInteraction COMMAND three_d_transform_test)
+    add_executable(project_resolution_test tests/project_resolution_test.cpp project.cpp process.cpp
+      ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp
+      ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
+    target_compile_features(project_resolution_test PRIVATE cxx_std_17)
+    target_include_directories(project_resolution_test PRIVATE ${imgui_SOURCE_DIR})
+    target_link_libraries(project_resolution_test PRIVATE BlitWorld nlohmann_json::nlohmann_json Threads::Threads)
+    add_test(NAME Editor.ProjectResolution COMMAND project_resolution_test)
+    add_executable(tile_tools_test tests/tile_tools_test.cpp)
+    target_compile_features(tile_tools_test PRIVATE cxx_std_17)
+    target_link_libraries(tile_tools_test PRIVATE BlitWorld)
+    add_test(NAME Editor.TileTools COMMAND tile_tools_test)
+  endif()
 endif()
 
 if(WIN32)

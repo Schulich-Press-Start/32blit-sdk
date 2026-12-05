@@ -19,10 +19,17 @@ namespace sdk::dev_bridge::json {
     return size;
   }
 
-  enum class Kind { Other, Number, String };
+  enum class Kind { Other, Number, String, Null };
   struct Value {
     Kind kind = Kind::Other;
     std::string_view text;
+
+    bool unsigned_integer(uint32_t &number) const {
+      if(kind != Kind::Number) return false;
+      const auto *end = text.data() + text.size();
+      const auto parsed = std::from_chars(text.data(), end, number);
+      return parsed.ec == std::errc{} && parsed.ptr == end;
+    }
   };
   struct Request {
     uint32_t id = 0;
@@ -47,12 +54,7 @@ namespace sdk::dev_bridge::json {
         Value value;
         if(!read_value(value, 0)) return result;
         if(key == "id") {
-          result.has_id = false;
-          if(++ids == 1 && value.kind == Kind::Number && value.text.front() != '-') {
-            const auto *end = value.text.data() + value.text.size();
-            const auto parsed = std::from_chars(value.text.data(), end, result.id);
-            result.has_id = parsed.ec == std::errc{} && parsed.ptr == end;
-          }
+          result.has_id = ++ids == 1 && value.unsigned_integer(result.id);
         } else if(++ops == 1) {
           result.op = key;
           result.payload = value;
@@ -180,7 +182,9 @@ namespace sdk::dev_bridge::json {
           return string(value.text);
         case 't': return literal("true");
         case 'f': return literal("false");
-        case 'n': return literal("null");
+        case 'n':
+          value.kind = Kind::Null;
+          return literal("null");
         case '{':
         case '[': {
           if(depth == 16) return false;

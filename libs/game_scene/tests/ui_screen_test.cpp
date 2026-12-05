@@ -1,0 +1,340 @@
+#include "ui_screen.hpp"
+#include "world_ui_panel.hpp"
+#include "project_assets.hpp"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <new>
+#include <string>
+#include <vector>
+
+namespace {
+  size_t allocations = 0;
+}
+
+void *operator new(size_t size) {
+  ++allocations;
+  if(auto *memory = std::malloc(size ? size : 1)) return memory;
+  throw std::bad_alloc();
+}
+void *operator new[](size_t size) { return ::operator new(size); }
+void operator delete(void *memory) noexcept { std::free(memory); }
+void operator delete[](void *memory) noexcept { std::free(memory); }
+void operator delete(void *memory, size_t) noexcept { std::free(memory); }
+void operator delete[](void *memory, size_t) noexcept { std::free(memory); }
+
+namespace {
+  using Json = nlohmann::json;
+  namespace fs = std::filesystem;
+  [[noreturn]] void fail(const char *expression, int line) {
+    std::fprintf(stderr, "ui_screen_test.cpp:%d: assertion failed: %s\n", line, expression);
+    std::exit(EXIT_FAILURE);
+  }
+  #define CHECK(expression) do { if(!(expression)) fail(#expression, __LINE__); } while(false)
+
+  Json button(const char *id, int x, int y, int w = 8, int h = 8) {
+    return {{"id",id},{"kind","button"},{"x",x},{"y",y},{"w",w},{"h",h}};
+  }
+  Json layout(std::initializer_list<Json> widgets, int width = 40, int height = 24) {
+    return {{"width",width},{"height",height},{"widgets",std::vector<Json>(widgets)}};
+  }
+
+  struct Project {
+    fs::path root;
+    Project() {
+      const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+      for(unsigned attempt = 0;; ++attempt) {
+        root = fs::temp_directory_path() / ("blit_ui_test_" + std::to_string(stamp) + "_" + std::to_string(attempt));
+        if(fs::create_directory(root)) break;
+      }
+      fs::create_directory(root / "assets");
+    }
+    ~Project() { std::error_code error; fs::remove_all(root, error); }
+    void json(const char *name, const Json &document) {
+      std::ofstream output(root / name, std::ios::binary);
+      output << document.dump();
+      CHECK(bool(output));
+    }
+  };
+
+  void pointer_boundaries_and_capture() {
+    sdk::UiScreen screen;
+    CHECK(screen.canvas_width() == 0 && screen.canvas_height() == 0);
+    CHECK(screen.pointer(0, 0, true).activated.empty());
+    CHECK(screen.load(layout({button("left",2,2), button("right",16,2)}), {}));
+    CHECK(screen.canvas_width() == 40 && screen.canvas_height() == 24);
+    CHECK(screen.focused_id() == "left");
+    auto result = screen.pointer(16, 2, false);
+    CHECK(result.changed && !result.captured && result.activated.empty());
+    CHECK(screen.focused_id() == "right");
+    CHECK(!screen.pointer(16, 2, false).changed);
+    CHECK(!screen.pointer(24, 2, true).captured); // Right boundary is excluded.
+    CHECK(screen.pointer(23, 2, false).activated.empty()); // A press outside cannot drag in.
+    CHECK(screen.pointer(16, 2, true).captured);
+    CHECK(screen.pointer(16, 2, true).activated.empty());
+    result = screen.pointer(23, 9, false);
+    CHECK(result.captured && result.activated == "right");
+    CHECK(screen.pointer(23, 9, false).activated.empty());
+    CHECK(!screen.pointer(23, 10, true).captured); // Bottom boundary is excluded.
+    screen.pointer(23, 10, false);
+
+    CHECK(screen.pointer(2, 2, true).captured);
+    CHECK(screen.pointer(-1, 2, true).captured); // Capture remains owned while cancelled.
+    CHECK(screen.pointer(2, 2, true).activated.empty());
+    result = screen.pointer(2, 2, false);
+    CHECK(result.captured && result.activated.empty()); // Re-entry does not undo cancellation.
+    CHECK(screen.pointer(2, 2, true).captured);
+    result = screen.pointer(16, 2, false);
+    CHECK(result.captured && result.activated.empty()); // Cannot release on another button.
+    CHECK(screen.focused_id() == "right");
+    CHECK(!screen.pointer(40, 0, true).captured);
+    screen.pointer(40, 0, false);
+  }
+
+  void paint_order_disabled_and_canvas_clipping() {
+    auto back = button("back",0,0,12,12);
+    auto front = button("front",0,0,12,12);
+    back["layer"] = 10;
+    front["layer"] = -2; // Existing renderer convention: lower layers paint last.
+    sdk::UiScreen screen;
+    CHECK(screen.load(layout({front,back}), {}));
+    screen.pointer(1,1,true);
+    CHECK(screen.pointer(1,1,false).activated == "front");
+    front["enabled"] = false;
+    CHECK(screen.load(layout({back,front}), {}));
+    CHECK(screen.focused_id() == "back");
+    CHECK(!screen.pointer(1,1,true).captured);
+    CHECK(screen.pointer(1,1,false).activated.empty());
+    front["enabled"] = true;
+    front.erase("layer");
+    back.erase("layer");
+    CHECK(screen.load(layout({back,front}), {}));
+    screen.pointer(1,1,true);
+    CHECK(screen.pointer(1,1,false).activated == "front"); // Equal-layer authored order.
+    CHECK(screen.load(layout({button("partial",-4,-4,8,8),button("off",40,0)}), {}));
+    CHECK(screen.focused_id() == "partial");
+    CHECK(!screen.pointer(-1,0,true).captured);
+    screen.pointer(-1,0,false);
+    CHECK(screen.pointer(0,0,true).captured);
+    CHECK(screen.pointer(0,0,false).activated == "partial");
+    CHECK(screen.update(1,0,true) == "partial"); // Off-canvas buttons are not focusable.
+  }
+
+  void navigation_focus_and_transactional_reload() {
+    auto disabled = button("disabled",8,0);
+    disabled["enabled"] = false;
+    auto document = layout({button("origin",0,0),disabled,button("right",24,0),button("diagonal",8,16)});
+    document["initial_focus"] = "disabled";
+    sdk::UiScreen screen;
+    CHECK(screen.load(document, {}));
+    CHECK(screen.focused_id() == "origin");
+    auto result = screen.navigate(1,1,true);
+    CHECK(result.changed && result.activated == "right"); // Horizontal wins; same lane wins.
+    CHECK(!screen.navigate(1,0,false).changed); // No wrap.
+    CHECK(screen.navigate(0,1,false).changed);
+    CHECK(screen.focused_id() == "diagonal");
+    screen.reset_focus();
+    CHECK(screen.focused_id() == "origin");
+    screen.pointer(0,0,true);
+    result = screen.navigate(1,0,true);
+    CHECK(result.captured && result.activated == "right");
+    CHECK(screen.pointer(0,0,false).activated.empty()); // Navigation cancels an in-flight press.
+
+    screen.pointer(0,0,true);
+    std::string error;
+    auto invalid = document;
+    invalid["width"] = 0;
+    CHECK(!screen.load(invalid, {}, &error) && !error.empty());
+    CHECK(screen.pointer(0,0,false).activated == "origin"); // Failed load preserved capture too.
+    screen.pointer(0,0,true);
+    CHECK(screen.load(document, {}, &error) && error.empty());
+    CHECK(screen.pointer(0,0,false).activated.empty()); // Successful load resets capture.
+    CHECK(screen.load(layout({disabled}), {}));
+    CHECK(screen.focused_id().empty() && screen.update(1,1,true).empty());
+
+    document = layout({button("first",0,0),button("tie1",16,4),button("tie2",16,-4)});
+    CHECK(screen.load(document, {}));
+    CHECK(screen.update(1,0,true) == "tie1"); // Deterministic authored-order distance ties.
+
+    Project project;
+    document["initial_focus"] = "tie2";
+    project.json("assets/menu.ui.json",document);
+    CHECK(screen.load((project.root / "assets/menu.ui.json").u8string(),project.root));
+    CHECK(screen.focused_id() == "tie2" && screen.canvas_width() == 40);
+    document["font"] = "../outside.font";
+    CHECK(!screen.load(document,project.root,&error));
+    CHECK(screen.focused_id() == "tie2");
+    document["font"] = "assets/missing.font";
+    CHECK(!screen.load(document,project.root,&error));
+    CHECK(screen.focused_id() == "tie2");
+  }
+
+  void centered_draw_preserves_destination_state() {
+    sdk::UiScreen screen;
+    auto document = layout({button("button",0,0,8,8)},8,8);
+    CHECK(screen.load(document, {}));
+    std::vector<uint8_t> pixels(16 * 12 * 4, 0);
+    blit::Surface surface(pixels.data(),blit::PixelFormat::RGBA,{16,12});
+    surface.clip = {5,3,3,3};
+    surface.pen = {11,22,33,44};
+    screen.draw(surface);
+    CHECK(surface.clip.x == 5 && surface.clip.y == 3 && surface.clip.w == 3 && surface.clip.h == 3);
+    CHECK(surface.pen.r == 11 && surface.pen.g == 22 && surface.pen.b == 33 && surface.pen.a == 44);
+    CHECK(pixels[(3 * 16 + 5) * 4 + 3] == 255);
+    CHECK(pixels[(3 * 16 + 4) * 4 + 3] == 0);
+    CHECK(pixels[(2 * 16 + 5) * 4 + 3] == 0);
+  }
+
+  void shared_rgba_source_over() {
+    uint8_t pixels[16]{};
+    blit::Surface dest(pixels,blit::PixelFormat::RGBA,{4,1});
+    const blit::Pen red{255,0,0,128}, blue{0,0,255,128}, black{0,0,0,255}, transparent{9,8,7,0};
+    dest.pbf(&red,&dest,0,1);
+    CHECK(pixels[0] == 255 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 128);
+    dest.pbf(&blue,&dest,0,1);
+    CHECK(pixels[0] == 85 && pixels[2] == 170 && pixels[3] == 192);
+    dest.pbf(&transparent,&dest,0,1);
+    CHECK(pixels[0] == 85 && pixels[2] == 170 && pixels[3] == 192);
+    dest.pbf(&black,&dest,0,1);
+    CHECK(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 255);
+    dest.pbf(&red,&dest,0,1);
+    CHECK(pixels[0] == 128 && pixels[3] == 255); // Opaque destination fast path.
+    dest.alpha = 0;
+    dest.pbf(&black,&dest,0,1);
+    CHECK(pixels[0] == 128 && pixels[3] == 255);
+    dest.pbf(&black,&dest,0,0); // Empty spans are harmless.
+
+    uint8_t mask_pixels[]{0,255,128,1};
+    blit::Surface mask(mask_pixels,blit::PixelFormat::M,{4,1});
+    dest.mask = &mask;
+    dest.alpha = 128;
+    for(auto &channel : pixels) channel = 0;
+    dest.pbf(&red,&dest,0,4);
+    CHECK(pixels[3] == 0 && pixels[7] == 64 && pixels[11] == 32 && pixels[15] == 0);
+    CHECK(pixels[4] == 255 && pixels[8] == 255); // Global/mask alpha must not darken straight RGB.
+    dest.alpha = 255;
+    dest.pbf(&black,&dest,3,1);
+    CHECK(pixels[15] == 1); // Small nonzero coverage is not discarded.
+
+    uint8_t source_pixels[]{255,0,0,128, 0,0,255,128, 19,20,21,0, 0,0,0,255};
+    blit::Surface source(source_pixels,blit::PixelFormat::RGBA,{4,1});
+    dest.mask = nullptr;
+    for(auto &channel : pixels) channel = 0;
+    dest.bbf(&source,0,&dest,0,1,1);
+    dest.bbf(&source,1,&dest,0,1,1);
+    CHECK(pixels[0] == 85 && pixels[2] == 170 && pixels[3] == 192);
+    dest.bbf(&source,2,&dest,0,1,1);
+    CHECK(pixels[0] == 85 && pixels[2] == 170 && pixels[3] == 192);
+    dest.bbf(&source,3,&dest,0,1,1);
+    CHECK(pixels[0] == 0 && pixels[2] == 0 && pixels[3] == 255);
+    dest.alpha = 0;
+    dest.bbf(&source,0,&dest,0,1,1);
+    CHECK(pixels[0] == 0 && pixels[3] == 255);
+    dest.alpha = 128;
+    dest.mask = &mask;
+    for(auto &channel : pixels) channel = 0;
+    dest.bbf(&source,0,&dest,0,3,0);
+    CHECK(pixels[3] == 0 && pixels[7] == 64 && pixels[11] == 32);
+
+    uint8_t rgb_pixels[]{255,0,0, 0,0,0};
+    blit::Surface rgb(rgb_pixels,blit::PixelFormat::RGB,{2,1});
+    dest.alpha = 255;
+    dest.mask = nullptr;
+    for(auto &channel : pixels) channel = 0;
+    dest.bbf(&rgb,1,&dest,0,2,-1);
+    CHECK(pixels[0] == 0 && pixels[3] == 255 && pixels[4] == 255 && pixels[7] == 255);
+    uint8_t indices[]{1,0};
+    blit::Pen palette[]{red,black};
+    blit::Surface indexed(indices,blit::PixelFormat::P,{2,1});
+    indexed.palette = palette;
+    for(auto &channel : pixels) channel = 0;
+    dest.bbf(&indexed,0,&dest,0,2,1);
+    CHECK(pixels[0] == 0 && pixels[3] == 255 && pixels[4] == 255 && pixels[7] == 128);
+  }
+
+  void world_panel_alpha_assets_and_cached_storage() {
+    Project project;
+    auto opaque = button("black",1,1,5,5);
+    opaque["kind"] = "panel";
+    opaque["style"] = {{"fill",{0,0,0,255}},{"border",{0,0,0,255}}};
+    auto red = button("red",7,1,5,5);
+    red["kind"] = "panel";
+    red["style"] = {{"fill",{255,0,0,128}},{"border",{0,0,0,0}}};
+    auto blue = button("blue",8,2,3,3);
+    blue["kind"] = "panel";
+    blue["style"] = {{"fill",{0,0,255,128}},{"border",{0,0,0,0}}};
+    project.json("assets/alpha.ui.json",layout({opaque,red,blue},13,9));
+    auto a = button("a",1,1), b = button("b",16,1);
+    a["text"] = "wrapped text";
+    a["wrap"] = true;
+    b["text"] = "B";
+    project.json("assets/buttons.ui.json",layout({a,b}));
+    sdk::ProjectAssets assets(project.root);
+    sdk::WorldUiPanel panel;
+    CHECK(panel.width() == 0 && panel.texture().pixels.empty());
+    std::string error;
+    CHECK(panel.load(assets,"assets/alpha.ui.json",&error) && error.empty());
+    CHECK(panel.width() == 13 && panel.height() == 9);
+    const auto &texture = panel.texture();
+    CHECK(texture.width == 16 && texture.height == 16 && texture.source_width == 13 && texture.source_height == 9);
+    CHECK(texture.alpha[0] == 0);
+    CHECK(texture.pixels[3 * 16 + 3] == 0 && texture.alpha[3 * 16 + 3] == 255); // Real opaque black.
+    CHECK(texture.pixels[2 * 16 + 8] == 0x001f && texture.alpha[2 * 16 + 8] == 128);
+    CHECK(texture.pixels[3 * 16 + 9] == 0xa80a && texture.alpha[3 * 16 + 9] == 192); // Source-over, not squared alpha.
+    CHECK(texture.alpha[13] == 0 && texture.alpha[9 * 16] == 0); // Padding is transparent.
+    const auto *alpha_pixels = texture.alpha.data();
+    CHECK(!panel.load(assets,"../outside.ui.json",&error) && !error.empty());
+    CHECK(panel.width() == 13 && panel.texture().alpha.data() == alpha_pixels);
+    project.json("assets/invalid.ui.json",{{"width",0},{"height",10},{"widgets",Json::array()}});
+    CHECK(!panel.load(assets,"assets/invalid.ui.json",&error));
+    CHECK(panel.texture().alpha.data() == alpha_pixels);
+    project.json("assets/oversized.ui.json",layout({},2049,1));
+    CHECK(!panel.load(assets,"assets/oversized.ui.json",&error));
+    CHECK(panel.width() == 13);
+
+    CHECK(panel.load(assets,"assets/buttons.ui.json",&error));
+    const auto *colors = panel.texture().pixels.data();
+    const auto *alpha = panel.texture().alpha.data();
+    const auto color_capacity = panel.texture().pixels.capacity();
+    const auto alpha_capacity = panel.texture().alpha.capacity();
+    const auto reads = assets.stats().read_count;
+    const auto before = allocations;
+    panel.pointer(1,1,false);
+    for(int i = 0; i < 32; ++i) {
+      panel.pointer(1,1,false); // An actual pointer move may transfer controller focus.
+      auto result = panel.pointer(16,1,false);
+      CHECK(result.changed && !result.captured);
+      CHECK(!panel.pointer(16,1,false).changed);
+      CHECK(panel.pointer(16,1,true).captured);
+      CHECK(panel.pointer(16,1,false).activated == "b");
+      CHECK(panel.navigate(-1,0,false).changed);
+      CHECK(panel.navigate(0,0,true).activated == "a");
+    }
+    CHECK(allocations == before); // Includes all focus-change rasterization and packing.
+    CHECK(panel.texture().pixels.data() == colors && panel.texture().alpha.data() == alpha);
+    CHECK(panel.texture().pixels.capacity() == color_capacity && panel.texture().alpha.capacity() == alpha_capacity);
+    CHECK(assets.stats().read_count == reads); // No per-pointer file reads or decodes.
+  }
+  void stationary_pointer_preserves_controller_focus() {
+    sdk::UiScreen screen;CHECK(screen.load(layout({button("a",0,0),button("b",16,0)}),{}));
+    screen.pointer(1,1,false);CHECK(screen.focused_id()=="a");
+    CHECK(screen.navigate(1,0,false).changed);CHECK(screen.focused_id()=="b");
+    CHECK(!screen.pointer(1,1,false).changed);CHECK(screen.focused_id()=="b");
+    CHECK(screen.navigate(0,0,true).activated=="b");
+    CHECK(screen.pointer(2,1,false).changed);CHECK(screen.focused_id()=="a");
+  }
+}
+
+int main() {
+  pointer_boundaries_and_capture();
+  paint_order_disabled_and_canvas_clipping();
+  navigation_focus_and_transactional_reload();
+  centered_draw_preserves_destination_state();
+  shared_rgba_source_over();
+  world_panel_alpha_assets_and_cached_storage();
+  stationary_pointer_preserves_controller_focus();
+  std::puts("UiScreen and WorldUiPanel behavior passed.");
+}

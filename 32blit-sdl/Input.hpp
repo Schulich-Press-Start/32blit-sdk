@@ -1,9 +1,12 @@
+#pragma once
+
 #include <cstdint>
 #include <map>
 #include <mutex>
 #include <vector>
 
 class System;
+class Renderer;
 
 class Input {
 	public:
@@ -13,11 +16,17 @@ class Input {
     static int find_key(int key);
 		static int find_button(int button);
 
-		explicit Input(System *system);
+    explicit Input(System *system, Renderer *renderer);
     ~Input();
 
 		// Input handlers return true if they handled the event
 		bool handle_mouse(int button, bool state, int x, int y);
+    void handle_mouse_motion(uint32_t buttons, int x, int y);
+#ifndef __EMSCRIPTEN__
+    void refresh_pointer();
+    void handle_mouse_leave();
+    void handle_focus_gained();
+#endif
 		bool handle_keyboard(const SDL_Keysym &key, bool state);
 		void handle_controller_button(SDL_JoystickID instance_id, int button, bool state);
 		bool handle_controller_motion(int axis, int value);
@@ -32,6 +41,13 @@ class Input {
 
 private:
 		System *target;
+    Renderer *renderer;
+#ifndef __EMSCRIPTEN__
+    bool pointer_down = false;
+    bool has_pointer = false;
+    bool pointer_focused = true;
+    void handle_pointer(bool down);
+#endif
 
     struct GameController {
       SDL_GameController *handle;

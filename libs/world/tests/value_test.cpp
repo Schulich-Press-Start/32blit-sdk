@@ -197,8 +197,30 @@ TEST(Value, FormatsStringsWithNoTerminatorOfTheirOwn) {
   EXPECT_EQ(strlen(buf), static_cast<size_t>(sdk::string_field_size));
 }
 
+TEST(Value, PathsRoundTripAtTheByteLimitAndRejectMalformedText) {
+  const auto type = sdk::FieldType::Path;
+  const auto longest = "dir/" + std::string(sdk::path_field_size - 7, 'a') + "\xc3\xa9";
+  ASSERT_EQ(longest.size(), sdk::path_field_size - 1);
+  char path[sdk::path_field_size] = {};
+  ASSERT_TRUE(sdk::parse_value(type, longest.c_str(), path));
+  EXPECT_EQ(format(type, path), longest);
+
+  EXPECT_FALSE(sdk::parse_value(type, (longest + "a").c_str(), path));
+  for(const char *invalid : {"/root/file", "a//b", "a/./b", "a/../b", "a/", "a\\b", "C:/a", "a/\tb"})
+    EXPECT_FALSE(sdk::parse_value(type, invalid, path)) << invalid;
+  EXPECT_STREQ(path, longest.c_str());
+
+  ASSERT_TRUE(sdk::parse_value(type, "", path));
+  EXPECT_EQ(format(type, path), "");
+  for(char byte : path) EXPECT_EQ(byte, '\0');
+  std::memset(path, 'a', sizeof(path));
+  char text[sdk::max_value_text];
+  EXPECT_EQ(sdk::format_value(type, path, text, sizeof(text)), -1);
+}
+
 TEST(Value, NamesEachType) {
   EXPECT_STREQ(sdk::field_type_name(sdk::FieldType::Bool), "bool");
   EXPECT_STREQ(sdk::field_type_name(sdk::FieldType::Float), "float");
   EXPECT_STREQ(sdk::field_type_name(sdk::FieldType::String), "string");
+  EXPECT_STREQ(sdk::field_type_name(sdk::FieldType::Path), "path");
 }

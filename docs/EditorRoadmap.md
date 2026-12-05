@@ -1,6 +1,6 @@
 # Scene editor roadmap: from Pong to top-down games
 
-Build small SDK modules that consume what the editor already saves. Do not put movement, scores, story progression, or enemy rules into the editor. Keep `Play Scene` an art-and-layout preview; use `Build & Run` to test C++ game rules.
+Build small SDK modules that consume what the editor already saves. Do not put movement, scores, story progression, or enemy rules into the editor. Keep `Preview Viewport` an art-and-layout preview; use `Build & Run` to test C++ game rules.
 
 Track general runtime capabilities and the final Godot/Unity reassessment in [EngineCapabilities.md](EngineCapabilities.md).
 

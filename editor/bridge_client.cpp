@@ -99,6 +99,7 @@ namespace editor {
         case Operation::Set:
         case Operation::Console: return "console";
         case Operation::Pause: return "pause";
+        case Operation::Step: return "step";
         case Operation::Resume: return "resume";
       }
       throw std::logic_error("Not a bridge operation");

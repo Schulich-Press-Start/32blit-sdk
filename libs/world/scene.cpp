@@ -1,5 +1,7 @@
 #include "scene_text.hpp"
 
+#include <cstdio>
+
 namespace sdk {
   namespace {
     using detail::scene_copy;
@@ -12,16 +14,7 @@ namespace sdk {
     }
 
     bool valid_path(std::string_view path) {
-      if(path.empty() || path.size() >= scene_path_size) return false;
-      for(unsigned char c : path)
-        if(c < ' ' || c == 127 || c == '\\' || c == ':') return false;
-      for(;;) {
-        const auto slash = path.find('/');
-        const auto part = path.substr(0, slash);
-        if(part.empty() || part == "." || part == "..") return false;
-        if(slash == path.npos) return true;
-        path.remove_prefix(slash + 1);
-      }
+      return path.size() < scene_path_size && valid_project_relative_path(path);
     }
 
     class SceneLine {
@@ -51,18 +44,23 @@ namespace sdk {
         return word;
       }
 
-      template<size_t N> bool token(char (&out)[N]) {
+      template<size_t N> bool token(char (&out)[N], bool *overflow = nullptr) {
         if(!take('"')) {
           const auto bare = word();
-          return !bare.empty() && boundary() && scene_copy(out, N, bare);
+          if(bare.empty() || !boundary()) return false;
+          if(overflow && bare.size() >= N) *overflow = true;
+          return scene_copy(out, N, bare);
         }
         size_t size = 0;
+        bool too_long = false;
         while(!text_.empty()) {
           unsigned char c = text_.front();
           text_.remove_prefix(1);
           if(c == '"') {
             out[size] = '\0';
-            return boundary();
+            const bool ended = boundary();
+            if(overflow) *overflow = ended && too_long;
+            return ended && !too_long;
           }
           if(c == '\\') {
             if(text_.empty()) return false;
@@ -75,8 +73,11 @@ namespace sdk {
               text_.remove_prefix(2);
             }
           }
-          if(c == 0 || size == N - 1) return false;
-          out[size++] = static_cast<char>(c);
+          if(c == 0) return false;
+          if(size == N - 1) {
+            if(!overflow) return false;
+            too_long = true;
+          } else out[size++] = static_cast<char>(c);
         }
         return false;
       }
@@ -107,9 +108,23 @@ namespace sdk {
     bool valid_value(FieldType type, const char *value) {
       if(type == FieldType::Entity)
         return std::string_view(value) == "null" || (*value == '@' && valid_key(value + 1));
-      if(type == FieldType::String && !*value) return true;
+      if(const auto capacity = text_field_size(type)) {
+        const std::string_view text(value);
+        return text.size() < static_cast<size_t>(capacity) &&
+               (type != FieldType::Path || text.empty() || valid_project_relative_path(text));
+      }
       unsigned char parsed[string_field_size];
       return parse_value(type, value, parsed);
+    }
+
+    void path_field_diagnostic(char *message, size_t capacity, const ComponentInfo &type,
+                               const FieldInfo &field, bool too_long) {
+      if(too_long)
+        std::snprintf(message, capacity, "%s.%s path too long (max %d UTF-8 bytes)",
+                      type.name, field.name, path_field_size - 1);
+      else
+        std::snprintf(message, capacity, "%s.%s: expected a project-relative path using /",
+                      type.name, field.name);
     }
 
     template<class T> bool full(const std::vector<T> &records, uint32_t limit) {
@@ -345,8 +360,16 @@ namespace sdk {
         const uint32_t bit = uint32_t{1} << field.field;
         if(seen & bit) return fail(object.source, line, "duplicate scene field");
         seen |= bit;
-        if(!input.take('=') || !input.token(field.value) || !valid_value(info->fields[field.field].type, field.value))
-          return fail(object.source, line, "invalid scene field value");
+        const auto &metadata = info->fields[field.field];
+        bool overflow = false;
+        const bool token = input.take('=') && input.token(field.value, &overflow);
+        if(!token || !valid_value(metadata.type, field.value)) {
+          if(metadata.type != FieldType::Path) return fail(object.source, line, "invalid scene field value");
+          char message[sizeof(SceneError::message)];
+          path_field_diagnostic(message, sizeof(message), *info, metadata,
+                                overflow || (token && std::strlen(field.value) >= path_field_size));
+          return fail(object.source, line, message);
+        }
         if(full(doc.fields_, doc.limits_.fields)) return fail(object.source, line, "scene field limit exceeded");
         field.line = line;
         *next = static_cast<uint32_t>(doc.fields_.size());
@@ -495,6 +518,33 @@ namespace sdk {
     type_count_ = source.type_count_;
   }
 
+  std::unique_ptr<SceneDocument> SceneDocument::compact_copy() const {
+    SceneLimits limits{static_cast<uint32_t>(objects_.size()), static_cast<uint32_t>(components_.size()),
+                       static_cast<uint32_t>(fields_.size()), static_cast<uint32_t>(sources_.size())};
+    auto copy = std::make_unique<SceneDocument>(limits);
+    copy->sources_ = sources_;
+    copy->objects_ = objects_;
+    copy->components_ = components_;
+    copy->fields_ = fields_;
+    std::memcpy(copy->title_, title_, sizeof(title_));
+    std::memcpy(copy->snapshot_source_, snapshot_source_, sizeof(snapshot_source_));
+    copy->snapshot_ = snapshot_;
+    copy->types_ = types_;
+    copy->type_count_ = type_count_;
+    return copy;
+  }
+
+  std::unique_ptr<const SceneDocument> SceneDocument::snapshot_copy() const {
+    auto copy = compact_copy();
+    copy->limits_ = limits_;
+    return copy;
+  }
+
+  size_t SceneDocument::memory_size() const {
+    return sizeof(*this) + sources_.capacity() * sizeof(SceneSource) + objects_.capacity() * sizeof(SceneObject) +
+           components_.capacity() * sizeof(SceneComponent) + fields_.capacity() * sizeof(SceneField);
+  }
+
   bool SceneDocument::duplicate_entity(uint32_t index, std::string_view key, SceneError &error) {
     const auto *source = editable_object(index, error);
     if(!source) return false;
@@ -595,9 +645,15 @@ namespace sdk {
       return true;
     }
     SceneField entry{};
-    const auto field_type = info->fields[field].type;
+    const auto &metadata = info->fields[field];
+    const auto field_type = metadata.type;
     if(!scene_copy(entry.value, sizeof(entry.value), *value) || value->find('\0') != value->npos ||
-       !valid_value(field_type, entry.value)) return fail("invalid scene field value");
+       !valid_value(field_type, entry.value)) {
+      if(field_type != FieldType::Path) return fail("invalid scene field value");
+      char message[sizeof(SceneError::message)];
+      path_field_diagnostic(message, sizeof(message), *info, metadata, value->size() >= path_field_size);
+      return fail(message);
+    }
     if(!resolved_value(*this, field_type, entry.value)) return fail("unknown entity reference target");
     if(f && *f != scene_end) {
       std::memcpy(fields_[*f].value, entry.value, value->size() + 1);

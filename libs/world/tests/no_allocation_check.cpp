@@ -17,6 +17,7 @@
 #include "registry.hpp"
 #include "scene.hpp"
 #include "tile_movement.hpp"
+#include "terrain_tiles.hpp"
 #include "world.hpp"
 
 namespace {
@@ -66,6 +67,23 @@ int main() {
   sdk::SceneRuntime scenes(world, scene_limits, {nullptr, read_scene_fixture});
   sdk::SceneDocument scratch(scene_limits);
   sdk::Entity bindings[8];
+  std::array<sdk::TerrainSet, 3> terrain_sets;
+  terrain_sets[0].kind = sdk::TerrainKind::Corner;
+  terrain_sets[1].kind = sdk::TerrainKind::Edge;
+  terrain_sets[2].kind = sdk::TerrainKind::Mixed;
+  for(auto &set : terrain_sets) {
+    set.colors.push_back({"Ground", "#aa6633", 1});
+    const unsigned combinations = set.kind == sdk::TerrainKind::Mixed ? 256 : 16;
+    for(unsigned mask = 1; mask < combinations; ++mask) {
+      sdk::TerrainTile tile{static_cast<uint8_t>(mask), {}};
+      unsigned bit = 0;
+      for(unsigned slot = 0; slot < 8; ++slot)
+        if(sdk::terrain_slot_active(set.kind, slot)) tile.colors[slot] = (mask >> bit++) & 1u;
+      set.tiles.push_back(tile);
+    }
+  }
+  sdk::TerrainSet missing_terrain;
+  missing_terrain.colors.push_back({"Ground", "#aa6633", 0});
 
   const int before = allocations;
 
@@ -135,6 +153,33 @@ int main() {
     contacts.update(actor);
   }
   contacts.reset();
+
+  // Every kind plans successful transitions and erase dabs without allocating.
+  // Rejected plans also cannot allocate (including actionable error strings).
+  for(const auto &set : terrain_sets) {
+    for(int dab = 0; dab < 1000; ++dab) {
+      std::array<uint8_t, 9> tiles{};
+      std::array<sdk::TerrainPaintChange, 9> changes{};
+      size_t count = 0;
+      const char *error = nullptr;
+      if(!sdk::plan_terrain_paint(set, tiles.data(), nullptr, 3, 3, 1, 1, 1, changes, count, error) ||
+         count != (set.kind == sdk::TerrainKind::Edge ? 5u : 9u)) return 13;
+      for(size_t index = 0; index < count; ++index) tiles[changes[index].cell] = changes[index].tile;
+      if(!sdk::plan_terrain_paint(set, tiles.data(), nullptr, 3, 3, 1, 1, 0, changes, count, error)) return 14;
+      for(size_t index = 0; index < count; ++index) tiles[changes[index].cell] = changes[index].tile;
+      for(const auto tile : tiles) if(tile) return 14;
+      if(sdk::plan_terrain_paint(missing_terrain, tiles.data(), nullptr, 3, 3, 1, 1, 1, changes, count, error) ||
+         count || !error) return 15;
+      tiles[8] = 255;
+      if(sdk::plan_terrain_paint(terrain_sets[0], tiles.data(), nullptr, 3, 3, 1, 1, 1, changes, count, error) ||
+         count || !error) return 16;
+      tiles[8] = 0;
+      std::array<uint8_t, 9> transforms{};
+      transforms[4] = 1;
+      if(sdk::plan_terrain_paint(set, tiles.data(), transforms.data(), 3, 3, 1, 1, 1, changes, count, error) ||
+         count || !error) return 17;
+    }
+  }
 
   const int allocated = allocations - before;
 

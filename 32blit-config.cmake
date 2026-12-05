@@ -1,3 +1,22 @@
+# Components are evaluated on every find_package call, not only the first SDK
+# initialization. Scene keeps its existing lazy blit_scene_game convention.
+set(32BLIT_FOUND TRUE)
+unset(32BLIT_NOT_FOUND_MESSAGE)
+foreach(_blit_component IN LISTS 32BLIT_FIND_COMPONENTS)
+	set(32BLIT_${_blit_component}_FOUND FALSE)
+	if(_blit_component STREQUAL "Scene")
+		set(32BLIT_Scene_FOUND TRUE)
+	elseif(_blit_component STREQUAL "ThreeD")
+		# Set found only after the optional implementation target is loaded.
+	elseif(32BLIT_FIND_REQUIRED_${_blit_component})
+		set(32BLIT_FOUND FALSE)
+		string(APPEND 32BLIT_NOT_FOUND_MESSAGE "Unknown required 32BLIT component: ${_blit_component}. ")
+	endif()
+endforeach()
+if(NOT 32BLIT_FOUND)
+	return()
+endif()
+
 if (NOT DEFINED BLIT_ONCE)
 	set(BLIT_ONCE TRUE)
 
@@ -156,3 +175,16 @@ if (NOT DEFINED BLIT_ONCE)
 	endif()
 	include("${CMAKE_CURRENT_LIST_DIR}/libs/game_scene/SceneGame.cmake")
 endif ()
+
+# A 2D-only package load does not configure, fetch, or link any Pip3D code.
+if("ThreeD" IN_LIST 32BLIT_FIND_COMPONENTS)
+	if(NOT TARGET Blit3D)
+		# The package is included from the consumer's top-level directory in the
+		# usual SDK workflow, so CTest can discover the opt-in child tests.
+		if(BLIT3D_TESTS)
+			enable_testing()
+		endif()
+		add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/libs/three_d" libs/three_d)
+	endif()
+	set(32BLIT_ThreeD_FOUND TRUE)
+endif()

@@ -1,0 +1,6 @@
+scene 1 Fixture
+prefab pilot
+  Transform2D x=0 y=0
+include generated/maps/terrain.generated.scene
+entity authored name="Hand-authored"
+  Transform2D x=0 y=0

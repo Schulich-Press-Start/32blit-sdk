@@ -1,0 +1,54 @@
+#pragma once
+#include "registry.hpp"
+
+namespace sdk {
+/// Modes: 0 static, 1 dynamic, 2 kinematic. Materials are in [0,1].
+struct RigidBody3D {
+  uint32_t mode=1;
+  float mass=1, friction=.5f, restitution=.1f, linear_damping=.01f,
+    angular_damping=.05f, gravity_scale=1;
+  bool can_sleep=true, trigger=false, enabled=true;
+};
+/// Shapes: 0 box (full size), 1 sphere, 2 Y capsule, 3 polygonal Y cylinder,
+/// 4 convex mesh (4..32 exact vertices). Offset is local collider centre.
+struct Collider3D {
+  uint32_t shape=0;
+  float size_x=1, size_y=1, size_z=1, radius=.5f, half_height=.5f,
+    offset_x=0, offset_y=0, offset_z=0;
+  char convex_mesh[path_field_size]={};
+};
+/// World linear metres/sec and angular radians/sec; not Motion3D degrees/sec.
+struct Velocity3D { float x=0, y=0, z=0, angular_x=0, angular_y=0, angular_z=0; };
+/// 0 Distance, 1 scalar Point; anchors are local to each body origin.
+struct Joint3D {
+  uint32_t kind=0; Entity a{}, b{};
+  float anchor_a_x=0, anchor_a_y=0, anchor_a_z=0, anchor_b_x=0, anchor_b_y=0,
+    anchor_b_z=0, rest_length=1, frequency=0, damping=.7f;
+  bool enabled=true;
+};
+/// Endpoints local to optional Transform3D. Radius is visualization only:
+/// native collisions project nodes one-way, not thick segments.
+struct Rope3D {
+  float start_x=-1, start_y=2, start_z=0, end_x=1, end_y=2, end_z=0;
+  uint32_t segments=16; bool fixed_start=true, fixed_end=true;
+  uint32_t iterations=8;
+  float air_damping=.99f, floor_height=0, floor_friction=.8f,
+    collision_friction=.3f, radius=.04f;
+  bool enabled=true;
+};
+/// World-axis-aligned bounds/world-Y water. Native four-corner approximate
+/// buoyancy skips spheres; density is a multiplier (1 balances full submersion).
+struct BuoyancyZone3D {
+  float min_x=-1, min_y=-1, min_z=-1, max_x=1, max_y=1, max_z=1,
+    surface=1, density=1.5f, linear_drag=2, angular_drag=2;
+  bool enabled=true;
+};
+// nullptr means success. Allocation-free scalar validation; scene preparation
+// additionally validates entity references, convex assets and affine support.
+const char *validate_rigidbody3d(const RigidBody3D&) noexcept;
+const char *validate_collider3d(const Collider3D&) noexcept;
+const char *validate_velocity3d(const Velocity3D&) noexcept;
+const char *validate_joint3d(const Joint3D&) noexcept;
+const char *validate_rope3d(const Rope3D&) noexcept;
+const char *validate_buoyancyzone3d(const BuoyancyZone3D&) noexcept;
+}

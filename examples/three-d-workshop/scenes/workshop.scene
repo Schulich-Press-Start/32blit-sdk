@@ -1,0 +1,19 @@
+scene 1 ThreeDWorkshop
+include scenes/prefabs.scene
+entity moving_pavilion : pavilion
+  Transform3D x=-1.5 y=0 z=0 rotation_x=0 rotation_y=-0.5509428 rotation_z=0 rotation_w=0.83454305 scale_x=0.8 scale_y=0.8 scale_z=0.8
+  Motion3D angular_y=120
+entity quiet_pavilion : pavilion
+  Transform3D x=1.5
+entity floor
+  Transform3D
+  MeshRenderer3D mesh=assets/mesh/floor.mesh.json
+entity camera
+  Transform3D x=5 y=3.8 z=7 rotation_x=-0.1498 rotation_y=0.3008 rotation_z=0.0479 rotation_w=0.9405
+  Camera3D fov=50 near_plane=0.1 far_plane=80
+entity sun
+  Transform3D rotation_x=-0.474 rotation_y=0.283 rotation_z=0.164 rotation_w=0.817
+  Light3D intensity=0.85 r=255 g=240 b=215
+entity blue_fill
+  Transform3D x=-2.5 y=3 z=2
+  Light3D kind=1 intensity=0.65 range=6 r=100 g=180 b=255

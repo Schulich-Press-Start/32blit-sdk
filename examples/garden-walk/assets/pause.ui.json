@@ -1,4 +1,5 @@
 {
+  "font": "assets/font/garden.font",
   "height": 240,
   "initial_focus": "resume",
   "widgets": [
@@ -24,7 +25,8 @@
       "h": 22,
       "id": "show_route",
       "kind": "button",
-      "text": "Route to fountain",
+      "text": "Show route to the fountain",
+      "wrap": true,
       "w": 128,
       "x": 96,
       "y": 116

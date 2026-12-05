@@ -1,4 +1,7 @@
 #include "sprite_assets.hpp"
+#include "asset_folders.hpp"
+#include "frame_timing_controls.hpp"
+#include "timed_frames.hpp"
 #include "windows_png_picker.hpp"
 
 #include <imgui.h>
@@ -169,6 +172,10 @@ namespace editor {
     } catch(const std::exception &error) { error_ = error.what(); }
   }
 
+  void SpriteAssets::request_vfx_sprite(std::string effect_path) {
+    vfx_request_ = std::move(effect_path);
+  }
+
   void SpriteAssets::load(const std::string &path, Tab &tab) {
     try {
       Tab loaded;
@@ -183,6 +190,7 @@ namespace editor {
         loaded.preview = load_png(renderer_, root_, loaded.descriptor.image);
         check_grid(loaded.descriptor, loaded.preview, loaded.descriptor.frame_width, loaded.descriptor.frame_height);
       } catch(const std::exception &error) { loaded.error = error.what(); }
+      loaded.vfx_path = std::move(tab.vfx_path);
       tab = std::move(loaded);
     } catch(const std::exception &error) { tab.error = error.what(); }
   }
@@ -192,10 +200,8 @@ namespace editor {
     new_error_.clear();
     auto source = fs::u8path(new_image_);
     new_external_ = source.is_absolute();
-    if(new_external_) {
-      // Projects without an assets folder can still import beside a descriptor at the root.
-      source = fs::is_directory(root_ / "assets") ? fs::path("assets") / source.filename() : source.filename();
-    }
+    if(new_external_ || source.parent_path() != "assets/sprite")
+      source = fs::path("assets/sprite") / source.filename();
     auto candidate = source;
     candidate.replace_extension(suffix);
     for(unsigned n = 2; ; ++n) {
@@ -211,6 +217,7 @@ namespace editor {
     auto requested = relative_path(new_path_);
     if(!requested.has_extension() && requested.has_filename()) requested += suffix;
     const auto path = descriptor_path(requested.generic_u8string());
+    if(requested.parent_path() == "assets/sprite") ensure_asset_folder(root_, requested.parent_path());
     const auto file = project_file(root_, fs::u8path(path));
     if(tabs_.count(path) || fs::exists(fs::symlink_status(file))) throw std::runtime_error("Sprite descriptor already exists.");
     if(!fs::is_directory(file.parent_path())) throw std::runtime_error("The destination folder must exist.");
@@ -230,8 +237,29 @@ namespace editor {
       tab.descriptor.image = new_image_;
       tab.preview = load_png(renderer_, root_, new_image_);
     }
-    tab.width = tab.descriptor.frame_width = tab.preview.width % 8 ? tab.preview.width : 8;
-    tab.height = tab.descriptor.frame_height = tab.preview.height % 8 ? tab.preview.height : 8;
+    tab.width = tab.preview.width;
+    tab.height = tab.preview.height;
+    if(!new_external_) {
+      // A second descriptor for an existing sheet should start with its known grid.
+      auto sibling = fs::u8path(new_image_);
+      sibling.replace_extension(suffix);
+      try {
+        const auto source = project_file(root_, sibling);
+        if(fs::is_regular_file(source)) {
+          sdk::SpriteClips existing;
+          const auto json = nlohmann::json::parse(read_asset<std::string>(source, max_descriptor_size));
+          if(!sdk::read_sprite_clips(json, existing) && existing.image == tab.descriptor.image) {
+            check_grid(existing, tab.preview, existing.frame_width, existing.frame_height);
+            tab.width = existing.frame_width;
+            tab.height = existing.frame_height;
+          }
+        }
+      } catch(const std::exception &) {
+        // An unrelated or invalid sibling is not needed to import the PNG.
+      }
+    }
+    tab.descriptor.frame_width = tab.width;
+    tab.descriptor.frame_height = tab.height;
     tab.loaded = true;
     tab.dirty = !new_external_;
     if(new_external_) {
@@ -245,6 +273,7 @@ namespace editor {
       }
       refresh_pending_ = true;
     }
+    tab.vfx_path = std::exchange(new_vfx_path_, {});
     tabs_.emplace(path, std::move(tab));
     pending_tab_ = path;
   }
@@ -297,22 +326,29 @@ namespace editor {
   }
 
   void SpriteAssets::save(bool all) {
-    for(auto &[path, tab] : tabs_) {
-      if(!tab.dirty || (!all && path != active_tab_)) continue;
-      try {
-        auto preview = load_png(renderer_, root_, tab.descriptor.image);
-        check_grid(tab.descriptor, preview, tab.descriptor.frame_width, tab.descriptor.frame_height);
-        auto text = sdk::write_sprite_clips(tab.descriptor).dump(2) + '\n';
-        if(text.size() > max_descriptor_size) throw std::runtime_error("Sprite descriptor exceeds 16 MiB.");
-        write_asset(project_file(root_, fs::u8path(path)), text, tab.original);
-        tab.original = std::move(text);
-        tab.preview = std::move(preview);
-        tab.saved_revision = tab.revision;
-        tab.editing_duration = false;
-        tab.dirty = false;
-        tab.error.clear();
-        refresh_pending_ = true;
-      } catch(const std::exception &error) { tab.error = error.what(); }
+    for(auto &[path, tab] : tabs_)
+      if(all || path == active_tab_) save_tab(path, tab);
+  }
+
+  bool SpriteAssets::save_tab(const std::string &path, Tab &tab) {
+    if(!tab.dirty) return true;
+    try {
+      auto preview = load_png(renderer_, root_, tab.descriptor.image);
+      check_grid(tab.descriptor, preview, tab.descriptor.frame_width, tab.descriptor.frame_height);
+      auto text = sdk::write_sprite_clips(tab.descriptor).dump(2) + '\n';
+      if(text.size() > max_descriptor_size) throw std::runtime_error("Sprite descriptor exceeds 16 MiB.");
+      write_asset(project_file(root_, fs::u8path(path)), text, tab.original);
+      tab.original = std::move(text);
+      tab.preview = std::move(preview);
+      tab.saved_revision = tab.revision;
+      tab.editing_duration = false;
+      tab.dirty = false;
+      tab.error.clear();
+      refresh_pending_ = true;
+      return true;
+    } catch(const std::exception &error) {
+      tab.error = error.what();
+      return false;
     }
   }
 
@@ -342,11 +378,12 @@ namespace editor {
   }
 
   void SpriteAssets::draw(const std::function<std::vector<std::string>()> &list_pngs,
-                          const std::function<void()> &refresh_files) {
+                          const std::function<void()> &refresh_files, const BindVfx &bind_vfx) {
     if(root_.empty()) { ImGui::TextDisabled("Open a project to author sprite clips."); return; }
     if(!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
     if(ImGui::BeginTabBar("Sprite assets")) {
-      if(ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing)) {
+      if(ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing) || !vfx_request_.empty()) {
+        new_vfx_path_ = std::exchange(vfx_request_, {});
         pngs_ = list_pngs();
         new_image_.clear();
         new_external_ = false;
@@ -391,8 +428,10 @@ namespace editor {
         if(ImGui::BeginTabItem(label.c_str(), tab.dirty ? nullptr : &keep, flags)) {
           active_tab_ = path;
           ImGui::SetItemTooltip("%s", path.c_str());
-          if(tab.loaded) draw_tab(tab, list_pngs);
-          else {
+          if(tab.loaded) {
+            if(!tab.vfx_path.empty()) draw_vfx_binding(path, tab, bind_vfx);
+            draw_tab(tab, list_pngs);
+          } else {
             if(ImGui::Button("Reload")) load(path, tab);
             if(!tab.error.empty()) ImGui::TextWrapped("%s", tab.error.c_str());
           }
@@ -409,6 +448,28 @@ namespace editor {
     }
     if(tabs_.empty()) ImGui::TextDisabled("Open a .sprite.json descriptor from Project Files or use + to create one.");
     if(refresh_pending_) { refresh_pending_ = false; refresh_files(); }
+  }
+
+  void SpriteAssets::draw_vfx_binding(const std::string &path, Tab &tab, const BindVfx &bind_vfx) {
+    ImGui::TextWrapped("New layer for %s", tab.vfx_path.c_str());
+    ImGui::BeginDisabled(!tab.descriptor.clips.count(tab.clip));
+    const bool use_clip = ImGui::Button("Save & bind clip");
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Save the sprite and add the selected clip to the effect.");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!tab.preview.texture);
+    const bool use_cell = ImGui::Button("Save & bind cell");
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Save the sprite and add the picked atlas cell to the effect.");
+    ImGui::SameLine();
+    if(ImGui::SmallButton("Cancel binding")) {
+      tab.vfx_path.clear();
+      tab.error.clear();
+    } else if((use_clip || use_cell) && save_tab(path, tab)) {
+      const auto clip = use_clip ? std::string_view(tab.clip) : std::string_view{};
+      tab.error = bind_vfx(tab.vfx_path, path, clip, use_cell ? tab.cell : 0);
+      if(tab.error.empty()) tab.vfx_path.clear();
+    }
   }
 
   void SpriteAssets::draw_tab(Tab &tab, const std::function<std::vector<std::string>()> &list_pngs) {
@@ -578,8 +639,7 @@ namespace editor {
     auto &clip = selected->second;
     bool loop = clip.loop;
     if(ImGui::Checkbox("Loop", &loop)) { record_edit(tab); clip.loop = loop; changed(tab); }
-    uint64_t total = 0;
-    if(!clip.loop) for(const auto &frame : clip.frames) total += frame.duration_ms;
+    const auto total = clip.loop ? 0 : sdk::detail::timed_frame_duration(clip.frames);
     const auto now = now_ms();
     auto elapsed = tab.elapsed + (tab.playing ? now - tab.started : 0);
     if(!clip.loop && elapsed >= total) { tab.playing = false; tab.elapsed = elapsed = total; }
@@ -613,30 +673,17 @@ namespace editor {
     }
     ImGui::EndDisabled();
     if(clip.frames.size() >= max_frames) ImGui::TextDisabled("Maximum 1024 frames per clip.");
-    if(ImGui::BeginListBox("##frames", {-1, 6 * ImGui::GetTextLineHeightWithSpacing()})) {
-      ImGuiListClipper clipper;
-      clipper.Begin(static_cast<int>(clip.frames.size()));
-      while(clipper.Step()) for(int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
-        const auto &frame = clip.frames[i];
-        char label[80];
-        SDL_snprintf(label, sizeof(label), "%d. Cell %u - %u ms###frame%d", i + 1, frame.cell, frame.duration_ms, i);
-        if(ImGui::Selectable(label, tab.frame == static_cast<size_t>(i))) tab.frame = i;
-      }
-      ImGui::EndListBox();
-    }
+    draw_frame_timing_list("##frames", "Cell", clip.frames, tab.frame,
+                           {-1, 6 * ImGui::GetTextLineHeightWithSpacing()});
     tab.frame = std::min(tab.frame, clip.frames.size() - 1);
     auto &frame = clip.frames[tab.frame];
-    int duration = frame.duration_ms;
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7);
+    auto duration = frame.duration_ms;
     ImGui::PushID(static_cast<int>(tab.frame));
-    if(ImGui::InputInt("Duration (ms)", &duration, 0)) {
-      const auto ms = static_cast<unsigned>(std::clamp(duration, 1, 60000));
-      if(ms != frame.duration_ms) {
-        if(!tab.editing_duration) record_edit(tab);
-        tab.editing_duration = true;
-        frame.duration_ms = ms;
-        changed(tab);
-      }
+    if(input_frame_duration(duration, 60000, 0)) {
+      if(!tab.editing_duration) record_edit(tab);
+      tab.editing_duration = true;
+      frame.duration_ms = duration;
+      changed(tab);
     }
     if(!ImGui::IsItemActive()) tab.editing_duration = false;
     ImGui::PopID();

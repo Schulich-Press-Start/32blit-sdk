@@ -1,0 +1,176 @@
+#include "three_d_components.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace sdk {
+  SDK_COMPONENT(Transform3D, x, y, z, rotation_x, rotation_y, rotation_z, rotation_w, scale_x, scale_y, scale_z);
+  SDK_COMPONENT(Parent3D, parent);
+  SDK_COMPONENT(MeshRenderer3D, mesh, material, visible, cast_shadows);
+  SDK_COMPONENT(Camera3D, fov, near_plane, far_plane, active);
+  SDK_COMPONENT(Light3D, kind, r, g, b, intensity, range, enabled, cast_shadows, shadow_plane_y, shadow_opacity);
+  SDK_COMPONENT(Motion3D, velocity_x, velocity_y, velocity_z, angular_x, angular_y, angular_z, enabled);
+  SDK_COMPONENT(Sprite3D, asset, clip, width, height, pivot_x, pivot_y, billboard, visible, flip_x, lit,
+                r, g, b, opacity, blend, alpha_cutoff, filter);
+  SDK_COMPONENT(Ui3D, asset, width, height, pivot_x, pivot_y, billboard, visible, interactive, lit, opacity, blend, alpha_cutoff);
+
+  namespace {
+    bool bounded(float value) noexcept {
+      return std::isfinite(value) && std::fabs(value) <= 1000000;
+    }
+
+    const char *billboard_parameters(float width, float height, float pivot_x, float pivot_y,
+                                    uint32_t mode, uint32_t opacity, uint32_t blend, uint32_t cutoff) noexcept {
+      if(!bounded(width) || !bounded(height) || width <= 0 || height <= 0)
+        return "Billboard dimensions must be finite, positive and at most 1000000 metres.";
+      if(!std::isfinite(pivot_x) || !std::isfinite(pivot_y) || pivot_x < 0 || pivot_x > 1 || pivot_y < 0 || pivot_y > 1)
+        return "Billboard pivots must be finite and within [0,1].";
+      if(mode > 2) return "Billboard mode must be 0 (fixed), 1 (upright) or 2 (camera-facing).";
+      if(opacity > 255 || cutoff > 255 || blend > 1)
+        return "Billboard opacity/cutoff must be 0..255 and blend 0 (cutout) or 1 (alpha).";
+      return nullptr;
+    }
+
+    Vec3D rotated(const Transform3DValue &pose, Vec3D value) noexcept {
+      const double x = pose.rotation_x, y = pose.rotation_y;
+      const double z = pose.rotation_z, w = pose.rotation_w;
+      const double tx = 2 * (y * value.z - z * value.y);
+      const double ty = 2 * (z * value.x - x * value.z);
+      const double tz = 2 * (x * value.y - y * value.x);
+      return {float(value.x + w * tx + y * tz - z * ty),
+              float(value.y + w * ty + z * tx - x * tz),
+              float(value.z + w * tz + x * ty - y * tx)};
+    }
+  }
+
+  bool normalize_quaternion3d(float &x, float &y, float &z, float &w) noexcept {
+    if(!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(w)) return false;
+    const double magnitude = std::max({std::fabs(double(x)), std::fabs(double(y)),
+                                       std::fabs(double(z)), std::fabs(double(w))});
+    if(magnitude == 0) return false;
+    const double sx = x / magnitude, sy = y / magnitude, sz = z / magnitude, sw = w / magnitude;
+    const double inverse_length = 1 / std::sqrt(sx * sx + sy * sy + sz * sz + sw * sw);
+    x = float(sx * inverse_length);
+    y = float(sy * inverse_length);
+    z = float(sz * inverse_length);
+    w = float(sw * inverse_length);
+    return true;
+  }
+
+  const char *validate_transform3d(const Transform3D &value) noexcept {
+    if(!bounded(value.x) || !bounded(value.y) || !bounded(value.z))
+      return "Transform3D position must be finite and within +/-1000000 metres.";
+    if(!bounded(value.scale_x) || !bounded(value.scale_y) || !bounded(value.scale_z) ||
+       value.scale_x <= 0 || value.scale_y <= 0 || value.scale_z <= 0)
+      return "Transform3D scale must be finite, positive and at most 1000000.";
+    float x = value.rotation_x, y = value.rotation_y, z = value.rotation_z, w = value.rotation_w;
+    if(!normalize_quaternion3d(x, y, z, w))
+      return "Transform3D rotation must be a finite, nonzero XYZW quaternion.";
+    return nullptr;
+  }
+
+  const char *validate_camera3d(const Camera3D &value) noexcept {
+    if(!std::isfinite(value.fov) || value.fov < 1 || value.fov > 179)
+      return "Camera3D fov must be finite and between 1 and 179 degrees.";
+    if(!std::isfinite(value.near_plane) || value.near_plane < .001f)
+      return "Camera3D near_plane must be finite and at least 0.001 metres.";
+    if(!std::isfinite(value.far_plane) || value.far_plane <= value.near_plane ||
+       value.far_plane < value.near_plane + .1f || value.far_plane > 1000000)
+      return "Camera3D far_plane must be at least near_plane + 0.1 and at most 1000000 metres.";
+    return nullptr;
+  }
+
+  const char *validate_light3d(const Light3D &value) noexcept {
+    if(value.kind > 1) return "Light3D kind must be 0 (directional) or 1 (point).";
+    if(value.r > 255 || value.g > 255 || value.b > 255)
+      return "Light3D RGB channels must be integers between 0 and 255.";
+    if(!std::isfinite(value.intensity) || value.intensity < 0 || value.intensity > 1000)
+      return "Light3D intensity must be finite and between 0 and 1000.";
+    if(!std::isfinite(value.range) || value.range <= 0 || value.range > 1000000)
+      return "Light3D range must be finite, positive and at most 1000000 metres.";
+    if(value.cast_shadows && value.kind != 0)
+      return "Light3D point-light shadows are unsupported; only directional kind 0 can cast onto a ground plane.";
+    if(!bounded(value.shadow_plane_y))
+      return "Light3D shadow_plane_y must be finite and within +/-1000000 metres.";
+    if(!std::isfinite(value.shadow_opacity) || value.shadow_opacity < 0 || value.shadow_opacity > 1)
+      return "Light3D shadow_opacity must be finite and within [0,1].";
+    return nullptr;
+  }
+
+  const char *validate_motion3d(const Motion3D &value) noexcept {
+    if(!std::isfinite(value.velocity_x) || !std::isfinite(value.velocity_y) || !std::isfinite(value.velocity_z))
+      return "Motion3D velocity must be finite (metres/sec).";
+    if(!std::isfinite(value.angular_x) || !std::isfinite(value.angular_y) || !std::isfinite(value.angular_z))
+      return "Motion3D angular velocity must be finite (degrees/sec).";
+    return nullptr;
+  }
+
+  const char *validate_sprite3d(const Sprite3D &value) noexcept {
+    if(!std::memchr(value.asset, 0, sizeof(value.asset)) || (*value.asset && !valid_project_relative_path(value.asset)))
+      return "Sprite3D asset must be an empty or project-relative sprite descriptor stem.";
+    if(!std::memchr(value.clip, 0, sizeof(value.clip))) return "Sprite3D clip must fit its string field.";
+    if(value.r > 255 || value.g > 255 || value.b > 255) return "Sprite3D RGB channels must be 0..255.";
+    if(value.filter > 1) return "Sprite3D filter must be 0 (nearest) or 1 (pixel-art).";
+    return billboard_parameters(value.width, value.height, value.pivot_x, value.pivot_y,
+                                value.billboard, value.opacity, value.blend, value.alpha_cutoff);
+  }
+
+  const char *validate_ui3d(const Ui3D &value) noexcept {
+    if(!std::memchr(value.asset, 0, sizeof(value.asset)) || (*value.asset && !valid_project_relative_path(value.asset)))
+      return "Ui3D asset must be an empty or project-relative UI layout path.";
+    return billboard_parameters(value.width, value.height, value.pivot_x, value.pivot_y,
+                                value.billboard, value.opacity, value.blend, value.alpha_cutoff);
+  }
+
+  const char *to_transform3d_value(const Transform3D &source, Transform3DValue &output) noexcept {
+    if(const char *error = validate_transform3d(source)) return error;
+    Transform3DValue converted;
+    converted.position = {source.x, source.y, source.z};
+    converted.scale = {source.scale_x, source.scale_y, source.scale_z};
+    converted.rotation_x = source.rotation_x;
+    converted.rotation_y = source.rotation_y;
+    converted.rotation_z = source.rotation_z;
+    converted.rotation_w = source.rotation_w;
+    normalize_quaternion3d(converted.rotation_x, converted.rotation_y, converted.rotation_z, converted.rotation_w);
+    output = converted;
+    return nullptr;
+  }
+
+  const char *to_camera3d_value(const Transform3D &pose, const Camera3D &source, Camera3DValue &output) noexcept {
+    if(const char *error = validate_camera3d(source)) return error;
+    Transform3DValue transform;
+    if(const char *error = to_transform3d_value(pose, transform)) return error;
+    const auto forward = rotated(transform, {0, 0, -1});
+    Camera3DValue converted;
+    converted.position = transform.position;
+    converted.target = {pose.x + forward.x, pose.y + forward.y, pose.z + forward.z};
+    converted.up = rotated(transform, {0, 1, 0});
+    converted.fov_degrees = source.fov;
+    converted.near_plane = source.near_plane;
+    converted.far_plane = source.far_plane;
+    if(!bounded(converted.target.x) || !bounded(converted.target.y) || !bounded(converted.target.z))
+      return "Camera3D look target is outside +/-1000000 metres; move the camera away from the boundary.";
+    output = converted;
+    return nullptr;
+  }
+
+  const char *to_light3d_value(const Transform3D &pose, const Light3D &source, Light3DValue &output) noexcept {
+    if(const char *error = validate_light3d(source)) return error;
+    Transform3DValue transform;
+    if(const char *error = to_transform3d_value(pose, transform)) return error;
+    Light3DValue converted;
+    converted.kind = source.kind;
+    converted.position = transform.position;
+    converted.direction = rotated(transform, {0, 0, -1});
+    converted.color = {uint8_t(source.r), uint8_t(source.g), uint8_t(source.b)};
+    converted.intensity = source.intensity;
+    converted.range = source.range;
+    converted.enabled = source.enabled;
+    converted.shadows.enabled = source.enabled && source.cast_shadows && source.intensity > 0;
+    converted.shadows.plane_y = source.shadow_plane_y;
+    converted.shadows.opacity = source.shadow_opacity;
+    output = converted;
+    return nullptr;
+  }
+}

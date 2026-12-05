@@ -6,8 +6,12 @@
 #include "ui_screen.hpp"
 #include "audio_cues.hpp"
 #include "progress_store.hpp"
+#include "dialogue_box.hpp"
+#include "vfx.hpp"
 
 #include <cstdio>
+#include <cmath>
+#include <filesystem>
 #ifdef GARDEN_ACTION_BINDINGS
 #include "input_actions.hpp"
 #endif
@@ -20,6 +24,17 @@ namespace {
   sdk::GridNavigation navigation;
   sdk::UiScreen pause_menu;
   sdk::AudioCues menu_audio;
+  sdk::DialogueBox guide_dialogue;
+  sdk::Vfx fountain_pop;
+  bool evening_coat = false;
+  char clock_page[64] = "This device has no wall clock.";
+  constexpr char day_sprite[] = "assets/gardener";
+  constexpr char evening_sprite[] = "assets/sprite/gardener_evening";
+
+  void apply_coat() {
+    if (auto *sprite = game.world.get<sdk::Sprite>(game.world.find("player")))
+      std::snprintf(sprite->asset, sizeof(sprite->asset), "%s", evening_coat ? evening_sprite : day_sprite);
+  }
   bool audio_ready = false;
   const char *progress_notice = nullptr;
   constexpr char progress_file[] = "garden-walk-progress.txt";
@@ -27,6 +42,7 @@ namespace {
   constexpr Checkpoint checkpoints[]{
     {"garden", "scenes/main.scene", "from_shed"},
     {"shed", "scenes/shed.scene", "from_garden"},
+    {"meadow", "scenes/connected/meadow.scene", "from_main"},
   };
 
   bool restore_checkpoint() {
@@ -94,6 +110,9 @@ namespace {
   // Sample arrivals as a baseline so spawning inside a door does not send the player back.
   void prime_doors() {
     contacts.reset();
+    guide_dialogue.close();
+    fountain_pop.stop();
+    apply_coat();
     const int tile = game.tile_size();
     const Size map = game.map_size();
     navigation.resize(tile ? map.w / tile : 0, tile ? map.h / tile : 0);
@@ -130,6 +149,38 @@ namespace {
       return !game.tile_has_property(Point(p.x, p.y), "solid");
     });
     requested_route = true;
+  }
+
+  const sdk::Transform2D *nearby(const sdk::Transform2D &player, const char *name) {
+    const auto *target = game.position(name);
+    const int range = game.tile_size();
+    return target && std::abs(player.x - target->x) <= range && std::abs(player.y - target->y) <= range
+      ? target : nullptr;
+  }
+
+  void open_guide() {
+    int64_t seconds;
+    if (get_wall_clock(seconds)) {
+      const int minutes = int((seconds % 86400 + 86400) % 86400) / 60;
+      std::snprintf(clock_page, sizeof(clock_page), "The garden clock reads %02d:%02d UTC.", minutes / 60, minutes % 60);
+    }
+    evening_coat = !evening_coat;
+    apply_coat();
+    guide_dialogue.open({16, 180, 288, 40}, minimal_font, {
+      "Welcome to the meadow! The ford is walkable, but the low hedge blocks your path.",
+      clock_page,
+      evening_coat ? "Try this blue coat. Your trail continues west to the garden." : "Back to your green coat. Follow the path west to the garden."
+    });
+  }
+
+  Point adjacent_cell(Point cell, sdk::StepDirection direction) {
+    switch (direction) {
+      case sdk::StepDirection::left: return {cell.x - 1, cell.y};
+      case sdk::StepDirection::right: return {cell.x + 1, cell.y};
+      case sdk::StepDirection::up: return {cell.x, cell.y - 1};
+      case sdk::StepDirection::down: return {cell.x, cell.y + 1};
+      default: return cell;
+    }
   }
 
   // The route is world-space debug art; the instruction bar remains screen-space.
@@ -183,9 +234,15 @@ void init() {
   static sdk::ComponentPool<Door> doors(game.world, game.world.capacity());
   ready = game.open(prime_doors);
   if (ready) {
-    pause_available = pause_menu.load(game.project_asset_path("assets/pause.ui.json"));
+    pause_available = pause_menu.load(game.project_asset_path("assets/pause.ui.json"),
+                                     std::filesystem::u8path(game.project_asset_path(".")));
     audio_ready = menu_audio.load("assets/menu.audio.json", game);
     if (!audio_ready) std::fprintf(stderr, "Garden Walk audio: %s\n", menu_audio.last_error().c_str());
+    if (!fountain_pop.load("assets/vfx/fountain-pop.vfx.json", game))
+      std::fprintf(stderr, "Garden Walk fountain: %s\n", fountain_pop.last_error().c_str());
+    for(const auto &checkpoint : checkpoints)
+      if(!game.preload_scene(checkpoint.scene))
+        std::fprintf(stderr, "Garden Walk preload: %s\n", checkpoint.scene);
   }
 #ifdef GARDEN_ACTION_BINDINGS
   if (ready) {
@@ -197,10 +254,16 @@ void init() {
 }
 
 // Walk one tile at a time; a held direction keeps going, a blocked direction turns in place.
-void update(uint32_t) {
+void update(uint32_t time) {
 #ifdef GARDEN_ACTION_BINDINGS
   if (custom_input) input.update();
 #endif
+  fountain_pop.update(time);
+  if (guide_dialogue.active()) {
+    if (action_pressed(Accept)) guide_dialogue.advance();
+    else if (action_pressed(Back)) guide_dialogue.close();
+    return;
+  }
   if (pause_available && action_pressed(Pause)) {
     paused = !paused;
     progress_notice = nullptr;
@@ -250,9 +313,38 @@ void update(uint32_t) {
     if (requested == sdk::StepDirection::none) door_latch = false;
     else requested = sdk::StepDirection::none;
   }
-  grid_step(stepping, *player, *shape, requested, tile, step_ms,
+  const auto outside = [&](Point cell) { return tile && (cell.x < 0 || cell.y < 0 || cell.x >= map.w / tile || cell.y >= map.h / tile); };
+  const auto previous_cell = stepping.cell;
+  if (tile && stepping.moving == sdk::StepDirection::none && requested != sdk::StepDirection::none) {
+    const auto next = adjacent_cell(previous_cell, requested);
+    if (outside(next)) {
+      const auto target = sdk::grid_box_origin(next, tile, *shape);
+      if (game.can_cross_map("player", {int(target.x), int(target.y)})) {
+        stepping.destination = next;
+        stepping.facing = stepping.moving = requested;
+        stepping.elapsed_ms = 0;
+      }
+    }
+  }
+  const auto step = grid_step(stepping, *player, *shape, requested, tile, step_ms,
             tile ? map.w / tile : 0, tile ? map.h / tile : 0,
-            [](blit::Point cell) { return !game.tile_has_property(cell, "solid"); }, update_ms);
+            [](Point cell) { return !game.tile_has_property(cell, "solid"); }, update_ms);
+  if (step.finished && outside(stepping.cell)) {
+    if (game.cross_map("player", {int(player->x), int(player->y)})) return;
+    const auto origin = sdk::grid_box_origin(previous_cell, tile, *shape);
+    player->x = origin.x;
+    player->y = origin.y;
+    sdk::grid_place(stepping, *player, *shape, tile);
+  }
+  if (auto *sprite = game.world.get<sdk::Sprite>(entity)) {
+    if (stepping.facing == sdk::StepDirection::left) sprite->flip_x = true;
+    if (stepping.facing == sdk::StepDirection::right) sprite->flip_x = false;
+  }
+  if (stepping.moving == sdk::StepDirection::none && (action_pressed(Accept) || action_pressed(Route))) {
+    if (nearby(*player, "guide")) { open_guide(); return; }
+    if (const auto *fountain = nearby(*player, "fountain"))
+      fountain_pop.start(time, {int(fountain->x), int(fountain->y)});
+  }
   if (action_pressed(Route)) find_fountain_route(*player);
   enter_door(entity);
 }
@@ -268,12 +360,25 @@ void render(uint32_t time) {
   Point origin;
   if (!game.camera_origin("camera", origin) || !game.draw(time, origin)) return;
   if (requested_route) draw_route(origin);
+  fountain_pop.draw(screen, origin);
   screen.pen = Pen(18, 30, 37);
   screen.rectangle(Rect(0, 0, width, 17));
   screen.pen = Pen(239, 242, 211);
-  const char *hint = pause_available ? "GARDEN WALK / MOVE / ROUTE / MENU: PAUSE" : "GARDEN WALK / MOVE / ROUTE TO FOUNTAIN";
+  const char *hint = "GARDEN WALK / Z: ROUTE / ESC: PAUSE / EAST: MEADOW";
+  if (const auto *player = game.position("player")) {
+    if (nearby(*player, "guide")) hint = "Z / A: TALK TO THE MEADOW GUIDE";
+    else if (nearby(*player, "fountain")) hint = "Z / A: PLAY THE FOUNTAIN EFFECT";
+    else if (game.position("guide")) hint = "MEADOW / FOLLOW THE PATH TO THE GUIDE";
+  }
   if (requested_route && navigation.path().empty()) hint = "NO ROUTE / MOVE AND TRY AGAIN";
   if (progress_notice) hint = progress_notice;
   screen.text(hint, minimal_font, Point(7, 5));
   if (paused) pause_menu.draw(screen);
+  if (guide_dialogue.active()) {
+    screen.pen = Pen(34, 51, 66);
+    screen.rectangle({8, 172, 304, 60});
+    guide_dialogue.draw(screen, Pen(239, 242, 211));
+    screen.pen = Pen(255, 218, 107);
+    screen.text("Z / A: NEXT", minimal_font, Point(16, 221));
+  }
 }

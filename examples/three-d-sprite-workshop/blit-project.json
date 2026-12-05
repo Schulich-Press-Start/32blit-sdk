@@ -1,0 +1,28 @@
+{
+  "name": "Sprite Lantern Workshop",
+  "target": "game",
+  "scene": "scenes/workshop.scene",
+  "registry": "registry.json",
+  "render3d": {
+    "width": 320,
+    "height": 240
+  },
+  "windows": {
+    "preset": "windows",
+    "build_dir": "build-windows",
+    "exe": "build-windows/Debug/game.exe",
+    "preview_exe": "Runtime/player/game.exe",
+    "preview_profiles": {
+      "160x120": "Runtime/profiles/160x120/game.exe",
+      "320x240": "Runtime/profiles/320x240/game.exe",
+      "480x272": "Runtime/profiles/480x272/game.exe",
+      "640x480": "Runtime/profiles/640x480/game.exe"
+    },
+    "play_exe": "Runtime/bin/game.exe"
+  },
+  "linux": {
+    "preset": "linux",
+    "build_dir": "build-linux",
+    "exe": "build-linux/game"
+  }
+}

@@ -1,0 +1,89 @@
+scene 1 Pip3DPhysicsWorkshop
+include scenes/prefabs.scene
+
+entity floor : static_box
+  Transform3D x=0 y=-0.2 z=0 scale_x=12 scale_y=0.4 scale_z=8
+  MeshRenderer3D material=assets/material/floor.material.json
+entity wall_left : static_box
+  Transform3D x=-6 y=0.6 z=0 scale_x=0.3 scale_y=1.2 scale_z=8
+entity wall_right : static_box
+  Transform3D x=6 y=0.6 z=0 scale_x=0.3 scale_y=1.2 scale_z=8
+entity wall_back : static_box
+  Transform3D x=0 y=0.6 z=-4 scale_x=12 scale_y=1.2 scale_z=0.3
+entity wall_front : static_box
+  Transform3D x=0 y=0.25 z=4 scale_x=12 scale_y=0.5 scale_z=0.3
+
+entity drop_box : falling_box
+  Transform3D x=-3.3 y=2.7 z=1.1 rotation_y=0.17364818 rotation_w=0.98480775
+  Velocity3D angular_x=0.6 angular_z=0.4
+entity jump_ball : bouncing_ball
+  Transform3D x=-1.7 y=4 z=1.2
+entity drop_capsule : falling_capsule
+  Transform3D x=-0.1 y=3.8 z=1 rotation_z=0.25881905 rotation_w=0.96592583
+  Velocity3D angular_x=0.4 angular_z=0.3
+entity drop_cylinder : falling_cylinder
+  Transform3D x=1.6 y=3.2 z=1.1 rotation_x=0.25881905 rotation_w=0.96592583
+  Velocity3D angular_x=0.4 angular_y=0.3
+entity drop_tetra : falling_tetra
+  Transform3D x=3.3 y=4.5 z=1.1
+  Velocity3D angular_x=0.6 angular_y=0.4
+
+entity rope_bridge : static_box
+  Transform3D x=-2.8 y=3.05 z=-1.7 scale_x=1.6 scale_y=0.6 scale_z=0.8
+  MeshRenderer3D material=assets/material/silver.material.json
+entity rope_leg_l : static_box
+  Transform3D x=-3.35 y=1.4 z=-1.7 scale_x=0.25 scale_y=2.8 scale_z=0.55
+entity rope_leg_r : static_box
+  Transform3D x=-2.25 y=1.4 z=-1.7 scale_x=0.25 scale_y=2.8 scale_z=0.55
+entity rope_pin_l : static_box
+  Transform3D x=-4.8 y=3.6 z=-1.7 scale_x=0.18 scale_y=0.18 scale_z=0.18
+  MeshRenderer3D material=assets/material/anchor.material.json
+entity rope_pin_r : static_box
+  Transform3D x=-0.8 y=3.6 z=-1.7 scale_x=0.18 scale_y=0.18 scale_z=0.18
+  MeshRenderer3D material=assets/material/anchor.material.json
+entity bridge_rope
+  Rope3D start_x=-4.8 start_y=3.6 start_z=-1.7 end_x=-0.8 end_y=3.6 end_z=-1.7 segments=20 fixed_start=true fixed_end=true iterations=4 air_damping=0.99 floor_height=0 floor_friction=0.8 collision_friction=0.3 radius=0.04
+
+entity distance_anchor : static_box
+  Transform3D x=3.5 y=4 z=-1.6 scale_x=0.22 scale_y=0.22 scale_z=0.22
+  MeshRenderer3D material=assets/material/anchor.material.json
+entity distance_bob : bouncing_ball
+  Transform3D x=4.4 y=2.8 z=-1.6
+  MeshRenderer3D material=assets/material/gold.material.json
+  RigidBody3D restitution=0.2 linear_damping=0.04 angular_damping=0.04
+  Velocity3D z=1.2
+entity distance_joint
+  Joint3D kind=0 a=@distance_anchor b=@distance_bob anchor_a_x=0 anchor_a_y=0 anchor_a_z=0 anchor_b_x=0 anchor_b_y=0 anchor_b_z=0 rest_length=1.5 frequency=0 damping=0.7
+
+entity point_anchor : static_pin
+  Transform3D x=-4.8 y=2 z=2.6
+entity swinging_beam : point_beam
+  Transform3D x=-4.8 y=1.2 z=2.6
+  Velocity3D x=1.2 angular_z=-1
+entity point_joint
+  Joint3D kind=1 a=@point_anchor b=@swinging_beam anchor_a_x=0 anchor_a_y=-0.25 anchor_a_z=0 anchor_b_x=0 anchor_b_y=0.55 anchor_b_z=0 rest_length=0 frequency=30 damping=1
+
+entity decor_root
+  Transform3D x=0.8 y=0 z=-3.2 rotation_y=0.13052619 rotation_w=0.99144486
+entity decor_left : static_box
+  Transform3D x=-0.9 y=0.95 z=0 scale_x=0.3 scale_y=1.9 scale_z=0.3
+  Parent3D parent=@decor_root
+  MeshRenderer3D material=assets/material/violet.material.json
+entity decor_right : static_box
+  Transform3D x=0.9 y=0.95 z=0 scale_x=0.3 scale_y=1.9 scale_z=0.3
+  Parent3D parent=@decor_root
+  MeshRenderer3D material=assets/material/lime.material.json
+entity decor_top : static_box
+  Transform3D x=0 y=2 z=0 scale_x=2.1 scale_y=0.3 scale_z=0.3
+  Parent3D parent=@decor_root
+  MeshRenderer3D material=assets/material/gold.material.json
+
+entity camera
+  Transform3D x=10 y=8 z=12 rotation_x=-0.18669698 rotation_y=0.33364721 rotation_z=0.06759363 rotation_w=0.92155026
+  Camera3D fov=50 near_plane=0.1 far_plane=80
+entity sun
+  Transform3D rotation_x=-0.474 rotation_y=0.283 rotation_z=0.164 rotation_w=0.817
+  Light3D kind=0 intensity=0.9 r=255 g=240 b=219
+entity cyan_fill
+  Transform3D x=-3 y=5 z=3
+  Light3D kind=1 intensity=0.7 range=9 r=130 g=204 b=255

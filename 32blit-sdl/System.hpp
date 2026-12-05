@@ -1,4 +1,48 @@
+#pragma once
+
 #include "ActionInput.hpp"
+#include "engine/input.hpp"
+#ifndef __EMSCRIPTEN__
+#include <atomic>
+#endif
+
+// Event-thread state. System protects it with the same mutex as other input.
+// Edges survive render-only loops and are consumed by each actual Update.
+class PointerInput {
+public:
+  void set(blit::Vec2 position, bool active, bool down) {
+    cancel_update |= !active && (state.down || state.pressed || state.released);
+    // Keep a cancelled drag cancelled until the physical button is released.
+    if(!down) cancelled = false;
+    if(!active && down) cancelled = true;
+    down = active && down && !cancelled;
+    state.pressed |= down && !state.down;
+    state.released |= !down && state.down;
+    if(active) state.position = position;
+    state.active = active;
+    state.down = down;
+    if(!active) state.pressed = false;
+  }
+
+  blit::PointerState snapshot(bool consume_edges) {
+    auto result = state;
+    if(cancel_update) {
+      result.active = result.down = result.pressed = false;
+    }
+    if(consume_edges) {
+      state.pressed = state.released = false;
+      cancel_update = false;
+    } else {
+      result.pressed = result.released = false;
+    }
+    return result;
+  }
+
+private:
+  blit::PointerState state{};
+  bool cancelled = false;
+  bool cancel_update = false;
+};
 
 class System {
 	public:
@@ -24,8 +68,10 @@ class System {
 		void run();
 		bool stop(); // false if the game thread was detached
 
+#ifndef __EMSCRIPTEN__
 		int update_thread();
 		int timer_thread();
+#endif
 
 		bool loop();
 
@@ -44,6 +90,8 @@ class System {
 		void set_keyboard_button(SDL_Scancode key, int button, bool state);
 		void clear_action_keys();
 		void set_controller_buttons(uint32_t pad, int button = 0, bool state = false);
+    void set_pointer(blit::Vec2 position, bool active, bool down);
+    void publish_pointer(); // called immediately before the game's Update
 
 	private:
 		void set_button(int button, bool state); // caller holds m_input
@@ -58,11 +106,17 @@ class System {
 		SDL_sem *s_loop_redraw = nullptr;
 		SDL_sem *s_loop_ended = nullptr;
 
+#ifdef __EMSCRIPTEN__
 		bool running = false;
+#else
+    std::atomic<bool> running{false};
+#endif
 
 		Uint32 last_render_time = 0;
 #ifndef __EMSCRIPTEN__
     uint64_t frame_work_us = 0;
+    std::atomic<uint64_t> active_work_started_us{0};
+    std::atomic<uint64_t> completed_frame_work_us{0};
     Uint32 last_budget_warning_time = 0;
     bool warned_frame_budget = false;
 #endif
@@ -70,6 +124,7 @@ class System {
 		// shadow input
 		Uint32 shadow_buttons = 0;
 		blit::ActionInput shadow_action_input;
+    PointerInput shadow_pointer;
 		float shadow_joystick[2] = {0, 0};
 		float shadow_tilt[3] = {0, 0, 0};
 };

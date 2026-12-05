@@ -218,28 +218,46 @@ namespace blit {
     if (d16 < de)
       *d16 = s16;
   }
+  namespace {
+    // RGBA storage is straight (unassociated) alpha. Preserve source colour on
+    // a transparent destination, and normalize only when both pixels contribute.
+    inline void rgba_source_over(const Pen &source, uint8_t *dest, uint32_t a) {
+      if(!a) return;
+      if(a == 255 || !dest[3]) {
+        dest[0] = source.r; dest[1] = source.g; dest[2] = source.b;
+        dest[3] = static_cast<uint8_t>(a);
+        return;
+      }
+      const uint32_t inverse = 255 - a;
+      if(dest[3] == 255) {
+        dest[0] = static_cast<uint8_t>((source.r * a + dest[0] * inverse + 127) / 255);
+        dest[1] = static_cast<uint8_t>((source.g * a + dest[1] * inverse + 127) / 255);
+        dest[2] = static_cast<uint8_t>((source.b * a + dest[2] * inverse + 127) / 255);
+        return;
+      }
+      const uint32_t remaining = dest[3] * inverse;
+      const uint32_t incoming = a * 255;
+      const uint32_t total = incoming + remaining;
+      dest[0] = static_cast<uint8_t>((source.r * incoming + dest[0] * remaining + total / 2) / total);
+      dest[1] = static_cast<uint8_t>((source.g * incoming + dest[1] * remaining + total / 2) / total);
+      dest[2] = static_cast<uint8_t>((source.b * incoming + dest[2] * remaining + total / 2) / total);
+      dest[3] = static_cast<uint8_t>((total + 127) / 255);
+    }
+
+    inline uint32_t rgba_alpha(uint32_t value, uint32_t multiplier) {
+      return (value * multiplier + 127) / 255;
+    }
+  }
+
 
   void RGBA_RGBA(const Pen* pen, const Surface* dest, uint32_t off, uint32_t cnt) {
-    if(!pen->a) return;
-
-    uint8_t* d = dest->data + (off * 4);
-    uint8_t* m = dest->mask ? dest->mask->data + off : nullptr;
-
-    uint16_t a1 = alpha(pen->a, dest->alpha);
-    do {
-      uint16_t a = m ? alpha(a1, *m++) : a1;
-
-      if (a >= 255) {
-        *d++ = pen->r; *d++ = pen->g; *d++ = pen->b; *d++ = 255;
-      } else if (a > 0) {
-        *d = blend(pen->r, *d, a); d++;
-        *d = blend(pen->g, *d, a); d++;
-        *d = blend(pen->b, *d, a); d++;
-        *d = blend(pen->a, *d, a); d++;
-      }else{
-        d += 4;
-      }
-    } while (--cnt);
+    if(!cnt || !pen->a || !dest->alpha) return;
+    uint8_t *d = dest->data + off * 4;
+    const uint8_t *m = dest->mask ? dest->mask->data + off : nullptr;
+    const uint32_t a = rgba_alpha(pen->a, dest->alpha);
+    if(!a) return;
+    for(uint32_t i = 0; i < cnt; ++i, d += 4)
+      rgba_source_over(*pen, d, m ? rgba_alpha(a, *m++) : a);
   }
 
   void RGBA_RGB(const Pen* pen, const Surface* dest, uint32_t off, uint32_t c) {
@@ -318,29 +336,17 @@ namespace blit {
 
 
   void RGBA_RGBA(const Surface* src, uint32_t soff, const Surface* dest, uint32_t doff, uint32_t cnt, int32_t src_step) {
-    uint8_t* s = src->palette ? src->data + soff : src->data + (soff * src->pixel_stride);
-    uint8_t* d = dest->data + (doff * 4);
-    uint8_t* m = dest->mask ? dest->mask->data + doff : nullptr;
-
-    do {
-      Pen *pen = src->palette ? &src->palette[*s] : (Pen *)s;
-
-      uint16_t a = src->format == PixelFormat::RGB ? 0 : pen->a;
-      a = m ? alpha(a, *m++, dest->alpha) : alpha(a, dest->alpha);
-
-      if (a >= 255) {
-        *d++ = pen->r; *d++ = pen->g; *d++ = pen->b; d++;
-      } else if (a > 1) {
-        *d = blend(pen->r, *d, a); d++;
-        *d = blend(pen->g, *d, a); d++;
-        *d = blend(pen->b, *d, a); d++;
-        *d = blend(pen->a, *d, a); d++;
-      }else{
-        d += 4;
-      }
-
-      s += src->pixel_stride * src_step;
-    } while (--cnt);
+    if(!cnt || !dest->alpha) return;
+    const uint8_t *s = src->data + soff * src->pixel_stride;
+    uint8_t *d = dest->data + doff * 4;
+    const uint8_t *m = dest->mask ? dest->mask->data + doff : nullptr;
+    for(uint32_t i = 0; i < cnt; ++i, s += src->pixel_stride * src_step, d += 4) {
+      // RGB has no fourth byte; do not borrow alpha from the next pixel.
+      const Pen source = src->palette ? src->palette[*s] :
+                         Pen(s[0], s[1], s[2], src->format == PixelFormat::RGB ? 255 : s[3]);
+      const uint32_t a = rgba_alpha(source.a, dest->alpha);
+      rgba_source_over(source, d, m ? rgba_alpha(a, *m++) : a);
+    }
   }
 
   void RGBA_RGB(const Surface* src, uint32_t soff, const Surface* dest, uint32_t doff, uint32_t cnt, int32_t src_step) {

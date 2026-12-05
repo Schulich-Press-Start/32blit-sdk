@@ -1,5 +1,7 @@
 #pragma once
 
+#include "font_path.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -43,12 +45,14 @@ namespace sdk::ui {
     bool enabled = true;
     int layer = 0;
     StyleOverrides style;
+    bool wrap = false;
   };
 
   struct Layout {
     int width = 160, height = 120;
     std::string initial_focus;
     std::vector<Widget> widgets;
+    std::string font;
   };
 
   /// Back to front, as in the world renderer. Equal layers retain authored order.
@@ -181,6 +185,11 @@ namespace sdk::ui {
       return "UI width and height must be integers from 1 to 32767.";
     if(!optional_string(json, "initial_focus", layout.initial_focus))
       return "UI initial_focus must be a string without NUL characters.";
+    if(const auto font = json.find("font"); font != json.end()) {
+      if(!font->is_string() || !is_project_font_path(font->get_ref<const std::string &>()))
+        return "UI font must be a project-relative .font path using /, or omitted for the default font.";
+      layout.font = font->get_ref<const std::string &>();
+    }
     const auto widgets = json.find("widgets");
     if(widgets == json.end() || !widgets->is_array()) return "UI widgets must be an array.";
 
@@ -210,6 +219,10 @@ namespace sdk::ui {
       if(item.contains("layer") && !read_integer(item, "layer", min_coordinate, widget.layer))
         return "UI widget layer must be an integer from -32767 to 32767.";
       if(!optional_string(item, "text", widget.text)) return "UI widget text must be a string without NUL characters.";
+      if(const auto wrap = item.find("wrap"); wrap != item.end()) {
+        if(!wrap->is_boolean() || widget.kind == Kind::Panel) return "UI wrap must be a boolean on a label or button.";
+        widget.wrap = wrap->get<bool>();
+      }
       if(const auto enabled = item.find("enabled"); enabled != item.end()) {
         if(!enabled->is_boolean()) return "UI widget enabled must be a boolean.";
         widget.enabled = enabled->get<bool>();
@@ -232,6 +245,7 @@ namespace sdk::ui {
       Json item = {{"id", widget.id}, {"kind", kind_name(widget.kind)},
                    {"x", widget.x}, {"y", widget.y}, {"w", widget.w}, {"h", widget.h}};
       if(!widget.text.empty()) item["text"] = widget.text;
+      if(widget.wrap) item["wrap"] = true;
       if(!widget.enabled) item["enabled"] = false;
       if(widget.layer != 0) item["layer"] = widget.layer;
       for(const auto &field : style_fields) {
@@ -242,6 +256,7 @@ namespace sdk::ui {
     }
     Json json = {{"width", layout.width}, {"height", layout.height}, {"widgets", std::move(widgets)}};
     if(!layout.initial_focus.empty()) json["initial_focus"] = layout.initial_focus;
+    if(!layout.font.empty()) json["font"] = layout.font;
     return json;
   }
 }

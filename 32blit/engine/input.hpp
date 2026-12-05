@@ -34,5 +34,19 @@ namespace blit {
     uint32_t pressed, released; // state change since last update
   };
 
+  /** Pointer coordinates are SDK framebuffer pixels, never window pixels.
+   * Inactive pointers cancel interaction; pressed/released last one Update.
+   * HALs without a pointer leave this state inactive.
+   */
+  struct PointerState {
+    Vec2 position{};
+    bool active = false;
+    bool down = false;
+    bool pressed = false;
+    bool released = false;
+  };
+
+  extern PointerState pointer;
+
   extern bool pressed(uint32_t button);
 }

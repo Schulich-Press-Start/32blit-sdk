@@ -14,6 +14,7 @@
 
 Renderer::Renderer(SDL_Window *window, int width, int height) : sys_width(width), sys_height(height) {
 #ifndef __EMSCRIPTEN__
+  this->window = window;
 	SDL_SetHintWithPriority(SDL_HINT_RENDER_SCALE_QUALITY, "nearest", SDL_HINT_OVERRIDE);
 #endif
 	//SDL_SetHint(SDL_HINT_RENDER_DRIVER, "openGL");
@@ -82,6 +83,32 @@ void Renderer::resize(int width, int height) {
 	  set_mode(mode);
 }
 #endif
+
+#ifndef __EMSCRIPTEN__
+bool Renderer::map_window_pointer(int x, int y, blit::Vec2 &position) const {
+  float panel_x, panel_y;
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+  SDL_RenderWindowToLogical(renderer, x, y, &panel_x, &panel_y);
+#else
+  // SDL_RenderGetViewport returns logical units, not output pixels.
+  int window_w, window_h, output_w, output_h;
+  SDL_GetWindowSize(window, &window_w, &window_h);
+  if(SDL_GetRendererOutputSize(renderer, &output_w, &output_h) != 0 ||
+     window_w <= 0 || window_h <= 0)
+    return false;
+  SDL_Rect viewport;
+  float scale_x, scale_y;
+  SDL_RenderGetViewport(renderer, &viewport);
+  SDL_RenderGetScale(renderer, &scale_x, &scale_y);
+  if(scale_x <= 0 || scale_y <= 0)
+    return false;
+  panel_x = float(x) * output_w / window_w / scale_x - viewport.x;
+  panel_y = float(y) * output_h / window_h / scale_y - viewport.y;
+#endif
+  return map_pointer(panel_x, panel_y, position);
+}
+#endif
+
 
 void Renderer::update(System *sys) {
   auto format = blit::PixelFormat(sys->format());

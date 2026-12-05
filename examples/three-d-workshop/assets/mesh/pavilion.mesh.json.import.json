@@ -1,0 +1,53 @@
+{
+  "authentication": "a61a60e8475e1fdd8021ada00db79d1b2a9aebca87836965576b24d2def882b7",
+  "importer": "sdk-static-obj",
+  "mesh": "assets/mesh/pavilion.mesh.json",
+  "original_source": "C:\\Users\\johnuzoka\\Documents\\SPS\\32blit-sdk\\examples\\three-d-workshop\\sources\\pavilion.obj",
+  "original_source_project": "sources/pavilion.obj",
+  "owned": [
+    {
+      "path": "assets/mesh/pavilion.mesh.json",
+      "sha256": "1bfd1b46b146614ddef326aaf186d7f1d18c3edda9652cd0fee22360cc322908"
+    },
+    {
+      "path": "assets/obj/i62078cb49dd142a7/m0.material.json",
+      "sha256": "ef802cb947b20b3329d632e5d1d2314c114c6bd53f646a8d129920627f766dd4"
+    },
+    {
+      "path": "assets/obj/i62078cb49dd142a7/m1.material.json",
+      "sha256": "b9bf0e941cfd2cfe7e6dc5db4d6c4c1a54e22fa3481fe81b0714fd28f56c897d"
+    },
+    {
+      "path": "assets/obj/i62078cb49dd142a7/m2.material.json",
+      "sha256": "258edf16923fbbe00237026214f43ca71b359d415d8e98bcfe8a1625b1851bd9"
+    },
+    {
+      "path": "assets/obj/i62078cb49dd142a7/m3.material.json",
+      "sha256": "58af6429f146ac7ee43cdabf4665ba33c3d0d995df0dd6784f82fbdcfce03051"
+    },
+    {
+      "path": "assets/obj/i62078cb49dd142a7/t0.png",
+      "sha256": "91624d3ac9948ef6f73ee1e32ae5f9b4fa77302785c56de66bfcd89f98fb921e"
+    }
+  ],
+  "source_mode": "original",
+  "source_snapshot": "sources/obj/i62078cb49dd142a7/pavilion.obj",
+  "sources": [
+    {
+      "original": "C:\\Users\\johnuzoka\\Documents\\SPS\\32blit-sdk\\examples\\three-d-workshop\\sources\\checker.png",
+      "sha256": "91624d3ac9948ef6f73ee1e32ae5f9b4fa77302785c56de66bfcd89f98fb921e",
+      "snapshot": "sources/obj/i62078cb49dd142a7/checker.png"
+    },
+    {
+      "original": "C:\\Users\\johnuzoka\\Documents\\SPS\\32blit-sdk\\examples\\three-d-workshop\\sources\\pavilion.mtl",
+      "sha256": "95dfd6f96ec9d9cce97c981c87dca8e3ce3839100439caf836c5484aaf7059d5",
+      "snapshot": "sources/obj/i62078cb49dd142a7/pavilion.mtl"
+    },
+    {
+      "original": "C:\\Users\\johnuzoka\\Documents\\SPS\\32blit-sdk\\examples\\three-d-workshop\\sources\\pavilion.obj",
+      "sha256": "8e8c993fc37570a03ee86d287ff7945ddcbee12d7af1857f72370e6070789794",
+      "snapshot": "sources/obj/i62078cb49dd142a7/pavilion.obj"
+    }
+  ],
+  "version": 2
+}

@@ -40,7 +40,7 @@ cmake --build build-mingw --target game --parallel 4
 
 ## Check your standalone game
 
-**Check:** The built game shows the same art and animation as **Play Scene**. After the first configure, repeat just your compiler's **build and run** lines after a source change. Rebuild after an art edit to update the standalone data. Close the executable first on Windows. Do not reuse one compiler's build directory for the other.
+**Check:** The built game shows the same art and animation as **Preview Viewport**. After the first configure, repeat just your compiler's **build and run** lines after a source change. Rebuild after an art edit to update the standalone data. Close the executable first on Windows. Do not reuse one compiler's build directory for the other.
 
 For distribution use a **Release** build. For MSVC, build target `game` with `--config Release` and run `cmake --install build-windows --config Release --prefix dist`. For MinGW, configure the same preset in a separate directory with `-B build-mingw-release -DCMAKE_BUILD_TYPE=Release`, then build and install that directory with `--prefix dist`. Share **all of `dist/bin/`**: executable, matching runtime DLLs, and `data/`, not just `game.exe`. Keep dependency licenses with your distribution. Do not distribute the MSVC Debug runtime.
 

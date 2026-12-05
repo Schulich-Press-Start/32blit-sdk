@@ -1,11 +1,16 @@
 #include "tileset_assets.hpp"
+#include "asset_folders.hpp"
+#include "frame_timing_controls.hpp"
 #include "windows_png_picker.hpp"
 
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <cfloat>
+#include <cmath>
 #include <fstream>
 #include <stdexcept>
+#include <cstdio>
 #include <string_view>
 #include <misc/cpp/imgui_stdlib.h>
 
@@ -14,7 +19,92 @@ namespace editor {
     namespace fs = std::filesystem;
     using Json = nlohmann::json;
     constexpr int max_id = sdk::TilesetDescriptor::tile_id_count - 1;
+    constexpr int asset_limit = 16 * 1024 * 1024;
     constexpr std::string_view descriptor_suffix = ".tileset.json";
+    void same_line_if_fits(const char *label) {
+      const auto &style = ImGui::GetStyle();
+      const float width = ImGui::CalcTextSize(label).x + 2 * style.FramePadding.x;
+      if(ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <=
+         ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) ImGui::SameLine();
+    }
+
+    // The Wang slot a point in a tile (fractions 0..1) selects for the set's kind, or -1 for the Mixed center.
+    int terrain_slot_at(sdk::TerrainKind kind, float fx, float fy) {
+      switch(kind) {
+        case sdk::TerrainKind::Corner: return fx < .5f ? (fy < .5f ? 7 : 5) : (fy < .5f ? 1 : 3);
+        case sdk::TerrainKind::Edge:
+          if(fy < fx && fy < 1 - fx) return 0;
+          if(fy > fx && fy > 1 - fx) return 4;
+          return fx < .5f ? 6 : 2;
+        case sdk::TerrainKind::Mixed: {
+          static constexpr int grid[3][3] = {{7, 0, 1}, {6, -1, 2}, {5, 4, 3}};
+          return grid[std::clamp(int(fy * 3), 0, 2)][std::clamp(int(fx * 3), 0, 2)];
+        }
+      }
+      return -1;
+    }
+
+    // Corner sets use quadrants, Edge sets triangles to the center, Mixed sets a 3x3 grid.
+    void draw_terrain_zone(ImDrawList &draw, sdk::TerrainKind kind, int slot, ImVec2 a, ImVec2 b, ImU32 color, bool outline = false) {
+      const ImVec2 c((a.x + b.x) * .5f, (a.y + b.y) * .5f);
+      if(kind == sdk::TerrainKind::Edge) {
+        const ImVec2 tl = a, tr(b.x, a.y), br = b, bl(a.x, b.y);
+        const ImVec2 corners[4][2] = {{tl, tr}, {tr, br}, {br, bl}, {bl, tl}};
+        if(slot % 2 || slot < 0 || slot > 6) return;
+        const auto &edge = corners[slot / 2];
+        if(outline) draw.AddTriangle(edge[0], edge[1], c, color, 2);
+        else draw.AddTriangleFilled(edge[0], edge[1], c, color);
+        return;
+      }
+      ImVec2 min, max;
+      if(kind == sdk::TerrainKind::Corner) {
+        min = {slot == 1 || slot == 3 ? c.x : a.x, slot == 3 || slot == 5 ? c.y : a.y};
+        max = {slot == 1 || slot == 3 ? b.x : c.x, slot == 3 || slot == 5 ? b.y : c.y};
+      } else {
+        static constexpr int column[8] = {1, 2, 2, 2, 1, 0, 0, 0}, row[8] = {0, 0, 1, 2, 2, 2, 1, 0};
+        if(slot < 0 || slot > 7) return;
+        const float w = (b.x - a.x) / 3, h = (b.y - a.y) / 3;
+        min = {a.x + column[slot] * w, a.y + row[slot] * h};
+        max = {min.x + w, min.y + h};
+      }
+      if(outline) draw.AddRect(min, max, color, 0, 0, 2);
+      else draw.AddRectFilled(min, max, color);
+    }
+
+    ImU32 terrain_color(const sdk::TerrainSet &set, uint8_t id, int alpha) {
+      unsigned rgb = 0x3c3c3c;
+      if(id && id <= set.colors.size()) std::sscanf(set.colors[id - 1].color.c_str(), "#%x", &rgb);
+      return IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, alpha);
+    }
+
+    // Like Tiled: a light fill keeps the art readable, and an inset outline in the
+    // terrain's color traces each region, skipping edges shared with the same color.
+    void draw_terrain_tags(ImDrawList &draw, const sdk::TerrainSet &set, const std::array<uint8_t, 8> &colors, ImVec2 a, ImVec2 b) {
+      const float width = b.x - a.x, height = b.y - a.y, inset = std::clamp(width / 24, 1.f, 3.f);
+      for(unsigned slot = 0; slot < 8; ++slot) {
+        if(!colors[slot]) continue;
+        const auto shape = terrain_zone_shape(set.kind, slot);
+        if(!shape.count) continue;
+        ImVec2 points[4];
+        for(unsigned i = 0; i < shape.count; ++i) points[i] = {a.x + shape.points[i][0] * width, a.y + shape.points[i][1] * height};
+        draw.AddConvexPolyFilled(points, int(shape.count), terrain_color(set, colors[slot], 70));
+        const auto outlined = [&](unsigned edge) { return terrain_zone_outlined(shape, edge % shape.count, colors, slot); };
+        for(unsigned edge = 0; edge < shape.count; ++edge) {
+          if(!outlined(edge)) continue;
+          ImVec2 from = points[edge], to = points[(edge + 1) % shape.count];
+          const float dx = to.x - from.x, dy = to.y - from.y, length = std::sqrt(dx * dx + dy * dy);
+          if(length <= 2 * inset) continue;
+          // Shift inward (clockwise points, y down), and stop short where another outline meets this one.
+          const ImVec2 along(dx / length * inset, dy / length * inset), inward(-along.y, along.x);
+          from = {from.x + inward.x, from.y + inward.y};
+          to = {to.x + inward.x, to.y + inward.y};
+          if(outlined(edge + shape.count - 1)) from = {from.x + along.x, from.y + along.y};
+          if(outlined(edge + 1)) to = {to.x - along.x, to.y - along.y};
+          draw.AddLine(from, to, terrain_color(set, colors[slot], 255), 2);
+        }
+      }
+    }
+
 
     fs::path relative_path(std::string_view name) {
       if(name.empty() || name.find('\0') != name.npos || name.find(':') != name.npos)
@@ -56,7 +146,7 @@ namespace editor {
     Buffer read_asset(const fs::path &path) {
       std::ifstream in(path, std::ios::binary | std::ios::ate);
       const auto size = in.tellg();
-      if(size <= 0 || size > 16 * 1024 * 1024) throw std::runtime_error("Cannot read " + path.filename().u8string());
+      if(size <= 0 || size > asset_limit) throw std::runtime_error("Cannot read " + path.filename().u8string());
       Buffer bytes;
       bytes.resize(static_cast<size_t>(size));
       if(!in.seekg(0).read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(size)))
@@ -74,11 +164,16 @@ namespace editor {
       return count;
     }
 
-    void check_atlas_properties(const sdk::TilesetDescriptor &descriptor, int count) {
-      if(count == max_id) return;
-      for(const auto &property : descriptor.properties)
-        if((property.second >> (count + 1)).any())
-          throw std::runtime_error("Atlas does not contain all tiles with properties.");
+    void check_atlas_assignments(const sdk::TilesetDescriptor &descriptor, int count) {
+      if(count != max_id) {
+        for(const auto &property : descriptor.properties)
+          if((property.second >> (count + 1)).any())
+            throw std::runtime_error("Atlas does not contain all tiles with properties.");
+      }
+      if(!sdk::tile_animations_fit_atlas(descriptor.animations, count))
+        throw std::runtime_error("A tile animation uses a cell outside the PNG atlas.");
+      if(!sdk::terrain_tiles_fit_atlas(descriptor.terrains, count))
+        throw std::runtime_error("A terrain tag or representative cell is outside the PNG atlas.");
     }
 
     std::vector<uint8_t> read_png(const fs::path &path) {
@@ -149,7 +244,7 @@ namespace editor {
       loaded.tile_size_draft = loaded.descriptor.tile_size;
       loaded.preview = load_preview(renderer_, project_path(root_, image), loaded.descriptor.tile_size, transparent);
       std::copy(transparent.begin(), transparent.end(), loaded.transparent.begin());
-      check_atlas_properties(loaded.descriptor, tile_count(loaded.preview, loaded.descriptor.tile_size));
+      check_atlas_assignments(loaded.descriptor, tile_count(loaded.preview, loaded.descriptor.tile_size));
       loaded.loaded = true;
       tab = std::move(loaded);
     } catch(const std::exception &error) {
@@ -199,11 +294,14 @@ namespace editor {
       if(json.value("transparent", std::string{}) != transparent)
         preview = load_preview(renderer_, project_path(root_, fs::u8path(tab.descriptor.image)), tab.tile_size_draft, transparent);
       const int count = check_atlas(preview.texture ? preview : tab.preview, tab.tile_size_draft);
-      check_atlas_properties(tab.descriptor, count);
+      check_atlas_assignments(tab.descriptor, count);
       tab.descriptor.tile_size = tab.tile_size_draft;
       tab.descriptor.transparent = transparent;
       sdk::write_tileset_descriptor(json, tab.descriptor);
+      sdk::TilesetDescriptor validated;
+      if(const auto error = sdk::read_tileset_descriptor(json, validated)) throw std::runtime_error(error);
       auto text = json.dump(2) + '\n';
+      if(text.size() > asset_limit) throw std::runtime_error("Tileset descriptor exceeds the supported size limit.");
       write_asset(project_path(root_, fs::u8path(path)), text, &tab.original);
       tab.original = std::move(text);
       if(preview.texture) tab.preview = std::move(preview);
@@ -217,7 +315,7 @@ namespace editor {
     }
   }
 
-  void TilesetAssets::draw(const std::string &map_tileset, int brush, const std::function<void(int)> &select_brush,
+  void TilesetAssets::draw(const std::string &map_tileset, const MapBrush &map,
                            const std::function<void()> &refresh_files,
                            const std::function<std::vector<std::string>()> &list_pngs) {
     if(map_tileset_ != map_tileset) {
@@ -260,10 +358,13 @@ namespace editor {
           if(tab.loaded) {
             if(!tab.error.empty()) ImGui::TextWrapped("%s", tab.error.c_str());
             const float atlas_width = ImGui::GetContentRegionAvail().x * .60f;
-            if(ImGui::BeginChild("Atlas", {atlas_width, 0})) draw_tiles(tab, path == map_tab_, brush, select_brush);
+            if(ImGui::BeginChild("Atlas", {atlas_width, 0})) draw_tiles(tab, path == map_tab_, map);
             ImGui::EndChild();
             ImGui::SameLine();
-            if(ImGui::BeginChild("Properties")) draw_properties(tab);
+            if(ImGui::BeginChild("Properties")) {
+              draw_properties(tab);
+              draw_terrains(tab, path == map_tab_, map);
+            }
             ImGui::EndChild();
           } else {
             if(ImGui::Button("Reload")) load(path, tab);
@@ -287,40 +388,209 @@ namespace editor {
     }
   }
 
-  void TilesetAssets::draw_tiles(Tab &tab, bool matches_map, int brush, const std::function<void(int)> &select_brush) {
+  // The atlas as laid out in its PNG: click a tile or drag a rectangle to make a stamp.
+  // In terrain mode, clicking a tile's corner/edge zone paints the Tag color instead.
+  void TilesetAssets::draw_tiles(Tab &tab, bool matches_map, const MapBrush &map) {
     const auto highlight = ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive);
-    if(matches_map && select_brush) {
-      if(brush == 0) ImGui::PushStyleColor(ImGuiCol_Button, highlight);
+    const bool paints_map = matches_map && map.select_stamp;
+    if(paints_map) {
+      if(map.brush == 0) ImGui::PushStyleColor(ImGuiCol_Button, highlight);
       const bool erase = ImGui::Button("Eraser");
-      if(brush == 0) ImGui::PopStyleColor();
-      if(erase) select_brush(0);
-    } else ImGui::TextUnformatted("Editing tile properties only (not the active map's tileset).");
-    const int cell = tab.descriptor.tile_size, columns = tab.preview.width / cell;
+      if(map.brush == 0) ImGui::PopStyleColor();
+      if(erase) map.select_stamp(TileStamp::single(0));
+      ImGui::SetItemTooltip("Erase tiles on the map (E while painting).");
+    } else ImGui::TextUnformatted("Editing tileset only (not the active map's tileset).");
+    const int cell = tab.descriptor.tile_size, columns = cell > 0 ? tab.preview.width / cell : 0;
     const int count = tile_count(tab.preview, cell);
-    if(matches_map && brush > 0 && brush <= count) tab.selected_tile = brush;
+    if(!count || !columns) {
+      ImGui::TextDisabled("This PNG has no whole tiles at %d px.", cell);
+      return;
+    }
+    const int rows = (count + columns - 1) / columns;
+    if(matches_map && map.brush > 0 && map.brush <= count) tab.selected_tile = map.brush;
 
-    const auto &style = ImGui::GetStyle();
-    const float size = ImGui::GetFontSize() * 1.5f;
-    const float stride = size + 2 * style.FramePadding.x + style.ItemSpacing.x;
-    const int wrap = std::max(1, int((ImGui::GetContentRegionAvail().x + style.ItemSpacing.x) / stride));
+    // Fit the atlas width by default, never smaller than a comfortable click target.
+    const float available = ImGui::GetContentRegionAvail().x;
+    const int readable = std::max(1, int(std::ceil(ImGui::GetFontSize() * 1.5f / cell)));
+    const int fitted = std::clamp(int(available / (columns * cell)), readable, 8);
+    int zoom = tab.palette_zoom ? tab.palette_zoom : fitted;
+    same_line_if_fits("Zoom 8x");
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
+    if(ImGui::SliderInt("##zoom", &zoom, 1, 8, "Zoom %dx")) tab.palette_zoom = zoom;
+    ImGui::SetItemTooltip("Atlas zoom. Ctrl+wheel over the atlas also zooms.");
+    const bool has_terrain = tab.terrain_set >= 0 && tab.terrain_set < int(tab.descriptor.terrains.size());
+    if(has_terrain) {
+      same_line_if_fits("Tag terrain");
+      ImGui::Checkbox("Tag terrain", &tab.tag_terrain);
+      ImGui::SetItemTooltip("Click or drag over a tile's corners/edges to paint the Tag color; right click clears.");
+    }
+    const bool tagging = has_terrain && tab.tag_terrain;
+    ImGui::TextDisabled("%s", tagging ? "Paint tags on tile corners/edges. Right click clears." :
+                                        paints_map ? "Click a tile, or drag a rectangle for a multi-tile stamp." : "Click a tile to edit it.");
+
+    if(!ImGui::BeginChild("atlas grid", {0, 0}, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
+      ImGui::EndChild();
+      return;
+    }
+    const float step = float(cell * zoom);
+    const ImVec2 origin = ImGui::GetCursorScreenPos(), size(columns * step, rows * step);
+    ImGui::InvisibleButton("atlas", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+    const auto &io = ImGui::GetIO();
+    if(io.KeyCtrl) ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY); // Plain wheel still scrolls the atlas.
+    const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
+    if(hovered && io.KeyCtrl && io.MouseWheel) tab.palette_zoom = std::clamp(zoom + (io.MouseWheel > 0 ? 1 : -1), 1, 8);
+    auto &draw = *ImGui::GetWindowDrawList();
     const auto texture = reinterpret_cast<ImTextureID>(tab.preview.texture.get());
-    for(int i = 0; i < count; ++i) {
-      if(i % wrap) ImGui::SameLine();
-      const int x = i % columns * cell, y = i / columns * cell;
-      const ImVec2 uv0(float(x) / tab.preview.width, float(y) / tab.preview.height);
-      const ImVec2 uv1(float(x + cell) / tab.preview.width, float(y + cell) / tab.preview.height);
-      const bool selected = (matches_map ? brush : tab.selected_tile) == i + 1;
-      ImGui::PushID(i);
-      if(selected) ImGui::PushStyleColor(ImGuiCol_Button, highlight);
-      if(ImGui::ImageButton("Tile", texture, {size, size}, uv0, uv1)) {
-        tab.selected_tile = i + 1;
-        if(matches_map && select_brush) select_brush(i + 1);
+    draw.AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, ImGui::GetColorU32(ImGuiCol_FrameBg));
+    draw.AddImage(texture, origin, {origin.x + size.x, origin.y + size.y}, {0, 0},
+                  {float(columns * cell) / tab.preview.width, float(rows * cell) / tab.preview.height});
+    const auto tile_min = [&](int id) { return ImVec2(origin.x + (id - 1) % columns * step, origin.y + (id - 1) / columns * step); };
+    const auto grid = ImGui::GetColorU32(ImGuiCol_Border, .45f);
+    for(int x = 1; x < columns; ++x) draw.AddLine({origin.x + x * step, origin.y}, {origin.x + x * step, origin.y + size.y}, grid);
+    for(int y = 1; y < rows; ++y) draw.AddLine({origin.x, origin.y + y * step}, {origin.x + size.x, origin.y + y * step}, grid);
+
+    const auto mouse = ImGui::GetMousePos();
+    const int hx = std::clamp(int((mouse.x - origin.x) / step), 0, columns - 1);
+    const int hy = std::clamp(int((mouse.y - origin.y) / step), 0, rows - 1);
+    const int hovered_id = hovered ? hy * columns + hx + 1 : 0;
+    const bool hovered_valid = hovered_id > 0 && hovered_id <= count;
+
+    auto *set = has_terrain ? &tab.descriptor.terrains[tab.terrain_set] : nullptr;
+    if(tagging && hovered_valid && active) {
+      const float fx = (mouse.x - origin.x) / step - hx, fy = (mouse.y - origin.y) / step - hy;
+      const bool clear = ImGui::IsMouseDown(ImGuiMouseButton_Right);
+      if((clear || ImGui::IsMouseDown(ImGuiMouseButton_Left)) &&
+         tag_terrain_at(tab, hovered_id, fx, fy, clear ? 0 : static_cast<uint8_t>(tab.terrain_color)) &&
+         matches_map && map.refresh_terrain) map.refresh_terrain(*set);
+    }
+    if(!tagging) {
+      if(active && hovered_valid && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) tab.drag_anchor = std::make_pair(hx, hy);
+      if(tab.drag_anchor && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        const auto [ax, ay] = *tab.drag_anchor;
+        const auto stamp = atlas_stamp(columns, count, ax, ay, hx, hy);
+        tab.selection[0] = std::min(ax, hx); tab.selection[1] = std::min(ay, hy);
+        tab.selection[2] = std::max(ax, hx); tab.selection[3] = std::max(ay, hy);
+        tab.selected_tile = std::max<int>(1, stamp.at(0, 0));
+        if(paints_map) map.select_stamp(stamp);
+        tab.drag_anchor.reset();
       }
-      if(selected) ImGui::PopStyleColor();
-      ImGui::SetItemTooltip("Tile %d", i + 1);
-      ImGui::PopID();
+      if(!ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) tab.drag_anchor.reset();
     }
 
+    if(set) {
+      // Tagged tiles always show their zones while tagging, so gaps are visible at a glance.
+      if(tagging)
+        for(const auto &tile : set->tiles) {
+          if(!tile.cell || tile.cell > count) continue;
+          const auto a = tile_min(tile.cell);
+          draw_terrain_tags(draw, *set, tile.colors, a, {a.x + step, a.y + step});
+        }
+      if(tagging && hovered_valid) {
+        const float fx = (mouse.x - origin.x) / step - hx, fy = (mouse.y - origin.y) / step - hy;
+        const int slot = terrain_slot_at(set->kind, fx, fy);
+        const auto a = tile_min(hovered_id);
+        if(slot >= 0) draw_terrain_zone(draw, set->kind, slot, a, {a.x + step, a.y + step}, IM_COL32_WHITE, true);
+      }
+    }
+
+    const auto outline = [&](ImVec2 a, ImVec2 b, ImU32 color) {
+      draw.AddRect(a, b, IM_COL32(0, 0, 0, 220), 0, 0, 4);
+      draw.AddRect(a, b, color, 0, 0, 2);
+    };
+    const auto selection_color = ImGui::GetColorU32(ImGuiCol_CheckMark);
+    if(tab.drag_anchor && hovered) {
+      const auto [ax, ay] = *tab.drag_anchor;
+      outline({origin.x + std::min(ax, hx) * step, origin.y + std::min(ay, hy) * step},
+              {origin.x + (std::max(ax, hx) + 1) * step, origin.y + (std::max(ay, hy) + 1) * step}, selection_color);
+    } else {
+      const int selected = matches_map && map.brush >= 0 ? map.brush : tab.selected_tile;
+      const auto *s = tab.selection;
+      const bool rectangle = s[2] > s[0] || s[3] > s[1];
+      if(rectangle && s[1] * columns + s[0] + 1 == selected)
+        outline({origin.x + s[0] * step, origin.y + s[1] * step}, {origin.x + (s[2] + 1) * step, origin.y + (s[3] + 1) * step}, selection_color);
+      else if(selected > 0 && selected <= count) {
+        const auto a = tile_min(selected);
+        outline(a, {a.x + step, a.y + step}, selection_color);
+      }
+    }
+    if(hovered_valid) {
+      const auto a = tile_min(hovered_id);
+      draw.AddRect(a, {a.x + step, a.y + step}, IM_COL32(255, 255, 255, 160));
+      std::string properties;
+      for(const auto &[name, assigned] : tab.descriptor.properties)
+        if(assigned[hovered_id]) properties += (properties.empty() ? "" : ", ") + name;
+      std::string tags;
+      if(set)
+        for(const auto &tile : set->tiles)
+          if(tile.cell == hovered_id) tags = describe_terrain_tags(*set, tile.colors);
+      ImGui::SetTooltip("Tile %d (column %d, row %d)%s%s%s%s", hovered_id, hx, hy,
+                        properties.empty() ? "" : "\nProperties: ", properties.c_str(),
+                        tags.empty() ? "" : "\nTerrain: ", tags.c_str());
+    }
+    ImGui::EndChild();
+  }
+
+  bool TilesetAssets::tag_terrain_at(Tab &tab, int tile, float fx, float fy, uint8_t color) {
+    if(tab.terrain_set < 0 || tab.terrain_set >= int(tab.descriptor.terrains.size()) || tile <= 0 || tile > max_id) return false;
+    auto &set = tab.descriptor.terrains[tab.terrain_set];
+    const int slot = terrain_slot_at(set.kind, std::clamp(fx, 0.f, .999f), std::clamp(fy, 0.f, .999f));
+    if(slot < 0 || !sdk::terrain_slot_active(set.kind, unsigned(slot))) return false;
+    auto entry = std::find_if(set.tiles.begin(), set.tiles.end(), [&](const auto &t) { return t.cell == tile; });
+    if(entry == set.tiles.end()) {
+      if(!color) return false;
+      set.tiles.push_back({static_cast<uint8_t>(tile), {}});
+      entry = set.tiles.end() - 1;
+    }
+    if(entry->colors[slot] == color) return false;
+    entry->colors[slot] = color;
+    if(std::all_of(entry->colors.begin(), entry->colors.end(), [](uint8_t id) { return id == 0; })) set.tiles.erase(entry);
+    tab.dirty = true;
+    tab.error.clear();
+    return true;
+  }
+
+  bool TilesetAssets::detect_terrain(Tab &tab) {
+    if(tab.terrain_set < 0 || tab.terrain_set >= int(tab.descriptor.terrains.size())) return false;
+    auto &set = tab.descriptor.terrains[tab.terrain_set];
+    const int size = tab.descriptor.tile_size, columns = size > 0 ? tab.preview.width / size : 0;
+    const int count = tile_count(tab.preview, size);
+    std::vector<uint8_t> cells;
+    for(int y = tab.selection[1]; y <= tab.selection[3]; ++y)
+      for(int x = tab.selection[0]; x <= tab.selection[2]; ++x)
+        if(const int id = y * columns + x + 1; id >= 1 && id <= count) cells.push_back(static_cast<uint8_t>(id));
+    // Decode the saved PNG exactly as the palette does, including the color key.
+    PngPixels png;
+    try {
+      if(auto error = png.decode(read_png(project_path(root_, relative_path(tab.descriptor.image)))); !error.empty()) {
+        tab.detect_status = error;
+        return false;
+      }
+    } catch(const std::exception &error) {
+      tab.detect_status = error.what();
+      return false;
+    }
+    if(const auto &key = tab.descriptor.transparent; !key.empty()) {
+      unsigned rgb = 0;
+      std::sscanf(key.c_str(), "%x", &rgb);
+      for(auto *p = png.pixels.get(), *end = p + size_t(4) * png.width * png.height; p != end; p += 4)
+        if(((unsigned(p[0]) << 16) | (unsigned(p[1]) << 8) | p[2]) == rgb) p[3] = 0;
+    }
+    const auto found = detect_terrain_tags(png.pixels.get(), png.width, png.height, size, set, cells);
+    if(!found.error.empty()) {
+      tab.detect_status = found.error;
+      return false;
+    }
+    tab.detect_undo = set.tiles;
+    tab.detect_undo_set = tab.terrain_set;
+    set.tiles.erase(std::remove_if(set.tiles.begin(), set.tiles.end(), [&](const auto &tile) {
+      return std::find(cells.begin(), cells.end(), tile.cell) != cells.end();
+    }), set.tiles.end());
+    set.tiles.insert(set.tiles.end(), found.tiles.begin(), found.tiles.end());
+    tab.detect_status = "Tagged " + std::to_string(found.tiles.size()) + " of " + std::to_string(cells.size()) +
+                        " selected tiles. Check them on the atlas with Tag terrain on.";
+    tab.dirty = true;
+    tab.error.clear();
+    return true;
   }
 
   void TilesetAssets::draw_properties(Tab &tab) {
@@ -394,13 +664,376 @@ namespace editor {
       } else ImGui::CloseCurrentPopup();
       ImGui::EndPopup();
     }
+    ImGui::PushID(tab.selected_tile);
+    draw_animation(tab);
+    ImGui::PopID();
     ImGui::Separator();
     ImGui::TextWrapped("Image: %s", tab.descriptor.image.c_str());
   }
 
+  void TilesetAssets::draw_terrains(Tab &tab, bool matches_map, const MapBrush &map) {
+    ImGui::SeparatorText("Terrain / Wang Sets");
+    auto &sets = tab.descriptor.terrains;
+    bool edited = false;
+    const auto changed = [&] { tab.dirty = true; tab.error.clear(); edited = true; };
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputTextWithHint("##terrain set name", "New / renamed set name", tab.terrain_name.data(), tab.terrain_name.size());
+    const std::string_view draft = tab.terrain_name.data();
+    const bool valid_name = draft.find_first_not_of(" \t\r\n") != draft.npos &&
+      std::none_of(sets.begin(), sets.end(), [&](const auto &set) { return set.name == draft; });
+    ImGui::BeginDisabled(!valid_name);
+    if(ImGui::Button("Create Set")) {
+      sdk::TerrainSet set;
+      set.name.assign(draft);
+      sets.push_back(std::move(set));
+      tab.terrain_set = int(sets.size()) - 1;
+      tab.terrain_color = 0;
+      tab.terrain_name = {};
+      tab.tag_terrain = true;
+      changed();
+    }
+    ImGui::EndDisabled();
+    if(sets.empty()) {
+      ImGui::TextWrapped("Create a Corner, Edge, or Mixed set, then tag atlas tiles to describe their transitions.");
+      return;
+    }
+    tab.terrain_set = std::clamp(tab.terrain_set, 0, int(sets.size()) - 1);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if(ImGui::BeginCombo("##terrain set", sets[tab.terrain_set].name.c_str())) {
+      for(size_t i = 0; i < sets.size(); ++i) {
+        ImGui::PushID(int(i));
+        if(ImGui::Selectable(sets[i].name.c_str(), int(i) == tab.terrain_set)) {
+          tab.terrain_set = int(i);
+          tab.terrain_color = 0;
+        }
+        ImGui::PopID();
+      }
+      ImGui::EndCombo();
+    }
+    auto &set = sets[tab.terrain_set];
+    ImGui::BeginDisabled(!valid_name);
+    if(ImGui::Button("Rename Set")) { set.name.assign(draft); tab.terrain_name = {}; changed(); }
+    ImGui::EndDisabled();
+    same_line_if_fits("Delete Set");
+    if(ImGui::Button("Delete Set")) ImGui::OpenPopup("Delete Terrain Set");
+    if(ImGui::BeginPopupModal("Delete Terrain Set", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+      ImGui::TextWrapped("Delete '%s' and all its tile tags? Map tile art is not changed.", set.name.c_str());
+      if(ImGui::Button("Delete")) {
+        sets.erase(sets.begin() + tab.terrain_set);
+        tab.detect_undo.reset();
+        tab.terrain_set = -1;
+        tab.terrain_color = 0;
+        changed();
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+      }
+      ImGui::SameLine();
+      if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+      ImGui::EndPopup();
+    }
+    int kind = int(set.kind);
+    ImGui::TextUnformatted("Tags");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if(ImGui::Combo("##terrain kind", &kind, "Corner\0Edge\0Mixed (edges + corners)\0")) {
+      set.kind = static_cast<sdk::TerrainKind>(kind);
+      tab.detect_undo.reset();
+      for(auto &tile : set.tiles)
+        for(size_t slot = 0; slot < tile.colors.size(); ++slot)
+          if(!sdk::terrain_slot_active(set.kind, slot)) tile.colors[slot] = 0;
+      changed();
+    }
+    ImGui::SetItemTooltip("Corner: shared vertices. Edge: shared edges (roads). Mixed: both. Changing kind clears inactive tags.");
+    tab.terrain_color = std::clamp(tab.terrain_color, 0, int(set.colors.size()));
+    const auto color_name = [&](int id) { return id ? set.colors[id - 1].name.c_str() : "0: No terrain"; };
+    ImGui::TextUnformatted("Tag color");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if(ImGui::BeginCombo("##terrain tag color", color_name(tab.terrain_color))) {
+      for(size_t id = 0; id <= set.colors.size(); ++id) {
+        ImGui::PushID(int(id));
+        if(ImGui::Selectable(color_name(int(id)), tab.terrain_color == int(id))) tab.terrain_color = int(id);
+        ImGui::PopID();
+      }
+      ImGui::EndCombo();
+    }
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputTextWithHint("##terrain color name", "New terrain name (Dirt, Grass, Road...)",
+      tab.terrain_color_name.data(), tab.terrain_color_name.size());
+    const std::string_view color_draft = tab.terrain_color_name.data();
+    const bool valid_color = color_draft.find_first_not_of(" \t\r\n") != color_draft.npos && set.colors.size() < 255 &&
+      std::none_of(set.colors.begin(), set.colors.end(), [&](const auto &color) { return color.name == color_draft; });
+    ImGui::BeginDisabled(!valid_color);
+    if(ImGui::Button("Add Terrain Color")) {
+      set.colors.push_back({std::string(color_draft), "#77aa55", static_cast<uint8_t>(tab.selected_tile)});
+      tab.terrain_color = int(set.colors.size());
+      tab.terrain_color_name = {};
+      changed();
+    }
+    ImGui::EndDisabled();
+    if(tab.terrain_color) {
+      auto &color = set.colors[tab.terrain_color - 1];
+      ImGui::TextUnformatted("Terrain name");
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      if(ImGui::InputText("##terrain color label", &color.name)) changed();
+      unsigned rgb = 0;
+      std::sscanf(color.color.c_str(), "#%x", &rgb);
+      float tint[] = {float((rgb >> 16) & 255) / 255, float((rgb >> 8) & 255) / 255, float(rgb & 255) / 255};
+      if(ImGui::ColorEdit3("Terrain color", tint, ImGuiColorEditFlags_NoInputs)) {
+        char hex[8];
+        std::snprintf(hex, sizeof(hex), "#%02x%02x%02x", int(tint[0] * 255 + .5f), int(tint[1] * 255 + .5f), int(tint[2] * 255 + .5f));
+        color.color = hex;
+        changed();
+      }
+      int representative = color.cell;
+      ImGui::TextUnformatted("Representative tile");
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      if(ImGui::InputInt("##terrain representative", &representative, 0, 0)) {
+        color.cell = static_cast<uint8_t>(std::clamp(representative, 0, tile_count(tab.preview, tab.descriptor.tile_size)));
+        changed();
+      }
+      ImGui::SetItemTooltip("One-based atlas tile ID; 0 means no representative image. This does not assign transition tags.");
+      if(ImGui::Button("Use Selected Tile")) { color.cell = static_cast<uint8_t>(tab.selected_tile); changed(); }
+      ImGui::SetItemTooltip("Make tile %d this terrain's representative image.", tab.selected_tile);
+      same_line_if_fits("Remove Color");
+      if(ImGui::Button("Remove Color")) {
+        const auto removed = static_cast<uint8_t>(tab.terrain_color);
+        set.colors.erase(set.colors.begin() + tab.terrain_color - 1);
+        tab.detect_undo.reset();
+        for(auto &tile : set.tiles) for(auto &id : tile.colors)
+          if(id == removed) id = 0; else if(id > removed) --id;
+        tab.terrain_color = 0;
+        changed();
+      }
+    }
+    if(matches_map && map.select_terrain) {
+      if(ImGui::Button("Paint Map With This Terrain")) map.select_terrain(set, static_cast<uint8_t>(tab.terrain_color));
+      ImGui::SetItemTooltip("Use this set and Tag color as the map brush. Tag edits apply to the brush immediately; save the tileset to keep them.");
+    }
+
+    ImGui::SeparatorText("Coverage");
+    if(set.colors.empty()) {
+      ImGui::TextWrapped("Add a terrain color to start tagging.");
+    } else {
+      if(set.kind == sdk::TerrainKind::Mixed)
+        ImGui::TextWrapped("Mixed sets need a tile for every corner and edge combination painting can produce. "
+                           "A 47-tile \"blob\" layout covers only some, so painting stops where one is missing.");
+      // One color only ever meets unpainted cells, so its transitions always count them.
+      const bool single = set.colors.size() == 1;
+      bool include_empty = tab.coverage_empty || single;
+      ImGui::BeginDisabled(single);
+      if(ImGui::Checkbox("Count edges against unpainted cells", &include_empty)) tab.coverage_empty = include_empty;
+      ImGui::EndDisabled();
+      ImGui::SetItemTooltip("Also require transitions to empty cells, e.g. water painted onto a blank map.");
+      const auto coverage = terrain_coverage(set, include_empty, 48);
+      if(!coverage.counted)
+        ImGui::TextWrapped("Too many combinations to list (more than %u); %zu tiles tagged.", terrain_coverage_limit, set.tiles.size());
+      else if(coverage.covered == coverage.required) ImGui::TextUnformatted("Every combination has a tile.");
+      else {
+        ImGui::TextWrapped("%zu of %zu combinations have a tile. Missing ones fail when painting; click one to tag tile %d with it.",
+                           coverage.covered, coverage.required, tab.selected_tile);
+        const float swatch = ImGui::GetFontSize() * 1.6f;
+        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        auto &draw = *ImGui::GetWindowDrawList();
+        for(size_t i = 0; i < coverage.missing.size(); ++i) {
+          if(i && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + swatch <= right) ImGui::SameLine();
+          ImGui::PushID(int(i));
+          const auto &signature = coverage.missing[i];
+          if(ImGui::InvisibleButton("missing", {swatch, swatch})) {
+            auto tagged = std::find_if(set.tiles.begin(), set.tiles.end(), [&](const auto &tile) { return tile.cell == tab.selected_tile; });
+            if(tagged == set.tiles.end()) set.tiles.push_back({static_cast<uint8_t>(tab.selected_tile), signature});
+            else tagged->colors = signature;
+            changed();
+          }
+          const auto a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+          for(int slot = 0; slot < 8; ++slot)
+            if(sdk::terrain_slot_active(set.kind, unsigned(slot)))
+              draw_terrain_zone(draw, set.kind, slot, a, b, terrain_color(set, signature[slot], 255));
+          draw.AddRect(a, b, ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_Text : ImGuiCol_Border));
+          ImGui::SetItemTooltip("%s", describe_terrain_tags(set, signature).c_str());
+          ImGui::PopID();
+        }
+        if(coverage.missing.size() < coverage.required - coverage.covered)
+          ImGui::TextDisabled("...and %zu more.", coverage.required - coverage.covered - coverage.missing.size());
+      }
+    }
+
+    ImGui::SeparatorText("Detect from art");
+    const int *s = tab.selection;
+    const int selected_tiles = (s[2] - s[0] + 1) * (s[3] - s[1] + 1);
+    ImGui::TextWrapped("Tags the selected tiles by comparing each corner/edge with every terrain's representative tile. "
+                       "With Tag terrain off, drag across the atlas to select a block. Selected: %d tile%s.",
+                       selected_tiles, selected_tiles == 1 ? "" : "s");
+    if(ImGui::Button("Detect Tags From Art") && detect_terrain(tab)) edited = true;
+    ImGui::SetItemTooltip("Replaces the selected tiles' tags in this set. Check the result on the atlas.");
+    same_line_if_fits("Undo Detection");
+    ImGui::BeginDisabled(!tab.detect_undo || tab.detect_undo_set != tab.terrain_set);
+    if(ImGui::Button("Undo Detection")) {
+      set.tiles = std::move(*tab.detect_undo);
+      tab.detect_undo.reset();
+      tab.detect_status = "Restored the tags from before the detection.";
+      changed();
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Restore this set's tags as they were before the last detection, discarding later tag edits.");
+    if(!tab.detect_status.empty()) ImGui::TextWrapped("%s", tab.detect_status.c_str());
+
+    ImGui::SeparatorText("Selected tile");
+    const auto cell = static_cast<uint8_t>(tab.selected_tile);
+    auto tagged = std::find_if(set.tiles.begin(), set.tiles.end(), [&](const auto &tile) { return tile.cell == cell; });
+    std::array<uint8_t, 8> signature{};
+    if(tagged != set.tiles.end()) signature = tagged->colors;
+    const auto assign = [&](const std::array<uint8_t, 8> &colors) {
+      if(tagged == set.tiles.end()) { set.tiles.push_back({cell, colors}); tagged = set.tiles.end() - 1; }
+      else tagged->colors = colors;
+      changed();
+    };
+    ImGui::Text("Tile %d: %s", tab.selected_tile, tagged == set.tiles.end() ? "unassigned" : "terrain tagged");
+    if(ImGui::Button("Fill Active Tags")) {
+      for(size_t slot = 0; slot < signature.size(); ++slot)
+        if(sdk::terrain_slot_active(set.kind, slot)) signature[slot] = static_cast<uint8_t>(tab.terrain_color);
+      assign(signature);
+    }
+    same_line_if_fits("Unassign Tile");
+    ImGui::BeginDisabled(tagged == set.tiles.end());
+    if(ImGui::Button("Unassign Tile") && tagged != set.tiles.end()) {
+      set.tiles.erase(tagged);
+      tagged = set.tiles.end();
+      signature = {};
+      changed();
+    }
+    ImGui::EndDisabled();
+    const float radius = ImGui::GetFontSize() * .65f;
+    const float size = std::max(ImGui::GetFontSize() * 4, std::min(ImGui::GetContentRegionAvail().x - 4 * radius, ImGui::GetFontSize() * 8));
+    const auto origin = ImGui::GetCursorScreenPos();
+    const ImVec2 art(origin.x + 2 * radius, origin.y + 2 * radius);
+    const int tile_size = tab.descriptor.tile_size, columns = tab.preview.width / tile_size;
+    const int x = (tab.selected_tile - 1) % columns * tile_size, y = (tab.selected_tile - 1) / columns * tile_size;
+    auto *draw = ImGui::GetWindowDrawList();
+    draw->AddImage(reinterpret_cast<ImTextureID>(tab.preview.texture.get()), art, {art.x + size, art.y + size},
+      {float(x) / tab.preview.width, float(y) / tab.preview.height},
+      {float(x + tile_size) / tab.preview.width, float(y + tile_size) / tab.preview.height});
+    static constexpr float positions[8][2] = {{.5f, 0}, {1, 0}, {1, .5f}, {1, 1}, {.5f, 1}, {0, 1}, {0, .5f}, {0, 0}};
+    static constexpr const char *labels[8] = {"Top edge", "Top-right corner", "Right edge", "Bottom-right corner", "Bottom edge", "Bottom-left corner", "Left edge", "Top-left corner"};
+    for(size_t slot = 0; slot < signature.size(); ++slot) {
+      if(!sdk::terrain_slot_active(set.kind, slot)) continue;
+      ImGui::PushID(int(slot));
+      const ImVec2 point(art.x + positions[slot][0] * size, art.y + positions[slot][1] * size);
+      ImGui::SetCursorScreenPos({point.x - radius, point.y - radius});
+      ImGui::InvisibleButton("terrain tag", {2 * radius, 2 * radius}, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+      if(ImGui::IsItemClicked(ImGuiMouseButton_Left) || ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+        signature[slot] = ImGui::IsItemClicked(ImGuiMouseButton_Right) ? 0 : static_cast<uint8_t>(tab.terrain_color);
+        assign(signature);
+      }
+      ImGui::SetItemTooltip("%s: %s\nClick assigns Tag color; right click clears.", labels[slot], color_name(signature[slot]));
+      unsigned rgb = 0x555555;
+      if(signature[slot]) std::sscanf(set.colors[signature[slot] - 1].color.c_str(), "#%x", &rgb);
+      draw->AddCircleFilled(point, radius, IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, 255));
+      draw->AddCircle(point, radius, IM_COL32(255, 255, 255, 255), 0, 2);
+      char id[4];
+      std::snprintf(id, sizeof(id), "%u", unsigned(signature[slot]));
+      const auto text_size = ImGui::CalcTextSize(id);
+      const ImVec2 text(point.x - text_size.x * .5f, point.y - text_size.y * .5f);
+      draw->AddText({text.x + 1, text.y + 1}, IM_COL32(0, 0, 0, 255), id);
+      draw->AddText(text, IM_COL32(255, 255, 255, 255), id);
+      ImGui::PopID();
+    }
+    ImGui::SetCursorScreenPos({origin.x, origin.y + size + 4 * radius});
+    ImGui::Dummy({size + 4 * radius, 1});
+    ImGui::TextWrapped("Click edge/corner circles to assign Tag color; right click clears. Or turn on Tag terrain and paint tags straight onto the atlas. Empty map tile 0 is always untagged.");
+    if(edited && matches_map && map.refresh_terrain) map.refresh_terrain(set);
+  }
+
+  void TilesetAssets::draw_animation(Tab &tab) {
+    ImGui::SeparatorText("Tile Animation");
+    auto &animations = tab.descriptor.animations;
+    const auto base = static_cast<uint8_t>(tab.selected_tile);
+    auto clip = std::find_if(animations.begin(), animations.end(), [base](const auto &entry) { return entry.cell == base; });
+    const bool existing = clip != animations.end();
+    if(existing) ImGui::TextUnformatted(clip->name.c_str());
+    const bool enter = ImGui::InputTextWithHint("##animation name", "Animation name", tab.animation_name.data(),
+      tab.animation_name.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+    const std::string_view name = tab.animation_name.data();
+    const bool valid_name = name.find_first_not_of(" \t\r\n") != name.npos &&
+      std::none_of(animations.begin(), animations.end(), [&](const auto &entry) { return entry.name == name; });
+    const auto changed = [&] { tab.dirty = true; tab.error.clear(); };
+    ImGui::BeginDisabled(!valid_name);
+    const bool apply = ImGui::Button(existing ? "Rename Animation" : "Add Animation");
+    ImGui::EndDisabled();
+    if(valid_name && (enter || apply)) {
+      if(existing) clip->name.assign(name);
+      else {
+        animations.push_back({std::string(name), base, {{base, 100}}});
+        clip = animations.end() - 1;
+        tab.animation_frame = 0;
+      }
+      tab.animation_name = {};
+      changed();
+    }
+    if(clip == animations.end()) return;
+    if(ImGui::Button("Remove Animation")) {
+      animations.erase(clip);
+      tab.animation_name = {};
+      changed();
+      return;
+    }
+
+    const int size = tab.descriptor.tile_size;
+    const int count = tile_count(tab.preview, size), columns = tab.preview.width / size;
+    const int tile = sdk::tile_animation_cell(*clip, uint64_t(ImGui::GetTime() * 1000)) - 1;
+    const int x = tile % columns * size, y = tile / columns * size;
+    const ImVec2 uv0(float(x) / tab.preview.width, float(y) / tab.preview.height);
+    const ImVec2 uv1(float(x + size) / tab.preview.width, float(y + size) / tab.preview.height);
+    const float preview = ImGui::GetFontSize() * 3;
+    ImGui::Image(reinterpret_cast<ImTextureID>(tab.preview.texture.get()), {preview, preview}, uv0, uv1);
+
+    auto &frames = clip->frames;
+    auto &selection = tab.animation_frame;
+    selection = std::min(selection, frames.size() - 1);
+    draw_frame_timing_list("##animation frames", "Tile", frames, selection,
+                           {-FLT_MIN, ImGui::GetTextLineHeightWithSpacing() * 5});
+
+    ImGui::PushID(static_cast<int>(selection));
+    auto &frame = frames[selection];
+    int cell = frame.cell;
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7);
+    if(ImGui::InputInt("Frame tile ID", &cell)) {
+      frame.cell = static_cast<uint8_t>(std::clamp(cell, 1, count));
+      changed();
+    }
+    unsigned duration = frame.duration_ms;
+    if(input_frame_duration(duration, sdk::TileAnimation::max_duration_ms)) {
+      frame.duration_ms = static_cast<uint16_t>(duration);
+      changed();
+    }
+    ImGui::PopID();
+
+    ImGui::BeginDisabled(!selection);
+    if(ImGui::SmallButton("Up")) { std::swap(frames[selection], frames[selection - 1]); --selection; changed(); }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(selection + 1 == frames.size());
+    if(ImGui::SmallButton("Down")) { std::swap(frames[selection], frames[selection + 1]); ++selection; changed(); }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(frames.size() == 1);
+    if(ImGui::SmallButton("Remove Frame")) {
+      frames.erase(frames.begin() + selection);
+      selection = std::min(selection, frames.size() - 1);
+      changed();
+    }
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(frames.size() == sdk::TileAnimation::max_frames);
+    if(ImGui::Button("Add Frame")) {
+      frames.push_back(frames[selection]);
+      selection = frames.size() - 1;
+      changed();
+    }
+    ImGui::EndDisabled();
+  }
+
   void TilesetAssets::choose_png(std::string path) {
     const auto source = fs::u8path(path);
-    auto descriptor = source.is_absolute() ? source.filename() : source;
+    auto descriptor = fs::path("assets/tileset") / source.filename();
     descriptor.replace_extension(descriptor_suffix);
     import_source_ = std::move(path);
     import_descriptor_ = descriptor.generic_u8string();
@@ -424,7 +1057,7 @@ namespace editor {
     }
 #elif !defined(__EMSCRIPTEN__)
     if(ImGui::InputText("External PNG path (optional)", &import_source_)) {
-      auto descriptor = fs::u8path(import_source_).filename();
+      auto descriptor = fs::path("assets/tileset") / fs::u8path(import_source_).filename();
       if(!descriptor.empty()) descriptor.replace_extension(descriptor_suffix);
       import_descriptor_ = descriptor.generic_u8string();
     }
@@ -453,6 +1086,7 @@ namespace editor {
     if(const auto tab = tabs_.find(name); tab != tabs_.end() && tab->second.dirty)
       throw std::runtime_error("This descriptor has unsaved edits in an open tab.");
     const auto descriptor = fs::u8path(name);
+    if(descriptor.parent_path() == "assets/tileset") ensure_asset_folder(root_, descriptor.parent_path());
     const auto output = project_path(root_, descriptor);
     if(fs::symlink_status(output).type() != fs::file_type::not_found)
       throw std::runtime_error("Tileset descriptor already exists.");

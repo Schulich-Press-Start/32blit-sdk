@@ -1,0 +1,41 @@
+{
+  "authentication": "6b80daeee451189fadb6fa79d760384800ece377c969d1fc1ad9d19d67e3ac2f",
+  "importer": "sdk-static-obj",
+  "mesh": "assets/mesh/floor.mesh.json",
+  "original_source": "C:\\Users\\johnuzoka\\Documents\\SPS\\32blit-sdk\\examples\\three-d-workshop\\sources\\floor.obj",
+  "original_source_project": "sources/floor.obj",
+  "owned": [
+    {
+      "path": "assets/mesh/floor.mesh.json",
+      "sha256": "a5f5067c06fb7835e3c7cb6b3b61a938c696fce51daa25aa0c3a27452120cf1a"
+    },
+    {
+      "path": "assets/obj/i6caa3233794386f8/m0.material.json",
+      "sha256": "533f0b4e91aa7c5a46fda6a3039cb4f88f4abe6724c6e16827b86dc1bdf71d25"
+    },
+    {
+      "path": "assets/obj/i6caa3233794386f8/t0.png",
+      "sha256": "369e7074f23d88c34b54debdd3eaa970fb55e1cb2e744d445cf509ad363ddb20"
+    }
+  ],
+  "source_mode": "original",
+  "source_snapshot": "sources/obj/i6caa3233794386f8/floor.obj",
+  "sources": [
+    {
+      "original": "C:\\Users\\johnuzoka\\Documents\\SPS\\32blit-sdk\\examples\\three-d-workshop\\sources\\floor.mtl",
+      "sha256": "1abc8cb3be9be46ac3e3834ade676f7f9f74d165644de77588f66edf644f7409",
+      "snapshot": "sources/obj/i6caa3233794386f8/floor.mtl"
+    },
+    {
+      "original": "C:\\Users\\johnuzoka\\Documents\\SPS\\32blit-sdk\\examples\\three-d-workshop\\sources\\floor.obj",
+      "sha256": "c0ac5b626cf046552eaae412564a225eeed0ab2d3fac741d61808f07ff9e0ca3",
+      "snapshot": "sources/obj/i6caa3233794386f8/floor.obj"
+    },
+    {
+      "original": "C:\\Users\\johnuzoka\\Documents\\SPS\\32blit-sdk\\examples\\three-d-workshop\\sources\\ground.png",
+      "sha256": "369e7074f23d88c34b54debdd3eaa970fb55e1cb2e744d445cf509ad363ddb20",
+      "snapshot": "sources/obj/i6caa3233794386f8/ground.png"
+    }
+  ],
+  "version": 2
+}

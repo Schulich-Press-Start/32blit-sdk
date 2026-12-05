@@ -3,6 +3,7 @@
 #include "world.hpp"
 
 #include <string_view>
+#include <memory>
 #include <vector>
 
 namespace sdk {
@@ -32,6 +33,10 @@ namespace sdk {
     /// Called on a newly read catalogue (including its includes/prefabs), before
     /// replacing any entities. Return false with an error to cancel the load.
     bool (*prepare)(void *context, const SceneDocument &scene, SceneError &error) = nullptr;
+    /// Restore stages effective snapshot fields, while retaining the authored catalogue.
+    /// If absent, prepare receives the snapshot itself. Runs on same-source restores too.
+    bool (*prepare_restore)(void *context, const SceneDocument &snapshot,
+                            const SceneDocument &catalogue, SceneError &error) = nullptr;
   };
 
   struct SceneSource { char path[scene_path_size]; uint32_t parent; };
@@ -43,6 +48,7 @@ namespace sdk {
   };
   struct SceneComponent { uint16_t type; uint32_t line, first_field = scene_end, next = scene_end; };
   struct SceneField { uint8_t field; char value[scene_key_size + 1]; uint32_t line, next = scene_end; };
+  static_assert(sizeof(SceneField::value) >= path_field_size, "scene field text must fit a Path");
 
   /// Reserves its budgets at construction. Reading and editing use only that space.
   class SceneDocument {
@@ -52,6 +58,11 @@ namespace sdk {
     SceneDocument &operator=(const SceneDocument &) = delete;
     // Explicit snapshot for host authoring; retains the same borrowed registry.
     void restore_from(const SceneDocument &source);
+    /// Cache a validated catalogue using only its actual object/component/field counts.
+    std::unique_ptr<SceneDocument> compact_copy() const;
+    /// Read-only host history: compact storage, preserving budgets on restore.
+    std::unique_ptr<const SceneDocument> snapshot_copy() const;
+    size_t memory_size() const;
 
     std::string_view title() const { return title_; }
     bool snapshot() const { return snapshot_; }
@@ -126,9 +137,18 @@ namespace sdk {
     SceneRuntime(World &world, SceneLimits limits, SceneReader reader);
     World &world() const { return world_; }
     bool load(std::string_view path, SceneError &error);
+    /// Instantiate a previously validated native catalogue without reading its source again.
+    /// The usual prepare/finish hooks still run; failure preserves the active world.
+    bool load(const SceneDocument &catalogue, SceneError &error);
     Entity spawn(std::string_view prefab, float x, float y, SceneError &error);
     int save(char *buf, int cap) const;
     bool restore(std::string_view text, SceneError &error);
+    /// Binding by index in the effective document passed to the last prepare hook.
+    /// After restore these are snapshot indices, including runtime-added entities.
+    Entity object_binding(size_t index) const noexcept {
+      return index < effective_count_ && world_.alive(effective_bindings_[index]) ? effective_bindings_[index] : Entity{};
+    }
+    size_t object_binding_count() const noexcept { return effective_count_; }
     /// Visit surviving authored placements in document order (including included
     /// entities); spawned entities have no placement. Do not load/restore in fn.
     template<class F> void each_placement(F &&fn) const {
@@ -141,6 +161,8 @@ namespace sdk {
     SceneReader reader_;
     SceneDocument active_, staging_, snapshot_;
     std::vector<Entity> bindings_, staging_bindings_;
+    std::vector<Entity> effective_bindings_;
+    size_t effective_count_ = 0;
     mutable std::vector<const char *> snapshot_keys_;
   };
 }

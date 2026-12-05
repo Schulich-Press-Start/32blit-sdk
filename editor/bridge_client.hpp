@@ -15,7 +15,7 @@ namespace editor {
   using Json = nlohmann::json;
 
   // Set is a UI action; both Set and Console use the bridge's console operation.
-  enum class Operation { Connect, Disconnect, Entities, Components, Get, Set, Console, Pause, Resume };
+  enum class Operation { Connect, Disconnect, Entities, Components, Get, Set, Console, Pause, Step, Resume };
 
   struct Request {
     Operation operation;

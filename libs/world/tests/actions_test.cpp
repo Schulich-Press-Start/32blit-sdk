@@ -3,6 +3,7 @@
 #include "world.hpp"
 
 #include <cstring>
+#include <string>
 
 namespace {
   sdk::Result run_command(sdk::World &world, const char *line) {
@@ -47,7 +48,7 @@ TEST(SetAction, RejectsMalformedOrOversizedCommandsWithoutReplacingAction) {
       "set player.Transform2D.x 1\nset player.Transform2D.x 2",
       "set 123456789012345678901234.Transform2D.x 1",
       "set player.123456789012345678901234567890123456789012345678.x 1",
-      "set player.Transform2D.x 123456789012345678901234567890123456789012345678"}) {
+      "set player.Transform2D.x 1234567890123456789012345678901234567890123456789012345678901234"}) {
     SCOPED_TRACE(line);
     EXPECT_FALSE(sdk::parse_console(line, action, result));
     EXPECT_FALSE(result.ok);
@@ -80,6 +81,32 @@ TEST(SetAction, ReportsLookupAndValueFailuresWithoutChangingState) {
     EXPECT_FLOAT_EQ(position->x, 15);
   }
   EXPECT_EQ(world.get<sdk::Transform2D>(world.find("door")), nullptr);
+}
+
+TEST(SetAction, EditsLongPathsWithoutAffectingShortStrings) {
+  sdk::World world(1);
+  sdk::ComponentPool<sdk::Name> names(world, 1);
+  sdk::ComponentPool<sdk::Sprite> sprites(world, 1);
+  const auto entity = world.create("player");
+  auto *sprite = world.add<sdk::Sprite>(entity);
+  ASSERT_NE(sprite, nullptr);
+  const std::string path = "assets/" + std::string(sdk::path_field_size - 8, 'a');
+  const std::string command = "set player.Sprite.asset " + path;
+  const auto result = run_command(world, command.c_str());
+  ASSERT_TRUE(result.ok) << result.message;
+  EXPECT_STREQ(sprite->asset, path.c_str());
+
+  const auto oversized = run_command(world, (command + "a").c_str());
+  EXPECT_FALSE(oversized.ok);
+  EXPECT_NE(std::strstr(oversized.message, "63 bytes"), nullptr);
+  EXPECT_NE(std::strstr(oversized.message, "Sprite.asset"), nullptr);
+  const auto malformed = run_command(world, "set player.Sprite.asset ../escape");
+  EXPECT_FALSE(malformed.ok);
+  EXPECT_NE(std::strstr(malformed.message, "project-relative"), nullptr);
+  EXPECT_NE(std::strstr(malformed.message, "Sprite.asset"), nullptr);
+  EXPECT_FALSE(run_command(world, ("set player.Sprite.clip " + path).c_str()).ok);
+  EXPECT_STREQ(sprite->asset, path.c_str());
+  EXPECT_STREQ(sprite->clip, "");
 }
 
 TEST(SetAction, RenameDoesNotStealAnotherEntityName) {

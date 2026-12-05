@@ -12,6 +12,8 @@ Use this when adding something that the Pong tutorial does not cover. These are 
 
 The SDK schedules updates at **10 ms**. The callback's `time` is a timestamp in milliseconds, not a delta. If a speed is in pixels per second, multiply it by `0.010f` per update. Keep positions as floats so fractional movement accumulates; convert to pixels at drawing time. In the examples, screen origin is top-left, x increases to the right, and y increases downward. Name tile coordinates `cell` and use world pixels for positions, dimensions, and offsets.
 
+Native SDL wakes on absolute 10 ms deadlines and renders on an independent 20 ms phase (50 Hz). Late wakeups coalesce; `blit::tick` still performs elapsed fixed 10 ms updates, and missed render slots do not produce catch-up drawing. `[SLOW]` now means measured completed-frame work or an active user callback exceeds 16.6 ms; `[FROZEN]` requires an active user callback stalled for at least one second. Redraw acknowledgement, presentation and debugger polling are outside those work markers, so a pending wake token alone is not a slow/frozen condition. Callback timings are elapsed wall time, including preemption inside the callback, not thread CPU time. Title changes are sent only on status transitions.
+
 ```cpp
 // From inside update(): separate held movement from a one-shot action.
 const int direction = sdk::button_down(blit::Button::DPAD_DOWN)
@@ -21,6 +23,14 @@ if (sdk::button_pressed(blit::Button::A)) serve();
 ```
 
 `paddle_y`, `paddle_speed`, and `serve()` are game-owned state and behavior. Use held input for movement and `pressed` for actions such as serving or opening a menu.
+
+### Wall-clock time
+
+For calendar time, include `32blit.hpp` and call `blit::get_wall_clock(int64_t &unix_seconds)`. On success it returns `true` and writes whole Unix seconds since 1970-01-01 00:00:00 UTC, without applying a local time zone. On failure it returns `false` and leaves the output unchanged. Always check the return value and choose a fallback appropriate to the game; don't substitute uptime for a date or time of day.
+
+The SDL port reads the host system clock, which can jump when adjusted and is not affected by editor pause or stepping. The bundled STM32, Pico, and standalone Linux ports do not provide a wall clock through this API. Use `blit::now()` and the update timestamp for game timing instead.
+
+This is an optional HAL capability added in firmware API 0.3. Existing apps remain compatible with updated firmware; new device builds require API 0.3 under the normal firmware version checks, even on devices where the clock is unavailable.
 
 ## Entities, components, and game rules
 
@@ -47,6 +57,8 @@ SDK_COMPONENT(PaddleDrive, speed, computer);
 
 Compile that registration into both the game and the registry exporter (`blit_component_metadata`). Rebuild and refresh `registry.json` after adding or changing reflected fields; otherwise the editor may not offer the new type. See [Pong’s CMake setup](../examples/team-pong/CMakeLists.txt) for the complete wiring.
 
+Use `char[sdk::path_field_size]` (`path` in the registry) for project-relative paths such as `Door.scene`. It holds up to 63 UTF-8 bytes, plus the terminator. Use `/` between nonempty components; absolute paths, `.` and `..` components, backslashes, colons and control characters are not allowed. Set an authored field to `""` to clear its path, including an inherited value. Use `char[sdk::string_field_size]` (`string`) for short text such as entity and clip names, which still hold up to 23 UTF-8 bytes.
+
 ## Playing a desktop scene
 
 Include `game_scene.hpp` in a game built with `blit_scene_game`. This is a complete game that displays the startup scene; its empty `update()` is intentional because it has no gameplay rules:
@@ -72,6 +84,8 @@ void render(uint32_t time) {
 ```
 
 - `open()` reads `scene` from `blit-project.json`. It attaches the built-in component pools, expands includes/prefabs and loads the artwork. `open(start_round)` also calls `void start_round()` after each successful authored load, including a bridge `load_scene`. Attach any custom pool to `game.world` **in `init()`, before `open()`**. The default entity capacity is 256; pass a capacity to the constructor to change it.
+- Look up scene entities only after `open()` succeeds, not before it. Cache an entity handle in the `on_loaded` callback when it must be rebound after reload, then fetch its component through `world.get<T>(handle)` during updates. Loading the scene does not update a component pointer obtained earlier.
+- Use the editor's **Build & Run** for rules implemented in your C++ `update()`. **Play Saved Scene** launches the generic saved-data preview and does not compile or execute the project's `game.cpp`.
 - `draw(time)` draws map layers and animated sprites in one world order. Larger `MapLayer::layer` and `Sprite::layer` values draw first; on ties, tiles draw before sprites and each type retains its prior order. New sprites default to `0`, and new tile layers to `1`. Set `Sprite::layer` directly in C++ to reorder a live sprite on the next draw. Draw the HUD afterward in screen space. A map is optional; an initial load failure shows a diagnostic and a failed reload preserves the previous world and artwork.
 - `draw(time, camera)` uses the same world-space origin for map layers and sprites. `camera` is the world pixel at screen `(0, 0)`; clipping doesn't change that origin. Draw the HUD afterward in screen coordinates.
 - `draw_from_camera(time, "camera")` explicitly selects a named `Camera2D`. It centers on the `follow` target’s transform, or the camera entity’s own transform if no target is available. It clamps to the map by default. `camera_origin(name, origin)` resolves the view without drawing. An unavailable camera returns false; ordinary `draw(time)` never selects a camera automatically.
@@ -99,15 +113,96 @@ In Garden Walk, change `route keyboard Z` to `route keyboard K` in `assets/input
 
 Include `ui_screen.hpp` in a scene game. Load a `.ui.json` with `UiScreen::load(game.project_asset_path("assets/menu.ui.json"))` after opening the project. The file defines the canvas size, paint order, widget bounds, text, and optional initial button. The canvas is centered at its authored pixel size. Draw it with `draw(screen)` after the world so it doesn't scroll with the camera.
 
+Omit `font` to use `blit::minimal_font`, or set `"font": "assets/menu.font"` to use a packed 32blit font for all labels and buttons. Pass the project directory as the second argument to `load`, e.g. `std::filesystem::u8path(game.project_asset_path("."))`. The font path is relative to that root, not to the layout; an invalid or missing font rejects the load and keeps the previous screen.
+
+Set `"wrap": true` on a label or button to wrap to its inner width. Authored line breaks are preserved, and words wider than a line split at glyph boundaries. The runtime prepares line breaks when the layout loads. Text still clips to the widget rectangle; wrapping does not resize the widget or change focus navigation. Omit the option to keep authored lines as-is.
+
+For custom drawing, include `font_asset.hpp` and keep a `sdk::FontAsset` alongside the code using it. Call `load_project(root, "assets/menu.font")` for authored paths, or `load(path)` for an already resolved file, then pass `asset.font()` to `screen.text`. Check the load result (an optional `std::string*` receives the error), and keep the asset alive and unchanged while using the returned font view. The loader reads raw `FONT` blobs from the 32blit toolchain, with nonzero cell dimensions and glyph slots covering space (`0x20`) through DEL (`0x7f`), not PNG or TTF source files.
+
 Each widget has an optional integer `layer` (default `0`). Larger layers draw first, so lower layers appear in front. Within a layer, later widgets draw over earlier ones. Layer changes don't alter controller focus order.
 
 The optional `style` object overrides `fill`, `border`, and `text` independently with `[red, green, blue, alpha]` arrays of integers from `0` to `255`. Omit a key to use the widget's default. Panels do not draw text, and the focused button outline takes precedence over its custom border.
 
 When opening the menu, call `reset_focus()`. Pass directional and accept press edges to `update(dx, dy, accept)` while the menu is open. Only visible, enabled buttons can receive focus; an unavailable initial button falls back to the first eligible one in authored order. The SDK moves focus at most once, with horizontal input taking precedence, and returns the activated button ID. Your game decides whether to suspend gameplay, close the menu, or act on that ID. Garden Walk is a working example.
 
+### Scene-authored menus (`ScreenUi`)
+
+A scene can declare full-screen menus and HUDs itself with the built-in `ScreenUi` component, so the editor, **Preview Viewport** and custom games show the same thing without loading code:
+
+```text
+entity pause_menu
+  ScreenUi asset=assets/ui/pause.ui.json layer=-10 dim=150 visible=false modal=true menu_toggles=true
+```
+
+`asset` names a `.ui.json` layout; `GameScene` validates and prepares every layout named by placements and prefabs before the scene loads, so a missing or invalid layout fails the load and keeps the previous scene. `visible` shows it, `layer` orders several layouts (smaller is nearer the front, as for `Sprite`), and `dim` (0–255) darkens everything already drawn behind it. Each frame call `game.update_ui()` before world input, then `game.draw_ui()` last in `render`:
+
+- `menu_toggles` layouts show and hide with MENU, resetting focus when shown.
+- The front visible `interactive` layout takes the pointer; a `modal` one also takes the D-pad and A, and consumes all input.
+- The result's `activated` is a button ID for your game to act on, `consumed` means skip this frame's world input, and `blocks_world` means a modal layout is visible: pause your simulation (for 3D, call `GameScene3D::reset_clock(blit::now())` instead of `update`).
+
+Edit `visible` and the other fields at runtime through `world.get<sdk::ScreenUi>(entity)`; switching `asset` works only between layouts the scene already names. The scene-game template (and so the generic preview player) routes input, pauses 3D behind modal layouts and prints activated IDs. `update_ui(ScreenUiInput)` accepts explicit input, and the HAL-free `ScreenUiStack` provides the same behavior for tools and tests.
+
+## Dialogue boxes
+
+Include `dialogue_box.hpp` in a scene game and keep a `sdk::DialogueBox` for the conversation. Open it with a screen-space text rectangle, a 32blit font, and pages in speaking order:
+
+```cpp
+#include "32blit.hpp"
+#include "dialogue_box.hpp"
+
+sdk::DialogueBox dialogue;
+
+bool start_conversation() {
+  return dialogue.open({16, 176, 288, 48}, blit::minimal_font,
+                       {"The garden is open.\nPlease close the gate behind you.",
+                        "The path to the fountain starts just beyond it."});
+}
+
+bool update_dialogue(bool advance_pressed) {
+  return advance_pressed && dialogue.advance() == sdk::DialogueBox::AdvanceResult::finished;
+}
+
+void draw_dialogue() {
+  dialogue.draw(blit::screen, blit::Pen(255, 255, 255));
+}
+```
+
+`open()` copies the text, preserves explicit line breaks, wraps at spaces when possible, and splits overlong words when necessary. Overflow goes onto additional display pages without scaling the font. Each authored page starts on a fresh display page. An invalid setup (such as no pages or a box too small for its text) leaves any current dialogue unchanged. The font's glyph data must stay valid while the box is open.
+
+Use a fresh press edge to advance, not held input or the same press that opened the dialogue. Advancing past the last page returns `finished` and makes `active()` false. Call `close()` to dismiss it without advancing. Draw it after the world and after any panel artwork. Drawing only paints text, is clipped to the text rectangle and surface clip, and doesn't change the current page.
+
 ## Authored audio cues
 
 A `.audio.json` file maps cue IDs to project-relative WAV paths. After `GameScene::open()`, call `AudioCues::load("assets/menu.audio.json", game)` from `audio_cues.hpp`. The SDL runtime preloads short WAVs and mixes `play("menu_focus")` into the existing audio output. A new cue replaces the previous cue, not the synth. Check `last_error()` if a call fails. Cue playback requires native SDL; game updates choose when to play sounds.
+
+## Authored visual effects
+
+Each `.vfx.json` defines one named, one-shot effect. Save this example as `assets/fountain-pop.vfx.json` in Garden Walk, which already provides both sprite sheets and the audio descriptor:
+
+```json
+{
+  "name": "Fountain Pop",
+  "duration_ms": 700,
+  "layers": [
+    {"sprite": "assets/gardener", "cell": 0, "x": -6, "y": -7},
+    {"sprite": "assets/fountain", "clip": "flow", "x": 0, "y": -12, "start_ms": 120, "clip_offset_ms": 180}
+  ],
+  "audio": "assets/menu.audio.json",
+  "cues": [{"at_ms": 0, "cue": "menu_focus"}, {"at_ms": 350, "cue": "menu_confirm"}]
+}
+```
+
+- `name` is a nonempty single-line label of at most 256 UTF-8 bytes. `duration_ms` is the effect's lifetime (1–3,600,000 ms).
+- `layers` is optional and lists up to 64 sprites in paint order: the last layer draws on top. `sprite` is a project-relative `.sprite.json` stem, just like `Sprite.asset`. Each layer picks either a zero-based atlas `cell` or a named `clip`. A clip honors its existing frame durations and loop setting; a non-looping clip holds its last frame.
+- `x` and `y` default to zero and locate the frame's top-left in whole pixels relative to the effect origin (−32,768 to 32,768). `start_ms` defaults to zero and must precede `duration_ms`. Once visible, the layer draws until the effect ends. For a `clip`, `clip_offset_ms` starts sampling partway through that animation; it defaults to zero (0–3,600,000 ms).
+- `audio` is a project-relative `.audio.json` path; it is required only when `cues` has entries. Each of up to 256 timeline entries binds a `cue` ID to `at_ms` (0 through `duration_ms`, inclusive). Entries fire in time order, breaking ties by authored order. The native SDL player uses the existing single cue channel, so a new cue replaces the one still sounding.
+
+Keep a `sdk::Vfx` from `vfx.hpp` as game state. Call `effect.load("assets/fountain-pop.vfx.json", game)` after `GameScene::open()` and check the return value and `last_error()`. Loading preloads and validates the referenced art and audio; a failed replacement leaves the previous effect loaded. Builds without native SDL cue output can load sprite-only effects.
+
+Call `effect.start(time, {world_x, world_y})` on a gameplay event and `effect.update(time)` on every update, using the engine's monotonic millisecond timestamp. Start fires zero-offset cues; subsequent updates fire each crossed cue once even if a frame was skipped. Call `effect.draw(blit::screen, camera_origin)` after drawing the scene with that same camera origin. Drawing and updating do not load files. Restart starts a new run at zero; `stop()` stops drawing and cancels pending cues without cutting off a cue that has already fired.
+
+For a runtime smoke check, trigger the example at a visible world position on a press edge. The gardener appears immediately with the first cue, the fountain appears 120 ms later already sampling the second clip frame, and the second cue fires once at 350 ms. Both layers disappear at 700 ms. Trigger it again to check restart; call `stop()` before 350 ms to check that the second cue is canceled.
+
 
 ## Saving progress
 
@@ -115,21 +210,147 @@ Use `progress_store.hpp` for game-owned payloads. `write_progress(filename, payl
 
 Version and validate your payload before applying it. Garden Walk saves a stable checkpoint ID and maps it back to an authored scene and arrival marker with `GameScene::travel`. It does not save entity handles or coordinates. Moving the marker changes where the checkpoint restores without invalidating the saved ID; a missing destination leaves the current scene intact.
 
+## Optional 3D rendering
+
+Load `libs/three_d` with `find_package(32BLIT CONFIG REQUIRED COMPONENTS ThreeD)` and link `Blit3D`. Include `three_d.hpp`; consumers remain C++17. Pip3D/PipCore headers, macros, shader patch and C++20 compilation stay private. Ordinary 2D package loads do not fetch or build these dependencies.
+
+Create an `sdk::Renderer3D` with explicit mesh/texture/instance capacities and a geometry/texture payload budget. Only one session may be active per process; a second factory call returns `Error3D::SessionActive`. Use it on one thread. Destroying the session releases its resources; `clear()` invalidates all resource and instance handles without releasing the session.
+
+`create_mesh` copies triangle-list positions, normals, UVs and indices. `create_texture` copies SDK RGB565 pixels (red in the low five bits); dimensions must be powers of two, at most 2048. `Texture3DView::alpha` optionally supplies an independent 8-bit coverage plane for billboards, preserving opaque black and every RGB565 colour. Null coverage costs two bytes/texel; supplied coverage costs three. Same-size `update_texture` preserves the creation format and allocates nothing. Instances and billboards share textures; destroy both before their referenced texture. Empty mesh-instance texture handles select untextured geometry. Check every result and `Error3D`; stale/foreign handles and resource-in-use mutations are rejected without replacement.
+
+Transforms use finite position, positive scale and a finite nonzero XYZW quaternion, normalized at assignment. Perspective cameras require a nonzero viewing direction, a nonparallel up vector, FOV 1–179 degrees, near plane at least 0.001 and far plane at least near + 0.1; invalid values are rejected rather than silently clamped. One directional light and four point-light slots are available; point intensity zero disables the slot.
+
+Ground shadows are opt-in: enable `Renderer3D::set_cast_shadows` on mesh instances and configure `set_directional_shadows` with `DirectionalShadow3DValue` (`enabled`, horizontal `plane_y`, `opacity`, RGB `color`). The directional light must point downward. Saved scenes use `MeshRenderer3D.cast_shadows` and directional `Light3D.cast_shadows`, `shadow_plane_y`, `shadow_opacity`; their default is off. Projection and screen clipping precede rasterization, and opaque foreground/cutout depth still occludes the projected footprint. Instance caches are prepared outside rendering and remain independent for shared/chunked meshes. These are horizontal-plane projections, not shadow maps: no point-light shadows, arbitrary receivers or Sprite3D casters.
+
+`render(surface, error)` clears and draws a complete image into a caller-owned, two-byte-aligned RGB565 Surface with pixel stride 2, an even row stride and dimensions exactly matching `render_width()`/`render_height()`. It ignores the Surface clip and does not own the display HAL. Draw ordinary SDK text/HUD afterward. Meshes, textures, caches and instance slots are prepared outside the frame path; render does not load assets. The resource budget covers packed geometry/texture payload, not renderer buffers, instance caches, temporary packing storage or total RAM. With exceptions disabled, underlying STL heap exhaustion can still be fatal.
+
+Choose one compile-time profile per executable: `BLIT3D_WIDTH/BLIT3D_HEIGHT` = 160/120, 320/240, 480/272 or 640/480, and `BLIT3D_BANDS` dividing the height with at least nine rows per band (the default eight bands suit all four). A project selects its profile with `"render3d": {"width": 480, "height": 272}` in `blit-project.json`; that saved choice overrides stale `-D`/cache values, while omitting it keeps the build default. Explicit choices launch the matching generic player from the platform's `preview_profiles["WxH"]` (no fallback to `preview_exe`), and the editor passes `--panel WxH`. Run a standalone build larger than the desktop runtime's default 480x272 panel with the same option, e.g. `game.exe --panel 640x480`. The hash-pinned `RasterSafety498ceee4.cmake` copy fixes signed 16.16 edge-slope overflow in the mesh rasterizers at the larger widths. Larger profiles use more renderer memory outside the resource budget; physical-board frame rates remain unmeasured. Do not link differently configured vendor copies in one process. Sources are pinned in `libs/three_d/Dependencies.cmake`; standard `FETCHCONTENT_SOURCE_DIR_PIP3D`/`PIPCORE` overrides accept repository roots. The copied textured-lighting patch validates exact normalized source hashes and leaves vendor checkouts untouched.
+
+The 32blit (STM32) supports only the 160x120 and 320x240 profiles, and its toolchain rejects implicit float-to-double promotion and makes bare floating literals single precision. Blit3D's own sources therefore widen explicitly and keep double-precision constants in named `constexpr double` values; keep that pattern when editing them. `tools/check-3d-devices.sh` builds the bare example for the 32blit at both sizes and for the T113, and the `3D device builds` workflow runs it when 3D or device files change. The scene stack (`GameScene`, `Scene3D`, `ScreenUi`) needs a filesystem, so it builds for desktop and the T113 but not the 32blit.
+
+`Physics498ceee4.cmake` also validates private physics copies: queued-force timing, nonphysical triggers, complete bounded contact capacity, synchronous stepping, zone replacement and timestep-correct buoyancy drag. The restitution correction fixes the native solver's bias sign and prevents relaxation from erasing rebound; quantitative impulse and all-five-shape bounce/rest regressions cover it. Vendor checkouts remain unchanged. MSVC Debug retains its normal runtime checks instead of forcing an incompatible `/O2` flag; use Release for performance measurements.
+
+
+`libs/three_d/example` exercises the low-level renderer. Saved projects use `BlitScene3D` and the opt-in `BlitGameScene3D` adapter; `blit_scene_game(game THREE_D SOURCES game.cpp)` wires that adapter and native component registration without adding Pip3D to ordinary 2D game builds. The distributable player is built from `tools/scene-player` and supports saved 2D/3D scenes through the existing `--launch_path` option. Its localhost bridge is enabled in Release only by the explicit `BLIT_RELEASE_BRIDGE` preview-build option. Physical board performance remains unverified.
+
+### Saved 3D project data
+
+`.mesh.json` version 1 stores `vertices` as eight-number tuples `[x,y,z,nx,ny,nz,u,v]` and `primitives` as objects containing triangle-list `indices`, an optional group `name`, and an optional project-relative `material` path. Limits are 3–65535 vertices, 1–64 primitives and 196605 total indices; indices must be in range, geometry nondegenerate, and normals finite/nonzero. JSON carries float-valued coordinates, not a binary-endian or quantized interpretation. The renderer packs them into its existing owned geometry representation during preparation.
+
+`.material.json` version 1 contains optional `color: [r,g,b]` integer channels (0–255) and optional `texture` PNG/JPEG path. Empty texture means opaque untextured geometry. Textures must be opaque, power-of-two and at most 2048×2048. All render dependency paths are project-relative and fit the 63-byte Path field. OBJ importing preserves all groups/material runs, triangulates planar polygons, generates smoothing-aware missing normals and converts OBJ bottom-origin V to the descriptor's top-origin V. Unsupported transparency/maps/rendering features produce diagnostics instead of silently dropping geometry.
+
+3D coordinates are right-handed, Y-up, with one unit representing one metre. `Transform3D` exposes XYZ position, normalized XYZW rotation and positive XYZ scale. `MeshRenderer3D.mesh` selects the descriptor; its optional `material` overrides all primitives. `Camera3D` uses its same-entity Transform's local −Z forward and +Y up. `Light3D.kind` is 0 for directional or 1 for point, with same-entity pose, RGB/intensity/range and enable flag. Native registrations and exported defaults come from `three_d_components.cpp`, not serialized registration IDs.
+
+`Parent3D parent=@entity_key` makes `Transform3D` local to another live transformed entity. Parent-first affine composition preserves rotated, nonuniformly scaled and sheared visual hierarchies; meshes, cameras and lights use the composed world pose. Cycles, dead/foreign references and singular transforms are rejected. `Scene3D::world_transform` and `parent_transform` expose the resolved affine matrices without allocation. The editor's transform gizmos return local values through the parent basis; moving a parent also updates descendant rendering, picking and framing.
+
+`Motion3D` is data-authored local translation (metres/sec) and local XYZ angular velocity (degrees/sec). `GameScene3D::update` advances motion, Sprite3D playback and physics on the same fixed 10 ms simulation endpoint clock; rendering advances none. Catch-up is bounded to 25 steps and discarded whole-step debt is reported in `Scene3DStats`. Pause freezes that clock; one Step advances 10 ms, and Resume does not add paused wall time. Successful load/restore resets sprite playback; changing a clip selects its first frame without advancing time.
+
+Prepare validates CPU owners, builds all fallible software-renderer resources and reserves queues within the existing session before World replacement. Finish only publishes successful preparation; failed file, budget or World preflight leaves the prior World and render resources active. Effective snapshot fields and prefab catalogues are prepared on restore. Editor views share one session but use only their selected resources via `render_scene`, with independent navigation cameras and output textures. Runtime picking and UI capture use the published scene, never a staged replacement.
+
+OBJ reimport ownership sidecars are version 2 and authenticated by a private per-user key outside the project (`%LOCALAPPDATA%/32blit-sdk/obj-import` or the POSIX XDG state directory). Same-user/workstation project copies retain reimport support. Foreign/unsigned sidecars or a lost key require importing to a new output; their metadata is never authority to overwrite/delete unrelated files. Reimport refuses externally changed generated outputs, pins publication directories/files, and retains recovery backups if a concurrent edit prevents rollback.
+
+### Sprites and UI in a 3D world
+
+`Sprite3D` is the asset-backed scene component; **billboard** describes its facing mode. It reuses the existing sprite descriptor stem, PNG sheet and named `clip`, with world-unit `width`/`height`, normalized pivot, flip, tint, lighting and opacity controls. Billboard mode 0 preserves the fixed affine pose (including parent shear), 1 stays upright on world Y, and 2 aligns with the camera. Pivot Y=0 places the origin at the feet; facing modes retain world axis scale lengths while overriding orientation. `Transform3D`/`Parent3D` still position sprites, and optional `Collider3D` remains independent of the picture.
+
+`filter` chooses how sprite texels become screen pixels. `0` (nearest, the default) copies the nearest texel. In perspective a sprite's on-screen scale changes with depth and is rarely a whole number, so nearest sampling repeats some texel rows and columns and drops others, and which ones changes as the sprite moves: small details like eyes visibly shift between map positions. `1` (pixel-art footprint) keeps each texel solid and blends only the screen pixels that straddle a texel edge, so every texel keeps its proportional size at any depth, at the cost of softer edges. It reads at most four texels per pixel, with the same alpha cutout and blending. For pixel art that must stay crisp, such as characters, size the card so it covers a whole number of screen pixels per texel at its depth, move it by under half a pixel so its edges land on the pixel grid, and keep `0`: nearest sampling then copies every texel exactly, wherever the sprite is. The Crystal slice does this each frame for every character with a camera-facing card.
+
+`GameScene::preload_scene` (and any scene already visited, within the cache budget) also retains the 3D assets that scene resolved. Travelling back to it reuses those validated assets instead of resolving every mesh and sprite path again, which on Windows took about 0.35 ms per asset: a 178-mesh map crossing dropped from about 80 ms to under 5 ms. A reload starts a new asset generation, and then every path is resolved and validated again.
+
+`ProjectAssets::sprite3d` shares decoded sprite/image owners and immutable prepared clip timings. It pads ordinary rectangular/non-power-of-two sheets transparently to the renderer's texture dimensions, without resampling or changing cell numbering. RGB is quantized to the SDK's RGB565 texture/framebuffer; source 24-bit channel values are not guaranteed, while coverage is stored separately. Frame/clip validation is the same as 2D sprites. No decoding, texture uploads or allocations occur during sprite playback/render. Resource-path and component-structure changes use transactional preparation; valid visual dimensions/pivots, clip, flip, tint, facing and visibility can update live without rebuilding textures. Collider geometry remains a separate physics preparation boundary.
+
+When compositing a dynamic RGBA sprite/UI layer, reset its pixel storage to transparent zero before repainting. `Surface::clear()` paints with source-over blending; a zero-alpha pen does not erase old pixels. Reuse the layer buffer and composite it onto the RGB565 scene after the 3D pass.
+
+Blend 0 is an alpha cutout using `alpha_cutoff` (default 128); rejected pixels write neither colour nor depth. Blend 1 is straight 8-bit alpha compositing with RGB565 channel rounding and no alpha depth writes. Opaque meshes and cutouts share the same per-band depth buffer, followed by center-depth-sorted alpha billboards. Intersecting translucent surfaces have the usual object-sorting limitation, not order-independent transparency. The hash-pinned private billboard rasterizer adds coverage planes, atlas rectangles, safe spans and near/frustum clipping while reusing Pip3D's rasterization path; vendor sources remain untouched.
+
+Screen-space menus/HUDs use `UiScreen::draw(surface)` or scene-authored [`ScreenUi`](#scene-authored-menus-screenui) **after** the 3D pass; a modal `ScreenUi` dims and pauses the 3D world behind it. `Ui3D` instead places an existing `.ui.json` on a world surface, rasterized at the layout's pixel dimensions. `WorldUiPanel` owns reusable RGBA/packed buffers and rerasterizes only when UI state changes; the shared `RGBA_RGBA` implementation uses straight-alpha source-over, including transparent destinations, masks and global opacity. Both file and decoded-JSON `UiScreen::load` use the same layout preparation. Layouts remain flat: existing paint order, enabled buttons and canvas bounds apply; no new widget hierarchy/schema is required.
+
+`Scene3D::pointer` maps a camera ray to layout pixels, respecting mesh occlusion, sprite coverage and same-button press/release capture. `navigate_ui` preserves controller focus under a stationary cursor and returns an activation ID; the game decides what that ID does. `GameScene3D::pointer(blit::pointer,error)` uses native SDL framebuffer coordinates and handles short clicks and outside/focus-loss cancellation. Other HALs leave `PointerState` inactive unless they publish it. IDs belong to the loaded panel and expire on successful reload; decode an action before resetting the scene.
+
+The native editor uses the same geometry/coverage for picking and has Sprite3D/World UI asset controls, shared transform gizmos, per-field override reset, save/reopen and selected-scene **Preview Viewport**. That action launches saved data in the external generic player; **Build & Run** runs custom C++. The original `examples/three-d-sprite-workshop` demonstrates sprites, depth, parenting, world-panel actions and a screen HUD. Browser authoring still builds and runs, but native 3D rendering and external preview are not browser features. Physical-board performance remains unmeasured.
+
+
+### CPU physics and saved scene components
+
+Include `physics_3d.hpp` and link `Blit3D` for an independent `Physics3D` world; no renderer session or display HAL is required. Configure bounded body/constraint/rope storage at creation. Bodies support box, sphere, Y capsule, polygonal Y cylinder and exact convex hulls (4–32 input points). Convex input is copied and centered while retaining the collider offset. Body poses describe the body origin; linear velocity describes its collider center of mass, and angular velocity is world radians/sec.
+
+| Saved component | Meaning |
+|---|---|
+| `RigidBody3D` | Mode 0 static, 1 dynamic or 2 kinematic; mass, friction/restitution, damping, gravity scale, sleep, trigger and enable controls |
+| `Collider3D` | Shape 0 box, 1 sphere, 2 capsule, 3 cylinder or 4 convex; full box dimensions, radius/half-height, local offset and optional convex mesh path |
+| `Velocity3D` | World linear metres/sec and angular radians/sec; dynamic input and published body velocity |
+| `Joint3D` | Kind 0 Distance or 1 scalar Point; `a`/`b` entity references, body-local anchors, rest length, frequency and damping |
+| `Rope3D` | Independent Verlet rope, at most 63 segments/64 nodes; fixed endpoints, solver/drag/floor controls and visualization radius |
+| `BuoyancyZone3D` | World-axis-aligned bounds and world-Y water surface; density and linear/angular drag |
+
+Native registrars are in `physics_3d_components.cpp`; `THREE_D` scene games and the generic scene player register them automatically. A collider without `RigidBody3D` is static. Scene preparation constructs physics transactionally before replacing the active World. Update applies kinematic targets, steps bodies/ropes and publishes dynamic local `Transform3D` and world `Velocity3D`. Use `game3d.scene().physics()` and `physics_body(entity)` for body queries, impulses and queued forces/torques. Forces survive until the next fixed step and apply through its adaptive subdivisions, then clear.
+
+Enabled dynamic bodies cannot also use `Motion3D`. Dynamic parents must have rigid/uniform-scale world bases; a physics body under a dynamic body needs `Joint3D`, not compound parenting. Supported static box/convex shear is baked into collider geometry. Nonuniform sphere/capsule scale is rejected rather than treated as an ellipsoid. Changing collider geometry/scale, resource paths or prepared physics structure requires reload/restore; scalar material/velocity/target edits can update live. Snapshots preserve reflected body poses and velocities; rope node state, force queues and solver caches are reconstructed, not serialized.
+
+The native ceiling is 48 bodies, 24 constraints and eight buoyancy zones. Updates are synchronous and allocation-free after creation; concurrent/reentrant world updates are rejected because upstream EPA scratch is shared. Contacts include triggers and speculative manifolds. Raycasts normalize direction, but native capsule/cylinder rays test endpoint spheres and convex rays use oriented bounds. Point is a scalar zero-distance constraint, not a full ball joint. Ropes project nodes one-way, with no segment/self/thickness collision or body reaction. Approximate four-corner buoyancy skips spheres.
+
+The pinned published Pip3D revision has no general skeleton/skinning, skeletal animation clip or ragdoll implementation. A parented rigid visual hierarchy is not skeletal animation. See the original [Physics Workshop](../examples/three-d-physics-workshop/README.md) for a runnable saved scene and compiled velocity/reset controls. Browser 3D rendering and physical-board performance remain outside the verified native workflow.
+
+
+
 ## Assets and rendering
 
 | File | Responsibility |
 |---|---|
 | `.scene` | Entities, prefabs, and authored component values |
 | `.sprite.json` | PNG reference, rectangular frame grid, named clips, and frame times in milliseconds |
-| `.tileset.json` | PNG reference, square cell size, optional tile properties |
-| `.map` + `.map.json` | Cell placements and the link to the tileset |
-| `blit-project.json` | Startup scene path, relative to the project root |
+| `.tileset.json` | PNG reference, square cell size, optional tile properties and animated tiles |
+| `.map` + `.map.json` | Cell placements, the link to the tileset, optional solidity overrides, and connections |
+| `blit-project.json` | Startup scene path and optional per-scene sprite preloads, relative to the project root |
 
 - Authoring paths are relative to the project root, **not** to the descriptor's folder. The player tries the editor project for project-local Play/Dev and finds a standalone game's manifest in `data/` beside the executable. Keep that directory with the executable when distributing it.
-- `Sprite.asset` is the descriptor path without `.sprite.json` (for example, `assets/hero`, up to 23 UTF-8 bytes). `GameScene` resolves descriptors, validates their frame grids and caches their PNG sheets at load time. Frame cells are **zero-based**. A blank clip selects the first named clip, or cell zero if none exist. Don't derive collision bounds from the current frame.
+- `Sprite.asset` is the project-relative descriptor path without `.sprite.json` (for example, `assets/hero`, up to 63 UTF-8 bytes). `GameScene` resolves descriptors, validates their frame grids and caches their PNG sheets at load time. Frame cells are **zero-based**. `Sprite.clip` remains a short name (up to 23 UTF-8 bytes). A blank clip selects the first named clip, or cell zero if none exist. Don't derive collision bounds from the current frame.
+- For sprites assigned by gameplay code rather than by a scene or prefab, add `"sprite_preloads": {"scenes/main.scene": ["assets/hero", "assets/hero_run"]}` to `blit-project.json` in the editor's **Documents**. Save and reload the scene. Use the exact stems you assign to `Sprite.asset`. The player loads only the destination scene's list alongside its authored sprites, reusing duplicate entries without creating entities. A missing or invalid preload resource aborts that scene load and preserves the previous scene.
 - Map tile IDs are **one-based** (`0` is empty). Set the map cell size from its tileset before using `Map::cell_at`, `Map::cell_rect`, or `MapLayer::draw`. Prefer those helpers to hard-coding `/ 8`. Use the same geometry and layer data for drawing and tile collision; the game decides whether a tile property such as `solid` has any effect.
 - Give the optional `.map` the same folder and basename as the `.scene`. Its `.map.json` sidecar selects the tileset, including its square tile size and optional six-digit transparent RGB key. PNG alpha is respected for both sprites and tiles. Save and restart Play (or reload the scene) to see changes to data and PNGs; only gameplay C++ or new reflected components require recompilation. Scene games need no `assets.yml` or per-image CMake entries.
 - Lower-level games can still use packed assets or construct a `SceneRuntime` directly. `SceneReader::prepare` can validate and stage resources after the parser resolves all included sources; commit them in `SceneReader::finish` only on a successful load. Report `SceneError` with its file and line.
+- To preserve a native pixel-art scale, resolve `camera_origin(name, view_size, origin)` for a smaller viewport and call `draw_to(surface, time, origin)` on a reusable buffer. Integer-scale that buffer into the display; draw text or HUD at display resolution. Scene positions and collision remain in map pixels.
+
+### Connected maps
+
+Add a `connections` object to the `.map.json` sidecar to attach a neighboring map to an edge:
+
+```json
+{
+  "tileset": "assets/terrain.tileset.json",
+  "connections": {"west": {"scene": "scenes/route.scene", "offset_px": 0}}
+}
+```
+
+Edges are `west`, `east`, `north`, and `south`. A link names a different scene with a native map. `offset_px` shifts the neighbor down for east/west links or right for north/south links, relative to the active map. Edges must overlap. Add the opposite link with the negated offset on the neighbor for travel in both directions and a consistent view across the boundary.
+
+`GameScene` stages connected tilemaps with the active one and draws their visible portions, including animated tiles. Only the active scene's entities run and draw. A clamped scene camera can scroll into the neighboring map. Before stepping outside, call `can_cross_map(actor, proposed_world_point)` to check the destination against the actor's collider; after movement reaches that point, call `cross_map(actor, proposed_world_point)`. That loads the destination scene and translates the actor's position before the load callback. This does not change movement or collision-query boundaries automatically. Use ordinary marker-based `travel()` for doors and other teleports.
+
+### Tile solidity and animation
+
+An optional `.map.json` field overrides solidity by position, independently of art or render layer:
+
+```json
+{
+  "tileset": "assets/terrain.tileset.json",
+  "solid_overrides": [{"x": 3, "y": 4, "solid": false}, {"x": 6, "y": 2, "solid": true}]
+}
+```
+
+Coordinates are zero-based cells. Each coordinate must be in bounds and appear at most once. An omitted coordinate inherits `solid` from any layer; `false` clears that result, and `true` can block even an empty cell. `GameScene::tile_has_property(cell, "solid")`, the default `move_against_tiles`, and tile-inclusive `sweep` all respect the override. Other properties are unchanged. Existing BTMP v1/v2 maps can use this field without changing the binary.
+
+An optional `.tileset.json` field animates all placements of a base tile ID:
+
+```json
+{
+  "image": "assets/terrain.png",
+  "animations": [
+    {"name": "water", "cell": 7, "frames": [{"cell": 7, "duration_ms": 120}, {"cell": 8, "duration_ms": 160}]}
+  ]
+}
+```
+
+Names and base cell IDs must be unique within the tileset. Base and frame IDs are one-based and must exist in the PNG. Each clip loops through 1–1024 frames of 1–60000 ms each. All placements share the same phase (`GameScene::draw` uses its time argument; the editor uses its preview clock). The drawn frame keeps the placement's transform; a frame never triggers another tile animation. Collision and other tile properties still read the original base ID, not the displayed frame.
 
 ## Adding something beyond Pong
 

@@ -3,7 +3,11 @@
 #include "scene.hpp"
 #include "sprite_clips.hpp"
 #include "tile_preview.hpp"
+#include "tile_tools.hpp"
 #include "../libs/world/grid_route.hpp"
+#ifndef __EMSCRIPTEN__
+#include "scene_rename.hpp"
+#endif
 #include <array>
 #include <map>
 #include <memory>
@@ -16,6 +20,7 @@
 namespace editor {
   class Documents;
   class Project;
+  class ThreeDPreviewContext;
 
   struct MapDocument;
   class MapDocuments {
@@ -33,11 +38,19 @@ namespace editor {
 
   class ScenePreview {
   public:
-    ScenePreview(std::string path, SDL_Renderer *renderer, MapDocuments &maps);
+    ScenePreview(std::string path, SDL_Renderer *renderer, MapDocuments &maps, ThreeDPreviewContext *three_d_context = nullptr);
+    ~ScenePreview();
     const std::string &path() const { return path_; }
     bool map_only() const { return map_only_; }
+    bool three_d() const { return !map_only_ && three_d_; }
+    void set_three_d(bool enabled) { finish_paint_stroke(); three_d_ = !map_only_ && enabled; }
+    bool depends_on(const std::filesystem::path &file) const;
     const std::string &tileset_path() const;
     void select_brush(int tile);
+    void select_stamp(const TileStamp &stamp);
+    void select_terrain_brush(const sdk::TerrainSet &set, uint8_t color);
+    // Keep painting with edited, unsaved tags: replaces the active terrain brush of the same name.
+    void refresh_terrain_brush(const sdk::TerrainSet &set);
     int selected_brush() const;
     bool other_map_view(const ScenePreview &other) const { return this != &other && map_ == other.map_; }
     bool dirty() const { return dirty(false) || dirty(true); }
@@ -45,6 +58,7 @@ namespace editor {
     bool dirty(bool map) const;
     bool can_history(bool map, bool redo) const;
     void history(bool map, bool redo) { if(map) map_history(redo); else undo_or_redo(redo); }
+    void prepare_scene(const Project &project);
     void prepare_map(const Project &project);
     void discard_map(const Project &project);
     void save_file(const Project &project, bool map);
@@ -54,6 +68,20 @@ namespace editor {
     void draw_objects(const Project &project, bool prefabs, Documents &documents);
     void draw_layers(const Project &project);
     void invalidate_maps();
+#ifndef __EMSCRIPTEN__
+    struct RenameState;
+    std::optional<SceneRenameTarget> take_rename_request() { return std::exchange(rename_request_, std::nullopt); }
+    std::vector<SceneRenameFile> prepare_key_rename(const Project &project, const std::vector<std::string> &scenes,
+                                                  const SceneRenameTarget &target, std::string_view replacement) const;
+    void validate_key_rename(const Project &project, const std::vector<std::string> &scenes,
+                             const std::vector<SceneRenameFile> &files, bool undo) const;
+    void check_saved_sources(const Project &project) const;
+    std::shared_ptr<RenameState> prepare_rename_state(const Project &project, const std::vector<SceneRenameFile> &files,
+                                                    const SceneRenameTarget &target, std::string_view replacement, bool undo = false);
+    void prepare_rename_exchange(RenameState &state) const;
+    void swap_rename_state(RenameState &state);
+    std::pair<uint64_t, uint64_t> rename_boundary() const { return {rename_epoch_, revision_}; }
+#endif
 
   private:
     void reload(const Project &project);
@@ -64,9 +92,18 @@ namespace editor {
     bool draw_add_component(const std::filesystem::path &root, Documents &documents, uint32_t index,
                             const sdk::ComponentInfo *chosen);
     void draw_object(const std::filesystem::path &root, Documents &documents, uint32_t index);
+#ifndef __EMSCRIPTEN__
+    void draw_rename(uint32_t index);
+#endif
     const sdk::SceneObject *prefab_for(const sdk::SceneObject &object) const;
     void draw_canvas(const std::filesystem::path &root, bool frame_selection, bool frame_screen, ImGuiKey frame_key, ImGuiKey pan_key);
-    const std::bitset<256> *shown_tile_property() const;
+    void draw_three_d(const Project &project, ImGuiKey frame_key, ImGuiKey pan_key);
+    void draw_three_d_inspector(const std::filesystem::path &root, uint32_t index);
+    bool commit_three_d(uint32_t index, std::string_view component,
+                        const std::vector<std::pair<std::string, std::string>> &values);
+    void place_three_d(const Project &project, std::string_view asset, int kind);
+    const sdk::TilesetDescriptor::Assignments *shown_tile_property() const;
+    bool show_solid_overlay() const;
     bool can_validate_route() const;
     void refresh_route();
     void refresh_markers();
@@ -74,7 +111,22 @@ namespace editor {
     void place_sprite(std::string_view stem, float x, float y);
     void changed(bool ok, const sdk::SceneError &error);
     const char *paint_problem() const;
+    const char *solid_brush_status(double x, double y) const;
+    int32_t paint_index(double x, double y) const;
     void paint_cell(double x, double y);
+    void paint_tile(size_t cell, uint8_t tile);
+    void paint_rectangle(int x0, int y0, int x1, int y1);
+    void paint_fill(int x, int y);
+    void pick_stamp(int x0, int y0, int x1, int y1);
+    // Tool shortcuts, right-click picking and pencil/rectangle/fill input at world pixel (x, y).
+    void paint_input(bool hovered, bool painting, bool active, bool released, double x, double y);
+    void draw_brush_preview(ImDrawList &draw, ImVec2 top, ImVec2 bottom, double x, double y);
+    void draw_tool_bar();
+    void begin_paint_stroke();
+    void finish_paint_stroke();
+    bool owns_paint_stroke() const;
+    void drag_paint(double x, double y, bool connected);
+    void touch_paint_stroke();
     void map_history(bool redo);
     TilePreview &tiles();
     const TilePreview &tiles() const;
@@ -86,7 +138,7 @@ namespace editor {
     sdk::RouteIssue route_issue_{};
 
     struct Revision {
-      std::unique_ptr<sdk::SceneDocument> document;
+      std::unique_ptr<const sdk::SceneDocument> document;
       uint32_t selection;
       uint64_t id;
     };
@@ -114,6 +166,12 @@ namespace editor {
     std::vector<std::string> collision_categories_;
     std::array<sdk::ComponentInfo, sdk::max_components> types_;
     std::array<std::array<sdk::FieldInfo, sdk::max_component_fields>, sdk::max_components> fields_;
+    uint16_t type_count_ = 0;
+    std::vector<std::pair<std::string, std::string>> source_originals_;
+#ifndef __EMSCRIPTEN__
+    std::optional<SceneRenameTarget> rename_request_;
+    uint64_t rename_epoch_ = 0, next_rename_epoch_ = 0;
+#endif
     sdk::SceneDocument scene_{{}};
     std::string path_, error_, notice_, original_, object_key_, base_key_, draft_;
     struct InitialField {
@@ -126,6 +184,9 @@ namespace editor {
     bool writable_ = false;
     bool loaded_ = false;
     SDL_Renderer *renderer_;
+    ThreeDPreviewContext *three_d_context_;
+    bool three_d_ = false;
+    uint64_t three_d_epoch_ = 0;
     MapDocuments &maps_;
     std::shared_ptr<MapDocument> map_;
     bool show_entities_ = true;
@@ -159,7 +220,7 @@ namespace editor {
     const DoorDestination &door_destination(const std::filesystem::path &root, std::string_view path, bool refresh = false);
     std::optional<std::string_view> draw_door_field(const std::filesystem::path &root, Documents &documents,
                                                    bool scene_field, const char *value, const char *scene,
-                                                   bool editable);
+                                                   int scene_capacity, bool editable);
     std::map<std::string, DoorDestination, std::less<>> door_destinations_;
     struct Marker { uint32_t object; float x, y; sdk::Sprite sprite{}; ImVec2 canvas_pos{}; bool sprite_drawn = false; };
     std::vector<Marker> markers_;

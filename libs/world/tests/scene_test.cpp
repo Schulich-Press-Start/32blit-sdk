@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstring>
+#include <string>
 
 namespace {
   struct Link { sdk::Entity target; };
@@ -79,6 +80,121 @@ TEST(Scene, AuthoredEditsPreserveStableReferencesAndIncludeOwnership) {
   EXPECT_FLOAT_EQ(transform->x, 121);
   EXPECT_FLOAT_EQ(transform->y, 40);
   EXPECT_FLOAT_EQ(transform->rotation, 5);
+}
+
+TEST(Scene, CompactHistoryRestoresValuesAndRetainsEditingHeadroom) {
+  sdk::SceneDocument doc({4, 8, 16, 2});
+  sdk::SceneError error;
+  ASSERT_TRUE(sdk::read_scene(doc, "scene 1 Room\nentity hero\n Transform2D x=9 y=4\n",
+                              "room.scene", {}, error)) << error.message;
+  auto history = doc.snapshot_copy();
+  ASSERT_TRUE(sdk::set_scene_field(doc, "hero", "Transform2D", "x", "70", error));
+  ASSERT_TRUE(doc.add_object("temporary", "", false, error));
+  doc.restore_from(*history);
+  ASSERT_TRUE(doc.duplicate_entity(0, "companion", error)) << error.message;
+  ASSERT_TRUE(sdk::set_scene_field(doc, "companion", "Transform2D", "y", "12", error));
+
+  sdk::World world(4);
+  sdk::ComponentPool<sdk::Name> names(world, 4);
+  sdk::ComponentPool<sdk::Transform2D> transforms(world, 4);
+  std::array<sdk::Entity, 4> bindings{};
+  ASSERT_TRUE(sdk::instantiate_scene(world, doc, bindings.data(), bindings.size(), error)) << error.message;
+  const auto *hero = world.get<sdk::Transform2D>(world.find("hero"));
+  const auto *companion = world.get<sdk::Transform2D>(world.find("companion"));
+  ASSERT_NE(hero, nullptr);
+  ASSERT_NE(companion, nullptr);
+  EXPECT_FLOAT_EQ(hero->x, 9);
+  EXPECT_FLOAT_EQ(hero->y, 4);
+  EXPECT_FLOAT_EQ(companion->x, 9);
+  EXPECT_FLOAT_EQ(companion->y, 12);
+  EXPECT_FALSE(world.find("temporary"));
+}
+
+TEST(Scene, CachedCatalogueRemapsReferencesAndPreservesLargerLoadBudgets) {
+  const sdk::SceneLimits limits{8, 16, 32, 2};
+  const File inputs[] = {
+    {"large.scene", "scene 1 Large\nentity a\n Transform2D x=1\nentity b\n Transform2D x=2\nentity c\n Transform2D x=3\n"},
+    {"bad.scene", "scene 1 Bad\nentity missing_pool\n Caption text=hello\n"}
+  };
+  Files files{inputs, 2};
+  sdk::SceneDocument original(limits);
+  sdk::SceneError error;
+  ASSERT_TRUE(sdk::read_scene(original, "scene 1 Small\nentity hero\n Transform2D x=42\nentity follower\n Link target=@hero\n",
+                              "small.scene", {}, error));
+  auto cached = original.compact_copy();
+  sdk::World world(8);
+  sdk::ComponentPool<sdk::Name> names(world, 8);
+  sdk::ComponentPool<sdk::Transform2D> transforms(world, 8);
+  sdk::ComponentPool<Link> links(world, 8);
+  sdk::SceneRuntime runtime(world, limits, {&files, read_file});
+  ASSERT_TRUE(runtime.load(*cached, error)) << error.message;
+  const auto old_hero = world.find("hero");
+  ASSERT_TRUE(runtime.load(*cached, error)) << error.message;
+  EXPECT_FALSE(world.alive(old_hero));
+  const auto hero = world.find("hero");
+  const auto target = world.get<Link>(world.find("follower"))->target;
+  EXPECT_TRUE(world.alive(target));
+  EXPECT_EQ(target.index(), hero.index());
+  EXPECT_EQ(target.generation(), hero.generation());
+  EXPECT_FLOAT_EQ(world.get<sdk::Transform2D>(hero)->x, 42);
+  EXPECT_FALSE(runtime.load("bad.scene", error));
+  EXPECT_TRUE(world.alive(hero));
+  EXPECT_EQ(world.get<Link>(world.find("follower"))->target.index(), hero.index());
+  EXPECT_EQ(world.get<Link>(world.find("follower"))->target.generation(), hero.generation());
+  ASSERT_TRUE(runtime.load("large.scene", error)) << error.message;
+  EXPECT_FLOAT_EQ(world.get<sdk::Transform2D>(world.find("c"))->x, 3);
+  EXPECT_EQ(world.size(), 3);
+}
+
+TEST(Scene, LongPathEditsAndSnapshotsRoundTrip) {
+  const std::string longest = "assets/folder with space/" + std::string(sdk::path_field_size - 26, 'a');
+  ASSERT_EQ(longest.size(), sdk::path_field_size - 1);
+  sdk::SceneDocument doc(sdk::SceneLimits{});
+  sdk::SceneError error;
+  ASSERT_TRUE(sdk::read_scene(doc, "scene 1 Level\nentity hero\n  Sprite\n", "level.scene", {}, error));
+  ASSERT_TRUE(sdk::set_scene_field(doc, "hero", "Sprite", "asset", longest, error)) << error.message;
+  EXPECT_FALSE(sdk::set_scene_field(doc, "hero", "Sprite", "asset", longest + "a", error));
+  EXPECT_NE(std::strstr(error.message, "Sprite.asset path too long (max 63 UTF-8 bytes)"), nullptr);
+  EXPECT_FALSE(sdk::set_scene_field(doc, "hero", "Sprite", "asset", "nested/../escape", error));
+  EXPECT_NE(std::strstr(error.message, "Sprite.asset: expected a project-relative path"), nullptr);
+
+  char text[1024];
+  const int scene_size = sdk::write_scene(doc, text, sizeof(text));
+  ASSERT_GT(scene_size, 0);
+  ASSERT_TRUE(sdk::read_scene(doc, {text, static_cast<size_t>(scene_size)}, "level.scene", {}, error)) << error.message;
+  sdk::World world(2);
+  sdk::ComponentPool<sdk::Name> names(world, 2);
+  sdk::ComponentPool<sdk::Sprite> sprites(world, 2);
+  sdk::Entity bindings[2];
+  ASSERT_TRUE(sdk::instantiate_scene(world, doc, bindings, 2, error)) << error.message;
+  const auto *sprite = world.get<sdk::Sprite>(world.find("hero"));
+  ASSERT_NE(sprite, nullptr);
+  EXPECT_STREQ(sprite->asset, longest.c_str());
+  ASSERT_NE(world.add<sdk::Sprite>(world.create("blank")), nullptr);
+
+  const auto snapshot_size = sdk::save_world(world, text, sizeof(text));
+  ASSERT_GT(snapshot_size, 0);
+  ASSERT_TRUE(sdk::load_world(world, {text, static_cast<size_t>(snapshot_size)}, doc, bindings, 2, error)) << error.message;
+  sprite = world.get<sdk::Sprite>(world.find("hero"));
+  ASSERT_NE(sprite, nullptr);
+  EXPECT_STREQ(sprite->asset, longest.c_str());
+  sprite = world.get<sdk::Sprite>(world.find("blank"));
+  ASSERT_NE(sprite, nullptr);
+  EXPECT_STREQ(sprite->asset, "");
+}
+
+TEST(Scene, DecodedPathLengthErrorsNameTheFieldAndLimit) {
+  sdk::SceneDocument doc(sdk::SceneLimits{});
+  sdk::SceneError error;
+  const std::string root = "scene 1 Level\nentity hero\n  Sprite asset=";
+  const auto value = std::string(sdk::path_field_size + 1, 'a');
+  for(const auto &token : {value, '"' + value + '"'}) {
+    EXPECT_FALSE(sdk::read_scene(doc, root + token + '\n', "level.scene", {}, error));
+    EXPECT_EQ(error.line, 3u);
+    EXPECT_NE(std::strstr(error.message, "Sprite.asset path too long (max 63 UTF-8 bytes)"), nullptr);
+  }
+  EXPECT_FALSE(sdk::read_scene(doc, root + "\"a/\\000b\"\n", "level.scene", {}, error));
+  EXPECT_NE(std::strstr(error.message, "Sprite.asset: expected a project-relative path"), nullptr);
 }
 
 TEST(Scene, MetadataEditsRoundTripToFreshPlay) {
@@ -285,4 +401,61 @@ TEST(Scene, RuntimeSnapshotReopensCatalogueAndRebindsPrefabReferences) {
   ASSERT_NE(link, nullptr);
   EXPECT_TRUE(second.alive(link->target));
   EXPECT_EQ(link->target.index(), player.index());
+}
+
+TEST(Scene, SameSourceRestorePreparesEffectiveSnapshotAndKeepsBindingsOnFailure) {
+  struct Hooks {
+    int prepares = 0, finishes = 0;
+    bool reject = false, success = false, prepared_snapshot = false;
+    static bool read(void *, std::string_view path, std::string_view &text) {
+      if(path != "level.scene") return false;
+      text = "scene 1 Level\nprefab actor\n Transform2D\nentity player\n Transform2D x=9\n";
+      return true;
+    }
+    static bool prepare(void *context, const sdk::SceneDocument &document, sdk::SceneError &error) {
+      auto &hooks = *static_cast<Hooks *>(context);
+      ++hooks.prepares;
+      hooks.prepared_snapshot = document.snapshot();
+      if(!hooks.reject) return true;
+      std::strcpy(error.message, "rejected effective snapshot resources");
+      return false;
+    }
+    static void finish(void *context, bool success) noexcept {
+      auto &hooks = *static_cast<Hooks *>(context);
+      ++hooks.finishes;
+      hooks.success = success;
+    }
+  } hooks;
+  sdk::World world(4);
+  sdk::ComponentPool<sdk::Name> names(world, 4);
+  sdk::ComponentPool<sdk::Transform2D> transforms(world, 4);
+  sdk::SceneRuntime runtime(world, {8, 16, 32, 2}, {&hooks, Hooks::read, Hooks::finish, Hooks::prepare});
+  sdk::SceneError error;
+  ASSERT_TRUE(runtime.load("level.scene", error)) << error.message;
+  world.get<sdk::Transform2D>(world.find("player"))->x = 40;
+  const auto spawned = runtime.spawn("actor", 80, 20, error);
+  ASSERT_TRUE(spawned) << error.message;
+  char snapshot[2048];
+  const int length = runtime.save(snapshot, sizeof(snapshot));
+  ASSERT_GT(length, 0);
+  ASSERT_TRUE(runtime.restore({snapshot, static_cast<size_t>(length)}, error)) << error.message;
+  EXPECT_EQ(hooks.prepares, 2);
+  EXPECT_EQ(hooks.finishes, 2);
+  EXPECT_TRUE(hooks.prepared_snapshot);
+  EXPECT_TRUE(hooks.success);
+  EXPECT_EQ(runtime.object_binding_count(), 2u);
+  EXPECT_TRUE(world.alive(runtime.object_binding(0)));
+  EXPECT_TRUE(world.alive(runtime.object_binding(1)));
+  EXPECT_FLOAT_EQ(world.get<sdk::Transform2D>(world.find("player"))->x, 40);
+  const auto player = world.find("player");
+  const auto binding = runtime.object_binding(0);
+  hooks.reject = true;
+  EXPECT_FALSE(runtime.restore({snapshot, static_cast<size_t>(length)}, error));
+  EXPECT_EQ(hooks.prepares, 3);
+  EXPECT_EQ(hooks.finishes, 3);
+  EXPECT_FALSE(hooks.success);
+  EXPECT_TRUE(world.alive(player));
+  EXPECT_EQ(runtime.object_binding(0).index(), binding.index());
+  EXPECT_EQ(runtime.object_binding(0).generation(), binding.generation());
+  EXPECT_FLOAT_EQ(world.get<sdk::Transform2D>(player)->x, 40);
 }

@@ -5,6 +5,7 @@
 #include "Input.hpp"
 #include "engine/input.hpp"
 #include "System.hpp"
+#include "Renderer.hpp"
 
 std::map<int, int> Input::keys = {
 	// arrow keys
@@ -69,7 +70,7 @@ int Input::find_button(int button) {
 	else return iter->second;
 }
 
-Input::Input(System *target) : target(target) {
+Input::Input(System *target, Renderer *renderer) : target(target), renderer(renderer) {
   // Open all joysticks as game controllers.
   const int count = SDL_NumJoysticks();
   for (int n = 0; n < count; ++n) {
@@ -86,6 +87,10 @@ Input::~Input() {
 }
 
 bool Input::handle_mouse(int button, bool state, int x, int y) {
+#ifndef __EMSCRIPTEN__
+  if(button == SDL_BUTTON_LEFT)
+    handle_pointer(state);
+#endif
 
 #ifdef __EMSCRIPTEN__
   int half_w = target->mode() ? target->width / 2 : target->width / 4;
@@ -112,6 +117,56 @@ bool Input::handle_mouse(int button, bool state, int x, int y) {
 	}
 	return false;
 }
+
+void Input::handle_mouse_motion(uint32_t buttons, int x, int y) {
+  if(buttons & SDL_BUTTON_LMASK) {
+    handle_mouse(SDL_BUTTON_LEFT, true, x, y);
+  }
+#ifndef __EMSCRIPTEN__
+  else {
+    handle_pointer(false);
+  }
+#endif
+}
+
+#ifndef __EMSCRIPTEN__
+void Input::handle_pointer(bool down) {
+  has_pointer = true;
+  pointer_down = down;
+  refresh_pointer();
+}
+
+void Input::refresh_pointer() {
+  if(!has_pointer)
+    return;
+  if(!pointer_focused) {
+    target->set_pointer(blit::Vec2(), false, pointer_down);
+    return;
+  }
+  // SDL's integer event scaling truncates small negative letterbox coordinates
+  // to zero. Raw window coordinates preserve those bounds and also keep a
+  // stationary pointer correct after resize, framebuffer changes and high DPI.
+  int x, y;
+  SDL_GetMouseState(&x, &y);
+  blit::Vec2 position;
+  const bool active = renderer->map_window_pointer(x, y, position);
+  target->set_pointer(position, active, pointer_down);
+}
+
+void Input::handle_focus_gained() {
+  pointer_focused = true;
+  refresh_pointer();
+}
+
+void Input::handle_mouse_leave() {
+  has_pointer = false;
+  target->set_pointer(blit::Vec2(), false, pointer_down);
+  if(pointer_down) {
+    target->set_joystick(0, 0);
+    target->set_joystick(1, 0);
+  }
+}
+#endif
 
 bool Input::handle_keyboard(const SDL_Keysym &key, bool state) {
 	const int blit_button = find_key(key.sym);
@@ -176,6 +231,10 @@ bool Input::handle_controller_accel(float data[3]) {
 void Input::handle_focus_lost() {
   left_ctrl = false;
   target->clear_action_keys();
+  #ifndef __EMSCRIPTEN__
+  pointer_focused = false;
+  handle_mouse_leave();
+  #endif
 }
 
 void Input::handle_controller_added(int joystick_index) {

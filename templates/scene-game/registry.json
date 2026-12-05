@@ -5,7 +5,7 @@
     "Transform2D": {"x": "float", "y": "float", "rotation": "float"},
     "BoxCollider2D": {"offset_x": "float", "offset_y": "float", "width": "float", "height": "float", "category": "uint32"},
     "Camera2D": {"clamp_to_map": "bool", "follow": "entity"},
-    "Sprite": {"asset": "string", "clip": "string", "offset_x": "float", "offset_y": "float", "layer": "int32"}
+    "Sprite": {"asset": "path", "clip": "string", "offset_x": "float", "offset_y": "float", "layer": "int32"}
   },
   "defaults": {
     "Name": {"value": ""},

@@ -1,0 +1,11 @@
+{
+  "width": 320,
+  "height": 240,
+  "widgets": [
+    {"id":"top","kind":"panel","x":0,"y":0,"w":320,"h":25,"style":{"fill":[18,27,41,255],"border":[18,27,41,255]}},
+    {"id":"title","kind":"label","x":7,"y":4,"w":280,"h":10,"text":"SPRITE / LANTERN WORKSHOP"},
+    {"id":"features","kind":"label","x":7,"y":14,"w":300,"h":10,"text":"NPOT / BLACK / ALPHA / DEPTH / WORLD UI"},
+    {"id":"bottom","kind":"panel","x":0,"y":213,"w":320,"h":27,"style":{"fill":[18,27,41,255],"border":[18,27,41,255]}},
+    {"id":"controls","kind":"label","x":7,"y":217,"w":306,"h":10,"text":"A CLIP / B FLIP / Y FACE / MENU PAUSE"}
+  ]
+}

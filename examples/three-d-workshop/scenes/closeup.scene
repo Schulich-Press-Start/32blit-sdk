@@ -1,0 +1,10 @@
+scene 1 PavilionCloseup
+include scenes/prefabs.scene
+entity pavilion_view : pavilion
+  Transform3D scale_x=1 scale_y=1 scale_z=1
+entity camera
+  Transform3D y=1 z=5
+  Camera3D fov=50 near_plane=0.1 far_plane=80
+entity sun
+  Transform3D rotation_x=-0.474 rotation_y=0.283 rotation_z=0.164 rotation_w=0.817
+  Light3D intensity=0.85 r=255 g=240 b=215

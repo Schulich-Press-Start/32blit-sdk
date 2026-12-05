@@ -1,4 +1,5 @@
 #include "ui_preview.hpp"
+#include "font_workspace.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -30,29 +31,29 @@ namespace editor {
       return a.max.x > b.min.x && a.min.x < b.max.x && a.max.y > b.min.y && a.min.y < b.max.y;
     }
 
-    void draw_widget(ImDrawList &draw, const ui::Widget &widget, Box box, float scale, bool focused) {
+    void draw_widget_text(ImDrawList &draw, const ui::Widget &widget, Box box, float scale,
+                          ImU32 text_color, const blit::Font &font, SDL_Texture *atlas, std::string_view text) {
+      const bool centered = widget.kind == ui::Kind::Button;
+      const int inset = centered ? ui::button_text_inset : 0;
+      const int width = widget.w - 2 * inset, height = widget.h - 2 * inset;
+      if(width <= 0 || height <= 0) return;
+      const ImVec2 origin{box.min.x + inset * scale, box.min.y + inset * scale};
+      const Box text_box{origin, {box.max.x - inset * scale, box.max.y - inset * scale}};
+      if(!overlaps(text_box, {draw.GetClipRectMin(), draw.GetClipRectMax()})) return;
+      draw.PushClipRect(text_box.min, text_box.max, true);
+      draw_font_text(draw, atlas, font, text, origin, scale, text_color, centered, width, height);
+      draw.PopClipRect();
+    }
+
+    void draw_widget(ImDrawList &draw, const ui::Widget &widget, Box box, float scale, bool focused,
+                     const blit::Font &font, SDL_Texture *atlas, std::string_view text) {
       const auto style = ui::widget_style(widget, focused);
       ui::draw_widget_box(widget.w, widget.h, style, [&](int x, int y, int w, int h, ui::Rgba rgba) {
         draw.AddRectFilled({box.min.x + x * scale, box.min.y + y * scale},
                            {box.min.x + (x + w) * scale, box.min.y + (y + h) * scale}, color(rgba));
       });
-      if(!style.text.a || widget.kind == ui::Kind::Panel || widget.text.empty()) return;
-      auto *font = ImGui::GetFont();
-      const float font_size = 8 * scale;
-      ImVec2 position = box.min;
-      const auto *end = widget.text.data() + widget.text.size();
-      if(widget.kind == ui::Kind::Button) {
-        constexpr int inset = ui::button_text_inset;
-        if(widget.w <= 2 * inset || widget.h <= 2 * inset) return;
-        const auto measured = font->CalcTextSizeA(font_size, FLT_MAX, 0, widget.text.data(), end);
-        position = {(box.min.x + box.max.x - measured.x) * .5f, (box.min.y + box.max.y - measured.y) * .5f};
-        box.min.x += inset * scale;
-        box.min.y += inset * scale;
-        box.max.x -= inset * scale;
-        box.max.y -= inset * scale;
-      }
-      const ImVec4 clip{box.min.x, box.min.y, box.max.x, box.max.y};
-      draw.AddText(font, font_size, position, color(style.text), widget.text.data(), end, 0, &clip);
+      if(atlas && style.text.a && widget.kind != ui::Kind::Panel && !widget.text.empty())
+        draw_widget_text(draw, widget, box, scale, color(style.text), font, atlas, text);
     }
 
     bool edit_pair(const char *label, const char *id, int &a, int &b, int lower) {
@@ -95,20 +96,41 @@ namespace editor {
 
   }
 
-  bool UiPreview::draw(std::string &source) {
+  bool UiPreview::draw(std::string &source, SDL_Renderer *renderer, const std::filesystem::path &root,
+                       const std::vector<std::string> &font_paths) {
     if(needs_parse_) {
       needs_parse_ = false;
+      reload_font_ = true;
       drag_ = Drag::None;
       select(std::string::npos);
       const auto json = nlohmann::json::parse(source, nullptr, false);
       error_ = json.is_discarded() ? "Invalid JSON." : ui::read_layout(json, layout_);
       if(error_) paint_order_.clear();
       else paint_order_ = ui::paint_order(layout_);
+      wrapped_.clear();
     }
     if(error_) {
       ImGui::TextWrapped("Cannot preview this UI layout: %s", error_);
       ImGui::TextUnformatted("Use Show Text to correct the source.");
       return false;
+    }
+    if(reload_font_) {
+      reload_font_ = false;
+      rebuild_atlas_ = true;
+      font_error_.clear();
+      font_choice_error_.clear();
+      if(layout_.font.empty()) font_ = {};
+      else font_.load_project(root, layout_.font, &font_error_);
+    }
+    if(rebuild_atlas_ || wrapped_.size() != layout_.widgets.size()) {
+      wrapped_.clear();
+      wrapped_.reserve(layout_.widgets.size());
+      for(const auto &widget : layout_.widgets) wrapped_.push_back(ui::prepare_wrapped_text(widget, font_.font()));
+    }
+    if(rebuild_atlas_) {
+      rebuild_atlas_ = false;
+      font_atlas_ = {};
+      if(font_error_.empty()) font_error_ = build_font_atlas(renderer, font_.font(), font_atlas_);
     }
 
     const float width = ImGui::GetContentRegionAvail().x;
@@ -119,9 +141,13 @@ namespace editor {
     ImGui::EndChild();
     ImGui::SameLine();
     bool inspector_changed = false;
-    if(ImGui::BeginChild("UI inspector", {0, 0}, ImGuiChildFlags_Borders)) inspector_changed = draw_inspector();
+    if(ImGui::BeginChild("UI inspector", {0, 0}, ImGuiChildFlags_Borders))
+      inspector_changed = draw_inspector(root, font_paths);
     ImGui::EndChild();
-    if(inspector_changed) paint_order_ = ui::paint_order(layout_);
+    if(inspector_changed) {
+      paint_order_ = ui::paint_order(layout_);
+      wrapped_.clear();
+    }
     changed |= inspector_changed;
     if(changed) source = ui::write_layout(layout_).dump(2) + '\n';
     return changed;
@@ -219,10 +245,13 @@ namespace editor {
       draw.PushClipRect(canvas.min, canvas.max, true);
       draw.AddRectFilled(canvas.min, canvas.max, ImGui::GetColorU32(ImGuiCol_WindowBg));
       const auto focused = ui::initial_focus_index(layout_);
+      const auto font = font_.font();
       for(auto i : paint_order_) {
         const auto &widget = layout_.widgets[i];
         const auto box = widget_box(widget, origin, scale);
-        if(overlaps(box, canvas) && overlaps(box, viewport)) draw_widget(draw, widget, box, scale, i == focused);
+        if(overlaps(box, canvas) && overlaps(box, viewport))
+          draw_widget(draw, widget, box, scale, i == focused, font, font_atlas_.texture.get(),
+                      widget.wrap ? wrapped_[i].text : widget.text);
       }
       if(selected_ < layout_.widgets.size()) {
         const auto box = widget_box(layout_.widgets[selected_], origin, scale);
@@ -253,9 +282,59 @@ namespace editor {
     select(layout_.widgets.size() - 1);
   }
 
-  bool UiPreview::draw_inspector() {
+  bool UiPreview::draw_font_picker(const std::filesystem::path &root, const std::vector<std::string> &font_paths) {
+    constexpr const char *default_label = "Built-in (minimal_font)";
+    const auto choose = [&](std::string_view path) {
+      if(path == layout_.font) return false;
+      if(path.empty()) font_ = {};
+      else if(!font_.load_project(root, path, &font_choice_error_)) {
+        font_choice_error_.insert(0, std::string(path) + ": ");
+        return false;
+      }
+      layout_.font = path;
+      font_error_.clear();
+      font_choice_error_.clear();
+      // This frame's canvas draw commands still reference the old texture.
+      rebuild_atlas_ = true;
+      return true;
+    };
+
+    bool changed = false;
+    ImGui::TextUnformatted("Font");
+    if(ImGui::BeginCombo("##font picker", nullptr, ImGuiComboFlags_CustomPreview)) {
+      if(ImGui::Selectable(default_label, layout_.font.empty())) changed = choose({});
+      if(layout_.font.empty()) ImGui::SetItemDefaultFocus();
+      ImGuiListClipper clipper;
+      clipper.Begin(static_cast<int>(font_paths.size()));
+      if(!layout_.font.empty() && ImGui::IsWindowAppearing()) {
+        const auto selected = std::lower_bound(font_paths.begin(), font_paths.end(), layout_.font);
+        if(selected != font_paths.end() && *selected == layout_.font)
+          clipper.IncludeItemByIndex(static_cast<int>(selected - font_paths.begin()));
+      }
+      while(clipper.Step()) for(int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+        const auto &path = font_paths[i];
+        ImGui::PushID(i);
+        const auto pos = ImGui::GetCursorScreenPos();
+        if(ImGui::Selectable("##font", layout_.font == path, 0, {0, ImGui::GetTextLineHeight()})) changed = choose(path);
+        ImGui::GetWindowDrawList()->AddText(pos, ImGui::GetColorU32(ImGuiCol_Text), path.c_str());
+        if(layout_.font == path) ImGui::SetItemDefaultFocus();
+        ImGui::PopID();
+      }
+      ImGui::EndCombo();
+    }
+    if(ImGui::BeginComboPreview()) {
+      ImGui::TextUnformatted(layout_.font.empty() ? default_label : layout_.font.c_str());
+      ImGui::EndComboPreview();
+    }
+    if(!font_error_.empty()) ImGui::TextWrapped("Cannot preview text: %s", font_error_.c_str());
+    if(!font_choice_error_.empty()) ImGui::TextWrapped("Font unchanged: %s", font_choice_error_.c_str());
+    return changed;
+  }
+
+  bool UiPreview::draw_inspector(const std::filesystem::path &root, const std::vector<std::string> &font_paths) {
     ImGui::PushItemWidth(-FLT_MIN);
     bool changed = edit_pair("Canvas size (w / h)", "##canvas size", layout_.width, layout_.height, 1);
+    changed |= draw_font_picker(root, font_paths);
     if(ImGui::Button("Add Widget")) ImGui::OpenPopup("Add UI widget");
     if(ImGui::BeginPopup("Add UI widget")) {
       if(ImGui::MenuItem("Panel")) { add_widget(ui::Kind::Panel); changed = true; }
@@ -315,6 +394,10 @@ namespace editor {
       if(widget.kind != ui::Kind::Panel) {
         ImGui::TextUnformatted("Text");
         changed |= ImGui::InputTextMultiline("##widget text", &widget.text, {-FLT_MIN, ImGui::GetTextLineHeightWithSpacing() * 3});
+        const bool wrap_edited = ImGui::Checkbox("Wrap text", &widget.wrap);
+        changed |= wrap_edited;
+        if(widget.wrap && !changed && wrapped_[selected_].overflows)
+          ImGui::TextWrapped("Wrapped text does not fit. Increase the widget size to avoid clipping.");
       }
       changed |= ImGui::Checkbox("Enabled", &widget.enabled);
       if(widget.kind == ui::Kind::Button) {

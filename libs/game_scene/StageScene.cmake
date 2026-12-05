@@ -37,7 +37,7 @@ function(collect_scene_entries directory output)
         else()
             string(TOLOWER "${relative}" lower)
             if(relative STREQUAL "blit-project.json" OR relative STREQUAL "registry.json" OR relative STREQUAL registry OR
-               lower MATCHES "^(assets|scenes)/|\\.(png|wav|scene|map|map\\.json|tileset\\.json|sprite\\.json|ui\\.json|audio\\.json)$")
+               lower MATCHES "^(assets|scenes)/|\\.(png|jpg|jpeg|wav|font|scene|map|map\\.json|tileset\\.json|sprite\\.json|ui\\.json|audio\\.json|vfx\\.json|mesh\\.json|material\\.json|import\\.json|obj|mtl)$")
                 list(APPEND entries "${relative}")
             endif()
         endif()

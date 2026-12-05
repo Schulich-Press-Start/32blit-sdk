@@ -1,5 +1,6 @@
 #pragma once
 
+#include "timed_frames.hpp"
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -68,18 +69,17 @@ namespace sdk {
     return {{"image", asset.image}, {"frame_width", asset.frame_width}, {"frame_height", asset.frame_height}, {"clips", std::move(clips)}};
   }
 
+  namespace detail {
+    inline unsigned sprite_clip_cell_at(const SpriteClip &clip, uint64_t elapsed_ms,
+                                        const PreparedFrameTimes *prepared = nullptr) {
+      if(clip.frames.empty()) return 0;
+      const auto index = timed_frame_index(clip.frames, elapsed_ms, clip.loop, prepared);
+      return index == clip.frames.size() ? clip.frames.back().cell : clip.frames[index].cell;
+    }
+  }
+
   // Elapsed time is relative to the start of the clip. Empty clips draw cell 0.
   inline unsigned sprite_cell_at(const SpriteClip &clip, uint64_t elapsed_ms) {
-    if(clip.frames.empty()) return 0;
-    if(clip.loop) {
-      uint64_t duration = 0;
-      for(const auto &frame : clip.frames) duration += frame.duration_ms;
-      if(duration) elapsed_ms %= duration;
-    }
-    for(const auto &frame : clip.frames) {
-      if(elapsed_ms < frame.duration_ms) return frame.cell;
-      elapsed_ms -= frame.duration_ms;
-    }
-    return clip.frames.back().cell;
+    return detail::sprite_clip_cell_at(clip, elapsed_ms);
   }
 }

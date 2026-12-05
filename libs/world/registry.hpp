@@ -19,6 +19,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 #include <type_traits>
 
 namespace sdk {
@@ -27,10 +28,13 @@ namespace sdk {
   constexpr int max_components = 64;
 
   /// Largest number of fields one component may have (the `SDK_COMPONENT` limit).
-  constexpr int max_component_fields = 16;
+  constexpr int max_component_fields = 17;
 
   /// Length of a String field, including its terminator.
   constexpr int string_field_size = 24;
+
+  /// Length of a Path field, including its terminator.
+  constexpr int path_field_size = 64;
 
   struct Name { char value[string_field_size] = {}; };
   struct Transform2D { float x = 0, y = 0, rotation = 0; };
@@ -41,10 +45,12 @@ namespace sdk {
   };
   // Project-relative sprite descriptor stem (without .sprite.json) and optional clip name.
   struct Sprite {
-    char asset[string_field_size] = {}, clip[string_field_size] = {};
+    char asset[path_field_size] = {};
+    char clip[string_field_size] = {};
     float offset_x = 0, offset_y = 0;
     // Shared world draw order; smaller values draw nearer the front.
     int32_t layer = 0;
+    bool flip_x = false;
   };
   /// Runtime handle. Only the issuing World accepts it; never persist it.
   struct Entity {
@@ -65,6 +71,17 @@ namespace sdk {
   /// View settings, used only when game code explicitly selects this camera.
   struct Camera2D { bool clamp_to_map = true; Entity follow{}; };
 
+  /// Full-screen .ui.json layout drawn over the 2D or 3D world; the game owns its actions.
+  /// Smaller layers draw nearer the front. `dim` (0..255) darkens everything behind it.
+  /// A visible modal layout takes D-pad/accept input and asks the game to pause the world.
+  /// `menu_toggles` shows and hides the layout with the MENU button.
+  struct ScreenUi {
+    char asset[path_field_size] = {};
+    int32_t layer = 0;
+    uint32_t dim = 0;
+    bool visible = true, interactive = true, modal = false, menu_toggles = false;
+  };
+
   /** \brief The types a component field may have. */
   enum class FieldType : uint8_t {
     Bool,
@@ -73,6 +90,7 @@ namespace sdk {
     Float,
     String,  ///< char[string_field_size]
     Entity,  ///< Contextual reference, resolved by the scene codec.
+    Path,    ///< char[path_field_size], a project-relative path or empty.
   };
 
   /** \brief One field of a component: what it is called, what it holds, where it sits. */
@@ -91,9 +109,16 @@ namespace sdk {
     uint8_t field_count;
   };
 
-  /// Longest text any field value needs, including the terminator: a full
-  /// string field, or a float's shortest round-trip form.
-  constexpr int max_value_text = 32;
+  /// Buffer capacity sufficient for a formatted field value and its terminator.
+  constexpr int max_value_text = path_field_size;
+
+  /// Storage size of a String or Path field, including the terminator; zero for other types.
+  constexpr int text_field_size(FieldType type) {
+    return type == FieldType::String ? string_field_size : type == FieldType::Path ? path_field_size : 0;
+  }
+
+  /// Check path syntax only, not existence or the resolution of symlinks.
+  bool valid_project_relative_path(std::string_view path);
 
   /**
    * \brief Read a field value from text.
@@ -101,9 +126,9 @@ namespace sdk {
    * Accepts `true`, `false`, `1` and `0` for Bool, base-ten digits for the
    * integers, and any finite form `std::from_chars` reads for Float; `inf` and
    * `nan` are refused, because no game value is either and a nan spreads
-   * silently. The whole of `text` must be the value: no leading or trailing
-   * spaces, and nothing after it. Strings must fit in string_field_size
-   * including the terminator.
+   * silently. The whole of `text` must be the value. String and Path values
+   * must fit their storage, including the terminator; a nonempty Path must
+   * use project-relative syntax. An empty Path clears the field.
    *
    * \param dst Storage for the field's own type, at least as large as it.
    * \return false if the text isn't a valid value of this type, leaving `dst` untouched.
@@ -115,7 +140,7 @@ namespace sdk {
    *        as the same value.
    *
    * \param buf Always terminated when this succeeds; needs max_value_text to fit any value.
-   * \return Characters written, not counting the terminator, or -1 if `buf` is too small.
+   * \return Bytes written, not counting the terminator, or -1 on invalid input or insufficient space.
    */
   int format_value(FieldType type, const void *src, char *buf, int cap);
 
@@ -144,8 +169,9 @@ namespace sdk {
     template<> struct field_type_of<Entity>   { static constexpr FieldType value = FieldType::Entity; };
 
     template<size_t N> struct field_type_of<char[N]> {
-      static_assert(N == string_field_size, "string fields must be char[sdk::string_field_size]");
-      static constexpr FieldType value = FieldType::String;
+      static_assert(N == string_field_size || N == path_field_size,
+                    "text fields must use char[sdk::string_field_size] or char[sdk::path_field_size]");
+      static constexpr FieldType value = N == path_field_size ? FieldType::Path : FieldType::String;
     };
 
     template<class T> constexpr FieldType type_of() {
@@ -177,8 +203,8 @@ namespace sdk {
 #define SDK_CONCAT_(a, b) a##b
 #define SDK_CONCAT(a, b) SDK_CONCAT_(a, b)
 
-#define SDK_ARG_N(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, N, ...) N
-#define SDK_NARG(...) SDK_EXPAND(SDK_ARG_N(__VA_ARGS__, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1))
+#define SDK_ARG_N(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, _17, N, ...) N
+#define SDK_NARG(...) SDK_EXPAND(SDK_ARG_N(__VA_ARGS__, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1))
 
 #define SDK_FE1(m, T, a) m(T, a)
 #define SDK_FE2(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE1(m, T, __VA_ARGS__))
@@ -196,6 +222,7 @@ namespace sdk {
 #define SDK_FE14(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE13(m, T, __VA_ARGS__))
 #define SDK_FE15(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE14(m, T, __VA_ARGS__))
 #define SDK_FE16(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE15(m, T, __VA_ARGS__))
+#define SDK_FE17(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE16(m, T, __VA_ARGS__))
 
 #define SDK_FOR_EACH_FIELD(m, T, ...) SDK_EXPAND(SDK_CONCAT(SDK_FE, SDK_NARG(__VA_ARGS__))(m, T, __VA_ARGS__))
 

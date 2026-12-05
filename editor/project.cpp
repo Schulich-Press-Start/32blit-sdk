@@ -1,4 +1,6 @@
 #include "project.hpp"
+#include "../libs/game_scene/sprite_preloads.hpp"
+#include "../libs/world/registry.hpp"
 #ifndef __EMSCRIPTEN__
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -7,6 +9,8 @@
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <stdexcept>
+#include <iterator>
+#include <set>
 
 
 namespace editor {
@@ -27,13 +31,42 @@ namespace editor {
     return value;
   }
 
+  static std::string read_manifest(const fs::path &path) {
+    std::ifstream input(path, std::ios::binary);
+    if(!input) throw std::runtime_error("Cannot open " + path.u8string());
+    std::string text{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    if(input.bad()) throw std::runtime_error("Cannot read " + path.u8string());
+    return text;
+  }
+
+  static nlohmann::ordered_json parse_manifest(const std::string &text) {
+    using Ordered = nlohmann::ordered_json;
+    std::vector<std::set<std::string>> keys;
+    auto config = Ordered::parse(text, [&](int depth, Ordered::parse_event_t event, Ordered &value) {
+      if(event == Ordered::parse_event_t::object_start) {
+        if(keys.size() <= static_cast<size_t>(depth + 1)) keys.resize(static_cast<size_t>(depth + 2));
+        keys[static_cast<size_t>(depth + 1)].clear();
+      } else if(event == Ordered::parse_event_t::key && !keys[static_cast<size_t>(depth)].insert(value.get<std::string>()).second)
+        throw std::runtime_error("Duplicate project setting: " + value.get<std::string>());
+      return true;
+    });
+    if(!config.is_object()) throw std::runtime_error("Expected a project manifest object.");
+    return config;
+  }
+
   Project::Project(const char *directory) {
     if(!directory) return;
-    auto root = fs::canonical(fs::u8path(directory));
-    std::ifstream input(root / "blit-project.json");
-    if(!input) throw std::runtime_error("Cannot open " + (root / "blit-project.json").u8string());
-    const auto config = Json::parse(input);
+    root_ = fs::canonical(fs::u8path(directory));
+    load_configuration(parse_manifest(read_manifest(root_ / "blit-project.json")));
+    name_ = root_.filename().u8string();
+    status_ = "Ready";
+  }
+
+  void Project::load_configuration(const Json &config) {
+    const auto &root = root_;
+    render_profile_ = sdk::read_render_profile3d(config);
     scene_ = get_path(config, "scene");
+    sdk::detail::visit_sprite_preloads(config, root, [](const auto &, const auto &) {});
     if(const auto categories = config.find("collision_categories"); categories != config.end()) {
       if(!categories->is_array() || categories->size() > 32)
         throw std::runtime_error("Expected a collision_categories array of up to 32 strings.");
@@ -68,12 +101,19 @@ namespace editor {
 #endif
     if(platform != config.end() && !platform->is_object())
       throw std::runtime_error("Expected a platform settings object.");
-#ifdef _WIN32
     if(platform != config.end() && platform->contains("play_exe"))
       play_exe_ = get_path(*platform, "play_exe");
-    if(platform != config.end() && platform->contains("preview_exe"))
+    if(render_profile_.selected()) {
+      const auto key = sdk::render_profile3d_key(render_profile_);
+      const auto prerequisite = "Preview Viewport requires the " + key + " generic player at platform preview_profiles[\"" + key + "\"].";
+      try {
+        if(platform == config.end() || !platform->contains("preview_profiles") ||
+           !platform->at("preview_profiles").is_object() || !platform->at("preview_profiles").contains(key))
+          throw std::runtime_error("Install the matching runtime profile bundle and configure its project-relative executable path.");
+        preview_exe_ = get_path(platform->at("preview_profiles"), key.c_str());
+      } catch(const std::exception &error) { preview_error_ = prerequisite + " " + error.what(); }
+    } else if(platform != config.end() && platform->contains("preview_exe"))
       preview_exe_ = get_path(*platform, "preview_exe");
-#endif
     if(platform != config.end() && ((!has_packaged_game() && !has_scene_preview()) || platform->contains("preset") ||
                                     platform->contains("build_dir") || platform->contains("exe"))) {
       preset_ = get_text(*platform, "preset");
@@ -88,9 +128,69 @@ namespace editor {
     registry_ = config.contains("registry") ? get_path(config, "registry")
       : (fs::u8path(build_) / "registry.json").generic_u8string();
 #endif
-    name_ = root.filename().u8string();
-    root_ = std::move(root);
-    status_ = "Ready";
+  }
+
+  void Project::set_render_profile3d(sdk::RenderProfile3D profile) {
+    if(!loaded()) throw std::runtime_error("Open a project before choosing its game/preview resolution.");
+#ifndef __EMSCRIPTEN__
+    if(active()) throw std::runtime_error("Stop the game or Preview Viewport before changing project resolution.");
+#endif
+    const auto path = root_ / "blit-project.json";
+    const auto original = read_manifest(path);
+    auto config = parse_manifest(original);
+    const auto current = sdk::read_render_profile3d(config);
+    if(current.width != render_profile_.width || current.height != render_profile_.height)
+      throw std::runtime_error("Project render3d changed on disk. Reopen the project before choosing a resolution; saved settings were not overwritten.");
+    sdk::write_render_profile3d(config, profile);
+    // Validate every refreshed setting before publishing anything or mutating this Project.
+    Project candidate(nullptr);
+    candidate.root_ = root_;
+    candidate.load_configuration(config);
+    std::string output = config.dump(2) + '\n';
+    if(original.find("\r\n") != original.npos) {
+      std::string crlf;
+      crlf.reserve(output.size() + config.size());
+      for(const char ch : output) { if(ch == '\n') crlf += '\r'; crlf += ch; }
+      output.swap(crlf);
+    }
+    if(original.compare(0, 3, "\xef\xbb\xbf") == 0) output.insert(0, "\xef\xbb\xbf");
+    const auto check_disk = [&] {
+      if(fs::canonical(path) != path || read_manifest(path) != original)
+        throw std::runtime_error("Project manifest changed on disk or is an alias. Reopen the project before saving resolution.");
+    };
+    check_disk();
+    auto directory = path;
+    directory += ".editor-save";
+    const auto staged = directory / path.filename();
+    if(!fs::create_directory(directory)) throw std::runtime_error("Project save staging directory already exists.");
+    struct Cleanup {
+      const fs::path &file, &directory;
+      ~Cleanup() { std::error_code error; fs::remove(file, error); fs::remove(directory, error); }
+    } cleanup{staged, directory};
+    std::ofstream out(staged, std::ios::binary);
+    out.write(output.data(), static_cast<std::streamsize>(output.size()));
+    out.close();
+    if(!out) throw std::runtime_error("Could not write staged project manifest.");
+#ifndef _WIN32
+    fs::permissions(staged, fs::status(path).permissions() & fs::perms::all);
+#endif
+    check_disk();
+    fs::rename(staged, path);
+    render_profile_ = candidate.render_profile_;
+    scene_.swap(candidate.scene_);
+    registry_.swap(candidate.registry_);
+    collision_categories_.swap(candidate.collision_categories_);
+#ifndef __EMSCRIPTEN__
+    preset_.swap(candidate.preset_);
+    build_.swap(candidate.build_);
+    exe_.swap(candidate.exe_);
+    play_exe_.swap(candidate.play_exe_);
+    preview_exe_.swap(candidate.preview_exe_);
+    preview_error_.swap(candidate.preview_error_);
+    target_.swap(candidate.target_);
+    scene_watch_.swap(candidate.scene_watch_);
+#endif
+    status_ = "Project game/preview 3D resolution saved; next build reconfigures.";
   }
 
 #ifndef __EMSCRIPTEN__
@@ -100,7 +200,7 @@ namespace editor {
     return active() && phase_ == Phase::Play && mode_ == Launch::ScenePreview;
   }
 
-  void Project::start(Launch mode, const std::string &address) {
+  void Project::start(Launch mode, const std::string &address, std::string_view scene) {
     if(active()) return;
     mode_ = mode;
     configure_only_ = false;
@@ -108,8 +208,14 @@ namespace editor {
     address_ = address;
     log_.clear();
     try {
+      preview_scene_ = mode == Launch::ScenePreview ? std::string(scene.empty() ? std::string_view(scene_) : scene) : std::string();
+      if(mode == Launch::ScenePreview && !sdk::valid_project_relative_path(preview_scene_))
+        throw std::runtime_error("Preview Viewport requires a saved project-relative scene.");
       switch(mode) {
-        case Launch::ScenePreview: launch_play(preview_exe_, "Previewing saved scene (no custom C++)"); break;
+        case Launch::ScenePreview:
+          if(!preview_error_.empty()) throw std::runtime_error(preview_error_);
+          if(preview_exe_.empty()) throw std::runtime_error("Preview Viewport requires a generic player configured in the project manifest.");
+          launch_play(preview_exe_, "Preview Viewport: saved scene (no custom C++)"); break;
         case Launch::PackagedGame: launch_play(play_exe_, "Playing (packaged game)"); break;
         case Launch::Build:
         case Launch::Dev: configure(); break;
@@ -121,9 +227,10 @@ namespace editor {
     if(!scene_preview_running()) return;
     tick();
     if(!scene_preview_running()) return;
+    const auto selected_scene = preview_scene_;
     stop();
-    start(Launch::ScenePreview, address_);
-    if(scene_preview_running()) status_ = "Preview restarted from saved scene";
+    start(Launch::ScenePreview, address_, selected_scene);
+    if(scene_preview_running()) status_ = "Preview Viewport restarted from saved scene";
   }
 
   void Project::configure() {
@@ -173,11 +280,17 @@ namespace editor {
     const auto path = root_ / fs::u8path(exe);
     if(!fs::is_regular_file(path)) {
       if(mode_ == Launch::ScenePreview)
-        throw std::runtime_error("Missing scene preview: " + path.u8string() + ". Restore Runtime from SceneStarter or use Build & Run.");
+        throw std::runtime_error("Preview Viewport executable not found: " + path.u8string() +
+          (render_profile_.selected() ? ". Install the matching " + sdk::render_profile3d_key(render_profile_) + " runtime profile bundle at preview_profiles; no legacy player is used."
+                                      : ". Install the generic player at the manifest's preview_exe path or use Build & Run."));
       throw std::runtime_error("Game executable not found: " + path.u8string());
     }
     std::vector<std::string> args{path.u8string()};
-    if(mode_ == Launch::Build) args.insert(args.end(), {"--bridge", address_});
+    if(mode_ == Launch::Build || mode_ == Launch::ScenePreview) args.insert(args.end(), {"--bridge", address_});
+    if(mode_ == Launch::ScenePreview) args.insert(args.end(), {"--launch_path", preview_scene_});
+    // The desktop runtime rejects framebuffers larger than its emulated panel (480x272 by default).
+    if((mode_ == Launch::Build || mode_ == Launch::ScenePreview) && render_profile_.selected())
+      args.insert(args.end(), {"--panel", sdk::render_profile3d_key(render_profile_)});
     process_.start(root_, args);
     phase_ = Phase::Play;
     status_ = status;
@@ -198,21 +311,21 @@ namespace editor {
     if(!result) return;
     const auto previous = phase_;
     phase_ = Phase::Idle;
-    if(*result != 0) { status_ = "Process exited (" + std::to_string(*result) + "); see build / game log."; return; }
+    if(*result != 0) { status_ = std::string(mode_ == Launch::ScenePreview ? "Preview Viewport exited (" : "Process exited (") + std::to_string(*result) + "); see build / game log."; return; }
     try {
       if(previous == Phase::Configure) {
         if(configure_only_) status_ = "Configured";
         else build_or_watch();
       } else if(previous == Phase::Build) {
         launch_play(exe_, "Playing (fresh game)");
-      } else status_ = "Game exited";
+      } else status_ = mode_ == Launch::ScenePreview ? "Preview Viewport exited" : "Game exited";
     } catch(const std::exception &error) { status_ = error.what(); }
   }
 
   void Project::stop() {
     process_.stop();
     phase_ = Phase::Idle;
-    status_ = "Stopped";
+    status_ = mode_ == Launch::ScenePreview ? "Preview Viewport stopped" : "Stopped";
   }
 
   void Project::draw_log() {

@@ -1,0 +1,397 @@
+#include "../three_d_transform.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+
+namespace {
+  using namespace editor;
+  using namespace editor::view3d;
+  constexpr double pi = 3.14159265358979323846;
+  [[noreturn]] void fail(const char *expression, int line) {
+    std::fprintf(stderr,"three_d_transform_test.cpp:%d: assertion failed: %s\n",line,expression);
+    std::exit(EXIT_FAILURE);
+  }
+  #define CHECK(expression) do { if(!(expression)) fail(#expression,__LINE__); } while(false)
+  bool close(float a, float b, float tolerance = .00002f) { return std::fabs(a-b) <= tolerance; }
+  void exact(const sdk::Transform3D &a, const sdk::Transform3D &b) {
+    CHECK(a.x == b.x && a.y == b.y && a.z == b.z);
+    CHECK(a.rotation_x == b.rotation_x && a.rotation_y == b.rotation_y &&
+          a.rotation_z == b.rotation_z && a.rotation_w == b.rotation_w);
+    CHECK(a.scale_x == b.scale_x && a.scale_y == b.scale_y && a.scale_z == b.scale_z);
+  }
+  void unchanged_rotation(const sdk::Transform3D &a, const sdk::Transform3D &b) {
+    CHECK(a.rotation_x == b.rotation_x && a.rotation_y == b.rotation_y &&
+          a.rotation_z == b.rotation_z && a.rotation_w == b.rotation_w);
+  }
+  Frame frame(Vec pivot = {}, Vec offset = {0,0,10}) {
+    Frame result{};
+    result.top = {0,0}; result.size = {640,480};
+    result.camera.position = add(pivot,offset); result.camera.target = pivot;
+    result.camera.up = {0,1,0}; result.camera.fov_degrees = 60;
+    result.camera.near_plane = .1f; result.camera.far_plane = 1000;
+    return result;
+  }
+  ImVec2 pixel(const Frame &view, Vec point) {
+    ImVec2 result;
+    CHECK(project(view,point,result));
+    return result;
+  }
+  float radius(const Frame &view, Vec pivot, float pixels = 52) {
+    const float depth = dot(sub(pivot,view.camera.position),unit(sub(view.camera.target,view.camera.position)));
+    return pixels * depth * (2*std::tan(view.camera.fov_degrees*float(pi/360))) / view.size.y;
+  }
+  sdk::Transform3D authored() {
+    sdk::Transform3D result;
+    result.x = 1; result.y = -2; result.z = .5f;
+    result.rotation_w = 2; // Authored normalization is not an excuse to alter untouched fields.
+    result.scale_x = 2; result.scale_y = 3; result.scale_z = 4;
+    return result;
+  }
+  sdk::Affine3D parent() {
+    sdk::Affine3D result;
+    // Translated, rotated, nonuniformly scaled parent, with a shear term.
+    result.m = {0,-3,.4f,7, 2,.6f,0,-4, 0,0,4,2};
+    return result;
+  }
+
+  struct Interaction {
+    sdk::Transform3D start = authored(), pose = start;
+    sdk::Affine3D parent_world{};
+    LinearGizmoMode3D mode = LinearGizmoMode3D::Move;
+    LinearGizmo3D gizmo;
+    LinearGizmoInput3D input;
+    Frame view;
+    uint32_t object = 77;
+    Interaction(sdk::Affine3D parent_value = {}, Vec offset = {0,0,10}) : parent_world(parent_value) {
+      view = frame(pivot(),offset);
+    }
+    Vec pivot() const { return sdk::affine3d_point(parent_world,{start.x,start.y,start.z}); }
+    RotationResult3D step() {
+      const auto result = update_linear3d(view,object,pose,parent_world,mode,input,gizmo);
+      if(result.changed || result.cancelled) pose = result.transform;
+      input.pressed = input.released = false;
+      return result;
+    }
+    void begin_axis(int axis) {
+      input.mouse = {-100,-100};
+      step();
+      CHECK(gizmo.visible[axis]);
+      input.mouse = gizmo.handles[axis]; input.down = input.pressed = true;
+      const auto result = step();
+      CHECK(result.began && result.captured && !result.changed);
+      CHECK(gizmo.axis == axis && gizmo.object == object);
+    }
+    void begin_uniform() {
+      mode = LinearGizmoMode3D::Scale;
+      step();
+      CHECK(gizmo.center_visible);
+      input.mouse = gizmo.center; input.down = input.pressed = true;
+      CHECK(step().began);
+      CHECK(gizmo.axis == 3);
+    }
+    void move_axis(float world_distance) {
+      input.mouse = pixel(view,add(pivot(),mul(gizmo.direction,radius(view,pivot())+world_distance)));
+    }
+    RotationResult3D release() {
+      input.down = false; input.released = true;
+      return step();
+    }
+  };
+
+  void move_parent_and_preservation() {
+    for(const auto &affine : {sdk::Affine3D{},parent()}) {
+      for(int axis = 0; axis < 2; ++axis) {
+        Interaction edit(affine);
+        edit.begin_axis(axis);
+        edit.move_axis(.75f);
+        const auto changed = edit.step();
+        CHECK(changed.changed && changed.captured && !changed.committed);
+        sdk::Affine3D inverse;
+        CHECK(sdk::affine3d_inverse(affine,inverse));
+        const Vec delta = sdk::affine3d_vector(inverse,axis == 0 ? Vec{.75f,0,0} : Vec{0,.75f,0});
+        CHECK(close(edit.pose.x,edit.start.x+delta.x));
+        CHECK(close(edit.pose.y,edit.start.y+delta.y));
+        CHECK(close(edit.pose.z,edit.start.z+delta.z));
+        const Vec before = sdk::affine3d_point(affine,{edit.start.x,edit.start.y,edit.start.z});
+        const Vec after = sdk::affine3d_point(affine,{edit.pose.x,edit.pose.y,edit.pose.z});
+        CHECK(close(after.x-before.x,axis == 0 ? .75f : 0));
+        CHECK(close(after.y-before.y,axis == 1 ? .75f : 0));
+        CHECK(close(after.z-before.z,0));
+        unchanged_rotation(edit.pose,edit.start);
+        CHECK(edit.pose.scale_x == 2 && edit.pose.scale_y == 3 && edit.pose.scale_z == 4);
+        const auto release = edit.release();
+        CHECK(release.committed && release.captured && !release.cancelled);
+        CHECK(!edit.step().committed);
+      }
+    }
+    Interaction z(parent(),{8,6,7});
+    z.begin_axis(2); z.move_axis(-.5f); CHECK(z.step().changed);
+    CHECK(close(z.pose.z,z.start.z-.125f));
+    CHECK(close(z.pose.y,z.start.y-1.f/60));
+    CHECK(close(z.pose.x,z.start.x+.005f));
+  }
+
+  void scale_axes_and_uniform() {
+    for(int axis = 0; axis < 3; ++axis) {
+      Interaction edit(parent(),{8,6,7});
+      edit.start.rotation_z = edit.start.rotation_w = float(std::sqrt(.5));
+      edit.pose = edit.start;
+      edit.mode = LinearGizmoMode3D::Scale;
+      edit.begin_axis(axis);
+      const Vec rotated_axis = axis == 0 ? Vec{0,1,0} : axis == 1 ? Vec{-1,0,0} : Vec{0,0,1};
+      const Vec world_axis = unit(sdk::affine3d_vector(edit.parent_world,rotated_axis));
+      const ImVec2 expected_handle = pixel(edit.view,add(edit.pivot(),mul(world_axis,radius(edit.view,edit.pivot()))));
+      CHECK(close(edit.gizmo.handles[axis].x,expected_handle.x,.0001f));
+      CHECK(close(edit.gizmo.handles[axis].y,expected_handle.y,.0001f));
+      edit.move_axis(radius(edit.view,edit.pivot())*.5f);
+      CHECK(edit.step().changed);
+      CHECK(edit.pose.x == edit.start.x && edit.pose.y == edit.start.y && edit.pose.z == edit.start.z);
+      unchanged_rotation(edit.pose,edit.start);
+      CHECK(close(edit.pose.scale_x,axis == 0 ? 3.f : 2.f));
+      CHECK(close(edit.pose.scale_y,axis == 1 ? 4.5f : 3.f));
+      CHECK(close(edit.pose.scale_z,axis == 2 ? 6.f : 4.f));
+      CHECK(edit.release().committed);
+    }
+    Interaction uniform(parent());
+    uniform.begin_uniform();
+    const float delta = 52/std::sqrt(2.f);
+    uniform.input.mouse.x += delta; uniform.input.mouse.y -= delta;
+    CHECK(uniform.step().changed);
+    CHECK(close(uniform.pose.scale_x,4) && close(uniform.pose.scale_y,6) && close(uniform.pose.scale_z,8));
+    CHECK(uniform.pose.x == uniform.start.x && uniform.pose.y == uniform.start.y && uniform.pose.z == uniform.start.z);
+    unchanged_rotation(uniform.pose,uniform.start);
+    CHECK(uniform.release().committed);
+
+    Interaction floor;
+    floor.begin_uniform();
+    floor.input.mouse.x -= 10000;
+    CHECK(floor.step().changed);
+    CHECK(floor.pose.scale_x >= .0001f && floor.pose.scale_y >= .0001f && floor.pose.scale_z >= .0001f);
+    CHECK(close(floor.pose.scale_x,.0001f,1e-8f));
+    CHECK(close(floor.pose.scale_y,.00015f,1e-8f));
+    CHECK(close(floor.pose.scale_z,.0002f,1e-8f));
+    CHECK(sdk::validate_transform3d(floor.pose) == nullptr);
+    floor.input.mouse.x = std::numeric_limits<float>::infinity();
+    CHECK(!floor.step().changed);
+    CHECK(sdk::validate_transform3d(floor.pose) == nullptr);
+  }
+
+  void snapping_and_noop() {
+    Interaction move(parent());
+    move.begin_axis(0); move.move_axis(.34f); move.input.shift = true;
+    CHECK(move.step().changed);
+    const Vec before = move.pivot();
+    const Vec after = sdk::affine3d_point(move.parent_world,{move.pose.x,move.pose.y,move.pose.z});
+    CHECK(close(after.x-before.x,.25f));
+    move.input.shift = false;
+    CHECK(move.step().changed);
+    const Vec unsnapped = sdk::affine3d_point(move.parent_world,{move.pose.x,move.pose.y,move.pose.z});
+    CHECK(close(unsnapped.x-before.x,.34f));
+
+    Interaction scale;
+    scale.mode = LinearGizmoMode3D::Scale;
+    scale.begin_axis(0); scale.move_axis(radius(scale.view,scale.pivot())*.26f);
+    scale.input.shift = true;
+    CHECK(scale.step().changed);
+    CHECK(close(scale.pose.scale_x,2.6f));
+    CHECK(scale.pose.scale_y == 3 && scale.pose.scale_z == 4);
+
+    for(const auto mode : {LinearGizmoMode3D::Move,LinearGizmoMode3D::Scale}) {
+      Interaction noop(parent()); noop.mode = mode; noop.begin_axis(0);
+      CHECK(!noop.step().changed);
+      const auto result = noop.release();
+      CHECK(result.committed && !result.changed);
+      exact(result.transform,noop.start);
+      CHECK(!noop.step().committed);
+    }
+    Interaction back;
+    back.begin_axis(0); back.move_axis(.75f); CHECK(back.step().changed);
+    back.move_axis(0); CHECK(back.step().changed);
+    exact(back.pose,back.start);
+    CHECK(back.release().committed);
+  }
+
+  void cancellation_and_original_target() {
+    for(int reason = 0; reason < 8; ++reason) {
+      Interaction edit(parent());
+      edit.begin_axis(0); edit.move_axis(.5f); CHECK(edit.step().changed);
+      switch(reason) {
+        case 0: edit.input.cancel = true; break;
+        case 1: edit.input.focused = false; break;
+        case 2: edit.input.enabled = false; break;
+        case 3: edit.object = 88; break;
+        case 4: edit.pose.y += 1; break;
+        case 5: edit.mode = LinearGizmoMode3D::Scale; break;
+        case 6: edit.parent_world.m[3] += 1; break;
+        case 7: edit.view.camera.target = edit.view.camera.position; break;
+      }
+      const auto result = edit.step();
+      CHECK(result.cancelled && result.captured && !result.committed);
+      exact(result.transform,edit.start);
+      CHECK(edit.gizmo.object == 77 && edit.gizmo.axis == -1);
+      CHECK(edit.gizmo.suppress_until_release);
+      const auto held = edit.step();
+      CHECK(held.captured && !held.cancelled && !held.began && !held.committed);
+      edit.input.down = false;
+      CHECK(edit.step().captured);
+      CHECK(!edit.gizmo.suppress_until_release);
+    }
+    Interaction lost;
+    lost.begin_axis(0); lost.move_axis(.4f); CHECK(lost.step().changed);
+    lost.input.down = false; // No authored mouse-release event.
+    const auto result = lost.step();
+    CHECK(result.cancelled && !result.committed);
+    exact(result.transform,lost.start);
+
+    Interaction hidden;
+    hidden.begin_uniform(); hidden.object = sdk::scene_end;
+    CHECK(hidden.step().cancelled && hidden.gizmo.object == 77);
+  }
+
+  void degenerate_views_and_capture() {
+    Interaction edit;
+    edit.step();
+    CHECK(edit.gizmo.visible[0] && edit.gizmo.visible[1] && !edit.gizmo.visible[2]);
+    edit.input.mouse = edit.gizmo.center; edit.input.down = edit.input.pressed = true;
+    CHECK(!edit.step().captured); // Move's pivot hole remains available to selection.
+    edit.input.mouse = edit.gizmo.handles[0]; edit.input.pressed = true; edit.input.allow_begin = false;
+    CHECK(!edit.step().captured); // Alt navigation is not gizmo capture.
+    edit.input.allow_begin = true; edit.input.pressed = true; edit.input.hovered = false;
+    CHECK(!edit.step().captured);
+    edit.input.hovered = true; edit.input.pressed = true;
+    edit.view.camera.position = add(edit.pivot(),{.01f,0,10});
+    edit.step();
+    CHECK(!edit.gizmo.visible[2]);
+
+    for(int invalid = 0; invalid < 5; ++invalid) {
+      Interaction bad;
+      bad.mode = LinearGizmoMode3D::Scale;
+      bad.input.down = bad.input.pressed = true;
+      bad.input.mouse = pixel(bad.view,bad.pivot());
+      switch(invalid) {
+        case 0: bad.view.size = {10,10}; break;
+        case 1: bad.view.camera.fov_degrees = std::numeric_limits<float>::quiet_NaN(); break;
+        case 2: bad.parent_world.m[0] = 0; break;
+        case 3: bad.pose.scale_z = 0; break;
+        case 4: bad.pose.rotation_w = 0; break;
+      }
+      const auto result = bad.step();
+      CHECK(!result.began && !result.changed && !result.captured);
+      CHECK(!bad.gizmo.center_visible);
+    }
+  }
+
+  // Actual ImGui input frames exercise the drawing entry point, including ring
+  // picking and sheared-plane angle recovery; no backend or fake GUI is involved.
+  struct RotationUI {
+    sdk::Transform3D start = authored(), pose = start;
+    sdk::Affine3D parent_world{};
+    RotationGizmo3D gizmo;
+    Frame view;
+    RotationUI(sdk::Affine3D affine = {}) : parent_world(affine) {
+      ImGui::CreateContext();
+      auto &io = ImGui::GetIO();
+      io.IniFilename = nullptr; io.LogFilename = nullptr;
+      io.DisplaySize = {640,480}; io.DeltaTime = 1.f/60;
+      io.ConfigInputTrickleEventQueue = false;
+      unsigned char *pixels = nullptr; int width = 0, height = 0;
+      io.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height);
+      view = frame(pivot());
+    }
+    ~RotationUI() { ImGui::DestroyContext(); }
+    Vec pivot() const { return sdk::affine3d_point(parent_world,{start.x,start.y,start.z}); }
+    RotationResult3D step(ImVec2 mouse, bool down, bool escape = false, bool shift = false, uint32_t object = 77) {
+      auto &io = ImGui::GetIO();
+      io.AddMousePosEvent(mouse.x,mouse.y);
+      io.AddMouseButtonEvent(ImGuiMouseButton_Left,down);
+      io.AddKeyEvent(ImGuiKey_Escape,escape);
+      io.AddKeyEvent(ImGuiMod_Shift,shift);
+      ImGui::NewFrame();
+      ImGui::SetNextWindowPos({0,0},ImGuiCond_Always);
+      ImGui::SetNextWindowSize({640,480},ImGuiCond_Always);
+      ImGui::Begin("Rotation interaction",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
+      const auto result = parent_world.m == sdk::Affine3D{}.m ?
+        draw_rotation3d(ImGui::GetWindowDrawList(),view,object,pose,gizmo) :
+        draw_rotation3d(ImGui::GetWindowDrawList(),view,object,pose,parent_world,gizmo);
+      if(result.changed || result.cancelled) pose = result.transform;
+      ImGui::End(); ImGui::Render();
+      return result;
+    }
+    ImVec2 ring(float angle) const {
+      // The Z plane maps authored X/Y through the affine parent; use its actual
+      // elliptical/sheared geometry, not the implementation's recovered angle.
+      const Vec u = sdk::affine3d_vector(parent_world,{1,0,0});
+      const Vec v = sdk::affine3d_vector(parent_world,{0,1,0});
+      const float maximum = std::sqrt(std::max(dot(u,u),dot(v,v)));
+      const float r = radius(view,pivot(),44)/maximum;
+      const auto projected=pixel(view,add(pivot(),add(mul(u,r*std::cos(angle)),mul(v,r*std::sin(angle)))));
+      return {std::round(projected.x),std::round(projected.y)};
+    }
+  };
+
+  void rotation_parent_and_root() {
+    sdk::Affine3D shear;
+    shear.m = {2,1,0,5, 0,1,0,-3, 0,0,3,2};
+    for(const auto affine : {sdk::Affine3D{},shear}) {
+      RotationUI edit(affine);
+      const auto start = edit.ring(0);
+      edit.step(start,false);
+      CHECK(edit.step(start,true).began);
+      CHECK(edit.gizmo.axis == 2 && edit.gizmo.object == 77);
+      const auto changed = edit.step(edit.ring(float(pi/2)),true);
+      CHECK(changed.changed && changed.captured && !changed.committed);
+      CHECK(close(edit.pose.rotation_z,float(std::sqrt(.5))));
+      CHECK(close(edit.pose.rotation_w,float(std::sqrt(.5))));
+      CHECK(edit.pose.rotation_x == 0 && edit.pose.rotation_y == 0);
+      CHECK(edit.pose.x == edit.start.x && edit.pose.y == edit.start.y && edit.pose.z == edit.start.z);
+      CHECK(edit.pose.scale_x == 2 && edit.pose.scale_y == 3 && edit.pose.scale_z == 4);
+      CHECK(edit.step(edit.ring(float(pi/2)),false).committed);
+      CHECK(!edit.step(edit.ring(float(pi/2)),false).committed);
+    }
+    {
+      RotationUI edit(shear);
+      const auto start = edit.ring(0);
+      edit.step(start,false); CHECK(edit.step(start,true).began);
+      CHECK(edit.step(edit.ring(float(22*pi/180)),true,false,true).changed);
+      CHECK(close(edit.pose.rotation_z,float(std::sin(15*pi/360))));
+      CHECK(close(edit.pose.rotation_w,float(std::cos(15*pi/360))));
+      const auto cancel = edit.step(edit.ring(float(22*pi/180)),true,true);
+      CHECK(cancel.cancelled && cancel.captured);
+      exact(cancel.transform,edit.start);
+      CHECK(edit.gizmo.object == 77);
+      CHECK(edit.step(start,true,false).captured);
+      CHECK(edit.step(start,false).captured);
+    }
+    {
+      RotationUI edit(shear);
+      const auto start = edit.ring(0);
+      edit.step(start,false); CHECK(edit.step(start,true).began);
+      CHECK(edit.step(edit.ring(.5f),true).changed);
+      const auto cancel = edit.step(edit.ring(.5f),true,false,false,88);
+      CHECK(cancel.cancelled && edit.gizmo.object == 77);
+      exact(cancel.transform,edit.start);
+    }
+    {
+      sdk::Transform3D pose = authored();
+      const float angles[3]{30,-20,40};
+      xyz_degrees_to_quaternion(angles,pose);
+      float result[3]{}; quaternion_to_xyz_degrees(pose,result);
+      CHECK(close(result[0],30,.0001f) && close(result[1],-20,.0001f) && close(result[2],40,.0001f));
+      CHECK(pose.x == 1 && pose.y == -2 && pose.z == .5f);
+      CHECK(pose.scale_x == 2 && pose.scale_y == 3 && pose.scale_z == 4);
+    }
+  }
+}
+
+int main() {
+  move_parent_and_preservation();
+  scale_axes_and_uniform();
+  snapping_and_noop();
+  cancellation_and_original_target();
+  degenerate_views_and_capture();
+  rotation_parent_and_root();
+  std::puts("3D transform interaction tests passed");
+  return EXIT_SUCCESS;
+}

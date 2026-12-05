@@ -1,6 +1,7 @@
 #include "actions.hpp"
 #include "scene_text.hpp"
 
+#include <cstdio>
 #include <cstring>
 #include <string_view>
 
@@ -152,7 +153,11 @@ namespace sdk {
       if(auto result = validate(command->type, text); !result.ok) return result;
       if(text.target.size() >= sizeof(out.target)) return failure("scene path too long");
       if(text.path.size() >= sizeof(out.path)) return failure("component field path too long");
-      if(text.value.size() >= sizeof(out.value)) return failure("value too long");
+      if(text.value.size() >= sizeof(out.value)) {
+        char message[40];
+        std::snprintf(message, sizeof(message), "value too long (max %zu bytes)", sizeof(out.value) - 1);
+        return failure(message, text.path);
+      }
       if(command->type == ActionType::Spawn) {
         char x[sizeof(out.path)], y[sizeof(out.value)];
         copy_text(x, text.path);
@@ -246,8 +251,10 @@ namespace sdk {
       const auto other = world.find(action.value);
       if(other && other.index() != entity.index()) return failure("name already in use", action.value);
     }
-    if(!parse_value(field->type, action.value, component + field->offset))
+    if(!parse_value(field->type, action.value, component + field->offset)) {
+      if(field->type == FieldType::Path) return failure("expected project-relative path using / for", text.path);
       return failure("invalid value for type", field_type_name(field->type));
+    }
     return {true, {}};
   }
 

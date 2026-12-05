@@ -4,6 +4,8 @@
 #include <gtest/gtest.h>
 
 #include "registry.hpp"
+#include "actions.hpp"
+#include "world.hpp"
 
 namespace {
 
@@ -15,9 +17,9 @@ namespace {
 
   // the most fields SDK_COMPONENT accepts, to cover the end of its expansion
   struct Wide {
-    uint32_t f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16;
+    uint32_t f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17;
   };
-  SDK_COMPONENT(Wide, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16);
+  SDK_COMPONENT(Wide, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17);
 
 }
 
@@ -74,6 +76,21 @@ TEST(Registry, HandlesStringFields) {
   EXPECT_EQ(name->size, sdk::string_field_size);
 }
 
+TEST(Registry, SpriteAssetIsAPathButClipRemainsAString) {
+  const auto *sprite = sdk::component_info<sdk::Sprite>();
+  ASSERT_NE(sprite, nullptr);
+  const auto *asset = sdk::find_field(*sprite, "asset");
+  const auto *clip = sdk::find_field(*sprite, "clip");
+  ASSERT_NE(asset, nullptr);
+  ASSERT_NE(clip, nullptr);
+  EXPECT_EQ(asset->type, sdk::FieldType::Path);
+  EXPECT_EQ(clip->type, sdk::FieldType::String);
+  EXPECT_EQ(asset->offset, offsetof(sdk::Sprite, asset));
+  EXPECT_EQ(clip->offset, offsetof(sdk::Sprite, clip));
+  EXPECT_EQ(sizeof(sdk::Sprite::asset), sdk::path_field_size);
+  EXPECT_EQ(sizeof(sdk::Sprite::clip), sdk::string_field_size);
+}
+
 TEST(Registry, SpriteLayerIsSignedAndDefaultsToZero) {
   const auto *sprite = sdk::component_info<sdk::Sprite>();
   ASSERT_NE(sprite, nullptr);
@@ -84,13 +101,21 @@ TEST(Registry, SpriteLayerIsSignedAndDefaultsToZero) {
   EXPECT_EQ(sdk::Sprite{}.layer, 0);
 }
 
-TEST(Registry, HandlesTheMaximumNumberOfFields) {
-  auto wide = sdk::find_component("Wide");
-  ASSERT_NE(wide, nullptr);
-  EXPECT_EQ(wide->field_count, sdk::max_component_fields);
-  EXPECT_STREQ(wide->fields[0].name, "f1");
-  EXPECT_STREQ(wide->fields[sdk::max_component_fields - 1].name, "f16");
-  EXPECT_EQ(wide->fields[sdk::max_component_fields - 1].offset, offsetof(Wide, f16));
+TEST(Registry, ConsoleEditsTheSeventeenthFieldWithoutChangingItsNeighbor) {
+  sdk::World world(1);
+  sdk::ComponentPool<sdk::Name> names(world, 1);
+  sdk::ComponentPool<Wide> fields(world, 1);
+  auto *value = world.add<Wide>(world.create("wide"));
+  ASSERT_NE(value, nullptr);
+  *value = {};
+  value->f16 = 41;
+  sdk::Action action;
+  sdk::Result result;
+  ASSERT_TRUE(sdk::parse_console("set wide.Wide.f17 99", action, result));
+  const auto applied = sdk::apply(world, action);
+  ASSERT_TRUE(applied.ok) << applied.message;
+  EXPECT_EQ(value->f17, 99u);
+  EXPECT_EQ(value->f16, 41u);
 }
 
 TEST(Registry, IdsAreUniqueAndLookUpTheSameComponent) {

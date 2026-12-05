@@ -1,0 +1,185 @@
+#include "../project.hpp"
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+
+namespace {
+  using Json = nlohmann::json;
+  namespace fs = std::filesystem;
+  [[noreturn]] void fail(const char *expression, int line) {
+    std::fprintf(stderr, "project_resolution_test.cpp:%d: assertion failed: %s\n", line, expression);
+    std::exit(EXIT_FAILURE);
+  }
+  #define CHECK(expression) do { if(!(expression)) fail(#expression, __LINE__); } while(false)
+
+  struct TemporaryProject {
+    fs::path root;
+    TemporaryProject() {
+      const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+      root = fs::temp_directory_path() / ("blit-project-resolution-" + std::to_string(suffix));
+      CHECK(fs::create_directory(root));
+    }
+    ~TemporaryProject() { std::error_code error; fs::remove_all(root, error); }
+    void put(std::string_view text) const {
+      std::ofstream out(root / "blit-project.json", std::ios::binary);
+      out.write(text.data(), static_cast<std::streamsize>(text.size()));
+      out.close();
+      CHECK(bool(out));
+    }
+    void put(const Json &manifest) const { put(std::string_view(manifest.dump(2) + '\n')); }
+    std::string text() const {
+      std::ifstream input(root / "blit-project.json", std::ios::binary);
+      return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    }
+    Json read() const { return Json::parse(text()); }
+  };
+
+  const char *platform_key() {
+#ifdef _WIN32
+    return "windows";
+#else
+    return "linux";
+#endif
+  }
+  Json manifest() {
+    Json config{{"scene", "scenes/main.scene"}, {"registry", "registry.json"},
+                {"collision_categories", {"actors", "walls"}}, {"custom", {{"numbers", {1, 2, 3}}, {"enabled", false}}}};
+    auto platform = Json{{"preview_exe", "legacy-player/game"}, {"custom_setting", "retained"}};
+    for(const auto profile : sdk::render_profiles3d)
+      platform["preview_profiles"][sdk::render_profile3d_key(profile)] = "profiles/" + sdk::render_profile3d_key(profile) + "/game";
+    config[platform_key()] = std::move(platform);
+    return config;
+  }
+  template<typename Action> bool rejects(Action action, std::string_view expected) {
+    try { action(); }
+    catch(const std::exception &error) { return std::string_view(error.what()).find(expected) != std::string_view::npos; }
+    return false;
+  }
+
+  void saving_and_launch_selection() {
+    TemporaryProject files;
+    const auto initial = manifest();
+    files.put(initial);
+    editor::Project project(files.root.u8string().c_str());
+    CHECK(!project.render_profile3d().selected());
+    CHECK(project.scene_preview_executable() == "legacy-player/game");
+    for(const auto profile : sdk::render_profiles3d) {
+      project.set_render_profile3d(profile);
+      const auto saved = files.read();
+      CHECK(saved["custom"] == initial["custom"]);
+      CHECK(saved["collision_categories"] == initial["collision_categories"]);
+      CHECK(saved[platform_key()] == initial[platform_key()]);
+      editor::Project reopened(files.root.u8string().c_str());
+      CHECK(reopened.render_profile3d().width == profile.width);
+      CHECK(reopened.render_profile3d().height == profile.height);
+      CHECK(project.render_profile3d().width == reopened.render_profile3d().width);
+      CHECK(project.scene_preview_executable() == "profiles/" + sdk::render_profile3d_key(profile) + "/game");
+      CHECK(project.scene_preview_executable() == reopened.scene_preview_executable());
+      CHECK(project.scene_preview_prerequisite().empty());
+      // No executable is fabricated: the real launch consumer must name this exact missing prerequisite.
+      reopened.start(editor::Project::Launch::ScenePreview, "127.0.0.1:8765", "scenes/selected.scene");
+      CHECK(!reopened.active());
+      CHECK(reopened.preview_scene() == "scenes/selected.scene");
+      CHECK(reopened.status().find(reopened.scene_preview_executable()) != std::string::npos ||
+            reopened.status().find(fs::u8path(reopened.scene_preview_executable()).make_preferred().u8string()) != std::string::npos);
+      CHECK(reopened.status().find(sdk::render_profile3d_key(profile)) != std::string::npos);
+      CHECK(reopened.status().find("legacy-player") == std::string::npos);
+    }
+    project.set_render_profile3d({});
+    CHECK(files.read() == initial);
+    CHECK(!project.render_profile3d().selected());
+    CHECK(project.scene_preview_executable() == "legacy-player/game");
+  }
+
+  void missing_and_malformed_profile_never_use_legacy_player() {
+    TemporaryProject files;
+    for(const auto &profiles : Json::array({nullptr, false, "profiles/game", Json::array(), Json::object(),
+        Json{{"480x272", nullptr}}, Json{{"480x272", 7}}, Json{{"480x272", ""}},
+        Json{{"480x272", "../outside/game"}}, Json{{"480x272", "/absolute/game"}}})) {
+      auto config = manifest();
+      config["render3d"] = {{"width", 480}, {"height", 272}};
+      config[platform_key()]["preview_profiles"] = profiles;
+      files.put(config);
+      editor::Project project(files.root.u8string().c_str());
+      CHECK(project.has_scene_preview());
+      CHECK(project.scene_preview_executable().empty());
+      CHECK(project.scene_preview_prerequisite().find("480x272") != std::string::npos);
+      project.start(editor::Project::Launch::ScenePreview, "127.0.0.1:8765");
+      CHECK(!project.active());
+      CHECK(project.status().find("preview_profiles") != std::string::npos);
+      CHECK(project.status().find("legacy-player") == std::string::npos);
+    }
+    auto config = manifest();
+    config["render3d"] = {{"width", 640}, {"height", 480}};
+    config[platform_key()].erase("preview_profiles");
+    files.put(config);
+    editor::Project project(files.root.u8string().c_str());
+    CHECK(project.scene_preview_prerequisite().find("640x480") != std::string::npos);
+  }
+
+  void conflicts_and_rejected_mutations_preserve_saved_json() {
+    TemporaryProject files;
+    auto config = manifest();
+    files.put(config);
+    editor::Project project(files.root.u8string().c_str());
+    const auto baseline = files.text();
+    CHECK(rejects([&] { project.set_render_profile3d({480, 240}); }, "supported"));
+    CHECK(files.text() == baseline);
+    CHECK(!project.render_profile3d().selected());
+    // Unrelated external edits survive and are refreshed, not replaced with the startup manifest.
+    config["custom"]["new_setting"] = "outside editor";
+    files.put(config);
+    project.set_render_profile3d({320, 240});
+    CHECK(files.read()["custom"] == config["custom"]);
+    config = files.read();
+    config["render3d"] = {{"width", 640}, {"height", 480}};
+    files.put(config);
+    const auto external = files.text();
+    CHECK(rejects([&] { project.set_render_profile3d({160, 120}); }, "changed on disk"));
+    CHECK(files.text() == external);
+    CHECK(project.render_profile3d().width == 320);
+    config["render3d"] = {{"width", 320}, {"height", 240}};
+    files.put(config);
+    const auto directory = files.root / "blit-project.json.editor-save";
+    CHECK(fs::create_directory(directory));
+    const auto unstaged = files.text();
+    CHECK(rejects([&] { project.set_render_profile3d({160, 120}); }, "staging"));
+    CHECK(files.text() == unstaged);
+    CHECK(project.render_profile3d().width == 320);
+    CHECK(fs::remove(directory));
+  }
+
+  void malformed_manifest_and_saved_format_boundaries() {
+    TemporaryProject files;
+    for(const auto &selection : Json::array({nullptr, false, Json{{"width", "320"}, {"height", 240}},
+        Json{{"width", 320.0}, {"height", 240}}, Json{{"width", 480}, {"height", 240}}})) {
+      auto config = manifest(); config["render3d"] = selection; files.put(config);
+      CHECK(rejects([&] { editor::Project project(files.root.u8string().c_str()); }, "render3d"));
+    }
+    files.put(std::string_view("{\"scene\":\"main.scene\",\"render3d\":{\"width\":320,\"width\":640,\"height\":480}}"));
+    CHECK(rejects([&] { editor::Project project(files.root.u8string().c_str()); }, "Duplicate"));
+    auto config = manifest();
+    config["render3d"] = {{"width", 320}, {"height", 240}, {"future", {{"keep", true}}}};
+    std::string text = "\xef\xbb\xbf";
+    for(const char ch : config.dump(2)) { if(ch == '\n') text += '\r'; text += ch; }
+    text += "\r\n";
+    files.put(std::string_view(text));
+    editor::Project project(files.root.u8string().c_str());
+    project.set_render_profile3d({480, 272});
+    CHECK(files.text().compare(0, 3, "\xef\xbb\xbf") == 0);
+    CHECK(files.text().find("\r\n") != std::string::npos);
+    CHECK(files.read()["render3d"]["future"] == config["render3d"]["future"]);
+    CHECK(files.read()["custom"] == config["custom"]);
+  }
+}
+
+int main() {
+  saving_and_launch_selection();
+  missing_and_malformed_profile_never_use_legacy_player();
+  conflicts_and_rejected_mutations_preserve_saved_json();
+  malformed_manifest_and_saved_format_boundaries();
+  std::puts("Project resolution and exact preview selection tests passed");
+  return EXIT_SUCCESS;
+}

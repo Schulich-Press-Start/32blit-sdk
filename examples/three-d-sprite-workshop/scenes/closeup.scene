@@ -1,0 +1,30 @@
+scene 1 SpriteAtlasCloseup
+include scenes/prefabs.scene
+
+entity floor : workshop_box
+  Transform3D y=-0.15 scale_x=8 scale_y=0.3 scale_z=8
+entity backdrop : workshop_box
+  Transform3D y=1.6 z=-2 scale_x=7 scale_y=3.2 scale_z=0.25
+  MeshRenderer3D material=assets/material/mint.material.json
+entity courier : lantern_sprite
+  Transform3D x=-1.2 y=0 z=0
+  RigidBody3D mode=0
+  Collider3D shape=0 size_x=0.65 size_y=1.1 size_z=0.45 offset_y=0.55
+entity fixed_lantern : lantern_sprite
+  Transform3D x=-2.4 y=2 z=-0.5 rotation_y=0.258819 rotation_w=0.9659258
+  Sprite3D billboard=0 pivot_y=0.5 width=1.2 height=0.8
+entity camera_lantern : lantern_sprite
+  Transform3D x=0 y=2.5 z=-0.5
+  Sprite3D billboard=2 pivot_y=0.5 width=1.2 height=0.8
+entity near_clip_lantern : lantern_sprite
+  Transform3D x=-0.5 y=1.4 z=3.25 rotation_y=0.258819 rotation_w=0.9659258
+  Sprite3D billboard=0 width=1.8 height=1.2 pivot_y=0.5
+entity workbench_controls
+  Transform3D x=1.8 y=1.4 z=-0.5
+  Ui3D asset=assets/ui/workbench.ui.json width=2.4 height=1.6 billboard=0 interactive=true
+entity camera
+  Transform3D x=0 y=1.5 z=3.5
+  Camera3D fov=65 near_plane=0.25 far_plane=30
+entity sun
+  Transform3D rotation_x=-0.3826834 rotation_w=0.9238795
+  Light3D intensity=0.95
