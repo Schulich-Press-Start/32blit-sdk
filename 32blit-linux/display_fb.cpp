@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #include "panel.hpp"
+#include "framebuffer_wait.hpp"
 
 namespace blit_linux {
 
@@ -30,6 +31,7 @@ namespace blit_linux {
     constexpr const char *device_path = "/dev/fb0";
 
     int fb_fd = -1;
+    FramebufferWait frame_wait;
     /// Start of the mapped device memory.
     uint8_t *fb_map = nullptr;
     size_t fb_map_size = 0;
@@ -106,6 +108,7 @@ namespace blit_linux {
     ioctl(fb_fd, FBIOBLANK, FB_BLANK_UNBLANK);
 
     clear_panel(panel, panel_format);
+    frame_wait.reset(fb_fd);
 
     printf("32blit-linux: %s %dx%d, %d bpp\n", device_path, panel.size.w, panel.size.h, var.bits_per_pixel);
     return true;
@@ -128,6 +131,10 @@ namespace blit_linux {
     present_frame(panel, panel_format, frame, blit::fit_screen(panel.size, frame.bounds));
   }
 
+  void fb_wait(uint64_t timeout_us) {
+    frame_wait.wait(timeout_us);
+  }
+
   void fb_shutdown() {
     if(panel.pixels)
       clear_panel(panel, panel_format);
@@ -135,6 +142,7 @@ namespace blit_linux {
     if(fb_map)
       munmap(fb_map, fb_map_size);
 
+    frame_wait.reset();
     if(fb_fd >= 0)
       close(fb_fd);
 

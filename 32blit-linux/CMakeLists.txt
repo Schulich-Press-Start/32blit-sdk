@@ -13,6 +13,7 @@ add_library(BlitHalLinux STATIC
 	display_drm.cpp
 	display_fb.cpp
 	file.cpp
+	framebuffer_wait.cpp
 	input_evdev.cpp
 	main.cpp
 	panel.cpp

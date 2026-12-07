@@ -29,3 +29,8 @@ if(NOT TARGET blit_three_d_tests)
     add_subdirectory("${32BLIT_DIR}/libs/three_d/tests" renderer-tests)
 endif()
 add_subdirectory("${32BLIT_DIR}/libs/game_scene/tests" scene-tests)
+
+# Port timing and panel checks need neither a display HAL nor libdrm.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_subdirectory("${32BLIT_DIR}/32blit-linux/tests" native-tests)
+endif()

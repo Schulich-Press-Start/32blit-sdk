@@ -43,3 +43,13 @@ target_link_libraries(blit_linux_tests PRIVATE BlitEngine GTest::gtest_main)
 # readable names from the tests' name generators (e.g. RGB565_to_RGB666).
 include(GoogleTest)
 gtest_discover_tests(blit_linux_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+# Exercise real wait-selection code without opening a display or sleeping.
+add_executable(blit_framebuffer_wait_tests framebuffer_wait_test.cpp ../framebuffer_wait.cpp)
+target_include_directories(blit_framebuffer_wait_tests PRIVATE ..)
+target_link_libraries(blit_framebuffer_wait_tests PRIVATE GTest::gtest_main)
+target_compile_features(blit_framebuffer_wait_tests PRIVATE cxx_std_17)
+target_link_options(blit_framebuffer_wait_tests PRIVATE
+	"LINKER:--wrap=ioctl" "LINKER:--wrap=nanosleep"
+	"LINKER:--wrap=clock_gettime" "LINKER:--wrap=clock_getres")
+gtest_discover_tests(blit_framebuffer_wait_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)

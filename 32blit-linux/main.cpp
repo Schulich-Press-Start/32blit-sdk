@@ -388,9 +388,10 @@ namespace blit_linux {
         // runs update() as many times as needed; returns ms until the next update is due
         int ms_to_update = blit::tick(time);
 
-        uint64_t now_us = elapsed_us();
-        cadence.configure(now_us, blit::render_rate(), minimum_frame_us);
-        if(cadence.due(now_us) && display_ready()) {
+        // Pace the whole frame, including fixed-update catch-up work. Measuring
+        // only after tick makes a varying update cost shift every render deadline.
+        cadence.configure(tick_time_us, blit::render_rate(), minimum_frame_us);
+        if(cadence.due(tick_time_us) && display_ready()) {
           blit::render(now());
 
           blit::SurfaceInfo frame;
@@ -402,7 +403,7 @@ namespace blit_linux {
 
           // Account for callback/presentation work too: missed deadlines are
           // skipped rather than immediately rendering catch-up frames.
-          cadence.advance(now_us, elapsed_us());
+          cadence.advance(tick_time_us, elapsed_us());
         }
 
         // sleep until the next update, or the next frame if the display can take one; a
@@ -412,7 +413,7 @@ namespace blit_linux {
         if(display_ready() && cadence.next_deadline_us() < wake_us)
           wake_us = cadence.next_deadline_us();
 
-        now_us = elapsed_us();
+        const uint64_t now_us = elapsed_us();
         if(wake_us > now_us)
           display_wait(wake_us - now_us);
       }

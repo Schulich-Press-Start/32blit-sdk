@@ -15,6 +15,7 @@ This reference covers the public SDK software renderer, scene update path and th
 | Two rendering lanes | A persistent worker handles disjoint alternating bands with private render state and instance scratch; immutable geometry/textures are shared. | `render()` completes all writes before return. Worker stop drains work before join. Public API/session ownership remains one calling thread. Single-lane production builds do not gain a renderer thread dependency. Extra lane scratch counts toward real memory use. |
 | Scene update | Retain the first complete per-step component poll/validation/synchronization. Skip only the duplicate post-motion synchronization when SDK `Motion3D` changes no transform. | External component edits, hierarchy changes, invalid data and removals must still be observed. Actual SDK motion still requires synchronization before physics/animation consumers. Never infer an unchanged world merely from an empty motion pool. Physics, sprite animation and fixed-step counts stay intact. |
 | Timing and interpolation | Fixed 10 ms simulation is independent of render targets. Late render slots are skipped; deadlines are rebased rather than adding an unnecessary full-slot sleep. Optional pose history derives render poses from completed simulation endpoints. | No reduced tick rate or catch-up drawing bursts. Interpolation never mutates authoritative world/physics state, adds at most one update interval of visual history, and resets on scene replacement, teleports and camera cuts. Paused modal UI resets the clock instead of accumulating paused debt. |
+| Native framebuffer wake | `FramebufferWait` borrows the backend descriptor. On millisecond-or-coarser kernels, measure two successful standard framebuffer vblank waits during display initialization; select vblank only when its predicted arrival precedes the timer's rounded wake. | High-resolution kernels retain timed sleep. Unsupported/non-progressing probes and later driver failures fall back to sleep; interrupted waits return without retrying. No thread, spin loop, heap storage, panel mode change or proprietary API. DRM keeps its event-based wait. |
 | Diagnostics | Linux-only `BLIT3D_CPU_PROFILE` is a private implementation/build option, off by default, with a second runtime opt-in. Accumulate summaries rather than logging each frame. | No profiling clock reads or summary output with the runtime switch disabled. Keep vendor types/macros and C++20 private; consumers remain C++17. |
 
 Resolution, texture filter, lighting, culling, shadows, render target and lane count are separate controls. A quality reduction can be a valid game setting, but is not evidence that an equivalent renderer got faster. The measurements below did not lower resolution, quality or simulation frequency.
@@ -32,7 +33,8 @@ SDK RGB565 has red in the low five bits. Do not substitute a similarly named ven
 - **Pinning the renderer owner:** not retained. Preserve OS placement of the calling/game thread. Worker-only Linux affinity remains an explicit deployment option (`BLIT3D_RENDER_WORKER_CPU`, default `-1`); the measured private configuration selected CPU 1. Do not hard-code that CPU for other devices or CI.
 - **Treating completion wait as the bottleneck:** the measured worker wait consumed very little CPU and the owner did more rendering work. Waiting includes unfinished worker execution, not just lock/notification overhead. A shorter wait alone is not a faster frame.
 - **Removing all scene synchronization:** invalid. The retained optimization removes only demonstrably redundant second synchronization, not the first validation/poll or simulation work.
-- **Busy-spinning to hide coarse sleeps:** not the SDK policy. A coarse kernel timer is an OS bring-up issue; do not burn a core or change the 100 Hz simulation to manufacture a target rate.
+- **Busy-spinning to hide coarse sleeps:** not the SDK policy. Opportunistic framebuffer vblank wakes reduce avoidable sleeping without burning a core or changing the 100 Hz simulation. Proper high-resolution timer support remains an OS bring-up concern.
+- **Blind per-loop vblank waiting:** the first trial with post-update frame timestamps fell to about 31 completed presentations/s at 1.2 GHz. Waiting for the next refresh after a late frame can lose an entire extra refresh. Retain the earlier timer wake when appropriate, and timestamp the whole frame before fixed-update work, not only its render callback.
 - **Calling duplicate presentation or interpolation a new motion frame:** a held image or second copy of the same pixels does not increase unique scene updates. Interpolation still rerenders geometry and cannot make an over-budget software render fit 16.67 ms.
 - **Reading a DMA fence as vblank:** MI GFX completion says the copy finished, not that the LCD scanned a complete new image. Without scanout evidence, use completed presentation throughput, not unique displayed FPS.
 
@@ -87,7 +89,7 @@ The local records also report scoped ASan/UBSan checks with one/two lanes, profi
 
 ## Public headless correctness and procedural benchmark
 
-Requirements: CMake 3.21+, a supported C/C++ toolchain with private C++20 support, and network access to hash-pinned FetchContent archives on first configure. No SDL development packages, Python asset packer, local checkout overrides, display server, private project or vendor board library is needed. The driver uses real SDK Surface/scene code without a display HAL and registers only the focused renderer/scene test dependencies.
+Requirements: CMake 3.21+, a supported C/C++ toolchain with private C++20 support, and network access to hash-pinned FetchContent archives on first configure. No SDL development packages, Python asset packer, local checkout overrides, display server, private project or vendor board library is needed. The driver uses real SDK Surface/scene code without a display HAL, plus the native port's headless timing/panel checks on Linux; those checks do not require libdrm.
 
 From the SDK root, these are the two CI configurations (POSIX shell):
 
@@ -142,6 +144,8 @@ Use a repeatable, publication-safe procedural scene for shared reproduction. Pri
 
 ### Observed capped, capacity and consistency results
 
+These observations predate the native pacing correction below.
+
 The following short on-device samples use the same uninstrumented Release executable, two render lanes, four bands, 320x240 rendering, 640x480 output, interpolation enabled, nearest-filtered ground and deterministic movement at the unchanged 100 Hz simulation rate. Each row measures 120 completed intervals after six warmup completions. CPU/profile instrumentation is compiled out. GFX completion includes the real conversion/copy/IPC/fence path; RAM completion skips presentation entirely but retains rendering and game updates.
 
 | Workload / mode | Clock | Completed intervals/s | p50 ms | p95 ms | p99 ms | Maximum ms | Intervals over 16.667 ms |
@@ -169,6 +173,32 @@ The public benchmark was also run directly on the Miyoo at 1.2 GHz with Release 
 | 512 | 6,144 | 30.290 | 30.528 | 59.299 |
 
 Process CPU includes both lanes, so it can exceed wall time. Eight samples are execution/scaling evidence, not reliable tail or sustained-speed estimates. This fixture has no game update or presentation cost and is not equivalent to the private scenes. Its full versioned output and checksums are retained in the sanitized record above.
+
+### Native pacing correction
+
+The stock kernel rounded relative `nanosleep`, `ppoll`, absolute `clock_nanosleep`, `timerfd` and `select` requests of 1 or 5 ms to approximately 10 ms in bounded probes. Reducing per-process timer slack did not fix that. Standard `FBIO_WAITFORVSYNC` did work: consecutive waits were approximately 16.74 ms. It is a refresh notification, not proof that a particular copied image was scanned out without tearing.
+
+The retained fix has two parts:
+
+1. The Linux loop timestamps a frame before fixed-update work and uses that timestamp for its cadence. Varying catch-up cost no longer shifts the start of the measured frame. Render deadlines, the backend minimum interval and missed-frame skipping remain enforced.
+2. The framebuffer waiter measures the refresh interval at initialization on coarse-timer kernels. During idle it estimates the next vblank and the requested sleep rounded to the reported clock quantum, then uses the earlier wake source. The estimate is not a real-time guarantee. This avoids unconditional refresh waits after a late frame. High-resolution timers, unsupported drivers and failures retain the old timed wait; `EINTR` returns to the loop so shutdown remains responsive.
+
+The normal fbdev backend and the private GFX deployment adapter reuse the same waiter. There are no game/Pip3D changes, extra renderer threads or per-frame allocations. Fixed simulation still catches up in 10 ms steps. The private capacity diagnostic bypasses intentional pacing separately; normal operation does not raise its requested 60 Hz target.
+
+Final executable comparisons below use identical quality, scripted movement, 320x240 rendering, two lanes/four bands, real GFX completion, six warmup frames and 120 measured intervals. Timer-only versus selected-wake rows use the **same executable**, with only the private adapter's vblank opt-in changed. Both include the whole-frame timestamp correction; the older capacity record remains the separate pre-fix context.
+
+| Workload / wake selection | CPU | Completed intervals/s | p50 ms | p95 ms | p99 ms | Maximum ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Town, timer only | 1.2 GHz | 50.090 | 19.982 | 20.485 | 23.480 | 24.914 |
+| Town, selected wake | 1.2 GHz | 55.837 | 17.008 | 24.102 | 25.660 | 34.210 |
+| Town, selected wake, repeat | 1.2 GHz | 56.368 | 16.854 | 20.543 | 27.038 | 27.790 |
+| Town, timer only | 1.0 GHz | 52.462 | 18.188 | 25.809 | 29.996 | 33.272 |
+| Town, selected wake | 1.0 GHz | 53.162 | 17.321 | 26.132 | 27.252 | 27.611 |
+| Route, selected wake | 1.2 GHz | 38.769 | 25.582 | 27.854 | 28.587 | 28.765 |
+
+This improves normal Town throughput and its median interval; tail latency does **not** improve uniformly, and stable 60 FPS is not established. The 1 GHz gain in this short final comparison is small. The heavier Route remains rendering-bound. A separate final capacity sample completed 65.442 intervals/s at 1.2 GHz; it is not the normal mode or measured unique LCD FPS. The actual native CPU fbdev path also completed a 24-interval smoke at 44.995/s, separately from GFX; that is compatibility evidence, not a paired speed comparison.
+
+Raw intervals, exact totals and settings are retained in [miyoo-pacing.json](../tools/three-d-checks/miyoo-pacing.json). These are short local measurements, not sustained thermal results or T113 performance evidence. Focused deterministic waiter tests cover precise timers, coarse wake selection, late-frame fallback, unsupported/non-progressing drivers, interruption, runtime failure/reopen and zero/closed-display waits. Existing cadence tests retain 30/60 Hz rendering with 100 Hz updates.
 
 ## Reproducible before/after records
 
