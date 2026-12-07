@@ -295,6 +295,52 @@ namespace {
     CHECK(view.scene().world_transform(hero_document, world) && near(world.m[3], 6));
   }
 
+  void unchanged_local_poses_follow_sampled_parents_and_live_reparenting() {
+    Project project;
+    project.put("motion.scene", scene_3d(0,2,5,-2,0));
+    sdk::GameScene game(16);
+    sdk::GameScene3D view(game);
+    CHECK(game.open());
+    const auto parent=game.world.find("parent"), hero=game.world.find("hero");
+    const auto index=document_index(*game.scene_runtime(),hero);
+    CHECK(game.set_motion_interpolation(true));
+    committed_update(1000,[&] {
+      game.world.get<sdk::Transform3D>(parent)->x=2;
+      view.update(1000);
+    });
+    sdk::Affine3D world;
+    // The child's local pose never changed; its sampled ancestor still must move it.
+    CHECK(view.scene().world_transform(index,world) && near(world.m[3],3));
+    committed_update(1010,[&] {
+      game.world.get<sdk::Transform3D>(parent)->x=4;
+      view.update(1010);
+    });
+    CHECK(view.scene().world_transform(index,world) && near(world.m[3],5));
+    CHECK(game.set_motion_interpolation(false));
+    CHECK(view.scene().world_transform(index,world) && near(world.m[3],6));
+    CHECK(game.set_motion_interpolation(true));
+    CHECK(view.scene().world_transform(index,world) && near(world.m[3],6));
+    game.world.get<sdk::Parent3D>(hero)->parent={};
+    CHECK(view.scene().world_transform(index,world) && near(world.m[3],2));
+    game.world.get<sdk::Parent3D>(hero)->parent=parent;
+    CHECK(view.scene().world_transform(index,world) && near(world.m[3],6));
+    const blit::Size size(sdk::Renderer3D::render_width(),sdk::Renderer3D::render_height());
+    Frame frame(size);
+    sdk::Error3D error;
+    CHECK(view.render(frame.surface,error));
+    const auto allocated=allocations;
+    for(unsigned repeat=0;repeat<8;++repeat) {
+      CHECK(view.render(frame.surface,error));
+      CHECK(view.scene().world_transform(index,world) && near(world.m[3],6));
+    }
+    CHECK(allocations==allocated);
+    // Reusing a validated pose must not hide a later invalid component edit.
+    game.world.get<sdk::Transform3D>(hero)->scale_x=0;
+    CHECK(!view.render(frame.surface,error) && error==sdk::Error3D::InvalidTransform);
+    game.world.get<sdk::Transform3D>(hero)->scale_x=1;
+    CHECK(view.render(frame.surface,error));
+  }
+
   void observer_budget_is_released_on_scene_destruction() {
     std::array<std::unique_ptr<sdk::GameScene>,16> owners;
     for(auto &owner : owners) {
@@ -360,6 +406,7 @@ namespace {
 int main() {
   sprites_follow_camera_reset_travel_and_transactional_reload();
   shared_3d_history_drives_render_hierarchy_camera_billboards_and_picking();
+  unchanged_local_poses_follow_sampled_parents_and_live_reparenting();
   observer_budget_is_released_on_scene_destruction();
   project_preferences_publish_only_after_successful_open();
   std::puts("PASSED: real 2D/3D render interpolation and scene lifecycle");

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 
 namespace {
 using Pixels = std::array<uint16_t, 64 * 64>;
@@ -23,6 +24,43 @@ void expect(const Pixels& pixels, unsigned frame) {
   for (unsigned y = 0; y < 64; ++y)
     for (unsigned x = 0; x < 64; ++x)
       check(pixels[y * 64 + x] == pixel(x, y, frame));
+}
+struct BandFrame {
+  sdk::render_detail::BandWork *work;
+  Pixels *pixels;
+  std::atomic<unsigned> *hits;
+  unsigned bands, number;
+};
+void draw_band(BandFrame &frame,unsigned band) {
+  check(frame.hits[band].fetch_add(1,std::memory_order_relaxed)==0);
+  for(unsigned y=band*64/frame.bands;y<(band+1)*64/frame.bands;++y)
+    for(unsigned x=0;x<64;++x) (*frame.pixels)[y*64+x]=pixel(x,y,frame.number);
+}
+void draw_remaining(void *context) {
+  auto &frame=*static_cast<BandFrame *>(context);
+  for(int band=frame.work->take();band>0;band=frame.work->take()) draw_band(frame,unsigned(band));
+}
+void shared_band_completion() {
+  sdk::render_detail::RenderWorker worker;
+  sdk::render_detail::BandWork work;
+  std::array<std::atomic<unsigned>,32> hits;
+  Pixels pixels;
+  check(worker.start());
+  for(const unsigned bands:{1u,2u,3u,4u,8u,32u}) {
+    for(unsigned number=0;number<40;++number) {
+      for(auto &count:hits) count.store(0,std::memory_order_relaxed);
+      pixels.fill(0xa55a);
+      work.reset(int(bands));
+      BandFrame frame{&work,&pixels,hits.data(),bands,number};
+      worker.submit(draw_remaining,&frame);
+      draw_band(frame,0);
+      draw_remaining(&frame);
+      worker.wait();
+      expect(pixels,number);
+      for(unsigned band=0;band<bands;++band) check(hits[band].load(std::memory_order_relaxed)==1);
+    }
+  }
+  worker.stop();
 }
 #ifdef __linux__
 void record_cpu(void* context) {
@@ -50,6 +88,7 @@ void affinity_policy() {
 #endif
 }
 int main() {
+  shared_band_completion();
 #ifdef __linux__
   affinity_policy();
 #endif

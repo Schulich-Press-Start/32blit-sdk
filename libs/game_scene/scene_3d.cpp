@@ -88,6 +88,7 @@ namespace sdk {
       Sprite3D sprite{};
       Ui3D ui{};
       bool has_sprite=false, has_ui=false;
+      bool render_sampled=false;
       uint32_t sprite_draw=scene_end, ui_draw=scene_end;
       const MeshAsset3D *mesh_asset=nullptr;
       RigidBody3D rigid_body{};
@@ -909,10 +910,14 @@ namespace sdk {
         if(sampled && object.has_transform && !render_sampler.sample(render_sampler.context,object.entity,time,object.render_transform)) {
           render_error=Error3D::InvalidTransform;return false;
         }
-        if(!sampled) {object.render_world=object.world;continue;}
+        const auto parent=object.parent_object;
+        object.render_sampled=sampled && (!same_transform(object.render_transform,object.transform) ||
+          (parent!=scene_end && state.objects[parent].render_sampled));
+        // The authoritative world pose has already passed hierarchy validation.
+        // Rebuild only sampled poses and descendants of sampled ancestors.
+        if(!object.render_sampled) {object.render_world=object.world;continue;}
         Transform3DValue local;
         if(object.has_transform && to_transform3d_value(object.render_transform,local)) {render_error=Error3D::InvalidTransform;return false;}
-        const auto parent=object.parent_object;
         object.render_world=parent==scene_end?affine3d(local):affine3d_multiply(state.objects[parent].render_world,affine3d(local));
         Affine3D inverse;
         if(!affine3d_inverse(object.render_world,inverse)) {render_error=Error3D::InvalidTransform;return false;}

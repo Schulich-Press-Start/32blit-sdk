@@ -297,6 +297,7 @@ struct Renderer3D::Impl {
  std::unique_ptr<pip3D::BandCullItem[]> worker_bands;
  render_detail::RenderWorker worker;
  bool worker_output_error=false;
+ render_detail::BandWork remaining_bands;
 #endif
  Config3D config;
  uint64_t owner;
@@ -356,10 +357,9 @@ struct Renderer3D::Impl {
   } owner_placement,worker_placement;
   void report() const {
    if(!active) return;
-   std::fprintf(stderr,"blit3d-cpu: owner=renderer stage=config attempts=%llu frames=%llu lanes=%d bands=%d band_height=%d owner_bands=%d worker_bands=%d worker_cpu_policy=%d visible_instances=%llu shadow_casters=%llu visible_billboards=%llu wait_includes_worker_execution=1\n",
+   std::fprintf(stderr,"blit3d-cpu: owner=renderer stage=config attempts=%llu frames=%llu lanes=%d bands=%d band_height=%d shared_band_queue=%d worker_cpu_policy=%d visible_instances=%llu shadow_casters=%llu visible_billboards=%llu wait_includes_worker_execution=1\n",
     static_cast<unsigned long long>(total.calls),static_cast<unsigned long long>(frames),BLIT3D_RENDER_THREADS,pip3D::SCREEN_BAND_COUNT,pip3D::SCREEN_BAND_HEIGHT,
-    (pip3D::SCREEN_BAND_COUNT+BLIT3D_RENDER_THREADS-1)/BLIT3D_RENDER_THREADS,
-    BLIT3D_RENDER_THREADS==2?pip3D::SCREEN_BAND_COUNT/2:0,BLIT3D_RENDER_WORKER_CPU,
+    BLIT3D_RENDER_THREADS-1,BLIT3D_RENDER_WORKER_CPU,
     static_cast<unsigned long long>(visible_instances),static_cast<unsigned long long>(shadow_casters),static_cast<unsigned long long>(visible_billboards));
    total.report("renderer","total");validation.report("renderer","validation");setup.report("renderer","setup");
    instance_cull_prepare.report("renderer","instance_cull_prepare");billboard_prepare.report("renderer","billboard_prepare");
@@ -399,10 +399,7 @@ struct Renderer3D::Impl {
   target.clearPointLights();for(int i=0;i<4;++i) target.addPointLight({0,0,0},pip3D::Color::WHITE,1,0);
   target.syncPointLightsForward();return true;
  }
- bool draw_bands(pip3D::Renderer& target,const pip3D::BandCullItem* items,int first_band) {
-  const pip3D::DisplayConfig shadow_config(pip3D::SCREEN_WIDTH,pip3D::SCREEN_BAND_HEIGHT);
-  output=frame.destination;output_error=false;
-  for(int band=first_band;band<pip3D::SCREEN_BAND_COUNT;band+=BLIT3D_RENDER_THREADS) {
+ void draw_band(pip3D::Renderer& target,const pip3D::BandCullItem* items,int band,const pip3D::DisplayConfig& shadow_config) {
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    Profile::Scope band_profile(profile.active,profile.bands[band]);
 #endif
@@ -420,7 +417,18 @@ struct Renderer3D::Impl {
      draw_billboard(prepared_billboards[i],target,band,camera.near_plane);
    for(size_t i=0;i<frame.alpha_count;++i) draw_billboard(*alpha_order[i],target,band,camera.near_plane);
    target.endFrameBand(band);
-  }
+ }
+ bool draw_bands(pip3D::Renderer& target,const pip3D::BandCullItem* items,int first_band) {
+  const pip3D::DisplayConfig shadow_config(pip3D::SCREEN_WIDTH,pip3D::SCREEN_BAND_HEIGHT);
+  output=frame.destination;output_error=false;
+  if(first_band==0) draw_band(target,items,0,shadow_config);
+#if BLIT3D_RENDER_THREADS == 2
+  for(int band=remaining_bands.take();band>0;band=remaining_bands.take())
+   draw_band(target,items,band,shadow_config);
+#else
+  for(int band=1;band<pip3D::SCREEN_BAND_COUNT;++band)
+   draw_band(target,items,band,shadow_config);
+#endif
   output=nullptr;return !output_error;
  }
 #if BLIT3D_RENDER_THREADS == 2
@@ -852,6 +860,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  }
 #endif
 #if BLIT3D_RENDER_THREADS == 2
+ impl_->remaining_bands.reset(pip3D::SCREEN_BAND_COUNT);
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
  Impl::Profile::Scope submit_profile(profile.active,profile.worker_submit);
  if(profile.active) profile.submit_wall=submit_profile.begin.wall;

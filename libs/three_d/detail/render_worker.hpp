@@ -1,5 +1,6 @@
 #pragma once
 #include <cassert>
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <system_error>
@@ -10,6 +11,16 @@
 #endif
 
 namespace sdk::render_detail {
+// Band zero stays with the owner: it starts each renderer's frame epoch.
+// The two existing lanes claim the remaining disjoint bands without a barrier.
+class BandWork {
+public:
+  void reset(int count) noexcept { next_.store(count - 1, std::memory_order_relaxed); }
+  int take() noexcept { return next_.fetch_sub(1, std::memory_order_relaxed); }
+private:
+  std::atomic<int> next_{0};
+};
+
 // One outstanding task, owned by the rendering thread. Tasks must not throw.
 // wait() publishes all task writes; stop() drains work before joining.
 class RenderWorker {
