@@ -2,6 +2,7 @@
 
 #include "ActionInput.hpp"
 #include "engine/input.hpp"
+#include "engine/render_timing.hpp"
 #ifndef __EMSCRIPTEN__
 #include <atomic>
 #endif
@@ -101,7 +102,7 @@ class System {
 
 		SDL_mutex *m_input = nullptr;
 
-		SDL_sem *s_timer_stop = nullptr;
+		SDL_sem *s_timer_wake = nullptr;
 		SDL_sem *s_loop_update = nullptr;
 		SDL_sem *s_loop_redraw = nullptr;
 		SDL_sem *s_loop_ended = nullptr;
@@ -112,11 +113,13 @@ class System {
     std::atomic<bool> running{false};
 #endif
 
-		Uint32 last_render_time = 0;
+    blit::detail::RenderCadence render_cadence;
 #ifndef __EMSCRIPTEN__
     uint64_t frame_work_us = 0;
     std::atomic<uint64_t> active_work_started_us{0};
     std::atomic<uint64_t> completed_frame_work_us{0};
+    std::atomic<uint64_t> render_deadline_us{0};
+    std::atomic<uint64_t> frame_budget_us{16667};
     Uint32 last_budget_warning_time = 0;
     bool warned_frame_budget = false;
 #endif

@@ -1,0 +1,366 @@
+#include "game_scene.hpp"
+#include "scene_3d_game.hpp"
+#include "project_assets.hpp"
+#include "engine/api_private.hpp"
+#include "engine/update_hooks.hpp"
+#include "engine/render_timing.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <memory>
+#include <new>
+#include <string>
+#include <vector>
+
+namespace {
+  uint32_t clock_time = 1000;
+  size_t allocations = 0;
+  void *allocate(size_t size) {
+    ++allocations;
+    if(void *memory = std::malloc(size ? size : 1)) return memory;
+    throw std::bad_alloc();
+  }
+  [[noreturn]] void fail(const char *expression, int line) {
+    std::fprintf(stderr, "game_scene_motion_test.cpp:%d: assertion failed: %s\n", line, expression);
+    std::exit(EXIT_FAILURE);
+  }
+#define CHECK(expression) do { if(!(expression)) fail(#expression, __LINE__); } while(false)
+  bool near(float a, float b) { return std::fabs(a - b) < .00001f; }
+  uint32_t milliseconds() { return clock_time; }
+  uint32_t microseconds() {
+    static const auto epoch = std::chrono::steady_clock::now();
+    return uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - epoch).count());
+  }
+  uint32_t maximum_timer() { return std::numeric_limits<uint32_t>::max(); }
+  uint32_t random_value() {
+    static uint32_t state = 0x32b117u;
+    state = state * 1664525u + 1013904223u;
+    return state;
+  }
+  void debug_line(const char *text) { std::fprintf(stderr, "%s\n", text); }
+  const blit::APIConst graphics_api = [] {
+    blit::APIConst result{};
+    result.version_major = blit::api_version_major;
+    result.version_minor = blit::api_version_minor;
+    result.now = milliseconds; result.random = random_value; result.debug = debug_line;
+    result.get_us_timer = microseconds; result.get_max_us_timer = maximum_timer;
+    return result;
+  }();
+  blit::APIData input_data;
+}
+
+namespace blit {
+  const APIConst &api = graphics_api;
+  APIData &api_data = input_data;
+}
+
+void *operator new(size_t size) { return allocate(size); }
+void *operator new[](size_t size) { return allocate(size); }
+void *operator new(size_t size, const std::nothrow_t &) noexcept { try { return allocate(size); } catch(const std::bad_alloc &) { return nullptr; } }
+void *operator new[](size_t size, const std::nothrow_t &) noexcept { try { return allocate(size); } catch(const std::bad_alloc &) { return nullptr; } }
+void operator delete(void *memory) noexcept { std::free(memory); }
+void operator delete[](void *memory) noexcept { std::free(memory); }
+void operator delete(void *memory, size_t) noexcept { std::free(memory); }
+void operator delete[](void *memory, size_t) noexcept { std::free(memory); }
+void operator delete(void *memory, const std::nothrow_t &) noexcept { std::free(memory); }
+void operator delete[](void *memory, const std::nothrow_t &) noexcept { std::free(memory); }
+
+namespace {
+  constexpr unsigned char sprite_png[] = {137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,4,0,0,0,2,8,6,0,0,0,127,168,125,99,0,0,0,26,73,68,65,84,120,156,99,248,207,192,240,159,1,4,254,67,104,70,16,19,196,2,49,64,66,0,136,178,6,252,71,66,67,59,0,0,0,0,73,69,78,68,174,66,96,130};
+  constexpr const char *quad_json =
+    "{\"version\":1,\"vertices\":[[-1,-1,0,0,0,1,0,1],[1,-1,0,0,0,1,1,1],"
+    "[1,1,0,0,0,1,1,0],[-1,1,0,0,0,1,0,0]],\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}";
+  struct Project {
+    std::filesystem::path previous = std::filesystem::current_path(), root;
+    Project() {
+      const auto stamp = std::chrono::high_resolution_clock::now().time_since_epoch().count();
+      root = std::filesystem::temp_directory_path() / ("blit-game-motion-" + std::to_string(stamp));
+      CHECK(std::filesystem::create_directory(root));
+      CHECK(std::filesystem::create_directory(root / "assets"));
+      put("assets/actor.png", std::string(reinterpret_cast<const char *>(sprite_png), sizeof(sprite_png)));
+      put("assets/actor.sprite.json", "{\"image\":\"assets/actor.png\",\"frame_width\":2,\"frame_height\":2,\"clips\":{"
+        "\"still\":{\"loop\":false,\"frames\":[{\"cell\":1,\"duration_ms\":100}]}}}");
+      put("assets/quad.mesh.json", quad_json);
+      put("assets/red.material.json", "{\"version\":1,\"color\":[255,0,0]}");
+      put("assets/panel.ui.json", "{\"width\":16,\"height\":16,\"widgets\":[{\"id\":\"go\",\"kind\":\"button\",\"x\":0,\"y\":0,\"w\":16,\"h\":16,\"text\":\"\"}]}");
+      put("blit-project.json", "{\"scene\":\"motion.scene\"}");
+      std::filesystem::current_path(root);
+      clock_time = 1000;
+      blit::detail::reset_fixed_update_clock();
+    }
+    ~Project() {
+      std::filesystem::current_path(previous);
+      std::error_code error;
+      std::filesystem::remove_all(root, error);
+    }
+    void put(const char *path, const std::string &text) {
+      std::ofstream output(root / path, std::ios::binary);
+      output.write(text.data(), std::streamsize(text.size()));
+      output.close();
+      CHECK(bool(output));
+    }
+  };
+  struct Frame {
+    std::vector<uint16_t> pixels;
+    blit::Surface surface;
+    explicit Frame(blit::Size size)
+      : pixels(size_t(size.w) * size.h), surface(reinterpret_cast<uint8_t *>(pixels.data()), blit::PixelFormat::RGB565, size) {}
+    void clear() { std::fill(pixels.begin(), pixels.end(), 0); }
+    bool nonzero(int x, int y, int w = 2, int h = 2) const {
+      for(int row = y; row < y + h; ++row) for(int column = x; column < x + w; ++column)
+        if(pixels[size_t(row) * surface.bounds.w + column]) return true;
+      return false;
+    }
+  };
+  template<class F> void committed_update(uint32_t interval_start, F &&update) {
+    blit::detail::begin_fixed_update(interval_start, 10);
+    clock_time = interval_start + 10;
+    update();
+    blit::detail::end_fixed_update(interval_start, 10);
+    clock_time = interval_start + 15;
+  }
+  uint32_t document_index(const sdk::SceneRuntime &runtime, sdk::Entity entity) {
+    for(uint32_t index = 0; index < runtime.object_binding_count(); ++index) {
+      const auto bound = runtime.object_binding(index);
+      if(bound.index() == entity.index() && bound.generation() == entity.generation()) return index;
+    }
+    CHECK(false);
+    return sdk::scene_end;
+  }
+
+  void sprites_follow_camera_reset_travel_and_transactional_reload() {
+    Project project;
+    project.put("motion.scene", "scene 1 Motion\nentity hero\n Transform2D x=10 y=4\n Sprite asset=assets/actor clip=still\n"
+      " BoxCollider2D\nentity camera\n Transform2D\n Camera2D follow=@hero clamp_to_map=false\n");
+    project.put("destination.scene", "scene 1 Destination\nentity hero\n Transform2D x=60 y=4\n Sprite asset=assets/actor clip=still\n"
+      "entity arrival\n Transform2D x=300 y=8\nentity camera\n Transform2D\n Camera2D follow=@hero clamp_to_map=false\n");
+    project.put("bad.scene", "scene 1 Bad\nentity hero\n Transform2D\n Sprite asset=assets/missing\n");
+    sdk::GameScene game(16);
+    CHECK(game.open());
+    CHECK(!game.motion_interpolation());
+    auto hero = game.world.find("hero");
+    auto *position = game.world.get<sdk::Transform2D>(hero);
+    CHECK(position);
+    sdk::Transform2D sampled;
+    position->x = 12;
+    CHECK(game.sample_render_transform(hero, 1005, sampled) && sampled.x == 12);
+    position->x = 10;
+    CHECK(game.set_motion_interpolation(true));
+    // This represents a timer edit before the fixed Update observer pair.
+    position->x = 20;
+    committed_update(1000, [&] { position->x = 30; });
+    CHECK(game.sample_render_transform(hero, 1015, sampled) && sampled.x == 20);
+    blit::Point origin;
+    CHECK(game.camera_origin("camera", {8,8}, origin) && origin.x == 16 && origin.y == 0);
+    Frame frame({64,16});
+    char before[4096], after[4096];
+    const auto saved = game.scene_runtime()->save(before, sizeof(before));
+    CHECK(saved > 0);
+    CHECK(game.draw_to(frame.surface, 1015));
+    CHECK(frame.nonzero(20,4) && !frame.nonzero(30,4));
+    CHECK(position->x == 30);
+    CHECK(game.scene_runtime()->save(after, sizeof(after)) == saved && std::memcmp(before, after, size_t(saved)) == 0);
+    // Explicit draw timestamps must also drive the followed view, not a later API clock.
+    Frame camera_frame({8,8});
+    blit::screen = camera_frame.surface;
+    clock_time = 1019;
+    CHECK(game.draw_from_camera(1015, "camera"));
+    CHECK(camera_frame.nonzero(4,4));
+    blit::screen = blit::Surface(nullptr, blit::PixelFormat::M, {0,0});
+    clock_time = 1015;
+    frame.clear();
+    const auto allocated = allocations;
+    for(unsigned render = 0; render < 8; ++render) {
+      CHECK(game.draw_to(frame.surface, 1015));
+      CHECK(game.camera_origin("camera", {8,8}, origin) && origin.x == 16);
+      CHECK(game.sample_render_transform(hero, 1015, sampled) && sampled.x == 20);
+    }
+    CHECK(allocations == allocated);
+    position->x = 200;
+    game.reset_render_interpolation();
+    CHECK(game.sample_render_transform(hero, 1010, sampled) && sampled.x == 200);
+    CHECK(game.sample_render_transform(hero, 1015, sampled) && sampled.x == 200);
+    committed_update(1010, [&] { position->x = 210; });
+    CHECK(game.sample_render_transform(hero, 1025, sampled) && sampled.x == 205);
+    committed_update(1020, [] {});
+    CHECK(game.sample_render_transform(hero, 1035, sampled) && sampled.x == 210);
+    sdk::SceneError error;
+    CHECK(game.scene_runtime()->load("motion.scene", error));
+    CHECK(!game.world.alive(hero));
+    hero = game.world.find("hero");
+    position = game.world.get<sdk::Transform2D>(hero);
+    CHECK(game.sample_render_transform(hero, 1035, sampled) && sampled.x == 10);
+    committed_update(1030, [&] { position->x = 30; });
+    CHECK(game.sample_render_transform(hero, 1045, sampled) && sampled.x == 20);
+    CHECK(!game.scene_runtime()->load("bad.scene", error));
+    CHECK(game.world.alive(hero) && position->x == 30);
+    CHECK(game.sample_render_transform(hero, 1045, sampled) && sampled.x == 20);
+    CHECK(game.travel("destination.scene", "hero", "arrival"));
+    CHECK(!game.world.alive(hero));
+    hero = game.world.find("hero");
+    CHECK(game.sample_render_transform(hero, 1045, sampled) && sampled.x == 300 && sampled.y == 8);
+    CHECK(game.set_motion_interpolation(false));
+    game.world.get<sdk::Transform2D>(hero)->x = 400;
+    CHECK(game.sample_render_transform(hero, 1045, sampled) && sampled.x == 400);
+  }
+
+  std::string scene_3d(float parent_x, float hero_x, float camera_z, float sprite_x, float ui_x) {
+    return "scene 1 Motion3D\nentity parent\n Transform3D x=" + std::to_string(parent_x) +
+      "\nentity hero\n Transform3D x=" + std::to_string(hero_x) +
+      "\n Parent3D parent=@parent\n MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json lighting=0\n"
+      "entity camera\n Transform3D z=" + std::to_string(camera_z) + "\n Parent3D parent=@parent\n Camera3D far_plane=40\n"
+      "entity sprite\n Transform3D x=" + std::to_string(sprite_x) +
+      "\n Parent3D parent=@parent\n Sprite3D asset=assets/actor clip=still width=1 height=1 pivot_y=0.5 billboard=0\n"
+      "entity panel\n Transform3D y=2 x=" + std::to_string(ui_x) +
+      "\n Parent3D parent=@parent\n Ui3D asset=assets/panel.ui.json width=1 height=1 billboard=0\n";
+  }
+
+  void shared_3d_history_drives_render_hierarchy_camera_billboards_and_picking() {
+    Project project;
+    project.put("motion.scene", scene_3d(0,2,5,-2,0));
+    sdk::GameScene game(16);
+    sdk::GameScene3D view(game);
+    CHECK(game.open());
+    const auto parent = game.world.find("parent"), hero = game.world.find("hero"), camera_entity = game.world.find("camera");
+    const auto sprite = game.world.find("sprite"), panel = game.world.find("panel");
+    CHECK(game.set_motion_interpolation(true));
+    committed_update(1000, [&] {
+      game.world.get<sdk::Transform3D>(parent)->x = 2;
+      game.world.get<sdk::Transform3D>(hero)->x = 4;
+      game.world.get<sdk::Transform3D>(camera_entity)->z = 7;
+      game.world.get<sdk::Transform3D>(sprite)->x = 0;
+      game.world.get<sdk::Transform3D>(panel)->x = 2;
+      view.update(1000);
+    });
+    const auto hero_document = document_index(*game.scene_runtime(), hero);
+    sdk::Affine3D world, parent_world;
+    CHECK(view.scene().world_transform(hero_document, world) && near(world.m[3], 4));
+    CHECK(view.scene().parent_transform(hero_document, parent_world) && near(parent_world.m[3], 1));
+    sdk::Transform3D sampled;
+    CHECK(game.sample_render_transform(hero, 1015, sampled) && sampled.x == 3);
+    CHECK(game.world.get<sdk::Transform3D>(hero)->x == 4);
+    const blit::Size size(sdk::Renderer3D::render_width(), sdk::Renderer3D::render_height());
+    Frame actual(size), expected(size);
+    sdk::SceneDocument reference_document({16,160,768,4});
+    sdk::SceneError scene_error;
+    CHECK(sdk::read_scene(reference_document, scene_3d(1,3,6,-1,1), "reference.scene", {}, scene_error));
+    sdk::Scene3D reference(view.scene().session());
+    CHECK(reference.prepare(reference_document, game.project_assets(), scene_error));
+    reference.finish(true);
+    // An authoring view is never sampled, even when a caller supplies a sampler.
+    reference.set_render_transform_sampler({nullptr,nullptr,[](const void *,sdk::Entity,uint32_t,sdk::Transform3D &) noexcept { return false; }});
+    sdk::Error3D error;
+    CHECK(reference.render(expected.surface, error));
+    char before[16384], after[16384];
+    const auto saved = game.scene_runtime()->save(before, sizeof(before));
+    CHECK(saved > 0);
+    CHECK(view.render(actual.surface, error));
+    CHECK(actual.pixels == expected.pixels);
+    CHECK(game.scene_runtime()->save(after, sizeof(after)) == saved && std::memcmp(before, after, size_t(saved)) == 0);
+    sdk::Camera3DValue camera;
+    camera.position = {1,0,6}; camera.target = {1,0,5}; camera.far_plane = 40;
+    sdk::Vec3D sprite_corners[4], ui_corners[4];
+    CHECK(view.scene().billboard_corners(document_index(*game.scene_runtime(), sprite), sdk::SceneBillboardKind3D::Sprite, camera, sprite_corners));
+    CHECK(near((sprite_corners[0].x + sprite_corners[1].x) * .5f, 0));
+    CHECK(view.scene().billboard_corners(document_index(*game.scene_runtime(), panel), sdk::SceneBillboardKind3D::Ui, camera, ui_corners));
+    CHECK(near((ui_corners[0].x + ui_corners[1].x) * .5f, 2));
+    const float focal = size.h / (2 * std::tan(3.14159265358979323846f / 6));
+    sdk::ScenePick3D hit;
+    CHECK(view.scene().pick(camera, size.w * .5f + 3 * focal / 6, size.h * .5f, size.w, size.h, hit, error));
+    CHECK(hit.entity.index() == hero.index() && near(hit.point.x, 4));
+    CHECK(view.scene().pick(camera, size.w * .5f + focal / 6, size.h * .5f - 2 * focal / 6, size.w, size.h, hit, error));
+    CHECK(hit.ui && hit.entity.index() == panel.index());
+    const auto allocated = allocations;
+    for(unsigned render = 0; render < 8; ++render) {
+      CHECK(view.render(actual.surface, error));
+      CHECK(actual.pixels == expected.pixels);
+      CHECK(view.scene().world_transform(hero_document, world) && near(world.m[3], 4));
+    }
+    CHECK(allocations == allocated);
+    game.world.get<sdk::Transform3D>(hero)->x = 40;
+    view.reset_clock(1015);
+    CHECK(game.sample_render_transform(hero, 1015, sampled) && sampled.x == 40);
+    CHECK(view.scene().world_transform(hero_document, world) && near(world.m[3], 42));
+    CHECK(game.world.get<sdk::Transform3D>(parent)->x == 2 && game.world.get<sdk::Transform3D>(hero)->x == 40);
+    CHECK(game.set_motion_interpolation(false));
+    game.world.get<sdk::Transform3D>(hero)->x = 4;
+    CHECK(view.scene().world_transform(hero_document, world) && near(world.m[3], 6));
+  }
+
+  void observer_budget_is_released_on_scene_destruction() {
+    std::array<std::unique_ptr<sdk::GameScene>,16> owners;
+    for(auto &owner : owners) {
+      owner = std::make_unique<sdk::GameScene>(1);
+      CHECK(owner->set_motion_interpolation(true));
+    }
+    sdk::GameScene extra(1);
+    sdk::ComponentPool<sdk::Transform2D> transforms(extra.world, 1);
+    const auto actor = extra.world.create();
+    CHECK(extra.world.add<sdk::Transform2D>(actor));
+    CHECK(!extra.set_motion_interpolation(true) && !extra.motion_interpolation());
+    owners[0].reset();
+    CHECK(extra.set_motion_interpolation(true));
+    committed_update(3000, [&] { extra.world.get<sdk::Transform2D>(actor)->x = 20; });
+    sdk::Transform2D sampled;
+    CHECK(extra.sample_render_transform(actor, 3015, sampled) && sampled.x == 10);
+    CHECK(extra.set_motion_interpolation(false));
+    CHECK(extra.sample_render_transform(actor, 3015, sampled) && sampled.x == 20);
+  }
+  void project_preferences_publish_only_after_successful_open() {
+    Project project;
+    project.put("motion.scene","scene 1 Preferences\nentity hero\n Transform2D x=10\n");
+    project.put("bad.scene","scene 1 Bad\nentity hero\n Transform2D\n Sprite asset=assets/missing\n");
+    project.put("blit-project.json","{\"scene\":\"motion.scene\",\"render_fps\":30,\"motion_interpolation\":true}");
+    CHECK(blit::set_render_rate(60));
+    sdk::GameScene game(16);
+    CHECK(game.open());
+    CHECK(blit::render_rate()==30 && game.motion_interpolation());
+    auto hero=game.world.find("hero");
+    committed_update(1000,[&] {game.world.get<sdk::Transform2D>(hero)->x=30;});
+    sdk::Transform2D sampled;
+    CHECK(game.sample_render_transform(hero,1015,sampled) && sampled.x==20);
+    const char *invalid[]={
+      "{\"scene\":\"motion.scene\",\"render_fps\":0,\"motion_interpolation\":true}",
+      "{\"scene\":\"motion.scene\",\"render_fps\":241,\"motion_interpolation\":true}",
+      "{\"scene\":\"motion.scene\",\"render_fps\":true,\"motion_interpolation\":true}",
+      "{\"scene\":\"motion.scene\",\"render_fps\":\"30\",\"motion_interpolation\":true}",
+      "{\"scene\":\"motion.scene\",\"render_fps\":30,\"motion_interpolation\":\"true\"}",
+      "{\"scene\":\"motion.scene\",\"render_fps\":30,\"motion_interpolation\":1}",
+      "{\"scene\":\"missing.scene\",\"render_fps\":60,\"motion_interpolation\":false}",
+      "{\"scene\":\"bad.scene\",\"render_fps\":60,\"motion_interpolation\":false}"
+    };
+    for(const auto *manifest:invalid) {
+      project.put("blit-project.json",manifest);
+      CHECK(!game.open());
+      CHECK(game.world.alive(hero) && game.world.get<sdk::Transform2D>(hero)->x==30);
+      CHECK(blit::render_rate()==30 && game.motion_interpolation());
+      CHECK(game.sample_render_transform(hero,1015,sampled) && sampled.x==20);
+    }
+    project.put("blit-project.json","{\"scene\":\"motion.scene\",\"render_fps\":60,\"motion_interpolation\":false}");
+    CHECK(game.open());
+    CHECK(!game.world.alive(hero));
+    hero=game.world.find("hero");
+    CHECK(blit::render_rate()==60 && !game.motion_interpolation());
+    CHECK(game.sample_render_transform(hero,1015,sampled) && sampled.x==10);
+    // Preparing a newly enabled mode for a failed load must roll back the hook.
+    project.put("blit-project.json","{\"scene\":\"missing.scene\",\"render_fps\":30,\"motion_interpolation\":true}");
+    CHECK(!game.open());
+    CHECK(game.world.alive(hero) && blit::render_rate()==60 && !game.motion_interpolation());
+  }
+}
+
+int main() {
+  sprites_follow_camera_reset_travel_and_transactional_reload();
+  shared_3d_history_drives_render_hierarchy_camera_billboards_and_picking();
+  observer_budget_is_released_on_scene_destruction();
+  project_preferences_publish_only_after_successful_open();
+  std::puts("PASSED: real 2D/3D render interpolation and scene lifecycle");
+}

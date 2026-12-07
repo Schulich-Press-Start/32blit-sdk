@@ -46,13 +46,11 @@ namespace {
 }
 #endif
 
-#ifndef __EMSCRIPTEN__
 namespace {
   uint64_t timestamp_us(std::chrono::steady_clock::time_point time) {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count());
   }
 }
-#endif
 
 extern Input *blit_input;
 extern System *blit_system;
@@ -348,7 +346,7 @@ static int system_loop_thread(void *ptr) {
 
 System::System() {
 	m_input = SDL_CreateMutex();
-	s_timer_stop = SDL_CreateSemaphore(0);
+	s_timer_wake = SDL_CreateSemaphore(0);
 	s_loop_update = SDL_CreateSemaphore(0);
 	s_loop_redraw = SDL_CreateSemaphore(0);
 	s_loop_ended = SDL_CreateSemaphore(0);
@@ -356,7 +354,7 @@ System::System() {
 
 System::~System() {
 	SDL_DestroyMutex(m_input);
-	SDL_DestroySemaphore(s_timer_stop);
+	SDL_DestroySemaphore(s_timer_wake);
 	SDL_DestroySemaphore(s_loop_update);
 	SDL_DestroySemaphore(s_loop_redraw);
 	SDL_DestroySemaphore(s_loop_ended);
@@ -396,31 +394,47 @@ void System::run() {
 #ifndef __EMSCRIPTEN__
 int System::timer_thread() {
   using Clock = std::chrono::steady_clock;
-  constexpr auto interval = std::chrono::milliseconds(10);
-  auto deadline = Clock::now() + interval;
+  constexpr uint64_t update_interval_us = 10000;
+  auto update_deadline = timestamp_us(Clock::now()) + update_interval_us;
+  uint64_t signalled_frame_deadline = 0;
   auto last_status = blit::simulator::FrameStatus::normal;
   SDL_Event event = {};
   event.type = timer_event;
 
-  while(true) {
-    const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now());
-    const auto timeout = remaining.count() > 0 ? static_cast<Uint32>(remaining.count()) : 0;
-    if(SDL_SemWaitTimeout(s_timer_stop, timeout) != SDL_MUTEX_TIMEDOUT) break;
+  while(running.load(std::memory_order_relaxed)) {
     const auto time = Clock::now();
-    if(time < deadline) continue;
-    // Coalesce wakeups, not simulation time. blit::tick catches up in 10 ms steps.
-    if(!SDL_SemValue(s_loop_update)) SDL_SemPost(s_loop_update);
-    deadline += ((time - deadline) / interval + 1) * interval;
+    const auto now_us = timestamp_us(time);
+    const auto frame_deadline = render_deadline_us.load(std::memory_order_relaxed);
+    const bool update_due = now_us >= update_deadline;
+    const bool frame_due = frame_deadline && frame_deadline <= now_us &&
+      frame_deadline != signalled_frame_deadline;
+    if(update_due || frame_due) {
+      // Coalesce wakeups, not simulation time. blit::tick catches up in 10 ms
+      // steps; a pending redraw does not accumulate render events.
+      if(!SDL_SemValue(s_loop_update)) SDL_SemPost(s_loop_update);
+      if(frame_due) signalled_frame_deadline = frame_deadline;
+      if(update_due)
+        update_deadline += ((now_us - update_deadline) / update_interval_us + 1) * update_interval_us;
+    }
 
     const auto started = active_work_started_us.load(std::memory_order_relaxed);
-    const auto now_us = timestamp_us(time);
     const auto active_us = started && now_us >= started ? now_us - started : 0;
     const auto status = blit::simulator::frame_status(
-      completed_frame_work_us.load(std::memory_order_relaxed), active_us);
+      completed_frame_work_us.load(std::memory_order_relaxed), active_us,
+      frame_budget_us.load(std::memory_order_relaxed));
     if(status != last_status) {
       event.user.code = static_cast<int>(status);
       if(SDL_PushEvent(&event) == 1) last_status = status;
     }
+
+    auto wake_us = update_deadline;
+    if(frame_deadline && frame_deadline != signalled_frame_deadline && frame_deadline < wake_us)
+      wake_us = frame_deadline;
+    const auto before_wait_us = timestamp_us(Clock::now());
+    const auto timeout = wake_us > before_wait_us
+      ? static_cast<Uint32>((wake_us - before_wait_us + 999) / 1000) : 0;
+    const auto result = SDL_SemWaitTimeout(s_timer_wake, timeout);
+    if(result != 0 && result != SDL_MUTEX_TIMEDOUT) break;
   }
   return 0;
 }
@@ -483,8 +497,9 @@ bool System::loop() {
 
   bool rendered = false;
 
-  // only render at 50Hz (main loop runs at 100Hz)
-  // however, the emscripten loop (usually) runs at the display refresh rate
+  // Updates and bridge polling run on every wake, independently of rendering.
+  // Native SDL's legacy 20 ms / 50 Hz render cadence is now the chosen target
+  // (60 Hz by default); fixed-step simulation remains 100 Hz.
   auto time_now = wall_now();
 #ifdef BLIT_DEV_BRIDGE
   using sdk::dev_bridge::Tick;
@@ -504,42 +519,11 @@ bool System::loop() {
     if(tick != Tick::Pause) bridge_clock.game += tick == Tick::Step ? 10 : elapsed;
   }
 #endif
-#ifndef __EMSCRIPTEN__
-  if(time_now - last_render_time >= 20)
-#endif
-  {
-#ifndef __EMSCRIPTEN__
-    const auto render_begin = std::chrono::steady_clock::now();
-    active_work_started_us.store(timestamp_us(render_begin), std::memory_order_relaxed);
-#endif
 #ifdef BLIT_DEV_BRIDGE
-    blit::render(bridge_clock.active ? bridge_clock.game : time_now);
+  const bool step_frame = bridge_clock.active && tick == Tick::Step;
 #else
-    blit::render(time_now);
+  const bool step_frame = false;
 #endif
-#ifndef __EMSCRIPTEN__
-    const unsigned render_us = duration_us(render_begin);
-    active_work_started_us.store(0, std::memory_order_relaxed);
-    frame_work_us += render_us;
-#ifdef BLIT_DEV_BRIDGE
-    if(bridge_clock.active) bridge_clock.render_us = render_us;
-#endif
-#endif
-#ifdef __EMSCRIPTEN__
-    last_render_time = time_now;
-#else
-    last_render_time = blit::simulator::advance_render_anchor(last_render_time, time_now);
-#endif
-
-#ifdef __EMSCRIPTEN__
-    _mode = requested_mode;
-#else
-    rendered_bounds = requested_bounds;
-#endif
-    cur_format = requested_format;
-
-    rendered = true;
-  }
 
 #ifdef BLIT_DEV_BRIDGE
   if(!bridge_clock.active || tick != Tick::Pause)
@@ -560,15 +544,53 @@ bool System::loop() {
 #endif
   }
 
+  const auto frame_time_us = timestamp_us(std::chrono::steady_clock::now());
+  render_cadence.configure(frame_time_us, blit::render_rate());
+#ifndef __EMSCRIPTEN__
+  frame_budget_us.store(render_cadence.period_us(), std::memory_order_relaxed);
+#endif
+  if(step_frame || render_cadence.due(frame_time_us)) {
+#ifndef __EMSCRIPTEN__
+    const auto render_begin = std::chrono::steady_clock::now();
+    active_work_started_us.store(timestamp_us(render_begin), std::memory_order_relaxed);
+#endif
+    blit::render(::now());
+#ifndef __EMSCRIPTEN__
+    const unsigned render_us = duration_us(render_begin);
+    active_work_started_us.store(0, std::memory_order_relaxed);
+    frame_work_us += render_us;
+#ifdef BLIT_DEV_BRIDGE
+    if(bridge_clock.active) bridge_clock.render_us = render_us;
+#endif
+#endif
+    render_cadence.advance(frame_time_us, timestamp_us(std::chrono::steady_clock::now()));
+#ifdef __EMSCRIPTEN__
+    _mode = requested_mode;
+#else
+    rendered_bounds = requested_bounds;
+#endif
+    cur_format = requested_format;
+    rendered = true;
+  }
+
+#ifndef __EMSCRIPTEN__
+  // Wake the timer when a new frame deadline replaces the one it already
+  // signalled. This also makes targets above 100 Hz independent of update wakes.
+  const auto next_frame_us = render_cadence.next_deadline_us();
+  if(render_deadline_us.exchange(next_frame_us, std::memory_order_relaxed) != next_frame_us &&
+     !SDL_SemValue(s_timer_wake))
+    SDL_SemPost(s_timer_wake);
+#endif
+
 #ifndef __EMSCRIPTEN__
   // Include update-only ticks since the last frame, not time waiting for SDL or the bridge.
   if(rendered) {
     completed_frame_work_us.store(frame_work_us, std::memory_order_relaxed);
-    if(frame_work_us > blit::simulator::frame_budget_us) {
+    if(frame_work_us > render_cadence.period_us()) {
       const auto finished = wall_now();
       if(!warned_frame_budget || finished - last_budget_warning_time >= 1000) {
         std::cerr << "Warning: update + render took " << frame_work_us
-                  << " us (over the 16.6 ms frame budget)\n";
+                  << " us (over the " << render_cadence.period_us() << " us frame budget)\n";
         last_budget_warning_time = finished;
         warned_frame_budget = true;
       }
@@ -716,15 +738,18 @@ void System::set_button(int button, bool state) {
 }
 
 bool System::stop() {
-  int returnValue;
 #ifdef __EMSCRIPTEN__
   running = false;
+  // Browser execution has no worker threads to join.
+  return true;
 #else
+  int returnValue;
   running.store(false, std::memory_order_relaxed);
-#endif
 
   // make sure the update thread is not waiting for a render to complete
   SDL_SemPost(s_loop_redraw);
+  SDL_SemPost(s_loop_update);
+  SDL_SemPost(s_timer_wake);
 
   const bool stopped = SDL_SemWaitTimeout(s_loop_ended, 500) == 0;
   if(!stopped) {
@@ -734,7 +759,8 @@ bool System::stop() {
     SDL_WaitThread(t_system_loop, &returnValue);
   }
 
-  SDL_SemPost(s_timer_stop);
+	SDL_SemPost(s_timer_wake);
   SDL_WaitThread(t_system_timer, &returnValue);
   return stopped;
+#endif
 }

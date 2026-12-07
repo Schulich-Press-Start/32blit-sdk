@@ -21,10 +21,17 @@ void* operator new(size_t bytes) {
     throw std::bad_alloc();
 }
 void* operator new[](size_t bytes) { return ::operator new(bytes); }
+void* operator new(size_t bytes,const std::nothrow_t&) noexcept {
+    ++heap_allocations;
+    return std::malloc(bytes?bytes:1);
+}
+void* operator new[](size_t bytes,const std::nothrow_t& tag) noexcept { return ::operator new(bytes,tag); }
 void operator delete(void* pointer) noexcept { std::free(pointer); }
 void operator delete[](void* pointer) noexcept { std::free(pointer); }
 void operator delete(void* pointer,size_t) noexcept { std::free(pointer); }
 void operator delete[](void* pointer,size_t) noexcept { std::free(pointer); }
+void operator delete(void* pointer,const std::nothrow_t&) noexcept { std::free(pointer); }
+void operator delete[](void* pointer,const std::nothrow_t&) noexcept { std::free(pointer); }
 namespace {
 [[noreturn]] void fail(const char* expression, int line) {
     std::fprintf(stderr, "three_d_test.cpp:%d: assertion failed: %s\n", line, expression);
@@ -637,6 +644,16 @@ void profile_extent_and_padded_surface_rendering() {
     frame.surface.rectangle(blit::Rect(frame.width - 4,frame.height - 4,4,4));
     const auto pen = frame.surface.get_pixel(blit::Point(frame.width - 1,frame.height - 1));
     CHECK(pen.r == 0 && pen.g == 252 && pen.b == 0);
+    // Every row, including a lane boundary or an unmatched final band, must
+    // receive exactly one alpha blend; missing or duplicated bands are visible.
+    value.blend = sdk::BillboardBlend3D::Alpha; value.opacity = 128;
+    OK(renderer->set_billboard(billboard,{},value,error));
+    const auto alpha_allocations = heap_allocations;
+    for(int i = 0; i < 8; ++i) OK(renderer->render(frame.surface,error));
+    CHECK(heap_allocations == alpha_allocations);
+    CHECK(std::all_of(frame.storage.begin() + Frame::guard_words,
+                      frame.storage.end() - Frame::guard_words,
+                      [](uint16_t p) { return p == rgb565(128,0,0); }));
     frame.check_guards();
 }
 
@@ -883,7 +900,7 @@ void billboard_pixel_art_filter_preserves_details_and_atlas_bounds() {
     value.source_x=2;value.source_y=3;value.source_width=3;value.source_height=1;
     OK(renderer->set_billboard(card,{},value,error));
     const auto nearest=frame.capture(*renderer);
-    value.filter=sdk::BillboardFilter3D::PixelArt;
+    value.filter=sdk::TextureFilter3D::PixelArt;
     OK(renderer->set_billboard(card,{},value,error));
     CHECK(frame.capture(*renderer)==nearest); // Aligned 2x pixels must stay exact.
     sdk::Affine3D shifted;shifted.m[3]=.5f*5.f/focal;
@@ -896,7 +913,7 @@ void billboard_pixel_art_filter_preserves_details_and_atlas_bounds() {
     CHECK(std::abs(int((edge>>11)&31u)-16)<=1);
     CHECK(sample(filtered,frame,cx,cy)==0); // The black eye stays opaque and intact.
     CHECK(std::find(filtered.begin(),filtered.end(),rgb565(255,0,255))==filtered.end());
-    value.filter=static_cast<sdk::BillboardFilter3D>(2);
+    value.filter=static_cast<sdk::TextureFilter3D>(0x100u);
     CHECK(!renderer->set_billboard(card,shifted,value,error));
     CHECK(error==sdk::Error3D::InvalidTransform);CHECK(frame.capture(*renderer)==filtered);
 }
@@ -933,6 +950,87 @@ void billboard_alpha_ordering_coverage_and_opaque_depth() {
     red.fill(0);alpha.fill(128);OK(renderer->update_texture(rt,{red.data(),8,8,alpha.data()},error));
     const auto black_over_blue=sample(frame.capture(*renderer),frame,frame.width/2,frame.height/2);
     CHECK((black_over_blue>>11)==8u);frame.check_guards();
+}
+void billboard_bottom_crop_preserves_top_texels_and_hides_pixels() {
+    auto renderer=session();configure(*renderer);Frame frame;sdk::Error3D error;
+    std::array<uint16_t,256> pixels{};pixels.fill(rgb565(255,255,0));
+    std::array<uint8_t,256> alpha{};alpha.fill(255);
+    for(unsigned y=4;y<12;++y) for(unsigned x=4;x<12;++x)
+        pixels[y*16+x]=rgb565(uint8_t(32+(y-4)*24),uint8_t(32+(x-4)*24),128);
+    const auto texture=renderer->create_texture({pixels.data(),16,16,alpha.data()},error);CHECK(texture);
+    const auto billboard=renderer->create_billboard(texture,error);CHECK(billboard);
+    sdk::Billboard3DValue value;value.width=value.height=2;value.pivot_y=.5f;
+    value.source_x=value.source_y=4;value.source_width=value.source_height=8;
+    for(auto mode:{sdk::BillboardMode3D::Fixed,sdk::BillboardMode3D::AxialY,sdk::BillboardMode3D::Camera})
+      for(auto filter:{sdk::TextureFilter3D::Nearest,sdk::TextureFilter3D::PixelArt})
+        for(bool flipped:{false,true}) for(bool blended:{false,true}) {
+            value.mode=mode;value.filter=filter;value.flip_x=flipped;
+            value.blend=blended?sdk::BillboardBlend3D::Alpha:sdk::BillboardBlend3D::Cutout;
+            value.opacity=blended?128:255;value.clip_bottom=0;value.lit=blended;
+            OK(renderer->set_billboard(billboard,{},value,error));const auto original=frame.capture(*renderer);
+            value.clip_bottom=.5f;OK(renderer->set_billboard(billboard,{},value,error));
+            const auto cropped=frame.capture(*renderer);
+            CHECK(sample(original,frame,frame.width/2,frame.height/2+frame.height/12)!=0);
+            CHECK(sample(cropped,frame,frame.width/2,frame.height/2-frame.height/12)!=0);
+            for(int y=0;y<frame.height;++y) for(int x=0;x<frame.width;++x) {
+                if(y<frame.height/2-2) CHECK(sample(cropped,frame,x,y)==sample(original,frame,x,y));
+                if(y>frame.height/2+2) CHECK(sample(cropped,frame,x,y)==0);
+            }
+            const auto allocations=heap_allocations;
+            for(float clip:{.25f,.75f,std::nextafter(1.f,0.f),1.f}) {
+                value.clip_bottom=clip;OK(renderer->set_billboard(billboard,{},value,error));
+                OK(renderer->render(frame.surface,error));
+            }
+            CHECK(heap_allocations==allocations);
+            CHECK(std::all_of(frame.storage.begin()+Frame::guard_words,frame.storage.end()-Frame::guard_words,
+                              [](uint16_t pixel) {return pixel==0;}));
+            value.clip_bottom=0;OK(renderer->set_billboard(billboard,{},value,error));
+            CHECK(frame.capture(*renderer)==original);frame.check_guards();
+            for(float invalid:{-.01f,1.01f,std::numeric_limits<float>::infinity(),
+                               -std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()}) {
+                value.clip_bottom=invalid;CHECK(!renderer->set_billboard(billboard,{},value,error));
+                CHECK(error==sdk::Error3D::InvalidTransform);
+            }
+            CHECK(frame.capture(*renderer)==original);
+        }
+}
+void billboard_bottom_crop_geometry_retains_original_anchor_and_axes() {
+    sdk::Camera3DValue camera;camera.position={4,2,-5};camera.up={.2f,1,.3f};
+    sdk::Affine3D pose;pose.m[0]=2;pose.m[1]=.5f;pose.m[5]=3;pose.m[3]=7;pose.m[7]=-2;pose.m[11]=4;
+    sdk::Billboard3DValue value;value.width=2;value.height=3;value.pivot_x=.3f;value.pivot_y=.7f;
+    sdk::Vec3D original[4],cropped[4];
+    for(auto mode:{sdk::BillboardMode3D::Fixed,sdk::BillboardMode3D::AxialY,sdk::BillboardMode3D::Camera}) {
+        value.mode=mode;value.clip_bottom=0;CHECK(sdk::billboard_corners3d(pose,value,camera,original));
+        for(float clip:{.25f,.5f,.9f,1.f}) {
+            value.clip_bottom=clip;CHECK(sdk::billboard_corners3d(pose,value,camera,cropped));
+            for(unsigned i=0;i<4;++i) {
+                const auto top=original[i<2?3-i:i];
+                const auto bottom=original[i];
+                const auto check=[&](float actual,float lower,float upper) {
+                    CHECK(std::fabs(double(actual)-(double(lower)+(double(upper)-double(lower))*double(clip)))<1e-5);
+                };
+                if(i<2) {check(cropped[i].x,bottom.x,top.x);check(cropped[i].y,bottom.y,top.y);check(cropped[i].z,bottom.z,top.z);}
+                else CHECK(cropped[i].x==top.x&&cropped[i].y==top.y&&cropped[i].z==top.z);
+            }
+            if(clip==1) {
+                float distance=13,u=14,v=15;
+                CHECK(!sdk::ray_triangle3d(camera.position,{0,0,1},cropped[0],cropped[1],cropped[2],distance,u,v));
+                CHECK(!sdk::ray_triangle3d(camera.position,{0,0,1},cropped[0],cropped[2],cropped[3],distance,u,v));
+                CHECK(distance==13&&u==14&&v==15);
+            }
+        }
+        const auto preserved=cropped[0];
+        for(float invalid:{-.01f,1.01f,std::numeric_limits<float>::infinity(),
+                           -std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()}) {
+            value.clip_bottom=invalid;CHECK(!sdk::billboard_corners3d(pose,value,camera,cropped));
+            CHECK(cropped[0].x==preserved.x&&cropped[0].y==preserved.y&&cropped[0].z==preserved.z);
+        }
+    }
+    pose={};value={};value.mode=sdk::BillboardMode3D::Fixed;value.width=value.height=2;value.pivot_y=.5f;value.clip_bottom=.5f;
+    CHECK(sdk::billboard_corners3d(pose,value,camera,cropped));float distance,u,v;
+    CHECK(sdk::ray_triangle3d({.25f,.75f,-5},{0,0,1},cropped[0],cropped[2],cropped[3],distance,u,v));
+    CHECK(!sdk::ray_triangle3d({0,-.5f,-5},{0,0,1},cropped[0],cropped[1],cropped[2],distance,u,v));
+    CHECK(!sdk::ray_triangle3d({0,-.5f,-5},{0,0,1},cropped[0],cropped[2],cropped[3],distance,u,v));
 }
 void billboard_near_clipping_facing_and_ray_geometry() {
     sdk::Camera3DValue camera;
@@ -1190,9 +1288,57 @@ void directional_shadows_keep_chunked_source_and_shadow_caches_independent() {
     for(unsigned i=0;i<8;++i) OK(renderer.render(scene.frame.surface,error));
     CHECK(heap_allocations==allocations);scene.frame.check_guards();
 }
+void shared_mesh_instances_keep_independent_materials() {
+    auto renderer=session();Frame frame;sdk::Error3D error;
+    const auto mesh=renderer->create_mesh(quad_view(),error);CHECK(mesh);
+    std::array<uint16_t,64> red,blue;
+    red.fill(rgb565(255,0,0));blue.fill(rgb565(0,0,255));
+    const auto red_texture=renderer->create_texture({red.data(),8,8},error);CHECK(red_texture);
+    const auto blue_texture=renderer->create_texture({blue.data(),8,8},error);CHECK(blue_texture);
+    const auto left=renderer->create_instance(mesh,red_texture,error);CHECK(left);
+    const auto right=renderer->create_instance(mesh,blue_texture,error);CHECK(right);
+    sdk::Transform3DValue pose;pose.position.x=-1.2f;OK(renderer->set_transform(left,pose,error));
+    pose.position.x=1.2f;OK(renderer->set_transform(right,pose,error));configure(*renderer);
+    // Locate each projected instance through its own prepared view.
+    OK(renderer->render_instances(frame.surface,&left,1,error));frame.check_guards();
+    const std::vector<uint16_t> red_view(frame.storage.begin()+Frame::guard_words,frame.storage.end()-Frame::guard_words);
+    const auto red_stats=analyze(red_view,frame.width);CHECK(red_stats.red_pixels>10);
+    OK(renderer->render_instances(frame.surface,&right,1,error));frame.check_guards();
+    const std::vector<uint16_t> blue_view(frame.storage.begin()+Frame::guard_words,frame.storage.end()-Frame::guard_words);
+    const auto blue_stats=analyze(blue_view,frame.width);CHECK(blue_stats.blue_pixels>10);
+    const size_t left_pixel=size_t(frame.height/2)*frame.width+size_t(red_stats.center_x());
+    const size_t right_pixel=size_t(frame.height/2)*frame.width+size_t(blue_stats.center_x());
+    for(unsigned repeat=0;repeat<16;++repeat) {
+        const auto image=frame.capture(*renderer);
+        CHECK((image[left_pixel]&31u)>(image[left_pixel]>>11));
+        CHECK((image[right_pixel]>>11)>(image[right_pixel]&31u));
+    }
+    sdk::MeshRenderOptions3D filtered;
+    filtered.filter=sdk::TextureFilter3D::PixelArt;
+    const auto allocations=heap_allocations;
+    const auto resources=renderer->stats();
+    for(unsigned repeat=0;repeat<8;++repeat) {
+        filtered.texture_mapping=repeat&1 ? sdk::TextureMapping3D::Affine : sdk::TextureMapping3D::Perspective;
+        OK(renderer->set_render_options(left,filtered,error));
+        OK(renderer->render(frame.surface,error));
+        const auto* image=frame.storage.data()+Frame::guard_words;
+        CHECK((image[left_pixel]&31u)>(image[left_pixel]>>11));
+        CHECK((image[right_pixel]>>11)>(image[right_pixel]&31u));
+    }
+    CHECK(heap_allocations==allocations);same_stats(resources,renderer->stats());frame.check_guards();
+    // An explicit untextured material must not inherit the shared mesh's texture.
+    OK(renderer->set_material(left,{}, {0,255,0},error));
+    for(unsigned repeat=0;repeat<16;++repeat) {
+        const auto image=frame.capture(*renderer);
+        CHECK(((image[left_pixel]>>5)&63u)>(image[left_pixel]&31u));
+        CHECK(((image[left_pixel]>>5)&63u)>(image[left_pixel]>>11));
+        CHECK((image[right_pixel]>>11)>(image[right_pixel]&31u));
+    }
+}
 }
 
 int main() {
+    shared_mesh_instances_keep_independent_materials();
     directional_ground_shadows_are_opt_in_and_transactional();
     directional_shadows_preserve_shared_instance_and_affine_state();
     directional_shadows_clip_bands_and_respect_foreground_and_billboard_depth();
@@ -1211,6 +1357,8 @@ int main() {
     billboard_cutout_black_mesh_depth_and_atlas_flip();
     billboard_pixel_art_filter_preserves_details_and_atlas_bounds();
     billboard_alpha_ordering_coverage_and_opaque_depth();
+    billboard_bottom_crop_preserves_top_texels_and_hides_pixels();
+    billboard_bottom_crop_geometry_retains_original_anchor_and_axes();
     billboard_near_clipping_facing_and_ray_geometry();
     billboard_one_row_default_extent_stays_in_owned_storage();
     std::puts("Blit3D public API: ownership, validation, limits, sessions and real RGB565 rendering passed");

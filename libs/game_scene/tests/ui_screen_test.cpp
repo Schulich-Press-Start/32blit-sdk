@@ -1,6 +1,8 @@
 #include "ui_screen.hpp"
 #include "world_ui_panel.hpp"
 #include "project_assets.hpp"
+#include "sprite_render.hpp"
+#include <limits>
 
 #include <chrono>
 #include <cstdio>
@@ -326,6 +328,66 @@ namespace {
     CHECK(screen.navigate(0,0,true).activated=="b");
     CHECK(screen.pointer(2,1,false).changed);CHECK(screen.focused_id()=="a");
   }
+
+  void sprite_bottom_crop_preserves_pixels_and_placement() {
+    uint8_t source_pixels[4 * 4 * 4]{};
+    for(int y = 0; y < 4; ++y) {
+      for(int x = 0; x < 4; ++x) {
+        const int index = (y * 4 + x) * 4;
+        source_pixels[index] = uint8_t(10 + y * 4 + x);
+        source_pixels[index + 3] = 255;
+      }
+    }
+    uint8_t pixels[8 * 8 * 4]{};
+    blit::Surface sheet(source_pixels, blit::PixelFormat::RGBA, {4,4});
+    blit::Surface target(pixels, blit::PixelFormat::RGBA, {8,8});
+    sdk::SpriteClips asset;
+    asset.frame_width = 2;
+    asset.frame_height = 4;
+    asset.clips["idle"] = {true, {{0,10}, {1,10}}};
+    sdk::Sprite sprite{};
+    sprite.offset_x = -0.5f;
+    sprite.offset_y = 0.5f;
+    sdk::Transform2D transform{};
+    transform.x = 4.75f;
+    transform.y = 1.75f;
+    transform.rotation = 1; // Existing unrotated renderer semantics stay unchanged.
+    const auto draw = [&](float crop, unsigned time, bool flip, unsigned visible_rows) {
+      for(auto &channel : pixels) channel = 0;
+      sprite.clip_bottom = crop;
+      const auto before = allocations;
+      CHECK(sdk::draw_sprite(target, sheet, asset, transform, sprite, {1,1}, time, flip));
+      CHECK(allocations == before);
+      const int cell_x = time == 10 ? 2 : 0;
+      for(int y = 0; y < 8; ++y) {
+        for(int x = 0; x < 8; ++x) {
+          const int index = (y * 8 + x) * 4;
+          const bool visible = x >= 3 && x < 5 && y >= 1 && unsigned(y - 1) < visible_rows;
+          CHECK(pixels[index + 3] == (visible ? 255 : 0));
+          if(visible) {
+            const int source_x = cell_x + (flip ? 4 - x : x - 3);
+            CHECK(pixels[index] == 10 + (y - 1) * 4 + source_x);
+          }
+        }
+      }
+    };
+    draw(0, 0, false, 4);
+    draw(0.25f, 0, false, 3);
+    draw(0.25f, 10, true, 3);
+    draw(0.24f, 0, true, 4); // Only complete removed pixel rows are rounded down.
+    draw(0.375f, 10, false, 3);
+    draw(0.99f, 0, false, 1);
+    draw(1, 10, true, 0);
+    for(float invalid : {-0.01f, 1.01f, std::numeric_limits<float>::infinity(),
+                         -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+      sprite.clip_bottom = invalid;
+      CHECK(!sdk::draw_sprite(target, sheet, asset, transform, sprite, {1,1}, 0));
+      for(auto channel : pixels) CHECK(channel == 0);
+      transform.x = 1000; // Offscreen culling must not accept invalid clipping.
+      CHECK(!sdk::draw_sprite(target, sheet, asset, transform, sprite, {1,1}, 0));
+      transform.x = 4.75f;
+    }
+  }
 }
 
 int main() {
@@ -336,5 +398,6 @@ int main() {
   shared_rgba_source_over();
   world_panel_alpha_assets_and_cached_storage();
   stationary_pointer_preserves_controller_focus();
+  sprite_bottom_crop_preserves_pixels_and_placement();
   std::puts("UiScreen and WorldUiPanel behavior passed.");
 }

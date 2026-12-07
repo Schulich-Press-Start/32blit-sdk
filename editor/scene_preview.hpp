@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scene.hpp"
+#include "scene_metadata.hpp"
 #include "sprite_clips.hpp"
 #include "tile_preview.hpp"
 #include "tile_tools.hpp"
@@ -21,6 +22,8 @@ namespace editor {
   class Documents;
   class Project;
   class ThreeDPreviewContext;
+  // Keeps wire values numeric and displays labels literally, including ## / ###.
+  std::optional<uint32_t> pick_field_choice(const sdk::FieldInfo &field, const char *value, const char *label = "##choice");
 
   struct MapDocument;
   class MapDocuments {
@@ -164,8 +167,9 @@ namespace editor {
 
     nlohmann::json registry_; // Owns the names borrowed by the reflection records.
     std::vector<std::string> collision_categories_;
-    std::array<sdk::ComponentInfo, sdk::max_components> types_;
-    std::array<std::array<sdk::FieldInfo, sdk::max_component_fields>, sdk::max_components> fields_;
+    SceneMetadataTypes types_;
+    SceneMetadataFields fields_;
+    SceneMetadataChoices choices_;
     uint16_t type_count_ = 0;
     std::vector<std::pair<std::string, std::string>> source_originals_;
 #ifndef __EMSCRIPTEN__

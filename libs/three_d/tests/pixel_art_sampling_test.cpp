@@ -118,6 +118,27 @@ void atlas_edges_and_bounded_footprints() {
     check_sample(sample(square,nullptr,2,0,0,1,1,.75f,1.125f,.25f,footprint),mixed.color,mixed.alpha);
   }
 }
+void wrapped_mesh_edges_and_repetition() {
+  using sdk::pixel_art_detail::sample_wrapped;
+  const uint16_t square[]={red,green,blue,white};
+  // Both axes cross texel zero, including negative and multiply-repeated UVs.
+  // Compare to an explicitly repeated image through the existing box sampler,
+  // rather than duplicating its channel/weight arithmetic.
+  uint16_t repeated[8*8];
+  for(int y=0;y<8;++y) for(int x=0;x<8;++x) repeated[y*8+x]=square[(y&1)*2+(x&1)];
+  for(float u:{-.25f,0.f,.125f,.5f,1.f,1.875f,2.f,8.f})
+    for(float v:{-.125f,0.f,.5f,1.f,2.f,8.125f})
+      for(float footprint:{.25f,.5f,1.f,8.f}) {
+        float ru=std::fmod(u,2.f),rv=std::fmod(v,2.f);
+        if(ru<0) ru+=2.f;
+        if(rv<0) rv+=2.f;
+        const auto expected=sample(repeated,nullptr,8,0,0,7,7,ru+2.f,rv+2.f,footprint,footprint);
+        check_sample(sample_wrapped(square,1,1,u,v,footprint,footprint),expected.color,255);
+      }
+  const uint16_t single[]={green};
+  check_sample(sample_wrapped(single,0,0,-12.125f,8.f,1.f,.5f),green,255);
+}
+
 }
 
 int main() {
@@ -125,5 +146,6 @@ int main() {
   fractional_boundaries_and_feature_preservation();
   premultiplied_alpha_and_opaque_black();
   atlas_edges_and_bounded_footprints();
+  wrapped_mesh_edges_and_repetition();
   std::puts("pixel_art_sampling_test passed");
 }

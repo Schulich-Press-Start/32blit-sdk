@@ -4,15 +4,30 @@
 #include <cmath>
 #include <cstring>
 
+namespace sdk::detail {
+  template<> struct field_choices_of<LightingMode3D> {
+    static constexpr FieldChoice values[] = {{0, "Unlit"}, {1, "Flat"}, {2, "Gouraud"}};
+    static constexpr uint8_t count = 3;
+  };
+  template<> struct field_choices_of<TextureMapping3D> {
+    static constexpr FieldChoice values[] = {{0, "Perspective"}, {1, "Affine"}};
+    static constexpr uint8_t count = 2;
+  };
+  template<> struct field_choices_of<TextureFilter3D> {
+    static constexpr FieldChoice values[] = {{0, "Nearest"}, {1, "PixelArt"}};
+    static constexpr uint8_t count = 2;
+  };
+}
+
 namespace sdk {
   SDK_COMPONENT(Transform3D, x, y, z, rotation_x, rotation_y, rotation_z, rotation_w, scale_x, scale_y, scale_z);
   SDK_COMPONENT(Parent3D, parent);
-  SDK_COMPONENT(MeshRenderer3D, mesh, material, visible, cast_shadows);
+  SDK_COMPONENT(MeshRenderer3D, mesh, material, visible, cast_shadows, lighting, texture_mapping, double_sided, filter);
   SDK_COMPONENT(Camera3D, fov, near_plane, far_plane, active);
   SDK_COMPONENT(Light3D, kind, r, g, b, intensity, range, enabled, cast_shadows, shadow_plane_y, shadow_opacity);
   SDK_COMPONENT(Motion3D, velocity_x, velocity_y, velocity_z, angular_x, angular_y, angular_z, enabled);
   SDK_COMPONENT(Sprite3D, asset, clip, width, height, pivot_x, pivot_y, billboard, visible, flip_x, lit,
-                r, g, b, opacity, blend, alpha_cutoff, filter);
+                r, g, b, opacity, blend, alpha_cutoff, filter, clip_bottom);
   SDK_COMPONENT(Ui3D, asset, width, height, pivot_x, pivot_y, billboard, visible, interactive, lit, opacity, blend, alpha_cutoff);
 
   namespace {
@@ -70,6 +85,16 @@ namespace sdk {
     return nullptr;
   }
 
+  const char *validate_mesh_renderer3d(const MeshRenderer3D &value) noexcept {
+    if(uint32_t(value.lighting) > uint32_t(LightingMode3D::Gouraud))
+      return "MeshRenderer3D lighting must be 0 (Unlit), 1 (Flat) or 2 (Gouraud).";
+    if(uint32_t(value.texture_mapping) > uint32_t(TextureMapping3D::Affine))
+      return "MeshRenderer3D texture_mapping must be 0 (Perspective) or 1 (Affine).";
+    if(uint32_t(value.filter) > uint32_t(TextureFilter3D::PixelArt))
+      return "MeshRenderer3D filter must be 0 (Nearest) or 1 (PixelArt).";
+    return nullptr;
+  }
+
   const char *validate_camera3d(const Camera3D &value) noexcept {
     if(!std::isfinite(value.fov) || value.fov < 1 || value.fov > 179)
       return "Camera3D fov must be finite and between 1 and 179 degrees.";
@@ -112,6 +137,8 @@ namespace sdk {
     if(!std::memchr(value.clip, 0, sizeof(value.clip))) return "Sprite3D clip must fit its string field.";
     if(value.r > 255 || value.g > 255 || value.b > 255) return "Sprite3D RGB channels must be 0..255.";
     if(value.filter > 1) return "Sprite3D filter must be 0 (nearest) or 1 (pixel-art).";
+    if(!std::isfinite(value.clip_bottom) || value.clip_bottom < 0 || value.clip_bottom > 1)
+      return "Sprite3D clip_bottom must be finite and within [0,1].";
     return billboard_parameters(value.width, value.height, value.pivot_x, value.pivot_y,
                                 value.billboard, value.opacity, value.blend, value.alpha_cutoff);
   }

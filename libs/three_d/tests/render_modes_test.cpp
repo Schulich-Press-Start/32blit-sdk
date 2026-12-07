@@ -1,0 +1,527 @@
+#include "three_d.hpp"
+#include "graphics/surface.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+namespace {
+[[noreturn]] void fail(const char* expression, int line) {
+    std::fprintf(stderr, "render_modes_test.cpp:%d: assertion failed: %s\n", line, expression);
+    std::exit(EXIT_FAILURE);
+}
+#define CHECK(expression) do { if(!(expression)) fail(#expression, __LINE__); } while(false)
+#define OK(expression) do { CHECK(expression); CHECK(error == sdk::Error3D::None); } while(false)
+constexpr uint16_t rgb565(unsigned r, unsigned g, unsigned b) {
+    return uint16_t((r >> 3) | ((g >> 2) << 5) | ((b >> 3) << 11));
+}
+constexpr std::array<sdk::Vertex3D, 4> quad{{
+    {{-1,-1,0},{0,0,-1},0,1}, {{-1,1,0},{0,0,-1},0,0},
+    {{1,1,0},{0,0,-1},1,0}, {{1,-1,0},{0,0,-1},1,1}
+}};
+constexpr std::array<uint32_t, 6> indices{{0,1,2, 0,2,3}};
+constexpr std::array<uint16_t, 4> texels{{
+    rgb565(255,0,0), rgb565(0,255,0), rgb565(0,0,255), rgb565(255,255,255)
+}};
+struct Frame {
+    static constexpr size_t guards = 16;
+    static constexpr uint16_t sentinel = 0xa55a;
+    int width = sdk::Renderer3D::render_width(), height = sdk::Renderer3D::render_height();
+    std::vector<uint16_t> storage;
+    blit::Surface surface;
+    Frame() : storage(size_t(width) * height + 2 * guards, sentinel),
+              surface(reinterpret_cast<uint8_t*>(storage.data() + guards),
+                      blit::PixelFormat::RGB565, blit::Size(width, height)) {}
+    std::vector<uint16_t> capture(sdk::Renderer3D& renderer,
+                                  const sdk::Instance3D* instances, size_t count) {
+        sdk::Error3D error;
+        OK(renderer.render_instances(surface, instances, count, error));
+        CHECK(std::all_of(storage.begin(), storage.begin() + guards,
+                          [](uint16_t p) { return p == sentinel; }));
+        CHECK(std::all_of(storage.end() - guards, storage.end(),
+                          [](uint16_t p) { return p == sentinel; }));
+        return {storage.begin() + guards, storage.end() - guards};
+    }
+    std::vector<uint16_t> capture(sdk::Renderer3D& renderer, sdk::Instance3D instance) {
+        return capture(renderer, &instance, 1);
+    }
+};
+auto session() {
+    sdk::Config3D config;
+    config.max_meshes = 2; config.max_textures = 2; config.max_instances = 4;
+    config.max_billboards = 0; config.resource_budget_bytes = 8192;
+    config.clear_color = {0,0,0};
+    sdk::Error3D error;
+    auto renderer = sdk::Renderer3D::create(config, error);
+    CHECK(renderer); CHECK(error == sdk::Error3D::None);
+    sdk::Camera3DValue camera;
+    camera.far_plane = 30;
+    OK(renderer->set_camera(camera, error));
+    OK(renderer->set_directional_light({0,0,1}, {255,255,255}, .7f, error));
+    return renderer;
+}
+sdk::Mesh3D mesh(sdk::Renderer3D& renderer) {
+    sdk::Error3D error;
+    auto result = renderer.create_mesh({quad.data(), quad.size(), indices.data(), indices.size()}, error);
+    CHECK(result); CHECK(error == sdk::Error3D::None); return result;
+}
+sdk::Texture3D texture(sdk::Renderer3D& renderer) {
+    sdk::Error3D error;
+    auto result = renderer.create_texture({texels.data(), 2, 2}, error);
+    CHECK(result); CHECK(error == sdk::Error3D::None); return result;
+}
+sdk::Instance3D instance(sdk::Renderer3D& renderer, sdk::Mesh3D geometry, sdk::Texture3D material = {}) {
+    sdk::Error3D error;
+    auto result = renderer.create_instance(geometry, material, error);
+    CHECK(result); CHECK(error == sdk::Error3D::None); return result;
+}
+size_t covered(const std::vector<uint16_t>& image) {
+    return size_t(std::count_if(image.begin(), image.end(), [](uint16_t p) { return p != 0; }));
+}
+void check_union(const std::vector<uint16_t>& a, const std::vector<uint16_t>& b,
+                 const std::vector<uint16_t>& combined) {
+    for(size_t i = 0; i < combined.size(); ++i) {
+        CHECK(!(a[i] && b[i]));
+        CHECK(combined[i] == (a[i] ? a[i] : b[i]));
+    }
+}
+void lighting_and_transactional_options() {
+    auto renderer = session();
+    Frame frame;
+    sdk::Error3D error;
+    // Distinct vertex normals make Gouraud visibly different from face lighting.
+    auto vertices = quad;
+    vertices[0].normal = {0,0,-1}; vertices[1].normal = {1,0,0};
+    vertices[2].normal = {0,1,0}; vertices[3].normal = {0,0,-1};
+    auto geometry = renderer->create_mesh({vertices.data(), vertices.size(), indices.data(), indices.size()}, error);
+    CHECK(geometry); CHECK(error == sdk::Error3D::None);
+    auto material = texture(*renderer);
+    auto object = instance(*renderer, geometry);
+    const sdk::Color3D tint{128,192,64};
+    OK(renderer->set_material(object, {}, tint, error));
+    const auto implicit_defaults = frame.capture(*renderer, object);
+    OK(renderer->set_render_options(object, {}, error));
+    CHECK(frame.capture(*renderer, object) == implicit_defaults);
+    sdk::MeshRenderOptions3D options;
+    options.lighting = sdk::LightingMode3D::Flat;
+    OK(renderer->set_render_options(object, options, error));
+    const auto flat = frame.capture(*renderer, object);
+    CHECK(covered(flat) > 100); CHECK(flat != implicit_defaults);
+    options.lighting = sdk::LightingMode3D::Unlit;
+    OK(renderer->set_render_options(object, options, error));
+    const auto unlit = frame.capture(*renderer, object);
+    CHECK(unlit != flat); CHECK(unlit != implicit_defaults);
+    for(auto pixel : unlit) CHECK(pixel == 0 || pixel == rgb565(tint.r,tint.g,tint.b));
+    OK(renderer->set_directional_light({1,0,0}, {255,0,255}, 20, error));
+    OK(renderer->set_point_light(0, {0,0,-2}, {0,255,0}, 10, 20, error));
+    CHECK(frame.capture(*renderer, object) == unlit);
+    OK(renderer->set_material(object, material, {255,255,255}, error));
+    const auto unlit_texture = frame.capture(*renderer, object);
+    CHECK(covered(unlit_texture) == covered(unlit));
+    for(auto pixel : unlit_texture)
+        CHECK(pixel == 0 || std::find(texels.begin(), texels.end(), pixel) != texels.end());
+    OK(renderer->set_directional_light({0,1,0}, {0,0,255}, 0, error));
+    OK(renderer->set_point_light(0, {0,0,-2}, {0,255,0}, 10, 0, error));
+    CHECK(frame.capture(*renderer, object) == unlit_texture);
+    OK(renderer->set_directional_light({0,0,1}, {255,255,255}, .7f, error));
+    options.lighting = sdk::LightingMode3D::Flat;
+    OK(renderer->set_render_options(object, options, error));
+    const auto textured_flat = frame.capture(*renderer, object);
+    options.lighting = sdk::LightingMode3D::Gouraud;
+    OK(renderer->set_render_options(object, options, error));
+    const auto textured_gouraud = frame.capture(*renderer, object);
+    CHECK(textured_flat != textured_gouraud);
+    CHECK(textured_flat != unlit_texture && textured_gouraud != unlit_texture);
+    options.lighting = sdk::LightingMode3D::Unlit;
+    OK(renderer->set_render_options(object, options, error));
+    CHECK(frame.capture(*renderer, object) == unlit_texture);
+
+    // Invalid members cannot partially commit another valid member (including culling).
+    auto invalid = options;
+    invalid.lighting = static_cast<sdk::LightingMode3D>(3);
+    invalid.texture_mapping = sdk::TextureMapping3D::Affine; invalid.double_sided = false;
+    CHECK(!renderer->set_render_options(object, invalid, error));
+    CHECK(error == sdk::Error3D::InvalidRenderOptions);
+    CHECK(frame.capture(*renderer, object) == unlit_texture);
+    invalid = options;
+    invalid.lighting = sdk::LightingMode3D::Flat;
+    invalid.texture_mapping = static_cast<sdk::TextureMapping3D>(0xffffffffu);
+    CHECK(!renderer->set_render_options(object, invalid, error));
+    CHECK(error == sdk::Error3D::InvalidRenderOptions);
+    CHECK(frame.capture(*renderer, object) == unlit_texture);
+    auto foreign = object; ++foreign.value.owner;
+    CHECK(!renderer->set_render_options(foreign, options, error));
+    CHECK(error == sdk::Error3D::InvalidHandle);
+    CHECK(frame.capture(*renderer, object) == unlit_texture);
+    OK(renderer->destroy(object, error));
+    CHECK(!renderer->set_render_options(object, options, error));
+    CHECK(error == sdk::Error3D::InvalidHandle);
+}
+void independent_shared_mesh_and_culling() {
+    auto renderer = session();
+    Frame frame;
+    sdk::Error3D error;
+    auto geometry = mesh(*renderer);
+    auto material = texture(*renderer);
+    std::array<sdk::Instance3D, 2> objects{{instance(*renderer, geometry, material), instance(*renderer, geometry, material)}};
+    sdk::Transform3DValue left, right;
+    left.position.x = -1.25f; right.position.x = 1.25f;
+    left.scale = right.scale = {.8f,.8f,.8f};
+    OK(renderer->set_transform(objects[0], left, error));
+    OK(renderer->set_transform(objects[1], right, error));
+    sdk::MeshRenderOptions3D options;
+    options.lighting = sdk::LightingMode3D::Unlit;
+    options.texture_mapping = sdk::TextureMapping3D::Affine;
+    OK(renderer->set_render_options(objects[0], options, error));
+    auto a = frame.capture(*renderer, objects[0]);
+    auto b = frame.capture(*renderer, objects[1]);
+    CHECK(covered(a) > 100 && covered(b) > 100);
+    check_union(a, b, frame.capture(*renderer, objects.data(), objects.size()));
+    // Changing one shared-mesh instance never mutates the other's shading/material.
+    options.lighting = sdk::LightingMode3D::Flat;
+    OK(renderer->set_render_options(objects[0], options, error));
+    CHECK(frame.capture(*renderer, objects[1]) == b);
+    CHECK(frame.capture(*renderer, objects[0]) != a);
+
+    left.rotation_y = right.rotation_y = 1; left.rotation_w = right.rotation_w = 0;
+    OK(renderer->set_transform(objects[0], left, error));
+    OK(renderer->set_transform(objects[1], right, error));
+    options.lighting = sdk::LightingMode3D::Unlit; options.double_sided = true;
+    OK(renderer->set_render_options(objects[0], options, error));
+    OK(renderer->set_render_options(objects[1], options, error));
+    a = frame.capture(*renderer, objects[0]); b = frame.capture(*renderer, objects[1]);
+    CHECK(covered(a) > 100 && covered(b) > 100);
+    options.double_sided = false;
+    OK(renderer->set_render_options(objects[0], options, error));
+    CHECK(covered(frame.capture(*renderer, objects[0])) == 0);
+    CHECK(frame.capture(*renderer, objects[1]) == b);
+    CHECK(frame.capture(*renderer, objects.data(), objects.size()) == b);
+    left.rotation_y = 0; left.rotation_w = 1;
+    OK(renderer->set_transform(objects[0], left, error));
+    CHECK(covered(frame.capture(*renderer, objects[0])) > 100);
+    options.double_sided = true;
+    OK(renderer->set_render_options(objects[0], options, error));
+    for(int repeat = 0; repeat < 4; ++repeat) {
+        a = frame.capture(*renderer, objects[0]);
+        check_union(a, b, frame.capture(*renderer, objects.data(), objects.size()));
+    }
+}
+void affine_and_perspective_reference_fixture() {
+    auto renderer = session();
+    Frame frame;
+    sdk::Error3D error;
+    // At 90 degrees and aspect 1 these project to (.9,.9), (.9,.1), (.1,.9).
+    // The third vertex has four times the depth: screen-linear UV and UV/w differ.
+    const std::array<sdk::Vertex3D, 3> vertices{{
+        {{-.8f,-.8f,1},{0,0,-1},0,1},
+        {{-.8f,.8f,1},{0,0,-1},0,0},
+        {{3.2f,-3.2f,4},{0,0,-1},1,1}
+    }};
+    const std::array<uint32_t, 3> triangle{{0,1,2}};
+    auto geometry = renderer->create_mesh({vertices.data(), vertices.size(), triangle.data(), triangle.size()}, error);
+    CHECK(geometry); CHECK(error == sdk::Error3D::None);
+    auto material = texture(*renderer);
+    auto object = instance(*renderer, geometry, material);
+    sdk::Camera3DValue camera;
+    camera.position = {0,0,0}; camera.target = {0,0,1};
+    camera.fov_degrees = 90; camera.aspect_ratio = 1; camera.far_plane = 20;
+    OK(renderer->set_camera(camera, error));
+    sdk::MeshRenderOptions3D options;
+    options.lighting = sdk::LightingMode3D::Unlit;
+    OK(renderer->set_render_options(object, options, error));
+    const auto perspective = frame.capture(*renderer, object);
+    options.texture_mapping = sdk::TextureMapping3D::Affine;
+    OK(renderer->set_render_options(object, options, error));
+    const auto affine = frame.capture(*renderer, object);
+    CHECK(covered(affine) > 100); CHECK(affine != perspective);
+    size_t samples = 0, different_reference = 0;
+    for(int y = 0; y < frame.height; ++y) for(int x = 0; x < frame.width; ++x) {
+        const double sx = (x + .5) / frame.width, sy = (y + .5) / frame.height;
+        const double b1 = (.9 - sy) / .8, b2 = (.9 - sx) / .8;
+        const double b0 = 1 - b1 - b2;
+        if(std::min({b0,b1,b2}) < .12) continue;
+        const double affine_u = b2, affine_v = b0 + b2;
+        const double q = b0 + b1 + b2 / 4;
+        const double perspective_u = (b2 / 4) / q;
+        const double perspective_v = (b0 + b2 / 4) / q;
+        // Stay well clear of texel boundaries and the perspective span approximation.
+        if(std::min({std::fabs(affine_u-.5), std::fabs(affine_v-.5),
+                     std::fabs(perspective_u-.5), std::fabs(perspective_v-.5)}) < .12) continue;
+        const auto expected = [](double u, double v) { return texels[(v >= .5 ? 2u : 0u) + (u >= .5 ? 1u : 0u)]; };
+        const size_t pixel = size_t(y) * frame.width + x;
+        CHECK(affine[pixel] == expected(affine_u,affine_v));
+        CHECK(perspective[pixel] == expected(perspective_u,perspective_v));
+        ++samples;
+        different_reference += expected(affine_u,affine_v) != expected(perspective_u,perspective_v);
+    }
+    CHECK(samples > 10); CHECK(different_reference > 10);
+    for(size_t i = 0; i < affine.size(); ++i) CHECK((affine[i] != 0) == (perspective[i] != 0));
+    options.texture_mapping = sdk::TextureMapping3D::Perspective;
+    OK(renderer->set_render_options(object, options, error));
+    CHECK(frame.capture(*renderer, object) == perspective);
+    options.texture_mapping = static_cast<sdk::TextureMapping3D>(2);
+    CHECK(!renderer->set_render_options(object, options, error));
+    CHECK(error == sdk::Error3D::InvalidRenderOptions);
+    CHECK(frame.capture(*renderer, object) == perspective);
+
+    // Near-clipped affine triangles use the same clipped geometry/depth, not a separate rasterizer.
+    camera.near_plane = 2;
+    OK(renderer->set_camera(camera, error));
+    const auto clipped_perspective = frame.capture(*renderer, object);
+    options.texture_mapping = sdk::TextureMapping3D::Affine;
+    OK(renderer->set_render_options(object, options, error));
+    const auto clipped_affine = frame.capture(*renderer, object);
+    CHECK(covered(clipped_affine) > 10);
+    for(size_t i = 0; i < clipped_affine.size(); ++i)
+        CHECK((clipped_affine[i] != 0) == (clipped_perspective[i] != 0));
+    options.filter = sdk::TextureFilter3D::PixelArt;
+    OK(renderer->set_render_options(object, options, error));
+    const auto clipped_filtered_affine = frame.capture(*renderer, object);
+    options.texture_mapping = sdk::TextureMapping3D::Perspective;
+    OK(renderer->set_render_options(object, options, error));
+    const auto clipped_filtered_perspective = frame.capture(*renderer, object);
+    for(size_t i=0;i<clipped_affine.size();++i) {
+        CHECK(bool(clipped_filtered_affine[i]) == bool(clipped_affine[i]));
+        CHECK(bool(clipped_filtered_perspective[i]) == bool(clipped_perspective[i]));
+    }
+}
+void mesh_filter_alignment_motion_depth_and_independence() {
+    auto renderer = session();
+    Frame frame;
+    sdk::Error3D error;
+    auto geometry = mesh(*renderer);
+    auto material = texture(*renderer);
+    const auto object = instance(*renderer, geometry, material);
+    const auto sibling = instance(*renderer, geometry, material);
+    const auto probe = instance(*renderer, geometry);
+    sdk::Camera3DValue camera;
+    camera.position = {0,0,4}; camera.target = {0,0,0};
+    camera.fov_degrees = 90; camera.near_plane = .1f; camera.far_plane = 20;
+    OK(renderer->set_camera(camera, error));
+    sdk::Transform3DValue pose;
+    // Exactly 16 screen pixels across, i.e. eight destination pixels per texel.
+    const float scale = 64.f / float(frame.height);
+    pose.scale = {scale,scale,scale};
+    OK(renderer->set_transform(object, pose, error));
+    auto sibling_pose = pose;
+    sibling_pose.position.x = -20.f / float(frame.height);
+    OK(renderer->set_transform(sibling, sibling_pose, error));
+    sdk::MeshRenderOptions3D options;
+    options.lighting = sdk::LightingMode3D::Unlit;
+    OK(renderer->set_render_options(sibling, options, error));
+    const auto sibling_nearest = frame.capture(*renderer, sibling);
+    const sdk::Color3D probe_tint{96,160,224};
+    OK(renderer->set_material(probe, {}, probe_tint, error));
+    OK(renderer->set_render_options(probe, options, error));
+    const std::array<sdk::Instance3D,2> together{{object,probe}};
+    for(auto mapping : {sdk::TextureMapping3D::Perspective, sdk::TextureMapping3D::Affine}) {
+        options.texture_mapping = mapping;
+        options.filter = sdk::TextureFilter3D::Nearest;
+        OK(renderer->set_transform(object, pose, error));
+        OK(renderer->set_render_options(object, options, error));
+        const auto aligned_nearest = frame.capture(*renderer, object);
+        CHECK(covered(aligned_nearest) >= 200);
+        options.filter = sdk::TextureFilter3D::PixelArt;
+        OK(renderer->set_render_options(object, options, error));
+        CHECK(frame.capture(*renderer, object) == aligned_nearest);
+        auto moving = pose;
+        moving.position.x = 4.f / float(frame.height); // Half a destination pixel.
+        OK(renderer->set_transform(object, moving, error));
+        const auto filtered = frame.capture(*renderer, object);
+        size_t blended = 0;
+        for(auto pixel : filtered)
+            blended += pixel && std::find(texels.begin(),texels.end(),pixel) == texels.end();
+        CHECK(blended >= 8);
+        // A shared mesh/texture never carries one instance's filter mode.
+        CHECK(frame.capture(*renderer, sibling) == sibling_nearest);
+
+        // Invalid filter values cannot partially apply lighting, mapping or culling.
+        auto invalid = options;
+        invalid.filter = static_cast<sdk::TextureFilter3D>(0xffffffffu);
+        invalid.lighting = sdk::LightingMode3D::Flat;
+        invalid.texture_mapping = mapping == sdk::TextureMapping3D::Affine ?
+            sdk::TextureMapping3D::Perspective : sdk::TextureMapping3D::Affine;
+        invalid.double_sided = false;
+        CHECK(!renderer->set_render_options(object, invalid, error));
+        CHECK(error == sdk::Error3D::InvalidRenderOptions);
+        CHECK(frame.capture(*renderer, object) == filtered);
+        options.filter = sdk::TextureFilter3D::Nearest;
+        OK(renderer->set_render_options(object, options, error));
+        const auto nearest = frame.capture(*renderer, object);
+        CHECK(nearest != filtered);
+        for(size_t i=0;i<nearest.size();++i) CHECK(bool(nearest[i]) == bool(filtered[i]));
+
+        // Probe both sides of the plane's depth, with overlapping coverage.
+        // Comparing the probe's visible pixels catches colour-independent depth changes.
+        for(float depth : {-.1f,.1f}) {
+            auto probe_pose = pose;
+            probe_pose.position = {scale*.5f,0,depth};
+            OK(renderer->set_transform(probe, probe_pose, error));
+            const auto nearest_depth = frame.capture(*renderer, together.data(), together.size());
+            options.filter = sdk::TextureFilter3D::PixelArt;
+            OK(renderer->set_render_options(object, options, error));
+            const auto filtered_depth = frame.capture(*renderer, together.data(), together.size());
+            size_t visible_probe = 0;
+            for(size_t i=0;i<nearest_depth.size();++i) {
+                const bool expected = nearest_depth[i] == rgb565(probe_tint.r,probe_tint.g,probe_tint.b);
+                CHECK(expected == (filtered_depth[i] == rgb565(probe_tint.r,probe_tint.g,probe_tint.b)));
+                CHECK(bool(nearest_depth[i]) == bool(filtered_depth[i]));
+                visible_probe += expected;
+            }
+            CHECK(visible_probe > 10);
+            options.filter = sdk::TextureFilter3D::Nearest;
+            OK(renderer->set_render_options(object, options, error));
+        }
+    }
+}
+
+void moving_plane_bounded_temporal_reference() {
+    auto renderer = session();
+    Frame frame;
+    sdk::Error3D error;
+    // A genuinely oblique plane, with constant V and alternating opaque stripes.
+    // Its exact ray/plane intersection gives an independent subpixel area reference.
+    const std::array<sdk::Vertex3D,4> vertices{{
+        {{-2,-2,2.7f},{0,0,-1},0,.5f}, {{-2,2,2.7f},{0,0,-1},0,.5f},
+        {{2,2,5.3f},{0,0,-1},1,.5f}, {{2,-2,5.3f},{0,0,-1},1,.5f}
+    }};
+    auto geometry = renderer->create_mesh({vertices.data(),vertices.size(),indices.data(),indices.size()},error);
+    CHECK(geometry); CHECK(error == sdk::Error3D::None);
+    std::array<uint16_t,8> stripes;
+    for(size_t i=0;i<stripes.size();++i) stripes[i] = i&1 ? rgb565(0,0,255) : rgb565(255,0,0);
+    auto material = renderer->create_texture({stripes.data(),8,1},error);
+    CHECK(material); CHECK(error == sdk::Error3D::None);
+    const auto object = instance(*renderer,geometry,material);
+    sdk::Camera3DValue camera;
+    camera.position = {0,0,0}; camera.target = {0,0,1};
+    camera.fov_degrees = 90; camera.aspect_ratio = 1; camera.far_plane = 20;
+    sdk::MeshRenderOptions3D options;
+    options.lighting = sdk::LightingMode3D::Unlit;
+    options.filter = sdk::TextureFilter3D::PixelArt;
+    for(auto mapping : {sdk::TextureMapping3D::Perspective,sdk::TextureMapping3D::Affine}) {
+        options.texture_mapping = mapping;
+        OK(renderer->set_render_options(object,options,error));
+        std::vector<uint16_t> previous;
+        size_t partial_samples = 0, reference_samples = 0;
+        unsigned long total_error = 0;
+        for(int tick=0;tick<=16;++tick) {
+            const float camera_x = float(tick-8) / float(frame.width);
+            camera.position.x = camera.target.x = camera_x;
+            OK(renderer->set_camera(camera,error));
+            const auto image = frame.capture(*renderer,object);
+            const double left = (.5 - (-2.-double(camera_x))/(2.*2.7))*frame.width;
+            const double right = (.5 - (2.-double(camera_x))/(2.*5.3))*frame.width;
+            for(int x=frame.width*36/100;x<frame.width*64/100;++x) {
+                // Fixed 64-tap screen-space integration, not the implementation's
+                // axis weights, finite differences, or 16-pixel chunk UVs.
+                int red_samples = 0;
+                for(int tap=0;tap<64;++tap) {
+                    const double sx = double(x)+(double(tap)+.5)/64.;
+                    const double ray = 1.-2.*sx/frame.width;
+                    const double world_x = (double(camera_x)+4.*ray)/(1.-.65*ray);
+                    const double u = mapping == sdk::TextureMapping3D::Perspective ?
+                        2.*world_x+4. : 8.*(sx-left)/(right-left);
+                    red_samples += (int(std::floor(u))&1) == 0;
+                }
+                const int expected_red = (31*red_samples+32)/64;
+                const int expected_blue = (31*(64-red_samples)+32)/64;
+                for(int y : {frame.height/3,frame.height/2,frame.height*2/3}) {
+                    const size_t index = size_t(y)*frame.width+x;
+                    const uint16_t pixel = image[index];
+                    const int red = pixel&31, blue = (pixel>>11)&31;
+                    CHECK((pixel&0x07e0u) == 0);
+                    CHECK(std::abs(red-expected_red) <= 3);
+                    CHECK(std::abs(blue-expected_blue) <= 3);
+                    total_error += unsigned(std::abs(red-expected_red)+std::abs(blue-expected_blue));
+                    ++reference_samples;
+                    partial_samples += expected_red >= 3 && expected_red <= 28;
+                    if(!previous.empty()) {
+                        CHECK(std::abs(red-int(previous[index]&31)) <= 8);
+                        CHECK(std::abs(blue-int((previous[index]>>11)&31)) <= 8);
+                    }
+                }
+            }
+            previous = image;
+        }
+        CHECK(partial_samples >= 12);
+        CHECK(total_error < reference_samples); // Mean summed RGB565 error < one channel unit.
+    }
+}
+
+void one_axis_textures_repeat_with_frame_reference() {
+    auto renderer = session();
+    Frame frame;
+    sdk::Error3D error;
+    auto vertices = quad;
+    for(auto& vertex : vertices) {
+        vertex.u = vertex.u*3.f-1.f;
+        vertex.v = vertex.v*3.f-1.f;
+    }
+    auto geometry = renderer->create_mesh({vertices.data(),vertices.size(),indices.data(),indices.size()},error);
+    CHECK(geometry); CHECK(error == sdk::Error3D::None);
+    std::array<uint16_t,8> stripes;
+    for(size_t i=0;i<stripes.size();++i) stripes[i] = i&1 ? rgb565(0,0,255) : rgb565(255,0,0);
+    const auto horizontal = renderer->create_texture({stripes.data(),8,1},error);
+    CHECK(horizontal); CHECK(error == sdk::Error3D::None);
+    const auto vertical = renderer->create_texture({stripes.data(),1,8},error);
+    CHECK(vertical); CHECK(error == sdk::Error3D::None);
+    const auto object = instance(*renderer,geometry,horizontal);
+    sdk::Camera3DValue camera;
+    camera.position = {0,0,4}; camera.target = {0,0,0};
+    camera.fov_degrees = 90; camera.near_plane = .1f; camera.far_plane = 20;
+    OK(renderer->set_camera(camera,error));
+    sdk::Transform3DValue pose;
+    const float scale = 128.f/float(frame.height); // 32 screen pixels across.
+    pose.scale = {scale,scale,scale};
+    pose.position = {4.f/float(frame.height),-4.f/float(frame.height),0};
+    OK(renderer->set_transform(object,pose,error));
+    sdk::MeshRenderOptions3D options;
+    options.lighting = sdk::LightingMode3D::Unlit;
+    for(bool horizontal_stripes : {true,false}) {
+        OK(renderer->set_material(object,horizontal_stripes ? horizontal : vertical,{255,255,255},error));
+        for(auto mapping : {sdk::TextureMapping3D::Perspective,sdk::TextureMapping3D::Affine}) {
+            options.texture_mapping = mapping;
+            for(auto filter : {sdk::TextureFilter3D::Nearest,sdk::TextureFilter3D::PixelArt}) {
+                options.filter = filter;
+                OK(renderer->set_render_options(object,options,error));
+                const auto image = frame.capture(*renderer,object);
+                for(int y=frame.height/2-14;y<frame.height/2+14;++y)
+                    for(int x=frame.width/2-14;x<frame.width/2+14;++x) {
+                        const double coordinate = horizontal_stripes ? double(x) : double(y);
+                        const double origin = double(horizontal_stripes ? frame.width : frame.height)*.5-16.+.5;
+                        const double u = (coordinate+.5-origin)*.75-8.;
+                        const auto pixel = image[size_t(y)*frame.width+x];
+                        if(filter == sdk::TextureFilter3D::Nearest) {
+                            // Exclude exact boundaries: the native fixed UV path
+                            // deliberately retains its existing rounding convention.
+                            if(std::fabs(u-std::round(u)) < .06) continue;
+                            CHECK(pixel == stripes[unsigned(int(std::floor(u)))&7u]);
+                        } else {
+                            int red_samples = 0;
+                            for(int tap=0;tap<64;++tap) {
+                                const double source = (coordinate+(double(tap)+.5)/64.-origin)*.75-8.;
+                                red_samples += (int(std::floor(source))&1) == 0;
+                            }
+                            CHECK((pixel&0x07e0u) == 0);
+                            CHECK(std::abs(int(pixel&31)-(31*red_samples+32)/64) <= 2);
+                            CHECK(std::abs(int((pixel>>11)&31)-(31*(64-red_samples)+32)/64) <= 2);
+                        }
+                    }
+            }
+        }
+    }
+}
+
+}
+int main() {
+    lighting_and_transactional_options();
+    independent_shared_mesh_and_culling();
+    affine_and_perspective_reference_fixture();
+    mesh_filter_alignment_motion_depth_and_independence();
+    moving_plane_bounded_temporal_reference();
+    one_axis_textures_repeat_with_frame_reference();
+    std::puts("Blit3D render modes: passed");
+}

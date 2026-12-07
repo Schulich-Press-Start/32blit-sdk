@@ -65,6 +65,7 @@ namespace editor {
   void Project::load_configuration(const Json &config) {
     const auto &root = root_;
     render_profile_ = sdk::read_render_profile3d(config);
+    render_settings_ = sdk::read_render_settings(config);
     scene_ = get_path(config, "scene");
     sdk::detail::visit_sprite_preloads(config, root, [](const auto &, const auto &) {});
     if(const auto categories = config.find("collision_categories"); categories != config.end()) {
@@ -131,17 +132,31 @@ namespace editor {
   }
 
   void Project::set_render_profile3d(sdk::RenderProfile3D profile) {
-    if(!loaded()) throw std::runtime_error("Open a project before choosing its game/preview resolution.");
+    save_render_configuration(&profile, nullptr);
+    status_ = "Project game/preview 3D resolution saved; next build reconfigures.";
+  }
+
+  void Project::set_render_settings(sdk::RenderSettings settings) {
+    save_render_configuration(nullptr, &settings);
+    status_ = "Project rendering saved; restart Play / Dev / Preview Viewport to apply.";
+  }
+
+  void Project::save_render_configuration(const sdk::RenderProfile3D *profile, const sdk::RenderSettings *settings) {
+    if(!loaded()) throw std::runtime_error("Open a project before changing its rendering settings.");
 #ifndef __EMSCRIPTEN__
-    if(active()) throw std::runtime_error("Stop the game or Preview Viewport before changing project resolution.");
+    if(active()) throw std::runtime_error("Stop the game or Preview Viewport before changing project rendering.");
 #endif
     const auto path = root_ / "blit-project.json";
     const auto original = read_manifest(path);
     auto config = parse_manifest(original);
     const auto current = sdk::read_render_profile3d(config);
-    if(current.width != render_profile_.width || current.height != render_profile_.height)
-      throw std::runtime_error("Project render3d changed on disk. Reopen the project before choosing a resolution; saved settings were not overwritten.");
-    sdk::write_render_profile3d(config, profile);
+    const auto current_settings = sdk::read_render_settings(config);
+    if(current.width != render_profile_.width || current.height != render_profile_.height ||
+       current_settings.render_fps != render_settings_.render_fps ||
+       current_settings.motion_interpolation != render_settings_.motion_interpolation)
+      throw std::runtime_error("Project rendering changed on disk. Reopen the project before saving; saved settings were not overwritten.");
+    if(profile) sdk::write_render_profile3d(config, *profile);
+    if(settings) sdk::write_render_settings(config, *settings);
     // Validate every refreshed setting before publishing anything or mutating this Project.
     Project candidate(nullptr);
     candidate.root_ = root_;
@@ -156,7 +171,7 @@ namespace editor {
     if(original.compare(0, 3, "\xef\xbb\xbf") == 0) output.insert(0, "\xef\xbb\xbf");
     const auto check_disk = [&] {
       if(fs::canonical(path) != path || read_manifest(path) != original)
-        throw std::runtime_error("Project manifest changed on disk or is an alias. Reopen the project before saving resolution.");
+        throw std::runtime_error("Project manifest changed on disk or is an alias. Reopen the project before saving rendering settings.");
     };
     check_disk();
     auto directory = path;
@@ -177,6 +192,7 @@ namespace editor {
     check_disk();
     fs::rename(staged, path);
     render_profile_ = candidate.render_profile_;
+    render_settings_ = candidate.render_settings_;
     scene_.swap(candidate.scene_);
     registry_.swap(candidate.registry_);
     collision_categories_.swap(candidate.collision_categories_);
@@ -190,7 +206,6 @@ namespace editor {
     target_.swap(candidate.target_);
     scene_watch_.swap(candidate.scene_watch_);
 #endif
-    status_ = "Project game/preview 3D resolution saved; next build reconfigures.";
   }
 
 #ifndef __EMSCRIPTEN__

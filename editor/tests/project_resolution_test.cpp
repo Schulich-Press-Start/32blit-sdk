@@ -173,6 +173,121 @@ namespace {
     CHECK(files.read()["render3d"]["future"] == config["render3d"]["future"]);
     CHECK(files.read()["custom"] == config["custom"]);
   }
+
+  void render_settings_persist_and_refresh_without_losing_other_settings() {
+    TemporaryProject files;
+    auto config = manifest();
+    config["render3d"] = {{"width", 320}, {"height", 240}, {"future", {{"preserved", true}}}};
+    files.put(config);
+    editor::Project project(files.root.u8string().c_str());
+    CHECK(project.render_settings().render_fps == 60);
+    CHECK(!project.render_settings().motion_interpolation);
+    config["custom"]["external"] = "kept";
+    config["collision_categories"] = {"fresh", "labels"};
+    files.put(config);
+    project.set_render_settings({30, true});
+    auto saved = files.read();
+    CHECK(saved["render_fps"] == 30);
+    CHECK(saved["motion_interpolation"] == true);
+    CHECK(saved["custom"] == config["custom"]);
+    CHECK(saved["render3d"] == config["render3d"]);
+    CHECK(saved[platform_key()] == config[platform_key()]);
+    CHECK(project.collision_categories() == std::vector<std::string>({"fresh", "labels"}));
+    editor::Project reopened(files.root.u8string().c_str());
+    CHECK(reopened.render_settings().render_fps == 30);
+    CHECK(reopened.render_settings().motion_interpolation);
+    project.set_render_profile3d({480, 272});
+    saved = files.read();
+    CHECK(saved["render_fps"] == 30 && saved["motion_interpolation"] == true);
+    CHECK(saved["render3d"]["future"] == config["render3d"]["future"]);
+    project.set_render_settings({240, false});
+    CHECK(files.read()["render_fps"] == 240 && files.read()["motion_interpolation"] == false);
+    project.set_render_settings({1, true});
+    CHECK(files.read()["render_fps"] == 1);
+  }
+
+  void render_settings_conflicts_are_transactional() {
+    TemporaryProject files;
+    auto config = manifest();
+    files.put(config);
+    editor::Project project(files.root.u8string().c_str());
+    const auto original = files.text();
+    for(const auto fps : {uint16_t(0), uint16_t(241)}) {
+      CHECK(rejects([&] { project.set_render_settings({fps, true}); }, "render_fps"));
+      CHECK(files.text() == original);
+      CHECK(project.render_settings().render_fps == 60 && !project.render_settings().motion_interpolation);
+    }
+    config["render_fps"] = 45;
+    files.put(config);
+    const auto external = files.text();
+    CHECK(rejects([&] { project.set_render_settings({30, true}); }, "changed on disk"));
+    CHECK(rejects([&] { project.set_render_profile3d({320, 240}); }, "changed on disk"));
+    CHECK(files.text() == external);
+    config.erase("render_fps");
+    config["motion_interpolation"] = true;
+    files.put(config);
+    const auto interpolation_edit = files.text();
+    CHECK(rejects([&] { project.set_render_settings({30, false}); }, "changed on disk"));
+    CHECK(files.text() == interpolation_edit);
+    config.erase("motion_interpolation");
+    config["render3d"] = {{"width", 320}, {"height", 240}};
+    files.put(config);
+    const auto profile_edit = files.text();
+    CHECK(rejects([&] { project.set_render_settings({30, true}); }, "changed on disk"));
+    CHECK(files.text() == profile_edit);
+    config.erase("render3d");
+    files.put(config);
+    const auto directory = files.root / "blit-project.json.editor-save";
+    CHECK(fs::create_directory(directory));
+    CHECK(rejects([&] { project.set_render_settings({30, true}); }, "staging"));
+    CHECK(files.read() == config);
+    CHECK(project.render_settings().render_fps == 60 && !project.render_settings().motion_interpolation);
+    CHECK(fs::remove(directory));
+  }
+
+  void malformed_render_settings_never_overwrite_disk() {
+    TemporaryProject files;
+    files.put(manifest());
+    editor::Project project(files.root.u8string().c_str());
+    for(const auto &invalid : Json::array({nullptr, false, "60", 0, -1, 241, 60.0, UINT64_MAX})) {
+      auto config = manifest();
+      config["render_fps"] = invalid;
+      files.put(config);
+      const auto original = files.text();
+      CHECK(rejects([&] { editor::Project reopened(files.root.u8string().c_str()); }, "render_fps"));
+      CHECK(rejects([&] { project.set_render_settings({30, true}); }, "render_fps"));
+      CHECK(rejects([&] { project.set_render_profile3d({320, 240}); }, "render_fps"));
+      CHECK(files.text() == original);
+    }
+    for(const auto &invalid : Json::array({nullptr, 0, 1, "false", Json::array(), Json::object()})) {
+      auto config = manifest();
+      config["motion_interpolation"] = invalid;
+      files.put(config);
+      const auto original = files.text();
+      CHECK(rejects([&] { editor::Project reopened(files.root.u8string().c_str()); }, "motion_interpolation"));
+      CHECK(rejects([&] { project.set_render_settings({30, false}); }, "motion_interpolation"));
+      CHECK(files.text() == original);
+    }
+    files.put(std::string_view("{\"scene\":\"main.scene\",\"render_fps\":60,\"render_fps\":30}"));
+    const auto duplicate = files.text();
+    CHECK(rejects([&] { project.set_render_settings({30, true}); }, "Duplicate"));
+    CHECK(files.text() == duplicate);
+  }
+
+  void render_settings_save_preserves_manifest_encoding() {
+    TemporaryProject files;
+    auto config = manifest();
+    std::string text = "\xef\xbb\xbf";
+    for(const char ch : config.dump(2)) { if(ch == '\n') text += '\r'; text += ch; }
+    text += "\r\n";
+    files.put(std::string_view(text));
+    editor::Project project(files.root.u8string().c_str());
+    project.set_render_settings({50, true});
+    CHECK(files.text().compare(0, 3, "\xef\xbb\xbf") == 0);
+    CHECK(files.text().find("\r\n") != std::string::npos);
+    CHECK(files.read()["custom"] == config["custom"]);
+    CHECK(files.read()[platform_key()] == config[platform_key()]);
+  }
 }
 
 int main() {
@@ -180,6 +295,10 @@ int main() {
   missing_and_malformed_profile_never_use_legacy_player();
   conflicts_and_rejected_mutations_preserve_saved_json();
   malformed_manifest_and_saved_format_boundaries();
-  std::puts("Project resolution and exact preview selection tests passed");
+  render_settings_persist_and_refresh_without_losing_other_settings();
+  render_settings_conflicts_are_transactional();
+  malformed_render_settings_never_overwrite_disk();
+  render_settings_save_preserves_manifest_encoding();
+  std::puts("Project rendering persistence and exact preview selection tests passed");
   return EXIT_SUCCESS;
 }

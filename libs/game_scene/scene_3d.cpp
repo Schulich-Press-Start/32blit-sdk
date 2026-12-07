@@ -5,6 +5,7 @@
 #include "scene_text.hpp"
 #include "scene_billboards.hpp"
 #include "../three_d/billboard_math.hpp"
+#include "../three_d/detail/cpu_profile.hpp"
 
 #include <algorithm>
 #include <array>
@@ -78,6 +79,7 @@ namespace sdk {
       uint32_t document_index = 0;
       Entity entity{};
       Transform3D transform{};
+      Transform3D render_transform{};
       MeshRenderer3D mesh{};
       Camera3D camera{};
       Light3D light{};
@@ -100,6 +102,7 @@ namespace sdk {
       uint32_t joint_a_document = scene_end, joint_b_document = scene_end;
       Entity parent_entity{}, joint_a_entity{}, joint_b_entity{};
       Affine3D world{}, published_parent{}, physics_matrix{};
+      Affine3D render_world{};
       Vec3D physics_scale{1, 1, 1};
       Transform3D published_transform{};
       RigidBody3D applied_body{};
@@ -147,6 +150,18 @@ namespace sdk {
         if(renderer) for(const auto &draw : billboards) { Error3D error; renderer->destroy(draw.handle,error); }
       }
     };
+    bool prepared_entity_slot_less(Entity entity, uint16_t slot) { return entity.index() < slot; }
+    // Prepared membership is checked over live component rows, not every
+    // reserved World slot. Direct field edits are still validated separately.
+    struct PreparedEntityCheck {
+      const std::vector<Entity> &entities;
+      bool unknown = false;
+      template<class T> void operator()(Entity entity, const T &) {
+        if(unknown) return;
+        const auto found = std::lower_bound(entities.begin(), entities.end(), entity.index(), prepared_entity_slot_less);
+        unknown = found == entities.end() || found->index() != entity.index() || found->generation() != entity.generation();
+      }
+    };
     bool fail_scene(SceneError &error, const SceneDocument &doc, const SceneObject *object, const char *message) {
       const auto path = object && object->source < doc.sources().size() ? doc.sources()[object->source].path :
                         doc.sources().empty() ? "" : doc.sources().front().path;
@@ -169,12 +184,19 @@ namespace sdk {
           present = true;
           for(auto f = component.first_field; f != scene_end; f = doc.field(f).next) {
             const auto &field = doc.field(f);
+            const auto invalid_field = [&] {
+              char message[128];
+              std::snprintf(message, sizeof(message), "%s.%s: invalid 3D component field or incompatible registry", name, metadata->fields[field.field].name);
+              return fail_scene(error, doc, &source, message);
+            };
             const auto *destination = find_field(*native, metadata->fields[field.field].name);
             if(!destination || destination->type != metadata->fields[field.field].type)
-              return fail_scene(error, doc, &source, "invalid 3D component field or incompatible registry");
-            if(destination->type != FieldType::Entity &&
-               !parse_value(destination->type, field.value, reinterpret_cast<char *>(&out) + destination->offset))
-              return fail_scene(error, doc, &source, "invalid 3D component field or incompatible registry");
+              return invalid_field();
+            if(destination->type == FieldType::String && !field.value[0])
+              *(reinterpret_cast<char *>(&out) + destination->offset) = '\0';
+            else if(destination->type != FieldType::Entity &&
+                    !parse_value(destination->type, field.value, reinterpret_cast<char *>(&out) + destination->offset))
+              return invalid_field();
           }
         }
         return true;
@@ -238,6 +260,7 @@ namespace sdk {
          (!object.has_rigid_body || object.rigid_body.mode != 2))
         return fail_scene(error, doc, &source, "Motion3D with a collider requires a kinematic RigidBody3D");
       const char *reason = object.has_transform ? validate_transform3d(object.transform) : nullptr;
+      if(!reason && object.has_mesh) reason = validate_mesh_renderer3d(object.mesh);
       if(!reason && object.has_camera) reason = validate_camera3d(object.camera);
       if(!reason && object.has_light) reason = validate_light3d(object.light);
       if(!reason && object.has_motion) reason = validate_motion3d(object.motion);
@@ -254,11 +277,13 @@ namespace sdk {
         return fail_scene(error, doc, &source, "visible MeshRenderer3D requires a .mesh.json asset");
       return true;
     }
-    bool world_camera(const Object3D &object,Camera3DValue &value) noexcept {
-      if(to_camera3d_value(object.transform,object.camera,value)) return false;
+    bool world_camera(const Object3D &object,Camera3DValue &value,bool rendering=false) noexcept {
+      const auto &pose=rendering?object.render_transform:object.transform;
+      const auto &world=rendering?object.render_world:object.world;
+      if(to_camera3d_value(pose,object.camera,value)) return false;
       if(object.parent_object==scene_end) return true;
-      auto forward=affine3d_vector(object.world,{0,0,-1});
-      auto up=affine3d_vector(object.world,{0,1,0});
+      auto forward=affine3d_vector(world,{0,0,-1});
+      auto up=affine3d_vector(world,{0,1,0});
       const float length=std::hypot(forward.x,forward.y,forward.z);
       if(!std::isfinite(length) || length==0) return false;
       forward={forward.x/length,forward.y/length,forward.z/length};
@@ -266,16 +291,18 @@ namespace sdk {
       up={up.x-forward.x*along,up.y-forward.y*along,up.z-forward.z*along};
       const float up_length=std::hypot(up.x,up.y,up.z);
       if(!std::isfinite(up_length) || up_length<=.000001f) return false;
-      value.position={object.world.m[3],object.world.m[7],object.world.m[11]};
+      value.position={world.m[3],world.m[7],world.m[11]};
       value.target={value.position.x+forward.x,value.position.y+forward.y,value.position.z+forward.z};
       value.up={up.x/up_length,up.y/up_length,up.z/up_length};
       return true;
     }
-    bool world_light(const Object3D &object,Light3DValue &value) noexcept {
-      if(to_light3d_value(object.transform,object.light,value)) return false;
+    bool world_light(const Object3D &object,Light3DValue &value,bool rendering=false) noexcept {
+      const auto &pose=rendering?object.render_transform:object.transform;
+      const auto &world=rendering?object.render_world:object.world;
+      if(to_light3d_value(pose,object.light,value)) return false;
       if(object.parent_object==scene_end) return true;
-      value.position={object.world.m[3],object.world.m[7],object.world.m[11]};
-      const auto direction=affine3d_vector(object.world,{0,0,-1});
+      value.position={world.m[3],world.m[7],world.m[11]};
+      const auto direction=affine3d_vector(world,{0,0,-1});
       const float length=std::hypot(direction.x,direction.y,direction.z);
       if(!std::isfinite(length) || length==0) return false;
       value.direction={direction.x/length,direction.y/length,direction.z/length};
@@ -719,6 +746,29 @@ namespace sdk {
     Scene3DStats statistics{};
     uint32_t clock = 0, remainder = 0;
     bool clock_seeded = false;
+    SceneTransformSampler3D render_sampler{};
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+    struct CpuProfile {
+      profile_detail::Totals update_total, update_sync_before, update_motion, update_sync_after, update_physics, update_billboards;
+      profile_detail::Totals render_values, render_sync, render_hierarchy;
+      uint64_t fixed_steps=0, motion_rows=0, enabled_motions=0;
+      ~CpuProfile() {
+        if(!profile_detail::enabled() || (!update_total.calls && !render_values.calls)) return;
+        std::fprintf(stderr,"blit3d-cpu: owner=Scene3D update_calls=%llu fixed_steps=%llu motion_rows=%llu enabled_motions=%llu\n",
+          static_cast<unsigned long long>(update_total.calls),static_cast<unsigned long long>(fixed_steps),
+          static_cast<unsigned long long>(motion_rows),static_cast<unsigned long long>(enabled_motions));
+        update_total.report("Scene3D","update_total");
+        update_sync_before.report("Scene3D","update_sync_before");
+        update_motion.report("Scene3D","update_motion");
+        update_sync_after.report("Scene3D","update_sync_after");
+        update_physics.report("Scene3D","update_physics");
+        update_billboards.report("Scene3D","update_billboards");
+        render_values.report("Scene3D","render_values");
+        render_sync.report("Scene3D","render_sync");
+        render_hierarchy.report("Scene3D","render_hierarchy");
+      }
+    } cpu_profile;
+#endif
 
     bool runtime_values(Prepared3D &state, Error3D &render_error) {
       const auto invalid=[&](const char *message,Error3D code=Error3D::InvalidHandle) {
@@ -778,7 +828,12 @@ namespace sdk {
             return invalid("Parent3D needs a live prepared Transform3D target",Error3D::InvalidTransform);
           object.parent_object=index;object.parent_entity=parent->parent;state.hierarchy_dirty=true;
         }
-        if(mesh) { object.mesh.visible=mesh->visible;object.mesh.cast_shadows=mesh->cast_shadows; }
+        if(mesh) {
+          if(const auto *reason=validate_mesh_renderer3d(*mesh)) return invalid(reason,Error3D::InvalidRenderOptions);
+          object.mesh.visible=mesh->visible;object.mesh.cast_shadows=mesh->cast_shadows;
+          object.mesh.lighting=mesh->lighting;object.mesh.texture_mapping=mesh->texture_mapping;object.mesh.double_sided=mesh->double_sided;
+          object.mesh.filter=mesh->filter;
+        }
         if(camera) object.camera=*camera;
         if(light) object.light=*light;
         if(motion) object.motion=*motion;
@@ -815,18 +870,53 @@ namespace sdk {
         if(motion && motion->enabled && collider && (!body || body->mode!=2))
           return invalid("Motion3D collider motion requires a kinematic RigidBody3D",Error3D::InvalidTransform);
       }
-      for(uint16_t index=0;index<world.capacity();++index) {
-        const auto entity=world.entity_at(index);
-        if(!entity || (!world.get<Transform3D>(entity) && !world.get<MeshRenderer3D>(entity) &&
-           !world.get<Camera3D>(entity) && !world.get<Light3D>(entity) && !world.get<Collider3D>(entity) &&
-           !world.get<Joint3D>(entity) && !world.get<Rope3D>(entity) && !world.get<BuoyancyZone3D>(entity) &&
-           !world.get<Sprite3D>(entity) && !world.get<Ui3D>(entity))) continue;
-        const auto found=std::lower_bound(state.entities.begin(),state.entities.end(),entity.index(),
-          [](Entity value,uint16_t slot){return value.index()<slot;});
-        if(found==state.entities.end() || found->index()!=entity.index() || found->generation()!=entity.generation())
-          return invalid("New 3D entity needs explicit reload/restore to prepare its resources");
-      }
+      PreparedEntityCheck membership{state.entities};
+      world.each<Transform3D>(membership);
+      world.each<MeshRenderer3D>(membership);
+      world.each<Camera3D>(membership);
+      world.each<Light3D>(membership);
+      world.each<Collider3D>(membership);
+      world.each<Joint3D>(membership);
+      world.each<Rope3D>(membership);
+      world.each<BuoyancyZone3D>(membership);
+      world.each<Sprite3D>(membership);
+      world.each<Ui3D>(membership);
+      if(membership.unknown)
+        return invalid("New 3D entity needs explicit reload/restore to prepare its resources");
       if(!hierarchy_values(state)) return invalid("Parent3D hierarchy has a cycle, dead parent or unrepresentable transform",Error3D::InvalidTransform);
+      return true;
+    }
+
+    bool render_values(Prepared3D &state,Error3D &render_error) {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+      profile_detail::Scope values_profile(cpu_profile.render_values);
+#endif
+      {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        profile_detail::Scope sync_profile(cpu_profile.render_sync);
+#endif
+      if(!runtime_values(state,render_error)) return false;
+      }
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+      profile_detail::Scope hierarchy_profile(cpu_profile.render_hierarchy);
+#endif
+      const bool sampled=state.runtime && render_sampler.sample && (!render_sampler.enabled || render_sampler.enabled(render_sampler.context));
+      const uint32_t time=sampled && render_sampler.time?render_sampler.time(render_sampler.context):0;
+      for(const auto index:state.hierarchy) {
+        auto &object=state.objects[index];
+        if(!object.alive) continue;
+        object.render_transform=object.transform;
+        if(sampled && object.has_transform && !render_sampler.sample(render_sampler.context,object.entity,time,object.render_transform)) {
+          render_error=Error3D::InvalidTransform;return false;
+        }
+        if(!sampled) {object.render_world=object.world;continue;}
+        Transform3DValue local;
+        if(object.has_transform && to_transform3d_value(object.render_transform,local)) {render_error=Error3D::InvalidTransform;return false;}
+        const auto parent=object.parent_object;
+        object.render_world=parent==scene_end?affine3d(local):affine3d_multiply(state.objects[parent].render_world,affine3d(local));
+        Affine3D inverse;
+        if(!affine3d_inverse(object.render_world,inverse)) {render_error=Error3D::InvalidTransform;return false;}
+      }
       return true;
     }
   };
@@ -838,6 +928,7 @@ namespace sdk {
   Scene3D::~Scene3D() = default;
   std::shared_ptr<Scene3DSession> Scene3D::session() const noexcept { return impl_->session; }
   const Scene3DConfig &Scene3D::config() const noexcept { return impl_->session->config; }
+  void Scene3D::set_render_transform_sampler(SceneTransformSampler3D sampler) noexcept {impl_->render_sampler=sampler;}
 
   bool Scene3D::prepare(const SceneDocument &doc, std::shared_ptr<ProjectAssets> assets, SceneError &error,
                         bool require_camera, const SceneDocument *catalogue, std::shared_ptr<const void> retained) {
@@ -962,7 +1053,8 @@ namespace sdk {
           if(!instance) return fail_scene(error, source_doc, &source, error_text(resource_error));
           state->draws.push_back({state->objects.size() - 1, instance});
           if(!state->renderer->set_transform(instance, transform, resource_error) ||
-             !state->renderer->set_material(instance, gpu_texture ? gpu_texture->handle : Texture3D{}, material ? material->color : Color3D{}, resource_error))
+             !state->renderer->set_material(instance, gpu_texture ? gpu_texture->handle : Texture3D{}, material ? material->color : Color3D{}, resource_error) ||
+             !state->renderer->set_render_options(instance,{object.mesh.lighting,object.mesh.texture_mapping,object.mesh.double_sided,object.mesh.filter},resource_error))
             return fail_scene(error, source_doc, &source, error_text(resource_error));
         }
         return true;
@@ -1079,10 +1171,10 @@ namespace sdk {
     if(!state || document_index>=state->document_objects.size()) return false;
     const auto index=state->document_objects[document_index];
     Error3D error;
-    if(index==scene_end || !impl_->runtime_values(*state,error)) return false;
+    if(index==scene_end || !impl_->render_values(*state,error)) return false;
     const auto &object=state->objects[index];
     if(!object.alive || !object.has_transform) return false;
-    output=object.world;return true;
+    output=object.render_world;return true;
   }
 
   bool Scene3D::parent_transform(uint32_t document_index,Affine3D &output) const noexcept {
@@ -1090,10 +1182,10 @@ namespace sdk {
     if(!state || document_index>=state->document_objects.size()) return false;
     const auto index=state->document_objects[document_index];
     Error3D error;
-    if(index==scene_end || !impl_->runtime_values(*state,error)) return false;
+    if(index==scene_end || !impl_->render_values(*state,error)) return false;
     const auto &object=state->objects[index];
     if(!object.alive || !object.has_transform) return false;
-    output=object.parent_object==scene_end?Affine3D{}:state->objects[object.parent_object].world;return true;
+    output=object.parent_object==scene_end?Affine3D{}:state->objects[object.parent_object].render_world;return true;
   }
 
   Physics3D *Scene3D::physics() noexcept {return impl_->active?impl_->active->physics.get():nullptr;}
@@ -1105,14 +1197,14 @@ namespace sdk {
   }
   bool Scene3D::billboard_corners(uint32_t document_index,SceneBillboardKind3D kind,const Camera3DValue &camera,Vec3D *output) const noexcept {
     auto *state=impl_->staged?impl_->staged.get():impl_->active.get();Error3D error;
-    if(!state || document_index>=state->document_objects.size() || !impl_->runtime_values(*state,error)) return false;
+    if(!state || document_index>=state->document_objects.size() || !impl_->render_values(*state,error)) return false;
     const auto index=state->document_objects[document_index];if(index==scene_end) return false;
     const auto &object=state->objects[index];if(!object.alive) return false;
     const auto draw_index=kind==SceneBillboardKind3D::Ui?object.ui_draw:object.sprite_draw;
     if(draw_index==scene_end) return false;
     const auto &draw=state->billboards[draw_index];
     const auto value=draw.sprite?detail::sprite_billboard(object.sprite,draw):detail::ui_billboard(object.ui,draw);
-    return billboard_corners3d(object.world,value,camera,output);
+    return billboard_corners3d(object.render_world,value,camera,output);
   }
 
   bool Scene3D::pick(const Camera3DValue &camera,float x,float y,uint16_t width,uint16_t height,
@@ -1122,7 +1214,7 @@ namespace sdk {
       error=Error3D::InvalidCamera;return false;
     }
     auto *state=impl_->active.get();
-    if(!state || !impl_->runtime_values(*state,error)) return false;
+    if(!state || !impl_->render_values(*state,error)) return false;
     const double ray_depth=billboard_detail::dot(direction,forward);
     if(ray_depth<=0) return false;
     const double near_distance=camera.near_plane/ray_depth,far_distance=camera.far_plane/ray_depth;
@@ -1137,29 +1229,33 @@ namespace sdk {
       const auto local_origin=affine3d_point(inverse,origin),local_direction=affine3d_vector(inverse,direction);
       for(const auto &primitive:asset.primitives) for(size_t i=0;i<primitive.indices.size();i+=3) {
         float distance,u,v;
-        if(ray_triangle3d(local_origin,local_direction,asset.vertices[primitive.indices[i]].position,
-             asset.vertices[primitive.indices[i+1]].position,asset.vertices[primitive.indices[i+2]].position,distance,u,v))
+        const auto a=asset.vertices[primitive.indices[i]].position;
+        const auto b=asset.vertices[primitive.indices[i+1]].position;
+        const auto c=asset.vertices[primitive.indices[i+2]].position;
+        if(!object.mesh.double_sided && billboard_detail::dot(billboard_detail::cross(billboard_detail::sub(b,a),billboard_detail::sub(c,a)),local_direction)>=0) continue;
+        if(ray_triangle3d(local_origin,local_direction,a,b,c,distance,u,v))
           accept(distance,object,u,v,false);
       }
     };
     for(const auto &object:state->objects)
-      if(object.alive && object.has_mesh && object.mesh.visible && object.mesh_asset) mesh_hit(*object.mesh_asset,object.world,object);
+      if(object.alive && object.has_mesh && object.mesh.visible && object.mesh_asset) mesh_hit(*object.mesh_asset,object.render_world,object);
     for(const auto &draw:state->billboards) {
       const auto &object=state->objects[draw.object];if(!object.alive) continue;
       const auto value=draw.sprite?detail::sprite_billboard(object.sprite,draw):detail::ui_billboard(object.ui,draw);
-      if(!value.visible || !value.opacity) continue;
-      Vec3D corners[4];if(!billboard_corners3d(object.world,value,camera,corners)) {error=Error3D::InvalidTransform;return false;}
+      if(!value.visible || !value.opacity || value.clip_bottom == 1) continue;
+      Vec3D corners[4];if(!billboard_corners3d(object.render_world,value,camera,corners)) {error=Error3D::InvalidTransform;return false;}
       const auto &texture=draw.sprite?draw.sprite->texture:draw.panel->texture();
       for(unsigned triangle=0;triangle<2;++triangle) {
         float distance,u,v;
         if(!ray_triangle3d(origin,direction,corners[0],corners[triangle?2:1],corners[triangle?3:2],distance,u,v)) continue;
         const float tx=triangle?u:u+v,ty=triangle?1-u-v:1-v;
         const float source_u=value.flip_x?1-tx:tx;
+        const float source_v=ty*(1-value.clip_bottom);
         const auto px=value.source_x+std::min<unsigned>(value.source_width-1,unsigned(std::max(0.f,source_u)*value.source_width));
-        const auto py=value.source_y+std::min<unsigned>(value.source_height-1,unsigned(std::max(0.f,ty)*value.source_height));
+        const auto py=value.source_y+std::min<unsigned>(value.source_height-1,unsigned(std::max(0.f,source_v)*value.source_height));
         const unsigned alpha=(unsigned(texture.alpha[size_t(py)*texture.width+px])*value.opacity+127)/255;
         if(!alpha || (value.blend==BillboardBlend3D::Cutout && alpha<value.alpha_cutoff)) continue;
-        accept(distance,object,tx,ty,bool(draw.panel));
+        accept(distance,object,tx,source_v,bool(draw.panel));
       }
     }
     // Rope segments are opaque meshes too; they must not permit clicks through them.
@@ -1183,7 +1279,7 @@ namespace sdk {
 
   Ui3DAction Scene3D::pointer(const Camera3DValue &camera,float x,float y,uint16_t width,uint16_t height,bool down,Error3D &error) {
     error=Error3D::None;if(!impl_->active) return {};
-    auto &state=*impl_->active;if(!impl_->runtime_values(state,error)) return {};
+    auto &state=*impl_->active;if(!impl_->render_values(state,error)) return {};
     ScenePick3D hit;bool picked=false;
     if(x>=0 && y>=0 && x<width && y<height) {
       picked=pick(camera,x,y,width,height,hit,error);if(error!=Error3D::None) return {};
@@ -1217,12 +1313,12 @@ namespace sdk {
 
   Ui3DAction Scene3D::pointer(float x,float y,bool down,Error3D &error) {
     error=Error3D::None;if(!impl_->active) return {};
-    auto &state=*impl_->active;if(!impl_->runtime_values(state,error)) return {};
+    auto &state=*impl_->active;if(!impl_->render_values(state,error)) return {};
     bool have_ui=false;for(const auto &draw:state.billboards) have_ui|=bool(draw.panel);
     if(!have_ui) return {};
     Camera3DValue camera;bool found=false;
     for(const auto &object:state.objects) if(object.alive && object.has_camera && object.camera.active) {
-      if(found || !world_camera(object,camera)) {error=Error3D::InvalidCamera;return {};}
+      if(found || !world_camera(object,camera,true)) {error=Error3D::InvalidCamera;return {};}
       found=true;
     }
     if(!found) {error=Error3D::InvalidCamera;return {};}
@@ -1266,7 +1362,7 @@ namespace sdk {
       return true;
     }
     auto &state = *impl_->active;
-    if(!impl_->runtime_values(state, error)) return false;
+    if(!impl_->render_values(state, error)) return false;
     Camera3DValue camera;
     bool have_camera = false;
     Light3DValue directional;
@@ -1280,7 +1376,7 @@ namespace sdk {
       if(object.has_transform && validate_transform3d(object.transform)) { error = Error3D::InvalidTransform; return false; }
       if(object.has_camera) {
         Camera3DValue value;
-        if(!world_camera(object,value)) { error = Error3D::InvalidCamera; return false; }
+        if(!world_camera(object,value,true)) { error = Error3D::InvalidCamera; return false; }
         if(object.camera.active) {
           if(have_camera) { error = Error3D::InvalidCamera; return false; }
           camera = value; have_camera = true;
@@ -1288,7 +1384,7 @@ namespace sdk {
       }
       if(object.has_light) {
         Light3DValue value;
-        if(!world_light(object,value)) { error = Error3D::InvalidLight; return false; }
+        if(!world_light(object,value,true)) { error = Error3D::InvalidLight; return false; }
         if(!value.enabled) continue;
         if(value.kind == 0) {
           if(have_directional) { error = Error3D::InvalidLight; return false; }
@@ -1315,10 +1411,11 @@ namespace sdk {
       if(!object.alive || !object.mesh.visible) continue;
       if(object.parent_object==scene_end) {
         Transform3DValue transform;
-        if(to_transform3d_value(object.transform,transform)) {error=Error3D::InvalidTransform;return false;}
+        if(to_transform3d_value(object.render_transform,transform)) {error=Error3D::InvalidTransform;return false;}
         if(!state.renderer->set_transform(draw.instance,transform,error)) return false;
-      } else if(!state.renderer->set_affine_transform(draw.instance,object.world,error)) return false;
-      if(!state.renderer->set_cast_shadows(draw.instance,object.mesh.cast_shadows,error)) return false;
+      } else if(!state.renderer->set_affine_transform(draw.instance,object.render_world,error)) return false;
+      if(!state.renderer->set_cast_shadows(draw.instance,object.mesh.cast_shadows,error) ||
+         !state.renderer->set_render_options(draw.instance,{object.mesh.lighting,object.mesh.texture_mapping,object.mesh.double_sided,object.mesh.filter},error)) return false;
       state.selected.push_back(draw.instance);
     }
     for(const auto &draw:state.rope_draws) {
@@ -1353,7 +1450,7 @@ namespace sdk {
         if(!state.renderer->update_texture(draw.texture,{pixels.pixels.data(),pixels.width,pixels.height,pixels.alpha.data()},error)) return false;
         draw.texture_dirty=false;
       }
-      if(!state.renderer->set_billboard(draw.handle,object.world,value,error)) return false;
+      if(!state.renderer->set_billboard(draw.handle,object.render_world,value,error)) return false;
       state.selected_billboards.push_back(draw.handle);
     }
     return state.renderer->render_scene(surface,state.selected.data(),state.selected.size(),state.selected_billboards.data(),state.selected_billboards.size(),error);
@@ -1366,6 +1463,10 @@ namespace sdk {
     impl_->statistics.last_update_steps = 0;
   }
   void Scene3D::update(uint32_t simulation_time) {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+    profile_detail::Scope update_profile(impl_->cpu_profile.update_total);
+    const bool profiling=profile_detail::enabled();
+#endif
     impl_->statistics.last_update_steps = 0;
     if(!impl_->clock_seeded) { reset_clock(simulation_time); return; }
     const uint32_t elapsed = simulation_time - impl_->clock;
@@ -1383,9 +1484,25 @@ namespace sdk {
     Error3D validation_error;
     constexpr double radians = 3.14159265358979323846 / 180.0;
     for(uint32_t step = 0; step < steps; ++step) {
-      if(!impl_->runtime_values(state,validation_error)) return;
+      {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        profile_detail::Scope sync_profile(impl_->cpu_profile.update_sync_before);
+#endif
+        if(!impl_->runtime_values(state,validation_error)) return;
+      }
+      bool motion_changed=false;
+      {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        profile_detail::Scope motion_profile(impl_->cpu_profile.update_motion);
+#endif
       world.each<Transform3D, Motion3D>([&](Entity, Transform3D &transform, Motion3D &motion) {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        if(profiling) ++impl_->cpu_profile.motion_rows;
+#endif
         if(!motion.enabled) return;
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        if(profiling) ++impl_->cpu_profile.enabled_motions;
+#endif
         const char *reason = validate_transform3d(transform);
         if(!reason) reason = validate_motion3d(motion);
         if(reason) { detail::scene_error(impl_->error, {}, 0, reason); return; }
@@ -1408,13 +1525,38 @@ namespace sdk {
           normalize_quaternion3d(next.rotation_x, next.rotation_y, next.rotation_z, next.rotation_w);
         }
         if(const auto *invalid = validate_transform3d(next)) detail::scene_error(impl_->error, {}, 0, invalid);
-        else transform = next;
+        else {
+          motion_changed|=!same_transform(transform,next);
+          transform=next;
+        }
       });
-      if(!impl_->runtime_values(state,validation_error) || !simulate_physics(state,impl_->error)) return;
+      }
+      // The motion loop only writes transforms. Keep the first full poll on
+      // every step for direct component edits, but repeat it only after a change.
+      if(motion_changed) {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        profile_detail::Scope sync_profile(impl_->cpu_profile.update_sync_after);
+#endif
+        if(!impl_->runtime_values(state,validation_error)) return;
+      }
+      {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        profile_detail::Scope physics_profile(impl_->cpu_profile.update_physics);
+#endif
+        if(!simulate_physics(state,impl_->error)) return;
+      }
+      {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        profile_detail::Scope billboard_profile(impl_->cpu_profile.update_billboards);
+#endif
       for(auto &draw:state.billboards) if(draw.sprite && state.objects[draw.object].alive) {
         draw.elapsed+=10;
         draw.cell=draw.clip?detail::sprite_clip_cell_at(*draw.clip,draw.elapsed,draw.timing):0;
       }
+      }
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+      if(profiling) ++impl_->cpu_profile.fixed_steps;
+#endif
       ++impl_->statistics.last_update_steps;
     }
   }

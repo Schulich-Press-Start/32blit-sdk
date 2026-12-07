@@ -113,6 +113,7 @@ namespace editor {
         load_sprite("offset_y", sdk::FieldType::Float, &marker.sprite.offset_y);
         load_sprite("layer", sdk::FieldType::Int32, &marker.sprite.layer);
         load_sprite("flip_x", sdk::FieldType::Bool, &marker.sprite.flip_x);
+        load_sprite("clip_bottom", sdk::FieldType::Float, &marker.sprite.clip_bottom);
       }
       markers_.push_back(marker);
     }
@@ -253,13 +254,17 @@ namespace editor {
       const unsigned columns = image.width / asset.frame_width;
       const unsigned cell = clip == asset.clips.end() ? 0 : clip->second.frames.front().cell;
       if(!columns || cell / columns >= image.height / asset.frame_height) return {};
+      if(!std::isfinite(m.sprite.clip_bottom) || m.sprite.clip_bottom < 0 || m.sprite.clip_bottom > 1) return {};
+      const unsigned visible_height = asset.frame_height -
+        static_cast<unsigned>(std::floor(double(asset.frame_height) * m.sprite.clip_bottom));
+      if(!visible_height) return {};
       const double x = pos.x + m.sprite.offset_x * zoom_, y = pos.y + m.sprite.offset_y * zoom_;
       const auto sx = cell % columns * asset.frame_width, sy = cell / columns * asset.frame_height;
       auto u0 = float(sx) / image.width, u1 = float(sx + asset.frame_width) / image.width;
       if(m.sprite.flip_x) std::swap(u0, u1);
       return {reinterpret_cast<ImTextureID>(image.texture.get()),
-              {float(x), float(y)}, {float(x + asset.frame_width * zoom_), float(y + asset.frame_height * zoom_)},
-              {u0, float(sy) / image.height}, {u1, float(sy + asset.frame_height) / image.height}};
+              {float(x), float(y)}, {float(x + asset.frame_width * zoom_), float(y + visible_height * zoom_)},
+              {u0, float(sy) / image.height}, {u1, float(sy + visible_height) / image.height}};
     };
     const auto in_frame = [&](const SpriteFrame &frame) {
       return frame.texture && frame.min.x < bottom.x && frame.max.x > top.x &&

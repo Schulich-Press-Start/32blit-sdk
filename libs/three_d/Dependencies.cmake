@@ -78,13 +78,36 @@ endif()
 if(NOT blit3d_shader_hash STREQUAL blit3d_shader_patched_hash)
     message(FATAL_ERROR "Blit3D requires the pinned Pip3D Textured.hpp or its exact versioned 32blit lighting patch; found SHA256=${blit3d_shader_hash}")
 endif()
-set(blit3d_patched_include "${CMAKE_CURRENT_BINARY_DIR}/private/pip3d")
+# Compose adaptations in staging; only changed final bytes reach compiler inputs.
+set(blit3d_patched_include "${CMAKE_CURRENT_BINARY_DIR}/private/pip3d-staging")
 file(MAKE_DIRECTORY "${blit3d_patched_include}/Rendering/Pipeline/Rasterizer")
+configure_file("${CMAKE_CURRENT_LIST_DIR}/raster_math.hpp"
+    "${blit3d_patched_include}/BlitRasterMath.hpp" COPYONLY)
 
 # Projection stays independent of the fixed framebuffer/raster/band profile.
 include("${CMAKE_CURRENT_LIST_DIR}/ProjectionAspect498ceee4.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/MeshProjection498ceee4.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/AffineTransform498ceee4.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/Physics498ceee4.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/Billboard498ceee4.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/TexturedSpan498ceee4.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/RasterSafety498ceee4.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/DirectionalShadow498ceee4.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/ThreadState498ceee4.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/RenderModes498ceee4.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/MeshFilter498ceee4.cmake")
+
+set(blit3d_final_include "${CMAKE_CURRENT_BINARY_DIR}/private/pip3d")
+file(GLOB_RECURSE blit3d_overlay_files RELATIVE "${blit3d_patched_include}"
+    "${blit3d_patched_include}/*")
+foreach(relative IN LISTS blit3d_overlay_files)
+    get_filename_component(directory "${blit3d_final_include}/${relative}" DIRECTORY)
+    file(MAKE_DIRECTORY "${directory}")
+    configure_file("${blit3d_patched_include}/${relative}"
+        "${blit3d_final_include}/${relative}" COPYONLY)
+endforeach()
+foreach(variable IN ITEMS blit3d_physics_world_source blit3d_mesh_draw_cache_source blit3d_mesh_pipeline_source)
+    string(REPLACE "${blit3d_patched_include}/" "${blit3d_final_include}/"
+        ${variable} "${${variable}}")
+endforeach()
+set(blit3d_patched_include "${blit3d_final_include}")

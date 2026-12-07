@@ -4,6 +4,9 @@ enable_testing()
 find_package(32BLIT CONFIG REQUIRED COMPONENTS Scene ThreeD
     HINTS ENV 32BLIT_DIR PATHS "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../Scene3D.cmake")
+if(NOT TARGET BlitGameScene)
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_BINARY_DIR}/scene-runtime")
+endif()
 blit_scene_3d_targets()
 include("${CMAKE_CURRENT_SOURCE_DIR}/../UiScreen.cmake")
 blit_ui_screen_target()
@@ -41,3 +44,26 @@ target_link_libraries(obj_import_test PRIVATE BlitObjImport GTest::gtest_main)
 set_target_properties(obj_import_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 include(GoogleTest)
 gtest_discover_tests(obj_import_test DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+# Fixed-step hooks and render cadence use the actual engine without a display HAL.
+add_executable(update_hooks_test ../../../32blit/engine/update_hooks_test.cpp "${surface_api}")
+target_link_libraries(update_hooks_test PRIVATE BlitEngine GTest::gtest_main)
+set_target_properties(update_hooks_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+gtest_discover_tests(update_hooks_test DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+add_executable(render_timing_test ../../../32blit/engine/render_timing_test.cpp)
+target_link_libraries(render_timing_test PRIVATE BlitEngine GTest::gtest_main)
+set_target_properties(render_timing_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+gtest_discover_tests(render_timing_test DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+add_executable(motion_interpolation_test motion_interpolation_test.cpp
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../world/three_d_components.cpp")
+target_link_libraries(motion_interpolation_test PRIVATE BlitWorld)
+set_target_properties(motion_interpolation_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME GameScene.MotionPoses COMMAND motion_interpolation_test)
+
+add_executable(game_scene_motion_test game_scene_motion_test.cpp ${components})
+target_link_libraries(game_scene_motion_test PRIVATE BlitGameScene3D)
+set_target_properties(game_scene_motion_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME GameScene.MotionRuntime COMMAND game_scene_motion_test)
+set_tests_properties(GameScene.MotionPoses GameScene.MotionRuntime PROPERTIES TIMEOUT 30)

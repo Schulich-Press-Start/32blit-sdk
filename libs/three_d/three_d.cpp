@@ -1,3 +1,12 @@
+#ifndef BLIT3D_RENDER_THREADS
+#define BLIT3D_RENDER_THREADS 1
+#endif
+#if BLIT3D_RENDER_THREADS != 1 && BLIT3D_RENDER_THREADS != 2
+#error BLIT3D_RENDER_THREADS must be 1 or 2
+#endif
+#ifndef BLIT3D_RENDER_WORKER_CPU
+#define BLIT3D_RENDER_WORKER_CPU -1
+#endif
 #include "three_d.hpp"
 #include "affine_3d.hpp"
 #include "billboard_math.hpp"
@@ -14,6 +23,15 @@
 #include <cstring>
 #include <limits>
 #include <new>
+#if BLIT3D_RENDER_THREADS == 2
+#include "detail/render_worker.hpp"
+#endif
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+#include "detail/cpu_profile.hpp"
+#ifdef __linux__
+#include <sched.h>
+#endif
+#endif
 
 namespace {
 // Native buffers/counts are 32-bit, but raster spans/display coordinates are
@@ -27,9 +45,9 @@ static_assert(pip3D::SCREEN_BAND_COUNT > 0 && pip3D::SCREEN_BAND_COUNT <= 32 &&
               pip3D::SCREEN_HEIGHT % pip3D::SCREEN_BAND_COUNT == 0 && pip3D::SCREEN_BAND_HEIGHT >= 9);
 std::atomic<bool> session_active{false};
 uint64_t next_owner=1; // Accessed only while session_active holds exclusive creation rights.
-size_t aligned_live=0;
-blit::Surface* output=nullptr;
-bool output_error=false, display_configured=false;
+std::atomic<size_t> aligned_live{0};
+BLIT3D_RENDER_LOCAL blit::Surface* output=nullptr;
+BLIT3D_RENDER_LOCAL bool output_error=false, display_configured=false;
 struct AlignmentHeader { void* raw; size_t bytes; };
 uint16_t swap_channels(uint16_t p) { return uint16_t(((p&31u)<<11)|(p&0x7e0u)|((p>>11)&31u)); }
 class SurfaceDisplay final : public pipcore::Display {
@@ -63,12 +81,12 @@ public:
   if(!bytes || (align&(align-1)) || bytes>std::numeric_limits<size_t>::max()-align-sizeof(AlignmentHeader)) return nullptr;
   auto* raw=std::malloc(bytes+align-1+sizeof(AlignmentHeader)); if(!raw) return nullptr;
   auto address=(reinterpret_cast<uintptr_t>(raw)+sizeof(AlignmentHeader)+align-1)&~uintptr_t(align-1);
-  auto* header=reinterpret_cast<AlignmentHeader*>(address)-1;*header={raw,bytes};aligned_live+=bytes;
+  auto* header=reinterpret_cast<AlignmentHeader*>(address)-1;*header={raw,bytes};aligned_live.fetch_add(bytes,std::memory_order_relaxed);
   return reinterpret_cast<void*>(address);
  }
  void freeAligned(void* pointer) noexcept override {
   if(!pointer) return;
-  auto header=*(reinterpret_cast<AlignmentHeader*>(pointer)-1);aligned_live-=header.bytes;std::free(header.raw);
+  auto header=*(reinterpret_cast<AlignmentHeader*>(pointer)-1);aligned_live.fetch_sub(header.bytes,std::memory_order_relaxed);std::free(header.raw);
  }
  bool configDisplay(const pipcore::DisplayConfig& cfg) noexcept override {
   display_configured=cfg.width==pip3D::SCREEN_HEIGHT && cfg.height==pip3D::SCREEN_WIDTH && !cfg.swap;return display_configured;
@@ -93,7 +111,7 @@ bool same(const sdk::Camera3DValue& a,const sdk::Camera3DValue& b) {
 class OwnedMesh final : public pip3D::Mesh {
 public:
  OwnedMesh(const pip3D::Vertex* v,uint32_t vc,const pip3D::Face16* f,uint32_t fc,float extent)
-  :Mesh(FromInterleavedTag{},v,vc,f,fc,false,true,true) { autoScale(extent*2);ensureBounds();setCastShadows(false); }
+  :Mesh(FromInterleavedTag{},v,vc,f,fc,false,true,true) { autoScale(extent*2);pip3D::Vector3 half_extents;getLocalExtents(half_extents);(void)maxChunkPosCount();(void)maxChunkAttrCount();setCastShadows(false); }
  ~OwnedMesh()=default;
 };
 template<class T> struct Slot {
@@ -132,12 +150,14 @@ bool prepare_billboard(BillboardResource& resource,TextureResource& texture,
                        const sdk::Camera3DValue& camera,pip3D::Renderer& renderer,PreparedBillboard& result) {
  result.count=0;result.resource=&resource;result.texture=&texture;
  const auto& value=resource.value;
- if(!value.visible||!value.opacity) return true;
+ if(!value.visible||!value.opacity||value.clip_bottom==1) return true;
  sdk::Vec3D corners[4];if(!sdk::billboard_corners3d(resource.affine,value,camera,corners)) return false;
  const float* m=renderer.getViewProjMatrix().m;
  const double tw=texture.width,th=texture.height;
  const double left=value.source_x/tw,right=(value.source_x+(value.source_width?value.source_width:texture.width))/tw;
- const double top=value.source_y/th,bottom=(value.source_y+(value.source_height?value.source_height:texture.height))/th;
+ const double top=value.source_y/th;
+ double bottom=(value.source_y+(value.source_height?value.source_height:texture.height))/th;
+ if(value.clip_bottom>0) bottom+=(top-bottom)*double(value.clip_bottom);
  const double uv_u[4]={value.flip_x?right:left,value.flip_x?left:right,value.flip_x?left:right,value.flip_x?right:left};
  const double uv_v[4]={bottom,bottom,top,top};
  BillboardVertex polygon[10],next[10];unsigned count=4;result.center_depth=0;
@@ -185,10 +205,17 @@ bool prepare_billboard(BillboardResource& resource,TextureResource& texture,
  result.count=uint8_t(count);
  result.light_r=value.color.r/255.0f;result.light_g=value.color.g/255.0f;result.light_b=value.color.b/255.0f;
  if(value.lit) {
-  auto normal=sdk::billboard_detail::cross(sdk::billboard_detail::sub(corners[1],corners[0]),sdk::billboard_detail::sub(corners[3],corners[0]));
+  // Cropping must not move the original surface's lighting sample or normal.
+  sdk::Vec3D original_corners[4];const sdk::Vec3D* lighting_corners=corners;
+  if(value.clip_bottom>0) {
+   auto original=value;original.clip_bottom=0;
+   if(!sdk::billboard_corners3d(resource.affine,original,camera,original_corners)) return false;
+   lighting_corners=original_corners;
+  }
+  auto normal=sdk::billboard_detail::cross(sdk::billboard_detail::sub(lighting_corners[1],lighting_corners[0]),sdk::billboard_detail::sub(lighting_corners[3],lighting_corners[0]));
   if(!sdk::billboard_detail::normalize(normal)) return false;
   const auto mid=[](float a,float b) { return float((double(a)+double(b))/2); };
-  const sdk::Vec3D center{mid(corners[0].x,corners[2].x),mid(corners[0].y,corners[2].y),mid(corners[0].z,corners[2].z)};
+  const sdk::Vec3D center{mid(lighting_corners[0].x,lighting_corners[2].x),mid(lighting_corners[0].y,lighting_corners[2].y),mid(lighting_corners[0].z,lighting_corners[2].z)};
   auto view=sdk::billboard_detail::sub(camera.position,center);
   if(!sdk::billboard_detail::normalize(view)) {
    view=sdk::billboard_detail::sub(camera.position,camera.target);
@@ -216,16 +243,29 @@ void draw_billboard(const PreparedBillboard& prepared,pip3D::Renderer& renderer,
    texture.texture,mode,0,value.opacity,false,renderer.getFrameBuffer(),&renderer.getZBuffer(),config,
    texture.alpha.get(),value.alpha_cutoff,value.source_x,value.source_y,
    value.source_width?value.source_width:texture.width,value.source_height?value.source_height:texture.height,
-   value.filter==sdk::BillboardFilter3D::PixelArt);
+   value.filter==sdk::TextureFilter3D::PixelArt);
  }
 }
 struct InstanceResource {
  pip3D::MeshInstance instance;sdk::Mesh3D mesh;sdk::Texture3D texture;
+#if BLIT3D_RENDER_THREADS == 2
+ pip3D::MeshInstance worker_instance;
+#endif
+ template<class F> void for_each_instance(F&& f) {
+  f(instance);
+#if BLIT3D_RENDER_THREADS == 2
+  f(worker_instance);
+#endif
+ }
  sdk::Transform3DValue transform{};bool transform_set=false;
  sdk::Affine3D affine{};bool affine_set=false;
  bool cast_shadows=false;
  std::unique_ptr<pip3D::Vector3[]> shadow_world,shadow_projected;
+ std::unique_ptr<pip3D::ShadowRenderer::GroundShadowVertex[]> shadow_screen;
+ std::unique_ptr<pip3D::ShadowRenderer::GroundShadowTriangle[]> shadow_triangles;
+ uint32_t shadow_triangle_count=0;
  uint32_t shadow_world_version=0;
+ uint32_t shadow_bands=0;
  uint64_t shadow_projection_version=0;
 };
 template<class T> void retire(Slot<T>& slot) {
@@ -246,17 +286,23 @@ const char* error_text(Error3D e) noexcept {
   case Error3D::InvalidCamera:return "invalid perspective camera";case Error3D::InvalidLight:return "invalid light";
   case Error3D::InvalidSurface:return "destination must be an aligned SDK RGB565 Surface matching the compiled profile";
   case Error3D::OutOfMemory:return "3D allocation failed";
+  case Error3D::InvalidRenderOptions:return "invalid mesh render options";
  }
  return "unknown 3D error";
 }
 struct Renderer3D::Impl {
  pip3D::Renderer renderer;
+#if BLIT3D_RENDER_THREADS == 2
+ pip3D::Renderer worker_renderer;
+ std::unique_ptr<pip3D::BandCullItem[]> worker_bands;
+ render_detail::RenderWorker worker;
+ bool worker_output_error=false;
+#endif
  Config3D config;
  uint64_t owner;
  std::unique_ptr<Slot<OwnedMesh>[]> meshes;
  std::unique_ptr<Slot<TextureResource>[]> textures;
  std::unique_ptr<Slot<InstanceResource>[]> instances;
- std::unique_ptr<InstanceResource*[]> visible;
  std::unique_ptr<InstanceResource*[]> casters;
  std::unique_ptr<Slot<BillboardResource>[]> billboards;
  std::unique_ptr<PreparedBillboard[]> prepared_billboards;
@@ -270,7 +316,128 @@ struct Renderer3D::Impl {
  pip3D::Light shadow_light{};
  pip3D::ShadowSettings shadow_settings{};
  struct PointCache { Vec3D position{};Color3D color{};float range=0,intensity=0;bool set=false; } points[4];
+ struct Frame {
+  blit::Surface* destination=nullptr;
+  size_t visible_count=0,caster_count=0,billboard_count=0,alpha_count=0;
+ } frame;
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+ struct Profile {
+  const bool active=profile_detail::enabled();
+  profile_detail::Totals total,validation,setup,instance_cull_prepare,billboard_prepare;
+  profile_detail::Totals owner_lane,worker_lane,worker_submit,worker_start_latency,owner_wait;
+  profile_detail::Totals bands[pip3D::SCREEN_BAND_COUNT];
+  uint64_t frames=0,visible_instances=0,shadow_casters=0,visible_billboards=0,submit_wall=0;
+  struct Scope {
+   profile_detail::Totals* totals;
+   profile_detail::Stamp begin;
+   Scope(bool active,profile_detail::Totals& target):totals(active?&target:nullptr),begin(active?profile_detail::mark():profile_detail::Stamp{}) {}
+   ~Scope() { finish(); }
+   void finish() {
+    if(totals) { totals->add(begin,profile_detail::mark());totals=nullptr; }
+   }
+  };
+  struct Placement {
+   int first=-1,last=-1;
+   uint64_t samples=0,changes=0,cpus=0;
+   void sample() {
+#ifdef __linux__
+    const int cpu=sched_getcpu();
+    if(cpu<0) return;
+    if(!samples) first=cpu;
+    else if(cpu!=last) ++changes;
+    last=cpu;++samples;
+    if(cpu<64) cpus|=uint64_t(1)<<cpu;
+#endif
+   }
+   void report(const char* lane) const {
+    std::fprintf(stderr,"blit3d-cpu: owner=renderer stage=placement lane=%s samples=%llu first_cpu=%d last_cpu=%d observed_cpu_mask=%llx sample_cpu_changes=%llu\n",
+     lane,static_cast<unsigned long long>(samples),first,last,static_cast<unsigned long long>(cpus),static_cast<unsigned long long>(changes));
+   }
+  } owner_placement,worker_placement;
+  void report() const {
+   if(!active) return;
+   std::fprintf(stderr,"blit3d-cpu: owner=renderer stage=config attempts=%llu frames=%llu lanes=%d bands=%d band_height=%d owner_bands=%d worker_bands=%d worker_cpu_policy=%d visible_instances=%llu shadow_casters=%llu visible_billboards=%llu wait_includes_worker_execution=1\n",
+    static_cast<unsigned long long>(total.calls),static_cast<unsigned long long>(frames),BLIT3D_RENDER_THREADS,pip3D::SCREEN_BAND_COUNT,pip3D::SCREEN_BAND_HEIGHT,
+    (pip3D::SCREEN_BAND_COUNT+BLIT3D_RENDER_THREADS-1)/BLIT3D_RENDER_THREADS,
+    BLIT3D_RENDER_THREADS==2?pip3D::SCREEN_BAND_COUNT/2:0,BLIT3D_RENDER_WORKER_CPU,
+    static_cast<unsigned long long>(visible_instances),static_cast<unsigned long long>(shadow_casters),static_cast<unsigned long long>(visible_billboards));
+   total.report("renderer","total");validation.report("renderer","validation");setup.report("renderer","setup");
+   instance_cull_prepare.report("renderer","instance_cull_prepare");billboard_prepare.report("renderer","billboard_prepare");
+   owner_lane.report("renderer","owner_lane");worker_lane.report("renderer","worker_lane");
+   worker_submit.report("renderer","worker_submit");worker_start_latency.report("renderer","worker_start_latency");
+   owner_wait.report("renderer","owner_wait");owner_placement.report("owner");
+   for(int band=0;band<pip3D::SCREEN_BAND_COUNT;++band) {
+    char stage[16];std::snprintf(stage,sizeof(stage),"band_%d",band);
+    bands[band].report("renderer",stage);
+   }
+#if BLIT3D_RENDER_THREADS == 2
+   worker_placement.report("worker");
+#endif
+  }
+ } profile;
+#endif
  Impl(const Config3D& c,uint64_t id):config(c),owner(id) {}
+ ~Impl() {
+#if BLIT3D_RENDER_THREADS == 2
+  worker.stop();
+#endif
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+  profile.report();
+#endif
+ }
+ template<class F> void for_each_renderer(F&& f) {
+  f(renderer);
+#if BLIT3D_RENDER_THREADS == 2
+  f(worker_renderer);
+#endif
+ }
+ bool initialize_renderer(pip3D::Renderer& target) {
+  if(!target.init(pip3D::DisplayConfig(pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT))) return false;
+  target.setClearColor(color(config.clear_color));target.setShadowsEnabled(false);target.setCloudsEnabled(false);
+  target.setSkyboxEnabled(false);target.setSunEnabled(false);target.setShadingMode(pip3D::SHADING_GOURAUD);
+  target.setDeferredLightingEnabled(false);target.setBackfaceCullingEnabled(false);target.setAmbientScale(0.65f);
+  target.clearPointLights();for(int i=0;i<4;++i) target.addPointLight({0,0,0},pip3D::Color::WHITE,1,0);
+  target.syncPointLightsForward();return true;
+ }
+ bool draw_bands(pip3D::Renderer& target,const pip3D::BandCullItem* items,int first_band) {
+  const pip3D::DisplayConfig shadow_config(pip3D::SCREEN_WIDTH,pip3D::SCREEN_BAND_HEIGHT);
+  output=frame.destination;output_error=false;
+  for(int band=first_band;band<pip3D::SCREEN_BAND_COUNT;band+=BLIT3D_RENDER_THREADS) {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+   Profile::Scope band_profile(profile.active,profile.bands[band]);
+#endif
+   if(band) target.beginFrameBand(band);
+   target.fillSkyGradient();
+   target.drawBandInstances(band,items,frame.visible_count);
+   for(size_t i=0;i<frame.caster_count;++i) {
+    const auto* resource=casters[i];
+    if(!(resource->shadow_bands&(uint32_t(1)<<band))) continue;
+    pip3D::ShadowRenderer::drawGroundMeshShadow(resource->shadow_triangles.get(),resource->shadow_triangle_count,
+      shadow_settings,target.getViewport(),target.getFrameBuffer(),target.getZBuffer(),shadow_config);
+   }
+   for(size_t i=0;i<frame.billboard_count;++i)
+    if(prepared_billboards[i].resource->value.blend==BillboardBlend3D::Cutout)
+     draw_billboard(prepared_billboards[i],target,band,camera.near_plane);
+   for(size_t i=0;i<frame.alpha_count;++i) draw_billboard(*alpha_order[i],target,band,camera.near_plane);
+   target.endFrameBand(band);
+  }
+  output=nullptr;return !output_error;
+ }
+#if BLIT3D_RENDER_THREADS == 2
+ static void draw_worker(void* context) noexcept {
+  auto& self=*static_cast<Impl*>(context);
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+  Profile::Scope lane(self.profile.active,self.profile.worker_lane);
+  if(self.profile.active) {
+   self.profile.worker_start_latency.add_wall(self.profile.submit_wall,lane.begin.wall);
+   self.profile.worker_placement.sample();
+  }
+#endif
+  display_configured=true;
+  self.worker_renderer.beginFrameBand(0);
+  self.worker_output_error=!self.draw_bands(self.worker_renderer,self.worker_bands.get(),1);
+ }
+#endif
  template<class T> bool valid(const Handle3D& h,const Slot<T>* slots,uint16_t count) const {
   return h.owner==owner && h.generation && h.slot<count && slots[h.slot].object && slots[h.slot].generation==h.generation;
  }
@@ -279,21 +446,24 @@ struct Renderer3D::Impl {
   return -1;
  }
  Handle3D handle(uint16_t slot,uint32_t generation) const { return {owner,generation,slot}; }
- bool initialize() {
+ bool initialize(Error3D& error) {
+  error=Error3D::OutOfMemory;
   meshes.reset(new(std::nothrow) Slot<OwnedMesh>[config.max_meshes]);textures.reset(new(std::nothrow) Slot<TextureResource>[config.max_textures]);
   instances.reset(new(std::nothrow) Slot<InstanceResource>[config.max_instances]);
-  visible.reset(new(std::nothrow) InstanceResource*[config.max_instances]);bands.reset(new(std::nothrow) pip3D::BandCullItem[config.max_instances]);
+  bands.reset(new(std::nothrow) pip3D::BandCullItem[config.max_instances]);
   billboards.reset(new(std::nothrow) Slot<BillboardResource>[config.max_billboards]);
   prepared_billboards.reset(new(std::nothrow) PreparedBillboard[config.max_billboards]);
   alpha_order.reset(new(std::nothrow) PreparedBillboard*[config.max_billboards]);
   casters.reset(new(std::nothrow) InstanceResource*[config.max_instances]);
-  if(!meshes||!textures||!instances||!visible||!bands||!billboards||!prepared_billboards||!alpha_order||!casters) return false;
-  if(!renderer.init(pip3D::DisplayConfig(pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT))) return false;
-  renderer.setClearColor(color(config.clear_color));renderer.setShadowsEnabled(false);renderer.setCloudsEnabled(false);
-  renderer.setSkyboxEnabled(false);renderer.setSunEnabled(false);renderer.setShadingMode(pip3D::SHADING_GOURAUD);
-  renderer.setDeferredLightingEnabled(false);renderer.setBackfaceCullingEnabled(false);renderer.setAmbientScale(0.65f);
-  renderer.clearPointLights();for(int i=0;i<4;++i) renderer.addPointLight({0,0,0},pip3D::Color::WHITE,1,0);
-  renderer.syncPointLightsForward();return true;
+  if(!meshes||!textures||!instances||!bands||!billboards||!prepared_billboards||!alpha_order||!casters) return false;
+  if(!initialize_renderer(renderer)) return false;
+#if BLIT3D_RENDER_THREADS == 2
+  worker_bands.reset(new(std::nothrow) pip3D::BandCullItem[config.max_instances]);
+  if(!worker_bands||!initialize_renderer(worker_renderer)) return false;
+  if(!worker.start(BLIT3D_RENDER_WORKER_CPU))
+   return fail(error,BLIT3D_RENDER_WORKER_CPU<0?Error3D::OutOfMemory:Error3D::InvalidConfig);
+#endif
+  return true;
  }
 };
 Renderer3D::Renderer3D()=default;
@@ -309,7 +479,9 @@ std::unique_ptr<Renderer3D> Renderer3D::create(const Config3D& config,Error3D& e
 #endif
   std::unique_ptr<Renderer3D> result(new(std::nothrow) Renderer3D);if(!result) {error=Error3D::OutOfMemory;return nullptr;}
   result->impl_.reset(new(std::nothrow) Impl(config,next_owner++));guard.held=false;
-  if(!result->impl_||!result->impl_->initialize()) {error=Error3D::OutOfMemory;return nullptr;}
+  if(!result->impl_) {error=Error3D::OutOfMemory;return nullptr;}
+  if(!result->impl_->initialize(error)) return nullptr;
+  error=Error3D::None;
   return result;
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
  } catch(const std::bad_alloc&) {error=Error3D::OutOfMemory;return nullptr;}
@@ -340,10 +512,10 @@ Mesh3D Renderer3D::create_mesh(const Mesh3DView& view,Error3D& error) {
    vertices[i]=pip3D::Vertex(int16_t(std::lround(v.position.x/extent*32767)),int16_t(std::lround(v.position.y/extent*32767)),int16_t(std::lround(v.position.z/extent*32767)),pip3D::packNormalRaw(v.normal.x,v.normal.y,v.normal.z),v.u,v.v);
   }
   for(size_t i=0;i<view.index_count/3;++i) faces[i]=pip3D::Face16(uint16_t(view.indices[i*3]),uint16_t(view.indices[i*3+1]),uint16_t(view.indices[i*3+2]));
-  const auto before=aligned_live;
+  const auto before=aligned_live.load(std::memory_order_relaxed);
   std::unique_ptr<OwnedMesh> mesh(new(std::nothrow) OwnedMesh(vertices.get(),uint32_t(view.vertex_count),faces.get(),uint32_t(view.index_count/3),extent));
   if(!mesh||!mesh->numChunks()||!mesh->numVertices()) {error=Error3D::OutOfMemory;return {};}
-  const auto bytes=aligned_live-before;
+  const auto bytes=aligned_live.load(std::memory_order_relaxed)-before;
   if(bytes>impl_->config.resource_budget_bytes-impl_->resource_bytes) {error=Error3D::ResourceBudgetExceeded;return {};}
   auto& slot=impl_->meshes[index];slot.bytes=bytes;slot.object=std::move(mesh);impl_->resource_bytes+=bytes;
   return {impl_->handle(uint16_t(index),slot.generation)};
@@ -367,6 +539,7 @@ Texture3D Renderer3D::create_texture(const Texture3DView& view,Error3D& error) {
  }
  for(size_t i=0;i<pixels;++i) texture->pixels[i]=swap_channels(view.pixels[i]);
  texture->width=view.width;texture->height=view.height;
+ texture->texture.explicitHeight=true;
  texture->texture.data=texture->pixels.get();
  while((1u<<texture->texture.shiftU)<view.width) ++texture->texture.shiftU;
  while((1u<<texture->texture.shiftV)<view.height) ++texture->texture.shiftV;
@@ -419,14 +592,27 @@ Instance3D Renderer3D::create_instance(Mesh3D mesh,Texture3D texture,Error3D& er
  if(!impl_->valid(mesh.value,impl_->meshes.get(),impl_->config.max_meshes)||(!empty_texture && !impl_->valid(texture.value,impl_->textures.get(),impl_->config.max_textures))) {error=Error3D::InvalidHandle;return {};}
  const int index=impl_->empty(impl_->instances.get(),impl_->config.max_instances);if(index<0) {error=Error3D::CapacityExceeded;return {};}
  std::unique_ptr<InstanceResource> instance(new(std::nothrow) InstanceResource);if(!instance) {error=Error3D::OutOfMemory;return {};}
- instance->mesh=mesh;instance->texture=texture;auto* geometry=impl_->meshes[mesh.value.slot].object.get();instance->instance.setMesh(geometry);
- const bool merged=geometry->numVertices()<=256 && geometry->numAttrs()<=256;
- if(!instance->instance.drawCache().ensureCapacity(uint16_t(merged?geometry->numVertices():geometry->maxChunkPosCount()),uint16_t(merged?geometry->numAttrs():geometry->maxChunkAttrCount()),true)||!instance->instance.chunkBandCache().ensure(uint16_t(geometry->numChunks()))) {error=Error3D::OutOfMemory;return {};}
+ instance->mesh=mesh;instance->texture=texture;auto* geometry=impl_->meshes[mesh.value.slot].object.get();
+ const auto* material=texture?&impl_->textures[texture.value.slot].object->texture:nullptr;
+ const bool full_window=geometry->numVertices()>0 && geometry->numVertices()<=UINT16_MAX && geometry->numAttrs()<=UINT16_MAX;
+ bool cache_ready=true;
+ instance->for_each_instance([&](pip3D::MeshInstance& target) {
+  target.setMesh(geometry);target.setTextureOverride(material);
+  target.setShadingOverride(pip3D::SHADING_GOURAUD);target.setDoubleSided(true);
+  if(!target.drawCache().ensureCapacity(uint16_t(full_window?geometry->numVertices():geometry->maxChunkPosCount()),uint16_t(full_window?geometry->numAttrs():geometry->maxChunkAttrCount()),true)||!target.chunkBandCache().ensure(uint16_t(geometry->numChunks()))) cache_ready=false;
+  // Reserve the chunk-prefix layout with the vertex storage during creation.
+  if(full_window && !target.drawCache().ensureMeshLayout(*geometry)) cache_ready=false;
+ });
+ if(!cache_ready) {error=Error3D::OutOfMemory;return {};}
  // Reserve full native chunk-position sums, not the 16-bit source vertex count.
- // These buffers remain staged while casting/settings are toggled at runtime.
+ // A face can produce four triangles after receiver and near clipping. These
+ // instance-owned caches are allocated once, outside the geometry/texture budget.
+ // They remain staged while casting/settings are toggled at runtime.
  instance->shadow_world.reset(new(std::nothrow) pip3D::Vector3[geometry->numVertices()]);
  instance->shadow_projected.reset(new(std::nothrow) pip3D::Vector3[geometry->numVertices()]);
- if(!instance->shadow_world||!instance->shadow_projected) {error=Error3D::OutOfMemory;return {};}
+ instance->shadow_screen.reset(new(std::nothrow) pip3D::ShadowRenderer::GroundShadowVertex[geometry->numVertices()]);
+ instance->shadow_triangles.reset(new(std::nothrow) pip3D::ShadowRenderer::GroundShadowTriangle[size_t(geometry->numFaces())*4]);
+ if(!instance->shadow_world||!instance->shadow_projected||!instance->shadow_screen||!instance->shadow_triangles) {error=Error3D::OutOfMemory;return {};}
  ++impl_->meshes[mesh.value.slot].references;if(texture) ++impl_->textures[texture.value.slot].references;
  auto& slot=impl_->instances[index];slot.object=std::move(instance);return {impl_->handle(uint16_t(index),slot.generation)};
 }
@@ -438,7 +624,24 @@ bool Renderer3D::set_material(Instance3D handle,Texture3D texture,Color3D tint,E
  if(instance.texture.value.owner==texture.value.owner&&instance.texture.value.generation==texture.value.generation&&instance.texture.value.slot==texture.value.slot&&instance.instance.color().rgb565==color(tint).rgb565) return true;
  if(instance.texture) --impl_->textures[instance.texture.value.slot].references;
  if(texture) ++impl_->textures[texture.value.slot].references;
- instance.texture=texture;instance.instance.setColor(color(tint));return true;
+ instance.texture=texture;
+ const auto* material=texture?&impl_->textures[texture.value.slot].object->texture:nullptr;
+ instance.for_each_instance([&](pip3D::MeshInstance& target) { target.setColor(color(tint));target.setTextureOverride(material); });return true;
+}
+bool Renderer3D::set_render_options(Instance3D handle,const MeshRenderOptions3D& options,Error3D& error) {
+ error=Error3D::None;
+ if(!impl_->valid(handle.value,impl_->instances.get(),impl_->config.max_instances)) return fail(error,Error3D::InvalidHandle);
+ if(uint32_t(options.lighting)>uint32_t(LightingMode3D::Gouraud)||uint32_t(options.texture_mapping)>uint32_t(TextureMapping3D::Affine)||
+    uint32_t(options.filter)>uint32_t(TextureFilter3D::PixelArt))
+  return fail(error,Error3D::InvalidRenderOptions);
+ const auto shading=options.lighting==LightingMode3D::Unlit?pip3D::SHADING_UNLIT:
+                    options.lighting==LightingMode3D::Flat?pip3D::SHADING_FLAT:pip3D::SHADING_GOURAUD;
+ impl_->instances[handle.value.slot].object->for_each_instance([&](pip3D::MeshInstance& target) {
+  target.setShadingOverride(shading);target.setDoubleSided(options.double_sided);
+  target.setAffineTextureMapping(options.texture_mapping==TextureMapping3D::Affine);
+  target.setPixelArtSampling(options.filter==TextureFilter3D::PixelArt);
+ });
+ return true;
 }
 bool Renderer3D::set_transform(Instance3D handle,const Transform3DValue& t,Error3D& error) {
  error=Error3D::None;if(!impl_->valid(handle.value,impl_->instances.get(),impl_->config.max_instances)) return fail(error,Error3D::InvalidHandle);
@@ -449,7 +652,7 @@ bool Renderer3D::set_transform(Instance3D handle,const Transform3DValue& t,Error
  if(magnitude==0) return fail(error,Error3D::InvalidTransform);
  const float x=t.rotation_x/magnitude,y=t.rotation_y/magnitude,z=t.rotation_z/magnitude,w=t.rotation_w/magnitude;
  const float inv=1.0f/std::sqrt(x*x+y*y+z*z+w*w);
- instance.instance.setTransform(vector(t.position),{x*inv,y*inv,z*inv,w*inv},vector(t.scale));
+ instance.for_each_instance([&](pip3D::MeshInstance& target) { target.setTransform(vector(t.position),{x*inv,y*inv,z*inv,w*inv},vector(t.scale)); });
  instance.transform=t;instance.transform_set=true;instance.affine_set=false;return true;
 }
 bool Renderer3D::set_affine_transform(Instance3D handle,const Affine3D& transform,Error3D& error) {
@@ -466,7 +669,7 @@ bool Renderer3D::set_affine_transform(Instance3D handle,const Affine3D& transfor
  pip3D::Matrix4x4 matrix;
  for(unsigned row=0;row<3;++row) for(unsigned column=0;column<4;++column) matrix.m[column*4+row]=m[row*4+column];
  matrix.m[3]=matrix.m[7]=matrix.m[11]=0;matrix.m[15]=1;
- instance.instance.setWorldMatrix(matrix);
+ instance.for_each_instance([&](pip3D::MeshInstance& target) { target.setWorldMatrix(matrix); });
  instance.affine=transform;instance.affine_set=true;instance.transform_set=false;
  return true;
 }
@@ -491,14 +694,16 @@ bool Renderer3D::set_camera(const Camera3DValue& c,Error3D& error) {
   const float horizontal_scale=(half_cos*(1.0f/half_sin))*inverse_aspect;
   if(!std::isfinite(inverse_aspect)||!(horizontal_scale>0)||!std::isfinite(horizontal_scale*horizontal_scale+1.0f)) return fail(error,Error3D::InvalidCamera);
  }
- auto& camera=impl_->renderer.getCamera();camera.position=vector(c.position);camera.setPerspective(c.fov_degrees,c.near_plane,c.far_plane);camera.lookAt(vector(c.target),vector(c.up));
- impl_->renderer.setProjectionAspectRatio(c.aspect_ratio);
+ impl_->for_each_renderer([&](pip3D::Renderer& target) {
+  auto& camera=target.getCamera();camera.position=vector(c.position);camera.setPerspective(c.fov_degrees,c.near_plane,c.far_plane);camera.lookAt(vector(c.target),vector(c.up));
+  target.setProjectionAspectRatio(c.aspect_ratio);
+ });
  impl_->camera=c;impl_->camera_set=true;return true;
 }
 bool Renderer3D::set_directional_light(Vec3D dir,Color3D tint,float intensity,Error3D& error) {
  error=Error3D::None;if(!bounded(dir)||vector(dir).lengthSquared()<1e-12f||!std::isfinite(intensity)||intensity<0||intensity>1000) return fail(error,Error3D::InvalidLight);
  if(impl_->directional_set&&same(impl_->directional,dir)&&same(impl_->directional_color,tint)&&impl_->directional_intensity==intensity) return true;
- impl_->renderer.setMainDirectionalLight(vector(dir),color(tint),intensity);impl_->renderer.syncPointLightsForward();
+ impl_->for_each_renderer([&](pip3D::Renderer& target) { target.setMainDirectionalLight(vector(dir),color(tint),intensity);target.syncPointLightsForward(); });
  impl_->shadow_light.direction=vector(dir);impl_->shadow_light.direction.normalize();
  impl_->shadow_light.type=pip3D::LIGHT_DIRECTIONAL;impl_->shadow_light.intensity=intensity;
  if(!impl_->directional_set||!same(impl_->directional,dir)) ++impl_->shadow_generation;
@@ -520,7 +725,7 @@ bool Renderer3D::set_point_light(uint8_t index,Vec3D pos,Color3D tint,float rang
  error=Error3D::None;if(index>=4||!bounded(pos)||!std::isfinite(range)||range<=0||range>1000000||!std::isfinite(intensity)||intensity<0||intensity>1000) return fail(error,Error3D::InvalidLight);
  auto& previous=impl_->points[index];
  if(previous.set&&same(previous.position,pos)&&same(previous.color,tint)&&previous.range==range&&previous.intensity==intensity) return true;
- impl_->renderer.setPointLight(index,vector(pos),color(tint),range,intensity);impl_->renderer.syncPointLightsForward();
+ impl_->for_each_renderer([&](pip3D::Renderer& target) { target.setPointLight(index,vector(pos),color(tint),range,intensity);target.syncPointLightsForward(); });
  previous={pos,tint,range,intensity,true};return true;
 }
 bool Renderer3D::destroy(Instance3D h,Error3D& error) {
@@ -545,6 +750,9 @@ bool Renderer3D::destroy(Texture3D h,Error3D& error) {
 }
 void Renderer3D::clear() noexcept {
  if(!impl_) return;
+#if BLIT3D_RENDER_THREADS == 2
+ impl_->worker.wait();
+#endif
  if(impl_->instances) for(uint16_t i=0;i<impl_->config.max_instances;++i) if(impl_->instances[i].object) retire(impl_->instances[i]);
  if(impl_->billboards) for(uint16_t i=0;i<impl_->config.max_billboards;++i) if(impl_->billboards[i].object) retire(impl_->billboards[i]);
  if(impl_->meshes) for(uint16_t i=0;i<impl_->config.max_meshes;++i) if(impl_->meshes[i].object) retire(impl_->meshes[i]);
@@ -563,6 +771,10 @@ bool Renderer3D::render_scene(blit::Surface& destination,const Instance3D* insta
 }
 bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instances,size_t size,
                              const Billboard3D* billboards,size_t billboard_size,bool all,Error3D& error) {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+ auto& profile=impl_->profile;
+ Impl::Profile::Scope total_profile(profile.active,profile.total),validation_profile(profile.active,profile.validation);
+#endif
  error=Error3D::None;
  if(!all) {
   if(size>impl_->config.max_instances||(!instances&&size)) return fail(error,Error3D::InvalidHandle);
@@ -573,12 +785,33 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
    if(!impl_->valid(billboards[i].value,impl_->billboards.get(),impl_->config.max_billboards)) return fail(error,Error3D::InvalidHandle);
  }
  if(!destination.data||destination.format!=blit::PixelFormat::RGB565||destination.pixel_stride!=2||destination.bounds.w!=render_width()||destination.bounds.h!=render_height()||destination.row_stride<size_t(render_width())*2||(reinterpret_cast<uintptr_t>(destination.data)&1)||(destination.row_stride&1)) return fail(error,Error3D::InvalidSurface);
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+ validation_profile.finish();
+ Impl::Profile::Scope setup_profile(profile.active,profile.setup);
+#endif
  size_t count=0,caster_count=0;impl_->renderer.beginFrameBand(0);
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+ setup_profile.finish();
+ Impl::Profile::Scope instances_profile(profile.active,profile.instance_cull_prepare);
+#endif
  const auto prepare_instance=[&](InstanceResource* resource) {
   auto* instance=&resource->instance;
   // Source culling cannot reject a caster whose ground projection is visible.
-  if(resource->cast_shadows&&impl_->shadows.enabled) impl_->casters[caster_count++]=resource;
-  if(impl_->renderer.buildPreparedBandCullList(&instance,1,impl_->bands.get()+count)) impl_->visible[count++]=resource;
+  if(resource->cast_shadows&&impl_->shadows.enabled) {
+   resource->shadow_bands=pip3D::ShadowRenderer::groundMeshShadowBands(resource->instance,impl_->shadow_light,
+    impl_->shadow_settings,impl_->renderer.getCamera(),impl_->renderer.getViewProjMatrix(),impl_->renderer.getViewport(),
+    resource->shadow_world.get(),resource->shadow_projected.get(),resource->shadow_world_version,
+    resource->shadow_projection_version,impl_->shadow_generation,resource->shadow_screen.get(),
+    resource->shadow_triangles.get(),resource->shadow_triangle_count);
+   if(resource->shadow_bands) impl_->casters[caster_count++]=resource;
+  }
+  if(impl_->renderer.buildPreparedBandCullList(&instance,1,impl_->bands.get()+count)) {
+#if BLIT3D_RENDER_THREADS == 2
+   const auto& item=impl_->bands[count];
+   impl_->worker_bands[count]={&resource->worker_instance,item.minY,item.maxY,item.zEye,item.radiusPixels};
+#endif
+   ++count;
+  }
  };
  if(all) {
   for(uint16_t i=0;i<impl_->config.max_instances;++i)
@@ -586,7 +819,10 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  } else {
   for(size_t i=0;i<size;++i) prepare_instance(impl_->instances[instances[i].value.slot].object.get());
  }
- const auto visible_count=count;
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+ instances_profile.finish();
+ Impl::Profile::Scope billboards_profile(profile.active,profile.billboard_prepare);
+#endif
  size_t billboard_count=0,alpha_count=0;
  const auto prepare_sprite=[&](BillboardResource* resource) {
   auto& prepared=impl_->prepared_billboards[billboard_count];
@@ -608,31 +844,46 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
   if(a->center_depth!=b->center_depth) return a->center_depth>b->center_depth;
   return a->resource->texture.value.slot<b->resource->texture.value.slot;
  });
- const pip3D::DisplayConfig shadow_config(pip3D::SCREEN_WIDTH,pip3D::SCREEN_BAND_HEIGHT);
- output=&destination;output_error=false;
- for(int band=0;band<pip3D::SCREEN_BAND_COUNT;++band) {
-  if(band) impl_->renderer.beginFrameBand(band);
-  impl_->renderer.fillSkyGradient();
-  for(size_t i=0;i<visible_count;++i) {
-   auto* resource=impl_->visible[i];
-   auto* mesh=impl_->meshes[resource->mesh.value.slot].object.get();mesh->setTexture(resource->texture?&impl_->textures[resource->texture.value.slot].object->texture:nullptr);
-   impl_->renderer.drawBandInstances(band,impl_->bands.get()+i,1);
-  }
-  for(size_t i=0;i<caster_count;++i) {
-   auto* resource=impl_->casters[i];
-   pip3D::ShadowRenderer::drawGroundMeshShadow(resource->instance,impl_->shadow_light,impl_->shadow_settings,
-     impl_->renderer.getCamera(),impl_->renderer.getViewProjMatrix(),impl_->renderer.getViewport(),
-     impl_->renderer.getFrameBuffer(),impl_->renderer.getZBuffer(),shadow_config,
-     resource->shadow_world.get(),resource->shadow_projected.get(),resource->shadow_world_version,
-     resource->shadow_projection_version,impl_->shadow_generation);
-  }
-  for(size_t i=0;i<billboard_count;++i)
-   if(impl_->prepared_billboards[i].resource->value.blend==BillboardBlend3D::Cutout)
-    draw_billboard(impl_->prepared_billboards[i],impl_->renderer,band,impl_->camera.near_plane);
-  for(size_t i=0;i<alpha_count;++i) draw_billboard(*impl_->alpha_order[i],impl_->renderer,band,impl_->camera.near_plane);
-  impl_->renderer.endFrameBand(band);
+ impl_->frame={&destination,count,caster_count,billboard_count,alpha_count};
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+ billboards_profile.finish();
+ if(profile.active) {
+  profile.visible_instances+=count;profile.shadow_casters+=caster_count;profile.visible_billboards+=billboard_count;
  }
- output=nullptr;if(output_error) return fail(error,Error3D::InvalidSurface);return true;
+#endif
+#if BLIT3D_RENDER_THREADS == 2
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+ Impl::Profile::Scope submit_profile(profile.active,profile.worker_submit);
+ if(profile.active) profile.submit_wall=submit_profile.begin.wall;
+#endif
+ impl_->worker.submit(&Impl::draw_worker,impl_.get());
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+ submit_profile.finish();
+#endif
+#endif
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+ Impl::Profile::Scope owner_profile(profile.active,profile.owner_lane);
+ if(profile.active) profile.owner_placement.sample();
+#endif
+ bool rendered=impl_->draw_bands(impl_->renderer,impl_->bands.get(),0);
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+ owner_profile.finish();
+#endif
+#if BLIT3D_RENDER_THREADS == 2
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+ Impl::Profile::Scope wait_profile(profile.active,profile.owner_wait);
+#endif
+ impl_->worker.wait();
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+ wait_profile.finish();
+#endif
+ rendered=rendered&&!impl_->worker_output_error;
+#endif
+ if(!rendered) return fail(error,Error3D::InvalidSurface);
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+ if(profile.active) ++profile.frames;
+#endif
+ return true;
 }
 Stats3D Renderer3D::stats() const noexcept {
  Stats3D result;result.resource_bytes=impl_->resource_bytes;

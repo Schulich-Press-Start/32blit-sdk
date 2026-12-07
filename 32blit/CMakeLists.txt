@@ -3,6 +3,8 @@ set(SOURCES
 	audio/mp3-stream.cpp
 	audio/wav-stream.cpp
 	engine/engine.cpp
+	engine/update_hooks.cpp
+	engine/render_timing.cpp
 	engine/file.cpp
 	engine/api.cpp
 	engine/input.cpp

@@ -3,6 +3,7 @@
 #include "process.hpp"
 #endif
 #include "../libs/world/render_profile.hpp"
+#include "../libs/world/render_settings.hpp"
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -38,14 +39,18 @@ namespace editor {
     const std::string &registry() const { return registry_; }
     const std::vector<std::string> &collision_categories() const { return collision_categories_; }
     sdk::RenderProfile3D render_profile3d() const { return render_profile_; }
+    sdk::RenderSettings render_settings() const { return render_settings_; }
     // Call only after saving/discarding authoring edits and stopping external processes.
     void set_render_profile3d(sdk::RenderProfile3D profile);
+    void set_render_settings(sdk::RenderSettings settings);
   private:
     void load_configuration(const nlohmann::json &config);
+    void save_render_configuration(const sdk::RenderProfile3D *profile, const sdk::RenderSettings *settings);
     std::filesystem::path root_;
     std::string name_, scene_, registry_, status_;
     std::vector<std::string> collision_categories_;
     sdk::RenderProfile3D render_profile_;
+    sdk::RenderSettings render_settings_;
 #ifndef __EMSCRIPTEN__
     enum class Phase { Idle, Configure, Build, Play, Dev };
     void configure();

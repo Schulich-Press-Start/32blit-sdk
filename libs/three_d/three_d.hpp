@@ -12,7 +12,8 @@ struct Affine3D;
 enum class Error3D : uint8_t {
   None, SessionActive, InvalidConfig, InvalidMesh, InvalidTexture,
   InvalidHandle, ResourceInUse, CapacityExceeded, ResourceBudgetExceeded,
-  InvalidTransform, InvalidCamera, InvalidLight, InvalidSurface, OutOfMemory
+  InvalidTransform, InvalidCamera, InvalidLight, InvalidSurface, OutOfMemory,
+  InvalidRenderOptions
 };
 const char* error_text(Error3D error) noexcept;
 struct Vec3D { float x=0, y=0, z=0; };
@@ -62,9 +63,17 @@ struct Mesh3D { Handle3D value{}; explicit operator bool() const noexcept { retu
 struct Texture3D { Handle3D value{}; explicit operator bool() const noexcept { return bool(value); } };
 struct Instance3D { Handle3D value{}; explicit operator bool() const noexcept { return bool(value); } };
 struct Billboard3D { Handle3D value{}; explicit operator bool() const noexcept { return bool(value); } };
+enum class LightingMode3D : uint32_t { Unlit=0, Flat=1, Gouraud=2 };
+enum class TextureMapping3D : uint32_t { Perspective=0, Affine=1 };
+enum class TextureFilter3D : uint32_t { Nearest=0, PixelArt=1 };
+struct MeshRenderOptions3D {
+  LightingMode3D lighting=LightingMode3D::Gouraud;
+  TextureMapping3D texture_mapping=TextureMapping3D::Perspective;
+  bool double_sided=true;
+  TextureFilter3D filter=TextureFilter3D::Nearest;
+};
 enum class BillboardMode3D : uint8_t { Fixed=0, AxialY=1, Camera=2 };
 enum class BillboardBlend3D : uint8_t { Cutout=0, Alpha=1 };
-enum class BillboardFilter3D : uint8_t { Nearest=0, PixelArt=1 };
 struct Billboard3DValue {
   BillboardMode3D mode=BillboardMode3D::AxialY;
   float width=1, height=1, pivot_x=.5f, pivot_y=0;
@@ -73,7 +82,8 @@ struct Billboard3DValue {
   uint8_t opacity=255, alpha_cutoff=128;
   BillboardBlend3D blend=BillboardBlend3D::Cutout;
   bool lit=false, visible=true, flip_x=false;
-  BillboardFilter3D filter=BillboardFilter3D::Nearest;
+  TextureFilter3D filter=TextureFilter3D::Nearest;
+  float clip_bottom=0; // Fraction of the original frame removed; top, scale and pivot stay fixed.
 };
 struct Config3D {
   uint16_t max_meshes=16, max_textures=16, max_instances=64;
@@ -114,6 +124,9 @@ public:
   bool update_texture(Texture3D texture, const Texture3DView& view, Error3D& error);
   /// An empty texture handle selects untextured geometry.
   bool set_material(Instance3D instance, Texture3D texture, Color3D color, Error3D& error);
+  /// Independent per-instance lighting, texture mapping and face culling; no allocation.
+  /// Invalid handles/options leave all prior state intact. Billboards are unaffected.
+  bool set_render_options(Instance3D instance, const MeshRenderOptions3D& options, Error3D& error);
   bool set_transform(Instance3D instance, const Transform3DValue& transform, Error3D& error);
   /// Full positive-determinant affine pose, including hierarchy shear; no allocation.
   bool set_affine_transform(Instance3D instance, const Affine3D& transform, Error3D& error);

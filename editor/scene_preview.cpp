@@ -20,6 +20,31 @@
 namespace editor {
   namespace fs = std::filesystem;
 
+  std::optional<uint32_t> pick_field_choice(const sdk::FieldInfo &field, const char *value, const char *label) {
+    uint32_t current = 0;
+    const bool known = sdk::parse_value(sdk::FieldType::UInt32, value, &current);
+    const auto *choice = known ? scene_field_choice(field, current) : nullptr;
+    std::optional<uint32_t> selected;
+    if(ImGui::BeginCombo(label, nullptr, ImGuiComboFlags_CustomPreview)) {
+      for(uint8_t i = 0; i < field.choice_count; ++i) {
+        const auto &entry = field.choices[i];
+        ImGui::PushID(i);
+        const auto position = ImGui::GetCursorScreenPos();
+        const bool active = known && current == entry.value;
+        if(ImGui::Selectable("##value", active, 0, {0, ImGui::GetTextLineHeight()})) selected = entry.value;
+        ImGui::GetWindowDrawList()->AddText(position, ImGui::GetColorU32(ImGuiCol_Text), entry.name);
+        if(active) ImGui::SetItemDefaultFocus();
+        ImGui::PopID();
+      }
+      ImGui::EndCombo();
+    }
+    if(ImGui::BeginComboPreview()) {
+      ImGui::TextUnformatted(choice ? choice->name : known ? value : "Choose value");
+      ImGui::EndComboPreview();
+    }
+    return selected;
+  }
+
   struct MapDocument {
     explicit MapDocument(fs::path path) : path(std::move(path)) {}
 
@@ -176,6 +201,17 @@ namespace editor {
     const sdk::FieldInfo *typed_field(const sdk::ComponentInfo &type, const char *name, sdk::FieldType kind) {
       const auto *field = sdk::find_field(type, name);
       return field && field->type == kind ? field : nullptr;
+    }
+
+    const char *field_default(const nlohmann::json &registry, const sdk::ComponentInfo &type,
+                              const sdk::FieldInfo &field, char (&buffer)[sdk::max_value_text]) {
+      if(const auto *value = exported_default(registry, type.name, field.name)) return value->c_str();
+      const auto *native = sdk::find_component(type.name);
+      const auto *native_field = native ? sdk::find_field(*native, field.name) : nullptr;
+      const auto *bytes = native ? static_cast<const char *>(sdk::builtin_component_defaults(*native)) : nullptr;
+      if(bytes && native_field && native_field->type == field.type &&
+         sdk::format_value(field.type, bytes + native_field->offset, buffer, sizeof(buffer)) >= 0) return buffer;
+      return nullptr;
     }
 
     struct DoorFields {
@@ -439,7 +475,7 @@ namespace editor {
       std::ifstream input(project.root() / fs::u8path(path));
       if(!input) throw std::runtime_error("Missing " + path + ". Build the project's component registry target and reload.");
       registry_ = nlohmann::json::parse(input);
-      type_count_ = read_scene_metadata(registry_, types_, fields_);
+      type_count_ = read_scene_metadata(registry_, types_, fields_, choices_);
       sdk::SceneDocument candidate(scene_authoring_limits(types_.data(), type_count_));
       SceneFiles files{project.root(), {}};
       sdk::SceneError error;
@@ -752,8 +788,17 @@ namespace editor {
           if(const auto choice = pick_collision_category(collision_categories_, draft.value.c_str()))
             draft.value = std::to_string(*choice);
         }
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 15);
-        ImGui::InputText("##initial value", &draft.value);
+        if(field.choice_count) {
+          if(const auto choice = pick_field_choice(field, draft.value.c_str())) draft.value = std::to_string(*choice);
+        } else if(field.type == sdk::FieldType::Bool) {
+          bool checked = false;
+          if(draft.value.empty()) draft.value = "false";
+          sdk::parse_value(field.type, draft.value.c_str(), &checked);
+          if(ImGui::Checkbox("##initial value", &checked)) draft.value = checked ? "true" : "false";
+        } else {
+          ImGui::SetNextItemWidth(ImGui::GetFontSize() * 15);
+          ImGui::InputText("##initial value", &draft.value);
+        }
         ImGui::Unindent();
       }
       ImGui::PopID();
@@ -887,11 +932,19 @@ namespace editor {
         const auto i = door.display_index(*type, position);
         const auto &field = type->fields[i];
         const bool door_picker = door.has(field);
+        char default_buffer[sdk::max_value_text];
         const auto *value = door_picker ? effective_door_value(&field) : local[i] ? local[i] : values[i];
+        if(!value && (field.choice_count || field.type == sdk::FieldType::Bool))
+          value = field_default(registry_, *type, field, default_buffer);
         const bool category = is_collision_category(*type, field);
         const char *text = value ? value : category ? "0" : "";
         ImGui::TextWrapped("%s: %s%s", field.name, value ? (*value ? value : "\"\"") : "Uses component default",
                           local[i] ? " (set here)" : values[i] ? " (inherited)" : value ? " (component default)" : "");
+        if(field.choice_count) {
+          uint32_t number;
+          if(sdk::parse_value(field.type, text, &number))
+            if(const auto *choice = scene_field_choice(field, number)) ImGui::TextDisabled("%s", choice->name);
+        }
         if(category)
           if(const auto *label = collision_category_label(collision_categories_, text)) ImGui::TextDisabled("%s", label);
         const auto picker = sprite_field(*type, field);
@@ -910,6 +963,16 @@ namespace editor {
             selection = category_value;
           }
         }
+        if(editable && field.choice_count) {
+          if(const auto choice = pick_field_choice(field, text)) {
+            category_value = std::to_string(*choice);
+            selection = category_value;
+          }
+        } else if(editable && field.type == sdk::FieldType::Bool) {
+          bool checked = false;
+          sdk::parse_value(field.type, text, &checked);
+          if(ImGui::Checkbox("##bool value", &checked)) selection = checked ? "true" : "false";
+        }
         if(!editable) { ImGui::PopID(); continue; }
         if(selection && (!local[i] || *selection != local[i])) {
           edit([&](auto &error) { return scene_.edit_field(index, id, i, &*selection, error); });
@@ -917,7 +980,8 @@ namespace editor {
           ImGui::PopID();
           return;
         }
-        if(ImGui::SmallButton(door_picker || picker != SpriteField::Other || category ? "Edit text" : "Edit")) {
+        if(ImGui::SmallButton(door_picker || picker != SpriteField::Other || category || field.choice_count ||
+                             field.type == sdk::FieldType::Bool ? "Edit text / Reset" : "Edit")) {
           draft_ = text;
           notice_.clear();
           ImGui::OpenPopup("Edit scene field");

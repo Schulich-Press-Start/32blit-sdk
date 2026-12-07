@@ -19,7 +19,7 @@ namespace sdk {
     bool render(blit::Surface &surface, Error3D &error) { return scene_.render(surface, error); }
     // SDK Update supplies an interval start; use the pause-aware endpoint from now().
     void update(uint32_t interval_start);
-    void reset_clock(uint32_t simulation_time) noexcept { scene_.reset_clock(simulation_time); }
+    void reset_clock(uint32_t simulation_time) noexcept { scene_.reset_clock(simulation_time); game_.reset_render_interpolation(); }
     Ui3DAction pointer(const blit::PointerState &, Error3D &);
 
   private:
@@ -47,5 +47,8 @@ namespace sdk {
     static bool preload(void *, const SceneDocument &, std::shared_ptr<ProjectAssets>, SceneError &,
                         std::shared_ptr<const void> &, size_t &);
     static void retain(void *, std::shared_ptr<const void> &, size_t &) noexcept;
+    static uint32_t render_time(const void *) noexcept;
+    static bool sample_transform(const void *, Entity, uint32_t, Transform3D &) noexcept;
+    static bool interpolation_enabled(const void *) noexcept;
   };
 }

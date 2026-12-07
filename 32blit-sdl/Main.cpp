@@ -179,10 +179,10 @@ void em_loop() {
 		handle_event(event);
 	}
 
-	blit_multiplayer->update();
-	blit_system->loop();
-	blit_renderer->update(blit_system);
-	blit_renderer->present();
+	if(blit_system->loop()) {
+		blit_renderer->update(blit_system);
+		blit_renderer->present();
+	}
 }
 #endif
 

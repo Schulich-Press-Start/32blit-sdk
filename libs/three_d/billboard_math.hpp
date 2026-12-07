@@ -25,14 +25,17 @@ inline bool camera_basis(const Camera3DValue& c,Vec3D& forward,Vec3D& right,Vec3
 }
 inline bool valid_value(const Billboard3DValue& v) noexcept {
   return uint8_t(v.mode)<=uint8_t(BillboardMode3D::Camera)&&uint8_t(v.blend)<=uint8_t(BillboardBlend3D::Alpha)&&
-    uint8_t(v.filter)<=uint8_t(BillboardFilter3D::PixelArt)&&
+    uint32_t(v.filter)<=uint32_t(TextureFilter3D::PixelArt)&&
     std::isfinite(v.width)&&v.width>0&&v.width<=1000000&&std::isfinite(v.height)&&v.height>0&&v.height<=1000000&&
-    std::isfinite(v.pivot_x)&&v.pivot_x>=0&&v.pivot_x<=1&&std::isfinite(v.pivot_y)&&v.pivot_y>=0&&v.pivot_y<=1;
+    std::isfinite(v.pivot_x)&&v.pivot_x>=0&&v.pivot_x<=1&&std::isfinite(v.pivot_y)&&v.pivot_y>=0&&v.pivot_y<=1&&
+    std::isfinite(v.clip_bottom)&&v.clip_bottom>=0&&v.clip_bottom<=1;
 }
 }
 
 // Bottom-left, bottom-right, top-right, top-left. Fixed retains hierarchy shear;
 // camera-facing modes retain the lengths of the affine's world X/Y columns.
+// Full clipping succeeds with bottom corners coincident with the top edge;
+// the resulting degenerate triangles cannot be hit by ray_triangle3d.
 inline bool billboard_corners3d(const Affine3D& pose,const Billboard3DValue& value,
                                const Camera3DValue& camera,Vec3D* out4) noexcept {
   if(!out4||!billboard_detail::valid_value(value)||!affine3d_finite(pose)) return false;
@@ -62,7 +65,10 @@ inline bool billboard_corners3d(const Affine3D& pose,const Billboard3DValue& val
   const float y[4]={-value.pivot_y*value.height,-value.pivot_y*value.height,(1-value.pivot_y)*value.height,(1-value.pivot_y)*value.height};
   Vec3D corners[4];
   for(unsigned i=0;i<4;++i) {
-    const double cx=x[i],cy=y[i];
+    const double cx=x[i];
+    const double cy=i<2&&value.clip_bottom>0
+      ? (value.clip_bottom==1?double(y[3]):double(y[i])+(double(y[3])-double(y[i]))*double(value.clip_bottom))
+      : double(y[i]);
     corners[i]={float(w(3)+double(right.x)*cx+double(up.x)*cy),
                 float(w(7)+double(right.y)*cx+double(up.y)*cy),
                 float(w(11)+double(right.z)*cx+double(up.z)*cy)};

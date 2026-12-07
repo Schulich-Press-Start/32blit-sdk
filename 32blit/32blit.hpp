@@ -12,6 +12,7 @@
 #include "engine/multiplayer.hpp"
 #include "engine/particle.hpp"
 #include "engine/profiler.hpp"
+#include "engine/render_timing.hpp"
 #include "engine/running_average.hpp"
 #include "engine/save.hpp"
 #include "engine/timer.hpp"

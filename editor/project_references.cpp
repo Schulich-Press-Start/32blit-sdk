@@ -25,7 +25,8 @@ std::set<std::filesystem::path> scene_3d_references(const std::filesystem::path 
     auto registry = *assets.json(manifest->value("registry", std::string("registry.json")), 1024 * 1024);
     SceneMetadataTypes types{};
     SceneMetadataFields fields{};
-    const auto count = read_scene_metadata(registry, types, fields);
+    SceneMetadataChoices choices;
+    const auto count = read_scene_metadata(registry, types, fields, choices);
     std::set<std::filesystem::path> references, visited_meshes, visited_materials;
     const auto material = [&](std::string_view name) {
         if(name.empty()) return;

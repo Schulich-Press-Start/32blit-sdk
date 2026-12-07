@@ -1,0 +1,79 @@
+#include "detail/render_worker.hpp"
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+using Pixels = std::array<uint16_t, 64 * 64>;
+struct Frame { Pixels* pixels; unsigned number; };
+void check(bool condition) {
+  if (!condition) { std::fputs("render worker frame mismatch\n", stderr); std::exit(1); }
+}
+uint16_t pixel(unsigned x, unsigned y, unsigned frame) {
+  return uint16_t(((x + frame) % 32 << 11) | ((y * 3 + frame) % 64 << 5) | ((x ^ y ^ frame) % 32));
+}
+void draw(void* context) {
+  const auto& frame = *static_cast<Frame*>(context);
+  for (unsigned y = 0; y < 64; ++y)
+    for (unsigned x = 0; x < 64; ++x)
+      (*frame.pixels)[y * 64 + x] = pixel(x, y, frame.number);
+}
+void expect(const Pixels& pixels, unsigned frame) {
+  for (unsigned y = 0; y < 64; ++y)
+    for (unsigned x = 0; x < 64; ++x)
+      check(pixels[y * 64 + x] == pixel(x, y, frame));
+}
+#ifdef __linux__
+void record_cpu(void* context) {
+  *static_cast<int*>(context)=sched_getcpu();
+}
+void affinity_policy() {
+  cpu_set_t allowed;
+  CPU_ZERO(&allowed);
+  check(sched_getaffinity(0,sizeof(allowed),&allowed)==0);
+  int cpu=0;
+  while(cpu<CPU_SETSIZE&&!CPU_ISSET(cpu,&allowed)) ++cpu;
+  check(cpu<CPU_SETSIZE);
+  sdk::render_detail::RenderWorker worker;
+  check(!worker.start(CPU_SETSIZE));
+  check(!worker.start(-2));
+  check(worker.start(cpu));
+  int actual=-1;
+  worker.submit(record_cpu,&actual);
+  worker.wait();
+  check(actual==cpu);
+  worker.stop();
+  check(worker.start());
+  worker.stop();
+}
+#endif
+}
+int main() {
+#ifdef __linux__
+  affinity_policy();
+#endif
+  Pixels pixels{};
+  sdk::render_detail::RenderWorker worker;
+  // Repeated frames exercise queued/running completion and visibility of writes.
+  for (unsigned cycle = 0; cycle < 3; ++cycle) {
+    check(worker.start());
+    for (unsigned number = 1; number <= 100; ++number) {
+      pixels.fill(0xa55a);
+      Frame frame{&pixels, number + cycle * 100};
+      worker.submit(draw, &frame);
+      worker.wait();
+      expect(pixels, frame.number);
+    }
+    worker.stop();
+  }
+  // Destruction must finish the last frame, not cancel it or leave a live thread.
+  Frame final{&pixels, 777};
+  {
+    sdk::render_detail::RenderWorker draining;
+    check(draining.start());
+    draining.submit(draw, &final);
+  }
+  expect(pixels, final.number);
+  std::puts("PASS: frame completion, persistent reuse, restart and shutdown drain");
+}

@@ -52,6 +52,29 @@ int main(int argc, char **argv) {
     }
     std::fputc('}', out);
   }
+  std::fputs("},\"choices\":{", out);
+  component_separator = "";
+  for(uint16_t i = 0; i < sdk::component_count(); ++i) {
+    const auto &info = *sdk::component_by_id(i);
+    bool opened = false;
+    for(uint8_t j = 0; j < info.field_count; ++j) {
+      const auto &field = info.fields[j];
+      if(!field.choice_count) continue;
+      if(!opened) {
+        std::fprintf(out, "%s\"%s\":{", component_separator, info.name);
+        component_separator = ",";
+      }
+      std::fprintf(out, "%s\"%s\":[", opened ? "," : "", field.name);
+      opened = true;
+      for(uint8_t k = 0; k < field.choice_count; ++k) {
+        std::fprintf(out, "%s{\"value\":%u,\"name\":", k ? "," : "", static_cast<unsigned>(field.choices[k].value));
+        write_json_string(out, field.choices[k].name);
+        std::fputc('}', out);
+      }
+      std::fputc(']', out);
+    }
+    if(opened) std::fputc('}', out);
+  }
   std::fputs("}}\n", out);
   const bool failed = std::ferror(out) != 0;
   return std::fclose(out) != 0 || failed;

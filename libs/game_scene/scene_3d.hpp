@@ -10,6 +10,7 @@
 
 namespace sdk {
   class ProjectAssets;
+  struct Transform3D;
   class Scene3DSession;
 
   struct Scene3DConfig {
@@ -46,6 +47,15 @@ namespace sdk {
     bool captured=false;
   };
 
+
+  /// Shared local-pose sampling for runtime rendering and picking. Authoring
+  /// views stay direct. A null clock passes time zero to the supplied sampler.
+  struct SceneTransformSampler3D {
+    const void *context = nullptr;
+    uint32_t (*time)(const void *) noexcept = nullptr;
+    bool (*sample)(const void *, Entity, uint32_t render_time, Transform3D &) noexcept = nullptr;
+    bool (*enabled)(const void *) noexcept = nullptr;
+  };
   /// No-HAL scene renderer. Shared sessions retain one renderer, while each view
   /// owns its selected instances and published scene independently.
   class Scene3D {
@@ -67,9 +77,11 @@ namespace sdk {
                  const SceneDocument *catalogue = nullptr, std::shared_ptr<const void> retained = {});
     void finish(bool success, const SceneRuntime *runtime = nullptr) noexcept;
     bool render(blit::Surface &, Error3D &, const Camera3DValue *navigation_camera = nullptr);
+    void set_render_transform_sampler(SceneTransformSampler3D) noexcept;
     /// Authoring-only transform preview; refuses runtime-bound worlds and performs no allocation/IO.
     bool preview_transform(uint32_t document_index, const Transform3DValue &, Error3D &) noexcept;
     /// Resolve prepared/runtime local hierarchy poses without allocation. Output stays unchanged on failure.
+    /// Runtime render samplers also apply here; simulation components and physics are never changed.
     bool world_transform(uint32_t document_index, Affine3D &output) const noexcept;
     bool parent_transform(uint32_t document_index, Affine3D &output) const noexcept;
     Physics3D *physics() noexcept;

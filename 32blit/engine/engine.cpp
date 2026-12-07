@@ -6,6 +6,7 @@
 #include "api_private.hpp"
 #include "timer.hpp"
 #include "tweening.hpp"
+#include "update_hooks.hpp"
 
 namespace blit {
 
@@ -118,6 +119,7 @@ namespace blit {
     if (api_data.tick_function_changed) {
       auto skipped_time = time - last_tick_time;
       last_tick_time = time;
+      detail::reset_fixed_update_clock();
 
       for (auto &timer : timers) {
         timer->started += skipped_time;
@@ -146,7 +148,11 @@ namespace blit {
       api_data.buttons.released = changed & last_state;
       last_state = api_data.buttons.state;
 
-      update(time - pending_update_time); // create fake timestamp that would have been accurate for the update event
+      // Keep the original interval-start timestamp supplied to game code.
+      const auto interval_start = time - pending_update_time;
+      detail::begin_fixed_update(interval_start, update_rate_ms);
+      update(interval_start);
+      detail::end_fixed_update(interval_start, update_rate_ms);
       pending_update_time -= update_rate_ms;
     }
 

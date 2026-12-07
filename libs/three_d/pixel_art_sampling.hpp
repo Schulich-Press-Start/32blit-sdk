@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 
 namespace sdk {
 namespace pixel_art_detail {
@@ -49,11 +50,8 @@ inline AxisSample sample_axis(float coordinate,float footprint,int minimum,int m
 // All weights and premultiplied channel sums use float. Output is straight
 // RGB565 and alpha, each rounded to the nearest integer (half upward).
 // Entirely transparent samples have canonical colour zero.
-inline Sample sample(const uint16_t* pixels,const uint8_t* alpha,uint16_t texture_width,
-                     int min_u,int min_v,int max_u,int max_v,float u,float v,
-                     float footprint_u,float footprint_v) noexcept {
-  const AxisSample x=sample_axis(u,footprint_u,min_u,max_u);
-  const AxisSample y=sample_axis(v,footprint_v,min_v,max_v);
+inline Sample sample_axes(const uint16_t* pixels,const uint8_t* alpha,uint16_t texture_width,
+                          AxisSample x,AxisSample y) noexcept {
   if(x.first==x.second&&y.first==y.second) {
     const std::size_t index=std::size_t(y.first)*texture_width+std::size_t(x.first);
     const uint8_t a=alpha?alpha[index]:uint8_t(255);
@@ -83,6 +81,35 @@ inline Sample sample(const uint16_t* pixels,const uint8_t* alpha,uint16_t textur
   const uint16_t g=uint16_t(green*inverse+.5f);
   const uint16_t b=uint16_t(blue*inverse+.5f);
   return {uint16_t((r<<11)|(g<<5)|b),uint8_t(coverage+.5f)};
+}
+
+inline Sample sample(const uint16_t* pixels,const uint8_t* alpha,uint16_t texture_width,
+                     int min_u,int min_v,int max_u,int max_v,float u,float v,
+                     float footprint_u,float footprint_v) noexcept {
+  return sample_axes(pixels,alpha,texture_width,
+                     sample_axis(u,footprint_u,min_u,max_u),sample_axis(v,footprint_v,min_v,max_v));
+}
+
+// Whole power-of-two mesh textures repeat, including the box's neighbouring
+// taps at texel zero. Translate by one texel to reuse the unclamped interior
+// axis rule, then wrap indices; do not infer atlas rectangles from mesh UVs.
+inline AxisSample sample_axis_wrapped(float coordinate,float footprint,uint32_t mask) noexcept {
+  const float size=float(mask+1u);
+  float wrapped=coordinate;
+  if(wrapped<0||wrapped>=size) {
+    wrapped=std::fmod(wrapped,size);
+    if(wrapped<0) wrapped+=size;
+  }
+  AxisSample axis=sample_axis(wrapped+1.0f,footprint,0,int(mask)+2);
+  axis.first=int(uint32_t(axis.first-1)&mask);
+  axis.second=int(uint32_t(axis.second-1)&mask);
+  return axis;
+}
+
+inline Sample sample_wrapped(const uint16_t* pixels,uint32_t mask_u,uint32_t mask_v,
+                             float u,float v,float footprint_u,float footprint_v) noexcept {
+  return sample_axes(pixels,nullptr,uint16_t(mask_u+1u),
+                     sample_axis_wrapped(u,footprint_u,mask_u),sample_axis_wrapped(v,footprint_v,mask_v));
 }
 }
 }

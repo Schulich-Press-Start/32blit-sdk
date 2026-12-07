@@ -150,6 +150,30 @@ namespace {
       return {storage.begin() + guards, storage.end() - guards};
     }
   };
+  void new_runtime_components_require_prepared_entities() {
+    Runtime runtime;
+    runtime.open();
+    Frame frame;
+    const auto baseline = frame.capture(runtime.scene);
+    const auto extra = runtime.world.create("extra");
+    CHECK(extra);
+    // An unrelated live entity is not new 3D geometry.
+    CHECK(frame.capture(runtime.scene) == baseline);
+    CHECK(runtime.world.add<sdk::Ui3D>(extra));
+    sdk::Error3D error;
+    // A component-only entity must be detected even without Transform3D.
+    CHECK(!runtime.scene.render(frame.surface, error));
+    CHECK(error == sdk::Error3D::InvalidHandle);
+    CHECK(runtime.world.remove<sdk::Ui3D>(extra));
+    CHECK(frame.capture(runtime.scene) == baseline);
+    CHECK(runtime.world.add<sdk::Transform3D>(extra));
+    CHECK(runtime.world.add<sdk::MeshRenderer3D>(extra));
+    // Several component pools may contain the same unprepared entity.
+    CHECK(!runtime.scene.render(frame.surface, error));
+    CHECK(error == sdk::Error3D::InvalidHandle);
+    CHECK(runtime.world.destroy(extra));
+    CHECK(frame.capture(runtime.scene) == baseline);
+  }
   struct Channels { uint64_t red=0,green=0,blue=0; };
   Channels channels(const std::vector<uint16_t> &pixels) {
     Channels result;
@@ -868,6 +892,87 @@ namespace {
     CHECK(runtime.scene.stats().session.instances == 1);
     CHECK(runtime.scene.stats().session.meshes == 1);
   }
+  void stationary_updates_observe_live_edits_and_reject_invalid_values() {
+    for(bool with_motion : {false,true}) {
+      Runtime runtime;
+      runtime.project.put("stationary.scene",std::string("scene 1 Stationary\nentity hero\n Transform3D x=.5\n Parent3D parent=@root\n") +
+        (with_motion ? " Motion3D enabled=false velocity_x=2\n" : "") +
+        "entity root\n Transform3D x=1\nentity other\n Transform3D x=-2\n" + camera_light);
+      CHECK(runtime.scenes.load("stationary.scene",runtime.error));
+      const auto hero=runtime.world.find("hero"),root=runtime.world.find("root"),other=runtime.world.find("other");
+      auto *parent=runtime.world.get<sdk::Parent3D>(hero);
+      auto *motion=runtime.world.get<sdk::Motion3D>(hero);
+      runtime.step(3);
+      CHECK(runtime.hero().x==.5f);
+      runtime.hero().x=1;
+      runtime.world.get<sdk::Transform3D>(root)->x=2;
+      parent->parent=other;
+      runtime.step();
+      sdk::Affine3D pose;
+      CHECK(runtime.scene.world_transform(runtime.document_index(hero),pose));
+      CHECK(near(pose.m[3],-1));
+      // Stationary/disabled motion must not disable validation between updates.
+      parent->parent=hero;
+      runtime.time+=10;runtime.scene.update(runtime.time);
+      CHECK(runtime.scene.stats().last_update_steps==0);
+      parent->parent=root;
+      runtime.hero().scale_x=0;
+      runtime.time+=10;runtime.scene.update(runtime.time);
+      CHECK(runtime.scene.stats().last_update_steps==0);
+      runtime.hero().scale_x=1;
+      if(motion) {
+        motion->velocity_x=std::numeric_limits<float>::quiet_NaN();
+        runtime.time+=10;runtime.scene.update(runtime.time);
+        CHECK(runtime.scene.stats().last_update_steps==0);
+        CHECK(runtime.hero().x==1);
+        motion->velocity_x=0;motion->enabled=true;
+        runtime.time+=30;runtime.scene.update(runtime.time);
+        CHECK(runtime.scene.stats().last_update_steps==3);
+        CHECK(runtime.hero().x==1);
+        motion->velocity_x=2;
+      }
+      runtime.time+=30;runtime.scene.update(runtime.time);
+      CHECK(runtime.scene.stats().last_update_steps==3);
+      CHECK(near(runtime.hero().x,with_motion?1.06f:1.f));
+      CHECK(runtime.scene.world_transform(runtime.document_index(hero),pose));
+      CHECK(near(pose.m[3],with_motion?3.06f:3.f));
+      const auto before_rewind=runtime.hero();
+      runtime.time-=20;runtime.scene.update(runtime.time);
+      CHECK(runtime.scene.stats().last_update_steps==0);
+      CHECK(runtime.hero().x==before_rewind.x);
+      runtime.step();
+      CHECK(near(runtime.hero().x,before_rewind.x+(with_motion?.02f:0.f)));
+    }
+  }
+  void stationary_physics_updates_observe_live_targets_and_geometry() {
+    Runtime runtime;
+    runtime.project.put("stationary-physics.scene","scene 1 StationaryPhysics\nentity hero\n Transform3D\n"
+      " Parent3D parent=@root\n RigidBody3D mode=2\n Collider3D size_x=1\n Velocity3D\n"
+      "entity root\n Transform3D\n"+camera_light);
+    CHECK(runtime.scenes.load("stationary-physics.scene",runtime.error));
+    const auto hero=runtime.world.find("hero");
+    auto *root=runtime.world.get<sdk::Transform3D>(runtime.world.find("root"));
+    auto *collider=runtime.world.get<sdk::Collider3D>(hero);
+    runtime.step(3);
+    runtime.hero().x=1;root->x=2;
+    runtime.step();
+    CHECK(near(body_state(runtime,hero).pose.position.x,3));
+    published_body_matches_simulation(runtime,hero);
+    collider->size_x=2;
+    runtime.hero().x=2;
+    runtime.time+=10;runtime.scene.update(runtime.time);
+    CHECK(runtime.scene.stats().last_update_steps==0);
+    CHECK(runtime.scene.stats().refresh_required);
+    CHECK(near(body_state(runtime,hero).pose.position.x,3));
+    collider->size_x=1;root->scale_x=2;
+    runtime.time+=10;runtime.scene.update(runtime.time);
+    CHECK(runtime.scene.stats().last_update_steps==0);
+    CHECK(near(body_state(runtime,hero).pose.position.x,3));
+    root->scale_x=1;
+    runtime.step();
+    CHECK(near(body_state(runtime,hero).pose.position.x,4));
+    published_body_matches_simulation(runtime,hero);
+  }
   void update_owns_motion_pause_step_and_bounded_debt() {
     Runtime runtime;
     runtime.open();
@@ -970,6 +1075,15 @@ namespace {
     CHECK(runtime.scene.pick(camera,left,top,width,height,hit,error));CHECK(hit.ui);
     runtime.scene.pointer(camera,left,top,width,height,true,error);
     CHECK(runtime.scene.pointer(camera,left,top,width,height,false,error).id=="go");
+    CHECK(runtime.scene.pick(camera,right,top,width,height,hit,error));CHECK(!hit.ui);
+    const auto original_u=hit.u,original_v=hit.v;
+    portal->clip_bottom=.5f;
+    CHECK(runtime.scene.pick(camera,right,top,width,height,hit,error));CHECK(!hit.ui);
+    CHECK(near(hit.u,original_u)&&near(hit.v,original_v));
+    CHECK(runtime.scene.pick(camera,right,bottom,width,height,hit,error));CHECK(hit.ui);
+    portal->clip_bottom=1;
+    CHECK(runtime.scene.pick(camera,right,top,width,height,hit,error));CHECK(hit.ui);
+    portal->clip_bottom=0;
     auto *panel=runtime.world.get<sdk::Ui3D>(runtime.world.find("panel"));panel->interactive=false;
     runtime.scene.pointer(camera,left,top,width,height,true,error);
     CHECK(runtime.scene.pointer(camera,left,top,width,height,false,error).id.empty());
@@ -1014,6 +1128,27 @@ namespace {
     CHECK(runtime.scene.billboard_corners(index,sdk::SceneBillboardKind3D::Ui,camera,panel));
     CHECK(near(sprite[1].x-sprite[0].x,1));CHECK(near(panel[1].x-panel[0].x,4));
     CHECK(near(panel[3].y-panel[0].y,2));
+    const auto original_top=sprite[3];
+    auto *component=runtime.world.get<sdk::Sprite3D>(runtime.world.find("hero"));CHECK(component);
+    component->clip_bottom=.5f;
+    CHECK(runtime.scene.billboard_corners(index,sdk::SceneBillboardKind3D::Sprite,camera,sprite));
+    CHECK(near(sprite[0].y,0));CHECK(near(sprite[3].y,original_top.y));
+    CHECK(runtime.scene.billboard_corners(index,sdk::SceneBillboardKind3D::Ui,camera,panel));
+    CHECK(near(panel[3].y-panel[0].y,2));
+    char snapshot[16384];const auto size=runtime.scenes.save(snapshot,sizeof(snapshot));CHECK(size>0);
+    const bool restored=runtime.scenes.restore({snapshot,size_t(size)},runtime.error);
+    if(!restored) std::fprintf(stderr,"cropped sprite restore: %s:%u: %s\n",runtime.error.file,runtime.error.line,runtime.error.message);
+    CHECK(restored);
+    component=runtime.world.get<sdk::Sprite3D>(runtime.world.find("hero"));CHECK(component);
+    CHECK(near(component->clip_bottom,.5f));
+    component->clip_bottom=1;
+    CHECK(runtime.scene.billboard_corners(index,sdk::SceneBillboardKind3D::Sprite,camera,sprite));
+    CHECK(sprite[0].x==sprite[3].x&&sprite[0].y==sprite[3].y&&sprite[0].z==sprite[3].z);
+    for(float invalid:{-.01f,1.01f,std::numeric_limits<float>::infinity(),
+                       -std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()}) {
+      component->clip_bottom=invalid;CHECK(sdk::validate_sprite3d(*component));
+    }
+    component->clip_bottom=0;CHECK(!sdk::validate_sprite3d(*component));
   }
   void scene_directional_shadows_reflect_parented_runtime_changes_and_restore() {
     Runtime runtime;
@@ -1068,9 +1203,80 @@ namespace {
     CHECK(std::strstr(runtime.error.message,"point-light shadows are unsupported"));
     CHECK(frame.capture(runtime.scene)==saved);
   }
+  void saved_mesh_options_reach_rendering_preview_and_picking() {
+    Runtime runtime;
+    const unsigned char png[]={0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,0x0d,0x49,0x48,0x44,0x52,0,0,0,2,0,0,0,2,8,6,0,0,0,0x72,0xb6,0x0d,0x24,0,0,0,0x13,0x49,0x44,0x41,0x54,0x78,0x9c,0x63,0xf8,0xcf,0xc0,0xf0,0x1f,0x0c,0x19,0x18,0xfe,0x83,1,0,0x49,0xc8,9,0xf7,0x14,0x63,0x32,0x9d,0,0,0,0,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82};
+    runtime.project.put("assets/checker.png",std::string(reinterpret_cast<const char *>(png),sizeof(png)));
+    runtime.project.put("assets/checker.material.json","{\"version\":1,\"texture\":\"assets/checker.png\"}");
+    const std::string authored_options="scene 1 Options\nentity hero\n Transform3D rotation_y=.3826834324 rotation_w=.9238795325 scale_x=2 scale_y=2\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/checker.material.json lighting=0 texture_mapping=1 double_sided=false\n"
+      "entity camera\n Transform3D z=5\n Camera3D far_plane=20\n";
+    runtime.project.put("options.scene",authored_options);
+    CHECK(runtime.scenes.load("options.scene",runtime.error));
+    Frame frame;
+    const auto affine=frame.capture(runtime.scene);
+    CHECK(channels(affine).red>0);
+    auto *mesh=runtime.world.get<sdk::MeshRenderer3D>(runtime.world.find("hero"));
+    CHECK(mesh);
+    CHECK(mesh->filter==sdk::TextureFilter3D::Nearest);
+    const auto resources=runtime.scene.stats().session;
+    const auto asset_counts=runtime.assets->stats();
+    mesh->filter=sdk::TextureFilter3D::PixelArt;
+    const auto filtered_affine=frame.capture(runtime.scene);
+    CHECK(filtered_affine!=affine);
+    mesh->filter=sdk::TextureFilter3D::Nearest;
+    CHECK(frame.capture(runtime.scene)==affine);
+    mesh->texture_mapping=sdk::TextureMapping3D::Perspective;
+    const auto perspective=frame.capture(runtime.scene);
+    CHECK(perspective!=affine);
+    mesh->lighting=sdk::LightingMode3D::Gouraud;
+    CHECK(channels(frame.capture(runtime.scene)).red<channels(perspective).red);
+    mesh->lighting=sdk::LightingMode3D::Unlit;
+    mesh->filter=sdk::TextureFilter3D::PixelArt;
+    const auto filtered_perspective=frame.capture(runtime.scene);
+    CHECK(filtered_perspective!=perspective);
+    same_resources(resources,runtime.scene.stats().session);
+    CHECK(runtime.assets->stats().read_count==asset_counts.read_count);
+    CHECK(runtime.assets->stats().decode_count==asset_counts.decode_count);
+    sdk::Camera3DValue back;back.position={0,0,-5};back.target={0,0,0};back.far_plane=20;
+    CHECK(channels(frame.capture(runtime.scene,&back)).red==0);
+    sdk::ScenePick3D hit;sdk::Error3D error;
+    const auto width=sdk::Renderer3D::render_width(),height=sdk::Renderer3D::render_height();
+    CHECK(!runtime.scene.pick(back,width*.5f,height*.5f,width,height,hit,error));
+    mesh->double_sided=true;
+    CHECK(channels(frame.capture(runtime.scene,&back)).red>0);
+    CHECK(runtime.scene.pick(back,width*.5f,height*.5f,width,height,hit,error));
+    char snapshot[16384];
+    const auto saved=runtime.scenes.save(snapshot,sizeof(snapshot));CHECK(saved>0);
+    mesh->lighting=sdk::LightingMode3D::Flat;mesh->double_sided=false;mesh->filter=sdk::TextureFilter3D::Nearest;
+    CHECK(runtime.scenes.restore({snapshot,size_t(saved)},runtime.error));
+    mesh=runtime.world.get<sdk::MeshRenderer3D>(runtime.world.find("hero"));
+    CHECK(mesh->lighting==sdk::LightingMode3D::Unlit && mesh->texture_mapping==sdk::TextureMapping3D::Perspective && mesh->double_sided);
+    CHECK(mesh->filter==sdk::TextureFilter3D::PixelArt);
+    CHECK(frame.capture(runtime.scene)==filtered_perspective);
+    mesh->filter=sdk::TextureFilter3D(2);
+    CHECK(!runtime.scene.render(frame.surface,error) && error==sdk::Error3D::InvalidRenderOptions);
+    CHECK(std::equal(filtered_perspective.begin(),filtered_perspective.end(),frame.storage.begin()+Frame::guards));
+    mesh->filter=sdk::TextureFilter3D::PixelArt;
+    mesh->visible=false;mesh->lighting=sdk::LightingMode3D(3);
+    CHECK(!runtime.scene.render(frame.surface,error) && error==sdk::Error3D::InvalidRenderOptions);
+    mesh->lighting=sdk::LightingMode3D::Unlit;mesh->visible=true;
+    sdk::SceneDocument preview_document({16,160,768,4});
+    CHECK(sdk::read_scene(preview_document,authored_options,"options.scene",{},runtime.error));
+    sdk::Scene3D preview(runtime.scene.session());
+    CHECK(preview.prepare(preview_document,runtime.assets,runtime.error));preview.finish(true);
+    CHECK(frame.capture(preview)==affine);
+    const auto hero=runtime.world.find("hero");
+    runtime.project.put("invalid-options.scene","scene 1 Invalid\nentity hero\n Transform3D\n MeshRenderer3D filter=2 visible=false\n"+camera_light);
+    CHECK(!runtime.scenes.load("invalid-options.scene",runtime.error));
+    CHECK(runtime.world.alive(hero));
+    CHECK(frame.capture(runtime.scene)==filtered_perspective);
+  }
 }
 
 int main() {
+  saved_mesh_options_reach_rendering_preview_and_picking();
+  new_runtime_components_require_prepared_entities();
   scene_directional_shadows_reflect_parented_runtime_changes_and_restore();
   sprite_animation_uses_simulation_clock_and_rejects_unknown_clips();
   world_ui_ray_mapping_respects_cutout_black_flip_and_occlusion();
@@ -1084,6 +1290,8 @@ int main() {
   shared_views_render_only_their_instances_and_retire_owners();
   same_source_snapshot_stages_effective_asset_paths_and_rebinds();
   update_owns_motion_pause_step_and_bounded_debt();
+  stationary_updates_observe_live_edits_and_reject_invalid_values();
+  stationary_physics_updates_observe_live_targets_and_geometry();
   hierarchy_preserves_shear_in_queries_and_actual_render();
   invalid_hierarchies_are_transactional_and_runtime_cycles_recover();
   physics_falls_rests_and_publishes_without_render_advancing();

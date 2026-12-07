@@ -32,12 +32,15 @@
 
 
 #include "game_scene.hpp"
+#include "motion_interpolation.hpp"
 #include "project_assets.hpp"
 #include "map_solidity.hpp"
 #include "scene_text.hpp"
 #include "sprite_preloads.hpp"
 #include "sprite_render.hpp"
 #include "tileset_descriptor.hpp"
+#include "render_settings.hpp"
+#include "engine/render_timing.hpp"
 #ifdef BLIT_DEV_BRIDGE
 #include "bridge.hpp"
 #endif
@@ -360,7 +363,7 @@ namespace sdk {
       SceneLimits limits;
       limits.objects = std::max<uint32_t>(limits.objects, capacity);
       limits.components = std::max(limits.components, capacity * (three_d ? 18u : 6u));
-      limits.fields = std::max(limits.fields, capacity * (three_d ? 127u : 21u));
+      limits.fields = std::max(limits.fields, capacity * (three_d ? 129u : 22u));
       return limits;
     }
 
@@ -483,6 +486,7 @@ namespace sdk {
     std::list<CachedScene> cache, pending_cache;
     size_t cache_budget = 0, cache_bytes = 0;
     bool preloading = false, opening = false;
+    RenderSettings opening_settings{};
     void (*on_loaded)() = nullptr;
     const Travel *pending_travel = nullptr; // Scoped to a travel load; cleared by finish().
     SceneError diagnostic{};
@@ -670,12 +674,54 @@ namespace sdk {
         p.owner.load_hooks_.finish(p.owner.load_hooks_.context, success, success ? &p.scenes : nullptr);
       p.hook_prepared = false;
       if(success && travel) travel->apply(p.scenes.world());
+      if(success && p.opening) {
+        blit::set_render_rate(p.opening_settings.render_fps);
+        p.owner.set_motion_interpolation(p.opening_settings.motion_interpolation);
+      }
       if(success && p.on_loaded) p.on_loaded();
+      if(success) p.owner.reset_render_interpolation();
     }
   };
 
   GameScene::GameScene(uint16_t capacity) : world(capacity) {}
-  GameScene::~GameScene() = default;
+  GameScene::~GameScene() {
+    if(update_observer_) blit::remove_update_observer(update_observer_);
+  }
+
+  bool GameScene::set_motion_interpolation(bool enabled) noexcept {
+    if(enabled == motion_interpolation()) return true;
+    if(!enabled) {
+      blit::remove_update_observer(update_observer_);
+      update_observer_ = {};
+      return true;
+    }
+    if(!interpolation_) {
+      try { interpolation_ = std::make_unique<detail::MotionInterpolation>(world); }
+      catch(const std::bad_alloc &) { return false; }
+    } else interpolation_->reset();
+    update_observer_ = blit::add_update_observer({this, nullptr, after_update});
+    return bool(update_observer_);
+  }
+
+  void GameScene::after_update(void *context, uint32_t, uint32_t) noexcept {
+    static_cast<GameScene *>(context)->interpolation_->commit();
+  }
+
+  void GameScene::reset_render_interpolation() noexcept {
+    if(interpolation_) interpolation_->reset();
+  }
+
+  bool GameScene::sample_render_transform(Entity entity, uint32_t time, Transform2D &output) const noexcept {
+    if(update_observer_) return interpolation_->sample(entity, blit::fixed_update_alpha(time), output);
+    if(const auto *value = world.get<Transform2D>(entity)) { output = *value; return true; }
+    return false;
+  }
+
+  bool GameScene::sample_render_transform(Entity entity, uint32_t time, Transform3D &output) const noexcept {
+    if(update_observer_) return interpolation_->sample(entity, blit::fixed_update_alpha(time), output);
+    if(const auto *value = world.get<Transform3D>(entity)) { output = *value; return true; }
+    return false;
+  }
 
   bool GameScene::open(void (*on_loaded)(), std::string_view startup_scene) {
     if(!player_) {
@@ -685,6 +731,7 @@ namespace sdk {
 #endif
     }
     auto &p = *player_;
+    const bool old_interpolation = motion_interpolation();
     auto old_root = std::move(p.root);
     auto old_assets = p.assets;
     auto old_manifest = p.manifest_data;
@@ -699,6 +746,10 @@ namespace sdk {
     try {
       p.root = project_root();
       p.reset_resources();
+      p.opening_settings = read_render_settings(*p.manifest_data);
+      // Reserve fallible history/observer state before committing the new World.
+      if(p.opening_settings.motion_interpolation && !set_motion_interpolation(true))
+        throw FileError(manifest, "Could not prepare motion interpolation history or update observer.");
       const std::string_view scene = startup_scene.empty() ? path_field(*p.manifest_data, "scene", manifest) : startup_scene;
       SceneError error;
       const bool success = p.scenes.load(scene, error);
@@ -711,6 +762,7 @@ namespace sdk {
       detail::scene_error(p.diagnostic, manifest, 0, e.what());
     }
     p.opening = false;
+    if(!old_interpolation && motion_interpolation()) set_motion_interpolation(false);
     if(p.active) {
       p.root = std::move(old_root);
       p.on_loaded = old_callback;
@@ -947,14 +999,18 @@ namespace sdk {
   }
 
   bool GameScene::camera_origin(const char *name, blit::Size view, blit::Point &origin) const {
+    return camera_origin_at(name, view, blit::now(), origin);
+  }
+
+  bool GameScene::camera_origin_at(const char *name, blit::Size view, uint32_t time, blit::Point &origin) const {
     if(view.w <= 0 || view.h <= 0) return false;
     if(!player_ || !player_->active) return false;
     const auto entity = world.find(name);
     const auto *camera = world.get<Camera2D>(entity);
     if(!camera) return false;
-    const auto *center = world.get<Transform2D>(camera->follow);
-    if(!center) center = world.get<Transform2D>(entity);
-    if(!center || !std::isfinite(center->x) || !std::isfinite(center->y)) return false;
+    Transform2D center;
+    if(!sample_render_transform(camera->follow, time, center) && !sample_render_transform(entity, time, center)) return false;
+    if(!std::isfinite(center.x) || !std::isfinite(center.y)) return false;
 
     const auto map = camera->clamp_to_map ? map_size() : blit::Size{};
     int low_x = 0, low_y = 0, high_x = map.w, high_y = map.h;
@@ -973,8 +1029,8 @@ namespace sdk {
       if(high <= low) return offset;
       return std::clamp(offset, double(low), double(std::max(low, high - view)));
     };
-    const double x = axis(center->x, view.w, low_x, high_x);
-    const double y = axis(center->y, view.h, low_y, high_y);
+    const double x = axis(center.x, view.w, low_x, high_x);
+    const double y = axis(center.y, view.h, low_y, high_y);
     if(x < std::numeric_limits<int>::min() || x > std::numeric_limits<int>::max() - view.w ||
        y < std::numeric_limits<int>::min() || y > std::numeric_limits<int>::max() - view.h) return false;
     origin = {int(x), int(y)};
@@ -983,7 +1039,7 @@ namespace sdk {
 
   bool GameScene::draw_from_camera(uint32_t time, const char *name) {
     blit::Point origin;
-    return camera_origin(name, origin) && draw(time, origin);
+    return camera_origin_at(name, {blit::screen.bounds.w, blit::screen.bounds.h}, time, origin) && draw(time, origin);
   }
 
   bool GameScene::draw(uint32_t time, blit::Point world_origin) {
@@ -1089,8 +1145,9 @@ namespace sdk {
         const auto &sprite = *p.sprites.get(item.sprite);
         const auto found = art.sprites.find(sprite.asset);
         if(found != art.sprites.end()) {
-          const auto &position = *p.transforms.get(item.sprite);
-          draw_sprite(screen, found->second->image->surface, found->second->clips, position, sprite, world_origin, time, sprite.flip_x);
+          Transform2D position;
+          if(sample_render_transform(item.sprite, time, position))
+            draw_sprite(screen, found->second->image->surface, found->second->clips, position, sprite, world_origin, time, sprite.flip_x);
         }
       }
     }

@@ -18,8 +18,25 @@ include("${CMAKE_CURRENT_LIST_DIR}/RenderProfile.cmake")
 set(BLIT3D_WIDTH 160 CACHE STRING "Blit3D compiled render width (160, 320, 480 or 640)")
 set(BLIT3D_HEIGHT 120 CACHE STRING "Blit3D compiled render height (120, 240, 272 or 480)")
 set(BLIT3D_BANDS 8 CACHE STRING "Blit3D rendering bands (1..32, dividing height, band height >=9)")
+set(BLIT3D_RENDER_THREADS 1 CACHE STRING "Blit3D native rendering threads (1 or 2)")
+set(BLIT3D_RENDER_WORKER_CPU -1 CACHE STRING "Linux worker CPU index; -1 inherits scheduler placement")
+option(BLIT3D_CPU_PROFILE "Build opt-in native Linux CPU-stage diagnostics" OFF)
+if(BLIT3D_CPU_PROFILE AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "BLIT3D_CPU_PROFILE requires native Linux CPU clocks")
+endif()
 set_property(CACHE BLIT3D_WIDTH PROPERTY STRINGS 160 320 480 640)
 set_property(CACHE BLIT3D_HEIGHT PROPERTY STRINGS 120 240 272 480)
+set_property(CACHE BLIT3D_RENDER_THREADS PROPERTY STRINGS 1 2)
+if(NOT BLIT3D_RENDER_THREADS STREQUAL "1" AND NOT BLIT3D_RENDER_THREADS STREQUAL "2")
+    message(FATAL_ERROR "BLIT3D_RENDER_THREADS must be 1 or 2")
+endif()
+if(NOT BLIT3D_RENDER_WORKER_CPU MATCHES "^(-1|0|[1-9][0-9]*)$" OR BLIT3D_RENDER_WORKER_CPU GREATER 1023)
+    message(FATAL_ERROR "BLIT3D_RENDER_WORKER_CPU must be -1 or a CPU index from 0 to 1023")
+endif()
+if(NOT BLIT3D_RENDER_WORKER_CPU STREQUAL "-1" AND
+   (NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT BLIT3D_RENDER_THREADS STREQUAL "2"))
+    message(FATAL_ERROR "Worker CPU affinity requires native Linux and BLIT3D_RENDER_THREADS=2")
+endif()
 if(NOT ((BLIT3D_WIDTH STREQUAL "160" AND BLIT3D_HEIGHT STREQUAL "120") OR
         (BLIT3D_WIDTH STREQUAL "320" AND BLIT3D_HEIGHT STREQUAL "240") OR
         (BLIT3D_WIDTH STREQUAL "480" AND BLIT3D_HEIGHT STREQUAL "272") OR
@@ -62,14 +79,21 @@ add_library(Blit3DPip3D STATIC
     "${blit3d_patched_include}/Rendering/Effects.cpp"
     "${blit3d_pip_root}/Rendering/Effects/Exposure.cpp"
     "${blit3d_pip_root}/Rendering/Lighting/Shadow.cpp"
-    "${blit3d_pip_root}/Rendering/Pipeline/DrawCache.cpp"
-    "${blit3d_pip_root}/Rendering/Pipeline/Pipeline.cpp"
+    "${blit3d_mesh_draw_cache_source}"
+    "${blit3d_mesh_pipeline_source}"
     "${blit3d_pip_root}/Rendering/Pipeline/Telemetry.cpp"
     "${blit3d_patched_include}/Rendering/Renderer.cpp")
 add_library(Blit3D STATIC three_d.cpp physics_3d.cpp)
 target_compile_features(Blit3D PUBLIC cxx_std_17)
 target_include_directories(Blit3D PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(Blit3D PRIVATE BlitEngine Blit3DPip3D)
+target_compile_definitions(Blit3D PRIVATE BLIT3D_RENDER_WORKER_CPU=${BLIT3D_RENDER_WORKER_CPU})
+target_compile_definitions(Blit3D PRIVATE BLIT3D_CPU_PROFILE=$<BOOL:${BLIT3D_CPU_PROFILE}>)
+if(BLIT3D_RENDER_THREADS STREQUAL "2")
+    find_package(Threads REQUIRED)
+    target_link_libraries(Blit3DPip3D PRIVATE Threads::Threads)
+    target_link_libraries(Blit3D PRIVATE Threads::Threads)
+endif()
 
 # All vendor headers/macros, private shader/projection adaptations, portability
 # forced include and C++20 remain private. Blit3D consumers require only C++17.
@@ -81,6 +105,7 @@ foreach(target IN ITEMS Blit3DPip3D Blit3D)
         "${blit3d_patched_include}" "${blit3d_pip_root}" "${blit3d_pipcore_include}")
     target_compile_definitions(${target} PRIVATE
         BLIT3D_WIDTH=${BLIT3D_WIDTH} BLIT3D_HEIGHT=${BLIT3D_HEIGHT} BLIT3D_BANDS=${BLIT3D_BANDS}
+        BLIT3D_RENDER_THREADS=${BLIT3D_RENDER_THREADS}
         PIP3D_SCREEN_WIDTH=${BLIT3D_WIDTH} PIP3D_SCREEN_HEIGHT=${BLIT3D_HEIGHT}
         PIP3D_SCREEN_BAND_COUNT=${BLIT3D_BANDS}
         PIP3D_SIMD=0 PIP3D_TILED_RENDERING=0 PIP3D_ENABLE_LOGGING=0

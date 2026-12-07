@@ -3,17 +3,34 @@
 #include "scene.hpp"
 #include <algorithm>
 #include <array>
+#include <deque>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace editor {
 using SceneMetadataTypes = std::array<sdk::ComponentInfo, sdk::max_components>;
 using SceneMetadataFields = std::array<std::array<sdk::FieldInfo, sdk::max_component_fields>, sdk::max_components>;
 
-// Records borrow names from registry; keep that JSON and these arrays alive
-// until every authoring document/history snapshot using them is released.
-inline uint16_t read_scene_metadata(nlohmann::json &registry, SceneMetadataTypes &types, SceneMetadataFields &fields) {
+// Imported labels must outlive every document/history snapshot borrowing these fields.
+// Native choices already have static storage and need no copy.
+struct SceneMetadataChoices {
+    std::deque<std::string> labels;
+    std::map<std::pair<uint16_t, uint8_t>, std::vector<sdk::FieldChoice>> fields;
+};
+
+inline const sdk::FieldChoice *scene_field_choice(const sdk::FieldInfo &field, uint32_t value) {
+    for(uint8_t i = 0; i < field.choice_count; ++i)
+        if(field.choices[i].value == value) return &field.choices[i];
+    return nullptr;
+}
+
+// Records borrow field/component names from registry and imported choices from choices;
+// keep both owners and these arrays alive while any authoring snapshot uses them.
+inline uint16_t read_scene_metadata(nlohmann::json &registry, SceneMetadataTypes &types, SceneMetadataFields &fields,
+                                    SceneMetadataChoices &choices) {
     if(!registry.is_object() || registry.at("version") != 1) throw std::runtime_error("Unsupported component registry version.");
     auto &components = registry.at("components");
     if(!components.is_object() || components.size() > types.size()) throw std::runtime_error("Invalid component registry.");
@@ -48,6 +65,20 @@ inline uint16_t read_scene_metadata(nlohmann::json &registry, SceneMetadataTypes
     if(const auto collider = components.find("BoxCollider2D"); collider != components.end() &&
        collider->is_object() && !collider->contains("category"))
         (*collider)["category"] = sdk::field_type_name(sdk::FieldType::UInt32);
+    const auto choice_root = registry.find("choices");
+    if(choice_root != registry.end()) {
+        if(!choice_root->is_object()) throw std::runtime_error("Invalid registry choices.");
+        for(auto component = choice_root->cbegin(); component != choice_root->cend(); ++component) {
+            const auto type = components.find(component.key());
+            if(type == components.end() || !type->is_object() || !component->is_object())
+                throw std::runtime_error("Invalid registry choices for " + component.key());
+            for(auto field = component->cbegin(); field != component->cend(); ++field)
+                if(!type->contains(field.key()) || (*type)[field.key()] != sdk::field_type_name(sdk::FieldType::UInt32))
+                    throw std::runtime_error("Registry choices require a uint32 field: " + component.key() + "." + field.key());
+        }
+    }
+    choices.fields.clear();
+    choices.labels.clear();
     uint16_t count = 0;
     for(auto component = components.cbegin(); component != components.cend(); ++component, ++count) {
         auto &entries = fields[count];
@@ -59,7 +90,45 @@ inline uint16_t read_scene_metadata(nlohmann::json &registry, SceneMetadataTypes
             for(const auto type : {sdk::FieldType::Bool, sdk::FieldType::Int32, sdk::FieldType::UInt32,
                                   sdk::FieldType::Float, sdk::FieldType::String, sdk::FieldType::Entity, sdk::FieldType::Path}) {
                 if(name == sdk::field_type_name(type)) {
-                    entries[index++] = {field.key().c_str(), type, 0};
+                    auto &entry = entries[index];
+                    entry = {field.key().c_str(), type, 0};
+                    const nlohmann::json *imported = nullptr;
+                    if(choice_root != registry.end()) {
+                        const auto component_choices = choice_root->find(component.key());
+                        if(component_choices != choice_root->end()) {
+                            const auto field_choices = component_choices->find(field.key());
+                            if(field_choices != component_choices->end()) imported = &*field_choices;
+                        }
+                    }
+                    if(imported) {
+                        const auto invalid = "Invalid registry choices for " + component.key() + "." + field.key();
+                        if(!imported->is_array() || imported->size() > UINT8_MAX) throw std::runtime_error(invalid);
+                        auto &values = choices.fields[{count, index}];
+                        values.reserve(imported->size());
+                        for(const auto &choice : *imported) {
+                            if(!choice.is_object()) throw std::runtime_error(invalid);
+                            const auto value = choice.find("value"), label = choice.find("name");
+                            if(value == choice.end() || !value->is_number_integer() ||
+                               (!value->is_number_unsigned() && value->get<int64_t>() < 0) ||
+                               value->get<uint64_t>() > UINT32_MAX || label == choice.end() || !label->is_string())
+                                throw std::runtime_error(invalid);
+                            const auto &text = label->get_ref<const std::string &>();
+                            const auto number = value->get<uint32_t>();
+                            if(text.empty() || text.find('\0') != text.npos ||
+                               std::any_of(values.begin(), values.end(), [&](const auto &existing) { return existing.value == number; }))
+                                throw std::runtime_error(invalid);
+                            choices.labels.push_back(text);
+                            values.push_back({number, choices.labels.back().c_str()});
+                        }
+                        entry.choices = values.data();
+                        entry.choice_count = static_cast<uint8_t>(values.size());
+                    } else if(const auto *native = sdk::find_component(component.key().c_str())) {
+                        if(const auto *native_field = sdk::find_field(*native, field.key().c_str()); native_field && native_field->type == type) {
+                            entry.choices = native_field->choices;
+                            entry.choice_count = native_field->choice_count;
+                        }
+                    }
+                    ++index;
                     known = true;
                     break;
                 }

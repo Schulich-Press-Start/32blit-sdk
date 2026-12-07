@@ -17,9 +17,9 @@ namespace {
 
   // the most fields SDK_COMPONENT accepts, to cover the end of its expansion
   struct Wide {
-    uint32_t f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17;
+    uint32_t f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18;
   };
-  SDK_COMPONENT(Wide, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17);
+  SDK_COMPONENT(Wide, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18);
 
 }
 
@@ -101,21 +101,36 @@ TEST(Registry, SpriteLayerIsSignedAndDefaultsToZero) {
   EXPECT_EQ(sdk::Sprite{}.layer, 0);
 }
 
-TEST(Registry, ConsoleEditsTheSeventeenthFieldWithoutChangingItsNeighbor) {
+TEST(Registry, SpriteBottomClipIsAnEditableFloat) {
+  sdk::World world(1);
+  sdk::ComponentPool<sdk::Name> names(world, 1);
+  sdk::ComponentPool<sdk::Sprite> sprites(world, 1);
+  auto *value = world.add<sdk::Sprite>(world.create("actor"));
+  ASSERT_NE(value, nullptr);
+  EXPECT_EQ(value->clip_bottom, 0);
+  sdk::Action action;
+  sdk::Result result;
+  ASSERT_TRUE(sdk::parse_console("set actor.Sprite.clip_bottom 0.25", action, result));
+  const auto applied = sdk::apply(world, action);
+  ASSERT_TRUE(applied.ok) << applied.message;
+  EXPECT_EQ(value->clip_bottom, 0.25f);
+}
+
+TEST(Registry, ConsoleEditsTheEighteenthFieldWithoutChangingItsNeighbor) {
   sdk::World world(1);
   sdk::ComponentPool<sdk::Name> names(world, 1);
   sdk::ComponentPool<Wide> fields(world, 1);
   auto *value = world.add<Wide>(world.create("wide"));
   ASSERT_NE(value, nullptr);
   *value = {};
-  value->f16 = 41;
+  value->f17 = 41;
   sdk::Action action;
   sdk::Result result;
-  ASSERT_TRUE(sdk::parse_console("set wide.Wide.f17 99", action, result));
+  ASSERT_TRUE(sdk::parse_console("set wide.Wide.f18 99", action, result));
   const auto applied = sdk::apply(world, action);
   ASSERT_TRUE(applied.ok) << applied.message;
-  EXPECT_EQ(value->f17, 99u);
-  EXPECT_EQ(value->f16, 41u);
+  EXPECT_EQ(value->f18, 99u);
+  EXPECT_EQ(value->f17, 41u);
 }
 
 TEST(Registry, IdsAreUniqueAndLookUpTheSameComponent) {

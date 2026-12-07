@@ -4,6 +4,7 @@
 #include "collision_query.hpp"
 #include "screen_ui.hpp"
 #include "tile_movement.hpp"
+#include "engine/update_hooks.hpp"
 
 #include <memory>
 #include <string>
@@ -14,6 +15,8 @@ namespace sdk {
   class SceneDocument;
   class SceneRuntime;
   struct SceneError;
+  struct Transform3D;
+  namespace detail { class MotionInterpolation; }
   enum class SceneHitKind { None, Entity, Tile };
 
   struct SceneSweepHit {
@@ -39,7 +42,7 @@ namespace sdk {
       void (*retain)(void *, std::shared_ptr<const void> &retained, size_t &bytes) noexcept = nullptr;
       bool (*prepare_restore)(void *, const SceneDocument &snapshot, const SceneDocument &catalogue,
                               std::shared_ptr<ProjectAssets>, SceneError &) = nullptr;
-      /// Opt into eighteen built-ins / 126 reflected fields per entity; 2D workspaces stay unchanged.
+      /// Enable the 3D built-ins and their larger reflection workspaces.
       bool three_d = false;
     };
     /// Attach before open; the hook context must outlive the attachment.
@@ -51,6 +54,8 @@ namespace sdk {
     /// Attach any game-defined component pools to world before calling open() in init().
     /// Loads startup_scene when supplied, otherwise the manifest scene; on_loaded runs after successful loads.
     /// A failed reload leaves the last playable scene and its assets intact.
+    /// Successful opens apply project render_fps and motion_interpolation settings.
+    /// Failed opens preserve the running rate and interpolation history.
     bool open(void (*on_loaded)() = nullptr, std::string_view startup_scene = {});
     /// Retain validated scene assets/catalogues for fast travel. No entities are created.
     /// Travel to a retained scene reuses its validated 3D assets without resolving their paths again.
@@ -90,6 +95,17 @@ namespace sdk {
     bool draw(uint32_t time, blit::Point world_origin = {});
     /// Draw the same scene into a caller-owned surface, with the same world coordinates.
     bool draw_to(blit::Surface &target, uint32_t time, blit::Point world_origin = {});
+
+    /// Opt-in render-only smoothing of the last two completed fixed updates.
+    /// Enabling reserves bounded pose storage and one engine observer; false
+    /// means either resource was unavailable. Simulation remains unchanged.
+    bool set_motion_interpolation(bool enabled) noexcept;
+    bool motion_interpolation() const noexcept { return bool(update_observer_); }
+    /// Call after a teleport or other discontinuity, or when resetting a paused clock.
+    void reset_render_interpolation() noexcept;
+    /// Sample local poses for custom renderers; false leaves output unchanged.
+    bool sample_render_transform(Entity, uint32_t render_time, Transform2D &output) const noexcept;
+    bool sample_render_transform(Entity, uint32_t render_time, Transform3D &output) const noexcept;
 
     /// Find a named Camera2D and resolve its view's top-left using the current screen size.
     /// Uses the followed entity's Transform2D, or the camera's own if that is unavailable.
@@ -142,6 +158,10 @@ namespace sdk {
     size_t scene_cache_budget_ = 2 * 1024 * 1024;
     LoadHooks load_hooks_;
     std::unique_ptr<Player> player_;
+    std::unique_ptr<detail::MotionInterpolation> interpolation_;
+    blit::UpdateObserverHandle update_observer_{};
+    static void after_update(void *, uint32_t interval_start, uint32_t step_ms) noexcept;
+    bool camera_origin_at(const char *, blit::Size, uint32_t render_time, blit::Point &) const;
   };
 
   inline bool button_down(blit::Button button) { return (blit::buttons.state & button) != 0; }

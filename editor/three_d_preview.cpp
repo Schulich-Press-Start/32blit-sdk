@@ -774,6 +774,24 @@ namespace editor {
     if(draft.has_mesh && ImGui::TreeNodeEx("Mesh Renderer",ImGuiTreeNodeFlags_DefaultOpen)) {
       asset_combo("Mesh",context.mesh_choices,draft.mesh.mesh,sizeof(draft.mesh.mesh),false);
       asset_combo("Material override",context.material_choices,draft.mesh.material,sizeof(draft.mesh.material),true);
+      const auto *type = type_named(scene_, "MeshRenderer3D");
+      const auto option = [&](const char *name, auto &value) {
+        const auto *field = type ? sdk::find_field(*type, name) : nullptr;
+        if(!field || !field->choice_count) return;
+        const auto number = static_cast<uint32_t>(value);
+        char text[sdk::max_value_text];
+        sdk::format_value(sdk::FieldType::UInt32, &number, text, sizeof(text));
+        ImGui::PushID(name);
+        ImGui::TextUnformatted(name);
+        if(const auto selected = pick_field_choice(*field, text))
+          value = static_cast<std::decay_t<decltype(value)>>(*selected);
+        ImGui::PopID();
+      };
+      option("lighting", draft.mesh.lighting);
+      option("texture_mapping", draft.mesh.texture_mapping);
+      option("filter", draft.mesh.filter);
+      ImGui::Checkbox("Double sided", &draft.mesh.double_sided);
+      ImGui::SetItemTooltip("Unchecked: cull back-facing triangles. Checked by default.");
       ImGui::Checkbox("Visible",&draft.mesh.visible);
       ImGui::Checkbox("Cast ground shadows",&draft.mesh.cast_shadows);
       ImGui::SetItemTooltip("Requires an enabled directional light's ground shadows. Does not cast onto raised surfaces.");

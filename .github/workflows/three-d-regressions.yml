@@ -1,0 +1,77 @@
+name: 3D headless regressions
+
+on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'libs/three_d/**'
+      - '3rd-party/**'
+      - 'libs/world/**'
+      - 'libs/game_scene/**'
+      - '32blit/**'
+      - '32blit-config.cmake'
+      - 'tools/three-d-checks/**'
+      - 'docs/3DPerformance.md'
+      - '.github/workflows/three-d-regressions.yml'
+  pull_request:
+    paths:
+      - 'libs/three_d/**'
+      - 'libs/world/**'
+      - 'libs/game_scene/**'
+      - '3rd-party/**'
+      - '32blit/**'
+      - '32blit-config.cmake'
+      - 'tools/three-d-checks/**'
+      - 'docs/3DPerformance.md'
+      - '.github/workflows/three-d-regressions.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  headless:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Release / one lane / profiling off
+            config: Release
+            lanes: 1
+            profile: 'OFF'
+            runtime_profile: '0'
+            sanitizers: 'OFF'
+          - name: RelWithDebInfo / two lanes / profiling on / sanitizers
+            config: RelWithDebInfo
+            lanes: 2
+            profile: 'ON'
+            runtime_profile: '1'
+            sanitizers: 'ON'
+    env:
+      BLIT3D_CPU_PROFILE: ${{ matrix.runtime_profile }}
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+      ASAN_OPTIONS: halt_on_error=1
+    steps:
+    - uses: actions/checkout@v7
+    # The driver links real SDK Surface/scene code without a display HAL, SDL,
+    # Python asset tools or proprietary board dependencies. FetchContent retains
+    # the archive hashes and private-overlay source checks from Blit3D.
+    - name: Configure focused public SDK checks
+      run: >-
+        cmake -S tools/three-d-checks -B build/three-d-checks
+        -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+        -DBLIT3D_RENDER_THREADS=${{ matrix.lanes }}
+        -DBLIT3D_CPU_PROFILE=${{ matrix.profile }}
+        -DBLIT3D_CHECKS_SANITIZERS=${{ matrix.sanitizers }}
+    - name: Build headless checks and procedural benchmark
+      run: |
+        cmake --build build/three-d-checks --parallel 2
+        cmake --build build/three-d-checks --target blit_renderer_bench --parallel 2
+    - name: Run focused correctness regressions
+      run: ctest --test-dir build/three-d-checks --output-on-failure --no-tests=error
+    # Execution/metadata smoke only: shared-host speed is not a pass criterion.
+    - name: Run short procedural renderer capacity sample
+      run: build/three-d-checks/renderer-tests/blit_renderer_bench --cubes 64 --frames 4 --moving-camera

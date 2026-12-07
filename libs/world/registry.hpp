@@ -28,7 +28,7 @@ namespace sdk {
   constexpr int max_components = 64;
 
   /// Largest number of fields one component may have (the `SDK_COMPONENT` limit).
-  constexpr int max_component_fields = 17;
+  constexpr int max_component_fields = 18;
 
   /// Length of a String field, including its terminator.
   constexpr int string_field_size = 24;
@@ -51,6 +51,8 @@ namespace sdk {
     // Shared world draw order; smaller values draw nearer the front.
     int32_t layer = 0;
     bool flip_x = false;
+    // Fraction hidden from the frame's bottom; its top and position stay fixed.
+    float clip_bottom = 0;
   };
   /// Runtime handle. Only the issuing World accepts it; never persist it.
   struct Entity {
@@ -93,11 +95,19 @@ namespace sdk {
     Path,    ///< char[path_field_size], a project-relative path or empty.
   };
 
+  /// Optional named values for a uint32-backed enum; stored as ordinary numeric scene fields.
+  struct FieldChoice {
+    uint32_t value;
+    const char *name;
+  };
+
   /** \brief One field of a component: what it is called, what it holds, where it sits. */
   struct FieldInfo {
     const char *name;
     FieldType type;
     uint16_t offset;
+    const FieldChoice *choices = nullptr;
+    uint8_t choice_count = 0;
   };
 
   /** \brief One registered component type. */
@@ -174,9 +184,20 @@ namespace sdk {
       static constexpr FieldType value = N == path_field_size ? FieldType::Path : FieldType::String;
     };
 
+    template<class T> struct field_choices_of {
+      static constexpr const FieldChoice *values = nullptr;
+      static constexpr uint8_t count = 0;
+    };
+
     template<class T> constexpr FieldType type_of() {
       static_assert(!std::is_const_v<T> && !std::is_volatile_v<T>, "registered fields must be writable and non-volatile");
-      return field_type_of<T>::value;
+      if constexpr(std::is_enum_v<T>) {
+        static_assert(std::is_same_v<std::underlying_type_t<T>, uint32_t>,
+                      "registered enums must use uint32_t storage");
+        return FieldType::UInt32;
+      } else {
+        return field_type_of<T>::value;
+      }
     }
 
     template<class T> inline const ComponentInfo *registered_component = nullptr;
@@ -203,8 +224,8 @@ namespace sdk {
 #define SDK_CONCAT_(a, b) a##b
 #define SDK_CONCAT(a, b) SDK_CONCAT_(a, b)
 
-#define SDK_ARG_N(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, _17, N, ...) N
-#define SDK_NARG(...) SDK_EXPAND(SDK_ARG_N(__VA_ARGS__, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1))
+#define SDK_ARG_N(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, _17, _18, N, ...) N
+#define SDK_NARG(...) SDK_EXPAND(SDK_ARG_N(__VA_ARGS__, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1))
 
 #define SDK_FE1(m, T, a) m(T, a)
 #define SDK_FE2(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE1(m, T, __VA_ARGS__))
@@ -223,12 +244,15 @@ namespace sdk {
 #define SDK_FE15(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE14(m, T, __VA_ARGS__))
 #define SDK_FE16(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE15(m, T, __VA_ARGS__))
 #define SDK_FE17(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE16(m, T, __VA_ARGS__))
+#define SDK_FE18(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE17(m, T, __VA_ARGS__))
 
 #define SDK_FOR_EACH_FIELD(m, T, ...) SDK_EXPAND(SDK_CONCAT(SDK_FE, SDK_NARG(__VA_ARGS__))(m, T, __VA_ARGS__))
 
 #define SDK_FIELD_INFO(T, field) \
   ::sdk::FieldInfo{#field, ::sdk::detail::type_of<decltype(T::field)>(), \
-                   static_cast<uint16_t>(offsetof(T, field))},
+                   static_cast<uint16_t>(offsetof(T, field)), \
+                   ::sdk::detail::field_choices_of<decltype(T::field)>::values, \
+                   ::sdk::detail::field_choices_of<decltype(T::field)>::count},
 /// \endcond
 
 /**

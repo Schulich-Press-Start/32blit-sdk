@@ -1002,8 +1002,8 @@ namespace editor {
         bool save = false, save_all = false, revert = false, undo = false, redo = false;
 #ifndef __EMSCRIPTEN__
         bool undo_rename = false, redo_rename = false;
-        bool resolution_error = false;
 #endif
+        bool render_settings_error = false;
         bool new_ui = false;
         if(ImGui::BeginMenuBar()) {
           if(ImGui::BeginMenu("File")) {
@@ -1029,30 +1029,65 @@ namespace editor {
             if(!read_only && !mesh_preview) save = ImGui::MenuItem(save_label, "Ctrl+S", false, can_save);
             save_all = ImGui::MenuItem("Save All", "Ctrl+Shift+S", false, can_save_all);
             if(!document && !read_only) revert = ImGui::MenuItem(sprite ? "Revert Sprite..." : tileset ? "Revert Tileset..." : map ? "Revert Map..." : "Revert Scene...", nullptr, false, can_save);
+            bool can_change_rendering = project_.loaded() && !can_save_all;
 #ifndef __EMSCRIPTEN__
-            if(ImGui::BeginMenu("Project 3D Resolution", project_.loaded() && can_start && !can_save_all)) {
-              const auto selected = project_.render_profile3d();
-              const auto choose = [&](sdk::RenderProfile3D profile, const char *label) {
-                const bool checked = selected.width == profile.width && selected.height == profile.height;
-                if(ImGui::MenuItem(label, nullptr, checked) && !checked) {
-                  try {
-                    project_.set_render_profile3d(profile);
-                    documents_.reload_saved_file("blit-project.json");
-                  } catch(const std::exception &error) { resolution_error_ = error.what(); resolution_error = true; }
-                }
-              };
-              choose({}, "Build default");
-              for(const auto profile : sdk::render_profiles3d) {
-                const auto label = sdk::render_profile3d_key(profile);
-                choose(profile, label.c_str());
+            can_change_rendering = can_change_rendering && can_start;
+#endif
+            if(ImGui::BeginMenu("Project Rendering", can_change_rendering)) {
+              const auto settings = project_.render_settings();
+              if(ImGui::IsWindowAppearing()) {
+                render_fps_draft_ = settings.render_fps;
+                motion_interpolation_draft_ = settings.motion_interpolation;
               }
+#ifndef __EMSCRIPTEN__
+              if(ImGui::BeginMenu("3D Resolution")) {
+                const auto selected = project_.render_profile3d();
+                const auto choose = [&](sdk::RenderProfile3D profile, const char *label) {
+                  const bool checked = selected.width == profile.width && selected.height == profile.height;
+                  if(ImGui::MenuItem(label, nullptr, checked) && !checked) {
+                    try {
+                      project_.set_render_profile3d(profile);
+                      documents_.reload_saved_file("blit-project.json");
+                    } catch(const std::exception &error) { render_settings_error_ = error.what(); render_settings_error = true; }
+                  }
+                };
+                choose({}, "Build default");
+                for(const auto profile : sdk::render_profiles3d) {
+                  const auto label = sdk::render_profile3d_key(profile);
+                  choose(profile, label.c_str());
+                }
+                ImGui::Separator();
+                ImGui::TextDisabled("Game / Preview Viewport resolution and game-frame aspect.");
+                ImGui::TextDisabled("Authoring raster and editor window size stay independent.");
+                ImGui::EndMenu();
+              }
+              ImGui::SetItemTooltip("The next Build & Run / Dev configures this size.\nPreview Viewport requires its matching generic player.");
               ImGui::Separator();
-              ImGui::TextDisabled("Game / Preview Viewport resolution and game-frame aspect.");
-              ImGui::TextDisabled("Authoring raster and editor window size stay independent.");
+#endif
+              ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5);
+              ImGui::InputInt("Render target (FPS)", &render_fps_draft_, 0, 0);
+              ImGui::SetItemTooltip("Target 1–240 FPS; actual rendering speed depends on the game and device.\nSimulation stays at 100 Hz.");
+              ImGui::Checkbox("Motion interpolation", &motion_interpolation_draft_);
+              ImGui::SetItemTooltip("Opt-in interpolation between fixed updates; no generated frames.\nDisabled by default.");
+              const bool valid = render_fps_draft_ >= 1 && render_fps_draft_ <= 240;
+              const bool changed = render_fps_draft_ != settings.render_fps ||
+                motion_interpolation_draft_ != settings.motion_interpolation;
+              ImGui::BeginDisabled(!valid || !changed);
+              if(ImGui::Button("Save Rendering")) {
+                try {
+                  project_.set_render_settings({static_cast<uint16_t>(render_fps_draft_), motion_interpolation_draft_});
+                  documents_.reload_saved_file("blit-project.json");
+                } catch(const std::exception &error) { render_settings_error_ = error.what(); render_settings_error = true; }
+              }
+              ImGui::EndDisabled();
+              if(!valid) ImGui::TextDisabled("Enter an integer from 1 to 240.");
+              ImGui::TextDisabled("Saved to project; next Play / Dev / Preview applies it.");
+              ImGui::TextDisabled("Restart the player after changing settings.");
               ImGui::EndMenu();
             }
             if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-              ImGui::SetTooltip("Save All or discard unsaved edits, then stop/disconnect the game before changing resolution.\nChanges are saved to the project; the next Build & Run / Dev configures the game.\nExplicit choices require their matching generic Preview Viewport player.");
+              ImGui::SetTooltip("Save All or discard unsaved edits, then stop/disconnect the game before changing rendering.\nSettings are saved to blit-project.json; reload/restart the player to apply them.");
+#ifndef __EMSCRIPTEN__
             ImGui::Separator();
             show_attach = ImGui::MenuItem("Attach to Running Game...", nullptr, false, can_start);
             if(project_.build_configured()) {
@@ -1155,14 +1190,12 @@ namespace editor {
 #endif
           ImGui::EndMenuBar();
         }
-#ifndef __EMSCRIPTEN__
-        if(resolution_error) ImGui::OpenPopup("Project Resolution Conflict");
-        if(ImGui::BeginPopupModal("Project Resolution Conflict", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-          ImGui::TextWrapped("%s", resolution_error_.c_str());
+        if(render_settings_error) ImGui::OpenPopup("Project Rendering Conflict");
+        if(ImGui::BeginPopupModal("Project Rendering Conflict", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+          ImGui::TextWrapped("%s", render_settings_error_.c_str());
           if(ImGui::Button("Close")) ImGui::CloseCurrentPopup();
           ImGui::EndPopup();
         }
-#endif
         draw_new_ui_layout(new_ui);
         if(!ImGui::GetTopMostPopupModal()) {
           constexpr auto global = ImGuiInputFlags_RouteGlobal;
@@ -1562,8 +1595,10 @@ namespace editor {
       std::shared_ptr<ScenePreview> rename_owner_;
       SceneRenameTarget rename_target_;
       std::string rename_replacement_, rename_error_, rename_history_error_;
-      std::string resolution_error_;
 #endif
+      std::string render_settings_error_;
+      int render_fps_draft_ = 60;
+      bool motion_interpolation_draft_ = false;
       ScenePreview *active_scene_ = nullptr, *pending_close_ = nullptr;
       ScenePreview *revert_view_ = nullptr;
       std::string revert_path_;

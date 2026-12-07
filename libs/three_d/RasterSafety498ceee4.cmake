@@ -50,6 +50,18 @@ function(blit3d_adapt_raster_edges relative content expected_hash)
             "static_cast<int16_t>(ceilf(std::clamp(rightX_edge, 0.0f, float(params.width))))"
             content "${content}")
     endif()
+    if(relative STREQUAL "Textured.hpp")
+        blit3d_specialize_textured_span("${content}" content)
+    endif()
+    # The clipped values fit screen-sized integers. Preserve ceil coverage
+    # without calling libm for every span boundary on ARM.
+    string(REPLACE "#pragma once" "#pragma once\n#include \"BlitRasterMath.hpp\"" content "${content}")
+    foreach(expression IN ITEMS "xl - 0.5f" "xr - 0.5f" "leftX_edge" "rightX_edge")
+        foreach(bound IN ITEMS "width" "params.width")
+            string(REPLACE "ceilf(std::clamp(${expression}, 0.0f, float(${bound})))"
+                "::sdk::raster_detail::clipped_ceil(${expression}, ${bound})" content "${content}")
+        endforeach()
+    endforeach()
     set(output "${blit3d_patched_include}/Rendering/Pipeline/Rasterizer/${relative}")
     if(EXISTS "${output}")
         file(READ "${output}" existing)

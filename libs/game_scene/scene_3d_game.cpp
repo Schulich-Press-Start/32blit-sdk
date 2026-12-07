@@ -14,8 +14,17 @@ namespace sdk {
       ropes_(game.world, game.world.capacity()), buoyancy_zones_(game.world, game.world.capacity()),
       scene_(std::move(session)) {
     game_.set_load_hooks({this, prepare, finish, preload, retain, prepare_restore, true});
+    scene_.set_render_transform_sampler({&game_, render_time, sample_transform, interpolation_enabled});
   }
   GameScene3D::~GameScene3D() { game_.set_load_hooks({}); }
+
+  uint32_t GameScene3D::render_time(const void *) noexcept { return blit::now(); }
+  bool GameScene3D::sample_transform(const void *context,Entity entity,uint32_t time,Transform3D &output) noexcept {
+    return static_cast<const GameScene *>(context)->sample_render_transform(entity,time,output);
+  }
+  bool GameScene3D::interpolation_enabled(const void *context) noexcept {
+    return static_cast<const GameScene *>(context)->motion_interpolation();
+  }
 
   void GameScene3D::update(uint32_t interval_start) {
     (void)interval_start;

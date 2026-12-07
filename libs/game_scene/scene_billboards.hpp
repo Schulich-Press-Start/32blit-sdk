@@ -51,7 +51,8 @@ namespace sdk::detail {
   inline Billboard3DValue sprite_billboard(const Sprite3D &source, const SceneBillboard3D &draw) noexcept {
     auto value = billboard_style(source);
     value.flip_x = source.flip_x;
-    value.filter = static_cast<BillboardFilter3D>(source.filter);
+    value.clip_bottom = source.clip_bottom;
+    value.filter = static_cast<TextureFilter3D>(source.filter);
     value.color = {uint8_t(source.r), uint8_t(source.g), uint8_t(source.b)};
     const auto &asset = *draw.sprite->sprite;
     const auto &grid = asset.clips;

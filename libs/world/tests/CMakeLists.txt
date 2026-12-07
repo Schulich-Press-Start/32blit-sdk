@@ -21,6 +21,7 @@ FetchContent_MakeAvailable(googletest nlohmann_json)
 add_executable(blit_world_tests
 	actions_test.cpp
 	collision_query_test.cpp
+	enum_field_test.cpp
 	grid_navigation_test.cpp
 	grid_route_test.cpp
 	grid_step_test.cpp
@@ -28,6 +29,7 @@ add_executable(blit_world_tests
 	overlap_tracker_test.cpp
 	registry_test.cpp
 	render_profile_test.cpp
+	render_settings_test.cpp
 	scene_test.cpp
 	tile_movement_test.cpp
 	terrain_tiles_test.cpp

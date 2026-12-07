@@ -18,6 +18,10 @@ namespace sdk {
     char material[path_field_size] = {};
     bool visible = true;
     bool cast_shadows = false;
+    LightingMode3D lighting = LightingMode3D::Gouraud;
+    TextureMapping3D texture_mapping = TextureMapping3D::Perspective;
+    bool double_sided = true;
+    TextureFilter3D filter = TextureFilter3D::Nearest;
   };
 
   struct Camera3D {
@@ -49,6 +53,7 @@ namespace sdk {
     bool visible = true, flip_x = false, lit = false;
     uint32_t r = 255, g = 255, b = 255, opacity = 255, blend = 0, alpha_cutoff = 128;
     uint32_t filter = 0; // 0 nearest; 1 bounded pixel-art footprint sampling.
+    float clip_bottom = 0; // Normalized fraction removed from the original frame's bottom.
   };
 
   // Existing .ui.json layout on a world-space surface; the game owns its actions.
@@ -72,6 +77,7 @@ namespace sdk {
   // nullptr denotes success. These helpers allocate nothing and do not depend
   // on a renderer session. Failure never changes an output value.
   const char *validate_transform3d(const Transform3D &value) noexcept;
+  const char *validate_mesh_renderer3d(const MeshRenderer3D &value) noexcept;
   const char *validate_camera3d(const Camera3D &value) noexcept;
   const char *validate_light3d(const Light3D &value) noexcept;
   const char *validate_motion3d(const Motion3D &value) noexcept;

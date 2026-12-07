@@ -15,6 +15,27 @@ set_target_properties(blit_three_d_tests PROPERTIES
 add_test(NAME Blit3D.PublicAPI COMMAND blit_three_d_tests)
 set_tests_properties(Blit3D.PublicAPI PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
 
+add_executable(blit_render_modes_tests render_modes_test.cpp surface_api.cpp)
+target_link_libraries(blit_render_modes_tests PRIVATE Blit3D BlitEngine)
+set_target_properties(blit_render_modes_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME Blit3D.RenderModes COMMAND blit_render_modes_tests)
+set_tests_properties(Blit3D.RenderModes PROPERTIES RUN_SERIAL TRUE TIMEOUT 30)
+
+# Public C++17 consumer of the real renderer and Surface, without a display HAL.
+# Kept out of both the default build and CTest: timings have no pass/fail budget.
+add_executable(blit_renderer_bench EXCLUDE_FROM_ALL renderer_bench.cpp surface_api.cpp)
+target_link_libraries(blit_renderer_bench PRIVATE Blit3D BlitEngine)
+set_target_properties(blit_renderer_bench PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+target_compile_definitions(blit_renderer_bench PRIVATE
+    BLIT3D_BENCH_WIDTH=${BLIT3D_WIDTH} BLIT3D_BENCH_HEIGHT=${BLIT3D_HEIGHT}
+    BLIT3D_BENCH_BANDS=${BLIT3D_BANDS} BLIT3D_BENCH_LANES=${BLIT3D_RENDER_THREADS}
+    BLIT3D_BENCH_WORKER_CPU=${BLIT3D_RENDER_WORKER_CPU}
+    BLIT3D_BENCH_COMPILER_ID="${CMAKE_CXX_COMPILER_ID}"
+    BLIT3D_BENCH_COMPILER_VERSION="${CMAKE_CXX_COMPILER_VERSION}"
+    BLIT3D_BENCH_BUILD_CONFIG="$<IF:$<BOOL:$<CONFIG>>,$<CONFIG>,unspecified>")
+
 add_executable(blit_pixel_art_sampling_tests pixel_art_sampling_test.cpp)
 target_include_directories(blit_pixel_art_sampling_tests PRIVATE ..)
 set_target_properties(blit_pixel_art_sampling_tests PROPERTIES
@@ -33,3 +54,35 @@ set_target_properties(blit_physics_3d_tests PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 add_test(NAME Blit3D.Physics COMMAND blit_physics_3d_tests)
 set_tests_properties(Blit3D.Physics PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
+
+# Span checks use independent pixel/depth references and need no display HAL.
+foreach(span IN ITEMS shadow textured)
+    add_executable(blit_${span}_span_tests ${span}_span_test.cpp)
+    target_include_directories(blit_${span}_span_tests PRIVATE ..)
+    set_target_properties(blit_${span}_span_tests PROPERTIES
+        CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+    add_test(NAME Blit3D.${span}Span COMMAND blit_${span}_span_tests)
+    add_executable(blit_${span}_span_bench EXCLUDE_FROM_ALL ${span}_span_bench.cpp)
+    target_include_directories(blit_${span}_span_bench PRIVATE ..)
+    set_target_properties(blit_${span}_span_bench PROPERTIES
+        CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+endforeach()
+
+add_executable(blit_raster_math_tests raster_math_test.cpp)
+target_include_directories(blit_raster_math_tests PRIVATE ..)
+set_target_properties(blit_raster_math_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME Blit3D.RasterEdges COMMAND blit_raster_math_tests)
+add_executable(blit_raster_math_bench EXCLUDE_FROM_ALL raster_math_bench.cpp)
+target_include_directories(blit_raster_math_bench PRIVATE ..)
+set_target_properties(blit_raster_math_bench PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+
+find_package(Threads REQUIRED)
+add_executable(blit_render_worker_tests render_worker_test.cpp)
+target_include_directories(blit_render_worker_tests PRIVATE ..)
+target_link_libraries(blit_render_worker_tests PRIVATE Threads::Threads)
+set_target_properties(blit_render_worker_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME Blit3D.RenderWorker COMMAND blit_render_worker_tests)
+set_tests_properties(Blit3D.RenderWorker PROPERTIES TIMEOUT 10)
