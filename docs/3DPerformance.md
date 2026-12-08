@@ -250,7 +250,7 @@ Paired PMU samples reported aggregate user IPC about 0.597, generic cache misses
 | Priority | Candidate and evidence | Gate before retention |
 |---|---|---|
 | 1 (tested) | Conservative coarse shadow-receiver rejection. Most tested shadow work changes nothing, and the independently timed stage is substantial. | The 16x4 depth-range cache below was rejected after a real-game slowdown. Do not retain or retry that implementation unchanged. |
-| 2 (next) | Reduce textured-row setup/branch work, especially tiny rows. The row counts justify a focused microbenchmark, not an automatic new specialization. | Show setup is a material cost, then pass scalar/vector depth, shading and image checks. Existing vector coverage makes a blind NEON rewrite low priority. |
+| 2 (measured) | Separate textured triangle/row setup from pixel work. The replay benchmark and sampled instructions below identify substantial per-row work. | Keep the opt-in benchmark. The value-capture candidate is held after mixed capped-game results; do not treat its microbenchmark gain as a general FPS improvement. |
 | 3 | Town wakeup/pacing and presentation overlap. There is measurable idle time and a roughly 3.9 ms present path. | Improve deadline distribution in a normal build; do not present this as a Route rendering fix or change simulation speed. |
 
 Stopping rule: test one candidate against its isolated cost first; discard it if savings are within repeated-run noise or it adds disproportionate complexity. Retain only after focused correctness, unchanged-quality image checks, and repeated normal moving samples at 1 GHz. Recompute the budget after a retained change. If the measured removable cost cannot close the remaining deadline gap, stop promising 60 and choose an explicit quality/workload tradeoff with the user rather than adding speculative fast paths. Stable 60 requires deadline distributions, not a single average; unique panel scanout and thermal stability remain unmeasured.
@@ -314,9 +314,112 @@ The rebuilt ARM executable was byte-identical to the frozen baseline. A fresh
 seven selected Release renderer/caller regressions passed after removal.
 
 
-The next ranked measurement is mesh triangle/row setup versus pixel work, not
-another cache variant or a claim that the kernel can close Route's render gap.
+The next ranked measurement was mesh triangle/row setup versus pixel work,
+reported below. The failed cache is not reopened as another variant.
 
+
+### Mesh setup versus pixel work at one gigahertz
+
+The opt-in `blit_raster_setup_bench` compares the actual pinned textured
+rasterizer with replay of its exact already-computed pixel packets. Capture uses
+a uniquely named test-only rasterizer clone; the timed full path is unmodified.
+Recording is outside timing. Full color and depth buffers must match across
+normal rendering, recording and replay; exhausted capture storage still renders
+normally and reports overflow. Both timed paths include identical buffer resets.
+Packet bandwidth, dispatch and cache locality differ, so subtracting replay from
+full time is **not** an exact additive stage percentage or a game-FPS prediction.
+Mesh decoding, projection, culling and vertex lighting are outside this fixture.
+
+These are private C++20 implementation checks, excluded from default builds;
+games still use the public C++17 API. No clocks, counters, packet storage or
+recording hooks were added to normal game rendering, and the benchmark links
+neither a display HAL nor the full vendor implementation archive.
+
+The existing guarded ARM `ITIMER_PROF` sampler supplied an independent coarse
+check of the real game's hot locations. It requires exactly one native thread,
+so these **diagnostics only** used one render lane and no audio. They are not
+normal two-lane/audio-on performance comparisons. Both scenes used 1 GHz, four
+bands and 64 post-warmup intervals. A requested 1,000 us timer interval produced
+243 stored Route samples and 117 Town samples, with no overflow; the request is
+not proof of 1 kHz delivery on this kernel. Inline source frames were classified
+against the exact sampled shader hash, with unresolved/other samples retained.
+
+| Sampled workload | All samples | Textured setup/row work | Textured pixel kernel | Dispatch/fallback boundary |
+|---|---:|---:|---:|---:|
+| Route | 243 | 69 | 45 | 4 |
+| Town | 117 | 15 | 33 | 1 |
+
+The Route setup/row group contains 14 triangle-setup/dispatch, 14 edge-walk and
+41 span-setup/subdivision samples. These small, timer-driven sample populations
+locate work; they do not establish precise two-core stage times. ARM disassembly
+also showed outlined row operators loading triangle inputs through reference
+captures. This supported testing row state ownership, rather than assuming that
+another NEON pixel rewrite would address all remaining mesh cost.
+
+The public procedural fixtures used 96 triangles, a generated 64x64 RGB565
+texture, no fog/mips, perspective mapping, and the actual NEON span backend.
+All three render paths matched exactly on ARM and on host scalar checks. Four
+alternating timing samples used 64 batches each, including equal reset cost.
+
+| Fixture | Full raster CPU us/batch | Exact pixel replay CPU us/batch | Value-capture full CPU us/batch |
+|---|---:|---:|---:|
+| Thin, flat lighting | 321.00 | 90.28 | 304.79 |
+| Thin, gradient lighting | 334.53 | 111.01 | 323.21 |
+| Broader triangles | 1184.54 | 740.72 | 1146.37 |
+| Depth-rejection-heavy | 312.74 | 80.51 | 291.48 |
+
+The thin fixtures have more short rows than the private game; the emitted row,
+chunk and pixel counts make that distinction explicit. The measurements show
+substantial setup work for small primitives, not that those fixture ratios can
+be multiplied into the game's total frame time.
+
+The small candidate changed only the row lambda from reference capture to value
+capture with private mutable light accumulators. It added no cache, allocation,
+quality setting or compiler-specific optimization flag, and changed no coverage
+or interpolation formulas. It improved these isolated full-raster CPU samples
+by roughly 3-7%, and passed exact image checks, but the normal game comparison
+was mixed. All comparisons below used 1 GHz, 320x240 to 640x480, four bands, two
+lanes, active 48 kHz mono audio, no capture/profiling, and unchanged game settings.
+
+| Workload/window | Baseline completed intervals/s | Value capture completed intervals/s |
+|---|---:|---:|
+| Moving Route, aggregate of three 64-interval runs | 36.186 | 37.104 |
+| Moving Town, aggregate of three 64-interval runs | 56.756 | 55.680 |
+| Final moving Route, 192 intervals | 36.576 | 37.794 |
+| Final moving Town, 192 intervals | 55.882 | 54.567 |
+| Fixed Route RAM capacity, 16 intervals | 50.171 | 51.075 |
+| Fixed Town RAM capacity, 16 intervals | 93.465 | 97.573 |
+
+Aggregates use total intervals divided by total elapsed time, not averaged FPS.
+RAM capacity removes intentional render limiting and panel work; it is not LCD
+FPS. Capped Town's short runs varied widely and the longer final pair was lower;
+the data does not establish a general nonregression or explain that pacing
+interaction. **Hold the candidate:** no value-capture change or toggle is enabled
+in production. The benchmark and evidence are retained, not an unconditional
+claim of faster rendering or 60 FPS. Source/actual framebuffer comparisons were
+byte-exact for Town and Route; six focused Release renderer/caller checks and
+scalar ASan+UBSan plus actual ARM replay checks passed for the candidate.
+
+After holding the candidate, the restored normal ARM game was byte-identical to
+the frozen baseline and passed a fresh 1 GHz audio-enabled source/framebuffer
+comparison. Final Release and ASan+UBSan benchmark verification passed, including
+zero-capacity capture and invalid CLI arguments. The final ARM benchmark binary
+was byte-identical to the one used for the recorded fixture measurements.
+
+To reproduce the public fixture on the host (use the appropriate toolchain and
+record the actual device clock separately for board measurements):
+
+```sh
+cmake -S tools/three-d-checks -B build/raster-setup -DCMAKE_BUILD_TYPE=Release -DBLIT3D_WIDTH=320 -DBLIT3D_HEIGHT=240 -DBLIT3D_BANDS=4
+cmake --build build/raster-setup --target blit_raster_setup_bench --parallel 2
+build/raster-setup/renderer-tests/blit_raster_setup_bench --verify-only
+build/raster-setup/renderer-tests/blit_raster_setup_bench 64
+```
+
+The private game and its sampled executable are not distributed. Sanitized
+sample locations, fixture measurements, all normal comparison windows, hashes
+and the exact held transform are in
+[miyoo-mesh-setup.json](../tools/three-d-checks/miyoo-mesh-setup.json).
 
 ## Reproducible before/after records
 

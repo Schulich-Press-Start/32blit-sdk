@@ -92,3 +92,22 @@ target_include_directories(blit_raster_profile_tests PRIVATE ..)
 set_target_properties(blit_raster_profile_tests PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 add_test(NAME Blit3D.RasterProfile COMMAND blit_raster_profile_tests)
+
+# Real private rasterizer versus exact saved pixel packets. Neither capture nor
+# replay changes the production renderer or its public C++17 interface.
+add_executable(blit_raster_setup_bench EXCLUDE_FROM_ALL
+    raster_setup_bench.cpp raster_setup_capture.cpp)
+set_target_properties(blit_raster_setup_bench PROPERTIES
+    CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+foreach(property IN ITEMS INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS)
+    get_target_property(value Blit3DPip3D ${property})
+    if(value)
+        # Release already uses /O2. Do not mix it with the check driver's /RTC
+        # in MSVC Debug; only Release timings are meaningful comparisons.
+        if(property STREQUAL "COMPILE_OPTIONS" AND
+           (MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"))
+            list(REMOVE_ITEM value /O2)
+        endif()
+        set_property(TARGET blit_raster_setup_bench PROPERTY ${property} "${value}")
+    endif()
+endforeach()
