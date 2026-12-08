@@ -1,223 +1,232 @@
 #include "audio_alsa.hpp"
 
-#include <cmath>
+#include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <thread>
-#include <vector>
-
-#include "engine/api_private.hpp"
+#include <memory>
+#include <system_error>
 
 namespace blit_linux {
+namespace {
 
-// Linear-interpolating sample rate converter.
-// Preserves fractional position across periods for continuity.
-class SampleRateConverter {
-public:
-  SampleRateConverter(double in_rate, double out_rate)
-      : phase_(0.0), ratio_(out_rate / in_rate), prev_(0), next_(0) {}
+// The engine already clips its unsigned output to the full 16-bit range.
+int16_t mixed_sample() {
+  return static_cast<int16_t>(int32_t(blit::get_audio_frame()) - 0x8000);
+}
 
-  /// Convert one input sample, producing 0 or more output samples.
-  /// Returns the number of output samples written to out.
-  int process(int16_t input, int16_t *out, int max_out) {
-    prev_ = next_;
-    next_ = input;
-    int produced = 0;
+unsigned clamp(unsigned value, unsigned minimum, unsigned maximum) {
+  return std::max(minimum, std::min(value, maximum));
+}
 
-    // phase_ is the next output time in input-sample units.
-    // Produce outputs at phase_ while it falls within the current input sample.
-    while (produced < max_out) {
-      if (phase_ >= 1.0)
-        break; // need the next input sample before we can interpolate further
-      double frac = phase_;
-      double sample = prev_ * (1.0 - frac) + next_ * frac;
-      out[produced++] = static_cast<int16_t>(sample);
-      phase_ += 1.0 / ratio_; // advance to next output time
-    }
-    phase_ -= 1.0; // wrap back into [0, 1)
-    return produced;
-  }
-
-private:
-  double phase_;
-  double ratio_;
-  int16_t prev_;
-  int16_t next_;
-};
-
-// Mono-to-stereo duplicator.
-class StereoDuplicator {
-public:
-  int process(const int16_t *mono, int16_t *stereo, int mono_count,
-              int max_stereo_frames) {
-    int frames = mono_count < max_stereo_frames ? mono_count : max_stereo_frames;
-    for (int i = 0; i < frames; i++) {
-      stereo[2 * i] = mono[i];
-      stereo[2 * i + 1] = mono[i];
-    }
-    return frames;
-  }
-};
-
-AudioALSA::AudioALSA() {
-  pcm_cfg_ = {};
-  pcm_cfg_.channels = 1;
-  pcm_cfg_.rate = blit::sample_rate;        // 22050 Hz (requested)
-  pcm_cfg_.format = PCM_FORMAT_S16_LE;
-  pcm_cfg_.period_size = 256;               // 256 frames per period (~11.6 ms)
-  pcm_cfg_.period_count = 3;                // 3 periods in the ring buffer
-  pcm_cfg_.start_threshold = 256;
-  pcm_cfg_.stop_threshold = 0;              // use driver default
-  pcm_cfg_.silence_threshold = 0;           // use driver default
 }
 
 AudioALSA::~AudioALSA() {
   shutdown();
 }
 
-bool AudioALSA::init() {
-  // Auto-probe for the first available playback PCM device.
-  // Try cards 0-7, and for each card try subdevices 0-3.
-  // This handles cases where hw:0,0 is busy (e.g., owned by PulseAudio/PipeWire)
-  // but a subdevice like hw:0,1 is free.
-  for (unsigned int card = 0; card < 8; card++) {
-    for (unsigned int device = 0; device < 4; device++) {
-      pcm_ = pcm_open(card, device, PCM_OUT, &pcm_cfg_);
-      if (pcm_ && pcm_is_ready(pcm_)) {
-        fprintf(stderr, "ALSA: opened hw:%u,%u\n", card, device);
-        goto device_found;
-      }
-      if (pcm_) {
-        const char *err = pcm_get_error(pcm_);
-        // Don't spam for EBUSY on device 0 if we'll try subdevices
-        if (device > 0 || (err && std::strstr(err, "EBUSY") == nullptr)) {
-          fprintf(stderr, "ALSA: card %u device %u failed: %s\n", card, device, err);
+bool AudioALSA::open_device(unsigned card, unsigned device) {
+  constexpr unsigned flags = PCM_OUT | PCM_NONBLOCK | PCM_NORESTART;
+  std::unique_ptr<pcm_params, decltype(&pcm_params_free)> params(
+      pcm_params_get(card, device, flags), pcm_params_free);
+  if(!params || !pcm_params_format_test(params.get(), PCM_FORMAT_S16_LE))
+    return false;
+
+  const unsigned min_rate = pcm_params_get_min(params.get(), PCM_PARAM_RATE);
+  const unsigned max_rate = pcm_params_get_max(params.get(), PCM_PARAM_RATE);
+  const unsigned min_channels = pcm_params_get_min(params.get(), PCM_PARAM_CHANNELS);
+  const unsigned max_channels = pcm_params_get_max(params.get(), PCM_PARAM_CHANNELS);
+  const unsigned min_size = pcm_params_get_min(params.get(), PCM_PARAM_PERIOD_SIZE);
+  const unsigned max_size = pcm_params_get_max(params.get(), PCM_PARAM_PERIOD_SIZE);
+  const unsigned min_periods = pcm_params_get_min(params.get(), PCM_PARAM_PERIODS);
+  const unsigned max_periods = pcm_params_get_max(params.get(), PCM_PARAM_PERIODS);
+  if(!min_rate || !min_size || !min_periods)
+    return false;
+
+  const unsigned rates[] = {blit::sample_rate, 48000, 44100, min_rate, max_rate};
+  const unsigned counts[] = {clamp(3, min_periods, max_periods), min_periods};
+  for(unsigned r = 0; r < sizeof(rates) / sizeof(rates[0]); ++r) {
+    const unsigned rate = rates[r];
+    if(rate < min_rate || rate > max_rate)
+      continue;
+    bool duplicate = false;
+    for(unsigned previous = 0; previous < r; ++previous)
+      duplicate |= rates[previous] == rate;
+    if(duplicate)
+      continue;
+
+    // Aim for roughly 10 ms periods, constrained by the hardware's limits.
+    unsigned size = 1;
+    while(size < rate / 100 && size <= max_size / 2)
+      size *= 2;
+    const unsigned sizes[] = {clamp(size, min_size, max_size), min_size};
+    for(unsigned channels = 1; channels <= 2; ++channels) {
+      if(channels < min_channels || channels > max_channels)
+        continue;
+      for(unsigned s = 0; s < 2; ++s) {
+        if(s && sizes[s] == sizes[0])
+          continue;
+        for(unsigned c = 0; c < 2; ++c) {
+          if(c && counts[c] == counts[0])
+            continue;
+          pcm_config config{};
+          config.channels = channels;
+          config.rate = rate;
+          config.format = PCM_FORMAT_S16_LE;
+          config.period_size = sizes[s];
+          config.period_count = counts[c];
+          config.start_threshold = sizes[s] * counts[c];
+          pcm *candidate = pcm_open(card, device, flags, &config);
+          if(candidate && pcm_is_ready(candidate)) {
+            pcm_ = candidate;
+            pcm_cfg_ = *pcm_get_config(pcm_);
+            std::fprintf(stderr, "ALSA: opened hw:%u,%u S16_LE %u Hz %u channel(s), %ux%u frames\n",
+                card, device, pcm_cfg_.rate, pcm_cfg_.channels,
+                pcm_cfg_.period_count, pcm_cfg_.period_size);
+            return true;
+          }
+          if(candidate)
+            pcm_close(candidate);
         }
-        pcm_close(pcm_);
-        pcm_ = nullptr;
       }
     }
   }
+  std::fprintf(stderr, "ALSA: hw:%u,%u has no usable S16 mono/stereo configuration\n", card, device);
+  return false;
+}
 
-  if (!pcm_ || !pcm_is_ready(pcm_)) {
-    fprintf(stderr, "ALSA: cannot open any PCM playback device (tried cards 0-7, devices 0-3)\n");
-    fprintf(stderr, "       If a sound server (PulseAudio/PipeWire) is running, it may own hw:0,0.\n");
-    fprintf(stderr, "       Try: pasuspender -- %s\n", "your_game_binary");
+bool AudioALSA::init() {
+  shutdown();
+  for(unsigned card = 0; card < 8 && !pcm_; ++card)
+    for(unsigned device = 0; device < 4 && !pcm_; ++device)
+      open_device(card, device);
+  if(!pcm_)
+    return false;
+  if(pcm_prepare(pcm_) < 0) {
+    std::fprintf(stderr, "ALSA: prepare failed: %s\n", pcm_get_error(pcm_));
+    shutdown();
     return false;
   }
 
-device_found:
-
-  // Prime the stream so the first write doesn't trip an underrun just
-  // because the device was freshly opened and idle.
-  if (pcm_prepare(pcm_) < 0) {
-    fprintf(stderr, "ALSA: pcm_prepare failed: %s\n", pcm_get_error(pcm_));
-    pcm_close(pcm_);
-    pcm_ = nullptr;
-    return false;
-  }
-
+  periods_.resize(size_t(queue_size) * pcm_cfg_.period_size * pcm_cfg_.channels);
+  output_.reset(pcm_cfg_.rate);
+  read_ = write_ = queued_ = 0;
+  underruns_ = 0;
+  frames_written_ = 0;
   running_ = true;
-  thread_ = std::thread([this] { run(); });
+  update();
+  try {
+    thread_ = std::thread(&AudioALSA::run, this);
+  } catch(const std::system_error &error) {
+    std::fprintf(stderr, "ALSA: cannot start output worker: %s\n", error.what());
+    shutdown();
+    return false;
+  }
   return true;
 }
 
-void AudioALSA::shutdown() {
-  if (!running_)
-    return;
-
-  running_ = false;
-  if (thread_.joinable())
-    thread_.join();
-
-  unsigned int total = underruns_.load();
-  if (total > 0)
-    fprintf(stderr, "ALSA: %u underrun(s) total\n", total);
-
-  if (pcm_) {
-    pcm_drain(pcm_);
-    pcm_close(pcm_);
-    pcm_ = nullptr;
+void AudioALSA::update() {
+  const size_t samples = size_t(pcm_cfg_.period_size) * pcm_cfg_.channels;
+  for(unsigned produced = 0; running_ && produced < queue_size; ++produced) {
+    unsigned slot;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if(queued_ == queue_size)
+        return;
+      slot = write_;
+    }
+    // Mixing can invoke game-supplied sample callbacks. Never hold the queue
+    // mutex here; even exit() from a callback must be able to join the worker.
+    output_.fill(periods_.data() + slot * samples, pcm_cfg_.period_size,
+        pcm_cfg_.channels, mixed_sample);
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if(!running_)
+        return;
+      write_ = (write_ + 1) % queue_size;
+      ++queued_;
+    }
+    ready_.notify_one();
   }
+}
+
+bool AudioALSA::recover(int error) {
+  if(error != EPIPE && error != ESTRPIPE) {
+    std::fprintf(stderr, "ALSA: output failed: %s\n", std::strerror(error));
+    return false;
+  }
+  if(error == EPIPE)
+    ++underruns_;
+  if(pcm_prepare(pcm_) < 0) {
+    std::fprintf(stderr, "ALSA: recovery failed: %s\n", pcm_get_error(pcm_));
+    return false;
+  }
+  return true;
+}
+
+bool AudioALSA::write_period(const int16_t *samples) {
+  unsigned offset = 0;
+  while(running_ && offset < pcm_cfg_.period_size) {
+    const int written = pcm_writei(pcm_, samples + size_t(offset) * pcm_cfg_.channels,
+        pcm_cfg_.period_size - offset);
+    if(written > 0) {
+      offset += unsigned(written);
+      frames_written_ += unsigned(written);
+      continue;
+    }
+    const int error = errno;
+    if(written < 0 && error == EINTR)
+      continue;
+    if(written == 0 || error == EAGAIN) {
+      // Nonblocking writes and a bounded readiness wait keep shutdown finite.
+      if(pcm_wait(pcm_, 20) >= 0)
+        continue;
+      if(errno == EINTR)
+        continue;
+      if(!recover(errno))
+        return false;
+    } else if(!recover(error)) {
+      return false;
+    }
+  }
+  return running_;
 }
 
 void AudioALSA::run() {
-  const unsigned int period_frames = pcm_cfg_.period_size;
-  const unsigned int hw_channels = pcm_cfg_.channels;
-  const unsigned int hw_rate = pcm_cfg_.rate;
-
-  // Engine produces mono @ 22050 Hz.
-  const unsigned int engine_rate = blit::sample_rate;
-
-  // Resampler: engine_rate -> hw_rate
-  SampleRateConverter resampler(engine_rate, hw_rate);
-
-  // Stereo duplicator: mono -> hw_channels (if hw_channels == 2)
-  StereoDuplicator duplicator;
-
-  // Input buffer: engine samples (mono)
-  std::vector<int16_t> engine_buffer(period_frames * 2);  // extra headroom
-
-  // Resampled buffer: hw_rate mono
-  std::vector<int16_t> resampled_buffer(period_frames * 2);
-
-  // Output buffer: hw_channels interleaved
-  std::vector<int16_t> out_buffer(period_frames * hw_channels * 2);
-
-  while (running_) {
-    // Fill engine_buffer from get_audio_frame().
-    size_t frames_read = 0;
-    for (unsigned int f = 0; f < period_frames * 2 && frames_read < period_frames * 2; f++) {
-      int32_t sample = static_cast<int32_t>(blit::get_audio_frame()) - 0x8000;
-      if (sample > 32767)
-        sample = 32767;
-      if (sample < -32768)
-        sample = -32768;
-      engine_buffer[frames_read++] = static_cast<int16_t>(sample);
+  const size_t samples = size_t(pcm_cfg_.period_size) * pcm_cfg_.channels;
+  while(running_) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    while(running_ && queued_ == 0)
+      ready_.wait(lock);
+    if(!running_)
+      return;
+    const int16_t *period = periods_.data() + read_ * samples;
+    lock.unlock();
+    if(!write_period(period)) {
+      running_ = false;
+      return;
     }
-
-    // Resample engine_rate -> hw_rate (mono to mono)
-    int resampled_count = 0;
-    for (size_t i = 0; i < frames_read; i++) {
-      resampled_count += resampler.process(engine_buffer[i],
-                                           &resampled_buffer[resampled_count],
-                                           period_frames * 2 - resampled_count);
-    }
-
-    // Duplicate mono -> hw_channels if needed
-    int out_frames = 0;
-    if (hw_channels == 1) {
-      out_frames = resampled_count;
-      std::memcpy(out_buffer.data(), resampled_buffer.data(),
-                  resampled_count * sizeof(int16_t));
-    } else {
-      out_frames = duplicator.process(resampled_buffer.data(),
-                                      out_buffer.data(), resampled_count,
-                                      period_frames * hw_channels);
-    }
-
-    // Write frames to PCM (hw_frames, not samples)
-    unsigned int hw_frames = static_cast<unsigned int>(out_frames / hw_channels);
-    if (hw_frames == 0)
-      continue;
-
-    int written = pcm_writei(pcm_, out_buffer.data(), hw_frames);
-    if (written < 0) {
-      // Underrun (EPIPE) or other error; recover via pcm_prepare().
-      unsigned int count = underruns_.fetch_add(1) + 1;
-      fprintf(stderr, "ALSA: underrun #%u\n", count);
-      if (pcm_prepare(pcm_) < 0) {
-        fprintf(stderr, "ALSA: pcm_prepare failed\n");
-        break;
-      }
-      // Retry the write after prepare.
-      written = pcm_writei(pcm_, out_buffer.data(), hw_frames);
-      if (written < 0) {
-        fprintf(stderr, "ALSA: pcm_writei failed: %s\n", pcm_get_error(pcm_));
-        break;
-      }
-    }
+    lock.lock();
+    read_ = (read_ + 1) % queue_size;
+    --queued_;
   }
 }
 
-} // namespace blit_linux
+void AudioALSA::shutdown() {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    running_ = false;
+  }
+  ready_.notify_one();
+  if(thread_.joinable())
+    thread_.join();
+  if(pcm_) {
+    pcm_stop(pcm_);
+    pcm_close(pcm_);
+    pcm_ = nullptr;
+    std::fprintf(stderr, "ALSA: stopped frames=%llu underruns=%u\n",
+        static_cast<unsigned long long>(frames_written_), underruns_.load());
+  }
+}
+
+}

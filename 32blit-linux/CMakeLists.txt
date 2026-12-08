@@ -23,6 +23,8 @@ add_library(BlitHalLinux STATIC
 )
 
 target_link_libraries(BlitHalLinux PUBLIC BlitEngine)
+find_package(Threads REQUIRED)
+target_link_libraries(BlitHalLinux PUBLIC Threads::Threads)
 
 # Vendored tinyalsa headers. tinyalsa/src/ is also needed because pcm.c and
 # pcm_hw.c include "pcm_io.h" with a quoted path.

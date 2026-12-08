@@ -6,6 +6,7 @@ A port of the 32blit SDK to Linux that draws straight to the display: no window 
 |---|---|
 | Screen | DRM/KMS (`/dev/dri/card*`, through libdrm): two buffers and page flips, so no tearing and frames paced by the panel's refresh. Falls back to the framebuffer device (`/dev/fb0`, 16- or 32-bit true colour, any channel order; no vsync) |
 | Buttons | Every input device under `/dev/input` (keyboards, gamepads, devicetree `gpio-keys`) |
+| Audio | Vendored tinyalsa through `/dev/snd/pcmC*D*p`; native 22050 Hz mono S16 when supported, otherwise converted mono/stereo S16 |
 | Files and saves | POSIX file calls |
 | Time | `CLOCK_MONOTONIC` |
 
@@ -100,6 +101,26 @@ Any of these quits the game:
 - the game calls the engine's exit function (`blit::api.exit(is_error)`).
 
 The exit code is 1 if the game exited with an error, otherwise 0. The console is restored on every exit, including crashes and signals. Before handing the console back, the game waits until every key is released (at most 2 seconds), so a key still held, such as HOME after holding it to quit, doesn't keep repeating into the shell.
+
+## Audio
+
+No additional audio library is needed. The port queries PCM capabilities, prefers
+the engine's 22050 Hz mono format, and validates fallback rates/channels and buffer
+sizes with the driver. The selected device and actual configuration are printed
+at startup. Device permissions may require membership in the `audio` group.
+
+The game thread owns channel state and mixing, including user sample callbacks.
+Two preallocated converted periods feed a PCM-only worker; there are no audio
+locks around game initialization, updates or rendering. Periods aim for roughly
+10 ms, subject to hardware limits. Software and hardware buffering add latency;
+long game stalls can still underrun. Partial writes retain their unwritten tail,
+and the backend counts/restarts underruns rather than letting tinyalsa hide them.
+Shutdown cancels nonblocking output without waiting for the hardware to drain.
+
+Raw PCM access is exclusive. A desktop sound server or a device's launcher may
+already own the PCM; platform integration must release it before starting a game
+and restore it afterwards. The generic port does not stop system services. If no
+supported device can be opened, the game reports the failure and runs silently.
 
 ## Display
 

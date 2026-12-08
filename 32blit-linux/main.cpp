@@ -7,14 +7,15 @@
  * - `blit::api` (`APIConst`): functions — screen mode, time, files, ...
  * - `blit::api_data` (`APIData`): live state — buttons, joystick, tilt, ...
  *
- * This file fills in both tables and runs the game. The whole port is one
- * thread:
+ * This file fills in both tables. Game callbacks and mixing share the main
+ * thread; a separate worker only submits prepared PCM buffers:
  *
  * \code
  * init()
  * loop:
  *   read input        -> api_data.buttons
  *   blit::tick(now)   -> runs update() for every 10 ms that has passed
+ *   fill free audio periods
  *   if a frame is due: render(), present to the display
  *   sleep until the next update or frame
  * \endcode
@@ -77,11 +78,11 @@ namespace blit_linux {
     constexpr uint32_t exit_key_release_wait_ms = 2000;
     ///@}
 
-    /// Audio channels the engine mixes. Played by the ALSA audio thread below.
+    /// Audio channels, owned and mixed exclusively by the game thread.
     blit::AudioChannel channels[CHANNEL_COUNT];
 
-    /// ALSA audio output thread. Plays the mixed audio from `channels` through
-    /// the codec's PCM device. Started in main(), stopped in shutdown_port().
+    /// PCM-only output worker. Started after game init, stopped before devices
+    /// are released. Game callbacks never run under its queue mutex.
     AudioALSA audio;
 
     /// `--launch_path` argument: a file the game was asked to open (as on the 32blit console).
@@ -121,8 +122,8 @@ namespace blit_linux {
      * would wipe it.
      */
     void shutdown_port() {
-      input_wait_released(exit_key_release_wait_ms);
       audio.shutdown();
+      input_wait_released(exit_key_release_wait_ms);
       input_shutdown();
       display_shutdown();
       console_restore();
@@ -389,6 +390,7 @@ namespace blit_linux {
 
         // runs update() as many times as needed; returns ms until the next update is due.
         int ms_to_update = blit::tick(time);
+        audio.update();
 
         uint64_t now_us = elapsed_us();
         if(now_us >= next_frame_us && display_ready()) {
@@ -400,6 +402,7 @@ namespace blit_linux {
           frame.format = cur_format;
           frame.palette = palette;
           display_present(frame);
+          audio.update();
 
           next_frame_us += frame_interval_us;
 
@@ -495,11 +498,6 @@ int main(int argc, char *argv[]) {
   if(!display_init(display_backend, display_scaler))
     return EXIT_FAILURE;
 
-  // Audio is best-effort: if the codec device can't be opened, the game
-  /// still runs silently.
-  if(!audio.init())
-    fprintf(stderr, "ALSA: audio output unavailable, running silently\n");
-
   // big enough for the largest screen a game may ask for: the whole panel, 3 bytes per pixel
   const blit::Size panel = display_size();
   framebuffer.resize(size_t(panel.w) * size_t(panel.h) * 3);
@@ -517,6 +515,10 @@ int main(int argc, char *argv[]) {
   blit::set_screen_mode(blit::ScreenMode::lores);
 
   ::init();
+
+  // Start mixing only after the game has configured its channels.
+  if(!audio.init())
+    fprintf(stderr, "ALSA: audio output unavailable, running silently\n");
 
   return run_loop();
 }

@@ -140,6 +140,10 @@ struct pcm {
     int fd;
 };
 
+struct pcm_params {
+    struct snd_pcm_hw_params hw;
+};
+
 static struct pcm bad_pcm = {0};
 
 static inline int pcm_state(const struct pcm *pcm)
@@ -297,22 +301,35 @@ static int pcm_get_interval(struct snd_pcm_hw_params *params, unsigned int param
     return 0;
 }
 
-/* Initialize hw params with full hardware ranges (like snd_pcm_hw_params_any()).
- * Sets all masks to all-bits and all intervals to min=0, max=~0U.
- * Sets rmask/cmask for the params we're about to constrain, so the kernel
- * knows which ones we care about. */
+/* Only formats with a known sample representation are supported here. */
 static unsigned int pcm_format_to_alsa(enum pcm_format format)
 {
     switch (format) {
-    case PCM_FORMAT_S16_LE: return SNDRV_PCM_FORMAT_S16_LE;
-    case PCM_FORMAT_S32_LE: return SNDRV_PCM_FORMAT_S32_LE;
     case PCM_FORMAT_S8: return SNDRV_PCM_FORMAT_S8;
+    case PCM_FORMAT_U8: return SNDRV_PCM_FORMAT_U8;
+    case PCM_FORMAT_S16_LE: return SNDRV_PCM_FORMAT_S16_LE;
+    case PCM_FORMAT_S16_BE: return SNDRV_PCM_FORMAT_S16_BE;
+    case PCM_FORMAT_U16_LE: return SNDRV_PCM_FORMAT_U16_LE;
+    case PCM_FORMAT_U16_BE: return SNDRV_PCM_FORMAT_U16_BE;
     case PCM_FORMAT_S24_LE: return SNDRV_PCM_FORMAT_S24_LE;
+    case PCM_FORMAT_S24_BE: return SNDRV_PCM_FORMAT_S24_BE;
+    case PCM_FORMAT_U24_LE: return SNDRV_PCM_FORMAT_U24_LE;
+    case PCM_FORMAT_U24_BE: return SNDRV_PCM_FORMAT_U24_BE;
+    case PCM_FORMAT_S32_LE: return SNDRV_PCM_FORMAT_S32_LE;
+    case PCM_FORMAT_S32_BE: return SNDRV_PCM_FORMAT_S32_BE;
+    case PCM_FORMAT_U32_LE: return SNDRV_PCM_FORMAT_U32_LE;
+    case PCM_FORMAT_U32_BE: return SNDRV_PCM_FORMAT_U32_BE;
+    case PCM_FORMAT_FLOAT_LE: return SNDRV_PCM_FORMAT_FLOAT_LE;
+    case PCM_FORMAT_FLOAT_BE: return SNDRV_PCM_FORMAT_FLOAT_BE;
+    case PCM_FORMAT_FLOAT64_LE: return SNDRV_PCM_FORMAT_FLOAT64_LE;
+    case PCM_FORMAT_FLOAT64_BE: return SNDRV_PCM_FORMAT_FLOAT64_BE;
     case PCM_FORMAT_S24_3LE: return SNDRV_PCM_FORMAT_S24_3LE;
-    default: return SNDRV_PCM_FORMAT_S16_LE;
+    case PCM_FORMAT_S24_3BE: return SNDRV_PCM_FORMAT_S24_3BE;
+    default: return UINT_MAX;
     }
 }
 
+/* Initialize unrestricted masks and intervals for kernel refinement. */
 static void pcm_params_any(struct snd_pcm_hw_params *p)
 {
     unsigned int n;
@@ -322,14 +339,83 @@ static void pcm_params_any(struct snd_pcm_hw_params *p)
     p->rmask = ~0U;
 
     for (n = 0; n <= SNDRV_PCM_HW_PARAM_LAST_MASK - SNDRV_PCM_HW_PARAM_FIRST_MASK; n++) {
-        p->masks[n].bits[0] = ~0U;
-        p->masks[n].bits[1] = ~0U;
+        memset(p->masks[n].bits, 0xff, sizeof(p->masks[n].bits));
     }
 
     for (n = 0; n <= SNDRV_PCM_HW_PARAM_LAST_INTERVAL - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL; n++) {
         p->intervals[n].min = 0;
         p->intervals[n].max = ~0U;
     }
+}
+
+struct pcm_params *pcm_params_get(unsigned int card, unsigned int device,
+                                  unsigned int flags)
+{
+    struct pcm_params *params;
+    void *data = NULL;
+    int fd, rc, saved_errno;
+
+    params = malloc(sizeof(*params));
+    if (!params)
+        return NULL;
+
+    fd = hw_ops.open(card, device, flags | PCM_NONBLOCK, &data, NULL);
+    if (fd < 0) {
+        saved_errno = fd < -1 ? -fd : errno;
+        free(params);
+        errno = saved_errno;
+        return NULL;
+    }
+
+    pcm_params_any(&params->hw);
+    rc = hw_ops.ioctl(data, SNDRV_PCM_IOCTL_HW_REFINE, &params->hw);
+    saved_errno = errno;
+    hw_ops.close(data);
+    if (rc < 0) {
+        free(params);
+        params = NULL;
+    }
+    errno = saved_errno;
+    return params;
+}
+
+void pcm_params_free(struct pcm_params *params)
+{
+    free(params);
+}
+
+static const struct snd_interval *pcm_params_interval(const struct pcm_params *params,
+                                                      enum pcm_param param)
+{
+    if (!params || (unsigned int)param < SNDRV_PCM_HW_PARAM_FIRST_INTERVAL ||
+        (unsigned int)param > SNDRV_PCM_HW_PARAM_LAST_INTERVAL) {
+        errno = EINVAL;
+        return NULL;
+    }
+    return &params->hw.intervals[param - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL];
+}
+
+unsigned int pcm_params_get_min(const struct pcm_params *params, enum pcm_param param)
+{
+    const struct snd_interval *interval = pcm_params_interval(params, param);
+    return interval ? interval->min : 0;
+}
+
+unsigned int pcm_params_get_max(const struct pcm_params *params, enum pcm_param param)
+{
+    const struct snd_interval *interval = pcm_params_interval(params, param);
+    return interval ? interval->max : 0;
+}
+
+int pcm_params_format_test(struct pcm_params *params, enum pcm_format format)
+{
+    unsigned int value = pcm_format_to_alsa(format);
+    const struct snd_mask *mask;
+
+    if (!params || value == UINT_MAX)
+        return 0;
+    mask = &params->hw.masks[SNDRV_PCM_HW_PARAM_FORMAT - SNDRV_PCM_HW_PARAM_FIRST_MASK];
+    return !!(mask->bits[value / 32] & (1U << (value % 32)));
 }
 
 int pcm_set_config(struct pcm *pcm, const struct pcm_config *config)
@@ -341,6 +427,9 @@ int pcm_set_config(struct pcm *pcm, const struct pcm_config *config)
 
     if (!pcm || !config)
         return oops((struct pcm *)pcm, EINVAL, "invalid argument");
+
+    if (pcm_format_to_alsa(config->format) == UINT_MAX)
+        return oops(pcm, EINVAL, "unsupported sample format");
 
     memcpy(&pcm->config, config, sizeof(pcm->config));
 
@@ -390,17 +479,6 @@ int pcm_set_config(struct pcm *pcm, const struct pcm_config *config)
     pcm->config.period_size = min;
     pcm_get_interval(params, SNDRV_PCM_HW_PARAM_PERIODS, &min, &max);
     pcm->config.period_count = min;
-    /* Format is a mask; read back the first set bit */
-    {
-        unsigned int fmt_idx = SNDRV_PCM_HW_PARAM_FORMAT - SNDRV_PCM_HW_PARAM_FIRST_MASK;
-        unsigned int f;
-        for (f = 0; f < 32; f++) {
-            if (params->masks[fmt_idx].bits[f / 32] & (1U << (f % 32))) {
-                pcm->config.format = (enum pcm_format)f;
-                break;
-            }
-        }
-    }
     free(params);
 
     /* Buffer size = period_size * period_count frames */
@@ -664,8 +742,38 @@ int pcm_stop(struct pcm *pcm)
 
 int pcm_wait(struct pcm *pcm, int timeout)
 {
-    if (!pcm_is_ready(pcm))
-        return oops(pcm, EINVAL, "pcm is not ready");
+    struct pollfd pfd;
+    struct snd_pcm_status status;
+    int rc, err;
 
-    return pcm->ops->poll(pcm->data, NULL, 0, timeout);
+    if (!pcm || !pcm_is_ready(pcm)) {
+        errno = EBADF;
+        return -1;
+    }
+
+    pfd.fd = pcm->fd;
+    pfd.events = pcm->flags & PCM_IN ? POLLIN : POLLOUT;
+    pfd.revents = 0;
+    rc = pcm->ops->poll(pcm->data, &pfd, 1, timeout);
+    if (rc <= 0)
+        return rc;
+
+    if (pfd.revents & POLLNVAL)
+        return oops(pcm, EBADF, "invalid PCM descriptor");
+    if (pfd.revents & POLLHUP)
+        return oops(pcm, ENODEV, "PCM disconnected");
+    if (pfd.revents & POLLERR) {
+        memset(&status, 0, sizeof(status));
+        if (pcm->ops->ioctl(pcm->data, SNDRV_PCM_IOCTL_STATUS, &status) < 0)
+            return -1;
+        switch (status.state) {
+        case SNDRV_PCM_STATE_XRUN: err = EPIPE; break;
+        case SNDRV_PCM_STATE_SUSPENDED: err = ESTRPIPE; break;
+        case SNDRV_PCM_STATE_DISCONNECTED: err = ENODEV; break;
+        default: err = EIO; break;
+        }
+        return oops(pcm, err, "PCM poll error");
+    }
+
+    return !!(pfd.revents & pfd.events);
 }

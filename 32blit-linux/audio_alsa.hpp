@@ -1,51 +1,55 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <mutex>
 #include <thread>
 #include <vector>
 
-#include "audio/audio.hpp"
+#include "audio_output.hpp"
 #include "tinyalsa/include/tinyalsa/pcm.h"
 
 namespace blit_linux {
 
-/// ALSA audio output for the 32blit-linux port.
-///
-/// Opens the codec's PCM device, negotiates hardware parameters
-/// (format, rate, channels), and plays the engine's mixed audio
-/// stream on a dedicated thread so the game loop never blocks.
-///
-/// Format: negotiated from the kernel (prefers mono s16le 22050 Hz,
-/// falls back to hardware capabilities with resampling/conversion).
-/// Buffering: configurable period size/count.
-/// Underrun recovery via pcm_prepare(), counted, non-fatal.
-/// Thread: Dedicated \c std::thread; game thread never blocks.
+/// Main-thread mixer with a bounded queue and a PCM-only output worker.
+/// Prefers native 22050 Hz mono S16; converts to supported mono/stereo output.
 class AudioALSA {
 public:
-  AudioALSA();
+  AudioALSA() = default;
   ~AudioALSA();
 
-  /// Open the PCM device, negotiate hardware parameters, and start
-  /// the audio thread. Returns false if the device cannot be opened
-  /// (the game still runs, just silently).
+  /// Call after game initialization. Missing/unsupported hardware is nonfatal.
   bool init();
 
-  /// Stop the audio thread and close the PCM device. Deadlock-safe:
-  /// no mutex is held while joining the thread.
+  /// Fill free periods on the game thread, outside any game callback lock.
+  void update();
+
+  /// Cancel output, join the worker, then release the PCM device.
   void shutdown();
 
-  /// Number of underruns since init() (for diagnostics / acceptance testing).
   unsigned int underruns() const { return underruns_.load(); }
 
 private:
+  bool open_device(unsigned card, unsigned device);
+  bool write_period(const int16_t *samples);
+  bool recover(int error);
   void run();
 
-  struct pcm_config pcm_cfg_;
-  struct pcm *pcm_ = nullptr;
+  static constexpr unsigned queue_size = 2;
+  pcm_config pcm_cfg_{};
+  pcm *pcm_ = nullptr;
+  AudioOutput output_;
+  std::vector<int16_t> periods_;
+  std::mutex mutex_;
+  std::condition_variable ready_;
+  unsigned read_ = 0;
+  unsigned write_ = 0;
+  unsigned queued_ = 0;
   std::thread thread_;
   std::atomic<bool> running_{false};
-  std::atomic<unsigned int> underruns_{0};
+  std::atomic<unsigned> underruns_{0};
+  uint64_t frames_written_ = 0;
 };
 
-} // namespace blit_linux
+}
