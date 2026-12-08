@@ -4,8 +4,8 @@
 
 namespace blit_linux {
   // Borrows the backend's framebuffer descriptor; never opens or closes it.
-  // On coarse-timer kernels, use a measured vblank only when it is expected
-  // before the rounded-up timer wake. Precise timers and other drivers sleep.
+  // On coarse-timer kernels, predict the earlier vblank or timer wake, learning
+  // the timer phase from successful sleeps. Precise timers and other drivers sleep.
   class FramebufferWait {
   public:
     void reset(int fd = -1) noexcept;
@@ -16,5 +16,6 @@ namespace blit_linux {
     uint64_t quantum_ns_ = 0;
     uint64_t period_ns_ = 0;
     uint64_t last_vblank_ns_ = 0;
+    uint64_t last_timer_wake_ns_ = 0;
   };
 }

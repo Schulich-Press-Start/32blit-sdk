@@ -28,6 +28,7 @@ namespace blit_linux {
     period_ns_ = 0;
     quantum_ns_ = 0;
     last_vblank_ns_ = 0;
+    last_timer_wake_ns_ = 0;
     if(fd < 0) return;
 
     timespec resolution;
@@ -45,9 +46,14 @@ namespace blit_linux {
   void FramebufferWait::wait(uint64_t timeout_us) noexcept {
     if(!timeout_us) return;
     if(period_ns_) {
-      const uint64_t until_vblank = period_ns_ - (monotonic_ns() - last_vblank_ns_) % period_ns_;
+      const uint64_t now_ns = monotonic_ns();
+      const uint64_t until_vblank = period_ns_ - (now_ns - last_vblank_ns_) % period_ns_;
       const uint64_t timeout_ns = timeout_us * 1000;
-      const uint64_t timer_wake = ((timeout_ns + quantum_ns_ - 1) / quantum_ns_) * quantum_ns_;
+      // Coarse timers expire on a shared tick grid, not a full quantum from now.
+      // Until a successful sleep supplies its phase, retain the old estimate.
+      const uint64_t phase_ns = last_timer_wake_ns_ ? (now_ns - last_timer_wake_ns_) % quantum_ns_ : 0;
+      const uint64_t timer_wake = ((phase_ns + timeout_ns + quantum_ns_ - 1) / quantum_ns_)
+        * quantum_ns_ - phase_ns;
       // Blindly waiting for every vblank can miss a whole refresh when a late
       // frame finishes just after it. Keep the earlier timer wake in that case.
       if(until_vblank <= timer_wake) {
@@ -61,6 +67,7 @@ namespace blit_linux {
     }
 
     const timespec timeout{time_t(timeout_us / 1000000), long(timeout_us % 1000000) * 1000};
-    nanosleep(&timeout, nullptr);
+    if(nanosleep(&timeout, nullptr) == 0 && period_ns_)
+      last_timer_wake_ns_ = monotonic_ns();
   }
 }

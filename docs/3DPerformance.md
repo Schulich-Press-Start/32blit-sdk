@@ -16,7 +16,7 @@ This reference covers the public SDK software renderer, scene update path and th
 | Scene update | Retain the first complete per-step component poll/validation/synchronization. Skip only the duplicate post-motion synchronization when SDK `Motion3D` changes no transform. | External component edits, hierarchy changes, invalid data and removals must still be observed. Actual SDK motion still requires synchronization before physics/animation consumers. Never infer an unchanged world merely from an empty motion pool. Physics, sprite animation and fixed-step counts stay intact. |
 | Timing and interpolation | Fixed 10 ms simulation is independent of render targets. Late render slots are skipped; deadlines are rebased rather than adding an unnecessary full-slot sleep. Optional pose history derives render poses from completed simulation endpoints. | No reduced tick rate or catch-up drawing bursts. Interpolation never mutates authoritative world/physics state, adds at most one update interval of visual history, and resets on scene replacement, teleports and camera cuts. Paused modal UI resets the clock instead of accumulating paused debt. |
 | Sampled render hierarchy | Reuse the already validated authoritative world matrix when a local pose and its ancestors are not sampled away from that state. | Still poll/validate live components and invoke the sampler. A sampled ancestor must move descendants with unchanged local poses. Reparenting, interpolation disable/reset and invalid later edits must remain observable. |
-| Native framebuffer wake | `FramebufferWait` borrows the backend descriptor. On millisecond-or-coarser kernels, measure two successful standard framebuffer vblank waits during display initialization; select vblank only when its predicted arrival precedes the timer's rounded wake. | High-resolution kernels retain timed sleep. Unsupported/non-progressing probes and later driver failures fall back to sleep; interrupted waits return without retrying. No thread, spin loop, heap storage, panel mode change or proprietary API. DRM keeps its event-based wait. |
+| Native framebuffer wake | `FramebufferWait` borrows the backend descriptor. On millisecond-or-coarser kernels, measure two successful standard framebuffer vblank waits during display initialization; select vblank only when its predicted arrival precedes the timer's predicted wake. Successful sleeps calibrate the shared timer-tick phase. | High-resolution kernels retain timed sleep. Unsupported/non-progressing probes and later driver failures fall back to sleep; interrupted waits return without retrying and interrupted sleeps do not train the phase. Reset discards calibration. No thread, spin loop, heap storage, panel mode change or proprietary API. DRM keeps its event-based wait. |
 | Diagnostics | Linux-only `BLIT3D_CPU_PROFILE` is a private implementation/build option, off by default, with a second runtime opt-in. Accumulate summaries rather than logging each frame. | No profiling clock reads or summary output with the runtime switch disabled. Keep vendor types/macros and C++20 private; consumers remain C++17. |
 
 Resolution, texture filter, lighting, culling, shadows, render target and lane count are separate controls. A quality reduction can be a valid game setting, but is not evidence that an equivalent renderer got faster. The measurements below did not lower resolution, quality or simulation frequency.
@@ -205,6 +205,56 @@ This improves normal Town throughput and its median interval; tail latency does 
 
 Raw intervals, exact totals and settings are retained in [miyoo-pacing.json](../tools/three-d-checks/miyoo-pacing.json). These are short local measurements, not sustained thermal results or T113 performance evidence. Focused deterministic waiter tests cover precise timers, coarse wake selection, late-frame fallback, unsupported/non-progressing drivers, interruption, runtime failure/reopen and zero/closed-display waits. Existing cadence tests retain 30/60 Hz rendering with 100 Hz updates.
 
+### Coarse timer phase calibration at 1 GHz
+
+The Town sensitivity investigation found an error in the earlier wake estimate:
+rounding a relative timeout to 10 ms does not mean sleeping for 10 ms from now.
+The stock kernel expires timers on a shared tick grid. Six observed baseline
+timer sleeps lasted 2.745-7.818 ms, with wake timestamps within 0.109 ms of the
+same 10 ms grid. The old estimate could therefore select a later vblank instead
+of an earlier timer wake. Small render-cost changes alter this phase relationship;
+one traced row-capture comparison reversed the earlier Town ordering. That is
+not proof that either short FPS difference is an intrinsic renderer regression.
+
+`FramebufferWait` now retains the last successful timer-wake timestamp and
+rounds the requested timeout from that phase when comparing wake sources. Before
+calibration it uses the previous conservative estimate. One additional timestamp
+is stored per waiter, and successful coarse-timer sleeps take one extra clock
+reading. Interrupted/failed sleeps do not calibrate; reset clears the timestamp.
+Precise-timer kernels, unsupported drivers, display failures and the unchanged
+100 Hz simulation retain their existing behavior. There is no spinning, new
+thread, per-frame allocation, render-cap relaxation or image-quality change.
+
+Matched normal builds exclude the private per-event trace and stage/CPU/raster
+profilers; the existing completed-interval sampler remains enabled. Both use
+active 48 kHz mono audio, 1 GHz, four bands, two rendering lanes, unchanged
+scripted movement, 320x240 rendering to the real 640x480 GFX presenter, six warmup
+frames and the unchanged 60 Hz render target. Each workload used two runs per
+variant in reversed order. Pooled throughput divides total intervals by total
+elapsed time; pooled percentiles use nearest rank over raw intervals.
+
+| Workload at 1 GHz | Intervals per variant | Baseline completed intervals/s | Calibrated completed intervals/s | Baseline p95 ms | Calibrated p95 ms |
+|---|---:|---:|---:|---:|---:|
+| Moving Town | 192 | 54.827 | 56.020 | 26.060 | 23.890 |
+| Moving Route | 128 | 35.795 | 35.762 | 31.305 | 32.194 |
+
+Town gained about 2.2% throughput and improved p95 in both short pairs. Its pooled
+median was essentially unchanged, and 135/192 calibrated intervals still exceeded
+16.667 ms. Route throughput was essentially unchanged and its tails did not
+improve; this is a pacing correction, not a faster rasterizer or a stable-60 claim.
+Fixed updates remained approximately 100/s. Static Town and Route source pixels
+and actual framebuffer captures matched their respective controls exactly.
+
+The new earlier-timer regression fails against the original waiter. All 13 waiter
+and 11 render-cadence tests passed in both Release and ASan+UBSan, including the
+existing 30/60 Hz rendering with real 100 Hz updates. New cases cover phase-based
+selection, timeout rounding, interrupted sleep and clearing calibration on reset.
+Normal and traced results, settings, source/binary identities and raw intervals
+are retained in [miyoo-timer-phase.json](../tools/three-d-checks/miyoo-timer-phase.json).
+These short samples do not establish thermal stability, unique LCD scanout or
+T113 performance; timer and vblank predictions are not real-time guarantees.
+
+
 ### One-gigahertz renderer optimization
 
 The acceptance clock for this pass is **1 GHz**; 1.2 GHz is diagnostic only. The committed `d8ad2ce369` baseline already contained isolated span helpers and their tests/benchmarks, but its production textured and planar raster bodies still used scalar loops rather than dispatching to those helpers. This pass connects them through the hash-pinned `RasterSpans498ceee4.cmake` adaptation, retaining general filtering/fog/mip fallbacks. Previous private experimental builds should not be inferred from that committed-baseline finding.
@@ -251,7 +301,7 @@ Paired PMU samples reported aggregate user IPC about 0.597, generic cache misses
 |---|---|---|
 | 1 (tested) | Conservative coarse shadow-receiver rejection. Most tested shadow work changes nothing, and the independently timed stage is substantial. | The 16x4 depth-range cache below was rejected after a real-game slowdown. Do not retain or retry that implementation unchanged. |
 | 2 (measured) | Separate textured triangle/row setup from pixel work. The replay benchmark and sampled instructions below identify substantial per-row work. | Keep the opt-in benchmark. The value-capture candidate is held after mixed capped-game results; do not treat its microbenchmark gain as a general FPS improvement. |
-| 3 | Town wakeup/pacing and presentation overlap. There is measurable idle time and a roughly 3.9 ms present path. | Improve deadline distribution in a normal build; do not present this as a Route rendering fix or change simulation speed. |
+| 3 (retained) | Town wakeup/pacing. Coarse timer-phase calibration above corrects the earlier full-quantum estimate. | Retained after normal 1 GHz Town throughput/p95 gains, matched images and focused regressions. Route did not improve; do not treat this as a rendering fix or a stable-60 result. |
 
 Stopping rule: test one candidate against its isolated cost first; discard it if savings are within repeated-run noise or it adds disproportionate complexity. Retain only after focused correctness, unchanged-quality image checks, and repeated normal moving samples at 1 GHz. Recompute the budget after a retained change. If the measured removable cost cannot close the remaining deadline gap, stop promising 60 and choose an explicit quality/workload tradeoff with the user rather than adding speculative fast paths. Stable 60 requires deadline distributions, not a single average; unique panel scanout and thermal stability remain unmeasured.
 
