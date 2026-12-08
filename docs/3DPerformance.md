@@ -67,6 +67,10 @@ One executable has one framebuffer/band profile: 160x120, 320x240, 480x272 or 64
 
 Build Linux diagnostics with `-DBLIT3D_CPU_PROFILE=ON`, then set the environment variable to exactly `BLIT3D_CPU_PROFILE=1` **before process startup**. The runtime opt-in is cached. An ON build without runtime opt-in should remain quiet; an OFF build cannot be enabled by the environment. Keep the final normal executable uninstrumented when making a normal-game throughput claim.
 
+Raster work counts are a separate diagnostic: build with `-DBLIT3D_RASTER_PROFILE=ON` and opt in with `BLIT3D_RASTER_PROFILE=1` before startup. This adds read-only depth/receiver observations and row/chunk histograms, not a faster renderer. It deliberately adds work; never use its FPS as a performance result. Both build-time profile options default OFF. The pinned overlay checks the vendor source before inserting observations; changing the vendor revision requires revalidation, not relaxing its hashes.
+
+`tools/three-d-checks/linux_pmu.hpp` provides optional Linux user-space hardware-event pairs for diagnostic harnesses, without linking them into games. Select cycles/instructions, cache references/misses, or branches/misses separately; limited PMUs may not schedule a large group. It enumerates existing threads before warmup, excludes kernel/hypervisor execution and reports enabled/running times. Only positive-time groups with at least 95% running coverage and a nonzero primary count are marked usable. Check `usable=1` on every included thread; do not treat uncounted zeros as evidence. Thread creation after attachment requires a new measurement. Kernel support and permissions remain device-specific.
+
 ## Observed local evidence
 
 These are sanitized numerical extracts from local `miyoo-presentation-study/results.json` and `miyoo-cpu-study/{results.json,update-cpu-savings.json,profile-moving.json,profile-static.json,final-normal-moving.json}`. They describe a private game workload, not a redistributable benchmark fixture. No ROM-derived image, asset, source or raw private log is required or included here. The records do not supply a complete compiler/commit manifest; therefore these historical samples are context, not a fully reproducible public performance baseline.
@@ -219,6 +223,41 @@ Each normal comparison below measures 120 completed intervals after six warmup f
 Static source **and actual framebuffer** captures for both scenes are byte-identical to their pre-change counterparts with the retained four-band configuration. Dynamic hierarchy/interpolation and per-band completion remain separate correctness-test obligations. Eight bands were rejected for this deployment: they were slower in the short comparison and changed some Town raster rounding; Route happened to match. Do not silently substitute that band profile into a same-image speed claim.
 
 Diagnostic 1.2 GHz runs reached 59.170 Town and 44.131 Route completed intervals/s. They are not acceptance results. Stable moving 60 FPS is **not established at 1 GHz**, and Route still exceeds the frame budget substantially. The existing coarse-kernel caveats, shared-host noise and absence of thermal validation still apply. Sanitized exact totals, raw intervals, binary/source identities, intermediate/rejected cases and profiling summaries are retained in [miyoo-oneghz.json](../tools/three-d-checks/miyoo-oneghz.json); private images and game sources remain local.
+
+### Bounded one-gigahertz frame-budget assessment
+
+This pass adds diagnostics and a decision record, **not another production fast path**. It keeps the retained four bands, two lanes, 320x240 render to 640x480 GFX, interpolation, nearest filtering, shadows and fixed 100 Hz simulation. Every device case below used 1 GHz. The private workload and reference images remain private; sanitized totals, intervals, hashes and measurement modes are in [miyoo-budget.json](../tools/three-d-checks/miyoo-budget.json).
+
+The low-overhead pass measures process CPU and nonoverlapping top-level phases over the same 96 completed intervals after six warmup frames. Per-band CPU clocks and raster counters are compiled out. Times below are wall milliseconds per completed interval, not summed owner/worker CPU. Small unclassified loop overhead accounts for the remaining total.
+
+| Moving workload | Update | Render callback | Real presentation | Idle/display wait | Total | Completed intervals/s |
+|---|---:|---:|---:|---:|---:|---:|
+| Town | 1.64 | 10.11 | 3.88 | 2.37 | 18.07 | 55.34 |
+| Route | 2.22 | 20.41 | 3.88 | 0.00 | 26.55 | 37.66 |
+
+Separate compiled-out controls reached 56.77 Town and 37.86 Route intervals/s; these short, noninterleaved samples are not a precise profiling-overhead estimate. Town has an average pacing opportunity, but its tail latency still prevents a stable-60 claim. Route's render callback alone exceeds 16.67 ms: removing presentation or changing the kernel cannot close that gap by itself.
+
+An optimistic **same-work CPU model**, not a silicon maximum, makes the scheduling boundary explicit. Let `U = tick_owner_cpu_ns / elapsed_ns` be the observed update cost in cores, and `W = (process_cpu_ns - tick_owner_cpu_ns) / completed_intervals` be non-update application CPU seconds per render. With two perfectly utilized cores, the necessary CPU condition is `U + fps * W <= 2`. It assumes the observed per-render work mix and update CPU rate remain fixed; it ignores helper-process CPU, serial dependencies and memory-resource contention.
+
+For moving Route, `U = 0.08319`, `W = 34.8747 ms`, giving an optimistic model ceiling of **54.96 FPS**. At 60, the application would have only 31.9469 non-update CPU milliseconds per render: at least **8.4% less non-update application CPU work** is necessary under this model, and is not sufficient. Profiling noise and changed camera/update mixes can move these estimates. This is not a formal compute/bandwidth roofline: peak throughput, memory bandwidth and operational intensity were not measured.
+
+Separate detailed timing attributes about 21.59 CPU ms per renderer call to mesh bands and 8.90 CPU ms to shadow bands, summed across lanes. Those lifetime averages include warmup and cannot be substituted into the aligned top-level table. Band CPU means were roughly 14.78, 6.79, 4.29 and 5.63 ms on Route; shared scheduling already balances whole bands reasonably, so another scheduling rewrite is not the first candidate.
+
+Separate moving-Route work counts found 16,053 textured rows per frame; 21.9% were one-pixel rows and 41.3% were one to three pixels. One-pixel subdivision chunks were 17.6% of chunks but only 2.2% of tested pixels: do not confuse subdivision tails with tiny rows or equate either fraction with time. About 32.4% of texture samples failed depth, while existing vector paths already handled 79.3% of tested texture pixels. Only 5.9% of tested shadow pixels changed a receiver; 83.6% failed depth, 10.5% were already flagged, and 90.6% of shadow rows changed nothing. Counter runs include warmup and perturb moving-camera timing; fixed-camera checks support the same broad rejection finding, not identical numerical work mixes.
+
+Paired PMU samples reported aggregate user IPC about 0.597, generic cache misses/references about 0.78%, and branch misses/branches about 35.3%. These are different runs and implementation-defined generic events, not a FLOP limit or measured memory-bandwidth utilization. Initial large groups attached but counted zeros; those samples are explicitly rejected.
+
+| Priority | Candidate and evidence | Gate before retention |
+|---|---|---|
+| 1 | Conservative coarse shadow-receiver rejection. Most tested shadow work changes nothing, and the independently timed stage is substantial. | Demonstrate a cheap rejection that preserves depth/receiver rules and identical pixels; measure actual stage and normal-game savings. Do not promise the whole shadow-stage cost disappears. |
+| 2 | Reduce textured-row setup/branch work, especially tiny rows. The row counts justify a focused microbenchmark, not an automatic new specialization. | Show setup is a material cost, then pass scalar/vector depth, shading and image checks. Existing vector coverage makes a blind NEON rewrite low priority. |
+| 3 | Town wakeup/pacing and presentation overlap. There is measurable idle time and a roughly 3.9 ms present path. | Improve deadline distribution in a normal build; do not present this as a Route rendering fix or change simulation speed. |
+
+Stopping rule: test one candidate against its isolated cost first; discard it if savings are within repeated-run noise or it adds disproportionate complexity. Retain only after focused correctness, unchanged-quality image checks, and repeated normal moving samples at 1 GHz. Recompute the budget after a retained change. If the measured removable cost cannot close the remaining deadline gap, stop promising 60 and choose an explicit quality/workload tradeoff with the user rather than adding speculative fast paths. Stable 60 requires deadline distributions, not a single average; unique panel scanout and thermal stability remain unmeasured.
+
+Diagnostic verification includes scalar/vector counter agreement with actual span writes, histogram boundaries and subdivision-tail separation. Instrumented and compiled-out builds reproduced the accepted static source and actual framebuffer images exactly for both scenes. Compiled-out controls remained silent even with all runtime opt-ins set. No launchable device app was replaced by a profiling build.
+
+**Scoped correctness limit:** at 320x240, the one-lane uninstrumented Release run passed all 15 selected renderer/scene/UI/motion regressions. The two-lane CPU/raster-profiled ASan+UBSan run passed 14/15; `Scene3D.Runtime` stopped in the rope-rendering case on signed fixed-point overflow at `Smooth.hpp:117` (`133 * -18187308`). That generated smooth-raster header is byte-identical to the retained pre-assessment baseline (SHA-256 `68599c4e18f89121d62bdc3829c80ef71704303b350afa98cb80de686c437b45`), not changed by the new raster observers. The new counter checks passed on both the host and actual ARM NEON device. The existing smooth-raster defect remains unfixed in this diagnostic-only pass; do not describe the complete sanitizer selection as passing.
 
 ## Reproducible before/after records
 

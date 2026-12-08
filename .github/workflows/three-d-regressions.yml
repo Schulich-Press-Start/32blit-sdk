@@ -54,6 +54,7 @@ jobs:
             sanitizers: 'ON'
     env:
       BLIT3D_CPU_PROFILE: ${{ matrix.runtime_profile }}
+      BLIT3D_RASTER_PROFILE: ${{ matrix.runtime_profile }}
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
       ASAN_OPTIONS: halt_on_error=1
     steps:
@@ -67,6 +68,7 @@ jobs:
         -DCMAKE_BUILD_TYPE=${{ matrix.config }}
         -DBLIT3D_RENDER_THREADS=${{ matrix.lanes }}
         -DBLIT3D_CPU_PROFILE=${{ matrix.profile }}
+        -DBLIT3D_RASTER_PROFILE=${{ matrix.profile }}
         -DBLIT3D_CHECKS_SANITIZERS=${{ matrix.sanitizers }}
     - name: Build headless checks and procedural benchmark
       run: |

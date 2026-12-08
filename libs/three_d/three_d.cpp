@@ -32,6 +32,9 @@
 #include <sched.h>
 #endif
 #endif
+#if defined(BLIT3D_RASTER_PROFILE) && BLIT3D_RASTER_PROFILE
+#include "BlitRasterProfile.hpp"
+#endif
 
 namespace {
 // Native buffers/counts are 32-bit, but raster spans/display coordinates are
@@ -327,6 +330,8 @@ struct Renderer3D::Impl {
   profile_detail::Totals total,validation,setup,instance_cull_prepare,billboard_prepare;
   profile_detail::Totals owner_lane,worker_lane,worker_submit,worker_start_latency,owner_wait;
   profile_detail::Totals bands[pip3D::SCREEN_BAND_COUNT];
+  profile_detail::Totals mesh_bands[pip3D::SCREEN_BAND_COUNT],shadow_bands[pip3D::SCREEN_BAND_COUNT];
+  profile_detail::Totals billboard_bands[pip3D::SCREEN_BAND_COUNT],flush_bands[pip3D::SCREEN_BAND_COUNT];
   uint64_t frames=0,visible_instances=0,shadow_casters=0,visible_billboards=0,submit_wall=0;
   struct Scope {
    profile_detail::Totals* totals;
@@ -367,14 +372,22 @@ struct Renderer3D::Impl {
    worker_submit.report("renderer","worker_submit");worker_start_latency.report("renderer","worker_start_latency");
    owner_wait.report("renderer","owner_wait");owner_placement.report("owner");
    for(int band=0;band<pip3D::SCREEN_BAND_COUNT;++band) {
-    char stage[16];std::snprintf(stage,sizeof(stage),"band_%d",band);
+    char stage[32];std::snprintf(stage,sizeof(stage),"band_%d",band);
     bands[band].report("renderer",stage);
+    std::snprintf(stage,sizeof(stage),"mesh_band_%d",band);mesh_bands[band].report("renderer",stage);
+    std::snprintf(stage,sizeof(stage),"shadow_band_%d",band);shadow_bands[band].report("renderer",stage);
+    std::snprintf(stage,sizeof(stage),"billboard_band_%d",band);billboard_bands[band].report("renderer",stage);
+    std::snprintf(stage,sizeof(stage),"flush_band_%d",band);flush_bands[band].report("renderer",stage);
    }
 #if BLIT3D_RENDER_THREADS == 2
    worker_placement.report("worker");
 #endif
   }
  } profile;
+#endif
+#if defined(BLIT3D_RASTER_PROFILE) && BLIT3D_RASTER_PROFILE
+ const bool raster_active=raster_profile_detail::enabled();
+ raster_profile_detail::Counters raster_counts[BLIT3D_RENDER_THREADS];
 #endif
  Impl(const Config3D& c,uint64_t id):config(c),owner(id) {}
  ~Impl() {
@@ -383,6 +396,9 @@ struct Renderer3D::Impl {
 #endif
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
   profile.report();
+#endif
+#if defined(BLIT3D_RASTER_PROFILE) && BLIT3D_RASTER_PROFILE
+  if(raster_active) for(unsigned lane=0;lane<BLIT3D_RENDER_THREADS;++lane) raster_counts[lane].report(lane);
 #endif
  }
  template<class F> void for_each_renderer(F&& f) {
@@ -405,22 +421,42 @@ struct Renderer3D::Impl {
 #endif
    if(band) target.beginFrameBand(band);
    target.fillSkyGradient();
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+   Profile::Scope mesh_profile(profile.active,profile.mesh_bands[band]);
+#endif
    target.drawBandInstances(band,items,frame.visible_count);
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+   mesh_profile.finish();
+   Profile::Scope shadow_profile(profile.active,profile.shadow_bands[band]);
+#endif
    for(size_t i=0;i<frame.caster_count;++i) {
     const auto* resource=casters[i];
     if(!(resource->shadow_bands&(uint32_t(1)<<band))) continue;
     pip3D::ShadowRenderer::drawGroundMeshShadow(resource->shadow_triangles.get(),resource->shadow_triangle_count,
       shadow_settings,target.getViewport(),target.getFrameBuffer(),target.getZBuffer(),shadow_config);
    }
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+   shadow_profile.finish();
+   Profile::Scope billboard_profile(profile.active,profile.billboard_bands[band]);
+#endif
    for(size_t i=0;i<frame.billboard_count;++i)
     if(prepared_billboards[i].resource->value.blend==BillboardBlend3D::Cutout)
      draw_billboard(prepared_billboards[i],target,band,camera.near_plane);
    for(size_t i=0;i<frame.alpha_count;++i) draw_billboard(*alpha_order[i],target,band,camera.near_plane);
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+   billboard_profile.finish();
+   Profile::Scope flush_profile(profile.active,profile.flush_bands[band]);
+#endif
    target.endFrameBand(band);
  }
  bool draw_bands(pip3D::Renderer& target,const pip3D::BandCullItem* items,int first_band) {
   const pip3D::DisplayConfig shadow_config(pip3D::SCREEN_WIDTH,pip3D::SCREEN_BAND_HEIGHT);
   output=frame.destination;output_error=false;
+#if defined(BLIT3D_RASTER_PROFILE) && BLIT3D_RASTER_PROFILE
+  raster_profile_detail::Counters *counts=nullptr;
+  if(raster_active) counts=&raster_counts[first_band];
+  raster_profile_detail::Scope raster_scope(counts);
+#endif
   if(first_band==0) draw_band(target,items,0,shadow_config);
 #if BLIT3D_RENDER_THREADS == 2
   for(int band=remaining_bands.take();band>0;band=remaining_bands.take())

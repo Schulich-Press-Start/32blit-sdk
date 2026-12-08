@@ -21,6 +21,7 @@ set(BLIT3D_BANDS 8 CACHE STRING "Blit3D rendering bands (1..32, dividing height,
 set(BLIT3D_RENDER_THREADS 1 CACHE STRING "Blit3D native rendering threads (1 or 2)")
 set(BLIT3D_RENDER_WORKER_CPU -1 CACHE STRING "Linux worker CPU index; -1 inherits scheduler placement")
 option(BLIT3D_CPU_PROFILE "Build opt-in native Linux CPU-stage diagnostics" OFF)
+option(BLIT3D_RASTER_PROFILE "Build opt-in raster work counters, not performance timings" OFF)
 if(BLIT3D_CPU_PROFILE AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "BLIT3D_CPU_PROFILE requires native Linux CPU clocks")
 endif()
@@ -106,6 +107,7 @@ foreach(target IN ITEMS Blit3DPip3D Blit3D)
     target_compile_definitions(${target} PRIVATE
         BLIT3D_WIDTH=${BLIT3D_WIDTH} BLIT3D_HEIGHT=${BLIT3D_HEIGHT} BLIT3D_BANDS=${BLIT3D_BANDS}
         BLIT3D_RENDER_THREADS=${BLIT3D_RENDER_THREADS}
+        BLIT3D_RASTER_PROFILE=$<BOOL:${BLIT3D_RASTER_PROFILE}>
         PIP3D_SCREEN_WIDTH=${BLIT3D_WIDTH} PIP3D_SCREEN_HEIGHT=${BLIT3D_HEIGHT}
         PIP3D_SCREEN_BAND_COUNT=${BLIT3D_BANDS}
         PIP3D_SIMD=0 PIP3D_TILED_RENDERING=0 PIP3D_ENABLE_LOGGING=0

@@ -86,3 +86,9 @@ set_target_properties(blit_render_worker_tests PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 add_test(NAME Blit3D.RenderWorker COMMAND blit_render_worker_tests)
 set_tests_properties(Blit3D.RenderWorker PROPERTIES TIMEOUT 10)
+
+add_executable(blit_raster_profile_tests raster_profile_test.cpp)
+target_include_directories(blit_raster_profile_tests PRIVATE ..)
+set_target_properties(blit_raster_profile_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME Blit3D.RasterProfile COMMAND blit_raster_profile_tests)
