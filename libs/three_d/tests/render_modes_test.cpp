@@ -247,7 +247,7 @@ void affine_and_perspective_reference_fixture() {
         const double q = b0 + b1 + b2 / 4;
         const double perspective_u = (b2 / 4) / q;
         const double perspective_v = (b0 + b2 / 4) / q;
-        // Stay well clear of texel boundaries and the perspective span approximation.
+        // Stay clear of texel thresholds in the independent analytic reference.
         if(std::min({std::fabs(affine_u-.5), std::fabs(affine_v-.5),
                      std::fabs(perspective_u-.5), std::fabs(perspective_v-.5)}) < .12) continue;
         const auto expected = [](double u, double v) { return texels[(v >= .5 ? 2u : 0u) + (u >= .5 ? 1u : 0u)]; };
@@ -277,6 +277,20 @@ void affine_and_perspective_reference_fixture() {
     CHECK(covered(clipped_affine) > 10);
     for(size_t i = 0; i < clipped_affine.size(); ++i)
         CHECK((clipped_affine[i] != 0) == (clipped_perspective[i] != 0));
+    size_t clipped_samples = 0;
+    for(int y = 0; y < frame.height; ++y) for(int x = 0; x < frame.width; ++x) {
+        const size_t pixel = size_t(y) * frame.width + x;
+        if(!clipped_perspective[pixel]) continue;
+        const double sx = (x + .5) / frame.width, sy = (y + .5) / frame.height;
+        const double b1 = (.9 - sy) / .8, b2 = (.9 - sx) / .8;
+        const double b0 = 1 - b1 - b2, q = b0 + b1 + b2 / 4;
+        if(std::min({b0,b1,b2}) < .02) continue;
+        const double u = (b2 / 4) / q, v = (b0 + b2 / 4) / q;
+        if(std::min(std::fabs(u-.5), std::fabs(v-.5)) < .001) continue;
+        CHECK(clipped_perspective[pixel] == texels[(v >= .5 ? 2u : 0u) + (u >= .5 ? 1u : 0u)]);
+        ++clipped_samples;
+    }
+    CHECK(clipped_samples > 10);
     options.filter = sdk::TextureFilter3D::PixelArt;
     OK(renderer->set_render_options(object, options, error));
     const auto clipped_filtered_affine = frame.capture(*renderer, object);

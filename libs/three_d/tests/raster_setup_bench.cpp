@@ -52,12 +52,15 @@ struct Case {
   bool gradient;
   bool broad;
   bool reject;
+  bool linear = false;
 };
 constexpr Case cases[] = {
     {"thin_flat", false, false, false},
     {"thin_gradient", true, false, false},
     {"broader", true, true, false},
     {"depth_rejection", false, false, true},
+    {"linear_flat", false, false, false, true},
+    {"linear_gradient", true, false, false, true},
 };
 static Buffers initial, full, recorded, played;
 static std::array<uint16_t, 64 * 64> texels;
@@ -164,6 +167,8 @@ void prepare_case(const Case &test) {
       // Exercise the rasterizer's own sorting, moving complete vertices only.
       std::rotate(std::begin(triangle.vertex), std::begin(triangle.vertex) + i % 3,
           std::end(triangle.vertex));
+      if (test.linear)
+        for (auto &vertex : triangle.vertex) vertex.w = 4.0f;
       append_triangle(triangle);
     }
   }

@@ -22,6 +22,8 @@ struct Triangle {
   Vertex vertex[3];
 };
 
+enum class Kernel : uint8_t { Fixed, MappedScalar, MappedVector };
+
 struct Packet {
   uint32_t depth_offset;
   uint32_t frame_offset;
@@ -32,6 +34,8 @@ struct Packet {
   sdk::textured_span_detail::Steps steps;
   sdk::textured_span_detail::Texture texture;
   sdk::textured_span_detail::Weights weights;
+  Kernel kernel;
+  uint32_t addresses[16]; // Test-only: only depth-accepted samples are recorded.
 };
 
 struct Capture {

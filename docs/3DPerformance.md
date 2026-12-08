@@ -9,7 +9,7 @@ This reference covers the public SDK software renderer, scene update path and th
 | Preparation and ownership | Prepare meshes, textures, per-instance caches, queues and sprite timings before publication. Share immutable decoded assets and prepared clip timings; retain validated scene assets within the cache budget. | No asset decoding, uploads or new scratch allocation in rendering/playback. Failed preparation/reload leaves the previous world and resources usable. Reload creates a new asset generation; cache reuse must not bypass validation of new data. Payload budget is not total RAM. |
 | Mesh projection | `MeshProjection498ceee4.cmake` retains chunk-granular vertex caches, including meshes spanning several chunks. Prepare each visible chunk once instead of thrashing one window across bands. | World positions/normals follow the instance pose; screen projections follow every camera frame. Shared geometry does not mean shared mutable instance scratch. Preserve clipping, lighting, depth, sampling and draw order. |
 | Ground shadows | `DirectionalShadow498ceee4.cmake` prepares instance/settings-dependent projection and clipped footprints outside the repeated band work. Reuse the renderer's planar projection/blend path. | Horizontal ground receivers only, explicit directional light and independent instance caches. Do not reject a visible projected shadow merely because its caster is outside the source frustum. Respect opaque/cutout foreground depth; no new point-light or arbitrary-receiver semantics. |
-| Textured spans | `TexturedSpan498ceee4.cmake` specializes the simple base-texture path; `RasterSpans498ceee4.cmake` connects its real inner loop to the scalar/NEON helper. Triangles with no covered rows skip reciprocal/UV setup after the original degeneracy check. | Preserve original perspective subdivision endpoints (at most 16 pixels), fixed-point stepping, RGB565 channel rounding, texture wrapping, lighting, depth comparisons and return semantics. Keep the general mip/fog/PixelArt path when needed. |
+| Textured spans | `TexturedSpan498ceee4.cmake` specializes the simple base-texture path; `RasterSpans498ceee4.cmake` connects its real inner loop to the scalar/NEON helper. Triangles with no covered rows skip reciprocal/UV setup after the original degeneracy check. Perspective texture coordinates are corrected separately from same-image optimizations below. | Preserve coverage, depth/light/mip subdivision boundaries (at most 16 pixels), RGB565 channel rounding, wrapping, depth comparisons and return semantics. Varying perspective UV must follow the pixel-centre projective planes, not a linear chord between chunk endpoints. Preserve affine and PixelArt behavior and the general mip/fog path. |
 | Shadow spans | `RasterSpans498ceee4.cmake` connects the real planar rasterizer to the shared scalar/NEON depth/blend span, replacing unsafe packed-pointer punning. | Preserve receiver eligibility, depth tolerance, one-shadow marking and packed-channel blend rounding. Halfword-aligned output is sufficient; do not require four-byte alignment or read past span tails. Keep floating pair-base progression equivalent to the scalar reference. |
 | Raster bounds | `RasterSafety498ceee4.cmake` uses floating edge accumulation and clips before narrowing. A shallow screen-bounded edge can overflow the upstream signed 16.16 slope. | This is correctness, not a removable safety tax. Exercise shallow/near-horizontal edges and all supported profiles; leave shading and depth semantics intact. |
 | Two rendering lanes | The existing persistent worker and owner claim remaining disjoint bands from a bounded atomic counter. Band zero stays with the owner to preserve frame-epoch setup; immutable geometry/textures are shared and mutable renderer/instance scratch remains private. | `render()` completes all writes before return. Worker stop drains work before join. Public API/session ownership remains one calling thread. Single-lane production builds do not gain a renderer thread dependency. No new threads, per-frame allocations or per-band barriers. |
@@ -300,7 +300,7 @@ Paired PMU samples reported aggregate user IPC about 0.597, generic cache misses
 | Priority | Candidate and evidence | Gate before retention |
 |---|---|---|
 | 1 (tested) | Conservative coarse shadow-receiver rejection. Most tested shadow work changes nothing, and the independently timed stage is substantial. | The 16x4 depth-range cache below was rejected after a real-game slowdown. Do not retain or retry that implementation unchanged. |
-| 2 (measured) | Separate textured triangle/row setup from pixel work. The replay benchmark and sampled instructions below identify substantial per-row work. | Keep the opt-in benchmark. The value-capture candidate is held after mixed capped-game results; do not treat its microbenchmark gain as a general FPS improvement. |
+| 2 (measured; later retained) | Separate textured triangle/row setup from pixel work. The replay benchmark and sampled instructions below identify substantial per-row work. | Keep the opt-in benchmark. Value capture was initially held after mixed capped-game results; the corrected final combination below retains it after separate same-image normal-game checks. Neither microbenchmark gains nor this small local gain imply stable 60. |
 | 3 (retained) | Town wakeup/pacing. Coarse timer-phase calibration above corrects the earlier full-quantum estimate. | Retained after normal 1 GHz Town throughput/p95 gains, matched images and focused regressions. Route did not improve; do not treat this as a rendering fix or a stable-60 result. |
 
 Stopping rule: test one candidate against its isolated cost first; discard it if savings are within repeated-run noise or it adds disproportionate complexity. Retain only after focused correctness, unchanged-quality image checks, and repeated normal moving samples at 1 GHz. Recompute the budget after a retained change. If the measured removable cost cannot close the remaining deadline gap, stop promising 60 and choose an explicit quality/workload tradeoff with the user rather than adding speculative fast paths. Stable 60 requires deadline distributions, not a single average; unique panel scanout and thermal stability remain unmeasured.
@@ -444,8 +444,10 @@ Aggregates use total intervals divided by total elapsed time, not averaged FPS.
 RAM capacity removes intentional render limiting and panel work; it is not LCD
 FPS. Capped Town's short runs varied widely and the longer final pair was lower;
 the data does not establish a general nonregression or explain that pacing
-interaction. **Hold the candidate:** no value-capture change or toggle is enabled
-in production. The benchmark and evidence are retained, not an unconditional
+interaction. **Historical decision: hold the candidate.** No value-capture
+change or toggle was enabled in production at that stage. The benchmark and
+evidence were retained; the later corrected combination below is a separate
+retention decision, not a reinterpretation of those mixed samples or an unconditional
 claim of faster rendering or 60 FPS. Source/actual framebuffer comparisons were
 byte-exact for Town and Route; six focused Release renderer/caller checks and
 scalar ASan+UBSan plus actual ARM replay checks passed for the candidate.
@@ -470,6 +472,181 @@ The private game and its sampled executable are not distributed. Sanitized
 sample locations, fixture measurements, all normal comparison windows, hashes
 and the exact held transform are in
 [miyoo-mesh-setup.json](../tools/three-d-checks/miyoo-mesh-setup.json).
+
+### Perspective texture motion: correction versus optimization
+
+The ordinary nearest and Lightmap rasterizers previously reconstructed UV at
+16-pixel chunk endpoints and linearly stepped between them. When reciprocal
+depth varies across a row, that chord is not the true projective mapping. A
+moving tilted generated grid exposed texture deformation beyond the inherent
+nearest-neighbour threshold shimmer. The sprite-billboard sampler was already
+per-pixel perspective; this finding does not justify changing its behavior or
+claiming that nearest sampling can eliminate all temporal aliasing.
+
+The correction evaluates the projective UV planes at pixel centres while
+retaining the original depth, lighting and mip chunk boundaries. For simple
+nearest spans, shared depth/light work remains independent of the address
+policy: flat lighting uses the measured scalar path; gradient lighting retains
+the existing NEON depth/light/gather path with scalar exact addresses. A row
+with exactly zero reciprocal-depth gradient can keep the linear fixed-point
+span because its perspective mapping is mathematically linear. There is no
+small-gradient epsilon, UV bias, reduced resolution or lower-quality filter.
+
+Before scaling, all three vertex UVs use one common whole-texture origin;
+wrapping occurs before integer narrowing. The origin uses truncation, not floor:
+flooring a tiny negative UV and subtracting that origin can round away its sign.
+Constant attributes also need exact preservation rather than reconstruction
+through products/divisions that can underflow or cancel. The regression includes
+negative denormals, large and negative UVs, both triangle diagonals, fast/general
+paths, Lightmap base/atlas coordinates, depth and shadow/foreground flags.
+
+An independent double-precision ray/plane oracle over 24 generated moving frames
+found **104,720 / 1,604,722** wrong nearest samples in the old mapping versus
+**27 / 1,604,722** in the scalar corrected prototype. All 27 residuals were within
+0.000249 texel of an analytic integer boundary; the 0.001-texel classification
+tolerance does not modify sampling. Depth was unchanged. These are prototype
+analytic results, not a claim that the old and corrected images are identical.
+
+The frozen second full-game prototype was measured before final SDK integration.
+Both sides used normal capped presentation, active 48 kHz mono audio, 1 GHz,
+320x240 to 640x480, four bands, two lanes, interpolation, unchanged scripted
+movement and 100 Hz simulation, with all stage/CPU/raster/event profiling off.
+Two reversed-order runs per variant used six warmup completions. Rates divide
+pooled intervals by pooled elapsed time; percentiles pool the raw intervals.
+
+| Pre-integration workload | Intervals per variant | Old mapping with value capture, intervals/s | Corrected v2, intervals/s | Old / corrected p95 ms |
+|---|---:|---:|---:|---:|
+| Moving Town | 192 | 55.850 | 54.777 | 20.689 / 20.364 |
+| Moving Route | 128 | 37.021 | 31.208 | 29.212 / 34.628 |
+
+The correction adds about **0.351 ms/Town interval** and **5.032 ms/Route
+interval** in these pairs, reducing throughput by about 1.9% and 15.7% respectively.
+It is a visual-correctness change with a real cost, **not an equal-output
+speedup**. One corrected Route run reported one audio underrun; it remains in
+the record rather than being discarded. Every included run opened real 48 kHz
+mono PCM. These short windows do not establish thermal stability or stable 60.
+
+Separate old-mapping value-capture controls remain equal-output measurements:
+Town pooled 55.006 to 55.527 intervals/s, and Route 35.968 to 37.487. Town p95
+did not improve uniformly. Fresh static source and actual framebuffer images
+matched exactly for both scenes. That result must not be added to, or confused
+with, the mapping correction's intentionally changed pixels.
+
+#### Final integrated correctness and normal-game result
+
+The final native shader checks passed at **160x120/8 bands, 320x240/4,
+480x272/8 and 640x480/8**, using the real ARM compiler and an observed 1 GHz.
+They retain the independent ray/plane, both-diagonal, fast/general, constant-row-q,
+large/tiny/negative/denormal UV, Lightmap, mip/filter, depth and foreground/shadow
+checks without relaxing assertions. The negative-denormal case now preserves
+the exact constant coordinate instead of losing its sign through underflow.
+
+The actual game-profile ARM check also caught a separate one-green-level
+fast/general discrepancy far from a texture boundary. Different permitted
+floating-point contraction choices crossed a lighting quantization threshold.
+The retained fix gives RGB gradient origins one shared, localized rounding
+contract. It does **not** disable contraction across the rasterizer, UV/depth
+planes, Lightmap or physics, and does not disable NEON. Broad shader-wide control
+was not retained. GCC host and ARM were verified. Reachable MSVC 19.50.35730
+also passed the C++17 mapped-span check (2,640 cases) and a focused gradient
+threshold/caller-policy-restoration probe under `/O2 /fp:fast /arch:AVX2`.
+The full MSVC shader suite and legacy policy branch were not run. No Clang
+compiler was found in the inspected toolchain directories, so that policy
+remains uncompiled; this is a scoped coverage limit, not a claim that the
+Windows toolchains are generally unavailable.
+
+The final ARM procedural motion fixture found **104,724 wrong samples before
+versus 29 after, out of 1,604,722**. Those are native results, distinct from the
+earlier scalar prototype's 27 residuals. Every native residual was within
+0.000201 texel of an analytic integer boundary; sampling itself has no tolerance
+or epsilon. Across **84 full depth buffers / 6,451,200 stored pixels**, old versus
+final had **zero depth changes, zero coverage changes and maximum depth delta
+zero**. Consequently those observed z values cannot change a strict depth
+comparison for an identical initial buffer. This is a fixture-scoped result,
+not a universal claim about every possible triangle or depth winner.
+
+After the final source edit, normal audio-enabled matched comparisons used the
+same clock, quality, simulation, presentation and warmup contract above. Each
+variant has 192 Town or 128 Route intervals pooled from two runs in reversed
+order; the reference and value variants have the **same corrected mapping**.
+
+| Final corrected workload | Reference capture, intervals/s | Retained value capture, intervals/s | Reference / value p95 ms | Retained intervals over 16.667 ms |
+|---|---:|---:|---:|---:|
+| Moving Town | 53.422 | 54.180 | 20.464 / 20.300 | 189 / 192 |
+| Moving Route | 30.507 | 31.031 | 35.664 / 34.762 | 128 / 128 |
+
+Retain value capture for this verified combination: short-window throughput
+rose about **1.42% Town / 1.72% Route**, with byte-identical static source and
+actual framebuffer images for both workloads. The panel images also matched
+exact 2x nearest replication, RGB565 bit expansion and 180-degree rotation,
+with zero mismatches across 307,200 panel pixels per workload. The value variant's
+p99/maximum intervals were worse, so this is not a uniform tail-latency win or
+evidence of stable 60. All 16 final normal runs opened real 48 kHz mono PCM,
+reported zero underruns and retained approximately 100 fixed steps/s.
+
+Contemporaneous **old-mapping** value-capture controls completed 56.540 Town /
+37.317 Route intervals/s. The final corrected renderer's 54.180 / 31.031 is
+therefore still a **quality correction with a material cost**, separately from
+the 1.42% / 1.72% same-image gain. Final static images intentionally changed
+14 Town and 243 Route source pixels versus the old mapping; they matched the
+corrected v2 static images exactly. Do not combine old/new mapping throughput
+into a same-quality speedup or substitute this short comparison for sustained
+thermal or unique LCD scanout evidence.
+
+The final actual game-profile mapped test passed 2,640 full color/depth/state
+cases with rejected-address laziness; fixed/mapped packet capture/replay passed
+all six fixtures and zero-capacity overflow. The one-lane Release selection
+passed 13 checks. The two-lane ASan+UBSan selection passed 11 and retained the
+known `Scene3D.Runtime` rope failure in unchanged `Smooth.hpp:117`
+(`133 * -18187308` signed overflow); it was neither fixed nor suppressed here.
+Do not describe that sanitizer selection as completely passing. Mapped replay
+also removes perspective-address reconstruction, and has different packet
+bandwidth/locality: full-minus-replay is not an additive row-setup percentage
+or a game-FPS prediction.
+
+The rejected experiments remain rejected: a redundant singleton-row branch
+helped isolated single pixels but made broader rows roughly 1% slower; shadow
+pair NEON was approximately noise in its short-span mix and 20–28% slower on
+flagged two/three-pixel spans; NEON projective-address/register-plane variants
+regressed the tested native cases; cached per-pixel reciprocal flags slowed
+varying gradient spans by roughly 10%. None is an additional production toggle.
+An approximate adaptive subdivision prototype is not the selected correction.
+
+A separate final **stage diagnostic**, not a normal-FPS comparison, aligned
+96 Town and 64 Route intervals with low-overhead top-level phase counters.
+CPU/raster/event profiling remained off. These are wall milliseconds per
+completed interval; unclassified loop/audio overhead is included in the total.
+
+| Corrected workload at 1 GHz | Update | Render callback | Real presentation | Idle/display wait | Total |
+|---|---:|---:|---:|---:|---:|
+| Moving Town | 1.629 | 12.464 | 3.883 | 0.000 | 18.432 |
+| Moving Route | 2.620 | 24.792 | 3.862 | 0.000 | 32.210 |
+
+The final Route render callback alone exceeds 16.67 ms; both scenes recorded
+zero idle/display waits in this window. A kernel/pacing change cannot remove
+the measured rendering work. The original uninstrumented normal binary was
+restored byte-identically after collecting the diagnostic.
+
+Using the earlier explicitly optimistic **same-work two-core CPU model**, this
+corrected Route sample has update cost 0.08073 cores and 41.93175 non-update
+application CPU milliseconds per render. Its modeled necessary CPU condition
+allows about 45.77 renders/s; reaching 60 would require at least **23.7% less
+non-update application CPU work** under the fixed observed mix, and that is not
+sufficient. This excludes the helper process, assumes perfect use of both cores
+and ignores serial dependencies/contention. It is not a silicon maximum,
+formal roofline, universal bound or prediction for a changed workload.
+
+Per-pixel projective divisions/address reconstruction are a substantial cost;
+batching depth/light work avoids paying the entire span setup per pixel but
+does not make the divisions free. The rejected short-span/vector/cache variants
+are not reopened. Further substantial gains require evidence-backed generic
+visibility/preparation or an explicit workload/quality tradeoff, not a promise
+that another unproven special case or OS change will establish stable 60 FPS.
+
+Sanitized numerical evidence, raw intervals and source/binary identities are in
+[miyoo-perspective.json](../tools/three-d-checks/miyoo-perspective.json). Private
+game assets, images, logs and vendor binaries are not distributed. Interactive
+launchers were preserved rather than replaced by diagnostics.
 
 ## Reproducible before/after records
 
@@ -515,7 +692,7 @@ The null values describe genuinely unavailable fields in that historical summary
 The current dependency contract is in `libs/three_d/Dependencies.cmake`: Pip3D `498ceee4b8a5f0384d6d6cf3e2508d288dc47393` and PipCore `9759d18f6f24c32711ca8d9f63d507a782a3ba09`, downloaded with archive SHA256 verification. Local FetchContent overrides must point to repository roots and remain subject to source checks. Ordinary 2D package consumers should not fetch either dependency.
 
 1. Review the upstream source changes and the exact source list compiled by Blit3D; do not start using upstream ESP-IDF component registration, asset prebuilds or PipCore drivers. Only selected PipCore configuration/display/platform contracts are needed.
-2. Inventory every composed adaptation: lighting shader in `Dependencies.cmake`; `ProjectionAspect`, `MeshProjection`, `AffineTransform`, `Physics`, `Billboard`, `TexturedSpan`, `RasterSafety`, `DirectionalShadow`, `ThreadState`, `RenderModes`, `MeshFilter` and `RasterSpans`, currently suffixed `498ceee4`. Preserve their composition order and private staging/final include roots. Quoted includes can require copied adjacent `.cpp` files; include-path order alone does not override them.
+2. Inventory every composed adaptation: lighting shader in `Dependencies.cmake`; `ProjectionAspect`, `MeshProjection`, `AffineTransform`, `Physics`, `Billboard`, `TexturedSpan`, `RasterSafety`, `DirectionalShadow`, `ThreadState`, `RenderModes`, `MeshFilter`, `RasterSpans` and `TexturePerspective`, currently suffixed `498ceee4`. Preserve their composition order and private staging/final include roots. Quoted includes can require copied adjacent `.cpp` files; include-path order alone does not override them. The perspective correction composes after the span integration and stages shared address/depth/light helpers; an upstream update must revalidate both ordinary and Lightmap sampling, not just one generated shader hash.
 3. For each changed upstream input, review semantics and regenerate the intended private output. Source and output identities are normalized LF hashes; CRLF normalization is not permission to accept other content. An unexpected source must fail configure. Never delete a hash assertion, accept arbitrary hashes or update the expected hash merely to get a build through. Version/review genuinely new adaptations against the new vendor revision; vendor checkouts remain untouched.
 4. Check private mutable render globals/caches and all per-instance scratch for lane isolation, and retain read-only sharing only where actually immutable. Recheck prepare-time memory bounds, stale handle/session ownership, multi-chunk meshes, moving camera invalidation, shared geometry, shallow raster edges, sprite alpha/depth/order, shadow receiver tests and all render options.
 5. Run both focused headless configurations above. Preserve worker stop/restart/publication tests; physics queued-force timing, trigger/contact bounds, synchronous steps, zone replacement, timestep-correct buoyancy drag and quantitative restitution/bounce/rest coverage; scene mutation/validation and motion/interpolation timing. Exercise changed band/profile edge cases with a small targeted run, not timing thresholds.

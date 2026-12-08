@@ -99,6 +99,8 @@ include("${CMAKE_CURRENT_LIST_DIR}/MeshFilter498ceee4.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/RasterSpans498ceee4.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/RasterProfile498ceee4.cmake")
 
+include("${CMAKE_CURRENT_LIST_DIR}/TexturePerspective498ceee4.cmake")
+
 set(blit3d_final_include "${CMAKE_CURRENT_BINARY_DIR}/private/pip3d")
 file(GLOB_RECURSE blit3d_overlay_files RELATIVE "${blit3d_patched_include}"
     "${blit3d_patched_include}/*")

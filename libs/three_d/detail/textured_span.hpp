@@ -149,34 +149,85 @@ inline uint16x4_t light_gradient4(uint16x4_t color, const State& s, const Steps&
 
 #endif
 
+}
+
+namespace sdk::mapped_span_detail {
+using namespace textured_span_detail;
+
+// UVs are already advanced by State for this policy; no separate cursor exists.
+struct FixedAddresses {
+  static constexpr bool fixed = true;
+  const State &state;
+  const Steps &steps;
+  const Texture &texture;
+  void advance(unsigned) noexcept {}
+#if (defined(__ARM_NEON) || defined(__ARM_NEON__)) && !defined(BLIT3D_SCALAR_SPANS)
+  uint32x4_t four() const noexcept { return addresses4(state, steps, texture); }
+#endif
+};
+
+template<bool Flat, class Addresses>
+inline void draw_scalar_with_addresses(uint16_t *&depth, uint16_t *&frame, int count,
+    State &state, const Steps &steps, const Texture &texture,
+    const Weights &weights, Addresses &addresses) noexcept {
+  if constexpr (Addresses::fixed) {
+    draw_reference<Flat>(depth, frame, count, state, steps, texture, weights);
+  } else {
+    while(count-- > 0) {
+      const uint16_t value = depth_value(state.z);
+      if(depth_pass(value, *depth)) {
+        *depth = value;
+        const uint16_t color = texture.data[addresses.one()];
+        if constexpr (Flat) *frame = light_flat(color, weights);
+        else *frame = light_gradient(color, state);
+      }
+      textured_span_detail::advance<Flat>(state, steps);
+      addresses.advance(1);
+      ++depth;
+      ++frame;
+    }
+  }
+}
+
+// Address generation is independent of depth, RGB565 lighting and span tails.
+// A fully rejected group never computes UVs or reads texture storage.
+template<bool Flat, class Addresses>
+inline void draw_with_addresses(uint16_t *&depth, uint16_t *&frame, int count,
+    State &state, const Steps &steps, const Texture &texture,
+    const Weights &weights, Addresses &addresses) noexcept {
+#if (defined(__ARM_NEON) || defined(__ARM_NEON__)) && !defined(BLIT3D_SCALAR_SPANS)
+  while(count >= 4) {
+    const uint16x4_t values = depths4(state.z, steps.z);
+    const uint16x4_t pass = depth_pass4(values, depth);
+    const uint64_t mask = vget_lane_u64(vreinterpret_u64_u16(pass), 0);
+    if(mask == UINT64_MAX) {
+      vst1_u16(depth, values);
+      const uint16x4_t colors = gather4(addresses.four(), texture.data);
+      if constexpr (Flat) vst1_u16(frame, light_flat4(colors, weights));
+      else vst1_u16(frame, light_gradient4(colors, state, steps));
+    } else if(mask != 0) {
+      break;
+    }
+    textured_span_detail::advance<Flat>(state, steps, 4);
+    addresses.advance(4);
+    depth += 4;
+    frame += 4;
+    count -= 4;
+  }
+#endif
+  draw_scalar_with_addresses<Flat>(depth, frame, count, state, steps, texture, weights, addresses);
+}
+}
+
+namespace sdk::textured_span_detail {
 template<bool Flat>
 inline void draw_selected(uint16_t*& depth, uint16_t*& frame, int count,
-                          State& s, const Steps& step, const Texture& tex,
-                          const Weights& w) noexcept {
-#if BLIT3D_TEXTURED_NEON
-    while (count >= 4) {
-        const uint16x4_t d = depths4(s.z, step.z);
-        const uint16x4_t pass = depth_pass4(d, depth);
-        const uint64_t mask = vget_lane_u64(vreinterpret_u64_u16(pass), 0);
-        if (mask == UINT64_MAX) {
-            vst1_u16(depth, d);
-            const uint16x4_t color = gather4(addresses4(s, step, tex), tex.data);
-            if constexpr (Flat)
-                vst1_u16(frame, light_flat4(color, w));
-            else
-                vst1_u16(frame, light_gradient4(color, s, step));
-        } else if (mask != 0) {
-            // Mixed visibility stays scalar for the remaining short chunk.
-            break;
-        }
-        advance<Flat>(s, step, 4);
-        depth += 4;
-        frame += 4;
-        count -= 4;
-    }
-#endif
-    draw_reference<Flat>(depth, frame, count, s, step, tex, w);
+    State& state, const Steps& steps, const Texture& texture,
+    const Weights& weights) noexcept {
+    sdk::mapped_span_detail::FixedAddresses addresses{state,steps,texture};
+    sdk::mapped_span_detail::draw_with_addresses<Flat>(depth,frame,count,state,steps,texture,weights,addresses);
 }
+
 
 inline constexpr bool selected_neon = BLIT3D_TEXTURED_NEON != 0;
 }
