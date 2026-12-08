@@ -249,8 +249,8 @@ Paired PMU samples reported aggregate user IPC about 0.597, generic cache misses
 
 | Priority | Candidate and evidence | Gate before retention |
 |---|---|---|
-| 1 | Conservative coarse shadow-receiver rejection. Most tested shadow work changes nothing, and the independently timed stage is substantial. | Demonstrate a cheap rejection that preserves depth/receiver rules and identical pixels; measure actual stage and normal-game savings. Do not promise the whole shadow-stage cost disappears. |
-| 2 | Reduce textured-row setup/branch work, especially tiny rows. The row counts justify a focused microbenchmark, not an automatic new specialization. | Show setup is a material cost, then pass scalar/vector depth, shading and image checks. Existing vector coverage makes a blind NEON rewrite low priority. |
+| 1 (tested) | Conservative coarse shadow-receiver rejection. Most tested shadow work changes nothing, and the independently timed stage is substantial. | The 16x4 depth-range cache below was rejected after a real-game slowdown. Do not retain or retry that implementation unchanged. |
+| 2 (next) | Reduce textured-row setup/branch work, especially tiny rows. The row counts justify a focused microbenchmark, not an automatic new specialization. | Show setup is a material cost, then pass scalar/vector depth, shading and image checks. Existing vector coverage makes a blind NEON rewrite low priority. |
 | 3 | Town wakeup/pacing and presentation overlap. There is measurable idle time and a roughly 3.9 ms present path. | Improve deadline distribution in a normal build; do not present this as a Route rendering fix or change simulation speed. |
 
 Stopping rule: test one candidate against its isolated cost first; discard it if savings are within repeated-run noise or it adds disproportionate complexity. Retain only after focused correctness, unchanged-quality image checks, and repeated normal moving samples at 1 GHz. Recompute the budget after a retained change. If the measured removable cost cannot close the remaining deadline gap, stop promising 60 and choose an explicit quality/workload tradeoff with the user rather than adding speculative fast paths. Stable 60 requires deadline distributions, not a single average; unique panel scanout and thermal stability remain unmeasured.
@@ -258,6 +258,65 @@ Stopping rule: test one candidate against its isolated cost first; discard it if
 Diagnostic verification includes scalar/vector counter agreement with actual span writes, histogram boundaries and subdivision-tail separation. Instrumented and compiled-out builds reproduced the accepted static source and actual framebuffer images exactly for both scenes. Compiled-out controls remained silent even with all runtime opt-ins set. No launchable device app was replaced by a profiling build.
 
 **Scoped correctness limit:** at 320x240, the one-lane uninstrumented Release run passed all 15 selected renderer/scene/UI/motion regressions. The two-lane CPU/raster-profiled ASan+UBSan run passed 14/15; `Scene3D.Runtime` stopped in the rope-rendering case on signed fixed-point overflow at `Smooth.hpp:117` (`133 * -18187308`). That generated smooth-raster header is byte-identical to the retained pre-assessment baseline (SHA-256 `68599c4e18f89121d62bdc3829c80ef71704303b350afa98cb80de686c437b45`), not changed by the new raster observers. The new counter checks passed on both the host and actual ARM NEON device. The existing smooth-raster defect remains unfixed in this diagnostic-only pass; do not describe the complete sanitizer selection as passing.
+
+### Rejected coarse shadow-depth cache
+
+Tested a fixed-storage 16x4 receiver-depth cache after opaque geometry, rebuilt
+per band and used only during planar shadows. It rejected a whole span only when
+every touched tile was disjoint from a conservative projected-depth interval.
+Surviving spans retained the original scalar/NEON rounding schedule. No quality,
+resolution, geometry, simulation or shadow settings changed. The range array used
+1,200 bytes per 320x60 band, plus a small ABI-dependent view.
+
+The procedural microbenchmark matched the measured short-span density: 4,620
+spans and 29,400 tested pixels per band. Actual moving Route measurements had
+about 18,419 shadow spans and 117,261 tested pixels per full frame, averaging only
+6.37 pixels per span. Timings included cache construction and equal reset costs;
+four alternating samples used 16 bands each at 1 GHz. Thread CPU time excludes
+descheduling; CPU affinity was inherited because `taskset` was unavailable.
+
+| Procedural pattern | Baseline CPU microseconds/band | Cache CPU microseconds/band | Change |
+|---|---:|---:|---:|
+| Rejection-heavy, constant depth | 1017.64 | 776.69 | -23.68% |
+| All matching depth | 1116.06 | 1707.06 | +52.95% |
+| Mixed flagged/clear/matching | 886.87 | 1299.02 | +46.47% |
+| Coherent sloped depth | 1117.98 | 2190.07 | +95.89% |
+
+The favorable microcase did **not** translate into a game improvement. Complete
+uninstrumented comparisons used the same private native game wrapper, active
+audio from the fixed audio branch, 320x240 to 640x480 GFX, four bands, two lanes,
+1 GHz, and 64 completed intervals after six warmup frames. PCM capture and the
+diagnostic tone were disabled; successful 48 kHz mono PCM initialization was
+checked in every case. These audio-enabled numbers are not a controlled comparison
+against older audio-disabled or silent-fallback samples.
+
+| Workload at 1 GHz with audio | Baseline completed intervals/s | Cache completed intervals/s |
+|---|---:|---:|
+| Moving Town, one short pair | 54.079 | 52.770 |
+| Moving Route, two runs in reversed order | 36.392-36.503 | 34.049-34.092 |
+| Fixed Route, uncapped RAM capacity, 16 intervals | 49.335 | 46.641 |
+
+Route throughput fell about 6.5%, and its p95 interval increased from roughly
+29.9-30.0 ms to 31.7-32.0 ms. RAM capacity also fell, so this was not solely a
+presentation/pacing effect. The cache's construction and per-span checks cost
+more than the saved pixel work for these scenes; a high raw rejection fraction
+does not establish profitable coarse rejection, especially for such short spans.
+
+The prototype passed standalone scalar ASan+UBSan checks and real ARM NEON
+differential checks. Static source and actual framebuffer images were byte-exact
+for both scenes. **Rejected and removed:** no cache, extra counters, test targets
+or runtime toggle remain in the SDK. Production renderer source snapshots were
+restored; the private prototype and raw evidence were archived outside the
+temporary build folder. Sanitized measurements and source/binary identities are
+in [miyoo-shadow-cache.json](../tools/three-d-checks/miyoo-shadow-cache.json).
+The rebuilt ARM executable was byte-identical to the frozen baseline. A fresh
+1 GHz device smoke matched its source and actual framebuffer images, and all
+seven selected Release renderer/caller regressions passed after removal.
+
+
+The next ranked measurement is mesh triangle/row setup versus pixel work, not
+another cache variant or a claim that the kernel can close Route's render gap.
+
 
 ## Reproducible before/after records
 
