@@ -382,7 +382,7 @@ namespace editor {
                           const std::function<void()> &refresh_files, const BindVfx &bind_vfx) {
     if(root_.empty()) { ImGui::TextDisabled("Open a project to author sprite clips."); return; }
     if(!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
-    if(ImGui::BeginTabBar("Sprite assets", ImGuiTabBarFlags_FittingPolicyScroll | ImGuiTabBarFlags_TabListPopupButton)) {
+    if(ImGui::BeginTabBar("Sprite assets", ImGuiTabBarFlags_FittingPolicyScroll)) {
       if(ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing) || !vfx_request_.empty()) {
         new_vfx_path_ = std::exchange(vfx_request_, {});
         pngs_ = list_pngs();

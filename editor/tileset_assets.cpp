@@ -358,7 +358,7 @@ namespace editor {
       }
     }
     if(!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
-    if(ImGui::BeginTabBar("Tileset assets", ImGuiTabBarFlags_FittingPolicyScroll | ImGuiTabBarFlags_TabListPopupButton)) {
+    if(ImGui::BeginTabBar("Tileset assets", ImGuiTabBarFlags_FittingPolicyScroll)) {
       if(ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing)) {
         import_source_ = import_descriptor_ = import_image_ = {};
         import_tile_size_ = blit::default_tile_size;

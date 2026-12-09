@@ -848,7 +848,7 @@ namespace editor {
       return in_panel(tab) && tab.path != state.active && !tab.save_error.empty();
     });
     if(failed != tabs_.end()) ImGui::TextWrapped("Could not save %s: %s", failed->path.c_str(), failed->save_error.c_str());
-    if(ImGui::BeginTabBar("documents", ImGuiTabBarFlags_Reorderable | ImGuiTabBarFlags_AutoSelectNewTabs | ImGuiTabBarFlags_FittingPolicyScroll | ImGuiTabBarFlags_TabListPopupButton)) {
+    if(ImGui::BeginTabBar("documents", ImGuiTabBarFlags_Reorderable | ImGuiTabBarFlags_AutoSelectNewTabs | ImGuiTabBarFlags_FittingPolicyScroll)) {
       for(auto &tab : tabs_) {
         if(!tab.open || !in_panel(tab)) continue;
         ImGuiTabItemFlags flags = state.select && tab.path == state.active ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;

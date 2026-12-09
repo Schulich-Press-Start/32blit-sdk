@@ -117,9 +117,6 @@ namespace editor {
         const bool primary = primary_view();
         auto &show_right=primary?primary_right_:secondary_right_;
         auto &show_bottom=primary?primary_bottom_:secondary_bottom_;
-        if(ImGui::Checkbox("Scene properties",&show_right) && show_right) {show(InspectorPanel);show(EntitiesPanel,true);}
-        toolbar_next("Project Files");
-        if(ImGui::Checkbox("Project Files",&show_bottom) && show_bottom) show(FilesPanel);
         const auto pos = ImGui::GetCursorScreenPos();
         const auto size = ImGui::GetContentRegionAvail();
         const float gap = std::max(3.0f, ImGui::GetStyle().ItemSpacing.x * .5f);
@@ -152,6 +149,14 @@ namespace editor {
           ImGui::SetCursorScreenPos({pos.x, pos.y + top + gap});
           draw_region(Bottom, {size.x, size.y - top - gap}, content);
         }
+      }
+
+      void draw_view_menu() {
+        const bool primary = primary_view();
+        auto &show_right = primary ? primary_right_ : secondary_right_;
+        auto &show_bottom = primary ? primary_bottom_ : secondary_bottom_;
+        if(ImGui::MenuItem("Scene properties", nullptr, &show_right) && show_right) {show(InspectorPanel);show(EntitiesPanel,true);}
+        if(ImGui::MenuItem("Project Files", nullptr, &show_bottom) && show_bottom) show(FilesPanel);
       }
 
       void show(PanelId index, bool focus = false) {
@@ -193,7 +198,7 @@ namespace editor {
       template<class Draw> void draw_region(Region region, ImVec2 size, const Draw &content) {
         ImGui::PushID(region);
         if(ImGui::BeginChild("dock", size, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar) &&
-           ImGui::BeginTabBar("panels", ImGuiTabBarFlags_FittingPolicyScroll | ImGuiTabBarFlags_TabListPopupButton)) {
+           ImGui::BeginTabBar("panels", ImGuiTabBarFlags_FittingPolicyScroll)) {
           auto *bar = GImGui->CurrentTabBar;
           ImGuiID hovered_tab = 0;
           std::optional<PanelId> selected;
@@ -698,7 +703,7 @@ namespace editor {
         }
         ScenePreview *closed = nullptr;
         bool add = false;
-        if(ImGui::BeginTabBar("viewport files", ImGuiTabBarFlags_FittingPolicyScroll | ImGuiTabBarFlags_TabListPopupButton)) {
+        if(ImGui::BeginTabBar("viewport files", ImGuiTabBarFlags_FittingPolicyScroll)) {
           for(const auto &scene : scenes_) {
             if(!matches_view(*scene)) continue;
             ImGuiTabItemFlags flags = scene->dirty() ? ImGuiTabItemFlags_UnsavedDocument : ImGuiTabItemFlags_None;
@@ -810,7 +815,7 @@ namespace editor {
         if(ImGui::SmallButton("Import OBJ...")) documents_.request_import_obj();
         if(mesh_tabs_.empty()) { ImGui::TextDisabled("Import an OBJ or open a .mesh.json from Project Files."); return; }
         std::string close;
-        if(ImGui::BeginTabBar("mesh files", ImGuiTabBarFlags_FittingPolicyScroll | ImGuiTabBarFlags_TabListPopupButton)) {
+        if(ImGui::BeginTabBar("mesh files", ImGuiTabBarFlags_FittingPolicyScroll)) {
           for(const auto &path : mesh_tabs_) {
             bool open = true;
             const auto flags = path == active_mesh_ ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
@@ -1205,6 +1210,10 @@ namespace editor {
             ImGui::EndMenu();
           }
           appearance.draw_menu();
+          if(ImGui::BeginMenu("View")) {
+            workspace_.draw_view_menu();
+            ImGui::EndMenu();
+          }
           if(ImGui::BeginMenu("Shortcuts")) {
             if(ImGui::BeginMenu("Frame Selection")) {
               for(int key = ImGuiKey_A; key <= ImGuiKey_Z; ++key) {
