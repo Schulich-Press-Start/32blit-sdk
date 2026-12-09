@@ -975,8 +975,8 @@ namespace editor {
       const auto *type = scene_.type(id);
       if(!type) break;
       if(!inherited[id] && !authored[id]) continue;
-#ifndef __EMSCRIPTEN__
       const std::string_view type_name=type->name;
+#ifndef __EMSCRIPTEN__
       const bool native_editor=three_d_context_&&
         (type_name=="Transform3D"||type_name=="MeshRenderer3D"||type_name=="Camera3D"||type_name=="Light3D"||type_name=="Motion3D"||type_name=="Sprite3D"||type_name=="Ui3D");
       if(native_editor) draw_three_d_inspector(root,index);
@@ -990,12 +990,21 @@ namespace editor {
 #endif
       for(auto field=inline_fields_.lower_bound({index,id,0});field!=inline_fields_.end() && std::get<0>(field->first)==index && std::get<1>(field->first)==id;++field) pending|=field->second.pending();
       const bool reveal_component=reveal_component_object_==index && reveal_component_==id;
+      const bool auto_expand=type_name=="Transform3D" || type_name=="Transform2D" ||
+        type_name=="MeshRenderer3D" || type_name=="Sprite" || type_name=="Sprite3D" ||
+        type_name=="Camera2D" || type_name=="Camera3D" || type_name=="Light3D";
       if(reveal_component) ImGui::SetNextItemOpen(true,ImGuiCond_Always);
       else if(component_disclosure_) ImGui::SetNextItemOpen(component_disclosure_>0,ImGuiCond_Always);
-      else if(std::string_view(type->name)=="Transform3D" || std::string_view(type->name)=="Transform2D")
-        ImGui::SetNextItemOpen(true,ImGuiCond_Once);
-      const bool expanded=ImGui::TreeNodeEx("component",ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding,
-        "%s%s [%zu]%s",pending?"Unapplied: ":"",type->name,local_count,inherited[id]?" · Prefab":"");
+      else if(auto_expand) ImGui::SetNextItemOpen(true,ImGuiCond_Once);
+      char header[160];
+      const char *prefix=pending?"Unapplied: ":"";
+      if(local_count>0 && inherited[id])
+        std::snprintf(header,sizeof(header),"%s%s (%zu %s, Prefab)",prefix,type->name,local_count,local_count==1?"override":"overrides");
+      else if(inherited[id])
+        std::snprintf(header,sizeof(header),"%s%s (Prefab)",prefix,type->name);
+      else
+        std::snprintf(header,sizeof(header),"%s%s",prefix,type->name);
+      const bool expanded=ImGui::TreeNodeEx("component",ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding,"%s",header);
       ImGui::SetItemTooltip("%s · %zu local field overrides%s%s",type->name,local_count,inherited[id]?" · Prefab inheritance":"",pending?" · Unapplied / error":"");
       if(reveal_component) {ImGui::SetScrollHereY(.2f);reveal_component_object_=sdk::scene_end;reveal_component_=UINT16_MAX;}
       if(!expanded) {ImGui::PopID();continue;}
@@ -1502,13 +1511,14 @@ namespace editor {
       if(three_d_context_) draw_three_d(project, frame_key, pan_key);
       else ImGui::TextWrapped("Native 3D rendering requires the editor's shared 3D preview context.");
 #else
+      frame_requested_ = false;
       ImGui::TextWrapped("3D scene rendering, mesh placement and 3D numeric authoring are available in the desktop editor, not the browser. Switch to 2D View for map authoring.");
 #endif
       return;
     }
     prepare_map(project);
     toolbar_next("Frame");
-    const bool frame = !map_only_ && ImGui::SmallButton("Frame");
+    const bool frame = !map_only_ && (ImGui::SmallButton("Frame") || std::exchange(frame_requested_, false));
     if(!map_only_) {
       ImGui::SetItemTooltip("Frame Selection (%s)", ImGui::GetKeyName(frame_key));
       toolbar_next("Fit Screen");
@@ -1676,8 +1686,22 @@ namespace editor {
     ImGui::SetNextItemWidth(-1);ImGui::InputTextWithHint("##filter","Filter name or key",&filter);
     const bool reveal=selection!=listed_selection_[prefabs?1:0];
     const float available=ImGui::GetContentRegionAvail().y;
-    const float list_height=std::min(ImGui::GetTextLineHeightWithSpacing()*7,std::max(ImGui::GetFrameHeight()*2,available*.28f));
-    ImGui::BeginChild("Object navigation",ImVec2(0,list_height),ImGuiChildFlags_Borders|ImGuiChildFlags_ResizeY);
+    const float splitter_height=std::max(6.0f,ImGui::GetFrameHeight()*.28f);
+    const float total_split=std::max(0.0f,available-splitter_height-ImGui::GetStyle().ItemSpacing.y*2.0f);
+    const float min_list=std::min(ImGui::GetFrameHeight()*2.5f,total_split*.4f);
+    const float min_inspector=std::min(ImGui::GetFrameHeight()*4.0f,total_split*.4f);
+    auto &split_ratio=object_split_ratio_[prefabs?1:0];
+    const float max_list=std::max(min_list,total_split-min_inspector);
+    const float list_height=std::clamp(total_split*split_ratio,min_list,max_list);
+    const auto delete_entity=[&](uint32_t target) {
+      if(pending_drafts()) notice_="Apply or discard inspector edits before deleting entities.";
+      else if(edit([&](auto &error) {return scene_.delete_entity(target,error);})) {
+        if(selected_==target) selected_=sdk::scene_end;
+        else if(selected_!=sdk::scene_end && selected_>target) --selected_;
+      }
+    };
+    uint32_t context_delete=sdk::scene_end;
+    ImGui::BeginChild("Object navigation",ImVec2(0,list_height),ImGuiChildFlags_Borders);
     bool empty=true;
     for(uint32_t i=0;i<scene_.objects().size();++i) {
       const auto &entity=scene_.objects()[i];if(entity.prefab!=prefabs) continue;
@@ -1686,12 +1710,51 @@ namespace editor {
       char label[sdk::string_field_size+48];std::snprintf(label,sizeof(label),"%s%s%s",*entity.name?entity.name:entity.key,entity.source?" [read-only]":"",*entity.base?" [prefab]":"");
       if(literal_selectable("##object",label,selection==i)) selection=i;
       ImGui::SetItemTooltip("%s%s%s%s\n%s",entity.key,entity.source?" · Read-only include":"",*entity.base?" · Prefab: ":"",entity.base,scene_.sources()[entity.source].path);
+      if(!prefabs && ImGui::BeginPopupContextItem()) {
+        if(ImGui::IsWindowAppearing()) selection=i;
+        if(ImGui::MenuItem("Frame in viewport")) {selection=i;frame_requested_=true;reveal_requested_=true;}
+#ifndef __EMSCRIPTEN__
+        if(ImGui::MenuItem("Rename...",nullptr,false,writable_)) {
+          const auto source=fs::u8path(scene_.sources()[entity.source].path).lexically_normal().generic_u8string();
+          rename_request_=SceneRenameTarget{source,entity.key,entity.prefab};
+        }
+#endif
+        if(ImGui::MenuItem("Delete",nullptr,false,writable_ && entity.source==0)) context_delete=i;
+        ImGui::EndPopup();
+      }
       if(reveal && selection==i) ImGui::SetScrollHereY(.5f);
       ImGui::PopID();
     }
     if(empty) ImGui::TextDisabled("%s",filter.empty()?(prefabs?"No prefabs.":"No placed entities."):"No matching objects.");
-    ImGui::EndChild();listed_selection_[prefabs?1:0]=selection;
-    if(selection>=scene_.objects().size() || scene_.objects()[selection].prefab!=prefabs) {ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));ImGui::TextWrapped("Select an object to inspect its properties.");ImGui::PopStyleColor();return;}
+    ImGui::EndChild();
+    if(context_delete!=sdk::scene_end) delete_entity(context_delete);
+    listed_selection_[prefabs?1:0]=selection;
+    ImGui::InvisibleButton("##object_splitter",ImVec2(-1.0f,splitter_height));
+    const bool splitter_hovered=ImGui::IsItemHovered();
+    const bool splitter_active=ImGui::IsItemActive();
+    if(splitter_hovered || splitter_active) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+    if(splitter_active && total_split>1.0f) {
+      const float dragged=std::clamp(list_height+ImGui::GetIO().MouseDelta.y,min_list,max_list);
+      split_ratio=std::clamp(dragged/total_split,0.05f,0.95f);
+    }
+    {
+      const ImVec2 p0=ImGui::GetItemRectMin(),p1=ImGui::GetItemRectMax();
+      const ImU32 color=ImGui::GetColorU32(splitter_active?ImGuiCol_SeparatorActive:splitter_hovered?ImGuiCol_SeparatorHovered:ImGuiCol_Separator);
+      auto &draw=*ImGui::GetWindowDrawList();
+      const float mid_y=std::floor((p0.y+p1.y)*.5f);
+      draw.AddLine(ImVec2(p0.x,mid_y),ImVec2(p1.x,mid_y),color,splitter_hovered||splitter_active?2.0f:1.0f);
+      const float handle_w=std::min(36.0f,(p1.x-p0.x)*.25f);
+      const float mid_x=(p0.x+p1.x)*.5f;
+      draw.AddRectFilled(ImVec2(mid_x-handle_w*.5f,mid_y-1.5f),ImVec2(mid_x+handle_w*.5f,mid_y+1.5f),color,1.5f);
+    }
+    ImGui::BeginChild("Selected object properties",ImVec2(0,0),ImGuiChildFlags_Borders);
+    if(selection>=scene_.objects().size() || scene_.objects()[selection].prefab!=prefabs) {
+      ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+      ImGui::TextWrapped("Select an object to inspect its properties.");
+      ImGui::PopStyleColor();
+      ImGui::EndChild();
+      return;
+    }
     const auto index=selection;ImGui::PushID(scene_.objects()[index].key);
     ImGui::TextWrapped("%s",*scene_.objects()[index].name?scene_.objects()[index].name:scene_.objects()[index].key);ImGui::Separator();
     bool duplicate=false,remove=false;
@@ -1721,13 +1784,11 @@ namespace editor {
       if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();ImGui::EndPopup();
     }
     if(remove) {
-      if(pending_drafts()) notice_="Apply or discard inspector edits before deleting entities.";
-      else if(edit([&](auto &error) {return scene_.delete_entity(index,error);})) selected_=sdk::scene_end;
-      ImGui::PopID();return;
+      delete_entity(index);
+      ImGui::PopID();ImGui::EndChild();return;
     }
-    if(selection!=index) {ImGui::PopID();return;}
-    ImGui::BeginChild("Selected object properties",ImVec2(0,0));draw_object(project.root(),documents,index);component_disclosure_=0;
-    ImGui::EndChild();ImGui::PopID();
+    if(selection==index) {draw_object(project.root(),documents,index);component_disclosure_=0;}
+    ImGui::PopID();ImGui::EndChild();
   }
 
   void ScenePreview::refresh_layers(const Project &project) {

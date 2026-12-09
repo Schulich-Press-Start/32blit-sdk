@@ -1036,7 +1036,7 @@ namespace editor {
       view.screen_ui_width=view.game_width;view.screen_ui_height=view.game_height;
       context.screen_ui(view,scene_,registry_,selected_);
     }
-    toolbar_next("Frame Selection");if(ImGui::SmallButton("Frame Selection")) {
+    toolbar_next("Frame Selection");if(ImGui::SmallButton("Frame Selection") || std::exchange(frame_requested_,false)) {
       Bounds b=context.object_bounds(view,selected_);bool found=b.valid;
       if(!found) b=view.bounds;
       if(!found && selected_<scene_.objects().size()) {

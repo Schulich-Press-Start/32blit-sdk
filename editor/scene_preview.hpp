@@ -280,8 +280,10 @@ namespace editor {
     uint32_t selected_prefab_ = sdk::scene_end;
     std::string entity_filter_, prefab_filter_, action_error_;
     bool reveal_requested_=false;
+    bool frame_requested_=false;
     int component_disclosure_=0;
     std::array<uint32_t,2> listed_selection_{{sdk::scene_end,sdk::scene_end}};
+    std::array<float,2> object_split_ratio_{{0.32f,0.32f}};
     uint32_t reveal_component_object_=sdk::scene_end;
     uint16_t reveal_component_=UINT16_MAX;
     uint16_t transform_ = 0;
