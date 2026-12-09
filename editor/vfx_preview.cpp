@@ -363,7 +363,7 @@ namespace editor {
       if(layer.particles) {
         auto &p=*layer.particles;
         changed|=ImGui::InputScalar("Repeatable seed",ImGuiDataType_U32,&layer.seed);
-        ImGui::TextWrapped("Ordered recipe: Spawn → Velocity / forces → Color, size and rotation over lifetime. Pixels, seconds and radians; fixed bounded pool.");
+        ImGui::TextWrapped("Ordered recipe: Spawn -> Velocity / forces -> Color, size and rotation over lifetime. Pixels, seconds and radians; fixed bounded pool.");
         if(ImGui::TreeNodeEx("1. Spawn",ImGuiTreeNodeFlags_DefaultOpen)) {
           changed|=ImGui::InputScalar("Capacity",ImGuiDataType_U32,&p.capacity);
           changed|=ImGui::InputScalar("Burst count",ImGuiDataType_U32,&p.burst);
@@ -397,7 +397,7 @@ namespace editor {
           color("Birth color / alpha",p.color);color("End color / alpha",p.end_color);
           ImGui::TreePop();
         }
-        if(!blit::valid_particle_config(p)) ImGui::TextWrapped("Invalid emitter: capacity 1–65536; burst 0–65536; rate 0–10000/s; finite nonnegative extents / drag / scale, ordered ranges and positive lifetime. Correct these values or discard the visual draft.");
+        if(!blit::valid_particle_config(p)) ImGui::TextWrapped("Invalid emitter: capacity 1-65536; burst 0-65536; rate 0-10000/s; finite nonnegative extents / drag / scale, ordered ranges and positive lifetime. Correct these values or discard the visual draft.");
       }
       return changed;
     }

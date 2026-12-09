@@ -30,7 +30,7 @@ namespace editor {
     s.FramePadding = {8, 5};
     s.ItemSpacing = {7, 6};
     s.WindowRounding = s.FrameRounding = s.TabRounding = 3;
-    s.WindowBorderSize = 1;
+    s.WindowBorderSize = s.FrameBorderSize = 1;
     s.ScaleAllSizes(scale);
     apply_colors();
   }

@@ -57,9 +57,12 @@ namespace editor {
       char label[96];
       std::snprintf(label,sizeof(label),"%dx%d aspect guide / authoring camera",
                     game_width,game_height);
-      draw->AddText(ImGui::GetFont(),font_size,
-                    {frame.top.x+padding,frame.top.y+padding},ink,label,nullptr,
-                    frame.size.x-2*padding);
+      const float wrap=std::max(1.f,frame.size.x-2*padding);
+      const ImVec2 text_pos{frame.top.x+padding,frame.top.y+padding};
+      const ImVec2 text_size=ImGui::GetFont()->CalcTextSizeA(font_size,FLT_MAX,wrap,label);
+      ImVec4 bg=ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);bg.w=.80f;
+      draw->AddRectFilled({text_pos.x-4.f,text_pos.y-2.f},{text_pos.x+text_size.x+4.f,text_pos.y+text_size.y+2.f},ImGui::GetColorU32(bg),3.f);
+      draw->AddText(ImGui::GetFont(),font_size,text_pos,ink,label,nullptr,wrap);
     }
     draw->PopClipRect();
   }

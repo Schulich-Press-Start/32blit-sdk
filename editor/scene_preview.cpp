@@ -410,7 +410,7 @@ namespace editor {
   bool ScenePreview::apply_map_draft() {
     if(!pending_map_draft()) return true;
     const auto &draft=*map_->layer_draft;
-    if(!std::isfinite(draft.opacity) || draft.opacity<0 || draft.opacity>1 || !std::isfinite(draft.offset.x) || !std::isfinite(draft.offset.y) || !std::isfinite(draft.parallax.x) || !std::isfinite(draft.parallax.y)) {map_->layer_error="Opacity must be 0–1; offsets and parallax must be finite.";return false;}
+    if(!std::isfinite(draft.opacity) || draft.opacity<0 || draft.opacity>1 || !std::isfinite(draft.offset.x) || !std::isfinite(draft.offset.y) || !std::isfinite(draft.parallax.x) || !std::isfinite(draft.parallax.y)) {map_->layer_error="Opacity must be 0-1; offsets and parallax must be finite.";return false;}
     try {sdk::map_blend_mode(draft.blend);} catch(const std::exception &error) {map_->layer_error=error.what();return false;}
     auto &layer=tiles().map()->layers.at(tiles().map()->layer_order[map_->draft_layer]);
     MapDocument::TileEdit undo{map_->draft_layer,0,0,0};undo.properties=LayerProperties::read(layer);map_->record_edit(std::move(undo));
@@ -1536,7 +1536,7 @@ namespace editor {
         ImGui::SetItemTooltip("Entity grid and snapping in world pixels. In Paint mode the grid follows the tileset.");
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
         ImGui::InputInt2("Guide size (pixels)", screen_draft_);
-        ImGui::TextWrapped("View only · not saved to game. Game rendering settings are separate in File → Project Rendering.");
+        ImGui::TextWrapped("View only · not saved to game. Game rendering settings are separate in File -> Project Rendering.");
         if(ImGui::Button("Apply guide size")) {
           for(int i = 0; i < 2; ++i) screen_size_[i] = std::clamp(screen_draft_[i], 96, 4096);
         }
@@ -1645,7 +1645,8 @@ namespace editor {
     if(!ready(project)) return;
     const char *filename=path_.c_str()+(path_.find_last_of('/')+1);
     ImGui::TextUnformatted(filename);ImGui::SetItemTooltip("Scene: %s",path_.c_str());
-    ImGui::TextUnformatted(dirty(false)?"Authoring · Unsaved":"Authoring · Saved");
+    const char *status=dirty(false)?"Authoring · Unsaved":"Authoring · Saved";
+    toolbar_next(status);ImGui::TextDisabled("%s",status);
     if(ImGui::SmallButton("Scene actions...")) ImGui::OpenPopup("Scene inspector actions");
     bool applied=false;
     if(ImGui::BeginPopup("Scene inspector actions")) {
@@ -1661,13 +1662,16 @@ namespace editor {
       ImGui::EndPopup();
     }
     if(applied) return;
+    if(writable_) {
+      toolbar_next(prefabs?"Add prefab...":"Add entity...");
+      draw_add_object(prefabs);
+    }
     if(pending_drafts()) ImGui::TextWrapped("%zu unapplied edits · Save blocked",pending_drafts());
     if(!notice_.empty()) {
       if(ImGui::SmallButton("Message / diagnostic...")) ImGui::OpenPopup("Scene diagnostic");
       if(ImGui::BeginPopup("Scene diagnostic")) {ImGui::TextWrapped("%s",notice_.c_str());if(ImGui::Button("Dismiss")) {notice_.clear();ImGui::CloseCurrentPopup();}ImGui::EndPopup();}
       ImGui::SetItemTooltip("%s",notice_.c_str());
     }
-    if(writable_) draw_add_object(prefabs);
     auto &filter=prefabs?prefab_filter_:entity_filter_;auto &selection=prefabs?selected_prefab_:selected_;
     ImGui::SetNextItemWidth(-1);ImGui::InputTextWithHint("##filter","Filter name or key",&filter);
     const bool reveal=selection!=listed_selection_[prefabs?1:0];
@@ -1687,7 +1691,7 @@ namespace editor {
     }
     if(empty) ImGui::TextDisabled("%s",filter.empty()?(prefabs?"No prefabs.":"No placed entities."):"No matching objects.");
     ImGui::EndChild();listed_selection_[prefabs?1:0]=selection;
-    if(selection>=scene_.objects().size() || scene_.objects()[selection].prefab!=prefabs) {ImGui::TextDisabled("Select an object to inspect its properties.");return;}
+    if(selection>=scene_.objects().size() || scene_.objects()[selection].prefab!=prefabs) {ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));ImGui::TextWrapped("Select an object to inspect its properties.");ImGui::PopStyleColor();return;}
     const auto index=selection;ImGui::PushID(scene_.objects()[index].key);
     ImGui::TextWrapped("%s",*scene_.objects()[index].name?scene_.objects()[index].name:scene_.objects()[index].key);ImGui::Separator();
     bool duplicate=false,remove=false;
@@ -2085,8 +2089,10 @@ namespace editor {
     ImGui::TextWrapped("%s",layer.name.empty()?map->layer_order[map_->layer].c_str():layer.name.c_str());ImGui::Separator();
     ImGui::TextDisabled("%s · %s",layer.kind==blit::MapLayerKind::Tile?"Tile":layer.kind==blit::MapLayerKind::Image?"Image":layer.kind==blit::MapLayerKind::Object?"Object":"Group",map_->writable?"Editable native map":"Read-only source");
     ImGui::BeginDisabled(!map_->writable);
+    ImGui::TextUnformatted("Order");
     char order[sdk::max_value_text];sdk::format_value(sdk::FieldType::Int32,&layer.layer,order,sizeof(order));
-    if(ImGui::InputText("Order",order,sizeof(order),ImGuiInputTextFlags_EnterReturnsTrue)) {
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if(ImGui::InputText("##Order",order,sizeof(order),ImGuiInputTextFlags_EnterReturnsTrue)) {
       int32_t value;map_->order_error=!sdk::parse_value(sdk::FieldType::Int32,order,&value);
       if(!map_->order_error && value!=layer.layer) {map_->record_edit({map_->layer,0,0,0,0,{},layer.layer});layer.layer=value;tiles().invalidate();}
     }
@@ -2094,12 +2100,17 @@ namespace editor {
     if(ImGui::IsItemActive()) ImGui::TextWrapped("Lower order draws in front · Enter to apply");
     if(map_->order_error) ImGui::TextWrapped("Order must be a signed 32-bit whole number.");
     ImGui::Checkbox("Authored visible",&draft.visible);ImGui::Checkbox("Locked for painting",&draft.locked);
-    ImGui::DragFloat("Opacity",&draft.opacity,.01f,0,1,"%.3f");
-    float offset[]{draft.offset.x,draft.offset.y};if(ImGui::DragFloat2("Offset XY (projected px)",offset,.5f)) draft.offset=blit::Vec2(offset[0],offset[1]);
-    float parallax[]{draft.parallax.x,draft.parallax.y};if(ImGui::DragFloat2("Parallax XY",parallax,.01f)) draft.parallax=blit::Vec2(parallax[0],parallax[1]);
+    ImGui::TextUnformatted("Opacity");ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::DragFloat("##Opacity",&draft.opacity,.01f,0,1,"%.3f");
+    ImGui::TextUnformatted("Offset XY (projected px)");ImGui::SetNextItemWidth(-FLT_MIN);
+    float offset[]{draft.offset.x,draft.offset.y};if(ImGui::DragFloat2("##Offset XY",offset,.5f)) draft.offset=blit::Vec2(offset[0],offset[1]);
+    ImGui::TextUnformatted("Parallax XY");ImGui::SetNextItemWidth(-FLT_MIN);
+    float parallax[]{draft.parallax.x,draft.parallax.y};if(ImGui::DragFloat2("##Parallax XY",parallax,.01f)) draft.parallax=blit::Vec2(parallax[0],parallax[1]);
+    ImGui::TextUnformatted("Tint / alpha");ImGui::SetNextItemWidth(-FLT_MIN);
     float rgba[]{float(draft.tint>>24)/255,float((draft.tint>>16)&255)/255,float((draft.tint>>8)&255)/255,float(draft.tint&255)/255};
-    if(ImGui::ColorEdit4("Tint / alpha",rgba)) draft.tint=(uint32_t(std::lround(rgba[0]*255))<<24)|(uint32_t(std::lround(rgba[1]*255))<<16)|(uint32_t(std::lround(rgba[2]*255))<<8)|uint32_t(std::lround(rgba[3]*255));
-    if(ImGui::BeginCombo("Blend",draft.blend.c_str())) {
+    if(ImGui::ColorEdit4("##Tint / alpha",rgba)) draft.tint=(uint32_t(std::lround(rgba[0]*255))<<24)|(uint32_t(std::lround(rgba[1]*255))<<16)|(uint32_t(std::lround(rgba[2]*255))<<8)|uint32_t(std::lround(rgba[3]*255));
+    ImGui::TextUnformatted("Blend");ImGui::SetNextItemWidth(-FLT_MIN);
+    if(ImGui::BeginCombo("##Blend",draft.blend.c_str())) {
       for(const auto *name:{"normal","add","multiply","screen","overlay","darken","lighten","color-dodge","color-burn","hard-light","soft-light","difference","exclusion"}) if(ImGui::Selectable(name,draft.blend==name)) draft.blend=name;
       ImGui::EndCombo();
     }

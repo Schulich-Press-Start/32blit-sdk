@@ -358,7 +358,7 @@ namespace editor {
       }
     }
     if(!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
-    if(ImGui::BeginTabBar("Tileset assets")) {
+    if(ImGui::BeginTabBar("Tileset assets", ImGuiTabBarFlags_FittingPolicyScroll | ImGuiTabBarFlags_TabListPopupButton)) {
       if(ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing)) {
         import_source_ = import_descriptor_ = import_image_ = {};
         import_tile_size_ = blit::default_tile_size;
@@ -387,7 +387,7 @@ namespace editor {
           }
           if(tab.loaded && tab.native_fields) {
             ImGui::TextWrapped("Native tileset / image collection · %zu pages · %zu explicit art records",tab.descriptor.pages.size(),tab.descriptor.tile_art.size());
-            ImGui::TextWrapped("Use the 2D viewport's View options → Native tiles palette to paint all pages / rectangular art. The complete native descriptor below preserves typed metadata, terrain, animation and source information. Empty metadata-only tilesets legitimately have no image.");
+            ImGui::TextWrapped("Use the 2D viewport's View options -> Native tiles palette to paint all pages / rectangular art. The complete native descriptor below preserves typed metadata, terrain, animation and source information. Empty metadata-only tilesets legitimately have no image.");
             for(const auto &page:tab.descriptor.pages) ImGui::BulletText("%s · %d × %d",page.image.c_str(),page.width,page.height);
             if(ImGui::Button("Validate and save native tileset")) save(path,tab);
             if(!tab.error.empty()) ImGui::TextWrapped("%s",tab.error.c_str());

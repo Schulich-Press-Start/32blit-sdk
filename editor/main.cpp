@@ -180,7 +180,7 @@ namespace editor {
       template<class Draw> void draw_region(Region region, ImVec2 size, const Draw &content) {
         ImGui::PushID(region);
         if(ImGui::BeginChild("dock", size, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar) &&
-           ImGui::BeginTabBar("panels")) {
+           ImGui::BeginTabBar("panels", ImGuiTabBarFlags_FittingPolicyScroll | ImGuiTabBarFlags_TabListPopupButton)) {
           auto *bar = GImGui->CurrentTabBar;
           ImGuiID hovered_tab = 0;
           std::optional<PanelId> selected;
@@ -680,7 +680,7 @@ namespace editor {
         }
         ScenePreview *closed = nullptr;
         bool add = false;
-        if(ImGui::BeginTabBar("viewport files", ImGuiTabBarFlags_FittingPolicyScroll)) {
+        if(ImGui::BeginTabBar("viewport files", ImGuiTabBarFlags_FittingPolicyScroll | ImGuiTabBarFlags_TabListPopupButton)) {
           for(const auto &scene : scenes_) {
             if(!matches_view(*scene)) continue;
             ImGuiTabItemFlags flags = scene->dirty() ? ImGuiTabItemFlags_UnsavedDocument : ImGuiTabItemFlags_None;
@@ -779,7 +779,7 @@ namespace editor {
           catch(const std::exception &error) {tiled_import_error_=error.what();}
         }
         ImGui::EndDisabled();
-        if(tiled_import_.active()) ImGui::TextDisabled("Converting… keep this editor open.");
+        if(tiled_import_.active()) ImGui::TextDisabled("Converting... keep this editor open.");
         if(!tiled_import_error_.empty()) ImGui::TextWrapped("%s",tiled_import_error_.c_str());
         if(!tiled_import_.message().empty()) {ImGui::BeginChild("Converter diagnostics",ImVec2(0,ImGui::GetFontSize()*10),ImGuiChildFlags_Borders);ImGui::TextWrapped("%s",tiled_import_.message().c_str());ImGui::EndChild();}
         ImGui::TextWrapped("Browser: open converted native assets using the project ZIP workflow. Raw Tiled conversion runs only on the host.");
@@ -792,7 +792,7 @@ namespace editor {
         if(ImGui::SmallButton("Import OBJ...")) documents_.request_import_obj();
         if(mesh_tabs_.empty()) { ImGui::TextDisabled("Import an OBJ or open a .mesh.json from Project Files."); return; }
         std::string close;
-        if(ImGui::BeginTabBar("mesh files", ImGuiTabBarFlags_FittingPolicyScroll)) {
+        if(ImGui::BeginTabBar("mesh files", ImGuiTabBarFlags_FittingPolicyScroll | ImGuiTabBarFlags_TabListPopupButton)) {
           for(const auto &path : mesh_tabs_) {
             bool open = true;
             const auto flags = path == active_mesh_ ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
@@ -1136,7 +1136,7 @@ namespace editor {
 #endif
               ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5);
               ImGui::InputInt("Render target (FPS)", &render_fps_draft_, 0, 0);
-              ImGui::SetItemTooltip("Target 1–240 FPS; actual rendering speed depends on the game and device.\nSimulation stays at 100 Hz.");
+              ImGui::SetItemTooltip("Target 1-240 FPS; actual rendering speed depends on the game and device.\nSimulation stays at 100 Hz.");
               ImGui::Checkbox("Motion interpolation", &motion_interpolation_draft_);
               ImGui::SetItemTooltip("Opt-in interpolation between fixed updates; no generated frames.\nDisabled by default.");
               const bool valid = render_fps_draft_ >= 1 && render_fps_draft_ <= 240;
@@ -1264,7 +1264,7 @@ namespace editor {
         if(project_.has_scene_preview()) {
           const auto *selected=scene_context();
           const auto &path=selected&&!selected->map_only()?selected->path():project_.scene();
-          ImGui::TextDisabled("%s",can_save_all?"Save / resolve inspector edits first · external generic player":"Saved scene → external generic player");
+          ImGui::TextDisabled("%s",can_save_all?"Save / resolve inspector edits first · external generic player":"Saved scene -> external generic player");
           ImGui::SetItemTooltip("%s · Authoring preview does not run game-specific C++.",path.c_str());
         }
 #endif
@@ -1955,7 +1955,7 @@ namespace editor {
       if(name.empty() || name.size() > 80 || name.front() == ' ' || name.back() == ' ' || name.back() == '.' ||
          !std::all_of(name.begin(), name.end(), [](unsigned char c) {
            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '_';
-         })) throw std::runtime_error("Use 1–80 letters, digits, spaces, hyphens or underscores for the project name.");
+         })) throw std::runtime_error("Use 1-80 letters, digits, spaces, hyphens or underscores for the project name.");
       const auto packaged_seed = editor_dir / "SceneStarter";
       const bool packaged = !editor_dir.empty() && fs::is_directory(packaged_seed);
       const auto seed = packaged ? packaged_seed : sdk_dir / "templates/scene-game";
@@ -2102,7 +2102,7 @@ namespace editor {
       }
       struct QuitSDL { ~QuitSDL() { SDL_Quit(); } } quit;
       std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
-        SDL_CreateWindow("32blit editor", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 960, 680,
+        SDL_CreateWindow("32blit editor", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1120, 740,
                          SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI), SDL_DestroyWindow);
       if(!window) {
         std::fprintf(stderr, "Could not create editor window: %s\n", SDL_GetError());
@@ -2117,6 +2117,17 @@ namespace editor {
           SendMessageW(info.info.win.window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
           SendMessageW(info.info.win.window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
         }
+        const unsigned dpi = GetDpiForWindow(info.info.win.window);
+        const float scale = dpi ? dpi / 96.0f : 1.0f;
+        int width = static_cast<int>(std::lround(1120.0f * scale));
+        int height = static_cast<int>(std::lround(740.0f * scale));
+        SDL_Rect usable{};
+        if(SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(window.get()), &usable) == 0 && usable.w > 0 && usable.h > 0) {
+          width = std::min(width, static_cast<int>(usable.w * 0.92f));
+          height = std::min(height, static_cast<int>(usable.h * 0.92f));
+        }
+        SDL_SetWindowSize(window.get(), std::max(600, width), std::max(400, height));
+        SDL_SetWindowPosition(window.get(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
       }
 #endif
 #ifndef __EMSCRIPTEN__

@@ -904,6 +904,7 @@ namespace editor {
         float scale[]{value.scale_x,value.scale_y,value.scale_z};
         if(drag_xyz("Scale XYZ",scale,.01f,"%.6g")) {value.scale_x=scale[0];value.scale_y=scale[1];value.scale_z=scale[2];draft.error.clear();}
         float degrees[3];quaternion_to_xyz_degrees(value,degrees);
+        for(float &d:degrees) if(std::abs(d)<.0005f) d=0.f;
         if(drag_xyz("Rotation XYZ (degrees)",degrees,.5f,"%.3f")) {xyz_degrees_to_quaternion(degrees,value);draft.error.clear();}
         if(inspector.has_camera) {
           if(ImGui::Button("Align this saved camera to view")) {value=camera_transform(view.navigation.camera());draft.error.clear();}

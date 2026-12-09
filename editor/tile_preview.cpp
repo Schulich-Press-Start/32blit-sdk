@@ -126,7 +126,7 @@ namespace editor {
     if(values.empty()) sidecar.erase("solid_overrides");else sidecar["solid_overrides"]=std::move(values);
   }
   void TilePreview::append_layer(const std::string &name) {
-    if(name.empty() || name.size()>255 || name.find_first_not_of(" \t")==name.npos || name.find("##")!=name.npos || map()->layers.count(name)) throw std::runtime_error("Choose a unique layer name (1–255 bytes, without ##).");
+    if(name.empty() || name.size()>255 || name.find_first_not_of(" \t")==name.npos || name.find("##")!=name.npos || map()->layers.count(name)) throw std::runtime_error("Choose a unique layer name (1-255 bytes, without ##).");
     if(map()->layers.size()>=blit::MapCodecLimits::max_layers) throw std::runtime_error("Native layer limit reached.");
     const uint64_t area=uint64_t(map()->bounds.w)*map()->bounds.h;
     uint64_t stored=0;for(const auto &[key,layer]:map()->layers) {stored+=layer.tiles.size();for(const auto &chunk:layer.chunks) stored+=chunk.tiles.size();}

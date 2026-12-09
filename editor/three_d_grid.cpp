@@ -185,8 +185,11 @@ namespace editor {
     char legend[144];
     std::snprintf(legend,sizeof(legend),"Grid %.6g m | XZ y=%.6g m | overlay (no depth)",
                   value.spacing,double(grid.plane_y));
-    draw->AddText({frame.top.x+8,frame.top.y+frame.size.y-ImGui::GetFontSize()-8},
-                  ImGui::GetColorU32(ImGuiCol_TextDisabled),legend);
+    const ImVec2 text_pos{frame.top.x+8,frame.top.y+frame.size.y-ImGui::GetFontSize()-8};
+    const ImVec2 text_size=ImGui::CalcTextSize(legend);
+    ImVec4 bg=ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);bg.w=.80f;
+    draw->AddRectFilled({text_pos.x-4.f,text_pos.y-2.f},{text_pos.x+text_size.x+4.f,text_pos.y+text_size.y+2.f},ImGui::GetColorU32(bg),3.f);
+    draw->AddText(text_pos,ImGui::GetColorU32(ImGuiCol_TextDisabled),legend);
     draw->PopClipRect();
   }
 }

@@ -525,7 +525,7 @@ namespace editor {
       const ImVec2 status(top.x + inset, bottom.y - 2 * inset);
       if(!can_validate_route()) {
         label(status, ImGui::GetColorU32(ImGuiCol_Text),
-              "Route validation needs a finite bounded map (≤4,194,304 logical cells) with 'path' tags.", width - 2 * inset);
+              "Route validation needs a finite bounded map (<=4,194,304 logical cells) with 'path' tags.", width - 2 * inset);
       } else {
         refresh_route();
         const double tile=std::min(map->projection.cell_width,map->projection.cell_height);
