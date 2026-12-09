@@ -28,7 +28,7 @@ namespace blit {
     }
   };
 
-  // Half-open cell endpoints stay wide until intersected with actual storage.
+  /// Half-open cell endpoints stay wide until intersected with actual storage.
   struct MapCellBounds {
     int64_t x = 0, y = 0, w = 0, h = 0;
     bool empty() const { return w <= 0 || h <= 0; }
@@ -72,8 +72,8 @@ namespace blit {
               (kind == MapProjectionKind::Hexagonal ? hex_side_length : 0)) * 0.5;
     }
 
-    // Isometric: top diamond vertex. Staggered/hexagonal: cell bounding-box origin.
-    // Fractional staggered coordinates are local to the selected cell's bounding box.
+    /// Isometric: top diamond vertex. Staggered/hexagonal: cell bounding-box origin.
+    /// Fractional staggered coordinates are local to the selected cell's bounding box.
     MapProjectionPoint cell_to_world_precise(double x, double y) const {
       double px, py;
       if(kind == MapProjectionKind::Isometric) {

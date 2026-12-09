@@ -29,7 +29,8 @@ namespace sdk {
     /// Returns an invalid handle if the entity or Name budget is exhausted.
     Entity create(const char *name = nullptr);
     Entity find(const char *name) const;
-    bool destroy(Entity entity);     ///< False for an invalid, stale or foreign handle.
+    /// False for an invalid, stale or foreign handle.
+    bool destroy(Entity entity);
     bool alive(Entity entity) const;
     /// Return the live handle at a slot, or an invalid handle for a dead/out-of-range slot.
     Entity entity_at(uint16_t index) const;

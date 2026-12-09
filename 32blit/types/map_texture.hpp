@@ -14,8 +14,8 @@ namespace blit {
     }
   }
 
-  // One continuous texture primitive, never a loop over image copies. Source and
-  // destination pixels are exposed separately so native/browser consumers share phase.
+  /// One continuous texture primitive, never a loop over image copies. Source and
+  /// destination pixels are exposed separately so native/browser consumers share phase.
   template<class Visit>
   inline void for_each_map_texture_pixel(Size source_size, MapProjectionPoint image_position,
                                          MapProjectionRect viewport, Rect clip, Point destination,

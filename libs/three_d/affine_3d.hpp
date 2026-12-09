@@ -6,7 +6,7 @@
 #include <limits>
 
 namespace sdk {
-  // Row-major 3x4 affine matrix. Translation is m[3], m[7], m[11].
+  /// Row-major 3x4 affine matrix. Translation is m[3], m[7], m[11].
   struct Affine3D {
     std::array<float, 12> m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
   };
@@ -19,7 +19,7 @@ namespace sdk {
     return true;
   }
 
-  // Requires a normalizable quaternion; invalid input produces a nonfinite matrix.
+  /// Requires a normalizable quaternion; invalid input produces a nonfinite matrix.
   inline Affine3D affine3d(const Transform3DValue &value) noexcept {
     const double qx = value.rotation_x, qy = value.rotation_y, qz = value.rotation_z, qw = value.rotation_w;
     const double norm = qx * qx + qy * qy + qz * qz + qw * qw;
@@ -108,7 +108,7 @@ namespace sdk {
     return true;
   }
 
-  // Reject shear/reflection rather than discarding it when a rigid pose is required.
+  /// Reject shear/reflection rather than discarding it when a rigid pose is required.
   inline bool affine3d_to_trs(const Affine3D &matrix, Transform3DValue &output) noexcept {
     if(!affine3d_finite(matrix)) return false;
     const auto &m = matrix.m;

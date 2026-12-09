@@ -38,20 +38,20 @@ namespace sdk {
 
   struct Name { char value[string_field_size] = {}; };
   struct Transform2D { float x = 0, y = 0, rotation = 0; };
-  // Axis-aligned box in world pixels relative to Transform2D; nonpositive dimensions disable it.
+  /// Axis-aligned box in world pixels relative to Transform2D; nonpositive dimensions disable it.
   struct BoxCollider2D {
     float offset_x = 0, offset_y = 0, width = 8, height = 8;
     uint32_t category = 0;
   };
-  // Project-relative sprite descriptor stem (without .sprite.json) and optional clip name.
+  /// Project-relative sprite descriptor stem (without .sprite.json) and optional clip name.
   struct Sprite {
     char asset[path_field_size] = {};
     char clip[string_field_size] = {};
     float offset_x = 0, offset_y = 0;
-    // Shared world draw order; smaller values draw nearer the front.
+    /// Shared world draw order; smaller values draw nearer the front.
     int32_t layer = 0;
     bool flip_x = false;
-    // Fraction hidden from the frame's bottom; its top and position stay fixed.
+    /// Fraction hidden from the frame's bottom; its top and position stay fixed.
     float clip_bottom = 0;
   };
   /// Runtime handle. Only the issuing World accepts it; never persist it.
@@ -105,9 +105,12 @@ namespace sdk {
     Int32,
     UInt32,
     Float,
-    String,  ///< char[string_field_size]
-    Entity,  ///< Contextual reference, resolved by the scene codec.
-    Path,    ///< char[path_field_size], a project-relative path or empty.
+    /// char[string_field_size]
+    String,
+    /// Contextual reference, resolved by the scene codec.
+    Entity,
+    /// char[path_field_size], a project-relative path or empty.
+    Path,
   };
 
   /// Optional named values for a uint32-backed enum; stored as ordinary numeric scene fields.
@@ -128,8 +131,10 @@ namespace sdk {
   /** \brief One registered component type. */
   struct ComponentInfo {
     const char *name;
-    uint16_t id;        ///< Registration order, stable within one program.
-    uint16_t size;      ///< sizeof the struct, for copying one without knowing its type.
+    /// Registration order, stable within one program.
+    uint16_t id;
+    /// sizeof the struct, for copying one without knowing its type.
+    uint16_t size;
     const FieldInfo *fields;
     uint8_t field_count;
   };

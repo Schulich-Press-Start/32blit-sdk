@@ -21,7 +21,8 @@ namespace blit {
     Rect bounds;
     std::vector<TileRef> tiles;
     std::vector<uint8_t> transforms;
-    std::vector<uint8_t> flags; // Derived gameplay flags, not serialized cell data.
+    /// Derived gameplay flags, not serialized cell data.
+    std::vector<uint8_t> flags;
   };
 
   struct MapTileset {
@@ -50,7 +51,7 @@ namespace blit {
     std::vector<TileRef> tiles;
     std::vector<uint8_t> transforms;
     std::vector<MapChunk> chunks;
-    // Prepared only for nonorthogonal or sparse maps, independent of mutable tile refs.
+    /// Prepared only for nonorthogonal or sparse maps, independent of mutable tile refs.
     std::vector<MapDrawCell> draw_cells;
     void prepare_draw_order();
     template<class Visit> void for_each_visible_tile(MapProjectionRect viewport, MapProjectionPoint art_overhang, Visit &&visit) const;
@@ -69,7 +70,7 @@ namespace blit {
     uint8_t transform_at(Point cell) const;
     bool stores_cell(Point cell) const;
 
-    // Prepared art is sparse and sorted by stable native ref; compositor handles layer attributes.
+    /// Prepared art is sparse and sorted by stable native ref; compositor handles layer attributes.
     void draw(Surface &dest, const std::vector<MapTileArt> &art, MapProjectionRect viewport,
               Point destination = {}, const TileFrameMap *frames = nullptr) const;
     void draw(Surface &dest, Surface &atlas, MapProjectionRect viewport, Point destination = {},
@@ -83,7 +84,8 @@ namespace blit {
     MapProjection projection;
     MapRenderOrder render_order = MapRenderOrder::RightDown;
     bool infinite = false;
-    MapProjectionPoint art_overhang{}; // Prepared maximum art size/offset/rotation reach for culling.
+    /// Prepared maximum art size/offset/rotation reach for culling.
+    MapProjectionPoint art_overhang{};
     std::string metadata;
     std::vector<MapTileset> tilesets;
     std::map<std::string, MapLayer> layers;
@@ -133,9 +135,9 @@ namespace blit {
                               max_chunks = 65536, max_tilesets = 4096, max_text = 4u * 1024 * 1024;
   };
 
-  // Reads native BTMP v1/v2/v3. Malformed assets never produce a partial map.
+  /// Reads native BTMP v1/v2/v3. Malformed assets never produce a partial map.
   std::unique_ptr<Map> load_tiled_map(const uint8_t *data, std::size_t size);
-  // Writes native BTMP v3, or an empty vector for invalid/resource-exhausting input.
+  /// Writes native BTMP v3, or an empty vector for invalid/resource-exhausting input.
   std::vector<uint8_t> write_map(const Map &map);
   Rect map_tile_rect(const MapProjection &projection, Point cell, Size art_size, Point offset = {});
   MapProjectionPoint map_art_pivot(MapProjectionPoint box_size, MapProjectionPoint art_size,
@@ -143,12 +145,12 @@ namespace blit {
   MapProjectionPoint map_tile_position(const MapProjection &projection, Point cell, MapProjectionPoint art_size,
                                         MapProjectionPoint offset = {}, MapProjectionPoint box_size = {});
   MapProjectionPoint map_art_overhang(MapProjectionPoint art_size, MapProjectionPoint offset = {}, MapProjectionPoint box_size = {});
-  // Raw straight-alpha sample hook; caller owns shading/compositing and destination alpha/mask.
+  /// Raw straight-alpha sample hook; caller owns shading/compositing and destination alpha/mask.
   using MapArtPixelWriter = void (*)(void *, Surface &, Point, Pen);
   void draw_map_art(Surface &dest, const MapTileArt &art, MapProjectionPoint anchor, MapProjectionPoint pivot,
                     MapProjectionPoint draw_size, uint8_t transform, bool hexagonal, double degrees = 0, double scale = 1,
                     MapArtPixelWriter writer = nullptr, void *writer_context = nullptr);
-  // Borrows the second-line native association; caller validates scene syntax and project path.
+  /// Borrows the second-line native association; caller validates scene syntax and project path.
   std::string_view scene_map_path(std::string_view scene);
 }
 

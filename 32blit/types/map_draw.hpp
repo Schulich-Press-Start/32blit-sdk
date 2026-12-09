@@ -67,7 +67,7 @@ namespace blit {
     }
   }
 
-  // UV order is top-left, top-right, bottom-right, bottom-left, including reflections.
+  /// UV order is top-left, top-right, bottom-right, bottom-left, including reflections.
   inline std::array<Vec2, 4> map_art_quad(MapProjectionPoint anchor, MapProjectionPoint pivot, MapProjectionPoint size,
                                         uint8_t transform, bool hexagonal, double degrees = 0, double scale = 1) {
     const auto corners = detail::map_art_corners(detail::map_art_matrix(anchor, pivot, size, transform, hexagonal, degrees, scale));
@@ -76,8 +76,8 @@ namespace blit {
     return result;
   }
 
-  // Anchor is the destination of pivot (in drawn, unrotated pixels). Flag transforms
-  // act about the art centre; object rotation then acts about the chosen pivot.
+  /// Anchor is the destination of pivot (in drawn, unrotated pixels). Flag transforms
+  /// act about the art centre; object rotation then acts about the chosen pivot.
   inline void draw_map_art(Surface &dest, const MapTileArt &art, MapProjectionPoint anchor, MapProjectionPoint pivot,
                            MapProjectionPoint draw_size, uint8_t transform, bool hexagonal, double degrees, double scale,
                            MapArtPixelWriter writer, void *writer_context) {

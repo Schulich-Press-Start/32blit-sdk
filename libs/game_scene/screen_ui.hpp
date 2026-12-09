@@ -23,10 +23,14 @@ namespace sdk {
   };
 
   struct ScreenUiResult {
-    Entity entity{};              ///< The layout that received input, if any.
-    std::string_view activated{}; ///< Button ID; valid until the next successful load.
-    bool consumed = false;        ///< Ignore this frame's world input.
-    bool blocks_world = false;    ///< A modal layout is visible: pause world simulation.
+    /// The layout that received input, if any.
+    Entity entity{};
+    /// Button ID; valid until the next successful load.
+    std::string_view activated{};
+    /// Ignore this frame's world input.
+    bool consumed = false;
+    /// A modal layout is visible: pause world simulation.
+    bool blocks_world = false;
   };
 
   /// Prepared layouts for every ScreenUi component in a scene. The World owns

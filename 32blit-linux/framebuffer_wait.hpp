@@ -3,9 +3,9 @@
 #include <cstdint>
 
 namespace blit_linux {
-  // Borrows the backend's framebuffer descriptor; never opens or closes it.
-  // On coarse-timer kernels, predict the earlier vblank or timer wake, learning
-  // the timer phase from successful sleeps. Precise timers and other drivers sleep.
+  /// Borrows the backend's framebuffer descriptor; never opens or closes it.
+  /// On coarse-timer kernels, predict the earlier vblank or timer wake, learning
+  /// the timer phase from successful sleeps. Precise timers and other drivers sleep.
   class FramebufferWait {
   public:
     void reset(int fd = -1) noexcept;
