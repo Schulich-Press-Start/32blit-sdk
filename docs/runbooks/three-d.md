@@ -1,0 +1,112 @@
+# 3D & Renderer Runbook (`Blit3D` / Pip3D)
+
+Use this before touching `libs/three_d/`, `libs/game_scene/scene_3d*`, `tools/three-d-checks/`, or 3D overlays. Full background and measurements: [docs/3DPerformance.md](../3DPerformance.md) and [docs/SDKConventions.md](../SDKConventions.md#optional-3d-rendering).
+
+## 1. Public C++17 vs Private C++20 Boundary
+
+- Consumers load `find_package(32BLIT CONFIG REQUIRED COMPONENTS ThreeD)` and link `Blit3D` (`PUBLIC cxx_std_17`).
+- `Blit3DPip3D` and `Blit3D` internals compile as `PRIVATE cxx_std_20` with `libs/three_d/compiler_port.hpp` forced-included.
+- **Never** leak Pip3D/PipCore headers, macros, or C++20 syntax into public headers (`three_d.hpp`, `physics_3d.hpp`, `scene_3d.hpp`).
+- Ordinary 2D package loads (`COMPONENTS Scene`) must **not** fetch or compile Pip3D/PipCore.
+- Vendor checkouts remain unmodified; all SDK adaptations live in staged private overlays under `libs/three_d/`.
+
+## 2. Hash-Pinned Overlay Chain (`libs/three_d/Dependencies.cmake`)
+
+`Dependencies.cmake` pins Pip3D `498ceee4...` and PipCore `9759d18f...` by archive SHA-256 (`SOURCE_SUBDIR _blit3d_no_upstream_cmake` skips upstream ESP-IDF CMake). Every overlay checks normalized-LF SHA-256 hashes before writing into `private/pip3d-staging`, then copies changed files to `private/pip3d`.
+
+**Exact composition order (preserve when editing):**
+1. Lighting shader fix in `Dependencies.cmake` (`Textured.hpp`) + `BlitRasterMath.hpp`
+2. `ProjectionAspect498ceee4.cmake`
+3. `MeshProjection498ceee4.cmake`
+4. `AffineTransform498ceee4.cmake`
+5. `Physics498ceee4.cmake`
+6. `Billboard498ceee4.cmake`
+7. `TexturedSpan498ceee4.cmake`
+8. `RasterSafety498ceee4.cmake`
+9. `DirectionalShadow498ceee4.cmake`
+10. `ThreadState498ceee4.cmake`
+11. `RenderModes498ceee4.cmake`
+12. `MeshFilter498ceee4.cmake`
+13. `RasterSpans498ceee4.cmake`
+14. `RasterProfile498ceee4.cmake`
+15. `TexturePerspective498ceee4.cmake` (must run after `RasterSpans`; validates both ordinary and Lightmap paths)
+
+**Rules:**
+- **Never** delete a hash check, accept arbitrary hashes, or update an expected hash just to unblock a build.
+- Quoted `#include "..."` directives resolve relative to the `.cpp` directory; overriding a header may require copying its adjacent `.cpp` into staging.
+- Local checkouts can be passed with `-DFETCHCONTENT_SOURCE_DIR_PIP3D=...` and `-DFETCHCONTENT_SOURCE_DIR_PIPCORE=...` (repo roots); hash checks still apply.
+
+## 3. Profiles, Bands, Lanes & Diagnostics (`libs/three_d/CMakeLists.txt`)
+
+| Option | Allowed values | Notes |
+| --- | --- | --- |
+| `BLIT3D_WIDTH` / `BLIT3D_HEIGHT` | `160/120`, `320/240`, `480/272`, `640/480` | One profile per executable. STM32 supports only `160x120` and `320x240`. Saved `render3d` in `blit-project.json` overrides stale `-D`/cache values. |
+| `BLIT3D_BANDS` | `1..32` (default `8`) | Must divide `BLIT3D_HEIGHT` exactly with `>= 9` rows/band (exposure sampling reaches `floor(3*band_height/4)+2`). |
+| `BLIT3D_RENDER_THREADS` | `1` (default) or `2` | `2` adds a persistent worker claiming disjoint bands; band 0 stays on owner; `render()` finishes all writes before return. Public API remains single-owner-thread. |
+| `BLIT3D_RENDER_WORKER_CPU` | `-1` (default) or `0..1023` | Linux + `BLIT3D_RENDER_THREADS=2` only. Pins worker once at startup; fails if CPU offline. Never pin the owner thread. |
+| `BLIT3D_CPU_PROFILE` | `OFF` (default) / `ON` | Linux-only; requires `BLIT3D_CPU_PROFILE=1` at runtime before startup. |
+| `BLIT3D_RASTER_PROFILE` | `OFF` (default) / `ON` | Work counters only (adds overhead); requires `BLIT3D_RASTER_PROFILE=1` at runtime. |
+
+- `PIP3D_SIMD=0` is set for upstream Pip3D; it does **not** disable the SDK's own ARM NEON span helpers.
+- MSVC Debug strips `/RTC*` only inside `libs/three_d/` so `/O2` works on the rasterizer; always use **Release** for timing comparisons.
+
+## 4. Retained Correctness Invariants
+
+- **Perspective UV (`TexturePerspective498ceee4.cmake`):** Perspective nearest mesh sampling reconstructs UVs at each pixel center (including near-clipped triangles and lightmaps). Constant-depth rows keep linear fixed-point stepping; affine stays screen-linear; PixelArt clamps footprints to 1 texel/axis.
+- **Smooth/Phong fixed-point safety (`RasterSafety498ceee4.cmake`):** Floating edge accumulation + wide plane prep + conservative 4-corner range proof (covering one-past advances, unrolled gradient multiples, and 960 units of Bayer headroom) before entering the 32-bit kernel. Unproven halves take the wide fallback—never add saturation, modulo assumptions, or epsilon hacks.
+- **RGB565 red-low:** SDK RGB565 puts red in the low 5 bits. Verify actual channel output on any pixel/span change.
+- **Preparation & ownership:** Meshes, textures, per-instance caches, and planar shadow footprints prepare outside `render()`. Shared geometry must keep per-instance mutable scratch isolated per lane.
+- **Scene update & hierarchy:** Keep the first per-step component poll/validation/sync; skip only redundant post-motion sync when `Motion3D` changes nothing. Sampled ancestor poses must still propagate to descendants.
+- **STM32 `-Wdouble-promotion`:** Widen `float` explicitly and keep double constants in named `constexpr double` values.
+
+## 5. Scoped Verification Commands
+
+Configure and run only the targeted tests for your change via `tools/three-d-checks` (no SDL, no display server, no libdrm needed):
+
+```sh
+# 1. Host Release (1 lane, profiling off)
+cmake -S tools/three-d-checks -B build/three-d-release \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DBLIT3D_RENDER_THREADS=1 -DBLIT3D_CPU_PROFILE=OFF \
+  -DBLIT3D_CHECKS_SANITIZERS=OFF
+cmake --build build/three-d-release --target blit_three_d_tests blit_render_modes_tests blit_smooth_raster_tests blit_texture_mapping_tests --parallel 2
+BLIT3D_CPU_PROFILE=0 ctest --test-dir build/three-d-release \
+  -R 'Blit3D\.(PublicAPI|RenderModes|SmoothRaster|TextureMapping)' \
+  --output-on-failure --no-tests=error
+
+# 2. Linux ASan+UBSan (2 lanes, profiling on)
+cmake -S tools/three-d-checks -B build/three-d-sanitized \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DBLIT3D_RENDER_THREADS=2 -DBLIT3D_CPU_PROFILE=ON \
+  -DBLIT3D_CHECKS_SANITIZERS=ON
+cmake --build build/three-d-sanitized --parallel 2
+BLIT3D_CPU_PROFILE=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+  ASAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir build/three-d-sanitized --output-on-failure --no-tests=error
+```
+
+Useful CTest filters (`-R`):
+- Renderer/raster: `Blit3D\.(PublicAPI|RenderModes|SmoothRaster|TextureMapping|RasterEdges|shadowSpan|texturedSpan|MappedSpan|PixelArtSampling|RenderWorker|RasterProfile|RenderProfile)`
+- Physics: `Blit3D\.Physics`
+- Scene3D & motion: `Scene3D\.(Assets|Runtime)|GameScene\.(MotionPoses|MotionRuntime)`
+
+Procedural offscreen benchmark (excluded from default build and CTest):
+```sh
+cmake --build build/three-d-release --target blit_renderer_bench --parallel 2
+BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
+  --cubes 64 --frames 16 --moving-camera
+```
+
+Bare device compile/link check (Linux/WSL; STM32 160x120 & 320x240, T113 320x240):
+```sh
+bash tools/check-3d-devices.sh build/three-d-devices
+```
+
+*(Windows multi-config generators: pass `--config Release` to `cmake --build`, `-C Release` to `ctest`, and keep `BLIT3D_CPU_PROFILE=OFF` and `BLIT3D_CHECKS_SANITIZERS=OFF`.)*
+
+## 6. Performance & Stopping Rules
+
+- **Correctness first:** A faster run that alters pixels, depth, lighting, shadows, or simulation is a bug, not an optimization.
+- **Like-for-like only:** Never compare Debug, sanitizer, `BLIT3D_CPU_PROFILE=1`, or `BLIT3D_RASTER_PROFILE=1` runs against an uninstrumented Release baseline.
+- **Never conflate metrics:** `blit_renderer_bench` measures offscreen `render()` capacity only (no presenter, no simulation, no LCD). Owner/worker lane wall times overlap—never sum them to get frame time.
+- **Stop and revert when:** an optimization fails any scoped correctness/sanitizer check, changes band-count rounding without approval, or shows parity/regression on target hardware.
