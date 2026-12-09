@@ -110,3 +110,24 @@ bash tools/check-3d-devices.sh build/three-d-devices
 - **Like-for-like only:** Never compare Debug, sanitizer, `BLIT3D_CPU_PROFILE=1`, or `BLIT3D_RASTER_PROFILE=1` runs against an uninstrumented Release baseline.
 - **Never conflate metrics:** `blit_renderer_bench` measures offscreen `render()` capacity only (no presenter, no simulation, no LCD). Owner/worker lane wall times overlap—never sum them to get frame time.
 - **Stop and revert when:** an optimization fails any scoped correctness/sanitizer check, changes band-count rounding without approval, or shows parity/regression on target hardware.
+
+## 7. Upgrading Pip3D & Adapting New Upstream Features
+
+When pulling a newer Pip3D/PipCore revision (e.g., skeletal animation, new lighting/shadows, or upstream particles/physics):
+
+1. **Stage locally first:** Clone the candidate upstream commit outside the SDK and pass `-DFETCHCONTENT_SOURCE_DIR_PIP3D=...` (and `PIPCORE` if updated) to a fresh build dir. Never edit vendor files in place.
+2. **Audit the explicit source list (`libs/three_d/CMakeLists.txt`):** Diff upstream's new `.cpp` files and add only what `Blit3DPip3D` needs. Keep `SOURCE_SUBDIR _blit3d_no_upstream_cmake`—never pull in ESP-IDF component registration, FreeRTOS/DMA drivers, or upstream asset prebuilds.
+3. **Walk the 15 overlays in order (`libs/three_d/Dependencies.cmake`):**
+   - For each overlay whose upstream file changed, **diff the upstream file first**.
+   - **Drop** an overlay only if upstream genuinely fixed the same bug/invariant (verify with the existing regression test—never assume).
+   - **Re-port** still-needed overlays under the new commit suffix (e.g., `*<new8hex>.cmake`), updating both normalized-LF input and output SHA-256 pins after reviewing the generated diff.
+   - Check `ThreadState*` carefully: any new upstream global/static mutable cache or scratch buffer must be isolated per lane for `BLIT3D_RENDER_THREADS=2`.
+   - Check `TexturePerspective*` and `RasterSafety*`: verify both ordinary and Lightmap paths, plus Smooth/Phong wide fallback.
+4. **Expose new features cleanly across the C++17 boundary:**
+   - Keep all Pip3D/PipCore types private inside `three_d.cpp` / `physics_3d.cpp`.
+   - Expose new capabilities through plain value structs and opaque handles in `three_d.hpp` / `physics_3d.hpp` (no exceptions, no per-frame heap allocation, explicit `Error3D` + capacity budgets, prepare outside `render()`).
+   - Mirror editable scene properties in `libs/world/three_d_components.*` and `libs/game_scene/scene_3d.*`, then update editor inspection/previews only after headless `Blit3D` + `Scene3D` tests pass.
+5. **Gate before keeping:**
+   - Pass Section 5 Host Release + Linux 2-lane ASan/UBSan (`Blit3D.*`, `Scene3D.*`, `GameScene.Motion*`) and `tools/check-3d-devices.sh` (STM32 + T113 compile/link).
+   - Add focused regressions for the new feature (plus pixel/depth checks if rendering changed).
+   - Run like-for-like 1 GHz target-device checks before claiming any speedup; update `Dependencies.cmake` archive URLs + SHA-256 pins only once all gates pass.
