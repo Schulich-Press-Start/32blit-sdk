@@ -88,11 +88,9 @@ namespace editor {
     void save_file(const Project &project, bool map);
     std::string file_path(bool map) const;
     void revert_file(const Project &project, bool map);
-    enum class InspectorTarget { Entities, Prefabs, Layers };
     void draw_viewport(const Project &project, ImGuiKey frame_key, ImGuiKey pan_key);
     void draw_objects(const Project &project, bool prefabs, Documents &documents);
     void draw_layers(const Project &project);
-    void draw_inspector(const Project &project, InspectorTarget target, Documents &documents);
     void invalidate_maps();
 #ifndef __EMSCRIPTEN__
     struct RenameState;
@@ -126,7 +124,6 @@ namespace editor {
     bool draw_add_component(const std::filesystem::path &root, Documents &documents, uint32_t index,
                             const sdk::ComponentInfo *chosen);
     void draw_object(const std::filesystem::path &root, Documents &documents, uint32_t index);
-    void delete_entity(uint32_t target);
 #ifndef __EMSCRIPTEN__
     void draw_rename(uint32_t index);
 #endif
@@ -286,6 +283,7 @@ namespace editor {
     bool frame_requested_=false;
     int component_disclosure_=0;
     std::array<uint32_t,2> listed_selection_{{sdk::scene_end,sdk::scene_end}};
+    std::array<float,2> object_split_ratio_{{0.32f,0.32f}};
     uint32_t reveal_component_object_=sdk::scene_end;
     uint16_t reveal_component_=UINT16_MAX;
     uint16_t transform_ = 0;
