@@ -1650,6 +1650,14 @@ namespace editor {
     draw_canvas(project.root(), frame, fit, frame_key, pan_key);
   }
 
+  void ScenePreview::delete_entity(uint32_t target) {
+    if(pending_drafts()) notice_="Apply or discard inspector edits before deleting entities.";
+    else if(edit([&](auto &error) {return scene_.delete_entity(target,error);})) {
+      if(selected_==target) selected_=sdk::scene_end;
+      else if(selected_!=sdk::scene_end && selected_>target) --selected_;
+    }
+  }
+
   void ScenePreview::draw_objects(const Project &project,bool prefabs,Documents &documents) {
     if(map_only_) {ImGui::TextDisabled("Entities and prefabs belong to scene tabs.");return;}
     if(!ready(project)) return;
@@ -1685,23 +1693,8 @@ namespace editor {
     auto &filter=prefabs?prefab_filter_:entity_filter_;auto &selection=prefabs?selected_prefab_:selected_;
     ImGui::SetNextItemWidth(-1);ImGui::InputTextWithHint("##filter","Filter name or key",&filter);
     const bool reveal=selection!=listed_selection_[prefabs?1:0];
-    const float available=ImGui::GetContentRegionAvail().y;
-    const float splitter_height=std::max(6.0f,ImGui::GetFrameHeight()*.28f);
-    const float total_split=std::max(0.0f,available-splitter_height-ImGui::GetStyle().ItemSpacing.y*2.0f);
-    const float min_list=std::min(ImGui::GetFrameHeight()*2.5f,total_split*.4f);
-    const float min_inspector=std::min(ImGui::GetFrameHeight()*4.0f,total_split*.4f);
-    auto &split_ratio=object_split_ratio_[prefabs?1:0];
-    const float max_list=std::max(min_list,total_split-min_inspector);
-    const float list_height=std::clamp(total_split*split_ratio,min_list,max_list);
-    const auto delete_entity=[&](uint32_t target) {
-      if(pending_drafts()) notice_="Apply or discard inspector edits before deleting entities.";
-      else if(edit([&](auto &error) {return scene_.delete_entity(target,error);})) {
-        if(selected_==target) selected_=sdk::scene_end;
-        else if(selected_!=sdk::scene_end && selected_>target) --selected_;
-      }
-    };
     uint32_t context_delete=sdk::scene_end;
-    ImGui::BeginChild("Object navigation",ImVec2(0,list_height),ImGuiChildFlags_Borders);
+    ImGui::BeginChild("Object navigation",ImVec2(0,std::max(ImGui::GetFrameHeight()*2.5f,ImGui::GetContentRegionAvail().y)),ImGuiChildFlags_Borders);
     bool empty=true;
     for(uint32_t i=0;i<scene_.objects().size();++i) {
       const auto &entity=scene_.objects()[i];if(entity.prefab!=prefabs) continue;
@@ -1729,30 +1722,60 @@ namespace editor {
     ImGui::EndChild();
     if(context_delete!=sdk::scene_end) delete_entity(context_delete);
     listed_selection_[prefabs?1:0]=selection;
-    ImGui::InvisibleButton("##object_splitter",ImVec2(-1.0f,splitter_height));
-    const bool splitter_hovered=ImGui::IsItemHovered();
-    const bool splitter_active=ImGui::IsItemActive();
-    if(splitter_hovered || splitter_active) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
-    if(splitter_active && total_split>1.0f) {
-      const float dragged=std::clamp(list_height+ImGui::GetIO().MouseDelta.y,min_list,max_list);
-      split_ratio=std::clamp(dragged/total_split,0.05f,0.95f);
+  }
+
+  void ScenePreview::draw_inspector(const Project &project,InspectorTarget target,Documents &documents) {
+    if(target==InspectorTarget::Layers) {
+      prepare_map(project);
+      auto *map=tiles().map();
+      if(!map) {ImGui::TextWrapped("%s",tiles().error().empty()?"No native map for this scene.":tiles().error().c_str());return;}
+      if(map_->layer>=map->layer_order.size()) {ImGui::TextDisabled("Select a layer to inspect its properties.");return;}
+      if(!map_->layer_error.empty()) ImGui::TextWrapped("%s",map_->layer_error.c_str());
+      auto &layer=map->layers.at(map->layer_order[map_->layer]);
+      if(!map_->layer_draft) {map_->layer_original=map_->layer_draft=LayerProperties::read(layer);map_->draft_layer=map_->layer;}
+      auto &draft=*map_->layer_draft;
+      ImGui::TextWrapped("%s",layer.name.empty()?map->layer_order[map_->layer].c_str():layer.name.c_str());ImGui::Separator();
+      ImGui::TextDisabled("%s · %s",layer.kind==blit::MapLayerKind::Tile?"Tile":layer.kind==blit::MapLayerKind::Image?"Image":layer.kind==blit::MapLayerKind::Object?"Object":"Group",map_->writable?"Editable native map":"Read-only source");
+      ImGui::BeginDisabled(!map_->writable);
+      ImGui::TextUnformatted("Order");
+      char order[sdk::max_value_text];sdk::format_value(sdk::FieldType::Int32,&layer.layer,order,sizeof(order));
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      if(ImGui::InputText("##Order",order,sizeof(order),ImGuiInputTextFlags_EnterReturnsTrue)) {
+        int32_t value;map_->order_error=!sdk::parse_value(sdk::FieldType::Int32,order,&value);
+        if(!map_->order_error && value!=layer.layer) {map_->record_edit({map_->layer,0,0,0,0,{},layer.layer});layer.layer=value;tiles().invalidate();}
+      }
+      ImGui::SetItemTooltip("Lower order draws in front · Enter to apply · one Undo step");
+      if(ImGui::IsItemActive()) ImGui::TextWrapped("Lower order draws in front · Enter to apply");
+      if(map_->order_error) ImGui::TextWrapped("Order must be a signed 32-bit whole number.");
+      ImGui::Checkbox("Authored visible",&draft.visible);ImGui::Checkbox("Locked for painting",&draft.locked);
+      ImGui::TextUnformatted("Opacity");ImGui::SetNextItemWidth(-FLT_MIN);
+      ImGui::DragFloat("##Opacity",&draft.opacity,.01f,0,1,"%.3f");
+      ImGui::TextUnformatted("Offset XY (projected px)");ImGui::SetNextItemWidth(-FLT_MIN);
+      float offset[]{draft.offset.x,draft.offset.y};if(ImGui::DragFloat2("##Offset XY",offset,.5f)) draft.offset=blit::Vec2(offset[0],offset[1]);
+      ImGui::TextUnformatted("Parallax XY");ImGui::SetNextItemWidth(-FLT_MIN);
+      float parallax[]{draft.parallax.x,draft.parallax.y};if(ImGui::DragFloat2("##Parallax XY",parallax,.01f)) draft.parallax=blit::Vec2(parallax[0],parallax[1]);
+      ImGui::TextUnformatted("Tint / alpha");ImGui::SetNextItemWidth(-FLT_MIN);
+      float rgba[]{float(draft.tint>>24)/255,float((draft.tint>>16)&255)/255,float((draft.tint>>8)&255)/255,float(draft.tint&255)/255};
+      if(ImGui::ColorEdit4("##Tint / alpha",rgba)) draft.tint=(uint32_t(std::lround(rgba[0]*255))<<24)|(uint32_t(std::lround(rgba[1]*255))<<16)|(uint32_t(std::lround(rgba[2]*255))<<8)|uint32_t(std::lround(rgba[3]*255));
+      ImGui::TextUnformatted("Blend");ImGui::SetNextItemWidth(-FLT_MIN);
+      if(ImGui::BeginCombo("##Blend",draft.blend.c_str())) {
+        for(const auto *name:{"normal","add","multiply","screen","overlay","darken","lighten","color-dodge","color-burn","hard-light","soft-light","difference","exclusion"}) if(ImGui::Selectable(name,draft.blend==name)) draft.blend=name;
+        ImGui::EndCombo();
+      }
+      ImGui::TextWrapped("Layer properties are staged. Apply is one map Undo transaction; painting and visibility-only controls stay separate.");
+      ImGui::BeginDisabled(!pending_map_draft());if(ImGui::Button("Apply layer properties")) apply_map_draft();ImGui::EndDisabled();
+      if(map_->layer_draft && pending_map_draft() && ImGui::Button("Discard layer edits")) discard_map_draft();
+      ImGui::EndDisabled();
+      if(ImGui::TreeNode("Advanced / retained source metadata")) {ImGui::TextWrapped("%s",layer.metadata.empty()?"No layer metadata.":layer.metadata.c_str());ImGui::TreePop();}
+      return;
     }
-    {
-      const ImVec2 p0=ImGui::GetItemRectMin(),p1=ImGui::GetItemRectMax();
-      const ImU32 color=ImGui::GetColorU32(splitter_active?ImGuiCol_SeparatorActive:splitter_hovered?ImGuiCol_SeparatorHovered:ImGuiCol_Separator);
-      auto &draw=*ImGui::GetWindowDrawList();
-      const float mid_y=std::floor((p0.y+p1.y)*.5f);
-      draw.AddLine(ImVec2(p0.x,mid_y),ImVec2(p1.x,mid_y),color,splitter_hovered||splitter_active?2.0f:1.0f);
-      const float handle_w=std::min(36.0f,(p1.x-p0.x)*.25f);
-      const float mid_x=(p0.x+p1.x)*.5f;
-      draw.AddRectFilled(ImVec2(mid_x-handle_w*.5f,mid_y-1.5f),ImVec2(mid_x+handle_w*.5f,mid_y+1.5f),color,1.5f);
-    }
-    ImGui::BeginChild("Selected object properties",ImVec2(0,0),ImGuiChildFlags_Borders);
+    if(map_only_) {ImGui::TextDisabled("Open a scene to edit entities or prefabs.");return;}
+    if(!ready(project)) return;
+    const bool prefabs=target==InspectorTarget::Prefabs;
+    auto &selection=prefabs?selected_prefab_:selected_;
+    if(pending_drafts()) ImGui::TextWrapped("%zu unapplied edits · Save blocked",pending_drafts());
     if(selection>=scene_.objects().size() || scene_.objects()[selection].prefab!=prefabs) {
-      ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-      ImGui::TextWrapped("Select an object to inspect its properties.");
-      ImGui::PopStyleColor();
-      ImGui::EndChild();
+      ImGui::TextDisabled("%s",prefabs?"Select a prefab to inspect its properties.":"Select an entity to inspect its properties.");
       return;
     }
     const auto index=selection;ImGui::PushID(scene_.objects()[index].key);
@@ -1785,10 +1808,10 @@ namespace editor {
     }
     if(remove) {
       delete_entity(index);
-      ImGui::PopID();ImGui::EndChild();return;
+      ImGui::PopID();return;
     }
     if(selection==index) {draw_object(project.root(),documents,index);component_disclosure_=0;}
-    ImGui::PopID();ImGui::EndChild();
+    ImGui::PopID();
   }
 
   void ScenePreview::refresh_layers(const Project &project) {
@@ -2135,51 +2158,12 @@ namespace editor {
       if(!map_->layer_error.empty()) ImGui::TextWrapped("%s",map_->layer_error.c_str());ImGui::EndPopup();
     }
     const auto previous=map_->layer;
-    ImGui::BeginChild("Layer navigation",ImVec2(0,std::max(ImGui::GetFrameHeight()*2,std::min(ImGui::GetContentRegionAvail().y*.32f,ImGui::GetFrameHeight()*7))),ImGuiChildFlags_Borders|ImGuiChildFlags_ResizeY);
+    ImGui::BeginChild("Layer navigation",ImVec2(0,std::max(ImGui::GetFrameHeight()*2.5f,ImGui::GetContentRegionAvail().y)),ImGuiChildFlags_Borders);
     tiles().draw_layers(map_->layer);ImGui::EndChild();
     if(map_->layer!=previous) {
       finish_paint_stroke();
       if(pending_map_draft()) {map_->layer=previous;map_->layer_error="Apply or discard this layer draft before selecting another layer.";}
       else discard_map_draft();
     }
-    if(map_->layer>=map->layer_order.size()) return;
-    auto &layer=map->layers.at(map->layer_order[map_->layer]);
-    if(!map_->layer_draft) {map_->layer_original=map_->layer_draft=LayerProperties::read(layer);map_->draft_layer=map_->layer;}
-    auto &draft=*map_->layer_draft;
-    ImGui::BeginChild("Layer properties",ImVec2(0,0));
-    ImGui::TextWrapped("%s",layer.name.empty()?map->layer_order[map_->layer].c_str():layer.name.c_str());ImGui::Separator();
-    ImGui::TextDisabled("%s · %s",layer.kind==blit::MapLayerKind::Tile?"Tile":layer.kind==blit::MapLayerKind::Image?"Image":layer.kind==blit::MapLayerKind::Object?"Object":"Group",map_->writable?"Editable native map":"Read-only source");
-    ImGui::BeginDisabled(!map_->writable);
-    ImGui::TextUnformatted("Order");
-    char order[sdk::max_value_text];sdk::format_value(sdk::FieldType::Int32,&layer.layer,order,sizeof(order));
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    if(ImGui::InputText("##Order",order,sizeof(order),ImGuiInputTextFlags_EnterReturnsTrue)) {
-      int32_t value;map_->order_error=!sdk::parse_value(sdk::FieldType::Int32,order,&value);
-      if(!map_->order_error && value!=layer.layer) {map_->record_edit({map_->layer,0,0,0,0,{},layer.layer});layer.layer=value;tiles().invalidate();}
-    }
-    ImGui::SetItemTooltip("Lower order draws in front · Enter to apply · one Undo step");
-    if(ImGui::IsItemActive()) ImGui::TextWrapped("Lower order draws in front · Enter to apply");
-    if(map_->order_error) ImGui::TextWrapped("Order must be a signed 32-bit whole number.");
-    ImGui::Checkbox("Authored visible",&draft.visible);ImGui::Checkbox("Locked for painting",&draft.locked);
-    ImGui::TextUnformatted("Opacity");ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::DragFloat("##Opacity",&draft.opacity,.01f,0,1,"%.3f");
-    ImGui::TextUnformatted("Offset XY (projected px)");ImGui::SetNextItemWidth(-FLT_MIN);
-    float offset[]{draft.offset.x,draft.offset.y};if(ImGui::DragFloat2("##Offset XY",offset,.5f)) draft.offset=blit::Vec2(offset[0],offset[1]);
-    ImGui::TextUnformatted("Parallax XY");ImGui::SetNextItemWidth(-FLT_MIN);
-    float parallax[]{draft.parallax.x,draft.parallax.y};if(ImGui::DragFloat2("##Parallax XY",parallax,.01f)) draft.parallax=blit::Vec2(parallax[0],parallax[1]);
-    ImGui::TextUnformatted("Tint / alpha");ImGui::SetNextItemWidth(-FLT_MIN);
-    float rgba[]{float(draft.tint>>24)/255,float((draft.tint>>16)&255)/255,float((draft.tint>>8)&255)/255,float(draft.tint&255)/255};
-    if(ImGui::ColorEdit4("##Tint / alpha",rgba)) draft.tint=(uint32_t(std::lround(rgba[0]*255))<<24)|(uint32_t(std::lround(rgba[1]*255))<<16)|(uint32_t(std::lround(rgba[2]*255))<<8)|uint32_t(std::lround(rgba[3]*255));
-    ImGui::TextUnformatted("Blend");ImGui::SetNextItemWidth(-FLT_MIN);
-    if(ImGui::BeginCombo("##Blend",draft.blend.c_str())) {
-      for(const auto *name:{"normal","add","multiply","screen","overlay","darken","lighten","color-dodge","color-burn","hard-light","soft-light","difference","exclusion"}) if(ImGui::Selectable(name,draft.blend==name)) draft.blend=name;
-      ImGui::EndCombo();
-    }
-    ImGui::TextWrapped("Layer properties are staged. Apply is one map Undo transaction; painting and visibility-only controls stay separate.");
-    ImGui::BeginDisabled(!pending_map_draft());if(ImGui::Button("Apply layer properties")) apply_map_draft();ImGui::EndDisabled();
-    if(map_->layer_draft && pending_map_draft() && ImGui::Button("Discard layer edits")) discard_map_draft();
-    ImGui::EndDisabled();
-    if(ImGui::TreeNode("Advanced / retained source metadata")) {ImGui::TextWrapped("%s",layer.metadata.empty()?"No layer metadata.":layer.metadata.c_str());ImGui::TreePop();}
-    ImGui::EndChild();
   }
 }

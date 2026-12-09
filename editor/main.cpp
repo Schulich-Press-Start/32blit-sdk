@@ -95,7 +95,7 @@ namespace editor {
                      Viewport3DPanel, MeshesPanel,
 #endif
                      SpritesPanel, DocumentPanel, UiPanel, AudioPanel, VfxPanel, ImagesPanel, FontsPanel,
-                     EntitiesPanel, PrefabsPanel, LayersPanel,
+                     EntitiesPanel, PrefabsPanel, LayersPanel, InspectorPanel,
 #ifndef __EMSCRIPTEN__
                      LivePanel,
 #endif
@@ -117,23 +117,36 @@ namespace editor {
         const bool primary = primary_view();
         auto &show_right=primary?primary_right_:secondary_right_;
         auto &show_bottom=primary?primary_bottom_:secondary_bottom_;
-        if(ImGui::Checkbox("Scene properties",&show_right) && show_right) show(EntitiesPanel,true);
+        if(ImGui::Checkbox("Scene properties",&show_right) && show_right) {show(InspectorPanel);show(EntitiesPanel,true);}
         toolbar_next("Project Files");
         if(ImGui::Checkbox("Project Files",&show_bottom) && show_bottom) show(FilesPanel);
         const auto pos = ImGui::GetCursorScreenPos();
         const auto size = ImGui::GetContentRegionAvail();
         const float gap = std::max(3.0f, ImGui::GetStyle().ItemSpacing.x * .5f);
         if(size.x < gap + 2 || size.y < gap + 2) return;
-        const bool right=(primary?primary_right_:secondary_right_) && region_open(Right);
+        const bool right_top=(primary?primary_right_:secondary_right_) && region_open(Right);
+        const bool right_bottom=(primary?primary_right_:secondary_right_) && region_open(RightBottom);
+        const bool right=right_top || right_bottom;
         const bool bottom=(primary?primary_bottom_:secondary_bottom_) && region_open(Bottom);
         auto &vertical_ratio = primary ? primary_top_ratio_ : top_ratio_;
         auto &horizontal_ratio = primary ? primary_left_ratio_ : left_ratio_;
+        auto &right_ratio = primary ? primary_right_top_ratio_ : right_top_ratio_;
         const float top = bottom ? split("vertical split", pos, size, ImGuiAxis_Y, gap, vertical_ratio) : size.y;
         const float left = right ? split("horizontal split", pos, {size.x, top}, ImGuiAxis_X, gap, horizontal_ratio) : size.x;
         draw_region(Main, {left, top}, content);
         if(right) {
-          ImGui::SetCursorScreenPos({pos.x + left + gap, pos.y});
-          draw_region(Right, {size.x - left - gap, top}, content);
+          const ImVec2 right_pos{pos.x + left + gap, pos.y};
+          const ImVec2 right_size{size.x - left - gap, top};
+          if(right_top && right_bottom) {
+            const float top_h = split("right split", right_pos, right_size, ImGuiAxis_Y, gap, right_ratio);
+            ImGui::SetCursorScreenPos(right_pos);
+            draw_region(Right, {right_size.x, top_h}, content);
+            ImGui::SetCursorScreenPos({right_pos.x, right_pos.y + top_h + gap});
+            draw_region(RightBottom, {right_size.x, right_size.y - top_h - gap}, content);
+          } else {
+            ImGui::SetCursorScreenPos(right_pos);
+            draw_region(right_top ? Right : RightBottom, right_size, content);
+          }
         }
         if(bottom) {
           ImGui::SetCursorScreenPos({pos.x, pos.y + top + gap});
@@ -144,7 +157,7 @@ namespace editor {
       void show(PanelId index, bool focus = false) {
         panels_[index].open = panels_[index].select = true;
         if(panels_[index].region == Main) active_main_ = index;
-        else if(panels_[index].region==Right) (primary_view()?primary_right_:secondary_right_)=true;
+        else if(panels_[index].region==Right || panels_[index].region==RightBottom) (primary_view()?primary_right_:secondary_right_)=true;
         else if(panels_[index].region==Bottom) (primary_view()?primary_bottom_:secondary_bottom_)=true;
         if(focus) focus_request_ = index;
       }
@@ -152,7 +165,7 @@ namespace editor {
       bool is_open(PanelId index) const { return panels_[index].open; }
 
     private:
-      enum Region { Main, Right, Bottom };
+      enum Region { Main, Right, RightBottom, Bottom };
       bool region_open(Region region) const {
         for(const auto &panel : panels_) if(panel.region == region && panel.open) return true;
         return false;
@@ -266,7 +279,7 @@ namespace editor {
                                    {"Images", Main, false},
                                    {"Fonts", Main, false},
                                    {"Entities", Right}, {"Prefabs", Right},
-                                   {"Layers", Right},
+                                   {"Layers", Right}, {"Inspector", RightBottom},
 #ifndef __EMSCRIPTEN__
                                    {"Live", Right},
 #endif
@@ -277,11 +290,11 @@ namespace editor {
                                   };
       PanelId focused_panel_ = Viewport2DPanel;
       std::optional<PanelId> focus_request_;
-      float top_ratio_ = .64f, left_ratio_ = .66f;
+      float top_ratio_ = .64f, left_ratio_ = .66f, right_top_ratio_ = .35f;
       PanelId active_main_ = Viewport2DPanel;
       bool primary_right_ = true, primary_bottom_ = true;
       bool secondary_right_=true,secondary_bottom_=true;
-      float primary_top_ratio_ = .82f, primary_left_ratio_ = .75f;
+      float primary_top_ratio_ = .82f, primary_left_ratio_ = .75f, primary_right_top_ratio_ = .35f;
     };
 
     class Editor {
@@ -428,9 +441,14 @@ namespace editor {
           case Workspace::EntitiesPanel:
           case Workspace::PrefabsPanel:
           case Workspace::LayersPanel:
+          case Workspace::InspectorPanel:
+            if(index == Workspace::EntitiesPanel) inspector_target_ = ScenePreview::InspectorTarget::Entities;
+            else if(index == Workspace::PrefabsPanel) inspector_target_ = ScenePreview::InspectorTarget::Prefabs;
+            else if(index == Workspace::LayersPanel) inspector_target_ = ScenePreview::InspectorTarget::Layers;
             if(auto *scene = scene_context()) {
               ImGui::PushID(scene->path().c_str());
-              if(index == Workspace::LayersPanel) scene->draw_layers(project_);
+              if(index == Workspace::InspectorPanel) scene->draw_inspector(project_, inspector_target_, documents_);
+              else if(index == Workspace::LayersPanel) scene->draw_layers(project_);
               else if(!scene->map_only()) scene->draw_objects(project_, index == Workspace::PrefabsPanel, documents_);
               else ImGui::TextDisabled("Open a scene to edit entities or prefabs.");
               ImGui::PopID();
@@ -865,6 +883,9 @@ namespace editor {
 #endif
           case Workspace::EntitiesPanel:
           case Workspace::PrefabsPanel: return scene->map_only() ? nullptr : scene;
+          case Workspace::InspectorPanel:
+            if(inspector_target_ == ScenePreview::InspectorTarget::Layers) { map = true; return scene; }
+            return scene->map_only() ? nullptr : scene;
           default: return nullptr;
         }
       }
@@ -1698,6 +1719,7 @@ namespace editor {
       std::string new_ui_path_, new_ui_error_;
       std::vector<std::string> new_tilesets_;
       Workspace workspace_;
+      ScenePreview::InspectorTarget inspector_target_ = ScenePreview::InspectorTarget::Entities;
       ImGuiKey frame_key_ = ImGuiKey_F, pan_key_ = ImGuiMod_Shift;
 #ifdef _WIN32
       bool open_project_requested_ = false;
