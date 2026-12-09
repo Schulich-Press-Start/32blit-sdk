@@ -648,6 +648,122 @@ Sanitized numerical evidence, raw intervals and source/binary identities are in
 game assets, images, logs and vendor binaries are not distributed. Interactive
 launchers were preserved rather than replaced by diagnostics.
 
+### Generic preparation work avoidance: rejected branch reorder
+
+This pass investigated **one** candidate, without changing production renderer
+source or any quality setting. Source review found that `MeshProjection` already
+prepares visible chunks once, retains bounded full-mesh vertex windows, reuses
+unchanged world poses and reprojects for moving cameras. The composed render-mode
+pass already skips lights/normals/probes for Unlit and calculates camera-space
+depth only where needed. Recreating those caches or reopening rejected pixel and
+shadow variants was not part of this pass.
+
+The remaining candidate moved the existing projected near/band/viewport rejection
+ahead of world-space triangle backface arithmetic. Currently a triangle in a
+multi-band chunk can pay that arithmetic even in bands it does not touch. The
+reorder needs no cache, allocation, approximation or extra rendering policy, but
+backfaces that used to exit immediately must instead pay projected rejection.
+
+The original public [procedural fixture](../libs/three_d/tests/mesh_reject_bench.cpp)
+isolates that tradeoff with 256 cached triangles and four 320x240 bands. Both
+orders matched an independent long-double determinant/bounds oracle on **6,144
+face/band cases plus 96 boundary/culling cases**. Final-source C++17 Release and
+ASan+UBSan checks passed. These are classification checks, not rendered image or
+depth-buffer comparisons; no production renderer change was made.
+
+Actual Miyoo ARMv7 measurements used static GCC 15.3, Cortex-A7/NEON hard-float,
+CPU-0 affinity and `CLOCK_THREAD_CPUTIME_ID`. Two short runs each used five samples
+per order, alternating order, 16 warmup iterations and 200 measured iterations
+per sample. CPU minimum/maximum were both 1 GHz with the performance governor;
+all four before/after observations were **1,000,000 kHz**. The original
+400/1200 MHz, ondemand policy was restored exactly afterward.
+
+| Procedural classification mix | Run 1 reference / reorder median ms | Run 2 reference / reorder median ms |
+|---|---:|---:|
+| Narrow, front-facing | 27.050 / 18.896 | 27.435 / 19.130 |
+| Narrow, approximately 25% backfaces | 23.915 / 18.876 | 23.979 / 18.898 |
+| Narrow, approximately 50% backfaces | 20.665 / 19.355 | 19.734 / 18.765 |
+| Broad, approximately 50% backfaces | 21.275 / 30.469 | 21.396 / 30.532 |
+| Near-plane mix, approximately 50% backfaces | 18.492 / 17.996 | 18.394 / 17.999 |
+| Culling disabled | 17.380 / 16.519 | 17.635 / 16.632 |
+
+**Reject the reorder:** broad/backface-heavy work regressed **43.21% and 42.70%**,
+well beyond the 5% stopping gate, despite roughly 30% narrow/front-facing gains.
+In the broad fixture it saves only 188 of 1,024 backface evaluations while adding
+524 projected evaluations. No workload-dependent branch, production adaptation,
+hash update or second candidate was retained. Host measurements are separately
+identified in the record and are not device evidence.
+
+This fixture has **one lane, no presenter/backend and no PCM of its own**, unlike
+the normal game's two lanes, four bands, GFX, 320x240-to-640x480 presentation and
+48 kHz mono PCM contract. Existing menu/audio/key services stayed active; ambient
+PCM remained 8 kHz stereo. Process summaries and aggregate CPU ticks are recorded,
+but thread timing does not remove shared-resource interference. No moving
+Town/Route comparison, sustained thermal test or LCD scanout measurement was
+warranted after this target-device rejection. It establishes no game-FPS gain
+or 60-FPS claim and does not close the corrected Route rendering budget.
+
+Exact source/binary identities, compiler commands, restoring clock commands,
+raw samples and sanitized environment metadata are in
+[mesh-reject.json](../tools/three-d-checks/mesh-reject.json). Only the original
+procedural source and sanitized numerical record are public; temporary device
+uploads were removed and launchable applications were not replaced.
+
+### Renderer fixed interpolation safety at 1 GHz
+
+The earlier `Scene3D.Runtime` rope overflow above describes the **historical
+snapshot**, not the current result. The retained safety adaptation fixes affine
+multiply/add cancellation, gradient multiples and row/span stepping in the
+shared Smooth/Phong rasterizer. It does not alter game content, simulation,
+resolution, texture mapping, filters, shadows or presentation quality.
+
+Plane preparation and offscreen affine cancellation remain wide. A **single
+typed raster kernel** uses 32-bit row/span/shader arithmetic only after a
+conservative four-corner range proof over the full framebuffer-width/half-height
+rectangle. The proof includes one-past row/span advances, unrolled gradient
+multiples and 960 units of Bayer headroom; it rejects large slopes before forming
+its own sums. The affine x multiply/add stays wide even on this proven narrow
+path. Unproven halves retain the general wide fallback, without saturation,
+modulo assumptions, epsilon, input-specific exceptions or quality toggles.
+The public API remains C++17 and the vendor implementation private C++20.
+
+After the final production/test edit, **five Release, five ASan+UBSan and five
+actual Miyoo ARM Release checks passed**: `PublicAPI`, `RenderModes`,
+`SmoothRaster`, `RasterEdges` and the actual `Scene3D.Runtime` rope caller.
+Host Release used 320x240/four bands/one lane; sanitizers and ARM used the same
+resolution/bands with two lanes. Host selections took 0.49 s and 2.02 s.
+The focused regression checks independent color/depth results with high slopes,
+large positive/negative origins, packet tails, row/range/Bayer boundaries,
+clipped and thin triangles, strict depth/shadow-flag preservation, and equivalent
+Phong homogeneous attributes exceeding 32 bits. Sanitizers had no suppression.
+
+Static ARM GCC 15.3 checks observed **1,000,000 kHz before and after every
+caller**. The original 400/1200 MHz, ondemand policy was restored exactly.
+Headless checks did not replace launchable apps or alter menu/audio services;
+temporary uploads were removed.
+
+An isolated CPU raster control used a 63-pixel row, 12,000 iterations per sample,
+seven retained samples per run and two runs per variant in
+selected/narrow/narrow/selected order. Monotonic wall-time medians were
+**33.220 ms selected versus 33.298 ms defined narrow control**, with identical
+checksums. The 0.99766 ratio is **parity/noise, not a speedup**. The earlier
+always-wide control took 65.571 ms versus 33.513 ms narrow (1.957x); that
+unnecessary common-case penalty is absent in the final safe fixture. Unproven
+cases still pay the wide fallback. These are isolated CPU-work measurements,
+**not game-frame/FPS, LCD throughput or sustained thermal evidence**.
+
+Pinned normalized upstream/final Smooth identities, the frozen five-file
+source manifest, exact scoped commands, all verification scopes, raw control
+samples and limits are in
+[smooth-fixed.json](../tools/three-d-checks/smooth-fixed.json). Vendor files and
+source/output hash guards remain intact. New MSVC/Clang compilation, other
+resolution profiles, ARM sanitizers and full-game performance were not checked.
+The separate C++17 mesh-reject benchmark is excluded from the default build,
+links no renderer/HAL and has no default CTest timing threshold; its rejected
+production reorder remains rejected.
+
+
+
 ## Reproducible before/after records
 
 Keep machine-readable records alongside the experiment's public procedural source or in an approved results artifact, with this structure:

@@ -91,6 +91,26 @@ endforeach()
 add_test(NAME Blit3D.TextureMapping COMMAND blit_texture_mapping_tests)
 set_tests_properties(Blit3D.TextureMapping PROPERTIES TIMEOUT 30)
 
+add_executable(blit_smooth_raster_tests smooth_raster_test.cpp)
+set_target_properties(blit_smooth_raster_tests PROPERTIES
+    CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+foreach(property IN ITEMS INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS)
+    get_target_property(value Blit3DPip3D ${property})
+    if(value)
+        if(property STREQUAL "COMPILE_OPTIONS" AND
+           (MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"))
+            list(REMOVE_ITEM value /O2)
+        endif()
+        set_property(TARGET blit_smooth_raster_tests PROPERTY ${property} "${value}")
+    endif()
+endforeach()
+add_test(NAME Blit3D.SmoothRaster COMMAND blit_smooth_raster_tests)
+set_tests_properties(Blit3D.SmoothRaster PROPERTIES TIMEOUT 10)
+
+add_executable(blit_three_d_mesh_reject_bench EXCLUDE_FROM_ALL mesh_reject_bench.cpp)
+set_target_properties(blit_three_d_mesh_reject_bench PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+
 add_executable(blit_raster_math_tests raster_math_test.cpp)
 target_include_directories(blit_raster_math_tests PRIVATE ..)
 set_target_properties(blit_raster_math_tests PROPERTIES

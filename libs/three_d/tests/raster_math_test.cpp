@@ -10,6 +10,19 @@ static void check(bool condition) {
 }
 int main() {
   using sdk::raster_detail::clipped_ceil;
+  using sdk::raster_detail::plane_fits_i32;
+  constexpr auto low = std::numeric_limits<std::int32_t>::min();
+  constexpr auto high = std::numeric_limits<std::int32_t>::max();
+  check(plane_fits_i32(0, 100, -100, 320, 60, 960));
+  check(plane_fits_i32(high - 960, 0, 0, 320, 60, 960));
+  check(!plane_fits_i32(high - 959, 0, 0, 320, 60, 960));
+  check(plane_fits_i32(low, 0, 0, 320, 60));
+  check(!plane_fits_i32(low, -1, 0, 1, 1));
+  check(!plane_fits_i32(high, 0, 1, 1, 1));
+  check(!plane_fits_i32(high - 1, 1, 1, 1, 1));
+  check(!plane_fits_i32(0, high / 4 + 1, 0, 1, 1));
+  check(!plane_fits_i32(0, low / 4 - 1, 0, 1, 1));
+  check(!plane_fits_i32(std::numeric_limits<std::int64_t>::max(), 1, 1, 320, 60));
   // Half-pixel coverage: the left edge includes the first centre on the edge.
   check(clipped_ceil(0.5f - 0.5f, 320) == 0);
   check(clipped_ceil(std::nextafter(0.5f, 1.0f) - 0.5f, 320) == 1);

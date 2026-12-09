@@ -1,0 +1,253 @@
+{
+  "record_format": 1,
+  "experiment": "smooth-fixed-safety-miyoo-1ghz",
+  "sdk_commit": null,
+  "scope": "Renderer fixed interpolation safety; isolated headless raster wall timings, not game FPS or LCD throughput.",
+  "identity": {
+    "pip3d_revision": "498ceee4b8a5f0384d6d6cf3e2508d288dc47393",
+    "pipcore_revision": "9759d18f6f24c32711ca8d9f63d507a782a3ba09",
+    "normalized_upstream_smooth_sha256": "739c2eca9b37b896299d1f2d9c5963c7a5bfe311042cfdf2fc5e13d09d52258c",
+    "normalized_final_smooth_sha256": "42acd095508f9b11b527362333ecc1b6df58aa956bd5fdb04eeee3af2f886968",
+    "owned_tested_source_sha256": {
+      "libs/three_d/RasterSafety498ceee4.cmake": "8a371f33e59805377380eb239c62361fce05710e655511efe8c06019d870f356",
+      "libs/three_d/raster_math.hpp": "c0e459d64a16a349789dc87c654c47e4c19727bec7bdc97dc75a4fd395030c15",
+      "libs/three_d/tests/raster_math_test.cpp": "a4fe2cf4a8715f0811c76fc40ed6f5e94e54fa87e68a8c010874a2f359fbaaa2",
+      "libs/three_d/tests/smooth_raster_test.cpp": "ce56d9b3eae9f1bc00a9f24e31299f565361a030bbf653851eeebb71ee4fd682",
+      "libs/three_d/tests/CMakeLists.txt": "68b7d585d63d14c25457a9b97ccddd6e4148873f6a39796d3df981c24f51767a"
+    },
+    "dirty_state": "Uncommitted renderer safety changes alongside preserved unrelated editor, Tiled and particle changes; no branch switch or commit."
+  },
+  "owned_manifest": [
+    "libs/three_d/RasterSafety498ceee4.cmake",
+    "libs/three_d/raster_math.hpp",
+    "libs/three_d/tests/raster_math_test.cpp",
+    "libs/three_d/tests/smooth_raster_test.cpp",
+    "libs/three_d/tests/CMakeLists.txt",
+    "tools/three-d-checks/smooth-fixed.json",
+    "docs/3DPerformance.md"
+  ],
+  "contract": {
+    "public_cpp_standard": 17,
+    "private_cpp_standard": 20,
+    "render_size": [
+      320,
+      240
+    ],
+    "bands": 4,
+    "quality_changes": false,
+    "per_frame_allocation_added": false,
+    "textured_raster_changed": false,
+    "shared_kernel": "One half-raster algorithm specialized by arithmetic width, not two algorithms.",
+    "wide_contract": "Plane preparation, offscreen origins, gradient multiples and affine cancellation are int64. Unproven halves retain wide row/span/shader arithmetic.",
+    "narrow_proof": "Check four corners of the full framebuffer-width/half-height affine rectangle. Include one-past row/span advances, int32-representable dy, dx multiples 2/3/4, and 960 units of Bayer headroom. Reject large slopes before proof sums. The rectangle is conservative for every covered span. Affine x multiply/add stays wide before narrowing, including on the proven narrow path.",
+    "fallback": "No saturation, modulo assumption, epsilon, input-specific exception or quality toggle."
+  },
+  "verification": {
+    "host_release": {
+      "compiler": "GCC 15.2.0",
+      "build_type": "Release",
+      "lanes": 1,
+      "tests": [
+        "Blit3D.PublicAPI",
+        "Blit3D.RenderModes",
+        "Blit3D.SmoothRaster",
+        "Blit3D.RasterEdges",
+        "Scene3D.Runtime"
+      ],
+      "passed": 5,
+      "failed": 0,
+      "elapsed_seconds": 0.49
+    },
+    "host_sanitized": {
+      "compiler": "GCC 15.2.0",
+      "build_type": "RelWithDebInfo",
+      "lanes": 2,
+      "instrumentation": [
+        "AddressSanitizer",
+        "UndefinedBehaviorSanitizer"
+      ],
+      "sanitizer_recovery": false,
+      "suppression": false,
+      "ASAN_OPTIONS": "detect_leaks=1",
+      "UBSAN_OPTIONS": "print_stacktrace=1",
+      "tests": [
+        "Blit3D.PublicAPI",
+        "Blit3D.RenderModes",
+        "Blit3D.SmoothRaster",
+        "Blit3D.RasterEdges",
+        "Scene3D.Runtime"
+      ],
+      "passed": 5,
+      "failed": 0,
+      "elapsed_seconds": 2.02
+    },
+    "arm_release": {
+      "compiler": "GCC 15.3.0",
+      "architecture": "ARMv7 Cortex-A7, neon-vfpv4, hard-float",
+      "link": "static",
+      "lanes": 2,
+      "tests": [
+        "Blit3D.PublicAPI",
+        "Blit3D.RenderModes",
+        "Blit3D.SmoothRaster",
+        "Blit3D.RasterEdges",
+        "Scene3D.Runtime"
+      ],
+      "passed": 5,
+      "failed": 0,
+      "observed_before_after_clock_khz": [
+        1000000,
+        1000000,
+        1000000,
+        1000000,
+        1000000,
+        1000000,
+        1000000,
+        1000000,
+        1000000,
+        1000000
+      ],
+      "binary_sha256": {
+        "smooth": "e2e63288de41fe10915a30ccd0bdc40a7b32fbad11f9fd2e170f88aec7931285",
+        "raster": "50bddc1af085e8a46669d34bdd348f0b43c892d6e027ff5721aea13fc3b48f71",
+        "scene": "5e9879ec12630435bf76c9cfd565adc9262319ee02668bcc73f8b6cc5a8b3b88",
+        "api": "ca271b6463340b620885e9c2902c02617742f8ad9d0e0e57815ed4dee422eedb",
+        "modes": "ec7589cfa28d822e3184e7e364a3ddc0575e8319f35d539f433aa0d58098eab3"
+      }
+    },
+    "regression_scope": [
+      "Independent full color/depth comparisons with large positive/negative affine origins and high-slope cancellation.",
+      "Four-pixel packets and scalar tails, row advances and range/Bayer boundaries.",
+      "Strict depth rejection preserves color/depth and shadow flags; accepted writes clear prior flags.",
+      "Native Smooth triangle clipping and thin-triangle color slopes.",
+      "Equivalent bounded and >32-bit homogeneous Phong attributes preserve lit RGB565 and depth.",
+      "Actual authored rope caller executes inside Scene3D.Runtime."
+    ],
+    "historical_failure": "Earlier Scene3D.Runtime signed overflow is historical evidence. It was not rerun before editing just to confirm it; final actual caller passes without suppression."
+  },
+  "isolated_cpu_raster_control": {
+    "timer": "std::chrono::steady_clock monotonic wall time; not thread CPU time.",
+    "execution_lanes": 1,
+    "compiled_lane_profile": 2,
+    "span_pixels": 63,
+    "iterations_per_sample": 12000,
+    "samples_per_run": 7,
+    "runs_per_variant": 2,
+    "warmup": "No separate warmup; all seven samples per run retained.",
+    "run_order": [
+      "selected",
+      "narrow",
+      "narrow",
+      "selected"
+    ],
+    "depth_reset_included": true,
+    "selected_ns": [
+      33416666,
+      33257334,
+      33353500,
+      33082166,
+      32952167,
+      32944833,
+      33189500,
+      43092667,
+      35654667,
+      33250500,
+      32934167,
+      32874500,
+      35761667,
+      32837667
+    ],
+    "narrow_ns": [
+      33467667,
+      33214000,
+      33191167,
+      33040334,
+      33091667,
+      33402334,
+      33011500,
+      33256000,
+      38523167,
+      36438667,
+      41464000,
+      33340000,
+      32916500,
+      34192500
+    ],
+    "selected_median_ms": 33.22,
+    "narrow_median_ms": 33.298,
+    "selected_over_narrow_median_ratio": 0.9976575169679861,
+    "final_checksum_each_run": 1766355213,
+    "original_always_wide_median_ms": 65.5714165,
+    "original_defined_narrow_median_ms": 33.51325,
+    "original_always_wide_over_narrow_ratio": 1.9565818444943417,
+    "original_always_wide_ns": [
+      67749833,
+      65685500,
+      64856666,
+      64758500,
+      64781667,
+      64762000,
+      86991834,
+      65458167,
+      65713500,
+      65353334,
+      65200000,
+      65684666,
+      65727000,
+      74466167
+    ],
+    "interpretation": "Final common path is parity/noise against the defined narrow kernel, not a speedup claim. The prior always-wide penalty is absent in this safe fixture. Unproven cases still pay the wide fallback. No game-frame/FPS or sustained thermal claim.",
+    "control_source": "#include <algorithm>\n#include <array>\n#include <chrono>\n#include <cstdint>\n#include <cstdio>\n#include \"Rendering/Pipeline/Rasterizer/Smooth.hpp\"\n\nint main() {\n  constexpr int width=pip3D::SCREEN_WIDTH, height=pip3D::SCREEN_BAND_HEIGHT;\n  constexpr int start=8, count=63, iterations=12000;\n  #if defined(SAFE_NARROW_CONTROL)\n  using Fixed=std::int32_t;\n#else\n  using Fixed=sdk::raster_detail::interpolated_fixed;\n#endif\n  std::array<uint16_t,width*height> pixels{};\n  pip3D::ZBuffer depth;\n  pip3D::Rasterizer::InterpolatedParamsN<pip3D::Rasterizer::SmoothShader,4> p{};\n  p.frameBuffer=pixels.data(); p.zbBase=depth.data(); p.width=width; p.height=height;\n  p.dz_dx_fixed=100; p.dz_dx2_fixed=200; p.dz_dx3_fixed=300; p.dz_dx4_fixed=400;\n  const std::array<Fixed,4> origin={10000,20000,15000,14000};\n  for(int i=0;i<4;++i) {p.da_dx_fixed[i]=10; p.da_dx2_fixed[i]=20; p.da_dx3_fixed[i]=30; p.da_dx4_fixed[i]=40;}\n  uint64_t checksum=0;\n  for(int sample=0;sample<7;++sample) {\n    const auto begin=std::chrono::steady_clock::now();\n    for(int iteration=0;iteration<iterations;++iteration) {\n      std::fill(depth.data()+start,depth.data()+start+count,uint16_t(0));\n      #if defined(SAFE_NARROW_CONTROL)\n      pip3D::Rasterizer::fillInterpolatedHalfTypedN<std::int32_t,pip3D::Rasterizer::SmoothShader,4>(\n#else\n      pip3D::Rasterizer::fillInterpolatedHalfN<pip3D::Rasterizer::SmoothShader,4>(\n#endif\n          start,0,start,2,start+count,0,start+count,2,1,Fixed(14000)*16384,origin.data(),0,p);\n      checksum+=pixels[start+(iteration%count)];\n    }\n    const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-begin).count();\n    std::printf(\"safe-fixed-bits=%zu sample=%d ns=%lld checksum=%llu\\n\",sizeof(Fixed)*8,sample,(long long)elapsed,(unsigned long long)checksum);\n  }\n  for(int x=start;x<start+count;++x) if(depth.data()[x]!=14000 || pixels[x]==0) return 1;\n}\n",
+    "control_source_sha256": "a2590bb17d2f8b910c777d507c8617bf204c02e8c45d56c3d367731d45e4c38e",
+    "control_binary_sha256": {
+      "selected": "63e66e9a48dacdbead4d65437abed3293c3fafdf89bb32d1c3e2795c5ebba81e",
+      "narrow": "3475e303f039889b74a1b438b4a6c612cc20a6504951c3d060c41221ab87a3e1"
+    }
+  },
+  "device_session": {
+    "minimum_maximum_clock_khz": [
+      1000000,
+      1000000
+    ],
+    "governor": "performance",
+    "original_and_restored": {
+      "minimum_khz": 400000,
+      "maximum_khz": 1200000,
+      "governor": "ondemand"
+    },
+    "restoration_verified": true,
+    "affinity": "Inherited; no taskset or affinity provisioning.",
+    "menu_audio_changed": false,
+    "launchable_apps_replaced": false,
+    "owned_temporary_uploads_removed": true,
+    "ambient_services": "Existing services remained active; the headless checks own no presenter or PCM."
+  },
+  "reproducible_commands": {
+    "build_targets": "cmake --build \"$BUILD_DIR\" --target blit_smooth_raster_tests blit_raster_math_tests blit_three_d_tests blit_render_modes_tests scene_3d_test -j 2",
+    "ctest": "ctest --test-dir \"$BUILD_DIR\" -R '^(Blit3D\\.(PublicAPI|SmoothRaster|RasterEdges|RenderModes)|Scene3D\\.Runtime)$' --output-on-failure",
+    "sanitized_ctest": "ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 ctest --test-dir \"$ASAN_BUILD\" -R '^(Blit3D\\.(PublicAPI|SmoothRaster|RasterEdges|RenderModes)|Scene3D\\.Runtime)$' --output-on-failure",
+    "release_profile": "cmake -S tools/three-d-checks -B \"$RELEASE_BUILD\" -DCMAKE_BUILD_TYPE=Release -DBLIT3D_WIDTH=320 -DBLIT3D_HEIGHT=240 -DBLIT3D_BANDS=4 -DBLIT3D_RENDER_THREADS=1",
+    "sanitized_profile": "cmake -S tools/three-d-checks -B \"$ASAN_BUILD\" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBLIT3D_CHECKS_SANITIZERS=ON -DBLIT3D_WIDTH=320 -DBLIT3D_HEIGHT=240 -DBLIT3D_BANDS=4 -DBLIT3D_RENDER_THREADS=2",
+    "arm_profile": "cmake -S tools/three-d-checks -B \"$ARM_BUILD\" -DCMAKE_TOOLCHAIN_FILE=\"$PWD/t113.toolchain\" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS=-static -DBLIT3D_WIDTH=320 -DBLIT3D_HEIGHT=240 -DBLIT3D_BANDS=4 -DBLIT3D_RENDER_THREADS=2 -DBLIT3D_CPU_PROFILE=OFF -DBLIT3D_RASTER_PROFILE=OFF",
+    "arm_control_flags": "-static -O3 -std=c++20 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -DPIP3D_SCREEN_WIDTH=320 -DPIP3D_SCREEN_HEIGHT=240 -DPIP3D_SCREEN_BAND_COUNT=4 -DPIP3D_ENABLE_LOGGING=0 -DPIP3D_ENABLE_GIZMOS=0 -DPIP3D_SIMD=0 -DBLIT3D_RENDER_THREADS=2 -include libs/three_d/compiler_port.hpp; use the generated private Pip3D/PipCore include directories; add -DSAFE_NARROW_CONTROL only for the defined narrow control.",
+    "arm_clock_and_run": "set -e\np=/sys/devices/system/cpu/cpu0/cpufreq\nold_min=$(cat \"$p/scaling_min_freq\")\nold_max=$(cat \"$p/scaling_max_freq\")\nold_gov=$(cat \"$p/scaling_governor\")\nrestore() {\n echo \"$old_min\" > \"$p/scaling_min_freq\"\n echo \"$old_max\" > \"$p/scaling_max_freq\"\n echo \"$old_gov\" > \"$p/scaling_governor\"\n new_min=$(cat \"$p/scaling_min_freq\")\n new_max=$(cat \"$p/scaling_max_freq\")\n new_gov=$(cat \"$p/scaling_governor\")\n echo \"RESTORED min=$new_min max=$new_max governor=$new_gov\"\n [ \"$new_min\" = \"$old_min\" ] && [ \"$new_max\" = \"$old_max\" ] && [ \"$new_gov\" = \"$old_gov\" ]\n}\ntrap restore EXIT\ntrap 'exit 1' HUP INT TERM\necho \"ORIGINAL min=$old_min max=$old_max governor=$old_gov\"\necho 1000000 > \"$p/scaling_max_freq\"\necho 1000000 > \"$p/scaling_min_freq\"\nif grep -qw performance \"$p/scaling_available_governors\"; then echo performance > \"$p/scaling_governor\"; fi\nfor name in smooth raster scene api modes selected narrow narrow selected; do\n cur=$(cat \"$p/scaling_cur_freq\")\n echo \"RUN $name clock_khz=$cur\"\n [ \"$cur\" = 1000000 ]\n \"$TEST_DIR\"/$name\n echo \"PASS $name clock_khz=$(cat \"$p/scaling_cur_freq\")\"\ndone\n",
+    "command_variables": "Build directories, existing compiler/dependency overrides and TEST_DIR are supplied locally. No authentication or workstation paths are part of this record."
+  },
+  "cmake_benchmark_integration": {
+    "target": "blit_three_d_mesh_reject_bench",
+    "source": "libs/three_d/tests/mesh_reject_bench.cpp",
+    "cpp_standard": 17,
+    "exclude_from_all": true,
+    "library_or_hal_link": false,
+    "default_ctest_timing_threshold": false,
+    "production_reorder_retained": false
+  },
+  "logs": "Full build, sanitizer and device logs retained privately; only sanitized numerical results, source/binary identities and commands are published.",
+  "untested_limits": [
+    "New MSVC and Clang compilation was not run.",
+    "Only the 320x240/four-band profiles above were checked.",
+    "No ARM sanitizer runtime, full suite, full-game throughput, sustained thermal run or LCD scanout measurement.",
+    "No game-FPS gain is inferred from the isolated CPU raster control.",
+    "No language server was configured for this project."
+  ]
+}
