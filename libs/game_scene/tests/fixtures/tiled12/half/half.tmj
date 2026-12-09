@@ -1,0 +1,96 @@
+{
+  "type": "map",
+  "version": "1.12",
+  "tiledversion": "1.12.2",
+  "orientation": "orthogonal",
+  "renderorder": "right-down",
+  "width": 8,
+  "height": 15,
+  "tilewidth": 1,
+  "tileheight": 1,
+  "tilesets": [
+    {
+      "firstgid": 1,
+      "name": "Original two colors",
+      "tilewidth": 2,
+      "tileheight": 1,
+      "tilecount": 1,
+      "columns": 1,
+      "image": "two.png",
+      "imagewidth": 2,
+      "imageheight": 1
+    }
+  ],
+  "layers": [
+    {
+      "id": 1,
+      "name": "Original half positions",
+      "type": "objectgroup",
+      "visible": true,
+      "opacity": 1,
+      "draworder": "index",
+      "objects": [
+        {
+          "id": 1,
+          "name": "positive half integral",
+          "x": 0.5,
+          "y": 2,
+          "width": 2,
+          "height": 1,
+          "gid": 1,
+          "visible": true,
+          "opacity": 1,
+          "rotation": 0
+        },
+        {
+          "id": 2,
+          "name": "negative half integral",
+          "x": -0.5,
+          "y": 5,
+          "width": 2,
+          "height": 1,
+          "gid": 1,
+          "visible": true,
+          "opacity": 1,
+          "rotation": 0
+        },
+        {
+          "id": 3,
+          "name": "positive half fractional",
+          "x": 0.5,
+          "y": 8,
+          "width": 2.5,
+          "height": 1.5,
+          "gid": 1,
+          "visible": true,
+          "opacity": 1,
+          "rotation": 0
+        },
+        {
+          "id": 4,
+          "name": "negative half fractional",
+          "x": -0.5,
+          "y": 11,
+          "width": 2.5,
+          "height": 1.5,
+          "gid": 1,
+          "visible": true,
+          "opacity": 1,
+          "rotation": 0
+        },
+        {
+          "id": 5,
+          "name": "integral identity",
+          "x": 4,
+          "y": 14,
+          "width": 2,
+          "height": 1,
+          "gid": 1,
+          "visible": true,
+          "opacity": 1,
+          "rotation": 0
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "source": "leaf.tmj",
+  "renderer": "C:\\Program Files\\Tiled\\tmxrasterizer.exe",
+  "renderer_digest": "9faf0ff1c38fee02a07596a75109abba08591045d0f4a2c998091f585d45685f",
+  "size": [
+    3,
+    1
+  ],
+  "pixels": [
+    [
+      150,
+      100,
+      150,
+      255
+    ],
+    [
+      95,
+      150,
+      135,
+      255
+    ],
+    [
+      70,
+      180,
+      170,
+      255
+    ]
+  ]
+}

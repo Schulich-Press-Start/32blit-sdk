@@ -3,6 +3,7 @@
 #include "ActionInput.hpp"
 #include "engine/input.hpp"
 #include "engine/render_timing.hpp"
+#include "engine/fps.hpp"
 #ifndef __EMSCRIPTEN__
 #include <atomic>
 #endif
@@ -63,7 +64,7 @@ class System {
 		static int width;
 		static int height;
 
-		System();
+    explicit System(bool show_fps = false);
 		~System();
 
 		void run();
@@ -114,6 +115,8 @@ class System {
 #endif
 
     blit::detail::RenderCadence render_cadence;
+    const bool show_fps;
+    blit::FrameRateCounter frame_rate;
 #ifndef __EMSCRIPTEN__
     uint64_t frame_work_us = 0;
     std::atomic<uint64_t> active_work_started_us{0};

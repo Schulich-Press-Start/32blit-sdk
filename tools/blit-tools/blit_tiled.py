@@ -1,18 +1,19 @@
-"""Convert finite Tiled maps into packed layers and a generated scene."""
+"""One host converter for Tiled assets, native editor import and build-on-save."""
 
-import base64
-import binascii
 import hashlib
 import json
 import math
 import os
 import re
+import stat
 import struct
 import tempfile
 import xml.etree.ElementTree as ET
-import zlib
 from pathlib import Path
 from typing import Optional, Set
+
+from blit_tiled_reader import Reader, json_bytes
+from blit_tiled_native import Compiler
 
 
 _TYPES = {'bool', 'int32', 'uint32', 'float', 'string', 'path', 'entity'}
@@ -49,40 +50,21 @@ def _inside(project, candidate):
 
 def scene_path(source: str) -> str:
     path = _relative(source)
-    _require(path.suffix == '.tmx', f'expected a .tmx source: {source!r}')
+    _require(path.suffix.lower() in ('.tmx', '.tmj'), f'expected a .tmx or .tmj source: {source!r}')
     scene = 'generated/' + path.with_suffix('.generated.scene').as_posix()
     _require(len(scene.encode('utf-8')) < 96, f'generated scene path is too long: {scene}')
     return scene
 
 
-def _xml(path, tag):
-    try:
-        root = ET.parse(path).getroot()
-    except (ET.ParseError, LookupError) as exc:
-        raise ValueError(f'{path}: {exc}') from exc
-    _require(root.tag == tag, f'{path}: expected <{tag}>')
-    return root
-
-
-def _tileset_path(project, tmx, element):
-    source = element.get('source')
-    if source is None:
-        return None
-    path = _relative(source, allow_parent=True)
-    _require(path.suffix == '.tsx', f'expected a .tsx tileset: {source!r}')
-    return _inside(project, tmx.parent / path)
 
 
 def dependencies(project: Path, source: str) -> Set[Path]:
+    """Use the converter's resolver, including images and nested object templates."""
     scene_path(source)
-    project = project.resolve()
-    tmx = _inside(project, project / source)
-    paths = {tmx}
-    for element in _xml(tmx, 'map').findall('tileset'):
-        tsx = _tileset_path(project, tmx, element)
-        if tsx is not None:
-            paths.add(tsx)
-    return paths
+    reader = Reader(project)
+    root, owner = reader.load(source)
+    reader.scan_images(root, owner)
+    return reader.paths
 
 
 def _unique_pairs(pairs):
@@ -94,6 +76,7 @@ def _unique_pairs(pairs):
 
 
 def _read_contract(path, key, *, optional=False):
+    _require(path.stat().st_size <= 32 * 1024 * 1024, f'{path}: contract exceeds 32 MiB resource cap')
     with path.open(encoding='utf-8') as stream:
         document = json.load(stream, object_pairs_hook=_unique_pairs)
     _require(isinstance(document, dict) and type(document.get('version')) is int
@@ -201,284 +184,6 @@ def _real(text, label):
     return value
 
 
-def _children(element, allowed, label):
-    for child in element:
-        _require(child.tag in allowed, f'{label}: unsupported <{child.tag}>')
-
-
-def _neutral_layer(element, label):
-    for key, default in (('x', 0), ('y', 0), ('offsetx', 0), ('offsety', 0),
-                         ('parallaxx', 1), ('parallaxy', 1), ('opacity', 1), ('visible', 1)):
-        _require(_real(element.get(key, str(default)), label) == default,
-                 f'{label}: unsupported {key}={element.get(key)!r}')
-    _require('tintcolor' not in element.attrib and 'mode' not in element.attrib,
-             f'{label}: unsupported tint or blend mode')
-
-
-def _atlas_cell(tile_id, count, label, *, empty=False):
-    """Use the same source row-major atlas mapping as BTMP and tile flags."""
-    local = _integer(tile_id, -1 if empty else 0, count - 1, label)
-    if local == -1:
-        return 0
-    _require(local < 255, f'{label}: tile ID {local} exceeds the 8-bit runtime limit')
-    return local + 1
-
-
-def _terrain_name(value, label):
-    _require(value and '\x00' not in value, f'{label}: expected a nonempty name')
-    return value
-
-
-def _wang_color(element, count, label):
-    _children(element, ('properties',), label)
-    name = _terrain_name(element.get('name'), label)
-    color = element.get('color', '')
-    # Tiled also writes opaque ARGB colors; the native schema stores RGB only.
-    if re.fullmatch(r'#ff[0-9a-fA-F]{6}', color, re.IGNORECASE):
-        color = '#' + color[3:]
-    _require(re.fullmatch(r'#[0-9a-fA-F]{6}', color),
-             f'{label}: color must be #RRGGBB (or opaque #FFRRGGBB)')
-    return {'name': name, 'color': color.lower(),
-            'cell': _atlas_cell(element.get('tile', '-1'), count, f'{label} representative tile', empty=True)}
-
-
-def _wang_id(text, label):
-    if text is not None and re.fullmatch(r'0x[0-9a-fA-F]{1,8}', text):
-        # Before Tiled 1.5, each slot was a nibble, starting at the low nibble.
-        packed = int(text, 16)
-        return [(packed >> (4 * slot)) & 15 for slot in range(8)]
-    values = text.split(',') if text is not None else []
-    _require(len(values) == 8, f'{label}: wangid must contain exactly eight color IDs')
-    return [_integer(value.strip(), 0, 255, f'{label} wangid slot {slot}')
-            for slot, value in enumerate(values)]
-
-
-def _terrains(tileset, count, label):
-    containers = tileset.findall('wangsets')
-    _require(len(containers) <= 1, f'{label}: duplicate wangsets element')
-    if not containers:
-        return []
-    _children(containers[0], ('wangset',), f'{label} wangsets')
-    result, names = [], set()
-    for element in containers[0]:
-        name = _terrain_name(element.get('name'), f'{label} Wang set')
-        context = f'{label} Wang set {name!r}'
-        _require(name not in names, f'{context}: duplicate set name')
-        names.add(name)
-        _children(element, ('wangcolor', 'wangcornercolor', 'wangedgecolor', 'wangtile', 'properties'), context)
-        modern = element.findall('wangcolor')
-        corners, edges = element.findall('wangcornercolor'), element.findall('wangedgecolor')
-        _require(not (modern and (corners or edges)), f'{context}: cannot mix current and legacy Wang colors')
-        legacy = bool(corners or edges)
-        kind = element.get('type')
-        if kind is None and legacy:
-            kind = 'mixed' if corners and edges else 'corner' if corners else 'edge'
-        _require(kind in ('corner', 'edge', 'mixed'),
-                 f'{context}: unsupported or missing Wang type {kind!r}; expected corner, edge, or mixed')
-        _require(not legacy or kind == 'mixed' or (kind == 'corner' and not edges) or (kind == 'edge' and not corners),
-                 f'{context}: legacy Wang colors disagree with type {kind!r}')
-        colors, color_names, legacy_ids = [], {}, {'wangcornercolor': [0], 'wangedgecolor': [0]}
-        for color_element in element:
-            if color_element.tag not in ('wangcolor', 'wangcornercolor', 'wangedgecolor'):
-                continue
-            color = _wang_color(color_element, count, f'{context} color {len(colors) + 1}')
-            previous = color_names.get(color['name'])
-            if previous is not None:
-                # Old mixed sets had separate edge/corner color tables. Merge
-                # equivalent entries, but never lose distinct named colors.
-                _require(legacy and color == colors[previous - 1] and
-                         previous not in legacy_ids[color_element.tag],
-                         f'{context}: duplicate color name {color["name"]!r}')
-                color_id = previous
-            else:
-                _require(len(colors) < 255, f'{context}: at most 255 Wang colors are supported')
-                colors.append(color)
-                color_id = len(colors)
-                color_names[color['name']] = color_id
-            if legacy:
-                legacy_ids[color_element.tag].append(color_id)
-        tiles, cells = [], set()
-        for tile in element.findall('wangtile'):
-            _children(tile, (), context)
-            cell = _atlas_cell(tile.get('tileid'), count, f'{context} Wang tile')
-            tile_label = f'{context} tile {tile.get("tileid")}'
-            _require(cell not in cells, f'{tile_label}: duplicate tile assignment')
-            cells.add(cell)
-            for flag in ('hflip', 'vflip', 'dflip'):
-                _require(tile.get(flag, '0') in ('0', 'false'),
-                         f'{tile_label}: transformed legacy Wang tiles are unsupported; assign the untransformed art')
-            signature = _wang_id(tile.get('wangid'), tile_label)
-            for slot, color_id in enumerate(signature):
-                active = kind == 'mixed' or slot % 2 == (1 if kind == 'corner' else 0)
-                _require(active or color_id == 0,
-                         f'{tile_label}: {kind} wangid slot {slot} must be zero')
-                if legacy:
-                    ids = legacy_ids['wangcornercolor' if slot % 2 else 'wangedgecolor']
-                    _require(color_id < len(ids), f'{tile_label}: wangid slot {slot} references undefined color {color_id}')
-                    signature[slot] = ids[color_id]
-                else:
-                    _require(color_id <= len(colors), f'{tile_label}: wangid slot {slot} references undefined color {color_id}')
-            tiles.append({'cell': cell, 'colors': signature})
-        representative = _atlas_cell(element.get('tile', '-1'), count, f'{context} representative tile', empty=True)
-        result.append({'name': name, 'kind': kind, 'cell': representative, 'colors': colors, 'tiles': tiles})
-    return result
-
-
-def _atlas(project, tmx, root, flags):
-    tilesets = root.findall('tileset')
-    _require(len(tilesets) == 1, 'expected exactly one atlas tileset')
-    reference = tilesets[0]
-    first = _integer(reference.get('firstgid'), 1, 0x0FFFFFFF, 'tileset firstgid')
-    tsx = _tileset_path(project, tmx, reference)
-    if tsx is not None:
-        _children(reference, (), 'external tileset reference')
-    tileset = _xml(tsx, 'tileset') if tsx is not None else reference
-    _require(tileset.find('terraintypes') is None,
-             'legacy terraintypes are unsupported; open and resave the tileset in Tiled 1.5+ to convert it to Wang sets')
-    _children(tileset, ('image', 'tile', 'properties', 'grid', 'wangsets', 'transformations'), 'tileset')
-    images = tileset.findall('image')
-    _require(len(images) == 1 and images[0].get('source') and not len(images[0]),
-             'tileset must have one external atlas image')
-    for key in ('tilewidth', 'tileheight'):
-        _integer(tileset.get(key), 8, 8, f'tileset {key}')
-    for key in ('spacing', 'margin'):
-        _integer(tileset.get(key, '0'), 0, 0, f'tileset {key}')
-    count = _integer(tileset.get('tilecount'), 1, 0xFFFF, 'tileset tilecount')
-    columns = _integer(tileset.get('columns'), 1, count, 'tileset columns')
-    _require(count % columns == 0, 'tileset atlas must be rectangular')
-    for key, expected in (('width', columns * 8), ('height', count // columns * 8)):
-        if key in images[0].attrib:
-            _integer(images[0].get(key), expected, expected, f'atlas image {key}')
-    image = _inside(project, (tsx or tmx).parent / _relative(images[0].get('source'), allow_parent=True))
-    atlas = [image.relative_to(project).as_posix(), images[0].get('trans', '')]
-    terrains = _terrains(tileset, count, str(tsx or tmx))
-    if terrains:
-        _require(count <= 256, 'terrain atlas must contain at most 256 cells (only IDs 1..255 are usable)')
-    transformations = tileset.findall('transformations')
-    _require(len(transformations) <= 1, 'tileset: duplicate transformations element')
-    for transformation in transformations:
-        _children(transformation, (), 'tileset transformations')
-        for key in ('hflip', 'vflip', 'rotate', 'preferuntransformed'):
-            value = transformation.get(key, '0')
-            _require(value in ('0', '1', 'false', 'true'), f'tileset transformations: {key} must be a bool')
-            if terrains and key != 'preferuntransformed':
-                _require(value in ('0', 'false'),
-                         f'tileset transformations: automatic Wang {key} variants are unsupported; assign the explicit tile art')
-    grids = tileset.findall('grid')
-    _require(len(grids) <= 1 and all(grid.get('orientation') == 'orthogonal' for grid in grids),
-             'tileset grid must be orthogonal')
-    values = [0] * 256  # runtime IDs are one-based; 0 is empty
-    labels = dict(flags)
-    seen = set()
-    native_properties, assignments, animations, animation_names = set(labels), {}, [], set()
-    for tile in tileset.findall('tile'):
-        tile_id = _integer(tile.get('id'), 0, count - 1, 'tileset tile id')
-        _require(tile_id not in seen, f'duplicate tileset tile id {tile_id}')
-        seen.add(tile_id)
-        label = f'{tsx or tmx}: tileset tile {tile_id}'
-        _require('terrain' not in tile.attrib,
-                 f'{label}: legacy terrain attributes are unsupported; convert them to Wang sets in Tiled')
-        _children(tile, ('properties', 'animation'), label)
-        animation = tile.findall('animation')
-        _require(len(animation) <= 1, f'{label}: duplicate animation element')
-        if animation:
-            _require(count <= 256, f'{label}: animated atlas must contain at most 256 cells')
-            _children(animation[0], ('frame',), f'{label} animation')
-            _require(1 <= len(animation[0]) <= 1024, f'{label}: animation needs 1..1024 frames')
-            animation_name = tile.get('class') or tile.get('type') or f'tile_{tile_id}'
-            _terrain_name(animation_name, f'{label} animation')
-            _require(animation_name not in animation_names, f'{label}: duplicate animation name {animation_name!r}')
-            animation_names.add(animation_name)
-            frames = []
-            for frame in animation[0]:
-                _children(frame, (), f'{label} animation frame')
-                frames.append({'cell': _atlas_cell(frame.get('tileid'), count, f'{label} animation frame'),
-                               'duration_ms': _integer(frame.get('duration'), 1, 60000, f'{label} frame duration')})
-            animations.append({'name': animation_name, 'cell': _atlas_cell(str(tile_id), count, label), 'frames': frames})
-        properties = tile.findall('properties')
-        _require(len(properties) <= 1, f'{label}: duplicate properties element')
-        seen_flags = set()
-        for prop in properties[0] if properties else ():
-            name = prop.get('name')
-            if name not in labels and prop.get('type') != 'bool':
-                continue
-            _terrain_name(name, f'{label} property')
-            _require(name not in seen_flags, f'{label}: duplicate flag {name!r}')
-            seen_flags.add(name)
-            raw = prop.get('value', prop.text or '')
-            _require(prop.tag == 'property' and not len(prop) and prop.get('type') == 'bool' and
-                     raw in ('true', 'false', '1', '0'), f'{label}: {name!r} must be a bool')
-            cell = _atlas_cell(str(tile_id), count, f'{label} flag {name!r}')
-            native_properties.add(name)
-            if raw in ('true', '1'):
-                assignments.setdefault(str(cell), {})[name] = True
-                if name in labels:
-                    values[cell] |= 1 << labels[name]
-    _require(first + count - 1 <= 0x0FFFFFFF, 'tileset GIDs overlap transform flags')
-    descriptor = {'image': atlas[0], 'tile_size': 8, 'properties': sorted(native_properties)}
-    if atlas[1]:
-        descriptor['transparent'] = atlas[1]
-    if assignments:
-        descriptor['tiles'] = assignments
-    if terrains:
-        descriptor['terrains'] = terrains
-    if animations:
-        descriptor['animations'] = animations
-    return first, count, tsx, struct.pack('<4sQ256I', b'BTP1', _flag_schema(flags), *values), atlas, descriptor
-
-
-def _gids(data, count, label):
-    _children(data, (), label)
-    text = data.text or ''
-    encoding, compression = data.get('encoding'), data.get('compression')
-    if encoding == 'csv' and not compression:
-        values = text.split(',')
-        _require(len(values) == count, f'{label}: expected {count} CSV tile IDs')
-        return (_integer(value.strip(), 0, 0xFFFFFFFF, label) for value in values)
-    _require(encoding == 'base64' and compression in (None, '', 'zlib'),
-             f'{label}: expected CSV or base64 (optionally zlib-compressed)')
-    try:
-        raw = base64.b64decode(''.join(text.split()), validate=True)
-        if compression == 'zlib':
-            decoder = zlib.decompressobj()
-            raw = decoder.decompress(raw, count * 4 + 1)
-            _require(decoder.eof and not decoder.unused_data and not decoder.unconsumed_tail,
-                     f'{label}: invalid zlib stream or tile count')
-    except (binascii.Error, ValueError, zlib.error) as exc:
-        raise ValueError(f'{label}: invalid base64/zlib tile data: {exc}') from exc
-    _require(len(raw) == count * 4, f'{label}: expected {count * 4} tile data bytes')
-    return (value for value, in struct.iter_unpack('<I', raw))
-
-
-def _layer_name(layer, seen):
-    name = layer.get('name', '')
-    encoded = name.encode('utf-8')
-    _require(0 < len(encoded) <= 255 and '\x00' not in name, 'invalid or empty layer name')
-    _require(name not in seen, f'duplicate layer name: {name!r}')
-    seen.add(name)
-    return name, encoded
-
-
-def _pack_layer(layer, name, encoded, width, height, first, tile_count, order):
-    _children(layer, ('data', 'properties'), name)
-    _integer(layer.get('width'), width, width, f'{name} width')
-    _integer(layer.get('height'), height, height, f'{name} height')
-    data = layer.findall('data')
-    _require(len(data) == 1, f'{name}: expected one data element')
-    count = width * height
-    gids = _gids(data[0], count, name)
-    tiles, transforms = bytearray(count), bytearray(count)
-    for index, gid in enumerate(gids):
-        _require(not (gid & 0x10000000), f'{name}: unsupported hexagonal rotation flag')
-        tile, flags = gid & 0x0FFFFFFF, gid >> 29
-        if tile:
-            _require(first <= tile < first + tile_count, f'{name}: tile GID {tile} outside atlas')
-            tiles[index] = _atlas_cell(str(tile - first), tile_count, f'{name} tile GID {tile}')
-            # Tiled swaps axes before flipping; Map swaps after flipping.
-            transforms[index] = (1 | ((flags & 2) << 1) | ((flags & 4) >> 1)) if flags & 1 else flags
-        else:
-            _require(not flags, f'{name}: transform on an empty tile')
-    return bytes((len(encoded),)) + encoded + struct.pack('<i', order) + tiles + transforms
 
 
 def _quoted(text):
@@ -540,24 +245,6 @@ def _scalar(kind, text, label, keys, geometry=False):
     return str(_integer(text, low, high, label))
 
 
-def _properties(obj, label):
-    groups = obj.findall('properties')
-    _require(len(groups) <= 1, f'{label}: duplicate properties element')
-    if not groups:
-        return {}
-    _children(groups[0], ('property',), label)
-    properties = {}
-    for prop in groups[0]:
-        name = prop.get('name')
-        _require(name and name not in properties, f'{label}: empty or duplicate property {name!r}')
-        _require(not len(prop) and 'propertytype' not in prop.attrib,
-                 f'{label}: unsupported custom property {name!r}')
-        kind = prop.get('type', 'string')
-        _require(kind in _PROPERTY_TYPES.values(), f'{label}: unsupported property type {kind!r}')
-        _require('value' not in prop.attrib or not (prop.text or '').strip(),
-                 f'{label}: property {name!r} has both an attribute and text value')
-        properties[name] = (kind, prop.get('value', prop.text or ''))
-    return properties
 
 
 def _entity(obj, key, label, keys, classes, registry):
@@ -566,9 +253,6 @@ def _entity(obj, key, label, keys, classes, registry):
              f'{label}: conflicting class and type')
     _require(class_name in classes, f'{label}: unknown Tiled class {class_name!r}')
     spec = classes[class_name]
-    _require('gid' not in obj.attrib and 'template' not in obj.attrib,
-             f'{label}: tile objects and templates are unsupported')
-    _children(obj, ('properties', 'point'), label)
     points = obj.findall('point')
     _require(len(points) == (1 if spec['shape'] == 'point' else 0),
              f'{label}: expected {spec["shape"]} geometry')
@@ -603,59 +287,46 @@ def _entity(obj, key, label, keys, classes, registry):
         '  ' + ' '.join([component, *fields]) for component, fields in components.items()]
 
 
-def _compile(project, source, tmx, classes, registry, flags):
-    root = _xml(tmx, 'map')
-    _require(root.get('orientation') == 'orthogonal' and root.get('infinite', '0') == '0',
-             'expected a finite orthogonal map')
-    _require(root.get('renderorder', 'right-down') == 'right-down', 'unsupported map render order')
-    _children(root, ('tileset', 'layer', 'objectgroup', 'properties'), 'map')
-    for key in ('tilewidth', 'tileheight'):
-        _integer(root.get(key), 8, 8, f'map {key}')
-    width = _integer(root.get('width'), 1, 0xFFFF, 'map width')
-    height = _integer(root.get('height'), 1, 0xFFFF, 'map height')
-    _require(width * height <= 0x7FFFFFFF, 'map exceeds signed engine tile index range')
-    first, tile_count, tsx, tile_props, atlas, descriptor = _atlas(project, tmx, root, flags)
-    layer_count = len(root.findall('layer'))
-    _require(layer_count, 'expected at least one tile layer')
-    _require(layer_count <= 0xFFFF, 'too many tile layers')
-    layers, layer_names, objects, object_names, keys, stable_keys = [], set(), [], set(), {}, set()
-    for layer in root:
-        if layer.tag not in ('layer', 'objectgroup'):
-            continue
-        name, encoded = _layer_name(layer, layer_names)
-        _neutral_layer(layer, name)
-        if layer.tag == 'layer':
-            # Tiled lists layers back-to-front; smaller values draw closer to the front.
-            layers.append(_pack_layer(layer, name, encoded, width, height, first, tile_count,
-                                      layer_count - len(layers)))
-            continue
-        _children(layer, ('object', 'properties'), name)
-        for obj in layer.findall('object'):
-            object_id = _integer(obj.get('id'), 1, 0xFFFFFFFF, f'{name} object ID')
-            label = f'{name} object {object_id}'
-            _require(object_id not in keys, f'{label}: duplicate object ID')
-            key = 'tiled_' + hashlib.sha256(f'{source}\0{object_id}'.encode('utf-8')).hexdigest()[:32]
-            _require(key not in stable_keys, f'{label}: duplicate stable key')
-            keys[object_id] = key
-            stable_keys.add(key)
-            object_name = obj.get('name', '')
-            if object_name:
-                _require(object_name not in object_names, f'{label}: duplicate entity name {object_name!r}')
-                object_names.add(object_name)
-            objects.append((obj, key, label))
-    lines = []
-    for obj, key, label in objects:
-        lines.extend(_entity(obj, key, label, keys, classes, registry))
-    packed = struct.pack('<4sHHHH', b'BTMP', 2, width, height, layer_count) + b''.join(layers)
-    return packed, lines, tsx, tile_props, atlas, descriptor
+
+
+_OUTPUT_LIMIT = 64 * 1024 * 1024
+_MANIFEST_LIMIT = 4 * 1024 * 1024
+
+
+def _read_output(path, cap=_OUTPUT_LIMIT):
+    try:
+        state = path.stat()
+    except FileNotFoundError:
+        return None
+    _require(stat.S_ISREG(state.st_mode), f'refusing to read nonregular output: {path}')
+    _require(state.st_size <= cap, f'existing output exceeds snapshot resource cap: {path}')
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0))
+    with os.fdopen(descriptor, 'rb') as stream:
+        state = os.fstat(stream.fileno())
+        _require(stat.S_ISREG(state.st_mode), f'refusing to read nonregular output: {path}')
+        _require(state.st_size <= cap, f'existing output exceeds snapshot resource cap: {path}')
+        content = stream.read(cap + 1)
+    _require(len(content) <= cap, f'existing output exceeds snapshot resource cap: {path}')
+    return content
+
+
+def _output_digest(path):
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0))
+    digest, size = hashlib.sha256(), 0
+    with os.fdopen(descriptor, 'rb') as stream:
+        value = os.fstat(stream.fileno())
+        _require(stat.S_ISREG(value.st_mode) and value.st_size <= _OUTPUT_LIMIT,
+                 f'existing output exceeds regular-file resource cap: {path}')
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            size += len(block)
+            _require(size <= _OUTPUT_LIMIT, f'existing output exceeds resource cap: {path}')
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def _replace(path, content):
-    try:
-        if path.read_bytes() == content:
-            return
-    except FileNotFoundError:
-        pass
+    if _read_output(path) == content:
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
@@ -674,63 +345,300 @@ def _dep_word(path):
             .replace(' ', r'\ ').replace('\t', '\\\t'))
 
 
-def import_map(project: Path, source: str, schema: Path, registry: Path,
-               depfile: Optional[Path] = None, dep_target: Optional[Path] = None) -> None:
-    """Publish the generated scene only after its content-addressed map is ready."""
+def _mapped_entities(compiler, source, classes, registry):
+    keys = {obj['id']: 'tiled_' + hashlib.sha256(f'{source}\0{obj["id"]}'.encode('utf-8')).hexdigest()[:32]
+            for obj in compiler.objects if obj.get('id') and (obj.get('class') or obj.get('type')) in classes}
+    lines = []
+    for obj in compiler.objects:
+        class_name = obj.get('class') or obj.get('type')
+        if class_name not in classes:
+            continue
+        label = f'object {obj.get("id", 0)} ({class_name})'
+        _require(obj.get('id') in keys, f'{label}: mapped objects need a positive ID')
+        _require(obj['shape'] == classes[class_name]['shape'], f'{label}: schema shape does not match object')
+        element = ET.Element('object', {key: str(obj.get(key, 0)) for key in ('id', 'x', 'y', 'width', 'height', 'rotation')})
+        element.set('class', class_name)
+        element.set('name', obj.get('name', ''))
+        if obj['shape'] == 'point':
+            ET.SubElement(element, 'point')
+        properties = ET.SubElement(element, 'properties')
+        mapped = set(classes[class_name].get('fields', {}).values())
+        for prop in obj.get('properties', []):
+            if prop['name'] not in mapped:
+                continue
+            value = prop.get('value', '')
+            if type(value) is bool:
+                value = 'true' if value else 'false'
+            ET.SubElement(properties, 'property', {'name': prop['name'], 'type': prop.get('type', 'string'), 'value': str(value)})
+        lines.extend(_entity(element, keys[obj['id']], label, keys, classes, registry))
+    return lines
+
+
+def _properties(obj, label):
+    return {prop.get('name'): (prop.get('type', 'string'), prop.get('value', prop.text or ''))
+            for prop in obj.findall('properties/property')}
+
+
+def _signature(path):
+    try:
+        value = path.stat()
+    except FileNotFoundError:
+        return None
+    _require(stat.S_ISREG(value.st_mode), f'expected a regular import dependency/output: {path}')
+    return [value.st_mtime_ns, value.st_ctime_ns, value.st_size, value.st_ino, value.st_dev]
+
+
+def _converter_fingerprint():
+    digest = hashlib.sha256()
+    directory = Path(__file__).resolve().parent
+    for name in ('blit_tools.py', 'blit_tiled.py', 'blit_tiled_reader.py', 'blit_tiled_native.py',
+                 'blit_tiled_bake.py', 'blit_tiled_project.py'):
+        digest.update(name.encode('ascii'))
+        digest.update(_read_output(directory / name, 1024 * 1024) or b'')
+    return digest.hexdigest()
+
+
+def _unchanged_import(project, source, options, fingerprint):
+    manifest_path = _inside(project, (project / scene_path(source)).with_suffix('.import.json'))
+    raw = _read_output(manifest_path, _MANIFEST_LIMIT)
+    if raw is None:
+        return None
+    try:
+        manifest = json.loads(raw, object_pairs_hook=_unique_pairs)
+    except (UnicodeError, ValueError, RecursionError) as exc:
+        raise ValueError(f'invalid import ownership manifest {manifest_path}: {exc}') from exc
+    _require(isinstance(manifest, dict) and manifest.get('version') == 1 and manifest.get('source') == source
+             and isinstance(manifest.get('outputs'), dict), f'invalid import ownership manifest: {manifest_path}')
+    state = manifest.get('build_check')
+    if not isinstance(state, dict) or state.get('version') != 1 or state.get('options') != options or state.get('converter') != fingerprint:
+        return None
+    inputs, outputs = state.get('inputs'), state.get('outputs')
+    _require(isinstance(inputs, dict) and source in inputs and len(inputs) <= 4096
+             and isinstance(outputs, dict) and len(outputs) <= 16384, 'invalid unchanged-import dependency record')
+    _require(all(isinstance(signature, list) and len(signature) == 5 and all(type(value) is int for value in signature)
+                 for signature in (*inputs.values(), *outputs.values())), 'invalid unchanged-import file signatures')
+    for name, signature in inputs.items():
+        path = _inside(project, project / _relative(name, allow_parent=False))
+        if _signature(path) != signature:
+            return None
+    for key in ('schema', 'registry'):
+        path = options[key]
+        if state.get('contracts', {}).get(key) != (_signature(Path(path)) if path is not None else None):
+            return None
+    host = state.get('host', {})
+    _require(isinstance(host, dict) and len(host) <= 4096, 'invalid unchanged-import host dependencies')
+    if host:
+        from blit_tiled_bake import discover_rasterizer, rasterizer_dependencies
+        executable = discover_rasterizer(options['rasterizer'])
+        if executable is None:
+            return None
+        trusted = rasterizer_dependencies(executable)
+        if set(host) != {str(path) for path in trusted}:
+            return None
+        if any(_signature(path) != host[str(path)] for path in trusted):
+            return None
+    for name, signature in outputs.items():
+        _require(name in manifest['outputs'], 'unchanged-import output lacks ownership')
+        path = Path(name)
+        if path.is_absolute():
+            _require(options['depfile'] is not None and path == Path(options['depfile']), 'unapproved external unchanged-import output')
+            path = path.resolve()
+        else:
+            path = _inside(project, project / _relative(name))
+        if _signature(path) != signature:
+            return None
+        if _output_digest(path) != manifest['outputs'][name]:
+            return None
+    scene = scene_path(source)
+    _require(scene in outputs and scene[:-6] + '.map' in outputs and scene[:-6] + '.map.json' in outputs,
+             'unchanged-import record omits native outputs')
+    result = state.get('result')
+    _require(isinstance(result, dict) and result.get('scene') == scene and result.get('map') == scene[:-6] + '.map'
+             and result.get('sidecar') == scene[:-6] + '.map.json', 'invalid unchanged-import result paths')
+    return result
+
+
+def _publish(project, outputs, mutable, manifest_file, source, inputs, external_outputs=(), build_check=None):
+    """Resolve every destination before bounded ownership/snapshot reads."""
+    external_outputs = set(external_outputs)
+    def destination(path):
+        return path.resolve() if path in external_outputs else _inside(project, path)
+    normalized = {}
+    for path, content in outputs.items():
+        resolved = destination(path)
+        _require(resolved not in normalized, f'generated outputs alias the same destination: {resolved}')
+        _require(len(content) <= _OUTPUT_LIMIT, f'generated output exceeds 64 MiB cap: {resolved}')
+        normalized[resolved] = content
+    outputs = normalized
+    mutable = {destination(path) for path in mutable}
+    manifest_file = _inside(project, manifest_file)
+    _require(manifest_file not in inputs | set(outputs), f'import ownership output conflicts with another path: {manifest_file}')
+    manifest_bytes = _read_output(manifest_file, _MANIFEST_LIMIT)
+    previous = {}
+    auxiliary = {}
+    if manifest_bytes is not None:
+        try:
+            manifest = json.loads(manifest_bytes, object_pairs_hook=_unique_pairs)
+        except (UnicodeError, ValueError, RecursionError) as exc:
+            raise ValueError(f'invalid import ownership manifest {manifest_file}: {exc}') from exc
+        _require(isinstance(manifest, dict) and manifest.get('version') == 1 and manifest.get('source') == source and isinstance(manifest.get('outputs'), dict),
+                 f'invalid import ownership manifest: {manifest_file}')
+        previous = manifest['outputs']
+        names = manifest.get('auxiliary_outputs', [])
+        _require(isinstance(names, list) and all(isinstance(name, str) and name in previous and
+                 isinstance(previous[name], str) and re.fullmatch('[0-9a-f]{64}', previous[name]) for name in names),
+                 f'invalid auxiliary output ownership: {manifest_file}')
+        auxiliary = {name: previous[name] for name in names}
+    snapshots = {}
+    for path, content in outputs.items():
+        _require(path not in inputs, f'generated output conflicts with input: {path}')
+        name = path.relative_to(project).as_posix() if path.is_relative_to(project) else str(path)
+        if path in mutable and name not in previous and path.exists():
+            raise ValueError(f'refusing to overwrite authored/unowned or modified import output: {path}; move it aside or import under a new source name')
+        existing = _read_output(path)
+        snapshots[path] = existing
+        if existing is None:
+            continue
+        if path in mutable:
+            _require(name in previous and hashlib.sha256(existing).hexdigest() == previous[name],
+                     f'refusing to overwrite authored/unowned or modified import output: {path}; move it aside or import under a new source name')
+        else:
+            _require(existing == content, f'content-addressed asset has unexpected contents: {path}')
+    current_hashes = {path.relative_to(project).as_posix() if path.is_relative_to(project) else str(path):
+                      hashlib.sha256(content).hexdigest() for path, content in outputs.items()}
+    auxiliary.update({path.relative_to(project).as_posix() if path.is_relative_to(project) else str(path):
+                      current_hashes[path.relative_to(project).as_posix() if path.is_relative_to(project) else str(path)]
+                      for path in external_outputs})
+    manifest_data = {'version': 1, 'source': source, 'outputs': {**auxiliary, **current_hashes},
+                     'auxiliary_outputs': sorted(auxiliary)}
+    if build_check is not None:
+        manifest_data['build_check'] = build_check
+    snapshots[manifest_file] = manifest_bytes
+    outputs[manifest_file] = json_bytes(manifest_data)
+    _require(len(outputs[manifest_file]) <= _MANIFEST_LIMIT, 'import ownership manifest exceeds resource cap')
+    staged, published = {}, []
+    try:
+        for path, content in outputs.items():
+            if snapshots[path] == content:
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+                staged[path] = Path(stream.name)
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+        for path, temporary in staged.items():
+            if path == manifest_file and build_check is not None:
+                build_check['outputs'] = {name: _signature(project / name) if not Path(name).is_absolute()
+                                           else _signature(Path(name)) for name in current_hashes}
+                manifest_content = json_bytes(manifest_data)
+                _require(len(manifest_content) <= _MANIFEST_LIMIT, 'import ownership manifest exceeds resource cap')
+                with temporary.open('wb') as stream:
+                    stream.write(manifest_content)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            _require(_read_output(path) == snapshots[path], f'output changed while importing: {path}')
+            os.replace(temporary, path)
+            published.append(path)
+    except BaseException:
+        for path in reversed(published):
+            if snapshots[path] is None:
+                path.unlink()
+            else:
+                _replace(path, snapshots[path])
+        raise
+    finally:
+        for temporary in staged.values():
+            if temporary.exists():
+                temporary.unlink()
+
+
+def _convert_map(project: Path, source: str, schema: Optional[Path], registry: Optional[Path],
+                 depfile: Optional[Path], dep_target: Optional[Path], rasterizer: Optional[Path],
+                 acknowledge_fonts: bool, options, fingerprint):
+    """Convert once, refusing modified outputs; return project-relative editor assets."""
     scene = scene_path(source)
     project = project.resolve()
-    tmx = _inside(project, project / source)
-    scene_file = _inside(project, project / scene)
-    schema, registry = schema.resolve(), registry.resolve()
+    _require((schema is None) == (registry is None), '--schema and --registry must be supplied together')
+    reader = Reader(project, rasterizer, acknowledge_fonts)
+    root, owner = reader.load(source)
+    classes, components = _contract(schema, registry) if schema is not None else ({}, {})
+    flags = _tile_flags(schema) if schema is not None else []
+    compiler = Compiler(reader, root, owner, flags)
     try:
-        classes, components = _contract(schema, registry)
-        packed, lines, tsx, tile_props, atlas, descriptor = _compile(project, source, tmx, classes, components, _tile_flags(schema))
-    except ValueError as exc:
+        packed, props, association = compiler.compile(_flag_schema(flags))
+        lines = _mapped_entities(compiler, source, classes, components)
+    except (ValueError, OverflowError, struct.error) as exc:
         raise ValueError(f'{source}: {exc}') from exc
+    stem = Path(source).with_suffix('').as_posix()
+    association_text = json_bytes(association)
     generation = hashlib.sha256(packed)
-    generation.update(tile_props)
-    digest = generation.hexdigest()[:32]
-    map_name = 'generated/' + source[:-4] + '-' + digest + '.map'
-    map_file = _inside(project, project / map_name)
-    props_file = _inside(project, project / (map_name + '.props'))
-    descriptor_text = (json.dumps(descriptor, ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode('utf-8')
-    descriptor_digest = hashlib.sha256(descriptor_text).hexdigest()[:32]
-    descriptor_name = 'generated/' + source[:-4] + '-' + descriptor_digest + '.tileset.json'
-    descriptor_file = _inside(project, project / descriptor_name)
-    native_map = scene_file.with_suffix('.map')
-    native_props = Path(str(native_map) + '.props')
-    association_text = (json.dumps({'tileset': descriptor_name}, sort_keys=True, indent=2) + '\n').encode('utf-8')
-    sidecar_file = Path(str(map_file) + '.json')
-    native_sidecar = Path(str(native_map) + '.json')
-    immutable = ((map_file, packed), (props_file, tile_props), (descriptor_file, descriptor_text))
+    generation.update(props)
+    generation.update(association_text)
+    map_name = 'generated/' + stem + '-' + generation.hexdigest()[:32] + '.map'
+    native_name = scene[:-6] + '.map'
+    native_map = _inside(project, project / native_name)
+    scene_file = _inside(project, project / scene)
+    manifest_file = _inside(project, scene_file.with_suffix('.import.json'))
+    native_props = _inside(project, Path(str(native_map) + '.props'))
+    native_sidecar = _inside(project, Path(str(native_map) + '.json'))
+    atlas = next((page['image'] for tileset in compiler.tilesets for page in tileset['descriptor']['pages']), '')
     scene_text = '\n'.join(['scene 1 Tiled', '# blit-map ' + map_name,
-                            '# blit-atlas ' + json.dumps([*atlas, source], ensure_ascii=False), *lines, '']).encode('utf-8')
-    inputs = {tmx, schema, registry}
-    if tsx is not None:
-        inputs.add(tsx)
-    outputs = {path for path, _ in immutable} | {sidecar_file, scene_file, native_map, native_props, native_sidecar}
-    _require(len(outputs) == 8 and not (outputs & inputs),
-             'generated output conflicts with another import path')
+                            '# blit-atlas ' + json.dumps([atlas, '', source], ensure_ascii=False), *lines, '']).encode('utf-8')
+    outputs = {_inside(project, project / name): content for name, content in compiler.outputs.items()}
+    outputs.update({_inside(project, project / map_name): packed,
+                    _inside(project, project / (map_name + '.props')): props,
+                    _inside(project, project / (map_name + '.json')): association_text,
+                    native_map: packed, native_props: props, native_sidecar: association_text, scene_file: scene_text})
+    mutable = {native_map, native_props, native_sidecar, scene_file}
+    inputs = set(reader.paths) | reader.host_dependencies
+    if schema is not None:
+        inputs.update((schema.resolve(), registry.resolve()))
     if depfile is not None:
         depfile = depfile.resolve()
-        _require(depfile not in inputs | outputs, 'depfile conflicts with an import path')
+        _require(depfile not in inputs | set(outputs) | {manifest_file}, 'depfile conflicts with import path')
         target = dep_target.resolve() if dep_target is not None else scene_file
-        dep_text = _dep_word(target) + ': ' + ' '.join(map(_dep_word, sorted(inputs))) + '\n'
-    # Validate every immutable asset before creating any output. A rejected
-    # import must not leave a new map behind or alter the previously published scene.
-    for path, content in immutable:
-        try:
-            existing = path.read_bytes()
-        except FileNotFoundError:
-            continue
-        _require(existing == content, f'content-addressed asset has unexpected contents: {path}')
-    for path, content in immutable:
-        _replace(path, content)
-    # Native scenes associate maps by basename. Keep the legacy content-addressed
-    # marker for SceneReader consumers, without repacking or duplicating the atlas.
-    for path, content in ((sidecar_file, association_text), (native_map, packed),
-                          (native_props, tile_props), (native_sidecar, association_text)):
-        _replace(path, content)
-    if depfile is not None:
-        _replace(depfile, dep_text.encode('utf-8'))
-    _replace(scene_file, scene_text)
+        outputs[depfile] = (_dep_word(target) + ': ' + ' '.join(map(_dep_word, sorted(inputs))) + '\n').encode('utf-8')
+        mutable.add(depfile)
+    reader.verify_inputs()
+    result = {'version': 1, 'scene': scene, 'map': native_name, 'sidecar': native_name + '.json',
+              'diagnostics': reader.diagnostics, 'dependencies': sorted(reader.relative(path) for path in reader.paths),
+              'host_dependencies': sorted(map(str, reader.host_dependencies)), 'baked_assets': reader.baker.assets}
+    build_check = {'version': 1, 'converter': fingerprint, 'options': options,
+                   'inputs': {reader.relative(path): _signature(path) for path in reader.paths},
+                   'contracts': {key: _signature(Path(options[key])) if options[key] is not None else None
+                                 for key in ('schema', 'registry')},
+                   'host': {str(path): _signature(path) for path in reader.host_dependencies}, 'result': result}
+    _publish(project, outputs, mutable, manifest_file, source, inputs,
+             (depfile,) if depfile is not None else (), build_check)
+    return result
+
+
+def import_map(project: Path, source: str, schema: Optional[Path] = None, registry: Optional[Path] = None,
+               depfile: Optional[Path] = None, dep_target: Optional[Path] = None,
+               rasterizer: Optional[Path] = None, acknowledge_fonts: bool = False, if_changed: bool = False):
+    """Use one transaction/ownership lock for manual and stat-checked builds."""
+    scene_path(source)
+    project = project.resolve()
+    _require((schema is None) == (registry is None), '--schema and --registry must be supplied together')
+    options = {key: str(path.resolve()) if path is not None else None for key, path in
+               (('schema', schema), ('registry', registry), ('depfile', depfile), ('dep_target', dep_target), ('rasterizer', rasterizer))}
+    options['acknowledge_fonts'] = acknowledge_fonts
+    generated = _inside(project, project / 'generated')
+    generated.mkdir(parents=True, exist_ok=True)
+    lock = _inside(project, generated / '.tiled-import.lock')
+    try:
+        descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        raise ValueError(f'import already running or interrupted; inspect/remove stale lock: {lock}') from None
+    try:
+        os.close(descriptor)
+        fingerprint = _converter_fingerprint()
+        if if_changed:
+            result = _unchanged_import(project, source, options, fingerprint)
+            if result is not None:
+                return result
+        return _convert_map(project, source, schema, registry, depfile, dep_target,
+                            rasterizer, acknowledge_fonts, options, fingerprint)
+    finally:
+        lock.unlink()

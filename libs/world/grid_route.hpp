@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include "../../32blit/types/size.hpp"
 
 namespace sdk {
   struct RouteCell { int x, y; };
@@ -14,13 +15,17 @@ namespace sdk {
 
   /// Resolve world pixels to a grid cell and check the integer tile center.
   /// An off-center coordinate still reports its containing cell; an outside coordinate does not.
-  inline bool centered_route_cell(int width, int height, int tile_size, double x, double y, RouteCell &cell) {
+  inline bool centered_route_cell(int width, int height, blit::Size cell_size, double x, double y, RouteCell &cell) {
     cell = {-1, -1};
-    if(tile_size <= 0) return false;
-    const double column = x / tile_size, row = y / tile_size;
+    if(cell_size.w <= 0 || cell_size.h <= 0) return false;
+    const double column = x / cell_size.w, row = y / cell_size.h;
     if(!(x >= 0 && column < width && y >= 0 && row < height)) return false;
     cell = {int(column), int(row)};
-    return x == double(cell.x) * tile_size + tile_size / 2 && y == double(cell.y) * tile_size + tile_size / 2;
+    return x == double(cell.x) * cell_size.w + cell_size.w / 2 && y == double(cell.y) * cell_size.h + cell_size.h / 2;
+  }
+
+  inline bool centered_route_cell(int width, int height, int tile_size, double x, double y, RouteCell &cell) {
+    return centered_route_cell(width, height, blit::Size(tile_size, tile_size), x, y, cell);
   }
 
   /// Validate one orthogonal chain containing every path cell. The predicate is

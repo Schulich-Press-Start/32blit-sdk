@@ -1,11 +1,13 @@
 #include "32blit.hpp"
 #include "game_scene.hpp"
+#include "scene.hpp"
 #include <cstdio>
 #ifdef BLIT_SCENE_3D
 #include "scene_3d_game.hpp"
 #endif
 
 sdk::GameScene game;
+bool effects_failed = false;
 #ifdef BLIT_SCENE_3D
 std::unique_ptr<sdk::GameScene3D> game3d;
 bool screen3d_ready = false;
@@ -31,11 +33,22 @@ void init() {
 void update(uint32_t time) {
   const auto ui = game.update_ui();
   if(!ui.activated.empty()) std::printf("ScreenUi: %.*s\n", int(ui.activated.size()), ui.activated.data());
-#ifdef BLIT_SCENE_3D
   if(ui.blocks_world) {
+    game.reset_effects_clock(time);
+#ifdef BLIT_SCENE_3D
     game3d->reset_clock(blit::now());
+#endif
     return;
   }
+  if(!game.update_effects(time)) {
+    if(!effects_failed) if(const auto *error = game.last_error())
+      std::fprintf(stderr, "Scene effects: %s: %s\n", error->file, error->message);
+    effects_failed = true;
+    game.reset_effects_clock(time);
+    return;
+  }
+  effects_failed = false;
+#ifdef BLIT_SCENE_3D
   game3d->update(time);
   if(ui.consumed) return;
   sdk::Error3D error;
@@ -66,4 +79,9 @@ void render(uint32_t time) {
   }
 #endif
   if(game.draw(time)) game.draw_ui();
+  if(effects_failed) {
+    blit::screen.pen = blit::Pen(255, 160, 100);
+    blit::screen.text("Effect edit rejected", blit::minimal_font, blit::Point(8, 8));
+    if(const auto *error = game.last_error()) blit::screen.text(error->message, blit::minimal_font, blit::Point(8, 20));
+  }
 }

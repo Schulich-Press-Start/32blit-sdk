@@ -1,6 +1,7 @@
 #pragma once
 
 #include "terrain_tiles.hpp"
+#include "../32blit/types/tile_geometry.hpp"
 
 #include <algorithm>
 #include <array>
@@ -13,14 +14,14 @@ namespace editor {
   /// A rectangle of one-based atlas tile IDs in row-major order; 0 erases.
   struct TileStamp {
     int width = 1, height = 1;
-    std::vector<uint8_t> tiles{0};
+    std::vector<blit::TileRef> tiles{0};
 
-    static TileStamp single(uint8_t tile) { return {1, 1, {tile}}; }
+    static TileStamp single(blit::TileRef tile) { return {1, 1, {tile}}; }
     bool is_single() const { return width == 1 && height == 1; }
-    uint8_t at(int x, int y) const { return tiles[size_t(y) * width + x]; }
+    blit::TileRef at(int x, int y) const { return tiles[size_t(y) * width + x]; }
     /// Tile for a map cell when the stamp repeats from the anchor in both directions.
-    uint8_t repeated(int dx, int dy) const {
-      const int x = ((dx % width) + width) % width, y = ((dy % height) + height) % height;
+    blit::TileRef repeated(int64_t dx, int64_t dy) const {
+      const int x = int(((dx % width) + width) % width), y = int(((dy % height) + height) % height);
       return at(x, y);
     }
   };
@@ -38,14 +39,14 @@ namespace editor {
     for(int y = top; y <= bottom; ++y)
       for(int x = left; x <= right; ++x) {
         const int id = y * columns + x + 1;
-        stamp.tiles.push_back(id <= count ? uint8_t(id) : 0);
+        stamp.tiles.push_back(id <= count ? blit::TileRef(id) : 0);
       }
     return stamp;
   }
 
   /// The stamp copied from a map rectangle; null transforms mean identity.
   /// Transformed cells copy their tile ID only.
-  inline TileStamp map_stamp(const uint8_t *tiles, int width, int height, int x0, int y0, int x1, int y1) {
+  inline TileStamp map_stamp(const blit::TileRef *tiles, int width, int height, int x0, int y0, int x1, int y1) {
     if(!tiles || width <= 0 || height <= 0) return {};
     const int left = std::clamp(std::min(x0, x1), 0, width - 1), right = std::clamp(std::max(x0, x1), 0, width - 1);
     const int top = std::clamp(std::min(y0, y1), 0, height - 1), bottom = std::clamp(std::max(y0, y1), 0, height - 1);
@@ -68,10 +69,10 @@ namespace editor {
 
   /// A pencil stroke repeats a multi-tile stamp on a grid that starts at the
   /// stroke's first cell, so overlapping dabs never shear a stamp apart.
-  inline void stroke_anchor(const TileStamp &stamp, int start_x, int start_y, int x, int y, int &anchor_x, int &anchor_y) {
-    const auto snap = [](int value, int start, int size) {
-      const int offset = value - start;
-      return start + (offset >= 0 ? offset / size : -((-offset + size - 1) / size)) * size;
+  inline void stroke_anchor(const TileStamp &stamp,int64_t start_x,int64_t start_y,int64_t x,int64_t y,int64_t &anchor_x,int64_t &anchor_y) {
+    const auto snap=[](int64_t value,int64_t start,int64_t size) {
+      const int64_t offset=value-start;
+      return start+(offset>=0?offset/size:-((-offset+size-1)/size))*size;
     };
     anchor_x = snap(x, start_x, stamp.width);
     anchor_y = snap(y, start_y, stamp.height);
@@ -91,7 +92,7 @@ namespace editor {
   /// Visit the four-connected region of cells matching the start cell's tile and
   /// transform, repeating the stamp from the start cell: fn(cell index, tile).
   /// Null transforms mean identity. Uses caller storage for the work queue.
-  template<class F> void visit_flood(const uint8_t *tiles, const uint8_t *transforms, int width, int height,
+  template<class F> void visit_flood(const blit::TileRef *tiles, const uint8_t *transforms, int width, int height,
                                      int start_x, int start_y, const TileStamp &stamp,
                                      std::vector<uint32_t> &queue, std::vector<uint8_t> &seen, F &&fn) {
     if(!tiles || width <= 0 || height <= 0 || start_x < 0 || start_y < 0 || start_x >= width || start_y >= height) return;
@@ -99,7 +100,7 @@ namespace editor {
     seen.assign(cells, 0);
     queue.clear();
     const size_t start = size_t(start_y) * width + start_x;
-    const uint8_t tile = tiles[start], transform = transforms ? transforms[start] : 0;
+    const blit::TileRef tile = tiles[start];const uint8_t transform = transforms ? transforms[start] : 0;
     const auto matches = [&](size_t cell) {
       return !seen[cell] && tiles[cell] == tile && (transforms ? transforms[cell] : 0) == transform;
     };
@@ -220,16 +221,16 @@ namespace editor {
   };
 
   inline TerrainDetection detect_terrain_tags(const uint8_t *rgba, int width, int height, int tile_size,
-                                              const sdk::TerrainSet &set, const std::vector<uint8_t> &cells) {
+                                              const sdk::TerrainSet &set, const std::vector<blit::TileRef> &cells) {
     TerrainDetection result;
     const int columns = tile_size > 0 ? width / tile_size : 0, rows = tile_size > 0 ? height / tile_size : 0;
     if(!rgba || columns <= 0 || rows <= 0) {
       result.error = "The tileset image has no whole tiles.";
       return result;
     }
-    const int count = std::min(columns * rows, 255);
+    const int count = columns * rows;
     struct Average { double r = 0, g = 0, b = 0; size_t opaque = 0, pixels = 0; };
-    const auto average = [&](uint8_t cell, int x0, int y0, int x1, int y1) {
+    const auto average = [&](blit::TileRef cell, int x0, int y0, int x1, int y1) {
       Average sum;
       const int left = (cell - 1) % columns * tile_size, top = (cell - 1) / columns * tile_size;
       for(int y = top + y0; y < top + y1; ++y)

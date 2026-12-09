@@ -34,7 +34,7 @@ inline uint16_t read_scene_metadata(nlohmann::json &registry, SceneMetadataTypes
     if(!registry.is_object() || registry.at("version") != 1) throw std::runtime_error("Unsupported component registry version.");
     auto &components = registry.at("components");
     if(!components.is_object() || components.size() > types.size()) throw std::runtime_error("Invalid component registry.");
-    for(const char *name : {"Camera2D", "ScreenUi", "Transform3D", "Parent3D", "Sprite3D", "Ui3D", "MeshRenderer3D", "Camera3D", "Light3D", "Motion3D",
+    for(const char *name : {"Camera2D", "ScreenUi", "Vfx2D", "ParticleEmitter2D", "Transform3D", "Parent3D", "Sprite3D", "Ui3D", "MeshRenderer3D", "Camera3D", "Light3D", "Motion3D",
                             "RigidBody3D", "Collider3D", "Velocity3D", "Joint3D", "Rope3D", "BuoyancyZone3D"}) {
         if(components.contains(name)) continue;
         if(const auto *native = sdk::find_component(name)) {

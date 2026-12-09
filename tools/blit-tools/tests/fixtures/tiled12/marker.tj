@@ -1,0 +1,1 @@
+{"type":"template","object":{"name":"Marker","point":true,"type":"Spawn","properties":[{"name":"label","type":"string","value":"inherited"},{"name":"health","type":"int","value":5}]}}

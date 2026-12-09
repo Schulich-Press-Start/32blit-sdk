@@ -6,9 +6,10 @@ build-backend = "setuptools.build_meta"
 name = "sps-blit-tools"
 version = "0.1.0"
 requires-python = ">=3.9"
+dependencies = ["Pillow>=10.4", "zstandard>=0.23", "defusedxml>=0.7.1"]
 
 [project.scripts]
 blit = "blit_tools:main"
 
 [tool.setuptools]
-py-modules = ["blit_tools", "blit_tiled", "blit_tiled_project"]
+py-modules = ["blit_tools", "blit_tiled", "blit_tiled_reader", "blit_tiled_native", "blit_tiled_bake", "blit_tiled_project"]

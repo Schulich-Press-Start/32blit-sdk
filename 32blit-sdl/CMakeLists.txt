@@ -20,6 +20,20 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
 		add_executable(blit_frame_status_tests frame_status_test.cpp)
 		target_link_libraries(blit_frame_status_tests PRIVATE GTest::gtest_main)
 		add_test(NAME Simulator.FrameStatus COMMAND blit_frame_status_tests)
+
+		add_executable(blit_fps_tests ../32blit/engine/fps_test.cpp)
+		target_compile_definitions(blit_fps_tests PRIVATE BLIT_FPS_TEST_API)
+		target_link_libraries(blit_fps_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.FrameRateCounter COMMAND blit_fps_tests)
+
+		add_executable(blit_render_timing_tests ../32blit/engine/render_timing_test.cpp)
+		target_link_libraries(blit_render_timing_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.RenderTiming COMMAND blit_render_timing_tests)
+
+		add_executable(blit_frame_rate_sdl_tests frame_rate_test.cpp)
+		target_link_libraries(blit_frame_rate_sdl_tests PRIVATE BlitHalSDL GTest::gtest_main)
+		add_test(NAME Simulator.FrameRateHUD COMMAND blit_frame_rate_sdl_tests)
+		set_tests_properties(Simulator.FrameRateHUD PROPERTIES TIMEOUT 10)
 	endif()
 endif()
 
@@ -151,14 +165,16 @@ if(SDL2_NET_DLL)
 	list(APPEND DLLS_TO_COPY ${SDL2_NET_DLL})
 endif()
 
-if(TARGET blit_input_actions_tests)
-	foreach(DLL IN LISTS DLLS_TO_COPY)
-		add_custom_command(TARGET blit_input_actions_tests POST_BUILD
-			COMMAND ${CMAKE_COMMAND} -E copy_if_different
-			"${DLL}" "$<TARGET_FILE_DIR:blit_input_actions_tests>"
-			VERBATIM)
-	endforeach()
-endif()
+foreach(TEST_TARGET blit_input_actions_tests blit_frame_rate_sdl_tests)
+	if(TARGET ${TEST_TARGET})
+		foreach(DLL IN LISTS DLLS_TO_COPY)
+			add_custom_command(TARGET ${TEST_TARGET} POST_BUILD
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different
+				"${DLL}" "$<TARGET_FILE_DIR:${TEST_TARGET}>"
+				VERBATIM)
+		endforeach()
+	endif()
+endforeach()
 
 set(DLLS_TO_COPY ${DLLS_TO_COPY} PARENT_SCOPE)
 

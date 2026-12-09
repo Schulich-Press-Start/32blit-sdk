@@ -4,6 +4,7 @@
 #else
 #include "bridge_client.hpp"
 #include "three_d_preview.hpp"
+#include "tiled_import.hpp"
 #include "../libs/game_scene/obj_import.hpp"
 #include "../libs/world/scene_text.hpp"
 #endif
@@ -16,6 +17,7 @@
 #include "sprite_assets.hpp"
 #include "tabs.hpp"
 #include "tileset_assets.hpp"
+#include "toolbar.hpp"
 #include "ui_preview.hpp"
 
 #include <SDL.h>
@@ -113,19 +115,17 @@ namespace editor {
 
       template<class Draw> void draw(const Draw &content) {
         const bool primary = primary_view();
-        if(primary) {
-          if(ImGui::Checkbox("Inspector", &primary_right_) && primary_right_) show(EntitiesPanel, true);
-          ImGui::SameLine();
-          if(ImGui::Checkbox("Project Files", &primary_bottom_) && primary_bottom_) show(FilesPanel);
-          ImGui::SameLine();
-          ImGui::TextDisabled("3D viewport-first layout");
-        }
+        auto &show_right=primary?primary_right_:secondary_right_;
+        auto &show_bottom=primary?primary_bottom_:secondary_bottom_;
+        if(ImGui::Checkbox("Scene properties",&show_right) && show_right) show(EntitiesPanel,true);
+        toolbar_next("Project Files");
+        if(ImGui::Checkbox("Project Files",&show_bottom) && show_bottom) show(FilesPanel);
         const auto pos = ImGui::GetCursorScreenPos();
         const auto size = ImGui::GetContentRegionAvail();
         const float gap = std::max(3.0f, ImGui::GetStyle().ItemSpacing.x * .5f);
         if(size.x < gap + 2 || size.y < gap + 2) return;
-        const bool right = primary ? primary_right_ : region_open(Right);
-        const bool bottom = primary ? primary_bottom_ : region_open(Bottom);
+        const bool right=(primary?primary_right_:secondary_right_) && region_open(Right);
+        const bool bottom=(primary?primary_bottom_:secondary_bottom_) && region_open(Bottom);
         auto &vertical_ratio = primary ? primary_top_ratio_ : top_ratio_;
         auto &horizontal_ratio = primary ? primary_left_ratio_ : left_ratio_;
         const float top = bottom ? split("vertical split", pos, size, ImGuiAxis_Y, gap, vertical_ratio) : size.y;
@@ -144,8 +144,8 @@ namespace editor {
       void show(PanelId index, bool focus = false) {
         panels_[index].open = panels_[index].select = true;
         if(panels_[index].region == Main) active_main_ = index;
-        else if(primary_view() && panels_[index].region == Right) primary_right_ = true;
-        else if(primary_view() && panels_[index].region == Bottom) primary_bottom_ = true;
+        else if(panels_[index].region==Right) (primary_view()?primary_right_:secondary_right_)=true;
+        else if(panels_[index].region==Bottom) (primary_view()?primary_bottom_:secondary_bottom_)=true;
         if(focus) focus_request_ = index;
       }
 
@@ -280,6 +280,7 @@ namespace editor {
       float top_ratio_ = .64f, left_ratio_ = .66f;
       PanelId active_main_ = Viewport2DPanel;
       bool primary_right_ = true, primary_bottom_ = true;
+      bool secondary_right_=true,secondary_bottom_=true;
       float primary_top_ratio_ = .82f, primary_left_ratio_ = .75f;
     };
 
@@ -314,7 +315,7 @@ namespace editor {
                (workspace_.is_open(Workspace::VfxPanel) && documents_.vfx_playing());
       }
       bool needs_poll() const {
-        return busy_ || project_.active();
+        return busy_ || project_.active() || tiled_import_.active();
       }
 #endif
 #ifdef _WIN32
@@ -333,6 +334,8 @@ namespace editor {
       void tick() {
         if(auto reply = client_.take_reply()) receive(*reply);
         project_.tick();
+        tiled_import_.tick();
+        if(const auto scene=tiled_import_.take_scene()) {documents_.refresh_files();invalidate_maps();open_scene(*scene);}
         if(project_.running() && !connected_ && !busy_ && auto_connect_ && SDL_GetTicks64() >= next_connect_) {
           next_connect_ = SDL_GetTicks64() + 750;
           connect();
@@ -360,6 +363,7 @@ namespace editor {
         workspace_.draw([this](Workspace::PanelId panel) { draw_panel(panel); });
 #ifndef __EMSCRIPTEN__
         draw_project_rename();
+        draw_import_tiled();
 #endif
         documents_.draw_dialogs();
         route_file_request();
@@ -403,10 +407,11 @@ namespace editor {
             static const std::string no_tileset;
             TilesetAssets::MapBrush brush;
             if(scene) {
-              brush.brush = scene->selected_brush();
-              brush.select_stamp = [scene](const TileStamp &stamp) { scene->select_stamp(stamp); };
-              brush.select_terrain = [scene](const sdk::TerrainSet &set, uint8_t color) { scene->select_terrain_brush(set, color); };
-              brush.refresh_terrain = [scene](const sdk::TerrainSet &set) { scene->refresh_terrain_brush(set); };
+              const auto native=scene->selected_brush();
+              brush.brush=native>0?native-scene->tileset_first_ref()+1:native;
+              brush.select_stamp=[scene](const TileStamp &stamp) {scene->select_tileset_stamp(stamp);};
+              brush.select_terrain=[scene](const sdk::TerrainSet &set,uint8_t color) {scene->select_tileset_terrain(set,color);};
+              brush.refresh_terrain=[scene](const sdk::TerrainSet &set) {scene->select_tileset_terrain(set,0,true);};
             }
             tilesets_.draw(scene ? scene->tileset_path() : no_tileset, brush,
                            [this] { documents_.refresh_files(); invalidate_maps(); },
@@ -429,6 +434,14 @@ namespace editor {
               else if(!scene->map_only()) scene->draw_objects(project_, index == Workspace::PrefabsPanel, documents_);
               else ImGui::TextDisabled("Open a scene to edit entities or prefabs.");
               ImGui::PopID();
+              if(scene->take_reveal_request()) {
+#ifndef __EMSCRIPTEN__
+                workspace_.show(scene->three_d()?Workspace::Viewport3DPanel:Workspace::Viewport2DPanel,true);
+#else
+                workspace_.show(Workspace::Viewport2DPanel,true);
+#endif
+                active_scene_=scene;focus_scene_=true;
+              }
             } else ImGui::TextDisabled("No scene open.");
             break;
 #ifndef __EMSCRIPTEN__
@@ -534,9 +547,8 @@ namespace editor {
             throw std::runtime_error("Map dimensions must be between 1 and 1024 cells.");
           if(new_tileset_.empty()) throw std::runtime_error("Import and select a tileset first.");
           blit::Map map({0, 0, new_cells_[0], new_cells_[1]});
-          map.layer_order.emplace_back("Ground");
           const auto cells = static_cast<size_t>(new_cells_[0]) * new_cells_[1];
-          map.layers.emplace("Ground", blit::MapLayer{&map, "Ground", std::vector<uint8_t>(cells), std::vector<uint8_t>(cells)});
+          map.add_layer("Ground",std::vector<blit::TileRef>(cells));
           const auto bytes = blit::write_map(map);
           if(bytes.empty()) throw std::runtime_error("Cannot serialize the new tilemap.");
           auto metadata = dest;
@@ -561,8 +573,9 @@ namespace editor {
       }
 
       void draw_new_asset(bool add) {
+        bool create = new_viewport_kind_>=0;
+        if(create) {new_map_=new_viewport_kind_==2;new_scene_3d_=new_viewport_kind_==1;new_viewport_kind_=-1;}
         if(add) ImGui::OpenPopup("New viewport file");
-        bool create = false;
         if(ImGui::BeginPopup("New viewport file")) {
           if(ImGui::MenuItem("New 2D Scene")) { new_map_ = new_scene_3d_ = false; create = true; }
 #ifndef __EMSCRIPTEN__
@@ -590,7 +603,8 @@ namespace editor {
         }
         if(ImGui::BeginPopupModal("Create viewport file", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
           ImGui::SeparatorText(new_map_ ? "New Tilemap" : new_scene_3d_ ? "New 3D Scene" : "New 2D Scene");
-          ImGui::InputTextWithHint("Path", new_map_ ? "scenes/level.map" : "scenes/level.scene", &new_asset_path_);
+          if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+          const bool enter=ImGui::InputTextWithHint("Path", new_map_ ? "scenes/level.map" : "scenes/level.scene", &new_asset_path_,ImGuiInputTextFlags_EnterReturnsTrue);
           if(new_map_) {
             ImGui::InputInt2("Width / Height (cells)", new_cells_);
             if(ImGui::BeginCombo("Tileset", new_tileset_.empty() ? "Choose a tileset" : new_tileset_.c_str())) {
@@ -601,7 +615,7 @@ namespace editor {
             if(new_tilesets_.empty()) ImGui::TextDisabled("Use Tilesets > + to import an atlas first.");
           }
           ImGui::BeginDisabled(new_asset_path_.empty() || (new_map_ && new_tileset_.empty()));
-          if(ImGui::Button("Create")) {
+          if((ImGui::Button("Create") || enter) && !new_asset_path_.empty() && (!new_map_ || !new_tileset_.empty())) {
             try { create_viewport_asset(); ImGui::CloseCurrentPopup(); }
             catch(const std::exception &e) { new_asset_error_ = e.what(); }
           }
@@ -681,7 +695,7 @@ namespace editor {
             }
             if(!open) {
               if(scene->dirty(false) || loses_map(*scene)) {
-                pending_close_ = scene.get();
+                pending_close_ = scene.get();close_error_.clear();
               } else closed = scene.get();
             }
           }
@@ -695,18 +709,31 @@ namespace editor {
         if(pending_close_) {
           if(!ImGui::IsPopupOpen("Close unsaved file?")) ImGui::OpenPopup("Close unsaved file?");
           if(ImGui::BeginPopupModal("Close unsaved file?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::TextUnformatted(pending_close_->path().c_str());
+            ImGui::TextWrapped("Closing %s would lose:",pending_close_->path().c_str());
+            if(pending_close_->dirty(false)) ImGui::BulletText("Scene: %s",pending_close_->file_path(false).c_str());
+            if(loses_map(*pending_close_)) {
+              if(pending_close_->native_map_dirty() || pending_close_->pending_map_draft()) ImGui::BulletText("Map: %s",pending_close_->file_path(true).c_str());
+              if(pending_close_->map_sidecar_dirty()) ImGui::BulletText("Map sidecar: %s.json",pending_close_->file_path(true).c_str());
+            }
+            if(pending_close_->pending_drafts()) ImGui::BulletText("%zu unapplied inspector edits",pending_close_->pending_drafts());
+            if(ImGui::Button(pending_close_->pending_drafts()||(loses_map(*pending_close_)&&pending_close_->pending_map_draft())?"Apply, Save and Close":"Save and Close")) {
+              const bool scene_ready=pending_close_->apply_drafts();
+              if(scene_ready && (!loses_map(*pending_close_) || pending_close_->apply_map_draft())) {
+                pending_close_->save_file(project_,false);
+                if(loses_map(*pending_close_)) pending_close_->save_file(project_,true);
+                if(!pending_close_->dirty(false) && !loses_map(*pending_close_)) {closed=std::exchange(pending_close_,nullptr);ImGui::CloseCurrentPopup();}
+                else close_error_=pending_close_->save_problem(pending_close_->dirty(true));
+              } else close_error_=pending_close_->save_problem(scene_ready);
+            }
             if(ImGui::Button("Discard and Close")) {
               closed = std::exchange(pending_close_, nullptr);
+              closed->discard_drafts();
               if(closed->dirty(false)) closed->revert_file(project_, false);
               if(loses_map(*closed)) closed->revert_file(project_, true);
               ImGui::CloseCurrentPopup();
             }
-            ImGui::SameLine();
-            if(ImGui::Button("Cancel")) {
-              pending_close_ = nullptr;
-              ImGui::CloseCurrentPopup();
-            }
+            if(ImGui::Button("Cancel")) {pending_close_=nullptr;ImGui::CloseCurrentPopup();}
+            if(!close_error_.empty()) ImGui::TextWrapped("%s",close_error_.c_str());
             ImGui::EndPopup();
           }
         }
@@ -731,6 +758,36 @@ namespace editor {
       }
 
 #ifndef __EMSCRIPTEN__
+      void draw_import_tiled() {
+        if(show_tiled_import_) {ImGui::OpenPopup("Import Tiled map");show_tiled_import_=false;tiled_import_error_.clear();}
+        ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize()*38,0),ImGuiCond_Appearing);
+        const auto *viewport=ImGui::GetMainViewport();
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0,0),ImVec2(viewport->WorkSize.x*.95f,viewport->WorkSize.y*.92f));
+        ImGui::SetNextWindowPos(viewport->GetWorkCenter(),ImGuiCond_Always,ImVec2(.5f,.5f));
+        if(!ImGui::BeginPopupModal("Import Tiled map",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
+        ImGui::TextWrapped("One-way host conversion to SDK-native assets. Copy the Tiled source and all external dependencies into this project first. Existing authored or modified outputs are never overwritten.");
+        ImGui::BeginDisabled(tiled_import_.active());
+        if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::InputTextWithHint("Source","maps/level.tmj or maps/level.tmx",&tiled_source_);
+        ImGui::InputText("SDK folder",&tiled_sdk_);
+        ImGui::InputText("Python executable",&tiled_python_);
+        ImGui::InputTextWithHint("Tiled renderer (optional)","Discover tmxrasterizer from installed Tiled",&tiled_rasterizer_);
+        ImGui::TextWrapped("Only text/SVG assets require the host Tiled/Qt rasterizer. Text uses this host's installed fonts; substitution cannot be verified automatically. Original metadata is retained; the SDK / browser consume PNGs, not vector graphics.");
+        ImGui::Checkbox("I acknowledge local font resolution; I will inspect baked text",&tiled_fonts_);
+        if(ImGui::Button("Convert and open native scene")) {
+          try {tiled_import_error_.clear();tiled_import_.start(project_.root(),fs::u8path(tiled_sdk_),tiled_source_,tiled_python_,tiled_rasterizer_,tiled_fonts_);}
+          catch(const std::exception &error) {tiled_import_error_=error.what();}
+        }
+        ImGui::EndDisabled();
+        if(tiled_import_.active()) ImGui::TextDisabled("Converting… keep this editor open.");
+        if(!tiled_import_error_.empty()) ImGui::TextWrapped("%s",tiled_import_error_.c_str());
+        if(!tiled_import_.message().empty()) {ImGui::BeginChild("Converter diagnostics",ImVec2(0,ImGui::GetFontSize()*10),ImGuiChildFlags_Borders);ImGui::TextWrapped("%s",tiled_import_.message().c_str());ImGui::EndChild();}
+        ImGui::TextWrapped("Browser: open converted native assets using the project ZIP workflow. Raw Tiled conversion runs only on the host.");
+        ImGui::BeginDisabled(tiled_import_.active());
+        if(ImGui::Button("Close and inspect converted scene")) ImGui::CloseCurrentPopup();
+        ImGui::EndDisabled();ImGui::EndPopup();
+      }
+
       void draw_meshes() {
         if(ImGui::SmallButton("Import OBJ...")) documents_.request_import_obj();
         if(mesh_tabs_.empty()) { ImGui::TextDisabled("Import an OBJ or open a .mesh.json from Project Files."); return; }
@@ -975,7 +1032,7 @@ namespace editor {
 
       bool draw_header(Appearance &appearance) {
 #ifndef __EMSCRIPTEN__
-        const bool can_start = !project_.active() && !connected_ && !busy_;
+        const bool can_start = !project_.active() && !connected_ && !busy_ && !tiled_import_.active();
         bool show_attach = false;
 #endif
         bool exit = false;
@@ -997,8 +1054,8 @@ namespace editor {
         const bool can_save = document ? documents_.active_dirty(document_panel) : sprite ? sprites_.active_dirty() :
           tileset ? tilesets_.active_dirty() : target && target->dirty(map);
         const bool can_save_all = has_unsaved_files();
-        const bool can_undo = sprite ? sprites_.can_history(false) : target && target->can_history(map, false);
-        const bool can_redo = sprite ? sprites_.can_history(true) : target && target->can_history(map, true);
+        const bool can_undo=document?documents_.can_history(document_panel,false):sprite?sprites_.can_history(false):tileset?tilesets_.can_history(false):target && target->can_history(map,false);
+        const bool can_redo=document?documents_.can_history(document_panel,true):sprite?sprites_.can_history(true):tileset?tilesets_.can_history(true):target && target->can_history(map,true);
         bool save = false, save_all = false, revert = false, undo = false, redo = false;
 #ifndef __EMSCRIPTEN__
         bool undo_rename = false, redo_rename = false;
@@ -1016,17 +1073,29 @@ namespace editor {
             if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && (!can_start || can_save_all))
               ImGui::SetTooltip("Save or discard your edits and stop or disconnect the game before switching projects.");
 #endif
-            new_ui = ImGui::MenuItem("New UI Layout...", nullptr, false, project_.loaded());
-            if(ImGui::MenuItem("New VFX...", nullptr, false, project_.loaded())) documents_.request_new_vfx();
+            if(ImGui::BeginMenu("New",project_.loaded())) {
+              if(ImGui::MenuItem("2D Scene...")) {new_viewport_kind_=0;workspace_.show(Workspace::Viewport2DPanel,true);}
+#ifndef __EMSCRIPTEN__
+              if(ImGui::MenuItem("3D Scene...")) {new_viewport_kind_=1;workspace_.show(Workspace::Viewport3DPanel,true);}
+#endif
+              if(ImGui::MenuItem("Tilemap...")) {new_viewport_kind_=2;workspace_.show(Workspace::Viewport2DPanel,true);}
+              new_ui=ImGui::MenuItem("UI layout...");
+              if(ImGui::MenuItem("VFX / particles...")) documents_.request_new_vfx();
+#ifndef __EMSCRIPTEN__
+              if(ImGui::MenuItem("Material...")) documents_.request_new_material();
+#endif
+              ImGui::EndMenu();
+            }
             if(ImGui::MenuItem("Import Font...", nullptr, false, project_.loaded())) documents_.request_import_font();
 #ifndef __EMSCRIPTEN__
             if(ImGui::MenuItem("Import OBJ...", nullptr, false, project_.loaded())) documents_.request_import_obj();
-            if(ImGui::MenuItem("New Material...", nullptr, false, project_.loaded())) documents_.request_new_material();
+            if(ImGui::MenuItem("Import Tiled...",nullptr,false,project_.loaded()&&!can_save_all&&!tiled_import_.active())) show_tiled_import_=true;
 #endif
             if(ImGui::MenuItem("Open File...", nullptr, false, project_.loaded())) documents_.request_open();
             const char *save_label = vfx ? "Save Effect" : audio ? "Save Audio Cues" : ui ? "Save UI Layout" :
               document ? "Save Document" : sprite ? "Save Sprite" : tileset ? "Save Tileset" : map ? "Save Map" : "Save Scene";
             if(!read_only && !mesh_preview) save = ImGui::MenuItem(save_label, "Ctrl+S", false, can_save);
+            if(target && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Save target: %s%s",target->file_path(map).c_str(),target->pending_drafts()?" · Resolve unapplied inspector edits first":"");
             save_all = ImGui::MenuItem("Save All", "Ctrl+Shift+S", false, can_save_all);
             if(!document && !read_only) revert = ImGui::MenuItem(sprite ? "Revert Sprite..." : tileset ? "Revert Tileset..." : map ? "Revert Map..." : "Revert Scene...", nullptr, false, can_save);
             bool can_change_rendering = project_.loaded() && !can_save_all;
@@ -1057,11 +1126,12 @@ namespace editor {
                   choose(profile, label.c_str());
                 }
                 ImGui::Separator();
-                ImGui::TextDisabled("Game / Preview Viewport resolution and game-frame aspect.");
+                ImGui::TextDisabled("Game / Preview saved scene resolution and game-frame aspect.");
                 ImGui::TextDisabled("Authoring raster and editor window size stay independent.");
+                ImGui::TextDisabled("Resolution is saved immediately · next player launch");
                 ImGui::EndMenu();
               }
-              ImGui::SetItemTooltip("The next Build & Run / Dev configures this size.\nPreview Viewport requires its matching generic player.");
+              ImGui::SetItemTooltip("The next Build & Run / Dev configures this size.\nPreview saved scene requires its matching generic player.");
               ImGui::Separator();
 #endif
               ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5);
@@ -1152,11 +1222,11 @@ namespace editor {
                 auto_connect_ = true;
               }
               if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("Restart Preview Viewport in the external generic player using the same saved scene.\nSave All first if you have unsaved changes.");
+                ImGui::SetTooltip("Restart Preview saved scene in the external generic player using the same saved scene.\nSave All first if you have unsaved changes.");
             } else if(project_.has_scene_preview()) {
               const auto *selected = scene_context();
               const auto &scene_path = selected && !selected->map_only() ? selected->path() : project_.scene();
-              if(ImGui::MenuItem("Preview Viewport", nullptr, false, can_start && !can_save_all)) start_game(Project::Launch::ScenePreview);
+              if(ImGui::MenuItem("Preview saved scene...", nullptr, false, can_start && !can_save_all)) start_game(Project::Launch::ScenePreview);
               if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Preview the selected saved scene %s in the external generic player.\nSave All first; no game-specific compilation or unsaved viewport changes.\n%s", scene_path.c_str(),
                   project_.scene_preview_prerequisite().empty() ? "Uses the project's selected game/preview 3D profile." : project_.scene_preview_prerequisite().c_str());
@@ -1190,6 +1260,14 @@ namespace editor {
 #endif
           ImGui::EndMenuBar();
         }
+#ifndef __EMSCRIPTEN__
+        if(project_.has_scene_preview()) {
+          const auto *selected=scene_context();
+          const auto &path=selected&&!selected->map_only()?selected->path():project_.scene();
+          ImGui::TextDisabled("%s",can_save_all?"Save / resolve inspector edits first · external generic player":"Saved scene → external generic player");
+          ImGui::SetItemTooltip("%s · Authoring preview does not run game-specific C++.",path.c_str());
+        }
+#endif
         if(render_settings_error) ImGui::OpenPopup("Project Rendering Conflict");
         if(ImGui::BeginPopupModal("Project Rendering Conflict", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
           ImGui::TextWrapped("%s", render_settings_error_.c_str());
@@ -1216,7 +1294,9 @@ namespace editor {
           } else target->save_file(project_, map);
         }
         if(undo || redo) {
-          if(sprite) sprites_.history(redo);
+          if(document) documents_.history(document_panel,redo);
+          else if(sprite) sprites_.history(redo);
+          else if(tileset) tilesets_.history(redo);
           else target->history(map, redo);
         }
 #ifndef __EMSCRIPTEN__
@@ -1586,6 +1666,11 @@ namespace editor {
       MapDocuments maps_;
 #ifndef __EMSCRIPTEN__
       ThreeDPreviewContext three_d_;
+      TiledImport tiled_import_;
+      bool show_tiled_import_=false;
+      std::string tiled_source_,tiled_sdk_=BLIT_EDITOR_SOURCE_SDK,tiled_python_="python",tiled_import_error_;
+      std::string tiled_rasterizer_;
+      bool tiled_fonts_=false;
       std::vector<std::string> mesh_tabs_;
       std::string active_mesh_, mesh_notice_;
 #endif
@@ -1602,6 +1687,8 @@ namespace editor {
       ScenePreview *active_scene_ = nullptr, *pending_close_ = nullptr;
       ScenePreview *revert_view_ = nullptr;
       std::string revert_path_;
+      std::string close_error_;
+      int new_viewport_kind_=-1;
       bool revert_map_ = false, revert_sprite_ = false;
       bool focus_scene_ = false;
       bool new_map_ = false;

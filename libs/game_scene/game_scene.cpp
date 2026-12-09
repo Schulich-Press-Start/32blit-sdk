@@ -34,6 +34,9 @@
 #include "game_scene.hpp"
 #include "motion_interpolation.hpp"
 #include "project_assets.hpp"
+#include "map_compositor.hpp"
+#include "native_map_association.hpp"
+#include "vfx.hpp"
 #include "map_solidity.hpp"
 #include "scene_text.hpp"
 #include "sprite_preloads.hpp"
@@ -112,16 +115,20 @@ namespace sdk {
 
 
     struct Art {
-      explicit Art(std::shared_ptr<ProjectAssets> assets) : assets(std::move(assets)) {}
+      Art(std::shared_ptr<ProjectAssets> assets, SceneLimits limits) : assets(std::move(assets)), source_limits(limits) {}
       std::shared_ptr<ProjectAssets> assets;
-      std::vector<std::shared_ptr<ImageAsset>> images;
+      SceneLimits source_limits;
+      std::vector<std::shared_ptr<const std::string>> map_sources;
       std::map<std::string, std::shared_ptr<const SpriteAsset>, std::less<>> sprites;
-      std::unique_ptr<blit::Map> map;
-      std::vector<blit::MapLayer *> layers;
-      TilesetDescriptor::Properties tile_properties;
-      std::vector<bool> solid_cells;
-      std::vector<TileAnimation> tile_animations;
-      blit::Surface *atlas = nullptr;
+      struct EffectAsset {
+        std::shared_ptr<const VfxAsset> asset;
+      };
+      std::map<std::string, EffectAsset, std::less<>> effects;
+      std::shared_ptr<const NativeMapAsset> native_map;
+      const blit::Map *map = nullptr;
+      std::vector<const blit::MapLayer *> layers;
+      MapCompositor compositor;
+      bool has_solidity = false;
       ScreenUiStack screen_ui;
       struct Neighbor {
         std::string scene;
@@ -130,83 +137,44 @@ namespace sdk {
       };
       std::array<Neighbor, 4> neighbors;
 
-      bool tile_has_property(size_t index, const TilesetDescriptor::Assignments *flag) const {
-        if(!flag) return false;
-        for(const auto *layer : layers)
-          if((*flag)[layer->tiles[index]]) return true;
-        return false;
+      bool tile_has_property(blit::Point cell, std::string_view property) const {
+        return native_map && native_map->tile_has_property(cell, property);
       }
 
-      const TilesetDescriptor::Assignments *tile_property(std::string_view name) const {
-        const auto found = tile_properties.find(name);
-        return found == tile_properties.end() ? nullptr : &found->second;
+      bool tile_is_solid(blit::Point cell) const { return tile_has_property(cell, "solid"); }
+
+      std::string_view scene_text(std::string_view path) {
+        auto source = assets->text(path, 1024 * 1024);
+        for(const auto &loaded : map_sources) if(loaded == source) return *loaded;
+        map_sources.push_back(std::move(source));
+        return *map_sources.back();
       }
 
-      bool tile_is_solid(size_t index) const { return !solid_cells.empty() && solid_cells[index]; }
-
-      blit::Surface &image(const fs::path &, const std::string &name, int color_key = -1) {
-        auto resource = assets->image(name, color_key);
-        for(const auto &loaded : images) if(loaded == resource) return loaded->surface;
-        images.push_back(std::move(resource));
-        return images.back()->surface;
-      }
-
-      void load_map(const fs::path &root, const char *scene, Art *image_cache = nullptr) {
-        const auto name = fs::u8path(scene).replace_extension(".map").generic_u8string();
-        const auto &path = assets->path(name);
-        if(!fs::exists(fs::symlink_status(path))) return;
-        const auto bytes = assets->text(name);
-        map = blit::load_tiled_map(reinterpret_cast<const uint8_t *>(bytes->data()), bytes->size());
-        if(!map) throw FileError(name, "Invalid native tilemap; expected a BTMP v1 or v2 file.");
-        const auto sidecar = name + ".json";
-        const auto association_resource = assets->json(sidecar);
-        const auto &association = *association_resource;
-        MapSolidity overrides;
-        if(const char *error = read_map_solidity(association, map->bounds.w, map->bounds.h, overrides))
-          throw FileError(sidecar, error);
-        const auto &descriptor = path_field(association, "tileset", sidecar);
-        constexpr std::string_view suffix = ".tileset.json";
-        if(descriptor.size() <= suffix.size() || descriptor.compare(descriptor.size() - suffix.size(), suffix.size(), suffix) != 0)
-          throw FileError(sidecar, "The tileset path must name a .tileset.json descriptor.");
-        TilesetDescriptor tileset;
-        if(const char *error = read_tileset_descriptor(*assets->json(descriptor), tileset)) throw FileError(descriptor, error);
-        int key = -1;
-        if(!tileset.transparent.empty()) {
-          const auto &text = tileset.transparent;
-          const auto end = text.data() + text.size();
-          const auto parsed = std::from_chars(text.data(), end, key, 16);
-          if(text.size() != 6 || parsed.ec != std::errc{} || parsed.ptr != end || key < 0)
-            throw FileError(descriptor, "Expected six hexadecimal digits for transparent RGB.");
+      void load_map(const fs::path &root, const char *scene, Art *image_cache = nullptr, const SceneDocument *document = nullptr) {
+        std::unique_ptr<SceneDocument> parsed;
+        if(!document) {
+          parsed = std::make_unique<SceneDocument>(source_limits);
+          SceneReader reader{this, [](void *context, std::string_view path, std::string_view &text) {
+            text = static_cast<Art *>(context)->scene_text(path); return true;
+          }, nullptr, nullptr};
+          SceneError error;
+          if(!read_scene_file(*parsed, scene, reader, error)) throw FileError(error.file, error.message, error.line);
+          document = parsed.get();
         }
-        atlas = &(image_cache ? *image_cache : *this).image(root, tileset.image, key);
-        const int count = blit::atlas_tile_count(atlas->bounds.w, atlas->bounds.h, tileset.tile_size);
-        if(!count || !map->set_tile_size(tileset.tile_size))
-          throw FileError(descriptor, "Tile size must fit the map and divide the PNG into at most 256 square cells.");
-        if(!tile_animations_fit_atlas(tileset.animations, count))
-          throw FileError(descriptor, "A tile animation uses a cell outside the PNG atlas.");
-        if(!terrain_tiles_fit_atlas(tileset.terrains, count))
-          throw FileError(descriptor, "A terrain assignment uses a cell outside the PNG atlas.");
+        const auto name = native_scene_map(*document, [&](std::string_view path) -> std::string_view {
+          return scene_text(path);
+        }, [&](std::string_view name) { return fs::exists(assets->path(name)); });
+        if(name.empty()) return;
+        native_map = assets->tilemap(name);
+        map = native_map->map.get();
+        compositor.prepare(native_map);
         layers.reserve(map->layer_order.size());
-        for(const auto &layer_name : map->layer_order) {
-          auto &layer = map->layers.at(layer_name);
-          if(std::any_of(layer.tiles.begin(), layer.tiles.end(), [count](uint8_t id) { return id > count; }))
-            throw FileError(name, "Layer '" + layer_name + "' uses a tile outside its atlas.");
-          layers.push_back(&layer);
-        }
-        tile_properties = std::move(tileset.properties);
-        tile_animations = std::move(tileset.animations);
-        const auto *solid = tile_property("solid");
-        const bool inherits_solid = solid && solid->any();
-        if(inherits_solid || std::find(overrides.begin(), overrides.end(), SolidOverride::Solid) != overrides.end()) {
-          const size_t cells = size_t(map->bounds.w) * map->bounds.h;
-          solid_cells.resize(cells);
-          for(size_t i = 0; i < cells; ++i) {
-            const auto value = solid_override_at(overrides, i);
-            solid_cells[i] = value == SolidOverride::Solid ||
-                             (value == SolidOverride::Inherit && inherits_solid && tile_has_property(i, solid));
-          }
-        }
-        if(!image_cache) load_neighbors(root, scene, association, sidecar);
+        for(const auto &key : map->layer_order) layers.push_back(&map->layers.at(key));
+        const auto solid = native_map->properties.find("solid");
+        has_solidity = (solid != native_map->properties.end() && solid->second.any()) ||
+          std::any_of(native_map->solid_overrides.begin(), native_map->solid_overrides.end(), [](const auto &entry) { return entry.second; });
+        const auto sidecar = name + ".json";
+        if(!image_cache && fs::exists(assets->path(sidecar))) load_neighbors(root, scene, *assets->json(sidecar), sidecar);
       }
 
       void load_neighbors(const fs::path &root, std::string_view scene, const nlohmann::json &association,
@@ -214,6 +182,8 @@ namespace sdk {
         const auto connections = association.find("connections");
         if(connections == association.end()) return;
         if(!connections->is_object()) throw FileError(sidecar, "Expected connections keyed by north, south, west or east.");
+        if(map->infinite || map->projection.kind != blit::MapProjectionKind::Orthogonal || map->bounds.x || map->bounds.y || map->projection.origin.x || map->projection.origin.y)
+          throw FileError(sidecar, "Edge connections require finite, zero-origin orthogonal maps; use marker travel for projected or sparse maps.");
         const auto size = map->pixel_size();
         constexpr std::array<std::string_view, 4> sides{"west", "east", "north", "south"};
         for(auto link = connections->begin(); link != connections->end(); ++link) {
@@ -235,9 +205,12 @@ namespace sdk {
               throw FileError(sidecar, "Connection offset_px must be an integer from -65535 to 65535.");
             offset = field->get<int>();
           }
-          neighbor.art = std::make_unique<Art>(assets);
+          neighbor.art = std::make_unique<Art>(assets, source_limits);
           neighbor.art->load_map(root, neighbor.scene.c_str(), this);
           if(!neighbor.art->map) throw FileError(sidecar, "Connected scene needs a tilemap.");
+          if(neighbor.art->map->infinite || neighbor.art->map->projection.kind != blit::MapProjectionKind::Orthogonal ||
+             neighbor.art->map->bounds.x || neighbor.art->map->bounds.y || neighbor.art->map->projection.origin.x || neighbor.art->map->projection.origin.y)
+            throw FileError(sidecar, "Connected maps must use finite, zero-origin orthogonal geometry.");
           const auto other = neighbor.art->map->pixel_size();
           const bool horizontal = index < 2;
           const int along = horizontal ? size.h : size.w, other_along = horizontal ? other.h : other.w;
@@ -292,33 +265,59 @@ namespace sdk {
           if(!object.prefab) resolve(object, !doc.snapshot() && *object.base ? prefabs.at(object.base) : Selection{});
       }
 
+      void load_effects(const SceneDocument &doc) {
+        const auto load_type = [&](const ComponentInfo &type) {
+          const auto resolve = [&](const SceneObject &object, std::string_view selected) {
+            for(auto c = object.first_component; c != scene_end; c = doc.component(c).next) {
+              const auto &component = doc.component(c);
+              if(component.type != type.id) continue;
+              for(auto f = component.first_field; f != scene_end; f = doc.field(f).next) {
+                const auto &field = doc.field(f);
+                if(std::strcmp(type.fields[field.field].name, "asset") == 0) selected = field.value;
+              }
+            }
+            if(!selected.empty()) {
+              auto found = effects.find(selected);
+              if(found == effects.end()) {
+                std::string error;
+                auto asset = Vfx::prepare(selected, assets, error);
+                if(!asset) throw FileError(selected, error);
+                found = effects.emplace(std::string(selected), EffectAsset{std::move(asset)}).first;
+              }
+            }
+            return selected;
+          };
+          std::map<std::string_view, std::string_view> prefabs;
+          for(const auto &object : doc.objects()) if(object.prefab) prefabs.emplace(object.key, resolve(object, {}));
+          for(const auto &object : doc.objects()) if(!object.prefab)
+            resolve(object, !doc.snapshot() && *object.base ? prefabs.at(object.base) : std::string_view{});
+        };
+        load_type(*component_info<ParticleEmitter2D>());
+        load_type(*component_info<Vfx2D>());
+      }
+
       size_t memory_size() const {
         std::unordered_set<const ImageAsset *> charged_images;
         return memory_size(charged_images);
       }
 
       size_t memory_size(std::unordered_set<const ImageAsset *> &charged_images) const {
-        size_t bytes = sizeof(*this) + images.capacity() * sizeof(images.front()) + layers.capacity() * sizeof(layers.front()) +
-                     screen_ui.memory_size();
+        size_t bytes = sizeof(*this) + layers.capacity() * sizeof(layers.front()) + compositor.memory_size() + screen_ui.memory_size();
+        bytes += map_sources.capacity() * sizeof(map_sources.front());
+        for(const auto &source : map_sources) bytes += ProjectAssets::byte_cost(source);
         auto charge_image = [&](const ImageAsset *image) {
           if(image && charged_images.insert(image).second) bytes += image->byte_cost;
         };
-        for(const auto &image : images) charge_image(image.get());
         for(const auto &[name, sprite] : sprites) {
           bytes += name.capacity() + sizeof(decltype(sprites)::value_type) + 64 + sprite->byte_cost;
           charge_image(sprite->image.get());
         }
-        if(map) {
-          bytes += sizeof(blit::Map) + map->flags.capacity() + (solid_cells.capacity() + 7) / 8;
-          bytes += map->layer_order.capacity() * sizeof(std::string);
-          for(const auto &name : map->layer_order) bytes += name.capacity() + 1;
-          for(const auto &[name, layer] : map->layers)
-            bytes += sizeof(blit::MapLayer) + 96 + name.capacity() + 1 + layer.name.capacity() + 1 +
-                     layer.tiles.capacity() + layer.transforms.capacity();
+        if(native_map) {
+          bytes += native_map->byte_cost;
+          for(const auto &image : native_map->images) charge_image(image.get());
         }
-        bytes += tile_animations.capacity() * sizeof(TileAnimation);
-        for(const auto &clip : tile_animations) bytes += sizeof(clip) + clip.name.capacity() + clip.frames.capacity() * sizeof(clip.frames.front());
-        for(const auto &[name, property] : tile_properties) bytes += sizeof(property) + 96 + name.capacity();
+        for(const auto &[name, effect] : effects)
+          bytes += name.capacity() + sizeof(decltype(effects)::value_type) + 64 + Vfx::asset_byte_cost(effect.asset);
         for(const auto &neighbor : neighbors)
           if(neighbor.art) bytes += neighbor.scene.capacity() + neighbor.art->memory_size(charged_images);
         return bytes;
@@ -329,10 +328,10 @@ namespace sdk {
     // Use the same float boundaries as the tile Box passed to sweep_box.
     struct TileSweepAxis {
       double lo, hi, velocity;
-      int size, count;
+      int size, count, origin = 0;
 
       int cell(int index) const { return velocity < 0 ? count - 1 - index : index; }
-      float edge(int index) const { return float(index * size); }
+      float edge(int index) const { return float((double(index) + origin) * size); }
 
       double entry(int index) const {
         if(velocity > 0) return (edge(index) - hi) / velocity;
@@ -362,8 +361,8 @@ namespace sdk {
     SceneLimits limits_for(uint16_t capacity, bool three_d) {
       SceneLimits limits;
       limits.objects = std::max<uint32_t>(limits.objects, capacity);
-      limits.components = std::max(limits.components, capacity * (three_d ? 18u : 6u));
-      limits.fields = std::max(limits.fields, capacity * (three_d ? 129u : 22u));
+      limits.components = std::max(limits.components, capacity * (three_d ? 20u : 8u));
+      limits.fields = std::max(limits.fields, capacity * (three_d ? 136u : 29u));
       return limits;
     }
 
@@ -449,10 +448,12 @@ namespace sdk {
       }
     };
 
+    enum class DrawKind : uint8_t { Map, Sprite, Particles, Vfx };
     struct DrawItem {
       int32_t layer;
       uint32_t sequence;
       Entity sprite; // Invalid for tiles; their sequence is the map layer index.
+      DrawKind kind = DrawKind::Sprite;
 
       bool operator<(const DrawItem &other) const {
         return layer != other.layer ? layer > other.layer : sequence < other.sequence;
@@ -466,10 +467,33 @@ namespace sdk {
     ComponentPool<BoxCollider2D> colliders;
     ComponentPool<Camera2D> cameras;
     ComponentPool<ScreenUi> screen_uis;
+    ComponentPool<ParticleEmitter2D> emitters;
+    ComponentPool<Vfx2D> effects;
     SceneRuntime scenes;
     std::vector<uint32_t> placed_generation; // distinguish placed entities from runtime additions
     GameScene &owner;
     std::vector<DrawItem> draw_items;
+    struct EffectSlot {
+      Vfx playback;
+      Entity entity{};
+      DrawKind kind = DrawKind::Vfx;
+    };
+    struct EffectBinding {
+      const Art::EffectAsset *asset = nullptr;
+      uint32_t generation = 0, seed = 1;
+      uint16_t slot = UINT16_MAX;
+      bool requested = false, start = false;
+    };
+    struct EffectPlayback {
+      std::unique_ptr<EffectSlot[]> slots;
+      std::vector<EffectBinding> emitter_bindings, effect_bindings;
+      size_t bytes = 0;
+      uint16_t capacity = 0;
+      uint32_t clock = 0, wall = 0;
+      bool clock_ready = false;
+    };
+    std::unique_ptr<EffectPlayback> effect_playback, staged_effect_playback;
+    bool effects_error = false;
     fs::path root;
     std::shared_ptr<ProjectAssets> assets;
     std::shared_ptr<const Json> manifest_data;
@@ -503,6 +527,7 @@ namespace sdk {
     explicit Player(GameScene &game) : names(game.world, game.world.capacity()), transforms(game.world, game.world.capacity()),
       sprites(game.world, game.world.capacity()), colliders(game.world, game.world.capacity()),
       cameras(game.world, game.world.capacity()), screen_uis(game.world, game.world.capacity()),
+      emitters(game.world, game.world.capacity()), effects(game.world, game.world.capacity()),
       scenes(game.world, limits_for(game.world.capacity(), game.load_hooks_.three_d), {this, read, finish, prepare, prepare_restore}),
       placed_generation(game.world.capacity()), owner(game) {}
 
@@ -534,12 +559,181 @@ namespace sdk {
       previous_generation.reset();
     }
 
+    void validate_effect_demand(const SceneDocument &doc) const {
+      size_t count = 0;
+      for(const auto &object : doc.objects()) {
+        if(object.prefab) continue;
+        for(const auto *type : {component_info<ParticleEmitter2D>(), component_info<Vfx2D>()}) {
+          std::string_view path;
+          bool has_transform = false;
+          Transform2D position;
+          bool enabled = true;
+          const auto apply = [&](const SceneObject &value) {
+            for(auto c = value.first_component; c != scene_end; c = doc.component(c).next) {
+              const auto &component = doc.component(c);
+              if(component.type == component_info<Transform2D>()->id) {
+                has_transform = true;
+                for(auto f = component.first_field; f != scene_end; f = doc.field(f).next) {
+                  const auto &field = doc.field(f);
+                  const auto offset = component_info<Transform2D>()->fields[field.field].offset;
+                  if(offset == offsetof(Transform2D, x)) parse_value(FieldType::Float, field.value, &position.x);
+                  else if(offset == offsetof(Transform2D, y)) parse_value(FieldType::Float, field.value, &position.y);
+                }
+              }
+              if(component.type != type->id) continue;
+              for(auto f = component.first_field; f != scene_end; f = doc.field(f).next) {
+                const auto &field = doc.field(f);
+                if(std::strcmp(type->fields[field.field].name, "asset") == 0) path = field.value;
+                else if(std::strcmp(type->fields[field.field].name, "emitting") == 0 || std::strcmp(type->fields[field.field].name, "playing") == 0)
+                  parse_value(FieldType::Bool, field.value, &enabled);
+              }
+            }
+          };
+          if(!doc.snapshot() && *object.base)
+            for(const auto &base : doc.objects()) if(base.prefab && std::strcmp(base.key, object.base) == 0) { apply(base); break; }
+          apply(object);
+          if(!path.empty()) {
+            if(!has_transform) throw FileError(doc.sources()[object.source].path, "Authored effects require Transform2D on the same entity.", object.line);
+            blit::MapProjectionPoint origin(position.x, position.y);
+            if(staged->map) origin = staged->map->logical_to_world_precise(origin);
+            if(!std::isfinite(origin.x) || !std::isfinite(origin.y) || origin.x < double(INT32_MIN) || origin.x >= double(INT32_MAX) + 1 || origin.y < double(INT32_MIN) || origin.y >= double(INT32_MAX) + 1)
+              throw FileError(doc.sources()[object.source].path, "Effect Transform2D exceeds projected pixel coordinates.", object.line);
+          }
+          if(!path.empty() && enabled) ++count;
+        }
+      }
+      if(count > owner.effect_limits_.playback_slots)
+        throw FileError(doc.sources().front().path, "Authored effects exceed EffectLimits.playback_slots; increase the limit before loading.");
+    }
+
+    std::unique_ptr<EffectPlayback> prepare_effect_playback(const Art &art) {
+      if(art.effects.empty()) return {};
+      auto playback = std::make_unique<EffectPlayback>();
+      playback->capacity = owner.effect_limits_.playback_slots;
+      playback->emitter_bindings.resize(owner.world.capacity());
+      playback->effect_bindings.resize(owner.world.capacity());
+      const size_t fixed_bytes = sizeof(EffectPlayback) +
+        (playback->emitter_bindings.capacity() + playback->effect_bindings.capacity()) * sizeof(EffectBinding);
+      std::vector<std::shared_ptr<const VfxAsset>> catalogue;
+      catalogue.reserve(art.effects.size());
+      for(const auto &[path, effect] : art.effects) catalogue.push_back(effect.asset);
+      const size_t slot_bytes = sizeof(EffectSlot) + Vfx::reserve_byte_cost(catalogue);
+      if(fixed_bytes > owner.effect_limits_.bytes || (playback->capacity && slot_bytes > (owner.effect_limits_.bytes - fixed_bytes) / playback->capacity))
+        throw FileError({}, "Effect pool exceeds EffectLimits.bytes; reduce playback slots/capacities or increase the byte limit.");
+      playback->bytes = fixed_bytes;
+      playback->slots = std::make_unique<EffectSlot[]>(playback->capacity);
+      for(uint16_t i = 0; i < playback->capacity; ++i) {
+        if(!playback->slots[i].playback.reserve(catalogue)) throw FileError({}, playback->slots[i].playback.last_error());
+        playback->bytes += sizeof(EffectSlot) + playback->slots[i].playback.playback_byte_cost();
+        if(playback->bytes > owner.effect_limits_.bytes) throw FileError({}, "Effect pool exceeds EffectLimits.bytes.");
+      }
+      return playback;
+    }
+
+    const EffectSlot *effect_slot(Entity entity, DrawKind kind) const {
+      if(!effect_playback) return nullptr;
+      const auto &bindings = kind == DrawKind::Particles ? effect_playback->emitter_bindings : effect_playback->effect_bindings;
+      const auto index = bindings[entity.index()].slot;
+      if(index == UINT16_MAX) return nullptr;
+      const auto &slot = effect_playback->slots[index];
+      return slot.entity.generation() == entity.generation() ? &slot : nullptr;
+    }
+
+    bool update_effects(uint32_t time) {
+      if(!active) return true;
+      const auto fail = [&](std::string_view path, std::string_view reason) {
+        effects_error = true;
+        return detail::scene_error(diagnostic, path, 0, reason);
+      };
+      struct Input { const char *path = nullptr; const Transform2D *position = nullptr; bool requested = false; uint32_t seed = 1; };
+      const auto input = [&](Entity entity, DrawKind kind) {
+        Input value;
+        value.position = transforms.get(entity);
+        if(kind == DrawKind::Particles) {
+          if(const auto *component = emitters.get(entity)) { value.path = component->asset; value.requested = component->emitting; value.seed = component->seed; }
+        } else if(const auto *component = effects.get(entity)) { value.path = component->asset; value.requested = component->playing; }
+        return value;
+      };
+      const uint32_t candidate_clock = effect_playback ? effect_playback->clock +
+        (effect_playback->clock_ready ? time - effect_playback->wall : 0) : 0;
+      size_t demand = 0;
+      for(uint16_t i = 0; i < owner.world.capacity(); ++i) for(auto kind : {DrawKind::Particles, DrawKind::Vfx}) {
+        const auto entity = owner.world.entity_at(i);
+        const auto value = input(entity, kind);
+        if(!value.path || !*value.path) continue;
+        if(!value.position) return fail(value.path, "Authored effects require Transform2D on the same entity.");
+        const auto found = active->effects.find(value.path);
+        if(found == active->effects.end() || !effect_playback) return fail(value.path, "Effect asset was not prepared by this scene/prefab catalogue; reload to prepare the edit.");
+        auto &clock = *effect_playback;
+        const auto &binding = (kind == DrawKind::Particles ? clock.emitter_bindings : clock.effect_bindings)[i];
+        const bool same = binding.generation == entity.generation() && binding.asset == &found->second && binding.seed == value.seed;
+        const bool start = value.requested && (!same || !binding.requested);
+        const bool continuing = same && binding.slot != UINT16_MAX && clock.slots[binding.slot].playback.playing_at(candidate_clock) &&
+          (kind == DrawKind::Particles || value.requested);
+        if((start || continuing) && ++demand > clock.capacity) return fail({}, "Effect playback slots exhausted; undo the edit or reload with a larger EffectLimits budget.");
+        if(clock.capacity && !clock.slots[0].playback.can_load(found->second.asset)) return fail(value.path, "Effect asset exceeds the prepared playback slot; reload with sufficient capacity.");
+        blit::MapProjectionPoint origin(value.position->x, value.position->y);
+        if(active->map) origin = active->map->logical_to_world_precise(origin);
+        if(!std::isfinite(origin.x) || !std::isfinite(origin.y) || origin.x < double(INT32_MIN) || origin.x >= double(INT32_MAX) + 1 || origin.y < double(INT32_MIN) || origin.y >= double(INT32_MAX) + 1)
+          return fail(value.path, "Effect Transform2D cannot be represented in projected pixel coordinates.");
+      }
+      if(effects_error) { diagnostic = {}; effects_error = false; }
+      if(!effect_playback) return true;
+      auto &clock = *effect_playback;
+      clock.clock = candidate_clock;
+      clock.wall = time; clock.clock_ready = true;
+      const auto origin = [&](const Transform2D &position) {
+        blit::MapProjectionPoint point(position.x, position.y);
+        if(active->map) point = active->map->logical_to_world_precise(point);
+        return blit::Point(int(std::floor(point.x)), int(std::floor(point.y)));
+      };
+      const auto release = [&](EffectBinding &binding) {
+        if(binding.slot == UINT16_MAX) return;
+        auto &slot = clock.slots[binding.slot];
+        slot.playback.stop(); slot.entity = {}; binding.slot = UINT16_MAX;
+      };
+      // Retire stopped/expired players before assigning new starts. Idle components
+      // keep only a small trigger latch, never a particle pool or active slot.
+      for(uint16_t i = 0; i < owner.world.capacity(); ++i) for(auto kind : {DrawKind::Particles, DrawKind::Vfx}) {
+        auto &binding = (kind == DrawKind::Particles ? clock.emitter_bindings : clock.effect_bindings)[i];
+        const auto entity = owner.world.entity_at(i);
+        const auto value = input(entity, kind);
+        const auto *asset = value.path && *value.path && value.position ? &active->effects.find(value.path)->second : nullptr;
+        const bool same = entity && binding.generation == entity.generation() && binding.asset == asset && binding.seed == value.seed;
+        binding.start = asset && value.requested && (!same || !binding.requested);
+        if(!same || !asset || binding.start || (kind == DrawKind::Vfx && !value.requested)) release(binding);
+        if(binding.slot != UINT16_MAX) {
+          auto &player = clock.slots[binding.slot].playback;
+          if(kind == DrawKind::Particles && !value.requested && binding.requested) player.stop_emitting();
+          player.set_origin(origin(*value.position)); player.update(clock.clock);
+          if(!player.playing()) release(binding);
+        }
+        binding.asset = asset; binding.generation = entity ? entity.generation() : 0;
+        binding.seed = value.seed; binding.requested = asset && value.requested;
+      }
+      for(uint16_t i = 0; i < owner.world.capacity(); ++i) for(auto kind : {DrawKind::Particles, DrawKind::Vfx}) {
+        auto &binding = (kind == DrawKind::Particles ? clock.emitter_bindings : clock.effect_bindings)[i];
+        if(!binding.start) continue;
+        uint16_t index = 0;
+        while(clock.slots[index].entity) ++index; // preflight bounded all simultaneous starts
+        auto &slot = clock.slots[index];
+        slot.entity = owner.world.entity_at(i); slot.kind = kind; binding.slot = index;
+        if(!slot.playback.load(binding.asset->asset)) std::terminate();
+        const auto position = origin(*transforms.get(slot.entity));
+        slot.playback.start(clock.clock, position, binding.seed);
+        binding.start = false;
+      }
+      return true;
+    }
+
     std::shared_ptr<Art> prepare_art(const SceneDocument &doc, const SceneDocument *catalogue = nullptr) {
-      auto art = std::make_shared<Art>(assets);
+      auto art = std::make_shared<Art>(assets, limits_for(owner.world.capacity(), owner.load_hooks_.three_d));
       const std::string_view scene = doc.snapshot() ? doc.snapshot_source() : doc.sources().front().path;
-      if(!scene.empty()) art->load_map(root, std::string(scene).c_str());
+      if(!scene.empty()) art->load_map(root, std::string(scene).c_str(), nullptr, catalogue ? catalogue : &doc);
       if(catalogue && !catalogue->sources().empty()) art->load_sprites(root, *catalogue);
       art->load_sprites(root, doc);
+      if(catalogue && !catalogue->sources().empty()) art->load_effects(*catalogue);
+      art->load_effects(doc);
       if(!scene.empty()) {
         if(const auto found = preloads.find(assets->path(scene)); found != preloads.end())
           art->load_sprite_preloads(found->second);
@@ -609,6 +803,7 @@ namespace sdk {
       }
       try {
         p.staged = p.cached_art ? p.cached_art : p.prepare_art(doc, catalogue);
+        p.validate_effect_demand(doc);
         std::shared_ptr<const void> retained;
         size_t resource_bytes = 0;
         const auto &hooks = p.owner.load_hooks_;
@@ -619,7 +814,8 @@ namespace sdk {
           }
         } else {
           // Reserve all fallible draw storage before the World transaction.
-          p.draw_items.reserve(p.sprites.capacity() + p.staged->layers.size());
+          p.draw_items.reserve(size_t(p.owner.world.capacity()) * 3 + p.staged->layers.size());
+          p.staged_effect_playback = p.prepare_effect_playback(*p.staged);
           p.hook_prepared = true;
           const bool prepared = catalogue && hooks.prepare_restore ?
             hooks.prepare_restore(hooks.context, doc, *catalogue, p.assets, error) :
@@ -664,9 +860,11 @@ namespace sdk {
       p.sources.clear();
       if(success) {
         p.active.swap(p.staged);
+        p.effect_playback.swap(p.staged_effect_playback);
         p.retain_pending();
       } else p.pending_cache.clear();
       p.staged.reset();
+      p.staged_effect_playback.reset();
       p.cached_art.reset();
       p.cached_resources.reset();
       p.finish_generation(success);
@@ -680,6 +878,7 @@ namespace sdk {
       }
       if(success && p.on_loaded) p.on_loaded();
       if(success) p.owner.reset_render_interpolation();
+      if(success) p.owner.update_effects(blit::now());
     }
   };
 
@@ -887,13 +1086,14 @@ namespace sdk {
       const double right = left + shape->width, bottom = top + shape->height;
       if(!std::isfinite(left) || !std::isfinite(top) || !std::isfinite(right) || !std::isfinite(bottom) ||
          left < 0 || top < 0 || right > bounds.w || bottom > bounds.h) return nullptr;
-      const int tile = dest.tile_size();
-      for(int row = int(std::floor(top / tile)); row < int(std::ceil(bottom / tile)); ++row)
-        for(int col = int(std::floor(left / tile)); col < int(std::ceil(right / tile)); ++col)
-          if(neighbor.art->tile_is_solid(size_t(row) * dest.bounds.w + col)) return nullptr;
+      const auto tile = dest.cell_size();
+      for(int row = int(std::floor(top / tile.h)); row < int(std::ceil(bottom / tile.h)); ++row)
+        for(int col = int(std::floor(left / tile.w)); col < int(std::ceil(right / tile.w)); ++col)
+          if(neighbor.art->tile_is_solid({col, row})) return nullptr;
     } else {
-      const auto cell = dest.cell_at(point);
-      if(neighbor.art->tile_is_solid(size_t(cell.y) * dest.bounds.w + cell.x)) return nullptr;
+      const auto tile = dest.cell_size();
+      const blit::Point cell(int(std::floor(double(point.x) / tile.w)), int(std::floor(double(point.y) / tile.h)));
+      if(neighbor.art->tile_is_solid(cell)) return nullptr;
     }
     return &neighbor;
   }
@@ -933,12 +1133,37 @@ namespace sdk {
     return player_->active->map->tile_size();
   }
 
+  const blit::Map *GameScene::tilemap() const noexcept {
+    return player_ && player_->active ? player_->active->map : nullptr;
+  }
+
+  blit::Size GameScene::map_cell_size() const { return tilemap() ? tilemap()->cell_size() : blit::Size{}; }
+
+  bool GameScene::update_effects(uint32_t time) { return !player_ || player_->update_effects(time); }
+
+  void GameScene::reset_effects_clock(uint32_t time) {
+    if(player_ && player_->effect_playback) {
+      player_->effect_playback->wall = time;
+      player_->effect_playback->clock_ready = true;
+    }
+  }
+
+  size_t GameScene::effect_playback_bytes() const noexcept {
+    return player_ && player_->effect_playback ? player_->effect_playback->bytes : 0;
+  }
+
+  uint16_t GameScene::active_effect_playbacks() const noexcept {
+    if(!player_ || !player_->effect_playback) return 0;
+    uint16_t count = 0;
+    const auto &playback = *player_->effect_playback;
+    for(uint16_t i = 0; i < playback.capacity; ++i) if(playback.slots[i].entity) ++count;
+    return count;
+  }
+
   bool GameScene::tile_has_property(blit::Point cell, std::string_view name) const {
     if(!player_ || !player_->active || !player_->active->map) return false;
     const auto &art = *player_->active;
-    const auto index = art.map->tile_index(cell);
-    if(index < 0) return false;
-    return name == "solid" ? art.tile_is_solid(index) : art.tile_has_property(index, art.tile_property(name));
+    return art.tile_has_property(cell, name);
   }
 
   TileMoveResult GameScene::move_against_tiles(Transform2D &position, const BoxCollider2D &shape,
@@ -946,13 +1171,17 @@ namespace sdk {
     if(!player_ || !player_->active || !player_->active->map) return {};
     const auto &art = *player_->active;
     const auto &map = *art.map;
-    const bool solid = property == "solid";
-    const auto *flag = solid ? nullptr : art.tile_property(property);
-    return sdk::move_against_tiles(position, shape, delta, map.bounds.w, map.bounds.h, map.tile_size(),
-      [&](blit::Point cell) {
-        const size_t index = size_t(cell.y) * map.bounds.w + cell.x;
-        return solid ? art.tile_is_solid(index) : art.tile_has_property(index, flag);
-      }, block_edges);
+    const auto size = map.cell_size();
+    Transform2D local = position;
+    const auto bounds = art.native_map->collision_bounds;
+    const float origin_x = float(double(bounds.x) * size.w), origin_y = float(double(bounds.y) * size.h);
+    local.x -= origin_x;
+    local.y -= origin_y;
+    const auto result = sdk::move_against_tiles(local, shape, delta, bounds.w, bounds.h, size,
+      [&](blit::Point cell) { return art.tile_has_property({cell.x + bounds.x, cell.y + bounds.y}, property); }, block_edges && !map.infinite);
+    position.x = local.x + origin_x;
+    position.y = local.y + origin_y;
+    return result;
   }
 
   SceneSweepHit GameScene::sweep(Box moving, blit::Vec2 delta, CollisionMask mask, Entity ignore, bool solid_tiles) {
@@ -965,11 +1194,13 @@ namespace sdk {
     if(!solid_tiles || !player_ || !player_->active || !player_->active->map) return best;
 
     const auto &art = *player_->active;
-    if(art.solid_cells.empty()) return best;
+    if(!art.has_solidity) return best;
 
     const auto &map = *art.map;
-    const TileSweepAxis xs{moving.left, moving.right, delta.x, map.tile_size(), map.bounds.w};
-    const TileSweepAxis ys{moving.top, moving.bottom, delta.y, map.tile_size(), map.bounds.h};
+    const auto size = map.cell_size();
+    const auto bounds = art.native_map->collision_bounds;
+    const TileSweepAxis xs{moving.left, moving.right, delta.x, size.w, bounds.w, bounds.x};
+    const TileSweepAxis ys{moving.top, moving.bottom, delta.y, size.h, bounds.h, bounds.y};
     // Only visit columns reachable while the moving box is in this row and
     // no later than the best contact. Include exact endpoint and tie times.
     for(int row = ys.first_at(0); row < ys.count; ++row) {
@@ -980,13 +1211,13 @@ namespace sdk {
       for(int column = xs.first_at(from); column < xs.count; ++column) {
         if(xs.entry(column) > std::min(until, best.contact.fraction)) break;
         const int x = xs.cell(column);
-        if(!art.tile_is_solid(size_t(y) * map.bounds.w + x)) continue;
+        if(!art.tile_is_solid({x + bounds.x, y + bounds.y})) continue;
 
         BoxSweepHit contact;
         const Box tile{xs.edge(x), ys.edge(y), xs.edge(x + 1), ys.edge(y + 1)};
         if(sweep_box(moving, delta, tile, contact) && contact.fraction <= best.contact.fraction &&
            (best.kind != SceneHitKind::Tile || contact.fraction < best.contact.fraction)) {
-          best = {SceneHitKind::Tile, {}, {x, y}, contact};
+          best = {SceneHitKind::Tile, {}, {x + bounds.x, y + bounds.y}, contact};
           if(contact.fraction == 0) return best;
         }
       }
@@ -1011,26 +1242,28 @@ namespace sdk {
     Transform2D center;
     if(!sample_render_transform(camera->follow, time, center) && !sample_render_transform(entity, time, center)) return false;
     if(!std::isfinite(center.x) || !std::isfinite(center.y)) return false;
+    blit::MapProjectionPoint projected(center.x, center.y);
+    if(player_->active->map) projected = player_->active->map->logical_to_world_precise(projected);
 
-    const auto map = camera->clamp_to_map ? map_size() : blit::Size{};
-    int low_x = 0, low_y = 0, high_x = map.w, high_y = map.h;
+    const auto map = camera->clamp_to_map && player_->active->map ? player_->active->map->pixel_bounds() : blit::Rect{};
+    int64_t low_x = map.x, low_y = map.y, high_x = int64_t(map.x) + map.w, high_y = int64_t(map.y) + map.h;
     if(map.w > 0 && map.h > 0) {
       for(const auto &neighbor : player_->active->neighbors) {
         if(!neighbor.art) continue;
         const auto size = neighbor.art->map->pixel_size();
-        low_x = std::min(low_x, neighbor.origin.x);
-        low_y = std::min(low_y, neighbor.origin.y);
-        high_x = std::max(high_x, neighbor.origin.x + size.w);
-        high_y = std::max(high_y, neighbor.origin.y + size.h);
+        low_x = std::min(low_x, int64_t(neighbor.origin.x));
+        low_y = std::min(low_y, int64_t(neighbor.origin.y));
+        high_x = std::max(high_x, int64_t(neighbor.origin.x) + size.w);
+        high_y = std::max(high_y, int64_t(neighbor.origin.y) + size.h);
       }
     }
-    const auto axis = [](float center, int view, int low, int high) {
-      const double offset = std::floor(double(center) - view * .5);
+    const auto axis = [](double center, int view, int64_t low, int64_t high) {
+      const double offset = std::floor(center - view * .5);
       if(high <= low) return offset;
       return std::clamp(offset, double(low), double(std::max(low, high - view)));
     };
-    const double x = axis(center.x, view.w, low_x, high_x);
-    const double y = axis(center.y, view.h, low_y, high_y);
+    const double x = axis(projected.x, view.w, low_x, high_x);
+    const double y = axis(projected.y, view.h, low_y, high_y);
     if(x < std::numeric_limits<int>::min() || x > std::numeric_limits<int>::max() - view.w ||
        y < std::numeric_limits<int>::min() || y > std::numeric_limits<int>::max() - view.h) return false;
     origin = {int(x), int(y)};
@@ -1098,56 +1331,64 @@ namespace sdk {
     auto &p = *player_;
     const auto &art = *p.active;
     auto &items = p.draw_items;
-    const auto enqueue = [&](int32_t layer, Entity sprite) {
-      items.push_back({layer, static_cast<uint32_t>(items.size()), sprite});
+    const auto enqueue = [&](int32_t layer, Entity sprite, Player::DrawKind kind = Player::DrawKind::Sprite) {
+      items.push_back({layer, static_cast<uint32_t>(items.size()), sprite, kind});
     };
     // This insertion order breaks ties: tile document order, authored entities,
     // then the existing World query order for sprites added at runtime.
-    for(const auto *layer : art.layers) enqueue(layer->layer, {});
+    for(const auto *layer : art.layers) enqueue(layer->layer, {}, Player::DrawKind::Map);
+    const auto enqueue_entity = [&](Entity e) {
+      if(!p.transforms.get(e)) return;
+      if(const auto *sprite = p.sprites.get(e)) enqueue(sprite->layer, e);
+      if(const auto *emitter = p.emitters.get(e))
+        if(p.effect_slot(e, Player::DrawKind::Particles)) enqueue(emitter->layer, e, Player::DrawKind::Particles);
+      if(const auto *effect = p.effects.get(e))
+        if(p.effect_slot(e, Player::DrawKind::Vfx)) enqueue(effect->layer, e, Player::DrawKind::Vfx);
+    };
     uint16_t placed = 0;
     p.scenes.each_placement([&](Entity e) {
       ++placed;
       p.placed_generation[e.index()] = e.generation();
-      if(const auto *sprite = p.sprites.get(e))
-        if(p.transforms.get(e)) enqueue(sprite->layer, e);
+      enqueue_entity(e);
     });
-    if(placed < world.size()) world.each<Sprite, Transform2D>([&](Entity e, const Sprite &sprite, const Transform2D &) {
-      if(p.placed_generation[e.index()] != e.generation()) enqueue(sprite.layer, e);
-    });
+    if(placed < world.size()) for(uint16_t i = 0; i < world.capacity(); ++i) {
+      const auto entity = world.entity_at(i);
+      if(entity && p.placed_generation[i] != entity.generation()) enqueue_entity(entity);
+    }
     if(!std::is_sorted(items.begin(), items.end())) std::sort(items.begin(), items.end());
 
     const auto clip = screen.clip;
-    const blit::Rect viewport(world_origin.x + clip.x, world_origin.y + clip.y, clip.w, clip.h);
+    const blit::MapProjectionRect viewport(world_origin.x, world_origin.y, screen.bounds.w, screen.bounds.h);
     for(const auto &neighbor : art.neighbors) {
       if(!neighbor.art) continue;
       const auto size = neighbor.art->map->pixel_size();
-      if(!viewport.intersects({neighbor.origin.x, neighbor.origin.y, size.w, size.h})) continue;
-      const blit::Rect local(viewport.x - neighbor.origin.x, viewport.y - neighbor.origin.y, viewport.w, viewport.h);
-      blit::TileFrameMap neighbor_frames;
-      const blit::TileFrameMap *ids = nullptr;
-      if(!neighbor.art->tile_animations.empty()) {
-        neighbor_frames = tile_animation_frames(neighbor.art->tile_animations, time);
-        ids = &neighbor_frames;
-      }
-      for(auto *layer : neighbor.art->layers)
-        layer->draw(screen, *neighbor.art->atlas, local, {clip.x, clip.y}, ids);
-    }
-    blit::TileFrameMap frames;
-    const blit::TileFrameMap *frame_ids = nullptr;
-    if(!art.tile_animations.empty()) {
-      frames = tile_animation_frames(art.tile_animations, time);
-      frame_ids = &frames;
+      if(viewport.x >= double(neighbor.origin.x) + size.w || viewport.y >= double(neighbor.origin.y) + size.h ||
+         viewport.x + viewport.w <= neighbor.origin.x || viewport.y + viewport.h <= neighbor.origin.y) continue;
+      const blit::MapProjectionRect local(viewport.x - neighbor.origin.x, viewport.y - neighbor.origin.y, viewport.w, viewport.h);
+      neighbor.art->compositor.draw(screen, local, {}, time);
     }
     for(const auto &item : items) {
-      if(!item.sprite) {
-        art.layers[item.sequence]->draw(screen, *art.atlas, viewport, {clip.x, clip.y}, frame_ids);
+      if(item.kind == Player::DrawKind::Map) {
+        art.compositor.draw_layer(item.sequence, screen, viewport, {}, time);
+      } else if(item.kind != Player::DrawKind::Sprite) {
+        if(const auto *slot = p.effect_slot(item.sprite, item.kind)) slot->playback.draw(screen, world_origin);
       } else {
         const auto &sprite = *p.sprites.get(item.sprite);
         const auto found = art.sprites.find(sprite.asset);
         if(found != art.sprites.end()) {
           Transform2D position;
-          if(sample_render_transform(item.sprite, time, position))
-            draw_sprite(screen, found->second->image->surface, found->second->clips, position, sprite, world_origin, time, sprite.flip_x);
+          if(sample_render_transform(item.sprite, time, position)) {
+            auto sprite_origin = world_origin;
+            if(art.map) {
+              const auto &clips = found->second->clips;
+              const auto projected = map_sprite_origin(*art.map, {position.x, position.y}, {int(clips.frame_width), int(clips.frame_height)});
+              const double local_x = projected.x - world_origin.x, local_y = projected.y - world_origin.y;
+              if(!(local_x + sprite.offset_x > double(clip.x) - clips.frame_width && local_x + sprite.offset_x < double(clip.x) + clip.w &&
+                   local_y + sprite.offset_y > double(clip.y) - clips.frame_height && local_y + sprite.offset_y < double(clip.y) + clip.h)) continue;
+              position.x = float(local_x); position.y = float(local_y); sprite_origin = {};
+            }
+            draw_sprite(screen, found->second->image->surface, found->second->clips, position, sprite, sprite_origin, time, sprite.flip_x);
+          }
         }
       }
     }

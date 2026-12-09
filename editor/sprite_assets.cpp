@@ -280,7 +280,7 @@ namespace editor {
 
   bool SpriteAssets::active_dirty() const {
     const auto tab = tabs_.find(active_tab_);
-    return tab != tabs_.end() && tab->second.dirty;
+    return tab!=tabs_.end() && (tab->second.dirty || tab->second.timing_pending());
   }
 
   bool SpriteAssets::playing() const {
@@ -289,12 +289,12 @@ namespace editor {
   }
 
   bool SpriteAssets::dirty() const {
-    return std::any_of(tabs_.begin(), tabs_.end(), [](const auto &item) { return item.second.dirty; });
+    return std::any_of(tabs_.begin(),tabs_.end(),[](const auto &item) {return item.second.dirty || item.second.timing_pending();});
   }
 
   bool SpriteAssets::can_history(bool redo) const {
     const auto tab = tabs_.find(active_tab_);
-    return tab != tabs_.end() && !(redo ? tab->second.redo : tab->second.undo).empty();
+    return tab!=tabs_.end() && !tab->second.timing_pending() && !(redo?tab->second.redo:tab->second.undo).empty();
   }
 
   void SpriteAssets::history(bool redo) {
@@ -319,7 +319,7 @@ namespace editor {
       tab.height = tab.descriptor.frame_height;
       const auto cells = (tab.preview.width / tab.width) * (tab.preview.height / tab.height);
       tab.cell = cells > 0 ? std::min(tab.cell, unsigned(cells - 1)) : 0;
-      tab.playing = tab.editing_duration = false;
+      tab.playing=false;tab.duration_drafts.clear();
       changed(tab);
       tab.dirty = !tab.original || tab.revision != tab.saved_revision;
     } catch(const std::exception &error) { tab.error = error.what(); }
@@ -331,6 +331,7 @@ namespace editor {
   }
 
   bool SpriteAssets::save_tab(const std::string &path, Tab &tab) {
+    if(tab.timing_pending()) {tab.error="Apply or discard every unapplied frame duration input before saving this sprite.";return false;}
     if(!tab.dirty) return true;
     try {
       auto preview = load_png(renderer_, root_, tab.descriptor.image);
@@ -341,7 +342,7 @@ namespace editor {
       tab.original = std::move(text);
       tab.preview = std::move(preview);
       tab.saved_revision = tab.revision;
-      tab.editing_duration = false;
+      tab.duration_drafts.clear();
       tab.dirty = false;
       tab.error.clear();
       refresh_pending_ = true;
@@ -422,10 +423,10 @@ namespace editor {
         auto &[path, tab] = *it;
         bool keep = true;
         ImGuiTabItemFlags flags = path == requested ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-        if(tab.dirty) flags |= ImGuiTabItemFlags_UnsavedDocument;
+        if(tab.dirty || tab.timing_pending()) flags |= ImGuiTabItemFlags_UnsavedDocument;
         ImGui::PushID(path.c_str());
         const auto label = fs::u8path(path).filename().u8string() + "###" + path;
-        if(ImGui::BeginTabItem(label.c_str(), tab.dirty ? nullptr : &keep, flags)) {
+        if(ImGui::BeginTabItem(label.c_str(),tab.dirty || tab.timing_pending()?nullptr:&keep,flags)) {
           active_tab_ = path;
           ImGui::SetItemTooltip("%s", path.c_str());
           if(tab.loaded) {
@@ -473,6 +474,10 @@ namespace editor {
   }
 
   void SpriteAssets::draw_tab(Tab &tab, const std::function<std::vector<std::string>()> &list_pngs) {
+    if(tab.timing_pending()) {
+      ImGui::TextWrapped("Unapplied frame duration input. Apply it in its clip / frame before Save, or explicitly discard all timing inputs.");
+      if(ImGui::SmallButton("Discard unapplied duration inputs")) tab.duration_drafts.clear();
+    }
     if(ImGui::SmallButton("Sheet settings")) {
       pngs_ = list_pngs();
       ImGui::OpenPopup("Sprite sheet settings");
@@ -679,13 +684,10 @@ namespace editor {
     auto &frame = clip.frames[tab.frame];
     auto duration = frame.duration_ms;
     ImGui::PushID(static_cast<int>(tab.frame));
-    if(input_frame_duration(duration, 60000, 0)) {
-      if(!tab.editing_duration) record_edit(tab);
-      tab.editing_duration = true;
-      frame.duration_ms = duration;
-      changed(tab);
+    auto &duration_draft=tab.duration_drafts[{tab.clip,tab.frame,frame.cell}];
+    if(input_frame_duration(duration_draft,duration,60000,0)) {
+      record_edit(tab);frame.duration_ms=duration;changed(tab);
     }
-    if(!ImGui::IsItemActive()) tab.editing_duration = false;
     ImGui::PopID();
     ImGui::SameLine();
     const bool mixed = std::any_of(clip.frames.begin(), clip.frames.end(), [&](const auto &entry) {

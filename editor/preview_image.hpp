@@ -19,6 +19,7 @@ namespace editor {
   struct PreviewImage {
     // On failure returns an error and leaves no texture.
     std::string load_png(SDL_Renderer *renderer, const std::vector<uint8_t> &bytes, std::string_view transparent = {});
+    std::string load_rgba(SDL_Renderer *renderer,const uint8_t *pixels,int width,int height);
 
     struct TextureDeleter { void operator()(SDL_Texture *texture) const { SDL_DestroyTexture(texture); } };
     std::unique_ptr<SDL_Texture, TextureDeleter> texture;

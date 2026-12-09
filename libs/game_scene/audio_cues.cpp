@@ -1,8 +1,8 @@
 #include "audio_cues.hpp"
+#include "game_scene.hpp"
 
 #ifdef BLIT_SCENE_SDL_AUDIO
 #include "Audio.hpp"
-#include "game_scene.hpp"
 #include "project_assets.hpp"
 #include "../world/audio_descriptor.hpp"
 
@@ -14,8 +14,17 @@
 #include <stdexcept>
 #include <utility>
 #endif
+#ifndef BLIT_SCENE_SDL_AUDIO
+#include "native_wav.hpp"
+#include "../world/audio_descriptor.hpp"
+#include <map>
+#endif
 
 namespace sdk {
+  bool AudioCues::load(const std::string &path, const GameScene &game) {
+    return load(path, game.project_assets());
+  }
+
 #ifdef BLIT_SCENE_SDL_AUDIO
   namespace {
     namespace fs = std::filesystem;
@@ -27,6 +36,7 @@ namespace sdk {
     struct Clip {
       Buffer data{nullptr, free_wav};
       Uint32 size = 0;
+      size_t capacity = 0;
     };
 
     Clip load_wav(ProjectAssets &assets, std::string_view path) {
@@ -45,7 +55,7 @@ namespace sdk {
       if(!SDL_LoadWAV(filename.c_str(), &source, &samples, &size)) {
         throw std::runtime_error(std::string("Cannot decode WAV: ") + SDL_GetError());
       }
-      Clip clip{Buffer{samples, free_wav}, size};
+      Clip clip{Buffer{samples, free_wav}, size, size};
       if(!samples || !size) throw std::runtime_error("WAV contains no samples.");
 
       SDL_AudioCVT conversion{};
@@ -62,6 +72,7 @@ namespace sdk {
           if(!converted) throw std::runtime_error("Cannot allocate audio conversion buffer.");
           std::memcpy(converted.get(), samples, size);
           clip.data = std::move(converted);
+          clip.capacity = capacity;
         }
         conversion.buf = clip.data.get();
         conversion.len = static_cast<int>(size);
@@ -82,11 +93,13 @@ namespace sdk {
 
   AudioCues::AudioCues() = default;
 
+  void AudioCues::set_native_output_available(bool) noexcept {}
+
   AudioCues::~AudioCues() {
     if(player_) Audio::stop_cue(this);
   }
 
-  bool AudioCues::load(const std::string &path, const GameScene &game) {
+  bool AudioCues::load(const std::string &path, const std::shared_ptr<ProjectAssets> &assets) {
     const auto fail = [&](std::string_view reason) {
       last_error_ = path.empty() ? "<empty audio descriptor path>" : path;
       last_error_ += ": ";
@@ -96,7 +109,6 @@ namespace sdk {
 
     auto next = std::make_unique<Player>();
     try {
-      const auto assets = game.project_assets();
       if(!assets) return fail("No project is open.");
       const auto text = assets->text(path);
       const auto json = parse_audio_descriptor(*text);
@@ -123,6 +135,14 @@ namespace sdk {
     return true;
   }
 
+  size_t AudioCues::byte_cost() const {
+    if(!player_) return 0;
+    size_t bytes = sizeof(Player);
+    for(const auto &[name, clip] : player_->clips)
+      bytes += sizeof(decltype(player_->clips)::value_type) + 5 * sizeof(void *) + name.capacity() + 1 + clip.capacity;
+    return bytes;
+  }
+
   bool AudioCues::play(std::string_view cue) {
     if(!player_) {
       last_error_ = "No audio descriptor is loaded.";
@@ -142,22 +162,112 @@ namespace sdk {
     return true;
   }
 #else
-  struct AudioCues::Player {};
-  AudioCues::AudioCues() = default;
-  AudioCues::~AudioCues() = default;
-
   namespace {
-    constexpr auto unavailable = "Audio cues require the native SDL simulator.";
+    // The native output prepares PCM on the game thread, not its writer thread.
+    // Registration, owner changes and borrowed samples are caller-serialized.
+    struct Voice {
+      const AudioCues *owner = nullptr;
+      const int16_t *data = nullptr;
+      size_t remaining = 0;
+    } voice;
+    bool output_available = false;
+    extern const blit::AudioMixSource cue_source;
+    int16_t cue_sample() {
+      if(!voice.remaining) return 0;
+      const auto sample = *voice.data++;
+      if(!--voice.remaining) {
+        voice = {};
+        if(blit::audio_mix_source() == &cue_source) blit::set_audio_mix_source(nullptr);
+      }
+      return sample;
+    }
+    bool cue_playing() { return voice.remaining != 0; }
+    const blit::AudioMixSource cue_source{cue_sample, cue_playing};
+
+    void stop_cue(const AudioCues *owner) noexcept {
+      if(voice.owner != owner) return;
+      voice = {};
+      if(blit::audio_mix_source() == &cue_source) blit::set_audio_mix_source(nullptr);
+    }
   }
 
-  bool AudioCues::load(const std::string &, const GameScene &) {
-    last_error_ = unavailable;
-    return false;
+  struct AudioCues::Player { std::map<std::string, detail::NativeCueClip, std::less<>> clips; };
+  AudioCues::AudioCues() = default;
+  AudioCues::~AudioCues() { stop_cue(this); }
+
+  void AudioCues::set_native_output_available(bool available) noexcept {
+    output_available = available;
+    if(!available) {
+      voice = {};
+      if(blit::audio_mix_source() == &cue_source) blit::set_audio_mix_source(nullptr);
+    }
   }
 
-  bool AudioCues::play(std::string_view) {
-    last_error_ = unavailable;
-    return false;
+  size_t AudioCues::byte_cost() const {
+    if(!player_) return 0;
+    size_t bytes = sizeof(Player);
+    for(const auto &[name, clip] : player_->clips)
+      bytes += sizeof(decltype(player_->clips)::value_type) + 5 * sizeof(void *) + name.capacity() + 1 + clip.samples.capacity() * sizeof(int16_t);
+    return bytes;
+  }
+
+  bool AudioCues::load(const std::string &path, const std::shared_ptr<ProjectAssets> &assets) {
+    const auto fail = [&](std::string_view reason) {
+      last_error_ = path.empty() ? "<empty audio descriptor path>" : path;
+      last_error_ += ": ";
+      last_error_.append(reason);
+      return false;
+    };
+    auto next = std::make_unique<Player>();
+    try {
+      if(!assets) return fail("No project is open.");
+      const auto text = assets->text(path);
+      const auto json = parse_audio_descriptor(*text);
+      size_t pcm_bytes = 0;
+      for(auto item = json.begin(); item != json.end(); ++item) {
+        const auto &id = item.key();
+        const auto &wav = audio_cue_path(id, *item);
+        try {
+          auto clip = detail::load_native_wav(*assets, wav);
+          const auto bytes = clip.samples.size() * sizeof(int16_t);
+          if(bytes > detail::native_cue_pcm_limit - pcm_bytes)
+            throw std::runtime_error("Audio descriptor exceeds the PCM size limit.");
+          pcm_bytes += bytes;
+          next->clips.emplace(id, std::move(clip));
+        } catch(const std::runtime_error &error) {
+          return fail("Cue '" + id + "', '" + wav + "': " + error.what());
+        }
+      }
+    } catch(const nlohmann::json::parse_error &) {
+      return fail("Invalid audio descriptor JSON.");
+    } catch(const std::exception &error) {
+      return fail(error.what());
+    }
+    stop_cue(this);
+    player_ = std::move(next);
+    last_error_.clear();
+    return true;
+  }
+
+  bool AudioCues::play(std::string_view cue) {
+    if(!player_) { last_error_ = "No audio descriptor is loaded."; return false; }
+    const auto clip = player_->clips.find(cue);
+    if(clip == player_->clips.end()) {
+      last_error_ = "Unknown audio cue ID: "; last_error_.append(cue); return false;
+    }
+    if(!output_available) {
+      last_error_ = "Native audio output is unavailable; initialize output and call AudioCues::set_native_output_available(true).";
+      return false;
+    }
+    const auto source = blit::audio_mix_source();
+    if(source && source != &cue_source) {
+      last_error_ = "Native audio output already has another auxiliary mix source.";
+      return false;
+    }
+    voice = {this, clip->second.samples.data(), clip->second.samples.size()};
+    if(!source) blit::set_audio_mix_source(&cue_source);
+    last_error_.clear();
+    return true;
   }
 #endif
 }

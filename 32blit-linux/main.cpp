@@ -33,6 +33,7 @@
 
 #include "engine/api_private.hpp"
 #include "engine/engine.hpp"
+#include "engine/fps.hpp"
 #include "engine/render_timing.hpp"
 
 #include "console.hpp"
@@ -91,6 +92,8 @@ namespace blit_linux {
 
     /// `--scaler` argument: whether the display engine (DRM) or the CPU scales the game's screen.
     ScalerMode display_scaler = ScalerMode::automatic;
+
+    bool show_fps = false;
 
     /// Port start time; now() and the µs timer count from here.
     timespec start_time;
@@ -364,6 +367,7 @@ namespace blit_linux {
       // Respect both the requested target and the backend's presentation limit.
       const uint64_t minimum_frame_us = display_frame_interval_us();
       blit::detail::RenderCadence cadence;
+      blit::FrameRateCounter frame_rate;
       bool home_down = false;
       uint32_t home_down_since = 0;
 
@@ -393,6 +397,10 @@ namespace blit_linux {
         cadence.configure(tick_time_us, blit::render_rate(), minimum_frame_us);
         if(cadence.due(tick_time_us) && display_ready()) {
           blit::render(now());
+          if(show_fps) {
+            frame_rate.frame(now());
+            blit::draw_fps(blit::screen, frame_rate, blit::Point(2, 2));
+          }
 
           blit::SurfaceInfo frame;
           frame.data = framebuffer.data();
@@ -429,6 +437,7 @@ namespace blit_linux {
       printf(" --display <backend>  -- auto (default: DRM, else fbdev), drm or fbdev.\n");
       printf(" --scaler <mode>      -- Who scales the screen with DRM: auto (default: the display engine if it keeps\n");
       printf("                         pixels sharp), on (the display engine whenever it can) or off (the CPU).\n");
+      printf(" --fps                -- Show completed game renders per second (off by default).\n");
       printf(" --info               -- Print metadata info and exit.\n");
       printf(" --help               -- Show this help.\n\n");
       printf("Controls: arrows/WASD = D-pad, Z X C V = A B X Y, 1 = HOME (hold to quit), 2/Esc = MENU\n");
@@ -470,6 +479,8 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "Unknown scaler mode %s (use auto, on or off)\n", argv[i]);
         return EXIT_FAILURE;
       }
+    } else if(arg == "--fps") {
+      show_fps = true;
     } else if(arg == "--info") {
       printf("%s %s\n\n%s\n\n", metadata_title, metadata_version, metadata_description);
       printf(" Category: %s\n Author:   %s\n URL:      %s\n", metadata_category, metadata_author, metadata_url);

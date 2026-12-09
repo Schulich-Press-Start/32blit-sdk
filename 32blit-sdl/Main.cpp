@@ -216,6 +216,7 @@ int main(int argc, char *argv[]) {
 #endif
   int x = SDL_WINDOWPOS_UNDEFINED, y = SDL_WINDOWPOS_UNDEFINED;
   bool fullscreen = false;
+  bool show_fps = false;
 #ifdef BLIT_DEV_BRIDGE
   const char *bridge_address = nullptr, *restore_path = nullptr;
 #endif
@@ -275,6 +276,8 @@ int main(int argc, char *argv[]) {
 			SDL_sscanf(argv[i+1], "%d,%d", &x, &y);
 		} else if(arg_str == "--fullscreen")
 			fullscreen = true;
+    else if(arg_str == "--fps")
+      show_fps = true;
     else if(arg_str == "--credits") {
 			std::cout << "32Blit was made possible by:" << std::endl;
 			std::cout << std::endl;
@@ -315,6 +318,7 @@ int main(int argc, char *argv[]) {
 			             " --size w,h           -- Legacy spelling for --panel.\n";
 #endif
 			std::cout << " --launch_path <file> -- Emulates the file associations on the console." << std::endl;
+      std::cout << " --fps                -- Show completed game renders per second (off by default).\n";
 #ifdef BLIT_DEV_BRIDGE
 			std::cout << " --bridge 127.0.0.1:<port> -- Start the local development bridge.\n"
 			             " --restore <file>     -- Restore a snapshot after game init.\n";
@@ -387,7 +391,7 @@ int main(int argc, char *argv[]) {
 	}
 #endif
 
-  blit_system = new System();
+  blit_system = new System(show_fps);
 	blit_multiplayer = new Multiplayer(mp_mode, mp_address);
 #ifdef __EMSCRIPTEN__
 	blit_renderer = new Renderer(window, System::width, System::height);

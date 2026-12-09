@@ -53,3 +53,16 @@ target_link_options(blit_framebuffer_wait_tests PRIVATE
 	"LINKER:--wrap=ioctl" "LINKER:--wrap=nanosleep"
 	"LINKER:--wrap=clock_gettime" "LINKER:--wrap=clock_getres")
 gtest_discover_tests(blit_framebuffer_wait_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+add_executable(blit_fps_tests ../../32blit/engine/fps_test.cpp)
+target_compile_definitions(blit_fps_tests PRIVATE BLIT_FPS_TEST_API)
+target_link_libraries(blit_fps_tests PRIVATE BlitEngine GTest::gtest_main)
+gtest_discover_tests(blit_fps_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+add_executable(blit_render_timing_tests ../../32blit/engine/render_timing_test.cpp)
+target_link_libraries(blit_render_timing_tests PRIVATE BlitEngine GTest::gtest_main)
+gtest_discover_tests(blit_render_timing_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+add_executable(blit_audio_mix_tests ../../32blit/audio/audio_mix_test.cpp)
+target_link_libraries(blit_audio_mix_tests PRIVATE BlitEngine GTest::gtest_main)
+gtest_discover_tests(blit_audio_mix_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)

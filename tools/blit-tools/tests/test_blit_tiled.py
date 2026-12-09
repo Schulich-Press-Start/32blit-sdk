@@ -1,8 +1,11 @@
-"""Behavioral Tiled import coverage; uses original generated geometric PNG art."""
+"""Consumer-visible native asset import coverage using original generated art."""
 
 import base64
 import contextlib
+import copy
+import gzip
 import hashlib
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -11,381 +14,905 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import blit_tiled
+import blit_tiled_reader
 import blit_tools
+import blit_tiled_bake
+import zstandard
+from PIL import Image
+
+FIXTURE = Path(__file__).parent / 'fixtures' / 'tiled12'
+spec = importlib.util.spec_from_file_location('fixture_art', FIXTURE / 'make_art.py')
+art = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(art)
 
 
-FIXTURE = Path(__file__).parent / 'fixtures' / 'terrains'
-SWATCHES = ((170, 102, 51), (34, 68, 170), (204, 170, 102), (119, 119, 119),
-            (68, 136, 68), (204, 170, 102), (136, 187, 68), (64, 128, 192))
-
-
-def write_atlas(path, columns=4, count=8):
-    """Write an original RGB PNG, without imaging packages or borrowed assets."""
-    width, height = columns * 8, (count // columns) * 8
-    rows = bytearray()
-    for y in range(height):
-        rows.append(0)  # PNG filter: none
-        for x in range(width):
-            cell = (y // 8) * columns + x // 8
-            rows.extend(SWATCHES[cell % len(SWATCHES)])
-
-    def chunk(kind, data):
-        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
-
-    path.write_bytes(b'\x89PNG\r\n\x1a\n' +
-                     chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) +
-                     chunk(b'IDAT', zlib.compress(rows, 9)) + chunk(b'IEND', b''))
-
-
-def decode_map(data):
-    magic, version, width, height, count = struct.unpack_from('<4sHHHH', data)
-    if magic != b'BTMP' or version != 2:
-        raise AssertionError('expected native BTMP version 2')
-    offset, layers = 12, []
-    for _ in range(count):
-        size = data[offset]
-        offset += 1
-        name = data[offset:offset + size].decode('utf-8')
-        offset += size
-        order, = struct.unpack_from('<i', data, offset)
-        offset += 4
-        cells = width * height
-        tiles = data[offset:offset + cells]
-        transforms = data[offset + cells:offset + 2 * cells]
-        offset += 2 * cells
-        layers.append((name, order, tiles, transforms))
-    if offset != len(data):
-        raise AssertionError('unexpected trailing native map bytes')
-    return width, height, layers
+def decode_map(raw):
+    """Independent consumer decoder of the documented SDK wire contract."""
+    offset = 0
+    def take(fmt):
+        nonlocal offset
+        value = struct.unpack_from('<' + fmt, raw, offset)
+        offset += struct.calcsize('<' + fmt)
+        return value[0] if len(value) == 1 else value
+    def text():
+        nonlocal offset
+        count = take('I')
+        value = raw[offset:offset + count].decode('utf-8')
+        offset += count
+        return value
+    def cells(count):
+        refs = [take('I') for _ in range(count)]
+        transforms = [take('B') for _ in range(count)]
+        return refs, transforms
+    magic, version, order = take('4sHH')
+    if magic != b'BTMP' or version != 3 or order > 3:
+        raise AssertionError('not SDK BTMPv3')
+    result = {'render_order': order, 'bounds': take('4i'), 'cell_size': take('II')}
+    result['projection'], result['axis'], result['index'], result['infinite'] = take('4B')
+    result['hex_side'], result['origin'], result['skew'] = take('I'), take('ii'), take('ff')
+    result['metadata'] = json.loads(text())
+    result['tilesets'] = []
+    for _ in range(take('I')):
+        first, count = take('II')
+        result['tilesets'].append({'first_ref': first, 'tile_count': count, 'source': text(), 'metadata': json.loads(text())})
+    result['layers'] = []
+    for _ in range(take('I')):
+        layer = {'key': text(), 'name': text()}
+        layer['order'], layer['parent'] = take('ii')
+        layer['kind'], layer['visible'], layer['locked'], reserved = take('4B')
+        if reserved:
+            raise AssertionError('reserved layer byte')
+        layer['opacity'] = take('f')
+        layer['offset'], layer['parallax'], layer['tint'] = take('ff'), take('ff'), take('I')
+        layer['blend'], layer['metadata'] = text(), json.loads(text())
+        layer['refs'], layer['transforms'] = cells(take('I'))
+        layer['chunks'] = []
+        for _ in range(take('I')):
+            bounds = take('4i')
+            refs, transforms = cells(bounds[2] * bounds[3])
+            layer['chunks'].append({'bounds': bounds, 'refs': refs, 'transforms': transforms})
+        result['layers'].append(layer)
+    if offset != len(raw):
+        raise AssertionError('trailing SDK bytes')
+    return result
 
 
 class TiledImportTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.project = Path(self.temporary.name)
-        shutil.copytree(FIXTURE, self.project, dirs_exist_ok=True)
-        write_atlas(self.project / 'assets' / 'atlas.png')
-        self.source = 'maps/terrain.tmx'
-        self.schema = self.project / 'authoring.schema.json'
-        self.registry = self.project / 'registry.json'
-        self.tmx = self.project / self.source
-        self.tsx = self.project / 'assets' / 'terrain.tsx'
-        self.scene = self.project / 'generated/maps/terrain.generated.scene'
+        self.project = Path(self.temporary.name) / 'project'
+        art.prepare(self.project)
 
-    def import_map(self, **kwargs):
-        blit_tiled.import_map(self.project, self.source, self.schema, self.registry, **kwargs)
+    def document(self, name):
+        return json.loads((self.project / name).read_text(encoding='utf-8'))
+
+    def save(self, name, value):
+        (self.project / name).write_text(json.dumps(value), encoding='utf-8')
+
+    def imported(self, source='isometric.tmj', **kwargs):
+        result = blit_tiled.import_map(self.project, source, **kwargs)
+        native = decode_map((self.project / result['map']).read_bytes())
+        descriptors = [self.document(t['source']) for t in native['tilesets']]
+        return result, native, descriptors
 
     def outputs(self):
-        generated = self.project / 'generated'
-        return {path.relative_to(self.project).as_posix(): path.read_bytes()
-                for path in generated.rglob('*') if path.is_file()} if generated.exists() else {}
+        return {p.relative_to(self.project).as_posix(): p.read_bytes()
+                for p in (self.project / 'generated').rglob('*') if p.is_file()} if (self.project / 'generated').exists() else {}
 
-    def native(self):
-        map_path = self.scene.with_suffix('.map')
-        association = json.loads(Path(str(map_path) + '.json').read_text(encoding='utf-8'))
-        descriptor = json.loads((self.project / association['tileset']).read_text(encoding='utf-8'))
-        return map_path, descriptor
+    def simple(self, **changes):
+        value = self.document('oblique.tmj')
+        value.update(orientation='orthogonal', layers=[value['layers'][0]])
+        value.update(changes)
+        self.save('test.tmj', value)
+        return value
 
-    def edit_tileset(self, change):
-        root = ET.parse(self.tsx).getroot()
-        change(root)
-        ET.ElementTree(root).write(self.tsx, encoding='utf-8', xml_declaration=True)
+    def test_multiple_atlas_and_sparse_image_collection_native_art(self):
+        result, native, descriptors = self.imported()
+        atlas, collection = descriptors
+        ground = native['layers'][2]
+        self.assertEqual(ground['refs'], [1, 2, 3, 4])
+        self.assertEqual([(t['first_ref'], t['tile_count']) for t in native['tilesets']], [(1, 2), (3, 2)])
+        self.assertEqual(native['cell_size'], (20, 10))
+        self.assertEqual(atlas['tile_art']['2']['source'], [12, 1, 10, 7])
+        self.assertEqual([a + b for a, b in zip(atlas['tile_offset'], atlas['tile_art']['1'].get('offset', [0, 0]))], [-3, 2])
+        self.assertEqual(collection['tile_art']['2']['source'], [1, 2, 7, 8])
+        self.assertEqual((collection['render_size'], collection['fill_mode']), ('grid', 'preserve-aspect-fit'))
+        with Image.open(self.project / atlas['pages'][0]['image']) as image:
+            self.assertEqual(image.getpixel((12, 1)), ((12 * 37 + 11) & 255, (12 * 13 + 31) & 255, (12 * 7 + 19) & 255, 255))
+        self.assertEqual(result['map'], 'generated/isometric.generated.map')
 
-    def edit_map(self, change):
-        root = ET.parse(self.tmx).getroot()
-        change(root)
-        ET.ElementTree(root).write(self.tmx, encoding='utf-8', xml_declaration=True)
+    def test_group_order_offsets_tint_blends_and_image_repeat(self):
+        _, native, _ = self.imported()
+        background, group, ground, objects = native['layers']
+        self.assertEqual([l['parent'] for l in native['layers']], [-1, -1, 1, 1])
+        self.assertEqual([l['order'] for l in native['layers']], [4, 3, 2, 1])
+        self.assertEqual((group['opacity'], group['tint'], group['offset']), (0.5, 0xffffff80, (3.0, 0.0)))
+        self.assertEqual(ground['blend'], 'multiply')
+        self.assertEqual(background['parallax'], (0.5, 1.0))
+        self.assertTrue(background['metadata']['repeat_x'])
+        self.assertTrue((self.project / background['metadata']['image']).is_file())
+        self.assertEqual(objects['metadata']['draw_order'], 'index')
+        self.assertEqual(native['metadata']['parallax_origin_x'], 3)
 
-    def test_all_wang_kinds_and_native_atlas_art_mapping(self):
-        self.import_map()
-        map_path, descriptor = self.native()
-        self.assertEqual(decode_map(map_path.read_bytes()),
-                         (8, 1, [('Ground', 2, bytes(range(1, 9)), bytes(8)),
-                                 ('Detail', 1, bytes((0, 0, 0, 0, 5, 0, 0, 0)), bytes((0, 0, 0, 0, 3, 0, 0, 0)))]))
-        self.assertEqual(descriptor['image'], 'assets/atlas.png')
-        self.assertEqual(descriptor['tile_size'], 8)
-        self.assertEqual(descriptor['transparent'], 'ff00ff')
-        corner, edge, mixed = descriptor['terrains']
-        self.assertEqual([item['kind'] for item in (corner, edge, mixed)], ['corner', 'edge', 'mixed'])
-        self.assertEqual(corner, {'name': 'Ground corners', 'kind': 'corner', 'cell': 3,
-                                 'colors': [{'name': 'Dirt', 'color': '#aa6633', 'cell': 1},
-                                            {'name': 'Water', 'color': '#2244aa', 'cell': 8}],
-                                 'tiles': [{'cell': 1, 'colors': [0, 1, 0, 1, 0, 1, 0, 1]},
-                                           {'cell': 2, 'colors': [0, 2, 0, 2, 0, 2, 0, 2]},
-                                           {'cell': 3, 'colors': [0, 1, 0, 2, 0, 2, 0, 1]}]})
-        self.assertEqual(edge['colors'], [{'name': 'Road', 'color': '#777777', 'cell': 4},
-                                          {'name': 'Grass', 'color': '#448844', 'cell': 0}])
-        self.assertEqual(edge['tiles'], [{'cell': 4, 'colors': [1, 0, 1, 0, 1, 0, 1, 0]},
-                                         {'cell': 5, 'colors': [1, 0, 2, 0, 1, 0, 2, 0]}])
-        self.assertEqual(mixed['tiles'][-1], {'cell': 8, 'colors': [1, 2, 1, 2, 2, 1, 2, 1]})
-        self.assertEqual([item['cell'] for item in mixed['colors']], [6, 7])
-        # Sample actual original PNG pixels using the native ID and row-major grid.
-        png = (self.project / descriptor['image']).read_bytes()
-        offset, compressed = 8, bytearray()
-        while offset < len(png):
-            size, = struct.unpack_from('>I', png, offset)
-            if png[offset + 4:offset + 8] == b'IDAT':
-                compressed.extend(png[offset + 8:offset + 8 + size])
-            offset += 12 + size
-        pixels = zlib.decompress(compressed)
-        for terrain in descriptor['terrains']:
-            for tile in terrain['tiles']:
-                local = tile['cell'] - 1
-                x, y = (local % 4) * 8, (local // 4) * 8
-                pixel = y * (1 + 32 * 3) + 1 + x * 3
-                self.assertEqual(tuple(pixels[pixel:pixel + 3]), SWATCHES[local])
-        self.assertEqual(list((self.project / 'generated').rglob('*.png')), [])
+    def test_templates_typed_class_list_properties_and_tile_objects(self):
+        _, native, _ = self.imported()
+        point, tile = native['layers'][3]['metadata']['objects']
+        self.assertEqual((point['shape'], point['x'], point['y']), ('point', 20.0, 20.0))
+        self.assertEqual({p['name']: p['value'] for p in point['properties']}, {'health': 5, 'label': 'override'})
+        self.assertEqual((tile['shape'], tile['tile_ref'], tile['alignment']), ('tile', 4, 'center'))
+        self.assertAlmostEqual(tile['opacity'], 0.6)
+        props = native['metadata']['properties']
+        self.assertEqual(props[1]['propertytype'], 'Theme')
+        self.assertEqual(props[2]['value'][1], {'type': 'int', 'value': 7})
+        self.assertIn('marker.tj', native['metadata']['source_documents'])
 
-    def test_entities_defaults_overrides_references_and_authored_include(self):
-        authored = (self.project / 'authored.scene').read_bytes()
-        self.import_map()
-        hero = 'tiled_' + hashlib.sha256(b'maps/terrain.tmx\x007').hexdigest()[:32]
-        gate = 'tiled_' + hashlib.sha256(b'maps/terrain.tmx\x008').hexdigest()[:32]
-        text = self.scene.read_text(encoding='utf-8')
-        self.assertIn(f'entity {hero} : pilot name="Hero"\n  Transform2D x=12.5 y=24\n  Link target=@{gate}', text)
-        self.assertIn('  Config enabled=false label="Gate" asset="assets/walk.sprite"', text)
-        self.assertIn(f'entity {gate} name="Gate"\n  Transform2D x=80 y=40\n  Box width=16 height=8\n  Link target=@{hero}', text)
-        self.assertEqual((self.project / 'authored.scene').read_bytes(), authored)
-        self.edit_map(lambda root: [obj.set('type', obj.attrib.pop('class')) for obj in root.findall('.//object')])
-        self.import_map()
-        self.assertEqual(self.scene.read_text(encoding='utf-8'), text)
+    def test_negative_infinite_chunks_do_not_flatten_empty_extents(self):
+        _, native, descriptors = self.imported('sparse.tmx')
+        self.assertEqual((native['projection'], native['axis'], native['index'], native['hex_side']), (3, 0, 0, 4))
+        self.assertEqual(native['bounds'], (-100000, -3, 200001, 8))
+        layer = native['layers'][0]
+        self.assertEqual(layer['refs'], [])
+        self.assertEqual(layer['chunks'][0], {'bounds': (-100000, -3, 2, 1), 'refs': [1, 2], 'transforms': [0, 8]})
+        self.assertEqual(layer['chunks'][1]['transforms'], [1])
+        self.assertLess((self.project / 'generated/sparse.generated.map').stat().st_size, 20000)
+        self.assertEqual(len(descriptors[0]['terrains']), 2)
+        self.assertEqual(descriptors[0]['terrains'][1]['tiles'][0]['colors'], [0, 1, 0, 1, 0, 1, 0, 1])
+        tile_props = descriptors[0]['tile_art']['1']['metadata']['properties']
+        self.assertEqual(tile_props[0]['value'], {'enabled': True})
+        self.assertEqual(tile_props[1]['value'], ['a', 2])
 
-    def test_boolean_properties_and_animations_preserved(self):
-        self.import_map()
-        map_path, descriptor = self.native()
-        self.assertEqual(descriptor['properties'], ['decorative', 'ladder', 'solid'])
-        self.assertEqual(descriptor['tiles'], {'1': {'decorative': True, 'solid': True}, '2': {'ladder': True}})
-        self.assertEqual(descriptor['animations'], [{'name': 'water_cycle', 'cell': 8,
-                                                     'frames': [{'cell': 7, 'duration_ms': 90},
-                                                                {'cell': 8, 'duration_ms': 110}]}])
-        props = Path(str(map_path) + '.props').read_bytes()
-        magic, schema, *values = struct.unpack('<4sQ256I', props)
-        self.assertEqual(magic, b'BTP1')
-        expected_schema = int.from_bytes(hashlib.sha256(b'[["solid",0],["ladder",1]]').digest()[:8], 'little')
-        self.assertEqual(schema, expected_schema)
-        self.assertEqual(values, [0, 1, 2] + [0] * 253)
+    def test_all_standard_projections_and_stagger_parameters(self):
+        for orientation in blit_tiled_reader.ORIENTATIONS:
+            with self.subTest(orientation=orientation):
+                self.simple(orientation=orientation, staggeraxis='y', staggerindex='odd', hexsidelength=3)
+                _, native, _ = self.imported('test.tmj')
+                self.assertEqual(native['projection'], blit_tiled_reader.ORIENTATIONS.index(orientation))
+                self.assertEqual(native['origin'], (5, 0) if orientation == 'isometric' else (0, 0))
+                self.assertEqual(native['skew'], (4.0, -2.0))
+                self.assertEqual((native['axis'], native['index']), (1, 1))
 
-    def test_prior_map_scene_and_property_bytes_unchanged_by_terrain_metadata(self):
-        self.edit_tileset(lambda root: root.remove(root.find('wangsets')))
-        self.import_map()
-        before = self.outputs()
-        self.tsx.write_bytes((FIXTURE / 'assets/terrain.tsx').read_bytes())
-        self.import_map()
-        for name, data in before.items():
-            if name.endswith(('.map', '.props', '.scene')):
-                self.assertEqual((self.project / name).read_bytes(), data)
+    def test_all_blend_modes_and_duplicate_display_names_keep_unique_keys(self):
+        value = self.simple()
+        base = value['layers'][0]
+        value['layers'] = [{**base, 'id': i + 1, 'name': 'same', 'mode': blend} for i, blend in enumerate(blit_tiled_reader.BLENDS)]
+        self.save('test.tmj', value)
+        _, native, _ = self.imported('test.tmj')
+        self.assertEqual([l['blend'] for l in native['layers']], list(blit_tiled_reader.BLENDS))
+        self.assertEqual(len({l['key'] for l in native['layers']}), len(value['layers']))
 
-    def test_deterministic_import_and_metadata_only_update(self):
-        self.import_map()
-        before = self.outputs()
-        self.import_map()
-        self.assertEqual(self.outputs(), before)
-        map_path, descriptor = self.native()
-        packed = map_path.read_bytes()
-        self.edit_tileset(lambda root: root.find('.//wangcolor').set('color', '#123456'))
-        self.import_map()
-        self.assertEqual(map_path.read_bytes(), packed)
-        self.assertEqual(self.native()[1]['terrains'][0]['colors'][0]['color'], '#123456')
-        self.assertNotEqual(self.native()[1], descriptor)
-
-    def test_legacy_hex_wang_ids_and_separate_color_tables(self):
-        self.tsx.write_bytes((FIXTURE / 'assets/legacy.tsx').read_bytes())
-        self.import_map()
-        corner, edge, mixed = self.native()[1]['terrains']
-        self.assertEqual([item['kind'] for item in (corner, edge, mixed)], ['corner', 'edge', 'mixed'])
-        self.assertEqual(corner['tiles'], [{'cell': 1, 'colors': [0, 1, 0, 1, 0, 1, 0, 1]}])
-        self.assertEqual(edge['tiles'], [{'cell': 2, 'colors': [1, 0, 1, 0, 1, 0, 1, 0]}])
-        self.assertEqual(mixed['tiles'], [{'cell': 3, 'colors': [2, 1, 2, 1, 2, 1, 2, 1]}])
-        self.assertEqual([color['name'] for color in mixed['colors']], ['Grass', 'Road'])
-
-    def test_legacy_shared_edge_corner_colors_merge_without_reindexing_errors(self):
-        self.tsx.write_bytes((FIXTURE / 'assets/legacy.tsx').read_bytes())
-        def shared(root):
-            edge = root.findall('.//wangset')[-1].find('wangedgecolor')
-            edge.set('name', 'Grass')
-            edge.set('color', '#448844')
-            edge.set('tile', '2')
-        self.edit_tileset(shared)
-        self.import_map()
-        mixed = self.native()[1]['terrains'][-1]
-        self.assertEqual(len(mixed['colors']), 1)
-        self.assertEqual(mixed['tiles'][0]['colors'], [1] * 8)
-
-    def test_inline_tileset_import(self):
-        tileset = ET.parse(self.tsx).getroot()
-        tileset.find('image').set('source', '../assets/atlas.png')
-        def inline(root):
-            reference = root.find('tileset')
-            tileset.set('firstgid', reference.get('firstgid'))
-            root.remove(reference)
-            root.insert(0, tileset)
-        self.edit_map(inline)
-        self.import_map()
-        self.assertEqual(self.native()[1]['image'], 'assets/atlas.png')
-        self.assertEqual(len(self.native()[1]['terrains']), 3)
-
-    def test_csv_base64_zlib_and_all_transform_flags(self):
-        gids = [17 | (flags << 29) for flags in range(8)]
-        for compression in (None, 'zlib'):
-            with self.subTest(compression=compression):
-                def encode(root):
-                    data = root.find('layer/data')
+    def test_xml_csv_base64_zlib_gzip_zstd_all_orthogonal_transforms(self):
+        gids = [1 | (flags << 29) for flags in range(8)]
+        expected = list(range(8))
+        for encoding, compression in ((None, None), ('csv', None), ('base64', None), ('base64', 'zlib'), ('base64', 'gzip'), ('base64', 'zstd')):
+            with self.subTest(encoding=encoding, compression=compression):
+                root = ET.Element('map', orientation='orthogonal', width='8', height='1', tilewidth='10', tileheight='7')
+                ET.SubElement(root, 'tileset', firstgid='1', source='legacy.tsx')
+                layer = ET.SubElement(root, 'layer', name='Transforms', width='8', height='1')
+                data = ET.SubElement(layer, 'data')
+                if encoding is None:
+                    for gid in gids:
+                        ET.SubElement(data, 'tile', gid=str(gid))
+                elif encoding == 'csv':
+                    data.set('encoding', 'csv')
+                    data.text = ','.join(map(str, gids))
+                else:
                     data.set('encoding', 'base64')
                     raw = struct.pack('<8I', *gids)
                     if compression:
                         data.set('compression', compression)
-                        raw = zlib.compress(raw)
-                    else:
-                        data.attrib.pop('compression', None)
+                        raw = {'zlib': zlib.compress, 'gzip': gzip.compress, 'zstd': zstandard.ZstdCompressor().compress}[compression](raw)
                     data.text = base64.b64encode(raw).decode('ascii')
-                self.edit_map(encode)
-                self.import_map()
-                _, _, layers = decode_map(self.native()[0].read_bytes())
-                self.assertEqual(layers[0][2], bytes([1] * 8))
-                self.assertEqual(layers[0][3], bytes((0, 1, 2, 5, 4, 3, 6, 7)))
+                ET.ElementTree(root).write(self.project / 'encoded.tmx', encoding='utf-8')
+                _, native, _ = self.imported('encoded.tmx')
+                self.assertEqual(native['layers'][0]['refs'], [1] * 8)
+                self.assertEqual(native['layers'][0]['transforms'], expected)
 
-    def test_cli_and_depfile_track_tsx(self):
-        depfile = self.project / 'import.d'
-        error = io.StringIO()
-        with contextlib.redirect_stderr(error):
-            result = blit_tools.main(['import', self.source, '--project-dir', str(self.project),
-                                      '--schema', str(self.schema), '--registry', str(self.registry),
-                                      '--depfile', str(depfile)])
-        self.assertEqual(result, 0, error.getvalue())
-        self.assertTrue(self.scene.exists())
-        self.assertIn('assets/terrain.tsx', depfile.read_text())
-        self.assertEqual(blit_tiled.dependencies(self.project, self.source), {self.tmx.resolve(), self.tsx.resolve()})
+    def test_all_hex_rotations_and_nonhex_unused_bit_clear(self):
+        value = self.simple(width=16, orientation='hexagonal', staggeraxis='x', staggerindex='even', hexsidelength=3)
+        value['layers'][0].update(width=16, data=[1 | (flags << 28) for flags in range(16)])
+        self.save('test.tmj', value)
+        _, native, _ = self.imported('test.tmj')
+        self.assertEqual(native['layers'][0]['transforms'], [((flags >> 1) | (8 if flags & 1 else 0)) for flags in range(16)])
+        value['orientation'] = 'orthogonal'
+        self.save('test.tmj', value)
+        _, native, _ = self.imported('test.tmj')
+        self.assertEqual(native['layers'][0]['transforms'][0:2], [0, 0])
 
-    def test_malformed_wang_metadata_is_transactional(self):
-        valid = self.tsx.read_bytes()
-        cases = [
-            ('unsupported.*Wang type', lambda r: r.find('.//wangset').set('type', 'hexagonal')),
-            ('missing Wang type', lambda r: r.find('.//wangset').attrib.pop('type')),
-            ('nonempty name', lambda r: r.find('.//wangset').set('name', '')),
-            ('duplicate set name', lambda r: r.findall('.//wangset')[1].set('name', 'Ground corners')),
-            ('duplicate color name', lambda r: r.findall('.//wangcolor')[1].set('name', 'Dirt')),
-            ('color must be', lambda r: r.find('.//wangcolor').set('color', '#80663322')),
-            ('representative tile.*outside', lambda r: r.find('.//wangcolor').set('tile', '8')),
-            ('exactly eight', lambda r: r.find('.//wangtile').set('wangid', '0,1')),
-            ('expected an integer', lambda r: r.find('.//wangtile').set('wangid', '0,one,0,1,0,1,0,1')),
-            ('undefined color', lambda r: r.find('.//wangtile').set('wangid', '0,3,0,1,0,1,0,1')),
-            ('must be zero', lambda r: r.find('.//wangtile').set('wangid', '1,1,0,1,0,1,0,1')),
-            ('integer outside', lambda r: r.find('.//wangtile').set('wangid', '0,256,0,1,0,1,0,1')),
-            ('Wang tile.*outside', lambda r: r.find('.//wangtile').set('tileid', '-1')),
-            ('duplicate tile assignment', lambda r: r.findall('.//wangtile')[1].set('tileid', '0')),
-            ('transformed legacy Wang tiles', lambda r: r.find('.//wangtile').set('hflip', '1')),
-            ('automatic Wang hflip variants', lambda r: ET.SubElement(r, 'transformations', {'hflip': '1'})),
-            ('duplicate wangsets', lambda r: ET.SubElement(r, 'wangsets')),
-            ('duplicate transformations', lambda r: (ET.SubElement(r, 'transformations'), ET.SubElement(r, 'transformations'))),
-            ('unsupported <bad>', lambda r: ET.SubElement(r.find('wangsets'), 'bad')),
-        ]
-        self.import_map()
-        published = self.outputs()
-        for message, change in cases:
-            with self.subTest(message=message):
-                self.tsx.write_bytes(valid)
-                self.edit_tileset(change)
-                with self.assertRaisesRegex(ValueError, message):
-                    self.import_map()
-                self.assertEqual(self.outputs(), published)
-        shutil.rmtree(self.project / 'generated')
-        with self.assertRaisesRegex(ValueError, 'unsupported <bad>'):
-            self.import_map()
-        self.assertFalse((self.project / 'generated').exists())
+    def test_more_than_255_tiles_and_sparse_flag_codec(self):
+        art.png(self.project / 'wide.png', 300, 1)
+        value = self.simple(width=2)
+        value['tilesets'] = [{'firstgid': 1, 'tilewidth': 1, 'tileheight': 1, 'tilecount': 300, 'columns': 300,
+                              'image': 'wide.png', 'tiles': [{'id': 299, 'properties': [{'name': 'solid', 'type': 'bool', 'value': True}]}]}]
+        value['layers'][0]['data'] = [255, 300]
+        self.save('test.tmj', value)
+        schema, registry = self.project / 'schema.json', self.project / 'registry.json'
+        schema.write_text(json.dumps({'version': 1, 'classes': {}, 'tile_flags': {'solid': 4}}))
+        registry.write_text(json.dumps({'version': 1, 'components': {}}))
+        result, native, descriptors = self.imported('test.tmj', schema=schema, registry=registry)
+        self.assertEqual(native['layers'][0]['refs'], [255, 300])
+        self.assertEqual(descriptors[0]['tiles'], {'300': {'solid': True}})
+        raw = (self.project / (result['map'] + '.props')).read_bytes()
+        self.assertEqual(struct.unpack_from('<4sQIII', raw)[0::2], (b'BTP2', 1, 16))
+        self.assertEqual(struct.unpack_from('<II', raw, 16), (300, 16))
 
-    def test_tile_id_254_is_native_255_and_255_is_not_addressable(self):
-        def boundary(root):
-            root.set('tilecount', '256')
-            root.set('columns', '16')
-            root.find('image').set('width', '128')
-            root.find('image').set('height', '128')
-            root.find('.//wangtile').set('tileid', '254')
-            root.find('.//wangcolor').set('tile', '254')
-        self.edit_tileset(boundary)
-        write_atlas(self.project / 'assets/atlas.png', columns=16, count=256)
-        self.import_map()
-        corner = self.native()[1]['terrains'][0]
-        self.assertEqual(corner['tiles'][0]['cell'], 255)
-        self.assertEqual(corner['colors'][0]['cell'], 255)
-        published = self.outputs()
-        self.edit_tileset(lambda r: r.find('.//wangtile').set('tileid', '255'))
-        with self.assertRaisesRegex(ValueError, 'exceeds the 8-bit runtime limit'):
-            self.import_map()
-        self.assertEqual(self.outputs(), published)
+    def test_tile_template_can_introduce_tileset_and_remap_gid(self):
+        value = self.simple(tilesets=[], layers=[{'type': 'objectgroup', 'objects': [{'id': 1, 'template': 'tile.tj', 'x': 20, 'y': 30}]}])
+        self.save('tile.tj', {'type': 'template', 'tileset': {'firstgid': 3, 'source': 'collection.tsj'}, 'object': {'gid': 12}})
+        _, native, _ = self.imported('test.tmj')
+        tile = native['layers'][0]['metadata']['objects'][0]
+        self.assertEqual((tile['tile_ref'], tile['width'], tile['height'], tile['alignment']), (2, 7.0, 8.0, 'center'))
 
-    def test_invalid_layers_entities_and_animation_do_not_publish(self):
-        self.import_map()
-        published = self.outputs()
-        valid_map, valid_tileset = self.tmx.read_bytes(), self.tsx.read_bytes()
-        cases = [
-            ('tile GID 16 outside atlas', 'map', lambda r: setattr(r.find('layer/data'), 'text', '16,18,19,20,21,22,23,24')),
-            ('expected 8 CSV', 'map', lambda r: setattr(r.find('layer/data'), 'text', '17,18')),
-            ('hexagonal rotation', 'map', lambda r: setattr(r.find('layer/data'), 'text', '268435473,18,19,20,21,22,23,24')),
-            ('transform on an empty tile', 'map', lambda r: setattr(r.find('layer/data'), 'text', '2147483648,18,19,20,21,22,23,24')),
-            ('unknown object', 'map', lambda r: r.find('.//property[@name="target"]').set('value', '999')),
-            ('frame duration', 'tileset', lambda r: r.find('.//frame').set('duration', '0')),
-            ('animation frame.*outside', 'tileset', lambda r: r.find('.//frame').set('tileid', '8')),
-            ('legacy terrain attributes', 'tileset', lambda r: r.find('tile').set('terrain', '0,0,0,0')),
-        ]
-        for message, kind, change in cases:
-            with self.subTest(message=message):
-                self.tmx.write_bytes(valid_map)
-                self.tsx.write_bytes(valid_tileset)
-                (self.edit_map if kind == 'map' else self.edit_tileset)(change)
-                with self.assertRaisesRegex(ValueError, message):
-                    self.import_map()
-                self.assertEqual(self.outputs(), published)
+    def test_embedded_raster_image_and_transparent_color(self):
+        raw = (self.project / 'small.png').read_bytes()
+        (self.project / 'embedded.tmx').write_text('<map orientation="orthogonal" width="1" height="1" tilewidth="5" tileheight="7"><tileset firstgid="1" tilewidth="5" tileheight="7" tilecount="1" columns="1"><image format="png" trans="000000"><data encoding="base64">' + base64.b64encode(raw).decode('ascii') + '</data></image></tileset><layer width="1" height="1"><data><tile gid="1"/></data></layer></map>')
+        _, native, descriptors = self.imported('embedded.tmx')
+        with Image.open(self.project / descriptors[0]['pages'][0]['image']) as image:
+            self.assertEqual(image.getpixel((0, 0)), (0, 0, 0, 0))
+            self.assertEqual(image.getpixel((1, 0))[3], 255)
+        self.assertEqual(native['layers'][0]['refs'], [1])
 
-    def test_malformed_base64_and_zlib_rejected_before_publication(self):
-        self.import_map()
-        published = self.outputs()
-        packed = struct.pack('<8I', *range(17, 25))
-        cases = [(None, 'not-base64!'),
-                 (None, base64.b64encode(packed[:-1]).decode('ascii')),
-                 ('zlib', base64.b64encode(zlib.compress(packed)[:-1]).decode('ascii')),
-                 ('zlib', base64.b64encode(zlib.compress(packed) + b'trailing').decode('ascii')),
-                 ('zlib', base64.b64encode(zlib.compress(packed + b'extra')).decode('ascii'))]
-        for compression, text in cases:
-            with self.subTest(compression=compression, text=text):
-                def malformed(root):
-                    data = root.find('layer/data')
-                    data.set('encoding', 'base64')
-                    data.attrib.pop('compression', None)
-                    if compression:
-                        data.set('compression', compression)
-                    data.text = text
-                self.edit_map(malformed)
-                with self.assertRaises(ValueError):
-                    self.import_map()
-                self.assertEqual(self.outputs(), published)
+    def test_unknown_metadata_capsule_and_exact_source_preserved(self):
+        _, native, _ = self.imported('oblique.tmj')
+        source = native['metadata']['source_documents']['oblique.tmj']['document']
+        self.assertEqual(source['pluginData'], {'retained': True})
+        capsule = native['layers'][1]['metadata']['objects'][0]
+        self.assertEqual((capsule['shape'], capsule['width'], capsule['height']), ('capsule', 8.0, 12.0))
+        self.assertAlmostEqual(capsule['opacity'], 0.4)
 
-    def test_disabled_wang_transformations_are_accepted(self):
-        self.edit_tileset(lambda r: ET.SubElement(r, 'transformations',
-                                                 {'hflip': '0', 'vflip': 'false', 'rotate': '0', 'preferuntransformed': '1'}))
-        self.import_map()
-        self.assertEqual(len(self.native()[1]['terrains']), 3)
+    def test_text_baking_requires_font_acknowledgement(self):
+        self.simple(layers=[{'type': 'objectgroup', 'objects': [{'id': 1, 'x': 1, 'y': 2, 'width': 80, 'height': 24,
+                                                              'text': {'text': 'Original', 'fontfamily': 'Exact Font'}}]}])
+        with self.assertRaisesRegex(ValueError, 'acknowledge-local-fonts'):
+            self.imported('test.tmj')
+        self.assertEqual(self.outputs(), {})
 
-    def test_corrupt_content_addressed_props_rejected_before_new_map(self):
-        self.import_map()
-        native_map, _ = self.native()
-        changed = bytearray(native_map.read_bytes())
-        changed[12 + 1 + len('Ground') + 4 + 7] = 7
-        props = Path(str(native_map) + '.props').read_bytes()
-        digest = hashlib.sha256(changed + props).hexdigest()[:32]
-        pending = self.project / f'generated/maps/terrain-{digest}.map'
-        Path(str(pending) + '.props').write_bytes(b'corrupt')
+    @unittest.skipUnless(blit_tiled_bake.discover_rasterizer(), 'requires real Tiled tmxrasterizer')
+    def test_real_text_svg_bakes_preserve_pixels_bounds_and_apply_rotation_once(self):
+        result, native, descriptors = self.imported('baked.tmj', acknowledge_fonts=True)
+        tile_page = self.project / descriptors[0]['pages'][0]['image']
+        with Image.open(tile_page) as image:
+            self.assertEqual(image.size, (12, 8))
+            self.assertEqual(image.getpixel((0, 0))[3], 0)
+            self.assertEqual(image.getpixel((2, 2)), (255, 0, 0, 255))
+            self.assertEqual(image.getpixel((7, 3)), (0, 0, 255, 255))
+        obj = native['layers'][1]['metadata']['objects'][0]
+        self.assertEqual((obj['shape'], obj['x'], obj['y'], obj['width'], obj['height'], obj['rotation'], obj['opacity']),
+                         ('image', 20.0, 30.0, 80, 24, 37.0, 0.5))
+        with Image.open(self.project / obj['image']) as image:
+            self.assertEqual(image.size, (80, 24))
+            self.assertIsNotNone(image.getchannel('A').getbbox())
+            self.assertEqual(image.getchannel('A').getextrema()[1], 255)
+        value = self.document('baked.tmj')
+        value['layers'][1]['objects'][0].update(rotation=0, opacity=1)
+        self.save('baked.tmj', value)
+        _, second, _ = self.imported('baked.tmj', acknowledge_fonts=True)
+        self.assertEqual(second['layers'][1]['metadata']['objects'][0]['image'], obj['image'])
+        self.assertEqual({item['kind'] for item in result['baked_assets']}, {'text', 'svg'})
+        self.assertIn('host-font-resolution', [item['code'] for item in result['diagnostics']])
+        self.assertTrue(all((self.project / item['image']).is_file() for item in result['baked_assets']))
+
+    def test_bake_dependency_failure_and_unsafe_svg_do_not_publish(self):
+        with self.assertRaisesRegex(ValueError, 'rasterizer not found'):
+            self.imported('baked.tmj', rasterizer=self.project / 'missing.exe', acknowledge_fonts=True)
+        self.assertEqual(self.outputs(), {})
+        (self.project / 'original.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"><image href="https://invalid/image.png"/></svg>')
+        with self.assertRaisesRegex(ValueError, 'unsafe external reference'):
+            self.imported('baked.tmj', acknowledge_fonts=True)
+        self.assertEqual(self.outputs(), {})
+
+    def test_dependencies_and_cli_result_track_resolved_assets(self):
+        result_path = Path(self.temporary.name) / 'result.json'
+        depfile = Path(self.temporary.name) / 'import.d'
+        with contextlib.redirect_stderr(io.StringIO()):
+            status = blit_tools.main(['import', 'isometric.tmj', '--project-dir', str(self.project), '--result-json', str(result_path), '--depfile', str(depfile)])
+        self.assertEqual(status, 0)
+        result = json.loads(result_path.read_text())
+        expected = {'isometric.tmj', 'atlas.tsj', 'collection.tsj', 'marker.tj', 'atlas.png', 'small.png', 'large.png'}
+        self.assertEqual(set(result['dependencies']), expected)
+        self.assertEqual({p.relative_to(self.project).as_posix() for p in blit_tiled.dependencies(self.project, 'isometric.tmj')}, expected)
+        for path in expected:
+            self.assertIn(path, depfile.read_text())
+        self.assertEqual(decode_map((self.project / result['map']).read_bytes())['layers'][2]['refs'], [1, 2, 3, 4])
+
+    def test_modified_generated_assets_and_unowned_scene_are_not_overwritten(self):
+        result, _, _ = self.imported()
+        path = self.project / result['scene']
+        path.write_text('authored edits')
         before = self.outputs()
-        self.edit_map(lambda r: setattr(r.find('layer/data'), 'text', '17,18,19,20,21,22,23,23'))
-        with self.assertRaisesRegex(ValueError, 'content-addressed asset has unexpected contents'):
-            self.import_map()
-        self.assertFalse(pending.exists())
+        with self.assertRaisesRegex(ValueError, 'authored/unowned or modified'):
+            self.imported()
         self.assertEqual(self.outputs(), before)
+        shutil.rmtree(self.project / 'generated')
+        path.parent.mkdir(parents=True)
+        path.write_text('authored scene')
+        with self.assertRaisesRegex(ValueError, 'authored/unowned or modified'):
+            self.imported()
+        self.assertEqual(path.read_text(), 'authored scene')
+
+    def test_failed_publication_rolls_back_old_generation(self):
+        self.imported()
+        before = self.outputs()
+        value = self.document('isometric.tmj')
+        value['layers'][1]['layers'][0]['data'][0] = 2
+        self.save('isometric.tmj', value)
+        replace = blit_tiled.os.replace
+        failed = False
+        def fail_scene(source, target):
+            nonlocal failed
+            if str(target).endswith('.scene') and not failed:
+                failed = True
+                raise OSError('simulated disk failure')
+            return replace(source, target)
+        with patch.object(blit_tiled.os, 'replace', side_effect=fail_scene):
+            with self.assertRaisesRegex(OSError, 'disk failure'):
+                self.imported()
+        self.assertEqual(self.outputs(), before)
+
+    def test_deterministic_reimport_preserves_authored_files(self):
+        authored = self.project / 'authored.scene'
+        authored.write_text('scene 1 Authored\n')
+        self.imported()
+        before = self.outputs()
+        self.imported()
+        self.assertEqual(self.outputs(), before)
+        self.assertEqual(authored.read_text(), 'scene 1 Authored\n')
+
+    def test_schema_mapping_remains_explicit_and_unmapped_objects_stay_metadata(self):
+        value = self.simple(layers=[{'type': 'objectgroup', 'objects': [{'id': 7, 'type': 'Spawn', 'name': 'Hero', 'point': True, 'x': 12.5, 'y': 24,
+                                                                      'properties': [{'name': 'target', 'type': 'object', 'value': 8}]},
+                                                                     {'id': 8, 'type': 'Other', 'point': True, 'x': 2, 'y': 3}]}])
+        schema, registry = self.project / 'schema.json', self.project / 'registry.json'
+        schema.write_text(json.dumps({'version': 1, 'classes': {'Spawn': {'shape': 'point', 'fields': {'Position.x': '$x', 'Position.y': '$y'}}}}))
+        registry.write_text(json.dumps({'version': 1, 'components': {'Position': {'x': 'float', 'y': 'float'}}}))
+        result, native, _ = self.imported('test.tmj', schema=schema, registry=registry)
+        scene = (self.project / result['scene']).read_text()
+        key = 'tiled_' + hashlib.sha256(b'test.tmj\x007').hexdigest()[:32]
+        self.assertIn(f'entity {key} name="Hero"\n  Position x=12.5 y=24', scene)
+        self.assertEqual(scene.count('\nentity '), 1)
+        self.assertEqual(len(native['layers'][0]['metadata']['objects']), 2)
+
+    def test_malformed_compression_never_changes_published_assets(self):
+        self.simple()
+        self.imported('test.tmj')
+        before = self.outputs()
+        raw = struct.pack('<2I', 1, 2)
+        for compression, data in ((None, b'not base64!'), ('zlib', zlib.compress(raw)[:-1]), ('zlib', zlib.compress(raw) + b'extra'),
+                                  ('gzip', gzip.compress(raw + b'overflow')), ('zstd', zstandard.ZstdCompressor().compress(raw) + b'extra')):
+            value = self.document('test.tmj')
+            value['layers'][0].update(encoding='base64', compression=compression, data=data.decode('ascii') if compression is None else base64.b64encode(data).decode('ascii'))
+            self.save('test.tmj', value)
+            with self.subTest(compression=compression):
+                with self.assertRaises(ValueError):
+                    self.imported('test.tmj')
+                self.assertEqual(self.outputs(), before)
+
+    def test_unsafe_refs_dtd_cycles_and_resource_caps_fail_before_publication(self):
+        cases = []
+        value = self.simple()
+        bad = copy.deepcopy(value)
+        bad['tilesets'][0]['image'] = '../outside.png'
+        cases.append(('path escapes', bad))
+        bad = copy.deepcopy(value)
+        bad['layers'][0]['data'] = [999, 1]
+        cases.append(('undefined tile', bad))
+        bad = copy.deepcopy(value)
+        bad['layers'][0]['data'] = [2147483648, 1]
+        cases.append(('empty tile', bad))
+        for message, bad in cases:
+            self.save('test.tmj', bad)
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(ValueError, message):
+                    self.imported('test.tmj')
+                self.assertEqual(self.outputs(), {})
+        (self.project / 'unsafe.tmx').write_bytes('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE map [<!ENTITY x "boom">]><map>&x;</map>'.encode('utf-16'))
+        with self.assertRaisesRegex(ValueError, 'DTD/entities'):
+            self.imported('unsafe.tmx')
+        self.save('cycle.tj', {'type': 'template', 'object': {'template': 'cycle.tj'}})
+        self.simple(layers=[{'type': 'objectgroup', 'objects': [{'id': 1, 'template': 'cycle.tj'}]}])
+        with self.assertRaisesRegex(ValueError, 'cyclic'):
+            self.imported('test.tmj')
+        self.simple()
+        with patch.dict(blit_tiled_reader.LIMITS, {'cells': 1}):
+            with self.assertRaisesRegex(ValueError, 'resource cap'):
+                self.imported('test.tmj')
+        self.assertEqual(self.outputs(), {})
+
+    def test_overlapping_chunks_and_invalid_animation_are_transactional(self):
+        self.imported('sparse.tmx')
+        before = self.outputs()
+        path = self.project / 'sparse.tmx'
+        root = ET.parse(path).getroot()
+        root.find('layer/data/chunk').set('x', '100000')
+        root.find('layer/data/chunk').set('y', '4')
+        ET.ElementTree(root).write(path)
+        with self.assertRaisesRegex(ValueError, 'overlapping'):
+            self.imported('sparse.tmx')
+        self.assertEqual(self.outputs(), before)
+        value = self.document('atlas.tsj')
+        value['tiles'][1]['animation'][0]['duration'] = 0
+        self.save('atlas.tsj', value)
+        with self.assertRaisesRegex(ValueError, 'animation duration'):
+            self.imported()
+        self.assertEqual(self.outputs(), before)
+
+    def test_invalid_json_and_nonfinite_attributes_are_rejected(self):
+        (self.project / 'test.tmj').write_text('{"type":"map","type":"map"}')
+        with self.assertRaisesRegex(ValueError, 'duplicate JSON key'):
+            self.imported('test.tmj')
+        value = self.simple()
+        value['layers'][0]['offsetx'] = float('nan')
+        self.save('test.tmj', value)
+        with self.assertRaisesRegex(ValueError, 'non-finite'):
+            self.imported('test.tmj')
+
+    def test_long_animations_subrects_and_inherited_tile_properties(self):
+        atlas = self.document('atlas.tsj')
+        atlas['tiles'][0].update(x=2, y=1, width=4, height=3, type='ArtClass')
+        atlas['tiles'][1]['animation'][0]['duration'] = 123456
+        self.save('atlas.tsj', atlas)
+        value = self.document('isometric.tmj')
+        value['layers'][1]['layers'][1]['objects'][1]['gid'] = 1
+        self.save('isometric.tmj', value)
+        _, native, descriptors = self.imported()
+        self.assertEqual(descriptors[0]['tile_art']['1']['source'], [2, 1, 4, 3])
+        self.assertEqual(descriptors[0]['animations'][0]['frames'][0]['duration_ms'], 123456)
+        obj = native['layers'][3]['metadata']['objects'][1]
+        self.assertEqual((obj['type'], obj['width'], obj['height']), ('ArtClass', 4.0, 3.0))
+        self.assertEqual(obj['properties'], [{'name': 'solid', 'type': 'bool', 'value': True}])
+
+    def test_nested_class_template_overrides_and_metadata_image_keys(self):
+        self.save('class.tj', {'type': 'template', 'object': {'point': True, 'properties': [
+            {'name': 'config', 'type': 'class', 'propertytype': 'Config', 'value': {'nested': {'a': 1, 'b': 2}, 'image': '../../inert-data'}}]}})
+        self.simple(layers=[{'type': 'objectgroup', 'objects': [{'id': 1, 'template': 'class.tj', 'properties': [
+            {'name': 'config', 'type': 'class', 'propertytype': 'Config', 'value': {'nested': {'b': 9}}}]}]}])
+        _, native, _ = self.imported('test.tmj')
+        config = native['layers'][0]['metadata']['objects'][0]['properties'][0]['value']
+        self.assertEqual(config, {'nested': {'a': 1, 'b': 9}, 'image': '../../inert-data'})
+        self.assertIn(self.project / 'class.tj', blit_tiled.dependencies(self.project, 'test.tmj'))
+
+    def test_source_change_during_import_does_not_publish_stale_generation(self):
+        compile_map = blit_tiled.Compiler.compile
+        def changed(compiler, schema_hash):
+            result = compile_map(compiler, schema_hash)
+            with compiler.owner.open('a') as stream:
+                stream.write(' ')
+            return result
+        with patch.object(blit_tiled.Compiler, 'compile', changed):
+            with self.assertRaisesRegex(ValueError, 'source changed while importing'):
+                self.imported()
+        self.assertEqual(self.outputs(), {})
+
+    def test_renderer_process_failure_does_not_publish(self):
+        executable = blit_tiled_bake.discover_rasterizer()
+        if executable is None:
+            self.skipTest('requires installed optional renderer for failure injection')
+        self.imported()
+        before = self.outputs()
+        with patch.object(blit_tiled_bake.Baker, 'run', side_effect=ValueError('simulated rasterizer process failure')):
+            with self.assertRaisesRegex(ValueError, 'rasterizer process failure'):
+                self.imported('baked.tmj', rasterizer=executable, acknowledge_fonts=True)
+        self.assertEqual(self.outputs(), before)
+
+    @unittest.skipUnless(blit_tiled_bake.discover_rasterizer(), 'requires real Tiled tmxrasterizer')
+    def test_real_embedded_svg_and_legitimate_transparent_svg(self):
+        raw = (self.project / 'original.svg').read_bytes()
+        (self.project / 'embedded.tmx').write_text('<map orientation="orthogonal" width="1" height="1" tilewidth="12" tileheight="8"><tileset firstgid="1" tilewidth="12" tileheight="8" tilecount="1" columns="1"><image format="svg"><data encoding="base64">' + base64.b64encode(raw).decode('ascii') + '</data></image></tileset><layer width="1" height="1"><data><tile gid="1"/></data></layer></map>')
+        _, _, descriptors = self.imported('embedded.tmx')
+        with Image.open(self.project / descriptors[0]['pages'][0]['image']) as image:
+            self.assertEqual((image.size, image.getpixel((7, 3))), ((12, 8), (0, 0, 255, 255)))
+        (self.project / 'original.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"/>')
+        result, _, descriptors = self.imported('baked.tmj', acknowledge_fonts=True)
+        self.assertIn('transparent-raster-output', [item['code'] for item in result['diagnostics']])
+        with Image.open(self.project / descriptors[0]['pages'][0]['image']) as image:
+            self.assertEqual(image.getchannel('A').getextrema(), (0, 0))
+
+    def test_all_orthogonal_render_orders_use_native_header(self):
+        for expected, name in enumerate(('right-down', 'right-up', 'left-down', 'left-up')):
+            with self.subTest(order=name):
+                self.simple(renderorder=name)
+                _, native, _ = self.imported('test.tmj')
+                self.assertEqual(native['render_order'], expected)
+                self.assertEqual(native['layers'][0]['refs'], [1, 2])
+
+    @unittest.skipUnless(blit_tiled_bake.discover_rasterizer(), 'requires real Tiled tmxrasterizer')
+    def test_real_empty_whitespace_and_alpha_zero_text(self):
+        objects = [{'id': 1, 'width': 0, 'height': 0, 'text': {'text': ''}},
+                   {'id': 2, 'width': 20, 'height': 8, 'text': {'text': '   \t'}},
+                   {'id': 3, 'width': 80, 'height': 24, 'text': {'text': 'Transparent', 'color': '#00000000'}}]
+        self.simple(tilesets=[], layers=[{'type': 'objectgroup', 'objects': objects}])
+        result, native, _ = self.imported('test.tmj', acknowledge_fonts=True)
+        prepared = native['layers'][0]['metadata']['objects']
+        for original, obj in zip(objects, prepared):
+            self.assertEqual(obj['source_object']['text'], original['text'])
+            with Image.open(self.project / obj['image']) as image:
+                self.assertEqual(image.getchannel('A').getextrema(), (0, 0))
+                self.assertEqual(image.size, (max(1, original['width']), max(1, original['height'])))
+        self.assertEqual(sum(item['code'] == 'transparent-raster-output' for item in result['diagnostics']), 1)
+
+    def test_missing_stale_or_corrupt_renderer_output_never_publishes(self):
+        from types import SimpleNamespace
+        self.imported()
+        before = self.outputs()
+        art.png(self.project / 'stale.png', 1, 1)
+        for mode in ('missing', 'corrupt'):
+            def failed_output(baker, args):
+                if args == ['--help']:
+                    return SimpleNamespace(stdout='--hide-object-layers --no-smoothing', stderr='')
+                if mode == 'corrupt':
+                    Path(args[-1]).write_bytes(b'\x89PNG\r\n\x1a\ncorrupt')
+                return SimpleNamespace(stdout='', stderr='')
+            with self.subTest(mode=mode), patch.object(blit_tiled_bake, 'discover_rasterizer', return_value=Path(sys.executable)), patch.object(blit_tiled_bake.Baker, 'run', failed_output):
+                with self.assertRaisesRegex(ValueError, 'bounded PNG|corrupt PNG'):
+                    self.imported('baked.tmj', acknowledge_fonts=True)
+            self.assertEqual(self.outputs(), before)
+
+    def test_empty_and_unused_metadata_only_tilesets_have_no_fake_pages(self):
+        sets = [{'firstgid': 1, 'name': 'Empty', 'tilecount': 0, 'columns': 0, 'tilewidth': 0, 'tileheight': 0,
+                 'properties': [{'name': 'note', 'type': 'string', 'value': 'retained'}]},
+                {'firstgid': 2, 'name': 'Metadata only', 'tilecount': 1, 'columns': 0, 'tilewidth': 0, 'tileheight': 0,
+                 'tiles': [{'id': 0, 'properties': [{'name': 'solid', 'type': 'bool', 'value': True}]}]}]
+        self.simple(tilesets=sets, layers=[])
+        _, native, descriptors = self.imported('test.tmj')
+        self.assertEqual([(t['first_ref'], t['tile_count']) for t in native['tilesets']], [(0, 0), (1, 1)])
+        for descriptor in descriptors:
+            self.assertEqual((descriptor['pages'], descriptor['tile_art'], descriptor['tile_width'], descriptor['tile_height']), ([], {}, 0, 0))
+            self.assertNotIn('image', descriptor)
+        self.assertEqual(descriptors[1]['tiles'], {'1': {'solid': True}})
+        self.assertIn('1', descriptors[1]['tile_metadata'])
+        self.assertEqual(descriptors[0]['metadata']['properties'][0]['value'], 'retained')
+        self.assertEqual(list((self.project / 'generated').rglob('*.png')), [])
+
+    def test_imageless_animated_base_preserves_nonvisual_frames(self):
+        sets = [{'firstgid': 1, 'tilecount': 2, 'columns': 0, 'tilewidth': 0, 'tileheight': 0,
+                 'tiles': [{'id': 0, 'properties': [{'name': 'solid', 'type': 'bool', 'value': True}],
+                            'animation': [{'tileid': 7, 'duration': 90}]},
+                           {'id': 7, 'image': 'small.png'}]}]
+        value = self.simple(width=1, tilesets=sets, layers=[{'type': 'tilelayer', 'width': 1, 'height': 1, 'data': [1]},
+                   {'type': 'objectgroup', 'objects': [{'id': 1, 'gid': 1}]}])
+        _, native, descriptors = self.imported('test.tmj')
+        self.assertNotIn('1', descriptors[0]['tile_art'])
+        self.assertIn('2', descriptors[0]['tile_art'])
+        self.assertEqual(native['layers'][0]['refs'], [1])
+        obj = native['layers'][1]['metadata']['objects'][0]
+        self.assertEqual((obj['tile_ref'], obj['width'], obj['height']), (1, 5.0, 7.0))
+        value['tilesets'][0]['tiles'][0]['animation'] = [{'tileid': 0, 'duration': 100}, {'tileid': 7, 'duration': 100}]
+        self.save('test.tmj', value)
+        result, native, descriptors = self.imported('test.tmj')
+        self.assertEqual(native['layers'][0]['refs'], [1])
+        self.assertEqual(descriptors[0]['animations'][0]['frames'], [{'cell': 1, 'duration_ms': 100}, {'cell': 2, 'duration_ms': 100}])
+        self.assertIn('nonvisual-tile-art', [item['code'] for item in result['diagnostics']])
+        value['tilesets'][0]['tiles'][0].pop('animation')
+        self.save('test.tmj', value)
+        _, native, descriptors = self.imported('test.tmj')
+        self.assertEqual(native['layers'][0]['refs'], [1])
+        self.assertIn('1', descriptors[0]['tile_metadata'])
+        before = self.outputs()
+        value['layers'][0]['data'] = [2]
+        self.save('test.tmj', value)
+        with self.assertRaisesRegex(ValueError, 'undefined tile'):
+            self.imported('test.tmj')
+        self.assertEqual(self.outputs(), before)
+
+    def test_infinite_flat_input_is_canonical_native_chunks(self):
+        self.simple(infinite=True, width=0, height=0,
+                    layers=[{'type': 'tilelayer', 'width': 2, 'height': 1, 'x': -3, 'y': 5, 'data': [1, 2]}])
+        _, native, _ = self.imported('test.tmj')
+        layer = native['layers'][0]
+        self.assertEqual((native['infinite'], layer['refs']), (1, []))
+        self.assertEqual(layer['chunks'], [{'bounds': (-3, 5, 2, 1), 'refs': [1, 2], 'transforms': [0, 0]}])
+
+    def test_explicit_template_shape_overrides_replace_inherited_shape(self):
+        self.save('shape.tj', {'type': 'template', 'object': {'point': True}})
+        shapes = [{'ellipse': True}, {'capsule': True}, {'polygon': [{'x': 0, 'y': 0}, {'x': 2, 'y': 0}, {'x': 1, 'y': 2}]},
+                  {'polyline': [{'x': 0, 'y': 0}, {'x': 2, 'y': 1}]}, {'point': False}]
+        self.simple(tilesets=[], layers=[{'type': 'objectgroup', 'objects': [
+            {'id': i + 1, 'template': 'shape.tj', 'width': 4, 'height': 6, **shape} for i, shape in enumerate(shapes)]}])
+        _, native, _ = self.imported('test.tmj')
+        self.assertEqual([obj['shape'] for obj in native['layers'][0]['metadata']['objects']], ['ellipse', 'capsule', 'polygon', 'polyline', 'rectangle'])
+
+    @unittest.skipUnless(blit_tiled_bake.discover_rasterizer(), 'requires real Tiled tmxrasterizer')
+    def test_text_instance_replaces_point_template_and_really_bakes(self):
+        self.save('shape.tj', {'type': 'template', 'object': {'point': True}})
+        self.simple(tilesets=[], layers=[{'type': 'objectgroup', 'objects': [
+            {'id': 1, 'template': 'shape.tj', 'width': 80, 'height': 24, 'text': {'text': 'Visible'}}]}])
+        result, native, _ = self.imported('test.tmj', acknowledge_fonts=True)
+        obj = native['layers'][0]['metadata']['objects'][0]
+        self.assertEqual(obj['shape'], 'image')
+        with Image.open(self.project / obj['image']) as image:
+            self.assertIsNotNone(image.getchannel('A').getbbox())
+        self.assertEqual(result['baked_assets'][0]['kind'], 'text')
+
+    def test_explicit_gid_override_discards_nested_template_tileset_provenance(self):
+        self.save('a.tsj', {'type': 'tileset', 'tilecount': 1, 'columns': 0, 'tilewidth': 9, 'tileheight': 11,
+                            'tiles': [{'id': 0, 'image': 'large.png'}]})
+        self.save('b.tsj', {'type': 'tileset', 'tilecount': 1, 'columns': 0, 'tilewidth': 5, 'tileheight': 7,
+                            'tiles': [{'id': 0, 'image': 'small.png'}]})
+        self.save('base.tj', {'type': 'template', 'tileset': {'firstgid': 1, 'source': 'a.tsj'}, 'object': {'gid': 1}})
+        self.save('middle.tj', {'type': 'template', 'object': {'template': 'base.tj'}})
+        self.simple(tilesets=[{'firstgid': 1, 'source': 'b.tsj'}, {'firstgid': 10, 'source': 'a.tsj'}],
+                    layers=[{'type': 'objectgroup', 'objects': [{'id': 1, 'template': 'middle.tj', 'gid': 2147483649}]}])
+        _, native, descriptors = self.imported('test.tmj')
+        obj = native['layers'][0]['metadata']['objects'][0]
+        self.assertEqual((obj['tile_ref'], obj['transform'], obj['width'], obj['height']), (1, 4, 5.0, 7.0))
+        with Image.open(self.project / descriptors[0]['pages'][0]['image']) as image:
+            self.assertEqual(image.size, (5, 7))
+
+    def test_unrepresentable_page_axis_fails_before_publication(self):
+        self.simple()
+        self.imported('test.tmj')
+        before = self.outputs()
+        art.png(self.project / 'too-wide.png', 65536, 1)
+        value = self.document('test.tmj')
+        value['tilesets'] = [{'firstgid': 1, 'tilewidth': 1, 'tileheight': 1, 'tilecount': 1, 'columns': 1, 'image': 'too-wide.png'}]
+        value['layers'][0]['data'] = [1, 1]
+        self.save('test.tmj', value)
+        with self.assertRaisesRegex(ValueError, 'axis resource limit.*65535'):
+            self.imported('test.tmj')
+        self.assertEqual(self.outputs(), before)
+
+    def test_all_standard_tileset_property_locations_track_safe_file_dependencies(self):
+        atlas = self.document('atlas.tsj')
+        atlas['terrains'] = [{'name': 'Legacy', 'tile': 0}]
+        nodes = [atlas['wangsets'][0], atlas['wangsets'][0]['colors'][0], atlas['terrains'][0], atlas['tiles'][0]['objectgroup']]
+        names = ('wang.dat', 'color.dat', 'terrain.dat', 'collision.dat')
+        for node, name in zip(nodes, names):
+            (self.project / name).write_text('owned rule data')
+            node['properties'] = [{'name': 'rules', 'type': 'file', 'value': name}]
+        self.save('atlas.tsj', atlas)
+        depfile = Path(self.temporary.name) / 'properties.d'
+        result, _, _ = self.imported(depfile=depfile)
+        self.assertTrue(set(names) <= set(result['dependencies']))
+        self.assertTrue({self.project / name for name in names} <= blit_tiled.dependencies(self.project, 'isometric.tmj'))
+        for name in names:
+            self.assertIn(name, depfile.read_text())
+        before = self.outputs()
+        for node, name in zip(nodes, names):
+            node['properties'][0]['value'] = '../escape.dat'
+            self.save('atlas.tsj', atlas)
+            with self.subTest(location=name), self.assertRaisesRegex(ValueError, 'path escapes project'):
+                self.imported(depfile=depfile)
+            self.assertEqual(self.outputs(), before)
+            node['properties'][0]['value'] = name
+
+    def test_interpreter_backed_format_is_rejected_before_image_loading(self):
+        self.simple(layers=[{'type': 'imagelayer', 'image': 'disguised.png'}])
+        (self.project / 'disguised.png').write_bytes(b'%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 1 1\n%%EndComments\n1 0 0 setrgbcolor 0 0 1 1 rectfill\nshowpage\n%%EOF\n')
+        with patch('PIL.EpsImagePlugin.EpsImageFile.load', side_effect=AssertionError('interpreter-backed loader must never run')):
+            with self.assertRaisesRegex(ValueError, 'unsupported raster format.*EPS'):
+                self.imported('test.tmj')
+        self.assertEqual(self.outputs(), {})
+
+    def test_shared_svg_dag_is_bounded_and_cycles_are_still_rejected(self):
+        self.imported()
+        before = self.outputs()
+        self.simple(layers=[{'type': 'imagelayer', 'image': 'dag0.svg'}])
+        for index in range(8):
+            child = f'<image href="dag{index + 1}.svg"/><image href="dag{index + 1}.svg"/>' if index < 7 else '<rect width="1" height="1"/>'
+            (self.project / f'dag{index}.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1">' + child + '</svg>')
+        with patch.object(blit_tiled_bake, 'SVG_REFERENCE_LIMIT', 32):
+            dependencies = blit_tiled.dependencies(self.project, 'test.tmj')
+            self.assertTrue({self.project / f'dag{i}.svg' for i in range(8)} <= dependencies)
+            (self.project / 'dag7.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><image href="dag0.svg"/></svg>')
+            with self.assertRaisesRegex(ValueError, 'cyclic'):
+                self.imported('test.tmj')
+        self.assertEqual(self.outputs(), before)
+
+    def test_repeated_external_documents_are_charged_before_expansion(self):
+        self.imported()
+        before = self.outputs()
+        properties = [{'name': 'items', 'type': 'list', 'value': [
+            {'type': 'class', 'value': {'label': 'owned'}} for _ in range(80)]}]
+        self.save('repeat.tsj', {'type': 'tileset', 'tilecount': 1, 'columns': 0, 'tilewidth': 0, 'tileheight': 0,
+                                 'tiles': [{'id': 0, 'properties': properties}]})
+        self.simple(tilesets=[{'firstgid': i + 1, 'source': 'repeat.tsj'} for i in range(20)], layers=[])
+        with patch.dict(blit_tiled_reader.LIMITS, {'expanded_nodes': 5000}):
+            with self.assertRaisesRegex(ValueError, 'expanded.*nodes|materialization'):
+                self.imported('test.tmj')
+        self.assertEqual(self.outputs(), before)
+        self.save('repeat.tj', {'type': 'template', 'object': {'point': True, 'properties': properties}})
+        self.simple(tilesets=[], layers=[{'type': 'objectgroup', 'objects': [{'id': i + 1, 'template': 'repeat.tj'} for i in range(20)]}])
+        with patch.dict(blit_tiled_reader.LIMITS, {'expanded_nodes': 5000}):
+            with self.assertRaisesRegex(ValueError, 'expanded.*nodes|materialization'):
+                self.imported('test.tmj')
+        self.assertEqual(self.outputs(), before)
+
+    def test_repeated_large_strings_have_a_materialization_byte_budget(self):
+        self.save('strings.tsj', {'type': 'tileset', 'tilecount': 1, 'columns': 0, 'tilewidth': 0, 'tileheight': 0,
+                                  'tiles': [{'id': 0, 'properties': [{'name': 'large', 'type': 'string', 'value': 'x' * 4096}]}]})
+        self.simple(tilesets=[{'firstgid': i + 1, 'source': 'strings.tsj'} for i in range(20)], layers=[])
+        with patch.dict(blit_tiled_reader.LIMITS, {'materialized_bytes': 200000}):
+            with self.assertRaisesRegex(ValueError, 'materialization'):
+                self.imported('test.tmj')
+        self.assertEqual(self.outputs(), {})
+
+    def test_tileset_reference_limit_precedes_external_file_expansion(self):
+        self.simple(tilesets=[{'firstgid': i + 1, 'source': 'must-not-open.tsj'} for i in range(4097)], layers=[])
+        with self.assertRaisesRegex(ValueError, 'tileset reference count'):
+            self.imported('test.tmj')
+        self.assertEqual(self.outputs(), {})
+
+    def test_sidecar_symlinks_cannot_read_outside_the_project(self):
+        self.simple()
+        outside = Path(self.temporary.name) / 'outside.txt'
+        outside.write_text('outside content remains private')
+        (self.project / 'generated').mkdir(exist_ok=True)
+        real_open = blit_tiled.os.open
+        def guarded_open(path, *args, **kwargs):
+            if Path(path).resolve() == outside.resolve():
+                raise AssertionError('outside file must not be opened')
+            return real_open(path, *args, **kwargs)
+        for suffix in ('.props', '.json'):
+            link = self.project / ('generated/test.generated.map' + suffix)
+            try:
+                link.symlink_to(outside)
+            except OSError as exc:
+                self.skipTest(f'host cannot create file symlinks: {exc}')
+            try:
+                with patch.object(blit_tiled.os, 'open', guarded_open):
+                    with self.assertRaisesRegex(ValueError, 'path escapes project'):
+                        self.imported('test.tmj')
+                self.assertTrue(link.is_symlink())
+                self.assertFalse((self.project / 'generated/test.generated.scene').exists())
+            finally:
+                link.unlink()
+        self.assertEqual(outside.read_text(), 'outside content remains private')
+
+    def test_large_unowned_output_and_manifest_are_rejected_before_reads(self):
+        self.simple()
+        generated = self.project / 'generated'
+        generated.mkdir()
+        scene = generated / 'test.generated.scene'
+        with scene.open('wb') as stream:
+            stream.truncate(blit_tiled._OUTPUT_LIMIT + 1)
+        real_snapshot = blit_tiled._read_output
+        def no_unowned_read(path, *args, **kwargs):
+            if path == scene:
+                raise AssertionError('unowned output must be rejected before snapshot')
+            return real_snapshot(path, *args, **kwargs)
+        with patch.object(blit_tiled, '_read_output', no_unowned_read):
+            with self.assertRaisesRegex(ValueError, 'authored/unowned'):
+                self.imported('test.tmj')
+        self.assertEqual(scene.stat().st_size, blit_tiled._OUTPUT_LIMIT + 1)
+        scene.unlink()
+        manifest = generated / 'test.generated.import.json'
+        with manifest.open('wb') as stream:
+            stream.truncate(blit_tiled._MANIFEST_LIMIT + 1)
+        real_open = blit_tiled.os.open
+        def no_large_manifest_read(path, *args, **kwargs):
+            if Path(path) == manifest:
+                raise AssertionError('oversized manifest must be rejected before opening')
+            return real_open(path, *args, **kwargs)
+        with patch.object(blit_tiled.os, 'open', no_large_manifest_read):
+            with self.assertRaisesRegex(ValueError, 'snapshot resource cap'):
+                self.imported('test.tmj')
+        self.assertFalse(scene.exists())
+
+    def test_cli_watch_and_cmake_imports_keep_auxiliary_depfile_ownership(self):
+        value = self.simple()
+        first = Path(self.temporary.name) / 'first-build.d'
+        second = Path(self.temporary.name) / 'second-build.d'
+        self.imported('test.tmj', depfile=first)
+        self.imported('test.tmj')
+        value['layers'][0]['data'] = [2, 1]
+        self.save('test.tmj', value)
+        _, native, _ = self.imported('test.tmj', depfile=first)
+        self.assertEqual(native['layers'][0]['refs'], [2, 1])
+        self.imported('test.tmj', depfile=second)
+        self.imported('test.tmj')
+        self.imported('test.tmj', depfile=first)
+        before = self.outputs()
+        second_bytes = second.read_bytes()
+        first.write_text('authored depfile edits must not be adopted')
+        with self.assertRaisesRegex(ValueError, 'authored/unowned or modified'):
+            self.imported('test.tmj', depfile=first)
+        self.assertEqual(first.read_text(), 'authored depfile edits must not be adopted')
+        self.assertEqual(second.read_bytes(), second_bytes)
+        self.assertEqual(self.outputs(), before)
+
+    def test_native_sidecar_declares_real_file_payloads_for_generic_staging(self):
+        payload = self.project / 'authoring/rules.bin'
+        expected = b'BLIT-original-rule-payload\x00\x01\x80\xff'
+        depfile = Path(self.temporary.name) / 'payload.d'
+        result, _, descriptors = self.imported('file-payload.tmj', schema=self.project / 'file-payload.schema.json',
+                                               registry=self.project / 'file-payload.registry.json', depfile=depfile)
+        sidecar = self.document(result['sidecar'])
+        prop = descriptors[0]['tile_metadata']['1']['properties'][1]
+        self.assertEqual(sidecar['asset_files'], ['authoring/rules.bin', 'authoring/rules.txt', 'authoring/rules;extra.txt'])
+        self.assertEqual((self.project / sidecar['asset_files'][1]).read_bytes(), b'Original authoring rule text.\n')
+        self.assertEqual((self.project / sidecar['asset_files'][2]).read_bytes(), b'Original semicolon-named payload.\n')
+        for name in sidecar['asset_files']:
+            self.assertIn(name, depfile.read_text())
+        self.assertEqual(prop['resolved'], 'authoring/rules.bin')
+        self.assertEqual((self.project / prop['resolved']).read_bytes(), expected)
+        self.assertEqual(payload.read_bytes(), expected)
+        self.assertIn('authoring/rules.bin', depfile.read_text())
+        raw = (self.project / (result['map'] + '.props')).read_bytes()
+        self.assertEqual(struct.unpack_from('<4s', raw)[0], b'BTP2')
+        self.assertEqual(struct.unpack_from('<II', raw, 16), (1, 1))
+        payload.write_bytes(expected + b'updated')
+        self.imported('file-payload.tmj', schema=self.project / 'file-payload.schema.json', registry=self.project / 'file-payload.registry.json')
+        self.assertEqual((self.project / self.document(result['sidecar'])['asset_files'][0]).read_bytes(), expected + b'updated')
+        before = self.outputs()
+        source = self.document('file-payload.tmj')
+        source['tilesets'][0]['tiles'][0]['properties'][1]['value'] = '../outside.bin'
+        self.save('file-payload.tmj', source)
+        with self.assertRaisesRegex(ValueError, 'path escapes project'):
+            self.imported('file-payload.tmj')
+        self.assertEqual(self.outputs(), before)
+
+    def test_unchanged_build_preserves_all_asset_and_manifest_timestamps(self):
+        result, _, _ = self.imported('isometric.tmj', if_changed=True)
+        before = {path: (path.stat().st_mtime_ns, path.stat().st_ctime_ns, path.read_bytes())
+                  for path in (self.project / 'generated').rglob('*') if path.is_file()}
+        second, _, _ = self.imported('isometric.tmj', if_changed=True)
+        self.assertEqual(second, result)
+        for path, state in before.items():
+            self.assertEqual((path.stat().st_mtime_ns, path.stat().st_ctime_ns, path.read_bytes()), state)
+
+    def test_unchanged_build_rechecks_dependencies_and_introduced_semicolon_payloads(self):
+        self.simple()
+        self.imported('test.tmj', if_changed=True)
+        source = self.document('test.tmj')
+        payload = self.project / 'authoring/new;rules.txt'
+        payload.write_bytes(b'Original added payload')
+        source['properties'] = [{'name': 'new-rules', 'type': 'file', 'value': 'authoring/new;rules.txt'}]
+        self.save('test.tmj', source)
+        result, _, _ = self.imported('test.tmj', if_changed=True)
+        self.assertEqual(self.document(result['sidecar'])['asset_files'], ['authoring/new;rules.txt'])
+        manifest = self.project / 'generated/test.generated.import.json'
+        state = manifest.stat().st_mtime_ns
+        payload.write_bytes(b'Changed payload only')
+        self.imported('test.tmj', if_changed=True)
+        self.assertNotEqual(manifest.stat().st_mtime_ns, state)
+        self.assertEqual(payload.read_bytes(), b'Changed payload only')
+
+    def test_unchanged_build_repairs_missing_assets_but_refuses_authored_edits(self):
+        result, _, descriptors = self.imported('isometric.tmj', if_changed=True)
+        page = self.project / descriptors[0]['pages'][0]['image']
+        expected = page.read_bytes()
+        page.unlink()
+        self.imported('isometric.tmj', if_changed=True)
+        self.assertEqual(page.read_bytes(), expected)
+        scene = self.project / result['scene']
+        original_time = scene.stat().st_mtime_ns
+        scene.write_bytes(scene.read_bytes().replace(b'scene 1 Tiled', b'scene 1 User!'))
+        blit_tiled.os.utime(scene, ns=(original_time, original_time))
+        before = self.outputs()
+        with self.assertRaisesRegex(ValueError, 'authored/unowned or modified'):
+            self.imported('isometric.tmj', if_changed=True)
+        self.assertEqual(self.outputs(), before)
+
+    def test_unchanged_build_requires_ownership_and_matching_flag_contract(self):
+        schema, registry = self.project / 'file-payload.schema.json', self.project / 'file-payload.registry.json'
+        result, _, _ = self.imported('file-payload.tmj', schema=schema, registry=registry, if_changed=True)
+        flag_schema = self.document(schema.name)
+        flag_schema['tile_flags']['solid'] = 3
+        self.save(schema.name, flag_schema)
+        result, _, _ = self.imported('file-payload.tmj', schema=schema, registry=registry, if_changed=True)
+        self.assertEqual(struct.unpack_from('<II', (self.project / (result['map'] + '.props')).read_bytes(), 16), (1, 8))
+        (self.project / 'generated/file-payload.generated.import.json').unlink()
+        before = self.outputs()
+        with self.assertRaisesRegex(ValueError, 'authored/unowned'):
+            self.imported('file-payload.tmj', schema=schema, registry=registry, if_changed=True)
+        self.assertEqual(self.outputs(), before)
+
+    @unittest.skipUnless(blit_tiled_bake.discover_rasterizer(), 'requires real Tiled tmxrasterizer')
+    def test_unchanged_text_build_reuses_owned_raster_but_normal_import_is_fresh(self):
+        result, _, _ = self.imported('baked.tmj', acknowledge_fonts=True, if_changed=True)
+        manifest = self.project / 'generated/baked.generated.import.json'
+        times = {path: path.stat().st_mtime_ns for path in (self.project / 'generated').rglob('*') if path.is_file()}
+        self.imported('baked.tmj', acknowledge_fonts=True, if_changed=True)
+        self.assertEqual({path: path.stat().st_mtime_ns for path in times}, times)
+        self.imported('baked.tmj', acknowledge_fonts=True)
+        self.assertNotEqual(manifest.stat().st_mtime_ns, times[manifest])
+        self.assertTrue(all((self.project / item['image']).is_file() for item in result['baked_assets']))
 
 
 if __name__ == '__main__':

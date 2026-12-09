@@ -67,3 +67,25 @@ target_link_libraries(game_scene_motion_test PRIVATE BlitGameScene3D)
 set_target_properties(game_scene_motion_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 add_test(NAME GameScene.MotionRuntime COMMAND game_scene_motion_test)
 set_tests_properties(GameScene.MotionPoses GameScene.MotionRuntime PROPERTIES TIMEOUT 30)
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/ParticleTests.cmake")
+
+add_executable(native_assets_test native_assets_test.cpp)
+target_link_libraries(native_assets_test PRIVATE BlitGameScene)
+set_target_properties(native_assets_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+target_compile_definitions(native_assets_test PRIVATE NATIVE_ASSET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/tiled12")
+add_test(NAME GameScene.NativeAssets COMMAND native_assets_test)
+set_tests_properties(GameScene.NativeAssets PROPERTIES TIMEOUT 20)
+
+add_test(NAME GameScene.GeneratedData COMMAND "${CMAKE_COMMAND}"
+    "-DSOURCE_FIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/tiled12/payload"
+    "-DCONSUMER=$<TARGET_FILE:native_assets_test>" "-DBINARY_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
+    "-DSCENE_SDK=${CMAKE_CURRENT_SOURCE_DIR}/.." -P "${CMAKE_CURRENT_SOURCE_DIR}/stage_scene_test.cmake")
+set_tests_properties(GameScene.GeneratedData PROPERTIES TIMEOUT 20)
+
+# Exercise the native PCM path independently of a display or device HAL.
+add_executable(native_audio_cues_test native_audio_cues_test.cpp ../audio_cues.cpp)
+target_link_libraries(native_audio_cues_test PRIVATE BlitGameScene)
+set_target_properties(native_audio_cues_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME GameScene.NativeAudioCues COMMAND native_audio_cues_test)
+set_tests_properties(GameScene.NativeAudioCues PROPERTIES TIMEOUT 20)

@@ -2,7 +2,9 @@
 
 #include "timed_frames.hpp"
 #include "terrain_tiles.hpp"
-#include <bitset>
+#include "tile_assignments.hpp"
+#include "../../32blit/types/rect.hpp"
+#include <cmath>
 #include <charconv>
 #include <cstdint>
 #include <functional>
@@ -17,39 +19,159 @@
 #include "../../32blit/types/tile_geometry.hpp"
 
 namespace sdk {
-  struct TileFrame { uint8_t cell; uint16_t duration_ms; };
+  struct TileFrame { blit::TileRef cell; uint32_t duration_ms; };
   struct TileAnimation {
-    static constexpr unsigned max_frames = 1024, max_duration_ms = 60000;
+    static constexpr unsigned max_frames = 1024, max_duration_ms = UINT32_MAX;
     std::string name;
-    uint8_t cell;
+    blit::TileRef cell;
     std::vector<TileFrame> frames;
   };
 
+  struct TilesetPage {
+    std::string image, transparent;
+    int width = 0, height = 0;
+  };
+  struct TileArt {
+    uint32_t page = 0;
+    blit::Rect source;
+    blit::Point offset{};
+    float probability = 1;
+    nlohmann::json metadata = nlohmann::json::object();
+  };
+
   struct TilesetDescriptor {
-    static constexpr unsigned tile_id_count = blit::atlas_tile_id_count;
-    using Assignments = std::bitset<tile_id_count>;
+    static constexpr uint64_t tile_id_count = uint64_t(UINT32_MAX) + 1;
+    static constexpr size_t max_entries = 4u * 1024 * 1024;
+    using Assignments = TileAssignments;
     using Properties = std::map<std::string, Assignments, std::less<>>;
 
     std::string image, transparent;
-    Properties properties; // One-based atlas IDs. Bit 0 is reserved for empty cells.
+    Properties properties;
     std::vector<TileAnimation> animations;
     std::vector<TerrainSet> terrains;
     int tile_size = blit::default_tile_size;
+    int tile_width = blit::default_tile_size, tile_height = blit::default_tile_size;
+    int spacing = 0, margin = 0;
+    blit::Point tile_offset{};
+    std::vector<TilesetPage> pages;
+    std::map<blit::TileRef, TileArt> tile_art;
+    std::map<blit::TileRef, nlohmann::json> tile_metadata;
+    std::string object_alignment = "unspecified", render_size = "tile", fill_mode = "stretch";
+    nlohmann::json metadata = nlohmann::json::object();
   };
 
   /// Returns an error or nullptr. An invalid descriptor does not replace the output.
   inline const char *read_tileset_descriptor(const nlohmann::json &json, TilesetDescriptor &output) {
     if(!json.is_object()) return "Expected a tileset descriptor object.";
-    const auto image = json.find("image");
-    if(image == json.end() || !image->is_string() || image->get_ref<const std::string &>().empty())
+    const auto image = json.find("image"), pages = json.find("pages");
+    if(image != json.end() && (!image->is_string() || image->get_ref<const std::string &>().empty()))
       return "Tileset image must be a nonempty path.";
+    const int minimum_size = image != json.end() || (pages != json.end() && pages->is_array() && !pages->empty()) ? 1 : 0;
 
     TilesetDescriptor descriptor;
-    descriptor.image = image->get_ref<const std::string &>();
+    if(image != json.end()) descriptor.image = image->get_ref<const std::string &>();
+    const auto integer = [](const nlohmann::json &value, int64_t minimum, uint64_t maximum) {
+      return value.is_number_integer() && value >= minimum && value <= maximum;
+    };
     if(const auto size = json.find("tile_size"); size != json.end()) {
-      if(!size->is_number_integer() || *size < 1 || *size > blit::max_tile_size)
-        return "Tileset tile_size must be a positive integer no greater than 65535.";
+      if(!integer(*size, minimum_size, blit::max_tile_size)) return "Tileset tile_size must be from 1 to 65535, or zero when it has no image art.";
       descriptor.tile_size = size->get<int>();
+    }
+    descriptor.tile_width = descriptor.tile_height = descriptor.tile_size;
+    for(auto field : {std::pair{"tile_width", &descriptor.tile_width}, {"tile_height", &descriptor.tile_height}}) {
+      if(const auto value = json.find(field.first); value != json.end()) {
+        if(!integer(*value, minimum_size, blit::max_tile_size)) return "Tileset cell dimensions must be from 1 to 65535, or zero when it has no image art.";
+        *field.second = value->get<int>();
+      }
+    }
+    for(auto field : {std::pair{"spacing", &descriptor.spacing}, {"margin", &descriptor.margin}}) {
+      if(const auto value = json.find(field.first); value != json.end()) {
+        if(!integer(*value, 0, 65535)) return "Tileset spacing and margin must be from 0 to 65535.";
+        *field.second = value->get<int>();
+      }
+    }
+    const auto point = [&](const nlohmann::json &value, blit::Point &out) {
+      if(!value.is_array() || value.size() != 2 || !integer(value[0], INT32_MIN, INT32_MAX) ||
+         !integer(value[1], INT32_MIN, INT32_MAX)) return false;
+      out = {value[0].get<int32_t>(), value[1].get<int32_t>()}; return true;
+    };
+    if(const auto offset = json.find("tile_offset"); offset != json.end() && !point(*offset, descriptor.tile_offset))
+      return "Tileset tile_offset must be two signed pixel coordinates.";
+    if(pages != json.end()) {
+      if(!pages->is_array() || pages->size() > TilesetDescriptor::max_entries) return "Tileset pages must be a bounded array.";
+      descriptor.pages.reserve(pages->size());
+      for(const auto &item : *pages) {
+        if(!item.is_object() || !item.contains("image") || !item["image"].is_string() ||
+           item["image"].get_ref<const std::string &>().empty()) return "Each tileset page needs an image path.";
+        TilesetPage page; page.image = item["image"].get<std::string>();
+        if(const auto trans = item.find("transparent"); trans != item.end()) {
+          if(!trans->is_string()) return "Page transparent must be a string.";
+          page.transparent = trans->get<std::string>();
+        }
+        for(auto field : {std::pair{"width", &page.width}, {"height", &page.height}}) {
+          if(const auto value = item.find(field.first); value != item.end()) {
+            if(!integer(*value, 0, 65535)) return "Page dimensions must be from 0 to 65535.";
+            *field.second = value->get<int>();
+          }
+        }
+        descriptor.pages.push_back(std::move(page));
+      }
+    }
+    for(auto field : {std::pair{"object_alignment", &descriptor.object_alignment},
+                     {"render_size", &descriptor.render_size}, {"fill_mode", &descriptor.fill_mode}}) {
+      if(const auto value = json.find(field.first); value != json.end()) {
+        if(!value->is_string()) return "Tileset render options must be strings.";
+        *field.second = value->get<std::string>();
+      }
+    }
+    if(descriptor.render_size != "tile" && descriptor.render_size != "grid") return "Unknown tileset render_size.";
+    if(descriptor.fill_mode != "stretch" && descriptor.fill_mode != "preserve-aspect-fit") return "Unknown tileset fill_mode.";
+    const std::set<std::string_view> alignments{"unspecified", "topleft", "top", "topright", "left", "center", "right", "bottomleft", "bottom", "bottomright"};
+    if(!alignments.count(descriptor.object_alignment)) return "Unknown tileset object_alignment.";
+    if(const auto metadata = json.find("metadata"); metadata != json.end()) {
+      if(!metadata->is_object()) return "Tileset metadata must be an object.";
+      descriptor.metadata = *metadata;
+    }
+    if(const auto metadata = json.find("tile_metadata"); metadata != json.end()) {
+      if(!metadata->is_object() || metadata->size() > TilesetDescriptor::max_entries)
+        return "tile_metadata must be a bounded object keyed by local reference.";
+      for(auto item = metadata->begin(); item != metadata->end(); ++item) {
+        blit::TileRef ref = 0;
+        const auto &key = item.key(); const auto parsed = std::from_chars(key.data(), key.data() + key.size(), ref);
+        if(!ref || key.front() == '0' || parsed.ec != std::errc{} || parsed.ptr != key.data() + key.size() || !item->is_object())
+          return "tile_metadata keys must be nonzero 32-bit local references with object values.";
+        descriptor.tile_metadata.emplace(ref, *item);
+      }
+    }
+    if(const auto art = json.find("tile_art"); art != json.end()) {
+      if(!art->is_object() || art->size() > TilesetDescriptor::max_entries) return "tile_art must be a bounded object keyed by local reference.";
+      for(auto item = art->begin(); item != art->end(); ++item) {
+        blit::TileRef ref = 0;
+        const auto &key = item.key(); const auto parsed = std::from_chars(key.data(), key.data() + key.size(), ref);
+        if(!ref || key.front() == '0' || parsed.ec != std::errc{} || parsed.ptr != key.data() + key.size() || !item->is_object())
+          return "tile_art keys must be nonzero 32-bit local references.";
+        const auto page = item->find("page"), source = item->find("source");
+        if(page == item->end() || !integer(*page, 0, UINT32_MAX) || page->get<uint32_t>() >= descriptor.pages.size() ||
+           source == item->end() || !source->is_array() || source->size() != 4)
+          return "Each tile art needs an existing page and source rectangle.";
+        for(unsigned i = 0; i < 4; ++i) if(!integer((*source)[i], i < 2 ? 0 : 1, 65535)) return "Invalid tile art source rectangle.";
+        TileArt tile; tile.page = page->get<uint32_t>();
+        tile.source = {(*source)[0].get<int>(), (*source)[1].get<int>(), (*source)[2].get<int>(), (*source)[3].get<int>()};
+        const auto &sheet = descriptor.pages[tile.page];
+        if((sheet.width && tile.source.x + tile.source.w > sheet.width) ||
+           (sheet.height && tile.source.y + tile.source.h > sheet.height)) return "Tile art rectangle exceeds its page.";
+        if(const auto offset = item->find("offset"); offset != item->end() && !point(*offset, tile.offset)) return "Invalid tile art offset.";
+        if(const auto probability = item->find("probability"); probability != item->end()) {
+          if(!probability->is_number() || !std::isfinite(probability->get<double>()) || *probability < 0 || *probability > (std::numeric_limits<float>::max)())
+            return "Tile art probability must be finite and nonnegative.";
+          tile.probability = probability->get<float>();
+        }
+        if(const auto metadata = item->find("metadata"); metadata != item->end()) {
+          if(!metadata->is_object()) return "Tile art metadata must be an object.";
+          tile.metadata = *metadata;
+        }
+        descriptor.tile_art.emplace(ref, std::move(tile));
+      }
     }
     if(const auto transparent = json.find("transparent"); transparent != json.end()) {
       if(!transparent->is_string()) return "Tileset transparency must be a string.";
@@ -78,8 +200,8 @@ namespace sdk {
         unsigned id = 0;
         const auto end = key.data() + key.size();
         const auto parsed = std::from_chars(key.data(), end, id);
-        if(parsed.ec != std::errc{} || parsed.ptr != end || key.front() == '0' || id >= TilesetDescriptor::tile_id_count)
-          return "Tileset tile IDs must be integers from 1 to 255.";
+        if(parsed.ec != std::errc{} || parsed.ptr != end || key.empty() || key.front() == '0' || !id)
+          return "Tileset tile IDs must be nonzero 32-bit references.";
         if(!tile->is_object()) return "Each tile's properties must be an object.";
         for(auto flag = tile->begin(); flag != tile->end(); ++flag) {
           if(!valid_name(flag.key()) || !flag->is_boolean())
@@ -95,8 +217,8 @@ namespace sdk {
     }
 
     if(const auto animations = json.find("animations"); animations != json.end()) {
-      if(!animations->is_array() || animations->size() >= TilesetDescriptor::tile_id_count)
-        return "Tileset animations must be an array of up to 255 clips.";
+      if(!animations->is_array() || animations->size() > TilesetDescriptor::max_entries)
+        return "Tileset animations must be a bounded array.";
       const auto number = [](const nlohmann::json &object, const char *key, unsigned max) {
         const auto field = object.find(key);
         if(field == object.end() || !field->is_number_integer()) return 0u;
@@ -106,25 +228,28 @@ namespace sdk {
       std::set<std::string_view> names;
       TilesetDescriptor::Assignments cells;
       descriptor.animations.reserve(animations->size());
+      size_t frame_count = 0;
       for(const auto &item : *animations) {
         if(!item.is_object()) return "Each tile animation must be an object.";
         const auto name = item.find("name"), frames = item.find("frames");
-        const unsigned cell = number(item, "cell", TilesetDescriptor::tile_id_count - 1);
+        const unsigned cell = number(item, "cell", UINT32_MAX);
         if(name == item.end() || !name->is_string() || !valid_name(name->get_ref<const std::string &>()))
           return "Each tile animation needs a nonempty name.";
         const auto &label = name->get_ref<const std::string &>();
         if(!cell || cells[cell] || !names.emplace(label).second)
-          return "Tile animations need unique names and distinct base cell IDs from 1 to 255.";
+          return "Tile animations need unique names and distinct nonzero 32-bit base references.";
         cells.set(cell);
         if(frames == item.end() || !frames->is_array() || frames->empty() || frames->size() > TileAnimation::max_frames)
           return "Each tile animation needs 1 to 1024 frames.";
-        auto &clip = descriptor.animations.emplace_back(TileAnimation{label, static_cast<uint8_t>(cell), {}});
+        frame_count += frames->size();
+        if(frame_count > TilesetDescriptor::max_entries) return "Tileset animation frame budget exceeded.";
+        auto &clip = descriptor.animations.emplace_back(TileAnimation{label, cell, {}});
         clip.frames.reserve(frames->size());
         for(const auto &frame : *frames) {
-          const unsigned id = number(frame, "cell", TilesetDescriptor::tile_id_count - 1);
+          const unsigned id = number(frame, "cell", UINT32_MAX);
           const unsigned duration = number(frame, "duration_ms", TileAnimation::max_duration_ms);
-          if(!id || !duration) return "A tile frame needs a cell ID from 1 to 255 and duration_ms from 1 to 60000.";
-          clip.frames.push_back({static_cast<uint8_t>(id), static_cast<uint16_t>(duration)});
+          if(!id || !duration) return "A tile frame needs nonzero 32-bit cell and duration_ms values.";
+          clip.frames.push_back({id, duration});
         }
       }
     }
@@ -150,8 +275,8 @@ namespace sdk {
         else return "Terrain kind must be corner, edge, or mixed.";
         if(colors == item.end() || !colors->is_array() || colors->size() > 255)
           return "Terrain colors must be an array of up to 255 colors.";
-        if(tiles == item.end() || !tiles->is_array() || tiles->size() > 255)
-          return "Terrain tiles must be an array of up to 255 assignments.";
+        if(tiles == item.end() || !tiles->is_array() || tiles->size() > TilesetDescriptor::max_entries)
+          return "Terrain tiles must be a bounded array of assignments.";
 
         TerrainSet set{label, terrain_kind, {}, {}};
         set.colors.reserve(colors->size());
@@ -172,9 +297,9 @@ namespace sdk {
             if(!((digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f') || (digit >= 'A' && digit <= 'F')))
               return "Terrain colors must use #RRGGBB hex values.";
           }
-          if(cell != definition.end() && (!cell->is_number_integer() || *cell < 0 || *cell > 255))
-            return "Terrain color representative cells must be integers from 0 to 255.";
-          set.colors.push_back({color_label, text, cell == definition.end() ? uint8_t{0} : cell->get<uint8_t>()});
+          if(cell != definition.end() && !integer(*cell, 0, UINT32_MAX))
+            return "Terrain representative cells must be 32-bit references.";
+          set.colors.push_back({color_label, text, cell == definition.end() ? blit::TileRef{0} : cell->get<blit::TileRef>()});
         }
 
         TilesetDescriptor::Assignments assigned;
@@ -182,9 +307,9 @@ namespace sdk {
         for(const auto &definition : *tiles) {
           if(!definition.is_object()) return "Each terrain tile must be an object.";
           const auto cell = definition.find("cell"), signature = definition.find("colors");
-          if(cell == definition.end() || !cell->is_number_integer() || *cell < 1 || *cell > 255)
-            return "Terrain tile IDs must be integers from 1 to 255.";
-          const uint8_t id = cell->get<uint8_t>();
+          if(cell == definition.end() || !integer(*cell, 1, UINT32_MAX))
+            return "Terrain tile IDs must be nonzero 32-bit references.";
+          const blit::TileRef id = cell->get<blit::TileRef>();
           if(assigned[id]) return "A tile ID may only be assigned once within a terrain set.";
           assigned.set(id);
           if(signature == definition.end() || !signature->is_array() || signature->size() != 8)
@@ -211,7 +336,33 @@ namespace sdk {
   /// Write the current schema without discarding unrelated descriptor fields.
   inline void write_tileset_descriptor(nlohmann::json &json, const TilesetDescriptor &descriptor) {
     using Json = nlohmann::json;
-    json["image"] = descriptor.image;
+    if(descriptor.image.empty()) json.erase("image"); else json["image"] = descriptor.image;
+    json["tile_width"] = descriptor.tile_width; json["tile_height"] = descriptor.tile_height;
+    json["spacing"] = descriptor.spacing; json["margin"] = descriptor.margin;
+    json["tile_offset"] = {descriptor.tile_offset.x, descriptor.tile_offset.y};
+    json["object_alignment"] = descriptor.object_alignment;
+    json["render_size"] = descriptor.render_size; json["fill_mode"] = descriptor.fill_mode;
+    json["metadata"] = descriptor.metadata;
+    if(descriptor.tile_metadata.empty()) json.erase("tile_metadata");
+    else {
+      auto metadata = Json::object();
+      for(const auto &[ref, value] : descriptor.tile_metadata) metadata[std::to_string(ref)] = value;
+      json["tile_metadata"] = std::move(metadata);
+    }
+    if(descriptor.pages.empty()) json.erase("pages");
+    else {
+      auto pages = Json::array();
+      for(const auto &page : descriptor.pages) pages.push_back({{"image", page.image}, {"transparent", page.transparent}, {"width", page.width}, {"height", page.height}});
+      json["pages"] = std::move(pages);
+    }
+    if(descriptor.tile_art.empty()) json.erase("tile_art");
+    else {
+      auto art = Json::object();
+      for(const auto &[ref, tile] : descriptor.tile_art) art[std::to_string(ref)] = {
+        {"page", tile.page}, {"source", {tile.source.x, tile.source.y, tile.source.w, tile.source.h}},
+        {"offset", {tile.offset.x, tile.offset.y}}, {"probability", tile.probability}, {"metadata", tile.metadata}};
+      json["tile_art"] = std::move(art);
+    }
     if(descriptor.transparent.empty()) json.erase("transparent");
     else json["transparent"] = descriptor.transparent;
     if(descriptor.tile_size != blit::default_tile_size || json.contains("tile_size"))
@@ -222,12 +373,8 @@ namespace sdk {
     json["properties"] = std::move(definitions);
 
     auto tiles = Json::object();
-    for(unsigned id = 1; id < TilesetDescriptor::tile_id_count; ++id) {
-      Json flags;
-      for(const auto &[name, assignments] : descriptor.properties)
-        if(assignments.test(id)) flags[name] = true;
-      if(!flags.is_null()) tiles[std::to_string(id)] = std::move(flags);
-    }
+    for(const auto &[name, assignments] : descriptor.properties)
+      for(const auto ref : assignments) tiles[std::to_string(ref)][name] = true;
     if(!tiles.empty() || json.contains("tiles")) json["tiles"] = std::move(tiles);
 
     if(descriptor.animations.empty()) json.erase("animations");
@@ -293,16 +440,17 @@ namespace sdk {
     return true;
   }
 
-  inline uint8_t tile_animation_cell(const TileAnimation &clip, uint64_t elapsed_ms) {
+  inline blit::TileRef tile_animation_cell(const TileAnimation &clip, uint64_t elapsed_ms) {
     const auto index = detail::timed_frame_index(clip.frames, elapsed_ms, true);
     return index == clip.frames.size() ? clip.cell : clip.frames[index].cell;
   }
 
   // A frame refers to art directly. It does not trigger another animation or inherit its properties.
   inline blit::TileFrameMap tile_animation_frames(const std::vector<TileAnimation> &animations, uint64_t elapsed_ms) {
-    blit::TileFrameMap frames;
-    for(unsigned id = 0; id < frames.size(); ++id) frames[id] = static_cast<uint8_t>(id);
-    for(const auto &clip : animations) frames[clip.cell] = tile_animation_cell(clip, elapsed_ms);
-    return frames;
+    return {&animations, elapsed_ms, [](const void *context, blit::TileRef ref, uint64_t time) {
+      const auto &clips = *static_cast<const std::vector<TileAnimation> *>(context);
+      for(const auto &clip : clips) if(clip.cell == ref) return tile_animation_cell(clip, time);
+      return ref;
+    }};
   }
 }

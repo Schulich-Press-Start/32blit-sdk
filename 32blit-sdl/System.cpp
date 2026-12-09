@@ -344,7 +344,7 @@ static int system_loop_thread(void *ptr) {
 }
 #endif
 
-System::System() {
+System::System(bool show_fps) : show_fps(show_fps) {
 	m_input = SDL_CreateMutex();
 	s_timer_wake = SDL_CreateSemaphore(0);
 	s_loop_update = SDL_CreateSemaphore(0);
@@ -563,6 +563,10 @@ bool System::loop() {
     if(bridge_clock.active) bridge_clock.render_us = render_us;
 #endif
 #endif
+    if(show_fps) {
+      frame_rate.frame(wall_now());
+      blit::draw_fps(blit::screen, frame_rate, blit::Point(2, 2));
+    }
     render_cadence.advance(frame_time_us, timestamp_us(std::chrono::steady_clock::now()));
 #ifdef __EMSCRIPTEN__
     _mode = requested_mode;

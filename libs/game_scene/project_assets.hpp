@@ -15,6 +15,7 @@
 #include "scene_3d_assets.hpp"
 
 namespace sdk {
+  struct NativeMapAsset;
   class ProjectAssetError : public std::runtime_error {
   public:
     ProjectAssetError(std::string_view path, const std::string &reason);
@@ -75,6 +76,7 @@ namespace sdk {
     std::shared_ptr<const nlohmann::json> json(std::string_view name, size_t limit = asset_limit);
     std::shared_ptr<ImageAsset> image(std::string_view name, int color_key = -1);
     std::shared_ptr<const SpriteAsset> sprite(std::string_view stem);
+    std::shared_ptr<const NativeMapAsset> tilemap(std::string_view path);
     std::shared_ptr<const SpriteAsset3D> sprite3d(std::string_view stem);
     std::shared_ptr<const TextureAsset3D> texture3d(std::string_view image_path);
     std::shared_ptr<const MaterialAsset3D> material3d(std::string_view descriptor_path);
@@ -100,6 +102,7 @@ namespace sdk {
     std::map<std::filesystem::path, Entry<const nlohmann::json>> jsons_;
     std::map<std::pair<std::filesystem::path, int>, std::weak_ptr<ImageAsset>> images_;
     std::map<std::filesystem::path, std::weak_ptr<const SpriteAsset>> sprites_;
+    std::map<std::filesystem::path, std::weak_ptr<const NativeMapAsset>> tilemaps_;
     std::map<std::filesystem::path, std::weak_ptr<const SpriteAsset3D>> sprites3d_;
     std::map<std::filesystem::path, std::weak_ptr<const TextureAsset3D>> textures3d_;
     std::map<std::filesystem::path, std::weak_ptr<const MaterialAsset3D>> materials3d_;

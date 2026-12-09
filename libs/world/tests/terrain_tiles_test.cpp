@@ -4,7 +4,7 @@
 
 namespace {
   using Signature = std::array<uint8_t, 8>;
-  using MapCells = std::array<uint8_t, 9>;
+  using MapCells = std::array<blit::TileRef, 9>;
   using Changes = std::array<sdk::TerrainPaintChange, 9>;
   using Json = nlohmann::json;
 
@@ -23,7 +23,7 @@ namespace {
     return set;
   }
 
-  Signature signature(const sdk::TerrainSet &set, uint8_t cell) {
+  Signature signature(const sdk::TerrainSet &set, blit::TileRef cell) {
     if(!cell) return {};
     for(const auto &tile : set.tiles)
       if(tile.cell == cell) return tile.colors;
@@ -150,7 +150,7 @@ TEST(TerrainPaint, BoundariesClipFootprintAndEraseReturnsToEmpty) {
       commit(map, changes, count);
       EXPECT_EQ(map, MapCells{});
     }
-    uint8_t single = 0;
+    blit::TileRef single = 0;
     ASSERT_TRUE(sdk::plan_terrain_paint(set, &single, nullptr, 1, 1, 0, 0, 1, changes, count, error));
     ASSERT_EQ(count, 1u);
     EXPECT_EQ(changes[0].cell, 0u);
@@ -171,7 +171,7 @@ TEST(TerrainPaint, PreservesUnpaintedColorsAndDoesNotPropagateBeyondTheDab) {
     // The center's full signature already exists as cell 15.
     if(index != 4) set.tiles.push_back({static_cast<uint8_t>(100 + index), slots});
   }
-  std::array<uint8_t, 25> map;
+  std::array<blit::TileRef, 25> map;
   map.fill(200);
   Changes changes{};
   size_t count = 0;
@@ -191,7 +191,7 @@ TEST(TerrainPaint, DuplicateSignaturesChooseLowestIdButRetainExistingVariant) {
   sdk::TerrainSet set{"Ground", sdk::TerrainKind::Corner, {{"Dirt", "#aa6633", 1}}, {
     {9, {0, 1, 0, 1, 0, 1, 0, 1}}, {3, {0, 1, 0, 1, 0, 1, 0, 1}}, {20, {}}
   }};
-  uint8_t map = 0;
+  blit::TileRef map = 0;
   Changes changes{};
   size_t count = 0;
   const char *error = nullptr;
@@ -249,7 +249,7 @@ TEST(TerrainPaint, RefusesUnassignedOrTransformedAffectedArtWithoutMutation) {
   EXPECT_NE(std::string(error).find("Assign"), std::string::npos);
   map[8] = 8;
   for(const uint8_t transform : {uint8_t{1}, uint8_t{2}, uint8_t{4}, uint8_t{7}, uint8_t{255}}) {
-    MapCells transforms{};
+    std::array<uint8_t, 9> transforms{};
     transforms[8] = transform;
     EXPECT_FALSE(sdk::plan_terrain_paint(set, map.data(), transforms.data(), 3, 3, 1, 1, 1, changes, count, error));
     EXPECT_EQ(count, 0u);
@@ -268,7 +268,7 @@ TEST(TerrainPaint, RefusesUnassignedOrTransformedAffectedArtWithoutMutation) {
 
 TEST(TerrainPaint, RejectsInvalidCoordinatesAndColorAndHandlesEmptyNoop) {
   const auto set = complete_set(sdk::TerrainKind::Corner);
-  uint8_t map = 0;
+  blit::TileRef map = 0;
   Changes changes{};
   size_t count = 0;
   const char *error = nullptr;
@@ -349,7 +349,7 @@ TEST(TerrainDescriptor, AcceptsMaximumColorIdsAndDuplicateSignatures) {
   sdk::TilesetDescriptor descriptor;
   ASSERT_EQ(sdk::read_tileset_descriptor(json, descriptor), nullptr);
   ASSERT_EQ(descriptor.terrains[0].colors.size(), 255u);
-  uint8_t map = 0;
+  blit::TileRef map = 0;
   Changes changes{};
   size_t count = 0;
   const char *error = nullptr;
@@ -380,7 +380,7 @@ TEST(TerrainDescriptor, RejectsInvalidMetadataTransactionally) {
   for(const Json invalid : {Json{}, Json(3), Json("123456"), Json("#xyzxyz"), Json("#12345678")}) {
     json = descriptor_json(); json["terrains"][0]["colors"][0]["color"] = invalid; expect_rejected(json);
   }
-  for(const Json invalid : {Json{}, Json(-1), Json(256), Json(1.5), Json("1"), Json(uint64_t(-1))}) {
+  for(const Json invalid : {Json{}, Json(-1), Json(uint64_t(UINT32_MAX) + 1), Json(1.5), Json("1"), Json(uint64_t(-1))}) {
     json = descriptor_json(); json["terrains"][0]["colors"][0]["cell"] = invalid; expect_rejected(json);
     json = descriptor_json(); json["terrains"][0]["tiles"][0]["cell"] = invalid; expect_rejected(json);
   }

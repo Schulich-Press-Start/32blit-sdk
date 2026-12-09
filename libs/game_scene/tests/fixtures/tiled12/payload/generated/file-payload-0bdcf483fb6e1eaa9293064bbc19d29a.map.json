@@ -1,0 +1,19 @@
+{
+  "asset_files": [
+    "authoring/rules.bin",
+    "authoring/rules.txt",
+    "authoring/rules;extra.txt"
+  ],
+  "tilesets": [
+    {
+      "first_ref": 1,
+      "metadata": {
+        "name": "Original payload tile",
+        "source": "file-payload.tmj"
+      },
+      "source": "generated/tiled/c01a46d71d6825508ce524faca04d821.tileset.json",
+      "tile_count": 1
+    }
+  ],
+  "version": 3
+}

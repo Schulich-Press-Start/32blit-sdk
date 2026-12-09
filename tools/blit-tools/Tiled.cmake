@@ -21,8 +21,18 @@ function(blit_tiled_assets TARGET MAP SCHEMA REGISTRY)
 		message(FATAL_ERROR "blit_tiled_assets requires CMake 3.21+ for tileset dependency tracking")
 	endif()
 	find_package(Python 3.9 REQUIRED COMPONENTS Interpreter)
+	cmake_parse_arguments(TILED "ACKNOWLEDGE_LOCAL_FONTS" "RASTERIZER" "" ${ARGN})
+	if(TILED_UNPARSED_ARGUMENTS)
+		message(FATAL_ERROR "Unknown blit_tiled_assets arguments: ${TILED_UNPARSED_ARGUMENTS}")
+	endif()
+	set(bake_args)
+	if(TILED_RASTERIZER)
+		list(APPEND bake_args --rasterizer "${TILED_RASTERIZER}")
+	endif()
+	if(TILED_ACKNOWLEDGE_LOCAL_FONTS)
+		list(APPEND bake_args --acknowledge-local-fonts)
+	endif()
 	set(tools "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
-	get_filename_component(source "${MAP}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 	get_filename_component(schema "${SCHEMA}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 	get_filename_component(registry "${REGISTRY}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
 	get_target_property(previous_schema ${TARGET} BLIT_TILE_SCHEMA)
@@ -37,23 +47,19 @@ function(blit_tiled_assets TARGET MAP SCHEMA REGISTRY)
 		add_custom_command(OUTPUT "${flags_stamp}" "${flags}"
 			COMMAND "${Python_EXECUTABLE}" -B "${tools}/blit_tools.py" tile-flags "${schema}" "${flags}"
 			COMMAND ${CMAKE_COMMAND} -E touch "${flags_stamp}"
-			DEPENDS "${schema}" "${tools}/blit_tools.py" "${tools}/blit_tiled.py" VERBATIM)
+			DEPENDS "${schema}" "${tools}/blit_tools.py" "${tools}/blit_tiled.py" "${tools}/blit_tiled_reader.py" "${tools}/blit_tiled_native.py" "${tools}/blit_tiled_bake.py" "${tools}/blit_tiled_project.py" VERBATIM)
 		add_custom_target(${TARGET}_tile_flags DEPENDS "${flags_stamp}" "${flags}")
 		add_dependencies(${TARGET} ${TARGET}_tile_flags)
 		target_include_directories(${TARGET} PRIVATE "${headers}")
 	endif()
-	string(REGEX REPLACE "\\.tmx$" "" stem "${MAP}")
-	set(scene "${CMAKE_CURRENT_SOURCE_DIR}/generated/${stem}.generated.scene")
 	string(SHA256 id "${MAP}")
-	set(depfile "${CMAKE_CURRENT_BINARY_DIR}/${TARGET}-${id}.d")
-	set(stamp "${depfile}.stamp")
-	add_custom_command(OUTPUT "${stamp}" "${scene}"
+	# Makefile depfile generators cannot faithfully round-trip all valid asset
+	# names (notably semicolons). Ask the same converter for a bounded manifest
+	# stat check each build; unchanged assets/headers keep their timestamps.
+	add_custom_target(${TARGET}_tiled_${id}
 		COMMAND "${Python_EXECUTABLE}" -B "${tools}/blit_tools.py" import "${MAP}"
 			--project-dir "${CMAKE_CURRENT_SOURCE_DIR}" --schema "${schema}" --registry "${registry}"
-			--depfile "${depfile}" --dep-target "${stamp}"
-		COMMAND ${CMAKE_COMMAND} -E touch "${stamp}"
-		DEPENDS "${source}" "${schema}" "${registry}" "${tools}/blit_tools.py" "${tools}/blit_tiled.py"
-		DEPFILE "${depfile}" VERBATIM)
-	add_custom_target(${TARGET}_tiled_${id} DEPENDS "${stamp}" "${scene}")
+			--if-changed ${bake_args}
+		VERBATIM)
 	add_dependencies(${TARGET} ${TARGET}_tiled_${id})
 endfunction()

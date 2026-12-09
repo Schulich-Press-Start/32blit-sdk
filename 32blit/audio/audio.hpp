@@ -129,6 +129,23 @@ namespace blit {
 
   extern AudioChannel * const &channels;
 
+  // Optional single auxiliary voice, producing signed PCM at sample_rate.
+  // Both callbacks must be valid, allocation-free, and non-blocking; sample()
+  // advances one frame (returning silence when inactive), playing() only probes.
+  // The descriptor is immutable and must have static lifetime, even after detach.
+  // Callers serialize registration, callback execution, and any borrowed sample
+  // data/state changes, just as they serialize access to the synth channels.
+  // Atomic publication does not synchronize mutable callback state or its lifetime.
+  // The voice bypasses synth master volume and is mixed after synth clipping.
+  struct AudioMixSource {
+    int16_t (*sample)();
+    bool (*playing)();
+  };
+
+  // nullptr detaches the auxiliary voice without changing synth output.
+  void set_audio_mix_source(const AudioMixSource *source) noexcept;
+  const AudioMixSource *audio_mix_source() noexcept;
+
   uint16_t get_audio_frame();
   bool is_audio_playing();
 

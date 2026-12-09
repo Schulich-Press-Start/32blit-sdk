@@ -32,6 +32,8 @@ namespace editor {
     bool active_dirty(Panel panel) const;
     void save_active(Panel panel);
     void save_all();
+    bool can_history(Panel panel,bool redo) const;
+    void history(Panel panel,bool redo);
     // Refresh a saved text tab after a project setting commits; never discard dirty work.
     void reload_saved_file(const std::string &path);
     void request_open() { open_requested_ = true; }
@@ -49,6 +51,7 @@ namespace editor {
     std::vector<std::string> pngs() const;
     const std::vector<std::string> &sprite_stems() const { return sprite_stems_; }
     const std::vector<std::string> &scene_paths() const { return scene_paths_; }
+    const std::vector<std::string> &effect_paths() const {return effect_paths_;}
 #ifndef __EMSCRIPTEN__
     void check_scene_rename(const std::vector<SceneRenameFile> &files, bool undo = false) const;
     void apply_scene_rename(const std::vector<SceneRenameFile> &files, bool undo = false);
@@ -136,7 +139,7 @@ namespace editor {
     struct ProjectFile { std::string path; bool previewable; };
     std::vector<ProjectFile> files_;
     std::vector<std::string> sprite_stems_, scene_paths_, wav_paths_, font_paths_;
-    std::vector<std::string> audio_paths_;
+    std::vector<std::string> audio_paths_,effect_paths_;
     std::vector<Tab> tabs_;
     struct PanelState { std::string active; bool select = false; };
     std::array<PanelState, PanelCount> panels_;

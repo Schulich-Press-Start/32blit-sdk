@@ -26,6 +26,7 @@ add_executable(blit_world_tests
 	grid_route_test.cpp
 	grid_step_test.cpp
 	map_test.cpp
+	native_map_geometry_test.cpp
 	overlap_tracker_test.cpp
 	registry_test.cpp
 	render_profile_test.cpp
@@ -50,8 +51,8 @@ gtest_discover_tests(blit_world_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
 
 # Its own program, not a GoogleTest case: it replaces global operator new and
 # delete, which has to account for every allocation in the binary.
-add_executable(blit_world_alloc_check no_allocation_check.cpp)
-target_link_libraries(blit_world_alloc_check PRIVATE BlitWorld)
+add_executable(blit_world_alloc_check no_allocation_check.cpp ../../../32blit/types/map.cpp)
+target_link_libraries(blit_world_alloc_check PRIVATE BlitWorld nlohmann_json::nlohmann_json)
 add_test(NAME NoAllocation.RuntimeWorldOperations COMMAND blit_world_alloc_check)
 
 # Reflection and scene-reference semantics remain CPU-only World coverage.

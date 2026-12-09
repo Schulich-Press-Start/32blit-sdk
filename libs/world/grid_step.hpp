@@ -3,6 +3,8 @@
 #include <cmath>
 
 #include "../../32blit/types/point.hpp"
+#include "../../32blit/types/size.hpp"
+#include "../../32blit/types/rect.hpp"
 #include "registry.hpp"
 
 namespace sdk {
@@ -39,33 +41,47 @@ namespace sdk {
   }
 
   /// Transform origin that centres the collider inside `cell`, accounting for its offset.
+  inline blit::Vec2 grid_box_origin(blit::Point cell, blit::Size cell_size, const BoxCollider2D &shape) {
+    const float slack_x = (float(cell_size.w) - shape.width) * 0.5f;
+    const float slack_y = (float(cell_size.h) - shape.height) * 0.5f;
+    return blit::Vec2(float(cell.x) * float(cell_size.w) + slack_x - shape.offset_x,
+                      float(cell.y) * float(cell_size.h) + slack_y - shape.offset_y);
+  }
+
   inline blit::Vec2 grid_box_origin(blit::Point cell, int tile_size, const BoxCollider2D &shape) {
-    const float slack_x = (float(tile_size) - shape.width) * 0.5f;
-    const float slack_y = (float(tile_size) - shape.height) * 0.5f;
-    return blit::Vec2(float(cell.x) * float(tile_size) + slack_x - shape.offset_x,
-                      float(cell.y) * float(tile_size) + slack_y - shape.offset_y);
+    return grid_box_origin(cell, blit::Size(tile_size, tile_size), shape);
   }
 
   /// Cell containing the centre of the actor's box. Works for any positive box size.
+  inline blit::Point grid_cell(const Transform2D &position, const BoxCollider2D &shape, blit::Size cell_size) {
+    if(cell_size.w <= 0 || cell_size.h <= 0) return {};
+    const double centre_x = double(position.x) + shape.offset_x + double(shape.width) * 0.5;
+    const double centre_y = double(position.y) + shape.offset_y + double(shape.height) * 0.5;
+    const double x = std::floor(centre_x / cell_size.w), y = std::floor(centre_y / cell_size.h);
+    if(!(x >= INT32_MIN && x <= INT32_MAX && y >= INT32_MIN && y <= INT32_MAX)) return {};
+    return {int32_t(x), int32_t(y)};
+  }
+
   inline blit::Point grid_cell(const Transform2D &position, const BoxCollider2D &shape, int tile_size) {
-    if(tile_size <= 0) return {};
-    const double centre_x = double(position.x + shape.offset_x) + double(shape.width) * 0.5;
-    const double centre_y = double(position.y + shape.offset_y) + double(shape.height) * 0.5;
-    return {int(std::floor(centre_x / tile_size)), int(std::floor(centre_y / tile_size))};
+    return grid_cell(position, shape, blit::Size(tile_size, tile_size));
   }
 
   /// Snap an actor onto the cell containing its box centre and centre it there.
   /// Facing is preserved so the sprite keeps its last direction; movement is cleared.
   inline void grid_place(GridStepState &state, Transform2D &position, const BoxCollider2D &shape,
-                         int tile_size) {
-    state.cell = grid_cell(position, shape, tile_size);
+                         blit::Size cell_size) {
+    state.cell = grid_cell(position, shape, cell_size);
     state.destination = state.cell;
     state.moving = StepDirection::none;
     state.elapsed_ms = 0;
-    if(tile_size <= 0 || !(shape.width > 0) || !(shape.height > 0)) return;
-    const auto origin = grid_box_origin(state.cell, tile_size, shape);
+    if(cell_size.w <= 0 || cell_size.h <= 0 || !(shape.width > 0) || !(shape.height > 0)) return;
+    const auto origin = grid_box_origin(state.cell, cell_size, shape);
     position.x = origin.x;
     position.y = origin.y;
+  }
+
+  inline void grid_place(GridStepState &state, Transform2D &position, const BoxCollider2D &shape, int tile_size) {
+    grid_place(state, position, shape, blit::Size(tile_size, tile_size));
   }
 
   /**
@@ -88,17 +104,18 @@ namespace sdk {
    */
   template<class IsWalkable>
   GridStepResult grid_step(GridStepState &state, Transform2D &position, const BoxCollider2D &shape,
-                           StepDirection requested, int tile_size, int step_ms, int columns, int rows,
+                           StepDirection requested, blit::Size cell_size, int step_ms, blit::Rect bounds,
                            IsWalkable is_walkable, int elapsed_ms) {
     GridStepResult result;
-    if(tile_size <= 0 || step_ms <= 0 || columns <= 0 || rows <= 0 || elapsed_ms < 0 ||
+    if(cell_size.w <= 0 || cell_size.h <= 0 || step_ms <= 0 || bounds.w <= 0 || bounds.h <= 0 || elapsed_ms < 0 ||
        !(shape.width > 0 && shape.height > 0) || !std::isfinite(shape.width) || !std::isfinite(shape.height) ||
        !std::isfinite(shape.offset_x) || !std::isfinite(shape.offset_y)) return result;
 
     if(state.moving == StepDirection::none && requested != StepDirection::none) {
       state.facing = requested;
       const auto target = step_detail::neighbour(state.cell, requested);
-      if(target.x >= 0 && target.y >= 0 && target.x < columns && target.y < rows && is_walkable(target)) {
+      if(target.x >= bounds.x && target.y >= bounds.y && int64_t(target.x) < int64_t(bounds.x) + bounds.w &&
+         int64_t(target.y) < int64_t(bounds.y) + bounds.h && is_walkable(target)) {
         state.destination = target;
         state.moving = requested;
         state.elapsed_ms = 0;
@@ -112,7 +129,7 @@ namespace sdk {
       state.cell = state.destination;
       state.moving = StepDirection::none;
       state.elapsed_ms = 0;
-      const auto origin = grid_box_origin(state.cell, tile_size, shape);
+      const auto origin = grid_box_origin(state.cell, cell_size, shape);
       position.x = origin.x;
       position.y = origin.y;
       result.finished = true;
@@ -120,11 +137,25 @@ namespace sdk {
     }
     state.elapsed_ms += elapsed_ms;
 
-    const auto from = grid_box_origin(state.cell, tile_size, shape);
-    const auto to = grid_box_origin(state.destination, tile_size, shape);
+    const auto from = grid_box_origin(state.cell, cell_size, shape);
+    const auto to = grid_box_origin(state.destination, cell_size, shape);
     const float progress = float(state.elapsed_ms) / float(step_ms);
     position.x = from.x + (to.x - from.x) * progress;
     position.y = from.y + (to.y - from.y) * progress;
     return result;
+  }
+
+  template<class IsWalkable>
+  GridStepResult grid_step(GridStepState &state, Transform2D &position, const BoxCollider2D &shape,
+                           StepDirection requested, blit::Size cell_size, int step_ms, int columns, int rows,
+                           IsWalkable is_walkable, int elapsed_ms) {
+    return grid_step(state, position, shape, requested, cell_size, step_ms, blit::Rect(0, 0, columns, rows), is_walkable, elapsed_ms);
+  }
+
+  template<class IsWalkable>
+  GridStepResult grid_step(GridStepState &state, Transform2D &position, const BoxCollider2D &shape,
+                           StepDirection requested, int tile_size, int step_ms, int columns, int rows,
+                           IsWalkable is_walkable, int elapsed_ms) {
+    return grid_step(state, position, shape, requested, blit::Size(tile_size, tile_size), step_ms, columns, rows, is_walkable, elapsed_ms);
   }
 }

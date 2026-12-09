@@ -3,6 +3,7 @@
 #include "preview_image.hpp"
 #include "tile_tools.hpp"
 #include "tileset_descriptor.hpp"
+#include "frame_timing_controls.hpp"
 
 #include <array>
 #include <filesystem>
@@ -18,7 +19,7 @@ namespace editor {
   class TilesetAssets {
   public:
     struct MapBrush {
-      int brush = -1; // The map's current tile brush (top-left of a stamp), or -1.
+      int64_t brush = -1; // Local reference in the selected native tileset, or -1.
       std::function<void(const TileStamp &)> select_stamp;
       std::function<void(const sdk::TerrainSet &, uint8_t)> select_terrain;
       std::function<void(const sdk::TerrainSet &)> refresh_terrain; // Edited tags reach an active terrain brush.
@@ -33,12 +34,14 @@ namespace editor {
     bool active_dirty() const;
     void save(bool all);
     bool dirty() const;
+    bool can_history(bool redo) const;
+    void history(bool redo);
     bool uses_file(const std::function<bool(std::string_view)> &matches) const;
 
   private:
     struct Tab {
       sdk::TilesetDescriptor descriptor;
-      std::string original, error, delete_property;
+      std::string original,error,delete_property,native_source;
       std::array<char, 7> transparent{};
       std::array<char, 128> property_name{};
       std::array<char, 128> animation_name{};
@@ -56,7 +59,10 @@ namespace editor {
       std::optional<std::vector<sdk::TerrainTile>> detect_undo; // The set's tags before the last detection.
       int detect_undo_set = -1;
       std::string detect_status;
-      bool loaded = false, dirty = false;
+      std::map<std::tuple<std::string,size_t,uint32_t>,FrameDurationDraft> duration_drafts;
+      std::vector<FrameDurationChange> duration_undo,duration_redo;
+      bool timing_pending() const {return pending_frame_durations(duration_drafts);}
+      bool loaded=false,dirty=false,native_fields=false;
     };
 
     void load(const std::string &path, Tab &tab);

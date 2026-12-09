@@ -19,6 +19,8 @@
 #include "tile_movement.hpp"
 #include "terrain_tiles.hpp"
 #include "world.hpp"
+#include "tileset_descriptor.hpp"
+#include "../../../32blit/types/map.hpp"
 
 namespace {
   int allocations = 0;
@@ -84,6 +86,16 @@ int main() {
   }
   sdk::TerrainSet missing_terrain;
   missing_terrain.colors.push_back({"Ground", "#aa6633", 0});
+  blit::Map native_map({});
+  native_map.infinite = true;
+  native_map.projection.kind = blit::MapProjectionKind::Hexagonal;
+  native_map.projection.cell_width = 30; native_map.projection.cell_height = 18;
+  native_map.projection.hex_side_length = 8;
+  native_map.add_layer("tiles", {});
+  auto &native_layer = native_map.layers.at("tiles");
+  native_layer.chunks = {{{-2,-1,2,1}, {300,70000}, {1,8}}};
+  native_layer.prepare_draw_order();
+  const std::vector<sdk::TileAnimation> tile_animations{{"pulse",300,{{70000,13},{300,11}}}};
 
   const int before = allocations;
 
@@ -158,7 +170,7 @@ int main() {
   // Rejected plans also cannot allocate (including actionable error strings).
   for(const auto &set : terrain_sets) {
     for(int dab = 0; dab < 1000; ++dab) {
-      std::array<uint8_t, 9> tiles{};
+      std::array<blit::TileRef, 9> tiles{};
       std::array<sdk::TerrainPaintChange, 9> changes{};
       size_t count = 0;
       const char *error = nullptr;
@@ -179,6 +191,24 @@ int main() {
       if(sdk::plan_terrain_paint(set, tiles.data(), transforms.data(), 3, 3, 1, 1, 1, changes, count, error) ||
          count || !error) return 17;
     }
+  }
+
+  for(int tick = 0; tick < 1000; ++tick) {
+    const auto frames = sdk::tile_animation_frames(tile_animations, uint64_t(tick));
+    if(frames[300] != (tick % 24 < 13 ? 70000u : 300u)) return 18;
+    int drawn = 0;
+    const auto reach = blit::map_art_overhang({4,8.0/3.0},{0.25,-0.5},{4,4});
+    native_layer.for_each_visible_tile({-200.25,-100.5,400,200}, reach,
+      [&](blit::Point, blit::TileRef, uint8_t, blit::Rect) { ++drawn; });
+    if(drawn != 2 || native_map.cell_at({-30,-4}) != blit::Point(-2,-1)) return 19;
+    const auto pivot = blit::map_art_pivot({40,40},{30,18},{0.5,1},{0.25,-0.5});
+    const auto position = blit::map_tile_position(native_map.projection,{-2,-1},{30,18},{0.25,-0.5},{40,40});
+    const auto quad = blit::map_art_quad(position,pivot,{30,18},uint8_t(tick & 15),true,0,0.25);
+    if(!std::isfinite(quad[0].x)) return 20;
+    int texture_pixels = 0;
+    blit::for_each_map_texture_pixel({1,1},{-0.5,-0.5},{0,0,64,64},{0,0,8,8},{},0.125,true,true,
+      [&](blit::Point,blit::Point sample) { if(sample == blit::Point(0,0)) ++texture_pixels; });
+    if(texture_pixels != 64) return 21;
   }
 
   const int allocated = allocations - before;

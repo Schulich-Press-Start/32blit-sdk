@@ -4,91 +4,164 @@
 #include <cmath>
 #include <fstream>
 #include <stdexcept>
+#include <cstring>
+#include <cstdio>
+#include "toolbar.hpp"
 
 namespace editor {
   namespace {
-    std::vector<uint8_t> read_asset(const std::filesystem::path &path) {
+    std::vector<uint8_t> read_asset(const std::filesystem::path &path,size_t limit=blit::MapCodecLimits::max_bytes) {
       std::ifstream in(path, std::ios::binary | std::ios::ate);
       const auto size = in.tellg();
-      if(size <= 0 || size > 16 * 1024 * 1024) return {};
+      if(size<=0 || uint64_t(size)>limit) return {};
       std::vector<uint8_t> bytes(static_cast<size_t>(size));
       if(!in.seekg(0).read(reinterpret_cast<char *>(bytes.data()), size)) return {};
       return bytes;
     }
   }
 
-  void TilePreview::load(SDL_Renderer *renderer, const std::filesystem::path &map, const std::filesystem::path &atlas,
-                         std::string_view transparent, int tile_size, std::vector<sdk::TileAnimation> animations) {
+  void TilePreview::load(SDL_Renderer *renderer,const std::filesystem::path &root,const std::string &name) {
     error_.clear();
-    atlas_ = {};
-    animations_.clear();
-    if(!map_) {
-      if(map.empty()) { error_ = "Map file is missing or outside the project."; return; }
-      original_ = read_asset(map);
-      map_ = blit::load_tiled_map(original_.data(), original_.size());
-      visible_.assign(map_ ? map_->layer_order.size() : 0, 1);
-    }
-    if(!map_) { error_ = "Cannot read native tilemap: " + map.filename().u8string(); return; }
-    if(!map_->set_tile_size(tile_size)) { error_ = "Tile size exceeds the map's supported world dimensions."; return; }
-    if(atlas.empty()) {
-      error_ = "No atlas image available for the associated tileset.";
-      return;
-    }
-    const auto bytes = read_asset(atlas);
-    if(bytes.empty()) { error_ = "Cannot read atlas: " + atlas.filename().u8string(); return; }
-    error_ = atlas_.load_png(renderer, bytes, transparent);
-    if(!error_.empty()) { error_ += " Atlas: " + atlas.filename().u8string(); return; }
-    if(!tile_count()) {
-      error_ = "Atlas must contain at most 256 whole square cells of the selected size: " + atlas.filename().u8string();
-      atlas_ = {};
-    } else if(!sdk::tile_animations_fit_atlas(animations, tile_count())) {
-      error_ = "A tile animation uses a cell outside the PNG atlas: " + atlas.filename().u8string();
-      atlas_ = {};
-    } else animations_ = std::move(animations);
+    try {
+      const auto resolve=[&](std::string_view name) {
+        if(!sdk::valid_project_relative_path(name)) throw std::runtime_error("Expected a project-relative native asset path.");
+        const auto path=std::filesystem::canonical(root/std::filesystem::u8path(name));
+        const auto relative=path.lexically_relative(root);
+        if(relative.empty() || *relative.begin()==".." || !std::filesystem::is_regular_file(path)) throw std::runtime_error("Native map dependency is outside the project: "+std::string(name));
+        return path;
+      };
+      std::vector<Page> pages;
+      std::vector<uint8_t> original;
+      sdk::NativeMapReader reader;
+      reader.read_text=[&](std::string_view path,size_t limit) {
+        std::ifstream input(resolve(path),std::ios::binary|std::ios::ate);const auto size=input.tellg();
+        if(size<0 || uint64_t(size)>limit) throw std::runtime_error("Native dependency exceeds its bounded size: "+std::string(path));
+        std::string text(size_t(size),'\0');input.seekg(0);
+        if(!input.read(text.data(),std::streamsize(size))) throw std::runtime_error("Cannot read native map dependency: "+std::string(path));
+        if(path==name && !map()) original.assign(text.begin(),text.end());
+        return text;
+      };
+      reader.exists=[&](std::string_view path) {std::error_code error;return std::filesystem::is_regular_file(root/std::filesystem::u8path(path),error);};
+      reader.image_size=[&](std::string_view path,int key) {
+        Page page;const auto bytes=read_asset(resolve(path));
+        if(const auto error=page.pixels.decode(bytes);!error.empty()) throw std::runtime_error(std::string(path)+": "+error);
+        if(key>=0) for(size_t i=0,n=size_t(page.pixels.width)*page.pixels.height;i<n;++i) {
+          auto *pixel=page.pixels.pixels.get()+i*4;
+          if((int(pixel[0])<<16|int(pixel[1])<<8|pixel[2])==key) pixel[3]=0;
+        }
+        page.surface=std::make_unique<blit::Surface>(page.pixels.pixels.get(),blit::PixelFormat::RGBA,blit::Size(page.pixels.width,page.pixels.height));
+        if(const auto error=page.image.load_rgba(renderer,page.pixels.pixels.get(),page.pixels.width,page.pixels.height);!error.empty()) throw std::runtime_error(error);
+        const blit::Size size(page.pixels.width,page.pixels.height);pages.push_back(std::move(page));return size;
+      };
+      auto prepared=sdk::prepare_native_map(name,reader);
+      auto candidate=std::make_shared<sdk::NativeMapAsset>();
+      static_cast<sdk::NativeMapData &>(*candidate)=std::move(prepared);
+      const auto cell_size=candidate->map->cell_size();const auto overhang=candidate->map->art_overhang;
+      const bool preserve=map()!=nullptr;
+      for(auto &page:pages) candidate->prepared_pages.push_back(page.surface.get());
+      for(const auto &[ref,art]:candidate->tiles) candidate->prepared_tiles.push_back({pages.at(art.page).surface.get(),art.source,art.offset,art.draw_size,ref,art.box_size});
+      std::vector<blit::TileRef> known(candidate->known_tiles.begin(),candidate->known_tiles.end());
+      std::vector<uint8_t> visible;
+      if(!preserve) for(const auto &key:candidate->map->layer_order) visible.push_back(candidate->map->layers.at(key).visible);
+      struct MapRollback {
+        sdk::NativeMapAsset &previous,&candidate;bool active;
+        ~MapRollback() {if(active) previous.map=std::move(candidate.map);}
+      } rollback{*asset_,*candidate,preserve};
+      if(preserve) candidate->map=std::move(asset_->map);
+      auto layers=sdk::prepare_map_layers(*candidate->map);
+      sdk::MapCompositor compositor;compositor.prepare(candidate);
+      retired_.reserve(retired_.size()+pages_.size());
+      // Geometry changes last: set_cell_size itself commits only after preparing all caches.
+      if(preserve) {
+        if(candidate->map->tilesets.empty() && candidate->map->cell_size()!=cell_size && !candidate->map->set_cell_size(cell_size))
+          throw std::runtime_error("Updated tileset cell size cannot represent the current native map coordinates.");
+        candidate->map->art_overhang=overhang;
+        candidate->solid_overrides=std::move(asset_->solid_overrides);
+      } else {original_=std::move(original);visible_=std::move(visible);}
+      for(size_t i=0;i<layers.size() && i<layers_.size() && i<visible_.size();++i) if(layers[i].visible && !layers_[i].visible) visible_[i]=1;
+      rollback.active=false;
+      for(auto &page:pages_) retired_.push_back(std::move(page.image));
+      pages_=std::move(pages);asset_=std::move(candidate);layers_=std::move(layers);compositor_=std::move(compositor);known_refs_=std::move(known);
+      ++generation_;
+    } catch(const sdk::NativeMapError &error) {error_=error.path+": "+error.what();}
+      catch(const std::exception &error) {error_=error.what();}
   }
 
+  void TilePreview::retire_images(std::vector<PreviewImage> &retired) {
+    for(auto &page:pages_) if(page.image.texture) retired.push_back(std::move(page.image));
+    if(composite_image_.texture) retired.push_back(std::move(composite_image_));
+    for(auto &image:retired_) if(image.texture) retired.push_back(std::move(image));
+    retired_.clear();
+  }
+  void TilePreview::invalidate() {
+    if(map()) {
+      auto layers=sdk::prepare_map_layers(*map());
+      for(size_t i=0;i<layers.size() && i<layers_.size() && i<visible_.size();++i) if(layers[i].visible && !layers_[i].visible) visible_[i]=1;
+      layers_=std::move(layers);compositor_.prepare(asset_);
+    }
+    ++generation_;
+  }
+  blit::MapProjectionPoint TilePreview::layer_local(size_t layer,blit::MapProjectionPoint world) const {
+    if(layer>=layers_.size()) return world;
+    const auto local=layers_[layer].viewport(view_,asset_->parallax_origin);
+    return {world.x+local.x-view_.x,world.y+local.y-view_.y};
+  }
+  bool TilePreview::visible(size_t layer) const {
+    if(layer>=visible_.size() || !visible_[layer] || layer>=layers_.size() || !layers_[layer].visible) return false;
+    for(auto parent=map()->layers.at(map()->layer_order[layer]).parent;parent>=0;parent=map()->layers.at(map()->layer_order[size_t(parent)]).parent)
+      if(size_t(parent)>=visible_.size() || !visible_[size_t(parent)]) return false;
+    return true;
+  }
+  sdk::SolidOverride TilePreview::solidity(blit::Point cell) const {
+    const auto found=asset_->solid_overrides.find({cell.x,cell.y});
+    return found==asset_->solid_overrides.end()?sdk::SolidOverride::Inherit:found->second?sdk::SolidOverride::Solid:sdk::SolidOverride::Walkable;
+  }
+  void TilePreview::set_solidity(blit::Point cell,sdk::SolidOverride value) {
+    if(value==sdk::SolidOverride::Inherit) asset_->solid_overrides.erase({cell.x,cell.y});
+    else asset_->solid_overrides[{cell.x,cell.y}]=value==sdk::SolidOverride::Solid;
+  }
+  void TilePreview::write_solidity(nlohmann::json &sidecar) const {
+    auto values=nlohmann::json::array();
+    for(const auto &[point,solid]:asset_->solid_overrides) values.push_back({{"x",point.first},{"y",point.second},{"solid",solid}});
+    if(values.empty()) sidecar.erase("solid_overrides");else sidecar["solid_overrides"]=std::move(values);
+  }
   void TilePreview::append_layer(const std::string &name) {
-    if(name.empty() || name.size() > 255 || name.find_first_not_of(" \t") == name.npos ||
-       name.find("##") != name.npos || map_->layers.count(name))
-      throw std::runtime_error("Choose a unique layer name (1-255 bytes, without ##).");
-    const size_t cells = size_t(map_->bounds.w) * map_->bounds.h;
-    uint64_t bytes = 12 + (map_->layer_order.size() + 1) * (2 * uint64_t(cells) + 5) + name.size();
-    for(const auto &existing : map_->layer_order) bytes += existing.size();
-    if(bytes > 16 * 1024 * 1024 || map_->layers.size() >= 65535)
-      throw std::runtime_error("Another layer would exceed the map size limit.");
-    map_->layers.emplace(name, blit::MapLayer{map_.get(), name, std::vector<uint8_t>(cells), std::vector<uint8_t>(cells)});
-    map_->layer_order.push_back(name);
-    visible_.push_back(1);
+    if(name.empty() || name.size()>255 || name.find_first_not_of(" \t")==name.npos || name.find("##")!=name.npos || map()->layers.count(name)) throw std::runtime_error("Choose a unique layer name (1–255 bytes, without ##).");
+    if(map()->layers.size()>=blit::MapCodecLimits::max_layers) throw std::runtime_error("Native layer limit reached.");
+    const uint64_t area=uint64_t(map()->bounds.w)*map()->bounds.h;
+    uint64_t stored=0;for(const auto &[key,layer]:map()->layers) {stored+=layer.tiles.size();for(const auto &chunk:layer.chunks) stored+=chunk.tiles.size();}
+    if(!map()->infinite && area>blit::MapCodecLimits::max_cells-stored) throw std::runtime_error("Another dense layer exceeds the native stored-cell limit.");
+    map()->add_layer(name,map()->infinite?std::vector<blit::TileRef>{}:std::vector<blit::TileRef>(size_t(area)));
+    visible_.push_back(1);asset_->image_layers.resize(map()->layer_order.size());asset_->object_layers.resize(map()->layer_order.size());invalidate();
   }
-
-  void TilePreview::pop_layer() {
-    map_->layers.erase(map_->layer_order.back());
-    map_->layer_order.pop_back();
-    visible_.pop_back();
-  }
-
+  void TilePreview::pop_layer() {map()->layers.erase(map()->layer_order.back());map()->layer_order.pop_back();visible_.pop_back();invalidate();}
   void TilePreview::draw_layers(size_t &selected) {
-    if(!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
-    if(!map_) return;
-    for(size_t i = 0; i < visible_.size(); ++i) {
-      ImGui::PushID(static_cast<int>(i));
-      bool visible = visible_[i] != 0;
-      if(ImGui::Checkbox("##visible", &visible)) visible_[i] = visible;
-      ImGui::SameLine();
-      if(ImGui::Selectable(map_->layer_order[i].c_str(), selected == i)) selected = i;
-      ImGui::PopID();
+    if(!error_.empty()) ImGui::TextWrapped("%s",error_.c_str());
+    if(!map()) return;
+    for(size_t i=0;i<visible_.size();++i) {
+      const auto &layer=map()->layers.at(map()->layer_order[i]);ImGui::PushID(int(i));
+      int depth=0;for(int parent=layer.parent;parent>=0;parent=map()->layers.at(map()->layer_order[size_t(parent)]).parent) ++depth;
+      ImGui::Indent(depth*ImGui::GetFontSize()*.7f);
+      const bool authored_visible=i<layers_.size() && layers_[i].visible;
+      ImGui::BeginDisabled(!authored_visible);bool shown=visible_[i]!=0;
+      if(ImGui::Checkbox("##visible in editor",&shown)) {visible_[i]=shown;++generation_;}ImGui::EndDisabled();
+      if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s",authored_visible?"Visible in editor (view only). Select the name separately to choose a paint target.":"Hidden by authored layer/group visibility. Enable Authored visible on that layer/group before showing or painting it.");ImGui::SameLine();
+      const auto &label=layer.name.empty()?map()->layer_order[i]:layer.name;
+      if(literal_selectable("##layer",label.c_str(),selected==i)) selected=i;
+      ImGui::SetItemTooltip("%s%s · %s",map()->layer_order[i].c_str(),layer.locked?" · Locked":"",layer.kind==blit::MapLayerKind::Tile?"Tile layer":layer.kind==blit::MapLayerKind::Image?"Image layer":layer.kind==blit::MapLayerKind::Object?"Object layer":"Group");
+      ImGui::Unindent(depth*ImGui::GetFontSize()*.7f);ImGui::PopID();
     }
   }
 
   bool TilePreview::unchanged(const std::filesystem::path &path) const {
-    return map_ && read_asset(path) == original_;
+    return map() && read_asset(path) == original_;
   }
 
   bool TilePreview::save(const std::filesystem::path &path, std::string &error) {
     try {
       if(!unchanged(path)) throw std::runtime_error("Map changed on disk; reload before saving.");
-      auto output = blit::write_map(*map_);
-      if(output.empty() || output.size() > 16 * 1024 * 1024) throw std::runtime_error("Cannot serialize native map.");
+      auto output = blit::write_map(*map());
+      if(output.empty() || output.size()>blit::MapCodecLimits::max_bytes) throw std::runtime_error("Cannot serialize native map within its resource limits.");
       auto directory = path;
       directory += ".editor-save";
       const auto staged = directory / path.filename();
@@ -109,100 +182,101 @@ namespace editor {
     } catch(const std::exception &failure) { error = failure.what(); return false; }
   }
 
-  void TilePreview::draw_layer(ImDrawList &draw, const blit::MapLayer &layer, ImVec2 top, ImVec2 bottom,
-                               double x, double y, double zoom, const blit::TileFrameMap *frame_ids) const {
-    this->draw(draw, top, bottom, x, y, zoom, &layer, frame_ids, nullptr, false);
-  }
-
-  void TilePreview::draw_tile(ImDrawList &draw, uint8_t tile, ImVec2 min, ImVec2 max, ImU32 tint) const {
-    if(!map_ || !atlas_.texture || !tile || tile > tile_count()) return;
-    const int size = map_->tile_size(), columns = atlas_.width / size;
-    const int sx = (tile - 1) % columns * size, sy = (tile - 1) / columns * size;
-    draw.AddImage(reinterpret_cast<ImTextureID>(atlas_.texture.get()), min, max,
-                  {float(sx) / atlas_.width, float(sy) / atlas_.height},
-                  {float(sx + size) / atlas_.width, float(sy + size) / atlas_.height}, tint);
-  }
-
-  void TilePreview::draw_property(ImDrawList &draw, const sdk::TilesetDescriptor::Assignments *property, bool solid,
-                                  ImVec2 top, ImVec2 bottom, double x, double y, double zoom) const {
-    if(solid || (property && property->any())) this->draw(draw, top, bottom, x, y, zoom, nullptr, nullptr, property, solid);
-  }
-
-  void TilePreview::draw(ImDrawList &draw, ImVec2 top, ImVec2 bottom, double x, double y, double zoom,
-                         const blit::MapLayer *layer, const blit::TileFrameMap *frame_ids,
-                         const sdk::TilesetDescriptor::Assignments *property, bool solid) const {
-    if(!map_ || (layer && !atlas_.texture)) return;
-    const ImVec2 center((top.x + bottom.x) * .5f, (top.y + bottom.y) * .5f);
-    const auto pos = [&](double px, double py) {
-      return ImVec2(float(center.x + (px - x) * zoom), float(center.y + (py - y) * zoom));
-    };
-    const int tile_size = map_->tile_size();
-    const auto cell = [zoom, tile_size](double offset, double camera, int limit, bool upper) {
-      const double tile = (camera + offset / zoom) / tile_size;
-      return static_cast<int>(std::clamp(upper ? std::ceil(tile) : std::floor(tile), 0.0, double(limit)));
-    };
-    const int left = cell(top.x - center.x, x, map_->bounds.w, false);
-    const int right = cell(bottom.x - center.x, x, map_->bounds.w, true);
-    const int first = cell(top.y - center.y, y, map_->bounds.h, false);
-    const int last = cell(bottom.y - center.y, y, map_->bounds.h, true);
-    if(left >= right || first >= last) return;
-    const int tile_count = this->tile_count();
-    if(layer) {
-      const int columns = atlas_.width / tile_size;
-      const auto texture = reinterpret_cast<ImTextureID>(atlas_.texture.get());
-      const float rw = 1.0f / atlas_.width, rh = 1.0f / atlas_.height;
-      for(int row = first; row < last; ++row) {
-        auto index = row * map_->bounds.w + left;
-        for(int col = left; col < right; ++col, ++index) {
-          const auto base = layer->tiles[index];
-          if(!base || base > tile_count) continue;
-          const int tile = (frame_ids ? (*frame_ids)[base] : base) - 1;
-          const auto a = pos(col * tile_size, row * tile_size);
-          const auto b = pos((col + 1) * tile_size, (row + 1) * tile_size);
-          const int sx = (tile % columns) * tile_size, sy = (tile / columns) * tile_size;
-          const auto transform = layer->transforms[index];
-          // Same inverse sampling order as MapLayer::texture_span.
-          const auto uv = [&](int u, int v) {
-            if(transform & 2) v = tile_size - v;
-            if(transform & 4) u = tile_size - u;
-            if(transform & 1) std::swap(u, v);
-            return ImVec2((sx + u) * rw, (sy + v) * rh);
-          };
-          draw.AddImageQuad(texture, a, {b.x, a.y}, b, {a.x, b.y},
-                            uv(0, 0), uv(tile_size, 0), uv(tile_size, tile_size), uv(0, tile_size));
-        }
-      }
-      return;
+  bool TilePreview::begin_composite(SDL_Renderer *renderer,ImVec2 size,blit::MapProjectionRect view,float zoom,uint64_t revision,ImU32 background,uint32_t time) {
+    uint64_t signature=revision^(generation_*0x9e3779b97f4a7c15ull)^background;
+    const auto hash=[&](uint64_t value) {signature^=value+0x9e3779b97f4a7c15ull+(signature<<6)+(signature>>2);};
+    for(const double value:{view.x,view.y,view.w,view.h}) {uint64_t bits;std::memcpy(&bits,&value,sizeof(bits));hash(bits);}
+    for(const auto &animation:asset_->animations) {hash(animation.cell);hash(sdk::tile_animation_cell(animation,time));}
+    const int width=std::max(1,int(std::ceil(size.x))),height=std::max(1,int(std::ceil(size.y)));
+    const bool resized=composite_image_.width!=width || composite_image_.height!=height;
+    recomposite_=resized || composite_signature_!=signature || cached_zoom_!=zoom;
+    view_=view;
+    if(!recomposite_) return false;
+    if(resized) {
+      if(width>8192 || height>8192 || uint64_t(width)*height>16777216) throw std::runtime_error("Viewport exceeds the 16-million-pixel authoring buffer limit. Reduce the editor window size.");
+      composite_surface_.reset();composite_pixels_.resize(size_t(width)*height);
+      composite_surface_=std::make_unique<blit::Surface>(reinterpret_cast<uint8_t *>(composite_pixels_.data()),blit::PixelFormat::RGBA,blit::Size(width,height));
+      retired_.push_back(std::move(composite_image_));
+      composite_image_.texture.reset(SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA32,SDL_TEXTUREACCESS_STREAMING,width,height));
+      if(!composite_image_.texture || SDL_SetTextureBlendMode(composite_image_.texture.get(),SDL_BLENDMODE_BLEND)!=0 || SDL_SetTextureScaleMode(composite_image_.texture.get(),SDL_ScaleModeNearest)!=0) throw std::runtime_error(SDL_GetError());
+      composite_image_.width=width;composite_image_.height=height;
     }
-    const auto matches = [&](int index) {
-      if(solid) {
-        const auto value = sdk::solid_override_at(solid_overrides_, index);
-        if(value != sdk::SolidOverride::Inherit) return value == sdk::SolidOverride::Solid;
+    std::fill(composite_pixels_.begin(),composite_pixels_.end(),background);
+    pending_signature_=signature;composite_zoom_=zoom;return true;
+  }
+  void TilePreview::composite_layer(size_t index,uint32_t time) {
+    if(recomposite_ && visible(index)) compositor_.draw_layer(index,*composite_surface_,view_,{},time,composite_zoom_);
+  }
+  void TilePreview::composite_sprite(blit::Surface &image,blit::Rect source,ImVec2 position,float zoom,bool flip) {
+    if(!recomposite_) return;
+    const blit::MapTileArt art{&image,source,{},source.size()};
+    blit::draw_map_art(*composite_surface_,art,{position.x,position.y},{},source.size(),flip?4:0,false,0,zoom);
+  }
+  void TilePreview::finish_composite(ImDrawList &draw,ImVec2 top,ImVec2 bottom) {
+    if(recomposite_ && SDL_UpdateTexture(composite_image_.texture.get(),nullptr,composite_pixels_.data(),composite_image_.width*4)!=0) throw std::runtime_error(SDL_GetError());
+    if(composite_image_.texture) draw.AddImage(reinterpret_cast<ImTextureID>(composite_image_.texture.get()),top,bottom);
+    if(recomposite_) {composite_signature_=pending_signature_;cached_zoom_=composite_zoom_;}
+    recomposite_=false;
+  }
+  void TilePreview::draw_art(ImDrawList &draw,const sdk::NativeMapData::TileArt &art,blit::MapProjectionPoint anchor,blit::MapProjectionPoint pivot,blit::MapProjectionPoint size,uint8_t transform,float rotation,ImVec2 top,ImVec2 bottom,double x,double y,double zoom,ImU32 tint) const {
+    if(art.page>=pages_.size()) return;const auto &image=pages_[art.page].image;
+    const blit::MapProjectionPoint local{(top.x+bottom.x)*.5+(anchor.x-x)*zoom,(top.y+bottom.y)*.5+(anchor.y-y)*zoom};
+    const auto quad=blit::map_art_quad(local,pivot,size,transform,map()->projection.kind==blit::MapProjectionKind::Hexagonal,rotation,zoom);
+    ImVec2 points[4];for(unsigned i=0;i<4;++i) points[i]={quad[i].x,quad[i].y};
+    const auto &s=art.source;const float u=float(s.x)/image.width,v=float(s.y)/image.height,du=float(s.w)/image.width,dv=float(s.h)/image.height;
+    draw.AddImageQuad(reinterpret_cast<ImTextureID>(image.texture.get()),points[0],points[1],points[2],points[3],{u,v},{u+du,v},{u+du,v+dv},{u,v+dv},tint);
+  }
+  std::optional<blit::TileRef> TilePreview::draw_palette(blit::TileRef first,uint64_t count) {
+    const auto begin=std::lower_bound(known_refs_.begin(),known_refs_.end(),first);
+    const uint64_t end_ref=uint64_t(first)+count;
+    const auto end=std::lower_bound(begin,known_refs_.end(),end_ref,[](blit::TileRef ref,uint64_t limit) {return uint64_t(ref)<limit;});
+    const int entries=int(end-begin);const float cell=ImGui::GetFontSize()*3,padding=ImGui::GetStyle().ItemSpacing.x;
+    const int columns=std::max(1,int((ImGui::GetContentRegionAvail().x+padding)/(cell+padding)));
+    std::optional<blit::TileRef> picked;
+    ImGui::BeginChild("Native tile palette",ImVec2(0,ImGui::GetFontSize()*15));
+    ImGuiListClipper clipper;clipper.Begin((entries+columns-1)/columns,cell+ImGui::GetStyle().ItemSpacing.y);
+    while(clipper.Step()) for(int row=clipper.DisplayStart;row<clipper.DisplayEnd;++row) for(int col=0;col<columns;++col) {
+      const int index=row*columns+col;if(index>=entries) break;if(col) ImGui::SameLine();
+      const auto ref=begin[index];const auto position=ImGui::GetCursorScreenPos();ImGui::PushID(index);
+      if(ImGui::InvisibleButton("Tile",{cell,cell})) picked=ref;
+      const auto art=asset_->tiles.find(ref);
+      if(art!=asset_->tiles.end()) {
+        const auto size=art->second.source.size();const float scale=std::min(cell/size.w,cell/size.h);
+        const ImVec2 min{position.x+(cell-size.w*scale)*.5f,position.y+(cell-size.h*scale)*.5f};
+        draw_tile(*ImGui::GetWindowDrawList(),ref,min,{min.x+size.w*scale,min.y+size.h*scale});
+        ImGui::SetItemTooltip("Native tile %u · %d × %d\n%s",ref,size.w,size.h,asset_->pages[art->second.page].image.c_str());
+      } else {
+        char label[48];std::snprintf(label,sizeof(label),"%u\nNo pixels",ref);ImGui::GetWindowDrawList()->AddText(position,ImGui::GetColorU32(ImGuiCol_TextDisabled),label);
+        ImGui::SetItemTooltip("Native tile %u · metadata only · no pixels. This is a legitimate nonvisual cell, not a missing-image placeholder.",ref);
       }
-      if(!property) return false;
-      for(const auto &entry : map_->layers) {
-        const auto id = entry.second.tiles[index];
-        if(id && id <= tile_count && (*property)[id]) return true;
-      }
-      return false;
-    };
-    // Merge adjacent hits and draw each cell once, even if several layers qualify.
-    constexpr auto tint = IM_COL32(255, 164, 57, 120);
-    for(int row = first; row < last; ++row) {
-      const int base = row * map_->bounds.w;
-      const auto highlight = [&](int from, int to) {
-        draw.AddRectFilled(pos(from * tile_size, row * tile_size), pos(to * tile_size, (row + 1) * tile_size), tint);
-      };
-      int start = -1;
-      for(int col = left; col < right; ++col) {
-        if(matches(base + col)) {
-          if(start < 0) start = col;
-        } else if(start >= 0) {
-          highlight(start, col);
-          start = -1;
-        }
-      }
-      if(start >= 0) highlight(start, right);
+      ImGui::PopID();
+    }
+    ImGui::EndChild();if(!entries) ImGui::TextDisabled("No prepared art in this tileset range.");return picked;
+  }
+  void TilePreview::draw_tile(ImDrawList &draw,blit::TileRef tile,ImVec2 min,ImVec2 max,ImU32 tint) const {
+    const auto found=asset_->tiles.find(tile);if(found==asset_->tiles.end()) return;
+    const auto &art=found->second;const auto &image=pages_[art.page].image;const auto &s=art.source;
+    draw.AddImage(reinterpret_cast<ImTextureID>(image.texture.get()),min,max,{float(s.x)/image.width,float(s.y)/image.height},{float(s.x+s.w)/image.width,float(s.y+s.h)/image.height},tint);
+  }
+  void TilePreview::draw_tile_at(ImDrawList &draw,blit::TileRef tile,blit::Point cell,ImVec2 top,ImVec2 bottom,double x,double y,double zoom,ImU32 tint) const {
+    const auto found=asset_->tiles.find(tile);if(found==asset_->tiles.end() || !map()) return;
+    const auto &art=found->second;const auto position=blit::map_tile_position(map()->projection,cell,art.draw_size,art.offset,art.box_size);
+    draw_art(draw,art,position,{},art.draw_size,0,0,top,bottom,x,y,zoom,tint);
+  }
+  void TilePreview::draw_property(ImDrawList &draw,const sdk::TilesetDescriptor::Assignments *property,bool solid,ImVec2 top,ImVec2 bottom,double x,double y,double zoom) const {
+    if(!map() || (!solid && (!property || !property->any()))) return;
+    const auto candidates=map()->visible_cells(view_);
+    // The overlay is viewport-bounded, including sparse negative coordinates.
+    if(!candidates.fits_cell_budget(262144)) {draw.AddText({top.x+ImGui::GetFontSize(),top.y+ImGui::GetFontSize()},ImGui::GetColorU32(ImGuiCol_TextDisabled),"Tile property overlay hidden at this zoom");return;}
+    for(int64_t cy=candidates.y;cy<int64_t(candidates.y)+candidates.h;++cy) for(int64_t cx=candidates.x;cx<int64_t(candidates.x)+candidates.w;++cx) {
+      const blit::Point cell{int32_t(cx),int32_t(cy)};bool hit=false;
+      const auto override=solid?solidity(cell):sdk::SolidOverride::Inherit;
+      if(override!=sdk::SolidOverride::Inherit) hit=override==sdk::SolidOverride::Solid;
+      else if(property) for(const auto &[key,layer]:map()->layers) if(property->test(layer.tile_at(cell))) {hit=true;break;}
+      if(!hit) continue;
+      std::array<blit::MapProjectionPoint,6> vertices;const auto count=map()->projection.cell_polygon(cell,vertices);ImVec2 points[6];
+      for(unsigned i=0;i<count;++i) points[i]={float((top.x+bottom.x)*.5+(vertices[i].x-x)*zoom),float((top.y+bottom.y)*.5+(vertices[i].y-y)*zoom)};
+      draw.AddConvexPolyFilled(points,int(count),IM_COL32(255,164,57,120));
     }
   }
 }

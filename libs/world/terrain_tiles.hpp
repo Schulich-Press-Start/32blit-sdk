@@ -6,17 +6,18 @@
 #include <limits>
 #include <string>
 #include <vector>
+#include "../../32blit/types/tile_geometry.hpp"
 
 namespace sdk {
   enum class TerrainKind { Corner, Edge, Mixed };
 
   struct TerrainColor {
     std::string name, color;
-    uint8_t cell = 0; // Optional representative art; 0 means no atlas tile.
+    blit::TileRef cell = 0; // Optional representative art; 0 means no tile.
   };
 
   struct TerrainTile {
-    uint8_t cell;
+    blit::TileRef cell;
     // Tiled Wang order: top edge, top-right, right edge, bottom-right,
     // bottom edge, bottom-left, left edge, top-left. Color IDs are one-based.
     std::array<uint8_t, 8> colors;
@@ -56,7 +57,8 @@ namespace sdk {
 
   struct TerrainPaintChange {
     size_t cell;
-    uint8_t tile, transform;
+    blit::TileRef tile;
+    uint8_t transform;
   };
 
   struct TerrainPaintIssue {
@@ -70,7 +72,7 @@ namespace sdk {
   /// art is refused rather than guessing its terrain. On failure count is zero;
   /// changes are only replaced on success, so callers can commit atomically.
   /// Optional issue identifies the missing signature when matching fails.
-  inline bool plan_terrain_paint(const TerrainSet &set, const uint8_t *tiles,
+  inline bool plan_terrain_paint(const TerrainSet &set, const blit::TileRef *tiles,
                                 const uint8_t *transforms, int width, int height,
                                 int x, int y, uint8_t color,
                                 std::array<TerrainPaintChange, 9> &changes,
@@ -89,8 +91,6 @@ namespace sdk {
       return false;
     }
 
-    std::array<const TerrainTile *, 256> assignments{};
-    for(const auto &tile : set.tiles) assignments[tile.cell] = &tile;
     std::array<TerrainPaintChange, 9> proposed{};
     size_t proposed_count = 0;
     // Coordinates in half-cell units. Shared vertices/edges have the same
@@ -111,22 +111,25 @@ namespace sdk {
         if(!affected) continue;
 
         const size_t cell = static_cast<size_t>(y + dy) * static_cast<size_t>(width) + x + dx;
-        const uint8_t current = tiles[cell], transform = transforms ? transforms[cell] : 0;
+        const blit::TileRef current = tiles[cell];
+        const uint8_t transform = transforms ? transforms[cell] : 0;
+        const TerrainTile *assignment = nullptr;
+        if(current) for(const auto &tile : set.tiles) if(tile.cell == current) { assignment = &tile; break; }
         if(transform) {
           error = "Terrain painting cannot edit transformed cells. Clear their flips/rotation first.";
           return false;
         }
-        if(current && !assignments[current]) {
+        if(current && !assignment) {
           error = "Assign the affected nonempty tiles to this terrain set before painting.";
           return false;
         }
-        const std::array<uint8_t, 8> original = current ? assignments[current]->colors : std::array<uint8_t, 8>{};
+        const std::array<uint8_t, 8> original = assignment ? assignment->colors : std::array<uint8_t, 8>{};
         auto signature = original;
         for(unsigned slot = 0; slot < 8; ++slot)
           if(affected & (1u << slot)) signature[slot] = color;
         if(signature == original) continue; // Retain the current art variant.
 
-        uint8_t selected = 0;
+        blit::TileRef selected = 0;
         const std::array<uint8_t, 8> empty{};
         bool found = signature == empty;
         if(!found) {

@@ -30,6 +30,12 @@ namespace sdk {
   class GameScene {
   public:
     explicit GameScene(uint16_t capacity = 256);
+    struct EffectLimits {
+      uint16_t playback_slots = 16;
+      size_t bytes = 8 * 1024 * 1024;
+    };
+    /// Applied transactionally by the next load; independent of World capacity.
+    void set_effect_limits(EffectLimits limits) noexcept { effect_limits_ = limits; }
     struct LoadHooks {
       void *context = nullptr;
       /// `retained` is what retain/preload kept for this scene when it is loaded from the travel cache, else empty.
@@ -96,6 +102,15 @@ namespace sdk {
     /// Draw the same scene into a caller-owned surface, with the same world coordinates.
     bool draw_to(blit::Surface &target, uint32_t time, blit::Point world_origin = {});
 
+    /// Advance authored ParticleEmitter2D/Vfx2D once per simulation update.
+    /// Playback allocates no memory; only assets named by the scene/prefabs may be selected live.
+    /// False rejects a live invalid asset/over-budget edit before advancing any effect.
+    /// Inspect last_error(), undo the edit or reload with larger limits, then resume.
+    bool update_effects(uint32_t time);
+    /// Pausing must reset the wall timestamp so Resume does not age effects through the pause.
+    void reset_effects_clock(uint32_t time);
+    size_t effect_playback_bytes() const noexcept;
+    uint16_t active_effect_playbacks() const noexcept;
     /// Opt-in render-only smoothing of the last two completed fixed updates.
     /// Enabling reserves bounded pose storage and one engine observer; false
     /// means either resource was unavailable. Simulation remains unchanged.
@@ -130,6 +145,9 @@ namespace sdk {
     /// Return zero size (or zero cell size) if the current scene has no map.
     blit::Size map_size() const;
     int tile_size() const;
+    /// Native logical cells and projection metadata; borrowed until scene replacement.
+    const blit::Map *tilemap() const noexcept;
+    blit::Size map_cell_size() const;
     /// True if any layer's base atlas cell has the property, except a per-cell solid override wins for "solid".
     /// Outside the map is false; an empty in-bounds cell can be explicitly solid.
     bool tile_has_property(blit::Point cell, std::string_view name) const;
@@ -154,6 +172,7 @@ namespace sdk {
     World world;
 
   private:
+    EffectLimits effect_limits_{};
     struct Player;
     size_t scene_cache_budget_ = 2 * 1024 * 1024;
     LoadHooks load_hooks_;

@@ -20,23 +20,23 @@ TEST(NativeMap, ReadsLegacyLayersInDocumentOrder) {
   EXPECT_EQ(map->layer_order, (std::vector<std::string>{"z", "a"}));
   EXPECT_EQ(map->layers.at("z").layer, 2);
   EXPECT_EQ(map->layers.at("a").layer, 1);
-  EXPECT_EQ(map->layers.at("z").tiles, (std::vector<uint8_t>{1, 2}));
+  EXPECT_EQ(map->layers.at("z").tiles, (std::vector<blit::TileRef>{1, 2}));
   EXPECT_EQ(map->layers.at("a").transforms, (std::vector<uint8_t>{2, 5}));
 }
 
-TEST(NativeMap, WritesAndReadsSignedLittleEndianOrdersWithoutReorderingTheLayers) {
+TEST(NativeMap, PreservesLegacySignedOrdersWhenWritingNativeVersionThree) {
   const auto map = blit::load_tiled_map(legacy, sizeof(legacy));
   ASSERT_TRUE(map);
   map->layers.at("z").layer = INT32_MIN;
   map->layers.at("a").layer = INT32_MAX;
-  EXPECT_EQ(blit::write_map(*map), version_two);
 
-  const auto reopened = blit::load_tiled_map(version_two.data(), version_two.size());
+  const auto native = blit::write_map(*map);
+  const auto reopened = blit::load_tiled_map(native.data(), native.size());
   ASSERT_TRUE(reopened);
   EXPECT_EQ(reopened->layer_order, map->layer_order);
   EXPECT_EQ(reopened->layers.at("z").layer, INT32_MIN);
   EXPECT_EQ(reopened->layers.at("a").layer, INT32_MAX);
-  EXPECT_EQ(blit::write_map(*reopened), version_two);
+  EXPECT_EQ(blit::write_map(*reopened), native);
 }
 
 TEST(NativeMap, RejectsIncompleteOrUnsupportedAssets) {
@@ -48,6 +48,6 @@ TEST(NativeMap, RejectsIncompleteOrUnsupportedAssets) {
   invalid.push_back(0);
   EXPECT_FALSE(blit::load_tiled_map(invalid.data(), invalid.size()));
   invalid.pop_back();
-  invalid[4] = 3;
+  invalid[4] = 4;
   EXPECT_FALSE(blit::load_tiled_map(invalid.data(), invalid.size()));
 }

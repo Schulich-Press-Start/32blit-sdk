@@ -1,0 +1,11 @@
+{
+  "type":"map", "version":"1.12", "tiledversion":"1.12.2", "orientation":"isometric",
+  "width":2,"height":2,"tilewidth":20,"tileheight":10,"infinite":false,
+  "parallaxoriginx":3,"parallaxoriginy":4,
+  "properties":[{"name":"difficulty","type":"int","value":3},{"name":"theme","type":"class","propertytype":"Theme","value":{"weather":"clear"}},{"name":"tags","type":"list","value":[{"type":"string","value":"original"},{"type":"int","value":7}]}],
+  "tilesets":[{"firstgid":1,"source":"atlas.tsj"},{"firstgid":50,"source":"collection.tsj"}],
+  "layers":[{"id":1,"name":"Backdrop","type":"imagelayer","image":"small.png","repeatx":true,"repeaty":false,"opacity":0.75,"offsetx":-2,"parallaxx":0.5},
+    {"id":2,"name":"Group","type":"group","opacity":0.5,"tintcolor":"#80ffffff","offsetx":3,"layers":[
+      {"id":3,"name":"Ground","type":"tilelayer","width":2,"height":2,"data":[1,2,50,59],"mode":"multiply"},
+      {"id":4,"name":"Objects","type":"objectgroup","draworder":"index","objects":[{"id":1,"template":"marker.tj","x":10,"y":20,"properties":[{"name":"label","type":"string","value":"override"}]},{"id":2,"gid":59,"x":20,"y":30,"rotation":25,"opacity":0.6}]}]}]
+}

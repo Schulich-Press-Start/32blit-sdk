@@ -1,39 +1,60 @@
 #pragma once
 
-#include <array>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 namespace sdk {
-  /// One-based atlas tile IDs (0 is empty), with no dependency on a map type.
+  /// Stable one-based native tile references (0 is empty).
   class TileProps {
   public:
-    /// Read a BTP1 asset for the C++ schema. Failure leaves this table unchanged.
+    /// Read legacy BTP1 or sparse BTP2. Failure leaves the live table unchanged.
     bool load(const uint8_t *data, std::size_t size, uint64_t schema) {
-      constexpr std::size_t header = 12;
-      if(!data || size != header + sizeof(uint32_t) * flags_.size() ||
-         data[0] != 'B' || data[1] != 'T' || data[2] != 'P' || data[3] != '1' ||
-         read_word(data + header) != 0) return false;
+      if(!data || size < 12 || data[0] != 'B' || data[1] != 'T' || data[2] != 'P' ||
+         (data[3] != '1' && data[3] != '2')) return false;
       for(unsigned i = 0; i < 8; ++i)
         if(data[4 + i] != static_cast<uint8_t>(schema >> (8 * i))) return false;
-      for(std::size_t i = 0; i < flags_.size(); ++i)
-        flags_[i] = read_word(data + header + sizeof(uint32_t) * i);
+      std::vector<std::pair<uint32_t, uint32_t>> flags;
+      if(data[3] == '1') {
+        if(size != 12 + 256 * 4 || read_word(data + 12)) return false;
+        for(uint32_t ref = 1; ref < 256; ++ref) {
+          const auto mask = read_word(data + 12 + ref * 4);
+          if(mask) flags.emplace_back(ref, mask);
+        }
+      } else {
+        if(size < 16) return false;
+        const auto count = read_word(data + 12);
+        if(count > 4u * 1024 * 1024 || size != 16 + uint64_t(count) * 8) return false;
+        flags.reserve(count);
+        uint32_t previous = 0;
+        for(uint32_t i = 0; i < count; ++i) {
+          const auto ref = read_word(data + 16 + size_t(i) * 8), mask = read_word(data + 20 + size_t(i) * 8);
+          if(ref <= previous) return false;
+          previous = ref;
+          if(mask) flags.emplace_back(ref, mask);
+        }
+      }
+      flags_ = std::move(flags);
       return true;
     }
 
-    uint32_t mask(unsigned tile_id) const { return tile_id < flags_.size() ? flags_[tile_id] : 0; }
+    uint32_t mask(uint32_t ref) const {
+      const auto found = std::lower_bound(flags_.begin(), flags_.end(), ref,
+        [](const auto &entry, uint32_t key) { return entry.first < key; });
+      return found == flags_.end() || found->first != ref ? 0 : found->second;
+    }
 
-    /// True if all requested flags are set; an empty mask never matches.
-    template<class Flag> bool has(unsigned tile_id, Flag flags) const {
+    template<class Flag> bool has(uint32_t ref, Flag flags) const {
       const auto requested = static_cast<uint32_t>(flags);
-      return requested && (mask(tile_id) & requested) == requested;
+      return requested && (mask(ref) & requested) == requested;
     }
 
   private:
     static uint32_t read_word(const uint8_t *bytes) {
       return uint32_t(bytes[0]) | (uint32_t(bytes[1]) << 8) | (uint32_t(bytes[2]) << 16) | (uint32_t(bytes[3]) << 24);
     }
-
-    std::array<uint32_t, 256> flags_{};
+    std::vector<std::pair<uint32_t, uint32_t>> flags_;
   };
 }

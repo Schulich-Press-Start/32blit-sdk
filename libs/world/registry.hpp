@@ -84,6 +84,21 @@ namespace sdk {
     bool visible = true, interactive = true, modal = false, menu_toggles = false;
   };
 
+  /// Prepared .vfx.json emitters at Transform2D; state belongs to this entity.
+  struct ParticleEmitter2D {
+    char asset[path_field_size] = {};
+    int32_t layer = 0;
+    uint32_t seed = 1;
+    bool emitting = true;
+  };
+
+  /// Prepared .vfx.json composition at Transform2D. Toggle playing to restart.
+  struct Vfx2D {
+    char asset[path_field_size] = {};
+    int32_t layer = 0;
+    bool playing = true;
+  };
+
   /** \brief The types a component field may have. */
   enum class FieldType : uint8_t {
     Bool,

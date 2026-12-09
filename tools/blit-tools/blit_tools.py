@@ -208,7 +208,7 @@ def file_stamp(path):
 
 WATCH_SUFFIXES = {
     '.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx', '.inl', '.cmake',
-    '.sps', '.lua', '.json', '.yaml', '.yml', '.txt', '.tmx', '.tsx', '.png',
+    '.sps', '.lua', '.json', '.yaml', '.yml', '.txt', '.tmx', '.tsx', '.tmj', '.tsj', '.tx', '.tj', '.png',
     '.jpg', '.jpeg', '.bmp', '.wav', '.ogg', '.mp3', '.ttf', '.otf', '.bin',
 }
 
@@ -343,17 +343,26 @@ class SceneWatch(FileWatch):
 
 
 class TiledWatch(FileWatch):
-    def __init__(self, project, source, schema, registry):
+    def __init__(self, project, source, schema, registry, rasterizer=None, acknowledge_fonts=False):
         self.project, self.source = project, source
         self.schema, self.registry = schema, registry
-        super().__init__(sorted(blit_tiled.dependencies(project, source)))
+        self.rasterizer, self.acknowledge_fonts = rasterizer, acknowledge_fonts
+        self.host_dependencies = set()
+        super().__init__(sorted(blit_tiled.dependencies(project, source) | {path.resolve() for path in (schema, registry) if path is not None}))
 
     def convert(self):
-        files = sorted(blit_tiled.dependencies(self.project, self.source))
+        files = sorted(blit_tiled.dependencies(self.project, self.source) | self.host_dependencies |
+                       {path.resolve() for path in (self.schema, self.registry) if path is not None})
         if files != self.files:
             self.files = files
             self.handled = self.observed = self.stamp()
-        blit_tiled.import_map(self.project, self.source, self.schema, self.registry)
+        result = blit_tiled.import_map(self.project, self.source, self.schema, self.registry,
+                                       rasterizer=self.rasterizer, acknowledge_fonts=self.acknowledge_fonts)
+        self.host_dependencies = {Path(path) for path in result['host_dependencies']}
+        for diagnostic in result['diagnostics']:
+            print(f'{diagnostic["severity"]}: {diagnostic["source"]}: {diagnostic["message"]}', file=sys.stderr)
+        self.files = sorted(set(self.files) | self.host_dependencies)
+        self.handled = self.observed = self.stamp()
 
 
 def dev(args):
@@ -363,7 +372,8 @@ def dev(args):
     paths = [path.resolve() for path in args.watch] if args.watch else [project]
     scene_files = {project / path for path in [args.scene, *args.scene_watch] if path is not None}
     scene = SceneWatch(args.scene, scene_files, args.connect) if args.scene else None
-    tiled = [TiledWatch(project, path, args.tiled_schema, args.tiled_registry) for path in args.tiled]
+    tiled = [TiledWatch(project, path, args.tiled_schema, args.tiled_registry, args.tiled_rasterizer,
+                       args.tiled_acknowledge_local_fonts) for path in args.tiled]
     managed = scene_files.union(path for watch in tiled for path in watch.files)
 
     def watched():
@@ -437,7 +447,17 @@ def dev(args):
 
 
 def import_tiled(args):
-    blit_tiled.import_map(args.project_dir.resolve(), args.map, args.schema, args.registry, args.depfile, args.dep_target)
+    if args.result_json is not None:
+        result_path = args.result_json.resolve()
+        project = args.project_dir.resolve()
+        blit_tiled._require(not result_path.is_relative_to(project), '--result-json must be outside the project (use a temporary result file)')
+        blit_tiled._require(result_path not in {p.resolve() for p in (args.schema, args.registry) if p is not None}, 'result file conflicts with input')
+    result = blit_tiled.import_map(args.project_dir.resolve(), args.map, args.schema, args.registry, args.depfile, args.dep_target,
+                                   args.rasterizer, args.acknowledge_local_fonts, args.if_changed)
+    for diagnostic in result['diagnostics']:
+        print(f'{diagnostic["severity"]}: {diagnostic["source"]}: {diagnostic["message"]}', file=sys.stderr)
+    if args.result_json is not None:
+        blit_tiled._replace(args.result_json, (json.dumps(result, indent=2, ensure_ascii=False) + '\n').encode('utf-8'))
     return 0
 
 
@@ -445,10 +465,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog='blit', description='Native SDL debug tools')
     commands = parser.add_subparsers(dest='command', required=True)
     importer = commands.add_parser('import', help='convert a Tiled map to SDK assets')
-    importer.add_argument('map', help='project-relative .tmx path')
+    importer.add_argument('map', help='project-relative .tmx or .tmj path')
     importer.add_argument('--project-dir', type=Path, default=Path.cwd())
-    importer.add_argument('--schema', type=Path, required=True)
-    importer.add_argument('--registry', type=Path, required=True)
+    importer.add_argument('--schema', type=Path, help='optional explicit object-to-entity schema (requires --registry)')
+    importer.add_argument('--registry', type=Path, help='component registry matching --schema')
+    importer.add_argument('--result-json', type=Path, help='write committed asset paths and diagnostics to a temporary file outside the project')
+    importer.add_argument('--rasterizer', type=Path, help='optional Tiled 1.12.2 tmxrasterizer executable for import-time text/SVG baking')
+    importer.add_argument('--acknowledge-local-fonts', action='store_true', help='acknowledge host Tiled/Qt font resolution and preview baked text')
+    importer.add_argument('--if-changed', action='store_true', help='reuse owned native outputs only when recorded inputs/options/tools/renderer and all output signatures are unchanged')
     importer.add_argument('--depfile', type=Path, help=argparse.SUPPRESS)
     importer.add_argument('--dep-target', type=Path, help=argparse.SUPPRESS)
     flags = commands.add_parser('tile-flags', help='generate a C++ tile-flag header')
@@ -483,16 +507,20 @@ def main(argv=None):
     supervisor.add_argument('--scene', type=scene_path, metavar='PATH', help='reload this project-relative scene on save')
     supervisor.add_argument('--scene-watch', type=scene_path, action='append', default=[], metavar='PATH',
                             help='also watch this included scene (repeatable; requires --scene)')
-    supervisor.add_argument('--tiled', action='append', default=[], metavar='MAP', help='import this .tmx on save (repeatable)')
+    supervisor.add_argument('--tiled', action='append', default=[], metavar='MAP', help='import this .tmx/.tmj on save (repeatable)')
     supervisor.add_argument('--tiled-schema', type=Path)
     supervisor.add_argument('--tiled-registry', type=Path)
+    supervisor.add_argument('--tiled-rasterizer', type=Path, help='Tiled rasterizer used by --tiled imports')
+    supervisor.add_argument('--tiled-acknowledge-local-fonts', action='store_true', help='acknowledge local Qt font resolution for watched text baking')
     args = parser.parse_args(argv)
     if args.command == 'dev' and args.watch and not args.build_on_save:
         supervisor.error('--watch requires --build-on-save')
     if args.command == 'dev' and args.scene_watch and not args.scene:
         supervisor.error('--scene-watch requires --scene')
-    if args.command == 'dev' and args.tiled and not (args.scene and args.tiled_schema and args.tiled_registry):
-        supervisor.error('--tiled requires --scene, --tiled-schema and --tiled-registry')
+    if args.command == 'dev' and args.tiled and not args.scene:
+        supervisor.error('--tiled requires --scene')
+    if args.command == 'dev' and (args.tiled_schema is None) != (args.tiled_registry is None):
+        supervisor.error('--tiled-schema and --tiled-registry must be supplied together')
     try:
         if args.command == 'import':
             return import_tiled(args)

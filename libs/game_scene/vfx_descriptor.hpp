@@ -1,6 +1,8 @@
 #pragma once
 
 #include "../world/sprite_clips.hpp"
+#include "particle_descriptor.hpp"
+#include <optional>
 #include <algorithm>
 #include <numeric>
 #include <stdexcept>
@@ -17,6 +19,8 @@ namespace sdk::detail {
     std::string sprite, clip;
     unsigned cell = 0, start_ms = 0, clip_offset_ms = 0;
     int x = 0, y = 0;
+    std::optional<blit::ParticleConfig> particles;
+    uint32_t seed = 1;
   };
 
   struct VfxCue { unsigned at_ms; std::string cue; };
@@ -69,6 +73,7 @@ namespace sdk::detail {
     };
     if(!json.is_object()) throw std::runtime_error("Expected a VFX descriptor object.");
     VfxDescriptor effect;
+    uint32_t particle_capacity = 0;
     effect.name = text(json, "name");
     if(!vfx_label(effect.name)) throw std::runtime_error("Enter an effect name (1–256 bytes, no control characters).");
     effect.duration_ms = number(json, "duration_ms", 1, vfx_duration_limit);
@@ -94,6 +99,16 @@ namespace sdk::detail {
           layer.start_ms = number(entry, "start_ms", 0, static_cast<int>(effect.duration_ms) - 1, true);
           layer.x = number(entry, "x", -vfx_position_limit, vfx_position_limit, true);
           layer.y = number(entry, "y", -vfx_position_limit, vfx_position_limit, true);
+          if(const auto particles = entry.find("particles"); particles != entry.end()) {
+            layer.particles = read_particle_config(*particles);
+            particle_capacity += layer.particles->capacity;
+            if(particle_capacity > 65536) throw std::runtime_error("Combined particle capacity must not exceed 65536.");
+            if(const auto seed = entry.find("seed"); seed != entry.end()) {
+              if(!seed->is_number_integer() || seed->get<double>() < 0 || seed->get<double>() > UINT32_MAX)
+                throw std::runtime_error("Expected a seed from 0 to 4294967295.");
+              layer.seed = seed->get<uint32_t>();
+            }
+          } else if(entry.contains("seed")) throw std::runtime_error("Only a particle layer can have a seed.");
           effect.layers.push_back(std::move(layer));
         } catch(const std::exception &error) {
           throw std::runtime_error("Layer " + std::to_string(effect.layers.size() + 1) + ": " + error.what());
@@ -132,6 +147,10 @@ namespace sdk::detail {
       else {
         value["clip"] = layer.clip;
         if(layer.clip_offset_ms) value["clip_offset_ms"] = layer.clip_offset_ms;
+      }
+      if(layer.particles) {
+        value["particles"] = write_particle_config(*layer.particles);
+        value["seed"] = layer.seed;
       }
       layers.push_back(std::move(value));
     }
@@ -188,11 +207,16 @@ namespace sdk::detail {
   // Prepared outside playback. Sorting indices preserves authored order for simultaneous cues.
   class VfxTimeline {
   public:
+    void reserve(size_t cues) { order_.reserve(cues); }
+    size_t storage_byte_cost() const { return order_.capacity() * sizeof(size_t); }
     void prepare(const VfxDescriptor &effect) {
       duration_ = effect.duration_ms;
       order_.resize(effect.cues.size());
       std::iota(order_.begin(), order_.end(), size_t(0));
-      std::stable_sort(order_.begin(), order_.end(), [&](size_t a, size_t b) { return effect.cues[a].at_ms < effect.cues[b].at_ms; });
+      std::sort(order_.begin(), order_.end(), [&](size_t a, size_t b) {
+        const auto first = effect.cues[a].at_ms, second = effect.cues[b].at_ms;
+        return first < second || (first == second && a < b);
+      });
       stop();
     }
 
@@ -217,6 +241,11 @@ namespace sdk::detail {
 
     void stop() { playing_ = false; }
     bool playing() const { return playing_; }
+    bool playing_at(uint32_t now) const {
+      if(!playing_) return false;
+      const uint32_t delta = now - previous_;
+      return delta > UINT32_MAX / 2 || delta < duration_ - elapsed_;
+    }
     unsigned elapsed() const { return elapsed_; }
 
   private:

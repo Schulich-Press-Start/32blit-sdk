@@ -40,6 +40,11 @@ namespace editor {
       for(auto *p = pixels, *last = p + 4 * w * h; p != last; p += 4)
         if(((unsigned(p[0]) << 16) | (unsigned(p[1]) << 8) | p[2]) == rgb) p[3] = 0;
     }
+    return load_rgba(renderer,pixels,w,h);
+  }
+
+  std::string PreviewImage::load_rgba(SDL_Renderer *renderer,const uint8_t *pixels,int w,int h) {
+    *this={};
     decltype(texture) output(SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h));
     if(!output || SDL_UpdateTexture(output.get(), nullptr, pixels, w * 4) != 0 ||
        SDL_SetTextureBlendMode(output.get(), SDL_BLENDMODE_BLEND) != 0 ||

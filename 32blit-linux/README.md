@@ -77,8 +77,11 @@ Over SSH or from a desktop terminal the game still runs, but the console can't b
 | `--launch_path <file>` | File for the game to open, as 32blit's launcher would pass |
 | `--display <backend>` | `auto` (default): DRM, or the framebuffer device if DRM can't be used (the reason is printed). `drm` or `fbdev` force one; `drm` exits with an error if DRM can't be used |
 | `--scaler <mode>` | Who scales the game's screen with DRM (see "Screen sizes"): `auto` (default), `on` or `off` |
+| `--fps` | Show the optional **Render FPS** HUD; off by default. Counts completed game renders, not updates or panel refreshes |
 | `--info` | Print the game's metadata and exit |
 | `--help` | List the options and controls |
+
+The shared [`blit::FrameRateCounter` API](../README.md#32blit-sdl) also works in ordinary games and custom native ports. The first frame anchors the clock; each measurement includes at least one second of real time, including pauses. Until the first measurement the HUD shows `--.-`. It preserves the game's drawing state and does not change the requested render rate.
 
 ### Controls
 

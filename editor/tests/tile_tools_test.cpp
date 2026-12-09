@@ -12,42 +12,42 @@ namespace {
   }
 #define CHECK(expression) do { if(!(expression)) fail(#expression, __LINE__); } while(false)
 
-  using Cells = std::map<size_t, uint8_t>;
+  using Cells = std::map<size_t,blit::TileRef>;
 
   void atlas_rectangles_become_stamps_in_any_drag_direction() {
     // A 4-column atlas holding 10 tiles: the last row has tiles 9 and 10 only.
     const auto stamp = editor::atlas_stamp(4, 10, 2, 1, 1, 0);
     CHECK(stamp.width == 2 && stamp.height == 2);
-    CHECK((stamp.tiles == std::vector<uint8_t>{2, 3, 6, 7}));
+    CHECK((stamp.tiles == std::vector<blit::TileRef>{2, 3, 6, 7}));
     const auto partial = editor::atlas_stamp(4, 10, 1, 2, 3, 2);
     CHECK(partial.width == 3 && partial.height == 1);
-    CHECK((partial.tiles == std::vector<uint8_t>{10, 0, 0})); // Past the last tile is empty, never a wrapped ID.
+    CHECK((partial.tiles == std::vector<blit::TileRef>{10, 0, 0})); // Past the last tile is empty, never a wrapped ID.
     const auto clamped = editor::atlas_stamp(4, 10, -5, -5, 0, 0);
     CHECK(clamped.is_single() && clamped.at(0, 0) == 1);
-    CHECK(editor::atlas_stamp(0, 10, 0, 0, 1, 1).tiles == std::vector<uint8_t>{0});
+    CHECK(editor::atlas_stamp(0, 10, 0, 0, 1, 1).tiles == std::vector<blit::TileRef>{0});
   }
 
   void map_rectangles_copy_tiles_clipped_to_the_map() {
-    const uint8_t tiles[] = {1, 2, 3,
-                             4, 5, 6};
+    const blit::TileRef tiles[] = {1, 2, 3,
+                                 4, 5, 6};
     const auto stamp = editor::map_stamp(tiles, 3, 2, 2, 1, 1, -4);
     CHECK(stamp.width == 2 && stamp.height == 2);
-    CHECK((stamp.tiles == std::vector<uint8_t>{2, 3, 5, 6}));
+    CHECK((stamp.tiles == std::vector<blit::TileRef>{2, 3, 5, 6}));
   }
 
   void dabs_place_the_stamp_top_left_on_the_anchor_and_clip() {
     const editor::TileStamp stamp{2, 2, {1, 2, 3, 4}};
     Cells cells;
-    editor::visit_stamp(stamp, 3, 3, 2, 2, [&](size_t cell, uint8_t tile) { cells[cell] = tile; });
+    editor::visit_stamp(stamp, 3, 3, 2, 2, [&](size_t cell,blit::TileRef tile) { cells[cell] = tile; });
     CHECK((cells == Cells{{8, 1}})); // Only the top-left lands inside a 3x3 map.
     cells.clear();
-    editor::visit_stamp(stamp, 3, 3, -1, 0, [&](size_t cell, uint8_t tile) { cells[cell] = tile; });
+    editor::visit_stamp(stamp, 3, 3, -1, 0, [&](size_t cell,blit::TileRef tile) { cells[cell] = tile; });
     CHECK((cells == Cells{{0, 2}, {3, 4}}));
   }
 
   void pencil_strokes_repeat_on_a_grid_from_the_first_cell() {
     const editor::TileStamp stamp{2, 3, {1, 2, 3, 4, 5, 6}};
-    int x = 0, y = 0;
+    int64_t x=0,y=0;
     editor::stroke_anchor(stamp, 5, 5, 5, 5, x, y);
     CHECK(x == 5 && y == 5);
     editor::stroke_anchor(stamp, 5, 5, 6, 7, x, y);
@@ -61,10 +61,10 @@ namespace {
   void rectangles_repeat_the_stamp_from_their_top_left() {
     const editor::TileStamp stamp{2, 1, {7, 8}};
     Cells cells;
-    editor::visit_rectangle(stamp, 4, 2, 3, 1, 1, 0, [&](size_t cell, uint8_t tile) { cells[cell] = tile; });
+    editor::visit_rectangle(stamp, 4, 2, 3, 1, 1, 0, [&](size_t cell,blit::TileRef tile) { cells[cell] = tile; });
     CHECK((cells == Cells{{1, 7}, {2, 8}, {3, 7}, {5, 7}, {6, 8}, {7, 7}}));
     cells.clear();
-    editor::visit_rectangle(stamp, 4, 2, -2, 0, 0, 5, [&](size_t cell, uint8_t tile) { cells[cell] = tile; });
+    editor::visit_rectangle(stamp, 4, 2, -2, 0, 0, 5, [&](size_t cell,blit::TileRef tile) { cells[cell] = tile; });
     CHECK((cells == Cells{{0, 7}, {4, 7}})); // The pattern keeps its phase from the clipped corner.
   }
 
@@ -72,24 +72,24 @@ namespace {
     // 0 0 1 0
     // 1 0 1 0
     // 0 0 1 0   (cell 8 matches but has a flip)
-    const uint8_t tiles[] = {0, 0, 1, 0,
-                             1, 0, 1, 0,
-                             0, 0, 1, 0};
+    const blit::TileRef tiles[] = {0, 0, 1, 0,
+                                 1, 0, 1, 0,
+                                 0, 0, 1, 0};
     uint8_t transforms[12] = {};
     transforms[8] = 1;
     std::vector<uint32_t> queue;
     std::vector<uint8_t> seen;
     Cells cells;
     const editor::TileStamp stamp{2, 1, {5, 6}};
-    editor::visit_flood(tiles, transforms, 4, 3, 1, 0, stamp, queue, seen, [&](size_t cell, uint8_t tile) { cells[cell] = tile; });
+    editor::visit_flood(tiles, transforms, 4, 3, 1, 0, stamp, queue, seen, [&](size_t cell,blit::TileRef tile) { cells[cell] = tile; });
     // Cells 3, 7 and 11 also hold 0 but are walled off by the column of 1s.
     CHECK((cells == Cells{{0, 6}, {1, 5}, {5, 5}, {9, 5}}));
     cells.clear();
     editor::visit_flood(tiles, nullptr, 4, 3, 1, 0, editor::TileStamp::single(9), queue, seen,
-                        [&](size_t cell, uint8_t tile) { cells[cell] = tile; });
+                        [&](size_t cell,blit::TileRef tile) { cells[cell] = tile; });
     CHECK(cells.size() == 5 && cells.count(8)); // Without transforms the flipped cell matches.
     cells.clear();
-    editor::visit_flood(tiles, transforms, 4, 3, 4, 0, stamp, queue, seen, [&](size_t cell, uint8_t) { cells[cell] = 0; });
+    editor::visit_flood(tiles, transforms, 4, 3, 4, 0, stamp, queue, seen, [&](size_t cell,blit::TileRef) { cells[cell] = 0; });
     CHECK(cells.empty());
   }
 

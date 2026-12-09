@@ -319,7 +319,7 @@ namespace editor {
   }
 
   bool Documents::dirty() const {
-    return std::any_of(tabs_.begin(), tabs_.end(), [](const Tab &tab) { return tab.modified; });
+    return std::any_of(tabs_.begin(), tabs_.end(), [](const Tab &tab) { return tab.modified || (tab.vfx && tab.vfx->pending()); });
   }
 
   bool Documents::vfx_playing() const {
@@ -328,16 +328,24 @@ namespace editor {
 
   bool Documents::active_dirty(Panel panel) const {
     return std::any_of(tabs_.begin(), tabs_.end(), [&](const Tab &tab) {
-      return tab.modified && tab.path == panels_[panel].active;
+      return (tab.modified || (tab.vfx && tab.vfx->pending())) && tab.path == panels_[panel].active;
     });
   }
 
   void Documents::save_active(Panel panel) {
-    for(auto &tab : tabs_) if(tab.modified && tab.path == panels_[panel].active) save(tab);
+    for(auto &tab : tabs_) if(tab.path == panels_[panel].active) save(tab);
   }
 
   void Documents::save_all() {
-    for(auto &tab : tabs_) if(tab.modified) save(tab);
+    for(auto &tab : tabs_) if(tab.modified || (tab.vfx && tab.vfx->pending())) save(tab);
+  }
+
+  bool Documents::can_history(Panel panel,bool redo) const {
+    for(const auto &tab:tabs_) if(tab.path==panels_[panel].active && tab.vfx) return tab.vfx->can_history(redo);
+    return false;
+  }
+  void Documents::history(Panel panel,bool redo) {
+    for(auto &tab:tabs_) if(tab.path==panels_[panel].active && tab.vfx && tab.vfx->history(tab.content,redo)) {tab.content_changed();tab.update_cursor(tab.cursor);}
   }
 
   void Documents::reload_saved_file(const std::string &path) {
@@ -397,6 +405,7 @@ namespace editor {
 
 
   bool Documents::save(Tab &tab) {
+    if(tab.vfx && tab.vfx->pending()) {tab.save_error="Correct or discard the invalid visual effect draft in VFX before saving. No invalid settings were saved.";return false;}
     if(!tab.modified) return true;
     try {
       const auto relative = fs::u8path(tab.path);
@@ -533,7 +542,7 @@ namespace editor {
   void Documents::draw_document(Tab &tab) {
     ImGui::TextDisabled("%s", tab.path.c_str());
     if(!tab.ui) ImGui::SameLine();
-    ImGui::BeginDisabled(!tab.modified);
+    ImGui::BeginDisabled(!tab.modified && !(tab.vfx && tab.vfx->pending()));
     if(ImGui::SmallButton("Save")) save(tab);
     ImGui::EndDisabled();
     bool visual_editor = bool(tab.ui || tab.audio || tab.vfx);
@@ -543,7 +552,10 @@ namespace editor {
     if(visual_editor) {
       ImGui::SameLine();
       const char *visual = tab.audio ? "Show Cues" : "Show Preview";
+      ImGui::BeginDisabled(tab.vfx && tab.vfx->pending());
       if(ImGui::SmallButton(tab.show_source ? visual : "Show Text")) tab.show_source = !tab.show_source;
+      ImGui::EndDisabled();
+      if(tab.vfx && tab.vfx->pending()) ImGui::SetItemTooltip("Correct or discard the invalid visual draft before switching editors.");
     }
     if(!tab.save_error.empty()) ImGui::TextWrapped("%s", tab.save_error.c_str());
     ImGui::Separator();
@@ -840,9 +852,9 @@ namespace editor {
       for(auto &tab : tabs_) {
         if(!tab.open || !in_panel(tab)) continue;
         ImGuiTabItemFlags flags = state.select && tab.path == state.active ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-        if(tab.modified) flags |= ImGuiTabItemFlags_UnsavedDocument;
+        if(tab.modified || (tab.vfx && tab.vfx->pending())) flags |= ImGuiTabItemFlags_UnsavedDocument;
         const bool show = begin_tab(tab.label.c_str(), &tab.open, flags);
-        if(!tab.open && tab.modified) {
+        if(!tab.open && (tab.modified || (tab.vfx && tab.vfx->pending()))) {
           pending_close_ = tab.path;
           tab.open = true;
         }
@@ -1036,6 +1048,7 @@ namespace editor {
     }
     browser_error_.clear();
     audio_paths_.clear();
+    effect_paths_.clear();
 #ifndef __EMSCRIPTEN__
     obj_paths_.clear();
     image_paths_.clear();
@@ -1080,6 +1093,7 @@ namespace editor {
       if(is_relative_wav(path) && is_utf8_text(path)) wav_paths_.emplace_back(path);
       if(sdk::is_project_font_path(path) && is_utf8_text(path)) font_paths_.emplace_back(path);
       if(is_audio_descriptor(path) && is_utf8_text(path)) audio_paths_.emplace_back(path);
+      if(is_vfx_project_path(path) && is_utf8_text(path)) effect_paths_.emplace_back(path);
       #ifndef __EMSCRIPTEN__
       const auto extension = fs::u8path(path).extension();
       if(extension == ".obj") obj_paths_.emplace_back(path);
@@ -1155,7 +1169,7 @@ namespace editor {
 #ifndef __EMSCRIPTEN__
       constexpr std::string_view mesh_suffix = ".mesh.json";
       if(path.size() > mesh_suffix.size() && path.substr(path.size() - mesh_suffix.size()) == mesh_suffix) {
-        ImGui::SetItemTooltip("Drag into a 3D scene to place this mesh.");
+        ImGui::SetItemTooltip("Drop to add at the 3D view target (not under the pointer).");
         if(ImGui::BeginDragDropSource()) {
           ImGui::SetDragDropPayload("BLIT_MESH_PATH", path.data(), path.size(), ImGuiCond_Once);
           ImGui::Text("Place %s", name);
@@ -1229,7 +1243,21 @@ namespace editor {
       }
     }
     const auto source_parent = source.parent_path();
-    for(const auto &entry : collect_entries(root_, source)) {
+    auto entries=collect_entries(root_,source);
+    if(!entries.front().directory && source.extension()==".map") {
+      for(const auto *suffix:{".json",".props"}) {
+        auto companion=source;companion+=suffix;
+        if(!fs::exists(fs::symlink_status(root_/companion))) continue;
+        if(!fs::is_regular_file(checked_entry(root_,companion))) throw std::runtime_error("Native map companions must be regular files.");
+        entries.push_back({std::move(companion),false});
+      }
+      // Check the whole native family before publishing any part of it.
+      for(const auto &entry:entries) {
+        const auto destination=folder/entry.relative.lexically_relative(source_parent);
+        if(fs::exists(fs::symlink_status(root_/destination))) throw std::runtime_error("The destination already exists: "+destination.u8string());
+      }
+    }
+    for(const auto &entry : entries) {
       expect_kind(root_, entry);
       const auto destination = folder / entry.relative.lexically_relative(source_parent);
       if(!fs::is_directory(checked_entry(root_, destination.parent_path())))

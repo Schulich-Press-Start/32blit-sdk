@@ -8,6 +8,9 @@
 #include "three_d_transform.hpp"
 #include "three_d_game_frame.hpp"
 #include "three_d_orientation.hpp"
+#include "toolbar.hpp"
+#include "component_draft.hpp"
+#include <misc/cpp/imgui_stdlib.h>
 #include "builtin_defaults.hpp"
 #include "../libs/game_scene/scene_3d.hpp"
 #include "../libs/game_scene/project_assets.hpp"
@@ -103,19 +106,12 @@ namespace editor {
       out=value;
       return true;
     }
-    template<class T> std::vector<std::pair<std::string,std::string>> fields_of(const T &value) {
-      std::vector<std::pair<std::string,std::string>> fields;
-      const auto *type=sdk::component_info<T>();
-      if(!type) throw std::runtime_error("Native 3D component registration is unavailable.");
-      fields.reserve(type->field_count);
-      for(uint8_t i=0;i<type->field_count;++i) {
-        const auto &field=type->fields[i];
-        char text[sdk::max_value_text];
-        const int n=sdk::format_value(field.type,reinterpret_cast<const uint8_t *>(&value)+field.offset,text,sizeof(text));
-        if(n<0) throw std::runtime_error(std::string(type->name)+"."+field.name+" cannot be represented.");
-        fields.emplace_back(field.name,std::string(text,static_cast<size_t>(n)));
-      }
-      return fields;
+    template<class T> ComponentFields fields_of(const T &value) { return component_fields(value); }
+    template<class T> ComponentFields changed_fields(const T &before, const T &after) {
+      ComponentDraft<T> draft;
+      draft.refresh(before);
+      draft.value = after;
+      return draft.changes();
     }
     struct Bounds {
       V lo{},hi{}; bool valid=false;
@@ -167,13 +163,37 @@ namespace editor {
       return t;
     }
     struct Inspector {
-      uint32_t object=sdk::scene_end; uint64_t revision=UINT64_MAX,epoch=UINT64_MAX;
-      sdk::Transform3D transform{}; sdk::MeshRenderer3D mesh{}; sdk::Camera3D camera{}; sdk::Light3D light{}; sdk::Motion3D motion{};
-      bool has_transform=false,has_mesh=false,has_camera=false,has_light=false,has_motion=false;
-      sdk::Sprite3D sprite{};sdk::Ui3D ui{};
-      bool has_sprite=false,has_ui=false;
+      std::string key;
+      uint64_t revision=UINT64_MAX,epoch=UINT64_MAX;
+      ComponentDraft<sdk::Transform3D> transform;
+      ComponentDraft<sdk::MeshRenderer3D> mesh;
+      ComponentDraft<sdk::Camera3D> camera;
+      ComponentDraft<sdk::Light3D> light;
+      ComponentDraft<sdk::Motion3D> motion;
+      ComponentDraft<sdk::Sprite3D> sprite;
+      ComponentDraft<sdk::Ui3D> ui;
+      bool has_transform=false,has_mesh=false,has_camera=false,has_light=false,has_motion=false,has_sprite=false,has_ui=false;
       std::shared_ptr<const sdk::SpriteAsset3D> sprite_asset;
-      float degrees[3]{};
+      std::string sprite_asset_path,sprite_error;
+      bool sprite_attempted=false;
+      template<class F> void each(F &&f) {
+        if(has_transform) f(transform);
+        if(has_mesh) f(mesh);
+        if(has_camera) f(camera);
+        if(has_light) f(light);
+        if(has_motion) f(motion);
+        if(has_sprite) f(sprite);
+        if(has_ui) f(ui);
+      }
+      template<class F> void each(F &&f) const {
+        if(has_transform) f(transform);
+        if(has_mesh) f(mesh);
+        if(has_camera) f(camera);
+        if(has_light) f(light);
+        if(has_motion) f(motion);
+        if(has_sprite) f(sprite);
+        if(has_ui) f(ui);
+      }
     };
     struct PreviewView {
       std::unique_ptr<sdk::Scene3D> scene;
@@ -236,18 +256,16 @@ namespace editor {
       ImGui::PopID();
       return changed;
     }
-    template<class T> void billboard_controls(T &value) {
-      float dimensions[]{value.width,value.height};
-      property_label("Size (metres)");
-      if(ImGui::DragFloat2("##size",dimensions,.02f,0,0,"%.6g")) {value.width=dimensions[0];value.height=dimensions[1];}
-      float pivot[]{value.pivot_x,value.pivot_y};
-      property_label("Pivot XY");
-      if(ImGui::DragFloat2("##pivot",pivot,.01f,0,1,"%.3f")) {value.pivot_x=pivot[0];value.pivot_y=pivot[1];}
-      int mode=int(value.billboard);property_label("Facing");if(ImGui::Combo("##facing",&mode,"Fixed\0Upright billboard\0Camera billboard\0")) value.billboard=uint32_t(mode);
-      int blend=int(value.blend);property_label("Transparency");if(ImGui::Combo("##blend",&blend,"Cutout\0Alpha blend\0")) value.blend=uint32_t(blend);
-      int opacity=int(value.opacity);property_label("Opacity");if(ImGui::SliderInt("##opacity",&opacity,0,255)) value.opacity=uint32_t(opacity);
-      int cutoff=int(value.alpha_cutoff);property_label("Alpha cutoff");if(ImGui::SliderInt("##cutoff",&cutoff,0,255)) value.alpha_cutoff=uint32_t(cutoff);
-      ImGui::Checkbox("Visible",&value.visible);ImGui::Checkbox("Lit",&value.lit);
+    template<class T> bool billboard_controls(T &value) {
+      bool changed=false;float dimensions[]{value.width,value.height};property_label("Size (metres)");
+      if(ImGui::DragFloat2("##size",dimensions,.02f,0,0,"%.6g")) {value.width=dimensions[0];value.height=dimensions[1];changed=true;}
+      float pivot[]{value.pivot_x,value.pivot_y};property_label("Pivot XY");
+      if(ImGui::DragFloat2("##pivot",pivot,.01f,0,1,"%.3f")) {value.pivot_x=pivot[0];value.pivot_y=pivot[1];changed=true;}
+      int mode=int(value.billboard);property_label("Facing");if(ImGui::Combo("##facing",&mode,"Fixed\0Upright billboard\0Camera billboard\0")) {value.billboard=uint32_t(mode);changed=true;}
+      int blend=int(value.blend);property_label("Transparency");if(ImGui::Combo("##blend",&blend,"Cutout\0Alpha blend\0")) {value.blend=uint32_t(blend);changed=true;}
+      int opacity=int(value.opacity);property_label("Opacity");if(ImGui::SliderInt("##opacity",&opacity,0,255)) {value.opacity=uint32_t(opacity);changed=true;}
+      int cutoff=int(value.alpha_cutoff);property_label("Alpha cutoff");if(ImGui::SliderInt("##cutoff",&cutoff,0,255)) {value.alpha_cutoff=uint32_t(cutoff);changed=true;}
+      changed|=ImGui::Checkbox("Visible",&value.visible);changed|=ImGui::Checkbox("Lit",&value.lit);return changed;
     }
   }
 
@@ -593,7 +611,8 @@ namespace editor {
     const auto reset=[&](PreviewView &v) {
       if(textures && v.image.texture) impl_->retired.push_back(std::move(v.image));
       if(textures && v.screen_ui.texture) impl_->retired.push_back(std::move(v.screen_ui));
-      v.image_dirty=true;v.attempted=false;v.inspectors.clear();
+      v.image_dirty=true;v.attempted=false;
+      for(auto &[index,inspector]:v.inspectors) {inspector.sprite_asset.reset();inspector.sprite_attempted=false;}
     };
     for(auto &entry:impl_->scenes) reset(entry.second);
     for(auto &entry:impl_->meshes) reset(entry.second);
@@ -642,27 +661,59 @@ namespace editor {
     impl_->canvas(view,sdk::scene_end,ImGuiKey_F,ImGuiKey_Space,false);
   }
 
+  bool ScenePreview::validate_three_d_edit(uint32_t index,std::string_view name,sdk::SceneError &error,bool prepare_scene) {
+    auto &context=*three_d_context_->impl_;context.project(maps_.root_);auto &view=context.scenes[this];
+    const char *failure=nullptr;
+    try {
+      const auto validate=[&](auto value,auto validator) {if(effective(scene_,index,registry_,value)) failure=validator(value);};
+      if(name=="Transform3D") validate(sdk::Transform3D{},sdk::validate_transform3d);
+      else if(name=="Camera3D") validate(sdk::Camera3D{},sdk::validate_camera3d);
+      else if(name=="Light3D") validate(sdk::Light3D{},sdk::validate_light3d);
+      else if(name=="Motion3D") validate(sdk::Motion3D{},sdk::validate_motion3d);
+      else if(name=="Sprite3D") validate(sdk::Sprite3D{},sdk::validate_sprite3d);
+      else if(name=="Ui3D") validate(sdk::Ui3D{},sdk::validate_ui3d);
+      if(failure) {std::snprintf(error.message,sizeof(error.message),"%s",failure);return false;}
+      if(!prepare_scene) return true;
+      const bool prepared=context.scene(view).prepare(scene_,context.assets,error,false);context.scene(view).finish(prepared);return prepared;
+    } catch(const std::exception &failure) {std::snprintf(error.message,sizeof(error.message),"%s",failure.what());return false;}
+  }
+  bool ScenePreview::reset_three_d(uint32_t index,uint16_t component_id,uint8_t field) {
+    const auto *type=scene_.type(component_id);if(!type) return false;
+    return edit([&](auto &error) {return scene_.edit_field(index,component_id,field,nullptr,error) && validate_three_d_edit(index,type->name,error,true);});
+  }
+
+  bool ScenePreview::write_three_d_fields(uint32_t index,std::string_view name,const std::vector<std::pair<std::string,std::string>> &values,sdk::SceneError &error) {
+    const auto *type=type_named(scene_,name);
+    if(!type) {std::snprintf(error.message,sizeof(error.message),"Missing native 3D component metadata.");return false;}
+    for(const auto &[name,value]:values) {
+      const auto *field=sdk::find_field(*type,name.c_str());
+      if(!field) {std::snprintf(error.message,sizeof(error.message),"Missing field %s",name.c_str());return false;}
+      const std::string_view text=value;
+      if(!scene_.edit_field(index,type->id,uint8_t(field-type->fields),&text,error)) return false;
+    }
+    if(name=="Transform3D" && std::any_of(values.begin(),values.end(),[](const auto &field) {return field.first.compare(0,9,"rotation_")==0;})) {
+      sdk::Transform3D value;if(!effective(scene_,index,registry_,value)) return false;
+      if(const auto *failure=sdk::validate_transform3d(value)) {std::snprintf(error.message,sizeof(error.message),"%s",failure);return false;}
+      auto normalized=value;sdk::normalize_quaternion3d(normalized.rotation_x,normalized.rotation_y,normalized.rotation_z,normalized.rotation_w);
+      for(const auto &[name,text]:changed_fields(value,normalized)) {
+        const auto *field=sdk::find_field(*type,name.c_str());const std::string_view formatted=text;
+        if(!scene_.edit_field(index,type->id,uint8_t(field-type->fields),&formatted,error)) return false;
+      }
+    }
+    return true;
+  }
+
   bool ScenePreview::commit_three_d(uint32_t index,std::string_view name,const std::vector<std::pair<std::string,std::string>> &values) {
     if(!three_d_context_ || index>=scene_.objects().size() || !writable_ || scene_.objects()[index].source!=0) return false;
     auto &context=*three_d_context_->impl_;auto &view=context.scenes[this];
-    const auto *type=type_named(scene_,name);
-    if(!type) {notice_="Missing native 3D component metadata.";return false;}
     const bool ok=edit([&](sdk::SceneError &error) {
-      for(const auto &value:values) {
-        const auto *field=sdk::find_field(*type,value.first.c_str());
-        if(!field) {std::snprintf(error.message,sizeof(error.message),"Missing field %s",value.first.c_str());return false;}
-        const std::string_view text=value.second;
-        if(!scene_.edit_field(index,type->id,static_cast<uint8_t>(field-type->fields),&text,error)) return false;
-      }
-      const bool prepared=context.scene(view).prepare(scene_,context.assets,error,false);
-      context.scene(view).finish(prepared);
-      return prepared;
+      return write_three_d_fields(index,name,values,error) && validate_three_d_edit(index,name,error,true);
     });
     if(ok) {
       view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;view.attempted=true;
       try {context.describe(view,scene_,registry_,context.scene(view));view.error.clear();} catch(const std::exception &e) {view.error=e.what();}
     }
-    view.inspectors[index].revision=UINT64_MAX;
+    // Applying one component must not invalidate another component's draft.
     return ok;
   }
 
@@ -721,157 +772,252 @@ namespace editor {
     view.inspectors[index].revision=UINT64_MAX;
   }
 
-  void ScenePreview::draw_three_d_inspector(const fs::path &root,uint32_t index) {
-    if(!three_d_context_ || index>=scene_.objects().size()) return;
-    auto &context=*three_d_context_->impl_;context.project(root);context.choices();auto &view=context.scenes[this];auto &draft=view.inspectors[index];
-    if(draft.object!=index || draft.revision!=revision_ || draft.epoch!=three_d_epoch_) {
-      draft=Inspector{};draft.object=index;draft.revision=revision_;draft.epoch=three_d_epoch_;
+  size_t ScenePreview::pending_drafts() const {
+    if(!three_d_context_) return pending_fields();
+    const auto found=three_d_context_->impl_->scenes.find(this);
+    if(found==three_d_context_->impl_->scenes.end()) return pending_fields();
+    size_t count=pending_fields();
+    for(const auto &[index,inspector]:found->second.inspectors)
+      inspector.each([&](const auto &draft) { if(draft.pending()) ++count; });
+    return count;
+  }
+
+  bool ScenePreview::component_pending(uint32_t index,std::string_view name) const {
+    if(!three_d_context_) return false;
+    const auto view=three_d_context_->impl_->scenes.find(this);
+    if(view==three_d_context_->impl_->scenes.end()) return false;
+    const auto inspector=view->second.inspectors.find(index);
+    if(inspector==view->second.inspectors.end()) return false;
+    bool pending=false;
+    inspector->second.each([&](const auto &draft) {
+      using T=std::decay_t<decltype(draft.value)>;
+      if(name==sdk::component_info<T>()->name) pending=draft.pending();
+    });
+    return pending;
+  }
+
+  void ScenePreview::discard_drafts() {
+    inline_fields_.clear();
+    if(!three_d_context_) return;
+    const auto found=three_d_context_->impl_->scenes.find(this);
+    if(found!=three_d_context_->impl_->scenes.end()) found->second.inspectors.clear();
+  }
+
+  bool ScenePreview::apply_drafts() {
+    if(!three_d_context_) return apply_fields();
+    auto &context=*three_d_context_->impl_;auto &view=context.scenes[this];
+    struct ComponentChanges {uint32_t object;std::string name;std::vector<std::pair<std::string,std::string>> fields;};
+    std::vector<ComponentChanges> components;
+    bool have_changes=false,have_native=false;
+    try {
+      for(auto &[index,inspector]:view.inspectors) {
+        draw_three_d_inspector(maps_.root_,index);
+        bool ok=true;
+        inspector.each([&](auto &draft) {
+          if(!ok || !draft.pending()) return;
+          if(draft.has_pending_raw()) {notice_="Resolve this component's raw field inputs before applying all edits.";ok=false;return;}
+          if(index>=scene_.objects().size() || inspector.key!=scene_.objects()[index].key) {
+            notice_="Draft target changed. Discard its edits before continuing.";ok=false;return;
+          }
+          using T=std::decay_t<decltype(draft.value)>;
+          auto fields=draft.changes();have_changes|=!fields.empty();have_native|=!fields.empty();
+          components.push_back({index,sdk::component_info<T>()->name,std::move(fields)});
+        });
+        if(!ok) return false;
+      }
+      for(const auto &[id,field]:inline_fields_) if(field.pending()) {
+        const auto [object,component,member]=id;
+        if(object>=scene_.objects().size() || field.key!=scene_.objects()[object].key) {
+          notice_="Field target changed. Discard its edits before continuing.";return false;
+        }
+        have_changes|=field.value!=field.original;
+      }
+    } catch(const std::exception &error) {notice_=error.what();return false;}
+    // Validate the completed transaction, not intermediate incomplete components.
+    if(have_changes && !edit([&](sdk::SceneError &error) {
+      for(auto &[id,field]:inline_fields_) if(field.value!=field.original) {
+        const auto [object,component,member]=id;const auto *type=scene_.type(component);
+        const std::string_view name=type->name,text=field.value;
+        const bool native=name.size()>=2 && name.substr(name.size()-2)=="3D";
+        const bool ok=native?write_three_d_fields(object,name,{{type->fields[member].name,field.value}},error):scene_.edit_field(object,component,member,&text,error);
+        if(!ok) {field.error=error.message;return false;}have_native|=native;
+      }
+      for(const auto &component:components) if(!write_three_d_fields(component.object,component.name,component.fields,error)) return false;
+      for(const auto &component:components) if(!validate_three_d_edit(component.object,component.name,error,false)) return false;
+      if(!have_native) return true;
       try {
-        draft.has_transform=effective(scene_,index,registry_,draft.transform);draft.has_mesh=effective(scene_,index,registry_,draft.mesh);
-        draft.has_camera=effective(scene_,index,registry_,draft.camera);draft.has_light=effective(scene_,index,registry_,draft.light);draft.has_motion=effective(scene_,index,registry_,draft.motion);
-        draft.has_sprite=effective(scene_,index,registry_,draft.sprite);draft.has_ui=effective(scene_,index,registry_,draft.ui);
-        if(draft.has_sprite&&*draft.sprite.asset) draft.sprite_asset=context.assets->sprite3d(draft.sprite.asset);
-        if(draft.has_transform) quaternion_to_xyz_degrees(draft.transform,draft.degrees);
-      } catch(const std::exception &e) {notice_=e.what();return;}
+        context.project(maps_.root_);
+        const bool prepared=context.scene(view).prepare(scene_,context.assets,error,false);context.scene(view).finish(prepared);return prepared;
+      } catch(const std::exception &failure) {std::snprintf(error.message,sizeof(error.message),"%s",failure.what());return false;}
+    })) return false;
+    for(auto &[id,field]:inline_fields_) {field.original=field.value;field.error.clear();}
+    for(auto &[index,inspector]:view.inspectors) inspector.each([](auto &draft) {if(draft.pending()) draft.applied();});
+    if(have_changes && have_native) {
+      view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;view.attempted=true;
+      try {context.describe(view,scene_,registry_,context.scene(view));view.error.clear();} catch(const std::exception &error) {view.error=error.what();}
     }
-    const auto &object=scene_.objects()[index];
-    ImGui::PushID("native 3D inspector");
-    ImGui::TextWrapped("%s — %s:%u",*object.name?object.name:object.key,scene_.sources()[object.source].path,object.line);
-    const bool editable=writable_ && object.source==0;
-    if(!editable) ImGui::TextDisabled("Read-only include. Open the source scene to edit this entity.");
-    else if(*object.base) ImGui::TextDisabled("Prefab values are inherited; Apply writes overrides to this entity only.");
-    ImGui::BeginDisabled(!editable);
-    const auto commit=[&](const auto &value) {
-      try {return commit_three_d(index,sdk::component_info<std::decay_t<decltype(value)>>()->name,fields_of(value));}
-      catch(const std::exception &e) {notice_=e.what();draft.revision=UINT64_MAX;return false;}
-    };
-    if(draft.has_transform && ImGui::TreeNodeEx("Transform (metres)",ImGuiTreeNodeFlags_DefaultOpen)) {
-      float xyz[]{draft.transform.x,draft.transform.y,draft.transform.z};
-      if(drag_xyz("Position XYZ",xyz,.05f,"%.6g")) {draft.transform.x=xyz[0];draft.transform.y=xyz[1];draft.transform.z=xyz[2];}
-      float scale[]{draft.transform.scale_x,draft.transform.scale_y,draft.transform.scale_z};
-      if(drag_xyz("Scale XYZ",scale,.01f,"%.6g")) {draft.transform.scale_x=scale[0];draft.transform.scale_y=scale[1];draft.transform.scale_z=scale[2];}
-      if(drag_xyz("Rotation XYZ (degrees)",draft.degrees,.5f,"%.3f")) xyz_degrees_to_quaternion(draft.degrees,draft.transform);
-      if(ImGui::TreeNode("Quaternion — advanced")) {
-        float q[]{draft.transform.rotation_x,draft.transform.rotation_y,draft.transform.rotation_z,draft.transform.rotation_w};
-        if(ImGui::DragFloat4("XYZW",q,.005f,0,0,"%.6g")) {
-          draft.transform.rotation_x=q[0];draft.transform.rotation_y=q[1];draft.transform.rotation_z=q[2];draft.transform.rotation_w=q[3];
-          quaternion_to_xyz_degrees(draft.transform,draft.degrees);
-        }
-        ImGui::TextDisabled("Fixed-axis degrees apply X, then Y, then Z. Stored quaternion stays authoritative.");
-        ImGui::TreePop();
-      }
-      if(ImGui::Button("Apply Transform")) {
-        if(const auto *error=sdk::validate_transform3d(draft.transform)) {notice_=error;draft.revision=UINT64_MAX;}
-        else {sdk::normalize_quaternion3d(draft.transform.rotation_x,draft.transform.rotation_y,draft.transform.rotation_z,draft.transform.rotation_w);commit(draft.transform);}
-      }
-      ImGui::SameLine();if(ImGui::Button("Restore Transform")) draft.revision=UINT64_MAX;
-      if(draft.has_camera) {
-        if(ImGui::Button("Set Saved Camera From View")) commit(camera_transform(view.navigation.camera()));
-        ImGui::SetItemTooltip("Writes the camera entity's Transform3D. Navigation stays independent of the saved camera.");
-      }
-      ImGui::TreePop();
-    }
-    if(draft.has_mesh && ImGui::TreeNodeEx("Mesh Renderer",ImGuiTreeNodeFlags_DefaultOpen)) {
-      asset_combo("Mesh",context.mesh_choices,draft.mesh.mesh,sizeof(draft.mesh.mesh),false);
-      asset_combo("Material override",context.material_choices,draft.mesh.material,sizeof(draft.mesh.material),true);
-      const auto *type = type_named(scene_, "MeshRenderer3D");
-      const auto option = [&](const char *name, auto &value) {
-        const auto *field = type ? sdk::find_field(*type, name) : nullptr;
-        if(!field || !field->choice_count) return;
-        const auto number = static_cast<uint32_t>(value);
-        char text[sdk::max_value_text];
-        sdk::format_value(sdk::FieldType::UInt32, &number, text, sizeof(text));
-        ImGui::PushID(name);
-        ImGui::TextUnformatted(name);
-        if(const auto selected = pick_field_choice(*field, text))
-          value = static_cast<std::decay_t<decltype(value)>>(*selected);
-        ImGui::PopID();
+    notice_.clear();return true;
+  }
+
+  bool ScenePreview::draw_three_d_inspector(const fs::path &root,uint32_t index,uint16_t component_id) {
+    if(!three_d_context_ || index>=scene_.objects().size()) return false;
+    auto &context=*three_d_context_->impl_;context.project(root);context.choices();
+    auto &view=context.scenes[this];auto &inspector=view.inspectors[index];
+    if(inspector.key!=scene_.objects()[index].key) {inspector=Inspector{};inspector.key=scene_.objects()[index].key;}
+    if(inspector.revision!=revision_ || inspector.epoch!=three_d_epoch_) {
+      const auto refresh=[&](auto &draft,bool &has) {
+        using T=std::decay_t<decltype(draft.value)>;T value{};
+        has=effective(scene_,index,registry_,value);
+        if(has) draft.refresh(value); else draft={};
       };
-      option("lighting", draft.mesh.lighting);
-      option("texture_mapping", draft.mesh.texture_mapping);
-      option("filter", draft.mesh.filter);
-      ImGui::Checkbox("Double sided", &draft.mesh.double_sided);
-      ImGui::SetItemTooltip("Unchecked: cull back-facing triangles. Checked by default.");
-      ImGui::Checkbox("Visible",&draft.mesh.visible);
-      ImGui::Checkbox("Cast ground shadows",&draft.mesh.cast_shadows);
-      ImGui::SetItemTooltip("Requires an enabled directional light's ground shadows. Does not cast onto raised surfaces.");
-      if(ImGui::Button("Apply Mesh / Material")) commit(draft.mesh);
-      ImGui::SameLine();if(ImGui::Button("Restore Mesh")) draft.revision=UINT64_MAX;
-      ImGui::TreePop();
+      try {
+        refresh(inspector.transform,inspector.has_transform);refresh(inspector.mesh,inspector.has_mesh);
+        refresh(inspector.camera,inspector.has_camera);refresh(inspector.light,inspector.has_light);
+        refresh(inspector.motion,inspector.has_motion);refresh(inspector.sprite,inspector.has_sprite);refresh(inspector.ui,inspector.has_ui);
+        inspector.revision=revision_;inspector.epoch=three_d_epoch_;
+      } catch(const std::exception &error) {notice_=error.what();return false;}
     }
-    if(draft.has_sprite&&ImGui::TreeNodeEx("Sprite3D",ImGuiTreeNodeFlags_DefaultOpen)) {
-      if(asset_combo("Sprite asset",context.sprite_choices,draft.sprite.asset,sizeof(draft.sprite.asset),false)) {
-        try {draft.sprite_asset=context.assets->sprite3d(draft.sprite.asset);draft.sprite.clip[0]=0;}
-        catch(const std::exception &error) {notice_=error.what();draft.sprite_asset.reset();}
-      }
-      property_label("Clip");
-      if(ImGui::BeginCombo("##clip",*draft.sprite.clip?draft.sprite.clip:"First clip")) {
-        if(ImGui::Selectable("First clip",!*draft.sprite.clip)) draft.sprite.clip[0]=0;
-        if(draft.sprite_asset) for(const auto &[name,clip]:draft.sprite_asset->sprite->clips.clips) {
-          ImGui::BeginDisabled(name.size()>=sizeof(draft.sprite.clip));
-          if(ImGui::Selectable(name.c_str(),name==draft.sprite.clip)) std::snprintf(draft.sprite.clip,sizeof(draft.sprite.clip),"%s",name.c_str());
-          ImGui::EndDisabled();
+    if(component_id==UINT16_MAX) return false;
+    const auto *authored_type=scene_.type(component_id);
+    if(!authored_type) return false;
+    const auto &object=scene_.objects()[index];
+    const bool editable=writable_ && object.source==0;
+    bool attempted=false;
+    inspector.each([&](auto &draft) {
+      using T=std::decay_t<decltype(draft.value)>;
+      const auto *type=sdk::component_info<T>();
+      if(std::string_view(type->name)!=authored_type->name) return;
+      auto &value=draft.value;
+      ImGui::BeginDisabled(!editable);
+      if constexpr(std::is_same_v<T,sdk::Transform3D>) {
+        const auto *parent=type_named(scene_,"Parent3D");
+        const auto *local_parent=parent?component(scene_,object,parent->id):nullptr;
+        const auto *base=base_for(scene_,object);
+        const auto *inherited_parent=parent&&base?component(scene_,*base,parent->id):nullptr;
+        const auto *parent_field=parent?sdk::find_field(*parent,"parent"):nullptr;
+        const auto field_id=parent_field?uint8_t(parent_field-parent->fields):0;
+        const char *parent_key=field_value(scene_,local_parent,field_id);
+        if(!parent_key) parent_key=field_value(scene_,inherited_parent,field_id);
+        ImGui::TextWrapped("%s%s",parent_key&&*parent_key?"Local to parent ":"World (no parent)",parent_key?parent_key:"");
+        float xyz[]{value.x,value.y,value.z};
+        if(drag_xyz("Position XYZ (metres)",xyz,.05f,"%.6g")) {value.x=xyz[0];value.y=xyz[1];value.z=xyz[2];draft.error.clear();}
+        float scale[]{value.scale_x,value.scale_y,value.scale_z};
+        if(drag_xyz("Scale XYZ",scale,.01f,"%.6g")) {value.scale_x=scale[0];value.scale_y=scale[1];value.scale_z=scale[2];draft.error.clear();}
+        float degrees[3];quaternion_to_xyz_degrees(value,degrees);
+        if(drag_xyz("Rotation XYZ (degrees)",degrees,.5f,"%.3f")) {xyz_degrees_to_quaternion(degrees,value);draft.error.clear();}
+        if(inspector.has_camera) {
+          if(ImGui::Button("Align this saved camera to view")) {value=camera_transform(view.navigation.camera());draft.error.clear();}
+          ImGui::SetItemTooltip("Stages this entity's transform. Apply saves it; navigation never changes the saved camera.");
         }
-        ImGui::EndCombo();
+      } else if constexpr(std::is_same_v<T,sdk::MeshRenderer3D>) {
+        if(asset_combo("Mesh",context.mesh_choices,value.mesh,sizeof(value.mesh),false)) draft.error.clear();
+        if(asset_combo("Material override",context.material_choices,value.material,sizeof(value.material),true)) draft.error.clear();
+      } else if constexpr(std::is_same_v<T,sdk::Sprite3D>) {
+        if(asset_combo("Sprite asset",context.sprite_choices,value.asset,sizeof(value.asset),false)) {inspector.sprite_asset.reset();inspector.sprite_attempted=false;draft.error.clear();}
+        if(inspector.sprite_asset_path!=value.asset && !ImGui::IsAnyItemActive()) {inspector.sprite_asset_path=value.asset;inspector.sprite_asset.reset();inspector.sprite_attempted=false;}
+        if(*value.asset && !inspector.sprite_attempted) {
+          inspector.sprite_attempted=true;
+          try {inspector.sprite_asset=context.assets->sprite3d(value.asset);inspector.sprite_error.clear();}
+          catch(const std::exception &error) {inspector.sprite_error=error.what();}
+        }
+        if(!inspector.sprite_error.empty()) ImGui::TextWrapped("%s",inspector.sprite_error.c_str());
+        property_label("Clip");
+        if(ImGui::BeginCombo("##clip",*value.clip?value.clip:"First clip")) {
+          if(ImGui::Selectable("First clip",!*value.clip)) {value.clip[0]=0;draft.error.clear();}
+          if(inspector.sprite_asset) for(const auto &[name,clip]:inspector.sprite_asset->sprite->clips.clips) {
+            ImGui::BeginDisabled(name.size()>=sizeof(value.clip));
+            if(ImGui::Selectable(name.c_str(),name==value.clip)) {std::snprintf(value.clip,sizeof(value.clip),"%s",name.c_str());draft.error.clear();}
+            ImGui::EndDisabled();
+          }
+          ImGui::EndCombo();
+        }
+        if(billboard_controls(value)) draft.error.clear();
+      } else if constexpr(std::is_same_v<T,sdk::Ui3D>) {
+        if(asset_combo("UI layout",context.ui_choices,value.asset,sizeof(value.asset),false)) draft.error.clear();
+        if(billboard_controls(value)) draft.error.clear();
       }
-      billboard_controls(draft.sprite);ImGui::Checkbox("Flip X",&draft.sprite.flip_x);
-      int filter=int(draft.sprite.filter);property_label("Sampling");
-      if(ImGui::Combo("##sampling",&filter,"Nearest\0Pixel-art footprint\0")) draft.sprite.filter=uint32_t(filter);
-      float rgb[]{draft.sprite.r/255.f,draft.sprite.g/255.f,draft.sprite.b/255.f};
-      property_label("Tint");
-      if(ImGui::ColorEdit3("##tint",rgb)) {draft.sprite.r=uint32_t(std::lround(std::clamp(rgb[0],0.f,1.f)*255));draft.sprite.g=uint32_t(std::lround(std::clamp(rgb[1],0.f,1.f)*255));draft.sprite.b=uint32_t(std::lround(std::clamp(rgb[2],0.f,1.f)*255));}
-      if(ImGui::Button("Apply")) {if(const auto *error=sdk::validate_sprite3d(draft.sprite)) notice_=error;else commit(draft.sprite);}
-      ImGui::SameLine();if(ImGui::Button("Restore")) draft.revision=UINT64_MAX;
-      ImGui::TreePop();
-    }
-    if(draft.has_ui&&ImGui::TreeNodeEx("World UI",ImGuiTreeNodeFlags_DefaultOpen)) {
-      asset_combo("UI layout",context.ui_choices,draft.ui.asset,sizeof(draft.ui.asset),false);
-      billboard_controls(draft.ui);ImGui::Checkbox("Interactive",&draft.ui.interactive);
-      if(ImGui::Button("Apply")) {if(const auto *error=sdk::validate_ui3d(draft.ui)) notice_=error;else commit(draft.ui);}
-      ImGui::SameLine();if(ImGui::Button("Restore")) draft.revision=UINT64_MAX;
-      ImGui::TreePop();
-    }
-    if(draft.has_camera && ImGui::TreeNodeEx("Saved Camera",ImGuiTreeNodeFlags_DefaultOpen)) {
-      ImGui::DragFloat("FOV degrees",&draft.camera.fov,.25f,0,0,"%.6g");
-      float clip[]{draft.camera.near_plane,draft.camera.far_plane};
-      if(ImGui::DragFloat2("Near / Far",clip,.05f,0,0,"%.6g")) {draft.camera.near_plane=clip[0];draft.camera.far_plane=clip[1];}
-      ImGui::Checkbox("Active camera",&draft.camera.active);
-      if(ImGui::Button("Apply Camera")) {if(const auto *error=sdk::validate_camera3d(draft.camera)) {notice_=error;draft.revision=UINT64_MAX;} else commit(draft.camera);}
-      ImGui::SameLine();if(ImGui::Button("Restore Camera")) draft.revision=UINT64_MAX;
-      ImGui::TreePop();
-    }
-    if(draft.has_light && ImGui::TreeNodeEx("Light",ImGuiTreeNodeFlags_DefaultOpen)) {
-      int kind=static_cast<int>(draft.light.kind);
-      if(ImGui::Combo("Kind",&kind,"Directional\0Point\0")) {
-        draft.light.kind=static_cast<uint32_t>(kind);
-        if(kind!=0) draft.light.cast_shadows=false;
+      // The same reflected rows own every remaining native field, including
+      // custom registry additions and Sprite3D.clip_bottom; no second inspector.
+      const bool common=std::is_same_v<T,sdk::Transform3D> || std::is_same_v<T,sdk::MeshRenderer3D> || std::is_same_v<T,sdk::Sprite3D> || std::is_same_v<T,sdk::Ui3D>;
+      const bool expanded=!common || ImGui::TreeNode("Advanced / all fields");
+      if(expanded) {
+        const auto *local=component(scene_,object,component_id);
+        const auto *base=base_for(scene_,object);
+        const auto *inherited=base?component(scene_,*base,component_id):nullptr;
+        for(uint8_t f=0;f<type->field_count;++f) {
+          const auto &field=type->fields[f];const auto *authored=sdk::find_field(*authored_type,field.name);
+          if(!authored) continue;
+          const auto member=uint8_t(authored-authored_type->fields);
+          const auto *here=field_value(scene_,local,member);const auto *from_base=field_value(scene_,inherited,member);
+          char *bytes=reinterpret_cast<char *>(&value)+field.offset;
+          ImGui::PushID(field.name);property_label(field.name);
+          ImGui::SetItemTooltip("%s · %s",field.name,sdk::field_type_name(field.type));
+          bool changed=false;
+          char formatted[sdk::max_value_text]{};
+          if(sdk::format_value(field.type,bytes,formatted,sizeof(formatted))<0) std::snprintf(formatted,sizeof(formatted),"Invalid value");
+          if(authored->choice_count) {
+            if(const auto choice=pick_field_choice(*authored,formatted)) {const auto text=std::to_string(*choice);changed=sdk::parse_value(field.type,text.c_str(),bytes);}
+          } else if(field.type==sdk::FieldType::Bool) changed=ImGui::Checkbox("##value",reinterpret_cast<bool *>(bytes));
+          else if(field.type==sdk::FieldType::Float) changed=ImGui::DragFloat("##value",reinterpret_cast<float *>(bytes),.01f,0,0,"%.7g");
+          else if(field.type==sdk::FieldType::Int32) changed=ImGui::DragScalar("##value",ImGuiDataType_S32,bytes,1);
+          else if(field.type==sdk::FieldType::UInt32) changed=ImGui::DragScalar("##value",ImGuiDataType_U32,bytes,1);
+          else {
+            const auto capacity=sdk::text_field_size(field.type);
+            if(capacity) changed=ImGui::InputText("##value",bytes,static_cast<size_t>(capacity));
+          }
+          if(changed) draft.error.clear();
+          ImGui::TextDisabled("%s%s",here?"Local":from_base?"Prefab: ":"Component default",!here&&from_base?object.base:"");
+          if(here) {
+            if(ImGui::SmallButton(from_base?"Use prefab value":"Use component default")) {
+              attempted=true;
+              if(reset_three_d(index,component_id,member)) {
+                draft.discard_field(field.name);T fresh{};effective(scene_,index,registry_,fresh);draft.refresh(fresh);
+              } else draft.error=notice_;
+              ImGui::PopID();break;
+            }
+            ImGui::SetItemTooltip("Remove only this local override; %s",from_base?from_base:"use the component's C++ default");
+          } else if(ImGui::SmallButton("Override this value")) {
+            attempted=true;const std::string_view text=formatted;
+            if(commit_three_d(index,type->name,{{field.name,std::string(text)}})) {T fresh{};effective(scene_,index,registry_,fresh);draft.refresh(fresh);}
+            ImGui::PopID();break;
+          }
+          if(ImGui::SmallButton("Edit raw value...")) {
+            auto &raw=draft.raw[field.name];if(!raw.pending()) raw.text=raw.original=formatted;
+            ImGui::OpenPopup("Raw field");
+          }
+          if(ImGui::BeginPopup("Raw field")) {
+            auto &raw=draft.raw.at(field.name);bool resolved=false;
+            if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+            const bool enter=ImGui::InputText("Value",&raw.text,ImGuiInputTextFlags_EnterReturnsTrue);
+            if(ImGui::Button("Set draft") || enter) {
+              if(sdk::parse_value(field.type,raw.text.c_str(),bytes)) {draft.error.clear();resolved=true;ImGui::CloseCurrentPopup();}
+              else draft.error=std::string(field.name)+": invalid "+sdk::field_type_name(field.type);
+            }
+            if(!draft.error.empty()) ImGui::TextWrapped("%s",draft.error.c_str());
+            if(ImGui::Button("Cancel")) {draft.error.clear();resolved=true;ImGui::CloseCurrentPopup();}
+            ImGui::EndPopup();if(resolved) draft.raw.erase(field.name);
+          }
+          ImGui::PopID();
+        }
+        if(common) ImGui::TreePop();
       }
-      float rgb[]{draft.light.r/255.f,draft.light.g/255.f,draft.light.b/255.f};
-      if(ImGui::ColorEdit3("Color",rgb)) {draft.light.r=static_cast<uint32_t>(std::lround(std::clamp(rgb[0],0.f,1.f)*255));draft.light.g=static_cast<uint32_t>(std::lround(std::clamp(rgb[1],0.f,1.f)*255));draft.light.b=static_cast<uint32_t>(std::lround(std::clamp(rgb[2],0.f,1.f)*255));}
-      ImGui::DragFloat("Intensity",&draft.light.intensity,.02f,0,0,"%.6g");ImGui::DragFloat("Range metres",&draft.light.range,.05f,0,0,"%.6g");ImGui::Checkbox("Enabled light",&draft.light.enabled);
-      ImGui::BeginDisabled(draft.light.kind!=0);
-      ImGui::Checkbox("Directional ground shadows",&draft.light.cast_shadows);
+      if(!attempted) {
+        const auto count=draft.changed_count();
+        ImGui::TextDisabled("%s · %zu changed fields",draft.pending()?"Unapplied":"Applied",count);
+        if(draft.has_pending_raw()) ImGui::TextWrapped("Resolve unapplied raw field inputs before applying this component.");
+        ImGui::BeginDisabled(!count || draft.has_pending_raw());
+        if(ImGui::Button("Apply component")) {
+          attempted=true;
+          try {if(commit_three_d(index,type->name,draft.changes())) draft.applied();else draft.error=notice_;}
+          catch(const std::exception &error) {draft.error=error.what();}
+        }
+        ImGui::EndDisabled();
+        if(draft.pending() && ImGui::Button("Discard edits")) draft.discard();
+      }
       ImGui::EndDisabled();
-      ImGui::SetItemTooltip("Projected onto one horizontal plane, not general shadow maps. Enable Cast ground shadows on the meshes.");
-      if(draft.light.cast_shadows) {
-        ImGui::DragFloat("Shadow plane Y",&draft.light.shadow_plane_y,.02f,0,0,"%.6g");
-        ImGui::SliderFloat("Shadow opacity",&draft.light.shadow_opacity,0.f,1.f,"%.2f");
-      }
-      if(ImGui::Button("Apply Light")) {if(const auto *error=sdk::validate_light3d(draft.light)) {notice_=error;draft.revision=UINT64_MAX;} else commit(draft.light);}
-      ImGui::SameLine();if(ImGui::Button("Restore Light")) draft.revision=UINT64_MAX;
-      ImGui::TreePop();
-    }
-    if(draft.has_motion && ImGui::TreeNode("Motion (player Update only)")) {
-      float velocity[]{draft.motion.velocity_x,draft.motion.velocity_y,draft.motion.velocity_z},angular[]{draft.motion.angular_x,draft.motion.angular_y,draft.motion.angular_z};
-      if(ImGui::DragFloat3("Velocity m/s",velocity,.05f,0,0,"%.6g")) {draft.motion.velocity_x=velocity[0];draft.motion.velocity_y=velocity[1];draft.motion.velocity_z=velocity[2];}
-      if(ImGui::DragFloat3("Angular deg/s",angular,.25f,0,0,"%.6g")) {draft.motion.angular_x=angular[0];draft.motion.angular_y=angular[1];draft.motion.angular_z=angular[2];}
-      ImGui::Checkbox("Enabled motion",&draft.motion.enabled);
-      if(ImGui::Button("Apply Motion")) {if(const auto *error=sdk::validate_motion3d(draft.motion)) {notice_=error;draft.revision=UINT64_MAX;} else commit(draft.motion);}
-      ImGui::TreePop();
-    }
-    ImGui::EndDisabled();
-    if(!notice_.empty()) ImGui::TextWrapped("%s",notice_.c_str());
-    ImGui::PopID();
+      if(!draft.error.empty()) ImGui::TextWrapped("%s",draft.error.c_str());
+    });
+    return attempted;
   }
 
   void ScenePreview::draw_three_d(const Project &project,ImGuiKey frame_key,ImGuiKey pan_key) {
@@ -889,7 +1035,7 @@ namespace editor {
       view.screen_ui_width=view.game_width;view.screen_ui_height=view.game_height;
       context.screen_ui(view,scene_,registry_,selected_);
     }
-    ImGui::SameLine();if(ImGui::SmallButton("Frame Selection")) {
+    toolbar_next("Frame Selection");if(ImGui::SmallButton("Frame Selection")) {
       Bounds b=context.object_bounds(view,selected_);bool found=b.valid;
       if(!found) b=view.bounds;
       if(!found && selected_<scene_.objects().size()) {
@@ -897,50 +1043,53 @@ namespace editor {
       }
       view.navigation.frame(b);view.image_dirty=true;
     }
-    ImGui::SameLine();if(ImGui::SmallButton("Frame Scene")) {view.navigation.frame(view.bounds);view.image_dirty=true;}
-    ImGui::SameLine();if(ImGui::SmallButton("Reload 3D Assets")) three_d_context_->invalidate();
-    ImGui::SetItemTooltip("Refresh project resources without changing authored values.");
-    const bool tools_open=ImGui::TreeNodeEx("Scene tools",ImGuiTreeNodeFlags_SpanLabelWidth|ImGuiTreeNodeFlags_FramePadding);
-    ImGui::SameLine();ImGui::Checkbox("Grid",&view.grid.enabled);
-    ImGui::SameLine();ImGui::Checkbox("Gizmo",&view.gizmo_enabled);
-    ImGui::SameLine();ImGui::SetNextItemWidth(85);ImGui::Combo("##gizmo mode",&view.gizmo_mode,"Move\0Rotate\0Scale\0");
-    ImGui::SameLine();ImGui::Checkbox("Game frame",&view.game_frame);
-    ImGui::SameLine();ImGui::Checkbox("Screen UI",&view.show_screen_ui);
-    ImGui::SetItemTooltip("Show visible ScreenUi layouts, and the selected one, in the game frame as the game draws them.");
-    if(tools_open) {
-      ImGui::TextDisabled("Right-drag / Alt-left: orbit; middle / Shift-drag: pan; wheel: dolly.");
-      ImGui::TextDisabled("Navigation is separate from the saved camera.");
+    toolbar_next("Frame Scene");if(ImGui::SmallButton("Frame Scene")) {view.navigation.frame(view.bounds);view.image_dirty=true;}
+    toolbar_next("Scene tools...");if(ImGui::SmallButton("Scene tools...")) ImGui::OpenPopup("Scene tools");
+    toolbar_next("View options...");if(ImGui::SmallButton("View options...")) ImGui::OpenPopup("3D view options");
+    toolbar_next("Move",ImGui::GetFontSize()*7);ImGui::SetNextItemWidth(ImGui::GetFontSize()*7);ImGui::Combo("##gizmo mode",&view.gizmo_mode,"Move\0Rotate\0Scale\0");
+    if(ImGui::BeginPopup("3D view options")) {
+      ImGui::Checkbox("Grid",&view.grid.enabled);ImGui::Checkbox("Transform gizmo",&view.gizmo_enabled);
+      ImGui::Checkbox("Game frame guide (view only)",&view.game_frame);
+      ImGui::Checkbox("Screen UI",&view.show_screen_ui);
+      ImGui::SetNextItemWidth(ImGui::GetFontSize()*7);ImGui::DragFloat("Grid metres",&view.grid.spacing,.1f,.01f,1000.f,"%.2f");
+      if(ImGui::SmallButton("Reload 3D assets")) three_d_context_->invalidate();
+      ImGui::SetItemTooltip("Refresh assets. Inspector drafts are preserved; saved scene values are not changed.");
+      ImGui::EndPopup();
+    }
+    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize()*28,ImGui::GetFontSize()*27),ImGuiCond_Appearing);
+    if(ImGui::BeginPopup("Scene tools")) {
+      ImGui::BeginChild("Bounded scene tools",ImVec2(0,0));
+      ImGui::TextWrapped("Right-drag / Alt-left: orbit; middle / Shift-drag: pan; wheel: dolly. Navigation is separate from the saved camera.");
       ImGui::BeginDisabled(!writable_);
       if(ImGui::BeginCombo("Place mesh",view.selected_mesh.empty()?"Choose imported mesh":view.selected_mesh.c_str())) {
         for(const auto &mesh:context.mesh_choices) if(ImGui::Selectable(mesh.c_str(),view.selected_mesh==mesh)) view.selected_mesh=mesh;
         ImGui::EndCombo();
       }
       ImGui::BeginDisabled(!suffix(view.selected_mesh,".mesh.json"));
-      if(ImGui::Button("Place At View Target")) place_three_d(project,view.selected_mesh,0);
+      if(ImGui::Button("Add mesh at view target")) place_three_d(project,view.selected_mesh,0);
       ImGui::EndDisabled();
       if(ImGui::BeginCombo("Place sprite",view.selected_sprite.empty()?"Choose sprite asset":view.selected_sprite.c_str())) {
         for(const auto &asset:context.sprite_choices) if(ImGui::Selectable(asset.c_str(),view.selected_sprite==asset)) view.selected_sprite=asset;
         ImGui::EndCombo();
       }
-      ImGui::BeginDisabled(view.selected_sprite.empty());if(ImGui::Button("Place Sprite3D")) place_three_d(project,view.selected_sprite,4);ImGui::EndDisabled();
+      ImGui::BeginDisabled(view.selected_sprite.empty());if(ImGui::Button("Add sprite at view target")) place_three_d(project,view.selected_sprite,4);ImGui::EndDisabled();
       if(ImGui::BeginCombo("UI layout",view.selected_ui.empty()?"Choose UI layout":view.selected_ui.c_str())) {
         for(const auto &asset:context.ui_choices) if(ImGui::Selectable(asset.c_str(),view.selected_ui==asset)) view.selected_ui=asset;
         ImGui::EndCombo();
       }
-      ImGui::BeginDisabled(view.selected_ui.empty());if(ImGui::Button("Place World UI")) place_three_d(project,view.selected_ui,5);
-      ImGui::SameLine();if(ImGui::Button("Add Screen UI")) place_three_d(project,view.selected_ui,6);ImGui::EndDisabled();
+      ImGui::BeginDisabled(view.selected_ui.empty());if(ImGui::Button("Add world UI at view target")) place_three_d(project,view.selected_ui,5);
+      if(ImGui::Button("Add screen UI")) place_three_d(project,view.selected_ui,6);ImGui::EndDisabled();
       ImGui::SetItemTooltip("Full-screen menu over the game: visible, modal and dimming the world. Uncheck visible to open it from code or MENU.");
-      if(ImGui::Button("Camera From View")) place_three_d(project,{},1);
-      ImGui::SameLine();if(ImGui::Button("Directional Light")) place_three_d(project,{},2);
-      ImGui::SameLine();if(ImGui::Button("Point Light")) place_three_d(project,{},3);
+      if(ImGui::Button("Add camera from view (make active)")) place_three_d(project,{},1);
+      ImGui::SetItemTooltip("Creates a saved camera and deactivates the previous editable active camera. One Undo step.");
+      if(ImGui::Button("Add directional light from view")) place_three_d(project,{},2);
+      if(ImGui::Button("Add point light at view target")) place_three_d(project,{},3);
       ImGui::EndDisabled();
       if(ImGui::BeginCombo("Entity",selected_<scene_.objects().size()?scene_.objects()[selected_].key:"Select entity")) {
         for(uint32_t i=0;i<scene_.objects().size();++i) if(!scene_.objects()[i].prefab && ImGui::Selectable(scene_.objects()[i].key,selected_==i)) selected_=i;
         ImGui::EndCombo();
       }
-      ImGui::SetNextItemWidth(ImGui::GetFontSize()*7);
-      ImGui::DragFloat("Grid metres",&view.grid.spacing,.1f,.01f,1000.f,"%.2f");
-      ImGui::TreePop();
+      ImGui::EndChild();ImGui::EndPopup();
     }
     if(!view.error.empty()) ImGui::TextWrapped("%s",view.error.c_str());
     if(!notice_.empty()) ImGui::TextWrapped("%s",notice_.c_str());
@@ -968,7 +1117,7 @@ namespace editor {
       const bool changed=before.x!=after.x||before.y!=after.y||before.z!=after.z||
         before.rotation_x!=after.rotation_x||before.rotation_y!=after.rotation_y||before.rotation_z!=after.rotation_z||before.rotation_w!=after.rotation_w||
         before.scale_x!=after.scale_x||before.scale_y!=after.scale_y||before.scale_z!=after.scale_z;
-      if(changed&&!commit_three_d(transformed_object,"Transform3D",fields_of(after))) {
+      if(changed&&!commit_three_d(transformed_object,"Transform3D",changed_fields(before,after))) {
         sdk::Transform3DValue value;sdk::Error3D error;
         if(!sdk::to_transform3d_value(before,value)&&view.scene&&view.scene->preview_transform(transformed_object,value,error)) context.refresh_bounds(view);
       }

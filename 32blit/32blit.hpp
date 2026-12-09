@@ -7,6 +7,7 @@
 #include "engine/engine.hpp"
 #include "engine/fast_code.hpp"
 #include "engine/file.hpp"
+#include "engine/fps.hpp"
 #include "engine/input.hpp"
 #include "engine/menu.hpp"
 #include "engine/multiplayer.hpp"

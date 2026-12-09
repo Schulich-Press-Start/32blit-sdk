@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <tuple>
 #include <vector>
 
 namespace editor {
@@ -49,16 +50,36 @@ namespace editor {
     void set_three_d(bool enabled) { finish_paint_stroke(); three_d_ = !map_only_ && enabled; }
     bool depends_on(const std::filesystem::path &file) const;
     const std::string &tileset_path() const;
-    void select_brush(int tile);
+    uint64_t map_revision() const;
+    void select_brush(int64_t tile);
     void select_stamp(const TileStamp &stamp);
+    blit::TileRef tileset_first_ref() const;
+    void select_tileset_stamp(const TileStamp &stamp);
+    void select_tileset_terrain(const sdk::TerrainSet &set,uint8_t color,bool refresh=false);
     void select_terrain_brush(const sdk::TerrainSet &set, uint8_t color);
     // Keep painting with edited, unsaved tags: replaces the active terrain brush of the same name.
     void refresh_terrain_brush(const sdk::TerrainSet &set);
-    int selected_brush() const;
+    int64_t selected_brush() const;
     bool other_map_view(const ScenePreview &other) const { return this != &other && map_ == other.map_; }
     bool dirty() const { return dirty(false) || dirty(true); }
     bool paint_mode() const;
     bool dirty(bool map) const;
+    bool pending_map_draft() const;
+    bool native_map_dirty() const;
+    bool map_sidecar_dirty() const;
+    bool apply_map_draft();
+    void discard_map_draft();
+    bool take_reveal_request() {return std::exchange(reveal_requested_,false);}
+#ifndef __EMSCRIPTEN__
+    size_t pending_drafts() const;
+    bool apply_drafts();
+    void discard_drafts();
+#else
+    size_t pending_drafts() const { return pending_fields(); }
+    bool apply_drafts() { return apply_fields(); }
+    void discard_drafts() { inline_fields_.clear(); }
+#endif
+    const std::string &save_problem(bool map) const;
     bool can_history(bool map, bool redo) const;
     void history(bool map, bool redo) { if(map) map_history(redo); else undo_or_redo(redo); }
     void prepare_scene(const Project &project);
@@ -88,6 +109,14 @@ namespace editor {
 
   private:
     void reload(const Project &project);
+    size_t pending_fields() const;
+    bool apply_fields();
+    bool edit_scene_field(uint32_t object,uint16_t component,uint8_t field,const std::string_view *value);
+    struct InlineField {
+      std::string key, value, original, error;
+      bool pending() const { return value!=original || !error.empty(); }
+    };
+    std::map<std::tuple<uint32_t,uint16_t,uint8_t>,InlineField> inline_fields_;
     void save(const Project &project);
     bool ready(const Project &project);
     void refresh_layers(const Project &project);
@@ -101,9 +130,14 @@ namespace editor {
     const sdk::SceneObject *prefab_for(const sdk::SceneObject &object) const;
     void draw_canvas(const std::filesystem::path &root, bool frame_selection, bool frame_screen, ImGuiKey frame_key, ImGuiKey pan_key);
     void draw_three_d(const Project &project, ImGuiKey frame_key, ImGuiKey pan_key);
-    void draw_three_d_inspector(const std::filesystem::path &root, uint32_t index);
+    bool draw_three_d_inspector(const std::filesystem::path &root, uint32_t index, uint16_t component = UINT16_MAX);
+    bool component_pending(uint32_t index, std::string_view component) const;
     bool commit_three_d(uint32_t index, std::string_view component,
                         const std::vector<std::pair<std::string, std::string>> &values);
+    bool write_three_d_fields(uint32_t object,std::string_view component,
+                              const std::vector<std::pair<std::string,std::string>> &values,sdk::SceneError &error);
+    bool reset_three_d(uint32_t object,uint16_t component,uint8_t field);
+    bool validate_three_d_edit(uint32_t object,std::string_view component,sdk::SceneError &error,bool prepare_scene);
     void place_three_d(const Project &project, std::string_view asset, int kind);
     const sdk::TilesetDescriptor::Assignments *shown_tile_property() const;
     bool show_solid_overlay() const;
@@ -115,9 +149,10 @@ namespace editor {
     void changed(bool ok, const sdk::SceneError &error);
     const char *paint_problem() const;
     const char *solid_brush_status(double x, double y) const;
-    int32_t paint_index(double x, double y) const;
+    std::optional<blit::Point> paint_target(double x,double y) const;
     void paint_cell(double x, double y);
-    void paint_tile(size_t cell, uint8_t tile);
+    void paint_at(blit::Point cell);
+    void paint_tile(blit::Point cell,blit::TileRef tile);
     void paint_rectangle(int x0, int y0, int x1, int y1);
     void paint_fill(int x, int y);
     void pick_stamp(int x0, int y0, int x1, int y1);
@@ -198,6 +233,8 @@ namespace editor {
     struct SpritePreview {
       sdk::SpriteClips descriptor;
       PreviewImage image;
+      PngPixels pixels;
+      std::unique_ptr<blit::Surface> surface;
       std::filesystem::file_time_type modified{};
       uintmax_t descriptor_size = 0;
       const char *descriptor_error = nullptr;
@@ -234,9 +271,19 @@ namespace editor {
       const blit::MapLayer *tile;
       ImTextureID texture{};
       ImVec2 min{}, max{}, uv_min{}, uv_max{};
+      blit::Surface *surface=nullptr;
+      blit::Rect source{};
+      bool flip=false;
     };
     std::vector<WorldDraw> world_draw_;
     uint32_t selected_ = sdk::scene_end, dragging_ = sdk::scene_end;
+    uint32_t selected_prefab_ = sdk::scene_end;
+    std::string entity_filter_, prefab_filter_, action_error_;
+    bool reveal_requested_=false;
+    int component_disclosure_=0;
+    std::array<uint32_t,2> listed_selection_{{sdk::scene_end,sdk::scene_end}};
+    uint32_t reveal_component_object_=sdk::scene_end;
+    uint16_t reveal_component_=UINT16_MAX;
     uint16_t transform_ = 0;
     uint8_t x_field_ = 0, y_field_ = 0;
     bool markers_dirty_ = true;

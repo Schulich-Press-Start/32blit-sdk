@@ -1,0 +1,70 @@
+{
+  "type": "map",
+  "version": "1.12",
+  "tiledversion": "1.12.2",
+  "orientation": "orthogonal",
+  "renderorder": "right-down",
+  "width": 3,
+  "height": 1,
+  "tilewidth": 1,
+  "tileheight": 1,
+  "tilesets": [
+    {
+      "firstgid": 1,
+      "name": "Backdrop",
+      "tilewidth": 1,
+      "tileheight": 1,
+      "tilecount": 1,
+      "columns": 1,
+      "image": "back.png"
+    },
+    {
+      "firstgid": 2,
+      "name": "Oversized original art",
+      "tilewidth": 2,
+      "tileheight": 1,
+      "tilecount": 2,
+      "columns": 0,
+      "tiles": [
+        {
+          "id": 0,
+          "image": "red.png"
+        },
+        {
+          "id": 1,
+          "image": "green.png"
+        }
+      ]
+    }
+  ],
+  "layers": [
+    {
+      "id": 1,
+      "type": "tilelayer",
+      "name": "Backdrop",
+      "width": 3,
+      "height": 1,
+      "data": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": 2,
+      "type": "tilelayer",
+      "name": "One overlapping leaf",
+      "width": 3,
+      "height": 1,
+      "data": [
+        2,
+        3,
+        0
+      ],
+      "visible": true,
+      "opacity": 0.5
+    }
+  ]
+}

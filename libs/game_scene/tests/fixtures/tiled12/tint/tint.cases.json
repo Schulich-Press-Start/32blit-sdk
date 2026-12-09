@@ -1,0 +1,219 @@
+{
+  "version": 1,
+  "source": "tint.tmj",
+  "renderer": "C:\\Program Files\\Tiled\\tmxrasterizer.exe",
+  "renderer_digest": "9faf0ff1c38fee02a07596a75109abba08591045d0f4a2c998091f585d45685f",
+  "renderer_stderr": "",
+  "png_sha256": "67367738f6cfec3198c1ed7977262788b412e82f09f8e1fe8effa0267905e891",
+  "size": [
+    6,
+    1
+  ],
+  "cases": [
+    {
+      "index": 0,
+      "x": 0,
+      "y": 0,
+      "mode": "normal",
+      "variant": "leaf",
+      "source_rgba": [
+        192,
+        64,
+        128,
+        128
+      ],
+      "backdrop_rgba": [
+        64,
+        128,
+        192,
+        128
+      ],
+      "tint_rgba": [
+        128,
+        192,
+        64,
+        128
+      ],
+      "leaf_opacity": 1,
+      "expected_rgba": [
+        83,
+        124,
+        134,
+        160
+      ],
+      "parent_opacity": 1,
+      "object_opacity": 1
+    },
+    {
+      "index": 1,
+      "x": 1,
+      "y": 0,
+      "mode": "normal",
+      "variant": "parent",
+      "source_rgba": [
+        192,
+        64,
+        128,
+        128
+      ],
+      "backdrop_rgba": [
+        64,
+        128,
+        192,
+        128
+      ],
+      "leaf_opacity": 1,
+      "expected_rgba": [
+        83,
+        124,
+        134,
+        160
+      ],
+      "parent_opacity": 1,
+      "object_opacity": 1,
+      "parent_tint_rgba": [
+        128,
+        192,
+        64,
+        128
+      ]
+    },
+    {
+      "index": 2,
+      "x": 2,
+      "y": 0,
+      "mode": "add",
+      "variant": "leaf",
+      "source_rgba": [
+        192,
+        64,
+        128,
+        128
+      ],
+      "backdrop_rgba": [
+        64,
+        128,
+        192,
+        128
+      ],
+      "tint_rgba": [
+        128,
+        192,
+        64,
+        128
+      ],
+      "leaf_opacity": 1,
+      "expected_rgba": [
+        80,
+        125,
+        143,
+        192
+      ],
+      "parent_opacity": 1,
+      "object_opacity": 1
+    },
+    {
+      "index": 3,
+      "x": 3,
+      "y": 0,
+      "mode": "add",
+      "variant": "parent",
+      "source_rgba": [
+        192,
+        64,
+        128,
+        128
+      ],
+      "backdrop_rgba": [
+        64,
+        128,
+        192,
+        128
+      ],
+      "leaf_opacity": 1,
+      "expected_rgba": [
+        80,
+        125,
+        143,
+        192
+      ],
+      "parent_opacity": 1,
+      "object_opacity": 1,
+      "parent_tint_rgba": [
+        128,
+        192,
+        64,
+        128
+      ]
+    },
+    {
+      "index": 4,
+      "x": 4,
+      "y": 0,
+      "mode": "multiply",
+      "variant": "leaf",
+      "source_rgba": [
+        192,
+        64,
+        128,
+        128
+      ],
+      "backdrop_rgba": [
+        64,
+        128,
+        192,
+        128
+      ],
+      "tint_rgba": [
+        128,
+        192,
+        64,
+        128
+      ],
+      "leaf_opacity": 1,
+      "expected_rgba": [
+        66,
+        112,
+        131,
+        160
+      ],
+      "parent_opacity": 1,
+      "object_opacity": 1
+    },
+    {
+      "index": 5,
+      "x": 5,
+      "y": 0,
+      "mode": "multiply",
+      "variant": "parent",
+      "source_rgba": [
+        192,
+        64,
+        128,
+        128
+      ],
+      "backdrop_rgba": [
+        64,
+        128,
+        192,
+        128
+      ],
+      "leaf_opacity": 1,
+      "expected_rgba": [
+        66,
+        112,
+        131,
+        160
+      ],
+      "parent_opacity": 1,
+      "object_opacity": 1,
+      "parent_tint_rgba": [
+        128,
+        192,
+        64,
+        128
+      ]
+    }
+  ],
+  "layout": "six columns: normal leaf,parent; add leaf,parent; multiply leaf,parent; captured pixels unchanged"
+}

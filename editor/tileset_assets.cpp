@@ -18,7 +18,6 @@ namespace editor {
   namespace {
     namespace fs = std::filesystem;
     using Json = nlohmann::json;
-    constexpr int max_id = sdk::TilesetDescriptor::tile_id_count - 1;
     constexpr int asset_limit = 16 * 1024 * 1024;
     constexpr std::string_view descriptor_suffix = ".tileset.json";
     void same_line_if_fits(const char *label) {
@@ -160,16 +159,13 @@ namespace editor {
 
     int check_atlas(const PreviewImage &image, int size) {
       const int count = tile_count(image, size);
-      if(!count) throw std::runtime_error("Atlas must contain at most 256 whole square cells of the selected size (IDs 1–255).");
+      if(!count) throw std::runtime_error("Atlas dimensions must contain whole square cells of the selected size.");
       return count;
     }
 
     void check_atlas_assignments(const sdk::TilesetDescriptor &descriptor, int count) {
-      if(count != max_id) {
-        for(const auto &property : descriptor.properties)
-          if((property.second >> (count + 1)).any())
-            throw std::runtime_error("Atlas does not contain all tiles with properties.");
-      }
+      for(const auto &[name,refs]:descriptor.properties)
+        for(const auto ref:refs) if(ref>blit::TileRef(count)) throw std::runtime_error("Atlas does not contain all tiles with properties.");
       if(!sdk::tile_animations_fit_atlas(descriptor.animations, count))
         throw std::runtime_error("A tile animation uses a cell outside the PNG atlas.");
       if(!sdk::terrain_tiles_fit_atlas(descriptor.terrains, count))
@@ -237,6 +233,8 @@ namespace editor {
       loaded.original = read_asset<std::string>(project_path(root_, fs::u8path(path)));
       if(const auto error = sdk::read_tileset_descriptor(Json::parse(loaded.original), loaded.descriptor))
         throw std::runtime_error(error);
+      loaded.native_fields=loaded.descriptor.image.empty() || !loaded.descriptor.pages.empty() || !loaded.descriptor.tile_art.empty() || loaded.descriptor.tile_width!=loaded.descriptor.tile_height || loaded.descriptor.spacing || loaded.descriptor.margin;
+      if(loaded.native_fields) {loaded.native_source=loaded.original;loaded.loaded=true;tab=std::move(loaded);return;}
       const auto image = relative_path(loaded.descriptor.image);
       loaded.descriptor.image = image.generic_u8string();
       const auto &transparent = loaded.descriptor.transparent;
@@ -256,17 +254,32 @@ namespace editor {
   bool TilesetAssets::uses_file(const std::function<bool(std::string_view)> &matches) const {
     return std::any_of(tabs_.begin(), tabs_.end(), [&](const auto &entry) {
       const auto &[path, tab] = entry;
-      return matches(path) || (!tab.descriptor.image.empty() && matches(tab.descriptor.image));
+      if(matches(path) || (!tab.descriptor.image.empty() && matches(tab.descriptor.image))) return true;
+      for(const auto &page:tab.descriptor.pages) if(matches(page.image)) return true;
+      return false;
     });
   }
 
   bool TilesetAssets::dirty() const {
-    return std::any_of(tabs_.begin(), tabs_.end(), [](const auto &item) { return item.second.dirty; });
+    return std::any_of(tabs_.begin(),tabs_.end(),[](const auto &item) {return item.second.dirty || item.second.timing_pending();});
   }
 
   bool TilesetAssets::active_dirty() const {
     const auto active = tabs_.find(active_tab_);
-    return active != tabs_.end() && active->second.dirty;
+    return active!=tabs_.end() && (active->second.dirty || active->second.timing_pending());
+  }
+
+  bool TilesetAssets::can_history(bool redo) const {
+    const auto found=tabs_.find(active_tab_);
+    return found!=tabs_.end() && !found->second.timing_pending() && !(redo?found->second.duration_redo:found->second.duration_undo).empty();
+  }
+  void TilesetAssets::history(bool redo) {
+    if(!can_history(redo)) return;auto &tab=tabs_.at(active_tab_);
+    auto &from=redo?tab.duration_redo:tab.duration_undo;auto &to=redo?tab.duration_undo:tab.duration_redo;
+    auto change=std::move(from.back());from.pop_back();
+    auto clip=std::find_if(tab.descriptor.animations.begin(),tab.descriptor.animations.end(),[&](const auto &clip) {return clip.name==change.animation;});
+    change.exchange(clip->frames.at(change.frame).duration_ms);tab.selected_tile=int(change.cell);tab.animation_frame=change.frame;
+    to.push_back(std::move(change));tab.duration_drafts.clear();tab.dirty=true;tab.error.clear();
   }
 
   void TilesetAssets::revert(const std::string &path) {
@@ -282,13 +295,24 @@ namespace editor {
 
   void TilesetAssets::save(bool all) {
     for(auto &[path, tab] : tabs_)
-      if(tab.dirty && (all || path == active_tab_)) save(path, tab);
+      if((tab.dirty || tab.timing_pending()) && (all || path==active_tab_)) save(path,tab);
   }
 
   void TilesetAssets::save(const std::string &path, Tab &tab) {
     const int previous_size = tab.descriptor.tile_size;
+    const int previous_width=tab.descriptor.tile_width,previous_height=tab.descriptor.tile_height;
     try {
+      if(tab.timing_pending()) throw std::runtime_error("Apply or discard every unapplied frame duration input before saving this tileset.");
       Json json = Json::parse(tab.original);
+      if(tab.native_fields) {
+        const auto candidate=Json::parse(tab.native_source);sdk::TilesetDescriptor validated;
+        if(const auto error=sdk::read_tileset_descriptor(candidate,validated)) throw std::runtime_error(error);
+        for(const auto &page:validated.pages) project_path(root_,relative_path(page.image));
+        if(!validated.image.empty()) project_path(root_,relative_path(validated.image));
+        if(tab.native_source.size()>asset_limit) throw std::runtime_error("Native tileset descriptor exceeds the text limit.");
+        write_asset(project_path(root_,fs::u8path(path)),tab.native_source,&tab.original);
+        tab.original=tab.native_source;tab.descriptor=std::move(validated);tab.dirty=false;tab.error.clear();refresh_pending_=true;return;
+      }
       const std::string_view transparent(tab.transparent.data());
       PreviewImage preview;
       if(json.value("transparent", std::string{}) != transparent)
@@ -296,6 +320,7 @@ namespace editor {
       const int count = check_atlas(preview.texture ? preview : tab.preview, tab.tile_size_draft);
       check_atlas_assignments(tab.descriptor, count);
       tab.descriptor.tile_size = tab.tile_size_draft;
+      tab.descriptor.tile_width=tab.descriptor.tile_height=tab.tile_size_draft;
       tab.descriptor.transparent = transparent;
       sdk::write_tileset_descriptor(json, tab.descriptor);
       sdk::TilesetDescriptor validated;
@@ -311,6 +336,7 @@ namespace editor {
       refresh_pending_ = true;
     } catch(const std::exception &error) {
       tab.descriptor.tile_size = previous_size;
+      tab.descriptor.tile_width=previous_width;tab.descriptor.tile_height=previous_height;
       tab.error = error.what();
     }
   }
@@ -348,14 +374,25 @@ namespace editor {
         auto &[path, tab] = *it;
         bool keep = true;
         ImGuiTabItemFlags flags = path == requested ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-        if(tab.dirty) flags |= ImGuiTabItemFlags_UnsavedDocument;
+        if(tab.dirty || tab.timing_pending()) flags |= ImGuiTabItemFlags_UnsavedDocument;
         // Save or discard intentionally before closing a dirty document.
         ImGui::PushID(path.c_str());
         const auto filename = path.c_str() + (path.find_last_of('/') + 1);
-        if(ImGui::BeginTabItem(filename, tab.dirty || path == map_tab_ ? nullptr : &keep, flags)) {
+        if(ImGui::BeginTabItem(filename,tab.dirty || tab.timing_pending() || path==map_tab_?nullptr:&keep,flags)) {
           ImGui::SetItemTooltip("%s", path.c_str());
           active_tab_ = path;
-          if(tab.loaded) {
+          if(tab.timing_pending()) {
+            ImGui::TextWrapped("Unapplied frame duration input. Apply it in its animation / frame before Save.");
+            if(ImGui::SmallButton("Discard unapplied duration inputs")) tab.duration_drafts.clear();
+          }
+          if(tab.loaded && tab.native_fields) {
+            ImGui::TextWrapped("Native tileset / image collection · %zu pages · %zu explicit art records",tab.descriptor.pages.size(),tab.descriptor.tile_art.size());
+            ImGui::TextWrapped("Use the 2D viewport's View options → Native tiles palette to paint all pages / rectangular art. The complete native descriptor below preserves typed metadata, terrain, animation and source information. Empty metadata-only tilesets legitimately have no image.");
+            for(const auto &page:tab.descriptor.pages) ImGui::BulletText("%s · %d × %d",page.image.c_str(),page.width,page.height);
+            if(ImGui::Button("Validate and save native tileset")) save(path,tab);
+            if(!tab.error.empty()) ImGui::TextWrapped("%s",tab.error.c_str());
+            if(ImGui::InputTextMultiline("##Native descriptor",&tab.native_source,ImGui::GetContentRegionAvail(),ImGuiInputTextFlags_AllowTabInput)) {tab.dirty=tab.native_source!=tab.original;tab.error.clear();}
+          } else if(tab.loaded) {
             if(!tab.error.empty()) ImGui::TextWrapped("%s", tab.error.c_str());
             const float atlas_width = ImGui::GetContentRegionAvail().x * .60f;
             if(ImGui::BeginChild("Atlas", {atlas_width, 0})) draw_tiles(tab, path == map_tab_, map);
@@ -531,14 +568,14 @@ namespace editor {
   }
 
   bool TilesetAssets::tag_terrain_at(Tab &tab, int tile, float fx, float fy, uint8_t color) {
-    if(tab.terrain_set < 0 || tab.terrain_set >= int(tab.descriptor.terrains.size()) || tile <= 0 || tile > max_id) return false;
+    if(tab.terrain_set < 0 || tab.terrain_set >= int(tab.descriptor.terrains.size()) || tile <= 0 || tile>tile_count(tab.preview,tab.descriptor.tile_size)) return false;
     auto &set = tab.descriptor.terrains[tab.terrain_set];
     const int slot = terrain_slot_at(set.kind, std::clamp(fx, 0.f, .999f), std::clamp(fy, 0.f, .999f));
     if(slot < 0 || !sdk::terrain_slot_active(set.kind, unsigned(slot))) return false;
     auto entry = std::find_if(set.tiles.begin(), set.tiles.end(), [&](const auto &t) { return t.cell == tile; });
     if(entry == set.tiles.end()) {
       if(!color) return false;
-      set.tiles.push_back({static_cast<uint8_t>(tile), {}});
+      set.tiles.push_back({static_cast<blit::TileRef>(tile), {}});
       entry = set.tiles.end() - 1;
     }
     if(entry->colors[slot] == color) return false;
@@ -554,10 +591,10 @@ namespace editor {
     auto &set = tab.descriptor.terrains[tab.terrain_set];
     const int size = tab.descriptor.tile_size, columns = size > 0 ? tab.preview.width / size : 0;
     const int count = tile_count(tab.preview, size);
-    std::vector<uint8_t> cells;
+    std::vector<blit::TileRef> cells;
     for(int y = tab.selection[1]; y <= tab.selection[3]; ++y)
       for(int x = tab.selection[0]; x <= tab.selection[2]; ++x)
-        if(const int id = y * columns + x + 1; id >= 1 && id <= count) cells.push_back(static_cast<uint8_t>(id));
+        if(const int id = y * columns + x + 1; id >= 1 && id <= count) cells.push_back(static_cast<blit::TileRef>(id));
     // Decode the saved PNG exactly as the palette does, including the color key.
     PngPixels png;
     try {
@@ -764,7 +801,7 @@ namespace editor {
       std::none_of(set.colors.begin(), set.colors.end(), [&](const auto &color) { return color.name == color_draft; });
     ImGui::BeginDisabled(!valid_color);
     if(ImGui::Button("Add Terrain Color")) {
-      set.colors.push_back({std::string(color_draft), "#77aa55", static_cast<uint8_t>(tab.selected_tile)});
+      set.colors.push_back({std::string(color_draft), "#77aa55", static_cast<blit::TileRef>(tab.selected_tile)});
       tab.terrain_color = int(set.colors.size());
       tab.terrain_color_name = {};
       changed();
@@ -788,11 +825,11 @@ namespace editor {
       ImGui::TextUnformatted("Representative tile");
       ImGui::SetNextItemWidth(-FLT_MIN);
       if(ImGui::InputInt("##terrain representative", &representative, 0, 0)) {
-        color.cell = static_cast<uint8_t>(std::clamp(representative, 0, tile_count(tab.preview, tab.descriptor.tile_size)));
+        color.cell = static_cast<blit::TileRef>(std::clamp(representative, 0, tile_count(tab.preview, tab.descriptor.tile_size)));
         changed();
       }
       ImGui::SetItemTooltip("One-based atlas tile ID; 0 means no representative image. This does not assign transition tags.");
-      if(ImGui::Button("Use Selected Tile")) { color.cell = static_cast<uint8_t>(tab.selected_tile); changed(); }
+      if(ImGui::Button("Use Selected Tile")) { color.cell = static_cast<blit::TileRef>(tab.selected_tile); changed(); }
       ImGui::SetItemTooltip("Make tile %d this terrain's representative image.", tab.selected_tile);
       same_line_if_fits("Remove Color");
       if(ImGui::Button("Remove Color")) {
@@ -840,7 +877,7 @@ namespace editor {
           const auto &signature = coverage.missing[i];
           if(ImGui::InvisibleButton("missing", {swatch, swatch})) {
             auto tagged = std::find_if(set.tiles.begin(), set.tiles.end(), [&](const auto &tile) { return tile.cell == tab.selected_tile; });
-            if(tagged == set.tiles.end()) set.tiles.push_back({static_cast<uint8_t>(tab.selected_tile), signature});
+            if(tagged == set.tiles.end()) set.tiles.push_back({static_cast<blit::TileRef>(tab.selected_tile), signature});
             else tagged->colors = signature;
             changed();
           }
@@ -878,7 +915,7 @@ namespace editor {
     if(!tab.detect_status.empty()) ImGui::TextWrapped("%s", tab.detect_status.c_str());
 
     ImGui::SeparatorText("Selected tile");
-    const auto cell = static_cast<uint8_t>(tab.selected_tile);
+    const auto cell = static_cast<blit::TileRef>(tab.selected_tile);
     auto tagged = std::find_if(set.tiles.begin(), set.tiles.end(), [&](const auto &tile) { return tile.cell == cell; });
     std::array<uint8_t, 8> signature{};
     if(tagged != set.tiles.end()) signature = tagged->colors;
@@ -946,7 +983,7 @@ namespace editor {
   void TilesetAssets::draw_animation(Tab &tab) {
     ImGui::SeparatorText("Tile Animation");
     auto &animations = tab.descriptor.animations;
-    const auto base = static_cast<uint8_t>(tab.selected_tile);
+    const auto base = static_cast<blit::TileRef>(tab.selected_tile);
     auto clip = std::find_if(animations.begin(), animations.end(), [base](const auto &entry) { return entry.cell == base; });
     const bool existing = clip != animations.end();
     if(existing) ImGui::TextUnformatted(clip->name.c_str());
@@ -955,7 +992,7 @@ namespace editor {
     const std::string_view name = tab.animation_name.data();
     const bool valid_name = name.find_first_not_of(" \t\r\n") != name.npos &&
       std::none_of(animations.begin(), animations.end(), [&](const auto &entry) { return entry.name == name; });
-    const auto changed = [&] { tab.dirty = true; tab.error.clear(); };
+    const auto changed=[&](bool structure=true) {tab.dirty=true;tab.error.clear();if(structure) {tab.duration_undo.clear();tab.duration_redo.clear();}};
     ImGui::BeginDisabled(!valid_name);
     const bool apply = ImGui::Button(existing ? "Rename Animation" : "Add Animation");
     ImGui::EndDisabled();
@@ -997,13 +1034,15 @@ namespace editor {
     int cell = frame.cell;
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7);
     if(ImGui::InputInt("Frame tile ID", &cell)) {
-      frame.cell = static_cast<uint8_t>(std::clamp(cell, 1, count));
+      frame.cell = static_cast<blit::TileRef>(std::clamp(cell, 1, count));
       changed();
     }
     unsigned duration = frame.duration_ms;
-    if(input_frame_duration(duration, sdk::TileAnimation::max_duration_ms)) {
-      frame.duration_ms = static_cast<uint16_t>(duration);
-      changed();
+    auto &duration_draft=tab.duration_drafts[{clip->name,selection,frame.cell}];
+    if(input_frame_duration(duration_draft,duration,sdk::TileAnimation::max_duration_ms)) {
+      if(tab.duration_undo.size()==20) tab.duration_undo.erase(tab.duration_undo.begin());
+      tab.duration_undo.push_back({clip->name,selection,frame.cell,frame.duration_ms});tab.duration_redo.clear();
+      frame.duration_ms=duration;changed(false);
     }
     ImGui::PopID();
 
@@ -1103,6 +1142,7 @@ namespace editor {
     sdk::TilesetDescriptor asset;
     asset.image = image.generic_u8string();
     asset.tile_size = import_tile_size_;
+    asset.tile_width=asset.tile_height=import_tile_size_;
     auto json = Json::object();
     sdk::write_tileset_descriptor(json, asset);
     auto text = json.dump(2) + '\n';

@@ -29,6 +29,9 @@ namespace editor {
     void invalidate();
     void finish_frame();
     bool playing() const;
+    bool pending() const;
+    bool can_history(bool redo) const;
+    bool history(std::string &source,bool redo);
 
   private:
     struct State;
