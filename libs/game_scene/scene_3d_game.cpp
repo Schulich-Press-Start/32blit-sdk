@@ -13,7 +13,7 @@ namespace sdk {
       velocities_(game.world, game.world.capacity()), joints_(game.world, game.world.capacity()),
       ropes_(game.world, game.world.capacity()), buoyancy_zones_(game.world, game.world.capacity()),
       scene_(std::move(session)) {
-    game_.set_load_hooks({this, prepare, finish, preload, retain, prepare_restore, true});
+    game_.set_load_hooks({this, prepare, finish, preload, retain, prepare_restore, true, update_hook, pause_hook});
     scene_.set_render_transform_sampler({&game_, render_time, sample_transform, interpolation_enabled});
   }
   GameScene3D::~GameScene3D() { game_.set_load_hooks({}); }
@@ -31,13 +31,41 @@ namespace sdk {
     scene_.update(blit::now());
   }
 
-  Ui3DAction GameScene3D::pointer(const blit::PointerState &state, Error3D &error) {
-    if(!state.active) return scene_.pointer(-1, -1, false, error);
-    if(state.pressed && state.released && !state.down) {
-      scene_.pointer(state.position.x, state.position.y, true, error);
-      if(error != Error3D::None) return {};
+  void GameScene3D::update_hook(void *context, uint32_t time) { static_cast<GameScene3D *>(context)->update(time); }
+
+  void GameScene3D::pause_hook(void *context, uint32_t now) noexcept { static_cast<GameScene3D *>(context)->reset_clock(now); }
+
+  bool GameScene3D::render_or_report(blit::Surface &surface, blit::Point text_at) {
+    Error3D error = Error3D::None;
+    if(scene_.render(surface, error)) {
+      reported_render_error_ = Error3D::None;
+      return true;
     }
-    return scene_.pointer(state.position.x, state.position.y, state.down, error);
+    if(error != reported_render_error_) {
+      blit::log(blit::LogLevel::Error, "3D render: %s", error_text(error));
+      reported_render_error_ = error;
+    }
+    const blit::Pen previous = surface.pen;
+    surface.pen = blit::Pen(255, 178, 127);
+    surface.text(error_text(error), blit::minimal_font, text_at);
+    surface.pen = previous;
+    return false;
+  }
+
+  Ui3DAction GameScene3D::pointer(const blit::PointerState &state) {
+    Error3D error = Error3D::None;
+    Ui3DAction action;
+    if(!state.active) {
+      action = scene_.pointer(-1, -1, false, error);
+    } else {
+      // A press and release inside one update still reaches the panel as a click.
+      if(state.pressed && state.released && !state.down) scene_.pointer(state.position.x, state.position.y, true, error);
+      if(error == Error3D::None) action = scene_.pointer(state.position.x, state.position.y, state.down, error);
+    }
+    if(error != reported_pointer_error_ && error != Error3D::None)
+      blit::log(blit::LogLevel::Error, "3D pointer: %s", error_text(error));
+    reported_pointer_error_ = error;
+    return action;
   }
 
   bool GameScene3D::prepare(void *context, const SceneDocument &document,
@@ -51,9 +79,12 @@ namespace sdk {
     return static_cast<GameScene3D *>(context)->scene_.prepare(snapshot, std::move(assets), error, true, &catalogue);
   }
   void GameScene3D::finish(void *context, bool success, const SceneRuntime *runtime) noexcept {
-    auto &scene = static_cast<GameScene3D *>(context)->scene_;
-    scene.finish(success, runtime);
-    if(success) scene.reset_clock(blit::now());
+    auto &game = *static_cast<GameScene3D *>(context);
+    game.scene_.finish(success, runtime);
+    if(!success) return;
+    game.scene_.reset_clock(blit::now());
+    game.reported_render_error_ = Error3D::None;
+    game.reported_pointer_error_ = Error3D::None;
   }
   bool GameScene3D::preload(void *context, const SceneDocument &document,
                             std::shared_ptr<ProjectAssets> assets, SceneError &error,

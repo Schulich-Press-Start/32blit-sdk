@@ -29,10 +29,10 @@ Use this before touching `editor/`, `libs/game_scene/`, `libs/world/`, `tools/bl
 | Subsystem | Key contract |
 | --- | --- |
 | **Particles (`32blit/engine/particle.hpp`)** | `blit::ParticleEmitter` is bounded, contiguous, zero-alloc after `prepare()`/`reserve()`. Legacy heap `ParticleGenerator` is removed. Run `python ci/prepare_examples.py <examples-dir>` before building external `32blit-examples` (strict SHA-256 check). |
-| **VFX & scene emitters (`libs/game_scene/vfx.hpp`)** | Single `.vfx.json` format for `sdk::Vfx`, `Vfx2D`, and `ParticleEmitter2D`. Call `game.update_effects(time)` in `update()` and check its return value; call `game.reset_effects_clock(time)` while paused. Configure `set_effect_limits()` before `open()`. |
+| **VFX & scene emitters (`libs/game_scene/vfx.hpp`)** | Single `.vfx.json` format for `sdk::Vfx`, `Vfx2D`, and `ParticleEmitter2D`. `game.update(time)` advances them and holds their clock while paused; check its `effects_error`. Custom loops call `game.update_effects(time)` and `game.reset_effects_clock(time)` themselves. Configure `set_effect_limits()` before `open()`. |
 | **Audio cues (`libs/game_scene/audio_cues.hpp`)** | `.audio.json` preloads WAVs as 22050 Hz signed mono PCM (native accepts PCM8/PCM16LE mono/stereo, 8000–192000 Hz, 16 MiB cap) on one shared cue voice. Native backends **must** call `sdk::AudioCues::set_native_output_available(true/false)` around output open/close. |
 | **Render FPS HUD (`32blit/engine/fps.hpp`)** | `--fps` flag (SDL & Linux) or `blit::FrameRateCounter` + `blit::draw_fps`. Pass **actual monotonic ms** (never paused/stepped sim time). Measures completed game renders over ≥1 s windows; restores surface pen, clip, alpha, and mask. |
-| **ScreenUi & Scene lifecycle** | Attach custom `ComponentPool<T>` in `init()` before `game.open()`. Never retain `world.get<T>()` pointers across reloads. Call `game.update_ui()` before world input and `game.draw_ui()` last in `render()`. |
+| **ScreenUi & Scene lifecycle** | Attach custom `ComponentPool<T>` in `init()` before `game.open()`. Never retain `world.get<T>()` pointers across reloads. Call `game.update(time)` first in `update()`, skip world input when it reports `consumed` or `paused`, and call `game.draw_ui()` last in `render()`. |
 
 ## 4. Common Traps
 

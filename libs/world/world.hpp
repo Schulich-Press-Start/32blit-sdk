@@ -76,11 +76,25 @@ namespace sdk {
     /// destroying the World or a pool during iteration terminates.
     template<class... C, class F> void each(F &&fn);
 
+    /// @brief Start a walk over every entity that has a T, without a callback.
+    ///
+    /// `for(Entity e = world.first_with<T>(); e; e = world.next_with<T>(e))` visits each
+    /// such entity once, in the pool's packed order. Fields may be edited during the walk;
+    /// adding or removing T components, or destroying entities, can skip entities or end it early.
+    /// @return The first entity with a T, or an invalid handle when there is none.
+    template<class T> Entity first_with() const;
+
+    /// @brief Continue a walk started by first_with<T>().
+    /// @param previous The entity the walk visited last.
+    /// @return The next entity with a T, or an invalid handle at the end of the walk.
+    template<class T> Entity next_with(Entity previous) const;
+
   private:
     friend class ComponentPoolBase;
     friend struct SceneAccess;
     struct Slot { uint32_t generation = 1; uint16_t next = UINT16_MAX; bool alive = false; };
     const uint32_t id_;
+    template<class T> const ComponentPool<T> *typed_pool() const;
     std::unique_ptr<Slot[]> slots_;
     uint16_t capacity_, count_ = 0, free_ = UINT16_MAX;
     ComponentPoolBase *pools_ = nullptr;
@@ -249,5 +263,26 @@ namespace sdk {
       };
       static_cast<void>(((driver == pool ? (visit(pool), true) : false) || ...));
     }, pools);
+  }
+
+  template<class T> const ComponentPool<T> *World::typed_pool() const {
+    const auto *info = component_info<T>();
+    return info ? static_cast<const ComponentPool<T> *>(pool_for(info->id)) : nullptr;
+  }
+
+  template<class T> Entity World::first_with() const {
+    const auto *pool = typed_pool<T>();
+    if(!pool || !pool->count_) return {};
+    const uint16_t index = pool->entities_[0];
+    return Entity{slots_[index].generation, index, id_};
+  }
+
+  template<class T> Entity World::next_with(Entity previous) const {
+    const auto *pool = typed_pool<T>();
+    if(!pool || !alive(previous)) return {};
+    const uint16_t row = pool->sparse_[previous.index()];
+    if(row == UINT16_MAX || row + 1 >= pool->count_) return {};
+    const uint16_t index = pool->entities_[row + 1];
+    return Entity{slots_[index].generation, index, id_};
   }
 }

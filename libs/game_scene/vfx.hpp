@@ -21,9 +21,14 @@ namespace sdk {
     Vfx();
     ~Vfx();
 
-    /// Preload the art and any authored audio cues after GameScene::open().
-    /// A failed load leaves the previous effect and its playback intact.
-    bool load(std::string_view path, const GameScene &game);
+    /// @brief Preload a project-relative .vfx.json, its art and any authored audio cues after GameScene::open().
+    ///
+    /// A failed load leaves the previous effect and its playback intact, logs one error and keeps the reason
+    /// in last_error().
+    /// @param project_relative Path of the effect inside the project, using '/'.
+    /// @param game Open scene whose project supplies the effect.
+    /// @return True if the effect loaded.
+    bool load(std::string_view project_relative, const GameScene &game);
     /// Prepare immutable art/descriptor/audio once for many independent players.
     /// No playback is triggered while preparing transactional scene assets.
     static std::shared_ptr<const VfxAsset> prepare(std::string_view path,
@@ -60,6 +65,8 @@ namespace sdk {
     /// Does not advance clocks, emit particles, or fire cues; stale times match update().
     bool playing_at(uint32_t now) const;
     std::string_view name() const;
+    /// @brief Reason for the most recent failure.
+    /// @return The message; empty after a successful call.
     const std::string &last_error() const { return last_error_; }
 
   private:

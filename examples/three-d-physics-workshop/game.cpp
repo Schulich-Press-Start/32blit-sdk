@@ -2,8 +2,6 @@
 #include "physics_3d_components.hpp"
 #include "scene.hpp"
 
-#include <cstdio>
-
 using namespace blit;
 
 namespace {
@@ -13,51 +11,38 @@ namespace {
   sdk::Entity ball;
   bool ready = false;
   bool reset_failed = false;
-  sdk::Error3D reported_render_error = sdk::Error3D::None;
 
   // Reload replaces entity generations. Bind again only after a committed load.
   void bind_scene() {
     ball = game.world.find("jump_ball");
     reset_failed = false;
-    reported_render_error = sdk::Error3D::None;
-  }
-
-  void report_load_error() {
-    if (const auto *error = game.last_error())
-      std::fprintf(stderr, "Physics Workshop: %s:%u: %s\n",
-                   error->file, unsigned(error->line), error->message);
   }
 }
 
 void init() {
-  width=sdk::Renderer3D::render_width();height=sdk::Renderer3D::render_height();
-  if(!set_screen_mode(ScreenMode::hires,PixelFormat::RGB565,Size(width,height))) {
-    std::fprintf(stderr,"Physics Workshop: RGB565 screen setup failed\n");return;
-  }
+  width = sdk::Renderer3D::render_width();
+  height = sdk::Renderer3D::render_height();
+  if (!sdk::set_screen_mode_3d()) return;
   static sdk::GameScene3D scene(game);
   view = &scene;
   ready = game.open(bind_scene);
-  if (!ready) report_load_error();
 }
 
 void update(uint32_t time) {
-  if (sdk::button_pressed(Button::MENU) || sdk::button_pressed(Button::B)) {
+  if (button_just_pressed(Button::MENU) || button_just_pressed(Button::B)) {
     // A failed reload deliberately preserves the last playable scene and handles.
     if (game.open(bind_scene)) ready = true;
-    else {
-      reset_failed = true;
-      report_load_error();
-    }
+    else reset_failed = true;
     return;
   }
   if (!ready) return;
-  if (sdk::button_pressed(Button::A)) {
+  if (button_just_pressed(Button::A)) {
     if (auto *velocity = game.world.get<sdk::Velocity3D>(ball))
       velocity->y += 6.5f;
   }
   // GameScene3D owns the same pause-aware 10-ms simulation clock as editor Play.
   // Render consumes the published pose; it never advances bodies or ropes.
-  view->update(time);
+  game.update(time);
 }
 
 void render(uint32_t time) {
@@ -67,17 +52,7 @@ void render(uint32_t time) {
     game.draw(time);
     return;
   }
-  sdk::Error3D error = sdk::Error3D::None;
-  if (!view->render(screen, error)) {
-    if (error != reported_render_error) {
-      std::fprintf(stderr, "Physics Workshop render: %s\n", sdk::error_text(error));
-      reported_render_error = error;
-    }
-    screen.pen = Pen(255, 178, 127);
-    screen.text(sdk::error_text(error), minimal_font, Point(8, 116));
-  } else {
-    reported_render_error = sdk::Error3D::None;
-  }
+  view->render_or_report(screen, Point(8, 116));
   screen.pen = Pen(17, 23, 34);
   screen.rectangle(Rect(0, 0, width, 25));
   screen.rectangle(Rect(0, height - 16, width, 16));

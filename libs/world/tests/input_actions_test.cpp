@@ -1,5 +1,7 @@
 #include "input_actions.hpp"
 #include "../../../32blit-sdl/ActionInput.hpp"
+#include "engine/api.hpp"
+#include "engine/api_private.hpp"
 
 #include <SDL_gamecontroller.h>
 #include "../../../32blit-sdl/Renderer.hpp"
@@ -17,6 +19,7 @@ namespace {
   protected:
     void SetUp() override {
       snapshot = {};
+      blit::buttons = 0;
       std::filesystem::remove(path);
     }
     void TearDown() override { std::filesystem::remove(path); }
@@ -33,9 +36,21 @@ namespace {
   };
 }
 
-// This test links the mapping but does not start the SDL game loop.
+// This test links the mapping but does not start the SDL game loop, so it supplies
+// the key/pad snapshot and the engine's API data itself.
+namespace {
+  void print_log_line(const char *line) { std::fputs(line, stderr); }
+  const blit::APIConst test_api = [] {
+    blit::APIConst value{};
+    value.debug = print_log_line;
+    return value;
+  }();
+  blit::APIData test_api_data;
+}
 namespace blit {
   const ActionInput &action_input() { return snapshot; }
+  const APIConst &api = test_api;
+  APIData &api_data = test_api_data;
 }
 
 TEST_F(NamedInput, CombinesKeyboardAndGamepadStateBeforeComputingEdges) {
@@ -83,6 +98,41 @@ TEST_F(NamedInput, CombinesKeyboardAndGamepadStateBeforeComputingEdges) {
   EXPECT_TRUE(input.released(jump));
   input.update();
   EXPECT_FALSE(input.released(jump));
+}
+
+TEST_F(NamedInput, WithoutBindingsAnActionFollowsItsFallbackButtonEdges) {
+  const auto jump = input.action("jump", blit::Button::A);
+  input.update();
+  EXPECT_FALSE(input.down(jump));
+
+  blit::buttons = blit::Button::A | blit::Button::B;
+  input.update();
+  EXPECT_TRUE(input.down(jump));
+  EXPECT_TRUE(input.pressed(jump));
+  input.update();
+  EXPECT_TRUE(input.down(jump));
+  EXPECT_FALSE(input.pressed(jump));
+
+  blit::buttons = blit::Button::B;
+  input.update();
+  EXPECT_FALSE(input.down(jump));
+  EXPECT_TRUE(input.released(jump));
+}
+
+TEST_F(NamedInput, ABindingFileReplacesTheFallbackOnlyForActionsItBinds) {
+  const auto jump = input.action("jump", blit::Button::A);
+  const auto menu = input.action("menu", blit::Button::MENU);
+  ASSERT_NO_FATAL_FAILURE(write("jump keyboard Space\n"));
+  ASSERT_TRUE(input.load(path));
+
+  blit::buttons = blit::Button::A | blit::Button::MENU;
+  input.update();
+  EXPECT_FALSE(input.down(jump));
+  EXPECT_TRUE(input.pressed(menu));
+
+  snapshot.keys[SDL_SCANCODE_SPACE] = true;
+  input.update();
+  EXPECT_TRUE(input.pressed(jump));
 }
 
 TEST_F(NamedInput, ReplacesBindingsOnlyAfterReadingAWholeValidFile) {

@@ -15,11 +15,12 @@ namespace sdk {
   SDK_COMPONENT(Name, value);
   SDK_COMPONENT(Transform2D, x, y, rotation);
   SDK_COMPONENT(BoxCollider2D, offset_x, offset_y, width, height, category);
-  SDK_COMPONENT(Sprite, asset, clip, offset_x, offset_y, layer, flip_x, clip_bottom);
+  SDK_COMPONENT(Sprite, asset, clip, offset_x, offset_y, layer, flip_x, clip_bottom, visible);
   SDK_COMPONENT(Camera2D, clamp_to_map, follow);
   SDK_COMPONENT(ScreenUi, asset, layer, dim, visible, interactive, modal, menu_toggles);
   SDK_COMPONENT(ParticleEmitter2D, asset, layer, seed, emitting);
   SDK_COMPONENT(Vfx2D, asset, layer, playing);
+  SDK_COMPONENT(Door, scene, arrival);
 
   namespace {
     const ComponentInfo *registry[max_components];

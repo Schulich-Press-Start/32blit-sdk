@@ -44,6 +44,11 @@ target_link_libraries(blit_linux_tests PRIVATE BlitEngine GTest::gtest_main)
 include(GoogleTest)
 gtest_discover_tests(blit_linux_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
 
+# InputActions as every non-SDL port builds it: fallback buttons only.
+add_executable(blit_linux_input_actions_tests input_actions_test.cpp)
+target_link_libraries(blit_linux_input_actions_tests PRIVATE BlitEngine GTest::gtest_main)
+gtest_discover_tests(blit_linux_input_actions_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
 # Exercise real wait-selection code without opening a display or sleeping.
 add_executable(blit_framebuffer_wait_tests framebuffer_wait_test.cpp ../framebuffer_wait.cpp)
 target_include_directories(blit_framebuffer_wait_tests PRIVATE ..)

@@ -1,8 +1,7 @@
 #include "game_scene.hpp"
-#include "door.hpp"
-#include "overlap_tracker.hpp"
+#include "door_tracker.hpp"
 #include "grid_navigation.hpp"
-#include "grid_step.hpp"
+#include "grid_walker.hpp"
 #include "ui_screen.hpp"
 #include "audio_cues.hpp"
 #include "progress_store.hpp"
@@ -11,17 +10,15 @@
 
 #include <cstdio>
 #include <cmath>
-#include <filesystem>
-#ifdef GARDEN_ACTION_BINDINGS
 #include "input_actions.hpp"
-#endif
 
 using namespace blit;
 
 namespace {
   sdk::GameScene game;
-  sdk::OverlapTracker contacts(game.world);
+  sdk::DoorTracker doors(game.world);
   sdk::GridNavigation navigation;
+  sdk::GridWalker walker;
   sdk::UiScreen pause_menu;
   sdk::AudioCues menu_audio;
   sdk::DialogueBox guide_dialogue;
@@ -32,8 +29,10 @@ namespace {
   constexpr char evening_sprite[] = "assets/sprite/gardener_evening";
 
   void apply_coat() {
-    if (auto *sprite = game.world.get<sdk::Sprite>(game.world.find("player")))
-      std::snprintf(sprite->asset, sizeof(sprite->asset), "%s", evening_coat ? evening_sprite : day_sprite);
+    sdk::Sprite *sprite = game.world.get<sdk::Sprite>(game.world.find("player"));
+    if (!sprite) return;
+    if (evening_coat) sdk::set_text(sprite->asset, evening_sprite);
+    else sdk::set_text(sprite->asset, day_sprite);
   }
   bool audio_ready = false;
   const char *progress_notice = nullptr;
@@ -46,21 +45,18 @@ namespace {
   };
 
   bool restore_checkpoint() {
-    std::string payload, error;
-    switch (sdk::read_progress(progress_file, 64, payload, error)) {
+    sdk::SaveRecord record("garden-walk", 1);
+    switch (sdk::read_record(progress_file, record)) {
       case sdk::ProgressReadResult::missing:
         progress_notice = "NO CHECKPOINT SAVED";
         return false;
       case sdk::ProgressReadResult::error:
-        std::fprintf(stderr, "Garden Walk progress: %s\n", error.c_str());
         progress_notice = "COULD NOT READ CHECKPOINT";
         return false;
       case sdk::ProgressReadResult::loaded: break;
     }
-    constexpr std::string_view version = "garden-walk 1\n";
     for (const auto &checkpoint : checkpoints) {
-      if (payload.compare(0, version.size(), version) != 0 ||
-          std::string_view(payload).substr(version.size()) != checkpoint.id) continue;
+      if (record.text("checkpoint") != checkpoint.id) continue;
       if (game.travel(checkpoint.scene, "player", checkpoint.arrival)) {
         progress_notice = "CHECKPOINT RESTORED";
         return true;
@@ -75,13 +71,10 @@ namespace {
   void save_checkpoint() {
     for (const auto &checkpoint : checkpoints) {
       if (!game.position(checkpoint.arrival)) continue;
-      std::string error;
-      if (sdk::write_progress(progress_file, std::string("garden-walk 1\n") + checkpoint.id, error))
-        progress_notice = "CHECKPOINT SAVED";
-      else {
-        std::fprintf(stderr, "Garden Walk progress: %s\n", error.c_str());
-        progress_notice = "COULD NOT SAVE CHECKPOINT";
-      }
+      sdk::SaveRecord record("garden-walk", 1);
+      record.set("checkpoint", checkpoint.id);
+      if (sdk::write_record(progress_file, record)) progress_notice = "CHECKPOINT SAVED";
+      else progress_notice = "COULD NOT SAVE CHECKPOINT";
       return;
     }
     progress_notice = "NO CHECKPOINT IN THIS SCENE";
@@ -92,70 +85,34 @@ namespace {
   bool ready = false;
   constexpr int width = 320;
   constexpr int height = 240;
-  // One tile per step, like an overworld: 16 pixels in 200ms.
-  constexpr int step_ms = 200;
-  constexpr int update_ms = 10;
-  sdk::GridStepState stepping;
-  // A warp lands the player next to the return door, so a direction held through the
-  // warp must be released before it can step back onto that door.
-  bool door_latch = false;
   constexpr auto door_mask = sdk::collision_bit(1); // Door in blit-project.json.
 
-  // Only configured doors count as targets for this game's contact rule.
-  bool is_door(sdk::Entity entity) {
-    const Door *door = game.world.get<Door>(entity);
-    return door && door->scene[0] && door->arrival[0];
-  }
-
-  // Sample arrivals as a baseline so spawning inside a door does not send the player back.
-  void prime_doors() {
-    contacts.reset();
+  // Runs after every load: snap the player to its tile and take a fresh door baseline,
+  // so arriving inside a door does not send the player straight back.
+  void on_scene_loaded() {
     guide_dialogue.close();
     fountain_pop.stop();
     apply_coat();
-    const int tile = game.tile_size();
-    const Size map = game.map_size();
-    navigation.resize(tile ? map.w / tile : 0, tile ? map.h / tile : 0);
+    const Size cells = game.map_cells();
+    navigation.resize(cells.w, cells.h);
     requested_route = false;
-    auto *player = game.position("player");
-    const auto *collider = game.collider("player");
-    if (player && collider) sdk::grid_place(stepping, *player, *collider, tile);
-    contacts.update(game.world.find("player"), door_mask, is_door);
+    walker.place(game, "player");
+    doors.reset("player", door_mask);
   }
 
-  // Garden Walk chooses to travel on entry, after the SDK has finished querying.
-  void enter_door(sdk::Entity player) {
-    sdk::Entity entered;
-    for (const auto &event : contacts.update(player, door_mask, is_door)) {
-      if (event.phase == sdk::OverlapPhase::Enter) {
-        entered = event.other;
-        break;
-      }
-    }
-    const Door *door = game.world.get<Door>(entered);
-    if (door && game.travel(door->scene, "player", door->arrival)) door_latch = true;
-  }
   // Search only on request. The tilemap tells us which cells are walkable.
   void find_fountain_route(const sdk::Transform2D &player) {
-    const auto *fountain = game.position("fountain");
-    const int tile = game.tile_size();
-    const Size map = game.map_size();
-    if (!fountain || !tile) return;
-    const auto cell = [&](const sdk::Transform2D &position) -> sdk::RouteCell {
-      if (!(position.x >= 0 && position.y >= 0 && position.x < map.w && position.y < map.h)) return {-1, -1};
-      return {int(position.x / tile), int(position.y / tile)};
-    };
-    navigation.find(cell(player), cell(*fountain), [](sdk::RouteCell p) {
-      return !game.tile_has_property(Point(p.x, p.y), "solid");
-    });
+    const sdk::Transform2D *fountain = game.position("fountain");
+    if (!fountain) return;
+    game.find_route(navigation, game.cell_at(player), game.cell_at(*fountain));
     requested_route = true;
   }
 
   const sdk::Transform2D *nearby(const sdk::Transform2D &player, const char *name) {
-    const auto *target = game.position(name);
+    const sdk::Transform2D *target = game.position(name);
     const int range = game.tile_size();
-    return target && std::abs(player.x - target->x) <= range && std::abs(player.y - target->y) <= range
-      ? target : nullptr;
+    if (!target || std::abs(player.x - target->x) > range || std::abs(player.y - target->y) > range) return nullptr;
+    return target;
   }
 
   void open_guide() {
@@ -166,98 +123,69 @@ namespace {
     }
     evening_coat = !evening_coat;
     apply_coat();
+    const char *coat_page = "Back to your green coat. Follow the path west to the garden.";
+    if (evening_coat) coat_page = "Try this blue coat. Your trail continues west to the garden.";
     guide_dialogue.open({16, 180, 288, 40}, minimal_font, {
       "Welcome to the meadow! The ford is walkable, but the low hedge blocks your path.",
       clock_page,
-      evening_coat ? "Try this blue coat. Your trail continues west to the garden." : "Back to your green coat. Follow the path west to the garden."
+      coat_page
     });
-  }
-
-  Point adjacent_cell(Point cell, sdk::StepDirection direction) {
-    switch (direction) {
-      case sdk::StepDirection::left: return {cell.x - 1, cell.y};
-      case sdk::StepDirection::right: return {cell.x + 1, cell.y};
-      case sdk::StepDirection::up: return {cell.x, cell.y - 1};
-      case sdk::StepDirection::down: return {cell.x, cell.y + 1};
-      default: return cell;
-    }
   }
 
   // The route is world-space debug art; the instruction bar remains screen-space.
   void draw_route(Point origin) {
-    const int tile = game.tile_size();
-    const auto &path = navigation.path();
     screen.pen = Pen(255, 218, 107);
-    for (const auto p : path)
-      screen.circle(Point(p.x * tile + tile / 2, p.y * tile + tile / 2) - origin, 2);
+    for (const Point cell : navigation.path())
+      screen.circle(game.cell_center(cell) - origin, 2);
   }
 }
 
-// Raw logical controls are the fallback when the desktop bindings cannot load.
+// Named actions read their default button unless assets/input.bindings remaps them.
 namespace {
   enum Action { Left, Right, Up, Down, Route, Pause, Accept, Back, ActionCount };
-  constexpr Button default_buttons[]{Button::DPAD_LEFT, Button::DPAD_RIGHT, Button::DPAD_UP, Button::DPAD_DOWN,
-                                     Button::A, Button::MENU, Button::A, Button::B};
-#ifdef GARDEN_ACTION_BINDINGS
+  struct NamedAction { const char *name; Button fallback; };
+  constexpr NamedAction named_actions[ActionCount]{
+    {"move_left", Button::DPAD_LEFT}, {"move_right", Button::DPAD_RIGHT}, {"move_up", Button::DPAD_UP},
+    {"move_down", Button::DPAD_DOWN}, {"route", Button::A}, {"menu", Button::MENU},
+    {"ui_accept", Button::A}, {"ui_back", Button::B}};
   sdk::InputActions input;
   sdk::InputActions::Handle actions[ActionCount];
-  bool custom_input = false;
-#endif
 
-  bool action_down(Action action) {
-#ifdef GARDEN_ACTION_BINDINGS
-    if (custom_input) return input.down(actions[action]);
-#endif
-    return sdk::button_down(default_buttons[action]);
-  }
-
-  bool action_pressed(Action action) {
-#ifdef GARDEN_ACTION_BINDINGS
-    if (custom_input) return input.pressed(actions[action]);
-#endif
-    return sdk::button_pressed(default_buttons[action]);
-  }
+  bool action_down(Action action) { return input.down(actions[action]); }
+  bool action_pressed(Action action) { return input.pressed(actions[action]); }
 
   // One direction per step. Left/right wins a diagonal press, matching the menu.
-  sdk::StepDirection requested_direction() {
-    if (action_down(Left)) return sdk::StepDirection::left;
-    if (action_down(Right)) return sdk::StepDirection::right;
-    if (action_down(Up)) return sdk::StepDirection::up;
-    if (action_down(Down)) return sdk::StepDirection::down;
-    return sdk::StepDirection::none;
+  Direction requested_direction() {
+    if (action_down(Left)) return Direction::left;
+    if (action_down(Right)) return Direction::right;
+    if (action_down(Up)) return Direction::up;
+    if (action_down(Down)) return Direction::down;
+    return Direction::none;
   }
 }
 
 // Open the authored garden and select the game's screen size.
 void init() {
   set_screen_mode(ScreenMode::hires, Size(width, height));
-  static sdk::ComponentPool<Door> doors(game.world, game.world.capacity());
-  ready = game.open(prime_doors);
+  // A warp lands the player next to the return door, so a direction held through the
+  // warp must be released before it can step back onto that door.
+  walker.hold_until_released = true;
+  ready = game.open(on_scene_loaded);
   if (ready) {
-    pause_available = pause_menu.load(game.project_asset_path("assets/pause.ui.json"),
-                                     std::filesystem::u8path(game.project_asset_path(".")));
+    pause_available = pause_menu.load("assets/pause.ui.json", game);
     audio_ready = menu_audio.load("assets/menu.audio.json", game);
-    if (!audio_ready) std::fprintf(stderr, "Garden Walk audio: %s\n", menu_audio.last_error().c_str());
-    if (!fountain_pop.load("assets/vfx/fountain-pop.vfx.json", game))
-      std::fprintf(stderr, "Garden Walk fountain: %s\n", fountain_pop.last_error().c_str());
-    for(const auto &checkpoint : checkpoints)
-      if(!game.preload_scene(checkpoint.scene))
-        std::fprintf(stderr, "Garden Walk preload: %s\n", checkpoint.scene);
+    fountain_pop.load("assets/vfx/fountain-pop.vfx.json", game);
+    for (const auto &checkpoint : checkpoints) game.preload_scene(checkpoint.scene);
   }
-#ifdef GARDEN_ACTION_BINDINGS
-  if (ready) {
-    const char *names[]{"move_left", "move_right", "move_up", "move_down", "route", "menu", "ui_accept", "ui_back"};
-    for (int i = 0; i < ActionCount; ++i) actions[i] = input.action(names[i]);
-    custom_input = input.load(game.project_asset_path("assets/input.bindings"));
-  }
-#endif
+  for (int i = 0; i < ActionCount; ++i) actions[i] = input.action(named_actions[i].name, named_actions[i].fallback);
+  if (ready) input.load(game.project_asset_path("assets/input.bindings"));
 }
 
 // Walk one tile at a time; a held direction keeps going, a blocked direction turns in place.
 void update(uint32_t time) {
-#ifdef GARDEN_ACTION_BINDINGS
-  if (custom_input) input.update();
-#endif
+  input.update();
+  const sdk::GameSceneUpdate frame = game.update(time);
+  if (frame.paused || frame.effects_error) return;
   fountain_pop.update(time);
   if (guide_dialogue.active()) {
     if (action_pressed(Accept)) guide_dialogue.advance();
@@ -298,55 +226,22 @@ void update(uint32_t time) {
     return;
   }
 
-  const sdk::Entity entity = game.world.find("player");
-  sdk::Transform2D *player = game.world.get<sdk::Transform2D>(entity);
-  const sdk::BoxCollider2D *shape = game.world.get<sdk::BoxCollider2D>(entity);
-  if (!player || !shape) {
-    contacts.update(entity, door_mask, is_door);
-    return;
+  walker.update(game, "player", requested_direction());
+  // A seam crossing reloads the world, so look the player up afterwards.
+  sdk::Transform2D *player = game.position("player");
+  if (!player) return;
+  if (sdk::Sprite *sprite = game.world.get<sdk::Sprite>(game.world.find("player"))) {
+    if (walker.state.facing == Direction::left) sprite->flip_x = true;
+    if (walker.state.facing == Direction::right) sprite->flip_x = false;
   }
-
-  const int tile = game.tile_size();
-  const Size map = game.map_size();
-  sdk::StepDirection requested = requested_direction();
-  if (door_latch) {
-    if (requested == sdk::StepDirection::none) door_latch = false;
-    else requested = sdk::StepDirection::none;
-  }
-  const auto outside = [&](Point cell) { return tile && (cell.x < 0 || cell.y < 0 || cell.x >= map.w / tile || cell.y >= map.h / tile); };
-  const auto previous_cell = stepping.cell;
-  if (tile && stepping.moving == sdk::StepDirection::none && requested != sdk::StepDirection::none) {
-    const auto next = adjacent_cell(previous_cell, requested);
-    if (outside(next)) {
-      const auto target = sdk::grid_box_origin(next, tile, *shape);
-      if (game.can_cross_map("player", {int(target.x), int(target.y)})) {
-        stepping.destination = next;
-        stepping.facing = stepping.moving = requested;
-        stepping.elapsed_ms = 0;
-      }
-    }
-  }
-  const auto step = grid_step(stepping, *player, *shape, requested, tile, step_ms,
-            tile ? map.w / tile : 0, tile ? map.h / tile : 0,
-            [](Point cell) { return !game.tile_has_property(cell, "solid"); }, update_ms);
-  if (step.finished && outside(stepping.cell)) {
-    if (game.cross_map("player", {int(player->x), int(player->y)})) return;
-    const auto origin = sdk::grid_box_origin(previous_cell, tile, *shape);
-    player->x = origin.x;
-    player->y = origin.y;
-    sdk::grid_place(stepping, *player, *shape, tile);
-  }
-  if (auto *sprite = game.world.get<sdk::Sprite>(entity)) {
-    if (stepping.facing == sdk::StepDirection::left) sprite->flip_x = true;
-    if (stepping.facing == sdk::StepDirection::right) sprite->flip_x = false;
-  }
-  if (stepping.moving == sdk::StepDirection::none && (action_pressed(Accept) || action_pressed(Route))) {
+  if (walker.state.moving == Direction::none && (action_pressed(Accept) || action_pressed(Route))) {
     if (nearby(*player, "guide")) { open_guide(); return; }
     if (const auto *fountain = nearby(*player, "fountain"))
       fountain_pop.start(time, {int(fountain->x), int(fountain->y)});
   }
   if (action_pressed(Route)) find_fountain_route(*player);
-  enter_door(entity);
+  // Garden Walk chooses to travel on entry, after the SDK has finished querying.
+  if (const sdk::Door *door = doors.entered()) game.travel(door->scene, "player", door->arrival);
 }
 
 // Scroll the whole scene, then draw a HUD in fixed screen coordinates.

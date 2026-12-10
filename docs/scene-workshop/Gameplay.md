@@ -97,24 +97,17 @@ sdk::GameScene game;
 
 constexpr float court_top = 24.0f;
 constexpr float court_bottom = 216.0f;
-constexpr float tick_seconds = 0.010f; // update() runs every 10 ms.
+constexpr float tick_seconds = update_interval_ms / 1000.0f; // update() runs every 10 ms.
 ```
 
-**What changed:** The movement code now has two court limits (`24` and `216` pixels) and a time step (`0.010` seconds). `<algorithm>` makes `std::clamp` available to keep a value between two limits. These declarations don’t move anything yet.
+**What changed:** The movement code now has two court limits (`24` and `216` pixels) and a time step: `update_interval_ms` is the 10 ms between updates, so `tick_seconds` is `0.010` seconds. `<algorithm>` makes `std::clamp` available to keep a value between two limits. These declarations don’t move anything yet.
 
 **2. Insert four functions.** Find `void init() {`. Paste the following block above its `// Open the starting scene…` comment, after the `tick_seconds` declaration. Keep `init()` and its comment together.
 
 ```cpp
 // Return -1 for up, +1 for down, or 0 when the inputs cancel.
 int player_direction() {
-  int direction = 0;
-  if (sdk::button_down(Button::DPAD_UP)) {
-    direction -= 1;
-  }
-  if (sdk::button_down(Button::DPAD_DOWN)) {
-    direction += 1;
-  }
-  return direction;
+  return held_dpad().y;
 }
 
 // Check that the collision box has a usable size and fits between the rails.
@@ -140,7 +133,7 @@ void move_player() {
 }
 ```
 
-**What changed:** `player_direction()` returns −1 for Up, +1 for Down, and 0 when neither or both are held. `move_player()` finds the actor named `player` and checks its collision box. `move_paddle()` then changes that actor’s `y` position by at most 1.7 pixels per tick (`170 × 0.010`), keeping the whole box inside the court. These functions are defined now, but nothing calls `move_player()` yet.
+**What changed:** `player_direction()` returns −1 for Up, +1 for Down, and 0 when neither or both are held: `held_dpad()` reads the held D-pad as one step per axis, with right and down positive. `move_player()` finds the actor named `player` and checks its collision box. `move_paddle()` then changes that actor’s `y` position by at most 1.7 pixels per tick (`170 × 0.010`), keeping the whole box inside the court. These functions are defined now, but nothing calls `move_player()` yet.
 
 **3. Replace the empty update.** In `My Game/game.cpp`, just below `init()`, find this exact two-line block from checkpoint 2:
 
@@ -198,7 +191,7 @@ Find `void init() {`. Insert both functions below above its comment, after the c
 ```cpp
 // Start a waiting rally with a practice shot toward the lower left.
 void serve() {
-  if (waiting && sdk::button_pressed(Button::A)) {
+  if (waiting && button_just_pressed(Button::A)) {
     vx = -ball_speed;
     vy = 140.0f; // This practice serve reaches the bottom wall before the left goal.
     waiting = false;
@@ -481,7 +474,7 @@ sdk::GameScene game;
 
 constexpr float court_top = 24.0f;
 constexpr float court_bottom = 216.0f;
-constexpr float tick_seconds = 0.010f; // update() runs every 10 ms.
+constexpr float tick_seconds = update_interval_ms / 1000.0f; // update() runs every 10 ms.
 constexpr float ball_speed = 190.0f;
 
 float vx = 0.0f;
@@ -527,7 +520,7 @@ Find `void serve() {`, which currently sets `vx = -ball_speed;`. Replace this fu
 ```cpp
 // Launch the next serve using the last goal and total points to choose its direction.
 void serve() {
-  if (waiting && sdk::button_pressed(Button::A)) {
+  if (waiting && button_just_pressed(Button::A)) {
     vx = serve_direction * ball_speed;
     const unsigned int points_played = player_score + cpu_score;
     if (points_played % 2 == 0) {
@@ -551,12 +544,8 @@ void update_paddles(Transform2D &ball, const sdk::Box &before, const sdk::Box &n
   bool hit = false;
 
   // Read the current components each tick: role, speed and even the actors can change live.
-  for (uint16_t slot = 0; slot < game.world.capacity(); ++slot) {
-    const sdk::Entity actor = game.world.entity_at(slot);
+  for (sdk::Entity actor = game.world.first_with<PaddleDrive>(); actor; actor = game.world.next_with<PaddleDrive>(actor)) {
     const PaddleDrive *drive = game.world.get<PaddleDrive>(actor);
-    if (!drive) {
-      continue;
-    }
     Transform2D *position = game.world.get<Transform2D>(actor);
     const BoxCollider2D *box = game.world.get<BoxCollider2D>(actor);
     if (!position || !box || !fits_court(*box)) {
@@ -578,7 +567,7 @@ void update_paddles(Transform2D &ball, const sdk::Box &before, const sdk::Box &n
 }
 ```
 
-**What changed:** The loop now looks for `PaddleDrive` on scene actors instead of looking up two names in a table. An actor with that component, a position and a usable box moves according to its own `speed` and `computer` settings. A paddle sprite without `PaddleDrive` will still be drawn, but this loop won’t move it or bounce the ball off it.
+**What changed:** The loop now visits every actor that has a `PaddleDrive` (`first_with` finds the first one, `next_with` the one after it) instead of looking up two names in a table. An actor with that component, a position and a usable box moves according to its own `speed` and `computer` settings. A paddle sprite without `PaddleDrive` will still be drawn, but this loop won’t move it or bounce the ball off it.
 
 Insert `check_goal()` above the comment for `void init() {`, after the closing `}` of the new `update_paddles()`:
 
@@ -626,7 +615,7 @@ void update(uint32_t) {
     return;
   }
 
-  if (sdk::button_pressed(Button::B)) {
+  if (button_just_pressed(Button::B)) {
     *ball = serve_position;
     reset_match();
     return;

@@ -34,7 +34,7 @@ inline uint16_t read_scene_metadata(nlohmann::json &registry, SceneMetadataTypes
     if(!registry.is_object() || registry.at("version") != 1) throw std::runtime_error("Unsupported component registry version.");
     auto &components = registry.at("components");
     if(!components.is_object() || components.size() > types.size()) throw std::runtime_error("Invalid component registry.");
-    for(const char *name : {"Camera2D", "ScreenUi", "Vfx2D", "ParticleEmitter2D", "Transform3D", "Parent3D", "Sprite3D", "Ui3D", "MeshRenderer3D", "Camera3D", "Light3D", "Motion3D",
+    for(const char *name : {"Camera2D", "ScreenUi", "Vfx2D", "ParticleEmitter2D", "Door", "Transform3D", "Parent3D", "Sprite3D", "Ui3D", "MeshRenderer3D", "Camera3D", "Light3D", "Motion3D",
                             "RigidBody3D", "Collider3D", "Velocity3D", "Joint3D", "Rope3D", "BuoyancyZone3D"}) {
         if(components.contains(name)) continue;
         if(const auto *native = sdk::find_component(name)) {
@@ -47,7 +47,7 @@ inline uint16_t read_scene_metadata(nlohmann::json &registry, SceneMetadataTypes
     }
     // Native built-ins gain optional fields without requiring each 2D project's
     // custom exporter to compile the complete 3D runtime first.
-    for(const char *name : {"MeshRenderer3D", "Light3D", "Sprite3D"}) {
+    for(const char *name : {"Sprite", "MeshRenderer3D", "Light3D", "Sprite3D"}) {
         auto component = components.find(name);
         const auto *native = sdk::find_component(name);
         if(component == components.end() || !component->is_object() || !native) continue;
@@ -59,8 +59,6 @@ inline uint16_t read_scene_metadata(nlohmann::json &registry, SceneMetadataTypes
     if(const auto sprite = components.find("Sprite"); sprite != components.end() && sprite->is_object()) {
         if(const auto asset = sprite->find("asset"); asset != sprite->end() && *asset == "string")
             *asset = sdk::field_type_name(sdk::FieldType::Path);
-        if(!sprite->contains("layer")) (*sprite)["layer"] = sdk::field_type_name(sdk::FieldType::Int32);
-        if(!sprite->contains("flip_x")) (*sprite)["flip_x"] = sdk::field_type_name(sdk::FieldType::Bool);
     }
     if(const auto collider = components.find("BoxCollider2D"); collider != components.end() &&
        collider->is_object() && !collider->contains("category"))

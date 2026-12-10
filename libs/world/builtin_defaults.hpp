@@ -16,6 +16,7 @@ namespace sdk {
     static constexpr ScreenUi screen_ui{};
     static constexpr ParticleEmitter2D particles{};
     static constexpr Vfx2D vfx{};
+    static constexpr Door door{};
     static constexpr Transform3D transform3d{};
     static constexpr MeshRenderer3D mesh3d{};
     static constexpr Camera3D camera3d{};
@@ -38,6 +39,7 @@ namespace sdk {
     if(&info == component_info<ScreenUi>()) return &screen_ui;
     if(&info == component_info<ParticleEmitter2D>()) return &particles;
     if(&info == component_info<Vfx2D>()) return &vfx;
+    if(&info == component_info<Door>()) return &door;
     if(&info == component_info<Transform3D>()) return &transform3d;
     if(&info == component_info<MeshRenderer3D>()) return &mesh3d;
     if(&info == component_info<Camera3D>()) return &camera3d;

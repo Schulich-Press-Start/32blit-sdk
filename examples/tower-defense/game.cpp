@@ -15,7 +15,7 @@ namespace {
   constexpr int cell_count = columns * rows;
   constexpr Point start_cursor(3, 4);
 
-  constexpr int ticks_per_second = 100; // 32blit calls update every 10 ms.
+  constexpr int ticks_per_second = int(1000 / update_interval_ms);
   constexpr int setup_ticks = 5 * ticks_per_second;
   constexpr int spawn_gap = 90;
   constexpr int shot_gap = 40;
@@ -55,19 +55,21 @@ namespace {
   int defeated = 0;
   int spawn_in = 0;
 
-  // Keep cursor moves inside the authored map.
-  bool in_map(Point cell) {
-    return cell.x >= 0 && cell.x < columns && cell.y >= 0 && cell.y < rows;
-  }
+  // The authored map, in cells; cursor moves stay inside it.
+  const Rect grid(0, 0, columns, rows);
 
   // Store the cell grid in row-major order.
   int cell_index(Point cell) {
     return cell.y * columns + cell.x;
   }
 
-  // Translate a grid cell into its center in world pixels.
-  Point cell_center(Point cell) {
-    return Point(cell.x * tile + tile / 2, cell.y * tile + tile / 2);
+  // trace_route asks about each cell, then hands back the lane from spawn to goal.
+  bool is_path_cell(Point cell) {
+    return cells[cell_index(cell)] == Cell::path;
+  }
+
+  void add_route_cell(Point cell) {
+    route[route_size++] = cell;
   }
 
   // Classify tiles for placement, then trace the authored lane for the wave.
@@ -85,7 +87,7 @@ namespace {
       }
     }
 
-    sdk::RouteCell spawn, goal;
+    Point spawn, goal;
     const auto *spawn_marker = game.position("spawn");
     if (!spawn_marker) return {"Spawn needs a Transform2D."};
     if (!sdk::centered_route_cell(columns, rows, tile, spawn_marker->x, spawn_marker->y, spawn))
@@ -95,9 +97,7 @@ namespace {
     if (!sdk::centered_route_cell(columns, rows, tile, goal_marker->x, goal_marker->y, goal))
       return {goal.x < 0 ? "Goal is outside the map." : "Center goal on a tile.", goal};
 
-    const auto issue = sdk::trace_route(columns, rows, spawn, goal,
-      [](sdk::RouteCell cell) { return cells[cell_index(Point(cell.x, cell.y))] == Cell::path; },
-      [](sdk::RouteCell cell) { route[route_size++] = Point(cell.x, cell.y); });
+    const auto issue = sdk::trace_route(columns, rows, spawn, goal, is_path_cell, add_route_cell);
     if (issue.message) route_size = 0;
     return issue;
   }
@@ -116,12 +116,8 @@ namespace {
 
   // A tap moves one cell and dismisses the last placement message.
   void move_cursor() {
-    Point next = cursor;
-    if (sdk::button_pressed(Button::DPAD_LEFT)) --next.x;
-    else if (sdk::button_pressed(Button::DPAD_RIGHT)) ++next.x;
-    else if (sdk::button_pressed(Button::DPAD_UP)) --next.y;
-    else if (sdk::button_pressed(Button::DPAD_DOWN)) ++next.y;
-    if (!in_map(next) || next == cursor) return;
+    const Point next = cursor + pressed_dpad();
+    if (!grid.contains(next) || next == cursor) return;
     cursor = next;
     placement_error = nullptr;
   }
@@ -131,7 +127,7 @@ namespace {
     const Cell kind = cells[cell_index(cursor)];
     if (kind == Cell::path) return "Cannot build on the path.";
     if (kind != Cell::buildable) return "This tile is not buildable.";
-    const Point center = cell_center(cursor);
+    const Point center = game.cell_center(cursor);
     for (int i = 0; i < tower_count; ++i) {
       if (towers[i].position == center) return "This tile already has a tower.";
     }
@@ -142,7 +138,7 @@ namespace {
   void place_tower() {
     placement_error = placement_problem();
     if (placement_error) return;
-    towers[tower_count++] = {cell_center(cursor), 0};
+    towers[tower_count++] = {game.cell_center(cursor), 0};
     if (round_state == Round::planning) round_state = Round::running;
   }
 
@@ -151,7 +147,7 @@ namespace {
     const int segment = distance / tile;
     const int offset = distance % tile;
     const Point direction = route[segment + 1] - route[segment];
-    return cell_center(route[segment]) + Point(direction.x * offset, direction.y * offset);
+    return game.cell_center(route[segment]) + Point(direction.x * offset, direction.y * offset);
   }
 
   // Hit the first living enemy in range, then wait before firing again.
@@ -176,7 +172,7 @@ namespace {
   // Advance one tick, losing a life on arrival or winning when the wave ends.
   void update_wave() {
     if (spawned < wave_size && --spawn_in == 0) {
-      enemies[spawned++] = {cell_center(route[0]), 0, enemy_health};
+      enemies[spawned++] = {game.cell_center(route[0]), 0, enemy_health};
       spawn_in = spawn_gap;
     }
 
@@ -225,16 +221,9 @@ namespace {
 
   // Outline the selected cell without covering the terrain or tower in it.
   void draw_cursor() {
-    const Point top_left(cursor.x * tile, cursor.y * tile);
-    const Point top_right = top_left + Point(tile - 1, 0);
-    const Point bottom_left = top_left + Point(0, tile - 1);
-    const Point bottom_right = top_left + Point(tile - 1, tile - 1);
-    screen.pen = Pen(222, 250, 255);
-    if (placement_problem()) screen.pen = Pen(255, 188, 90);
-    screen.line(top_left, top_right);
-    screen.line(top_right, bottom_right);
-    screen.line(bottom_right, bottom_left);
-    screen.line(bottom_left, top_left);
+    Pen pen(222, 250, 255);
+    if (placement_problem()) pen = Pen(255, 188, 90);
+    draw_outline(screen, Rect(cursor.x * tile, cursor.y * tile, tile, tile), pen);
   }
 
   // Keep controls, round status and diagnostics in the top two tile rows.
@@ -247,7 +236,7 @@ namespace {
       screen.pen = Pen(255, 188, 90);
       const auto cell = route_issue.cell;
       char title[48] = "Route error:";
-      if (in_map(Point(cell.x, cell.y)))
+      if (grid.contains(cell))
         std::snprintf(title, sizeof(title), "Route error at cell (%d, %d):", cell.x, cell.y);
       screen.text(title, minimal_font, Point(5, 12));
       screen.text(route_issue.message, minimal_font, Point(5, 22));
@@ -284,15 +273,17 @@ void init() {
 }
 
 // Restart on X, or handle the cursor and advance the active wave.
-void update(uint32_t) {
+void update(uint32_t time) {
+  const sdk::GameSceneUpdate frame = game.update(time);
+  if (frame.paused || frame.consumed) return;
   if (round_state == Round::invalid) return;
-  if (sdk::button_pressed(Button::B)) {
+  if (button_just_pressed(Button::B)) {
     restart_round();
     return;
   }
   if (round_state == Round::won || round_state == Round::lost) return;
   move_cursor();
-  if (sdk::button_pressed(Button::A)) place_tower();
+  if (button_just_pressed(Button::A)) place_tower();
   if (round_state == Round::running) update_wave();
 }
 

@@ -1594,7 +1594,7 @@ namespace editor {
 
     const auto &map = *tiles().map();
     const auto &objects = scene_.objects();
-    const auto endpoint = [&](std::string_view name, sdk::RouteCell &cell) -> const char * {
+    const auto endpoint = [&](std::string_view name, blit::Point &cell) -> const char * {
       const bool spawn = name == "spawn";
       const auto marker = std::find_if(markers_.begin(), markers_.end(), [&](const auto &marker) {
         return objects[marker.object].name == name;
@@ -1607,7 +1607,7 @@ namespace editor {
         return spawn ? "'spawn' is outside the map." : "'goal' is outside the map.";
       return spawn ? "Center 'spawn' on its tile." : "Center 'goal' on its tile.";
     };
-    sdk::RouteCell spawn{-1, -1}, goal{-1, -1};
+    blit::Point spawn{-1, -1}, goal{-1, -1};
     if(const auto *error = endpoint("spawn", spawn)) {
       route_issue_ = {error, spawn};
       return;
@@ -1617,13 +1617,13 @@ namespace editor {
       return;
     }
     const auto &property = map_->tile_properties.find("path")->second;
-    route_issue_ = sdk::trace_route(map.bounds.w, map.bounds.h, spawn, goal, [&](sdk::RouteCell cell) {
+    route_issue_ = sdk::trace_route(map.bounds.w, map.bounds.h, spawn, goal, [&](blit::Point cell) {
       for(const auto &entry : map.layers) {
         const auto id=entry.second.tile_at({cell.x+map.bounds.x,cell.y+map.bounds.y});
         if(id && property.test(id)) return true;
       }
       return false;
-    }, [&](sdk::RouteCell cell) {route_cells_.push_back({cell.x+map.bounds.x,cell.y+map.bounds.y});});
+    }, [&](blit::Point cell) {route_cells_.push_back({cell.x+map.bounds.x,cell.y+map.bounds.y});});
     if(route_issue_.message) route_cells_.clear();
     if(route_issue_.cell.x>=0 && route_issue_.cell.y>=0) {route_issue_.cell.x+=map.bounds.x;route_issue_.cell.y+=map.bounds.y;}
   }

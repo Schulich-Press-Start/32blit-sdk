@@ -3,8 +3,14 @@
 #include <cstdint>
 
 namespace blit {
+  /// @brief The highest render rate set_render_rate accepts, in frames per second.
+  constexpr uint16_t max_render_rate = 240;
+
+  /// @brief Choose how often the port renders.
   /// Rendering is independent of the engine's fixed 100 Hz updates. Ports may
   /// render less often when work or the display cannot sustain this target.
+  /// @param fps Frames per second, from 1 to max_render_rate.
+  /// @return false, leaving the rate unchanged, when fps is out of range.
   bool set_render_rate(uint16_t fps) noexcept;
   uint16_t render_rate() noexcept;
 

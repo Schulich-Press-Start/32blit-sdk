@@ -8,11 +8,10 @@ add_library(BlitHalSDL STATIC
 	Renderer.cpp
 	Audio.cpp
 	System.cpp
+	InputBindings.cpp
 )
 
 if(NOT EMSCRIPTEN AND NOT ANDROID)
-	target_sources(BlitHalSDL PRIVATE ../libs/world/input_actions.cpp)
-	target_include_directories(BlitHalSDL PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../libs/world>")
 	if(BLIT_WORLD_TESTS)
 		add_executable(blit_input_actions_tests ../libs/world/tests/input_actions_test.cpp)
 		target_link_libraries(blit_input_actions_tests PRIVATE BlitHalSDL GTest::gtest_main)
@@ -29,6 +28,10 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
 		add_executable(blit_render_timing_tests ../32blit/engine/render_timing_test.cpp)
 		target_link_libraries(blit_render_timing_tests PRIVATE BlitEngine GTest::gtest_main)
 		add_test(NAME Engine.RenderTiming COMMAND blit_render_timing_tests)
+
+		add_executable(blit_frame_tests ../32blit/graphics/frame_test.cpp)
+		target_link_libraries(blit_frame_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.DrawFrame COMMAND blit_frame_tests)
 
 		add_executable(blit_interpolation_tests ../32blit/math/interpolation_test.cpp)
 		target_link_libraries(blit_interpolation_tests PRIVATE BlitEngine GTest::gtest_main)

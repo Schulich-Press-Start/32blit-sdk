@@ -3,6 +3,9 @@
 #include <cstdint>
 
 namespace blit {
+  /// @brief How many update observers may be attached at once.
+  constexpr uint8_t max_update_observers = 16;
+
   /// Owner-thread callbacks around each fixed game update. Neither callback allocates.
   struct UpdateObserver {
     void *context = nullptr;
@@ -16,7 +19,7 @@ namespace blit {
     explicit operator bool() const noexcept { return generation != 0; }
   };
 
-  /// Up to 16 observers. Remove the handle before destroying its context.
+  /// Up to max_update_observers observers. Remove the handle before destroying its context.
   UpdateObserverHandle add_update_observer(const UpdateObserver &observer) noexcept;
   bool remove_update_observer(UpdateObserverHandle handle) noexcept;
 

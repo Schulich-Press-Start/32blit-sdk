@@ -1,6 +1,7 @@
 include(UiScreen.cmake)
 blit_ui_screen_target()
-add_library(BlitGameScene STATIC game_scene.cpp audio_cues.cpp progress_store.cpp dialogue_box.cpp vfx.cpp)
+add_library(BlitGameScene STATIC game_scene.cpp audio_cues.cpp progress_store.cpp dialogue_box.cpp vfx.cpp
+    scene_asset_loads.cpp)
 target_compile_features(BlitGameScene PUBLIC cxx_std_17)
 target_include_directories(BlitGameScene PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(BlitGameScene PUBLIC BlitUiScreen BlitWorld)

@@ -9,8 +9,9 @@ namespace blit {
       uint32_t generation = 0;
       bool active = false;
     };
-    std::array<Entry, 16> entries{};
-    std::array<UpdateObserverHandle, 16> current{};
+    std::array<Entry, max_update_observers> entries{};
+    // A snapshot of the observers live when an update starts, so detaching inside a callback is safe.
+    std::array<UpdateObserverHandle, max_update_observers> current{};
     uint8_t active_count = 0, current_count = 0;
     uint32_t completed_time = 0, interval_ms = 0;
 

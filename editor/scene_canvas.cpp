@@ -115,6 +115,7 @@ namespace editor {
         load_sprite("layer", sdk::FieldType::Int32, &marker.sprite.layer);
         load_sprite("flip_x", sdk::FieldType::Bool, &marker.sprite.flip_x);
         load_sprite("clip_bottom", sdk::FieldType::Float, &marker.sprite.clip_bottom);
+        load_sprite("visible", sdk::FieldType::Bool, &marker.sprite.visible);
       }
       markers_.push_back(marker);
     }
@@ -249,7 +250,7 @@ namespace editor {
       blit::Surface *surface=nullptr;blit::Rect source{};bool flip=false;
     };
     const auto sprite_frame = [&](const Marker &m,ImVec2 pos,double logical_x,double logical_y) -> SpriteFrame {
-      if(!*m.sprite.asset) return {};
+      if(!*m.sprite.asset || !m.sprite.visible) return {};
       const auto &preview = sprite_preview(root, m.sprite.asset);
       const auto &asset = preview.descriptor;
       const auto &image = preview.image;
@@ -531,7 +532,7 @@ namespace editor {
       } else {
         refresh_route();
         const double tile=std::min(map->projection.cell_width,map->projection.cell_height);
-        const auto cell_pos=[&](sdk::RouteCell cell,double offset) {
+        const auto cell_pos=[&](blit::Point cell,double offset) {
           const auto p=offset==.5?map->projection.cell_center_precise({cell.x,cell.y}):map->projection.cell_to_world_precise(cell.x+offset,cell.y+offset);return project(p.x,p.y);
         };
         char text[256];

@@ -4,6 +4,14 @@
 #include <limits>
 
 namespace blit {
+  namespace {
+    // Linear blend of one colour channel at t in [0, 1], rounded to nearest.
+    uint8_t blend_channel(uint8_t from, uint8_t to, float t) {
+      const float value = std::clamp(from + (float(to) - from) * t, 0.0f, 255.0f);
+      return uint8_t(value + 0.5f);
+    }
+  }
+
   bool valid_particle_config(const ParticleConfig &c) {
     const auto finite = [](float v, float min, float max) { return std::isfinite(v) && v >= min && v <= max; };
     const auto range = [&](ParticleRange r, float min, float max) { return finite(r.min, min, max) && finite(r.max, r.min, max); };
@@ -27,7 +35,7 @@ namespace blit {
     // Growing is preparation-only; recipe rebinding within reserved storage does not allocate.
     reserve(config.capacity);
     config_ = config;
-    rate_scale_ = config.rate > 0 ? double(config.rate) : 1.0;
+    rate_mhz_ = uint64_t(config.rate * 1000.0f + 0.5f);
     prepared_ = true;
     stop(true);
     return true;
@@ -42,7 +50,12 @@ namespace blit {
 
   float ParticleEmitter::sample(ParticleRange r) { return r.min == r.max ? r.min : r.min + (r.max - r.min) * random(); }
 
-  void ParticleEmitter::spawn(double born) {
+  uint64_t ParticleEmitter::birth_us(uint64_t index) const {
+    // Rounded up, so a birth never happens before its exact time.
+    return (index * 1000000000u + rate_mhz_ - 1) / rate_mhz_;
+  }
+
+  void ParticleEmitter::spawn(uint64_t born_us) {
     // Full pools drop births, never replace live particles or queue a later catch-up burst.
     if(count_ == config_.capacity) return;
     auto &p = pool_[count_++];
@@ -64,8 +77,10 @@ namespace blit {
     p.initial_size = sample(config_.size);
     p.initial_rotation = sample(config_.rotation);
     p.spin = sample(config_.angular_velocity);
-    p.born_tick = born;
-    next_expiry_ = std::min(next_expiry_, born + p.lifetime_ms * rate_scale_);
+    p.born_us = born_us;
+    // Lifetimes are at most 3,600,000 ms (valid_particle_config), which fits in 32-bit microseconds.
+    p.lifetime_us = uint32_t(p.lifetime_ms * 1000.0f + 0.5f);
+    next_expiry_us_ = std::min(next_expiry_us_, born_us + p.lifetime_us);
     p.pos = p.initial_pos;
     p.vel = p.initial_vel;
     p.size = p.initial_size;
@@ -73,35 +88,43 @@ namespace blit {
     p.color = config_.color;
   }
 
-  void ParticleEmitter::evaluate(Particle &p, double now) const {
-    p.age_ms = float((now - p.born_tick) / rate_scale_);
-    const float seconds = p.age_ms * 0.001f, t = p.age_ms / p.lifetime_ms;
+  void ParticleEmitter::evaluate(Particle &p, uint64_t now_us) const {
+    // Divided, not multiplied by 0.001f, so whole milliseconds stay exact.
+    const float age_us = float(uint32_t(now_us - p.born_us));
+    p.age_ms = age_us / 1000.0f;
+    const float seconds = age_us / 1000000.0f, t = p.age_ms / p.lifetime_ms;
     if(config_.drag == 0) {
       p.vel = p.initial_vel + config_.gravity * seconds;
       p.pos = p.initial_pos + p.initial_vel * seconds + config_.gravity * (0.5f * seconds * seconds);
     } else {
-      const double drag = config_.drag, time = seconds;
-      const double x = drag * time, decay = std::exp(-x);
-      const double travel = x < .001 ? time * (1 - x / 2 + x * x / 6 - x * x * x / 24) : -std::expm1(-x) / drag;
-      const float gravity_travel = float(x < .001 ? time * time * (.5 - x / 6 + x * x / 24 - x * x * x / 120) : (time - travel) / drag);
-      p.vel = p.initial_vel * float(decay) + config_.gravity * float(travel);
-      p.pos = p.initial_pos + p.initial_vel * float(travel) + config_.gravity * gravity_travel;
+      const float drag = config_.drag, x = drag * seconds;
+      // For small x the series replace expm1 and (seconds - travel), which lose precision to cancellation
+      // in float; the dropped terms are below float precision there.
+      float travel, gravity_travel;
+      if(x < 0.01f) {
+        travel = seconds * (1 - x / 2 + x * x / 6 - x * x * x / 24);
+        gravity_travel = seconds * seconds * (0.5f - x / 6 + x * x / 24 - x * x * x / 120);
+      } else {
+        travel = -std::expm1(-x) / drag;
+        gravity_travel = (seconds - travel) / drag;
+      }
+      p.vel = p.initial_vel * std::exp(-x) + config_.gravity * travel;
+      p.pos = p.initial_pos + p.initial_vel * travel + config_.gravity * gravity_travel;
     }
     p.size = p.initial_size * (1 + (config_.end_size - 1) * t);
     p.rotation = p.initial_rotation + p.spin * seconds;
-    const auto channel = [t](uint8_t a, uint8_t b) { return uint8_t(std::clamp(std::lround(a + (float(b) - a) * t), 0l, 255l)); };
-    p.color = {channel(config_.color.r, config_.end_color.r), channel(config_.color.g, config_.end_color.g),
-               channel(config_.color.b, config_.end_color.b), channel(config_.color.a, config_.end_color.a)};
+    p.color = {blend_channel(config_.color.r, config_.end_color.r, t), blend_channel(config_.color.g, config_.end_color.g, t),
+               blend_channel(config_.color.b, config_.end_color.b, t), blend_channel(config_.color.a, config_.end_color.a, t)};
   }
 
-  void ParticleEmitter::expire(double now) {
-    if(now < next_expiry_) return;
-    next_expiry_ = std::numeric_limits<double>::infinity();
+  void ParticleEmitter::expire(uint64_t now_us) {
+    if(now_us < next_expiry_us_) return;
+    next_expiry_us_ = UINT64_MAX;
     // Stable compaction preserves birth order for transparent sprite composition.
     size_t live = 0;
     for(size_t i = 0; i < count_; ++i)
-      if(now - pool_[i].born_tick < pool_[i].lifetime_ms * rate_scale_) {
-        next_expiry_ = std::min(next_expiry_, pool_[i].born_tick + pool_[i].lifetime_ms * rate_scale_);
+      if(now_us - pool_[i].born_us < pool_[i].lifetime_us) {
+        next_expiry_us_ = std::min(next_expiry_us_, pool_[i].born_us + pool_[i].lifetime_us);
         if(live != i) pool_[live] = pool_[i];
         ++live;
       }
@@ -112,11 +135,11 @@ namespace blit {
     if(!prepared_) return;
     count_ = 0;
     previous_ = now;
-    elapsed_ = 0;
-    next_expiry_ = std::numeric_limits<double>::infinity();
+    elapsed_us_ = 0;
+    next_expiry_us_ = UINT64_MAX;
     origin_ = origin;
     random_ = seed ? seed : 0x6d2b79f5u;
-    emitting_ = config_.rate > 0;
+    emitting_ = rate_mhz_ > 0;
     next_birth_index_ = 1;
     for(uint32_t i = 0; i < std::min(config_.burst, config_.capacity); ++i) spawn(0);
   }
@@ -126,29 +149,27 @@ namespace blit {
     const uint32_t delta = now - previous_;
     if(delta > UINT32_MAX / 2) return;
     previous_ = now;
-    elapsed_ += delta;
-    const double now_tick = elapsed_ * rate_scale_;
+    elapsed_us_ += uint64_t(delta) * 1000u;
+    const uint64_t duration_us = uint64_t(config_.duration_ms) * 1000u;
     if(emitting_) {
-      const double duration_tick = config_.duration_ms * rate_scale_;
-      const double end = config_.duration_ms ? std::min(now_tick, duration_tick) : now_tick;
       for(;;) {
-        const double born = double(next_birth_index_) * 1000.0;
+        const uint64_t born = birth_us(next_birth_index_);
         // Emission duration is half-open: a birth exactly at the end is excluded.
-        if(born > end || (config_.duration_ms && born >= duration_tick)) break;
-        if(count_ == config_.capacity && born < next_expiry_) {
+        if(born > elapsed_us_ || (config_.duration_ms && born >= duration_us)) break;
+        if(count_ == config_.capacity && born < next_expiry_us_) {
           // Start conservatively at the expiry interval. A possible final skipped
           // birth is cheap; rounding up could otherwise discard an eligible birth.
-          next_birth_index_ = std::max(next_birth_index_ + 1, uint64_t(std::floor(next_expiry_ / 1000.0)));
+          next_birth_index_ = std::max(next_birth_index_ + 1, next_expiry_us_ * rate_mhz_ / 1000000000u);
           continue;
         }
         expire(born);
         spawn(born);
         ++next_birth_index_;
       }
-      if(config_.duration_ms && elapsed_ >= config_.duration_ms) emitting_ = false;
+      if(config_.duration_ms && elapsed_us_ >= duration_us) emitting_ = false;
     }
-    expire(now_tick);
-    for(size_t i = 0; i < count_; ++i) evaluate(pool_[i], now_tick);
+    expire(elapsed_us_);
+    for(size_t i = 0; i < count_; ++i) evaluate(pool_[i], elapsed_us_);
   }
 
   void ParticleEmitter::stop(bool clear) {

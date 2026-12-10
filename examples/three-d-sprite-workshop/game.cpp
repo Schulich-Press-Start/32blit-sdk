@@ -23,8 +23,6 @@ namespace {
   uint32_t facing = 1;
   const char *last_action = "CLICK PANEL OR USE D-PAD / X";
   std::string hud_error;
-  sdk::Error3D reported_render_error = sdk::Error3D::None;
-  sdk::Error3D reported_pointer_error = sdk::Error3D::None;
 
   enum class Action { None, Clip, Flip, Facing, Reset, Resume };
 
@@ -37,12 +35,6 @@ namespace {
     return Action::None;
   }
 
-  void report_load_error() {
-    if(const auto *error = game.last_error())
-      std::fprintf(stderr, "Sprite Workshop: %s:%u: %s\n", error->file,
-                   unsigned(error->line), error->message);
-  }
-
   // A committed reload replaces entity generations and resets the simulation.
   void bind_scene() {
     actors = {game.world.find("courier"), game.world.find("fixed_lantern"),
@@ -53,9 +45,6 @@ namespace {
     facing = 1;
     reset_failed = false;
     last_action = "CLICK PANEL OR USE D-PAD / X";
-    reported_render_error = sdk::Error3D::None;
-    reported_pointer_error = sdk::Error3D::None;
-    hud_error.clear();
     hud_ready = false;
     try {
       const auto assets = game.project_assets();
@@ -69,12 +58,12 @@ namespace {
         if(id == "bottom") widget["y"] = height - 27;
         if(id == "controls") widget["y"] = height - 23;
       }
-      hud_ready = hud.load(layout, assets->root(), &hud_error);
+      hud_ready = hud.load(layout, assets->root());
+      hud_error = hud.last_error();
     } catch(const std::exception &error) {
       hud_error = error.what();
     }
-    if(!hud_ready)
-      std::fprintf(stderr, "Sprite Workshop HUD: %s\n", hud_error.c_str());
+    if(!hud_ready) blit::log(blit::LogLevel::Error, "Sprite Workshop HUD: %s", hud_error.c_str());
   }
 
   void apply(Action action) {
@@ -100,10 +89,7 @@ namespace {
       case Action::Reset:
         // Decode the activation ID before reload invalidates panel-owned views.
         if(game.open(bind_scene)) ready = hud_ready;
-        else {
-          reset_failed = true;
-          report_load_error();
-        }
+        else reset_failed = true;
         break;
       case Action::Resume:
         if(auto *menu = game.world.get<sdk::ScreenUi>(game.world.find("pause_menu"))) menu->visible = false;
@@ -118,61 +104,45 @@ namespace {
 void init() {
   width = sdk::Renderer3D::render_width();
   height = sdk::Renderer3D::render_height();
-  if(!set_screen_mode(ScreenMode::hires, PixelFormat::RGB565, Size(width, height))) {
-    std::fprintf(stderr, "Sprite Workshop: RGB565 screen setup failed\n");
-    return;
-  }
+  if(!sdk::set_screen_mode_3d()) return;
   static sdk::GameScene3D scene(game);
   view = &scene;
   ready = game.open(bind_scene) && hud_ready;
-  if(!ready) report_load_error();
 }
 
 void update(uint32_t time) {
   if(!view) return;
   if(!ready) {
-    if(sdk::button_pressed(Button::MENU)) apply(Action::Reset);
+    if(button_just_pressed(Button::MENU)) apply(Action::Reset);
     return;
   }
 
   // The pause menu takes input first; while it is open the world neither moves nor reacts.
-  const auto ui = game.update_ui();
-  if(!ui.activated.empty()) {
-    apply(action_from_id(ui.activated));
+  // GameScene3D is the only animation/motion clock and advances here; Render never advances it.
+  const sdk::GameSceneUpdate frame = game.update(time);
+  if(!frame.activated.empty()) {
+    apply(action_from_id(frame.activated));
     return;
   }
-  if(ui.blocks_world) {
-    view->reset_clock(blit::now());
-    return;
-  }
-  if(ui.consumed) return;
+  if(frame.paused || frame.consumed) return;
 
-  // Scene3D is the only animation/motion clock; Render never advances it.
-  view->update(time);
-  if(sdk::button_pressed(Button::A)) apply(Action::Clip);
-  if(sdk::button_pressed(Button::B)) apply(Action::Flip);
-  if(sdk::button_pressed(Button::Y)) apply(Action::Facing);
+  if(button_just_pressed(Button::A)) apply(Action::Clip);
+  if(button_just_pressed(Button::B)) apply(Action::Flip);
+  if(button_just_pressed(Button::Y)) apply(Action::Facing);
 
-  sdk::Error3D error = sdk::Error3D::None;
-  const auto pointer_action = view->pointer(blit::pointer, error);
-  if(error != reported_pointer_error) {
-    if(error != sdk::Error3D::None)
-      std::fprintf(stderr, "Sprite Workshop pointer: %s\n", sdk::error_text(error));
-    reported_pointer_error = error;
-  }
-  const auto pointer_command = action_from_id(pointer_action.id);
+  const auto pointer_command = action_from_id(view->pointer(blit::pointer).id);
   if(pointer_command != Action::None) {
     apply(pointer_command);
     return;
   }
 
-  const int dx = int(sdk::button_pressed(Button::DPAD_RIGHT)) - int(sdk::button_pressed(Button::DPAD_LEFT));
-  const int dy = int(sdk::button_pressed(Button::DPAD_DOWN)) - int(sdk::button_pressed(Button::DPAD_UP));
-  const bool accept = sdk::button_pressed(Button::X);
-  if(dx || dy || accept) {
-    const auto action = view->scene().navigate_ui(panel, dx, dy, accept, error);
+  const Point move = pressed_dpad();
+  const bool accept = button_just_pressed(Button::X);
+  if(move.x || move.y || accept) {
+    sdk::Error3D error = sdk::Error3D::None;
+    const auto action = view->scene().navigate_ui(panel, move.x, move.y, accept, error);
     if(error == sdk::Error3D::None) apply(action_from_id(action.id));
-    else std::fprintf(stderr, "Sprite Workshop navigation: %s\n", sdk::error_text(error));
+    else blit::log(blit::LogLevel::Error, "Sprite Workshop navigation: %s", sdk::error_text(error));
   }
 }
 
@@ -186,14 +156,7 @@ void render(uint32_t time) {
     } else game.draw(time);
     return;
   }
-  sdk::Error3D error = sdk::Error3D::None;
-  if(!view->render(screen, error)) {
-    if(error != reported_render_error)
-      std::fprintf(stderr, "Sprite Workshop render: %s\n", sdk::error_text(error));
-    reported_render_error = error;
-    screen.pen = Pen(255, 178, 127);
-    screen.text(sdk::error_text(error), minimal_font, Point(8, 40));
-  } else reported_render_error = sdk::Error3D::None;
+  view->render_or_report(screen);
 
   // Screen-space UI is intentionally drawn after all depth-tested world content.
   hud.draw(screen);

@@ -148,9 +148,8 @@
       <h3>Move an authored sprite</h3>
       <p>In your starter scene, select the dropped sprite and read its name in <strong>Entities</strong>. In <code>game.cpp</code>, replace the empty <code>update</code> with this function, using that name in place of <code>coin</code>. Save and use <strong>Build &amp; Run</strong>. With the game window focused, hold <kbd>→</kbd>, <kbd>D</kbd>, or D-pad right to move the sprite. This example deliberately has no collision.</p>
       <pre><code>void update(uint32_t) {
-  if (auto *p = game.position("coin")) {
-    if (sdk::button_down(blit::Button::DPAD_RIGHT)) p-&gt;x += 1.0f;
-  }
+  sdk::Transform2D *p = game.position("coin");
+  if (p &amp;&amp; blit::button_held(blit::Button::DPAD_RIGHT)) p-&gt;x += 1.0f;
 }</code></pre>
       <p>See the <a href="API.html#loop">complete starter loop</a> for all three callbacks, the <a href="API.html#world">scene reference</a> for entity and component queries, or the <a href="CoreAPI.html">core SDK reference</a> for drawing and timing. The <a href="../../Garden%20Walk/game.cpp">Garden Walk game source</a> uses both layers.</p>
     </section>

@@ -241,4 +241,24 @@ namespace blit {
     void vertical_scale_span_blit(const point &p, const uint16_t length, surface *texture, const point &st, const point &et);*/
   };
 
+  /// @brief Draw only the border of a rectangle, `thickness` pixels wide and inside `bounds`.
+  ///
+  /// Respects the target's clip and leaves its pen unchanged. A border wider than half the rectangle fills it.
+  /// @param target Surface to draw on.
+  /// @param bounds Outer edge of the border.
+  /// @param pen Border colour.
+  /// @param thickness Border width in pixels; nothing is drawn below 1.
+  void draw_outline(Surface &target, Rect bounds, Pen pen, int thickness = 1);
+
+  /// @brief Fill a rectangle and draw a border `thickness` pixels wide inside it, as for a menu or dialogue panel.
+  ///
+  /// The fill covers only the area inside the border, so translucent pens do not overlap. Respects the target's
+  /// clip and leaves its pen unchanged.
+  /// @param target Surface to draw on.
+  /// @param bounds Outer edge of the panel.
+  /// @param border Border colour.
+  /// @param fill Colour inside the border.
+  /// @param thickness Border width in pixels; below 1 the whole panel is filled.
+  void draw_frame(Surface &target, Rect bounds, Pen border, Pen fill, int thickness = 1);
+
 }

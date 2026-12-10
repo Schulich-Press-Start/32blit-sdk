@@ -98,8 +98,7 @@ public:
  pipcore::Display* display() noexcept override { return &surface_display; }
 };
 SurfacePlatform platform;
-bool finite(sdk::Vec3D v) { return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z); }
-bool bounded(sdk::Vec3D v) { return finite(v)&&std::fabs(v.x)<=1000000&&std::fabs(v.y)<=1000000&&std::fabs(v.z)<=1000000; }
+bool bounded(sdk::Vec3D v) { return sdk::vec3d_finite(v)&&std::fabs(v.x)<=1000000&&std::fabs(v.y)<=1000000&&std::fabs(v.z)<=1000000; }
 pip3D::Vector3 vector(sdk::Vec3D v) { return {v.x,v.y,v.z}; }
 pip3D::Color color(sdk::Color3D c) { return pip3D::Color::rgb(c.r,c.g,c.b); }
 bool fail(sdk::Error3D& error,sdk::Error3D code) { error=code;return false; }
@@ -215,16 +214,16 @@ bool prepare_billboard(BillboardResource& resource,TextureResource& texture,
    if(!sdk::billboard_corners3d(resource.affine,original,camera,original_corners)) return false;
    lighting_corners=original_corners;
   }
-  auto normal=sdk::billboard_detail::cross(sdk::billboard_detail::sub(lighting_corners[1],lighting_corners[0]),sdk::billboard_detail::sub(lighting_corners[3],lighting_corners[0]));
-  if(!sdk::billboard_detail::normalize(normal)) return false;
+  auto normal=sdk::vec3d_cross(sdk::vec3d_subtract(lighting_corners[1],lighting_corners[0]),sdk::vec3d_subtract(lighting_corners[3],lighting_corners[0]));
+  if(!sdk::vec3d_normalize(normal)) return false;
   const auto mid=[](float a,float b) { return float((double(a)+double(b))/2); };
   const sdk::Vec3D center{mid(lighting_corners[0].x,lighting_corners[2].x),mid(lighting_corners[0].y,lighting_corners[2].y),mid(lighting_corners[0].z,lighting_corners[2].z)};
-  auto view=sdk::billboard_detail::sub(camera.position,center);
-  if(!sdk::billboard_detail::normalize(view)) {
-   view=sdk::billboard_detail::sub(camera.position,camera.target);
-   if(!sdk::billboard_detail::normalize(view)) return false;
+  auto view=sdk::vec3d_subtract(camera.position,center);
+  if(!sdk::vec3d_normalize(view)) {
+   view=sdk::vec3d_subtract(camera.position,camera.target);
+   if(!sdk::vec3d_normalize(view)) return false;
   }
-  if(sdk::billboard_detail::dot(normal,view)<0) normal={-normal.x,-normal.y,-normal.z};
+  if(sdk::vec3d_dot(normal,view)<0) normal={-normal.x,-normal.y,-normal.z};
   pip3D::Shading::calculateLighting(vector(center),vector(normal),vector(view),renderer.getLights(),renderer.getActiveLightCount(),
     result.light_r,result.light_g,result.light_b,result.light_r,result.light_g,result.light_b);
  }
@@ -513,6 +512,12 @@ struct Renderer3D::Impl {
 Renderer3D::Renderer3D()=default;
 uint16_t Renderer3D::render_width() noexcept { return pip3D::SCREEN_WIDTH; }
 uint16_t Renderer3D::render_height() noexcept { return pip3D::SCREEN_HEIGHT; }
+bool set_screen_mode_3d() {
+ const blit::Size size(Renderer3D::render_width(),Renderer3D::render_height());
+ if(blit::set_screen_mode(blit::ScreenMode::hires,blit::PixelFormat::RGB565,size)) return true;
+ blit::log(blit::LogLevel::Error,"3D screen: this port cannot show a %dx%d RGB565 screen.",int(size.w),int(size.h));
+ return false;
+}
 std::unique_ptr<Renderer3D> Renderer3D::create(const Config3D& config,Error3D& error) {
  error=Error3D::None;
  if(!config.max_meshes||!config.max_textures||!config.max_instances||config.max_meshes>4096||config.max_textures>4096||config.max_instances>4096||config.max_billboards>4096||!config.resource_budget_bytes) {error=Error3D::InvalidConfig;return nullptr;}
@@ -539,7 +544,7 @@ Mesh3D Renderer3D::create_mesh(const Mesh3DView& view,Error3D& error) {
  for(size_t i=0;i<view.vertex_count;++i) {
   const auto& v=view.vertices[i];
   const float ns=v.normal.x*v.normal.x+v.normal.y*v.normal.y+v.normal.z*v.normal.z;
-  if(!bounded(v.position)||!finite(v.normal)||!std::isfinite(ns)||ns<1e-12f||!std::isfinite(v.u)||!std::isfinite(v.v)||std::fabs(v.u)>1000000||std::fabs(v.v)>1000000) {error=Error3D::InvalidMesh;return {};}
+  if(!bounded(v.position)||!sdk::vec3d_finite(v.normal)||!std::isfinite(ns)||ns<1e-12f||!std::isfinite(v.u)||!std::isfinite(v.v)||std::fabs(v.u)>1000000||std::fabs(v.v)>1000000) {error=Error3D::InvalidMesh;return {};}
   extent=std::max({extent,std::fabs(v.position.x),std::fabs(v.position.y),std::fabs(v.position.z)});
  }
  if(extent==0) {error=Error3D::InvalidMesh;return {};}

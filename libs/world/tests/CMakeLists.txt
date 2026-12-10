@@ -21,6 +21,7 @@ FetchContent_MakeAvailable(googletest nlohmann_json)
 add_executable(blit_world_tests
 	actions_test.cpp
 	collision_query_test.cpp
+	door_tracker_test.cpp
 	enum_field_test.cpp
 	grid_navigation_test.cpp
 	grid_route_test.cpp
@@ -59,12 +60,19 @@ endif()
 add_test(NAME NoAllocation.RuntimeWorldOperations COMMAND blit_world_alloc_check)
 
 # Compile-only. Device toolchains (32blit.toolchain, pico-sdk) disable exceptions,
-# so the world headers and sources must build without them.
+# so the world headers and sources must build without them. InputActions and its
+# no-bindings backend are compiled into every device build of BlitEngine.
 get_target_property(world_sources BlitWorld SOURCES)
 list(TRANSFORM world_sources PREPEND "${CMAKE_CURRENT_LIST_DIR}/../")
-add_library(blit_world_no_exceptions OBJECT no_exceptions_check.cpp ${world_sources})
-target_include_directories(blit_world_no_exceptions PRIVATE "${CMAKE_CURRENT_LIST_DIR}/..")
+add_library(blit_world_no_exceptions OBJECT no_exceptions_check.cpp ${world_sources}
+	../input_actions.cpp ../input_bindings_none.cpp)
+target_include_directories(blit_world_no_exceptions PRIVATE "${CMAKE_CURRENT_LIST_DIR}/.."
+	"${CMAKE_CURRENT_LIST_DIR}/../../../32blit")
 target_compile_features(blit_world_no_exceptions PRIVATE cxx_std_17)
+# The engine headers InputActions includes need it, as for the other test targets.
+if(WIN32)
+	target_compile_definitions(blit_world_no_exceptions PRIVATE WIN32)
+endif()
 if(MSVC)
 	target_compile_options(blit_world_no_exceptions PRIVATE /EHs-c-)
 	target_compile_definitions(blit_world_no_exceptions PRIVATE _HAS_EXCEPTIONS=0)

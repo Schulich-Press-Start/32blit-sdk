@@ -164,4 +164,8 @@ private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
+
+/// @brief Select a hires RGB565 screen at the compiled 3D render size (Renderer3D::render_width/height).
+/// @return False, after logging the failure once, if the port cannot provide that screen.
+bool set_screen_mode_3d();
 }

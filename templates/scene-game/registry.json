@@ -7,7 +7,8 @@
     "Camera2D": {"clamp_to_map": "bool", "follow": "entity"},
     "ParticleEmitter2D": {"asset": "path", "layer": "int32", "seed": "uint32", "emitting": "bool"},
     "Vfx2D": {"asset": "path", "layer": "int32", "playing": "bool"},
-    "Sprite": {"asset": "path", "clip": "string", "offset_x": "float", "offset_y": "float", "layer": "int32", "flip_x": "bool", "clip_bottom": "float"},
+    "Door": {"scene": "path", "arrival": "string"},
+    "Sprite": {"asset": "path", "clip": "string", "offset_x": "float", "offset_y": "float", "layer": "int32", "flip_x": "bool", "clip_bottom": "float", "visible": "bool"},
     "ScreenUi": {"asset": "path", "layer": "int32", "dim": "uint32", "visible": "bool", "interactive": "bool", "modal": "bool", "menu_toggles": "bool"}
   },
   "defaults": {
@@ -17,7 +18,8 @@
     "Camera2D": {"clamp_to_map": "true"},
     "ParticleEmitter2D": {"asset": "", "layer": "0", "seed": "1", "emitting": "true"},
     "Vfx2D": {"asset": "", "layer": "0", "playing": "true"},
-    "Sprite": {"asset": "", "clip": "", "offset_x": "0", "offset_y": "0", "layer": "0", "flip_x": "false", "clip_bottom": "0"},
+    "Door": {"scene": "", "arrival": ""},
+    "Sprite": {"asset": "", "clip": "", "offset_x": "0", "offset_y": "0", "layer": "0", "flip_x": "false", "clip_bottom": "0", "visible": "true"},
     "ScreenUi": {"asset": "", "layer": "0", "dim": "0", "visible": "true", "interactive": "true", "modal": "false", "menu_toggles": "false"}
   }
 }

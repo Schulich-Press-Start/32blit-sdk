@@ -11,6 +11,7 @@ namespace blit {
   enum class ParticleShape { Point, Circle, Rectangle };
 
   /// Pixel/second/radian units. The immutable recipe is copied at prepare time.
+  /// The emission rate is kept to the nearest 0.001 per second.
   struct ParticleConfig {
     uint32_t capacity = 128, burst = 16, duration_ms = 0;
     ParticleShape shape = ParticleShape::Point;
@@ -38,7 +39,9 @@ namespace blit {
     friend class ParticleEmitter;
     Vec2 initial_pos, initial_vel;
     float initial_size = 1, initial_rotation = 0, spin = 0;
-    double born_tick = 0;
+    // Emitter time in microseconds: whole numbers keep birth and expiry exact without double maths.
+    uint64_t born_us = 0;
+    uint32_t lifetime_us = 0;
   };
 
   /// Bounded 2D simulation. No callbacks, virtual particles, or playback allocations.
@@ -59,22 +62,26 @@ namespace blit {
     size_t active_count() const { return count_; }
     const Particle *particles() const { return pool_.data(); }
     const ParticleConfig &config() const { return config_; }
-    double elapsed_ms() const { return elapsed_; }
+    /// @brief Time played since start().
+    /// @return Milliseconds of emitter time.
+    uint64_t elapsed_ms() const { return elapsed_us_ / 1000; }
 
   private:
     float random();
     float sample(ParticleRange range);
-    void spawn(double born);
-    void expire(double now);
-    void evaluate(Particle &particle, double now) const;
+    uint64_t birth_us(uint64_t index) const;
+    void spawn(uint64_t born_us);
+    void expire(uint64_t now_us);
+    void evaluate(Particle &particle, uint64_t now_us) const;
     ParticleConfig config_;
     std::vector<Particle> pool_;
     Vec2 origin_;
     size_t count_ = 0;
     uint32_t previous_ = 0, random_ = 1;
-    // At a positive rate, one scheduled birth interval is exactly 1000 ticks.
-    // Scaling the clock instead of accumulating fractional intervals keeps boundaries stable.
-    double elapsed_ = 0, rate_scale_ = 1, next_expiry_ = 0;
+    // Birth k happens at exactly k * 10^9 / rate_mhz_ microseconds (rounded up), so the
+    // schedule never drifts however updates are split.
+    uint64_t rate_mhz_ = 0;
+    uint64_t elapsed_us_ = 0, next_expiry_us_ = 0;
     uint64_t next_birth_index_ = 1;
     bool prepared_ = false, emitting_ = false;
   };

@@ -16,11 +16,26 @@ namespace sdk {
     GameScene3D &operator=(const GameScene3D &) = delete;
     Scene3D &scene() noexcept { return scene_; }
     const Scene3D &scene() const noexcept { return scene_; }
+    /// @brief Draw the current published poses. Rendering never advances the simulation.
+    /// @param surface Target, normally blit::screen after set_screen_mode_3d().
+    /// @param error Receives the reason on failure.
+    /// @return True if the scene was drawn.
     bool render(blit::Surface &surface, Error3D &error) { return scene_.render(surface, error); }
-    // SDK Update supplies an interval start; use the pause-aware endpoint from now().
+    /// @brief Draw the scene; on failure log the error once per change and draw its text instead.
+    /// @param surface Target, normally blit::screen after set_screen_mode_3d().
+    /// @param text_at Top-left of the error text.
+    /// @return True if the scene was drawn.
+    bool render_or_report(blit::Surface &surface, blit::Point text_at = blit::Point(8, 40));
+    /// @brief Advance motion, sprite playback and physics. GameScene::update() calls this for you.
+    /// @param interval_start The SDK update time; the pause-aware endpoint is taken from now().
     void update(uint32_t interval_start);
+    /// @brief Hold the simulation clock, for example while paused. GameScene::update() calls this for you.
+    /// @param simulation_time The current blit::now().
     void reset_clock(uint32_t simulation_time) noexcept { scene_.reset_clock(simulation_time); game_.reset_render_interpolation(); }
-    Ui3DAction pointer(const blit::PointerState &, Error3D &);
+    /// @brief Send the pointer to world-space UI panels. An error is logged once per change.
+    /// @param state Normally blit::pointer.
+    /// @return The activated panel button, if any.
+    Ui3DAction pointer(const blit::PointerState &state);
 
   private:
     GameScene &game_;
@@ -39,6 +54,9 @@ namespace sdk {
     ComponentPool<Rope3D> ropes_;
     ComponentPool<BuoyancyZone3D> buoyancy_zones_;
     Scene3D scene_;
+    // The last error logged by render_or_report() and pointer(), so a repeating error logs once.
+    Error3D reported_render_error_ = Error3D::None;
+    Error3D reported_pointer_error_ = Error3D::None;
     static bool prepare(void *, const SceneDocument &, std::shared_ptr<ProjectAssets>, SceneError &,
                         std::shared_ptr<const void> retained);
     static bool prepare_restore(void *, const SceneDocument &, const SceneDocument &,
@@ -47,6 +65,8 @@ namespace sdk {
     static bool preload(void *, const SceneDocument &, std::shared_ptr<ProjectAssets>, SceneError &,
                         std::shared_ptr<const void> &, size_t &);
     static void retain(void *, std::shared_ptr<const void> &, size_t &) noexcept;
+    static void update_hook(void *context, uint32_t time);
+    static void pause_hook(void *context, uint32_t now) noexcept;
     static uint32_t render_time(const void *) noexcept;
     static bool sample_transform(const void *, Entity, uint32_t, Transform3D &) noexcept;
     static bool interpolation_enabled(const void *) noexcept;

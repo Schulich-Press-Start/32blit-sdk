@@ -1,5 +1,6 @@
 #include "three_d.hpp"
 #include "billboard_math.hpp"
+#include "vec3d_math.hpp"
 #include "graphics/surface.hpp"
 
 #include <algorithm>
@@ -1042,12 +1043,12 @@ void billboard_near_clipping_facing_and_ray_geometry() {
     CHECK(std::fabs(corners[3].x-corners[0].x-1.5f)<1e-5f);
     CHECK(std::fabs(corners[3].y-corners[0].y-9)<1e-5f);
     camera.position={4,2,-5};camera.up={.2f,1,.3f};
-    auto forward=sdk::billboard_detail::sub(camera.target,camera.position);CHECK(sdk::billboard_detail::normalize(forward));
+    auto forward=sdk::vec3d_subtract(camera.target,camera.position);CHECK(sdk::vec3d_normalize(forward));
     value.mode=sdk::BillboardMode3D::Camera;CHECK(sdk::billboard_corners3d(shear,value,camera,corners));
-    auto right=sdk::billboard_detail::sub(corners[1],corners[0]),up=sdk::billboard_detail::sub(corners[3],corners[0]);
-    CHECK(std::fabs(sdk::billboard_detail::dot(right,forward))<1e-5&&std::fabs(sdk::billboard_detail::dot(up,forward))<1e-5);
-    CHECK(std::fabs(std::sqrt(sdk::billboard_detail::dot(right,right))-4)<1e-5);
-    CHECK(std::fabs(std::sqrt(sdk::billboard_detail::dot(up,up))-3*std::sqrt(9.25))<1e-5);
+    auto right=sdk::vec3d_subtract(corners[1],corners[0]),up=sdk::vec3d_subtract(corners[3],corners[0]);
+    CHECK(std::fabs(sdk::vec3d_dot(right,forward))<1e-5&&std::fabs(sdk::vec3d_dot(up,forward))<1e-5);
+    CHECK(std::fabs(std::sqrt(sdk::vec3d_dot(right,right))-4)<1e-5);
+    CHECK(std::fabs(std::sqrt(sdk::vec3d_dot(up,up))-3*std::sqrt(9.25))<1e-5);
     value.mode=sdk::BillboardMode3D::AxialY;CHECK(sdk::billboard_corners3d(shear,value,camera,corners));
     CHECK(corners[3].x==corners[0].x&&corners[3].z==corners[0].z);
     value.pivot_x=value.pivot_y=0;CHECK(sdk::billboard_corners3d(shear,value,camera,corners));
@@ -1134,12 +1135,12 @@ struct GroundShadowScene {
     }
     size_t pixel(sdk::Vec3D world) const {
         sdk::Vec3D forward,right,up;
-        CHECK(sdk::billboard_detail::camera_basis(camera,forward,right,up));
-        const auto delta=sdk::billboard_detail::sub(world,camera.position);
-        const double distance=sdk::billboard_detail::dot(delta,forward);
+        CHECK(sdk::camera_basis3d(camera,forward,right,up));
+        const auto delta=sdk::vec3d_subtract(world,camera.position);
+        const double distance=sdk::vec3d_dot(delta,forward);
         const double scale=frame.height/(2*std::tan(camera.fov_degrees*std::acos(-1.0)/360)*distance);
-        const int x=int(frame.width*.5+sdk::billboard_detail::dot(delta,right)*scale);
-        const int y=int(frame.height*.5-sdk::billboard_detail::dot(delta,up)*scale);
+        const int x=int(frame.width*.5+sdk::vec3d_dot(delta,right)*scale);
+        const int y=int(frame.height*.5-sdk::vec3d_dot(delta,up)*scale);
         CHECK(x>=0&&x<frame.width&&y>=0&&y<frame.height);
         return size_t(y)*frame.width+x;
     }
@@ -1337,7 +1338,32 @@ void shared_mesh_instances_keep_independent_materials() {
 }
 }
 
+void frustum_rejects_boxes_behind_the_near_plane_and_keeps_side_straddlers() {
+    sdk::Camera3DValue camera;
+    camera.position = {0, 0, 0};
+    camera.target = {0, 0, 10};
+    camera.fov_degrees = 90;
+    camera.aspect_ratio = 1;
+    camera.near_plane = 1;
+    camera.far_plane = 50;
+    const sdk::Frustum3D frustum(camera);
+    CHECK(frustum.valid());
+    // In front of the camera, but nearer than the near plane.
+    CHECK(!frustum.intersects_box({-.2f, -.2f, .2f}, {.2f, .2f, .5f}));
+    // Behind the camera.
+    CHECK(!frustum.intersects_box({-1, -1, -5}, {1, 1, -2}));
+    // At depth z the 90-degree view spans x in [-z, z]; this box crosses the -x side plane.
+    CHECK(frustum.intersects_box({-12, -1, 9}, {-9, 1, 11}));
+    // Entirely beyond that side plane.
+    CHECK(!frustum.intersects_box({-15, -1, 9}, {-12, 1, 11}));
+    // Past the far plane.
+    CHECK(!frustum.intersects_box({-1, -1, 51}, {1, 1, 52}));
+    camera.fov_degrees = 0;
+    CHECK(!sdk::Frustum3D(camera).valid());
+}
+
 int main() {
+    frustum_rejects_boxes_behind_the_near_plane_and_keeps_side_straddlers();
     shared_mesh_instances_keep_independent_materials();
     directional_ground_shadows_are_opt_in_and_transactional();
     directional_shadows_preserve_shared_instance_and_affine_state();

@@ -25,13 +25,13 @@ namespace sdk {
       rows_ = rows;
     }
 
-    const std::vector<RouteCell> &path() const { return path_; }
+    const std::vector<blit::Point> &path() const { return path_; }
 
     /// Return a route including both endpoints, or an empty route if unreachable.
     /// The result belongs to this workspace, until the next find() or resize().
     /// The predicate receives only in-bounds cells. Searches do not allocate.
     template<class Walkable>
-    const std::vector<RouteCell> &find(RouteCell start, RouteCell goal, Walkable walkable) {
+    const std::vector<blit::Point> &find(blit::Point start, blit::Point goal, Walkable walkable) {
       path_.clear();
       if(!contains(start) || !contains(goal) || !walkable(start) || !walkable(goal)) return path_;
       const int source = index(start), target = index(goal);
@@ -39,12 +39,12 @@ namespace sdk {
       for(auto &parent : parent_) parent = -1;
       parent_[source] = source;
       queue_.push_back(source);
-      constexpr RouteCell directions[]{{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+      constexpr blit::Point directions[]{{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
       for(std::size_t i = 0; i < queue_.size() && parent_[target] == -1; ++i) {
         const int current = queue_[i];
         const auto from = cell(current);
         for(const auto d : directions) {
-          const RouteCell next{from.x + d.x, from.y + d.y};
+          const blit::Point next{from.x + d.x, from.y + d.y};
           if(!contains(next)) continue;
           const int to = index(next);
           if(parent_[to] != -1 || !walkable(next)) continue;
@@ -65,11 +65,11 @@ namespace sdk {
     }
 
   private:
-    bool contains(RouteCell p) const { return p.x >= 0 && p.x < columns_ && p.y >= 0 && p.y < rows_; }
-    int index(RouteCell p) const { return p.y * columns_ + p.x; }
-    RouteCell cell(int i) const { return {i % columns_, i / columns_}; }
+    bool contains(blit::Point p) const { return p.x >= 0 && p.x < columns_ && p.y >= 0 && p.y < rows_; }
+    int index(blit::Point p) const { return p.y * columns_ + p.x; }
+    blit::Point cell(int i) const { return {i % columns_, i / columns_}; }
     int columns_ = 0, rows_ = 0;
     std::vector<int> parent_, queue_;
-    std::vector<RouteCell> path_;
+    std::vector<blit::Point> path_;
   };
 }

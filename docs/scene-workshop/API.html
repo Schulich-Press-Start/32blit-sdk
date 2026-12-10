@@ -83,7 +83,7 @@
           <thead><tr><th scope="col">Callback</th><th scope="col">Contract</th></tr></thead>
           <tbody>
             <tr><td><code>void init()</code></td><td>Called once on startup. Set the screen mode, construct game-owned state and component pools, then load assets.</td></tr>
-            <tr><td><code>void update(uint32_t time)</code></td><td>Read inputs and advance game state. For fixed-speed movement in pixels per second, multiply speed by <code>0.010f</code> per update.</td></tr>
+            <tr><td><code>void update(uint32_t time)</code></td><td>Read inputs and advance game state. For fixed-speed movement in pixels per second, multiply speed by <code>blit::update_interval_ms / 1000.0f</code> (0.010 seconds) per update.</td></tr>
             <tr><td><code>void render(uint32_t time)</code></td><td>Draw the current state. Use the render timestamp for visual sampling and draw HUD, menus, or dialogue after the world. Do not advance physics or consume input here.</td></tr>
           </tbody>
         </table>
@@ -103,10 +103,9 @@ void init() {
 
 void update(uint32_t) {
   if (!ready) return;
-  const int direction = sdk::button_down(blit::Button::DPAD_RIGHT)
-                      - sdk::button_down(blit::Button::DPAD_LEFT);
-  if (auto *coin = game.position("coin"))
-    coin-&gt;x += direction * 80.0f * 0.010f;
+  const int direction = blit::held_dpad().x;
+  if (sdk::Transform2D *coin = game.position("coin"))
+    coin-&gt;x += direction * 80.0f * (blit::update_interval_ms / 1000.0f);
 }
 
 void render(uint32_t time) {
@@ -118,11 +117,13 @@ void render(uint32_t time) {
 
       <section id="input">
         <h2>Scene input and named actions</h2>
-        <p class="headers">Include <a href="../../32blit-sdk/libs/game_scene/game_scene.hpp"><code>game_scene.hpp</code></a> for the button helpers or <a href="../../32blit-sdk/libs/world/input_actions.hpp"><code>input_actions.hpp</code></a> for desktop actions. See the <a href="../../32blit-sdk/libs/world/input_actions.cpp">action implementation</a> and the <a href="CoreAPI.html">core SDK reference</a> for lower-level input.</p>
+        <p class="headers">Include <a href="../../32blit-sdk/32blit/engine/input.hpp"><code>32blit.hpp</code></a> for the button helpers or <a href="../../32blit-sdk/libs/world/input_actions.hpp"><code>input_actions.hpp</code></a> for desktop actions. See the <a href="../../32blit-sdk/libs/world/input_actions.cpp">action implementation</a> and the <a href="CoreAPI.html">core SDK reference</a> for lower-level input.</p>
         <table class="signatures">
           <thead><tr><th scope="col">Declaration</th><th scope="col">Contract</th></tr></thead>
           <tbody>
-            <tr><td><code>bool button_down(blit::Button button)</code><br><code>bool button_pressed(blit::Button button)</code></td><td>Read held state or a press edge from the raw masks. Use held state for motion, and an edge for an interaction that should fire once.</td></tr>
+            <tr><td><code>bool blit::button_held(blit::Button button)</code><br><code>bool blit::button_just_pressed(blit::Button button)</code></td><td>Read held state, or a press that happened this update. Use held state for motion, and a press for an interaction that should fire once.</td></tr>
+            <tr><td><code>blit::Direction blit::held_direction()</code><br><code>blit::Point blit::held_dpad()</code><br><code>blit::Point blit::pressed_dpad()</code></td><td>Read the D-pad as one direction (left and right win a diagonal, <code>Direction::none</code> when idle) or as -1, 0 or +1 per axis, held or newly pressed. Right and down are positive; opposite buttons cancel.</td></tr>
+            <tr><td><code>int blit::wrap_choice(int current, int delta, int count)</code></td><td>Move a menu cursor by <code>delta</code>, wrapping inside <code>[0, count)</code>. A count of 0 returns 0.</td></tr>
             <tr><td><code>InputActions::Handle action(std::string_view name)</code><br><code>bool bind(Handle action, Device device, const char *physical)</code><br><code>bool load(const std::string &amp;path)</code></td><td>Find or register a case-sensitive action. Bind an SDL scancode or controller button name, or replace all bindings from a UTF-8 file path. Bad files return false and retain the old bindings. Handles remain valid across a load but belong to the instance that issued them.</td></tr>
             <tr><td><code>void update()</code><br><code>bool down(Handle action) const</code><br><code>bool pressed(Handle action) const</code><br><code>bool released(Handle action) const</code></td><td>On <code>sdk::InputActions</code>, call <code>update()</code> once at the start of each game update. Edges are computed from the combined state of all bindings for that action. Releasing just one binding does not release an action that is still held by another.</td></tr>
           </tbody>
@@ -147,7 +148,7 @@ void load_controls(const sdk::GameScene &amp;game) {
 
 // Call once per update to obtain the press for this tick.
 bool interact_pressed() {
-  if (!mapped) return sdk::button_pressed(blit::Button::A);
+  if (!mapped) return blit::button_just_pressed(blit::Button::A);
   input.update();
   return input.pressed(interact);
 }</code></pre>
@@ -192,9 +193,10 @@ void draw_score() {
         <table class="signatures">
           <thead><tr><th scope="col"><code>sdk::GameScene</code> member</th><th scope="col">Contract</th></tr></thead>
           <tbody>
-            <tr><td><code>explicit GameScene(uint16_t capacity = 256)</code><br><code>bool open(void (*on_loaded)() = nullptr)</code></td><td>Set the world entity budget and load the startup scene from <code>blit-project.json</code>. Attach custom pools before opening. The optional callback runs after each successful authored load, including travel and Debug scene reload. Rebuild scene-local game caches there.</td></tr>
+            <tr><td><code>explicit GameScene(uint16_t capacity = 256)</code><br><code>bool open(void (*on_loaded)() = nullptr)</code></td><td>Set the world entity budget and load the startup scene from <code>blit-project.json</code>. Attach custom pools before opening. The optional callback runs after each successful authored load, including travel and Debug scene reload. Rebuild scene-local game caches there. A failed open, travel or preload logs its own <code>file:line: message</code>.</td></tr>
+            <tr><td><code>GameSceneUpdate update(uint32_t time)</code></td><td>Call first in <code>update()</code>. Routes input to <code>ScreenUi</code>, advances authored effects and any 3D attachment, and holds their clocks while a modal layout pauses the world. The result's <code>activated</code> names a pressed ScreenUi button; skip game input when <code>consumed</code> and game simulation when <code>paused</code> or <code>effects_error</code>.</td></tr>
             <tr><td><code>std::string project_asset_path(std::string_view project_relative) const</code></td><td>After a successful open, resolve a project-relative path to an absolute UTF-8 string. The special argument <code>"."</code> gives the project root. An empty result is failure; a nonempty result does not prove the file exists.</td></tr>
-            <tr><td><code>Transform2D *position(const char *name)</code><br><code>const BoxCollider2D *collider(const char *name) const</code></td><td>Borrow a named entity's component, or get <code>nullptr</code> if the name or component is absent. Reacquire after structural changes and successful scene loads.</td></tr>
+            <tr><td><code>Transform2D *position(std::string_view name)</code><br><code>const BoxCollider2D *collider(std::string_view name) const</code></td><td>Borrow a named entity's component, or get <code>nullptr</code> if the name or component is absent. Reacquire after structural changes and successful scene loads.</td></tr>
             <tr><td><code>bool travel(std::string_view scene, std::string_view actor, std::string_view arrival)</code></td><td>Replace the current scene and move the destination actor to the destination arrival's position before the load callback. Both named entities must exist with <code>Transform2D</code>. Other actor data comes from the destination; the game owns persistent state. Call outside world queries.</td></tr>
           </tbody>
         </table>
@@ -203,7 +205,7 @@ void draw_score() {
           <tbody>
             <tr><th scope="row"><code>blit-project.json</code></th><td>Startup <code>scene</code>, optional per-scene <code>sprite_preloads</code>, and editor launch settings. The installed game reads staged content under <code>data/</code> beside its executable.</td></tr>
             <tr><th scope="row"><code>.scene</code> / <code>registry.json</code></th><td>Authored entities, prefabs, and component values / exported schema the editor reads. The compiled game registers its actual C++ types. An instance override takes precedence over its prefab value, then the C++ default.</td></tr>
-            <tr><th scope="row"><code>.sprite.json</code></th><td>Project PNG, rectangular grid, and optional named animation clips. <code>Sprite::asset</code> stores the descriptor stem without <code>.sprite.json</code>; <code>Sprite::clip</code> selects a clip. Blank chooses the first named clip, or cell zero if none exist.</td></tr>
+            <tr><th scope="row"><code>.sprite.json</code></th><td>Project PNG, rectangular grid, and optional named animation clips. <code>Sprite::asset</code> stores the descriptor stem without <code>.sprite.json</code>; <code>Sprite::clip</code> selects a clip. Blank chooses the first named clip, or cell zero if none exist. <code>Sprite::visible = false</code> hides the sprite without disabling its collider. Set text fields from code with <code>sdk::set_text(sprite-&gt;clip, "walk")</code>.</td></tr>
             <tr><th scope="row"><code>.map</code> / <code>.map.json</code> / <code>.tileset.json</code></th><td>Tile placements / tileset reference, overrides, and links / atlas, tile size, base properties, and visual animations. A scene can omit the map.</td></tr>
           </tbody>
         </table>
@@ -214,7 +216,7 @@ void draw_score() {
           <thead><tr><th scope="col"><code>sdk::GameScene</code> member</th><th scope="col">Contract</th></tr></thead>
           <tbody>
             <tr><td><code>bool draw(uint32_t time, blit::Point world_origin = {})</code><br><code>bool draw_to(blit::Surface &amp;target, uint32_t time, blit::Point world_origin = {})</code></td><td>Draw to <code>blit::screen</code> or a caller-owned surface. Larger layer values draw first; tiles draw before sprites at equal values. Pass an engine timestamp and clear the background yourself. Live <code>Sprite::layer</code> changes affect the next draw.</td></tr>
-            <tr><td><code>bool camera_origin(const char *name, blit::Point &amp;origin) const</code><br><code>bool camera_origin(const char *name, blit::Size view, blit::Point &amp;origin) const</code><br><code>bool draw_from_camera(uint32_t time, const char *name)</code></td><td>Resolve a named <code>Camera2D</code> for the screen or an explicit viewport, or resolve and draw in one call. Use the followed entity's transform, falling back to the camera's own. Clamping includes connected map extents. Failure leaves the output origin unchanged or draws nothing.</td></tr>
+            <tr><td><code>bool camera_origin(std::string_view name, blit::Point &amp;origin) const</code><br><code>bool camera_origin(std::string_view name, blit::Size view, blit::Point &amp;origin) const</code><br><code>bool draw_from_camera(uint32_t time, std::string_view name)</code><br><code>bool draw_from_camera_scaled(uint32_t time, std::string_view name, blit::Surface &amp;work)</code></td><td>Resolve a named <code>Camera2D</code> for the screen or an explicit viewport, or resolve and draw in one call. Use the followed entity's transform, falling back to the camera's own. Clamping includes connected map extents, and a map smaller than the view is centred. The scaled form draws into your smaller <code>work</code> surface and stretches it over the screen for pixel art. Failure leaves the output origin unchanged or draws nothing.</td></tr>
           </tbody>
         </table>
         <pre><code>blit::Point origin;
@@ -230,13 +232,14 @@ if (game.camera_origin("camera", origin)) {
         <table class="signatures">
           <thead><tr><th scope="col">Declaration</th><th scope="col">Contract</th></tr></thead>
           <tbody>
-            <tr><td><code>Entity World::create(const char *name = nullptr)</code><br><code>Entity World::find(const char *name) const</code><br><code>bool World::alive(Entity entity) const</code><br><code>bool World::destroy(Entity entity)</code></td><td>Create, look up, validate, or remove an entity. Creation returns an invalid handle if its budget is exhausted; names require a <code>Name</code> pool and must be nonempty, short, and unique. A nonempty handle can still be stale; check <code>alive()</code> before using it if the world may have changed. Never persist a raw handle.</td></tr>
+            <tr><td><code>Entity World::create(const char *name = nullptr)</code><br><code>Entity World::find(std::string_view name) const</code><br><code>bool World::alive(Entity entity) const</code><br><code>bool World::destroy(Entity entity)</code></td><td>Create, look up, validate, or remove an entity. Creation returns an invalid handle if its budget is exhausted; names require a <code>Name</code> pool and must be nonempty, short, and unique. A nonempty handle can still be stale; check <code>alive()</code> before using it if the world may have changed. Never persist a raw handle.</td></tr>
             <tr><td><code>template&lt;class T&gt; T *add(Entity entity)</code><br><code>template&lt;class T&gt; T *get(Entity entity)</code><br><code>template&lt;class T&gt; const T *get(Entity entity) const</code><br><code>template&lt;class T&gt; bool remove(Entity entity)</code></td><td><code>World</code> accesses a registered component in its attached pool. <code>add</code> returns an existing value or default-constructs one if possible. <code>add</code> or <code>get</code> may return <code>nullptr</code>. Pool structural changes can move component storage.</td></tr>
+            <tr><td><code>template&lt;class T&gt; Entity first_with() const</code><br><code>template&lt;class T&gt; Entity next_with(Entity previous) const</code></td><td>Visit every entity that has a <code>T</code>: <code>for (sdk::Entity e = world.first_with&lt;T&gt;(); e; e = world.next_with&lt;T&gt;(e))</code>. Edit fields during the walk; adding or removing <code>T</code> components or destroying entities can skip entities.</td></tr>
             <tr><td><code>template&lt;class... C, class F&gt; void each(F &amp;&amp;fn)</code></td><td><code>World</code> calls <code>fn(Entity, C&amp;...)</code> for matches. Edit fields in the callback; do not create, remove, load scenes, or keep component references from the iteration. Iteration order is unspecified.</td></tr>
             <tr><td><code>ComponentPool(World &amp;world, uint16_t capacity)</code><br><code>SDK_COMPONENT(Type, field, ...)</code></td><td>A pool allocates storage once; choose a budget no greater than <code>world.capacity()</code> and keep the pool alive while required. Register the plain type once at namespace scope. Registration provides metadata, not storage. The registry allows 64 types and 16 fields per type.</td></tr>
           </tbody>
         </table>
-        <p><code>GameScene</code> attaches the built-in <code>Name</code>, <code>Transform2D</code>, <code>Sprite</code>, <code>BoxCollider2D</code>, and <code>Camera2D</code> pools. These describe state, not rules. For example, a collider's position is its transform plus its offset, and adding one does not enable physics.</p>
+        <p><code>GameScene</code> attaches the built-in <code>Name</code>, <code>Transform2D</code>, <code>Sprite</code>, <code>BoxCollider2D</code>, <code>Camera2D</code>, <code>ScreenUi</code>, <code>ParticleEmitter2D</code>, <code>Vfx2D</code> and <code>Door</code> pools. These describe state, not rules. For example, a collider's position is its transform plus its offset, and adding one does not enable physics.</p>
         <h4>Register a custom component</h4>
         <p>Declare the type in <code>patrol.hpp</code> and include that header in <code>game.cpp</code> and <code>patrol.cpp</code>.</p>
         <pre><code>// patrol.hpp
@@ -248,15 +251,17 @@ struct Patrol { float speed = 40.0f; };
 #include "registry.hpp"
 SDK_COMPONENT(Patrol, speed);</code></pre>
         <p>In <code>init()</code>, before <code>game.open()</code>, construct a persistent pool such as <code>static sdk::ComponentPool&lt;Patrol&gt; patrols(game.world, game.world.capacity());</code>. Query it in <code>update()</code>:</p>
-        <pre><code>game.world.each&lt;sdk::Transform2D, Patrol&gt;(
-  [](sdk::Entity, sdk::Transform2D &amp;position, const Patrol &amp;patrol) {
-    position.x += patrol.speed * 0.010f;
-  });</code></pre>
+        <pre><code>const float update_seconds = blit::update_interval_ms / 1000.0f;
+for (sdk::Entity e = game.world.first_with&lt;Patrol&gt;(); e; e = game.world.next_with&lt;Patrol&gt;(e)) {
+  sdk::Transform2D *position = game.world.get&lt;sdk::Transform2D&gt;(e);
+  const Patrol *patrol = game.world.get&lt;Patrol&gt;(e);
+  if (position) position-&gt;x += patrol-&gt;speed * update_seconds;
+}</code></pre>
         <p>Replace the existing <code>blit_scene_game</code> line in the starter's <code>CMakeLists.txt</code> and add the metadata target:</p>
         <pre><code>blit_scene_game(game SOURCES game.cpp patrol.cpp)
 blit_component_metadata(game_registry registry.json patrol.cpp)
 add_dependencies(game game_registry)</code></pre>
-        <p>Build the <code>game_registry</code> target, copy the exported <code>registry.json</code> over the project-root copy, and reopen the project. Add the <code>Patrol</code> component to an entity that also has a <code>Transform2D</code>. See Garden Walk's <a href="../../Garden%20Walk/door.hpp"><code>Door</code> type</a> and <a href="../../Garden%20Walk/CMakeLists.txt">CMake setup</a> for another working registration.</p>
+        <p>Build the <code>game_registry</code> target, copy the exported <code>registry.json</code> over the project-root copy, and reopen the project. Add the <code>Patrol</code> component to an entity that also has a <code>Transform2D</code>. See Team Pong's <a href="../../Team%20Pong/paddle.hpp"><code>PaddleDrive</code> type</a> and <a href="../../Team%20Pong/CMakeLists.txt">CMake setup</a> for another working registration.</p>
 
         <h3>Lower-level scene runtime</h3>
         <table class="signatures">
@@ -276,16 +281,17 @@ add_dependencies(game game_registry)</code></pre>
         <table class="signatures">
           <thead><tr><th scope="col">Declaration</th><th scope="col">Contract</th></tr></thead>
           <tbody>
-            <tr><td><code>blit::Size map_size() const</code><br><code>int tile_size() const</code><br><code>bool tile_has_property(blit::Point cell, std::string_view name) const</code></td><td><code>GameScene</code> reports pixel dimensions and the square cell size, or zero for no map. Properties check all layers. Outside cells are false; for <code>"solid"</code>, an explicit cell override takes precedence, including on an empty cell.</td></tr>
-            <tr><td><code>bool can_cross_map(const char *actor, blit::Point world_point)</code><br><code>bool cross_map(std::string_view actor, blit::Point world_point)</code></td><td><code>GameScene</code> probes or executes travel into a connected map. Pass a point outside the active map in its pixel coordinates. A blocked destination returns false. Successful crossing replaces the scene and translates the destination actor before the load callback. Neighbor art may draw before crossing, but the neighbor's entities do not.</td></tr>
-            <tr><td><code>void grid_place(GridStepState &amp;state, Transform2D &amp;position, const BoxCollider2D &amp;shape, int tile_size)</code><br><code>template&lt;class IsWalkable&gt; GridStepResult grid_step(GridStepState &amp;state, Transform2D &amp;position, const BoxCollider2D &amp;shape, StepDirection requested, int tile_size, int step_ms, int columns, int rows, IsWalkable is_walkable, int elapsed_ms)</code></td><td>Use a separate state per actor. Place it at a cell center after load or teleport. Stepping interpolates one cardinal move at a time, accepts a supplied in-bounds walkability predicate, and reports <code>started</code>, <code>finished</code>, or <code>blocked</code>. A new direction does not interrupt an active step.</td></tr>
-            <tr><td><code>void GridNavigation::resize(int columns, int rows)</code><br><code>template&lt;class Walkable&gt; const std::vector&lt;RouteCell&gt; &amp;find(RouteCell start, RouteCell goal, Walkable walkable)</code></td><td>Prepare scratch storage when the grid dimensions change. Search for a shortest four-direction route with uniform cost. The result includes both endpoints, or is empty if unreachable. It is borrowed until the next search or resize. The game supplies walkability and decides how to follow the path.</td></tr>
+            <tr><td><code>blit::Size map_size() const</code><br><code>int tile_size() const</code><br><code>blit::Size map_cells() const</code><br><code>blit::Point cell_at(const Transform2D &amp;position) const</code><br><code>blit::Point cell_center(blit::Point cell) const</code><br><code>bool tile_has_property(blit::Point cell, std::string_view name) const</code></td><td><code>GameScene</code> reports pixel dimensions, the square cell size and the columns and rows, or zero for no map. Convert a position to its cell and a cell to its centre pixel. Properties check all layers. Outside cells are false; for <code>"solid"</code>, an explicit cell override takes precedence, including on an empty cell.</td></tr>
+            <tr><td><code>bool can_cross_map(std::string_view actor, blit::Point world_point)</code><br><code>bool cross_map(std::string_view actor, blit::Point world_point)</code></td><td><code>GameScene</code> probes or executes travel into a connected map. Pass a point outside the active map in its pixel coordinates. A blocked destination returns false. Successful crossing replaces the scene and translates the destination actor before the load callback. Neighbor art may draw before crossing, but the neighbor's entities do not. <code>GridWalker</code> does this for you.</td></tr>
+            <tr><td><code>bool GridWalker::place(GameScene &amp;game, std::string_view actor)</code><br><code>GridStepResult GridWalker::update(GameScene &amp;game, std::string_view actor, blit::Direction requested, std::string_view blocked_property = "solid")</code></td><td>Include <code>grid_walker.hpp</code>. Call <code>place</code> from the load callback and <code>update</code> once per update with, for example, <code>blit::held_direction()</code>. Steps one cell at a time against blocking tiles, walks into connected maps and returns the actor to its cell if the neighbour refuses it. Fields: <code>state</code>, <code>cell_size</code> (0 for one tile), <code>step_ms</code>, <code>cross_maps</code>, <code>hold_until_released</code>.</td></tr>
+            <tr><td><code>void grid_place(GridStepState &amp;state, Transform2D &amp;position, const BoxCollider2D &amp;shape, int tile_size)</code><br><code>GridStepResult GameScene::grid_step(GridStepState &amp;state, std::string_view actor, blit::Direction requested, int step_ms, int cell_size = 0, std::string_view blocked_property = "solid")</code><br><code>blit::Point grid_neighbour(blit::Point cell, blit::Direction direction)</code></td><td>Use a separate state per actor. Place it at a cell center after load or teleport. Stepping interpolates one cardinal move at a time against the current map and reports <code>started</code>, <code>finished</code>, or <code>blocked</code>. A new direction does not interrupt an active step. The free <code>sdk::grid_step</code> template takes your own grid size and walkability function.</td></tr>
+            <tr><td><code>void GridNavigation::resize(int columns, int rows)</code><br><code>const std::vector&lt;blit::Point&gt; &amp;GameScene::find_route(GridNavigation &amp;navigation, blit::Point from, blit::Point goal, std::string_view blocked_property = "solid") const</code></td><td>Prepare scratch storage when the grid dimensions change. Search for a shortest four-direction route with uniform cost, avoiding cells with the blocking property. The result includes both endpoints, or is empty if unreachable. It is borrowed until the next search or resize. <code>GridNavigation::find(start, goal, walkable)</code> accepts your own walkability function.</td></tr>
             <tr><td><code>std::unique_ptr&lt;Map&gt; load_tiled_map(const uint8_t *data, std::size_t size)</code><br><code>std::vector&lt;uint8_t&gt; write_map(const Map &amp;map)</code></td><td>Decode BTMP v1 or v2, or get null for invalid data. The returned map owns its layer data. Writing produces v2 in layer document order or an empty vector if the map is invalid.</td></tr>
             <tr><td><code>bool Map::set_tile_size(int size)</code><br><code>Point Map::cell_at(Point pixel) const</code><br><code>Rect Map::cell_rect(Point cell) const</code><br><code>bool Map::set_tile(const std::string &amp;layer, Point cell, uint8_t tile, uint8_t transform = 0)</code></td><td>Set the cell size from the tileset, since BTMP omits it. An invalid size returns false. Convert between cells and world pixels without clipping to map bounds. To edit a lower-level map, use the existing layer name and an in-bounds cell. Invalid coordinates, layer, or transform return false.</td></tr>
             <tr><td><code>uint8_t MapLayer::tile_at(Point p)</code><br><code>void MapLayer::draw(Surface &amp;dest, Surface &amp;atlas, Rect viewport, Point destination = {}, const TileFrameMap *frame_ids = nullptr)</code></td><td>Read an ID at a cell, or zero outside the map. Draw an area described in world pixels, mapping its top left to <code>destination</code>. Supply an optional 256-entry frame map to substitute visual IDs without changing stored tile IDs. The source atlas must live through the draw call.</td></tr>
           </tbody>
         </table>
-        <p>Give native maps the same folder and basename as their scene. Define neighbor edges in the map sidecar's <code>connections</code>, with a project-relative destination scene and pixel offset. For return travel, author the reciprocal edge with its offset negated. See <a href="../../32blit-sdk/docs/SDKConventions.md">SDK conventions</a> for the sidecar format and <a href="../../Garden%20Walk/game.cpp">Garden Walk's game source</a> for the crossing logic.</p>
+        <p>Give native maps the same folder and basename as their scene. Define neighbor edges in the map sidecar's <code>connections</code>, with a project-relative destination scene and pixel offset. For return travel, author the reciprocal edge with its offset negated. See <a href="../../32blit-sdk/docs/SDKConventions.md">SDK conventions</a> for the sidecar format and <a href="../../Garden%20Walk/game.cpp">Garden Walk's game source</a> for a <code>GridWalker</code> that crosses them.</p>
         <h3>Find a route around solid cells</h3>
         <pre><code>#include "game_scene.hpp"
 #include "grid_navigation.hpp"
@@ -294,16 +300,12 @@ sdk::GridNavigation navigation;
 
 // Rebuild scratch once after a scene load, not for every path request.
 void size_navigation(const sdk::GameScene &amp;game) {
-  const int tile = game.tile_size();
-  const auto pixels = game.map_size();
-  navigation.resize(tile ? pixels.w / tile : 0, tile ? pixels.h / tile : 0);
+  const blit::Size cells = game.map_cells();
+  navigation.resize(cells.w, cells.h);
 }
 
-const std::vector&lt;sdk::RouteCell&gt; &amp;find_route(const sdk::GameScene &amp;game,
-                                               sdk::RouteCell from, sdk::RouteCell to) {
-  return navigation.find(from, to, [&amp;](sdk::RouteCell cell) {
-    return !game.tile_has_property({cell.x, cell.y}, "solid");
-  });
+const std::vector&lt;blit::Point&gt; &amp;route_to(const sdk::GameScene &amp;game, blit::Point from, blit::Point to) {
+  return game.find_route(navigation, from, to, "solid");
 }</code></pre>
 
         <h3 id="collision">Continuous and sampled collision</h3>

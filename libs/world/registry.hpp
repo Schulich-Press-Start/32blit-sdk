@@ -19,6 +19,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string_view>
 #include <type_traits>
 
@@ -35,6 +36,26 @@ namespace sdk {
 
   /// Length of a Path field, including its terminator.
   constexpr int path_field_size = 64;
+
+  /// @brief Copy text into a fixed char buffer and terminate it.
+  /// @param field The buffer to fill.
+  /// @param capacity Size of the buffer in bytes, including room for the terminator.
+  /// @param text The text to copy.
+  /// @return false, leaving the buffer unchanged, when the text and its terminator do not fit.
+  inline bool set_text(char *field, size_t capacity, std::string_view text) {
+    if(text.size() >= capacity) return false;
+    if(!text.empty()) std::memcpy(field, text.data(), text.size());
+    field[text.size()] = '\0';
+    return true;
+  }
+
+  /// @brief Copy text into a fixed component string, such as Sprite::clip or Door::scene.
+  /// @param field The component's char array.
+  /// @param text The text to copy.
+  /// @return false, leaving the field unchanged, when the text does not fit.
+  template<size_t N> bool set_text(char (&field)[N], std::string_view text) {
+    return set_text(field, N, text);
+  }
 
   struct Name { char value[string_field_size] = {}; };
   struct Transform2D { float x = 0, y = 0, rotation = 0; };
@@ -53,6 +74,8 @@ namespace sdk {
     bool flip_x = false;
     /// Fraction hidden from the frame's bottom; its top and position stay fixed.
     float clip_bottom = 0;
+    /// Hidden sprites are not drawn; the entity's other components, such as its collider, still work.
+    bool visible = true;
   };
   /// Runtime handle. Only the issuing World accepts it; never persist it.
   struct Entity {
@@ -97,6 +120,15 @@ namespace sdk {
     char asset[path_field_size] = {};
     int32_t layer = 0;
     bool playing = true;
+  };
+
+  /// @brief Scene-authored travel target, entered by walking into this entity's BoxCollider2D.
+  /// A door with an empty scene or arrival is inert. Use DoorTracker to find entered doors.
+  struct Door {
+    /// @brief Project-relative .scene to load.
+    char scene[path_field_size] = {};
+    /// @brief Name of the entity in that scene where the traveller arrives.
+    char arrival[string_field_size] = {};
   };
 
   /** \brief The types a component field may have. */

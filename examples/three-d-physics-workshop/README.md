@@ -25,7 +25,7 @@ Use the editor's **Build & Run** for the custom HUD and input:
 
 A adds **6.5 world units/second** to `Velocity3D.y` on the press edge. Existing horizontal and angular velocity are preserved; repeated presses can add speed while airborne, subject to the native velocity limit. This is a real physics velocity edit, not a second movement system or animation. Preview Viewport does not run this game's A/reset controls.
 
-Reset calls `game.open(bind_scene)`. It rereads the saved project and rebinds the named ball only after a successful transaction, because entity generations change on reload. A failed reset retains the active scene and shows `RELOAD FAILED / ACTIVE SCENE KEPT`; the load diagnostic is also written to stderr. Startup load failure uses the SDK's scene diagnostic display. Resource loading occurs at open/reload, not in Update or Render. Update advances `GameScene3D`; Render only draws current published poses and a fixed HUD.
+Reset calls `game.open(bind_scene)`. It rereads the saved project and rebinds the named ball only after a successful transaction, because entity generations change on reload. A failed reset retains the active scene and shows `RELOAD FAILED / ACTIVE SCENE KEPT`; the SDK also writes the load diagnostic to the game log. Startup load failure uses the SDK's scene diagnostic display. Resource loading occurs at open/reload, not in Update or Render. Update calls `game.update(time)`, which advances `GameScene3D`; Render only draws current published poses and a fixed HUD.
 
 ## Desktop build and deployment
 

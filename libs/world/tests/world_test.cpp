@@ -270,6 +270,41 @@ TEST(WorldQuery, VisitsOnlyMatchesAfterSwapRemovalAndRecycling) {
   EXPECT_FLOAT_EQ(world.get<sdk::Transform2D>(still)->x, 0);
 }
 
+TEST(WorldWalk, VisitsEachLiveComponentOnceAfterSwapRemovalAndRecycling) {
+  sdk::World world(4);
+  sdk::ComponentPool<Velocity> velocities(world, 4);
+  auto removed = world.create(), kept = world.create(), plain = world.create();
+  ASSERT_NE(world.add<Velocity>(removed), nullptr);
+  ASSERT_NE(world.add<Velocity>(kept), nullptr);
+  ASSERT_TRUE(world.destroy(removed));
+  const auto recycled = world.create();
+  ASSERT_NE(world.add<Velocity>(recycled), nullptr);
+
+  int visits = 0;
+  bool saw_kept = false, saw_recycled = false;
+  for(sdk::Entity entity = world.first_with<Velocity>(); entity; entity = world.next_with<Velocity>(entity)) {
+    ++visits;
+    EXPECT_TRUE(world.alive(entity));
+    EXPECT_NE(entity.index(), plain.index());
+    saw_kept = saw_kept || (entity.index() == kept.index() && entity.generation() == kept.generation());
+    saw_recycled = saw_recycled || (entity.index() == recycled.index() && entity.generation() == recycled.generation());
+    world.get<Velocity>(entity)->dx += 1;
+  }
+  EXPECT_EQ(visits, 2);
+  EXPECT_TRUE(saw_kept && saw_recycled);
+  EXPECT_FLOAT_EQ(world.get<Velocity>(kept)->dx, 1);
+}
+
+TEST(WorldWalk, MissingOrEmptyPoolHasNoFirstEntity) {
+  sdk::World world(1);
+  const auto entity = world.create();
+  EXPECT_FALSE(world.first_with<Velocity>());
+  sdk::ComponentPool<Velocity> velocities(world, 1);
+  EXPECT_FALSE(world.first_with<Velocity>());
+  ASSERT_NE(world.add<Velocity>(entity), nullptr);
+  EXPECT_FALSE(world.next_with<Velocity>(world.first_with<Velocity>()));
+}
+
 TEST(WorldQuery, MissingOrEmptyPoolProducesNoMatches) {
   sdk::World world(1);
   sdk::ComponentPool<sdk::Transform2D> transforms(world, 1);

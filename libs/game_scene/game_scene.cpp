@@ -32,6 +32,7 @@
 
 
 #include "game_scene.hpp"
+#include "grid_navigation.hpp"
 #include "motion_interpolation.hpp"
 #include "project_assets.hpp"
 #include "project_path.hpp"
@@ -333,14 +334,10 @@ namespace sdk {
       return limits;
     }
 
-    bool report_travel_error(const SceneError &error) {
-      std::fputs("GameScene::travel: ", stderr);
-      if(*error.file) {
-        std::fputs(error.file, stderr);
-        if(error.line) std::fprintf(stderr, ":%u", error.line);
-        std::fputs(": ", stderr);
-      }
-      std::fprintf(stderr, "%s\n", error.message);
+    bool log_scene_error(const SceneError &error) {
+      if(!*error.file) blit::log(blit::LogLevel::Error, "%s", error.message);
+      else if(!error.line) blit::log(blit::LogLevel::Error, "%s: %s", error.file, error.message);
+      else blit::log(blit::LogLevel::Error, "%s:%u: %s", error.file, unsigned(error.line), error.message);
       return false;
     }
 
@@ -364,7 +361,7 @@ namespace sdk {
 
       static bool name(char (&out)[string_field_size], std::string_view value) {
         return !value.empty() && value.size() < sizeof(out) && value.find('\0') == value.npos &&
-               detail::scene_copy(out, sizeof(out), value);
+               set_text(out, sizeof(out), value);
       }
 
       static bool require_transform(const SceneDocument &doc, const SceneObject *object, const char *name,
@@ -426,6 +423,7 @@ namespace sdk {
     ComponentPool<ScreenUi> screen_uis;
     ComponentPool<ParticleEmitter2D> emitters;
     ComponentPool<Vfx2D> effects;
+    ComponentPool<Door> doors;
     SceneRuntime scenes;
     std::vector<uint32_t> placed_generation; // distinguish placed entities from runtime additions
     GameScene &owner;
@@ -438,6 +436,8 @@ namespace sdk {
     struct EffectBinding {
       const Art::EffectAsset *asset = nullptr;
       uint32_t generation = 0, seed = 1;
+      // The EffectPlayback pass that last visited this binding's component.
+      uint32_t seen = 0;
       uint16_t slot = UINT16_MAX;
       bool requested = false, start = false;
     };
@@ -447,6 +447,8 @@ namespace sdk {
       size_t bytes = 0;
       uint16_t capacity = 0;
       uint32_t clock = 0, wall = 0;
+      // Counts update_effects passes, so bindings of removed components are recognised without a full scan.
+      uint32_t pass = 0;
       bool clock_ready = false;
     };
     std::unique_ptr<EffectPlayback> effect_playback, staged_effect_playback;
@@ -485,6 +487,7 @@ namespace sdk {
       sprites(game.world, game.world.capacity()), colliders(game.world, game.world.capacity()),
       cameras(game.world, game.world.capacity()), screen_uis(game.world, game.world.capacity()),
       emitters(game.world, game.world.capacity()), effects(game.world, game.world.capacity()),
+      doors(game.world, game.world.capacity()),
       scenes(game.world, limits_for(game.world.capacity(), game.load_hooks_.three_d), {this, read, finish, prepare, prepare_restore}),
       placed_generation(game.world.capacity()), owner(game) {}
 
@@ -580,6 +583,14 @@ namespace sdk {
       return slot.entity.generation() == entity.generation() ? &slot : nullptr;
     }
 
+    Entity first_effect(DrawKind kind) const {
+      return kind == DrawKind::Particles ? owner.world.first_with<ParticleEmitter2D>() : owner.world.first_with<Vfx2D>();
+    }
+
+    Entity next_effect(DrawKind kind, Entity previous) const {
+      return kind == DrawKind::Particles ? owner.world.next_with<ParticleEmitter2D>(previous) : owner.world.next_with<Vfx2D>(previous);
+    }
+
     bool update_effects(uint32_t time) {
       if(!active) return true;
       const auto fail = [&](std::string_view path, std::string_view reason) {
@@ -595,19 +606,21 @@ namespace sdk {
         } else if(const auto *component = effects.get(entity)) { value.path = component->asset; value.requested = component->playing; }
         return value;
       };
+      constexpr DrawKind kinds[]{DrawKind::Particles, DrawKind::Vfx};
       const uint32_t candidate_clock = effect_playback ? effect_playback->clock +
         (effect_playback->clock_ready ? time - effect_playback->wall : 0) : 0;
       size_t demand = 0;
-      for(uint16_t i = 0; i < owner.world.capacity(); ++i) for(auto kind : {DrawKind::Particles, DrawKind::Vfx}) {
-        const auto entity = owner.world.entity_at(i);
+      for(const auto kind : kinds) for(Entity entity = first_effect(kind); entity; entity = next_effect(kind, entity)) {
         const auto value = input(entity, kind);
         if(!value.path || !*value.path) continue;
         if(!value.position) return fail(value.path, "Authored effects require Transform2D on the same entity.");
         const auto found = active->effects.find(value.path);
         if(found == active->effects.end() || !effect_playback) return fail(value.path, "Effect asset was not prepared by this scene/prefab catalogue; reload to prepare the edit.");
         auto &clock = *effect_playback;
-        const auto &binding = (kind == DrawKind::Particles ? clock.emitter_bindings : clock.effect_bindings)[i];
-        const bool same = binding.generation == entity.generation() && binding.asset == &found->second && binding.seed == value.seed;
+        const auto &binding = (kind == DrawKind::Particles ? clock.emitter_bindings : clock.effect_bindings)[entity.index()];
+        // A binding missed by the last completed pass belongs to a removed component and counts as empty.
+        const bool current = binding.seen == clock.pass;
+        const bool same = current && binding.generation == entity.generation() && binding.asset == &found->second && binding.seed == value.seed;
         const bool start = value.requested && (!same || !binding.requested);
         const bool continuing = same && binding.slot != UINT16_MAX && clock.slots[binding.slot].playback.playing_at(candidate_clock) &&
           (kind == DrawKind::Particles || value.requested);
@@ -623,6 +636,7 @@ namespace sdk {
       auto &clock = *effect_playback;
       clock.clock = candidate_clock;
       clock.wall = time; clock.clock_ready = true;
+      ++clock.pass;
       const auto origin = [&](const Transform2D &position) {
         blit::MapProjectionPoint point(position.x, position.y);
         if(active->map) point = active->map->logical_to_world_precise(point);
@@ -635,12 +649,14 @@ namespace sdk {
       };
       // Retire stopped/expired players before assigning new starts. Idle components
       // keep only a small trigger latch, never a particle pool or active slot.
-      for(uint16_t i = 0; i < owner.world.capacity(); ++i) for(auto kind : {DrawKind::Particles, DrawKind::Vfx}) {
-        auto &binding = (kind == DrawKind::Particles ? clock.emitter_bindings : clock.effect_bindings)[i];
-        const auto entity = owner.world.entity_at(i);
+      for(const auto kind : kinds) for(Entity entity = first_effect(kind); entity; entity = next_effect(kind, entity)) {
+        auto &binding = (kind == DrawKind::Particles ? clock.emitter_bindings : clock.effect_bindings)[entity.index()];
+        // Missed by the last pass, so its component was removed; that pass's slot sweep freed its player.
+        if(binding.seen + 1 != clock.pass) binding = {};
+        binding.seen = clock.pass;
         const auto value = input(entity, kind);
         const auto *asset = value.path && *value.path && value.position ? &active->effects.find(value.path)->second : nullptr;
-        const bool same = entity && binding.generation == entity.generation() && binding.asset == asset && binding.seed == value.seed;
+        const bool same = binding.generation == entity.generation() && binding.asset == asset && binding.seed == value.seed;
         binding.start = asset && value.requested && (!same || !binding.requested);
         if(!same || !asset || binding.start || (kind == DrawKind::Vfx && !value.requested)) release(binding);
         if(binding.slot != UINT16_MAX) {
@@ -649,16 +665,26 @@ namespace sdk {
           player.set_origin(origin(*value.position)); player.update(clock.clock);
           if(!player.playing()) release(binding);
         }
-        binding.asset = asset; binding.generation = entity ? entity.generation() : 0;
+        binding.asset = asset; binding.generation = entity.generation();
         binding.seed = value.seed; binding.requested = asset && value.requested;
       }
-      for(uint16_t i = 0; i < owner.world.capacity(); ++i) for(auto kind : {DrawKind::Particles, DrawKind::Vfx}) {
-        auto &binding = (kind == DrawKind::Particles ? clock.emitter_bindings : clock.effect_bindings)[i];
+      // Slots whose component was removed, or whose entity was destroyed, were not visited above.
+      for(uint16_t index = 0; index < clock.capacity; ++index) {
+        auto &slot = clock.slots[index];
+        if(!slot.entity) continue;
+        auto &binding = (slot.kind == DrawKind::Particles ? clock.emitter_bindings : clock.effect_bindings)[slot.entity.index()];
+        if(binding.seen == clock.pass && binding.slot == index) continue;
+        slot.playback.stop();
+        slot.entity = {};
+        if(binding.slot == index) binding.slot = UINT16_MAX;
+      }
+      for(const auto kind : kinds) for(Entity entity = first_effect(kind); entity; entity = next_effect(kind, entity)) {
+        auto &binding = (kind == DrawKind::Particles ? clock.emitter_bindings : clock.effect_bindings)[entity.index()];
         if(!binding.start) continue;
         uint16_t index = 0;
         while(clock.slots[index].entity) ++index; // preflight bounded all simultaneous starts
         auto &slot = clock.slots[index];
-        slot.entity = owner.world.entity_at(i); slot.kind = kind; binding.slot = index;
+        slot.entity = entity; slot.kind = kind; binding.slot = index;
         if(!slot.playback.load(binding.asset->asset)) std::terminate();
         const auto position = origin(*transforms.get(slot.entity));
         slot.playback.start(clock.clock, position, binding.seed);
@@ -719,7 +745,7 @@ namespace sdk {
         return true;
       } catch(const std::exception &e) {
         detail::scene_error(p.diagnostic, path, 0, e.what());
-        if(!p.pending_travel) std::fprintf(stderr, "%s: %s\n", p.diagnostic.file, p.diagnostic.message);
+        if(!p.pending_travel && !p.preloading && !p.opening) log_scene_error(p.diagnostic);
         return false;
       }
     }
@@ -913,7 +939,7 @@ namespace sdk {
       p.cache = std::move(old_cache);
       p.cache_bytes = old_bytes;
     }
-    std::fprintf(stderr, "%s:%u: %s\n", p.diagnostic.file, p.diagnostic.line, p.diagnostic.message);
+    log_scene_error(p.diagnostic);
     return false;
   }
 
@@ -922,12 +948,7 @@ namespace sdk {
     try {
       return player_->active->assets->path(project_relative).u8string();
     } catch(const std::exception &e) {
-      std::fputs("GameScene::project_asset_path: ", stderr);
-      if(!project_relative.empty()) {
-        std::fwrite(project_relative.data(), 1, project_relative.size(), stderr);
-        std::fputs(": ", stderr);
-      }
-      std::fprintf(stderr, "%s\n", e.what());
+      blit::log(blit::LogLevel::Error, "%.*s: %s", int(project_relative.size()), project_relative.data(), e.what());
       return {};
     }
   }
@@ -957,6 +978,9 @@ namespace sdk {
       p.cache.splice(p.cache.begin(), p.cache, it);
       return true;
     }
+    // Report this preload's own failure, then keep the active scene's diagnostic for last_error().
+    const SceneError previous = p.diagnostic;
+    p.diagnostic = {};
     p.preloading = true;
     bool success = false;
     SceneError error;
@@ -976,7 +1000,8 @@ namespace sdk {
     p.pending_cache.clear();
     p.preloading = false;
     if(!success && !*error.message) detail::scene_error(error, scene, 0, "expected an authored scene for preloading");
-    if(!success) report_travel_error(error);
+    if(!success) log_scene_error(*p.diagnostic.message ? p.diagnostic : error);
+    p.diagnostic = previous;
     return success;
   }
 
@@ -984,7 +1009,7 @@ namespace sdk {
     SceneError error;
     const auto fail = [&](std::string_view message) {
       detail::scene_error(error, scene, 0, message);
-      return report_travel_error(error);
+      return log_scene_error(error);
     };
     if(!player_ || !player_->active) return fail("Call GameScene::open() successfully before travelling.");
     auto &p = *player_;
@@ -994,7 +1019,7 @@ namespace sdk {
     constexpr std::string_view suffix = ".scene";
     char path[scene_path_size];
     if(scene.size() <= suffix.size() || scene.substr(scene.size() - suffix.size()) != suffix ||
-       !detail::scene_copy(path, sizeof(path), scene))
+       !set_text(path, sizeof(path), scene))
       return fail("Expected a project-relative .scene path.");
     Player::Travel request;
     if(!Player::Travel::name(request.actor, actor)) return fail("Expected a nonempty actor Name that fits a string field.");
@@ -1003,7 +1028,7 @@ namespace sdk {
     p.diagnostic = {};
     p.pending_travel = &request;
     if(p.load_cached({path, scene.size()}, error)) return true;
-    return report_travel_error(*p.diagnostic.message ? p.diagnostic : error);
+    return log_scene_error(*p.diagnostic.message ? p.diagnostic : error);
   }
 
   namespace {
@@ -1039,9 +1064,22 @@ namespace sdk {
     }
     return &neighbor;
   }
+
+  // Whether a walk cell of `tiles` x `tiles` map tiles is free of a blocking tile property.
+  struct WalkCells {
+    const GameScene &game;
+    uint32_t bit;
+    int tiles;
+    bool operator()(blit::Point cell) const {
+      for(int y = 0; y < tiles; ++y)
+        for(int x = 0; x < tiles; ++x)
+          if(game.tile_has_property(blit::Point(cell.x * tiles + x, cell.y * tiles + y), bit)) return false;
+      return true;
+    }
+  };
   }
 
-  bool GameScene::can_cross_map(const char *actor, blit::Point world_point) {
+  bool GameScene::can_cross_map(std::string_view actor, blit::Point world_point) {
     blit::Point destination;
     return player_ && player_->active && !player_->pending_travel && position(actor) &&
            crossing_at(*player_->active, world_point, collider(actor), destination);
@@ -1057,12 +1095,12 @@ namespace sdk {
     if(!neighbor) return false;
     request.position = point;
     char scene[scene_path_size];
-    if(!detail::scene_copy(scene, sizeof(scene), neighbor->scene)) return false;
+    if(!set_text(scene, sizeof(scene), neighbor->scene)) return false;
     SceneError error;
     p.diagnostic = {};
     p.pending_travel = &request;
     if(p.load_cached(scene, error)) return true;
-    return report_travel_error(*p.diagnostic.message ? p.diagnostic : error);
+    return log_scene_error(*p.diagnostic.message ? p.diagnostic : error);
   }
 
   blit::Size GameScene::map_size() const {
@@ -1081,7 +1119,65 @@ namespace sdk {
 
   blit::Size GameScene::map_cell_size() const { return tilemap() ? tilemap()->cell_size() : blit::Size{}; }
 
+  blit::Size GameScene::map_cells() const {
+    const auto *map = tilemap();
+    return map ? blit::Size(map->bounds.w, map->bounds.h) : blit::Size{};
+  }
+
+  blit::Point GameScene::cell_at(const Transform2D &position) const {
+    const auto cell = map_cell_size();
+    if(cell.w <= 0 || cell.h <= 0) return {};
+    return blit::Point(int(std::floor(position.x / cell.w)), int(std::floor(position.y / cell.h)));
+  }
+
+  blit::Point GameScene::cell_center(blit::Point cell) const {
+    return grid_cell_center(cell, map_cell_size());
+  }
+
+  const std::vector<blit::Point> &GameScene::find_route(GridNavigation &navigation, blit::Point from, blit::Point goal,
+                                                        std::string_view blocked_property) const {
+    return navigation.find(from, goal, WalkCells{*this, tile_property_bit(blocked_property), 1});
+  }
+
+  GridStepResult GameScene::grid_step(GridStepState &state, std::string_view actor, blit::Direction requested,
+                                      int step_ms, int cell_size, std::string_view blocked_property) {
+    const auto entity = world.find(actor);
+    auto *position = world.get<Transform2D>(entity);
+    const auto *shape = world.get<BoxCollider2D>(entity);
+    const int tile = tile_size();
+    if(!cell_size) cell_size = tile;
+    if(!position || !shape || tile <= 0 || cell_size < tile || cell_size % tile) return {};
+    const auto pixels = map_size();
+    const WalkCells walkable{*this, tile_property_bit(blocked_property), cell_size / tile};
+    return sdk::grid_step(state, *position, *shape, requested, blit::Size(cell_size, cell_size), step_ms,
+                          blit::Rect(0, 0, pixels.w / cell_size, pixels.h / cell_size), walkable,
+                          int(blit::update_interval_ms));
+  }
+
   bool GameScene::update_effects(uint32_t time) { return !player_ || player_->update_effects(time); }
+
+  GameSceneUpdate GameScene::update(uint32_t time) {
+    GameSceneUpdate result;
+    const auto ui = update_ui();
+    result.activated = ui.activated;
+    result.consumed = ui.consumed;
+    result.paused = ui.blocks_world;
+    if(result.paused) {
+      reset_effects_clock(time);
+      if(load_hooks_.pause) load_hooks_.pause(load_hooks_.context, blit::now());
+      return result;
+    }
+    const bool already_failed = player_ && player_->effects_error;
+    if(!update_effects(time)) {
+      if(!already_failed) log_scene_error(player_->diagnostic);
+      // Hold the effect clock so effects resume from where they were once the edit is fixed.
+      reset_effects_clock(time);
+      result.effects_error = true;
+      return result;
+    }
+    if(load_hooks_.update) load_hooks_.update(load_hooks_.context, time);
+    return result;
+  }
 
   void GameScene::reset_effects_clock(uint32_t time) {
     if(player_ && player_->effect_playback) {
@@ -1176,15 +1272,15 @@ namespace sdk {
     return best;
   }
 
-  bool GameScene::camera_origin(const char *name, blit::Point &origin) const {
+  bool GameScene::camera_origin(std::string_view name, blit::Point &origin) const {
     return camera_origin(name, {blit::screen.bounds.w, blit::screen.bounds.h}, origin);
   }
 
-  bool GameScene::camera_origin(const char *name, blit::Size view, blit::Point &origin) const {
+  bool GameScene::camera_origin(std::string_view name, blit::Size view, blit::Point &origin) const {
     return camera_origin_at(name, view, blit::now(), origin);
   }
 
-  bool GameScene::camera_origin_at(const char *name, blit::Size view, uint32_t time, blit::Point &origin) const {
+  bool GameScene::camera_origin_at(std::string_view name, blit::Size view, uint32_t time, blit::Point &origin) const {
     if(view.w <= 0 || view.h <= 0) return false;
     if(!player_ || !player_->active) return false;
     const auto entity = world.find(name);
@@ -1211,7 +1307,9 @@ namespace sdk {
     const auto axis = [](double center, int view, int64_t low, int64_t high) {
       const double offset = std::floor(center - view * .5);
       if(high <= low) return offset;
-      return std::clamp(offset, double(low), double(std::max(low, high - view)));
+      // A map narrower than the view cannot fill it; centre the map instead of pinning it to one edge.
+      if(high - low < view) return std::floor(double(low) - (double(view) - double(high - low)) * .5);
+      return std::clamp(offset, double(low), double(high - view));
     };
     const double x = axis(projected.x, view.w, low_x, high_x);
     const double y = axis(projected.y, view.h, low_y, high_y);
@@ -1221,9 +1319,17 @@ namespace sdk {
     return true;
   }
 
-  bool GameScene::draw_from_camera(uint32_t time, const char *name) {
+  bool GameScene::draw_from_camera(uint32_t time, std::string_view name) {
     blit::Point origin;
     return camera_origin_at(name, {blit::screen.bounds.w, blit::screen.bounds.h}, time, origin) && draw(time, origin);
+  }
+
+  bool GameScene::draw_from_camera_scaled(uint32_t time, std::string_view name, blit::Surface &work) {
+    blit::Point origin;
+    if(!camera_origin_at(name, {work.bounds.w, work.bounds.h}, time, origin) || !draw_to(work, time, origin)) return false;
+    blit::screen.stretch_blit(&work, blit::Rect(0, 0, work.bounds.w, work.bounds.h),
+                              blit::Rect(0, 0, blit::screen.bounds.w, blit::screen.bounds.h));
+    return true;
   }
 
   bool GameScene::draw(uint32_t time, blit::Point world_origin) {
@@ -1237,10 +1343,11 @@ namespace sdk {
 
   ScreenUiResult GameScene::update_ui() {
     ScreenUiInput input;
-    input.dx = int(button_pressed(blit::Button::DPAD_RIGHT)) - int(button_pressed(blit::Button::DPAD_LEFT));
-    input.dy = int(button_pressed(blit::Button::DPAD_DOWN)) - int(button_pressed(blit::Button::DPAD_UP));
-    input.accept = button_pressed(blit::Button::A);
-    input.menu = button_pressed(blit::Button::MENU);
+    const auto dpad = blit::pressed_dpad();
+    input.dx = dpad.x;
+    input.dy = dpad.y;
+    input.accept = blit::button_just_pressed(blit::Button::A);
+    input.menu = blit::button_just_pressed(blit::Button::MENU);
     const auto &pointer = blit::pointer;
     input.pointer_active = pointer.active;
     input.pointer_down = pointer.down;
@@ -1283,7 +1390,7 @@ namespace sdk {
     for(const auto *layer : art.layers) enqueue(layer->layer, {}, Player::DrawKind::Map);
     const auto enqueue_entity = [&](Entity e) {
       if(!p.transforms.get(e)) return;
-      if(const auto *sprite = p.sprites.get(e)) enqueue(sprite->layer, e);
+      if(const auto *sprite = p.sprites.get(e); sprite && sprite->visible) enqueue(sprite->layer, e);
       if(const auto *emitter = p.emitters.get(e))
         if(p.effect_slot(e, Player::DrawKind::Particles)) enqueue(emitter->layer, e, Player::DrawKind::Particles);
       if(const auto *effect = p.effects.get(e))
@@ -1295,10 +1402,9 @@ namespace sdk {
       p.placed_generation[e.index()] = e.generation();
       enqueue_entity(e);
     });
-    if(placed < world.size()) for(uint16_t i = 0; i < world.capacity(); ++i) {
-      const auto entity = world.entity_at(i);
-      if(entity && p.placed_generation[i] != entity.generation()) enqueue_entity(entity);
-    }
+    if(placed < world.size())
+      for(Entity entity = world.first_with<Transform2D>(); entity; entity = world.next_with<Transform2D>(entity))
+        if(p.placed_generation[entity.index()] != entity.generation()) enqueue_entity(entity);
     if(!std::is_sorted(items.begin(), items.end())) std::sort(items.begin(), items.end());
 
     const auto clip = screen.clip;

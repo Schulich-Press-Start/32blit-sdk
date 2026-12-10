@@ -10,6 +10,8 @@
 namespace blit { struct Surface; }
 
 namespace sdk {
+  class GameScene;
+
   struct UiPointerResult {
     std::string_view activated{};
     bool changed = false;
@@ -24,12 +26,23 @@ namespace sdk {
     UiScreen(UiScreen &&) noexcept;
     UiScreen &operator=(UiScreen &&) noexcept;
 
-    /// Load a .ui.json file and reset focus. A failed load leaves this screen unchanged.
-    /// Supply the project directory if the layout names a project-relative font.
-    bool load(const std::string &path, const std::filesystem::path &project_root = std::filesystem::path());
-    /// Prepare an already decoded layout with the same validation and font preparation.
-    bool load(const nlohmann::json &json, const std::filesystem::path &project_root,
-              std::string *error = nullptr);
+    /// @brief Load a project-relative .ui.json layout and reset focus. Call after GameScene::open().
+    ///
+    /// A failed load leaves this screen unchanged, logs one error and keeps the reason in last_error().
+    /// @param project_relative Path of the layout inside the project, using '/'.
+    /// @param game Open scene whose project supplies the layout and its font.
+    /// @return True if the layout loaded.
+    bool load(std::string_view project_relative, const GameScene &game);
+    /// @brief Prepare an already decoded layout, for layouts adapted in code. Does not log.
+    ///
+    /// A failed load leaves this screen unchanged and keeps the reason in last_error().
+    /// @param json Decoded .ui.json document.
+    /// @param project_root Project directory for a project-relative font; empty if the layout names none.
+    /// @return True if the layout is valid and its font loaded.
+    bool load(const nlohmann::json &json, const std::filesystem::path &project_root);
+    /// @brief Reason for the most recent failed load.
+    /// @return The message; empty after a successful load.
+    const std::string &last_error() const { return last_error_; }
     uint16_t canvas_width() const;
     uint16_t canvas_height() const;
     void reset_focus();
@@ -55,5 +68,6 @@ namespace sdk {
   private:
     struct State;
     std::unique_ptr<State> state_;
+    std::string last_error_;
   };
 }

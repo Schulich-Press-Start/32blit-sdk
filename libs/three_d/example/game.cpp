@@ -79,8 +79,7 @@ void draw_hud() {
 
 void init() {
     renderer.reset();
-    if(!blit::set_screen_mode(blit::ScreenMode::hires, blit::PixelFormat::RGB565,
-                             blit::Size(sdk::Renderer3D::render_width(), sdk::Renderer3D::render_height()))) {
+    if(!sdk::set_screen_mode_3d()) {
         error = sdk::Error3D::InvalidSurface;
         return;
     }

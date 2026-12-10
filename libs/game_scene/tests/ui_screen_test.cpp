@@ -146,13 +146,12 @@ namespace {
     CHECK(screen.pointer(0,0,false).activated.empty()); // Navigation cancels an in-flight press.
 
     screen.pointer(0,0,true);
-    std::string error;
     auto invalid = document;
     invalid["width"] = 0;
-    CHECK(!screen.load(invalid, {}, &error) && !error.empty());
+    CHECK(!screen.load(invalid, {}) && !screen.last_error().empty());
     CHECK(screen.pointer(0,0,false).activated == "origin"); // Failed load preserved capture too.
     screen.pointer(0,0,true);
-    CHECK(screen.load(document, {}, &error) && error.empty());
+    CHECK(screen.load(document, {}) && screen.last_error().empty());
     CHECK(screen.pointer(0,0,false).activated.empty()); // Successful load resets capture.
     CHECK(screen.load(layout({disabled}), {}));
     CHECK(screen.focused_id().empty() && screen.navigate(1,1,true).activated.empty());
@@ -164,13 +163,13 @@ namespace {
     Project project;
     document["initial_focus"] = "tie2";
     project.json("assets/menu.ui.json",document);
-    CHECK(screen.load((project.root / "assets/menu.ui.json").u8string(),project.root));
+    CHECK(screen.load(*sdk::ProjectAssets(project.root).json("assets/menu.ui.json"),project.root));
     CHECK(screen.focused_id() == "tie2" && screen.canvas_width() == 40);
     document["font"] = "../outside.font";
-    CHECK(!screen.load(document,project.root,&error));
+    CHECK(!screen.load(document,project.root));
     CHECK(screen.focused_id() == "tie2");
     document["font"] = "assets/missing.font";
-    CHECK(!screen.load(document,project.root,&error));
+    CHECK(!screen.load(document,project.root));
     CHECK(screen.focused_id() == "tie2");
   }
 
@@ -277,8 +276,7 @@ namespace {
     sdk::ProjectAssets assets(project.root);
     sdk::WorldUiPanel panel;
     CHECK(panel.width() == 0 && panel.texture().pixels.empty());
-    std::string error;
-    CHECK(panel.load(assets,"assets/alpha.ui.json",&error) && error.empty());
+    CHECK(panel.load(assets,"assets/alpha.ui.json") && panel.last_error().empty());
     CHECK(panel.width() == 13 && panel.height() == 9);
     const auto &texture = panel.texture();
     CHECK(texture.width == 16 && texture.height == 16 && texture.source_width == 13 && texture.source_height == 9);
@@ -288,16 +286,16 @@ namespace {
     CHECK(texture.pixels[3 * 16 + 9] == 0xa80a && texture.alpha[3 * 16 + 9] == 192); // Source-over, not squared alpha.
     CHECK(texture.alpha[13] == 0 && texture.alpha[9 * 16] == 0); // Padding is transparent.
     const auto *alpha_pixels = texture.alpha.data();
-    CHECK(!panel.load(assets,"../outside.ui.json",&error) && !error.empty());
+    CHECK(!panel.load(assets,"../outside.ui.json") && !panel.last_error().empty());
     CHECK(panel.width() == 13 && panel.texture().alpha.data() == alpha_pixels);
     project.json("assets/invalid.ui.json",{{"width",0},{"height",10},{"widgets",Json::array()}});
-    CHECK(!panel.load(assets,"assets/invalid.ui.json",&error));
+    CHECK(!panel.load(assets,"assets/invalid.ui.json"));
     CHECK(panel.texture().alpha.data() == alpha_pixels);
     project.json("assets/oversized.ui.json",layout({},2049,1));
-    CHECK(!panel.load(assets,"assets/oversized.ui.json",&error));
+    CHECK(!panel.load(assets,"assets/oversized.ui.json"));
     CHECK(panel.width() == 13);
 
-    CHECK(panel.load(assets,"assets/buttons.ui.json",&error));
+    CHECK(panel.load(assets,"assets/buttons.ui.json"));
     const auto *colors = panel.texture().pixels.data();
     const auto *alpha = panel.texture().alpha.data();
     const auto color_capacity = panel.texture().pixels.capacity();

@@ -74,6 +74,7 @@ add_test(NAME GameScene.MotionRuntime COMMAND game_scene_motion_test)
 set_tests_properties(GameScene.MotionPoses GameScene.MotionRuntime PROPERTIES TIMEOUT 30)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/ParticleTests.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/ModuleTests.cmake")
 
 add_executable(native_assets_test native_assets_test.cpp)
 target_link_libraries(native_assets_test PRIVATE BlitGameScene)
@@ -94,3 +95,16 @@ target_link_libraries(native_audio_cues_test PRIVATE BlitGameScene)
 set_target_properties(native_audio_cues_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 add_test(NAME GameScene.NativeAudioCues COMMAND native_audio_cues_test)
 set_tests_properties(GameScene.NativeAudioCues PROPERTIES TIMEOUT 20)
+
+# D-pad helpers and PhaseTimer, against the real engine input state.
+add_executable(engine_gameplay_helpers_test ../../../32blit/engine/input_test.cpp
+    ../../../32blit/engine/phase_timer_test.cpp "${surface_api}")
+target_link_libraries(engine_gameplay_helpers_test PRIVATE BlitEngine GTest::gtest_main)
+set_target_properties(engine_gameplay_helpers_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+gtest_discover_tests(engine_gameplay_helpers_test DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+# GridWalker, camera centring and hidden sprites over real project files.
+add_executable(game_scene_gameplay_test game_scene_gameplay_test.cpp)
+target_link_libraries(game_scene_gameplay_test PRIVATE BlitGameScene GTest::gtest_main)
+set_target_properties(game_scene_gameplay_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+gtest_discover_tests(game_scene_gameplay_test DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)

@@ -15,10 +15,18 @@ namespace sdk {
     AudioCues();
     ~AudioCues();
 
-    /// Load a project-relative .audio.json after GameScene::open(). Each key is a cue ID,
-    /// each value a project-relative WAV. Failure leaves previous cues available.
-    bool load(const std::string &path, const GameScene &game);
-    /// Prepare against transactional scene assets before GameScene publishes them.
+    /// @brief Load a project-relative .audio.json after GameScene::open().
+    ///
+    /// Each key is a cue ID, each value a project-relative WAV. A failed load leaves the previous cues
+    /// available, logs one error and keeps the reason in last_error().
+    /// @param project_relative Path of the descriptor inside the project, using '/'.
+    /// @param game Open scene whose project supplies the descriptor and WAVs.
+    /// @return True if every cue loaded.
+    bool load(std::string_view project_relative, const GameScene &game);
+    /// @brief Prepare against transactional scene assets before GameScene publishes them. Does not log.
+    /// @param path Project-relative descriptor path.
+    /// @param assets Project assets being prepared.
+    /// @return True if every cue loaded; otherwise last_error() holds the reason.
     bool load(const std::string &path, const std::shared_ptr<ProjectAssets> &assets);
 
     /// Native backend: call after opening output, and with false before closing it.

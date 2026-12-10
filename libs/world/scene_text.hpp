@@ -6,17 +6,10 @@
 #include <cstring>
 
 namespace sdk::detail {
-  inline bool scene_copy(char *buf, size_t cap, std::string_view text) {
-    if(text.size() >= cap) return false;
-    if(!text.empty()) std::memcpy(buf, text.data(), text.size());
-    buf[text.size()] = '\0';
-    return true;
-  }
-
   inline bool scene_error(SceneError &out, std::string_view file, uint32_t line, std::string_view message) {
-    scene_copy(out.file, sizeof(out.file), file.substr(0, sizeof(out.file) - 1));
+    set_text(out.file, sizeof(out.file), file.substr(0, sizeof(out.file) - 1));
     out.line = line;
-    scene_copy(out.message, sizeof(out.message), message.substr(0, sizeof(out.message) - 1));
+    set_text(out.message, sizeof(out.message), message.substr(0, sizeof(out.message) - 1));
     return false;
   }
 

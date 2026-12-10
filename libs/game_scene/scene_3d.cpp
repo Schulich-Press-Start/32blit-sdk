@@ -6,6 +6,7 @@
 #include "scene_billboards.hpp"
 #include "../three_d/billboard_math.hpp"
 #include "../three_d/detail/cpu_profile.hpp"
+#include "engine/engine.hpp"
 
 #include <algorithm>
 #include <array>
@@ -20,6 +21,9 @@
 
 namespace sdk {
   namespace {
+    // One fixed simulation step is one engine update.
+    constexpr uint32_t step_ms = blit::update_interval_ms;
+    constexpr float step_seconds = step_ms / 1000.0f;
     struct GpuMesh {
       Renderer3D *renderer = nullptr;
       Mesh3D handle{};
@@ -393,7 +397,7 @@ namespace sdk {
         needed|=(object.has_collider && (!object.has_rigid_body || object.rigid_body.enabled)) ||
           (object.has_joint && object.joint.enabled) || (object.has_rope && object.rope.enabled) || (object.has_zone && object.zone.enabled);
       if(!needed) return true;
-      if(config.physics.fixed_step!=.01f) return fail_scene(error,doc,nullptr,"Scene3D physics uses the existing fixed 10 ms clock");
+      if(config.physics.fixed_step!=step_seconds) return fail_scene(error,doc,nullptr,"Scene3D physics uses the engine's fixed update interval");
       PhysicsError3D failure;
       state.physics=Physics3D::create(config.physics,failure);
       if(!state.physics) return fail_scene(error,doc,nullptr,error_text(failure));
@@ -565,7 +569,7 @@ namespace sdk {
       }
       if(zone_index!=state.zones.size()) {state.zones.resize(zone_index);zone_change=true;}
       if(zone_change && !state.physics->set_buoyancy_zones(state.zones.data(),state.zones.size(),failure)) return failed();
-      if(!state.physics->update(.01f,failure)) return failed();
+      if(!state.physics->update(step_seconds,failure)) return failed();
       for(const auto index:state.hierarchy) {
         auto &object=state.objects[index];
         if(!object.alive || !object.body_handle) continue;
@@ -966,8 +970,7 @@ namespace sdk {
         if(object.has_ui && *object.ui.asset) {
           auto layout=state->cpu->assets->json(object.ui.asset);retain_unique(state->cpu->ui_layouts,layout);
           detail::SceneBillboard3D draw;draw.object=state->objects.size()-1;draw.panel=std::make_unique<WorldUiPanel>();
-          std::string reason;
-          if(!draw.panel->load(*state->cpu->assets,object.ui.asset,&reason)) return fail_scene(error,source_doc,&source,reason.c_str());
+          if(!draw.panel->load(*state->cpu->assets,object.ui.asset)) return fail_scene(error,source_doc,&source,draw.panel->last_error().c_str());
           if(!session.ensure(resource_error)) return fail_scene(error,source_doc,&source,error_text(resource_error));
           state->renderer=session.renderer.get();
           auto texture=session.billboard_texture(draw.panel->texture(),{},resource_error);
@@ -1165,12 +1168,12 @@ namespace sdk {
   bool Scene3D::pick(const Camera3DValue &camera,float x,float y,uint16_t width,uint16_t height,
                      ScenePick3D &output,Error3D &error) const noexcept {
     error=Error3D::None;Vec3D origin,direction,forward,right,up;
-    if(!camera_ray3d(camera,x,y,width,height,origin,direction) || !billboard_detail::camera_basis(camera,forward,right,up)) {
+    if(!camera_ray3d(camera,x,y,width,height,origin,direction) || !camera_basis3d(camera,forward,right,up)) {
       error=Error3D::InvalidCamera;return false;
     }
     auto *state=impl_->active.get();
     if(!state || !impl_->render_values(*state,error)) return false;
-    const double ray_depth=billboard_detail::dot(direction,forward);
+    const double ray_depth=vec3d_dot(direction,forward);
     if(ray_depth<=0) return false;
     const double near_distance=camera.near_plane/ray_depth,far_distance=camera.far_plane/ray_depth;
     float nearest=std::numeric_limits<float>::max();ScenePick3D hit;bool found=false;
@@ -1187,7 +1190,7 @@ namespace sdk {
         const auto a=asset.vertices[primitive.indices[i]].position;
         const auto b=asset.vertices[primitive.indices[i+1]].position;
         const auto c=asset.vertices[primitive.indices[i+2]].position;
-        if(!object.mesh.double_sided && billboard_detail::dot(billboard_detail::cross(billboard_detail::sub(b,a),billboard_detail::sub(c,a)),local_direction)>=0) continue;
+        if(!object.mesh.double_sided && vec3d_dot(vec3d_cross(vec3d_subtract(b,a),vec3d_subtract(c,a)),local_direction)>=0) continue;
         if(ray_triangle3d(local_origin,local_direction,a,b,c,distance,u,v))
           accept(distance,object,u,v,false);
       }
@@ -1219,11 +1222,11 @@ namespace sdk {
       PhysicsRopeNode3D a,b;PhysicsError3D failure;
       if(!state->physics->rope_node(object.rope_handle,draw.segment,a,failure) ||
          !state->physics->rope_node(object.rope_handle,draw.segment+1,b,failure)) {error=Error3D::InvalidHandle;return false;}
-      Vec3D axis=billboard_detail::sub(b.position,a.position);const float length=std::hypot(axis.x,axis.y,axis.z);
+      Vec3D axis=vec3d_subtract(b.position,a.position);const float length=std::hypot(axis.x,axis.y,axis.z);
       if(length<=.000001f) continue;
       const Vec3D y_axis{axis.x/length,axis.y/length,axis.z/length};
-      Vec3D x_axis=billboard_detail::cross(std::fabs(y_axis.y)<.9f?Vec3D{0,1,0}:Vec3D{1,0,0},y_axis);
-      billboard_detail::normalize(x_axis);const auto z_axis=billboard_detail::cross(x_axis,y_axis);const float radius=object.rope.radius;
+      Vec3D x_axis=vec3d_cross(std::fabs(y_axis.y)<.9f?Vec3D{0,1,0}:Vec3D{1,0,0},y_axis);
+      vec3d_normalize(x_axis);const auto z_axis=vec3d_cross(x_axis,y_axis);const float radius=object.rope.radius;
       const Affine3D transform{{x_axis.x*radius,axis.x,z_axis.x*radius,a.position.x,
         x_axis.y*radius,axis.y,z_axis.y*radius,a.position.y,x_axis.z*radius,axis.z,z_axis.z*radius,a.position.z}};
       mesh_hit(*rope_mesh_asset(),transform,object);
@@ -1429,10 +1432,10 @@ namespace sdk {
     // Rewinding a simulation clock is a reset, not a multi-week catch-up.
     if(elapsed > UINT32_MAX / 2) { impl_->remainder = 0; return; }
     const uint64_t accumulated = uint64_t(impl_->remainder) + elapsed;
-    const uint64_t available = accumulated / 10;
+    const uint64_t available = accumulated / step_ms;
     const uint32_t steps = static_cast<uint32_t>(std::min<uint64_t>(available, config().max_catch_up_steps));
-    impl_->remainder = static_cast<uint32_t>(accumulated % 10);
-    impl_->statistics.dropped_simulation_ms += (available - steps) * 10;
+    impl_->remainder = static_cast<uint32_t>(accumulated % step_ms);
+    impl_->statistics.dropped_simulation_ms += (available - steps) * step_ms;
     if(!impl_->active || !impl_->active->runtime) return;
     auto &world = impl_->active->runtime->world();
     auto &state=*impl_->active;
@@ -1462,15 +1465,17 @@ namespace sdk {
         if(!reason) reason = validate_motion3d(motion);
         if(reason) { detail::scene_error(impl_->error, {}, 0, reason); return; }
         Transform3D next = transform;
-        next.x += motion.velocity_x * 0.01f;
-        next.y += motion.velocity_y * 0.01f;
-        next.z += motion.velocity_z * 0.01f;
+        next.x += motion.velocity_x * step_seconds;
+        next.y += motion.velocity_y * step_seconds;
+        next.z += motion.velocity_z * step_seconds;
         const double ax = motion.angular_x * radians, ay = motion.angular_y * radians, az = motion.angular_z * radians;
         const double speed = std::sqrt(ax * ax + ay * ay + az * az);
         if(speed > 0) {
           normalize_quaternion3d(next.rotation_x, next.rotation_y, next.rotation_z, next.rotation_w);
-          const double factor = std::sin(speed * 0.005) / speed;
-          const double x = ax * factor, y = ay * factor, z = az * factor, w = std::cos(speed * 0.005);
+          // Half the step angle, for the delta quaternion.
+          const double half_step = step_seconds * 0.5;
+          const double factor = std::sin(speed * half_step) / speed;
+          const double x = ax * factor, y = ay * factor, z = az * factor, w = std::cos(speed * half_step);
           // Angular velocity is local-space; pose post-multiplies delta quaternion.
           const double ox = next.rotation_x, oy = next.rotation_y, oz = next.rotation_z, ow = next.rotation_w;
           next.rotation_x = static_cast<float>(ow * x + ox * w + oy * z - oz * y);
@@ -1505,7 +1510,7 @@ namespace sdk {
         profile_detail::Scope billboard_profile(impl_->cpu_profile.update_billboards);
 #endif
       for(auto &draw:state.billboards) if(draw.sprite && state.objects[draw.object].alive) {
-        draw.elapsed+=10;
+        draw.elapsed+=step_ms;
         draw.cell=draw.clip?detail::sprite_clip_cell_at(*draw.clip,draw.elapsed,draw.timing):0;
       }
       }

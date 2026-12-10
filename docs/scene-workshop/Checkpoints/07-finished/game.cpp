@@ -13,7 +13,7 @@ sdk::GameScene game;
 
 constexpr float court_top = 24.0f;
 constexpr float court_bottom = 216.0f;
-constexpr float tick_seconds = 0.010f; // update() runs every 10 ms.
+constexpr float tick_seconds = update_interval_ms / 1000.0f; // update() runs every 10 ms.
 constexpr float ball_speed = 190.0f;
 
 float vx = 0.0f;
@@ -43,14 +43,7 @@ void start_match() {
 
 // Return -1 for up, +1 for down, or 0 when the inputs cancel.
 int player_direction() {
-  int direction = 0;
-  if (sdk::button_down(Button::DPAD_UP)) {
-    direction -= 1;
-  }
-  if (sdk::button_down(Button::DPAD_DOWN)) {
-    direction += 1;
-  }
-  return direction;
+  return held_dpad().y;
 }
 
 // Check that the collision box has a usable size and fits between the rails.
@@ -68,7 +61,7 @@ void move_paddle(Transform2D &paddle, const BoxCollider2D &box, float distance) 
 
 // Launch the next serve using the last goal and total points to choose its direction.
 void serve() {
-  if (waiting && sdk::button_pressed(Button::A)) {
+  if (waiting && button_just_pressed(Button::A)) {
     vx = serve_direction * ball_speed;
     const unsigned int points_played = player_score + cpu_score;
     if (points_played % 2 == 0) {
@@ -133,12 +126,8 @@ void update_paddles(Transform2D &ball, const sdk::Box &before, const sdk::Box &n
   bool hit = false;
 
   // Read the current components each tick: role, speed and even the actors can change live.
-  for (uint16_t slot = 0; slot < game.world.capacity(); ++slot) {
-    const sdk::Entity actor = game.world.entity_at(slot);
+  for (sdk::Entity actor = game.world.first_with<PaddleDrive>(); actor; actor = game.world.next_with<PaddleDrive>(actor)) {
     const PaddleDrive *drive = game.world.get<PaddleDrive>(actor);
-    if (!drive) {
-      continue;
-    }
     Transform2D *position = game.world.get<Transform2D>(actor);
     const BoxCollider2D *box = game.world.get<BoxCollider2D>(actor);
     if (!position || !box || !fits_court(*box)) {
@@ -190,7 +179,7 @@ void update(uint32_t) {
     return;
   }
 
-  if (sdk::button_pressed(Button::B)) {
+  if (button_just_pressed(Button::B)) {
     *ball = serve_position;
     reset_match();
     return;

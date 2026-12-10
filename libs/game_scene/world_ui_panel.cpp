@@ -34,22 +34,24 @@ namespace sdk {
   WorldUiPanel::WorldUiPanel(WorldUiPanel &&) noexcept = default;
   WorldUiPanel &WorldUiPanel::operator=(WorldUiPanel &&) noexcept = default;
 
-  bool WorldUiPanel::load(ProjectAssets &assets, std::string_view descriptor, std::string *error) {
+  bool WorldUiPanel::load(ProjectAssets &assets, std::string_view descriptor) {
     try {
       const auto document = assets.json(descriptor);
       UiScreen screen;
-      if(!screen.load(*document, assets.root(), error)) return false;
-      // Match texture preparation's source limit before allocating the canvas.
-      if(screen.canvas_width() > 2048 || screen.canvas_height() > 2048) {
-        if(error) *error = "World UI canvas dimensions must not exceed 2048 pixels.";
+      if(!screen.load(*document, assets.root())) {
+        last_error_ = screen.last_error();
         return false;
       }
-      auto prepared = std::make_unique<State>(std::move(screen));
-      state_ = std::move(prepared);
-      if(error) error->clear();
+      // Match texture preparation's source limit before allocating the canvas.
+      if(screen.canvas_width() > 2048 || screen.canvas_height() > 2048) {
+        last_error_ = "World UI canvas dimensions must not exceed 2048 pixels.";
+        return false;
+      }
+      state_ = std::make_unique<State>(std::move(screen));
+      last_error_.clear();
       return true;
     } catch(const std::exception &exception) {
-      if(error) *error = exception.what();
+      last_error_ = exception.what();
       return false;
     }
   }

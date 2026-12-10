@@ -1,21 +1,21 @@
 #pragma once
 
 #include <cstdint>
+#include "../../32blit/types/point.hpp"
 #include "../../32blit/types/size.hpp"
 
 namespace sdk {
-  struct RouteCell { int x, y; };
-
-  constexpr bool operator==(RouteCell a, RouteCell b) { return a.x == b.x && a.y == b.y; }
-
+  /// @brief Why a route failed validation; an empty message means the route is valid.
   struct RouteIssue {
+    /// @brief What is wrong, for showing to the level author; nullptr when nothing is.
     const char *message = nullptr;
-    RouteCell cell{-1, -1};
+    /// @brief The cell the problem was found at, or (-1, -1) when it has no single cell.
+    blit::Point cell{-1, -1};
   };
 
   /// Resolve world pixels to a grid cell and check the integer tile center.
   /// An off-center coordinate still reports its containing cell; an outside coordinate does not.
-  inline bool centered_route_cell(int width, int height, blit::Size cell_size, double x, double y, RouteCell &cell) {
+  inline bool centered_route_cell(int width, int height, blit::Size cell_size, double x, double y, blit::Point &cell) {
     cell = {-1, -1};
     if(cell_size.w <= 0 || cell_size.h <= 0) return false;
     const double column = x / cell_size.w, row = y / cell_size.h;
@@ -24,7 +24,7 @@ namespace sdk {
     return x == double(cell.x) * cell_size.w + cell_size.w / 2 && y == double(cell.y) * cell_size.h + cell_size.h / 2;
   }
 
-  inline bool centered_route_cell(int width, int height, int tile_size, double x, double y, RouteCell &cell) {
+  inline bool centered_route_cell(int width, int height, int tile_size, double x, double y, blit::Point &cell) {
     return centered_route_cell(width, height, blit::Size(tile_size, tile_size), x, y, cell);
   }
 
@@ -32,24 +32,24 @@ namespace sdk {
   /// called only for in-bounds cells and must remain stable during the trace.
   /// Emit receives cells in spawn-to-goal order; discard that output on error.
   template<class IsPath, class Emit>
-  RouteIssue trace_route(int width, int height, RouteCell spawn, RouteCell goal, IsPath is_path, Emit emit) {
+  RouteIssue trace_route(int width, int height, blit::Point spawn, blit::Point goal, IsPath is_path, Emit emit) {
     if(width <= 0 || height <= 0) return {"Route needs a non-empty grid."};
-    const auto contains = [&](RouteCell cell) {
+    const auto contains = [&](blit::Point cell) {
       return cell.x >= 0 && cell.x < width && cell.y >= 0 && cell.y < height;
     };
-    const auto path_at = [&](RouteCell cell) { return contains(cell) && is_path(cell); };
+    const auto path_at = [&](blit::Point cell) { return contains(cell) && is_path(cell); };
     if(!contains(spawn)) return {"Spawn is outside the map.", spawn};
     if(!contains(goal)) return {"Goal is outside the map.", goal};
     if(spawn == goal) return {"Spawn and goal must use different tiles.", spawn};
     if(!is_path(spawn)) return {"Spawn must be on a path tile.", spawn};
     if(!is_path(goal)) return {"Goal must be on a path tile.", goal};
 
-    constexpr RouteCell directions[]{{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+    constexpr blit::Point directions[]{{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
     std::uint64_t path_count = 0;
     RouteIssue bad_endpoint, stray_end;
     for(int y = 0; y < height; ++y) {
       for(int x = 0; x < width; ++x) {
-        const RouteCell cell{x, y};
+        const blit::Point cell{x, y};
         if(!is_path(cell)) continue;
         ++path_count;
         int degree = 0;
@@ -70,12 +70,12 @@ namespace sdk {
     // In a finite undirected grid, a chain starting at a degree-one cell can
     // neither loop nor stop before the other degree-one cell.
     const auto walk_chain = [&](auto &&visit) {
-      RouteCell previous{-1, -1}, current = spawn;
+      blit::Point previous{-1, -1}, current = spawn;
       for(;;) {
         visit(current);
         if(current == goal) return;
         for(const auto dir : directions) {
-          const RouteCell next{current.x + dir.x, current.y + dir.y};
+          const blit::Point next{current.x + dir.x, current.y + dir.y};
           if(next == previous || !path_at(next)) continue;
           previous = current;
           current = next;
@@ -85,20 +85,20 @@ namespace sdk {
     };
 
     std::uint64_t route_count = 0;
-    walk_chain([&](RouteCell cell) { ++route_count; emit(cell); });
+    walk_chain([&](blit::Point cell) { ++route_count; emit(cell); });
     if(route_count == path_count) return {};
 
     // The remaining cells form disconnected loops. Find the first one by
     // comparing prefix counts, only on failure, without a grid-sized buffer.
-    const auto index = [&](RouteCell cell) { return std::uint64_t(cell.y) * width + cell.x; };
-    const auto cell_at = [&](std::uint64_t i) { return RouteCell{int(i % width), int(i / width)}; };
+    const auto index = [&](blit::Point cell) { return std::uint64_t(cell.y) * width + cell.x; };
+    const auto cell_at = [&](std::uint64_t i) { return blit::Point{int(i % width), int(i / width)}; };
     std::uint64_t first = 0, last = std::uint64_t(width) * height - 1;
     while(first < last) {
       const auto middle = first + (last - first) / 2;
       std::uint64_t unmatched = 0;
       for(auto i = first; i <= middle; ++i)
         if(is_path(cell_at(i))) ++unmatched;
-      walk_chain([&](RouteCell cell) {
+      walk_chain([&](blit::Point cell) {
         const auto i = index(cell);
         if(i >= first && i <= middle) --unmatched;
       });

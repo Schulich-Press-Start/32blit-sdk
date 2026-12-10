@@ -1,7 +1,6 @@
 {
   "version": 1,
   "components": {
-    "Door": {"scene": "path", "arrival": "string"},
     "Name": {"value": "string"},
     "Transform2D": {"x": "float", "y": "float", "rotation": "float"},
     "BoxCollider2D": {"offset_x": "float", "offset_y": "float", "width": "float", "height": "float", "category": "uint32"},

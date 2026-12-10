@@ -21,8 +21,10 @@
 #endif
 
 namespace sdk {
-  bool AudioCues::load(const std::string &path, const GameScene &game) {
-    return load(path, game.project_assets());
+  bool AudioCues::load(std::string_view project_relative, const GameScene &game) {
+    if(load(std::string(project_relative), game.project_assets())) return true;
+    blit::log(blit::LogLevel::Error, "%s", last_error_.c_str());
+    return false;
   }
 
 #ifdef BLIT_SCENE_SDL_AUDIO

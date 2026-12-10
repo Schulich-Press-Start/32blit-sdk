@@ -190,7 +190,7 @@ namespace editor {
     bool show_grid_ = true;
     bool show_route_ = false;
     std::optional<std::array<uint64_t, 3>> route_revision_;
-    std::vector<sdk::RouteCell> route_cells_;
+    std::vector<blit::Point> route_cells_;
     sdk::RouteIssue route_issue_{};
 
     struct Revision {

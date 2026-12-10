@@ -85,11 +85,10 @@ namespace sdk {
             if(name != "asset" || value.empty() || prepared.count(value)) continue;
             if(value.size() <= layout_suffix.size() || value.substr(value.size() - layout_suffix.size()) != layout_suffix)
               return detail::scene_error(error, file, field.line, "ScreenUi asset must name a .ui.json layout.");
-            std::string reason;
             UiScreen layout;
             try {
-              if(!layout.load(*assets.json(value), assets.root(), &reason))
-                return detail::scene_error(error, file, field.line, std::string(value) + ": " + reason);
+              if(!layout.load(*assets.json(value), assets.root()))
+                return detail::scene_error(error, file, field.line, std::string(value) + ": " + layout.last_error());
             } catch(const std::exception &exception) {
               return detail::scene_error(error, file, field.line, std::string(value) + ": " + exception.what());
             }

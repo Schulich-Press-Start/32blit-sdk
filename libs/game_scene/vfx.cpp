@@ -122,7 +122,8 @@ namespace sdk {
 
     blit::Vec2 origin(size_t i) const {
       const auto &layer = asset->effect.layers[i];
-      return blit::Vec2(float(double(position.x) + layer.x), float(double(position.y) + layer.y));
+      // Widened so a far-off position plus a layer offset cannot overflow.
+      return blit::Vec2(float(int64_t(position.x) + layer.x), float(int64_t(position.y) + layer.y));
     }
   };
 
@@ -209,9 +210,13 @@ namespace sdk {
     }
   }
 
-  bool Vfx::load(std::string_view path, const GameScene &game) {
-    auto asset = prepare(path, game.project_assets(), last_error_);
-    return asset && load(std::move(asset));
+  bool Vfx::load(std::string_view project_relative, const GameScene &game) {
+    // prepare() already names the file in its error; load(asset) does not.
+    auto asset = prepare(project_relative, game.project_assets(), last_error_);
+    if(asset && !load(std::move(asset))) last_error_ = std::string(project_relative) + ": " + last_error_;
+    if(last_error_.empty()) return true;
+    blit::log(blit::LogLevel::Error, "%s", last_error_.c_str());
+    return false;
   }
 
   bool Vfx::load(std::shared_ptr<const VfxAsset> asset) {

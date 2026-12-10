@@ -8,7 +8,7 @@ namespace blit {
   }
 
   bool set_render_rate(uint16_t fps) noexcept {
-    if(fps < 1 || fps > 240) return false;
+    if(fps < 1 || fps > max_render_rate) return false;
     target_render_rate.store(fps, std::memory_order_relaxed);
     return true;
   }

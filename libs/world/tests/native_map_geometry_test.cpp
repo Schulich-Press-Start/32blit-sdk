@@ -222,12 +222,12 @@ TEST(NativeLogicalGrid, MovesAndStepsRectangularCellsWithoutProjectingCollision)
   EXPECT_TRUE(moved.hit_x); EXPECT_FLOAT_EQ(position.x,52); EXPECT_FLOAT_EQ(position.y,18);
   sdk::GridStepState state; state.cell = {-2,-1};
   const auto start = sdk::grid_box_origin(state.cell,blit::Size(30,18),box); position.x = start.x; position.y = start.y;
-  const auto step = sdk::grid_step(state,position,box,sdk::StepDirection::right,blit::Size(30,18),100,
+  const auto step = sdk::grid_step(state,position,box,blit::Direction::right,blit::Size(30,18),100,
     blit::Rect(-4,-3,8,6),[](blit::Point) { return true; },100);
   EXPECT_TRUE(step.finished); EXPECT_EQ(state.cell,blit::Point(-1,-1));
   EXPECT_EQ(sdk::grid_cell(position,box,blit::Size(30,18)),blit::Point(-1,-1));
-  sdk::RouteCell route; EXPECT_TRUE(sdk::centered_route_cell(4,3,blit::Size(30,18),45,27,route));
-  EXPECT_EQ(route,(sdk::RouteCell{1,1}));
+  blit::Point route; EXPECT_TRUE(sdk::centered_route_cell(4,3,blit::Size(30,18),45,27,route));
+  EXPECT_EQ(route,(blit::Point{1,1}));
 }
 
 TEST(NativeMapArt, PreservesEveryOrthogonalRenderOrderAcrossDenseAndSparseAssets) {

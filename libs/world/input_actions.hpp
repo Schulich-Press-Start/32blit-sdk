@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/input.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -7,11 +9,17 @@
 #include <vector>
 
 namespace sdk {
-  /// Named keyboard and gamepad actions for the native SDL port. Use on the game thread.
+  /// @brief Named game actions read on the game thread, on every port.
+  ///
+  /// Each action can fall back to a 32blit button. On the desktop SDL port a binding file can map actions to
+  /// keyboard keys and gamepad buttons instead; an action the file does not bind keeps reading its fallback.
+  /// Other ports have no physical bindings, so actions always read their fallback buttons.
   class InputActions {
   public:
+    /// @brief Kind of physical control a binding names.
     enum class Device : uint8_t { Keyboard, Gamepad };
 
+    /// @brief Stable reference to a registered action. A default handle names no action and is never down.
     class Handle {
     public:
       Handle() = default;
@@ -24,19 +32,44 @@ namespace sdk {
       std::size_t index_ = static_cast<std::size_t>(-1);
     };
 
-    /// Find or register a case-sensitive name. Keep this map's handles for frame-time reads.
+    /// @brief Find or register an action that has no fallback button.
+    /// @param name Case-sensitive action name, as written in binding files.
+    /// @return The action's handle. Keep it for frame-time reads.
     Handle action(std::string_view name);
-    /// Add an SDL scancode or controller button by name. Invalid names and handles return false.
+    /// @brief Find or register an action that reads `fallback` while no binding file binds it.
+    /// @param name Case-sensitive action name, as written in binding files.
+    /// @param fallback 32blit button read while the action has no physical bindings.
+    /// @return The action's handle. Keep it for frame-time reads.
+    Handle action(std::string_view name, blit::Button fallback);
+    /// @brief Add a physical binding by name: an SDL scancode name ("Space") or controller button ("a").
+    /// @param action Handle returned by action().
+    /// @param device Whether `physical` names a keyboard key or a gamepad button.
+    /// @param physical SDL name of the key or button.
+    /// @return False for an invalid handle or unknown name, and always on ports without physical bindings.
     bool bind(Handle action, Device device, const char *physical);
-    /// Replace all bindings from a UTF-8 path without invalidating handles. Rows are
-    /// `action keyboard Key Name` or `action gamepad button`; blank and # comment lines
-    /// are ignored. Missing, unreadable, or invalid files log to stderr and leave the map intact.
+    /// @brief Replace all physical bindings from a binding file, keeping every handle valid.
+    ///
+    /// Rows are `action keyboard Key Name` or `action gamepad button`; blank and # comment lines are ignored.
+    /// A missing, unreadable, or invalid file logs one error and leaves the current bindings unchanged.
+    /// @param path UTF-8 path of the binding file.
+    /// @return True if the whole file was read and applied. Always false on ports without physical bindings.
     bool load(const std::string &path);
 
-    /// Call once at the start of each game update. Edges follow the OR of all bindings.
+    /// @brief Read the controls. Call once at the start of each game update.
+    ///
+    /// An action with physical bindings is down while any of them is held; otherwise it follows its fallback button.
     void update();
+    /// @brief Whether the action is held.
+    /// @param action Handle returned by action().
+    /// @return True while held, as of the last update().
     bool down(Handle action) const { return (state(action) & Down) != 0; }
+    /// @brief Whether the action went down in the last update().
+    /// @param action Handle returned by action().
+    /// @return True for the one update in which it was pressed.
     bool pressed(Handle action) const { return (state(action) & Pressed) != 0; }
+    /// @brief Whether the action went up in the last update().
+    /// @param action Handle returned by action().
+    /// @return True for the one update in which it was released.
     bool released(Handle action) const { return (state(action) & Released) != 0; }
 
   private:
@@ -45,6 +78,7 @@ namespace sdk {
     struct Entry {
       std::string name;
       std::vector<Binding> bindings;
+      uint32_t fallback = 0;
       uint8_t state = 0;
     };
 
@@ -52,6 +86,12 @@ namespace sdk {
     uint8_t state(Handle action) const {
       return action.index_ < entries_.size() ? entries_[action.index_].state : 0;
     }
+    // Parses binding-file text; `path` only labels errors. Shared by every port's load().
+    bool load_text(std::string_view text, const std::string &path);
+
+    // Provided by the port (32blit-sdl/InputBindings.cpp, or input_bindings_none.cpp elsewhere).
+    static bool parse_physical(Device device, const char *physical, uint16_t &code);
+    static bool physical_down(Binding binding);
 
     std::vector<Entry> entries_;
   };

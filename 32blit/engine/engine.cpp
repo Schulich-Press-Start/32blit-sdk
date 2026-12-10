@@ -136,7 +136,6 @@ namespace blit {
 
   Surface screen(nullptr, PixelFormat::M, Size(0, 0));
 
-  static const uint32_t update_rate_ms = 10;
   static uint32_t pending_update_time = 0;
 
   static uint32_t last_tick_time = 0;
@@ -175,7 +174,7 @@ namespace blit {
 
     // catch up on updates if any pending
     pending_update_time += (time - last_tick_time);
-    while (pending_update_time >= update_rate_ms) {
+    while (pending_update_time >= update_interval_ms) {
       // button state changes
       uint32_t changed = api_data.buttons.state ^ last_state;
 
@@ -185,15 +184,15 @@ namespace blit {
 
       // Keep the original interval-start timestamp supplied to game code.
       const auto interval_start = time - pending_update_time;
-      detail::begin_fixed_update(interval_start, update_rate_ms);
+      detail::begin_fixed_update(interval_start, update_interval_ms);
       update(interval_start);
-      detail::end_fixed_update(interval_start, update_rate_ms);
-      pending_update_time -= update_rate_ms;
+      detail::end_fixed_update(interval_start, update_interval_ms);
+      pending_update_time -= update_interval_ms;
     }
 
     last_tick_time = time;
 
-    return update_rate_ms - pending_update_time;
+    return update_interval_ms - pending_update_time;
   }
 
   const char *get_launch_path() {

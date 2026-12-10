@@ -5,9 +5,6 @@
 #include "ui_layout.hpp"
 #include "widget_text.hpp"
 
-#include <cstdio>
-#include <filesystem>
-#include <fstream>
 #include <exception>
 #include <utility>
 
@@ -83,42 +80,19 @@ namespace sdk {
   UiScreen::UiScreen(UiScreen &&) noexcept = default;
   UiScreen &UiScreen::operator=(UiScreen &&) noexcept = default;
 
-  bool UiScreen::load(const std::string &path, const std::filesystem::path &project_root) {
-    const auto fail = [&](const char *reason) {
-      std::fprintf(stderr, "%s: %s\n", path.empty() ? "<empty UI layout path>" : path.c_str(), reason);
-      return false;
-    };
-    try {
-      if(path.empty() || path.find('\0') != path.npos) return fail("Invalid UI layout path.");
-      const auto file = std::filesystem::u8path(path);
-      std::error_code ec;
-      if(!std::filesystem::is_regular_file(file, ec)) return fail("UI layout is missing or is not a regular file.");
-      std::ifstream input(file, std::ios::binary);
-      if(!input) return fail("Cannot open UI layout.");
-      const auto json = nlohmann::json::parse(input, nullptr, false);
-      if(input.bad()) return fail("Cannot read UI layout.");
-      if(json.is_discarded()) return fail("Invalid UI layout JSON.");
-      std::string error;
-      if(!load(json, project_root, &error)) return fail(error.c_str());
-      return true;
-    } catch(const std::exception &error) {
-      return fail(error.what());
-    }
-  }
-
-  bool UiScreen::load(const nlohmann::json &json, const std::filesystem::path &project_root,
-                      std::string *error) {
-    const auto fail = [&](const std::string &reason) {
-      if(error) *error = reason;
-      return false;
-    };
+  bool UiScreen::load(const nlohmann::json &json, const std::filesystem::path &project_root) {
     try {
       auto prepared = std::make_unique<State>();
-      if(const auto reason = ui::read_layout(json, prepared->layout)) return fail(reason);
+      if(const auto reason = ui::read_layout(json, prepared->layout)) {
+        last_error_ = reason;
+        return false;
+      }
       if(!prepared->layout.font.empty()) {
         std::string reason;
-        if(!prepared->font.load_project(project_root, prepared->layout.font, &reason))
-          return fail(prepared->layout.font + ": " + reason);
+        if(!prepared->font.load_project(project_root, prepared->layout.font, &reason)) {
+          last_error_ = prepared->layout.font + ": " + reason;
+          return false;
+        }
       }
       prepared->paint_order = ui::paint_order(prepared->layout);
       prepared->initial = ui::initial_focus_index(prepared->layout);
@@ -128,10 +102,11 @@ namespace sdk {
       for(const auto &widget : prepared->layout.widgets)
         prepared->wrapped.push_back(ui::prepare_wrapped_text(widget, prepared->font.font()));
       state_ = std::move(prepared);
-      if(error) error->clear();
+      last_error_.clear();
       return true;
     } catch(const std::exception &exception) {
-      return fail(exception.what());
+      last_error_ = exception.what();
+      return false;
     }
   }
 

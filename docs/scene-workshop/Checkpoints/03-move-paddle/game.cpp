@@ -11,18 +11,11 @@ sdk::GameScene game;
 
 constexpr float court_top = 24.0f;
 constexpr float court_bottom = 216.0f;
-constexpr float tick_seconds = 0.010f; // update() runs every 10 ms.
+constexpr float tick_seconds = update_interval_ms / 1000.0f; // update() runs every 10 ms.
 
 // Return -1 for up, +1 for down, or 0 when the inputs cancel.
 int player_direction() {
-  int direction = 0;
-  if (sdk::button_down(Button::DPAD_UP)) {
-    direction -= 1;
-  }
-  if (sdk::button_down(Button::DPAD_DOWN)) {
-    direction += 1;
-  }
-  return direction;
+  return held_dpad().y;
 }
 
 // Check that the collision box has a usable size and fits between the rails.

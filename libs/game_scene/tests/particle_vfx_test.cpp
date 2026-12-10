@@ -355,6 +355,26 @@ namespace {
     assets.reset(); burst.reset(); delayed.reset(); CHECK(!retained.expired());
     pixels.fill(0); a.update(5100); a.draw(target); CHECK(target.get_pixel(Point(3,3)).r == 255);
   }
+
+  void untransformed_sprite_fast_path_draws_the_transformed_pixels() {
+    // Opaque, translucent and clear texels over a coloured background, so blending shows.
+    std::array<uint8_t, 3 * 2 * 4> input{255,0,0,255, 0,255,0,128, 0,0,255,0,
+                                        255,255,0,64, 10,20,30,255, 200,100,50,200};
+    Surface source(input.data(), PixelFormat::RGBA, {3, 2});
+    std::array<uint8_t, 8 * 8 * 4> fast_pixels{}, general_pixels{};
+    Surface fast(fast_pixels.data(), PixelFormat::RGBA, {8, 8}), general(general_pixels.data(), PixelFormat::RGBA, {8, 8});
+    const Vec2 positions[]{Vec2(4, 4), Vec2(3.5f, 3.5f), Vec2(3.2f, 4.7f), Vec2(.4f, -.6f), Vec2(7.9f, 2), Vec2(-5, 3)};
+    for(const auto clip : {Rect(0, 0, 8, 8), Rect(2, 3, 3, 2)}) {
+      for(const auto position : positions) {
+        for(size_t i = 0; i < fast_pixels.size(); ++i) fast_pixels[i] = general_pixels[i] = uint8_t(i * 7);
+        fast.clip = general.clip = clip;
+        Particle p; p.pos = position;
+        draw_particle_sprite(fast, source, {0, 0, 3, 2}, p, Vec2(.25f, 0));
+        draw_particle_sprite_transformed(general, source, {0, 0, 3, 2}, p, Vec2(.25f, 0));
+        CHECK(fast_pixels == general_pixels);
+      }
+    }
+  }
 }
 
 int main() {
@@ -364,6 +384,7 @@ int main() {
   fractional_schedule_boundaries_and_full_pool_partitions();
   native_and_descriptor_validation();
   sprite_rotation_tint_clip_and_per_particle_animation();
+  untransformed_sprite_fast_path_draws_the_transformed_pixels();
   timeline_audio_order_and_wrap();
   prepared_vfx_real_pixels_lifetime_and_asset_switch();
   std::puts("particle_vfx_test: passed");

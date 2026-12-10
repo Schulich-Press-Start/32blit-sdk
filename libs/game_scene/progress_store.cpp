@@ -9,6 +9,7 @@
 #endif
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -18,6 +19,7 @@
 #include <system_error>
 
 #include "engine/api_private.hpp"
+#include "engine/engine.hpp"
 #include "progress_store.hpp"
 
 namespace sdk {
@@ -146,5 +148,153 @@ namespace sdk {
       error = failure.what();
       return false;
     }
+  }
+
+  namespace {
+    // Large enough for any hand-made save; read_progress refuses bigger files before reading them.
+    constexpr std::size_t record_max_bytes = 64 * 1024;
+
+    bool valid_key(std::string_view key) {
+      return !key.empty() && key.find_first_of("=\r\n") == key.npos;
+    }
+
+    bool valid_game_id(std::string_view game_id) {
+      return !game_id.empty() && game_id.find_first_of(" \t\r\n") == game_id.npos;
+    }
+
+    bool parse_int(std::string_view text, int &value) {
+      int parsed = 0;
+      const auto end = text.data() + text.size();
+      const auto result = std::from_chars(text.data(), end, parsed);
+      if(text.empty() || result.ec != std::errc{} || result.ptr != end) return false;
+      value = parsed;
+      return true;
+    }
+
+    // One value per line, so backslash, CR and LF are escaped.
+    void append_escaped(std::string &out, std::string_view text) {
+      for(const char c : text) {
+        if(c == '\\') out += "\\\\";
+        else if(c == '\n') out += "\\n";
+        else if(c == '\r') out += "\\r";
+        else out += c;
+      }
+    }
+
+    bool unescape(std::string_view text, std::string &out) {
+      out.clear();
+      for(std::size_t i = 0; i < text.size(); ++i) {
+        if(text[i] != '\\') {
+          out += text[i];
+          continue;
+        }
+        if(++i == text.size()) return false;
+        if(text[i] == '\\') out += '\\';
+        else if(text[i] == 'n') out += '\n';
+        else if(text[i] == 'r') out += '\r';
+        else return false;
+      }
+      return true;
+    }
+
+    void log_record_error(std::string_view filename, const std::string &reason) {
+      blit::log(blit::LogLevel::Error, "%.*s: %s", int(filename.size()), filename.data(), reason.c_str());
+    }
+  }
+
+  SaveRecord::SaveRecord(std::string_view game_id, int version) : game_id_(game_id), version_(version) {}
+
+  bool SaveRecord::set(std::string_view key, std::string_view value) {
+    if(!valid_key(key)) return false;
+    for(auto &entry : values_) {
+      if(entry.key == key) {
+        entry.text.assign(value.data(), value.size());
+        return true;
+      }
+    }
+    values_.push_back({std::string(key), std::string(value)});
+    return true;
+  }
+
+  bool SaveRecord::set(std::string_view key, int value) {
+    char digits[16];
+    const auto result = std::to_chars(digits, digits + sizeof(digits), value);
+    return set(key, std::string_view(digits, std::size_t(result.ptr - digits)));
+  }
+
+  std::string_view SaveRecord::text(std::string_view key) const {
+    for(const auto &entry : values_) {
+      if(entry.key == key) return entry.text;
+    }
+    return {};
+  }
+
+  bool SaveRecord::number(std::string_view key, int &value) const {
+    return parse_int(text(key), value);
+  }
+
+  void SaveRecord::clear() { values_.clear(); }
+
+  ProgressReadResult read_record(std::string_view filename, SaveRecord &record) {
+    std::string payload, error;
+    const auto result = read_progress(filename, record_max_bytes, payload, error);
+    if(result == ProgressReadResult::missing) return result;
+    const auto fail = [&](std::string reason) {
+      log_record_error(filename, reason);
+      return ProgressReadResult::error;
+    };
+    if(result == ProgressReadResult::error) return fail(error);
+
+    std::string_view rest = payload;
+    const auto take_line = [&rest] {
+      const auto end = rest.find('\n');
+      const auto line = rest.substr(0, end);
+      rest.remove_prefix(end == rest.npos ? rest.size() : end + 1);
+      return line;
+    };
+    const auto header = take_line();
+    const auto space = header.find(' ');
+    int version = 0;
+    if(space == header.npos || !parse_int(header.substr(space + 1), version) || version < 1)
+      return fail("Not a save record.");
+    if(header.substr(0, space) != record.game_id())
+      return fail("Saved by another game ('" + std::string(header.substr(0, space)) + "').");
+    if(version > record.version())
+      return fail("Saved by a newer version (" + std::to_string(version) + ") of the game.");
+
+    SaveRecord loaded(record.game_id(), record.version());
+    std::string text;
+    while(!rest.empty()) {
+      const auto line = take_line();
+      const auto equals = line.find('=');
+      if(equals == line.npos || !valid_key(line.substr(0, equals)) || !unescape(line.substr(equals + 1), text))
+        return fail("Damaged save record line.");
+      const auto key = line.substr(0, equals);
+      for(const auto &entry : loaded.values_) {
+        if(entry.key == key) return fail("Duplicate save record key '" + std::string(key) + "'.");
+      }
+      loaded.values_.push_back({std::string(key), text});
+    }
+    record.values_ = std::move(loaded.values_);
+    record.saved_version_ = version;
+    return ProgressReadResult::loaded;
+  }
+
+  bool write_record(std::string_view filename, const SaveRecord &record) {
+    if(!valid_game_id(record.game_id()) || record.version() < 1) {
+      log_record_error(filename, "A save record needs a game id without spaces and a version of 1 or more.");
+      return false;
+    }
+    std::string payload = record.game_id() + " " + std::to_string(record.version()) + "\n";
+    for(const auto &entry : record.values_) {
+      payload += entry.key;
+      payload += '=';
+      append_escaped(payload, entry.text);
+      payload += '\n';
+    }
+    std::string error;
+    if(write_progress(filename, payload, error)) return true;
+    log_record_error(filename, error);
+    return false;
   }
 }

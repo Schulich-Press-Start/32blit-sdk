@@ -1,12 +1,8 @@
 #include "input_actions.hpp"
-#include "../../32blit-sdl/ActionInput.hpp"
 
-#include <SDL_gamecontroller.h>
-#include <SDL_keyboard.h>
+#include "engine/api.hpp"
+#include "engine/engine.hpp"
 
-#include <cstdio>
-#include <filesystem>
-#include <fstream>
 #include <utility>
 
 namespace sdk {
@@ -25,6 +21,13 @@ namespace sdk {
       trim_left(text);
       return word;
     }
+
+    bool fail(const std::string &path, unsigned line_number, const char *reason) {
+      const char *name = path.empty() ? "<empty input bindings path>" : path.c_str();
+      if(line_number) blit::log(blit::LogLevel::Error, "%s:%u: %s", name, line_number, reason);
+      else blit::log(blit::LogLevel::Error, "%s: %s", name, reason);
+      return false;
+    }
   }
 
   InputActions::Handle InputActions::find(std::string_view name) const {
@@ -41,71 +44,51 @@ namespace sdk {
     return Handle(entries_.size() - 1);
   }
 
+  InputActions::Handle InputActions::action(std::string_view name, blit::Button fallback) {
+    const auto handle = action(name);
+    entries_[handle.index_].fallback = fallback;
+    return handle;
+  }
+
   bool InputActions::bind(Handle action, Device device, const char *physical) {
     if(action.index_ >= entries_.size() || !physical || !*physical) return false;
-    int code;
-    switch(device) {
-      case Device::Keyboard:
-        code = SDL_GetScancodeFromName(physical);
-        if(code <= SDL_SCANCODE_UNKNOWN || code >= SDL_NUM_SCANCODES) return false;
-        break;
-      case Device::Gamepad:
-        code = SDL_GameControllerGetButtonFromString(physical);
-        if(code < 0 || code >= SDL_CONTROLLER_BUTTON_MAX || code >= 32) return false;
-        break;
-      default:
-        return false;
-    }
+    uint16_t code = 0;
+    if(!parse_physical(device, physical, code)) return false;
     auto &bindings = entries_[action.index_].bindings;
     for(const auto &binding : bindings) {
       if(binding.device == device && binding.physical == code) return true;
     }
-    bindings.push_back({static_cast<uint16_t>(code), device});
+    bindings.push_back({code, device});
     return true;
   }
 
-  bool InputActions::load(const std::string &path) {
-    std::size_t line_number = 0;
-    const auto fail = [&](const char *reason) {
-      std::fprintf(stderr, "%s", path.empty() ? "<empty input bindings path>" : path.c_str());
-      if(line_number) std::fprintf(stderr, ":%zu", line_number);
-      std::fprintf(stderr, ": %s\n", reason);
-      return false;
-    };
-
-    std::ifstream input;
-    try {
-      input.open(std::filesystem::u8path(path), std::ios::binary);
-    } catch(const std::filesystem::filesystem_error &e) {
-      return fail(e.what());
-    }
-    if(!input) return fail("Cannot open input bindings file (missing or unreadable).");
-
+  bool InputActions::load_text(std::string_view text, const std::string &path) {
+    // Parsed into a scratch map so a bad row leaves the current bindings untouched.
     InputActions staged;
-    std::string line;
-    while(std::getline(input, line)) {
+    std::string physical;
+    unsigned line_number = 0;
+    while(!text.empty()) {
       ++line_number;
-      std::string_view row(line);
+      const auto end = text.find('\n');
+      std::string_view row = text.substr(0, end);
+      text.remove_prefix(end == text.npos ? text.size() : end + 1);
       if(line_number == 1 && row.substr(0, 3) == "\xef\xbb\xbf") row.remove_prefix(3);
       trim_left(row);
       if(row.empty() || row.front() == '#') continue;
-      if(row.find('\0') != row.npos) return fail("Unexpected NUL in input binding.");
+      if(row.find('\0') != row.npos) return fail(path, line_number, "Unexpected NUL in input binding.");
       const auto name = take_word(row);
       const auto device = take_word(row);
-      if(device.empty() || row.empty()) return fail("Expected: action keyboard|gamepad physical name.");
-      if(device != "keyboard" && device != "gamepad") return fail("Expected device 'keyboard' or 'gamepad'.");
-      const auto type = device == "keyboard" ? Device::Keyboard : Device::Gamepad;
-      const auto handle = staged.action(name);
-      const auto physical_start = static_cast<std::size_t>(row.data() - line.data());
-      const auto physical_end = row.find_last_not_of(whitespace) + 1;
-      line.resize(physical_start + physical_end);
-      if(!staged.bind(handle, type, line.c_str() + physical_start)) {
-        std::fprintf(stderr, "%s:%zu: Unknown SDL %s name '%s'.\n", path.c_str(), line_number,
-                     type == Device::Keyboard ? "scancode" : "controller button", line.c_str() + physical_start);
+      if(device.empty() || row.empty()) return fail(path, line_number, "Expected: action keyboard|gamepad physical name.");
+      Device type = Device::Keyboard;
+      if(device == "gamepad") type = Device::Gamepad;
+      else if(device != "keyboard") return fail(path, line_number, "Expected device 'keyboard' or 'gamepad'.");
+      physical.assign(row.substr(0, row.find_last_not_of(whitespace) + 1));
+      if(!staged.bind(staged.action(name), type, physical.c_str())) {
+        blit::log(blit::LogLevel::Error, "%s:%u: Unknown %s name '%s'.", path.c_str(), line_number,
+                  type == Device::Keyboard ? "key" : "controller button", physical.c_str());
         return false;
       }
     }
-    if(input.bad() || !input.eof()) return fail("Cannot read input bindings file.");
 
     for(auto &entry : entries_) entry.bindings.clear();
     for(auto &entry : staged.entries_) {
@@ -117,16 +100,25 @@ namespace sdk {
   }
 
   void InputActions::update() {
-    const auto &input = blit::action_input();
+    const uint32_t held_buttons = blit::buttons.state;
     for(auto &entry : entries_) {
       bool active = false;
-      for(const auto &binding : entry.bindings) {
-        active = binding.device == Device::Keyboard ? input.keys[binding.physical]
-                                                     : (input.pad & (uint32_t{1} << binding.physical)) != 0;
-        if(active) break;
+      if(entry.bindings.empty()) {
+        active = (held_buttons & entry.fallback) != 0;
+      } else {
+        for(const auto &binding : entry.bindings) {
+          if(physical_down(binding)) {
+            active = true;
+            break;
+          }
+        }
       }
       const bool was_active = (entry.state & Down) != 0;
-      entry.state = active ? (was_active ? Down : Down | Pressed) : (was_active ? Released : 0);
+      uint8_t next = 0;
+      if(active && was_active) next = Down;
+      else if(active) next = Down | Pressed;
+      else if(was_active) next = Released;
+      entry.state = next;
     }
   }
 }
