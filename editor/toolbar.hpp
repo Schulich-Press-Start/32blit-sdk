@@ -10,6 +10,26 @@
 #include <unordered_map>
 #include "layout_math.hpp"
 namespace editor {
+/// @brief Bounded integer value shown as ImGui's slider: drag to change it in real time, Ctrl+click to type a number.
+/// @param id ImGui ID of the slider.
+/// @param value Value edited in place.
+/// @param minimum Smallest allowed value.
+/// @param maximum Largest allowed value.
+/// @param format printf-style display format.
+/// @return True on each frame the value changes.
+inline bool slider_field(const char *id, int &value, int minimum, int maximum, const char *format = "%d") {
+  return ImGui::SliderInt(id, &value, minimum, maximum, format, ImGuiSliderFlags_AlwaysClamp);
+}
+/// @brief Bounded floating-point value shown as ImGui's slider. See the integer overload.
+/// @param id ImGui ID of the slider.
+/// @param value Value edited in place.
+/// @param minimum Smallest allowed value.
+/// @param maximum Largest allowed value.
+/// @param format printf-style display format.
+/// @return True on each frame the value changes.
+inline bool slider_field(const char *id, float &value, float minimum, float maximum, const char *format = "%.3f") {
+  return ImGui::SliderFloat(id, &value, minimum, maximum, format, ImGuiSliderFlags_AlwaysClamp);
+}
 // Continue a compact action row only when the next control fits. All measures
 // use the current font/style, so narrow docks and DPI changes wrap naturally.
 inline void toolbar_next(const char *label, float extra_width=0) {

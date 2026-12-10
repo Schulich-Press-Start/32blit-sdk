@@ -450,9 +450,8 @@ namespace editor {
     const int fitted = std::clamp(int(available / (columns * cell)), readable, 8);
     int zoom = tab.palette_zoom ? tab.palette_zoom : fitted;
     same_line_if_fits("Zoom 8x");
-    ImGui::TextUnformatted("Zoom");ImGui::SameLine();
-    int zoom_next = zoom;
-    if(numeric_edit<int>("##zoom",sdk::FieldType::Int32,zoom,zoom_next,ImGui::GetFontSize()*4,1.0f,1,8,true,true)) tab.palette_zoom = zoom_next;
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
+    if(slider_field("##zoom", zoom, 1, 8, "Zoom %dx")) tab.palette_zoom = zoom;
     ImGui::SetItemTooltip("Atlas zoom. Ctrl+wheel over the atlas also zooms.");
     const bool has_terrain = tab.terrain_set >= 0 && tab.terrain_set < int(tab.descriptor.terrains.size());
     if(has_terrain) {

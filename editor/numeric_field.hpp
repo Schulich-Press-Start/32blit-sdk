@@ -71,7 +71,7 @@ namespace editor {
 
   /// @brief One box for every numeric value.
   ///
-  /// Drag horizontally to scrub: a drag is one Undo step on release, unless `live` reports each step. A plain click
+  /// Drag horizontally to scrub: a drag is one Undo step on release. A plain click
   /// switches to typed entry, which accepts expressions. The value is shown centered, the same as component fields.
   /// @param id ImGui ID; also keys the draft text.
   /// @param value Text shown in the box, updated while dragging or typing.
@@ -83,13 +83,11 @@ namespace editor {
   /// @param speed Value change per pixel while dragging.
   /// @param minimum Smallest allowed value.
   /// @param maximum Largest allowed value.
-  /// @param bar Draw the value's position within [minimum, maximum] as a fill behind the number.
-  /// @param live Report each drag step while the mouse is still down, instead of only on release.
   /// @return True on the frame a new value should be applied.
   inline bool numeric_box(const char *id, std::string &value, std::string &original, std::string &error,
                           sdk::FieldType type, std::string &normalized, float width = -1.0f, float speed = 1.0f,
                           double minimum = -std::numeric_limits<double>::infinity(),
-                          double maximum = std::numeric_limits<double>::infinity(), bool bar = false, bool live = false) {
+                          double maximum = std::numeric_limits<double>::infinity()) {
     width = width < 0.0f ? ImGui::GetContentRegionAvail().x : std::max(0.0f, width);
     auto &state = *ImGui::GetStateStorage();
     const ImGuiID base = ImGui::GetID(id);
@@ -128,23 +126,11 @@ namespace editor {
     auto &draw = *ImGui::GetWindowDrawList();
     const ImU32 fill = ImGui::GetColorU32(active ? ImGuiCol_FrameBgActive : hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
     draw.AddRectFilled(min, max, fill, ImGui::GetStyle().FrameRounding);
-    if(bar && std::isfinite(minimum) && std::isfinite(maximum) && maximum > minimum) {
-      // A bounded value shows its position as a fill behind the number, so it reads like a slider.
-      double current = minimum;
-      if(!evaluate_numeric_expression(value, current)) current = minimum;
-      const float t = std::clamp(float((current - minimum) / (maximum - minimum)), 0.0f, 1.0f);
-      draw.AddRectFilled(min, {min.x + (max.x - min.x) * t, max.y}, ImGui::GetColorU32(ImGuiCol_SliderGrab, 0.35f), ImGui::GetStyle().FrameRounding);
-    }
     const char *text_begin = value.data(), *text_end = value.data() + value.size();
     const ImVec2 text = ImGui::CalcTextSize(text_begin, text_end);
     draw.AddText({min.x + (max.x - min.x - text.x) * 0.5f, min.y + (max.y - min.y - text.y) * 0.5f},
                  ImGui::GetColorU32(ImGuiCol_Text), text_begin, text_end);
 
-    if(live && dragged && !ImGui::IsItemDeactivated() && value != original) {
-      // Live boxes report each drag step, so the caller can apply it while the mouse is still down.
-      normalized = value;
-      return true;
-    }
     if(!ImGui::IsItemDeactivated()) return false;
     if(dragged) {
       dragged = false;
@@ -186,19 +172,17 @@ namespace editor {
   /// @param speed Value change per pixel while dragging.
   /// @param minimum Smallest allowed value.
   /// @param maximum Largest allowed value.
-  /// @param bar Show the value as a bounded fill, like a slider.
-  /// @param live Commit each drag step as it happens.
   /// @return True when `next` holds a committed value.
   template <typename T>
   inline bool numeric_edit(const char *id, sdk::FieldType type, T current, T &next, float width = -1.0f,
                            float speed = 1.0f, double minimum = -std::numeric_limits<double>::infinity(),
-                           double maximum = std::numeric_limits<double>::infinity(), bool bar = false, bool live = false) {
+                           double maximum = std::numeric_limits<double>::infinity()) {
     auto &draft = numeric_draft(id);
     char text[sdk::max_value_text];
     sdk::format_value(type, &current, text, sizeof(text));
     draft.refresh(text);
     std::string normalized;
-    const bool entered = numeric_box(id, draft.value, draft.original, draft.error, type, normalized, width, speed, minimum, maximum, bar, live);
+    const bool entered = numeric_box(id, draft.value, draft.original, draft.error, type, normalized, width, speed, minimum, maximum);
     bool committed = false;
     if(entered) {
       T parsed{};

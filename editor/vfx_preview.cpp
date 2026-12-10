@@ -594,11 +594,9 @@ namespace editor {
       s.scrub = s.timeline.elapsed();
     }
     int scrub = static_cast<int>(s.scrub);
-    int scrub_next = scrub;
-    ImGui::TextUnformatted("Timeline (ms)");ImGui::SameLine();
-    if(numeric_edit<int>("##Timeline",sdk::FieldType::Int32,scrub,scrub_next,-1.0f,std::max(1.0f,float(s.prepared.duration_ms)/300.0f),0,double(s.prepared.duration_ms),true,true)) {
+    if(slider_field("Timeline (ms)", scrub, 0, int(s.prepared.duration_ms), "%d ms")) {
       s.timeline.stop();
-      s.scrub = static_cast<unsigned>(scrub_next);
+      s.scrub = static_cast<unsigned>(scrub);
     }
     s.seek_particles(s.scrub);s.draw_canvas();
     if(!s.authoring_error.empty()) ImGui::TextWrapped("%s Input is retained; no invalid recipe was saved or previewed.",s.authoring_error.c_str());

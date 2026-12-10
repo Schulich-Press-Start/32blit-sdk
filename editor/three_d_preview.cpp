@@ -284,8 +284,8 @@ namespace editor {
       if(numeric_pair<float>("##pivot x","##pivot y",sdk::FieldType::Float,pivot,.01f,0,1)) {value.pivot_x=pivot[0];value.pivot_y=pivot[1];changed=true;}
       int mode=int(value.billboard);property_label("Facing");if(ImGui::Combo("##facing",&mode,"Fixed\0Upright billboard\0Camera billboard\0")) {value.billboard=uint32_t(mode);changed=true;}
       int blend=int(value.blend);property_label("Transparency");if(ImGui::Combo("##blend",&blend,"Cutout\0Alpha blend\0")) {value.blend=uint32_t(blend);changed=true;}
-      uint32_t opacity_next=value.opacity;property_label("Opacity");if(numeric_edit<uint32_t>("##opacity",sdk::FieldType::UInt32,value.opacity,opacity_next,-1.0f,1.0f,0,255,true,true)) {value.opacity=opacity_next;changed=true;}
-      uint32_t cutoff_next=value.alpha_cutoff;property_label("Alpha cutoff");if(numeric_edit<uint32_t>("##cutoff",sdk::FieldType::UInt32,value.alpha_cutoff,cutoff_next,-1.0f,1.0f,0,255,true,true)) {value.alpha_cutoff=cutoff_next;changed=true;}
+      int opacity=int(value.opacity);property_label("Opacity");if(slider_field("##opacity",opacity,0,255)) {value.opacity=uint32_t(opacity);changed=true;}
+      int cutoff=int(value.alpha_cutoff);property_label("Alpha cutoff");if(slider_field("##cutoff",cutoff,0,255)) {value.alpha_cutoff=uint32_t(cutoff);changed=true;}
       changed|=ImGui::Checkbox("Visible",&value.visible);changed|=ImGui::Checkbox("Lit",&value.lit);return changed;
     }
   }
