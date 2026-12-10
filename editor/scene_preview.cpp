@@ -134,7 +134,6 @@ namespace editor {
     std::string terrain_error;
     std::string new_layer, layer_error;
     size_t number_owner = SIZE_MAX;
-    std::optional<LayerProperties> opacity_before;
     std::string preferred_tileset;
     std::vector<TileEdit> undo, redo;
     uint64_t revision = 0, next_revision = 0;
@@ -2561,8 +2560,8 @@ namespace editor {
     ImGui::BeginDisabled(!map_->writable);
     // Numeric boxes edit the layer that was showing when their typing began, so switching layers mid-edit cannot send a
     // value to a different layer. Ownership moves only while no box holds unapplied text.
-    const bool typing=numeric_pending("##Order")||numeric_pending("##Offset X")||numeric_pending("##Offset Y")||
-                      numeric_pending("##Parallax X")||numeric_pending("##Parallax Y");
+    const bool typing=numeric_pending("##Order")||numeric_pending("##Opacity")||numeric_pending("##Offset X")||
+                      numeric_pending("##Offset Y")||numeric_pending("##Parallax X")||numeric_pending("##Parallax Y");
     if(!typing) map_->number_owner=map_->layer;
     const size_t owner=std::min(map_->number_owner,map->layer_order.size()-1);
     auto &target=map->layers.at(map->layer_order[owner]);
@@ -2587,15 +2586,7 @@ namespace editor {
     if(ImGui::Checkbox("Locked for painting",&locked)) edit([&](LayerProperties &p) {p.locked=locked;});
     ImGui::TextUnformatted("Opacity");
     float opacity=props.opacity;
-    if(slider_field("##Opacity",opacity,0.0f,1.0f,"%.2f")) {
-      // The layer follows the slider live; the whole drag is one Undo step, recorded from the value it started at.
-      auto next=LayerProperties::read(target);next.opacity=opacity;next.write(target);tiles().invalidate();
-    }
-    if(ImGui::IsItemActivated()) map_->opacity_before=props;
-    if(ImGui::IsItemDeactivatedAfterEdit() && map_->opacity_before) {
-      const auto before=*map_->opacity_before;map_->opacity_before.reset();
-      if(!(before==LayerProperties::read(target))) {MapDocument::TileEdit undo{owner,0,0,0};undo.properties=before;map_->record_edit(std::move(undo));}
-    }
+    if(numeric_edit<float>("##Opacity",sdk::FieldType::Float,props.opacity,opacity,-1.0f,0.01f,0.0,1.0)) edit([&](LayerProperties &p) {p.opacity=opacity;});
     ImGui::TextUnformatted("Offset XY (projected px)");
     float offset[]{props.offset.x,props.offset.y};
     if(numeric_pair<float>("##Offset X","##Offset Y",sdk::FieldType::Float,offset,0.5f)) edit([&](LayerProperties &p) {p.offset=blit::Vec2(offset[0],offset[1]);});
