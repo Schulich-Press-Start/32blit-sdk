@@ -534,6 +534,11 @@ namespace editor {
       ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
       const bool hovered=ImGui::IsItemHovered(),active=ImGui::IsItemActive();
       const auto &io=ImGui::GetIO();
+      if(hovered && !io.WantTextInput) {
+        if(ImGui::IsKeyPressed(ImGuiKey_W)) v.gizmo_mode=0;
+        if(ImGui::IsKeyPressed(ImGuiKey_E)) v.gizmo_mode=1;
+        if(ImGui::IsKeyPressed(ImGuiKey_R)) v.gizmo_mode=2;
+      }
       auto *draw=ImGui::GetWindowDrawList();
       draw->ChannelsSplit(2);
       draw->ChannelsSetCurrent(1);
@@ -1065,7 +1070,13 @@ namespace editor {
     toolbar_next("Frame Scene");if(compact_button("Frame Scene")) {view.navigation.frame(view.bounds);view.image_dirty=true;}
     toolbar_next("Scene tools...");if(compact_button("Scene tools...")) ImGui::OpenPopup("Scene tools");
     toolbar_next("View options...");if(compact_button("View options...")) ImGui::OpenPopup("3D view options");
-    toolbar_next("Move",ImGui::GetFontSize()*7);ImGui::SetNextItemWidth(ImGui::GetFontSize()*7);ImGui::Combo("##gizmo mode",&view.gizmo_mode,"Move\0Rotate\0Scale\0");
+    const char *const gizmo_names[]{"Move","Rotate","Scale"};
+    const char *const gizmo_keys[]{"W","E","R"};
+    for(int mode=0;mode<3;++mode) {
+      toolbar_next(gizmo_names[mode]);
+      if(mode_button(gizmo_names[mode],view.gizmo_mode==mode)) view.gizmo_mode=mode;
+      ImGui::SetItemTooltip("%s (%s)",gizmo_names[mode],gizmo_keys[mode]);
+    }
     if(ImGui::BeginPopup("3D view options")) {
       ImGui::Checkbox("Grid",&view.grid.enabled);ImGui::Checkbox("Transform gizmo",&view.gizmo_enabled);
       ImGui::Checkbox("Game frame guide (view only)",&view.game_frame);

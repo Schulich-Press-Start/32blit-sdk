@@ -894,7 +894,10 @@ namespace editor {
               toolbar_next("+");
               if(compact_button("+")) {tab.image_zoom=std::min(16.0f,(tab.image_fit?fit_scale:tab.image_zoom)*1.25f);tab.image_fit=false;}
               ImGui::SameLine();
-              ImGui::TextDisabled("%d%%",int(std::lround((tab.image_fit?fit_scale:tab.image_zoom)*100.0f)));
+              float zoom=std::clamp(tab.image_fit?fit_scale:tab.image_zoom,.125f,16.0f);
+              ImGui::SetNextItemWidth(ImGui::GetFontSize()*8);
+              if(slider_field("##image zoom",zoom,.125f,16.0f,"%.2fx")) {tab.image_zoom=zoom;tab.image_fit=false;}
+              ImGui::SetItemTooltip("Image zoom. Fit and 1:1 also set it.");
               if(ImGui::BeginChild("Image preview",ImVec2(0,0),false,ImGuiWindowFlags_HorizontalScrollbar)) {
                 const ImVec2 available=ImGui::GetContentRegionAvail();
                 const float scale=tab.image_fit?std::min({1.0f,std::max(1.0f,available.x)/tab.image.width,

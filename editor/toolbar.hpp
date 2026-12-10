@@ -49,6 +49,16 @@ inline bool compact_button(const char *label, float width = 0.0f) {
   ImGui::PopStyleVar();
   return clicked;
 }
+/// @brief Compact toggle button for one mode; the current choice is drawn in the pressed colour.
+/// @param label Button text.
+/// @param active True when this choice is the current mode.
+/// @return True on the frame the button is clicked.
+inline bool mode_button(const char *label, bool active) {
+  if(active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+  const bool clicked = compact_button(label);
+  if(active) ImGui::PopStyleColor();
+  return clicked;
+}
 /// @brief Filter box sized to its text, growing as the user types and never wider than the remaining row.
 ///
 /// The placeholder is "Filter", so an empty box stays small. Every list filter uses this so they share one size rule.

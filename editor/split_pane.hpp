@@ -26,7 +26,7 @@ namespace editor {
     const char *first_name, *second_name;      // child window names; they also keep each pane's scroll position
     float min_first = 0.0f, min_second = 0.0f; // pixel minimums along the split axis
     float preferred_first = -1.0f;             // content-fit size for the first pane until the user drags the divider
-    ImGuiChildFlags child_flags = ImGuiChildFlags_None;
+    ImGuiChildFlags child_flags = ImGuiChildFlags_Borders; // Every editor split is boxed; a call site may pass None to opt out.
   };
 
 /// @brief Picks the split orientation for a region.

@@ -18,6 +18,8 @@ inline OrientationResult3D draw_orientation3d(ImDrawList *draw,const view3d::Fra
     const ImVec2 low{center.x-34,center.y-34},high{center.x+34,center.y+34};
     const auto &io=ImGui::GetIO();
     const bool hovered=ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)&&ImGui::IsMouseHoveringRect(low,high);
+    // Idle gizmo is dimmed so it reads as a corner aid, not scene content; hover or drag restores full strength.
+    const float alpha=hovered||state.dragging?1.0f:.3f;
     const auto forward=view3d::unit(view3d::sub(frame.camera.target,frame.camera.position));
     const auto right=view3d::unit(view3d::cross(forward,frame.camera.up)),up=view3d::cross(right,forward);
     struct End {int axis;ImVec2 point;float depth;};
@@ -55,17 +57,18 @@ inline OrientationResult3D draw_orientation3d(ImDrawList *draw,const view3d::Fra
     } else result.captured=hovered&&ImGui::IsMouseDown(ImGuiMouseButton_Left);
     std::sort(ends.begin(),ends.end(),[](const End &a,const End &b){return a.depth>b.depth;});
     const ImU32 colors[]{IM_COL32(235,85,75,255),IM_COL32(95,205,115,255),IM_COL32(95,145,235,255)};
+    const auto fade=[alpha](ImU32 c){return (c&0x00ffffffu)|(ImU32(alpha*float(c>>24))<<24);};
     draw->PushClipRect(frame.top,{frame.top.x+frame.size.x,frame.top.y+frame.size.y},true);
     auto *font=ImGui::GetFont();
     const float font_size=std::min(12.f,ImGui::GetFontSize());
     for(const auto &end:ends) {
         const int axis=end.axis%3;const bool positive=end.axis<3;
-        const ImU32 color=positive?colors[axis]:((colors[axis]&0x00ffffffu)|0x99000000u);
+        const ImU32 color=fade(positive?colors[axis]:((colors[axis]&0x00ffffffu)|0x99000000u));
         draw->AddLine(center,end.point,color,positive?1.5f:1.f);
         draw->AddCircleFilled(end.point,hit==end.axis?8.f:7.f,color,20);
         const char *name=axis==0?(positive?"X":"-X"):axis==1?(positive?"Y":"-Y"):(positive?"Z":"-Z");
         const auto extent=font->CalcTextSizeA(font_size,100.f,0,name);
-        draw->AddText(font,font_size,{end.point.x-extent.x*.5f,end.point.y-extent.y*.5f},IM_COL32(20,25,30,255),name);
+        draw->AddText(font,font_size,{end.point.x-extent.x*.5f,end.point.y-extent.y*.5f},fade(IM_COL32(20,25,30,255)),name);
     }
     draw->PopClipRect();
     if(hovered) {ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);ImGui::SetTooltip("Drag: orbit view. Click X/Y/Z: side, top/bottom, front/back.\nAuthoring camera only; saved camera and objects are unchanged.");}

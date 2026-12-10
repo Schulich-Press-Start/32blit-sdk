@@ -2194,7 +2194,7 @@ namespace editor {
     }
     ImGui::PopID();
     };
-    split_pane(object_split_[prefabs?1:0],SplitOptions{"##object_splitter","Object navigation","Selected object properties",ImGui::GetFrameHeight()*2.5f,ImGui::GetFrameHeight()*4.0f,-1.0f,ImGuiChildFlags_Borders},draw_list,draw_inspector);
+    split_pane(object_split_[prefabs?1:0],SplitOptions{"##object_splitter","Object navigation","Selected object properties",ImGui::GetFrameHeight()*2.5f,ImGui::GetFrameHeight()*4.0f,-1.0f},draw_list,draw_inspector);
   }
 
   void ScenePreview::refresh_layers(const Project &project) {
@@ -2606,6 +2606,6 @@ namespace editor {
     ImGui::EndDisabled();
     if(ImGui::TreeNode("Advanced / retained source metadata")) {ImGui::TextWrapped("%s",layer.metadata.empty()?"No layer metadata.":layer.metadata.c_str());ImGui::TreePop();}
     };
-    split_pane(layer_split_,SplitOptions{"##layer_splitter","Map layers","Layer properties",list_content,ImGui::GetFrameHeight()*4.0f,list_content,ImGuiChildFlags_Borders},draw_list,draw_properties);
+    split_pane(layer_split_,SplitOptions{"##layer_splitter","Map layers","Layer properties",list_content,ImGui::GetFrameHeight()*4.0f,list_content},draw_list,draw_properties);
   }
 }
