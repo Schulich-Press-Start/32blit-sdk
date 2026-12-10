@@ -118,14 +118,12 @@ namespace editor {
 
       template<class Draw> void draw(const Draw &content) {
         const bool primary = primary_view();
-        auto &show_right=primary?primary_right_:secondary_right_;
-        auto &show_bottom=primary?primary_bottom_:secondary_bottom_;
         const auto pos = ImGui::GetCursorScreenPos();
         const auto size = ImGui::GetContentRegionAvail();
         const float gap = std::max(3.0f, ImGui::GetStyle().ItemSpacing.x * .5f);
         if(size.x < gap + 2 || size.y < gap + 2) return;
-        const bool right = show_right && region_open(Right);
-        const bool bottom = show_bottom && region_open(Bottom);
+        const bool right = right_ && region_open(Right);
+        const bool bottom = bottom_ && region_open(Bottom);
         auto &vertical_ratio = primary ? primary_top_ratio_ : top_ratio_;
         auto &horizontal_ratio = primary ? primary_left_ratio_ : left_ratio_;
         const float top = bottom ? split("vertical split", pos, size, ImGuiAxis_Y, gap, vertical_ratio) : size.y;
@@ -142,33 +140,63 @@ namespace editor {
       }
 
       void draw_view_menu() {
-        const bool primary = primary_view();
-        auto &show_right = primary ? primary_right_ : secondary_right_;
-        auto &show_bottom = primary ? primary_bottom_ : secondary_bottom_;
-        const bool right_visible=show_right && region_open(Right);
+        const bool right_visible=right_ && region_open(Right);
         if(ImGui::MenuItem("Right panel",nullptr,right_visible)) {
-          if(right_visible) show_right=false;
-          else {show_right=true;if(!region_open(Right)) show(EntitiesPanel,true);}
+          if(right_visible) right_=false;
+          else {right_=true;if(!region_open(Right)) show(EntitiesPanel,true);}
         }
-        const bool bottom_visible=show_bottom && region_open(Bottom);
+        const bool bottom_visible=bottom_ && region_open(Bottom);
         if(ImGui::MenuItem("Bottom panel",nullptr,bottom_visible)) {
-          if(bottom_visible) show_bottom=false;
-          else {show_bottom=true;if(!region_open(Bottom)) show(FilesPanel);}
+          if(bottom_visible) bottom_=false;
+          else {bottom_=true;if(!region_open(Bottom)) show(FilesPanel);}
         }
       }
 
       void show(PanelId index, bool focus = false) {
         panels_[index].open = panels_[index].select = true;
         if(panels_[index].region == Main) active_main_ = index;
-        else if(panels_[index].region==Right) (primary_view()?primary_right_:secondary_right_)=true;
-        else if(panels_[index].region==Bottom) (primary_view()?primary_bottom_:secondary_bottom_)=true;
+        else if(panels_[index].region==Right) right_=true;
+        else if(panels_[index].region==Bottom) bottom_=true;
         if(focus) focus_request_ = index;
       }
 
       bool is_open(PanelId index) const { return panels_[index].open; }
+      // Layout saved per project: panel open state and dock region, dock visibility shared by every view, and split ratios.
+      Json to_json() const {
+        Json panels = Json::array();
+        for(const auto &panel : panels_) panels.push_back({{"name", panel.name}, {"region", region_name(panel.region)}, {"open", panel.open}});
+        return Json{{"right", right_}, {"bottom", bottom_}, {"top_ratio", top_ratio_}, {"left_ratio", left_ratio_},
+                    {"primary_top_ratio", primary_top_ratio_}, {"primary_left_ratio", primary_left_ratio_},
+                    {"active_main", panels_[active_main_].name}, {"panels", panels}};
+      }
+      void apply_json(const Json &json) {
+        right_ = json.value("right", right_);
+        bottom_ = json.value("bottom", bottom_);
+        top_ratio_ = json.value("top_ratio", top_ratio_);
+        left_ratio_ = json.value("left_ratio", left_ratio_);
+        primary_top_ratio_ = json.value("primary_top_ratio", primary_top_ratio_);
+        primary_left_ratio_ = json.value("primary_left_ratio", primary_left_ratio_);
+        for(const auto &saved : json.value("panels", Json::array())) {
+          const std::string name = saved.value("name", std::string());
+          for(auto &panel : panels_) {
+            if(name != panel.name) continue;
+            panel.open = saved.value("open", panel.open);
+            if(const auto region = region_from(saved.value("region", std::string()))) panel.region = *region;
+          }
+        }
+        const std::string active = json.value("active_main", std::string());
+        for(int i = 0; i < PanelCount; ++i) if(active == panels_[i].name && panels_[i].region == Main) active_main_ = static_cast<PanelId>(i);
+      }
 
     private:
       enum Region { Main, Right, Bottom };
+      static const char *region_name(Region region) { return region == Main ? "main" : region == Right ? "right" : "bottom"; }
+      static std::optional<Region> region_from(const std::string &name) {
+        if(name == "main") return Main;
+        if(name == "right") return Right;
+        if(name == "bottom") return Bottom;
+        return std::nullopt;
+      }
       bool region_open(Region region) const {
         for(const auto &panel : panels_) if(panel.region == region && panel.open) return true;
         return false;
@@ -276,26 +304,25 @@ namespace editor {
 #ifndef __EMSCRIPTEN__
                                    {"Meshes", Main, false},
 #endif
-                                   {"Sprites", Main}, {"Documents", Main}, {"UI", Main}, {"Audio", Main},
-                                   {"VFX", Main},
+                                   {"Sprites", Main, false}, {"Documents", Main, false}, {"UI", Main, false}, {"Audio", Main, false},
+                                   {"VFX", Main, false},
                                    {"Images", Main, false},
                                    {"Fonts", Main, false},
-                                   {"Entities", Right}, {"Prefabs", Right},
-                                   {"Layers", Right},
+                                   {"Entities", Right}, {"Prefabs", Right, false},
+                                   {"Layers", Right, false},
 #ifndef __EMSCRIPTEN__
-                                   {"Live", Right},
+                                   {"Live", Right, false},
 #endif
-                                   {"Project Files", Bottom}, {"Tilesets", Bottom},
+                                   {"Project Files", Bottom}, {"Tilesets", Bottom, false},
 #ifndef __EMSCRIPTEN__
-                                   {"Tools", Bottom},
+                                   {"Tools", Bottom, false},
 #endif
                                   };
       PanelId focused_panel_ = SceneViewportPanel;
       std::optional<PanelId> focus_request_;
       float top_ratio_ = .64f, left_ratio_ = .66f;
       PanelId active_main_ = SceneViewportPanel;
-      bool primary_right_ = true, primary_bottom_ = false;
-      bool secondary_right_=true,secondary_bottom_=false;
+      bool right_ = true, bottom_ = true;
       float primary_top_ratio_ = .82f, primary_left_ratio_ = .75f;
     };
 
@@ -307,7 +334,11 @@ namespace editor {
         , three_d_(renderer)
 #endif
         {
+#ifndef __EMSCRIPTEN__
+        if(project_.loaded()) restore_layout();
+#else
         if(project_.loaded()) open_scene(project_.scene());
+#endif
 #ifndef __EMSCRIPTEN__
         if(address) {
           address_ = address;
@@ -315,6 +346,50 @@ namespace editor {
         }
 #endif
       }
+#ifndef __EMSCRIPTEN__
+      // Each project keeps its layout in .editor-layout.json at the project root. A project without one opens with the
+      // default panels and no tabs.
+      Json layout_json() const {
+        Json scenes = Json::array();
+        for(const auto &scene : scenes_) scenes.push_back(scene->path());
+        return Json{{"workspace", workspace_.to_json()}, {"scenes", scenes}, {"meshes", mesh_tabs_}, {"active_mesh", active_mesh_},
+                    {"documents", documents_.open_paths()}, {"tilesets", tilesets_.open_paths()}, {"sprites", sprites_.open_paths()}};
+      }
+      void restore_layout() {
+        const auto file = project_.root() / ".editor-layout.json";
+        if(!fs::exists(file)) return;
+        std::ifstream in(file);
+        const Json layout = Json::parse(in);
+        const auto existing = [&](const char *key) {
+          std::vector<std::string> out;
+          for(const auto &item : layout.value(key, Json::array())) {
+            auto path = item.get<std::string>();
+            if(fs::exists(project_.root() / fs::u8path(path))) out.push_back(std::move(path));
+          }
+          return out;
+        };
+        for(const auto &path : existing("scenes")) open_scene(path);
+        mesh_tabs_ = existing("meshes");
+        active_mesh_ = layout.value("active_mesh", std::string());
+        if(std::find(mesh_tabs_.begin(), mesh_tabs_.end(), active_mesh_) == mesh_tabs_.end()) active_mesh_ = mesh_tabs_.empty() ? std::string() : mesh_tabs_.front();
+        for(const auto &path : existing("documents")) documents_.open(path);
+        for(const auto &path : existing("tilesets")) tilesets_.open(path);
+        for(const auto &path : existing("sprites")) sprites_.open(path);
+        workspace_.apply_json(layout.value("workspace", Json::object()));
+      }
+      // Layout changes are not dirty documents, so Save All cannot carry them. The file is checked at most once a second.
+      void persist_layout() {
+        if(!project_.loaded()) return;
+        const Uint64 now = SDL_GetTicks64();
+        if(now < layout_checked_ + 1000) return;
+        layout_checked_ = now;
+        const std::string text = layout_json().dump(2) + '\n';
+        if(text == layout_saved_) return;
+        std::ofstream out(project_.root() / ".editor-layout.json", std::ios::binary);
+        out << text;
+        if(out) layout_saved_ = text;
+      }
+#endif
 
       bool has_unsaved_files() const {
         return documents_.dirty() || tilesets_.dirty() || sprites_.dirty() ||
@@ -361,6 +436,9 @@ namespace editor {
 
       bool draw(Appearance &appearance) {
         maps_.finish_frame();
+#ifndef __EMSCRIPTEN__
+        persist_layout();
+#endif
 #ifndef __EMSCRIPTEN__
         three_d_.finish_frame();
 #endif
@@ -1693,6 +1771,10 @@ namespace editor {
       std::vector<std::string> new_tilesets_;
       Workspace workspace_;
       ImGuiKey frame_key_ = ImGuiKey_F, pan_key_ = ImGuiMod_Shift;
+#ifndef __EMSCRIPTEN__
+      Uint64 layout_checked_ = 0;
+      std::string layout_saved_;
+#endif
 #ifdef _WIN32
       bool open_project_requested_ = false;
       bool show_new_project_ = false;

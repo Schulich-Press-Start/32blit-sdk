@@ -51,6 +51,11 @@ namespace editor {
     void refresh_files();
     std::vector<std::string> tilesets() const;
     std::vector<std::string> pngs() const;
+    std::vector<std::string> open_paths() const {
+      std::vector<std::string> paths;
+      for(const auto &tab : tabs_) paths.push_back(tab.path);
+      return paths;
+    }
     const std::vector<std::string> &sprite_stems() const { return sprite_stems_; }
     const std::vector<std::string> &scene_paths() const { return scene_paths_; }
     const std::vector<std::string> &effect_paths() const {return effect_paths_;}

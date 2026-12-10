@@ -243,8 +243,6 @@ namespace editor {
 
   Documents::Documents(const fs::path &root, SDL_Renderer *renderer) : root_(root), renderer_(renderer) {
     if(root_.empty()) return;
-    open("CMakeLists.txt");
-    panel_request_.reset();
     refresh_files();
   }
 

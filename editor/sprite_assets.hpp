@@ -18,6 +18,11 @@ namespace editor {
   public:
     SpriteAssets(SDL_Renderer *renderer, const std::filesystem::path &root);
     void open(const std::string &path);
+    std::vector<std::string> open_paths() const {
+      std::vector<std::string> paths;
+      for(const auto &entry : tabs_) paths.push_back(entry.first);
+      return paths;
+    }
     void request_vfx_sprite(std::string effect_path);
     using BindVfx = std::function<std::string(const std::string &effect, const std::string &sprite,
                                               std::string_view clip, unsigned cell)>;

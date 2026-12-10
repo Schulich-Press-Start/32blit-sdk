@@ -28,6 +28,11 @@ namespace editor {
 
     TilesetAssets(SDL_Renderer *renderer, const std::filesystem::path &root);
     void open(const std::string &path);
+    std::vector<std::string> open_paths() const {
+      std::vector<std::string> paths;
+      for(const auto &entry : tabs_) paths.push_back(entry.first);
+      return paths;
+    }
     void draw(const std::string &map_tileset, const MapBrush &map,
               const std::function<void()> &refresh_files, const std::function<std::vector<std::string>()> &list_pngs);
     const std::string &active_path() const { return active_tab_; }
