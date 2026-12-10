@@ -13,6 +13,9 @@
 #include <set>
 
 
+#include "log_level.hpp"
+#include <algorithm>
+
 namespace editor {
   namespace fs = std::filesystem;
   using Json = nlohmann::json;
@@ -222,6 +225,7 @@ namespace editor {
     ready_ = false;
     address_ = address;
     log_.clear();
+    ++log_revision_;
     try {
       preview_scene_ = mode == Launch::ScenePreview ? std::string(scene.empty() ? std::string_view(scene_) : scene) : std::string();
       if(mode == Launch::ScenePreview && !sdk::valid_project_relative_path(preview_scene_))
@@ -258,6 +262,7 @@ namespace editor {
     if(!build_configured() || active()) return;
     configure_only_ = true;
     log_.clear();
+    ++log_revision_;
     try { configure(); }
     catch(const std::exception &error) { status_ = error.what(); }
   }
@@ -316,6 +321,7 @@ namespace editor {
     auto text = process_.read_log();
     log_ += text;
     if(log_.size() > 32768) log_.erase(0, log_.size() - 32768);
+    if(!text.empty()) ++log_revision_;
     if(phase_ == Phase::Dev && !ready_ && log_.find("Connected:") != log_.npos) {
       ready_ = true;
       status_ = "Dev running";
@@ -343,16 +349,53 @@ namespace editor {
     status_ = mode_ == Launch::ScenePreview ? "Preview saved scene stopped" : "Stopped";
   }
 
+  namespace {
+    // Draws the visible log lines over the read-only input, in the colour of each line's level. The input lays text out
+    // from its child's position plus frame padding, one font size per line, so the colours land on its glyphs.
+    void draw_log_colours(const std::string &log, const std::vector<std::uint32_t> &lines, ImGuiWindow &child, ImGuiID id) {
+      const auto &style = ImGui::GetStyle();
+      const float line_height = ImGui::GetFontSize();
+      ImVec2 origin{child.Pos.x + style.FramePadding.x - child.Scroll.x, child.Pos.y + style.FramePadding.y - child.Scroll.y};
+      if(const auto *state = ImGui::GetInputTextState(id)) origin.x -= state->Scroll.x;
+      const ImVec4 frame = ImGui::GetStyleColorVec4(ImGuiCol_FrameBg);
+      const bool light = frame.x + frame.y + frame.z > 1.5f;
+      const ImU32 colours[] = {ImGui::GetColorU32(ImGuiCol_Text),
+                               light ? IM_COL32(150, 100, 0, 255) : IM_COL32(240, 200, 70, 255),
+                               light ? IM_COL32(190, 30, 30, 255) : IM_COL32(245, 100, 90, 255)};
+      const size_t first = size_t(std::max(0.0f, (child.Scroll.y - style.FramePadding.y) / line_height));
+      const size_t last = std::min(lines.size(), size_t((child.Scroll.y + child.Size.y) / line_height) + 2);
+      auto &draw = *child.DrawList;
+      draw.PushClipRect(child.InnerClipRect.Min, child.InnerClipRect.Max, true);
+      for(size_t line = first; line < last; ++line) {
+        const char *begin = log.data() + lines[line];
+        const char *end = line + 1 < lines.size() ? log.data() + lines[line + 1] - 1 : log.data() + log.size();
+        if(end > begin && end[-1] == '\r') --end;
+        const auto level = log_level(std::string_view(begin, size_t(end - begin)));
+        draw.AddText({origin.x, origin.y + float(line) * line_height}, colours[int(level)], begin, end);
+      }
+      draw.PopClipRect();
+    }
+  }
+
   void Project::draw_log() {
+    if(indexed_revision_ != log_revision_) {
+      indexed_revision_ = log_revision_;
+      log_lines_.assign(1, 0);
+      for(size_t i = 0; i < log_.size(); ++i) if(log_[i] == '\n') log_lines_.push_back(std::uint32_t(i + 1));
+    }
     auto *parent = ImGui::GetCurrentWindow();
     const int child_index = parent->DC.ChildWindows.Size;
     const auto id = ImGui::GetID("##project log");
+    // The read-only input keeps selection and copy. Its own glyphs are transparent; draw_log_colours redraws them.
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
     ImGui::InputTextMultiline("##project log", log_.data(), log_.size() + 1,
                               ImVec2(-FLT_MIN, -FLT_MIN), ImGuiInputTextFlags_ReadOnly);
+    ImGui::PopStyleColor();
     if(child_index >= parent->DC.ChildWindows.Size) return;
     // The pinned ImGui multiline input uses a scrolling child (including selection and copy).
     auto *child = parent->DC.ChildWindows[child_index];
     if(child->ChildId != id) return;
+    draw_log_colours(log_, log_lines_, *child, id);
     // ScrollMax is from the previously laid out text. Pin to the new end on the next frame
     // only if the reader is still at that end; wheel/scrollbar changes take precedence.
     if(child->ScrollTarget.y == FLT_MAX && child->Scroll.y >= child->ScrollMax.y - 1.0f)

@@ -32,6 +32,21 @@ namespace blit {
   void debug(std::string message);
   int debugf(const char * psFormatString, ...);
 
+  /// @brief Severity of a log line. Warning and Error lines are prefixed so the editor can colour them.
+  enum class LogLevel { Info, Warning, Error };
+
+  /// @brief Writes one Info line to the game log, shown as it happens on every target.
+  ///
+  /// Works like printf and adds the newline itself. A line keeps at most 254 characters, counting the "WARNING: " or
+  /// "ERROR: " prefix; longer messages are cut short.
+  /// @param format printf-style format string, followed by its arguments.
+  void log(const char *format, ...);
+  /// @brief Writes one line at the given level. Warning lines start with "WARNING: " and show in yellow in the
+  /// editor's Build / Game Log; Error lines start with "ERROR: " and show in red.
+  /// @param level Info, Warning, or Error.
+  /// @param format printf-style format string, followed by its arguments.
+  void log(LogLevel level, const char *format, ...);
+
   int tick(uint32_t time);
 
   const char *get_launch_path();

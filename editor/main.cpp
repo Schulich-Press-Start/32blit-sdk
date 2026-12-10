@@ -353,29 +353,38 @@ namespace editor {
         Json scenes = Json::array();
         for(const auto &scene : scenes_) scenes.push_back(scene->path());
         return Json{{"workspace", workspace_.to_json()}, {"scenes", scenes}, {"meshes", mesh_tabs_}, {"active_mesh", active_mesh_},
-                    {"documents", documents_.open_paths()}, {"tilesets", tilesets_.open_paths()}, {"sprites", sprites_.open_paths()}};
+                    {"documents", documents_.open_paths()}, {"tilesets", tilesets_.open_paths()}, {"sprites", sprites_.open_paths()},
+                    {"tool", tool_}};
       }
       void restore_layout() {
         const auto file = project_.root() / ".editor-layout.json";
         if(!fs::exists(file)) return;
         std::ifstream in(file);
-        const Json layout = Json::parse(in);
+        const Json layout = Json::parse(in, nullptr, false);
+        // A damaged layout file only costs the saved layout: the project opens with the default panels instead.
+        if(!layout.is_object()) return;
         const auto existing = [&](const char *key) {
           std::vector<std::string> out;
           for(const auto &item : layout.value(key, Json::array())) {
+            if(!item.is_string()) continue;
             auto path = item.get<std::string>();
             if(fs::exists(project_.root() / fs::u8path(path))) out.push_back(std::move(path));
           }
           return out;
         };
-        for(const auto &path : existing("scenes")) open_scene(path);
-        mesh_tabs_ = existing("meshes");
-        active_mesh_ = layout.value("active_mesh", std::string());
-        if(std::find(mesh_tabs_.begin(), mesh_tabs_.end(), active_mesh_) == mesh_tabs_.end()) active_mesh_ = mesh_tabs_.empty() ? std::string() : mesh_tabs_.front();
-        for(const auto &path : existing("documents")) documents_.open(path);
-        for(const auto &path : existing("tilesets")) tilesets_.open(path);
-        for(const auto &path : existing("sprites")) sprites_.open(path);
-        workspace_.apply_json(layout.value("workspace", Json::object()));
+        try {
+          for(const auto &path : existing("scenes")) open_scene(path);
+          mesh_tabs_ = existing("meshes");
+          active_mesh_ = layout.value("active_mesh", std::string());
+          if(std::find(mesh_tabs_.begin(), mesh_tabs_.end(), active_mesh_) == mesh_tabs_.end()) active_mesh_ = mesh_tabs_.empty() ? std::string() : mesh_tabs_.front();
+          for(const auto &path : existing("documents")) documents_.open(path);
+          for(const auto &path : existing("tilesets")) tilesets_.open(path);
+          for(const auto &path : existing("sprites")) sprites_.open(path);
+          tool_ = std::clamp(layout.value("tool", tool_), 0, 1);
+          workspace_.apply_json(layout.value("workspace", Json::object()));
+        } catch(const Json::exception &) {
+          // A hand-edited value of the wrong type stops the restore there; the tabs restored so far stay open.
+        }
       }
       // Layout changes are not dirty documents, so Save All cannot carry them. The file is checked at most once a second.
       void persist_layout() {
@@ -385,9 +394,19 @@ namespace editor {
         layout_checked_ = now;
         const std::string text = layout_json().dump(2) + '\n';
         if(text == layout_saved_) return;
-        std::ofstream out(project_.root() / ".editor-layout.json", std::ios::binary);
-        out << text;
-        if(out) layout_saved_ = text;
+        // Written beside the layout and renamed over it, so a crash mid-write cannot leave half a file.
+        const auto file = project_.root() / ".editor-layout.json";
+        auto temporary = file;
+        temporary += ".tmp";
+        {
+          std::ofstream out(temporary, std::ios::binary);
+          out << text;
+          if(!out) return;
+        }
+        std::error_code error;
+        fs::rename(temporary, file, error);
+        // A failed write is retried on the next check, because layout_saved_ still holds the previous text.
+        if(!error) layout_saved_ = text;
       }
 #endif
 

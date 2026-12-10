@@ -5,6 +5,7 @@
 #include "../libs/world/render_profile.hpp"
 #include "../libs/world/render_settings.hpp"
 #include <filesystem>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -64,6 +65,9 @@ namespace editor {
     std::vector<std::string> scene_watch_;
     bool ready_ = false;
     bool configure_only_ = false;
+    // Start offset of each log line, rebuilt only when log_ changes, so drawing touches visible lines only.
+    std::vector<std::uint32_t> log_lines_;
+    std::uint64_t log_revision_ = 0, indexed_revision_ = ~std::uint64_t(0);
 #endif
   };
 }

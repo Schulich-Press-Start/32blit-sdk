@@ -1,6 +1,8 @@
 /*! \file engine.cpp
 */
 #include <cstdarg>
+#include <cstdio>
+#include <cstring>
 
 #include "engine.hpp"
 #include "api_private.hpp"
@@ -97,6 +99,39 @@ namespace blit {
 
     delete[] buf;
     return ret;
+  }
+
+  namespace {
+    // One stack buffer keeps logging allocation-free on every target.
+    void log_line(LogLevel level, const char *format, va_list args) {
+      // The prefix is how the editor picks a colour; it must match editor/log_level.hpp.
+      static const char *const prefixes[] = {"", "WARNING: ", "ERROR: "};
+      const char *prefix = prefixes[int(level)];
+      char line[256];
+      const size_t prefix_length = std::strlen(prefix);
+      std::memcpy(line, prefix, prefix_length);
+      line[prefix_length] = '\0';
+      // One byte stays free for the newline; vsnprintf cuts the message to fit.
+      std::vsnprintf(line + prefix_length, sizeof(line) - prefix_length - 1, format, args);
+      const size_t length = std::strlen(line);
+      line[length] = '\n';
+      line[length + 1] = '\0';
+      api.debug(line);
+    }
+  }
+
+  void log(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    log_line(LogLevel::Info, format, args);
+    va_end(args);
+  }
+
+  void log(LogLevel level, const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    log_line(level, format, args);
+    va_end(args);
   }
 
   Surface screen(nullptr, PixelFormat::M, Size(0, 0));

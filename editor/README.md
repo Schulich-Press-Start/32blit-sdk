@@ -57,7 +57,9 @@ Open a trusted project with **File → Open Project...** on Windows, or pass `--
 
 The log follows running command output while scrolled to the bottom. Scroll up to read earlier output without jumping; scroll to the bottom to resume following.
 
-Native SDL games configure stdout as unbuffered before `init()`, including Release builds, so ordinary `printf` output appears in **Build / Game Log** while the game remains open; no game-side `fflush(stdout)` is required. Rebuild an older executable with the updated SDK to get this behavior.
+Native SDL games configure stdout as unbuffered before `init()`, including Release builds, so `printf` and `blit::log` output appear in **Build / Game Log** while the game is running; no `fflush(stdout)` is needed. Rebuild an older executable with the updated SDK to get this behavior.
+
+`blit::log("score %d", score)` writes one printf-style line on every target (desktop, Linux, and hardware) and adds the newline itself. Pass a level first, `blit::log(blit::LogLevel::Warning, "low health %d", hp)` or `LogLevel::Error`, to prefix the line `WARNING: ` or `ERROR: `; **Build / Game Log** shows those lines in yellow or red. A line keeps at most 254 characters, counting that prefix.
 
 
 **Building outside the kit.** Install CMake and a desktop C++ toolchain ([Windows source build](../docs/SourceBuild.md)). The new project's `windows` preset uses the default CMake generator. The editor makes the kit's sibling `32blit-sdk` (or its development checkout) available to CMake unless you set `32BLIT_DIR` yourself. An extracted project's source contains no absolute SDK path. From its folder you can instead configure once with the SDK of your choice:
