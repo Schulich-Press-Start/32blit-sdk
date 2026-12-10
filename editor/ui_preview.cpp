@@ -168,7 +168,6 @@ namespace editor {
     ImGui::SetItemTooltip("Reset pan and fit the layout to this pane. Wheel: zoom at the cursor. Middle drag: pan. Left click: select. Left drag: move widget.");
     ImGui::SameLine();
     ImGui::TextDisabled("%d x %d px", layout_.width, layout_.height);
-    ImGui::TextDisabled("Wheel: zoom | Middle drag: pan | Left drag: move");
     const auto area = ImGui::GetContentRegionAvail();
     const auto top = ImGui::GetCursorScreenPos();
     const float inset = ImGui::GetFontSize() * .5f;
