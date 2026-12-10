@@ -236,6 +236,18 @@ namespace sdk {
       normalize_normal(vertex, name, i);
       converted.vertices.push_back(vertex);
     }
+    if(const auto colors = descriptor->find("colors"); colors != descriptor->end()) {
+      if(!colors->is_array() || colors->size() != vertices->size())
+        invalid(name, "colors must contain exactly one [r,g,b] entry per vertex (" + std::to_string(vertices->size()) + ").");
+      converted.colors.reserve(colors->size());
+      for(size_t i = 0; i < colors->size(); ++i) {
+        const auto &row = (*colors)[i];
+        const auto field = "colors[" + std::to_string(i) + "]";
+        if(!row.is_array() || row.size() != 3) invalid(name, field + " must contain exactly three integer RGB channels.");
+        converted.colors.push_back({uint8_t(integer(row[0], name, field, 255, 0)), uint8_t(integer(row[1], name, field, 255, 1)),
+                                    uint8_t(integer(row[2], name, field, 255, 2))});
+      }
+    }
 
     converted.primitives.reserve(primitives->size());
     size_t total_indices = 0;
@@ -269,7 +281,7 @@ namespace sdk {
       converted.primitives.push_back(std::move(primitive));
     }
     converted.byte_cost = sizeof(MeshAsset3D) + ownership_cost + converted.vertices.capacity() * sizeof(Vertex3D)
-                        + converted.primitives.capacity() * sizeof(MeshPrimitive3D);
+                        + converted.colors.capacity() * sizeof(Color3D) + converted.primitives.capacity() * sizeof(MeshPrimitive3D);
     for(const auto &primitive : converted.primitives)
       converted.byte_cost += string_allocation(primitive.name) + primitive.indices.capacity() * sizeof(uint32_t);
     if(converted.byte_cost > asset_limit) invalid(name, "Converted 3D mesh exceeds the supported asset size limit.");

@@ -666,8 +666,10 @@ namespace sdk {
       if(meshes.size() >= config.renderer.max_meshes) { error = Error3D::CapacityExceeded; return {}; }
       auto value = std::make_shared<GpuMesh>();
       value->renderer = renderer.get(); value->asset = std::move(asset); value->primitive = primitive;
-      const auto &indices = value->asset->primitives[primitive].indices;
-      value->handle = renderer->create_mesh({value->asset->vertices.data(), value->asset->vertices.size(), indices.data(), indices.size()}, error);
+      const auto &source = *value->asset;
+      const auto &indices = source.primitives[primitive].indices;
+      value->handle = renderer->create_mesh({source.vertices.data(), source.vertices.size(), indices.data(), indices.size(),
+                                             source.colors.empty() ? nullptr : source.colors.data()}, error);
       if(!value->handle) return {};
       meshes.push_back(value);
       return value;

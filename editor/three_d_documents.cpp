@@ -1,7 +1,7 @@
 #include "documents.hpp"
 #include "toolbar.hpp"
 #include "windows_png_picker.hpp"
-#include "../libs/game_scene/obj_import.hpp"
+#include "../libs/game_scene/model_import.hpp"
 #include "../libs/game_scene/project_assets.hpp"
 #include "../libs/world/registry.hpp"
 #include <imgui.h>
@@ -13,7 +13,7 @@
 
 namespace editor {
 namespace fs = std::filesystem;
-std::string import_diagnostics(const sdk::ObjImportResult &result) {
+std::string import_diagnostics(const sdk::ModelImportResult &result) {
     std::string text;
     for(const auto &entry : result.diagnostics) {
         if(!text.empty()) text += '\n';
@@ -38,6 +38,16 @@ std::string suggested_mesh_path(const fs::path &root, const std::string &source)
     }
     if(name.empty()) name = source.empty() ? "model" : "mesh";
     return project_file_input_name(suggested_project_file_path(root, fs::path("assets/mesh"), name, ".mesh.json"), ".mesh.json");
+}
+// The importer picks its reader from the extension; show the user which one applies.
+const char *model_format(const std::string &source) {
+    auto extension = fs::u8path(source).extension().u8string();
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    if(extension == ".obj") return "Wavefront OBJ/MTL";
+    if(extension == ".gltf") return "glTF 2.0 (JSON)";
+    if(extension == ".glb") return "glTF 2.0 binary (GLB)";
+    if(extension == ".fbx") return "FBX";
+    return nullptr;
 }
 }
 
@@ -109,45 +119,47 @@ void Documents::draw_material(Tab &tab) {
     if(!draft.error.empty()) ImGui::TextWrapped("%s", draft.error.c_str());
 }
 
-void Documents::draw_import_obj() {
-    if(obj_import_requested_) {
-        obj_import_requested_ = false;
+void Documents::draw_import_model() {
+    if(model_import_requested_) {
+        model_import_requested_ = false;
         refresh_files();
-        obj_source_ = obj_paths_.size() == 1 ? obj_paths_.front() : std::string();
+        model_source_ = model_paths_.size() == 1 ? model_paths_.front() : std::string();
         new_mesh_.request(root_);
-        try { new_mesh_.path = suggested_mesh_path(root_, obj_source_); }
+        try { new_mesh_.path = suggested_mesh_path(root_, model_source_); }
         catch(const std::exception &exception) { new_mesh_.error = exception.what(); }
     }
     const auto inputs = [&] {
-        bool source_changed = ImGui::InputText("OBJ source", &obj_source_);
+        bool source_changed = ImGui::InputText("Model source", &model_source_);
 #ifdef _WIN32
         ImGui::SameLine();
         if(ImGui::Button("Browse...")) {
             try {
-                const auto chosen = browse_project_file(root_, L"Wavefront OBJ (*.obj)\0*.obj\0");
-                if(!chosen.empty()) { obj_source_ = chosen; source_changed = true; }
+                const auto chosen = browse_project_file(root_, L"3D models (*.obj;*.gltf;*.glb;*.fbx)\0*.obj;*.gltf;*.glb;*.fbx\0");
+                if(!chosen.empty()) { model_source_ = chosen; source_changed = true; }
             } catch(const std::exception &exception) { new_mesh_.error = exception.what(); }
         }
 #endif
-        if(ImGui::BeginCombo("Project OBJ", obj_source_.empty() ? "Choose a source" : obj_source_.c_str())) {
-            for(const auto &path : obj_paths_)
-                if(ImGui::Selectable(path.c_str(), path == obj_source_)) { obj_source_ = path; source_changed = true; }
+        if(ImGui::BeginCombo("Project model", model_source_.empty() ? "Choose a source" : model_source_.c_str())) {
+            for(const auto &path : model_paths_)
+                if(ImGui::Selectable(path.c_str(), path == model_source_)) { model_source_ = path; source_changed = true; }
             ImGui::EndCombo();
         }
         if(source_changed) {
-            try { new_mesh_.path = suggested_mesh_path(root_, obj_source_); new_mesh_.error.clear(); }
+            try { new_mesh_.path = suggested_mesh_path(root_, model_source_); new_mesh_.error.clear(); }
             catch(const std::exception &exception) { new_mesh_.error = exception.what(); }
         }
-        ImGui::TextDisabled("Static OBJ/MTL, all groups/materials, opaque textures. No glTF or skinning.");
-        ImGui::TextDisabled("First import never replaces existing files. Edit the recorded OBJ source, then Reimport.");
+        const auto format = model_format(model_source_);
+        if(!model_source_.empty()) ImGui::TextDisabled("Format: %s", format ? format : "unsupported; choose .obj, .gltf, .glb or .fbx");
+        ImGui::TextDisabled("Static meshes: transforms baked, diffuse colour/texture, vertex colours. Skins, morphs and animation are skipped.");
+        ImGui::TextDisabled("First import never replaces existing files. Edit the recorded source, then Reimport.");
         if(dirty()) ImGui::TextDisabled("Save source/material documents before importing.");
-        return !obj_source_.empty() && !dirty();
+        return format && !dirty();
     };
     new_mesh_.draw(root_, inputs, [&](const fs::path &, const std::string &key) {
         check_descriptor_size(key);
-        const auto relative = fs::u8path(obj_source_);
+        const auto relative = fs::u8path(model_source_);
         const auto source = relative.is_absolute() ? relative : root_ / relative;
-        const auto result = sdk::import_obj(source, root_, key);
+        const auto result = sdk::import_model(source, root_, key);
         if(!result) throw std::runtime_error(import_diagnostics(result));
         refresh_files();
         browser_error_ = import_diagnostics(result);

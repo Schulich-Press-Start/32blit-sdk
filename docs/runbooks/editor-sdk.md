@@ -8,7 +8,7 @@ Use this before touching `editor/`, `libs/game_scene/`, `libs/world/`, `tools/bl
 | --- | --- | --- |
 | Toolchain | Native C++17 + SDL2 + ImGui docking | Emscripten (`emcmake`) + WebAssembly + `miniz` |
 | 2D scenes, maps, sprites, UI, Audio, VFX | Yes | Yes (shared `MapCompositor`, `NativeMapData`, `ParticleEmitter`) |
-| 3D viewport, gizmos, `BlitScene3D`, OBJ import | Yes | **No** — never advertise or wire native 3D/OBJ in web |
+| 3D viewport, gizmos, `BlitScene3D`, model import (OBJ/glTF/FBX) | Yes | **No** — never advertise or wire native 3D/model import in web |
 | Raw Tiled import (`blit_tools.py`) | Yes (invokes host Python CLI) | **No** — convert on host, then Import Project ZIP |
 | `Build & Run`, `Preview saved scene`, `Dev`, Live | Yes | **No** — ZIP import/export only (in-memory working copy) |
 

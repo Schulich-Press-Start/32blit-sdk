@@ -1,0 +1,81 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace sdk {
+  /// @brief One import message, tied to a source file and line where possible.
+  struct ModelImportDiagnostic {
+    std::filesystem::path file;
+    size_t line = 0; // Zero identifies a filesystem/descriptor diagnostic.
+    std::string message;
+  };
+
+  /// @brief Outcome of import_model() or reimport_model().
+  struct ModelImportResult {
+    bool success = false;
+    std::string mesh_path;
+    std::string provenance_path;
+    std::vector<std::string> related_files; // Project-relative materials, textures and editable sources.
+    std::vector<ModelImportDiagnostic> diagnostics;
+    explicit operator bool() const noexcept { return success; }
+  };
+
+  enum class ModelImportCheckpoint { ParentsPinned, FilePublished };
+  struct ModelImportOptions {
+    // Empty selects LOCALAPPDATA/32blit-sdk/obj-import on Windows, or
+    // XDG_STATE_HOME/32blit-sdk/obj-import (HOME/.local/state fallback) on POSIX.
+    // The key directory is user-private (Windows ACL / POSIX mode 0700).
+    // An override must be separate from the project, never shipped with it.
+    std::filesystem::path trusted_state_directory;
+    // Called with all destination parents pinned, then after each publication.
+    // Exceptions abort and roll back the transaction; callbacks must not move
+    // importer recovery directories. Leave empty for ordinary editor imports.
+    std::function<void(ModelImportCheckpoint, std::string_view)> checkpoint;
+  };
+
+  /// @brief Lower-case source extensions import_model() accepts.
+  inline constexpr std::array<std::string_view, 4> model_import_extensions{{".obj", ".gltf", ".glb", ".fbx"}};
+
+  /// @brief Check whether a file has a model extension import_model() reads.
+  /// @param source Any path; only its extension is inspected, case-insensitively.
+  /// @return true for .obj, .gltf, .glb and .fbx.
+  bool is_model_import_source(const std::filesystem::path &source);
+
+  /// @brief Host-only static model import into native mesh, material and texture files.
+  /// The format follows the source extension: Wavefront OBJ/MTL, glTF 2.0 (.gltf/.glb)
+  /// or FBX. Skins, morph targets and animation are skipped with a diagnostic each.
+  /// No files are replaced on first import.
+  /// @param source_model OBJ, glTF, GLB or FBX file; every dependency must live beside or below it.
+  /// @param project_root Existing project directory.
+  /// @param mesh_path Project-relative .mesh.json output of at most 63 UTF-8 bytes;
+  ///        .obj-import-* components are reserved staging.
+  /// @param options Ownership-state location and test checkpoints.
+  /// @return Published paths on success; diagnostics either way.
+  ModelImportResult import_model(const std::filesystem::path &source_model,
+                                 const std::filesystem::path &project_root,
+                                 std::string_view mesh_path,
+                                 const ModelImportOptions &options = {});
+
+  /// @brief Rebuild outputs authenticated by a per-user HMAC in the sidecar.
+  /// Copied projects remain reimportable for that user on the same workstation; foreign,
+  /// unsigned or edited sidecars require importing to a new output, never trust
+  /// their ownership claims. Losing the external private key has the same rule;
+  /// the key is never stored/shipped in a project.
+  /// Edited local snapshots take precedence; overrides cannot discard those edits.
+  /// Externally changed generated outputs are refused.
+  /// @param project_root Existing project directory.
+  /// @param mesh_path Previously imported .mesh.json path.
+  /// @param source_model Optional replacement source; empty reuses the recorded one.
+  /// @param options Ownership-state location and test checkpoints.
+  /// @return Published paths on success; diagnostics either way.
+  ModelImportResult reimport_model(const std::filesystem::path &project_root,
+                                   std::string_view mesh_path,
+                                   const std::filesystem::path &source_model = {},
+                                   const ModelImportOptions &options = {});
+}

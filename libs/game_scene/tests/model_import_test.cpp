@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include "obj_import.hpp"
+#include "model_import.hpp"
 #include "project_assets.hpp"
 #include "scene_3d_assets.hpp"
 
@@ -9,6 +9,8 @@
 #include <sstream>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <set>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -43,7 +45,7 @@ namespace {
       if(entry.is_regular_file()) files.emplace(entry.path().lexically_relative(root).generic_u8string(),read(entry.path()));
     return files;
   }
-  std::string explanation(const sdk::ObjImportResult &result) {
+  std::string explanation(const sdk::ModelImportResult &result) {
     std::string text;
     for(const auto &diagnostic : result.diagnostics)
       text+=diagnostic.file.u8string()+":"+std::to_string(diagnostic.line)+" "+diagnostic.message+"\n";
@@ -136,7 +138,7 @@ namespace {
   class ObjImportBoundary : public testing::Test {
   protected:
     fs::path workspace,root,source;
-    sdk::ObjImportOptions options;
+    sdk::ModelImportOptions options;
     static constexpr const char *mesh="assets/model.mesh.json";
     void SetUp() override {
       static std::atomic<unsigned> serial{0};
@@ -157,9 +159,67 @@ namespace {
       put(source/"model.mtl","newmtl paint\nKd 0.5 1 0\nmap_Kd paint.png\n");
       put(source/"paint.png",png(2,2));
     }
-    sdk::ObjImportResult first() { return sdk::import_obj(source/"model.obj",root,mesh,options); }
-    sdk::ObjImportResult again(const fs::path &override_source={}) { return sdk::reimport_obj(root,mesh,override_source,options); }
+    sdk::ModelImportResult first() { return sdk::import_model(source/"model.obj",root,mesh,options); }
+    sdk::ModelImportResult again(const fs::path &override_source={}) { return sdk::reimport_model(root,mesh,override_source,options); }
     Json provenance() { return Json::parse(read(root/fs::u8path(std::string(mesh)+".import.json"))); }
+  };
+
+  // Little-endian float bytes for glTF buffers.
+  std::string floats(std::initializer_list<float> values) {
+    std::string bytes(values.size()*sizeof(float),'\0');
+    std::memcpy(bytes.data(),values.begin(),bytes.size());
+    return bytes;
+  }
+  void le32(std::string &out,uint32_t value) {
+    for(int shift=0;shift<32;shift+=8) out+=char(value>>shift);
+  }
+  std::string glb(std::string json,std::string bin) {
+    while(json.size()%4) json+=' ';
+    while(bin.size()%4) bin+='\0';
+    std::string out="glTF";
+    le32(out,2); le32(out,uint32_t(12+8+json.size()+8+bin.size()));
+    le32(out,uint32_t(json.size())); out+="JSON"; out+=json;
+    le32(out,uint32_t(bin.size())); out+="BIN"; out+='\0'; out+=bin;
+    return out;
+  }
+  std::string base64(const std::string &bytes) {
+    static const char table[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for(size_t i=0;i<bytes.size();i+=3) {
+      uint32_t chunk=uint32_t(uint8_t(bytes[i]))<<16;
+      if(i+1<bytes.size()) chunk|=uint32_t(uint8_t(bytes[i+1]))<<8;
+      if(i+2<bytes.size()) chunk|=uint32_t(uint8_t(bytes[i+2]));
+      out+=table[(chunk>>18)&63]; out+=table[(chunk>>12)&63];
+      out+=i+1<bytes.size()?table[(chunk>>6)&63]:'=';
+      out+=i+2<bytes.size()?table[chunk&63]:'=';
+    }
+    return out;
+  }
+  // One non-indexed triangle list: POSITION then optional COLOR_0, both VEC3 floats.
+  Json triangle_gltf(size_t vertices,bool colored) {
+    const size_t length=vertices*12;
+    Json json=Json::parse(R"({"asset":{"version":"2.0"},"buffers":[{}],"bufferViews":[{"buffer":0,"byteOffset":0}],
+      "accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3"}],
+      "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0})");
+    json["buffers"][0]["byteLength"]=colored?length*2:length;
+    json["bufferViews"][0]["byteLength"]=length;
+    json["accessors"][0]["count"]=vertices;
+    if(colored) {
+      json["bufferViews"].push_back(Json{{"buffer",0},{"byteOffset",length},{"byteLength",length}});
+      json["accessors"].push_back(Json{{"bufferView",1},{"componentType",5126},{"count",vertices},{"type","VEC3"}});
+      json["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"]=1;
+    }
+    return json;
+  }
+
+  class ModelImportFormats : public ObjImportBoundary {
+  protected:
+    sdk::ModelImportResult import(const std::string &name) { return sdk::import_model(source/name,root,mesh,options); }
+    Json descriptor() { return Json::parse(read(root/mesh)); }
+    Json material(const Json &primitive) { return Json::parse(read(root/fs::u8path(primitive.at("material").get<std::string>()))); }
+    bool has_diagnostic(const sdk::ModelImportResult &result,const std::string &text) {
+      return explanation(result).find(text)!=std::string::npos;
+    }
   };
 }
 
@@ -330,7 +390,7 @@ TEST_F(ObjImportBoundary, MissingOriginalFallsBackToEditableSnapshot) {
 TEST_F(ObjImportBoundary, ProjectLocalOriginalSourceSurvivesProjectRelocation) {
   const auto local_original=root/"sources"/"model.obj";
   put(local_original,triangle());
-  const auto imported=sdk::import_obj(local_original,root,mesh,options);
+  const auto imported=sdk::import_model(local_original,root,mesh,options);
   ASSERT_TRUE(imported) << explanation(imported);
   EXPECT_EQ(provenance()["original_source_project"],"sources/model.obj");
   const auto relocated=workspace/"relocated";
@@ -478,20 +538,20 @@ TEST_F(ObjImportBoundary, RecomputedShaCannotForgeOwnershipIncludingCanonicalGen
 TEST_F(ObjImportBoundary, CopiedProjectRetainsRelativeAuthenticatedOwnershipButForeignKeyCannotAdoptIt) {
   put(source/"model.obj",triangle());
   put(root/"sources"/"model.obj",triangle());
-  ASSERT_TRUE(sdk::import_obj(root/"sources"/"model.obj",root,mesh,options));
+  ASSERT_TRUE(sdk::import_model(root/"sources"/"model.obj",root,mesh,options));
   const auto copied=workspace/"copied";
   fs::copy(root,copied,fs::copy_options::recursive);
   put(copied/"sources"/"model.obj",triangle(7));
-  const auto changed=sdk::reimport_obj(copied,mesh,{},options);
+  const auto changed=sdk::reimport_model(copied,mesh,{},options);
   ASSERT_TRUE(changed) << explanation(changed);
   EXPECT_NE(read(copied/mesh),read(root/mesh));
   auto foreign=options;
   foreign.trusted_state_directory=workspace/"foreign-state";
   const auto foreign_project=workspace/"foreign-project";
   fs::create_directory(foreign_project);
-  ASSERT_TRUE(sdk::import_obj(source/"model.obj",foreign_project,mesh,foreign));
+  ASSERT_TRUE(sdk::import_model(source/"model.obj",foreign_project,mesh,foreign));
   const auto before=snapshot(copied);
-  const auto rejected=sdk::reimport_obj(copied,mesh,{},foreign);
+  const auto rejected=sdk::reimport_model(copied,mesh,{},foreign);
   EXPECT_FALSE(rejected);
   EXPECT_EQ(snapshot(copied),before);
   EXPECT_NE(explanation(rejected).find("another user/workstation"),std::string::npos);
@@ -523,7 +583,7 @@ TEST_F(ObjImportBoundary, UnsignedSidecarAndMissingPrivateKeyRequireNewOutputWit
 TEST_F(ObjImportBoundary, ReservedStagingNamespaceRejectsBeforeAnyWrites) {
   put(source/"model.obj",triangle());
   for(const auto &path:{".obj-import-0/model.mesh.json",".OBJ-IMPORT-0/model.mesh.json","assets/.obj-import-1/model.mesh.json"}) {
-    const auto rejected=sdk::import_obj(source/"model.obj",root,path,options);
+    const auto rejected=sdk::import_model(source/"model.obj",root,path,options);
     EXPECT_FALSE(rejected);
     EXPECT_TRUE(fs::is_empty(root));
     EXPECT_FALSE(fs::exists(options.trusted_state_directory));
@@ -557,8 +617,8 @@ TEST_F(ObjImportBoundary, PinnedParentsPreventSwappedLinkPublicationOnFirstImpor
     const auto outside_before=snapshot(outside);
     const auto detached=workspace/(reimport?"detached-reimport":"detached-first");
     bool attempted=false,blocked=false;
-    options.checkpoint=[&](sdk::ObjImportCheckpoint checkpoint,std::string_view) {
-      if(checkpoint!=sdk::ObjImportCheckpoint::ParentsPinned) return;
+    options.checkpoint=[&](sdk::ModelImportCheckpoint checkpoint,std::string_view) {
+      if(checkpoint!=sdk::ModelImportCheckpoint::ParentsPinned) return;
       attempted=true;
       std::error_code error;
       fs::rename(root/"assets",detached,error);
@@ -606,8 +666,8 @@ TEST_F(ObjImportBoundary, ConcurrentEditDuringRollbackKeepsAuthoredOutputAndReco
     put(path,bytes);
 #endif
   };
-  options.checkpoint=[&](sdk::ObjImportCheckpoint checkpoint,std::string_view path) {
-    if(checkpoint!=sdk::ObjImportCheckpoint::FilePublished || path!=mesh) return;
+  options.checkpoint=[&](sdk::ModelImportCheckpoint checkpoint,std::string_view path) {
+    if(checkpoint!=sdk::ModelImportCheckpoint::FilePublished || path!=mesh) return;
     changed=true;
     edit_live(root/mesh,"concurrent authored output");
     // A real late provenance hash mismatch forces rollback, not a mocked error.
@@ -642,4 +702,157 @@ TEST_F(ObjImportBoundary, RemainingIndexBudgetRejectsLargeFaceBeforeCornerParsin
   EXPECT_NE(explanation(rejected).find("face workload rejected before triangulation"),std::string::npos);
   ASSERT_FALSE(rejected.diagnostics.empty());
   EXPECT_EQ(rejected.diagnostics.back().line,65539u);
+}
+
+TEST_F(ModelImportFormats, GlbColorGradientWritesPerVertexColorStream) {
+  const auto bin=floats({0,0,0, 1,0,0, 0,1,0})+floats({1,0,0, 0,1,0, 0,0,1});
+  put(source/"gradient.glb",glb(triangle_gltf(3,true).dump(),bin));
+  const auto imported=import("gradient.glb");
+  ASSERT_TRUE(imported) << explanation(imported);
+  const auto mesh_json=descriptor();
+  ASSERT_TRUE(mesh_json.contains("colors"));
+  ASSERT_EQ(mesh_json["colors"].size(),mesh_json["vertices"].size());
+  std::map<std::vector<float>,Json> by_position;
+  for(size_t i=0;i<mesh_json["vertices"].size();++i) {
+    const auto &v=mesh_json["vertices"][i];
+    by_position[{v[0].get<float>(),v[1].get<float>(),v[2].get<float>()}]=mesh_json["colors"][i];
+  }
+  EXPECT_EQ(by_position.at({0,0,0}),Json({255,0,0}));
+  EXPECT_EQ(by_position.at({1,0,0}),Json({0,255,0}));
+  EXPECT_EQ(by_position.at({0,1,0}),Json({0,0,255}));
+  ASSERT_EQ(mesh_json["primitives"].size(),1u);
+}
+
+TEST_F(ModelImportFormats, FlatFaceColorsBecomeOneSubmeshPerColorWithoutStream) {
+  const auto bin=floats({0,0,0, 1,0,0, 0,1,0, 2,0,0, 3,0,0, 2,1,0})+
+                 floats({1,0,0, 1,0,0, 1,0,0, 0,0,1, 0,0,1, 0,0,1});
+  put(source/"faces.glb",glb(triangle_gltf(6,true).dump(),bin));
+  const auto imported=import("faces.glb");
+  ASSERT_TRUE(imported) << explanation(imported);
+  const auto mesh_json=descriptor();
+  EXPECT_FALSE(mesh_json.contains("colors"));
+  const auto &primitives=mesh_json["primitives"];
+  ASSERT_EQ(primitives.size(),2u);
+  EXPECT_EQ(material(primitives[0])["color"],Json({255,0,0}));
+  EXPECT_EQ(material(primitives[1])["color"],Json({0,0,255}));
+  sdk::ProjectAssets assets(root);
+  EXPECT_EQ(assets.mesh3d(mesh)->primitives.size(),2u);
+}
+
+TEST_F(ModelImportFormats, GltfNodeTransformsAreBakedIntoPositions) {
+  auto json=triangle_gltf(3,false);
+  json["buffers"][0]["uri"]="data:application/octet-stream;base64,"+base64(floats({0,0,0, 1,0,0, 0,1,0}));
+  // The parent translates and the child scales; both apply to the mesh.
+  json["nodes"]=Json::parse(R"([{"translation":[10,0,0],"children":[1]},{"scale":[2,2,2],"mesh":0}])");
+  put(source/"moved.gltf",json.dump());
+  const auto imported=import("moved.gltf");
+  ASSERT_TRUE(imported) << explanation(imported);
+  std::set<std::vector<float>> positions;
+  const auto mesh_json=descriptor();
+  for(const auto &v : mesh_json["vertices"]) {
+    positions.insert({v[0].get<float>(),v[1].get<float>(),v[2].get<float>()});
+    EXPECT_EQ(v[5],1); // Flat normal generated for a normal-less primitive.
+  }
+  EXPECT_EQ(positions,(std::set<std::vector<float>>{{10,0,0},{12,0,0},{10,2,0}}));
+}
+
+TEST_F(ModelImportFormats, FbxCubeImportsWithDiffuseColor) {
+  put(source/"cube.fbx",R"(; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7400
+}
+GlobalSettings:  {
+	Version: 1000
+	Properties70:  {
+		P: "UpAxis", "int", "Integer", "",1
+		P: "UpAxisSign", "int", "Integer", "",1
+		P: "FrontAxis", "int", "Integer", "",2
+		P: "FrontAxisSign", "int", "Integer", "",1
+		P: "CoordAxis", "int", "Integer", "",0
+		P: "CoordAxisSign", "int", "Integer", "",1
+		P: "UnitScaleFactor", "double", "Number", "",100
+	}
+}
+Objects:  {
+	Geometry: 1000, "Geometry::Cube", "Mesh" {
+		Vertices: *24 {
+			a: -1,-1,-1,1,-1,-1,1,1,-1,-1,1,-1,-1,-1,1,1,-1,1,1,1,1,-1,1,1
+		}
+		PolygonVertexIndex: *24 {
+			a: 0,3,2,-2,4,5,6,-8,0,1,5,-5,3,7,6,-3,1,2,6,-6,0,4,7,-4
+		}
+		GeometryVersion: 124
+	}
+	Model: 2000, "Model::Cube", "Mesh" {
+		Version: 232
+	}
+	Material: 3000, "Material::Paint", "" {
+		Version: 102
+		ShadingModel: "lambert"
+		Properties70:  {
+			P: "DiffuseColor", "Color", "", "A",0.2,0.4,0.6
+		}
+	}
+}
+Connections:  {
+	C: "OO",2000,0
+	C: "OO",1000,2000
+	C: "OO",3000,2000
+}
+)");
+  const auto imported=import("cube.fbx");
+  ASSERT_TRUE(imported) << explanation(imported);
+  const auto mesh_json=descriptor();
+  ASSERT_EQ(mesh_json["primitives"].size(),1u);
+  EXPECT_EQ(mesh_json["primitives"][0]["indices"].size(),36u);
+  EXPECT_EQ(material(mesh_json["primitives"][0])["color"],Json({51,102,153}));
+  for(const auto &v : mesh_json["vertices"]) {
+    // Metre units are kept, and generated flat normals face outward.
+    EXPECT_EQ(std::abs(v[0].get<float>()),1.f);
+    EXPECT_GT(v[0].get<float>()*v[3].get<float>()+v[1].get<float>()*v[4].get<float>()+v[2].get<float>()*v[5].get<float>(),0.f);
+  }
+}
+
+TEST_F(ModelImportFormats, ObjVertexColorExtensionImportsColors) {
+  put(source/"model.obj","v 0 0 0 1 0 0\nv 1 0 0 0 1 0\nv 0 1 0 0 0 1\nf 1 2 3\n");
+  const auto imported=import("model.obj");
+  ASSERT_TRUE(imported) << explanation(imported);
+  const auto mesh_json=descriptor();
+  ASSERT_TRUE(mesh_json.contains("colors"));
+  EXPECT_EQ(mesh_json["colors"],Json::parse("[[255,0,0],[0,255,0],[0,0,255]]"));
+}
+
+TEST_F(ModelImportFormats, SkinIsReportedAndSkippedNotFatal) {
+  auto json=triangle_gltf(3,false);
+  json["nodes"]=Json::parse(R"([{"mesh":0,"skin":0},{"name":"bone"}])");
+  json["scenes"]=Json::parse(R"([{"nodes":[0,1]}])");
+  json["skins"]=Json::parse(R"([{"joints":[1]}])");
+  put(source/"skinned.glb",glb(json.dump(),floats({0,0,0, 1,0,0, 0,1,0})));
+  const auto imported=import("skinned.glb");
+  ASSERT_TRUE(imported) << explanation(imported);
+  EXPECT_TRUE(has_diagnostic(imported,"Skins are skipped"));
+  EXPECT_EQ(descriptor()["vertices"].size(),3u);
+}
+
+TEST_F(ModelImportFormats, GlbEmbeddedBaseColorTextureIsCopiedIntoProject) {
+  const auto image=png(2,2);
+  const auto geometry=floats({0,0,0, 1,0,0, 0,1,0})+floats({0,0, 1,0, 0,1});
+  auto json=triangle_gltf(3,false);
+  json["buffers"][0]["byteLength"]=geometry.size()+image.size();
+  json["bufferViews"].push_back(Json{{"buffer",0},{"byteOffset",36},{"byteLength",24}});
+  json["bufferViews"].push_back(Json{{"buffer",0},{"byteOffset",geometry.size()},{"byteLength",image.size()}});
+  json["accessors"].push_back(Json{{"bufferView",1},{"componentType",5126},{"count",3},{"type","VEC2"}});
+  json["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"]=1;
+  json["meshes"][0]["primitives"][0]["material"]=0;
+  json["materials"]=Json::parse(R"([{"pbrMetallicRoughness":{"baseColorFactor":[1,1,1,1],"baseColorTexture":{"index":0}}}])");
+  json["textures"]=Json::parse(R"([{"source":0}])");
+  json["images"]=Json::parse(R"([{"bufferView":2,"mimeType":"image/png"}])");
+  put(source/"textured.glb",glb(json.dump(),geometry+image));
+  const auto imported=import("textured.glb");
+  ASSERT_TRUE(imported) << explanation(imported);
+  const auto paint=material(descriptor()["primitives"][0]);
+  EXPECT_EQ(paint["color"],Json({255,255,255}));
+  ASSERT_TRUE(paint.contains("texture"));
+  EXPECT_EQ(read(root/fs::u8path(paint["texture"].get<std::string>())),image);
 }

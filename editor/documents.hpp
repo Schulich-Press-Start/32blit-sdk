@@ -16,14 +16,14 @@
 #include <vector>
 #include <nlohmann/json.hpp>
 
-namespace sdk { class ProjectAssets; struct ObjImportResult; }
+namespace sdk { class ProjectAssets; struct ModelImportResult; }
 namespace editor {
   struct SceneRenameFile;
 #ifndef __EMSCRIPTEN__
-  /// @brief Formats OBJ import diagnostics as `file:line: message` lines.
-  /// @param result Result of an OBJ import or reimport.
+  /// @brief Formats model import diagnostics as `file:line: message` lines.
+  /// @param result Result of a model import or reimport.
   /// @return One line per diagnostic, or an empty string.
-  std::string import_diagnostics(const sdk::ObjImportResult &result);
+  std::string import_diagnostics(const sdk::ModelImportResult &result);
 #endif
   /// @brief The file-based document panels (text, UI layouts, audio cues, VFX, images, fonts and, on desktop,
   /// materials) and the Project Files tree.
@@ -144,8 +144,8 @@ namespace editor {
     /// @param undo True when the rename was undone.
     /// @throws std::runtime_error As check_scene_rename(), before any tab changes.
     void apply_scene_rename(const std::vector<SceneRenameFile> &files, bool undo = false);
-    /// @brief Shows the Import Static OBJ dialog.
-    void request_import_obj() { obj_import_requested_ = true; }
+    /// @brief Shows the Import Model dialog (OBJ, glTF, GLB or FBX).
+    void request_import_model() { model_import_requested_ = true; }
     /// @brief Shows the New Material dialog.
     void request_new_material() { new_material_.request(root_); }
     /// @brief Takes, once, whether a saved mesh or material changed, so 3D previews reload.
@@ -211,13 +211,13 @@ namespace editor {
     void draw_import_font();
 #ifndef __EMSCRIPTEN__
     void draw_material(Tab &tab);
-    void draw_import_obj();
+    void draw_import_model();
     void draw_new_material();
-    bool obj_import_requested_ = false, three_d_refresh_ = false;
-    std::string obj_source_;
-    NewFileDialog new_mesh_{"Import Static OBJ", "assets/mesh", "model", ".mesh.json", "Import"};
+    bool model_import_requested_ = false, three_d_refresh_ = false;
+    std::string model_source_;
+    NewFileDialog new_mesh_{"Import Model", "assets/mesh", "model", ".mesh.json", "Import"};
     NewFileDialog new_material_{"New Material", "assets/material", "new", ".material.json"};
-    std::vector<std::string> obj_paths_, image_paths_;
+    std::vector<std::string> model_paths_, image_paths_;
     std::shared_ptr<sdk::ProjectAssets> material_assets_;
 #endif
 #ifndef __EMSCRIPTEN__

@@ -27,9 +27,10 @@ Use this before touching `libs/three_d/`, `libs/game_scene/scene_3d*`, `tools/th
 10. `ThreadState498ceee4.cmake`
 11. `RenderModes498ceee4.cmake`
 12. `MeshFilter498ceee4.cmake`
-13. `RasterSpans498ceee4.cmake`
-14. `RasterProfile498ceee4.cmake`
-15. `TexturePerspective498ceee4.cmake` (must run after `RasterSpans`; validates both ordinary and Lightmap paths)
+13. `VertexColor498ceee4.cmake` (optional per-face-corner vertex colours; last `Instance.hpp`/`Pipeline.cpp` overlay)
+14. `RasterSpans498ceee4.cmake`
+15. `RasterProfile498ceee4.cmake`
+16. `TexturePerspective498ceee4.cmake` (must run after `RasterSpans`; validates both ordinary and Lightmap paths)
 
 **Rules:**
 - **Never** delete a hash check, accept arbitrary hashes, or update an expected hash just to unblock a build.

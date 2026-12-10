@@ -326,6 +326,7 @@ namespace {
     std::weak_ptr<sdk::ImageAsset> weak_rgba = rgba;
     auto mesh = assets.mesh3d("assets/model.mesh.json");
     CHECK(mesh->vertices.size() == 4);
+    CHECK(mesh->colors.empty()); // Descriptors without "colors" keep their exact old form.
     CHECK(mesh->vertices[2].position.x == 1 && mesh->vertices[2].position.y == 1);
     CHECK(mesh->vertices[2].u == 1 && mesh->vertices[2].v == 1);
     CHECK(mesh->primitives.size() == 3);
@@ -382,6 +383,10 @@ namespace {
     value = original; value["vertices"][0][0] = 1000001; add(value, "1000000");
     value = original; value["vertices"][0][5] = 0; add(value, "nonzero");
     value = original; value["vertices"][0][5] = 1e-100; add(value, "nonzero float");
+    value = original; value["colors"] = Json::array({{255,0,0},{0,255,0},{0,0,255}}); add(value, "one [r,g,b] entry per vertex");
+    value = original; value["colors"] = Json::array({{255,0,0},{0,255,0},{0,0,255},{1,2}}); add(value, "three integer");
+    value = original; value["colors"] = Json::array({{255,0,0},{0,255,0},{0,0,255},{1,2,256}}); add(value, "255");
+    value = original; value["colors"] = "red"; add(value, "one [r,g,b] entry per vertex");
     value = original; value["primitives"] = Json::array(); add(value, "1..64");
     value = original; value["primitives"] = Json::array();
     for(int i = 0; i < 65; ++i) value["primitives"].push_back(original["primitives"][0]);
@@ -610,6 +615,27 @@ namespace {
     motion.angular_x = std::numeric_limits<float>::infinity();
     CHECK(sdk::validate_motion3d(motion));
   }
+
+  void vertex_colors_round_trip() {
+    Project project;
+    populate(project);
+    auto descriptor = mesh_descriptor();
+    descriptor["colors"] = Json::array({{255,0,0},{0,128,0},{0,0,255},{12,34,56}});
+    project.json("assets/colored.mesh.json", descriptor);
+    sdk::ProjectAssets assets(project.root);
+    const auto plain = assets.mesh3d("assets/model.mesh.json");
+    const auto mesh = assets.mesh3d("assets/colored.mesh.json");
+    CHECK(mesh->colors.size() == mesh->vertices.size());
+    for(size_t i = 0; i < mesh->colors.size(); ++i) {
+      const auto &row = descriptor["colors"][i];
+      CHECK(mesh->colors[i].r == row[0] && mesh->colors[i].g == row[1] && mesh->colors[i].b == row[2]);
+    }
+    // Colours leave every other field as an uncoloured load would decode it.
+    CHECK(mesh->primitives.size() == plain->primitives.size());
+    CHECK(mesh->primitives[1].indices == plain->primitives[1].indices);
+    CHECK(mesh->vertices[2].position.x == plain->vertices[2].position.x && mesh->vertices[2].u == plain->vertices[2].u);
+    CHECK(mesh->byte_cost >= plain->byte_cost + mesh->colors.size() * sizeof(sdk::Color3D));
+  }
 }
 
 int main() {
@@ -620,6 +646,7 @@ int main() {
   packed_sprites_outlive_their_service_and_reload_as_new_generations();
   sprite_grid_and_clip_validation();
   malformed_values_are_transactional();
+  vertex_colors_round_trip();
   defaults_paths_and_safe_normals();
   cached_paths_revalidate_confinement();
   component_conversion_boundaries();

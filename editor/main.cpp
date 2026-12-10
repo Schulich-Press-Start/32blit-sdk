@@ -5,7 +5,7 @@
 #include "bridge_client.hpp"
 #include "three_d_preview.hpp"
 #include "tiled_import.hpp"
-#include "../libs/game_scene/obj_import.hpp"
+#include "../libs/game_scene/model_import.hpp"
 #include "../libs/world/scene_text.hpp"
 #endif
 #include "appearance.hpp"
@@ -157,6 +157,7 @@ namespace editor {
         mesh_tabs_ = std::move(meshes);
         active_mesh_ = std::move(active_mesh);
         if(std::find(mesh_tabs_.begin(), mesh_tabs_.end(), active_mesh_) == mesh_tabs_.end()) active_mesh_ = mesh_tabs_.empty() ? std::string() : mesh_tabs_.front();
+        select_mesh_ = active_mesh_;
         for(const auto &path : documents) documents_.open(path);
         for(const auto &path : tilesets) tilesets_.open(path);
         for(const auto &path : sprites) sprites_.open(path);
@@ -387,7 +388,8 @@ namespace editor {
 #ifndef __EMSCRIPTEN__
         else if(fs::u8path(path).stem().extension() == ".mesh") {
           if(std::find(mesh_tabs_.begin(), mesh_tabs_.end(), path) == mesh_tabs_.end()) mesh_tabs_.push_back(path);
-          active_mesh_ = std::move(path);
+          active_mesh_ = path;
+          select_mesh_ = std::move(path);
           workspace_.show(Workspace::MeshesPanel, true);
         }
 #endif
@@ -594,17 +596,18 @@ namespace editor {
       }
 
       void draw_meshes() {
-        if(compact_button("Import OBJ...")) documents_.request_import_obj();
-        if(mesh_tabs_.empty()) { ImGui::TextDisabled("Import an OBJ or open a .mesh.json from Project Files."); return; }
+        if(compact_button("Import Model...")) documents_.request_import_model();
+        if(mesh_tabs_.empty()) { ImGui::TextDisabled("Import a model or open a .mesh.json from Project Files."); return; }
         std::string close;
         if(ImGui::BeginTabBar("mesh files", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
           for(const auto &path : mesh_tabs_) {
             bool open = true;
-            const auto flags = path == active_mesh_ ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+            const auto flags = path == select_mesh_ ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
             if(begin_tab(path.c_str(), &open, flags)) { active_mesh_ = path; ImGui::EndTabItem(); }
             if(!open) close = path;
           }
           ImGui::EndTabBar();
+          select_mesh_.clear();
         }
         if(!close.empty()) {
           three_d_.forget_mesh(close);
@@ -617,8 +620,8 @@ namespace editor {
         if(compact_button("Edit Mesh JSON")) documents_.open(active_mesh_, true);
         ImGui::SameLine();
         ImGui::BeginDisabled(documents_.dirty());
-        if(compact_button("Reimport OBJ")) {
-          const auto result = sdk::reimport_obj(project_.root(), active_mesh_);
+        if(compact_button("Reimport Model")) {
+          const auto result = sdk::reimport_model(project_.root(), active_mesh_);
           mesh_notice_ = import_diagnostics(result);
           if(result) { documents_.refresh_files(); three_d_.invalidate(); }
         }
@@ -882,11 +885,15 @@ namespace editor {
 #endif
               ImGui::EndMenu();
             }
-            if(ImGui::MenuItem("Import Font...", nullptr, false, project_.loaded())) documents_.request_import_font();
+            if(ImGui::BeginMenu("Import", project_.loaded())) {
 #ifndef __EMSCRIPTEN__
-            if(ImGui::MenuItem("Import OBJ...", nullptr, false, project_.loaded())) documents_.request_import_obj();
-            if(ImGui::MenuItem("Import Tiled...",nullptr,false,project_.loaded()&&!can_save_all&&!tiled_import_.active())) show_tiled_import_=true;
+              if(ImGui::MenuItem("Model...")) documents_.request_import_model();
+              if(ImGui::IsItemHovered()) ImGui::SetTooltip("OBJ, glTF, GLB or FBX static mesh");
+              if(ImGui::MenuItem("Tiled Map...",nullptr,false,!can_save_all&&!tiled_import_.active())) show_tiled_import_=true;
 #endif
+              if(ImGui::MenuItem("Font...")) documents_.request_import_font();
+              ImGui::EndMenu();
+            }
             if(ImGui::MenuItem("Open File...", nullptr, false, project_.loaded())) documents_.request_open();
             const char *save_label = vfx ? "Save Effect" : audio ? "Save Audio Cues" : ui ? "Save UI Layout" :
               document ? "Save Document" : sprite ? "Save Sprite" : tileset ? "Save Tileset" : map ? "Save Map" : "Save Scene";
@@ -1473,6 +1480,9 @@ namespace editor {
       bool tiled_fonts_=false;
       std::vector<std::string> mesh_tabs_;
       std::string active_mesh_, mesh_notice_;
+      // One-shot tab selection for a newly opened or restored mesh. Setting SetSelected every frame would undo the
+      // user's tab clicks.
+      std::string select_mesh_;
 #endif
       std::vector<std::shared_ptr<ScenePreview>> scenes_;
 #ifndef __EMSCRIPTEN__

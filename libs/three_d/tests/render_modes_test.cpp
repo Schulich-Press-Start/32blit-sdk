@@ -49,9 +49,9 @@ struct Frame {
         return capture(renderer, &instance, 1);
     }
 };
-auto session() {
+auto session(uint16_t max_meshes = 2) {
     sdk::Config3D config;
-    config.max_meshes = 2; config.max_textures = 2; config.max_instances = 4;
+    config.max_meshes = max_meshes; config.max_textures = 2; config.max_instances = 4;
     config.max_billboards = 0; config.resource_budget_bytes = 8192;
     config.clear_color = {0,0,0};
     sdk::Error3D error;
@@ -528,6 +528,103 @@ void one_axis_textures_repeat_with_frame_reference() {
         }
     }
 }
+unsigned red5(uint16_t pixel) { return pixel & 31u; }
+unsigned green6(uint16_t pixel) { return (pixel >> 5) & 63u; }
+unsigned blue5(uint16_t pixel) { return pixel >> 11; }
+bool near565(uint16_t a, uint16_t b) {
+    return std::abs(int(red5(a)) - int(red5(b))) <= 1 && std::abs(int(green6(a)) - int(green6(b))) <= 1 &&
+           std::abs(int(blue5(a)) - int(blue5(b))) <= 1;
+}
+// Unlit output of a white instance: Pip3D rounds each channel to the nearest RGB565 level.
+uint16_t unlit565(sdk::Color3D c) {
+    const auto level = [](unsigned value, unsigned maximum) { return unsigned(value / 255.0 * maximum + .5); };
+    return uint16_t(level(c.r, 31) | (level(c.g, 63) << 5) | (level(c.b, 31) << 11));
+}
+void vertex_colors_blend_on_smooth_and_average_on_flat() {
+    auto renderer = session(3);
+    Frame frame;
+    sdk::Error3D error;
+    const auto colored = [&](const sdk::Color3D* colors) {
+        auto result = renderer->create_mesh({quad.data(), quad.size(), indices.data(), indices.size(), colors}, error);
+        CHECK(result); CHECK(error == sdk::Error3D::None); return result;
+    };
+    const auto set = [&](sdk::Instance3D object, sdk::LightingMode3D lighting, sdk::Texture3D material, sdk::Color3D tint) {
+        sdk::MeshRenderOptions3D options;
+        options.lighting = lighting;
+        OK(renderer->set_render_options(object, options, error));
+        OK(renderer->set_material(object, material, tint, error));
+    };
+
+    // A colour stream costs three bytes per face corner; meshes without one cost nothing extra.
+    auto plain = instance(*renderer, mesh(*renderer));
+    const auto plain_bytes = renderer->stats().resource_bytes;
+    const std::array<sdk::Color3D, 4> white{};
+    auto whitened = instance(*renderer, colored(white.data()));
+    CHECK(renderer->stats().resource_bytes == 2 * plain_bytes + indices.size() * 3);
+
+    // White corners multiply by exactly one, so every mode stays bit-identical to the uncoloured mesh.
+    auto material = texture(*renderer);
+    for(const bool textured : {false, true}) {
+        for(const auto lighting : {sdk::LightingMode3D::Unlit, sdk::LightingMode3D::Flat, sdk::LightingMode3D::Gouraud}) {
+            set(plain, lighting, textured ? material : sdk::Texture3D{}, {128,192,64});
+            set(whitened, lighting, textured ? material : sdk::Texture3D{}, {128,192,64});
+            const auto expected = frame.capture(*renderer, plain);
+            CHECK(covered(expected) > 100);
+            CHECK(frame.capture(*renderer, whitened) == expected);
+        }
+    }
+
+    // Red on the x=-1 edge, blue on the x=+1 edge. Smooth (Gouraud) shading blends across each row.
+    // A grazing light: bright diffuse without the white specular highlight that would wash both colours out.
+    OK(renderer->set_directional_light({0,-1,.18f}, {255,255,255}, 4, error));
+    const std::array<sdk::Color3D, 4> gradient{{{255,0,0}, {255,0,0}, {0,0,255}, {0,0,255}}};
+    auto blend = instance(*renderer, colored(gradient.data()));
+    set(blend, sdk::LightingMode3D::Gouraud, {}, {255,255,255});
+    const auto smooth = frame.capture(*renderer, blend);
+    const int row = frame.height / 2;
+    const auto at = [&](const std::vector<uint16_t>& image, int x) { return image[size_t(row) * frame.width + x]; };
+    int first = -1, last = -1;
+    for(int x = 0; x < frame.width; ++x) if(at(smooth, x)) { if(first < 0) first = x; last = x; }
+    CHECK(first >= 0 && last - first > 20);
+    const uint16_t left = at(smooth, first), right = at(smooth, last), middle = at(smooth, (first + last) / 2);
+    // The camera looks down +z, so world x=-1 (red) is on the right of the image.
+    CHECK(red5(right) > blue5(right) + 10 && blue5(left) > red5(left) + 10);
+    CHECK(green6(left) == 0 && green6(middle) == 0 && green6(right) == 0);
+    CHECK(red5(middle) > red5(left) && red5(middle) < red5(right));
+    CHECK(blue5(middle) > blue5(right) && blue5(middle) < blue5(left));
+    CHECK(std::abs(int(red5(middle)) - int(blue5(middle))) <= 1);
+    for(int x = first; x < last; ++x) {
+        CHECK(red5(at(smooth, x)) <= red5(at(smooth, x + 1)));
+        CHECK(blue5(at(smooth, x)) >= blue5(at(smooth, x + 1)));
+    }
+
+    // Flat paths use each face's corner average: (170,0,85) for face 0,1,2 and (85,0,170) for face 0,2,3.
+    const sdk::Color3D face_a{170,0,85}, face_b{85,0,170};
+    set(blend, sdk::LightingMode3D::Unlit, {}, {255,255,255});
+    const auto unlit = frame.capture(*renderer, blend);
+    size_t a_count = 0, b_count = 0;
+    for(auto pixel : unlit) {
+        CHECK(pixel == 0 || pixel == unlit565(face_a) || pixel == unlit565(face_b));
+        a_count += pixel == unlit565(face_a); b_count += pixel == unlit565(face_b);
+    }
+    CHECK(a_count > 50 && b_count > 50);
+    set(blend, sdk::LightingMode3D::Flat, {}, {255,255,255});
+    const auto flat = frame.capture(*renderer, blend);
+    // Uncoloured references tinted with each average; tint quantization allows one level per channel.
+    set(plain, sdk::LightingMode3D::Flat, {}, face_a);
+    const auto plain_a = frame.capture(*renderer, plain);
+    set(plain, sdk::LightingMode3D::Flat, {}, face_b);
+    const auto plain_b = frame.capture(*renderer, plain);
+    a_count = b_count = 0;
+    for(size_t i = 0; i < flat.size(); ++i) {
+        CHECK(bool(flat[i]) == bool(plain_a[i]));
+        if(!flat[i]) continue;
+        if(near565(flat[i], plain_a[i])) ++a_count;
+        else if(near565(flat[i], plain_b[i])) ++b_count;
+        else CHECK(false);
+    }
+    CHECK(a_count > 50 && b_count > 50);
+}
 
 }
 int main() {
@@ -537,5 +634,6 @@ int main() {
     mesh_filter_alignment_motion_depth_and_independence();
     moving_plane_bounded_temporal_reference();
     one_axis_textures_repeat_with_frame_reference();
+    vertex_colors_blend_on_smooth_and_average_on_flat();
     std::puts("Blit3D render modes: passed");
 }

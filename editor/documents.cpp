@@ -9,6 +9,7 @@
 #include "scene_rename.hpp"
 #endif
 #ifndef __EMSCRIPTEN__
+#include "../libs/game_scene/model_import.hpp"
 #include "../libs/game_scene/project_assets.hpp"
 #endif
 #include "../libs/world/audio_descriptor.hpp"
@@ -92,7 +93,7 @@ namespace editor {
       };
       constexpr std::string_view assets[] = {
         ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".svg", ".ase", ".aseprite",
-        ".wav", ".ogg", ".flac", ".mp3", ".mod", ".xm", ".ttf", ".otf", ".glb", ".gltf"
+        ".wav", ".ogg", ".flac", ".mp3", ".mod", ".xm", ".ttf", ".otf", ".glb", ".gltf", ".fbx"
       };
       for(const auto type : text) if(ext == type) return FileKind::Text;
       for(const auto type : assets) if(ext == type) return FileKind::Asset;
@@ -812,7 +813,7 @@ namespace editor {
     draw_new_ui_layout();
     draw_import_font();
 #ifndef __EMSCRIPTEN__
-    draw_import_obj();
+    draw_import_model();
     draw_new_material();
 #endif
     if(open_requested_) {
@@ -952,7 +953,7 @@ namespace editor {
     audio_paths_.clear();
     effect_paths_.clear();
 #ifndef __EMSCRIPTEN__
-    obj_paths_.clear();
+    model_paths_.clear();
     image_paths_.clear();
     material_assets_.reset();
 #endif
@@ -995,7 +996,7 @@ namespace editor {
       if(is_vfx_project_path(path) && is_utf8_text(path)) effect_paths_.emplace_back(path);
       #ifndef __EMSCRIPTEN__
       const auto extension = fs::u8path(path).extension();
-      if(extension == ".obj") obj_paths_.emplace_back(path);
+      if(sdk::is_model_import_source(fs::u8path(path))) model_paths_.emplace_back(path);
       if(extension == ".png" || extension == ".jpg" || extension == ".jpeg") image_paths_.emplace_back(path);
       #endif
     }

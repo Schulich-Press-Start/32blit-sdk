@@ -48,6 +48,8 @@ namespace sdk {
 
   struct MeshAsset3D {
     std::vector<Vertex3D> vertices;
+    // Optional descriptor "colors": one RGB per vertex, or empty when the mesh has none.
+    std::vector<Color3D> colors;
     std::vector<MeshPrimitive3D> primitives;
     size_t byte_cost = 0;
   };

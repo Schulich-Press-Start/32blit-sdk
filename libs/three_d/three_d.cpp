@@ -115,6 +115,9 @@ public:
  OwnedMesh(const pip3D::Vertex* v,uint32_t vc,const pip3D::Face16* f,uint32_t fc,float extent)
   :Mesh(FromInterleavedTag{},v,vc,f,fc,false,true,true) { autoScale(extent*2);pip3D::Vector3 half_extents;getLocalExtents(half_extents);(void)maxChunkPosCount();(void)maxChunkAttrCount();setCastShadows(false); }
  ~OwnedMesh()=default;
+ // Optional RGB8 per face corner in source face order (Pip3D keeps that order), so colours need no
+ // change to its chunked UV/normal attribute dedup. Null for uncoloured meshes, which pay nothing.
+ std::unique_ptr<uint8_t[]> corner_colors;
 };
 template<class T> struct Slot {
  std::unique_ptr<T> object;
@@ -564,8 +567,17 @@ Mesh3D Renderer3D::create_mesh(const Mesh3DView& view,Error3D& error) {
   const auto before=aligned_live.load(std::memory_order_relaxed);
   std::unique_ptr<OwnedMesh> mesh(new(std::nothrow) OwnedMesh(vertices.get(),uint32_t(view.vertex_count),faces.get(),uint32_t(view.index_count/3),extent));
   if(!mesh||!mesh->numChunks()||!mesh->numVertices()) {error=Error3D::OutOfMemory;return {};}
-  const auto bytes=aligned_live.load(std::memory_order_relaxed)-before;
+  const size_t corner_bytes=view.colors?view.index_count*3:0;
+  const auto bytes=aligned_live.load(std::memory_order_relaxed)-before+corner_bytes;
   if(bytes>impl_->config.resource_budget_bytes-impl_->resource_bytes) {error=Error3D::ResourceBudgetExceeded;return {};}
+  if(view.colors) {
+   mesh->corner_colors.reset(new(std::nothrow) uint8_t[corner_bytes]);
+   if(!mesh->corner_colors) {error=Error3D::OutOfMemory;return {};}
+   for(size_t i=0;i<view.index_count;++i) {
+    const auto c=view.colors[view.indices[i]];
+    mesh->corner_colors[i*3]=c.r;mesh->corner_colors[i*3+1]=c.g;mesh->corner_colors[i*3+2]=c.b;
+   }
+  }
   auto& slot=impl_->meshes[index];slot.bytes=bytes;slot.object=std::move(mesh);impl_->resource_bytes+=bytes;
   return {impl_->handle(uint16_t(index),slot.generation)};
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
@@ -646,7 +658,7 @@ Instance3D Renderer3D::create_instance(Mesh3D mesh,Texture3D texture,Error3D& er
  const bool full_window=geometry->numVertices()>0 && geometry->numVertices()<=UINT16_MAX && geometry->numAttrs()<=UINT16_MAX;
  bool cache_ready=true;
  instance->for_each_instance([&](pip3D::MeshInstance& target) {
-  target.setMesh(geometry);target.setTextureOverride(material);
+  target.setMesh(geometry);target.setTextureOverride(material);target.setCornerColors(geometry->corner_colors.get());
   target.setShadingOverride(pip3D::SHADING_GOURAUD);target.setDoubleSided(true);
   if(!target.drawCache().ensureCapacity(uint16_t(full_window?geometry->numVertices():geometry->maxChunkPosCount()),uint16_t(full_window?geometry->numAttrs():geometry->maxChunkAttrCount()),true)||!target.chunkBandCache().ensure(uint16_t(geometry->numChunks()))) cache_ready=false;
   // Reserve the chunk-prefix layout with the vertex storage during creation.

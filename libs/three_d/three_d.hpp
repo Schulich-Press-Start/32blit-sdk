@@ -70,6 +70,9 @@ struct Mesh3DView {
   const uint32_t* indices=nullptr;
   /// @brief Entries in indices; divisible by three.
   size_t index_count=0;
+  /// @brief Optional per-vertex colours, vertex_count entries; null for none. Each colour multiplies the
+  /// instance colour: Gouraud blends them across a face, Flat and Unlit use each face's corner average.
+  const Color3D* colors=nullptr;
 };
 /// @brief Borrowed texture data for create_texture; copied during creation.
 struct Texture3DView {

@@ -40,12 +40,12 @@ void require(bool result, sdk::Error3D error) {
 
 struct Arguments {
     unsigned cubes = 64, frames = 16;
-    bool moving_camera = false;
+    bool moving_camera = false, textured = true, flat = false, vertex_colors = false;
     const char* capture_prefix = nullptr;
 };
 [[noreturn]] void usage() {
     std::fprintf(stderr, "usage: blit_renderer_bench [--cubes 1|64|512] [--frames 1..120] "
-                         "[--moving-camera] [--capture-prefix PATH]\n");
+                         "[--moving-camera] [--untextured] [--flat] [--vertex-colors] [--capture-prefix PATH]\n");
     std::exit(2);
 }
 unsigned number(const char* text) {
@@ -63,6 +63,13 @@ Arguments arguments(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--moving-camera")) {
             result.moving_camera = true;
+        } else if (!std::strcmp(argv[i], "--untextured")) {
+            // Untextured Gouraud takes the Smooth (per-vertex RGB) raster path.
+            result.textured = false;
+        } else if (!std::strcmp(argv[i], "--flat")) {
+            result.flat = true;
+        } else if (!std::strcmp(argv[i], "--vertex-colors")) {
+            result.vertex_colors = true;
         } else if (!std::strcmp(argv[i], "--cubes")) {
             if (++i == argc) usage();
             result.cubes = number(argv[i]);
@@ -85,6 +92,8 @@ Arguments arguments(int argc, char** argv) {
 struct Geometry {
     std::array<sdk::Vertex3D, max_cubes * 24> vertices{};
     std::array<uint32_t, max_cubes * 36> indices{};
+    // A different colour on each corner of every cube face, so each face is a gradient.
+    std::array<sdk::Color3D, max_cubes * 24> colors{};
     void generate(unsigned cubes) {
         constexpr float q = .55f;
         constexpr sdk::Vertex3D faces[6][4] = {
@@ -109,6 +118,8 @@ struct Geometry {
                     value.position.y += y;
                     value.position.z += z;
                     vertices[base + vertex] = value;
+                    constexpr sdk::Color3D corner_colors[4]{{255,64,32},{32,255,64},{64,32,255},{255,255,255}};
+                    colors[base + vertex] = corner_colors[vertex];
                 }
                 for (unsigned index = 0; index < 6; ++index)
                     indices[cube * 36 + face * 6 + index] = base + triangle_indices[index];
@@ -218,14 +229,15 @@ int main(int argc, char** argv) {
     auto renderer = sdk::Renderer3D::create(config, error);
     require(bool(renderer), error);
     const auto mesh = renderer->create_mesh({geometry.vertices.data(), args.cubes * 24u,
-                                            geometry.indices.data(), args.cubes * 36u}, error);
+                                            geometry.indices.data(), args.cubes * 36u,
+                                            args.vertex_colors ? geometry.colors.data() : nullptr}, error);
     require(bool(mesh), error);
     const auto texture = renderer->create_texture({checker.data(), texture_size, texture_size}, error);
     require(bool(texture), error);
-    const auto instance = renderer->create_instance(mesh, texture, error);
+    const auto instance = renderer->create_instance(mesh, args.textured ? texture : sdk::Texture3D{}, error);
     require(bool(instance), error);
     sdk::MeshRenderOptions3D options;
-    options.lighting = sdk::LightingMode3D::Gouraud;
+    options.lighting = args.flat ? sdk::LightingMode3D::Flat : sdk::LightingMode3D::Gouraud;
     options.texture_mapping = sdk::TextureMapping3D::Perspective;
     options.double_sided = true;
     options.filter = sdk::TextureFilter3D::Nearest;
@@ -273,10 +285,11 @@ int main(int argc, char** argv) {
     if (args.capture_prefix) frame.capture(args.capture_prefix);
     std::printf("renderer_bench_version=1 cubes=%u submitted_triangles=%u meshes=1 instances=1"
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
-                " lighting=Gouraud mapping=Perspective double_sided=1 filter=Nearest"
+                " lighting=%s mapping=Perspective double_sided=1 filter=Nearest textured=%u vertex_colors=%u"
                 " compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s process_cpu_clock=%s",
                 args.cubes, args.cubes * 12, args.frames, warmups, unsigned(args.moving_camera), width, height,
-                BLIT3D_BENCH_BANDS, BLIT3D_BENCH_LANES, BLIT3D_BENCH_WORKER_CPU,
+                BLIT3D_BENCH_BANDS, BLIT3D_BENCH_LANES, BLIT3D_BENCH_WORKER_CPU, args.flat ? "Flat" : "Gouraud",
+                unsigned(args.textured), unsigned(args.vertex_colors),
                 BLIT3D_BENCH_COMPILER_ID, BLIT3D_BENCH_COMPILER_VERSION, BLIT3D_BENCH_BUILD_CONFIG, process_cpu_clock);
     wall.print("render_wall", args.frames);
     cpu.print("render_process_cpu", args.frames);
