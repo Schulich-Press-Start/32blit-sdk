@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cmath>
 #include "input_actions.hpp"
+#include "actions.hpp"
 
 using namespace blit;
 
@@ -140,14 +141,8 @@ namespace {
   }
 }
 
-// Named actions read their default button unless assets/input.bindings remaps them.
+// Named actions read their declared fallback button (actions.cpp) unless assets/input.bindings remaps them.
 namespace {
-  enum Action { Left, Right, Up, Down, Route, Pause, Accept, Back, ActionCount };
-  struct NamedAction { const char *name; Button fallback; };
-  constexpr NamedAction named_actions[ActionCount]{
-    {"move_left", Button::DPAD_LEFT}, {"move_right", Button::DPAD_RIGHT}, {"move_up", Button::DPAD_UP},
-    {"move_down", Button::DPAD_DOWN}, {"route", Button::A}, {"menu", Button::MENU},
-    {"ui_accept", Button::A}, {"ui_back", Button::B}};
   sdk::InputActions input;
   sdk::InputActions::Handle actions[ActionCount];
 
@@ -177,7 +172,7 @@ void init() {
     fountain_pop.load("assets/vfx/fountain-pop.vfx.json", game);
     for (const auto &checkpoint : checkpoints) game.preload_scene(checkpoint.scene);
   }
-  for (int i = 0; i < ActionCount; ++i) actions[i] = input.action(named_actions[i].name, named_actions[i].fallback);
+  for (int i = 0; i < ActionCount; ++i) actions[i] = input.action(garden_actions[i]);
   if (ready) input.load(game.project_asset_path("assets/input.bindings"));
 }
 

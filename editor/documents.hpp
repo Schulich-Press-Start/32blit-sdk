@@ -1,6 +1,7 @@
 #pragma once
 #include "asset_path_ui.hpp"
 #include "font_workspace.hpp"
+#include "input_panel.hpp"
 #include "preview_image.hpp"
 #include "ui_preview.hpp"
 #include "vfx_preview.hpp"
@@ -25,8 +26,8 @@ namespace editor {
   /// @return One line per diagnostic, or an empty string.
   std::string import_diagnostics(const sdk::ModelImportResult &result);
 #endif
-  /// @brief The file-based document panels (text, UI layouts, audio cues, VFX, images, fonts and, on desktop,
-  /// materials) and the Project Files tree.
+  /// @brief The file-based document panels (text, UI layouts, audio cues, VFX, images, fonts, input bindings and, on
+  /// desktop, materials) and the Project Files tree.
   ///
   /// Each panel shows tabs of open files. Requests that another panel must handle (open a scene, map, sprite, mesh or
   /// tileset) are queued and taken by the editor once per frame with the take_*() calls.
@@ -39,7 +40,7 @@ namespace editor {
     Documents(const Documents &) = delete;
     Documents &operator=(const Documents &) = delete;
     /// @brief The panels this class draws. PanelCount is the number of panels, not a panel.
-    enum Panel { Text, UI, Audio, Vfx, Images, Fonts, PanelCount };
+    enum Panel { Text, UI, Audio, Vfx, Images, Fonts, Input, PanelCount };
     /// @brief Draws one panel's tabs and the selected document.
     /// @param panel Panel to draw.
     void draw(Panel panel);
@@ -83,6 +84,15 @@ namespace editor {
     void request_new_audio() { new_audio_.request(root_); }
     /// @brief Shows the New UI Layout dialog.
     void request_new_ui_layout() { new_ui_.request(root_); }
+    /// @brief Shows the New Input Bindings dialog.
+    void request_new_input_bindings() { new_input_.request(root_); }
+    /// @brief Sets the registry.json the Input panel reads declared actions and fallbacks from.
+    /// @param registry Project-relative path, as Project::registry() returns it.
+    void set_registry(const std::string &registry) { registry_ = root_ / std::filesystem::u8path(registry); }
+    /// @brief Offers an SDL event to a running Input panel capture before ImGui sees it.
+    /// @param event Event from the editor's event loop.
+    /// @return True when a capture used the event.
+    bool capture_event(const SDL_Event &event);
     /// @brief Shows the Import Bitmap Font dialog.
     void request_import_font() { font_import_requested_ = true; }
     /// @brief Opens a project file in the panel for its type, or queues it for another panel (see take_asset_request()).
@@ -181,6 +191,7 @@ namespace editor {
       std::optional<AudioEditor> audio;
       std::optional<VfxPreview> vfx;
       std::optional<FontPreview> font;
+      std::optional<InputBindingsEditor> input;
 #ifndef __EMSCRIPTEN__
       std::optional<MaterialEditor> material;
 #endif
@@ -208,6 +219,7 @@ namespace editor {
     void draw_new_vfx();
     void draw_new_audio();
     void draw_new_ui_layout();
+    void draw_new_input();
     void draw_import_font();
 #ifndef __EMSCRIPTEN__
     void draw_material(Tab &tab);
@@ -255,6 +267,8 @@ namespace editor {
     NewFileDialog new_vfx_{"New VFX", "assets/vfx", "effect", ".vfx.json"};
     NewFileDialog new_audio_{"New Audio Cue File", "assets/audio", "cues", ".audio.json"};
     NewFileDialog new_ui_{"New UI Layout", "assets/ui", "menu", ".ui.json"};
+    NewFileDialog new_input_{"New Input Bindings", "assets", "input", ".bindings"};
+    std::filesystem::path registry_;
     NewFileDialog new_font_{"Import Bitmap Font", "assets/font", "font", ".font", "Import"};
     bool font_import_requested_ = false;
     struct FontImportDraft {

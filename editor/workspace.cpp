@@ -60,7 +60,12 @@ namespace editor {
       }
     }
     const std::string active = json.value("active_main", std::string());
-    for(int i = 0; i < PanelCount; ++i) if(active == next.panels_[i].name && next.panels_[i].region == Main) next.active_main_ = static_cast<PanelId>(i);
+    for(int i = 0; i < PanelCount; ++i) {
+      if(active != next.panels_[i].name || next.panels_[i].region != Main) continue;
+      next.active_main_ = static_cast<PanelId>(i);
+      // Without this one-shot selection, Main's new tab bar would select its first tab and overwrite active_main_.
+      next.panels_[i].select = true;
+    }
     *this = next;
   }
 

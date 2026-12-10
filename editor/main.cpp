@@ -100,6 +100,7 @@ namespace editor {
         , three_d_(renderer)
 #endif
         {
+        if(project_.loaded()) documents_.set_registry(project_.registry());
 #ifndef __EMSCRIPTEN__
         if(project_.loaded()) restore_layout();
 #else
@@ -159,6 +160,8 @@ namespace editor {
         if(std::find(mesh_tabs_.begin(), mesh_tabs_.end(), active_mesh_) == mesh_tabs_.end()) active_mesh_ = mesh_tabs_.empty() ? std::string() : mesh_tabs_.front();
         select_mesh_ = active_mesh_;
         for(const auto &path : documents) documents_.open(path);
+        // Reopening documents queues their panels; the restored workspace keeps its own active Main tab instead.
+        documents_.take_panel_request();
         for(const auto &path : tilesets) tilesets_.open(path);
         for(const auto &path : sprites) sprites_.open(path);
         tool_ = std::clamp(tool, 0, 1);
@@ -180,6 +183,9 @@ namespace editor {
         } catch(const std::exception &) {}
       }
 #endif
+
+      // A running Input panel capture takes the next key or controller button before ImGui sees it.
+      bool capture_input(const SDL_Event &event) { return documents_.capture_event(event); }
 
       bool has_unsaved_files() const {
         return documents_.dirty() || tilesets_.dirty() || sprites_.dirty() ||
@@ -278,6 +284,7 @@ namespace editor {
           case Workspace::DocumentPanel: documents_.draw(Documents::Text); break;
           case Workspace::UiPanel: documents_.draw(Documents::UI); break;
           case Workspace::AudioPanel: documents_.draw(Documents::Audio); break;
+          case Workspace::InputPanel: documents_.draw(Documents::Input); break;
           case Workspace::VfxPanel: documents_.draw(Documents::Vfx); break;
           case Workspace::ImagesPanel: documents_.draw(Documents::Images); break;
           case Workspace::FontsPanel: documents_.draw(Documents::Fonts); break;
@@ -374,6 +381,7 @@ namespace editor {
             case Documents::Vfx: workspace_.show(Workspace::VfxPanel, true); break;
             case Documents::Images: workspace_.show(Workspace::ImagesPanel, true); break;
             case Documents::Fonts: workspace_.show(Workspace::FontsPanel, true); break;
+            case Documents::Input: workspace_.show(Workspace::InputPanel, true); break;
             case Documents::PanelCount: break;
           }
         }
@@ -841,6 +849,7 @@ namespace editor {
         const bool sprite = workspace_.focused_panel() == Workspace::SpritesPanel && !sprites_.active_path().empty();
         const bool ui = workspace_.focused_panel() == Workspace::UiPanel;
         const bool audio = workspace_.focused_panel() == Workspace::AudioPanel;
+        const bool input = workspace_.focused_panel() == Workspace::InputPanel;
         const bool vfx = workspace_.focused_panel() == Workspace::VfxPanel;
         const bool read_only = workspace_.focused_panel() == Workspace::ImagesPanel || workspace_.focused_panel() == Workspace::FontsPanel;
 #ifndef __EMSCRIPTEN__
@@ -848,8 +857,9 @@ namespace editor {
 #else
         constexpr bool mesh_preview = false;
 #endif
-        const bool document = ui || audio || vfx || workspace_.focused_panel() == Workspace::DocumentPanel;
-        const auto document_panel = vfx ? Documents::Vfx : audio ? Documents::Audio : ui ? Documents::UI : Documents::Text;
+        const bool document = ui || audio || vfx || input || workspace_.focused_panel() == Workspace::DocumentPanel;
+        const auto document_panel = vfx ? Documents::Vfx : audio ? Documents::Audio : ui ? Documents::UI :
+          input ? Documents::Input : Documents::Text;
         const bool can_save = document ? documents_.active_dirty(document_panel) : sprite ? sprites_.active_dirty() :
           tileset ? tilesets_.active_dirty() : target && target->dirty(map);
         const bool can_save_all = has_unsaved_files();
@@ -879,6 +889,7 @@ namespace editor {
               if(ImGui::MenuItem("Tilemap...")) {new_viewport_kind_=2;workspace_.show(Workspace::SceneViewportPanel,true);}
               if(ImGui::MenuItem("UI layout...")) documents_.request_new_ui_layout();
               if(ImGui::MenuItem("Audio cue file...")) documents_.request_new_audio();
+              if(ImGui::MenuItem("Input bindings...")) documents_.request_new_input_bindings();
               if(ImGui::MenuItem("VFX / particles...")) documents_.request_new_vfx();
 #ifndef __EMSCRIPTEN__
               if(ImGui::MenuItem("Material...")) documents_.request_new_material();
@@ -895,7 +906,7 @@ namespace editor {
               ImGui::EndMenu();
             }
             if(ImGui::MenuItem("Open File...", nullptr, false, project_.loaded())) documents_.request_open();
-            const char *save_label = vfx ? "Save Effect" : audio ? "Save Audio Cues" : ui ? "Save UI Layout" :
+            const char *save_label = vfx ? "Save Effect" : audio ? "Save Audio Cues" : ui ? "Save UI Layout" : input ? "Save Input Bindings" :
               document ? "Save Document" : sprite ? "Save Sprite" : tileset ? "Save Tileset" : map ? "Save Map" : "Save Scene";
             if(!read_only && !mesh_preview) save = ImGui::MenuItem(save_label, "Ctrl+S", false, can_save);
             if(target && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Save target: %s%s",target->file_path(map).c_str(),target->pending_drafts()?" · Resolve unapplied inspector edits first":"");
@@ -1600,6 +1611,7 @@ namespace editor {
 #endif
 
     bool process_editor_event(Editor &editor, const SDL_Event &event) {
+      if(editor.capture_input(event)) return true;
       const bool input = ImGui_ImplSDL2_ProcessEvent(&event);
       if(event.type == SDL_RENDER_DEVICE_RESET) {
         ImGui_ImplSDLRenderer2_DestroyFontsTexture();

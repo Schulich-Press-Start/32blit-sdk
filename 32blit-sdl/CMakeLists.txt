@@ -9,11 +9,13 @@ add_library(BlitHalSDL STATIC
 	Audio.cpp
 	System.cpp
 	InputBindings.cpp
+	../libs/world/input_names_sdl.cpp
 )
 
 if(NOT EMSCRIPTEN AND NOT ANDROID)
 	if(BLIT_WORLD_TESTS)
-		add_executable(blit_input_actions_tests ../libs/world/tests/input_actions_test.cpp tests/framebuffer_pointer_test.cpp)
+		add_executable(blit_input_actions_tests ../libs/world/tests/input_actions_test.cpp ../libs/world/tests/input_bindings_test.cpp
+			tests/framebuffer_pointer_test.cpp)
 		target_link_libraries(blit_input_actions_tests PRIVATE BlitHalSDL GTest::gtest_main)
 		add_test(NAME InputActions.SDLBindings COMMAND blit_input_actions_tests)
 		add_executable(blit_frame_status_tests frame_status_test.cpp)

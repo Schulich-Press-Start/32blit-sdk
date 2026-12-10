@@ -1,4 +1,5 @@
 #include "builtin_defaults.hpp"
+#include "input_bindings.hpp"
 
 #include <cstdio>
 
@@ -75,7 +76,18 @@ int main(int argc, char **argv) {
     }
     if(opened) std::fputc('}', out);
   }
-  std::fputs("}}\n", out);
+  // Actions declared with SDK_INPUT_ACTIONS, in declaration order, with their fallback button names.
+  std::fputs("},\"actions\":[", out);
+  for(std::size_t i = 0; i < sdk::declared_input_action_count(); ++i) {
+    const auto &action = *sdk::declared_input_action(i);
+    std::fputs(i ? ",{\"name\":" : "{\"name\":", out);
+    write_json_string(out, action.name);
+    std::fputs(",\"fallback\":", out);
+    if(const char *fallback = sdk::button_name(action.fallback)) write_json_string(out, fallback);
+    else std::fputs("null", out);
+    std::fputc('}', out);
+  }
+  std::fputs("]}\n", out);
   const bool failed = std::ferror(out) != 0;
   return std::fclose(out) != 0 || failed;
 }

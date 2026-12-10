@@ -80,6 +80,10 @@ add_executable(${editor_target}
   tileset_assets.cpp
   sprite_assets.cpp
   vfx_preview.cpp
+  bindings_document.cpp
+  input_panel.cpp
+  ../libs/world/input_bindings.cpp
+  ../libs/world/input_names_sdl.cpp
   ../libs/world/three_d_components.cpp
   ../libs/world/physics_3d_components.cpp
   ${editor_imgui_sources}
@@ -159,6 +163,10 @@ else()
     editor_test(NumericExpression SOURCES tests/numeric_expression_test.cpp LIBS BlitWorld)
     editor_test(LayoutMath SOURCES tests/layout_math_test.cpp)
     editor_test(LogLevel SOURCES tests/log_level_test.cpp)
+    editor_test(InputBindings
+      SOURCES tests/bindings_document_test.cpp bindings_document.cpp ../libs/world/input_bindings.cpp ../libs/world/input_names_sdl.cpp
+      LIBS ${editor_sdl} nlohmann_json::nlohmann_json)
+    target_include_directories(editor_test_InputBindings PRIVATE ../32blit)
   endif()
 endif()
 

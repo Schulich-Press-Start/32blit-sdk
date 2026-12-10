@@ -30,7 +30,7 @@ namespace editor {
 #ifndef __EMSCRIPTEN__
                    MeshesPanel,
 #endif
-                   SpritesPanel, DocumentPanel, UiPanel, AudioPanel, VfxPanel, ImagesPanel, FontsPanel,
+                   SpritesPanel, DocumentPanel, UiPanel, AudioPanel, InputPanel, VfxPanel, ImagesPanel, FontsPanel,
                    EntitiesPanel, PrefabsPanel, LayersPanel,
 #ifndef __EMSCRIPTEN__
                    LivePanel,
@@ -97,7 +97,7 @@ namespace editor {
     /// @brief Applies a layout written by to_json(), key by key.
     ///
     /// Missing keys, unknown panel names and unknown regions are ignored. `active_main` only applies to a panel that
-    /// ends up in Main.
+    /// ends up in Main; its tab is selected once on the next draw, after which tab clicks decide.
     /// @param json Saved layout object.
     /// @throws nlohmann::json::exception When a known key holds the wrong JSON type. The layout is then unchanged.
     void apply_json(const nlohmann::json &json);
@@ -198,6 +198,7 @@ namespace editor {
                                  {"Meshes", Main, false},
 #endif
                                  {"Sprites", Main, false}, {"Documents", Main, false}, {"UI", Main, false}, {"Audio", Main, false},
+                                 {"Input", Main, false},
                                  {"VFX", Main, false},
                                  {"Images", Main, false},
                                  {"Fonts", Main, false},

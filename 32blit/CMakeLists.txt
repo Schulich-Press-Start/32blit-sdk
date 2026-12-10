@@ -36,9 +36,11 @@ set(SOURCES
 	types/vec2.cpp
 	types/vec3.cpp
 	../libs/world/input_actions.cpp
+	../libs/world/input_bindings.cpp
 )
 # sdk::InputActions reads fallback buttons on every port. The SDL port supplies
-# key and controller bindings itself (32blit-sdl/InputBindings.cpp).
+# key and controller bindings itself (32blit-sdl/InputBindings.cpp and
+# libs/world/input_names_sdl.cpp).
 if(32BLIT_HW OR 32BLIT_LINUX OR PICO_SDK_PATH)
 	list(APPEND SOURCES ../libs/world/input_bindings_none.cpp)
 endif()

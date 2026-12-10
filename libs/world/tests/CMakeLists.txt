@@ -28,6 +28,7 @@ add_executable(blit_world_tests
 	native_map_geometry_test.cpp
 	overlap_tracker_test.cpp
 	physics_3d_components_test.cpp
+	registry_export_test.cpp
 	registry_test.cpp
 	render_profile_test.cpp
 	render_settings_test.cpp
@@ -41,6 +42,14 @@ add_executable(blit_world_tests
 	../../../32blit/types/map.cpp
 )
 target_link_libraries(blit_world_tests PRIVATE BlitWorld GTest::gtest_main nlohmann_json::nlohmann_json)
+
+# The registry exporter as blit_component_metadata builds it, with test action declarations;
+# registry_export_test.cpp runs it.
+add_executable(blit_world_registry_export ../../../tools/blit-tools/export_registry.cpp registry_export_actions.cpp)
+target_include_directories(blit_world_registry_export PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../../32blit")
+target_link_libraries(blit_world_registry_export PRIVATE BlitWorld)
+add_dependencies(blit_world_tests blit_world_registry_export)
+target_compile_definitions(blit_world_tests PRIVATE "BLIT_REGISTRY_EXPORTER=\"$<TARGET_FILE:blit_world_registry_export>\"")
 if(WIN32)
 	target_compile_definitions(blit_world_tests PRIVATE WIN32)
 endif()
@@ -63,7 +72,7 @@ add_test(NAME NoAllocation.RuntimeWorldOperations COMMAND blit_world_alloc_check
 get_target_property(world_sources BlitWorld SOURCES)
 list(TRANSFORM world_sources PREPEND "${CMAKE_CURRENT_LIST_DIR}/../")
 add_library(blit_world_no_exceptions OBJECT no_exceptions_check.cpp ${world_sources}
-	../input_actions.cpp ../input_bindings_none.cpp)
+	../input_actions.cpp ../input_bindings.cpp ../input_bindings_none.cpp)
 target_include_directories(blit_world_no_exceptions PRIVATE "${CMAKE_CURRENT_LIST_DIR}/.."
 	"${CMAKE_CURRENT_LIST_DIR}/../../../32blit")
 target_compile_features(blit_world_no_exceptions PRIVATE cxx_std_17)

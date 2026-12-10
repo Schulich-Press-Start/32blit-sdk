@@ -1,12 +1,9 @@
-// SDL side of sdk::InputActions: SDL key and controller names, the live key and pad
-// state, and reading binding files from the desktop filesystem.
+// SDL side of sdk::InputActions: the live key and pad state, and reading binding files from the
+// desktop filesystem. Key and controller names come from libs/world/input_names_sdl.cpp.
 #include "input_actions.hpp"
 #include "ActionInput.hpp"
 
 #include "engine/engine.hpp"
-
-#include <SDL_gamecontroller.h>
-#include <SDL_keyboard.h>
 
 #include <filesystem>
 #include <fstream>
@@ -14,25 +11,6 @@
 #include <system_error>
 
 namespace sdk {
-  bool InputActions::parse_physical(Device device, const char *physical, uint16_t &code) {
-    switch(device) {
-      case Device::Keyboard: {
-        const int scancode = SDL_GetScancodeFromName(physical);
-        if(scancode <= SDL_SCANCODE_UNKNOWN || scancode >= SDL_NUM_SCANCODES) return false;
-        code = static_cast<uint16_t>(scancode);
-        return true;
-      }
-      case Device::Gamepad: {
-        const int button = SDL_GameControllerGetButtonFromString(physical);
-        // ActionInput::pad holds one bit per button.
-        if(button < 0 || button >= SDL_CONTROLLER_BUTTON_MAX || button >= 32) return false;
-        code = static_cast<uint16_t>(button);
-        return true;
-      }
-    }
-    return false;
-  }
-
   bool InputActions::physical_down(Binding binding) {
     const auto &input = blit::action_input();
     if(binding.device == Device::Keyboard) return input.keys[binding.physical];

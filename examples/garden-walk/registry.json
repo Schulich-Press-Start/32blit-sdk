@@ -13,5 +13,15 @@
     "BoxCollider2D": {"offset_x": "0", "offset_y": "0", "width": "8", "height": "8", "category": "0"},
     "Camera2D": {"clamp_to_map": "true"},
     "Sprite": {"asset": "", "clip": "", "offset_x": "0", "offset_y": "0", "layer": "0"}
-  }
+  },
+  "actions": [
+    {"name": "move_left", "fallback": "DPAD_LEFT"},
+    {"name": "move_right", "fallback": "DPAD_RIGHT"},
+    {"name": "move_up", "fallback": "DPAD_UP"},
+    {"name": "move_down", "fallback": "DPAD_DOWN"},
+    {"name": "route", "fallback": "A"},
+    {"name": "menu", "fallback": "MENU"},
+    {"name": "ui_accept", "fallback": "A"},
+    {"name": "ui_back", "fallback": "B"}
+  ]
 }

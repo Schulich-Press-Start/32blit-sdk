@@ -64,6 +64,18 @@ namespace editor {
 
     bool is_tileset(std::string_view name) { return project_file_has_suffix(name, ".tileset.json"); }
     bool is_audio_descriptor(std::string_view name) { return project_file_has_suffix(name, ".audio.json"); }
+    bool is_input_bindings(std::string_view name) { return project_file_has_suffix(name, ".bindings"); }
+
+    // The noun for a panel that creates its own files, as its + button and empty state name it.
+    const char *created_asset(Documents::Panel panel) {
+      switch(panel) {
+        case Documents::UI: return "UI layout";
+        case Documents::Audio: return "audio cue file";
+        case Documents::Vfx: return "VFX effect";
+        case Documents::Input: return "input bindings file";
+        default: return "bitmap font";
+      }
+    }
 
     bool is_relative_wav(std::string_view path) {
       constexpr std::string_view suffix = ".wav";
@@ -267,11 +279,23 @@ namespace editor {
   }
 
   bool Documents::can_history(Panel panel,bool redo) const {
-    for(const auto &tab:tabs_) if(tab.path==panels_[panel].active && tab.vfx) return tab.vfx->can_history(redo);
+    for(const auto &tab:tabs_) {
+      if(tab.path!=panels_[panel].active) continue;
+      if(tab.vfx) return tab.vfx->can_history(redo);
+      if(tab.input) return tab.input->can_history(redo);
+    }
     return false;
   }
   void Documents::history(Panel panel,bool redo) {
-    for(auto &tab:tabs_) if(tab.path==panels_[panel].active && tab.vfx && tab.vfx->history(tab.content,redo)) {tab.content_changed();tab.update_cursor(tab.cursor);}
+    for(auto &tab:tabs_) {
+      if(tab.path!=panels_[panel].active) continue;
+      if((tab.vfx && tab.vfx->history(tab.content,redo)) || (tab.input && tab.input->history(tab.content,redo))) {tab.content_changed();tab.update_cursor(tab.cursor);}
+    }
+  }
+
+  bool Documents::capture_event(const SDL_Event &event) {
+    for(auto &tab : tabs_) if(tab.input && tab.input->capture_event(event)) return true;
+    return false;
   }
 
   void Documents::reload_saved_file(const std::string &path) {
@@ -291,6 +315,7 @@ namespace editor {
         tab.update_cursor(tab.cursor);
         tab.save_error.clear();
         tab.reload_text = true;
+        if(tab.input) tab.input->invalidate();
       } catch(const std::exception &error) { tab.save_error = error.what(); }
     }
   }
@@ -384,7 +409,7 @@ namespace editor {
     }
     error_.clear();
     const auto panel = kind == FileKind::Png ? Images : kind == FileKind::Font ? Fonts : is_ui_layout(key) ? UI :
-      is_audio_descriptor(key) ? Audio : is_vfx_descriptor(key) ? Vfx : Text;
+      is_audio_descriptor(key) ? Audio : is_vfx_descriptor(key) ? Vfx : is_input_bindings(key) ? Input : Text;
     const auto select = [&] {
       panels_[panel].active = key;
       panels_[panel].select = true;
@@ -410,6 +435,7 @@ namespace editor {
       tab.load_text();
       if(panel == UI) tab.ui.emplace();
       else if(panel == Audio) tab.audio.emplace();
+      else if(panel == Input) tab.input.emplace();
       else if(panel == Vfx) tab.vfx.emplace(renderer_, root_);
       #ifndef __EMSCRIPTEN__
       else if(path.extension() == ".json" && path.stem().extension() == ".material") tab.material.emplace();
@@ -425,13 +451,13 @@ namespace editor {
     ImGui::BeginDisabled(!tab.unsaved());
     if(compact_button("Save")) save(tab);
     ImGui::EndDisabled();
-    bool visual_editor = bool(tab.ui || tab.audio || tab.vfx);
+    bool visual_editor = bool(tab.ui || tab.audio || tab.vfx || tab.input);
 #ifndef __EMSCRIPTEN__
     visual_editor = visual_editor || bool(tab.material);
 #endif
     if(visual_editor) {
       ImGui::SameLine();
-      const char *visual = tab.audio ? "Show Cues" : "Show Preview";
+      const char *visual = tab.audio ? "Show Cues" : tab.input ? "Show Bindings" : "Show Preview";
       ImGui::BeginDisabled(tab.vfx && tab.vfx->pending());
       if(compact_button(tab.show_source ? visual : "Show Text")) tab.show_source = !tab.show_source;
       ImGui::EndDisabled();
@@ -446,6 +472,12 @@ namespace editor {
         tab.update_cursor(tab.cursor);
       }
     } else if(tab.audio && !tab.show_source) draw_audio(tab);
+    else if(tab.input && !tab.show_source) {
+      if(tab.input->draw(tab.content, registry_)) {
+        tab.content_changed();
+        tab.update_cursor(tab.cursor);
+      }
+    }
     else if(tab.vfx && !tab.show_source) draw_vfx(tab);
 #ifndef __EMSCRIPTEN__
     else if(tab.material && !tab.show_source) draw_material(tab);
@@ -649,6 +681,7 @@ namespace editor {
       tab.content_changed();
       if(tab.ui) tab.ui->invalidate();
       if(tab.audio) tab.audio->needs_parse = true;
+      if(tab.input) tab.input->invalidate();
       if(tab.vfx) tab.vfx->invalidate();
     }
     const auto *state = ImGui::GetInputTextState(id);
@@ -715,7 +748,7 @@ namespace editor {
     if(root_.empty()) { ImGui::TextDisabled("Open the editor with --project to browse scene and source files."); return; }
     auto &state = panels_[panel];
     const auto in_panel = [panel](const Tab &tab) { return tab.panel == panel; };
-    const bool create_panel = panel == Vfx || panel == Audio || panel == UI || panel == Fonts;
+    const bool create_panel = panel == Vfx || panel == Audio || panel == UI || panel == Fonts || panel == Input;
     const bool has_tabs = std::any_of(tabs_.begin(), tabs_.end(), [&](const Tab &tab) { return tab.open && in_panel(tab); });
     const auto failed = std::find_if(tabs_.begin(), tabs_.end(), [&](const Tab &tab) {
       return in_panel(tab) && tab.path != state.active && !tab.save_error.empty();
@@ -745,17 +778,18 @@ namespace editor {
           ImGui::EndTabItem();
         }
       }
-      if(create_panel && trailing_add_tab_button(panel == UI ? "Create a UI layout" : panel == Audio ? "Create an audio cue file" : panel == Vfx ? "Create a VFX effect" : "Import a bitmap font")) {
+      if(create_panel && trailing_add_tab_button(panel == UI ? "Create a UI layout" : panel == Audio ? "Create an audio cue file" :
+          panel == Vfx ? "Create a VFX effect" : panel == Input ? "Create an input bindings file" : "Import a bitmap font")) {
         if(panel == UI) request_new_ui_layout();
         else if(panel == Audio) request_new_audio();
         else if(panel == Vfx) request_new_vfx();
+        else if(panel == Input) request_new_input_bindings();
         else request_import_font();
       }
       ImGui::EndTabBar();
     }
     if(!has_tabs) {
-      if(create_panel) ImGui::TextDisabled("No %s open. Use + above to create one, or open a file from Project Files.",
-          panel == UI ? "UI layout" : panel == Audio ? "audio cue file" : panel == Vfx ? "VFX effect" : "bitmap font");
+      if(create_panel) ImGui::TextDisabled("No %s open. Use + above to create one, or open a file from Project Files.", created_asset(panel));
       else ImGui::TextDisabled("%s", panel == Images ? "Open a PNG from Project Files or the File menu."
                            : "Open a file from Project Files or the File menu.");
     }
@@ -811,6 +845,7 @@ namespace editor {
     draw_new_audio();
     draw_new_vfx();
     draw_new_ui_layout();
+    draw_new_input();
     draw_import_font();
 #ifndef __EMSCRIPTEN__
     draw_import_model();
@@ -861,6 +896,16 @@ namespace editor {
       write_new_file(destination, json.data(), json.size());
       refresh_files();
       if(!open(key)) throw std::runtime_error("Created the UI layout but could not open it. Try opening it from Project Files.");
+    });
+  }
+
+  void Documents::draw_new_input() {
+    new_input_.draw(root_, [] { ImGui::TextDisabled("Games load assets/input.bindings by convention."); return true; },
+                    [&](const fs::path &destination, const std::string &key) {
+      constexpr std::string_view source = "# action device control - list an action again to add an alternative\n";
+      write_new_file(destination, source.data(), source.size());
+      refresh_files();
+      if(!open(key)) throw std::runtime_error("The input bindings file was created; open it from Project Files.");
     });
   }
 

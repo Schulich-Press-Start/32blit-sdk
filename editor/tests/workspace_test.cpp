@@ -57,6 +57,35 @@ namespace {
     workspace.apply_json({{"panels", Json::array({{{"name", "Entities"}, {"region", "main"}}})}, {"active_main", "Entities"}});
     CHECK(workspace.to_json()["active_main"] == "Entities");
   }
+
+  // Draws the docks for one frame and returns the panel shown in Main.
+  Workspace::PanelId draw_frame(Workspace &workspace) {
+    Workspace::PanelId main = Workspace::PanelCount;
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos({0, 0});
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+    ImGui::Begin("editor", nullptr, ImGuiWindowFlags_NoDecoration);
+    workspace.draw([&](Workspace::PanelId panel) { if(main == Workspace::PanelCount) main = panel; });
+    ImGui::End();
+    ImGui::Render();
+    return main;
+  }
+
+  void restored_main_tab_is_shown_once_and_then_follows_tab_clicks() {
+    // A layout saved while Input was the Main tab; Scene Viewport, the first Main tab, is open too.
+    Workspace workspace;
+    workspace.apply_json({{"active_main", "Input"},
+                          {"panels", Json::array({{{"name", "Input"}, {"region", "main"}, {"open", true}}})}});
+    Workspace::PanelId shown = Workspace::PanelCount;
+    for(int frame = 0; frame < 3; ++frame) shown = draw_frame(workspace);
+    CHECK(shown == Workspace::InputPanel);
+    CHECK(workspace.to_json()["active_main"] == "Input");
+    // The selection is one-shot: choosing another tab afterwards sticks.
+    workspace.show(Workspace::SceneViewportPanel);
+    for(int frame = 0; frame < 3; ++frame) shown = draw_frame(workspace);
+    CHECK(shown == Workspace::SceneViewportPanel);
+    CHECK(workspace.to_json()["active_main"] == "Scene Viewport");
+  }
 }
 
 int main() {
@@ -64,6 +93,16 @@ int main() {
   wrong_typed_value_throws_before_changing_the_layout();
   unknown_panels_and_regions_are_ignored();
   active_main_applies_only_to_a_panel_in_main();
+  ImGui::CreateContext();
+  auto &io = ImGui::GetIO();
+  io.IniFilename = nullptr;
+  io.DisplaySize = {1024, 768};
+  io.DeltaTime = 1.0f / 60.0f;
+  unsigned char *pixels = nullptr;
+  int width = 0, height = 0;
+  io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+  restored_main_tab_is_shown_once_and_then_follows_tab_clicks();
+  ImGui::DestroyContext();
   std::puts("Workspace layout tests passed");
   return EXIT_SUCCESS;
 }

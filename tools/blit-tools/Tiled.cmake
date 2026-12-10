@@ -8,6 +8,8 @@ function(blit_component_metadata TARGET OUTPUT)
 	get_filename_component(output_dir "${output}" DIRECTORY)
 	add_executable(${TARGET}_export EXCLUDE_FROM_ALL "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/export_registry.cpp" ${ARGN})
 	target_link_libraries(${TARGET}_export PRIVATE BlitWorld)
+	# SDK_INPUT_ACTIONS tables name blit::Button values (engine/input.hpp); the exporter needs only the header.
+	target_include_directories(${TARGET}_export PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../32blit")
 	add_custom_command(OUTPUT "${output}"
 		COMMAND ${CMAKE_COMMAND} -E make_directory "${output_dir}"
 		COMMAND ${TARGET}_export "${output}.tmp"

@@ -21,6 +21,24 @@ namespace blit {
     JOYSTICK = 1024
   };
 
+  /// @brief A Button and the name tools use for it.
+  struct ButtonName {
+    /// @brief Name written in registry.json and shown by the editor; the enumerator's own spelling.
+    const char *name;
+    /// @brief The single button this name stands for.
+    Button button;
+  };
+
+  /// @brief Every Button with its name, in enum order.
+  ///
+  /// The one list of button names: action fallbacks in registry.json, the editor's Input panel and the SDK's
+  /// name lookups (sdk::button_name(), sdk::button_from_name()) all read it, so a new Button needs only a new
+  /// entry here.
+  inline constexpr ButtonName button_names[] = {
+    {"DPAD_LEFT", DPAD_LEFT}, {"DPAD_RIGHT", DPAD_RIGHT}, {"DPAD_UP", DPAD_UP}, {"DPAD_DOWN", DPAD_DOWN},
+    {"A", A}, {"B", B}, {"X", X}, {"Y", Y}, {"MENU", MENU}, {"HOME", HOME}, {"JOYSTICK", JOYSTICK}
+  };
+
   /// @brief Held buttons plus the edges of the last update, as Button bit masks.
   struct ButtonState {
     ButtonState &operator=(uint32_t v) {

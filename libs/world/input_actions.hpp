@@ -1,6 +1,6 @@
 #pragma once
 
-#include "engine/input.hpp"
+#include "input_bindings.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -17,7 +17,7 @@ namespace sdk {
   class InputActions {
   public:
     /// @brief Kind of physical control a binding names.
-    enum class Device : uint8_t { Keyboard, Gamepad };
+    using Device = InputDevice;
 
     /// @brief Stable reference to a registered action. A default handle names no action and is never down.
     class Handle {
@@ -41,15 +41,21 @@ namespace sdk {
     /// @param fallback 32blit button read while the action has no physical bindings.
     /// @return The action's handle. Keep it for frame-time reads.
     Handle action(std::string_view name, blit::Button fallback);
+    /// @brief Find or register a declared action with its declared fallback button.
+    /// @param declared An entry of a table registered with SDK_INPUT_ACTIONS.
+    /// @return The action's handle. Keep it for frame-time reads.
+    Handle action(const InputActionInfo &declared) { return action(declared.name, declared.fallback); }
     /// @brief Add a physical binding by name: an SDL scancode name ("Space") or controller button ("a").
     /// @param action Handle returned by action().
     /// @param device Whether `physical` names a keyboard key or a gamepad button.
     /// @param physical SDL name of the key or button.
-    /// @return False for an invalid handle or unknown name, and always on ports without physical bindings.
+    /// @return False for an invalid handle or unknown name (see physical_code()), and always on ports without
+    /// physical bindings.
     bool bind(Handle action, Device device, const char *physical);
     /// @brief Replace all physical bindings from a binding file, keeping every handle valid.
     ///
-    /// Rows are `action keyboard Key Name` or `action gamepad button`; blank and # comment lines are ignored.
+    /// Each line is read with parse_binding_line(): rows are `action keyboard Key Name` or `action gamepad button`;
+    /// blank and # comment lines are ignored.
     /// A missing, unreadable, or invalid file logs one error and leaves the current bindings unchanged.
     /// @param path UTF-8 path of the binding file.
     /// @return True if the whole file was read and applied. Always false on ports without physical bindings.
@@ -86,11 +92,12 @@ namespace sdk {
     uint8_t state(Handle action) const {
       return action.index_ < entries_.size() ? entries_[action.index_].state : 0;
     }
+    // Adds a resolved binding once; repeating an existing one is a no-op.
+    static void add_binding(Entry &entry, Binding binding);
     // Parses binding-file text; `path` only labels errors. Shared by every port's load().
     bool load_text(std::string_view text, const std::string &path);
 
     // Provided by the port (32blit-sdl/InputBindings.cpp, or input_bindings_none.cpp elsewhere).
-    static bool parse_physical(Device device, const char *physical, uint16_t &code);
     static bool physical_down(Binding binding);
 
     std::vector<Entry> entries_;

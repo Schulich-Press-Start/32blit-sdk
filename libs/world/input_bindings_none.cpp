@@ -3,7 +3,11 @@
 #include "input_actions.hpp"
 
 namespace sdk {
-  bool InputActions::parse_physical(Device, const char *, uint16_t &) { return false; }
+  bool physical_code(InputDevice, std::string_view, uint16_t &) { return false; }
+
+  const char *physical_name(InputDevice, uint16_t) { return nullptr; }
+
+  std::vector<const char *> physical_names(InputDevice) { return {}; }
 
   bool InputActions::physical_down(Binding) { return false; }
 
