@@ -1,7 +1,9 @@
 #pragma once
 
 #include "tileset_descriptor.hpp"
+#include "map_solidity.hpp"
 #include "registry.hpp"
+#include "tile_props.hpp"
 #include "types/map.hpp"
 #include <algorithm>
 #include <charconv>
@@ -54,18 +56,48 @@ namespace sdk {
     size_t byte_cost = 0; // Exclusive prepared data; image storage is host-owned.
     size_t image_bytes = 0; // Decoded RGBA page payload, charged once per distinct page/key.
 
+    /// Property names in bit order: tile_property_bit(property_bits[i]) == 1u << i.
+    /// "solid" is always bit 0, because solid overrides answer it without a tileset property.
+    std::vector<std::string> property_bits;
+    /// Each declared tile's property mask, built from `properties` by prepare_native_map.
+    TileProps property_masks;
+    /// Finite maps with overrides: one SolidOverride per cell, row-major from bounds.x/y.
+    std::vector<SolidOverride> solid_cells;
+    static constexpr uint32_t solid_property_bit = 1;
+
     /// Zero is a valid empty placement; nonzero refs must have a native declaration.
     bool has_tile(blit::TileRef ref) const { return !ref || known_tiles[ref]; }
-    bool tile_has_property(blit::Point cell, std::string_view name) const {
+    /// @brief Find the bit a property name uses in tile masks.
+    /// @param name Tileset property name, such as "solid".
+    /// @return A single-bit mask, or 0 when no tileset in this map declares the name.
+    uint32_t tile_property_bit(std::string_view name) const {
+      for(size_t i = 0; i < property_bits.size(); ++i)
+        if(name == property_bits[i]) return uint32_t(1) << i;
+      return 0;
+    }
+    /// @brief Test a property on any tile layer at a cell; solid overrides decide "solid".
+    /// @param cell Map cell; cells outside a finite map have no properties.
+    /// @param bit A mask from tile_property_bit.
+    /// @return true when an override or a tile at the cell has the property.
+    bool tile_has_property(blit::Point cell, uint32_t bit) const {
       if(!map->infinite && (cell.x < map->bounds.x || cell.y < map->bounds.y || int64_t(cell.x) >= int64_t(map->bounds.x) + map->bounds.w || int64_t(cell.y) >= int64_t(map->bounds.y) + map->bounds.h)) return false;
-      if(name == "solid") {
-        const auto override = solid_overrides.find({cell.x, cell.y});
-        if(override != solid_overrides.end()) return override->second;
+      if(bit == solid_property_bit) {
+        auto override = SolidOverride::Inherit;
+        if(!solid_cells.empty())
+          override = solid_cells[size_t(cell.y - map->bounds.y) * size_t(map->bounds.w) + size_t(cell.x - map->bounds.x)];
+        else if(map->infinite && !solid_overrides.empty()) {
+          const auto found = solid_overrides.find({cell.x, cell.y});
+          if(found != solid_overrides.end()) override = found->second ? SolidOverride::Solid : SolidOverride::Walkable;
+        }
+        if(override != SolidOverride::Inherit) return override == SolidOverride::Solid;
       }
-      const auto property = properties.find(name);
-      if(property == properties.end()) return false;
-      for(const auto &[key, layer] : map->layers) if(property->second[layer.tile_at(cell)]) return true;
+      if(!bit) return false;
+      for(const auto &[key, layer] : map->layers) if(property_masks.mask(layer.tile_at(cell)) & bit) return true;
       return false;
+    }
+    /// @brief Test a property by name; prefer tile_property_bit once outside hot loops.
+    bool tile_has_property(blit::Point cell, std::string_view name) const {
+      return tile_has_property(cell, tile_property_bit(name));
     }
   };
 
@@ -258,6 +290,18 @@ namespace sdk {
         }
         if(asset.known_tiles.count() > blit::MapCodecLimits::max_cells) throw NativeMapError(binding.source, "Native tile declarations exceed the preparation budget.");
       }
+      // One bit per property name, so a query is one table lookup per layer and a bit test.
+      asset.property_bits.push_back("solid");
+      for(const auto &[property, refs] : asset.properties) if(property != "solid") asset.property_bits.push_back(property);
+      if(asset.property_bits.size() > 32) throw NativeMapError(name, "A native map supports at most 32 tile property names.");
+      {
+        std::map<blit::TileRef, uint32_t> masks;
+        for(size_t bit = 0; bit < asset.property_bits.size(); ++bit) {
+          const auto found = asset.properties.find(asset.property_bits[bit]);
+          if(found != asset.properties.end()) for(const auto ref : found->second) masks[ref] |= uint32_t(1) << bit;
+        }
+        asset.property_masks.assign({masks.begin(), masks.end()});
+      }
       std::sort(asset.animations.begin(), asset.animations.end(), [](const auto &a, const auto &b) { return a.cell < b.cell; });
       const auto animation_at = [&](blit::TileRef ref) -> const TileAnimation * {
         const auto found = std::lower_bound(asset.animations.begin(), asset.animations.end(), ref, [](const auto &animation, blit::TileRef value) { return animation.cell < value; });
@@ -286,6 +330,13 @@ namespace sdk {
              !asset.solid_overrides.emplace(std::make_pair(int(x), int(y)), entry["solid"].get<bool>()).second)
             throw NativeMapError(sidecar_name, "Solid overrides must be unique signed cells (inside bounds on finite maps).");
         }
+      }
+      // Finite maps index overrides directly, so a solid query never walks the override tree.
+      if(!map.infinite && !asset.solid_overrides.empty()) {
+        asset.solid_cells.assign(size_t(map.bounds.w) * size_t(map.bounds.h), SolidOverride::Inherit);
+        for(const auto &[cell, solid] : asset.solid_overrides)
+          asset.solid_cells[size_t(cell.second - map.bounds.y) * size_t(map.bounds.w) + size_t(cell.first - map.bounds.x)] =
+            solid ? SolidOverride::Solid : SolidOverride::Walkable;
       }
       int64_t left = map.bounds.x, top = map.bounds.y, right = left + map.bounds.w, bottom = top + map.bounds.h;
       if(map.infinite) for(const auto &[cell, solid] : asset.solid_overrides) {
@@ -371,6 +422,9 @@ namespace sdk {
       for(const auto &animation : asset.animations) cost += animation.name.capacity() + animation.frames.capacity() * sizeof(TileFrame);
       for(const auto &[key, refs] : asset.properties) cost += key.capacity() + 64 + refs.count() * (sizeof(blit::TileRef) + 4 * sizeof(void *));
       cost += asset.solid_overrides.size() * (sizeof(decltype(asset.solid_overrides)::value_type) + 4 * sizeof(void *));
+      cost += asset.solid_cells.capacity() * sizeof(SolidOverride) + asset.property_masks.memory_size();
+      cost += asset.property_bits.capacity() * sizeof(std::string);
+      for(const auto &property : asset.property_bits) cost += property.capacity();
       cost += asset.known_tiles.count() * (sizeof(blit::TileRef) + 4 * sizeof(void *));
       cost += asset.diagnostics.capacity() * sizeof(std::string);
       for(const auto &diagnostic : asset.diagnostics) cost += diagnostic.capacity();

@@ -40,6 +40,14 @@ namespace sdk {
       return true;
     }
 
+    /// @brief Replace the table with masks built in memory.
+    /// @param flags (ref, mask) pairs sorted by ref, without zero masks.
+    void assign(std::vector<std::pair<uint32_t, uint32_t>> flags) { flags_ = std::move(flags); }
+
+    /// @brief Bytes the table owns.
+    /// @return The table's heap storage in bytes.
+    std::size_t memory_size() const { return flags_.capacity() * sizeof(flags_[0]); }
+
     uint32_t mask(uint32_t ref) const {
       const auto found = std::lower_bound(flags_.begin(), flags_.end(), ref,
         [](const auto &entry, uint32_t key) { return entry.first < key; });

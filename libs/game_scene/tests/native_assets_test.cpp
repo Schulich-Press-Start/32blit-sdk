@@ -295,6 +295,27 @@ namespace {
     frame.clear(); CHECK(game.draw_to(frame.surface,100)); CHECK(frame.pixel(4,0).g==255);
   }
 
+  void tile_property_bits_and_finite_solid_overrides() {
+    Project project;
+    project.put("assets/props.tileset.json",R"({"tile_width":0,"tile_height":0,"pages":[],"tile_art":{},"properties":["door","solid"],"tiles":{"1":{"door":true,"solid":true},"2":{"door":true}}})");
+    blit::Map map({0,0,3,1}); CHECK(map.set_cell_size({2,2}));
+    map.tilesets={{1,2,"assets/props.tileset.json","{}"}};
+    map.add_layer("ground",{1,2,1});
+    project.map("main.map",map);
+    project.put("main.map.json",R"({"solid_overrides":[{"x":1,"y":0,"solid":true},{"x":2,"y":0,"solid":false}]})");
+    project.put("main.scene","scene 1 Props\nentity keeper\n Transform2D\n");
+    sdk::GameScene game(4); CHECK(game.open());
+    const uint32_t solid=game.tile_property_bit("solid"), door=game.tile_property_bit("door");
+    CHECK(solid && door && solid!=door && !game.tile_property_bit("ladder"));
+    CHECK(game.tile_has_property({0,0},solid) && game.tile_has_property({0,0},door));
+    // Overrides decide "solid" in both directions, and leave other properties alone.
+    CHECK(game.tile_has_property({1,0},solid) && game.tile_has_property({1,0},door));
+    CHECK(!game.tile_has_property({2,0},solid) && game.tile_has_property({2,0},door));
+    CHECK(!game.tile_has_property({2,0},"solid") && game.tile_has_property({2,0},"door"));
+    CHECK(!game.tile_has_property({3,0},door) && !game.tile_has_property({-1,0},solid));
+    CHECK(!game.tile_has_property({0,0},uint32_t(0)));
+  }
+
   const char *effect_scene = "scene 1 Effects\nentity a\n Transform2D x=4 y=4\n ParticleEmitter2D asset=assets/spark.vfx.json\n"
     "entity b\n Transform2D x=12 y=4\n ParticleEmitter2D asset=assets/spark.vfx.json\n"
     "entity c\n Transform2D x=20 y=4\n Vfx2D asset=assets/green.vfx.json playing=false\n";
@@ -529,6 +550,7 @@ int main(int argc, char **argv) {
   clipped_art_and_projection_surface_regressions();
   native_offset_overflow_is_transactional();
   empty_and_imageless_native_tilesets();
+  tile_property_bits_and_finite_solid_overrides();
   authored_effect_slots_transactional_budgets_and_wrap();
   exact_expiry_reuses_one_active_slot();
   scene_map_includes_and_ambiguity();

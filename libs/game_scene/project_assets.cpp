@@ -1,4 +1,5 @@
 #include "project_assets.hpp"
+#include "project_path.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -17,11 +18,6 @@ namespace sdk {
     namespace fs = std::filesystem;
     using Json = nlohmann::json;
     constexpr size_t ownership_cost = 4 * sizeof(void *);
-
-    bool inside(const fs::path &root, const fs::path &absolute) {
-      const auto relative = absolute.lexically_relative(root);
-      return !relative.empty() && *relative.begin() != "..";
-    }
 
     fs::path validated_root(const fs::path &root) {
       std::error_code error;
@@ -90,20 +86,40 @@ namespace sdk {
     : pixels(std::move(pixels)), surface(this->pixels.get(), blit::PixelFormat::RGBA, {width, height}),
       byte_cost(sizeof(ImageAsset) + ownership_cost + size_t(width) * size_t(height) * 4) {}
 
+  bool path_inside(const fs::path &root, const fs::path &absolute) {
+    const auto relative = absolute.lexically_relative(root);
+    return !relative.empty() && !relative.has_root_path() && *relative.begin() != "..";
+  }
+
+  bool resolve_project_path(const fs::path &root, std::string_view relative, fs::path &out, std::string &error) {
+    if(relative.empty() || relative.find_first_of(":\\") != relative.npos ||
+       std::any_of(relative.begin(), relative.end(), [](unsigned char c) { return c < 32 || c == 127; })) {
+      error = "Expected a project-relative path using /.";
+      return false;
+    }
+    const auto requested = fs::u8path(relative);
+    if(requested.has_root_path() || std::find(requested.begin(), requested.end(), "..") != requested.end()) {
+      error = "Path must stay inside the project.";
+      return false;
+    }
+    // weakly_canonical follows links in the part that exists, so a link out of the project is caught.
+    std::error_code code;
+    auto resolved = fs::weakly_canonical(root / requested, code);
+    if(code || !path_inside(root, resolved)) {
+      error = "Cannot resolve this path inside the project.";
+      return false;
+    }
+    out = std::move(resolved);
+    return true;
+  }
+
   ProjectAssets::ProjectAssets(const fs::path &root) : root_(validated_root(root)) {}
 
   fs::path ProjectAssets::path(std::string_view name) {
     if(const auto found = paths_.find(name); found != paths_.end()) return found->second;
-    if(name.empty() || name.find_first_of(":\\") != name.npos ||
-       std::any_of(name.begin(), name.end(), [](unsigned char c) { return c < 32 || c == 127; }))
-      throw ProjectAssetError(name, "Expected a project-relative path using /.");
-    const auto requested = fs::u8path(name);
-    if(requested.has_root_path() || std::find(requested.begin(), requested.end(), "..") != requested.end())
-      throw ProjectAssetError(name, "Path must stay inside the project.");
-    std::error_code error;
-    auto resolved = fs::weakly_canonical(root_ / requested, error);
-    if(error || !inside(root_, resolved))
-      throw ProjectAssetError(name, "Cannot resolve this path inside the project.");
+    fs::path resolved;
+    std::string error;
+    if(!resolve_project_path(root_, name, resolved, error)) throw ProjectAssetError(name, error);
     if(paths_.size() >= path_cache_limit) paths_.erase(paths_.begin());
     return paths_.emplace(std::string(name), std::move(resolved)).first->second;
   }
@@ -115,7 +131,7 @@ namespace sdk {
     std::error_code error;
     const auto resolved = fs::canonical(root_ / fs::u8path(name), error);
     if(error) throw ProjectAssetError(name, "File is missing or cannot be resolved as a regular file.");
-    if(!inside(root_, resolved))
+    if(!path_inside(root_, resolved))
       throw ProjectAssetError(name, "Cannot resolve this path inside the project.");
     if(resolved == root_) throw ProjectAssetError(name, "Expected a project file, not the project directory.");
     if(!fs::is_regular_file(resolved, error) || error)

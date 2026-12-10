@@ -2,6 +2,21 @@
 #include <cmath>
 #include <cstring>
 
+namespace sdk::detail {
+template<> struct field_choices_of<PhysicsMode3D> {
+  static constexpr FieldChoice values[] = {{0, "Static"}, {1, "Dynamic"}, {2, "Kinematic"}};
+  static constexpr uint8_t count = 3;
+};
+template<> struct field_choices_of<PhysicsShape3D> {
+  static constexpr FieldChoice values[] = {{0, "Box"}, {1, "Sphere"}, {2, "Capsule"}, {3, "Cylinder"}, {4, "Convex"}};
+  static constexpr uint8_t count = 5;
+};
+template<> struct field_choices_of<PhysicsJointKind3D> {
+  static constexpr FieldChoice values[] = {{0, "Distance"}, {1, "Point"}};
+  static constexpr uint8_t count = 2;
+};
+}
+
 namespace sdk {
 SDK_COMPONENT(RigidBody3D, mode, mass, friction, restitution, linear_damping, angular_damping, gravity_scale, can_sleep, trigger, enabled);
 SDK_COMPONENT(Collider3D, shape, size_x, size_y, size_z, radius, half_height, offset_x, offset_y, offset_z, convex_mesh);
@@ -17,22 +32,22 @@ bool unit(float v) noexcept { return std::isfinite(v) && v>=0 && v<=1; }
 bool xyz(float x,float y,float z) noexcept { return bounded(x)&&bounded(y)&&bounded(z); }
 }
 const char *validate_rigidbody3d(const RigidBody3D& v) noexcept {
-  if(v.mode>2) return "RigidBody3D mode must be 0 (static), 1 (dynamic) or 2 (kinematic).";
-  if(!nonnegative(v.mass) || (v.mode==1&&!positive(v.mass))) return "RigidBody3D mass must be finite, at most 1000000 and positive for dynamic bodies.";
+  if(v.mode>PhysicsMode3D::Kinematic) return "RigidBody3D mode must be 0 (static), 1 (dynamic) or 2 (kinematic).";
+  if(!nonnegative(v.mass) || (v.mode==PhysicsMode3D::Dynamic&&!positive(v.mass))) return "RigidBody3D mass must be finite, at most 1000000 and positive for dynamic bodies.";
   if(!unit(v.friction)||!unit(v.restitution)) return "RigidBody3D friction/restitution must be finite and in [0,1].";
   if(!nonnegative(v.linear_damping)||!nonnegative(v.angular_damping)) return "RigidBody3D damping must be finite, nonnegative and at most 1000000.";
   if(!bounded(v.gravity_scale)) return "RigidBody3D gravity_scale must be finite and within +/-1000000.";
   return nullptr;
 }
 const char *validate_collider3d(const Collider3D& v) noexcept {
-  if(v.shape>4) return "Collider3D shape must be 0 box, 1 sphere, 2 capsule, 3 cylinder or 4 convex.";
+  if(v.shape>PhysicsShape3D::Convex) return "Collider3D shape must be 0 box, 1 sphere, 2 capsule, 3 cylinder or 4 convex.";
   if(!xyz(v.offset_x,v.offset_y,v.offset_z)) return "Collider3D offsets must be finite and within +/-1000000 metres.";
   if(!positive(v.size_x)||!positive(v.size_y)||!positive(v.size_z)) return "Collider3D full sizes must be finite, at least 0.0001 and at most 1000000 metres.";
   if(!positive(v.radius)||!nonnegative(v.half_height)) return "Collider3D radius must be positive and half_height nonnegative, finite and at most 1000000.";
-  if(v.shape==3&&v.half_height<.05f) return "Collider3D cylinder half_height must be at least 0.05 metres (native minimum).";
+  if(v.shape==PhysicsShape3D::Cylinder&&v.half_height<.05f) return "Collider3D cylinder half_height must be at least 0.05 metres (native minimum).";
   if(!std::memchr(v.convex_mesh,0,sizeof(v.convex_mesh))) return "Collider3D convex_mesh must be a terminated asset path.";
   if(v.convex_mesh[0]&&!valid_project_relative_path(v.convex_mesh)) return "Collider3D convex_mesh must use project-relative path syntax without traversal.";
-  if(v.shape==4&&!v.convex_mesh[0]) return "Collider3D convex shape requires an authored convex_mesh asset path.";
+  if(v.shape==PhysicsShape3D::Convex&&!v.convex_mesh[0]) return "Collider3D convex shape requires an authored convex_mesh asset path.";
   return nullptr;
 }
 const char *validate_velocity3d(const Velocity3D& v) noexcept {
@@ -40,7 +55,7 @@ const char *validate_velocity3d(const Velocity3D& v) noexcept {
   return nullptr;
 }
 const char *validate_joint3d(const Joint3D& v) noexcept {
-  if(v.kind>1) return "Joint3D kind must be 0 (Distance) or 1 (scalar Point).";
+  if(v.kind>PhysicsJointKind3D::Point) return "Joint3D kind must be 0 (Distance) or 1 (scalar Point).";
   if(!xyz(v.anchor_a_x,v.anchor_a_y,v.anchor_a_z)||!xyz(v.anchor_b_x,v.anchor_b_y,v.anchor_b_z)) return "Joint3D local anchors must be finite and within +/-1000000 metres.";
   if(!nonnegative(v.rest_length)||!nonnegative(v.frequency)||!nonnegative(v.damping)) return "Joint3D length/frequency/damping must be finite, nonnegative and at most 1000000.";
   return nullptr;

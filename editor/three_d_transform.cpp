@@ -12,53 +12,12 @@ namespace editor {
     constexpr float handle_pixels = 52;
     constexpr float minimum_scale = .0001f;
 
-    bool finite(Vec value) noexcept {
-      return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
-    }
     bool same(const sdk::Transform3D &a, const sdk::Transform3D &b) noexcept {
       return a.x == b.x && a.y == b.y && a.z == b.z &&
         a.rotation_x == b.rotation_x && a.rotation_y == b.rotation_y &&
         a.rotation_z == b.rotation_z && a.rotation_w == b.rotation_w &&
         a.scale_x == b.scale_x && a.scale_y == b.scale_y && a.scale_z == b.scale_z;
     }
-    struct Projection {
-      Vec forward{}, right{}, up{}, position{};
-      ImVec2 center{};
-      float focal = 0, near_plane = 0, far_plane = 0, limit = 0;
-      bool valid = false;
-      explicit Projection(const Frame &frame) noexcept {
-        const auto &camera = frame.camera;
-        if(!finite(camera.position) || !finite(camera.target) || !finite(camera.up) ||
-           !std::isfinite(frame.top.x) || !std::isfinite(frame.top.y) ||
-           !std::isfinite(frame.size.x) || !std::isfinite(frame.size.y) ||
-           frame.size.x < 48 || frame.size.y < 48 ||
-           !std::isfinite(camera.fov_degrees) || camera.fov_degrees < 1 || camera.fov_degrees > 179 ||
-           !std::isfinite(camera.near_plane) || !std::isfinite(camera.far_plane) ||
-           camera.near_plane <= 0 || camera.far_plane <= camera.near_plane) return;
-        forward = unit(sub(camera.target,camera.position));
-        right = unit(cross(forward,camera.up));
-        up = cross(right,forward);
-        if(dot(forward,forward) < .5f || dot(right,right) < .5f) return;
-        position = camera.position;
-        center = {frame.top.x + frame.size.x * .5f,frame.top.y + frame.size.y * .5f};
-        focal = frame.size.y / (2 * std::tan(camera.fov_degrees * .008726646259971648f));
-        near_plane = camera.near_plane;
-        far_plane = camera.far_plane;
-        limit = std::max(4096.f,std::max(frame.size.x,frame.size.y)) * 4;
-        valid = std::isfinite(focal) && focal > 0 && std::isfinite(limit) &&
-                std::isfinite(center.x) && std::isfinite(center.y);
-      }
-      bool project(Vec point, ImVec2 &out) const noexcept {
-        const Vec relative = sub(point,position);
-        const float depth = dot(relative,forward);
-        if(!std::isfinite(depth) || depth < near_plane || depth > far_plane) return false;
-        const float x = dot(relative,right) * focal / depth;
-        const float y = -dot(relative,up) * focal / depth;
-        if(!std::isfinite(x) || !std::isfinite(y) || std::fabs(x) > limit || std::fabs(y) > limit) return false;
-        out = {center.x+x,center.y+y};
-        return std::isfinite(out.x) && std::isfinite(out.y);
-      }
-    };
 
     // A camera-facing plane containing the chosen axis. The near-parallel axis
     // and grazing rays are disabled, not replaced with a discontinuous fallback.

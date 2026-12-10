@@ -122,7 +122,7 @@ namespace {
     screen.pointer(-1,0,false);
     CHECK(screen.pointer(0,0,true).captured);
     CHECK(screen.pointer(0,0,false).activated == "partial");
-    CHECK(screen.update(1,0,true) == "partial"); // Off-canvas buttons are not focusable.
+    CHECK(screen.navigate(1,0,true).activated == "partial"); // Off-canvas buttons are not focusable.
   }
 
   void navigation_focus_and_transactional_reload() {
@@ -155,11 +155,11 @@ namespace {
     CHECK(screen.load(document, {}, &error) && error.empty());
     CHECK(screen.pointer(0,0,false).activated.empty()); // Successful load resets capture.
     CHECK(screen.load(layout({disabled}), {}));
-    CHECK(screen.focused_id().empty() && screen.update(1,1,true).empty());
+    CHECK(screen.focused_id().empty() && screen.navigate(1,1,true).activated.empty());
 
     document = layout({button("first",0,0),button("tie1",16,4),button("tie2",16,-4)});
     CHECK(screen.load(document, {}));
-    CHECK(screen.update(1,0,true) == "tie1"); // Deterministic authored-order distance ties.
+    CHECK(screen.navigate(1,0,true).activated == "tie1"); // Deterministic authored-order distance ties.
 
     Project project;
     document["initial_focus"] = "tie2";

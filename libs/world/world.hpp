@@ -5,7 +5,6 @@
 #include <limits>
 #include <memory>
 #include <new>
-#include <stdexcept>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -28,7 +27,10 @@ namespace sdk {
     /// Named creation needs a Name pool and rejects empty, long or duplicate names.
     /// Returns an invalid handle if the entity or Name budget is exhausted.
     Entity create(const char *name = nullptr);
-    Entity find(const char *name) const;
+    /// @brief Find a live entity by its Name component.
+    /// @param name Exact name; empty, too long or embedded-NUL names never match.
+    /// @return The named entity, or an invalid handle when there is no match or no Name pool.
+    Entity find(std::string_view name) const;
     /// False for an invalid, stale or foreign handle.
     bool destroy(Entity entity);
     bool alive(Entity entity) const;
@@ -36,6 +38,11 @@ namespace sdk {
     Entity entity_at(uint16_t index) const;
     uint16_t capacity() const { return capacity_; }
     uint16_t size() const { return count_; }
+    /// @brief Report whether every pool attachment succeeded.
+    /// A pool attached during a query, a second pool for one registered type, or a
+    /// pool larger than the entity budget is left detached and empty instead.
+    /// @return false once any attachment to this World has failed.
+    bool valid() const { return !setup_failed_; }
 
     /// Access a registered component whose pool was attached during setup.
     /// add returns the existing value, or default-constructs it if there is room.
@@ -65,7 +72,8 @@ namespace sdk {
     /// Call fn(Entity, C&...) for entities with all requested registered components.
     /// Iteration order is unspecified. Fields may be edited; structural operations
     /// on this World fail until all callbacks return. Do not retain references.
-    /// Attaching a pool throws during iteration; destroying the World or a pool terminates.
+    /// A pool attached during iteration is left detached and makes valid() false;
+    /// destroying the World or a pool during iteration terminates.
     template<class... C, class F> void each(F &&fn);
 
   private:
@@ -78,6 +86,7 @@ namespace sdk {
     ComponentPoolBase *pools_ = nullptr;
     ComponentPoolBase *registered_pools_[max_components] = {};
     bool querying_ = false;
+    bool setup_failed_ = false;
     ComponentPoolBase *pool_for(uint16_t component_id) const;
   };
 
@@ -88,7 +97,8 @@ namespace sdk {
     ComponentPoolBase &operator=(const ComponentPoolBase &) = delete;
 
   private:
-    explicit ComponentPoolBase(World &world, const ComponentInfo *info);
+    /// Attach to world, or stay detached and mark world invalid when the attachment is not allowed.
+    ComponentPoolBase(World &world, const ComponentInfo *info, uint16_t capacity);
     virtual ~ComponentPoolBase();
     World *world_;
     friend class World;
@@ -116,8 +126,12 @@ namespace sdk {
     static_assert(std::is_nothrow_destructible_v<T>, "component destructors must not throw");
     struct Storage { alignas(T) unsigned char bytes[sizeof(T)]; };
   public:
+    /// @brief Attach typed storage to a World during setup.
+    /// @param world Owner; attachments that are not allowed leave this pool detached with
+    ///   capacity 0 and make world.valid() false.
+    /// @param capacity Components this pool holds; at most world.capacity().
     ComponentPool(World &world, uint16_t capacity)
-      : ComponentPoolBase(world, component_info<T>()), capacity_(checked_capacity(world, capacity)),
+      : ComponentPoolBase(world, component_info<T>(), capacity), capacity_(world_ ? capacity : 0),
         data_(new Storage[capacity_]), entities_(new uint16_t[capacity_]),
         sparse_(new uint16_t[world.capacity()]) {
       for(uint16_t i = 0; i < world.capacity(); ++i) sparse_[i] = UINT16_MAX;
@@ -164,10 +178,6 @@ namespace sdk {
     const void *get_entity(uint16_t entity) const override {
       const uint16_t index = sparse_[entity];
       return index == UINT16_MAX ? nullptr : at(index);
-    }
-    static uint16_t checked_capacity(const World &world, uint16_t capacity) {
-      if(capacity > world.capacity()) throw std::invalid_argument("component capacity exceeds entity budget");
-      return capacity;
     }
     T *at(uint16_t index) { return std::launder(reinterpret_cast<T *>(data_[index].bytes)); }
     const T *at(uint16_t index) const { return std::launder(reinterpret_cast<const T *>(data_[index].bytes)); }

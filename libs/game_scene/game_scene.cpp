@@ -34,10 +34,10 @@
 #include "game_scene.hpp"
 #include "motion_interpolation.hpp"
 #include "project_assets.hpp"
+#include "project_path.hpp"
 #include "map_compositor.hpp"
 #include "native_map_association.hpp"
 #include "vfx.hpp"
-#include "map_solidity.hpp"
 #include "scene_text.hpp"
 #include "sprite_preloads.hpp"
 #include "sprite_render.hpp"
@@ -89,17 +89,12 @@ namespace sdk {
 #endif
     }
 
-    bool inside(const fs::path &root, const fs::path &absolute) {
-      const auto relative = absolute.lexically_relative(root);
-      return !relative.empty() && *relative.begin() != "..";
-    }
-
     fs::path project_root() {
       const auto cwd = fs::canonical(fs::current_path());
       const auto exe = executable_directory();
       const bool working_project = fs::exists(cwd / manifest);
       // Editor Play/Dev runs a project-local executable with the authored files as cwd.
-      if(working_project && !exe.empty() && inside(cwd, exe)) return cwd;
+      if(working_project && !exe.empty() && path_inside(cwd, exe)) return cwd;
       if(!exe.empty() && fs::exists(exe / "data" / manifest)) return fs::canonical(exe / "data");
       if(working_project) return cwd;
       throw FileError(manifest, "Open a project folder or keep data/ beside the game executable.");
@@ -137,11 +132,11 @@ namespace sdk {
       };
       std::array<Neighbor, 4> neighbors;
 
-      bool tile_has_property(blit::Point cell, std::string_view property) const {
-        return native_map && native_map->tile_has_property(cell, property);
+      bool tile_has_property(blit::Point cell, uint32_t bit) const {
+        return native_map && native_map->tile_has_property(cell, bit);
       }
 
-      bool tile_is_solid(blit::Point cell) const { return tile_has_property(cell, "solid"); }
+      bool tile_is_solid(blit::Point cell) const { return tile_has_property(cell, NativeMapData::solid_property_bit); }
 
       std::string_view scene_text(std::string_view path) {
         auto source = assets->text(path, 1024 * 1024);
@@ -150,7 +145,7 @@ namespace sdk {
         return *map_sources.back();
       }
 
-      void load_map(const fs::path &root, const char *scene, Art *image_cache = nullptr, const SceneDocument *document = nullptr) {
+      void load_map(const char *scene, Art *image_cache = nullptr, const SceneDocument *document = nullptr) {
         std::unique_ptr<SceneDocument> parsed;
         if(!document) {
           parsed = std::make_unique<SceneDocument>(source_limits);
@@ -174,11 +169,10 @@ namespace sdk {
         has_solidity = (solid != native_map->properties.end() && solid->second.any()) ||
           std::any_of(native_map->solid_overrides.begin(), native_map->solid_overrides.end(), [](const auto &entry) { return entry.second; });
         const auto sidecar = name + ".json";
-        if(!image_cache && fs::exists(assets->path(sidecar))) load_neighbors(root, scene, *assets->json(sidecar), sidecar);
+        if(!image_cache && fs::exists(assets->path(sidecar))) load_neighbors(scene, *assets->json(sidecar), sidecar);
       }
 
-      void load_neighbors(const fs::path &root, std::string_view scene, const nlohmann::json &association,
-                          std::string_view sidecar) {
+      void load_neighbors(std::string_view scene, const nlohmann::json &association, std::string_view sidecar) {
         const auto connections = association.find("connections");
         if(connections == association.end()) return;
         if(!connections->is_object()) throw FileError(sidecar, "Expected connections keyed by north, south, west or east.");
@@ -206,7 +200,7 @@ namespace sdk {
             offset = field->get<int>();
           }
           neighbor.art = std::make_unique<Art>(assets, source_limits);
-          neighbor.art->load_map(root, neighbor.scene.c_str(), this);
+          neighbor.art->load_map(neighbor.scene.c_str(), this);
           if(!neighbor.art->map) throw FileError(sidecar, "Connected scene needs a tilemap.");
           if(neighbor.art->map->infinite || neighbor.art->map->projection.kind != blit::MapProjectionKind::Orthogonal ||
              neighbor.art->map->bounds.x || neighbor.art->map->bounds.y || neighbor.art->map->projection.origin.x || neighbor.art->map->projection.origin.y)
@@ -223,77 +217,50 @@ namespace sdk {
         }
       }
 
-      const SpriteAsset &sprite(const fs::path &, std::string_view stem) {
+      const SpriteAsset &sprite(std::string_view stem) {
         if(const auto it = sprites.find(stem); it != sprites.end()) return *it->second;
         auto resource = assets->sprite(stem);
         return *sprites.emplace(std::string(stem), std::move(resource)).first->second;
       }
 
       void load_sprite_preloads(const std::vector<std::string> &preloads) {
-        for(const auto &stem : preloads) sprite(assets->root(), stem);
+        for(const auto &stem : preloads) sprite(stem);
       }
 
-      void load_sprites(const fs::path &root, const SceneDocument &doc) {
-        // Stage actual selections, not isolated lines: an instance can inherit the
+      void load_sprites(const SceneDocument &doc) {
+        // Stage effective selections, not isolated lines: an instance can inherit the
         // asset but override its clip. Unplaced prefabs must also be ready to spawn.
-        struct Selection { std::string_view asset, clip; };
         const auto &type = *component_info<Sprite>();
-        auto resolve = [&](const SceneObject &object, Selection selected) {
-          for(auto c = object.first_component; c != scene_end; c = doc.component(c).next) {
-            const auto &component = doc.component(c);
-            if(component.type != type.id) continue;
-            for(auto f = component.first_field; f != scene_end; f = doc.field(f).next) {
-              const auto &field = doc.field(f);
-              switch(type.fields[field.field].offset) {
-                case offsetof(Sprite, asset): selected.asset = field.value; break;
-                case offsetof(Sprite, clip): selected.clip = field.value; break;
-              }
+        for(const auto &object : doc.objects()) {
+          std::string_view asset, clip;
+          doc.for_each_field(object, type.id, [&](const SceneObject &, const SceneField &field) {
+            switch(type.fields[field.field].offset) {
+              case offsetof(Sprite, asset): asset = field.value; break;
+              case offsetof(Sprite, clip): clip = field.value; break;
             }
-          }
-          if(!selected.asset.empty()) {
-            const auto &clips = sprite(root, selected.asset).clips.clips;
-            if(!selected.clip.empty() && clips.find(selected.clip) == clips.end())
-              throw FileError(doc.sources()[object.source].path, "Unknown clip '" + std::string(selected.clip) +
-                              "' for sprite '" + std::string(selected.asset) + "'.", object.line);
-          }
-          return selected;
-        };
-        std::map<std::string_view, Selection> prefabs;
-        for(const auto &object : doc.objects())
-          if(object.prefab) prefabs.emplace(object.key, resolve(object, {}));
-        for(const auto &object : doc.objects())
-          if(!object.prefab) resolve(object, !doc.snapshot() && *object.base ? prefabs.at(object.base) : Selection{});
+          });
+          if(asset.empty()) continue;
+          const auto &clips = sprite(asset).clips.clips;
+          if(!clip.empty() && clips.find(clip) == clips.end())
+            throw FileError(doc.sources()[object.source].path, "Unknown clip '" + std::string(clip) +
+                            "' for sprite '" + std::string(asset) + "'.", object.line);
+        }
       }
 
       void load_effects(const SceneDocument &doc) {
-        const auto load_type = [&](const ComponentInfo &type) {
-          const auto resolve = [&](const SceneObject &object, std::string_view selected) {
-            for(auto c = object.first_component; c != scene_end; c = doc.component(c).next) {
-              const auto &component = doc.component(c);
-              if(component.type != type.id) continue;
-              for(auto f = component.first_field; f != scene_end; f = doc.field(f).next) {
-                const auto &field = doc.field(f);
-                if(std::strcmp(type.fields[field.field].name, "asset") == 0) selected = field.value;
-              }
-            }
-            if(!selected.empty()) {
-              auto found = effects.find(selected);
-              if(found == effects.end()) {
-                std::string error;
-                auto asset = Vfx::prepare(selected, assets, error);
-                if(!asset) throw FileError(selected, error);
-                found = effects.emplace(std::string(selected), EffectAsset{std::move(asset)}).first;
-              }
-            }
-            return selected;
-          };
-          std::map<std::string_view, std::string_view> prefabs;
-          for(const auto &object : doc.objects()) if(object.prefab) prefabs.emplace(object.key, resolve(object, {}));
-          for(const auto &object : doc.objects()) if(!object.prefab)
-            resolve(object, !doc.snapshot() && *object.base ? prefabs.at(object.base) : std::string_view{});
-        };
-        load_type(*component_info<ParticleEmitter2D>());
-        load_type(*component_info<Vfx2D>());
+        for(const auto *type : {component_info<ParticleEmitter2D>(), component_info<Vfx2D>()}) {
+          for(const auto &object : doc.objects()) {
+            std::string_view selected;
+            doc.for_each_field(object, type->id, [&](const SceneObject &, const SceneField &field) {
+              if(std::strcmp(type->fields[field.field].name, "asset") == 0) selected = field.value;
+            });
+            if(selected.empty() || effects.find(selected) != effects.end()) continue;
+            std::string error;
+            auto asset = Vfx::prepare(selected, assets, error);
+            if(!asset) throw FileError(selected, error);
+            effects.emplace(std::string(selected), EffectAsset{std::move(asset)});
+          }
+        }
       }
 
       size_t memory_size() const {
@@ -407,17 +374,7 @@ namespace sdk {
           std::snprintf(message, sizeof(message), "No %s entity named '%s' (match the destination Name).", role, name);
           return detail::scene_error(error, doc.sources().front().path, 0, message);
         }
-        const auto id = component_info<Transform2D>()->id;
-        const auto has_transform = [&](const SceneObject &placement) {
-          for(auto c = placement.first_component; c != scene_end; c = doc.component(c).next)
-            if(doc.component(c).type == id) return true;
-          return false;
-        };
-        if(has_transform(*object)) return true;
-        if(*object->base) {
-          for(const auto &base : doc.objects())
-            if(base.prefab && std::strcmp(base.key, object->base) == 0 && has_transform(base)) return true;
-        }
+        if(doc.has_component(*object, component_info<Transform2D>()->id)) return true;
         std::snprintf(message, sizeof(message), "The %s entity '%s' needs Transform2D.", role, name);
         return detail::scene_error(error, doc.sources()[object->source].path, object->line, message);
       }
@@ -565,33 +522,17 @@ namespace sdk {
         if(object.prefab) continue;
         for(const auto *type : {component_info<ParticleEmitter2D>(), component_info<Vfx2D>()}) {
           std::string_view path;
-          bool has_transform = false;
-          Transform2D position;
           bool enabled = true;
-          const auto apply = [&](const SceneObject &value) {
-            for(auto c = value.first_component; c != scene_end; c = doc.component(c).next) {
-              const auto &component = doc.component(c);
-              if(component.type == component_info<Transform2D>()->id) {
-                has_transform = true;
-                for(auto f = component.first_field; f != scene_end; f = doc.field(f).next) {
-                  const auto &field = doc.field(f);
-                  const auto offset = component_info<Transform2D>()->fields[field.field].offset;
-                  if(offset == offsetof(Transform2D, x)) parse_value(FieldType::Float, field.value, &position.x);
-                  else if(offset == offsetof(Transform2D, y)) parse_value(FieldType::Float, field.value, &position.y);
-                }
-              }
-              if(component.type != type->id) continue;
-              for(auto f = component.first_field; f != scene_end; f = doc.field(f).next) {
-                const auto &field = doc.field(f);
-                if(std::strcmp(type->fields[field.field].name, "asset") == 0) path = field.value;
-                else if(std::strcmp(type->fields[field.field].name, "emitting") == 0 || std::strcmp(type->fields[field.field].name, "playing") == 0)
-                  parse_value(FieldType::Bool, field.value, &enabled);
-              }
-            }
-          };
-          if(!doc.snapshot() && *object.base)
-            for(const auto &base : doc.objects()) if(base.prefab && std::strcmp(base.key, object.base) == 0) { apply(base); break; }
-          apply(object);
+          doc.for_each_field(object, type->id, [&](const SceneObject &, const SceneField &field) {
+            const std::string_view name = type->fields[field.field].name;
+            if(name == "asset") path = field.value;
+            else if(name == "emitting" || name == "playing") parse_value(FieldType::Bool, field.value, &enabled);
+          });
+          Transform2D position;
+          bool has_transform = false;
+          // The reader already validated every field, so decoding cannot fail here.
+          SceneError ignored;
+          doc.decode(object, position, has_transform, ignored);
           if(!path.empty()) {
             if(!has_transform) throw FileError(doc.sources()[object.source].path, "Authored effects require Transform2D on the same entity.", object.line);
             blit::MapProjectionPoint origin(position.x, position.y);
@@ -729,9 +670,9 @@ namespace sdk {
     std::shared_ptr<Art> prepare_art(const SceneDocument &doc, const SceneDocument *catalogue = nullptr) {
       auto art = std::make_shared<Art>(assets, limits_for(owner.world.capacity(), owner.load_hooks_.three_d));
       const std::string_view scene = doc.snapshot() ? doc.snapshot_source() : doc.sources().front().path;
-      if(!scene.empty()) art->load_map(root, std::string(scene).c_str(), nullptr, catalogue ? catalogue : &doc);
-      if(catalogue && !catalogue->sources().empty()) art->load_sprites(root, *catalogue);
-      art->load_sprites(root, doc);
+      if(!scene.empty()) art->load_map(std::string(scene).c_str(), nullptr, catalogue ? catalogue : &doc);
+      if(catalogue && !catalogue->sources().empty()) art->load_sprites(*catalogue);
+      art->load_sprites(doc);
       if(catalogue && !catalogue->sources().empty()) art->load_effects(*catalogue);
       art->load_effects(doc);
       if(!scene.empty()) {
@@ -741,6 +682,7 @@ namespace sdk {
       SceneError ui_error;
       if(!art->screen_ui.load(doc, catalogue, *assets, ui_error))
         throw FileError(ui_error.file, ui_error.message, ui_error.line);
+      art->screen_ui.reserve(owner.world.capacity());
       return art;
     }
 
@@ -1160,10 +1102,18 @@ namespace sdk {
     return count;
   }
 
-  bool GameScene::tile_has_property(blit::Point cell, std::string_view name) const {
+  uint32_t GameScene::tile_property_bit(std::string_view name) const {
+    if(!player_ || !player_->active || !player_->active->native_map) return 0;
+    return player_->active->native_map->tile_property_bit(name);
+  }
+
+  bool GameScene::tile_has_property(blit::Point cell, uint32_t bit) const {
     if(!player_ || !player_->active || !player_->active->map) return false;
-    const auto &art = *player_->active;
-    return art.tile_has_property(cell, name);
+    return player_->active->tile_has_property(cell, bit);
+  }
+
+  bool GameScene::tile_has_property(blit::Point cell, std::string_view name) const {
+    return tile_has_property(cell, tile_property_bit(name));
   }
 
   TileMoveResult GameScene::move_against_tiles(Transform2D &position, const BoxCollider2D &shape,
@@ -1177,8 +1127,9 @@ namespace sdk {
     const float origin_x = float(double(bounds.x) * size.w), origin_y = float(double(bounds.y) * size.h);
     local.x -= origin_x;
     local.y -= origin_y;
+    const uint32_t bit = art.native_map->tile_property_bit(property);
     const auto result = sdk::move_against_tiles(local, shape, delta, bounds.w, bounds.h, size,
-      [&](blit::Point cell) { return art.tile_has_property({cell.x + bounds.x, cell.y + bounds.y}, property); }, block_edges && !map.infinite);
+      [&](blit::Point cell) { return art.tile_has_property({cell.x + bounds.x, cell.y + bounds.y}, bit); }, block_edges && !map.infinite);
     position.x = local.x + origin_x;
     position.y = local.y + origin_y;
     return result;
@@ -1293,16 +1244,9 @@ namespace sdk {
     const auto &pointer = blit::pointer;
     input.pointer_active = pointer.active;
     input.pointer_down = pointer.down;
+    input.pointer_pressed = pointer.pressed;
     input.pointer_x = int(std::floor(pointer.position.x));
     input.pointer_y = int(std::floor(pointer.position.y));
-    if(pointer.active && pointer.pressed && pointer.released && !pointer.down) {
-      // A press and release within one frame still needs the press edge first.
-      auto press = input;
-      press.pointer_down = true;
-      press.dx = press.dy = 0;
-      press.accept = press.menu = false;
-      update_ui(press);
-    }
     return update_ui(input);
   }
 

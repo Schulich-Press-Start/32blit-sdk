@@ -502,14 +502,14 @@ namespace {
     published_body_matches_simulation(runtime, hero);
     auto *rigid_body = runtime.world.get<sdk::RigidBody3D>(hero);
     CHECK(rigid_body);
-    rigid_body->mode = 1; // A live edit must not let Motion3D move a dynamic collider.
+    rigid_body->mode = sdk::PhysicsMode3D::Dynamic; // A live edit must not let Motion3D move a dynamic collider.
     runtime.time += 10;
     runtime.scene.update(runtime.time);
     CHECK(runtime.scene.stats().last_update_steps == 0);
     CHECK(near(runtime.hero().x, .6f));
     CHECK(near(body_state(runtime, hero).pose.position.y, moving.pose.position.y));
     CHECK(near(body_state(runtime, hero).velocity.y, moving.velocity.y));
-    rigid_body->mode = 2;
+    rigid_body->mode = sdk::PhysicsMode3D::Kinematic;
     runtime.world.get<sdk::Motion3D>(hero)->enabled = false;
     runtime.step(10);
     CHECK(near(runtime.hero().x, .6f));
@@ -674,7 +674,7 @@ namespace {
     published_body_matches_simulation(runtime, hero);
     auto *joint = runtime.world.get<sdk::Joint3D>(runtime.world.find("tether"));
     CHECK(joint);
-    joint->kind = 1;
+    joint->kind = sdk::PhysicsJointKind3D::Point;
     joint->anchor_a_y = -1;
     runtime.step(150);
     CHECK(near(runtime.hero().y, 2, .08f));
@@ -1193,9 +1193,9 @@ namespace {
     const auto saved=frame.capture(runtime.scene);mesh->cast_shadows=false;light->shadow_opacity=.1f;
     CHECK(runtime.scenes.restore({snapshot,size_t(length)},runtime.error));CHECK(frame.capture(runtime.scene)==saved);
     light=runtime.world.get<sdk::Light3D>(runtime.world.find("sun"));
-    light->kind=1;sdk::Error3D failure;
+    light->kind=sdk::LightKind3D::Point;sdk::Error3D failure;
     CHECK(!runtime.scene.render(frame.surface,failure));CHECK(failure==sdk::Error3D::InvalidLight);
-    CHECK(std::equal(saved.begin(),saved.end(),frame.storage.begin()+Frame::guards));light->kind=0;
+    CHECK(std::equal(saved.begin(),saved.end(),frame.storage.begin()+Frame::guards));light->kind=sdk::LightKind3D::Directional;
     CHECK(frame.capture(runtime.scene)==saved);
     auto bad=source;const auto location=bad.find("Light3D cast_shadows=true");
     bad.insert(location+std::strlen("Light3D")," kind=1");runtime.project.put("bad_shadow.scene",bad);

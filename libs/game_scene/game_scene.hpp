@@ -148,9 +148,23 @@ namespace sdk {
     /// Native logical cells and projection metadata; borrowed until scene replacement.
     const blit::Map *tilemap() const noexcept;
     blit::Size map_cell_size() const;
+    /// @brief Test a tile property by name.
     /// True if any layer's base atlas cell has the property, except a per-cell solid override wins for "solid".
     /// Outside the map is false; an empty in-bounds cell can be explicitly solid.
+    /// @param cell Map cell.
+    /// @param name Tileset property name, such as "solid".
+    /// @return true when the cell has the property.
     bool tile_has_property(blit::Point cell, std::string_view name) const;
+    /// @brief Look up a property's bit once, for loops that test many cells.
+    /// The bit stays valid until the next scene load.
+    /// @param name Tileset property name, such as "solid".
+    /// @return A single-bit mask, or 0 when the current map declares no such property.
+    uint32_t tile_property_bit(std::string_view name) const;
+    /// @brief Test a tile property by the bit tile_property_bit returned; same rules as the name form.
+    /// @param cell Map cell.
+    /// @param bit Property bit from tile_property_bit for the current scene.
+    /// @return true when the cell has the property.
+    bool tile_has_property(blit::Point cell, uint32_t bit) const;
 
     /// Sweep x then y against the named tile property on any layer. Map edges block by default.
     /// The "solid" property respects per-cell overrides.

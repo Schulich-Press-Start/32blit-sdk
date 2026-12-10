@@ -142,12 +142,14 @@ inline uint16_t read_scene_metadata(nlohmann::json &registry, SceneMetadataTypes
 
 // Keep the entity/source caps, but allow every registered component and field
 // on each object. Host authoring must not inherit the small 2D field budget.
+// These worst-case budgets are megabytes, so they cap growth without reserving it.
 inline sdk::SceneLimits scene_authoring_limits(const sdk::ComponentInfo *types, uint16_t count) {
     sdk::SceneLimits limits{};
     uint32_t field_count = 0;
     for(uint16_t i = 0; i < count; ++i) field_count += types[i].field_count;
     limits.components = std::max(limits.components, limits.objects * count);
     limits.fields = std::max(limits.fields, limits.objects * field_count);
+    limits.reserve = false;
     return limits;
 }
 }

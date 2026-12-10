@@ -1,5 +1,8 @@
 #include "scene_rename.hpp"
+#include "project_file_publication.hpp"
+#include "project_paths.hpp"
 #include "scene_text.hpp"
+#include <memory>
 
 #include <algorithm>
 #include <atomic>
@@ -15,27 +18,15 @@ namespace editor {
     constexpr size_t scene_file_limit = 1024 * 1024;
 
     fs::path project_file(const fs::path &root, std::string_view relative) {
-      if(relative.size() >= sdk::scene_path_size || !sdk::valid_project_relative_path(relative))
-        throw std::runtime_error("Invalid project-relative scene path: " + std::string(relative));
       const auto requested = root / fs::u8path(relative);
-      std::error_code error;
-      const auto resolved = fs::canonical(requested, error);
-      const auto inside = resolved.lexically_relative(root);
-      if(error || inside.empty() || *inside.begin() == ".." || resolved != requested ||
-         !fs::is_regular_file(resolved, error) || error)
+      if(relative.size() >= sdk::scene_path_size || resolve_project_file(root, fs::u8path(relative), true) != requested)
         throw std::runtime_error("Cannot rename through a missing, non-regular or aliased scene file: " + std::string(relative));
-      return resolved;
+      return requested;
     }
 
     std::string read_bytes(const fs::path &path) {
-      std::ifstream input(path, std::ios::binary | std::ios::ate);
-      const auto size = input.tellg();
-      if(size < 0 || size > static_cast<std::streamoff>(scene_file_limit))
-        throw std::runtime_error("Cannot read scene (maximum 1 MiB): " + path.u8string());
-      std::string text(static_cast<size_t>(size), '\0');
-      input.seekg(0);
-      if(!input.read(text.data(), static_cast<std::streamsize>(text.size())))
-        throw std::runtime_error("Cannot read scene: " + path.u8string());
+      std::string text;
+      if(!read_file_limited(path, scene_file_limit, text)) throw std::runtime_error("Cannot read scene (maximum 1 MiB): " + path.u8string());
       return text;
     }
 
@@ -228,16 +219,8 @@ namespace editor {
       }
     }
 
-    void write_bytes(const fs::path &path, const std::string &text) {
-      std::ofstream output(path, std::ios::binary | std::ios::trunc);
-      if(!output || !output.write(text.data(), static_cast<std::streamsize>(text.size())) || !output.flush())
-        throw std::runtime_error("Cannot stage scene rename: " + path.u8string());
-      output.close();
-      if(output.fail()) throw std::runtime_error("Cannot finish scene rename file: " + path.u8string());
-    }
-
     void remove_temporary(const fs::path &path, std::error_code &error) noexcept {
-      // Windows refuses to delete a read-only file, including a staged copy.
+      // Windows refuses to delete a read-only file, such as the backup of a read-only scene.
       std::error_code ignored;
       if(fs::is_regular_file(fs::symlink_status(path, ignored)))
         fs::permissions(path, fs::perms::owner_write, fs::perm_options::add, ignored);
@@ -347,7 +330,8 @@ namespace editor {
     const auto project = fs::canonical(root);
     struct Pending {
       const SceneRenameFile *change;
-      fs::path file, stage, backup;
+      fs::path file, backup;
+      std::unique_ptr<StagedFile> stage;
       bool moved = false, published = false;
     };
     std::vector<Pending> pending;
@@ -359,20 +343,18 @@ namespace editor {
         if(fs::equivalent(previous.file, path)) throw std::runtime_error("Duplicate scene rename file: " + change.path);
       if(read_bytes(path) != (undo ? change.after : change.before))
         throw std::runtime_error("Scene changed on disk: " + change.path + ". Reload before " + (undo ? "undoing" : "applying") + " this rename.");
-      pending.push_back({&change, path, unused_sibling(path, ".tmp"), unused_sibling(path, ".bak")});
+      pending.push_back({&change, path, unused_sibling(path, ".bak")});
     }
     try {
-      for(auto &file : pending) {
-        write_bytes(file.stage, undo ? file.change->before : file.change->after);
-        fs::permissions(file.stage, fs::status(file.file).permissions());
-      }
+      for(auto &file : pending)
+        file.stage = std::make_unique<StagedFile>(file.file, undo ? file.change->before : file.change->after);
       for(auto &file : pending) {
         if(project_file(project, file.change->path) != file.file ||
            read_bytes(file.file) != (undo ? file.change->after : file.change->before))
           throw std::runtime_error("Scene changed during rename: " + file.change->path);
         fs::rename(file.file, file.backup);
         file.moved = true;
-        fs::rename(file.stage, file.file);
+        file.stage->publish();
         file.published = true;
       }
     } catch(const std::exception &error) {
@@ -394,8 +376,7 @@ namespace editor {
         if(rollback_error)
           message += "\nCould not restore " + file->change->path + ": " + rollback_error.message() +
                      ". Original bytes remain at " + file->backup.u8string();
-        std::error_code cleanup_error;
-        remove_temporary(file->stage, cleanup_error);
+        file->stage.reset();
       }
       throw std::runtime_error(message);
     }

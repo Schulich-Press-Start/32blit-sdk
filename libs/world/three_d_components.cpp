@@ -17,6 +17,18 @@ namespace sdk::detail {
     static constexpr FieldChoice values[] = {{0, "Nearest"}, {1, "PixelArt"}};
     static constexpr uint8_t count = 2;
   };
+  template<> struct field_choices_of<LightKind3D> {
+    static constexpr FieldChoice values[] = {{0, "Directional"}, {1, "Point"}};
+    static constexpr uint8_t count = 2;
+  };
+  template<> struct field_choices_of<BillboardMode3D> {
+    static constexpr FieldChoice values[] = {{0, "Fixed"}, {1, "AxialY"}, {2, "Camera"}};
+    static constexpr uint8_t count = 3;
+  };
+  template<> struct field_choices_of<BillboardBlend3D> {
+    static constexpr FieldChoice values[] = {{0, "Cutout"}, {1, "Alpha"}};
+    static constexpr uint8_t count = 2;
+  };
 }
 
 namespace sdk {
@@ -36,13 +48,13 @@ namespace sdk {
     }
 
     const char *billboard_parameters(float width, float height, float pivot_x, float pivot_y,
-                                    uint32_t mode, uint32_t opacity, uint32_t blend, uint32_t cutoff) noexcept {
+                                    BillboardMode3D mode, uint32_t opacity, BillboardBlend3D blend, uint32_t cutoff) noexcept {
       if(!bounded(width) || !bounded(height) || width <= 0 || height <= 0)
         return "Billboard dimensions must be finite, positive and at most 1000000 metres.";
       if(!std::isfinite(pivot_x) || !std::isfinite(pivot_y) || pivot_x < 0 || pivot_x > 1 || pivot_y < 0 || pivot_y > 1)
         return "Billboard pivots must be finite and within [0,1].";
-      if(mode > 2) return "Billboard mode must be 0 (fixed), 1 (upright) or 2 (camera-facing).";
-      if(opacity > 255 || cutoff > 255 || blend > 1)
+      if(mode > BillboardMode3D::Camera) return "Billboard mode must be 0 (fixed), 1 (upright) or 2 (camera-facing).";
+      if(opacity > 255 || cutoff > 255 || blend > BillboardBlend3D::Alpha)
         return "Billboard opacity/cutoff must be 0..255 and blend 0 (cutout) or 1 (alpha).";
       return nullptr;
     }
@@ -107,14 +119,14 @@ namespace sdk {
   }
 
   const char *validate_light3d(const Light3D &value) noexcept {
-    if(value.kind > 1) return "Light3D kind must be 0 (directional) or 1 (point).";
+    if(value.kind > LightKind3D::Point) return "Light3D kind must be 0 (directional) or 1 (point).";
     if(value.r > 255 || value.g > 255 || value.b > 255)
       return "Light3D RGB channels must be integers between 0 and 255.";
     if(!std::isfinite(value.intensity) || value.intensity < 0 || value.intensity > 1000)
       return "Light3D intensity must be finite and between 0 and 1000.";
     if(!std::isfinite(value.range) || value.range <= 0 || value.range > 1000000)
       return "Light3D range must be finite, positive and at most 1000000 metres.";
-    if(value.cast_shadows && value.kind != 0)
+    if(value.cast_shadows && value.kind != LightKind3D::Directional)
       return "Light3D point-light shadows are unsupported; only directional kind 0 can cast onto a ground plane.";
     if(!bounded(value.shadow_plane_y))
       return "Light3D shadow_plane_y must be finite and within +/-1000000 metres.";
@@ -136,7 +148,7 @@ namespace sdk {
       return "Sprite3D asset must be an empty or project-relative sprite descriptor stem.";
     if(!std::memchr(value.clip, 0, sizeof(value.clip))) return "Sprite3D clip must fit its string field.";
     if(value.r > 255 || value.g > 255 || value.b > 255) return "Sprite3D RGB channels must be 0..255.";
-    if(value.filter > 1) return "Sprite3D filter must be 0 (nearest) or 1 (pixel-art).";
+    if(value.filter > TextureFilter3D::PixelArt) return "Sprite3D filter must be 0 (nearest) or 1 (pixel-art).";
     if(!std::isfinite(value.clip_bottom) || value.clip_bottom < 0 || value.clip_bottom > 1)
       return "Sprite3D clip_bottom must be finite and within [0,1].";
     return billboard_parameters(value.width, value.height, value.pivot_x, value.pivot_y,

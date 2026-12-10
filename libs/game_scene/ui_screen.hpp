@@ -35,15 +35,18 @@ namespace sdk {
     void reset_focus();
     std::string_view focused_id() const;
 
-    /// Supply pressed edges. The sign of dx/dy selects a direction; horizontal wins if both are set.
-    /// Takes at most one step before accepting. Returns the activated button ID, or an empty view.
-    /// The view is valid until the next successful load or this screen's destruction.
-    std::string_view update(int dx, int dy, bool accept);
-
     /// Pointer coordinates are layout pixels, not centered destination coordinates.
     /// A captured press activates only on its first release over the same button.
     /// Leaving the button while held cancels activation, even after re-entering.
     UiPointerResult pointer(int x, int y, bool down);
+    /// @brief Move focus and accept with pressed edges.
+    /// The sign of dx/dy selects a direction; horizontal wins if both are set.
+    /// Takes at most one step before accepting.
+    /// @param dx Horizontal step direction, or 0.
+    /// @param dy Vertical step direction, or 0.
+    /// @param accept true to activate the focused button after any step.
+    /// @return The activated button ID (valid until the next successful load or destruction)
+    ///   and whether focus changed.
     UiPointerResult navigate(int dx, int dy, bool accept);
 
     /// Draw the centered, unscaled layout inside the destination's bounds and clip.

@@ -11,9 +11,12 @@ const char *error_text(PhysicsError3D) noexcept;
 struct PhysicsBody3D { Handle3D value{}; explicit operator bool() const noexcept { return bool(value); } };
 struct PhysicsConstraint3D { Handle3D value{}; explicit operator bool() const noexcept { return bool(value); } };
 struct PhysicsRope3D { Handle3D value{}; explicit operator bool() const noexcept { return bool(value); } };
-enum class PhysicsMode3D : uint8_t { Static, Dynamic, Kinematic };
-enum class PhysicsShape3D : uint8_t { Box, Sphere, Capsule, Cylinder, Convex };
-enum class PhysicsJointKind3D : uint8_t { Distance, Point };
+/// @brief How a body moves. uint32_t storage so RigidBody3D can register it as a scene field.
+enum class PhysicsMode3D : uint32_t { Static, Dynamic, Kinematic };
+/// @brief Collider shape: full-size box, sphere, Y capsule, polygonal Y cylinder, or convex mesh.
+enum class PhysicsShape3D : uint32_t { Box, Sphere, Capsule, Cylinder, Convex };
+/// @brief Joint3D constraint: fixed distance, or scalar point.
+enum class PhysicsJointKind3D : uint32_t { Distance, Point };
 struct PhysicsPose3D {
   Vec3D position{};
   float rotation_x=0, rotation_y=0, rotation_z=0, rotation_w=1;

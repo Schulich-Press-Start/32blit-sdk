@@ -150,10 +150,6 @@ namespace sdk {
     return state_->layout.widgets[state_->focus].id;
   }
 
-  std::string_view UiScreen::update(int dx, int dy, bool accept) {
-    return navigate(dx, dy, accept).activated;
-  }
-
   UiPointerResult UiScreen::navigate(int dx, int dy, bool accept) {
     if(!state_ || state_->focus == state_->layout.widgets.size()) return {};
     const auto before = state_->focus;

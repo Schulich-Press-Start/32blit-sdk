@@ -94,7 +94,7 @@ namespace {
         break;
       case Action::Facing:
         facing = (facing + 1) % 3;
-        if(auto *sprite = game.world.get<sdk::Sprite3D>(actors[0])) sprite->billboard = facing;
+        if(auto *sprite = game.world.get<sdk::Sprite3D>(actors[0])) sprite->billboard = sdk::BillboardMode3D(facing);
         last_action = facing == 0 ? "COURIER: FIXED" : facing == 1 ? "COURIER: AXIAL Y" : "COURIER: CAMERA";
         break;
       case Action::Reset:

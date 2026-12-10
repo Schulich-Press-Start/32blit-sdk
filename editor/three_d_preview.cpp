@@ -8,6 +8,7 @@
 #include "three_d_transform.hpp"
 #include "three_d_game_frame.hpp"
 #include "three_d_orientation.hpp"
+#include "project_file_publication.hpp"
 #include "toolbar.hpp"
 #include "numeric_field.hpp"
 #include <cstring>
@@ -33,18 +34,9 @@ namespace editor {
   namespace fs = std::filesystem;
   namespace {
     constexpr float pi = 3.14159265358979323846f;
-    using V = sdk::Vec3D;
-    V add(V a, V b) { return {a.x+b.x,a.y+b.y,a.z+b.z}; }
-    V sub(V a, V b) { return {a.x-b.x,a.y-b.y,a.z-b.z}; }
-    V mul(V a, float s) { return {a.x*s,a.y*s,a.z*s}; }
-    float dot(V a, V b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
-    V cross(V a, V b) { return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x}; }
+    using namespace view3d;
+    using V = Vec;
     float length(V a) { return std::sqrt(dot(a,a)); }
-    V unit(V a) { const float n=length(a); return n>0 ? mul(a,1/n) : V{0,0,1}; }
-    V rotate(V p, const sdk::Transform3D &t) {
-      const V q{t.rotation_x,t.rotation_y,t.rotation_z};
-      return add(p, mul(add(mul(cross(q,p),t.rotation_w),cross(q,cross(q,p))),2));
-    }
     V world(V p, const sdk::Affine3D &t) {return sdk::affine3d_point(t,p);}
     const sdk::ComponentInfo *type_named(const sdk::SceneDocument &doc, std::string_view name) {
       for(uint16_t i=0; const auto *type=doc.type(i); ++i) if(name==type->name) return type;
@@ -254,9 +246,6 @@ namespace editor {
       uint32_t screen_ui_selected=sdk::scene_end;
       int screen_ui_width=0,screen_ui_height=0;
     };
-    bool suffix(std::string_view value, std::string_view ending) {
-      return value.size()>=ending.size() && value.substr(value.size()-ending.size())==ending;
-    }
     void property_label(const char *label,float trailing_width=0.0f) {
       ImGui::TextUnformatted(label);
       ImGui::SetNextItemWidth(trailing_width>0.0f?-trailing_width:-std::numeric_limits<float>::min());
@@ -282,8 +271,8 @@ namespace editor {
       if(numeric_pair<float>("##size width","##size height",sdk::FieldType::Float,dimensions,.02f,0)) {value.width=dimensions[0];value.height=dimensions[1];changed=true;}
       float pivot[]{value.pivot_x,value.pivot_y};property_label("Pivot XY");
       if(numeric_pair<float>("##pivot x","##pivot y",sdk::FieldType::Float,pivot,.01f,0,1)) {value.pivot_x=pivot[0];value.pivot_y=pivot[1];changed=true;}
-      int mode=int(value.billboard);property_label("Facing");if(ImGui::Combo("##facing",&mode,"Fixed\0Upright billboard\0Camera billboard\0")) {value.billboard=uint32_t(mode);changed=true;}
-      int blend=int(value.blend);property_label("Transparency");if(ImGui::Combo("##blend",&blend,"Cutout\0Alpha blend\0")) {value.blend=uint32_t(blend);changed=true;}
+      int mode=int(value.billboard);property_label("Facing");if(ImGui::Combo("##facing",&mode,"Fixed\0Upright billboard\0Camera billboard\0")) {value.billboard=decltype(value.billboard)(mode);changed=true;}
+      int blend=int(value.blend);property_label("Transparency");if(ImGui::Combo("##blend",&blend,"Cutout\0Alpha blend\0")) {value.blend=decltype(value.blend)(blend);changed=true;}
       uint32_t opacity=value.opacity;property_label("Opacity");if(numeric_edit<uint32_t>("##opacity",sdk::FieldType::UInt32,value.opacity,opacity,-1.0f,1.0f,0,255)) {value.opacity=opacity;changed=true;}
       int cutoff=int(value.alpha_cutoff);property_label("Alpha cutoff");if(slider_field("##cutoff",cutoff,0,255)) {value.alpha_cutoff=uint32_t(cutoff);changed=true;}
       changed|=ImGui::Checkbox("Visible",&value.visible);changed|=ImGui::Checkbox("Lit",&value.lit);return changed;
@@ -333,10 +322,10 @@ namespace editor {
         }
         if(!it->is_regular_file(error)) continue;
         const auto name=it->path().lexically_relative(root).generic_u8string();
-        if(suffix(name,".mesh.json")) mesh_choices.push_back(name);
-        else if(suffix(name,".material.json")) material_choices.push_back(name);
-        else if(suffix(name,".sprite.json")) sprite_choices.push_back(name.substr(0,name.size()-12));
-        else if(suffix(name,".ui.json")) ui_choices.push_back(name);
+        if(project_file_has_suffix(name,".mesh.json")) mesh_choices.push_back(name);
+        else if(project_file_has_suffix(name,".material.json")) material_choices.push_back(name);
+        else if(project_file_has_suffix(name,".sprite.json")) sprite_choices.push_back(name.substr(0,name.size()-12));
+        else if(project_file_has_suffix(name,".ui.json")) ui_choices.push_back(name);
       }
       std::sort(mesh_choices.begin(),mesh_choices.end());std::sort(material_choices.begin(),material_choices.end());
       std::sort(sprite_choices.begin(),sprite_choices.end());std::sort(ui_choices.begin(),ui_choices.end());
@@ -581,7 +570,7 @@ namespace editor {
         const bool pan=ImGui::IsMouseDown(ImGuiMouseButton_Middle) || ImGui::IsKeyDown(pan_key) || io.KeyShift;
         if(pan) {
           const auto camera=v.navigation.camera();
-          const V forward=unit(sub(camera.target,camera.position)),right=unit(cross(forward,camera.up)),up=cross(right,forward);
+          const auto basis=view3d::camera_basis(camera);const V right=basis.right,up=basis.up;
           const float scale=2*v.navigation.distance*std::tan(camera.fov_degrees*pi/360)/size.y;
           v.navigation.target=add(v.navigation.target,add(mul(right,-io.MouseDelta.x*scale),mul(up,io.MouseDelta.y*scale)));
           v.image_dirty=true;
@@ -611,14 +600,10 @@ namespace editor {
       if(!v.render_error.empty()) draw->AddText({top.x+8,top.y+8},IM_COL32(255,180,100,255),v.render_error.c_str());
       else if(v.show_screen_ui && !v.screen_ui_error.empty()) draw->AddText({top.x+8,top.y+8},IM_COL32(255,180,100,255),v.screen_ui_error.c_str());
       const auto selection_bounds=object_bounds(v,selected);
-      if(selected!=sdk::scene_end&&selection_bounds.valid) {
-        const auto camera=v.navigation.camera();const V forward=unit(sub(camera.target,camera.position)),right=unit(cross(forward,camera.up)),up=cross(right,forward);
-        const V p=sub(selection_bounds.center(),camera.position);const float depth=dot(p,forward),k=std::tan(camera.fov_degrees*pi/360);
-        if(depth>camera.near_plane) {
-          const ImVec2 center{top.x+size.x*(.5f+dot(p,right)/(2*depth*k*aspect)),top.y+size.y*(.5f-dot(p,up)/(2*depth*k))};
-          draw->PushClipRect(top,{top.x+size.x,top.y+size.y},true);
-          draw->AddCircle(center,8,IM_COL32(255,200,70,255),16,2);draw->PopClipRect();
-        }
+      ImVec2 selection_center;
+      if(selected!=sdk::scene_end&&selection_bounds.valid&&view3d::Projection(projection).project(selection_bounds.center(),selection_center)) {
+        draw->PushClipRect(top,{top.x+size.x,top.y+size.y},true);
+        draw->AddCircle(selection_center,8,IM_COL32(255,200,70,255),16,2);draw->PopClipRect();
       }
       draw->ChannelsMerge();
       return selected;
@@ -798,7 +783,7 @@ namespace editor {
           if(!scene_.edit_field(i,type->id,static_cast<uint8_t>(active-type->fields),&off,error)) return false;
         }
         c=sdk::Camera3D{};if(!apply(*type,fields_of(c))) return false;
-      } else {sdk::Light3D light;light.kind=kind==2?0:1;if(!apply(*type,fields_of(light))) return false;}
+      } else {sdk::Light3D light;light.kind=kind==2?sdk::LightKind3D::Directional:sdk::LightKind3D::Point;if(!apply(*type,fields_of(light))) return false;}
       const bool prepared=context.scene(view).prepare(scene_,context.assets,error,false);context.scene(view).finish(prepared);return prepared;
       } catch(const std::exception &exception) {
         std::snprintf(error.message,sizeof(error.message),"%s",exception.what());
@@ -1097,7 +1082,7 @@ namespace editor {
         for(const auto &mesh:context.mesh_choices) if(ImGui::Selectable(mesh.c_str(),view.selected_mesh==mesh)) view.selected_mesh=mesh;
         ImGui::EndCombo();
       }
-      ImGui::BeginDisabled(!suffix(view.selected_mesh,".mesh.json"));
+      ImGui::BeginDisabled(!project_file_has_suffix(view.selected_mesh,".mesh.json"));
       if(ImGui::Button("Add mesh at view target")) place_three_d(project,view.selected_mesh,0);
       ImGui::EndDisabled();
       if(ImGui::BeginCombo("Place sprite",view.selected_sprite.empty()?"Choose sprite asset":view.selected_sprite.c_str())) {

@@ -12,7 +12,21 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <new>
 #include <vector>
+
+namespace {
+  size_t allocations = 0;
+}
+
+// Count every allocation in this program, so a test can assert a frame makes none.
+void *operator new(std::size_t size) {
+  ++allocations;
+  if(void *memory = std::malloc(size ? size : 1)) return memory;
+  throw std::bad_alloc();
+}
+void operator delete(void *memory) noexcept { std::free(memory); }
+void operator delete(void *memory, std::size_t) noexcept { std::free(memory); }
 
 namespace {
   [[noreturn]] void fail(const char *expression, int line) {
@@ -119,6 +133,7 @@ namespace {
       auto &self = *static_cast<Runtime *>(context);
       sdk::ScreenUiStack candidate;
       if(!candidate.load(document, nullptr, *self.assets, error)) return false;
+      candidate.reserve(self.world.capacity());
       self.staged_ui = std::move(candidate);
       return self.scene.prepare(document, self.assets, error);
     }
@@ -308,6 +323,28 @@ namespace {
     std::strcpy(component->asset, "assets/front.ui.json"); // Not named by the scene: never drawn.
     CHECK(!runtime.ui.blocks_world(runtime.world));
   }
+
+  void first_frame_after_load_does_not_allocate() {
+    Runtime runtime;
+    CHECK(runtime.load("menu.scene", "entity menu\n ScreenUi asset=assets/menu.ui.json modal=true\n"
+                                     "entity front\n ScreenUi asset=assets/front.ui.json layer=-1\n"));
+    Frame frame;
+    const size_t before = allocations;
+    const auto result = runtime.ui.update(runtime.world, frame.size(), accept());
+    runtime.ui.draw(runtime.world, frame.surface);
+    CHECK(allocations == before);
+    CHECK(result.blocks_world);
+  }
+
+  void a_tap_within_one_frame_activates_the_button() {
+    Runtime runtime;
+    CHECK(runtime.load("menu.scene", "entity menu\n ScreenUi asset=assets/menu.ui.json modal=true\n"));
+    Frame frame;
+    auto tap = click(Frame::width() / 2, Frame::height() / 2, false);
+    tap.pointer_pressed = true;
+    const auto result = runtime.ui.update(runtime.world, frame.size(), tap);
+    CHECK(result.activated == "go" && result.consumed);
+  }
 }
 
 int main() {
@@ -316,4 +353,6 @@ int main() {
   smaller_layers_draw_in_front_and_take_input();
   invalid_layouts_cancel_the_load_and_keep_the_active_menu();
   prefab_layouts_are_ready_to_spawn();
+  first_frame_after_load_does_not_allocate();
+  a_tap_within_one_frame_activates_the_button();
 }

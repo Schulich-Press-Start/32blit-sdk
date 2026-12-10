@@ -168,85 +168,35 @@ namespace sdk {
                         doc.sources().empty() ? "" : doc.sources().front().path;
       return detail::scene_error(error, path, object ? object->line : 0, message);
     }
-    const SceneObject *base_object(const SceneDocument &doc, const SceneObject &object) {
-      if(doc.snapshot() || !*object.base) return nullptr;
-      for(const auto &base : doc.objects()) if(base.prefab && std::strcmp(base.key, object.base) == 0) return &base;
-      return nullptr;
-    }
-    template<class T> bool decode_component(const SceneDocument &doc, const SceneObject &object,
-                                           const char *name, T &out, bool &present, SceneError &error) {
-      const auto *native = find_component(name);
-      auto apply = [&](const SceneObject &source) {
-        for(auto c = source.first_component; c != scene_end; c = doc.component(c).next) {
-          const auto &component = doc.component(c);
-          const auto *metadata = doc.type(component.type);
-          if(!metadata || std::strcmp(metadata->name, name) != 0) continue;
-          if(!native || native->size != sizeof(T)) return fail_scene(error, doc, &source, "3D native component registration unavailable");
-          present = true;
-          for(auto f = component.first_field; f != scene_end; f = doc.field(f).next) {
-            const auto &field = doc.field(f);
-            const auto invalid_field = [&] {
-              char message[128];
-              std::snprintf(message, sizeof(message), "%s.%s: invalid 3D component field or incompatible registry", name, metadata->fields[field.field].name);
-              return fail_scene(error, doc, &source, message);
-            };
-            const auto *destination = find_field(*native, metadata->fields[field.field].name);
-            if(!destination || destination->type != metadata->fields[field.field].type)
-              return invalid_field();
-            if(destination->type == FieldType::String && !field.value[0])
-              *(reinterpret_cast<char *>(&out) + destination->offset) = '\0';
-            else if(destination->type != FieldType::Entity &&
-                    !parse_value(destination->type, field.value, reinterpret_cast<char *>(&out) + destination->offset))
-              return invalid_field();
-          }
-        }
-        return true;
-      };
-      if(const auto *base = base_object(doc, object)) if(!apply(*base)) return false;
-      return apply(object);
-    }
-    bool read_reference(const SceneDocument &doc, const SceneObject &source, const char *component_name,
+    bool read_reference(const SceneDocument &doc, const SceneObject &source, std::string_view component_name,
                         const char *field_name, uint32_t &target, SceneError &error) {
-      const char *text = "null";
-      const auto apply = [&](const SceneObject &object) {
-        for(auto c = object.first_component; c != scene_end; c = doc.component(c).next) {
-          const auto &component = doc.component(c);
-          const auto *type = doc.type(component.type);
-          if(!type || std::strcmp(type->name, component_name)) continue;
-          for(auto f = component.first_field; f != scene_end; f = doc.field(f).next) {
-            const auto &field = doc.field(f);
-            if(!std::strcmp(type->fields[field.field].name, field_name)) text = field.value;
-          }
-        }
-      };
-      if(const auto *base = base_object(doc, source)) apply(*base);
-      apply(source);
+      std::string_view text = "null";
+      const uint16_t type = doc.type_id(component_name);
+      if(type != UINT16_MAX) doc.for_each_field(source, type, [&](const SceneObject &, const SceneField &field) {
+        if(!std::strcmp(doc.type(type)->fields[field.field].name, field_name)) text = field.value;
+      });
       target = scene_end;
-      if(!std::strcmp(text, "null")) return true;
-      for(uint32_t index = 0; index < doc.objects().size(); ++index)
-        if(!doc.objects()[index].prefab && text[0] == '@' && !std::strcmp(doc.objects()[index].key, text + 1)) {
-          target = index;
-          return true;
-        }
-      return fail_scene(error, doc, &source, "3D component reference has no entity target");
+      if(text == "null") return true;
+      if(!text.empty() && text[0] == '@') target = doc.find_object(text.substr(1), false);
+      return target != scene_end || fail_scene(error, doc, &source, "3D component reference has no entity target");
     }
 
     bool read_object(const SceneDocument &doc, const SceneObject &source, Object3D &object, SceneError &error) {
       Parent3D parent;
-      if(!decode_component(doc, source, "Transform3D", object.transform, object.has_transform, error) ||
-         !decode_component(doc, source, "Parent3D", parent, object.has_parent, error) ||
-         !decode_component(doc, source, "MeshRenderer3D", object.mesh, object.has_mesh, error) ||
-         !decode_component(doc, source, "Camera3D", object.camera, object.has_camera, error) ||
-         !decode_component(doc, source, "Light3D", object.light, object.has_light, error) ||
-         !decode_component(doc, source, "Motion3D", object.motion, object.has_motion, error) ||
-         !decode_component(doc, source, "RigidBody3D", object.rigid_body, object.has_rigid_body, error) ||
-         !decode_component(doc, source, "Collider3D", object.collider, object.has_collider, error) ||
-         !decode_component(doc, source, "Velocity3D", object.velocity, object.has_velocity, error) ||
-         !decode_component(doc, source, "Joint3D", object.joint, object.has_joint, error) ||
-         !decode_component(doc, source, "Rope3D", object.rope, object.has_rope, error) ||
-         !decode_component(doc, source, "BuoyancyZone3D", object.zone, object.has_zone, error) ||
-         !decode_component(doc, source, "Sprite3D", object.sprite, object.has_sprite, error) ||
-         !decode_component(doc, source, "Ui3D", object.ui, object.has_ui, error)) return false;
+      if(!doc.decode(source, object.transform, object.has_transform, error) ||
+         !doc.decode(source, parent, object.has_parent, error) ||
+         !doc.decode(source, object.mesh, object.has_mesh, error) ||
+         !doc.decode(source, object.camera, object.has_camera, error) ||
+         !doc.decode(source, object.light, object.has_light, error) ||
+         !doc.decode(source, object.motion, object.has_motion, error) ||
+         !doc.decode(source, object.rigid_body, object.has_rigid_body, error) ||
+         !doc.decode(source, object.collider, object.has_collider, error) ||
+         !doc.decode(source, object.velocity, object.has_velocity, error) ||
+         !doc.decode(source, object.joint, object.has_joint, error) ||
+         !doc.decode(source, object.rope, object.has_rope, error) ||
+         !doc.decode(source, object.zone, object.has_zone, error) ||
+         !doc.decode(source, object.sprite, object.has_sprite, error) ||
+         !doc.decode(source, object.ui, object.has_ui, error)) return false;
       if(!read_reference(doc, source, "Parent3D", "parent", object.parent_document, error) ||
          !read_reference(doc, source, "Joint3D", "a", object.joint_a_document, error) ||
          !read_reference(doc, source, "Joint3D", "b", object.joint_b_document, error)) return false;
@@ -258,7 +208,7 @@ namespace sdk {
       if(object.has_velocity && !object.has_rigid_body)
         return fail_scene(error, doc, &source, "Velocity3D requires RigidBody3D on the same entity");
       if(object.has_motion && object.motion.enabled && object.has_collider &&
-         (!object.has_rigid_body || object.rigid_body.mode != 2))
+         (!object.has_rigid_body || object.rigid_body.mode != PhysicsMode3D::Kinematic))
         return fail_scene(error, doc, &source, "Motion3D with a collider requires a kinematic RigidBody3D");
       const char *reason = object.has_transform ? validate_transform3d(object.transform) : nullptr;
       if(!reason && object.has_mesh) reason = validate_mesh_renderer3d(object.mesh);
@@ -377,7 +327,7 @@ namespace sdk {
     }
     bool compound_parent(const Prepared3D &state,const Object3D &object) noexcept {
       for(auto parent=object.parent_object;parent!=scene_end;parent=state.objects[parent].parent_object)
-        if(state.objects[parent].has_rigid_body && state.objects[parent].rigid_body.enabled && state.objects[parent].rigid_body.mode==1) return true;
+        if(state.objects[parent].has_rigid_body && state.objects[parent].rigid_body.enabled && state.objects[parent].rigid_body.mode==PhysicsMode3D::Dynamic) return true;
       return false;
     }
     PhysicsPose3D physics_pose(const Transform3DValue &value) noexcept {
@@ -386,8 +336,8 @@ namespace sdk {
     bool collider_description(Prepared3D &state,Object3D &object,PhysicsBodyDesc3D &body,
                               std::array<Vec3D,32> &points,const char *&reason,bool snapshot) {
       const auto &shape=object.collider;
-      body.mode=object.has_rigid_body?static_cast<PhysicsMode3D>(object.rigid_body.mode):PhysicsMode3D::Static;
-      body.shape=static_cast<PhysicsShape3D>(shape.shape);
+      body.mode=object.has_rigid_body?object.rigid_body.mode:PhysicsMode3D::Static;
+      body.shape=shape.shape;
       Transform3DValue pose;
       const bool trs=affine3d_to_trs(object.world,pose);
       if(compound_parent(state,object)) {reason="Physics bodies under dynamic bodies need Joint3D; compound body parenting is not supported";return false;}
@@ -490,7 +440,7 @@ namespace sdk {
         if(!object.has_joint || !object.joint.enabled) continue;
         const auto &joint=object.joint;
         PhysicsConstraintDesc3D description;
-        description.kind=static_cast<PhysicsJointKind3D>(joint.kind);
+        description.kind=joint.kind;
         description.a=body_for(object.joint_a_document);description.b=body_for(object.joint_b_document);
         description.anchor_a={joint.anchor_a_x,joint.anchor_a_y,joint.anchor_a_z};
         description.anchor_b={joint.anchor_b_x,joint.anchor_b_y,joint.anchor_b_z};
@@ -511,7 +461,7 @@ namespace sdk {
       const auto failed=[&] {return fail(error_text(failure));};
       for(auto &object:state.objects) {
         if(!object.alive || !object.body_handle) continue;
-        const auto mode=object.has_rigid_body?static_cast<PhysicsMode3D>(object.rigid_body.mode):PhysicsMode3D::Static;
+        const auto mode=object.has_rigid_body?object.rigid_body.mode:PhysicsMode3D::Static;
         Transform3DValue pose;
         if(!affine3d_to_trs(object.world,pose)) {
           if(mode!=PhysicsMode3D::Static) return fail("Rigid body world pose cannot contain shear");
@@ -559,7 +509,7 @@ namespace sdk {
         if(object.joint_handle) {
           const auto &joint=object.joint;
           PhysicsConstraintDesc3D description;
-          description.kind=static_cast<PhysicsJointKind3D>(joint.kind);
+          description.kind=joint.kind;
           description.a=body_for(object.joint_a_document);description.b=body_for(object.joint_b_document);
           description.anchor_a={joint.anchor_a_x,joint.anchor_a_y,joint.anchor_a_z};
           description.anchor_b={joint.anchor_b_x,joint.anchor_b_y,joint.anchor_b_z};
@@ -621,8 +571,8 @@ namespace sdk {
         if(!object.alive || !object.body_handle) continue;
         PhysicsBodyState3D body;
         if(!state.physics->body_state(object.body_handle,body,failure)) return failed();
-        const auto mode=object.has_rigid_body?object.rigid_body.mode:0u;
-        if(mode==1) {
+        const auto mode=object.has_rigid_body?object.rigid_body.mode:PhysicsMode3D::Static;
+        if(mode==PhysicsMode3D::Dynamic) {
           Transform3DValue pose{body.pose.position,body.pose.rotation_x,body.pose.rotation_y,body.pose.rotation_z,body.pose.rotation_w,object.physics_scale};
           auto local=affine3d(pose);
           if(object.parent_object!=scene_end) {
@@ -868,7 +818,7 @@ namespace sdk {
           object.sprite=*sprite;
         }
         if(ui) object.ui=*ui;
-        if(motion && motion->enabled && collider && (!body || body->mode!=2))
+        if(motion && motion->enabled && collider && (!body || body->mode!=PhysicsMode3D::Kinematic))
           return invalid("Motion3D collider motion requires a kinematic RigidBody3D",Error3D::InvalidTransform);
       }
       PreparedEntityCheck membership{state.entities};
@@ -986,9 +936,9 @@ namespace sdk {
           if(object.has_camera && object.camera.active && ++cameras > 1)
             return fail_scene(error, source_doc, &source, "at most one active Camera3D is supported");
           if(object.has_light && object.light.enabled) {
-            if(object.light.kind == 0 && ++directionals > 1)
+            if(object.light.kind == LightKind3D::Directional && ++directionals > 1)
               return fail_scene(error, source_doc, &source, "at most one enabled directional Light3D is supported");
-            if(object.light.kind == 1 && ++points > 4)
+            if(object.light.kind == LightKind3D::Point && ++points > 4)
               return fail_scene(error, source_doc, &source, "at most four enabled point Light3D components are supported");
           }
           state->objects.push_back(object);
@@ -1391,7 +1341,7 @@ namespace sdk {
         Light3DValue value;
         if(!world_light(object,value,true)) { error = Error3D::InvalidLight; return false; }
         if(!value.enabled) continue;
-        if(value.kind == 0) {
+        if(value.kind == LightKind3D::Directional) {
           if(have_directional) { error = Error3D::InvalidLight; return false; }
           directional = value; have_directional = true;
         } else {

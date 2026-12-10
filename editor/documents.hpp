@@ -1,4 +1,5 @@
 #pragma once
+#include "asset_path_ui.hpp"
 #include "font_workspace.hpp"
 #include "preview_image.hpp"
 #include "ui_preview.hpp"
@@ -15,9 +16,15 @@
 #include <vector>
 #include <nlohmann/json.hpp>
 
-namespace sdk { class ProjectAssets; }
+namespace sdk { class ProjectAssets; struct ObjImportResult; }
 namespace editor {
   struct SceneRenameFile;
+#ifndef __EMSCRIPTEN__
+  /// @brief Formats OBJ import diagnostics as `file:line: message` lines.
+  /// @param result Result of an OBJ import or reimport.
+  /// @return One line per diagnostic, or an empty string.
+  std::string import_diagnostics(const sdk::ObjImportResult &result);
+#endif
   class Documents {
   public:
     Documents(const std::filesystem::path &root, SDL_Renderer *renderer);
@@ -37,9 +44,9 @@ namespace editor {
     // Refresh a saved text tab after a project setting commits; never discard dirty work.
     void reload_saved_file(const std::string &path);
     void request_open() { open_requested_ = true; }
-    void request_new_vfx() { vfx_create_requested_ = true; }
-    void request_new_audio() { audio_create_requested_ = true; }
-    bool take_new_ui_layout_request() { return std::exchange(ui_create_requested_, false); }
+    void request_new_vfx() { new_vfx_.request(root_); }
+    void request_new_audio() { new_audio_.request(root_); }
+    void request_new_ui_layout() { new_ui_.request(root_); }
     void request_import_font() { font_import_requested_ = true; }
     bool open(const std::string &path, bool source = false);
     std::optional<Panel> take_panel_request();
@@ -63,7 +70,7 @@ namespace editor {
     void check_scene_rename(const std::vector<SceneRenameFile> &files, bool undo = false) const;
     void apply_scene_rename(const std::vector<SceneRenameFile> &files, bool undo = false);
     void request_import_obj() { obj_import_requested_ = true; }
-    void request_new_material() { material_create_requested_ = true; }
+    void request_new_material() { new_material_.request(root_); }
     bool take_3d_refresh() { return std::exchange(three_d_refresh_, false); }
 #endif
   private:
@@ -103,7 +110,7 @@ namespace editor {
       bool bom = false, modified = false, open = true;
       bool show_source = false;
       bool reload_text = false;
-      float image_zoom = 1.0f;
+      float image_zoom = 1.0f, image_fit_scale = 1.0f;
       bool image_fit = true;
 
       Panel panel = Text;
@@ -111,21 +118,26 @@ namespace editor {
       void update_cursor(int offset);
       void load_text();
       void content_changed();
+      bool unsaved() const { return modified || (vfx && vfx->pending()); }
     };
     bool save(Tab &tab);
     void draw_document(Tab &tab);
     void draw_text(Tab &tab);
     void draw_audio(Tab &tab);
     void draw_vfx(Tab &tab);
+    void draw_image(Tab &tab);
     void draw_new_vfx();
     void draw_new_audio();
+    void draw_new_ui_layout();
     void draw_import_font();
 #ifndef __EMSCRIPTEN__
     void draw_material(Tab &tab);
     void draw_import_obj();
     void draw_new_material();
-    bool obj_import_requested_ = false, material_create_requested_ = false, three_d_refresh_ = false;
-    std::string obj_source_, obj_output_, obj_error_, material_path_, material_error_;
+    bool obj_import_requested_ = false, three_d_refresh_ = false;
+    std::string obj_source_;
+    NewFileDialog new_mesh_{"Import Static OBJ", "assets/mesh", "model", ".mesh.json", "Import"};
+    NewFileDialog new_material_{"New Material", "assets/material", "new", ".material.json"};
     std::vector<std::string> obj_paths_, image_paths_;
     std::shared_ptr<sdk::ProjectAssets> material_assets_;
 #endif
@@ -161,13 +173,15 @@ namespace editor {
     std::string copied_path_, operation_path_;
     bool delete_directory_ = false;
     bool open_requested_ = false;
-    bool vfx_create_requested_ = false, audio_create_requested_ = false, ui_create_requested_ = false;
-    std::string vfx_create_path_, vfx_create_error_, audio_create_path_, audio_create_error_;
+    NewFileDialog new_vfx_{"New VFX", "assets/vfx", "effect", ".vfx.json"};
+    NewFileDialog new_audio_{"New Audio Cue File", "assets/audio", "cues", ".audio.json"};
+    NewFileDialog new_ui_{"New UI Layout", "assets/ui", "menu", ".ui.json"};
+    NewFileDialog new_font_{"Import Bitmap Font", "assets/font", "font", ".font", "Import"};
     bool font_import_requested_ = false;
     struct FontImportDraft {
       FontSheet sheet;
       std::vector<std::string> pngs;
-      std::string source, output, source_error, error;
+      std::string source, source_error;
     } font_import_;
   };
 }

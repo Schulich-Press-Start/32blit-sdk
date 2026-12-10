@@ -29,9 +29,11 @@ namespace sdk {
     std::vector<Entry> entries;
 
     // Back to front: larger layers first, then entity order, so the last entry is the front.
+    // After reserve(world capacity) this never allocates.
     void collect(World &world) {
       entries.clear();
       world.each<ScreenUi>([&](Entity entity, ScreenUi &component) {
+        // Game code writes asset directly; an unterminated field names no layout.
         if(!std::memchr(component.asset, 0, sizeof(component.asset))) return;
         const auto found = layouts.find(std::string_view(component.asset));
         if(found == layouts.end()) return;
@@ -42,6 +44,9 @@ namespace sdk {
         return a.entity.index() < b.entity.index();
       });
     }
+
+    // Apply one input to the collected entries.
+    ScreenUiResult step(blit::Size screen, const ScreenUiInput &input);
 
     bool any_modal() const {
       return std::any_of(entries.begin(), entries.end(), [](const Entry &entry) {
@@ -59,15 +64,17 @@ namespace sdk {
                            ProjectAssets &assets, SceneError &error) {
     std::map<std::string, UiScreen, std::less<>> prepared;
     const auto visit = [&](const SceneDocument &doc) {
+      const uint16_t screen_ui = doc.type_id("ScreenUi");
+      if(screen_ui == UINT16_MAX) return true;
+      const auto &type = *doc.type(screen_ui);
       for(const auto &object : doc.objects()) {
         for(auto c = object.first_component; c != scene_end; c = doc.component(c).next) {
           const auto &component = doc.component(c);
-          const auto *type = doc.type(component.type);
-          if(!type || std::strcmp(type->name, "ScreenUi") != 0) continue;
+          if(component.type != screen_ui) continue;
           const auto &file = doc.sources()[object.source].path;
           for(auto f = component.first_field; f != scene_end; f = doc.field(f).next) {
             const auto &field = doc.field(f);
-            const std::string_view name = type->fields[field.field].name;
+            const std::string_view name = type.fields[field.field].name;
             const std::string_view value = field.value;
             if(name == "dim") {
               uint32_t dim = 0;
@@ -99,9 +106,26 @@ namespace sdk {
     return true;
   }
 
+  void ScreenUiStack::reserve(uint16_t entities) {
+    state_->entries.reserve(entities);
+  }
+
   ScreenUiResult ScreenUiStack::update(World &world, blit::Size screen, const ScreenUiInput &input) {
     auto &state = *state_;
     state.collect(world);
+    if(input.pointer_active && input.pointer_pressed && !input.pointer_down) {
+      // A press and release within one frame still needs the press edge first.
+      auto press = input;
+      press.pointer_down = true;
+      press.dx = press.dy = 0;
+      press.accept = press.menu = false;
+      state.step(screen, press);
+    }
+    return state.step(screen, input);
+  }
+
+  ScreenUiResult ScreenUiStack::State::step(blit::Size screen, const ScreenUiInput &input) {
+    auto &state = *this;
     ScreenUiResult result;
     if(input.menu) {
       for(const auto &entry : state.entries) {

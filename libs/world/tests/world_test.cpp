@@ -143,10 +143,14 @@ TEST(Pool, OwnerCanBeDestroyedBeforePool) {
   EXPECT_FALSE(pool.erase(entity));
 }
 
-TEST(Pool, InvalidSetupUnlinksTheFailedPool) {
+TEST(Pool, OversizedPoolStaysDetachedAndMarksTheWorldInvalid) {
   sdk::World world(1);
-  EXPECT_THROW((sdk::ComponentPool<Position>(world, 2)), std::invalid_argument);
+  EXPECT_TRUE(world.valid());
+  sdk::ComponentPool<Position> positions(world, 2);
+  EXPECT_FALSE(world.valid());
+  EXPECT_EQ(positions.capacity(), 0u);
   auto entity = world.create();
+  EXPECT_EQ(positions.emplace(entity), nullptr);
   EXPECT_TRUE(world.destroy(entity));
 }
 
@@ -208,9 +212,12 @@ TEST(World, RegistryDispatchRespectsCapacityOwnershipAndPoolLifetime) {
   EXPECT_EQ(world.add(first, info->id), nullptr);
   EXPECT_EQ(world.add(first, UINT16_MAX), nullptr);
   {
-    EXPECT_THROW((sdk::ComponentPool<Velocity>(world, 3)), std::invalid_argument);
+    sdk::ComponentPool<Velocity> oversized(world, 3);
+    EXPECT_EQ(oversized.capacity(), 0u);
     sdk::ComponentPool<Velocity> velocities(world, 1);
-    EXPECT_THROW((sdk::ComponentPool<Velocity>(world, 1)), std::invalid_argument);
+    sdk::ComponentPool<Velocity> duplicate(world, 1);
+    EXPECT_EQ(duplicate.capacity(), 0u);
+    EXPECT_FALSE(world.valid());
     auto *velocity = static_cast<Velocity *>(world.add(first, info->id));
     ASSERT_NE(velocity, nullptr);
     velocity->dx = 6;
@@ -290,7 +297,9 @@ TEST(WorldQuery, NestedAndThrowingCallbacksKeepMutationGuardScoped) {
     EXPECT_EQ(world.add<sdk::Transform2D>(current), nullptr);
     EXPECT_FALSE(transforms.erase(current));
     EXPECT_EQ(transforms.emplace(current), nullptr);
-    EXPECT_THROW((sdk::ComponentPool<Velocity>(world, 1)), std::logic_error);
+    sdk::ComponentPool<Velocity> late(world, 1);
+    EXPECT_EQ(late.capacity(), 0u);
+    EXPECT_FALSE(world.valid());
     EXPECT_FLOAT_EQ(t.x, 5);
     throw 1;
   };

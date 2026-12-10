@@ -29,8 +29,12 @@ namespace sdk {
     bool active = true;
   };
 
+  /// @brief A directional light shines along -Z of its pose; a point light radiates from its position.
+  enum class LightKind3D : uint32_t { Directional = 0, Point = 1 };
+
   struct Light3D {
-    uint32_t kind = 0, r = 255, g = 255, b = 255;
+    LightKind3D kind = LightKind3D::Directional;
+    uint32_t r = 255, g = 255, b = 255;
     float intensity = 1, range = 10;
     bool enabled = true;
     bool cast_shadows = false;
@@ -49,10 +53,13 @@ namespace sdk {
   struct Sprite3D {
     char asset[path_field_size] = {}, clip[string_field_size] = {};
     float width = 1, height = 1, pivot_x = .5f, pivot_y = 0;
-    uint32_t billboard = 1;
+    BillboardMode3D billboard = BillboardMode3D::AxialY;
     bool visible = true, flip_x = false, lit = false;
-    uint32_t r = 255, g = 255, b = 255, opacity = 255, blend = 0, alpha_cutoff = 128;
-    uint32_t filter = 0; // 0 nearest; 1 bounded pixel-art footprint sampling.
+    uint32_t r = 255, g = 255, b = 255, opacity = 255;
+    BillboardBlend3D blend = BillboardBlend3D::Cutout;
+    uint32_t alpha_cutoff = 128;
+    // PixelArt samples a bounded footprint instead of the nearest texel.
+    TextureFilter3D filter = TextureFilter3D::Nearest;
     float clip_bottom = 0; // Normalized fraction removed from the original frame's bottom.
   };
 
@@ -60,13 +67,15 @@ namespace sdk {
   struct Ui3D {
     char asset[path_field_size] = {};
     float width = 2, height = 1, pivot_x = .5f, pivot_y = .5f;
-    uint32_t billboard = 0;
+    BillboardMode3D billboard = BillboardMode3D::Fixed;
     bool visible = true, interactive = true, lit = false;
-    uint32_t opacity = 255, blend = 1, alpha_cutoff = 128;
+    uint32_t opacity = 255;
+    BillboardBlend3D blend = BillboardBlend3D::Alpha;
+    uint32_t alpha_cutoff = 128;
   };
 
   struct Light3DValue {
-    uint32_t kind = 0;
+    LightKind3D kind = LightKind3D::Directional;
     Vec3D position{}, direction{0, 0, -1};
     Color3D color{};
     float intensity = 1, range = 10;

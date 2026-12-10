@@ -37,9 +37,9 @@ namespace blit {
         return;
 
       fps_tenths_ = static_cast<uint32_t>((uint64_t(intervals_) * 10000 + elapsed_ms / 2) / elapsed_ms);
-      label_length_ = static_cast<uint8_t>(std::snprintf(label_, sizeof(label_), "Render FPS %lu.%lu",
+      std::snprintf(label_, sizeof(label_), "Render FPS %lu.%lu",
         static_cast<unsigned long>(fps_tenths_ / 10),
-        static_cast<unsigned long>(fps_tenths_ % 10)));
+        static_cast<unsigned long>(fps_tenths_ % 10));
       anchor_ms_ = actual_monotonic_ms;
       intervals_ = 0;
     }
@@ -57,7 +57,6 @@ namespace blit {
     uint32_t fps_tenths_ = 0;
     bool started_ = false;
     char label_[32] = "Render FPS --.-";
-    uint8_t label_length_ = 14;
   };
 
   /** Draw a tiny white-on-shadow HUD without allocating or changing drawing state.
@@ -92,7 +91,7 @@ namespace blit {
     surface.clip = Rect(Point(0, 0), surface.bounds);
     surface.alpha = 255;
     surface.mask = nullptr;
-    const std::string_view label(counter.label_, counter.label_length_);
+    const std::string_view label(counter.label_);
     surface.pen = shadow;
     surface.text(label, minimal_font, position + Point(1, 1));
     surface.pen = foreground;

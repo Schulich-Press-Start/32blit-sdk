@@ -1,5 +1,8 @@
 #include "vfx_preview.hpp"
+#include "edit_history.hpp"
 #include "preview_image.hpp"
+#include "project_file_publication.hpp"
+#include "project_paths.hpp"
 #include "../libs/game_scene/vfx_descriptor.hpp"
 #include "../libs/game_scene/particle_draw.hpp"
 #include "toolbar.hpp"
@@ -19,37 +22,28 @@ namespace editor {
     using namespace sdk::detail;
     constexpr size_t vfx_image_limit = 16 * 1024 * 1024;
     template<class Buffer> Buffer read_vfx_file(const fs::path &path, size_t limit) {
-      std::ifstream input(path, std::ios::binary | std::ios::ate);
-      if(!input) throw std::runtime_error("Cannot read " + path.u8string());
-      const auto size = input.tellg();
-      if(size < 0 || static_cast<uint64_t>(size) > limit)
-        throw std::runtime_error("VFX dependency exceeds its size limit: " + path.u8string());
-      Buffer bytes(static_cast<size_t>(size), 0);
-      if(!input.seekg(0).read(reinterpret_cast<char *>(bytes.data()), size))
-        throw std::runtime_error("Cannot read complete VFX dependency: " + path.u8string());
+      Buffer bytes;
+      if(!read_file_limited(path, limit, bytes))
+        throw std::runtime_error("Cannot read VFX dependency within its size limit: " + path.u8string());
       return bytes;
     }
 
     fs::path asset_path(const fs::path &root, std::string_view name) {
-      if(name.empty() || name.find_first_of(":\\") != name.npos ||
-         std::any_of(name.begin(), name.end(), [](unsigned char c) { return c < 32 || c == 127; }))
-        throw std::runtime_error("Expected a project-relative path using /.");
-      const auto requested = fs::u8path(name);
-      if(requested.has_root_path() || std::find(requested.begin(), requested.end(), "..") != requested.end())
-        throw std::runtime_error("Expected a project-relative asset path.");
-      const auto path = fs::canonical(root / requested);
-      const auto relative = path.lexically_relative(root);
-      if(relative.empty() || *relative.begin() == ".." || !fs::is_regular_file(path))
-        throw std::runtime_error("Expected a regular file inside the project.");
+      const auto path = resolve_project_file(root, checked_relative_path(name), true);
+      if(path.empty()) throw std::runtime_error("Expected a regular file inside the project: " + std::string(name));
       return path;
     }
 
     uint32_t now_ms() { return static_cast<uint32_t>(static_cast<uint64_t>(ImGui::GetTime() * 1000.0)); }
 
+    // The visible label sits on its own row; the box gets a hidden ID so typed entry never draws the label beside it.
     bool bounded_input(const char *label, unsigned &value, unsigned minimum, unsigned maximum) {
       ImGui::TextUnformatted(label);
       unsigned next = value;
-      if(!numeric_edit<unsigned>(label, sdk::FieldType::UInt32, value, next, -1.0f, 1.0f, minimum, maximum)) return false;
+      ImGui::PushID(label);
+      const bool committed = numeric_edit<unsigned>("##value", sdk::FieldType::UInt32, value, next, -1.0f, 1.0f, minimum, maximum);
+      ImGui::PopID();
+      if(!committed) return false;
       const bool changed = next != value;
       value = next;
       return changed;
@@ -60,7 +54,10 @@ namespace editor {
                      double maximum = std::numeric_limits<double>::infinity()) {
       ImGui::TextUnformatted(label);
       float next = value;
-      if(!numeric_edit<float>(label, sdk::FieldType::Float, value, next, -1.0f, speed, minimum, maximum)) return false;
+      ImGui::PushID(label);
+      const bool committed = numeric_edit<float>("##value", sdk::FieldType::Float, value, next, -1.0f, speed, minimum, maximum);
+      ImGui::PopID();
+      if(!committed) return false;
       const bool changed = next != value;
       value = next;
       return changed;
@@ -81,23 +78,6 @@ namespace editor {
 
   bool is_vfx_descriptor(std::string_view path) { return vfx_has_suffix(path, ".vfx.json"); }
   bool is_vfx_project_path(std::string_view path) { return vfx_relative_path(path) && is_vfx_descriptor(path); }
-  void create_vfx_file(const fs::path &path) {
-    VfxDescriptor effect;
-    effect.name = "Effect";
-    const auto source = write_vfx_descriptor(effect).dump(2) + '\n';
-#ifdef _WIN32
-    auto *out = _wfopen(path.c_str(), L"wbx");
-#else
-    auto *out = std::fopen(path.c_str(), "wbx");
-#endif
-    if(!out) throw std::runtime_error("Cannot create the effect file (it may already exist).");
-    const bool written = std::fwrite(source.data(), 1, source.size(), out) == source.size();
-    if(std::fclose(out) != 0 || !written) {
-      std::error_code ignored;
-      fs::remove(path, ignored);
-      throw std::runtime_error("Could not write the effect descriptor.");
-    }
-  }
 
   struct VfxPreview::State {
     State(SDL_Renderer *renderer, const fs::path &root) : renderer(renderer), root(root) {}
@@ -395,7 +375,9 @@ namespace editor {
           const auto range=[&](const char *name,blit::ParticleRange &range,float speed) {
             ImGui::TextUnformatted(name);
             float pair[]{range.min,range.max};
-            if(numeric_pair<float>((std::string(name)+" min").c_str(),(std::string(name)+" max").c_str(),sdk::FieldType::Float,pair,speed)) {range={pair[0],pair[1]};changed=true;}
+            ImGui::PushID(name);
+            if(numeric_pair<float>("##min","##max",sdk::FieldType::Float,pair,speed)) {range={pair[0],pair[1]};changed=true;}
+            ImGui::PopID();
           };
           range("Lifetime min / max (ms)",p.lifetime_ms,10);
           range("Speed min / max (px/s)",p.speed,.5f);
@@ -626,7 +608,7 @@ namespace editor {
       const auto json=write_vfx_descriptor(s.effect);
       read_vfx_descriptor(json);
       const auto output=json.dump(2)+'\n';
-      if(output!=source) {if(s.undo.size()==20) s.undo.erase(s.undo.begin());s.undo.push_back(source);s.redo.clear();}
+      if(output!=source) {push_history(s.undo,source);s.redo.clear();}
       s.resolve();s.authoring_error.clear();s.visual_pending=false;
       const bool edited=source!=output;source=output;return edited;
     } catch(const std::exception &error) {s.authoring_error=error.what();s.timeline.stop();return false;}

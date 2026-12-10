@@ -2,20 +2,18 @@
 
 #include <algorithm>
 #include <cmath>
-#include <fstream>
 #include <stdexcept>
 #include <cstring>
 #include <cstdio>
+#include "project_file_publication.hpp"
+#include "project_paths.hpp"
 #include "toolbar.hpp"
 
 namespace editor {
   namespace {
     std::vector<uint8_t> read_asset(const std::filesystem::path &path,size_t limit=blit::MapCodecLimits::max_bytes) {
-      std::ifstream in(path, std::ios::binary | std::ios::ate);
-      const auto size = in.tellg();
-      if(size<=0 || uint64_t(size)>limit) return {};
-      std::vector<uint8_t> bytes(static_cast<size_t>(size));
-      if(!in.seekg(0).read(reinterpret_cast<char *>(bytes.data()), size)) return {};
+      std::vector<uint8_t> bytes;
+      if(!read_file_limited(path,limit,bytes)) bytes.clear();
       return bytes;
     }
   }
@@ -24,20 +22,16 @@ namespace editor {
     error_.clear();
     try {
       const auto resolve=[&](std::string_view name) {
-        if(!sdk::valid_project_relative_path(name)) throw std::runtime_error("Expected a project-relative native asset path.");
-        const auto path=std::filesystem::canonical(root/std::filesystem::u8path(name));
-        const auto relative=path.lexically_relative(root);
-        if(relative.empty() || *relative.begin()==".." || !std::filesystem::is_regular_file(path)) throw std::runtime_error("Native map dependency is outside the project: "+std::string(name));
+        const auto path=resolve_project_file(root,checked_relative_path(name),true);
+        if(path.empty()) throw std::runtime_error("Native map dependency is outside the project: "+std::string(name));
         return path;
       };
       std::vector<Page> pages;
       std::vector<uint8_t> original;
       sdk::NativeMapReader reader;
       reader.read_text=[&](std::string_view path,size_t limit) {
-        std::ifstream input(resolve(path),std::ios::binary|std::ios::ate);const auto size=input.tellg();
-        if(size<0 || uint64_t(size)>limit) throw std::runtime_error("Native dependency exceeds its bounded size: "+std::string(path));
-        std::string text(size_t(size),'\0');input.seekg(0);
-        if(!input.read(text.data(),std::streamsize(size))) throw std::runtime_error("Cannot read native map dependency: "+std::string(path));
+        std::string text;
+        if(!read_file_limited(resolve(path),limit,text)) throw std::runtime_error("Cannot read native map dependency within its bounded size: "+std::string(path));
         if(path==name && !map()) original.assign(text.begin(),text.end());
         return text;
       };
@@ -163,49 +157,60 @@ namespace editor {
 
   bool TilePreview::save(const std::filesystem::path &path, std::string &error) {
     try {
-      if(!unchanged(path)) throw std::runtime_error("Map changed on disk; reload before saving.");
+      const std::string changed = "Map changed on disk; reload before saving.";
+      if(!unchanged(path)) throw std::runtime_error(changed);
       auto output = blit::write_map(*map());
       if(output.empty() || output.size()>blit::MapCodecLimits::max_bytes) throw std::runtime_error("Cannot serialize native map within its resource limits.");
-      auto directory = path;
-      directory += ".editor-save";
-      const auto staged = directory / path.filename();
-      if(!std::filesystem::create_directory(directory)) throw std::runtime_error("Map save staging directory already exists.");
-      struct Cleanup {
-        const std::filesystem::path &file, &directory;
-        ~Cleanup() { std::error_code error; std::filesystem::remove(file, error); std::filesystem::remove(directory, error); }
-      } cleanup{staged, directory};
-      std::ofstream out(staged, std::ios::binary);
-      out.write(reinterpret_cast<const char *>(output.data()), static_cast<std::streamsize>(output.size()));
-      out.close();
-      if(!out) throw std::runtime_error("Could not write staged map.");
-      if(!unchanged(path)) throw std::runtime_error("Map changed on disk; reload before saving.");
-      std::filesystem::rename(staged, path);
+      publish_file(path, {reinterpret_cast<const char *>(output.data()), output.size()}, [&] { return unchanged(path); }, changed);
       original_ = std::move(output);
       error.clear();
       return true;
     } catch(const std::exception &failure) { error = failure.what(); return false; }
   }
 
+  void TilePreview::finish_frame() {
+    retired_.clear();
+    // A map tab that was not drawn last frame gives its viewport-sized composite back; showing it again recomposites once.
+    if(composite_image_.texture && composite_frame_ < ImGui::GetFrameCount() - 1) release_composite();
+  }
+
+  void TilePreview::release_composite() {
+    if(composite_locked_) {SDL_UnlockTexture(composite_image_.texture.get());composite_locked_=false;}
+    if(composite_image_.texture) retired_.push_back(std::move(composite_image_));
+    composite_image_={};
+    composite_surface_.reset();
+    composite_signature_=UINT64_MAX;
+  }
+
   bool TilePreview::begin_composite(SDL_Renderer *renderer,ImVec2 size,blit::MapProjectionRect view,float zoom,uint64_t revision,ImU32 background,uint32_t time) {
+    if(composite_locked_) {SDL_UnlockTexture(composite_image_.texture.get());composite_locked_=false;}
     uint64_t signature=revision^(generation_*0x9e3779b97f4a7c15ull)^background;
     const auto hash=[&](uint64_t value) {signature^=value+0x9e3779b97f4a7c15ull+(signature<<6)+(signature>>2);};
     for(const double value:{view.x,view.y,view.w,view.h}) {uint64_t bits;std::memcpy(&bits,&value,sizeof(bits));hash(bits);}
     for(const auto &animation:asset_->animations) {hash(animation.cell);hash(sdk::tile_animation_cell(animation,time));}
     const int width=std::max(1,int(std::ceil(size.x))),height=std::max(1,int(std::ceil(size.y)));
-    const bool resized=composite_image_.width!=width || composite_image_.height!=height;
+    const bool resized=!composite_image_.texture || composite_image_.width!=width || composite_image_.height!=height;
     recomposite_=resized || composite_signature_!=signature || cached_zoom_!=zoom;
     view_=view;
     if(!recomposite_) return false;
     if(resized) {
       if(width>8192 || height>8192 || uint64_t(width)*height>16777216) throw std::runtime_error("Viewport exceeds the 16-million-pixel authoring buffer limit. Reduce the editor window size.");
-      composite_surface_.reset();composite_pixels_.resize(size_t(width)*height);
-      composite_surface_=std::make_unique<blit::Surface>(reinterpret_cast<uint8_t *>(composite_pixels_.data()),blit::PixelFormat::RGBA,blit::Size(width,height));
-      retired_.push_back(std::move(composite_image_));
+      composite_surface_.reset();
+      if(composite_image_.texture) retired_.push_back(std::move(composite_image_));
+      composite_image_={};
       composite_image_.texture.reset(SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA32,SDL_TEXTUREACCESS_STREAMING,width,height));
       if(!composite_image_.texture || SDL_SetTextureBlendMode(composite_image_.texture.get(),SDL_BLENDMODE_BLEND)!=0 || SDL_SetTextureScaleMode(composite_image_.texture.get(),SDL_ScaleModeNearest)!=0) throw std::runtime_error(SDL_GetError());
       composite_image_.width=width;composite_image_.height=height;
     }
-    std::fill(composite_pixels_.begin(),composite_pixels_.end(),background);
+    void *pixels=nullptr;int pitch=0;
+    if(SDL_LockTexture(composite_image_.texture.get(),nullptr,&pixels,&pitch)!=0) throw std::runtime_error(SDL_GetError());
+    composite_locked_=true;
+    auto *bytes=static_cast<uint8_t *>(pixels);
+    if(!composite_surface_) composite_surface_=std::make_unique<blit::Surface>(bytes,blit::PixelFormat::RGBA,blit::Size(width,height));
+    // The renderer may hand back a different buffer, with padded rows, on every lock.
+    composite_surface_->data=bytes;composite_surface_->row_stride=uint16_t(pitch);
+    // Locked memory does not keep the last frame, so every pixel is repainted.
+    for(int y=0;y<height;++y) {auto *row=reinterpret_cast<uint32_t *>(bytes+size_t(y)*size_t(pitch));std::fill(row,row+width,uint32_t(background));}
     pending_signature_=signature;composite_zoom_=zoom;return true;
   }
   void TilePreview::composite_layer(size_t index,uint32_t time) {
@@ -217,8 +222,8 @@ namespace editor {
     blit::draw_map_art(*composite_surface_,art,{position.x,position.y},{},source.size(),flip?4:0,false,0,zoom);
   }
   void TilePreview::finish_composite(ImDrawList &draw,ImVec2 top,ImVec2 bottom) {
-    if(recomposite_ && SDL_UpdateTexture(composite_image_.texture.get(),nullptr,composite_pixels_.data(),composite_image_.width*4)!=0) throw std::runtime_error(SDL_GetError());
-    if(composite_image_.texture) draw.AddImage(reinterpret_cast<ImTextureID>(composite_image_.texture.get()),top,bottom);
+    if(composite_locked_) {SDL_UnlockTexture(composite_image_.texture.get());composite_locked_=false;}
+    if(composite_image_.texture) {draw.AddImage(reinterpret_cast<ImTextureID>(composite_image_.texture.get()),top,bottom);composite_frame_=ImGui::GetFrameCount();}
     if(recomposite_) {composite_signature_=pending_signature_;cached_zoom_=composite_zoom_;}
     recomposite_=false;
   }

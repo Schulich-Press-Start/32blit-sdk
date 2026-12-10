@@ -590,7 +590,7 @@ namespace {
     light={};light.cast_shadows=true;light.shadow_plane_y=-2;light.shadow_opacity=.75f;
     CHECK(!sdk::to_light3d_value(pose,light,converted));
     CHECK(converted.shadows.enabled && converted.shadows.plane_y==-2 && converted.shadows.opacity==.75f);
-    light.kind=1;
+    light.kind=sdk::LightKind3D::Point;
     CHECK(sdk::to_light3d_value(pose,light,converted));CHECK(converted.shadows.enabled);
     CHECK(std::strstr(sdk::validate_light3d(light),"point-light shadows are unsupported"));
     light={};light.shadow_plane_y=std::numeric_limits<float>::infinity();CHECK(sdk::validate_light3d(light));

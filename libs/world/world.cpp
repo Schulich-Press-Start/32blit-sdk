@@ -1,6 +1,7 @@
 #include "world.hpp"
 
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 
 namespace sdk {
@@ -11,8 +12,9 @@ namespace sdk {
       static std::atomic<uint32_t> last_id{0};
       auto last = last_id.load(std::memory_order_relaxed);
       do {
+        // Four billion Worlds per process is not a state a game can recover from.
         if(last == std::numeric_limits<uint32_t>::max())
-          throw std::overflow_error("World ID space exhausted");
+          std::abort();
       } while(!last_id.compare_exchange_weak(last, last + 1, std::memory_order_relaxed));
       return last + 1;
     }
@@ -53,15 +55,15 @@ namespace sdk {
     return {slot.generation, index, id_};
   }
 
-  Entity World::find(const char *name) const {
-    if(!name) return {};
-    const size_t length = std::strlen(name);
-    if(length == 0 || length >= string_field_size) return {};
+  Entity World::find(std::string_view name) const {
+    if(name.empty() || name.size() >= string_field_size || name.find('\0') != name.npos) return {};
     const auto *info = component_info<Name>();
     const auto *names = info ? static_cast<const ComponentPool<Name> *>(pool_for(info->id)) : nullptr;
     if(!names) return {};
     for(uint16_t i = 0; i < names->count_; ++i) {
-      if(std::strncmp(names->at(i)->value, name, length + 1) != 0) continue;
+      // Stored names are terminated inside their 24 bytes, so this reads at most size() + 1 of them.
+      const char *value = names->at(i)->value;
+      if(std::memcmp(value, name.data(), name.size()) != 0 || value[name.size()] != '\0') continue;
       const uint16_t index = names->entities_[i];
       return {slots_[index].generation, index, id_};
     }
@@ -118,14 +120,16 @@ namespace sdk {
     return pool && alive(entity) && pool->remove_entity(entity.index_);
   }
 
-  ComponentPoolBase::ComponentPoolBase(World &world, const ComponentInfo *info)
-    : world_(&world), component_id_(info ? info->id : UINT16_MAX), next_(world.pools_) {
-    if(world.querying_) throw std::logic_error("cannot attach a component pool during a query");
-    if(info) {
-      auto *&registered = world.registered_pools_[component_id_];
-      if(registered) throw std::invalid_argument("component pool already attached");
-      registered = this;
+  ComponentPoolBase::ComponentPoolBase(World &world, const ComponentInfo *info, uint16_t capacity)
+    : world_(nullptr), component_id_(info ? info->id : UINT16_MAX), next_(nullptr) {
+    const bool duplicate = info && world.registered_pools_[component_id_];
+    if(world.querying_ || duplicate || capacity > world.capacity_) {
+      world.setup_failed_ = true;
+      return;
     }
+    if(info) world.registered_pools_[component_id_] = this;
+    world_ = &world;
+    next_ = world.pools_;
     world.pools_ = this;
   }
 

@@ -37,37 +37,14 @@ namespace sdk {
       return scene_error(error, doc.sources()[object.source].path, line, message);
     }
 
-    uint32_t find_object(const SceneDocument &doc, std::string_view key, bool prefab) {
-      const auto &objects = doc.objects();
-      for(size_t i = 0; i < objects.size(); ++i)
-        if(objects[i].prefab == prefab && key == objects[i].key) return static_cast<uint32_t>(i);
-      return scene_end;
-    }
-
-    const SceneObject *base_of(const SceneDocument &doc, const SceneObject &object) {
-      if(doc.snapshot() || !*object.base) return nullptr;
-      const uint32_t index = find_object(doc, object.base, true);
-      return index == scene_end ? nullptr : &doc.objects()[index];
-    }
-
-    template<class F> void visit_components(const SceneDocument &doc, const SceneObject &object, F &&fn) {
-      for(auto index = object.first_component; index != scene_end; index = doc.component(index).next)
-        fn(doc.component(index));
-    }
-
-    template<class F> void visit_fields(const SceneDocument &doc, const SceneComponent &component, F &&fn) {
-      for(auto index = component.first_field; index != scene_end; index = doc.field(index).next)
-        fn(doc.field(index));
-    }
-
     bool reference_is_live(const World &world, const SceneDocument &doc, const SceneObject &prefab,
                            const Entity *bindings, SceneError &error) {
       bool valid = true;
-      visit_components(doc, prefab, [&](const SceneComponent &component) {
+      doc.for_each_component(prefab, [&](const SceneComponent &component) {
         const auto &type = *component_by_id(component.type);
-        visit_fields(doc, component, [&](const SceneField &field) {
+        doc.for_each_field(component, [&](const SceneField &field) {
           if(valid && type.fields[field.field].type == FieldType::Entity && field.value[0] == '@') {
-            const auto target = find_object(doc, field.value + 1, false);
+            const auto target = doc.find_object(field.value + 1, false);
             if(target == scene_end || !world.alive(bindings[target]))
               valid = object_error(doc, prefab, field.line, error, "prefab reference no longer has a live target");
           }
@@ -79,17 +56,17 @@ namespace sdk {
     // Called only for validated records, on an entity with preflighted space in its pools.
     void apply_components(World &world, Entity entity, const SceneDocument &doc,
                           const SceneObject &object, const Entity *bindings) {
-      visit_components(doc, object, [&](const SceneComponent &component) {
+      doc.for_each_component(object, [&](const SceneComponent &component) {
         auto *data = static_cast<char *>(world.add(entity, component.type));
         if(!data) std::terminate();
         const auto &type = *component_by_id(component.type);
-        visit_fields(doc, component, [&](const SceneField &field) {
+        doc.for_each_field(component, [&](const SceneField &field) {
           const auto &info = type.fields[field.field];
           auto *dest = data + info.offset;
           if(info.type == FieldType::Entity) {
             Entity target;
             if(field.value[0] == '@') {
-              const auto index = find_object(doc, field.value + 1, false);
+              const auto index = doc.find_object(field.value + 1, false);
               if(index == scene_end) std::terminate();
               target = bindings[index];
             }
@@ -136,8 +113,8 @@ namespace sdk {
           if(!SceneAccess::room_for(world, component.type, ++demand[component.type], true))
             possible = object_error(doc, object, object.line, error, "component pool unavailable or too small");
         };
-        if(const auto *base = base_of(doc, object)) visit_components(doc, *base, require);
-        visit_components(doc, object, require);
+        if(const auto *base = doc.prefab_of(object)) doc.for_each_component(*base, require);
+        doc.for_each_component(object, require);
         if(!possible) return false;
       }
       return true;
@@ -195,7 +172,7 @@ namespace sdk {
     for(size_t i = 0; i < objects.size(); ++i) {
       const auto &object = objects[i];
       if(object.prefab) continue;
-      if(const auto *base = base_of(scene, object)) apply_components(world, bindings[i], scene, *base, bindings);
+      if(const auto *base = scene.prefab_of(object)) apply_components(world, bindings[i], scene, *base, bindings);
       apply_components(world, bindings[i], scene, object, bindings);
     }
     error = {};
@@ -354,7 +331,7 @@ namespace sdk {
       for(size_t i = 0; i < snapshot_.objects().size(); ++i) {
         const auto key = snapshot_.objects()[i].base;
         if(!*key) continue;
-        const auto index = find_object(active_, key, false);
+        const auto index = active_.find_object(key, false);
         if(index != scene_end) bindings_[index] = staging_bindings_[i];
       }
     }
@@ -363,7 +340,7 @@ namespace sdk {
   }
 
   Entity SceneRuntime::spawn(std::string_view prefab, float x, float y, SceneError &error) {
-    const auto index = find_object(active_, prefab, true);
+    const auto index = active_.find_object(prefab, true);
     if(index == scene_end) {
       scene_error(error, active_.sources().empty() ? "" : active_.sources()[0].path, 0, "unknown prefab");
       return {};
@@ -379,7 +356,7 @@ namespace sdk {
     }
     const auto *transform_type = component_info<Transform2D>();
     bool possible = transform_type && SceneAccess::room_for(world_, transform_type->id, 1, false);
-    visit_components(active_, object, [&](const SceneComponent &component) {
+    active_.for_each_component(object, [&](const SceneComponent &component) {
       if(possible && component.type != transform_type->id)
         possible = SceneAccess::room_for(world_, component.type, 1, false);
     });

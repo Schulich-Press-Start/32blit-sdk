@@ -72,8 +72,10 @@ struct MeshRenderOptions3D {
   bool double_sided=true;
   TextureFilter3D filter=TextureFilter3D::Nearest;
 };
-enum class BillboardMode3D : uint8_t { Fixed=0, AxialY=1, Camera=2 };
-enum class BillboardBlend3D : uint8_t { Cutout=0, Alpha=1 };
+/// @brief How a billboard turns toward the camera. uint32_t storage so components can register it.
+enum class BillboardMode3D : uint32_t { Fixed=0, AxialY=1, Camera=2 };
+/// @brief How billboard alpha is applied: a hard cutoff, or blending.
+enum class BillboardBlend3D : uint32_t { Cutout=0, Alpha=1 };
 struct Billboard3DValue {
   BillboardMode3D mode=BillboardMode3D::AxialY;
   float width=1, height=1, pivot_x=.5f, pivot_y=0;

@@ -30,6 +30,10 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
 		target_link_libraries(blit_render_timing_tests PRIVATE BlitEngine GTest::gtest_main)
 		add_test(NAME Engine.RenderTiming COMMAND blit_render_timing_tests)
 
+		add_executable(blit_interpolation_tests ../32blit/math/interpolation_test.cpp)
+		target_link_libraries(blit_interpolation_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.Interpolation COMMAND blit_interpolation_tests)
+
 		add_executable(blit_frame_rate_sdl_tests frame_rate_test.cpp)
 		target_link_libraries(blit_frame_rate_sdl_tests PRIVATE BlitHalSDL GTest::gtest_main)
 		add_test(NAME Simulator.FrameRateHUD COMMAND blit_frame_rate_sdl_tests)

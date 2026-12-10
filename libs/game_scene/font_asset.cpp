@@ -1,6 +1,7 @@
 #include "font_asset.hpp"
 
 #include "font_path.hpp"
+#include "project_path.hpp"
 
 #include <algorithm>
 #include <array>
@@ -56,10 +57,9 @@ namespace sdk {
       std::error_code ec;
       const auto base = fs::canonical(root, ec);
       if(ec || !fs::is_directory(base, ec)) return fail(error, "Cannot resolve the project directory.");
-      const auto path = fs::canonical(base / fs::u8path(relative), ec);
-      if(ec) return fail(error, "Cannot resolve the font file inside the project.");
-      const auto local = path.lexically_relative(base);
-      if(local.empty() || *local.begin() == "..") return fail(error, "Font path leaves the project directory.");
+      fs::path path;
+      std::string reason;
+      if(!resolve_project_path(base, relative, path, reason)) return fail(error, ("Font path: " + reason).c_str());
       return load(path, error);
     } catch(const fs::filesystem_error &) {
       return fail(error, "Cannot resolve the font file inside the project.");

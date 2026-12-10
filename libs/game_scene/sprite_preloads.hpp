@@ -1,8 +1,8 @@
 #pragma once
 
 #include "../world/registry.hpp"
+#include "project_path.hpp"
 #include <nlohmann/json.hpp>
-#include <algorithm>
 #include <filesystem>
 #include <stdexcept>
 #include <string_view>
@@ -17,8 +17,9 @@ namespace sdk::detail {
     if(!preloads->is_object()) throw std::runtime_error("Expected sprite_preloads to map .scene paths to arrays of sprite stems.");
 
     const auto resolve = [&](const std::string &name) {
-      const auto path = fs::weakly_canonical(root / fs::u8path(name));
-      if(std::mismatch(root.begin(), root.end(), path.begin(), path.end()).first != root.end())
+      fs::path path;
+      std::string reason;
+      if(!resolve_project_path(root, name, path, reason))
         throw std::runtime_error("sprite_preloads path must stay inside the project: " + name);
       return path;
     };

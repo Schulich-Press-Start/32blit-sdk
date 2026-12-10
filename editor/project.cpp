@@ -1,4 +1,6 @@
 #include "project.hpp"
+#include "project_file_publication.hpp"
+#include "project_paths.hpp"
 #include "../libs/game_scene/sprite_preloads.hpp"
 #include "../libs/world/registry.hpp"
 #ifndef __EMSCRIPTEN__
@@ -28,9 +30,7 @@ namespace editor {
 
   static std::string get_path(const Json &object, const char *key) {
     auto value = get_text(object, key);
-    auto path = fs::u8path(value);
-    if(path.has_root_path()) throw std::runtime_error(std::string("Expected project-relative path: ") + key);
-    for(const auto &part : path) if(part == "..") throw std::runtime_error(std::string("Invalid project path: ") + key);
+    if(!valid_relative_path(value)) throw std::runtime_error(std::string("Expected a project-relative path: ") + key);
     return value;
   }
 
@@ -172,28 +172,10 @@ namespace editor {
       output.swap(crlf);
     }
     if(original.compare(0, 3, "\xef\xbb\xbf") == 0) output.insert(0, "\xef\xbb\xbf");
-    const auto check_disk = [&] {
-      if(fs::canonical(path) != path || read_manifest(path) != original)
-        throw std::runtime_error("Project manifest changed on disk or is an alias. Reopen the project before saving rendering settings.");
-    };
-    check_disk();
-    auto directory = path;
-    directory += ".editor-save";
-    const auto staged = directory / path.filename();
-    if(!fs::create_directory(directory)) throw std::runtime_error("Project save staging directory already exists.");
-    struct Cleanup {
-      const fs::path &file, &directory;
-      ~Cleanup() { std::error_code error; fs::remove(file, error); fs::remove(directory, error); }
-    } cleanup{staged, directory};
-    std::ofstream out(staged, std::ios::binary);
-    out.write(output.data(), static_cast<std::streamsize>(output.size()));
-    out.close();
-    if(!out) throw std::runtime_error("Could not write staged project manifest.");
-#ifndef _WIN32
-    fs::permissions(staged, fs::status(path).permissions() & fs::perms::all);
-#endif
-    check_disk();
-    fs::rename(staged, path);
+    const auto unchanged = [&] { return fs::canonical(path) == path && read_manifest(path) == original; };
+    const std::string changed = "Project manifest changed on disk or is an alias. Reopen the project before saving rendering settings.";
+    if(!unchanged()) throw std::runtime_error(changed);
+    publish_file(path, output, unchanged, changed);
     render_profile_ = candidate.render_profile_;
     render_settings_ = candidate.render_settings_;
     scene_.swap(candidate.scene_);

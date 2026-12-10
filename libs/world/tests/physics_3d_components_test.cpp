@@ -94,16 +94,16 @@ void scene_joint_reference_semantics() {
   CHECK(!world.alive(old)); verify();
 }
 void invalid_authored_data() {
-  RigidBody3D b; b.mode=3; CHECK(validate_rigidbody3d(b)); b={}; b.mass=0; CHECK(validate_rigidbody3d(b)); b.mode=0; CHECK(!validate_rigidbody3d(b));
+  RigidBody3D b; b.mode=PhysicsMode3D(3); CHECK(validate_rigidbody3d(b)); b={}; b.mass=0; CHECK(validate_rigidbody3d(b)); b.mode=PhysicsMode3D::Static; CHECK(!validate_rigidbody3d(b));
   b={}; b.friction=1.01f; CHECK(validate_rigidbody3d(b)); b={}; b.angular_damping=-1; CHECK(validate_rigidbody3d(b));
   b={}; b.gravity_scale=std::numeric_limits<float>::infinity(); CHECK(validate_rigidbody3d(b));
-  Collider3D c; c.shape=5; CHECK(validate_collider3d(c)); c={}; c.size_x=0; CHECK(validate_collider3d(c));
-  c={}; c.shape=3; c.half_height=.01f; CHECK(validate_collider3d(c)); c.half_height=.05f; CHECK(!validate_collider3d(c));
-  c={}; c.shape=2; c.half_height=0; CHECK(!validate_collider3d(c)); c.shape=4; CHECK(validate_collider3d(c));
+  Collider3D c; c.shape=PhysicsShape3D(5); CHECK(validate_collider3d(c)); c={}; c.size_x=0; CHECK(validate_collider3d(c));
+  c={}; c.shape=PhysicsShape3D::Cylinder; c.half_height=.01f; CHECK(validate_collider3d(c)); c.half_height=.05f; CHECK(!validate_collider3d(c));
+  c={}; c.shape=PhysicsShape3D::Capsule; c.half_height=0; CHECK(!validate_collider3d(c)); c.shape=PhysicsShape3D::Convex; CHECK(validate_collider3d(c));
   std::strcpy(c.convex_mesh,"meshes/tetra.mesh3d"); CHECK(!validate_collider3d(c)); std::strcpy(c.convex_mesh,"../outside.mesh3d"); CHECK(validate_collider3d(c));
   std::memset(c.convex_mesh,'x',sizeof(c.convex_mesh)); CHECK(validate_collider3d(c));
   Velocity3D v; v.angular_z=std::numeric_limits<float>::quiet_NaN(); CHECK(validate_velocity3d(v));
-  Joint3D j; j.kind=2; CHECK(validate_joint3d(j)); j={}; j.frequency=-1; CHECK(validate_joint3d(j)); j={}; j.anchor_a_x=std::numeric_limits<float>::infinity(); CHECK(validate_joint3d(j));
+  Joint3D j; j.kind=PhysicsJointKind3D(2); CHECK(validate_joint3d(j)); j={}; j.frequency=-1; CHECK(validate_joint3d(j)); j={}; j.anchor_a_x=std::numeric_limits<float>::infinity(); CHECK(validate_joint3d(j));
   Rope3D r; r.segments=64; CHECK(validate_rope3d(r)); r.segments=0; CHECK(validate_rope3d(r)); r={}; r.iterations=33; CHECK(validate_rope3d(r));
   r={}; r.end_x=r.start_x; r.end_y=r.start_y; r.end_z=r.start_z; CHECK(validate_rope3d(r)); r={}; r.air_damping=1.1f; CHECK(validate_rope3d(r)); r={}; r.radius=0; CHECK(validate_rope3d(r));
   BuoyancyZone3D z; z.min_x=z.max_x; CHECK(validate_buoyancyzone3d(z)); z={}; z.surface=z.max_y+1; CHECK(validate_buoyancyzone3d(z)); z={}; z.linear_drag=-1; CHECK(validate_buoyancyzone3d(z));

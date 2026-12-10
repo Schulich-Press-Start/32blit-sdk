@@ -12,7 +12,10 @@ namespace editor {
   class TilePreview {
   public:
     void load(SDL_Renderer *renderer,const std::filesystem::path &root,const std::string &map);
-    void finish_frame() {retired_.clear();}
+    /// @brief Frees textures retired last frame, and the composite of a map whose view was not drawn last frame.
+    void finish_frame();
+    /// @brief Gives back the viewport composite texture; the next composite recreates it.
+    void release_composite();
     void retire_images(std::vector<PreviewImage> &retired);
     void set_view(blit::MapProjectionRect view) {view_=view;}
     blit::MapProjectionPoint layer_local(size_t layer,blit::MapProjectionPoint world) const;
@@ -50,11 +53,11 @@ namespace editor {
     std::vector<Page> pages_;
     std::vector<PreviewImage> retired_;
     PreviewImage composite_image_;
-    std::vector<uint32_t> composite_pixels_;
     std::unique_ptr<blit::Surface> composite_surface_;
     uint64_t generation_=0,composite_signature_=UINT64_MAX,pending_signature_=0;
     float composite_zoom_=0,cached_zoom_=0;
-    bool recomposite_=false;
+    bool recomposite_=false,composite_locked_=false;
+    int composite_frame_=-1;
     std::vector<uint8_t> visible_,original_;
     std::vector<blit::TileRef> known_refs_;
     std::string error_;

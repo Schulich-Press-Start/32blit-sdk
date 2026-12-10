@@ -1,27 +1,27 @@
 #pragma once
 #include "registry.hpp"
+#include "../three_d/physics_3d.hpp" // Enum and value types only; no physics world linkage.
 
 namespace sdk {
-/// Modes: 0 static, 1 dynamic, 2 kinematic. Materials are in [0,1].
+/// Materials are in [0,1].
 struct RigidBody3D {
-  uint32_t mode=1;
+  PhysicsMode3D mode=PhysicsMode3D::Dynamic;
   float mass=1, friction=.5f, restitution=.1f, linear_damping=.01f,
     angular_damping=.05f, gravity_scale=1;
   bool can_sleep=true, trigger=false, enabled=true;
 };
-/// Shapes: 0 box (full size), 1 sphere, 2 Y capsule, 3 polygonal Y cylinder,
-/// 4 convex mesh (4..32 exact vertices). Offset is local collider centre.
+/// A box uses its full size; a convex mesh has 4..32 exact vertices. Offset is the local collider centre.
 struct Collider3D {
-  uint32_t shape=0;
+  PhysicsShape3D shape=PhysicsShape3D::Box;
   float size_x=1, size_y=1, size_z=1, radius=.5f, half_height=.5f,
     offset_x=0, offset_y=0, offset_z=0;
   char convex_mesh[path_field_size]={};
 };
 /// World linear metres/sec and angular radians/sec; not Motion3D degrees/sec.
 struct Velocity3D { float x=0, y=0, z=0, angular_x=0, angular_y=0, angular_z=0; };
-/// 0 Distance, 1 scalar Point; anchors are local to each body origin.
+/// Anchors are local to each body origin.
 struct Joint3D {
-  uint32_t kind=0; Entity a{}, b{};
+  PhysicsJointKind3D kind=PhysicsJointKind3D::Distance; Entity a{}, b{};
   float anchor_a_x=0, anchor_a_y=0, anchor_a_z=0, anchor_b_x=0, anchor_b_y=0,
     anchor_b_z=0, rest_length=1, frequency=0, damping=.7f;
   bool enabled=true;

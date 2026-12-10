@@ -1,5 +1,6 @@
 #pragma once
 
+#include "edit_history.hpp"
 #include "scene.hpp"
 #include "scene_metadata.hpp"
 #include "sprite_clips.hpp"
@@ -52,6 +53,9 @@ namespace editor {
     const std::string &path() const { return path_; }
     bool map_only() const { return map_only_; }
     bool three_d() const { return !map_only_ && three_d_; }
+    /// @brief Reports whether the 2D view shows animated tiles, which change without input.
+    /// @return True while the drawn map has tile animations.
+    bool animating() const;
     bool depends_on(const std::filesystem::path &file) const;
     const std::string &tileset_path() const;
     uint64_t map_revision() const;
@@ -195,14 +199,13 @@ namespace editor {
       uint64_t id;
     };
     Revision snapshot() const;
-    void record(std::vector<Revision> &stack, Revision revision);
     void undo_or_redo(bool redo);
     template<class Edit> bool edit(Edit operation) {
       auto before = snapshot();
       sdk::SceneError error;
       const bool ok = operation(error);
       if(ok) {
-        record(undo_, std::move(before));
+        push_history(undo_, std::move(before));
         redo_.clear();
         revision_ = ++next_revision_;
       } else scene_.restore_from(*before.document);

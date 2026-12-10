@@ -530,3 +530,98 @@ TEST(Scene, DuplicateAndRemoveInternedEntityGroups) {
   ASSERT_TRUE(doc.set_entity_group(0, "", error)) << error.message;
   EXPECT_TRUE(doc.entity_group(0).empty());
 }
+
+TEST(Scene, PrefabFieldsAreInheritedThenOverridden) {
+  constexpr std::string_view text =
+    "scene 1 Level\nprefab enemy\n  Transform2D x=30 y=40\nentity a : enemy\n  Transform2D x=100\n"
+    "entity b : enemy\nentity c\n";
+  sdk::SceneDocument doc(sdk::SceneLimits{});
+  sdk::SceneError error;
+  ASSERT_TRUE(sdk::read_scene(doc, text, "level.scene", {}, error)) << error.message;
+  const auto &objects = doc.objects();
+  const auto &a = objects[doc.find_object("a", false)];
+  const auto &b = objects[doc.find_object("b", false)];
+  const auto &c = objects[doc.find_object("c", false)];
+  ASSERT_NE(doc.prefab_of(a), nullptr);
+  EXPECT_STREQ(doc.prefab_of(a)->key, "enemy");
+  EXPECT_EQ(doc.prefab_of(c), nullptr);
+
+  sdk::Transform2D value;
+  bool present = false;
+  ASSERT_TRUE(doc.decode(a, value, present, error));
+  EXPECT_TRUE(present);
+  EXPECT_FLOAT_EQ(value.x, 100);
+  EXPECT_FLOAT_EQ(value.y, 40);
+
+  value = {};
+  present = false;
+  ASSERT_TRUE(doc.decode(b, value, present, error));
+  EXPECT_TRUE(present);
+  EXPECT_FLOAT_EQ(value.x, 30);
+
+  present = false;
+  ASSERT_TRUE(doc.decode(c, value, present, error));
+  EXPECT_FALSE(present);
+
+  // The prefab's fields come first, so the entity's override is visited last.
+  std::string owners;
+  doc.for_each_field(a, doc.type_id("Transform2D"), [&](const sdk::SceneObject &owner, const sdk::SceneField &) {
+    owners += owner.key;
+    owners += ' ';
+  });
+  EXPECT_EQ(owners, "enemy enemy a ");
+}
+
+TEST(Scene, SnapshotBindingsAreNotPrefabs) {
+  constexpr std::string_view text =
+    "snapshot 1 World\nentity e0 name=\"\" bind=enemy\n  Transform2D x=5 y=6 rotation=0\n";
+  sdk::SceneDocument doc(sdk::SceneLimits{});
+  sdk::SceneError error;
+  ASSERT_TRUE(sdk::read_scene(doc, text, "snapshot.scene", {}, error)) << error.message;
+  EXPECT_EQ(doc.prefab_of(doc.objects()[0]), nullptr);
+}
+
+TEST(Scene, UnknownBasePrefabReportsItsLine) {
+  sdk::SceneDocument doc(sdk::SceneLimits{});
+  sdk::SceneError error;
+  EXPECT_FALSE(sdk::read_scene(doc, "scene 1 Level\n\nentity a : ghost\n", "level.scene", {}, error));
+  EXPECT_EQ(error.line, 3u);
+  EXPECT_STREQ(error.message, "unknown base prefab");
+}
+
+TEST(Scene, NonReservingDocumentGrowsWithoutDanglingRecords) {
+  constexpr std::string_view text =
+    "scene 1 Level\nentity hero\n  Transform2D x=1 y=2 rotation=3\n  Caption text=hi\n  Link target=@hero\n";
+  sdk::SceneLimits limits{64, 256, 1024, 2};
+  sdk::SceneDocument reserved(limits);
+  limits.reserve = false;
+  sdk::SceneDocument doc(limits);
+  sdk::SceneError error;
+  ASSERT_TRUE(sdk::read_scene(doc, text, "level.scene", {}, error)) << error.message;
+  EXPECT_LT(doc.memory_size(), reserved.memory_size() / 10);
+
+  // Each duplicate appends objects, components and fields, so the arrays reallocate
+  // repeatedly while duplicate_entity is still copying the source records.
+  for(int i = 0; i < 40; ++i) {
+    const std::string key = "h" + std::to_string(i);
+    ASSERT_TRUE(doc.duplicate_entity(0, key, error)) << error.message;
+    const auto &copy = doc.objects().back();
+    sdk::Transform2D transform;
+    bool present = false;
+    ASSERT_TRUE(doc.decode(copy, transform, present, error));
+    EXPECT_TRUE(present);
+    EXPECT_FLOAT_EQ(transform.x, 1);
+    EXPECT_FLOAT_EQ(transform.y, 2);
+    EXPECT_FLOAT_EQ(transform.rotation, 3);
+    Caption caption;
+    present = false;
+    ASSERT_TRUE(doc.decode(copy, caption, present, error));
+    EXPECT_STREQ(caption.text, "hi");
+    std::string link;
+    doc.for_each_field(copy, doc.type_id("Link"), [&](const sdk::SceneObject &, const sdk::SceneField &field) {
+      link = field.value;
+    });
+    EXPECT_EQ(link, "@" + key);
+  }
+  EXPECT_EQ(doc.objects().size(), 41u);
+}

@@ -12,7 +12,6 @@ struct SDL_Renderer;
 namespace editor {
   bool is_vfx_descriptor(std::string_view path);
   bool is_vfx_project_path(std::string_view path);
-  void create_vfx_file(const std::filesystem::path &path);
 
   class VfxPreview {
   public:

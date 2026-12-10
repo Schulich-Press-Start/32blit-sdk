@@ -2,6 +2,8 @@
 
 #include "font_asset.hpp"
 #include "preview_image.hpp"
+#include "project_file_publication.hpp"
+#include "split_pane.hpp"
 #include "ui_layout.hpp"
 #include "widget_text.hpp"
 #include <cstddef>
@@ -10,9 +12,12 @@
 #include <vector>
 
 namespace editor {
+  /// @brief Reports whether a project path names a UI layout.
+  /// @param name Project-relative path or file name.
+  /// @return True for a `.ui.json` file.
   inline bool is_ui_layout(std::string_view name) {
     constexpr std::string_view suffix = ".ui.json";
-    return name.size() > suffix.size() && name.substr(name.size() - suffix.size()) == suffix;
+    return name.size() > suffix.size() && project_file_has_suffix(name, suffix);
   }
 
   class UiPreview {
@@ -44,6 +49,7 @@ namespace editor {
     Drag drag_ = Drag::None;
     int drag_x_ = 0, drag_y_ = 0;
     std::size_t selected_ = std::string::npos;
+    SplitState split_{.58f, .58f};
     std::string id_draft_;
     const char *error_ = nullptr;
     bool needs_parse_ = true;

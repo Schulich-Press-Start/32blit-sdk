@@ -12,10 +12,6 @@ namespace editor {
     constexpr float plane_threshold = .08f;
     constexpr Vec local_axes[3]{{1,0,0},{0,1,0},{0,0,1}};
 
-    bool finite(Vec value) noexcept {
-      return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
-    }
-
     bool same_transform(const sdk::Transform3D &a, const sdk::Transform3D &b) noexcept {
       return a.x == b.x && a.y == b.y && a.z == b.z &&
         a.rotation_x == b.rotation_x && a.rotation_y == b.rotation_y &&
@@ -31,56 +27,6 @@ namespace editor {
     Vec rotated(const sdk::Transform3D &value, Vec vector) noexcept {
       return rotate(value.rotation_x, value.rotation_y, value.rotation_z, value.rotation_w, vector);
     }
-
-    // Same perspective as view3d::project, with the camera basis/focal length
-    // cached once rather than recomputed for every ring segment.
-    struct Projection {
-      const Frame &frame;
-      Vec forward{}, right{}, up{};
-      ImVec2 center{};
-      float focal = 0, limit_x = 0, limit_y = 0;
-      bool valid = false;
-
-      explicit Projection(const Frame &value) : frame(value) {
-        const auto &camera = frame.camera;
-        if(!std::isfinite(frame.top.x) || !std::isfinite(frame.top.y) ||
-           !std::isfinite(frame.size.x) || !std::isfinite(frame.size.y) ||
-           frame.size.x < 48 || frame.size.y < 48 ||
-           !finite(camera.position) || !finite(camera.target) || !finite(camera.up) ||
-           !std::isfinite(camera.fov_degrees) || camera.fov_degrees < 1 || camera.fov_degrees > 179 ||
-           !std::isfinite(camera.near_plane) || !std::isfinite(camera.far_plane) ||
-           camera.near_plane <= 0 || camera.far_plane <= camera.near_plane) return;
-        forward = unit(sub(camera.target, camera.position));
-        right = unit(cross(forward, camera.up));
-        up = cross(right, forward);
-        if(dot(forward, forward) < .5f || dot(right, right) < .5f) return;
-        focal = frame.size.y / (2 * std::tan(camera.fov_degrees * float(pi / 360)));
-        center = {frame.top.x + frame.size.x * .5f, frame.top.y + frame.size.y * .5f};
-        limit_x = std::max(4096.f, frame.size.x) * 4;
-        limit_y = std::max(4096.f, frame.size.y) * 4;
-        valid = std::isfinite(focal) && focal > 0 &&
-                std::isfinite(center.x) && std::isfinite(center.y) &&
-                std::isfinite(limit_x) && std::isfinite(limit_y);
-      }
-
-      bool project(Vec point, ImVec2 &pixel) const noexcept {
-        const Vec relative = sub(point, frame.camera.position);
-        const float depth = dot(relative, forward);
-        if(!std::isfinite(depth) || depth < frame.camera.near_plane || depth > frame.camera.far_plane) return false;
-        const float x = dot(relative, right) * focal / depth;
-        const float y = -dot(relative, up) * focal / depth;
-        // Near-plane fragments must never submit huge coordinates to ImGui.
-        if(!std::isfinite(x) || !std::isfinite(y) || std::fabs(x) > limit_x || std::fabs(y) > limit_y) return false;
-        pixel = {center.x + x, center.y + y};
-        return std::isfinite(pixel.x) && std::isfinite(pixel.y);
-      }
-
-      Vec ray(ImVec2 pixel) const noexcept {
-        if(!std::isfinite(pixel.x) || !std::isfinite(pixel.y)) return {};
-        return unit(add(forward, add(mul(right, (pixel.x - center.x) / focal),
-                                     mul(up, (center.y - pixel.y) / focal))));
-      }
-    };
 
     struct Ring {
       ImVec2 points[segments + 1]{};
@@ -100,7 +46,7 @@ namespace editor {
       const Vec area = cross(ring.u,ring.v);
       if(dot(area,area) < 1e-4f) return;
       ring.normal = unit(area);
-      const Vec sight = unit(sub(pivot, projection.frame.camera.position));
+      const Vec sight = unit(sub(pivot, projection.position));
       if(std::fabs(dot(sight, ring.normal)) < plane_threshold) return;
       ring.enabled = true;
       // A fixed angular step uses a recurrence, not per-vertex trigonometry.
@@ -133,14 +79,14 @@ namespace editor {
       if(!std::isfinite(denominator) || std::fabs(denominator) < plane_threshold) return false;
       // Intersect in double precision, avoiding a large world-space addition then
       // subtraction when the pivot is far from the world's origin.
-      const auto &position = projection.frame.camera.position;
+      const auto &position = projection.position;
       const double px = double(pivot.x) - position.x;
       const double py = double(pivot.y) - position.y;
       const double pz = double(pivot.z) - position.z;
       const double distance = (px * normal.x + py * normal.y + pz * normal.z) / denominator;
       if(!std::isfinite(distance) || distance <= 0) return false;
       const double depth = distance * dot(direction, projection.forward);
-      if(depth < projection.frame.camera.near_plane || depth > projection.frame.camera.far_plane) return false;
+      if(depth < projection.near_plane || depth > projection.far_plane) return false;
       const double x = direction.x * distance - px;
       const double y = direction.y * distance - py;
       const double z = direction.z * distance - pz;

@@ -133,17 +133,12 @@ namespace editor {
       if(font_error_.empty()) font_error_ = build_font_atlas(renderer, font_.font(), font_atlas_);
     }
 
-    const float width = ImGui::GetContentRegionAvail().x;
     bool changed = false;
-    if(ImGui::BeginChild("UI canvas", {width * .58f, 0}, ImGuiChildFlags_Borders,
-                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
-      changed = draw_canvas();
-    ImGui::EndChild();
-    ImGui::SameLine();
     bool inspector_changed = false;
-    if(ImGui::BeginChild("UI inspector", {0, 0}, ImGuiChildFlags_Borders))
-      inspector_changed = draw_inspector(root, font_paths);
-    ImGui::EndChild();
+    SplitOptions options{"##ui_splitter", "UI canvas", "UI inspector", ImGui::GetFrameHeight() * 6.0f, ImGui::GetFrameHeight() * 6.0f};
+    options.first_window_flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+    split_pane(split_, options, [&] { changed = draw_canvas(); },
+               [&] { inspector_changed = draw_inspector(root, font_paths); });
     if(inspector_changed) {
       paint_order_ = ui::paint_order(layout_);
       wrapped_.clear();
@@ -313,9 +308,7 @@ namespace editor {
       while(clipper.Step()) for(int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
         const auto &path = font_paths[i];
         ImGui::PushID(i);
-        const auto pos = ImGui::GetCursorScreenPos();
-        if(ImGui::Selectable("##font", layout_.font == path, 0, {0, ImGui::GetTextLineHeight()})) changed = choose(path);
-        ImGui::GetWindowDrawList()->AddText(pos, ImGui::GetColorU32(ImGuiCol_Text), path.c_str());
+        if(literal_selectable("##font", path.c_str(), layout_.font == path)) changed = choose(path);
         if(layout_.font == path) ImGui::SetItemDefaultFocus();
         ImGui::PopID();
       }
@@ -350,9 +343,7 @@ namespace editor {
       while(clipper.Step()) for(int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index) {
         const auto i = static_cast<std::size_t>(index);
         ImGui::PushID(index);
-        const auto pos = ImGui::GetCursorScreenPos();
-        if(ImGui::Selectable("##widget", i == selected_, 0, {0, ImGui::GetTextLineHeight()})) select(i);
-        ImGui::GetWindowDrawList()->AddText(pos, ImGui::GetColorU32(ImGuiCol_Text), layout_.widgets[i].id.c_str());
+        if(literal_selectable("##widget", layout_.widgets[i].id.c_str(), i == selected_)) select(i);
         if(i == selected_) ImGui::SetItemDefaultFocus();
         ImGui::PopID();
       }

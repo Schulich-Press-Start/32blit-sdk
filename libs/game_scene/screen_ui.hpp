@@ -19,6 +19,9 @@ namespace sdk {
     int dx = 0, dy = 0;
     bool accept = false, menu = false;
     bool pointer_active = false, pointer_down = false;
+    /// The pointer went down this frame. With pointer_down false it was also released,
+    /// and update() applies the press before the release so the tap still activates.
+    bool pointer_pressed = false;
     int pointer_x = 0, pointer_y = 0;
   };
 
@@ -46,10 +49,13 @@ namespace sdk {
     /// Prepare the layouts named by placements and prefabs in both documents.
     /// Failure reports the source line and leaves this stack unchanged.
     bool load(const SceneDocument &scene, const SceneDocument *catalogue, ProjectAssets &, SceneError &);
+    /// @brief Reserve per-frame storage so update() and draw() never allocate.
+    /// @param entities The World's entity capacity, the most ScreenUi components it can hold.
+    void reserve(uint16_t entities);
 
     /// Requires an attached ComponentPool<ScreenUi>. MENU toggles `menu_toggles`
     /// layouts first; then the front visible interactive layout takes the pointer,
-    /// and also D-pad/accept if it is modal.
+    /// and also D-pad/accept if it is modal. Collects the World's layouts once per call.
     ScreenUiResult update(World &, blit::Size screen, const ScreenUiInput &);
     bool blocks_world(World &) const;
     /// Draw visible layouts back to front, centered and unscaled, each after its dim.

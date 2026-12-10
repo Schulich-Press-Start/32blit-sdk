@@ -1,10 +1,8 @@
 #include "sprite_assets.hpp"
-#include "asset_folders.hpp"
-#include "project_file_publication.hpp"
 #include "asset_path_ui.hpp"
+#include "edit_history.hpp"
 #include "toolbar.hpp"
 #include "numeric_field.hpp"
-#include "frame_timing_controls.hpp"
 #include "timed_frames.hpp"
 #include "windows_png_picker.hpp"
 
@@ -23,53 +21,30 @@ namespace editor {
     constexpr std::string_view suffix = ".sprite.json";
     constexpr int max_png_size = 16 * 1024 * 1024;
     constexpr int max_descriptor_size = 16 * 1024 * 1024;
-    constexpr int max_dimension = 2048; // PreviewImage's PNG decoder limit.
+    // PreviewImage's PNG decoder limit.
+    constexpr int max_dimension = 2048;
     constexpr size_t max_frames = 1024;
-
-    fs::path relative_path(std::string_view name) {
-      if(name.empty() || name.find('\0') != name.npos || name.find(':') != name.npos)
-        throw std::runtime_error("Expected a project-relative path.");
-      const auto path = fs::u8path(name);
-      if(path.has_root_path()) throw std::runtime_error("Expected a project-relative path.");
-      for(const auto &part : path) {
-        if(part == "..") throw std::runtime_error("Path cannot contain '..'.");
-#ifdef _WIN32
-        const auto &component = part.native();
-        if(part != "." && !component.empty() && (component.back() == L'.' || component.back() == L' '))
-          throw std::runtime_error("Path components cannot end with a space or dot.");
-#endif
-      }
-      return path.lexically_normal();
-    }
 
     fs::path project_file(const fs::path &root, const fs::path &relative) {
       if(root.empty()) throw std::runtime_error("Open a project first.");
-      const auto path = root / relative;
-      const auto canonical = fs::weakly_canonical(path);
-      if(std::mismatch(root.begin(), root.end(), canonical.begin(), canonical.end()).first != root.end())
-        throw std::runtime_error("Path must stay within the project.");
-      const auto status = fs::symlink_status(path);
-      if(fs::exists(status) && !fs::is_regular_file(status))
-        throw std::runtime_error("Expected a regular project file, not a directory or link.");
+      const auto path = resolve_project_file(root, relative, false);
+      if(path.empty()) throw std::runtime_error("Expected a regular project file inside the project: " + relative.generic_u8string());
       return path;
     }
 
     std::string descriptor_path(std::string_view input) {
-      auto path = relative_path(input).generic_u8string();
-      const auto filename = fs::u8path(path).filename().generic_u8string();
-      if(filename.size() <= suffix.size() || filename.compare(filename.size() - suffix.size(), suffix.size(), suffix) != 0)
+      auto path = checked_relative_path(input).lexically_normal().generic_u8string();
+      const auto name = fs::u8path(path).filename().generic_u8string();
+      if(name.size() <= suffix.size() || !project_file_has_suffix(name, suffix))
         throw std::runtime_error("The sprite file is separate from the PNG. Use a name like assets/player.sprite.json.");
       return path;
     }
 
     template<class Buffer>
-    Buffer read_asset(const fs::path &path, int limit) {
-      std::ifstream in(path, std::ios::binary | std::ios::ate);
-      const auto size = in.tellg();
-      if(size <= 0 || size > limit) throw std::runtime_error("File is empty, unreadable, or exceeds 16 MiB: " + path.filename().u8string());
-      Buffer bytes(static_cast<size_t>(size), 0);
-      if(!in.seekg(0).read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(size)))
-        throw std::runtime_error("Cannot read " + path.filename().u8string());
+    Buffer read_asset(const fs::path &path, size_t limit) {
+      Buffer bytes;
+      if(!read_file_limited(path, limit, bytes) || bytes.empty())
+        throw std::runtime_error("File is empty, unreadable, or exceeds 16 MiB: " + path.filename().u8string());
       return bytes;
     }
 
@@ -88,7 +63,7 @@ namespace editor {
     }
 
     PreviewImage load_png(SDL_Renderer *renderer, const fs::path &root, const std::string &name) {
-      return decode_png(renderer, read_png(project_file(root, relative_path(name))));
+      return decode_png(renderer, read_png(project_file(root, checked_relative_path(name))));
     }
 
     unsigned check_grid(const sdk::SpriteClips &descriptor, const PreviewImage &image, unsigned width, unsigned height) {
@@ -101,38 +76,6 @@ namespace editor {
         for(const auto &frame : clip.frames)
           if(frame.cell >= count) throw std::runtime_error("Grid does not contain every cell used by clip: " + name);
       return count;
-    }
-
-    void write_asset(const fs::path &path, std::string_view bytes, const std::optional<std::string> &original = std::nullopt) {
-      auto staging = path;
-      staging += ".editor-save";
-      if(!fs::create_directory(staging)) throw std::runtime_error("Sprite save staging directory already exists.");
-      const auto file = staging / path.filename();
-      struct Cleanup {
-        const fs::path &file, &directory;
-        ~Cleanup() { std::error_code error; fs::remove(file, error); fs::remove(directory, error); }
-      } cleanup{file, staging};
-      std::ofstream out(file, std::ios::binary);
-      out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-      out.close();
-      if(!out) throw std::runtime_error("Could not write staged sprite asset.");
-      if(original) {
-        if(!fs::is_regular_file(fs::symlink_status(path)) || read_asset<std::string>(path, max_descriptor_size) != *original)
-          throw std::runtime_error("Sprite descriptor changed on disk. Revert to reload it before saving.");
-        fs::rename(file, path);
-      } else {
-        // Publish a complete file without replacing a concurrently created asset.
-        if(fs::exists(fs::symlink_status(path))) throw std::runtime_error("Sprite asset already exists: " + path.filename().u8string());
-#if defined(_WIN32)
-        if(!MoveFileW(file.c_str(), path.c_str()))
-          throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "Could not publish sprite asset");
-#elif defined(__EMSCRIPTEN__)
-        // This project's MEMFS is single-threaded and does not support hard links.
-        fs::rename(file, path);
-#else
-        fs::create_hard_link(file, path);
-#endif
-      }
     }
 
     bool pick_png(const std::vector<std::string> &pngs, std::string &selected) {
@@ -212,7 +155,7 @@ namespace editor {
   }
 
   void SpriteAssets::create() {
-    auto requested = project_file_with_suffix(relative_path(new_path_), suffix);
+    auto requested = project_file_with_suffix(checked_relative_path(new_path_), suffix);
     const auto path = descriptor_path(requested.generic_u8string());
     if(requested.parent_path() == "assets/sprite") ensure_asset_folder(root_, requested.parent_path());
     const auto file = project_file(root_, fs::u8path(path));
@@ -261,8 +204,8 @@ namespace editor {
     tab.dirty = !new_external_;
     if(new_external_) {
       tab.original = sdk::write_sprite_clips(tab.descriptor).dump(2) + '\n';
-      write_asset(destination, {reinterpret_cast<const char *>(imported.data()), imported.size()});
-      try { write_asset(file, *tab.original); }
+      write_new_file(destination, imported.data(), imported.size());
+      try { write_new_file(file, tab.original->data(), tab.original->size()); }
       catch(...) {
         std::error_code error;
         fs::remove(destination, error);
@@ -316,7 +259,7 @@ namespace editor {
       tab.height = tab.descriptor.frame_height;
       const auto cells = (tab.preview.width / tab.width) * (tab.preview.height / tab.height);
       tab.cell = cells > 0 ? std::min(tab.cell, unsigned(cells - 1)) : 0;
-      tab.playing=false;tab.duration_drafts.clear();
+      tab.playing=false;
       changed(tab);
       tab.dirty = !tab.original || tab.revision != tab.saved_revision;
     } catch(const std::exception &error) { tab.error = error.what(); }
@@ -335,11 +278,17 @@ namespace editor {
       check_grid(tab.descriptor, preview, tab.descriptor.frame_width, tab.descriptor.frame_height);
       auto text = sdk::write_sprite_clips(tab.descriptor).dump(2) + '\n';
       if(text.size() > max_descriptor_size) throw std::runtime_error("Sprite descriptor exceeds 16 MiB.");
-      write_asset(project_file(root_, fs::u8path(path)), text, tab.original);
+      const auto file = project_file(root_, fs::u8path(path));
+      if(tab.original) {
+        const auto unchanged = [&] {
+          std::string current;
+          return fs::is_regular_file(fs::symlink_status(file)) && read_file_limited(file, max_descriptor_size, current) && current == *tab.original;
+        };
+        publish_file(file, text, unchanged, "Sprite descriptor changed on disk. Revert to reload it before saving.");
+      } else write_new_file(file, text.data(), text.size());
       tab.original = std::move(text);
       tab.preview = std::move(preview);
       tab.saved_revision = tab.revision;
-      tab.duration_drafts.clear();
       tab.dirty = false;
       tab.error.clear();
       refresh_pending_ = true;
@@ -362,8 +311,7 @@ namespace editor {
   }
 
   void SpriteAssets::record_edit(Tab &tab) {
-    if(tab.undo.size() == 20) tab.undo.erase(tab.undo.begin());
-    tab.undo.push_back({tab.descriptor, tab.clip, tab.frame, tab.revision});
+    push_history(tab.undo, {tab.descriptor, tab.clip, tab.frame, tab.revision});
     tab.redo.clear();
     tab.revision = ++tab.next_revision;
   }
@@ -474,7 +422,7 @@ namespace editor {
   void SpriteAssets::draw_tab(Tab &tab, const std::function<std::vector<std::string>()> &list_pngs) {
     if(tab.timing_pending()) {
       ImGui::TextWrapped("Unapplied frame duration input. Apply it in its clip / frame before Save, or explicitly discard all timing inputs.");
-      if(compact_button("Discard unapplied duration inputs")) tab.duration_drafts.clear();
+      if(compact_button("Discard unapplied duration inputs")) numeric_discard(tab.duration_id);
     }
     if(compact_button("Sheet settings")) {
       pngs_ = list_pngs();
@@ -527,13 +475,9 @@ namespace editor {
       ImGui::EndPopup();
     }
     if(!tab.error.empty()) ImGui::TextWrapped("%s", tab.error.c_str());
-    const float width = ImGui::GetContentRegionAvail().x;
-    if(ImGui::BeginChild("Atlas", {width * .48f, 0}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar))
-      draw_atlas(tab);
-    ImGui::EndChild();
-    ImGui::SameLine();
-    if(ImGui::BeginChild("Clips", {0, 0}, ImGuiChildFlags_Borders)) draw_clip(tab);
-    ImGui::EndChild();
+    SplitOptions options{"##sprite_splitter", "Atlas", "Clips", ImGui::GetFrameHeight() * 6.0f, ImGui::GetFrameHeight() * 6.0f};
+    options.first_window_flags = ImGuiWindowFlags_HorizontalScrollbar;
+    split_pane(tab.split, options, [&] { draw_atlas(tab); }, [&] { draw_clip(tab); });
   }
 
   void SpriteAssets::draw_atlas(Tab &tab) {
@@ -680,13 +624,13 @@ namespace editor {
                            {-1, 6 * ImGui::GetTextLineHeightWithSpacing()});
     tab.frame = std::min(tab.frame, clip.frames.size() - 1);
     auto &frame = clip.frames[tab.frame];
-    auto duration = frame.duration_ms;
-    ImGui::PushID(static_cast<int>(tab.frame));
-    auto &duration_draft=tab.duration_drafts[{tab.clip,tab.frame,frame.cell}];
-    if(input_frame_duration(duration_draft,duration,60000,0)) {
+    ImGui::TextUnformatted("Duration (ms)");ImGui::SameLine();
+    // One box per tab: only invalid typed text stays pending, and it applies to the frame on screen once corrected.
+    tab.duration_id = ImGui::GetID("##duration");
+    uint32_t duration = frame.duration_ms;
+    if(numeric_edit<uint32_t>("##duration", sdk::FieldType::UInt32, frame.duration_ms, duration, ImGui::GetFontSize() * 8, 1.0f, 1, 60000)) {
       record_edit(tab);frame.duration_ms=duration;changed(tab);
     }
-    ImGui::PopID();
     ImGui::SameLine();
     const bool mixed = std::any_of(clip.frames.begin(), clip.frames.end(), [&](const auto &entry) {
       return entry.duration_ms != frame.duration_ms;

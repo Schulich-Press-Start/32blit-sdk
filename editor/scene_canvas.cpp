@@ -406,7 +406,9 @@ namespace editor {
       uint32_t bits;std::memcpy(&bits,&item.min.x,sizeof(bits));hash(bits);std::memcpy(&bits,&item.min.y,sizeof(bits));hash(bits);
       hash(uint32_t(item.source.x));hash(uint32_t(item.source.y));hash(uint32_t(item.source.w));hash(uint32_t(item.source.h));hash(item.flip);
     }
-    try {
+    // With no tiles or sprites to draw, the background filled above is the whole picture.
+    if(world_draw_.empty()) tiles().release_composite();
+    else try {
       if(tiles().begin_composite(renderer_,{width,height},view_rect(),float(zoom_),signature,ImGui::GetColorU32(ImGuiCol_MenuBarBg),time)) {
         for(const auto &item:world_draw_) {
           if(item.tile) tiles().composite_layer(item.index,time);

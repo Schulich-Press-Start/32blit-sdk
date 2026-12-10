@@ -142,7 +142,7 @@
     }
 
     template<class T> bool full(const std::vector<T> &records, uint32_t limit) {
-      return records.size() == limit || records.size() == records.capacity();
+      return records.size() >= limit;
     }
 
     template<class T, class Key>
@@ -152,20 +152,13 @@
       return *link;
     }
 
-    // Scene keys identify entities and prefabs in separate namespaces.
-    uint32_t object_index(const SceneDocument &doc, std::string_view key, bool prefab) {
-      const auto &objects = doc.objects();
-      for(uint32_t i = 0; i < objects.size(); ++i)
-        if(objects[i].prefab == prefab && key == objects[i].key) return i;
-      return scene_end;
-    }
-
     bool resolved_value(const SceneDocument &doc, FieldType type, const char *value) {
-      return type != FieldType::Entity || *value != '@' || object_index(doc, value + 1, false) != scene_end;
+      return type != FieldType::Entity || *value != '@' || doc.find_object(value + 1, false) != scene_end;
     }
   }
 
   SceneDocument::SceneDocument(SceneLimits limits) : limits_(limits) {
+    if(!limits.reserve) return;
     sources_.reserve(limits.sources);
     objects_.reserve(limits.objects);
     components_.reserve(limits.components);
@@ -314,7 +307,7 @@
       if(prefab && doc.snapshot_) return fail(source, line, "snapshots cannot contain prefabs");
       const auto key = input.word();
       if(!valid_key(key)) return fail(source, line, "invalid scene object key");
-      if(object_index(doc, key, prefab) != scene_end)
+      if(doc.find_object(key, prefab) != scene_end)
         return fail(source, line, prefab ? "duplicate prefab key" : "duplicate entity key");
       SceneObject object{};
       char group[string_field_size]{};
@@ -414,7 +407,7 @@
 
     bool validate_references() {
       for(const auto &object : doc.objects_) {
-        if(!doc.snapshot_ && *object.base && object_index(doc, object.base, true) == scene_end)
+        if(!doc.snapshot_ && *object.base && doc.find_object(object.base, true) == scene_end)
           return fail(object.source, object.line, "unknown base prefab");
         for(auto c = object.first_component; c != scene_end; c = doc.components_[c].next) {
           const auto &component = doc.components_[c];
@@ -527,6 +520,64 @@
     return types_ ? (id < type_count_ ? types_ + id : nullptr) : component_by_id(id);
   }
 
+  uint16_t SceneDocument::type_id(std::string_view name) const {
+    const uint16_t count = types_ ? type_count_ : component_count();
+    for(uint16_t id = 0; id < count; ++id)
+      if(name == type(id)->name) return id;
+    return UINT16_MAX;
+  }
+
+  uint32_t SceneDocument::find_object(std::string_view key, bool prefab) const {
+    for(uint32_t i = 0; i < objects_.size(); ++i)
+      if(objects_[i].prefab == prefab && key == objects_[i].key) return i;
+    return scene_end;
+  }
+
+  const SceneObject *SceneDocument::prefab_of(const SceneObject &object) const {
+    // A snapshot's base holds a binding key, not a prefab.
+    if(snapshot_ || !*object.base) return nullptr;
+    const uint32_t index = find_object(object.base, true);
+    return index == scene_end ? nullptr : &objects_[index];
+  }
+
+  uint32_t SceneDocument::own_component(const SceneObject &object, uint16_t type) const {
+    for(auto index = object.first_component; index != scene_end; index = components_[index].next)
+      if(components_[index].type == type) return index;
+    return scene_end;
+  }
+
+  bool SceneDocument::has_component(const SceneObject &object, uint16_t type) const {
+    if(own_component(object, type) != scene_end) return true;
+    const auto *prefab = prefab_of(object);
+    return prefab && own_component(*prefab, type) != scene_end;
+  }
+
+  bool SceneDocument::decode(const SceneObject &object, const ComponentInfo *native, void *out, bool &present,
+                             SceneError &error) const {
+    if(!native) return scene_error(error, sources_[object.source].path, object.line, "component is not registered");
+    const uint16_t id = type_id(native->name);
+    if(id == UINT16_MAX || !has_component(object, id)) return true;
+    present = true;
+    const auto &authored = *type(id);
+    auto *bytes = static_cast<char *>(out);
+    bool valid = true;
+    for_each_field(object, id, [&](const SceneObject &owner, const SceneField &field) {
+      if(!valid) return;
+      const auto &metadata = authored.fields[field.field];
+      const auto *destination = find_field(*native, metadata.name);
+      if(!destination || destination->type != metadata.type) valid = false;
+      else if(destination->type == FieldType::Entity) return;
+      else if(destination->type == FieldType::String && !field.value[0]) bytes[destination->offset] = '\0';
+      else valid = parse_value(destination->type, field.value, bytes + destination->offset);
+      if(valid) return;
+      char message[sizeof(SceneError::message)];
+      std::snprintf(message, sizeof(message), "%s.%s: invalid field value or incompatible registry",
+                    native->name, metadata.name);
+      scene_error(error, sources_[owner.source].path, field.line, message);
+    });
+    return valid;
+  }
+
   SceneObject *SceneDocument::editable_object(uint32_t index, SceneError &error) {
     error = {};
     if(index >= objects_.size()) {
@@ -545,8 +596,8 @@
     if(sources_.empty() || snapshot_) return scene_error(error, path, 0, "expected an authored scene");
     if(!valid_key(key) || (!prefab && key.size() >= string_field_size))
       return scene_error(error, path, 0, "invalid key (entity keys must fit the default name)");
-    if(object_index(*this, key, prefab) != scene_end) return scene_error(error, path, 0, "duplicate scene object key");
-    if(!base.empty() && (prefab || object_index(*this, base, true) == scene_end))
+    if(find_object(key, prefab) != scene_end) return scene_error(error, path, 0, "duplicate scene object key");
+    if(!base.empty() && (prefab || find_object(base, true) == scene_end))
       return scene_error(error, path, 0, "invalid base prefab");
     if(!prefab) for(const auto &other : objects_)
       if(!other.prefab && key == other.name) return scene_error(error, path, 0, "duplicate entity name");
@@ -561,10 +612,12 @@
   }
 
   void SceneDocument::restore_from(const SceneDocument &source) {
-    sources_.reserve(source.limits_.sources);
-    objects_.reserve(source.limits_.objects);
-    components_.reserve(source.limits_.components);
-    fields_.reserve(source.limits_.fields);
+    if(source.limits_.reserve) {
+      sources_.reserve(source.limits_.sources);
+      objects_.reserve(source.limits_.objects);
+      components_.reserve(source.limits_.components);
+      fields_.reserve(source.limits_.fields);
+    }
     limits_ = source.limits_;
     sources_ = source.sources_;
     objects_ = source.objects_;
@@ -617,16 +670,21 @@
     }
     if(components > limits_.components || fields > limits_.fields)
       return scene_error(error, sources_[0].path, source->line, "duplicate exceeds scene budget");
+    // Without SceneLimits::reserve, appending may reallocate every record array, so keep
+    // copies and indices from here on, never references into objects_, components_ or fields_.
+    char source_key[scene_key_size];
+    std::memcpy(source_key, source->key, sizeof(source_key));
+    const uint32_t first_component = source->first_component;
     if(!add_object(key, source->base, false, error)) return false;
     const auto target = static_cast<uint32_t>(objects_.size() - 1);
     objects_[target].group = objects_[index].group;
-    for(auto c = source->first_component; c != scene_end; c = components_[c].next) {
-      const auto &component = components_[c];
+    for(auto c = first_component; c != scene_end; c = components_[c].next) {
+      const SceneComponent component = components_[c];
       edit_component(target, component.type, true, error);
       for(auto f = component.first_field; f != scene_end; f = fields_[f].next) {
-        const auto &field = fields_[f];
+        const SceneField field = fields_[f];
         const bool self = type(component.type)->fields[field.field].type == FieldType::Entity &&
-                          field.value[0] == '@' && std::string_view(field.value + 1) == source->key;
+                          field.value[0] == '@' && std::string_view(field.value + 1) == source_key;
         char reference[string_field_size + 1] = {'@'};
         if(self) scene_copy(reference + 1, string_field_size, key);
         const std::string_view value = self ? reference : field.value;
@@ -763,20 +821,17 @@
 
   bool set_scene_field(SceneDocument &doc, std::string_view key, std::string_view component,
                        std::string_view field, std::string_view value, SceneError &error) {
-    auto index = object_index(doc, key, false);
-    if(index == scene_end) index = object_index(doc, key, true);
+    auto index = doc.find_object(key, false);
+    if(index == scene_end) index = doc.find_object(key, true);
     if(!doc.editable_object(index, error)) return false;
-    const auto count = doc.types_ ? doc.type_count_ : component_count();
-    for(uint16_t id = 0; id < count; ++id) {
-      const auto &info = *doc.type(id);
-      if(component == info.name) return doc.edit_field(index, id, scene_field(info, field), &value, error);
-    }
+    const uint16_t id = doc.type_id(component);
+    if(id != UINT16_MAX) return doc.edit_field(index, id, scene_field(*doc.type(id), field), &value, error);
     return scene_error(error, doc.sources_[0].path, doc.objects_[index].line, "unknown scene component");
   }
 
   bool rename_scene_entity(SceneDocument &doc, std::string_view key, std::string_view name, SceneError &error) {
     error = {};
-    const auto index = object_index(doc, key, false);
+    const auto index = doc.find_object(key, false);
     if(index == scene_end) {
       const std::string_view path = doc.sources_.empty() ? std::string_view{} : doc.sources_[0].path;
       return scene_error(error, path, 0, "unknown entity key");

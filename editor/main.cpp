@@ -205,13 +205,15 @@ namespace editor {
       static float split(const char *id, ImVec2 pos, ImVec2 size, ImGuiAxis axis, float gap, float &ratio) {
         const bool horizontal = axis == ImGuiAxis_X;
         const float total = (horizontal ? size.x : size.y) - gap;
-        const float minimum = std::min(total * .5f, ImGui::GetFrameHeight() * 2.5f);
-        float first = std::clamp(std::floor(total * ratio), minimum, total - minimum);
+        const float minimum = ImGui::GetFrameHeight() * 2.5f;
+        // The same unit-tested rule as split_pane: ratio clamp plus per-pane minimums.
+        float first = split_first_extent(total, ratio, minimum, minimum);
         float second = total - first;
         if(horizontal) pos.x += first;
         else pos.y += first;
         const ImRect bar(pos, {pos.x + (horizontal ? gap : size.x), pos.y + (horizontal ? size.y : gap)});
-        if(ImGui::SplitterBehavior(bar, ImGui::GetID(id), axis, &first, &second, minimum, minimum))
+        const float limit = std::min(minimum, total * .4f);
+        if(ImGui::SplitterBehavior(bar, ImGui::GetID(id), axis, &first, &second, limit, limit))
           ratio = first / total;
         return first;
       }
@@ -394,19 +396,12 @@ namespace editor {
         layout_checked_ = now;
         const std::string text = layout_json().dump(2) + '\n';
         if(text == layout_saved_) return;
-        // Written beside the layout and renamed over it, so a crash mid-write cannot leave half a file.
-        const auto file = project_.root() / ".editor-layout.json";
-        auto temporary = file;
-        temporary += ".tmp";
-        {
-          std::ofstream out(temporary, std::ios::binary);
-          out << text;
-          if(!out) return;
-        }
-        std::error_code error;
-        fs::rename(temporary, file, error);
-        // A failed write is retried on the next check, because layout_saved_ still holds the previous text.
-        if(!error) layout_saved_ = text;
+        // Staged beside the layout and renamed over it, so a crash mid-write cannot leave half a file. A failed write is
+        // retried on the next check, because layout_saved_ still holds the previous text.
+        try {
+          publish_file(project_.root() / ".editor-layout.json", text, [] { return true; }, {});
+          layout_saved_ = text;
+        } catch(const std::exception &) {}
       }
 #endif
 
@@ -418,8 +413,10 @@ namespace editor {
 #ifdef __EMSCRIPTEN__
       const fs::path &project_root() const { return project_.root(); }
 #else
+      // Redraw continuously only while something on screen moves on its own; input redraws for a second anyway.
       bool animate_preview() const {
-        return workspace_.primary_view() ||
+        const auto *scene = scene_context();
+        return (scene && scene->animating()) ||
                (workspace_.is_open(Workspace::SpritesPanel) && sprites_.playing()) ||
                (workspace_.is_open(Workspace::VfxPanel) && documents_.vfx_playing());
       }
@@ -635,11 +632,7 @@ namespace editor {
         });
       }
 
-      void create_viewport_asset() {
-        auto relative = project_file_with_suffix(fs::u8path(new_asset_path_), new_map_ ? ".map" : ".scene").lexically_normal();
-        if(relative.extension() != (new_map_ ? ".map" : ".scene") || relative.stem().empty())
-          throw std::runtime_error(new_map_ ? "Use a .map filename." : "Use a .scene filename.");
-        const auto dest = new_project_file(project_.root(), relative);
+      void create_viewport_asset(const fs::path &dest) {
         if(new_map_) {
           if(new_cells_[0] < 1 || new_cells_[0] > 1024 || new_cells_[1] < 1 || new_cells_[1] > 1024)
             throw std::runtime_error("Map dimensions must be between 1 and 1024 cells.");
@@ -670,6 +663,32 @@ namespace editor {
         open_scene(dest.lexically_relative(project_.root()).generic_u8string());
       }
 
+      void request_viewport_asset() {
+        new_tileset_.clear();
+        new_viewport_.suffix = new_map_ ? ".map" : ".scene";
+        new_viewport_.request(project_.root());
+        if(!new_map_) return;
+        documents_.refresh_files();
+        new_tilesets_ = documents_.tilesets();
+        if(new_tilesets_.size() == 1) new_tileset_ = new_tilesets_.front();
+        // A map also reserves its .map.json sidecar name, and sits beside the scene being edited.
+        const auto sidecar_exists = [&](const fs::path &candidate) {
+          auto sidecar = project_.root() / candidate;
+          sidecar += ".json";
+          std::error_code error;
+          const auto status = fs::symlink_status(sidecar, error);
+          if(error == std::errc::no_such_file_or_directory) return false;
+          if(error) throw std::system_error(error, "Cannot inspect map metadata path");
+          return status.type() != fs::file_type::not_found;
+        };
+        const bool sibling = active_scene_ && !active_scene_->map_only();
+        const auto scene = sibling ? fs::u8path(active_scene_->path()) : fs::path("scenes/level");
+        try {
+          new_viewport_.path = project_file_input_name(suggested_project_file_path(project_.root(), scene.parent_path(),
+            scene.stem().u8string(), ".map", sidecar_exists), ".map");
+        } catch(const std::exception &error) { new_viewport_.error = error.what(); }
+      }
+
       void draw_new_asset(bool add) {
         bool create = new_viewport_kind_>=0;
         if(create) {new_map_=new_viewport_kind_==2;new_scene_3d_=new_viewport_kind_==1;new_viewport_kind_=-1;}
@@ -682,98 +701,21 @@ namespace editor {
           if(ImGui::MenuItem("New Tilemap")) { new_map_ = true; new_scene_3d_ = false; create = true; }
           ImGui::EndPopup();
         }
-        if(create) {
-          new_asset_error_.clear();
-          new_tileset_.clear();
-          if(new_map_) {
-            documents_.refresh_files();
-            new_tilesets_ = documents_.tilesets();
-            if(new_tilesets_.size() == 1) new_tileset_ = new_tilesets_.front();
-            const auto suggest_map_path = [&](const fs::path &directory, std::string_view stem) {
-              const auto sidecar_exists = [&](const fs::path &candidate) {
-                auto sidecar = project_.root() / candidate;
-                sidecar += ".json";
-                std::error_code error;
-                const auto status = fs::symlink_status(sidecar, error);
-                if(error == std::errc::no_such_file_or_directory) return false;
-                if(error) throw std::system_error(error, "Cannot inspect map metadata path");
-                return status.type() != fs::file_type::not_found;
-              };
-              return project_file_input_name(suggested_project_file_path(project_.root(), directory, stem, ".map", sidecar_exists), ".map");
-            };
-            if(active_scene_ && !active_scene_->map_only()) {
-              const auto sibling = fs::u8path(active_scene_->path());
-              new_asset_path_ = suggest_map_path(sibling.parent_path(), sibling.stem().u8string());
-            } else new_asset_path_ = suggest_map_path(fs::path("scenes"), "level");
-          } else {
-            new_asset_path_ = project_file_input_name(
-              suggested_project_file_path(project_.root(), fs::path("scenes"), "level", ".scene"), ".scene");
-          }
-          ImGui::OpenPopup("Create viewport file");
-        }
-        if(ImGui::IsPopupOpen("Create viewport file")) center_creation_popup();
-        if(ImGui::BeginPopupModal("Create viewport file", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if(create) request_viewport_asset();
+        const auto inputs = [&] {
           ImGui::SeparatorText(new_map_ ? "New Tilemap" : new_scene_3d_ ? "New 3D Scene" : "New 2D Scene");
-          const bool enter=input_asset_path("Name and path", new_asset_path_, ImGui::IsWindowAppearing(), ImGuiInputTextFlags_EnterReturnsTrue);
-          ImGui::SetItemTooltip("Project-relative folder and name. The scene or map extension is added automatically.");
-          if(new_map_) {
-            ImGui::TextUnformatted("Width / Height (cells)");
-            numeric_pair<int>("##New cells width","##New cells height",sdk::FieldType::Int32,new_cells_,1.0f,1);
-            if(ImGui::BeginCombo("Tileset", new_tileset_.empty() ? "Choose a tileset" : new_tileset_.c_str())) {
-              for(const auto &path : new_tilesets_)
-                if(ImGui::Selectable(path.c_str(), new_tileset_ == path)) new_tileset_ = path;
-              ImGui::EndCombo();
-            }
-            if(new_tilesets_.empty()) ImGui::TextDisabled("Use Tilesets > + to import an atlas first.");
+          if(!new_map_) return true;
+          ImGui::TextUnformatted("Width / Height (cells)");
+          numeric_pair<int>("##New cells width","##New cells height",sdk::FieldType::Int32,new_cells_,1.0f,1);
+          if(ImGui::BeginCombo("Tileset", new_tileset_.empty() ? "Choose a tileset" : new_tileset_.c_str())) {
+            for(const auto &path : new_tilesets_)
+              if(ImGui::Selectable(path.c_str(), new_tileset_ == path)) new_tileset_ = path;
+            ImGui::EndCombo();
           }
-          ImGui::BeginDisabled(new_asset_path_.empty() || (new_map_ && new_tileset_.empty()));
-          if((ImGui::Button("Create") || enter) && !new_asset_path_.empty() && (!new_map_ || !new_tileset_.empty())) {
-            try { create_viewport_asset(); ImGui::CloseCurrentPopup(); }
-            catch(const std::exception &e) { new_asset_error_ = e.what(); }
-          }
-          ImGui::EndDisabled();
-          ImGui::SameLine();
-          if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-          if(!new_asset_error_.empty()) ImGui::TextWrapped("%s", new_asset_error_.c_str());
-          ImGui::EndPopup();
-        }
-      }
-
-      void draw_new_ui_layout(bool show) {
-        if(show) {
-          new_ui_path_ = project_file_input_name(suggested_project_file_path(project_.root(), fs::path("assets/ui"), "menu", ".ui.json"), ".ui.json");
-          new_ui_error_.clear();
-          ImGui::OpenPopup("New UI Layout");
-        }
-        if(ImGui::IsPopupOpen("New UI Layout")) center_creation_popup();
-        if(!ImGui::BeginPopupModal("New UI Layout", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-        const bool enter = input_asset_path("Name and path", new_ui_path_, ImGui::IsWindowAppearing(), ImGuiInputTextFlags_EnterReturnsTrue);
-        ImGui::SetItemTooltip("Project-relative folder and name. .ui.json is added automatically.");
-        ImGui::BeginDisabled(new_ui_path_.empty());
-        if((ImGui::Button("Create") || enter) && !new_ui_path_.empty()) {
-          try {
-            if(new_ui_path_.find('\0') != new_ui_path_.npos || new_ui_path_.find(':') != new_ui_path_.npos)
-              throw std::runtime_error("Enter a project-relative file path.");
-            auto relative = project_file_with_suffix(fs::u8path(new_ui_path_), ".ui.json").lexically_normal();
-            if(!is_ui_layout(relative.filename().u8string())) throw std::runtime_error("Use a .ui.json filename.");
-            if(relative.parent_path() == "assets/ui") ensure_asset_folder(project_.root(), relative.parent_path());
-            const auto dest = new_project_file(project_.root(), relative);
-            sdk::ui::Layout layout;
-            layout.width = 320;
-            layout.height = 240;
-            const auto json = sdk::ui::write_layout(layout).dump(2) + '\n';
-            write_new_file(dest, json.data(), json.size());
-            documents_.refresh_files();
-            if(!documents_.open(dest.lexically_relative(project_.root()).generic_u8string()))
-              throw std::runtime_error("Created the UI layout but could not open it. Try opening it from Project Files.");
-            ImGui::CloseCurrentPopup();
-          } catch(const std::exception &error) { new_ui_error_ = error.what(); }
-        }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-        if(!new_ui_error_.empty()) ImGui::TextWrapped("%s", new_ui_error_.c_str());
-        ImGui::EndPopup();
+          if(new_tilesets_.empty()) ImGui::TextDisabled("Use Tilesets > + to import an atlas first.");
+          return !new_tileset_.empty();
+        };
+        new_viewport_.draw(project_.root(), inputs, [&](const fs::path &dest, const std::string &) { create_viewport_asset(dest); });
       }
 
       void draw_scenes() {
@@ -902,13 +844,7 @@ namespace editor {
         ImGui::BeginDisabled(documents_.dirty());
         if(compact_button("Reimport OBJ")) {
           const auto result = sdk::reimport_obj(project_.root(), active_mesh_);
-          mesh_notice_.clear();
-          for(const auto &diagnostic : result.diagnostics) {
-            if(!mesh_notice_.empty()) mesh_notice_ += '\n';
-            mesh_notice_ += diagnostic.file.u8string();
-            if(diagnostic.line) mesh_notice_ += ':' + std::to_string(diagnostic.line);
-            mesh_notice_ += ": " + diagnostic.message;
-          }
+          mesh_notice_ = import_diagnostics(result);
           if(result) { documents_.refresh_files(); three_d_.invalidate(); }
         }
         ImGui::EndDisabled();
@@ -1146,7 +1082,6 @@ namespace editor {
         bool undo_rename = false, redo_rename = false;
 #endif
         bool render_settings_error = false;
-        bool new_ui = false;
         if(ImGui::BeginMenuBar()) {
           if(ImGui::BeginMenu("File")) {
 #ifdef _WIN32
@@ -1164,7 +1099,7 @@ namespace editor {
               if(ImGui::MenuItem("3D Scene...")) {new_viewport_kind_=1;workspace_.show(Workspace::SceneViewportPanel,true);}
 #endif
               if(ImGui::MenuItem("Tilemap...")) {new_viewport_kind_=2;workspace_.show(Workspace::SceneViewportPanel,true);}
-              new_ui=ImGui::MenuItem("UI layout...");
+              if(ImGui::MenuItem("UI layout...")) documents_.request_new_ui_layout();
               if(ImGui::MenuItem("Audio cue file...")) documents_.request_new_audio();
               if(ImGui::MenuItem("VFX / particles...")) documents_.request_new_vfx();
 #ifndef __EMSCRIPTEN__
@@ -1256,8 +1191,13 @@ namespace editor {
             ImGui::EndMenu();
           }
           if(ImGui::BeginMenu("Edit")) {
-            undo = ImGui::MenuItem(sprite ? "Undo Sprite Edit" : map ? "Undo Map Edit" : "Undo Scene Edit", "Ctrl+Z", false, can_undo);
-            redo = ImGui::MenuItem(sprite ? "Redo Sprite Edit" : map ? "Redo Map Edit" : "Redo Scene Edit", "Ctrl+Shift+Z", false, can_redo);
+            // Name the edit the focused panel will undo, so the label matches what Ctrl+Z changes.
+            const char *edit_kind = vfx ? "Effect" : document ? "Document" : sprite ? "Sprite" : tileset ? "Tileset" : map ? "Map" : "Scene";
+            char undo_label[32], redo_label[32];
+            std::snprintf(undo_label, sizeof(undo_label), "Undo %s Edit", edit_kind);
+            std::snprintf(redo_label, sizeof(redo_label), "Redo %s Edit", edit_kind);
+            undo = ImGui::MenuItem(undo_label, "Ctrl+Z", false, can_undo);
+            redo = ImGui::MenuItem(redo_label, "Ctrl+Shift+Z", false, can_redo);
 #ifndef __EMSCRIPTEN__
             ImGui::Separator();
             undo_rename = ImGui::MenuItem("Undo Project Rename", nullptr, false, can_project_history(false));
@@ -1314,8 +1254,7 @@ namespace editor {
               if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Restart Preview saved scene in the external generic player using the same saved scene.\nSave All first if you have unsaved changes.");
             } else if(project_.has_scene_preview()) {
-              const auto *selected = scene_context();
-              const auto &scene_path = selected && !selected->map_only() ? selected->path() : project_.scene();
+              const auto &scene_path = preview_scene_path();
               if(ImGui::MenuItem("Preview saved scene...", nullptr, false, can_start && !can_save_all)) start_game(Project::Launch::ScenePreview);
               if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Preview the selected saved scene %s in the external generic player.\nSave All first; no game-specific compilation or unsaved viewport changes.\n%s", scene_path.c_str(),
@@ -1352,8 +1291,7 @@ namespace editor {
         }
 #ifndef __EMSCRIPTEN__
         if(project_.has_scene_preview()) {
-          const auto *selected=scene_context();
-          const auto &path=selected&&!selected->map_only()?selected->path():project_.scene();
+          const auto &path=preview_scene_path();
           ImGui::TextDisabled("%s",can_save_all?"Save / resolve inspector edits first · external generic player":"Saved scene -> external generic player");
           ImGui::SetItemTooltip("%s · Authoring preview does not run game-specific C++.",path.c_str());
         }
@@ -1364,8 +1302,6 @@ namespace editor {
           if(ImGui::Button("Close")) ImGui::CloseCurrentPopup();
           ImGui::EndPopup();
         }
-        const bool ui_from_panel=documents_.take_new_ui_layout_request();
-        draw_new_ui_layout(new_ui || ui_from_panel);
         if(!ImGui::GetTopMostPopupModal()) {
           constexpr auto global = ImGuiInputFlags_RouteGlobal;
           if(can_save_all) save_all |= ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S, global);
@@ -1460,12 +1396,7 @@ namespace editor {
             if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
             const bool enter = ImGui::InputText("##bridge address", &attach_address_, ImGuiInputTextFlags_EnterReturnsTrue);
-            if(ImGui::Button("Attach") || enter) {
-              if(const auto port = bridge_port(attach_address_)) {
-                feedback_.clear();
-                submit({Operation::Connect, {}, *port});
-              } else feedback_ = "Enter 127.0.0.1:<port>, with a port from 1 to 65535.";
-            }
+            if(ImGui::Button("Attach") || enter) connect(attach_address_);
             ImGui::SameLine();
             if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
             ImGui::EndDisabled();
@@ -1476,19 +1407,25 @@ namespace editor {
         }
       }
 
+      // The scene a player previews: the selected scene, or the project's start scene while a map or nothing is selected.
+      const std::string &preview_scene_path() const {
+        const auto *selected = scene_context();
+        return selected && !selected->map_only() ? selected->path() : project_.scene();
+      }
+
       void start_game(Project::Launch mode) {
         auto_connect_ = mode != Project::Launch::PackagedGame;
-        const auto *selected = scene_context();
-        const auto &scene_path = selected && !selected->map_only() ? selected->path() : project_.scene();
-        project_.start(mode, address_, scene_path);
+        project_.start(mode, address_, preview_scene_path());
       }
 
       void submit(Request request) {
         if(!busy_ && client_.submit(std::move(request))) busy_ = true;
       }
 
-      void connect() {
-        if(const auto port = bridge_port(address_)) {
+      void connect() { connect(address_); }
+
+      void connect(const std::string &address) {
+        if(const auto port = bridge_port(address)) {
           feedback_.clear();
           submit({Operation::Connect, {}, *port});
         } else {
@@ -1656,10 +1593,7 @@ namespace editor {
             const auto &row = entities_[i];
             ImGui::PushID(row.index);
             // Entity names are literal text, not ImGui labels (## or ###).
-            const auto pos = ImGui::GetCursorScreenPos();
-            if(ImGui::Selectable("##entity", i == selected_, 0, {0, ImGui::GetTextLineHeight()}) && i != selected_)
-              select_entity(i);
-            ImGui::GetWindowDrawList()->AddText(pos, ImGui::GetColorU32(ImGuiCol_Text), row.label.c_str());
+            if(literal_selectable("##entity", row.label.c_str(), i == selected_) && i != selected_) select_entity(i);
             if(i == selected_) ImGui::SetItemDefaultFocus();
             ImGui::PopID();
           }
@@ -1785,8 +1719,8 @@ namespace editor {
       bool new_map_ = false;
       bool new_scene_3d_ = false;
       int new_cells_[2] = {32, 24};
-      std::string new_asset_path_, new_asset_error_, new_tileset_;
-      std::string new_ui_path_, new_ui_error_;
+      std::string new_tileset_;
+      NewFileDialog new_viewport_{"Create viewport file", "scenes", "level", ".scene"};
       std::vector<std::string> new_tilesets_;
       Workspace workspace_;
       ImGuiKey frame_key_ = ImGuiKey_F, pan_key_ = ImGuiMod_Shift;
@@ -1817,6 +1751,24 @@ namespace editor {
 #endif
     };
 
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+    /// @brief Replaces the UI font with one rasterized for the current display, uploaded on the next frame.
+    /// @param file TrueType file, or empty for ImGui's built-in font.
+    /// @param pixels Font size in pixels.
+    /// @param density Rasterizer density for high-DPI canvases.
+    void rebuild_fonts(const std::string &file, float pixels, float density) {
+      auto &io = ImGui::GetIO();
+      ImGui_ImplSDLRenderer2_DestroyFontsTexture();
+      io.FontDefault = nullptr;
+      io.Fonts->Clear();
+      ImFontConfig config;
+      config.SizePixels = pixels;
+      config.RasterizerDensity = density;
+      if(file.empty() || !io.Fonts->AddFontFromFileTTF(file.c_str(), pixels, &config)) io.Fonts->AddFontDefault(&config);
+    }
+
+#endif
+
 #ifdef _WIN32
     class EditorDpi {
     public:
@@ -1839,17 +1791,19 @@ namespace editor {
         dpi_ = dpi;
         const float scale = dpi / 96.0f;
         appearance_.apply_scale(scale);
-
         // Re-rasterize at the new size, rather than stretching an old atlas.
-        auto &io = ImGui::GetIO();
-        ImGui_ImplSDLRenderer2_DestroyFontsTexture();
-        io.FontDefault = nullptr;
-        io.Fonts->Clear();
-        if(font_.empty() || !io.Fonts->AddFontFromFileTTF(font_.c_str(), 16.0f * scale)) {
-          ImFontConfig config;
-          config.SizePixels = 16.0f * scale;
-          io.Fonts->AddFontDefault(&config);
-        }
+        rebuild_fonts(font_, 16.0f * scale, 1.0f);
+      }
+
+      /// @brief Forces refresh() to rebuild the fonts, which a lost device needs once their build data is freed.
+      void reset() { dpi_ = 0; }
+
+      /// @brief Frees the font file and atlas pixels once the backend has uploaded the atlas texture.
+      void release_build_data() {
+        auto &fonts = *ImGui::GetIO().Fonts;
+        if(!fonts.TexPixelsAlpha8 && !fonts.TexPixelsRGBA32) return;
+        fonts.ClearTexData();
+        fonts.ClearInputData();
       }
 
     private:
@@ -1955,14 +1909,7 @@ namespace editor {
           const float density = std::max(1.0f, std::round(16.0f * pixels / width) / 16.0f);
           if(density != font_density_) {
             font_density_ = density;
-            auto &io = ImGui::GetIO();
-            ImGui_ImplSDLRenderer2_DestroyFontsTexture();
-            io.FontDefault = nullptr;
-            io.Fonts->Clear();
-            ImFontConfig font;
-            font.SizePixels = 16.0f;
-            font.RasterizerDensity = density;
-            io.FontDefault = io.Fonts->AddFontDefault(&font);
+            rebuild_fonts({}, 16.0f, density);
           }
         }
         render_frame(renderer_, *editor_, appearance_);
@@ -2103,6 +2050,7 @@ namespace editor {
         write_text("registry.json", Json{{"version", 1}, {"components", std::move(components)}}.dump(2) + '\n');
         write_text(scene, "scene 1 main\n");
         write_text("blit-project.json", manifest.dump(2) + '\n');
+        write_text(".gitignore", "/build-*/\n/CMakeUserPresets.json\n/.editor-layout.json\n/.editor-layout.json.editor-save/\n");
       } catch(...) {
         std::error_code error;
         fs::remove_all(root, error);
@@ -2147,6 +2095,9 @@ namespace editor {
           if(event.type == SDL_QUIT || (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE))
             return 0;
           const bool input = process_editor_event(*editor, event);
+#ifdef _WIN32
+          if(event.type == SDL_RENDER_DEVICE_RESET) dpi.reset();
+#endif
           repaint |= input || event.type == SDL_RENDER_TARGETS_RESET || event.type == SDL_RENDER_DEVICE_RESET;
           if(input && (event.type != SDL_WINDOWEVENT || event.window.event != SDL_WINDOWEVENT_EXPOSED))
             redraw_until = SDL_GetTicks64() + 1000;
@@ -2159,6 +2110,9 @@ namespace editor {
         dpi.refresh();
 #endif
         if(!render_frame(renderer, *editor, appearance)) return 0;
+#ifdef _WIN32
+        dpi.release_build_data();
+#endif
 #ifdef _WIN32
         auto creation = editor->take_new_project_request();
         if(creation || editor->take_open_project_request()) {
@@ -2227,6 +2181,11 @@ namespace editor {
 #endif
 #ifndef __EMSCRIPTEN__
       SDL_SetWindowMinimumSize(window.get(), 600, 400);
+#endif
+#ifdef _WIN32
+      // SDL's default Direct3D 9 costs about 20 MB, and a driver hint turns batching off; SDL_RENDER_DRIVER still overrides.
+      SDL_SetHint(SDL_HINT_RENDER_DRIVER, "direct3d11");
+      SDL_SetHint(SDL_HINT_RENDER_BATCHING, "1");
 #endif
       std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer(
         SDL_CreateRenderer(window.get(), -1, SDL_RENDERER_ACCELERATED), SDL_DestroyRenderer);

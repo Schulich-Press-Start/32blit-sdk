@@ -53,7 +53,24 @@ gtest_discover_tests(blit_world_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
 # delete, which has to account for every allocation in the binary.
 add_executable(blit_world_alloc_check no_allocation_check.cpp ../../../32blit/types/map.cpp)
 target_link_libraries(blit_world_alloc_check PRIVATE BlitWorld nlohmann_json::nlohmann_json)
+if(WIN32)
+	target_compile_definitions(blit_world_alloc_check PRIVATE WIN32)
+endif()
 add_test(NAME NoAllocation.RuntimeWorldOperations COMMAND blit_world_alloc_check)
+
+# Compile-only. Device toolchains (32blit.toolchain, pico-sdk) disable exceptions,
+# so the world headers and sources must build without them.
+get_target_property(world_sources BlitWorld SOURCES)
+list(TRANSFORM world_sources PREPEND "${CMAKE_CURRENT_LIST_DIR}/../")
+add_library(blit_world_no_exceptions OBJECT no_exceptions_check.cpp ${world_sources})
+target_include_directories(blit_world_no_exceptions PRIVATE "${CMAKE_CURRENT_LIST_DIR}/..")
+target_compile_features(blit_world_no_exceptions PRIVATE cxx_std_17)
+if(MSVC)
+	target_compile_options(blit_world_no_exceptions PRIVATE /EHs-c-)
+	target_compile_definitions(blit_world_no_exceptions PRIVATE _HAS_EXCEPTIONS=0)
+else()
+	target_compile_options(blit_world_no_exceptions PRIVATE -fno-exceptions)
+endif()
 
 # Reflection and scene-reference semantics remain CPU-only World coverage.
 add_executable(blit_physics_3d_components_tests

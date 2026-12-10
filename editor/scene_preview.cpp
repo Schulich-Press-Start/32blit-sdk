@@ -2,6 +2,8 @@
 #include "builtin_defaults.hpp"
 #include "documents.hpp"
 #include "project.hpp"
+#include "project_file_publication.hpp"
+#include "project_paths.hpp"
 #ifndef __EMSCRIPTEN__
 #include "three_d_preview.hpp"
 #include "three_d_transform.hpp"
@@ -35,10 +37,8 @@ namespace editor {
       for(uint8_t i = 0; i < field.choice_count; ++i) {
         const auto &entry = field.choices[i];
         ImGui::PushID(i);
-        const auto position = ImGui::GetCursorScreenPos();
         const bool active = known && current == entry.value;
-        if(ImGui::Selectable("##value", active, 0, {0, ImGui::GetTextLineHeight()})) selected = entry.value;
-        ImGui::GetWindowDrawList()->AddText(position, ImGui::GetColorU32(ImGuiCol_Text), entry.name);
+        if(literal_selectable("##value", entry.name, active)) selected = entry.value;
         if(active) ImGui::SetItemDefaultFocus();
         ImGui::PopID();
       }
@@ -97,8 +97,7 @@ namespace editor {
       edit.revision = revision;
       auto &file = edit_file(edit);
       edit.file_revision = file.current;
-      if(undo.size() == 20) undo.erase(undo.begin());
-      undo.push_back(std::move(edit));
+      push_history(undo, std::move(edit));
       redo.clear();
       revision = ++next_revision;
       file.current = revision;
@@ -111,8 +110,7 @@ namespace editor {
         edit.revision = revision;
         auto &file = edit_file(edit);
         edit.file_revision = file.current;
-        if(undo.size() == 20) undo.erase(undo.begin());
-        undo.push_back(std::move(edit));
+        push_history(undo, std::move(edit));
         redo.clear();
         revision = ++next_revision;
         file.current = revision;
@@ -160,23 +158,11 @@ namespace editor {
     constexpr int map_sidecar_limit = 16 * 1024 * 1024;
 
     fs::path scene_path(const fs::path &root, std::string_view path) {
-      const auto requested = fs::u8path(path);
-      if(requested.has_root_path()) return {};
-      std::error_code error;
-      const auto absolute = fs::canonical(root / requested, error);
-      if(error) return {};
-      const auto relative = absolute.lexically_relative(root);
-      if(relative.empty() || *relative.begin() == ".." || !fs::is_regular_file(absolute, error)) return {};
-      return absolute;
+      return resolve_project_file(root, fs::u8path(path), true);
     }
 
-    bool read_text(const fs::path &path, std::string &text, int limit = scene_file_limit) {
-      std::ifstream input(path, std::ios::binary | std::ios::ate);
-      const auto size = input.tellg();
-      if(size < 0 || size > limit) return false;
-      text.resize(static_cast<size_t>(size));
-      input.seekg(0);
-      return static_cast<bool>(input.read(text.data(), static_cast<std::streamsize>(size)));
+    bool read_text(const fs::path &path, std::string &text, size_t limit = scene_file_limit) {
+      return read_file_limited(path, limit, text);
     }
 
     struct SceneFiles {
@@ -292,10 +278,8 @@ namespace editor {
         const auto option = [&](const std::string &name) {
           if(capacity && name.size() >= static_cast<size_t>(capacity)) { too_long = true; return; }
           ImGui::PushID(&name);
-          const auto pos = ImGui::GetCursorScreenPos();
           const bool selected = name == value;
-          if(ImGui::Selectable("##option", selected, 0, {0, ImGui::CalcTextSize(name.c_str()).y})) selection = name;
-          ImGui::GetWindowDrawList()->AddText(pos, ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
+          if(literal_selectable("##option", name.c_str(), selected)) selection = name;
           ImGui::SetItemTooltip("%s", name.c_str());
           if(selected) ImGui::SetItemDefaultFocus();
           ImGui::PopID();
@@ -401,6 +385,7 @@ namespace editor {
   TilePreview &ScenePreview::tiles() { return map_->tiles; }
   const TilePreview &ScenePreview::tiles() const { return map_->tiles; }
   bool ScenePreview::paint_mode() const { return !three_d() && tiles().map() && map_->paint; }
+  bool ScenePreview::animating() const { return !three_d() && tiles().map() && !tiles().animations().empty(); }
   bool ScenePreview::dirty(bool map) const {
     return map ? map_->native.dirty() || map_->sidecar.dirty() : revision_ != saved_revision_ || pending_drafts();
   }
@@ -738,25 +723,13 @@ namespace editor {
         std::string current;
         return scene_path(project.root(), path_) == path && read_text(path, current) && current == original_;
       };
-      if(!unchanged()) throw std::runtime_error("Scene changed on disk. Discard and reload before saving again.");
+      const std::string changed = "Scene changed on disk. Discard and reload before saving again.";
+      if(!unchanged()) throw std::runtime_error(changed);
       std::string output(scene_file_limit, '\0');
       const int size = sdk::write_scene(scene_, output.data(), scene_file_limit);
       if(size < 0) throw std::runtime_error("Could not serialize scene within the file size limit.");
-      auto directory = path;
-      directory += ".editor-save";
-      const auto staged = directory / path.filename();
-      if(!fs::create_directory(directory)) throw std::runtime_error("Scene save staging directory already exists.");
-      struct Cleanup {
-        const fs::path &file, &directory;
-        ~Cleanup() { std::error_code error; fs::remove(file, error); fs::remove(directory, error); }
-      } cleanup{staged, directory};
-      std::ofstream out(staged, std::ios::binary);
-      out.write(output.data(), size);
-      out.close();
-      if(!out) throw std::runtime_error("Could not write staged scene.");
-      if(!unchanged()) throw std::runtime_error("Scene changed on disk. Discard and reload before saving again.");
-      fs::rename(staged, path);
       output.resize(static_cast<size_t>(size));
+      publish_file(path, output, unchanged, changed);
       original_ = std::move(output);
       if(!source_originals_.empty()) source_originals_.front().second = original_;
       saved_revision_ = revision_;
@@ -882,16 +855,11 @@ namespace editor {
     return {scene_.snapshot_copy(), selected_, revision_};
   }
 
-  void ScenePreview::record(std::vector<Revision> &stack, Revision revision) {
-    if(stack.size() == 20) stack.erase(stack.begin());
-    stack.push_back(std::move(revision));
-  }
-
   void ScenePreview::undo_or_redo(bool redo) {
     if(pending_drafts()) discard_drafts();
     auto &from = redo ? redo_ : undo_;
     if(from.empty()) return;
-    record(redo ? undo_ : redo_, snapshot());
+    push_history(redo ? undo_ : redo_, snapshot());
     const auto &state = from.back();
     scene_.restore_from(*state.document);
     selected_ = state.selection;
@@ -1412,29 +1380,19 @@ namespace editor {
           return map_->sidecar_original && scene_path(project.root(), relative.generic_u8string()) == filename &&
                  read_text(filename, current, map_sidecar_limit) && current == *map_->sidecar_original;
         };
-        const char *changed = "Map sidecar changed on disk; revert before saving solidity overrides.";
+        const std::string changed = "Map sidecar changed on disk; revert before saving solidity overrides.";
         if(!unchanged()) throw std::runtime_error(changed);
         auto json = nlohmann::json::parse(*map_->sidecar_original);
         tiles().write_solidity(json);
         auto output = json.dump(2) + '\n';
         if(output.size() > map_sidecar_limit) throw std::runtime_error("Map sidecar exceeds the supported size limit.");
-        auto directory = filename;
-        directory += ".editor-save";
-        const auto staged = directory / filename.filename();
-        if(!fs::create_directory(directory)) throw std::runtime_error("Map sidecar save staging directory already exists.");
-        struct Cleanup {
-          const fs::path &file, &directory;
-          ~Cleanup() { std::error_code error; fs::remove(file, error); fs::remove(directory, error); }
-        } cleanup{staged, directory};
-        std::ofstream out(staged, std::ios::binary);
-        out.write(output.data(), static_cast<std::streamsize>(output.size()));
-        out.close();
-        if(!out) throw std::runtime_error("Could not write staged map sidecar.");
+        // Stage first, then publish the native map, then re-check: the sidecar must never pair with an unsaved map.
+        StagedFile staged(filename, output);
         if(!unchanged()) throw std::runtime_error(changed);
         if(map_->native.dirty()) save_native();
         else if(!tiles().unchanged(path)) throw std::runtime_error("Map changed on disk; revert before saving solidity overrides.");
         if(!unchanged()) throw std::runtime_error(changed);
-        fs::rename(staged, filename);
+        staged.publish();
         map_->sidecar_original = std::move(output);
         map_->sidecar.saved = map_->sidecar.current;
       } else save_native();
@@ -1481,11 +1439,8 @@ namespace editor {
     auto &preview = sprite_descriptor(root, asset, false);
     if(preview.image_attempted || preview.descriptor_error) return preview;
     preview.image_attempted = true;
-    std::ifstream input(scene_path(root, preview.descriptor.image), std::ios::binary | std::ios::ate);
-    const auto size = input.tellg();
-    if(size <= 0 || size > 16 * 1024 * 1024) return preview;
-    std::vector<uint8_t> bytes(static_cast<size_t>(size));
-    if(input.seekg(0).read(reinterpret_cast<char *>(bytes.data()),static_cast<std::streamsize>(size)) && preview.pixels.decode(bytes).empty()) {
+    std::vector<uint8_t> bytes;
+    if(read_file_limited(scene_path(root, preview.descriptor.image), 16 * 1024 * 1024, bytes) && !bytes.empty() && preview.pixels.decode(bytes).empty()) {
       preview.surface=std::make_unique<blit::Surface>(preview.pixels.pixels.get(),blit::PixelFormat::RGBA,blit::Size(preview.pixels.width,preview.pixels.height));
       preview.image.load_rgba(renderer_,preview.pixels.pixels.get(),preview.pixels.width,preview.pixels.height);
     }

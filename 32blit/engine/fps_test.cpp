@@ -163,6 +163,23 @@ TEST_P(FrameRateSurface, DrawsRealLabelPixelsAndRestoresAllDrawingState) {
   }
 }
 
+TEST(FrameRateCounter, DrawsTheWholePlaceholderBeforeTheFirstWindow) {
+  constexpr blit::Size bounds(96, 12);
+  std::vector<uint8_t> pixels(bounds.w * bounds.h * 3), expected_pixels(pixels.size());
+  blit::Surface surface(pixels.data(), blit::PixelFormat::RGB, bounds);
+  blit::Surface expected(expected_pixels.data(), blit::PixelFormat::RGB, bounds);
+
+  blit::FrameRateCounter counter;
+  counter.frame(0);
+  blit::draw_fps(surface, counter, blit::Point(0, 0));
+
+  expected.pen = blit::Pen(0, 0, 0);
+  expected.text("Render FPS --.-", blit::minimal_font, blit::Point(1, 1));
+  expected.pen = blit::Pen(255, 255, 255);
+  expected.text("Render FPS --.-", blit::minimal_font, blit::Point(0, 0));
+  EXPECT_EQ(pixels, expected_pixels);
+}
+
 TEST_P(FrameRateSurface, ClipsHudAtSurfaceEdgesWithoutTouchingGuardBytes) {
   constexpr blit::Size bounds(16, 16);
   const auto format = GetParam();

@@ -110,12 +110,10 @@ namespace editor {
     const bool hovered = ImGui::IsItemHovered();
     const bool active = ImGui::IsItemActive();
     // Drag offsets start from the value at the start of the drag, so live updates never accumulate per-frame error.
-    float &drag_origin = *state.GetFloatRef(base ^ 3u, 0.0f);
-    if(ImGui::IsItemActivated()) {
-      double at_start = 0.0;
-      if(!evaluate_numeric_expression(original, at_start)) at_start = 0.0;
-      drag_origin = float(at_start);
-    }
+    // The origin is a double: a float would move a UInt32 above 2^24 on the first pixel of a drag.
+    static std::unordered_map<ImGuiID, double> drag_origins;
+    double &drag_origin = drag_origins[base];
+    if(ImGui::IsItemActivated() && !evaluate_numeric_expression(original, drag_origin)) drag_origin = 0.0;
     if(active && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
       const double next = drag_value(drag_origin, ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).x, speed, minimum, maximum, type != sdk::FieldType::Float);
       if(format_numeric_value(type, next, value)) dragged = true;
@@ -147,16 +145,37 @@ namespace editor {
     return false;
   }
 
+  /// @brief Unapplied typed text of every numeric box, keyed by the box's window-scoped ImGui ID.
+  /// @return The shared draft table.
+  inline std::unordered_map<ImGuiID, NumericTextDraft> &numeric_drafts() {
+    static std::unordered_map<ImGuiID, NumericTextDraft> drafts;
+    return drafts;
+  }
+
   /// @brief Typed text for one numeric box, keyed by its window-scoped ImGui ID.
   ///
   /// Holds only unapplied text; otherwise the box shows the authoritative value on every frame.
-  inline NumericTextDraft &numeric_draft(const char *id) {
-    static std::unordered_map<ImGuiID, NumericTextDraft> drafts;
-    return drafts[ImGui::GetID(id)];
+  /// @param id ImGui ID of the box, in the current ID scope.
+  /// @return The box's draft.
+  inline NumericTextDraft &numeric_draft(const char *id) { return numeric_drafts()[ImGui::GetID(id)]; }
+
+  /// @brief Reports whether a box holds typed text that has not been committed.
+  /// @param id ImGui ID of the box, as returned by ImGui::GetID() where the box is drawn.
+  /// @return True while the box keeps unapplied or invalid text.
+  inline bool numeric_pending(ImGuiID id) {
+    const auto &drafts = numeric_drafts();
+    const auto found = drafts.find(id);
+    return found != drafts.end() && found->second.pending();
   }
 
-  /// @brief True while a box holds typed text that has not been committed.
-  inline bool numeric_pending(const char *id) { return numeric_draft(id).pending(); }
+  /// @brief Reports whether a box in the current ID scope holds uncommitted typed text.
+  /// @param id ImGui ID of the box.
+  /// @return True while the box keeps unapplied or invalid text.
+  inline bool numeric_pending(const char *id) { return numeric_pending(ImGui::GetID(id)); }
+
+  /// @brief Discards a box's uncommitted typed text, so it shows the authoritative value again.
+  /// @param id ImGui ID of the box, as returned by ImGui::GetID() where the box is drawn.
+  inline void numeric_discard(ImGuiID id) { numeric_drafts().erase(id); }
 
   /// @brief Shared entry for one typed number.
   ///

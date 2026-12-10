@@ -11,8 +11,13 @@ namespace sdk {
   constexpr size_t scene_path_size = 96;
   constexpr uint32_t scene_end = UINT32_MAX;
 
+  /// @brief Budgets for one SceneDocument.
   struct SceneLimits {
+    /// Entities plus prefabs, component records, field records, and scene files (root plus includes).
     uint32_t objects = 256, components = 512, fields = 1024, sources = 16;
+    /// true reserves every budget at construction, so reading and editing never allocate.
+    /// false only caps growth and storage grows on demand, for host authoring with large budgets.
+    bool reserve = true;
   };
 
   struct SceneError {
@@ -51,7 +56,8 @@ namespace sdk {
   struct SceneField { uint8_t field; char value[scene_key_size + 1]; uint32_t line, next = scene_end; };
   static_assert(sizeof(SceneField::value) >= path_field_size, "scene field text must fit a Path");
 
-  /// Reserves its budgets at construction. Reading and editing use only that space.
+  /// Budgets cap reading and editing. With SceneLimits::reserve they are reserved at
+  /// construction and reading and editing never allocate.
   class SceneDocument {
   public:
     explicit SceneDocument(SceneLimits limits);
@@ -75,6 +81,50 @@ namespace sdk {
     const SceneComponent &component(uint32_t index) const { return components_[index]; }
     const SceneField &field(uint32_t index) const { return fields_[index]; }
     const ComponentInfo *type(uint16_t id) const;
+    /// @brief Find a component type in this document's metadata by name.
+    /// @param name Component name, such as "Transform2D".
+    /// @return Its id in this document, or UINT16_MAX when the metadata has no such type.
+    uint16_t type_id(std::string_view name) const;
+    /// @brief Find an entity or prefab by key; the two use separate key namespaces.
+    /// @param key Scene object key, without '@'.
+    /// @param prefab true to search prefabs, false to search entities.
+    /// @return The object index, or scene_end.
+    uint32_t find_object(std::string_view key, bool prefab) const;
+    /// @brief Find the prefab an authored entity inherits from.
+    /// @param object An object stored in this document.
+    /// @return The base prefab, or nullptr for prefabs, snapshot entities and entities without a base.
+    const SceneObject *prefab_of(const SceneObject &object) const;
+    /// @brief Report whether an object, or the prefab it inherits from, has a component.
+    /// @param object An object stored in this document.
+    /// @param type Component id in this document's metadata.
+    /// @return true when either one lists the component.
+    bool has_component(const SceneObject &object, uint16_t type) const;
+    /// @brief Visit an object's own component records in authored order, ignoring its prefab.
+    /// @param object An object stored in this document.
+    /// @param fn Called as fn(const SceneComponent &).
+    template<class F> void for_each_component(const SceneObject &object, F &&fn) const;
+    /// @brief Visit one component record's own fields in authored order.
+    /// @param component A component record of this document.
+    /// @param fn Called as fn(const SceneField &).
+    template<class F> void for_each_field(const SceneComponent &component, F &&fn) const;
+    /// @brief Visit the effective fields of one component: the prefab's fields, then the object's overrides.
+    /// A later visit of a field replaces an earlier one, so assigning in fn leaves the effective value.
+    /// @param object An object stored in this document.
+    /// @param type Component id in this document's metadata.
+    /// @param fn Called as fn(const SceneObject &owner, const SceneField &field), where owner is
+    ///   the prefab or object that wrote the field.
+    template<class F> void for_each_field(const SceneObject &object, uint16_t type, F &&fn) const;
+    /// @brief Decode the effective value of a registered component into its C++ struct.
+    /// Fields are matched by name, so documents read with external metadata decode too.
+    /// Entity fields are skipped; resolve them with find_object.
+    /// @param object An object stored in this document.
+    /// @param out Receives each field the prefab or object sets; other members keep their values.
+    /// @param present Set to true when the object or its prefab has the component; otherwise unchanged.
+    /// @param error Receives the file and line of the first field that does not decode.
+    /// @return false when T is not registered or a field does not decode.
+    template<class T> bool decode(const SceneObject &object, T &out, bool &present, SceneError &error) const {
+      return decode(object, component_info<T>(), &out, present, error);
+    }
     // Object indices select entities and prefabs unambiguously, even when keys match.
     bool add_object(std::string_view key, std::string_view base, bool prefab, SceneError &error);
     bool duplicate_entity(uint32_t object, std::string_view key, SceneError &error);
@@ -94,6 +144,10 @@ namespace sdk {
     friend bool rename_scene_entity(SceneDocument &, std::string_view, std::string_view, SceneError &);
     struct GroupPath { char value[string_field_size]; };
     SceneObject *editable_object(uint32_t index, SceneError &error);
+    /// The object's own record of a component, or scene_end.
+    uint32_t own_component(const SceneObject &object, uint16_t type) const;
+    bool decode(const SceneObject &object, const ComponentInfo *native, void *out, bool &present,
+                SceneError &error) const;
     uint32_t group_path(std::string_view path);
     void erase_unused_group_path(uint32_t group);
     void erase_field(uint32_t &link);
@@ -111,6 +165,27 @@ namespace sdk {
     std::vector<SceneComponent> components_;
     std::vector<SceneField> fields_;
   };
+
+  template<class F> void SceneDocument::for_each_component(const SceneObject &object, F &&fn) const {
+    for(auto index = object.first_component; index != scene_end; index = components_[index].next)
+      fn(components_[index]);
+  }
+
+  template<class F> void SceneDocument::for_each_field(const SceneComponent &component, F &&fn) const {
+    for(auto index = component.first_field; index != scene_end; index = fields_[index].next)
+      fn(fields_[index]);
+  }
+
+  template<class F> void SceneDocument::for_each_field(const SceneObject &object, uint16_t type, F &&fn) const {
+    const SceneObject *owners[] = {prefab_of(object), &object};
+    for(const auto *owner : owners) {
+      if(!owner) continue;
+      const uint32_t component = own_component(*owner, type);
+      if(component == scene_end) continue;
+      for(auto index = components_[component].first_field; index != scene_end; index = fields_[index].next)
+        fn(*owner, fields_[index]);
+    }
+  }
 
   /// Read a version-1 scene or snapshot. Failure leaves `out` empty.
   bool read_scene(SceneDocument &out, std::string_view text, std::string_view path,

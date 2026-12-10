@@ -5,6 +5,7 @@
 #include "split_pane.hpp"
 #include "tileset_descriptor.hpp"
 #include "frame_timing_controls.hpp"
+#include "numeric_field.hpp"
 
 #include <array>
 #include <filesystem>
@@ -66,9 +67,9 @@ namespace editor {
       std::optional<std::vector<sdk::TerrainTile>> detect_undo; // The set's tags before the last detection.
       int detect_undo_set = -1;
       std::string detect_status;
-      std::map<std::tuple<std::string,size_t,uint32_t>,FrameDurationDraft> duration_drafts;
       std::vector<FrameDurationChange> duration_undo,duration_redo;
-      bool timing_pending() const {return pending_frame_durations(duration_drafts);}
+      ImGuiID duration_id = 0;
+      bool timing_pending() const {return numeric_pending(duration_id);}
       bool loaded=false,dirty=false,native_fields=false;
     };
 

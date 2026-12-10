@@ -21,12 +21,20 @@ namespace editor {
     bool user_moved[2]{};
   };
 
+/// @brief Divider ID, child windows and size rules for one split_pane() call.
   struct SplitOptions {
-    const char *id;                            // divider ID
-    const char *first_name, *second_name;      // child window names; they also keep each pane's scroll position
-    float min_first = 0.0f, min_second = 0.0f; // pixel minimums along the split axis
-    float preferred_first = -1.0f;             // content-fit size for the first pane until the user drags the divider
-    ImGuiChildFlags child_flags = ImGuiChildFlags_Borders; // Every editor split is boxed; a call site may pass None to opt out.
+    /// Divider ID.
+    const char *id;
+    /// Child window names; they also keep each pane's scroll position.
+    const char *first_name, *second_name;
+    /// Pixel minimums along the split axis.
+    float min_first = 0.0f, min_second = 0.0f;
+    /// Content-fit size for the first pane until the user drags the divider.
+    float preferred_first = -1.0f;
+    /// Every editor split is boxed; a call site may pass None to opt out.
+    ImGuiChildFlags child_flags = ImGuiChildFlags_Borders;
+    /// Window flags of the first pane, such as a horizontal scrollbar for wide content.
+    ImGuiWindowFlags first_window_flags = 0;
   };
 
 /// @brief Picks the split orientation for a region.
@@ -103,7 +111,7 @@ namespace editor {
     const ImVec2 second_size = columns ? ImVec2(second_extent, inner.y) : ImVec2(inner.x, second_extent);
     const ImVec2 divider_size = columns ? ImVec2(gap, inner.y) : ImVec2(inner.x, gap);
 
-    if(ImGui::BeginChild(options.first_name, first_size, options.child_flags)) first();
+    if(ImGui::BeginChild(options.first_name, first_size, options.child_flags, options.first_window_flags)) first();
     ImGui::EndChild();
     if(columns) ImGui::SameLine();
     detail::draw_divider(options.id, columns, divider_size, ratio, moved, first_extent, total, options.min_first, options.min_second);

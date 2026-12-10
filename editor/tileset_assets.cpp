@@ -1,7 +1,6 @@
 #include "tileset_assets.hpp"
-#include "asset_folders.hpp"
-#include "project_file_publication.hpp"
 #include "asset_path_ui.hpp"
+#include "edit_history.hpp"
 #include "frame_timing_controls.hpp"
 #include "windows_png_picker.hpp"
 
@@ -24,13 +23,6 @@ namespace editor {
     using Json = nlohmann::json;
     constexpr int asset_limit = 16 * 1024 * 1024;
     constexpr std::string_view descriptor_suffix = ".tileset.json";
-    void same_line_if_fits(const char *label) {
-      const auto &style = ImGui::GetStyle();
-      const float width = ImGui::CalcTextSize(label).x + 2 * style.FramePadding.x;
-      if(ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <=
-         ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) ImGui::SameLine();
-    }
-
     // The Wang slot a point in a tile (fractions 0..1) selects for the set's kind, or -1 for the Mixed center.
     int terrain_slot_at(sdk::TerrainKind kind, float fx, float fy) {
       switch(kind) {
@@ -108,33 +100,15 @@ namespace editor {
       }
     }
 
-
-    fs::path relative_path(std::string_view name) {
-      if(name.empty() || name.find('\0') != name.npos || name.find(':') != name.npos)
-        throw std::runtime_error("Expected a project-relative path.");
-      const auto path = fs::u8path(name);
-      if(path.has_root_path()) throw std::runtime_error("Expected a project-relative path.");
-      for(const auto &part : path)
-        if(part == "..") throw std::runtime_error("Path cannot contain '..'.");
-      return path.lexically_normal();
-    }
-
     fs::path project_path(const fs::path &root, const fs::path &relative) {
-      const auto path = root / relative;
-      const auto canonical = fs::weakly_canonical(path);
-      const auto parent = fs::weakly_canonical(path.parent_path());
-      const auto inside = [&](const fs::path &candidate) {
-        const auto mismatch = std::mismatch(root.begin(), root.end(), candidate.begin(), candidate.end());
-        return mismatch.first == root.end();
-      };
-      if(!inside(parent) || !inside(canonical)) throw std::runtime_error("Path must stay within the project.");
+      const auto path = resolve_project_file(root, relative, false);
+      if(path.empty()) throw std::runtime_error("Path must be a regular file within the project: " + relative.generic_u8string());
       return path;
     }
 
     std::string descriptor_path(std::string_view name) {
-      auto path = relative_path(name).generic_u8string();
-      if(path.size() <= descriptor_suffix.size() ||
-         path.compare(path.size() - descriptor_suffix.size(), descriptor_suffix.size(), descriptor_suffix) != 0)
+      auto path = checked_relative_path(name).generic_u8string();
+      if(path.size() <= descriptor_suffix.size() || !project_file_has_suffix(path, descriptor_suffix))
         throw std::runtime_error("Expected a .tileset.json descriptor path.");
       return path;
     }
@@ -147,13 +121,8 @@ namespace editor {
 
     template<class Buffer>
     Buffer read_asset(const fs::path &path) {
-      std::ifstream in(path, std::ios::binary | std::ios::ate);
-      const auto size = in.tellg();
-      if(size <= 0 || size > asset_limit) throw std::runtime_error("Cannot read " + path.filename().u8string());
       Buffer bytes;
-      bytes.resize(static_cast<size_t>(size));
-      if(!in.seekg(0).read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(size)))
-        throw std::runtime_error("Cannot read " + path.filename().u8string());
+      if(!read_file_limited(path, asset_limit, bytes) || bytes.empty()) throw std::runtime_error("Cannot read " + path.filename().u8string());
       return bytes;
     }
 
@@ -194,27 +163,11 @@ namespace editor {
       return decode_preview(renderer, read_png(path), size, transparent);
     }
 
-    void write_asset(const fs::path &path, std::string_view bytes, const std::string *original = nullptr) {
-      const bool png = is_png(path);
-      auto directory = path;
-      directory += ".editor-save";
-      if(!fs::create_directory(directory))
-        throw std::runtime_error(png ? "PNG copy staging directory already exists." : "Tileset save staging directory already exists.");
-      const auto staged = directory / path.filename();
-      struct Cleanup {
-        const fs::path &file, &directory;
-        ~Cleanup() { std::error_code error; fs::remove(file, error); fs::remove(directory, error); }
-      } cleanup{staged, directory};
-      std::ofstream out(staged, std::ios::binary);
-      out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-      out.close();
-      if(!out) throw std::runtime_error(png ? "Could not write staged PNG." : "Could not write staged tileset.");
-      if(original) {
-        if(read_asset<std::string>(path) != *original) throw std::runtime_error("Tileset changed on disk; reopen before editing.");
-        fs::rename(staged, path);
-      } else if(!fs::copy_file(staged, path)) {
-        throw std::runtime_error(png ? "Could not copy PNG without overwriting." : "Tileset descriptor already exists.");
-      }
+    void publish_descriptor(const fs::path &path, std::string_view text, const std::string &original) {
+      publish_file(path, text, [&] {
+        std::string current;
+        return read_file_limited(path, asset_limit, current) && current == original;
+      }, "Tileset changed on disk; reopen before editing.");
     }
   }
 
@@ -239,7 +192,7 @@ namespace editor {
         throw std::runtime_error(error);
       loaded.native_fields=loaded.descriptor.image.empty() || !loaded.descriptor.pages.empty() || !loaded.descriptor.tile_art.empty() || loaded.descriptor.tile_width!=loaded.descriptor.tile_height || loaded.descriptor.spacing || loaded.descriptor.margin;
       if(loaded.native_fields) {loaded.native_source=loaded.original;loaded.loaded=true;tab=std::move(loaded);return;}
-      const auto image = relative_path(loaded.descriptor.image);
+      const auto image = checked_relative_path(loaded.descriptor.image);
       loaded.descriptor.image = image.generic_u8string();
       const auto &transparent = loaded.descriptor.transparent;
       if(transparent.find('\0') != transparent.npos) throw std::runtime_error("Invalid image transparency color.");
@@ -283,7 +236,7 @@ namespace editor {
     auto change=std::move(from.back());from.pop_back();
     auto clip=std::find_if(tab.descriptor.animations.begin(),tab.descriptor.animations.end(),[&](const auto &clip) {return clip.name==change.animation;});
     change.exchange(clip->frames.at(change.frame).duration_ms);tab.selected_tile=int(change.cell);tab.animation_frame=change.frame;
-    to.push_back(std::move(change));tab.duration_drafts.clear();tab.dirty=true;tab.error.clear();
+    to.push_back(std::move(change));tab.dirty=true;tab.error.clear();
   }
 
   void TilesetAssets::revert(const std::string &path) {
@@ -311,10 +264,10 @@ namespace editor {
       if(tab.native_fields) {
         const auto candidate=Json::parse(tab.native_source);sdk::TilesetDescriptor validated;
         if(const auto error=sdk::read_tileset_descriptor(candidate,validated)) throw std::runtime_error(error);
-        for(const auto &page:validated.pages) project_path(root_,relative_path(page.image));
-        if(!validated.image.empty()) project_path(root_,relative_path(validated.image));
+        for(const auto &page:validated.pages) project_path(root_,checked_relative_path(page.image));
+        if(!validated.image.empty()) project_path(root_,checked_relative_path(validated.image));
         if(tab.native_source.size()>asset_limit) throw std::runtime_error("Native tileset descriptor exceeds the text limit.");
-        write_asset(project_path(root_,fs::u8path(path)),tab.native_source,&tab.original);
+        publish_descriptor(project_path(root_,fs::u8path(path)),tab.native_source,tab.original);
         tab.original=tab.native_source;tab.descriptor=std::move(validated);tab.dirty=false;tab.error.clear();refresh_pending_=true;return;
       }
       const std::string_view transparent(tab.transparent.data());
@@ -331,7 +284,7 @@ namespace editor {
       if(const auto error = sdk::read_tileset_descriptor(json, validated)) throw std::runtime_error(error);
       auto text = json.dump(2) + '\n';
       if(text.size() > asset_limit) throw std::runtime_error("Tileset descriptor exceeds the supported size limit.");
-      write_asset(project_path(root_, fs::u8path(path)), text, &tab.original);
+      publish_descriptor(project_path(root_, fs::u8path(path)), text, tab.original);
       tab.original = std::move(text);
       if(preview.texture) tab.preview = std::move(preview);
       tab.selected_tile = std::min(tab.selected_tile, count);
@@ -387,7 +340,7 @@ namespace editor {
           active_tab_ = path;
           if(tab.timing_pending()) {
             ImGui::TextWrapped("Unapplied frame duration input. Apply it in its animation / frame before Save.");
-            if(compact_button("Discard unapplied duration inputs")) tab.duration_drafts.clear();
+            if(compact_button("Discard unapplied duration inputs")) numeric_discard(tab.duration_id);
           }
           if(tab.loaded && tab.native_fields) {
             ImGui::TextWrapped("Native tileset / image collection · %zu pages · %zu explicit art records",tab.descriptor.pages.size(),tab.descriptor.tile_art.size());
@@ -449,13 +402,13 @@ namespace editor {
     const int readable = std::max(1, int(std::ceil(ImGui::GetFontSize() * 1.5f / cell)));
     const int fitted = std::clamp(int(available / (columns * cell)), readable, 8);
     int zoom = tab.palette_zoom ? tab.palette_zoom : fitted;
-    same_line_if_fits("Zoom 8x");
+    toolbar_next("Zoom 8x");
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
     if(slider_field("##zoom", zoom, 1, 8, "Zoom %dx")) tab.palette_zoom = zoom;
     ImGui::SetItemTooltip("Atlas zoom. Ctrl+wheel over the atlas also zooms.");
     const bool has_terrain = tab.terrain_set >= 0 && tab.terrain_set < int(tab.descriptor.terrains.size());
     if(has_terrain) {
-      same_line_if_fits("Tag terrain");
+      toolbar_next("Tag terrain");
       ImGui::Checkbox("Tag terrain", &tab.tag_terrain);
       ImGui::SetItemTooltip("Click or drag over a tile's corners/edges to paint the Tag color; right click clears.");
     }
@@ -601,7 +554,7 @@ namespace editor {
     // Decode the saved PNG exactly as the palette does, including the color key.
     PngPixels png;
     try {
-      if(auto error = png.decode(read_png(project_path(root_, relative_path(tab.descriptor.image)))); !error.empty()) {
+      if(auto error = png.decode(read_png(project_path(root_, checked_relative_path(tab.descriptor.image)))); !error.empty()) {
         tab.detect_status = error;
         return false;
       }
@@ -754,7 +707,7 @@ namespace editor {
     ImGui::BeginDisabled(!valid_name);
     if(ImGui::Button("Rename Set")) { set.name.assign(draft); tab.terrain_name = {}; changed(); }
     ImGui::EndDisabled();
-    same_line_if_fits("Delete Set");
+    toolbar_next("Delete Set");
     if(ImGui::Button("Delete Set")) ImGui::OpenPopup("Delete Terrain Set");
     if(ImGui::BeginPopupModal("Delete Terrain Set", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
       ImGui::TextWrapped("Delete '%s' and all its tile tags? Map tile art is not changed.", set.name.c_str());
@@ -834,7 +787,7 @@ namespace editor {
       ImGui::SetItemTooltip("One-based atlas tile ID; 0 means no representative image. This does not assign transition tags.");
       if(ImGui::Button("Use Selected Tile")) { color.cell = static_cast<blit::TileRef>(tab.selected_tile); changed(); }
       ImGui::SetItemTooltip("Make tile %d this terrain's representative image.", tab.selected_tile);
-      same_line_if_fits("Remove Color");
+      toolbar_next("Remove Color");
       if(ImGui::Button("Remove Color")) {
         const auto removed = static_cast<uint8_t>(tab.terrain_color);
         set.colors.erase(set.colors.begin() + tab.terrain_color - 1);
@@ -905,7 +858,7 @@ namespace editor {
                        selected_tiles, selected_tiles == 1 ? "" : "s");
     if(ImGui::Button("Detect Tags From Art") && detect_terrain(tab)) edited = true;
     ImGui::SetItemTooltip("Replaces the selected tiles' tags in this set. Check the result on the atlas.");
-    same_line_if_fits("Undo Detection");
+    toolbar_next("Undo Detection");
     ImGui::BeginDisabled(!tab.detect_undo || tab.detect_undo_set != tab.terrain_set);
     if(ImGui::Button("Undo Detection")) {
       set.tiles = std::move(*tab.detect_undo);
@@ -933,7 +886,7 @@ namespace editor {
         if(sdk::terrain_slot_active(set.kind, slot)) signature[slot] = static_cast<uint8_t>(tab.terrain_color);
       assign(signature);
     }
-    same_line_if_fits("Unassign Tile");
+    toolbar_next("Unassign Tile");
     ImGui::BeginDisabled(tagged == set.tiles.end());
     if(ImGui::Button("Unassign Tile") && tagged != set.tiles.end()) {
       set.tiles.erase(tagged);
@@ -1041,14 +994,15 @@ namespace editor {
       frame.cell = static_cast<blit::TileRef>(cell);
       changed();
     }
-    unsigned duration = frame.duration_ms;
-    auto &duration_draft=tab.duration_drafts[{clip->name,selection,frame.cell}];
-    if(input_frame_duration(duration_draft,duration,sdk::TileAnimation::max_duration_ms)) {
-      if(tab.duration_undo.size()==20) tab.duration_undo.erase(tab.duration_undo.begin());
-      tab.duration_undo.push_back({clip->name,selection,frame.cell,frame.duration_ms});tab.duration_redo.clear();
+    ImGui::PopID();
+    ImGui::TextUnformatted("Duration (ms)");ImGui::SameLine();
+    // One box per tab: only invalid typed text stays pending, and it applies to the frame on screen once corrected.
+    tab.duration_id = ImGui::GetID("##duration");
+    uint32_t duration = frame.duration_ms;
+    if(numeric_edit<uint32_t>("##duration",sdk::FieldType::UInt32,frame.duration_ms,duration,ImGui::GetFontSize()*8,1.0f,1,sdk::TileAnimation::max_duration_ms)) {
+      push_history(tab.duration_undo,FrameDurationChange{clip->name,selection,frame.cell,frame.duration_ms});tab.duration_redo.clear();
       frame.duration_ms=duration;changed(false);
     }
-    ImGui::PopID();
 
     ImGui::BeginDisabled(!selection);
     if(compact_button("Up")) { std::swap(frames[selection], frames[selection - 1]); --selection; changed(); }
@@ -1137,9 +1091,9 @@ namespace editor {
     const auto source = fs::u8path(import_source_);
     const bool copy = source.is_absolute();
     if(!copy && !import_image_.empty()) throw std::runtime_error("A PNG copy path is only used with an absolute source path.");
-    const auto image = copy ? (!import_image_.empty() ? relative_path(import_image_) :
+    const auto image = copy ? (!import_image_.empty() ? checked_relative_path(import_image_) :
                               suggested_project_file_path(root_, descriptor.parent_path(), source.stem().u8string(), source.extension().u8string()))
-                            : relative_path(import_source_);
+                            : checked_relative_path(import_source_);
     const auto image_path = project_path(root_, image);
     if(!is_png(image)) throw std::runtime_error("The tileset image path must end with .png.");
     auto bytes = read_png(copy ? source : image_path);
@@ -1154,9 +1108,9 @@ namespace editor {
     if(copy) {
       if(fs::symlink_status(image_path).type() != fs::file_type::not_found) throw std::runtime_error("PNG copy destination already exists.");
       if(!fs::is_directory(image_path.parent_path())) throw std::runtime_error("The PNG copy folder must already exist.");
-      write_asset(image_path, {reinterpret_cast<const char *>(bytes.data()), bytes.size()});
+      write_new_file(image_path, bytes.data(), bytes.size());
     }
-    try { write_asset(output, text); }
+    try { write_new_file(output, text.data(), text.size()); }
     catch(...) {
       if(copy) { std::error_code error; fs::remove(image_path, error); }
       throw;

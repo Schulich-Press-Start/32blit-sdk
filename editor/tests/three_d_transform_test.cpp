@@ -35,7 +35,7 @@ namespace {
   }
   ImVec2 pixel(const Frame &view, Vec point) {
     ImVec2 result;
-    CHECK(project(view,point,result));
+    CHECK(Projection(view).project(point,result));
     return result;
   }
   float radius(const Frame &view, Vec pivot, float pixels = 52) {
@@ -422,9 +422,19 @@ namespace {
     CHECK(!local_transform_for_world_pose(world,singular,unchanged));
     exact(unchanged,before);
   }
+
+  // Every overlay shares one unit(): a degenerate vector stays zero instead of inventing a direction.
+  void zero_vector_has_no_direction() {
+    const Vec zero = unit(Vec{0,0,0});
+    CHECK(zero.x == 0 && zero.y == 0 && zero.z == 0);
+    Frame degenerate = frame();
+    degenerate.camera.target = degenerate.camera.position;
+    CHECK(!Projection(degenerate).valid);
+  }
 }
 
 int main() {
+  zero_vector_has_no_direction();
   move_parent_and_preservation();
   scale_axes_and_uniform();
   snapping_and_noop();

@@ -3,6 +3,8 @@
 #include "preview_image.hpp"
 #include "sprite_clips.hpp"
 #include "frame_timing_controls.hpp"
+#include "numeric_field.hpp"
+#include "split_pane.hpp"
 
 #include <array>
 #include <filesystem>
@@ -61,8 +63,9 @@ namespace editor {
       uint64_t started = 0, elapsed = 0;
       std::vector<Revision> undo, redo;
       uint64_t revision = 0, saved_revision = 0, next_revision = 0;
-      std::map<std::tuple<std::string,size_t,uint32_t>,FrameDurationDraft> duration_drafts;
-      bool timing_pending() const {return pending_frame_durations(duration_drafts);}
+      SplitState split{.48f, .48f};
+      ImGuiID duration_id = 0;
+      bool timing_pending() const {return numeric_pending(duration_id);}
       bool loaded = false, dirty = false, playing = false;
     };
 

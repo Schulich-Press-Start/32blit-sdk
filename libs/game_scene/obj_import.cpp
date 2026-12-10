@@ -1,5 +1,6 @@
 #include "obj_import.hpp"
 #include "project_assets.hpp"
+#include "project_path.hpp"
 
 #include <algorithm>
 #include <array>
@@ -58,10 +59,6 @@ namespace sdk {
     bool ends_with(std::string_view value, std::string_view suffix) {
       return value.size() >= suffix.size() && value.substr(value.size() - suffix.size()) == suffix;
     }
-    bool inside(const fs::path &root, const fs::path &path) {
-      const auto relative = path.lexically_relative(root);
-      return !relative.empty() && !relative.has_root_path() && *relative.begin() != "..";
-    }
     fs::path relative_path(std::string_view text, const fs::path &file = {}, size_t line = 0) {
       if(text.empty() || text.find_first_of(":\\") != text.npos ||
          std::any_of(text.begin(), text.end(), [](unsigned char c) { return c < 32 || c == 127; }))
@@ -87,7 +84,7 @@ namespace sdk {
     }
     fs::path project_file(const fs::path &root, std::string_view relative) {
       const auto path = root / relative_path(relative);
-      if(!inside(root, fs::weakly_canonical(path))) fail(path, 0, "Path escapes the project through a link.");
+      if(!path_inside(root, fs::weakly_canonical(path))) fail(path, 0, "Path escapes the project through a link.");
       for(auto parent = path; parent != root && !parent.empty(); parent = parent.parent_path()) {
         const auto status = fs::symlink_status(parent);
         if(fs::is_symlink(status)) fail(parent, 0, "Import destinations must not be symbolic links.");
@@ -641,7 +638,7 @@ namespace sdk {
       path=path.lexically_normal();
       const auto resolved=fs::weakly_canonical(path);
       const auto &project_path=project.root->path;
-      if(resolved==project_path || inside(project_path,resolved) || inside(resolved,project_path))
+      if(resolved==project_path || path_inside(project_path,resolved) || path_inside(resolved,project_path))
         fail(path,0,"Ownership-state directory must be separate from, not inside/above, the imported project; do not ship the private key.");
       if(!allow_create && !fs::exists(path))
         fail(path,0,"No trusted ownership key exists for this user/workstation. Import the OBJ to a new output path; foreign/unsigned ownership is never accepted.");
@@ -801,7 +798,7 @@ namespace sdk {
     }
     const std::string &source(Model &model, const fs::path &file) {
       const auto canonical=fs::canonical(file);
-      if(!inside(model.source_root,canonical)) fail(file,0,"Dependency resolves outside the OBJ source directory.");
+      if(!path_inside(model.source_root,canonical)) fail(file,0,"Dependency resolves outside the OBJ source directory.");
       const auto found=model.sources.find(canonical);
       if(found!=model.sources.end()) return *found->second.bytes;
       return *model.sources.emplace(canonical,Source{std::make_shared<const std::string>(read_file(canonical))}).first->second.bytes;
@@ -812,7 +809,7 @@ namespace sdk {
         if(fs::is_symlink(fs::symlink_status(component))) fail(owner,line,"Symbolic-link dependencies cannot be snapshotted safely; use regular source files.");
       if(!fs::is_regular_file(path)) fail(owner,line,"Missing dependency: "+path.u8string());
       const auto canonical=fs::canonical(path);
-      if(!inside(model.source_root,canonical)) fail(owner,line,"Dependency escapes the OBJ source directory.");
+      if(!path_inside(model.source_root,canonical)) fail(owner,line,"Dependency escapes the OBJ source directory.");
       source(model,canonical);
       return canonical;
     }
@@ -1351,11 +1348,11 @@ namespace sdk {
         Json provenance={{"version",2},{"importer","sdk-static-obj"},{"mesh",mesh},
                          {"original_source",canonical_source.u8string()},{"source_snapshot",built.snapshot_obj},
                          {"sources",built.sources},{"owned",Json::array()}};
-        provenance["original_source_project"]=inside(root,canonical_source)?canonical_source.lexically_relative(root).generic_u8string():std::string{};
-        provenance["source_mode"]=inside(root/fs::u8path(source_dir),canonical_source)?"snapshot":"original";
+        provenance["original_source_project"]=path_inside(root,canonical_source)?canonical_source.lexically_relative(root).generic_u8string():std::string{};
+        provenance["source_mode"]=path_inside(root/fs::u8path(source_dir),canonical_source)?"snapshot":"original";
         // Keep the external origin when intentionally rebuilding editable local
         // snapshots, so an unchanged snapshot still has its original provenance.
-        if(reimport && inside(root/fs::u8path(source_dir),canonical_source)) {
+        if(reimport && path_inside(root/fs::u8path(source_dir),canonical_source)) {
           provenance["original_source"]=previous.at("original_source");
           provenance["original_source_project"]=previous.value("original_source_project",std::string{});
         }
@@ -1422,7 +1419,7 @@ namespace sdk {
         operations.push_back({provenance_path,&provenance_bytes,reimport?hash_bytes(provenance_original):std::string{},reimport});
         for(const auto &operation : operations) {
           const auto destination=root/fs::u8path(operation.path);
-          if(destination==staging.directory || inside(staging.directory,destination) || inside(destination,staging.directory))
+          if(destination==staging.directory || path_inside(staging.directory,destination) || path_inside(destination,staging.directory))
             fail(destination,0,"Output overlaps the transaction staging directory; choose a different output path.");
         }
         result.mesh_path=mesh; result.provenance_path=provenance_path;

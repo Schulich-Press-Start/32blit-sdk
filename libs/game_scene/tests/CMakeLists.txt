@@ -45,6 +45,11 @@ set_target_properties(obj_import_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_RE
 include(GoogleTest)
 gtest_discover_tests(obj_import_test DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
 
+add_executable(project_path_test project_path_test.cpp "${surface_api}")
+target_link_libraries(project_path_test PRIVATE BlitProjectAssets GTest::gtest_main)
+set_target_properties(project_path_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+gtest_discover_tests(project_path_test DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
 # Fixed-step hooks and render cadence use the actual engine without a display HAL.
 add_executable(update_hooks_test ../../../32blit/engine/update_hooks_test.cpp "${surface_api}")
 target_link_libraries(update_hooks_test PRIVATE BlitEngine GTest::gtest_main)

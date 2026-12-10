@@ -20,8 +20,8 @@ inline OrientationResult3D draw_orientation3d(ImDrawList *draw,const view3d::Fra
     const bool hovered=ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)&&ImGui::IsMouseHoveringRect(low,high);
     // Idle gizmo is dimmed so it reads as a corner aid, not scene content; hover or drag restores full strength.
     const float alpha=hovered||state.dragging?1.0f:.3f;
-    const auto forward=view3d::unit(view3d::sub(frame.camera.target,frame.camera.position));
-    const auto right=view3d::unit(view3d::cross(forward,frame.camera.up)),up=view3d::cross(right,forward);
+    const auto basis=view3d::camera_basis(frame.camera);
+    const auto forward=basis.forward,right=basis.right,up=basis.up;
     struct End {int axis;ImVec2 point;float depth;};
     std::array<End,6> ends{};
     for(int i=0;i<6;++i) {

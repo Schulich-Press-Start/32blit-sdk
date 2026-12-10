@@ -1,7 +1,4 @@
 #include "documents.hpp"
-#include "asset_folders.hpp"
-#include "project_file_publication.hpp"
-#include "asset_path_ui.hpp"
 #include "toolbar.hpp"
 #include "windows_png_picker.hpp"
 #include "../libs/game_scene/obj_import.hpp"
@@ -16,13 +13,6 @@
 
 namespace editor {
 namespace fs = std::filesystem;
-namespace {
-using Json = nlohmann::json;
-bool descriptor_path(std::string_view value, std::string_view suffix) {
-    if(value.empty() || value.size() >= sdk::path_field_size || !sdk::valid_project_relative_path(value)) return false;
-    const auto filename = fs::u8path(value).filename();
-    return project_file_has_suffix(filename.generic_u8string(), suffix) || !filename.has_extension();
-}
 std::string import_diagnostics(const sdk::ObjImportResult &result) {
     std::string text;
     for(const auto &entry : result.diagnostics) {
@@ -32,6 +22,12 @@ std::string import_diagnostics(const sdk::ObjImportResult &result) {
         text += ": " + entry.message;
     }
     return text;
+}
+namespace {
+using Json = nlohmann::json;
+// Descriptor paths are stored in fixed-size scene fields.
+void check_descriptor_size(const std::string &key) {
+    if(key.size() >= sdk::path_field_size) throw std::runtime_error("Use a shorter project-relative path.");
 }
 std::string suggested_mesh_path(const fs::path &root, const std::string &source) {
     const auto stem = fs::u8path(source).stem().u8string();
@@ -114,98 +110,60 @@ void Documents::draw_material(Tab &tab) {
 }
 
 void Documents::draw_import_obj() {
-    constexpr const char *title = "Import Static OBJ";
     if(obj_import_requested_) {
         obj_import_requested_ = false;
         refresh_files();
-        obj_error_.clear();
         obj_source_ = obj_paths_.size() == 1 ? obj_paths_.front() : std::string();
-        obj_output_ = suggested_mesh_path(root_, obj_source_);
-        ImGui::OpenPopup(title);
+        new_mesh_.request(root_);
+        try { new_mesh_.path = suggested_mesh_path(root_, obj_source_); }
+        catch(const std::exception &exception) { new_mesh_.error = exception.what(); }
     }
-    if(ImGui::IsPopupOpen(title)) center_creation_popup(44.0f);
-    if(!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    bool source_changed = ImGui::InputText("OBJ source", &obj_source_);
+    const auto inputs = [&] {
+        bool source_changed = ImGui::InputText("OBJ source", &obj_source_);
 #ifdef _WIN32
-    ImGui::SameLine();
-    if(ImGui::Button("Browse...")) {
-        try {
-            const auto chosen = browse_project_file(root_, L"Wavefront OBJ (*.obj)\0*.obj\0");
-            if(!chosen.empty()) { obj_source_ = chosen; source_changed = true; }
-        } catch(const std::exception &exception) { obj_error_ = exception.what(); }
-    }
+        ImGui::SameLine();
+        if(ImGui::Button("Browse...")) {
+            try {
+                const auto chosen = browse_project_file(root_, L"Wavefront OBJ (*.obj)\0*.obj\0");
+                if(!chosen.empty()) { obj_source_ = chosen; source_changed = true; }
+            } catch(const std::exception &exception) { new_mesh_.error = exception.what(); }
+        }
 #endif
-    if(ImGui::BeginCombo("Project OBJ", obj_source_.empty() ? "Choose a source" : obj_source_.c_str())) {
-        for(const auto &path : obj_paths_)
-            if(ImGui::Selectable(path.c_str(), path == obj_source_)) { obj_source_ = path; source_changed = true; }
-        ImGui::EndCombo();
-    }
-    if(source_changed) {
-        try { obj_output_ = suggested_mesh_path(root_, obj_source_); obj_error_.clear(); }
-        catch(const std::exception &exception) { obj_error_ = exception.what(); }
-    }
-    input_asset_path("Name and path", obj_output_, false);
-    ImGui::SetItemTooltip("Project-relative folder and name. .mesh.json is added automatically.");
-    ImGui::TextDisabled("Static OBJ/MTL, all groups/materials, opaque textures. No glTF or skinning.");
-    ImGui::TextDisabled("First import never replaces existing files. Edit the recorded OBJ source, then Reimport.");
-    ImGui::BeginDisabled(obj_source_.empty() || !descriptor_path(obj_output_, ".mesh.json") || dirty());
-    if(ImGui::Button("Import")) {
-        try {
-            const auto relative = fs::u8path(obj_source_);
-            const auto source = relative.is_absolute() ? relative : root_ / relative;
-            const auto output = project_file_with_suffix(fs::u8path(obj_output_), ".mesh.json").generic_u8string();
-            if(!descriptor_path(output, ".mesh.json")) throw std::runtime_error("Use a project-relative .mesh.json path.");
-            const auto result = sdk::import_obj(source, root_, output);
-            obj_error_ = import_diagnostics(result);
-            if(result) {
-                refresh_files();
-                browser_error_ = obj_error_;
-                if(!open(result.mesh_path)) throw std::runtime_error("Imported mesh; open it from Project Files.");
-                three_d_refresh_ = true;
-                ImGui::CloseCurrentPopup();
-            }
-        } catch(const std::exception &exception) { obj_error_ = exception.what(); }
-    }
-    ImGui::EndDisabled();
-    if(dirty()) ImGui::TextDisabled("Save source/material documents before importing.");
-    ImGui::SameLine();
-    if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-    if(!obj_error_.empty()) ImGui::TextWrapped("%s", obj_error_.c_str());
-    ImGui::EndPopup();
+        if(ImGui::BeginCombo("Project OBJ", obj_source_.empty() ? "Choose a source" : obj_source_.c_str())) {
+            for(const auto &path : obj_paths_)
+                if(ImGui::Selectable(path.c_str(), path == obj_source_)) { obj_source_ = path; source_changed = true; }
+            ImGui::EndCombo();
+        }
+        if(source_changed) {
+            try { new_mesh_.path = suggested_mesh_path(root_, obj_source_); new_mesh_.error.clear(); }
+            catch(const std::exception &exception) { new_mesh_.error = exception.what(); }
+        }
+        ImGui::TextDisabled("Static OBJ/MTL, all groups/materials, opaque textures. No glTF or skinning.");
+        ImGui::TextDisabled("First import never replaces existing files. Edit the recorded OBJ source, then Reimport.");
+        if(dirty()) ImGui::TextDisabled("Save source/material documents before importing.");
+        return !obj_source_.empty() && !dirty();
+    };
+    new_mesh_.draw(root_, inputs, [&](const fs::path &, const std::string &key) {
+        check_descriptor_size(key);
+        const auto relative = fs::u8path(obj_source_);
+        const auto source = relative.is_absolute() ? relative : root_ / relative;
+        const auto result = sdk::import_obj(source, root_, key);
+        if(!result) throw std::runtime_error(import_diagnostics(result));
+        refresh_files();
+        browser_error_ = import_diagnostics(result);
+        if(!open(result.mesh_path)) throw std::runtime_error("Imported mesh; open it from Project Files.");
+        three_d_refresh_ = true;
+    });
 }
 
 void Documents::draw_new_material() {
-    constexpr const char *title = "New Material";
-    if(material_create_requested_) {
-        material_create_requested_ = false;
-        material_path_ = project_file_input_name(suggested_project_file_path(root_, fs::path("assets/material"), "new", ".material.json"), ".material.json");
-        material_error_.clear();
-        ImGui::OpenPopup(title);
-    }
-    if(ImGui::IsPopupOpen(title)) center_creation_popup();
-    if(!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    input_asset_path("Name and path", material_path_, ImGui::IsWindowAppearing());
-    ImGui::SetItemTooltip("Project-relative folder and name. .material.json is added automatically.");
-    ImGui::BeginDisabled(!descriptor_path(material_path_, ".material.json"));
-    if(ImGui::Button("Create")) {
-        try {
-            const auto relative = project_file_with_suffix(fs::u8path(material_path_), ".material.json");
-            if(relative.parent_path() == "assets/material") ensure_asset_folder(root_, relative.parent_path());
-            const auto key = relative.generic_u8string();
-            if(!descriptor_path(key, ".material.json")) throw std::runtime_error("Use a project-relative .material.json path.");
-            const auto target = new_project_file(root_, relative);
-            const auto text = Json{{"version",1},{"color",{255,255,255}},{"texture",""}}.dump(2) + '\n';
-            write_new_file(target, text.data(), text.size());
-            refresh_files();
-            if(!open(key)) throw std::runtime_error("Material created; open it from Project Files.");
-            three_d_refresh_ = true;
-            ImGui::CloseCurrentPopup();
-        } catch(const std::exception &exception) { material_error_ = exception.what(); }
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-    if(!material_error_.empty()) ImGui::TextWrapped("%s", material_error_.c_str());
-    ImGui::EndPopup();
+    new_material_.draw(root_, [] { return true; }, [&](const fs::path &destination, const std::string &key) {
+        check_descriptor_size(key);
+        const auto text = Json{{"version",1},{"color",{255,255,255}},{"texture",""}}.dump(2) + '\n';
+        write_new_file(destination, text.data(), text.size());
+        refresh_files();
+        if(!open(key)) throw std::runtime_error("Material created; open it from Project Files.");
+        three_d_refresh_ = true;
+    });
 }
 }

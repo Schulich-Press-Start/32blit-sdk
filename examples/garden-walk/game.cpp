@@ -277,11 +277,11 @@ void update(uint32_t time) {
     }
     const int dx = int(action_pressed(Right)) - int(action_pressed(Left));
     const int dy = int(action_pressed(Down)) - int(action_pressed(Up));
-    const auto previous_focus = pause_menu.focused_id();
-    const auto command = pause_menu.update(dx, dy, action_pressed(Accept));
+    const auto navigation = pause_menu.navigate(dx, dy, action_pressed(Accept));
+    const auto command = navigation.activated;
     if (audio_ready) {
       if (!command.empty()) menu_audio.play("menu_confirm");
-      else if (previous_focus != pause_menu.focused_id()) menu_audio.play("menu_focus");
+      else if (navigation.changed) menu_audio.play("menu_focus");
     }
     if (command == "resume") paused = false;
     else if (command == "show_route") {

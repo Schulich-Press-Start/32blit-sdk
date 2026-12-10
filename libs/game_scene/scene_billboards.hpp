@@ -38,12 +38,12 @@ namespace sdk::detail {
 
   template<class T> Billboard3DValue billboard_style(const T &source) noexcept {
     Billboard3DValue value;
-    value.mode = static_cast<BillboardMode3D>(source.billboard);
+    value.mode = source.billboard;
     value.width = source.width; value.height = source.height;
     value.pivot_x = source.pivot_x; value.pivot_y = source.pivot_y;
     value.opacity = static_cast<uint8_t>(source.opacity);
     value.alpha_cutoff = static_cast<uint8_t>(source.alpha_cutoff);
-    value.blend = static_cast<BillboardBlend3D>(source.blend);
+    value.blend = source.blend;
     value.visible = source.visible; value.lit = source.lit;
     return value;
   }
@@ -52,7 +52,7 @@ namespace sdk::detail {
     auto value = billboard_style(source);
     value.flip_x = source.flip_x;
     value.clip_bottom = source.clip_bottom;
-    value.filter = static_cast<TextureFilter3D>(source.filter);
+    value.filter = source.filter;
     value.color = {uint8_t(source.r), uint8_t(source.g), uint8_t(source.b)};
     const auto &asset = *draw.sprite->sprite;
     const auto &grid = asset.clips;

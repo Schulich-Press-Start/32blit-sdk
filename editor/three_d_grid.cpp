@@ -21,9 +21,6 @@ namespace editor {
       unsigned half_lines;
     };
 
-    bool finite(Vec v) {
-      return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);
-    }
     Point add(Point a, Point b) { return {a.x+b.x,a.y+b.y,a.z+b.z}; }
     Point mul(Point a, double s) { return {a.x*s,a.y*s,a.z*s}; }
     Point direction(const Projection &p, double x, double y, double z) {
@@ -37,14 +34,8 @@ namespace editor {
 
     bool layout(const view3d::Frame &frame, const Grid3D &grid, Layout &out) {
       const auto &camera=frame.camera;
-      if(!finite(camera.position)||!finite(camera.target)||!finite(camera.up)||
-         !std::isfinite(grid.spacing)||grid.spacing<=0||!std::isfinite(grid.plane_y)||
-         !std::isfinite(camera.near_plane)||!std::isfinite(camera.far_plane)||
-         camera.near_plane<=0||camera.far_plane<=camera.near_plane||
-         !std::isfinite(camera.fov_degrees)||camera.fov_degrees<=0||camera.fov_degrees>=180||
-         !std::isfinite(frame.top.x)||!std::isfinite(frame.top.y)||
-         !std::isfinite(frame.size.x)||!std::isfinite(frame.size.y)||
-         frame.size.x<=0||frame.size.y<=0) return false;
+      const view3d::Projection basis(frame);
+      if(!basis.valid||!std::isfinite(grid.spacing)||grid.spacing<=0||!std::isfinite(grid.plane_y)) return false;
       // Screen-space floats cease to resolve pixels beyond this range. Reject an
       // unusable canvas rather than passing enormous coordinates to ImGui.
       constexpr double pixel_limit=16777216;
@@ -52,11 +43,8 @@ namespace editor {
          std::abs(double(frame.top.x)+frame.size.x)>pixel_limit||
          std::abs(double(frame.top.y)+frame.size.y)>pixel_limit) return false;
       Projection &p=out.projection;
-      p.position=camera.position;
-      p.forward=view3d::unit(view3d::sub(camera.target,camera.position));
-      p.right=view3d::unit(view3d::cross(p.forward,camera.up));
-      p.up=view3d::cross(p.right,p.forward);
-      if(view3d::dot(p.forward,p.forward)<.5f||view3d::dot(p.right,p.right)<.5f) return false;
+      p.position=basis.position;
+      p.forward=basis.forward;p.right=basis.right;p.up=basis.up;
       p.top=frame.top;p.size=frame.size;
       p.near_plane=camera.near_plane;p.far_plane=camera.far_plane;
       p.half_y=std::tan(double(camera.fov_degrees)*0.00872664626);
@@ -114,7 +102,7 @@ namespace editor {
       return true;
     }
     bool pixel(const Projection &p, Point point, ImVec2 &out) {
-      // Same basis/FOV and pixel convention as view3d::project, using already
+      // Same basis/FOV and pixel convention as view3d::Projection, using already
       // clipped camera-space coordinates to avoid repeating its basis work.
       const double x=p.top.x+double(p.size.x)*.5+point.x*p.focal/point.z;
       const double y=p.top.y+double(p.size.y)*.5-point.y*p.focal/point.z;
