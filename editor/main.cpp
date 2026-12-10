@@ -142,8 +142,16 @@ namespace editor {
         const bool primary = primary_view();
         auto &show_right = primary ? primary_right_ : secondary_right_;
         auto &show_bottom = primary ? primary_bottom_ : secondary_bottom_;
-        if(ImGui::MenuItem("Scene properties", nullptr, &show_right) && show_right) show(EntitiesPanel, true);
-        if(ImGui::MenuItem("Project Files", nullptr, &show_bottom) && show_bottom) show(FilesPanel);
+        const bool right_visible=show_right && region_open(Right);
+        if(ImGui::MenuItem("Right panel",nullptr,right_visible)) {
+          if(right_visible) show_right=false;
+          else {show_right=true;if(!region_open(Right)) show(EntitiesPanel,true);}
+        }
+        const bool bottom_visible=show_bottom && region_open(Bottom);
+        if(ImGui::MenuItem("Bottom panel",nullptr,bottom_visible)) {
+          if(bottom_visible) show_bottom=false;
+          else {show_bottom=true;if(!region_open(Bottom)) show(FilesPanel);}
+        }
       }
 
       void show(PanelId index, bool focus = false) {
@@ -185,7 +193,7 @@ namespace editor {
       template<class Draw> void draw_region(Region region, ImVec2 size, const Draw &content) {
         ImGui::PushID(region);
         if(ImGui::BeginChild("dock", size, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar) &&
-           ImGui::BeginTabBar("panels", ImGuiTabBarFlags_FittingPolicyScroll)) {
+           ImGui::BeginTabBar("panels", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
           auto *bar = GImGui->CurrentTabBar;
           ImGuiID hovered_tab = 0;
           std::optional<PanelId> selected;
@@ -284,8 +292,8 @@ namespace editor {
       std::optional<PanelId> focus_request_;
       float top_ratio_ = .64f, left_ratio_ = .66f;
       PanelId active_main_ = Viewport2DPanel;
-      bool primary_right_ = true, primary_bottom_ = true;
-      bool secondary_right_=true,secondary_bottom_=true;
+      bool primary_right_ = true, primary_bottom_ = false;
+      bool secondary_right_=true,secondary_bottom_=false;
       float primary_top_ratio_ = .82f, primary_left_ratio_ = .75f;
     };
 
@@ -685,7 +693,7 @@ namespace editor {
         }
         ScenePreview *closed = nullptr;
         bool add = false;
-        if(ImGui::BeginTabBar("viewport files", ImGuiTabBarFlags_FittingPolicyScroll)) {
+        if(ImGui::BeginTabBar("viewport files", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
           for(const auto &scene : scenes_) {
             if(!matches_view(*scene)) continue;
             ImGuiTabItemFlags flags = scene->dirty() ? ImGuiTabItemFlags_UnsavedDocument : ImGuiTabItemFlags_None;
@@ -794,10 +802,10 @@ namespace editor {
       }
 
       void draw_meshes() {
-        if(ImGui::SmallButton("Import OBJ...")) documents_.request_import_obj();
+        if(compact_button("Import OBJ...")) documents_.request_import_obj();
         if(mesh_tabs_.empty()) { ImGui::TextDisabled("Import an OBJ or open a .mesh.json from Project Files."); return; }
         std::string close;
-        if(ImGui::BeginTabBar("mesh files", ImGuiTabBarFlags_FittingPolicyScroll)) {
+        if(ImGui::BeginTabBar("mesh files", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
           for(const auto &path : mesh_tabs_) {
             bool open = true;
             const auto flags = path == active_mesh_ ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
@@ -812,12 +820,12 @@ namespace editor {
           if(active_mesh_ == close) active_mesh_ = mesh_tabs_.empty() ? std::string() : mesh_tabs_.front();
         }
         if(active_mesh_.empty()) return;
-        if(ImGui::SmallButton("Reload 3D Assets")) three_d_.invalidate();
+        if(compact_button("Reload 3D Assets")) three_d_.invalidate();
         ImGui::SameLine();
-        if(ImGui::SmallButton("Edit Mesh JSON")) documents_.open(active_mesh_, true);
+        if(compact_button("Edit Mesh JSON")) documents_.open(active_mesh_, true);
         ImGui::SameLine();
         ImGui::BeginDisabled(documents_.dirty());
-        if(ImGui::SmallButton("Reimport OBJ")) {
+        if(compact_button("Reimport OBJ")) {
           const auto result = sdk::reimport_obj(project_.root(), active_mesh_);
           mesh_notice_.clear();
           for(const auto &diagnostic : result.diagnostics) {
@@ -1188,8 +1196,8 @@ namespace editor {
 #endif
             ImGui::EndMenu();
           }
-          appearance.draw_menu();
           if(ImGui::BeginMenu("View")) {
+            appearance.draw_menu_item();
             workspace_.draw_view_menu();
             ImGui::EndMenu();
           }

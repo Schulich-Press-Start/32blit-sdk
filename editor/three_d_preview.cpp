@@ -48,11 +48,23 @@ namespace editor {
       for(uint16_t i=0; const auto *type=doc.type(i); ++i) if(name==type->name) return type;
       return nullptr;
     }
-    bool drag_xyz(const char *label, float values[3], float speed, const char *format) {
+    bool input_xyz(const char *label, float values[3], const char *format) {
       ImGui::TextUnformatted(label);
       ImGui::PushID(label);
-      ImGui::SetNextItemWidth(-std::numeric_limits<float>::min());
-      const bool changed=ImGui::DragFloat3("##xyz",values,speed,0,0,format);
+      const auto &style=ImGui::GetStyle();
+      const float width=std::max(0.0f,(ImGui::GetContentRegionAvail().x-2.0f*style.ItemInnerSpacing.x)/3.0f);
+      bool changed=false;
+      for(int axis=0;axis<3;++axis) {
+        if(axis) ImGui::SameLine(0,style.ItemInnerSpacing.x);
+        char text[64];std::snprintf(text,sizeof(text),format,values[axis]);
+        ImGui::SetNextItemWidth(width);
+        const float padding=centered_input_padding(width,text);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(padding,style.FramePadding.y));
+        ImGui::PushID(axis);
+        changed=ImGui::InputFloat("##axis",&values[axis],0,0,format)||changed;
+        ImGui::PopID();
+        ImGui::PopStyleVar();
+      }
       ImGui::PopID();
       return changed;
     }
@@ -237,8 +249,9 @@ namespace editor {
     bool suffix(std::string_view value, std::string_view ending) {
       return value.size()>=ending.size() && value.substr(value.size()-ending.size())==ending;
     }
-    void property_label(const char *label) {
-      ImGui::TextUnformatted(label);ImGui::SetNextItemWidth(-std::numeric_limits<float>::min());
+    void property_label(const char *label,float trailing_width=0.0f) {
+      ImGui::TextUnformatted(label);
+      ImGui::SetNextItemWidth(trailing_width>0.0f?-trailing_width:-std::numeric_limits<float>::min());
     }
     bool asset_combo(const char *label,const std::vector<std::string> &choices,char *value,size_t capacity,bool allow_empty) {
       bool changed=false;ImGui::PushID(label);property_label(label);
@@ -661,6 +674,20 @@ namespace editor {
     impl_->canvas(view,sdk::scene_end,ImGuiKey_F,ImGuiKey_Space,false);
   }
 
+  bool ScenePreview::prepared_world_transform(uint32_t object,sdk::Affine3D &output) {
+    if(!three_d_context_ || !three_d()) return false;
+    try {
+      auto &context=*three_d_context_->impl_;
+      context.project(maps_.root_);
+      auto &view=context.scenes[this];
+      if(!view.scene || !view.attempted || view.revision!=revision_ || view.epoch!=three_d_epoch_ || view.generation!=context.generation) {
+        if(!context.prepare(view,scene_,registry_)) return false;
+        view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;view.attempted=true;
+      }
+      return view.scene->world_transform(object,output);
+    } catch(const std::exception &) { return false; }
+  }
+
   bool ScenePreview::validate_three_d_edit(uint32_t index,std::string_view name,sdk::SceneError &error,bool prepare_scene) {
     auto &context=*three_d_context_->impl_;context.project(maps_.root_);auto &view=context.scenes[this];
     const char *failure=nullptr;
@@ -815,7 +842,6 @@ namespace editor {
         bool ok=true;
         inspector.each([&](auto &draft) {
           if(!ok || !draft.pending()) return;
-          if(draft.has_pending_raw()) {notice_="Resolve this component's raw field inputs before applying all edits.";ok=false;return;}
           if(index>=scene_.objects().size() || inspector.key!=scene_.objects()[index].key) {
             notice_="Draft target changed. Discard its edits before continuing.";ok=false;return;
           }
@@ -900,12 +926,12 @@ namespace editor {
         if(!parent_key) parent_key=field_value(scene_,inherited_parent,field_id);
         ImGui::TextWrapped("%s%s",parent_key&&*parent_key?"Local to parent ":"World (no parent)",parent_key?parent_key:"");
         float xyz[]{value.x,value.y,value.z};
-        if(drag_xyz("Position XYZ (metres)",xyz,.05f,"%.6g")) {value.x=xyz[0];value.y=xyz[1];value.z=xyz[2];draft.error.clear();}
+        if(input_xyz("Position XYZ (metres)",xyz,"%.6g")) {value.x=xyz[0];value.y=xyz[1];value.z=xyz[2];draft.error.clear();}
         float scale[]{value.scale_x,value.scale_y,value.scale_z};
-        if(drag_xyz("Scale XYZ",scale,.01f,"%.6g")) {value.scale_x=scale[0];value.scale_y=scale[1];value.scale_z=scale[2];draft.error.clear();}
+        if(input_xyz("Scale XYZ",scale,"%.6g")) {value.scale_x=scale[0];value.scale_y=scale[1];value.scale_z=scale[2];draft.error.clear();}
         float degrees[3];quaternion_to_xyz_degrees(value,degrees);
         for(float &d:degrees) if(std::abs(d)<.0005f) d=0.f;
-        if(drag_xyz("Rotation XYZ (degrees)",degrees,.5f,"%.3f")) {xyz_degrees_to_quaternion(degrees,value);draft.error.clear();}
+        if(input_xyz("Rotation XYZ (degrees)",degrees,"%.3f")) {xyz_degrees_to_quaternion(degrees,value);draft.error.clear();}
         if(inspector.has_camera) {
           if(ImGui::Button("Align this saved camera to view")) {value=camera_transform(view.navigation.camera());draft.error.clear();}
           ImGui::SetItemTooltip("Stages this entity's transform. Apply saves it; navigation never changes the saved camera.");
@@ -951,53 +977,46 @@ namespace editor {
           const auto member=uint8_t(authored-authored_type->fields);
           const auto *here=field_value(scene_,local,member);const auto *from_base=field_value(scene_,inherited,member);
           char *bytes=reinterpret_cast<char *>(&value)+field.offset;
-          ImGui::PushID(field.name);property_label(field.name);
+          ImGui::PushID(field.name);
+          const auto &style=ImGui::GetStyle();
+          const float reset_width=ImGui::GetFrameHeight();
+          const float action_width=here?reset_width+style.ItemSpacing.x:0.0f;
+          property_label(field.name,action_width);
           ImGui::SetItemTooltip("%s · %s",field.name,sdk::field_type_name(field.type));
           bool changed=false;
           char formatted[sdk::max_value_text]{};
           if(sdk::format_value(field.type,bytes,formatted,sizeof(formatted))<0) std::snprintf(formatted,sizeof(formatted),"Invalid value");
+          const bool numeric_input=!authored->choice_count && (field.type==sdk::FieldType::Float || field.type==sdk::FieldType::Int32 || field.type==sdk::FieldType::UInt32);
+          if(numeric_input) {
+            const float input_width=std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width);
+            ImGui::SetNextItemWidth(input_width);
+            const float padding=centered_input_padding(input_width,formatted);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(padding,ImGui::GetStyle().FramePadding.y));
+          }
           if(authored->choice_count) {
             if(const auto choice=pick_field_choice(*authored,formatted)) {const auto text=std::to_string(*choice);changed=sdk::parse_value(field.type,text.c_str(),bytes);}
           } else if(field.type==sdk::FieldType::Bool) changed=ImGui::Checkbox("##value",reinterpret_cast<bool *>(bytes));
-          else if(field.type==sdk::FieldType::Float) changed=ImGui::DragFloat("##value",reinterpret_cast<float *>(bytes),.01f,0,0,"%.7g");
-          else if(field.type==sdk::FieldType::Int32) changed=ImGui::DragScalar("##value",ImGuiDataType_S32,bytes,1);
-          else if(field.type==sdk::FieldType::UInt32) changed=ImGui::DragScalar("##value",ImGuiDataType_U32,bytes,1);
+          else if(field.type==sdk::FieldType::Float) changed=ImGui::InputFloat("##value",reinterpret_cast<float *>(bytes),0,0,"%.7g");
+          else if(field.type==sdk::FieldType::Int32) changed=ImGui::InputScalar("##value",ImGuiDataType_S32,bytes);
+          else if(field.type==sdk::FieldType::UInt32) changed=ImGui::InputScalar("##value",ImGuiDataType_U32,bytes);
           else {
             const auto capacity=sdk::text_field_size(field.type);
             if(capacity) changed=ImGui::InputText("##value",bytes,static_cast<size_t>(capacity));
           }
+          if(numeric_input) ImGui::PopStyleVar();
           if(changed) draft.error.clear();
-          ImGui::TextDisabled("%s%s",here?"Local":from_base?"Prefab: ":"Component default",!here&&from_base?object.base:"");
           if(here) {
-            if(ImGui::SmallButton(from_base?"Use prefab value":"Use component default")) {
+            ImGui::SameLine();
+            if(reset_icon_button("##reset_default")) {
               attempted=true;
               if(reset_three_d(index,component_id,member)) {
                 draft.discard_field(field.name);T fresh{};effective(scene_,index,registry_,fresh);draft.refresh(fresh);
               } else draft.error=notice_;
               ImGui::PopID();break;
             }
-            ImGui::SetItemTooltip("Remove only this local override; %s",from_base?from_base:"use the component's C++ default");
-          } else if(ImGui::SmallButton("Override this value")) {
-            attempted=true;const std::string_view text=formatted;
-            if(commit_three_d(index,type->name,{{field.name,std::string(text)}})) {T fresh{};effective(scene_,index,registry_,fresh);draft.refresh(fresh);}
-            ImGui::PopID();break;
+            ImGui::SetItemTooltip("Use %s",from_base?"prefab value":"component default");
           }
-          if(ImGui::SmallButton("Edit raw value...")) {
-            auto &raw=draft.raw[field.name];if(!raw.pending()) raw.text=raw.original=formatted;
-            ImGui::OpenPopup("Raw field");
-          }
-          if(ImGui::BeginPopup("Raw field")) {
-            auto &raw=draft.raw.at(field.name);bool resolved=false;
-            if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-            const bool enter=ImGui::InputText("Value",&raw.text,ImGuiInputTextFlags_EnterReturnsTrue);
-            if(ImGui::Button("Set draft") || enter) {
-              if(sdk::parse_value(field.type,raw.text.c_str(),bytes)) {draft.error.clear();resolved=true;ImGui::CloseCurrentPopup();}
-              else draft.error=std::string(field.name)+": invalid "+sdk::field_type_name(field.type);
-            }
-            if(!draft.error.empty()) ImGui::TextWrapped("%s",draft.error.c_str());
-            if(ImGui::Button("Cancel")) {draft.error.clear();resolved=true;ImGui::CloseCurrentPopup();}
-            ImGui::EndPopup();if(resolved) draft.raw.erase(field.name);
-          }
+          ImGui::TextDisabled("%s%s",here?"Local":from_base?"Prefab: ":"Component default",!here&&from_base?object.base:"");
           ImGui::PopID();
         }
         if(common) ImGui::TreePop();
@@ -1005,8 +1024,7 @@ namespace editor {
       if(!attempted) {
         const auto count=draft.changed_count();
         ImGui::TextDisabled("%s · %zu changed fields",draft.pending()?"Unapplied":"Applied",count);
-        if(draft.has_pending_raw()) ImGui::TextWrapped("Resolve unapplied raw field inputs before applying this component.");
-        ImGui::BeginDisabled(!count || draft.has_pending_raw());
+        ImGui::BeginDisabled(!count);
         if(ImGui::Button("Apply component")) {
           attempted=true;
           try {if(commit_three_d(index,type->name,draft.changes())) draft.applied();else draft.error=notice_;}
@@ -1036,7 +1054,7 @@ namespace editor {
       view.screen_ui_width=view.game_width;view.screen_ui_height=view.game_height;
       context.screen_ui(view,scene_,registry_,selected_);
     }
-    toolbar_next("Frame Selection");if(ImGui::SmallButton("Frame Selection") || std::exchange(frame_requested_,false)) {
+    toolbar_next("Frame Selection");if(compact_button("Frame Selection") || std::exchange(frame_requested_,false)) {
       Bounds b=context.object_bounds(view,selected_);bool found=b.valid;
       if(!found) b=view.bounds;
       if(!found && selected_<scene_.objects().size()) {
@@ -1044,16 +1062,16 @@ namespace editor {
       }
       view.navigation.frame(b);view.image_dirty=true;
     }
-    toolbar_next("Frame Scene");if(ImGui::SmallButton("Frame Scene")) {view.navigation.frame(view.bounds);view.image_dirty=true;}
-    toolbar_next("Scene tools...");if(ImGui::SmallButton("Scene tools...")) ImGui::OpenPopup("Scene tools");
-    toolbar_next("View options...");if(ImGui::SmallButton("View options...")) ImGui::OpenPopup("3D view options");
+    toolbar_next("Frame Scene");if(compact_button("Frame Scene")) {view.navigation.frame(view.bounds);view.image_dirty=true;}
+    toolbar_next("Scene tools...");if(compact_button("Scene tools...")) ImGui::OpenPopup("Scene tools");
+    toolbar_next("View options...");if(compact_button("View options...")) ImGui::OpenPopup("3D view options");
     toolbar_next("Move",ImGui::GetFontSize()*7);ImGui::SetNextItemWidth(ImGui::GetFontSize()*7);ImGui::Combo("##gizmo mode",&view.gizmo_mode,"Move\0Rotate\0Scale\0");
     if(ImGui::BeginPopup("3D view options")) {
       ImGui::Checkbox("Grid",&view.grid.enabled);ImGui::Checkbox("Transform gizmo",&view.gizmo_enabled);
       ImGui::Checkbox("Game frame guide (view only)",&view.game_frame);
       ImGui::Checkbox("Screen UI",&view.show_screen_ui);
       ImGui::SetNextItemWidth(ImGui::GetFontSize()*7);ImGui::DragFloat("Grid metres",&view.grid.spacing,.1f,.01f,1000.f,"%.2f");
-      if(ImGui::SmallButton("Reload 3D assets")) three_d_context_->invalidate();
+      if(compact_button("Reload 3D assets")) three_d_context_->invalidate();
       ImGui::SetItemTooltip("Refresh assets. Inspector drafts are preserved; saved scene values are not changed.");
       ImGui::EndPopup();
     }

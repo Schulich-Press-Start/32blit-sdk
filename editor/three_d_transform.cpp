@@ -134,6 +134,24 @@ namespace editor {
     }
   }
 
+  bool local_transform_for_world_pose(const sdk::Affine3D &world,const sdk::Affine3D &parent_world,
+                                      sdk::Transform3D &output) noexcept {
+    sdk::Affine3D inverse;
+    if(!sdk::affine3d_inverse(parent_world,inverse)) return false;
+    const auto local=sdk::affine3d_multiply(inverse,world);
+    sdk::Transform3DValue value;
+    if(!sdk::affine3d_to_trs(local,value)) return false;
+    sdk::Transform3D candidate;
+    candidate.x=value.position.x;candidate.y=value.position.y;candidate.z=value.position.z;
+    candidate.rotation_x=value.rotation_x;candidate.rotation_y=value.rotation_y;
+    candidate.rotation_z=value.rotation_z;candidate.rotation_w=value.rotation_w;
+    candidate.scale_x=value.scale.x;candidate.scale_y=value.scale.y;candidate.scale_z=value.scale.z;
+    if(sdk::validate_transform3d(candidate)) return false;
+    output=candidate;
+    return true;
+  }
+
+
   RotationResult3D update_linear3d(const Frame &frame, uint32_t object,
                                  const sdk::Transform3D &transform, const sdk::Affine3D &parent_world,
                                  LinearGizmoMode3D mode, const LinearGizmoInput3D &input, LinearGizmo3D &gizmo) {

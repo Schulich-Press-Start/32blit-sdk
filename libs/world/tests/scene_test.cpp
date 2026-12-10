@@ -459,3 +459,74 @@ TEST(Scene, SameSourceRestorePreparesEffectiveSnapshotAndKeepsBindingsOnFailure)
   EXPECT_EQ(runtime.object_binding(0).generation(), binding.generation());
   EXPECT_FLOAT_EQ(world.get<sdk::Transform2D>(player)->x, 40);
 }
+
+TEST(Scene, ReorderEntitiesAndRoundTripGroups) {
+  const char *source =
+    "scene 1 Town\n"
+    "prefab prop\n"
+    "  Transform2D x=1 y=2\n"
+    "entity first group=Environment\n"
+    "  Transform2D x=10 y=20\n"
+    "entity second : prop group=\"Environment/Props\"\n"
+    "entity third\n";
+  sdk::SceneDocument doc({8, 16, 32, 2});
+  sdk::SceneError error;
+  ASSERT_TRUE(sdk::read_scene(doc, source, "town.scene", {}, error)) << error.message;
+  ASSERT_EQ(doc.objects().size(), 4u);
+  EXPECT_EQ(doc.entity_group(1), "Environment");
+  EXPECT_EQ(doc.entity_group(2), "Environment/Props");
+  EXPECT_TRUE(doc.entity_group(3).empty());
+
+  // Prefabs cannot be moved; invalid insertion gaps are rejected.
+  EXPECT_FALSE(doc.move_entity(0, 1, error));
+  EXPECT_FALSE(doc.move_entity(1, 5, error));
+
+  // Reorder entities forward and backward.
+  ASSERT_TRUE(doc.move_entity(3, 1, error)) << error.message;
+  EXPECT_STREQ(doc.objects()[1].key, "third");
+  EXPECT_STREQ(doc.objects()[2].key, "first");
+  EXPECT_STREQ(doc.objects()[3].key, "second");
+
+  ASSERT_TRUE(doc.move_entity(1, 3, error)) << error.message;
+  EXPECT_STREQ(doc.objects()[1].key, "first");
+  EXPECT_STREQ(doc.objects()[2].key, "third");
+  EXPECT_STREQ(doc.objects()[3].key, "second");
+
+  // Assign, reject invalid, and clear groups.
+  ASSERT_TRUE(doc.set_entity_group(2, "Gameplay/NPCs", error)) << error.message;
+  EXPECT_EQ(doc.entity_group(2), "Gameplay/NPCs");
+  EXPECT_FALSE(doc.set_entity_group(2, "/bad", error));
+  EXPECT_FALSE(doc.set_entity_group(2, "bad//path", error));
+  EXPECT_FALSE(doc.set_entity_group(2, "Gameplay/../Bad", error));
+  ASSERT_TRUE(doc.set_entity_group(1, "", error)) << error.message;
+
+  // Round-trip through write_scene / read_scene preserving order and groups.
+  char buffer[1024];
+  const int len = sdk::write_scene(doc, buffer, sizeof(buffer));
+  ASSERT_GT(len, 0);
+  sdk::SceneDocument reloaded({8, 16, 32, 2});
+  ASSERT_TRUE(sdk::read_scene(reloaded, {buffer, static_cast<size_t>(len)}, "town.scene", {}, error)) << error.message;
+  ASSERT_EQ(reloaded.objects().size(), 4u);
+  EXPECT_STREQ(reloaded.objects()[1].key, "first");
+  EXPECT_TRUE(reloaded.entity_group(1).empty());
+  EXPECT_STREQ(reloaded.objects()[2].key, "third");
+  EXPECT_EQ(reloaded.entity_group(2), "Gameplay/NPCs");
+  EXPECT_STREQ(reloaded.objects()[3].key, "second");
+  EXPECT_EQ(reloaded.entity_group(3), "Environment/Props");
+}
+TEST(Scene, DuplicateAndRemoveInternedEntityGroups) {
+  sdk::SceneDocument doc({8, 8, 8, 2});
+  sdk::SceneError error;
+  ASSERT_TRUE(sdk::read_scene(doc, "scene 1 Test\nentity worker group=Actors/Enemies\n", "test.scene", {}, error)) << error.message;
+  ASSERT_TRUE(doc.duplicate_entity(0, "copy", error)) << error.message;
+  EXPECT_EQ(doc.entity_group(0), "Actors/Enemies");
+  EXPECT_EQ(doc.entity_group(1), "Actors/Enemies");
+
+  ASSERT_TRUE(doc.set_entity_group(0, "Actors/Workers", error)) << error.message;
+  EXPECT_EQ(doc.entity_group(0), "Actors/Workers");
+  EXPECT_EQ(doc.entity_group(1), "Actors/Enemies");
+  ASSERT_TRUE(doc.delete_entity(1, error)) << error.message;
+  EXPECT_EQ(doc.entity_group(0), "Actors/Workers");
+  ASSERT_TRUE(doc.set_entity_group(0, "", error)) << error.message;
+  EXPECT_TRUE(doc.entity_group(0).empty());
+}

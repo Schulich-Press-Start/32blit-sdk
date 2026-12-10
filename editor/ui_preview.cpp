@@ -1,5 +1,6 @@
-#include "ui_preview.hpp"
-#include "font_workspace.hpp"
+ #include "ui_preview.hpp"
+ #include "font_workspace.hpp"
+ #include "toolbar.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -79,7 +80,7 @@ namespace editor {
         ImGui::TextUnformatted(field.label);
         ImGui::SameLine();
         ImGui::BeginDisabled(!override_color);
-        if(ImGui::SmallButton("Reset")) {
+        if(compact_button("Reset")) {
           override_color.reset();
           changed = true;
         }

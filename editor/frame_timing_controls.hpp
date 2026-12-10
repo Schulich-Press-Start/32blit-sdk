@@ -68,17 +68,17 @@ namespace editor {
       else if(!valid) ImGui::TextWrapped("Enter a whole number from 1 to %u ms. Input is retained, not clamped or saved.",maximum);
       else ImGui::TextDisabled("Unapplied duration · Enter or Set duration");
       ImGui::BeginDisabled(!valid);
-      if((ImGui::SmallButton("Set duration") || enter) && valid) changed=draft.apply(duration,maximum);
+      if((compact_button("Set duration") || enter) && valid) changed=draft.apply(duration,maximum);
       ImGui::EndDisabled();toolbar_next("Discard input");
-      if(ImGui::SmallButton("Discard input")) draft.reset(duration);
+      if(compact_button("Discard input")) draft.reset(duration);
     }
     if(step>0) {
       const uint32_t amount=uint32_t(step);
       ImGui::BeginDisabled(!valid || parsed<=amount);
-      if(ImGui::SmallButton("-1 ms")) {draft.text=std::to_string(parsed-amount);changed=draft.apply(duration,maximum);}
+      if(compact_button("-1 ms")) {draft.text=std::to_string(parsed-amount);changed=draft.apply(duration,maximum);}
       ImGui::EndDisabled();toolbar_next("+1 ms");
       ImGui::BeginDisabled(!valid || uint64_t(parsed)+amount>maximum);
-      if(ImGui::SmallButton("+1 ms")) {draft.text=std::to_string(uint64_t(parsed)+amount);changed=draft.apply(duration,maximum);}
+      if(compact_button("+1 ms")) {draft.text=std::to_string(uint64_t(parsed)+amount);changed=draft.apply(duration,maximum);}
       ImGui::EndDisabled();
     }
     return changed;

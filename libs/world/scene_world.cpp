@@ -270,6 +270,7 @@ namespace sdk {
     std::swap(type_count_, other.type_count_);
     sources_.swap(other.sources_);
     objects_.swap(other.objects_);
+    group_paths_.swap(other.group_paths_);
     components_.swap(other.components_);
     fields_.swap(other.fields_);
   }

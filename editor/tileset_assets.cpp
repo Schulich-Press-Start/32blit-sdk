@@ -3,6 +3,7 @@
 #include "frame_timing_controls.hpp"
 #include "windows_png_picker.hpp"
 
+#include "toolbar.hpp"
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -358,7 +359,7 @@ namespace editor {
       }
     }
     if(!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
-    if(ImGui::BeginTabBar("Tileset assets", ImGuiTabBarFlags_FittingPolicyScroll)) {
+    if(ImGui::BeginTabBar("Tileset assets", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
       if(ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing)) {
         import_source_ = import_descriptor_ = import_image_ = {};
         import_tile_size_ = blit::default_tile_size;
@@ -383,7 +384,7 @@ namespace editor {
           active_tab_ = path;
           if(tab.timing_pending()) {
             ImGui::TextWrapped("Unapplied frame duration input. Apply it in its animation / frame before Save.");
-            if(ImGui::SmallButton("Discard unapplied duration inputs")) tab.duration_drafts.clear();
+            if(compact_button("Discard unapplied duration inputs")) tab.duration_drafts.clear();
           }
           if(tab.loaded && tab.native_fields) {
             ImGui::TextWrapped("Native tileset / image collection · %zu pages · %zu explicit art records",tab.descriptor.pages.size(),tab.descriptor.tile_art.size());
@@ -394,13 +395,27 @@ namespace editor {
             if(ImGui::InputTextMultiline("##Native descriptor",&tab.native_source,ImGui::GetContentRegionAvail(),ImGuiInputTextFlags_AllowTabInput)) {tab.dirty=tab.native_source!=tab.original;tab.error.clear();}
           } else if(tab.loaded) {
             if(!tab.error.empty()) ImGui::TextWrapped("%s", tab.error.c_str());
-            const float atlas_width = ImGui::GetContentRegionAvail().x * .60f;
-            if(ImGui::BeginChild("Atlas", {atlas_width, 0})) draw_tiles(tab, path == map_tab_, map);
+            ImVec2 split_available=ImGui::GetContentRegionAvail();
+            const float side_by_side_min_width=ImGui::GetFrameHeight()*24.0f;
+            const auto axis=split_available.x>=side_by_side_min_width && split_available.x>=split_available.y*1.15f?SplitAxis::Columns:SplitAxis::Rows;
+            auto &ratio=axis==SplitAxis::Columns?tab.horizontal_split:tab.vertical_split;
+            const auto spacing=ImGui::GetStyle().ItemSpacing;
+            if(axis==SplitAxis::Columns) split_available.x=std::max(0.0f,split_available.x-2.0f*spacing.x);
+            else split_available.y=std::max(0.0f,split_available.y-2.0f*spacing.y);
+            const float extent=axis==SplitAxis::Columns?split_available.x:split_available.y;
+            const float gap=std::max(6.0f,ImGui::GetFrameHeight()*.28f);
+            const float minimum=std::min(extent*.4f,ImGui::GetFrameHeight()*6.0f);
+            const auto split=split_panel_layout(split_available,axis,gap,ratio,minimum,minimum);
+            const ImVec2 atlas_size=axis==SplitAxis::Columns?ImVec2(split.first,split_available.y):ImVec2(split_available.x,split.first);
+            if(ImGui::BeginChild("Atlas",atlas_size)) draw_tiles(tab,path==map_tab_,map);
             ImGui::EndChild();
-            ImGui::SameLine();
-            if(ImGui::BeginChild("Properties")) {
+            if(axis==SplitAxis::Columns) ImGui::SameLine();
+            split_panel_handle("##tileset_splitter",split,ratio);
+            if(axis==SplitAxis::Columns) ImGui::SameLine();
+            const ImVec2 properties_size=axis==SplitAxis::Columns?ImVec2(split.second,split_available.y):ImVec2(split_available.x,split.second);
+            if(ImGui::BeginChild("Properties",properties_size)) {
               draw_properties(tab);
-              draw_terrains(tab, path == map_tab_, map);
+              draw_terrains(tab,path==map_tab_,map);
             }
             ImGui::EndChild();
           } else {
@@ -462,8 +477,13 @@ namespace editor {
       ImGui::SetItemTooltip("Click or drag over a tile's corners/edges to paint the Tag color; right click clears.");
     }
     const bool tagging = has_terrain && tab.tag_terrain;
-    ImGui::TextDisabled("%s", tagging ? "Paint tags on tile corners/edges. Right click clears." :
-                                        paints_map ? "Click a tile, or drag a rectangle for a multi-tile stamp." : "Click a tile to edit it.");
+    if(tagging) {
+      const auto &terrain=tab.descriptor.terrains[tab.terrain_set];
+      if(tab.terrain_color<=0 || static_cast<size_t>(tab.terrain_color)>terrain.colors.size())
+        ImGui::TextDisabled("Tag color 0 is No terrain. Add or select a nonzero color before tagging; right-click clears a zone.");
+      else ImGui::TextDisabled("Painting tag %d (%s). Click a zone to assign it; right-click clears a zone.",
+                               tab.terrain_color,terrain.colors[tab.terrain_color-1].name.c_str());
+    } else ImGui::TextDisabled("%s",paints_map?"Click a tile, or drag a rectangle for a multi-tile stamp.":"Click a tile to edit it.");
 
     if(!ImGui::BeginChild("atlas grid", {0, 0}, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
       ImGui::EndChild();
@@ -633,7 +653,7 @@ namespace editor {
   void TilesetAssets::draw_properties(Tab &tab) {
     ImGui::Text("Tile %d properties", tab.selected_tile);
     ImGui::SameLine();
-    if(ImGui::SmallButton("Settings")) ImGui::OpenPopup("Tileset Settings");
+    if(compact_button("Settings")) ImGui::OpenPopup("Tileset Settings");
     ImGui::SetItemTooltip("Tileset Settings");
     if(ImGui::BeginPopup("Tileset Settings")) {
       ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
@@ -650,7 +670,7 @@ namespace editor {
       ImGui::SeparatorText("Tileset Properties");
       for(auto &[name, assignments] : tab.descriptor.properties) {
         ImGui::PushID(&assignments);
-        const bool remove = ImGui::SmallButton("Delete");
+        const bool remove = compact_button("Delete");
         ImGui::SameLine();
         ImGui::TextUnformatted(name.c_str());
         ImGui::PopID();
@@ -701,15 +721,14 @@ namespace editor {
       } else ImGui::CloseCurrentPopup();
       ImGui::EndPopup();
     }
-    ImGui::PushID(tab.selected_tile);
     draw_animation(tab);
-    ImGui::PopID();
     ImGui::Separator();
     ImGui::TextWrapped("Image: %s", tab.descriptor.image.c_str());
   }
 
   void TilesetAssets::draw_terrains(Tab &tab, bool matches_map, const MapBrush &map) {
-    ImGui::SeparatorText("Terrain / Wang Sets");
+    if(!disclosure_separator_row("##terrain_wang_sets","Terrain / Wang Sets",
+       ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding|ImGuiTreeNodeFlags_NoTreePushOnOpen)) return;
     auto &sets = tab.descriptor.terrains;
     bool edited = false;
     const auto changed = [&] { tab.dirty = true; tab.error.clear(); edited = true; };
@@ -793,6 +812,7 @@ namespace editor {
       }
       ImGui::EndCombo();
     }
+    ImGui::SetItemTooltip("Selects the tag ID used by atlas clicks; it changes the active brush immediately. ID 0 means no terrain. Save the tileset to persist painted tags.");
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##terrain color name", "New terrain name (Dirt, Grass, Road...)",
       tab.terrain_color_name.data(), tab.terrain_color_name.size());
@@ -981,7 +1001,8 @@ namespace editor {
   }
 
   void TilesetAssets::draw_animation(Tab &tab) {
-    ImGui::SeparatorText("Tile Animation");
+    if(!disclosure_separator_row("##tile_animation","Tile Animation",
+       ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding|ImGuiTreeNodeFlags_NoTreePushOnOpen)) return;
     auto &animations = tab.descriptor.animations;
     const auto base = static_cast<blit::TileRef>(tab.selected_tile);
     auto clip = std::find_if(animations.begin(), animations.end(), [base](const auto &entry) { return entry.cell == base; });
@@ -1047,15 +1068,15 @@ namespace editor {
     ImGui::PopID();
 
     ImGui::BeginDisabled(!selection);
-    if(ImGui::SmallButton("Up")) { std::swap(frames[selection], frames[selection - 1]); --selection; changed(); }
+    if(compact_button("Up")) { std::swap(frames[selection], frames[selection - 1]); --selection; changed(); }
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(selection + 1 == frames.size());
-    if(ImGui::SmallButton("Down")) { std::swap(frames[selection], frames[selection + 1]); ++selection; changed(); }
+    if(compact_button("Down")) { std::swap(frames[selection], frames[selection + 1]); ++selection; changed(); }
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(frames.size() == 1);
-    if(ImGui::SmallButton("Remove Frame")) {
+    if(compact_button("Remove Frame")) {
       frames.erase(frames.begin() + selection);
       selection = std::min(selection, frames.size() - 1);
       changed();

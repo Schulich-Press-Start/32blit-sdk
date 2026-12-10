@@ -382,7 +382,7 @@ namespace editor {
                           const std::function<void()> &refresh_files, const BindVfx &bind_vfx) {
     if(root_.empty()) { ImGui::TextDisabled("Open a project to author sprite clips."); return; }
     if(!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
-    if(ImGui::BeginTabBar("Sprite assets", ImGuiTabBarFlags_FittingPolicyScroll)) {
+    if(ImGui::BeginTabBar("Sprite assets", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
       if(ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing) || !vfx_request_.empty()) {
         new_vfx_path_ = std::exchange(vfx_request_, {});
         pngs_ = list_pngs();
@@ -463,7 +463,7 @@ namespace editor {
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Save the sprite and add the picked atlas cell to the effect.");
     ImGui::SameLine();
-    if(ImGui::SmallButton("Cancel binding")) {
+    if(compact_button("Cancel binding")) {
       tab.vfx_path.clear();
       tab.error.clear();
     } else if((use_clip || use_cell) && save_tab(path, tab)) {
@@ -476,9 +476,9 @@ namespace editor {
   void SpriteAssets::draw_tab(Tab &tab, const std::function<std::vector<std::string>()> &list_pngs) {
     if(tab.timing_pending()) {
       ImGui::TextWrapped("Unapplied frame duration input. Apply it in its clip / frame before Save, or explicitly discard all timing inputs.");
-      if(ImGui::SmallButton("Discard unapplied duration inputs")) tab.duration_drafts.clear();
+      if(compact_button("Discard unapplied duration inputs")) tab.duration_drafts.clear();
     }
-    if(ImGui::SmallButton("Sheet settings")) {
+    if(compact_button("Sheet settings")) {
       pngs_ = list_pngs();
       ImGui::OpenPopup("Sprite sheet settings");
     }

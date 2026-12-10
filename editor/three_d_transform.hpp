@@ -44,6 +44,7 @@ namespace editor {
   // Shift snaps relative Move distance to 0.25 world units and Scale multipliers
   // to 0.1; the center box scales all three components by the same multiplier.
   // Scales remain finite and positive (a dragged component has a 0.0001 floor).
+
   // As with RotationGizmo3D, call even when disabled/hidden, and restore the
   // ORIGINAL gizmo.object on cancellation. committed is once per release; an
   // unchanged click returns its exact authored pose and needs no history entry.
@@ -53,5 +54,10 @@ namespace editor {
   RotationResult3D draw_linear3d(ImDrawList *, const view3d::Frame &, uint32_t object,
                                const sdk::Transform3D &, const sdk::Affine3D &parent_world,
                                LinearGizmoMode3D, LinearGizmo3D &);
+  // Convert a saved world pose into the local TRS needed under a new parent.
+  // Rejects singular parents, shear, reflection and invalid scales without changing output.
+  bool local_transform_for_world_pose(const sdk::Affine3D &world, const sdk::Affine3D &parent_world,
+                                      sdk::Transform3D &output) noexcept;
+
 }
 #endif

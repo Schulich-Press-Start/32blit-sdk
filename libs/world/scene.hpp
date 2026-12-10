@@ -41,9 +41,10 @@ namespace sdk {
 
   struct SceneSource { char path[scene_path_size]; uint32_t parent; };
   struct SceneObject {
+    // `group` indexes an interned authoring folder path; the runtime does not assign it behavior.
     // `base` is a prefab key in scenes and a binding key in snapshots.
     char key[scene_key_size], base[scene_key_size], name[string_field_size];
-    uint32_t source, line, first_component = scene_end;
+    uint32_t source, line, first_component = scene_end, group = scene_end;
     bool prefab;
   };
   struct SceneComponent { uint16_t type; uint32_t line, first_field = scene_end, next = scene_end; };
@@ -70,14 +71,18 @@ namespace sdk {
     std::string_view snapshot_source() const { return snapshot_source_; }
     const std::vector<SceneSource> &sources() const { return sources_; }
     const std::vector<SceneObject> &objects() const { return objects_; }
+    std::string_view entity_group(uint32_t object) const;
     const SceneComponent &component(uint32_t index) const { return components_[index]; }
     const SceneField &field(uint32_t index) const { return fields_[index]; }
     const ComponentInfo *type(uint16_t id) const;
-
     // Object indices select entities and prefabs unambiguously, even when keys match.
     bool add_object(std::string_view key, std::string_view base, bool prefab, SceneError &error);
     bool duplicate_entity(uint32_t object, std::string_view key, SceneError &error);
     bool delete_entity(uint32_t object, SceneError &error);
+    /// Move a writable entity before insertion gap `to`; `objects().size()` appends it.
+    bool move_entity(uint32_t from, uint32_t to, SceneError &error);
+    /// Assign or clear the organizational folder path for a writable placed entity.
+    bool set_entity_group(uint32_t object, std::string_view group, SceneError &error);
     bool edit_component(uint32_t object, uint16_t type, bool add, SceneError &error);
     bool edit_field(uint32_t object, uint16_t type, uint8_t field, const std::string_view *value, SceneError &error);
 
@@ -87,7 +92,10 @@ namespace sdk {
     friend bool set_scene_field(SceneDocument &, std::string_view, std::string_view, std::string_view,
                                 std::string_view, SceneError &);
     friend bool rename_scene_entity(SceneDocument &, std::string_view, std::string_view, SceneError &);
+    struct GroupPath { char value[string_field_size]; };
     SceneObject *editable_object(uint32_t index, SceneError &error);
+    uint32_t group_path(std::string_view path);
+    void erase_unused_group_path(uint32_t group);
     void erase_field(uint32_t &link);
     void clear();
     void swap(SceneDocument &other) noexcept;
@@ -99,6 +107,7 @@ namespace sdk {
     uint16_t type_count_ = 0;
     std::vector<SceneSource> sources_;
     std::vector<SceneObject> objects_;
+    std::vector<GroupPath> group_paths_;
     std::vector<SceneComponent> components_;
     std::vector<SceneField> fields_;
   };

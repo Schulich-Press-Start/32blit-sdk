@@ -9,7 +9,7 @@ namespace editor {
   public:
     Appearance();
     void apply_scale(float scale) const;
-    void draw_menu();
+    void draw_menu_item();
 
   private:
     void apply_colors() const;

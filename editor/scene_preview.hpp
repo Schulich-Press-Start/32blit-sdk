@@ -19,6 +19,10 @@
 #include <tuple>
 #include <vector>
 
+#ifndef __EMSCRIPTEN__
+namespace sdk { struct Affine3D; }
+#endif
+
 namespace editor {
   class Documents;
   class Project;
@@ -138,6 +142,10 @@ namespace editor {
                               const std::vector<std::pair<std::string,std::string>> &values,sdk::SceneError &error);
     bool reset_three_d(uint32_t object,uint16_t component,uint8_t field);
     bool validate_three_d_edit(uint32_t object,std::string_view component,sdk::SceneError &error,bool prepare_scene);
+#ifndef __EMSCRIPTEN__
+    bool prepared_world_transform(uint32_t object,sdk::Affine3D &output);
+    bool reparent_entity(uint32_t object,uint32_t parent,bool reset_parent=false);
+#endif
     void place_three_d(const Project &project, std::string_view asset, int kind);
     const sdk::TilesetDescriptor::Assignments *shown_tile_property() const;
     bool show_solid_overlay() const;
@@ -212,7 +220,7 @@ namespace editor {
     uint64_t rename_epoch_ = 0, next_rename_epoch_ = 0;
 #endif
     sdk::SceneDocument scene_{{}};
-    std::string path_, error_, notice_, original_, object_key_, base_key_, draft_;
+    std::string path_, error_, notice_, original_, object_key_, base_key_;
     struct InitialField {
       std::optional<std::string> default_value;
       std::string value;
@@ -279,9 +287,24 @@ namespace editor {
     uint32_t selected_ = sdk::scene_end, dragging_ = sdk::scene_end;
     uint32_t selected_prefab_ = sdk::scene_end;
     std::string entity_filter_, prefab_filter_, action_error_;
+    std::string entity_group_draft_, entity_group_key_, entity_group_error_;
+    bool entity_group_active_ = false, sort_entities_by_name_ = false;
+    struct EntityHierarchy {
+      uint64_t revision=UINT64_MAX,epoch=UINT64_MAX;
+      uint16_t component=UINT16_MAX;
+      uint8_t field=UINT8_MAX;
+      bool sorted=false;
+      std::vector<uint32_t> order,parent,first_child,next_sibling;
+      std::vector<uint8_t> visible,visited;
+    };
+    EntityHierarchy entity_hierarchy_;
+    uint32_t expand_parent_once_=sdk::scene_end;
     bool reveal_requested_=false;
     bool frame_requested_=false;
     int component_disclosure_=0;
+    std::string inspector_scroll_key_;
+    float inspector_scroll_y_ = 0.0f;
+    bool inspector_scroll_prefab_ = false, inspector_scroll_pending_ = false;
     std::array<uint32_t,2> listed_selection_{{sdk::scene_end,sdk::scene_end}};
     std::array<float,2> object_split_ratio_{{0.32f,0.32f}};
     uint32_t reveal_component_object_=sdk::scene_end;

@@ -383,6 +383,45 @@ namespace {
       CHECK(pose.scale_x == 2 && pose.scale_y == 3 && pose.scale_z == 4);
     }
   }
+  void keep_world_reparent_transform() {
+    sdk::Transform3D child;
+    child.x=3;child.y=-2;child.z=5;
+    child.rotation_z=float(std::sin(pi/8));child.rotation_w=float(std::cos(pi/8));
+    child.scale_x=1.5f;child.scale_y=.75f;child.scale_z=2;
+    const auto matrix=[](const sdk::Transform3D &pose) {
+      sdk::Transform3DValue value;
+      CHECK(sdk::to_transform3d_value(pose,value)==nullptr);
+      return sdk::affine3d(value);
+    };
+    const auto world=matrix(child);
+    sdk::Transform3D parent;
+    parent.x=-4;parent.y=1;parent.z=2;
+    parent.rotation_y=float(std::sin(pi/8));parent.rotation_w=float(std::cos(pi/8));
+    parent.scale_x=parent.scale_y=parent.scale_z=2;
+    const auto parent_world=matrix(parent);
+
+    sdk::Transform3D local;
+    CHECK(local_transform_for_world_pose(world,parent_world,local));
+    sdk::Transform3DValue local_value;
+    CHECK(sdk::to_transform3d_value(local,local_value)==nullptr);
+    const auto reconstructed=sdk::affine3d_multiply(parent_world,sdk::affine3d(local_value));
+    for(size_t i=0;i<world.m.size();++i) CHECK(close(world.m[i],reconstructed.m[i],.0001f));
+
+    sdk::Transform3D shear_parent;
+    shear_parent.scale_x=2;
+    const auto shear_parent_world=matrix(shear_parent);
+    sdk::Transform3D rotated_child;
+    rotated_child.rotation_z=float(std::sin(pi/8));rotated_child.rotation_w=float(std::cos(pi/8));
+    const auto rotated_world=matrix(rotated_child);
+    sdk::Transform3D unchanged=authored();const auto before=unchanged;
+    CHECK(!local_transform_for_world_pose(rotated_world,shear_parent_world,unchanged));
+    exact(unchanged,before);
+
+    sdk::Affine3D singular;
+    singular.m[0]=0;
+    CHECK(!local_transform_for_world_pose(world,singular,unchanged));
+    exact(unchanged,before);
+  }
 }
 
 int main() {
@@ -392,6 +431,7 @@ int main() {
   cancellation_and_original_target();
   degenerate_views_and_capture();
   rotation_parent_and_root();
+  keep_world_reparent_transform();
   std::puts("3D transform interaction tests passed");
   return EXIT_SUCCESS;
 }

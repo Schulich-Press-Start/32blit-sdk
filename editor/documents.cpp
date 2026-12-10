@@ -1,7 +1,7 @@
-#include "asset_folders.hpp"
-#include "documents.hpp"
-#include "tabs.hpp"
-#include "project_file_publication.hpp"
+ #include "asset_folders.hpp"
+ #include "documents.hpp"
+ #include "tabs.hpp"
+ #include "toolbar.hpp"
 #ifndef __EMSCRIPTEN__
 #include "project_references.hpp"
 #include "scene_rename.hpp"
@@ -543,7 +543,7 @@ namespace editor {
     ImGui::TextDisabled("%s", tab.path.c_str());
     if(!tab.ui) ImGui::SameLine();
     ImGui::BeginDisabled(!tab.modified && !(tab.vfx && tab.vfx->pending()));
-    if(ImGui::SmallButton("Save")) save(tab);
+    if(compact_button("Save")) save(tab);
     ImGui::EndDisabled();
     bool visual_editor = bool(tab.ui || tab.audio || tab.vfx);
 #ifndef __EMSCRIPTEN__
@@ -553,7 +553,7 @@ namespace editor {
       ImGui::SameLine();
       const char *visual = tab.audio ? "Show Cues" : "Show Preview";
       ImGui::BeginDisabled(tab.vfx && tab.vfx->pending());
-      if(ImGui::SmallButton(tab.show_source ? visual : "Show Text")) tab.show_source = !tab.show_source;
+      if(compact_button(tab.show_source ? visual : "Show Text")) tab.show_source = !tab.show_source;
       ImGui::EndDisabled();
       if(tab.vfx && tab.vfx->pending()) ImGui::SetItemTooltip("Correct or discard the invalid visual draft before switching editors.");
     }
@@ -646,7 +646,7 @@ namespace editor {
       ImGui::EndCombo();
     }
     ImGui::EndDisabled();
-    if(ImGui::SmallButton("Refresh WAV Files")) refresh_files();
+    if(compact_button("Refresh WAV Files")) refresh_files();
     if(!browser_error_.empty()) ImGui::TextWrapped("%s", browser_error_.c_str());
     if(wav_paths_.empty()) ImGui::TextDisabled("No WAV files found in the project.");
 
@@ -835,8 +835,8 @@ namespace editor {
     if(root_.empty()) { ImGui::TextDisabled("Open the editor with --project to browse scene and source files."); return; }
     auto &state = panels_[panel];
     const auto in_panel = [panel](const Tab &tab) { return tab.panel == panel; };
-    if(panel == Vfx && ImGui::SmallButton("New VFX...")) request_new_vfx();
-    if(panel == Fonts && ImGui::SmallButton("Import Font...")) request_import_font();
+    if(panel == Vfx && compact_button("New VFX...")) request_new_vfx();
+    if(panel == Fonts && compact_button("Import Font...")) request_import_font();
     if(std::none_of(tabs_.begin(), tabs_.end(), in_panel))
       ImGui::TextDisabled("%s", panel == UI ? "Open a .ui.json file or choose File > New UI Layout."
                                : panel == Audio ? "Open an .audio.json cue file from Project Files or the File menu."
@@ -848,7 +848,7 @@ namespace editor {
       return in_panel(tab) && tab.path != state.active && !tab.save_error.empty();
     });
     if(failed != tabs_.end()) ImGui::TextWrapped("Could not save %s: %s", failed->path.c_str(), failed->save_error.c_str());
-    if(ImGui::BeginTabBar("documents", ImGuiTabBarFlags_Reorderable | ImGuiTabBarFlags_AutoSelectNewTabs | ImGuiTabBarFlags_FittingPolicyScroll)) {
+    if(ImGui::BeginTabBar("documents", ImGuiTabBarFlags_Reorderable | ImGuiTabBarFlags_AutoSelectNewTabs | ImGuiTabBarFlags_FittingPolicyResizeDown)) {
       for(auto &tab : tabs_) {
         if(!tab.open || !in_panel(tab)) continue;
         ImGuiTabItemFlags flags = state.select && tab.path == state.active ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
@@ -1111,7 +1111,7 @@ namespace editor {
     if(!browser_error_.empty()) ImGui::TextWrapped("%s", browser_error_.c_str());
     const auto padding = ImGui::GetStyle().FramePadding;
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padding.x * .25f, padding.y));
-    const bool expanded = ImGui::TreeNodeEx("Project root", ImGuiTreeNodeFlags_DefaultOpen |
+    const bool expanded = disclosure_tree_row("Project root","Project root",ImGuiTreeNodeFlags_DefaultOpen |
       ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_NoTreePushOnOpen);
     draw_file_actions("", true);
     if(expanded) {
@@ -1132,8 +1132,8 @@ namespace editor {
       auto end = i + 1;
       while(end < last && files_[end].path.compare(0, slash + 1, path, 0, slash + 1) == 0) ++end;
       ImGui::PushID(path.data() + offset, path.data() + slash);
-      const bool expanded = ImGui::TreeNodeEx("folder", ImGuiTreeNodeFlags_SpanAvailWidth |
-        ImGuiTreeNodeFlags_NoTreePushOnOpen, "%.*s", static_cast<int>(slash - offset), path.data() + offset);
+      const bool expanded = disclosure_tree_row("folder",std::string_view(path).substr(offset,slash-offset),ImGuiTreeNodeFlags_SpanAvailWidth |
+        ImGuiTreeNodeFlags_NoTreePushOnOpen);
       draw_file_actions(std::string_view(path).substr(0, slash), true);
       if(expanded) {
         ImGui::TreePush("children");

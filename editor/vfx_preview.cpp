@@ -282,7 +282,7 @@ namespace editor {
         ImGui::EndCombo();
       }
       ImGui::BeginDisabled(list.size() == vfx_layer_limit);
-      if(ImGui::SmallButton("New layer from PNG...")) new_sprite_layer();
+      if(compact_button("New layer from PNG...")) new_sprite_layer();
       ImGui::EndDisabled();
       if(list.empty()) return changed;
       if(ImGui::BeginCombo("Layer", list[selected_layer].sprite.c_str())) {
@@ -295,7 +295,7 @@ namespace editor {
         ImGui::EndCombo();
       }
       ImGui::BeginDisabled(selected_layer == 0);
-      if(ImGui::SmallButton("Move back")) {
+      if(compact_button("Move back")) {
         std::swap(list[selected_layer], list[selected_layer - 1]);
         --selected_layer;
         changed = true;
@@ -303,14 +303,14 @@ namespace editor {
       ImGui::EndDisabled();
       ImGui::SameLine();
       ImGui::BeginDisabled(selected_layer + 1 == list.size());
-      if(ImGui::SmallButton("Move front")) {
+      if(compact_button("Move front")) {
         std::swap(list[selected_layer], list[selected_layer + 1]);
         ++selected_layer;
         changed = true;
       }
       ImGui::EndDisabled();
       ImGui::SameLine();
-      if(ImGui::SmallButton("Remove layer")) {
+      if(compact_button("Remove layer")) {
         list.erase(list.begin() + selected_layer);
         selected_layer = list.empty() ? 0 : std::min(selected_layer, list.size() - 1);
         return true;
@@ -423,7 +423,7 @@ namespace editor {
       }
       load_cues();
       ImGui::BeginDisabled(cues.empty() || effect.cues.size() == vfx_cue_limit);
-      if(ImGui::SmallButton("Add cue")) {
+      if(compact_button("Add cue")) {
         effect.cues.push_back({0, cues.begin()->first});
         changed = true;
       }
@@ -442,7 +442,7 @@ namespace editor {
           ImGui::EndCombo();
         }
         changed |= bounded_input("At (ms)", event.at_ms, 0, effect.duration_ms);
-        if(ImGui::SmallButton("Remove cue")) {
+        if(compact_button("Remove cue")) {
           effect.cues.erase(effect.cues.begin() + i);
           ImGui::PopID();
           return true;
@@ -520,15 +520,15 @@ namespace editor {
     bool apply=false;
     if(pending()) {
       ImGui::TextWrapped("Unapplied visual edits · preview uses the last applied recipe. Release a drag / press Enter, or apply explicitly. Save and Undo are protected.");
-      apply=ImGui::SmallButton("Apply visual edits");
-      if(ImGui::SmallButton("Discard visual edits")) {s.parse(source);return false;}
+      apply=compact_button("Apply visual edits");
+      if(compact_button("Discard visual edits")) {s.parse(source);return false;}
       if(apply && s.name_input!=s.effect.name) {
         if(vfx_label(s.name_input)) {s.effect.name=s.name_input;s.visual_pending=true;}
         else s.authoring_error="Effect name must be a nonempty label.";
       }
     }
     ImGui::BeginDisabled(pending());
-    if(ImGui::SmallButton("Reload referenced assets")) {
+    if(compact_button("Reload referenced assets")) {
       s.layers.clear();
       s.sprites.clear();
       s.images.clear();
@@ -578,7 +578,7 @@ namespace editor {
     ImGui::InputText("Effect name", &s.name_input);
     ImGui::SameLine();
     ImGui::BeginDisabled(s.name_input == s.effect.name || !vfx_label(s.name_input));
-    bool changed = ImGui::SmallButton("Apply name");
+    bool changed = compact_button("Apply name");
     ImGui::EndDisabled();
     if(changed) s.effect.name = s.name_input;
     unsigned min_duration = 1;

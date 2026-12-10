@@ -4,6 +4,7 @@
 #include "project.hpp"
 #ifndef __EMSCRIPTEN__
 #include "three_d_preview.hpp"
+#include "three_d_transform.hpp"
 #endif
 #include "scene_metadata.hpp"
 #include "map_edit.hpp"
@@ -255,11 +256,12 @@ namespace editor {
       return labels[index].c_str();
     }
 
-    std::optional<uint32_t> pick_collision_category(const std::vector<std::string> &labels, const char *value) {
-      if(std::none_of(labels.begin(), labels.end(), [](const auto &label) { return !label.empty(); })) return {};
-      const auto *label = collision_category_label(labels, value);
+    std::optional<uint32_t> pick_collision_category(const std::vector<std::string> &labels,const char *value,float trailing_width=0.0f) {
+      if(std::none_of(labels.begin(),labels.end(),[](const auto &label) {return !label.empty();})) return {};
+      const auto *label=collision_category_label(labels,value);
       std::optional<uint32_t> selected;
-      if(ImGui::BeginCombo("##category", label ? label : "Choose named category")) {
+      ImGui::SetNextItemWidth(std::max(0.0f,ImGui::GetContentRegionAvail().x-trailing_width));
+      if(ImGui::BeginCombo("##category",label?label:"Choose named category")) {
         for(uint32_t i = 0; i < labels.size(); ++i) {
           if(labels[i].empty()) continue;
           ImGui::PushID(static_cast<int>(i));
@@ -280,10 +282,10 @@ namespace editor {
       return SpriteField::Other;
     }
 
-    template<class Options> std::optional<std::string_view> pick_string(const char *blank, const char *value,
-                                                                       Options options, int capacity = 0) {
+    template<class Options> std::optional<std::string_view> pick_string(const char *blank,const char *value,
+      Options options,int capacity=0,float trailing_width=0.0f) {
       std::optional<std::string_view> selection;
-      ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+      ImGui::SetNextItemWidth(std::max(0.0f,ImGui::GetContentRegionAvail().x-trailing_width));
       if(ImGui::BeginCombo("##reference value", nullptr, ImGuiComboFlags_CustomPreview)) {
         if(ImGui::Selectable(blank, !*value)) selection = "";
         if(!*value) ImGui::SetItemDefaultFocus();
@@ -310,8 +312,8 @@ namespace editor {
       return selection;
     }
 
-    std::optional<std::string_view> pick_sprite(Documents &documents, SpriteField field, const char *value,
-                                                const sdk::SpriteClips *descriptor) {
+    std::optional<std::string_view> pick_sprite(Documents &documents,SpriteField field,const char *value,
+      const sdk::SpriteClips *descriptor,float trailing_width=0.0f) {
       const bool asset = field == SpriteField::Asset;
       const char *blank = asset ? "No sprite asset (blank value)" : "Use descriptor default (blank)";
       return pick_string(blank, value, [&](const auto &option) {
@@ -322,7 +324,7 @@ namespace editor {
         } else if(descriptor) {
           for(const auto &entry : descriptor->clips) option(entry.first);
         } else ImGui::TextDisabled("Choose a valid sprite descriptor to list clips.");
-      }, asset ? sdk::path_field_size : sdk::string_field_size);
+      },asset?sdk::path_field_size:sdk::string_field_size,trailing_width);
     }
 
     void describe_clip(const char *value, const sdk::SpriteClips *descriptor) {
@@ -424,7 +426,17 @@ namespace editor {
     bool ok=false;
 #ifndef __EMSCRIPTEN__
     const auto *type=scene_.type(component);const std::string_view name=type?type->name:"";
-    if(three_d_context_ && name.size()>=2 && name.substr(name.size()-2)=="3D")
+    if(three_d_context_ && three_d() && type && member<type->field_count && name=="Parent3D" &&
+       std::string_view(type->fields[member].name)=="parent") {
+      uint32_t parent=sdk::scene_end;
+      if(input && !text.empty() && text!="null") {
+        auto key=text;if(key.front()=='@') key.remove_prefix(1);
+        for(uint32_t i=0;i<scene_.objects().size();++i)
+          if(!scene_.objects()[i].prefab && key==scene_.objects()[i].key) {parent=i;break;}
+        if(parent==sdk::scene_end) {notice_="Parent3D target is not a placed entity in this scene.";return false;}
+      }
+      ok=reparent_entity(object,parent,input==nullptr);
+    } else if(three_d_context_ && name.size()>=2 && name.substr(name.size()-2)=="3D")
       ok=input?commit_three_d(object,name,{{type->fields[member].name,owned}}):reset_three_d(object,component,member);
     else
 #endif
@@ -439,6 +451,122 @@ namespace editor {
     }
     return ok;
   }
+#ifndef __EMSCRIPTEN__
+  bool ScenePreview::reparent_entity(uint32_t object,uint32_t parent,bool reset_parent) {
+    if(!three_d_context_ || !three_d() || !writable_ || object>=scene_.objects().size() ||
+       scene_.objects()[object].prefab || scene_.objects()[object].source!=0) {
+      notice_="Only editable 3D scene entities can be reparented.";return false;
+    }
+    if(parent!=sdk::scene_end && (parent>=scene_.objects().size() || scene_.objects()[parent].prefab)) {
+      notice_="Choose a placed entity as the new parent.";return false;
+    }
+    if(pending_drafts()) {notice_="Apply or discard inspector edits before reparenting.";return false;}
+    const auto complete_reparent=[&](bool ok) {
+      if(ok) {selected_=object;expand_parent_once_=parent;}
+      return ok;
+    };
+
+    const sdk::ComponentInfo *parent_type=nullptr,*transform_type=nullptr;
+    for(uint16_t id=0;id<type_count_;++id) {
+      const auto *type=scene_.type(id);if(!type) continue;
+      if(std::string_view(type->name)=="Parent3D") parent_type=type;
+      else if(std::string_view(type->name)=="Transform3D") transform_type=type;
+    }
+    const auto *parent_field_info=parent_type?sdk::find_field(*parent_type,"parent"):nullptr;
+    if(!parent_type || !parent_field_info || !transform_type) {notice_="Parent3D and Transform3D metadata are required.";return false;}
+    const uint8_t parent_field=static_cast<uint8_t>(parent_field_info-parent_type->fields);
+    const auto field_value=[&](uint32_t index,uint16_t component,uint8_t field)->std::optional<std::string_view> {
+      if(index>=scene_.objects().size()) return std::nullopt;
+      const auto &entry=scene_.objects()[index];
+      for(uint32_t c=entry.first_component;c!=sdk::scene_end;c=scene_.component(c).next) if(scene_.component(c).type==component)
+        for(uint32_t f=scene_.component(c).first_field;f!=sdk::scene_end;f=scene_.field(f).next)
+          if(scene_.field(f).field==field) return std::string_view(scene_.field(f).value);
+      return std::nullopt;
+    };
+    const auto inherited_parent=[&](uint32_t index)->std::string_view {
+      const auto *prefab=prefab_for(scene_.objects()[index]);
+      if(prefab) for(uint32_t i=0;i<scene_.objects().size();++i) if(&scene_.objects()[i]==prefab)
+        if(const auto value=field_value(i,parent_type->id,parent_field)) return *value;
+      return "null";
+    };
+    const auto effective_parent=[&](uint32_t index)->std::string_view {
+      if(const auto value=field_value(index,parent_type->id,parent_field)) return *value;
+      return inherited_parent(index);
+    };
+    const auto resolve_parent=[&](std::string_view reference) {
+      if(reference.empty() || reference=="null") return sdk::scene_end;
+      if(reference.front()=='@') reference.remove_prefix(1);
+      for(uint32_t i=0;i<scene_.objects().size();++i)
+        if(!scene_.objects()[i].prefab && reference==scene_.objects()[i].key) return i;
+      return sdk::scene_end;
+    };
+
+    const auto local_reference=field_value(object,parent_type->id,parent_field);
+    const std::string_view current_reference=effective_parent(object);
+    uint32_t current_parent=resolve_parent(current_reference);
+    if(!current_reference.empty() && current_reference!="null" && current_parent==sdk::scene_end) {
+      notice_="The current Parent3D target is missing.";return false;
+    }
+    if(reset_parent) {
+      if(!local_reference) return complete_reparent(true);
+      const auto inherited=inherited_parent(object);
+      parent=resolve_parent(inherited);
+      if(inherited!="null" && parent==sdk::scene_end) {notice_="The inherited Parent3D target is missing.";return false;}
+    }
+    if(parent!=sdk::scene_end && parent==object) {notice_="An entity cannot parent itself.";return false;}
+    if(parent==current_parent) {
+      if(!reset_parent) return complete_reparent(true);
+      return complete_reparent(edit([&](auto &error) {
+        return scene_.edit_field(object,parent_type->id,parent_field,nullptr,error) &&
+               validate_three_d_edit(object,"Parent3D",error,true);
+      }));
+    }
+
+    if(parent!=sdk::scene_end) {
+      uint32_t cursor=parent,guard=0;
+      while(cursor!=sdk::scene_end && guard++<scene_.objects().size()) {
+        if(cursor==object) {notice_="Cannot reparent an entity beneath itself or one of its descendants.";return false;}
+        const auto next_reference=effective_parent(cursor);
+        const uint32_t next=resolve_parent(next_reference);
+        if(next_reference!="null" && !next_reference.empty() && next==sdk::scene_end) {notice_="An existing Parent3D target is missing.";return false;}
+        cursor=next;
+      }
+      if(cursor!=sdk::scene_end) {notice_="Cannot reparent into a cyclic hierarchy.";return false;}
+    }
+
+    sdk::Affine3D world,parent_world{};
+    if(!prepared_world_transform(object,world) ||
+       (parent!=sdk::scene_end && !prepared_world_transform(parent,parent_world))) {
+      notice_="Cannot preserve world pose because a Transform3D world matrix is unavailable.";return false;
+    }
+    sdk::Transform3D local;
+    if(!local_transform_for_world_pose(world,parent_world,local)) {
+      notice_="Cannot keep the world pose: the new local transform would require shear, reflection, or a singular scale.";
+      return false;
+    }
+    const std::pair<const char *,float> fields[]={{"x",local.x},{"y",local.y},{"z",local.z},
+      {"rotation_x",local.rotation_x},{"rotation_y",local.rotation_y},{"rotation_z",local.rotation_z},{"rotation_w",local.rotation_w},
+      {"scale_x",local.scale_x},{"scale_y",local.scale_y},{"scale_z",local.scale_z}};
+    std::vector<std::pair<std::string,std::string>> values;
+    values.reserve(sizeof(fields)/sizeof(fields[0]));
+    for(const auto &[name,value]:fields) {
+      char text[sdk::max_value_text];
+      if(sdk::format_value(sdk::FieldType::Float,&value,text,sizeof(text))<0) {notice_="Cannot format the preserved Transform3D.";return false;}
+      values.emplace_back(name,text);
+    }
+    const std::string parent_value=parent==sdk::scene_end?"null":std::string("@")+scene_.objects()[parent].key;
+    return complete_reparent(edit([&](sdk::SceneError &error) {
+      if(!write_three_d_fields(object,"Transform3D",values,error)) return false;
+      if(reset_parent) {
+        if(!scene_.edit_field(object,parent_type->id,parent_field,nullptr,error)) return false;
+      } else {
+        const std::string_view reference=parent_value;
+        if(!scene_.edit_field(object,parent_type->id,parent_field,&reference,error)) return false;
+      }
+      return validate_three_d_edit(object,"Parent3D",error,true);
+    }));
+  }
+#endif
   size_t ScenePreview::pending_fields() const {
     size_t count=0;
     for(const auto &[id,field]:inline_fields_) if(field.pending()) ++count;
@@ -537,7 +665,9 @@ namespace editor {
 
   void ScenePreview::reload(const Project &project) {
     discard_drafts();
+    entity_group_key_.clear();entity_group_draft_.clear();entity_group_error_.clear();entity_group_active_=false;
     inline_fields_.clear();
+    inspector_scroll_pending_=false;
     selected_prefab_ = sdk::scene_end;
     loaded_ = true;
     error_.clear();
@@ -744,7 +874,7 @@ namespace editor {
   void ScenePreview::draw_rename(uint32_t index) {
     const auto &object = scene_.objects()[index];
     const auto source = fs::u8path(scene_.sources()[object.source].path).lexically_normal().generic_u8string();
-    if(ImGui::SmallButton("Rename key...")) rename_request_ = SceneRenameTarget{source, object.key, object.prefab};
+    if(compact_button("Rename key...")) rename_request_ = SceneRenameTarget{source, object.key, object.prefab};
     ImGui::SetItemTooltip("Rename %s key '%s' in %s and saved scene references, including closed scenes.",
                           object.prefab ? "prefab" : "entity", object.key, source.c_str());
   }
@@ -781,7 +911,7 @@ namespace editor {
   }
 
   void ScenePreview::draw_add_object(bool prefab) {
-    if(ImGui::SmallButton(prefab ? "Add prefab..." : "Add entity...")) {
+    if(compact_button(prefab ? "Add prefab..." : "Add entity...")) {
       object_key_.clear();base_key_.clear();action_error_.clear();
       ImGui::OpenPopup("New scene object");
     }
@@ -937,6 +1067,9 @@ namespace editor {
 
   void ScenePreview::draw_object(const fs::path &root, Documents &documents, uint32_t index) {
     const auto &entity = scene_.objects()[index];
+    const auto remember_inspector_scroll=[&](float y) {
+      inspector_scroll_key_=entity.key;inspector_scroll_prefab_=entity.prefab;inspector_scroll_y_=y;inspector_scroll_pending_=true;
+    };
     ImGui::TextWrapped("%s key: %s", entity.prefab ? "Prefab" : "Entity", entity.key);
     const bool editable = writable_ && entity.source == 0;
     std::array<const sdk::SceneComponent *, sdk::max_components> inherited{}, authored{};
@@ -966,9 +1099,14 @@ namespace editor {
       ImGui::EndCombo();
     }
     if(editable && entity.prefab) {
-      if(draw_add_component(root, documents, index, chosen)) return;
+      if(draw_add_component(root, documents, index, chosen)) {
+        if(reveal_component_object_!=index) remember_inspector_scroll(ImGui::GetScrollY());
+        return;
+      }
     } else if(chosen) {
-      if(edit([&](auto &error) {return scene_.edit_component(index,chosen->id,true,error);})) {reveal_component_object_=index;reveal_component_=chosen->id;}
+      const bool added=edit([&](auto &error) {return scene_.edit_component(index,chosen->id,true,error);});
+      if(added) {reveal_component_object_=index;reveal_component_=chosen->id;}
+      else remember_inspector_scroll(ImGui::GetScrollY());
       return;
     }
     for(uint16_t id = 0; id < types_.size(); ++id) {
@@ -1008,16 +1146,19 @@ namespace editor {
       ImGui::SetItemTooltip("%s · %zu local field overrides%s%s",type->name,local_count,inherited[id]?" · Prefab inheritance":"",pending?" · Unapplied / error":"");
       if(reveal_component) {ImGui::SetScrollHereY(.2f);reveal_component_object_=sdk::scene_end;reveal_component_=UINT16_MAX;}
       if(!expanded) {ImGui::PopID();continue;}
-      if(editable && authored[id] && ImGui::SmallButton(inherited[id] ? "Remove local component overrides" : "Remove component")) {
+      if(editable && authored[id] && compact_button(inherited[id] ? "Remove local component overrides" : "Remove component")) {
+        const float scroll_y=ImGui::GetScrollY();
         if(pending_drafts()) notice_="Apply or discard inspector edits before removing components.";
         else edit([&](auto &error) { return scene_.edit_component(index, id, false, error); });
+        remember_inspector_scroll(scroll_y);
         ImGui::TreePop();ImGui::PopID();return;
       }
 #ifndef __EMSCRIPTEN__
       if(native_editor) {
+        const float scroll_y=ImGui::GetScrollY();
         const bool attempted=draw_three_d_inspector(root,index,id);
         ImGui::TreePop();ImGui::PopID();
-        if(attempted) return;
+        if(attempted) {remember_inspector_scroll(scroll_y);return;}
         continue;
       }
 #endif
@@ -1060,16 +1201,25 @@ namespace editor {
         if(!value) value = field_default(registry_, *type, field, default_buffer);
         const bool category = is_collision_category(*type, field);
         const char *text = value ? value : category ? "0" : "";
-        ImGui::TextWrapped("%s: %s", field.name, value ? (*value ? value : "\"\"") : "Default unavailable");
-        ImGui::TextDisabled("%s%s",local[i]?"Local":values[i]?"Prefab: ":value?"Component default":"Default unavailable",!local[i]&&values[i]?entity.base:"");
-        if(field.choice_count) {
-          uint32_t number;
-          if(sdk::parse_value(field.type, text, &number))
-            if(const auto *choice = scene_field_choice(field, number)) ImGui::TextDisabled("%s", choice->name);
+        const auto &action_style=ImGui::GetStyle();
+        const float reset_action_width=ImGui::GetFrameHeight();
+        const float action_width=local[i]?reset_action_width+action_style.ItemSpacing.x:0.0f;
+        const auto picker=sprite_field(*type,field);
+        const bool numeric_field=!field.choice_count && (field.type==sdk::FieldType::Float || field.type==sdk::FieldType::Int32 || field.type==sdk::FieldType::UInt32);
+        const bool vfx_asset=(std::string_view(type->name)=="ParticleEmitter2D" || std::string_view(type->name)=="Vfx2D") && std::string_view(field.name)=="asset";
+        const bool parent_field=type_name=="Parent3D" && std::string_view(field.name)=="parent";
+        const bool direct_text_field=editable && picker==SpriteField::Other && !door_picker && !category && !field.choice_count && !vfx_asset && !parent_field &&
+          (field.type==sdk::FieldType::String || field.type==sdk::FieldType::Path);
+        const bool inline_control=!door_picker && (picker!=SpriteField::Other || category || field.choice_count || field.type==sdk::FieldType::Bool || numeric_field || direct_text_field || vfx_asset);
+        const float trailing_width=inline_control?action_width:0.0f;
+        const char *origin=local[i]?"Local":values[i]?"Prefab: ":value?"Component default":"Default unavailable";
+        if(editable) {
+          ImGui::TextUnformatted(field.name);ImGui::SameLine();
+          ImGui::TextDisabled("%s%s",origin,!local[i]&&values[i]?entity.base:"");
+        } else {
+          ImGui::TextWrapped("%s: %s",field.name,value?(*value?value:"\"\""):"Default unavailable");
+          ImGui::TextDisabled("%s%s",origin,!local[i]&&values[i]?entity.base:"");
         }
-        if(category)
-          if(const auto *label = collision_category_label(collision_categories_, text)) ImGui::TextDisabled("%s", label);
-        const auto picker = sprite_field(*type, field);
         if(picker == SpriteField::Clip) describe_clip(text, descriptor);
         else if(picker == SpriteField::Asset && sprite && sprite->descriptor_error)
           ImGui::TextWrapped("%s", sprite->descriptor_error);
@@ -1077,19 +1227,20 @@ namespace editor {
         std::optional<std::string_view> selection;
         if(door_picker) selection = draw_door_field(root, documents, &field == door.scene, text,
                                                    target ? target : "", door.scene_capacity(), editable);
-        else if(editable && picker != SpriteField::Other) selection = pick_sprite(documents, picker, text, descriptor);
+        else if(editable && picker!=SpriteField::Other) selection=pick_sprite(documents,picker,text,descriptor,trailing_width);
         if(editable && (std::string_view(type->name)=="ParticleEmitter2D" || std::string_view(type->name)=="Vfx2D") && std::string_view(field.name)=="asset") {
-          if(const auto chosen=pick_string("No effect",text,[&](const auto &option) {for(const auto &effect:documents.effect_paths()) option(effect);} )) selection=*chosen;
+          if(const auto chosen=pick_string("No effect",text,[&](const auto &option) {for(const auto &effect:documents.effect_paths()) option(effect);},0,trailing_width)) selection=*chosen;
           ImGui::SetItemTooltip("Reusable .vfx.json composition: author emitters, sprites / clips and audio in VFX. Playing / emitting is game state, not embedded game simulation.");
         }
         std::string category_value;
         if(editable && category) {
-          if(const auto choice = pick_collision_category(collision_categories_, text)) {
+          if(const auto choice = pick_collision_category(collision_categories_,text,trailing_width)) {
             category_value = std::to_string(*choice);
             selection = category_value;
           }
         }
         if(editable && field.choice_count) {
+          ImGui::SetNextItemWidth(std::max(0.0f,ImGui::GetContentRegionAvail().x-trailing_width));
           if(const auto choice = pick_field_choice(field, text)) {
             category_value = std::to_string(*choice);
             selection = category_value;
@@ -1099,28 +1250,38 @@ namespace editor {
           sdk::parse_value(field.type, text, &checked);
           if(ImGui::Checkbox("##bool value", &checked)) selection = checked ? "true" : "false";
         }
-        if(editable && !field.choice_count && (field.type==sdk::FieldType::Float || field.type==sdk::FieldType::Int32 || field.type==sdk::FieldType::UInt32)) {
+        if(editable && !field.choice_count && (numeric_field || direct_text_field)) {
           auto &inline_field=inline_fields_[{index,id,i}];
           if(inline_field.key!=entity.key || !inline_field.pending()) {inline_field.key=entity.key;inline_field.value=inline_field.original=text;inline_field.error.clear();}
-          union {float real;int32_t signed_integer;uint32_t unsigned_integer;} number{};
-          if(sdk::parse_value(field.type,inline_field.value.c_str(),&number)) {
-            ImGui::SetNextItemWidth(-1);
-            bool adjusted=false;
-            if(field.type==sdk::FieldType::Float) adjusted=ImGui::DragFloat("##number",&number.real,.1f,0,0,"%.7g");
-            else adjusted=ImGui::DragScalar("##number",field.type==sdk::FieldType::Int32?ImGuiDataType_S32:ImGuiDataType_U32,&number,1);
-            const bool finished=ImGui::IsItemDeactivatedAfterEdit();
-            if(adjusted) {char formatted[sdk::max_value_text];sdk::format_value(field.type,&number,formatted,sizeof(formatted));inline_field.value=formatted;inline_field.error.clear();}
-            if(finished && inline_field.pending()) {
-              const std::string_view updated=inline_field.value;
-              if(edit_scene_field(index,id,i,&updated)) inline_field.original=inline_field.value;
-              else inline_field.error=notice_;
-              ImGui::PopID();ImGui::TreePop();ImGui::PopID();return;
-            }
-            ImGui::SetItemTooltip("Drag or Ctrl-click to type. Commits once on release / Enter; one Undo step.");
+          ImGuiInputTextFlags input_flags=ImGuiInputTextFlags_EnterReturnsTrue|ImGuiInputTextFlags_AutoSelectAll;
+          if(field.type==sdk::FieldType::Float) input_flags|=ImGuiInputTextFlags_CharsScientific;
+          else if(field.type==sdk::FieldType::Int32 || field.type==sdk::FieldType::UInt32) input_flags|=ImGuiInputTextFlags_CharsDecimal;
+          const float input_width=std::max(0.0f,ImGui::GetContentRegionAvail().x-trailing_width);
+          ImGui::SetNextItemWidth(input_width);
+          if(numeric_field) {
+            const auto &style=ImGui::GetStyle();
+            const float padding=centered_input_padding(input_width,inline_field.value);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(padding,style.FramePadding.y));
+          }
+          const bool enter=ImGui::InputText("##field value",&inline_field.value,input_flags);
+          if(numeric_field) ImGui::PopStyleVar();
+          const bool finished=enter||ImGui::IsItemDeactivatedAfterEdit();
+          ImGui::SetItemTooltip("Edit directly; commits on Enter or when focus leaves the field.");
+          if(direct_text_field) {
+            const auto capacity=sdk::text_field_size(field.type);
+            if(capacity && inline_field.value.size()>=static_cast<size_t>(capacity))
+              ImGui::TextDisabled("Maximum %d UTF-8 bytes.",capacity-1);
+          }
+          if(finished && inline_field.pending()) {
+            remember_inspector_scroll(ImGui::GetScrollY());
+            const std::string_view updated=inline_field.value;
+            if(edit_scene_field(index,id,i,&updated)) inline_field.original=inline_field.value;
+            else inline_field.error=notice_;
+            ImGui::PopID();ImGui::TreePop();ImGui::PopID();return;
           }
           if(!inline_field.error.empty()) ImGui::TextWrapped("%s",inline_field.error.c_str());
         }
-        if(editable && std::string_view(type->name)=="Parent3D" && std::string_view(field.name)=="parent") {
+        if(editable && parent_field) {
           if(ImGui::BeginCombo("Parent entity",*text?text:"None")) {
             if(ImGui::Selectable("None",!*text)) {category_value.clear();selection=category_value;}
             for(uint32_t p=0;p<scene_.objects().size();++p) {
@@ -1131,64 +1292,31 @@ namespace editor {
             }
             ImGui::EndCombo();
           }
-          if(*text && ImGui::SmallButton("Select parent")) {
+          if(*text && compact_button("Select parent")) {
             const std::string_view key=std::string_view(text).substr(*text=='@'?1:0);
             for(uint32_t p=0;p<scene_.objects().size();++p) if(!scene_.objects()[p].prefab && key==scene_.objects()[p].key) selected_=p;
           }
         }
         if(!editable) { ImGui::PopID(); continue; }
         if(selection && (!local[i] || *selection != local[i])) {
+          remember_inspector_scroll(ImGui::GetScrollY());
           edit_scene_field(index,id,i,&*selection);
           ImGui::PopID();
           ImGui::TreePop();ImGui::PopID();
           return;
         }
         if(local[i]) {
-          if(ImGui::SmallButton(values[i] ? "Use prefab value" : "Use component default")) {
+          if(inline_control) ImGui::SameLine();
+          if(reset_icon_button("##reset_default")) {
+            remember_inspector_scroll(ImGui::GetScrollY());
             edit_scene_field(index,id,i,nullptr);
             ImGui::PopID();ImGui::TreePop();ImGui::PopID();return;
           }
           char reset_buffer[sdk::max_value_text];
           const auto *destination=values[i]?values[i]:field_default(registry_,*type,field,reset_buffer);
           ImGui::SetItemTooltip("Remove this local override. Destination: %s",destination?(*destination?destination:"\"\""):"Default unavailable");
-        } else if(value && ImGui::SmallButton("Override this value")) {
-          const std::string_view pin=text;
-          edit_scene_field(index,id,i,&pin);
-          ImGui::PopID();ImGui::TreePop();ImGui::PopID();return;
-        }
-        if(ImGui::SmallButton("Edit raw value...")) {
-          draft_ = text;
-          notice_.clear();
-          ImGui::OpenPopup("Edit scene field");
-        }
-        bool attempted = false;
-        if(ImGui::BeginPopup("Edit scene field")) {
-          bool updated = false;
-          ImGui::Text("%s (%s)", field.name, sdk::field_type_name(field.type));
-          if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-          const bool enter = ImGui::InputText("##value", &draft_, ImGuiInputTextFlags_EnterReturnsTrue);
-          const auto capacity = sdk::text_field_size(field.type);
-          if(capacity && draft_.size() >= static_cast<size_t>(capacity))
-            ImGui::TextWrapped("%s.%s can hold at most %d UTF-8 bytes.", type->name, field.name, capacity - 1);
-          if(ImGui::Button("Set") || enter) {
-            attempted = true;
-            const std::string_view text = draft_;
-            updated=edit_scene_field(index,id,i,&text);
-          }
-          if(!attempted && local[i]) {
-            ImGui::SameLine();
-            if(ImGui::Button(values[i] ? "Use prefab value" : "Use component default")) {
-              attempted = true;
-              updated=edit_scene_field(index,id,i,nullptr);
-            }
-          }
-          if(updated) ImGui::CloseCurrentPopup();
-          else if(!notice_.empty()) ImGui::TextWrapped("%s", notice_.c_str());
-          if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-          ImGui::EndPopup();
         }
         ImGui::PopID();
-        if(attempted) { ImGui::TreePop();ImGui::PopID(); return; }
       }
       ImGui::TreePop();
       ImGui::PopID();
@@ -1498,13 +1626,13 @@ namespace editor {
       if(!map_only_) reload(project);
     };
     ImGui::BeginDisabled(dirty(map_only_));
-    if(ImGui::SmallButton("Reload")) reload_view();
+    if(compact_button("Reload")) reload_view();
     ImGui::EndDisabled();
     if(dirty(map_only_)) ImGui::SetItemTooltip("Save or use File > Revert before reloading.");
     if(!ready(project)) return;
     if(!map_only_) {
       toolbar_next("2D View");
-      if(ImGui::SmallButton(three_d() ? "3D View###scene mode" : "2D View###scene mode")) set_three_d(!three_d());
+      if(compact_button(three_d() ? "3D View###scene mode" : "2D View###scene mode")) set_three_d(!three_d());
     }
     if(three_d()) {
 #ifndef __EMSCRIPTEN__
@@ -1518,14 +1646,14 @@ namespace editor {
     }
     prepare_map(project);
     toolbar_next("Frame");
-    const bool frame = !map_only_ && (ImGui::SmallButton("Frame") || std::exchange(frame_requested_, false));
+    const bool frame = !map_only_ && (compact_button("Frame") || std::exchange(frame_requested_, false));
     if(!map_only_) {
       ImGui::SetItemTooltip("Frame Selection (%s)", ImGui::GetKeyName(frame_key));
       toolbar_next("Fit Screen");
     }
-    const bool fit = ImGui::SmallButton(map_only_ ? "Fit Map" : "Fit Screen");
+    const bool fit = compact_button(map_only_ ? "Fit Map" : "Fit Screen");
     toolbar_next("View options...");
-    if(ImGui::SmallButton("View options...")) {
+    if(compact_button("View options...")) {
       std::copy_n(screen_size_, 2, screen_draft_);
       ImGui::OpenPopup("Viewport options");
     }
@@ -1560,7 +1688,7 @@ namespace editor {
         uint64_t count=UINT32_MAX;const auto first=tileset_first_ref();
         for(const auto &binding:tiles().map()->tilesets) if(binding.source==map_->tileset) count=binding.tile_count;
         if(const auto selected=tiles().draw_palette(first,count)) select_brush(*selected);
-        if(ImGui::SmallButton("Eraser")) select_brush(0);
+        if(compact_button("Eraser")) select_brush(0);
       }
       ImGui::SeparatorText("Show Tile Property");
       if(tiles().map()) {
@@ -1579,7 +1707,7 @@ namespace editor {
     const char *paint_hint = nullptr;
     if(tiles().map()) {
       toolbar_next("Paint: off");
-      if(ImGui::SmallButton(map_->paint ? "Paint: on###paint" : "Paint: off###paint")) {
+      if(compact_button(map_->paint ? "Paint: on###paint" : "Paint: off###paint")) {
         finish_paint_stroke();
         map_->paint = !map_->paint;
         map_->paint_initialized = true;
@@ -1657,7 +1785,7 @@ namespace editor {
     ImGui::TextUnformatted(filename);ImGui::SetItemTooltip("Scene: %s",path_.c_str());
     const char *status=dirty(false)?"Authoring · Unsaved":"Authoring · Saved";
     toolbar_next(status);ImGui::TextDisabled("%s",status);
-    if(ImGui::SmallButton("Scene actions...")) ImGui::OpenPopup("Scene inspector actions");
+    if(compact_button("Scene actions...")) ImGui::OpenPopup("Scene inspector actions");
     bool applied=false;
     if(ImGui::BeginPopup("Scene inspector actions")) {
       ImGui::TextWrapped("Scene: %s",path_.c_str());
@@ -1678,12 +1806,77 @@ namespace editor {
     }
     if(pending_drafts()) ImGui::TextWrapped("%zu unapplied edits · Save blocked",pending_drafts());
     if(!notice_.empty()) {
-      if(ImGui::SmallButton("Message / diagnostic...")) ImGui::OpenPopup("Scene diagnostic");
+      if(compact_button("Message / diagnostic...")) ImGui::OpenPopup("Scene diagnostic");
       if(ImGui::BeginPopup("Scene diagnostic")) {ImGui::TextWrapped("%s",notice_.c_str());if(ImGui::Button("Dismiss")) {notice_.clear();ImGui::CloseCurrentPopup();}ImGui::EndPopup();}
       ImGui::SetItemTooltip("%s",notice_.c_str());
     }
     auto &filter=prefabs?prefab_filter_:entity_filter_;auto &selection=prefabs?selected_prefab_:selected_;
-    ImGui::SetNextItemWidth(-1);ImGui::InputTextWithHint("##filter","Filter name or key",&filter);
+    const sdk::ComponentInfo *parent_type=nullptr;
+    uint8_t parent_field=UINT8_MAX;
+    if(!prefabs && three_d()) for(uint16_t type=0;type<type_count_;++type) {
+      const auto *info=scene_.type(type);
+      if(!info || std::string_view(info->name)!="Parent3D") continue;
+      for(uint8_t field=0;field<info->field_count;++field) if(std::string_view(info->fields[field].name)=="parent") {
+        parent_type=info;parent_field=field;break;
+      }
+      break;
+    }
+
+    const auto parent_key_for=[&](uint32_t object)->std::string_view {
+      if(!parent_type || object>=scene_.objects().size()) return {};
+      const auto &entry=scene_.objects()[object];
+      for(uint32_t c=entry.first_component;c!=sdk::scene_end;c=scene_.component(c).next) if(scene_.component(c).type==parent_type->id)
+        for(uint32_t f=scene_.component(c).first_field;f!=sdk::scene_end;f=scene_.field(f).next) if(scene_.field(f).field==parent_field) {
+          std::string_view reference=scene_.field(f).value;
+          if(reference.empty() || reference=="null") return {};
+          if(reference.front()=='@') reference.remove_prefix(1);
+          return reference;
+        }
+      return {};
+    };
+    if(!prefabs) {
+      if(compact_button(sort_entities_by_name_?"Sort: Name":"Sort: Scene order")) sort_entities_by_name_=!sort_entities_by_name_;
+    }
+
+    const auto by_entity_name=[&](uint32_t a,uint32_t b) {
+      const auto &left=scene_.objects()[a],&right=scene_.objects()[b];
+      const std::string_view l=*left.name?left.name:left.key,r=*right.name?right.name:right.key;
+      return l==r?std::string_view(left.key)<std::string_view(right.key):l<r;
+    };
+    auto &hierarchy=entity_hierarchy_;
+    const size_t object_count=scene_.objects().size();
+    if(parent_type && (hierarchy.revision!=revision_ || hierarchy.epoch!=three_d_epoch_ || hierarchy.component!=parent_type->id ||
+                       hierarchy.field!=parent_field || hierarchy.sorted!=sort_entities_by_name_ || hierarchy.parent.size()!=object_count)) {
+      hierarchy.order.clear();hierarchy.order.reserve(object_count);
+      hierarchy.parent.assign(object_count,sdk::scene_end);
+      hierarchy.first_child.assign(object_count,sdk::scene_end);
+      hierarchy.next_sibling.assign(object_count,sdk::scene_end);
+      std::vector<std::pair<std::string_view,uint32_t>> keys;keys.reserve(object_count);
+      for(uint32_t i=0;i<object_count;++i) if(!scene_.objects()[i].prefab) {
+        hierarchy.order.push_back(i);keys.emplace_back(scene_.objects()[i].key,i);
+      }
+      if(sort_entities_by_name_) std::stable_sort(hierarchy.order.begin(),hierarchy.order.end(),by_entity_name);
+      std::stable_sort(keys.begin(),keys.end(),[](const auto &a,const auto &b) {return a.first<b.first;});
+      const auto resolve_parent=[&](std::string_view key) {
+        const auto found=std::lower_bound(keys.begin(),keys.end(),key,[](const auto &entry,std::string_view value) {return entry.first<value;});
+        return found!=keys.end() && found->first==key?found->second:sdk::scene_end;
+      };
+      for(uint32_t i:hierarchy.order) if(const auto key=parent_key_for(i);!key.empty()) hierarchy.parent[i]=resolve_parent(key);
+      std::vector<uint32_t> last_child(object_count,sdk::scene_end);
+      for(uint32_t i:hierarchy.order) {
+        const uint32_t parent=hierarchy.parent[i];if(parent==sdk::scene_end || parent==i) continue;
+        if(hierarchy.first_child[parent]==sdk::scene_end) hierarchy.first_child[parent]=i;
+        else hierarchy.next_sibling[last_child[parent]]=i;
+        last_child[parent]=i;
+      }
+      hierarchy.revision=revision_;hierarchy.epoch=three_d_epoch_;hierarchy.component=parent_type->id;
+      hierarchy.field=parent_field;hierarchy.sorted=sort_entities_by_name_;
+    }
+    if(parent_type) {
+      hierarchy.visible.resize(object_count);std::fill(hierarchy.visible.begin(),hierarchy.visible.end(),0);
+      hierarchy.visited.resize(object_count);std::fill(hierarchy.visited.begin(),hierarchy.visited.end(),0);
+    }
+    ImGui::SetNextItemWidth(-1);ImGui::InputTextWithHint("##filter",prefabs?"Filter prefab name or key":"Filter name, key, or group",&filter);
     const bool reveal=selection!=listed_selection_[prefabs?1:0];
     const float available=ImGui::GetContentRegionAvail().y;
     const float splitter_height=std::max(6.0f,ImGui::GetFrameHeight()*.28f);
@@ -1691,8 +1884,9 @@ namespace editor {
     const float min_list=std::min(ImGui::GetFrameHeight()*2.5f,total_split*.4f);
     const float min_inspector=std::min(ImGui::GetFrameHeight()*4.0f,total_split*.4f);
     auto &split_ratio=object_split_ratio_[prefabs?1:0];
-    const float max_list=std::max(min_list,total_split-min_inspector);
-    const float list_height=std::clamp(total_split*split_ratio,min_list,max_list);
+    const auto split=split_panel_layout(ImVec2(ImGui::GetContentRegionAvail().x,total_split+splitter_height),
+                                        SplitAxis::Rows,splitter_height,split_ratio,min_list,min_inspector);
+    const float list_height=split.first;
     const auto delete_entity=[&](uint32_t target) {
       if(pending_drafts()) notice_="Apply or discard inspector edits before deleting entities.";
       else if(edit([&](auto &error) {return scene_.delete_entity(target,error);})) {
@@ -1700,19 +1894,100 @@ namespace editor {
         else if(selected_!=sdk::scene_end && selected_>target) --selected_;
       }
     };
-    uint32_t context_delete=sdk::scene_end;
+    uint32_t context_delete=sdk::scene_end,move_from=sdk::scene_end,move_to=sdk::scene_end;
+    uint32_t reparent_child=sdk::scene_end,reparent_target=sdk::scene_end;
+
+    const auto drop_entity=[&](uint32_t target,ImVec2 row_min,ImVec2 row_max,bool allow_reorder,bool allow_parent) {
+      if(!ImGui::BeginDragDropTarget()) return;
+      const auto flags=ImGuiDragDropFlags_AcceptBeforeDelivery|ImGuiDragDropFlags_AcceptNoDrawDefaultRect;
+      if(const auto *payload=ImGui::AcceptDragDropPayload("SCENE_OBJECT_INDEX",flags)) {
+        if(payload->DataSize==sizeof(uint32_t)) {
+          const uint32_t source=*static_cast<const uint32_t *>(payload->Data);
+          if(source<scene_.objects().size() && source!=target && scene_.objects()[source].source==0) {
+            const float middle=(row_min.y+row_max.y)*.5f;
+            const float edge=std::min((row_max.y-row_min.y)*.25f,std::max(3.0f,ImGui::GetFrameHeight()*.22f));
+            const float mouse_y=ImGui::GetIO().MousePos.y;
+            const bool after=mouse_y>=middle;
+            const bool source_can_reorder=allow_reorder && !scene_.objects()[source].prefab;
+            const bool insertion_edge=!allow_parent || (source_can_reorder && (mouse_y<=row_min.y+edge || mouse_y>=row_max.y-edge));
+            auto &draw=*ImGui::GetWindowDrawList();
+            if(insertion_edge && source_can_reorder) {
+              if(payload->Preview) {
+                const float y=after?row_max.y:row_min.y;
+                draw.AddLine({row_min.x+1,y},{row_max.x-1,y},ImGui::GetColorU32(ImGuiCol_DragDropTarget),2.0f);
+              }
+              if(payload->Delivery) {move_from=source;move_to=target+(after?1u:0u);}
+            } else if(allow_parent) {
+              if(payload->Preview) draw.AddRect(row_min,row_max,ImGui::GetColorU32(ImGuiCol_DragDropTarget),ImGui::GetStyle().FrameRounding,0,2.0f);
+              if(payload->Delivery) {reparent_child=source;reparent_target=target;}
+            }
+          }
+        }
+      }
+      ImGui::EndDragDropTarget();
+    };
     ImGui::BeginChild("Object navigation",ImVec2(0,list_height),ImGuiChildFlags_Borders);
-    bool empty=true;
+    std::vector<uint32_t> rows;
     for(uint32_t i=0;i<scene_.objects().size();++i) {
-      const auto &entity=scene_.objects()[i];if(entity.prefab!=prefabs) continue;
-      if(!filter.empty() && std::string_view(entity.key).find(filter)==std::string_view::npos && std::string_view(entity.name).find(filter)==std::string_view::npos) continue;
-      empty=false;ImGui::PushID(entity.key);
-      char label[sdk::string_field_size+48];std::snprintf(label,sizeof(label),"%s%s%s",*entity.name?entity.name:entity.key,entity.source?" [read-only]":"",*entity.base?" [prefab]":"");
-      if(literal_selectable("##object",label,selection==i)) selection=i;
-      ImGui::SetItemTooltip("%s%s%s%s\n%s",entity.key,entity.source?" · Read-only include":"",*entity.base?" · Prefab: ":"",entity.base,scene_.sources()[entity.source].path);
+      const auto &entity=scene_.objects()[i];
+      if(entity.prefab!=prefabs) continue;
+      const std::string_view name=*entity.name?entity.name:entity.key;
+      const std::string_view group=scene_.entity_group(i);
+      const auto parent=filter.empty()?std::string_view{}:parent_key_for(i);
+      if(!filter.empty() && name.find(filter)==name.npos && std::string_view(entity.key).find(filter)==std::string_view(entity.key).npos && group.find(filter)==group.npos && parent.find(filter)==parent.npos) continue;
+      rows.push_back(i);
+    }
+    if(sort_entities_by_name_ && !prefabs) std::stable_sort(rows.begin(),rows.end(),by_entity_name);
+
+    if(parent_type) for(uint32_t row:rows) hierarchy.visible[row]=1;
+    const auto move_neighbor=[&](uint32_t index,int direction) {
+      if(direction<0) {for(uint32_t i=index;i>0;--i) if(!scene_.objects()[i-1].prefab && scene_.objects()[i-1].source==0) return i-1;}
+      else for(uint32_t i=index+1;i<scene_.objects().size();++i) if(!scene_.objects()[i].prefab && scene_.objects()[i].source==0) return i;
+      return sdk::scene_end;
+    };
+
+    const auto has_visible_children=[&](uint32_t object) {
+      for(uint32_t child=hierarchy.first_child[object];child!=sdk::scene_end;child=hierarchy.next_sibling[child])
+        if(hierarchy.visible[child]) return true;
+      return false;
+    };
+    const auto draw_entity_row=[&](uint32_t i,bool expandable)->bool {
+      const auto &entity=scene_.objects()[i];
+      const std::string_view name=*entity.name?entity.name:entity.key;
+      std::string label(name);
+      if(entity.source) label+=" [read-only]";
+      if(*entity.base) label+=" [prefab]";
+      const auto parent=parent_key_for(i);
+      const bool nested_parent=parent_type && hierarchy.parent[i]!=sdk::scene_end && hierarchy.visible[hierarchy.parent[i]];
+      if(!parent.empty() && !nested_parent) {label+=" -> ";label.append(parent.data(),parent.size());}
+      bool expanded=false;
+      ImVec2 row_min{},row_max{};
+      if(expandable) {
+        ImGuiTreeNodeFlags flags=ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_OpenOnArrow|ImGuiTreeNodeFlags_FramePadding;
+        if(selection==i) flags|=ImGuiTreeNodeFlags_Selected;
+        if(i==expand_parent_once_) ImGui::SetNextItemOpen(true,ImGuiCond_Always);
+        expanded=disclosure_tree_row(entity.key,label,flags);
+        if(i==expand_parent_once_) expand_parent_once_=sdk::scene_end;
+        if(ImGui::IsItemClicked()) selection=i;
+      } else {
+        ImGui::PushID(entity.key);
+        const float label_offset=parent_type?ImGui::GetTreeNodeToLabelSpacing():0.0f;
+        if(literal_selectable("##object",label.c_str(),selection==i,label_offset)) selection=i;
+      }
+      row_min=ImGui::GetItemRectMin();row_max=ImGui::GetItemRectMax();
+      if(parent.empty()) ImGui::SetItemTooltip("%s%s%s%s\n%s",entity.key,entity.source?" · Read-only include":"",*entity.base?" · Prefab: ":"",entity.base,scene_.sources()[entity.source].path);
+      else ImGui::SetItemTooltip("%s%s%s%s\n%s\nParent: %.*s",entity.key,entity.source?" · Read-only include":"",*entity.base?" · Prefab: ":"",entity.base,scene_.sources()[entity.source].path,int(parent.size()),parent.data());
+      if(!prefabs && writable_ && entity.source==0 && (!sort_entities_by_name_ || parent_type) && ImGui::BeginDragDropSource()) {
+        ImGui::SetDragDropPayload("SCENE_OBJECT_INDEX",&i,sizeof(i));ImGui::TextUnformatted(label.c_str());ImGui::EndDragDropSource();
+      }
+      if(!prefabs) drop_entity(i,row_min,row_max,writable_ && !sort_entities_by_name_ && entity.source==0,writable_ && parent_type!=nullptr);
       if(!prefabs && ImGui::BeginPopupContextItem()) {
         if(ImGui::IsWindowAppearing()) selection=i;
         if(ImGui::MenuItem("Frame in viewport")) {selection=i;frame_requested_=true;reveal_requested_=true;}
+        const uint32_t previous=move_neighbor(i,-1),next=move_neighbor(i,1);
+        if(ImGui::MenuItem("Move earlier",nullptr,false,writable_ && entity.source==0 && !sort_entities_by_name_ && previous!=sdk::scene_end)) {move_from=i;move_to=previous;}
+        if(ImGui::MenuItem("Move later",nullptr,false,writable_ && entity.source==0 && !sort_entities_by_name_ && next!=sdk::scene_end)) {move_from=i;move_to=next+1;}
+        if(parent_type && ImGui::MenuItem("Move to root",nullptr,false,writable_ && entity.source==0)) {reparent_child=i;reparent_target=sdk::scene_end;}
 #ifndef __EMSCRIPTEN__
         if(ImGui::MenuItem("Rename...",nullptr,false,writable_)) {
           const auto source=fs::u8path(scene_.sources()[entity.source].path).lexically_normal().generic_u8string();
@@ -1723,31 +1998,70 @@ namespace editor {
         ImGui::EndPopup();
       }
       if(reveal && selection==i) ImGui::SetScrollHereY(.5f);
-      ImGui::PopID();
-    }
-    if(empty) ImGui::TextDisabled("%s",filter.empty()?(prefabs?"No prefabs.":"No placed entities."):"No matching objects.");
+      if(!expandable) ImGui::PopID();
+      return expanded;
+    };
+
+    const auto draw_hierarchy_branch=[&](auto &&self,uint32_t object)->void {
+      if(object>=object_count || !hierarchy.visible[object] || hierarchy.visited[object]) return;
+      hierarchy.visited[object]=1;
+      const bool expanded=draw_entity_row(object,has_visible_children(object));
+      if(expanded) {
+        for(uint32_t child=hierarchy.first_child[object];child!=sdk::scene_end;child=hierarchy.next_sibling[child])
+          if(hierarchy.visible[child]) self(self,child);
+        ImGui::TreePop();
+      }
+    };
+
+    if(rows.empty()) ImGui::TextDisabled("%s",filter.empty()?(prefabs?"No prefabs.":"No placed entities."):"No matching objects.");
+    else if(!prefabs) {
+      struct GroupFolder {std::string name;std::vector<GroupFolder> children;std::vector<uint32_t> entities;};
+      GroupFolder root;
+      const auto &list=parent_type?hierarchy.order:rows;
+      for(uint32_t i:list) {
+        if(parent_type) {
+          if(!hierarchy.visible[i]) continue;
+          const uint32_t parent=hierarchy.parent[i];
+          if(parent!=sdk::scene_end && parent!=i && hierarchy.visible[parent]) continue;
+        }
+        std::string_view path=scene_.entity_group(i);
+        if(path.empty()) {root.entities.push_back(i);continue;}
+        GroupFolder *folder=&root;
+        while(!path.empty()) {
+          const size_t slash=path.find('/');const auto part=path.substr(0,slash);
+          auto child=std::find_if(folder->children.begin(),folder->children.end(),[&](const GroupFolder &candidate) {return std::string_view(candidate.name)==part;});
+          if(child==folder->children.end()) {folder->children.push_back({std::string(part),{}, {}});child=folder->children.end()-1;}
+          folder=&*child;
+          if(slash==path.npos) break;
+          path.remove_prefix(slash+1);
+        }
+        folder->entities.push_back(i);
+      }
+      const auto draw_folder=[&](auto &&self,GroupFolder &folder)->void {
+        for(uint32_t i:folder.entities) {
+          if(parent_type) draw_hierarchy_branch(draw_hierarchy_branch,i);
+          else draw_entity_row(i,false);
+        }
+        for(auto &child:folder.children) {
+          const bool open=disclosure_tree_row(child.name.c_str(),child.name,ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding);
+          if(open) {self(self,child);ImGui::TreePop();}
+        }
+      };
+      draw_folder(draw_folder,root);
+    } else for(uint32_t i:rows) draw_entity_row(i,false);
     ImGui::EndChild();
     if(context_delete!=sdk::scene_end) delete_entity(context_delete);
+    if(move_from!=sdk::scene_end && move_to!=sdk::scene_end) {
+      std::string selected_key=selection<scene_.objects().size()?scene_.objects()[selection].key:"";
+      if(edit([&](auto &error) {return scene_.move_entity(move_from,move_to,error);}))
+        for(uint32_t i=0;i<scene_.objects().size();++i) if(!scene_.objects()[i].prefab && selected_key==scene_.objects()[i].key) {selection=i;break;}
+    }
+ #ifndef __EMSCRIPTEN__
+    if(reparent_child!=sdk::scene_end) reparent_entity(reparent_child,reparent_target);
+ #endif
     listed_selection_[prefabs?1:0]=selection;
-    ImGui::InvisibleButton("##object_splitter",ImVec2(-1.0f,splitter_height));
-    const bool splitter_hovered=ImGui::IsItemHovered();
-    const bool splitter_active=ImGui::IsItemActive();
-    if(splitter_hovered || splitter_active) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
-    if(splitter_active && total_split>1.0f) {
-      const float dragged=std::clamp(list_height+ImGui::GetIO().MouseDelta.y,min_list,max_list);
-      split_ratio=std::clamp(dragged/total_split,0.05f,0.95f);
-    }
-    {
-      const ImVec2 p0=ImGui::GetItemRectMin(),p1=ImGui::GetItemRectMax();
-      const ImU32 color=ImGui::GetColorU32(splitter_active?ImGuiCol_SeparatorActive:splitter_hovered?ImGuiCol_SeparatorHovered:ImGuiCol_Separator);
-      auto &draw=*ImGui::GetWindowDrawList();
-      const float mid_y=std::floor((p0.y+p1.y)*.5f);
-      draw.AddLine(ImVec2(p0.x,mid_y),ImVec2(p1.x,mid_y),color,splitter_hovered||splitter_active?2.0f:1.0f);
-      const float handle_w=std::min(36.0f,(p1.x-p0.x)*.25f);
-      const float mid_x=(p0.x+p1.x)*.5f;
-      draw.AddRectFilled(ImVec2(mid_x-handle_w*.5f,mid_y-1.5f),ImVec2(mid_x+handle_w*.5f,mid_y+1.5f),color,1.5f);
-    }
-    ImGui::BeginChild("Selected object properties",ImVec2(0,0),ImGuiChildFlags_Borders);
+    split_panel_handle("##object_splitter",split,split_ratio);
+    ImGui::BeginChild("Selected object properties",ImVec2(0,split.second),ImGuiChildFlags_Borders);
     if(selection>=scene_.objects().size() || scene_.objects()[selection].prefab!=prefabs) {
       ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
       ImGui::TextWrapped("Select an object to inspect its properties.");
@@ -1756,9 +2070,37 @@ namespace editor {
       return;
     }
     const auto index=selection;ImGui::PushID(scene_.objects()[index].key);
+    const bool restore_inspector_scroll=inspector_scroll_pending_ && inspector_scroll_prefab_==prefabs &&
+      scene_.objects()[index].key==inspector_scroll_key_;
+    const float restore_scroll_y=inspector_scroll_y_;inspector_scroll_pending_=false;
     ImGui::TextWrapped("%s",*scene_.objects()[index].name?scene_.objects()[index].name:scene_.objects()[index].key);ImGui::Separator();
+    if(!prefabs && writable_ && scene_.objects()[index].source==0) {
+      const auto &entity=scene_.objects()[index];
+      const auto group=scene_.entity_group(index);
+      if(entity_group_key_!=entity.key) {
+        entity_group_key_=entity.key;
+        if(group.empty()) entity_group_draft_.clear();else entity_group_draft_.assign(group.data(),group.size());
+        entity_group_error_.clear();entity_group_active_=false;
+      }
+      else if(!entity_group_active_ && entity_group_error_.empty() && std::string_view(entity_group_draft_)!=group) {
+        if(group.empty()) entity_group_draft_.clear();else entity_group_draft_.assign(group.data(),group.size());
+      }
+      const float group_label_width=ImGui::CalcTextSize("Group").x+ImGui::GetStyle().ItemSpacing.x;
+      ImGui::SetNextItemWidth(std::max(0.0f,ImGui::GetContentRegionAvail().x-group_label_width));
+      const bool apply=ImGui::InputTextWithHint("Group","Folder/path (optional)",&entity_group_draft_,ImGuiInputTextFlags_EnterReturnsTrue);
+      if(ImGui::IsItemEdited()) entity_group_error_.clear();
+      entity_group_active_=ImGui::IsItemActive();
+      ImGui::SetItemTooltip("Use / for nested folders. Press Enter to apply. This is organization metadata, not a game component.");
+      if(apply && std::string_view(entity_group_draft_)!=group) {
+        if(pending_drafts()) entity_group_error_="Apply or discard component edits before changing the group.";
+        else if(edit([&](auto &error) {return scene_.set_entity_group(index,entity_group_draft_,error);})) {
+          entity_group_error_.clear();
+        } else entity_group_error_=notice_;
+      }
+      if(!entity_group_error_.empty()) ImGui::TextWrapped("%s",entity_group_error_.c_str());
+    }
+    if(compact_button("Object actions...")) ImGui::OpenPopup("Selected object actions");
     bool duplicate=false,remove=false;
-    if(ImGui::SmallButton("Object actions...")) ImGui::OpenPopup("Selected object actions");
     if(ImGui::BeginPopup("Selected object actions")) {
       ImGui::Text("%s: %s",prefabs?"Prefab":"Entity",scene_.objects()[index].key);
 #ifndef __EMSCRIPTEN__
@@ -1787,7 +2129,10 @@ namespace editor {
       delete_entity(index);
       ImGui::PopID();ImGui::EndChild();return;
     }
-    if(selection==index) {draw_object(project.root(),documents,index);component_disclosure_=0;}
+    if(selection==index) {
+      draw_object(project.root(),documents,index);component_disclosure_=0;
+      if(restore_inspector_scroll) ImGui::SetScrollY(restore_scroll_y);
+    }
     ImGui::PopID();ImGui::EndChild();
   }
 
@@ -2014,7 +2359,7 @@ namespace editor {
       toolbar_next(choice.label);
       const bool active = map_->tool == choice.tool;
       if(active) ImGui::PushStyleColor(ImGuiCol_Button, highlight);
-      if(ImGui::SmallButton(choice.label)) {
+      if(compact_button(choice.label)) {
         finish_paint_stroke();
         map_->tool = choice.tool;
         map_->drag_start.reset();
@@ -2116,12 +2461,12 @@ namespace editor {
     if(*map_->path.begin()=="generated") {ImGui::TextWrapped("Generated native · edits block reimport");ImGui::SetItemTooltip("Intentional native edits are protected: reimport refuses modified outputs. Keep the Tiled source, or use Project Files Copy / Paste for a deliberate native fork and its dependencies. No Tiled roundtrip.");}
     if(pending_map_draft()) {
       ImGui::TextWrapped("Unapplied layer properties · %s",map->layer_order[map_->draft_layer].c_str());
-      if(ImGui::SmallButton("Apply layer properties")) {apply_map_draft();return;}
-      if(ImGui::SmallButton("Discard layer edits")) discard_map_draft();
+      if(compact_button("Apply layer properties")) {apply_map_draft();return;}
+      if(compact_button("Discard layer edits")) discard_map_draft();
     }
     if(!map_->layer_error.empty()) ImGui::TextWrapped("%s",map_->layer_error.c_str());
     ImGui::BeginDisabled(!map_->writable || pending_map_draft());
-    if(ImGui::SmallButton("Add tile layer...")) {map_->new_layer.clear();map_->layer_error.clear();ImGui::OpenPopup("New map layer");}
+    if(compact_button("Add tile layer...")) {map_->new_layer.clear();map_->layer_error.clear();ImGui::OpenPopup("New map layer");}
     ImGui::EndDisabled();
     if(ImGui::BeginPopup("New map layer")) {
       if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();

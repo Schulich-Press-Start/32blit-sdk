@@ -1,22 +1,36 @@
-#include "scene_text.hpp"
+ #include "scene_text.hpp"
 
-#include <cstdio>
+ #include <algorithm>
+ #include <cstdio>
 
-namespace sdk {
-  namespace {
-    using detail::scene_copy;
-    using detail::scene_error;
+ namespace sdk {
+   namespace {
+     using detail::scene_copy;
+     using detail::scene_error;
 
-    bool space(char c) { return c == ' ' || c == '\t'; }
+     bool space(char c) { return c == ' ' || c == '\t'; }
 
-    bool valid_key(std::string_view key) {
-      return key.size() < scene_key_size && detail::scene_bare_token(key);
-    }
+     bool valid_key(std::string_view key) {
+       return key.size() < scene_key_size && detail::scene_bare_token(key);
+     }
 
-    bool valid_path(std::string_view path) {
-      return path.size() < scene_path_size && valid_project_relative_path(path);
-    }
+     bool valid_path(std::string_view path) {
+       return path.size() < scene_path_size && valid_project_relative_path(path);
+     }
 
+     bool valid_group_path(std::string_view group) {
+       if(group.empty() || group.size() >= string_field_size || group.front() == '/' || group.back() == '/' ||
+          group.find("//") != group.npos) return false;
+       for(char c : group) if(static_cast<unsigned char>(c) < 32 || c == 127 || c == '\\') return false;
+       for(size_t start = 0; start < group.size();) {
+         const size_t end = group.find('/', start);
+         const auto part = group.substr(start, end == group.npos ? group.size() - start : end - start);
+         if(part == "." || part == "..") return false;
+         if(end == group.npos) break;
+         start = end + 1;
+       }
+       return true;
+     }
     class SceneLine {
     public:
       explicit SceneLine(std::string_view text) : text_(text) {}
@@ -168,6 +182,7 @@ namespace sdk {
     objects_.clear();
     components_.clear();
     fields_.clear();
+    group_paths_.clear();
   }
 
   struct SceneParser {
@@ -302,6 +317,7 @@ namespace sdk {
       if(object_index(doc, key, prefab) != scene_end)
         return fail(source, line, prefab ? "duplicate prefab key" : "duplicate entity key");
       SceneObject object{};
+      char group[string_field_size]{};
       scene_copy(object.key, sizeof(object.key), key);
       if(!prefab) {
         if(input.take(':')) {
@@ -310,22 +326,38 @@ namespace sdk {
           if(!valid_key(base)) return fail(source, line, "invalid prefab key");
           scene_copy(object.base, sizeof(object.base), base);
         }
-        if(input.done()) {
-          if(doc.snapshot_) return fail(source, line, "snapshot entity headers require name=\"\"");
-          if(!scene_copy(object.name, sizeof(object.name), key))
+        if(doc.snapshot_) {
+          if(input.done()) return fail(source, line, "snapshot entity headers require name=\"\"");
+          if(input.word() != "name" || !input.take('=') || !input.token(object.name))
+            return fail(source, line, "invalid entity name (expected name=token)");
+          if(*object.name) return fail(source, line, "snapshot entity header names must be empty");
+          if(!input.done()) {
+            const auto directive = input.word();
+            if(directive != "bind" || !input.take('=')) return fail(source, line, "expected snapshot bind=key");
+            const auto binding = input.word();
+            if(!valid_key(binding)) return fail(source, line, "invalid snapshot binding key");
+            for(const auto &prior : doc.objects_)
+              if(binding == prior.base) return fail(source, line, "duplicate snapshot binding key");
+            scene_copy(object.base, sizeof(object.base), binding);
+          }
+        } else {
+          bool has_name = false, has_group = false;
+          while(!input.done()) {
+            const auto directive = input.word();
+            if(directive == "name" && !has_name) {
+              if(!input.take('=') || !input.token(object.name))
+                return fail(source, line, "invalid entity name (expected name=token)");
+              has_name = true;
+            } else if(directive == "group" && !has_group) {
+              if(!input.take('=') || !input.token(group) || !valid_group_path(group))
+                return fail(source, line, "invalid entity group (expected a valid group path)");
+              has_group = true;
+            } else {
+              return fail(source, line, "invalid entity name (expected name=token)");
+            }
+          }
+          if(!has_name && !scene_copy(object.name, sizeof(object.name), key))
             return fail(source, line, "entity key does not fit the default name; use name=");
-        } else if(input.word() != "name" || !input.take('=') || !input.token(object.name)) {
-          return fail(source, line, "invalid entity name (expected name=token)");
-        }
-        if(doc.snapshot_ && *object.name) return fail(source, line, "snapshot entity header names must be empty");
-        if(doc.snapshot_ && !input.done()) {
-          const auto directive = input.word();
-          if(directive != "bind" || !input.take('=')) return fail(source, line, "expected snapshot bind=key");
-          const auto binding = input.word();
-          if(!valid_key(binding)) return fail(source, line, "invalid snapshot binding key");
-          for(const auto &prior : doc.objects_)
-            if(binding == prior.base) return fail(source, line, "duplicate snapshot binding key");
-          scene_copy(object.base, sizeof(object.base), binding);
         }
       }
       if(!input.done()) return fail(source, line, prefab ? "prefab headers accept only a key" : "unexpected entity header token");
@@ -335,6 +367,7 @@ namespace sdk {
       object.prefab = prefab;
       index = static_cast<uint32_t>(doc.objects_.size());
       doc.objects_.push_back(object);
+      doc.objects_.back().group = doc.group_path(group);
       return true;
     }
 
@@ -428,7 +461,8 @@ namespace sdk {
       out.token(source.path);
       out.append("\n");
     }
-    for(const auto &object : scene.objects()) {
+    for(uint32_t object_index=0;object_index<scene.objects().size();++object_index) {
+      const auto &object=scene.objects()[object_index];
       if(object.source != 0) continue;
       out.append(object.prefab ? "prefab " : "entity ");
       out.append(object.key);
@@ -439,6 +473,11 @@ namespace sdk {
       if(!object.prefab && std::string_view(object.name) != object.key) {
         out.append(" name=");
         out.token(object.name);
+      }
+      const auto group=scene.entity_group(object_index);
+      if(!object.prefab && !scene.snapshot() && !group.empty()) {
+        out.append(" group=");
+        out.token(group);
       }
       if(scene.snapshot() && *object.base) {
         out.append(" bind=");
@@ -464,6 +503,26 @@ namespace sdk {
     return out.finish();
   }
 
+
+  std::string_view SceneDocument::entity_group(uint32_t object) const {
+    if(object>=objects_.size() || objects_[object].group>=group_paths_.size()) return {};
+    return group_paths_[objects_[object].group].value;
+  }
+
+  uint32_t SceneDocument::group_path(std::string_view path) {
+    if(path.empty()) return scene_end;
+    for(uint32_t i=0;i<group_paths_.size();++i) if(path==group_paths_[i].value) return i;
+    GroupPath entry{};
+    if(!scene_copy(entry.value,sizeof(entry.value),path)) return scene_end;
+    group_paths_.push_back(entry);
+    return static_cast<uint32_t>(group_paths_.size()-1);
+  }
+  void SceneDocument::erase_unused_group_path(uint32_t group) {
+    if(group>=group_paths_.size()) return;
+    for(const auto &object:objects_) if(object.group==group) return;
+    group_paths_.erase(group_paths_.begin()+group);
+    for(auto &object:objects_) if(object.group!=scene_end && object.group>group) --object.group;
+  }
   const ComponentInfo *SceneDocument::type(uint16_t id) const {
     return types_ ? (id < type_count_ ? types_ + id : nullptr) : component_by_id(id);
   }
@@ -511,6 +570,7 @@ namespace sdk {
     objects_ = source.objects_;
     components_ = source.components_;
     fields_ = source.fields_;
+    group_paths_ = source.group_paths_;
     std::memcpy(title_, source.title_, sizeof(title_));
     std::memcpy(snapshot_source_, source.snapshot_source_, sizeof(snapshot_source_));
     snapshot_ = source.snapshot_;
@@ -525,6 +585,7 @@ namespace sdk {
     copy->sources_ = sources_;
     copy->objects_ = objects_;
     copy->components_ = components_;
+    copy->group_paths_ = group_paths_;
     copy->fields_ = fields_;
     std::memcpy(copy->title_, title_, sizeof(title_));
     std::memcpy(copy->snapshot_source_, snapshot_source_, sizeof(snapshot_source_));
@@ -542,7 +603,7 @@ namespace sdk {
 
   size_t SceneDocument::memory_size() const {
     return sizeof(*this) + sources_.capacity() * sizeof(SceneSource) + objects_.capacity() * sizeof(SceneObject) +
-           components_.capacity() * sizeof(SceneComponent) + fields_.capacity() * sizeof(SceneField);
+           group_paths_.capacity() * sizeof(GroupPath) + components_.capacity() * sizeof(SceneComponent) + fields_.capacity() * sizeof(SceneField);
   }
 
   bool SceneDocument::duplicate_entity(uint32_t index, std::string_view key, SceneError &error) {
@@ -558,6 +619,7 @@ namespace sdk {
       return scene_error(error, sources_[0].path, source->line, "duplicate exceeds scene budget");
     if(!add_object(key, source->base, false, error)) return false;
     const auto target = static_cast<uint32_t>(objects_.size() - 1);
+    objects_[target].group = objects_[index].group;
     for(auto c = source->first_component; c != scene_end; c = components_[c].next) {
       const auto &component = components_[c];
       edit_component(target, component.type, true, error);
@@ -593,7 +655,33 @@ namespace sdk {
     }
     while(object->first_component != scene_end)
       edit_component(index, components_[object->first_component].type, false, error);
+    const uint32_t group=object->group;
     objects_.erase(objects_.begin() + index);
+    erase_unused_group_path(group);
+    return true;
+  }
+
+  bool SceneDocument::move_entity(uint32_t from, uint32_t to, SceneError &error) {
+    auto *source = editable_object(from, error);
+    if(!source) return false;
+    if(source->prefab || snapshot_) return scene_error(error, sources_[0].path, source->line, "expected a placed entity");
+    if(to>objects_.size()) return scene_error(error, sources_[0].path, source->line, "entity insertion position is outside the scene");
+    if(to==from || to==from+1) return true;
+    const uint32_t destination=from<to?to-1:to;
+    if(from<destination) std::rotate(objects_.begin()+from,objects_.begin()+from+1,objects_.begin()+destination+1);
+    else std::rotate(objects_.begin()+destination,objects_.begin()+from,objects_.begin()+from+1);
+    return true;
+  }
+
+  bool SceneDocument::set_entity_group(uint32_t index, std::string_view group, SceneError &error) {
+    auto *object = editable_object(index, error);
+    if(!object) return false;
+    if(object->prefab || snapshot_) return scene_error(error, sources_[0].path, object->line, "expected a placed entity");
+    if(!group.empty() && !valid_group_path(group))
+      return scene_error(error, sources_[0].path, object->line, "invalid entity group path");
+    const uint32_t previous=object->group;
+    object->group=group_path(group);
+    if(previous!=object->group) erase_unused_group_path(previous);
     return true;
   }
 

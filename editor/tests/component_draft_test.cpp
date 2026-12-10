@@ -54,16 +54,16 @@ void invalid_draft_and_per_field_discard_survive_refresh() {
   draft.discard_field("x");CHECK(draft.value.x==2 && draft.value.y==8 && draft.value.scale_x==0);
   draft.discard();CHECK(draft.value.x==2 && draft.value.y==3 && draft.value.z==9 && draft.value.scale_x==base.scale_x);CHECK(!draft.pending());
 }
-void nonfinite_and_raw_drafts_survive_unrelated_revisions() {
+void nonfinite_drafts_survive_unrelated_revisions() {
   sdk::Transform3D base;base.x=3;
   editor::ComponentDraft<sdk::Transform3D> draft;draft.refresh(base);draft.value.x=std::numeric_limits<float>::quiet_NaN();
-  draft.raw["x"]={"not a number","3"};base.y=9;draft.refresh(base);
-  CHECK(std::isnan(draft.value.x) && draft.value.y==9);CHECK(draft.has_pending_raw());CHECK(draft.raw.at("x").text=="not a number");CHECK(draft.pending());
-  draft.discard_field("x");CHECK(draft.value.x==3 && !draft.has_pending_raw() && !draft.pending());
+  base.y=9;draft.refresh(base);
+  CHECK(std::isnan(draft.value.x) && draft.value.y==9 && draft.pending());
+  draft.discard_field("x");CHECK(draft.value.x==3 && !draft.pending());
   sdk::Sprite3D sprite;std::snprintf(sprite.clip,sizeof(sprite.clip),"idle");
   editor::ComponentDraft<sdk::Sprite3D> text;text.refresh(sprite);
   std::snprintf(text.value.clip,sizeof(text.value.clip),"long-animation");std::snprintf(text.value.clip,sizeof(text.value.clip),"idle");
   CHECK(!text.pending()); // Unused char-array tail bytes are not authored string overrides.
 }
 }
-int main() {unrelated_apply_preserves_pending_transform_and_rebases_inherited_channels();narrow_delta_stays_sparse_in_saved_prefab_instance();invalid_draft_and_per_field_discard_survive_refresh();nonfinite_and_raw_drafts_survive_unrelated_revisions();std::puts("Component draft / sparse inheritance tests passed");}
+int main() {unrelated_apply_preserves_pending_transform_and_rebases_inherited_channels();narrow_delta_stays_sparse_in_saved_prefab_instance();invalid_draft_and_per_field_discard_survive_refresh();nonfinite_drafts_survive_unrelated_revisions();std::puts("Component draft / sparse inheritance tests passed");}

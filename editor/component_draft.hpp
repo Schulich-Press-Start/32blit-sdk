@@ -1,7 +1,6 @@
 #pragma once
 #include "registry.hpp"
 #include <cstring>
-#include <map>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -25,19 +24,12 @@ template<class T> ComponentFields component_fields(const T &value) {
   return result;
 }
 
-// A revision refresh rebases untouched fields only. An Apply emits a sparse delta;
-// equal-valued pinning is a separate, explicit field action in the inspector.
+// Revisions rebase untouched fields; Apply emits only values changed from the effective component.
 template<class T> class ComponentDraft {
 public:
-  struct RawField {
-    std::string text,original;
-    bool pending() const {return text!=original;}
-  };
   T value{};
   std::string error;
-  std::map<std::string,RawField,std::less<>> raw;
   bool loaded=false;
-  bool has_pending_raw() const {for(const auto &[name,field]:raw) if(field.pending()) return true;return false;}
   size_t changed_count() const {
     if(!loaded) return 0;
     const auto *type=sdk::component_info<T>();size_t count=0;
@@ -56,7 +48,7 @@ public:
     }
     return result;
   }
-  bool pending() const {return loaded && (!error.empty() || has_pending_raw() || changed_count()!=0);}
+  bool pending() const {return loaded && (!error.empty() || changed_count()!=0);}
   void refresh(const T &effective) {
     T merged=effective;
     if(loaded) {
@@ -74,9 +66,9 @@ public:
   void discard_field(std::string_view name) {
     const auto *field=sdk::find_field(*sdk::component_info<T>(),std::string(name).c_str());
     if(field) std::memcpy(reinterpret_cast<char *>(&value)+field->offset,reinterpret_cast<const char *>(&original_)+field->offset,storage_size(field->type));
-    const auto found=raw.find(name);if(found!=raw.end()) raw.erase(found);error.clear();
+    error.clear();
   }
-  void discard() {value=original_;raw.clear();error.clear();}
+  void discard() {value=original_;error.clear();}
 private:
   static size_t storage_size(sdk::FieldType type) {
     const auto text=sdk::text_field_size(type);

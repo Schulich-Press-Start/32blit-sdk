@@ -61,10 +61,8 @@ namespace editor {
     c[ImGuiCol_SeparatorHovered] = c[ImGuiCol_DockingPreview] = p.accent;
   }
 
-  void Appearance::draw_menu() {
-    if(!ImGui::BeginMenu("View")) return;
+  void Appearance::draw_menu_item() {
     const bool changed = ImGui::MenuItem("Dark Mode", nullptr, &dark_);
-    ImGui::EndMenu();
     if(!changed) return;
     apply_colors(); // Do not touch the current monitor's scaled sizes or fonts.
 #ifndef __EMSCRIPTEN__
