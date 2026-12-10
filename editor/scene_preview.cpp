@@ -1203,7 +1203,7 @@ namespace editor {
         const char *text = value ? value : category ? "0" : "";
         const auto &action_style=ImGui::GetStyle();
         const float reset_action_width=ImGui::GetFrameHeight();
-        const float action_width=local[i]?reset_action_width+action_style.ItemSpacing.x:0.0f;
+        const float action_width=reset_action_width+action_style.ItemSpacing.x; // Keep value boxes fixed-width when an override creates the reset button.
         const auto picker=sprite_field(*type,field);
         const bool numeric_field=!field.choice_count && (field.type==sdk::FieldType::Float || field.type==sdk::FieldType::Int32 || field.type==sdk::FieldType::UInt32);
         const bool vfx_asset=(std::string_view(type->name)=="ParticleEmitter2D" || std::string_view(type->name)=="Vfx2D") && std::string_view(field.name)=="asset";
