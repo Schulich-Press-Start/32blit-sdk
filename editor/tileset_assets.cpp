@@ -1,9 +1,12 @@
 #include "tileset_assets.hpp"
 #include "asset_folders.hpp"
+#include "project_file_publication.hpp"
+#include "asset_path_ui.hpp"
 #include "frame_timing_controls.hpp"
 #include "windows_png_picker.hpp"
 
 #include "toolbar.hpp"
+#include "numeric_field.hpp"
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -360,7 +363,7 @@ namespace editor {
     }
     if(!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
     if(ImGui::BeginTabBar("Tileset assets", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
-      if(ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing)) {
+      if(trailing_add_tab_button("Import a tileset from PNG")) {
         import_source_ = import_descriptor_ = import_image_ = {};
         import_tile_size_ = blit::default_tile_size;
         import_error_.clear();
@@ -395,29 +398,9 @@ namespace editor {
             if(ImGui::InputTextMultiline("##Native descriptor",&tab.native_source,ImGui::GetContentRegionAvail(),ImGuiInputTextFlags_AllowTabInput)) {tab.dirty=tab.native_source!=tab.original;tab.error.clear();}
           } else if(tab.loaded) {
             if(!tab.error.empty()) ImGui::TextWrapped("%s", tab.error.c_str());
-            ImVec2 split_available=ImGui::GetContentRegionAvail();
-            const float side_by_side_min_width=ImGui::GetFrameHeight()*24.0f;
-            const auto axis=split_available.x>=side_by_side_min_width && split_available.x>=split_available.y*1.15f?SplitAxis::Columns:SplitAxis::Rows;
-            auto &ratio=axis==SplitAxis::Columns?tab.horizontal_split:tab.vertical_split;
-            const auto spacing=ImGui::GetStyle().ItemSpacing;
-            if(axis==SplitAxis::Columns) split_available.x=std::max(0.0f,split_available.x-2.0f*spacing.x);
-            else split_available.y=std::max(0.0f,split_available.y-2.0f*spacing.y);
-            const float extent=axis==SplitAxis::Columns?split_available.x:split_available.y;
-            const float gap=std::max(6.0f,ImGui::GetFrameHeight()*.28f);
-            const float minimum=std::min(extent*.4f,ImGui::GetFrameHeight()*6.0f);
-            const auto split=split_panel_layout(split_available,axis,gap,ratio,minimum,minimum);
-            const ImVec2 atlas_size=axis==SplitAxis::Columns?ImVec2(split.first,split_available.y):ImVec2(split_available.x,split.first);
-            if(ImGui::BeginChild("Atlas",atlas_size)) draw_tiles(tab,path==map_tab_,map);
-            ImGui::EndChild();
-            if(axis==SplitAxis::Columns) ImGui::SameLine();
-            split_panel_handle("##tileset_splitter",split,ratio);
-            if(axis==SplitAxis::Columns) ImGui::SameLine();
-            const ImVec2 properties_size=axis==SplitAxis::Columns?ImVec2(split.second,split_available.y):ImVec2(split_available.x,split.second);
-            if(ImGui::BeginChild("Properties",properties_size)) {
-              draw_properties(tab);
-              draw_terrains(tab,path==map_tab_,map);
-            }
-            ImGui::EndChild();
+            split_pane(tab.split,SplitOptions{"##tileset_splitter","Atlas","Properties",ImGui::GetFrameHeight()*6.0f,ImGui::GetFrameHeight()*6.0f},
+                       [&] {draw_tiles(tab,path==map_tab_,map);},
+                       [&] {draw_properties(tab);draw_terrains(tab,path==map_tab_,map);});
           } else {
             if(ImGui::Button("Reload")) load(path, tab);
             if(!tab.error.empty()) ImGui::TextWrapped("%s", tab.error.c_str());
@@ -433,7 +416,7 @@ namespace editor {
       }
       ImGui::EndTabBar();
     }
-    if(tabs_.empty()) ImGui::TextDisabled("Open a tileset from Project Files or use + to import one.");
+    if(tabs_.empty()) ImGui::TextDisabled("No tileset open. Use + above to import one, or open a tileset from Project Files.");
     if(refresh_pending_ && refresh_files) {
       refresh_pending_ = false;
       refresh_files();
@@ -467,8 +450,9 @@ namespace editor {
     const int fitted = std::clamp(int(available / (columns * cell)), readable, 8);
     int zoom = tab.palette_zoom ? tab.palette_zoom : fitted;
     same_line_if_fits("Zoom 8x");
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
-    if(ImGui::SliderInt("##zoom", &zoom, 1, 8, "Zoom %dx")) tab.palette_zoom = zoom;
+    ImGui::TextUnformatted("Zoom");ImGui::SameLine();
+    int zoom_next = zoom;
+    if(numeric_edit<int>("##zoom",sdk::FieldType::Int32,zoom,zoom_next,ImGui::GetFontSize()*4,1.0f,1,8,true,true)) tab.palette_zoom = zoom_next;
     ImGui::SetItemTooltip("Atlas zoom. Ctrl+wheel over the atlas also zooms.");
     const bool has_terrain = tab.terrain_set >= 0 && tab.terrain_set < int(tab.descriptor.terrains.size());
     if(has_terrain) {
@@ -652,12 +636,15 @@ namespace editor {
 
   void TilesetAssets::draw_properties(Tab &tab) {
     ImGui::Text("Tile %d properties", tab.selected_tile);
-    ImGui::SameLine();
+    toolbar_next(tab.descriptor.image.c_str());
+    ImGui::TextDisabled("Image: %s",tab.descriptor.image.c_str());
+    ImGui::SetItemTooltip("Project-relative source image");
+    toolbar_next("Settings");
     if(compact_button("Settings")) ImGui::OpenPopup("Tileset Settings");
     ImGui::SetItemTooltip("Tileset Settings");
     if(ImGui::BeginPopup("Tileset Settings")) {
-      ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
-      if(ImGui::InputInt("Tile size (px)", &tab.tile_size_draft, 0)) {
+      ImGui::TextUnformatted("Tile size (px)");ImGui::SameLine();
+      if(numeric_edit<int>("##Tile size",sdk::FieldType::Int32,tab.tile_size_draft,tab.tile_size_draft,ImGui::GetFontSize()*6,1.0f,1)) {
         tab.dirty = true;
         tab.error.clear();
       }
@@ -722,8 +709,6 @@ namespace editor {
       ImGui::EndPopup();
     }
     draw_animation(tab);
-    ImGui::Separator();
-    ImGui::TextWrapped("Image: %s", tab.descriptor.image.c_str());
   }
 
   void TilesetAssets::draw_terrains(Tab &tab, bool matches_map, const MapBrush &map) {
@@ -835,7 +820,7 @@ namespace editor {
       unsigned rgb = 0;
       std::sscanf(color.color.c_str(), "#%x", &rgb);
       float tint[] = {float((rgb >> 16) & 255) / 255, float((rgb >> 8) & 255) / 255, float(rgb & 255) / 255};
-      if(ImGui::ColorEdit3("Terrain color", tint, ImGuiColorEditFlags_NoInputs)) {
+      if(color_edit_button("Terrain color", tint)) {
         char hex[8];
         std::snprintf(hex, sizeof(hex), "#%02x%02x%02x", int(tint[0] * 255 + .5f), int(tint[1] * 255 + .5f), int(tint[2] * 255 + .5f));
         color.color = hex;
@@ -843,9 +828,8 @@ namespace editor {
       }
       int representative = color.cell;
       ImGui::TextUnformatted("Representative tile");
-      ImGui::SetNextItemWidth(-FLT_MIN);
-      if(ImGui::InputInt("##terrain representative", &representative, 0, 0)) {
-        color.cell = static_cast<blit::TileRef>(std::clamp(representative, 0, tile_count(tab.preview, tab.descriptor.tile_size)));
+      if(numeric_edit<int>("##terrain representative",sdk::FieldType::Int32,representative,representative,-1.0f,1.0f,0,tile_count(tab.preview, tab.descriptor.tile_size))) {
+        color.cell = static_cast<blit::TileRef>(representative);
         changed();
       }
       ImGui::SetItemTooltip("One-based atlas tile ID; 0 means no representative image. This does not assign transition tags.");
@@ -1053,9 +1037,9 @@ namespace editor {
     ImGui::PushID(static_cast<int>(selection));
     auto &frame = frames[selection];
     int cell = frame.cell;
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7);
-    if(ImGui::InputInt("Frame tile ID", &cell)) {
-      frame.cell = static_cast<blit::TileRef>(std::clamp(cell, 1, count));
+    ImGui::TextUnformatted("Frame tile ID");ImGui::SameLine();
+    if(numeric_edit<int>("##Frame tile ID",sdk::FieldType::Int32,cell,cell,ImGui::GetFontSize()*7,1.0f,1,count)) {
+      frame.cell = static_cast<blit::TileRef>(cell);
       changed();
     }
     unsigned duration = frame.duration_ms;
@@ -1093,15 +1077,17 @@ namespace editor {
 
   void TilesetAssets::choose_png(std::string path) {
     const auto source = fs::u8path(path);
-    auto descriptor = fs::path("assets/tileset") / source.filename();
-    descriptor.replace_extension(descriptor_suffix);
+    const auto descriptor = suggested_project_file_path(root_, fs::path("assets/tileset"), source.stem().u8string(), descriptor_suffix);
     import_source_ = std::move(path);
-    import_descriptor_ = descriptor.generic_u8string();
+    import_descriptor_ = project_file_input_name(descriptor, descriptor_suffix);
     import_image_.clear();
+    if(source.is_absolute())
+      import_image_ = suggested_project_file_path(root_, descriptor.parent_path(), source.stem().u8string(), source.extension().u8string()).generic_u8string();
     import_error_.clear();
   }
 
   void TilesetAssets::draw_import() {
+    if(ImGui::IsPopupOpen("Import Tileset PNG")) center_creation_popup();
     if(!ImGui::BeginPopupModal("Import Tileset PNG", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     if(ImGui::BeginCombo("Project PNG", import_source_.empty() ? "Choose an image" : import_source_.c_str())) {
       if(project_pngs_.empty()) ImGui::TextDisabled("No PNGs in this project.");
@@ -1116,14 +1102,12 @@ namespace editor {
       } catch(const std::exception &error) { import_error_ = error.what(); }
     }
 #elif !defined(__EMSCRIPTEN__)
-    if(ImGui::InputText("External PNG path (optional)", &import_source_)) {
-      auto descriptor = fs::path("assets/tileset") / fs::u8path(import_source_).filename();
-      if(!descriptor.empty()) descriptor.replace_extension(descriptor_suffix);
-      import_descriptor_ = descriptor.generic_u8string();
-    }
+    if(ImGui::InputText("External PNG path (optional)", &import_source_)) choose_png(import_source_);
 #endif
-    ImGui::InputText("Tileset file", &import_descriptor_);
-    ImGui::InputInt("Tile size (px)", &import_tile_size_, 0);
+    input_asset_path("Name and path", import_descriptor_, ImGui::IsWindowAppearing() && !import_descriptor_.empty());
+    ImGui::SetItemTooltip("Project-relative folder and name. .tileset.json is added automatically.");
+    ImGui::TextUnformatted("Tile size (px)");ImGui::SameLine();
+    numeric_edit<int>("##Import tile size",sdk::FieldType::Int32,import_tile_size_,import_tile_size_,-1.0f,1.0f,1);
     if(fs::u8path(import_source_).is_absolute())
       ImGui::InputTextWithHint("Project PNG copy path", "Defaults to beside the tileset", &import_image_);
     ImGui::BeginDisabled(import_source_.empty() || import_descriptor_.empty());
@@ -1142,7 +1126,7 @@ namespace editor {
 
   void TilesetAssets::import_png() {
     if(root_.empty()) throw std::runtime_error("Open a project before importing a tileset.");
-    const auto name = descriptor_path(import_descriptor_);
+    const auto name = descriptor_path(project_file_with_suffix(fs::u8path(import_descriptor_), descriptor_suffix).generic_u8string());
     if(const auto tab = tabs_.find(name); tab != tabs_.end() && tab->second.dirty)
       throw std::runtime_error("This descriptor has unsaved edits in an open tab.");
     const auto descriptor = fs::u8path(name);
@@ -1154,7 +1138,8 @@ namespace editor {
     const auto source = fs::u8path(import_source_);
     const bool copy = source.is_absolute();
     if(!copy && !import_image_.empty()) throw std::runtime_error("A PNG copy path is only used with an absolute source path.");
-    const auto image = copy ? (!import_image_.empty() ? relative_path(import_image_) : descriptor.parent_path() / source.filename())
+    const auto image = copy ? (!import_image_.empty() ? relative_path(import_image_) :
+                              suggested_project_file_path(root_, descriptor.parent_path(), source.stem().u8string(), source.extension().u8string()))
                             : relative_path(import_source_);
     const auto image_path = project_path(root_, image);
     if(!is_png(image)) throw std::runtime_error("The tileset image path must end with .png.");

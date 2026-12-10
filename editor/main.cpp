@@ -12,12 +12,14 @@
 #include "asset_folders.hpp"
 #include "project.hpp"
 #include "project_file_publication.hpp"
+#include "asset_path_ui.hpp"
 #include "documents.hpp"
 #include "scene_preview.hpp"
 #include "sprite_assets.hpp"
 #include "tabs.hpp"
 #include "tileset_assets.hpp"
 #include "toolbar.hpp"
+#include "numeric_field.hpp"
 #include "ui_preview.hpp"
 
 #include <SDL.h>
@@ -43,6 +45,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <system_error>
 #include <vector>
 
 namespace editor {
@@ -90,9 +93,9 @@ namespace editor {
 
     class Workspace {
     public:
-      enum PanelId { Viewport2DPanel,
+      enum PanelId { SceneViewportPanel,
 #ifndef __EMSCRIPTEN__
-                     Viewport3DPanel, MeshesPanel,
+                     MeshesPanel,
 #endif
                      SpritesPanel, DocumentPanel, UiPanel, AudioPanel, VfxPanel, ImagesPanel, FontsPanel,
                      EntitiesPanel, PrefabsPanel, LayersPanel,
@@ -107,7 +110,7 @@ namespace editor {
       PanelId focused_panel() const { return focused_panel_; }
       bool primary_view() const {
 #ifndef __EMSCRIPTEN__
-        return active_main_ == Viewport3DPanel || active_main_ == MeshesPanel;
+        return active_main_ == SceneViewportPanel || active_main_ == MeshesPanel;
 #else
         return false;
 #endif
@@ -219,8 +222,7 @@ namespace editor {
               ImGui::EndTabItem();
             }
           }
-          const bool add = ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing);
-          ImGui::SetItemTooltip("Open or move a panel into this dock");
+          const bool add = trailing_add_tab_button("Open or move a panel into this dock");
           // Keep the visual order after adding tabs; only a committed drop reorders them.
           bar->TabsAddedNew = false;
           ImGui::EndTabBar();
@@ -270,9 +272,9 @@ namespace editor {
         ImGui::PopID();
       }
       struct Panel { const char *name; Region region; bool open = true, select = false; };
-      Panel panels_[PanelCount] = {{"2D Viewport", Main},
+      Panel panels_[PanelCount] = {{"Scene Viewport", Main},
 #ifndef __EMSCRIPTEN__
-                                   {"3D Viewport", Main, false}, {"Meshes", Main, false},
+                                   {"Meshes", Main, false},
 #endif
                                    {"Sprites", Main}, {"Documents", Main}, {"UI", Main}, {"Audio", Main},
                                    {"VFX", Main},
@@ -288,10 +290,10 @@ namespace editor {
                                    {"Tools", Bottom},
 #endif
                                   };
-      PanelId focused_panel_ = Viewport2DPanel;
+      PanelId focused_panel_ = SceneViewportPanel;
       std::optional<PanelId> focus_request_;
       float top_ratio_ = .64f, left_ratio_ = .66f;
-      PanelId active_main_ = Viewport2DPanel;
+      PanelId active_main_ = SceneViewportPanel;
       bool primary_right_ = true, primary_bottom_ = false;
       bool secondary_right_=true,secondary_bottom_=false;
       float primary_top_ratio_ = .82f, primary_left_ratio_ = .75f;
@@ -388,11 +390,7 @@ namespace editor {
       using PanelId = Workspace::PanelId;
 
       ScenePreview *scene_context() const {
-        bool visible = workspace_.is_open(Workspace::Viewport2DPanel);
-#ifndef __EMSCRIPTEN__
-        visible = visible || workspace_.is_open(Workspace::Viewport3DPanel);
-#endif
-        return visible ? active_scene_ : nullptr;
+        return workspace_.is_open(Workspace::SceneViewportPanel) ? active_scene_ : nullptr;
       }
 
       void draw_panel(PanelId index) {
@@ -403,9 +401,8 @@ namespace editor {
         }
 #endif
         switch(index) {
-          case Workspace::Viewport2DPanel: draw_scenes(); break;
+          case Workspace::SceneViewportPanel: draw_scenes(); break;
 #ifndef __EMSCRIPTEN__
-          case Workspace::Viewport3DPanel: draw_scenes(true); break;
           case Workspace::MeshesPanel: draw_meshes(); break;
 #endif
           case Workspace::DocumentPanel: documents_.draw(Documents::Text); break;
@@ -448,11 +445,7 @@ namespace editor {
               else ImGui::TextDisabled("Open a scene to edit entities or prefabs.");
               ImGui::PopID();
               if(scene->take_reveal_request()) {
-#ifndef __EMSCRIPTEN__
-                workspace_.show(scene->three_d()?Workspace::Viewport3DPanel:Workspace::Viewport2DPanel,true);
-#else
-                workspace_.show(Workspace::Viewport2DPanel,true);
-#endif
+                workspace_.show(Workspace::SceneViewportPanel,true);
                 active_scene_=scene;focus_scene_=true;
               }
             } else ImGui::TextDisabled("No scene open.");
@@ -496,11 +489,7 @@ namespace editor {
         } else active_scene_ = existing->get();
         focus_scene_ = true;
         active_scene_->prepare_scene(project_);
-#ifndef __EMSCRIPTEN__
-        workspace_.show(active_scene_->three_d() ? Workspace::Viewport3DPanel : Workspace::Viewport2DPanel);
-#else
-        workspace_.show(Workspace::Viewport2DPanel);
-#endif
+        workspace_.show(Workspace::SceneViewportPanel);
       }
 
       void route_file_request() {
@@ -550,8 +539,7 @@ namespace editor {
       }
 
       void create_viewport_asset() {
-        auto relative = fs::u8path(new_asset_path_).lexically_normal();
-        if(!relative.has_extension()) relative += new_map_ ? ".map" : ".scene";
+        auto relative = project_file_with_suffix(fs::u8path(new_asset_path_), new_map_ ? ".map" : ".scene").lexically_normal();
         if(relative.extension() != (new_map_ ? ".map" : ".scene") || relative.stem().empty())
           throw std::runtime_error(new_map_ ? "Use a .map filename." : "Use a .scene filename.");
         const auto dest = new_project_file(project_.root(), relative);
@@ -598,28 +586,42 @@ namespace editor {
           ImGui::EndPopup();
         }
         if(create) {
-          new_asset_path_.clear();
           new_asset_error_.clear();
           new_tileset_.clear();
           if(new_map_) {
             documents_.refresh_files();
             new_tilesets_ = documents_.tilesets();
             if(new_tilesets_.size() == 1) new_tileset_ = new_tilesets_.front();
+            const auto suggest_map_path = [&](const fs::path &directory, std::string_view stem) {
+              const auto sidecar_exists = [&](const fs::path &candidate) {
+                auto sidecar = project_.root() / candidate;
+                sidecar += ".json";
+                std::error_code error;
+                const auto status = fs::symlink_status(sidecar, error);
+                if(error == std::errc::no_such_file_or_directory) return false;
+                if(error) throw std::system_error(error, "Cannot inspect map metadata path");
+                return status.type() != fs::file_type::not_found;
+              };
+              return project_file_input_name(suggested_project_file_path(project_.root(), directory, stem, ".map", sidecar_exists), ".map");
+            };
             if(active_scene_ && !active_scene_->map_only()) {
-              auto sibling = fs::u8path(active_scene_->path());
-              sibling.replace_extension(".map");
-              std::error_code error;
-              if(!fs::exists(project_.root() / sibling, error) && !error) new_asset_path_ = sibling.generic_u8string();
-            }
+              const auto sibling = fs::u8path(active_scene_->path());
+              new_asset_path_ = suggest_map_path(sibling.parent_path(), sibling.stem().u8string());
+            } else new_asset_path_ = suggest_map_path(fs::path("scenes"), "level");
+          } else {
+            new_asset_path_ = project_file_input_name(
+              suggested_project_file_path(project_.root(), fs::path("scenes"), "level", ".scene"), ".scene");
           }
           ImGui::OpenPopup("Create viewport file");
         }
+        if(ImGui::IsPopupOpen("Create viewport file")) center_creation_popup();
         if(ImGui::BeginPopupModal("Create viewport file", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
           ImGui::SeparatorText(new_map_ ? "New Tilemap" : new_scene_3d_ ? "New 3D Scene" : "New 2D Scene");
-          if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-          const bool enter=ImGui::InputTextWithHint("Path", new_map_ ? "scenes/level.map" : "scenes/level.scene", &new_asset_path_,ImGuiInputTextFlags_EnterReturnsTrue);
+          const bool enter=input_asset_path("Name and path", new_asset_path_, ImGui::IsWindowAppearing(), ImGuiInputTextFlags_EnterReturnsTrue);
+          ImGui::SetItemTooltip("Project-relative folder and name. The scene or map extension is added automatically.");
           if(new_map_) {
-            ImGui::InputInt2("Width / Height (cells)", new_cells_);
+            ImGui::TextUnformatted("Width / Height (cells)");
+            numeric_pair<int>("##New cells width","##New cells height",sdk::FieldType::Int32,new_cells_,1.0f,1);
             if(ImGui::BeginCombo("Tileset", new_tileset_.empty() ? "Choose a tileset" : new_tileset_.c_str())) {
               for(const auto &path : new_tilesets_)
                 if(ImGui::Selectable(path.c_str(), new_tileset_ == path)) new_tileset_ = path;
@@ -642,21 +644,20 @@ namespace editor {
 
       void draw_new_ui_layout(bool show) {
         if(show) {
-          new_ui_path_ = "assets/ui/menu.ui.json";
+          new_ui_path_ = project_file_input_name(suggested_project_file_path(project_.root(), fs::path("assets/ui"), "menu", ".ui.json"), ".ui.json");
           new_ui_error_.clear();
           ImGui::OpenPopup("New UI Layout");
         }
+        if(ImGui::IsPopupOpen("New UI Layout")) center_creation_popup();
         if(!ImGui::BeginPopupModal("New UI Layout", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-        if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        const bool enter = ImGui::InputText("Path", &new_ui_path_, ImGuiInputTextFlags_EnterReturnsTrue);
-        ImGui::TextDisabled("Create a .ui.json file in an existing project folder.");
+        const bool enter = input_asset_path("Name and path", new_ui_path_, ImGui::IsWindowAppearing(), ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SetItemTooltip("Project-relative folder and name. .ui.json is added automatically.");
         ImGui::BeginDisabled(new_ui_path_.empty());
         if((ImGui::Button("Create") || enter) && !new_ui_path_.empty()) {
           try {
             if(new_ui_path_.find('\0') != new_ui_path_.npos || new_ui_path_.find(':') != new_ui_path_.npos)
               throw std::runtime_error("Enter a project-relative file path.");
-            auto relative = fs::u8path(new_ui_path_).lexically_normal();
-            if(!relative.filename().empty() && !relative.has_extension()) relative += ".ui.json";
+            auto relative = project_file_with_suffix(fs::u8path(new_ui_path_), ".ui.json").lexically_normal();
             if(!is_ui_layout(relative.filename().u8string())) throw std::runtime_error("Use a .ui.json filename.");
             if(relative.parent_path() == "assets/ui") ensure_asset_folder(project_.root(), relative.parent_path());
             const auto dest = new_project_file(project_.root(), relative);
@@ -678,24 +679,12 @@ namespace editor {
         ImGui::EndPopup();
       }
 
-      void draw_scenes([[maybe_unused]] bool three_d = false) {
-        const auto matches_view = [&](const ScenePreview &view) {
-#ifdef __EMSCRIPTEN__
-          (void)view;
-          return true;
-#else
-          return view.three_d() == three_d;
-#endif
-        };
-        if(active_scene_ && !matches_view(*active_scene_)) active_scene_ = nullptr;
-        if(!active_scene_) for(const auto &scene : scenes_) {
-          if(matches_view(*scene)) { active_scene_ = scene.get(); focus_scene_ = true; break; }
-        }
+      void draw_scenes() {
+        if(!active_scene_ && !scenes_.empty()) {active_scene_=scenes_.front().get();focus_scene_=true;}
         ScenePreview *closed = nullptr;
         bool add = false;
         if(ImGui::BeginTabBar("viewport files", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
           for(const auto &scene : scenes_) {
-            if(!matches_view(*scene)) continue;
             ImGuiTabItemFlags flags = scene->dirty() ? ImGuiTabItemFlags_UnsavedDocument : ImGuiTabItemFlags_None;
             if(focus_scene_ && scene.get() == active_scene_) flags |= ImGuiTabItemFlags_SetSelected;
             bool open = true;
@@ -713,8 +702,7 @@ namespace editor {
             }
           }
           if(project_.loaded()) {
-            add = ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing);
-            ImGui::SetItemTooltip("Create a scene or tilemap");
+            add = trailing_add_tab_button("Create a scene or tilemap");
           }
           ImGui::EndTabBar();
         }
@@ -725,13 +713,13 @@ namespace editor {
             ImGui::TextWrapped("Closing %s would lose:",pending_close_->path().c_str());
             if(pending_close_->dirty(false)) ImGui::BulletText("Scene: %s",pending_close_->file_path(false).c_str());
             if(loses_map(*pending_close_)) {
-              if(pending_close_->native_map_dirty() || pending_close_->pending_map_draft()) ImGui::BulletText("Map: %s",pending_close_->file_path(true).c_str());
+              if(pending_close_->native_map_dirty()) ImGui::BulletText("Map: %s",pending_close_->file_path(true).c_str());
               if(pending_close_->map_sidecar_dirty()) ImGui::BulletText("Map sidecar: %s.json",pending_close_->file_path(true).c_str());
             }
             if(pending_close_->pending_drafts()) ImGui::BulletText("%zu unapplied inspector edits",pending_close_->pending_drafts());
-            if(ImGui::Button(pending_close_->pending_drafts()||(loses_map(*pending_close_)&&pending_close_->pending_map_draft())?"Apply, Save and Close":"Save and Close")) {
+            if(ImGui::Button(pending_close_->pending_drafts()?"Apply, Save and Close":"Save and Close")) {
               const bool scene_ready=pending_close_->apply_drafts();
-              if(scene_ready && (!loses_map(*pending_close_) || pending_close_->apply_map_draft())) {
+              if(scene_ready) {
                 pending_close_->save_file(project_,false);
                 if(loses_map(*pending_close_)) pending_close_->save_file(project_,true);
                 if(!pending_close_->dirty(false) && !loses_map(*pending_close_)) {closed=std::exchange(pending_close_,nullptr);ImGui::CloseCurrentPopup();}
@@ -753,30 +741,20 @@ namespace editor {
         if(closed) {
           if(closed == active_scene_) active_scene_ = nullptr;
           scenes_.erase(std::find_if(scenes_.begin(), scenes_.end(), [=](const auto &scene) { return scene.get() == closed; }));
-          if(!active_scene_ && !scenes_.empty()) {
-            const auto next = std::find_if(scenes_.begin(), scenes_.end(), [&](const auto &view) { return matches_view(*view); });
-            if(next != scenes_.end()) active_scene_ = next->get();
-            focus_scene_ = true;
-          }
+          if(!active_scene_ && !scenes_.empty()) active_scene_=scenes_.front().get();
+          focus_scene_ = true;
         }
         if(active_scene_) {
           ImGui::PushID(active_scene_->path().c_str());
           active_scene_->draw_viewport(project_, frame_key_, pan_key_);
           ImGui::PopID();
-#ifndef __EMSCRIPTEN__
-          if(active_scene_->three_d() != three_d)
-            workspace_.show(active_scene_->three_d() ? Workspace::Viewport3DPanel : Workspace::Viewport2DPanel, true);
-#endif
-        } else ImGui::TextDisabled("Open a scene or tilemap from Project Files, or create one with +.");
+        } else ImGui::TextDisabled("Open a scene or tilemap from Project Files, or use + above to create one.");
       }
 
 #ifndef __EMSCRIPTEN__
       void draw_import_tiled() {
         if(show_tiled_import_) {ImGui::OpenPopup("Import Tiled map");show_tiled_import_=false;tiled_import_error_.clear();}
-        ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize()*38,0),ImGuiCond_Appearing);
-        const auto *viewport=ImGui::GetMainViewport();
-        ImGui::SetNextWindowSizeConstraints(ImVec2(0,0),ImVec2(viewport->WorkSize.x*.95f,viewport->WorkSize.y*.92f));
-        ImGui::SetNextWindowPos(viewport->GetWorkCenter(),ImGuiCond_Always,ImVec2(.5f,.5f));
+        if(ImGui::IsPopupOpen("Import Tiled map")) center_creation_popup(48.0f);
         if(!ImGui::BeginPopupModal("Import Tiled map",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
         ImGui::TextWrapped("One-way host conversion to SDK-native assets. Copy the Tiled source and all external dependencies into this project first. Existing authored or modified outputs are never overwritten.");
         ImGui::BeginDisabled(tiled_import_.active());
@@ -872,10 +850,7 @@ namespace editor {
         if(!scene) return nullptr;
         switch(workspace_.focused_panel()) {
           case Workspace::LayersPanel: map = true; return scene;
-          case Workspace::Viewport2DPanel: map = scene->map_only() || scene->paint_mode(); return scene;
-#ifndef __EMSCRIPTEN__
-          case Workspace::Viewport3DPanel: return scene;
-#endif
+          case Workspace::SceneViewportPanel: map = scene->map_only() || scene->paint_mode(); return scene;
           case Workspace::EntitiesPanel:
           case Workspace::PrefabsPanel: return scene->map_only() ? nullptr : scene;
           default: return nullptr;
@@ -1087,12 +1062,13 @@ namespace editor {
               ImGui::SetTooltip("Save or discard your edits and stop or disconnect the game before switching projects.");
 #endif
             if(ImGui::BeginMenu("New",project_.loaded())) {
-              if(ImGui::MenuItem("2D Scene...")) {new_viewport_kind_=0;workspace_.show(Workspace::Viewport2DPanel,true);}
+              if(ImGui::MenuItem("2D Scene...")) {new_viewport_kind_=0;workspace_.show(Workspace::SceneViewportPanel,true);}
 #ifndef __EMSCRIPTEN__
-              if(ImGui::MenuItem("3D Scene...")) {new_viewport_kind_=1;workspace_.show(Workspace::Viewport3DPanel,true);}
+              if(ImGui::MenuItem("3D Scene...")) {new_viewport_kind_=1;workspace_.show(Workspace::SceneViewportPanel,true);}
 #endif
-              if(ImGui::MenuItem("Tilemap...")) {new_viewport_kind_=2;workspace_.show(Workspace::Viewport2DPanel,true);}
+              if(ImGui::MenuItem("Tilemap...")) {new_viewport_kind_=2;workspace_.show(Workspace::SceneViewportPanel,true);}
               new_ui=ImGui::MenuItem("UI layout...");
+              if(ImGui::MenuItem("Audio cue file...")) documents_.request_new_audio();
               if(ImGui::MenuItem("VFX / particles...")) documents_.request_new_vfx();
 #ifndef __EMSCRIPTEN__
               if(ImGui::MenuItem("Material...")) documents_.request_new_material();
@@ -1147,8 +1123,8 @@ namespace editor {
               ImGui::SetItemTooltip("The next Build & Run / Dev configures this size.\nPreview saved scene requires its matching generic player.");
               ImGui::Separator();
 #endif
-              ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5);
-              ImGui::InputInt("Render target (FPS)", &render_fps_draft_, 0, 0);
+              ImGui::TextUnformatted("Render target (FPS)");ImGui::SameLine();
+              numeric_edit<int>("##Render target FPS",sdk::FieldType::Int32,render_fps_draft_,render_fps_draft_,ImGui::GetFontSize()*5,1.0f,1,240);
               ImGui::SetItemTooltip("Target 1-240 FPS; actual rendering speed depends on the game and device.\nSimulation stays at 100 Hz.");
               ImGui::Checkbox("Motion interpolation", &motion_interpolation_draft_);
               ImGui::SetItemTooltip("Opt-in interpolation between fixed updates; no generated frames.\nDisabled by default.");
@@ -1291,7 +1267,8 @@ namespace editor {
           if(ImGui::Button("Close")) ImGui::CloseCurrentPopup();
           ImGui::EndPopup();
         }
-        draw_new_ui_layout(new_ui);
+        const bool ui_from_panel=documents_.take_new_ui_layout_request();
+        draw_new_ui_layout(new_ui || ui_from_panel);
         if(!ImGui::GetTopMostPopupModal()) {
           constexpr auto global = ImGuiInputFlags_RouteGlobal;
           if(can_save_all) save_all |= ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S, global);

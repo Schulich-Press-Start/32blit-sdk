@@ -1,7 +1,10 @@
  #include "asset_folders.hpp"
  #include "documents.hpp"
+#include "asset_path_ui.hpp"
+#include "project_file_publication.hpp"
  #include "tabs.hpp"
  #include "toolbar.hpp"
+#include "numeric_field.hpp"
 #ifndef __EMSCRIPTEN__
 #include "project_references.hpp"
 #include "scene_rename.hpp"
@@ -60,6 +63,22 @@ namespace editor {
         std::error_code error;
         fs::remove(path, error);
         throw std::runtime_error("Cannot write the font file.");
+      }
+    }
+
+    void create_audio_file(const fs::path &path) {
+      constexpr char source[] = "{}\n";
+#ifdef _WIN32
+      auto *out = _wfopen(path.c_str(), L"wbx");
+#else
+      auto *out = std::fopen(path.c_str(), "wbx");
+#endif
+      if(!out) throw std::runtime_error("Cannot create the audio cue file (it may already exist).");
+      const bool written = std::fwrite(source, 1, sizeof(source) - 1, out) == sizeof(source) - 1;
+      if(std::fclose(out) != 0 || !written) {
+        std::error_code error;
+        fs::remove(path, error);
+        throw std::runtime_error("Cannot write the audio cue file.");
       }
     }
 
@@ -835,15 +854,8 @@ namespace editor {
     if(root_.empty()) { ImGui::TextDisabled("Open the editor with --project to browse scene and source files."); return; }
     auto &state = panels_[panel];
     const auto in_panel = [panel](const Tab &tab) { return tab.panel == panel; };
-    if(panel == Vfx && compact_button("New VFX...")) request_new_vfx();
-    if(panel == Fonts && compact_button("Import Font...")) request_import_font();
-    if(std::none_of(tabs_.begin(), tabs_.end(), in_panel))
-      ImGui::TextDisabled("%s", panel == UI ? "Open a .ui.json file or choose File > New UI Layout."
-                               : panel == Audio ? "Open an .audio.json cue file from Project Files or the File menu."
-                               : panel == Vfx ? "Create an effect or open a .vfx.json file from Project Files or the File menu."
-                               : panel == Images ? "Open a PNG from Project Files or the File menu."
-                               : panel == Fonts ? "Import a bitmap font or open a .font from Project Files or the File menu."
-                                                : "Open a file from Project Files or the File menu.");
+    const bool create_panel = panel == Vfx || panel == Audio || panel == UI || panel == Fonts;
+    const bool has_tabs = std::any_of(tabs_.begin(), tabs_.end(), [&](const Tab &tab) { return tab.open && in_panel(tab); });
     const auto failed = std::find_if(tabs_.begin(), tabs_.end(), [&](const Tab &tab) {
       return in_panel(tab) && tab.path != state.active && !tab.save_error.empty();
     });
@@ -863,21 +875,56 @@ namespace editor {
             if(tab.path == state.active) state.select = false;
             else if(!state.select) state.active = tab.path;
             if(tab.font || tab.image.texture) {
-              ImGui::TextDisabled("%s  |  Read-only", tab.path.c_str());
+            if(tab.font) {
+              ImGui::TextDisabled("%s  |  Read-only",tab.path.c_str());
               ImGui::Separator();
-              if(tab.font) tab.font->draw(renderer_, root_, tab.path);
-              else {
-                ImGui::TextDisabled("%d x %d px", tab.image.width, tab.image.height);
-                const float scale = std::min(1.0f, ImGui::GetContentRegionAvail().x / tab.image.width);
-                if(scale > 0) ImGui::Image(reinterpret_cast<ImTextureID>(tab.image.texture.get()),
-                                          {tab.image.width * scale, tab.image.height * scale});
+              tab.font->draw(renderer_,root_,tab.path);
+            } else {
+              ImGui::TextDisabled("%s  |  %d × %d px  |  Read-only",tab.path.c_str(),tab.image.width,tab.image.height);
+              const float image_fit_width=std::max(1.0f,ImGui::GetContentRegionAvail().x);
+              const float image_fit_height=std::max(1.0f,ImGui::GetContentRegionAvail().y-ImGui::GetFrameHeightWithSpacing());
+              const float fit_scale=std::min({1.0f,image_fit_width/tab.image.width,image_fit_height/tab.image.height});
+              if(compact_button("Fit")) tab.image_fit=true;
+              ImGui::SetItemTooltip("Fit the whole image in the panel.");
+              toolbar_next("1:1");
+              if(compact_button("1:1")) {tab.image_fit=false;tab.image_zoom=1.0f;}
+              ImGui::SetItemTooltip("Show one image pixel per screen pixel.");
+              toolbar_next("-");
+              if(compact_button("-")) {tab.image_zoom=std::max(.125f,(tab.image_fit?fit_scale:tab.image_zoom)/1.25f);tab.image_fit=false;}
+              toolbar_next("+");
+              if(compact_button("+")) {tab.image_zoom=std::min(16.0f,(tab.image_fit?fit_scale:tab.image_zoom)*1.25f);tab.image_fit=false;}
+              ImGui::SameLine();
+              ImGui::TextDisabled("%d%%",int(std::lround((tab.image_fit?fit_scale:tab.image_zoom)*100.0f)));
+              if(ImGui::BeginChild("Image preview",ImVec2(0,0),false,ImGuiWindowFlags_HorizontalScrollbar)) {
+                const ImVec2 available=ImGui::GetContentRegionAvail();
+                const float scale=tab.image_fit?std::min({1.0f,std::max(1.0f,available.x)/tab.image.width,
+                                                          std::max(1.0f,available.y)/tab.image.height}):tab.image_zoom;
+                const ImVec2 size{tab.image.width*scale,tab.image.height*scale};
+                const ImVec2 cursor=ImGui::GetCursorPos();
+                ImGui::SetCursorPos({cursor.x+std::max(0.0f,(available.x-size.x)*.5f),
+                                     cursor.y+std::max(0.0f,(available.y-size.y)*.5f)});
+                ImGui::Image(reinterpret_cast<ImTextureID>(tab.image.texture.get()),size);
               }
-            } else draw_document(tab);
+              ImGui::EndChild();
+            }
+          } else draw_document(tab);
           }
           ImGui::EndTabItem();
         }
       }
+      if(create_panel && trailing_add_tab_button(panel == UI ? "Create a UI layout" : panel == Audio ? "Create an audio cue file" : panel == Vfx ? "Create a VFX effect" : "Import a bitmap font")) {
+        if(panel == UI) ui_create_requested_ = true;
+        else if(panel == Audio) request_new_audio();
+        else if(panel == Vfx) request_new_vfx();
+        else request_import_font();
+      }
       ImGui::EndTabBar();
+    }
+    if(!has_tabs) {
+      if(create_panel) ImGui::TextDisabled("No %s open. Use + above to create one, or open a file from Project Files.",
+          panel == UI ? "UI layout" : panel == Audio ? "audio cue file" : panel == Vfx ? "VFX effect" : "bitmap font");
+      else ImGui::TextDisabled("%s", panel == Images ? "Open a PNG from Project Files or the File menu."
+                           : "Open a file from Project Files or the File menu.");
     }
   }
 
@@ -898,6 +945,7 @@ namespace editor {
     erase_closed_tabs();
     draw_close_prompt();
     for(auto &tab : tabs_) if(tab.vfx) tab.vfx->finish_frame();
+    draw_new_audio();
     draw_new_vfx();
     draw_import_font();
 #ifndef __EMSCRIPTEN__
@@ -923,28 +971,67 @@ namespace editor {
     if(vfx_create_requested_) {
       vfx_create_requested_ = false;
       vfx_create_error_.clear();
-      vfx_create_path_ = "assets/vfx/effect.vfx.json";
+      vfx_create_path_ = project_file_input_name(suggested_project_file_path(root_, fs::path("assets/vfx"), "effect", ".vfx.json"), ".vfx.json");
       ImGui::OpenPopup(title);
     }
+    if(ImGui::IsPopupOpen(title)) center_creation_popup();
     if(!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    const bool enter = ImGui::InputText("Path", &vfx_create_path_, ImGuiInputTextFlags_EnterReturnsTrue);
-    ImGui::TextDisabled("A project-relative .vfx.json path in an existing folder.");
+    const bool enter = input_asset_path("Name and path", vfx_create_path_, ImGui::IsWindowAppearing(), ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SetItemTooltip("Project-relative folder and name. .vfx.json is added automatically.");
     if(ImGui::Button("Create") || enter) {
       try {
-        if(!is_vfx_project_path(vfx_create_path_)) throw std::runtime_error("Use a project-relative .vfx.json path.");
-        const auto relative = fs::u8path(vfx_create_path_);
+        const auto relative = project_file_with_suffix(fs::u8path(vfx_create_path_), ".vfx.json");
+        const auto key = relative.generic_u8string();
+        if(!is_vfx_project_path(key)) throw std::runtime_error("Use a project-relative .vfx.json path.");
         if(relative.parent_path() == "assets/vfx") ensure_asset_folder(root_, relative.parent_path());
         if(!fs::is_directory(checked_entry(root_, relative.parent_path()))) throw std::runtime_error("Choose an existing project folder.");
         create_vfx_file(root_ / relative);
         refresh_files();
-        if(!open(vfx_create_path_)) throw std::runtime_error("The effect was created; open it from Project Files.");
+        if(!open(key)) throw std::runtime_error("The effect was created; open it from Project Files.");
         ImGui::CloseCurrentPopup();
       } catch(const std::exception &error) { vfx_create_error_ = error.what(); }
     }
     ImGui::SameLine();
     if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
     if(!vfx_create_error_.empty()) ImGui::TextWrapped("%s", vfx_create_error_.c_str());
+    ImGui::EndPopup();
+  }
+
+  void Documents::draw_new_audio() {
+    constexpr const char *title = "New Audio Cue File";
+    if(audio_create_requested_) {
+      audio_create_requested_ = false;
+      audio_create_error_.clear();
+      audio_create_path_ = project_file_input_name(suggested_project_file_path(root_, fs::path("assets/audio"), "cues", ".audio.json"), ".audio.json");
+      ImGui::OpenPopup(title);
+    }
+    if(ImGui::IsPopupOpen(title)) center_creation_popup();
+    if(!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
+    const bool enter=input_asset_path("Name and path",audio_create_path_,ImGui::IsWindowAppearing(),ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SetItemTooltip("Project-relative folder and name. .audio.json is added automatically.");
+    ImGui::TextDisabled("WAV paths stay project-relative.");
+    if(ImGui::Button("Create") || enter) {
+      try {
+        if(audio_create_path_.empty() || audio_create_path_.find_first_of(":\\\\")!=audio_create_path_.npos ||
+           std::any_of(audio_create_path_.begin(),audio_create_path_.end(),[](unsigned char c) {return c<32 || c==127;}))
+          throw std::runtime_error("Enter a project-relative audio path using /.");
+        auto relative=project_file_with_suffix(fs::u8path(audio_create_path_), ".audio.json").lexically_normal();
+        if(relative.has_root_path() || std::find(relative.begin(),relative.end(),"..")!=relative.end())
+          throw std::runtime_error("Audio files must stay inside the project.");
+        if(!is_audio_descriptor(relative.filename().u8string())) throw std::runtime_error("Use a .audio.json filename.");
+        if(relative.parent_path()=="assets/audio") ensure_asset_folder(root_,relative.parent_path());
+        if(!fs::is_directory(checked_entry(root_,relative.parent_path())))
+          throw std::runtime_error("Choose an existing project folder.");
+        create_audio_file(root_/relative);
+        const auto key=relative.generic_u8string();
+        refresh_files();
+        if(!open(key)) throw std::runtime_error("The audio cue file was created; open it from Project Files.");
+        ImGui::CloseCurrentPopup();
+      } catch(const std::exception &error) {audio_create_error_=error.what();}
+    }
+    ImGui::SameLine();
+    if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    if(!audio_create_error_.empty()) ImGui::TextWrapped("%s",audio_create_error_.c_str());
     ImGui::EndPopup();
   }
 
@@ -958,10 +1045,10 @@ namespace editor {
       draft.source_error.clear();
       try {
         const auto relative = fs::u8path(source);
-        auto filename = relative.filename();
-        filename.replace_extension(".font");
-        draft.output = (fs::path("assets/font") / filename).generic_u8string();
-        if(!sdk::is_project_font_path(draft.output) || !is_utf8_text(draft.output)) draft.output = "assets/font/font.font";
+        auto suggested = suggested_project_file_path(root_, fs::path("assets/font"), relative.filename().stem().u8string(), ".font");
+        if(!sdk::is_project_font_path(suggested.generic_u8string()) || !is_utf8_text(suggested.generic_u8string()))
+          suggested = suggested_project_file_path(root_, fs::path("assets/font"), "font", ".font");
+        draft.output = project_file_input_name(suggested, ".font");
         if(!fs::is_regular_file(checked_entry(root_, relative))) throw std::runtime_error("Choose a regular project PNG.");
         std::ifstream in(root_ / relative, std::ios::binary | std::ios::ate);
         draft.source_error = draft.sheet.image.decode(read_png_bytes(in));
@@ -975,6 +1062,7 @@ namespace editor {
       if(draft.pngs.size() == 1) choose_sheet(draft.pngs.front());
       ImGui::OpenPopup(title);
     }
+    if(ImGui::IsPopupOpen(title)) center_creation_popup(42.0f);
     if(!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     ImGui::PushItemWidth(ImGui::GetFontSize() * 24);
     if(ImGui::BeginCombo("PNG sheet", draft.source.empty() ? "Choose a project PNG" : draft.source.c_str())) {
@@ -989,13 +1077,19 @@ namespace editor {
     if(draft.pngs.empty()) ImGui::TextDisabled("Put a PNG sheet inside the project before importing.");
     ImGui::TextUnformatted("ASCII 32-127, left to right, then top to bottom.");
     ImGui::TextUnformatted("Transparent background; alpha of 128 or more becomes ink.");
-    bool changed = ImGui::InputInt2("Frame width / height", draft.sheet.frame);
-    changed |= ImGui::InputInt2("Sheet gap X / Y", draft.sheet.gap);
+    bool changed = false;
+    ImGui::TextUnformatted("Frame width / height");
+    changed |= numeric_pair<int>("##Font frame width","##Font frame height",sdk::FieldType::Int32,draft.sheet.frame,1.0f,1);
+    ImGui::TextUnformatted("Sheet gap X / Y");
+    changed |= numeric_pair<int>("##Font gap X","##Font gap Y",sdk::FieldType::Int32,draft.sheet.gap,1.0f,0);
     ImGui::SetItemTooltip("Pixels between frames. No outer margin.");
-    changed |= ImGui::InputInt("Glyph spacing", &draft.sheet.glyph_spacing);
+    ImGui::TextUnformatted("Glyph spacing");ImGui::SameLine();
+    changed |= numeric_edit<int>("##Font glyph spacing",sdk::FieldType::Int32,draft.sheet.glyph_spacing,draft.sheet.glyph_spacing,-1.0f,1.0f,0);
     ImGui::SetItemTooltip("Extra pixels after each glyph, added to the frame width.");
-    changed |= ImGui::InputInt("Line spacing", &draft.sheet.line_spacing);
-    changed |= ImGui::InputTextWithHint("Font file", "assets/font/name.font", &draft.output);
+    ImGui::TextUnformatted("Line spacing");ImGui::SameLine();
+    changed |= numeric_edit<int>("##Font line spacing",sdk::FieldType::Int32,draft.sheet.line_spacing,draft.sheet.line_spacing,-1.0f,1.0f,0);
+    changed |= input_asset_path("Name and path", draft.output, false);
+    ImGui::SetItemTooltip("Project-relative folder and name. .font is added automatically.");
     if(changed) draft.error.clear();
     ImGui::PopItemWidth();
 
@@ -1011,9 +1105,10 @@ namespace editor {
     bool done = false;
     if(import) {
       try {
-        if(!sdk::is_project_font_path(draft.output) || !is_utf8_text(draft.output))
+        const auto relative = project_file_with_suffix(fs::u8path(draft.output), ".font").lexically_normal();
+        const auto output = relative.generic_u8string();
+        if(!sdk::is_project_font_path(output) || !is_utf8_text(output))
           throw std::runtime_error("Use a project-relative .font path with / separators.");
-        const auto relative = fs::u8path(draft.output);
         for(const auto &part : relative) {
           const auto name = part.u8string();
           if(name.front() == '.' || skip_directory(name))
@@ -1024,7 +1119,7 @@ namespace editor {
           throw std::runtime_error("Choose an existing project folder.");
         create_font_file(root_ / relative, draft.sheet.pack());
         refresh_files();
-        if(!open(draft.output)) throw std::runtime_error("Font was created; open it from Project Files.");
+        if(!open(output)) throw std::runtime_error("Font was created; open it from Project Files.");
         done = true;
       } catch(const std::exception &error) { draft.error = error.what(); }
     }

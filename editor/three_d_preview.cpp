@@ -9,6 +9,8 @@
 #include "three_d_game_frame.hpp"
 #include "three_d_orientation.hpp"
 #include "toolbar.hpp"
+#include "numeric_field.hpp"
+#include <cstring>
 #include "component_draft.hpp"
 #include <misc/cpp/imgui_stdlib.h>
 #include "builtin_defaults.hpp"
@@ -48,7 +50,7 @@ namespace editor {
       for(uint16_t i=0; const auto *type=doc.type(i); ++i) if(name==type->name) return type;
       return nullptr;
     }
-    bool input_xyz(const char *label, float values[3], const char *format) {
+    bool input_xyz(const char *label, float values[3]) {
       ImGui::TextUnformatted(label);
       ImGui::PushID(label);
       const auto &style=ImGui::GetStyle();
@@ -56,17 +58,23 @@ namespace editor {
       bool changed=false;
       for(int axis=0;axis<3;++axis) {
         if(axis) ImGui::SameLine(0,style.ItemInnerSpacing.x);
-        char text[64];std::snprintf(text,sizeof(text),format,values[axis]);
-        ImGui::SetNextItemWidth(width);
-        const float padding=centered_input_padding(width,text);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(padding,style.FramePadding.y));
         ImGui::PushID(axis);
-        changed=ImGui::InputFloat("##axis",&values[axis],0,0,format)||changed;
+        float next=values[axis];
+        if(numeric_edit<float>("##axis",sdk::FieldType::Float,values[axis],next,width)) {values[axis]=next;changed=true;}
         ImGui::PopID();
-        ImGui::PopStyleVar();
       }
       ImGui::PopID();
       return changed;
+    }
+    // Edits one numeric value stored in an inspector field's byte buffer. Commits write back with memcpy, so the
+    // buffer does not have to be aligned for T.
+    template <class T> bool numeric_bytes(const char *id, char *bytes, sdk::FieldType type, float width) {
+      T value{};
+      std::memcpy(&value,bytes,sizeof(T));
+      T next=value;
+      if(!numeric_edit<T>(id,type,value,next,width)) return false;
+      std::memcpy(bytes,&next,sizeof(T));
+      return true;
     }
     const sdk::SceneObject *base_for(const sdk::SceneDocument &doc, const sdk::SceneObject &object) {
       if(!*object.base) return nullptr;
@@ -271,13 +279,13 @@ namespace editor {
     }
     template<class T> bool billboard_controls(T &value) {
       bool changed=false;float dimensions[]{value.width,value.height};property_label("Size (metres)");
-      if(ImGui::DragFloat2("##size",dimensions,.02f,0,0,"%.6g")) {value.width=dimensions[0];value.height=dimensions[1];changed=true;}
+      if(numeric_pair<float>("##size width","##size height",sdk::FieldType::Float,dimensions,.02f,0)) {value.width=dimensions[0];value.height=dimensions[1];changed=true;}
       float pivot[]{value.pivot_x,value.pivot_y};property_label("Pivot XY");
-      if(ImGui::DragFloat2("##pivot",pivot,.01f,0,1,"%.3f")) {value.pivot_x=pivot[0];value.pivot_y=pivot[1];changed=true;}
+      if(numeric_pair<float>("##pivot x","##pivot y",sdk::FieldType::Float,pivot,.01f,0,1)) {value.pivot_x=pivot[0];value.pivot_y=pivot[1];changed=true;}
       int mode=int(value.billboard);property_label("Facing");if(ImGui::Combo("##facing",&mode,"Fixed\0Upright billboard\0Camera billboard\0")) {value.billboard=uint32_t(mode);changed=true;}
       int blend=int(value.blend);property_label("Transparency");if(ImGui::Combo("##blend",&blend,"Cutout\0Alpha blend\0")) {value.blend=uint32_t(blend);changed=true;}
-      int opacity=int(value.opacity);property_label("Opacity");if(ImGui::SliderInt("##opacity",&opacity,0,255)) {value.opacity=uint32_t(opacity);changed=true;}
-      int cutoff=int(value.alpha_cutoff);property_label("Alpha cutoff");if(ImGui::SliderInt("##cutoff",&cutoff,0,255)) {value.alpha_cutoff=uint32_t(cutoff);changed=true;}
+      uint32_t opacity_next=value.opacity;property_label("Opacity");if(numeric_edit<uint32_t>("##opacity",sdk::FieldType::UInt32,value.opacity,opacity_next,-1.0f,1.0f,0,255,true,true)) {value.opacity=opacity_next;changed=true;}
+      uint32_t cutoff_next=value.alpha_cutoff;property_label("Alpha cutoff");if(numeric_edit<uint32_t>("##cutoff",sdk::FieldType::UInt32,value.alpha_cutoff,cutoff_next,-1.0f,1.0f,0,255,true,true)) {value.alpha_cutoff=cutoff_next;changed=true;}
       changed|=ImGui::Checkbox("Visible",&value.visible);changed|=ImGui::Checkbox("Lit",&value.lit);return changed;
     }
   }
@@ -926,12 +934,12 @@ namespace editor {
         if(!parent_key) parent_key=field_value(scene_,inherited_parent,field_id);
         ImGui::TextWrapped("%s%s",parent_key&&*parent_key?"Local to parent ":"World (no parent)",parent_key?parent_key:"");
         float xyz[]{value.x,value.y,value.z};
-        if(input_xyz("Position XYZ (metres)",xyz,"%.6g")) {value.x=xyz[0];value.y=xyz[1];value.z=xyz[2];draft.error.clear();}
+        if(input_xyz("Position XYZ (metres)",xyz)) {value.x=xyz[0];value.y=xyz[1];value.z=xyz[2];draft.error.clear();}
         float scale[]{value.scale_x,value.scale_y,value.scale_z};
-        if(input_xyz("Scale XYZ",scale,"%.6g")) {value.scale_x=scale[0];value.scale_y=scale[1];value.scale_z=scale[2];draft.error.clear();}
+        if(input_xyz("Scale XYZ",scale)) {value.scale_x=scale[0];value.scale_y=scale[1];value.scale_z=scale[2];draft.error.clear();}
         float degrees[3];quaternion_to_xyz_degrees(value,degrees);
         for(float &d:degrees) if(std::abs(d)<.0005f) d=0.f;
-        if(input_xyz("Rotation XYZ (degrees)",degrees,"%.3f")) {xyz_degrees_to_quaternion(degrees,value);draft.error.clear();}
+        if(input_xyz("Rotation XYZ (degrees)",degrees)) {xyz_degrees_to_quaternion(degrees,value);draft.error.clear();}
         if(inspector.has_camera) {
           if(ImGui::Button("Align this saved camera to view")) {value=camera_transform(view.navigation.camera());draft.error.clear();}
           ImGui::SetItemTooltip("Stages this entity's transform. Apply saves it; navigation never changes the saved camera.");
@@ -986,24 +994,16 @@ namespace editor {
           bool changed=false;
           char formatted[sdk::max_value_text]{};
           if(sdk::format_value(field.type,bytes,formatted,sizeof(formatted))<0) std::snprintf(formatted,sizeof(formatted),"Invalid value");
-          const bool numeric_input=!authored->choice_count && (field.type==sdk::FieldType::Float || field.type==sdk::FieldType::Int32 || field.type==sdk::FieldType::UInt32);
-          if(numeric_input) {
-            const float input_width=std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width);
-            ImGui::SetNextItemWidth(input_width);
-            const float padding=centered_input_padding(input_width,formatted);
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(padding,ImGui::GetStyle().FramePadding.y));
-          }
           if(authored->choice_count) {
             if(const auto choice=pick_field_choice(*authored,formatted)) {const auto text=std::to_string(*choice);changed=sdk::parse_value(field.type,text.c_str(),bytes);}
           } else if(field.type==sdk::FieldType::Bool) changed=ImGui::Checkbox("##value",reinterpret_cast<bool *>(bytes));
-          else if(field.type==sdk::FieldType::Float) changed=ImGui::InputFloat("##value",reinterpret_cast<float *>(bytes),0,0,"%.7g");
-          else if(field.type==sdk::FieldType::Int32) changed=ImGui::InputScalar("##value",ImGuiDataType_S32,bytes);
-          else if(field.type==sdk::FieldType::UInt32) changed=ImGui::InputScalar("##value",ImGuiDataType_U32,bytes);
+          else if(field.type==sdk::FieldType::Float) changed=numeric_bytes<float>("##value",bytes,sdk::FieldType::Float,std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width));
+          else if(field.type==sdk::FieldType::Int32) changed=numeric_bytes<int32_t>("##value",bytes,sdk::FieldType::Int32,std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width));
+          else if(field.type==sdk::FieldType::UInt32) changed=numeric_bytes<uint32_t>("##value",bytes,sdk::FieldType::UInt32,std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width));
           else {
             const auto capacity=sdk::text_field_size(field.type);
             if(capacity) changed=ImGui::InputText("##value",bytes,static_cast<size_t>(capacity));
           }
-          if(numeric_input) ImGui::PopStyleVar();
           if(changed) draft.error.clear();
           if(here) {
             ImGui::SameLine();
@@ -1070,7 +1070,9 @@ namespace editor {
       ImGui::Checkbox("Grid",&view.grid.enabled);ImGui::Checkbox("Transform gizmo",&view.gizmo_enabled);
       ImGui::Checkbox("Game frame guide (view only)",&view.game_frame);
       ImGui::Checkbox("Screen UI",&view.show_screen_ui);
-      ImGui::SetNextItemWidth(ImGui::GetFontSize()*7);ImGui::DragFloat("Grid metres",&view.grid.spacing,.1f,.01f,1000.f,"%.2f");
+      ImGui::TextUnformatted("Grid metres");ImGui::SameLine();
+      float grid_metres=view.grid.spacing;
+      if(numeric_edit<float>("##Grid metres",sdk::FieldType::Float,view.grid.spacing,grid_metres,ImGui::GetFontSize()*7,.1f,.01f,1000.0)) view.grid.spacing=grid_metres;
       if(compact_button("Reload 3D assets")) three_d_context_->invalidate();
       ImGui::SetItemTooltip("Refresh assets. Inspector drafts are preserved; saved scene values are not changed.");
       ImGui::EndPopup();

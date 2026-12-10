@@ -3,6 +3,7 @@
 #include "../libs/game_scene/vfx_descriptor.hpp"
 #include "../libs/game_scene/particle_draw.hpp"
 #include "toolbar.hpp"
+#include "numeric_field.hpp"
 #include <imgui_internal.h>
 #include <cmath>
 #include "../libs/world/audio_descriptor.hpp"
@@ -46,10 +47,23 @@ namespace editor {
     uint32_t now_ms() { return static_cast<uint32_t>(static_cast<uint64_t>(ImGui::GetTime() * 1000.0)); }
 
     bool bounded_input(const char *label, unsigned &value, unsigned minimum, unsigned maximum) {
-      const auto before = value;
-      int input = static_cast<int>(value);
-      if(ImGui::InputInt(label, &input)) value = std::clamp(input, static_cast<int>(minimum), static_cast<int>(maximum));
-      return value != before;
+      ImGui::TextUnformatted(label);
+      unsigned next = value;
+      if(!numeric_edit<unsigned>(label, sdk::FieldType::UInt32, value, next, -1.0f, 1.0f, minimum, maximum)) return false;
+      const bool changed = next != value;
+      value = next;
+      return changed;
+    }
+
+    bool float_input(const char *label, float &value, float speed,
+                     double minimum = -std::numeric_limits<double>::infinity(),
+                     double maximum = std::numeric_limits<double>::infinity()) {
+      ImGui::TextUnformatted(label);
+      float next = value;
+      if(!numeric_edit<float>(label, sdk::FieldType::Float, value, next, -1.0f, speed, minimum, maximum)) return false;
+      const bool changed = next != value;
+      value = next;
+      return changed;
     }
 
     struct SpritePreview {
@@ -267,7 +281,8 @@ namespace editor {
     bool draw_layers(const std::vector<std::string> &available, const std::function<void()> &new_sprite_layer) {
       auto &list = effect.layers;
       bool changed = false;
-      ImGui::SeparatorText("Effect layers / emitters (back to front)");
+      if(!disclosure_separator_row("##effect_layers","Effect layers / emitters (back to front)",
+         ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding|ImGuiTreeNodeFlags_NoTreePushOnOpen)) return false;
       if(ImGui::BeginCombo("Add layer", "Choose a sprite")) {
         if(available.empty()) ImGui::TextDisabled("Save a sprite or use New layer from PNG.");
         if(list.size() == vfx_layer_limit) ImGui::TextDisabled("Maximum of 64 layers reached.");
@@ -349,32 +364,39 @@ namespace editor {
       if(layer.clip.empty()) changed |= bounded_input("Cell (zero-based)", layer.cell, 0, art.grid.count() ? art.grid.count() - 1 : vfx_cell_limit);
       else changed |= bounded_input("Clip offset (ms)", layer.clip_offset_ms, 0, vfx_duration_limit);
       changed |= bounded_input("Start (ms)", layer.start_ms, 0, effect.duration_ms - 1);
+      ImGui::TextUnformatted("Offset (px)");
       int offset[] = {layer.x, layer.y};
-      if(ImGui::InputInt2("Offset (px)", offset)) {
-        const auto x = std::clamp(offset[0], -vfx_position_limit, vfx_position_limit);
-        const auto y = std::clamp(offset[1], -vfx_position_limit, vfx_position_limit);
-        changed |= x != layer.x || y != layer.y;
-        layer.x = x;
-        layer.y = y;
+      if(numeric_pair<int>("##Offset X (px)", "##Offset Y (px)", sdk::FieldType::Int32, offset, 1.0f, -vfx_position_limit, vfx_position_limit)) {
+        changed |= offset[0] != layer.x || offset[1] != layer.y;
+        layer.x = offset[0];
+        layer.y = offset[1];
       }
       bool particles=layer.particles.has_value();
       if(ImGui::Checkbox("Particle emitter",&particles)) {if(particles) layer.particles=blit::ParticleConfig{};else layer.particles.reset();changed=true;}
       ImGui::SetItemTooltip("One reusable sprite/clip asset emits many independently simulated particles. Audio remains on the shared effect timeline.");
       if(layer.particles) {
         auto &p=*layer.particles;
-        changed|=ImGui::InputScalar("Repeatable seed",ImGuiDataType_U32,&layer.seed);
+        changed|=bounded_input("Repeatable seed",layer.seed,0,UINT32_MAX);
         ImGui::TextWrapped("Ordered recipe: Spawn -> Velocity / forces -> Color, size and rotation over lifetime. Pixels, seconds and radians; fixed bounded pool.");
         if(ImGui::TreeNodeEx("1. Spawn",ImGuiTreeNodeFlags_DefaultOpen)) {
-          changed|=ImGui::InputScalar("Capacity",ImGuiDataType_U32,&p.capacity);
-          changed|=ImGui::InputScalar("Burst count",ImGuiDataType_U32,&p.burst);
-          changed|=ImGui::DragFloat("Rate (particles / second)",&p.rate,.5f);
-          changed|=ImGui::InputScalar("Emission duration (ms)",ImGuiDataType_U32,&p.duration_ms);
+          changed|=bounded_input("Capacity",p.capacity,0,UINT32_MAX);
+          changed|=bounded_input("Burst count",p.burst,0,UINT32_MAX);
+          changed|=float_input("Rate (particles / second)",p.rate,.5f,0);
+          changed|=bounded_input("Emission duration (ms)",p.duration_ms,0,UINT32_MAX);
           ImGui::SetItemTooltip("0 emits continuously until the effect ends or emission is stopped. Capacity is explicit; a full pool drops births.");
           int shape=int(p.shape);
           if(ImGui::Combo("Shape",&shape,"Point\0Circle\0Rectangle\0")) {p.shape=blit::ParticleShape(shape);changed=true;}
-          if(p.shape==blit::ParticleShape::Circle) changed|=ImGui::DragFloat("Radius (px)",&p.radius,.5f);
-          if(p.shape==blit::ParticleShape::Rectangle) {float xy[]{p.half_extents.x,p.half_extents.y};if(ImGui::DragFloat2("Half extents (px)",xy,.5f)) {p.half_extents=blit::Vec2(xy[0],xy[1]);changed=true;}}
-          const auto range=[&](const char *name,blit::ParticleRange &range,float speed) {float pair[]{range.min,range.max};if(ImGui::DragFloat2(name,pair,speed)) {range={pair[0],pair[1]};changed=true;}};
+          if(p.shape==blit::ParticleShape::Circle) changed|=float_input("Radius (px)",p.radius,.5f,0);
+          if(p.shape==blit::ParticleShape::Rectangle) {
+            float xy[]{p.half_extents.x,p.half_extents.y};
+            ImGui::TextUnformatted("Half extents (px)");
+            if(numeric_pair<float>("##Half extents X","##Half extents Y",sdk::FieldType::Float,xy,.5f,0)) {p.half_extents=blit::Vec2(xy[0],xy[1]);changed=true;}
+          }
+          const auto range=[&](const char *name,blit::ParticleRange &range,float speed) {
+            ImGui::TextUnformatted(name);
+            float pair[]{range.min,range.max};
+            if(numeric_pair<float>((std::string(name)+" min").c_str(),(std::string(name)+" max").c_str(),sdk::FieldType::Float,pair,speed)) {range={pair[0],pair[1]};changed=true;}
+          };
           range("Lifetime min / max (ms)",p.lifetime_ms,10);
           range("Speed min / max (px/s)",p.speed,.5f);
           range("Direction min / max (radians)",p.direction,.01f);
@@ -383,16 +405,20 @@ namespace editor {
           ImGui::TreePop();
         }
         if(ImGui::TreeNodeEx("2. Motion / forces",ImGuiTreeNodeFlags_DefaultOpen)) {
-          float gravity[]{p.gravity.x,p.gravity.y};if(ImGui::DragFloat2("Gravity XY (px/s²)",gravity,.5f)) {p.gravity=blit::Vec2(gravity[0],gravity[1]);changed=true;}
-          changed|=ImGui::DragFloat("Drag per second",&p.drag,.01f);
-          float spin[]{p.angular_velocity.min,p.angular_velocity.max};if(ImGui::DragFloat2("Angular velocity min / max (rad/s)",spin,.01f)) {p.angular_velocity={spin[0],spin[1]};changed=true;}
+          ImGui::TextUnformatted("Gravity XY (px/s²)");
+          float gravity[]{p.gravity.x,p.gravity.y};
+          if(numeric_pair<float>("##Gravity X","##Gravity Y",sdk::FieldType::Float,gravity,.5f)) {p.gravity=blit::Vec2(gravity[0],gravity[1]);changed=true;}
+          changed|=float_input("Drag per second",p.drag,.01f);
+          ImGui::TextUnformatted("Angular velocity min / max (rad/s)");
+          float spin[]{p.angular_velocity.min,p.angular_velocity.max};
+          if(numeric_pair<float>("##Angular min","##Angular max",sdk::FieldType::Float,spin,.01f)) {p.angular_velocity={spin[0],spin[1]};changed=true;}
           ImGui::TreePop();
         }
         if(ImGui::TreeNodeEx("3. Over lifetime",ImGuiTreeNodeFlags_DefaultOpen)) {
-          changed|=ImGui::DragFloat("End scale multiplier",&p.end_size,.01f);
+          changed|=float_input("End scale multiplier",p.end_size,.01f);
           const auto color=[&](const char *name,blit::ParticleColor &color) {
             float rgba[]{color.r/255.f,color.g/255.f,color.b/255.f,color.a/255.f};
-            if(ImGui::ColorEdit4(name,rgba)) {color={uint8_t(std::lround(rgba[0]*255)),uint8_t(std::lround(rgba[1]*255)),uint8_t(std::lround(rgba[2]*255)),uint8_t(std::lround(rgba[3]*255))};changed=true;}
+            if(color_edit_button(name,rgba)) {color={uint8_t(std::lround(rgba[0]*255)),uint8_t(std::lround(rgba[1]*255)),uint8_t(std::lround(rgba[2]*255)),uint8_t(std::lround(rgba[3]*255))};changed=true;}
           };
           color("Birth color / alpha",p.color);color("End color / alpha",p.end_color);
           ImGui::TreePop();
@@ -404,7 +430,8 @@ namespace editor {
 
     bool draw_cues(const std::vector<std::string> &available) {
       bool changed = false;
-      ImGui::SeparatorText("Audio timeline");
+      if(!disclosure_separator_row("##audio_timeline","Audio timeline",
+         ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding|ImGuiTreeNodeFlags_NoTreePushOnOpen)) return false;
       if(ImGui::BeginCombo("Audio descriptor", effect.audio.empty() ? "None" : effect.audio.c_str())) {
         ImGui::BeginDisabled(!effect.cues.empty());
         if(ImGui::Selectable("None", effect.audio.empty()) && !effect.audio.empty()) {
@@ -550,11 +577,13 @@ namespace editor {
       s.scrub = 0;
     }
     ImGui::EndDisabled();
+    toolbar_next("Preview emission (view only)");
     if(ImGui::Checkbox("Preview emission (view only)",&s.emit_particles)) {
       if(s.emit_particles) s.seek_particles(s.scrub,true);else for(auto &emitter:s.emitters) emitter.stop(false);
     }
     ImGui::EndDisabled();
     size_t alive=0;for(const auto &emitter:s.emitters) alive+=emitter.active_count();
+    toolbar_next("0 live particles · seeded replay · authoring preview");
     ImGui::TextDisabled("%zu live particles · seeded replay · authoring preview",alive);
     if(s.timeline.playing()) {
       s.timeline.update(now_ms(),s.prepared,[&](const std::string &id) {
@@ -565,9 +594,11 @@ namespace editor {
       s.scrub = s.timeline.elapsed();
     }
     int scrub = static_cast<int>(s.scrub);
-    if(ImGui::SliderInt("Timeline (ms)",&scrub,0,s.prepared.duration_ms,"%d ms",ImGuiSliderFlags_AlwaysClamp)) {
+    int scrub_next = scrub;
+    ImGui::TextUnformatted("Timeline (ms)");ImGui::SameLine();
+    if(numeric_edit<int>("##Timeline",sdk::FieldType::Int32,scrub,scrub_next,-1.0f,std::max(1.0f,float(s.prepared.duration_ms)/300.0f),0,double(s.prepared.duration_ms),true,true)) {
       s.timeline.stop();
-      s.scrub = static_cast<unsigned>(scrub);
+      s.scrub = static_cast<unsigned>(scrub_next);
     }
     s.seek_particles(s.scrub);s.draw_canvas();
     if(!s.authoring_error.empty()) ImGui::TextWrapped("%s Input is retained; no invalid recipe was saved or previewed.",s.authoring_error.c_str());

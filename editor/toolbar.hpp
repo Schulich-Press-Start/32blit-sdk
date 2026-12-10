@@ -3,6 +3,12 @@
 #include <cmath>
 #include <imgui.h>
 #include <string_view>
+#include <string>
+#include <misc/cpp/imgui_stdlib.h>
+#include <array>
+#include <cstddef>
+#include <unordered_map>
+#include "layout_math.hpp"
 namespace editor {
 // Continue a compact action row only when the next control fits. All measures
 // use the current font/style, so narrow docks and DPI changes wrap naturally.
@@ -12,13 +18,70 @@ inline void toolbar_next(const char *label, float extra_width=0) {
   const float right=ImGui::GetWindowPos().x+ImGui::GetWindowContentRegionMax().x;
   if(ImGui::GetItemRectMax().x+style.ItemSpacing.x+width<=right) ImGui::SameLine();
 }
-// SmallButton removes vertical padding entirely. Keep these controls compact but give the label breathing room.
-inline bool compact_button(const char *label) {
+/// @brief Compact button with reduced vertical frame padding.
+/// @param label Button text.
+/// @param width Button width in pixels; 0 sizes it to the label.
+/// @return True on the frame the button is clicked.
+inline bool compact_button(const char *label, float width = 0.0f) {
   const auto &style = ImGui::GetStyle();
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x, style.FramePadding.y * 0.5f));
-  const bool clicked = ImGui::Button(label);
+  const bool clicked = ImGui::Button(label, ImVec2(width, 0.0f));
   ImGui::PopStyleVar();
   return clicked;
+}
+/// @brief Filter box sized to its text, growing as the user types and never wider than the remaining row.
+///
+/// The placeholder is "Filter", so an empty box stays small. Every list filter uses this so they share one size rule.
+/// @param id ImGui ID of the input.
+/// @param text Filter text, edited in place.
+/// @return True on the frame the text changes.
+inline bool filter_input(const char *id, std::string &text) {
+  const auto &style = ImGui::GetStyle();
+  const char *hint = "Filter";
+  const std::string_view shown = text.empty() ? std::string_view(hint) : std::string_view(text);
+  const float content = ImGui::CalcTextSize(shown.data(), shown.data() + shown.size()).x;
+  const float width = filter_box_width(content, style.FramePadding.x, ImGui::GetFontSize(), ImGui::GetContentRegionAvail().x);
+  ImGui::SetNextItemWidth(width);
+  return ImGui::InputTextWithHint(id, hint, &text);
+}
+/// @brief Draft colours for color_edit_button, keyed by the button's ImGui ID.
+///
+/// Holds only the colour being edited in an open picker; it is discarded when the picker closes without Apply.
+inline std::unordered_map<ImGuiID, std::array<float, 4>> &color_drafts() {
+  static std::unordered_map<ImGuiID, std::array<float, 4>> drafts;
+  return drafts;
+}
+/// @brief Colour swatch that opens a picker with Apply and Cancel.
+///
+/// The picker edits a draft. Apply writes it into `value` and returns true once, so the caller records one Undo step.
+/// Cancel, Escape, or clicking away discards the draft.
+/// @tparam N Channel count: 3 for RGB, 4 for RGBA.
+/// @param id ImGui ID of the swatch.
+/// @param value Colour channels in [0, 1], updated only on Apply.
+/// @return True on the frame Apply commits.
+template <std::size_t N>
+inline bool color_edit_button(const char *id, float (&value)[N]) {
+  static_assert(N == 3 || N == 4, "color_edit_button takes RGB or RGBA");
+  const std::string popup = std::string(id) + "##color picker";
+  auto &draft = color_drafts()[ImGui::GetID(id)];
+  if(ImGui::ColorButton(id, ImVec4(value[0], value[1], value[2], N == 4 ? value[3] : 1.0f))) {
+    for(std::size_t i = 0; i < N; ++i) draft[i] = value[i];
+    ImGui::OpenPopup(popup.c_str());
+  }
+  bool applied = false;
+  if(ImGui::BeginPopup(popup.c_str())) {
+    if constexpr (N == 4) ImGui::ColorPicker4("##picker", draft.data(), ImGuiColorEditFlags_AlphaBar);
+    else ImGui::ColorPicker3("##picker", draft.data());
+    if(ImGui::Button("Apply")) {
+      for(std::size_t i = 0; i < N; ++i) value[i] = draft[i];
+      applied = true;
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+  }
+  return applied;
 }
 // Center short numeric input text without changing its frame width or position.
 inline float centered_input_padding(float frame_width,std::string_view text) {
@@ -37,20 +100,50 @@ inline bool reset_icon_button(const char *id) {
   const auto &style=ImGui::GetStyle();
   if(hovered) draw.AddRectFilled(min,max,ImGui::GetColorU32(ImGuiCol_FrameBgHovered),style.FrameRounding);
   const ImVec2 center((min.x+max.x)*.5f,(min.y+max.y)*.5f);
-  const float radius=size*.25f,end=5.3f,tangent=end+1.57079632679f;
+  const float radius=size*.24f,pi=3.14159265f;
+  // Screen y grows downward, so decreasing the angle runs counterclockwise. The arc ends at `end`,
+  // and the arrowhead there points along the direction of travel.
+  const float end=pi*.25f,start=pi*1.75f;
   const ImU32 color=ImGui::GetColorU32(hovered?ImGuiCol_Text:ImGuiCol_TextDisabled);
-  draw.PathClear();draw.PathArcTo(center,radius,.55f,end,18);draw.PathStroke(color,ImDrawFlags_None,1.5f);
-  const ImVec2 tip(center.x+std::cos(end)*radius,center.y+std::sin(end)*radius);
-  const ImVec2 base(tip.x-std::cos(tangent)*size*.18f,tip.y-std::sin(tangent)*size*.18f);
-  const ImVec2 normal(-std::sin(tangent)*size*.11f,std::cos(tangent)*size*.11f);
-  draw.AddTriangleFilled(tip,{base.x+normal.x,base.y+normal.y},{base.x-normal.x,base.y-normal.y},color);
+  draw.PathClear();draw.PathArcTo(center,radius,end,start,24);draw.PathStroke(color,ImDrawFlags_None,1.5f);
+  const ImVec2 at(center.x+std::cos(end)*radius,center.y+std::sin(end)*radius);
+  const ImVec2 travel(std::sin(end),-std::cos(end)),normal(std::cos(end),std::sin(end));
+  const float length=size*.22f,width=size*.14f;
+  const ImVec2 tip(at.x+travel.x*length,at.y+travel.y*length);
+  const ImVec2 base(at.x-travel.x*length*.35f,at.y-travel.y*length*.35f);
+  draw.AddTriangleFilled(tip,{base.x+normal.x*width,base.y+normal.y*width},{base.x-normal.x*width,base.y-normal.y*width},color);
   return clicked;
 }
-inline bool literal_selectable(const char *id,const char *label,bool selected,float label_offset=0.0f) {
+inline bool literal_selectable(const char *id,const char *label,bool selected,float label_offset=0.0f,float row_height=0.0f,bool draw_background=true) {
   const auto position=ImGui::GetCursorScreenPos();
-  const bool clicked=ImGui::Selectable(id,selected,0,{0,ImGui::GetTextLineHeight()});
+  const float height=row_height>0.0f?row_height:ImGui::GetTextLineHeight();
+  if(!draw_background) {
+    const ImVec4 transparent(0,0,0,0);
+    ImGui::PushStyleColor(ImGuiCol_Header,transparent);
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered,transparent);
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive,transparent);
+  }
+  const bool clicked=ImGui::Selectable(id,selected,0,{0,height});
+  if(!draw_background) ImGui::PopStyleColor(3);
   auto &draw=*ImGui::GetWindowDrawList();draw.PushClipRect(ImGui::GetItemRectMin(),ImGui::GetItemRectMax(),true);
-  draw.AddText(ImVec2(position.x+label_offset,position.y),ImGui::GetColorU32(ImGuiCol_Text),label);draw.PopClipRect();return clicked;
+  const float text_y=position.y+std::max(0.0f,(height-ImGui::GetTextLineHeight())*.5f)-ImGui::GetFontSize()*.05f;
+  draw.AddText(ImVec2(position.x+label_offset,text_y),ImGui::GetColorU32(ImGuiCol_Text),label);draw.PopClipRect();return clicked;
+}
+inline float editor_list_row_height() {return ImGui::GetFrameHeight()*1.25f;}
+inline bool trailing_add_tab_button(const char *tooltip) {
+  const bool clicked=ImGui::TabItemButton("+",ImGuiTabItemFlags_Trailing);
+  if(clicked) ImGui::SetItemTooltip("%s",tooltip);
+  return clicked;
+}
+inline void selectable_row_background(bool selected,float height) {
+  const ImVec2 min=ImGui::GetCursorScreenPos();
+  const float content_right=ImGui::GetWindowPos().x+ImGui::GetWindowContentRegionMax().x;
+  const ImVec2 max(std::min(content_right,min.x+ImGui::GetContentRegionAvail().x),min.y+height);
+  if(max.x<=min.x) return;
+  const bool hovered=ImGui::IsMouseHoveringRect(min,max);
+  if(!selected && !hovered) return;
+  const auto color=ImGui::GetColorU32(hovered?ImGuiCol_HeaderHovered:ImGuiCol_Header);
+  ImGui::GetWindowDrawList()->AddRectFilled(min,max,color,ImGui::GetStyle().FrameRounding);
 }
 inline bool disclosure_tree_row(const char *id,std::string_view label,ImGuiTreeNodeFlags flags) {
   return ImGui::TreeNodeEx(id,flags,"%.*s",static_cast<int>(label.size()),label.data());
@@ -70,54 +163,6 @@ inline bool disclosure_separator_row(const char *id,std::string_view label,ImGui
   draw.AddLine({right_start,line_y},{max.x,line_y},line);
   draw.AddText({text_x,(min.y+max.y-text_size.y)*.5f},ImGui::GetColorU32(ImGuiCol_Text),label.data(),label.data()+label.size());
   return open;
-}
-// Reusable constrained split geometry for adjacent asset and inspector panes.
-enum class SplitAxis { Columns, Rows };
-struct SplitPanelLayout {
-  SplitAxis axis;
-  ImVec2 available;
-  float total, gap, first, second, minimum_first, minimum_second;
-};
-inline SplitPanelLayout split_panel_layout(ImVec2 available, SplitAxis axis, float gap, float ratio,
-                                           float minimum_first, float minimum_second) {
-  const bool columns = axis == SplitAxis::Columns;
-  const float extent = columns ? available.x : available.y;
-  gap = std::clamp(gap, 0.0f, std::max(0.0f, extent));
-  const float total = std::max(0.0f, extent - gap);
-  const float min_first = std::min(total * 0.4f, std::max(0.0f, minimum_first));
-  const float min_second = std::min(total * 0.4f, std::max(0.0f, minimum_second));
-  const float first = std::clamp(std::floor(total * std::clamp(ratio, 0.05f, 0.95f)), min_first,
-                                 std::max(min_first, total - min_second));
-  return {axis, available, total, gap, first, total - first, min_first, min_second};
-}
-inline void split_panel_handle(const char *id, const SplitPanelLayout &panel, float &ratio) {
-  const bool columns = panel.axis == SplitAxis::Columns;
-  const ImVec2 size = columns ? ImVec2(panel.gap, panel.available.y) : ImVec2(panel.available.x, panel.gap);
-  ImGui::InvisibleButton(id, size);
-  const bool hovered = ImGui::IsItemHovered();
-  const bool active = ImGui::IsItemActive();
-  if(hovered || active) ImGui::SetMouseCursor(columns ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_ResizeNS);
-  if(active && panel.total > 1.0f) {
-    const float delta = columns ? ImGui::GetIO().MouseDelta.x : ImGui::GetIO().MouseDelta.y;
-    const float dragged = std::clamp(panel.first + delta, panel.minimum_first, panel.total - panel.minimum_second);
-    ratio = dragged / panel.total;
-  }
-  const ImVec2 p0 = ImGui::GetItemRectMin(), p1 = ImGui::GetItemRectMax();
-  const ImU32 color = ImGui::GetColorU32(active ? ImGuiCol_SeparatorActive : hovered ? ImGuiCol_SeparatorHovered : ImGuiCol_Separator);
-  auto &draw = *ImGui::GetWindowDrawList();
-  if(columns) {
-    const float mid_x = std::floor((p0.x + p1.x) * 0.5f);
-    draw.AddLine({mid_x, p0.y}, {mid_x, p1.y}, color, hovered || active ? 2.0f : 1.0f);
-    const float handle_h = std::min(36.0f, (p1.y - p0.y) * 0.25f);
-    const float mid_y = (p0.y + p1.y) * 0.5f;
-    draw.AddRectFilled({mid_x - 1.5f, mid_y - handle_h * 0.5f}, {mid_x + 1.5f, mid_y + handle_h * 0.5f}, color, 1.5f);
-  } else {
-    const float mid_y = std::floor((p0.y + p1.y) * 0.5f);
-    draw.AddLine({p0.x, mid_y}, {p1.x, mid_y}, color, hovered || active ? 2.0f : 1.0f);
-    const float handle_w = std::min(36.0f, (p1.x - p0.x) * 0.25f);
-    const float mid_x = (p0.x + p1.x) * 0.5f;
-    draw.AddRectFilled({mid_x - handle_w * 0.5f, mid_y - 1.5f}, {mid_x + handle_w * 0.5f, mid_y + 1.5f}, color, 1.5f);
-  }
 }
 
 }

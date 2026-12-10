@@ -10,6 +10,7 @@
 #include "map_edit.hpp"
 #include "toolbar.hpp"
 #include "../libs/world/native_map_association.hpp"
+#include "numeric_field.hpp"
 #include <set>
 
 #include <imgui.h>
@@ -132,8 +133,7 @@ namespace editor {
     uint8_t terrain_color = 0;
     std::string terrain_error;
     std::string new_layer, layer_error;
-    std::optional<LayerProperties> layer_draft,layer_original;
-    size_t draft_layer=SIZE_MAX;
+    size_t number_owner = SIZE_MAX;
     std::string preferred_tileset;
     std::vector<TileEdit> undo, redo;
     uint64_t revision = 0, next_revision = 0;
@@ -153,7 +153,6 @@ namespace editor {
     bool stroke_recorded = false;
     bool sidecar_writable = false;
     bool loaded = false, paint = false, paint_initialized = false, writable = false;
-    bool order_error = false;
   };
 
   namespace {
@@ -403,21 +402,10 @@ namespace editor {
   const TilePreview &ScenePreview::tiles() const { return map_->tiles; }
   bool ScenePreview::paint_mode() const { return !three_d() && tiles().map() && map_->paint; }
   bool ScenePreview::dirty(bool map) const {
-    return map ? map_->native.dirty() || map_->sidecar.dirty() || pending_map_draft() : revision_ != saved_revision_ || pending_drafts();
+    return map ? map_->native.dirty() || map_->sidecar.dirty() : revision_ != saved_revision_ || pending_drafts();
   }
   bool ScenePreview::native_map_dirty() const {return map_->native.dirty();}
   bool ScenePreview::map_sidecar_dirty() const {return map_->sidecar.dirty();}
-  bool ScenePreview::pending_map_draft() const {return map_->layer_draft && map_->layer_original && *map_->layer_draft!=*map_->layer_original;}
-  void ScenePreview::discard_map_draft() {map_->layer_draft.reset();map_->layer_original.reset();map_->draft_layer=SIZE_MAX;map_->layer_error.clear();}
-  bool ScenePreview::apply_map_draft() {
-    if(!pending_map_draft()) return true;
-    const auto &draft=*map_->layer_draft;
-    if(!std::isfinite(draft.opacity) || draft.opacity<0 || draft.opacity>1 || !std::isfinite(draft.offset.x) || !std::isfinite(draft.offset.y) || !std::isfinite(draft.parallax.x) || !std::isfinite(draft.parallax.y)) {map_->layer_error="Opacity must be 0-1; offsets and parallax must be finite.";return false;}
-    try {sdk::map_blend_mode(draft.blend);} catch(const std::exception &error) {map_->layer_error=error.what();return false;}
-    auto &layer=tiles().map()->layers.at(tiles().map()->layer_order[map_->draft_layer]);
-    MapDocument::TileEdit undo{map_->draft_layer,0,0,0};undo.properties=LayerProperties::read(layer);map_->record_edit(std::move(undo));
-    draft.write(layer);tiles().invalidate();discard_map_draft();return true;
-  }
 
   bool ScenePreview::edit_scene_field(uint32_t object,uint16_t component,uint8_t member,const std::string_view *value) {
     // A caller may be pinning a value borrowed from the document being edited.
@@ -580,11 +568,21 @@ namespace editor {
       if(object>=scene_.objects().size() || field.key!=scene_.objects()[object].key) {
         notice_="Field target changed. Discard its edits before continuing.";return false;
       }
-      const std::string_view text=field.value;
+      std::string normalized;std::string_view text=field.value;
+      const auto *type=scene_.type(component);
+      if(type && member<type->field_count && !type->fields[member].choice_count) {
+        const auto field_type=type->fields[member].type;
+        if(field_type==sdk::FieldType::Float || field_type==sdk::FieldType::Int32 || field_type==sdk::FieldType::UInt32) {
+          if(!normalize_numeric_expression(field_type,field.value,normalized)) {
+            field.error="Invalid numeric value or expression for this field.";return false;
+          }
+          text=normalized;
+        }
+      }
       if(!edit_scene_field(object,component,member,&text)) {
         field.error=notice_;return false;
       }
-      field.original=field.value;field.error.clear();
+      field.value=field.original=text;field.error.clear();
     }
     return true;
   }
@@ -890,7 +888,7 @@ namespace editor {
   }
 
   void ScenePreview::undo_or_redo(bool redo) {
-    if(pending_drafts()) { notice_ = "Apply or discard inspector edits before Undo / Redo."; return; }
+    if(pending_drafts()) discard_drafts();
     auto &from = redo ? redo_ : undo_;
     if(from.empty()) return;
     record(redo ? undo_ : redo_, snapshot());
@@ -1070,7 +1068,12 @@ namespace editor {
     const auto remember_inspector_scroll=[&](float y) {
       inspector_scroll_key_=entity.key;inspector_scroll_prefab_=entity.prefab;inspector_scroll_y_=y;inspector_scroll_pending_=true;
     };
-    ImGui::TextWrapped("%s key: %s", entity.prefab ? "Prefab" : "Entity", entity.key);
+    const auto defer_field_edit=[&](uint16_t component,uint8_t member,const std::string_view *value,bool reset=false) {
+      if(deferred_field_edit_ && !(reset && deferred_field_edit_->object==index &&
+          deferred_field_edit_->component==component && deferred_field_edit_->field==member)) return false;
+      deferred_field_edit_=DeferredFieldEdit{index,component,member,value?std::string(*value):std::string{},reset,ImGui::GetScrollY()};
+      return true;
+    };
     const bool editable = writable_ && entity.source == 0;
     std::array<const sdk::SceneComponent *, sdk::max_components> inherited{}, authored{};
     const auto collect = [&](const sdk::SceneObject &object, auto &components) {
@@ -1084,10 +1087,6 @@ namespace editor {
       ImGui::TextDisabled("Prefab: %s", entity.base);
     }
     collect(entity, authored);
-    const auto &source = scene_.sources()[entity.source];
-    if(entity.line) ImGui::TextWrapped("%s:%u", source.path, entity.line);
-    if(!editable) ImGui::TextDisabled("Read-only source");
-    if(*entity.name) ImGui::TextWrapped("Name.value: %s", entity.name);
     const sdk::ComponentInfo *chosen = nullptr;
     if(editable && ImGui::BeginCombo("##add component", "Add Component")) {
       for(uint16_t id = 0; id < types_.size(); ++id) {
@@ -1135,14 +1134,18 @@ namespace editor {
       else if(component_disclosure_) ImGui::SetNextItemOpen(component_disclosure_>0,ImGuiCond_Always);
       else if(auto_expand) ImGui::SetNextItemOpen(true,ImGuiCond_Once);
       char header[160];
-      const char *prefix=pending?"Unapplied: ":"";
       if(local_count>0 && inherited[id])
-        std::snprintf(header,sizeof(header),"%s%s (%zu %s, Prefab)",prefix,type->name,local_count,local_count==1?"override":"overrides");
+        std::snprintf(header,sizeof(header),"%s (%zu %s, Prefab)",type->name,local_count,local_count==1?"override":"overrides");
       else if(inherited[id])
-        std::snprintf(header,sizeof(header),"%s%s (Prefab)",prefix,type->name);
+        std::snprintf(header,sizeof(header),"%s (Prefab)",type->name);
       else
-        std::snprintf(header,sizeof(header),"%s%s",prefix,type->name);
+        std::snprintf(header,sizeof(header),"%s",type->name);
       const bool expanded=ImGui::TreeNodeEx("component",ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding,"%s",header);
+      if(pending) {
+        const ImVec2 min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();
+        const float radius=std::max(1.5f,ImGui::GetFontSize()*.16f);
+        ImGui::GetWindowDrawList()->AddCircleFilled({max.x-ImGui::GetStyle().FramePadding.x-radius,(min.y+max.y)*.5f},radius,ImGui::GetColorU32(ImGuiCol_PlotHistogram),8);
+      }
       ImGui::SetItemTooltip("%s · %zu local field overrides%s%s",type->name,local_count,inherited[id]?" · Prefab inheritance":"",pending?" · Unapplied / error":"");
       if(reveal_component) {ImGui::SetScrollHereY(.2f);reveal_component_object_=sdk::scene_end;reveal_component_=UINT16_MAX;}
       if(!expanded) {ImGui::PopID();continue;}
@@ -1195,6 +1198,57 @@ namespace editor {
       for(uint8_t position = 0; position < type->field_count; ++position) {
         const auto i = door.display_index(*type, position);
         const auto &field = type->fields[i];
+        if(type_name=="Transform2D" && std::string_view(field.name)=="x") {
+          const auto *y_field=sdk::find_field(*type,"y");
+          if(y_field && y_field->type==sdk::FieldType::Float) {
+            const auto y_index=static_cast<uint8_t>(y_field-type->fields);
+            ImGui::TextUnformatted("Position XY");
+            if(ImGui::BeginTable("##position_xy",2,ImGuiTableFlags_SizingStretchSame)) {
+              const auto draw_axis=[&](uint8_t axis_index,const char *axis_name) {
+                const auto &axis=type->fields[axis_index];
+                char axis_default[sdk::max_value_text];
+                const char *axis_value=local[axis_index]?local[axis_index]:values[axis_index];
+                if(!axis_value) axis_value=field_default(registry_,*type,axis,axis_default);
+                const char *axis_origin=local[axis_index]?"Local":values[axis_index]?"Prefab: ":axis_value?"Component default":"Default unavailable";
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("%s · %s%s",axis_name,axis_origin,!local[axis_index]&&values[axis_index]?entity.base:"");
+                ImGui::PushID(axis_index);
+                auto &draft=inline_fields_[{index,id,axis_index}];
+                const char *text_value=axis_value?axis_value:"";
+                if(draft.key!=entity.key || !draft.pending()) {draft.key=entity.key;draft.value=draft.original=text_value;draft.error.clear();}
+                const auto &style=ImGui::GetStyle();
+                const float action_width=ImGui::GetFrameHeight()+style.ItemSpacing.x;
+                const float input_width=std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width);
+                std::string normalized;
+                if(numeric_box("##field value",draft.value,draft.original,draft.error,axis.type,normalized,input_width,1.0f)) {
+                  const std::string_view updated=normalized;
+                  if(defer_field_edit(id,axis_index,&updated)) draft.value=draft.original=normalized;
+                  else draft.error="Finish the current inspector edit first.";
+                }
+                bool reset=false;
+                if(local[axis_index]) {
+                  ImGui::SameLine();
+                  reset=reset_icon_button("##reset_default");
+                  char reset_buffer[sdk::max_value_text];
+                  const auto *destination=values[axis_index]?values[axis_index]:field_default(registry_,*type,axis,reset_buffer);
+                  ImGui::SetItemTooltip("Remove this local override. Destination: %s",destination?(*destination?destination:"\"\""):"Default unavailable");
+                }
+                if(reset) {
+                  draft.error.clear();
+                  if(defer_field_edit(id,axis_index,nullptr,true)) draft.value=draft.original;
+                  else draft.error="Finish the current inspector edit first.";
+                }
+                if(!draft.error.empty()) ImGui::TextWrapped("%s",draft.error.c_str());
+                ImGui::PopID();
+              };
+              draw_axis(i,"X");
+              draw_axis(y_index,"Y");
+              ImGui::EndTable();
+            }
+            continue;
+          }
+        }
+        if(type_name=="Transform2D" && std::string_view(field.name)=="y") continue;
         const bool door_picker = door.has(field);
         char default_buffer[sdk::max_value_text];
         const auto *value = door_picker ? effective_door_value(&field) : local[i] ? local[i] : values[i];
@@ -1253,31 +1307,29 @@ namespace editor {
         if(editable && !field.choice_count && (numeric_field || direct_text_field)) {
           auto &inline_field=inline_fields_[{index,id,i}];
           if(inline_field.key!=entity.key || !inline_field.pending()) {inline_field.key=entity.key;inline_field.value=inline_field.original=text;inline_field.error.clear();}
-          ImGuiInputTextFlags input_flags=ImGuiInputTextFlags_EnterReturnsTrue|ImGuiInputTextFlags_AutoSelectAll;
-          if(field.type==sdk::FieldType::Float) input_flags|=ImGuiInputTextFlags_CharsScientific;
-          else if(field.type==sdk::FieldType::Int32 || field.type==sdk::FieldType::UInt32) input_flags|=ImGuiInputTextFlags_CharsDecimal;
           const float input_width=std::max(0.0f,ImGui::GetContentRegionAvail().x-trailing_width);
-          ImGui::SetNextItemWidth(input_width);
           if(numeric_field) {
-            const auto &style=ImGui::GetStyle();
-            const float padding=centered_input_padding(input_width,inline_field.value);
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(padding,style.FramePadding.y));
-          }
-          const bool enter=ImGui::InputText("##field value",&inline_field.value,input_flags);
-          if(numeric_field) ImGui::PopStyleVar();
-          const bool finished=enter||ImGui::IsItemDeactivatedAfterEdit();
-          ImGui::SetItemTooltip("Edit directly; commits on Enter or when focus leaves the field.");
-          if(direct_text_field) {
+            std::string normalized;
+            if(numeric_box("##field value",inline_field.value,inline_field.original,inline_field.error,field.type,normalized,input_width,field.type==sdk::FieldType::Float?0.1f:1.0f)) {
+              const std::string_view updated=normalized;
+              if(defer_field_edit(id,i,&updated)) inline_field.value=inline_field.original=normalized;
+              else inline_field.error="Finish the current inspector edit first.";
+            }
+          } else {
+            const bool enter=ImGui::InputText("##field value",&inline_field.value,ImGuiInputTextFlags_EnterReturnsTrue|ImGuiInputTextFlags_AutoSelectAll);
+            if(ImGui::IsItemEdited()) inline_field.error.clear();
+            const bool finished=enter||ImGui::IsItemDeactivatedAfterEdit();
+            ImGui::SetItemTooltip("Edit directly; commits on Enter or when focus leaves the field.");
             const auto capacity=sdk::text_field_size(field.type);
             if(capacity && inline_field.value.size()>=static_cast<size_t>(capacity))
               ImGui::TextDisabled("Maximum %d UTF-8 bytes.",capacity-1);
-          }
-          if(finished && inline_field.pending()) {
-            remember_inspector_scroll(ImGui::GetScrollY());
-            const std::string_view updated=inline_field.value;
-            if(edit_scene_field(index,id,i,&updated)) inline_field.original=inline_field.value;
-            else inline_field.error=notice_;
-            ImGui::PopID();ImGui::TreePop();ImGui::PopID();return;
+            if(finished && inline_field.pending()) {
+              remember_inspector_scroll(ImGui::GetScrollY());
+              const std::string_view updated=inline_field.value;
+              if(edit_scene_field(index,id,i,&updated)) inline_field.original=inline_field.value;
+              else inline_field.error=notice_;
+              ImGui::PopID();ImGui::TreePop();ImGui::PopID();return;
+            }
           }
           if(!inline_field.error.empty()) ImGui::TextWrapped("%s",inline_field.error.c_str());
         }
@@ -1308,9 +1360,13 @@ namespace editor {
         if(local[i]) {
           if(inline_control) ImGui::SameLine();
           if(reset_icon_button("##reset_default")) {
-            remember_inspector_scroll(ImGui::GetScrollY());
-            edit_scene_field(index,id,i,nullptr);
-            ImGui::PopID();ImGui::TreePop();ImGui::PopID();return;
+            if(numeric_field) {
+              if(!defer_field_edit(id,i,nullptr,true)) notice_="Finish the current inspector edit first.";
+            } else {
+              remember_inspector_scroll(ImGui::GetScrollY());
+              edit_scene_field(index,id,i,nullptr);
+              ImGui::PopID();ImGui::TreePop();ImGui::PopID();return;
+            }
           }
           char reset_buffer[sdk::max_value_text];
           const auto *destination=values[i]?values[i]:field_default(registry_,*type,field,reset_buffer);
@@ -1341,7 +1397,6 @@ namespace editor {
     if(!map) { save(project); return; }
     const auto path = project.root() / map_->path;
     try {
-      if(pending_map_draft()) throw std::runtime_error("Apply or discard the layer properties draft in Layers before saving this map.");
       if(scene_path(project.root(), map_->path.generic_u8string()) != path)
         throw std::runtime_error("Map path changed on disk; reload before saving.");
       const auto save_native = [&] {
@@ -1388,7 +1443,7 @@ namespace editor {
   }
 
   std::string ScenePreview::file_path(bool map) const { return map ? map_->path.generic_u8string() : path_; }
-  const std::string &ScenePreview::save_problem(bool map) const {return map?(pending_map_draft()&&!map_->layer_error.empty()?map_->layer_error:map_->save_error):notice_;}
+  const std::string &ScenePreview::save_problem(bool map) const {return map?map_->save_error:notice_;}
 
   void ScenePreview::revert_file(const Project &project, bool map) {
     if(map) discard_map(project);
@@ -1630,17 +1685,13 @@ namespace editor {
     ImGui::EndDisabled();
     if(dirty(map_only_)) ImGui::SetItemTooltip("Save or use File > Revert before reloading.");
     if(!ready(project)) return;
-    if(!map_only_) {
-      toolbar_next("2D View");
-      if(compact_button(three_d() ? "3D View###scene mode" : "2D View###scene mode")) set_three_d(!three_d());
-    }
     if(three_d()) {
 #ifndef __EMSCRIPTEN__
       if(three_d_context_) draw_three_d(project, frame_key, pan_key);
       else ImGui::TextWrapped("Native 3D rendering requires the editor's shared 3D preview context.");
 #else
       frame_requested_ = false;
-      ImGui::TextWrapped("3D scene rendering, mesh placement and 3D numeric authoring are available in the desktop editor, not the browser. Switch to 2D View for map authoring.");
+      ImGui::TextWrapped("3D scenes need the desktop editor for rendering and authoring. 2D scenes and maps remain editable in the browser.");
 #endif
       return;
     }
@@ -1654,7 +1705,6 @@ namespace editor {
     const bool fit = compact_button(map_only_ ? "Fit Map" : "Fit Screen");
     toolbar_next("View options...");
     if(compact_button("View options...")) {
-      std::copy_n(screen_size_, 2, screen_draft_);
       ImGui::OpenPopup("Viewport options");
     }
     const auto work=ImGui::GetMainViewport()->WorkSize;
@@ -1669,15 +1719,12 @@ namespace editor {
         if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
           ImGui::SetTooltip("Trace from 'spawn' to 'goal' using the saved 'path' tile property on all layers.\nUses the current scene and tile edits without saving.");
         ImGui::Checkbox("Snap", &snap_);
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5);
-        if(ImGui::InputInt("Grid px", &grid_size_, 0, 0)) grid_size_ = std::clamp(grid_size_, 1, 512);
+        ImGui::TextUnformatted("Grid px");ImGui::SameLine();
+        numeric_edit<int>("##Grid px",sdk::FieldType::Int32,grid_size_,grid_size_,ImGui::GetFontSize()*5,1.0f,1,512);
         ImGui::SetItemTooltip("Entity grid and snapping in world pixels. In Paint mode the grid follows the tileset.");
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
-        ImGui::InputInt2("Guide size (pixels)", screen_draft_);
+        ImGui::TextUnformatted("Guide size (pixels)");
+        numeric_pair<int>("##Guide width","##Guide height",sdk::FieldType::Int32,screen_size_,1.0f,96,4096);
         ImGui::TextWrapped("View only · not saved to game. Game rendering settings are separate in File -> Project Rendering.");
-        if(ImGui::Button("Apply guide size")) {
-          for(int i = 0; i < 2; ++i) screen_size_[i] = std::clamp(screen_draft_[i], 96, 4096);
-        }
       }
       ImGui::SeparatorText("Native tiles / image collections");
       if(tiles().map()) {
@@ -1764,7 +1811,9 @@ namespace editor {
     }
     toolbar_next("Scene unsaved");
     const bool map_status = map_only_ || paint_mode();
-    ImGui::TextDisabled("%s", map_status ? (tiles().map() ? (dirty(true) ? "Map unsaved" : "Map saved") : "Map unavailable") :
+    const size_t unapplied=map_status?0:pending_drafts();
+    if(unapplied) ImGui::TextColored(ImVec4(0.95f,0.75f,0.30f,1.0f),"Scene · %zu unapplied · Save blocked",unapplied);
+    else ImGui::TextDisabled("%s", map_status ? (tiles().map() ? (dirty(true) ? "Map unsaved" : "Map saved") : "Map unavailable") :
                                           (dirty(false) ? "Scene unsaved" : "Scene saved"));
     if(paint_mode()) {
       if(map_->solid_brush) ImGui::TextDisabled("Paint target: logical solidity (no tile layer required)");
@@ -1804,12 +1853,6 @@ namespace editor {
       toolbar_next(prefabs?"Add prefab...":"Add entity...");
       draw_add_object(prefabs);
     }
-    if(pending_drafts()) ImGui::TextWrapped("%zu unapplied edits · Save blocked",pending_drafts());
-    if(!notice_.empty()) {
-      if(compact_button("Message / diagnostic...")) ImGui::OpenPopup("Scene diagnostic");
-      if(ImGui::BeginPopup("Scene diagnostic")) {ImGui::TextWrapped("%s",notice_.c_str());if(ImGui::Button("Dismiss")) {notice_.clear();ImGui::CloseCurrentPopup();}ImGui::EndPopup();}
-      ImGui::SetItemTooltip("%s",notice_.c_str());
-    }
     auto &filter=prefabs?prefab_filter_:entity_filter_;auto &selection=prefabs?selected_prefab_:selected_;
     const sdk::ComponentInfo *parent_type=nullptr;
     uint8_t parent_field=UINT8_MAX;
@@ -1835,7 +1878,9 @@ namespace editor {
       return {};
     };
     if(!prefabs) {
-      if(compact_button(sort_entities_by_name_?"Sort: Name":"Sort: Scene order")) sort_entities_by_name_=!sort_entities_by_name_;
+      const float sort_width=std::max(ImGui::CalcTextSize("Sort: Scene order").x,ImGui::CalcTextSize("Sort: Name").x)+ImGui::GetStyle().FramePadding.x*2.0f;
+      if(compact_button(sort_entities_by_name_?"Sort: Name":"Sort: Scene order",sort_width)) sort_entities_by_name_=!sort_entities_by_name_;
+      toolbar_next("Filter");
     }
 
     const auto by_entity_name=[&](uint32_t a,uint32_t b) {
@@ -1876,17 +1921,9 @@ namespace editor {
       hierarchy.visible.resize(object_count);std::fill(hierarchy.visible.begin(),hierarchy.visible.end(),0);
       hierarchy.visited.resize(object_count);std::fill(hierarchy.visited.begin(),hierarchy.visited.end(),0);
     }
-    ImGui::SetNextItemWidth(-1);ImGui::InputTextWithHint("##filter",prefabs?"Filter prefab name or key":"Filter name, key, or group",&filter);
+    filter_input("##filter",filter);
+    ImGui::SetItemTooltip("%s",prefabs?"Filter prefab name or key":"Filter name, key, or group");
     const bool reveal=selection!=listed_selection_[prefabs?1:0];
-    const float available=ImGui::GetContentRegionAvail().y;
-    const float splitter_height=std::max(6.0f,ImGui::GetFrameHeight()*.28f);
-    const float total_split=std::max(0.0f,available-splitter_height-ImGui::GetStyle().ItemSpacing.y*2.0f);
-    const float min_list=std::min(ImGui::GetFrameHeight()*2.5f,total_split*.4f);
-    const float min_inspector=std::min(ImGui::GetFrameHeight()*4.0f,total_split*.4f);
-    auto &split_ratio=object_split_ratio_[prefabs?1:0];
-    const auto split=split_panel_layout(ImVec2(ImGui::GetContentRegionAvail().x,total_split+splitter_height),
-                                        SplitAxis::Rows,splitter_height,split_ratio,min_list,min_inspector);
-    const float list_height=split.first;
     const auto delete_entity=[&](uint32_t target) {
       if(pending_drafts()) notice_="Apply or discard inspector edits before deleting entities.";
       else if(edit([&](auto &error) {return scene_.delete_entity(target,error);})) {
@@ -1926,7 +1963,7 @@ namespace editor {
       }
       ImGui::EndDragDropTarget();
     };
-    ImGui::BeginChild("Object navigation",ImVec2(0,list_height),ImGuiChildFlags_Borders);
+    const auto draw_list=[&] {
     std::vector<uint32_t> rows;
     for(uint32_t i=0;i<scene_.objects().size();++i) {
       const auto &entity=scene_.objects()[i];
@@ -2049,31 +2086,46 @@ namespace editor {
       };
       draw_folder(draw_folder,root);
     } else for(uint32_t i:rows) draw_entity_row(i,false);
-    ImGui::EndChild();
     if(context_delete!=sdk::scene_end) delete_entity(context_delete);
     if(move_from!=sdk::scene_end && move_to!=sdk::scene_end) {
       std::string selected_key=selection<scene_.objects().size()?scene_.objects()[selection].key:"";
       if(edit([&](auto &error) {return scene_.move_entity(move_from,move_to,error);}))
         for(uint32_t i=0;i<scene_.objects().size();++i) if(!scene_.objects()[i].prefab && selected_key==scene_.objects()[i].key) {selection=i;break;}
     }
- #ifndef __EMSCRIPTEN__
+#ifndef __EMSCRIPTEN__
     if(reparent_child!=sdk::scene_end) reparent_entity(reparent_child,reparent_target);
- #endif
+#endif
     listed_selection_[prefabs?1:0]=selection;
-    split_panel_handle("##object_splitter",split,split_ratio);
-    ImGui::BeginChild("Selected object properties",ImVec2(0,split.second),ImGuiChildFlags_Borders);
+  };
+    const auto draw_inspector=[&] {
     if(selection>=scene_.objects().size() || scene_.objects()[selection].prefab!=prefabs) {
       ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
       ImGui::TextWrapped("Select an object to inspect its properties.");
       ImGui::PopStyleColor();
-      ImGui::EndChild();
       return;
     }
     const auto index=selection;ImGui::PushID(scene_.objects()[index].key);
     const bool restore_inspector_scroll=inspector_scroll_pending_ && inspector_scroll_prefab_==prefabs &&
       scene_.objects()[index].key==inspector_scroll_key_;
     const float restore_scroll_y=inspector_scroll_y_;inspector_scroll_pending_=false;
-    ImGui::TextWrapped("%s",*scene_.objects()[index].name?scene_.objects()[index].name:scene_.objects()[index].key);ImGui::Separator();
+    const auto &entity=scene_.objects()[index];
+    const auto &source=scene_.sources()[entity.source];
+    const bool distinct_name=*entity.name && std::string_view(entity.name)!=entity.key;
+    ImGui::TextUnformatted(*entity.name?entity.name:entity.key);
+    ImGui::SameLine();
+    if(distinct_name) {
+      if(entity.line) ImGui::TextDisabled("Key: %s · %s :%u",entity.key,source.path,entity.line);
+      else ImGui::TextDisabled("Key: %s · %s",entity.key,source.path);
+    } else {
+      if(entity.line) ImGui::TextDisabled("· %s :%u",source.path,entity.line);
+      else ImGui::TextDisabled("· %s",source.path);
+    }
+    ImGui::SetItemTooltip("Key: %s · source: %s",entity.key,source.path);
+    if(!writable_ || entity.source!=0) {ImGui::SameLine();ImGui::TextDisabled("Read-only");}
+    ImGui::SameLine();
+    if(compact_button("...")) ImGui::OpenPopup("Selected object actions");
+    ImGui::SetItemTooltip("Object actions");
+    ImGui::Separator();
     if(!prefabs && writable_ && scene_.objects()[index].source==0) {
       const auto &entity=scene_.objects()[index];
       const auto group=scene_.entity_group(index);
@@ -2085,9 +2137,8 @@ namespace editor {
       else if(!entity_group_active_ && entity_group_error_.empty() && std::string_view(entity_group_draft_)!=group) {
         if(group.empty()) entity_group_draft_.clear();else entity_group_draft_.assign(group.data(),group.size());
       }
-      const float group_label_width=ImGui::CalcTextSize("Group").x+ImGui::GetStyle().ItemSpacing.x;
-      ImGui::SetNextItemWidth(std::max(0.0f,ImGui::GetContentRegionAvail().x-group_label_width));
-      const bool apply=ImGui::InputTextWithHint("Group","Folder/path (optional)",&entity_group_draft_,ImGuiInputTextFlags_EnterReturnsTrue);
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      const bool apply=ImGui::InputTextWithHint("##group path","Group path (optional)",&entity_group_draft_,ImGuiInputTextFlags_EnterReturnsTrue);
       if(ImGui::IsItemEdited()) entity_group_error_.clear();
       entity_group_active_=ImGui::IsItemActive();
       ImGui::SetItemTooltip("Use / for nested folders. Press Enter to apply. This is organization metadata, not a game component.");
@@ -2099,7 +2150,6 @@ namespace editor {
       }
       if(!entity_group_error_.empty()) ImGui::TextWrapped("%s",entity_group_error_.c_str());
     }
-    if(compact_button("Object actions...")) ImGui::OpenPopup("Selected object actions");
     bool duplicate=false,remove=false;
     if(ImGui::BeginPopup("Selected object actions")) {
       ImGui::Text("%s: %s",prefabs?"Prefab":"Entity",scene_.objects()[index].key);
@@ -2127,13 +2177,24 @@ namespace editor {
     }
     if(remove) {
       delete_entity(index);
-      ImGui::PopID();ImGui::EndChild();return;
+      ImGui::PopID();return;
     }
     if(selection==index) {
       draw_object(project.root(),documents,index);component_disclosure_=0;
       if(restore_inspector_scroll) ImGui::SetScrollY(restore_scroll_y);
+      if(deferred_field_edit_) {
+        auto deferred=std::move(*deferred_field_edit_);deferred_field_edit_.reset();
+        const std::string_view value=deferred.value;
+        if(!edit_scene_field(deferred.object,deferred.component,deferred.field,deferred.reset?nullptr:&value)) {
+          const auto field=inline_fields_.find({deferred.object,deferred.component,deferred.field});
+          if(field!=inline_fields_.end()) field->second.error=notice_;
+        }
+        ImGui::SetScrollY(deferred.scroll_y);
+      }
     }
-    ImGui::PopID();ImGui::EndChild();
+    ImGui::PopID();
+    };
+    split_pane(object_split_[prefabs?1:0],SplitOptions{"##object_splitter","Object navigation","Selected object properties",ImGui::GetFrameHeight()*2.5f,ImGui::GetFrameHeight()*4.0f,-1.0f,ImGuiChildFlags_Borders},draw_list,draw_inspector);
   }
 
   void ScenePreview::refresh_layers(const Project &project) {
@@ -2178,7 +2239,6 @@ namespace editor {
 
   void ScenePreview::map_history(bool redo) {
     finish_paint_stroke();
-    if(pending_map_draft()) {map_->layer_error="Apply or discard layer properties before Undo / Redo.";return;}
     auto &from = redo ? map_->redo : map_->undo;
     if(from.empty()) return;
     auto change = std::move(from.back());
@@ -2217,7 +2277,6 @@ namespace editor {
     std::swap(map_->edit_file(change).current, change.file_revision);
     (redo ? map_->undo : map_->redo).push_back(std::move(change));
     map_->save_error.clear();
-    map_->order_error = false;
     tiles().invalidate();
   }
 
@@ -2449,82 +2508,104 @@ namespace editor {
     prepare_map(project);
     const char *map_label=map_->display_path.c_str()+(map_->display_path.find_last_of('/')+1);
     ImGui::TextUnformatted(map_label);ImGui::SetItemTooltip("Map: %s",map_->display_path.c_str());
-    ImGui::TextUnformatted(dirty(true)?"Authoring · Unsaved":"Authoring · Saved");
-    if(!map_only_ && ImGui::Checkbox("Show entities overlay",&show_entities_)) dragging_=sdk::scene_end;
+    ImGui::SameLine();ImGui::TextDisabled("%s",dirty(true)?"Unsaved":"Saved");
+    if(!map_only_) {ImGui::SameLine();if(ImGui::Checkbox("Entities",&show_entities_)) dragging_=sdk::scene_end;ImGui::SetItemTooltip("Show entities on the map.");}
     auto *map=tiles().map();if(!map) {ImGui::TextWrapped("%s",tiles().error().empty()?"No native map for this scene.":tiles().error().c_str());return;}
     if(!tiles().data().diagnostics.empty()) {
       if(ImGui::TreeNodeEx("Native map diagnostics",0,"%zu native asset diagnostics",tiles().data().diagnostics.size())) {
         for(const auto &message:tiles().data().diagnostics) ImGui::TextWrapped("%s",message.c_str());ImGui::TreePop();
       }
     }
-    ImGui::TextWrapped("Paint target: %s",map_->solid_brush?"Logical solidity (no layer required)":map_->layer<map->layer_order.size()?map->layer_order[map_->layer].c_str():"Choose a tile layer");
     if(*map_->path.begin()=="generated") {ImGui::TextWrapped("Generated native · edits block reimport");ImGui::SetItemTooltip("Intentional native edits are protected: reimport refuses modified outputs. Keep the Tiled source, or use Project Files Copy / Paste for a deliberate native fork and its dependencies. No Tiled roundtrip.");}
-    if(pending_map_draft()) {
-      ImGui::TextWrapped("Unapplied layer properties · %s",map->layer_order[map_->draft_layer].c_str());
-      if(compact_button("Apply layer properties")) {apply_map_draft();return;}
-      if(compact_button("Discard layer edits")) discard_map_draft();
-    }
     if(!map_->layer_error.empty()) ImGui::TextWrapped("%s",map_->layer_error.c_str());
-    ImGui::BeginDisabled(!map_->writable || pending_map_draft());
-    if(compact_button("Add tile layer...")) {map_->new_layer.clear();map_->layer_error.clear();ImGui::OpenPopup("New map layer");}
-    ImGui::EndDisabled();
-    if(ImGui::BeginPopup("New map layer")) {
-      if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-      const bool enter=ImGui::InputText("Layer name",&map_->new_layer,ImGuiInputTextFlags_EnterReturnsTrue);
-      ImGui::BeginDisabled(map_->new_layer.empty());
-      if((ImGui::Button("Create") || enter) && !map_->new_layer.empty()) {
-        try {tiles().append_layer(map_->new_layer);map_->record_edit({map_->layer,0,0,0,0,map_->new_layer});map_->layer=map->layer_order.size()-1;discard_map_draft();ImGui::CloseCurrentPopup();}
-        catch(const std::exception &error) {map_->layer_error=error.what();}
-      }
-      ImGui::EndDisabled();if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-      if(!map_->layer_error.empty()) ImGui::TextWrapped("%s",map_->layer_error.c_str());ImGui::EndPopup();
-    }
     const auto previous=map_->layer;
-    ImGui::BeginChild("Layer navigation",ImVec2(0,std::max(ImGui::GetFrameHeight()*2,std::min(ImGui::GetContentRegionAvail().y*.32f,ImGui::GetFrameHeight()*7))),ImGuiChildFlags_Borders|ImGuiChildFlags_ResizeY);
-    tiles().draw_layers(map_->layer);ImGui::EndChild();
-    if(map_->layer!=previous) {
-      finish_paint_stroke();
-      if(pending_map_draft()) {map_->layer=previous;map_->layer_error="Apply or discard this layer draft before selecting another layer.";}
-      else discard_map_draft();
-    }
-    if(map_->layer>=map->layer_order.size()) return;
+    const auto &style=ImGui::GetStyle();
+    const float rows=std::max(1.0f,static_cast<float>(std::min<size_t>(map->layer_order.size(),7)));
+    const float row_height=ImGui::GetFrameHeight();
+    const float list_content=ImGui::GetFrameHeightWithSpacing()+rows*(row_height+style.ItemSpacing.y)+
+                             style.ItemSpacing.y+2*style.WindowPadding.y+2*style.ChildBorderSize;
+    const auto draw_list=[&] {
+      ImGui::TextUnformatted("Map layers");ImGui::SameLine();
+      ImGui::TextDisabled("· Paint: %s",map_->solid_brush?"Logical solidity":map_->layer<map->layer_order.size()?map->layer_order[map_->layer].c_str():"Choose a tile layer");
+      ImGui::SameLine();
+      ImGui::BeginDisabled(!map_->writable);
+      if(compact_button("+ Layer")) {map_->new_layer.clear();map_->layer_error.clear();ImGui::OpenPopup("New map layer");}
+      ImGui::SetItemTooltip("Add a tile layer.");
+      ImGui::EndDisabled();
+      if(ImGui::BeginPopup("New map layer")) {
+        if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        const bool enter=ImGui::InputText("Layer name",&map_->new_layer,ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::BeginDisabled(map_->new_layer.empty());
+        if((ImGui::Button("Create") || enter) && !map_->new_layer.empty()) {
+          try {tiles().append_layer(map_->new_layer);map_->record_edit({map_->layer,0,0,0,0,map_->new_layer});map_->layer=map->layer_order.size()-1;ImGui::CloseCurrentPopup();}
+          catch(const std::exception &error) {map_->layer_error=error.what();}
+        }
+        ImGui::EndDisabled();
+        if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        if(!map_->layer_error.empty()) ImGui::TextWrapped("%s",map_->layer_error.c_str());
+        ImGui::EndPopup();
+      }
+      if(map->layer_order.empty()) ImGui::TextDisabled("No map layers.");
+      else tiles().draw_layers(map_->layer);
+      if(map_->layer!=previous) finish_paint_stroke();
+    };
+    const auto draw_properties=[&] {
+      ImGui::TextUnformatted("Layer properties");
+      if(map_->layer>=map->layer_order.size()) {
+        ImGui::TextDisabled("Select a map layer to edit its properties.");
+        return;
+      }
     auto &layer=map->layers.at(map->layer_order[map_->layer]);
-    if(!map_->layer_draft) {map_->layer_original=map_->layer_draft=LayerProperties::read(layer);map_->draft_layer=map_->layer;}
-    auto &draft=*map_->layer_draft;
-    ImGui::BeginChild("Layer properties",ImVec2(0,0));
-    ImGui::TextWrapped("%s",layer.name.empty()?map->layer_order[map_->layer].c_str():layer.name.c_str());ImGui::Separator();
-    ImGui::TextDisabled("%s · %s",layer.kind==blit::MapLayerKind::Tile?"Tile":layer.kind==blit::MapLayerKind::Image?"Image":layer.kind==blit::MapLayerKind::Object?"Object":"Group",map_->writable?"Editable native map":"Read-only source");
+    ImGui::TextDisabled("%s · %s · %s",layer.name.empty()?map->layer_order[map_->layer].c_str():layer.name.c_str(),layer.kind==blit::MapLayerKind::Tile?"Tile":layer.kind==blit::MapLayerKind::Image?"Image":layer.kind==blit::MapLayerKind::Object?"Object":"Group",map_->writable?"Editable native map":"Read-only source");
     ImGui::BeginDisabled(!map_->writable);
+    // Numeric boxes edit the layer that was showing when their typing began, so switching layers mid-edit cannot send a
+    // value to a different layer. Ownership moves only while no box holds unapplied text.
+    const bool typing=numeric_pending("##Order")||numeric_pending("##Opacity")||numeric_pending("##Offset X")||
+                      numeric_pending("##Offset Y")||numeric_pending("##Parallax X")||numeric_pending("##Parallax Y");
+    if(!typing) map_->number_owner=map_->layer;
+    const size_t owner=std::min(map_->number_owner,map->layer_order.size()-1);
+    auto &target=map->layers.at(map->layer_order[owner]);
+    const auto props=LayerProperties::read(target);
+    // Every discrete property change is one Undo step. The mutator runs on the owning layer's current state.
+    const auto edit=[&](const auto &mutate) {
+      auto next=LayerProperties::read(target);
+      const auto before=next;
+      mutate(next);
+      if(next==before) return;
+      MapDocument::TileEdit undo{owner,0,0,0};undo.properties=before;map_->record_edit(std::move(undo));
+      next.write(target);tiles().invalidate();
+    };
     ImGui::TextUnformatted("Order");
-    char order[sdk::max_value_text];sdk::format_value(sdk::FieldType::Int32,&layer.layer,order,sizeof(order));
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    if(ImGui::InputText("##Order",order,sizeof(order),ImGuiInputTextFlags_EnterReturnsTrue)) {
-      int32_t value;map_->order_error=!sdk::parse_value(sdk::FieldType::Int32,order,&value);
-      if(!map_->order_error && value!=layer.layer) {map_->record_edit({map_->layer,0,0,0,0,{},layer.layer});layer.layer=value;tiles().invalidate();}
+    int32_t order_next=target.layer;
+    if(numeric_edit<int32_t>("##Order",sdk::FieldType::Int32,int32_t(target.layer),order_next) && order_next!=target.layer) {
+      map_->record_edit({owner,0,0,0,0,{},target.layer});target.layer=order_next;tiles().invalidate();
     }
-    ImGui::SetItemTooltip("Lower order draws in front · Enter to apply · one Undo step");
-    if(ImGui::IsItemActive()) ImGui::TextWrapped("Lower order draws in front · Enter to apply");
-    if(map_->order_error) ImGui::TextWrapped("Order must be a signed 32-bit whole number.");
-    ImGui::Checkbox("Authored visible",&draft.visible);ImGui::Checkbox("Locked for painting",&draft.locked);
-    ImGui::TextUnformatted("Opacity");ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::DragFloat("##Opacity",&draft.opacity,.01f,0,1,"%.3f");
-    ImGui::TextUnformatted("Offset XY (projected px)");ImGui::SetNextItemWidth(-FLT_MIN);
-    float offset[]{draft.offset.x,draft.offset.y};if(ImGui::DragFloat2("##Offset XY",offset,.5f)) draft.offset=blit::Vec2(offset[0],offset[1]);
-    ImGui::TextUnformatted("Parallax XY");ImGui::SetNextItemWidth(-FLT_MIN);
-    float parallax[]{draft.parallax.x,draft.parallax.y};if(ImGui::DragFloat2("##Parallax XY",parallax,.01f)) draft.parallax=blit::Vec2(parallax[0],parallax[1]);
-    ImGui::TextUnformatted("Tint / alpha");ImGui::SetNextItemWidth(-FLT_MIN);
-    float rgba[]{float(draft.tint>>24)/255,float((draft.tint>>16)&255)/255,float((draft.tint>>8)&255)/255,float(draft.tint&255)/255};
-    if(ImGui::ColorEdit4("##Tint / alpha",rgba)) draft.tint=(uint32_t(std::lround(rgba[0]*255))<<24)|(uint32_t(std::lround(rgba[1]*255))<<16)|(uint32_t(std::lround(rgba[2]*255))<<8)|uint32_t(std::lround(rgba[3]*255));
+    bool visible=props.visible;
+    if(ImGui::Checkbox("Authored visible",&visible)) edit([&](LayerProperties &p) {p.visible=visible;});
+    bool locked=props.locked;
+    if(ImGui::Checkbox("Locked for painting",&locked)) edit([&](LayerProperties &p) {p.locked=locked;});
+    ImGui::TextUnformatted("Opacity");
+    float opacity=props.opacity;
+    if(numeric_edit<float>("##Opacity",sdk::FieldType::Float,props.opacity,opacity,-1.0f,0.01f,0.0,1.0,true)) edit([&](LayerProperties &p) {p.opacity=opacity;});
+    ImGui::TextUnformatted("Offset XY (projected px)");
+    float offset[]{props.offset.x,props.offset.y};
+    if(numeric_pair<float>("##Offset X","##Offset Y",sdk::FieldType::Float,offset,0.5f)) edit([&](LayerProperties &p) {p.offset=blit::Vec2(offset[0],offset[1]);});
+    ImGui::TextUnformatted("Parallax XY");
+    float parallax[]{props.parallax.x,props.parallax.y};
+    if(numeric_pair<float>("##Parallax X","##Parallax Y",sdk::FieldType::Float,parallax,0.01f)) edit([&](LayerProperties &p) {p.parallax=blit::Vec2(parallax[0],parallax[1]);});
+    ImGui::TextUnformatted("Tint / alpha");
+    // Apply commits the colour as one Undo step; Cancel, Escape, or clicking away discards the draft.
+    float rgba[]{float(props.tint>>24)/255,float((props.tint>>16)&255)/255,float((props.tint>>8)&255)/255,float(props.tint&255)/255};
+    if(color_edit_button("##Tint / alpha",rgba)) edit([&](LayerProperties &p) {p.tint=(uint32_t(std::lround(rgba[0]*255))<<24)|(uint32_t(std::lround(rgba[1]*255))<<16)|(uint32_t(std::lround(rgba[2]*255))<<8)|uint32_t(std::lround(rgba[3]*255));});
     ImGui::TextUnformatted("Blend");ImGui::SetNextItemWidth(-FLT_MIN);
-    if(ImGui::BeginCombo("##Blend",draft.blend.c_str())) {
-      for(const auto *name:{"normal","add","multiply","screen","overlay","darken","lighten","color-dodge","color-burn","hard-light","soft-light","difference","exclusion"}) if(ImGui::Selectable(name,draft.blend==name)) draft.blend=name;
+    if(ImGui::BeginCombo("##Blend",props.blend.c_str())) {
+      for(const auto *name:{"normal","add","multiply","screen","overlay","darken","lighten","color-dodge","color-burn","hard-light","soft-light","difference","exclusion"}) if(ImGui::Selectable(name,props.blend==name)) edit([&](LayerProperties &p) {p.blend=name;});
       ImGui::EndCombo();
     }
-    ImGui::TextWrapped("Layer properties are staged. Apply is one map Undo transaction; painting and visibility-only controls stay separate.");
-    ImGui::BeginDisabled(!pending_map_draft());if(ImGui::Button("Apply layer properties")) apply_map_draft();ImGui::EndDisabled();
-    if(map_->layer_draft && pending_map_draft() && ImGui::Button("Discard layer edits")) discard_map_draft();
+    ImGui::TextWrapped("Numbers commit on Enter or focus loss. Each committed change is one Undo step.");
     ImGui::EndDisabled();
     if(ImGui::TreeNode("Advanced / retained source metadata")) {ImGui::TextWrapped("%s",layer.metadata.empty()?"No layer metadata.":layer.metadata.c_str());ImGui::TreePop();}
-    ImGui::EndChild();
+    };
+    split_pane(layer_split_,SplitOptions{"##layer_splitter","Map layers","Layer properties",list_content,ImGui::GetFrameHeight()*4.0f,list_content,ImGuiChildFlags_Borders},draw_list,draw_properties);
   }
 }

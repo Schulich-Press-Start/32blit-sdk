@@ -1,5 +1,9 @@
 #include "sprite_assets.hpp"
 #include "asset_folders.hpp"
+#include "project_file_publication.hpp"
+#include "asset_path_ui.hpp"
+#include "toolbar.hpp"
+#include "numeric_field.hpp"
 #include "frame_timing_controls.hpp"
 #include "timed_frames.hpp"
 #include "windows_png_picker.hpp"
@@ -202,20 +206,13 @@ namespace editor {
     new_external_ = source.is_absolute();
     if(new_external_ || source.parent_path() != "assets/sprite")
       source = fs::path("assets/sprite") / source.filename();
-    auto candidate = source;
-    candidate.replace_extension(suffix);
-    for(unsigned n = 2; ; ++n) {
-      new_path_ = candidate.generic_u8string();
-      std::error_code error;
-      const auto status = fs::symlink_status(root_ / candidate, error);
-      if(!tabs_.count(new_path_) && (error || status.type() == fs::file_type::not_found)) return;
-      candidate = source.parent_path() / fs::u8path(source.stem().u8string() + "-" + std::to_string(n) + std::string(suffix));
-    }
+    const auto candidate = suggested_project_file_path(root_, source.parent_path(), source.stem().u8string(), suffix,
+      [&](const fs::path &path) { return tabs_.count(path.generic_u8string()) != 0; });
+    new_path_ = project_file_input_name(candidate, suffix);
   }
 
   void SpriteAssets::create() {
-    auto requested = relative_path(new_path_);
-    if(!requested.has_extension() && requested.has_filename()) requested += suffix;
+    auto requested = project_file_with_suffix(relative_path(new_path_), suffix);
     const auto path = descriptor_path(requested.generic_u8string());
     if(requested.parent_path() == "assets/sprite") ensure_asset_folder(root_, requested.parent_path());
     const auto file = project_file(root_, fs::u8path(path));
@@ -226,7 +223,7 @@ namespace editor {
     fs::path destination;
     if(new_external_) {
       const auto source = fs::u8path(new_image_);
-      const auto image = relative_path((requested.parent_path() / source.filename()).generic_u8string());
+        const auto image = suggested_project_file_path(root_, requested.parent_path(), source.stem().u8string(), source.extension().u8string());
       destination = project_file(root_, image);
       if(fs::exists(fs::symlink_status(destination)))
         throw std::runtime_error("PNG copy destination already exists. Select the existing project PNG instead.");
@@ -383,7 +380,7 @@ namespace editor {
     if(root_.empty()) { ImGui::TextDisabled("Open a project to author sprite clips."); return; }
     if(!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
     if(ImGui::BeginTabBar("Sprite assets", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
-      if(ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing) || !vfx_request_.empty()) {
+      if(trailing_add_tab_button("Create or import a sprite descriptor") || !vfx_request_.empty()) {
         new_vfx_path_ = std::exchange(vfx_request_, {});
         pngs_ = list_pngs();
         new_image_.clear();
@@ -393,7 +390,8 @@ namespace editor {
         if(pngs_.size() == 1) suggest_draft(pngs_.front());
         ImGui::OpenPopup("New sprite descriptor");
       }
-      if(ImGui::BeginPopup("New sprite descriptor")) {
+      if(ImGui::IsPopupOpen("New sprite descriptor")) center_creation_popup();
+      if(ImGui::BeginPopupModal("New sprite descriptor",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("Choose the source PNG, then name the new sprite file.");
         if(pick_png(pngs_, new_image_)) suggest_draft(new_image_);
 #ifdef _WIN32
@@ -402,10 +400,10 @@ namespace editor {
             if(auto image = browse_png(root_); !image.empty()) suggest_draft(std::move(image));
           } catch(const std::exception &error) { new_error_ = error.what(); }
         }
-        if(new_external_) ImGui::TextWrapped("Copy %s beside the new sprite file.", new_image_.c_str() + (new_image_.find_last_of('/') + 1));
+        if(new_external_) ImGui::TextWrapped("The PNG is copied beside the descriptor. A suffix is added if its filename is taken.");
 #endif
-        const bool enter = ImGui::InputTextWithHint("Sprite file", "Project-relative name", &new_path_, ImGuiInputTextFlags_EnterReturnsTrue);
-        ImGui::SetItemTooltip("Project-relative destination; .sprite.json is added to a name with no extension.");
+        const bool enter = input_asset_path("Name and path", new_path_, ImGui::IsWindowAppearing() && !new_path_.empty(), ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SetItemTooltip("Project-relative folder and name. .sprite.json is added automatically.");
         ImGui::BeginDisabled(new_image_.empty() || new_path_.empty());
         const bool add = ImGui::Button(new_external_ ? "Import" : "Create draft") || enter;
         ImGui::EndDisabled();
@@ -447,7 +445,7 @@ namespace editor {
       }
       ImGui::EndTabBar();
     }
-    if(tabs_.empty()) ImGui::TextDisabled("Open a .sprite.json descriptor from Project Files or use + to create one.");
+    if(tabs_.empty()) ImGui::TextDisabled("No sprite open. Use + above to create one, or open a .sprite.json from Project Files.");
     if(refresh_pending_) { refresh_pending_ = false; refresh_files(); }
   }
 
@@ -505,11 +503,11 @@ namespace editor {
         if(tab.error.empty()) ImGui::CloseCurrentPopup();
       }
       ImGui::Separator();
+      ImGui::TextUnformatted("Frame size (px)");
       int dimensions[] = {tab.width, tab.height};
-      ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
-      if(ImGui::InputInt2("Frame size (px)", dimensions)) {
-        tab.width = std::clamp(dimensions[0], 1, max_dimension);
-        tab.height = std::clamp(dimensions[1], 1, max_dimension);
+      if(numeric_pair<int>("##Frame width","##Frame height",sdk::FieldType::Int32,dimensions,1.0f,1,max_dimension)) {
+        tab.width = dimensions[0];
+        tab.height = dimensions[1];
       }
       ImGui::SameLine();
       if(ImGui::Button("Apply grid")) {
@@ -548,8 +546,8 @@ namespace editor {
     const auto columns = tab.preview.width / grid.frame_width;
     const auto rows = tab.preview.height / grid.frame_height;
     int cell = static_cast<int>(tab.cell);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
-    if(ImGui::InputInt("Cell (zero-based)", &cell)) tab.cell = std::clamp(cell, 0, int(rows * columns - 1));
+    ImGui::TextUnformatted("Cell (zero-based)");ImGui::SameLine();
+    if(numeric_edit<int>("##Cell",sdk::FieldType::Int32,cell,cell,ImGui::GetFontSize()*6,1.0f,0,int(rows*columns)-1)) tab.cell = cell;
     const float scale = 2.0f * ImGui::GetFontSize() / std::max(grid.frame_width, grid.frame_height);
     const ImVec2 size{std::max(1.f, grid.frame_width * scale), std::max(1.f, grid.frame_height * scale)};
     const auto texture = reinterpret_cast<ImTextureID>(tab.preview.texture.get());

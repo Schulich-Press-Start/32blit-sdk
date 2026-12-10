@@ -38,6 +38,8 @@ namespace editor {
     void reload_saved_file(const std::string &path);
     void request_open() { open_requested_ = true; }
     void request_new_vfx() { vfx_create_requested_ = true; }
+    void request_new_audio() { audio_create_requested_ = true; }
+    bool take_new_ui_layout_request() { return std::exchange(ui_create_requested_, false); }
     void request_import_font() { font_import_requested_ = true; }
     bool open(const std::string &path, bool source = false);
     std::optional<Panel> take_panel_request();
@@ -96,6 +98,8 @@ namespace editor {
       bool bom = false, modified = false, open = true;
       bool show_source = false;
       bool reload_text = false;
+      float image_zoom = 1.0f;
+      bool image_fit = true;
 
       Panel panel = Text;
       void index_lines();
@@ -109,6 +113,7 @@ namespace editor {
     void draw_audio(Tab &tab);
     void draw_vfx(Tab &tab);
     void draw_new_vfx();
+    void draw_new_audio();
     void draw_import_font();
 #ifndef __EMSCRIPTEN__
     void draw_material(Tab &tab);
@@ -151,8 +156,8 @@ namespace editor {
     std::string copied_path_, operation_path_;
     bool delete_directory_ = false;
     bool open_requested_ = false;
-    bool vfx_create_requested_ = false;
-    std::string vfx_create_path_, vfx_create_error_;
+    bool vfx_create_requested_ = false, audio_create_requested_ = false, ui_create_requested_ = false;
+    std::string vfx_create_path_, vfx_create_error_, audio_create_path_, audio_create_error_;
     bool font_import_requested_ = false;
     struct FontImportDraft {
       FontSheet sheet;

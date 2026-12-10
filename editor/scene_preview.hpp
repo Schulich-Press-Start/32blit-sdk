@@ -5,6 +5,7 @@
 #include "sprite_clips.hpp"
 #include "tile_preview.hpp"
 #include "tile_tools.hpp"
+#include "split_pane.hpp"
 #include "../libs/world/grid_route.hpp"
 #ifndef __EMSCRIPTEN__
 #include "scene_rename.hpp"
@@ -51,7 +52,6 @@ namespace editor {
     const std::string &path() const { return path_; }
     bool map_only() const { return map_only_; }
     bool three_d() const { return !map_only_ && three_d_; }
-    void set_three_d(bool enabled) { finish_paint_stroke(); three_d_ = !map_only_ && enabled; }
     bool depends_on(const std::filesystem::path &file) const;
     const std::string &tileset_path() const;
     uint64_t map_revision() const;
@@ -68,11 +68,8 @@ namespace editor {
     bool dirty() const { return dirty(false) || dirty(true); }
     bool paint_mode() const;
     bool dirty(bool map) const;
-    bool pending_map_draft() const;
     bool native_map_dirty() const;
     bool map_sidecar_dirty() const;
-    bool apply_map_draft();
-    void discard_map_draft();
     bool take_reveal_request() {return std::exchange(reveal_requested_,false);}
 #ifndef __EMSCRIPTEN__
     size_t pending_drafts() const;
@@ -120,6 +117,15 @@ namespace editor {
       std::string key, value, original, error;
       bool pending() const { return value!=original || !error.empty(); }
     };
+    struct DeferredFieldEdit {
+      uint32_t object;
+      uint16_t component;
+      uint8_t field;
+      std::string value;
+      bool reset;
+      float scroll_y;
+    };
+    std::optional<DeferredFieldEdit> deferred_field_edit_;
     std::map<std::tuple<uint32_t,uint16_t,uint8_t>,InlineField> inline_fields_;
     void save(const Project &project);
     bool ready(const Project &project);
@@ -306,7 +312,8 @@ namespace editor {
     float inspector_scroll_y_ = 0.0f;
     bool inspector_scroll_prefab_ = false, inspector_scroll_pending_ = false;
     std::array<uint32_t,2> listed_selection_{{sdk::scene_end,sdk::scene_end}};
-    std::array<float,2> object_split_ratio_{{0.32f,0.32f}};
+    std::array<SplitState,2> object_split_{SplitState{.32f,.32f},SplitState{.32f,.32f}};
+    SplitState layer_split_{.25f,.25f};
     uint32_t reveal_component_object_=sdk::scene_end;
     uint16_t reveal_component_=UINT16_MAX;
     uint16_t transform_ = 0;
@@ -315,7 +322,6 @@ namespace editor {
     double camera_x_ = 0, camera_y_ = 0, zoom_ = 0;
     std::string shown_tile_property_;
     int screen_size_[2] = {320, 240};
-    int screen_draft_[2]{};
     int pan_button_ = -1;
   };
 }

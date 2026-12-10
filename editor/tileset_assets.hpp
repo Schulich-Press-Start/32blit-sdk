@@ -2,6 +2,7 @@
 
 #include "preview_image.hpp"
 #include "tile_tools.hpp"
+#include "split_pane.hpp"
 #include "tileset_descriptor.hpp"
 #include "frame_timing_controls.hpp"
 
@@ -53,7 +54,7 @@ namespace editor {
       std::array<char, 128> terrain_name{};
       std::array<char, 128> terrain_color_name{};
       int palette_zoom = 0; // 0 fits the panel.
-      float horizontal_split=.60f, vertical_split=.55f;
+      SplitState split{.60f,.55f};
       std::optional<std::pair<int, int>> drag_anchor; // Atlas cell where a rectangle drag began.
       int selection[4] = {0, 0, 0, 0};                // Last selected atlas rectangle, in cells.
       bool tag_terrain = false, coverage_empty = false;

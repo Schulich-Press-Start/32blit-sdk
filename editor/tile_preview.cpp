@@ -141,15 +141,19 @@ namespace editor {
     for(size_t i=0;i<visible_.size();++i) {
       const auto &layer=map()->layers.at(map()->layer_order[i]);ImGui::PushID(int(i));
       int depth=0;for(int parent=layer.parent;parent>=0;parent=map()->layers.at(map()->layer_order[size_t(parent)]).parent) ++depth;
-      ImGui::Indent(depth*ImGui::GetFontSize()*.7f);
+      const float indent=depth*ImGui::GetFontSize()*.7f;
+      if(indent>0.0f) ImGui::Indent(indent);
+      const float row_height=ImGui::GetFrameHeight();
       const bool authored_visible=i<layers_.size() && layers_[i].visible;
       ImGui::BeginDisabled(!authored_visible);bool shown=visible_[i]!=0;
       if(ImGui::Checkbox("##visible in editor",&shown)) {visible_[i]=shown;++generation_;}ImGui::EndDisabled();
-      if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s",authored_visible?"Visible in editor (view only). Select the name separately to choose a paint target.":"Hidden by authored layer/group visibility. Enable Authored visible on that layer/group before showing or painting it.");ImGui::SameLine();
+      if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s",authored_visible?"Visible in editor (view only). Select the name separately to choose a paint target.":"Hidden by authored layer/group visibility. Enable Authored visible on that layer/group before showing or painting it.");
+      ImGui::SameLine(0,ImGui::GetStyle().ItemInnerSpacing.x);
+      selectable_row_background(selected==i,row_height);
       const auto &label=layer.name.empty()?map()->layer_order[i]:layer.name;
-      if(literal_selectable("##layer",label.c_str(),selected==i)) selected=i;
+      if(literal_selectable("##layer",label.c_str(),selected==i,ImGui::GetStyle().FramePadding.x*2.0f,row_height,false)) selected=i;
       ImGui::SetItemTooltip("%s%s · %s",map()->layer_order[i].c_str(),layer.locked?" · Locked":"",layer.kind==blit::MapLayerKind::Tile?"Tile layer":layer.kind==blit::MapLayerKind::Image?"Image layer":layer.kind==blit::MapLayerKind::Object?"Object layer":"Group");
-      ImGui::Unindent(depth*ImGui::GetFontSize()*.7f);ImGui::PopID();
+      if(indent>0.0f) ImGui::Unindent(indent);ImGui::PopID();
     }
   }
 

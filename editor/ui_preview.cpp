@@ -1,6 +1,7 @@
  #include "ui_preview.hpp"
  #include "font_workspace.hpp"
  #include "toolbar.hpp"
+#include "numeric_field.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -57,12 +58,10 @@ namespace editor {
         draw_widget_text(draw, widget, box, scale, color(style.text), font, atlas, text);
     }
 
-    bool edit_pair(const char *label, const char *id, int &a, int &b, int lower) {
+    bool edit_pair(const char *label, const char *x_id, const char *y_id, int &a, int &b, int lower) {
       ImGui::TextUnformatted(label);
       int values[] = {a, b};
-      if(!ImGui::InputInt2(id, values)) return false;
-      values[0] = std::clamp(values[0], lower, ui::max_coordinate);
-      values[1] = std::clamp(values[1], lower, ui::max_coordinate);
+      if(!numeric_pair<int>(x_id, y_id, sdk::FieldType::Int32, values, 1.0f, lower, ui::max_coordinate)) return false;
       if(a == values[0] && b == values[1]) return false;
       a = values[0];
       b = values[1];
@@ -85,7 +84,7 @@ namespace editor {
           changed = true;
         }
         ImGui::EndDisabled();
-        if(ImGui::ColorEdit4("##rgba", values, ImGuiColorEditFlags_Uint8 | ImGuiColorEditFlags_AlphaBar)) {
+        if(color_edit_button("##rgba", values)) {
           const auto byte = [](float v) { return static_cast<uint8_t>(std::round(std::clamp(v, 0.f, 1.f) * 255.f)); };
           override_color = ui::Rgba{byte(values[0]), byte(values[1]), byte(values[2]), byte(values[3])};
           changed = true;
@@ -334,7 +333,7 @@ namespace editor {
 
   bool UiPreview::draw_inspector(const std::filesystem::path &root, const std::vector<std::string> &font_paths) {
     ImGui::PushItemWidth(-FLT_MIN);
-    bool changed = edit_pair("Canvas size (w / h)", "##canvas size", layout_.width, layout_.height, 1);
+    bool changed = edit_pair("Canvas size (w / h)", "##canvas size w", "##canvas size h", layout_.width, layout_.height, 1);
     changed |= draw_font_picker(root, font_paths);
     if(ImGui::Button("Add Widget")) ImGui::OpenPopup("Add UI widget");
     if(ImGui::BeginPopup("Add UI widget")) {
@@ -380,12 +379,11 @@ namespace editor {
         changed = true;
       }
       if(id_draft_ != widget.id) ImGui::TextWrapped("ID must be nonempty and unique; the previous ID was kept.");
-      changed |= edit_pair("Position (x / y)", "##widget position", widget.x, widget.y, ui::min_coordinate);
-      changed |= edit_pair("Size (w / h)", "##widget size", widget.w, widget.h, 1);
-      ImGui::TextUnformatted("Layer");
+      changed |= edit_pair("Position (x / y)", "##widget position x", "##widget position y", widget.x, widget.y, ui::min_coordinate);
+      changed |= edit_pair("Size (w / h)", "##widget size w", "##widget size h", widget.w, widget.h, 1);
+      ImGui::TextUnformatted("Layer");ImGui::SameLine();
       int layer = widget.layer;
-      if(ImGui::InputInt("##widget layer", &layer)) {
-        layer = std::clamp(layer, ui::min_coordinate, ui::max_coordinate);
+      if(numeric_edit<int>("##widget layer",sdk::FieldType::Int32,layer,layer,-1.0f,1.0f,ui::min_coordinate,ui::max_coordinate)) {
         if(widget.layer != layer) {
           widget.layer = layer;
           changed = true;

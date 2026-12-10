@@ -1,0 +1,59 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+
+/// @file layout_math.hpp
+/// Pure sizing and drag arithmetic used by the editor's ImGui widgets. Kept free of ImGui so the rules can be unit
+/// tested directly.
+
+namespace editor {
+  /// Size of the first pane when a split of `total` pixels is set to `ratio`.
+  ///
+  /// Each requested minimum is capped at 40% of `total`, so both panes stay visible in small regions. `ratio` is
+  /// clamped to [0.05, 0.95], and the result is floored to whole pixels.
+  ///
+  /// @param total Pixels available to both panes after the divider.
+  /// @param ratio Requested share of `total` for the first pane.
+  /// @param min_first Requested minimum size of the first pane, in pixels.
+  /// @param min_second Requested minimum size of the second pane, in pixels.
+  /// @return Pixel size of the first pane. The second pane gets `total - result`.
+  inline float split_first_extent(float total, float ratio, float min_first, float min_second) {
+    const float capped_first = std::min(total * 0.4f, std::max(0.0f, min_first));
+    const float capped_second = std::min(total * 0.4f, std::max(0.0f, min_second));
+    return std::clamp(std::floor(total * std::clamp(ratio, 0.05f, 0.95f)), capped_first,
+                      std::max(capped_first, total - capped_second));
+  }
+
+  /// Width of a filter box sized to its text.
+  ///
+  /// The box is the text, its horizontal frame padding on both sides, and `2 * font_size` of room. It never grows
+  /// past `available`, which is the space left on the row.
+  ///
+  /// @param text_width Width of the text being shown, in pixels.
+  /// @param frame_padding_x Horizontal frame padding of one side, in pixels.
+  /// @param font_size Current font size, in pixels.
+  /// @param available Remaining width on the row, in pixels.
+  /// @return Width of the box in pixels, never negative.
+  inline float filter_box_width(float text_width, float frame_padding_x, float font_size, float available) {
+    return std::min(text_width + frame_padding_x * 2.0f + font_size * 2.0f, std::max(0.0f, available));
+  }
+
+  /// New value of a dragged numeric box.
+  ///
+  /// The drag offset is applied to `origin`, the value captured when the drag began. Because the origin is fixed, the
+  /// result never accumulates per-frame error. The value is clamped to [minimum, maximum] and, for integer types,
+  /// rounded to the nearest whole number.
+  ///
+  /// @param origin Value at the start of the drag.
+  /// @param delta_pixels Horizontal mouse movement since the drag began, in pixels.
+  /// @param speed Value change per pixel.
+  /// @param minimum Smallest allowed value.
+  /// @param maximum Largest allowed value.
+  /// @param integer True for integer field types, which round to whole numbers.
+  /// @return The new value.
+  inline double drag_value(double origin, double delta_pixels, double speed, double minimum, double maximum, bool integer) {
+    const double next = std::clamp(origin + delta_pixels * speed, minimum, maximum);
+    return integer ? std::round(next) : next;
+  }
+}
