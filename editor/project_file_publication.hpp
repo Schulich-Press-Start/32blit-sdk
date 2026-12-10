@@ -10,6 +10,12 @@
 #include <system_error>
 
 namespace editor {
+/// @brief Resolves where a new project file would go, checking that its folder exists inside the project.
+/// @param root Canonical project root.
+/// @param relative Project-relative file path.
+/// @return Absolute destination: the canonical folder plus the file name. The file itself is not checked.
+/// @throws std::runtime_error When the path is empty, absolute or names a folder, or its folder is missing or resolves
+///   outside the project.
 inline std::filesystem::path new_project_file(const std::filesystem::path &root, const std::filesystem::path &relative) {
     if(relative.empty() || relative.has_root_path() || relative.filename().empty())
         throw std::runtime_error("Enter a project-relative file path.");
@@ -20,10 +26,19 @@ inline std::filesystem::path new_project_file(const std::filesystem::path &root,
     if(location.empty() || *location.begin() == "..") throw std::runtime_error("Choose a path inside the project.");
     return parent / relative.filename();
 }
+/// @brief Case-sensitive "ends with" test for project file names, such as ".tileset.json".
+/// @param value Name or path to test.
+/// @param suffix Required ending; an empty suffix never matches.
+/// @return True when `value` ends with `suffix`.
 inline bool project_file_has_suffix(std::string_view value, std::string_view suffix) {
     return !suffix.empty() && value.size() >= suffix.size() &&
         value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
+/// @brief Adds a required suffix to a typed name unless it is already there.
+/// @param relative Project-relative path typed by the user, with or without the suffix.
+/// @param suffix Required suffix, such as ".ui.json".
+/// @return The normalized path ending in `suffix`.
+/// @throws std::runtime_error When the path is empty or ends in a folder, or the name has a different extension.
 inline std::filesystem::path project_file_with_suffix(std::filesystem::path relative, std::string_view suffix) {
     if(relative.empty() || relative.filename().empty() || suffix.empty())
         throw std::runtime_error("Enter a project-relative name.");
@@ -33,6 +48,19 @@ inline std::filesystem::path project_file_with_suffix(std::filesystem::path rela
     relative += std::filesystem::u8path(std::string(suffix));
     return relative.lexically_normal();
 }
+/// @brief Suggests a free file name in a folder: `stem + suffix`, then `stem-2 + suffix`, and so on.
+///
+/// The folder does not need to exist yet; dialogs create conventional folders only when the file is created.
+/// @tparam IsReserved Callable `bool(const std::filesystem::path &relative)`.
+/// @param root Project root.
+/// @param directory Project-relative folder.
+/// @param stem Preferred name without the suffix; "asset" when empty.
+/// @param suffix File suffix.
+/// @param is_reserved Rejects names that are taken but not yet on disk, such as unsaved new tabs.
+/// @return Project-relative path of the first free name.
+/// @throws std::runtime_error When the folder is absolute or climbs out with "..", or the stem or suffix holds a
+///   path separator.
+/// @throws std::system_error When a candidate cannot be inspected.
 template<class IsReserved>
 inline std::filesystem::path suggested_project_file_path(const std::filesystem::path &root,
         const std::filesystem::path &directory, std::string_view stem, std::string_view suffix,
@@ -59,10 +87,20 @@ inline std::filesystem::path suggested_project_file_path(const std::filesystem::
         if(missing && !is_reserved(candidate)) return candidate;
     }
 }
+/// @brief suggested_project_file_path() with no reserved names.
+/// @param root Project root.
+/// @param directory Project-relative folder.
+/// @param stem Preferred name without the suffix.
+/// @param suffix File suffix.
+/// @return Project-relative path of the first free name.
 inline std::filesystem::path suggested_project_file_path(const std::filesystem::path &root,
         const std::filesystem::path &directory, std::string_view stem, std::string_view suffix) {
     return suggested_project_file_path(root, directory, stem, suffix, [](const std::filesystem::path &) { return false; });
 }
+/// @brief The text shown in a name box for a path: the path without its required suffix.
+/// @param relative Project-relative path.
+/// @param suffix Suffix the dialog adds back with project_file_with_suffix().
+/// @return Generic-form path, with `suffix` removed when present.
 inline std::string project_file_input_name(const std::filesystem::path &relative, std::string_view suffix) {
     auto value = relative.generic_u8string();
     if(project_file_has_suffix(value, suffix)) value.resize(value.size() - suffix.size());
@@ -120,6 +158,7 @@ public:
     }
     StagedFile(const StagedFile &) = delete;
     StagedFile &operator=(const StagedFile &) = delete;
+    /// @brief Removes the staged copy and its folder unless publish() moved the copy away.
     ~StagedFile() { remove(); }
 
     /// @brief The staged copy, for validation before publishing.
@@ -127,6 +166,7 @@ public:
     const std::filesystem::path &path() const { return staged_; }
 
     /// @brief Renames the staged copy over the target.
+    /// @throws std::filesystem::filesystem_error When the rename fails; the target is then untouched.
     void publish() { std::filesystem::rename(staged_, target_); }
 
 private:

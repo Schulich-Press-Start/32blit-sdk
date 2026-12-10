@@ -73,6 +73,7 @@ namespace sdk {
         for(const auto &value : images) result += value->byte_cost;
         for(const auto &value : ui_layouts) result += ProjectAssets::byte_cost(value);
         const auto names = [&](const auto &map) {
+          // 5 pointers approximate a std::map red-black-tree node (three links, colour and allocator header).
           for(const auto &[name, value] : map) result += name.capacity() + sizeof(value) + 5 * sizeof(void *);
         };
         names(mesh_names); names(material_names); names(sprite_names);

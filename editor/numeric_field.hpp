@@ -18,11 +18,18 @@ namespace editor {
   ///
   /// Edits stay unapplied until Enter or focus loss.
   struct NumericTextDraft {
-    std::string value, original, error;
+    /// Text in the box, and the committed text it started from.
+    std::string value, original;
+    /// Why the typed text was not applied; empty when it is valid.
+    std::string error;
+    /// False until the first refresh() adopts a value.
     bool initialized = false;
 
+    /// @brief Reports whether the box holds an edit that has not been applied.
+    /// @return True when the text differs from the committed value or carries an error.
     bool pending() const { return initialized && (value != original || !error.empty()); }
     /// @brief Adopts the authoritative value unless the user has an unapplied edit.
+    /// @param current Formatted committed value, refreshed every frame.
     void refresh(std::string_view current) {
       if(!initialized || (!pending() && current != original)) {
         value.assign(current.data(), current.size());
@@ -39,8 +46,14 @@ namespace editor {
   /// to apply; the caller must then set value and original to it. Invalid input stays in `value` with `error` set; it is
   /// never clamped or silently discarded.
   /// @param label ImGui label of the input.
+  /// @param value Text in the box, edited in place.
+  /// @param original Committed text; Enter on unchanged text is not a commit.
+  /// @param error Set when the text does not evaluate; cleared on the next keystroke.
   /// @param type Field type the expression must produce.
   /// @param normalized Receives the formatted value on commit.
+  /// @param width Box width in pixels; negative fills the row.
+  /// @param centered Centre the text in the box, as numeric_box() does.
+  /// @param finished Optional; set to true on the frame editing ends.
   /// @return True when a new valid value was entered.
   inline bool numeric_text_input(const char *label, std::string &value, std::string &original, std::string &error,
                                  sdk::FieldType type, std::string &normalized, float width = -1.0f,
@@ -91,6 +104,9 @@ namespace editor {
     width = width < 0.0f ? ImGui::GetContentRegionAvail().x : std::max(0.0f, width);
     auto &state = *ImGui::GetStateStorage();
     const ImGuiID base = ImGui::GetID(id);
+    // The box's extra flags live in the window's state storage under keys derived from its ID. XOR with small
+    // constants keeps them distinct from the box's own key without hashing again; the cost is a (very unlikely)
+    // collision with another widget whose ID differs from this one only in the two lowest bits.
     bool &editing = *state.GetBoolRef(base, false);
     bool &dragged = *state.GetBoolRef(base ^ 1u, false);
     bool &focus = *state.GetBoolRef(base ^ 2u, false);

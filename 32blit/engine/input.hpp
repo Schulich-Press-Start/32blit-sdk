@@ -6,6 +6,7 @@
 #include <cstdint>
 
 namespace blit {
+  /// @brief Button bit masks, combined in ButtonState and passed to pressed().
   enum Button : unsigned int {
     DPAD_LEFT = 1,
     DPAD_RIGHT = 2,
@@ -20,6 +21,7 @@ namespace blit {
     JOYSTICK = 1024
   };
 
+  /// @brief Held buttons plus the edges of the last update, as Button bit masks.
   struct ButtonState {
     ButtonState &operator=(uint32_t v) {
       state = v;
@@ -31,24 +33,33 @@ namespace blit {
       return state;
     }
 
+    /// @brief Buttons held now.
     uint32_t state;
-    uint32_t pressed, released; // state change since last update
+    /// @brief Buttons that went down / up since the last update.
+    uint32_t pressed, released;
   };
 
-  /** Pointer coordinates are SDK framebuffer pixels, never window pixels.
-   * Inactive pointers cancel interaction; pressed/released last one Update.
-   * HALs without a pointer leave this state inactive.
-   */
+  /// @brief Pointer coordinates are SDK framebuffer pixels, never window pixels.
+  /// Inactive pointers cancel interaction; pressed/released last one Update.
+  /// HALs without a pointer leave this state inactive.
   struct PointerState {
+    /// @brief Framebuffer pixel under the pointer; meaningful only while active.
     Vec2 position{};
+    /// @brief The pointer is over the framebuffer and the window has focus.
     bool active = false;
+    /// @brief The primary button is held.
     bool down = false;
+    /// @brief The button went down during the last update; true for one update only.
     bool pressed = false;
+    /// @brief The button came up during the last update; true for one update only.
     bool released = false;
   };
 
   extern PointerState pointer;
 
+  /// @brief Test whether buttons are held.
+  /// @param button One or more Button masks.
+  /// @return true when any of them is held.
   extern bool pressed(uint32_t button);
 
   /// @brief One D-pad direction, used for movement and facing.

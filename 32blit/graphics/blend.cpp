@@ -221,6 +221,9 @@ namespace blit {
   namespace {
     // RGBA storage is straight (unassociated) alpha. Preserve source colour on
     // a transparent destination, and normalize only when both pixels contribute.
+    // These divide exactly by 255 (and by the combined coverage) because RGBA results are
+    // stored and composited again; the RGB/RGB565 paths above keep the faster `>> 8`
+    // approximation on purpose, since their output is final and never re-blended.
     inline void rgba_source_over(const Pen &source, uint8_t *dest, uint32_t a) {
       if(!a) return;
       if(a == 255 || !dest[3]) {

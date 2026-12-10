@@ -6,15 +6,9 @@
 #include <gtest/gtest.h>
 
 #ifdef BLIT_FPS_TEST_API
-#include "engine/api_private.hpp"
-namespace {
-  const blit::APIConst fps_api{};
-  blit::APIData fps_data;
-}
-namespace blit {
-  const APIConst &api = fps_api;
-  APIData &api_data = fps_data;
-}
+#include "../../libs/tests/support/api_stub.hpp"
+namespace { const blit::APIConst fps_api{}; }
+BLIT_TEST_API(fps_api)
 #endif
 
 TEST(FrameRateCounter, FirstCompletionAnchorsAndWindowsShareTheirBoundary) {

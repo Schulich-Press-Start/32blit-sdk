@@ -12,8 +12,12 @@
 #include <string>
 
 namespace editor {
-  // Return a project-relative existing file, an absolute import source, or
-  // an empty string for cancellation. Keep the process working directory intact.
+  /// @brief Shows the system Open dialog without changing the process working directory.
+  /// @param root Project root.
+  /// @param filter Win32 filter string: pairs of NUL-terminated label and pattern, ending in a double NUL.
+  /// @return A project-relative path for a file inside the project, an absolute path for a file outside it (an import
+  ///   source), or an empty string when the user cancels.
+  /// @throws std::runtime_error When the dialog cannot be shown.
   inline std::string browse_project_file(const std::filesystem::path &root, const wchar_t *filter) {
     wchar_t name[32768]{};
     OPENFILENAMEW dialog{};
@@ -31,6 +35,9 @@ namespace editor {
     const auto relative = source.lexically_relative(root);
     return !relative.empty() && *relative.begin() != ".." ? relative.generic_u8string() : source.generic_u8string();
   }
+  /// @brief browse_project_file() limited to PNG images.
+  /// @param root Project root.
+  /// @return As browse_project_file().
   inline std::string browse_png(const std::filesystem::path &root) {
     return browse_project_file(root, L"PNG images (*.png)\0*.png\0");
   }

@@ -16,8 +16,12 @@ namespace editor {
 ///
 /// Both orientations are kept, so a pane that changes orientation returns to the position last used in that orientation.
   struct SplitState {
+    /// @param columns Initial first-pane share when side by side.
+    /// @param rows Initial first-pane share when stacked.
     SplitState(float columns = 0.5f, float rows = 0.5f) : ratio{columns, rows} {}
+    /// First pane's share of the space, indexed by SplitAxis (Columns, then Rows).
     float ratio[2];
+    /// Set once the user drags the divider; until then a preferred_first size wins over the ratio.
     bool user_moved[2]{};
   };
 

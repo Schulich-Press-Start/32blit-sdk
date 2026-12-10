@@ -9,7 +9,7 @@ namespace sdk {
   class GameScene;
   class ProjectAssets;
 
-  /// Short, preloaded WAV cues. Preparation and playback use the game thread.
+  /// @brief Short, preloaded WAV cues. Preparation and playback use the game thread.
   class AudioCues {
   public:
     AudioCues();
@@ -29,19 +29,25 @@ namespace sdk {
     /// @return True if every cue loaded; otherwise last_error() holds the reason.
     bool load(const std::string &path, const std::shared_ptr<ProjectAssets> &assets);
 
-    /// Native backend: call after opening output, and with false before closing it.
+    /// @brief Native backend: call after opening output, and with false before closing it.
     /// Defaults to false. Serialize with playback and engine PCM generation.
     /// SDL manages its own availability; this setter has no effect there.
+    /// @param available true while native output is open.
     static void set_native_output_available(bool available) noexcept;
 
-    /// Play once on a single shared cue channel, replacing the previous cue without
+    /// @brief Play once on a single shared cue channel, replacing the previous cue without
     /// interrupting the synth. WAVs are kept in memory as 22050 Hz signed mono PCM.
     /// Native accepts PCM8/PCM16LE mono/stereo at 8000–192000 Hz, averages stereo,
     /// and uses nearest-neighbour rate conversion during load, never during play.
+    /// @param cue Cue ID from the descriptor.
+    /// @return false for an unknown cue or unavailable output.
     bool play(std::string_view cue);
 
-    /// Most recent failure; empty after a successful call.
+    /// @brief Most recent failure.
+    /// @return The message; empty after a successful call.
     const std::string &last_error() const { return last_error_; }
+    /// @brief Bytes of decoded PCM held, for cache budgets.
+    /// @return Sample storage in bytes.
     size_t byte_cost() const;
 
   private:

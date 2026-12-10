@@ -1,5 +1,11 @@
 #include <gtest/gtest.h>
-#include "../../../32blit/types/map.hpp"
+#include "map.hpp"
+#include "tile_geometry.hpp"
+#include "../../libs/tests/support/api_stub.hpp"
+
+// map.cpp reads files through the engine, which refers to the port API table.
+namespace { const blit::APIConst map_api{}; }
+BLIT_TEST_API(map_api)
 
 namespace {
   constexpr uint8_t legacy[] = {
@@ -50,4 +56,15 @@ TEST(NativeMap, RejectsIncompleteOrUnsupportedAssets) {
   invalid.pop_back();
   invalid[4] = 4;
   EXPECT_FALSE(blit::load_tiled_map(invalid.data(), invalid.size()));
+}
+
+TEST(TileGeometry, CountsWholeCellsInAnyNumberOfColumns) {
+  EXPECT_EQ(blit::atlas_tile_count(45, 30, 15), 6);
+  EXPECT_EQ(blit::atlas_tile_count(255, 1, 1), 255);
+  EXPECT_EQ(blit::atlas_tile_count(128, 128, blit::default_tile_size), 256);
+  EXPECT_EQ(blit::atlas_tile_count(257, 1, 1), 257);
+  EXPECT_EQ(blit::atlas_tile_count(46, 30, 15), 0);
+  EXPECT_EQ(blit::atlas_tile_count(45, 31, 15), 0);
+  EXPECT_EQ(blit::atlas_tile_count(45, 30, 0), 0);
+  EXPECT_EQ(blit::atlas_tile_count(0, 30, 15), 0);
 }

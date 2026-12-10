@@ -9,8 +9,11 @@ namespace blit {
       uint32_t generation = 0;
       bool active = false;
     };
+    // Fixed slots, not a list: attaching never allocates. Sixteen covers the SDK's own observers
+    // (scene interpolation, 3D clock) with room for game code.
     std::array<Entry, max_update_observers> entries{};
-    // A snapshot of the observers live when an update starts, so detaching inside a callback is safe.
+    // A snapshot of the observers live when an update starts, kept apart from `entries`, so attaching or
+    // detaching inside a callback cannot change which observers this update visits.
     std::array<UpdateObserverHandle, max_update_observers> current{};
     uint8_t active_count = 0, current_count = 0;
     uint32_t completed_time = 0, interval_ms = 0;

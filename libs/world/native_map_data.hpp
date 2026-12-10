@@ -146,6 +146,7 @@ namespace sdk {
     inline size_t json_storage(const Json &value) {
       size_t bytes = sizeof(Json);
       if(value.is_object()) for(const auto &[key, child] : value.get_ref<const Json::object_t &>())
+        // 5 pointers approximate a std::map red-black-tree node (three links, colour and allocator header).
         bytes += sizeof(Json::object_t::value_type) + 5 * sizeof(void *) + key.capacity() + 1 + json_storage(child);
       else if(value.is_array()) for(const auto &child : value.get_ref<const Json::array_t &>()) bytes += json_storage(child);
       else if(value.is_string()) bytes += value.get_ref<const std::string &>().capacity() + 1;

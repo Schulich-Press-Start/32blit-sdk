@@ -10,10 +10,18 @@
 #include <system_error>
 
 namespace editor {
+  /// @brief Evaluates the arithmetic typed into numeric boxes: + - * / %, unary signs, parentheses and decimal or
+  /// exponent numbers.
+  ///
+  /// Every step must stay finite, and parentheses nest at most 32 deep, so typed text can never overflow the stack.
   class NumericExpressionParser {
   public:
+    /// @param text Expression; must outlive the parser.
     explicit NumericExpressionParser(std::string_view text) : text_(text) {}
 
+    /// @brief Evaluates the whole text.
+    /// @param value Receives the result.
+    /// @return False for malformed text, trailing characters, division or modulo by zero, or a non-finite result.
     bool evaluate(double &value) {
       if(!expression(value)) return false;
       skip_space();
@@ -89,10 +97,19 @@ namespace editor {
     }
   };
 
+  /// @brief Evaluates a typed expression.
+  /// @param text Expression.
+  /// @param value Receives the result.
+  /// @return False when the text is not a finite valid expression.
   inline bool evaluate_numeric_expression(std::string_view text,double &value) {
     return NumericExpressionParser(text).evaluate(value);
   }
 
+  /// @brief Formats a number as a field value, refusing values the field type cannot hold exactly.
+  /// @param type Float, Int32 or UInt32.
+  /// @param value Number to format.
+  /// @param formatted Receives the text.
+  /// @return False for other types, out-of-range values, or a fraction for an integer type.
   inline bool format_numeric_value(sdk::FieldType type,double value,std::string &formatted) {
     char buffer[sdk::max_value_text];int written=-1;
     if(type==sdk::FieldType::Float) {
@@ -113,6 +130,11 @@ namespace editor {
     return true;
   }
 
+  /// @brief Evaluates typed text and formats the result for a field. Blank text means 0.
+  /// @param type Field type.
+  /// @param expression Typed text.
+  /// @param formatted Receives the field value text.
+  /// @return False when the text is invalid or the result does not fit the type.
   inline bool normalize_numeric_expression(sdk::FieldType type,std::string_view expression,std::string &formatted) {
     if(expression.find_first_not_of(" \t\r\n")==std::string_view::npos) expression="0";
     double value=0;

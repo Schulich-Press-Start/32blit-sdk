@@ -65,7 +65,11 @@ namespace sdk {
     return grid_cell_center(cell, blit::Size(cell_size, cell_size));
   }
 
-  /// Transform origin that centres the collider inside `cell`, accounting for its offset.
+  /// @brief Transform origin that centres the collider inside `cell`, accounting for its offset.
+  /// @param cell The cell.
+  /// @param cell_size Size of one cell in pixels.
+  /// @param shape The actor's collider.
+  /// @return The Transform2D position that centres the box in the cell.
   inline blit::Vec2 grid_box_origin(blit::Point cell, blit::Size cell_size, const BoxCollider2D &shape) {
     const float slack_x = (float(cell_size.w) - shape.width) * 0.5f;
     const float slack_y = (float(cell_size.h) - shape.height) * 0.5f;
@@ -73,11 +77,20 @@ namespace sdk {
                       float(cell.y) * float(cell_size.h) + slack_y - shape.offset_y);
   }
 
+  /// @brief Square-cell form of grid_box_origin.
+  /// @param cell The cell.
+  /// @param tile_size Width and height of one cell in pixels.
+  /// @param shape The actor's collider.
+  /// @return The Transform2D position that centres the box in the cell.
   inline blit::Vec2 grid_box_origin(blit::Point cell, int tile_size, const BoxCollider2D &shape) {
     return grid_box_origin(cell, blit::Size(tile_size, tile_size), shape);
   }
 
-  /// Cell containing the centre of the actor's box. Works for any positive box size.
+  /// @brief Cell containing the centre of the actor's box. Works for any positive box size.
+  /// @param position The actor's transform.
+  /// @param shape The actor's collider.
+  /// @param cell_size Size of one cell in pixels.
+  /// @return The cell, or (0, 0) for an empty cell size or an out-of-range position.
   inline blit::Point grid_cell(const Transform2D &position, const BoxCollider2D &shape, blit::Size cell_size) {
     if(cell_size.w <= 0 || cell_size.h <= 0) return {};
     const double centre_x = double(position.x) + shape.offset_x + double(shape.width) * 0.5;
@@ -87,12 +100,21 @@ namespace sdk {
     return {int32_t(x), int32_t(y)};
   }
 
+  /// @brief Square-cell form of grid_cell.
+  /// @param position The actor's transform.
+  /// @param shape The actor's collider.
+  /// @param tile_size Width and height of one cell in pixels.
+  /// @return The cell containing the box centre.
   inline blit::Point grid_cell(const Transform2D &position, const BoxCollider2D &shape, int tile_size) {
     return grid_cell(position, shape, blit::Size(tile_size, tile_size));
   }
 
-  /// Snap an actor onto the cell containing its box centre and centre it there.
+  /// @brief Snap an actor onto the cell containing its box centre and centre it there.
   /// Facing is preserved so the sprite keeps its last direction; movement is cleared.
+  /// @param state The actor's stepping state.
+  /// @param position The actor's transform; moved to the cell centre.
+  /// @param shape The actor's collider.
+  /// @param cell_size Size of one cell in pixels.
   inline void grid_place(GridStepState &state, Transform2D &position, const BoxCollider2D &shape,
                          blit::Size cell_size) {
     state.cell = grid_cell(position, shape, cell_size);
@@ -105,28 +127,41 @@ namespace sdk {
     position.y = origin.y;
   }
 
+  /// @brief Square-cell form of grid_place.
+  /// @param state The actor's stepping state.
+  /// @param position The actor's transform.
+  /// @param shape The actor's collider.
+  /// @param tile_size Width and height of one cell in pixels.
   inline void grid_place(GridStepState &state, Transform2D &position, const BoxCollider2D &shape, int tile_size) {
     grid_place(state, position, shape, blit::Size(tile_size, tile_size));
   }
 
-  /**
-   * Advance one tile-locked actor by `elapsed_ms`.
-   *
-   * While idle, a requested direction starts a step into the neighbouring cell when that
-   * cell is in bounds and is_walkable() accepts it, and the step advances by `elapsed_ms`
-   * in the same call, so a held direction never loses a frame. `facing` updates as soon as
-   * a direction is requested, including when the step is refused, which lets games turn the
-   * sprite on the spot. While a step is running, `requested` is ignored until the step
-   * lands, so a reversal cannot cut a step short and a held direction resumes on the next
-   * call. At most one step starts and one step lands per call.
-   *
-   * A completed step leaves the transform exactly centred in its cell; while stepping, the
-   * transform is interpolated. The stepper therefore owns the actor's position: move the
-   * actor some other way with grid_place().
-   *
-   * is_walkable() receives in-bounds cells only. Invalid grid, box, or timing input leaves
-   * the state and transform untouched and reports nothing.
-   */
+  /// @brief Advance one tile-locked actor by `elapsed_ms`.
+  ///
+  /// While idle, a requested direction starts a step into the neighbouring cell when that
+  /// cell is in bounds and is_walkable() accepts it, and the step advances by `elapsed_ms`
+  /// in the same call, so a held direction never loses a frame. `facing` updates as soon as
+  /// a direction is requested, including when the step is refused, which lets games turn the
+  /// sprite on the spot. While a step is running, `requested` is ignored until the step
+  /// lands, so a reversal cannot cut a step short and a held direction resumes on the next
+  /// call. At most one step starts and one step lands per call.
+  ///
+  /// A completed step leaves the transform exactly centred in its cell; while stepping, the
+  /// transform is interpolated. The stepper therefore owns the actor's position: move the
+  /// actor some other way with grid_place().
+  ///
+  /// is_walkable() receives in-bounds cells only. Invalid grid, box, or timing input leaves
+  /// the state and transform untouched and reports nothing.
+  /// @param state The actor's stepping state.
+  /// @param position The actor's transform.
+  /// @param shape The actor's collider.
+  /// @param requested Direction to step in, or blit::Direction::none.
+  /// @param cell_size Size of one cell in pixels.
+  /// @param step_ms Milliseconds one step takes; positive.
+  /// @param bounds Cells the actor may enter.
+  /// @param is_walkable Called as is_walkable(blit::Point) for the target cell.
+  /// @param elapsed_ms Time since the last call, in milliseconds.
+  /// @return Whether a step started, landed or was refused.
   template<class IsWalkable>
   GridStepResult grid_step(GridStepState &state, Transform2D &position, const BoxCollider2D &shape,
                            blit::Direction requested, blit::Size cell_size, int step_ms, blit::Rect bounds,
@@ -170,6 +205,18 @@ namespace sdk {
     return result;
   }
 
+  /// @brief grid_step over cells (0, 0) to (columns - 1, rows - 1).
+  /// @param state The actor's stepping state.
+  /// @param position The actor's transform.
+  /// @param shape The actor's collider.
+  /// @param requested Direction to step in, or blit::Direction::none.
+  /// @param cell_size Size of one cell in pixels.
+  /// @param step_ms Milliseconds one step takes; positive.
+  /// @param columns Grid width in cells.
+  /// @param rows Grid height in cells.
+  /// @param is_walkable Called as is_walkable(blit::Point) for the target cell.
+  /// @param elapsed_ms Time since the last call, in milliseconds.
+  /// @return As the bounds form.
   template<class IsWalkable>
   GridStepResult grid_step(GridStepState &state, Transform2D &position, const BoxCollider2D &shape,
                            blit::Direction requested, blit::Size cell_size, int step_ms, int columns, int rows,
@@ -177,6 +224,18 @@ namespace sdk {
     return grid_step(state, position, shape, requested, cell_size, step_ms, blit::Rect(0, 0, columns, rows), is_walkable, elapsed_ms);
   }
 
+  /// @brief grid_step with square cells over (0, 0) to (columns - 1, rows - 1).
+  /// @param state The actor's stepping state.
+  /// @param position The actor's transform.
+  /// @param shape The actor's collider.
+  /// @param requested Direction to step in, or blit::Direction::none.
+  /// @param tile_size Width and height of one cell in pixels.
+  /// @param step_ms Milliseconds one step takes; positive.
+  /// @param columns Grid width in cells.
+  /// @param rows Grid height in cells.
+  /// @param is_walkable Called as is_walkable(blit::Point) for the target cell.
+  /// @param elapsed_ms Time since the last call, in milliseconds.
+  /// @return As the bounds form.
   template<class IsWalkable>
   GridStepResult grid_step(GridStepState &state, Transform2D &position, const BoxCollider2D &shape,
                            blit::Direction requested, int tile_size, int step_ms, int columns, int rows,

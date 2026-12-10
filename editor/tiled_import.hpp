@@ -11,13 +11,30 @@
 #include <utility>
 
 namespace editor {
-// UI orchestration only: the host converter is the sole Tiled parser/publisher.
+/// @brief Runs the SDK's Tiled converter (`blit_tools.py import`) as a background process and reports its result.
+///
+/// UI orchestration only: the host converter is the sole Tiled parser and publisher.
 class TiledImport {
 public:
+  /// @brief Stops a running conversion and removes its staging folder.
   ~TiledImport() { process_.stop(); cleanup(); }
+  /// @brief Reports whether a conversion is running.
+  /// @return True until tick() sees the converter exit.
   bool active() const { return process_.active(); }
+  /// @brief Converter output and diagnostics so far, capped at the last 128 KiB.
+  /// @return Text for the import dialog.
   const std::string &message() const { return message_; }
+  /// @brief Takes the converted scene once, so the caller opens it exactly once.
+  /// @return Project-relative .scene path after a successful import; nothing otherwise.
   std::optional<std::string> take_scene() { return std::exchange(scene_,std::nullopt); }
+  /// @brief Starts a conversion.
+  /// @param root Project root.
+  /// @param sdk_root SDK folder holding tools/blit-tools/blit_tools.py.
+  /// @param source Project-relative .tmx or .tmj file; its dependencies must already be in the project.
+  /// @param python Host Python executable with the SDK host tools installed.
+  /// @param rasterizer Optional SVG/text rasterizer passed to the converter; empty for its default.
+  /// @param local_fonts Acknowledge that text may be baked with locally installed fonts.
+  /// @throws std::runtime_error When an import is running, the source or SDK is invalid, or the process cannot start.
   void start(const std::filesystem::path &root,const std::filesystem::path &sdk_root,
              const std::string &source,const std::string &python,const std::string &rasterizer,bool local_fonts) {
     if(active()) throw std::runtime_error("A Tiled import is already running.");
@@ -36,6 +53,9 @@ public:
     try { process_.start(root_,args); }
     catch(...) {cleanup();throw;}
   }
+  /// @brief Collects converter output and, once it exits, reads its result manifest. Call once per frame.
+  ///
+  /// Failures are appended to message(); on success take_scene() returns the converted scene.
   void tick() {
     if(!active()) return;
     message_+=process_.read_log();

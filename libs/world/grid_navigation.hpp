@@ -7,10 +7,12 @@
 #include <vector>
 
 namespace sdk {
-  /// Reusable scratch for shortest, four-direction paths with uniform step costs.
+  /// @brief Reusable scratch for shortest, four-direction paths with uniform step costs.
   class GridNavigation {
   public:
-    // Call when dimensions change, not per search. Zero disables navigation.
+    /// @brief Size the workspace for a grid. Call when dimensions change, not per search; this allocates.
+    /// @param columns Grid width in cells; zero or less disables navigation.
+    /// @param rows Grid height in cells; zero or less disables navigation.
     void resize(int columns, int rows) {
       if(columns <= 0 || rows <= 0 ||
          std::size_t(columns) > std::size_t((std::numeric_limits<int>::max)()) / rows) {
@@ -25,11 +27,17 @@ namespace sdk {
       rows_ = rows;
     }
 
+    /// @brief The route from the last find().
+    /// @return The route, or empty.
     const std::vector<blit::Point> &path() const { return path_; }
 
-    /// Return a route including both endpoints, or an empty route if unreachable.
+    /// @brief Return a route including both endpoints, or an empty route if unreachable.
     /// The result belongs to this workspace, until the next find() or resize().
     /// The predicate receives only in-bounds cells. Searches do not allocate.
+    /// @param start The starting cell.
+    /// @param goal The cell to reach.
+    /// @param walkable Called as walkable(blit::Point); false blocks the cell.
+    /// @return The route.
     template<class Walkable>
     const std::vector<blit::Point> &find(blit::Point start, blit::Point goal, Walkable walkable) {
       path_.clear();

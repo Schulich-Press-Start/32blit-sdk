@@ -1,32 +1,51 @@
 #include "../project_file_publication.hpp"
-#include <chrono>
-#include <filesystem>
+#include "check.hpp"
+
 #include <fstream>
-#include <string>
+
+namespace {
+  namespace fs = std::filesystem;
+  using editor::test::TemporaryFolder;
+  using editor::test::throws;
+
+  void suggestions_skip_existing_and_reserved_names() {
+    TemporaryFolder folder("blit-asset-path");
+    fs::create_directories(folder.root / "scenes");
+    const auto first = editor::suggested_project_file_path(folder.root, "scenes", "main", ".scene");
+    CHECK(first.generic_u8string() == "scenes/main.scene");
+    std::ofstream(folder.root / first) << "scene 1 main\n";
+    CHECK(editor::suggested_project_file_path(folder.root, "scenes", "main", ".scene").generic_u8string() == "scenes/main-2.scene");
+    const auto reserved = editor::suggested_project_file_path(folder.root, "scenes", "main", ".scene",
+        [](const fs::path &path) { return path.filename() == "main-2.scene"; });
+    CHECK(reserved.generic_u8string() == "scenes/main-3.scene");
+  }
+
+  void suggestion_in_a_missing_folder_round_trips_through_the_name_field() {
+    TemporaryFolder folder("blit-asset-path");
+    const auto path = editor::suggested_project_file_path(folder.root, "assets/ui", "menu", ".ui.json");
+    CHECK(path.generic_u8string() == "assets/ui/menu.ui.json");
+    CHECK(editor::project_file_input_name(path, ".ui.json") == "assets/ui/menu");
+    CHECK(editor::project_file_with_suffix("assets/ui/menu", ".ui.json").generic_u8string() == "assets/ui/menu.ui.json");
+  }
+
+  void suggestions_reject_escapes_and_separators_in_the_stem() {
+    TemporaryFolder folder("blit-asset-path");
+    CHECK(throws<std::runtime_error>([&] { editor::suggested_project_file_path(folder.root, "../outside", "main", ".scene"); }));
+    CHECK(throws<std::runtime_error>([&] { editor::suggested_project_file_path(folder.root, "scenes", "a/b", ".scene"); }));
+    CHECK(throws<std::runtime_error>([&] { editor::suggested_project_file_path(folder.root, "scenes", "a\\b", ".scene"); }));
+  }
+
+  void a_typed_name_with_another_extension_is_rejected() {
+    CHECK(throws<std::runtime_error>([] { editor::project_file_with_suffix("a.png", ".ui.json"); }));
+    CHECK(throws<std::runtime_error>([] { editor::project_file_with_suffix("", ".ui.json"); }));
+  }
+}
 
 int main() {
-  namespace fs = std::filesystem;
-  const auto id = std::chrono::steady_clock::now().time_since_epoch().count();
-  const auto root = fs::temp_directory_path() / ("32blit-asset-path-" + std::to_string(id));
-  fs::create_directories(root / "scenes");
-  struct Cleanup {
-    fs::path root;
-    ~Cleanup() { std::error_code error; fs::remove_all(root, error); }
-  } cleanup{root};
-
-  const auto first = editor::suggested_project_file_path(root, "scenes", "main", ".scene");
-  if(first.generic_u8string() != "scenes/main.scene") return 1;
-  std::ofstream(root / first) << "scene 1 main\n";
-  const auto second = editor::suggested_project_file_path(root, "scenes", "main", ".scene");
-  if(second.generic_u8string() != "scenes/main-2.scene") return 2;
-
-  const auto reserved = editor::suggested_project_file_path(root, "scenes", "main", ".scene",
-      [](const fs::path &path) { return path.filename() == "main-2.scene"; });
-  if(reserved.generic_u8string() != "scenes/main-3.scene") return 3;
-
-  const auto folder_not_created_yet = editor::suggested_project_file_path(root, "assets/ui", "menu", ".ui.json");
-  if(folder_not_created_yet.generic_u8string() != "assets/ui/menu.ui.json") return 4;
-  if(editor::project_file_input_name(folder_not_created_yet, ".ui.json") != "assets/ui/menu") return 5;
-  if(editor::project_file_with_suffix("assets/ui/menu", ".ui.json").generic_u8string() != "assets/ui/menu.ui.json") return 6;
-  return 0;
+  suggestions_skip_existing_and_reserved_names();
+  suggestion_in_a_missing_folder_round_trips_through_the_name_field();
+  suggestions_reject_escapes_and_separators_in_the_stem();
+  a_typed_name_with_another_extension_is_rejected();
+  std::puts("Asset path suggestion tests passed");
+  return EXIT_SUCCESS;
 }

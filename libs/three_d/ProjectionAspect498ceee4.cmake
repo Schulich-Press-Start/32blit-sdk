@@ -1,3 +1,5 @@
+# Pip3D 498ceee4 patch: upstream projection ignores the fixed render buffer and aspect overrides.
+# When the Pip3D pin changes, re-check the bug upstream, then re-derive the patch and its SHA256 pins (docs/3DPerformance.md).
 # Private fixed-buffer projection adaptation for Pip3D 498ceee4b8a5f0384d6d6cf3e2508d288dc47393.
 # Source identity and patched outputs are pinned as normalized LF text. Reject
 # dependency drift rather than applying a plausible patch to a different revision.

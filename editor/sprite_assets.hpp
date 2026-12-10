@@ -16,32 +16,67 @@
 #include <vector>
 
 namespace editor {
+  /// @brief The Sprites panel: one tab per open .sprite.json, editing its atlas grid and animation clips.
   class SpriteAssets {
   public:
+    /// @param renderer Renderer for atlas textures.
+    /// @param root Project root.
     SpriteAssets(SDL_Renderer *renderer, const std::filesystem::path &root);
+    /// @brief Opens a sprite in a tab and selects it, or selects its existing tab. Errors show in the panel.
+    /// @param path Project-relative .sprite.json, or a PNG whose descriptor sits beside it.
     void open(const std::string &path);
+    /// @brief Paths of every open tab, for the saved layout.
+    /// @return Project-relative paths, sorted.
     std::vector<std::string> open_paths() const {
       std::vector<std::string> paths;
       for(const auto &entry : tabs_) paths.push_back(entry.first);
       return paths;
     }
+    /// @brief Starts choosing a sprite for a new VFX sprite layer; the next draw offers the create-sprite dialog.
+    /// @param effect_path Project-relative .vfx.json that receives the layer.
     void request_vfx_sprite(std::string effect_path);
+    /// @brief Adds a sprite layer to an effect: (effect, sprite, clip, cell). An empty clip binds the single cell.
+    /// Returns an error message, or an empty string on success.
     using BindVfx = std::function<std::string(const std::string &effect, const std::string &sprite,
                                               std::string_view clip, unsigned cell)>;
+    /// @brief Draws the panel.
+    /// @param list_pngs Lists project PNGs for the create dialog.
+    /// @param refresh_files Called after the panel creates project files, so the file list rescans.
+    /// @param bind_vfx Binds a saved clip or cell to the effect from request_vfx_sprite().
     void draw(const std::function<std::vector<std::string>()> &list_pngs,
               const std::function<void()> &refresh_files, const BindVfx &bind_vfx);
+    /// @brief Path of the selected tab.
+    /// @return Project-relative path; empty when no tab is open.
     const std::string &active_path() const { return active_tab_; }
+    /// @brief Reports whether the selected tab has unsaved edits.
+    /// @return True when Save would write the active tab.
     bool active_dirty() const;
+    /// @brief Reports whether the selected tab is playing its clip, so the editor keeps redrawing.
+    /// @return True while an animation plays.
     bool playing() const;
+    /// @brief Reports whether any tab has unsaved edits, including committed-but-unsaved frame durations.
+    /// @return True when Save All would write something.
     bool dirty() const;
+    /// @brief Reports whether an open tab is, or draws its atlas from, a file, so the file is not deleted under it.
+    /// @param matches Tests one project-relative path.
+    /// @return True when any descriptor or atlas image matches.
     bool uses_file(const std::function<bool(std::string_view)> &matches) const {
       for(const auto &[path, tab] : tabs_)
         if(matches(path) || matches(tab.descriptor.image)) return true;
       return false;
     }
+    /// @brief Reports whether the selected tab can undo or redo.
+    /// @param redo True to ask about Redo.
+    /// @return True when history() would change something.
     bool can_history(bool redo) const;
+    /// @brief Undoes or redoes one step in the selected tab.
+    /// @param redo True for Redo.
     void history(bool redo);
+    /// @brief Saves edited tabs. Errors show in each tab.
+    /// @param all True for every tab, false for the selected tab only.
     void save(bool all);
+    /// @brief Reloads a tab from disk, dropping its unsaved edits.
+    /// @param path Project-relative path of an open tab; unknown paths are ignored.
     void revert(const std::string &path);
 
   private:

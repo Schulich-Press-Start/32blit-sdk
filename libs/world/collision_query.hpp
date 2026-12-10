@@ -10,20 +10,33 @@
 #include "world.hpp"
 
 namespace sdk {
+  /// @brief A set of collision categories, one bit per BoxCollider2D::category (0 to 31).
   using CollisionMask = uint32_t;
+  /// @brief The mask holding one category.
+  /// @param category Category number.
+  /// @return Its bit, or 0 for categories of 32 and above.
   constexpr CollisionMask collision_bit(uint32_t category) {
     return category < 32 ? CollisionMask{1} << category : 0;
   }
+  /// @brief A mask that selects every category.
   constexpr CollisionMask all_collision_categories = UINT32_MAX;
 
+  /// @brief Where a swept box first touched another.
   struct BoxSweepHit {
+    /// @brief Fraction of the move completed at contact, 0 to 1; 1 means no contact.
     double fraction = 1;
+    /// @brief Unit axis normal of the face hit, pointing back at the mover; (0, 0) for an initial overlap.
     blit::Point normal{};
   };
 
-  /// Sweep a positive-area box against a stationary positive-area box. Initial
+  /// @brief Sweep a positive-area box against a stationary positive-area box. Initial
   /// overlap has no entry normal. Head-on contact at either endpoint counts;
   /// touching without moving into overlap does not. X wins a corner-entry tie.
+  /// @param moving The box at its start.
+  /// @param delta Requested movement.
+  /// @param target The stationary box.
+  /// @param hit Receives the contact; reset to no contact otherwise.
+  /// @return true when the move touches the target.
   inline bool sweep_box(Box moving, blit::Vec2 delta, Box target, BoxSweepHit &hit) {
     hit = {};
     if(!(moving.left < moving.right && moving.top < moving.bottom &&
@@ -57,13 +70,22 @@ namespace sdk {
     return true;
   }
 
+  /// @brief The first entity a sweep_entities move touched.
   struct EntitySweepHit {
+    /// @brief The entity hit, or invalid when nothing was.
     Entity entity{};
+    /// @brief Where the contact happened.
     BoxSweepHit contact{};
   };
 
-  /// Sweep against current collider positions. The mask selects target categories
+  /// @brief Sweep against current collider positions. The mask selects target categories
   /// only, and equal fractions prefer the lowest live entity slot.
+  /// @param world World whose Transform2D and BoxCollider2D pairs are the targets.
+  /// @param moving The box at its start, in world pixels.
+  /// @param delta Requested movement.
+  /// @param mask Target categories to test.
+  /// @param ignore An entity to skip, usually the mover.
+  /// @return The first contact, or an invalid entity.
   inline EntitySweepHit sweep_entities(World &world, Box moving, blit::Vec2 delta,
                                        CollisionMask mask = all_collision_categories, Entity ignore = {}) {
     EntitySweepHit best;

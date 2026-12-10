@@ -1,3 +1,5 @@
+# Pip3D 498ceee4 patch: upstream has no per-instance texture filter.
+# When the Pip3D pin changes, re-check the bug upstream, then re-derive the patch and its SHA256 pins (docs/3DPerformance.md).
 # Optional per-instance mesh sampling, composed after RenderModes498ceee4.
 # Normalize and pin both sides; only private staging is changed.
 function(blit3d_adapt_mesh_filter relative expected_hash output_hash)

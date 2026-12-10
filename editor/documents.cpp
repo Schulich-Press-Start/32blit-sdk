@@ -1,6 +1,7 @@
 #include "documents.hpp"
 #include "project_paths.hpp"
 #include "tabs.hpp"
+#include "text_file.hpp"
 #include "toolbar.hpp"
 #include "numeric_field.hpp"
 #ifndef __EMSCRIPTEN__
@@ -39,44 +40,12 @@ namespace editor {
   namespace {
     constexpr int text_limit = 256 * 1024;
     constexpr int png_limit = 16 * 1024 * 1024;
-    constexpr std::string_view utf8_bom = "\xef\xbb\xbf";
 
     std::vector<uint8_t> read_png(const fs::path &path) {
       std::vector<uint8_t> bytes;
       if(!read_file_limited(path, png_limit, bytes) || bytes.empty())
         throw std::runtime_error("PNG is empty, unreadable, or exceeds 16 MiB.");
       return bytes;
-    }
-
-    bool is_utf8_text(std::string_view text) {
-      for(size_t i = 0; i < text.size();) {
-        const auto ch = static_cast<unsigned char>(text[i++]);
-        if(ch == 0) return false;
-        if(ch < 0x80) continue;
-        if(ch < 0xc2 || ch > 0xf4) return false;
-        const size_t tail = ch < 0xe0 ? 1 : ch < 0xf0 ? 2 : 3;
-        if(tail > text.size() - i) return false;
-        const auto next = static_cast<unsigned char>(text[i]);
-        if((ch == 0xe0 && next < 0xa0) || (ch == 0xed && next >= 0xa0) ||
-           (ch == 0xf0 && next < 0x90) || (ch == 0xf4 && next >= 0x90)) return false;
-        for(size_t n = 0; n < tail; ++n)
-          if((static_cast<unsigned char>(text[i++]) & 0xc0) != 0x80) return false;
-      }
-      return true;
-    }
-
-    size_t newline_size(std::string_view text, size_t pos) {
-      return text[pos] == '\r' && pos + 1 < text.size() && text[pos + 1] == '\n' ? 2 : 1;
-    }
-
-    bool same_text(std::string_view original, std::string_view content) {
-      // The editor uses LF internally; compare without allocating a second normalized snapshot.
-      for(auto pos = original.find('\r'); pos != original.npos; pos = original.find('\r')) {
-        if(pos >= content.size() || content[pos] != '\n' || content.substr(0, pos) != original.substr(0, pos)) return false;
-        content.remove_prefix(pos + 1);
-        original.remove_prefix(pos + newline_size(original, pos));
-      }
-      return original == content;
     }
 
     bool matches_disk(const fs::path &path, std::string_view original) {
@@ -249,20 +218,7 @@ namespace editor {
   }
 
   void Documents::Tab::load_text() {
-    std::string_view text(original);
-    bom = text.substr(0, utf8_bom.size()) == utf8_bom;
-    if(bom) text.remove_prefix(utf8_bom.size());
-    line_ending = "\n";
-    if(const auto pos = text.find_first_of("\r\n"); pos != text.npos && text[pos] == '\r')
-      line_ending = newline_size(text, pos) == 2 ? "\r\n" : "\r";
-    content.clear();
-    content.reserve(text.size());
-    for(auto pos = text.find('\r'); pos != text.npos; pos = text.find('\r')) {
-      content.append(text.substr(0, pos));
-      content += '\n';
-      text.remove_prefix(pos + newline_size(text, pos));
-    }
-    content.append(text);
+    content = decode_text(original, bom, line_ending);
     index_lines();
   }
 
@@ -379,23 +335,9 @@ namespace editor {
       const std::string changed = "File changed on disk or is no longer readable. Keep a copy of your edits before discarding and reopening it.";
       if(!unchanged()) throw std::runtime_error(changed);
 
-      const auto bom = tab.bom ? utf8_bom : std::string_view{};
-      const auto size = bom.size() + tab.content.size() + (tab.line_starts.size() - 1) * (tab.line_ending.size() - 1);
+      const auto size = (tab.bom ? utf8_bom.size() : 0) + tab.content.size() + (tab.line_starts.size() - 1) * (tab.line_ending.size() - 1);
       if(size > text_limit) throw std::runtime_error("Cannot save text larger than 256 KiB.");
-      std::string output;
-      output.reserve(size);
-      output.append(bom);
-      if(tab.line_ending == "\n") output += tab.content;
-      else {
-        size_t start = 0;
-        for(size_t i = 1; i < tab.line_starts.size(); ++i) {
-          const auto next = static_cast<size_t>(tab.line_starts[i]);
-          output.append(tab.content, start, next - start - 1);
-          output.append(tab.line_ending);
-          start = next;
-        }
-        output.append(tab.content, start, tab.content.npos);
-      }
+      std::string output = encode_text(tab.content, tab.bom, tab.line_ending);
 
       StagedFile staged(path, output);
 #ifndef __EMSCRIPTEN__

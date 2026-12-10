@@ -12,6 +12,9 @@ namespace blit {
     }
   }
 
+  // Limits are sanity bounds, not tuning: 65536 particles is about 4 MiB of pool, one hour (3,600,000 ms)
+  // keeps lifetimes in 32-bit microseconds, 100,000 px/s or rad/s and 1024 px sizes are far beyond any
+  // screen, and all of them keep the float maths in evaluate() finite.
   bool valid_particle_config(const ParticleConfig &c) {
     const auto finite = [](float v, float min, float max) { return std::isfinite(v) && v >= min && v <= max; };
     const auto range = [&](ParticleRange r, float min, float max) { return finite(r.min, min, max) && finite(r.max, r.min, max); };
@@ -41,6 +44,8 @@ namespace blit {
     return true;
   }
 
+  // xorshift32 (Marsaglia's 13/17/5 triple): a full-period generator with no tables, so a seed replays
+  // exactly on every platform. The top 24 bits fill a float mantissa, giving a value in [0, 1).
   float ParticleEmitter::random() {
     random_ ^= random_ << 13;
     random_ ^= random_ >> 17;

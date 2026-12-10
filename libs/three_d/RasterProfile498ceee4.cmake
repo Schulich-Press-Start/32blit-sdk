@@ -1,3 +1,5 @@
+# Pip3D 498ceee4 patch: upstream has no raster work counters for profiling.
+# When the Pip3D pin changes, re-check the bug upstream, then re-derive the patch and its SHA256 pins (docs/3DPerformance.md).
 # Read-only work counters, composed after the production span integration.
 # Off builds preprocess every marker away; counter-on timings are diagnostic only.
 function(blit3d_adapt_raster_profile relative expected_hash output_hash)

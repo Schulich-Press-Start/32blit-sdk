@@ -1,4 +1,6 @@
 #include "../motion_interpolation.hpp"
+#include "../../tests/support/allocation_guard.hpp"
+#include "../../tests/support/check.hpp"
 #include "../../three_d/affine_3d.hpp"
 #include "../../world/scene.hpp"
 
@@ -9,31 +11,11 @@
 #include <new>
 
 namespace {
-  size_t allocations = 0;
-  void *allocate(size_t size) {
-    ++allocations;
-    if(void *memory = std::malloc(size ? size : 1)) return memory;
-    throw std::bad_alloc();
-  }
-  [[noreturn]] void fail(const char *expression, int line) {
-    std::fprintf(stderr, "motion_interpolation_test.cpp:%d: assertion failed: %s\n", line, expression);
-    std::exit(EXIT_FAILURE);
-  }
-#define CHECK(expression) do { if(!(expression)) fail(#expression, __LINE__); } while(false)
+  using test_support::allocations;
   bool near(float a, float b) { return std::fabs(a - b) < .00001f; }
   constexpr double pi = 3.14159265358979323846;
 }
 
-void *operator new(size_t size) { return allocate(size); }
-void *operator new[](size_t size) { return allocate(size); }
-void *operator new(size_t size, const std::nothrow_t &) noexcept { try { return allocate(size); } catch(const std::bad_alloc &) { return nullptr; } }
-void *operator new[](size_t size, const std::nothrow_t &) noexcept { try { return allocate(size); } catch(const std::bad_alloc &) { return nullptr; } }
-void operator delete(void *memory) noexcept { std::free(memory); }
-void operator delete[](void *memory) noexcept { std::free(memory); }
-void operator delete(void *memory, size_t) noexcept { std::free(memory); }
-void operator delete[](void *memory, size_t) noexcept { std::free(memory); }
-void operator delete(void *memory, const std::nothrow_t &) noexcept { std::free(memory); }
-void operator delete[](void *memory, const std::nothrow_t &) noexcept { std::free(memory); }
 
 namespace {
   struct Fixture {

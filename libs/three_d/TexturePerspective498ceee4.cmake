@@ -1,3 +1,5 @@
+# Pip3D 498ceee4 patch: upstream perspective UVs are linear chords, not exact pixel-centre values.
+# When the Pip3D pin changes, re-check the bug upstream, then re-derive the patch and its SHA256 pins (docs/3DPerformance.md).
 # Exact pixel-centre perspective UVs; depth/light/mip chunks remain unchanged.
 # Applied last to staged copies only. A vendor upgrade must review both hashes.
 function(blit3d_require_perspective_hash content expected label)

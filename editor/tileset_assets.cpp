@@ -190,6 +190,9 @@ namespace editor {
       loaded.original = read_asset<std::string>(project_path(root_, fs::u8path(path)));
       if(const auto error = sdk::read_tileset_descriptor(Json::parse(loaded.original), loaded.descriptor))
         throw std::runtime_error(error);
+      // The form editor can only write a single-image, square-tile atlas without spacing or margin. A descriptor using
+      // anything else (pages, per-tile art, no image, non-square tiles, spacing, margin) opens as raw JSON so saving
+      // can never drop data the form does not show.
       loaded.native_fields=loaded.descriptor.image.empty() || !loaded.descriptor.pages.empty() || !loaded.descriptor.tile_art.empty() || loaded.descriptor.tile_width!=loaded.descriptor.tile_height || loaded.descriptor.spacing || loaded.descriptor.margin;
       if(loaded.native_fields) {loaded.native_source=loaded.original;loaded.loaded=true;tab=std::move(loaded);return;}
       const auto image = checked_relative_path(loaded.descriptor.image);
@@ -429,7 +432,8 @@ namespace editor {
     const ImVec2 origin = ImGui::GetCursorScreenPos(), size(columns * step, rows * step);
     ImGui::InvisibleButton("atlas", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const auto &io = ImGui::GetIO();
-    if(io.KeyCtrl) ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY); // Plain wheel still scrolls the atlas.
+    // Plain wheel still scrolls the atlas; Ctrl+wheel zooms it.
+    if(io.KeyCtrl) ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
     const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
     if(hovered && io.KeyCtrl && io.MouseWheel) tab.palette_zoom = std::clamp(zoom + (io.MouseWheel > 0 ? 1 : -1), 1, 8);
     auto &draw = *ImGui::GetWindowDrawList();

@@ -1,3 +1,5 @@
+# Pip3D 498ceee4 patch: upstream signed 16.16 edge slopes overflow on shallow screen-bounded edges.
+# When the Pip3D pin changes, re-check the bug upstream, then re-derive the patch and its SHA256 pins (docs/3DPerformance.md).
 # Pinned Pip3D mesh scan conversion uses signed 16.16 edge slopes. Even a
 # screen-bounded 480-pixel edge with <1/64 row of rise exceeds that range.
 # Keep native shading/depth/span loops, but accumulate edges as floats and clip

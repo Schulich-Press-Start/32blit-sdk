@@ -16,27 +16,42 @@ namespace sdk {
   class ComponentPoolBase;
   template<class T> class ComponentPool;
 
-  /// Fixed entity budget; construction allocates, create/destroy never do.
+  /// @brief Fixed entity budget; construction allocates, create/destroy never do.
   /// Non-copyable/non-movable so attached pools keep a stable owner.
   class World {
   public:
+    /// @brief Allocate the entity table. Attach pools next, before play.
+    /// @param capacity Most entities alive at once.
     explicit World(uint16_t capacity);
     ~World();
     World(const World &) = delete;
     World &operator=(const World &) = delete;
+    /// @brief Create an entity, optionally named.
     /// Named creation needs a Name pool and rejects empty, long or duplicate names.
-    /// Returns an invalid handle if the entity or Name budget is exhausted.
+    /// @param name Unique name, or null for an unnamed entity.
+    /// @return The new entity, or an invalid handle if the name is rejected or the entity or Name budget is exhausted.
     Entity create(const char *name = nullptr);
     /// @brief Find a live entity by its Name component.
     /// @param name Exact name; empty, too long or embedded-NUL names never match.
     /// @return The named entity, or an invalid handle when there is no match or no Name pool.
     Entity find(std::string_view name) const;
-    /// False for an invalid, stale or foreign handle.
+    /// @brief Destroy an entity and remove all its components.
+    /// @param entity The entity to destroy.
+    /// @return false for an invalid, stale or foreign handle, or during each().
     bool destroy(Entity entity);
+    /// @brief Test whether a handle still names a live entity of this World.
+    /// @param entity Any handle.
+    /// @return false for an invalid, stale (destroyed) or foreign handle.
     bool alive(Entity entity) const;
-    /// Return the live handle at a slot, or an invalid handle for a dead/out-of-range slot.
+    /// @brief Look up the live entity at a slot.
+    /// @param index Slot index, below capacity().
+    /// @return The live handle, or an invalid handle for a dead or out-of-range slot.
     Entity entity_at(uint16_t index) const;
+    /// @brief The entity budget given at construction.
+    /// @return Most entities alive at once.
     uint16_t capacity() const { return capacity_; }
+    /// @brief Count live entities.
+    /// @return Entities created and not yet destroyed.
     uint16_t size() const { return count_; }
     /// @brief Report whether every pool attachment succeeded.
     /// A pool attached during a query, a second pool for one registered type, or a
@@ -44,36 +59,63 @@ namespace sdk {
     /// @return false once any attachment to this World has failed.
     bool valid() const { return !setup_failed_; }
 
-    /// Access a registered component whose pool was attached during setup.
-    /// add returns the existing value, or default-constructs it if there is room.
-    /// A missing pool, invalid entity, or unsupported construction returns nullptr.
+    /// @brief Add a registered component by id, or return the existing one.
+    /// The value is default-constructed when there is room. Pointers stay valid until the pool changes structurally.
+    /// @param entity The entity to extend.
+    /// @param component_id Registry id of the component.
+    /// @return The component, or nullptr for a missing pool, invalid entity, full pool or type that cannot be default-constructed.
     void *add(Entity entity, uint16_t component_id);
+    /// @brief Find a component by registry id.
+    /// @param entity The entity to read.
+    /// @param component_id Registry id of the component.
+    /// @return The component, or nullptr when the entity lacks it or no pool is attached.
     void *get(Entity entity, uint16_t component_id);
+    /// @brief Find a component by registry id.
+    /// @param entity The entity to read.
+    /// @param component_id Registry id of the component.
+    /// @return The component, or nullptr when the entity lacks it or no pool is attached.
     const void *get(Entity entity, uint16_t component_id) const;
+    /// @brief Remove one component from an entity.
+    /// @param entity The entity to change.
+    /// @param component_id Registry id of the component.
+    /// @return false when the entity lacks the component, the handle is not live, or during each().
     bool remove(Entity entity, uint16_t component_id);
 
+    /// @brief Typed form of add(Entity, uint16_t).
+    /// @param entity The entity to extend.
+    /// @return The component, or nullptr as for the id form.
     template<class T> T *add(Entity entity) {
       const auto *info = component_info<T>();
       return info ? static_cast<T *>(add(entity, info->id)) : nullptr;
     }
+    /// @brief Typed form of get(Entity, uint16_t).
+    /// @param entity The entity to read.
+    /// @return The component, or nullptr when absent.
     template<class T> T *get(Entity entity) {
       const auto *info = component_info<T>();
       return info ? static_cast<T *>(get(entity, info->id)) : nullptr;
     }
+    /// @brief Typed form of get(Entity, uint16_t) const.
+    /// @param entity The entity to read.
+    /// @return The component, or nullptr when absent.
     template<class T> const T *get(Entity entity) const {
       const auto *info = component_info<T>();
       return info ? static_cast<const T *>(get(entity, info->id)) : nullptr;
     }
+    /// @brief Typed form of remove(Entity, uint16_t).
+    /// @param entity The entity to change.
+    /// @return false when nothing was removed.
     template<class T> bool remove(Entity entity) {
       const auto *info = component_info<T>();
       return info && remove(entity, info->id);
     }
 
-    /// Call fn(Entity, C&...) for entities with all requested registered components.
+    /// @brief Call fn(Entity, C&...) for entities with all requested registered components.
     /// Iteration order is unspecified. Fields may be edited; structural operations
     /// on this World fail until all callbacks return. Do not retain references.
     /// A pool attached during iteration is left detached and makes valid() false;
     /// destroying the World or a pool during iteration terminates.
+    /// @param fn Callback taking the entity and a reference to each requested component.
     template<class... C, class F> void each(F &&fn);
 
     /// @brief Start a walk over every entity that has a T, without a callback.
@@ -104,14 +146,14 @@ namespace sdk {
     ComponentPoolBase *pool_for(uint16_t component_id) const;
   };
 
-  /// Intrusive pool attachment: no allocation per attachment or entity removal.
+  /// @brief Intrusive pool attachment: no allocation per attachment or entity removal.
   class ComponentPoolBase {
   public:
     ComponentPoolBase(const ComponentPoolBase &) = delete;
     ComponentPoolBase &operator=(const ComponentPoolBase &) = delete;
 
   private:
-    /// Attach to world, or stay detached and mark world invalid when the attachment is not allowed.
+    /// @brief Attach to world, or stay detached and mark world invalid when the attachment is not allowed.
     ComponentPoolBase(World &world, const ComponentInfo *info, uint16_t capacity);
     virtual ~ComponentPoolBase();
     World *world_;
@@ -129,7 +171,7 @@ namespace sdk {
     ComponentPoolBase *next_;
   };
 
-  /// Packed typed storage with a sparse entity-to-slot lookup.
+  /// @brief Packed typed storage with a sparse entity-to-slot lookup.
   /// Capacity is chosen at setup, separately from the World's entity budget.
   /// Structural changes invalidate pointers; no mutation during iteration.
   /// Attach after registration (e.g. in init()). Only one pool per registered
@@ -155,21 +197,38 @@ namespace sdk {
       clear();
     }
 
+    /// @brief Construct this entity's component in place, or return the existing one unchanged.
+    /// @param entity A live entity of the owning World.
+    /// @param args Constructor arguments; construction must be noexcept.
+    /// @return The component, or nullptr when detached, full, iterating or the entity is not live.
     template<class... Args> T *emplace(Entity entity, Args&&... args) {
       static_assert(std::is_nothrow_constructible_v<T, Args...>, "component construction must not throw during play");
       if(!world_ || querying() || !world_->alive(entity)) return nullptr;
       return emplace_index(entity.index(), std::forward<Args>(args)...);
     }
+    /// @brief Find this entity's component.
+    /// @param entity Any handle.
+    /// @return The component, or nullptr when absent or the handle is not live.
     T *get(Entity entity) {
       return const_cast<T *>(std::as_const(*this).get(entity));
     }
+    /// @brief Find this entity's component.
+    /// @param entity Any handle.
+    /// @return The component, or nullptr when absent or the handle is not live.
     const T *get(Entity entity) const {
       return world_ && world_->alive(entity) ? static_cast<const T *>(get_entity(entity.index())) : nullptr;
     }
+    /// @brief Destroy this entity's component; the last component moves into its place.
+    /// @param entity A live entity of the owning World.
+    /// @return false when absent, detached, iterating or the handle is not live.
     bool erase(Entity entity) {
       return world_ && !querying() && world_->alive(entity) && remove_entity(entity.index());
     }
+    /// @brief Count stored components.
+    /// @return Components currently in the pool.
     uint16_t size() const noexcept override { return count_; }
+    /// @brief The pool size fixed at construction.
+    /// @return Most components the pool holds; 0 when the attachment failed.
     uint16_t capacity() const noexcept override { return capacity_; }
 
   private:

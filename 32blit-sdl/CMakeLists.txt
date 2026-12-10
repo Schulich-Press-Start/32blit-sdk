@@ -13,7 +13,7 @@ add_library(BlitHalSDL STATIC
 
 if(NOT EMSCRIPTEN AND NOT ANDROID)
 	if(BLIT_WORLD_TESTS)
-		add_executable(blit_input_actions_tests ../libs/world/tests/input_actions_test.cpp)
+		add_executable(blit_input_actions_tests ../libs/world/tests/input_actions_test.cpp tests/framebuffer_pointer_test.cpp)
 		target_link_libraries(blit_input_actions_tests PRIVATE BlitHalSDL GTest::gtest_main)
 		add_test(NAME InputActions.SDLBindings COMMAND blit_input_actions_tests)
 		add_executable(blit_frame_status_tests frame_status_test.cpp)
@@ -32,6 +32,10 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
 		add_executable(blit_frame_tests ../32blit/graphics/frame_test.cpp)
 		target_link_libraries(blit_frame_tests PRIVATE BlitEngine GTest::gtest_main)
 		add_test(NAME Engine.DrawFrame COMMAND blit_frame_tests)
+
+		add_executable(blit_map_tests ../32blit/types/map_test.cpp)
+		target_link_libraries(blit_map_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.Map COMMAND blit_map_tests)
 
 		add_executable(blit_interpolation_tests ../32blit/math/interpolation_test.cpp)
 		target_link_libraries(blit_interpolation_tests PRIVATE BlitEngine GTest::gtest_main)

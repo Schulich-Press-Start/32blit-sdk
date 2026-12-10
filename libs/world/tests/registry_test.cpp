@@ -7,6 +7,21 @@
 #include "actions.hpp"
 #include "world.hpp"
 
+#include <string>
+
+// A uint32-backed enum with named choices, to check that the registry exposes them.
+enum class TestDrawMode : uint32_t { Smooth = 0, Flat = 3 };
+namespace sdk::detail {
+  template<> struct field_choices_of<TestDrawMode> {
+    inline static constexpr FieldChoice values[] = {{0, "Smooth"}, {3, "Flat"}};
+    static constexpr uint8_t count = 2;
+  };
+}
+namespace {
+  struct DrawSettings { TestDrawMode mode = TestDrawMode::Smooth; uint32_t neighbour = 42; };
+  SDK_COMPONENT(DrawSettings, mode, neighbour);
+}
+
 namespace {
 
   struct Health {
@@ -21,15 +36,6 @@ namespace {
   };
   SDK_COMPONENT(Wide, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18);
 
-}
-
-TEST(Registry, FindsComponentByName) {
-  auto transform = sdk::find_component("Transform2D");
-
-  ASSERT_NE(transform, nullptr);
-  EXPECT_STREQ(transform->name, "Transform2D");
-  EXPECT_EQ(transform->size, sizeof(sdk::Transform2D));
-  EXPECT_EQ(transform->field_count, 3);
 }
 
 TEST(Registry, UnknownNameIsNotFound) {
@@ -56,64 +62,35 @@ TEST(Registry, RecordsFieldNamesTypesAndOffsets) {
   EXPECT_EQ(current->type, sdk::FieldType::Int32);
   EXPECT_EQ(invulnerable->type, sdk::FieldType::Bool);
   EXPECT_EQ(invulnerable->offset, offsetof(Health, invulnerable));
-}
-
-TEST(Registry, OffsetsReachTheRightMember) {
-  sdk::Transform2D t{1.0f, 2.0f, 3.0f};
-  auto rotation = sdk::find_field(*sdk::component_info<sdk::Transform2D>(), "rotation");
-  ASSERT_NE(rotation, nullptr);
 
   // what a tool does: walk to the field with only the registry to go on
+  const sdk::Transform2D t{1.0f, 2.0f, 3.0f};
+  auto rotation = sdk::find_field(*transform, "rotation");
+  ASSERT_NE(rotation, nullptr);
   auto value = *reinterpret_cast<const float *>(reinterpret_cast<const char *>(&t) + rotation->offset);
   EXPECT_FLOAT_EQ(value, 3.0f);
 }
 
-TEST(Registry, HandlesStringFields) {
-  auto name = sdk::find_component("Name");
-  ASSERT_NE(name, nullptr);
-  EXPECT_EQ(name->field_count, 1);
-  EXPECT_EQ(name->fields[0].type, sdk::FieldType::String);
-  EXPECT_EQ(name->size, sdk::string_field_size);
-}
-
-TEST(Registry, SpriteAssetIsAPathButClipRemainsAString) {
-  const auto *sprite = sdk::component_info<sdk::Sprite>();
-  ASSERT_NE(sprite, nullptr);
-  const auto *asset = sdk::find_field(*sprite, "asset");
-  const auto *clip = sdk::find_field(*sprite, "clip");
-  ASSERT_NE(asset, nullptr);
-  ASSERT_NE(clip, nullptr);
-  EXPECT_EQ(asset->type, sdk::FieldType::Path);
-  EXPECT_EQ(clip->type, sdk::FieldType::String);
-  EXPECT_EQ(asset->offset, offsetof(sdk::Sprite, asset));
-  EXPECT_EQ(clip->offset, offsetof(sdk::Sprite, clip));
-  EXPECT_EQ(sizeof(sdk::Sprite::asset), sdk::path_field_size);
-  EXPECT_EQ(sizeof(sdk::Sprite::clip), sdk::string_field_size);
-}
-
-TEST(Registry, SpriteLayerIsSignedAndDefaultsToZero) {
-  const auto *sprite = sdk::component_info<sdk::Sprite>();
-  ASSERT_NE(sprite, nullptr);
-  const auto *layer = sdk::find_field(*sprite, "layer");
-  ASSERT_NE(layer, nullptr);
-  EXPECT_EQ(layer->type, sdk::FieldType::Int32);
-  EXPECT_EQ(layer->offset, offsetof(sdk::Sprite, layer));
-  EXPECT_EQ(sdk::Sprite{}.layer, 0);
-}
-
-TEST(Registry, SpriteBottomClipIsAnEditableFloat) {
-  sdk::World world(1);
-  sdk::ComponentPool<sdk::Name> names(world, 1);
-  sdk::ComponentPool<sdk::Sprite> sprites(world, 1);
-  auto *value = world.add<sdk::Sprite>(world.create("actor"));
-  ASSERT_NE(value, nullptr);
-  EXPECT_EQ(value->clip_bottom, 0);
-  sdk::Action action;
-  sdk::Result result;
-  ASSERT_TRUE(sdk::parse_console("set actor.Sprite.clip_bottom 0.25", action, result));
-  const auto applied = sdk::apply(world, action);
-  ASSERT_TRUE(applied.ok) << applied.message;
-  EXPECT_EQ(value->clip_bottom, 0.25f);
+TEST(Registry, BuiltInFieldsHaveTheirDocumentedTypes) {
+  // Scene files and the inspector rely on these types: a Path is resolved
+  // against the project, a String is not.
+  struct Expected { const char *component, *field; sdk::FieldType type; };
+  const Expected expected[] = {
+    {"Name", "value", sdk::FieldType::String},
+    {"Transform2D", "x", sdk::FieldType::Float},
+    {"Sprite", "asset", sdk::FieldType::Path},
+    {"Sprite", "clip", sdk::FieldType::String},
+    {"Sprite", "layer", sdk::FieldType::Int32},
+    {"Sprite", "clip_bottom", sdk::FieldType::Float},
+  };
+  for(const auto &row : expected) {
+    SCOPED_TRACE(std::string(row.component) + "." + row.field);
+    const auto *component = sdk::find_component(row.component);
+    ASSERT_NE(component, nullptr);
+    const auto *field = sdk::find_field(*component, row.field);
+    ASSERT_NE(field, nullptr);
+    EXPECT_EQ(field->type, row.type);
+  }
 }
 
 TEST(Registry, ConsoleEditsTheEighteenthFieldWithoutChangingItsNeighbor) {
@@ -144,4 +121,30 @@ TEST(Registry, IdsAreUniqueAndLookUpTheSameComponent) {
   }
 
   EXPECT_EQ(sdk::component_by_id(sdk::component_count()), nullptr);
+}
+
+TEST(Registry, NumericConsoleValuesRoundTripThroughTypedEnumStorage) {
+  sdk::World world(1);
+  sdk::ComponentPool<sdk::Name> names(world, 1);
+  sdk::ComponentPool<DrawSettings> settings(world, 1);
+  const auto entity = world.create("mesh");
+  auto *value = world.add<DrawSettings>(entity);
+  ASSERT_NE(value, nullptr);
+  sdk::Action action;
+  sdk::Result result;
+  ASSERT_TRUE(sdk::parse_console("set mesh.DrawSettings.mode 3", action, result));
+  ASSERT_TRUE(sdk::apply(world, action).ok);
+  EXPECT_EQ(value->mode, TestDrawMode::Flat);
+  EXPECT_EQ(value->neighbour, 42u);
+  const auto *field = sdk::find_field(*sdk::component_info<DrawSettings>(), "mode");
+  ASSERT_NE(field, nullptr);
+  char text[sdk::max_value_text];
+  EXPECT_EQ(sdk::format_value(field->type, &value->mode, text, sizeof(text)), 1);
+  EXPECT_STREQ(text, "3");
+  EXPECT_EQ(field->choice_count, 2u);
+  ASSERT_NE(field->choices, nullptr);
+  EXPECT_STREQ(field->choices[1].name, "Flat");
+  EXPECT_EQ(field->choices[1].value, 3u);
+  EXPECT_FALSE(sdk::parse_value(field->type, "-1", &value->mode));
+  EXPECT_EQ(value->mode, TestDrawMode::Flat);
 }

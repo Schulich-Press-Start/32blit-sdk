@@ -277,6 +277,7 @@ namespace sdk {
           if(image && charged_images.insert(image).second) bytes += image->byte_cost;
         };
         for(const auto &[name, sprite] : sprites) {
+          // +64 approximates the std::map node and allocator overhead per entry; this is a cache budget, not an exact count.
           bytes += name.capacity() + sizeof(decltype(sprites)::value_type) + 64 + sprite->byte_cost;
           charge_image(sprite->image.get());
         }
@@ -326,6 +327,9 @@ namespace sdk {
       static constexpr double infinity = std::numeric_limits<double>::infinity();
     };
 
+    // Scene budgets scale with the entity capacity so every entity can author every built-in
+    // component once: 8 component records and 29 field records per entity for the 2D built-ins,
+    // 20 and 136 with the 3D set. Raise these when built-ins gain components or fields.
     SceneLimits limits_for(uint16_t capacity, bool three_d) {
       SceneLimits limits;
       limits.objects = std::max<uint32_t>(limits.objects, capacity);

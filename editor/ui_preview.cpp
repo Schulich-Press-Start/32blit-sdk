@@ -180,6 +180,8 @@ namespace editor {
     if(activated) {
       drag_ = ImGui::IsItemClicked(ImGuiMouseButton_Middle) ? Drag::Pan : Drag::None;
     }
+    // ImGui reports the item deactivated on the frame the middle button is released, and that frame's MouseDelta
+    // is still part of the drag. Applying it keeps the layout exactly under the cursor where the pan ended.
     if(!activated && drag_ == Drag::Pan &&
        (active || (ImGui::IsItemDeactivated() && ImGui::IsMouseReleased(ImGuiMouseButton_Middle)))) {
       pan_x_ += io.MouseDelta.x;

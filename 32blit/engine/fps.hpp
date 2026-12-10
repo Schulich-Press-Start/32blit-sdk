@@ -8,16 +8,17 @@
 
 namespace blit {
 
-  /** Completed game renders per second, measured over windows of at least one second.
-   * The first completion establishes the clock anchor. Each later completion counts
-   * one interval, including the completion closing a window. Pass a real monotonic
-   * millisecond clock, not simulation time. Unsigned clock wrap is supported; a
-   * backwards clock or a gap of at least 2^31 ms starts a new measurement.
-   * A pause is included in the next measured rate. Without another completion the
-   * last measurement remains available; reset() clears it when ending a session.
-   */
+  /// @brief Completed game renders per second, measured over windows of at least one second.
+  /// The first completion establishes the clock anchor. Each later completion counts
+  /// one interval, including the completion closing a window. Pass a real monotonic
+  /// millisecond clock, not simulation time. Unsigned clock wrap is supported; a
+  /// backwards clock or a gap of at least 2^31 ms starts a new measurement.
+  /// A pause is included in the next measured rate. Without another completion the
+  /// last measurement remains available; reset() clears it when ending a session.
   class FrameRateCounter {
   public:
+    /// @brief Record one completed render.
+    /// @param actual_monotonic_ms Wall-clock milliseconds when the render completed.
     void frame(uint32_t actual_monotonic_ms) {
       if(!started_) {
         anchor_ms_ = last_ms_ = actual_monotonic_ms;
@@ -25,6 +26,7 @@ namespace blit {
         return;
       }
 
+      // Unsigned differences of 2^31 or more mean the clock went backwards (or a huge gap).
       if(actual_monotonic_ms - last_ms_ >= (uint32_t(1) << 31)) {
         reset();
         frame(actual_monotonic_ms);
@@ -44,8 +46,11 @@ namespace blit {
       intervals_ = 0;
     }
 
+    /// @brief The last measured rate.
+    /// @return Frames per second times ten (600 is 60.0 fps); 0 until the first one-second window closes.
     uint32_t fps_tenths() const { return fps_tenths_; }
 
+    /// @brief Forget all measurements, as at construction.
     void reset() { *this = FrameRateCounter{}; }
 
   private:
@@ -59,10 +64,12 @@ namespace blit {
     char label_[32] = "Render FPS --.-";
   };
 
-  /** Draw a tiny white-on-shadow HUD without allocating or changing drawing state.
-   * The HUD uses the whole surface, independently of the game's clip and mask.
-   * Paletted surfaces use their lightest and darkest nontransparent colours.
-   */
+  /// @brief Draw a tiny white-on-shadow HUD without allocating or changing drawing state.
+  /// The HUD uses the whole surface, independently of the game's clip and mask.
+  /// Paletted surfaces use their lightest and darkest nontransparent colours.
+  /// @param surface The surface to draw on.
+  /// @param counter The counter whose last measurement is shown ("--.-" before the first).
+  /// @param position Top-left of the label in surface pixels.
   inline void draw_fps(Surface &surface, const FrameRateCounter &counter, Point position) {
     const auto pen = surface.pen;
     const auto clip = surface.clip;

@@ -1,4 +1,7 @@
 #include "audio_cues.hpp"
+#include "../../tests/support/allocation_guard.hpp"
+#include "../../tests/support/check.hpp"
+#include "../../tests/support/api_stub.hpp"
 #include "project_assets.hpp"
 #include "vfx.hpp"
 #include "audio/audio.hpp"
@@ -13,21 +16,11 @@
 #include <vector>
 
 namespace {
-  size_t allocations = 0;
-  void *allocate(size_t size) { ++allocations; if(auto p = std::malloc(size ? size : 1)) return p; throw std::bad_alloc(); }
-  [[noreturn]] void fail(const char *text, int line) { std::fprintf(stderr, "native_audio_cues_test.cpp:%d: %s\n", line, text); std::exit(1); }
-#define CHECK(x) do { if(!(x)) fail(#x, __LINE__); } while(false)
+  using test_support::allocations;
   blit::AudioChannel engine_channels[CHANNEL_COUNT];
   const blit::APIConst graphics_api = [] { blit::APIConst value{}; value.channels = engine_channels; return value; }();
-  blit::APIData input_data;
 }
-namespace blit { const APIConst &api = graphics_api; APIData &api_data = input_data; }
-void *operator new(size_t size) { return allocate(size); }
-void *operator new[](size_t size) { return allocate(size); }
-void operator delete(void *p) noexcept { std::free(p); }
-void operator delete[](void *p) noexcept { std::free(p); }
-void operator delete(void *p, size_t) noexcept { std::free(p); }
-void operator delete[](void *p, size_t) noexcept { std::free(p); }
+BLIT_TEST_API(graphics_api)
 
 namespace {
   using sdk::AudioCues;

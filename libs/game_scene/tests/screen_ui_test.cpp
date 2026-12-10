@@ -1,4 +1,6 @@
 #include "screen_ui.hpp"
+#include "../../tests/support/allocation_guard.hpp"
+#include "../../tests/support/check.hpp"
 #include "scene_3d.hpp"
 #include "project_assets.hpp"
 #include "three_d_components.hpp"
@@ -15,25 +17,10 @@
 #include <new>
 #include <vector>
 
-namespace {
-  size_t allocations = 0;
-}
-
-// Count every allocation in this program, so a test can assert a frame makes none.
-void *operator new(std::size_t size) {
-  ++allocations;
-  if(void *memory = std::malloc(size ? size : 1)) return memory;
-  throw std::bad_alloc();
-}
-void operator delete(void *memory) noexcept { std::free(memory); }
-void operator delete(void *memory, std::size_t) noexcept { std::free(memory); }
 
 namespace {
-  [[noreturn]] void fail(const char *expression, int line) {
-    std::fprintf(stderr, "screen_ui_test.cpp:%d: assertion failed: %s\n", line, expression);
-    std::exit(EXIT_FAILURE);
-  }
-#define CHECK(expression) do { if(!(expression)) fail(#expression, __LINE__); } while(false)
+  // Every allocation in this program is counted, so a test can assert a frame makes none.
+  using test_support::allocations;
 
   namespace fs = std::filesystem;
 

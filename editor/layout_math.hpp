@@ -8,7 +8,7 @@
 /// tested directly.
 
 namespace editor {
-  /// Size of the first pane when a split of `total` pixels is set to `ratio`.
+  /// @brief Size of the first pane when a split of `total` pixels is set to `ratio`.
   ///
   /// Each requested minimum is capped at 40% of `total`, so both panes stay visible in small regions. `ratio` is
   /// clamped to [0.05, 0.95], and the result is floored to whole pixels.
@@ -25,7 +25,7 @@ namespace editor {
                       std::max(capped_first, total - capped_second));
   }
 
-  /// Width of a filter box sized to its text.
+  /// @brief Width of a filter box sized to its text.
   ///
   /// The box is the text, its horizontal frame padding on both sides, and `2 * font_size` of room. It never grows
   /// past `available`, which is the space left on the row.
@@ -39,7 +39,7 @@ namespace editor {
     return std::min(text_width + frame_padding_x * 2.0f + font_size * 2.0f, std::max(0.0f, available));
   }
 
-  /// New value of a dragged numeric box.
+  /// @brief New value of a dragged numeric box.
   ///
   /// The drag offset is applied to `origin`, the value captured when the drag began. Because the origin is fixed, the
   /// result never accumulates per-frame error. The value is clamped to [minimum, maximum] and, for integer types,

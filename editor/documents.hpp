@@ -25,52 +25,131 @@ namespace editor {
   /// @return One line per diagnostic, or an empty string.
   std::string import_diagnostics(const sdk::ObjImportResult &result);
 #endif
+  /// @brief The file-based document panels (text, UI layouts, audio cues, VFX, images, fonts and, on desktop,
+  /// materials) and the Project Files tree.
+  ///
+  /// Each panel shows tabs of open files. Requests that another panel must handle (open a scene, map, sprite, mesh or
+  /// tileset) are queued and taken by the editor once per frame with the take_*() calls.
   class Documents {
   public:
+    /// @param root Project root; empty for no project.
+    /// @param renderer Renderer for image and font textures.
     Documents(const std::filesystem::path &root, SDL_Renderer *renderer);
     ~Documents();
     Documents(const Documents &) = delete;
     Documents &operator=(const Documents &) = delete;
+    /// @brief The panels this class draws. PanelCount is the number of panels, not a panel.
     enum Panel { Text, UI, Audio, Vfx, Images, Fonts, PanelCount };
+    /// @brief Draws one panel's tabs and the selected document.
+    /// @param panel Panel to draw.
     void draw(Panel panel);
+    /// @brief Draws the modal dialogs (close prompts, new-file and import dialogs). Call once per frame after the
+    /// panels, even when none is visible.
     void draw_dialogs();
+    /// @brief Reports whether any tab has unsaved edits.
+    /// @return True when Save All would write something.
     bool dirty() const;
+    /// @brief Reports whether a VFX preview is playing, so the editor keeps redrawing.
+    /// @return True while any open effect plays.
     bool vfx_playing() const;
+    /// @brief Reports whether a panel's selected tab has unsaved edits.
+    /// @param panel Panel to check.
+    /// @return True when save_active() would write something.
     bool active_dirty(Panel panel) const;
+    /// @brief Saves a panel's selected tab. Errors show in the tab.
+    /// @param panel Panel whose tab to save.
     void save_active(Panel panel);
+    /// @brief Saves every edited tab. Errors show in each tab.
     void save_all();
+    /// @brief Reports whether a panel's selected tab can undo or redo.
+    /// @param panel Panel to check.
+    /// @param redo True to ask about Redo.
+    /// @return True when history() would change something.
     bool can_history(Panel panel,bool redo) const;
+    /// @brief Undoes or redoes one step in a panel's selected tab.
+    /// @param panel Panel to change.
+    /// @param redo True for Redo.
     void history(Panel panel,bool redo);
-    // Refresh a saved text tab after a project setting commits; never discard dirty work.
+    /// @brief Reloads a saved text tab after a project setting rewrote its file; never discards dirty work.
+    ///
+    /// A tab with unsaved edits keeps them and shows a warning instead.
+    /// @param path Project-relative path.
     void reload_saved_file(const std::string &path);
+    /// @brief Shows the Open File dialog on the next draw_dialogs().
     void request_open() { open_requested_ = true; }
+    /// @brief Shows the New VFX dialog.
     void request_new_vfx() { new_vfx_.request(root_); }
+    /// @brief Shows the New Audio Cue File dialog.
     void request_new_audio() { new_audio_.request(root_); }
+    /// @brief Shows the New UI Layout dialog.
     void request_new_ui_layout() { new_ui_.request(root_); }
+    /// @brief Shows the Import Bitmap Font dialog.
     void request_import_font() { font_import_requested_ = true; }
+    /// @brief Opens a project file in the panel for its type, or queues it for another panel (see take_asset_request()).
+    /// @param path Project-relative path.
+    /// @param source True to open an asset descriptor as text instead of in its visual editor.
+    /// @return False, with the error shown in the panel, for a file that cannot be opened.
     bool open(const std::string &path, bool source = false);
+    /// @brief Takes the panel that should be shown and focused, once.
+    /// @return The panel, or nothing.
     std::optional<Panel> take_panel_request();
-    // Return true for any absolute path that must not be deleted while an asset is open.
+    /// @brief Draws the Project Files tree with copy, paste and delete.
+    /// @param is_asset_open Returns true for any absolute path that must not be deleted while an asset is open.
     void draw_files(const std::function<bool(const std::filesystem::path &)> &is_asset_open);
+    /// @brief Takes a file another panel must open (scene, map, sprite, mesh or tileset), once.
+    /// @return Project-relative path, or an empty string.
     std::string take_asset_request();
+    /// @brief Takes a VFX effect that asked for a new sprite layer, once; the Sprites panel handles it.
+    /// @return Project-relative .vfx.json, or an empty string.
     std::string take_vfx_sprite_request();
+    /// @brief Adds a sprite layer to an open effect tab and selects it, as SpriteAssets::BindVfx.
+    /// @param effect Project-relative .vfx.json of an open tab.
+    /// @param sprite Project-relative saved .sprite.json.
+    /// @param clip Clip name; empty to show a single cell.
+    /// @param cell Atlas cell used when `clip` is empty.
+    /// @return An error message, or an empty string on success.
     std::string bind_vfx_layer(const std::string &effect, const std::string &sprite, std::string_view clip, unsigned cell);
+    /// @brief Rescans the project folder for the file tree and the asset lists below.
     void refresh_files();
+    /// @brief Project tilesets from the last scan.
+    /// @return Project-relative .tileset.json paths.
     std::vector<std::string> tilesets() const;
+    /// @brief Project PNGs from the last scan.
+    /// @return Project-relative .png paths.
     std::vector<std::string> pngs() const;
+    /// @brief Paths of every open tab, for the saved layout.
+    /// @return Project-relative paths in tab order.
     std::vector<std::string> open_paths() const {
       std::vector<std::string> paths;
       for(const auto &tab : tabs_) paths.push_back(tab.path);
       return paths;
     }
+    /// @brief Sprite descriptors from the last scan, without the ".sprite.json" suffix.
+    /// @return Project-relative stems.
     const std::vector<std::string> &sprite_stems() const { return sprite_stems_; }
+    /// @brief Scenes from the last scan.
+    /// @return Project-relative .scene paths.
     const std::vector<std::string> &scene_paths() const { return scene_paths_; }
+    /// @brief VFX descriptors from the last scan.
+    /// @return Project-relative .vfx.json paths.
     const std::vector<std::string> &effect_paths() const {return effect_paths_;}
 #ifndef __EMSCRIPTEN__
+    /// @brief Checks that open text tabs can follow a scene rename.
+    /// @param files A rename from prepare_scene_rename().
+    /// @param undo True when the rename is being undone.
+    /// @throws std::runtime_error When an affected tab has unsaved edits or would exceed the text editor's limits.
     void check_scene_rename(const std::vector<SceneRenameFile> &files, bool undo = false) const;
+    /// @brief Updates open text tabs to the bytes a published scene rename wrote.
+    /// @param files A rename from prepare_scene_rename().
+    /// @param undo True when the rename was undone.
+    /// @throws std::runtime_error As check_scene_rename(), before any tab changes.
     void apply_scene_rename(const std::vector<SceneRenameFile> &files, bool undo = false);
+    /// @brief Shows the Import Static OBJ dialog.
     void request_import_obj() { obj_import_requested_ = true; }
+    /// @brief Shows the New Material dialog.
     void request_new_material() { new_material_.request(root_); }
+    /// @brief Takes, once, whether a saved mesh or material changed, so 3D previews reload.
+    /// @return True after such a save.
     bool take_3d_refresh() { return std::exchange(three_d_refresh_, false); }
 #endif
   private:

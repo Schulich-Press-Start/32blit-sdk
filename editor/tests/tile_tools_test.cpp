@@ -1,4 +1,5 @@
 #include "../tile_tools.hpp"
+#include "check.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -6,11 +7,6 @@
 #include <vector>
 
 namespace {
-  [[noreturn]] void fail(const char *expression, int line) {
-    std::fprintf(stderr, "tile_tools_test.cpp:%d: assertion failed: %s\n", line, expression);
-    std::exit(EXIT_FAILURE);
-  }
-#define CHECK(expression) do { if(!(expression)) fail(#expression, __LINE__); } while(false)
 
   using Cells = std::map<size_t,blit::TileRef>;
 

@@ -1,4 +1,5 @@
 #include "../three_d_transform.hpp"
+#include "check.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -9,11 +10,6 @@ namespace {
   using namespace editor;
   using namespace editor::view3d;
   constexpr double pi = 3.14159265358979323846;
-  [[noreturn]] void fail(const char *expression, int line) {
-    std::fprintf(stderr,"three_d_transform_test.cpp:%d: assertion failed: %s\n",line,expression);
-    std::exit(EXIT_FAILURE);
-  }
-  #define CHECK(expression) do { if(!(expression)) fail(#expression,__LINE__); } while(false)
   bool close(float a, float b, float tolerance = .00002f) { return std::fabs(a-b) <= tolerance; }
   void exact(const sdk::Transform3D &a, const sdk::Transform3D &b) {
     CHECK(a.x == b.x && a.y == b.y && a.z == b.z);

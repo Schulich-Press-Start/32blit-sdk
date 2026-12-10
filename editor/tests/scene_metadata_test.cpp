@@ -1,15 +1,11 @@
 #include "../scene_metadata.hpp"
+#include "check.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
 namespace {
   using Json = nlohmann::json;
-  [[noreturn]] void fail(const char *expression, int line) {
-    std::fprintf(stderr, "scene_metadata_test.cpp:%d: assertion failed: %s\n", line, expression);
-    std::exit(EXIT_FAILURE);
-  }
-  #define CHECK(expression) do { if(!(expression)) fail(#expression, __LINE__); } while(false)
 
   struct Metadata {
     Json registry;
@@ -21,7 +17,7 @@ namespace {
       count(editor::read_scene_metadata(registry, types, fields, choices)) {}
     const sdk::ComponentInfo &type(std::string_view name) const {
       for(uint16_t i = 0; i < count; ++i) if(name == types[i].name) return types[i];
-      fail("component metadata exists", __LINE__);
+      editor::test::fail(__FILE__, __LINE__, "component metadata exists");
     }
   };
 

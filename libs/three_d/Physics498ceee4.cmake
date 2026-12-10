@@ -1,3 +1,5 @@
+# Pip3D 498ceee4 patch: adapts upstream physics sources to the SDK build without touching the checkout.
+# When the Pip3D pin changes, re-check the bug upstream, then re-derive the patch and its SHA256 pins (docs/3DPerformance.md).
 # Private Pip3D 498ceee4b8a5f0384d6d6cf3e2508d288dc47393 physics adaptation.
 # Validate normalized upstream AND generated hashes; never modify dependency checkout.
 # Include after ProjectionAspect498ceee4.cmake; its patched include root must be first.

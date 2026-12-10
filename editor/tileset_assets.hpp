@@ -18,31 +18,66 @@
 #include <vector>
 
 namespace editor {
+  /// @brief The Tilesets panel: one tab per open .tileset.json, editing tiles, properties, animations and terrains.
   class TilesetAssets {
   public:
+    /// @brief Links to the map paint tools, so picking in a tileset sets the brush of a map that uses it.
     struct MapBrush {
-      int64_t brush = -1; // Local reference in the selected native tileset, or -1.
+      /// Local reference in the selected native tileset, or -1.
+      int64_t brush = -1;
+      /// Sets the map's stamp brush from an atlas selection.
       std::function<void(const TileStamp &)> select_stamp;
+      /// Sets the map's terrain brush to one colour of a terrain set.
       std::function<void(const sdk::TerrainSet &, uint8_t)> select_terrain;
-      std::function<void(const sdk::TerrainSet &)> refresh_terrain; // Edited tags reach an active terrain brush.
+      /// Passes edited tags to an active terrain brush.
+      std::function<void(const sdk::TerrainSet &)> refresh_terrain;
     };
 
+    /// @param renderer Renderer for atlas textures.
+    /// @param root Project root.
     TilesetAssets(SDL_Renderer *renderer, const std::filesystem::path &root);
+    /// @brief Opens a tileset in a tab and selects it, or selects its existing tab. Errors show in the panel.
+    /// @param path Project-relative .tileset.json, or a PNG whose descriptor sits beside it.
     void open(const std::string &path);
+    /// @brief Paths of every open tab, for the saved layout.
+    /// @return Project-relative paths, sorted.
     std::vector<std::string> open_paths() const {
       std::vector<std::string> paths;
       for(const auto &entry : tabs_) paths.push_back(entry.first);
       return paths;
     }
+    /// @brief Draws the panel.
+    /// @param map_tileset Tileset of the map open in the viewport; its tab drives `map`. Empty when none.
+    /// @param map Links to the map paint tools.
+    /// @param refresh_files Called after the panel creates project files, so the file list rescans.
+    /// @param list_pngs Lists project PNGs for the import dialog.
     void draw(const std::string &map_tileset, const MapBrush &map,
               const std::function<void()> &refresh_files, const std::function<std::vector<std::string>()> &list_pngs);
+    /// @brief Path of the selected tab.
+    /// @return Project-relative path; empty when no tab is open.
     const std::string &active_path() const { return active_tab_; }
+    /// @brief Reloads a tab from disk, dropping its unsaved edits.
+    /// @param path Project-relative path of an open tab; unknown paths are ignored.
     void revert(const std::string &path);
+    /// @brief Reports whether the selected tab has unsaved edits.
+    /// @return True when Save would write the active tab.
     bool active_dirty() const;
+    /// @brief Saves edited tabs, including committed-but-unsaved frame durations. Errors show in each tab.
+    /// @param all True for every tab, false for the selected tab only.
     void save(bool all);
+    /// @brief Reports whether any tab has unsaved edits.
+    /// @return True when Save All would write something.
     bool dirty() const;
+    /// @brief Reports whether the selected tab can undo or redo.
+    /// @param redo True to ask about Redo.
+    /// @return True when history() would change something.
     bool can_history(bool redo) const;
+    /// @brief Undoes or redoes one step in the selected tab.
+    /// @param redo True for Redo.
     void history(bool redo);
+    /// @brief Reports whether an open tab is, or draws its atlas from, a file, so the file is not deleted under it.
+    /// @param matches Tests one project-relative path.
+    /// @return True when any descriptor or atlas image matches.
     bool uses_file(const std::function<bool(std::string_view)> &matches) const;
 
   private:
@@ -59,12 +94,16 @@ namespace editor {
       int terrain_set = -1, terrain_color = 0;
       std::array<char, 128> terrain_name{};
       std::array<char, 128> terrain_color_name{};
-      int palette_zoom = 0; // 0 fits the panel.
+      /// Atlas zoom step; 0 fits the panel.
+      int palette_zoom = 0;
       SplitState split{.60f,.55f};
-      std::optional<std::pair<int, int>> drag_anchor; // Atlas cell where a rectangle drag began.
-      int selection[4] = {0, 0, 0, 0};                // Last selected atlas rectangle, in cells.
+      /// Atlas cell where a rectangle drag began.
+      std::optional<std::pair<int, int>> drag_anchor;
+      /// Last selected atlas rectangle, in cells.
+      int selection[4] = {0, 0, 0, 0};
       bool tag_terrain = false, coverage_empty = false;
-      std::optional<std::vector<sdk::TerrainTile>> detect_undo; // The set's tags before the last detection.
+      /// The set's tags before the last detection.
+      std::optional<std::vector<sdk::TerrainTile>> detect_undo;
       int detect_undo_set = -1;
       std::string detect_status;
       std::vector<FrameDurationChange> duration_undo,duration_redo;

@@ -12,24 +12,45 @@ namespace editor {
   class Project;
   class ScenePreview;
 
-  struct ThreeDFrameTiming { uint64_t raster_us=0, upload_us=0; uint32_t passes=0; };
-  // One owner per editor/project; retained views share a single Scene3D session.
+  /// @brief Time spent rendering 3D previews in the last frame, for the performance overlay.
+  struct ThreeDFrameTiming {
+    /// Microseconds rasterizing, and uploading pixels to textures.
+    uint64_t raster_us=0, upload_us=0;
+    /// Number of views rendered.
+    uint32_t passes=0;
+  };
+  /// @brief Renders every 3D view in the editor: mesh previews and 3D scene viewports.
+  ///
+  /// One owner per editor and project; retained views share a single Scene3D session.
   class ThreeDPreviewContext {
   public:
+    /// @param renderer Renderer that owns the view textures.
     explicit ThreeDPreviewContext(SDL_Renderer *renderer);
     ~ThreeDPreviewContext();
     ThreeDPreviewContext(const ThreeDPreviewContext &) = delete;
     ThreeDPreviewContext &operator=(const ThreeDPreviewContext &) = delete;
 
-    // Call at the start of an ImGui frame, before any panel queues textures.
+    /// @brief Releases views not drawn last frame. Call at the start of an ImGui frame, before any panel queues
+    /// textures.
     void finish_frame();
+    /// @brief Rendering time of the last frame.
+    /// @return Timing totals.
     ThreeDFrameTiming frame_timing() const noexcept;
-    // Explicit asset-generation refresh and SDL device-reset invalidation.
+    /// @brief Reloads assets on next use, after files changed.
+    /// @param textures Also recreate every texture, after an SDL render device reset.
     void invalidate(bool textures = false);
-    // Real mesh descriptor preview, orbit/pan/dolly/frame and diagnostics.
+    /// @brief Draws a mesh descriptor preview with orbit, pan, dolly and frame controls, and its diagnostics.
+    /// @param project Open project.
+    /// @param descriptor Project-relative .mesh.json.
     void draw_mesh(const Project &project, std::string_view descriptor);
-    // Includes retained scene sources and mesh -> material -> texture dependencies.
+    /// @brief Reports whether any retained view uses a file, so the file is not deleted under it.
+    ///
+    /// Includes retained scene sources and mesh -> material -> texture dependencies.
+    /// @param file Absolute path.
+    /// @return True when a view depends on the file.
     bool depends_on(const std::filesystem::path &file) const;
+    /// @brief Drops a mesh preview's retained state, after its tab closed.
+    /// @param descriptor Project-relative .mesh.json.
     void forget_mesh(std::string_view descriptor);
 
   private:

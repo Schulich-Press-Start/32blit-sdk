@@ -1,14 +1,9 @@
 #include "../map_edit.hpp"
+#include "check.hpp"
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
-#include <fstream>
-#include <nlohmann/json.hpp>
 
 namespace {
-[[noreturn]] void fail(const char *expression,int line) {std::fprintf(stderr,"map_edit_test.cpp:%d: %s\n",line,expression);std::exit(EXIT_FAILURE);}
-#define CHECK(x) do {if(!(x)) fail(#x,__LINE__);} while(false)
-
 void sparse_negative_stamps_preserve_native_references_and_undo_storage() {
   blit::Map map({0,0,0,0});map.infinite=true;map.add_layer("Ground",{});
   const editor::TileStamp stamp{2,1,{300,UINT32_MAX}};
@@ -54,34 +49,7 @@ void wide_stamp_phase_clips_without_wrapping_at_cell_domain_edge() {
   editor::visit_map_stamp(map,stamp,{x,y},[&](blit::Point point,blit::TileRef tile) {CHECK(map.set_tile("Ground",point,tile));});
   CHECK(map.layers.at("Ground").tile_at({INT32_MIN,0})==UINT32_MAX);CHECK(!map.layers.at("Ground").stores_cell({INT32_MAX,0}));
 }
-void inspect_saved_native_map(const char *filename) {
-  std::ifstream input(std::filesystem::u8path(filename),std::ios::binary|std::ios::ate);CHECK(input);
-  const auto size=input.tellg();CHECK(size>0 && uint64_t(size)<=blit::MapCodecLimits::max_bytes);
-  std::vector<uint8_t> bytes(size_t(size),0);input.seekg(0);CHECK(input.read(reinterpret_cast<char *>(bytes.data()),std::streamsize(size)));
-  const auto map=blit::load_tiled_map(bytes.data(),bytes.size());CHECK(map);
-  using Json=nlohmann::json;const auto rect=[](blit::Rect value) {return Json::array({value.x,value.y,value.w,value.h});};
-  const auto &p=map->projection;
-  Json output{{"bounds",rect(map->bounds)},{"pixel_bounds",rect(map->pixel_bounds())},{"infinite",map->infinite},{"metadata",map->metadata},{"render_order",int(map->render_order)},
-    {"projection",{{"kind",int(p.kind)},{"cell_size",{p.cell_width,p.cell_height}},{"stagger_axis",int(p.stagger_axis)},{"stagger_index",int(p.stagger_index)},{"hex_side",p.hex_side_length},{"origin",{p.origin.x,p.origin.y}},{"skew",{p.skew_x,p.skew_y}}}},
-    {"tilesets",Json::array()},{"layers",Json::array()},{"samples",Json::array()}};
-  for(const auto &set:map->tilesets) output["tilesets"].push_back({{"first",set.first_ref},{"count",set.tile_count},{"source",set.source},{"metadata",set.metadata}});
-  for(const auto &key:map->layer_order) {
-    const auto &layer=map->layers.at(key);
-    Json value{{"key",key},{"name",layer.name},{"kind",int(layer.kind)},{"parent",layer.parent},{"order",layer.layer},{"visible",layer.visible},{"locked",layer.locked},{"opacity",layer.opacity},{"offset",{layer.offset.x,layer.offset.y}},{"parallax",{layer.parallax.x,layer.parallax.y}},{"tint",layer.tint},{"blend",layer.blend_mode},{"metadata",layer.metadata},{"tiles",layer.tiles},{"transforms",layer.transforms},{"chunks",Json::array()}};
-    const auto sample=[&](blit::Rect bounds,const auto &tiles,const auto &transforms) {
-      for(size_t i=0;i<tiles.size() && output["samples"].size()<32;++i) if(tiles[i]) {
-        const blit::Point cell{int32_t(int64_t(bounds.x)+int64_t(i%size_t(bounds.w))),int32_t(int64_t(bounds.y)+int64_t(i/size_t(bounds.w)))};const auto center=p.cell_center_precise(cell);
-        output["samples"].push_back({{"layer",key},{"cell",{cell.x,cell.y}},{"tile",tiles[i]},{"transform",transforms[i]},{"center",{center.x,center.y}}});
-      }
-    };
-    sample(map->bounds,layer.tiles,layer.transforms);
-    for(const auto &chunk:layer.chunks) {value["chunks"].push_back({{"bounds",rect(chunk.bounds)},{"tiles",chunk.tiles},{"transforms",chunk.transforms}});sample(chunk.bounds,chunk.tiles,chunk.transforms);}
-    output["layers"].push_back(std::move(value));
-  }
-  std::puts(output.dump().c_str());
 }
-}
-int main(int argc,char **argv) {
-  if(argc==3 && std::string_view(argv[1])=="--inspect") {inspect_saved_native_map(argv[2]);return EXIT_SUCCESS;}
+int main() {
   sparse_negative_stamps_preserve_native_references_and_undo_storage();sparse_flood_is_bounded_and_matches_transforms();extreme_rectangles_reject_before_mutating_and_cell_keys_roundtrip();layer_property_undo_preserves_source_metadata_and_signed_map_coordinates();wide_stamp_phase_clips_without_wrapping_at_cell_domain_edge();std::puts("Sparse map paint / undo / persistence tests passed");
 }

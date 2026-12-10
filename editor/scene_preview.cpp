@@ -1386,7 +1386,9 @@ namespace editor {
         tiles().write_solidity(json);
         auto output = json.dump(2) + '\n';
         if(output.size() > map_sidecar_limit) throw std::runtime_error("Map sidecar exceeds the supported size limit.");
-        // Stage first, then publish the native map, then re-check: the sidecar must never pair with an unsaved map.
+        // The sidecar is checked against disk three times: before staging (fail fast), after staging (another program
+        // may have written it while the copy was made), and after saving the native map (which can take long enough
+        // for another write). Only then is it published, so the sidecar never pairs with a map it was not saved with.
         StagedFile staged(filename, output);
         if(!unchanged()) throw std::runtime_error(changed);
         if(map_->native.dirty()) save_native();

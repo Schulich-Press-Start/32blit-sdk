@@ -1,26 +1,14 @@
 #include "../project_file_publication.hpp"
 #include "../project_paths.hpp"
+#include "check.hpp"
 
-#include <chrono>
-#include <cstdio>
-#include <cstdlib>
 #include <fstream>
 #include <iterator>
 
 namespace {
   namespace fs = std::filesystem;
-  [[noreturn]] void fail(const char *expression, int line) {
-    std::fprintf(stderr, "project_files_test.cpp:%d: %s\n", line, expression);
-    std::exit(EXIT_FAILURE);
-  }
-  #define CHECK(x) do { if(!(x)) fail(#x, __LINE__); } while(false)
-
-  struct TemporaryFolder {
-    fs::path root = fs::temp_directory_path() /
-      ("blit-editor-files-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    TemporaryFolder() { CHECK(fs::create_directory(root)); root = fs::canonical(root); }
-    ~TemporaryFolder() { std::error_code error; fs::remove_all(root, error); }
-  };
+  using editor::test::TemporaryFolder;
+  using editor::test::throws;
 
   void write(const fs::path &path, const std::string &text) {
     std::ofstream out(path, std::ios::binary);
@@ -29,10 +17,6 @@ namespace {
   std::string read(const fs::path &path) {
     std::ifstream in(path, std::ios::binary);
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-  }
-  bool throws(const std::function<void()> &action) {
-    try { action(); } catch(const std::exception &) { return true; }
-    return false;
   }
 
   void publish_refuses_a_file_changed_on_disk() {

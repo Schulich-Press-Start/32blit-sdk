@@ -29,13 +29,23 @@ namespace editor {
   class Documents;
   class Project;
   class ThreeDPreviewContext;
-  // Keeps wire values numeric and displays labels literally, including ## / ###.
+  /// @brief Combo box for a field with named choices.
+  ///
+  /// Keeps wire values numeric and draws labels literally, including "##" and "###".
+  /// @param field Field whose choices are listed.
+  /// @param value The field's current value text.
+  /// @param label ImGui label of the combo.
+  /// @return The chosen numeric value on the frame the user picks one.
   std::optional<uint32_t> pick_field_choice(const sdk::FieldInfo &field, const char *value, const char *label = "##choice");
 
   struct MapDocument;
+  /// @brief The native maps open in any scene view, shared so two views of one map edit the same document.
   class MapDocuments {
   public:
+    /// @param root Project root.
     explicit MapDocuments(const std::filesystem::path &root) : root_(root) {}
+    /// @brief Ends paint strokes whose button was released or whose view stopped drawing, and frees textures
+    /// retired last frame. Call once per frame after drawing.
     void finish_frame();
 
   private:
@@ -46,69 +56,198 @@ namespace editor {
     std::vector<PreviewImage> retired_images_;
   };
 
+  /// @brief One scene viewport tab: a .scene document (2D or 3D) and the native map it shows, or a map on its own.
+  ///
+  /// The scene and the map are separate documents with separate dirty state, Undo and Save; the `map` flag selects
+  /// which one a call targets.
   class ScenePreview {
   public:
+    /// @param path Project-relative .scene or .map path.
+    /// @param renderer Renderer for textures.
+    /// @param maps Shared map documents; must outlive this view.
+    /// @param three_d_context 3D renderer; null in builds without 3D.
     ScenePreview(std::string path, SDL_Renderer *renderer, MapDocuments &maps, ThreeDPreviewContext *three_d_context = nullptr);
     ~ScenePreview();
+    /// @brief The tab's file.
+    /// @return Project-relative path.
     const std::string &path() const { return path_; }
+    /// @brief Reports whether the tab shows a map without a scene.
+    /// @return True for a .map tab.
     bool map_only() const { return map_only_; }
+    /// @brief Reports whether the scene is a 3D scene.
+    /// @return True when the 3D viewport and inspector are used.
     bool three_d() const { return !map_only_ && three_d_; }
     /// @brief Reports whether the 2D view shows animated tiles, which change without input.
     /// @return True while the drawn map has tile animations.
     bool animating() const;
+    /// @brief Reports whether the view uses a file, so the file is not deleted under it.
+    /// @param file Absolute path.
+    /// @return True for a scene source, the map's tileset or a tileset image.
     bool depends_on(const std::filesystem::path &file) const;
+    /// @brief The map's tileset descriptor.
+    /// @return Project-relative path; empty when the map has none.
     const std::string &tileset_path() const;
+    /// @brief Changes whenever the map's content or loaded file changes, for composite caching.
+    /// @return An opaque revision value.
     uint64_t map_revision() const;
+    /// @brief Selects a single map tile as the paint brush; unknown tiles are ignored.
+    /// @param tile Map tile reference.
     void select_brush(int64_t tile);
+    /// @brief Selects a stamp of map tile references as the paint brush; stamps with unknown tiles are ignored.
+    /// @param stamp Tiles in map references.
     void select_stamp(const TileStamp &stamp);
+    /// @brief First map reference of the map's tileset, for converting tileset-local tiles.
+    /// @return The first reference; 1 when the tileset is not found.
     blit::TileRef tileset_first_ref() const;
+    /// @brief select_stamp() for tiles numbered locally in the map's tileset.
+    /// @param stamp Tiles in tileset-local references.
     void select_tileset_stamp(const TileStamp &stamp);
+    /// @brief Selects or refreshes a terrain brush given in tileset-local references.
+    /// @param set Terrain set.
+    /// @param color Terrain colour to paint.
+    /// @param refresh True to only update an active brush of the same set (see refresh_terrain_brush()).
     void select_tileset_terrain(const sdk::TerrainSet &set,uint8_t color,bool refresh=false);
+    /// @brief Selects a terrain brush in map references.
+    /// @param set Terrain set.
+    /// @param color Terrain colour to paint; out-of-range colours are ignored.
     void select_terrain_brush(const sdk::TerrainSet &set, uint8_t color);
-    // Keep painting with edited, unsaved tags: replaces the active terrain brush of the same name.
+    /// @brief Keeps painting with edited, unsaved tags: replaces the active terrain brush of the same name.
+    /// @param set Edited terrain set, in map references.
     void refresh_terrain_brush(const sdk::TerrainSet &set);
+    /// @brief The single tile brush.
+    /// @return Map tile reference, or -1 for a stamp, terrain or no map.
     int64_t selected_brush() const;
+    /// @brief Reports whether another tab shows the same map document.
+    /// @param other Another view.
+    /// @return True when both edit one map.
     bool other_map_view(const ScenePreview &other) const { return this != &other && map_ == other.map_; }
+    /// @brief Reports whether the scene or the map has unsaved edits.
+    /// @return True when either needs saving.
     bool dirty() const { return dirty(false) || dirty(true); }
+    /// @brief Reports whether the 2D view is in map paint mode.
+    /// @return True while map tools, not scene selection, receive clicks.
     bool paint_mode() const;
+    /// @brief Reports unsaved edits in one document.
+    /// @param map True for the map (tiles or sidecar), false for the scene (including pending inspector drafts).
+    /// @return True when that document needs saving.
     bool dirty(bool map) const;
+    /// @brief Reports unsaved tile edits.
+    /// @return True when the .map file needs saving.
     bool native_map_dirty() const;
+    /// @brief Reports unsaved solidity overrides.
+    /// @return True when the map sidecar needs saving.
     bool map_sidecar_dirty() const;
+    /// @brief Takes, once, a request from the inspector to show and focus the viewport.
+    /// @return True after Reveal viewport or Frame in viewport.
     bool take_reveal_request() {return std::exchange(reveal_requested_,false);}
 #ifndef __EMSCRIPTEN__
+    /// @brief Counts inspector fields with typed but unapplied values.
+    /// @return Number of pending drafts.
     size_t pending_drafts() const;
+    /// @brief Applies every pending inspector draft as one Undo step.
+    /// @return False when a draft is invalid; drafts are then kept.
     bool apply_drafts();
+    /// @brief Drops every pending inspector draft.
     void discard_drafts();
 #else
     size_t pending_drafts() const { return pending_fields(); }
     bool apply_drafts() { return apply_fields(); }
     void discard_drafts() { inline_fields_.clear(); }
 #endif
+    /// @brief The last load or save problem of one document.
+    /// @param map True for the map, false for the scene.
+    /// @return A message, or an empty string.
     const std::string &save_problem(bool map) const;
+    /// @brief Reports whether one document can undo or redo.
+    /// @param map True for the map, false for the scene.
+    /// @param redo True to ask about Redo.
+    /// @return True when history() would change something.
     bool can_history(bool map, bool redo) const;
+    /// @brief Undoes or redoes one step in one document.
+    /// @param map True for the map, false for the scene.
+    /// @param redo True for Redo.
     void history(bool map, bool redo) { if(map) map_history(redo); else undo_or_redo(redo); }
+    /// @brief Loads the scene if it is not loaded yet, before playback or drawing.
+    /// @param project Open project.
     void prepare_scene(const Project &project);
+    /// @brief Loads the map if it is not loaded yet. Shared with native playback and the browser authoring path.
+    /// @param project Open project.
     void prepare_map(const Project &project);
+    /// @brief Drops unsaved map edits and reloads the map from disk, keeping the paint settings.
+    /// @param project Open project.
     void discard_map(const Project &project);
+    /// @brief Saves one document if it is dirty. Errors are reported by save_problem().
+    /// @param project Open project.
+    /// @param map True for the map and its sidecar, false for the scene.
     void save_file(const Project &project, bool map);
+    /// @brief The file one document saves to.
+    /// @param map True for the map, false for the scene.
+    /// @return Project-relative path.
     std::string file_path(bool map) const;
+    /// @brief Reloads one document from disk, dropping its unsaved edits.
+    /// @param project Open project.
+    /// @param map True for the map, false for the scene.
     void revert_file(const Project &project, bool map);
+    /// @brief Draws the viewport: the 2D canvas or 3D view, its toolbar and the map paint tools.
+    /// @param project Open project.
+    /// @param frame_key Key that frames the selection.
+    /// @param pan_key Key that pans while held.
     void draw_viewport(const Project &project, ImGuiKey frame_key, ImGuiKey pan_key);
+    /// @brief Draws the Entities or Prefabs panel: the object list and the inspector.
+    /// @param project Open project.
+    /// @param prefabs True for prefabs, false for entities.
+    /// @param documents Opens referenced files and lists project assets.
     void draw_objects(const Project &project, bool prefabs, Documents &documents);
+    /// @brief Draws the Layers panel for the map.
+    /// @param project Open project.
     void draw_layers(const Project &project);
+    /// @brief Reloads the map on next use, after its files changed on disk; ends any paint stroke.
     void invalidate_maps();
 #ifndef __EMSCRIPTEN__
+    /// @brief A prepared scene state for a project rename, swapped in and out by Undo and Redo.
     struct RenameState;
+    /// @brief Takes, once, a rename the inspector asked for.
+    /// @return The entity or prefab to rename, or nothing.
     std::optional<SceneRenameTarget> take_rename_request() { return std::exchange(rename_request_, std::nullopt); }
+    /// @brief prepare_scene_rename() with this scene's component metadata.
+    /// @param project Open project.
+    /// @param scenes Project-relative saved root scenes.
+    /// @param target What to rename.
+    /// @param replacement New key.
+    /// @return Changed files.
+    /// @throws std::runtime_error When the scene or registry is not loaded, or as prepare_scene_rename().
     std::vector<SceneRenameFile> prepare_key_rename(const Project &project, const std::vector<std::string> &scenes,
                                                   const SceneRenameTarget &target, std::string_view replacement) const;
+    /// @brief validate_scene_rename() with this scene's component metadata.
+    /// @param project Open project.
+    /// @param scenes Project-relative saved root scenes.
+    /// @param files A recorded rename.
+    /// @param undo True to check undoing it.
+    /// @throws std::runtime_error When the scene or registry is not loaded, or as validate_scene_rename().
     void validate_key_rename(const Project &project, const std::vector<std::string> &scenes,
                              const std::vector<SceneRenameFile> &files, bool undo) const;
+    /// @brief Checks that the scene is saved and every source still matches disk, before a rename.
+    /// @param project Open project.
+    /// @throws std::runtime_error When the scene is dirty, failed to load, or a source changed on disk.
     void check_saved_sources(const Project &project) const;
+    /// @brief Builds the scene state this view will show after a rename, without changing the view.
+    /// @param project Open project.
+    /// @param files The rename.
+    /// @param target What is renamed.
+    /// @param replacement New key.
+    /// @param undo True when building the state for undoing the rename.
+    /// @return State for swap_rename_state().
+    /// @throws std::runtime_error As check_saved_sources(), or when the renamed scene does not load.
     std::shared_ptr<RenameState> prepare_rename_state(const Project &project, const std::vector<SceneRenameFile> &files,
                                                     const SceneRenameTarget &target, std::string_view replacement, bool undo = false);
+    /// @brief Snapshots the current document into the state, so the swap can be reversed.
+    /// @param state State from prepare_rename_state().
     void prepare_rename_exchange(RenameState &state) const;
+    /// @brief Exchanges the view's document, history, selection and sources with the state.
+    /// @param state State prepared by prepare_rename_state() and prepare_rename_exchange().
     void swap_rename_state(RenameState &state);
+    /// @brief Identifies the scene's state relative to renames, so rename history can tell whether it changed since.
+    /// @return The rename epoch and the scene revision.
     std::pair<uint64_t, uint64_t> rename_boundary() const { return {rename_epoch_, revision_}; }
 #endif
 

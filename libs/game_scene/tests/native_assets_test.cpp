@@ -1,4 +1,7 @@
 #include "game_scene.hpp"
+#include "../../tests/support/allocation_guard.hpp"
+#include "../../tests/support/check.hpp"
+#include "../../tests/support/api_stub.hpp"
 #include "map_compositor.hpp"
 #include "project_assets.hpp"
 #include "scene_text.hpp"
@@ -19,10 +22,7 @@
 
 namespace {
   uint32_t clock_time = 1000;
-  size_t allocations = 0;
-  void *allocate(size_t size) { ++allocations; if(auto *p = std::malloc(size ? size : 1)) return p; throw std::bad_alloc(); }
-  [[noreturn]] void fail(const char *text, int line) { std::fprintf(stderr, "native_assets_test.cpp:%d: %s\n", line, text); std::exit(1); }
-#define CHECK(x) do { if(!(x)) fail(#x, __LINE__); } while(false)
+  using test_support::allocations;
   const blit::APIConst graphics_api = [] {
     blit::APIConst api{};
     api.now = [] { return clock_time; };
@@ -32,19 +32,8 @@ namespace {
     api.debug = [](const char *text) { std::fprintf(stderr, "%s\n", text); };
     return api;
   }();
-  blit::APIData input_data;
 }
-namespace blit { const APIConst &api = graphics_api; APIData &api_data = input_data; }
-void *operator new(size_t size) { return allocate(size); }
-void *operator new[](size_t size) { return allocate(size); }
-void *operator new(size_t size, const std::nothrow_t &) noexcept { try { return allocate(size); } catch(...) { return nullptr; } }
-void *operator new[](size_t size, const std::nothrow_t &) noexcept { try { return allocate(size); } catch(...) { return nullptr; } }
-void operator delete(void *p) noexcept { std::free(p); }
-void operator delete[](void *p) noexcept { std::free(p); }
-void operator delete(void *p, size_t) noexcept { std::free(p); }
-void operator delete[](void *p, size_t) noexcept { std::free(p); }
-void operator delete(void *p, const std::nothrow_t &) noexcept { std::free(p); }
-void operator delete[](void *p, const std::nothrow_t &) noexcept { std::free(p); }
+BLIT_TEST_API(graphics_api)
 
 namespace {
   constexpr uint8_t red_png[]{137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,2,8,6,0,0,0,114,182,13,36,0,0,0,17,73,68,65,84,120,156,99,248,207,192,240,31,132,25,96,12,0,71,202,7,249,103,89,110,183,0,0,0,0,73,69,78,68,174,66,96,130};
@@ -82,8 +71,9 @@ namespace {
     layer.map = &map; layer.name = key; map.layers.emplace(key, std::move(layer)); map.layer_order.emplace_back(key);
   }
 
-  void sparse_pages_projection_queries_and_transactional_scene_load() {
-    Project project;
+  // An infinite isometric map with a red page at (-2,-1), a solid green page at (1,1)
+  // and a solid override at (-4,-1), plus a camera and a red actor sprite.
+  void put_sparse_world(Project &project) {
     project.put("assets/red.tileset.json", R"({"tile_width":4,"tile_height":2,"pages":[{"image":"assets/red.png"}],"tile_art":{"1":{"page":0,"source":[0,0,2,2]}}})");
     project.put("assets/green.tileset.json", R"({"tile_width":4,"tile_height":2,"pages":[{"image":"assets/green.png"}],"tile_art":{"1":{"page":0,"source":[0,0,2,2]}},"properties":["solid"],"tiles":{"1":{"solid":true}}})");
     blit::Map map({-2,-1,4,3});
@@ -96,12 +86,14 @@ namespace {
     project.map("assets/world.map", map);
     project.put("assets/world.map.json", R"({"solid_overrides":[{"x":-4,"y":-1,"solid":true}]})");
     project.put("main.scene", "scene 1 World\n# blit-map assets/world.map\nentity camera\n Transform2D\n Camera2D clamp_to_map=false\nentity actor\n Transform2D\n Sprite asset=assets/red\n");
+  }
+
+  void sparse_map_draws_its_pages_and_sorts_sprites_by_layer() {
+    Project project;
+    put_sparse_world(project);
     sdk::GameScene game(8); CHECK(game.open());
     CHECK(game.map_cell_size().w == 4 && game.map_cell_size().h == 2);
     CHECK(game.tilemap()->layers.at("ground").chunks.size() == 2);
-    CHECK(game.tile_has_property({1,1}, "solid"));
-    CHECK(game.tile_has_property({-4,-1}, "solid"));
-    CHECK(!game.tile_has_property({-2,-1}, "solid"));
     Frame frame(16,12); CHECK(game.draw_to(frame.surface, 0));
     CHECK(frame.red(5,1)); CHECK(frame.pixel(7,6).g == 255);
     CHECK(frame.red(5,3));
@@ -113,7 +105,15 @@ namespace {
     frame.clear(); CHECK(game.draw_to(frame.surface,0)); CHECK(frame.pixel(7,6).g == 255);
     sprite->layer = 0; sprite->offset_x = 1; sprite->clip_bottom = .5f;
     frame.clear(); CHECK(game.draw_to(frame.surface,0)); CHECK(frame.pixel(7,6).g == 255 && frame.red(8,6) && frame.pixel(8,7).g == 255);
-    sprite_position->x = sprite_position->y = 0; sprite->offset_x = sprite->clip_bottom = 0;
+  }
+
+  void tile_queries_use_logical_cells_and_solid_overrides() {
+    Project project;
+    put_sparse_world(project);
+    sdk::GameScene game(8); CHECK(game.open());
+    CHECK(game.tile_has_property({1,1}, "solid"));
+    CHECK(game.tile_has_property({-4,-1}, "solid"));
+    CHECK(!game.tile_has_property({-2,-1}, "solid"));
     blit::Point camera; CHECK(game.camera_origin("camera", {4,4}, camera)); CHECK(camera.x == 6 && camera.y == 2);
     sdk::Transform2D actor; actor.x = -20; actor.y = -2;
     sdk::BoxCollider2D box; box.width = 2; box.height = 1;
@@ -122,6 +122,14 @@ namespace {
     const auto hit = game.sweep({-20,-2,-18,-1}, blit::Vec2(10,0));
     CHECK(hit.kind == sdk::SceneHitKind::Tile && hit.tile.x == -4 && hit.tile.y == -1);
     CHECK(std::abs(hit.contact.fraction - .2f) < .0001f);
+  }
+
+  void prepared_map_is_cached_and_redrawing_does_not_allocate() {
+    Project project;
+    put_sparse_world(project);
+    sdk::GameScene game(8); CHECK(game.open());
+    Frame frame(16,12);
+    CHECK(game.draw_to(frame.surface, 0)); // the first draw may build lazy caches
     const auto assets = game.project_assets();
     const auto prepared = assets->tilemap("assets/world.map");
     CHECK(prepared->tiles.size() == 2 && prepared->prepared_tiles.back().ref == UINT32_MAX);
@@ -129,6 +137,13 @@ namespace {
     const auto reads = assets->stats().read_count, allocated = allocations;
     for(int i = 0; i < 10; ++i) { frame.clear(); CHECK(game.draw_to(frame.surface, uint32_t(i * 16))); CHECK(game.tile_has_property({-4,-1}, "solid")); }
     CHECK(allocations == allocated && assets->stats().read_count == reads);
+  }
+
+  void failed_reopen_keeps_the_previous_scene() {
+    Project project;
+    put_sparse_world(project);
+    sdk::GameScene game(8); CHECK(game.open());
+    Frame frame(16,12);
     const auto old_camera = game.world.find("camera");
     project.put("assets/green.tileset.json", R"({"image":"assets/missing.png"})");
     CHECK(!game.open()); CHECK(game.world.alive(old_camera));
@@ -543,7 +558,10 @@ namespace {
 
 int main(int argc, char **argv) {
   if(argc==3&&std::strcmp(argv[1],"--consume-staged")==0) { consume_staged_native(std::filesystem::u8path(argv[2])); return 0; }
-  sparse_pages_projection_queries_and_transactional_scene_load();
+  sparse_map_draws_its_pages_and_sorts_sprites_by_layer();
+  tile_queries_use_logical_cells_and_solid_overrides();
+  prepared_map_is_cached_and_redrawing_does_not_allocate();
+  failed_reopen_keeps_the_previous_scene();
   legacy_map_and_baked_image_objects();
   blend_reference_pixels_and_bounded_scaled_compositing();
   tiled_primary_group_reference();

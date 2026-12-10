@@ -49,7 +49,7 @@ cmake -S editor -B build/editor-tests "-DSDL2_DIR=$PWD/vs/sdl/SDL2-2.28.5/cmake"
 cmake --build build/editor-tests --config Release --target map_edit_test tile_tools_test tile_preview_test
 ctest --test-dir build/editor-tests -C Release -R 'Editor\.(MapEditing|TileTools|TilePreviewPixels)' --output-on-failure
 ```
-All editor CTest names: `Editor3D.TransformInteraction`, `Editor.ProjectResolution`, `Editor.SceneMetadata`, `Editor.TileTools`, `Editor.FrameTiming`, `Editor.ComponentDraft`, `Editor.MapEditing`, `Editor.TilePreviewPixels`.
+All editor tests are named `Editor.<Name>`: run them with `ctest --test-dir build/editor-tests -C Release -R '^Editor\.'`, and list the names with `ctest -N -R '^Editor\.'`.
 
 **Browser editor build (with Emscripten activated):**
 ```sh

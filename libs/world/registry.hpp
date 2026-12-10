@@ -1,20 +1,18 @@
-/**
- * \file registry.hpp
- * \brief Component registry: the names, sizes and fields of component types.
- *
- * A component is a plain struct. `SDK_COMPONENT` records its name and the
- * name, type and offset of each field, so tools that know nothing about the
- * type can still read and write it: the editor's inspector, the console, and
- * scene files.
- *
- * ```cpp
- * struct Transform2D { float x, y, rotation; };
- * SDK_COMPONENT(Transform2D, x, y, rotation);
- * ```
- *
- * Registration happens before main(), into a fixed array that needs no
- * initialisation, so registrars may run in any order. Nothing here allocates.
- */
+/// @file registry.hpp
+/// @brief Component registry: the names, sizes and fields of component types.
+///
+/// A component is a plain struct. `SDK_COMPONENT` records its name and the
+/// name, type and offset of each field, so tools that know nothing about the
+/// type can still read and write it: the editor's inspector, the console, and
+/// scene files.
+///
+/// ```cpp
+/// struct Transform2D { float x, y, rotation; };
+/// SDK_COMPONENT(Transform2D, x, y, rotation);
+/// ```
+///
+/// Registration happens before main(), into a fixed array that needs no
+/// initialisation, so registrars may run in any order. Nothing here allocates.
 #pragma once
 
 #include <cstddef>
@@ -25,16 +23,22 @@
 
 namespace sdk {
 
-  /// Largest number of component types one program may register.
+  /// @brief Largest number of component types one program may register.
   constexpr int max_components = 64;
 
-  /// Largest number of fields one component may have (the `SDK_COMPONENT` limit).
+  /// @brief Largest number of fields one component may have (the `SDK_COMPONENT` limit).
+  /// SDK_COMPONENT counts its arguments with a fixed macro table (SDK_ARG_N / SDK_FE1..18);
+  /// raising the limit means extending that table, and 18 covers every built-in component.
   constexpr int max_component_fields = 18;
 
-  /// Length of a String field, including its terminator.
+  /// @brief Length of a String field, including its terminator.
+  /// Strings are names and short keys: 24 bytes keeps Name and similar components small
+  /// in fixed pools while fitting 23-character names.
   constexpr int string_field_size = 24;
 
-  /// Length of a Path field, including its terminator.
+  /// @brief Length of a Path field, including its terminator.
+  /// Paths are project-relative ("assets/ui/menu.ui.json"); 64 bytes fits a few folder levels
+  /// without making every sprite component pay for a full filesystem path.
   constexpr int path_field_size = 64;
 
   /// @brief Copy text into a fixed char buffer and terminate it.
@@ -57,30 +61,39 @@ namespace sdk {
     return set_text(field, N, text);
   }
 
-  struct Name { char value[string_field_size] = {}; };
+  /// @brief An entity's unique runtime name, used by World::find and scene references.
+  struct Name {
+    /// @brief The name; empty for unnamed entities.
+    char value[string_field_size] = {};
+  };
+  /// @brief 2D position in world pixels (y down) and rotation in radians.
   struct Transform2D { float x = 0, y = 0, rotation = 0; };
-  /// Axis-aligned box in world pixels relative to Transform2D; nonpositive dimensions disable it.
+  /// @brief Axis-aligned box in world pixels relative to Transform2D; nonpositive dimensions disable it.
   struct BoxCollider2D {
     float offset_x = 0, offset_y = 0, width = 8, height = 8;
     uint32_t category = 0;
   };
-  /// Project-relative sprite descriptor stem (without .sprite.json) and optional clip name.
+  /// @brief Project-relative sprite descriptor stem (without .sprite.json) and optional clip name.
   struct Sprite {
     char asset[path_field_size] = {};
     char clip[string_field_size] = {};
     float offset_x = 0, offset_y = 0;
-    /// Shared world draw order; smaller values draw nearer the front.
+    /// @brief Shared world draw order; smaller values draw nearer the front.
     int32_t layer = 0;
     bool flip_x = false;
-    /// Fraction hidden from the frame's bottom; its top and position stay fixed.
+    /// @brief Fraction hidden from the frame's bottom; its top and position stay fixed.
     float clip_bottom = 0;
-    /// Hidden sprites are not drawn; the entity's other components, such as its collider, still work.
+    /// @brief Hidden sprites are not drawn; the entity's other components, such as its collider, still work.
     bool visible = true;
   };
-  /// Runtime handle. Only the issuing World accepts it; never persist it.
+  /// @brief Runtime handle. Only the issuing World accepts it; never persist it.
   struct Entity {
     Entity() = default;
+    /// @brief Slot generation; changes each time the slot is reused, which makes old handles stale.
+    /// @return The generation, or 0 for an invalid handle.
     uint32_t generation() const { return generation_; }
+    /// @brief Slot in the World's entity table.
+    /// @return The slot index, below World::capacity(); UINT16_MAX for an invalid handle.
     uint16_t index() const { return index_; }
     explicit operator bool() const { return generation_ != 0; }
 
@@ -93,10 +106,10 @@ namespace sdk {
     uint32_t world_id_ = 0;
   };
 
-  /// View settings, used only when game code explicitly selects this camera.
+  /// @brief View settings, used only when game code explicitly selects this camera.
   struct Camera2D { bool clamp_to_map = true; Entity follow{}; };
 
-  /// Full-screen .ui.json layout drawn over the 2D or 3D world; the game owns its actions.
+  /// @brief Full-screen .ui.json layout drawn over the 2D or 3D world; the game owns its actions.
   /// Smaller layers draw nearer the front. `dim` (0..255) darkens everything behind it.
   /// A visible modal layout takes D-pad/accept input and asks the game to pause the world.
   /// `menu_toggles` shows and hides the layout with the MENU button.
@@ -107,7 +120,7 @@ namespace sdk {
     bool visible = true, interactive = true, modal = false, menu_toggles = false;
   };
 
-  /// Prepared .vfx.json emitters at Transform2D; state belongs to this entity.
+  /// @brief Prepared .vfx.json emitters at Transform2D; state belongs to this entity.
   struct ParticleEmitter2D {
     char asset[path_field_size] = {};
     int32_t layer = 0;
@@ -115,7 +128,7 @@ namespace sdk {
     bool emitting = true;
   };
 
-  /// Prepared .vfx.json composition at Transform2D. Toggle playing to restart.
+  /// @brief Prepared .vfx.json composition at Transform2D. Toggle playing to restart.
   struct Vfx2D {
     char asset[path_field_size] = {};
     int32_t layer = 0;
@@ -131,27 +144,27 @@ namespace sdk {
     char arrival[string_field_size] = {};
   };
 
-  /** \brief The types a component field may have. */
+  /// @brief The types a component field may have.
   enum class FieldType : uint8_t {
     Bool,
     Int32,
     UInt32,
     Float,
-    /// char[string_field_size]
+    /// @brief char[string_field_size]
     String,
-    /// Contextual reference, resolved by the scene codec.
+    /// @brief Contextual reference, resolved by the scene codec.
     Entity,
-    /// char[path_field_size], a project-relative path or empty.
+    /// @brief char[path_field_size], a project-relative path or empty.
     Path,
   };
 
-  /// Optional named values for a uint32-backed enum; stored as ordinary numeric scene fields.
+  /// @brief Optional named values for a uint32-backed enum; stored as ordinary numeric scene fields.
   struct FieldChoice {
     uint32_t value;
     const char *name;
   };
 
-  /** \brief One field of a component: what it is called, what it holds, where it sits. */
+  /// @brief One field of a component: what it is called, what it holds, where it sits.
   struct FieldInfo {
     const char *name;
     FieldType type;
@@ -160,69 +173,85 @@ namespace sdk {
     uint8_t choice_count = 0;
   };
 
-  /** \brief One registered component type. */
+  /// @brief One registered component type.
   struct ComponentInfo {
     const char *name;
-    /// Registration order, stable within one program.
+    /// @brief Registration order, stable within one program.
     uint16_t id;
-    /// sizeof the struct, for copying one without knowing its type.
+    /// @brief sizeof the struct, for copying one without knowing its type.
     uint16_t size;
     const FieldInfo *fields;
     uint8_t field_count;
   };
 
-  /// Buffer capacity sufficient for a formatted field value and its terminator.
+  /// @brief Buffer capacity sufficient for a formatted field value and its terminator.
   constexpr int max_value_text = path_field_size;
 
-  /// Storage size of a String or Path field, including the terminator; zero for other types.
+  /// @brief Storage size of a String or Path field, including the terminator.
+  /// @param type The field's type.
+  /// @return Bytes of storage; zero for other types.
   constexpr int text_field_size(FieldType type) {
     return type == FieldType::String ? string_field_size : type == FieldType::Path ? path_field_size : 0;
   }
 
-  /// Check path syntax only, not existence or the resolution of symlinks.
+  /// @brief Check path syntax only, not existence or the resolution of symlinks.
+  /// @param path Path to check.
+  /// @return true for a nonempty path of `/`-separated parts with no empty, `.` or `..` part,
+  ///   and no control character, backslash or colon (so no root or drive).
   bool valid_project_relative_path(std::string_view path);
 
-  /**
-   * \brief Read a field value from text.
-   *
-   * Accepts `true`, `false`, `1` and `0` for Bool, base-ten digits for the
-   * integers, and any finite form `std::from_chars` reads for Float; `inf` and
-   * `nan` are refused, because no game value is either and a nan spreads
-   * silently. The whole of `text` must be the value. String and Path values
-   * must fit their storage, including the terminator; a nonempty Path must
-   * use project-relative syntax. An empty Path clears the field.
-   *
-   * \param dst Storage for the field's own type, at least as large as it.
-   * \return false if the text isn't a valid value of this type, leaving `dst` untouched.
-   */
+  /// @brief Read a field value from text.
+  ///
+  /// Accepts `true`, `false`, `1` and `0` for Bool, base-ten digits for the
+  /// integers, and any finite form `std::from_chars` reads for Float; `inf` and
+  /// `nan` are refused, because no game value is either and a nan spreads
+  /// silently. The whole of `text` must be the value. String and Path values
+  /// must fit their storage, including the terminator; a nonempty Path must
+  /// use project-relative syntax. An empty Path clears the field.
+  ///
+  /// @param type The field's type.
+  /// @param text Terminated text to read.
+  /// @param dst Storage for the field's own type, at least as large as it.
+  /// @return false if the text isn't a valid value of this type, leaving `dst` untouched.
   bool parse_value(FieldType type, const char *text, void *dst);
 
-  /**
-   * \brief Write a field value as text, in the shortest form that reads back
-   *        as the same value.
-   *
-   * \param buf Always terminated when this succeeds; needs max_value_text to fit any value.
-   * \return Bytes written, not counting the terminator, or -1 on invalid input or insufficient space.
-   */
+  /// @brief Write a field value as text, in the shortest form that reads back
+  ///        as the same value.
+  ///
+  /// @param type The field's type.
+  /// @param src Storage of that type.
+  /// @param buf Always terminated when this succeeds; needs max_value_text to fit any value.
+  /// @return Bytes written, not counting the terminator, or -1 on invalid input or insufficient space.
+  /// @param cap Size of buf in bytes.
   int format_value(FieldType type, const void *src, char *buf, int cap);
 
-  /** \brief The name of a field type, for error messages: "bool", "int32", ... */
+  /// @brief The name of a field type, for error messages: "bool", "int32", ...
+  /// @param type The type.
+  /// @return A static string.
   const char *field_type_name(FieldType type);
 
-  /** \brief Find a registered component by name, or nullptr. */
+  /// @brief Find a registered component by name (case-sensitive).
+  /// @param name Component name, or null.
+  /// @return The component, or nullptr.
   const ComponentInfo *find_component(const char *name);
 
-  /** \brief Find a registered component by id, or nullptr. */
+  /// @brief Find a registered component by id.
+  /// @param id Registration id.
+  /// @return The component, or nullptr when id is not below component_count().
   const ComponentInfo *component_by_id(uint16_t id);
 
-  /** \brief Find a field by its exact name, or nullptr. */
+  /// @brief Find a field by its exact name.
+  /// @param component The component to search.
+  /// @param name Field name.
+  /// @return The field, or nullptr.
   const FieldInfo *find_field(const ComponentInfo &component, const char *name);
 
-  /** \brief How many component types are registered. */
+  /// @brief How many component types are registered.
+  /// @return The count; ids run from 0 to count - 1.
   uint16_t component_count();
 
   namespace detail {
-    /// Maps a C++ field type to a FieldType. A field of any other type fails to compile.
+    /// @brief Maps a C++ field type to a FieldType. A field of any other type fails to compile.
     template<class T> struct field_type_of;
     template<> struct field_type_of<bool>     { static constexpr FieldType value = FieldType::Bool; };
     template<> struct field_type_of<int32_t>  { static constexpr FieldType value = FieldType::Int32; };
@@ -254,21 +283,23 @@ namespace sdk {
 
     template<class T> inline const ComponentInfo *registered_component = nullptr;
 
-    /** \brief Adds one component to the registry when its program starts. */
+    /// @brief Adds one component to the registry when its program starts.
     struct ComponentRegistrar {
       ComponentInfo info;
-      ComponentRegistrar(const char *name, uint16_t size,
+      /// @brief Register `info` at static-initialisation time and publish it through type_info.
+    ComponentRegistrar(const char *name, uint16_t size,
                          const FieldInfo *fields, uint8_t field_count, const ComponentInfo *&type_info);
     };
   }
 
-  /// Metadata for a C++ type registered with SDK_COMPONENT, or nullptr.
+  /// @brief Metadata for a C++ type registered with SDK_COMPONENT.
+  /// @return The component, or nullptr when T is not registered.
   template<class T> const ComponentInfo *component_info() {
     return detail::registered_component<T>;
   }
 }
 
-/// \cond INTERNAL
+/// @cond INTERNAL
 // Calls `m(Type, field)` for each field. The SDK_EXPAND indirection is what
 // makes this work on MSVC's traditional preprocessor, which expands __VA_ARGS__
 // as a single token without it. Builds with /Zc:preprocessor too.
@@ -305,15 +336,13 @@ namespace sdk {
                    static_cast<uint16_t>(offsetof(T, field)), \
                    ::sdk::detail::field_choices_of<decltype(T::field)>::values, \
                    ::sdk::detail::field_choices_of<decltype(T::field)>::count},
-/// \endcond
+/// @endcond
 
-/**
- * \brief Register a component type and its fields.
- *
- * Write it once, at namespace scope, in the source file that defines the
- * struct: `SDK_COMPONENT(Transform2D, x, y, rotation);`. Up to
- * sdk::max_component_fields fields, each of a type sdk::FieldType covers.
- */
+/// @brief Register a component type and its fields.
+///
+/// Write it once, at namespace scope, in the source file that defines the
+/// struct: `SDK_COMPONENT(Transform2D, x, y, rotation);`. Up to
+/// sdk::max_component_fields fields, each of a type sdk::FieldType covers.
 #define SDK_COMPONENT(T, ...)                                                                  \
   static_assert(std::is_standard_layout_v<T>, #T " must be a standard-layout struct");         \
   static_assert(sizeof(T) <= UINT16_MAX, #T " exceeds the component size limit");               \

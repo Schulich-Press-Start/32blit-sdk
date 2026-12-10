@@ -1,4 +1,5 @@
 #include "../project.hpp"
+#include "check.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -8,20 +9,9 @@
 namespace {
   using Json = nlohmann::json;
   namespace fs = std::filesystem;
-  [[noreturn]] void fail(const char *expression, int line) {
-    std::fprintf(stderr, "project_resolution_test.cpp:%d: assertion failed: %s\n", line, expression);
-    std::exit(EXIT_FAILURE);
-  }
-  #define CHECK(expression) do { if(!(expression)) fail(#expression, __LINE__); } while(false)
 
-  struct TemporaryProject {
-    fs::path root;
-    TemporaryProject() {
-      const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-      root = fs::temp_directory_path() / ("blit-project-resolution-" + std::to_string(suffix));
-      CHECK(fs::create_directory(root));
-    }
-    ~TemporaryProject() { std::error_code error; fs::remove_all(root, error); }
+  struct TemporaryProject : editor::test::TemporaryFolder {
+    TemporaryProject() : TemporaryFolder("blit-project-resolution") {}
     void put(std::string_view text) const {
       std::ofstream out(root / "blit-project.json", std::ios::binary);
       out.write(text.data(), static_cast<std::streamsize>(text.size()));

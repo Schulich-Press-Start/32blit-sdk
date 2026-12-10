@@ -1,45 +1,16 @@
 #include "physics_3d.hpp"
+#include "../../tests/support/allocation_guard.hpp"
+#include "../../tests/support/check.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
 #include <new>
 
-namespace {
-size_t allocations=0;
-void *allocate(size_t n) { ++allocations; void *p=std::malloc(n?n:1); if(!p) std::abort(); return p; }
-void *allocate_aligned(size_t n,size_t alignment) {
-  ++allocations; void *base=std::malloc((n?n:1)+alignment+sizeof(void*)); if(!base) std::abort();
-  const uintptr_t address=(reinterpret_cast<uintptr_t>(base)+sizeof(void*)+alignment-1)&~(uintptr_t(alignment)-1);
-  void *p=reinterpret_cast<void*>(address); static_cast<void**>(p)[-1]=base; return p;
-}
-void free_aligned(void *p) { if(p) std::free(static_cast<void**>(p)[-1]); }
-}
-void *operator new(size_t n) { return allocate(n); }
-void *operator new[](size_t n) { return allocate(n); }
-void *operator new(size_t n,const std::nothrow_t&) noexcept { return allocate(n); }
-void *operator new[](size_t n,const std::nothrow_t&) noexcept { return allocate(n); }
-void operator delete(void *p) noexcept { std::free(p); }
-void operator delete[](void *p) noexcept { std::free(p); }
-void operator delete(void *p,size_t) noexcept { std::free(p); }
-void operator delete[](void *p,size_t) noexcept { std::free(p); }
-void operator delete(void *p,const std::nothrow_t&) noexcept { std::free(p); }
-void operator delete[](void *p,const std::nothrow_t&) noexcept { std::free(p); }
-void *operator new(size_t n,std::align_val_t a) { return allocate_aligned(n,size_t(a)); }
-void *operator new[](size_t n,std::align_val_t a) { return allocate_aligned(n,size_t(a)); }
-void *operator new(size_t n,std::align_val_t a,const std::nothrow_t&) noexcept { return allocate_aligned(n,size_t(a)); }
-void *operator new[](size_t n,std::align_val_t a,const std::nothrow_t&) noexcept { return allocate_aligned(n,size_t(a)); }
-void operator delete(void *p,std::align_val_t) noexcept { free_aligned(p); }
-void operator delete[](void *p,std::align_val_t) noexcept { free_aligned(p); }
-void operator delete(void *p,size_t,std::align_val_t) noexcept { free_aligned(p); }
-void operator delete[](void *p,size_t,std::align_val_t) noexcept { free_aligned(p); }
-void operator delete(void *p,std::align_val_t,const std::nothrow_t&) noexcept { free_aligned(p); }
-void operator delete[](void *p,std::align_val_t,const std::nothrow_t&) noexcept { free_aligned(p); }
 
 namespace {
 using namespace sdk;
-[[noreturn]] void fail(const char *expression,int line) { std::fprintf(stderr,"physics_3d_test.cpp:%d: %s\n",line,expression); std::exit(1); }
-#define CHECK(x) do { if(!(x)) fail(#x,__LINE__); } while(false)
+using test_support::allocations;
 #define OK(x) do { CHECK(x); CHECK(error==PhysicsError3D::None); } while(false)
 bool near(float a,float b,float epsilon=.003f) { return std::fabs(a-b)<=epsilon; }
 std::unique_ptr<Physics3D> world(PhysicsConfig3D config={}) {

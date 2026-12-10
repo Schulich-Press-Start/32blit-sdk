@@ -4,13 +4,34 @@
 #include <array>
 
 namespace editor {
+/// @brief State of the corner view-orientation gizmo between frames.
 struct OrientationGizmo3D {
+    /// A press on the gizmo is held; it has moved past the drag threshold.
     bool dragging=false, moved=false;
+    /// Axis end pressed (0..2 positive X/Y/Z, 3..5 negative), or -1.
     int axis=-1;
+    /// Pointer position when the press began.
     ImVec2 start{};
+    /// View angles when the press began, restored on Escape.
     float yaw=0,pitch=0;
 };
-struct OrientationResult3D { bool captured=false,changed=false;float yaw=0,pitch=0; };
+/// @brief What the orientation gizmo did this frame.
+struct OrientationResult3D {
+    /// The gizmo owns the mouse, so the view must ignore it; the view angles below should be applied.
+    bool captured=false,changed=false;
+    /// New view angles in radians.
+    float yaw=0,pitch=0;
+};
+/// @brief Draws the axis gizmo in the view's top-right corner: drag to orbit, click an axis to look along it.
+///
+/// Only the authoring camera changes; the saved camera and objects are untouched. Views smaller than 120 pixels draw
+/// nothing.
+/// @param draw Target draw list.
+/// @param frame Current view.
+/// @param yaw Current view yaw in radians.
+/// @param pitch Current view pitch in radians.
+/// @param state Persistent gizmo state.
+/// @return This frame's result.
 inline OrientationResult3D draw_orientation3d(ImDrawList *draw,const view3d::Frame &frame,float yaw,float pitch,OrientationGizmo3D &state) {
     OrientationResult3D result{false,false,yaw,pitch};
     if(!draw||frame.size.x<120||frame.size.y<120) {state.dragging=false;return result;}

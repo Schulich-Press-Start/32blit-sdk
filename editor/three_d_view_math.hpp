@@ -5,13 +5,24 @@
 #include <cmath>
 
 namespace editor::view3d {
+/// @brief World-space vector or point, in metres.
 using Vec = sdk::Vec3D;
 /// @brief A camera drawn into a screen rectangle.
-struct Frame { sdk::Camera3DValue camera; ImVec2 top, size; };
+struct Frame {
+    /// The authoring camera.
+    sdk::Camera3DValue camera;
+    /// Screen position and size of the image, in pixels.
+    ImVec2 top, size;
+};
+/// @brief Component-wise sum.
 inline Vec add(Vec a,Vec b) { return {a.x+b.x,a.y+b.y,a.z+b.z}; }
+/// @brief Component-wise difference, a - b.
 inline Vec sub(Vec a,Vec b) { return {a.x-b.x,a.y-b.y,a.z-b.z}; }
+/// @brief Scales a vector.
 inline Vec mul(Vec a,float b) { return {a.x*b,a.y*b,a.z*b}; }
+/// @brief Dot product.
 inline float dot(Vec a,Vec b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
+/// @brief Right-handed cross product, a x b.
 inline Vec cross(Vec a,Vec b) { return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x}; }
 /// @brief Normalizes a vector.
 /// @param v Vector to normalize.
@@ -54,9 +65,13 @@ inline Basis camera_basis(const sdk::Camera3DValue &camera) {
 ///
 /// The camera basis and focal length are computed once, so drawing many points costs one dot product each.
 struct Projection {
+    /// Camera position and its unit view directions.
     Vec position{}, forward{}, right{}, up{};
+    /// Screen centre of the frame.
     ImVec2 center{};
+    /// Focal length in pixels, depth range in metres, and how far off screen (in pixels) a point may still project.
     float focal = 0, near_plane = 0, far_plane = 0, limit_x = 0, limit_y = 0;
+    /// False when the camera or frame cannot be projected; every other member is then meaningless.
     bool valid = false;
 
     /// @brief Validates the frame and prepares the projection; `valid` stays false for an unusable camera or a frame

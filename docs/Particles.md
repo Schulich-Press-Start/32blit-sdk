@@ -42,6 +42,21 @@ Each emitter owns its clock, random state and contiguous fixed-capacity pool. `p
 
 Timestamps can wrap at `UINT32_MAX`; unsigned deltas preserve elapsed time. Out-of-order timestamps more than half the timestamp range behind the previous update are ignored. As with other engine clocks, call update at least once within half the timestamp range. Long pauses process intervening births and expirations accurately; skipped full-pool intervals are not simulated particle by particle. Update cost still depends on accepted births and live particles: keep authored rate/capacity appropriate for the device. Emitter time is kept in whole microseconds and the rate to the nearest 0.001 per second, so birth times are exact integers and per-particle maths is single-precision float (no double maths on devices without a double FPU).
 
+## Migrating from ParticleGenerator
+
+`blit::ParticleGenerator` and the `Particle(pos, vel)` constructor are gone, and `Particle::age_ms` is now a `float`. To port a game:
+
+| Old | New |
+| --- | --- |
+| `ParticleGenerator gen(count, lifetime_ms, generate)` | Fill a `ParticleConfig` (`capacity = count`, `lifetime_ms = {lifetime, lifetime}`), then `emitter.prepare(config)` once, outside the frame loop. |
+| The `generate` callback returning `new Particle(pos, vel)` | Describe spawning in the recipe instead: `shape`, `radius` or `half_extents` for position, `speed` and `direction` ranges for velocity, `rate` and `burst` for timing. |
+| `gen.force` | `config.gravity` (pixels per second squared); add `config.drag` for damping. |
+| `gen.update(time_ms)` | `emitter.start(now, origin, seed)` once, then `emitter.update(now)` every update. |
+| Iterating `gen.particles` (a `std::deque<Particle *>`) | Loop `i < emitter.active_count()` over `emitter.particles()[i]`. |
+| Subclassing `Particle` to carry extra state | Keep that state in a parallel array indexed like `particles()`, or use the colour, size and rotation the recipe animates. |
+
+Code that stored `age_ms` in an integer should round it or switch to `float`. Particles are owned by the emitter: do not `delete` them or keep pointers past the next `update`, `prepare` or `reserve`.
+
 ## VFX asset
 
 ```json

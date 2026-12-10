@@ -1,3 +1,5 @@
+# Pip3D 498ceee4 patch: upstream span loops are slow and pun packed pointers unsafely.
+# When the Pip3D pin changes, re-check the bug upstream, then re-derive the patch and its SHA256 pins (docs/3DPerformance.md).
 # Connect the independently tested span kernels to the pinned real rasterizer.
 # Compose after MeshFilter; vendor checkouts remain untouched. Preserve the
 # original float setup/subdivision and the general mip/fog/PixelArt fallback.

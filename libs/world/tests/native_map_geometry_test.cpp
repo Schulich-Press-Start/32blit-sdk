@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 #include "../../../32blit/types/map.hpp"
 #include "tileset_descriptor.hpp"
-#include "tile_props.hpp"
 #include "tile_movement.hpp"
 #include "grid_step.hpp"
 #include "grid_route.hpp"
@@ -15,9 +14,6 @@ namespace {
   template<class Bounds> bool contains(Bounds rect, blit::Point p) {
     return p.x >= rect.x && p.y >= rect.y && int64_t(p.x) < int64_t(rect.x) + rect.w &&
            int64_t(p.y) < int64_t(rect.y) + rect.h;
-  }
-  void put_word(std::vector<uint8_t> &out, uint32_t word) {
-    for(unsigned shift = 0; shift < 32; shift += 8) out.push_back(uint8_t(word >> shift));
   }
 }
 
@@ -202,16 +198,6 @@ TEST(NativeTileset, ReadsImageCollectionsTypedMetadataAndWideTimedReferences) {
   auto invalid = json; invalid["tile_art"]["300"]["source"] = {0,0,20,11};
   EXPECT_NE(sdk::read_tileset_descriptor(invalid,reread),nullptr);
   EXPECT_EQ(reread.tile_art.at(300).source.w,19);
-}
-
-TEST(NativeTileProps, LoadsSparseFullWidthReferencesTransactionally) {
-  std::vector<uint8_t> bytes{'B','T','P','2',42,0,0,0,0,0,0,0};
-  put_word(bytes,2); put_word(bytes,70000); put_word(bytes,5); put_word(bytes,UINT32_MAX); put_word(bytes,8);
-  sdk::TileProps props; ASSERT_TRUE(props.load(bytes.data(),bytes.size(),42));
-  EXPECT_TRUE(props.has(70000,5)); EXPECT_TRUE(props.has(UINT32_MAX,8)); EXPECT_EQ(props.mask(0),0u);
-  auto invalid = bytes; invalid[24] = 1; invalid[25] = invalid[26] = invalid[27] = 0;
-  EXPECT_FALSE(props.load(invalid.data(),invalid.size(),42)); EXPECT_EQ(props.mask(UINT32_MAX),8u);
-  EXPECT_FALSE(props.load(bytes.data(),bytes.size()-1,42)); EXPECT_EQ(props.mask(70000),5u);
 }
 
 TEST(NativeLogicalGrid, MovesAndStepsRectangularCellsWithoutProjectingCollision) {

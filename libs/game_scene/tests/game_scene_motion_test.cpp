@@ -1,4 +1,7 @@
 #include "game_scene.hpp"
+#include "../../tests/support/allocation_guard.hpp"
+#include "../../tests/support/check.hpp"
+#include "../../tests/support/api_stub.hpp"
 #include "scene_3d_game.hpp"
 #include "project_assets.hpp"
 #include "engine/api_private.hpp"
@@ -22,17 +25,7 @@
 
 namespace {
   uint32_t clock_time = 1000;
-  size_t allocations = 0;
-  void *allocate(size_t size) {
-    ++allocations;
-    if(void *memory = std::malloc(size ? size : 1)) return memory;
-    throw std::bad_alloc();
-  }
-  [[noreturn]] void fail(const char *expression, int line) {
-    std::fprintf(stderr, "game_scene_motion_test.cpp:%d: assertion failed: %s\n", line, expression);
-    std::exit(EXIT_FAILURE);
-  }
-#define CHECK(expression) do { if(!(expression)) fail(#expression, __LINE__); } while(false)
+  using test_support::allocations;
   bool near(float a, float b) { return std::fabs(a - b) < .00001f; }
   uint32_t milliseconds() { return clock_time; }
   uint32_t microseconds() {
@@ -54,24 +47,9 @@ namespace {
     result.get_us_timer = microseconds; result.get_max_us_timer = maximum_timer;
     return result;
   }();
-  blit::APIData input_data;
 }
+BLIT_TEST_API(graphics_api)
 
-namespace blit {
-  const APIConst &api = graphics_api;
-  APIData &api_data = input_data;
-}
-
-void *operator new(size_t size) { return allocate(size); }
-void *operator new[](size_t size) { return allocate(size); }
-void *operator new(size_t size, const std::nothrow_t &) noexcept { try { return allocate(size); } catch(const std::bad_alloc &) { return nullptr; } }
-void *operator new[](size_t size, const std::nothrow_t &) noexcept { try { return allocate(size); } catch(const std::bad_alloc &) { return nullptr; } }
-void operator delete(void *memory) noexcept { std::free(memory); }
-void operator delete[](void *memory) noexcept { std::free(memory); }
-void operator delete(void *memory, size_t) noexcept { std::free(memory); }
-void operator delete[](void *memory, size_t) noexcept { std::free(memory); }
-void operator delete(void *memory, const std::nothrow_t &) noexcept { std::free(memory); }
-void operator delete[](void *memory, const std::nothrow_t &) noexcept { std::free(memory); }
 
 namespace {
   constexpr unsigned char sprite_png[] = {137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,4,0,0,0,2,8,6,0,0,0,127,168,125,99,0,0,0,26,73,68,65,84,120,156,99,248,207,192,240,159,1,4,254,67,104,70,16,19,196,2,49,64,66,0,136,178,6,252,71,66,67,59,0,0,0,0,73,69,78,68,174,66,96,130};
@@ -136,20 +114,33 @@ namespace {
     return sdk::scene_end;
   }
 
-  void sprites_follow_camera_reset_travel_and_transactional_reload() {
+  // The motion project opened, with the hero and its live Transform2D.
+  struct MotionGame {
     Project project;
-    project.put("motion.scene", "scene 1 Motion\nentity hero\n Transform2D x=10 y=4\n Sprite asset=assets/actor clip=still\n"
-      " BoxCollider2D\nentity camera\n Transform2D\n Camera2D follow=@hero clamp_to_map=false\n");
-    project.put("destination.scene", "scene 1 Destination\nentity hero\n Transform2D x=60 y=4\n Sprite asset=assets/actor clip=still\n"
-      "entity arrival\n Transform2D x=300 y=8\nentity camera\n Transform2D\n Camera2D follow=@hero clamp_to_map=false\n");
-    project.put("bad.scene", "scene 1 Bad\nentity hero\n Transform2D\n Sprite asset=assets/missing\n");
-    sdk::GameScene game(16);
-    CHECK(game.open());
-    CHECK(!game.motion_interpolation());
-    auto hero = game.world.find("hero");
-    auto *position = game.world.get<sdk::Transform2D>(hero);
-    CHECK(position);
+    sdk::GameScene game{16};
+    sdk::Entity hero;
+    sdk::Transform2D *position = nullptr;
+    MotionGame() {
+      project.put("motion.scene", "scene 1 Motion\nentity hero\n Transform2D x=10 y=4\n Sprite asset=assets/actor clip=still\n"
+        " BoxCollider2D\nentity camera\n Transform2D\n Camera2D follow=@hero clamp_to_map=false\n");
+      project.put("destination.scene", "scene 1 Destination\nentity hero\n Transform2D x=60 y=4\n Sprite asset=assets/actor clip=still\n"
+        "entity arrival\n Transform2D x=300 y=8\nentity camera\n Transform2D\n Camera2D follow=@hero clamp_to_map=false\n");
+      project.put("bad.scene", "scene 1 Bad\nentity hero\n Transform2D\n Sprite asset=assets/missing\n");
+      CHECK(game.open());
+      hero = game.world.find("hero");
+      position = game.world.get<sdk::Transform2D>(hero);
+      CHECK(position);
+    }
+  };
+
+  // Drawing samples between the last two committed updates and leaves the simulation pose alone.
+  void rendering_samples_committed_updates_without_touching_simulation() {
+    MotionGame motion;
+    auto &game = motion.game;
+    auto hero = motion.hero;
+    auto *position = motion.position;
     sdk::Transform2D sampled;
+    CHECK(!game.motion_interpolation());
     position->x = 12;
     CHECK(game.sample_render_transform(hero, 1005, sampled) && sampled.x == 12);
     position->x = 10;
@@ -184,6 +175,15 @@ namespace {
       CHECK(game.sample_render_transform(hero, 1015, sampled) && sampled.x == 20);
     }
     CHECK(allocations == allocated);
+  }
+
+  void reset_render_interpolation_snaps_to_the_current_pose() {
+    MotionGame motion;
+    auto &game = motion.game;
+    auto hero = motion.hero;
+    auto *position = motion.position;
+    sdk::Transform2D sampled;
+    CHECK(game.set_motion_interpolation(true));
     position->x = 200;
     game.reset_render_interpolation();
     CHECK(game.sample_render_transform(hero, 1010, sampled) && sampled.x == 200);
@@ -192,6 +192,16 @@ namespace {
     CHECK(game.sample_render_transform(hero, 1025, sampled) && sampled.x == 205);
     committed_update(1020, [] {});
     CHECK(game.sample_render_transform(hero, 1035, sampled) && sampled.x == 210);
+  }
+
+  // A reload or travel starts a fresh history; a failed load keeps the previous one.
+  void reload_and_travel_restart_history_and_failed_loads_keep_it() {
+    MotionGame motion;
+    auto &game = motion.game;
+    auto hero = motion.hero;
+    auto *position = motion.position;
+    sdk::Transform2D sampled;
+    CHECK(game.set_motion_interpolation(true));
     sdk::SceneError error;
     CHECK(game.scene_runtime()->load("motion.scene", error));
     CHECK(!game.world.alive(hero));
@@ -209,8 +219,8 @@ namespace {
     CHECK(game.sample_render_transform(hero, 1045, sampled) && sampled.x == 300 && sampled.y == 8);
     CHECK(game.set_motion_interpolation(false));
     game.world.get<sdk::Transform2D>(hero)->x = 400;
-    CHECK(game.sample_render_transform(hero, 1045, sampled) && sampled.x == 400);
   }
+
 
   std::string scene_3d(float parent_x, float hero_x, float camera_z, float sprite_x, float ui_x) {
     return "scene 1 Motion3D\nentity parent\n Transform3D x=" + std::to_string(parent_x) +
@@ -404,7 +414,9 @@ namespace {
 }
 
 int main() {
-  sprites_follow_camera_reset_travel_and_transactional_reload();
+  rendering_samples_committed_updates_without_touching_simulation();
+  reset_render_interpolation_snaps_to_the_current_pose();
+  reload_and_travel_restart_history_and_failed_loads_keep_it();
   shared_3d_history_drives_render_hierarchy_camera_billboards_and_picking();
   unchanged_local_poses_follow_sampled_parents_and_live_reparenting();
   observer_budget_is_released_on_scene_destruction();

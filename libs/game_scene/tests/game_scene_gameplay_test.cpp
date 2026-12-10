@@ -1,6 +1,6 @@
 #include "game_scene.hpp"
 #include "grid_walker.hpp"
-#include "engine/api_private.hpp"
+#include "../../tests/support/api_stub.hpp"
 
 #include <gtest/gtest.h>
 
@@ -11,20 +11,8 @@
 #include <string>
 #include <vector>
 
-namespace {
-  uint32_t clock_time = 1000;
-  const blit::APIConst test_api = [] {
-    blit::APIConst api{};
-    api.now = [] { return clock_time; };
-    api.random = [] { return uint32_t(1); };
-    api.get_us_timer = [] { return clock_time * 1000; };
-    api.get_max_us_timer = [] { return UINT32_MAX; };
-    api.debug = [](const char *text) { std::fprintf(stderr, "%s\n", text); };
-    return api;
-  }();
-  blit::APIData input_data;
-}
-namespace blit { const APIConst &api = test_api; APIData &api_data = input_data; }
+namespace { const blit::APIConst test_api = test_support::make_api(); }
+BLIT_TEST_API(test_api)
 
 namespace {
   namespace fs = std::filesystem;
@@ -52,7 +40,7 @@ namespace {
       put("blit-project.json", R"({"scene":"main.scene"})");
       previous = fs::current_path();
       fs::current_path(root);
-      clock_time = 1000;
+      test_support::clock_ms = 1000;
       loaded_game = &game;
       loaded_walker = &walker;
     }

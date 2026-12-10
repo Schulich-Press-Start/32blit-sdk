@@ -1,5 +1,5 @@
 #include "graphics/surface.hpp"
-#include "engine/api_private.hpp"
+#include "../../libs/tests/support/api_stub.hpp"
 
 #include <gtest/gtest.h>
 
@@ -7,14 +7,8 @@
 #include <string>
 
 // Surface code links the engine's file support, which refers to the port's API table.
-namespace {
-  const blit::APIConst test_api{};
-  blit::APIData test_api_data;
-}
-namespace blit {
-  const APIConst &api = test_api;
-  APIData &api_data = test_api_data;
-}
+namespace { const blit::APIConst test_api{}; }
+BLIT_TEST_API(test_api)
 
 namespace {
   // An 8x6 RGB canvas, read back as one character per pixel: '.' untouched, 'B' border, 'F' fill.

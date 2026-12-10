@@ -54,8 +54,18 @@ if(NOT EMSCRIPTEN)
   blit_scene_3d_targets()
 endif()
 
+# ImGui core shared by the editor and its widget tests; the SDL backends are added only where a window or renderer is used.
+set(editor_imgui_sources
+  ${imgui_SOURCE_DIR}/imgui.cpp
+  ${imgui_SOURCE_DIR}/imgui_draw.cpp
+  ${imgui_SOURCE_DIR}/imgui_tables.cpp
+  ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+  ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
+)
+
 add_executable(${editor_target}
   main.cpp
+  workspace.cpp
   appearance.cpp
   project.cpp
   documents.cpp
@@ -70,13 +80,9 @@ add_executable(${editor_target}
   vfx_preview.cpp
   ../libs/world/three_d_components.cpp
   ../libs/world/physics_3d_components.cpp
-  ${imgui_SOURCE_DIR}/imgui.cpp
-  ${imgui_SOURCE_DIR}/imgui_draw.cpp
-  ${imgui_SOURCE_DIR}/imgui_tables.cpp
-  ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+  ${editor_imgui_sources}
   ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl2.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer2.cpp
-  ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
 )
 target_compile_features(${editor_target} PRIVATE cxx_std_17)
 target_compile_definitions(${editor_target} PRIVATE SDL_MAIN_HANDLED)
@@ -113,68 +119,44 @@ else()
   option(BLIT_EDITOR_TESTS "Build native 3D editor interaction tests" OFF)
   if(BLIT_EDITOR_TESTS)
     enable_testing()
-    add_executable(asset_path_test tests/asset_path_test.cpp)
-    target_compile_features(asset_path_test PRIVATE cxx_std_17)
-    add_test(NAME Editor.AssetPathSuggestion COMMAND asset_path_test)
-    add_executable(three_d_transform_test tests/three_d_transform_test.cpp three_d_transform.cpp three_d_rotation.cpp
-      ../libs/world/three_d_components.cpp ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp
-      ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
-    target_compile_features(three_d_transform_test PRIVATE cxx_std_17)
-    target_include_directories(three_d_transform_test PRIVATE ${imgui_SOURCE_DIR})
-    target_link_libraries(three_d_transform_test PRIVATE BlitWorld)
-    add_test(NAME Editor3D.TransformInteraction COMMAND three_d_transform_test)
-    add_executable(project_resolution_test tests/project_resolution_test.cpp project.cpp process.cpp sdk_api.cpp
-      ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp
-      ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
-    target_compile_features(project_resolution_test PRIVATE cxx_std_17)
-    target_include_directories(project_resolution_test PRIVATE ${imgui_SOURCE_DIR})
-    target_link_libraries(project_resolution_test PRIVATE BlitWorld BlitProjectAssets nlohmann_json::nlohmann_json Threads::Threads)
-    add_test(NAME Editor.ProjectResolution COMMAND project_resolution_test)
-    add_executable(scene_metadata_test tests/scene_metadata_test.cpp ../libs/world/three_d_components.cpp)
-    target_compile_features(scene_metadata_test PRIVATE cxx_std_17)
-    target_link_libraries(scene_metadata_test PRIVATE BlitWorld nlohmann_json::nlohmann_json)
-    add_test(NAME Editor.SceneMetadata COMMAND scene_metadata_test)
-    add_executable(tile_tools_test tests/tile_tools_test.cpp)
-    target_compile_features(tile_tools_test PRIVATE cxx_std_17)
-    target_link_libraries(tile_tools_test PRIVATE BlitWorld)
-    add_test(NAME Editor.TileTools COMMAND tile_tools_test)
-    add_executable(project_files_test tests/project_files_test.cpp)
-    target_compile_features(project_files_test PRIVATE cxx_std_17)
-    target_link_libraries(project_files_test PRIVATE BlitWorld)
-    add_test(NAME Editor.ProjectFiles COMMAND project_files_test)
-    add_executable(numeric_field_test tests/numeric_field_test.cpp
-      ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
-      ${imgui_SOURCE_DIR}/imgui_widgets.cpp ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp)
-    target_compile_features(numeric_field_test PRIVATE cxx_std_17)
-    target_include_directories(numeric_field_test PRIVATE ${imgui_SOURCE_DIR})
-    target_link_libraries(numeric_field_test PRIVATE BlitWorld)
-    add_test(NAME Editor.NumericField COMMAND numeric_field_test)
-    add_executable(component_draft_test tests/component_draft_test.cpp ../libs/world/three_d_components.cpp)
-    target_compile_features(component_draft_test PRIVATE cxx_std_17)
-    target_link_libraries(component_draft_test PRIVATE BlitWorld nlohmann_json::nlohmann_json)
-    add_test(NAME Editor.ComponentDraft COMMAND component_draft_test)
-    add_executable(map_edit_test tests/map_edit_test.cpp sdk_api.cpp)
-    target_compile_features(map_edit_test PRIVATE cxx_std_17)
-    target_link_libraries(map_edit_test PRIVATE BlitWorld BlitEngine nlohmann_json::nlohmann_json)
-    add_test(NAME Editor.MapEditing COMMAND map_edit_test)
-    add_executable(tile_preview_test tests/tile_preview_test.cpp tile_preview.cpp preview_image.cpp sdk_api.cpp
-      ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
-      ${imgui_SOURCE_DIR}/imgui_widgets.cpp ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
-      ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer2.cpp)
-    target_compile_features(tile_preview_test PRIVATE cxx_std_17)
-    target_include_directories(tile_preview_test PRIVATE ${imgui_SOURCE_DIR} ${stb_SOURCE_DIR})
-    target_link_libraries(tile_preview_test PRIVATE BlitProjectAssets ${editor_sdl} nlohmann_json::nlohmann_json)
-    add_test(NAME Editor.TilePreviewPixels COMMAND tile_preview_test)
-    add_executable(numeric_expression_test tests/numeric_expression_test.cpp)
-    target_compile_features(numeric_expression_test PRIVATE cxx_std_17)
-    target_link_libraries(numeric_expression_test PRIVATE BlitWorld)
-    add_test(NAME Editor.NumericExpression COMMAND numeric_expression_test)
-    add_executable(layout_math_test tests/layout_math_test.cpp)
-    target_compile_features(layout_math_test PRIVATE cxx_std_17)
-    add_test(NAME Editor.LayoutMath COMMAND layout_math_test)
-    add_executable(log_level_test tests/log_level_test.cpp)
-    target_compile_features(log_level_test PRIVATE cxx_std_17)
-    add_test(NAME Editor.LogLevel COMMAND log_level_test)
+    # One test binary per editor module, registered as Editor.<name>. Tests include tests/check.hpp, so every binary
+    # sees the editor, ImGui and stb headers.
+    function(editor_test name)
+      cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "SOURCES;LIBS")
+      set(target "editor_test_${name}")
+      add_executable(${target} ${arg_SOURCES})
+      target_compile_features(${target} PRIVATE cxx_std_17)
+      target_include_directories(${target} PRIVATE ${imgui_SOURCE_DIR} ${stb_SOURCE_DIR})
+      target_link_libraries(${target} PRIVATE ${arg_LIBS})
+      add_test(NAME Editor.${name} COMMAND ${target})
+    endfunction()
+    editor_test(AssetPathSuggestion SOURCES tests/asset_path_test.cpp)
+    editor_test(Transform3DInteraction
+      SOURCES tests/three_d_transform_test.cpp three_d_transform.cpp three_d_rotation.cpp
+        ../libs/world/three_d_components.cpp ${editor_imgui_sources}
+      LIBS BlitWorld)
+    editor_test(ProjectResolution
+      SOURCES tests/project_resolution_test.cpp project.cpp process.cpp sdk_api.cpp ${editor_imgui_sources}
+      LIBS BlitWorld BlitProjectAssets nlohmann_json::nlohmann_json Threads::Threads)
+    editor_test(SceneMetadata SOURCES tests/scene_metadata_test.cpp ../libs/world/three_d_components.cpp
+      LIBS BlitWorld nlohmann_json::nlohmann_json)
+    editor_test(SceneRename SOURCES tests/scene_rename_test.cpp scene_rename.cpp LIBS BlitWorld nlohmann_json::nlohmann_json)
+    editor_test(TileTools SOURCES tests/tile_tools_test.cpp LIBS BlitWorld)
+    editor_test(ProjectFiles SOURCES tests/project_files_test.cpp LIBS BlitWorld)
+    editor_test(TextFile SOURCES tests/text_file_test.cpp)
+    editor_test(Workspace SOURCES tests/workspace_test.cpp workspace.cpp ${editor_imgui_sources}
+      LIBS nlohmann_json::nlohmann_json)
+    editor_test(NumericField SOURCES tests/numeric_field_test.cpp ${editor_imgui_sources} LIBS BlitWorld)
+    editor_test(ComponentDraft SOURCES tests/component_draft_test.cpp ../libs/world/three_d_components.cpp
+      LIBS BlitWorld nlohmann_json::nlohmann_json)
+    editor_test(MapEditing SOURCES tests/map_edit_test.cpp sdk_api.cpp LIBS BlitWorld BlitEngine nlohmann_json::nlohmann_json)
+    editor_test(TilePreviewPixels
+      SOURCES tests/tile_preview_test.cpp tile_preview.cpp preview_image.cpp sdk_api.cpp ${editor_imgui_sources}
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer2.cpp
+      LIBS BlitProjectAssets ${editor_sdl} nlohmann_json::nlohmann_json)
+    editor_test(NumericExpression SOURCES tests/numeric_expression_test.cpp LIBS BlitWorld)
+    editor_test(LayoutMath SOURCES tests/layout_math_test.cpp)
+    editor_test(LogLevel SOURCES tests/log_level_test.cpp)
   endif()
 endif()
 

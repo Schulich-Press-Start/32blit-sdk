@@ -21,6 +21,7 @@
 #include "toolbar.hpp"
 #include "numeric_field.hpp"
 #include "ui_preview.hpp"
+#include "workspace.hpp"
 
 #include <SDL.h>
 #ifdef _WIN32
@@ -91,243 +92,6 @@ namespace editor {
     }
 #endif
 
-    class Workspace {
-    public:
-      enum PanelId { SceneViewportPanel,
-#ifndef __EMSCRIPTEN__
-                     MeshesPanel,
-#endif
-                     SpritesPanel, DocumentPanel, UiPanel, AudioPanel, VfxPanel, ImagesPanel, FontsPanel,
-                     EntitiesPanel, PrefabsPanel, LayersPanel,
-#ifndef __EMSCRIPTEN__
-                     LivePanel,
-#endif
-                     FilesPanel, TilesetsPanel,
-#ifndef __EMSCRIPTEN__
-                     ToolsPanel,
-#endif
-                     PanelCount };
-      PanelId focused_panel() const { return focused_panel_; }
-      bool primary_view() const {
-#ifndef __EMSCRIPTEN__
-        return active_main_ == SceneViewportPanel || active_main_ == MeshesPanel;
-#else
-        return false;
-#endif
-      }
-
-      template<class Draw> void draw(const Draw &content) {
-        const bool primary = primary_view();
-        const auto pos = ImGui::GetCursorScreenPos();
-        const auto size = ImGui::GetContentRegionAvail();
-        const float gap = std::max(3.0f, ImGui::GetStyle().ItemSpacing.x * .5f);
-        if(size.x < gap + 2 || size.y < gap + 2) return;
-        const bool right = right_ && region_open(Right);
-        const bool bottom = bottom_ && region_open(Bottom);
-        auto &vertical_ratio = primary ? primary_top_ratio_ : top_ratio_;
-        auto &horizontal_ratio = primary ? primary_left_ratio_ : left_ratio_;
-        const float top = bottom ? split("vertical split", pos, size, ImGuiAxis_Y, gap, vertical_ratio) : size.y;
-        const float left = right ? split("horizontal split", pos, {size.x, top}, ImGuiAxis_X, gap, horizontal_ratio) : size.x;
-        draw_region(Main, {left, top}, content);
-        if(right) {
-          ImGui::SetCursorScreenPos({pos.x + left + gap, pos.y});
-          draw_region(Right, {size.x - left - gap, top}, content);
-        }
-        if(bottom) {
-          ImGui::SetCursorScreenPos({pos.x, pos.y + top + gap});
-          draw_region(Bottom, {size.x, size.y - top - gap}, content);
-        }
-      }
-
-      void draw_view_menu() {
-        const bool right_visible=right_ && region_open(Right);
-        if(ImGui::MenuItem("Right panel",nullptr,right_visible)) {
-          if(right_visible) right_=false;
-          else {right_=true;if(!region_open(Right)) show(EntitiesPanel,true);}
-        }
-        const bool bottom_visible=bottom_ && region_open(Bottom);
-        if(ImGui::MenuItem("Bottom panel",nullptr,bottom_visible)) {
-          if(bottom_visible) bottom_=false;
-          else {bottom_=true;if(!region_open(Bottom)) show(FilesPanel);}
-        }
-      }
-
-      void show(PanelId index, bool focus = false) {
-        panels_[index].open = panels_[index].select = true;
-        if(panels_[index].region == Main) active_main_ = index;
-        else if(panels_[index].region==Right) right_=true;
-        else if(panels_[index].region==Bottom) bottom_=true;
-        if(focus) focus_request_ = index;
-      }
-
-      bool is_open(PanelId index) const { return panels_[index].open; }
-      // Layout saved per project: panel open state and dock region, dock visibility shared by every view, and split ratios.
-      Json to_json() const {
-        Json panels = Json::array();
-        for(const auto &panel : panels_) panels.push_back({{"name", panel.name}, {"region", region_name(panel.region)}, {"open", panel.open}});
-        return Json{{"right", right_}, {"bottom", bottom_}, {"top_ratio", top_ratio_}, {"left_ratio", left_ratio_},
-                    {"primary_top_ratio", primary_top_ratio_}, {"primary_left_ratio", primary_left_ratio_},
-                    {"active_main", panels_[active_main_].name}, {"panels", panels}};
-      }
-      void apply_json(const Json &json) {
-        right_ = json.value("right", right_);
-        bottom_ = json.value("bottom", bottom_);
-        top_ratio_ = json.value("top_ratio", top_ratio_);
-        left_ratio_ = json.value("left_ratio", left_ratio_);
-        primary_top_ratio_ = json.value("primary_top_ratio", primary_top_ratio_);
-        primary_left_ratio_ = json.value("primary_left_ratio", primary_left_ratio_);
-        for(const auto &saved : json.value("panels", Json::array())) {
-          const std::string name = saved.value("name", std::string());
-          for(auto &panel : panels_) {
-            if(name != panel.name) continue;
-            panel.open = saved.value("open", panel.open);
-            if(const auto region = region_from(saved.value("region", std::string()))) panel.region = *region;
-          }
-        }
-        const std::string active = json.value("active_main", std::string());
-        for(int i = 0; i < PanelCount; ++i) if(active == panels_[i].name && panels_[i].region == Main) active_main_ = static_cast<PanelId>(i);
-      }
-
-    private:
-      enum Region { Main, Right, Bottom };
-      static const char *region_name(Region region) { return region == Main ? "main" : region == Right ? "right" : "bottom"; }
-      static std::optional<Region> region_from(const std::string &name) {
-        if(name == "main") return Main;
-        if(name == "right") return Right;
-        if(name == "bottom") return Bottom;
-        return std::nullopt;
-      }
-      bool region_open(Region region) const {
-        for(const auto &panel : panels_) if(panel.region == region && panel.open) return true;
-        return false;
-      }
-
-      static float split(const char *id, ImVec2 pos, ImVec2 size, ImGuiAxis axis, float gap, float &ratio) {
-        const bool horizontal = axis == ImGuiAxis_X;
-        const float total = (horizontal ? size.x : size.y) - gap;
-        const float minimum = ImGui::GetFrameHeight() * 2.5f;
-        // The same unit-tested rule as split_pane: ratio clamp plus per-pane minimums.
-        float first = split_first_extent(total, ratio, minimum, minimum);
-        float second = total - first;
-        if(horizontal) pos.x += first;
-        else pos.y += first;
-        const ImRect bar(pos, {pos.x + (horizontal ? gap : size.x), pos.y + (horizontal ? size.y : gap)});
-        const float limit = std::min(minimum, total * .4f);
-        if(ImGui::SplitterBehavior(bar, ImGui::GetID(id), axis, &first, &second, limit, limit))
-          ratio = first / total;
-        return first;
-      }
-
-      void move_panel(PanelId index, Region region) {
-        panels_[index].region = region;
-        show(index);
-      }
-
-      template<class Draw> void draw_region(Region region, ImVec2 size, const Draw &content) {
-        ImGui::PushID(region);
-        if(ImGui::BeginChild("dock", size, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar) &&
-           ImGui::BeginTabBar("panels", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
-          auto *bar = GImGui->CurrentTabBar;
-          ImGuiID hovered_tab = 0;
-          std::optional<PanelId> selected;
-          for(int i = 0; i < PanelCount; ++i) {
-            const auto &panel = panels_[i];
-            if(panel.region != region || !panel.open) ImGui::SetTabItemClosed(panel.name);
-          }
-          for(int i = 0; i < PanelCount; ++i) {
-            auto &panel = panels_[i];
-            if(panel.region != region || !panel.open) continue;
-            const bool visible = begin_tab(panel.name, &panel.open, panel.select ? ImGuiTabItemFlags_SetSelected : 0);
-            panel.select = false;
-            const auto id = ImGui::GetItemID();
-            if(ImGui::IsItemClicked()) focused_panel_ = static_cast<PanelId>(i);
-            if(ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax())) hovered_tab = id;
-            if(ImGui::BeginDragDropSource()) {
-              ImGui::SetDragDropPayload("EDITOR_PANEL", &i, sizeof(i), ImGuiCond_Once);
-              ImGui::TextUnformatted(panel.name);
-              ImGui::EndDragDropSource();
-            }
-            if(visible) {
-              if(panel.open) selected = static_cast<PanelId>(i);
-              ImGui::EndTabItem();
-            }
-          }
-          const bool add = trailing_add_tab_button("Open or move a panel into this dock");
-          // Keep the visual order after adding tabs; only a committed drop reorders them.
-          bar->TabsAddedNew = false;
-          ImGui::EndTabBar();
-          if(add) ImGui::OpenPopup("Add panel");
-          if(ImGui::BeginPopup("Add panel")) {
-            for(int i = 0; i < PanelCount; ++i) {
-              const auto &panel = panels_[i];
-              const bool here = panel.open && panel.region == region;
-              if(ImGui::MenuItem(panel.name, nullptr, here, !here))
-                move_panel(static_cast<PanelId>(i), region);
-            }
-            ImGui::EndPopup();
-          }
-          if(ImGui::BeginDragDropTargetCustom(ImGui::GetCurrentWindow()->Rect(), ImGui::GetID("drop"))) {
-            if(const auto *payload = ImGui::AcceptDragDropPayload("EDITOR_PANEL")) {
-              const auto index = static_cast<PanelId>(*static_cast<const int *>(payload->Data));
-              if(panels_[index].region != region) move_panel(index, region);
-              else if(hovered_tab && hovered_tab != payload->SourceId) {
-                auto *source = ImGui::TabBarFindTabByID(bar, payload->SourceId);
-                auto *target = ImGui::TabBarFindTabByID(bar, hovered_tab);
-                if(source && target) {
-                  const int offset = ImGui::TabBarGetTabOrder(bar, target) - ImGui::TabBarGetTabOrder(bar, source);
-                  ImGui::TabBarQueueReorder(bar, source, offset);
-                }
-              }
-            }
-            ImGui::EndDragDropTarget();
-          }
-          if(focused_panel_ != PanelCount && panels_[focused_panel_].region == region && !panels_[focused_panel_].open)
-            focused_panel_ = selected.value_or(PanelCount);
-          if(selected) {
-            if(region == Main) active_main_ = *selected;
-            ImGui::PushID(*selected);
-            if(ImGui::BeginChild("content")) {
-              if(focus_request_ == selected) {
-                ImGui::SetWindowFocus();
-                focus_request_.reset();
-              }
-              if(ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) focused_panel_ = *selected;
-              content(*selected);
-            }
-            ImGui::EndChild();
-            ImGui::PopID();
-          }
-        }
-        ImGui::EndChild();
-        ImGui::PopID();
-      }
-      struct Panel { const char *name; Region region; bool open = true, select = false; };
-      Panel panels_[PanelCount] = {{"Scene Viewport", Main},
-#ifndef __EMSCRIPTEN__
-                                   {"Meshes", Main, false},
-#endif
-                                   {"Sprites", Main, false}, {"Documents", Main, false}, {"UI", Main, false}, {"Audio", Main, false},
-                                   {"VFX", Main, false},
-                                   {"Images", Main, false},
-                                   {"Fonts", Main, false},
-                                   {"Entities", Right}, {"Prefabs", Right, false},
-                                   {"Layers", Right, false},
-#ifndef __EMSCRIPTEN__
-                                   {"Live", Right, false},
-#endif
-                                   {"Project Files", Bottom}, {"Tilesets", Bottom, false},
-#ifndef __EMSCRIPTEN__
-                                   {"Tools", Bottom, false},
-#endif
-                                  };
-      PanelId focused_panel_ = SceneViewportPanel;
-      std::optional<PanelId> focus_request_;
-      float top_ratio_ = .64f, left_ratio_ = .66f;
-      PanelId active_main_ = SceneViewportPanel;
-      bool right_ = true, bottom_ = true;
-      float primary_top_ratio_ = .82f, primary_left_ratio_ = .75f;
-    };
-
     class Editor {
     public:
       Editor([[maybe_unused]] const char *address, const char *project, SDL_Renderer *renderer) : renderer_(renderer), project_(project),
@@ -359,12 +123,9 @@ namespace editor {
                     {"tool", tool_}};
       }
       void restore_layout() {
-        const auto file = project_.root() / ".editor-layout.json";
-        if(!fs::exists(file)) return;
-        std::ifstream in(file);
-        const Json layout = Json::parse(in, nullptr, false);
-        // A damaged layout file only costs the saved layout: the project opens with the default panels instead.
-        if(!layout.is_object()) return;
+        const auto loaded = read_layout_file(project_.root() / ".editor-layout.json");
+        if(!loaded) return;
+        const Json &layout = *loaded;
         const auto existing = [&](const char *key) {
           std::vector<std::string> out;
           for(const auto &item : layout.value(key, Json::array())) {
@@ -374,19 +135,33 @@ namespace editor {
           }
           return out;
         };
+        // Every value is read before anything is applied, so a hand-edited value of the wrong type keeps the default
+        // layout and opens no saved tabs.
+        std::vector<std::string> scenes, meshes, documents, tilesets, sprites;
+        std::string active_mesh;
+        int tool = tool_;
+        Workspace workspace = workspace_;
         try {
-          for(const auto &path : existing("scenes")) open_scene(path);
-          mesh_tabs_ = existing("meshes");
-          active_mesh_ = layout.value("active_mesh", std::string());
-          if(std::find(mesh_tabs_.begin(), mesh_tabs_.end(), active_mesh_) == mesh_tabs_.end()) active_mesh_ = mesh_tabs_.empty() ? std::string() : mesh_tabs_.front();
-          for(const auto &path : existing("documents")) documents_.open(path);
-          for(const auto &path : existing("tilesets")) tilesets_.open(path);
-          for(const auto &path : existing("sprites")) sprites_.open(path);
-          tool_ = std::clamp(layout.value("tool", tool_), 0, 1);
-          workspace_.apply_json(layout.value("workspace", Json::object()));
+          scenes = existing("scenes");
+          meshes = existing("meshes");
+          documents = existing("documents");
+          tilesets = existing("tilesets");
+          sprites = existing("sprites");
+          active_mesh = layout.value("active_mesh", std::string());
+          tool = layout.value("tool", tool_);
+          workspace.apply_json(layout.value("workspace", Json::object()));
         } catch(const Json::exception &) {
-          // A hand-edited value of the wrong type stops the restore there; the tabs restored so far stay open.
+          return;
         }
+        for(const auto &path : scenes) open_scene(path);
+        mesh_tabs_ = std::move(meshes);
+        active_mesh_ = std::move(active_mesh);
+        if(std::find(mesh_tabs_.begin(), mesh_tabs_.end(), active_mesh_) == mesh_tabs_.end()) active_mesh_ = mesh_tabs_.empty() ? std::string() : mesh_tabs_.front();
+        for(const auto &path : documents) documents_.open(path);
+        for(const auto &path : tilesets) tilesets_.open(path);
+        for(const auto &path : sprites) sprites_.open(path);
+        tool_ = std::clamp(tool, 0, 1);
+        workspace_ = workspace;
       }
       // Layout changes are not dirty documents, so Save All cannot carry them. The file is checked at most once a second.
       void persist_layout() {
@@ -1994,6 +1769,9 @@ namespace editor {
 
     fs::path create_native_project(const fs::path &parent, const std::string &name,
                                    const fs::path &editor_dir, const fs::path &sdk_dir) {
+      // The name becomes the project folder and CMake project name. The 80-character cap keeps deep build paths under
+      // Windows' MAX_PATH, and Windows silently strips a trailing space or dot from folder names, so they are refused
+      // rather than producing a folder whose name differs from the project's.
       if(name.empty() || name.size() > 80 || name.front() == ' ' || name.back() == ' ' || name.back() == '.' ||
          !std::all_of(name.begin(), name.end(), [](unsigned char c) {
            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '_';
@@ -2079,6 +1857,8 @@ namespace editor {
           SetEnvironmentVariableW(L"32BLIT_DIR", sdk_dir.c_str()); // inherited by CMake; a project's cache still wins
       }
 #endif
+      // Keep drawing every frame for one second after input, so ImGui's hover fades, tooltips and inertial scrolling
+      // finish without needing further events.
       Uint64 redraw_until = SDL_GetTicks64() + 1000;
       SDL_RendererInfo renderer_info{};
       SDL_GetRendererInfo(renderer, &renderer_info);
@@ -2086,6 +1866,8 @@ namespace editor {
         const auto frame_start = SDL_GetTicks64();
         const bool visible = !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN));
         const bool pending_input = GImGui->InputEventsQueue.Size != 0 || ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive();
+        // Idle waits: 0 ms polls while redrawing; 16 ms (about one 60 Hz frame) while a process or bridge needs its
+        // output read; otherwise 100 ms, which keeps the idle editor near 0% CPU and still reacts quickly to input.
         const int wait = visible && (frame_start < redraw_until || editor->animate_preview() || pending_input)
           ? 0 : editor->needs_poll() ? 16 : 100;
         SDL_Event event;
@@ -2130,6 +1912,8 @@ namespace editor {
           redraw_until = SDL_GetTicks64() + 1000;
         }
 #endif
+        // Without vsync, Present returns at once; an 8 ms floor caps the editor near 120 frames a second instead of
+        // spinning a CPU core.
         if(!(renderer_info.flags & SDL_RENDERER_PRESENTVSYNC)) {
           const auto elapsed = SDL_GetTicks64() - frame_start;
           if(elapsed < 8) SDL_Delay(static_cast<Uint32>(8 - elapsed));

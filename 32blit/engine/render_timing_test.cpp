@@ -1,12 +1,11 @@
 #include "engine/render_timing.hpp"
 #include "engine/engine.hpp"
-#include "engine/api_private.hpp"
+#include "../../libs/tests/support/api_stub.hpp"
 
 #include <gtest/gtest.h>
 
 namespace {
   const blit::APIConst timing_api{};
-  blit::APIData timing_data;
   unsigned updates = 0;
   unsigned presses = 0, releases = 0;
 
@@ -25,10 +24,7 @@ namespace {
   };
 }
 
-namespace blit {
-  const APIConst &api = timing_api;
-  APIData &api_data = timing_data;
-}
+BLIT_TEST_API(timing_api)
 
 using blit::detail::RenderCadence;
 
@@ -195,4 +191,16 @@ TEST_F(RenderTiming, ThirtyAndSixtyRenderTargetsKeepRealFixedUpdatesAtOneHundred
     EXPECT_EQ(releases, 1u);
     first_time += 1000;
   }
+}
+
+TEST_F(RenderTiming, MinimumEqualToTheTruncatedTargetPeriodKeepsTheRationalPeriod) {
+  // 1000000 / 60 truncates to 16666 us; using it as the period would drift 2 us every three frames.
+  RenderCadence cadence;
+  cadence.configure(0, 60, 1000000 / 60);
+  cadence.advance(0, 1000);
+  EXPECT_EQ(cadence.next_deadline_us(), 16667u);
+  cadence.advance(16667, 17000);
+  EXPECT_EQ(cadence.next_deadline_us(), 33334u);
+  cadence.advance(33334, 34000);
+  EXPECT_EQ(cadence.next_deadline_us(), 50000u);
 }

@@ -1,3 +1,5 @@
+# Pip3D 498ceee4 patch: upstream re-projects whole meshes per band, thrashing one vertex window.
+# When the Pip3D pin changes, re-check the bug upstream, then re-derive the patch and its SHA256 pins (docs/3DPerformance.md).
 # Private chunk-granular mesh projection cache for Pip3D
 # 498ceee4b8a5f0384d6d6cf3e2508d288dc47393. Include after ProjectionAspect.
 # World positions/normals follow the instance pose; screen positions follow each

@@ -8,23 +8,32 @@
 namespace sdk {
   /// @brief Outcome of reading a save file.
   enum class ProgressReadResult {
-    /// The file was read.
+    /// @brief The file was read.
     loaded,
-    /// No save file exists yet.
+    /// @brief No save file exists yet.
     missing,
-    /// The file exists but could not be used; the reason is reported.
+    /// @brief The file exists but could not be used; the reason is reported.
     error
   };
 
-  /// Native scene games store opaque bytes in the HAL's save directory. The filename
+  /// @brief Native scene games store opaque bytes in the HAL's save directory. The filename
   /// must be a single Windows-compatible UTF-8 leaf, not a path or device name.
   /// On missing or error, payload is cleared; error is set only on failure.
+  /// @param filename Single file name in the save directory.
+  /// @param max_bytes Largest file accepted; larger files are an error.
+  /// @param payload Receives the file's bytes.
+  /// @param error Receives the reason on error.
+  /// @return loaded, missing or error.
   ProgressReadResult read_progress(std::string_view filename, std::size_t max_bytes,
                                   std::string &payload, std::string &error);
 
-  /// Stage and close the complete payload before replacing the previous file.
+  /// @brief Stage and close the complete payload before replacing the previous file.
   /// This preserves the previous save on write failure, but does not guarantee
   /// persistence across power loss. Error is cleared on success.
+  /// @param filename Single file name in the save directory.
+  /// @param payload Bytes to store.
+  /// @param error Receives the reason on failure.
+  /// @return true when the file was replaced.
   bool write_progress(std::string_view filename, std::string_view payload, std::string &error);
 
   /// @brief Named text values saved under a game id and version. Values may contain any text, including spaces,

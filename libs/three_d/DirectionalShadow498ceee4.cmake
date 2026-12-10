@@ -1,3 +1,5 @@
+# Pip3D 498ceee4 patch: upstream shadows assume lights[0], TRS poses and 16-bit caches, and reject casters outside the frustum.
+# When the Pip3D pin changes, re-check the bug upstream, then re-derive the patch and its SHA256 pins (docs/3DPerformance.md).
 # Ground-only SDK shadows reuse Pip3D's projection, clipping and planar blend.
 # Explicit light/world/cache inputs avoid native lights[0], TRS-only assumptions,
 # 16-bit full-mesh cache counts and source-frustum caster rejection.

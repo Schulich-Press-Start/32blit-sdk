@@ -1,3 +1,5 @@
+# Pip3D 498ceee4 patch: upstream picks flat or gradient span arithmetic per span and builds unused mip tables.
+# When the Pip3D pin changes, re-check the bug upstream, then re-derive the patch and its SHA256 pins (docs/3DPerformance.md).
 # One shared span body for ordinary base textures and for the full mip/fog
 # path. Dispatch once per triangle; flat and gradient lighting retain the
 # same interpolation, rounding, sampling and depth operations.

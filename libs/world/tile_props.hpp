@@ -7,10 +7,14 @@
 #include <vector>
 
 namespace sdk {
-  /// Stable one-based native tile references (0 is empty).
+  /// @brief Stable one-based native tile references (0 is empty).
   class TileProps {
   public:
-    /// Read legacy BTP1 or sparse BTP2. Failure leaves the live table unchanged.
+    /// @brief Read legacy BTP1 or sparse BTP2. Failure leaves the live table unchanged.
+    /// @param data File bytes.
+    /// @param size Bytes in data.
+    /// @param schema Property-name schema the file must have been written for; a mismatch is rejected.
+    /// @return false for a bad header, schema, size or unsorted table.
     bool load(const uint8_t *data, std::size_t size, uint64_t schema) {
       if(!data || size < 12 || data[0] != 'B' || data[1] != 'T' || data[2] != 'P' ||
          (data[3] != '1' && data[3] != '2')) return false;
@@ -48,12 +52,19 @@ namespace sdk {
     /// @return The table's heap storage in bytes.
     std::size_t memory_size() const { return flags_.capacity() * sizeof(flags_[0]); }
 
+    /// @brief All property bits of a tile.
+    /// @param ref One-based tile reference.
+    /// @return The mask; 0 for empty or unknown tiles.
     uint32_t mask(uint32_t ref) const {
       const auto found = std::lower_bound(flags_.begin(), flags_.end(), ref,
         [](const auto &entry, uint32_t key) { return entry.first < key; });
       return found == flags_.end() || found->first != ref ? 0 : found->second;
     }
 
+    /// @brief Test whether a tile has every requested property bit.
+    /// @param ref One-based tile reference.
+    /// @param flags One or more property bits.
+    /// @return false when flags is empty or any bit is missing.
     template<class Flag> bool has(uint32_t ref, Flag flags) const {
       const auto requested = static_cast<uint32_t>(flags);
       return requested && (mask(ref) & requested) == requested;

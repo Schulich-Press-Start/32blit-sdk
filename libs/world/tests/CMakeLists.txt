@@ -22,13 +22,12 @@ add_executable(blit_world_tests
 	actions_test.cpp
 	collision_query_test.cpp
 	door_tracker_test.cpp
-	enum_field_test.cpp
 	grid_navigation_test.cpp
 	grid_route_test.cpp
 	grid_step_test.cpp
-	map_test.cpp
 	native_map_geometry_test.cpp
 	overlap_tracker_test.cpp
+	physics_3d_components_test.cpp
 	registry_test.cpp
 	render_profile_test.cpp
 	render_settings_test.cpp
@@ -38,8 +37,7 @@ add_executable(blit_world_tests
 	tile_props_test.cpp
 	value_test.cpp
 	world_test.cpp
-	../../../editor/tests/scene_rename_test.cpp
-	../../../editor/scene_rename.cpp
+	../physics_3d_components.cpp
 	../../../32blit/types/map.cpp
 )
 target_link_libraries(blit_world_tests PRIVATE BlitWorld GTest::gtest_main nlohmann_json::nlohmann_json)
@@ -79,13 +77,3 @@ if(MSVC)
 else()
 	target_compile_options(blit_world_no_exceptions PRIVATE -fno-exceptions)
 endif()
-
-# Reflection and scene-reference semantics remain CPU-only World coverage.
-add_executable(blit_physics_3d_components_tests
-    physics_3d_components_test.cpp
-    ../physics_3d_components.cpp)
-target_link_libraries(blit_physics_3d_components_tests PRIVATE BlitWorld)
-set_target_properties(blit_physics_3d_components_tests PROPERTIES
-    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
-add_test(NAME BlitWorld.Physics3DComponents COMMAND blit_physics_3d_components_tests)
-set_tests_properties(BlitWorld.Physics3DComponents PROPERTIES TIMEOUT 120)

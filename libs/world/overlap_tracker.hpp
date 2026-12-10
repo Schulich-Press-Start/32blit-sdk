@@ -6,13 +6,22 @@
 #include <vector>
 
 namespace sdk {
+  /// @brief Whether an overlap began this update, continues, or ended.
   enum class OverlapPhase { Enter, Stay, Exit };
-  struct OverlapEvent { OverlapPhase phase; Entity observer, other; };
+  /// @brief One change, or continuation, of contact between the observer and another entity.
+  struct OverlapEvent {
+    /// @brief Enter, Stay or Exit.
+    OverlapPhase phase;
+    /// @brief The tracked entity, and the entity it overlaps; recheck `other` before use on Exit.
+    Entity observer, other;
+  };
 
-  /// Tracks one observer against the matching boxes in a World. Allocate once;
+  /// @brief Tracks one observer against the matching boxes in a World. Allocate once;
   /// update and reset do not allocate. The World must outlive the tracker.
   class OverlapTracker {
   public:
+    /// @brief Reserve storage for every entity the World can hold.
+    /// @param world The world to track; must outlive the tracker.
     explicit OverlapTracker(World &world) : world_(world), slots_(world.capacity()) {
       active_.reserve(world.capacity());
       events_.reserve(size_t(world.capacity()) * 2);
@@ -20,18 +29,22 @@ namespace sdk {
     OverlapTracker(const OverlapTracker &) = delete;
     OverlapTracker &operator=(const OverlapTracker &) = delete;
 
-    /// Drop the baseline without emitting exits, e.g. when a scene is replaced.
+    /// @brief Drop the baseline without emitting exits, e.g. when a scene is replaced.
     void reset() {
       clear_contacts();
       events_.clear();
     }
 
-    /// Sample after movement. Filter is called for overlapping candidates inside a
+    /// @brief Sample after movement. Filter is called for overlapping candidates inside a
     /// World query: it must not mutate the World or re-enter this tracker. The result
     /// is valid until the next update/reset. Process events outside the query, and
     /// recheck handles before use: Exit can reference a destroyed/recycled entity.
     /// This samples positions, not swept motion. Event order is unspecified.
     /// The mask selects target categories before geometry and the optional filter.
+    /// @param observer The entity whose box is tested; a dead handle ends every contact.
+    /// @param mask Target categories.
+    /// @param filter Called as filter(Entity); false ignores that candidate.
+    /// @return This update's events.
     template<class Filter>
     const std::vector<OverlapEvent> &update(Entity observer, CollisionMask mask, Filter &&filter) {
       events_.clear();
@@ -76,11 +89,19 @@ namespace sdk {
       return events_;
     }
 
+    /// @brief update() against every category, with a filter.
+    /// @param observer The tracked entity.
+    /// @param filter Called as filter(Entity).
+    /// @return This update's events.
     template<class Filter, std::enable_if_t<std::is_invocable_v<Filter &, Entity &>, int> = 0>
     const std::vector<OverlapEvent> &update(Entity observer, Filter filter) {
       return update(observer, all_collision_categories, filter);
     }
 
+    /// @brief update() without a filter.
+    /// @param observer The tracked entity.
+    /// @param mask Target categories.
+    /// @return This update's events.
     const std::vector<OverlapEvent> &update(Entity observer, CollisionMask mask = all_collision_categories) {
       return update(observer, mask, [](Entity) { return true; });
     }

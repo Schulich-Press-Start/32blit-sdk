@@ -184,6 +184,9 @@ namespace editor {
 
   bool TilePreview::begin_composite(SDL_Renderer *renderer,ImVec2 size,blit::MapProjectionRect view,float zoom,uint64_t revision,ImU32 background,uint32_t time) {
     if(composite_locked_) {SDL_UnlockTexture(composite_image_.texture.get());composite_locked_=false;}
+    // The composite is re-rendered only when something it shows changed. The signature hashes the document revision,
+    // the load generation, the background, the exact view rectangle bits and each animation's current frame. Zoom is
+    // kept beside the hash and compared exactly, so a zoom change is never lost to a hash collision.
     uint64_t signature=revision^(generation_*0x9e3779b97f4a7c15ull)^background;
     const auto hash=[&](uint64_t value) {signature^=value+0x9e3779b97f4a7c15ull+(signature<<6)+(signature>>2);};
     for(const double value:{view.x,view.y,view.w,view.h}) {uint64_t bits;std::memcpy(&bits,&value,sizeof(bits));hash(bits);}

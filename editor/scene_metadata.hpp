@@ -11,24 +11,43 @@
 #include <vector>
 
 namespace editor {
+/// @brief Component descriptions read from a project registry, indexed by component ID.
 using SceneMetadataTypes = std::array<sdk::ComponentInfo, sdk::max_components>;
+/// @brief Field descriptions for each component in SceneMetadataTypes; each type's `fields` points into this.
 using SceneMetadataFields = std::array<std::array<sdk::FieldInfo, sdk::max_component_fields>, sdk::max_components>;
 
-// Imported labels must outlive every document/history snapshot borrowing these fields.
-// Native choices already have static storage and need no copy.
+/// @brief Owner of named choices imported from a registry.
+///
+/// Imported labels must outlive every document and history snapshot borrowing these fields. Native choices already
+/// have static storage and need no copy.
 struct SceneMetadataChoices {
+    /// Label text; a deque so adding labels never moves the ones already borrowed.
     std::deque<std::string> labels;
+    /// Choices per (component ID, field index).
     std::map<std::pair<uint16_t, uint8_t>, std::vector<sdk::FieldChoice>> fields;
 };
 
+/// @brief Finds the named choice for a stored value, so the inspector can show its name.
+/// @param field Field with choices.
+/// @param value Stored numeric value.
+/// @return The choice, or nullptr when the value has no name.
 inline const sdk::FieldChoice *scene_field_choice(const sdk::FieldInfo &field, uint32_t value) {
     for(uint8_t i = 0; i < field.choice_count; ++i)
         if(field.choices[i].value == value) return &field.choices[i];
     return nullptr;
 }
 
-// Records borrow field/component names from registry and imported choices from choices;
-// keep both owners and these arrays alive while any authoring snapshot uses them.
+/// @brief Builds component and field descriptions from a project's component registry JSON.
+///
+/// Older registries gain the fields and choices of the native built-in components. The records borrow names from
+/// `registry` and imported labels from `choices`; keep both owners and these arrays alive while any authoring snapshot
+/// uses them.
+/// @param registry Parsed registry; upgraded in place with the native fields it lacks.
+/// @param types Receives one entry per component.
+/// @param fields Receives each component's fields.
+/// @param choices Receives imported named choices.
+/// @return Number of components read.
+/// @throws std::runtime_error For an unsupported version, too many components or fields, or malformed choices.
 inline uint16_t read_scene_metadata(nlohmann::json &registry, SceneMetadataTypes &types, SceneMetadataFields &fields,
                                     SceneMetadataChoices &choices) {
     if(!registry.is_object() || registry.at("version") != 1) throw std::runtime_error("Unsupported component registry version.");
@@ -138,9 +157,14 @@ inline uint16_t read_scene_metadata(nlohmann::json &registry, SceneMetadataTypes
     return count;
 }
 
-// Keep the entity/source caps, but allow every registered component and field
-// on each object. Host authoring must not inherit the small 2D field budget.
-// These worst-case budgets are megabytes, so they cap growth without reserving it.
+/// @brief Scene limits for editing in the host editor.
+///
+/// Keeps the entity and source caps, but allows every registered component and field on each object: host authoring
+/// must not inherit the small 2D field budget. These worst-case budgets are megabytes, so they cap growth without
+/// reserving it.
+/// @param types Component descriptions.
+/// @param count Number of entries in `types`.
+/// @return Limits for a SceneDocument.
 inline sdk::SceneLimits scene_authoring_limits(const sdk::ComponentInfo *types, uint16_t count) {
     sdk::SceneLimits limits{};
     uint32_t field_count = 0;

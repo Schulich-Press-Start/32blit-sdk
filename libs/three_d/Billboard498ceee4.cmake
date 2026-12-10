@@ -1,3 +1,5 @@
+# Pip3D 498ceee4 patch: upstream billboards write alpha depth and only map the whole texture.
+# When the Pip3D pin changes, re-check the bug upstream, then re-derive the patch and its SHA256 pins (docs/3DPerformance.md).
 # Adapt the implemented inline rasterizer; the Effects.cpp convenience wrapper
 # writes alpha depth and only provides whole-texture UV. Keep the checkout
 # untouched. CPU clip/atlas preparation is owned by the SDK renderer.

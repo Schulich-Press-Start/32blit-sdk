@@ -1,5 +1,6 @@
 #define SDL_MAIN_HANDLED
 #include "../tile_preview.hpp"
+#include "check.hpp"
 #include <backends/imgui_impl_sdlrenderer2.h>
 #include <chrono>
 #include <fstream>
@@ -11,13 +12,8 @@
 #include <stb_image.h>
 
 namespace {
-[[noreturn]] void fail(const char *expression,int line) {std::fprintf(stderr,"tile_preview_test.cpp:%d: %s (%s)\n",line,expression,SDL_GetError());std::exit(EXIT_FAILURE);}
-#define CHECK(x) do {if(!(x)) fail(#x,__LINE__);} while(false)
-struct TemporaryProject {
-  std::filesystem::path root;
-  TemporaryProject() {
-    root=std::filesystem::temp_directory_path()/("blit-editor-pixels-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    CHECK(std::filesystem::create_directory(root));
+struct TemporaryProject : editor::test::TemporaryFolder {
+  TemporaryProject() : TemporaryFolder("blit-editor-pixels") {
     // Original two-pixel RGBA fixture: red, blue. No third-party artwork.
     const uint8_t png[]{137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,8,6,0,0,0,244,34,127,138,0,0,0,14,73,68,65,84,120,156,99,248,207,192,0,66,255,1,15,249,3,253,133,17,153,118,0,0,0,0,73,69,78,68,174,66,96,130};
     std::ofstream image(root/"original.png",std::ios::binary);image.write(reinterpret_cast<const char *>(png),sizeof(png));image.close();CHECK(image.good());
@@ -27,7 +23,6 @@ struct TemporaryProject {
     const auto bytes=blit::write_map(map);CHECK(!bytes.empty());
     std::ofstream binary(root/"main.map",std::ios::binary);binary.write(reinterpret_cast<const char *>(bytes.data()),std::streamsize(bytes.size()));binary.close();CHECK(binary.good());
   }
-  ~TemporaryProject() {std::error_code error;std::filesystem::remove_all(root,error);}
 };
 }
 int main() {

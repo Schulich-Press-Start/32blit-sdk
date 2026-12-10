@@ -1,4 +1,6 @@
 #include "three_d.hpp"
+#include "../../tests/support/allocation_guard.hpp"
+#include "../../tests/support/check.hpp"
 #include "billboard_math.hpp"
 #include "vec3d_math.hpp"
 #include "graphics/surface.hpp"
@@ -15,30 +17,8 @@
 
 // Count ordinary STL/object allocations without vendor headers or HAL linkage.
 // Native caches use the SDK platform allocator and are prepared at creation.
-static size_t heap_allocations=0;
-void* operator new(size_t bytes) {
-    ++heap_allocations;
-    if(void* result=std::malloc(bytes?bytes:1)) return result;
-    throw std::bad_alloc();
-}
-void* operator new[](size_t bytes) { return ::operator new(bytes); }
-void* operator new(size_t bytes,const std::nothrow_t&) noexcept {
-    ++heap_allocations;
-    return std::malloc(bytes?bytes:1);
-}
-void* operator new[](size_t bytes,const std::nothrow_t& tag) noexcept { return ::operator new(bytes,tag); }
-void operator delete(void* pointer) noexcept { std::free(pointer); }
-void operator delete[](void* pointer) noexcept { std::free(pointer); }
-void operator delete(void* pointer,size_t) noexcept { std::free(pointer); }
-void operator delete[](void* pointer,size_t) noexcept { std::free(pointer); }
-void operator delete(void* pointer,const std::nothrow_t&) noexcept { std::free(pointer); }
-void operator delete[](void* pointer,const std::nothrow_t&) noexcept { std::free(pointer); }
+static size_t &heap_allocations = test_support::allocations;
 namespace {
-[[noreturn]] void fail(const char* expression, int line) {
-    std::fprintf(stderr, "three_d_test.cpp:%d: assertion failed: %s\n", line, expression);
-    std::exit(EXIT_FAILURE);
-}
-#define CHECK(expression) do { if(!(expression)) fail(#expression, __LINE__); } while(false)
 #define OK(expression) do { CHECK(expression); CHECK(error == sdk::Error3D::None); } while(false)
 
 constexpr uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {

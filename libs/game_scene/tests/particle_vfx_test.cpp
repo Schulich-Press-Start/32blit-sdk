@@ -1,4 +1,6 @@
 #include "engine/particle.hpp"
+#include "../../tests/support/allocation_guard.hpp"
+#include "../../tests/support/check.hpp"
 #include "particle_draw.hpp"
 #include "project_assets.hpp"
 #include "vfx.hpp"
@@ -13,25 +15,9 @@
 #include <new>
 
 namespace {
-  size_t allocations = 0;
-  void *allocate(size_t size) {
-    ++allocations;
-    if(void *p = std::malloc(size ? size : 1)) return p;
-    throw std::bad_alloc();
-  }
-  [[noreturn]] void fail(const char *expression, int line) {
-    std::fprintf(stderr, "particle_vfx_test.cpp:%d: %s\n", line, expression);
-    std::exit(EXIT_FAILURE);
-  }
-#define CHECK(x) do { if(!(x)) fail(#x, __LINE__); } while(false)
+  using test_support::allocations;
   bool near(float a, float b, float error = .0001f) { return std::abs(a - b) <= error; }
 }
-void *operator new(size_t size) { return allocate(size); }
-void *operator new[](size_t size) { return allocate(size); }
-void operator delete(void *p) noexcept { std::free(p); }
-void operator delete[](void *p) noexcept { std::free(p); }
-void operator delete(void *p, size_t) noexcept { std::free(p); }
-void operator delete[](void *p, size_t) noexcept { std::free(p); }
 
 namespace {
   using namespace blit;
@@ -95,11 +81,11 @@ namespace {
     CHECK(near(a.particles()[0].pos.y, float(10 * (.5 - (1 - std::exp(-1.0)) / 2) / 2)));
   }
 
-  void bursts_full_pool_stop_restart_and_reservation() {
+  // A burst larger than the pool fills it once; later births wait for free slots.
+  void bursts_fill_the_pool_and_stop_drains_or_clears() {
     auto c = one(); c.capacity = 2; c.burst = 9; c.rate = 1000; c.lifetime_ms = {100, 100}; c.duration_ms = 250;
     ParticleEmitter emitter;
-    CHECK(emitter.reserve(8)); CHECK(emitter.prepare(c));
-    const auto *storage = emitter.particles();
+    CHECK(emitter.prepare(c));
     const auto before = allocations;
     emitter.start(0, Vec2(10, 0), 42); CHECK(emitter.active_count() == 2);
     emitter.update(50); CHECK(emitter.active_count() == 2 && near(emitter.particles()[0].age_ms, 50));
@@ -109,15 +95,40 @@ namespace {
     emitter.stop(); CHECK(!emitter.emitting()); emitter.update(202); CHECK(!emitter.playing());
     emitter.start(1000, Vec2(10, 0), 42); CHECK(emitter.active_count() == 2);
     emitter.stop(true); CHECK(!emitter.playing());
-    c.capacity = 3; c.burst = 0; c.rate = 20; c.duration_ms = 101;
+    CHECK(allocations == before);
+  }
+
+  void duration_ends_emission_at_its_last_scheduled_birth() {
+    auto c = one(); c.capacity = 3; c.burst = 0; c.rate = 20; c.lifetime_ms = {100, 100}; c.duration_ms = 101;
+    ParticleEmitter emitter;
     CHECK(emitter.prepare(c)); emitter.start(0); emitter.update(101);
     CHECK(!emitter.emitting() && emitter.active_count() == 2);
     CHECK(near(emitter.particles()[0].age_ms, 51) && near(emitter.particles()[1].age_ms, 1));
     emitter.update(200); CHECK(!emitter.playing());
     c.duration_ms = 50; CHECK(emitter.prepare(c)); emitter.start(0); emitter.update(50);
     CHECK(!emitter.playing());
-    CHECK(storage == emitter.particles()); CHECK(allocations == before);
   }
+
+  void reserve_rejects_empty_and_oversized_pools_without_changing_storage() {
+    ParticleEmitter emitter;
+    CHECK(emitter.reserve(8));
+    const auto *storage = emitter.particles();
+    const auto capacity = emitter.reserved_capacity();
+    CHECK(!emitter.reserve(0));
+    CHECK(!emitter.reserve(65537));
+    CHECK(emitter.particles() == storage && emitter.reserved_capacity() == capacity);
+  }
+
+  void prepare_within_reserved_capacity_does_not_allocate() {
+    ParticleEmitter emitter;
+    CHECK(emitter.reserve(8));
+    const auto *storage = emitter.particles();
+    const auto before = allocations;
+    auto c = one();
+    for(const uint32_t capacity : {8u, 1u, 5u}) { c.capacity = capacity; CHECK(emitter.prepare(c)); }
+    CHECK(allocations == before && emitter.particles() == storage);
+  }
+
 
   void fractional_schedule_boundaries_and_full_pool_partitions() {
     auto c = one();
@@ -380,7 +391,10 @@ namespace {
 int main() {
   motion_lifetime_and_independent_clocks();
   deterministic_shapes_and_analytic_drag();
-  bursts_full_pool_stop_restart_and_reservation();
+  bursts_fill_the_pool_and_stop_drains_or_clears();
+  duration_ends_emission_at_its_last_scheduled_birth();
+  reserve_rejects_empty_and_oversized_pools_without_changing_storage();
+  prepare_within_reserved_capacity_does_not_allocate();
   fractional_schedule_boundaries_and_full_pool_partitions();
   native_and_descriptor_validation();
   sprite_rotation_tint_clip_and_per_particle_animation();

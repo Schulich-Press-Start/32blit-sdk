@@ -1,14 +1,10 @@
 #include "../numeric_field.hpp"
+#include "check.hpp"
 
 #include <cstdio>
 #include <cstdlib>
 
 namespace {
-  [[noreturn]] void fail(const char *expression, int line) {
-    std::fprintf(stderr, "numeric_field_test.cpp:%d: %s\n", line, expression);
-    std::exit(EXIT_FAILURE);
-  }
-  #define CHECK(x) do { if(!(x)) fail(#x, __LINE__); } while(false)
 
   // One box at the window's top-left corner; returns true on the frame it commits.
   struct Harness {
@@ -48,6 +44,16 @@ namespace {
     CHECK(box.committed == 123456790);
   }
 
+  void draft_refresh_keeps_pending_text_and_adopts_new_values_otherwise() {
+    editor::NumericTextDraft draft;
+    draft.refresh("10");
+    draft.refresh("11");
+    CHECK(draft.value == "11" && !draft.pending());
+    draft.value = "5 +";
+    draft.refresh("12");
+    CHECK(draft.value == "5 +" && draft.original == "11" && draft.pending());
+  }
+
   void typed_value_out_of_range_is_kept_not_clamped() {
     Harness box;
     box.value = 100;
@@ -81,6 +87,7 @@ int main() {
   io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
   drag_keeps_large_uint32_exact();
   typed_value_out_of_range_is_kept_not_clamped();
+  draft_refresh_keeps_pending_text_and_adopts_new_values_otherwise();
   ImGui::DestroyContext();
   std::puts("Numeric field drag and typed-entry tests passed");
   return EXIT_SUCCESS;

@@ -20,10 +20,22 @@ namespace editor {
     return name.size() > suffix.size() && project_file_has_suffix(name, suffix);
   }
 
+  /// @brief Visual editor and preview for one .ui.json layout.
+  ///
+  /// The document text owned by the caller's tab is authoritative: draw() reparses it after source edits and writes
+  /// each visual edit back before returning. The tab owns saving and dirty state.
   class UiPreview {
   public:
+    /// @brief Reparses the source on the next draw, after it was edited as text.
     void invalidate() { needs_parse_ = true; }
+    /// @brief Reloads the layout's font on the next draw, after a font file changed.
     void refresh_fonts() { reload_font_ = true; }
+    /// @brief Draws the canvas and inspector.
+    /// @param source Document text; replaced when a visual edit is made.
+    /// @param renderer Renderer for the font atlas.
+    /// @param root Project root.
+    /// @param font_paths Project fonts offered in the font picker.
+    /// @return True when `source` changed.
     bool draw(std::string &source, SDL_Renderer *renderer, const std::filesystem::path &root,
               const std::vector<std::string> &font_paths);
 

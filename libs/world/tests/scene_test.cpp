@@ -572,6 +572,39 @@ TEST(Scene, PrefabFieldsAreInheritedThenOverridden) {
   EXPECT_EQ(owners, "enemy enemy a ");
 }
 
+TEST(Scene, EditingOneInstanceFieldSavesOnlyThatOverride) {
+  sdk::SceneDocument scene(sdk::SceneLimits{});
+  sdk::SceneError error;
+  ASSERT_TRUE(sdk::read_scene(scene, "scene 1 Draft\nprefab base\n  Transform2D x=2 rotation=3\nentity instance : base\n",
+    "main.scene", {}, error)) << error.message;
+  const auto *type = sdk::component_info<sdk::Transform2D>();
+  const auto *x = sdk::find_field(*type, "x");
+  ASSERT_NE(x, nullptr);
+  const std::string_view seven = "7";
+  ASSERT_TRUE(scene.edit_field(1, type->id, uint8_t(x - type->fields), &seven, error)) << error.message;
+
+  char text[4096];
+  const int size = sdk::write_scene(scene, text, sizeof(text));
+  ASSERT_GT(size, 0);
+  sdk::SceneDocument saved(sdk::SceneLimits{});
+  ASSERT_TRUE(sdk::read_scene(saved, {text, size_t(size)}, "main.scene", {}, error)) << error.message;
+  const auto &component = saved.component(saved.objects()[1].first_component);
+  ASSERT_EQ(component.type, type->id);
+  const auto &field = saved.field(component.first_field);
+  EXPECT_STREQ(type->fields[field.field].name, "x");
+  EXPECT_STREQ(field.value, "7");
+  // rotation stays inherited from the prefab rather than being copied as an override
+  EXPECT_EQ(field.next, sdk::scene_end);
+
+  // Clearing the only local field leaves the instance with no fields, even after the prefab changes.
+  const auto *rotation = sdk::find_field(*type, "rotation");
+  const std::string_view five = "5";
+  ASSERT_TRUE(saved.edit_field(0, type->id, uint8_t(rotation - type->fields), &five, error)) << error.message;
+  ASSERT_TRUE(saved.edit_field(1, type->id, field.field, nullptr, error)) << error.message;
+  const auto first = saved.objects()[1].first_component;
+  EXPECT_TRUE(first == sdk::scene_end || saved.component(first).first_field == sdk::scene_end);
+}
+
 TEST(Scene, SnapshotBindingsAreNotPrefabs) {
   constexpr std::string_view text =
     "snapshot 1 World\nentity e0 name=\"\" bind=enemy\n  Transform2D x=5 y=6 rotation=0\n";

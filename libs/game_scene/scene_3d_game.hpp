@@ -6,15 +6,22 @@
 #include "physics_3d_components.hpp"
 
 namespace sdk {
-  /// Opt-in native component pools and GameScene transaction attachment.
+  /// @brief Opt-in native component pools and GameScene transaction attachment.
   /// Construct during init after registrars, before open; GameScene must outlive this object.
   class GameScene3D {
   public:
-    explicit GameScene3D(GameScene &, std::shared_ptr<Scene3DSession> session = {});
+    /// @brief Attach the 3D pools and load hooks to a GameScene.
+    /// @param game The scene to extend; must outlive this object.
+    /// @param session Renderer shared with other views, or empty for a private one.
+    explicit GameScene3D(GameScene &game, std::shared_ptr<Scene3DSession> session = {});
     ~GameScene3D();
     GameScene3D(const GameScene3D &) = delete;
     GameScene3D &operator=(const GameScene3D &) = delete;
+    /// @brief The 3D view of the current scene.
+    /// @return The view; lives as long as this object.
     Scene3D &scene() noexcept { return scene_; }
+    /// @brief The 3D view of the current scene.
+    /// @return The view; lives as long as this object.
     const Scene3D &scene() const noexcept { return scene_; }
     /// @brief Draw the current published poses. Rendering never advances the simulation.
     /// @param surface Target, normally blit::screen after set_screen_mode_3d().
@@ -29,7 +36,8 @@ namespace sdk {
     /// @brief Advance motion, sprite playback and physics. GameScene::update() calls this for you.
     /// @param interval_start The SDK update time; the pause-aware endpoint is taken from now().
     void update(uint32_t interval_start);
-    /// @brief Hold the simulation clock, for example while paused. GameScene::update() calls this for you.
+    /// @brief Hold the 3D simulation clock (motion, sprites, physics) and restart render interpolation,
+    /// for example while paused. GameScene::update() calls this for you.
     /// @param simulation_time The current blit::now().
     void reset_clock(uint32_t simulation_time) noexcept { scene_.reset_clock(simulation_time); game_.reset_render_interpolation(); }
     /// @brief Send the pointer to world-space UI panels. An error is logged once per change.

@@ -13,8 +13,15 @@ namespace sdk {
     blit::Point cell{-1, -1};
   };
 
-  /// Resolve world pixels to a grid cell and check the integer tile center.
+  /// @brief Resolve world pixels to a grid cell and check the integer tile center.
   /// An off-center coordinate still reports its containing cell; an outside coordinate does not.
+  /// @param width Grid width in cells.
+  /// @param height Grid height in cells.
+  /// @param cell_size Size of one cell in pixels.
+  /// @param x World x in pixels.
+  /// @param y World y in pixels.
+  /// @param cell Receives the containing cell, or (-1, -1) outside the grid.
+  /// @return true when (x, y) is exactly the cell's centre.
   inline bool centered_route_cell(int width, int height, blit::Size cell_size, double x, double y, blit::Point &cell) {
     cell = {-1, -1};
     if(cell_size.w <= 0 || cell_size.h <= 0) return false;
@@ -24,13 +31,28 @@ namespace sdk {
     return x == double(cell.x) * cell_size.w + cell_size.w / 2 && y == double(cell.y) * cell_size.h + cell_size.h / 2;
   }
 
+  /// @brief Square-cell form of centered_route_cell.
+  /// @param width Grid width in cells.
+  /// @param height Grid height in cells.
+  /// @param tile_size Width and height of one cell in pixels.
+  /// @param x World x in pixels.
+  /// @param y World y in pixels.
+  /// @param cell Receives the containing cell, or (-1, -1) outside the grid.
+  /// @return true when (x, y) is exactly the cell's centre.
   inline bool centered_route_cell(int width, int height, int tile_size, double x, double y, blit::Point &cell) {
     return centered_route_cell(width, height, blit::Size(tile_size, tile_size), x, y, cell);
   }
 
-  /// Validate one orthogonal chain containing every path cell. The predicate is
+  /// @brief Validate one orthogonal chain containing every path cell. The predicate is
   /// called only for in-bounds cells and must remain stable during the trace.
   /// Emit receives cells in spawn-to-goal order; discard that output on error.
+  /// @param width Grid width in cells.
+  /// @param height Grid height in cells.
+  /// @param spawn First cell of the route.
+  /// @param goal Last cell of the route.
+  /// @param is_path Called as is_path(blit::Point); true for route cells.
+  /// @param emit Called as emit(blit::Point) for each route cell in order.
+  /// @return An empty issue when the route is one simple chain from spawn to goal.
   template<class IsPath, class Emit>
   RouteIssue trace_route(int width, int height, blit::Point spawn, blit::Point goal, IsPath is_path, Emit emit) {
     if(width <= 0 || height <= 0) return {"Route needs a non-empty grid."};

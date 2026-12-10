@@ -1,3 +1,5 @@
+# Pip3D 498ceee4 patch: upstream lighting, mapping and culling modes are global, not per instance.
+# When the Pip3D pin changes, re-check the bug upstream, then re-derive the patch and its SHA256 pins (docs/3DPerformance.md).
 # Per-instance render modes for pinned Pip3D 498ceee4, composed after ThreadState.
 # All source/output identities use normalized LF; never mutate vendor checkouts.
 function(blit3d_adapt_render_modes relative expected_hash output_hash)

@@ -1,3 +1,5 @@
+# Pip3D 498ceee4 patch: upstream bounds sheared hierarchies with a TRS-only sphere and can cull visible meshes.
+# When the Pip3D pin changes, re-check the bug upstream, then re-derive the patch and its SHA256 pins (docs/3DPerformance.md).
 # MeshInstance's TRS sphere bound uses the largest column norm. A sheared
 # hierarchy needs a conservative operator-norm bound; the Frobenius norm is safe.
 set(blit3d_instance_source "${blit3d_pip_root}/Geometry/Instance.hpp")

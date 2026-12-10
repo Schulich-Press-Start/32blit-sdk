@@ -216,7 +216,42 @@ namespace {
     CHECK(over_budget.pixels.empty() && over_budget.alpha.empty() && over_budget.alpha.data() == reserved);
   }
 
-  void sprite_packing_caches_and_generations() {
+  // Packing pads to a power of two, caches by normalised path and never pins the packed planes.
+  void sprite_packing_pads_and_caches_without_rereading() {
+    Project project;
+    populate(project);
+    sdk::ProjectAssets assets(project.root);
+    auto source = assets.sprite("assets/actor");
+    auto image = assets.image("assets/sprite.png");
+    const auto counts = assets.stats();
+    CHECK(counts.read_count == 2 && counts.decode_count == 2);
+    auto packed = assets.sprite3d("assets/actor");
+    CHECK(packed->sprite == source && source->image == image);
+    CHECK(packed == assets.sprite3d("assets/./actor"));
+    CHECK(assets.stats().read_count == counts.read_count && assets.stats().decode_count == counts.decode_count);
+    const auto &texture = packed->texture;
+    CHECK(texture.width == 8 && texture.height == 4 && texture.source_width == 6 && texture.source_height == 3);
+    CHECK(source->clips.frame_width == 2 && source->clips.frame_height == 3);
+    CHECK(source->clips.clips.at("idle").frames[1].cell == 2 && !source->clips.clips.at("once").loop);
+    CHECK(texture.pixels[0] == 0 && texture.alpha[0] == 255);
+    CHECK(texture.pixels[1] == 0x001f && texture.alpha[1] == 255);
+    CHECK(texture.pixels[2] == 0x07e0 && texture.alpha[2] == 128);
+    CHECK(texture.pixels[3] == 0xf800 && texture.alpha[3] == 0);
+    CHECK(texture.pixels[4] == 0xffff && texture.alpha[4] == 64);
+    CHECK(texture.pixels[8 + 2] == 0x0821 && texture.alpha[8 + 2] == 1);
+    for(size_t y = 0; y < 4; ++y)
+      for(size_t x = 0; x < 8; ++x)
+        if(x >= 6 || y >= 3) CHECK(texture.pixels[y * 8 + x] == 0 && texture.alpha[y * 8 + x] == 0);
+    std::weak_ptr<const sdk::SpriteAsset3D> weak_packed = packed;
+    packed.reset();
+    CHECK(weak_packed.expired()); // Index never pins packed planes.
+    const auto again = assets.sprite3d("assets/actor");
+    CHECK(again->sprite == source && assets.stats().read_count == counts.read_count);
+    CHECK(assets.stats().decode_count == counts.decode_count);
+  }
+
+  // Packed sprites keep their source alive after the service ends; a new service sees new files.
+  void packed_sprites_outlive_their_service_and_reload_as_new_generations() {
     Project project;
     populate(project);
     std::shared_ptr<const sdk::SpriteAsset3D> snapshot;
@@ -224,35 +259,9 @@ namespace {
     std::weak_ptr<sdk::ImageAsset> weak_image;
     {
       sdk::ProjectAssets assets(project.root);
-      auto source = assets.sprite("assets/actor");
-      auto image = assets.image("assets/sprite.png");
-      const auto counts = assets.stats();
-      CHECK(counts.read_count == 2 && counts.decode_count == 2);
-      auto packed = assets.sprite3d("assets/actor");
-      CHECK(packed->sprite == source && source->image == image);
-      CHECK(packed == assets.sprite3d("assets/./actor"));
-      CHECK(assets.stats().read_count == counts.read_count && assets.stats().decode_count == counts.decode_count);
-      const auto &texture = packed->texture;
-      CHECK(texture.width == 8 && texture.height == 4 && texture.source_width == 6 && texture.source_height == 3);
-      CHECK(source->clips.frame_width == 2 && source->clips.frame_height == 3);
-      CHECK(source->clips.clips.at("idle").frames[1].cell == 2 && !source->clips.clips.at("once").loop);
-      CHECK(texture.pixels[0] == 0 && texture.alpha[0] == 255);
-      CHECK(texture.pixels[1] == 0x001f && texture.alpha[1] == 255);
-      CHECK(texture.pixels[2] == 0x07e0 && texture.alpha[2] == 128);
-      CHECK(texture.pixels[3] == 0xf800 && texture.alpha[3] == 0);
-      CHECK(texture.pixels[4] == 0xffff && texture.alpha[4] == 64);
-      CHECK(texture.pixels[8 + 2] == 0x0821 && texture.alpha[8 + 2] == 1);
-      for(size_t y = 0; y < 4; ++y)
-        for(size_t x = 0; x < 8; ++x)
-          if(x >= 6 || y >= 3) CHECK(texture.pixels[y * 8 + x] == 0 && texture.alpha[y * 8 + x] == 0);
-      std::weak_ptr<const sdk::SpriteAsset3D> weak_packed = packed;
-      packed.reset();
-      CHECK(weak_packed.expired()); // Index never pins packed planes.
       snapshot = assets.sprite3d("assets/actor");
-      CHECK(snapshot->sprite == source && assets.stats().read_count == counts.read_count);
-      CHECK(assets.stats().decode_count == counts.decode_count);
-      weak_sprite = source;
-      weak_image = image;
+      weak_sprite = snapshot->sprite;
+      weak_image = assets.image("assets/sprite.png");
     }
     CHECK(!weak_sprite.expired() && !weak_image.expired()); // Ownership outlives service.
     auto changed = sprite_descriptor();
@@ -607,7 +616,8 @@ int main() {
   shared_values_and_lifetimes();
   reusable_texture_pixels_preserve_source();
   invalid_texture_packing_is_transactional();
-  sprite_packing_caches_and_generations();
+  sprite_packing_pads_and_caches_without_rereading();
+  packed_sprites_outlive_their_service_and_reload_as_new_generations();
   sprite_grid_and_clip_validation();
   malformed_values_are_transactional();
   defaults_paths_and_safe_normals();

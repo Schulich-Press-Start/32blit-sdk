@@ -1,3 +1,5 @@
+# Pip3D 498ceee4 patch: upstream renderer state is shared between render threads.
+# When the Pip3D pin changes, re-check the bug upstream, then re-derive the patch and its SHA256 pins (docs/3DPerformance.md).
 # Private render-state isolation for Pip3D 498ceee4. Include after the
 # shader, projection, affine, physics and shadow adaptations. Every input and
 # output is pinned as normalized LF text; vendor checkouts remain untouched.

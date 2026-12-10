@@ -599,6 +599,9 @@ namespace editor {
     ImGui::SetItemTooltip("Must contain every layer start and cue offset (minimum %u ms).", min_duration);
     changed |= s.draw_layers(sprites, new_sprite_layer);
     changed |= s.draw_cues(audio);
+    // Visual edits are committed as one Undo step per gesture, not per frame. `pending_active` remembers which widget
+    // made the edit; a commit happens when Apply is pressed, when that widget is released (the active ID moved on),
+    // or on a frame with a change that is not part of an ongoing drag or typing session (no active widget, or Enter).
     const auto active=ImGui::GetActiveID();
     const bool released=s.pending_active && active!=s.pending_active;
     if(changed) {s.visual_pending=true;s.pending_active=active;s.timeline.stop();}

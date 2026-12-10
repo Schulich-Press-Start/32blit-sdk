@@ -30,8 +30,11 @@ inline bool slider_field(const char *id, int &value, int minimum, int maximum, c
 inline bool slider_field(const char *id, float &value, float minimum, float maximum, const char *format = "%.3f") {
   return ImGui::SliderFloat(id, &value, minimum, maximum, format, ImGuiSliderFlags_AlwaysClamp);
 }
-// Continue a compact action row only when the next control fits. All measures
-// use the current font/style, so narrow docks and DPI changes wrap naturally.
+/// @brief Continues a compact action row only when the next control fits; otherwise it starts on a new line.
+///
+/// All measures use the current font and style, so narrow docks and DPI changes wrap naturally.
+/// @param label Text of the next control, as it will be measured for a button.
+/// @param extra_width Extra pixels the next control needs beyond a button with that label.
 inline void toolbar_next(const char *label, float extra_width=0) {
   const auto &style=ImGui::GetStyle();
   const float width=ImGui::CalcTextSize(label).x+style.FramePadding.x*2+extra_width;
@@ -113,14 +116,21 @@ inline bool color_edit_button(const char *id, float (&value)[N]) {
   }
   return applied;
 }
-// Center short numeric input text without changing its frame width or position.
+/// @brief Horizontal frame padding that centres short text in an input box without changing its width or position.
+/// @param frame_width Width of the input box in pixels.
+/// @param text Text the box shows.
+/// @return Padding to push as the box's FramePadding.x; at least the style's own padding.
 inline float centered_input_padding(float frame_width,std::string_view text) {
   const auto &style=ImGui::GetStyle();
   const float text_width=text.empty()?0.0f:ImGui::CalcTextSize(text.data(),text.data()+text.size()).x;
   const float inner_width=std::max(0.0f,frame_width-2.0f*style.FramePadding.x);
   return style.FramePadding.x+std::max(0.0f,(inner_width-text_width)*.5f);
 }
-// Small font-independent reset glyph for removing a local field override.
+/// @brief Small reset button, drawn as a counterclockwise arrow, for removing a local field override.
+///
+/// Drawn with lines rather than a font glyph so it looks the same with every font.
+/// @param id ImGui ID of the button.
+/// @return True on the frame the button is clicked.
 inline bool reset_icon_button(const char *id) {
   const float size=ImGui::GetFrameHeight();
   const bool clicked=ImGui::InvisibleButton(id,{size,size});
@@ -144,6 +154,14 @@ inline bool reset_icon_button(const char *id) {
   draw.AddTriangleFilled(tip,{base.x+normal.x*width,base.y+normal.y*width},{base.x-normal.x*width,base.y-normal.y*width},color);
   return clicked;
 }
+/// @brief Selectable row whose label is drawn as literal text, so '#' and '%' in user names show as typed.
+/// @param id ImGui ID of the row, independent of the label.
+/// @param label Text drawn in the row, clipped to it.
+/// @param selected Draw the row as selected.
+/// @param label_offset Pixels between the row's left edge and the label.
+/// @param row_height Row height in pixels; 0 uses the text line height.
+/// @param draw_background False to keep hover and selection backgrounds transparent, for rows that draw their own.
+/// @return True on the frame the row is clicked.
 inline bool literal_selectable(const char *id,const char *label,bool selected,float label_offset=0.0f,float row_height=0.0f,bool draw_background=true) {
   const auto position=ImGui::GetCursorScreenPos();
   const float height=row_height>0.0f?row_height:ImGui::GetTextLineHeight();
@@ -156,15 +174,27 @@ inline bool literal_selectable(const char *id,const char *label,bool selected,fl
   const bool clicked=ImGui::Selectable(id,selected,0,{0,height});
   if(!draw_background) ImGui::PopStyleColor(3);
   auto &draw=*ImGui::GetWindowDrawList();draw.PushClipRect(ImGui::GetItemRectMin(),ImGui::GetItemRectMax(),true);
+  // Glyphs sit low in their line box, so raise the label by 5% of the font size to look centred in the row.
   const float text_y=position.y+std::max(0.0f,(height-ImGui::GetTextLineHeight())*.5f)-ImGui::GetFontSize()*.05f;
   draw.AddText(ImVec2(position.x+label_offset,text_y),ImGui::GetColorU32(ImGuiCol_Text),label);draw.PopClipRect();return clicked;
 }
+/// @brief Height of one row in the editor's lists, a little taller than a frame so rows are easy to click.
+/// @return Row height in pixels for the current font.
 inline float editor_list_row_height() {return ImGui::GetFrameHeight()*1.25f;}
+/// @brief The "+" button at the end of a tab bar. Call between BeginTabBar() and EndTabBar().
+/// @param tooltip Tooltip shown while the button is hovered.
+/// @return True on the frame the button is clicked.
 inline bool trailing_add_tab_button(const char *tooltip) {
   const bool clicked=ImGui::TabItemButton("+",ImGuiTabItemFlags_Trailing);
   if(clicked) ImGui::SetItemTooltip("%s",tooltip);
   return clicked;
 }
+/// @brief Paints the hover or selection background of a row that the caller draws itself.
+///
+/// Call before drawing the row's items, at the row's start; nothing is drawn when the row is neither hovered nor
+/// selected.
+/// @param selected Paint the selection colour when not hovered.
+/// @param height Row height in pixels.
 inline void selectable_row_background(bool selected,float height) {
   const ImVec2 min=ImGui::GetCursorScreenPos();
   const float content_right=ImGui::GetWindowPos().x+ImGui::GetWindowContentRegionMax().x;
@@ -175,9 +205,19 @@ inline void selectable_row_background(bool selected,float height) {
   const auto color=ImGui::GetColorU32(hovered?ImGuiCol_HeaderHovered:ImGuiCol_Header);
   ImGui::GetWindowDrawList()->AddRectFilled(min,max,color,ImGui::GetStyle().FrameRounding);
 }
+/// @brief Tree node row with a literal label (no printf formatting of the label).
+/// @param id ImGui ID of the node.
+/// @param label Text shown.
+/// @param flags ImGui tree node flags.
+/// @return True while the node is open; then call ImGui::TreePop() unless NoTreePushOnOpen is set.
 inline bool disclosure_tree_row(const char *id,std::string_view label,ImGuiTreeNodeFlags flags) {
   return ImGui::TreeNodeEx(id,flags,"%.*s",static_cast<int>(label.size()),label.data());
 }
+/// @brief Tree node drawn as a section separator: a line with the label set into it.
+/// @param id ImGui ID of the node.
+/// @param label Text set into the line.
+/// @param flags ImGui tree node flags.
+/// @return True while the node is open; then call ImGui::TreePop() unless NoTreePushOnOpen is set.
 inline bool disclosure_separator_row(const char *id,std::string_view label,ImGuiTreeNodeFlags flags) {
   const bool open=ImGui::TreeNodeEx(id,flags,"");
   const ImVec2 min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();

@@ -1,4 +1,6 @@
 #include "ui_screen.hpp"
+#include "../../tests/support/allocation_guard.hpp"
+#include "../../tests/support/check.hpp"
 #include "world_ui_panel.hpp"
 #include "project_assets.hpp"
 #include "sprite_render.hpp"
@@ -13,29 +15,11 @@
 #include <string>
 #include <vector>
 
-namespace {
-  size_t allocations = 0;
-}
-
-void *operator new(size_t size) {
-  ++allocations;
-  if(auto *memory = std::malloc(size ? size : 1)) return memory;
-  throw std::bad_alloc();
-}
-void *operator new[](size_t size) { return ::operator new(size); }
-void operator delete(void *memory) noexcept { std::free(memory); }
-void operator delete[](void *memory) noexcept { std::free(memory); }
-void operator delete(void *memory, size_t) noexcept { std::free(memory); }
-void operator delete[](void *memory, size_t) noexcept { std::free(memory); }
 
 namespace {
   using Json = nlohmann::json;
   namespace fs = std::filesystem;
-  [[noreturn]] void fail(const char *expression, int line) {
-    std::fprintf(stderr, "ui_screen_test.cpp:%d: assertion failed: %s\n", line, expression);
-    std::exit(EXIT_FAILURE);
-  }
-  #define CHECK(expression) do { if(!(expression)) fail(#expression, __LINE__); } while(false)
+  using test_support::allocations;
 
   Json button(const char *id, int x, int y, int w = 8, int h = 8) {
     return {{"id",id},{"kind","button"},{"x",x},{"y",y},{"w",w},{"h",h}};
@@ -256,7 +240,8 @@ namespace {
     CHECK(pixels[0] == 0 && pixels[3] == 255 && pixels[4] == 255 && pixels[7] == 128);
   }
 
-  void world_panel_alpha_assets_and_cached_storage() {
+  // Panels composite straight alpha, pad to a power of two and keep their texture when a load fails.
+  void world_panel_composites_alpha_and_failed_loads_keep_the_texture() {
     Project project;
     auto opaque = button("black",1,1,5,5);
     opaque["kind"] = "panel";
@@ -268,11 +253,6 @@ namespace {
     blue["kind"] = "panel";
     blue["style"] = {{"fill",{0,0,255,128}},{"border",{0,0,0,0}}};
     project.json("assets/alpha.ui.json",layout({opaque,red,blue},13,9));
-    auto a = button("a",1,1), b = button("b",16,1);
-    a["text"] = "wrapped text";
-    a["wrap"] = true;
-    b["text"] = "B";
-    project.json("assets/buttons.ui.json",layout({a,b}));
     sdk::ProjectAssets assets(project.root);
     sdk::WorldUiPanel panel;
     CHECK(panel.width() == 0 && panel.texture().pixels.empty());
@@ -294,7 +274,18 @@ namespace {
     project.json("assets/oversized.ui.json",layout({},2049,1));
     CHECK(!panel.load(assets,"assets/oversized.ui.json"));
     CHECK(panel.width() == 13);
+  }
 
+  // Pointer and focus changes re-rasterize into the panel's existing storage.
+  void world_panel_redraws_into_cached_storage() {
+    Project project;
+    auto a = button("a",1,1), b = button("b",16,1);
+    a["text"] = "wrapped text";
+    a["wrap"] = true;
+    b["text"] = "B";
+    project.json("assets/buttons.ui.json",layout({a,b}));
+    sdk::ProjectAssets assets(project.root);
+    sdk::WorldUiPanel panel;
     CHECK(panel.load(assets,"assets/buttons.ui.json"));
     const auto *colors = panel.texture().pixels.data();
     const auto *alpha = panel.texture().alpha.data();
@@ -318,6 +309,7 @@ namespace {
     CHECK(panel.texture().pixels.capacity() == color_capacity && panel.texture().alpha.capacity() == alpha_capacity);
     CHECK(assets.stats().read_count == reads); // No per-pointer file reads or decodes.
   }
+
   void stationary_pointer_preserves_controller_focus() {
     sdk::UiScreen screen;CHECK(screen.load(layout({button("a",0,0),button("b",16,0)}),{}));
     screen.pointer(1,1,false);CHECK(screen.focused_id()=="a");
@@ -394,7 +386,8 @@ int main() {
   navigation_focus_and_transactional_reload();
   centered_draw_preserves_destination_state();
   shared_rgba_source_over();
-  world_panel_alpha_assets_and_cached_storage();
+  world_panel_composites_alpha_and_failed_loads_keep_the_texture();
+  world_panel_redraws_into_cached_storage();
   stationary_pointer_preserves_controller_focus();
   sprite_bottom_crop_preserves_pixels_and_placement();
   std::puts("UiScreen and WorldUiPanel behavior passed.");

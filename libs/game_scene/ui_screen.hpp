@@ -12,13 +12,17 @@ namespace blit { struct Surface; }
 namespace sdk {
   class GameScene;
 
+  /// @brief What a UiScreen did with pointer or navigation input.
   struct UiPointerResult {
+    /// @brief Activated button ID, or empty; valid until the next successful load or destruction.
     std::string_view activated{};
+    /// @brief Focus or the pressed state changed, so the layout should be redrawn.
     bool changed = false;
+    /// @brief A press on a button is in progress; the game should ignore the pointer.
     bool captured = false;
   };
 
-  /// A screen-space layout. The game owns screen activation and action mapping.
+  /// @brief A screen-space layout. The game owns screen activation and action mapping.
   class UiScreen {
   public:
     UiScreen();
@@ -43,14 +47,25 @@ namespace sdk {
     /// @brief Reason for the most recent failed load.
     /// @return The message; empty after a successful load.
     const std::string &last_error() const { return last_error_; }
+    /// @brief The layout's width.
+    /// @return Pixels, or 0 before a successful load.
     uint16_t canvas_width() const;
+    /// @brief The layout's height.
+    /// @return Pixels, or 0 before a successful load.
     uint16_t canvas_height() const;
+    /// @brief Return focus to the layout's initial button and cancel any press in progress.
     void reset_focus();
+    /// @brief The focused button.
+    /// @return Its ID, or empty when nothing is focused; valid until the next successful load.
     std::string_view focused_id() const;
 
-    /// Pointer coordinates are layout pixels, not centered destination coordinates.
+    /// @brief Pointer coordinates are layout pixels, not centered destination coordinates.
     /// A captured press activates only on its first release over the same button.
     /// Leaving the button while held cancels activation, even after re-entering.
+    /// @param x Pointer x in layout pixels.
+    /// @param y Pointer y in layout pixels.
+    /// @param down true while the button is held.
+    /// @return The activated ID, if any, and whether focus or capture changed.
     UiPointerResult pointer(int x, int y, bool down);
     /// @brief Move focus and accept with pressed edges.
     /// The sign of dx/dy selects a direction; horizontal wins if both are set.
@@ -62,7 +77,8 @@ namespace sdk {
     ///   and whether focus changed.
     UiPointerResult navigate(int dx, int dy, bool accept);
 
-    /// Draw the centered, unscaled layout inside the destination's bounds and clip.
+    /// @brief Draw the centered, unscaled layout inside the destination's bounds and clip.
+    /// @param surface The surface to draw on.
     void draw(blit::Surface &surface) const;
 
   private:
