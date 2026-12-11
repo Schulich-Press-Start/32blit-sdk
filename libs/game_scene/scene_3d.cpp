@@ -147,7 +147,8 @@ BLIT3D_VARIANT_BEGIN
       const SceneRuntime *runtime = nullptr;
       std::shared_ptr<CpuResources> cpu;
       std::vector<Object3D> objects;
-      std::vector<Entity> entities; // Sorted stable handles, not component pointers.
+      // Sorted stable handles, not component pointers.
+      std::vector<Entity> entities;
       // Owners also retain unplaced-prefab resources until this scene is retired.
       std::vector<std::shared_ptr<GpuMesh>> meshes;
       std::vector<std::shared_ptr<GpuTexture>> textures;
@@ -1519,7 +1520,8 @@ BLIT3D_VARIANT_BEGIN
          !state.physics->rope_node(object.rope_handle,draw.segment+1,b,failure)) {error=Error3D::InvalidHandle;return false;}
       const Vec3D delta{b.position.x-a.position.x,b.position.y-a.position.y,b.position.z-a.position.z};
       const float length=std::hypot(delta.x,delta.y,delta.z);
-      if(length<=.000001f) continue; // A collapsed segment has no visible volume.
+      // A collapsed segment has no visible volume.
+      if(length<=.000001f) continue;
       const Vec3D y{delta.x/length,delta.y/length,delta.z/length};
       const Vec3D reference=std::fabs(y.y)<.9f?Vec3D{0,1,0}:Vec3D{1,0,0};
       Vec3D x{reference.y*y.z-reference.z*y.y,reference.z*y.x-reference.x*y.z,reference.x*y.y-reference.y*y.x};

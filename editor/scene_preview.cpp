@@ -17,7 +17,8 @@ namespace editor {
   namespace {
     struct SceneFiles {
       const fs::path &root;
-      std::deque<std::string> contents; // The parser borrows each file until parsing completes.
+      // The parser borrows each file until parsing completes.
+      std::deque<std::string> contents;
       std::vector<std::pair<std::string, std::string>> originals;
 
       static bool read(void *context, std::string_view path, std::string_view &text) {

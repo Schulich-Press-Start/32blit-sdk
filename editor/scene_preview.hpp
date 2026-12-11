@@ -366,7 +366,8 @@ namespace editor {
     bool snap_ = false;
     int grid_size_ = 8;
 
-    nlohmann::json registry_; // Owns the names borrowed by the reflection records.
+    // Owns the names borrowed by the reflection records.
+    nlohmann::json registry_;
     std::vector<std::string> collision_categories_;
     SceneMetadataTypes types_;
     SceneMetadataFields fields_;
@@ -378,8 +379,10 @@ namespace editor {
     uint64_t rename_epoch_ = 0, next_rename_epoch_ = 0;
 #endif
     sdk::SceneDocument scene_{{}};
-    std::string path_, error_, notice_, original_, object_key_, base_key_; // notice_ holds the latest error.
-    double saved_notice_until_ = 0; // ImGui time at which the save confirmation stops showing.
+    // notice_ holds the latest error.
+    std::string path_, error_, notice_, original_, object_key_, base_key_;
+    // ImGui time at which the save confirmation stops showing.
+    double saved_notice_until_ = 0;
     struct InitialField {
       std::optional<std::string> default_value;
       std::string value;
@@ -442,9 +445,11 @@ namespace editor {
     struct EffectAsset {
       sdk::detail::VfxDescriptor effect;
       std::map<std::string, EffectArt, std::less<>> arts;
-      std::vector<const EffectArt *> layer_art; // Null for disc layers.
+      // Null for disc layers.
+      std::vector<const EffectArt *> layer_art;
       std::vector<const sdk::detail::VfxAnimation *> clips;
-      std::vector<std::pair<std::string, DoorSourceStamp>> sources; // Every file the last load read.
+      // Every file the last load read.
+      std::vector<std::pair<std::string, DoorSourceStamp>> sources;
       std::string error;
       double next_check = 0;
       uint64_t generation = 0;
@@ -461,9 +466,11 @@ namespace editor {
       uint64_t generation = 0;
       uint32_t seed = 1;
       double start = 0;
-      uint64_t frame = UINT64_MAX; // Effect frame of the last seek.
+      // Effect frame of the last seek.
+      uint64_t frame = UINT64_MAX;
       blit::Vec2 origin;
-      bool particles_in_view = false; // At the last seek, a sprite layer or particle lay in the view.
+      // At the last seek, a sprite layer or particle lay in the view.
+      bool particles_in_view = false;
       VfxPlayback playback;
     };
     // Zoomed in, consecutive effects draw at world resolution into this scratch, exactly like the runtime, and the
@@ -472,13 +479,16 @@ namespace editor {
     std::unique_ptr<blit::Surface> effect_surface_;
     blit::Rect effect_dirty_{};
     std::vector<EffectPlayer> effect_players_;
-    double effect_clock_ = 0, effect_wall_ = -1; // Viewport clock in ms, and the ImGui time it last advanced.
-    int effects_frame_ = -2; // Last frame that showed a playing effect, for animating().
+    // Viewport clock in ms, and the ImGui time it last advanced.
+    double effect_clock_ = 0, effect_wall_ = -1;
+    // Last frame that showed a playing effect, for animating().
+    int effects_frame_ = -2;
     bool play_effects_ = true;
     struct Marker {
       uint32_t object; float x, y; sdk::Sprite sprite{}; ImVec2 canvas_pos{}; bool sprite_drawn = false;
       sdk::ParticleEmitter2D emitter{}; sdk::Vfx2D vfx{};
-      uint32_t effect_player[2] = {UINT32_MAX, UINT32_MAX}; // effect_players_ for the emitter, then the Vfx2D.
+      // effect_players_ for the emitter, then the Vfx2D.
+      uint32_t effect_player[2] = {UINT32_MAX, UINT32_MAX};
     };
     std::vector<Marker> markers_;
     struct WorldDraw {
@@ -491,7 +501,8 @@ namespace editor {
       blit::Rect source{};
       bool flip=false;
       const EffectPlayer *effect=nullptr;
-      uint8_t part=0; // Within one entity: sprite, then particle emitter, then Vfx2D, like the runtime.
+      // Within one entity: sprite, then particle emitter, then Vfx2D, like the runtime.
+      uint8_t part=0;
     };
     std::vector<WorldDraw> world_draw_;
     uint32_t selected_ = sdk::scene_end, dragging_ = sdk::scene_end;

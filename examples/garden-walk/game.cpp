@@ -85,7 +85,8 @@ namespace {
   bool ready = false;
   constexpr int width = 320;
   constexpr int height = 240;
-  constexpr auto door_mask = sdk::collision_bit(1); // Door in blit-project.json.
+  // Door in blit-project.json.
+  constexpr auto door_mask = sdk::collision_bit(1);
 
   // Runs after every load: snap the player to its tile and take a fresh door baseline,
   // so arriving inside a door does not send the player straight back.
@@ -246,7 +247,8 @@ void render(uint32_t time) {
   screen.pen = Pen(18, 30, 37);
   screen.clear();
   if (!ready) {
-    game.draw(time); // Preserve the startup diagnostic on failed scene loads.
+    // Preserve the startup diagnostic on failed scene loads.
+    game.draw(time);
     return;
   }
   Point origin;
