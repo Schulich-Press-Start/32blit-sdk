@@ -11,31 +11,44 @@
 namespace sdk {
   /// @brief One import message, tied to a source file and line where possible.
   struct ModelImportDiagnostic {
+    /// @brief Source or output file the message is about.
     std::filesystem::path file;
-    size_t line = 0; // Zero identifies a filesystem/descriptor diagnostic.
+    size_t line = 0; ///< 1-based source line; zero identifies a filesystem/descriptor diagnostic.
+    /// @brief Human-readable explanation.
     std::string message;
   };
 
   /// @brief Outcome of import_model() or reimport_model().
   struct ModelImportResult {
+    /// @brief True when every output was published.
     bool success = false;
+    /// @brief Project-relative .mesh.json written.
     std::string mesh_path;
+    /// @brief Project-relative signed sidecar that records the import for reimport_model().
     std::string provenance_path;
-    std::vector<std::string> related_files; // Project-relative materials, textures and editable sources.
+    std::vector<std::string> related_files; ///< Project-relative materials, textures and editable sources.
+    /// @brief Errors on failure, plus warnings such as skipped skins or animation.
     std::vector<ModelImportDiagnostic> diagnostics;
+    /// @brief Same as success.
     explicit operator bool() const noexcept { return success; }
   };
 
-  enum class ModelImportCheckpoint { ParentsPinned, FilePublished };
+  /// @brief Points in an import transaction where ModelImportOptions::checkpoint is called.
+  enum class ModelImportCheckpoint {
+    ParentsPinned, ///< Every destination parent directory is pinned; nothing is published yet.
+    FilePublished  ///< One output file was just published.
+  };
+  /// @brief Settings for import_model() and reimport_model().
   struct ModelImportOptions {
-    // Empty selects LOCALAPPDATA/32blit-sdk/obj-import on Windows, or
-    // XDG_STATE_HOME/32blit-sdk/obj-import (HOME/.local/state fallback) on POSIX.
-    // The key directory is user-private (Windows ACL / POSIX mode 0700).
-    // An override must be separate from the project, never shipped with it.
+    /// @brief Directory for the per-user signing key and import state.
+    /// Empty selects LOCALAPPDATA/32blit-sdk/obj-import on Windows, or
+    /// XDG_STATE_HOME/32blit-sdk/obj-import (HOME/.local/state fallback) on POSIX.
+    /// The key directory is user-private (Windows ACL / POSIX mode 0700).
+    /// An override must be separate from the project, never shipped with it.
     std::filesystem::path trusted_state_directory;
-    // Called with all destination parents pinned, then after each publication.
-    // Exceptions abort and roll back the transaction; callbacks must not move
-    // importer recovery directories. Leave empty for ordinary editor imports.
+    /// @brief Test hook called with all destination parents pinned, then after each publication.
+    /// Exceptions abort and roll back the transaction; callbacks must not move
+    /// importer recovery directories. Leave empty for ordinary editor imports.
     std::function<void(ModelImportCheckpoint, std::string_view)> checkpoint;
   };
 

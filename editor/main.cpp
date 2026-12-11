@@ -673,7 +673,7 @@ namespace editor {
       ScenePreview *file_target(bool &map) const {
         auto *scene = scene_context();
         if(!scene) return nullptr;
-        switch(workspace_.focused_panel()) {
+        switch(workspace_.edit_panel()) {
           case Workspace::LayersPanel: map = true; return scene;
           case Workspace::SceneViewportPanel: map = scene->map_only() || scene->paint_mode(); return scene;
           case Workspace::EntitiesPanel:
@@ -849,28 +849,47 @@ namespace editor {
         bool show_attach = false;
 #endif
         bool exit = false;
+        // Save, Revert, Undo and Redo act on the panel the user last worked in (Workspace::edit_panel()); the menu
+        // items name the file they change.
+        const auto panel = workspace_.edit_panel();
         bool map = false;
         auto *target = file_target(map);
-        const bool tileset = workspace_.focused_panel() == Workspace::TilesetsPanel && !tilesets_.active_path().empty();
-        const bool sprite = workspace_.focused_panel() == Workspace::SpritesPanel && !sprites_.active_path().empty();
-        const bool ui = workspace_.focused_panel() == Workspace::UiPanel;
-        const bool audio = workspace_.focused_panel() == Workspace::AudioPanel;
-        const bool input = workspace_.focused_panel() == Workspace::InputPanel;
-        const bool vfx = workspace_.focused_panel() == Workspace::VfxPanel;
-        const bool read_only = workspace_.focused_panel() == Workspace::ImagesPanel || workspace_.focused_panel() == Workspace::FontsPanel;
-#ifndef __EMSCRIPTEN__
-        const bool mesh_preview = workspace_.focused_panel() == Workspace::MeshesPanel;
-#else
-        constexpr bool mesh_preview = false;
-#endif
-        const bool document = ui || audio || vfx || input || workspace_.focused_panel() == Workspace::DocumentPanel;
+        const bool tileset = panel == Workspace::TilesetsPanel && !tilesets_.active_path().empty();
+        const bool sprite = panel == Workspace::SpritesPanel && !sprites_.active_path().empty();
+        const bool ui = panel == Workspace::UiPanel;
+        const bool audio = panel == Workspace::AudioPanel;
+        const bool input = panel == Workspace::InputPanel;
+        const bool vfx = panel == Workspace::VfxPanel;
+        const bool document = ui || audio || vfx || input || panel == Workspace::DocumentPanel;
         const auto document_panel = vfx ? Documents::Vfx : audio ? Documents::Audio : ui ? Documents::UI :
           input ? Documents::Input : Documents::Text;
+        // A viewport tab saves both of its files: the scene and the map it paints, whichever have unsaved edits.
+        const bool save_scene = target && !target->map_only() && target->dirty(false);
+        const bool save_map = target && target->dirty(true);
         const bool can_save = document ? documents_.active_dirty(document_panel) : sprite ? sprites_.active_dirty() :
-          tileset ? tilesets_.active_dirty() : target && target->dirty(map);
+          tileset ? tilesets_.active_dirty() : save_scene || save_map;
         const bool can_save_all = has_unsaved_files();
         const bool can_undo=document?documents_.can_history(document_panel,false):sprite?sprites_.can_history(false):tileset?tilesets_.can_history(false):target && target->can_history(map,false);
         const bool can_redo=document?documents_.can_history(document_panel,true):sprite?sprites_.can_history(true):tileset?tilesets_.can_history(true):target && target->can_history(map,true);
+        // Menu labels keep the kind of file and add its name, for example "Save Scene (main.scene)"; the tooltip shows
+        // the project paths.
+        const auto file_name = [](const std::string &path) { return fs::u8path(path).filename().u8string(); };
+        const auto named = [&](std::string label, const std::string &path) {
+          return path.empty() ? label : label + " (" + file_name(path) + ')';
+        };
+        // The file Undo, Redo and Revert change.
+        const std::string edit_path = document ? documents_.active_path(document_panel) : sprite ? sprites_.active_path() :
+          tileset ? tilesets_.active_path() : target ? target->file_path(map) : std::string();
+        const char *edit_kind = vfx ? "Effect" : audio ? "Audio Cues" : ui ? "UI Layout" : input ? "Input Bindings" :
+          document ? "Document" : sprite ? "Sprite" : tileset ? "Tileset" : map ? "Map" : "Scene";
+        std::string save_label, save_paths;
+        if(save_scene && save_map) {
+          save_paths = target->file_path(false) + '\n' + target->file_path(true);
+          save_label = "Save Scene and Map (" + file_name(target->file_path(false)) + ", " + file_name(target->file_path(true)) + ')';
+        } else {
+          save_paths = save_scene ? target->file_path(false) : save_map ? target->file_path(true) : edit_path;
+          save_label = named(std::string("Save ") + (save_scene ? "Scene" : save_map ? "Map" : edit_kind), save_paths);
+        }
         bool save = false, save_all = false, revert = false, undo = false, redo = false;
 #ifndef __EMSCRIPTEN__
         bool undo_rename = false, redo_rename = false;
@@ -912,12 +931,14 @@ namespace editor {
               ImGui::EndMenu();
             }
             if(ImGui::MenuItem("Open File...", nullptr, false, project_.loaded())) documents_.request_open();
-            const char *save_label = vfx ? "Save Effect" : audio ? "Save Audio Cues" : ui ? "Save UI Layout" : input ? "Save Input Bindings" :
-              document ? "Save Document" : sprite ? "Save Sprite" : tileset ? "Save Tileset" : map ? "Save Map" : "Save Scene";
-            if(!read_only && !mesh_preview) save = ImGui::MenuItem(save_label, "Ctrl+S", false, can_save);
-            if(target && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Save target: %s%s",target->file_path(map).c_str(),target->pending_drafts()?" · Resolve unapplied inspector edits first":"");
+            save = ImGui::MenuItem(save_label.c_str(), "Ctrl+S", false, can_save);
+            if(!save_paths.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+              ImGui::SetTooltip("%s%s", save_paths.c_str(), target && target->pending_drafts() ? "\nResolve unapplied inspector edits first." : "");
             save_all = ImGui::MenuItem("Save All", "Ctrl+Shift+S", false, can_save_all);
-            if(!document && !read_only) revert = ImGui::MenuItem(sprite ? "Revert Sprite..." : tileset ? "Revert Tileset..." : map ? "Revert Map..." : "Revert Scene...", nullptr, false, can_save);
+            if(!document) {
+              const bool can_revert = sprite ? sprites_.active_dirty() : tileset ? tilesets_.active_dirty() : target && target->dirty(map);
+              revert = ImGui::MenuItem((named(std::string("Revert ") + edit_kind, edit_path) + "...").c_str(), nullptr, false, can_revert);
+            }
             bool can_change_rendering = project_.loaded() && !can_save_all;
 #ifndef __EMSCRIPTEN__
             can_change_rendering = can_change_rendering && can_start;
@@ -988,13 +1009,9 @@ namespace editor {
             ImGui::EndMenu();
           }
           if(ImGui::BeginMenu("Edit")) {
-            // Name the edit the focused panel will undo, so the label matches what Ctrl+Z changes.
-            const char *edit_kind = vfx ? "Effect" : document ? "Document" : sprite ? "Sprite" : tileset ? "Tileset" : map ? "Map" : "Scene";
-            char undo_label[32], redo_label[32];
-            std::snprintf(undo_label, sizeof(undo_label), "Undo %s Edit", edit_kind);
-            std::snprintf(redo_label, sizeof(redo_label), "Redo %s Edit", edit_kind);
-            undo = ImGui::MenuItem(undo_label, "Ctrl+Z", false, can_undo);
-            redo = ImGui::MenuItem(redo_label, "Ctrl+Shift+Z", false, can_redo);
+            // Name the file Ctrl+Z changes.
+            undo = ImGui::MenuItem(named(std::string("Undo ") + edit_kind + " Edit", edit_path).c_str(), "Ctrl+Z", false, can_undo);
+            redo = ImGui::MenuItem(named(std::string("Redo ") + edit_kind + " Edit", edit_path).c_str(), "Ctrl+Y", false, can_redo);
 #ifndef __EMSCRIPTEN__
             ImGui::Separator();
             undo_rename = ImGui::MenuItem("Undo Project Rename", nullptr, false, can_project_history(false));
@@ -1108,7 +1125,8 @@ namespace editor {
           if(can_save) save |= ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, global);
           if(!ImGui::GetIO().WantTextInput) {
             if(can_undo) undo |= ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, global);
-            if(can_redo) redo |= ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, global);
+            if(can_redo) redo |= ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, global) ||
+                                 ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, global);
           }
         }
         if(save_all) save_all_files();
@@ -1118,7 +1136,10 @@ namespace editor {
           else if(tileset) {
             tilesets_.save(false);
             invalidate_maps();
-          } else target->save_file(project_, map);
+          } else {
+            if(save_scene) target->save_file(project_, false);
+            if(save_map) target->save_file(project_, true);
+          }
         }
         if(undo || redo) {
           if(document) documents_.history(document_panel,redo);
@@ -1899,8 +1920,14 @@ namespace editor {
       }
 #endif
       // Keep drawing every frame for one second after input, so ImGui's hover fades, tooltips and inertial scrolling
-      // finish without needing further events.
+      // finish without needing further events. The second starts when the frame that handled the input ends, so an
+      // action that takes long (saving, importing, opening a large scene) still gets its follow-up frames.
       Uint64 redraw_until = SDL_GetTicks64() + 1000;
+      // ImGui shows a change one or two frames after it happens: new popups and auto-sized windows are measured hidden
+      // on their first frame, and new tabs are selected on the next. Every frame drawn for a reason other than this
+      // count is followed by this many more, or the window would show a half-updated frame until the next event.
+      constexpr int settle_frames = 2;
+      int settling = settle_frames;
       SDL_RendererInfo renderer_info{};
       SDL_GetRendererInfo(renderer, &renderer_info);
       for(;;) {
@@ -1909,10 +1936,10 @@ namespace editor {
         const bool pending_input = GImGui->InputEventsQueue.Size != 0 || ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive();
         // Idle waits: 0 ms polls while redrawing; 16 ms (about one 60 Hz frame) while a process or bridge needs its
         // output read; otherwise 100 ms, which keeps the idle editor near 0% CPU and still reacts quickly to input.
-        const int wait = visible && (frame_start < redraw_until || editor->animate_preview() || pending_input)
+        const int wait = visible && (frame_start < redraw_until || settling > 0 || editor->animate_preview() || pending_input)
           ? 0 : editor->needs_poll() ? 16 : 100;
         SDL_Event event;
-        bool repaint = false;
+        bool repaint = false, user_input = false;
         for(bool pending = wait ? SDL_WaitEventTimeout(&event, wait) : SDL_PollEvent(&event);
             pending; pending = SDL_PollEvent(&event)) {
           if(event.type == SDL_QUIT || (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE))
@@ -1922,8 +1949,7 @@ namespace editor {
           if(event.type == SDL_RENDER_DEVICE_RESET) dpi.reset();
 #endif
           repaint |= input || event.type == SDL_RENDER_TARGETS_RESET || event.type == SDL_RENDER_DEVICE_RESET;
-          if(input && (event.type != SDL_WINDOWEVENT || event.window.event != SDL_WINDOWEVENT_EXPOSED))
-            redraw_until = SDL_GetTicks64() + 1000;
+          user_input |= input && (event.type != SDL_WINDOWEVENT || event.window.event != SDL_WINDOWEVENT_EXPOSED);
         }
         const bool polling = editor->needs_poll();
         editor->tick();
@@ -1933,6 +1959,10 @@ namespace editor {
         dpi.refresh();
 #endif
         if(!render_frame(renderer, *editor, appearance)) return 0;
+        if(user_input) redraw_until = SDL_GetTicks64() + 1000;
+        // A background change (a game reply, a finished build or import) draws one frame while polling; settle after
+        // the last one too. While polling continues, its own 16 ms frames keep the window current.
+        settling = repaint || (polling && !editor->needs_poll()) ? settle_frames : std::max(0, settling - 1);
 #ifdef _WIN32
         dpi.release_build_data();
 #endif

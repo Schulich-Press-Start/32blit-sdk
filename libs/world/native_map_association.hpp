@@ -7,9 +7,17 @@
 #include <string_view>
 
 namespace sdk {
-  // Resolve only native associations from a scene catalogue already parsed by
-  // the shared scene reader. ReadText may return a string or a borrowed view;
-  // its result is consumed before the next callback. No Tiled parser is involved.
+  /// @brief Find the native .map a parsed scene uses.
+  /// The root's `# blit-map` marker wins, then a .map with the root's base name, then the single map
+  /// of its included scenes. Resolves only native associations from a scene catalogue already parsed by
+  /// the shared scene reader; no Tiled parser is involved.
+  /// @param document The parsed scene or snapshot.
+  /// @param read_text Called as read_text(path) for a scene's text; may return a string or a borrowed
+  ///   view, consumed before the next callback.
+  /// @param exists Called as exists(path); true when the project file exists.
+  /// @return The project-relative map path, or empty when the scene has no map.
+  /// @throws std::invalid_argument for an unsafe or missing marker path, or included scenes naming
+  ///   different maps.
   template<class ReadText, class Exists>
   std::string native_scene_map(const SceneDocument &document, ReadText &&read_text, Exists &&exists) {
     const auto select = [&](std::string_view scene) {

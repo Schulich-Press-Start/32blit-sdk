@@ -88,6 +88,28 @@ namespace sdk {
     uint32_t line, next = scene_end;
   };
   static_assert(sizeof(SceneField::value) >= path_field_size, "scene field text must fit a Path");
+  /** @var SceneLimits::components
+      @brief Most component records in one document. */
+  /** @var SceneLimits::fields
+      @brief Most field records in one document. */
+  /** @var SceneLimits::sources
+      @brief Most scene files in one document: the root plus its includes. */
+  /** @var SceneObject::base
+      @brief Prefab key the entity inherits from in a scene, or the binding key in a snapshot; empty for none. */
+  /** @var SceneObject::name
+      @brief Runtime Name of the entity; empty for prefabs. */
+  /** @var SceneObject::line
+      @brief 1-based line of the object's header in its source file. */
+  /** @var SceneObject::first_component
+      @brief Index of the first SceneComponent record, or scene_end for none. */
+  /** @var SceneObject::group
+      @brief Interned authoring folder path (see SceneDocument::entity_group), or scene_end; no runtime effect. */
+  /** @var SceneComponent::first_field
+      @brief Index of the first SceneField record, or scene_end for none. */
+  /** @var SceneComponent::next
+      @brief Index of the object's next component record, or scene_end. */
+  /** @var SceneField::next
+      @brief Index of the component's next field record, or scene_end. */
 
   /// @brief An authored scene or snapshot held as records, for reading, editing and writing back.
   /// Budgets cap reading and editing. With SceneLimits::reserve they are reserved at

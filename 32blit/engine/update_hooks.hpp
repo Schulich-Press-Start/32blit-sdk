@@ -23,6 +23,8 @@ namespace blit {
     uint32_t generation = 0;
     /// @brief Index of the slot, below max_update_observers.
     uint8_t slot = 0;
+    /// @brief Test whether the handle names an observer.
+    /// @return false for an empty handle.
     explicit operator bool() const noexcept { return generation != 0; }
   };
 

@@ -23,24 +23,52 @@ BLIT3D_VARIANT_BEGIN
 const char* error_text(Error3D error) noexcept;
 BLIT3D_VARIANT_END
 /// @brief A point or direction in world units; right-handed, y up.
-struct Vec3D { float x=0, y=0, z=0; };
+struct Vec3D {
+  /// @brief X component.
+  float x=0;
+  /// @brief Y component; positive y is up.
+  float y=0;
+  /// @brief Z component.
+  float z=0;
+};
 /// @brief 8-bit RGB colour.
-struct Color3D { uint8_t r=255, g=255, b=255; };
+struct Color3D {
+  /// @brief Red, 0 to 255.
+  uint8_t r=255;
+  /// @brief Green, 0 to 255.
+  uint8_t g=255;
+  /// @brief Blue, 0 to 255.
+  uint8_t b=255;
+};
 /// @brief A pose: translate, then rotate by a unit quaternion (x, y, z, w), then scale.
 struct Transform3DValue {
   /// @brief Position in world units.
   Vec3D position{};
-  /// @brief Rotation quaternion, stored x, y, z, w; normalised on use.
-  float rotation_x=0, rotation_y=0, rotation_z=0, rotation_w=1;
+  /// @brief Quaternion x component.
+  float rotation_x=0;
+  /// @brief Quaternion y component.
+  float rotation_y=0;
+  /// @brief Quaternion z component.
+  float rotation_z=0;
+  /// @brief Quaternion w component; the default (0, 0, 0, 1) is no rotation. Normalised on use.
+  float rotation_w=1;
   /// @brief Scale on each local axis.
   Vec3D scale{1,1,1};
 };
 /// @brief A look-at perspective camera.
 struct Camera3DValue {
-  /// @brief Eye position, the point looked at, and the up direction, in world units.
-  Vec3D position{0,0,-5}, target{0,0,0}, up{0,1,0};
-  /// @brief Vertical field of view in degrees, and the near and far clip distances in world units.
-  float fov_degrees=60, near_plane=0.1f, far_plane=100;
+  /// @brief Eye position in world units.
+  Vec3D position{0,0,-5};
+  /// @brief Point looked at.
+  Vec3D target{0,0,0};
+  /// @brief Up direction.
+  Vec3D up{0,1,0};
+  /// @brief Vertical field of view in degrees.
+  float fov_degrees=60;
+  /// @brief Near clip distance in world units.
+  float near_plane=0.1f;
+  /// @brief Far clip distance in world units.
+  float far_plane=100;
   /// @brief Zero uses the compiled render aspect. A positive finite override changes
   /// projection/culling, never output size; scale the image to that display aspect.
   /// Values with an unrepresentable projection/frustum return InvalidCamera.
@@ -51,17 +79,23 @@ struct Camera3DValue {
 struct DirectionalShadow3DValue {
   /// @brief Draw shadows for instances with set_cast_shadows(true).
   bool enabled=false;
-  /// @brief Height of the ground receiver in world units, and shadow opacity from 0 to 1.
-  float plane_y=0, opacity=.3f;
+  /// @brief Height of the ground receiver in world units.
+  float plane_y=0;
+  /// @brief Shadow opacity from 0 to 1.
+  float opacity=.3f;
   /// @brief Shadow colour.
   Color3D color{0,0,0};
 };
 /// @brief One mesh vertex.
 struct Vertex3D {
-  /// @brief Position in model units and the vertex normal.
-  Vec3D position{}, normal{0,1,0};
-  /// @brief Texture coordinates; 0 to 1 covers the texture once.
-  float u=0, v=0;
+  /// @brief Position in model units.
+  Vec3D position{};
+  /// @brief Vertex normal, used by Gouraud lighting.
+  Vec3D normal{0,1,0};
+  /// @brief Horizontal texture coordinate; 0 to 1 covers the texture once.
+  float u=0;
+  /// @brief Vertical texture coordinate.
+  float v=0;
 };
 /// @brief Borrowed mesh data for create_mesh; copied during creation.
 struct Mesh3DView {
@@ -81,8 +115,10 @@ struct Mesh3DView {
 struct Texture3DView {
   /// @brief SDK RGB565: red-low, blue-high.
   const uint16_t* pixels=nullptr;
-  /// @brief Size in pixels; powers of two.
-  uint16_t width=0, height=0;
+  /// @brief Width in pixels; a power of two.
+  uint16_t width=0;
+  /// @brief Height in pixels; a power of two.
+  uint16_t height=0;
   /// @brief Billboard 8-bit coverage; null is opaque, including black. Meshes remain opaque.
   const uint8_t* alpha=nullptr;
 };
@@ -95,16 +131,37 @@ struct Handle3D {
   uint32_t generation=0;
   /// @brief Slot index inside the renderer.
   uint16_t slot=0;
+  /// @brief true for a non-empty handle (it may still be stale).
   explicit operator bool() const noexcept { return owner!=0 && generation!=0; }
 };
 /// @brief A mesh created by Renderer3D::create_mesh.
-struct Mesh3D { Handle3D value{}; explicit operator bool() const noexcept { return bool(value); } };
+struct Mesh3D {
+  /// @brief The underlying handle.
+  Handle3D value{};
+  /// @brief true for a non-empty handle.
+  explicit operator bool() const noexcept { return bool(value); }
+};
 /// @brief A texture created by Renderer3D::create_texture.
-struct Texture3D { Handle3D value{}; explicit operator bool() const noexcept { return bool(value); } };
+struct Texture3D {
+  /// @brief The underlying handle.
+  Handle3D value{};
+  /// @brief true for a non-empty handle.
+  explicit operator bool() const noexcept { return bool(value); }
+};
 /// @brief A placed mesh created by Renderer3D::create_instance.
-struct Instance3D { Handle3D value{}; explicit operator bool() const noexcept { return bool(value); } };
+struct Instance3D {
+  /// @brief The underlying handle.
+  Handle3D value{};
+  /// @brief true for a non-empty handle.
+  explicit operator bool() const noexcept { return bool(value); }
+};
 /// @brief A camera-facing quad created by Renderer3D::create_billboard.
-struct Billboard3D { Handle3D value{}; explicit operator bool() const noexcept { return bool(value); } };
+struct Billboard3D {
+  /// @brief The underlying handle.
+  Handle3D value{};
+  /// @brief true for a non-empty handle.
+  explicit operator bool() const noexcept { return bool(value); }
+};
 /// @brief Mesh shading: none, one normal per face, or per-vertex lighting interpolated across the face.
 enum class LightingMode3D : uint32_t { Unlit=0, Flat=1, Gouraud=2 };
 /// @brief Perspective-correct texturing, or cheaper affine texturing that warps on large near faces.
@@ -130,18 +187,36 @@ enum class BillboardBlend3D : uint32_t { Cutout=0, Alpha=1 };
 struct Billboard3DValue {
   /// @brief How it turns toward the camera.
   BillboardMode3D mode=BillboardMode3D::AxialY;
-  /// @brief Size in world units, and the pivot as a fraction of the size (0.5, 0 is bottom centre).
-  float width=1, height=1, pivot_x=.5f, pivot_y=0;
-  /// @brief Texture rectangle in pixels; a zero width or height uses the whole texture.
-  uint16_t source_x=0, source_y=0, source_width=0, source_height=0;
+  /// @brief Width in world units.
+  float width=1;
+  /// @brief Height in world units.
+  float height=1;
+  /// @brief Horizontal pivot as a fraction of the width; 0.5 is the centre.
+  float pivot_x=.5f;
+  /// @brief Vertical pivot as a fraction of the height; 0 is the bottom edge.
+  float pivot_y=0;
+  /// @brief Left of the texture rectangle in pixels.
+  uint16_t source_x=0;
+  /// @brief Top of the texture rectangle in pixels.
+  uint16_t source_y=0;
+  /// @brief Width of the texture rectangle; 0 uses the whole texture.
+  uint16_t source_width=0;
+  /// @brief Height of the texture rectangle; 0 uses the whole texture.
+  uint16_t source_height=0;
   /// @brief Tint multiplied with the texture.
   Color3D color{};
-  /// @brief Overall opacity (0 to 255), and the coverage below which Cutout discards a texel.
-  uint8_t opacity=255, alpha_cutoff=128;
+  /// @brief Overall opacity, 0 to 255.
+  uint8_t opacity=255;
+  /// @brief Coverage below which Cutout discards a texel.
+  uint8_t alpha_cutoff=128;
   /// @brief How coverage is applied.
   BillboardBlend3D blend=BillboardBlend3D::Cutout;
-  /// @brief Apply scene lighting, draw at all, and mirror horizontally.
-  bool lit=false, visible=true, flip_x=false;
+  /// @brief Apply scene lighting.
+  bool lit=false;
+  /// @brief Draw the billboard.
+  bool visible=true;
+  /// @brief Mirror horizontally.
+  bool flip_x=false;
   /// @brief Texture sampling.
   TextureFilter3D filter=TextureFilter3D::Nearest;
   /// @brief Fraction of the original frame removed from the bottom; top, scale and pivot stay fixed.
@@ -149,8 +224,12 @@ struct Billboard3DValue {
 };
 /// @brief Fixed renderer limits, reserved at creation.
 struct Config3D {
-  /// @brief Most live meshes, textures and instances.
-  uint16_t max_meshes=16, max_textures=16, max_instances=64;
+  /// @brief Most live meshes.
+  uint16_t max_meshes=16;
+  /// @brief Most live textures.
+  uint16_t max_textures=16;
+  /// @brief Most live instances.
+  uint16_t max_instances=64;
   /// @brief Owned geometry/texture payload in bytes, not total RAM.
   size_t resource_budget_bytes=256*1024;
   /// @brief Background colour render() clears to.
@@ -162,8 +241,12 @@ struct Config3D {
 struct Stats3D {
   /// @brief Bytes counted against Config3D::resource_budget_bytes.
   size_t resource_bytes=0;
-  /// @brief Live meshes, textures and instances.
-  uint16_t meshes=0, textures=0, instances=0;
+  /// @brief Live meshes.
+  uint16_t meshes=0;
+  /// @brief Live textures.
+  uint16_t textures=0;
+  /// @brief Live instances.
+  uint16_t instances=0;
   /// @brief Triangles sent to the rasterizer by the last render.
   uint32_t submitted_triangles=0;
   /// @brief Live billboards.
@@ -187,6 +270,7 @@ public:
   /// @brief Height of the compiled render profile.
   /// @return Pixels.
   static uint16_t render_height() noexcept;
+  /// @brief End the session, freeing every resource; a new renderer can then be created.
   ~Renderer3D();
   Renderer3D(const Renderer3D&)=delete;
   Renderer3D& operator=(const Renderer3D&)=delete;

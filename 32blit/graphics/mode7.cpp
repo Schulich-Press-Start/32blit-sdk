@@ -14,10 +14,7 @@
 
 namespace blit {
  
-
-  // TODO: Provide method to return scale for world coordinate
-
-  /**
+  /* Documented in mode7.hpp.
    * TODO: Document
    * 
    * \param[in] w
@@ -59,6 +56,21 @@ namespace blit {
     return s;
   }
 
+  /* Documented in mode7.hpp.
+   * The view is viewport.w pixels wide across 2 * depth * tan(fov / 2) world units at the
+   * point's depth along the camera's forward axis, matching the spans mode7() draws.
+   */
+  float world_to_scale(Vec2 w, float fov, float angle, Vec2 pos, float, float, Rect viewport) {
+    Vec2 forward(0, -1);
+    forward *= Mat3::rotation(angle);
+
+    float depth = forward.dot(w - pos);
+    if(depth <= 0.0f)
+      return 0.0f;
+
+    return float(viewport.w) / (2.0f * depth * tanf(fov / 2.0f));
+  }
+
   /**
    * Convert a screen coordinate to a mode7 world-space coordinate.
    * 
@@ -91,7 +103,7 @@ namespace blit {
 
   // TODO: Add support for a default tile to draw outside of the bounds of the map and for the map to be repeated.
 
-  /**
+  /* Documented in mode7.hpp.
    * TODO: Document
    * 
    * \param[in] dest
@@ -117,10 +129,6 @@ namespace blit {
         swc,
         ewc);
     }
-
-    Vec2 s = world_to_screen(Vec2(400, 400), fov, angle, pos, near, far, viewport);
-    dest->pen = Pen(255, 0, 255);
-    dest->pixel(s);
   }
   
 }

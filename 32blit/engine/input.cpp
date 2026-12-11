@@ -8,7 +8,7 @@ namespace blit {
 
   PointerState pointer{};
 
-  /**
+  /* Documented in input.hpp.
    * Return pressed state of a button or buttons.
    *
    * \param button Bitmask for button(s) to read.

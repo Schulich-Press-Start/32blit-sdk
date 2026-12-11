@@ -16,44 +16,109 @@
 #include <nlohmann/json.hpp>
 
 namespace sdk::ui {
-  enum class Kind { Panel, Label, Button };
+  /// @brief Widget type in a .ui.json layout.
+  enum class Kind {
+    Panel,  ///< Box drawn with fill and border; has no text and never takes focus.
+    Label,  ///< Text, optionally wrapped; never takes focus.
+    Button  ///< Focusable, activatable text box.
+  };
 
+  /// @brief Largest accepted layout coordinate, size or layer.
   inline constexpr int max_coordinate = 32767;
+  /// @brief Smallest accepted widget position or layer.
   inline constexpr int min_coordinate = -max_coordinate;
+  /// @brief Pixels between a button's edge and its text.
   inline constexpr int button_text_inset = 2;
 
+  /// @brief 8-bit RGBA color; alpha 0 is fully transparent.
   struct Rgba { uint8_t r, g, b, a = 255; };
-  struct WidgetStyle { Rgba fill, border, text; };
-  struct StyleOverrides { std::optional<Rgba> fill, border, text; };
+  /** @var Rgba::r
+      @brief Red channel, 0 to 255. */
+  /** @var Rgba::g
+      @brief Green channel, 0 to 255. */
+  /** @var Rgba::b
+      @brief Blue channel, 0 to 255. */
+  /** @var Rgba::a
+      @brief Alpha channel, 0 (transparent) to 255 (opaque). */
 
+  /// @brief Resolved colors used to draw one widget.
+  struct WidgetStyle { Rgba fill, border, text; };
+  /** @var WidgetStyle::fill
+      @brief Interior color. */
+  /** @var WidgetStyle::border
+      @brief One-pixel outline color. */
+  /** @var WidgetStyle::text
+      @brief Text color. */
+
+  /// @brief Authored colors that replace the default palette; unset fields keep the default.
+  struct StyleOverrides { std::optional<Rgba> fill, border, text; };
+  /** @var StyleOverrides::fill
+      @brief Interior color override. */
+  /** @var StyleOverrides::border
+      @brief Outline color override; ignored while a button is focused so the focus outline stays visible. */
+  /** @var StyleOverrides::text
+      @brief Text color override. */
+
+  /// @brief Describes one styleable color: its JSON key, editor label, and the matching members.
   struct StyleField {
+    /// @brief JSON key inside a widget's "style" object.
     const char *key;
+    /// @brief Human-readable label for editors.
     const char *label;
+    /// @brief Member of StyleOverrides holding the authored value.
     std::optional<Rgba> StyleOverrides::*override_color;
+    /// @brief Member of WidgetStyle holding the resolved value.
     Rgba WidgetStyle::*default_color;
   };
+  /// @brief Every styleable color, in fill, border, text order.
   inline constexpr StyleField style_fields[] = {
     {"fill", "Fill color", &StyleOverrides::fill, &WidgetStyle::fill},
     {"border", "Border color", &StyleOverrides::border, &WidgetStyle::border},
     {"text", "Text color", &StyleOverrides::text, &WidgetStyle::text},
   };
 
+  /// @brief One widget in a layout, positioned in canvas pixels.
   struct Widget {
     std::string id, text;
+    /// @brief Widget type.
     Kind kind = Kind::Label;
     int x = 0, y = 0, w = 32, h = 12;
+    /// @brief Disabled widgets use the muted palette; disabled buttons cannot take focus.
     bool enabled = true;
+    /// @brief Draw order from -32767 to 32767; smaller values draw nearer the front, ties keep authored order.
     int layer = 0;
+    /// @brief Authored color overrides.
     StyleOverrides style;
+    /// @brief Wrap text to the widget width (labels and buttons only).
     bool wrap = false;
   };
+  /** @var Widget::id
+      @brief Nonempty identifier, unique within the layout. */
+  /** @var Widget::text
+      @brief Displayed text; ignored for panels. */
+  /** @var Widget::x
+      @brief Left edge in canvas pixels, -32767 to 32767. */
+  /** @var Widget::y
+      @brief Top edge in canvas pixels, -32767 to 32767. */
+  /** @var Widget::w
+      @brief Width in pixels, 1 to 32767. */
+  /** @var Widget::h
+      @brief Height in pixels, 1 to 32767. */
 
+  /// @brief A .ui.json screen: canvas size, widgets and focus settings.
   struct Layout {
     int width = 160, height = 120;
+    /// @brief Id of the button focused first; falls back to the first focusable button when unusable.
     std::string initial_focus;
+    /// @brief Widgets in authored order.
     std::vector<Widget> widgets;
+    /// @brief Project-relative .font path; empty for the default font.
     std::string font;
   };
+  /** @var Layout::width
+      @brief Canvas width in pixels, 1 to 32767. */
+  /** @var Layout::height
+      @brief Canvas height in pixels, 1 to 32767. */
 
   /// Back to front, as in the world renderer. Equal layers retain authored order.
   inline std::vector<std::size_t> paint_order(const Layout &layout) {
@@ -66,6 +131,7 @@ namespace sdk::ui {
     return order;
   }
 
+  /// @brief JSON name of @p kind: "panel", "label" or "button".
   constexpr const char *kind_name(Kind kind) {
     switch(kind) {
       case Kind::Panel: return "panel";
@@ -75,6 +141,7 @@ namespace sdk::ui {
     return "";
   }
 
+  /// @brief Test whether @p widget can take focus: an enabled button at least partly on the canvas.
   inline bool is_focusable(const Layout &layout, const Widget &widget) {
     return widget.kind == Kind::Button && widget.enabled &&
            widget.x < layout.width && widget.y < layout.height &&
@@ -112,6 +179,8 @@ namespace sdk::ui {
     return {no_color, no_color, no_color};
   }
 
+  /// @brief Resolve the colors for @p widget: the default palette with its authored overrides applied.
+  /// A focused button keeps the focus border even when a border override is set.
   inline WidgetStyle widget_style(const Widget &widget, bool focused) {
     auto style = default_widget_style(widget.kind, widget.enabled, focused);
     if(widget.style.fill) style.fill = *widget.style.fill;
@@ -121,7 +190,9 @@ namespace sdk::ui {
     return style;
   }
 
-  // Fill and border never overlap: translucent fill must blend with the scene, not the border.
+  /// @brief Draw a widget box of @p w by @p h pixels by calling `draw(x, y, w, h, color)` for each rectangle.
+  /// Fill and border never overlap: translucent fill must blend with the scene, not the border.
+  /// Transparent parts are skipped, and the fill is drawn only when both sides exceed 2 pixels.
   template<class Draw>
   void draw_widget_box(int w, int h, const WidgetStyle &style, Draw draw) {
     if(style.border.a) {
@@ -135,6 +206,9 @@ namespace sdk::ui {
     if(style.fill.a && w > 2 && h > 2) draw(1, 1, w - 2, h - 2, style.fill);
   }
 
+  /// @brief Read "fill", "border" and "text" RGBA arrays (four integers from 0 to 255) into @p style.
+  /// @return False when @p json is not an object or a color is malformed; colors read before the
+  /// error stay in @p style.
   inline bool read_style(const nlohmann::json &json, StyleOverrides &style) {
     if(!json.is_object()) return false;
     for(const auto &field : style_fields) {

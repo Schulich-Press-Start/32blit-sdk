@@ -75,6 +75,13 @@ namespace sdk {
         invalid(name, "Expected a project-relative asset path using /, at most 63 UTF-8 bytes.");
     }
 
+    Json parsed_descriptor(std::string_view name, std::string_view contents) {
+      if(contents.size() > ProjectAssets::asset_limit) invalid(name, "File exceeds the supported size limit.");
+      auto parsed = Json::parse(contents, nullptr, false);
+      if(parsed.is_discarded()) invalid(name, "Invalid JSON; check this file's syntax.");
+      return parsed;
+    }
+
     size_t string_allocation(const std::string &value) {
       // Small-string storage is already included in sizeof(MeshPrimitive3D).
       const auto data = reinterpret_cast<uintptr_t>(value.data());
@@ -188,21 +195,30 @@ namespace sdk {
     const auto resolved = resource_path(name);
     if(const auto found = materials3d_.find(resolved); found != materials3d_.end())
       if(auto value = found->second.lock()) return value;
-    const auto descriptor = json(name);
-    version(*descriptor, name);
+    auto value = std::make_shared<const MaterialAsset3D>(convert_material3d(*json(name), name));
+    materials3d_.emplace(resolved, value);
+    return value;
+  }
+
+  void ProjectAssets::check_material3d(std::string_view name, std::string_view contents) {
+    resource_name(name);
+    path(name);
+    convert_material3d(parsed_descriptor(name, contents), name);
+  }
+
+  MaterialAsset3D ProjectAssets::convert_material3d(const Json &descriptor, std::string_view name) {
+    version(descriptor, name);
     MaterialAsset3D converted;
-    if(const auto color = descriptor->find("color"); color != descriptor->end()) {
+    if(const auto color = descriptor.find("color"); color != descriptor.end()) {
       if(!color->is_array() || color->size() != 3) invalid(name, "color must contain exactly three integer RGB channels.");
       converted.color = {uint8_t(integer((*color)[0], name, "color[0]", 255)),
                          uint8_t(integer((*color)[1], name, "color[1]", 255)),
                          uint8_t(integer((*color)[2], name, "color[2]", 255))};
     }
-    const auto texture = dependency(*descriptor, "texture", name);
+    const auto texture = dependency(descriptor, "texture", name);
     if(!texture.empty()) converted.texture = texture3d(texture);
     converted.byte_cost = sizeof(MaterialAsset3D) + ownership_cost;
-    auto value = std::make_shared<const MaterialAsset3D>(std::move(converted));
-    materials3d_.emplace(resolved, value);
-    return value;
+    return converted;
   }
 
   std::shared_ptr<const MeshAsset3D> ProjectAssets::mesh3d(std::string_view name) {
@@ -211,13 +227,24 @@ namespace sdk {
     const auto resolved = resource_path(name);
     if(const auto found = meshes3d_.find(resolved); found != meshes3d_.end())
       if(auto value = found->second.lock()) return value;
-    const auto descriptor = json(name);
-    version(*descriptor, name);
-    const auto vertices = descriptor->find("vertices");
-    if(vertices == descriptor->end() || !vertices->is_array() || vertices->size() < 3 || vertices->size() > 65535)
+    auto value = std::make_shared<const MeshAsset3D>(convert_mesh3d(*json(name), name));
+    meshes3d_.emplace(resolved, value);
+    return value;
+  }
+
+  void ProjectAssets::check_mesh3d(std::string_view name, std::string_view contents) {
+    resource_name(name);
+    path(name);
+    convert_mesh3d(parsed_descriptor(name, contents), name);
+  }
+
+  MeshAsset3D ProjectAssets::convert_mesh3d(const Json &descriptor, std::string_view name) {
+    version(descriptor, name);
+    const auto vertices = descriptor.find("vertices");
+    if(vertices == descriptor.end() || !vertices->is_array() || vertices->size() < 3 || vertices->size() > 65535)
       invalid(name, "vertices must be an array containing 3..65535 vertices.");
-    const auto primitives = descriptor->find("primitives");
-    if(primitives == descriptor->end() || !primitives->is_array() || primitives->empty() || primitives->size() > 64)
+    const auto primitives = descriptor.find("primitives");
+    if(primitives == descriptor.end() || !primitives->is_array() || primitives->empty() || primitives->size() > 64)
       invalid(name, "primitives must be an array containing 1..64 triangle primitives.");
 
     MeshAsset3D converted;
@@ -236,7 +263,7 @@ namespace sdk {
       normalize_normal(vertex, name, i);
       converted.vertices.push_back(vertex);
     }
-    if(const auto colors = descriptor->find("colors"); colors != descriptor->end()) {
+    if(const auto colors = descriptor.find("colors"); colors != descriptor.end()) {
       if(!colors->is_array() || colors->size() != vertices->size())
         invalid(name, "colors must contain exactly one [r,g,b] entry per vertex (" + std::to_string(vertices->size()) + ").");
       converted.colors.reserve(colors->size());
@@ -285,8 +312,6 @@ namespace sdk {
     for(const auto &primitive : converted.primitives)
       converted.byte_cost += string_allocation(primitive.name) + primitive.indices.capacity() * sizeof(uint32_t);
     if(converted.byte_cost > asset_limit) invalid(name, "Converted 3D mesh exceeds the supported asset size limit.");
-    auto value = std::make_shared<const MeshAsset3D>(std::move(converted));
-    meshes3d_.emplace(resolved, value);
-    return value;
+    return converted;
   }
 }

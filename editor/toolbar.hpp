@@ -260,7 +260,7 @@ inline float editor_list_row_height() {return ImGui::GetFrameHeight()*1.25f;}
 /// @return True on the frame the button is clicked.
 inline bool trailing_add_tab_button(const char *tooltip) {
   const bool clicked=ImGui::TabItemButton("+",ImGuiTabItemFlags_Trailing);
-  if(clicked) ImGui::SetItemTooltip("%s",tooltip);
+  ImGui::SetItemTooltip("%s",tooltip);
   return clicked;
 }
 /// @brief Paints the hover or selection background of a row that the caller draws itself.

@@ -24,6 +24,8 @@ namespace sdk::detail {
     return true;
   }
 
+  /// @brief Writes scene text into a caller's fixed buffer without allocating. Once the text does not
+  /// fit, further appends are ignored and finish() reports failure.
   class SceneOutput {
   public:
     SceneOutput(char *buf, int cap) : buf_(buf), remaining_(buf && cap > 0 ? cap : 0) {

@@ -28,6 +28,14 @@ namespace sdk {
     /// @brief Pointer position in screen pixels.
     int pointer_x = 0, pointer_y = 0;
   };
+  /** @var ScreenUiInput::dy
+      @brief Vertical D-pad step pressed this frame: -1 (up), 0 or 1 (down). */
+  /** @var ScreenUiInput::menu
+      @brief MENU pressed this frame; toggles layouts marked `menu_toggles`. */
+  /** @var ScreenUiInput::pointer_down
+      @brief The pointer's button is held. */
+  /** @var ScreenUiInput::pointer_y
+      @brief Pointer y in screen pixels. */
 
   /// @brief What the ScreenUi layouts did with one frame of input.
   struct ScreenUiResult {
@@ -46,9 +54,13 @@ namespace sdk {
   /// Entities that name the same asset share that layout and its focus.
   class ScreenUiStack {
   public:
+    /// @brief Create an empty stack with no layouts.
     ScreenUiStack();
+    /// @brief Release the prepared layouts.
     ~ScreenUiStack();
+    /// @brief Take over another stack's layouts.
     ScreenUiStack(ScreenUiStack &&) noexcept;
+    /// @brief Take over another stack's layouts, releasing this one's.
     ScreenUiStack &operator=(ScreenUiStack &&) noexcept;
 
     /// @brief Prepare the layouts named by placements and prefabs in both documents.

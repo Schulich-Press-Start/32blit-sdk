@@ -26,6 +26,7 @@ namespace blit {
    * Lists files on the SD card (device), the game directory (SDL) or in memory.
    *
    * \param path Path to list files at, relative to the root of the SD card or game directory (SDL).
+   * \param filter Optional function that returns true for entries to keep; nullptr keeps every entry.
    *
    * \return Vector of files/directories
    */

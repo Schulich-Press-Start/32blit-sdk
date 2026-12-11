@@ -41,20 +41,24 @@ namespace blit {
 
   /// @brief Held buttons plus the edges of the last update, as Button bit masks.
   struct ButtonState {
+    /// @brief Replace the held buttons (used by ports). The edge masks are left unchanged.
     ButtonState &operator=(uint32_t v) {
       state = v;
 
       return *this;
     }
 
+    /// @brief The held buttons, so `buttons & Button::A` tests a held button.
     operator uint32_t() const {
       return state;
     }
 
     /// @brief Buttons held now.
     uint32_t state;
-    /// @brief Buttons that went down / up since the last update.
-    uint32_t pressed, released;
+    /// @brief Buttons that went down since the last update.
+    uint32_t pressed;
+    /// @brief Buttons that came up since the last update.
+    uint32_t released;
   };
 
   /// @brief Pointer coordinates are SDK framebuffer pixels, never window pixels.
@@ -73,6 +77,7 @@ namespace blit {
     bool released = false;
   };
 
+  /// @brief The mouse or touch pointer for the current update, in framebuffer pixels.
   extern PointerState pointer;
 
   /// @brief Test whether buttons are held.

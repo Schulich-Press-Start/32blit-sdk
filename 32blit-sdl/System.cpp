@@ -593,8 +593,8 @@ bool System::loop() {
     if(frame_work_us > render_cadence.period_us()) {
       const auto finished = wall_now();
       if(!warned_frame_budget || finished - last_budget_warning_time >= 1000) {
-        std::cerr << "Warning: update + render took " << frame_work_us
-                  << " us (over the " << render_cadence.period_us() << " us frame budget)\n";
+        blit::log(blit::LogLevel::Warning, "update + render took %llu us (over the %llu us frame budget)",
+                  static_cast<unsigned long long>(frame_work_us), static_cast<unsigned long long>(render_cadence.period_us()));
         last_budget_warning_time = finished;
         warned_frame_budget = true;
       }

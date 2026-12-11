@@ -6,7 +6,9 @@
 #include "../types/size.hpp"
 
 namespace blit {
+  /// @brief A decoded JPEG. The caller owns `data` and frees it with `delete[]`.
   struct JPEGImage {
+    /// Image size in pixels
     blit::Size size;
     /// Raw RGB image data
     uint8_t *data;

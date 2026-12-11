@@ -16,75 +16,136 @@
 
 namespace sdk {
   struct NativeMapAsset;
+  /// @brief Error thrown by ProjectAssets when a file cannot be resolved, read or decoded; what() gives the reason.
   class ProjectAssetError : public std::runtime_error {
   public:
+    /// @brief Make an error about @p path with message @p reason.
     ProjectAssetError(std::string_view path, const std::string &reason);
+    /// @brief Project-relative name of the file that failed.
     const std::string path;
   };
 
+  /// @brief Decoded RGBA image shared by sprites, maps and textures.
   struct ImageAsset {
-    struct FreePixels { void operator()(uint8_t *pixels) const; };
+    /// @brief Releases pixels allocated by the image decoder.
+    struct FreePixels {
+      /// @brief Free @p pixels.
+      void operator()(uint8_t *pixels) const;
+    };
+    /// @brief Owner of decoder-allocated RGBA pixels.
     using Pixels = std::unique_ptr<uint8_t, FreePixels>;
 
+    /// @brief Take ownership of @p width x @p height RGBA pixels and wrap them in a surface.
     ImageAsset(Pixels pixels, int width, int height);
     ImageAsset(const ImageAsset &) = delete;
     ImageAsset &operator=(const ImageAsset &) = delete;
 
+    /// @brief RGBA pixels, 4 bytes each, row-major.
     Pixels pixels;
-    blit::Surface surface; // Borrows pixels; the asset must outlive every draw using it.
+    blit::Surface surface; ///< RGBA surface that borrows pixels; the asset must outlive every draw using it.
+    /// @brief Bytes held, including the pixels.
     const size_t byte_cost;
   };
 
+  /// @brief Sprite sheet loaded by ProjectAssets::sprite().
   struct SpriteAsset {
+    /// @brief Frame size and named clips from the .sprite.json descriptor.
     SpriteClips clips;
+    /// @brief The sheet image; its size is a whole number of frames on each axis.
     std::shared_ptr<ImageAsset> image;
-    // Exclusive descriptor cost; account image->byte_cost once per distinct image.
+    /// @brief Exclusive descriptor cost; account image->byte_cost once per distinct image.
     size_t byte_cost = 0;
   };
 
+  /// @brief Sprite sheet packed for 3D billboards, loaded by ProjectAssets::sprite3d().
   struct SpriteAsset3D {
+    /// @brief The 2D sprite it was converted from.
     std::shared_ptr<const SpriteAsset> sprite;
+    /// @brief The sheet packed into RGB565 and alpha planes.
     TexturePixels3D texture;
+    /// @brief Prepared frame timings by clip name.
     std::map<std::string_view, detail::PreparedFrameTimes, std::less<>> timings;
-    // Exclusive packed planes/owner; account sprite and its image separately.
+    /// @brief Exclusive packed planes/owner; account sprite and its image separately.
     size_t byte_cost = 0;
   };
 
-  // One service per project generation. Owners pin resources; this index never does.
-  // Loading and path resolution belong to preparation, never Render/Update.
+  /// @brief Loads and caches a project's files by project-relative path.
+  /// One service per project generation. Owners pin resources; this index never does: a resource is
+  /// shared while someone holds it and reloaded after every holder releases it.
+  /// Loading and path resolution belong to preparation, never Render/Update.
+  /// Every loader throws ProjectAssetError when a path is not project-relative (using '/'), escapes the
+  /// project, is missing or not a regular file, or the content is invalid or over a limit.
   class ProjectAssets {
   public:
+    /// @brief Largest file, and largest converted asset, in bytes.
     static constexpr size_t asset_limit = 16 * 1024 * 1024;
+    /// @brief Most resolved names path() remembers; the oldest by name is dropped first.
     static constexpr size_t path_cache_limit = 256;
+    /// @brief Counters for tests and profiling.
     struct Stats {
+      /// @brief Files read from disk.
       uint64_t read_count = 0;
+      /// @brief JSON documents and images decoded.
       uint64_t decode_count = 0;
+      /// @brief Names currently in the path cache.
       size_t path_cache_count = 0;
     };
 
+    /// @brief Open the project at @p root.
+    /// @throws ProjectAssetError when @p root is not an existing directory.
     explicit ProjectAssets(const std::filesystem::path &root);
     ProjectAssets(const ProjectAssets &) = delete;
     ProjectAssets &operator=(const ProjectAssets &) = delete;
 
+    /// @brief The canonical project directory.
     const std::filesystem::path &root() const { return root_; }
-    // Missing paths may resolve. Only path() accepts "." to resolve the root.
-    // Resource lookups revalidate current confinement and regular-file status,
-    // including live owner cache hits. Held owners remain generation snapshots.
-    // Filesystem mutation must not race loading (resolution and open are separate).
+    /// @brief Resolve a project-relative name to an absolute path inside the project.
+    /// Missing paths may resolve. Only path() accepts "." to resolve the root.
+    /// Resource lookups revalidate current confinement and regular-file status,
+    /// including live owner cache hits. Held owners remain generation snapshots.
+    /// Filesystem mutation must not race loading (resolution and open are separate).
+    /// @throws ProjectAssetError when @p name is absolute, uses '\\' or ':', contains control characters,
+    /// or leaves the project (including through links).
     std::filesystem::path path(std::string_view name);
+    /// @brief Read a file as bytes.
+    /// @param limit Largest accepted size in bytes, also checked on cache hits.
     std::shared_ptr<const std::string> text(std::string_view name, size_t limit = asset_limit);
+    /// @brief Read and parse a JSON file.
+    /// @param limit Largest accepted file size in bytes.
     std::shared_ptr<const nlohmann::json> json(std::string_view name, size_t limit = asset_limit);
+    /// @brief Decode a PNG or JPEG of at most 2048 x 2048 pixels to RGBA.
+    /// @param color_key RGB as 0xRRGGBB whose pixels become transparent, or -1 for none; each key is cached separately.
     std::shared_ptr<ImageAsset> image(std::string_view name, int color_key = -1);
+    /// @brief Load `stem.sprite.json` and its sheet image.
+    /// @throws ProjectAssetError also when the frame size does not divide the image into whole cells.
     std::shared_ptr<const SpriteAsset> sprite(std::string_view stem);
+    /// @brief Load a native .map with prepare_native_map(), its tilesets and page images.
     std::shared_ptr<const NativeMapAsset> tilemap(std::string_view path);
+    /// @brief Load sprite() and pack its sheet for 3D billboards.
     std::shared_ptr<const SpriteAsset3D> sprite3d(std::string_view stem);
+    /// @brief Load a fully opaque image with power-of-two sides (1 to 2048 pixels) as an RGB565 texture.
     std::shared_ptr<const TextureAsset3D> texture3d(std::string_view image_path);
+    /// @brief Load a material descriptor: an optional RGB "color" and an optional "texture" image.
     std::shared_ptr<const MaterialAsset3D> material3d(std::string_view descriptor_path);
+    /// @brief Load a .mesh.json descriptor and its materials: 3 to 65535 [x,y,z,nx,ny,nz,u,v] vertices,
+    /// optional per-vertex colors, and 1 to 64 nondegenerate triangle primitives with at most 196605 indices.
     std::shared_ptr<const MeshAsset3D> mesh3d(std::string_view descriptor_path);
+    /// @brief Check new material descriptor contents as if they were saved at @p descriptor_path, without reading or
+    /// caching that file. Referenced textures load from the project as usual.
+    /// @param descriptor_path Project-relative path the contents will be saved to; the file need not exist yet.
+    /// @param contents JSON text of the descriptor.
+    /// @throws ProjectAssetError for the same path and content problems material3d() reports.
+    void check_material3d(std::string_view descriptor_path, std::string_view contents);
+    /// @brief Check new .mesh.json contents as if they were saved at @p descriptor_path; same rules as check_material3d().
+    /// Referenced materials and their textures load from the project as usual.
+    void check_mesh3d(std::string_view descriptor_path, std::string_view contents);
+    /// @brief Current counters.
     Stats stats() const { return {read_count_, decode_count_, paths_.size()}; }
 
-    // Metadata travels with the shared ownership, even after the service dies.
+    /// @brief Bytes held by a text loaded through this service.
+    /// Metadata travels with the shared ownership, even after the service dies.
     static size_t byte_cost(const std::shared_ptr<const std::string> &asset);
+    /// @brief Bytes held by a JSON document loaded through this service; same rules as the text overload.
     static size_t byte_cost(const std::shared_ptr<const nlohmann::json> &asset);
 
   private:
@@ -95,6 +156,8 @@ namespace sdk {
     void prune();
     std::filesystem::path resource_path(std::string_view name);
     std::string read(const std::filesystem::path &path, std::string_view name, size_t limit);
+    MaterialAsset3D convert_material3d(const nlohmann::json &descriptor, std::string_view name);
+    MeshAsset3D convert_mesh3d(const nlohmann::json &descriptor, std::string_view name);
 
     const std::filesystem::path root_;
     std::map<std::string, std::filesystem::path, std::less<>> paths_;

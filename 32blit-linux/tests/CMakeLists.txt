@@ -71,3 +71,19 @@ gtest_discover_tests(blit_render_timing_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_
 add_executable(blit_audio_mix_tests ../../32blit/audio/audio_mix_test.cpp)
 target_link_libraries(blit_audio_mix_tests PRIVATE BlitEngine GTest::gtest_main)
 gtest_discover_tests(blit_audio_mix_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+add_executable(blit_tweening_tests ../../32blit/engine/tweening_test.cpp)
+target_link_libraries(blit_tweening_tests PRIVATE BlitEngine GTest::gtest_main)
+gtest_discover_tests(blit_tweening_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+add_executable(blit_profiler_tests ../../32blit/engine/profiler_test.cpp)
+target_link_libraries(blit_profiler_tests PRIVATE BlitEngine GTest::gtest_main)
+gtest_discover_tests(blit_profiler_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+add_executable(blit_mode7_tests ../../32blit/graphics/mode7_test.cpp)
+target_link_libraries(blit_mode7_tests PRIVATE BlitEngine GTest::gtest_main)
+gtest_discover_tests(blit_mode7_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+add_executable(blit_custom_blend_tests ../../32blit/graphics/custom_blend_test.cpp)
+target_link_libraries(blit_custom_blend_tests PRIVATE BlitEngine GTest::gtest_main)
+gtest_discover_tests(blit_custom_blend_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)

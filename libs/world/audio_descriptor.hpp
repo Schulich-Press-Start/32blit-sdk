@@ -7,6 +7,10 @@
 #include <nlohmann/json.hpp>
 
 namespace sdk {
+  /// @brief Parse an .audio.json document: an object mapping cue IDs to project-relative WAV paths.
+  /// @param input Anything nlohmann::json::parse reads, such as a string or stream.
+  /// @return The parsed object.
+  /// @throws std::runtime_error for a non-object or a repeated cue ID; parse errors propagate.
   template<typename Input>
   nlohmann::json parse_audio_descriptor(Input &input) {
     using Json = nlohmann::json;
@@ -23,7 +27,11 @@ namespace sdk {
     return json;
   }
 
-  // Validate each entry as it is consumed so runtime errors retain cue order.
+  /// @brief Check one entry of a parsed .audio.json, as it is consumed so errors keep cue order.
+  /// @param id The cue ID.
+  /// @param value Its value.
+  /// @return The WAV path.
+  /// @throws std::runtime_error for an empty ID or a value that is not a string.
   inline const std::string &audio_cue_path(const std::string &id, const nlohmann::json &value) {
     if(id.empty()) throw std::runtime_error("Audio cue IDs must not be empty.");
     if(!value.is_string()) throw std::runtime_error("Expected a WAV path for cue '" + id + "'.");

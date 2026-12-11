@@ -7,25 +7,44 @@
 #include <nlohmann/json.hpp>
 
 namespace sdk {
+  /// @brief A project's 3D render size (render3d in blit-project.json); zero means the build default.
   struct RenderProfile3D {
     uint16_t width = 0, height = 0;
+    /// @brief Test whether a size is selected.
+    /// @return false for the build default.
     bool selected() const noexcept { return width != 0; }
   };
+  /** @var RenderProfile3D::width
+      @brief Width in pixels; 0 when no size is selected. */
+  /** @var RenderProfile3D::height
+      @brief Height in pixels; 0 when no size is selected. */
 
+  /// @brief The supported 3D render sizes: 160x120, 320x240, 480x272 and 640x480.
   inline constexpr std::array<RenderProfile3D, 4> render_profiles3d{{
     {160, 120}, {320, 240}, {480, 272}, {640, 480}
   }};
 
+  /// @brief Test whether a size is one of render_profiles3d.
+  /// @param width Width in pixels.
+  /// @param height Height in pixels.
+  /// @return true for a supported size.
   constexpr bool supported_render_profile3d(uint64_t width, uint64_t height) noexcept {
     for(const auto profile : render_profiles3d)
       if(width == profile.width && height == profile.height) return true;
     return false;
   }
 
+  /// @brief The "WxH" key used for preview_profiles and the `--panel` option, such as "320x240".
+  /// @param profile The size.
+  /// @return The key text.
   inline std::string render_profile3d_key(RenderProfile3D profile) {
     return std::to_string(profile.width) + "x" + std::to_string(profile.height);
   }
 
+  /// @brief Read render3d from a parsed blit-project.json.
+  /// @param manifest The manifest object.
+  /// @return The size, or the build default (0x0) when render3d is absent.
+  /// @throws std::runtime_error when render3d is not a supported width and height.
   template<typename Json>
   RenderProfile3D read_render_profile3d(const Json &manifest) {
     const auto value = manifest.find("render3d");
@@ -42,6 +61,10 @@ namespace sdk {
     return {static_cast<uint16_t>(w), static_cast<uint16_t>(h)};
   }
 
+  /// @brief Write render3d into a manifest, keeping its other fields; 0x0 removes it.
+  /// @param manifest The manifest object to change.
+  /// @param profile The size to store.
+  /// @throws std::runtime_error for an unsupported size.
   template<typename Json>
   void write_render_profile3d(Json &manifest, RenderProfile3D profile) {
     if(!profile.width && !profile.height) { manifest.erase("render3d"); return; }

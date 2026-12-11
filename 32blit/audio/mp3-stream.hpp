@@ -7,29 +7,55 @@
 
 namespace blit {
 
+  /// @brief Plays an MP3 file through one audio channel, decoding it as it plays.
+  ///
+  /// Files that are not mono at 22050 Hz are converted while decoding. Call update() from the game's update()
+  /// so the stream can decode ahead. The stream must outlive playback on its channel.
   class MP3Stream final {
   public:
 
+    /// @brief Options for play().
     enum PlayFlags {
+      /// Restart from the beginning instead of resuming.
       from_start = (1 << 0),
+      /// Start again when the end is reached.
       loop       = (1 << 1)
     };
 
+    /// @brief An empty stream. Call load() before play().
     MP3Stream();
     ~MP3Stream();
 
+    /// @brief Open an MP3 file and buffer its start. Stops any current playback.
+    /// @param filename Path relative to the game's data root (or a buffer file added with File::add_buffer_file()).
+    /// @param do_duration_calc Decode the whole file once to measure its length for get_duration_ms(). Slow for long files.
+    /// @return false when the file is missing or empty.
     bool load(std::string filename, bool do_duration_calc = false);
 
+    /// @brief Start or resume playback on a channel. Does nothing before a successful load().
+    /// @param channel Index into blit::channels, 0 to 7. The stream takes over that channel's waveform.
+    /// @param flags PlayFlags.
     void play(int channel, int flags = 0);
+    /// @brief Stop playback, keeping the position for the next play().
     void pause();
+    /// @brief Go back to the start, continuing to play if it was playing.
     void restart();
 
+    /// @brief Test whether the stream is playing.
+    /// @return true while its channel is sounding.
     bool get_playing() const;
+    /// @brief The flags passed to the last play().
+    /// @return PlayFlags bits.
     int get_play_flags() const;
 
+    /// @brief Decode ahead into the play buffers. Call once per game update while playing.
     void update();
 
+    /// @brief Playback position.
+    /// @return Samples played since the start. Only valid after play().
     unsigned int get_current_sample() const;
+    /// @brief Length of the loaded file.
+    /// @return Duration in milliseconds, or 0 unless load() was asked to measure it.
     int get_duration_ms() const;
 
   private:

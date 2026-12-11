@@ -23,6 +23,7 @@ namespace sdk {
     /// @brief Allocate the entity table. Attach pools next, before play.
     /// @param capacity Most entities alive at once.
     explicit World(uint16_t capacity);
+    /// @brief Detach every pool; pools may be destroyed before or after the World. Terminates inside each().
     ~World();
     World(const World &) = delete;
     World &operator=(const World &) = delete;
@@ -192,6 +193,7 @@ namespace sdk {
         sparse_(new uint16_t[world.capacity()]) {
       for(uint16_t i = 0; i < world.capacity(); ++i) sparse_[i] = UINT16_MAX;
     }
+    /// @brief Destroy the stored components and detach from the World. Terminates inside each().
     ~ComponentPool() override {
       if(querying()) std::terminate();
       clear();

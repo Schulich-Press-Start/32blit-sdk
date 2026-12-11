@@ -57,6 +57,10 @@ namespace editor {
     /// @param panel Panel to check.
     /// @return True when save_active() would write something.
     bool active_dirty(Panel panel) const;
+    /// @brief The project-relative path of a panel's selected tab, which save_active() and history() act on.
+    /// @param panel Panel to check.
+    /// @return The path, or an empty string when the panel has no tab.
+    const std::string &active_path(Panel panel) const { return panels_[panel].active; }
     /// @brief Saves a panel's selected tab. Errors show in the tab.
     /// @param panel Panel whose tab to save.
     void save_active(Panel panel);

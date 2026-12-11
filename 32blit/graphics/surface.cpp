@@ -312,9 +312,10 @@ namespace blit {
   /**
    * Blit another surface to the surface with a transform
    *
-   * \param sprite
-   * \param p
-   * \param t
+   * \param src Source surface.
+   * \param sprite Source rectangle.
+   * \param p Destination top-left position.
+   * \param t SpriteTransform bits (flips and 90 degree rotations).
    */
   void Surface::blit(Surface *src, const Rect &sprite, const Point &p, int t) {
     Rect dr = clip.intersection(Rect(p.x, p.y, sprite.w, sprite.h));  // clipped destination rect
@@ -367,9 +368,10 @@ namespace blit {
   /**
    * Blit a stretched and transformed surface to the surface
    *
-   * \param sprite
-   * \param p
-   * \param t
+   * \param src Source surface.
+   * \param sprite Source rectangle.
+   * \param r Destination rectangle; the source is scaled to fill it.
+   * \param t SpriteTransform bits (flips and 90 degree rotations).
    */
   void Surface::stretch_blit(Surface *src, const Rect &sprite, const Rect &r, int t) {
     Rect dr = clip.intersection(r);  // clipped destination rect
@@ -447,10 +449,9 @@ namespace blit {
   /**
    * Blit another surface to the surface
    *
-   * \param src
-   * \param r
-   * \param p
-   * \param hflip `true` to flip the source surface horizontally
+   * \param src Source surface.
+   * \param r Source rectangle.
+   * \param p Destination top-left position.
    */
   void Surface::blit(Surface *src, Rect r, Point p) {
     Rect dr = clip.intersection(Rect(p.x, p.y, r.w, r.h));  // clipped destination rect
@@ -578,12 +579,16 @@ namespace blit {
   }
 
   /**
-   * TODO: Document this function
+   * Combine a rectangle of `src` with this surface using your own per-row function.
+   * The destination is clipped to `clip`; `f` is called once per row with pointers to the
+   * first source and destination pixels and the number of pixels in the row.
+   * The pointers are raw bytes in each surface's own pixel format, so a row holds
+   * count * pixel_stride bytes.
    *
-   * \param src
-   * \param r
-   * \param p
-   * \param f
+   * \param src Source surface.
+   * \param r Source rectangle.
+   * \param p Destination top-left position.
+   * \param f Row function: (source pixels, destination pixels, count).
    */
   void Surface::custom_blend(Surface *src, Rect r, Point p, std::function<void(uint8_t *psrc, uint8_t *pdest, int16_t c)> f) {
     Rect dr = clip.intersection(Rect(p.x, p.y, r.w, r.h));  // clipped destination rect
@@ -592,8 +597,8 @@ namespace blit {
       return; // after clipping there is nothing to draw
 
     // offset source rect to accommodate for clipped destination rect
-    uint8_t l = dr.x - p.x; // top left corner
-    uint8_t t = dr.y - p.y;
+    int32_t l = dr.x - p.x; // top left corner
+    int32_t t = dr.y - p.y;
     r.x += l; r.w -= l; r.y += t; r.h -= t;
     r.w = dr.w; // clamp width/height
     r.h = dr.h;
@@ -604,16 +609,19 @@ namespace blit {
     for (int32_t y = 0; y < dr.h; y++) {
       f(psrc, pdest, dr.w);
 
-      psrc += src->bounds.w;
-      pdest += bounds.w;
+      psrc += src->row_stride;
+      pdest += row_stride;
     }
   }
 
   /**
-   * TODO: Document this function
+   * Change the pixels of a rectangle with your own per-row function.
+   * The rectangle is clipped to `clip`; `f` is called once per row with a pointer to the first
+   * pixel and the number of pixels in the row.
+   * The pointer is raw bytes in the surface's pixel format, so a row holds count * pixel_stride bytes.
    *
-   * \param r
-   * \param f
+   * \param r Rectangle to modify.
+   * \param f Row function: (pixels, count).
    */
   void Surface::custom_modify(Rect r, std::function<void(uint8_t *p, int16_t c)> f) {
     Rect dr = clip.intersection(r);  // clipped destination rect
@@ -626,11 +634,11 @@ namespace blit {
     for (int32_t y = 0; y < dr.h; y++) {
       f(p, dr.w);
 
-      p += bounds.w;
+      p += row_stride;
     }
   }
 
-  /**
+  /* Private helper: unpack a packed or raw image from an open file.
    * TODO: Document this function
    *
    * \param image
@@ -873,7 +881,7 @@ namespace blit {
   }
 
   /**
-   * TODO: Document this function
+   * Draw the small 32blit logo in the bottom-right corner, scaled by the surface width / 160.
    */
   void Surface::watermark() {
     static uint8_t logo[] = {

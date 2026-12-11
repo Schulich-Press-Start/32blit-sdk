@@ -9,12 +9,19 @@
 #include "registry.hpp"
 
 namespace sdk {
+  /// @brief What move_against_tiles did.
   struct TileMoveResult {
+    /// @brief The distance the box actually moved, in world pixels.
     blit::Vec2 moved{};
     bool hit_x = false, hit_y = false;
   };
+  /** @var TileMoveResult::hit_x
+      @brief Movement along x stopped at a solid tile or a closed map edge. */
+  /** @var TileMoveResult::hit_y
+      @brief Movement along y stopped at a solid tile or a closed map edge. */
 
-  /// Move the positive-area box along X, then Y, testing only newly entered tile strips.
+
+  /// @brief Move the positive-area box along X, then Y, testing only newly entered tile strips.
   /// Exact contact is not a hit unless the requested travel crosses the contact plane.
   /// is_solid receives in-bounds cells only. Outside is empty unless block_edges is set.
   /// Tiles already overlapped on an axis are not resolved; motion may leave them.
@@ -22,6 +29,15 @@ namespace sdk {
   /// A box too large to fit on an axis cannot move on that axis with block_edges set.
   /// Invalid grids, nonpositive box dimensions, and nonfinite geometry or unrepresentable
   /// requested positions leave the transform unchanged and report no hits.
+  /// @param position The moving entity's transform; updated in place.
+  /// @param shape Its collider.
+  /// @param delta Requested movement in world pixels.
+  /// @param columns Map width in cells.
+  /// @param rows Map height in cells.
+  /// @param cell_size Cell size in world pixels.
+  /// @param is_solid Called as is_solid(blit::Point cell) for in-bounds cells; true blocks.
+  /// @param block_edges true to treat the map edges as walls.
+  /// @return The distance moved and the blocked axes.
   template<class IsSolid>
   TileMoveResult move_against_tiles(Transform2D &position, const BoxCollider2D &shape,
                                    blit::Vec2 delta, int columns, int rows, blit::Size cell_size,
@@ -110,6 +126,16 @@ namespace sdk {
     return {blit::Vec2(position.x - start_x, position.y - start_y), hit_x, hit_y};
   }
 
+  /// @brief The same, with square cells.
+  /// @param position The moving entity's transform; updated in place.
+  /// @param shape Its collider.
+  /// @param delta Requested movement in world pixels.
+  /// @param columns Map width in cells.
+  /// @param rows Map height in cells.
+  /// @param tile_size Cell width and height in world pixels.
+  /// @param is_solid Called as is_solid(blit::Point cell) for in-bounds cells; true blocks.
+  /// @param block_edges true to treat the map edges as walls.
+  /// @return The distance moved and the blocked axes.
   template<class IsSolid>
   TileMoveResult move_against_tiles(Transform2D &position, const BoxCollider2D &shape,
                                    blit::Vec2 delta, int columns, int rows, int tile_size,

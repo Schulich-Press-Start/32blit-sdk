@@ -4,13 +4,20 @@
 
 namespace blit
 {
+/// @brief The mean of the last `size` values added, kept in a ring buffer.
 template<typename T>
 class RunningAverage
 {
 public:
+  /// @brief Storage for the samples.
   using Data = std::vector<T>;
+	/// @brief Create an empty average.
+	/// @param uSize How many recent values the average covers.
 	RunningAverage(std::size_t uSize) : m_uSize(uSize), m_uIndex(0), m_average(0), m_bFull(false) {};
 
+	/// @brief Read a stored sample, oldest first once the buffer is full.
+	/// @param i Index below count().
+	/// @return The sample.
 	const T &operator[] (std::size_t i) const
 	{
 		std::size_t actualIndex = 0;
@@ -23,6 +30,8 @@ public:
 		return m_data[actualIndex];
 	}
 
+	/// @brief Add a value, replacing the oldest once `size` values are stored.
+	/// @param value The new sample.
 	void add(T value)
 	{
 		if(m_bFull)
@@ -45,13 +54,17 @@ public:
 
 	}
 
+	/// @brief Fill the whole buffer with one value, so the average equals it and the buffer counts as full.
+	/// @param value The value.
 	void add_all(T value)
 	{
 		reset();
-	  while(m_uIndex < m_uSize)
-			m_data[m_uIndex++] = value;
+		m_data.assign(m_uSize, value);
+		m_average = value;
+		m_bFull = true;
 	}
 
+	/// @brief Remove every sample.
 	void reset()
 	{
 		m_uIndex 	= 0;
@@ -61,16 +74,22 @@ public:
 
 	}
 
+	/// @brief The current mean.
+	/// @return The average of the stored samples, or 0 when empty.
 	T average()
 	{
 		return m_average;
 	}
 
+	/// @brief Count the stored samples.
+	/// @return Samples in storage, at most size().
 	std::size_t data_count()
 	{
 		return m_data.size();
 	}
 
+	/// @brief Count the samples the average covers.
+	/// @return Samples added so far, or size() once the buffer has filled.
 	std::size_t count() const
 	{
 		std::size_t uCount;
@@ -83,6 +102,8 @@ public:
 		return uCount;
 	}
 
+	/// @brief The capacity given at construction.
+	/// @return How many recent values the average covers.
 	std::size_t size() const
 	{
 		return m_uSize;

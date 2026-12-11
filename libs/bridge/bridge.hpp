@@ -24,20 +24,28 @@ namespace sdk {
     struct Info {
       /// @brief Game title.
       const char *title;
-      /// @brief Screen size in pixels.
-      int width, height;
-      /// @brief Screen pixel format, and the last update and render times in microseconds.
-      unsigned format, update_us, render_us;
+      /// @brief Screen width in pixels.
+      int width;
+      /// @brief Screen height in pixels.
+      int height;
+      /// @brief Screen pixel format.
+      unsigned format;
+      /// @brief Time of the last update in microseconds.
+      unsigned update_us;
+      /// @brief Time of the last render in microseconds.
+      unsigned render_us;
       /// @brief The simulator caps game memory.
       bool memory_capped = false;
-      /// @brief Current and highest game heap use in bytes.
-      std::size_t live_bytes = 0, peak_bytes = 0;
+      /// @brief Current game heap use in bytes.
+      std::size_t live_bytes = 0;
+      /// @brief Highest game heap use in bytes.
+      std::size_t peak_bytes = 0;
     };
 
     /// @brief Engine hooks. Start before simulation threads; stop after joining them.
-    /// Address must be 127.0.0.1:<port>; restore without an address is rejected.
+    /// Address must be 127.0.0.1:PORT; restore without an address is rejected.
     /// Two concurrent clients; UTF-8 JSON Lines frames up to 1 MiB including LF.
-    /// @param address "127.0.0.1:<port>", or null to leave the bridge off.
+    /// @param address "127.0.0.1:PORT", or null to leave the bridge off.
     /// @param restore_path Snapshot to restore after init, or null.
     /// @return false when the arguments are invalid or the listener cannot open.
     bool start(const char *address, const char *restore_path);

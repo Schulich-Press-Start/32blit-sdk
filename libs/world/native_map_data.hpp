@@ -13,48 +13,93 @@
 #include <stdexcept>
 
 namespace sdk {
+  /// @brief Error thrown by prepare_native_map(); what() gives the reason.
   struct NativeMapError : std::runtime_error {
+    /// @brief Make an error about @p path with message @p reason.
     NativeMapError(std::string_view path, const std::string &reason) : std::runtime_error(reason), path(path) {}
+    /// @brief Project-relative file that failed: the map, its .json sidecar, a tileset descriptor or an image.
     std::string path;
   };
 
-  // Image decoding/storage belongs to the host. This data has no renderer or
-  // filesystem dependency; native and browser authoring consume the same parser.
+  /// @brief A native .map file prepared for drawing and queries: the decoded map, image pages, tile art,
+  /// properties, animations, objects and collision overrides, in global tile references.
+  /// Image decoding/storage belongs to the host. This data has no renderer or
+  /// filesystem dependency; native and browser authoring consume the same parser.
   struct NativeMapData {
-    struct Page { std::string image; int color_key = -1; blit::Size size{}; };
+    /// @brief One distinct image and color key used by the map.
+    struct Page {
+      /// @brief Project-relative image path.
+      std::string image;
+      /// @brief Transparent RGB as 0xRRGGBB, or -1 for none.
+      int color_key = -1;
+      /// @brief Decoded size in pixels, reported by NativeMapReader::image_size.
+      blit::Size size{};
+    };
+    /// @brief Prepared art for one global tile reference.
     struct TileArt {
+      /// @brief Index into pages.
       uint32_t page = UINT32_MAX;
+      /// @brief Source rectangle inside the page, in pixels.
       blit::Rect source;
+      /// @brief Tileset offset plus the tile's own offset, in source pixels.
       blit::Point native_offset{};
       blit::MapProjectionPoint offset{}, draw_size{}, box_size{};
+      /// @brief True when the tileset fill mode is "preserve-aspect-fit".
       bool preserve_aspect = false;
+      /// @brief Nonnegative weight used when picking among alternative tiles.
       float probability = 1;
+      /// @brief The tile art's JSON metadata object; null when it had none.
       nlohmann::json metadata;
     };
-    struct ImageLayer { uint32_t page = UINT32_MAX; blit::MapProjectionPoint position{}; bool repeat_x = false, repeat_y = false; };
+    /// @brief Image shown by an image layer.
+    struct ImageLayer {
+      /// @brief Index into pages, or UINT32_MAX when the layer has no image.
+      uint32_t page = UINT32_MAX;
+      /// @brief Finite top-left position in map pixels.
+      blit::MapProjectionPoint position{};
+      bool repeat_x = false, repeat_y = false;
+    };
+    /// @brief A tile or image object from an object layer.
     struct TileObject {
+      /// @brief Nonzero global tile reference for tile objects; 0 for image objects.
       blit::TileRef tile = 0;
-      uint32_t page = UINT32_MAX; // Baked/image objects use a page instead of a tile ref.
+      uint32_t page = UINT32_MAX; ///< Index into pages for image objects; UINT32_MAX for tile objects.
       blit::MapProjectionPoint position{}, pivot{}, size{};
       float rotation = 0, opacity = 1;
+      /// @brief Flip/rotate flags from 0 to 15.
       uint8_t transform = 0;
+      /// @brief Hidden objects are kept but not drawn.
       bool visible = true;
     };
+    /// @brief The decoded map; always set after a successful prepare_native_map().
     std::unique_ptr<blit::Map> map;
+    /// @brief Distinct image pages, each charged once to image_bytes.
     std::vector<Page> pages;
+    /// @brief Art for each global reference that has an image.
     std::map<blit::TileRef, TileArt> tiles;
+    /// @brief Every declared global reference, with or without art.
     TileAssignments known_tiles;
+    /// @brief Tileset metadata objects by global reference.
     std::map<blit::TileRef, nlohmann::json> tile_metadata;
+    /// @brief Non-fatal notes, such as declared tiles that have no image.
     std::vector<std::string> diagnostics;
+    /// @brief Property name to the global references that set it, merged across tilesets.
     TilesetDescriptor::Properties properties;
+    /// @brief Tile animations in global references, sorted by base reference.
     std::vector<TileAnimation> animations;
+    /// @brief One entry per layer in map draw order; only image layers set a page.
     std::vector<ImageLayer> image_layers;
+    /// @brief One entry per layer in map draw order; object layers list their tile and image objects,
+    /// sorted by y for "topdown" draw order.
     std::vector<std::vector<TileObject>> object_layers;
+    /// @brief Sidecar solid overrides keyed by (x, y) cell; true forces solid, false forces walkable.
     std::map<std::pair<int, int>, bool> solid_overrides;
+    /// @brief Parallax origin in pixels, from the map's metadata.
     blit::MapProjectionPoint parallax_origin{};
+    /// @brief Map bounds in cells, grown on infinite maps to include every solid override.
     blit::Rect collision_bounds;
-    size_t byte_cost = 0; // Exclusive prepared data; image storage is host-owned.
-    size_t image_bytes = 0; // Decoded RGBA page payload, charged once per distinct page/key.
+    size_t byte_cost = 0; ///< Bytes of prepared data this map owns exclusively; image storage is host-owned.
+    size_t image_bytes = 0; ///< Decoded RGBA page payload, charged once per distinct page/key.
 
     /// Property names in bit order: tile_property_bit(property_bits[i]) == 1u << i.
     /// "solid" is always bit 0, because solid overrides answer it without a tileset property.
@@ -63,6 +108,7 @@ namespace sdk {
     TileProps property_masks;
     /// Finite maps with overrides: one SolidOverride per cell, row-major from bounds.x/y.
     std::vector<SolidOverride> solid_cells;
+    /// @brief Mask for "solid" in tile_has_property().
     static constexpr uint32_t solid_property_bit = 1;
 
     /// Zero is a valid empty placement; nonzero refs must have a native declaration.
@@ -100,13 +146,39 @@ namespace sdk {
       return tile_has_property(cell, tile_property_bit(name));
     }
   };
+  /** @var NativeMapData::TileArt::offset
+      @brief native_offset scaled to drawn pixels. */
+  /** @var NativeMapData::TileArt::draw_size
+      @brief Drawn size in pixels; box_size, or fitted inside it keeping the source aspect. */
+  /** @var NativeMapData::TileArt::box_size
+      @brief Layout box in pixels: the map cell size for "grid" render size, else the source size. */
+  /** @var NativeMapData::ImageLayer::repeat_x
+      @brief Tile the image horizontally. */
+  /** @var NativeMapData::ImageLayer::repeat_y
+      @brief Tile the image vertically. */
+  /** @var NativeMapData::TileObject::position
+      @brief Finite anchor position in map pixels. */
+  /** @var NativeMapData::TileObject::pivot
+      @brief Anchor inside the object, 0 to 1 on each axis, from the object or tileset alignment
+      (default bottom-left, bottom on isometric maps, top-left for image objects). */
+  /** @var NativeMapData::TileObject::size
+      @brief Nonnegative drawn size in pixels; defaults to the art's source size. */
+  /** @var NativeMapData::TileObject::rotation
+      @brief Finite rotation about the pivot, as authored. */
+  /** @var NativeMapData::TileObject::opacity
+      @brief Opacity from 0 to 1. */
 
+  /// @brief Host callbacks prepare_native_map() uses to read files and size images.
   struct NativeMapReader {
-    // Paths are project-relative, including tileset/page references.
+    /// @brief Read a project-relative file of at most @p limit bytes; throw when it is missing or too large.
+    /// Paths are project-relative, including tileset/page references.
     std::function<std::string(std::string_view, size_t limit)> read_text;
+    /// @brief Report whether a project-relative file exists; used for the optional .json sidecar.
     std::function<bool(std::string_view)> exists;
-    // Resolve/decode/cache the image and return dimensions; no frame-time calls.
+    /// @brief Resolve, decode and cache an image with a color key (-1 for none) and return its size.
+    /// Called only during preparation, never at frame time.
     std::function<blit::Size(std::string_view, int color_key)> image_size;
+    /// @brief Most decoded RGBA bytes (4 per pixel) all pages may use together.
     size_t image_budget = 256u * 1024 * 1024;
   };
 
@@ -154,6 +226,14 @@ namespace sdk {
     }
   }
 
+  /// @brief Load the native map @p name with its optional `name.json` sidecar, tileset descriptors and images.
+  /// @param name Project-relative .map path.
+  /// @param reader Host file and image callbacks.
+  /// @return The prepared map, with tile references remapped to global references.
+  /// @throws NativeMapError naming the failing file when the map is not valid BTMP v1 to v3, a path is not
+  /// project-relative, a descriptor or JSON is invalid (JSON nesting is limited to 64), a tile reference is
+  /// undeclared, more than 32 property names are used, an image is empty, pages exceed
+  /// NativeMapReader::image_budget, or prepared tiles exceed the map codec cell limit.
   inline NativeMapData prepare_native_map(std::string_view name, const NativeMapReader &reader) {
     using namespace native_map_detail;
     constexpr size_t descriptor_limit = 16u * 1024 * 1024;

@@ -58,11 +58,13 @@ namespace sdk {
     float distance=0;
     /// @brief World-space hit point.
     Vec3D point{};
-    /// @brief Texture coordinates at the hit, 0 to 1.
+    /// @brief Horizontal texture coordinate at the hit, 0 to 1; see v.
     float u=0, v=0;
     /// @brief true when a Ui3D panel was hit rather than geometry.
     bool ui=false;
   };
+  /** @var ScenePick3D::v
+      @brief Vertical texture coordinate at the hit, 0 to 1. */
   /// @brief What a world-space UI panel did with pointer or navigation input.
   struct Ui3DAction {
     /// @brief The panel's entity, or invalid when no panel was involved.
@@ -101,6 +103,7 @@ namespace sdk {
     /// @brief A view sharing another view's renderer session.
     /// @param session The shared session.
     explicit Scene3D(std::shared_ptr<Scene3DSession> session);
+    /// @brief Release this view; a shared renderer session lives on while other views hold it.
     ~Scene3D();
     Scene3D(const Scene3D &) = delete;
     Scene3D &operator=(const Scene3D &) = delete;

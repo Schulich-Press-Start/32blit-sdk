@@ -8,12 +8,14 @@
 namespace sdk {
   /// Row-major 3x4 affine matrix. Translation is m[3], m[7], m[11].
   struct Affine3D {
+    /// @brief Rows of the matrix, four values each; the default is the identity.
     std::array<float, 12> m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
   };
 
   // Math runs in double with every float input widened explicitly, so 32blit's
   // -Werror=double-promotion and -fsingle-precision-constant builds accept it.
 
+  /// @brief Test that every component is finite.
   inline bool affine3d_finite(const Affine3D &value) noexcept {
     for(float component : value.m) if(!std::isfinite(component)) return false;
     return true;
@@ -45,6 +47,7 @@ namespace sdk {
     return result;
   }
 
+  /// @brief Combine a parent and a child transform: the result applies local first, then parent.
   inline Affine3D affine3d_multiply(const Affine3D &parent, const Affine3D &local) noexcept {
     Affine3D result;
     const auto l = [&](unsigned index) { return double(local.m[index]); };
@@ -58,6 +61,7 @@ namespace sdk {
     return result;
   }
 
+  /// @brief Transform a point (rotation, scale and translation).
   inline Vec3D affine3d_point(const Affine3D &matrix, Vec3D point) noexcept {
     const auto &m = matrix.m;
     const double x = point.x, y = point.y, z = point.z;
@@ -68,6 +72,7 @@ namespace sdk {
     };
   }
 
+  /// @brief Transform a direction (no translation).
   inline Vec3D affine3d_vector(const Affine3D &matrix, Vec3D vector) noexcept {
     const auto &m = matrix.m;
     const double x = vector.x, y = vector.y, z = vector.z;
@@ -78,6 +83,8 @@ namespace sdk {
     };
   }
 
+  /// @brief Invert a matrix.
+  /// @return false, leaving output unchanged, when the matrix is not finite or not invertible.
   inline bool affine3d_inverse(const Affine3D &matrix, Affine3D &output) noexcept {
     if(!affine3d_finite(matrix)) return false;
     const auto v = [&](unsigned index) { return double(matrix.m[index]); };

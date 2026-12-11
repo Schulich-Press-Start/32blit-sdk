@@ -68,24 +68,50 @@ namespace sdk {
   };
   /// @brief 2D position in world pixels (y down) and rotation in radians.
   struct Transform2D { float x = 0, y = 0, rotation = 0; };
+  /** @var Transform2D::x
+      @brief Horizontal position in world pixels; x grows to the right. */
+  /** @var Transform2D::y
+      @brief Vertical position in world pixels; y grows down. */
+  /** @var Transform2D::rotation
+      @brief Rotation in radians. */
+
   /// @brief Axis-aligned box in world pixels relative to Transform2D; nonpositive dimensions disable it.
   struct BoxCollider2D {
     float offset_x = 0, offset_y = 0, width = 8, height = 8;
+    /// @brief Collision category from 0 to 31, matched by CollisionMask queries; names come from the
+    /// project's collision_categories. Values of 32 and above match no query.
     uint32_t category = 0;
   };
+  /** @var BoxCollider2D::offset_x
+      @brief Left edge relative to Transform2D::x, in world pixels. */
+  /** @var BoxCollider2D::offset_y
+      @brief Top edge relative to Transform2D::y, in world pixels. */
+  /** @var BoxCollider2D::width
+      @brief Width in world pixels; zero or less disables the box. */
+  /** @var BoxCollider2D::height
+      @brief Height in world pixels; zero or less disables the box. */
+
   /// @brief Project-relative sprite descriptor stem (without .sprite.json) and optional clip name.
   struct Sprite {
+    /// @brief Project-relative .sprite.json path without the extension, such as "assets/hero".
     char asset[path_field_size] = {};
+    /// @brief Name of the clip to play; empty selects the first clip, or cell 0 when there are none.
     char clip[string_field_size] = {};
     float offset_x = 0, offset_y = 0;
     /// @brief Shared world draw order; smaller values draw nearer the front.
     int32_t layer = 0;
+    /// @brief Mirror the frame horizontally.
     bool flip_x = false;
     /// @brief Fraction hidden from the frame's bottom; its top and position stay fixed.
     float clip_bottom = 0;
     /// @brief Hidden sprites are not drawn; the entity's other components, such as its collider, still work.
     bool visible = true;
   };
+  /** @var Sprite::offset_x
+      @brief Horizontal offset of the frame's top-left from Transform2D, in pixels. */
+  /** @var Sprite::offset_y
+      @brief Vertical offset of the frame's top-left from Transform2D, in pixels. */
+
   /// @brief Runtime handle. Only the issuing World accepts it; never persist it.
   struct Entity {
     Entity() = default;
@@ -95,6 +121,8 @@ namespace sdk {
     /// @brief Slot in the World's entity table.
     /// @return The slot index, below World::capacity(); UINT16_MAX for an invalid handle.
     uint16_t index() const { return index_; }
+    /// @brief Test whether the handle was issued by a World (it may still be stale; use World::alive).
+    /// @return false for a default-constructed handle.
     explicit operator bool() const { return generation_ != 0; }
 
   private:
@@ -108,30 +136,52 @@ namespace sdk {
 
   /// @brief View settings, used only when game code explicitly selects this camera.
   struct Camera2D { bool clamp_to_map = true; Entity follow{}; };
+  /** @var Camera2D::clamp_to_map
+      @brief Keep the view inside the map (and its connected neighbours); a map smaller than the view is centred. */
+  /** @var Camera2D::follow
+      @brief Entity whose Transform2D the view centres on; when invalid, the camera's own Transform2D is used. */
 
   /// @brief Full-screen .ui.json layout drawn over the 2D or 3D world; the game owns its actions.
   /// Smaller layers draw nearer the front. `dim` (0..255) darkens everything behind it.
   /// A visible modal layout takes D-pad/accept input and asks the game to pause the world.
   /// `menu_toggles` shows and hides the layout with the MENU button.
   struct ScreenUi {
+    /// @brief Project-relative .ui.json layout.
     char asset[path_field_size] = {};
+    /// @brief Draw order among layouts; smaller values draw nearer the front.
     int32_t layer = 0;
+    /// @brief How much to darken everything drawn behind the layout, from 0 (not at all) to 255.
     uint32_t dim = 0;
     bool visible = true, interactive = true, modal = false, menu_toggles = false;
   };
+  /** @var ScreenUi::visible
+      @brief Draw the layout and let it take input. */
+  /** @var ScreenUi::interactive
+      @brief Let the layout take pointer input (and navigation input when modal). */
+  /** @var ScreenUi::modal
+      @brief While visible, take all navigation input and report that the world should pause. */
+  /** @var ScreenUi::menu_toggles
+      @brief Show and hide the layout with the MENU button, resetting focus when shown. */
 
   /// @brief Prepared .vfx.json emitters at Transform2D; state belongs to this entity.
   struct ParticleEmitter2D {
+    /// @brief Project-relative .vfx.json whose particle layers this entity emits.
     char asset[path_field_size] = {};
+    /// @brief Draw order shared with sprites and map layers; smaller values draw nearer the front.
     int32_t layer = 0;
+    /// @brief Random seed; changing it while emitting restarts the emitter.
     uint32_t seed = 1;
+    /// @brief Emit new particles; false stops new births while existing particles finish.
     bool emitting = true;
   };
 
   /// @brief Prepared .vfx.json composition at Transform2D. Toggle playing to restart.
   struct Vfx2D {
+    /// @brief Project-relative .vfx.json to play.
     char asset[path_field_size] = {};
+    /// @brief Draw order shared with sprites and map layers; smaller values draw nearer the front.
     int32_t layer = 0;
+    /// @brief Play the effect; a change from false to true restarts it, and false stops it.
     bool playing = true;
   };
 
@@ -160,27 +210,37 @@ namespace sdk {
 
   /// @brief Optional named values for a uint32-backed enum; stored as ordinary numeric scene fields.
   struct FieldChoice {
+    /// @brief The stored number.
     uint32_t value;
+    /// @brief The name the editor shows for it.
     const char *name;
   };
 
   /// @brief One field of a component: what it is called, what it holds, where it sits.
   struct FieldInfo {
+    /// @brief Field name, as written in scene files.
     const char *name;
+    /// @brief What the field holds.
     FieldType type;
+    /// @brief Byte offset of the field in the component struct.
     uint16_t offset;
+    /// @brief Named values for an enum field, or nullptr.
     const FieldChoice *choices = nullptr;
+    /// @brief Number of entries in choices.
     uint8_t choice_count = 0;
   };
 
   /// @brief One registered component type.
   struct ComponentInfo {
+    /// @brief Type name, as written in scene files, such as "Transform2D".
     const char *name;
     /// @brief Registration order, stable within one program.
     uint16_t id;
     /// @brief sizeof the struct, for copying one without knowing its type.
     uint16_t size;
+    /// @brief The registered fields, in registration order.
     const FieldInfo *fields;
+    /// @brief Number of entries in fields.
     uint8_t field_count;
   };
 

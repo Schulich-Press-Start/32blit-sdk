@@ -40,9 +40,23 @@ namespace editor {
                    ToolsPanel,
 #endif
                    PanelCount };
-    /// @brief The panel that last took keyboard focus or a tab click; Edit and File menu actions target it.
-    /// @return The focused panel, or PanelCount when its dock no longer shows a panel.
-    PanelId focused_panel() const { return focused_panel_; }
+    /// @brief The panel whose document Save, Revert, Undo and Redo act on: the panel that last took keyboard focus or
+    /// a tab click among the panels that edit files.
+    ///
+    /// Focusing a panel that only browses or shows things (Project Files, Images, Fonts, Meshes, Live, Tools) keeps
+    /// the previous target, so Ctrl+S still saves the document the user was working on.
+    /// @return The panel, or PanelCount when its dock no longer shows a file-editing panel.
+    PanelId edit_panel() const { return edit_panel_; }
+    /// @brief Reports whether a panel edits project files, so it can become edit_panel().
+    /// @param index Panel to check.
+    /// @return True for the scene viewport, the scene side panels, and the sprite, tileset and document panels.
+    static bool edits_files(PanelId index) {
+      switch(index) {
+        case SceneViewportPanel: case SpritesPanel: case DocumentPanel: case UiPanel: case AudioPanel: case InputPanel:
+        case VfxPanel: case EntitiesPanel: case PrefabsPanel: case LayersPanel: case TilesetsPanel: return true;
+        default: return false;
+      }
+    }
     /// @brief Reports whether Main shows a primary view, which uses its own split ratios.
     /// @return True while the scene viewport or meshes panel is the active Main tab.
     bool primary_view() const {
@@ -131,7 +145,7 @@ namespace editor {
           const bool visible = begin_tab(panel.name, &panel.open, panel.select ? ImGuiTabItemFlags_SetSelected : 0);
           panel.select = false;
           const auto id = ImGui::GetItemID();
-          if(ImGui::IsItemClicked()) focused_panel_ = static_cast<PanelId>(i);
+          if(ImGui::IsItemClicked()) focus(static_cast<PanelId>(i));
           if(ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax())) hovered_tab = id;
           if(ImGui::BeginDragDropSource()) {
             ImGui::SetDragDropPayload("EDITOR_PANEL", &i, sizeof(i), ImGuiCond_Once);
@@ -172,8 +186,8 @@ namespace editor {
           }
           ImGui::EndDragDropTarget();
         }
-        if(focused_panel_ != PanelCount && panels_[focused_panel_].region == region && !panels_[focused_panel_].open)
-          focused_panel_ = selected.value_or(PanelCount);
+        if(edit_panel_ != PanelCount && panels_[edit_panel_].region == region && !panels_[edit_panel_].open)
+          edit_panel_ = selected && edits_files(*selected) ? *selected : PanelCount;
         if(selected) {
           if(region == Main) active_main_ = *selected;
           ImGui::PushID(*selected);
@@ -193,7 +207,7 @@ namespace editor {
               ImGui::SetWindowFocus();
               focus_request_.reset();
             }
-            if(ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) focused_panel_ = *selected;
+            if(ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) focus(*selected);
             content(*selected);
           }
           ImGui::EndChild();
@@ -227,7 +241,8 @@ namespace editor {
                                  {"Tools", Bottom, false},
 #endif
                                 };
-    PanelId focused_panel_ = SceneViewportPanel;
+    void focus(PanelId index) { if(edits_files(index)) edit_panel_ = index; }
+    PanelId edit_panel_ = SceneViewportPanel;
     std::optional<PanelId> focus_request_;
     float top_ratio_ = .64f, left_ratio_ = .66f;
     PanelId active_main_ = SceneViewportPanel;

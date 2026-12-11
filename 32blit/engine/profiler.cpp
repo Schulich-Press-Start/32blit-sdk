@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cinttypes>
 
 #include "profiler.hpp"
@@ -64,6 +65,8 @@ Profiler::Profiler(uint32_t uRunningAverageSize, uint32_t uRunningAverageSpan ) 
 
 Profiler::~Profiler()
 {
+	for(ProfilerProbe *pProbe : m_probes)
+		delete pProbe;
 }
 
 
@@ -86,7 +89,12 @@ ProfilerProbe *Profiler::add_probe(const char *pszName,  uint32_t uRunningAverag
 
 void Profiler::remove_probe(ProfilerProbe *pProbe)
 {
+	ProfilerProbes::iterator found = std::find(m_probes.begin(), m_probes.end(), pProbe);
+	if(found == m_probes.end())
+		return;
 
+	m_probes.erase(found);
+	delete pProbe;
 }
 
 void Profiler::start_all_probes()

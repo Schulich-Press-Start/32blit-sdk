@@ -25,9 +25,13 @@ namespace sdk {
   /// @brief A screen-space layout. The game owns screen activation and action mapping.
   class UiScreen {
   public:
+    /// @brief Create an empty screen; it draws nothing until a successful load.
     UiScreen();
+    /// @brief Release the layout and its font.
     ~UiScreen();
+    /// @brief Take over another screen's layout and focus.
     UiScreen(UiScreen &&) noexcept;
+    /// @brief Take over another screen's layout and focus, releasing this one's.
     UiScreen &operator=(UiScreen &&) noexcept;
 
     /// @brief Load a project-relative .ui.json layout and reset focus. Call after GameScene::open().

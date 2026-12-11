@@ -5,8 +5,11 @@
 #include "physics_3d_components.hpp"
 
 namespace sdk {
-  // Only built-ins are safe to instantiate here; reflection does not expose
-  // a constructor for arbitrary game components.
+  /// @brief The default value of a built-in component, for showing defaults and resetting fields in tools.
+  /// Only built-ins are safe to instantiate here; reflection does not expose
+  /// a constructor for arbitrary game components.
+  /// @param info A registered component.
+  /// @return A static default-constructed instance, or nullptr for a game-defined component.
   inline const void *builtin_component_defaults(const ComponentInfo &info) {
     static constexpr Name name{};
     static constexpr Transform2D transform{};

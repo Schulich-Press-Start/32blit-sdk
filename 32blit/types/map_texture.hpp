@@ -63,6 +63,17 @@ namespace blit {
     }
   }
 
+  /// @brief Draw an image layer: one texture placed in the world, optionally repeating, seen through a viewport.
+  /// @param dest Target surface; drawing respects its clip.
+  /// @param source The image.
+  /// @param image_position World pixel position of the image's top-left corner.
+  /// @param viewport Visible area in world pixels.
+  /// @param destination Where the viewport's top-left corner lands on dest.
+  /// @param scale Destination pixels per world pixel; must be positive.
+  /// @param repeat_x Repeat the image horizontally.
+  /// @param repeat_y Repeat the image vertically.
+  /// @param writer Optional pixel hook; null blends with dest's blend function.
+  /// @param writer_context Passed to writer.
   inline void draw_map_texture(Surface &dest, Surface &source, MapProjectionPoint image_position,
                                 MapProjectionRect viewport, Point destination = {}, double scale = 1,
                                 bool repeat_x = true, bool repeat_y = true,

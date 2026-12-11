@@ -10,7 +10,7 @@
 #endif
 #ifndef __EMSCRIPTEN__
 #include "../libs/game_scene/model_import.hpp"
-#include "../libs/game_scene/project_assets.hpp"
+#include "three_d_descriptor.hpp"
 #endif
 #include "../libs/world/audio_descriptor.hpp"
 #include "../libs/game_scene/vfx_descriptor.hpp"
@@ -365,23 +365,17 @@ namespace editor {
       if(size > text_limit) throw std::runtime_error("Cannot save text larger than 256 KiB.");
       std::string output = encode_text(tab.content, tab.bom, tab.line_ending);
 
-      StagedFile staged(path, output);
 #ifndef __EMSCRIPTEN__
-      const auto descriptor_kind = path.stem().extension();
-      if(descriptor_kind == ".mesh" || descriptor_kind == ".material") {
-        sdk::ProjectAssets validation(root_);
-        const auto candidate = staged.path().lexically_relative(root_).generic_u8string();
-        if(descriptor_kind == ".mesh") validation.mesh3d(candidate);
-        else validation.material3d(candidate);
-      }
+      check_three_d_descriptor(root_, relative, output);
 #endif
+      StagedFile staged(path, output);
       if(!unchanged()) throw std::runtime_error(changed);
       staged.publish();
       tab.original = std::move(output);
       tab.modified = false;
       tab.save_error.clear();
 #ifndef __EMSCRIPTEN__
-      if(path.stem().extension() == ".mesh" || path.stem().extension() == ".material") three_d_refresh_ = true;
+      if(is_three_d_descriptor(relative)) three_d_refresh_ = true;
 #endif
       return true;
     } catch(const std::exception &error) {

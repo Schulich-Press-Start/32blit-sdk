@@ -18,7 +18,9 @@ namespace sdk {
   /// @brief One loaded one-shot effect, independent of scene reloads. Use on the game thread.
   class Vfx {
   public:
+    /// @brief Create an empty effect; nothing plays until a successful load.
     Vfx();
+    /// @brief Release the effect, its art and its playback state.
     ~Vfx();
 
     /// @brief Preload a project-relative .vfx.json, its art and any authored audio cues after GameScene::open().

@@ -8,21 +8,44 @@
 #include "tile_geometry.hpp"
 
 namespace blit {
+  /// @brief Cell layout: square grid, diamond grid, staggered diamonds, hexagons, or a skewed grid.
   enum class MapProjectionKind : uint8_t { Orthogonal, Isometric, Staggered, Hexagonal, Oblique };
+  /// @brief Axis along which staggered and hexagonal rows or columns are offset.
   enum class MapStaggerAxis : uint8_t { X, Y };
+  /// @brief Which rows or columns are shifted: even or odd ones.
   enum class MapStaggerIndex : uint8_t { Even, Odd };
+  /// @brief A double-precision point in pixels or cells.
   struct MapProjectionPoint {
-    double x = 0, y = 0;
+    /// @brief Horizontal coordinate.
+    double x = 0;
+    /// @brief Vertical coordinate.
+    double y = 0;
+    /// @brief A point from coordinates.
     constexpr MapProjectionPoint(double x = 0, double y = 0) : x(x), y(y) {}
+    /// @brief A point from a Vec2.
     MapProjectionPoint(Vec2 point) : x(point.x), y(point.y) {}
+    /// @brief A point from a Point.
     constexpr MapProjectionPoint(Point point) : x(point.x), y(point.y) {}
+    /// @brief A point from a Size (w, h).
     constexpr MapProjectionPoint(Size size) : x(size.w), y(size.h) {}
   };
 
+  /// @brief A double-precision rectangle, usually a viewport in world pixels.
   struct MapProjectionRect {
-    double x = 0, y = 0, w = 0, h = 0;
+    /// @brief Left edge.
+    double x = 0;
+    /// @brief Top edge.
+    double y = 0;
+    /// @brief Width.
+    double w = 0;
+    /// @brief Height.
+    double h = 0;
+    /// @brief A rectangle from position and size.
     constexpr MapProjectionRect(double x = 0, double y = 0, double w = 0, double h = 0) : x(x), y(y), w(w), h(h) {}
+    /// @brief A rectangle from a Rect.
     constexpr MapProjectionRect(Rect rect) : x(rect.x), y(rect.y), w(rect.w), h(rect.h) {}
+    /// @brief Test for no area.
+    /// @return true when the size is not positive or any value is not finite.
     bool empty() const {
       return !(w > 0 && h > 0) || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h);
     }
@@ -30,14 +53,25 @@ namespace blit {
 
   /// Half-open cell endpoints stay wide until intersected with actual storage.
   struct MapCellBounds {
-    int64_t x = 0, y = 0, w = 0, h = 0;
+    /// @brief First column.
+    int64_t x = 0;
+    /// @brief First row.
+    int64_t y = 0;
+    /// @brief Columns.
+    int64_t w = 0;
+    /// @brief Rows.
+    int64_t h = 0;
+    /// @brief Test for no cells.
     bool empty() const { return w <= 0 || h <= 0; }
+    /// @brief Test whether a cell lies inside.
     bool contains(Point cell) const {
       return cell.x >= x && cell.y >= y && int64_t(cell.x) < x + w && int64_t(cell.y) < y + h;
     }
+    /// @brief Test whether the area holds at most `maximum` cells.
     bool fits_cell_budget(uint64_t maximum) const {
       return empty() || uint64_t(w) <= maximum / uint64_t(h);
     }
+    /// @brief The cells shared with a Rect of cells.
     MapCellBounds intersection(Rect bounds) const {
       const auto left = std::max<int64_t>(x, bounds.x), top = std::max<int64_t>(y, bounds.y);
       const auto right = std::min(x + w, int64_t(bounds.x) + bounds.w);
@@ -46,15 +80,28 @@ namespace blit {
     }
   };
 
+  /// @brief Converts between cell coordinates and world pixels for one map layout.
   struct MapProjection {
+    /// @brief Cell layout.
     MapProjectionKind kind = MapProjectionKind::Orthogonal;
-    int cell_width = default_tile_size, cell_height = default_tile_size;
+    /// @brief Cell width in pixels.
+    int cell_width = default_tile_size;
+    /// @brief Cell height in pixels.
+    int cell_height = default_tile_size;
+    /// @brief Stagger axis for Staggered and Hexagonal layouts.
     MapStaggerAxis stagger_axis = MapStaggerAxis::Y;
+    /// @brief Shifted rows or columns for Staggered and Hexagonal layouts.
     MapStaggerIndex stagger_index = MapStaggerIndex::Odd;
+    /// @brief Length of the flat hexagon side in pixels (Hexagonal only).
     int hex_side_length = 0;
+    /// @brief World pixel position of cell (0, 0).
     Point origin{};
-    float skew_x = 0, skew_y = 0;
+    /// @brief Horizontal skew per row in pixels (Oblique only).
+    float skew_x = 0;
+    /// @brief Vertical skew per column in pixels (Oblique only).
+    float skew_y = 0;
 
+    /// @brief Test the settings: valid cell sizes, known enums, finite skew, and a usable hex side or skew.
     bool valid() const {
       if(!valid_tile_size(cell_width) || !valid_tile_size(cell_height) ||
          unsigned(kind) > unsigned(MapProjectionKind::Oblique) || unsigned(stagger_axis) > 1 ||
@@ -65,8 +112,11 @@ namespace blit {
              std::abs(double(cell_width) * cell_height - double(skew_x) * skew_y) >= 1e-6;
     }
 
+    /// @brief Test for a Staggered or Hexagonal layout.
     bool staggered() const { return kind == MapProjectionKind::Staggered || kind == MapProjectionKind::Hexagonal; }
+    /// @brief Test whether a row or column index is shifted by half a cell.
     bool shifted(int32_t index) const { return (index % 2 != 0) == (stagger_index == MapStaggerIndex::Odd); }
+    /// @brief Distance in pixels between staggered rows or columns along the stagger axis.
     double step() const {
       return ((stagger_axis == MapStaggerAxis::X ? cell_width : cell_height) +
               (kind == MapProjectionKind::Hexagonal ? hex_side_length : 0)) * 0.5;
@@ -95,11 +145,13 @@ namespace blit {
       return {px + origin.x, py + origin.y};
     }
 
+    /// @brief Single-precision cell_to_world_precise.
     Vec2 cell_to_world(Vec2 cell) const {
       const auto p = cell_to_world_precise(cell.x, cell.y);
       return Vec2(float(p.x), float(p.y));
     }
 
+    /// @brief Convert world pixels to fractional cell coordinates, in double precision.
     MapProjectionPoint world_to_cell_precise(double px, double py) const {
       const double x = px - origin.x, y = py - origin.y;
       if(kind == MapProjectionKind::Isometric)
@@ -116,22 +168,27 @@ namespace blit {
       return {x / cell_width, y / cell_height};
     }
 
+    /// @brief Single-precision world_to_cell_precise.
     Vec2 world_to_cell(Vec2 world) const {
       const auto p = world_to_cell_precise(world.x, world.y);
       return Vec2(float(p.x), float(p.y));
     }
 
+    /// @brief World pixel centre of a cell, in double precision.
     MapProjectionPoint cell_center_precise(Point cell) const {
       if(!staggered()) return cell_to_world_precise(double(cell.x) + 0.5, double(cell.y) + 0.5);
       const auto p = cell_to_world_precise(cell.x, cell.y);
       return {p.x + cell_width * 0.5, p.y + cell_height * 0.5};
     }
 
+    /// @brief World pixel centre of a cell.
     Vec2 cell_center(Point cell) const {
       const auto p = cell_center_precise(cell);
       return Vec2(float(p.x), float(p.y));
     }
 
+    /// @brief Corners of a cell's outline in world pixels, in clockwise order.
+    /// @return 4 for square or diamond cells, 6 for staggered and hexagonal cells.
     unsigned cell_polygon(Point cell, std::array<MapProjectionPoint, 6> &vertices) const {
       if(!staggered()) {
         const double x = cell.x, y = cell.y;
@@ -157,6 +214,7 @@ namespace blit {
       return 6;
     }
 
+    /// @brief Single-precision cell_polygon.
     unsigned cell_polygon(Point cell, std::array<Vec2, 6> &vertices) const {
       std::array<MapProjectionPoint, 6> precise;
       const auto count = cell_polygon(cell, precise);
@@ -164,8 +222,10 @@ namespace blit {
       return count;
     }
 
+    /// @brief The cell under a world pixel.
     Point pick(Vec2 world) const { return pick(world.x, world.y); }
 
+    /// @brief The cell under a world pixel; shared edges belong to one cell consistently.
     Point pick(double px, double py) const {
       if(!staggered()) {
         const auto cell = world_to_cell_precise(px, py);
@@ -193,6 +253,7 @@ namespace blit {
       return {bx, by};
     }
 
+    /// @brief World pixel bounding box of a cell.
     Rect cell_rect(Point cell) const {
       std::array<MapProjectionPoint, 6> vertices;
       const auto count = cell_polygon(cell, vertices);
@@ -204,6 +265,7 @@ namespace blit {
       return rectangle(x0, y0, x1, y1);
     }
 
+    /// @brief World pixel bounding box of a rectangle of cells.
     Rect bounds(Rect cells) const {
       if(cells.empty()) return {};
       double x0 = (std::numeric_limits<double>::max)(), y0 = x0, x1 = -x0, y1 = -x0;
@@ -225,6 +287,10 @@ namespace blit {
       return rectangle(x0, y0, x1, y1);
     }
 
+    /// @brief Cells that may be visible in a viewport, with a two-cell margin; not clipped to any map.
+    /// @param viewport Visible area in world pixels.
+    /// @param art_overhang How far art reaches outside its cell.
+    /// @param anchor_offset Shift subtracted from the viewport before conversion.
     MapCellBounds visible_cells(MapProjectionRect viewport, MapProjectionPoint art_overhang = {}, MapProjectionPoint anchor_offset = {}) const {
       if(viewport.empty()) return {};
       const double left = double(viewport.x) - std::max(0.0, art_overhang.x) - anchor_offset.x;

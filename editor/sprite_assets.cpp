@@ -431,9 +431,16 @@ namespace editor {
     ImGui::SameLine();
     ImGui::TextDisabled("%u x %u px frames", tab.descriptor.frame_width, tab.descriptor.frame_height);
     ImGui::SetItemTooltip("%s", tab.descriptor.image.c_str());
+    // The same bounded, centred popup as Add Component: the image list scrolls and Apply grid stays visible.
+    ImVec2 max_size(0, 0);
+    if(ImGui::IsPopupOpen("Sprite sheet settings")) max_size = center_creation_popup(30.0f, ImGuiCond_Always);
     if(ImGui::BeginPopup("Sprite sheet settings")) {
       auto selected = tab.descriptor.image;
-      if(pick_png(pngs_, selected)) {
+      // Below the list: a separator, the "Frame size" label line, the boxes row and any error.
+      begin_popup_list("Sheet image", max_size, tab.error.empty() ? 1 : 4);
+      const bool picked = pick_png(pngs_, selected);
+      ImGui::EndChild();
+      if(picked) {
         try {
           auto preview = load_png(renderer_, root_, selected);
           const auto count = check_grid(tab.descriptor, preview, tab.width, tab.height);
@@ -453,7 +460,8 @@ namespace editor {
       ImGui::Separator();
       ImGui::TextUnformatted("Frame size (px)");
       int dimensions[] = {tab.width, tab.height};
-      if(numeric_pair<int>("##Frame width","##Frame height",sdk::FieldType::Int32,dimensions,1.0f,1,max_dimension)) {
+      const float box_width = ImGui::GetFontSize() * 6.0f;
+      if(numeric_pair<int>("##Frame width","##Frame height",sdk::FieldType::Int32,dimensions,1.0f,1,max_dimension,box_width)) {
         tab.width = dimensions[0];
         tab.height = dimensions[1];
       }

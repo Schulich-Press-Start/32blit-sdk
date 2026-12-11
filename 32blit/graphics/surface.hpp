@@ -41,12 +41,19 @@ namespace blit {
   };
 
 #pragma pack(push, 1)
+  /// @brief Header at the start of an image asset packed by the 32blit tools (`SPRITEPK`, `SPRITERW` or `SPRITERL`).
   struct packed_image {
+    /// @brief Magic bytes identifying the encoding.
     uint8_t type[8];
+    /// @brief Size of the whole asset in bytes, header included.
     uint32_t byte_count;
+    /// @brief Image width in pixels.
     uint16_t width;
+    /// @brief Image height in pixels.
     uint16_t height;
+    /// @brief PixelFormat of the image data, as a number.
     uint8_t format;
+    /// @brief Number of palette entries that follow the header (0 means 256 for paletted images).
     uint8_t palette_entry_count;
   };
 #pragma pack(pop)
@@ -72,17 +79,24 @@ namespace blit {
     bottom_right  = bottom   | right,
   };
 
+  /// @brief How a Surface stores each pixel.
   enum class PixelFormat {
-    RGB = 0,    // red, green, blue (8-bits per channel)
-    RGBA = 1,   // red, green, blue, alpha (8-bits per channel)
-    P = 2,      // palette entry (8-bits) into attached palette
-    M = 3,      // mask (8-bits, single channel)
+    /// Red, green and blue, 8 bits each (3 bytes per pixel).
+    RGB = 0,
+    /// Red, green, blue and straight alpha, 8 bits each (4 bytes per pixel).
+    RGBA = 1,
+    /// One byte per pixel: an index into the surface's palette.
+    P = 2,
+    /// One byte per pixel: a single-channel mask.
+    M = 3,
 
-    // supported as the screen format
-    RGB565 = 4, // red (5-bits), green (6-bits), blue (5bits)
-    BGR555 = 5, // blue (5-bits), green (5-bits), red (5bits)
+    /// Red 5 bits, green 6 bits, blue 5 bits (2 bytes per pixel). Supported as a screen format.
+    RGB565 = 4,
+    /// Blue 5 bits, green 5 bits, red 5 bits (2 bytes per pixel). Supported as a screen format.
+    BGR555 = 5,
   };
 
+  /// @brief Bytes per pixel for each PixelFormat, indexed by its numeric value.
   static const uint8_t pixel_format_stride[] = {
     3,             // RGB
     4,             // RGBA
@@ -93,83 +107,150 @@ namespace blit {
   };
 
 #pragma pack(push, 1)
+  /// @brief A colour with straight (not premultiplied) alpha, or a palette index stored in `a` for paletted surfaces.
   struct alignas(4) Pen {
+    /// @brief Red, 0 to 255.
     uint8_t r = 0;
+    /// @brief Green, 0 to 255.
     uint8_t g = 0;
+    /// @brief Blue, 0 to 255.
     uint8_t b = 0;
+    /// @brief Alpha, 0 (transparent) to 255 (opaque). On paletted surfaces, the palette index.
     uint8_t a = 0;
 
+    /// @brief Compare all four channels.
     inline bool operator ==(const Pen rhs) {return r == rhs.r && g == rhs.g && b == rhs.b && a == rhs.a;};
 
+    /// @brief Transparent black.
     constexpr Pen() = default;
+    /// @brief A palette index for paletted (PixelFormat::P) surfaces; r, g and b are 0.
     constexpr Pen(int a) : a(a) {}
+    /// @brief Transparent black with alpha `a` from 0.0 to 1.0.
     constexpr Pen(float a) : a((uint8_t)(a * 255.0f)) {}
+    /// @brief A colour from 0 to 255 channels.
     constexpr Pen(int r, int g, int b, int a = 255) : r(r), g(g), b(b), a(a) {}
+    /// @brief A colour from 0.0 to 1.0 channels.
     constexpr Pen(float r, float g, float b, float a = 1.0f) : r((uint8_t)(r * 255.0f)), g((uint8_t)(g * 255.0f)), b((uint8_t)(b * 255.0f)), a((uint8_t)(a * 255.0f)) {}
   };
 #pragma pack(pop)
 
+  /// @brief An image in memory that can be drawn on and drawn from: the screen, a sprite sheet or an off-screen buffer.
+  ///
+  /// Drawing calls use the current `pen`, are limited to the `clip` rectangle and are scaled by the global `alpha`.
+  /// A surface does not own `data` unless it was created by load().
   struct Surface {
 
-    uint8_t                        *data;                     // pointer to pixel data (RGBA uses straight, unassociated alpha)
-    Size                            bounds;                   // size of surface in pixels
+    /// @brief Pixel data (RGBA uses straight, unassociated alpha).
+    uint8_t                        *data;
+    /// @brief Size of the surface in pixels.
+    Size                            bounds;
 
-    Rect                            clip;                     // clipping rectangle for drawing operations
-    uint8_t                         alpha = 255;              // global alpha for drawing operations
-    Pen                             pen;                      // current pen for drawing operations
+    /// @brief Drawing calls only change pixels inside this rectangle.
+    Rect                            clip;
+    /// @brief Global opacity applied to every drawing call, 0 to 255.
+    uint8_t                         alpha = 255;
+    /// @brief Colour used by shape and text drawing.
+    Pen                             pen;
 
-    PixelFormat                     format;                   // surface pixel format
-    uint8_t                         pixel_stride;             // bytes per pixel
-    uint16_t                        row_stride;               // bytes per row
+    /// @brief Pixel format of `data`.
+    PixelFormat                     format;
+    /// @brief Bytes per pixel.
+    uint8_t                         pixel_stride;
+    /// @brief Bytes per row.
+    uint16_t                        row_stride;
 
-    Surface                        *mask = nullptr;           // optional mask
-    Pen                            *palette = nullptr;        // palette entries (for paletted images)
+    /// @brief Optional 8-bit mask surface the same size as this one; drawing is scaled by the mask value.
+    Surface                        *mask = nullptr;
+    /// @brief Palette entries for paletted surfaces (256 entries).
+    Pen                            *palette = nullptr;
 
-    Surface                        *sprites = nullptr;        // active spritesheet
+    /// @brief Sprite sheet used by sprite(); sprites are 8x8 pixel cells.
+    Surface                        *sprites = nullptr;
 
-    uint8_t                         transparent_index = 0;    // index of transparent colour (for paletted surfaces)
+    /// @brief Palette index treated as transparent when blitting from a paletted surface.
+    uint8_t                         transparent_index = 0;
 
-    // blend functions
+    /// @brief Pen blend function for this format, chosen by the constructor.
     blit::PenBlendFunc              pbf;
+    /// @brief Blit blend function for this format, chosen by the constructor.
     blit::BlitBlendFunc             bbf;
+    /// @brief Pixel read function for this format, chosen by the constructor.
     blit::PenGetFunc                pgf;
 
-    std::vector<Surface *>          mipmaps;                  // TODO: probably too niche/specific to attach directly to surface
+    /// @brief Smaller copies made by generate_mipmaps(), used by mode7 drawing.
+    std::vector<Surface *>          mipmaps;
 
-    uint16_t  rows, cols;
+    /// @brief Sprite sheet rows (height / 8).
+    uint16_t  rows;
+    /// @brief Sprite sheet columns (width / 8).
+    uint16_t  cols;
 
   private:
     static Surface *load_from_bmp(File &file, uint8_t *data, size_t data_size);
     static Surface *load_from_packed(File &file, uint8_t *data, size_t data_size, bool readonly);
 
   public:
+    /// @brief Wrap existing pixel memory. The memory is not copied or freed.
+    /// @param data Pixel data, at least bounds.w * bounds.h * pixel_format_stride[format] bytes.
+    /// @param format Pixel format of `data`.
+    /// @param bounds Size in pixels.
     Surface(uint8_t *data, const PixelFormat &format, const Size &bounds);
 
     static Surface *load(const std::string &filename, uint8_t *data, size_t data_size);
+    /// @brief Load a packed image or BMP file into a new heap-allocated surface.
+    /// @param filename Path relative to the game's data root.
+    /// @return The surface, or nullptr when the file is missing or not a supported image. Delete it when done.
     static Surface *load(const std::string &filename) {return load(filename, nullptr, 0);};
 
     static Surface *load(const packed_image *image, uint8_t *data, size_t data_size);
+    /// @brief Unpack an image asset built into the game into a new heap-allocated surface.
+    /// @param image The asset, as generated by the asset tools.
+    /// @return The surface, or nullptr when the data is not a supported image. Delete it when done.
     static Surface *load(const packed_image *image) {return load(image, nullptr, 0);};
+    /// @brief Unpack an image asset into caller-provided memory.
+    /// @param image The asset bytes.
+    /// @param data Destination pixel memory.
+    /// @param data_size Size of `data` in bytes; too small returns nullptr.
+    /// @return The surface, or nullptr when the data is invalid or does not fit.
     static Surface *load(const uint8_t *image, uint8_t *data, size_t data_size) {return load((packed_image *)image, data, data_size);};
+    /// @brief Unpack an image asset built into the game into a new heap-allocated surface.
+    /// @param image The asset bytes.
+    /// @return The surface, or nullptr when the data is not a supported image.
     static Surface *load(const uint8_t *image) {return load((packed_image *)image, nullptr, 0);};
 
     static Surface *load_read_only(const packed_image *image);
+    /// @brief As load_read_only(const packed_image *), taking the asset bytes.
+    /// @param image The asset bytes; must stay valid while the surface is used.
+    /// @return The surface, or nullptr when the data is not an unpacked (`SPRITERW`) image.
     static Surface *load_read_only(const uint8_t *image) {return load_read_only((packed_image *)image);};
 
+    /// @brief Write the surface to a file. The extension picks the format: `.bmp` or `.blim` (raw packed image).
+    /// @param filename Path relative to the game's data root.
+    /// @return false for another extension or when the file cannot be written.
     bool save(const std::string &filename);
 
     // helpers to retrieve pointer to pixel
+    /// @brief Address of the pixel at a rectangle's top-left corner. No bounds check.
     __attribute__((always_inline)) inline uint8_t* ptr(const Rect &r)   { return data + r.x * pixel_stride + r.y * row_stride; }
+    /// @brief Address of a pixel. No bounds check.
     __attribute__((always_inline)) inline uint8_t* ptr(const Point &p)  { return data + p.x * pixel_stride + p.y * row_stride; }
+    /// @brief Address of the pixel at (x, y). No bounds check.
     __attribute__((always_inline)) inline uint8_t* ptr(int32_t x, int32_t y) { return data + x * pixel_stride + y * row_stride; }
 
+    /// @brief Index of a rectangle's top-left pixel, counting along rows.
     __attribute__((always_inline)) inline uint32_t offset(const Rect &r) { return r.x + r.y * bounds.w; }
+    /// @brief Index of a pixel, counting along rows.
     __attribute__((always_inline)) inline uint32_t offset(const Point &p) { return p.x + p.y * bounds.w; }
+    /// @brief Index of the pixel at (x, y), counting along rows.
     __attribute__((always_inline)) inline uint32_t offset(int32_t x, int32_t y) { return x + y * bounds.w; }
 
     void generate_mipmaps(uint8_t depth);
 
+    /// @brief Read a pixel by index (see offset()).
+    /// @return The colour (for paletted surfaces, the palette entry's colour).
     Pen get_pixel(uint32_t offset) {return pgf(this, offset);}
+    /// @brief Read a pixel. No bounds check.
+    /// @return The colour (for paletted surfaces, the palette entry's colour).
     Pen get_pixel(Point p) {return pgf(this, offset(p));}
 
     void clear();

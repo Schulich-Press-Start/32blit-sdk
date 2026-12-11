@@ -12,7 +12,9 @@ namespace sdk {
   /// @brief Short, preloaded WAV cues. Preparation and playback use the game thread.
   class AudioCues {
   public:
+    /// @brief Create an empty set of cues; load() fills it.
     AudioCues();
+    /// @brief Stop this object's cue and release the decoded samples.
     ~AudioCues();
 
     /// @brief Load a project-relative .audio.json after GameScene::open().
@@ -37,7 +39,7 @@ namespace sdk {
 
     /// @brief Play once on a single shared cue channel, replacing the previous cue without
     /// interrupting the synth. WAVs are kept in memory as 22050 Hz signed mono PCM.
-    /// Native accepts PCM8/PCM16LE mono/stereo at 8000–192000 Hz, averages stereo,
+    /// Native accepts PCM8/PCM16LE mono/stereo at 8000 to 192000 Hz, averages stereo,
     /// and uses nearest-neighbour rate conversion during load, never during play.
     /// @param cue Cue ID from the descriptor.
     /// @return false for an unknown cue or unavailable output.

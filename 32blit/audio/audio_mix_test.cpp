@@ -268,3 +268,43 @@ TEST_F(AudioMix, AttachmentMixingAndActivityProbingAllocateNothing) {
   EXPECT_EQ(playing_calls, 128u);
   EXPECT_EQ(wave_refills, 2u);
 }
+
+TEST_F(AudioMix, ZeroLengthEnvelopePhasesJumpToTheirLevels) {
+  auto &channel = engine_channels[0];
+  channel.waveforms = blit::Waveform::SQUARE;
+  channel.attack_ms = 0;
+  channel.decay_ms = 0;
+  channel.release_ms = 0;
+  channel.sustain = 0x8000;
+
+  channel.trigger_attack();
+  EXPECT_EQ(channel.adsr_phase, blit::ADSRPhase::ATTACK);
+  EXPECT_EQ(channel.adsr, 0xffffffu);
+  EXPECT_EQ(channel.adsr_step, 0);
+
+  pcm();
+  EXPECT_EQ(channel.adsr_phase, blit::ADSRPhase::DECAY);
+  EXPECT_EQ(channel.adsr, 0x800000u);
+  pcm();
+  EXPECT_EQ(channel.adsr_phase, blit::ADSRPhase::SUSTAIN);
+  EXPECT_EQ(channel.adsr, 0x800000u);
+
+  channel.trigger_release();
+  EXPECT_EQ(channel.adsr, 0u);
+  EXPECT_EQ(channel.adsr_step, 0);
+  pcm();
+  EXPECT_EQ(channel.adsr_phase, blit::ADSRPhase::OFF);
+  EXPECT_FALSE(blit::is_audio_playing());
+}
+
+TEST_F(AudioMix, NonZeroEnvelopeStillRampsOverItsDuration) {
+  auto &channel = engine_channels[0];
+  channel.waveforms = blit::Waveform::SQUARE;
+  channel.attack_ms = 10;
+  channel.trigger_attack();
+  const uint32_t frames = 10 * blit::sample_rate / 1000;
+  EXPECT_EQ(channel.adsr_end_frame, frames);
+  EXPECT_EQ(channel.adsr_step, int32_t(0xffffff / frames));
+  pcm();
+  EXPECT_EQ(channel.adsr, uint32_t(channel.adsr_step));
+}

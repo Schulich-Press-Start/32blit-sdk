@@ -101,6 +101,7 @@ namespace sdk {
     /// @return The error (empty message when none), or nullptr before the first open().
     ///   It lives as long as this GameScene and is overwritten by the next failure.
     const SceneError *last_error() const noexcept;
+    /// @brief Stop motion interpolation sampling and release the loaded scene.
     ~GameScene();
 
     /// @brief Attach any game-defined component pools to world before calling open() in init().

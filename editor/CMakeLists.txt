@@ -172,12 +172,14 @@ else()
     editor_test(SceneMetadata SOURCES tests/scene_metadata_test.cpp ../libs/world/three_d_components.cpp
       LIBS BlitWorld nlohmann_json::nlohmann_json)
     editor_test(SceneRename SOURCES tests/scene_rename_test.cpp scene_rename.cpp LIBS BlitWorld nlohmann_json::nlohmann_json)
+    editor_test(EntityReference SOURCES tests/entity_reference_test.cpp LIBS BlitWorld)
     editor_test(TileTools SOURCES tests/tile_tools_test.cpp LIBS BlitWorld)
     editor_test(ProjectFiles SOURCES tests/project_files_test.cpp LIBS BlitWorld)
     editor_test(TextFile SOURCES tests/text_file_test.cpp)
     editor_test(Workspace SOURCES tests/workspace_test.cpp workspace.cpp ${editor_imgui_sources}
       LIBS nlohmann_json::nlohmann_json)
     editor_test(NumericField SOURCES tests/numeric_field_test.cpp ${editor_imgui_sources} LIBS BlitWorld)
+    editor_test(PopupList SOURCES tests/popup_list_test.cpp ${editor_imgui_sources} LIBS BlitWorld)
     editor_test(ComponentDraft SOURCES tests/component_draft_test.cpp ../libs/world/three_d_components.cpp
       LIBS BlitWorld nlohmann_json::nlohmann_json)
     editor_test(MapEditing SOURCES tests/map_edit_test.cpp sdk_api.cpp LIBS BlitWorld BlitEngine nlohmann_json::nlohmann_json)
@@ -196,6 +198,7 @@ else()
     editor_test(ThreeDVariants
       SOURCES tests/three_d_variant_test.cpp sdk_api.cpp ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
       LIBS EditorPreview3D BlitEngine)
+    editor_test(ThreeDDescriptorSave SOURCES tests/three_d_descriptor_test.cpp sdk_api.cpp LIBS BlitProjectAssets)
   endif()
 endif()
 

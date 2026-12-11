@@ -86,6 +86,24 @@ namespace {
     CHECK(shown == Workspace::SceneViewportPanel);
     CHECK(workspace.to_json()["active_main"] == "Scene Viewport");
   }
+
+  void edit_target_is_the_last_focused_file_editing_panel() {
+    Workspace workspace;
+    CHECK(workspace.edit_panel() == Workspace::SceneViewportPanel);
+    const auto focus = [&](Workspace::PanelId panel) {
+      workspace.show(panel, true);
+      for(int frame = 0; frame < 3; ++frame) draw_frame(workspace);
+    };
+    focus(Workspace::InputPanel);
+    CHECK(workspace.edit_panel() == Workspace::InputPanel);
+    // Browsing Project Files keeps the document Ctrl+S saves.
+    focus(Workspace::FilesPanel);
+    CHECK(workspace.edit_panel() == Workspace::InputPanel);
+    focus(Workspace::TilesetsPanel);
+    CHECK(workspace.edit_panel() == Workspace::TilesetsPanel);
+    focus(Workspace::EntitiesPanel);
+    CHECK(workspace.edit_panel() == Workspace::EntitiesPanel);
+  }
 }
 
 int main() {
@@ -102,6 +120,7 @@ int main() {
   int width = 0, height = 0;
   io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
   restored_main_tab_is_shown_once_and_then_follows_tab_clicks();
+  edit_target_is_the_last_focused_file_editing_panel();
   ImGui::DestroyContext();
   std::puts("Workspace layout tests passed");
   return EXIT_SUCCESS;

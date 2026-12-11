@@ -246,12 +246,15 @@ namespace editor {
   /// @param speed Value change per pixel while dragging.
   /// @param minimum Smallest allowed value for each axis.
   /// @param maximum Largest allowed value for each axis.
+  /// @param box_width Width of each box; 0 splits the available width between them. Use a fixed width in
+  ///   auto-sizing popups, where the available width grows with the boxes themselves.
   /// @return True when either axis committed.
   template <typename T>
   inline bool numeric_pair(const char *x_id, const char *y_id, sdk::FieldType type, T (&values)[2], float speed = 1.0f,
                            double minimum = -std::numeric_limits<double>::infinity(),
-                           double maximum = std::numeric_limits<double>::infinity()) {
-    const float width = std::max(0.0f, (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f);
+                           double maximum = std::numeric_limits<double>::infinity(), float box_width = 0.0f) {
+    const float width = box_width > 0.0f ? box_width
+      : std::max(0.0f, (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f);
     const bool x = numeric_edit<T>(x_id, type, values[0], values[0], width, speed, minimum, maximum);
     ImGui::SameLine();
     const bool y = numeric_edit<T>(y_id, type, values[1], values[1], width, speed, minimum, maximum);

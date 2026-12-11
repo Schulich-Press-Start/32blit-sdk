@@ -14,9 +14,13 @@ namespace sdk {
   /// A prepared layout and its reusable CPU texture. No renderer handles or game actions.
   class WorldUiPanel {
   public:
+    /// @brief Create an empty panel; texture() is empty until a successful load.
     WorldUiPanel();
+    /// @brief Release the layout and its texture.
     ~WorldUiPanel();
+    /// @brief Take over another panel's layout and texture.
     WorldUiPanel(WorldUiPanel &&) noexcept;
+    /// @brief Take over another panel's layout and texture, releasing this one's.
     WorldUiPanel &operator=(WorldUiPanel &&) noexcept;
 
     /// @brief Load a project-relative .ui.json layout and draw it into the panel texture.
@@ -34,13 +38,19 @@ namespace sdk {
     /// @brief Reason for the most recent failed load.
     /// @return The message; empty after a successful load.
     const std::string &last_error() const { return last_error_; }
+    /// @brief The rendered layout, redrawn whenever focus or a press changes.
+    /// @return The texture; empty before a successful load.
     const TexturePixels3D &texture() const;
+    /// @brief The layout's width.
+    /// @return Pixels, or 0 before a successful load.
     uint16_t width() const;
+    /// @brief The layout's height.
+    /// @return Pixels, or 0 before a successful load.
     uint16_t height() const;
 
     /// Coordinates are top-origin layout pixels. Texture padding is not interactive.
     UiPointerResult pointer(int x, int y, bool down);
-    /// Navigation and accept are pressed edges, as for UiScreen::update.
+    /// Navigation and accept are pressed edges, as for UiScreen::navigate.
     UiPointerResult navigate(int dx, int dy, bool accept);
 
   private:

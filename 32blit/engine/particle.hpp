@@ -7,9 +7,23 @@
 
 namespace blit {
   /// @brief A value picked uniformly from [min, max] for each particle; equal ends give a constant.
-  struct ParticleRange { float min = 0, max = 0; };
+  struct ParticleRange {
+    /// @brief Lowest value.
+    float min = 0;
+    /// @brief Highest value; must not be below `min`.
+    float max = 0;
+  };
   /// @brief Straight (not premultiplied) 8-bit RGBA.
-  struct ParticleColor { uint8_t r = 255, g = 255, b = 255, a = 255; };
+  struct ParticleColor {
+    /// @brief Red, 0 to 255.
+    uint8_t r = 255;
+    /// @brief Green, 0 to 255.
+    uint8_t g = 255;
+    /// @brief Blue, 0 to 255.
+    uint8_t b = 255;
+    /// @brief Alpha, 0 (transparent) to 255 (opaque).
+    uint8_t a = 255;
+  };
   /// @brief Where particles spawn around the origin: the point itself, a disc of `radius`, or a box of `half_extents`.
   enum class ParticleShape { Point, Circle, Rectangle };
 
@@ -35,7 +49,14 @@ namespace blit {
 
   /// @brief A raised section of ParticleGround: x in [left, right) has its surface at `top`.
   /// Coordinates are relative to the origin each particle was born at.
-  struct ParticleGroundBlock { float left = 0, right = 0, top = 0; };
+  struct ParticleGroundBlock {
+    /// @brief Left edge in pixels, included.
+    float left = 0;
+    /// @brief Right edge in pixels, excluded.
+    float right = 0;
+    /// @brief Surface height of the block (y grows down, so smaller is higher).
+    float top = 0;
+  };
 
   /// @brief A floor particles bounce on, at `y` pixels below the origin each particle was born at (y grows down),
   /// optionally raised by up to four blocks. A contact reverses and scales vertical speed by `restitution`
@@ -62,21 +83,47 @@ namespace blit {
   /// @brief Pixel/second/radian units. The immutable recipe is copied at prepare time.
   /// The emission rate is kept to the nearest 0.001 per second.
   struct ParticleConfig {
-    uint32_t capacity = 128, burst = 16, duration_ms = 0;
+    /// @brief Most particles alive at once, 1 to 65536. Births beyond it are dropped.
+    uint32_t capacity = 128;
+    /// @brief Particles born immediately by start(), 0 to 65536.
+    uint32_t burst = 16;
+    /// @brief How long continuous emission lasts in milliseconds, 0 to 3600000; 0 emits until stop().
+    uint32_t duration_ms = 0;
+    /// @brief Where particles spawn around the origin.
     ParticleShape shape = ParticleShape::Point;
+    /// @brief Spawn disc radius in pixels for ParticleShape::Circle, 0 to 32768.
     float radius = 0;
+    /// @brief Spawn box half width and half height in pixels for ParticleShape::Rectangle, each 0 to 32768.
     Vec2 half_extents{};
+    /// @brief Continuous births per second after the burst, 0 to 10000.
     float rate = 0;
-    ParticleRange lifetime_ms{500, 1000}, speed{0, 0}, direction{0, 6.28318530718f};
-    /// @brief Extra initial velocity in px/s, sampled per axis from a box and added to the speed/direction
-    /// velocity. Both default to [0, 0] (off).
-    ParticleRange velocity_x{0, 0}, velocity_y{0, 0};
+    /// @brief Each particle's lifetime in milliseconds, 1 to 3600000.
+    ParticleRange lifetime_ms{500, 1000};
+    /// @brief Initial speed in pixels per second, 0 to 100000.
+    ParticleRange speed{0, 0};
+    /// @brief Initial direction of travel in radians (0 points right, angles grow towards +y).
+    ParticleRange direction{0, 6.28318530718f};
+    /// @brief Extra initial velocity in px/s along x, sampled per particle and added to the speed/direction
+    /// velocity. Defaults to [0, 0] (off).
+    ParticleRange velocity_x{0, 0};
+    /// @brief Extra initial velocity in px/s along y, as for velocity_x.
+    ParticleRange velocity_y{0, 0};
+    /// @brief Constant acceleration in pixels per second squared (y grows down).
     Vec2 gravity{};
+    /// @brief Linear drag per second, 0 to 1000; 0 keeps velocity.
     float drag = 0;
+    /// @brief Initial size, 0 to 1024: a scale for sprite particles, a radius in pixels for disc particles.
     ParticleRange size{1, 1};
+    /// @brief Size at the end of life as a multiple of the initial size, 0 to 1024.
     float end_size = 1;
-    ParticleRange rotation{0, 0}, angular_velocity{0, 0};
-    ParticleColor color, end_color;
+    /// @brief Initial rotation in radians.
+    ParticleRange rotation{0, 0};
+    /// @brief Spin in radians per second.
+    ParticleRange angular_velocity{0, 0};
+    /// @brief Colour at birth.
+    ParticleColor color;
+    /// @brief Colour at the end of life.
+    ParticleColor end_color;
     /// @brief Number of entries of `color_stops` in use, 0 to 4. With none, colour blends straight from
     /// `color` to `end_color`; otherwise it blends linearly through each stop in turn.
     uint32_t color_stop_count = 0;
@@ -95,8 +142,19 @@ namespace blit {
 
   /// @brief One live particle, recomputed from its birth state (or its latest ground contact) on every update.
   struct Particle {
-    Vec2 pos, vel;
-    float age_ms = 0, lifetime_ms = 0, size = 1, rotation = 0;
+    /// @brief Position in pixels.
+    Vec2 pos;
+    /// @brief Velocity in pixels per second.
+    Vec2 vel;
+    /// @brief Time since birth in milliseconds.
+    float age_ms = 0;
+    /// @brief Total lifetime in milliseconds; the particle disappears when `age_ms` reaches it.
+    float lifetime_ms = 0;
+    /// @brief Current size: a scale for sprite particles, a radius in pixels for disc particles.
+    float size = 1;
+    /// @brief Current rotation in radians.
+    float rotation = 0;
+    /// @brief Current straight RGBA colour.
     ParticleColor color;
 
   private:

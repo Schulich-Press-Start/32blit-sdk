@@ -146,7 +146,7 @@ Each widget has an optional integer `layer` (default `0`). Larger layers draw fi
 
 The optional `style` object overrides `fill`, `border`, and `text` independently with `[red, green, blue, alpha]` arrays of integers from `0` to `255`. Omit a key to use the widget's default. Panels do not draw text, and the focused button outline takes precedence over its custom border.
 
-When opening the menu, call `reset_focus()`. Pass directional and accept press edges to `update(dx, dy, accept)` while the menu is open. Only visible, enabled buttons can receive focus; an unavailable initial button falls back to the first eligible one in authored order. The SDK moves focus at most once, with horizontal input taking precedence, and returns the activated button ID. Your game decides whether to suspend gameplay, close the menu, or act on that ID. Garden Walk is a working example.
+When opening the menu, call `reset_focus()`. Pass directional and accept press edges to `navigate(dx, dy, accept)` while the menu is open. Only visible, enabled buttons can receive focus; an unavailable initial button falls back to the first eligible one in authored order. The SDK moves focus at most once, with horizontal input taking precedence, and returns the activated button ID. Your game decides whether to suspend gameplay, close the menu, or act on that ID. Garden Walk is a working example.
 
 ### Scene-authored menus (`ScreenUi`)
 

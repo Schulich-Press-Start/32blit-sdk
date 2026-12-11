@@ -9,27 +9,45 @@
 #include "../../32blit/types/tile_geometry.hpp"
 
 namespace sdk {
+  /// @brief Which parts of a tile a terrain set matches, as in Tiled: corners, edges, or both.
   enum class TerrainKind { Corner, Edge, Mixed };
 
+  /// @brief One terrain of a set, such as grass or water.
   struct TerrainColor {
     std::string name, color;
-    blit::TileRef cell = 0; // Optional representative art; 0 means no tile.
+    /// @brief Optional representative tile for the editor; 0 means none.
+    blit::TileRef cell = 0;
   };
+  /** @var TerrainColor::name
+      @brief Name shown in the editor. */
+  /** @var TerrainColor::color
+      @brief Display colour for the editor, as stored in the tileset descriptor. */
 
+
+  /// @brief A tile's terrain signature.
   struct TerrainTile {
+    /// @brief One-based tile reference.
     blit::TileRef cell;
-    // Tiled Wang order: top edge, top-right, right edge, bottom-right,
-    // bottom edge, bottom-left, left edge, top-left. Color IDs are one-based.
+    /// @brief Terrain color per slot (0 for none), in Tiled Wang order: top edge, top-right, right edge,
+    /// bottom-right, bottom edge, bottom-left, left edge, top-left. Color IDs are one-based.
     std::array<uint8_t, 8> colors;
   };
 
+  /// @brief A terrain set of a tileset: its kind, terrains and tile signatures.
   struct TerrainSet {
+    /// @brief Name shown in the editor's paint mode list.
     std::string name;
+    /// @brief Corner, edge or mixed matching.
     TerrainKind kind = TerrainKind::Corner;
+    /// @brief The terrains; color IDs in tile signatures are one-based indices into this list.
     std::vector<TerrainColor> colors;
+    /// @brief The tiles that take part, with their signatures.
     std::vector<TerrainTile> tiles;
   };
 
+  /// @brief The name of a terrain kind as written in tileset descriptors.
+  /// @param kind The kind.
+  /// @return "corner", "edge" or "mixed".
   constexpr const char *terrain_kind_name(TerrainKind kind) {
     switch(kind) {
       case TerrainKind::Corner: return "corner";
@@ -39,12 +57,20 @@ namespace sdk {
     return nullptr;
   }
 
+  /// @brief Test whether a signature slot counts for a terrain kind (corners are odd slots, edges even).
+  /// @param kind The kind.
+  /// @param slot Slot index from 0 to 7, in Wang order.
+  /// @return true when the slot is matched.
   constexpr bool terrain_slot_active(TerrainKind kind, unsigned slot) {
     return kind == TerrainKind::Mixed ||
            (kind == TerrainKind::Corner && slot % 2 == 1) ||
            (kind == TerrainKind::Edge && slot % 2 == 0);
   }
 
+  /// @brief Test whether every tile a terrain set names exists in the tileset image.
+  /// @param sets The terrain sets.
+  /// @param tile_count Number of tiles in the tileset.
+  /// @return false when a set names a tile beyond tile_count.
   inline bool terrain_tiles_fit_atlas(const std::vector<TerrainSet> &sets, int tile_count) {
     for(const auto &set : sets) {
       for(const auto &color : set.colors)
@@ -55,14 +81,21 @@ namespace sdk {
     return true;
   }
 
+  /// @brief One tile change proposed by plan_terrain_paint.
   struct TerrainPaintChange {
+    /// @brief Index of the cell in the tiles array passed to plan_terrain_paint.
     size_t cell;
+    /// @brief The new one-based tile reference.
     blit::TileRef tile;
+    /// @brief The tile's flip and rotation bits.
     uint8_t transform;
   };
 
+  /// @brief The cell and signature that plan_terrain_paint could not match with any tile.
   struct TerrainPaintIssue {
+    /// @brief Index of the cell in the tiles array passed to plan_terrain_paint.
     size_t cell = 0;
+    /// @brief The terrain signature that no tile has, in Wang order.
     std::array<uint8_t, 8> colors{};
   };
 

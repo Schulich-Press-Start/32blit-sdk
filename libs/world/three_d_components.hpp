@@ -14,6 +14,20 @@ namespace sdk {
     /// @brief Scale on each local axis; positive.
     float scale_x = 1, scale_y = 1, scale_z = 1;
   };
+  /** @var Transform3D::y
+      @brief Position on the y axis in world units. */
+  /** @var Transform3D::z
+      @brief Position on the z axis in world units. */
+  /** @var Transform3D::rotation_y
+      @brief Rotation quaternion y component. */
+  /** @var Transform3D::rotation_z
+      @brief Rotation quaternion z component. */
+  /** @var Transform3D::rotation_w
+      @brief Rotation quaternion w component; (0, 0, 0, 1) is no rotation. */
+  /** @var Transform3D::scale_y
+      @brief Scale on the local y axis; positive. */
+  /** @var Transform3D::scale_z
+      @brief Scale on the local z axis; positive. */
 
   /// @brief Makes this entity's Transform3D local to another entity's.
   struct Parent3D {
@@ -48,6 +62,10 @@ namespace sdk {
     /// @brief The scene renders through its one active camera.
     bool active = true;
   };
+  /** @var Camera3D::near_plane
+      @brief Distance of the near clip plane in world units. */
+  /** @var Camera3D::far_plane
+      @brief Distance of the far clip plane in world units. */
 
   /// @brief A directional light shines along -Z of its pose; a point light radiates from its position.
   enum class LightKind3D : uint32_t { Directional = 0, Point = 1 };
@@ -67,6 +85,14 @@ namespace sdk {
     /// @brief Ground plane height in world units and shadow opacity from 0 to 1.
     float shadow_plane_y = 0, shadow_opacity = .3f;
   };
+  /** @var Light3D::g
+      @brief Green, 0 to 255. */
+  /** @var Light3D::b
+      @brief Blue, 0 to 255. */
+  /** @var Light3D::range
+      @brief A point light's reach in world units. */
+  /** @var Light3D::shadow_opacity
+      @brief Shadow opacity from 0 to 1. */
 
   /// @brief Constant motion applied from Update, never from Render.
   struct Motion3D {
@@ -77,6 +103,14 @@ namespace sdk {
     /// @brief Apply the motion at all.
     bool enabled = true;
   };
+  /** @var Motion3D::velocity_y
+      @brief Translation along y in metres per second. */
+  /** @var Motion3D::velocity_z
+      @brief Translation along z in metres per second. */
+  /** @var Motion3D::angular_y
+      @brief Angular velocity around the local y axis in degrees per second. */
+  /** @var Motion3D::angular_z
+      @brief Angular velocity around the local z axis in degrees per second. */
 
   /// @brief Animated sprite asset drawn as a billboard in world units; billboard overrides orientation only.
   struct Sprite3D {
@@ -99,6 +133,24 @@ namespace sdk {
     /// @brief Normalized fraction removed from the original frame's bottom.
     float clip_bottom = 0;
   };
+  /** @var Sprite3D::clip
+      @brief Name of the clip to play. */
+  /** @var Sprite3D::height
+      @brief Height in world units. */
+  /** @var Sprite3D::pivot_x
+      @brief Horizontal pivot as a fraction of the width. */
+  /** @var Sprite3D::pivot_y
+      @brief Vertical pivot as a fraction of the height. */
+  /** @var Sprite3D::flip_x
+      @brief Mirror the frame horizontally. */
+  /** @var Sprite3D::lit
+      @brief Apply scene lighting. */
+  /** @var Sprite3D::g
+      @brief Green tint, 0 to 255. */
+  /** @var Sprite3D::b
+      @brief Blue tint, 0 to 255. */
+  /** @var Sprite3D::opacity
+      @brief Opacity, 0 to 255. */
 
   /// @brief An existing .ui.json layout on a world-space surface; the game owns its actions.
   struct Ui3D {
@@ -117,6 +169,16 @@ namespace sdk {
     /// @brief Coverage below which Cutout discards a texel, 0 to 255.
     uint32_t alpha_cutoff = 128;
   };
+  /** @var Ui3D::height
+      @brief Height in world units. */
+  /** @var Ui3D::pivot_x
+      @brief Horizontal pivot as a fraction of the width. */
+  /** @var Ui3D::pivot_y
+      @brief Vertical pivot as a fraction of the height. */
+  /** @var Ui3D::interactive
+      @brief Accept pointer and navigation input. */
+  /** @var Ui3D::lit
+      @brief Apply scene lighting. */
 
   /// @brief A light resolved to world space, ready for the renderer.
   struct Light3DValue {
@@ -133,6 +195,10 @@ namespace sdk {
     /// @brief Ground shadow settings.
     DirectionalShadow3DValue shadows{};
   };
+  /** @var Light3DValue::direction
+      @brief Unit direction a directional light shines along. */
+  /** @var Light3DValue::range
+      @brief A point light's reach in world units. */
 
   // These helpers allocate nothing and do not depend on a renderer session.
   // Failure never changes an output value.

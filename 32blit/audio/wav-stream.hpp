@@ -7,29 +7,54 @@
 
 namespace blit {
 
+  /// @brief Plays a WAV file through one audio channel, reading it in small blocks as it plays.
+  ///
+  /// Only uncompressed mono PCM at 22050 or 11025 Hz is accepted. Call update() from the game's update() so the
+  /// stream can refill its buffers. The stream must outlive playback on its channel.
   class WavStream final {
   public:
 
+    /// @brief Options for play().
     enum PlayFlags {
+      /// Restart from the beginning instead of resuming.
       from_start = (1 << 0),
+      /// Start again when the end is reached.
       loop       = (1 << 1)
     };
 
+    /// @brief An empty stream. Call load() before play().
     WavStream();
     ~WavStream();
 
+    /// @brief Open a WAV file and buffer its start. Stops any current playback.
+    /// @param filename Path relative to the game's data root (or a buffer file added with File::add_buffer_file()).
+    /// @return false when the file is missing or is not mono PCM at 22050 or 11025 Hz.
     bool load(std::string filename);
 
+    /// @brief Start or resume playback on a channel. Does nothing before a successful load().
+    /// @param channel Index into blit::channels, 0 to 7. The stream takes over that channel's waveform.
+    /// @param flags PlayFlags.
     void play(int channel, int flags = 0);
+    /// @brief Stop playback, keeping the position for the next play().
     void pause();
+    /// @brief Go back to the start, continuing to play if it was playing.
     void restart();
 
+    /// @brief Test whether the stream is playing.
+    /// @return true while its channel is sounding.
     bool get_playing() const;
+    /// @brief The flags passed to the last play().
+    /// @return PlayFlags bits.
     int get_play_flags() const;
 
+    /// @brief Refill the read buffers. Call once per game update while playing.
     void update();
 
+    /// @brief Playback position.
+    /// @return Samples played since the start. Only valid after play().
     unsigned int get_current_sample() const;
+    /// @brief Length of the loaded file.
+    /// @return Duration in milliseconds.
     int get_duration_ms() const;
 
   private:

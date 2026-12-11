@@ -12,9 +12,11 @@ namespace sdk {
   struct OverlapEvent {
     /// @brief Enter, Stay or Exit.
     OverlapPhase phase;
-    /// @brief The tracked entity, and the entity it overlaps; recheck `other` before use on Exit.
+    /// @brief The tracked entity.
     Entity observer, other;
   };
+  /** @var OverlapEvent::other
+      @brief The entity the observer overlaps; on Exit it may already be destroyed, so check it with World::alive. */
 
   /// @brief Tracks one observer against the matching boxes in a World. Allocate once;
   /// update and reset do not allocate. The World must outlive the tracker.

@@ -19,46 +19,110 @@
 #include "../../32blit/types/tile_geometry.hpp"
 
 namespace sdk {
+  /// @brief One animation frame: the cell to show and how long to show it.
   struct TileFrame { blit::TileRef cell; uint32_t duration_ms; };
+  /** @var TileFrame::cell
+      @brief Nonzero local tile reference drawn during this frame. */
+  /** @var TileFrame::duration_ms
+      @brief Nonzero frame duration in milliseconds. */
+
+  /// @brief Named looping animation that replaces a base tile reference with timed frames.
   struct TileAnimation {
     static constexpr unsigned max_frames = 1024, max_duration_ms = UINT32_MAX;
+    /// @brief Unique, nonempty animation name.
     std::string name;
+    /// @brief Nonzero base reference the animation replaces; unique among the tileset's animations.
     blit::TileRef cell;
+    /// @brief Frames played in order and looped; 1 to max_frames entries.
     std::vector<TileFrame> frames;
   };
+  /** @var TileAnimation::max_frames
+      @brief Most frames one animation may have. */
+  /** @var TileAnimation::max_duration_ms
+      @brief Longest accepted frame duration in milliseconds. */
 
+  /// @brief One image page of a multi-image tileset.
   struct TilesetPage {
     std::string image, transparent;
     int width = 0, height = 0;
   };
+  /** @var TilesetPage::image
+      @brief Nonempty project-relative image path. */
+  /** @var TilesetPage::transparent
+      @brief Optional transparent color key text; empty for none. */
+  /** @var TilesetPage::width
+      @brief Known page width in pixels (0 to 65535); 0 skips the tile art bounds check. */
+  /** @var TilesetPage::height
+      @brief Known page height in pixels (0 to 65535); 0 skips the tile art bounds check. */
+
+  /// @brief Art for one tile reference cut from a page rectangle.
   struct TileArt {
+    /// @brief Index into TilesetDescriptor::pages; must name an existing page.
     uint32_t page = 0;
+    /// @brief Source rectangle in page pixels; x and y from 0, width and height from 1, all up to 65535.
     blit::Rect source;
+    /// @brief Signed drawing offset in pixels.
     blit::Point offset{};
+    /// @brief Finite, nonnegative weight used when picking among alternative tiles.
     float probability = 1;
+    /// @brief Free-form JSON object kept with the tile.
     nlohmann::json metadata = nlohmann::json::object();
   };
 
+  /// @brief In-memory form of a .tileset.json descriptor: art, cell geometry, properties, animations and terrains.
+  /// Read with read_tileset_descriptor() and saved with write_tileset_descriptor().
   struct TilesetDescriptor {
+    /// @brief Number of distinct 32-bit tile references.
     static constexpr uint64_t tile_id_count = uint64_t(UINT32_MAX) + 1;
+    /// @brief Limit on pages, tile art, tile metadata, animations and total animation frames.
     static constexpr size_t max_entries = 4u * 1024 * 1024;
+    /// @brief Set of tile references carrying one property.
     using Assignments = TileAssignments;
+    /// @brief Property name to the tile references that have it set.
     using Properties = std::map<std::string, Assignments, std::less<>>;
 
     std::string image, transparent;
+    /// @brief Declared boolean tile properties and the tiles that set each one.
     Properties properties;
+    /// @brief Tile animations; base references are unique.
     std::vector<TileAnimation> animations;
+    /// @brief Wang terrain sets used for automatic tile selection.
     std::vector<TerrainSet> terrains;
+    /// @brief Legacy square cell size in pixels; 1 to 65535, or 0 when the tileset has no image art.
     int tile_size = blit::default_tile_size;
     int tile_width = blit::default_tile_size, tile_height = blit::default_tile_size;
     int spacing = 0, margin = 0;
+    /// @brief Signed drawing offset applied to every tile, in pixels.
     blit::Point tile_offset{};
+    /// @brief Image pages referenced by tile_art.
     std::vector<TilesetPage> pages;
+    /// @brief Per-reference art cut from pages; keys are nonzero.
     std::map<blit::TileRef, TileArt> tile_art;
+    /// @brief Per-reference JSON objects; keys are nonzero.
     std::map<blit::TileRef, nlohmann::json> tile_metadata;
     std::string object_alignment = "unspecified", render_size = "tile", fill_mode = "stretch";
+    /// @brief Free-form JSON object for the whole tileset.
     nlohmann::json metadata = nlohmann::json::object();
   };
+  /** @var TilesetDescriptor::image
+      @brief Project-relative atlas image path; empty when the tileset uses pages or has no art. */
+  /** @var TilesetDescriptor::transparent
+      @brief Optional transparent color key text for the atlas image; empty for none. */
+  /** @var TilesetDescriptor::tile_width
+      @brief Cell width in pixels; defaults to tile_size, 1 to 65535 (0 allowed without image art). */
+  /** @var TilesetDescriptor::tile_height
+      @brief Cell height in pixels; defaults to tile_size, 1 to 65535 (0 allowed without image art). */
+  /** @var TilesetDescriptor::spacing
+      @brief Pixels between atlas cells, 0 to 65535. */
+  /** @var TilesetDescriptor::margin
+      @brief Pixels around the atlas edge, 0 to 65535. */
+  /** @var TilesetDescriptor::object_alignment
+      @brief Tile object anchor: "unspecified", "topleft", "top", "topright", "left", "center", "right",
+      "bottomleft", "bottom" or "bottomright". */
+  /** @var TilesetDescriptor::render_size
+      @brief "tile" draws art at its own size; "grid" draws it at the map cell size. */
+  /** @var TilesetDescriptor::fill_mode
+      @brief How "grid" sized art fills its cell: "stretch" or "preserve-aspect-fit". */
 
   /// Returns an error or nullptr. An invalid descriptor does not replace the output.
   inline const char *read_tileset_descriptor(const nlohmann::json &json, TilesetDescriptor &output) {
@@ -431,6 +495,8 @@ namespace sdk {
     }
   }
 
+  /// @brief Check that every animation base and frame reference fits an atlas of @p tile_count cells.
+  /// @return False when any reference is greater than @p tile_count.
   inline bool tile_animations_fit_atlas(const std::vector<TileAnimation> &animations, int tile_count) {
     for(const auto &clip : animations) {
       if(clip.cell > tile_count) return false;
@@ -440,12 +506,16 @@ namespace sdk {
     return true;
   }
 
+  /// @brief Reference @p clip shows after @p elapsed_ms, looping its frames.
+  /// @return The current frame's cell, or the base cell when the clip has no frames.
   inline blit::TileRef tile_animation_cell(const TileAnimation &clip, uint64_t elapsed_ms) {
     const auto index = detail::timed_frame_index(clip.frames, elapsed_ms, true);
     return index == clip.frames.size() ? clip.cell : clip.frames[index].cell;
   }
 
-  // A frame refers to art directly. It does not trigger another animation or inherit its properties.
+  /// @brief Build a frame map that swaps each animated base reference for its current frame at @p elapsed_ms.
+  /// A frame refers to art directly. It does not trigger another animation or inherit its properties.
+  /// @note The map points at @p animations; keep the vector alive and unchanged while the map is used.
   inline blit::TileFrameMap tile_animation_frames(const std::vector<TileAnimation> &animations, uint64_t elapsed_ms) {
     return {&animations, elapsed_ms, [](const void *context, blit::TileRef ref, uint64_t time) {
       const auto &clips = *static_cast<const std::vector<TileAnimation> *>(context);

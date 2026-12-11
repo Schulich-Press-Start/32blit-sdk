@@ -3,7 +3,7 @@
 #include "interpolation.hpp"
 
 namespace blit {
-  /**
+  /* Documented in interpolation.hpp.
    * Map a value in one range to the matching point in another range.
    *
    * @param value Input, clamped to [start, end].
@@ -18,7 +18,7 @@ namespace blit {
     return (((value - start) / (end - start)) * (max - min)) + min;
   }
 
-  /**
+  /* Documented in interpolation.hpp.
    * Find where a value lies between two others.
    *
    * @param value Input, not clamped.
@@ -30,7 +30,7 @@ namespace blit {
     return (value - start) / (end - start);
   }
 
-  /**
+  /* Documented in interpolation.hpp.
    * Map a value in one range to the matching point between two vectors.
    *
    * @param value Input, clamped to [start, end].
@@ -45,7 +45,7 @@ namespace blit {
     return ((max - min) * ((value - start) / (end - start))) + min;
   }
 
-  /**
+  /* Documented in interpolation.hpp.
    * Interpolate between two vectors.
    *
    * @param value 0 gives start, 1 gives end; not clamped.

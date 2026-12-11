@@ -1,5 +1,7 @@
 #include "scene_preview.hpp"
+#include "asset_path_ui.hpp"
 #include "builtin_defaults.hpp"
+#include "entity_reference.hpp"
 #include "documents.hpp"
 #include "project.hpp"
 #include "project_file_publication.hpp"
@@ -102,20 +104,21 @@ namespace editor {
       revision = ++next_revision;
       file.current = revision;
     }
+    // A stroke is one undo step, but every cell it changes is a new revision: the viewport composite and the route
+    // check are cached on the revision, so a cell painted without one would stay hidden until the next edit.
     void record_paint(CellEdit cell) {
       if(!stroke_seen.insert(cell.cell).second) return;
       if(!stroke_recorded) {
         TileEdit edit{layer, 0, 0, 0};
         edit.solidity = solid_brush;
         edit.revision = revision;
-        auto &file = edit_file(edit);
-        edit.file_revision = file.current;
+        edit.file_revision = edit_file(edit).current;
         push_history(undo, std::move(edit));
         redo.clear();
-        revision = ++next_revision;
-        file.current = revision;
         stroke_recorded = true;
       }
+      revision = ++next_revision;
+      edit_file(undo.back()).current = revision;
       undo.back().cells.push_back(cell);
       save_error.clear();
     }
@@ -205,7 +208,8 @@ namespace editor {
       const auto *bytes = native ? static_cast<const char *>(sdk::builtin_component_defaults(*native)) : nullptr;
       if(bytes && native_field && native_field->type == field.type &&
          sdk::format_value(field.type, bytes + native_field->offset, buffer, sizeof(buffer)) >= 0) return buffer;
-      return nullptr;
+      // An Entity default is always null: no live entity exists when a component's defaults are compiled.
+      return field.type == sdk::FieldType::Entity ? null_entity_reference.data() : nullptr;
     }
 
     struct DoorFields {
@@ -310,6 +314,42 @@ namespace editor {
       },asset?sdk::path_field_size:sdk::string_field_size,trailing_width);
     }
 
+    // The one picker for every FieldType::Entity field: None, then each placed entity in the document. A value naming
+    // no placed entity stays visible as missing until replaced or cleared. Returns scene text only when it changes.
+    std::optional<std::string> pick_entity_reference(const sdk::SceneDocument &scene,const char *label,const char *value,
+      uint32_t exclude,float trailing_width) {
+      const auto current=resolve_entity_reference(scene,value);
+      using State=EntityReference::State;
+      std::optional<std::string> selection;
+      const float label_width=ImGui::CalcTextSize(label,nullptr,true).x;
+      ImGui::SetNextItemWidth(std::max(0.0f,ImGui::GetContentRegionAvail().x-trailing_width-
+        (label_width>0.0f?label_width+ImGui::GetStyle().ItemInnerSpacing.x:0.0f)));
+      if(ImGui::BeginCombo(label,nullptr,ImGuiComboFlags_CustomPreview)) {
+        if(ImGui::Selectable("None",current.state==State::None) && current.state!=State::None)
+          selection=std::string(null_entity_reference);
+        if(current.state==State::None) ImGui::SetItemDefaultFocus();
+        for(uint32_t p=0;p<scene.objects().size();++p) {
+          const auto &candidate=scene.objects()[p];
+          if(candidate.prefab || p==exclude) continue;
+          const auto reference=entity_reference_value(candidate.key);
+          const bool selected=current.object==p;
+          ImGui::PushID(static_cast<int>(p));
+          if(literal_selectable("##entity",reference.c_str(),selected) && !selected) selection=reference;
+          if(selected) ImGui::SetItemDefaultFocus();
+          ImGui::SetItemTooltip("%s · %s",*candidate.name?candidate.name:candidate.key,scene.sources()[candidate.source].path);
+          ImGui::PopID();
+        }
+        ImGui::EndCombo();
+      }
+      if(ImGui::BeginComboPreview()) {
+        if(current.state==State::None) ImGui::TextUnformatted("None");
+        else if(current.state==State::Placed) ImGui::TextUnformatted(value);
+        else ImGui::Text("%s (missing)",value);
+        ImGui::EndComboPreview();
+      }
+      return selection;
+    }
+
     void describe_clip(const char *value, const sdk::SpriteClips *descriptor) {
       if(!descriptor) {
         if(*value) ImGui::TextWrapped("Cannot resolve this clip without a valid sprite descriptor.");
@@ -404,11 +444,10 @@ namespace editor {
     if(three_d_context_ && three_d() && type && member<type->field_count && name=="Parent3D" &&
        std::string_view(type->fields[member].name)=="parent") {
       uint32_t parent=sdk::scene_end;
-      if(input && !text.empty() && text!="null") {
-        auto key=text;if(key.front()=='@') key.remove_prefix(1);
-        for(uint32_t i=0;i<scene_.objects().size();++i)
-          if(!scene_.objects()[i].prefab && key==scene_.objects()[i].key) {parent=i;break;}
-        if(parent==sdk::scene_end) {notice_="Parent3D target is not a placed entity in this scene.";return false;}
+      if(input) {
+        const auto target=resolve_entity_reference(scene_,text);
+        if(target.state==EntityReference::State::Missing) {notice_="Parent3D target is not a placed entity in this scene.";return false;}
+        parent=target.object;
       }
       ok=reparent_entity(object,parent,input==nullptr);
     } else if(three_d_context_ && name.size()>=2 && name.substr(name.size()-2)=="3D")
@@ -947,6 +986,9 @@ namespace editor {
       notice_.clear();
       ImGui::OpenPopup("Add prefab component");
     }
+    // Stay centred and within the window as fields are ticked; the field list scrolls instead.
+    ImVec2 max_size(0, 0);
+    if(ImGui::IsPopupOpen("Add prefab component")) max_size = center_creation_popup(38.0f, ImGuiCond_Always);
     if(!ImGui::BeginPopup("Add prefab component")) return false;
     const auto *type = scene_.type(add_component_type_);
     if(!type) {
@@ -958,6 +1000,7 @@ namespace editor {
     if(type->field_count) ImGui::TextDisabled("Check a field to set an initial override.");
     const auto *asset_field = std::string_view(type->name) == "Sprite" ? typed_field(*type, "asset", sdk::FieldType::Path) : nullptr;
     const DoorFields door(*type);
+    begin_popup_list("Initial fields", max_size, notice_.empty() ? 0 : 3);
     for(uint8_t position = 0; position < type->field_count; ++position) {
       const auto i = door.display_index(*type, position);
       const auto &field = type->fields[i];
@@ -1013,6 +1056,7 @@ namespace editor {
       }
       ImGui::PopID();
     }
+    ImGui::EndChild();
     const bool attempted = ImGui::Button("Add");
     if(attempted) {
       const char *failed_field = nullptr;
@@ -1241,9 +1285,10 @@ namespace editor {
         const bool numeric_field=!field.choice_count && (field.type==sdk::FieldType::Float || field.type==sdk::FieldType::Int32 || field.type==sdk::FieldType::UInt32);
         const bool vfx_asset=(std::string_view(type->name)=="ParticleEmitter2D" || std::string_view(type->name)=="Vfx2D") && std::string_view(field.name)=="asset";
         const bool parent_field=type_name=="Parent3D" && std::string_view(field.name)=="parent";
-        const bool direct_text_field=editable && picker==SpriteField::Other && !door_picker && !category && !field.choice_count && !vfx_asset && !parent_field &&
+        const bool entity_field=field.type==sdk::FieldType::Entity;
+        const bool direct_text_field=editable && picker==SpriteField::Other && !door_picker && !category && !field.choice_count && !vfx_asset &&
           (field.type==sdk::FieldType::String || field.type==sdk::FieldType::Path);
-        const bool inline_control=!door_picker && (picker!=SpriteField::Other || category || field.choice_count || field.type==sdk::FieldType::Bool || numeric_field || direct_text_field || vfx_asset);
+        const bool inline_control=!door_picker && (picker!=SpriteField::Other || category || field.choice_count || field.type==sdk::FieldType::Bool || numeric_field || direct_text_field || vfx_asset || entity_field);
         const float trailing_width=inline_control?action_width:0.0f;
         const char *origin=local[i]?"Local":values[i]?"Prefab: ":value?"Component default":"Default unavailable";
         if(editable) {
@@ -1312,20 +1357,9 @@ namespace editor {
           }
           if(!inline_field.error.empty()) ImGui::TextWrapped("%s",inline_field.error.c_str());
         }
-        if(editable && parent_field) {
-          if(ImGui::BeginCombo("Parent entity",*text?text:"None")) {
-            if(ImGui::Selectable("None",!*text)) {category_value.clear();selection=category_value;}
-            for(uint32_t p=0;p<scene_.objects().size();++p) {
-              const auto &candidate=scene_.objects()[p];if(candidate.prefab || p==index) continue;
-              const std::string reference=std::string("@")+candidate.key;
-              if(ImGui::Selectable(reference.c_str(),reference==text)) {category_value=reference;selection=category_value;}
-              ImGui::SetItemTooltip("%s · %s",*candidate.name?candidate.name:candidate.key,scene_.sources()[candidate.source].path);
-            }
-            ImGui::EndCombo();
-          }
-          if(*text && compact_button("Select parent")) {
-            const std::string_view key=std::string_view(text).substr(*text=='@'?1:0);
-            for(uint32_t p=0;p<scene_.objects().size();++p) if(!scene_.objects()[p].prefab && key==scene_.objects()[p].key) selected_=p;
+        if(editable && entity_field) {
+          if(auto chosen=pick_entity_reference(scene_,parent_field?"Parent entity":"##entity reference",text,parent_field?index:sdk::scene_end,trailing_width)) {
+            category_value=std::move(*chosen);selection=category_value;
           }
         }
         if(!editable) { ImGui::PopID(); continue; }
@@ -1350,6 +1384,13 @@ namespace editor {
           char reset_buffer[sdk::max_value_text];
           const auto *destination=values[i]?values[i]:field_default(registry_,*type,field,reset_buffer);
           ImGui::SetItemTooltip("Remove this local override. Destination: %s",destination?(*destination?destination:"\"\""):"Default unavailable");
+        }
+        if(entity_field) {
+          const auto target=resolve_entity_reference(scene_,text);
+          if(target.state==EntityReference::State::Missing)
+            ImGui::TextWrapped("Target %s is not a placed entity in this scene. Choose another entity or None.",text);
+          else if(target.state==EntityReference::State::Placed && compact_button(parent_field?"Select parent":"Select target"))
+            selected_=target.object;
         }
         ImGui::PopID();
       }

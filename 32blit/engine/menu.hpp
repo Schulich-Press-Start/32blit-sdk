@@ -8,27 +8,37 @@
 
 namespace blit {
 
-  //
-  // A class that represents a menu. It can render a set of menu items.
-  //
+  /// @brief A scrolling list of labelled items with a title bar, driven by the D-pad and A.
+  ///
+  /// Derive from Menu and override item_activated() to act on a choice. Call update() from the game's
+  /// update() and render() from its render(). The menu draws to blit::screen inside its display rectangle
+  /// (the whole screen until set_display_rect() is called).
   class Menu {
   public:
+    /// @brief Item id for a separator row: it takes space but has no label and cannot be selected.
     static const uint16_t Separator = 65535;
+    /// @brief Reserved id meaning "any item"; not used by Menu itself.
     static const uint16_t AnyId = 65534;
 
+    /// @brief One row of the menu.
     struct Item {
+      /// @brief Game-defined identifier passed back through item_activated().
       uint16_t id;
+      /// @brief Text to show; nullptr for a separator.
       const char *label;
     };
 
+    /// @brief Create a menu. The items array is not copied and must outlive the menu.
+    /// @param title Text for the title bar; the characters must outlive the menu.
+    /// @param items Array of rows.
+    /// @param num_items Number of rows in `items`.
+    /// @param font Font for the title and items.
     Menu(std::string_view title, const Item *items = nullptr, int num_items = 0, const Font &font = minimal_font)
       : title(title), items(items), num_items(num_items), display_rect(0, 0, 0, 0), font(font) {}
 
     virtual ~Menu() = default;
 
-    //
-    // Render the menu to the screen
-    //
+    /// @brief Draw the menu to blit::screen: background, title bar, footer and the visible items.
     void render() {
       screen.pen = background_colour;
       screen.rectangle(display_rect);
@@ -36,6 +46,7 @@ namespace blit {
     }
 
 protected:
+    /// @brief Draw the header, footer and visible items; render() calls it after clearing the background.
     virtual void render_menu() {
       int x = display_rect.x;
       int y = display_rect.y;
@@ -74,9 +85,9 @@ protected:
     }
 
 public:
-    //
-    // Update method of the menu
-    //
+    /// @brief Handle input and scrolling for one update. D-pad up and down move the selection (repeating every
+    /// 200 ms while held, skipping separators); releasing A calls item_activated() for the selected item.
+    /// @param time The update's time in milliseconds.
     virtual void update(uint32_t time) {
       // default size
       if(display_rect.w == 0 && display_rect.h == 0) {
@@ -128,19 +139,29 @@ public:
       update_item(items[current_item]);
     }
 
+    /// @brief Replace the rows and select the first one. The array is not copied.
+    /// @param items Array of rows.
+    /// @param num_items Number of rows in `items`.
     void set_items(const Item *items, int num_items) {
       this->items = items;
       this->num_items = num_items;
       current_item = 0;
     }
 
+    /// @brief Choose where on the screen the menu draws.
+    /// @param rect Rectangle in screen pixels.
     void set_display_rect(Rect rect) {
       display_rect = rect;
     }
 
+    /// @brief Text shown in the title bar.
     std::string_view title;
 
   protected:
+    /// @brief Draw one item row; override to change how items look.
+    /// @param item The row to draw.
+    /// @param y Top of the row in screen pixels.
+    /// @param index Position of the row in the items array.
     virtual void render_item(const Item &item, int y, int index) const {
       Rect item_rect(display_rect.x, y, display_rect.w, item_h);
 
@@ -157,27 +178,24 @@ public:
       screen.text(item.label, font, item_rect, true, TextAlign::center_left);
     }
 
-    //
-    // Can be used in a derived class for global updates to the entire menu
-    //
+    /// @brief Called once per update() before update_item(); override for whole-menu logic.
+    /// @param time The update's time in milliseconds.
     virtual void update_menu(uint32_t time) {}
 
-    //
-    // Called in the update phase for the selected item
-    //
+    /// @brief Called once per update() for the selected item; override to react to the current selection.
+    /// @param item The selected row.
     virtual void update_item(const Item &item) {
     }
 
-    //
-    // The A button was pressed on an item
-    //
+    /// @brief Called when A is released on an item; override to act on the choice.
+    /// @param item The selected row.
     virtual void item_activated(const Item &item) {
     }
 
-    //
-    // Called when the header should be rendered
-    // Derived classes should call base, as this clears the rectangle as well
-    //
+    /// @brief Draw the title bar. Overrides should call the base version first: it also clears the bar.
+    /// @param x Left edge in screen pixels.
+    /// @param y Top edge in screen pixels.
+    /// @param w Width in pixels.
     virtual void render_header(int x, int y, int w) {
       screen.pen = header_background;
       Rect header_rect(x, y, w, header_h);
@@ -189,10 +207,10 @@ public:
       screen.text(title, font, header_rect, true, TextAlign::center_left);
     }
 
-    //
-    // Called when the footer should be rendered
-    // Derived classes should call base, as this clears the rectangle as well
-    //
+    /// @brief Draw the footer bar. Overrides should call the base version first: it also clears the bar.
+    /// @param x Left edge in screen pixels.
+    /// @param y Top edge in screen pixels.
+    /// @param w Width in pixels.
     virtual void render_footer(int x, int y, int w) {
       screen.pen = header_background;
       Rect footer_rect(x, y, w, footer_h);

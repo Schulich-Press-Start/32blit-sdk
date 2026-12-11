@@ -14,15 +14,32 @@
 namespace editor {
 /// @brief Centres the next popup in the main viewport and sizes it to the editor's dialog width.
 /// @param width_em Preferred width in font heights.
-inline void center_creation_popup(float width_em=38.0f) {
+/// @param position ImGuiCond_Always keeps a popup that grows centred, so it never runs off the screen.
+/// @return The largest size the popup may take.
+inline ImVec2 center_creation_popup(float width_em=38.0f,ImGuiCond position=ImGuiCond_Appearing) {
   const auto *viewport=ImGui::GetMainViewport();
   const float font=ImGui::GetFontSize();
   const float max_width=std::max(1.0f,std::min(viewport->WorkSize.x*.9f,font*48.0f));
   const float max_height=std::max(1.0f,viewport->WorkSize.y*.9f);
   const float width=std::min(max_width,font*width_em);
-  ImGui::SetNextWindowPos(viewport->GetWorkCenter(),ImGuiCond_Appearing,ImVec2(.5f,.5f));
+  ImGui::SetNextWindowPos(viewport->GetWorkCenter(),position,ImVec2(.5f,.5f));
   ImGui::SetNextWindowSize(ImVec2(width,0),ImGuiCond_Appearing);
   ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(width,font*24.0f),0),ImVec2(max_width,max_height));
+  return ImVec2(max_width,max_height);
+}
+/// @brief Starts a list that scrolls inside a popup sized by center_creation_popup(), so the row of buttons
+/// and the text lines drawn after it stay inside the popup however long the list grows.
+/// End the list with ImGui::EndChild().
+/// @param id Child window ID.
+/// @param max_popup_size The size returned by center_creation_popup().
+/// @param footer_lines Lines of text drawn below the buttons (for example an error message).
+inline void begin_popup_list(const char *id,ImVec2 max_popup_size,int footer_lines=0) {
+  const ImGuiStyle &style=ImGui::GetStyle();
+  float footer=style.ItemSpacing.y+ImGui::GetFrameHeight()+style.WindowPadding.y;
+  if(footer_lines>0) footer+=style.ItemSpacing.y+ImGui::GetTextLineHeightWithSpacing()*float(footer_lines);
+  const float height=std::max(ImGui::GetFrameHeightWithSpacing()*3.0f,max_popup_size.y-ImGui::GetCursorPosY()-footer);
+  ImGui::SetNextWindowSizeConstraints(ImVec2(0,0),ImVec2(FLT_MAX,height));
+  ImGui::BeginChild(id,ImVec2(0,0),ImGuiChildFlags_AutoResizeY,ImGuiWindowFlags_HorizontalScrollbar);
 }
 /// @brief Name and folder inputs for one project-relative file path.
 ///

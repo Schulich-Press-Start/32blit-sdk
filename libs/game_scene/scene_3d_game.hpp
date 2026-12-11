@@ -14,6 +14,7 @@ namespace sdk {
     /// @param game The scene to extend; must outlive this object.
     /// @param session Renderer shared with other views, or empty for a private one.
     explicit GameScene3D(GameScene &game, std::shared_ptr<Scene3DSession> session = {});
+    /// @brief Detach the load hooks from the GameScene and release the 3D pools and view.
     ~GameScene3D();
     GameScene3D(const GameScene3D &) = delete;
     GameScene3D &operator=(const GameScene3D &) = delete;

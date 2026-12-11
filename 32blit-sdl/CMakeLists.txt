@@ -47,6 +47,26 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
 		target_link_libraries(blit_interpolation_tests PRIVATE BlitEngine GTest::gtest_main)
 		add_test(NAME Engine.Interpolation COMMAND blit_interpolation_tests)
 
+		add_executable(blit_tweening_tests ../32blit/engine/tweening_test.cpp)
+		target_link_libraries(blit_tweening_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.Tweening COMMAND blit_tweening_tests)
+
+		add_executable(blit_profiler_tests ../32blit/engine/profiler_test.cpp)
+		target_link_libraries(blit_profiler_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.Profiler COMMAND blit_profiler_tests)
+
+		add_executable(blit_mode7_tests ../32blit/graphics/mode7_test.cpp)
+		target_link_libraries(blit_mode7_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.Mode7 COMMAND blit_mode7_tests)
+
+		add_executable(blit_custom_blend_tests ../32blit/graphics/custom_blend_test.cpp)
+		target_link_libraries(blit_custom_blend_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.CustomBlend COMMAND blit_custom_blend_tests)
+
+		add_executable(blit_audio_mix_tests ../32blit/audio/audio_mix_test.cpp)
+		target_link_libraries(blit_audio_mix_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.AudioMix COMMAND blit_audio_mix_tests)
+
 		add_executable(blit_frame_rate_sdl_tests frame_rate_test.cpp)
 		target_link_libraries(blit_frame_rate_sdl_tests PRIVATE BlitHalSDL GTest::gtest_main)
 		add_test(NAME Simulator.FrameRateHUD COMMAND blit_frame_rate_sdl_tests)

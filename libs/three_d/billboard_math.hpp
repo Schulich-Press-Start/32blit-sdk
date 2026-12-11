@@ -14,10 +14,11 @@ inline bool valid_value(const Billboard3DValue& v) noexcept {
 }
 }
 
-// Bottom-left, bottom-right, top-right, top-left. Fixed retains hierarchy shear;
-// camera-facing modes retain the lengths of the affine's world X/Y columns.
-// Full clipping succeeds with bottom corners coincident with the top edge;
-// the resulting degenerate triangles cannot be hit by ray_triangle3d.
+/// @brief World corners of a billboard quad: bottom-left, bottom-right, top-right, top-left. Fixed retains hierarchy shear;
+/// camera-facing modes retain the lengths of the affine's world X/Y columns.
+/// Full clipping succeeds with bottom corners coincident with the top edge;
+/// the resulting degenerate triangles cannot be hit by ray_triangle3d.
+/// @return false for an invalid value or pose; out4 (four entries) is then unchanged.
 inline bool billboard_corners3d(const Affine3D& pose,const Billboard3DValue& value,
                                const Camera3DValue& camera,Vec3D* out4) noexcept {
   if(!out4||!billboard_detail::valid_value(value)||!affine3d_finite(pose)) return false;
@@ -59,7 +60,9 @@ inline bool billboard_corners3d(const Affine3D& pose,const Billboard3DValue& val
   std::copy_n(corners,4,out4);return true;
 }
 
-// Coordinates are framebuffer pixel centers (caller may pass fractional pixels).
+/// @brief World-space ray through a framebuffer pixel, for picking. Coordinates are framebuffer pixel centers
+/// (caller may pass fractional pixels); width and height are the framebuffer size.
+/// @return false for an invalid camera or size.
 inline bool camera_ray3d(const Camera3DValue& camera,float x,float y,int width,int height,
                          Vec3D& origin,Vec3D& direction) noexcept {
   if(width<=0||height<=0||!std::isfinite(x)||!std::isfinite(y)) return false;
@@ -74,7 +77,8 @@ inline bool camera_ray3d(const Camera3DValue& camera,float x,float y,int width,i
   origin=camera.position;direction=ray;return true;
 }
 
-// Double-sided Moller-Trumbore; distance follows the supplied direction's units.
+/// @brief Double-sided Moller-Trumbore ray and triangle test; distance follows the supplied direction's units.
+/// @return true on a hit, with the distance and barycentric u, v.
 inline bool ray_triangle3d(Vec3D origin,Vec3D direction,Vec3D a,Vec3D b,Vec3D c,
                           float& distance,float& u,float& v) noexcept {
   using billboard_detail::min_length_squared;using billboard_detail::parallel_tolerance;
