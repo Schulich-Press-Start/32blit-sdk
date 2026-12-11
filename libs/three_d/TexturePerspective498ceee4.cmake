@@ -15,7 +15,7 @@ configure_file("${CMAKE_CURRENT_LIST_DIR}/detail/perspective_span.hpp"
 set(source "${blit3d_patched_include}/Rendering/Pipeline/Rasterizer/Textured.hpp")
 file(READ "${source}" content)
 string(REPLACE "\r\n" "\n" content "${content}")
-blit3d_require_perspective_hash("${content}" 9e83067256ffefc5e901d2a4d9e13aa6f367714d599c5d0ac7e3a261cfa37485 "Textured.hpp input")
+blit3d_require_perspective_hash("${content}" 66f94cc996f4641c3a5f52f06a3001eab748aac437c6f421b223d27e5a5bc585 "Textured.hpp input")
 string(REPLACE [==[#pragma once
 #if defined(BLIT3D_RASTER_PROFILE) && BLIT3D_RASTER_PROFILE
 #include "BlitRasterProfile.hpp"
@@ -133,6 +133,9 @@ string(REPLACE [==[
 #endif
 
                 const float dy_factor = (static_cast<float>(y) + 0.5f - y2);
+                const float pixelArtRowQ = PixelArt ? q2 + dy_factor * dq_dy : 0.0f;
+                const float pixelArtRowU = PixelArt ? u_over_z2 + dy_factor * du_over_z_dy : 0.0f;
+                const float pixelArtRowV = PixelArt ? v_over_z2 + dy_factor * dv_over_z_dy : 0.0f;
                 const float z_dy_term = z2 + dy_factor * dz_dy;
 
                 float q = q2 + dy_factor * dq_dy + ((static_cast<float>(x_start) + 0.5f) - x2) * dq_dx;
@@ -167,6 +170,9 @@ string(REPLACE [==[
 
                 int32_t lr_cur = 0, lg_cur = 0, lb_cur = 0;
                 const float dy_factor = (static_cast<float>(y) + 0.5f - y2);
+                const float pixelArtRowQ = PixelArt ? q2 + dy_factor * dq_dy : 0.0f;
+                const float pixelArtRowU = PixelArt ? u_over_z2 + dy_factor * du_over_z_dy : 0.0f;
+                const float pixelArtRowV = PixelArt ? v_over_z2 + dy_factor * dv_over_z_dy : 0.0f;
                 const float z_dy_term = z2 + dy_factor * dz_dy;
                 // Constant q makes perspective UV linear; retain the existing
                 // fixed-point linear span without introducing chord distortion.
@@ -279,10 +285,10 @@ string(REPLACE [==[                        {
                             // Evaluate UV/w at this pixel, not a 16-pixel chunk's linear
                             // approximation: subpixel edge bands must not jump at chunk resets.
                             const float px = static_cast<float>(px_x) + 0.5f - x2;
-                            const float sampleQ = q2 + dy_factor * dq_dy + px * dq_dx;
+                            const float sampleQ = pixelArtRowQ + px * dq_dx;
                             const float invQ = Affine ? 1.0f : 1.0f / sampleQ;
-                            const float sampleU = (u_over_z2 + dy_factor * du_over_z_dy + px * du_over_z_dx) * invQ;
-                            const float sampleV = (v_over_z2 + dy_factor * dv_over_z_dy + px * dv_over_z_dx) * invQ;
+                            const float sampleU = (pixelArtRowU + px * du_over_z_dx) * invQ;
+                            const float sampleV = (pixelArtRowV + px * dv_over_z_dx) * invQ;
                             const float mipScale = 1.0f / static_cast<float>(1u << ush);
                             const float footprintU = std::clamp(
                                 (fabsf((du_over_z_dx - sampleU * dq_dx) * invQ) +
@@ -309,10 +315,10 @@ string(REPLACE [==[                        {
                             // Evaluate UV/w at this pixel, not a 16-pixel chunk's linear
                             // approximation: subpixel edge bands must not jump at chunk resets.
                             const float px = static_cast<float>(px_x) + 0.5f - x2;
-                            const float sampleQ = q2 + dy_factor * dq_dy + px * dq_dx;
+                            const float sampleQ = pixelArtRowQ + px * dq_dx;
                             const float invQ = Affine ? 1.0f : 1.0f / sampleQ;
-                            const float sampleU = constantU ? tu0 : (u_over_z2 + dy_factor * du_over_z_dy + px * du_over_z_dx) * invQ;
-                            const float sampleV = constantV ? tv0 : (v_over_z2 + dy_factor * dv_over_z_dy + px * dv_over_z_dx) * invQ;
+                            const float sampleU = constantU ? tu0 : (pixelArtRowU + px * du_over_z_dx) * invQ;
+                            const float sampleV = constantV ? tv0 : (pixelArtRowV + px * dv_over_z_dx) * invQ;
                             const float mipScale = 1.0f / static_cast<float>(1u << ush);
                             const float footprintU = std::clamp(
                                 (fabsf((du_over_z_dx - sampleU * dq_dx) * invQ) +
@@ -380,7 +386,7 @@ string(REPLACE [==[                    {
                     }
 
 ]==] content "${content}")
-blit3d_require_perspective_hash("${content}" b1a58c36197b42656139401e0c30d6929ac0c174d822e24b053211b3ccd4b094 "Textured.hpp output")
+blit3d_require_perspective_hash("${content}" 7e56f8e8cfab5866affb11e6a637f135a5356a35ea80f335330800f28dd652f3 "Textured.hpp output")
 file(WRITE "${blit3d_patched_include}/Rendering/Pipeline/Rasterizer/Textured.hpp" "${content}")
 
 # Lightmap.hpp: exact pinned input, reviewable replacements, exact output identity.

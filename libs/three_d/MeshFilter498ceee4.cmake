@@ -59,6 +59,15 @@ function(blit3d_adapt_mesh_filter relative expected_hash output_hash)
         string(REPLACE [=[auto drawMapped = [&]<bool Affine>() -> bool]=]
             [=[auto drawMapped = [&]<bool Affine, bool PixelArt>() -> bool]=]
             content "${content}")
+        # GCC can retain captured row products inside the pixel loop after depth
+        # stores. Keep explicit row values and the original left grouping when
+        # re-porting; perspective division and footprint evaluation stay per pixel.
+        string(REPLACE [=[                const float dy_factor = (static_cast<float>(y) + 0.5f - y2);]=]
+            [=[                const float dy_factor = (static_cast<float>(y) + 0.5f - y2);
+                const float pixelArtRowQ = PixelArt ? q2 + dy_factor * dq_dy : 0.0f;
+                const float pixelArtRowU = PixelArt ? u_over_z2 + dy_factor * du_over_z_dy : 0.0f;
+                const float pixelArtRowV = PixelArt ? v_over_z2 + dy_factor * dv_over_z_dy : 0.0f;]=]
+            content "${content}")
         string(REPLACE [=[                        const uint32_t tu = (static_cast<uint32_t>(u_fixed >> (16 + ush))) & tmu;
                         const uint32_t tv = (static_cast<uint32_t>(v_fixed >> (16 + ush))) & tmv;
                         return td[(tv << tsh) | tu];]=]
@@ -67,10 +76,10 @@ function(blit3d_adapt_mesh_filter relative expected_hash output_hash)
                             // Evaluate UV/w at this pixel, not a 16-pixel chunk's linear
                             // approximation: subpixel edge bands must not jump at chunk resets.
                             const float px = static_cast<float>(px_x) + 0.5f - x2;
-                            const float sampleQ = q2 + dy_factor * dq_dy + px * dq_dx;
+                            const float sampleQ = pixelArtRowQ + px * dq_dx;
                             const float invQ = Affine ? 1.0f : 1.0f / sampleQ;
-                            const float sampleU = (u_over_z2 + dy_factor * du_over_z_dy + px * du_over_z_dx) * invQ;
-                            const float sampleV = (v_over_z2 + dy_factor * dv_over_z_dy + px * dv_over_z_dx) * invQ;
+                            const float sampleU = (pixelArtRowU + px * du_over_z_dx) * invQ;
+                            const float sampleV = (pixelArtRowV + px * dv_over_z_dx) * invQ;
                             const float mipScale = 1.0f / static_cast<float>(1u << ush);
                             const float footprintU = std::clamp(
                                 (fabsf((du_over_z_dx - sampleU * dq_dx) * invQ) +
@@ -126,7 +135,7 @@ blit3d_adapt_mesh_filter("Rendering/Pipeline/Pipeline.cpp"
     76f0e88e8e5616d8d3c961562bc3f425fae810a68683b02f3f52884038a6cf2b)
 blit3d_adapt_mesh_filter("Rendering/Pipeline/Rasterizer/Textured.hpp"
     901c24620af3c361c8372fe0bbb4d5384deeca96ffb70358e79a93cfd3481574
-    6ee16b47a8d319a7c761adbcc78b59651af90f87b6fafcdd8043aad6a520ef96)
+    cb3e7fc268c5f923e506a9e779b0235621f1a9b9e4e40499ff204a4942684701)
 blit3d_adapt_mesh_filter("Rendering/Resources/Texture.hpp"
     03573ed7cf68febdcc617a6f4d8d06ae3356f55a3b64b69118575b1d6f7f8c04
     3b14a7426d9cb9f0b05b9d20ff5eb97445f7001f7c293c4ec0e1242af1f6275c)

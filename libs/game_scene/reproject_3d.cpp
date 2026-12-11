@@ -108,11 +108,12 @@ namespace {
         const int pick = left < 0 ? right : right < 0 ? left : (key[left] <= key[right] ? left : right);
         const Edge *open_edge = left < 0 || right < 0 ? edge : nullptr;
         for(int i = a; i < x; ++i) {
+          if(fill_background(open_edge, t, i, y, size_t(y) * size_t(w) + size_t(i))) continue;
           if(above && below && above[i] && below[i]) {
             const bool up = above[i] <= below[i];
             color[i] = up ? color[i - w] : color[i + w];
             key[i] = up ? above[i] : below[i];
-          } else if(!fill_background(open_edge, t, i, y, size_t(y) * size_t(w) + size_t(i))) {
+          } else {
             color[i] = color[pick];
             key[i] = key[pick];
           }
@@ -135,11 +136,12 @@ namespace {
     const Edge *open_edge = above < 0 || below < 0 ? edge : nullptr;
     for(int y = a; y < b; ++y) {
       const size_t k = size_t(y) * w + size_t(x);
+      if(fill_background(open_edge, t, x, y, k)) continue;
       if(sides && t.key[k - 1] && t.key[k + 1]) {
         const size_t from = t.key[k - 1] <= t.key[k + 1] ? k - 1 : k + 1;
         t.color[k] = t.color[from];
         t.key[k] = t.key[from];
-      } else if(!fill_background(open_edge, t, x, y, k) && (above >= 0 || below >= 0)) {
+      } else if(above >= 0 || below >= 0) {
         t.color[k] = t.color[pick];
         t.key[k] = t.key[pick];
       }

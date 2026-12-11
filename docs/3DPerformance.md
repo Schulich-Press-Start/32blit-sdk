@@ -22,6 +22,20 @@ This reference covers the public SDK software renderer, scene update path and th
 
 Resolution, texture filter, lighting, culling, shadows, render target and lane count are separate controls. A quality reduction can be a valid game setting, but is not evidence that an equivalent renderer got faster. The measurements below did not lower resolution, quality or simulation frequency.
 
+### Pixel Art sampling and reprojection edges
+
+Repeated power-of-two mesh UVs preserve their fractional texel and wrap the bounded integer part with a mask instead of calling `fmod`. Coordinates outside the signed-int conversion range retain the original `fmod` fallback. Atlas clamps, boundary footprints, premultiplied alpha and RGB565 rounding are unchanged; do not remove opaque normalization merely because its coverage is mathematically one. Floating-point normalization affects channel half-ties, so that shortcut was rejected rather than changing the image for speed.
+
+The mesh Pixel Art rasterizer also prepares the three projective-plane row origins once per row rather than recalculating them after every depth-buffer store. Pixel-centre perspective division and per-pixel footprints remain unchanged. The versioned overlays retain their full input/output hash chain; downloaded vendor sources are not modified.
+
+An isolated Cortex-A7 sampler comparison at 1 GHz measured approximately 509 ns before and 355 ns after over 150,000 calls, with matching checksums. A separate 200,000-sample comparison found no output differences. These are sampler costs, not whole-frame timings or LCD frame rates. Measure a running scene separately with reference-frame capture disabled: diagnostic reference renders add substantial work and age the frames used for reprojection.
+
+A four-channel NEON/FMA accumulation experiment matched 1,310,720 colour/alpha comparisons but was slower in every measured sampler fixture on this CPU. Wrapped opaque sampling was approximately 267 ns scalar versus 311 ns NEON in that separate fixture. It was not retained; exact SIMD output alone is not evidence of a speedup.
+
+In a textured scene at 1 GHz, two rendering lanes, Gouraud lighting and a 352x264 render cropped to 320x240, reference-capture-disabled native Pixel Art rendering measured 44.9 ms before versus 44.4 ms after. That small short-run difference does not establish a substantial game-level gain. The final nearest-filter run measured 23.9 ms per native render. Pixel Art completed approximately 59.7 presentations per second through reprojection, not 60 newly rendered 3D frames per second. The sampler microbenchmark improvement must not be presented as a corresponding whole-scene speedup, or as proof that guard exhaustion is solved by performance alone.
+
+Reprojection also checks current-camera ground bounds before borrowing neighbouring pixels for an edge crack. An unfilled edge pixel looking beyond the mapped ground must receive the background, not stretched ground, even when both crack neighbours contain pixels. Existing splatted foreground remains untouched. Horizontal, vertical and diagonal camera motion have focused regression coverage. This does not reconstruct hidden geometry or guarantee artifact-free warping after an arbitrarily large movement exhausts the guard band.
+
 ### Backend-specific boundary
 
 The measured Miyoo presenter is a deployment-specific hybrid: exact CPU integer 2x nearest scaling and NEON colour conversion, followed by MI GFX conversion/copy with 180-degree rotation. Rendering is 320x240 and the physical framebuffer is 640x480. The helper validated RGB24 and SDK RGB565 at both source sizes before use, used reusable buffers and synchronous DMA completion, and did not change panel mode or pan. This is context for the measurements, not a new portable SDK HAL or a redistributable vendor implementation.

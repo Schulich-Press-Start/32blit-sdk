@@ -69,8 +69,8 @@ endfunction()
 configure_file("${CMAKE_CURRENT_LIST_DIR}/detail/raster_profile.hpp"
     "${blit3d_patched_include}/BlitRasterProfile.hpp" COPYONLY)
 blit3d_adapt_raster_profile("Textured.hpp"
-    092c766fffde261450d65107ed45787938b024b55eeeda671d5dd6b7855e8936
-    9e83067256ffefc5e901d2a4d9e13aa6f367714d599c5d0ac7e3a261cfa37485)
+    15a1add482cb0ce1fd4159c107f6dc970529ca3a61dd36c8d18cf3b57d4b8970
+    66f94cc996f4641c3a5f52f06a3001eab748aac437c6f421b223d27e5a5bc585)
 blit3d_adapt_raster_profile("Planar.hpp"
     883afe8e3401ea561e5b6d47fd0b4fa1e4b5ca32975465699ba00cd8fd059366
     764835732df732e9391f79bafae676f26ccea1de564e686a604ffd6b3432b65e)

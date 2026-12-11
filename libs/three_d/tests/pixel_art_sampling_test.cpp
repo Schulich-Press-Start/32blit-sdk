@@ -139,6 +139,38 @@ void wrapped_mesh_edges_and_repetition() {
   check_sample(sample_wrapped(single,0,0,-12.125f,8.f,1.f,.5f),green,255);
 }
 
+void opaque_weights_and_large_repeated_coordinates() {
+  using namespace sdk::pixel_art_detail;
+  const uint16_t square[]={red,green,blue,white};
+  // Exact binary weights exercise opaque two/four-tap blends without allowing
+  // wrapping optimizations to change filter rounding or lose black texels.
+  for(int y=0;y<=16;++y) for(int x=0;x<=16;++x) {
+    const float wx=float(x)/16.0f,wy=float(y)/16.0f;
+    const auto result=sample_axes(square,nullptr,2,{0,1,wx},{0,1,wy});
+    const auto r=uint16_t(31.0f*((1.0f-wx)*(1.0f-wy)+wx*wy)+.5f);
+    const auto g=uint16_t(63.0f*wx+.5f);
+    const auto b=uint16_t(31.0f*wy+.5f);
+    check_sample(result,uint16_t((r<<11)|(g<<5)|b),255);
+  }
+  // Large UVs and the signed-int conversion boundaries must retain the same
+  // fractional footprint and wrap safely, including the fmod fallback.
+  const float coordinates[]={-std::numeric_limits<float>::max(),-2147483648.0f,
+    -2147483520.0f,-1024.125f,-64.0f,-.125f,0.0f,63.875f,64.0f,
+    1024.125f,2147483520.0f,2147483648.0f,std::numeric_limits<float>::max()};
+  for(uint32_t mask:{0u,1u,7u,63u}) for(float coordinate:coordinates)
+    for(float footprint:{.125f,.5f,1.0f}) {
+      const float size=float(mask+1u);
+      float wrapped=std::fmod(coordinate,size);
+      if(wrapped<0) wrapped+=size;
+      auto expected=sample_axis(wrapped+1.0f,footprint,0,int(mask)+2);
+      expected.first=int(uint32_t(expected.first-1)&mask);
+      expected.second=int(uint32_t(expected.second-1)&mask);
+      const auto actual=sample_axis_wrapped(coordinate,footprint,mask);
+      CHECK(actual.first==expected.first&&actual.second==expected.second);
+      CHECK(actual.second_weight==expected.second_weight);
+    }
+}
+
 }
 
 int main() {
@@ -147,5 +179,6 @@ int main() {
   premultiplied_alpha_and_opaque_black();
   atlas_edges_and_bounded_footprints();
   wrapped_mesh_edges_and_repetition();
+  opaque_weights_and_large_repeated_coordinates();
   std::puts("pixel_art_sampling_test passed");
 }

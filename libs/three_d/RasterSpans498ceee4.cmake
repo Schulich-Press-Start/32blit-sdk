@@ -72,8 +72,8 @@ configure_file("${CMAKE_CURRENT_LIST_DIR}/detail/textured_span.hpp"
 configure_file("${CMAKE_CURRENT_LIST_DIR}/detail/shadow_span.hpp"
     "${blit3d_patched_include}/BlitShadowSpan.hpp" COPYONLY)
 blit3d_adapt_raster_spans("Textured.hpp"
-    6ee16b47a8d319a7c761adbcc78b59651af90f87b6fafcdd8043aad6a520ef96
-    092c766fffde261450d65107ed45787938b024b55eeeda671d5dd6b7855e8936)
+    cb3e7fc268c5f923e506a9e779b0235621f1a9b9e4e40499ff204a4942684701
+    15a1add482cb0ce1fd4159c107f6dc970529ca3a61dd36c8d18cf3b57d4b8970)
 blit3d_adapt_raster_spans("Planar.hpp"
     8f2b71914897bb7da4c8040f239c8319223e8f1e46c731e779f1ef9c94729d72
     883afe8e3401ea561e5b6d47fd0b4fa1e4b5ca32975465699ba00cd8fd059366)

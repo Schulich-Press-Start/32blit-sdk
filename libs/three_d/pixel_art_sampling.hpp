@@ -97,7 +97,14 @@ inline AxisSample sample_axis_wrapped(float coordinate,float footprint,uint32_t 
   const float size=float(mask+1u);
   float wrapped=coordinate;
   if(wrapped<0||wrapped>=size) {
-    wrapped=std::fmod(wrapped,size);
+    // Keep the fractional texel and mask only its integer part. Conversion is
+    // bounded before narrowing; extreme finite inputs retain the fmod path.
+    if(wrapped>-2147483648.0f&&wrapped<2147483648.0f) {
+      const int whole=int(wrapped);
+      wrapped=float(uint32_t(whole)&mask)+(wrapped-float(whole));
+    } else {
+      wrapped=std::fmod(wrapped,size);
+    }
     if(wrapped<0) wrapped+=size;
   }
   AxisSample axis=sample_axis(wrapped+1.0f,footprint,0,int(mask)+2);

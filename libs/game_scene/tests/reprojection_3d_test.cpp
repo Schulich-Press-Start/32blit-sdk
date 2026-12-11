@@ -178,6 +178,76 @@ TEST(ReprojectionFill, MapEdgeShowsTheBackgroundInsteadOfStretchedGround) {
   EXPECT_LE(edged.sky_wrong * 10, stretched.sky_wrong);
 }
 
+TEST(ReprojectionFill, MapBoundaryTakesPriorityOverCrackNeighboursAtEveryScreenEdge) {
+  constexpr int w = 8, h = 8;
+  sdk::Camera3DValue camera;
+  camera.position = {0, 10, 0};
+  camera.target = {0, 0, 0};
+  camera.up = {0, 0, -1};
+  camera.fov_degrees = 90;
+  const reproject::View view = reproject::make_view(camera, w, h);
+  for(const bool vertical : {false, true}) {
+    for(const bool far_side : {false, true}) {
+      for(const bool outside : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << vertical << ',' << far_side << ',' << outside);
+        std::vector<uint16_t> color(w * h, light), key(w * h, 100);
+        const int x = vertical ? w / 2 : far_side ? w - 1 : 0;
+        const int y = vertical ? (far_side ? h - 1 : 0) : h / 2;
+        const size_t hole = size_t(y) * w + size_t(x);
+        color[hole] = sentinel;
+        key[hole] = 0;
+        reproject::Target target{color.data(), key.data(), w, h};
+        // The edge ray hits x or z = +/-8.75. Neighbouring splats must not override its bounds.
+        const float extent = outside ? 5.0f : 20.0f;
+        const reproject::Ground ground{0, -extent, extent, -extent, extent, sky};
+        reproject::fill_holes(target, vertical, {&view, &ground});
+        EXPECT_EQ(color[hole], outside ? sky : light);
+        EXPECT_EQ(key[hole], outside ? 1 : 100);
+      }
+    }
+  }
+}
+
+TEST(ReprojectionFill, DiagonalCameraMovesRespectMapBoundsAndPreserveCoveredForeground) {
+  constexpr float floor_max_x = 4.3f;
+  const Move diagonals[] = {{"horizontal-first", 0.8f, -0.4f, false}, {"vertical-first", 0.4f, -0.8f, true}};
+  for(const Move &move : diagonals) {
+    SCOPED_TRACE(move.name);
+    const auto from = overworld_frame(0, 0), to = overworld(move.x, move.z);
+    const Frame source = cast(from, sw, sh, floor_max_x), truth = cast(to, dw, dh, floor_max_x);
+    const reproject::Source image{source.color.data(), source.depth.data(), sw, sh};
+    const reproject::View view = reproject::make_view(to, dw, dh);
+    const reproject::Map map = reproject::make_map(reproject::make_view(from, sw, sh), sw, sh, view, dw, dh);
+    std::vector<uint16_t> color(size_t(dw) * dh, sentinel), key(size_t(dw) * dh);
+    reproject::Target target{color.data(), key.data(), dw, dh};
+    reproject::splat(image, map, target);
+    const auto splatted_color = color, splatted_key = key;
+    reproject::Ground ground{0, -1e30f, floor_max_x, -1e30f, 1e30f, 0};
+    size_t hint = 0;
+    ASSERT_TRUE(reproject::find_background(image, hint, ground.background));
+    const bool vertical = reproject::vertical_motion(image, map, (sw - dw) / 2, (sh - dh) / 2);
+    ASSERT_EQ(vertical, move.vertical);
+    reproject::fill_holes(target, vertical, {&view, &ground});
+    size_t outside_edge_holes = 0, covered_foreground = 0;
+    for(int y = 0; y < dh; ++y) {
+      for(int x = 0; x < dw; ++x) {
+        const size_t k = size_t(y) * dw + size_t(x);
+        if(splatted_key[k]) {
+          EXPECT_EQ(color[k], splatted_color[k]);
+          EXPECT_EQ(key[k], splatted_key[k]);
+          covered_foreground += splatted_color[k] == wall;
+        } else if((x == 0 || x == dw - 1 || y == 0 || y == dh - 1) && truth.color[k] == sky) {
+          EXPECT_EQ(color[k], sky);
+          EXPECT_EQ(key[k], 1);
+          ++outside_edge_holes;
+        }
+      }
+    }
+    EXPECT_GT(outside_edge_holes, size_t(0));
+    EXPECT_GT(covered_foreground, size_t(0));
+  }
+}
+
 // ---------------------------------------------------------------- maths
 
 TEST(ReprojectionMaths, AnUnmovedGuardBandFrameMapsToTheCentredCrop) {
