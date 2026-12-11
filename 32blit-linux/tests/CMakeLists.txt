@@ -47,6 +47,10 @@ gtest_discover_tests(blit_linux_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
 # InputActions as every non-SDL port builds it: fallback rows from binding files, no key bindings.
 add_executable(blit_linux_input_actions_tests ../../libs/world/tests/input_actions_none_test.cpp)
 target_link_libraries(blit_linux_input_actions_tests PRIVATE BlitEngine GTest::gtest_main)
+# BlitEngine carries the no-bindings source only in real port builds; a host test build adds it here.
+if(NOT (32BLIT_HW OR 32BLIT_LINUX OR PICO_SDK_PATH))
+  target_sources(blit_linux_input_actions_tests PRIVATE ../../libs/world/input_bindings_none.cpp)
+endif()
 gtest_discover_tests(blit_linux_input_actions_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
 
 # Exercise real wait-selection code without opening a display or sleeping.
