@@ -20,6 +20,8 @@ When launching a foreground binary or test harness on Miyoo / Onion OS:
 3. **Install an `EXIT` trap (`trap restore EXIT`)** that restores the framebuffer, pan, CPU governor/min/max frequencies, and any stopped `keymon` / `audioserver` on normal exit, error, `HUP`, `INT`, or `TERM`.
 4. **Menu / keymon handoff:** A normal Onion App launch has already exited `MainUI` into `runtime.sh`. If stopping `keymon` for foreground input ownership, wait for its PID to exit and restart it on exit.
 5. **Clean up:** Remove temporary test binaries/logs from scratch directories after tests finish.
+6. **New launcher apps:** `MainUI` lists a new `/mnt/SDCARD/App/<name>` folder only after it restarts. `launch.sh` must have LF line endings; a CRLF shebang fails with `not found`. To run an App the way the menu does, write its command to `/tmp/cmd_to_run.sh` and SIGKILL `MainUI`; `runtime.sh` runs the command and restarts the menu afterwards. After SIGTERM, `MainUI` sometimes discarded the command.
+7. **Scripted input:** there is no `/dev/uinput`. `EV_KEY` events written to `/dev/input/event0` reach the game, but `gpio_keys_polled` reports the real (released) key at its next poll, about 17 ms later. A single injected press can fall between two game polls and be missed, a burst of presses can count more than once, and a hold such as the 1 s HOME exit cannot be produced. Check the game's log after each injected press, and send SIGTERM to end the game; the SDK port shuts down through the same path.
 
 ## 3. Hardware & OS Nuances Checklist
 
