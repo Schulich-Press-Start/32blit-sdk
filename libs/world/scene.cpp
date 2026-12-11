@@ -1,35 +1,36 @@
- #include "scene_text.hpp"
+#include "scene_text.hpp"
 
- #include <algorithm>
- #include <cstdio>
+#include <algorithm>
+#include <cstdio>
 
- namespace sdk {
-   namespace {
-     using detail::scene_error;
+namespace sdk {
+  namespace {
+    using detail::scene_error;
 
-     bool space(char c) { return c == ' ' || c == '\t'; }
+    bool space(char c) { return c == ' ' || c == '\t'; }
 
-     bool valid_key(std::string_view key) {
-       return key.size() < scene_key_size && detail::scene_bare_token(key);
-     }
+    bool valid_key(std::string_view key) {
+      return key.size() < scene_key_size && detail::scene_bare_token(key);
+    }
 
-     bool valid_path(std::string_view path) {
-       return path.size() < scene_path_size && valid_project_relative_path(path);
-     }
+    bool valid_path(std::string_view path) {
+      return path.size() < scene_path_size && valid_project_relative_path(path);
+    }
 
-     bool valid_group_path(std::string_view group) {
-       if(group.empty() || group.size() >= string_field_size || group.front() == '/' || group.back() == '/' ||
-          group.find("//") != group.npos) return false;
-       for(char c : group) if(static_cast<unsigned char>(c) < 32 || c == 127 || c == '\\') return false;
-       for(size_t start = 0; start < group.size();) {
-         const size_t end = group.find('/', start);
-         const auto part = group.substr(start, end == group.npos ? group.size() - start : end - start);
-         if(part == "." || part == "..") return false;
-         if(end == group.npos) break;
-         start = end + 1;
-       }
-       return true;
-     }
+    bool valid_group_path(std::string_view group) {
+      if(group.empty() || group.size() >= string_field_size || group.front() == '/' || group.back() == '/' ||
+         group.find("//") != group.npos) return false;
+      for(char c : group) if(static_cast<unsigned char>(c) < 32 || c == 127 || c == '\\') return false;
+      for(size_t start = 0; start < group.size();) {
+        const size_t end = group.find('/', start);
+        const auto part = group.substr(start, end == group.npos ? group.size() - start : end - start);
+        if(part == "." || part == "..") return false;
+        if(end == group.npos) break;
+        start = end + 1;
+      }
+      return true;
+    }
+
     class SceneLine {
     public:
       explicit SceneLine(std::string_view text) : text_(text) {}
@@ -162,6 +163,8 @@
     objects_.reserve(limits.objects);
     components_.reserve(limits.components);
     fields_.reserve(limits.fields);
+    // Each object has at most one folder, so this budget covers every interned group path.
+    group_paths_.reserve(limits.objects);
   }
 
   void SceneDocument::clear() {
@@ -616,6 +619,7 @@
       objects_.reserve(source.limits_.objects);
       components_.reserve(source.limits_.components);
       fields_.reserve(source.limits_.fields);
+      group_paths_.reserve(source.limits_.objects);
     }
     limits_ = source.limits_;
     sources_ = source.sources_;

@@ -26,7 +26,8 @@ using test_support::allocations;
 namespace {
   bool read_scene_fixture(void *, std::string_view path, std::string_view &text) {
     if(path != "level.scene") return false;
-    text = "scene 1 Level\nprefab enemy\n  Transform2D rotation=5\nentity pilot\n  Transform2D x=9\n";
+    // group= interns a folder path, which must also come from the reserved budget.
+    text = "scene 1 Level\nprefab enemy\n  Transform2D rotation=5\nentity pilot group=Crew/Pilots\n  Transform2D x=9\n";
     return true;
   }
 }
