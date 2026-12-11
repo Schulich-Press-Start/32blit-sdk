@@ -11,9 +11,12 @@
 namespace sdk {
   /// @brief Named game actions read on the game thread, on every port.
   ///
-  /// Each action can fall back to a 32blit button. On the desktop SDL port a binding file can map actions to
-  /// keyboard keys and gamepad buttons instead; an action the file does not bind keeps reading its fallback.
-  /// Other ports have no physical bindings, so actions always read their fallback buttons.
+  /// Each action can fall back to a 32blit button. The fallback comes from the loaded binding file's
+  /// `action fallback BUTTON` row, otherwise from code (action(name, fallback) or SDK_INPUT_ACTIONS), otherwise
+  /// there is none. Every port applies fallback rows, so a binding file remaps device buttons too. On the desktop
+  /// SDL port the file can also map actions to keyboard keys and gamepad buttons; an action the file binds that
+  /// way reads only those, and an action it does not bind keeps reading its fallback. Other ports have no physical
+  /// bindings, so actions always read their fallback buttons.
   class InputActions {
   public:
     /// @brief Kind of physical control a binding names.
@@ -32,16 +35,20 @@ namespace sdk {
       std::size_t index_ = static_cast<std::size_t>(-1);
     };
 
-    /// @brief Find or register an action that has no fallback button.
+    /// @brief Find or register an action without a fallback button in code.
+    ///
+    /// The action reads the loaded binding file's fallback row, if it has one, whether load() ran before or after.
     /// @param name Case-sensitive action name, as written in binding files.
     /// @return The action's handle. Keep it for frame-time reads.
     Handle action(std::string_view name);
-    /// @brief Find or register an action that reads `fallback` while no binding file binds it.
+    /// @brief Find or register an action whose code fallback is `fallback`.
+    ///
+    /// The code fallback is read while no binding file row binds the action and the file gives it no fallback row.
     /// @param name Case-sensitive action name, as written in binding files.
-    /// @param fallback 32blit button read while the action has no physical bindings.
+    /// @param fallback 32blit button read while the action has no physical bindings and no file fallback.
     /// @return The action's handle. Keep it for frame-time reads.
     Handle action(std::string_view name, blit::Button fallback);
-    /// @brief Find or register a declared action with its declared fallback button.
+    /// @brief Find or register a declared action with its declared fallback button as the code fallback.
     /// @param declared An entry of a table registered with SDK_INPUT_ACTIONS.
     /// @return The action's handle. Keep it for frame-time reads.
     Handle action(const InputActionInfo &declared) { return action(declared.name, declared.fallback); }
@@ -52,13 +59,17 @@ namespace sdk {
     /// @return False for an invalid handle or unknown name (see physical_code()), and always on ports without
     /// physical bindings.
     bool bind(Handle action, Device device, const char *physical);
-    /// @brief Replace all physical bindings from a binding file, keeping every handle valid.
+    /// @brief Replace the file's bindings and fallbacks from a binding file, keeping every handle valid.
     ///
-    /// Each line is read with parse_binding_line(): rows are `action keyboard Key Name` or `action gamepad button`;
-    /// blank and # comment lines are ignored.
-    /// A missing, unreadable, or invalid file logs one error and leaves the current bindings unchanged.
-    /// @param path UTF-8 path of the binding file.
-    /// @return True if the whole file was read and applied. Always false on ports without physical bindings.
+    /// Each line is read with parse_binding_line(): rows are `action keyboard Key Name`, `action gamepad button`
+    /// or `action fallback BUTTON|none`; blank and # comment lines are ignored. An action may have one fallback row.
+    /// Actions the file names are registered. Fallback rows apply on every port; keyboard and gamepad rows apply on
+    /// the desktop SDL port and are skipped elsewhere, where their names cannot be checked.
+    /// A missing, unreadable, or invalid file logs one error and leaves the current bindings and fallbacks
+    /// unchanged.
+    /// @param path UTF-8 path of the binding file: a filesystem path on the desktop SDL and native Linux ports, a
+    /// blit::File path (SD card or buffer file) on device firmware.
+    /// @return True if the whole file was read and applied.
     bool load(const std::string &path);
 
     /// @brief Read the controls. Call once at the start of each game update.
@@ -84,7 +95,10 @@ namespace sdk {
     struct Entry {
       std::string name;
       std::vector<Binding> bindings;
-      uint32_t fallback = 0;
+      // From action(name, fallback), and from the loaded file's fallback row, which wins while present.
+      uint32_t code_fallback = 0;
+      uint32_t file_fallback = 0;
+      bool has_file_fallback = false;
       uint8_t state = 0;
     };
 
@@ -99,6 +113,8 @@ namespace sdk {
 
     // Provided by the port (32blit-sdl/InputBindings.cpp, or input_bindings_none.cpp elsewhere).
     static bool physical_down(Binding binding);
+    // Whether keyboard and gamepad rows apply; false where physical_code() knows no names.
+    static bool has_physical_bindings();
 
     std::vector<Entry> entries_;
   };

@@ -7,10 +7,16 @@
 
 namespace sdk {
   namespace {
+    const char *label(const std::string &path) { return path.empty() ? "<empty input bindings path>" : path.c_str(); }
+
     bool fail(const std::string &path, unsigned line_number, const char *reason) {
-      const char *name = path.empty() ? "<empty input bindings path>" : path.c_str();
-      if(line_number) blit::log(blit::LogLevel::Error, "%s:%u: %s", name, line_number, reason);
-      else blit::log(blit::LogLevel::Error, "%s: %s", name, reason);
+      blit::log(blit::LogLevel::Error, "%s:%u: %s", label(path), line_number, reason);
+      return false;
+    }
+
+    bool fail_name(const std::string &path, unsigned line_number, const char *what, std::string_view name) {
+      blit::log(blit::LogLevel::Error, "%s:%u: %s '%.*s'.", label(path), line_number, what,
+                static_cast<int>(name.size()), name.data());
       return false;
     }
   }
@@ -31,7 +37,7 @@ namespace sdk {
 
   InputActions::Handle InputActions::action(std::string_view name, blit::Button fallback) {
     const auto handle = action(name);
-    entries_[handle.index_].fallback = fallback;
+    entries_[handle.index_].code_fallback = fallback;
     return handle;
   }
 
@@ -53,6 +59,7 @@ namespace sdk {
   bool InputActions::load_text(std::string_view text, const std::string &path) {
     // Parsed into a scratch map so a bad row leaves the current bindings untouched.
     InputActions staged;
+    const bool physical = has_physical_bindings();
     unsigned line_number = 0;
     while(!text.empty()) {
       ++line_number;
@@ -63,22 +70,41 @@ namespace sdk {
       const auto line = parse_binding_line(row);
       switch(line.kind) {
         case BindingLineKind::Ignored: continue;
-        case BindingLineKind::Binding: break;
+        case BindingLineKind::Binding:
+        case BindingLineKind::Fallback: break;
         case BindingLineKind::BadSyntax: return fail(path, line_number, line.error);
+        case BindingLineKind::UnknownButton: return fail_name(path, line_number, "Unknown fallback button", line.physical);
         case BindingLineKind::UnknownName:
-          blit::log(blit::LogLevel::Error, "%s:%u: Unknown %s name '%.*s'.", path.c_str(), line_number,
-                    line.device == Device::Keyboard ? "key" : "controller button",
-                    static_cast<int>(line.physical.size()), line.physical.data());
-          return false;
+          // Without physical bindings the port cannot check key names, and the row would not apply anyway.
+          if(!physical) break;
+          return fail_name(path, line_number, line.device == Device::Keyboard ? "Unknown key name" : "Unknown controller button name",
+                           line.physical);
       }
-      add_binding(staged.entries_[staged.action(line.action).index_], {line.code, line.device});
+      auto &entry = staged.entries_[staged.action(line.action).index_];
+      if(line.kind == BindingLineKind::Binding) {
+        add_binding(entry, {line.code, line.device});
+      } else if(line.kind == BindingLineKind::Fallback) {
+        if(entry.has_file_fallback) return fail_name(path, line_number, "Second fallback row for action", line.action);
+        entry.has_file_fallback = true;
+        entry.file_fallback = line.fallback;
+      }
     }
 
-    for(auto &entry : entries_) entry.bindings.clear();
+    for(auto &entry : entries_) {
+      entry.bindings.clear();
+      entry.has_file_fallback = false;
+      entry.file_fallback = 0;
+    }
     for(auto &entry : staged.entries_) {
       const auto handle = find(entry.name);
-      if(handle == Handle{}) entries_.push_back(std::move(entry));
-      else entries_[handle.index_].bindings = std::move(entry.bindings);
+      if(handle == Handle{}) {
+        entries_.push_back(std::move(entry));
+        continue;
+      }
+      auto &current = entries_[handle.index_];
+      current.bindings = std::move(entry.bindings);
+      current.has_file_fallback = entry.has_file_fallback;
+      current.file_fallback = entry.file_fallback;
     }
     return true;
   }
@@ -88,7 +114,7 @@ namespace sdk {
     for(auto &entry : entries_) {
       bool active = false;
       if(entry.bindings.empty()) {
-        active = (held_buttons & entry.fallback) != 0;
+        active = (held_buttons & (entry.has_file_fallback ? entry.file_fallback : entry.code_fallback)) != 0;
       } else {
         for(const auto &binding : entry.bindings) {
           if(physical_down(binding)) {

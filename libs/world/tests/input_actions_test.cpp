@@ -129,6 +129,42 @@ TEST_F(NamedInput, ABindingFileReplacesTheFallbackOnlyForActionsItBinds) {
   EXPECT_TRUE(input.pressed(jump));
 }
 
+TEST_F(NamedInput, FileFallbacksWinOverCodeFallbacksUntilAReloadDropsThem) {
+  const auto jump = input.action("jump", blit::Button::A);
+  ASSERT_NO_FATAL_FAILURE(write("jump fallback B\ndash fallback X\nmenu fallback MENU\nmenu keyboard Escape\n"));
+  ASSERT_TRUE(input.load(path));
+  // Named after the load without a code fallback: the file's fallback applies.
+  const auto dash = input.action("dash");
+  const auto menu = input.action("menu", blit::Button::HOME);
+
+  blit::buttons = blit::Button::A | blit::Button::MENU | blit::Button::HOME;
+  input.update();
+  EXPECT_FALSE(input.down(jump));
+  EXPECT_FALSE(input.down(menu)) << "a key row replaces every fallback";
+  blit::buttons = blit::Button::B | blit::Button::X;
+  input.update();
+  EXPECT_TRUE(input.pressed(jump));
+  EXPECT_TRUE(input.pressed(dash));
+  snapshot.keys[SDL_SCANCODE_ESCAPE] = true;
+  input.update();
+  EXPECT_TRUE(input.pressed(menu));
+
+  snapshot.keys.reset();
+  ASSERT_NO_FATAL_FAILURE(write("dash fallback none\n"));
+  ASSERT_TRUE(input.load(path));
+  EXPECT_EQ(input.action("dash"), dash);
+  blit::buttons = blit::Button::A | blit::Button::X | blit::Button::HOME;
+  input.update();
+  EXPECT_TRUE(input.down(jump)) << "back to the code fallback";
+  EXPECT_FALSE(input.down(dash));
+  EXPECT_TRUE(input.down(menu));
+
+  ASSERT_NO_FATAL_FAILURE(write("jump fallback Y\njump fallback Y\n"));
+  EXPECT_FALSE(input.load(path)) << "one fallback row per action";
+  input.update();
+  EXPECT_TRUE(input.down(jump));
+}
+
 TEST_F(NamedInput, ReplacesBindingsOnlyAfterReadingAWholeValidFile) {
   const auto jump = input.action("jump");
   ASSERT_TRUE(input.bind(jump, sdk::InputActions::Device::Keyboard, "Space"));

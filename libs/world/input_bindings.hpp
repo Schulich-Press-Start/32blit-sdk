@@ -1,9 +1,9 @@
 /// @file input_bindings.hpp
 /// @brief The names behind named input actions: button names, binding-file rows, physical key and controller
-/// names, and actions declared with their fallback buttons.
+/// names, and actions declared in code with their fallback buttons.
 ///
 /// Everything that reads or writes `assets/input.bindings` or names a button goes through this header:
-/// sdk::InputActions::load() on the desktop port, the registry exporter and the editor's Input panel. A new
+/// sdk::InputActions::load() on every port, the registry exporter and the editor's Input panel. A new
 /// blit::Button needs only a new blit::button_names entry; a key or controller button SDL knows is listed by
 /// physical_names() without changes here.
 #pragma once
@@ -53,16 +53,27 @@ namespace sdk {
     return false;
   }
 
+  /// @brief The second word of a fallback row: `action fallback BUTTON`.
+  inline constexpr std::string_view binding_fallback_word = "fallback";
+  /// @brief The button word of a fallback row that gives an action no fallback button: `action fallback none`.
+  inline constexpr std::string_view binding_fallback_none = "none";
+
   /// @brief What parse_binding_line() found on one line.
   enum class BindingLineKind : uint8_t {
     /// Blank, whitespace-only or a full-line `#` comment.
     Ignored,
-    /// A valid `action device physical` row.
+    /// A valid `action keyboard|gamepad physical` row.
     Binding,
-    /// Not a row: missing words, an unknown device or a NUL byte. Only `error` is set.
+    /// Not a row: missing words, an unknown second word or a NUL byte. Only `error` is set.
     BadSyntax,
-    /// A well-formed row whose physical name this port does not know. All fields but `code` are set.
-    UnknownName
+    /// A well-formed keyboard or gamepad row whose physical name this port does not know. All fields but `code`
+    /// and `fallback` are set.
+    UnknownName,
+    /// A valid `action fallback BUTTON|none` row: `fallback` holds the button, or 0 for `none`.
+    Fallback,
+    /// A fallback row whose button blit::button_names does not list (on every port). All fields but `code` and
+    /// `fallback` are set.
+    UnknownButton
   };
 
   /// @brief One parsed line of a binding file. The views point into the parsed line.
@@ -71,21 +82,30 @@ namespace sdk {
     BindingLineKind kind = BindingLineKind::Ignored;
     /// @brief Case-sensitive action name: the row's first word.
     std::string_view action;
-    /// @brief Device named by the second word.
+    /// @brief Device named by the second word of a Binding or UnknownName row.
     InputDevice device = InputDevice::Keyboard;
-    /// @brief The rest of the row without surrounding whitespace, such as "Left Shift".
+    /// @brief The rest of the row without surrounding whitespace: the control, such as "Left Shift", or the
+    /// fallback button word, such as "DPAD_LEFT" or "none".
     std::string_view physical;
     /// @brief Port code of `physical` (SDL scancode or controller button) for a Binding.
     uint16_t code = 0;
-    /// @brief Why the line was rejected; nullptr for Ignored and Binding.
+    /// @brief Button of a Fallback row; 0 for `none`.
+    blit::Button fallback{};
+    /// @brief Why the line was rejected; nullptr for Ignored, Binding and Fallback.
     const char *error = nullptr;
   };
 
-  /// @brief Parses one binding-file line: `action keyboard|gamepad physical name`.
+  /// @brief Parses one binding-file line.
   ///
-  /// The single parser for binding rows, used by InputActions::load() and the editor. Leading and trailing
-  /// whitespace (including a CR) is ignored and the physical name may contain spaces. The physical name is
-  /// resolved with physical_code(), so on ports without physical bindings every row is UnknownName.
+  /// The single parser for binding rows, used by InputActions::load() and the editor. A row is one of
+  /// - `action keyboard Key Name`: a key, by SDL scancode name;
+  /// - `action gamepad button`: a controller button, by SDL name;
+  /// - `action fallback BUTTON`: the 32blit button (a blit::button_names name, case-sensitive) the action reads on
+  ///   every port while no keyboard or gamepad row binds it; `action fallback none` declares the action with none.
+  ///
+  /// Leading and trailing whitespace (including a CR) is ignored and the physical name may contain spaces. The
+  /// physical name is resolved with physical_code(), so on ports without physical bindings every keyboard and
+  /// gamepad row is UnknownName; fallback rows resolve on every port.
   /// @param line One line without its line feed. Strip a UTF-8 BOM from the first line first.
   /// @return The line's kind and fields.
   BindingLine parse_binding_line(std::string_view line);
@@ -115,13 +135,16 @@ namespace sdk {
 
   /// @brief A named action and the 32blit button it reads until a binding file binds it.
   ///
-  /// Declare a game's actions in a table at namespace scope and register it with SDK_INPUT_ACTIONS, in a source
-  /// file compiled into both the game and its registry exporter (`blit_component_metadata`). The exporter writes
-  /// every declared action and its fallback into registry.json, so the editor shows them without running the game.
+  /// Optional: fallback rows in a binding file declare actions and their fallbacks without code. A game that also
+  /// wants fallbacks in code can declare its actions in a table at namespace scope and register it with
+  /// SDK_INPUT_ACTIONS, in a source file compiled into both the game and its registry exporter
+  /// (`blit_component_metadata`). The exporter writes every declared action and its fallback into registry.json,
+  /// so the editor shows them without running the game. A fallback row in the loaded binding file still wins.
   struct InputActionInfo {
     /// @brief Case-sensitive action name, as written in binding files.
     const char *name;
-    /// @brief Button read while the action has no physical bindings; omit (0) for none.
+    /// @brief Button read while the action has no physical bindings and the binding file gives it no fallback;
+    /// omit (0) for none.
     blit::Button fallback;
   };
 

@@ -1,8 +1,8 @@
 #pragma once
 /// @file input_panel.hpp
-/// @brief The Input panel's editor for one `.bindings` file: a row per action with its read-only fallback, keyboard
-/// and gamepad bindings chosen from the SDK's name lists or captured from the next key or controller button, and the
-/// file's problems.
+/// @brief The Input panel's editor for one `.bindings` file: a row per action with its fallback button (from the
+/// file or the game's code), keyboard and gamepad bindings chosen from the SDK's name lists or captured from the next
+/// key or controller button, actions added, renamed and deleted in the file, and the file's problems.
 
 #include "bindings_document.hpp"
 #include "split_pane.hpp"
@@ -26,7 +26,7 @@ namespace editor {
 
     /// @brief Draws the bindings and applies edits to `source`.
     /// @param source File text (`\n` line feeds, no BOM), changed in place.
-    /// @param registry Absolute path of the project's registry.json, for declared actions and fallbacks.
+    /// @param registry Absolute path of the project's registry.json, for actions and fallbacks declared in code.
     /// @return True on a frame that changed `source`.
     bool draw(std::string &source, const std::filesystem::path &registry);
     /// @brief Rereads the source and the registry on the next draw, after the text was edited elsewhere.
@@ -54,22 +54,35 @@ namespace editor {
       // Row to replace, or BindingIssue::no_line to add a row.
       std::size_t line;
     };
+    // The Add action and Rename action dialog.
+    struct NameDialog {
+      // Action being renamed; empty when adding.
+      std::string from;
+      std::string name;
+      // Fallback button word of a new action.
+      std::string fallback;
+      bool focus = true;
+    };
     void parse(const std::string &source, const std::filesystem::path &registry);
     void edit(std::string &source);
     void start_capture(Capture capture);
     void draw_table(std::string &source, bool &changed);
     void draw_issues();
     void draw_capture();
+    void draw_name_dialog(std::string &source, bool &changed);
 
     BindingsDocument document_;
     std::optional<std::vector<DeclaredAction>> declared_;
     std::vector<ActionRow> rows_;
     std::vector<BindingIssue> issues_;
     std::string registry_note_, filter_;
+    // True when registry_note_ reports a registry that could not be read.
+    bool registry_error_ = false;
     std::vector<std::string> undo_, redo_;
     std::optional<Capture> capture_;
     std::optional<std::string> captured_;
     std::string capture_error_;
+    std::optional<NameDialog> name_dialog_;
     // Open while a gamepad capture runs.
     struct Controllers;
     std::unique_ptr<Controllers> controllers_;

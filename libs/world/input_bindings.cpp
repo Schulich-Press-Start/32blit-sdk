@@ -28,19 +28,27 @@ namespace sdk {
       return result;
     }
     const auto action = take_word(line);
-    const auto device = take_word(line);
-    if(device.empty() || line.empty()) {
-      result.error = "Expected: action keyboard|gamepad physical name.";
+    const auto kind = take_word(line);
+    if(kind.empty() || line.empty()) {
+      result.error = "Expected: action keyboard|gamepad control, or action fallback BUTTON|none.";
       return result;
     }
-    if(device == input_device_name(InputDevice::Gamepad)) result.device = InputDevice::Gamepad;
-    else if(device != input_device_name(InputDevice::Keyboard)) {
-      result.error = "Expected device 'keyboard' or 'gamepad'.";
+    const bool fallback = kind == binding_fallback_word;
+    if(kind == input_device_name(InputDevice::Gamepad)) result.device = InputDevice::Gamepad;
+    else if(!fallback && kind != input_device_name(InputDevice::Keyboard)) {
+      result.error = "Expected 'keyboard', 'gamepad' or 'fallback' after the action name.";
       return result;
     }
     result.action = action;
     result.physical = line.substr(0, line.find_last_not_of(whitespace) + 1);
-    if(physical_code(result.device, result.physical, result.code)) {
+    if(fallback) {
+      if(result.physical == binding_fallback_none || button_from_name(result.physical, result.fallback)) {
+        result.kind = BindingLineKind::Fallback;
+      } else {
+        result.kind = BindingLineKind::UnknownButton;
+        result.error = "Unknown fallback button name.";
+      }
+    } else if(physical_code(result.device, result.physical, result.code)) {
       result.kind = BindingLineKind::Binding;
     } else {
       result.kind = BindingLineKind::UnknownName;

@@ -52,7 +52,7 @@ TEST(InputNames, ParseAcceptsRowsWithSpacedNamesAndAnyCase) {
 }
 
 TEST(InputNames, ParseRejectsBadRowsButKeepsTheFieldsOfAnUnknownName) {
-  for(const char *bad : {"jump", "jump keyboard", "jump mouse Left", "jump  keyboard  \t"}) {
+  for(const char *bad : {"jump", "jump keyboard", "jump mouse Left", "jump  keyboard  \t", "jump fallback", "jump fallback \t"}) {
     const auto line = sdk::parse_binding_line(bad);
     EXPECT_EQ(line.kind, sdk::BindingLineKind::BadSyntax) << bad;
     EXPECT_NE(line.error, nullptr) << bad;
@@ -67,6 +67,32 @@ TEST(InputNames, ParseRejectsBadRowsButKeepsTheFieldsOfAnUnknownName) {
   // Controller names are only valid on the gamepad, and key names only on the keyboard.
   EXPECT_EQ(sdk::parse_binding_line("jump keyboard dpleft").kind, sdk::BindingLineKind::UnknownName);
   EXPECT_EQ(sdk::parse_binding_line("jump gamepad Space").kind, sdk::BindingLineKind::UnknownName);
+}
+
+TEST(InputNames, ParseReadsFallbackRowsWithCaseSensitiveButtonNames) {
+  const auto row = sdk::parse_binding_line("  jump\tfallback   DPAD_LEFT \r");
+  ASSERT_EQ(row.kind, sdk::BindingLineKind::Fallback);
+  EXPECT_EQ(row.action, "jump");
+  EXPECT_EQ(row.physical, "DPAD_LEFT");
+  EXPECT_EQ(row.fallback, blit::Button::DPAD_LEFT);
+  EXPECT_EQ(row.error, nullptr);
+  for(const auto &entry : blit::button_names) {
+    const auto line = sdk::parse_binding_line(std::string("act fallback ") + entry.name);
+    EXPECT_EQ(line.kind, sdk::BindingLineKind::Fallback) << entry.name;
+    EXPECT_EQ(line.fallback, entry.button) << entry.name;
+  }
+  const auto none = sdk::parse_binding_line("photo fallback none");
+  ASSERT_EQ(none.kind, sdk::BindingLineKind::Fallback);
+  EXPECT_EQ(none.fallback, blit::Button{});
+
+  for(const char *unknown : {"jump fallback a", "jump fallback TRIGGER", "jump fallback A B", "jump fallback NONE"}) {
+    const auto line = sdk::parse_binding_line(unknown);
+    EXPECT_EQ(line.kind, sdk::BindingLineKind::UnknownButton) << unknown;
+    EXPECT_EQ(line.action, "jump") << unknown;
+    EXPECT_NE(line.error, nullptr) << unknown;
+  }
+  EXPECT_EQ(sdk::parse_binding_line("jump fallback A B").physical, "A B");
+  EXPECT_EQ(sdk::parse_binding_line("jump Fallback A").kind, sdk::BindingLineKind::BadSyntax);
 }
 
 TEST(InputNames, EveryListedNameParsesBackToItsOwnCode) {
@@ -99,6 +125,9 @@ TEST(InputNames, LoadAcceptsExactlyTheFilesTheSharedParserAccepts) {
     "jump mouse Left\n",
     "jump keyboard\n",
     "jump gamepad Space\n",
+    "jump fallback A\njump keyboard Space\n",
+    "jump fallback none\n",
+    "jump fallback TRIGGER\n",
   };
   for(const char *text : cases) {
     bool expected = true;
@@ -106,7 +135,8 @@ TEST(InputNames, LoadAcceptsExactlyTheFilesTheSharedParserAccepts) {
     while(!rest.empty()) {
       const auto end = rest.find('\n');
       const auto kind = sdk::parse_binding_line(rest.substr(0, end)).kind;
-      expected = expected && (kind == sdk::BindingLineKind::Ignored || kind == sdk::BindingLineKind::Binding);
+      expected = expected && (kind == sdk::BindingLineKind::Ignored || kind == sdk::BindingLineKind::Binding ||
+                              kind == sdk::BindingLineKind::Fallback);
       rest.remove_prefix(end == rest.npos ? rest.size() : end + 1);
     }
     {

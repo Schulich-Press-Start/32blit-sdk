@@ -17,6 +17,8 @@ namespace sdk {
     return (input.pad & (uint32_t{1} << binding.physical)) != 0;
   }
 
+  bool InputActions::has_physical_bindings() { return true; }
+
   bool InputActions::load(const std::string &path) {
     const char *name = path.empty() ? "<empty input bindings path>" : path.c_str();
     std::ifstream input;

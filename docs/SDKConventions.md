@@ -106,17 +106,31 @@ void render(uint32_t time) {
 
 ## Named input actions
 
-Include `input_actions.hpp` (every port builds it). Keep a `sdk::InputActions` map on the game thread, get a handle with `action("jump", blit::Button::A)` or `action(declared)` during setup, and call `update()` once at the start of each game update. Query `down(handle)` for held input or `pressed(handle)` / `released(handle)` for transitions. An action reads its fallback button until a binding file binds it; with several bindings it stays held until all are released. This doesn't change `blit::buttons`.
+Include `input_actions.hpp` (every port builds it). Keep a `sdk::InputActions` map on the game thread, get a handle with `action("jump")` during setup, and call `update()` once at the start of each game update. Query `down(handle)` for held input or `pressed(handle)` / `released(handle)` for transitions. An action reads its fallback button until a key or controller binding replaces it; with several bindings it stays held until all are released. This doesn't change `blit::buttons`.
 
-Call `load(path)` at startup or bind controls in code with `bind(handle, device, name)`. A successful load replaces the bindings without invalidating handles. A missing or invalid file logs an error, returns `false`, and leaves the map unchanged. After `GameScene::open()`, use `game.project_asset_path("assets/input.bindings")` to locate the file under the active project or packaged data root. Key and gamepad bindings exist only on the desktop SDL port; elsewhere `load` and `bind` return `false` and actions keep their fallback buttons.
+Actions are data first: author them in `assets/input.bindings` (the editor's **Input** panel adds, renames and deletes them) and name them in code only to read them. Call `load(path)` at startup; after `GameScene::open()`, use `game.project_asset_path("assets/input.bindings")` to locate the file under the active project or packaged data root. A successful load replaces the file's bindings and fallbacks without invalidating handles, and registers every action the file names, so `action("jump")` before or after the load reads the same action. A missing or invalid file logs an error, returns `false`, and leaves the map unchanged. Every port loads the file: fallback rows apply everywhere, so a device's button layout can be remapped without code, while key and gamepad rows apply only on the desktop SDL port (other ports skip them). `bind(handle, device, name)` adds a key or gamepad binding in code and returns `false` off the SDL port.
 
-The format is `action keyboard|gamepad control`, one binding per line. Repeat the action to add an alternative. Use SDL scancode names such as `Left Shift` (physical key positions) and controller button names such as `a` or `dpleft`. Full-line comments start with `#`.
+The format is one row per line; comments are whole lines starting with `#`:
 
-Declare a game's actions in one source file so tools can see their fallbacks without running the game. List them in a `const sdk::InputActionInfo` table (name and fallback button; leave the button out for none) and register it with `SDK_INPUT_ACTIONS(table)`, as `SDK_COMPONENT` registers components. Compile that file into the game and pass it to `blit_component_metadata` too; `registry.json` then lists each action and its fallback under `actions`, and the editor's **Input** panel shows them. Garden Walk's [actions.cpp](../examples/garden-walk/actions.cpp) is the pattern: `game.cpp` loops over the same table with `input.action(garden_actions[i])`.
+```
+# the 32blit button jump reads on every device
+jump fallback A
+# SDL scancode names (physical key positions); repeat the action to add an alternative
+jump keyboard Space
+jump keyboard Left Shift
+# SDL controller button names, such as a or dpleft
+jump gamepad a
+# an action without a fallback button
+photo fallback none
+```
+
+Fallback buttons are `blit::button_names` names (`DPAD_LEFT`, `A`, `MENU`, ...), case-sensitive; key and controller names are not. Each action has at most one fallback row; a second one, an unknown button or an unknown name rejects the whole file. Files without fallback rows load as before.
+
+An action's fallback comes from the file's fallback row, otherwise from code, otherwise there is none. Code fallbacks are optional: `action("jump", blit::Button::A)` sets one, and so does `action(declared)` for an action declared in a `const sdk::InputActionInfo` table registered with `SDK_INPUT_ACTIONS(table)`. Without them, a game whose file cannot load reads no buttons, so keep code fallbacks if it must stay playable then. Compile such a table into the game and pass its source to `blit_component_metadata` too; `registry.json` then lists each declared action and its code fallback under `actions`, and the editor shows them next to the file's actions, marking where each fallback comes from and noting a file fallback that replaces a different code fallback.
 
 `input_bindings.hpp` holds the names every tool shares: `blit::button_names` (next to the `Button` enum) for fallbacks, `sdk::parse_binding_line()` for rows, and `sdk::physical_names()` for the key and controller names SDL accepts. `load()` and the editor both use them, so a new `Button` needs only a new `button_names` entry.
 
-In Garden Walk, change `route keyboard Z` to `route keyboard K` in `assets/input.bindings`, then relaunch to trace the route with **K**. The platformer has the same setup for `jump`. No C++ changes are needed. The examples use raw buttons on non-SDL ports or if the binding file can't load.
+Garden Walk is data first: `game.cpp` lists only the action names, and `assets/input.bindings` gives each its fallback button, keys and controller buttons. Change `route keyboard Z` to `route keyboard K`, or `route fallback A` to `route fallback Y` to remap the device button, then relaunch. No C++ changes are needed.
 
 ## Authored screen-space UI
 
