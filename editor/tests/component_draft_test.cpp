@@ -37,7 +37,8 @@ void nonfinite_drafts_survive_unrelated_revisions() {
   sdk::Sprite3D sprite;std::snprintf(sprite.clip,sizeof(sprite.clip),"idle");
   editor::ComponentDraft<sdk::Sprite3D> text;text.refresh(sprite);
   std::snprintf(text.value.clip,sizeof(text.value.clip),"long-animation");std::snprintf(text.value.clip,sizeof(text.value.clip),"idle");
-  CHECK(!text.pending()); // Unused char-array tail bytes are not authored string overrides.
+  // Unused char-array tail bytes are not authored string overrides.
+  CHECK(!text.pending());
 }
 }
 int main() {unrelated_apply_preserves_pending_transform_and_rebases_inherited_channels();invalid_draft_and_per_field_discard_survive_refresh();nonfinite_drafts_survive_unrelated_revisions();std::puts("Component draft tests passed");}

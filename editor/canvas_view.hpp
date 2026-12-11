@@ -14,16 +14,21 @@
 namespace editor {
   /// @brief Wheel zoom rule of one canvas.
   struct CanvasZoom {
-    double step; ///< Zoom factor per wheel notch.
-    double min;  ///< Smallest zoom, relative to the base scale.
-    double max;  ///< Largest zoom, relative to the base scale.
+    /// @brief Zoom factor per wheel notch.
+    double step;
+    /// @brief Smallest zoom, relative to the base scale.
+    double min;
+    /// @brief Largest zoom, relative to the base scale.
+    double max;
   };
 
   /// @brief Navigation state of one 2D canvas.
   class CanvasView {
   public:
-    double x = 0, y = 0; ///< Content point at the canvas centre.
-    double zoom = 0;     ///< Zoom relative to the base scale; 0 until the view is first fitted.
+    /// @brief Content point at the canvas centre.
+    double x = 0, y = 0;
+    /// @brief Zoom relative to the base scale; 0 until the view is first fitted.
+    double zoom = 0;
 
     /// @brief Reports whether the view has been fitted since it was created or reset.
     bool fitted() const { return zoom > 0; }

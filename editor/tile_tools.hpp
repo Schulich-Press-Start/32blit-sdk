@@ -131,9 +131,11 @@ namespace editor {
   struct TerrainCoverage {
     bool counted = false;
     size_t required = 0, covered = 0;
-    std::vector<std::array<uint8_t, 8>> missing; // At most `missing_limit`, in counting order.
+    // At most `missing_limit`, in counting order.
+    std::vector<std::array<uint8_t, 8>> missing;
   };
-  constexpr unsigned terrain_coverage_limit = 6561; // 3^8: Mixed with two colors and empty neighbors.
+  // 3^8: Mixed with two colors and empty neighbors.
+  constexpr unsigned terrain_coverage_limit = 6561;
 
   inline TerrainCoverage terrain_coverage(const sdk::TerrainSet &set, bool empty_neighbors, size_t missing_limit = 64) {
     TerrainCoverage result;
@@ -171,7 +173,8 @@ namespace editor {
   struct TerrainZoneShape {
     unsigned count = 0;
     std::array<std::array<float, 2>, 4> points{};
-    std::array<int, 4> neighbor{{-1, -1, -1, -1}}; // Slot across the edge from point i to i+1; -1 is the tile edge or center.
+    // Slot across the edge from point i to i+1; -1 is the tile edge or center.
+    std::array<int, 4> neighbor{{-1, -1, -1, -1}};
   };
 
   inline TerrainZoneShape terrain_zone_shape(sdk::TerrainKind kind, unsigned slot) {
@@ -179,7 +182,8 @@ namespace editor {
     if(slot > 7 || !sdk::terrain_slot_active(kind, slot)) return shape;
     if(kind == sdk::TerrainKind::Edge) {
       constexpr float corners[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-      const unsigned side = slot / 2; // top, right, bottom, left
+      // top, right, bottom, left
+      const unsigned side = slot / 2;
       shape.count = 3;
       shape.points = {{{corners[side][0], corners[side][1]}, {corners[(side + 1) % 4][0], corners[(side + 1) % 4][1]}, {.5f, .5f}}};
       shape.neighbor = {{-1, int((slot + 2) % 8), int((slot + 6) % 8), -1}};

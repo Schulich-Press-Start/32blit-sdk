@@ -26,7 +26,8 @@ namespace editor {
   namespace {
     using Clock = std::chrono::steady_clock;
     using namespace std::chrono_literals;
-    constexpr size_t frame_limit = 1024 * 1024; // Includes LF, as on the bridge.
+    // Includes LF, as on the bridge.
+    constexpr size_t frame_limit = 1024 * 1024;
     constexpr char address_prefix[] = "127.0.0.1:";
 
 #ifdef _WIN32
@@ -80,7 +81,8 @@ namespace editor {
       timeval wait{static_cast<long>(timeout.count() / 1000),
                    static_cast<long>(timeout.count() % 1000 * 1000)};
 #ifdef _WIN32
-      const int count = 0; // Winsock ignores nfds.
+      // Winsock ignores nfds.
+      const int count = 0;
 #else
       const int count = socket + 1;
 #endif
@@ -92,7 +94,8 @@ namespace editor {
     const char *wire_operation(Operation operation) {
       switch(operation) {
         case Operation::Connect: return "hello";
-        case Operation::Disconnect: break; // Local only.
+        // Local only.
+        case Operation::Disconnect: break;
         case Operation::Entities: return "entities";
         case Operation::Components: return "components";
         case Operation::Get: return "get";

@@ -475,7 +475,8 @@ namespace editor {
       if(profiling) {timing.raster_us+=(rendered-started)*1000000/SDL_GetPerformanceFrequency();++timing.passes;}
       const auto *pixels=reinterpret_cast<const uint16_t *>(surface_pixels.data());
       for(size_t i=0;i<size_t(width)*height;++i) {
-        const auto p=pixels[i]; // SDK RGB565 has red LOW, unlike SDL RGB565.
+        // SDK RGB565 has red LOW, unlike SDL RGB565.
+        const auto p=pixels[i];
         const auto r=p&31,g=(p>>5)&63,b=(p>>11)&31;
         rgba[4*i]=uint8_t((r<<3)|(r>>2));rgba[4*i+1]=uint8_t((g<<2)|(g>>4));rgba[4*i+2]=uint8_t((b<<3)|(b>>2));rgba[4*i+3]=255;
       }

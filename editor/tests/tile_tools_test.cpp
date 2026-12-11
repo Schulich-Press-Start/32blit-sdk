@@ -17,7 +17,8 @@ namespace {
     CHECK((stamp.tiles == std::vector<blit::TileRef>{2, 3, 6, 7}));
     const auto partial = editor::atlas_stamp(4, 10, 1, 2, 3, 2);
     CHECK(partial.width == 3 && partial.height == 1);
-    CHECK((partial.tiles == std::vector<blit::TileRef>{10, 0, 0})); // Past the last tile is empty, never a wrapped ID.
+    // Past the last tile is empty, never a wrapped ID.
+    CHECK((partial.tiles == std::vector<blit::TileRef>{10, 0, 0}));
     const auto clamped = editor::atlas_stamp(4, 10, -5, -5, 0, 0);
     CHECK(clamped.is_single() && clamped.at(0, 0) == 1);
     CHECK(editor::atlas_stamp(0, 10, 0, 0, 1, 1).tiles == std::vector<blit::TileRef>{0});
@@ -35,7 +36,8 @@ namespace {
     const editor::TileStamp stamp{2, 2, {1, 2, 3, 4}};
     Cells cells;
     editor::visit_stamp(stamp, 3, 3, 2, 2, [&](size_t cell,blit::TileRef tile) { cells[cell] = tile; });
-    CHECK((cells == Cells{{8, 1}})); // Only the top-left lands inside a 3x3 map.
+    // Only the top-left lands inside a 3x3 map.
+    CHECK((cells == Cells{{8, 1}}));
     cells.clear();
     editor::visit_stamp(stamp, 3, 3, -1, 0, [&](size_t cell,blit::TileRef tile) { cells[cell] = tile; });
     CHECK((cells == Cells{{0, 2}, {3, 4}}));
@@ -47,11 +49,13 @@ namespace {
     editor::stroke_anchor(stamp, 5, 5, 5, 5, x, y);
     CHECK(x == 5 && y == 5);
     editor::stroke_anchor(stamp, 5, 5, 6, 7, x, y);
-    CHECK(x == 5 && y == 5); // Still inside the first footprint.
+    // Still inside the first footprint.
+    CHECK(x == 5 && y == 5);
     editor::stroke_anchor(stamp, 5, 5, 7, 8, x, y);
     CHECK(x == 7 && y == 8);
     editor::stroke_anchor(stamp, 5, 5, 4, 4, x, y);
-    CHECK(x == 3 && y == 2); // Left/up of the start snaps to the previous footprint, not toward zero.
+    // Left/up of the start snaps to the previous footprint, not toward zero.
+    CHECK(x == 3 && y == 2);
   }
 
   void rectangles_repeat_the_stamp_from_their_top_left() {
@@ -61,7 +65,8 @@ namespace {
     CHECK((cells == Cells{{1, 7}, {2, 8}, {3, 7}, {5, 7}, {6, 8}, {7, 7}}));
     cells.clear();
     editor::visit_rectangle(stamp, 4, 2, -2, 0, 0, 5, [&](size_t cell,blit::TileRef tile) { cells[cell] = tile; });
-    CHECK((cells == Cells{{0, 7}, {4, 7}})); // The pattern keeps its phase from the clipped corner.
+    // The pattern keeps its phase from the clipped corner.
+    CHECK((cells == Cells{{0, 7}, {4, 7}}));
   }
 
   void flood_fills_the_matching_four_connected_region() {
@@ -83,7 +88,8 @@ namespace {
     cells.clear();
     editor::visit_flood(tiles, nullptr, 4, 3, 1, 0, editor::TileStamp::single(9), queue, seen,
                         [&](size_t cell,blit::TileRef tile) { cells[cell] = tile; });
-    CHECK(cells.size() == 5 && cells.count(8)); // Without transforms the flipped cell matches.
+    // Without transforms the flipped cell matches.
+    CHECK(cells.size() == 5 && cells.count(8));
     cells.clear();
     editor::visit_flood(tiles, transforms, 4, 3, 4, 0, stamp, queue, seen, [&](size_t cell,blit::TileRef) { cells[cell] = 0; });
     CHECK(cells.empty());
@@ -103,11 +109,13 @@ namespace {
     // Solid grass: every corner (odd Wang slots) is color 1.
     set.tiles.push_back({1, {0, 1, 0, 1, 0, 1, 0, 1}});
     set.tiles.push_back({2, {0, 2, 0, 2, 0, 2, 0, 2}});
-    set.tiles.push_back({3, {0, 2, 0, 2, 0, 2, 0, 2}}); // A duplicate variant covers nothing new.
+    // A duplicate variant covers nothing new.
+    set.tiles.push_back({3, {0, 2, 0, 2, 0, 2, 0, 2}});
     coverage = editor::terrain_coverage(set, false);
     CHECK(coverage.required == 16 && coverage.covered == 2 && coverage.missing.size() == 14);
     for(const auto &missing : coverage.missing) {
-      CHECK(missing[0] == 0 && missing[2] == 0 && missing[4] == 0 && missing[6] == 0); // Corner sets never use edge slots.
+      // Corner sets never use edge slots.
+      CHECK(missing[0] == 0 && missing[2] == 0 && missing[4] == 0 && missing[6] == 0);
       CHECK(missing != set.tiles[0].colors && missing != set.tiles[1].colors);
     }
     CHECK(editor::terrain_coverage(set, false, 3).missing.size() == 3);
@@ -134,7 +142,8 @@ namespace {
     CHECK(editor::terrain_coverage(two, false).required == 256);
     CHECK(editor::terrain_coverage(two, true).required == 6560);
     two.colors.push_back({"Water", "#0000ff", 0});
-    CHECK(!editor::terrain_coverage(two, true).counted); // 4^8 combinations exceed the listing limit.
+    // 4^8 combinations exceed the listing limit.
+    CHECK(!editor::terrain_coverage(two, true).counted);
     CHECK(!editor::terrain_coverage(corner_set(0), true).counted);
   }
 
@@ -143,16 +152,20 @@ namespace {
     CHECK(top_left.count == 4 && top_left.points[0] == (std::array<float, 2>{0, 0}) && top_left.points[2] == (std::array<float, 2>{.5f, .5f}));
     CHECK((top_left.neighbor == std::array<int, 4>{-1, 1, 5, -1}));
     std::array<uint8_t, 8> colors{0, 1, 0, 1, 0, 1, 0, 1};
-    CHECK(editor::terrain_zone_outlined(top_left, 0, colors, 7));  // Tile edge.
-    CHECK(!editor::terrain_zone_outlined(top_left, 1, colors, 7)); // Same color to the right: one region.
+    // Tile edge.
+    CHECK(editor::terrain_zone_outlined(top_left, 0, colors, 7));
+    // Same color to the right: one region.
+    CHECK(!editor::terrain_zone_outlined(top_left, 1, colors, 7));
     colors[1] = 2;
     CHECK(editor::terrain_zone_outlined(top_left, 1, colors, 7));
-    CHECK(editor::terrain_zone_shape(sdk::TerrainKind::Corner, 0).count == 0); // Corner sets have no edge zones.
+    // Corner sets have no edge zones.
+    CHECK(editor::terrain_zone_shape(sdk::TerrainKind::Corner, 0).count == 0);
 
     const auto top = editor::terrain_zone_shape(sdk::TerrainKind::Edge, 0);
     CHECK(top.count == 3 && (top.neighbor == std::array<int, 4>{-1, 2, 6, -1}));
     const auto middle = editor::terrain_zone_shape(sdk::TerrainKind::Mixed, 0);
-    CHECK(middle.count == 4 && (middle.neighbor == std::array<int, 4>{-1, 1, -1, 7})); // Bottom is the untagged center.
+    // Bottom is the untagged center.
+    CHECK(middle.count == 4 && (middle.neighbor == std::array<int, 4>{-1, 1, -1, 7}));
   }
 
   // One row of 6 px tiles: green, brown, green-left/brown-right, and transparent-top/green-bottom.
@@ -165,10 +178,14 @@ namespace {
     };
     for(int y = 0; y < size; ++y)
       for(int x = 0; x < size; ++x) {
-        put(x, y, 60, 170, 70);                                                    // Tile 1: grass.
-        put(size + x, y, 150, 100, 50);                                            // Tile 2: dirt.
-        if(x < size / 2) put(2 * size + x, y, 70, 160, 60); else put(2 * size + x, y, 140, 95, 55); // Tile 3.
-        if(y >= size / 2) put(3 * size + x, y, 55, 175, 75);                       // Tile 4.
+        // Tile 1: grass.
+        put(x, y, 60, 170, 70);
+        // Tile 2: dirt.
+        put(size + x, y, 150, 100, 50);
+        // Tile 3.
+        if(x < size / 2) put(2 * size + x, y, 70, 160, 60); else put(2 * size + x, y, 140, 95, 55);
+        // Tile 4.
+        if(y >= size / 2) put(3 * size + x, y, 55, 175, 75);
       }
     return rgba;
   }
@@ -179,7 +196,8 @@ namespace {
     set.colors[1].cell = 2;
     const auto atlas = detection_atlas();
     const auto found = editor::detect_terrain_tags(atlas.data(), 24, 6, 6, set, {3, 4, 9});
-    CHECK(found.error.empty() && found.tiles.size() == 2); // Cell 9 is outside the atlas.
+    // Cell 9 is outside the atlas.
+    CHECK(found.error.empty() && found.tiles.size() == 2);
     CHECK(found.tiles[0].cell == 3 && (found.tiles[0].colors == std::array<uint8_t, 8>{0, 2, 0, 2, 0, 1, 0, 1}));
     CHECK(found.tiles[1].cell == 4 && (found.tiles[1].colors == std::array<uint8_t, 8>{0, 0, 0, 1, 0, 1, 0, 0}));
 
@@ -192,7 +210,8 @@ namespace {
     const auto missing = editor::detect_terrain_tags(atlas.data(), 24, 6, 6, set, {3});
     CHECK(missing.tiles.empty() && missing.error.find("Dirt") != std::string::npos);
     set.colors[1].cell = 4;
-    CHECK(editor::detect_terrain_tags(atlas.data(), 24, 6, 6, set, {3}).error.empty()); // Partly opaque representative is usable.
+    // Partly opaque representative is usable.
+    CHECK(editor::detect_terrain_tags(atlas.data(), 24, 6, 6, set, {3}).error.empty());
   }
 
   void tag_descriptions_name_colors_clockwise_from_top_left() {

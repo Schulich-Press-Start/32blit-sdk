@@ -41,7 +41,8 @@ namespace {
   sdk::Transform3D authored() {
     sdk::Transform3D result;
     result.x = 1; result.y = -2; result.z = .5f;
-    result.rotation_w = 2; // Authored normalization is not an excuse to alter untouched fields.
+    // Authored normalization is not an excuse to alter untouched fields.
+    result.rotation_w = 2;
     result.scale_x = 2; result.scale_y = 3; result.scale_z = 4;
     return result;
   }
@@ -236,7 +237,8 @@ namespace {
     }
     Interaction lost;
     lost.begin_axis(0); lost.move_axis(.4f); CHECK(lost.step().changed);
-    lost.input.down = false; // No authored mouse-release event.
+    // No authored mouse-release event.
+    lost.input.down = false;
     const auto result = lost.step();
     CHECK(result.cancelled && !result.committed);
     exact(result.transform,lost.start);
@@ -251,9 +253,11 @@ namespace {
     edit.step();
     CHECK(edit.gizmo.visible[0] && edit.gizmo.visible[1] && !edit.gizmo.visible[2]);
     edit.input.mouse = edit.gizmo.center; edit.input.down = edit.input.pressed = true;
-    CHECK(!edit.step().captured); // Move's pivot hole remains available to selection.
+    // Move's pivot hole remains available to selection.
+    CHECK(!edit.step().captured);
     edit.input.mouse = edit.gizmo.handles[0]; edit.input.pressed = true; edit.input.allow_begin = false;
-    CHECK(!edit.step().captured); // Alt navigation is not gizmo capture.
+    // Alt navigation is not gizmo capture.
+    CHECK(!edit.step().captured);
     edit.input.allow_begin = true; edit.input.pressed = true; edit.input.hovered = false;
     CHECK(!edit.step().captured);
     edit.input.hovered = true; edit.input.pressed = true;

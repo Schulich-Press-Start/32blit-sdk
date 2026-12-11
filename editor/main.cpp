@@ -278,7 +278,8 @@ namespace editor {
       } else {
         if(sdk_dir.empty() || !fs::is_regular_file(sdk_dir / "32blit-config.cmake")) sdk_dir = fs::u8path(BLIT_EDITOR_SOURCE_SDK);
         if(fs::is_regular_file(sdk_dir / "32blit-config.cmake"))
-          SetEnvironmentVariableW(L"32BLIT_DIR", sdk_dir.c_str()); // inherited by CMake; a project's cache still wins
+          // inherited by CMake; a project's cache still wins
+          SetEnvironmentVariableW(L"32BLIT_DIR", sdk_dir.c_str());
       }
 #endif
       // Keep drawing every frame for one second after input, so ImGui's hover fades, tooltips and inertial scrolling

@@ -131,7 +131,8 @@ void EntityRenameUsesMetadataAndIncludeBindingsNotLiteralText::run() {
   const std::string unrelated =
     "scene 1 Unrelated\nentity hero\n  RenameLink target=@hero\n";
   file("root.scene", root_text);
-  file("shared/peer.scene", peer); // This source is only valid in its parent's catalogue.
+  // This source is only valid in its parent's catalogue.
+  file("shared/peer.scene", peer);
   file("unrelated.scene", unrelated);
   const auto changes = rename({"root.scene", "hero", false}, "player");
   CHECK(changes.size() == 2u);

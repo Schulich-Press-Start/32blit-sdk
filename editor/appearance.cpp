@@ -64,7 +64,8 @@ namespace editor {
   void Appearance::draw_menu_item() {
     const bool changed = ImGui::MenuItem("Dark Mode", nullptr, &dark_);
     if(!changed) return;
-    apply_colors(); // Do not touch the current monitor's scaled sizes or fonts.
+    // Do not touch the current monitor's scaled sizes or fonts.
+    apply_colors();
 #ifndef __EMSCRIPTEN__
     std::ofstream output(theme_file_);
     output << (dark_ ? "dark\n" : "light\n");

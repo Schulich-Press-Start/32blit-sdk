@@ -17,7 +17,8 @@ namespace editor {
   struct Process::State {
     HANDLE process = nullptr, job = nullptr, input = nullptr, output = nullptr, writer = nullptr;
     ~State() {
-      if(job) CloseHandle(job); // KILL_ON_JOB_CLOSE also stops the watcher’s game.
+      // KILL_ON_JOB_CLOSE also stops the watcher’s game.
+      if(job) CloseHandle(job);
       if(process) CloseHandle(process);
       if(input && input != INVALID_HANDLE_VALUE) CloseHandle(input);
       if(output) CloseHandle(output);

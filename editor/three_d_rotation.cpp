@@ -109,7 +109,8 @@ namespace editor {
     bool compose_rotation(const RotationGizmo3D &gizmo, double angle, sdk::Transform3D &out) noexcept {
       if(!std::isfinite(angle)) return false;
       out = gizmo.start;
-      if(angle == 0) return true; // Preserve the exact authored quaternion for a no-op.
+      // Preserve the exact authored quaternion for a no-op.
+      if(angle == 0) return true;
       if(!normalize(out)) return false;
       // A local-axis change postmultiplies the start quaternion, never the last
       // preview. Reducing by 4pi keeps trig finite without a 2pi sign discontinuity.

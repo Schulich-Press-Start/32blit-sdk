@@ -49,10 +49,12 @@ int main() {
     CHECK(preview.map()->set_tile("Ground",{0,0},2));
     auto *authored=preview.map();authored->layers.at("Ground").blend_mode="unsupported-editor-test-mode";
     preview.load(renderer,project.root,"main.map");CHECK(!preview.error().empty());CHECK(preview.map()==authored);
-    render(0,4,true,0,255); // Failed resource preparation must keep the previous surfaces alive.
+    // Failed resource preparation must keep the previous surfaces alive.
+    render(0,4,true,0,255);
     authored->layers.at("Ground").blend_mode="normal";
     preview.load(renderer,project.root,"main.map");CHECK(preview.error().empty());CHECK(preview.map()==authored);
-    render(0,5,true,0,255); // A successful refresh must not replace unsaved painted cells.
+    // A successful refresh must not replace unsaved painted cells.
+    render(0,5,true,0,255);
   }
   ImGui_ImplSDLRenderer2_Shutdown();ImGui::DestroyContext();SDL_DestroyRenderer(renderer);SDL_FreeSurface(surface);SDL_Quit();
   std::puts("SDL native map pixels / animation frame cache / repaint tests passed");

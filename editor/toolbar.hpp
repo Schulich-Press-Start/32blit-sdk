@@ -5,7 +5,8 @@
 #include <string_view>
 #include <string>
 #include <misc/cpp/imgui_stdlib.h>
-#include <imgui_internal.h> // ImGuiSelectableFlags_SpanAvailWidth, as ImGui::MenuItem uses.
+// ImGuiSelectableFlags_SpanAvailWidth, as ImGui::MenuItem uses.
+#include <imgui_internal.h>
 #include <array>
 #include <initializer_list>
 #include <iterator>
@@ -85,8 +86,10 @@ inline void toolbar_right(std::initializer_list<const char *> labels) {
 }
 /// @brief One message for viewport_notices().
 struct ViewportNotice {
-  std::string_view text; ///< Message; empty messages are skipped.
-  bool error=false;      ///< Draw in the warning colour.
+  /// @brief Message; empty messages are skipped.
+  std::string_view text;
+  /// @brief Draw in the warning colour.
+  bool error=false;
 };
 /// @brief Draws status messages over the bottom-right corner of a viewport without taking layout space.
 ///
