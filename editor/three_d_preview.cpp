@@ -1053,8 +1053,9 @@ namespace editor {
     toolbar_next("View options...");if(compact_button("View options...")) ImGui::OpenPopup("3D view options");
     const char *const gizmo_names[]{"Move","Rotate","Scale"};
     const char *const gizmo_keys[]{"W","E","R"};
+    toolbar_right({gizmo_names[0],gizmo_names[1],gizmo_names[2]});
     for(int mode=0;mode<3;++mode) {
-      toolbar_next(gizmo_names[mode]);
+      if(mode) toolbar_next(gizmo_names[mode]);
       if(mode_button(gizmo_names[mode],view.gizmo_mode==mode)) view.gizmo_mode=mode;
       ImGui::SetItemTooltip("%s (%s)",gizmo_names[mode],gizmo_keys[mode]);
     }
@@ -1104,8 +1105,6 @@ namespace editor {
       }
       ImGui::EndChild();ImGui::EndPopup();
     }
-    if(!view.error.empty()) ImGui::TextWrapped("%s",view.error.c_str());
-    if(!notice_.empty()) ImGui::TextWrapped("%s",notice_.c_str());
     sdk::Transform3D selected_transform;
     sdk::Affine3D selected_parent;
     const sdk::Transform3D *editable_transform=nullptr;
@@ -1113,7 +1112,12 @@ namespace editor {
       try {if(effective(scene_,selected_,registry_,selected_transform)&&!sdk::validate_transform3d(selected_transform)&&view.scene&&view.scene->parent_transform(selected_,selected_parent)) editable_transform=&selected_transform;}
       catch(const std::exception &exception) {notice_=exception.what();}
     }
+    const ImVec2 canvas_min=ImGui::GetCursorScreenPos(),canvas_available=ImGui::GetContentRegionAvail();
     selected_=context.canvas(view,selected_,frame_key,pan_key,true,editable_transform,&selected_parent);
+    // The grid legend sits on the canvas's bottom row; keep notices above it.
+    const float legend=view.grid.enabled?ImGui::GetFontSize()+12.0f:0.0f;
+    viewport_notices(canvas_min,{canvas_min.x+canvas_available.x,canvas_min.y+canvas_available.y-legend},
+                     {{view.error,true},{notice_,true},{saved_notice(),false}});
     const auto &transform=view.transform_result;
     if(transform.began&&view.gizmo_object<scene_.objects().size())
       std::snprintf(view.transform_key,sizeof(view.transform_key),"%s",scene_.objects()[view.gizmo_object].key);

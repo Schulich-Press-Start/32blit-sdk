@@ -655,6 +655,7 @@ namespace editor {
     loaded_ = true;
     error_.clear();
     notice_.clear();
+    saved_notice_until_ = 0;
     writable_ = false;
     undo_.clear();
     redo_.clear();
@@ -733,8 +734,13 @@ namespace editor {
       original_ = std::move(output);
       if(!source_originals_.empty()) source_originals_.front().second = original_;
       saved_revision_ = revision_;
-      notice_ = "Scene saved.";
+      notice_.clear();
+      saved_notice_until_ = ImGui::GetTime() + 3.0;
     } catch(const std::exception &error) { notice_ = error.what(); }
+  }
+
+  std::string_view ScenePreview::saved_notice() const {
+    return ImGui::GetTime() < saved_notice_until_ && !dirty(false) ? "Scene saved." : std::string_view();
   }
 
 #ifndef __EMSCRIPTEN__
@@ -1778,10 +1784,11 @@ namespace editor {
     }
     if(paint_hint) ImGui::TextWrapped("%s", paint_hint);
     if(!map_->terrain_error.empty()) ImGui::TextWrapped("%s", map_->terrain_error.c_str());
-    if(!notice_.empty()) ImGui::TextWrapped("%s", notice_.c_str());
     if(!map_->metadata_error.empty()) ImGui::TextWrapped("%s", map_->metadata_error.c_str());
-    if(!map_->save_error.empty()) ImGui::TextWrapped("%s", map_->save_error.c_str());
+    const ImVec2 canvas_min = ImGui::GetCursorScreenPos(), canvas_available = ImGui::GetContentRegionAvail();
     draw_canvas(project.root(), frame, fit, frame_key, pan_key);
+    viewport_notices(canvas_min, {canvas_min.x + canvas_available.x, canvas_min.y + canvas_available.y},
+                     {{map_->save_error, true}, {notice_, true}, {saved_notice(), false}});
   }
 
   void ScenePreview::draw_objects(const Project &project,bool prefabs,Documents &documents) {
@@ -2078,8 +2085,8 @@ namespace editor {
       else ImGui::TextDisabled("· %s",source.path);
     }
     ImGui::SetItemTooltip("Key: %s · source: %s",entity.key,source.path);
-    if(!writable_ || entity.source!=0) {ImGui::SameLine();ImGui::TextDisabled("Read-only");}
-    ImGui::SameLine();
+    if(!writable_ || entity.source!=0) {toolbar_next("Read-only");ImGui::TextDisabled("Read-only");}
+    toolbar_next("...");
     if(compact_button("...")) ImGui::OpenPopup("Selected object actions");
     ImGui::SetItemTooltip("Object actions");
     ImGui::Separator();
@@ -2482,9 +2489,12 @@ namespace editor {
     const float list_content=ImGui::GetFrameHeightWithSpacing()+rows*(row_height+style.ItemSpacing.y)+
                              style.ItemSpacing.y+2*style.WindowPadding.y+2*style.ChildBorderSize;
     const auto draw_list=[&] {
-      ImGui::TextUnformatted("Map layers");ImGui::SameLine();
-      ImGui::TextDisabled("· Paint: %s",map_->solid_brush?"Logical solidity":map_->layer<map->layer_order.size()?map->layer_order[map_->layer].c_str():"Choose a tile layer");
-      ImGui::SameLine();
+      ImGui::TextUnformatted("Map layers");
+      const char *paint_layer=map_->solid_brush?"Logical solidity":map_->layer<map->layer_order.size()?map->layer_order[map_->layer].c_str():"Choose a tile layer";
+      const std::string paint_label=std::string("· Paint: ")+paint_layer;
+      toolbar_next(paint_label.c_str());
+      ImGui::TextDisabled("%s",paint_label.c_str());
+      toolbar_next("+ Layer");
       ImGui::BeginDisabled(!map_->writable);
       if(compact_button("+ Layer")) {map_->new_layer.clear();map_->layer_error.clear();ImGui::OpenPopup("New map layer");}
       ImGui::SetItemTooltip("Add a tile layer.");
@@ -2509,11 +2519,11 @@ namespace editor {
     const auto draw_properties=[&] {
       ImGui::TextUnformatted("Layer properties");
       if(map_->layer>=map->layer_order.size()) {
-        ImGui::TextDisabled("Select a map layer to edit its properties.");
+        wrapped_hint("Select a map layer to edit its properties.");
         return;
       }
     auto &layer=map->layers.at(map->layer_order[map_->layer]);
-    ImGui::TextDisabled("%s · %s · %s",layer.name.empty()?map->layer_order[map_->layer].c_str():layer.name.c_str(),layer.kind==blit::MapLayerKind::Tile?"Tile":layer.kind==blit::MapLayerKind::Image?"Image":layer.kind==blit::MapLayerKind::Object?"Object":"Group",map_->writable?"Editable native map":"Read-only source");
+    wrapped_hint("%s · %s · %s",layer.name.empty()?map->layer_order[map_->layer].c_str():layer.name.c_str(),layer.kind==blit::MapLayerKind::Tile?"Tile":layer.kind==blit::MapLayerKind::Image?"Image":layer.kind==blit::MapLayerKind::Object?"Object":"Group",map_->writable?"Editable native map":"Read-only source");
     ImGui::BeginDisabled(!map_->writable);
     // Numeric boxes edit the layer that was showing when their typing began, so switching layers mid-edit cannot send a
     // value to a different layer. Ownership moves only while no box holds unapplied text.

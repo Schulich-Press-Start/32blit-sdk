@@ -393,7 +393,7 @@ namespace editor {
       }
       ImGui::EndTabBar();
     }
-    if(tabs_.empty()) ImGui::TextDisabled("No sprite open. Use + above to create one, or open a .sprite.json from Project Files.");
+    if(tabs_.empty()) wrapped_hint("No sprite open. Use + above to create one, or open a .sprite.json from Project Files.");
     if(refresh_pending_) { refresh_pending_ = false; refresh_files(); }
   }
 

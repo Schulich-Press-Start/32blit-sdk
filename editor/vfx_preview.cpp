@@ -263,6 +263,7 @@ namespace editor {
       bool changed = false;
       if(!disclosure_separator_row("##effect_layers","Effect layers / emitters (back to front)",
          ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding|ImGuiTreeNodeFlags_NoTreePushOnOpen)) return false;
+      ImGui::SetNextItemWidth(labelled_item_width("Add layer"));
       if(ImGui::BeginCombo("Add layer", "Choose a sprite")) {
         if(available.empty()) ImGui::TextDisabled("Save a sprite or use New layer from PNG.");
         if(list.size() == vfx_layer_limit) ImGui::TextDisabled("Maximum of 64 layers reached.");
@@ -280,6 +281,7 @@ namespace editor {
       if(compact_button("New layer from PNG...")) new_sprite_layer();
       ImGui::EndDisabled();
       if(list.empty()) return changed;
+      ImGui::SetNextItemWidth(labelled_item_width("Layer"));
       if(ImGui::BeginCombo("Layer", list[selected_layer].sprite.c_str())) {
         for(size_t i = 0; i < list.size(); ++i) {
           const auto label = std::to_string(i + 1) + ". " + list[i].sprite;
@@ -296,7 +298,7 @@ namespace editor {
         changed = true;
       }
       ImGui::EndDisabled();
-      ImGui::SameLine();
+      toolbar_next("Move front");
       ImGui::BeginDisabled(selected_layer + 1 == list.size());
       if(compact_button("Move front")) {
         std::swap(list[selected_layer], list[selected_layer + 1]);
@@ -304,7 +306,7 @@ namespace editor {
         changed = true;
       }
       ImGui::EndDisabled();
-      ImGui::SameLine();
+      toolbar_next("Remove layer");
       if(compact_button("Remove layer")) {
         list.erase(list.begin() + selected_layer);
         selected_layer = list.empty() ? 0 : std::min(selected_layer, list.size() - 1);
@@ -312,6 +314,7 @@ namespace editor {
       }
 
       auto &layer = list[selected_layer];
+      ImGui::SetNextItemWidth(labelled_item_width("Sprite"));
       if(ImGui::BeginCombo("Sprite", layer.sprite.c_str())) {
         for(const auto &stem : available) {
           if(!vfx_relative_path(stem) || vfx_has_suffix(stem, ".sprite.json")) continue;
@@ -325,6 +328,7 @@ namespace editor {
         ImGui::EndCombo();
       }
       const auto &art = sprite(layer.sprite);
+      ImGui::SetNextItemWidth(labelled_item_width("Frame source"));
       if(ImGui::BeginCombo("Frame source", layer.clip.empty() ? "Static cell" : layer.clip.c_str())) {
         if(ImGui::Selectable("Static cell", layer.clip.empty()) && !layer.clip.empty()) {
           layer.clip.clear();
@@ -414,6 +418,7 @@ namespace editor {
       bool changed = false;
       if(!disclosure_separator_row("##audio_timeline","Audio timeline",
          ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding|ImGuiTreeNodeFlags_NoTreePushOnOpen)) return false;
+      ImGui::SetNextItemWidth(labelled_item_width("Audio descriptor"));
       if(ImGui::BeginCombo("Audio descriptor", effect.audio.empty() ? "None" : effect.audio.c_str())) {
         ImGui::BeginDisabled(!effect.cues.empty());
         if(ImGui::Selectable("None", effect.audio.empty()) && !effect.audio.empty()) {
@@ -440,7 +445,7 @@ namespace editor {
       for(size_t i = 0; i < effect.cues.size(); ++i) {
         auto &event = effect.cues[i];
         ImGui::PushID(static_cast<int>(i));
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * .6f);
+        ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x * .6f, labelled_item_width("Cue ID")));
         if(ImGui::BeginCombo("Cue ID", event.cue.c_str())) {
           for(const auto &[id, wav] : cues) {
             if(ImGui::Selectable(id.c_str(), id == event.cue) && id != event.cue) {
@@ -566,7 +571,7 @@ namespace editor {
     ImGui::EndDisabled();
     size_t alive=0;for(const auto &emitter:s.emitters) alive+=emitter.active_count();
     toolbar_next("0 live particles · seeded replay · authoring preview");
-    ImGui::TextDisabled("%zu live particles · seeded replay · authoring preview",alive);
+    wrapped_hint("%zu live particles · seeded replay · authoring preview",alive);
     if(s.timeline.playing()) {
       s.timeline.update(now_ms(),s.prepared,[&](const std::string &id) {
         if(!play_audio) return;
@@ -576,6 +581,7 @@ namespace editor {
       s.scrub = s.timeline.elapsed();
     }
     int scrub = static_cast<int>(s.scrub);
+    ImGui::SetNextItemWidth(labelled_item_width("Timeline (ms)"));
     if(slider_field("Timeline (ms)", scrub, 0, int(s.prepared.duration_ms), "%d ms")) {
       s.timeline.stop();
       s.scrub = static_cast<unsigned>(scrub);
@@ -586,8 +592,10 @@ namespace editor {
     if(!s.playback_error.empty()) ImGui::TextWrapped("%s", s.playback_error.c_str());
     if(!play_audio && !s.effect.cues.empty()) ImGui::TextDisabled("Audio preview is available in the desktop editor.");
 
+    const auto &style = ImGui::GetStyle();
+    ImGui::SetNextItemWidth(labelled_item_width("Effect name", style.ItemSpacing.x + ImGui::CalcTextSize("Apply name").x + style.FramePadding.x * 2));
     ImGui::InputText("Effect name", &s.name_input);
-    ImGui::SameLine();
+    toolbar_next("Apply name");
     ImGui::BeginDisabled(s.name_input == s.effect.name || !vfx_label(s.name_input));
     bool changed = compact_button("Apply name");
     ImGui::EndDisabled();

@@ -447,7 +447,7 @@ namespace editor {
 
   void Documents::draw_document(Tab &tab) {
     ImGui::TextDisabled("%s", tab.path.c_str());
-    if(!tab.ui) ImGui::SameLine();
+    if(!tab.ui) toolbar_next("Save");
     ImGui::BeginDisabled(!tab.unsaved());
     if(compact_button("Save")) save(tab);
     ImGui::EndDisabled();
@@ -456,8 +456,8 @@ namespace editor {
     visual_editor = visual_editor || bool(tab.material);
 #endif
     if(visual_editor) {
-      ImGui::SameLine();
       const char *visual = tab.audio ? "Show Cues" : tab.input ? "Show Bindings" : "Show Preview";
+      toolbar_next(tab.show_source ? visual : "Show Text");
       ImGui::BeginDisabled(tab.vfx && tab.vfx->pending());
       if(compact_button(tab.show_source ? visual : "Show Text")) tab.show_source = !tab.show_source;
       ImGui::EndDisabled();
@@ -789,8 +789,8 @@ namespace editor {
       ImGui::EndTabBar();
     }
     if(!has_tabs) {
-      if(create_panel) ImGui::TextDisabled("No %s open. Use + above to create one, or open a file from Project Files.", created_asset(panel));
-      else ImGui::TextDisabled("%s", panel == Images ? "Open a PNG from Project Files or the File menu."
+      if(create_panel) wrapped_hint("No %s open. Use + above to create one, or open a file from Project Files.", created_asset(panel));
+      else wrapped_hint("%s", panel == Images ? "Open a PNG from Project Files or the File menu."
                            : "Open a file from Project Files or the File menu.");
     }
   }

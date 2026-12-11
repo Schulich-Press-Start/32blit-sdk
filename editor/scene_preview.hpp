@@ -17,6 +17,7 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <tuple>
 #include <vector>
@@ -271,6 +272,8 @@ namespace editor {
     std::optional<DeferredFieldEdit> deferred_field_edit_;
     std::map<std::tuple<uint32_t,uint16_t,uint8_t>,InlineField> inline_fields_;
     void save(const Project &project);
+    /// @brief The short-lived "Scene saved." confirmation, or empty once it has expired or the scene changed again.
+    std::string_view saved_notice() const;
     bool ready(const Project &project);
     void refresh_layers(const Project &project);
     void draw_add_object(bool prefab);
@@ -368,7 +371,8 @@ namespace editor {
     uint64_t rename_epoch_ = 0, next_rename_epoch_ = 0;
 #endif
     sdk::SceneDocument scene_{{}};
-    std::string path_, error_, notice_, original_, object_key_, base_key_;
+    std::string path_, error_, notice_, original_, object_key_, base_key_; // notice_ holds the latest error.
+    double saved_notice_until_ = 0; // ImGui time at which the save confirmation stops showing.
     struct InitialField {
       std::optional<std::string> default_value;
       std::string value;

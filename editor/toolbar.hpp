@@ -6,8 +6,11 @@
 #include <string>
 #include <misc/cpp/imgui_stdlib.h>
 #include <array>
+#include <initializer_list>
+#include <iterator>
 #include <cstddef>
 #include <unordered_map>
+#include <cstdarg>
 #include "layout_math.hpp"
 namespace editor {
 /// @brief Bounded integer value shown as ImGui's slider: drag to change it in real time, Ctrl+click to type a number.
@@ -40,6 +43,77 @@ inline void toolbar_next(const char *label, float extra_width=0) {
   const float width=ImGui::CalcTextSize(label).x+style.FramePadding.x*2+extra_width;
   const float right=ImGui::GetWindowPos().x+ImGui::GetWindowContentRegionMax().x;
   if(ImGui::GetItemRectMax().x+style.ItemSpacing.x+width<=right) ImGui::SameLine();
+}
+/// @brief Greyed explanatory text, like ImGui::TextDisabled(), wrapped at the panel's right edge instead of clipped.
+/// @param format printf-style format.
+inline void wrapped_hint(const char *format, ...) IM_FMTARGS(1);
+inline void wrapped_hint(const char *format, ...) {
+  ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+  va_list args;
+  va_start(args, format);
+  ImGui::TextWrappedV(format, args);
+  va_end(args);
+  ImGui::PopStyleColor();
+}
+/// @brief Width for the next labelled widget so its right-hand label stays inside narrow panels.
+///
+/// Wide panels keep ImGui's usual 65% of the row; narrow ones shrink the widget instead of clipping the label.
+/// @param label Label drawn to the right of the widget; text after "##" is not shown and not measured.
+/// @param trailing Extra pixels needed after the label on the same row, such as a following button.
+/// @return Width to pass to ImGui::SetNextItemWidth(), never less than four font sizes.
+inline float labelled_item_width(const char *label, float trailing = 0.0f) {
+  const float available = ImGui::GetContentRegionAvail().x;
+  const float reserve = ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().ItemInnerSpacing.x + trailing;
+  return std::max(ImGui::GetFontSize() * 4, std::min(available * .65f, available - reserve));
+}
+/// @brief Places a group of compact buttons against the right edge of the current toolbar row.
+///
+/// Call before the group's first button, then precede each later button with toolbar_next(). The group continues the
+/// row when it fits after the last item; otherwise it starts a new line, still right-aligned. A group wider than the
+/// whole row starts at the left edge and toolbar_next() wraps its buttons, so controls never overlap.
+/// @param labels Labels of the group's buttons, in order.
+inline void toolbar_right(std::initializer_list<const char *> labels) {
+  const auto &style=ImGui::GetStyle();
+  float width=0;
+  for(const char *label:labels) width+=ImGui::CalcTextSize(label,nullptr,true).x+style.FramePadding.x*2;
+  if(labels.size()>1) width+=style.ItemSpacing.x*float(labels.size()-1);
+  const float right=ImGui::GetWindowPos().x+ImGui::GetWindowContentRegionMax().x;
+  if(ImGui::GetItemRectMax().x+style.ItemSpacing.x+width<=right) ImGui::SameLine();
+  const ImVec2 cursor=ImGui::GetCursorScreenPos();
+  ImGui::SetCursorScreenPos({std::max(cursor.x,right-width),cursor.y});
+}
+/// @brief One message for viewport_notices().
+struct ViewportNotice {
+  std::string_view text; ///< Message; empty messages are skipped.
+  bool error=false;      ///< Draw in the warning colour.
+};
+/// @brief Draws status messages over the bottom-right corner of a viewport without taking layout space.
+///
+/// Call after the viewport is drawn. Because nothing is added to the layout, a message appearing or clearing never
+/// moves or resizes the viewport. Messages are wrapped to at most half the viewport (and 30 font sizes) and stacked
+/// upward from the corner in the given order, each on a translucent plate like the viewport's other legends.
+/// @param min Top-left corner of the viewport in screen pixels.
+/// @param max Bottom-right corner of the free area in screen pixels; raise it to keep a bottom legend visible.
+/// @param notices Messages from top to bottom.
+inline void viewport_notices(ImVec2 min,ImVec2 max,std::initializer_list<ViewportNotice> notices) {
+  const float inset=8.0f,pad_x=4.0f,pad_y=2.0f;
+  const float wrap=std::min(ImGui::GetFontSize()*30.0f,(max.x-min.x)*.5f-inset-pad_x*2);
+  if(wrap<=0.0f || max.y-min.y<=inset) return;
+  auto &draw=*ImGui::GetWindowDrawList();
+  draw.PushClipRect(min,max,true);
+  ImVec4 plate=ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);plate.w=.85f;
+  float bottom=max.y-inset;
+  for(auto notice=std::rbegin(notices);notice!=std::rend(notices);++notice) {
+    if(notice->text.empty()) continue;
+    const char *begin=notice->text.data(),*end=begin+notice->text.size();
+    const ImVec2 size=ImGui::CalcTextSize(begin,end,false,wrap);
+    const ImVec2 at(max.x-inset-pad_x-size.x,bottom-pad_y-size.y);
+    draw.AddRectFilled({at.x-pad_x,at.y-pad_y},{at.x+size.x+pad_x,at.y+size.y+pad_y},ImGui::GetColorU32(plate),3.0f);
+    const ImU32 ink=notice->error?IM_COL32(255,180,100,255):ImGui::GetColorU32(ImGuiCol_Text);
+    draw.AddText(ImGui::GetFont(),ImGui::GetFontSize(),at,ink,begin,end,wrap);
+    bottom=at.y-pad_y-ImGui::GetStyle().ItemSpacing.y;
+  }
+  draw.PopClipRect();
 }
 /// @brief Compact button with reduced vertical frame padding.
 /// @param label Button text.

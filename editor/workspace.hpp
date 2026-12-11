@@ -177,7 +177,18 @@ namespace editor {
         if(selected) {
           if(region == Main) active_main_ = *selected;
           ImGui::PushID(*selected);
-          if(ImGui::BeginChild("content")) {
+          // The content spans the dock's inner width and pads itself, so a scrollbar sits at the dock's edge and the
+          // content keeps the same gap from the scrollbar (or right edge) as from the left edge.
+          const auto &style = ImGui::GetStyle();
+          const float edge = std::max(0.0f, style.WindowPadding.x - style.ChildBorderSize);
+          const ImVec2 start = ImGui::GetCursorScreenPos(), available = ImGui::GetContentRegionAvail();
+          const ImVec2 content_min(start.x - edge, start.y), content_size(available.x + edge * 2, available.y);
+          ImGui::PushClipRect(content_min, {content_min.x + content_size.x, content_min.y + content_size.y}, false);
+          ImGui::SetCursorScreenPos(content_min);
+          ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {edge, 0.0f});
+          const bool content_open = ImGui::BeginChild("content", content_size, ImGuiChildFlags_AlwaysUseWindowPadding);
+          ImGui::PopStyleVar();
+          if(content_open) {
             if(focus_request_ == selected) {
               ImGui::SetWindowFocus();
               focus_request_.reset();
@@ -186,6 +197,10 @@ namespace editor {
             content(*selected);
           }
           ImGui::EndChild();
+          ImGui::PopClipRect();
+          // The child reaches into the dock's right padding; that must not make the dock itself scrollable.
+          auto &dock_max = ImGui::GetCurrentWindow()->DC.CursorMaxPos.x;
+          dock_max = std::min(dock_max, start.x + available.x);
           ImGui::PopID();
         }
       }

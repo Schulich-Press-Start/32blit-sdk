@@ -372,7 +372,7 @@ namespace editor {
       }
       ImGui::EndTabBar();
     }
-    if(tabs_.empty()) ImGui::TextDisabled("No tileset open. Use + above to import one, or open a tileset from Project Files.");
+    if(tabs_.empty()) wrapped_hint("No tileset open. Use + above to import one, or open a tileset from Project Files.");
     if(refresh_pending_ && refresh_files) {
       refresh_pending_ = false;
       refresh_files();
@@ -419,10 +419,10 @@ namespace editor {
     if(tagging) {
       const auto &terrain=tab.descriptor.terrains[tab.terrain_set];
       if(tab.terrain_color<=0 || static_cast<size_t>(tab.terrain_color)>terrain.colors.size())
-        ImGui::TextDisabled("Tag color 0 is No terrain. Add or select a nonzero color before tagging; right-click clears a zone.");
-      else ImGui::TextDisabled("Painting tag %d (%s). Click a zone to assign it; right-click clears a zone.",
-                               tab.terrain_color,terrain.colors[tab.terrain_color-1].name.c_str());
-    } else ImGui::TextDisabled("%s",paints_map?"Click a tile, or drag a rectangle for a multi-tile stamp.":"Click a tile to edit it.");
+        wrapped_hint("Tag color 0 is No terrain. Add or select a nonzero color before tagging; right-click clears a zone.");
+      else wrapped_hint("Painting tag %d (%s). Click a zone to assign it; right-click clears a zone.",
+                        tab.terrain_color,terrain.colors[tab.terrain_color-1].name.c_str());
+    } else wrapped_hint("%s",paints_map?"Click a tile, or drag a rectangle for a multi-tile stamp.":"Click a tile to edit it.");
 
     if(!ImGui::BeginChild("atlas grid", {0, 0}, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
       ImGui::EndChild();
