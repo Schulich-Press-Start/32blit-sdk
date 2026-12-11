@@ -127,7 +127,8 @@ namespace blit {
       for(const auto &set : map.tilesets) {
         if(set.source.empty() || !valid_text(set.source) || !valid_text(set.metadata)) return false;
         if(!set.tile_count) {
-          if(set.first_ref) return false; // Metadata-only empty binding reserves no IDs.
+          // Metadata-only empty binding reserves no IDs.
+          if(set.first_ref) return false;
         } else {
           const uint64_t end = uint64_t(set.first_ref) + set.tile_count;
           if(!set.first_ref || set.first_ref < previous_end || end > uint64_t(UINT32_MAX) + 1) return false;

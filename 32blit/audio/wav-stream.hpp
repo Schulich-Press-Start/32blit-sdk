@@ -67,7 +67,8 @@ namespace blit {
     // file io
     blit::File file;
     uint32_t file_offset = 0;
-    uint32_t file_data_len = 0; // length of data from the header
+    // length of data from the header
+    uint32_t file_data_len = 0;
 
     static const int file_buffer_size = 1024;
     uint8_t *file_buffers[2] = {nullptr, nullptr};

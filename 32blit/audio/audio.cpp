@@ -63,7 +63,8 @@ namespace blit {
   }
 
   uint16_t get_audio_frame() {
-    int32_t sample = 0;  // used to combine channel output
+    // used to combine channel output
+    int32_t sample = 0;
 
     for(int c = 0; c < CHANNEL_COUNT; c++) {
 
@@ -122,10 +123,12 @@ namespace blit {
 
         // creates a triangle wave of ^
         if (channel.waveforms & Waveform::TRIANGLE) {
-          if (channel.waveform_offset < 0x7fff) { // initial quarter up slope
+          // initial quarter up slope
+          if (channel.waveform_offset < 0x7fff) {
             channel_sample += int32_t(channel.waveform_offset * 2) - int32_t(0x7fff);
           }
-          else { // final quarter up slope
+          // final quarter up slope
+          else {
             channel_sample += int32_t(0x7fff) - ((int32_t(channel.waveform_offset) - int32_t(0x7fff)) * 2);
           }
           waveform_count++;

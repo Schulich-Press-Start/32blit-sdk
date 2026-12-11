@@ -33,7 +33,8 @@ namespace blit {
     uint16_t reserved[2]{};
     uint32_t data_offset;
 
-    uint32_t info_size = 40; // BITMAPINFOHEADER size
+    // BITMAPINFOHEADER size
+    uint32_t info_size = 40;
     int32_t w;
     int32_t h;
     uint16_t planes = 1;
@@ -42,7 +43,8 @@ namespace blit {
     uint32_t image_size;
     int32_t res_x = 0;
     int32_t res_y = 0;
-    uint32_t palette_cols = 0; // default
+    // default
+    uint32_t palette_cols = 0;
     uint32_t important_cols = 0;
   };
 #pragma pack(pop)
@@ -185,7 +187,8 @@ namespace blit {
 
       // need to specify bitfields for 565
       if(format == PixelFormat::RGB565) {
-        head.compression = 3; // bitfields
+        // bitfields
+        head.compression = 3;
         head.file_size += 16;
         head.info_size += 16;
         head.data_offset += 16;
@@ -207,7 +210,8 @@ namespace blit {
       head.width = bounds.w;
       head.height = bounds.h;
       head.format = (uint8_t)format;
-      head.palette_entry_count = 0; // none / 256
+      // none / 256
+      head.palette_entry_count = 0;
 
       file.write(0, sizeof(head), reinterpret_cast<char *>(&head));
       offset = sizeof(head);
@@ -216,7 +220,8 @@ namespace blit {
     if(format == PixelFormat::P) {
       for(auto i = 0u; i < palette_size; i++) {
         uint8_t col[4]{palette[i].r, palette[i].g, palette[i].b, palette[i].a};
-        if(is_bmp) // swap for bmp
+        // swap for bmp
+        if(is_bmp)
           std::swap(col[0], col[2]);
 
         file.write(offset, 4, reinterpret_cast<char *>(col));
@@ -227,7 +232,8 @@ namespace blit {
     for(int y = 0; y < bounds.h; y++) {
         auto in_offset = y * row_stride;
 
-        if(pixel_stride <= 2) // P/RGB565
+        // P/RGB565
+        if(pixel_stride <= 2)
           file.write(offset, row_stride, reinterpret_cast<char *>(data + in_offset));
         else {
           // RGB(A)
@@ -241,7 +247,8 @@ namespace blit {
             if(pixel_stride == 4)
               pixel[3] = data[in_offset + x * pixel_stride + 3];
 
-            if(is_bmp) // swap for bmp
+            // swap for bmp
+            if(is_bmp)
               std::swap(pixel[0], pixel[2]);
 
             file.write(offset + x * pixel_stride, pixel_stride, pixel);
@@ -318,10 +325,12 @@ namespace blit {
    * \param t SpriteTransform bits (flips and 90 degree rotations).
    */
   void Surface::blit(Surface *src, const Rect &sprite, const Point &p, int t) {
-    Rect dr = clip.intersection(Rect(p.x, p.y, sprite.w, sprite.h));  // clipped destination rect
+    // clipped destination rect
+    Rect dr = clip.intersection(Rect(p.x, p.y, sprite.w, sprite.h));
 
     if (dr.empty())
-      return; // after clipping there is nothing to draw
+      // after clipping there is nothing to draw
+      return;
 
     int left = dr.x - p.x;
     int top = dr.y - p.y;
@@ -374,10 +383,12 @@ namespace blit {
    * \param t SpriteTransform bits (flips and 90 degree rotations).
    */
   void Surface::stretch_blit(Surface *src, const Rect &sprite, const Rect &r, int t) {
-    Rect dr = clip.intersection(r);  // clipped destination rect
+    // clipped destination rect
+    Rect dr = clip.intersection(r);
 
     if (dr.empty())
-      return; // after clipping there is nothing to draw
+      // after clipping there is nothing to draw
+      return;
 
     static const int fix_shift = 16;
 
@@ -454,16 +465,20 @@ namespace blit {
    * \param p Destination top-left position.
    */
   void Surface::blit(Surface *src, Rect r, Point p) {
-    Rect dr = clip.intersection(Rect(p.x, p.y, r.w, r.h));  // clipped destination rect
+    // clipped destination rect
+    Rect dr = clip.intersection(Rect(p.x, p.y, r.w, r.h));
 
     if (dr.empty())
-      return; // after clipping there is nothing to draw
+      // after clipping there is nothing to draw
+      return;
 
     // offset source rect to accommodate for clipped destination rect
-    uint8_t l = dr.x - p.x; // top left corner
+    // top left corner
+    uint8_t l = dr.x - p.x;
     uint8_t t = dr.y - p.y;
     r.x += l; r.w -= l; r.y += t; r.h -= t;
-    r.w = dr.w; // clamp width/height
+    // clamp width/height
+    r.w = dr.w;
     r.h = dr.h;
 
     uint32_t src_offset = src->offset(r.x, r.y);
@@ -485,10 +500,12 @@ namespace blit {
    * \param dr `rect` destination
    */
   void Surface::stretch_blit(Surface *src, const Rect &sr, const Rect &dr) {
-    Rect cdr = clip.intersection(dr);  // clipped destination rect
+    // clipped destination rect
+    Rect cdr = clip.intersection(dr);
 
     if (cdr.empty())
-      return; // after clipping there is nothing to draw
+      // after clipping there is nothing to draw
+      return;
 
     static const int fix_shift = 16;
 
@@ -553,7 +570,8 @@ namespace blit {
     int32_t clip_h = std::min(clip.y + clip.h, p.y + dc) - clip_y;
 
     if (clip_h <= 0)
-      return; // after clipping there is nothing to draw
+      // after clipping there is nothing to draw
+      return;
 
     static const int fix_shift = 16;
 
@@ -591,16 +609,20 @@ namespace blit {
    * \param f Row function: (source pixels, destination pixels, count).
    */
   void Surface::custom_blend(Surface *src, Rect r, Point p, std::function<void(uint8_t *psrc, uint8_t *pdest, int16_t c)> f) {
-    Rect dr = clip.intersection(Rect(p.x, p.y, r.w, r.h));  // clipped destination rect
+    // clipped destination rect
+    Rect dr = clip.intersection(Rect(p.x, p.y, r.w, r.h));
 
     if (dr.empty())
-      return; // after clipping there is nothing to draw
+      // after clipping there is nothing to draw
+      return;
 
     // offset source rect to accommodate for clipped destination rect
-    int32_t l = dr.x - p.x; // top left corner
+    // top left corner
+    int32_t l = dr.x - p.x;
     int32_t t = dr.y - p.y;
     r.x += l; r.w -= l; r.y += t; r.h -= t;
-    r.w = dr.w; // clamp width/height
+    // clamp width/height
+    r.w = dr.w;
     r.h = dr.h;
 
     uint8_t *psrc = src->ptr(r.x, r.y);
@@ -624,10 +646,12 @@ namespace blit {
    * \param f Row function: (pixels, count).
    */
   void Surface::custom_modify(Rect r, std::function<void(uint8_t *p, int16_t c)> f) {
-    Rect dr = clip.intersection(r);  // clipped destination rect
+    // clipped destination rect
+    Rect dr = clip.intersection(r);
 
     if (dr.empty())
-      return; // after clipping there is nothing to draw
+      // after clipping there is nothing to draw
+      return;
 
     uint8_t *p = ptr(dr.x, dr.y);
 
@@ -660,7 +684,8 @@ namespace blit {
     if(palette_entry_count == 0 && format == PixelFormat::P)
       palette_entry_count = 256;
 
-    bool is_raw = image.type[6] == 'R' && image.type[7] == 'W'; // SPRITE[RW]
+    // SPRITE[RW]
+    bool is_raw = image.type[6] == 'R' && image.type[7] == 'W';
     bool is_rle = image.type[6] == 'R' && image.type[7] == 'L';
 
     uint8_t bit_depth = log2i(std::max(1, palette_entry_count - 1)) + 1;
@@ -679,7 +704,8 @@ namespace blit {
     }
 
     if (is_raw) {
-      if(readonly) // just read/copy the data
+      // just read/copy the data
+      if(readonly)
         ret->data = (uint8_t *)file.get_ptr() + offset;
       else {
         if(!ret->data)
@@ -719,13 +745,15 @@ namespace blit {
 
           for (auto j = 0; j < 8; j++) {
             switch (parse_state) {
-              case 0: // flag
+              // flag
+              case 0:
                 if(b & (0b10000000 >> j))
                   parse_state = 1;
                 else
                   parse_state = 2;
                 break;
-              case 1: // repeat count
+              // repeat count
+              case 1:
                 count <<= 1;
                 count |= ((0b10000000 >> j) & b) ? 1 : 0;
                 if (++bit == 8) {
@@ -734,7 +762,8 @@ namespace blit {
                 }
                 break;
 
-              case 2: // value
+              // value
+              case 2:
                 col <<= 1;
                 col |= ((0b10000000 >> j) & b) ? 1 : 0;
 
@@ -849,7 +878,8 @@ namespace blit {
     auto ret = new Surface(data, format, bounds);
 
     int bmp_stride = header.w * (header.bpp / 8);
-    bmp_stride = (bmp_stride + 3) & ~3; // round to a multiple of 4;
+    // round to a multiple of 4;
+    bmp_stride = (bmp_stride + 3) & ~3;
 
     if(top_down && bmp_stride == ret->row_stride)
       file.read(header.data_offset, header.image_size, (char *)data);

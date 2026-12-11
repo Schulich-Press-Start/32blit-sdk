@@ -77,27 +77,37 @@ namespace blit {
   /// trigger_release() to end it. The envelope moves from attack to decay to sustain by itself.
   struct AudioChannel {
       /// @brief Waveform bits that are enabled.
-      uint8_t   waveforms     = 0;      // bitmask for enabled waveforms (see AudioWaveform enum for values)
+      // bitmask for enabled waveforms (see AudioWaveform enum for values)
+      uint8_t   waveforms     = 0;
       /// @brief Pitch in Hz.
-      uint16_t  frequency     = 660;    // frequency of the voice (Hz)
+      // frequency of the voice (Hz)
+      uint16_t  frequency     = 660;
       /// @brief Channel volume, 0 to 0xffff.
-      uint16_t  volume        = 0xffff; // channel volume (default 50%)
+      // channel volume (default 50%)
+      uint16_t  volume        = 0xffff;
 
       /// @brief Time to rise from silence to full volume, in milliseconds; 0 starts at full volume.
-      uint16_t  attack_ms     = 2;      // attack period
+      // attack period
+      uint16_t  attack_ms     = 2;
       /// @brief Time to fall from full volume to the sustain level, in milliseconds; 0 jumps straight to sustain.
-      uint16_t  decay_ms      = 6;      // decay period
+      // decay period
+      uint16_t  decay_ms      = 6;
       /// @brief Volume held after the decay until release, 0 to 0xffff.
-      uint16_t  sustain       = 0xffff; // sustain volume
+      // sustain volume
+      uint16_t  sustain       = 0xffff;
       /// @brief Time to fall to silence after trigger_release(), in milliseconds; 0 silences the note at once.
-      uint16_t  release_ms    = 1;      // release period
+      // release period
+      uint16_t  release_ms    = 1;
       /// @brief Duty cycle of the square wave, 0 to 0xffff (0x7fff is 50%).
-      uint16_t  pulse_width   = 0x7fff; // duty cycle of square wave (default 50%)
+      // duty cycle of square wave (default 50%)
+      uint16_t  pulse_width   = 0x7fff;
       /// @brief Synthesiser state: the current noise value.
-      int16_t   noise         = 0;      // current noise value
+      // current noise value
+      int16_t   noise         = 0;
 
       /// @brief Synthesiser state: position in the waveform cycle.
-      uint32_t  waveform_offset  = 0;   // voice offset (Q8)
+      // voice offset (Q8)
+      uint32_t  waveform_offset  = 0;
 
       /// @brief Synthesiser state for the low-pass filter.
       int32_t   filter_last_sample = 0;
@@ -107,9 +117,11 @@ namespace blit {
       uint16_t  filter_cutoff_frequency = 0;
 
       /// @brief Envelope state: samples into the current phase.
-      uint32_t  adsr_frame    = 0;      // number of frames into the current ADSR phase
+      // number of frames into the current ADSR phase
+      uint32_t  adsr_frame    = 0;
       /// @brief Envelope state: sample at which the phase ends.
-      uint32_t  adsr_end_frame = 0;     // frame target at which the ADSR changes to the next phase
+      // frame target at which the ADSR changes to the next phase
+      uint32_t  adsr_end_frame = 0;
       /// @brief Envelope state: current envelope level.
       uint32_t  adsr          = 0;
       /// @brief Envelope state: level change per sample.
@@ -118,9 +130,10 @@ namespace blit {
       ADSRPhase adsr_phase    = ADSRPhase::OFF;
 
       /// @brief Read position in wave_buffer.
-      uint8_t   wave_buf_pos  = 0;      //
+      uint8_t   wave_buf_pos  = 0;
       /// @brief Samples for the WAVE waveform, refilled by wave_buffer_callback.
-      int16_t   wave_buffer[64];        // buffer for arbitrary waveforms. small as it's filled by user callback
+      // buffer for arbitrary waveforms. small as it's filled by user callback
+      int16_t   wave_buffer[64];
 
       /// @brief Free for the owner of wave_buffer_callback.
       void *user_data = nullptr;

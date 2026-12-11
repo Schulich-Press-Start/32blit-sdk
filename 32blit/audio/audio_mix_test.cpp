@@ -228,7 +228,8 @@ TEST_F(AudioMix, SilentAuxiliaryPreservesRealSynthPCMAndChannelProgression) {
   }
   ASSERT_EQ(wave_refills, 2u);
   wave_refills = 0;
-  blit::set_audio_mix_source(&cue_source); // Exhausted voice supplies zero PCM.
+  // Exhausted voice supplies zero PCM.
+  blit::set_audio_mix_source(&cue_source);
   for(const auto expected : baseline) EXPECT_EQ(pcm(), expected);
   EXPECT_EQ(sample_calls, baseline.size());
   EXPECT_EQ(playing_calls, 0u);

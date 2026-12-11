@@ -165,7 +165,8 @@ TEST_F(RenderTiming, ThirtyAndSixtyRenderTargetsKeepRealFixedUpdatesAtOneHundred
     releases += (blit::api_data.buttons.released & 1u) != 0;
   };
   updates = 0;
-  blit::tick(1); // Prime the engine's fixed-update clock.
+  // Prime the engine's fixed-update clock.
+  blit::tick(1);
   uint32_t first_time = 2;
   for(const uint16_t fps : {uint16_t(30), uint16_t(60)}) {
     ASSERT_TRUE(blit::set_render_rate(fps));

@@ -313,4 +313,5 @@ private:
 	Pen						m_historyColor;
 
 };
-}; // namespace
+// namespace
+};

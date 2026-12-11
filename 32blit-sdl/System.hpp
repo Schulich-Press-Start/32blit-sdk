@@ -68,7 +68,8 @@ class System {
 		~System();
 
 		void run();
-		bool stop(); // false if the game thread was detached
+		// false if the game thread was detached
+		bool stop();
 
 #ifndef __EMSCRIPTEN__
 		int update_thread();
@@ -93,10 +94,12 @@ class System {
 		void clear_action_keys();
 		void set_controller_buttons(uint32_t pad, int button = 0, bool state = false);
     void set_pointer(blit::Vec2 position, bool active, bool down);
-    void publish_pointer(); // called immediately before the game's Update
+    // called immediately before the game's Update
+    void publish_pointer();
 
 	private:
-		void set_button(int button, bool state); // caller holds m_input
+		// caller holds m_input
+		void set_button(int button, bool state);
 
 		SDL_Thread *t_system_timer = nullptr;
 		SDL_Thread *t_system_loop = nullptr;

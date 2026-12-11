@@ -98,12 +98,18 @@ namespace blit {
 
   /// @brief Bytes per pixel for each PixelFormat, indexed by its numeric value.
   static const uint8_t pixel_format_stride[] = {
-    3,             // RGB
-    4,             // RGBA
-    1,             // P
-    1,             // M
-    2,             // RGB565
-    2,             // BGR555
+    // RGB
+    3,
+    // RGBA
+    4,
+    // P
+    1,
+    // M
+    1,
+    // RGB565
+    2,
+    // BGR555
+    2,
   };
 
 #pragma pack(push, 1)

@@ -23,12 +23,18 @@ using namespace blit;
 
 namespace {
   const Size sizes[] = {
-    Size(160, 120),   // lores default
-    Size(320, 240),   // hires default
-    Size(480, 270),   // 16:9
-    Size(640, 480),   // larger than the dev board panel
-    Size(96, 96),     // smallest allowed
-    Size(3840, 2160), // too big for any panel we have
+    // lores default
+    Size(160, 120),
+    // hires default
+    Size(320, 240),
+    // 16:9
+    Size(480, 270),
+    // larger than the dev board panel
+    Size(640, 480),
+    // smallest allowed
+    Size(96, 96),
+    // too big for any panel we have
+    Size(3840, 2160),
   };
   constexpr int size_count = int(sizeof(sizes) / sizeof(sizes[0]));
 

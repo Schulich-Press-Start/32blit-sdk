@@ -174,7 +174,8 @@ public:
       screen.pen = foreground_colour;
       item_rect.x += item_padding_x;
       item_rect.y += item_adjust_y;
-      item_rect.h += font.spacing_y; // adjust for alignment
+      // adjust for alignment
+      item_rect.h += font.spacing_y;
       screen.text(item.label, font, item_rect, true, TextAlign::center_left);
     }
 
@@ -203,7 +204,8 @@ public:
 
       screen.pen = header_foreground;
       header_rect.x += item_padding_x;
-      header_rect.h += font.spacing_y; // adjust for alignment
+      // adjust for alignment
+      header_rect.h += font.spacing_y;
       screen.text(title, font, header_rect, true, TextAlign::center_left);
     }
 
@@ -227,11 +229,13 @@ public:
     // layout
     Rect display_rect;
     int header_h = 16, footer_h = 16;
-    int margin_y = 5; // margin between items and header
+    // margin between items and header
+    int margin_y = 5;
 
     int item_h = 9;
     int item_padding_x = 5;
-    int item_adjust_y = 1; // minimal_font y is a bit off
+    // minimal_font y is a bit off
+    int item_adjust_y = 1;
     int item_spacing = 1;
 
     const Font &font;

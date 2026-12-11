@@ -28,9 +28,12 @@ namespace {
 
   TEST(DrmSelect, ConnectorSkipsDisconnectedAndModelessOutputs) {
     const std::vector<DrmConnector> connectors = {
-      connector(false, {mode(1920, 1080)}),  // HDMI, nothing plugged in
-      connector(true, {}),                   // connected but reports no modes
-      connector(true, {mode(480, 272)}),     // the panel
+      // HDMI, nothing plugged in
+      connector(false, {mode(1920, 1080)}),
+      // connected but reports no modes
+      connector(true, {}),
+      // the panel
+      connector(true, {mode(480, 272)}),
     };
     EXPECT_EQ(choose_connector(connectors), 2);
   }
@@ -117,7 +120,8 @@ namespace {
     const PlaneRects rects = scaled_plane_rects(blit::Size(160, 120), fit_screen(blit::Size(480, 272), blit::Size(160, 120)));
     EXPECT_EQ(rects.src.x, 0u);
     EXPECT_EQ(rects.src.y, 0u);
-    EXPECT_EQ(rects.src.w, 160u << 16);  // 16.16 fixed point
+    // 16.16 fixed point
+    EXPECT_EQ(rects.src.w, 160u << 16);
     EXPECT_EQ(rects.src.h, 120u << 16);
     EXPECT_EQ(rects.dst.x, 80u);
     EXPECT_EQ(rects.dst.y, 16u);
@@ -139,8 +143,10 @@ namespace {
     const ScreenFit at2x = {2, 0, 0};
     const ScreenFit at1x = {1, 80, 16};
     EXPECT_TRUE(want_plane_scaling(ScalerMode::automatic, at2x, true));
-    EXPECT_FALSE(want_plane_scaling(ScalerMode::automatic, at2x, false));  // would blur pixel art
-    EXPECT_FALSE(want_plane_scaling(ScalerMode::automatic, at1x, true));   // nothing to scale
+    // would blur pixel art
+    EXPECT_FALSE(want_plane_scaling(ScalerMode::automatic, at2x, false));
+    // nothing to scale
+    EXPECT_FALSE(want_plane_scaling(ScalerMode::automatic, at1x, true));
   }
 
   TEST(DrmSelect, ScalerOnAndOffIgnoreScaleAndFilter) {

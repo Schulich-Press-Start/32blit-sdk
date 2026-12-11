@@ -315,6 +315,7 @@ void Profiler::display_probe_overlay(uint8_t uPage)
 		}
 	}
 }
-} // namespace
+// namespace
+}
 
 

@@ -230,7 +230,8 @@ namespace blit {
         channel.off();
         return;
       } else if(data_size[cur_audio_buf]) {
-        end_sample = audio_buf[cur_audio_buf] + data_size[cur_audio_buf]; // recovered from underrun
+        // recovered from underrun
+        end_sample = audio_buf[cur_audio_buf] + data_size[cur_audio_buf];
       } else {
         memset(channel.wave_buffer, 0, 64 * sizeof(int16_t));
         return;
@@ -250,7 +251,8 @@ namespace blit {
       cur_audio_buf++;
       cur_audio_buf %= 2;
 
-      if(data_size[cur_audio_buf] == -1) // EOF
+      // EOF
+      if(data_size[cur_audio_buf] == -1)
         current_sample = end_sample = nullptr;
       else {
         current_sample = audio_buf[cur_audio_buf];

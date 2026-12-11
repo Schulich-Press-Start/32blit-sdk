@@ -444,7 +444,8 @@ namespace blit {
 
   Pen get_pen_m(const Surface *surf, uint32_t offset) {
     auto ptr = surf->data + offset;
-    return {*ptr}; // mask is just alpha
+    // mask is just alpha
+    return {*ptr};
   }
 
   Pen get_pen_rgb565(const Surface *surf, uint32_t offset) {

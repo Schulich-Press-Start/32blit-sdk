@@ -294,7 +294,8 @@ namespace blit {
    * \param[in] points `std::vector<point>` of points describing the polygon.
    */
   void Surface::polygon(std::vector<Point> points) {
-    int32_t nodes[64]; // maximum allowed number of nodes per scanline for polygon rendering
+    // maximum allowed number of nodes per scanline for polygon rendering
+    int32_t nodes[64];
 
     int32_t miny = points[0].y, maxy = points[0].y;
 
@@ -318,7 +319,8 @@ namespace blit {
           int32_t ex = points[j].x;
           int32_t px = int32_t(sx + float(fy - sy) / float(ey - sy) * float(ex - sx));
 
-          nodes[n++] = px < clip.x ? clip.x : (px >= clip.x + clip.w ? clip.x + clip.w - 1 : px);// clamp(int32_t(sx + float(fy - sy) / float(ey - sy) * float(ex - sx)), clip.x, clip.x + clip.w);
+          // clamp(int32_t(sx + float(fy - sy) / float(ey - sy) * float(ex - sx)), clip.x, clip.x + clip.w);
+          nodes[n++] = px < clip.x ? clip.x : (px >= clip.x + clip.w ? clip.x + clip.w - 1 : px);
         }
       }
 

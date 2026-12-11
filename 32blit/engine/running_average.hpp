@@ -117,5 +117,6 @@ private:
   T         	m_average;
   bool				m_bFull;
 };
-} // namespace
+// namespace
+}
 

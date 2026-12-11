@@ -51,7 +51,8 @@ namespace blit {
       tweens.push_back(this);
 
     if(state == PAUSED) {
-      started = blit::now() - (paused - started); // Modify start time based on when tween was paused.
+      // Modify start time based on when tween was paused.
+      started = blit::now() - (paused - started);
     } else {
       this->started = blit::now();
       this->loop_count = 0;

@@ -61,7 +61,8 @@ namespace blit {
   uint32_t us_diff(uint32_t from, uint32_t to) {
     if(to >= from)
       return to - from;
-    else // wrap
+    // wrap
+    else
       return (api.get_max_us_timer() - from) + to;
   }
 

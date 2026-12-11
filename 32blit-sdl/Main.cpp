@@ -96,7 +96,8 @@ void handle_event(SDL_Event &event) {
       blit_input->handle_mouse_motion(event.motion.state, event.motion.x, event.motion.y);
 			break;
 
-		case SDL_KEYDOWN: // fall-though
+		// fall-though
+		case SDL_KEYDOWN:
 		case SDL_KEYUP:
 			if (!blit_input->handle_keyboard(event.key.keysym, event.type == SDL_KEYDOWN)) {
 #ifdef VIDEO_CAPTURE
@@ -417,7 +418,8 @@ int main(int argc, char *argv[]) {
 
 	if (running) {
 		std::cerr << "Main loop exited with error: " << SDL_GetError() << std::endl;
-		running = false; // ensure timer thread quits
+		// ensure timer thread quits
+		running = false;
 	}
 
 #ifdef VIDEO_CAPTURE

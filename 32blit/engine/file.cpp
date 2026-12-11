@@ -41,10 +41,12 @@ namespace blit {
       auto slash_pos = buf_file.first.find_last_of('/');
 
       bool match = false;
-      if(slash_pos == std::string::npos) // file in root
+      // file in root
+      if(slash_pos == std::string::npos)
         match = path.empty() || path == "/";
       else {
-        if(!path.empty() && path.back() == '/') // path has trailing slash
+        // path has trailing slash
+        if(!path.empty() && path.back() == '/')
           match = buf_file.first.substr(0, slash_pos + 1) == path;
         else
           match = buf_file.first.substr(0, slash_pos) == path;

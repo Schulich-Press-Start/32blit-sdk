@@ -94,10 +94,14 @@ namespace blit {
 
     /// @brief Index into `tiles` for a cell, following repeat_mode outside the map.
     /// @return The index, or -1 for an outside cell when repeat_mode is NONE.
-    inline int32_t offset(const Point &p) {return offset(p.x, p.y);} // __attribute__((always_inline));
-    int32_t offset(int16_t x, int16_t y); // __attribute__((always_inline));
-    uint8_t tile_at(const Point &p); // __attribute__((always_inline));
-    uint8_t transform_at(const Point &p); // __attribute__((always_inline));
+    // __attribute__((always_inline));
+    inline int32_t offset(const Point &p) {return offset(p.x, p.y);}
+    // __attribute__((always_inline));
+    int32_t offset(int16_t x, int16_t y);
+    // __attribute__((always_inline));
+    uint8_t tile_at(const Point &p);
+    // __attribute__((always_inline));
+    uint8_t transform_at(const Point &p);
 
     void draw(Surface *dest, Rect viewport, std::function<Mat3(uint8_t)> scanline_callback = nullptr);
 

@@ -255,7 +255,8 @@ static const blit::APIConst blit_api_const {
 
   ::now,
   ::blit_random,
-  nullptr, // exit
+  // exit
+  nullptr,
   ::blit_debug,
 
   ::open_file,
@@ -279,9 +280,12 @@ static const blit::APIConst blit_api_const {
   blit_decode_jpeg_buffer,
   blit_decode_jpeg_file,
 
-  nullptr, // launch
-  nullptr, // erase_game
-  nullptr, // get_type_handler_metadata
+  // launch
+  nullptr,
+  // erase_game
+  nullptr,
+  // get_type_handler_metadata
+  nullptr,
 
   ::get_launch_path,
 
@@ -289,25 +293,36 @@ static const blit::APIConst blit_api_const {
   blit_set_multiplayer_enabled,
   blit_send_message,
 
-  nullptr, // flash_to_tmp
-  nullptr, // tmp_file_closed
+  // flash_to_tmp
+  nullptr,
+  // tmp_file_closed
+  nullptr,
 
   ::get_metadata,
 
   ::set_screen_mode_format,
 
-  nullptr, // i2c_send
-  nullptr, // i2c_recieve
+  // i2c_send
+  nullptr,
+  // i2c_recieve
+  nullptr,
 
-  nullptr, // set_raw_cdc_enabled
-  nullptr, // cdc_write
-  nullptr, // cdc_read
+  // set_raw_cdc_enabled
+  nullptr,
+  // cdc_write
+  nullptr,
+  // cdc_read
+  nullptr,
 
-  nullptr, // list_installed_games
-  nullptr, // can_launch
+  // list_installed_games
+  nullptr,
+  // can_launch
+  nullptr,
 
-  nullptr, // get_screen_data
-  nullptr, // set_framebuffer
+  // get_screen_data
+  nullptr,
+  // set_framebuffer
+  nullptr,
 
   [](int64_t &unix_seconds) {
     using std::chrono::system_clock;
@@ -445,7 +460,8 @@ int System::update_thread() {
   event.type = loop_event;
 
   active_work_started_us.store(timestamp_us(std::chrono::steady_clock::now()), std::memory_order_relaxed);
-  ::init(); // Run init here because the user can make it hang.
+  // Run init here because the user can make it hang.
+  ::init();
   active_work_started_us.store(0, std::memory_order_relaxed);
 
 #ifdef BLIT_DEV_BRIDGE

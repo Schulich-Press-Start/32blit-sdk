@@ -55,25 +55,32 @@ namespace blit {
     Pen pen;
 
     PixelFormat format;
-    uint8_t pixel_stride; // unused
-    uint16_t row_stride; // unused
+    // unused
+    uint8_t pixel_stride;
+    // unused
+    uint16_t row_stride;
 
-    Surface *mask = nullptr; // unused
+    // unused
+    Surface *mask = nullptr;
     Pen *palette = nullptr;
   };
 
   enum class CanLaunchResult {
     Success = 0,
-    UnknownType,       /// no known handler for this file
-    InvalidFile,      /// file is not valid/doesn't exist
-    IncompatibleBlit, /// file is incompatible with this device
+    /// no known handler for this file
+    UnknownType,
+    /// file is not valid/doesn't exist
+    InvalidFile,
+    /// file is incompatible with this device
+    IncompatibleBlit,
   };
 
   struct APIConst {
     uint16_t version_major;
     uint16_t version_minor;
 
-    COMPAT_PAD(uint8_t, pad, 48); // was data
+    // was data
+    COMPAT_PAD(uint8_t, pad, 48);
 
     AudioChannel *channels;
 
@@ -121,21 +128,24 @@ namespace blit {
     bool (*is_multiplayer_connected)();
     void (*set_multiplayer_enabled)(bool enabled);
     void (*send_message)(const uint8_t *data, uint16_t len);
-    COMPAT_PAD(uintptr_t, pad2, 1); // was message_recieved
+    // was message_recieved
+    COMPAT_PAD(uintptr_t, pad2, 1);
 
     const uint8_t *(*flash_to_tmp)(const std::string &filename, uint32_t &size);
     void (*tmp_file_closed)(const uint8_t *ptr);
 
     GameMetadata (*get_metadata)();
 
-    COMPAT_PAD(uint8_t, pad3, 1); // was data
+    // was data
+    COMPAT_PAD(uint8_t, pad3, 1);
 
     bool (*set_screen_mode_format)(ScreenMode new_mode, SurfaceTemplate &new_surf_template);
 
     // raw i2c access
     bool (*i2c_send)(uint8_t address, uint8_t reg, const uint8_t *data, uint16_t len);
     bool (*i2c_receive)(uint8_t address, uint8_t reg, uint8_t *data, uint16_t len);
-    COMPAT_PAD(uintptr_t, pad4, 1); // was i2c_completed
+    // was i2c_completed
+    COMPAT_PAD(uintptr_t, pad4, 1);
 
     // raw cdc
     bool (*set_raw_cdc_enabled)(bool enabled);
@@ -149,8 +159,10 @@ namespace blit {
     CanLaunchResult (*can_launch)(const char *path);
 
     // low level framebuffer
-    uint8_t *(*get_screen_data)(); // used to get current screen.data before render if firmware does page-flipping
-    void (*set_framebuffer)(uint8_t *data, uint32_t max_size, Size max_bounds); // pass framebuffer over if allocated on the "user" side of the API
+    // used to get current screen.data before render if firmware does page-flipping
+    uint8_t *(*get_screen_data)();
+    // pass framebuffer over if allocated on the "user" side of the API
+    void (*set_framebuffer)(uint8_t *data, uint32_t max_size, Size max_bounds);
 
     // optional wall clock (API 0.3); leave output unchanged on failure
     bool (*get_wall_clock)(int64_t &unix_seconds);
@@ -170,7 +182,8 @@ namespace blit {
     COMPAT_PAD(uintptr_t, pad2, 32);
 
     // multiplayer
-    void (*message_received)(const uint8_t *data, uint16_t len); // set by user
+    // set by user
+    void (*message_received)(const uint8_t *data, uint16_t len);
 
     COMPAT_PAD(uintptr_t, pad3, 3);
 
@@ -179,7 +192,8 @@ namespace blit {
     COMPAT_PAD(uintptr_t, pad4, 3);
 
     // raw i2c access
-    void (*i2c_completed)(uint8_t address, uint8_t reg, const uint8_t *data, uint16_t len); // callback when done
+    // callback when done
+    void (*i2c_completed)(uint8_t address, uint8_t reg, const uint8_t *data, uint16_t len);
 
     COMPAT_PAD(uintptr_t, pad5, 7);
   };
