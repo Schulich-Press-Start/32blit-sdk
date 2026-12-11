@@ -13,7 +13,8 @@ namespace sdk {
   struct ModelImportDiagnostic {
     /// @brief Source or output file the message is about.
     std::filesystem::path file;
-    size_t line = 0; ///< 1-based source line; zero identifies a filesystem/descriptor diagnostic.
+    /// @brief 1-based source line; zero identifies a filesystem/descriptor diagnostic.
+    size_t line = 0;
     /// @brief Human-readable explanation.
     std::string message;
   };
@@ -26,7 +27,8 @@ namespace sdk {
     std::string mesh_path;
     /// @brief Project-relative signed sidecar that records the import for reimport_model().
     std::string provenance_path;
-    std::vector<std::string> related_files; ///< Project-relative materials, textures and editable sources.
+    /// @brief Project-relative materials, textures and editable sources.
+    std::vector<std::string> related_files;
     /// @brief Errors on failure, plus warnings such as skipped skins or animation.
     std::vector<ModelImportDiagnostic> diagnostics;
     /// @brief Same as success.
@@ -35,8 +37,10 @@ namespace sdk {
 
   /// @brief Points in an import transaction where ModelImportOptions::checkpoint is called.
   enum class ModelImportCheckpoint {
-    ParentsPinned, ///< Every destination parent directory is pinned; nothing is published yet.
-    FilePublished  ///< One output file was just published.
+    /// @brief Every destination parent directory is pinned; nothing is published yet.
+    ParentsPinned,
+    /// @brief One output file was just published.
+    FilePublished
   };
   /// @brief Settings for import_model() and reimport_model().
   struct ModelImportOptions {
@@ -63,7 +67,9 @@ namespace sdk {
   /// @brief Host-only static model import into native mesh, material and texture files.
   /// The format follows the source extension: Wavefront OBJ/MTL, glTF 2.0 (.gltf/.glb)
   /// or FBX. Skins, morph targets and animation are skipped with a diagnostic each.
-  /// No files are replaced on first import.
+  /// No files are replaced on first import. The signed sidecar never records a host path:
+  /// a source inside the project is stored project-relative, and one outside it by file
+  /// name only, with "original_source_external" set.
   /// @param source_model OBJ, glTF, GLB or FBX file; every dependency must live beside or below it.
   /// @param project_root Existing project directory.
   /// @param mesh_path Project-relative .mesh.json output of at most 63 UTF-8 bytes;
@@ -81,10 +87,13 @@ namespace sdk {
   /// their ownership claims. Losing the external private key has the same rule;
   /// the key is never stored/shipped in a project.
   /// Edited local snapshots take precedence; overrides cannot discard those edits.
+  /// Without an override, a source recorded inside the project is read again; an
+  /// external one (recorded by name only) is rebuilt from its project snapshot, with a
+  /// diagnostic that says so. Pass source_model to pick up edits made outside the project.
   /// Externally changed generated outputs are refused.
   /// @param project_root Existing project directory.
   /// @param mesh_path Previously imported .mesh.json path.
-  /// @param source_model Optional replacement source; empty reuses the recorded one.
+  /// @param source_model Optional replacement source; empty reuses the recorded project source or snapshot.
   /// @param options Ownership-state location and test checkpoints.
   /// @return Published paths on success; diagnostics either way.
   ModelImportResult reimport_model(const std::filesystem::path &project_root,

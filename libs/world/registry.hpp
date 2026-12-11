@@ -247,7 +247,17 @@ namespace sdk {
     const FieldInfo *fields;
     /// @brief Number of entries in fields.
     uint8_t field_count;
+    /// @brief True for the SDK's own components: those declared directly in namespace sdk.
+    /// The editor back-fills these into older project registries, so adding a built-in
+    /// needs only its SDK_COMPONENT line.
+    bool builtin = false;
   };
+
+  /// @cond INTERNAL
+  // Found only by argument-dependent lookup, so it matches types declared directly in
+  // namespace sdk and not types in a game that has `using namespace sdk`.
+  template<class T> constexpr bool sdk_builtin_component(const T *, int) { return true; }
+  /// @endcond
 
   /// @brief Buffer capacity sufficient for a formatted field value and its terminator.
   constexpr int max_value_text = path_field_size;
@@ -348,12 +358,19 @@ namespace sdk {
 
     template<class T> inline const ComponentInfo *registered_component = nullptr;
 
+    /// @brief Fallback found by ordinary lookup: a component outside namespace sdk is not built-in.
+    template<class T> constexpr bool sdk_builtin_component(const T *, long) { return false; }
+    /// @brief Whether T is one of the SDK's built-in components (declared directly in namespace sdk).
+    template<class T> constexpr bool builtin_component_type() {
+      return sdk_builtin_component(static_cast<const T *>(nullptr), 0);
+    }
+
     /// @brief Adds one component to the registry when its program starts.
     struct ComponentRegistrar {
       ComponentInfo info;
       /// @brief Register `info` at static-initialisation time and publish it through type_info.
-    ComponentRegistrar(const char *name, uint16_t size,
-                         const FieldInfo *fields, uint8_t field_count, const ComponentInfo *&type_info);
+      ComponentRegistrar(const char *name, uint16_t size, const FieldInfo *fields, uint8_t field_count,
+                         bool builtin, const ComponentInfo *&type_info);
     };
   }
 
@@ -419,5 +436,6 @@ namespace sdk {
   static const ::sdk::detail::ComponentRegistrar sdk_registrar_##T {                           \
     #T, sizeof(T), sdk_fields_##T,                                                             \
     static_cast<uint8_t>(sizeof(sdk_fields_##T) / sizeof(::sdk::FieldInfo)),                     \
+    ::sdk::detail::builtin_component_type<T>(),                                                \
     ::sdk::detail::registered_component<T>                                                     \
   }

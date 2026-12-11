@@ -596,7 +596,7 @@ class Checker:
                              f"{name} lists fields the source no longer has: {', '.join(extra)}")
                 if missing:
                     self.add("warning", "registry", path, 0,
-                             f"{name} lacks fields from SDK_COMPONENT: {', '.join(missing)} (the editor back-fills some "
+                             f"{name} lacks fields from SDK_COMPONENT: {', '.join(missing)} (the editor back-fills SDK "
                              f"built-ins when it loads, never a game's own components)")
                 stale = stale or bool(extra or missing)
             folder = posixpath.dirname(path)

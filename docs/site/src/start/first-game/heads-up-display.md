@@ -73,15 +73,22 @@ void on_play_pressed() {
 }
 ```
 
+The HUD writes the score into text with `std::snprintf`, from the standard header `<cstdio>`. Add it below the other `#include` lines at the top of `game.cpp`:
+
+```cpp chain=first-game
+#include <cstdio>
+```
+
 Then add the function that draws the HUD, also above `init()`:
 
 ```cpp chain=first-game
 // Draw the coin count at the top of the screen, and GAME OVER above the menu after a round.
 void draw_hud() {
+  char text[32];
   blit::screen.pen = blit::Pen(0, 0, 0, 160);
   blit::screen.rectangle(blit::Rect(0, 0, 320, 14));
   blit::screen.pen = blit::Pen(255, 255, 255);
-  std::string text = "Coins: " + std::to_string(score);
+  std::snprintf(text, sizeof(text), "Coins: %d", score);
   blit::screen.text(text, blit::minimal_font, blit::Point(6, 4));
   if(round_over) {
     blit::screen.pen = blit::Pen(255, 96, 96);
@@ -90,7 +97,7 @@ void draw_hud() {
 }
 ```
 
-The first two lines draw a half-transparent black bar (the fourth `Pen` value is the opacity), so the white text stays readable over the stone wall. `blit::screen.text` draws text in screen pixels; the score is drawn by code because the labels of a UI layout are fixed text.
+The first two lines after `text` draw a half-transparent black bar (the fourth `Pen` value is the opacity), so the white text stays readable over the stone wall. `std::snprintf` writes `Coins: ` and the score into the 32-character `text` array, which lives on the stack, so drawing the HUD allocates no memory each frame. `blit::screen.text` draws text in screen pixels; the score is drawn by code because the labels of a UI layout are fixed text.
 
 Replace `init()`. It no longer starts a round, because the menu does that now:
 

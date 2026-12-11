@@ -53,23 +53,17 @@ inline uint16_t read_scene_metadata(nlohmann::json &registry, SceneMetadataTypes
     if(!registry.is_object() || registry.at("version") != 1) throw std::runtime_error("Unsupported component registry version.");
     auto &components = registry.at("components");
     if(!components.is_object() || components.size() > types.size()) throw std::runtime_error("Invalid component registry.");
-    for(const char *name : {"Camera2D", "ScreenUi", "Vfx2D", "ParticleEmitter2D", "Door", "Transform3D", "Parent3D", "Sprite3D", "Ui3D", "MeshRenderer3D", "Camera3D", "Light3D", "Motion3D",
-                            "RigidBody3D", "Collider3D", "Velocity3D", "Joint3D", "Rope3D", "BuoyancyZone3D"}) {
-        if(components.contains(name)) continue;
-        if(const auto *native = sdk::find_component(name)) {
+    // Every native built-in reaches older registries: a missing one is added whole and an existing one gains the
+    // fields it lacks, without requiring each 2D project's custom exporter to compile the complete 3D runtime first.
+    for(uint16_t id = 0; id < sdk::component_count(); ++id) {
+        const auto *native = sdk::component_by_id(id);
+        if(!native->builtin) continue;
+        auto component = components.find(native->name);
+        if(component == components.end()) {
             if(components.size() == types.size()) throw std::runtime_error("Component registry is full; cannot add built-ins.");
-            auto values = nlohmann::json::object();
-            for(uint8_t i = 0; i < native->field_count; ++i)
-                values[native->fields[i].name] = sdk::field_type_name(native->fields[i].type);
-            components[name] = std::move(values);
+            component = components.emplace(native->name, nlohmann::json::object()).first;
         }
-    }
-    // Native built-ins gain optional fields without requiring each 2D project's
-    // custom exporter to compile the complete 3D runtime first.
-    for(const char *name : {"BoxCollider2D", "Sprite", "MeshRenderer3D", "Light3D", "Sprite3D"}) {
-        auto component = components.find(name);
-        const auto *native = sdk::find_component(name);
-        if(component == components.end() || !component->is_object() || !native) continue;
+        if(!component->is_object()) continue;
         for(uint8_t i = 0; i < native->field_count; ++i) {
             const auto &field = native->fields[i];
             if(!component->contains(field.name)) (*component)[field.name] = sdk::field_type_name(field.type);

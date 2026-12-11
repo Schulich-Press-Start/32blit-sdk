@@ -187,6 +187,23 @@ namespace {
     catch(const std::runtime_error &) { rejected = true; }
     CHECK(rejected);
   }
+
+  // The back-fill comes from the SDK registry itself, so a built-in can never be left out of it.
+  void every_registered_builtin_and_field_reaches_an_old_registry() {
+    Metadata metadata({{"version", 1}, {"components", {{"Camera3D", {{"fov", "float"}}}, {"RenderPolicy", {{"mode", "uint32"}}}}}});
+    CHECK(sdk::find_component("Camera3D") && sdk::find_component("Transform2D"));
+    for(uint16_t id = 0; id < sdk::component_count(); ++id) {
+      const auto *native = sdk::component_by_id(id);
+      if(!native->builtin) continue;
+      const auto &type = metadata.type(native->name);
+      CHECK(type.field_count == native->field_count);
+      for(uint8_t i = 0; i < native->field_count; ++i)
+        CHECK(field(type, native->fields[i].name).type == native->fields[i].type);
+    }
+    CHECK(field(metadata.type("Camera3D"), "near_plane").type == sdk::FieldType::Float);
+    CHECK(field(metadata.type("Name"), "value").type == sdk::FieldType::String);
+    CHECK(metadata.type("RenderPolicy").field_count == 1);
+  }
 }
 
 int main() {
@@ -194,6 +211,7 @@ int main() {
   imported_choice_labels_own_storage_and_history_keeps_numeric_values();
   imported_builtin_choices_override_only_the_named_field();
   malformed_choice_metadata_is_rejected_without_coercion();
+  every_registered_builtin_and_field_reaches_an_old_registry();
   std::puts("Scene metadata named choices and numeric persistence tests passed");
   return EXIT_SUCCESS;
 }

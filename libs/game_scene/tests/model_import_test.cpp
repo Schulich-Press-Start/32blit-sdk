@@ -164,6 +164,21 @@ namespace {
     Json provenance() { return Json::parse(read(root/fs::u8path(std::string(mesh)+".import.json"))); }
   };
 
+  // Every string value in a record, so a test can inspect each recorded path.
+  void string_values(const Json &value,std::vector<std::string> &out) {
+    if(value.is_string()) out.push_back(value.get<std::string>());
+    else if(value.is_structured()) for(const auto &child : value) string_values(child,out);
+  }
+  void expect_no_host_paths(const Json &record,const fs::path &workspace) {
+    std::vector<std::string> values;
+    string_values(record,values);
+    for(const auto &value : values) {
+      EXPECT_FALSE(fs::u8path(value).has_root_path()) << value;
+      EXPECT_EQ(value.find('\\'),std::string::npos) << value;
+      EXPECT_EQ(value.find(workspace.filename().u8string()),std::string::npos) << value;
+    }
+  }
+
   // Little-endian float bytes for glTF buffers.
   std::string floats(std::initializer_list<float> values) {
     std::string bytes(values.size()*sizeof(float),'\0');
@@ -263,7 +278,7 @@ TEST_F(ObjImportBoundary, SmoothingNormalCrossesUvSeamsButOffKeepsHardEdges) {
   }
   EXPECT_EQ(at_origin,2u);
   put(source/"model.obj",geometry+"s off\nf 1/1 2/2 3/3\nf 1/4 4/3 2/2\n");
-  const auto changed=again();
+  const auto changed=again(source/"model.obj");
   ASSERT_TRUE(changed) << explanation(changed);
   descriptor=Json::parse(read(root/mesh));
   at_origin=0;
@@ -302,7 +317,7 @@ TEST_F(ObjImportBoundary, ReimportChangesOwnedFilesRetiresRemovedMaterialAndPres
   put(root/unrelated,"user-authored bytes");
   put(source/"model.mtl","newmtl paint\nKd 1 0 0\nmap_Kd paint.png\n");
   put(source/"model.obj",read(source/"model.obj")+"o second\ng retained\nf -3/-3 -2/-2 -1/-1\n");
-  const auto changed=again();
+  const auto changed=again(source/"model.obj");
   ASSERT_TRUE(changed) << explanation(changed);
   EXPECT_FALSE(fs::exists(root/fs::u8path(removed)));
   EXPECT_EQ(read(root/unrelated),"user-authored bytes");
@@ -345,7 +360,7 @@ TEST_F(ObjImportBoundary, DecoderRejectsAlphaNonPotAndCorruptTexturesBeforePubli
   ASSERT_TRUE(first());
   const auto before=snapshot(root);
   put(source/"paint.png",png(2,2,0));
-  EXPECT_FALSE(again());
+  EXPECT_FALSE(again(source/"model.obj"));
   EXPECT_EQ(snapshot(root),before);
 }
 
@@ -403,6 +418,60 @@ TEST_F(ObjImportBoundary, ProjectLocalOriginalSourceSurvivesProjectRelocation) {
   for(const auto &vertex : descriptor["vertices"]) updated=updated || vertex[0]==5;
   EXPECT_TRUE(updated);
   EXPECT_EQ(provenance()["source_mode"],"original");
+}
+
+TEST_F(ObjImportBoundary, ProvenanceRecordsNoHostPathsForExternalOrProjectSources) {
+  textured();
+  const auto imported=first();
+  ASSERT_TRUE(imported) << explanation(imported);
+  const auto external=provenance();
+  EXPECT_EQ(external["original_source"],"model.obj");
+  EXPECT_EQ(external["original_source_external"],true);
+  EXPECT_EQ(external["original_source_project"],"");
+  expect_no_host_paths(external,workspace);
+  put(root/"sources"/"model.obj",triangle());
+  const auto local=sdk::import_model(root/"sources"/"model.obj",root,"assets/inside.mesh.json",options);
+  ASSERT_TRUE(local) << explanation(local);
+  const auto inside=Json::parse(read(root/"assets"/"inside.mesh.json.import.json"));
+  EXPECT_EQ(inside["original_source"],"sources/model.obj");
+  EXPECT_EQ(inside["original_source_external"],false);
+  expect_no_host_paths(inside,workspace);
+}
+
+TEST_F(ObjImportBoundary, ExternalSourceReimportRebuildsFromSnapshotAndSaysSo) {
+  put(source/"model.obj",triangle());
+  ASSERT_TRUE(first());
+  const auto imported=read(root/mesh);
+  put(source/"model.obj",triangle(4));
+  const auto rebuilt=again();
+  ASSERT_TRUE(rebuilt) << explanation(rebuilt);
+  EXPECT_EQ(read(root/mesh),imported);
+  EXPECT_NE(explanation(rebuilt).find("only its name (model.obj)"),std::string::npos) << explanation(rebuilt);
+  const auto updated=again(source/"model.obj");
+  ASSERT_TRUE(updated) << explanation(updated);
+  EXPECT_NE(read(root/mesh),imported);
+  expect_no_host_paths(provenance(),workspace);
+}
+
+TEST_F(ObjImportBoundary, OlderRecordWithAbsoluteSourceStillReimportsAndIsRewrittenPortable) {
+  put(source/"model.obj",triangle());
+  ASSERT_TRUE(first());
+  auto legacy=provenance();
+  legacy.erase("authentication");
+  legacy.erase("original_source_external");
+  legacy["original_source"]=fs::canonical(source/"model.obj").u8string();
+  for(auto &entry : legacy["sources"]) entry.erase("external");
+  legacy["authentication"]=hmac256(read(options.trusted_state_directory/"ownership.key"),legacy.dump());
+  put(root/fs::u8path(std::string(mesh)+".import.json"),legacy.dump(2));
+  put(source/"model.obj",triangle(6));
+  const auto changed=again();
+  ASSERT_TRUE(changed) << explanation(changed);
+  const auto descriptor=Json::parse(read(root/mesh));
+  bool updated=false;
+  for(const auto &vertex : descriptor["vertices"]) updated=updated || vertex[0]==6;
+  EXPECT_TRUE(updated);
+  EXPECT_EQ(provenance()["original_source"],"model.obj");
+  expect_no_host_paths(provenance(),workspace);
 }
 
 TEST_F(ObjImportBoundary, UnsupportedGeometryAndUnsafeDependenciesFailWithSourceLine) {
@@ -476,7 +545,7 @@ TEST_F(ObjImportBoundary, LockedFinalProvenanceRollsBackAlreadyReplacedDependenc
   const HANDLE locked=CreateFileW(sidecar.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
   ASSERT_NE(locked,INVALID_HANDLE_VALUE);
   struct Close { HANDLE file; ~Close(){CloseHandle(file);} } close{locked};
-  const auto rejected=again();
+  const auto rejected=again(source/"model.obj");
   EXPECT_FALSE(rejected);
   EXPECT_EQ(snapshot(root),before) << explanation(rejected);
 }
@@ -673,7 +742,7 @@ TEST_F(ObjImportBoundary, ConcurrentEditDuringRollbackKeepsAuthoredOutputAndReco
     // A real late provenance hash mismatch forces rollback, not a mocked error.
     edit_live(sidecar,read(sidecar)+" ");
   };
-  const auto rejected=again();
+  const auto rejected=again(source/"model.obj");
   EXPECT_TRUE(changed);
   EXPECT_FALSE(rejected);
   EXPECT_EQ(read(root/mesh),"concurrent authored output");

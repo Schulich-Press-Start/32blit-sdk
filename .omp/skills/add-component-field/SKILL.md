@@ -21,7 +21,7 @@ description: Add or change a field on an ECS component end to end in 32blit-sdk 
 3. **Use it at runtime.** Read it with `world.get<T>(entity)` at the point that needs it. Don't cache the pointer across reloads.
 4. **Editor.**
    - The inspector shows reflected fields automatically: numbers through `numeric_edit`, enums as choices, `Entity` through the shared entity picker.
-   - A built-in component must also be listed in `editor/scene_metadata.hpp` `read_scene_metadata` (the two lists of names). Without that, projects with an older `registry.json` don't get the field.
+   - A built-in component (one declared in namespace `sdk`) needs no editor list: `read_scene_metadata` in `editor/scene_metadata.hpp` back-fills every registered built-in and its fields into an older `registry.json`. A game's own components are never back-filled, so their registry must be regenerated.
    - A field that needs a special widget (like the mask checkboxes) goes in `editor/scene_preview.cpp`. Build it from the shared controls in `docs/runbooks/editor-building-blocks.md`, and commit it as one undo step.
 5. **Regenerate `registry.json`** for every tracked project that uses the component. For a built-in, that's every project.
    ```sh

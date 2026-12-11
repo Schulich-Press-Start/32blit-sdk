@@ -192,8 +192,8 @@ namespace sdk {
 
     ComponentRegistrar::ComponentRegistrar(const char *name, uint16_t size,
                                            const FieldInfo *fields, uint8_t field_count,
-                                           const ComponentInfo *&type_info)
-      : info{name, registry_count, size, fields, field_count} {
+                                           bool builtin, const ComponentInfo *&type_info)
+      : info{name, registry_count, size, fields, field_count, builtin} {
 
       if(registry_count == max_components)
         return;  // over the limit: reported by find_component failing, not by crashing here

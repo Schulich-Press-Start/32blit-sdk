@@ -1,8 +1,9 @@
 {
-  "authentication": "a61a60e8475e1fdd8021ada00db79d1b2a9aebca87836965576b24d2def882b7",
+  "authentication": "e0929c68487338f63b2af29b25fa8a934974a259e5031abe6f12eee5d7d14542",
   "importer": "sdk-static-obj",
   "mesh": "assets/mesh/pavilion.mesh.json",
-  "original_source": "C:\\Users\\johnuzoka\\Documents\\SPS\\32blit-sdk\\examples\\three-d-workshop\\sources\\pavilion.obj",
+  "original_source": "sources/pavilion.obj",
+  "original_source_external": false,
   "original_source_project": "sources/pavilion.obj",
   "owned": [
     {
@@ -34,17 +35,20 @@
   "source_snapshot": "sources/obj/i62078cb49dd142a7/pavilion.obj",
   "sources": [
     {
-      "original": "C:\\Users\\johnuzoka\\Documents\\SPS\\32blit-sdk\\examples\\three-d-workshop\\sources\\checker.png",
+      "external": false,
+      "original": "sources/checker.png",
       "sha256": "91624d3ac9948ef6f73ee1e32ae5f9b4fa77302785c56de66bfcd89f98fb921e",
       "snapshot": "sources/obj/i62078cb49dd142a7/checker.png"
     },
     {
-      "original": "C:\\Users\\johnuzoka\\Documents\\SPS\\32blit-sdk\\examples\\three-d-workshop\\sources\\pavilion.mtl",
+      "external": false,
+      "original": "sources/pavilion.mtl",
       "sha256": "95dfd6f96ec9d9cce97c981c87dca8e3ce3839100439caf836c5484aaf7059d5",
       "snapshot": "sources/obj/i62078cb49dd142a7/pavilion.mtl"
     },
     {
-      "original": "C:\\Users\\johnuzoka\\Documents\\SPS\\32blit-sdk\\examples\\three-d-workshop\\sources\\pavilion.obj",
+      "external": false,
+      "original": "sources/pavilion.obj",
       "sha256": "8e8c993fc37570a03ee86d287ff7945ddcbee12d7af1857f72370e6070789794",
       "snapshot": "sources/obj/i62078cb49dd142a7/pavilion.obj"
     }

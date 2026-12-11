@@ -134,6 +134,13 @@ namespace sdk {
       if(fs::exists(status) && !fs::is_regular_file(status)) fail(path, 0, "Expected a regular file, not a directory or link.");
       return path;
     }
+    // Provenance is committed with the project, so it never records a host path:
+    // a source inside the project is named by its project-relative path, and one
+    // outside it only by its path below the model's own folder.
+    std::string portable_source(const fs::path &root,const fs::path &package,const fs::path &canonical) {
+      if(path_inside(root,canonical)) return canonical.lexically_relative(root).generic_u8string();
+      return canonical.lexically_relative(package).generic_u8string();
+    }
 
     // SHA-256 detects edited output bytes. Ownership requires a separately keyed
     // HMAC over the canonical provenance, not a project-controlled checksum.
@@ -768,7 +775,7 @@ namespace sdk {
 
     // The one native writer: every reader's SourceMesh becomes the mesh, its
     // materials and copied textures here.
-    Built build(const fs::path &input,const std::string &mesh,const std::string &asset_dir,const std::string &source_dir) {
+    Built build(const fs::path &input,const fs::path &root,const std::string &mesh,const std::string &asset_dir,const std::string &source_dir) {
       SourceFiles files(input);
       auto source=read_source(files);
       const auto &model=files.model();
@@ -890,7 +897,8 @@ namespace sdk {
         const auto relative=file.lexically_relative(files.root()).generic_u8string();
         const auto snapshot=source_dir+"/"+relative;
         result.snapshots.emplace(snapshot,bytes);
-        result.sources.push_back({{"original",file.u8string()},{"snapshot",snapshot},{"sha256",hash_bytes(*bytes)}});
+        result.sources.push_back({{"original",portable_source(root,files.root(),file)},{"external",!path_inside(root,file)},
+                                  {"snapshot",snapshot},{"sha256",hash_bytes(*bytes)}});
         if(file==model) result.snapshot_model=snapshot;
       }
       return result;
@@ -1062,7 +1070,7 @@ namespace sdk {
         std::map<std::string,std::string> originals,snapshot_originals;
         std::string provenance_original;
         Json previous;
-        std::string key;
+        std::string key,external_note;
         fs::path input=requested_source;
         if(reimport) {
           const auto sidecar=project.file(provenance_path,false,false);
@@ -1103,17 +1111,30 @@ namespace sdk {
           const auto snapshot=previous.at("source_snapshot").get<std::string>();
           if(snapshot.compare(0,source_dir.size()+1,source_dir+"/")!=0) fail(provenance_file,0,"Invalid model source snapshot path.");
           const auto local=project_file(root,snapshot);
+          // Only a project-relative source can be found again. An external source is
+          // recorded by file name alone, so it is rebuilt from its project snapshot;
+          // records written before that still hold an absolute path and keep using it.
           const auto original_project=previous.value("original_source_project",std::string{});
-          const auto original=original_project.empty()?fs::u8path(previous.at("original_source").get<std::string>()):project_file(root,original_project);
-          if(input.empty()) input=edited_snapshot || previous.value("source_mode",std::string{})=="snapshot" || !fs::is_regular_file(original)?local:original;
+          const auto recorded=fs::u8path(previous.value("original_source",std::string{}));
+          fs::path original;
+          if(!original_project.empty()) original=project_file(root,original_project);
+          else if(recorded.is_absolute()) original=recorded;
+          if(input.empty()) {
+            if(edited_snapshot || previous.value("source_mode",std::string{})=="snapshot" || original.empty() || !fs::is_regular_file(original)) input=local;
+            else input=original;
+            if(original.empty())
+              external_note="The original model is outside the project, so only its name ("+recorded.filename().u8string()+
+                ") is recorded; it was rebuilt from the project copy "+snapshot+". Replace that copy, or reimport with the changed source, to pick up outside edits.";
+          }
           else if(edited_snapshot && fs::weakly_canonical(input)!=fs::weakly_canonical(local))
             fail(local,0,"Local source snapshots were edited. Reimport them without an override, or preserve/revert those edits before replacing the source.");
         } else if(project.file(provenance_path,false,false)) fail(provenance_file,0,"Import provenance already exists; reimport or choose a different output path.");
         diagnostic_file=input;
         if(input.empty()) fail(input,0,"Choose a model source file.");
         if(!is_model_import_source(input)) fail(input,0,"Source must be a static .obj, .gltf, .glb or .fbx model.");
-        auto built=build(input,mesh,asset_dir,source_dir);
+        auto built=build(input,root,mesh,asset_dir,source_dir);
         result.diagnostics=std::move(built.diagnostics);
+        if(!external_note.empty()) result.diagnostics.push_back({provenance_file,0,external_note});
         for(const auto &entry : built.generated) output_namespace(entry.first,root);
         for(const auto &entry : built.snapshots) output_namespace(entry.first,root);
         if(key.empty()) key=ownership_key(project,options,true);
@@ -1121,16 +1142,21 @@ namespace sdk {
         const auto staged_root=staging.directory/"new";
         for(const auto &[path,bytes] : built.generated) staging.tree->write("new/"+path,*bytes);
         const auto canonical_source=fs::canonical(input);
+        const bool external=!path_inside(root,canonical_source);
         Json provenance={{"version",2},{"importer","sdk-static-obj"},{"mesh",mesh},
-                         {"original_source",canonical_source.u8string()},{"source_snapshot",built.snapshot_model},
+                         {"original_source",portable_source(root,canonical_source.parent_path(),canonical_source)},
+                         {"original_source_external",external},{"source_snapshot",built.snapshot_model},
                          {"sources",built.sources},{"owned",Json::array()}};
-        provenance["original_source_project"]=path_inside(root,canonical_source)?canonical_source.lexically_relative(root).generic_u8string():std::string{};
+        provenance["original_source_project"]=external?std::string{}:canonical_source.lexically_relative(root).generic_u8string();
         provenance["source_mode"]=path_inside(root/fs::u8path(source_dir),canonical_source)?"snapshot":"original";
         // Keep the external origin when intentionally rebuilding editable local
         // snapshots, so an unchanged snapshot still has its original provenance.
+        // An older record's absolute origin is reduced to its file name.
         if(reimport && path_inside(root/fs::u8path(source_dir),canonical_source)) {
-          provenance["original_source"]=previous.at("original_source");
-          provenance["original_source_project"]=previous.value("original_source_project",std::string{});
+          const auto project_origin=previous.value("original_source_project",std::string{});
+          provenance["original_source"]=project_origin.empty()?fs::u8path(previous.value("original_source",std::string{})).filename().u8string():project_origin;
+          provenance["original_source_project"]=project_origin;
+          provenance["original_source_external"]=project_origin.empty();
         }
         std::vector<Publication> operations;
         for(const auto &[path,bytes] : built.generated) {
@@ -1147,7 +1173,7 @@ namespace sdk {
           const auto existing=project.file(path,false,false);
           if(reimport && existing) {
             const auto authored=std::find_if(built.sources.begin(),built.sources.end(),[&](const Json &entry) {
-              return entry.at("snapshot")==path && fs::u8path(entry.at("original").get<std::string>())==fs::canonical(destination);
+              return entry.at("snapshot")==path && !entry.at("external").get<bool>() && entry.at("original")==path;
             });
             if(authored!=built.sources.end()) {
               if(hash_bytes(existing->read())!=hash_bytes(*bytes)) fail(destination,0,"Authored source changed while importing; retry after completing edits.");

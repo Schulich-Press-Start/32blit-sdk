@@ -145,13 +145,14 @@ Replace `draw_hud()` so that it also shows the best score, in the top-right corn
 ```cpp chain=first-game
 // Draw the coin count and the best score at the top, and GAME OVER above the menu after a round.
 void draw_hud() {
+  char text[32];
   blit::screen.pen = blit::Pen(0, 0, 0, 160);
   blit::screen.rectangle(blit::Rect(0, 0, 320, 14));
   blit::screen.pen = blit::Pen(255, 255, 255);
-  std::string text = "Coins: " + std::to_string(score);
+  std::snprintf(text, sizeof(text), "Coins: %d", score);
   blit::screen.text(text, blit::minimal_font, blit::Point(6, 4));
-  std::string best = "Best: " + std::to_string(best_score);
-  blit::screen.text(best, blit::minimal_font, blit::Point(314, 4), true, blit::TextAlign::top_right);
+  std::snprintf(text, sizeof(text), "Best: %d", best_score);
+  blit::screen.text(text, blit::minimal_font, blit::Point(314, 4), true, blit::TextAlign::top_right);
   if(round_over) {
     blit::screen.pen = blit::Pen(255, 96, 96);
     blit::screen.text("GAME OVER", blit::outline_font, blit::Point(160, 44), true, blit::TextAlign::center_center);

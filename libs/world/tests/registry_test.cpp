@@ -38,6 +38,26 @@ namespace {
 
 }
 
+// Game code often has `using namespace sdk;`; its components are still not built-ins.
+namespace game_code {
+  using namespace sdk;
+  struct Score { int32_t points; };
+  SDK_COMPONENT(Score, points);
+}
+
+TEST(Registry, OnlyComponentsDeclaredInNamespaceSdkAreBuiltIn) {
+  for(const char *name : {"Name", "Transform2D", "BoxCollider2D", "Sprite", "Camera2D", "Door"}) {
+    const auto *component = sdk::find_component(name);
+    ASSERT_NE(component, nullptr) << name;
+    EXPECT_TRUE(component->builtin) << name;
+  }
+  for(const char *name : {"Health", "DrawSettings", "Score"}) {
+    const auto *component = sdk::find_component(name);
+    ASSERT_NE(component, nullptr) << name;
+    EXPECT_FALSE(component->builtin) << name;
+  }
+}
+
 TEST(Registry, UnknownNameIsNotFound) {
   EXPECT_EQ(sdk::find_component("Nonexistent"), nullptr);
   EXPECT_EQ(sdk::find_component(nullptr), nullptr);
