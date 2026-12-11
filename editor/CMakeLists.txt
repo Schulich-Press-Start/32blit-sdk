@@ -132,7 +132,7 @@ target_include_directories(${editor_target} PRIVATE ${imgui_SOURCE_DIR} ${stb_SO
 target_link_libraries(${editor_target} PRIVATE BlitWorld nlohmann_json::nlohmann_json)
 
 if(EMSCRIPTEN)
-  target_sources(${editor_target} PRIVATE ../libs/game_scene/font_asset.cpp ../32blit/graphics/font.cpp ../32blit/types/map.cpp)
+  target_sources(${editor_target} PRIVATE ../libs/game_scene/font_asset.cpp ../libs/game_scene/project_path.cpp ../32blit/graphics/font.cpp ../32blit/types/map.cpp)
   target_sources(${editor_target} PRIVATE ../32blit/engine/particle.cpp)
   target_sources(${editor_target} PRIVATE ../libs/game_scene/map_compositor.cpp
     ../32blit/graphics/surface.cpp ../32blit/graphics/primitive.cpp ../32blit/graphics/sprite.cpp

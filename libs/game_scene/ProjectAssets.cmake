@@ -4,7 +4,7 @@ function(blit_project_assets_target)
     endif()
     set(asset_sdk "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
     add_library(BlitProjectAssets STATIC
-        "${asset_sdk}/project_assets.cpp" "${asset_sdk}/native_map_asset.cpp"
+        "${asset_sdk}/project_assets.cpp" "${asset_sdk}/project_path.cpp" "${asset_sdk}/native_map_asset.cpp"
         "${asset_sdk}/map_compositor.cpp" "${asset_sdk}/scene_3d_assets.cpp")
     target_compile_features(BlitProjectAssets PUBLIC cxx_std_17)
     target_include_directories(BlitProjectAssets PUBLIC "${asset_sdk}")
