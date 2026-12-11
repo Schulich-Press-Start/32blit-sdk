@@ -68,6 +68,7 @@ class Baker:
         self.acknowledge_fonts = acknowledge_fonts
         self.executable = None
         self.identity = None
+        self.version = None
         self.cache = {}
         self.assets = []
         self.started = None
@@ -86,6 +87,8 @@ class Baker:
         help_result = self.run(['--help'])
         if '--hide-object-layers' not in help_result.stdout or '--no-smoothing' not in help_result.stdout:
             raise ValueError(f'{self.executable}: missing required Tiled rasterizer capabilities; use Tiled 1.12.2')
+        version_lines = (self.run(['--version']).stdout or '').strip().splitlines()
+        self.version = version_lines[0] if version_lines else 'unknown'
         digest = hashlib.sha256()
         # Font matching is controlled by Qt and cannot be inferred from these
         # executable/library identities; normal manual import always rebakes.
@@ -247,12 +250,15 @@ class Baker:
             self.pixel_count += width * height
             if self.pixel_count > 33554432:
                 raise ValueError('aggregate baked pixels exceed 32 Mi-pixel cap')
-        provenance = {'kind': kind, 'source': self.reader.relative(owner), 'renderer': str(self.executable),
-                      'renderer_digest': self.identity, 'cache_key': hashlib.sha256(request + raw).hexdigest()}
+        # Bake records travel with the project, so they name the renderer program and
+        # version, never its host path; renderer_digest identifies the exact build.
+        provenance = {'kind': kind, 'source': self.reader.relative(owner), 'renderer': self.executable.name,
+                      'renderer_version': self.version, 'renderer_digest': self.identity,
+                      'cache_key': hashlib.sha256(request + raw).hexdigest()}
         if kind == 'text':
             provenance['font_resolution'] = 'host Tiled/Qt'
         self.reader.diagnostic('import-rasterization', owner,
-                               f'{kind} baked to a native PNG by {self.executable}; install the same Tiled/Qt build and fonts for reproducible reimports. Preview the imported asset; reimport after source/font/renderer changes.')
+                               f'{kind} baked to a native PNG by {self.executable.name} ({self.version}); install the same Tiled/Qt build and fonts for reproducible reimports. Preview the imported asset; reimport after source/font/renderer changes.')
         if result.stderr.strip():
             self.reader.diagnostic('rasterizer-message', owner, result.stderr.strip()[-4096:])
         value = {'width': width, 'height': height, 'bytes': raw, 'source': self.reader.relative(owner), 'bake': provenance}

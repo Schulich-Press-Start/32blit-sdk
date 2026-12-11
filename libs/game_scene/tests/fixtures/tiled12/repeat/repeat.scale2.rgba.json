@@ -1,5 +1,5 @@
 {
-  "renderer": "C:\\Program Files\\Tiled\\tmxrasterizer.exe",
+  "renderer": "tmxrasterizer.exe",
   "renderer_digest": "9faf0ff1c38fee02a07596a75109abba08591045d0f4a2c998091f585d45685f",
   "source": "repeat.tmj",
   "scale": 2,

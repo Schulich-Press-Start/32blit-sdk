@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "blend-grid.tmj",
-  "renderer": "C:\\Program Files\\Tiled\\tmxrasterizer.exe",
+  "renderer": "tmxrasterizer.exe",
   "renderer_digest": "9faf0ff1c38fee02a07596a75109abba08591045d0f4a2c998091f585d45685f",
   "renderer_stderr": "",
   "png_sha256": "7619463301f47a165647f64e9b43ef76f124f3a1e40dad7206eb7c7034fb48be",

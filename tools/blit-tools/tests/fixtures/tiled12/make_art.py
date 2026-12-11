@@ -48,7 +48,7 @@ def raster_reference(destination, stem):
     reader.baker.run(['--no-smoothing', destination / (stem + '.tmj'), output])
     with Image.open(output) as image:
         rgba = image.convert('RGBA')
-        report = {'renderer': str(reader.baker.executable), 'renderer_digest': reader.baker.identity,
+        report = {'renderer': reader.baker.executable.name, 'renderer_version': reader.baker.version, 'renderer_digest': reader.baker.identity,
                   'source': stem + '.tmj', 'size': list(image.size),
                   'pixels': [list(rgba.getpixel((x, y))) for y in range(image.height) for x in range(image.width)],
                   'nontransparent_pixels': [[x, y, *rgba.getpixel((x, y))] for y in range(image.height) for x in range(image.width) if rgba.getpixel((x, y))[3]]}

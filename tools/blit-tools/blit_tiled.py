@@ -398,7 +398,7 @@ def _converter_fingerprint():
     return digest.hexdigest()
 
 
-def _unchanged_import(project, source, options, fingerprint):
+def _unchanged_import(project, source, options, fingerprint, rasterizer):
     manifest_path = _inside(project, (project / scene_path(source)).with_suffix('.import.json'))
     raw = _read_output(manifest_path, _MANIFEST_LIMIT)
     if raw is None:
@@ -425,17 +425,19 @@ def _unchanged_import(project, source, options, fingerprint):
         path = options[key]
         if state.get('contracts', {}).get(key) != (_signature(Path(path)) if path is not None else None):
             return None
+    # Renderer files are recorded by name, never host path; their signatures still pin the exact files.
     host = state.get('host', {})
     _require(isinstance(host, dict) and len(host) <= 4096, 'invalid unchanged-import host dependencies')
+    trusted = set()
     if host:
         from blit_tiled_bake import discover_rasterizer, rasterizer_dependencies
-        executable = discover_rasterizer(options['rasterizer'])
+        executable = discover_rasterizer(rasterizer)
         if executable is None:
             return None
         trusted = rasterizer_dependencies(executable)
-        if set(host) != {str(path) for path in trusted}:
+        if set(host) != {path.name for path in trusted}:
             return None
-        if any(_signature(path) != host[str(path)] for path in trusted):
+        if any(_signature(path) != host[path.name] for path in trusted):
             return None
     for name, signature in outputs.items():
         _require(name in manifest['outputs'], 'unchanged-import output lacks ownership')
@@ -455,7 +457,7 @@ def _unchanged_import(project, source, options, fingerprint):
     result = state.get('result')
     _require(isinstance(result, dict) and result.get('scene') == scene and result.get('map') == scene[:-6] + '.map'
              and result.get('sidecar') == scene[:-6] + '.map.json', 'invalid unchanged-import result paths')
-    return result
+    return {**result, 'host_dependencies': sorted(map(str, trusted))}
 
 
 def _publish(project, outputs, mutable, manifest_file, source, inputs, external_outputs=(), build_check=None):
@@ -608,7 +610,8 @@ def _convert_map(project: Path, source: str, schema: Optional[Path], registry: O
                    'inputs': {reader.relative(path): _signature(path) for path in reader.paths},
                    'contracts': {key: _signature(Path(options[key])) if options[key] is not None else None
                                  for key in ('schema', 'registry')},
-                   'host': {str(path): _signature(path) for path in reader.host_dependencies}, 'result': result}
+                   'host': {path.name: _signature(path) for path in reader.host_dependencies},
+                   'result': {**result, 'host_dependencies': sorted(path.name for path in reader.host_dependencies)}}
     _publish(project, outputs, mutable, manifest_file, source, inputs,
              (depfile,) if depfile is not None else (), build_check)
     return result
@@ -622,8 +625,10 @@ def import_map(project: Path, source: str, schema: Optional[Path] = None, regist
     project = project.resolve()
     _require((schema is None) == (registry is None), '--schema and --registry must be supplied together')
     options = {key: str(path.resolve()) if path is not None else None for key, path in
-               (('schema', schema), ('registry', registry), ('depfile', depfile), ('dep_target', dep_target), ('rasterizer', rasterizer))}
+               (('schema', schema), ('registry', registry), ('depfile', depfile), ('dep_target', dep_target))}
     options['acknowledge_fonts'] = acknowledge_fonts
+    # The manifest is project data: name the chosen renderer program, not its host path.
+    options['rasterizer'] = rasterizer.name if rasterizer is not None else None
     generated = _inside(project, project / 'generated')
     generated.mkdir(parents=True, exist_ok=True)
     lock = _inside(project, generated / '.tiled-import.lock')
@@ -635,7 +640,7 @@ def import_map(project: Path, source: str, schema: Optional[Path] = None, regist
         os.close(descriptor)
         fingerprint = _converter_fingerprint()
         if if_changed:
-            result = _unchanged_import(project, source, options, fingerprint)
+            result = _unchanged_import(project, source, options, fingerprint, rasterizer)
             if result is not None:
                 return result
         return _convert_map(project, source, schema, registry, depfile, dep_target,

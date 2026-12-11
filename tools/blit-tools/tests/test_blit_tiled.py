@@ -545,6 +545,8 @@ class TiledImportTests(unittest.TestCase):
             def failed_output(baker, args):
                 if args == ['--help']:
                     return SimpleNamespace(stdout='--hide-object-layers --no-smoothing', stderr='')
+                if args == ['--version']:
+                    return SimpleNamespace(stdout='TmxRasterizer 1.0', stderr='')
                 if mode == 'corrupt':
                     Path(args[-1]).write_bytes(b'\x89PNG\r\n\x1a\ncorrupt')
                 return SimpleNamespace(stdout='', stderr='')
@@ -913,6 +915,36 @@ class TiledImportTests(unittest.TestCase):
         self.imported('baked.tmj', acknowledge_fonts=True)
         self.assertNotEqual(manifest.stat().st_mtime_ns, times[manifest])
         self.assertTrue(all((self.project / item['image']).is_file() for item in result['baked_assets']))
+
+    def test_bake_records_name_the_renderer_never_its_host_path(self):
+        from types import SimpleNamespace
+        host = Path(self.temporary.name) / 'host-only-tools'
+        host.mkdir()
+        renderer = host / 'tmxrasterizer.exe'
+        renderer.write_bytes(b'fake renderer build')
+
+        def fake_run(baker, args):
+            if args == ['--help']:
+                return SimpleNamespace(stdout='--hide-object-layers --no-smoothing', stderr='')
+            if args == ['--version']:
+                return SimpleNamespace(stdout='TmxRasterizer 1.0\n', stderr='')
+            document = json.loads(Path(args[1]).read_text(encoding='utf-8'))
+            Image.new('RGBA', (document['width'], document['height']), (255, 255, 255, 255)).save(args[-1])
+            return SimpleNamespace(stdout='', stderr='')
+
+        self.simple(tilesets=[], layers=[{'type': 'objectgroup', 'objects': [{'id': 1, 'width': 20, 'height': 8, 'text': {'text': 'Hi'}}]}])
+        with patch.object(blit_tiled_bake.Baker, 'run', fake_run):
+            result, _, _ = self.imported('test.tmj', rasterizer=renderer, acknowledge_fonts=True, if_changed=True)
+            manifest = self.project / 'generated/test.generated.import.json'
+            written = manifest.stat().st_mtime_ns
+            unchanged, _, _ = self.imported('test.tmj', rasterizer=renderer, acknowledge_fonts=True, if_changed=True)
+        self.assertEqual(manifest.stat().st_mtime_ns, written)
+        self.assertEqual([(item['renderer'], item['renderer_version']) for item in result['baked_assets']],
+                         [('tmxrasterizer.exe', 'TmxRasterizer 1.0')])
+        self.assertIn(str(renderer.resolve()), result['host_dependencies'])
+        self.assertEqual(unchanged['host_dependencies'], result['host_dependencies'])
+        for name, content in self.outputs().items():
+            self.assertNotIn(host.name.encode('utf-8'), content, name)
 
 
 if __name__ == '__main__':

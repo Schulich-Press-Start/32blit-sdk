@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "tint.tmj",
-  "renderer": "C:\\Program Files\\Tiled\\tmxrasterizer.exe",
+  "renderer": "tmxrasterizer.exe",
   "renderer_digest": "9faf0ff1c38fee02a07596a75109abba08591045d0f4a2c998091f585d45685f",
   "renderer_stderr": "",
   "png_sha256": "67367738f6cfec3198c1ed7977262788b412e82f09f8e1fe8effa0267905e891",
