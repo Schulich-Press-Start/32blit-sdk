@@ -24,6 +24,7 @@ namespace blit {
 
     /// @brief An empty stream. Call load() before play().
     MP3Stream();
+    /// @brief Free the decoder and the file buffer.
     ~MP3Stream();
 
     /// @brief Open an MP3 file and buffer its start. Stops any current playback.

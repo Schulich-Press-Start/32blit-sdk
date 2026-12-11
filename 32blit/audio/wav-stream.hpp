@@ -24,6 +24,7 @@ namespace blit {
 
     /// @brief An empty stream. Call load() before play().
     WavStream();
+    /// @brief Free the file buffers.
     ~WavStream();
 
     /// @brief Open a WAV file and buffer its start. Stops any current playback.
