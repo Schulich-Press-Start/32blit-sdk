@@ -42,12 +42,35 @@ The code reads four named actions instead of fixed keys. Create them in an input
 1. Choose **File > New > Input bindings...**, keep the path `assets/input.bindings` and click **Create**. The file opens in **Input**.
 2. Click **+ Add action**, type `move_left`, choose `DPAD_LEFT` as the **Fallback button** and click **Add**.
 3. Click **+ Key** in the **Keyboard** column and press <kbd>Left</kbd>. Click **+ Key** again and press <kbd>A</kbd>.
-4. Do the same for `move_right` (`DPAD_RIGHT`, <kbd>Right</kbd> and <kbd>D</kbd>), `move_up` (`DPAD_UP`, <kbd>Up</kbd> and <kbd>W</kbd>) and `move_down` (`DPAD_DOWN`, <kbd>Down</kbd> and <kbd>S</kbd>).
-5. Click **Save**.
+4. Click **+ Button** in the **Gamepad** column and press left on a controller's D-pad, which adds `dpleft`. Without a controller, add the line `move_left gamepad dpleft` to the file below in a text editor instead.
+5. Do the same for `move_right` (`DPAD_RIGHT`, <kbd>Right</kbd>, <kbd>D</kbd> and `dpright`), `move_up` (`DPAD_UP`, <kbd>Up</kbd>, <kbd>W</kbd> and `dpup`) and `move_down` (`DPAD_DOWN`, <kbd>Down</kbd>, <kbd>S</kbd> and `dpdown`).
+6. Click **Save**.
 
 ![The four movement actions in the Input panel](../../images/start/first-game/input-actions.png)
 
-The fallback button is what the action reads on a 32blit handheld. On a PC the keyboard rows apply. [Input actions](../input-actions.md) explains the file format.
+The fallback button is what the action reads on a 32blit handheld. On a PC the keyboard and gamepad rows apply instead, so without a gamepad row a controller would not move the player. The finished file is:
+
+```text
+# action device control - list an action again to add an alternative
+move_left fallback DPAD_LEFT
+move_left keyboard Left
+move_left keyboard A
+move_left gamepad dpleft
+move_right fallback DPAD_RIGHT
+move_right keyboard Right
+move_right keyboard D
+move_right gamepad dpright
+move_up fallback DPAD_UP
+move_up keyboard Up
+move_up keyboard W
+move_up gamepad dpup
+move_down fallback DPAD_DOWN
+move_down keyboard Down
+move_down keyboard S
+move_down gamepad dpdown
+```
+
+[Input actions](../input-actions.md) explains the file format.
 
 ## Write the player code
 

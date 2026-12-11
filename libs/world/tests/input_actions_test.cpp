@@ -197,3 +197,25 @@ TEST_F(NamedInput, ReplacesBindingsOnlyAfterReadingAWholeValidFile) {
   EXPECT_TRUE(input.released(jump));
   EXPECT_TRUE(input.released(roll));
 }
+
+// On the desktop, an action with keyboard or gamepad rows reads only those, so each example's
+// move actions need gamepad rows for a controller's D-pad to move the player.
+TEST_F(NamedInput, ExampleMoveActionsFollowTheControllerDpad) {
+  const auto examples = std::filesystem::path(__FILE__).parent_path() / "../../../examples";
+  const std::pair<const char *, SDL_GameControllerButton> moves[] = {
+    {"move_left", SDL_CONTROLLER_BUTTON_DPAD_LEFT}, {"move_right", SDL_CONTROLLER_BUTTON_DPAD_RIGHT},
+    {"move_up", SDL_CONTROLLER_BUTTON_DPAD_UP}, {"move_down", SDL_CONTROLLER_BUTTON_DPAD_DOWN}};
+  for(const char *example : {"first-game", "garden-walk"}) {
+    sdk::InputActions actions;
+    for(const auto &move : moves) actions.action(move.first);
+    ASSERT_TRUE(actions.load((examples / example / "assets" / "input.bindings").u8string())) << example;
+    for(const auto &move : moves) {
+      const auto action = actions.action(move.first);
+      snapshot = {};
+      actions.update();
+      snapshot.pad = uint32_t{1} << move.second;
+      actions.update();
+      EXPECT_TRUE(actions.pressed(action)) << example << ": " << move.first;
+    }
+  }
+}

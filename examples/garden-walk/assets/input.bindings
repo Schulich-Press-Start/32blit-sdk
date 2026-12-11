@@ -1,4 +1,4 @@
-# action fallback BUTTON: the 32blit button the action reads on every device
+# action fallback BUTTON: the 32blit button the action reads on devices, and on desktop for actions without keyboard/gamepad rows
 # action keyboard|gamepad control: list an action again to add an alternative
 move_left fallback DPAD_LEFT
 move_left keyboard A
