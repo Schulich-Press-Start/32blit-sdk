@@ -1,0 +1,14 @@
+# Original tiled ground plane, Y-up, metres.
+mtllib floor.mtl
+o ground
+v -5 -0.2 -4
+v 5 -0.2 -4
+v 5 -0.2 4
+v -5 -0.2 4
+vt 0 0
+vt 8 0
+vt 8 8
+vt 0 8
+s off
+usemtl grass
+f 1/1 4/4 3/3 2/2

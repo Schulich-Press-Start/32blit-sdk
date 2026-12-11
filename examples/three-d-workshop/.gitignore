@@ -3,3 +3,8 @@
 /Runtime/
 /.editor-layout.json
 /.editor-layout.json.editor-save/
+# The repo root ignores obj/ folders and *.obj as build output. Here they are the
+# example's model sources and imported mesh assets, which its scenes reference.
+!/assets/obj/
+!/sources/obj/
+!*.obj
