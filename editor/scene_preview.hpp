@@ -93,6 +93,11 @@ namespace editor {
     /// @brief Changes whenever the map's content or loaded file changes, for composite caching.
     /// @return An opaque revision value.
     uint64_t map_revision() const;
+    /// @brief Applies the map tool keys pressed this frame: B Pencil, R Rectangle, G Fill, E eraser brush.
+    ///
+    /// Does nothing unless the map is in paint mode, and never while text is being typed or Ctrl is held.
+    /// The editor calls it once the viewport or the Tilesets panel is hovered or was the last of them to take focus.
+    void tool_shortcuts();
     /// @brief Selects a single map tile as the paint brush; unknown tiles are ignored.
     /// @param tile Map tile reference.
     void select_brush(int64_t tile);
@@ -318,7 +323,7 @@ namespace editor {
     void paint_rectangle(int x0, int y0, int x1, int y1);
     void paint_fill(int x, int y);
     void pick_stamp(int x0, int y0, int x1, int y1);
-    // Tool shortcuts, right-click picking and pencil/rectangle/fill input at world pixel (x, y).
+    // Right-click picking and pencil/rectangle/fill input at world pixel (x, y).
     void paint_input(bool hovered, bool painting, bool active, bool released, double x, double y);
     void draw_brush_preview(ImDrawList &draw, ImVec2 top, ImVec2 bottom, double x, double y);
     void draw_tool_bar();

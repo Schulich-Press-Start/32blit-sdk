@@ -67,9 +67,7 @@ namespace editor {
     }
 
     ImU32 terrain_color(const sdk::TerrainSet &set, uint8_t id, int alpha) {
-      unsigned rgb = 0x3c3c3c;
-      if(id && id <= set.colors.size()) std::sscanf(set.colors[id - 1].color.c_str(), "#%x", &rgb);
-      return IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, alpha);
+      return rgb_color(id && id <= set.colors.size() ? terrain_rgb(set.colors[id - 1].color, 0x3c3c3c) : 0x3c3c3c, alpha);
     }
 
     // Like Tiled: a light fill keeps the art readable, and an inset outline in the
@@ -748,7 +746,8 @@ namespace editor {
     if(ImGui::BeginCombo("##terrain tag color", color_name(tab.terrain_color))) {
       for(size_t id = 0; id <= set.colors.size(); ++id) {
         ImGui::PushID(int(id));
-        if(ImGui::Selectable(color_name(int(id)), tab.terrain_color == int(id))) tab.terrain_color = int(id);
+        if(color_chip_selectable(color_name(int(id)), terrain_color(set, uint8_t(id), id ? 255 : 0), tab.terrain_color == int(id)))
+          tab.terrain_color = int(id);
         ImGui::PopID();
       }
       ImGui::EndCombo();
@@ -762,7 +761,7 @@ namespace editor {
       std::none_of(set.colors.begin(), set.colors.end(), [&](const auto &color) { return color.name == color_draft; });
     ImGui::BeginDisabled(!valid_color);
     if(ImGui::Button("Add Terrain Color")) {
-      set.colors.push_back({std::string(color_draft), "#77aa55", static_cast<blit::TileRef>(tab.selected_tile)});
+      set.colors.push_back({std::string(color_draft), next_terrain_color(set), static_cast<blit::TileRef>(tab.selected_tile)});
       tab.terrain_color = int(set.colors.size());
       tab.terrain_color_name = {};
       changed();
@@ -773,15 +772,23 @@ namespace editor {
       ImGui::TextUnformatted("Terrain name");
       ImGui::SetNextItemWidth(-FLT_MIN);
       if(ImGui::InputText("##terrain color label", &color.name)) changed();
-      unsigned rgb = 0;
-      std::sscanf(color.color.c_str(), "#%x", &rgb);
+      // The picker's ID and Apply both belong to this terrain, so an open picker can only ever edit the terrain it
+      // was opened for, and its title names that terrain.
+      ImGui::TextUnformatted("Terrain color");
+      ImGui::PushID(tab.terrain_color);
+      const uint32_t rgb = terrain_rgb(color.color, 0x3c3c3c);
       float tint[] = {float((rgb >> 16) & 255) / 255, float((rgb >> 8) & 255) / 255, float(rgb & 255) / 255};
-      if(color_edit_button("Terrain color", tint)) {
+      const std::string title = "Terrain color: " + color.name;
+      if(color_edit_button("##terrain color", tint, title.c_str())) {
         char hex[8];
         std::snprintf(hex, sizeof(hex), "#%02x%02x%02x", int(tint[0] * 255 + .5f), int(tint[1] * 255 + .5f), int(tint[2] * 255 + .5f));
         color.color = hex;
         changed();
       }
+      ImGui::PopID();
+      ImGui::SameLine();
+      ImGui::TextDisabled("%s", color.color.c_str());
+      ImGui::SetItemTooltip("Shown only in the editor: tag fills, outlines and Coverage swatches.");
       int representative = color.cell;
       ImGui::TextUnformatted("Representative tile");
       if(numeric_edit<int>("##terrain representative",sdk::FieldType::Int32,representative,representative,-1.0f,1.0f,0,tile_count(tab.preview, tab.descriptor.tile_size))) {

@@ -360,6 +360,11 @@ namespace editor {
             break;
           case Workspace::PanelCount: break;
         }
+        // Map tool keys (B, R, G, E) reach the viewport's map while the viewport or the Tilesets panel is hovered or
+        // was the last of these panels to take focus or a tab click, so picking a tile and pressing B just works.
+        if(index == Workspace::SceneViewportPanel || index == Workspace::TilesetsPanel)
+          if(auto *scene = scene_context(); scene && (workspace_.edit_panel() == index || ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)))
+            scene->tool_shortcuts();
       }
 
       void open_scene(std::string path) {

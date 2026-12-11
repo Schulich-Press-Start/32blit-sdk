@@ -1870,9 +1870,13 @@ namespace editor {
           for(const auto &set : map_->terrains) {
             ImGui::PushID(&set);
             if(ImGui::BeginMenu(set.name.c_str())) {
-              if(ImGui::MenuItem("No terrain (transition eraser)")) select_terrain_brush(set, 0);
-              for(size_t color = 0; color < set.colors.size(); ++color)
-                if(ImGui::MenuItem(set.colors[color].name.c_str())) select_terrain_brush(set, static_cast<uint8_t>(color + 1));
+              if(color_chip_selectable("No terrain (transition eraser)", 0)) select_terrain_brush(set, 0);
+              for(size_t color = 0; color < set.colors.size(); ++color) {
+                ImGui::PushID(int(color));
+                if(color_chip_selectable(set.colors[color].name.c_str(), rgb_color(terrain_rgb(set.colors[color].color, 0x3c3c3c))))
+                  select_terrain_brush(set, static_cast<uint8_t>(color + 1));
+                ImGui::PopID();
+              }
               ImGui::EndMenu();
             }
             ImGui::PopID();
@@ -2496,13 +2500,16 @@ namespace editor {
     finish_paint_stroke();
   }
 
+  void ScenePreview::tool_shortcuts() {
+    using Tool=MapDocument::Tool;const auto &io=ImGui::GetIO();
+    if(!paint_mode() || io.WantTextInput || io.KeyCtrl) return;
+    for(const auto &[key,tool]:{std::pair{ImGuiKey_B,Tool::Pencil},std::pair{ImGuiKey_R,Tool::Rectangle},std::pair{ImGuiKey_G,Tool::Fill}})
+      if(ImGui::IsKeyPressed(key,false)) {finish_paint_stroke();map_->tool=tool;map_->drag_start.reset();}
+    if(ImGui::IsKeyPressed(ImGuiKey_E,false)) select_brush(0);
+  }
+
   void ScenePreview::paint_input(bool hovered,bool painting,bool active,bool released,double x,double y) {
-    using Tool=MapDocument::Tool;const auto &io=ImGui::GetIO();const auto point=paint_target(x,y);
-    if(hovered && !io.WantTextInput && !io.KeyCtrl) {
-      for(const auto &[key,tool]:{std::pair{ImGuiKey_B,Tool::Pencil},std::pair{ImGuiKey_R,Tool::Rectangle},std::pair{ImGuiKey_G,Tool::Fill}})
-        if(ImGui::IsKeyPressed(key,false)) {finish_paint_stroke();map_->tool=tool;map_->drag_start.reset();}
-      if(ImGui::IsKeyPressed(ImGuiKey_E,false)) select_brush(0);
-    }
+    using Tool=MapDocument::Tool;const auto point=paint_target(x,y);
     if(hovered && active && point && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) map_->pick_start=std::make_pair(point->x,point->y);
     if(map_->pick_start && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {if(hovered && point) pick_stamp(map_->pick_start->first,map_->pick_start->second,point->x,point->y);map_->pick_start.reset();}
     if(!painting || (!ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseReleased(ImGuiMouseButton_Right))) map_->pick_start.reset();

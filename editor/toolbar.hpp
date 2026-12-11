@@ -5,6 +5,7 @@
 #include <string_view>
 #include <string>
 #include <misc/cpp/imgui_stdlib.h>
+#include <imgui_internal.h> // ImGuiSelectableFlags_SpanAvailWidth, as ImGui::MenuItem uses.
 #include <array>
 #include <initializer_list>
 #include <iterator>
@@ -179,6 +180,24 @@ inline std::unordered_map<ImGuiID, std::array<float, 4>> &color_drafts() {
   static std::unordered_map<ImGuiID, std::array<float, 4>> drafts;
   return drafts;
 }
+/// @brief Top-left corner for a picker opened from a swatch, keeping the rows above the swatch visible.
+///
+/// Below the swatch when the picker fits there, otherwise to the swatch's left and centred on it; failing both,
+/// the nearest on-screen position below the swatch.
+/// @param swatch_min Top-left corner of the swatch.
+/// @param swatch_max Bottom-right corner of the swatch.
+/// @param size Size of the picker window.
+/// @param screen_min Top-left corner of the usable screen area.
+/// @param screen_max Bottom-right corner of the usable screen area.
+/// @param gap Space left between the swatch and the picker.
+/// @return The picker's top-left corner, inside the screen area when the picker fits on screen at all.
+inline ImVec2 picker_position(ImVec2 swatch_min, ImVec2 swatch_max, ImVec2 size, ImVec2 screen_min, ImVec2 screen_max, float gap) {
+  const auto fit = [](float value, float low, float high) { return std::max(low, std::min(value, high)); };
+  if(swatch_max.y + gap + size.y <= screen_max.y) return {fit(swatch_min.x, screen_min.x, screen_max.x - size.x), swatch_max.y + gap};
+  const float centred = fit((swatch_min.y + swatch_max.y - size.y) * 0.5f, screen_min.y, screen_max.y - size.y);
+  if(swatch_min.x - gap - size.x >= screen_min.x) return {swatch_min.x - gap - size.x, centred};
+  return {fit(swatch_min.x, screen_min.x, screen_max.x - size.x), fit(swatch_max.y + gap, screen_min.y, screen_max.y - size.y)};
+}
 /// @brief Colour swatch that opens a picker with Apply and Cancel.
 ///
 /// The picker edits a draft. Apply writes it into `value` and returns true once, so the caller records one Undo step.
@@ -186,9 +205,12 @@ inline std::unordered_map<ImGuiID, std::array<float, 4>> &color_drafts() {
 /// @tparam N Channel count: 3 for RGB, 4 for RGBA.
 /// @param id ImGui ID of the swatch.
 /// @param value Colour channels in [0, 1], updated only on Apply.
+/// @param title Optional first line of the picker naming what is being edited, such as "Terrain color: Grass". With
+/// a title the picker also opens at picker_position() rather than at the mouse, so the rows above the swatch, which
+/// say what is being edited, stay visible.
 /// @return True on the frame Apply commits.
 template <std::size_t N>
-inline bool color_edit_button(const char *id, float (&value)[N]) {
+inline bool color_edit_button(const char *id, float (&value)[N], const char *title = nullptr) {
   static_assert(N == 3 || N == 4, "color_edit_button takes RGB or RGBA");
   const std::string popup = std::string(id) + "##color picker";
   auto &draft = color_drafts()[ImGui::GetID(id)];
@@ -196,8 +218,18 @@ inline bool color_edit_button(const char *id, float (&value)[N]) {
     for(std::size_t i = 0; i < N; ++i) draft[i] = value[i];
     ImGui::OpenPopup(popup.c_str());
   }
+  const ImVec2 swatch_min = ImGui::GetItemRectMin(), swatch_max = ImGui::GetItemRectMax();
   bool applied = false;
   if(ImGui::BeginPopup(popup.c_str())) {
+    if(title) {
+      // Placed every frame from the window's current size, which is only known once its contents have been laid out.
+      const auto *screen = ImGui::GetMainViewport();
+      const ImVec2 screen_max(screen->WorkPos.x + screen->WorkSize.x, screen->WorkPos.y + screen->WorkSize.y);
+      ImGui::SetWindowPos(picker_position(swatch_min, swatch_max, ImGui::GetWindowSize(), screen->WorkPos, screen_max,
+                                          ImGui::GetStyle().ItemSpacing.y));
+      ImGui::TextUnformatted(title);
+      ImGui::Separator();
+    }
     if constexpr (N == 4) ImGui::ColorPicker4("##picker", draft.data(), ImGuiColorEditFlags_AlphaBar);
     else ImGui::ColorPicker3("##picker", draft.data());
     if(ImGui::Button("Apply")) {
@@ -210,6 +242,36 @@ inline bool color_edit_button(const char *id, float (&value)[N]) {
     ImGui::EndPopup();
   }
   return applied;
+}
+/// @brief Packs a 0xRRGGBB colour, as stored in project files, for ImGui drawing.
+/// @param rgb Colour with red in bits 16 to 23.
+/// @param alpha Opacity, 0 to 255.
+/// @return The colour in ImGui's packed format.
+inline ImU32 rgb_color(uint32_t rgb, int alpha = 255) {
+  return IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, alpha);
+}
+/// @brief List or menu entry led by a small colour chip, so named colours can be told apart before one is chosen.
+///
+/// Behaves like a menu item: the highlight spans the row, and a click closes the popup or menu it sits in.
+/// A colour with zero alpha draws an empty outlined chip, for an entry without a colour such as "No terrain".
+/// @param label Text after the chip; also the entry's ImGui ID, so push a unique ID around repeated labels.
+/// @param color Chip colour.
+/// @param selected True to highlight the entry as the current choice.
+/// @return True on the frame the entry is clicked.
+inline bool color_chip_selectable(const char *label, ImU32 color, bool selected = false) {
+  const float font = ImGui::GetFontSize(), chip = std::floor(font * 0.75f), gap = ImGui::GetStyle().ItemInnerSpacing.x;
+  const float text = ImGui::CalcTextSize(label).x;
+  const ImVec2 pos = ImGui::GetCursorScreenPos();
+  ImGui::PushID(label);
+  // Like ImGui::MenuItem: lay out the chip and text width, highlight the whole row, then draw the content on top.
+  const bool clicked = ImGui::Selectable("", selected, ImGuiSelectableFlags_SpanAvailWidth, {chip + gap + text, font});
+  ImGui::PopID();
+  auto &draw = *ImGui::GetWindowDrawList();
+  const ImVec2 a(pos.x, pos.y + std::floor((font - chip) * 0.5f)), b(a.x + chip, a.y + chip);
+  if(color & IM_COL32_A_MASK) draw.AddRectFilled(a, b, color);
+  draw.AddRect(a, b, ImGui::GetColorU32(ImGuiCol_Border));
+  draw.AddText({pos.x + chip + gap, pos.y}, ImGui::GetColorU32(ImGuiCol_Text), label);
+  return clicked;
 }
 /// @brief Horizontal frame padding that centres short text in an input box without changing its width or position.
 /// @param frame_width Width of the input box in pixels.

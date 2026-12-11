@@ -8,6 +8,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <charconv>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace editor {
@@ -288,6 +291,39 @@ namespace editor {
     return slot < 8 ? names[slot] : "";
   }
 
+  /// Name of tag ID 0, an untagged corner or edge, used by every tag list, tooltip and menu.
+  inline constexpr std::string_view no_terrain_name = "No terrain";
+
+  /// Name of one tag ID of a set: the terrain's name, or `no_terrain_name` for 0 and IDs past the set.
+  inline std::string_view terrain_color_name(const sdk::TerrainSet &set, uint8_t id) {
+    return id && id <= set.colors.size() ? std::string_view(set.colors[id - 1].name) : no_terrain_name;
+  }
+
+  /// A "#rrggbb" display colour as 0xRRGGBB; any other text gives `fallback`.
+  inline uint32_t terrain_rgb(std::string_view hex, uint32_t fallback) {
+    uint32_t rgb = 0;
+    if(hex.size() != 7 || hex[0] != '#') return fallback;
+    const auto [end, error] = std::from_chars(hex.data() + 1, hex.data() + hex.size(), rgb, 16);
+    return error == std::errc() && end == hex.data() + hex.size() ? rgb : fallback;
+  }
+
+  /// Default colours for new terrains, in the order they are handed out. Each is light enough that its
+  /// see-through tag tint keeps the tile art readable, and they are far apart in hue so tags stay distinct.
+  inline constexpr std::array<std::string_view, 8> terrain_palette = {
+    "#5ce65c", "#e8a050", "#80eeff", "#ff80c0", "#f0e060", "#b090ff", "#ff7f6a", "#60e0b0"};
+
+  /// Colour for the next terrain added to a set: the first palette colour no terrain in the set uses
+  /// (compared as RGB, so case does not matter). Once every palette colour is taken, the palette repeats
+  /// from the set's size so consecutive terrains still differ.
+  inline std::string next_terrain_color(const sdk::TerrainSet &set) {
+    for(const auto color : terrain_palette) {
+      const uint32_t rgb = terrain_rgb(color, 0);
+      if(std::none_of(set.colors.begin(), set.colors.end(), [&](const auto &used) { return terrain_rgb(used.color, ~0u) == rgb; }))
+        return std::string(color);
+    }
+    return std::string(terrain_palette[set.colors.size() % terrain_palette.size()]);
+  }
+
   /// "top-left Grass, top-right Dirt, ..." for the set's active slots, clockwise from top-left.
   inline std::string describe_terrain_tags(const sdk::TerrainSet &set, const std::array<uint8_t, 8> &colors) {
     static constexpr unsigned order[8] = {7, 0, 1, 2, 3, 4, 5, 6};
@@ -297,8 +333,7 @@ namespace editor {
       if(!text.empty()) text += ", ";
       text += terrain_slot_name(slot);
       text += ' ';
-      const auto id = colors[slot];
-      text += id && id <= set.colors.size() ? set.colors[id - 1].name : std::string("empty");
+      text += terrain_color_name(set, colors[slot]);
     }
     return text;
   }

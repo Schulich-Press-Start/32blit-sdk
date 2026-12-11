@@ -198,10 +198,37 @@ namespace {
   void tag_descriptions_name_colors_clockwise_from_top_left() {
     const auto set = corner_set(2);
     CHECK(editor::describe_terrain_tags(set, {0, 1, 0, 2, 0, 0, 0, 2}) ==
-          "top-left Dirt, top-right Grass, bottom-right Dirt, bottom-left empty");
+          "top-left Dirt, top-right Grass, bottom-right Dirt, bottom-left No terrain");
     auto edges = set;
     edges.kind = sdk::TerrainKind::Edge;
-    CHECK(editor::describe_terrain_tags(edges, {1, 0, 2, 0, 0, 0, 9, 0}) == "top Grass, right Dirt, bottom empty, left empty");
+    CHECK(editor::describe_terrain_tags(edges, {1, 0, 2, 0, 0, 0, 9, 0}) == "top Grass, right Dirt, bottom No terrain, left No terrain");
+  }
+
+  void terrain_colors_parse_only_full_hex_triplets() {
+    CHECK(editor::terrain_rgb("#5CE65c", 7) == 0x5ce65c);
+    CHECK(editor::terrain_rgb("#5ce65", 7) == 7);
+    CHECK(editor::terrain_rgb("5ce65cc", 7) == 7);
+    CHECK(editor::terrain_rgb("#5ce6zc", 7) == 7);
+  }
+
+  void new_terrains_get_the_first_unused_palette_color() {
+    sdk::TerrainSet set;
+    std::vector<std::string> given;
+    for(size_t i = 0; i < editor::terrain_palette.size(); ++i) {
+      given.push_back(editor::next_terrain_color(set));
+      set.colors.push_back({"T" + std::to_string(i), given.back(), 0});
+    }
+    // Every terrain of a fresh set gets its own colour, in palette order.
+    for(size_t i = 0; i < given.size(); ++i) CHECK(given[i] == editor::terrain_palette[i]);
+    // A palette colour already used, in any case, is skipped; custom colours block nothing.
+    sdk::TerrainSet edited;
+    edited.colors.push_back({"Grass", "#5CE65C", 0});
+    edited.colors.push_back({"Dirt", "#123456", 0});
+    CHECK(editor::next_terrain_color(edited) == editor::terrain_palette[1]);
+    // With the palette used up, consecutive additions still differ.
+    const auto ninth = editor::next_terrain_color(set);
+    set.colors.push_back({"T8", ninth, 0});
+    CHECK(ninth != editor::next_terrain_color(set));
   }
 }
 
@@ -217,5 +244,7 @@ int main() {
   zone_outlines_merge_same_colored_neighbors();
   detection_tags_slots_by_nearest_representative_color();
   tag_descriptions_name_colors_clockwise_from_top_left();
+  terrain_colors_parse_only_full_hex_triplets();
+  new_terrains_get_the_first_unused_palette_color();
   std::puts("Tile tool tests passed");
 }
