@@ -536,28 +536,13 @@ WarpQuality inspect_warp_quality(const Target &t, bool vertical, const Edge &edg
   return quality;
 }
 
-bool WarpQualityGate::update(WarpQuality quality, uint32_t pixel_count, uint16_t max_fill_span_px,
-                             float max_missing_fraction) noexcept {
+bool warp_needs_refresh(WarpQuality quality, uint32_t pixel_count, uint16_t max_fill_span_px,
+                        float max_missing_fraction) noexcept {
   const bool span_enabled = max_fill_span_px != 0;
   const bool fraction_enabled = max_missing_fraction > 0;
-  if(!span_enabled && !fraction_enabled) { reset(); return false; }
-  const float missing_limit = float(pixel_count) * max_missing_fraction;
-  if((span_enabled && quality.max_fill_span_px > max_fill_span_px) ||
-     (fraction_enabled && float(quality.missing_pixels) > missing_limit)) {
-    limited_ = true;
-    good_ = 0;
-  } else if(limited_) {
-    const bool half = (!span_enabled || quality.max_fill_span_px <= max_fill_span_px / 2) &&
-                      (!fraction_enabled || float(quality.missing_pixels) <= missing_limit * 0.5f);
-    if(!half) good_ = 0;
-    else if(++good_ == 2) reset();
-  }
-  return limited_;
-}
-
-void WarpQualityGate::reset() noexcept {
-  limited_ = false;
-  good_ = 0;
+  if(!span_enabled && !fraction_enabled) return false;
+  if(span_enabled && quality.max_fill_span_px <= max_fill_span_px) return false;
+  return !fraction_enabled || float(quality.missing_pixels) > float(pixel_count) * max_missing_fraction;
 }
 
 void draw_overlay(const ScenePacket3D::Overlay &overlay, const Camera3DValue &camera, const View &v, Target &t) {

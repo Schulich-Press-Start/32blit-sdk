@@ -48,8 +48,7 @@ TEST(ReprojectionQuality, BroadHorizontalAndVerticalHolesRejectAlongEitherPrimar
     image.hole(4, 3, 7, 6);
     const auto quality = quality_detail::inspect_warp_quality(image.target(), vertical);
     expect_quality(quality, 42, vertical ? 6 : 7);
-    quality_detail::WarpQualityGate gate;
-    EXPECT_TRUE(gate.update(quality, QualityImage::width * QualityImage::height, 4, 0.02f));
+    EXPECT_TRUE(quality_detail::warp_needs_refresh(quality, QualityImage::width * QualityImage::height, 4, 0.02f));
   }
 }
 
@@ -61,8 +60,7 @@ TEST(ReprojectionQuality, BroadDiagonalHolesRejectAlongEitherPrimaryDirection) {
     // At the two tips, a single-row hole has both vertical neighbours and is safely bridged.
     EXPECT_EQ(quality.missing_pixels, vertical ? 48u : 46u);
     EXPECT_EQ(quality.max_fill_span_px, 6);
-    quality_detail::WarpQualityGate gate;
-    EXPECT_TRUE(gate.update(quality, QualityImage::width * QualityImage::height, 4, 0.02f));
+    EXPECT_TRUE(quality_detail::warp_needs_refresh(quality, QualityImage::width * QualityImage::height, 4, 0.02f));
   }
 }
 
@@ -179,77 +177,72 @@ TEST(ReprojectionQuality, StationaryWarpAndBackgroundHaveNoQualityPenalty) {
   expect_quality(quality_detail::inspect_warp_quality(target, false), 0, 0);
   warped.keys.fill(1);
   expect_quality(quality_detail::inspect_warp_quality(target, true), 0, 0);
-  quality_detail::WarpQualityGate gate;
-  for(int assessment = 0; assessment < 100; ++assessment)
-    EXPECT_FALSE(gate.update({}, QualityImage::width * QualityImage::height, 4, 0.02f));
+  EXPECT_FALSE(quality_detail::warp_needs_refresh({}, QualityImage::width * QualityImage::height, 4, 0.02f));
 }
 
-TEST(ReprojectionQualityGate, ExactLimitsPassAndEitherExceededLimitLatches) {
-  quality_detail::WarpQualityGate gate;
-  EXPECT_FALSE(gate.update({2, 4}, 100, 4, 0.02f));
-  EXPECT_TRUE(gate.update({2, 5}, 100, 4, 0.02f));
-  gate.reset();
-  EXPECT_TRUE(gate.update({3, 4}, 100, 4, 0.02f));
+TEST(ReprojectionQuality, ScatteredSmallGapsAloneDoNotRefresh) {
+  QualityImage image;
+  image.hole(2, 2, 2, 2);
+  image.hole(8, 6, 2, 2);
+  const auto quality = quality_detail::inspect_warp_quality(image.target(), false);
+  expect_quality(quality, 8, 2);
+  EXPECT_FALSE(quality_detail::warp_needs_refresh(quality, QualityImage::width * QualityImage::height, 4, 0.02f));
 }
 
-TEST(ReprojectionQualityGate, DisabledThresholdsDoNotRejectAndBothDisabledClearTheLatch) {
-  quality_detail::WarpQualityGate gate;
-  EXPECT_FALSE(gate.update({0, 65535}, 100, 0, 0.02f));
-  EXPECT_FALSE(gate.update({100, 4}, 100, 4, 0));
-  EXPECT_TRUE(gate.update({100, 65535}, 100, 4, 0.02f));
-  EXPECT_FALSE(gate.update({100, 65535}, 100, 0, 0));
-  EXPECT_FALSE(gate.update({2, 4}, 100, 4, 0.02f));
+TEST(ReprojectionQuality, IsolatedLongSpanAloneDoesNotRefresh) {
+  QualityImage image;
+  image.hole(2, 0, 12, 1);
+  const auto quality = quality_detail::inspect_warp_quality(image.target(), false);
+  expect_quality(quality, 12, 12);
+  EXPECT_FALSE(quality_detail::warp_needs_refresh(quality, QualityImage::width * QualityImage::height, 4, 0.1f));
 }
 
-TEST(ReprojectionQualityGate, ReleaseNeedsTwoConsecutiveHalfLimitPassesForEveryEnabledLimit) {
-  quality_detail::WarpQualityGate gate;
-  EXPECT_TRUE(gate.update({3, 5}, 100, 4, 0.02f));
-  EXPECT_TRUE(gate.update({1, 2}, 100, 4, 0.02f));
-  EXPECT_TRUE(gate.update({2, 2}, 100, 4, 0.02f));
-  EXPECT_TRUE(gate.update({1, 2}, 100, 4, 0.02f));
-  EXPECT_TRUE(gate.update({1, 3}, 100, 4, 0.02f));
-  EXPECT_TRUE(gate.update({1, 2}, 100, 4, 0.02f));
-  EXPECT_FALSE(gate.update({1, 2}, 100, 4, 0.02f));
+TEST(ReprojectionQuality, BothEnabledLimitsMustBeExceeded) {
+  EXPECT_FALSE(quality_detail::warp_needs_refresh({17, 8}, 128, 8, 0.125f));
+  EXPECT_FALSE(quality_detail::warp_needs_refresh({16, 9}, 128, 8, 0.125f));
+  EXPECT_TRUE(quality_detail::warp_needs_refresh({17, 9}, 128, 8, 0.125f));
 }
 
-TEST(ReprojectionQualityGate, DisabledLimitsDoNotBlockRecoveryAndOddSpanHalfRoundsDown) {
-  quality_detail::WarpQualityGate gate;
-  EXPECT_TRUE(gate.update({0, 6}, 100, 5, 0));
-  EXPECT_TRUE(gate.update({100, 3}, 100, 5, 0));
-  EXPECT_TRUE(gate.update({100, 2}, 100, 5, 0));
-  EXPECT_FALSE(gate.update({100, 2}, 100, 5, 0));
-  EXPECT_TRUE(gate.update({3, 0}, 100, 0, 0.02f));
-  EXPECT_TRUE(gate.update({1, 65535}, 100, 0, 0.02f));
-  EXPECT_FALSE(gate.update({1, 65535}, 100, 0, 0.02f));
+TEST(ReprojectionQuality, ExactThresholdsPass) {
+  EXPECT_FALSE(quality_detail::warp_needs_refresh({16, 8}, 128, 8, 0.125f));
+  EXPECT_FALSE(quality_detail::warp_needs_refresh({128, 8}, 128, 8, 0));
+  EXPECT_FALSE(quality_detail::warp_needs_refresh({16, 65535}, 128, 0, 0.125f));
 }
 
-TEST(ReprojectionQualityGate, ResetClearsBothLatchAndRecoveryHistory) {
-  quality_detail::WarpQualityGate gate;
-  EXPECT_TRUE(gate.update({3, 5}, 100, 4, 0.02f));
-  EXPECT_TRUE(gate.update({}, 100, 4, 0.02f));
-  gate.reset();
-  EXPECT_FALSE(gate.update({2, 4}, 100, 4, 0.02f));
-  EXPECT_TRUE(gate.update({3, 5}, 100, 4, 0.02f));
-  EXPECT_TRUE(gate.update({}, 100, 4, 0.02f));
-  EXPECT_FALSE(gate.update({}, 100, 4, 0.02f));
+TEST(ReprojectionQuality, SingleEnabledThresholdControlsRefresh) {
+  EXPECT_FALSE(quality_detail::warp_needs_refresh({128, 7}, 128, 8, 0));
+  EXPECT_TRUE(quality_detail::warp_needs_refresh({0, 9}, 128, 8, 0));
+  EXPECT_FALSE(quality_detail::warp_needs_refresh({15, 65535}, 128, 0, 0.125f));
+  EXPECT_TRUE(quality_detail::warp_needs_refresh({17, 0}, 128, 0, 0.125f));
 }
 
-TEST(ReprojectionQuality, AssessmentAndGateAllocateNothing) {
+TEST(ReprojectionQuality, BothDisabledNeverRefresh) {
+  EXPECT_FALSE(quality_detail::warp_needs_refresh({128, 65535}, 128, 0, 0));
+}
+
+TEST(ReprojectionQuality, LowRiskImmediatelyAfterHighRiskPassesWithoutHistory) {
+  EXPECT_TRUE(quality_detail::warp_needs_refresh({17, 9}, 128, 8, 0.125f));
+  EXPECT_FALSE(quality_detail::warp_needs_refresh({15, 7}, 128, 8, 0.125f));
+  EXPECT_TRUE(quality_detail::warp_needs_refresh({17, 9}, 128, 8, 0.125f));
+  EXPECT_FALSE(quality_detail::warp_needs_refresh({128, 7}, 128, 8, 0.125f));
+  EXPECT_FALSE(quality_detail::warp_needs_refresh({15, 65535}, 128, 8, 0.125f));
+}
+
+TEST(ReprojectionQuality, AssessmentAndRefreshDecisionAllocateNothing) {
   QualityImage image;
   image.hole(0, 0, 6, QualityImage::height);
   image.hole(9, 3, 5, 6);
-  quality_detail::WarpQualityGate gate;
   const size_t before = test_support::allocations;
   test_support::counting_allocations = true;
   const auto horizontal = quality_detail::inspect_warp_quality(image.target(), false, known_background);
   const auto vertical = quality_detail::inspect_warp_quality(image.target(), true, known_background);
-  const bool limited = gate.update(horizontal, QualityImage::width * QualityImage::height, 4, 0.02f);
-  gate.update(vertical, QualityImage::width * QualityImage::height, 4, 0.02f);
-  gate.reset();
+  const bool limited = quality_detail::warp_needs_refresh(horizontal, QualityImage::width * QualityImage::height, 4, 0.02f);
+  const bool vertical_limited = quality_detail::warp_needs_refresh(vertical, QualityImage::width * QualityImage::height, 4, 0.02f);
   test_support::counting_allocations = false;
   const size_t after = test_support::allocations;
   EXPECT_EQ(after, before);
   EXPECT_TRUE(limited);
   EXPECT_EQ(horizontal.missing_pixels, 30u);
+  EXPECT_TRUE(vertical_limited);
   EXPECT_EQ(vertical.missing_pixels, 30u);
 }

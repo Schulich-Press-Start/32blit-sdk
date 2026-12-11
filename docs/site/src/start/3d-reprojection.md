@@ -37,7 +37,9 @@ Those numbers are that game, that device and that clock. Measure your own game b
 
 Those measurements preceded the quality gate. They are not a promise of 60 presentations per second when fresh-frame fallback is needed, or of 60 newly rendered 3D frames per second.
 
-With the strict quality limits enabled, short 1 GHz checks of a heavy moving-camera area ran near 20 presentations/s with nearest filtering and 9 with Pixel Art. Large-gap correctness can therefore cost much more than an occasional refresh. Pick this tradeoff deliberately; it is not a way to obtain both native-image correctness and unrestricted 60 Hz motion on an over-budget renderer.
+Quality checks are a heuristic for visible reconstruction risk, not a reason to block every frame with small sampling gaps. They preserve ordinary warping when a candidate remains usable; a broad missing region can still require a slower fresh render. Neither raw hole count nor low native FPS alone proves that an image will visibly smear.
+
+The broad-gap policy retained 59.7 presentations/s in two short 1 GHz Nearest moving-camera checks without requesting a quality refresh. The heavier Pixel Art case reached 27.0 presentations/s and refreshed selectively. This avoids the earlier over-sensitive policy that reduced even a visually acceptable Nearest case to near-native cadence; measure your own motion and scene before changing the tolerances.
 
 ## Setting it up
 
@@ -138,13 +140,13 @@ Near a map's edge the camera sees past the ground, where the renderer draws only
 
 ## Quality-aware refresh
 
-Both warping modes check the raw gaps **before filling**. [[sdk::ReprojectionSettings3D::max_fill_span_px]] limits a consecutive unreliable gap to 4 screen pixels by default; [[sdk::ReprojectionSettings3D::max_missing_fraction]] limits unreliable missing pixels to 2% of the screen. Known background beyond the ground and thin cracks with valid cross-neighbours are excluded. This uses actual missing coverage, not a low-FPS or frame-age guess: a stationary camera can reuse an old image safely.
+Both warping modes check raw gaps **before filling**. By default a fresh render is requested only when a candidate has **both** a span larger than 8 screen pixels ([[sdk::ReprojectionSettings3D::max_fill_span_px]]) **and** unreliable missing coverage larger than 5% ([[sdk::ReprojectionSettings3D::max_missing_fraction]]). Known background and thin cross-neighbour cracks are excluded. This avoids treating many harmless small gaps, or one isolated long gap, as a broadly unreliable image.
 
-Exceeding either limit requests a fresh current-camera render, without look-ahead, then draws the dynamic overlays at their current pose. The rejected candidate is never displayed. Recovery requires two consecutive assessments at or below half of each enabled limit, avoiding rapid changes near a threshold. Scene changes, cuts and mode changes reset the gate.
+A rejected candidate is replaced by a fresh current-camera render without look-ahead, followed by current dynamic overlays. Every following candidate is assessed independently: one rejection does not lock the game into native rendering or force another wait after the gaps become acceptable. A stationary old image is not rejected for its age. These limits are configurable heuristics, not a guarantee of artifact-free warping.
 
 This exchanges some smoothness for correct newly rendered geometry in difficult areas. It does not invent hidden surfaces or remove pixel-rounding shimmer. Give the ground bounds after every load so known background is not mistaken for missing geometry.
 
-Set either quality limit to 0 to disable that limit. Set **both** to 0 for unrestricted warping, useful for an A/B comparison but allowing large smears again. The environment helper exposes the same settings as `SPS_REPROJ_MAX_FILL_PX` and `SPS_REPROJ_MAX_MISSING_FRACTION` (a fraction from 0 to 1).
+Set either quality limit to 0 to use only the remaining criterion. Set **both** to 0 for unrestricted warping, useful for an A/B comparison but allowing large smears again. The environment helper exposes the settings as `SPS_REPROJ_MAX_FILL_PX` and `SPS_REPROJ_MAX_MISSING_FRACTION` (a fraction from 0 to 1).
 
 A native backend that mixes audio or performs other essential work on the calling thread can supply [[sdk::ReprojectionSettings3D::wait_service]] ([[sdk::ReprojectionWaitService3D]]). It runs outside the queue lock during fresh-render waits, on the same thread that called `render()`. Use it only to service the backend; never advance simulation, mutate the scene, or re-enter rendering there. SDL's independent audio callback needs no hook. Without a service, waits block normally.
 

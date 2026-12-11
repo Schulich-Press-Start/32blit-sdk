@@ -95,12 +95,12 @@ namespace sdk {
     int render_nice = 0;
     /// @brief Frames the trace keeps (reserved up front); 0 turns tracing off.
     uint32_t trace_frames = 0;
-    /// @brief Largest unreliable hole span to fill, in screen pixels; 0 disables this limit.
-    /// Excludes known background and one-pixel cracks. Recovery needs two assessments at half the limit.
-    uint16_t max_fill_span_px = 4;
-    /// @brief Largest unreliable missing fraction to fill (0..1); 0 disables this limit.
-    /// Both quality limits 0 restore unrestricted warping. Age alone never rejects a stationary view.
-    float max_missing_fraction = 0.02f;
+    /// @brief Broad-gap span threshold in screen pixels; 0 disables this criterion.
+    /// When both criteria are enabled, refresh only when span AND missing coverage exceed them.
+    uint16_t max_fill_span_px = 8;
+    /// @brief Broad-gap missing-coverage threshold (0..1); 0 disables this criterion.
+    /// Both 0 restore unrestricted warping. Each candidate is assessed independently, without a native-render latch.
+    float max_missing_fraction = 0.05f;
     /// @brief Optional platform service during a fresh-frame wait; no callback means an ordinary blocking wait.
     ReprojectionWaitService3D wait_service{};
   };

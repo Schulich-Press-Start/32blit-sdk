@@ -180,8 +180,6 @@ struct Reprojection3D::Impl {
   // Where the last source frame had a background pixel.
   size_t background_hint = 0;
   reproject_detail::SeamHold hold;
-  reproject_detail::WarpQualityGate quality;
-  uint64_t quality_epoch = 0;
   Error3D reported_failure = Error3D::None;
   int shown_slot = 2;
 #if BLIT_SCENE_HAS_THREADS
@@ -546,7 +544,6 @@ Camera3DValue Reprojection3D::render_camera(const Camera3DValue &screen_camera, 
 
 void Reprojection3D::set_mode(ReprojectionMode3D mode) {
   auto &self = *impl_;
-  if(self.settings.mode != mode) self.quality.reset();
   self.settings.mode = mode;
   if(mode == ReprojectionMode3D::Always) {
     self.draining = false;
@@ -646,10 +643,6 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
     return false;
   self.overlays.swap(self.packet.overlays);
   const uint64_t recorded_ns = monotonic_ns();
-  if(self.quality_epoch != self.packet.epoch) {
-    self.quality.reset();
-    self.quality_epoch = self.packet.epoch;
-  }
 
   // The newest completed render; a missing, stale-scene or far-away one is replaced synchronously.
   auto kind = self.draining ? ReprojectionFrameKind3D::WarpDraining : ReprojectionFrameKind3D::Warp;
@@ -678,10 +671,7 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
     }
     self.bridge_requested = false;
     self.hold.update(draw_ns, self.packet.epoch);
-    if(self.bridging && shown.epoch != self.bridge_epoch) {
-      self.bridging = false;
-      self.quality.reset();
-    }
+    if(self.bridging && shown.epoch != self.bridge_epoch) self.bridging = false;
     source_camera = shown.camera;
     if(self.bridging) {
       source_camera.position = offset(source_camera.position, self.bridge_offset);
@@ -697,7 +687,6 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
     if(!usable) {
       kind = ReprojectionFrameKind3D::WarpAfterRender;
       self.bridging = false;
-      self.quality.reset();
       lock.unlock();
       if(!self.remove_prediction(camera, screen_camera, dynamic, error)) return false;
       lock.lock();
@@ -721,8 +710,6 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   // A camera that has not moved since the render (standing still) needs a crop, not a warp.
   if(same_camera(source_camera, self.render_camera(screen_camera, false))) {
     self.crop(source, target);
-    if(quality_enabled)
-      self.quality.update({}, uint32_t(sw) * uint32_t(sh), self.settings.max_fill_span_px, self.settings.max_missing_fraction);
     splatted_ns = monotonic_ns();
   } else {
     const reproject_detail::Map map = reproject_detail::make_map(reproject_detail::make_view(source_camera, rw, rh), rw, rh, screen_view, sw, sh);
@@ -760,7 +747,8 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
     const bool vertical = reproject_detail::vertical_motion(image, map, ox, oy);
     if(quality_enabled) quality = reproject_detail::inspect_warp_quality(target, vertical, edge);
     if(!submitted && quality_enabled &&
-       self.quality.update(quality, uint32_t(sw) * uint32_t(sh), self.settings.max_fill_span_px, self.settings.max_missing_fraction)) {
+       reproject_detail::warp_needs_refresh(quality, uint32_t(sw) * uint32_t(sh), self.settings.max_fill_span_px,
+                                           self.settings.max_missing_fraction)) {
       const uint64_t prepare_ns = monotonic_ns();
       if(!self.remove_prediction(camera, screen_camera, dynamic, error)) return false;
       const uint64_t wait_ns = monotonic_ns();

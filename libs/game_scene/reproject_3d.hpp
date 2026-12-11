@@ -93,18 +93,9 @@ namespace sdk {
     /// @brief Inspects raw keys without changing keys or colour; needs width <= max_fill_width.
     WarpQuality inspect_warp_quality(const Target &target, bool vertical, const Edge &edge = {}) noexcept;
 
-    /// @brief Rejects excessive warp gaps, releasing after two consecutive half-limit assessments.
-    class WarpQualityGate {
-    public:
-      /// @brief Returns true while quality is limited; zero disables its respective threshold.
-      bool update(WarpQuality quality, uint32_t pixel_count, uint16_t max_fill_span_px,
-                  float max_missing_fraction) noexcept;
-      /// @brief Clears the quality latch and its consecutive-good count.
-      void reset() noexcept;
-    private:
-      bool limited_ = false;
-      uint8_t good_ = 0;
-    };
+    /// @brief Refreshes only when all enabled gap limits are exceeded; zero disables a limit.
+    bool warp_needs_refresh(WarpQuality quality, uint32_t pixel_count, uint16_t max_fill_span_px,
+                            float max_missing_fraction) noexcept;
 
     /// Draws one dynamic billboard at its current pose: nearest texels, alpha cutout, one depth
     /// tested against target.key. Unlit and untinted.
