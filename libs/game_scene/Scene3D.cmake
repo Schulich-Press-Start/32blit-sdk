@@ -2,11 +2,23 @@ include("${CMAKE_CURRENT_LIST_DIR}/ProjectAssets.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/UiScreen.cmake")
 # The scene layer over one Blit3D build; it inherits that build's render size and namespace.
 function(blit_scene_3d_library target blit3d)
-    add_library(${target} STATIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/scene_3d.cpp")
+    add_library(${target} STATIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/scene_3d.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/reprojection_3d.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/reprojection_3d_environment.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/reproject_3d.cpp")
     target_compile_features(${target} PUBLIC cxx_std_17)
     target_include_directories(${target} PUBLIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
     target_link_libraries(${target} PUBLIC BlitWorld BlitProjectAssets BlitUiScreen ${blit3d})
     target_compile_definitions(${target} PRIVATE BLIT3D_CPU_PROFILE=$<BOOL:${BLIT3D_CPU_PROFILE}>)
+    # Reprojection renders on a second thread. Bare-metal and single-threaded web builds have
+    # none, so there it compiles without one and stays Off.
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Generic" AND NOT EMSCRIPTEN)
+        find_package(Threads)
+    endif()
+    if(Threads_FOUND)
+        target_link_libraries(${target} PUBLIC Threads::Threads)
+        target_compile_definitions(${target} PRIVATE BLIT_SCENE_THREADS=1)
+    endif()
 endfunction()
 
 function(blit_scene_3d_targets)

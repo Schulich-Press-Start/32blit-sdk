@@ -44,7 +44,8 @@ namespace sdk {
     ///
     /// A step that lands outside the map moves the actor into the connected scene, which
     /// reloads the world and calls on_loaded. If that map refuses the actor, it returns to
-    /// the cell it left.
+    /// the cell it left. While such a step runs, each update reports the time left to
+    /// GameScene::seam_ahead(), so a Reprojection3D attached through GameScene3D prepares for the load.
     /// @param game The scene the actor lives in.
     /// @param actor Name of the actor, such as "player".
     /// @param requested The direction to walk, for example blit::held_direction().
@@ -75,6 +76,9 @@ namespace sdk {
           seam_started = true;
         }
       }
+      // A step into a connected map loads it when the step ends; tell attachments how soon.
+      if(state.moving != blit::Direction::none && !cells.contains(state.destination))
+        game.seam_ahead(uint32_t(state.elapsed_ms < step_ms ? step_ms - state.elapsed_ms : 0));
       auto result = game.grid_step(state, actor, requested, step_ms, size, blocked_property);
       result.started = result.started || seam_started;
       if(!result.finished || cells.contains(state.cell)) return result;

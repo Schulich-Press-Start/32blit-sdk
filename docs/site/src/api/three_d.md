@@ -166,7 +166,7 @@ A mesh is a triangle list. [[sdk::Mesh3DView]] points at your arrays, and [[sdk:
 
 ### Vertex colours
 
-`Mesh3DView::colors` optionally points at one [[sdk::Color3D]] per vertex. Each vertex colour multiplies the instance colour. With Gouraud lighting the colours blend smoothly across each face. With Flat and Unlit lighting each face takes the average of its three corner colours. A mesh without colours costs nothing extra; a coloured mesh costs three bytes per index in the resource budget. If a face is one solid colour, a separate mesh (or material) for it is cheaper than vertex colours.
+`Mesh3DView::colors` optionally points at one [[sdk::Color3D]] per vertex. Each vertex colour multiplies the instance colour. With Gouraud lighting the colours blend smoothly across each face. With Flat and Unlit lighting each face takes the average of its three corner colours. A mesh without colours costs nothing extra; a coloured mesh costs three bytes per index in the resource budget. If a face is one solid colour, a separate mesh (or material) for it is cheaper than vertex colours. An instance can ignore its mesh's colours (draw them as white) with `MeshRenderOptions3D::vertex_colors`.
 
 ## Textures and materials
 
@@ -185,7 +185,7 @@ Place an instance with [[sdk::Renderer3D::set_transform]], or with [[sdk::Render
 
 [[sdk::Camera3DValue]] is a look-at camera: `position`, `target` and `up`, a vertical field of view in degrees and near and far clip distances. [[sdk::Renderer3D::set_camera]] rejects a camera it cannot use instead of adjusting it: the view direction must not be zero, `up` must not be parallel to it, the field of view must be 1 to 179 degrees, `near_plane` at least 0.001 and `far_plane` at least `near_plane` + 0.1. `aspect_ratio` 0 uses the render size's own aspect. Another value changes only the projection, for a display that stretches the image.
 
-There is one directional light ([[sdk::Renderer3D::set_directional_light]]) and four point-light slots ([[sdk::Renderer3D::set_point_light]], slots 0 to 3). A point light with intensity 0 switches that slot off.
+There is one directional light ([[sdk::Renderer3D::set_directional_light]]) and four point-light slots ([[sdk::Renderer3D::set_point_light]], slots 0 to 3). A point light with intensity 0 switches that slot off. [[sdk::Renderer3D::set_ambient]] sets the ambient fill on lit faces, 0 to 2, starting at `sdk::default_ambient3d` (0.65); see [Ambient light](../start/3d-lighting.md#ambient-light).
 
 ### Ground shadows
 
@@ -201,6 +201,7 @@ Each instance has its own [[sdk::MeshRenderOptions3D]], set with [[sdk::Renderer
 | `texture_mapping` | `Perspective` (default), `Affine` | Affine skips the perspective correction. It is cheaper, but textures on large faces near the camera visibly bend. |
 | `filter` | `Nearest` (default), `PixelArt` | PixelArt keeps each texel a solid block but blends the screen pixels that fall on a texel edge, so magnified pixel art keeps even proportions as it moves. |
 | `double_sided` | `true` (default), `false` | `false` skips triangles facing away from the camera. |
+| `vertex_colors` | `true` (default), `false` | `false` draws the mesh's vertex colours as white, at the cost of an uncoloured mesh. |
 
 Mesh textures repeat at their edges. If you pack several images into one texture atlas, leave padding around each image, because filtering near a UV edge can read the neighbouring image.
 
@@ -404,6 +405,6 @@ The 3D components a scene can hold are `Transform3D`, `Parent3D`, `MeshRenderer3
 
 ### Changing components while the game runs
 
-Game code can change 3D components in `game.world` at any time. Transforms, cameras, lights, motion, the scalar `MeshRenderer3D`, `Sprite3D` and `Ui3D` fields and most physics values take effect on the next frame. Asset paths, added or removed components and new 3D entities need the scene to be loaded or restored. [3D scenes in code](../start/3d-scenes.md#changing-components-while-the-game-runs) has the full table, and [Changing materials at runtime](../start/3d-materials.md#changing-materials-at-runtime) shows how to change a mesh's material.
+Game code can change 3D components in `game.world` at any time. Transforms, cameras, lights, motion, the scalar `MeshRenderer3D` fields (including the tint, `textured` and `vertex_colors`), `Sprite3D` and `Ui3D` fields and most physics values take effect on the next frame. `MeshRenderer3D.texture` switches on the next frame to a texture the scene has loaded ([[sdk::Scene3D::preload_texture]]), and [[sdk::Scene3D::update_texture]] replaces a loaded texture's pixels. Asset paths, added or removed components and new 3D entities need the scene to be loaded or restored. [3D scenes in code](../start/3d-scenes.md#changing-components-while-the-game-runs) has the full table, and [Changing materials at runtime](../start/3d-materials.md#changing-materials-at-runtime) shows how to change a mesh's material.
 
 In the editor, the same `MeshRenderer3D` fields appear as named controls, and edits apply to the viewport as soon as you commit them. See [3D scenes](../editor/three-d.md).

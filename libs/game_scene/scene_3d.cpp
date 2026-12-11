@@ -6,6 +6,7 @@
 #include "scene_billboards.hpp"
 #include "../three_d/billboard_math.hpp"
 #include "../three_d/detail/cpu_profile.hpp"
+#include "scene_threads.hpp"
 #include "engine/engine.hpp"
 
 #include <algorithm>
@@ -37,6 +38,8 @@ BLIT3D_VARIANT_BEGIN
       Texture3D handle{};
       std::shared_ptr<const TextureAsset3D> asset;
       std::shared_ptr<const SpriteAsset3D> sprite;
+      // Scene3D::update_texture changed the pixels, so a later prepare must upload the file's pixels again.
+      bool modified = false;
       ~GpuTexture() { if(handle) { Error3D error; renderer->destroy(handle, error); } }
     };
     template<class T> void retain_unique(std::vector<std::shared_ptr<T>> &values, std::shared_ptr<T> value) {
@@ -56,6 +59,7 @@ BLIT3D_VARIANT_BEGIN
       std::map<std::string, std::shared_ptr<const MeshAsset3D>, std::less<>> mesh_names;
       std::map<std::string, std::shared_ptr<const MaterialAsset3D>, std::less<>> material_names;
       std::map<std::string, std::shared_ptr<const SpriteAsset3D>, std::less<>> sprite_names;
+      std::map<std::string, std::shared_ptr<const TextureAsset3D>, std::less<>> texture_names;
       void retain(std::shared_ptr<const MaterialAsset3D> value) {
         if(!value) return;
         retain_unique(textures, value->texture);
@@ -77,7 +81,7 @@ BLIT3D_VARIANT_BEGIN
           // 5 pointers approximate a std::map red-black-tree node (three links, colour and allocator header).
           for(const auto &[name, value] : map) result += name.capacity() + sizeof(value) + 5 * sizeof(void *);
         };
-        names(mesh_names); names(material_names); names(sprite_names);
+        names(mesh_names); names(material_names); names(sprite_names); names(texture_names);
         return result;
       }
     };
@@ -91,6 +95,9 @@ BLIT3D_VARIANT_BEGIN
       Light3D light{};
       Motion3D motion{};
       bool has_transform = false, has_mesh = false, has_camera = false, has_light = false, has_motion = false;
+      // The texture MeshRenderer3D::texture names, and a count that changes with each tint/texture change.
+      Texture3D named_texture{};
+      uint32_t material_version = 0;
       Sprite3D sprite{};
       Ui3D ui{};
       bool has_sprite=false, has_ui=false;
@@ -123,6 +130,11 @@ BLIT3D_VARIANT_BEGIN
     struct Draw3D {
       size_t object = 0;
       Instance3D instance{};
+      // The primitive's material before the MeshRenderer3D tint and texture switches.
+      Texture3D texture{};
+      Color3D color{};
+      // Object3D::material_version last applied to the instance.
+      uint32_t material_version = 0;
     };
     struct RopeDraw3D {
       size_t object = 0;
@@ -138,6 +150,8 @@ BLIT3D_VARIANT_BEGIN
       // Owners also retain unplaced-prefab resources until this scene is retired.
       std::vector<std::shared_ptr<GpuMesh>> meshes;
       std::vector<std::shared_ptr<GpuTexture>> textures;
+      // Textures MeshRenderer3D::texture may switch to at runtime, by authored name.
+      std::map<std::string, std::shared_ptr<GpuTexture>, std::less<>> texture_names;
       std::vector<Draw3D> draws;
       std::unique_ptr<Physics3D> physics;
       std::vector<RopeDraw3D> rope_draws;
@@ -233,6 +247,22 @@ BLIT3D_VARIANT_BEGIN
       if(object.has_mesh && object.mesh.visible && !*object.mesh.mesh)
         return fail_scene(error, doc, &source, "visible MeshRenderer3D requires a .mesh.json asset");
       return true;
+    }
+    MeshRenderOptions3D render_options(const MeshRenderer3D &mesh) noexcept {
+      return {mesh.lighting, mesh.texture_mapping, mesh.double_sided, mesh.filter, mesh.vertex_colors};
+    }
+    std::string_view path_text(const char (&text)[path_field_size]) noexcept {
+      return {text, size_t(std::find(text, text + path_field_size, '\0') - text)};
+    }
+    // A primitive's texture after MeshRenderer3D's texture switch.
+    Texture3D draw_texture(const Object3D &object, const Draw3D &draw) noexcept {
+      if(!object.mesh.textured) return {};
+      return object.named_texture ? object.named_texture : draw.texture;
+    }
+    // A primitive's material colour times the MeshRenderer3D tint, rounded per channel.
+    Color3D draw_color(const Object3D &object, const Draw3D &draw) noexcept {
+      const auto channel = [](uint8_t base, uint32_t tint) { return uint8_t((base * tint + 127) / 255); };
+      return {channel(draw.color.r, object.mesh.r), channel(draw.color.g, object.mesh.g), channel(draw.color.b, object.mesh.b)};
     }
     bool world_camera(const Object3D &object,Camera3DValue &value,bool rendering=false) noexcept {
       const auto &pose=rendering?object.render_transform:object.transform;
@@ -651,6 +681,11 @@ BLIT3D_VARIANT_BEGIN
     std::unique_ptr<Renderer3D> renderer;
     std::vector<std::weak_ptr<GpuMesh>> meshes;
     std::vector<std::weak_ptr<GpuTexture>> textures;
+    // Serialises renderer use between the simulation thread (prepare, finish, render, record's
+    // texture uploads) and a Reprojection3D render thread (execute).
+    thread_detail::Mutex mutex;
+    // Counts published scenes, so a packet recorded before a load is never executed after it.
+    uint64_t epoch = 1;
 
     bool ensure(Error3D &error) {
       if(renderer) { error = Error3D::None; return true; }
@@ -677,7 +712,7 @@ BLIT3D_VARIANT_BEGIN
     }
     std::shared_ptr<GpuTexture> texture(std::shared_ptr<const TextureAsset3D> asset, Error3D &error) {
       if(!asset) return {};
-      for(const auto &weak : textures) if(auto value = weak.lock()) if(value->asset == asset) return value;
+      for(const auto &weak : textures) if(auto value = weak.lock()) if(value->asset == asset && !value->modified) return value;
       if(textures.size() >= config.renderer.max_textures) { error = Error3D::CapacityExceeded; return {}; }
       auto value = std::make_shared<GpuTexture>();
       value->renderer = renderer.get(); value->asset = std::move(asset);
@@ -695,6 +730,22 @@ BLIT3D_VARIANT_BEGIN
       if(!value->handle) return {};
       textures.push_back(value);return value;
     }
+    // Loads a texture MeshRenderer3D::texture may name, once per scene; a retained snapshot's asset skips the file.
+    // Throws ProjectAssetError for a missing or unusable image.
+    std::shared_ptr<GpuTexture> named_texture(Prepared3D &state, const CpuResources *previous, std::string_view name, Error3D &error) {
+      if(const auto found = state.texture_names.find(name); found != state.texture_names.end()) return found->second;
+      std::shared_ptr<const TextureAsset3D> asset;
+      if(const auto found = state.cpu->texture_names.find(name); found != state.cpu->texture_names.end()) asset = found->second;
+      else if(previous && previous->texture_names.count(name)) asset = previous->texture_names.find(name)->second;
+      else asset = state.cpu->assets->texture3d(name);
+      state.cpu->texture_names.emplace(std::string(name), asset);
+      retain_unique(state.cpu->textures, asset);
+      auto value = texture(std::move(asset), error);
+      if(!value) return {};
+      retain_unique(state.textures, value);
+      state.texture_names.emplace(std::string(name), value);
+      return value;
+    }
   };
 
   struct Scene3D::Impl {
@@ -706,6 +757,9 @@ BLIT3D_VARIANT_BEGIN
     uint32_t clock = 0, remainder = 0;
     bool clock_seeded = false;
     SceneTransformSampler3D render_sampler{};
+    // Handles execute() submits; used only under the session mutex.
+    std::vector<Instance3D> executed_instances;
+    std::vector<Billboard3D> executed_billboards;
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
     struct CpuProfile {
       profile_detail::Totals update_total, update_sync_before, update_motion, update_sync_after, update_physics, update_billboards;
@@ -791,7 +845,21 @@ BLIT3D_VARIANT_BEGIN
           if(const auto *reason=validate_mesh_renderer3d(*mesh)) return invalid(reason,Error3D::InvalidRenderOptions);
           object.mesh.visible=mesh->visible;object.mesh.cast_shadows=mesh->cast_shadows;
           object.mesh.lighting=mesh->lighting;object.mesh.texture_mapping=mesh->texture_mapping;object.mesh.double_sided=mesh->double_sided;
-          object.mesh.filter=mesh->filter;
+          object.mesh.filter=mesh->filter;object.mesh.vertex_colors=mesh->vertex_colors;
+          if(mesh->r!=object.mesh.r || mesh->g!=object.mesh.g || mesh->b!=object.mesh.b || mesh->textured!=object.mesh.textured ||
+             std::strncmp(mesh->texture,object.mesh.texture,path_field_size)) {
+            // Switching only finds a texture the scene already loaded; it never reads or decodes a file here.
+            Texture3D named{};
+            if(*mesh->texture) {
+              const auto found=state.texture_names.find(path_text(mesh->texture));
+              if(found==state.texture_names.end())
+                return invalid("MeshRenderer3D texture is not loaded; name it in the scene or call Scene3D::preload_texture first",Error3D::InvalidTexture);
+              named=found->second->handle;
+            }
+            object.mesh.r=mesh->r;object.mesh.g=mesh->g;object.mesh.b=mesh->b;object.mesh.textured=mesh->textured;
+            std::memcpy(object.mesh.texture,mesh->texture,path_field_size);
+            object.named_texture=named;++object.material_version;
+          }
         }
         if(camera) object.camera=*camera;
         if(light) object.light=*light;
@@ -882,13 +950,59 @@ BLIT3D_VARIANT_BEGIN
       }
       return true;
     }
+    // The camera and lights of one frame, shared by render() and record().
+    struct FrameValues {
+      Camera3DValue camera;
+      Light3DValue directional;
+      Light3DValue points[4];
+      size_t point_count = 0;
+    };
+    bool frame_values(Prepared3D &state, const Camera3DValue *navigation_camera, FrameValues &frame, Error3D &frame_error) {
+      if(!render_values(state, frame_error)) return false;
+      bool have_camera = false, have_directional = false;
+      frame.directional.direction = {0, -1, 0};
+      frame.directional.intensity = 0;
+      // Validate every current scalar before publishing this view to shared renderer state.
+      for(const auto &object : state.objects) {
+        if(!object.alive) continue;
+        if(object.has_transform && validate_transform3d(object.transform)) { frame_error = Error3D::InvalidTransform; return false; }
+        if(object.has_camera) {
+          Camera3DValue value;
+          if(!world_camera(object,value,true)) { frame_error = Error3D::InvalidCamera; return false; }
+          if(object.camera.active) {
+            if(have_camera) { frame_error = Error3D::InvalidCamera; return false; }
+            frame.camera = value; have_camera = true;
+          }
+        }
+        if(object.has_light) {
+          Light3DValue value;
+          if(!world_light(object,value,true)) { frame_error = Error3D::InvalidLight; return false; }
+          if(!value.enabled) continue;
+          if(value.kind == LightKind3D::Directional) {
+            if(have_directional) { frame_error = Error3D::InvalidLight; return false; }
+            frame.directional = value; have_directional = true;
+          } else {
+            if(frame.point_count == 4) { frame_error = Error3D::InvalidLight; return false; }
+            frame.points[frame.point_count++] = value;
+          }
+        }
+      }
+      if(navigation_camera) frame.camera = *navigation_camera;
+      else if(!have_camera) { frame_error = Error3D::InvalidCamera; return false; }
+      return true;
+    }
   };
 
   Scene3D::Scene3D() : Scene3D(Scene3DConfig{}) {}
   Scene3D::Scene3D(const Scene3DConfig &config) : impl_(new Impl(std::make_shared<Scene3DSession>(config))) {}
   Scene3D::Scene3D(std::shared_ptr<Scene3DSession> session)
     : impl_(new Impl(session ? std::move(session) : std::make_shared<Scene3DSession>(Scene3DConfig{}))) {}
-  Scene3D::~Scene3D() = default;
+  Scene3D::~Scene3D() {
+    // A render thread may still be executing a packet against this view's renderer handles.
+    const auto session = impl_->session;
+    thread_detail::Lock lock(session->mutex);
+    impl_.reset();
+  }
   std::shared_ptr<Scene3DSession> Scene3D::session() const noexcept { return impl_->session; }
   const Scene3DConfig &Scene3D::config() const noexcept { return impl_->session->config; }
   void Scene3D::set_render_transform_sampler(SceneTransformSampler3D sampler) noexcept {impl_->render_sampler=sampler;}
@@ -899,6 +1013,7 @@ BLIT3D_VARIANT_BEGIN
       SceneError &source, &destination;
       ~ErrorAttempt() { destination = source; }
     } error_attempt{error, impl_->error};
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
     impl_->staged.reset();
     auto &session = *impl_->session;
     session.prune();
@@ -998,6 +1113,12 @@ BLIT3D_VARIANT_BEGIN
         state->cpu->retain(override_material);
         if(!session.ensure(resource_error)) return fail_scene(error, source_doc, &source, error_text(resource_error));
         state->renderer = session.renderer.get();
+        // A texture named here is loaded with the scene, so switching to it at runtime never reads a file.
+        if(*object.mesh.texture) {
+          const auto named_texture = session.named_texture(*state, previous, path_text(object.mesh.texture), resource_error);
+          if(!named_texture) return fail_scene(error, source_doc, &source, error_text(resource_error));
+          if(!source.prefab) state->objects.back().named_texture = named_texture->handle;
+        }
         Transform3DValue transform;
         if(const auto *reason = to_transform3d_value(object.transform, transform)) return fail_scene(error, source_doc, &source, reason);
         for(size_t primitive = 0; primitive < mesh_asset->primitives.size(); ++primitive) {
@@ -1011,12 +1132,14 @@ BLIT3D_VARIANT_BEGIN
           if(gpu_texture && std::find(state->textures.begin(), state->textures.end(), gpu_texture) == state->textures.end()) state->textures.push_back(gpu_texture);
           if(source.prefab) continue;
           if(state->draws.size()+state->billboards.size()>=config().max_draws) return fail_scene(error, source_doc, &source, "3D scene exceeds the configured primitive draw budget");
-          const auto instance = state->renderer->create_instance(gpu_mesh->handle, gpu_texture ? gpu_texture->handle : Texture3D{}, resource_error);
-          if(!instance) return fail_scene(error, source_doc, &source, error_text(resource_error));
-          state->draws.push_back({state->objects.size() - 1, instance});
-          if(!state->renderer->set_transform(instance, transform, resource_error) ||
-             !state->renderer->set_material(instance, gpu_texture ? gpu_texture->handle : Texture3D{}, material ? material->color : Color3D{}, resource_error) ||
-             !state->renderer->set_render_options(instance,{object.mesh.lighting,object.mesh.texture_mapping,object.mesh.double_sided,object.mesh.filter},resource_error))
+          Draw3D draw{state->objects.size() - 1, {}, gpu_texture ? gpu_texture->handle : Texture3D{}, material ? material->color : Color3D{}};
+          const auto &staged = state->objects.back();
+          draw.instance = state->renderer->create_instance(gpu_mesh->handle, draw_texture(staged, draw), resource_error);
+          if(!draw.instance) return fail_scene(error, source_doc, &source, error_text(resource_error));
+          state->draws.push_back(draw);
+          if(!state->renderer->set_transform(draw.instance, transform, resource_error) ||
+             !state->renderer->set_material(draw.instance, draw_texture(staged, draw), draw_color(staged, draw), resource_error) ||
+             !state->renderer->set_render_options(draw.instance, render_options(object.mesh), resource_error))
             return fail_scene(error, source_doc, &source, error_text(resource_error));
         }
         return true;
@@ -1090,6 +1213,7 @@ BLIT3D_VARIANT_BEGIN
   }
 
   void Scene3D::finish(bool success, const SceneRuntime *runtime) noexcept {
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
     if(success && impl_->staged) {
       impl_->staged->runtime = runtime;
       if(runtime) {
@@ -1102,6 +1226,7 @@ BLIT3D_VARIANT_BEGIN
                   [](Entity a, Entity b) { return a.index() < b.index(); });
       }
       impl_->active.swap(impl_->staged);
+      ++impl_->session->epoch;
       impl_->statistics.refresh_required = false;
       reset_clock(impl_->clock);
     }
@@ -1302,6 +1427,7 @@ BLIT3D_VARIANT_BEGIN
 
   bool Scene3D::render(blit::Surface &surface, Error3D &error, const Camera3DValue *navigation_camera) {
     error = Error3D::None;
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
     if(!impl_->active || (impl_->active->draws.empty() && impl_->active->rope_draws.empty() && impl_->active->billboards.empty())) {
       if(impl_->session->renderer) {
         if(!impl_->session->renderer->set_directional_shadows({},error)) return false;
@@ -1324,60 +1450,33 @@ BLIT3D_VARIANT_BEGIN
       return true;
     }
     auto &state = *impl_->active;
-    if(!impl_->render_values(state, error)) return false;
-    Camera3DValue camera;
-    bool have_camera = false;
-    Light3DValue directional;
-    directional.direction = {0, -1, 0}; directional.intensity = 0;
-    Light3DValue points[4];
-    size_t point_count = 0;
-    bool have_directional = false;
-    // Validate every current scalar before publishing this view to shared renderer state.
-    for(const auto &object : state.objects) {
-      if(!object.alive) continue;
-      if(object.has_transform && validate_transform3d(object.transform)) { error = Error3D::InvalidTransform; return false; }
-      if(object.has_camera) {
-        Camera3DValue value;
-        if(!world_camera(object,value,true)) { error = Error3D::InvalidCamera; return false; }
-        if(object.camera.active) {
-          if(have_camera) { error = Error3D::InvalidCamera; return false; }
-          camera = value; have_camera = true;
-        }
-      }
-      if(object.has_light) {
-        Light3DValue value;
-        if(!world_light(object,value,true)) { error = Error3D::InvalidLight; return false; }
-        if(!value.enabled) continue;
-        if(value.kind == LightKind3D::Directional) {
-          if(have_directional) { error = Error3D::InvalidLight; return false; }
-          directional = value; have_directional = true;
-        } else {
-          if(point_count == 4) { error = Error3D::InvalidLight; return false; }
-          points[point_count++] = value;
-        }
-      }
-    }
-    if(navigation_camera) camera = *navigation_camera;
-    else if(!have_camera) { error = Error3D::InvalidCamera; return false; }
-    if(!state.renderer->set_camera(camera, error) ||
+    Impl::FrameValues frame;
+    if(!impl_->frame_values(state, navigation_camera, frame, error)) return false;
+    const auto &directional = frame.directional;
+    if(!state.renderer->set_camera(frame.camera, error) ||
        !state.renderer->set_directional_light(directional.direction, directional.color, directional.intensity, error) ||
-       !state.renderer->set_directional_shadows(directional.shadows,error)) return false;
+       !state.renderer->set_directional_shadows(directional.shadows,error) ||
+       !state.renderer->set_ambient(directional.ambient,error)) return false;
     for(uint8_t slot = 0; slot < 4; ++slot) {
-      const auto &point = points[slot];
-      if(!state.renderer->set_point_light(slot, point.position, point.color, slot < point_count ? point.range : 1,
-                                          slot < point_count ? point.intensity : 0, error)) return false;
+      const auto &point = frame.points[slot];
+      if(!state.renderer->set_point_light(slot, point.position, point.color, slot < frame.point_count ? point.range : 1,
+                                          slot < frame.point_count ? point.intensity : 0, error)) return false;
     }
     state.selected.clear();
-    for(const auto &draw : state.draws) {
+    for(auto &draw : state.draws) {
       const auto &object = state.objects[draw.object];
       if(!object.alive || !object.mesh.visible) continue;
+      if(draw.material_version!=object.material_version) {
+        if(!state.renderer->set_material(draw.instance,draw_texture(object,draw),draw_color(object,draw),error)) return false;
+        draw.material_version=object.material_version;
+      }
       if(object.parent_object==scene_end) {
         Transform3DValue transform;
         if(to_transform3d_value(object.render_transform,transform)) {error=Error3D::InvalidTransform;return false;}
         if(!state.renderer->set_transform(draw.instance,transform,error)) return false;
       } else if(!state.renderer->set_affine_transform(draw.instance,object.render_world,error)) return false;
       if(!state.renderer->set_cast_shadows(draw.instance,object.mesh.cast_shadows,error) ||
-         !state.renderer->set_render_options(draw.instance,{object.mesh.lighting,object.mesh.texture_mapping,object.mesh.double_sided,object.mesh.filter},error)) return false;
+         !state.renderer->set_render_options(draw.instance,render_options(object.mesh),error)) return false;
       state.selected.push_back(draw.instance);
     }
     for(const auto &draw:state.rope_draws) {
@@ -1417,6 +1516,135 @@ BLIT3D_VARIANT_BEGIN
     }
     return state.renderer->render_scene(surface,state.selected.data(),state.selected.size(),state.selected_billboards.data(),state.selected_billboards.size(),error);
   }
+
+  bool Scene3D::record(ScenePacket3D &packet, Error3D &error, const Camera3DValue *navigation_camera,
+                       SceneDynamicFilter3D dynamic) {
+    error = Error3D::None;
+    packet.epoch = impl_->session->epoch;
+    packet.instances.clear();
+    packet.billboards.clear();
+    packet.overlays.clear();
+    packet.empty = !has_geometry();
+    if(packet.empty) return true;
+    auto &state = *impl_->active;
+    // Rope segments read physics nodes while rendering, which a packet cannot carry.
+    if(!state.rope_draws.empty()) { error = Error3D::InvalidHandle; return false; }
+    Impl::FrameValues frame;
+    if(!impl_->frame_values(state, navigation_camera, frame, error)) return false;
+    packet.camera = frame.camera;
+    packet.light_direction = frame.directional.direction;
+    packet.light_color = frame.directional.color;
+    packet.light_intensity = frame.directional.intensity;
+    packet.shadows = frame.directional.shadows;
+    packet.ambient = frame.directional.ambient;
+    for(uint8_t slot = 0; slot < 4; ++slot) {
+      const auto &point = frame.points[slot];
+      packet.points[slot] = {point.position, point.color, slot < frame.point_count ? point.range : 1,
+                             slot < frame.point_count ? point.intensity : 0};
+    }
+    for(auto &draw : state.draws) {
+      const auto &object = state.objects[draw.object];
+      if(!object.alive || !object.mesh.visible) continue;
+      if(draw.material_version!=object.material_version) {
+        // Material changes are rare, so they go straight to the renderer instead of into every packet.
+        thread_detail::Lock renderer_lock(impl_->session->mutex);
+        if(!state.renderer->set_material(draw.instance,draw_texture(object,draw),draw_color(object,draw),error)) return false;
+        draw.material_version=object.material_version;
+      }
+      ScenePacket3D::Instance item;
+      item.handle = draw.instance;
+      if(object.parent_object==scene_end) {
+        if(to_transform3d_value(object.render_transform,item.transform)) {error=Error3D::InvalidTransform;return false;}
+      } else {
+        item.affine = true;
+        item.world = object.render_world;
+      }
+      item.cast_shadows = object.mesh.cast_shadows;
+      item.options = render_options(object.mesh);
+      packet.instances.push_back(item);
+    }
+    for(auto &draw:state.billboards) {
+      const auto &object=state.objects[draw.object];
+      if(!object.alive) continue;
+      const auto value=draw.sprite?detail::sprite_billboard(object.sprite,draw):detail::ui_billboard(object.ui,draw);
+      if(!value.visible || !value.opacity) continue;
+      if(draw.texture_dirty) {
+        thread_detail::Lock renderer_lock(impl_->session->mutex);
+        const auto &pixels=draw.panel->texture();
+        if(!state.renderer->update_texture(draw.texture,{pixels.pixels.data(),pixels.width,pixels.height,pixels.alpha.data()},error)) return false;
+        draw.texture_dirty=false;
+      }
+      if(draw.sprite && dynamic.dynamic && dynamic.dynamic(dynamic.context, object.entity)) {
+        const auto &texture = draw.sprite->texture;
+        ScenePacket3D::Overlay overlay;
+        overlay.world = object.render_world;
+        overlay.value = value;
+        overlay.pixels = texture.pixels.data();
+        overlay.alpha = texture.alpha.empty() ? nullptr : texture.alpha.data();
+        overlay.width = texture.width;
+        overlay.height = texture.height;
+        packet.overlays.push_back(overlay);
+        continue;
+      }
+      packet.billboards.push_back({draw.handle, object.render_world, value});
+    }
+    return true;
+  }
+
+  bool Scene3D::execute(const ScenePacket3D &packet, blit::Surface &surface, uint16_t *depth, Error3D &error) {
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
+    error = Error3D::None;
+    auto *renderer = impl_->session->renderer.get();
+    if(packet.epoch != impl_->session->epoch || !renderer) { error = Error3D::InvalidHandle; return false; }
+    if(packet.empty || !impl_->active) {
+      if(!renderer->set_directional_shadows({},error) || !renderer->render_instances(surface, nullptr, 0, error)) return false;
+    } else {
+      if(!renderer->set_camera(packet.camera, error) ||
+         !renderer->set_directional_light(packet.light_direction, packet.light_color, packet.light_intensity, error) ||
+         !renderer->set_directional_shadows(packet.shadows, error) ||
+         !renderer->set_ambient(packet.ambient, error)) return false;
+      for(uint8_t slot = 0; slot < 4; ++slot) {
+        const auto &point = packet.points[slot];
+        if(!renderer->set_point_light(slot, point.position, point.color, point.range, point.intensity, error)) return false;
+      }
+      auto &instances = impl_->executed_instances;
+      auto &billboards = impl_->executed_billboards;
+      instances.clear();
+      billboards.clear();
+      for(const auto &item : packet.instances) {
+        if(item.affine) { if(!renderer->set_affine_transform(item.handle, item.world, error)) return false; }
+        else if(!renderer->set_transform(item.handle, item.transform, error)) return false;
+        if(!renderer->set_cast_shadows(item.handle, item.cast_shadows, error) ||
+           !renderer->set_render_options(item.handle, item.options, error)) return false;
+        instances.push_back(item.handle);
+      }
+      for(const auto &item : packet.billboards) {
+        if(!renderer->set_billboard(item.handle, item.world, item.value, error)) return false;
+        billboards.push_back(item.handle);
+      }
+      if(!renderer->render_scene(surface, instances.data(), instances.size(), billboards.data(), billboards.size(), error))
+        return false;
+    }
+    if(depth) {
+      const uint16_t *captured = renderer->depth_capture();
+      if(!captured) { error = Error3D::InvalidConfig; return false; }
+      std::memcpy(depth, captured, size_t(Renderer3D::render_width()) * Renderer3D::render_height() * sizeof(uint16_t));
+    }
+    return true;
+  }
+
+  bool Scene3D::set_depth_capture(bool enabled, Error3D &error) {
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
+    if(!impl_->session->ensure(error)) return false;
+    return impl_->session->renderer->set_depth_capture(enabled, error);
+  }
+
+  const uint16_t *Scene3D::depth_capture() const noexcept {
+    const auto &renderer = impl_->session->renderer;
+    return renderer ? renderer->depth_capture() : nullptr;
+  }
+
+  uint64_t Scene3D::epoch() const noexcept { return impl_->session->epoch; }
 
   void Scene3D::reset_clock(uint32_t simulation_time) noexcept {
     impl_->clock = simulation_time;
@@ -1526,8 +1754,34 @@ BLIT3D_VARIANT_BEGIN
   }
   bool Scene3D::active() const noexcept { return bool(impl_->active); }
   bool Scene3D::has_geometry() const noexcept { return impl_->active && (!impl_->active->draws.empty() || !impl_->active->rope_draws.empty() || !impl_->active->billboards.empty()); }
+  bool Scene3D::preload_texture(std::string_view texture, SceneError &error) {
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
+    if(!impl_->active) return detail::scene_error(error, texture, 0, "preload_texture needs a loaded 3D scene");
+    try {
+      Error3D resource_error = Error3D::None;
+      if(!impl_->session->ensure(resource_error) || !impl_->session->named_texture(*impl_->active, nullptr, texture, resource_error))
+        return detail::scene_error(error, texture, 0, error_text(resource_error));
+    } catch(const ProjectAssetError &exception) {
+      return detail::scene_error(error, exception.path, 0, exception.what());
+    } catch(const std::bad_alloc &) {
+      return detail::scene_error(error, texture, 0, "3D texture preload ran out of memory");
+    }
+    error = {};
+    return true;
+  }
+  bool Scene3D::update_texture(std::string_view texture, const Texture3DView &pixels, Error3D &error) {
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
+    error = Error3D::None;
+    if(!impl_->active) { error = Error3D::InvalidHandle; return false; }
+    const auto found = impl_->active->texture_names.find(texture);
+    if(found == impl_->active->texture_names.end()) { error = Error3D::InvalidHandle; return false; }
+    if(!impl_->session->renderer->update_texture(found->second->handle, pixels, error)) return false;
+    found->second->modified = true;
+    return true;
+  }
   Scene3DStats Scene3D::stats() const noexcept {
     auto result = impl_->statistics;
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
     if(impl_->session->renderer) result.session = impl_->session->renderer->stats();
     if(impl_->active) {
       result.cpu_resource_bytes = impl_->active->cpu->bytes();

@@ -1316,6 +1316,26 @@ void shared_mesh_instances_keep_independent_materials() {
         CHECK((image[right_pixel]>>11)>(image[right_pixel]&31u));
     }
 }
+void depth_capture_is_opt_in_and_reports_view_depth() {
+    auto renderer=session();Frame frame;sdk::Error3D error;
+    CHECK(renderer->depth_capture()==nullptr);
+    const auto mesh=renderer->create_mesh(quad_view(),error);CHECK(mesh);
+    const auto instance=renderer->create_instance(mesh,{},error);CHECK(instance);
+    configure(*renderer);
+    OK(renderer->set_depth_capture(true,error));
+    const uint16_t* depth=renderer->depth_capture();CHECK(depth!=nullptr);
+    OK(renderer->render_instances(frame.surface,&instance,1,error));frame.check_guards();
+    // The quad at z=0 seen from z=-5 with near plane 0.1: 32766 * 0.1 / 5.
+    const size_t centre=size_t(frame.height/2)*frame.width+size_t(frame.width/2);
+    CHECK(std::abs(int(depth[centre])-655)<=7);
+    // Background has no surface.
+    CHECK(depth[0]==0);
+    // Capture keeps its buffer across renders; disabling frees it.
+    OK(renderer->render_instances(frame.surface,nullptr,0,error));
+    CHECK(renderer->depth_capture()==depth&&depth[centre]==0);
+    OK(renderer->set_depth_capture(false,error));
+    CHECK(renderer->depth_capture()==nullptr);
+}
 }
 
 void frustum_rejects_boxes_behind_the_near_plane_and_keeps_side_straddlers() {
@@ -1344,6 +1364,7 @@ void frustum_rejects_boxes_behind_the_near_plane_and_keeps_side_straddlers() {
 
 int main() {
     frustum_rejects_boxes_behind_the_near_plane_and_keeps_side_straddlers();
+    depth_capture_is_opt_in_and_reports_view_depth();
     shared_mesh_instances_keep_independent_materials();
     directional_ground_shadows_are_opt_in_and_transactional();
     directional_shadows_preserve_shared_instance_and_affine_state();

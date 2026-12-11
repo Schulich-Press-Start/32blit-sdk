@@ -97,9 +97,9 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | Component | Controls |
 | --- | --- |
 | `Transform3D` | **Position XYZ (metres)**, **Scale XYZ** and **Rotation XYZ (degrees)**. The line above them says whether the position is in world space or local to a parent (`Parent3D`). The file stores the rotation as a quaternion. On a camera entity, **Align this saved camera to view** copies the current view into the camera's transform. |
-| `MeshRenderer3D` | **Mesh** and **Material override** (**Primitive materials** uses the mesh's own materials). Under **Advanced / all fields**: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided` and `filter`. |
+| `MeshRenderer3D` | **Mesh**, **Material override** (**Primitive materials** uses the mesh's own materials) and **Texture override** (an image drawn instead of the material's texture; **Material texture** keeps it). Under **Advanced / all fields**: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter`, the tint `r`, `g`, `b`, `textured`, `texture` and `vertex_colors`. |
 | `Camera3D` | `fov` (vertical, in degrees), `near_plane`, `far_plane` and `active`. The scene renders through its one active camera. |
-| `Light3D` | `kind` (**Directional** or **Point**), colour `r`, `g`, `b`, `intensity`, `range` (point lights), `enabled`, and ground shadows (`cast_shadows`, `shadow_plane_y`, `shadow_opacity`). A directional light shines along the entity's -Z axis. |
+| `Light3D` | `kind` (**Directional** or **Point**), colour `r`, `g`, `b`, `intensity`, `range` (point lights), `enabled`, ground shadows (`cast_shadows`, `shadow_plane_y`, `shadow_opacity`) and `ambient`, the scene's ambient fill level, read from the directional light. A directional light shines along the entity's -Z axis. |
 | `Motion3D` | Constant velocity (metres per second) and spin (degrees per second), applied while the game runs. |
 | `Sprite3D` | See [Billboards](#billboards-sprite3d-and-ui3d). |
 | `Ui3D` | See [Billboards](#billboards-sprite3d-and-ui3d). |
@@ -130,7 +130,7 @@ Open a `.material.json` from **Project Files** to edit it in **Documents**:
 - **Texture path** or **Project texture**: the texture, or **Untextured**. Textures must be opaque PNG or JPEG files with power-of-two sizes up to 2048 pixels. They are converted to RGB565.
 - Click **Apply Material**, then save. **Show Text** shows the JSON.
 
-The material colour multiplies the texture. To use a different material on one object, set **Material override** on its `MeshRenderer3D`. A running game can change a mesh's lighting, filter, texture mapping and sidedness on any frame, but its material only through a reload; see [Changing materials at runtime](../start/3d-materials.md#changing-materials-at-runtime). Texture formats, filters and mapping are explained in [Materials, textures and vertex colours](../start/3d-materials.md).
+The material colour multiplies the texture. To use a different material on one object, set **Material override** on its `MeshRenderer3D`; to tint it, show it untextured, swap its texture or turn its vertex colours off, use the `r`, `g`, `b`, `textured`, **Texture override** and `vertex_colors` fields. A running game can change all of those on any frame; only the mesh and material files need a reload. See [Changing materials at runtime](../start/3d-materials.md#changing-materials-at-runtime). Texture formats, filters and mapping are explained in [Materials, textures and vertex colours](../start/3d-materials.md).
 
 ## Vertex colours
 

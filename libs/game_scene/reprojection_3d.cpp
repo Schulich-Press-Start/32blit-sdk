@@ -1,0 +1,803 @@
+#include "reprojection_3d.hpp"
+#include "reproject_3d.hpp"
+#include "scene_threads.hpp"
+#include "engine/engine.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <new>
+#include <vector>
+#if BLIT_SCENE_HAS_THREADS
+#include <condition_variable>
+#include <thread>
+#endif
+#if BLIT_SCENE_HAS_THREADS && defined(__linux__)
+#include <dirent.h>
+#include <sched.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+#endif
+
+namespace sdk {
+BLIT3D_VARIANT_BEGIN
+namespace {
+  constexpr uint64_t ns_per_ms = 1000000ull;
+  constexpr uint64_t ns_per_us = 1000ull;
+  constexpr uint64_t ns_per_second = 1000000000ull;
+  // Camera samples further apart than this (a pause, a load) restart the velocity estimate.
+  constexpr uint64_t velocity_gap_ns = 100 * ns_per_ms;
+  constexpr float seconds_per_ns = 1e-9f;
+  constexpr float ms_per_ns = 1e-6f;
+
+  uint64_t monotonic_ns() {
+    return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count());
+  }
+
+  uint32_t elapsed_us(uint64_t from_ns, uint64_t to_ns) { return uint32_t((to_ns - from_ns) / ns_per_us); }
+
+  Vec3D offset(Vec3D a, Vec3D by) { return {a.x + by.x, a.y + by.y, a.z + by.z}; }
+
+  bool same_camera(const Camera3DValue &a, const Camera3DValue &b) {
+    return a.position.x == b.position.x && a.position.y == b.position.y && a.position.z == b.position.z &&
+           a.target.x == b.target.x && a.target.y == b.target.y && a.target.z == b.target.z &&
+           a.up.x == b.up.x && a.up.y == b.up.y && a.up.z == b.up.z && a.fov_degrees == b.fov_degrees &&
+           a.aspect_ratio == b.aspect_ratio && a.near_plane == b.near_plane;
+  }
+
+#if BLIT_SCENE_HAS_THREADS && defined(__linux__)
+  // Linux scheduling, all best effort: a failure leaves the thread as it was.
+  bool pin_current_thread(int cpu) {
+    if(cpu < 0) return true;
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(cpu, &set);
+    return sched_setaffinity(0, sizeof(set), &set) == 0;
+  }
+
+  bool set_current_fifo(int priority) {
+    sched_param param{};
+    param.sched_priority = priority;
+    return sched_setscheduler(0, priority > 0 ? SCHED_FIFO : SCHED_OTHER, &param) == 0;
+  }
+
+  long current_tid() { return long(syscall(SYS_gettid)); }
+
+  bool nice_thread(long tid, int nice) { return setpriority(PRIO_PROCESS, id_t(tid), nice) == 0; }
+
+  // An out-of-process display presenter is this process's child and waits on the panel for the
+  // thread that presents; give it the same real-time priority.
+  void raise_children(int priority) {
+    DIR *proc = opendir("/proc");
+    if(!proc) return;
+    const pid_t self = getpid();
+    while(dirent *entry = readdir(proc)) {
+      char *end = nullptr;
+      const long pid = std::strtol(entry->d_name, &end, 10);
+      if(*end || pid <= 0) continue;
+      char path[64], stat[512];
+      std::snprintf(path, sizeof(path), "/proc/%ld/stat", pid);
+      FILE *file = std::fopen(path, "r");
+      if(!file) continue;
+      const size_t bytes = std::fread(stat, 1, sizeof(stat) - 1, file);
+      std::fclose(file);
+      stat[bytes] = 0;
+      const char *close = std::strrchr(stat, ')');
+      long parent = 0;
+      if(!close || std::sscanf(close + 1, " %*c %ld", &parent) != 1 || parent != self) continue;
+      sched_param param{};
+      param.sched_priority = priority;
+      sched_setscheduler(pid_t(pid), SCHED_FIFO, &param);
+    }
+    closedir(proc);
+  }
+
+  // Every thread of this process but the caller: before the render thread starts, these are the
+  // renderer's worker lanes (and any platform threads).
+  void other_threads(std::vector<long> &tids) {
+    DIR *tasks = opendir("/proc/self/task");
+    if(!tasks) return;
+    const long self = current_tid();
+    while(dirent *entry = readdir(tasks)) {
+      char *end = nullptr;
+      const long tid = std::strtol(entry->d_name, &end, 10);
+      if(!*end && tid > 0 && tid != self) tids.push_back(tid);
+    }
+    closedir(tasks);
+  }
+
+  uint64_t thread_cpu_ns() {
+    timespec now;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now);
+    return uint64_t(now.tv_sec) * ns_per_second + uint64_t(now.tv_nsec);
+  }
+
+  // CPU time another thread of this process has run: Linux's per-thread scheduler clock id
+  // (CPUCLOCK_PERTHREAD | CPUCLOCK_SCHED), as pthread_getcpuclockid builds it.
+  uint64_t task_cpu_ns(long tid) {
+    const clockid_t clock = clockid_t((~unsigned(tid)) << 3) | 6;
+    timespec now;
+    if(clock_gettime(clock, &now) != 0) return 0;
+    return uint64_t(now.tv_sec) * ns_per_second + uint64_t(now.tv_nsec);
+  }
+#endif
+}
+
+struct Reprojection3D::Impl {
+  struct Slot {
+    std::unique_ptr<uint16_t[]> color, depth;
+    Camera3DValue camera{};
+    uint64_t epoch = 0, seq = 0, record_ns = 0, start_ns = 0, done_ns = 0;
+    bool valid = false;
+  };
+
+  Impl(Scene3D &view, const ReprojectionSettings3D &values)
+    : scene(view), settings(values),
+      screen_width(values.screen_width ? values.screen_width : Renderer3D::render_width()),
+      screen_height(values.screen_height ? values.screen_height : Renderer3D::render_height()),
+      render_width(Renderer3D::render_width()), render_height(Renderer3D::render_height()) {
+    trace.reserve(settings.trace_frames);
+  }
+
+  Scene3D &scene;
+  ReprojectionSettings3D settings;
+  const int screen_width, screen_height, render_width, render_height;
+  // Main thread only.
+  bool started = false, stopped = false, allocation_failed = false;
+  Slot slots[3];
+  std::unique_ptr<uint16_t[]> keys, direct;
+  ScenePacket3D packet;
+  std::vector<ScenePacket3D::Overlay> overlays;
+  std::vector<ReprojectionTraceRow3D> trace;
+  float rate = 0;
+  uint64_t rate_window_ns = 0, rate_window_renders = 0, direct_renders = 0;
+  bool warping = false, draining = false, main_is_fifo = false;
+  uint64_t switched_ns = 0, seen_native_seq = 0;
+  reproject_detail::RenderTimes times;
+  Vec3D velocity{}, last_position{};
+  uint64_t last_camera_ns = 0;
+  // Map seam bridge: the old scene's frames stay usable, their camera shifted by bridge_offset,
+  // until a render of the new scene replaces them.
+  bool bridge_requested = false, bridging = false;
+  uint64_t bridge_epoch = 0;
+  Vec3D bridge_offset{};
+  ReprojectionGround3D ground{};
+  bool has_ground = false;
+  // Where the last source frame had a background pixel.
+  size_t background_hint = 0;
+  reproject_detail::SeamHold hold;
+  Error3D reported_failure = Error3D::None;
+  int shown_slot = 2;
+#if BLIT_SCENE_HAS_THREADS
+  std::thread thread;
+  std::mutex mutex;
+  std::condition_variable work_cv, done_cv;
+  // Guarded by mutex.
+  bool stopping = false, completed_fresh = false, executing = false;
+  ScenePacket3D pending;
+  uint64_t pending_seq = 0, pending_record_ns = 0, taken_seq = 0, completed_seq = 0, failed_seq = 0;
+  int render_slot = 0, completed_slot = 1;
+  uint64_t renders = 0, native_seq = 0, native_ns = 0;
+  Error3D failure = Error3D::None;
+  // Renderer lanes whose CPU time the render thread reads for its native-time estimate (Linux).
+  std::vector<long> lane_tids;
+  // Render thread only.
+  ScenePacket3D working;
+#endif
+
+  void log_switch(const char *what) {
+    if(settings.log_switches) blit::log("Reprojection3D: adaptive %s (native p75 %.1f ms)", what, double(times.p75()));
+  }
+
+  // The frames and buffers, allocated once when reprojection is first used.
+  bool ensure_buffers() {
+    if(keys) return true;
+    if(allocation_failed) return false;
+    const size_t render_pixels = size_t(render_width) * size_t(render_height);
+    for(auto &slot : slots) {
+      slot.color.reset(new(std::nothrow) uint16_t[render_pixels]());
+      slot.depth.reset(new(std::nothrow) uint16_t[render_pixels]());
+      if(!slot.color || !slot.depth) return fail_allocation();
+    }
+    if(render_width != screen_width || render_height != screen_height) {
+      direct.reset(new(std::nothrow) uint16_t[render_pixels]());
+      if(!direct) return fail_allocation();
+    }
+    const size_t draws = scene.config().max_draws;
+    reserve(packet, draws);
+#if BLIT_SCENE_HAS_THREADS
+    reserve(pending, draws);
+    reserve(working, draws);
+#endif
+    overlays.reserve(draws);
+    keys.reset(new(std::nothrow) uint16_t[size_t(screen_width) * size_t(screen_height)]());
+    return keys || fail_allocation();
+  }
+
+  bool fail_allocation() {
+    allocation_failed = true;
+    for(auto &slot : slots) { slot.color.reset(); slot.depth.reset(); }
+    direct.reset();
+    blit::log(blit::LogLevel::Error, "Reprojection3D: out of memory for the frames; rendering directly");
+    return false;
+  }
+
+  static void reserve(ScenePacket3D &each, size_t draws) {
+    each.instances.reserve(draws);
+    each.billboards.reserve(draws);
+    each.overlays.reserve(draws);
+  }
+
+  bool screen_fits(const blit::Surface &screen) const {
+    return screen.data && screen.format == blit::PixelFormat::RGB565 && screen.bounds.w == screen_width &&
+           screen.bounds.h == screen_height && screen.row_stride == size_t(screen_width) * 2 &&
+           render_width >= screen_width && render_height >= screen_height &&
+           (render_width - screen_width) % 2 == 0 && (render_height - screen_height) % 2 == 0 &&
+           screen_width <= reproject_detail::max_fill_width;
+  }
+
+  Camera3DValue render_camera(const Camera3DValue &screen_camera, bool lead) const {
+    auto camera = reproject_detail::guard_band_camera(screen_camera, screen_width, screen_height, render_width, render_height);
+    const float lead_ms = settings.lead_ms + hold.lead_ms();
+    if(lead && lead_ms > 0) {
+      const float t = lead_ms * 0.001f;
+      const Vec3D ahead{velocity.x * t, velocity.y * t, velocity.z * t};
+      camera.position = offset(camera.position, ahead);
+      camera.target = offset(camera.target, ahead);
+    }
+    return camera;
+  }
+
+  void track_camera(const Camera3DValue &screen_camera, uint64_t draw_ns) {
+    // Camera velocity for the render lead, smoothed over refreshes.
+    if(last_camera_ns && draw_ns > last_camera_ns && draw_ns - last_camera_ns < velocity_gap_ns) {
+      const float dt = float(draw_ns - last_camera_ns) * seconds_per_ns;
+      const Vec3D v{(screen_camera.position.x - last_position.x) / dt, (screen_camera.position.y - last_position.y) / dt,
+                    (screen_camera.position.z - last_position.z) / dt};
+      velocity = {(velocity.x + v.x) * 0.5f, (velocity.y + v.y) * 0.5f, (velocity.z + v.z) * 0.5f};
+    } else velocity = {};
+    last_position = screen_camera.position;
+    last_camera_ns = draw_ns;
+  }
+
+  uint64_t completed_renders() {
+#if BLIT_SCENE_HAS_THREADS
+    std::lock_guard<std::mutex> lock(mutex);
+    return renders;
+#else
+    return 0;
+#endif
+  }
+
+  void update_rate(uint64_t now_ns) {
+    const uint64_t total = completed_renders() + direct_renders;
+    if(!rate_window_ns) { rate_window_ns = now_ns; rate_window_renders = total; return; }
+    if(now_ns - rate_window_ns < ns_per_second) return;
+    rate = float(double(total - rate_window_renders) * double(ns_per_second) / double(now_ns - rate_window_ns));
+    rate_window_ns = now_ns;
+    rate_window_renders = total;
+  }
+
+  void add_trace(const ReprojectionTraceRow3D &row) {
+    if(trace.size() < trace.capacity()) trace.push_back(row);
+  }
+
+  // SCHED_FIFO protects the warp cadence from the render lanes but slows native rendering, whose
+  // FIFO owner lane would wait for a normal-priority worker lane; so only while warping.
+  void set_main_fifo(bool fifo) {
+#if BLIT_SCENE_HAS_THREADS && defined(__linux__)
+    if(settings.main_fifo_priority <= 0 || fifo == main_is_fifo) return;
+    if(set_current_fifo(fifo ? settings.main_fifo_priority : 0)) main_is_fifo = fifo;
+#else
+    (void)fifo;
+#endif
+  }
+
+  // Drop work the render thread has not taken.
+  void drop_pending() {
+#if BLIT_SCENE_HAS_THREADS
+    std::lock_guard<std::mutex> lock(mutex);
+    taken_seq = pending_seq;
+#endif
+  }
+
+  void report_failure(Error3D error) {
+    if(error == reported_failure) return;
+    reported_failure = error;
+    if(error != Error3D::None) blit::log(blit::LogLevel::Error, "Reprojection3D: render failed: %s", error_text(error));
+  }
+
+  // The newest native frame becomes the warp source, so switching to warping needs no render.
+  void keep_warm(const uint16_t *color, size_t stride, const Camera3DValue &camera, uint64_t draw_ns, uint64_t done_ns) {
+    const uint16_t *depth = scene.depth_capture();
+    if(!depth || !keys) return;
+    Slot &slot = slots[shown_slot];
+    for(int y = 0; y < render_height; ++y)
+      std::memcpy(slot.color.get() + size_t(y) * size_t(render_width), color + size_t(y) * stride, size_t(render_width) * 2);
+    std::memcpy(slot.depth.get(), depth, size_t(render_width) * size_t(render_height) * sizeof(uint16_t));
+    slot.camera = camera;
+    slot.epoch = scene.epoch();
+    slot.seq = 0;
+    slot.record_ns = slot.start_ns = draw_ns;
+    slot.done_ns = done_ns;
+    slot.valid = true;
+  }
+
+#if BLIT_SCENE_HAS_THREADS
+  bool ensure_started(Error3D &error) {
+    if(started) return true;
+    if(stopped) { error = Error3D::InvalidHandle; return false; }
+    if(!ensure_buffers()) { error = Error3D::OutOfMemory; return false; }
+    if(!scene.set_depth_capture(true, error)) return false;
+#if defined(__linux__)
+    pin_current_thread(settings.main_cpu);
+    if(settings.main_fifo_priority > 0) {
+      raise_children(settings.main_fifo_priority);
+      set_main_fifo(settings.mode == ReprojectionMode3D::Always || warping);
+    }
+    // The renderer's worker lane already runs (the session renders on its first prepare); it
+    // renders for the render thread, so it takes the render thread's nice.
+    other_threads(lane_tids);
+    if(settings.render_nice) for(const long tid : lane_tids) nice_thread(tid, settings.render_nice);
+#endif
+    thread = std::thread(&Impl::run, this);
+    started = true;
+    return true;
+  }
+
+  void run() {
+#if defined(__linux__)
+    pin_current_thread(settings.render_cpu);
+    if(settings.render_nice) nice_thread(current_tid(), settings.render_nice);
+#endif
+    const size_t lanes = std::min<size_t>(lane_tids.size(), 4);
+    std::unique_lock<std::mutex> lock(mutex);
+    for(;;) {
+      while(!stopping && pending_seq == taken_seq) work_cv.wait(lock);
+      if(stopping) break;
+      pending.instances.swap(working.instances);
+      pending.billboards.swap(working.billboards);
+      working.epoch = pending.epoch; working.empty = pending.empty; working.camera = pending.camera;
+      working.light_direction = pending.light_direction; working.light_color = pending.light_color;
+      working.light_intensity = pending.light_intensity; working.shadows = pending.shadows;
+      std::copy(std::begin(pending.points), std::end(pending.points), std::begin(working.points));
+      const uint64_t seq = pending_seq, record_ns = pending_record_ns;
+      taken_seq = seq;
+      executing = true;
+      Slot &slot = slots[render_slot];
+      lock.unlock();
+      const uint64_t start_ns = monotonic_ns();
+      Error3D error = Error3D::None;
+      blit::Surface target(reinterpret_cast<uint8_t *>(slot.color.get()), blit::PixelFormat::RGB565,
+                           blit::Size(render_width, render_height));
+#if defined(__linux__)
+      // The busiest lane's CPU time estimates a native render: preemption by the warping thread
+      // inflates the wall time, not the CPU time.
+      uint64_t lane_before[4] = {};
+      for(size_t i = 0; i < lanes; ++i) lane_before[i] = task_cpu_ns(lane_tids[i]);
+      const uint64_t owner_before = thread_cpu_ns();
+      const bool ok = scene.execute(working, target, slot.depth.get(), error);
+      uint64_t native = thread_cpu_ns() - owner_before;
+      for(size_t i = 0; i < lanes; ++i) native = std::max(native, task_cpu_ns(lane_tids[i]) - lane_before[i]);
+#else
+      (void)lanes;
+      const bool ok = scene.execute(working, target, slot.depth.get(), error);
+      const uint64_t native = monotonic_ns() - start_ns;
+#endif
+      const uint64_t done_ns = monotonic_ns();
+      if(ok) {
+        slot.camera = working.camera;
+        slot.epoch = working.epoch;
+        slot.seq = seq;
+        slot.record_ns = record_ns;
+        slot.start_ns = start_ns;
+        slot.done_ns = done_ns;
+        slot.valid = true;
+      }
+      lock.lock();
+      executing = false;
+      if(ok) {
+        std::swap(render_slot, completed_slot);
+        completed_seq = seq;
+        completed_fresh = true;
+        ++renders;
+        native_ns = native;
+        ++native_seq;
+      } else {
+        failed_seq = seq;
+        // A packet recorded before a load is stale, not a failure.
+        if(error != Error3D::InvalidHandle) failure = error;
+      }
+      done_cv.notify_all();
+    }
+  }
+
+  void submit_locked(uint64_t record_ns) {
+    pending.instances.swap(packet.instances);
+    pending.billboards.swap(packet.billboards);
+    pending.epoch = packet.epoch; pending.empty = packet.empty; pending.camera = packet.camera;
+    pending.light_direction = packet.light_direction; pending.light_color = packet.light_color;
+    pending.light_intensity = packet.light_intensity; pending.shadows = packet.shadows;
+    std::copy(std::begin(packet.points), std::end(packet.points), std::begin(pending.points));
+    pending_record_ns = record_ns;
+    ++pending_seq;
+    work_cv.notify_all();
+  }
+#endif
+};
+
+Reprojection3D::Reprojection3D(Scene3D &scene, const ReprojectionSettings3D &settings)
+  : impl_(new Impl(scene, settings)) {}
+
+Reprojection3D::~Reprojection3D() { stop(); }
+
+bool Reprojection3D::available() noexcept { return thread_detail::available; }
+const ReprojectionSettings3D &Reprojection3D::settings() const noexcept { return impl_->settings; }
+ReprojectionMode3D Reprojection3D::mode() const noexcept { return impl_->settings.mode; }
+void Reprojection3D::set_overlays(bool enabled) noexcept { impl_->settings.overlays = enabled; }
+bool Reprojection3D::warping() const noexcept { return impl_->warping || impl_->draining; }
+float Reprojection3D::native_ms() const noexcept { return impl_->times.p75(); }
+float Reprojection3D::render_rate() const noexcept { return impl_->rate; }
+void Reprojection3D::set_ground(const ReprojectionGround3D &ground) noexcept { impl_->ground = ground; impl_->has_ground = true; }
+void Reprojection3D::clear_ground() noexcept { impl_->has_ground = false; }
+void Reprojection3D::bridge_next_scene_change() noexcept { impl_->bridge_requested = true; }
+const ReprojectionTraceRow3D *Reprojection3D::trace() const noexcept { return impl_->trace.data(); }
+size_t Reprojection3D::trace_size() const noexcept { return impl_->trace.size(); }
+
+Camera3DValue Reprojection3D::render_camera(const Camera3DValue &screen_camera, bool lead) const noexcept {
+  return impl_->render_camera(screen_camera, lead);
+}
+
+void Reprojection3D::set_mode(ReprojectionMode3D mode) {
+  auto &self = *impl_;
+  self.settings.mode = mode;
+  if(mode == ReprojectionMode3D::Always) {
+    self.draining = false;
+    if(self.started) self.set_main_fifo(true);
+    return;
+  }
+  if(mode == ReprojectionMode3D::Off) {
+    self.warping = self.draining = false;
+    self.set_main_fifo(false);
+    // Scene3D serialises the one render still running, if any, with the next direct render.
+    self.drop_pending();
+    return;
+  }
+  // Adaptive keeps the current path until its own thresholds move it.
+  self.warping = self.warping || self.draining;
+  self.draining = false;
+  self.set_main_fifo(self.warping);
+  self.switched_ns = monotonic_ns();
+}
+
+void Reprojection3D::scene_change_in(uint32_t ms) noexcept {
+  auto &self = *impl_;
+  if(self.hold.request(ms, self.times.p75(), monotonic_ns(), self.packet.epoch)) self.drop_pending();
+}
+
+bool Reprojection3D::begin_frame() {
+#if BLIT_SCENE_HAS_THREADS
+  auto &self = *impl_;
+  if(self.stopped || self.settings.mode == ReprojectionMode3D::Off) return false;
+  Error3D error = Error3D::None;
+  if(!self.ensure_started(error)) {
+    self.report_failure(error);
+    return false;
+  }
+  if(self.settings.mode == ReprojectionMode3D::Always) {
+    self.warping = true;
+    return true;
+  }
+  {
+    // The newest render-thread estimate of what a native render of the same work takes.
+    std::lock_guard<std::mutex> lock(self.mutex);
+    if(self.native_seq != self.seen_native_seq) {
+      self.seen_native_seq = self.native_seq;
+      self.times.add(float(self.native_ns) * ms_per_ns * self.settings.adaptive_estimate_scale);
+    }
+  }
+  const uint64_t now = monotonic_ns();
+  if(self.draining) {
+    // Back to native rendering only at a render boundary, so this thread never waits for the render thread.
+    bool idle;
+    {
+      std::lock_guard<std::mutex> lock(self.mutex);
+      idle = !self.executing && self.taken_seq == self.pending_seq;
+    }
+    if(!idle) return true;
+    self.draining = self.warping = false;
+    self.set_main_fifo(false);
+    self.switched_ns = now;
+    self.log_switch("native");
+    return false;
+  }
+  const auto step = reproject_detail::adaptive_step(self.warping, self.times, (now - self.switched_ns) / ns_per_ms,
+                                             self.settings.adaptive_on_ms, self.settings.adaptive_off_ms,
+                                             self.settings.adaptive_dwell_ms);
+  if(step == reproject_detail::AdaptiveStep::Warp) {
+    self.warping = true;
+    self.set_main_fifo(true);
+    self.switched_ns = now;
+    self.log_switch("warp");
+  } else if(step == reproject_detail::AdaptiveStep::Native) {
+    self.draining = true;
+    self.drop_pending();
+  }
+  return self.warping || self.draining;
+#else
+  return false;
+#endif
+}
+
+bool Reprojection3D::render(blit::Surface &screen, const Camera3DValue &screen_camera, SceneDynamicFilter3D dynamic,
+                            Error3D &error) {
+  return begin_frame() ? frame(screen, screen_camera, dynamic, error) : render_direct(screen, screen_camera, error);
+}
+
+bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_camera, SceneDynamicFilter3D dynamic,
+                           Error3D &error) {
+#if BLIT_SCENE_HAS_THREADS
+  auto &self = *impl_;
+  error = Error3D::None;
+  const uint64_t draw_ns = monotonic_ns();
+  if(!self.screen_fits(screen)) { error = Error3D::InvalidSurface; return false; }
+  if(self.stopped) return render_direct(screen, screen_camera, error);
+  if(!self.ensure_started(error)) return false;
+  const auto camera = self.render_camera(screen_camera, true);
+  if(!self.scene.record(self.packet, error, &camera, self.settings.overlays ? dynamic : SceneDynamicFilter3D{}))
+    return false;
+  self.overlays.swap(self.packet.overlays);
+  const uint64_t recorded_ns = monotonic_ns();
+
+  // The newest completed render; a missing, stale-scene or far-away one is replaced synchronously.
+  auto kind = self.draining ? ReprojectionFrameKind3D::WarpDraining : ReprojectionFrameKind3D::Warp;
+  bool submitted = false;
+  Camera3DValue source_camera;
+  {
+    std::unique_lock<std::mutex> lock(self.mutex);
+    if(self.failure != Error3D::None) self.report_failure(self.failure);
+    self.failure = Error3D::None;
+    // A native frame kept warm by adaptive mode can be newer than the last thread render.
+    if(self.completed_fresh && self.slots[self.completed_slot].record_ns >= self.slots[self.shown_slot].record_ns)
+      std::swap(self.shown_slot, self.completed_slot);
+    self.completed_fresh = false;
+    const Impl::Slot &shown = self.slots[self.shown_slot];
+    // Across a map seam the new scene continues the old view: the seam offset is the camera's jump
+    // minus its usual motion over this refresh.
+    if(self.bridge_requested && shown.valid && shown.epoch != self.packet.epoch && self.last_camera_ns) {
+      const float dt = float(draw_ns - self.last_camera_ns) * seconds_per_ns;
+      self.bridge_offset = {screen_camera.position.x - self.last_position.x - self.velocity.x * dt,
+                            screen_camera.position.y - self.last_position.y - self.velocity.y * dt,
+                            screen_camera.position.z - self.last_position.z - self.velocity.z * dt};
+      self.bridge_epoch = shown.epoch;
+      self.bridging = true;
+      // The jump is not motion: keep the velocity estimate (and the render lead) continuous.
+      self.last_position = offset(self.last_position, self.bridge_offset);
+    }
+    self.bridge_requested = false;
+    self.hold.update(draw_ns, self.packet.epoch);
+    if(self.bridging && shown.epoch != self.bridge_epoch) self.bridging = false;
+    source_camera = shown.camera;
+    if(self.bridging) {
+      source_camera.position = offset(source_camera.position, self.bridge_offset);
+      source_camera.target = offset(source_camera.target, self.bridge_offset);
+    }
+    const float dx = source_camera.position.x - camera.position.x, dy = source_camera.position.y - camera.position.y,
+                dz = source_camera.position.z - camera.position.z;
+    const float jump = self.settings.jump_distance;
+    // Field-of-view changes (zooms) need a fresh frame; 0.01 degrees ignores float noise.
+    const bool usable = shown.valid && (shown.epoch == self.packet.epoch || self.bridging) &&
+                        std::fabs(source_camera.fov_degrees - camera.fov_degrees) < 0.01f &&
+                        dx * dx + dy * dy + dz * dz < jump * jump;
+    if(!usable) {
+      kind = ReprojectionFrameKind3D::WarpAfterRender;
+      self.bridging = false;
+      self.submit_locked(draw_ns);
+      submitted = true;
+      const uint64_t wanted = self.pending_seq;
+      while(self.completed_seq < wanted && self.failed_seq < wanted) self.done_cv.wait(lock);
+      if(self.completed_seq < wanted) {
+        error = self.failure != Error3D::None ? self.failure : Error3D::InvalidHandle;
+        self.failure = Error3D::None;
+        return false;
+      }
+      std::swap(self.shown_slot, self.completed_slot);
+      self.completed_fresh = false;
+      source_camera = self.slots[self.shown_slot].camera;
+    } else if(self.bridging) kind = ReprojectionFrameKind3D::WarpAcrossSeam;
+  }
+  const uint64_t acquired_ns = monotonic_ns();
+  const Impl::Slot &source = self.slots[self.shown_slot];
+  const int rw = self.render_width, rh = self.render_height, sw = self.screen_width, sh = self.screen_height;
+  const reproject_detail::View screen_view = reproject_detail::make_view(screen_camera, sw, sh);
+  reproject_detail::Target target{reinterpret_cast<uint16_t *>(screen.data), self.keys.get(), sw, sh};
+  const reproject_detail::Source image{source.color.get(), source.depth.get(), rw, rh};
+  const int ox = (rw - sw) / 2, oy = (rh - sh) / 2;
+  uint16_t edge_px = 0;
+  uint64_t splatted_ns;
+  // A camera that has not moved since the render (standing still) needs a crop, not a warp.
+  if(same_camera(source_camera, self.render_camera(screen_camera, false))) {
+    for(int y = 0; y < sh; ++y) {
+      const size_t row = size_t(y + oy) * size_t(rw) + size_t(ox);
+      std::memcpy(target.color + size_t(y) * size_t(sw), source.color.get() + row, size_t(sw) * 2);
+      uint16_t *keys = target.key + size_t(y) * size_t(sw);
+      const uint16_t *depth = source.depth.get() + row;
+      for(int x = 0; x < sw; ++x) keys[x] = uint16_t(depth[x] + 1);
+    }
+    splatted_ns = monotonic_ns();
+  } else {
+    const reproject_detail::Map map = reproject_detail::make_map(reproject_detail::make_view(source_camera, rw, rh), rw, rh, screen_view, sw, sh);
+    reproject_detail::clear_keys(target);
+    if(self.settings.block_splat) reproject_detail::splat_blocks(image, map, target);
+#if defined(__ARM_NEON)
+    else if(reproject_detail::neon_fits(image, target)) reproject_detail::splat_neon(image, map, target);
+#endif
+    else reproject_detail::splat(image, map, target);
+    splatted_ns = monotonic_ns();
+    if(self.trace.size() < self.trace.capacity()) {
+      // Leading-edge smear: the widest run of holes from any side on three rows and three columns.
+      const int rows[3] = {sh / 8, sh / 2, sh * 7 / 8};
+      const int columns[3] = {sw / 8, sw / 2, sw * 7 / 8};
+      for(const int y : rows) {
+        const uint16_t *keys = target.key + size_t(y) * size_t(sw);
+        int left = 0, right = 0;
+        while(left < sw && !keys[left]) ++left;
+        while(right < sw && !keys[sw - 1 - right]) ++right;
+        edge_px = uint16_t(std::max({int(edge_px), left, right}));
+      }
+      for(const int x : columns) {
+        const uint16_t *column = target.key + x;
+        int top = 0, bottom = 0;
+        while(top < sh && !column[size_t(top) * size_t(sw)]) ++top;
+        while(bottom < sh && !column[size_t(sh - 1 - bottom) * size_t(sw)]) ++bottom;
+        edge_px = uint16_t(std::max({int(edge_px), top, bottom}));
+      }
+    }
+    if(self.settings.fill) {
+      // Edge holes past the ground take the background, as it appears in this source frame.
+      reproject_detail::Ground ground{self.ground.y, self.ground.min_x, self.ground.max_x, self.ground.min_z,
+                               self.ground.max_z, 0};
+      const bool background = self.has_ground && reproject_detail::find_background(image, self.background_hint, ground.background);
+      reproject_detail::fill_holes(target, reproject_detail::vertical_motion(image, map, ox, oy),
+                            {&screen_view, background ? &ground : nullptr});
+    } else {
+      // Holes keep the source pixel at the same screen position.
+      for(int y = 0; y < sh; ++y)
+        for(int x = 0; x < sw; ++x) {
+          const size_t k = size_t(y) * size_t(sw) + size_t(x);
+          if(!target.key[k]) target.color[k] = source.color[size_t(y + oy) * size_t(rw) + size_t(x + ox)];
+        }
+    }
+  }
+  const uint64_t warped_ns = monotonic_ns();
+  for(const auto &overlay : self.overlays) reproject_detail::draw_overlay(overlay, screen_camera, screen_view, target);
+  const uint64_t overlaid_ns = monotonic_ns();
+  // While held, only the one look-ahead render is submitted.
+  if(!submitted && !self.draining && (!self.hold.held() || self.hold.lead_ms() > 0)) {
+    self.hold.lead_submitted();
+    std::lock_guard<std::mutex> lock(self.mutex);
+    self.submit_locked(draw_ns);
+  }
+  self.track_camera(screen_camera, draw_ns);
+  self.update_rate(draw_ns);
+  if(self.trace.size() < self.trace.capacity()) {
+    ReprojectionTraceRow3D row;
+    row.draw_ns = draw_ns;
+    row.source_record_ns = source.record_ns;
+    row.source_done_ns = source.done_ns;
+    row.record_us = elapsed_us(draw_ns, recorded_ns);
+    row.wait_us = elapsed_us(recorded_ns, acquired_ns);
+    row.warp_us = elapsed_us(acquired_ns, splatted_ns);
+    row.fill_us = elapsed_us(splatted_ns, warped_ns);
+    row.overlay_us = elapsed_us(warped_ns, overlaid_ns);
+    row.source_seq = uint32_t(source.seq);
+    row.renders = uint32_t(self.completed_renders());
+    row.kind = kind;
+    row.edge_px = edge_px;
+    row.native_ms = self.times.p75();
+    self.add_trace(row);
+  }
+  return true;
+#else
+  (void)dynamic;
+  return render_direct(screen, screen_camera, error);
+#endif
+}
+
+bool Reprojection3D::render_direct(blit::Surface &screen, const Camera3DValue &screen_camera, Error3D &error) {
+  auto &self = *impl_;
+  error = Error3D::None;
+  const uint64_t draw_ns = monotonic_ns();
+  const bool adaptive = self.settings.mode == ReprojectionMode3D::Adaptive && !self.stopped && available();
+#if BLIT_SCENE_HAS_THREADS
+  // Adaptive needs the render thread ready to take over without a hitch.
+  if(adaptive && !self.ensure_started(error)) return false;
+#endif
+  const int rw = self.render_width, rh = self.render_height;
+  const auto camera = self.render_camera(screen_camera, false);
+  const uint16_t *frame;
+  size_t frame_stride;
+  if(rw == screen.bounds.w && rh == screen.bounds.h) {
+    if(!self.scene.render(screen, error, &screen_camera)) return false;
+    frame = reinterpret_cast<const uint16_t *>(screen.data);
+    frame_stride = screen.row_stride / 2;
+  } else {
+    if(!self.screen_fits(screen)) { error = Error3D::InvalidSurface; return false; }
+    if(!self.direct) {
+      const size_t render_pixels = size_t(rw) * size_t(rh);
+      self.direct.reset(new(std::nothrow) uint16_t[render_pixels]());
+      if(!self.direct) { error = Error3D::OutOfMemory; return false; }
+    }
+    blit::Surface target(reinterpret_cast<uint8_t *>(self.direct.get()), blit::PixelFormat::RGB565, blit::Size(rw, rh));
+    if(!self.scene.render(target, error, &camera)) return false;
+    frame = self.direct.get();
+    frame_stride = size_t(rw);
+    const int ox = (rw - screen.bounds.w) / 2, oy = (rh - screen.bounds.h) / 2;
+    for(int y = 0; y < screen.bounds.h; ++y)
+      std::memcpy(screen.data + size_t(y) * screen.row_stride, self.direct.get() + size_t(y + oy) * size_t(rw) + size_t(ox),
+                  size_t(screen.bounds.w) * 2);
+  }
+  const uint64_t rendered_ns = monotonic_ns();
+  ++self.direct_renders;
+  if(adaptive) {
+    self.times.add(float(rendered_ns - draw_ns) * ms_per_ns);
+    self.keep_warm(frame, frame_stride, camera, draw_ns, rendered_ns);
+  }
+  self.track_camera(screen_camera, draw_ns);
+  self.update_rate(rendered_ns);
+  if(self.trace.size() < self.trace.capacity()) {
+    ReprojectionTraceRow3D row;
+    row.draw_ns = draw_ns;
+    row.source_record_ns = draw_ns;
+    row.source_done_ns = rendered_ns;
+    row.record_us = elapsed_us(draw_ns, rendered_ns);
+    row.renders = uint32_t(self.direct_renders);
+    row.kind = ReprojectionFrameKind3D::Direct;
+    row.native_ms = self.times.p75();
+    self.add_trace(row);
+  }
+  return true;
+}
+
+void Reprojection3D::stop() {
+  auto &self = *impl_;
+  if(self.stopped) return;
+  self.stopped = true;
+  self.warping = self.draining = false;
+#if BLIT_SCENE_HAS_THREADS
+  if(self.thread.joinable()) {
+    {
+      std::lock_guard<std::mutex> lock(self.mutex);
+      self.stopping = true;
+    }
+    self.work_cv.notify_all();
+    self.thread.join();
+  }
+#endif
+  self.set_main_fifo(false);
+}
+
+bool Reprojection3D::write_trace(const char *path) const {
+  FILE *file = std::fopen(path, "w");
+  if(!file) return false;
+  bool written = std::fprintf(file, "frame,draw_ns,kind,record_us,wait_us,warp_us,fill_us,overlay_us,source_seq,"
+                                    "source_record_ns,source_done_ns,renders,edge_px,native_ms\n") > 0;
+  for(size_t i = 0; i < impl_->trace.size() && written; ++i) {
+    const auto &r = impl_->trace[i];
+    written = std::fprintf(file, "%zu,%llu,%u,%u,%u,%u,%u,%u,%u,%llu,%llu,%u,%u,%.3f\n", i,
+                           static_cast<unsigned long long>(r.draw_ns), unsigned(r.kind), unsigned(r.record_us),
+                           unsigned(r.wait_us), unsigned(r.warp_us), unsigned(r.fill_us), unsigned(r.overlay_us),
+                           unsigned(r.source_seq), static_cast<unsigned long long>(r.source_record_ns),
+                           static_cast<unsigned long long>(r.source_done_ns), unsigned(r.renders), unsigned(r.edge_px),
+                           double(r.native_ms)) > 0;
+  }
+  return std::fclose(file) == 0 && written;
+}
+BLIT3D_VARIANT_END
+}

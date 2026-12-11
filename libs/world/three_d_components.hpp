@@ -53,7 +53,20 @@ namespace sdk {
     bool double_sided = true;
     /// @brief Texture sampling.
     TextureFilter3D filter = TextureFilter3D::Nearest;
+    /// @brief Tint multiplied with the material colour, 0 to 255 per channel; white keeps the material colour.
+    uint32_t r = 255, g = 255, b = 255;
+    /// @brief Draw the texture; false shows only the material colour, tint and vertex colours.
+    bool textured = true;
+    /// @brief Project-relative texture image to draw instead of the material's, or empty for the material's.
+    /// A runtime change must name a texture the scene already loaded (see Scene3D::preload_texture).
+    char texture[path_field_size] = {};
+    /// @brief Multiply the mesh's vertex colours in; false draws the mesh as if every vertex were white.
+    bool vertex_colors = true;
   };
+  /** @var MeshRenderer3D::g
+      @brief Green tint, 0 to 255. */
+  /** @var MeshRenderer3D::b
+      @brief Blue tint, 0 to 255. */
 
   /// @brief A perspective camera looking along -Z of the entity's pose.
   struct Camera3D {
@@ -84,6 +97,8 @@ namespace sdk {
     bool cast_shadows = false;
     /// @brief Ground plane height in world units and shadow opacity from 0 to 1.
     float shadow_plane_y = 0, shadow_opacity = .3f;
+    /// @brief Scene-wide ambient (sky and ground fill) level from 0 to 2, read from the enabled directional light.
+    float ambient = default_ambient3d;
   };
   /** @var Light3D::g
       @brief Green, 0 to 255. */
@@ -194,6 +209,8 @@ namespace sdk {
     bool enabled = true;
     /// @brief Ground shadow settings.
     DirectionalShadow3DValue shadows{};
+    /// @brief Scene-wide ambient level from 0 to 2; a directional light's applies to the whole scene.
+    float ambient = default_ambient3d;
   };
   /** @var Light3DValue::direction
       @brief Unit direction a directional light shines along. */

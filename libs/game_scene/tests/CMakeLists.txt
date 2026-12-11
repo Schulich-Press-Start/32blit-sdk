@@ -90,6 +90,7 @@ set_tests_properties(GameScene.MotionPoses GameScene.MotionRuntime PROPERTIES TI
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/ParticleTests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/ModuleTests.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/ReprojectionTests.cmake")
 
 add_executable(native_assets_test native_assets_test.cpp)
 target_link_libraries(native_assets_test PRIVATE BlitGameScene)

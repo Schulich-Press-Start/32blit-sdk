@@ -17,7 +17,7 @@ Each `MeshRenderer3D` (or, with [[sdk::Renderer3D]], each instance through [[sdk
 
 In the editor the mode is the `lighting` dropdown of `MeshRenderer3D`; see [Lighting](../editor/three-d.md#lighting). The tutorial [Import a model and set its lighting](../editor/tutorials/import-model.md) compares the three on one model.
 
-Lit faces that point away from every light are not black: the renderer adds a fixed ambient term. A game cannot change the ambient level.
+Lit faces that point away from every light are not black: the renderer adds an ambient fill, set by the ambient level below.
 
 ## Lights
 
@@ -29,6 +29,36 @@ A scene has at most one enabled directional light and four enabled point lights 
 - Lighting is evaluated per vertex (`Gouraud`) or per face (`Flat`), never per pixel. A point light close to a large face with few vertices lights it unevenly or not at all; split large faces if a point light must light them well.
 
 To flicker or move a light, write its `Light3D` or `Transform3D` from `update()`. To use more than four point lights in a level, keep more in the scene and enable only the four nearest the player.
+
+## Ambient light
+
+The ambient fill is sky light from above, brightest on faces that point up and dimmest on faces that point down. Its strength is the ambient level, `Light3D.ambient` on the enabled directional light (0 to 2, default 0.65). It changes on the next frame, like the light's other fields. A scene without an enabled directional light uses 0.65. With [[sdk::Renderer3D]], call [[sdk::Renderer3D::set_ambient]]; a renderer starts at `sdk::default_ambient3d` (0.65).
+
+- 0 turns the fill off: sides that no light reaches go black, for night scenes and caves.
+- Above 0.65 brightens shaded sides and flattens the contrast, for overcast or bright cartoon scenes.
+- `Unlit` meshes and billboards without `lit` ignore it.
+
+Changing the level costs nothing per frame beyond a comparison.
+
+```cpp
+#include "game_scene.hpp"
+#include "three_d_components.hpp"
+
+// Dim the sky fill at dusk; "sun" is the scene's directional light.
+void set_dusk(sdk::GameScene &game, bool dusk) {
+  sdk::Light3D *sun = game.world.get<sdk::Light3D>(game.world.find("sun"));
+  if(sun == nullptr) {
+    return;
+  }
+  if(dusk) {
+    sun->ambient = 0.25f;
+    sun->intensity = 0.4f;
+  } else {
+    sun->ambient = sdk::default_ambient3d;
+    sun->intensity = 1.0f;
+  }
+}
+```
 
 ## Lit billboards
 

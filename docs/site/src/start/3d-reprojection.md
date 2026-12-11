@@ -1,0 +1,169 @@
+---
+title: 3D reprojection
+nav_title: Reprojection
+order: 170
+group: 3D games
+summary: Show a 3D game at the display rate while the world renders slower: warp the newest rendered frame to the current camera, with characters drawn as overlays.
+---
+
+A software renderer on a handheld often cannot draw a whole 3D world in one display refresh. Reprojection hides that. A second thread renders the world as fast as it can, into an image plus its depth. Every refresh, the main thread takes the newest finished image and moves each of its pixels to where the current camera would see it (a *warp*), fills the gaps the move opens up, and draws the characters on top at their current pose. The display then updates at the refresh rate, and the camera moves smoothly, even though the world itself renders less often.
+
+[[sdk::Reprojection3D]] does this for one [[sdk::Scene3D]]. It is in `reprojection_3d.hpp` and comes with every `blit_scene_game(... THREE_D ...)` game.
+
+## When to use it
+
+Reprojection assumes a **static world seen by a moving camera**. It fits overworld games: a walking camera over a map of buildings, trees and ground, with a few characters. It fits badly when much of the scene moves on its own (crowds, physics piles, animated water), because only the camera's motion is corrected; see [Artifacts](#artifacts-and-their-causes).
+
+Pick a mode with [[sdk::ReprojectionSettings3D::mode]] or [[sdk::Reprojection3D::set_mode]]; the mode can change at any time.
+
+| Mode | What it does | Use it when |
+| --- | --- | --- |
+| `Off` | Renders every frame on the main thread, exactly like [[sdk::Scene3D::render]]. No thread, no extra memory. | The game already keeps up, or the scene moves too much for a warp. This is the default. |
+| `Adaptive` | Renders natively while that keeps up, and warps while it does not. It watches the 75th percentile of the last 16 render times: above `adaptive_on_ms` (15.5 ms) it starts warping, below `adaptive_off_ms` (13.5 ms) it goes back, never twice within `adaptive_dwell_ms` (500 ms). | Frame cost varies by area: native rendering in light scenes, warping in heavy ones. |
+| `Always` | Warps every frame. | The world is too heavy to render at the refresh rate anywhere you care about. |
+
+On platforms without threads (the 32blit itself, single-threaded web builds) [[sdk::Reprojection3D::available]] is `false` and every mode renders directly.
+
+## What it achieved
+
+Measured with the 3D port of a tile-based monster-collecting game on a Miyoo Mini Plus at 1 GHz (two Cortex-A7 cores, two render lanes), on its Town and Route maps:
+
+- Native rendering ran at about 28 to 47 frames per second.
+- `Always` held 60 presented frames per second on both maps.
+- The warp cost about 5 to 6 ms of the main thread per frame, with the NEON splat.
+- Crossing a map seam cost one frame of about 58 ms, the same as with reprojection off.
+
+Those numbers are that game, that device and that clock. Measure your own game before you rely on them.
+
+## Setting it up
+
+A game with a [[sdk::GameScene3D]] needs four things:
+
+1. Create the [[sdk::Reprojection3D]] after the `GameScene3D`, so it is destroyed first, and attach it with [[sdk::GameScene3D::attach]] so map seams reach it.
+2. Each render, pass the camera of the presented screen and a filter that picks the characters.
+3. After each load, tell it where the ground ends with [[sdk::Reprojection3D::set_ground]].
+4. Fall back to `render_or_report()` if it fails.
+
+```cpp
+#include "scene_3d_game.hpp"
+
+sdk::GameScene game;
+sdk::GameScene3D *view = nullptr;
+sdk::Reprojection3D *reprojection = nullptr;
+// Pixels of the 2D map per world unit of the 3D scene, as the game authored it.
+const float pixels_per_unit = 16;
+
+// Characters are overlays: drawn at their current pose over the warped image.
+bool is_character(const void *, sdk::Entity entity) noexcept {
+  return game.world.get<sdk::Sprite3D>(entity) != nullptr;
+}
+
+// The ground is the plane y = 0 under the whole tilemap; past it the renderer shows only the background.
+void on_loaded() {
+  const blit::Size map = game.map_size();
+  sdk::ReprojectionGround3D ground;
+  ground.max_x = float(map.w) / pixels_per_unit;
+  ground.max_z = float(map.h) / pixels_per_unit;
+  reprojection->set_ground(ground);
+}
+
+void init() {
+  if(!sdk::set_screen_mode_3d()) return;
+  static sdk::GameScene3D scene(game);
+  view = &scene;
+  sdk::ReprojectionSettings3D settings;
+  settings.mode = sdk::ReprojectionMode3D::Adaptive;
+  static sdk::Reprojection3D frames(scene.scene(), settings);
+  reprojection = &frames;
+  scene.attach(&frames);
+  game.open(on_loaded);
+}
+
+// The scene's camera entity at the render time.
+bool screen_camera(uint32_t time, sdk::Camera3DValue &camera) {
+  const sdk::Entity entity = game.world.find("camera");
+  const auto *lens = game.world.get<sdk::Camera3D>(entity);
+  sdk::Transform3D pose;
+  if(!lens || !game.sample_render_transform(entity, time, pose)) return false;
+  return sdk::to_camera3d_value(pose, *lens, camera) == nullptr;
+}
+
+void update(uint32_t time) {
+  game.update(time);
+}
+
+void render(uint32_t time) {
+  sdk::Camera3DValue camera;
+  sdk::Error3D error = sdk::Error3D::None;
+  if(!screen_camera(time, camera) || !reprojection->render(blit::screen, camera, {nullptr, is_character}, error))
+    view->render_or_report(blit::screen);
+  game.draw_ui();
+}
+```
+
+[[sdk::Reprojection3D::render]] is [[sdk::Reprojection3D::begin_frame]] followed by [[sdk::Reprojection3D::frame]] (warp) or [[sdk::Reprojection3D::render_direct]] (native). Call the three yourself when you cull by hand: cull after `begin_frame()`, against [[sdk::Reprojection3D::render_camera]], because the render thread may render from slightly ahead of the screen camera.
+
+The example `examples/three-d-sprite-workshop` wires it up this way: press JOYSTICK (key 3 in the desktop simulator) to cycle Off, Adaptive and Always, and HOME (key 1) to start a camera walk. The top-right corner shows the mode and the world renders per second.
+
+## Characters are overlays
+
+The rendered image is a snapshot. A character walking or animating in it would be shown where it stood when the frame was rendered, then smeared as the warp moves it like scenery. So characters are left out of the render and drawn after the warp, every frame, at their current pose: the [[sdk::SceneDynamicFilter3D]] you pass picks them, and [[sdk::Scene3D::record]] hands their sprites back as overlays.
+
+- Any `Sprite3D` that moves or animates should be an overlay. A moving mesh cannot be one; keep moving meshes out of reprojected scenes, or accept that they move at the render rate.
+- Overlays are drawn unlit and untinted, with alpha *cutout* (`alpha_cutoff`); alpha-blended sprites lose their blending. Leave a still, alpha-blended sprite in the rendered frame instead.
+- Overlays are depth-tested as one flat card against the warped image, so scenery in front of a character still hides it.
+- [[sdk::Reprojection3D::set_overlays]] turns them off for a comparison; characters then ghost.
+
+## Seams, doors and cuts
+
+A walk across a map seam ([[sdk::GameScene::cross_map]], which [[sdk::GridWalker]] uses) loads the next scene while the view continues. Two things keep it smooth, and [[sdk::GameScene3D::attach]] wires both:
+
+- **Render hold.** While a GridWalker step heads into the next map, it reports the time to the load ([[sdk::Reprojection3D::scene_change_in]]). Once that is within two renders, one last render of the old scene is made ahead along the camera's motion and no other starts, so the load never waits for the render thread. Renders resume when the scene changes, or after 250 ms.
+- **Bridge.** After the load ([[sdk::Reprojection3D::bridge_next_scene_change]]) the old scene's last frame keeps being warped, shifted by the seam, until the new scene's first render is ready.
+
+A door ([[sdk::GameScene::travel]]) or any other cut is different: the old image is wrong for the new place. Reprojection notices the scene changed and waits for a fresh render of the new scene, like a native frame. A camera jump longer than `jump_distance` (4 world units) is treated the same way.
+
+If you cross maps without GridWalker, call [[sdk::GameScene::seam_ahead]] each update of the step and the hooks still fire.
+
+## The ground edge
+
+Near a map's edge the camera sees past the ground, where the renderer draws only the background. When the camera moves toward that edge, the warp opens a gap at the screen's leading edge. Without help the fill stretches the last row of ground into it. [[sdk::Reprojection3D::set_ground]] tells it the ground plane and its extent: edge gaps whose view ray misses that area take the background colour instead. The colour is read from the rendered frame's background pixels, so it matches the renderer's clear colour after its colour pipeline. Set the ground after every load; [[sdk::Reprojection3D::clear_ground]] forgets it.
+
+## Artifacts and their causes
+
+| What you see | Why |
+| --- | --- |
+| Fine stripes (roof tiles, fences) shimmer by one pixel | Each pixel moves to the nearest pixel of the screen. Rounding puts some a pixel off, which shows on high-contrast stripes. |
+| Smudged strips behind objects as the camera passes them | *Disocclusion*: the warp uncovers what the old frame never saw. The fill copies the farther neighbouring pixel along the motion, which is usually the background but cannot invent detail. |
+| A character leaves ghost copies | It is not an overlay; see [Characters are overlays](#characters-are-overlays). |
+| Moving scenery (doors, platforms, water) moves in steps | The warp assumes a static world. Only overlays move every frame; everything else moves at the render rate. |
+| Shading on lit meshes lags the camera slightly | Lighting that changes with the view is baked into the rendered image; the warp moves the pixels, not the light. It catches up at the next render. Unlit meshes are unaffected. |
+| Ground stretched past the map edge | No ground set; see [The ground edge](#the-ground-edge). |
+| A slow frame on a door or a camera cut | Expected: there is no valid image to warp, so the frame waits for a render. |
+
+`fill = false` leaves the gaps showing the old image, which makes them easy to see while tuning.
+
+## Costs
+
+- **Memory**, allocated once when it first leaves Off: three frames of colour and depth at the render size, a key buffer at the screen size and the renderer's depth capture. At 320x240 that is 921,600 bytes for the frames, 153,600 for the keys and 153,600 for the depth capture: about 1.2 MB. Nothing is allocated per frame after that.
+- **Main thread**: recording the scene, the warp, the hole fill and the overlays. That was about 5 to 6 ms per frame on the Miyoo at 1 GHz with NEON. Builds without NEON use a scalar splat, which is slower.
+- **Render thread**: the renderer's normal cost, shared with the warp on the same cores. The thread uses [[sdk::Scene3D::execute]], which the renderer session serialises with loads, so a load waits for a render in progress (the seam hold avoids that).
+- **Scenes with `Rope3D`** cannot be recorded: their segments read the physics world while rendering. [[sdk::Scene3D::record]] fails with `InvalidHandle`; use `Off` there.
+
+A render frame larger than the screen (a *guard band*: `screen_width` and `screen_height` smaller than the render size, centred) gives the warp real pixels at the leading edge instead of fill. It costs a larger render and larger frames.
+
+## Linux tuning
+
+On Linux the settings `main_cpu`, `render_cpu`, `main_fifo_priority` and `render_nice` pin the threads to cores and raise the main thread to `SCHED_FIFO` while it warps, so the warp keeps its cadence against the render lanes. All are best effort and off by default. A device port tuned from a launch script can read them, and every other setting, from `SPS_REPROJ*` environment variables with [[sdk::reprojection_settings_from_environment]] (`reprojection_3d_environment.hpp`).
+
+## Debugging with the trace
+
+Set [[sdk::ReprojectionSettings3D::trace_frames]] to keep a record of that many frames (reserved up front), and write it as CSV with [[sdk::Reprojection3D::write_trace]] when the game exits. Each [[sdk::ReprojectionTraceRow3D]] holds:
+
+- `kind`: `Direct` (0), `Warp` (1), `WarpAfterRender` (2), `WarpDraining` (3) or `WarpAcrossSeam` (4). Runs of 2 mean the warp waited for renders: loads, cuts or camera jumps.
+- `record_us`, `wait_us`, `warp_us`, `fill_us`, `overlay_us`: where the main thread's time went.
+- `draw_ns - source_record_ns`: how old the warped image was. Old images show more fill.
+- `edge_px`: the widest gap at a screen edge before the fill. A large value means the camera outran the renders; a guard band or `lead_ms` helps.
+- `native_ms`: the adaptive input at that frame, to tune `adaptive_on_ms` and `adaptive_off_ms`.
+
+[[sdk::Reprojection3D::render_rate]] gives the world renders per second live, for a HUD.

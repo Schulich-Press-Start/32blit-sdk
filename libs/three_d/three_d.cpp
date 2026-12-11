@@ -315,9 +315,11 @@ struct Renderer3D::Impl {
  std::unique_ptr<PreparedBillboard[]> prepared_billboards;
  std::unique_ptr<PreparedBillboard*[]> alpha_order;
  std::unique_ptr<pip3D::BandCullItem[]> bands;
+ std::unique_ptr<uint16_t[]> depth_capture;
  size_t resource_bytes=0;
  Camera3DValue camera{};bool camera_set=false;
  Vec3D directional{};Color3D directional_color{};float directional_intensity=0;bool directional_set=false;
+ float ambient=default_ambient3d;
  DirectionalShadow3DValue shadows{};
  uint64_t shadow_generation=1;
  pip3D::Light shadow_light{};
@@ -414,7 +416,7 @@ struct Renderer3D::Impl {
   if(!target.init(pip3D::DisplayConfig(pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT))) return false;
   target.setClearColor(color(config.clear_color));target.setShadowsEnabled(false);target.setCloudsEnabled(false);
   target.setSkyboxEnabled(false);target.setSunEnabled(false);target.setShadingMode(pip3D::SHADING_GOURAUD);
-  target.setDeferredLightingEnabled(false);target.setBackfaceCullingEnabled(false);target.setAmbientScale(0.65f);
+  target.setDeferredLightingEnabled(false);target.setBackfaceCullingEnabled(false);target.setAmbientScale(default_ambient3d);
   target.clearPointLights();for(int i=0;i<4;++i) target.addPointLight({0,0,0},pip3D::Color::WHITE,1,0);
   target.syncPointLightsForward();return true;
  }
@@ -450,6 +452,12 @@ struct Renderer3D::Impl {
    billboard_profile.finish();
    Profile::Scope flush_profile(profile.active,profile.flush_bands[band]);
 #endif
+   if(depth_capture) {
+    // Bands share one ZBuffer per lane; strip the ground-shadow receiver flag while copying.
+    const uint16_t* source=target.getZBuffer().data();
+    uint16_t* destination=depth_capture.get()+size_t(band)*pip3D::ZBuffer::kPixelCount;
+    for(uint32_t i=0;i<pip3D::ZBuffer::kPixelCount;++i) destination[i]=source[i]&pip3D::Z_DEPTH_MASK;
+   }
    target.endFrameBand(band);
  }
  bool draw_bands(pip3D::Renderer& target,const pip3D::BandCullItem* items,int first_band) {
@@ -698,10 +706,14 @@ bool Renderer3D::set_render_options(Instance3D handle,const MeshRenderOptions3D&
   return fail(error,Error3D::InvalidRenderOptions);
  const auto shading=options.lighting==LightingMode3D::Unlit?pip3D::SHADING_UNLIT:
                     options.lighting==LightingMode3D::Flat?pip3D::SHADING_FLAT:pip3D::SHADING_GOURAUD;
- impl_->instances[handle.value.slot].object->for_each_instance([&](pip3D::MeshInstance& target) {
+ auto& instance=*impl_->instances[handle.value.slot].object;
+ // A null colour array selects Pip3D's uncoloured face path, which is exactly an all-white colour stream.
+ const uint8_t* corners=options.vertex_colors?impl_->meshes[instance.mesh.value.slot].object->corner_colors.get():nullptr;
+ instance.for_each_instance([&](pip3D::MeshInstance& target) {
   target.setShadingOverride(shading);target.setDoubleSided(options.double_sided);
   target.setAffineTextureMapping(options.texture_mapping==TextureMapping3D::Affine);
   target.setPixelArtSampling(options.filter==TextureFilter3D::PixelArt);
+  target.setCornerColors(corners);
  });
  return true;
 }
@@ -789,6 +801,13 @@ bool Renderer3D::set_point_light(uint8_t index,Vec3D pos,Color3D tint,float rang
  if(previous.set&&same(previous.position,pos)&&same(previous.color,tint)&&previous.range==range&&previous.intensity==intensity) return true;
  impl_->for_each_renderer([&](pip3D::Renderer& target) { target.setPointLight(index,vector(pos),color(tint),range,intensity);target.syncPointLightsForward(); });
  previous={pos,tint,range,intensity,true};return true;
+}
+bool Renderer3D::set_ambient(float level,Error3D& error) {
+ error=Error3D::None;
+ if(!std::isfinite(level)||level<0||level>2) return fail(error,Error3D::InvalidLight);
+ if(impl_->ambient==level) return true;
+ impl_->for_each_renderer([&](pip3D::Renderer& target) { target.setAmbientScale(level); });
+ impl_->ambient=level;return true;
 }
 bool Renderer3D::destroy(Instance3D h,Error3D& error) {
  error=Error3D::None;if(!impl_->valid(h.value,impl_->instances.get(),impl_->config.max_instances)) return fail(error,Error3D::InvalidHandle);
@@ -948,6 +967,14 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
 #endif
  return true;
 }
+bool Renderer3D::set_depth_capture(bool enabled,Error3D& error) {
+ error=Error3D::None;
+ if(!enabled) {impl_->depth_capture.reset();return true;}
+ if(impl_->depth_capture) return true;
+ impl_->depth_capture.reset(new(std::nothrow) uint16_t[size_t(pip3D::SCREEN_WIDTH)*pip3D::SCREEN_HEIGHT]());
+ return impl_->depth_capture||fail(error,Error3D::OutOfMemory);
+}
+const uint16_t* Renderer3D::depth_capture() const noexcept { return impl_->depth_capture.get(); }
 Stats3D Renderer3D::stats() const noexcept {
  Stats3D result;result.resource_bytes=impl_->resource_bytes;
  for(uint16_t i=0;i<impl_->config.max_meshes;++i) if(impl_->meshes[i].object) ++result.meshes;

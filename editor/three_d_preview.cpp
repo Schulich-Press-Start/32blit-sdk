@@ -250,10 +250,11 @@ namespace editor {
       ImGui::TextUnformatted(label);
       ImGui::SetNextItemWidth(trailing_width>0.0f?-trailing_width:-std::numeric_limits<float>::min());
     }
-    bool asset_combo(const char *label,const std::vector<std::string> &choices,char *value,size_t capacity,bool allow_empty) {
+    bool asset_combo(const char *label,const std::vector<std::string> &choices,char *value,size_t capacity,bool allow_empty,
+                     const char *empty_label="Primitive materials") {
       bool changed=false;ImGui::PushID(label);property_label(label);
-      if(ImGui::BeginCombo("##asset",*value?value:allow_empty?"Primitive materials":"Choose asset")) {
-        if(allow_empty && ImGui::Selectable("Primitive materials",!*value)) {value[0]=0;changed=true;}
+      if(ImGui::BeginCombo("##asset",*value?value:allow_empty?empty_label:"Choose asset")) {
+        if(allow_empty && ImGui::Selectable(empty_label,!*value)) {value[0]=0;changed=true;}
         for(const auto &choice:choices) {
           const bool fits=choice.size()<capacity;
           ImGui::BeginDisabled(!fits);
@@ -297,7 +298,7 @@ namespace editor {
     std::vector<uint32_t> surface_pixels;
     std::vector<uint8_t> rgba;
     std::unique_ptr<blit::Surface> surface;
-    std::vector<std::string> mesh_choices,material_choices,sprite_choices,ui_choices;
+    std::vector<std::string> mesh_choices,material_choices,sprite_choices,ui_choices,texture_choices;
     bool choices_ready=false;
     ThreeDFrameTiming timing{};
     bool profiling=SDL_getenv("BLIT_EDITOR_PROFILE")!=nullptr;
@@ -331,7 +332,7 @@ namespace editor {
     }
     void choices() {
       if(choices_ready) return;
-      choices_ready=true;mesh_choices.clear();material_choices.clear();sprite_choices.clear();ui_choices.clear();
+      choices_ready=true;mesh_choices.clear();material_choices.clear();sprite_choices.clear();ui_choices.clear();texture_choices.clear();
       std::error_code error;
       fs::recursive_directory_iterator it(root,fs::directory_options::skip_permission_denied,error),end;
       for(;!error && it!=end;it.increment(error)) {
@@ -347,9 +348,11 @@ namespace editor {
         else if(project_file_has_suffix(name,".material.json")) material_choices.push_back(name);
         else if(project_file_has_suffix(name,".sprite.json")) sprite_choices.push_back(name.substr(0,name.size()-12));
         else if(project_file_has_suffix(name,".ui.json")) ui_choices.push_back(name);
+        else if(project_file_has_suffix(name,".png") || project_file_has_suffix(name,".jpg") || project_file_has_suffix(name,".jpeg")) texture_choices.push_back(name);
       }
       std::sort(mesh_choices.begin(),mesh_choices.end());std::sort(material_choices.begin(),material_choices.end());
       std::sort(sprite_choices.begin(),sprite_choices.end());std::sort(ui_choices.begin(),ui_choices.end());
+      std::sort(texture_choices.begin(),texture_choices.end());
     }
     void dependency(PreviewView &v,std::string_view name) {
       if(!name.empty()) v.dependencies.insert(assets->path(name));
@@ -398,7 +401,7 @@ namespace editor {
         sdk::Transform3D transform; sdk::MeshRenderer3D renderer;
         if(!effective(doc,i,registry,transform) || !effective(doc,i,registry,renderer) || !*renderer.mesh) continue;
         if(const auto *error=sdk::validate_transform3d(transform)) throw std::runtime_error(error);
-        mesh_dependencies(v,renderer.mesh);material_dependencies(v,renderer.material);
+        mesh_dependencies(v,renderer.mesh);material_dependencies(v,renderer.material);dependency(v,renderer.texture);
         if(!renderer.visible) continue;
         sdk::Affine3D affine;
         if(!prepared.world_transform(i,affine)) throw std::runtime_error("Cannot resolve prepared world transform.");
@@ -976,6 +979,7 @@ namespace editor {
       } else if constexpr(std::is_same_v<T,sdk::MeshRenderer3D>) {
         if(asset_combo("Mesh",context.mesh_choices,value.mesh,sizeof(value.mesh),false)) draft.error.clear();
         if(asset_combo("Material override",context.material_choices,value.material,sizeof(value.material),true)) draft.error.clear();
+        if(asset_combo("Texture override",context.texture_choices,value.texture,sizeof(value.texture),true,"Material texture")) draft.error.clear();
       } else if constexpr(std::is_same_v<T,sdk::Sprite3D>) {
         if(asset_combo("Sprite asset",context.sprite_choices,value.asset,sizeof(value.asset),false)) {inspector.sprite_asset.reset();inspector.sprite_attempted=false;draft.error.clear();}
         if(inspector.sprite_asset_path!=value.asset && !ImGui::IsAnyItemActive()) {inspector.sprite_asset_path=value.asset;inspector.sprite_asset.reset();inspector.sprite_attempted=false;}

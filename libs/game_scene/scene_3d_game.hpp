@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game_scene.hpp"
+#include "reprojection_3d.hpp"
 #include "scene_3d.hpp"
 #include "three_d_components.hpp"
 #include "physics_3d_components.hpp"
@@ -45,6 +46,11 @@ namespace sdk {
     /// @param state Normally blit::pointer.
     /// @return The activated panel button, if any.
     Ui3DAction pointer(const blit::PointerState &state);
+    /// @brief Send map seams to a reprojection: each update of a GridWalker step into a connected
+    /// map calls its scene_change_in(), and each GameScene::cross_map() its
+    /// bridge_next_scene_change(). Doors (travel) call neither.
+    /// @param reprojection The reprojection of scene(); it must outlive the attachment. Null detaches.
+    void attach(Reprojection3D *reprojection) noexcept;
 
   private:
     GameScene &game_;
@@ -79,5 +85,7 @@ namespace sdk {
     static uint32_t render_time(const void *) noexcept;
     static bool sample_transform(const void *, Entity, uint32_t, Transform3D &) noexcept;
     static bool interpolation_enabled(const void *) noexcept;
+    static void seam_approaching(void *context, uint32_t ms) noexcept;
+    static void seam_crossed(void *context) noexcept;
   };
 }

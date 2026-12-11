@@ -148,6 +148,7 @@ Keep `near_plane` as large as the scene allows. Depth precision is spread betwee
 | `enabled` | true | Contribute light at all. |
 | `cast_shadows` | false | A directional light casts ground shadows; see [Lighting and shadows](3d-lighting.md#ground-shadows). |
 | `shadow_plane_y`, `shadow_opacity` | 0, 0.3 | Height of the shadow ground plane, and shadow opacity from 0 to 1. |
+| `ambient` | 0.65 | Ambient fill level for the whole scene, 0 to 2, read from the enabled directional light; see [Ambient light](3d-lighting.md#ambient-light). |
 
 A scene may have at most one enabled directional light and four enabled point lights. Disabled lights do not count, so a game can keep more lights in the scene and switch between them.
 
@@ -167,8 +168,12 @@ Constant movement applied on the fixed 10 ms update: `velocity_x`, `velocity_y`,
 | `texture_mapping` | `Perspective` | `Perspective` or `Affine`; see [Texture mapping](3d-materials.md#texture-mapping-perspective-or-affine). | Next frame |
 | `double_sided` | true | Draw back faces too. `false` skips triangles facing away from the camera. | Next frame |
 | `filter` | `Nearest` | `Nearest` or `PixelArt`; see [Texture filters](3d-materials.md#texture-filters). | Next frame |
+| `r`, `g`, `b` | 255 | Tint multiplied with the material colour, 0 to 255 per channel. | Next frame |
+| `textured` | true | Draw the texture; `false` shows only the colours. | Next frame |
+| `texture` | empty | Project-relative image drawn instead of the material's texture. | Next frame, when the scene has loaded that image |
+| `vertex_colors` | true | Multiply the mesh's vertex colours in; `false` draws them as white. | Next frame |
 
-A `MeshRenderer3D` has no colour or texture field of its own: colour and texture come from the material. [Changing materials at runtime](3d-materials.md#changing-materials-at-runtime) explains how to change them.
+The material file gives the base colour and texture; the tint, texture switch and vertex-colour fields change them per entity. [Changing materials at runtime](3d-materials.md#changing-materials-at-runtime) explains each one.
 
 ## Changing components while the game runs
 
@@ -177,12 +182,12 @@ Game code can write 3D components in `game.world` at any time. The scene reads t
 | Takes effect on the next frame | Needs the scene to be loaded or restored |
 | --- | --- |
 | `Transform3D` and `Parent3D` | Adding or removing a 3D component; creating a 3D entity (including `spawn` of a 3D prefab) |
-| `MeshRenderer3D`: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter` | `MeshRenderer3D`: `mesh` and `material` paths |
+| `MeshRenderer3D`: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter`, `r`, `g`, `b`, `textured`, `vertex_colors`, and `texture` when the scene has loaded that image | `MeshRenderer3D`: `mesh` and `material` paths |
 | `Camera3D`, `Light3D`, `Motion3D` | `Sprite3D` and `Ui3D`: the `asset` path |
 | `Sprite3D`: size, pivot, facing, tint, opacity, flip, filter, clip and visibility; `Ui3D`: size, facing, opacity and visibility | `Collider3D` shape and size, `Rope3D` segment count, switching `enabled` on a `RigidBody3D` or `Rope3D` |
 | `RigidBody3D` material values, `Velocity3D`, `Joint3D` settings, `BuoyancyZone3D` | Enabling a `Joint3D` that was disabled when the scene loaded; destroying an entity that has a physics body, joint or rope |
 
-A change from the right-hand column, or a value the renderer cannot use, makes the frame fail with an error naming the problem, and `render_or_report` prints it on screen. Undo the change, or save and restore the world as shown in [Changing materials at runtime](3d-materials.md#swapping-the-material-file), which prepares the new paths.
+A change from the right-hand column, or a value the renderer cannot use, makes the frame fail with an error naming the problem, and `render_or_report` prints it on screen. Undo the change, or save and restore the world as shown in [Changing materials at runtime](3d-materials.md#swapping-the-mesh-or-material-file), which prepares the new paths.
 
 ```cpp
 #include "game_scene.hpp"

@@ -94,6 +94,27 @@ namespace sdk {
     /// @brief Attach before open; the hook context must outlive the attachment.
     /// @param hooks The callbacks.
     void set_load_hooks(LoadHooks hooks) noexcept { load_hooks_ = hooks; }
+    /// @brief Callbacks for an attachment that cares about map seams, such as GameScene3D with a
+    /// Reprojection3D. Seams are walks across connected maps (cross_map), where the view continues;
+    /// travel() through doors is a cut and calls neither.
+    struct SeamHooks {
+      /// @brief Passed unchanged to every hook; must outlive the attachment.
+      void *context = nullptr;
+      /// @brief A step into a connected map loads it in `ms` milliseconds. GridWalker reports it
+      /// every update of that step, through seam_ahead().
+      void (*approaching)(void *context, uint32_t ms) noexcept = nullptr;
+      /// @brief cross_map() just loaded the connected map.
+      void (*crossed)(void *context) noexcept = nullptr;
+    };
+    /// @brief Attach seam callbacks; a default-constructed value detaches them.
+    /// @param hooks The callbacks.
+    void set_seam_hooks(SeamHooks hooks) noexcept { seam_hooks_ = hooks; }
+    /// @brief Report that a step into a connected map loads it in `ms` milliseconds. GridWalker
+    /// calls it for you; call it yourself only when you move an actor across seams another way.
+    /// @param ms Milliseconds until cross_map() is called.
+    void seam_ahead(uint32_t ms) noexcept {
+      if(seam_hooks_.approaching) seam_hooks_.approaching(seam_hooks_.context, ms);
+    }
     /// @brief The runtime that loads scenes into world, for saving and restoring.
     /// @return The runtime, or nullptr before the first open().
     SceneRuntime *scene_runtime() const noexcept;
@@ -394,6 +415,7 @@ namespace sdk {
     // neighbours do not reload, while staying well inside handheld RAM.
     size_t scene_cache_budget_ = 2 * 1024 * 1024;
     LoadHooks load_hooks_;
+    SeamHooks seam_hooks_;
     std::unique_ptr<Player> player_;
     std::unique_ptr<detail::MotionInterpolation> interpolation_;
     blit::UpdateObserverHandle update_observer_{};

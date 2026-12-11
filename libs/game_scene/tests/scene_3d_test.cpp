@@ -1,3 +1,4 @@
+#include "../../tests/support/allocation_guard.hpp"
 #include "scene_3d.hpp"
 #include "project_assets.hpp"
 #include "three_d_components.hpp"
@@ -5,6 +6,7 @@
 #include "graphics/surface.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -1272,10 +1274,173 @@ namespace {
     CHECK(runtime.world.alive(hero));
     CHECK(frame.capture(runtime.scene)==filtered_perspective);
   }
+
+  // A solid-colour RGBA PNG with an uncompressed zlib stream, decoded by the production loader.
+  void be32(std::string &out, uint32_t value) {
+    for(int shift = 24; shift >= 0; shift -= 8) out += char(value >> shift);
+  }
+  void png_chunk(std::string &png, const std::string &type, const std::string &bytes) {
+    be32(png, uint32_t(bytes.size()));
+    uint32_t crc = 0xffffffff;
+    for(unsigned char byte : type + bytes) {
+      crc ^= byte;
+      for(int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+    }
+    png += type; png += bytes; be32(png, ~crc);
+  }
+  std::string solid_png(unsigned size, unsigned char r, unsigned char g, unsigned char b) {
+    std::string result = "\x89PNG\r\n\x1a\n", header, pixels;
+    be32(header, size); be32(header, size);
+    header += char(8); header += char(6); header.append(3, '\0');
+    png_chunk(result, "IHDR", header);
+    for(unsigned y = 0; y < size; ++y) {
+      pixels += '\0';
+      for(unsigned x = 0; x < size; ++x) { pixels += char(r); pixels += char(g); pixels += char(b); pixels += char(255); }
+    }
+    std::string deflate = "\x78\x01";
+    deflate += char(1);
+    const uint16_t length = uint16_t(pixels.size()), inverse = uint16_t(~length);
+    deflate += char(length); deflate += char(length >> 8); deflate += char(inverse); deflate += char(inverse >> 8);
+    deflate += pixels;
+    uint32_t a = 1, c = 0;
+    for(unsigned char byte : pixels) { a = (a + byte) % 65521; c = (c + a) % 65521; }
+    be32(deflate, (c << 16) | a);
+    png_chunk(result, "IDAT", deflate); png_chunk(result, "IEND", {});
+    return result;
+  }
+  // RGB565 channels of the pixel at the centre of the last render: red 0-31, green 0-63, blue 0-31.
+  struct Rgb565 { unsigned r = 0, g = 0, b = 0; };
+  Rgb565 centre(const Frame &frame) {
+    const auto pixel = frame.storage[Frame::guards + frame.pixels / 2 + sdk::Renderer3D::render_width() / 2];
+    return {unsigned(pixel & 31u), unsigned((pixel >> 5) & 63u), unsigned(pixel >> 11)};
+  }
+  bool same(Rgb565 a, Rgb565 b) { return a.r == b.r && a.g == b.g && a.b == b.b; }
+
+  void mesh_tint_texture_and_vertex_colours_switch_live_without_allocating() {
+    Runtime runtime;
+    auto &project = runtime.project;
+    project.put("assets/white.png", solid_png(2, 255, 255, 255));
+    project.put("assets/green.png", solid_png(2, 0, 255, 0));
+    project.put("assets/blue.png", solid_png(2, 0, 0, 255));
+    project.put("assets/paint.material.json", "{\"version\":1,\"texture\":\"assets/white.png\"}");
+    project.put("assets/colored.mesh.json",
+      "{\"version\":1,\"vertices\":[[-1,-1,0,0,0,1,0,1],[1,-1,0,0,0,1,1,1],[1,1,0,0,0,1,1,0],[-1,1,0,0,0,1,0,0]],"
+      "\"colors\":[[255,128,255],[255,128,255],[255,128,255],[255,128,255]],\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}");
+    // The prefab is never placed; naming green.png in it loads the texture with the scene.
+    project.put("materials.scene", "scene 1 Materials\nentity hero\n Transform3D\n"
+      " MeshRenderer3D mesh=assets/colored.mesh.json material=assets/paint.material.json lighting=0\n"
+      "prefab swatch\n Transform3D\n MeshRenderer3D mesh=assets/quad.mesh.json texture=assets/green.png\n" + camera_light);
+    CHECK(runtime.scenes.load("materials.scene", runtime.error));
+    Frame frame;
+    sdk::Error3D error;
+    const auto draw = [&] {
+      CHECK(runtime.scene.render(frame.surface, error));
+      CHECK(error == sdk::Error3D::None);
+      return centre(frame);
+    };
+    // Unlit pixels are texel x material colour x vertex colour, so each switch shows exactly.
+    const auto both = draw();
+    CHECK(both.r == 31 && both.g >= 30 && both.g <= 34 && both.b == 31);
+    auto *mesh = runtime.world.get<sdk::MeshRenderer3D>(runtime.world.find("hero"));
+    const auto resources = runtime.scene.stats().session;
+    const auto reads = runtime.assets->stats().read_count;
+
+    // Every switch reaches the next frame, through update or straight to render, without allocating.
+    const auto allocations = test_support::allocations;
+    mesh->vertex_colors = false;
+    runtime.step();
+    const auto white = draw();
+    CHECK(white.r == 31 && white.g == 63 && white.b == 31);
+    std::strcpy(mesh->texture, "assets/green.png");
+    const auto green = draw();
+    CHECK(green.r == 0 && green.g == 63 && green.b == 0);
+    mesh->vertex_colors = true;
+    const auto green_coloured = draw();
+    CHECK(green_coloured.r == 0 && green_coloured.g == both.g && green_coloured.b == 0);
+    mesh->textured = false;
+    CHECK(same(draw(), both));
+    mesh->r = 0;
+    runtime.step();
+    const auto tinted = draw();
+    CHECK(tinted.r == 0 && tinted.g == both.g && tinted.b == 31);
+    CHECK(test_support::allocations == allocations);
+
+    // record()/execute() apply the same switches; the first execute sizes its handle lists.
+    sdk::ScenePacket3D packet;
+    packet.instances.reserve(8); packet.billboards.reserve(8); packet.overlays.reserve(8);
+    CHECK(runtime.scene.record(packet, error) && runtime.scene.execute(packet, frame.surface, nullptr, error));
+    CHECK(same(centre(frame), tinted));
+    mesh->r = 255; mesh->textured = true; mesh->vertex_colors = false;
+    const auto recorded_allocations = test_support::allocations;
+    CHECK(runtime.scene.record(packet, error) && runtime.scene.execute(packet, frame.surface, nullptr, error));
+    CHECK(test_support::allocations == recorded_allocations);
+    CHECK(same(centre(frame), green));
+
+    // Switching to a texture the scene never loaded is an error, not a load.
+    std::strcpy(mesh->texture, "assets/blue.png");
+    CHECK(!runtime.scene.render(frame.surface, error) && error == sdk::Error3D::InvalidTexture);
+    CHECK(std::strstr(runtime.scene.last_error().message, "not loaded"));
+    CHECK(runtime.assets->stats().read_count == reads);
+    CHECK(runtime.scene.preload_texture("assets/blue.png", runtime.error));
+    const auto blue = draw();
+    CHECK(blue.r == 0 && blue.g == 0 && blue.b == 31);
+    CHECK(!runtime.scene.preload_texture("assets/missing.png", runtime.error));
+
+    // Pixel updates change a loaded texture in place, for every mesh showing it.
+    std::strcpy(mesh->texture, "assets/green.png");
+    CHECK(same(draw(), green));
+    const std::array<uint16_t, 4> red{{31, 31, 31, 31}};
+    const auto update_allocations = test_support::allocations;
+    CHECK(runtime.scene.update_texture("assets/green.png", {red.data(), 2, 2}, error));
+    CHECK(test_support::allocations == update_allocations);
+    const auto updated = draw();
+    CHECK(updated.r == 31 && updated.g == 0 && updated.b == 0);
+    CHECK(!runtime.scene.update_texture("assets/green.png", {red.data(), 1, 1}, error) && error == sdk::Error3D::InvalidTexture);
+    CHECK(!runtime.scene.update_texture("assets/unknown.png", {red.data(), 2, 2}, error) && error == sdk::Error3D::InvalidHandle);
+    CHECK(runtime.scene.stats().session.textures == resources.textures + 1);
+
+    // Saved fields restore the same frame; the snapshot names blue.png, so restore loads it.
+    std::strcpy(mesh->texture, "assets/blue.png");
+    mesh->g = 0;
+    const auto saved = draw();
+    char snapshot[8192];
+    const int length = runtime.scenes.save(snapshot, sizeof(snapshot));
+    CHECK(length > 0);
+    CHECK(std::strstr(snapshot, "texture=assets/blue.png") && std::strstr(snapshot, "vertex_colors=false") && std::strstr(snapshot, "g=0"));
+    mesh->vertex_colors = true; mesh->textured = false;
+    CHECK(runtime.scenes.restore({snapshot, size_t(length)}, runtime.error));
+    CHECK(same(draw(), saved));
+
+    // A reload uploads the file's pixels again instead of the updated ones.
+    CHECK(runtime.scenes.load("materials.scene", runtime.error));
+    mesh = runtime.world.get<sdk::MeshRenderer3D>(runtime.world.find("hero"));
+    mesh->vertex_colors = false;
+    std::strcpy(mesh->texture, "assets/green.png");
+    CHECK(same(draw(), green));
+  }
+  void ambient_level_scales_lit_brightness() {
+    Runtime runtime;
+    runtime.open();
+    Frame frame;
+    const auto baseline = frame.capture(runtime.scene);
+    auto *light = runtime.world.get<sdk::Light3D>(runtime.world.find("sun"));
+    light->ambient = .1f;
+    const auto dim = channels(frame.capture(runtime.scene)).red;
+    light->ambient = 1.5f;
+    const auto bright = channels(frame.capture(runtime.scene)).red;
+    CHECK(dim < channels(baseline).red && channels(baseline).red < bright);
+    light->ambient = sdk::default_ambient3d;
+    CHECK(frame.capture(runtime.scene) == baseline);
+    light->ambient = 3;
+    sdk::Error3D error;
+    CHECK(!runtime.scene.render(frame.surface, error) && error == sdk::Error3D::InvalidLight);
+  }
 }
 
 int main() {
   saved_mesh_options_reach_rendering_preview_and_picking();
+  mesh_tint_texture_and_vertex_colours_switch_live_without_allocating();
+  ambient_level_scales_lit_brightness();
   new_runtime_components_require_prepared_entities();
   scene_directional_shadows_reflect_parented_runtime_changes_and_restore();
   sprite_animation_uses_simulation_clock_and_rejects_unknown_clips();

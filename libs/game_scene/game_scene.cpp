@@ -1103,7 +1103,10 @@ namespace sdk {
     SceneError error;
     p.diagnostic = {};
     p.pending_travel = &request;
-    if(p.load_cached(scene, error)) return true;
+    if(p.load_cached(scene, error)) {
+      if(seam_hooks_.crossed) seam_hooks_.crossed(seam_hooks_.context);
+      return true;
+    }
     return log_scene_error(*p.diagnostic.message ? p.diagnostic : error);
   }
 

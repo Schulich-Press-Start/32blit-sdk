@@ -395,6 +395,7 @@ void update(uint32_t time) {
 - `cell_size` sets a walk cell larger than one tile (a multiple of the tile size); a walk cell is blocked when any tile inside it is solid.
 - `hold_until_released` ignores a held direction after `place()` until it is released, so an actor that arrives next to a door does not walk straight back through it.
 - `state.facing` and `state.moving` tell you which way the actor faces and whether it is between cells. `sdk::set_walk_clip()` sets the sprite clip to `left`, `right`, `up` or `down` while moving and `left_idle`, `right_idle`, `up_idle` or `down_idle` while standing.
+- While a step heads into a connected map, each update reports the time left to `GameScene::seam_ahead()`, and the crossing itself reaches the scene's seam hooks ([[sdk::GameScene::SeamHooks]]). A 3D game uses them through [[sdk::GameScene3D::attach]]; see [3D reprojection](../start/3d-reprojection.md#seams-doors-and-cuts).
 
 For lower-level control, `GameScene::grid_step()` and `sdk::grid_step()` (in `grid_step.hpp`) do the same stepping without the map crossing.
 

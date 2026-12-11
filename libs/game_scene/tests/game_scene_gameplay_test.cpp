@@ -93,6 +93,37 @@ TEST_F(GameSceneGameplay, WalkerStepsAcrossAMapSeamIntoTheConnectedScene) {
   EXPECT_EQ(walker.state.cell, blit::Point(0, 0));
 }
 
+namespace {
+  struct SeamLog {
+    std::vector<uint32_t> approaching;
+    int crossed = 0;
+  };
+  void seam_approaching(void *context, uint32_t ms) noexcept {
+    static_cast<SeamLog *>(context)->approaching.push_back(ms);
+  }
+  void seam_crossed(void *context) noexcept { ++static_cast<SeamLog *>(context)->crossed; }
+}
+
+TEST_F(GameSceneGameplay, SeamHooksCountDownTheStepAndReportTheCrossing) {
+  map("main.map", 2, 1, 16, {0, 0});
+  map("east.map", 2, 1, 16, {0, 0});
+  put("main.map.json", R"({"connections":{"east":{"scene":"east.scene"}}})");
+  put("main.scene", std::string("scene 1 Main\n") + player_entity);
+  put("east.scene", std::string("scene 1 East\n") + player_entity);
+  ASSERT_TRUE(game.open(place_player));
+  SeamLog log;
+  game.set_seam_hooks({&log, seam_approaching, seam_crossed});
+  walk(blit::Direction::right);
+  EXPECT_EQ(log.crossed, 1);
+  ASSERT_EQ(log.approaching.size(), size_t(steps_per_cell));
+  EXPECT_EQ(log.approaching.front(), uint32_t(walker.step_ms));
+  for(size_t i = 1; i < log.approaching.size(); ++i) EXPECT_LT(log.approaching[i], log.approaching[i - 1]);
+  // A step inside the new map is not a seam.
+  walk(blit::Direction::right);
+  EXPECT_EQ(log.crossed, 1);
+  EXPECT_EQ(log.approaching.size(), size_t(steps_per_cell));
+}
+
 TEST_F(GameSceneGameplay, WalkerStaysCentredWhenTheNeighbourCellIsSolid) {
   map("main.map", 2, 1, 16, {0, 0});
   map("east.map", 2, 1, 16, {1, 0});

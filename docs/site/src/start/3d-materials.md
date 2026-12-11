@@ -76,10 +76,10 @@ A mesh can carry one colour per vertex, in the `colors` list of its `.mesh.json`
 The colour of a pixel is:
 
 ```text
-texel (or white when untextured) x material colour x vertex colour x lighting
+texel (or white when untextured) x material colour x tint x vertex colour x lighting
 ```
 
-Each factor is a 0 to 255 value treated as 0.0 to 1.0, so a white vertex colour changes nothing and a mesh whose colours are all white looks exactly like one without colours. Vertex colours work with textured and untextured materials; on a textured mesh they tint the texture.
+Each factor is a 0 to 255 value treated as 0.0 to 1.0, so a white vertex colour changes nothing and a mesh whose colours are all white looks exactly like one without colours. Vertex colours work with textured and untextured materials; on a textured mesh they tint the texture. The tint is `MeshRenderer3D`'s `r`, `g`, `b` (white by default); see [Changing materials at runtime](#changing-materials-at-runtime).
 
 How the colours spread across a triangle depends on the `lighting` mode:
 
@@ -137,14 +137,14 @@ FBX colours are read per face corner. glTF stores one colour per vertex, so the 
 
 ### Cost
 
-- Memory: three bytes per triangle corner (per index) in the resource budget. Meshes without colours cost nothing extra.
+- Memory: three bytes per triangle corner (per index) in the resource budget. Meshes without colours cost nothing extra. A mesh drawn with `vertex_colors` off keeps its colours in memory but draws at the uncoloured cost.
 - Time: measured on the Miyoo Mini Plus at 1 GHz with the procedural benchmark (`docs/3DPerformance.md`, "Vertex colours"), coloured Flat meshes cost 0.9% to 3.1% more render time than uncoloured ones, and coloured Gouraud meshes 7% to 9% more. On a private test game's Town and Route scenes, gradient colours on every mesh cost about 2.5% (Town) and 5.6% (Route) of frame rate under Gouraud and were within run-to-run noise under Flat. These are short samples on one device.
 
 For a face that is one solid colour, a separate material is cheaper than vertex colours.
 
 ### Limits
 
-- Vertex colours cannot be changed or switched off after a mesh is created. A scene mesh's colours come from its `.mesh.json`.
+- The colour values cannot be changed after a mesh is created. A scene mesh's colours come from its `.mesh.json`. They can be switched off per entity with `MeshRenderer3D.vertex_colors`, which draws them as white.
 - There is no per-vertex alpha.
 - One colour set per mesh. A second set in the source model is ignored.
 
@@ -154,19 +154,23 @@ What a game can change depends on whether it draws a saved scene (`MeshRenderer3
 
 | Setting | Saved scene (`MeshRenderer3D`) | `Renderer3D` directly |
 | --- | --- | --- |
-| Lighting mode (`Gouraud`, `Flat`, `Unlit`) | Field, next frame | [[sdk::Renderer3D::set_render_options]] |
-| Texture filter (`Nearest`, `PixelArt`) | Field, next frame | `set_render_options` |
-| Texture mapping (`Perspective`, `Affine`) | Field, next frame | `set_render_options` |
-| Double-sided | Field, next frame | `set_render_options` |
-| Visibility, shadow casting | Fields, next frame | Draw list, [[sdk::Renderer3D::set_cast_shadows]] |
-| Texture on or off | Material swap and restore, or two entities | [[sdk::Renderer3D::set_material]] with an empty texture |
-| Swap to another texture | Material swap and restore, or two entities | `set_material` |
-| Tint colour | Material swap and restore, or two entities | `set_material` |
-| New pixels in the same texture (animation) | Not possible | [[sdk::Renderer3D::update_texture]] |
-| Vertex colours versus texture on one mesh | Two entities, or mesh and material swap and restore | Two meshes, one with colours |
-| Change or remove vertex colours | Mesh swap and restore | Not possible on an existing mesh; create another mesh |
+| Lighting mode (`Gouraud`, `Flat`, `Unlit`) | `lighting`, next frame | [[sdk::Renderer3D::set_render_options]] |
+| Texture filter (`Nearest`, `PixelArt`) | `filter`, next frame | `set_render_options` |
+| Texture mapping (`Perspective`, `Affine`) | `texture_mapping`, next frame | `set_render_options` |
+| Double-sided | `double_sided`, next frame | `set_render_options` |
+| Visibility, shadow casting | `visible`, `cast_shadows`, next frame | Draw list, [[sdk::Renderer3D::set_cast_shadows]] |
+| Tint colour | `r`, `g`, `b`, next frame | [[sdk::Renderer3D::set_material]] |
+| Texture on or off | `textured`, next frame | `set_material` with an empty texture |
+| Swap to another texture | `texture`, next frame, when the scene has loaded that texture | `set_material` |
+| New pixels in the same texture (animation) | [[sdk::Scene3D::update_texture]] | [[sdk::Renderer3D::update_texture]] |
+| Vertex colours on or off | `vertex_colors`, next frame | `MeshRenderOptions3D::vertex_colors` with `set_render_options` |
+| Ambient light level | `Light3D.ambient`, next frame; see [Ambient light](3d-lighting.md#ambient-light) | [[sdk::Renderer3D::set_ambient]] |
+| Another mesh or material file | `mesh` and `material` paths: save and restore | Create the mesh or texture, then a new instance or `set_material` |
+| Different vertex colour values | Mesh swap and restore | Create another mesh |
 
-The fields in the first rows are copied from the component on every update and sent to the renderer on every frame, so writing them is cheap and needs no reload. `mesh` and `material` are paths: the scene reads and prepares those files when it loads, and a frame after a path change fails with "asset path changed; reload or restore".
+The scene copies these fields from the component on every update. The render options go to the renderer on every frame. The tint and texture fields reach the renderer only on the frame after they change (one `set_material` per primitive); while they stay the same they cost one comparison per update. None of the next-frame fields read files or allocate.
+
+`mesh` and `material` are paths: the scene reads and prepares those files when it loads, and a frame after a path change fails with "asset path changed; reload or restore". Use the fields above when they cover the change; save and restore only for a different mesh or material file.
 
 ### Render options in a saved scene
 
@@ -188,32 +192,134 @@ void set_low_quality(sdk::GameScene &game, bool low) {
 }
 ```
 
-### Switching between two looks instantly
+### Tint, texture and vertex colours on one mesh
 
-To switch a mesh between two materials (textured and untextured, two textures, two tints, or vertex colours and a texture) with no load, author both versions as two entities at the same place, and show one. Both are prepared when the scene loads, so switching is just the `visible` field. The cost is the second version's memory; a hidden mesh is not drawn.
-
-For vertex colours versus a texture, the two entities use two meshes: one `.mesh.json` with `colors` and an untextured white material, one without `colors` and with the textured material. Import the model twice, or copy the mesh file and remove its `colors` list.
+`r`, `g` and `b` tint the material colour: white (the default) keeps it, `255, 80, 80` makes it redder. `textured` turns the material's texture off and on. `vertex_colors` turns the mesh's vertex colours off (drawn as white) and on. A mesh imported with both vertex colours and a textured material can therefore show the texture, the colours, or both multiplied, switched on any frame.
 
 ```cpp
 #include "game_scene.hpp"
 #include "three_d_components.hpp"
 
-// "house_textured" and "house_painted" are two entities in the scene with the same Transform3D.
-bool show_painted_house(sdk::GameScene &game, bool painted) {
-  sdk::MeshRenderer3D *textured = game.world.get<sdk::MeshRenderer3D>(game.world.find("house_textured"));
-  sdk::MeshRenderer3D *colored = game.world.get<sdk::MeshRenderer3D>(game.world.find("house_painted"));
-  if(textured == nullptr || colored == nullptr) {
+enum class HouseLook { Textured, Painted, Both };
+
+// "house" is one entity whose mesh has vertex colours and whose material has a texture.
+bool set_house_look(sdk::GameScene &game, HouseLook look) {
+  sdk::MeshRenderer3D *house = game.world.get<sdk::MeshRenderer3D>(game.world.find("house"));
+  if(house == nullptr) {
     return false;
   }
-  textured->visible = !painted;
-  colored->visible = painted;
+  house->textured = look != HouseLook::Painted;
+  house->vertex_colors = look != HouseLook::Textured;
+  return true;
+}
+
+// Flash the hero red while it is hurt; white restores the material colour.
+void show_hurt(sdk::MeshRenderer3D &hero, bool hurt) {
+  hero.r = 255;
+  if(hurt) {
+    hero.g = 80;
+    hero.b = 80;
+  } else {
+    hero.g = 255;
+    hero.b = 255;
+  }
+}
+```
+
+### Switching to another texture
+
+`texture` names a project-relative image to draw instead of the material's texture; empty uses the material's. Switching never reads a file while the game runs, so the scene must already have loaded the image. A texture is loaded when:
+
+- any `MeshRenderer3D` in the scene names it in `texture`, including a hidden entity or a prefab that is never placed. It stays loaded for as long as the scene; or
+- the game calls [[sdk::Scene3D::preload_texture]] after the scene loads. It stays loaded until the next load or restore.
+
+Naming a texture the scene has not loaded makes the frame fail with "MeshRenderer3D texture is not loaded" (`InvalidTexture`), which `render_or_report` shows on screen, and nothing is loaded. Set the field back, or preload the texture first.
+
+```cpp
+#include "game_scene.hpp"
+#include "scene_3d_game.hpp"
+#include "three_d_components.hpp"
+
+// Call after the level loads, outside update(): it reads and uploads the image once.
+bool preload_night_window(sdk::GameScene3D &game3d) {
+  sdk::SceneError error;
+  if(!game3d.scene().preload_texture("assets/textures/window_night.png", error)) {
+    blit::log("night texture failed: %s", error.message);
+    return false;
+  }
+  return true;
+}
+
+bool set_night(sdk::GameScene &game, bool night) {
+  sdk::MeshRenderer3D *window = game.world.get<sdk::MeshRenderer3D>(game.world.find("window"));
+  if(window == nullptr) {
+    return false;
+  }
+  if(night) {
+    return sdk::set_text(window->texture, "assets/textures/window_night.png");
+  }
+  window->texture[0] = '\0';
   return true;
 }
 ```
 
-### Swapping the material file
+Each loaded texture counts against the renderer's texture count and resource budget, like any other texture.
 
-To use a material the scene did not load, write the new path and then save and restore the world. Restoring prepares the new material (and any new mesh), replaces every entity with a copy that keeps your changes, and keeps the old scene if anything fails. It reads files and allocates, and it resets sprite animation and physics, so do it at a pause, a menu or a scene change, not every frame.
+### Animating a texture's pixels
+
+[[sdk::Scene3D::update_texture]] replaces the pixels of a loaded texture with new ones of the same size: no file access and no allocation, so it can run every frame for water, screens or scrolling signs. It takes the image path the texture was loaded by (a `texture` field or `preload_texture`). Every mesh showing that image draws the new pixels from the next frame, including meshes whose material uses it. The pixels are SDK RGB565 (red in the low five bits). The next load or restore shows the image file again.
+
+```cpp
+#include "scene_3d_game.hpp"
+
+// The same size as assets/textures/water.png, which the scene loads with preload_texture.
+constexpr int water_size = 16;
+uint16_t water_pixels[water_size * water_size];
+
+uint16_t rgb565(unsigned r, unsigned g, unsigned b) {
+  return uint16_t((r >> 3) | ((g >> 2) << 5) | ((b >> 3) << 11));
+}
+
+// Diagonal stripes that move one texel every 100 ms.
+bool animate_water(sdk::GameScene3D &game3d, uint32_t time) {
+  unsigned shift = time / 100;
+  for(int y = 0; y < water_size; ++y) {
+    for(int x = 0; x < water_size; ++x) {
+      unsigned wave = (unsigned(x + y) + shift) % 8;
+      water_pixels[y * water_size + x] = rgb565(20, 80 + wave * 10, 160 + wave * 10);
+    }
+  }
+  sdk::Error3D error;
+  return game3d.scene().update_texture("assets/textures/water.png", {water_pixels, water_size, water_size}, error);
+}
+```
+
+An update copies two bytes per pixel, so a 16x16 texture is 512 bytes a frame. It fails with `InvalidTexture` for another size and `InvalidHandle` for an image the scene has not loaded.
+
+### Switching between two meshes instantly
+
+To switch between two different meshes (or two material files) with no load, author both as two entities at the same place, and show one. Both are prepared when the scene loads, so switching is just the `visible` field. The cost is the second mesh's memory; a hidden mesh is not drawn. For a texture, tint or vertex-colour change on one mesh, use the fields above instead.
+
+```cpp
+#include "game_scene.hpp"
+#include "three_d_components.hpp"
+
+// "door_closed" and "door_open" are two entities in the scene with the same Transform3D.
+bool show_open_door(sdk::GameScene &game, bool open) {
+  sdk::MeshRenderer3D *closed = game.world.get<sdk::MeshRenderer3D>(game.world.find("door_closed"));
+  sdk::MeshRenderer3D *opened = game.world.get<sdk::MeshRenderer3D>(game.world.find("door_open"));
+  if(closed == nullptr || opened == nullptr) {
+    return false;
+  }
+  closed->visible = !open;
+  opened->visible = open;
+  return true;
+}
+```
+
+### Swapping the mesh or material file
+
+To use a mesh or material file the scene did not load, write the new path and then save and restore the world. Restoring prepares the new files, replaces every entity with a copy that keeps your changes, and keeps the old scene if anything fails. It reads files and allocates, causing a visible hitch, and it resets sprite animation and physics, so do it at a pause, a menu or a scene change, not every frame.
 
 ```cpp
 #include "game_scene.hpp"
@@ -249,7 +355,7 @@ After the restore, every entity handle and component pointer from before is stal
 
 ### Changing materials with Renderer3D
 
-A game that draws with [[sdk::Renderer3D]] itself can change the texture and tint of an instance at any time with [[sdk::Renderer3D::set_material]], and the render options with [[sdk::Renderer3D::set_render_options]]. Neither allocates.
+A game that draws with [[sdk::Renderer3D]] itself can change the texture and tint of an instance at any time with [[sdk::Renderer3D::set_material]], and the render options, including whether vertex colours are used, with [[sdk::Renderer3D::set_render_options]]. Neither allocates.
 
 ```cpp
 #include "three_d.hpp"
@@ -263,35 +369,16 @@ bool set_textured(sdk::Renderer3D &renderer, sdk::Instance3D instance, sdk::Text
   return renderer.set_material(instance, sdk::Texture3D{}, {90, 160, 220}, error);
 }
 
+// Pixel-art filtering, Flat lighting, and the mesh's vertex colours drawn as white.
 bool use_pixel_art(sdk::Renderer3D &renderer, sdk::Instance3D instance, sdk::Error3D &error) {
   sdk::MeshRenderOptions3D options;
   options.lighting = sdk::LightingMode3D::Flat;
   options.filter = sdk::TextureFilter3D::PixelArt;
   options.texture_mapping = sdk::TextureMapping3D::Perspective;
   options.double_sided = false;
+  options.vertex_colors = false;
   return renderer.set_render_options(instance, options, error);
 }
 ```
 
-[[sdk::Renderer3D::update_texture]] replaces a texture's pixels with new ones of the same size, without allocating, for animated textures such as water or screens.
-
-Vertex colours belong to the mesh and are copied when it is created. To switch one object between vertex colours and a texture, create two meshes from the same vertices (one with `colors`, one without) and an instance of each, then draw only the one you want with [[sdk::Renderer3D::render_instances]]:
-
-```cpp
-#include "three_d.hpp"
-
-sdk::Instance3D painted_house;
-sdk::Instance3D textured_house;
-
-bool draw_house(sdk::Renderer3D &renderer, bool painted, sdk::Error3D &error) {
-  sdk::Instance3D shown[1];
-  if(painted) {
-    shown[0] = painted_house;
-  } else {
-    shown[0] = textured_house;
-  }
-  return renderer.render_instances(blit::screen, shown, 1, error);
-}
-```
-
-Both meshes count against the resource budget, and the coloured one adds three bytes per index.
+[[sdk::Renderer3D::update_texture]] replaces a texture's pixels with new ones of the same size, without allocating, for animated textures such as water or screens. Vertex colour values belong to the mesh and are copied when it is created; instances that share a mesh can each turn them off with `MeshRenderOptions3D::vertex_colors`.

@@ -625,6 +625,61 @@ void vertex_colors_blend_on_smooth_and_average_on_flat() {
     }
     CHECK(a_count > 50 && b_count > 50);
 }
+// Ignoring vertex colours draws exactly the uncoloured mesh, per instance of one shared mesh.
+void vertex_color_toggle_draws_white_per_instance() {
+    auto renderer = session(2);
+    Frame frame;
+    sdk::Error3D error;
+    const std::array<sdk::Color3D, 4> red{{{255,0,0}, {255,0,0}, {255,0,0}, {255,0,0}}};
+    auto colored = renderer->create_mesh({quad.data(), quad.size(), indices.data(), indices.size(), red.data()}, error);
+    CHECK(colored);
+    auto plain = instance(*renderer, mesh(*renderer));
+    auto first = instance(*renderer, colored), second = instance(*renderer, colored);
+    sdk::MeshRenderOptions3D options;
+    options.lighting = sdk::LightingMode3D::Unlit;
+    for(auto object : {plain, first, second}) OK(renderer->set_render_options(object, options, error));
+    const auto white = frame.capture(*renderer, plain);
+    CHECK(covered(white) > 100);
+    const auto coloured = frame.capture(*renderer, first);
+    CHECK(coloured != white);
+    for(auto pixel : coloured) CHECK(pixel == 0 || pixel == unlit565({255,0,0}));
+    options.vertex_colors = false;
+    OK(renderer->set_render_options(first, options, error));
+    CHECK(frame.capture(*renderer, first) == white);
+    CHECK(frame.capture(*renderer, second) == coloured);
+    options.vertex_colors = true;
+    OK(renderer->set_render_options(first, options, error));
+    CHECK(frame.capture(*renderer, first) == coloured);
+}
+// The ambient level brightens lit faces, leaves unlit ones alone, and rejects values outside 0 to 2.
+void ambient_level_scales_lit_faces() {
+    auto renderer = session();
+    Frame frame;
+    sdk::Error3D error;
+    auto object = instance(*renderer, mesh(*renderer));
+    const auto sum = [](const std::vector<uint16_t>& image) {
+        uint64_t total = 0;
+        for(auto pixel : image) total += red5(pixel) + green6(pixel) + blue5(pixel);
+        return total;
+    };
+    const auto standard = frame.capture(*renderer, object);
+    OK(renderer->set_ambient(.1f, error));
+    const auto dim = sum(frame.capture(*renderer, object));
+    OK(renderer->set_ambient(1.5f, error));
+    const auto bright = sum(frame.capture(*renderer, object));
+    CHECK(dim < sum(standard) && sum(standard) < bright);
+    CHECK(!renderer->set_ambient(2.5f, error) && error == sdk::Error3D::InvalidLight);
+    CHECK(!renderer->set_ambient(-1, error) && error == sdk::Error3D::InvalidLight);
+    CHECK(sum(frame.capture(*renderer, object)) == bright);
+    OK(renderer->set_ambient(sdk::default_ambient3d, error));
+    CHECK(frame.capture(*renderer, object) == standard);
+    sdk::MeshRenderOptions3D unlit;
+    unlit.lighting = sdk::LightingMode3D::Unlit;
+    OK(renderer->set_render_options(object, unlit, error));
+    const auto flat = frame.capture(*renderer, object);
+    OK(renderer->set_ambient(.1f, error));
+    CHECK(frame.capture(*renderer, object) == flat);
+}
 
 }
 int main() {
@@ -635,5 +690,7 @@ int main() {
     moving_plane_bounded_temporal_reference();
     one_axis_textures_repeat_with_frame_reference();
     vertex_colors_blend_on_smooth_and_average_on_flat();
+    vertex_color_toggle_draws_white_per_instance();
+    ambient_level_scales_lit_faces();
     std::puts("Blit3D render modes: passed");
 }

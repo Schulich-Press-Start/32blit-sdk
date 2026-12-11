@@ -49,6 +49,7 @@ Before you add a helper to a game, an example or the SDK, look here. Every entry
 | Saves | `sdk::SaveRecord` + `write_record` / `read_record` (versioned); `write_progress` / `read_progress` for raw bytes | `progress_store.hpp` |
 | To keep a path inside the project | `sdk::resolve_project_path`, `ProjectAssets::path` (never another `inside()` check) | `project_path.hpp`, `project_assets.hpp` |
 | 3D in a scene game | `GameScene3D`, `sdk::set_screen_mode_3d()`, `render_or_report(screen)` | `scene_3d_game.hpp` |
+| A 3D world shown at the display rate while it renders slower | `sdk::Reprojection3D` (`begin_frame`, `frame`/`render_direct`, `set_ground`), attached with `GameScene3D::attach` for map seams; `Scene3D::record`/`execute` for render-thread packets | `reprojection_3d.hpp` |
 
 ## 3D (`libs/three_d/`)
 

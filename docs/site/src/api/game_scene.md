@@ -18,6 +18,7 @@ Link the module with `blit_scene_game` in CMake (see [Building on Windows](../st
 | `progress_store.hpp` | [[sdk::SaveRecord]], `read_record`, `write_record` |
 | `grid_walker.hpp`, `door_tracker.hpp`, `grid_navigation.hpp` | Movement helpers; see [World and scenes](world.md) |
 | `scene_3d_game.hpp` | [[sdk::GameScene3D]], 3D scenes; see the [3D renderer](three_d.md) |
+| `reprojection_3d.hpp` | [[sdk::Reprojection3D]], frames warped to the current camera; see [3D reprojection](../start/3d-reprojection.md) |
 
 ## GameScene
 

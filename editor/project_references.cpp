@@ -68,6 +68,7 @@ std::set<std::filesystem::path> scene_3d_references(const std::filesystem::path 
                     const std::string_view key = type->fields[value.field].name;
                     if(type_name=="MeshRenderer3D"&&key=="mesh") mesh(value.value);
                     else if(type_name=="MeshRenderer3D"&&key=="material") material(value.value);
+                    else if(type_name=="MeshRenderer3D"&&key=="texture"&&*value.value) references.insert(assets.path(value.value));
                     else if(type_name=="Collider3D"&&key=="convex_mesh") mesh(value.value);
                     else if(type_name=="Sprite3D"&&key=="asset"&&*value.value) {
                         const auto sprite=assets.sprite(value.value);

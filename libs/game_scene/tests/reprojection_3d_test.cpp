@@ -1,0 +1,549 @@
+// Reprojection3D: the warp maths and hole fill (from the reprojection prototype's fill test),
+// the adaptive and seam-hold decisions, and the frame generator against a real Scene3D render.
+#include "reprojection_3d.hpp"
+#include "reprojection_3d_environment.hpp"
+#include "reproject_3d.hpp"
+#include "project_assets.hpp"
+#include "three_d_components.hpp"
+#include "physics_3d_components.hpp"
+#include "graphics/surface.hpp"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace reproject = sdk::reproject_detail;
+
+namespace {
+  // ---------------------------------------------------------------- fill (ray-cast scenes)
+
+  // A 320x240 screen and a render frame with a 16-column guard band, as the prototype measured.
+  constexpr int sw = 352, sh = 264, dw = 320, dh = 240;
+  constexpr uint16_t sentinel = 0xF81F, sky = 0x001F, wall = 0xFFE0, light = 0xFFFF, dark = 0x4208;
+  constexpr float pi = 3.14159265f;
+
+  struct Frame { std::vector<uint16_t> color, depth; };
+
+  // An overworld camera: 22 degree FOV, 45 degree elevation, framing 7.5 units at the target.
+  sdk::Camera3DValue overworld(float x, float z) {
+    const float half = 11.0f * pi / 180.0f;
+    const float distance = 7.5f / (2.0f * std::tan(half));
+    const float height = distance * 0.70710678f;
+    sdk::Camera3DValue c;
+    c.position = {x, height, z + height};
+    c.target = {x, 0, z};
+    c.fov_degrees = 22.0f;
+    c.aspect_ratio = float(dw) / float(dh);
+    c.near_plane = 0.5f;
+    return c;
+  }
+
+  // The same camera for the guard-band render frame.
+  sdk::Camera3DValue overworld_frame(float x, float z) { return reproject::guard_band_camera(overworld(x, z), dw, dh, sw, sh); }
+
+  // Ray-casts a checkered floor (y = 0, ending at floor_max_x) and a house front (z = -3).
+  Frame cast(const sdk::Camera3DValue &camera, int w, int h, float floor_max_x) {
+    const reproject::View v = reproject::make_view(camera, w, h);
+    Frame frame{std::vector<uint16_t>(size_t(w) * size_t(h)), std::vector<uint16_t>(size_t(w) * size_t(h))};
+    for(int y = 0; y < h; ++y)
+      for(int x = 0; x < w; ++x) {
+        const float nx = ((float(x) + 0.5f) / (0.5f * float(w)) - 1.0f) / v.p0;
+        const float ny = (1.0f - (float(y) + 0.5f) / (0.5f * float(h))) / v.p5;
+        float d[3];
+        for(int i = 0; i < 3; ++i) d[i] = v.f[i] + nx * v.s[i] + ny * v.u[i];
+        float t = 1e30f;
+        uint16_t color = sky;
+        if(d[1] < 0 && v.eye[0] - v.eye[1] / d[1] * d[0] <= floor_max_x) {
+          const float tf = -v.eye[1] / d[1];
+          const float fx = v.eye[0] + tf * d[0], fz = v.eye[2] + tf * d[2];
+          t = tf;
+          color = ((int(std::floor(fx * 2)) + int(std::floor(fz * 2))) & 1) ? light : dark;
+        }
+        if(d[2] < 0) {
+          const float tw = (-3.0f - v.eye[2]) / d[2];
+          const float wx = v.eye[0] + tw * d[0], wy = v.eye[1] + tw * d[1];
+          if(tw < t && wx > -2 && wx < 2 && wy > 0 && wy < 2.5f) { t = tw; color = wall; }
+        }
+        const size_t k = size_t(y) * size_t(w) + size_t(x);
+        frame.color[k] = color;
+        const float zn = t < 1e29f ? reproject::depth_numerator * v.near_plane / t : 0.0f;
+        frame.depth[k] = uint16_t(zn < reproject::depth_numerator ? zn : reproject::depth_numerator);
+      }
+    return frame;
+  }
+
+  // Runs of 8 or more copies of one colour along a line where the truth shows at least 3 colours:
+  // what a fill draws when it stretches a few pixels along a line.
+  int count_streaks(const std::vector<uint16_t> &color, const std::vector<uint16_t> &truth, bool vertical) {
+    const int lines = vertical ? dw : dh, length = vertical ? dh : dw;
+    int streaks = 0;
+    for(int line = 0; line < lines; ++line) {
+      int run = 0;
+      for(int i = 1; i < length; ++i) {
+        const size_t k = vertical ? size_t(i) * dw + size_t(line) : size_t(line) * dw + size_t(i);
+        const size_t previous = vertical ? k - dw : k - 1;
+        run = color[k] == color[previous] && color[k] != truth[k] ? run + 1 : 0;
+        if(run != 8) continue;
+        uint16_t seen[3] = {truth[k], truth[k], truth[k]};
+        int distinct = 1;
+        for(int back = 1; back <= 8 && distinct < 3; ++back) {
+          const uint16_t c = truth[vertical ? k - size_t(back) * dw : k - size_t(back)];
+          if(c != seen[0] && (distinct < 2 || c != seen[1])) seen[distinct++] = c;
+        }
+        streaks += distinct >= 3;
+      }
+    }
+    return streaks;
+  }
+
+  // stale: holes left. wrong: pixels unlike the truth. sky_wrong: wrong pixels where the truth is sky.
+  struct FillResult { int stale, wrong, streaks, sky_wrong; };
+
+  FillResult warp_floor(float mx, float mz, bool new_fill, float floor_max_x = 1e30f,
+                        const reproject::Ground *ground = nullptr) {
+    const auto from = overworld_frame(0, 0), to = overworld(mx, mz);
+    const Frame source = cast(from, sw, sh, floor_max_x), truth = cast(to, dw, dh, floor_max_x);
+    std::vector<uint16_t> color(size_t(dw) * dh, sentinel), key(size_t(dw) * dh);
+    reproject::Target target{color.data(), key.data(), dw, dh};
+    const reproject::Source image{source.color.data(), source.depth.data(), sw, sh};
+    const reproject::View view = reproject::make_view(to, dw, dh);
+    const reproject::Map map = reproject::make_map(reproject::make_view(from, sw, sh), sw, sh, view, dw, dh);
+    reproject::clear_keys(target);
+    reproject::splat(image, map, target);
+    // As Reprojection3D does: the background colour comes from the source frame's border.
+    reproject::Ground edge_ground = ground ? *ground : reproject::Ground{};
+    size_t hint = 0;
+    const bool background = ground && reproject::find_background(image, hint, edge_ground.background);
+    if(new_fill) reproject::fill_holes(target, reproject::vertical_motion(image, map, (sw - dw) / 2, (sh - dh) / 2),
+                                       {&view, background ? &edge_ground : nullptr});
+    else reproject::fill_rows(target);
+    FillResult r{0, 0, 0, 0};
+    for(size_t k = 0; k < color.size(); ++k) {
+      r.stale += color[k] == sentinel;
+      r.wrong += color[k] != truth.color[k];
+      r.sky_wrong += truth.color[k] == sky && color[k] != sky;
+    }
+    r.streaks = count_streaks(color, truth.color, true) + count_streaks(color, truth.color, false);
+    return r;
+  }
+
+  struct Move { const char *name; float x, z; bool vertical; };
+  // 0.4 units is a 5 units/s walk times a p95 frame age of about 80 ms.
+  const Move moves[] = {
+    {"up", 0, -0.4f, true}, {"down", 0, 0.4f, true}, {"left", -0.4f, 0, false}, {"right", 0.4f, 0, false},
+    {"up-far", 0, -0.8f, true}, {"down-far", 0, 0.8f, true}, {"diagonal", 0.3f, -0.3f, false},
+  };
+}
+
+TEST(ReprojectionFill, EveryMoveLeavesNoHolesAndIsNoWorseThanTheRowFill) {
+  for(const Move &m : moves) {
+    SCOPED_TRACE(m.name);
+    const FillResult before = warp_floor(m.x, m.z, false), after = warp_floor(m.x, m.z, true);
+    EXPECT_EQ(after.stale, 0);
+    EXPECT_LE(after.streaks, before.streaks);
+    // Within 0.1 % of the frame of the row fill it replaced.
+    EXPECT_LE(after.wrong, before.wrong + dw * dh / 1000);
+  }
+}
+
+TEST(ReprojectionFill, FillsAlongTheScreenMotion) {
+  for(const Move &m : moves) {
+    if(m.x * m.z != 0) continue;
+    SCOPED_TRACE(m.name);
+    const auto from = overworld_frame(0, 0), to = overworld(m.x, m.z);
+    const Frame source = cast(from, sw, sh, 1e30f);
+    const reproject::Source image{source.color.data(), source.depth.data(), sw, sh};
+    const reproject::Map map = reproject::make_map(reproject::make_view(from, sw, sh), sw, sh, reproject::make_view(to, dw, dh), dw, dh);
+    EXPECT_EQ(reproject::vertical_motion(image, map, (sw - dw) / 2, (sh - dh) / 2), m.vertical);
+  }
+}
+
+TEST(ReprojectionFill, MapEdgeShowsTheBackgroundInsteadOfStretchedGround) {
+  // Walking toward the map's east edge: the screen's leading edge looks past the floor, where the
+  // source frame still showed floor. Without the ground the fill stretches the floor into the sky.
+  constexpr float floor_max_x = 4.3f;
+  const reproject::Ground ground{0, -1e30f, floor_max_x, -1e30f, 1e30f, 0};
+  const FillResult stretched = warp_floor(0.8f, 0, true, floor_max_x);
+  const FillResult edged = warp_floor(0.8f, 0, true, floor_max_x, &ground);
+  EXPECT_EQ(edged.stale, 0);
+  EXPECT_GE(stretched.sky_wrong, 500);
+  EXPECT_LE(edged.sky_wrong * 10, stretched.sky_wrong);
+}
+
+// ---------------------------------------------------------------- maths
+
+TEST(ReprojectionMaths, AnUnmovedGuardBandFrameMapsToTheCentredCrop) {
+  const auto screen = overworld(1, 2);
+  const auto frame = reproject::guard_band_camera(screen, dw, dh, sw, sh);
+  const reproject::Map map = reproject::make_map(reproject::make_view(frame, sw, sh), sw, sh,
+                                                 reproject::make_view(screen, dw, dh), dw, dh);
+  for(const float depth : {0.0f, 100.0f, 3000.0f, 30000.0f}) {
+    for(const int x : {0, 100, 351}) {
+      for(const int y : {0, 131, 263}) {
+        const float px = float(x) + 0.5f, py = float(y) + 0.5f;
+        const float w = map.w.dx * px + map.w.dy * py + map.w.c0 + map.w.dz * depth;
+        ASSERT_GT(w, 0.0f);
+        EXPECT_NEAR((map.x.dx * px + map.x.dy * py + map.x.c0 + map.x.dz * depth) / w, px - float(sw - dw) / 2, 0.01f);
+        EXPECT_NEAR((map.y.dx * px + map.y.dy * py + map.y.c0 + map.y.dz * depth) / w, py - float(sh - dh) / 2, 0.01f);
+      }
+    }
+  }
+}
+
+TEST(ReprojectionMaths, BackgroundIsFoundOnTheBorderAndRemembered) {
+  constexpr int w = 8, h = 6;
+  std::vector<uint16_t> color(w * h, 7), depth(w * h, 100);
+  const reproject::Source source{color.data(), depth.data(), w, h};
+  size_t hint = 0;
+  uint16_t colour = 0;
+  EXPECT_FALSE(reproject::find_background(source, hint, colour));
+  // Only the border is searched: a background pixel inside the frame is not the map's edge.
+  depth[2 * w + 3] = 0;
+  EXPECT_FALSE(reproject::find_background(source, hint, colour));
+  depth[3 * w + w - 1] = 0;
+  color[3 * w + w - 1] = 0x1234;
+  EXPECT_TRUE(reproject::find_background(source, hint, colour));
+  EXPECT_EQ(colour, 0x1234);
+  EXPECT_EQ(hint, size_t(3 * w + w - 1));
+}
+
+TEST(ReprojectionMaths, OverlayDrawsInFrontOfFartherPixelsOnly) {
+  constexpr int w = 64, h = 48;
+  const uint16_t texels[4] = {0x1111, 0x2222, 0x3333, 0x4444};
+  sdk::ScenePacket3D::Overlay overlay;
+  overlay.world = sdk::Affine3D{};
+  overlay.value.width = 1;
+  overlay.value.height = 1;
+  overlay.value.pivot_y = 0.5f;
+  overlay.pixels = texels;
+  overlay.width = 2;
+  overlay.height = 2;
+  sdk::Camera3DValue camera;
+  camera.position = {0, 0, 5};
+  const reproject::View view = reproject::make_view(camera, w, h);
+  std::vector<uint16_t> color(w * h, 0), key(w * h, 0);
+  reproject::Target target{color.data(), key.data(), w, h};
+  reproject::draw_overlay(overlay, camera, view, target);
+  const size_t centre = size_t(h / 2) * w + w / 2;
+  EXPECT_NE(color[centre], 0);
+  EXPECT_EQ(color[0], 0);
+  // A nearer surface hides the card.
+  std::fill(color.begin(), color.end(), uint16_t(0));
+  std::fill(key.begin(), key.end(), uint16_t(32767));
+  reproject::draw_overlay(overlay, camera, view, target);
+  EXPECT_EQ(color[centre], 0);
+}
+
+// ---------------------------------------------------------------- decisions
+
+TEST(ReprojectionAdaptive, SwitchesWithHysteresisAfterTheDwell) {
+  reproject::RenderTimes times;
+  for(int i = 0; i < 3; ++i) times.add(30);
+  // Three samples are too few to judge.
+  EXPECT_EQ(reproject::adaptive_step(false, times, 1000, 15.5f, 13.5f, 500), reproject::AdaptiveStep::Stay);
+  times.add(30);
+  EXPECT_EQ(reproject::adaptive_step(false, times, 1000, 15.5f, 13.5f, 500), reproject::AdaptiveStep::Warp);
+  EXPECT_EQ(reproject::adaptive_step(false, times, 499, 15.5f, 13.5f, 500), reproject::AdaptiveStep::Stay);
+  EXPECT_EQ(reproject::adaptive_step(true, times, 1000, 15.5f, 13.5f, 500), reproject::AdaptiveStep::Stay);
+  // Between the thresholds nothing changes in either state.
+  for(int i = 0; i < 16; ++i) times.add(14.5f);
+  EXPECT_FLOAT_EQ(times.p75(), 14.5f);
+  EXPECT_EQ(reproject::adaptive_step(false, times, 1000, 15.5f, 13.5f, 500), reproject::AdaptiveStep::Stay);
+  EXPECT_EQ(reproject::adaptive_step(true, times, 1000, 15.5f, 13.5f, 500), reproject::AdaptiveStep::Stay);
+  for(int i = 0; i < 16; ++i) times.add(10);
+  EXPECT_EQ(reproject::adaptive_step(true, times, 1000, 15.5f, 13.5f, 500), reproject::AdaptiveStep::Native);
+}
+
+TEST(ReprojectionAdaptive, ThePercentileIgnoresOneSlowFrameInFour) {
+  reproject::RenderTimes times;
+  for(const float ms : {10.0f, 10.0f, 10.0f, 80.0f}) times.add(ms);
+  EXPECT_FLOAT_EQ(times.p75(), 10.0f);
+  times.add(80);
+  EXPECT_FLOAT_EQ(times.p75(), 80.0f);
+}
+
+TEST(ReprojectionSeamHold, StartsWithinTwoRendersAndEndsAtTheSceneChange) {
+  constexpr uint64_t ms = 1000000;
+  reproject::SeamHold hold;
+  // 20 ms renders: the hold starts once the load is within 2 * 20 + 17 ms.
+  EXPECT_FALSE(hold.request(60, 20, 0, 1));
+  EXPECT_TRUE(hold.request(57, 20, 0, 1));
+  EXPECT_FALSE(hold.request(40, 20, 10 * ms, 1));
+  EXPECT_TRUE(hold.held());
+  // The look-ahead render aims at the middle of the load plus the next render.
+  EXPECT_FLOAT_EQ(hold.lead_ms(), 57 + (40 + 20) * 0.5f);
+  hold.lead_submitted();
+  EXPECT_FLOAT_EQ(hold.lead_ms(), 0);
+  EXPECT_TRUE(hold.update(100 * ms, 1));
+  EXPECT_FALSE(hold.update(101 * ms, 2));
+  EXPECT_FALSE(hold.held());
+}
+
+TEST(ReprojectionSeamHold, TimesOutWhenTheSceneNeverChanges) {
+  constexpr uint64_t ms = 1000000;
+  reproject::SeamHold hold;
+  // Without a measured render time it assumes 50 ms.
+  EXPECT_TRUE(hold.request(100, 0, 0, 1));
+  EXPECT_TRUE(hold.update(250 * ms, 1));
+  EXPECT_FALSE(hold.update(251 * ms, 1));
+}
+
+// ---------------------------------------------------------------- environment
+
+namespace {
+  void set_variable(const char *name, const char *value) {
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+  }
+}
+
+TEST(ReprojectionEnvironment, ReadsSetVariablesAndRejectsInvalidOnes) {
+  set_variable("SPS_REPROJ", "adaptive");
+  set_variable("SPS_REPROJ_ON_MS", "20");
+  set_variable("SPS_REPROJ_FILL", "0");
+  set_variable("SPS_REPROJ_TRACE", "trace.csv");
+  sdk::ReprojectionSettings3D settings;
+  const char *trace = nullptr;
+  EXPECT_TRUE(sdk::reprojection_settings_from_environment(settings, &trace));
+  EXPECT_EQ(settings.mode, sdk::ReprojectionMode3D::Adaptive);
+  EXPECT_FLOAT_EQ(settings.adaptive_on_ms, 20);
+  EXPECT_FALSE(settings.fill);
+  ASSERT_NE(trace, nullptr);
+  EXPECT_STREQ(trace, "trace.csv");
+  EXPECT_GT(settings.trace_frames, 0u);
+  set_variable("SPS_REPROJ_MAIN_FIFO", "100");
+  EXPECT_FALSE(sdk::reprojection_settings_from_environment(settings));
+  EXPECT_EQ(settings.main_fifo_priority, 0);
+  for(const char *name : {"SPS_REPROJ", "SPS_REPROJ_ON_MS", "SPS_REPROJ_FILL", "SPS_REPROJ_TRACE", "SPS_REPROJ_MAIN_FIFO"})
+    set_variable(name, "");
+}
+
+// ---------------------------------------------------------------- a real Scene3D
+
+namespace {
+  constexpr const char *mesh_json =
+    "{\"version\":1,\"vertices\":[[-1,-1,0,0,0,1,0,1],[1,-1,0,0,0,1,1,1],"
+    "[1,1,0,0,0,1,1,0],[-1,1,0,0,0,1,0,0]],"
+    "\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}";
+  // A green backdrop and a red card in front of it, unlit: lit shading changes with the view,
+  // which a warp cannot follow.
+  constexpr const char *scene_text =
+    "scene 1 Reprojection\n"
+    "entity backdrop\n Transform3D z=-1 scale_x=6 scale_y=5\n"
+    " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json lighting=0\n"
+    "entity card\n Transform3D z=1 scale_x=1 scale_y=1\n"
+    " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json lighting=0\n"
+    "entity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
+    "entity sun\n Transform3D\n Light3D intensity=1\n";
+
+  struct Project {
+    std::filesystem::path root;
+    Project() {
+      const auto stamp = std::chrono::high_resolution_clock::now().time_since_epoch().count();
+      const std::string name = testing::UnitTest::GetInstance()->current_test_info()->name();
+      root = std::filesystem::temp_directory_path() / ("blit-reprojection-" + name + "-" + std::to_string(stamp));
+      std::filesystem::create_directories(root / "assets");
+      put("assets/quad.mesh.json", mesh_json);
+      put("assets/red.material.json", "{\"version\":1,\"color\":[255,0,0]}");
+      put("assets/green.material.json", "{\"version\":1,\"color\":[0,255,0]}");
+      put("good.scene", scene_text);
+    }
+    ~Project() { std::error_code ignored; std::filesystem::remove_all(root, ignored); }
+    void put(const char *path, const std::string &text) {
+      std::ofstream stream(root / path, std::ios::binary);
+      stream << text;
+    }
+  };
+
+  sdk::Scene3DConfig small_config() {
+    sdk::Scene3DConfig result;
+    result.renderer = {8, 8, 8, 64 * 1024, {0, 0, 32}};
+    result.max_objects = 16;
+    result.max_draws = 8;
+    return result;
+  }
+
+  struct Runtime {
+    Project project;
+    std::shared_ptr<sdk::ProjectAssets> assets;
+    sdk::World world{16};
+    sdk::ComponentPool<sdk::Name> names{world, 16};
+    sdk::ComponentPool<sdk::Transform3D> transforms{world, 16};
+    sdk::ComponentPool<sdk::MeshRenderer3D> meshes{world, 16};
+    sdk::ComponentPool<sdk::Camera3D> cameras{world, 16};
+    sdk::ComponentPool<sdk::Light3D> lights{world, 16};
+    sdk::ComponentPool<sdk::Motion3D> motions{world, 16};
+    sdk::ComponentPool<sdk::Parent3D> parents{world, 16};
+    sdk::ComponentPool<sdk::Sprite3D> sprites{world, 16};
+    sdk::ComponentPool<sdk::Ui3D> panels{world, 16};
+    sdk::ComponentPool<sdk::RigidBody3D> rigid_bodies{world, 16};
+    sdk::ComponentPool<sdk::Collider3D> colliders{world, 16};
+    sdk::ComponentPool<sdk::Velocity3D> velocities{world, 16};
+    sdk::ComponentPool<sdk::Joint3D> joints{world, 16};
+    sdk::ComponentPool<sdk::Rope3D> ropes{world, 16};
+    sdk::ComponentPool<sdk::BuoyancyZone3D> buoyancy_zones{world, 16};
+    sdk::Scene3D scene{small_config()};
+    sdk::SceneRuntime scenes;
+    std::vector<std::shared_ptr<const std::string>> sources;
+    sdk::SceneError error;
+    Runtime() : assets(std::make_shared<sdk::ProjectAssets>(project.root)),
+                scenes(world, {16, 160, 768, 4}, {this, read, finish, prepare, restore}) {}
+    static bool read(void *context, std::string_view path, std::string_view &text) {
+      auto &self = *static_cast<Runtime *>(context);
+      try {
+        self.sources.push_back(self.assets->text(path));
+        text = *self.sources.back();
+        return true;
+      } catch(const sdk::ProjectAssetError &) { return false; }
+    }
+    static bool prepare(void *context, const sdk::SceneDocument &document, sdk::SceneError &error) {
+      auto &self = *static_cast<Runtime *>(context);
+      return self.scene.prepare(document, self.assets, error);
+    }
+    static bool restore(void *context, const sdk::SceneDocument &snapshot, const sdk::SceneDocument &catalogue,
+                        sdk::SceneError &error) {
+      auto &self = *static_cast<Runtime *>(context);
+      return self.scene.prepare(snapshot, self.assets, error, true, &catalogue);
+    }
+    static void finish(void *context, bool success) noexcept {
+      auto &self = *static_cast<Runtime *>(context);
+      self.scene.finish(success, success ? &self.scenes : nullptr);
+      self.sources.clear();
+    }
+    bool load() { return scenes.load("good.scene", error); }
+  };
+
+  struct Screen {
+    std::vector<uint16_t> pixels;
+    blit::Surface surface;
+    Screen() : pixels(size_t(sdk::Renderer3D::render_width()) * sdk::Renderer3D::render_height()),
+               surface(reinterpret_cast<uint8_t *>(pixels.data()), blit::PixelFormat::RGB565,
+                       blit::Size(sdk::Renderer3D::render_width(), sdk::Renderer3D::render_height())) {}
+  };
+
+  sdk::Camera3DValue camera_at(float x) {
+    sdk::Camera3DValue camera;
+    camera.position = {x, 0, 5};
+    camera.target = {x, 0, 0};
+    camera.far_plane = 20;
+    return camera;
+  }
+
+  size_t differing(const Screen &a, const Screen &b) {
+    size_t count = 0;
+    for(size_t i = 0; i < a.pixels.size(); ++i) count += a.pixels[i] != b.pixels[i];
+    return count;
+  }
+
+  // Pixels whose colours differ by more than the renderer's ordered dither (two levels per
+  // channel): the warp moves a dithered surface with its dither pattern.
+  size_t differing_colours(const Screen &a, const Screen &b) {
+    size_t count = 0;
+    for(size_t i = 0; i < a.pixels.size(); ++i) {
+      const int p = a.pixels[i], q = b.pixels[i];
+      const int dr = (p & 31) - (q & 31), dg = ((p >> 5) & 63) - ((q >> 5) & 63), db = (p >> 11) - (q >> 11);
+      count += std::abs(dr) > 2 || std::abs(dg) > 2 || std::abs(db) > 2;
+    }
+    return count;
+  }
+
+  sdk::ReprojectionSettings3D traced(sdk::ReprojectionMode3D mode) {
+    sdk::ReprojectionSettings3D settings;
+    settings.mode = mode;
+    settings.trace_frames = 64;
+    settings.log_switches = false;
+    return settings;
+  }
+}
+
+TEST(Reprojection3DScene, OffRendersExactlyLikeTheScene) {
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load());
+  sdk::Reprojection3D reprojection(runtime.scene, traced(sdk::ReprojectionMode3D::Off));
+  Screen direct, shown;
+  sdk::Error3D error = sdk::Error3D::None;
+  const auto camera = camera_at(0);
+  ASSERT_TRUE(runtime.scene.render(direct.surface, error, &camera));
+  EXPECT_FALSE(reprojection.begin_frame());
+  ASSERT_TRUE(reprojection.render(shown.surface, camera, {}, error));
+  EXPECT_EQ(differing(direct, shown), 0u);
+  ASSERT_EQ(reprojection.trace_size(), 1u);
+  EXPECT_EQ(reprojection.trace()[0].kind, sdk::ReprojectionFrameKind3D::Direct);
+}
+
+TEST(Reprojection3DScene, AlwaysWarpsCloseToANativeRenderOfTheMovedCamera) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load());
+  sdk::Reprojection3D reprojection(runtime.scene, traced(sdk::ReprojectionMode3D::Always));
+  Screen still, moved, warped, truth;
+  sdk::Error3D error = sdk::Error3D::None;
+  // The first frame waits for a render; an unmoved camera then shows it exactly.
+  ASSERT_TRUE(reprojection.begin_frame());
+  ASSERT_TRUE(reprojection.frame(warped.surface, camera_at(0), {}, error)) << sdk::error_text(error);
+  const auto first = camera_at(0);
+  ASSERT_TRUE(runtime.scene.render(still.surface, error, &first));
+  EXPECT_EQ(differing(warped, still), 0u);
+  EXPECT_EQ(reprojection.trace()[0].kind, sdk::ReprojectionFrameKind3D::WarpAfterRender);
+
+  const auto next = camera_at(0.3f);
+  ASSERT_TRUE(reprojection.begin_frame());
+  ASSERT_TRUE(reprojection.frame(moved.surface, next, {}, error)) << sdk::error_text(error);
+  reprojection.stop();
+  ASSERT_TRUE(runtime.scene.render(truth.surface, error, &next));
+  EXPECT_EQ(reprojection.trace()[1].kind, sdk::ReprojectionFrameKind3D::Warp);
+  // The warp follows the camera: far closer to the truth than the unwarped frame.
+  const size_t stale = differing_colours(still, truth), wrong = differing_colours(moved, truth);
+  EXPECT_GT(stale, truth.pixels.size() / 50);
+  EXPECT_LT(wrong * 5, stale);
+}
+
+TEST(Reprojection3DScene, ASceneChangeRendersFreshUnlessBridgedAcrossASeam) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load());
+  sdk::Reprojection3D reprojection(runtime.scene, traced(sdk::ReprojectionMode3D::Always));
+  Screen screen;
+  sdk::Error3D error = sdk::Error3D::None;
+  ASSERT_TRUE(reprojection.render(screen.surface, camera_at(0), {}, error));
+  ASSERT_TRUE(reprojection.render(screen.surface, camera_at(0.01f), {}, error));
+  // A door: the old image is wrong for the new scene.
+  ASSERT_TRUE(runtime.load());
+  ASSERT_TRUE(reprojection.render(screen.surface, camera_at(0.02f), {}, error)) << sdk::error_text(error);
+  // A seam: the old scene's frame continues the view until the new scene renders.
+  ASSERT_TRUE(runtime.load());
+  reprojection.bridge_next_scene_change();
+  ASSERT_TRUE(reprojection.render(screen.surface, camera_at(0.03f), {}, error)) << sdk::error_text(error);
+  reprojection.stop();
+  ASSERT_EQ(reprojection.trace_size(), 4u);
+  EXPECT_EQ(reprojection.trace()[2].kind, sdk::ReprojectionFrameKind3D::WarpAfterRender);
+  EXPECT_EQ(reprojection.trace()[3].kind, sdk::ReprojectionFrameKind3D::WarpAcrossSeam);
+}
+
+TEST(Reprojection3DScene, ACameraJumpWaitsForAFreshRender) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load());
+  auto settings = traced(sdk::ReprojectionMode3D::Always);
+  settings.jump_distance = 1;
+  sdk::Reprojection3D reprojection(runtime.scene, settings);
+  Screen screen, truth;
+  sdk::Error3D error = sdk::Error3D::None;
+  ASSERT_TRUE(reprojection.render(screen.surface, camera_at(0), {}, error));
+  const auto far = camera_at(1.5f);
+  ASSERT_TRUE(reprojection.render(screen.surface, far, {}, error));
+  reprojection.stop();
+  EXPECT_EQ(reprojection.trace()[1].kind, sdk::ReprojectionFrameKind3D::WarpAfterRender);
+  ASSERT_TRUE(runtime.scene.render(truth.surface, error, &far));
+  EXPECT_EQ(differing(screen, truth), 0u);
+}

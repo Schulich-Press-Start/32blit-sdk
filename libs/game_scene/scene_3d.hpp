@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <string_view>
+#include <vector>
 
 namespace sdk {
   class ProjectAssets;
@@ -89,6 +90,95 @@ namespace sdk {
     bool (*sample)(const void *, Entity, uint32_t render_time, Transform3D &) noexcept = nullptr;
     /// @brief Whether sampling is on; null means always.
     bool (*enabled)(const void *) noexcept = nullptr;
+  };
+
+  /// @brief One Scene3D frame split into plain values: Scene3D::record() fills it on the thread
+  /// that runs the simulation and Scene3D::execute() renders it, possibly on another thread.
+  /// Renderer handles in it stay valid while Scene3D::epoch() equals `epoch`. The vectors keep
+  /// their capacity between records, so reserve them once and recording does not allocate.
+  struct ScenePacket3D {
+    /// @brief A mesh instance and the values render() would give it.
+    struct Instance {
+      /// @brief The renderer instance.
+      Instance3D handle{};
+      /// @brief true to use `world`, false to use `transform`.
+      bool affine = false;
+      /// @brief Pose of a root object.
+      Transform3DValue transform{};
+      /// @brief World matrix of a parented object.
+      Affine3D world{};
+      /// @brief Whether the instance casts the planar ground shadow.
+      bool cast_shadows = false;
+      /// @brief Lighting, mapping, sidedness and filter.
+      MeshRenderOptions3D options{};
+    };
+    /// @brief A billboard and the values render() would give it.
+    struct Billboard {
+      /// @brief The renderer billboard.
+      Billboard3D handle{};
+      /// @brief World matrix of the billboard's object.
+      Affine3D world{};
+      /// @brief Size, pivot, texture rectangle and blending.
+      Billboard3DValue value{};
+    };
+    /// @brief A dynamic sprite billboard left out of the render for the caller to draw at its
+    /// current pose. The CPU texture belongs to the active scene: use it before the next load.
+    struct Overlay {
+      /// @brief World matrix of the sprite's object.
+      Affine3D world{};
+      /// @brief Size, pivot, texture rectangle and blending.
+      Billboard3DValue value{};
+      /// @brief RGB565 texels, row stride `width`.
+      const uint16_t *pixels = nullptr;
+      /// @brief Coverage per texel (0 to 255), or null for opaque.
+      const uint8_t *alpha = nullptr;
+      /// @brief Texture width in texels.
+      uint16_t width = 0;
+      /// @brief Texture height in texels.
+      uint16_t height = 0;
+    };
+    /// @brief One point light slot.
+    struct Point {
+      /// @brief World position.
+      Vec3D position{};
+      /// @brief Light colour.
+      Color3D color{};
+      /// @brief Reach in world units.
+      float range = 1;
+      /// @brief Strength; 0 for an unused slot.
+      float intensity = 0;
+    };
+    /// @brief Scene3D::epoch() when recorded.
+    uint64_t epoch = 0;
+    /// @brief No active scene or nothing to draw: execute() clears to the background.
+    bool empty = true;
+    /// @brief The camera the frame is rendered from.
+    Camera3DValue camera{};
+    /// @brief Direction of the directional light.
+    Vec3D light_direction{0, -1, 0};
+    /// @brief Colour of the directional light.
+    Color3D light_color{};
+    /// @brief Strength of the directional light; 0 without one.
+    float light_intensity = 0;
+    /// @brief Planar ground shadow settings.
+    DirectionalShadow3DValue shadows{};
+    /// @brief Ambient level from the directional light (Renderer3D::set_ambient).
+    float ambient = default_ambient3d;
+    /// @brief The four point light slots.
+    Point points[4];
+    /// @brief Mesh instances to draw.
+    std::vector<Instance> instances;
+    /// @brief Billboards to draw.
+    std::vector<Billboard> billboards;
+    /// @brief Dynamic billboards the caller draws itself.
+    std::vector<Overlay> overlays;
+  };
+  /// @brief Chooses the sprite billboards Scene3D::record() returns as overlays instead of drawing.
+  struct SceneDynamicFilter3D {
+    /// @brief Passed unchanged to `dynamic`.
+    const void *context = nullptr;
+    /// @brief true for an entity whose sprite is an overlay; null makes none dynamic.
+    bool (*dynamic)(const void *context, Entity entity) noexcept = nullptr;
   };
   BLIT3D_VARIANT_BEGIN
   /// @brief No-HAL scene renderer. Shared sessions retain one renderer, while each view
@@ -224,6 +314,52 @@ namespace sdk {
     /// @brief Test whether the active scene draws anything.
     /// @return true when it has meshes, ropes or billboards.
     bool has_geometry() const noexcept;
+    /// @brief Load a texture image into the active scene, so MeshRenderer3D::texture can switch to it
+    /// and update_texture() can change it without reading a file. Call it after a load, outside
+    /// update(); a texture a MeshRenderer3D in the scene (or a prefab) names is loaded already.
+    /// The texture stays loaded until the next load or restore.
+    /// @param texture Project-relative image path, as MeshRenderer3D::texture would name it.
+    /// @param error Receives the reason on failure.
+    /// @return false without an active scene, or when the image cannot be loaded or exceeds the session budgets.
+    bool preload_texture(std::string_view texture, SceneError &error);
+    /// @brief Replace a loaded texture's pixels in place: same size, no allocation, no file access.
+    /// Every mesh and material showing it, in every view sharing the session, draws the new
+    /// pixels from the next render. A later load uploads the image file's pixels again.
+    /// @param texture A name preload_texture() loaded or a MeshRenderer3D::texture in the scene names.
+    /// @param pixels New SDK RGB565 pixels, the texture's width and height, with null alpha.
+    /// @param error InvalidHandle for a texture the active scene has not loaded, InvalidTexture for another size.
+    /// @return false on failure, leaving the pixels unchanged.
+    bool update_texture(std::string_view texture, const Texture3DView &pixels, Error3D &error);
+    /// @brief Record what render() would draw, as plain values, without rendering. Call it where
+    /// you would call render(); a world-space UI panel whose texture changed is uploaded here.
+    /// @param packet Receives the values; its vectors keep their capacity.
+    /// @param error Receives the reason on failure.
+    /// @param navigation_camera A camera to use instead of the scene's, or null.
+    /// @param dynamic Sprite billboards it selects go to packet.overlays instead of packet.billboards.
+    /// @return false on failure. Scenes with Rope3D segments fail with InvalidHandle: ropes read
+    /// the physics world while rendering, so they cannot be recorded.
+    bool record(ScenePacket3D &packet, Error3D &error, const Camera3DValue *navigation_camera = nullptr,
+                SceneDynamicFilter3D dynamic = {});
+    /// @brief Render a recorded packet. Safe on another thread than the simulation's: the
+    /// renderer session serialises it with prepare(), finish(), render() and other executes.
+    /// @param packet A packet from record().
+    /// @param surface The target, render_width() x render_height() RGB565.
+    /// @param depth Receives the frame's depth (see Renderer3D::depth_capture) while the session
+    /// is still locked, or null. Needs set_depth_capture(true).
+    /// @param error Receives the reason on failure.
+    /// @return false with InvalidHandle when another scene was published since the packet was recorded.
+    bool execute(const ScenePacket3D &packet, blit::Surface &surface, uint16_t *depth, Error3D &error);
+    /// @brief Renderer3D::set_depth_capture on the session's renderer, creating the renderer if needed.
+    /// @param enabled true to capture.
+    /// @param error Receives the reason on failure.
+    /// @return false on failure.
+    bool set_depth_capture(bool enabled, Error3D &error);
+    /// @brief Depth of the last render() on the session's renderer; see Renderer3D::depth_capture.
+    /// @return Null while capture is off.
+    const uint16_t *depth_capture() const noexcept;
+    /// @brief Counts scene publications on the session: it changes whenever finish() publishes a scene.
+    /// @return The current epoch.
+    uint64_t epoch() const noexcept;
     /// @brief Current counters.
     /// @return A copy of the stats.
     Scene3DStats stats() const noexcept;

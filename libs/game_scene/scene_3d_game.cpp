@@ -16,7 +16,21 @@ namespace sdk {
     game_.set_load_hooks({this, prepare, finish, preload, retain, prepare_restore, true, update_hook, pause_hook});
     scene_.set_render_transform_sampler({&game_, render_time, sample_transform, interpolation_enabled});
   }
-  GameScene3D::~GameScene3D() { game_.set_load_hooks({}); }
+  GameScene3D::~GameScene3D() {
+    game_.set_load_hooks({});
+    game_.set_seam_hooks({});
+  }
+
+  void GameScene3D::attach(Reprojection3D *reprojection) noexcept {
+    game_.set_seam_hooks(reprojection ? GameScene::SeamHooks{reprojection, seam_approaching, seam_crossed}
+                                      : GameScene::SeamHooks{});
+  }
+  void GameScene3D::seam_approaching(void *context, uint32_t ms) noexcept {
+    static_cast<Reprojection3D *>(context)->scene_change_in(ms);
+  }
+  void GameScene3D::seam_crossed(void *context) noexcept {
+    static_cast<Reprojection3D *>(context)->bridge_next_scene_change();
+  }
 
   uint32_t GameScene3D::render_time(const void *) noexcept { return blit::now(); }
   bool GameScene3D::sample_transform(const void *context,Entity entity,uint32_t time,Transform3D &output) noexcept {

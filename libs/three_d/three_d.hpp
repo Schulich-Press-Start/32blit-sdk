@@ -178,7 +178,11 @@ struct MeshRenderOptions3D {
   bool double_sided=true;
   /// @brief Texture sampling.
   TextureFilter3D filter=TextureFilter3D::Nearest;
+  /// @brief Multiply the mesh's vertex colours in; false draws the mesh as if every vertex were white.
+  bool vertex_colors=true;
 };
+/// @brief Ambient level a renderer starts with, and the default of set_ambient().
+constexpr float default_ambient3d=.65f;
 /// @brief How a billboard turns toward the camera. uint32_t storage so components can register it.
 enum class BillboardMode3D : uint32_t { Fixed=0, AxialY=1, Camera=2 };
 /// @brief How billboard alpha is applied: a hard cutoff, or blending.
@@ -379,6 +383,11 @@ public:
   /// @param error InvalidLight for a bad slot or value.
   /// @return false on failure.
   bool set_point_light(uint8_t slot, Vec3D position, Color3D color, float range, float intensity, Error3D& error);
+  /// @brief Scale the ambient (sky and ground fill) light on every lit mesh and billboard; no allocation.
+  /// @param level 0 (no fill, unlit sides go black) to 2; a renderer starts at default_ambient3d.
+  /// @param error InvalidLight for a value outside 0 to 2 or not finite.
+  /// @return false on failure.
+  bool set_ambient(float level, Error3D& error);
   /// @brief Remove an instance; its handle becomes stale.
   /// @param instance A live instance.
   /// @param error Receives the reason on failure.
@@ -426,6 +435,19 @@ public:
   /// @return false on failure.
   bool render_scene(blit::Surface& destination, const Instance3D* instances, size_t count,
                     const Billboard3D* billboards, size_t billboard_count, Error3D& error);
+  /// @brief Opt-in full-frame depth copy, e.g. for image-based reprojection. Enabling allocates
+  /// render_width()*render_height() uint16_t values; each render then also copies every band's
+  /// depth (2 bytes per pixel). Disabling frees the buffer.
+  /// @param enabled true to capture.
+  /// @param error OutOfMemory when the buffer cannot be allocated.
+  /// @return false on failure, leaving capture unchanged.
+  bool set_depth_capture(bool enabled, Error3D& error);
+  /// @brief Depth of the last render, row stride render_width(). Each value is
+  /// 32766 * near_plane / view depth (larger is nearer, linear in screen space); 0 means no
+  /// surface (background). Meshes and cutout billboards write depth; alpha billboards and
+  /// ground shadows leave it unchanged. All zero before the first render; unspecified after a failed one.
+  /// @return Null while capture is disabled.
+  const uint16_t* depth_capture() const noexcept;
   /// @brief Current counters.
   /// @return A copy of the stats.
   Stats3D stats() const noexcept;

@@ -4,6 +4,7 @@
 #include "ui_screen.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <exception>
 #include <string>
@@ -14,6 +15,8 @@ using namespace blit;
 namespace {
   sdk::GameScene game;
   sdk::GameScene3D *view = nullptr;
+  // Reprojection: a render thread draws the world while every frame warps its newest image.
+  sdk::Reprojection3D *reprojection = nullptr;
   sdk::UiScreen hud;
   std::array<sdk::Entity, 3> actors{};
   sdk::Entity panel{};
@@ -21,6 +24,12 @@ namespace {
   bool ready = false, hud_ready = false, waving = false, flipped = false;
   bool reset_failed = false;
   uint32_t facing = 1;
+  // The camera walk: HOME starts and stops a slow side-to-side dolly, so the warp has work to do.
+  bool walking = false;
+  uint32_t walk_ms = 0;
+  const float walk_period_ms = 6000;
+  const float walk_distance = 1.5f;
+  const float two_pi = 6.2831853f;
   const char *last_action = "CLICK PANEL OR USE D-PAD / X";
   std::string hud_error;
 
@@ -99,6 +108,55 @@ namespace {
         break;
     }
   }
+
+  bool same_entity(sdk::Entity a, sdk::Entity b) {
+    return a.index() == b.index() && a.generation() == b.generation();
+  }
+
+  // The animated sprites are overlays, redrawn at their current pose over the warped image.
+  // camera_lantern is alpha-blended and still, so it stays in the rendered frame.
+  bool is_animated_sprite(const void *, sdk::Entity entity) noexcept {
+    return same_entity(entity, actors[0]) || same_entity(entity, actors[1]);
+  }
+
+  void next_reprojection_mode() {
+    const auto mode = reprojection->mode();
+    if(mode == sdk::ReprojectionMode3D::Off) reprojection->set_mode(sdk::ReprojectionMode3D::Adaptive);
+    else if(mode == sdk::ReprojectionMode3D::Adaptive) reprojection->set_mode(sdk::ReprojectionMode3D::Always);
+    else reprojection->set_mode(sdk::ReprojectionMode3D::Off);
+    last_action = mode == sdk::ReprojectionMode3D::Off ? "REPROJECTION: ADAPTIVE"
+                : mode == sdk::ReprojectionMode3D::Adaptive ? "REPROJECTION: ALWAYS" : "REPROJECTION: OFF";
+  }
+
+  // The scene camera at the render time, moved sideways while the camera walks.
+  bool screen_camera(uint32_t time, sdk::Camera3DValue &camera) {
+    const sdk::Entity entity = game.world.find("camera");
+    const auto *lens = game.world.get<sdk::Camera3D>(entity);
+    sdk::Transform3D pose;
+    if(!lens || !game.sample_render_transform(entity, time, pose)) return false;
+    if(sdk::to_camera3d_value(pose, *lens, camera)) return false;
+    const float sway = walk_distance * std::sin(two_pi * float(walk_ms) / walk_period_ms);
+    camera.position.x += sway;
+    camera.target.x += sway;
+    return true;
+  }
+
+  void draw_world(uint32_t time) {
+    sdk::Camera3DValue camera;
+    sdk::Error3D error = sdk::Error3D::None;
+    if(!screen_camera(time, camera) ||
+       !reprojection->render(screen, camera, {nullptr, is_animated_sprite}, error)) {
+      view->render_or_report(screen);
+    }
+  }
+
+  void draw_reprojection_status() {
+    char text[48];
+    std::snprintf(text, sizeof(text), "%s %.0f/S", sdk::reprojection_mode_name(reprojection->mode()),
+                  double(reprojection->render_rate()));
+    screen.pen = Pen(171, 232, 221);
+    screen.text(text, minimal_font, Point(width - 4, 4), true, TextAlign::top_right);
+  }
 }
 
 void init() {
@@ -107,6 +165,10 @@ void init() {
   if(!sdk::set_screen_mode_3d()) return;
   static sdk::GameScene3D scene(game);
   view = &scene;
+  // Created after the scene so it is destroyed first; it starts Off. JOYSTICK cycles the mode.
+  static sdk::Reprojection3D frames(scene.scene());
+  reprojection = &frames;
+  scene.attach(&frames);
   ready = game.open(bind_scene) && hud_ready;
 }
 
@@ -129,6 +191,12 @@ void update(uint32_t time) {
   if(button_just_pressed(Button::A)) apply(Action::Clip);
   if(button_just_pressed(Button::B)) apply(Action::Flip);
   if(button_just_pressed(Button::Y)) apply(Action::Facing);
+  if(button_just_pressed(Button::JOYSTICK)) next_reprojection_mode();
+  if(button_just_pressed(Button::HOME)) {
+    walking = !walking;
+    last_action = walking ? "CAMERA WALK: ON" : "CAMERA WALK: OFF";
+  }
+  if(walking) walk_ms = (walk_ms + blit::update_interval_ms) % uint32_t(walk_period_ms);
 
   const auto pointer_command = action_from_id(view->pointer(blit::pointer).id);
   if(pointer_command != Action::None) {
@@ -156,12 +224,13 @@ void render(uint32_t time) {
     } else game.draw(time);
     return;
   }
-  view->render_or_report(screen);
+  draw_world(time);
 
   // Screen-space UI is intentionally drawn after all depth-tested world content.
   hud.draw(screen);
   screen.pen = reset_failed ? Pen(255, 178, 127) : Pen(171, 232, 221);
   screen.text(reset_failed ? "RELOAD FAILED / ACTIVE SCENE KEPT" : last_action,
               minimal_font, Point(7, height - 11));
+  draw_reprojection_status();
   game.draw_ui();
 }

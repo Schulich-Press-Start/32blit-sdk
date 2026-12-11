@@ -34,9 +34,10 @@ namespace sdk::detail {
 namespace sdk {
   SDK_COMPONENT(Transform3D, x, y, z, rotation_x, rotation_y, rotation_z, rotation_w, scale_x, scale_y, scale_z);
   SDK_COMPONENT(Parent3D, parent);
-  SDK_COMPONENT(MeshRenderer3D, mesh, material, visible, cast_shadows, lighting, texture_mapping, double_sided, filter);
+  SDK_COMPONENT(MeshRenderer3D, mesh, material, visible, cast_shadows, lighting, texture_mapping, double_sided, filter,
+                r, g, b, textured, texture, vertex_colors);
   SDK_COMPONENT(Camera3D, fov, near_plane, far_plane, active);
-  SDK_COMPONENT(Light3D, kind, r, g, b, intensity, range, enabled, cast_shadows, shadow_plane_y, shadow_opacity);
+  SDK_COMPONENT(Light3D, kind, r, g, b, intensity, range, enabled, cast_shadows, shadow_plane_y, shadow_opacity, ambient);
   SDK_COMPONENT(Motion3D, velocity_x, velocity_y, velocity_z, angular_x, angular_y, angular_z, enabled);
   SDK_COMPONENT(Sprite3D, asset, clip, width, height, pivot_x, pivot_y, billboard, visible, flip_x, lit,
                 r, g, b, opacity, blend, alpha_cutoff, filter, clip_bottom);
@@ -104,6 +105,8 @@ namespace sdk {
       return "MeshRenderer3D texture_mapping must be 0 (Perspective) or 1 (Affine).";
     if(uint32_t(value.filter) > uint32_t(TextureFilter3D::PixelArt))
       return "MeshRenderer3D filter must be 0 (Nearest) or 1 (PixelArt).";
+    if(value.r > 255 || value.g > 255 || value.b > 255)
+      return "MeshRenderer3D tint channels r, g and b must be integers between 0 and 255.";
     return nullptr;
   }
 
@@ -132,6 +135,8 @@ namespace sdk {
       return "Light3D shadow_plane_y must be finite and within +/-1000000 metres.";
     if(!std::isfinite(value.shadow_opacity) || value.shadow_opacity < 0 || value.shadow_opacity > 1)
       return "Light3D shadow_opacity must be finite and within [0,1].";
+    if(!std::isfinite(value.ambient) || value.ambient < 0 || value.ambient > 2)
+      return "Light3D ambient must be finite and within [0,2].";
     return nullptr;
   }
 
@@ -209,6 +214,7 @@ namespace sdk {
     converted.shadows.enabled = source.enabled && source.cast_shadows && source.intensity > 0;
     converted.shadows.plane_y = source.shadow_plane_y;
     converted.shadows.opacity = source.shadow_opacity;
+    converted.ambient = source.ambient;
     output = converted;
     return nullptr;
   }
