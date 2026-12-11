@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <initializer_list>
 
 namespace {
@@ -85,12 +86,26 @@ void affinity_policy() {
   check(worker.start());
   worker.stop();
 }
+void record_name(void* context) {
+  pthread_getname_np(pthread_self(),static_cast<char*>(context),16);
+}
+// Reprojection3D finds the lanes by this name, to renice them and no other thread.
+void lane_name() {
+  sdk::render_detail::RenderWorker worker;
+  check(worker.start());
+  char name[16]={};
+  worker.submit(record_name,name);
+  worker.wait();
+  check(std::strcmp(name,"blit3d-lane")==0);
+  worker.stop();
+}
 #endif
 }
 int main() {
   shared_band_completion();
 #ifdef __linux__
   affinity_policy();
+  lane_name();
 #endif
   Pixels pixels{};
   sdk::render_detail::RenderWorker worker;

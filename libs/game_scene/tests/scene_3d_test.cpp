@@ -1382,13 +1382,14 @@ namespace {
     CHECK(tinted.r == 0 && tinted.g == both.g && tinted.b == 31);
     CHECK(test_support::allocations == allocations);
 
-    // record()/execute() apply the same switches; the first execute sizes its handle lists.
+    // record()/execute() apply the same switches without allocating, the first execute included:
+    // a render thread runs it.
     sdk::ScenePacket3D packet;
     packet.instances.reserve(8); packet.billboards.reserve(8); packet.overlays.reserve(8);
+    const auto recorded_allocations = test_support::allocations;
     CHECK(runtime.scene.record(packet, error) && runtime.scene.execute(packet, frame.surface, nullptr, error));
     CHECK(same(centre(frame), tinted));
     mesh->r = 255; mesh->textured = true; mesh->vertex_colors = false;
-    const auto recorded_allocations = test_support::allocations;
     CHECK(runtime.scene.record(packet, error) && runtime.scene.execute(packet, frame.surface, nullptr, error));
     CHECK(test_support::allocations == recorded_allocations);
     CHECK(same(centre(frame), green));

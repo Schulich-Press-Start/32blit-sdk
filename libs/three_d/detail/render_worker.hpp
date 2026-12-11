@@ -46,6 +46,8 @@ public:
       return false;
     }
 #ifdef __linux__
+    // Reprojection3D finds the lanes by this name to apply its render_nice to them alone.
+    pthread_setname_np(thread_.native_handle(), "blit3d-lane");
     if(cpu >= 0) {
       cpu_set_t affinity;
       CPU_ZERO(&affinity);

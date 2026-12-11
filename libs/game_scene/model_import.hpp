@@ -50,7 +50,8 @@ namespace sdk {
   struct ModelImportTransform {
     /// @brief Uniform scale applied to positions after the axis change; finite and greater than zero.
     double scale = 1;
-    /// @brief The source axis that becomes +Y (up). Blender's OBJ/FBX exports without axis conversion use +Z.
+    /// @brief The source axis that becomes +Y (up). Blender's OBJ export without axis conversion uses +Z.
+    /// FBX and glTF already arrive Y-up (FBX is converted from the file's own axes), so leave them +Y.
     ModelImportAxis up = ModelImportAxis::PositiveY;
     /// @brief The source axis that becomes +Z, the side a glTF model faces; perpendicular to up.
     /// Blender's front view looks along +Y, so its front faces -Y.

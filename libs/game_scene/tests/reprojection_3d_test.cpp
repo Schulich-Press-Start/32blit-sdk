@@ -358,6 +358,12 @@ namespace {
       put("assets/red.material.json", "{\"version\":1,\"color\":[255,0,0]}");
       put("assets/green.material.json", "{\"version\":1,\"color\":[0,255,0]}");
       put("good.scene", scene_text);
+      // Lit, with no ambient fill: only the faces the sun reaches are bright.
+      put("dark.scene", "scene 1 Dark\n"
+                        "entity backdrop\n Transform3D z=-1 scale_x=6 scale_y=5\n"
+                        " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json\n"
+                        "entity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
+                        "entity sun\n Transform3D\n Light3D intensity=1 ambient=0\n");
     }
     ~Project() { std::error_code ignored; std::filesystem::remove_all(root, ignored); }
     void put(const char *path, const std::string &text) {
@@ -421,7 +427,7 @@ namespace {
       self.scene.finish(success, success ? &self.scenes : nullptr);
       self.sources.clear();
     }
-    bool load() { return scenes.load("good.scene", error); }
+    bool load(const char *path = "good.scene") { return scenes.load(path, error); }
   };
 
   // A surface of the presented screen; in a guard-band build smaller than the render frame.
@@ -548,6 +554,59 @@ TEST(Reprojection3DScene, ACameraJumpWaitsForAFreshRender) {
   EXPECT_EQ(reprojection.trace()[1].kind, sdk::ReprojectionFrameKind3D::WarpAfterRender);
   ASSERT_TRUE(runtime.scene.render(truth.surface, error, &far));
   EXPECT_EQ(differing(screen, truth), 0u);
+}
+
+TEST(Reprojection3DScene, AWarpedFrameKeepsTheSceneAmbientLevel) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load("dark.scene")) << runtime.error.message;
+  sdk::Reprojection3D reprojection(runtime.scene, traced(sdk::ReprojectionMode3D::Always));
+  Screen warped, native;
+  sdk::Error3D error = sdk::Error3D::None;
+  const auto camera = camera_at(0);
+  ASSERT_TRUE(reprojection.render(warped.surface, camera, {}, error)) << sdk::error_text(error);
+  reprojection.stop();
+  ASSERT_TRUE(runtime.scene.render(native.surface, error, &camera));
+  EXPECT_EQ(differing(warped, native), 0u);
+}
+
+TEST(Reprojection3DScene, AlwaysMeasuresTheRenderThreadsRenders) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load());
+  sdk::Reprojection3D reprojection(runtime.scene, traced(sdk::ReprojectionMode3D::Always));
+  Screen screen;
+  sdk::Error3D error = sdk::Error3D::None;
+  EXPECT_EQ(reprojection.native_ms(), 0.0f);
+  // The first frame waits for a render, so the second frame's begin_frame() has its time.
+  ASSERT_TRUE(reprojection.render(screen.surface, camera_at(0), {}, error));
+  ASSERT_TRUE(reprojection.render(screen.surface, camera_at(0.01f), {}, error));
+  reprojection.stop();
+  EXPECT_GT(reprojection.native_ms(), 0.0f);
+  EXPECT_GT(reprojection.trace()[1].native_ms, 0.0f);
+}
+
+TEST(Reprojection3DScene, OffAndStopTurnDepthCaptureOff) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load());
+  sdk::Reprojection3D reprojection(runtime.scene, traced(sdk::ReprojectionMode3D::Always));
+  Screen screen;
+  sdk::Error3D error = sdk::Error3D::None;
+  ASSERT_TRUE(reprojection.render(screen.surface, camera_at(0), {}, error));
+  EXPECT_NE(runtime.scene.depth_capture(), nullptr);
+  // Off turns it off at the first direct render after the render thread's last render ends.
+  reprojection.set_mode(sdk::ReprojectionMode3D::Off);
+  for(int attempt = 0; attempt < 200 && runtime.scene.depth_capture(); ++attempt) {
+    ASSERT_TRUE(reprojection.render(screen.surface, camera_at(0), {}, error));
+    if(runtime.scene.depth_capture()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  EXPECT_EQ(runtime.scene.depth_capture(), nullptr);
+  reprojection.set_mode(sdk::ReprojectionMode3D::Always);
+  ASSERT_TRUE(reprojection.render(screen.surface, camera_at(0.01f), {}, error)) << sdk::error_text(error);
+  EXPECT_NE(runtime.scene.depth_capture(), nullptr);
+  reprojection.stop();
+  EXPECT_EQ(runtime.scene.depth_capture(), nullptr);
 }
 
 // Configure the checks with -DBLIT3D_GUARD_BAND=16 (352x264 for a 320x240 screen) to run these two.

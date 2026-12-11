@@ -758,7 +758,11 @@ BLIT3D_VARIANT_BEGIN
   };
 
   struct Scene3D::Impl {
-    explicit Impl(std::shared_ptr<Scene3DSession> value) : session(std::move(value)) {}
+    explicit Impl(std::shared_ptr<Scene3DSession> value) : session(std::move(value)) {
+      // execute() runs on a render thread, which must not allocate.
+      executed_instances.reserve(session->config.max_draws);
+      executed_billboards.reserve(session->config.max_draws);
+    }
     std::shared_ptr<Scene3DSession> session;
     std::unique_ptr<Prepared3D> active, staged;
     SceneError error{};

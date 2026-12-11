@@ -99,16 +99,22 @@ namespace {
     closedir(proc);
   }
 
-  // Every thread of this process but the caller: before the render thread starts, these are the
-  // renderer's worker lanes (and any platform threads).
-  void other_threads(std::vector<long> &tids) {
+  // The renderer's worker lanes, which Blit3D names blit3d-lane; never other threads of the process
+  // (audio, input, presenters).
+  void renderer_lanes(std::vector<long> &tids) {
     DIR *tasks = opendir("/proc/self/task");
     if(!tasks) return;
-    const long self = current_tid();
     while(dirent *entry = readdir(tasks)) {
       char *end = nullptr;
       const long tid = std::strtol(entry->d_name, &end, 10);
-      if(!*end && tid > 0 && tid != self) tids.push_back(tid);
+      if(*end || tid <= 0) continue;
+      char path[64], name[32] = {};
+      std::snprintf(path, sizeof(path), "/proc/self/task/%ld/comm", tid);
+      FILE *file = std::fopen(path, "r");
+      if(!file) continue;
+      const bool read = std::fgets(name, sizeof(name), file) != nullptr;
+      std::fclose(file);
+      if(read && std::strncmp(name, "blit3d-lane", 11) == 0) tids.push_back(tid);
     }
     closedir(tasks);
   }
@@ -150,7 +156,7 @@ struct Reprojection3D::Impl {
   ReprojectionSettings3D settings;
   const int screen_width, screen_height, render_width, render_height;
   // Main thread only.
-  bool started = false, stopped = false, allocation_failed = false;
+  bool started = false, stopped = false, allocation_failed = false, capturing = false;
   Slot slots[3];
   std::unique_ptr<uint16_t[]> keys, direct;
   ScenePacket3D packet;
@@ -221,12 +227,53 @@ struct Reprojection3D::Impl {
     return keys || fail_allocation();
   }
 
+  // Called once: allocation_failed keeps every later frame from trying again.
   bool fail_allocation() {
     allocation_failed = true;
     for(auto &slot : slots) { slot.color.reset(); slot.depth.reset(); }
     direct.reset();
+    keys.reset();
     blit::log(blit::LogLevel::Error, "Reprojection3D: out of memory for the frames; rendering directly");
     return false;
+  }
+
+  // Every value of a packet but its lists.
+  static void copy_values(const ScenePacket3D &from, ScenePacket3D &to) {
+    to.epoch = from.epoch;
+    to.empty = from.empty;
+    to.camera = from.camera;
+    to.light_direction = from.light_direction;
+    to.light_color = from.light_color;
+    to.light_intensity = from.light_intensity;
+    to.shadows = from.shadows;
+    to.ambient = from.ambient;
+    std::copy(std::begin(from.points), std::end(from.points), std::begin(to.points));
+  }
+
+  // The renderer copies depth only while the render thread or adaptive mode may use it.
+  bool ensure_capture(Error3D &error) {
+    if(capturing) return true;
+    if(!scene.set_depth_capture(true, error)) return fail_allocation();
+    capturing = true;
+    return true;
+  }
+
+  void disable_capture() {
+    if(!capturing) return;
+    Error3D ignored = Error3D::None;
+    if(scene.set_depth_capture(false, ignored)) capturing = false;
+  }
+
+  // Off: stop copying depth once the render thread is idle, so it never renders without capture.
+  void release_capture() {
+    if(!capturing) return;
+#if BLIT_SCENE_HAS_THREADS
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      if(executing || taken_seq != pending_seq) return;
+    }
+#endif
+    disable_capture();
   }
 
   static void reserve(ScenePacket3D &each, size_t draws) {
@@ -332,10 +379,10 @@ struct Reprojection3D::Impl {
 
 #if BLIT_SCENE_HAS_THREADS
   bool ensure_started(Error3D &error) {
-    if(started) return true;
     if(stopped) { error = Error3D::InvalidHandle; return false; }
     if(!ensure_buffers()) { error = Error3D::OutOfMemory; return false; }
-    if(!scene.set_depth_capture(true, error)) return false;
+    if(!ensure_capture(error)) return false;
+    if(started) return true;
 #if defined(__linux__)
     pin_current_thread(settings.main_cpu);
     if(settings.main_fifo_priority > 0) {
@@ -344,7 +391,7 @@ struct Reprojection3D::Impl {
     }
     // The renderer's worker lane already runs (the session renders on its first prepare); it
     // renders for the render thread, so it takes the render thread's nice.
-    other_threads(lane_tids);
+    renderer_lanes(lane_tids);
     if(settings.render_nice) for(const long tid : lane_tids) nice_thread(tid, settings.render_nice);
 #endif
     thread = std::thread(&Impl::run, this);
@@ -364,10 +411,7 @@ struct Reprojection3D::Impl {
       if(stopping) break;
       pending.instances.swap(working.instances);
       pending.billboards.swap(working.billboards);
-      working.epoch = pending.epoch; working.empty = pending.empty; working.camera = pending.camera;
-      working.light_direction = pending.light_direction; working.light_color = pending.light_color;
-      working.light_intensity = pending.light_intensity; working.shadows = pending.shadows;
-      std::copy(std::begin(pending.points), std::end(pending.points), std::begin(working.points));
+      copy_values(pending, working);
       const uint64_t seq = pending_seq, record_ns = pending_record_ns;
       taken_seq = seq;
       executing = true;
@@ -422,10 +466,7 @@ struct Reprojection3D::Impl {
   void submit_locked(uint64_t record_ns) {
     pending.instances.swap(packet.instances);
     pending.billboards.swap(packet.billboards);
-    pending.epoch = packet.epoch; pending.empty = packet.empty; pending.camera = packet.camera;
-    pending.light_direction = packet.light_direction; pending.light_color = packet.light_color;
-    pending.light_intensity = packet.light_intensity; pending.shadows = packet.shadows;
-    std::copy(std::begin(packet.points), std::end(packet.points), std::begin(pending.points));
+    copy_values(packet, pending);
     pending_record_ns = record_ns;
     ++pending_seq;
     work_cv.notify_all();
@@ -491,17 +532,18 @@ bool Reprojection3D::begin_frame() {
     self.report_failure(error);
     return false;
   }
-  if(self.settings.mode == ReprojectionMode3D::Always) {
-    self.warping = true;
-    return true;
-  }
   {
-    // The newest render-thread estimate of what a native render of the same work takes.
+    // The newest render-thread estimate of what a native render of the same work takes; Always
+    // mode reads it too, for native_ms() and the seam hold.
     std::lock_guard<std::mutex> lock(self.mutex);
     if(self.native_seq != self.seen_native_seq) {
       self.seen_native_seq = self.native_seq;
       self.times.add(float(self.native_ns) * ms_per_ns * self.settings.adaptive_estimate_scale);
     }
+  }
+  if(self.settings.mode == ReprojectionMode3D::Always) {
+    self.warping = true;
+    return true;
   }
   const uint64_t now = monotonic_ns();
   if(self.draining) {
@@ -715,11 +757,17 @@ bool Reprojection3D::render_direct(blit::Surface &screen, const Camera3DValue &s
   auto &self = *impl_;
   error = Error3D::None;
   const uint64_t draw_ns = monotonic_ns();
-  const bool adaptive = self.settings.mode == ReprojectionMode3D::Adaptive && !self.stopped && available();
+  bool adaptive = self.settings.mode == ReprojectionMode3D::Adaptive && !self.stopped && available() &&
+                  !self.allocation_failed;
 #if BLIT_SCENE_HAS_THREADS
-  // Adaptive needs the render thread ready to take over without a hitch.
-  if(adaptive && !self.ensure_started(error)) return false;
+  // Adaptive needs the render thread ready to take over without a hitch; without its memory it
+  // renders directly, like Off.
+  if(adaptive && !self.ensure_started(error)) {
+    adaptive = false;
+    error = Error3D::None;
+  }
 #endif
+  if(self.settings.mode == ReprojectionMode3D::Off) self.release_capture();
   const int rw = self.render_width, rh = self.render_height;
   const auto camera = self.render_camera(screen_camera, false);
   const uint16_t *frame = nullptr;
@@ -781,6 +829,7 @@ void Reprojection3D::stop() {
     self.thread.join();
   }
 #endif
+  self.disable_capture();
   self.set_main_fifo(false);
 }
 

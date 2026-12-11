@@ -147,9 +147,9 @@ void render(uint32_t time) {
 
 ## Render size
 
-The render size is fixed when the game is compiled, and a running game cannot change it. The supported sizes are 160x120, 320x240, 480x272 and 640x480, chosen with the CMake variables `BLIT3D_WIDTH` and `BLIT3D_HEIGHT`. [[sdk::Renderer3D::render_width]] and [[sdk::Renderer3D::render_height]] return the compiled size. [Resolution and scaling](../start/resolution.md) covers choosing a size and how each port fits it to the display.
+The render size is fixed when the game is compiled, and a running game cannot change it. The supported sizes are 160x120, 320x240, 480x272 and 640x480, chosen with the CMake variables `BLIT3D_WIDTH` and `BLIT3D_HEIGHT`. [[sdk::Renderer3D::render_width]] and [[sdk::Renderer3D::render_height]] return the compiled render size. In a build with a [guard band](../start/resolution.md#guard-band) for reprojection (`BLIT3D_GUARD_BAND`) that is larger than the screen, 352x264 for a 320x240 screen at 16 columns, and [[sdk::Renderer3D::screen_width]] and [[sdk::Renderer3D::screen_height]] give the screen size. [Resolution and scaling](../start/resolution.md) covers choosing a size and how each port fits it to the display.
 
-[[sdk::Renderer3D::render]] needs an RGB565 surface of exactly that size. It clears the surface to `Config3D::clear_color`, draws, and ignores the surface's clip rectangle. Larger sizes cost more renderer memory outside the resource budget, and more time per frame. The 32blit handheld supports only 160x120 and 320x240.
+[[sdk::Renderer3D::render]] needs an RGB565 surface of exactly the render size. It clears the surface to `Config3D::clear_color`, draws, and ignores the surface's clip rectangle. Larger sizes cost more renderer memory outside the resource budget, and more time per frame. The 32blit handheld supports only 160x120 and 320x240.
 
 An editor project stores its size in `blit-project.json` as `"render3d": {"width": 480, "height": 272}`, set from **File > Project Rendering > 3D Resolution** ([Projects](../editor/projects.md#project-rendering)). The saved choice overrides the CMake values when the project is built. A game build larger than the desktop simulator's default 480x272 panel needs `--panel`, for example `game.exe --panel 640x480`.
 

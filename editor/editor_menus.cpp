@@ -129,7 +129,7 @@ namespace editor {
             ImGui::EndMenu();
           }
           ImGui::SetItemTooltip(selected.selected()
-            ? "Renders a larger frame than the screen so reprojection has real pixels at the edges.\nThe next Build & Run / Dev configures it; the editor's views never use it."
+            ? "Renders a larger frame than the screen so reprojection has real pixels at the edges.\nApplies to desktop and Linux builds only; 32blit and web builds ignore it.\nThe next Build & Run / Dev configures it; the editor's views never use it."
             : "Choose a 3D Resolution first: the guard band is saved with it.");
           ImGui::Separator();
 #endif

@@ -81,7 +81,8 @@ namespace sdk {
     /// and for this process's child processes (an out-of-process display presenter); 0 leaves them.
     /// Needs the permission to set real-time priorities. Best effort.
     int main_fifo_priority = 0;
-    /// @brief Linux: nice value for the render thread and the renderer's worker lanes; 0 leaves them.
+    /// @brief Linux: nice value for the render thread and the renderer's worker lanes (the threads
+    /// Blit3D names blit3d-lane), never other threads of the process; 0 leaves them.
     int render_nice = 0;
     /// @brief Frames the trace keeps (reserved up front); 0 turns tracing off.
     uint32_t trace_frames = 0;
@@ -142,8 +143,9 @@ namespace sdk {
   /// returns false (or call render() for both). Create it after the Scene3D and destroy it first.
   /// It allocates when it first leaves Off: three render-sized colour and depth frames, one
   /// screen-sized key buffer, the renderer's depth capture and, in a guard-band build, one
-  /// render-sized frame for native renders; nothing per frame after that. Where
-  /// the build has no threads (available() is false) it always renders directly.
+  /// render-sized frame for native renders; nothing per frame after that, on either thread. If that
+  /// fails it logs once and renders directly from then on. Where the build has no threads
+  /// (available() is false) it always renders directly.
   class Reprojection3D {
   public:
     /// @brief Attach to a scene.
@@ -164,7 +166,8 @@ namespace sdk {
     /// @brief The current mode.
     /// @return The mode.
     ReprojectionMode3D mode() const noexcept;
-    /// @brief Change the mode at any time; Off drops work the render thread has not started.
+    /// @brief Change the mode at any time; Off drops work the render thread has not started, and the
+    /// first direct render after the render thread goes idle turns the renderer's depth capture off.
     /// @param mode The new mode.
     void set_mode(ReprojectionMode3D mode);
     /// @brief Turn the overlays on or off at any time.
@@ -173,7 +176,8 @@ namespace sdk {
     /// @brief Whether the frames on screen are warped (Adaptive may be either).
     /// @return true while warping.
     bool warping() const noexcept;
-    /// @brief The adaptive input: the rolling 75th percentile native render time.
+    /// @brief The rolling 75th percentile native render time: measured on native frames, estimated
+    /// from the render thread's renders while warping. The adaptive input and the seam hold's render time.
     /// @return Milliseconds, 0 before any sample.
     float native_ms() const noexcept;
     /// @brief Completed world renders per second over the last second, on either thread.
@@ -228,7 +232,8 @@ namespace sdk {
     /// GridWalker calls it for you through GameScene3D::attach().
     /// @param ms Milliseconds until the load.
     void scene_change_in(uint32_t ms) noexcept;
-    /// @brief Join the render thread; afterwards every frame renders directly. Idempotent.
+    /// @brief Join the render thread and turn the renderer's depth capture off; afterwards every
+    /// frame renders directly. Idempotent.
     void stop();
 
     /// @brief The traced frames, oldest first; empty unless settings().trace_frames is set.

@@ -18,11 +18,11 @@ Pick a mode with [[sdk::ReprojectionSettings3D::mode]] or [[sdk::Reprojection3D:
 
 | Mode | What it does | Use it when |
 | --- | --- | --- |
-| `Off` | Renders every frame on the main thread, exactly like [[sdk::Scene3D::render]]. No thread, no extra memory. | The game already keeps up, or the scene moves too much for a warp. This is the default. |
+| `Off` | Renders every frame on the main thread, exactly like [[sdk::Scene3D::render]]. Started in `Off`, it uses no thread and no extra memory. Switched to `Off` from another mode, the renderer stops copying depth, and the frames and the idle thread stay until [[sdk::Reprojection3D::stop]]. | The game already keeps up, or the scene moves too much for a warp. This is the default. |
 | `Adaptive` | Renders natively while that keeps up, and warps while it does not. It watches the 75th percentile of the last 16 render times: above `adaptive_on_ms` (15.5 ms) it starts warping, below `adaptive_off_ms` (13.5 ms) it goes back, never twice within `adaptive_dwell_ms` (500 ms). | Frame cost varies by area: native rendering in light scenes, warping in heavy ones. |
 | `Always` | Warps every frame. | The world is too heavy to render at the refresh rate anywhere you care about. |
 
-On platforms without threads (the 32blit itself, single-threaded web builds) [[sdk::Reprojection3D::available]] is `false` and every mode renders directly.
+On platforms without threads (the 32blit itself, web builds) [[sdk::Reprojection3D::available]] is `false` and every mode renders directly; those builds also ignore the project's guard band.
 
 ## What it achieved
 
@@ -94,6 +94,8 @@ void update(uint32_t time) {
 }
 
 void render(uint32_t time) {
+  // set_screen_mode_3d() failed in init(): nothing to draw with.
+  if(!reprojection) return;
   sdk::Camera3DValue camera;
   sdk::Error3D error = sdk::Error3D::None;
   if(!screen_camera(time, camera) || !reprojection->render(blit::screen, camera, {nullptr, is_character}, error))
@@ -146,20 +148,20 @@ Near a map's edge the camera sees past the ground, where the renderer draws only
 
 ## Costs
 
-- **Memory**, allocated once when it first leaves Off: three frames of colour and depth at the render size, a key buffer at the screen size, the renderer's depth capture, and with a guard band a render-sized frame for native renders. At 352x264 for a 320x240 screen that is 1,115,136 bytes for the frames, 153,600 for the keys, 185,856 for the depth capture and 185,856 for the native frame; [[sdk::Scene3D]] keeps one more 185,856-byte frame for its own guard-band crop. About 1.8 MB in all. Without a guard band at 320x240 it is about 1.2 MB. Nothing is allocated per frame after that.
+- **Memory**, allocated once when it first leaves Off: three frames of colour and depth at the render size, a key buffer at the screen size, the renderer's depth capture, and with a guard band a render-sized frame for native renders. At 352x264 for a 320x240 screen that is 1,115,136 bytes for the frames, 153,600 for the keys, 185,856 for the depth capture and 185,856 for the native frame; [[sdk::Scene3D]] keeps one more 185,856-byte frame for its own guard-band crop. About 1.8 MB in all. Without a guard band at 320x240 it is about 1.2 MB. Nothing is allocated per frame after that, on either thread. If the allocation fails, it logs the error once and renders directly from then on, in every mode.
 - **Main thread**: recording the scene, the warp, the hole fill and the overlays. That was about 5 to 6 ms per frame on the Miyoo at 1 GHz with NEON. Builds without NEON use a scalar splat, which is slower.
 - **Render thread**: the renderer's normal cost, shared with the warp on the same cores. The thread uses [[sdk::Scene3D::execute]], which the renderer session serialises with loads, so a load waits for a render in progress (the seam hold avoids that).
 - **Scenes with `Rope3D`** cannot be recorded: their segments read the physics world while rendering. [[sdk::Scene3D::record]] fails with `InvalidHandle`; use `Off` there.
 
 ## The guard band
 
-When the camera moves, the warp uncovers a strip at the screen edge it moves toward, and a frame the size of the screen has nothing there: the fill stretches the last pixels into it every frame, which shows as smearing along that edge. A *guard band* renders a frame larger than the screen, centred on it at the same pixel scale, so those pixels are real. Build with `"guard_band": 16` (or 32) in `render3d`, or `-DBLIT3D_GUARD_BAND=16`; [Guard band](resolution.md#guard-band) lists the sizes. The Miyoo measurements used 16. When `edge_px` in the trace is often above 0, the camera moves further between renders than the band covers: try 32.
+When the camera moves, the warp uncovers a strip at the screen edge it moves toward, and a frame the size of the screen has nothing there: the fill stretches the last pixels into it every frame, which shows as smearing along that edge. A *guard band* renders a frame larger than the screen, centred on it at the same pixel scale, so those pixels are real. Build with `"guard_band": 16` (or 32) in `render3d`, or `-DBLIT3D_GUARD_BAND=16`; [Guard band](resolution.md#guard-band) lists the sizes. The Miyoo measurements used 16. When `edge_px` in the trace is often above 0, the camera moves further between renders than the band covers: try 32. The 32blit and web builds of the same project ignore `render3d.guard_band` with a CMake warning, because they cannot run the render thread; passing `-DBLIT3D_GUARD_BAND` to them is an error.
 
 In a guard-band build [[sdk::set_screen_mode_3d]] selects the screen size, [[sdk::Renderer3D::render_width]] is the larger frame, and [[sdk::Reprojection3D]] warps from the larger frame to the screen by default ([[sdk::ReprojectionSettings3D::screen_width]] 0 means [[sdk::Renderer3D::screen_width]]). Its `Off` mode and [[sdk::Scene3D::render]] both draw the screen's centre of the larger frame, so turning reprojection off shows the same view.
 
 ## Linux tuning
 
-On Linux the settings `main_cpu`, `render_cpu`, `main_fifo_priority` and `render_nice` pin the threads to cores and raise the main thread to `SCHED_FIFO` while it warps, so the warp keeps its cadence against the render lanes. All are best effort and off by default. A device port tuned from a launch script can read them, and every other setting, from `SPS_REPROJ*` environment variables with [[sdk::reprojection_settings_from_environment]] (`reprojection_3d_environment.hpp`).
+On Linux the settings `main_cpu`, `render_cpu`, `main_fifo_priority` and `render_nice` pin the threads to cores and raise the main thread to `SCHED_FIFO` while it warps, so the warp keeps its cadence against the render lanes. `render_nice` applies only to the render thread and the renderer's worker lanes, never to the game's audio or input threads. All are best effort and off by default. A device port tuned from a launch script can read them, and every other setting, from `SPS_REPROJ*` environment variables with [[sdk::reprojection_settings_from_environment]] (`reprojection_3d_environment.hpp`).
 
 ## Debugging with the trace
 
@@ -169,6 +171,6 @@ Set [[sdk::ReprojectionSettings3D::trace_frames]] to keep a record of that many 
 - `record_us`, `wait_us`, `warp_us`, `fill_us`, `overlay_us`: where the main thread's time went.
 - `draw_ns - source_record_ns`: how old the warped image was. Old images show more fill.
 - `edge_px`: the widest gap at a screen edge before the fill. A large value means the camera outran the renders; a guard band or `lead_ms` helps.
-- `native_ms`: the adaptive input at that frame, to tune `adaptive_on_ms` and `adaptive_off_ms`.
+- `native_ms`: the native render time at that frame: measured on native frames, estimated from the render thread's renders while warping. It is the adaptive input, to tune `adaptive_on_ms` and `adaptive_off_ms`, and the seam hold's render time.
 
 [[sdk::Reprojection3D::render_rate]] gives the world renders per second live, for a HUD.

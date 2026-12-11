@@ -44,6 +44,12 @@ function(blit3d_select_project_render_profile)
             message(FATAL_ERROR "${manifest}: render3d.guard_band must be 0, 16 or 32")
         endif()
     endif()
+    # The guard band is a project-wide setting, but only builds with a render thread can use it:
+    # the 32blit and web builds of the same project render exactly the screen.
+    if(NOT guard STREQUAL "0" AND (CMAKE_SYSTEM_NAME STREQUAL "Generic" OR EMSCRIPTEN))
+        message(WARNING "${manifest}: render3d.guard_band ignored; this target has no render thread for 3D reprojection")
+        set(guard 0)
+    endif()
     # A saved explicit selection wins even over stale -D/cache values. Validate
     # every field first, so a rejected manifest never partly updates the cache.
     set(BLIT3D_WIDTH "${width}" CACHE STRING "Blit3D screen width (160, 320, 480 or 640)" FORCE)

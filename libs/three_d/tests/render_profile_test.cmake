@@ -71,7 +71,7 @@ function(check_guard name manifest initial_guard expected_guard should_succeed)
     set(fixture "${BLIT3D_PROFILE_TEST_ROOT}/${name}")
     file(MAKE_DIRECTORY "${fixture}")
     file(WRITE "${fixture}/blit-project.json" "${manifest}")
-    execute_process(COMMAND "${CMAKE_COMMAND}"
+    execute_process(COMMAND "${CMAKE_COMMAND}" ${ARGN}
         -DBLIT3D_PROFILE_TEST_CHILD=ON "-DBLIT3D_PROFILE_TEST_ROOT=${fixture}"
         -DBLIT3D_WIDTH=320 -DBLIT3D_HEIGHT=240 "-DBLIT3D_GUARD_BAND=${initial_guard}"
         -DEXPECTED_WIDTH=320 -DEXPECTED_HEIGHT=240 "-DEXPECTED_GUARD=${expected_guard}"
@@ -88,3 +88,8 @@ check_guard(guard-32 "{\"render3d\":{\"width\":320,\"height\":240,\"guard_band\"
 check_guard(guard-absent-resets "{\"render3d\":{\"width\":320,\"height\":240}}" 16 0 TRUE)
 check_guard(guard-odd "{\"render3d\":{\"width\":320,\"height\":240,\"guard_band\":8}}" 0 0 FALSE)
 check_guard(guard-string "{\"render3d\":{\"width\":320,\"height\":240,\"guard_band\":\"16\"}}" 0 0 FALSE)
+# A project's guard band does not stop its 32blit or web build: those targets have no render thread.
+check_guard(guard-ignored-on-32blit "{\"render3d\":{\"width\":320,\"height\":240,\"guard_band\":16}}" 0 0 TRUE
+    -DCMAKE_SYSTEM_NAME=Generic)
+check_guard(guard-ignored-on-web "{\"render3d\":{\"width\":320,\"height\":240,\"guard_band\":16}}" 0 0 TRUE
+    -DEMSCRIPTEN=1)
