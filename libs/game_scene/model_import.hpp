@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -42,6 +43,26 @@ namespace sdk {
     /// @brief One output file was just published.
     FilePublished
   };
+  /// @brief A signed source axis, for ModelImportTransform.
+  enum class ModelImportAxis : uint8_t { PositiveX, NegativeX, PositiveY, NegativeY, PositiveZ, NegativeZ };
+  /// @brief How an import places the source model in the SDK's right-handed, y-up space.
+  /// The default leaves every position and normal unchanged.
+  struct ModelImportTransform {
+    /// @brief Uniform scale applied to positions after the axis change; finite and greater than zero.
+    double scale = 1;
+    /// @brief The source axis that becomes +Y (up). Blender's OBJ/FBX exports without axis conversion use +Z.
+    ModelImportAxis up = ModelImportAxis::PositiveY;
+    /// @brief The source axis that becomes +Z, the side a glTF model faces; perpendicular to up.
+    /// Blender's front view looks along +Y, so its front faces -Y.
+    ModelImportAxis forward = ModelImportAxis::PositiveZ;
+  };
+  /// @brief Compare two transforms field by field.
+  /// @param a One transform.
+  /// @param b The other.
+  /// @return true when scale and both axes match.
+  inline bool operator==(const ModelImportTransform &a, const ModelImportTransform &b) noexcept {
+    return a.scale == b.scale && a.up == b.up && a.forward == b.forward;
+  }
   /// @brief Settings for import_model() and reimport_model().
   struct ModelImportOptions {
     /// @brief Directory for the per-user signing key and import state.
@@ -54,6 +75,9 @@ namespace sdk {
     /// Exceptions abort and roll back the transaction; callbacks must not move
     /// importer recovery directories. Leave empty for ordinary editor imports.
     std::function<void(ModelImportCheckpoint, std::string_view)> checkpoint;
+    /// @brief Scale and axes, recorded in the .import.json sidecar. Empty imports with the default
+    /// transform, and reimports with the one the sidecar recorded.
+    std::optional<ModelImportTransform> transform;
   };
 
   /// @brief Lower-case source extensions import_model() accepts.
@@ -63,6 +87,13 @@ namespace sdk {
   /// @param source Any path; only its extension is inspected, case-insensitively.
   /// @return true for .obj, .gltf, .glb and .fbx.
   bool is_model_import_source(const std::filesystem::path &source);
+
+  /// @brief The transform an earlier import recorded, for showing in a reimport dialog.
+  /// Reads the sidecar without checking its signature; reimport_model() checks it.
+  /// @param project_root Existing project directory.
+  /// @param mesh_path Previously imported .mesh.json path.
+  /// @return The recorded transform; the default when the sidecar records none, is missing or is unreadable.
+  ModelImportTransform recorded_model_import_transform(const std::filesystem::path &project_root, std::string_view mesh_path);
 
   /// @brief Host-only static model import into native mesh, material and texture files.
   /// The format follows the source extension: Wavefront OBJ/MTL, glTF 2.0 (.gltf/.glb)

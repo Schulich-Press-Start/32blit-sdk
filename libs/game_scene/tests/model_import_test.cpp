@@ -925,3 +925,83 @@ TEST_F(ModelImportFormats, GlbEmbeddedBaseColorTextureIsCopiedIntoProject) {
   ASSERT_TRUE(paint.contains("texture"));
   EXPECT_EQ(read(root/fs::u8path(paint["texture"].get<std::string>())),image);
 }
+
+TEST_F(ModelImportFormats, ScaleAndAxesPlacePositionsAndNormalsAndReimportRepeatsThem) {
+  // A z-up triangle facing +z, as Blender writes it without axis conversion.
+  put(source/"model.obj","v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nf 1//1 2//1 3//1\n");
+  options.transform=sdk::ModelImportTransform{2,sdk::ModelImportAxis::PositiveZ,sdk::ModelImportAxis::NegativeY};
+  const auto imported=import("model.obj");
+  ASSERT_TRUE(imported) << explanation(imported);
+  // Source z becomes y and source -y becomes z, then positions double; normals turn but keep unit length.
+  const auto placed=[&] {
+    std::set<std::vector<float>> positions;
+    const auto mesh_json=descriptor();
+    for(const auto &v : mesh_json["vertices"]) {
+      positions.insert({v[0].get<float>(),v[1].get<float>(),v[2].get<float>()});
+      EXPECT_EQ(v[3],0); EXPECT_EQ(v[4],1); EXPECT_EQ(v[5],0);
+    }
+    return positions;
+  };
+  const std::set<std::vector<float>> expected{{0,0,0},{2,0,0},{0,0,-2}};
+  EXPECT_EQ(placed(),expected);
+  EXPECT_EQ(provenance()["transform"],Json::parse(R"({"scale":2.0,"up":"+z","forward":"-y"})"));
+  const auto recorded=sdk::recorded_model_import_transform(root,mesh);
+  EXPECT_TRUE((recorded==sdk::ModelImportTransform{2,sdk::ModelImportAxis::PositiveZ,sdk::ModelImportAxis::NegativeY}));
+
+  // A reimport without a transform repeats the recorded one.
+  options.transform.reset();
+  const auto repeated=again();
+  ASSERT_TRUE(repeated) << explanation(repeated);
+  EXPECT_EQ(placed(),expected);
+
+  // Choosing the default again removes the record and restores the source coordinates.
+  options.transform=sdk::ModelImportTransform{};
+  ASSERT_TRUE(again());
+  EXPECT_FALSE(provenance().contains("transform"));
+  std::set<std::vector<float>> original;
+  const auto restored=descriptor();
+  for(const auto &v : restored["vertices"]) {
+    original.insert({v[0].get<float>(),v[1].get<float>(),v[2].get<float>()});
+    EXPECT_EQ(v[5],1);
+  }
+  EXPECT_EQ(original,(std::set<std::vector<float>>{{0,0,0},{1,0,0},{0,1,0}}));
+}
+
+TEST_F(ModelImportFormats, DefaultTransformKeepsEveryCoordinateAndRecordsNothing) {
+  // Negative zero and inexact decimals must pass through untouched, as they did before transforms existed.
+  put(source/"model.obj","v -0 0.1 0.3\nv 1.7 -0 0.3\nv 0.1 2.9 -0\nvn -0 0.6 0.8\nf 1//1 2//1 3//1\n");
+  const auto imported=import("model.obj");
+  ASSERT_TRUE(imported) << explanation(imported);
+  const auto mesh_json=descriptor();
+  const std::array<std::array<float,3>,3> source_positions{{{-0.f,.1f,.3f},{1.7f,-0.f,.3f},{.1f,2.9f,-0.f}}};
+  std::set<std::string> seen;
+  for(const auto &v : mesh_json["vertices"]) {
+    const std::array<float,3> position{{v[0].get<float>(),v[1].get<float>(),v[2].get<float>()}};
+    bool found=false;
+    for(const auto &expected : source_positions)
+      if(std::memcmp(expected.data(),position.data(),sizeof(position))==0) found=true;
+    EXPECT_TRUE(found) << v.dump();
+    seen.insert(v.dump());
+  }
+  EXPECT_EQ(seen.size(),3u);
+  EXPECT_FALSE(provenance().contains("transform"));
+  const auto default_bytes=read(root/mesh);
+  // An explicit default is the same import, byte for byte.
+  options.transform=sdk::ModelImportTransform{};
+  ASSERT_TRUE(again());
+  EXPECT_EQ(read(root/mesh),default_bytes);
+  EXPECT_FALSE(provenance().contains("transform"));
+}
+
+TEST_F(ModelImportFormats, ParallelAxesOrBadScaleAreRefusedBeforeWriting) {
+  put(source/"model.obj",triangle());
+  options.transform=sdk::ModelImportTransform{1,sdk::ModelImportAxis::PositiveY,sdk::ModelImportAxis::NegativeY};
+  auto rejected=import("model.obj");
+  EXPECT_FALSE(rejected);
+  EXPECT_TRUE(has_diagnostic(rejected,"two different source axes"));
+  options.transform=sdk::ModelImportTransform{0,sdk::ModelImportAxis::PositiveY,sdk::ModelImportAxis::PositiveZ};
+  rejected=import("model.obj");
+  EXPECT_FALSE(rejected);
+  EXPECT_TRUE(has_diagnostic(rejected,"Import scale"));
+  EXPECT_TRUE(fs::is_empty(root));
+}

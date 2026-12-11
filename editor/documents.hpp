@@ -231,6 +231,9 @@ namespace editor {
     void draw_new_material();
     bool model_import_requested_ = false, three_d_refresh_ = false;
     std::string model_source_;
+    // Import scale and sdk::ModelImportAxis values for up (+Y) and forward (+Z); the defaults change nothing.
+    double model_scale_ = 1;
+    int model_up_ = 2, model_forward_ = 4;
     NewFileDialog new_mesh_{"Import Model", "assets/mesh", "model", ".mesh.json", "Import"};
     NewFileDialog new_material_{"New Material", "assets/material", "new", ".material.json"};
     std::vector<std::string> model_paths_, image_paths_;

@@ -39,9 +39,19 @@ Scenes use metres, with Y up and a right-handed coordinate system.
 | --- | --- |
 | glTF / GLB | glTF already uses metres, Y up and right-handed axes, so positions are kept. Node transforms are applied. |
 | FBX | Converted from the file's own axes and units to Y up and metres, so a Z-up model in centimetres arrives upright and the right size. Node transforms are applied. |
-| OBJ | Imported exactly as written. OBJ has no unit or axis information, so export with Y up and one unit per metre. A model from a Z-up tool arrives lying on its back. |
+| OBJ | Imported as written. OBJ has no unit or axis information, so export with Y up and one unit per metre, or set the scale and axes below. Otherwise a model from a Z-up tool arrives lying on its back. |
 
-There is no scale or rotation option in the import dialog. Fix the size and orientation in the modelling tool and reimport, or set the `Transform3D` scale and rotation of the entity that draws the mesh. Mirrored node transforms (negative scale) are handled: their faces are turned back so they still face outwards.
+The import dialog's **Scale**, **Source up axis** and **Source forward axis** then place the model, after the conversion above and with every format:
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| **Scale** | 1 | Multiplies every position. 0.01 turns a model made in centimetres into metres. |
+| **Source up axis** | +Y | The source axis that points up. It becomes +Y. |
+| **Source forward axis** | +Z | The source axis the model's front faces. It becomes +Z, the side a glTF model faces. It must differ from the up axis. |
+
+The axes rotate positions and normals together, without mirroring, so faces keep their winding. For an OBJ exported from Blender without axis conversion, choose up **+Z** and forward **-Y**. The defaults change nothing: the files are byte for byte what an import without the options writes. A scale or axis choice other than the default is stored in the import record, and **Reimport Model** repeats it.
+
+Mirrored node transforms (negative scale) are handled: their faces are turned back so they still face outwards. You can still set the `Transform3D` scale and rotation of the entity that draws the mesh as well.
 
 Texture coordinates are converted to the SDK's top-left origin. OBJ and FBX store V from the bottom, so V is flipped; glTF already matches.
 
@@ -63,7 +73,8 @@ Material textures must be opaque PNG or JPEG files with power-of-two sizes up to
 2. Choose **File > Import > Model...**, or click **Import Model...** in the **Meshes** panel.
 3. Choose the model: pick it from **Project model**, type its path in **Model source**, or click **Browse...**. The dialog shows the detected **Format**.
 4. Check **Name and path**: **Name** is the model's file name and **Path** is `assets/mesh`. The `.mesh.json` extension is added for you.
-5. Click **Import**.
+5. If the model is not in metres with Y up, set **Scale**, **Source up axis** and **Source forward axis**; see [Scale and axes](#scale-and-axes).
+6. Click **Import**.
 
 ![The Import Model dialog with a GLB model chosen](../images/editor/meshes/import-model-dialog.png)
 
@@ -94,6 +105,7 @@ A first import never replaces existing files. To import the same model again as 
 | `original_source_external` | `true` when the model was outside the project. Then only its file name is recorded, and reimport rebuilds from the project's snapshot copy. |
 | `source_snapshot`, `sources` | The snapshot copy in `sources/obj/i<id>/`, and each source file with its project-relative path and SHA-256 hash. |
 | `owned` | Every file the import wrote, with its SHA-256 hash, so reimport can tell whether you edited one by hand. |
+| `transform` | Only when the import used a scale or axes other than the default: `scale` (a number), `up` and `forward` (`"+x"`, `"-x"`, `"+y"`, `"-y"`, `"+z"` or `"-z"`). Reimport repeats it. |
 | `authentication` | A signature made with a key kept in your user profile, outside the project. |
 
 Keep the model inside the project (for example in `sources/models/`) if you want reimport to pick up edits to it directly. Records written by older SDK versions with an absolute path still reimport, and are rewritten in the portable form.
@@ -154,9 +166,12 @@ Tools and build scripts can import without the editor. [[sdk::import_model]] and
 ```cpp
 #include "model_import.hpp"
 
+// The crate was modelled in Blender in centimetres, Z up, facing -Y.
 bool import_crate(const std::filesystem::path &project) {
-  sdk::ModelImportResult result = sdk::import_model(project / "sources/models/crate.glb", project,
-                                                    "assets/mesh/crate.mesh.json");
+  sdk::ModelImportOptions options;
+  options.transform = sdk::ModelImportTransform{0.01, sdk::ModelImportAxis::PositiveZ, sdk::ModelImportAxis::NegativeY};
+  sdk::ModelImportResult result = sdk::import_model(project / "sources/models/crate.obj", project,
+                                                    "assets/mesh/crate.mesh.json", options);
   for(const sdk::ModelImportDiagnostic &message : result.diagnostics) {
     blit::log("%s:%d: %s", message.file.generic_u8string().c_str(), int(message.line), message.message.c_str());
   }
@@ -164,4 +179,4 @@ bool import_crate(const std::filesystem::path &project) {
 }
 ```
 
-The mesh path is project-relative and at most 63 bytes. `result.diagnostics` holds the errors on failure and the skipped-feature messages on success. On failure nothing is written.
+The mesh path is project-relative and at most 63 bytes. `result.diagnostics` holds the errors on failure and the skipped-feature messages on success. On failure nothing is written. `ModelImportOptions::transform` left empty imports with the default scale and axes, and makes [[sdk::reimport_model]] repeat the recorded ones; [[sdk::recorded_model_import_transform]] reads them back.

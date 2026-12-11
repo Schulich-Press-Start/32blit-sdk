@@ -1,6 +1,7 @@
 #include "documents.hpp"
 #include "toolbar.hpp"
 #include "windows_png_picker.hpp"
+#include "numeric_field.hpp"
 #include "../libs/game_scene/model_import.hpp"
 #include "../libs/game_scene/project_assets.hpp"
 #include "../libs/world/registry.hpp"
@@ -9,6 +10,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace editor {
@@ -119,6 +122,21 @@ void Documents::draw_material(Tab &tab) {
     if(!draft.error.empty()) ImGui::TextWrapped("%s", draft.error.c_str());
 }
 
+namespace {
+constexpr const char *model_axis_names[] = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
+
+// One source-axis choice; the editor stores sdk::ModelImportAxis as its index.
+bool model_axis_combo(const char *label, int &axis) {
+    bool changed = false;
+    if(ImGui::BeginCombo(label, model_axis_names[axis])) {
+        for(int index = 0; index < 6; ++index)
+            if(ImGui::Selectable(model_axis_names[index], index == axis)) { axis = index; changed = true; }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+}
+
 void Documents::draw_import_model() {
     if(model_import_requested_) {
         model_import_requested_ = false;
@@ -151,15 +169,33 @@ void Documents::draw_import_model() {
         const auto format = model_format(model_source_);
         if(!model_source_.empty()) ImGui::TextDisabled("Format: %s", format ? format : "unsupported; choose .obj, .gltf, .glb or .fbx");
         ImGui::TextDisabled("Static meshes: transforms baked, diffuse colour/texture, vertex colours. Skins, morphs and animation are skipped.");
-        ImGui::TextDisabled("First import never replaces existing files. Edit the recorded source, then Reimport.");
+        ImGui::TextUnformatted("Scale");
+        ImGui::SameLine();
+        float scale = float(model_scale_), next = scale;
+        if(numeric_edit<float>("##Model import scale", sdk::FieldType::Float, scale, next, ImGui::GetFontSize() * 6, .01f, 1e-6, 1e6)) {
+            // Record the typed decimal (0.01), not the nearest float's longer expansion.
+            char text[32];
+            std::snprintf(text, sizeof(text), "%.7g", double(next));
+            model_scale_ = std::strtod(text, nullptr);
+        }
+        ImGui::SetItemTooltip("Multiplies every position. Use 0.01 for a model made in centimetres.");
+        model_axis_combo("Source up axis", model_up_);
+        ImGui::SetItemTooltip("The source axis that points up. Blender OBJ/FBX exports without axis conversion use +Z.");
+        model_axis_combo("Source forward axis", model_forward_);
+        ImGui::SetItemTooltip("The source axis the model faces, which becomes +Z. Blender models face -Y.");
+        const bool axes_valid = model_up_ / 2 != model_forward_ / 2;
+        if(!axes_valid) ImGui::TextWrapped("Choose two different source axes for up and forward.");
+        ImGui::TextDisabled("First import never replaces existing files. Edit the recorded source, then Reimport; it repeats this scale and these axes.");
         if(dirty()) ImGui::TextDisabled("Save source/material documents before importing.");
-        return format && !dirty();
+        return format && !dirty() && axes_valid;
     };
     new_mesh_.draw(root_, inputs, [&](const fs::path &, const std::string &key) {
         check_descriptor_size(key);
         const auto relative = fs::u8path(model_source_);
         const auto source = relative.is_absolute() ? relative : root_ / relative;
-        const auto result = sdk::import_model(source, root_, key);
+        sdk::ModelImportOptions options;
+        options.transform = sdk::ModelImportTransform{model_scale_, sdk::ModelImportAxis(model_up_), sdk::ModelImportAxis(model_forward_)};
+        const auto result = sdk::import_model(source, root_, key, options);
         if(!result) throw std::runtime_error(import_diagnostics(result));
         refresh_files();
         browser_error_ = import_diagnostics(result);

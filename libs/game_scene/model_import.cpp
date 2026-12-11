@@ -737,6 +737,61 @@ namespace sdk {
       return bytes;
     }
 
+    // ModelImportTransform as a signed axis permutation: output axis i reads source component
+    // index[i] times sign[i]. No sums, so the default keeps every value, including -0, exactly.
+    struct Placement {
+      std::array<int,3> index{{0,1,2}};
+      std::array<double,3> sign{{1,1,1}};
+      double scale=1;
+    };
+    constexpr std::array<const char *,6> axis_names{{"+x","-x","+y","-y","+z","-z"}};
+    std::array<int,3> axis_vector(ModelImportAxis axis) {
+      std::array<int,3> result{};
+      result[size_t(axis)/2]=size_t(axis)%2?-1:1;
+      return result;
+    }
+    Placement placement(const ModelImportTransform &transform,const fs::path &file) {
+      if(!std::isfinite(transform.scale) || transform.scale<=0 || transform.scale>1e6)
+        fail(file,0,"Import scale must be finite, greater than zero and at most 1000000.");
+      if(size_t(transform.up)>=axis_names.size() || size_t(transform.forward)>=axis_names.size() ||
+         size_t(transform.up)/2==size_t(transform.forward)/2)
+        fail(file,0,"Import up and forward must be two different source axes (X, Y or Z).");
+      const auto up=axis_vector(transform.up),forward=axis_vector(transform.forward);
+      // Right-handed: +X is up x forward.
+      const std::array<int,3> right{{up[1]*forward[2]-up[2]*forward[1],up[2]*forward[0]-up[0]*forward[2],up[0]*forward[1]-up[1]*forward[0]}};
+      const std::array<std::array<int,3>,3> rows{{right,up,forward}};
+      Placement result;
+      result.scale=transform.scale;
+      for(size_t row=0;row<3;++row)
+        for(int column=0;column<3;++column)
+          if(rows[row][size_t(column)]) { result.index[row]=column; result.sign[row]=rows[row][size_t(column)]; }
+      return result;
+    }
+    double component(const Vec &v,int index) { return index==0?v.x:index==1?v.y:v.z; }
+    Vec place(const Vec &v,const Placement &placement,double scale) {
+      return {placement.sign[0]*component(v,placement.index[0])*scale,placement.sign[1]*component(v,placement.index[1])*scale,
+              placement.sign[2]*component(v,placement.index[2])*scale};
+    }
+    ModelImportAxis axis_named(const Json &value,const fs::path &file) {
+      for(size_t index=0;index<axis_names.size();++index)
+        if(value.is_string() && value.get_ref<const std::string &>()==axis_names[index]) return ModelImportAxis(index);
+      fail(file,0,"Import transform axes must be one of +x, -x, +y, -y, +z or -z.");
+      return ModelImportAxis::PositiveY;
+    }
+    // The sidecar records only a transform that differs from the default, so older records read as the default.
+    ModelImportTransform recorded_transform(const Json &record,const fs::path &file) {
+      ModelImportTransform result;
+      const auto found=record.find("transform");
+      if(found==record.end()) return result;
+      const auto scale=found->is_object()?found->find("scale"):found->end();
+      if(!found->is_object() || scale==found->end() || !scale->is_number() || !found->contains("up") || !found->contains("forward"))
+        fail(file,0,"Import transform must record scale, up and forward.");
+      result.scale=scale->get<double>();
+      result.up=axis_named(found->at("up"),file);
+      result.forward=axis_named(found->at("forward"),file);
+      return result;
+    }
+
     struct Built {
       std::map<std::string,std::shared_ptr<const std::string>> generated;
       std::map<std::string,std::shared_ptr<const std::string>> snapshots;
@@ -775,7 +830,9 @@ namespace sdk {
 
     // The one native writer: every reader's SourceMesh becomes the mesh, its
     // materials and copied textures here.
-    Built build(const fs::path &input,const fs::path &root,const std::string &mesh,const std::string &asset_dir,const std::string &source_dir) {
+    Built build(const fs::path &input,const fs::path &root,const std::string &mesh,const std::string &asset_dir,const std::string &source_dir,
+                const ModelImportTransform &transform) {
+      const auto placed=placement(transform,input);
       SourceFiles files(input);
       auto source=read_source(files);
       const auto &model=files.model();
@@ -850,10 +907,10 @@ namespace sdk {
       for(const auto &triangle : source.triangles) {
         std::array<Vec,3> positions;
         for(size_t corner=0;corner<3;++corner) {
-          const auto &p=source.positions[triangle.corners[corner]];
+          const auto p=place(source.positions[triangle.corners[corner]],placed,placed.scale);
           if(!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
              std::abs(p.x)>1e6 || std::abs(p.y)>1e6 || std::abs(p.z)>1e6)
-            fail(model,triangle.line,"Position magnitude exceeds the supported 1e6 bound; scale the source model down.");
+            fail(model,triangle.line,"Position magnitude exceeds the supported 1e6 bound; lower the import scale or scale the source model down.");
           positions[corner]={double(float(p.x)),double(float(p.y)),double(float(p.z))};
         }
         if(degenerate(positions)) { ++skipped; continue; }
@@ -863,7 +920,7 @@ namespace sdk {
         auto &output=output_for(triangle);
         for(size_t corner=0;corner<3;++corner) {
           const auto index=triangle.corners[corner];
-          const auto &n=source.normals[index];
+          const auto n=place(source.normals[index],placed,1);
           const double scale=std::max({std::abs(n.x),std::abs(n.y),std::abs(n.z)});
           // Missing or unusable normals fall back to the flat face normal.
           const Vec normal=std::isfinite(scale) && scale>0?unit(n,model,triangle.line):face_normal;
@@ -1132,7 +1189,9 @@ namespace sdk {
         diagnostic_file=input;
         if(input.empty()) fail(input,0,"Choose a model source file.");
         if(!is_model_import_source(input)) fail(input,0,"Source must be a static .obj, .gltf, .glb or .fbx model.");
-        auto built=build(input,root,mesh,asset_dir,source_dir);
+        // A reimport repeats the recorded scale and axes unless the caller passes new ones.
+        const auto transform=options.transform?*options.transform:reimport?recorded_transform(previous,provenance_file):ModelImportTransform{};
+        auto built=build(input,root,mesh,asset_dir,source_dir,transform);
         result.diagnostics=std::move(built.diagnostics);
         if(!external_note.empty()) result.diagnostics.push_back({provenance_file,0,external_note});
         for(const auto &entry : built.generated) output_namespace(entry.first,root);
@@ -1149,6 +1208,8 @@ namespace sdk {
                          {"sources",built.sources},{"owned",Json::array()}};
         provenance["original_source_project"]=external?std::string{}:canonical_source.lexically_relative(root).generic_u8string();
         provenance["source_mode"]=path_inside(root/fs::u8path(source_dir),canonical_source)?"snapshot":"original";
+        if(!(transform==ModelImportTransform{}))
+          provenance["transform"]={{"scale",transform.scale},{"up",axis_names[size_t(transform.up)]},{"forward",axis_names[size_t(transform.forward)]}};
         // Keep the external origin when intentionally rebuilding editable local
         // snapshots, so an unchanged snapshot still has its original provenance.
         // An older record's absolute origin is reduced to its file name.
@@ -1236,6 +1297,14 @@ namespace sdk {
       }
       if(!result.success) { result.mesh_path.clear(); result.provenance_path.clear(); result.related_files.clear(); }
       return result;
+    }
+  }
+  ModelImportTransform recorded_model_import_transform(const fs::path &root,std::string_view mesh) {
+    try {
+      const auto record=Json::parse(read_file(root/fs::u8path(std::string(mesh)+".import.json")));
+      return recorded_transform(record,root);
+    } catch(const std::exception &) {
+      return {};
     }
   }
   bool is_model_import_source(const fs::path &source) {
