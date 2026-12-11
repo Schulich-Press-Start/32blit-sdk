@@ -593,9 +593,16 @@ void vertex_colors_blend_on_smooth_and_average_on_flat() {
     CHECK(red5(middle) > red5(left) && red5(middle) < red5(right));
     CHECK(blue5(middle) > blue5(right) && blue5(middle) < blue5(left));
     CHECK(std::abs(int(red5(middle)) - int(blue5(middle))) <= 1);
-    for(int x = first; x < last; ++x) {
-        CHECK(red5(at(smooth, x)) <= red5(at(smooth, x + 1)));
-        CHECK(blue5(at(smooth, x)) >= blue5(at(smooth, x + 1)));
+    // Ordered dithering may step a channel back by one level between neighbours, depending on where the
+    // gradient lands on the pattern at each render size. A real blend still rises overall and never
+    // falls more than one level below its best so far.
+    CHECK(red5(right) > red5(left) + 10 && blue5(left) > blue5(right) + 10);
+    int most_red = red5(left), least_blue = blue5(left);
+    for(int x = first + 1; x <= last; ++x) {
+        const int red = red5(at(smooth, x)), blue = blue5(at(smooth, x));
+        CHECK(red >= most_red - 1 && blue <= least_blue + 1);
+        most_red = std::max(most_red, red);
+        least_blue = std::min(least_blue, blue);
     }
 
     // Flat paths use each face's corner average: (170,0,85) for face 0,1,2 and (85,0,170) for face 0,2,3.
