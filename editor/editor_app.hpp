@@ -1,0 +1,311 @@
+#pragma once
+
+#ifndef __EMSCRIPTEN__
+#include "bridge_client.hpp"
+#include "three_d_preview.hpp"
+#include "tiled_import.hpp"
+#endif
+#include "appearance.hpp"
+#include "asset_path_ui.hpp"
+#include "collision_categories_dialog.hpp"
+#include "document_commands.hpp"
+#include "documents.hpp"
+#include "project.hpp"
+#include "scene_preview.hpp"
+#include "sprite_assets.hpp"
+#include "tileset_assets.hpp"
+#include "workspace.hpp"
+
+#include <SDL.h>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+#include <imgui.h>
+#include <nlohmann/json.hpp>
+
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace editor {
+  /// @brief The editor window's contents: the open project, its documents and panels, and the connection to a
+  /// running game. main.cpp owns the window and the frame loop; the member functions are split by area across
+  /// the editor_*.cpp files.
+  class Editor {
+  public:
+    /// @brief Opens a project, or starts without one.
+    /// @param address Bridge address of a running game to attach to, or null. Desktop only.
+    /// @param project Project folder, or null for none.
+    /// @param renderer Renderer for textures.
+    /// @param viewport_size The session's 3D viewport resolution, 0x0 for Auto (see ThreeDPreviewContext).
+    Editor(const char *address, const char *project, SDL_Renderer *renderer, sdk::RenderProfile3D viewport_size = {});
+#ifndef __EMSCRIPTEN__
+    /// @brief The layout saved in the project's .editor-layout.json: panels and open tabs.
+    /// @return The layout document.
+    nlohmann::json layout_json() const;
+    /// @brief Reopens the saved layout; keeps the default layout when the file is missing or invalid.
+    void restore_layout();
+    /// @brief Saves the layout when it changed; checks at most once a second.
+    void persist_layout();
+#endif
+
+    /// @brief A running Input panel capture takes the next key or controller button before ImGui sees it.
+    /// @param event SDL event.
+    /// @return True when the capture took it.
+    bool capture_input(const SDL_Event &event) { return documents_.capture_event(event); }
+
+    /// @brief Reports unsaved edits in any document.
+    /// @return True when Save All has work.
+    bool has_unsaved_files() const { return commands_.unsaved(); }
+
+#ifdef __EMSCRIPTEN__
+    /// @brief The open project's folder.
+    /// @return Folder in the browser file system; empty without a project.
+    const std::filesystem::path &project_root() const { return project_.root(); }
+#else
+    /// @brief Redraw continuously only while something on screen moves on its own; input redraws for a second anyway.
+    /// @return True while the window must redraw without input.
+    bool animate_preview() const {
+      const auto *scene = scene_context();
+      return (scene && scene->animating()) ||
+             (workspace_.is_open(Workspace::SpritesPanel) && sprites_.playing()) ||
+             (workspace_.is_open(Workspace::VfxPanel) && documents_.vfx_playing());
+    }
+    /// @brief Reports whether a process, bridge request or import needs its output read.
+    /// @return True while the frame loop must poll.
+    bool needs_poll() const {
+      return busy_ || project_.active() || tiled_import_.active();
+    }
+#endif
+#ifdef _WIN32
+    /// @brief Takes, once, a File > Open Project request.
+    /// @return True when the user asked to open a project.
+    bool take_open_project_request() { return std::exchange(open_project_requested_, false); }
+    /// @brief Takes, once, a File > New Project request.
+    /// @return The new project folder to create.
+    std::optional<std::filesystem::path> take_new_project_request() { return std::exchange(new_project_request_, std::nullopt); }
+#endif
+
+    /// @brief Reloads every scene view's map and the 3D previews on next use, after files or the renderer changed.
+    /// @param device_reset True when the renderer lost its textures.
+    void invalidate_maps(bool device_reset = false);
+
+#ifndef __EMSCRIPTEN__
+    /// @brief Reads bridge replies, project processes and Tiled imports, and reconnects a launched game.
+    void tick();
+    /// @brief Time the 3D previews spent in the last frame.
+    /// @return Raster and upload times.
+    ThreeDFrameTiming frame_timing() const noexcept { return three_d_.frame_timing(); }
+    /// @brief The session's 3D viewport resolution.
+    /// @return 0x0 for Auto.
+    sdk::RenderProfile3D viewport_size() const noexcept { return three_d_.viewport_size(); }
+#endif
+
+    /// @brief Draws the menu bar, the panels and the dialogs for one frame.
+    /// @param appearance UI appearance, for the View menu.
+    /// @return False when the user chose File > Exit.
+    bool draw(Appearance &appearance);
+
+  private:
+    using PanelId = Workspace::PanelId;
+
+    ScenePreview *scene_context() const {
+      return workspace_.is_open(Workspace::SceneViewportPanel) ? active_scene_ : nullptr;
+    }
+
+#ifndef __EMSCRIPTEN__
+    struct EntityRow {
+      int index;
+      std::string name, label;
+      std::vector<std::string> components;
+    };
+
+    struct Field {
+      std::string name, type, value, draft;
+
+      bool editable() const {
+        return type == "bool" || type == "int32" || type == "uint32" || type == "float" ||
+               type == "string" || type == "path";
+      }
+    };
+#endif
+
+    // Panels and file routing (editor_app.cpp).
+    void draw_panel(PanelId index);
+    void open_scene(std::string path);
+    void route_file_request();
+
+    // Commands for Save, Revert, Undo and Redo (editor_commands.cpp).
+    void add_document_commands();
+    ScenePreview *file_target(bool &map) const;
+    class SceneCommands;
+    class DocumentPanelCommands;
+    void save_all_files() { commands_.save_all(); }
+
+    // Scene, tilemap and mesh tabs and the new viewport file dialog (editor_scene_tabs.cpp).
+    bool loses_map(const ScenePreview &view) const;
+    void create_viewport_asset(const std::filesystem::path &dest);
+    void request_viewport_asset();
+    void draw_new_asset(bool add);
+    void draw_scenes();
+#ifndef __EMSCRIPTEN__
+    void draw_meshes();
+#endif
+
+    // Menu bar, shortcuts and their dialogs (editor_menus.cpp).
+    bool draw_header(Appearance &appearance);
+
+#ifndef __EMSCRIPTEN__
+    // Project-wide key rename and its history (editor_project_rename.cpp).
+    struct RenameView {
+      std::shared_ptr<ScenePreview> view;
+      std::shared_ptr<ScenePreview::RenameState> parked;
+      std::pair<uint64_t, uint64_t> boundary;
+    };
+    struct ProjectRename {
+      std::shared_ptr<ScenePreview> owner;
+      SceneRenameTarget target;
+      std::string replacement;
+      std::vector<SceneRenameFile> files;
+      std::vector<RenameView> views;
+    };
+    std::vector<std::shared_ptr<ScenePreview>> retained_scenes() const;
+    std::shared_ptr<ScenePreview> retained_scene(const std::string &path) const;
+    bool rename_affects(const ScenePreview &view, const std::vector<SceneRenameFile> &files) const;
+    bool can_project_history(bool redo) const;
+    void apply_project_rename();
+    void project_rename_history(bool redo);
+    void draw_project_rename();
+
+    // Import Tiled map dialog (editor_project_dialogs.cpp).
+    void draw_import_tiled();
+
+    // Launching and attaching to the game, the Live and Tools panels and the console (editor_game.cpp).
+    void draw_live();
+    void draw_tools();
+    void draw_attach_dialog(bool show_attach);
+    const std::string &preview_scene_path() const;
+    void start_game(Project::Launch mode);
+    void submit(Request request);
+    void connect() { connect(address_); }
+    void connect(const std::string &address);
+    void clear_selection();
+    void disconnected();
+    void get_component();
+    void update_entities(const nlohmann::json &list);
+    void update_fields(const nlohmann::json &values);
+    void receive(Reply &reply);
+    void select_entity(int index);
+    void draw_entity_picker();
+    void apply_field(const EntityRow &row, const Field &field);
+    void draw_component_fields(const EntityRow &row);
+    void draw_console();
+#endif
+
+    SDL_Renderer *renderer_;
+    Project project_;
+    Documents documents_;
+    TilesetAssets tilesets_;
+    SpriteAssets sprites_;
+    MapDocuments maps_;
+#ifndef __EMSCRIPTEN__
+    ThreeDPreviewContext three_d_;
+    TiledImport tiled_import_;
+    bool show_tiled_import_=false;
+    std::string tiled_sdk_=BLIT_EDITOR_SOURCE_SDK,tiled_python_="python";
+    std::string tiled_rasterizer_;
+    bool tiled_fonts_=false;
+    NewFileDialog tiled_dialog_{"Import Tiled map", "maps", "level", ".tmj", "Convert and open native scene",
+                                NewFileDialog::Target::ExistingFile};
+    std::vector<std::string> mesh_tabs_;
+    std::string active_mesh_, mesh_notice_;
+    // One-shot tab selection for a newly opened or restored mesh. Setting SetSelected every frame would undo the
+    // user's tab clicks.
+    std::string select_mesh_;
+#endif
+    std::vector<std::shared_ptr<ScenePreview>> scenes_;
+#ifndef __EMSCRIPTEN__
+    std::vector<ProjectRename> rename_undo_, rename_redo_;
+    std::shared_ptr<ScenePreview> rename_owner_;
+    SceneRenameTarget rename_target_;
+    std::string rename_replacement_, rename_error_, rename_history_error_;
+#endif
+    std::string render_settings_error_;
+    CollisionCategoriesDialog collision_categories_dialog_;
+    int render_fps_draft_ = 60;
+    bool motion_interpolation_draft_ = false;
+    ScenePreview *active_scene_ = nullptr, *pending_close_ = nullptr;
+    DocumentCommandTable<Workspace::PanelCount> commands_{std::make_unique<NoDocumentCommands>("Scene")};
+    std::function<void()> revert_;
+    std::string revert_path_;
+    const char *revert_note_ = nullptr;
+    std::string close_error_;
+    int new_viewport_kind_=-1;
+    bool focus_scene_ = false;
+    bool new_map_ = false;
+    bool new_scene_3d_ = false;
+    int new_cells_[2] = {32, 24};
+    std::string new_tileset_;
+    NewFileDialog new_viewport_{"Create viewport file", "scenes", "level", ".scene"};
+    std::vector<std::string> new_tilesets_;
+    Workspace workspace_;
+    ImGuiKey frame_key_ = ImGuiKey_F, pan_key_ = ImGuiMod_Shift;
+#ifndef __EMSCRIPTEN__
+    Uint64 layout_checked_ = 0;
+    std::string layout_saved_;
+#endif
+#ifdef _WIN32
+    bool open_project_requested_ = false;
+    NewFileDialog new_project_{"New Project", "", "my-game", "", "Create", NewFileDialog::Target::NewFolder};
+    std::optional<std::filesystem::path> new_project_request_;
+#endif
+#ifndef __EMSCRIPTEN__
+    int tool_ = 0;
+    bool auto_connect_ = false;
+    Uint64 next_connect_ = 0;
+    BridgeClient client_;
+    bool busy_ = false, connected_ = false, has_world_ = false, loaded_ = false, paused_ = false;
+    std::string address_ = "127.0.0.1:8765";
+    std::string attach_address_;
+    std::string title_, feedback_, command_, sent_command_, component_, applied_path_;
+    std::optional<std::string> renamed_to_;
+    std::vector<EntityRow> entities_;
+    nlohmann::json schemas_;
+    int selected_ = -1;
+    std::vector<Field> fields_;
+#endif
+  };
+
+#ifdef _WIN32
+  /// @brief Checks a new project name, which becomes the project folder and CMake project name.
+  /// @param name Project name.
+  /// @throws std::runtime_error When the name is empty, too long or has characters other than letters, digits, spaces,
+  ///   hyphens and underscores.
+  void check_project_name(const std::string &name);
+  /// @brief The user's Documents folder.
+  /// @return The folder; empty when Windows does not report one.
+  std::filesystem::path documents_folder();
+  /// @brief Shows the Windows folder picker.
+  /// @param owner Window that owns the picker.
+  /// @param creating True to choose where a new project goes, false to open an existing project.
+  /// @return The chosen folder; empty when the user cancelled.
+  /// @throws std::runtime_error When the picker fails.
+  std::filesystem::path pick_project_folder(HWND owner, bool creating);
+  /// @brief Creates a project folder from the scene starter.
+  /// @param parent Folder to create the project in.
+  /// @param name Project name; see check_project_name().
+  /// @param editor_dir Folder of the editor executable, which holds a packaged SceneStarter.
+  /// @param sdk_dir SDK checkout, whose templates/scene-game is used without a packaged starter.
+  /// @return The new project folder.
+  /// @throws std::runtime_error When the name is invalid, the starter is missing or the folder exists.
+  std::filesystem::path create_native_project(const std::filesystem::path &parent, const std::string &name,
+                                             const std::filesystem::path &editor_dir, const std::filesystem::path &sdk_dir);
+#endif
+}

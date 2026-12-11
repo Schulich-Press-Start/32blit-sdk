@@ -92,6 +92,10 @@ set(editor_imgui_sources
 
 add_executable(${editor_target}
   main.cpp
+  editor_app.cpp
+  editor_commands.cpp
+  editor_menus.cpp
+  editor_scene_tabs.cpp
   workspace.cpp
   appearance.cpp
   project.cpp
@@ -100,6 +104,13 @@ add_executable(${editor_target}
   ui_preview.cpp
   scene_canvas.cpp
   scene_preview.cpp
+  scene_assets.cpp
+  scene_field_widgets.cpp
+  scene_inspector.cpp
+  scene_map_layers.cpp
+  scene_map_paint.cpp
+  scene_objects.cpp
+  scene_viewport.cpp
   preview_image.cpp
   tile_preview.cpp
   tileset_assets.cpp
@@ -143,6 +154,7 @@ else()
   target_compile_definitions(${editor_target} PRIVATE "BLIT_EDITOR_SOURCE_SDK=\"${editor_source_sdk}\"")
   target_link_libraries(${editor_target} PRIVATE BlitUiScreen)
   target_sources(${editor_target} PRIVATE bridge_client.cpp process.cpp scene_rename.cpp)
+  target_sources(${editor_target} PRIVATE editor_game.cpp editor_layout.cpp editor_project_dialogs.cpp editor_project_rename.cpp)
   target_sources(${editor_target} PRIVATE sdk_api.cpp three_d_preview.cpp three_d_documents.cpp project_references.cpp three_d_grid.cpp three_d_rotation.cpp three_d_game_frame.cpp)
   target_sources(${editor_target} PRIVATE three_d_transform.cpp)
   target_link_libraries(${editor_target} PRIVATE EditorPreview3D BlitModelImport)

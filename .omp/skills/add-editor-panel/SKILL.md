@@ -32,8 +32,8 @@ description: Add or rework an editor panel, tab, dialog or document type in the 
    - typing inside a box is not an undo step until it commits (Enter or focus loss).
 4. **Wire the panel in:**
    - add a `Workspace::PanelId`, and return true from `Workspace::edits_files` if it edits files;
-   - add a case to the panel draw switch in `main.cpp`, and open it with `workspace_.show(id, true)`;
-   - register its `DocumentCommands` once in the `Editor` constructor in `main.cpp`: `commands_.add({Workspace::YourPanel}, std::make_unique<...>(...))`. The File and Edit menus, their shortcuts, Save All and `has_unsaved_files()` then dispatch to it. A panel of one-file tabs with the `SpriteAssets` API can use `TabbedAssetCommands<T>`.
+   - add a case to the panel draw switch in `Editor::draw_panel` (`editor_app.cpp`), and open it with `workspace_.show(id, true)`;
+   - register its `DocumentCommands` once in `Editor::add_document_commands` (`editor_commands.cpp`), which the `Editor` constructor calls: `commands_.add({Workspace::YourPanel}, std::make_unique<...>(...))`. The File and Edit menus, their shortcuts, Save All and `has_unsaved_files()` then dispatch to it. A panel of one-file tabs with the `SpriteAssets` API can use `TabbedAssetCommands<T>`.
 
    If the panel is a `Documents` kind (text, UI, audio, VFX, input), add a `Documents::Panel` value instead, map it in `DocumentPanelCommands::panel()` and add its panel ID to that registration.
 5. **Test:**

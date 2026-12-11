@@ -43,7 +43,7 @@ If nothing fits, extend the shared helper: add an option, then update all its ca
 | A document tab with a close button | `begin_tab(label, &open, flags)`; give the label a `###path` ID | `tabs.hpp` | none |
 | The "Close unsaved file?" prompt when a dirty tab's close button is clicked | `unsaved_close_prompt(path, error, save)`, called each frame until it returns `CloseChoice::Close` or `Keep` | `tabs.hpp` | `Editor.UnsavedClosePrompt` |
 | The "+" at the end of a tab bar, and the empty-panel "+" | `trailing_add_tab_button(tooltip)`; open a `NewFileDialog` from it | `toolbar.hpp` | none |
-| A new dockable panel | Add a `Workspace::PanelId`, set `Workspace::edits_files`, draw it in `main.cpp`'s panel switch, open it with `workspace_.show(id, true)` | `workspace.hpp/.cpp`, `main.cpp` | `Editor.Workspace` |
+| A new dockable panel | Add a `Workspace::PanelId`, set `Workspace::edits_files`, draw it in `Editor::draw_panel`'s switch (`editor_app.cpp`), open it with `workspace_.show(id, true)` | `workspace.hpp/.cpp`, `editor_app.cpp` | `Editor.Workspace` |
 | The saved per-project layout | `Workspace::to_json` / `apply_json` (all-or-nothing restore) | `workspace.cpp` | `Editor.Workspace` |
 
 ## Files and paths
@@ -69,8 +69,8 @@ Every editor document follows one contract. Don't invent a staged "Apply" flow: 
 - **One commit, one undo step.** A value commits on Enter, focus loss, drag release or click. Typing inside a box is native text undo; Ctrl+Z is suppressed while `io.WantTextInput`.
 - **Push history through `push_history(stack, entry)`** (`edit_history.hpp`, `history_limit` = 20), and clear the redo stack on a new edit.
 - **Scene edits go through `ScenePreview::edit(operation)`** (`scene_preview.hpp`). It snapshots, runs the operation, pushes undo on success, and restores the snapshot on failure. Map paint uses `map_history`.
-- **Every document type implements `DocumentCommands`** (`document_commands.hpp`): `dirty()`, `save()`, `can_history(redo)`, `history(redo)`, `can_revert()`/`revert()`, and `unsaved()`/`save_all()` for Save All. A panel of one-file tabs with the `SpriteAssets` API uses `TabbedAssetCommands<T>`; `main.cpp` has `DocumentPanelCommands` and `SceneCommands`. Test: `Editor.DocumentCommands`.
-- **Save/Revert/Undo/Redo act on `Workspace::edit_panel()`** through `commands_.active(panel)`. Register a new document type once, in the `Editor` constructor: `commands_.add({panels...}, std::make_unique<...>(...))`. Save All and `has_unsaved_files()` then include it, in registration order.
+- **Every document type implements `DocumentCommands`** (`document_commands.hpp`): `dirty()`, `save()`, `can_history(redo)`, `history(redo)`, `can_revert()`/`revert()`, and `unsaved()`/`save_all()` for Save All. A panel of one-file tabs with the `SpriteAssets` API uses `TabbedAssetCommands<T>`; `editor_commands.cpp` has `DocumentPanelCommands` and `SceneCommands`. Test: `Editor.DocumentCommands`.
+- **Save/Revert/Undo/Redo act on `Workspace::edit_panel()`** through `commands_.active(panel)`. Register a new document type once, in `Editor::add_document_commands` (`editor_commands.cpp`, called from the `Editor` constructor): `commands_.add({panels...}, std::make_unique<...>(...))`. Save All and `has_unsaved_files()` then include it, in registration order.
 - **Inspector component edits use `ComponentDraft<T>` and `component_fields`** (`component_draft.hpp`), test `Editor.ComponentDraft`. They apply immediately as one undo step (`998a9c81`).
 
 ## Canvases and previews
