@@ -1,6 +1,7 @@
 #pragma once
 
 #include <imgui_internal.h>
+#include <string>
 
 namespace editor {
   /// @brief ImGui::BeginTabItem() whose hovered close button is painted over the tab's text.
@@ -33,5 +34,42 @@ namespace editor {
     draw->AddLine({x-d, y+d}, {x+d, y-d}, foreground);
     draw->PopClipRect();
     return selected;
+  }
+
+  /// @brief What the user chose in an unsaved_close_prompt().
+  enum class CloseChoice {
+    /// The prompt is still open.
+    Waiting,
+    /// Saved or discarded: close the tab now.
+    Close,
+    /// Cancelled: keep the tab open.
+    Keep,
+  };
+
+  /// @brief Draws the "Close unsaved file?" prompt for a tab whose close button was clicked while it had unsaved edits.
+  ///
+  /// Call it every frame until it returns something other than CloseChoice::Waiting. "Save and Close" closes only when
+  /// `save` succeeds; otherwise the prompt stays open and shows `error`.
+  /// @tparam Save Callable `bool()` that saves the tab and reports success.
+  /// @param path Project-relative path of the tab, shown in the prompt.
+  /// @param error The tab's save error, shown while the prompt stays open; empty when none.
+  /// @param save Saves the tab.
+  /// @return The user's choice this frame.
+  template<class Save> CloseChoice unsaved_close_prompt(const std::string &path, const std::string &error, Save &&save) {
+    constexpr auto title = "Close unsaved file?";
+    if(!ImGui::IsPopupOpen(title)) ImGui::OpenPopup(title);
+    auto choice = CloseChoice::Waiting;
+    if(ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+      ImGui::TextWrapped("Save changes to %s before closing?", path.c_str());
+      if(ImGui::Button("Save and Close") && save()) choice = CloseChoice::Close;
+      ImGui::SameLine();
+      if(ImGui::Button("Discard and Close")) choice = CloseChoice::Close;
+      ImGui::SameLine();
+      if(ImGui::Button("Cancel")) choice = CloseChoice::Keep;
+      if(choice != CloseChoice::Waiting) ImGui::CloseCurrentPopup();
+      else if(!error.empty()) ImGui::TextWrapped("%s", error.c_str());
+      ImGui::EndPopup();
+    }
+    return choice;
   }
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "asset_path_ui.hpp"
 #include "preview_image.hpp"
 #include "tile_tools.hpp"
 #include "split_pane.hpp"
@@ -122,15 +123,16 @@ namespace editor {
     bool detect_terrain(Tab &tab);
     void draw_import();
     void choose_png(std::string path);
-    void import_png();
+    void import_png(const std::filesystem::path &output, const std::string &relative);
 
     SDL_Renderer *renderer_;
     std::filesystem::path root_;
     std::map<std::string, Tab> tabs_;
-    std::string active_tab_, pending_tab_, map_tileset_, map_tab_, error_, import_error_;
+    std::string active_tab_, pending_tab_, closing_tab_, map_tileset_, map_tab_, error_;
     bool refresh_pending_ = false;
     std::vector<std::string> project_pngs_;
-    std::string import_source_, import_descriptor_, import_image_;
+    std::string import_source_, import_image_;
+    NewFileDialog import_dialog_{"Import Tileset PNG", "assets/tileset", "tileset", ".tileset.json", "Import"};
     int import_tile_size_ = blit::default_tile_size;
   };
 }

@@ -41,6 +41,7 @@ If nothing fits, extend the shared helper: add an option, then update all its ca
 | I need… | Use | File | Test |
 |---|---|---|---|
 | A document tab with a close button | `begin_tab(label, &open, flags)`; give the label a `###path` ID | `tabs.hpp` | none |
+| The "Close unsaved file?" prompt when a dirty tab's close button is clicked | `unsaved_close_prompt(path, error, save)`, called each frame until it returns `CloseChoice::Close` or `Keep` | `tabs.hpp` | `Editor.UnsavedClosePrompt` |
 | The "+" at the end of a tab bar, and the empty-panel "+" | `trailing_add_tab_button(tooltip)`; open a `NewFileDialog` from it | `toolbar.hpp` | none |
 | A new dockable panel | Add a `Workspace::PanelId`, set `Workspace::edits_files`, draw it in `main.cpp`'s panel switch, open it with `workspace_.show(id, true)` | `workspace.hpp/.cpp`, `main.cpp` | `Editor.Workspace` |
 | The saved per-project layout | `Workspace::to_json` / `apply_json` (all-or-nothing restore) | `workspace.cpp` | `Editor.Workspace` |
@@ -50,6 +51,7 @@ If nothing fits, extend the shared helper: add an option, then update all its ca
 | I need… | Use | File | Test |
 |---|---|---|---|
 | A "create a new project file" dialog | `NewFileDialog{title, folder, stem, suffix}`: `request(root)`, then `draw(root, extra, create)` each frame | `asset_path_ui.hpp` | `Editor.AssetPathSuggestion` |
+| An import dialog that picks an existing project file, or a dialog that creates a folder outside the project | `NewFileDialog` with `Target::ExistingFile` (Import Tiled map) or `Target::NewFolder` (New Project); `close_on_create`, `busy`, `cancel` and the `draw(root, extra, create, footer)` overload keep a dialog open while background work reports | `asset_path_ui.hpp` | `Editor.AssetPathSuggestion` |
 | Centre and size any modal | `center_creation_popup()` before `BeginPopupModal` | `asset_path_ui.hpp` | none |
 | Name + folder inputs for one path | `input_asset_path` | `asset_path_ui.hpp` | `Editor.AssetPathSuggestion` |
 | A suggested free file name | `suggested_project_file_path`, `project_file_with_suffix`, `project_file_has_suffix`, `project_file_input_name` | `project_file_publication.hpp` | `Editor.AssetPathSuggestion` |
@@ -67,8 +69,8 @@ Every editor document follows one contract. Don't invent a staged "Apply" flow: 
 - **One commit, one undo step.** A value commits on Enter, focus loss, drag release or click. Typing inside a box is native text undo; Ctrl+Z is suppressed while `io.WantTextInput`.
 - **Push history through `push_history(stack, entry)`** (`edit_history.hpp`, `history_limit` = 20), and clear the redo stack on a new edit.
 - **Scene edits go through `ScenePreview::edit(operation)`** (`scene_preview.hpp`). It snapshots, runs the operation, pushes undo on success, and restores the snapshot on failure. Map paint uses `map_history`.
-- **Every document type exposes the same four calls:** `dirty()` (or `active_dirty()`), `can_history(redo)`, `history(redo)` and `save()`. The examples are `Documents`, `SpriteAssets`, `TilesetAssets`, `InputBindingsEditor` and `ScenePreview`.
-- **Save/Revert/Undo/Redo act on `Workspace::edit_panel()`.** Wire a new document type into the dispatch at `main.cpp` (search `const auto panel = workspace_.edit_panel();`) and into `has_unsaved_files()`. Missing it gives the wrong Edit-menu label, or Undo doing nothing.
+- **Every document type implements `DocumentCommands`** (`document_commands.hpp`): `dirty()`, `save()`, `can_history(redo)`, `history(redo)`, `can_revert()`/`revert()`, and `unsaved()`/`save_all()` for Save All. A panel of one-file tabs with the `SpriteAssets` API uses `TabbedAssetCommands<T>`; `main.cpp` has `DocumentPanelCommands` and `SceneCommands`. Test: `Editor.DocumentCommands`.
+- **Save/Revert/Undo/Redo act on `Workspace::edit_panel()`** through `commands_.active(panel)`. Register a new document type once, in the `Editor` constructor: `commands_.add({panels...}, std::make_unique<...>(...))`. Save All and `has_unsaved_files()` then include it, in registration order.
 - **Inspector component edits use `ComponentDraft<T>` and `component_fields`** (`component_draft.hpp`), test `Editor.ComponentDraft`. They apply immediately as one undo step (`998a9c81`).
 
 ## Canvases and previews
@@ -86,8 +88,7 @@ Every editor document follows one contract. Don't invent a staged "Apply" flow: 
 
 ## Known gaps (don't copy these patterns)
 
-- `sprite_assets.cpp` and `tileset_assets.cpp` call `ImGui::BeginTabItem` directly, and their create/import modals predate `NewFileDialog`. Follow the table, not those files.
-- The Save/Undo dispatch in `main.cpp` is a chain of ternaries; add your panel to every one of them, or better, replace the chain with one small edit-target interface in its own focused change.
+- None open: the sprite and tileset tabs use `begin_tab`, every create and import dialog uses `NewFileDialog`, and the Save/Undo dispatch goes through `DocumentCommands`.
 
 ## Verify
 

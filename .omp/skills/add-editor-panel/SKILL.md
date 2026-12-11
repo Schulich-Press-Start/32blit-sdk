@@ -27,16 +27,15 @@ description: Add or rework an editor panel, tab, dialog or document type in the 
    `agent_check` warns when you use the raw ImGui call one of these replaces.
 3. **Undo and dirty, the one model:**
    - every committed change is one undo step, pushed with `push_history(undo_, entry)`, and clears `redo_`;
-   - expose `dirty()`, `can_history(bool redo)`, `history(bool redo)` and `save()`;
+   - expose `dirty()`, `can_history(bool redo)`, `history(bool redo)` and `save()`, and implement `DocumentCommands` (`document_commands.hpp`) for them;
    - never stage edits behind an Apply button;
    - typing inside a box is not an undo step until it commits (Enter or focus loss).
 4. **Wire the panel in:**
    - add a `Workspace::PanelId`, and return true from `Workspace::edits_files` if it edits files;
    - add a case to the panel draw switch in `main.cpp`, and open it with `workspace_.show(id, true)`;
-   - add it to the Save/Revert/Undo/Redo dispatch in `main.cpp` (search `const auto panel = workspace_.edit_panel();`). Every ternary there (`can_save`, `can_undo`, `can_redo`, `edit_path`, `edit_kind`) needs your type;
-   - add it to `has_unsaved_files()`.
+   - register its `DocumentCommands` once in the `Editor` constructor in `main.cpp`: `commands_.add({Workspace::YourPanel}, std::make_unique<...>(...))`. The File and Edit menus, their shortcuts, Save All and `has_unsaved_files()` then dispatch to it. A panel of one-file tabs with the `SpriteAssets` API can use `TabbedAssetCommands<T>`.
 
-   If the panel is a `Documents` kind (text, UI, audio, VFX, input), add a `Documents::Panel` value instead and follow how `Input` is handled.
+   If the panel is a `Documents` kind (text, UI, audio, VFX, input), add a `Documents::Panel` value instead, map it in `DocumentPanelCommands::panel()` and add its panel ID to that registration.
 5. **Test:**
    - one `editor_test(Name SOURCES tests/x_test.cpp ...)` in `editor/CMakeLists.txt`, written with `tests/check.hpp`, covering the document logic: edit, undo, redo, save round trip, and invalid input kept with an error;
    - ImGui interaction tests are possible: see `tests/numeric_field_test.cpp`.

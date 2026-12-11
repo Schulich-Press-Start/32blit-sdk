@@ -161,7 +161,7 @@ else()
       target_link_libraries(${target} PRIVATE ${arg_LIBS})
       add_test(NAME Editor.${name} COMMAND ${target})
     endfunction()
-    editor_test(AssetPathSuggestion SOURCES tests/asset_path_test.cpp)
+    editor_test(AssetPathSuggestion SOURCES tests/asset_path_test.cpp LIBS BlitWorld)
     editor_test(Transform3DInteraction
       SOURCES tests/three_d_transform_test.cpp three_d_transform.cpp three_d_rotation.cpp
         ../libs/world/three_d_components.cpp ${editor_imgui_sources}
@@ -192,6 +192,8 @@ else()
     editor_test(ColorPicker SOURCES tests/color_picker_test.cpp)
     editor_test(CanvasView SOURCES tests/canvas_view_test.cpp)
     editor_test(LogLevel SOURCES tests/log_level_test.cpp)
+    editor_test(DocumentCommands SOURCES tests/document_commands_test.cpp)
+    editor_test(UnsavedClosePrompt SOURCES tests/unsaved_close_prompt_test.cpp ${editor_imgui_sources})
     editor_test(InputBindings
       SOURCES tests/bindings_document_test.cpp bindings_document.cpp ../libs/world/input_bindings.cpp ../libs/world/input_names_sdl.cpp
       LIBS ${editor_sdl} nlohmann_json::nlohmann_json)
@@ -206,7 +208,7 @@ endif()
 if(WIN32)
   enable_language(RC)
   target_sources(32blit-editor PRIVATE editor.rc)
-  target_link_libraries(32blit-editor PRIVATE ws2_32 comdlg32 ole32 uuid dwmapi)
+  target_link_libraries(32blit-editor PRIVATE ws2_32 comdlg32 ole32 shell32 uuid dwmapi)
   get_target_property(editor_sdl_type ${editor_sdl} TYPE)
   if(editor_sdl_type STREQUAL "SHARED_LIBRARY")
     add_custom_command(TARGET 32blit-editor POST_BUILD

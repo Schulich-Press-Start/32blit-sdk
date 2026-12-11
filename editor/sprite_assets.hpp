@@ -1,5 +1,6 @@
 #pragma once
 
+#include "asset_path_ui.hpp"
 #include "preview_image.hpp"
 #include "sprite_clips.hpp"
 #include "frame_timing_controls.hpp"
@@ -108,7 +109,7 @@ namespace editor {
     bool save_tab(const std::string &path, Tab &tab);
     void draw_vfx_binding(const std::string &path, Tab &tab, const BindVfx &bind_vfx);
     void suggest_draft(std::string image);
-    void create();
+    void create(const std::filesystem::path &file, const std::string &relative);
     void draw_tab(Tab &tab, const std::function<std::vector<std::string>()> &list_pngs);
     void draw_atlas(Tab &tab);
     void draw_clip(Tab &tab);
@@ -118,7 +119,8 @@ namespace editor {
     SDL_Renderer *renderer_;
     std::filesystem::path root_;
     std::map<std::string, Tab> tabs_;
-    std::string active_tab_, pending_tab_, error_, new_path_, new_image_, new_error_;
+    std::string active_tab_, pending_tab_, closing_tab_, error_, new_image_;
+    NewFileDialog new_sprite_{"New sprite descriptor", "assets/sprite", "sprite", ".sprite.json", "Create draft"};
     std::string vfx_request_, new_vfx_path_;
     std::vector<std::string> pngs_;
     bool new_external_ = false;

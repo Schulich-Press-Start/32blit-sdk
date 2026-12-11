@@ -4,6 +4,7 @@
 #include "frame_timing_controls.hpp"
 #include "windows_png_picker.hpp"
 
+#include "tabs.hpp"
 #include "toolbar.hpp"
 #include "numeric_field.hpp"
 #include <imgui.h>
@@ -318,12 +319,11 @@ namespace editor {
     if(!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
     if(ImGui::BeginTabBar("Tileset assets", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
       if(trailing_add_tab_button("Import a tileset from PNG")) {
-        import_source_ = import_descriptor_ = import_image_ = {};
+        import_source_ = import_image_ = {};
         import_tile_size_ = blit::default_tile_size;
-        import_error_.clear();
         project_pngs_ = list_pngs();
+        import_dialog_.request(root_);
         if(project_pngs_.size() == 1) choose_png(project_pngs_.front());
-        ImGui::OpenPopup("Import Tileset PNG");
       }
       draw_import();
       const auto requested = std::move(pending_tab_);
@@ -332,11 +332,12 @@ namespace editor {
         auto &[path, tab] = *it;
         bool keep = true;
         ImGuiTabItemFlags flags = path == requested ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-        if(tab.dirty || tab.timing_pending()) flags |= ImGuiTabItemFlags_UnsavedDocument;
-        // Save or discard intentionally before closing a dirty document.
+        const bool unsaved = tab.dirty || tab.timing_pending();
+        if(unsaved) flags |= ImGuiTabItemFlags_UnsavedDocument;
         ImGui::PushID(path.c_str());
         const auto filename = path.c_str() + (path.find_last_of('/') + 1);
-        if(ImGui::BeginTabItem(filename,tab.dirty || tab.timing_pending() || path==map_tab_?nullptr:&keep,flags)) {
+        // The tileset of the map in the viewport stays open while the map paints with it.
+        if(begin_tab(filename, path == map_tab_ ? nullptr : &keep, flags)) {
           ImGui::SetItemTooltip("%s", path.c_str());
           active_tab_ = path;
           if(tab.timing_pending()) {
@@ -362,6 +363,11 @@ namespace editor {
           ImGui::EndTabItem();
         }
         ImGui::PopID();
+        // Closing a tab with unsaved edits asks first.
+        if(!keep && unsaved) {
+          closing_tab_ = path;
+          keep = true;
+        }
         if(keep) ++it;
         else {
           if(active_tab_ == path) active_tab_.clear();
@@ -369,6 +375,19 @@ namespace editor {
         }
       }
       ImGui::EndTabBar();
+    }
+    if(const auto closing = tabs_.find(closing_tab_); closing != tabs_.end()) {
+      auto &[path, tab] = *closing;
+      const auto choice = unsaved_close_prompt(path, tab.error, [&] {
+        save(path, tab);
+        return !tab.dirty && !tab.timing_pending();
+      });
+      if(choice != CloseChoice::Waiting) closing_tab_.clear();
+      if(choice == CloseChoice::Close) {
+        if(active_tab_ == path) active_tab_.clear();
+        if(pending_tab_ == path) pending_tab_.clear();
+        tabs_.erase(closing);
+      }
     }
     if(tabs_.empty()) wrapped_hint("No tileset open. Use + above to import one, or open a tileset from Project Files.");
     if(refresh_pending_ && refresh_files) {
@@ -1041,64 +1060,47 @@ namespace editor {
 
   void TilesetAssets::choose_png(std::string path) {
     const auto source = fs::u8path(path);
-    const auto descriptor = suggested_project_file_path(root_, fs::path("assets/tileset"), source.stem().u8string(), descriptor_suffix);
+    const auto descriptor = suggested_project_file_path(root_, import_dialog_.folder, source.stem().u8string(), descriptor_suffix);
     import_source_ = std::move(path);
-    import_descriptor_ = project_file_input_name(descriptor, descriptor_suffix);
+    import_dialog_.path = project_file_input_name(descriptor, descriptor_suffix);
     import_image_.clear();
     if(source.is_absolute())
       import_image_ = suggested_project_file_path(root_, descriptor.parent_path(), source.stem().u8string(), source.extension().u8string()).generic_u8string();
-    import_error_.clear();
+    import_dialog_.error.clear();
   }
 
   void TilesetAssets::draw_import() {
-    if(ImGui::IsPopupOpen("Import Tileset PNG")) center_creation_popup();
-    if(!ImGui::BeginPopupModal("Import Tileset PNG", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    if(ImGui::BeginCombo("Project PNG", import_source_.empty() ? "Choose an image" : import_source_.c_str())) {
-      if(project_pngs_.empty()) ImGui::TextDisabled("No PNGs in this project.");
-      for(const auto &path : project_pngs_)
-        if(ImGui::Selectable(path.c_str(), path == import_source_)) choose_png(path);
-      ImGui::EndCombo();
-    }
+    import_dialog_.draw(root_, [&] {
+      if(ImGui::BeginCombo("Project PNG", import_source_.empty() ? "Choose an image" : import_source_.c_str())) {
+        if(project_pngs_.empty()) ImGui::TextDisabled("No PNGs in this project.");
+        for(const auto &path : project_pngs_)
+          if(ImGui::Selectable(path.c_str(), path == import_source_)) choose_png(path);
+        ImGui::EndCombo();
+      }
 #ifdef _WIN32
-    if(ImGui::Button("Browse for PNG...")) {
-      try {
-        if(auto source = browse_png(root_); !source.empty()) choose_png(std::move(source));
-      } catch(const std::exception &error) { import_error_ = error.what(); }
-    }
+      if(ImGui::Button("Browse for PNG...")) {
+        try {
+          if(auto source = browse_png(root_); !source.empty()) choose_png(std::move(source));
+        } catch(const std::exception &error) { import_dialog_.error = error.what(); }
+      }
 #elif !defined(__EMSCRIPTEN__)
-    if(ImGui::InputText("External PNG path (optional)", &import_source_)) choose_png(import_source_);
+      if(ImGui::InputText("External PNG path (optional)", &import_source_)) choose_png(import_source_);
 #endif
-    input_asset_path("Name and path", import_descriptor_, ImGui::IsWindowAppearing() && !import_descriptor_.empty());
-    ImGui::SetItemTooltip("Project-relative folder and name. .tileset.json is added automatically.");
-    ImGui::TextUnformatted("Tile size (px)");ImGui::SameLine();
-    numeric_edit<int>("##Import tile size",sdk::FieldType::Int32,import_tile_size_,import_tile_size_,-1.0f,1.0f,1);
-    if(fs::u8path(import_source_).is_absolute())
-      ImGui::InputTextWithHint("Project PNG copy path", "Defaults to beside the tileset", &import_image_);
-    ImGui::BeginDisabled(import_source_.empty() || import_descriptor_.empty());
-    if(ImGui::Button("Import")) {
-      try {
-        import_png();
-        ImGui::CloseCurrentPopup();
-      } catch(const std::exception &error) { import_error_ = error.what(); }
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-    if(!import_error_.empty()) ImGui::TextWrapped("%s", import_error_.c_str());
-    ImGui::EndPopup();
+      ImGui::TextUnformatted("Tile size (px)");ImGui::SameLine();
+      numeric_edit<int>("##Import tile size",sdk::FieldType::Int32,import_tile_size_,import_tile_size_,-1.0f,1.0f,1);
+      if(fs::u8path(import_source_).is_absolute())
+        ImGui::InputTextWithHint("Project PNG copy path", "Defaults to beside the tileset", &import_image_);
+      return !import_source_.empty();
+    }, [&](const fs::path &output, const std::string &relative) { import_png(output, relative); });
   }
 
-  void TilesetAssets::import_png() {
-    if(root_.empty()) throw std::runtime_error("Open a project before importing a tileset.");
-    const auto name = descriptor_path(project_file_with_suffix(fs::u8path(import_descriptor_), descriptor_suffix).generic_u8string());
+  void TilesetAssets::import_png(const fs::path &output, const std::string &relative) {
+    const auto name = descriptor_path(relative);
     if(const auto tab = tabs_.find(name); tab != tabs_.end() && tab->second.dirty)
       throw std::runtime_error("This descriptor has unsaved edits in an open tab.");
     const auto descriptor = fs::u8path(name);
-    if(descriptor.parent_path() == "assets/tileset") ensure_asset_folder(root_, descriptor.parent_path());
-    const auto output = project_path(root_, descriptor);
     if(fs::symlink_status(output).type() != fs::file_type::not_found)
       throw std::runtime_error("Tileset descriptor already exists.");
-    if(!fs::is_directory(output.parent_path())) throw std::runtime_error("The descriptor folder must already exist.");
     const auto source = fs::u8path(import_source_);
     const bool copy = source.is_absolute();
     if(!copy && !import_image_.empty()) throw std::runtime_error("A PNG copy path is only used with an absolute source path.");

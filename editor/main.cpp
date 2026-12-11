@@ -12,6 +12,7 @@
 #include "appearance.hpp"
 #include "asset_folders.hpp"
 #include "collision_categories_dialog.hpp"
+#include "document_commands.hpp"
 #include "project.hpp"
 #include "project_file_publication.hpp"
 #include "asset_path_ui.hpp"
@@ -31,6 +32,7 @@
 #define NOMINMAX
 #endif
 #include <SDL_syswm.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 #include <dwmapi.h>
 #endif
@@ -94,6 +96,30 @@ namespace editor {
       return "Bridge request";
     }
 #endif
+#ifdef _WIN32
+    // The name becomes the project folder and CMake project name. The 80-character cap keeps deep build paths under
+    // Windows' MAX_PATH, and Windows silently strips a trailing space or dot from folder names, so they are refused
+    // rather than producing a folder whose name differs from the project's.
+    void check_project_name(const std::string &name) {
+      if(name.empty() || name.size() > 80 || name.front() == ' ' || name.back() == ' ' || name.back() == '.' ||
+         !std::all_of(name.begin(), name.end(), [](unsigned char c) {
+           return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '_';
+         })) throw std::runtime_error("Use 1-80 letters, digits, spaces, hyphens or underscores for the project name.");
+    }
+
+    // The user's Documents folder, where New Project suggests a project when none is open.
+    fs::path documents_folder() {
+      PWSTR path = nullptr;
+      if(FAILED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &path))) {
+        CoTaskMemFree(path);
+        return {};
+      }
+      std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> name(path, CoTaskMemFree);
+      return fs::path(name.get());
+    }
+
+    fs::path pick_project_folder(HWND owner, bool creating);
+#endif
 
     class Editor {
     public:
@@ -105,6 +131,18 @@ namespace editor {
         , three_d_(renderer)
 #endif
         {
+        commands_.add({Workspace::DocumentPanel, Workspace::UiPanel, Workspace::AudioPanel, Workspace::InputPanel, Workspace::VfxPanel},
+                      std::make_unique<DocumentPanelCommands>(*this));
+        commands_.add({Workspace::SpritesPanel}, std::make_unique<TabbedAssetCommands<SpriteAssets>>(sprites_, "Sprite"));
+        commands_.add({Workspace::TilesetsPanel},
+                      std::make_unique<TabbedAssetCommands<TilesetAssets>>(tilesets_, "Tileset", [this] { invalidate_maps(); }));
+        commands_.add({Workspace::SceneViewportPanel, Workspace::LayersPanel, Workspace::EntitiesPanel, Workspace::PrefabsPanel},
+                      std::make_unique<SceneCommands>(*this));
+#ifndef __EMSCRIPTEN__
+        tiled_dialog_.width_em = 48.0f;
+        tiled_dialog_.cancel = "Close";
+        tiled_dialog_.close_on_create = false;
+#endif
         if(project_.loaded()) documents_.set_registry(project_.registry());
 #ifndef __EMSCRIPTEN__
         three_d_.set_viewport_size(viewport_size);
@@ -193,10 +231,7 @@ namespace editor {
       // A running Input panel capture takes the next key or controller button before ImGui sees it.
       bool capture_input(const SDL_Event &event) { return documents_.capture_event(event); }
 
-      bool has_unsaved_files() const {
-        return documents_.dirty() || tilesets_.dirty() || sprites_.dirty() ||
-          std::any_of(scenes_.begin(), scenes_.end(), [](const auto &scene) { return scene->dirty(); });
-      }
+      bool has_unsaved_files() const { return commands_.unsaved(); }
 
 #ifdef __EMSCRIPTEN__
       const fs::path &project_root() const { return project_.root(); }
@@ -214,7 +249,7 @@ namespace editor {
 #endif
 #ifdef _WIN32
       bool take_open_project_request() { return std::exchange(open_project_requested_, false); }
-      std::optional<std::string> take_new_project_request() { return std::exchange(new_project_request_, std::nullopt); }
+      std::optional<fs::path> take_new_project_request() { return std::exchange(new_project_request_, std::nullopt); }
 #endif
 
       void invalidate_maps([[maybe_unused]] bool device_reset = false) {
@@ -592,30 +627,23 @@ namespace editor {
 
 #ifndef __EMSCRIPTEN__
       void draw_import_tiled() {
-        if(show_tiled_import_) {ImGui::OpenPopup("Import Tiled map");show_tiled_import_=false;tiled_import_error_.clear();}
-        if(ImGui::IsPopupOpen("Import Tiled map")) center_creation_popup(48.0f);
-        if(!ImGui::BeginPopupModal("Import Tiled map",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
-        ImGui::TextWrapped("One-way host conversion to SDK-native assets. Copy the Tiled source and all external dependencies into this project first. Existing authored or modified outputs are never overwritten.");
-        ImGui::BeginDisabled(tiled_import_.active());
-        if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        ImGui::InputTextWithHint("Source","maps/level.tmj or maps/level.tmx",&tiled_source_);
-        ImGui::InputText("SDK folder",&tiled_sdk_);
-        ImGui::InputText("Python executable",&tiled_python_);
-        ImGui::InputTextWithHint("Tiled renderer (optional)","Discover tmxrasterizer from installed Tiled",&tiled_rasterizer_);
-        ImGui::TextWrapped("Only text/SVG assets require the host Tiled/Qt rasterizer. Text uses this host's installed fonts; substitution cannot be verified automatically. Original metadata is retained; the SDK / browser consume PNGs, not vector graphics.");
-        ImGui::Checkbox("I acknowledge local font resolution; I will inspect baked text",&tiled_fonts_);
-        if(ImGui::Button("Convert and open native scene")) {
-          try {tiled_import_error_.clear();tiled_import_.start(project_.root(),fs::u8path(tiled_sdk_),tiled_source_,tiled_python_,tiled_rasterizer_,tiled_fonts_);}
-          catch(const std::exception &error) {tiled_import_error_=error.what();}
-        }
-        ImGui::EndDisabled();
-        if(tiled_import_.active()) ImGui::TextDisabled("Converting... keep this editor open.");
-        if(!tiled_import_error_.empty()) ImGui::TextWrapped("%s",tiled_import_error_.c_str());
-        if(!tiled_import_.message().empty()) {ImGui::BeginChild("Converter diagnostics",ImVec2(0,ImGui::GetFontSize()*10),ImGuiChildFlags_Borders);ImGui::TextWrapped("%s",tiled_import_.message().c_str());ImGui::EndChild();}
-        ImGui::TextWrapped("Browser: open converted native assets using the project ZIP workflow. Raw Tiled conversion runs only on the host.");
-        ImGui::BeginDisabled(tiled_import_.active());
-        if(ImGui::Button("Close and inspect converted scene")) ImGui::CloseCurrentPopup();
-        ImGui::EndDisabled();ImGui::EndPopup();
+        if(std::exchange(show_tiled_import_, false)) tiled_dialog_.request(project_.root());
+        tiled_dialog_.busy = tiled_import_.active();
+        tiled_dialog_.draw(project_.root(), [this] {
+          ImGui::TextWrapped("One-way host conversion to SDK-native assets. Copy the Tiled source and all external dependencies into this project first. Existing authored or modified outputs are never overwritten.");
+          ImGui::InputText("SDK folder",&tiled_sdk_);
+          ImGui::InputText("Python executable",&tiled_python_);
+          ImGui::InputTextWithHint("Tiled renderer (optional)","Discover tmxrasterizer from installed Tiled",&tiled_rasterizer_);
+          ImGui::TextWrapped("Only text/SVG assets require the host Tiled/Qt rasterizer. Text uses this host's installed fonts; substitution cannot be verified automatically. Original metadata is retained; the SDK / browser consume PNGs, not vector graphics.");
+          ImGui::Checkbox("I acknowledge local font resolution; I will inspect baked text",&tiled_fonts_);
+          return true;
+        }, [this](const fs::path &, const std::string &source) {
+          tiled_import_.start(project_.root(),fs::u8path(tiled_sdk_),source,tiled_python_,tiled_rasterizer_,tiled_fonts_);
+        }, [this] {
+          if(tiled_import_.active()) ImGui::TextDisabled("Converting... keep this editor open.");
+          if(!tiled_import_.message().empty()) {ImGui::BeginChild("Converter diagnostics",ImVec2(0,ImGui::GetFontSize()*10),ImGuiChildFlags_Borders);ImGui::TextWrapped("%s",tiled_import_.message().c_str());ImGui::EndChild();}
+          ImGui::TextWrapped("Browser: open converted native assets using the project ZIP workflow. Raw Tiled conversion runs only on the host.");
+        });
       }
 
       void draw_meshes() {
@@ -691,20 +719,132 @@ namespace editor {
         }
       }
 
-      void save_all_files() {
-        documents_.save_all();
-        sprites_.save(true);
-        if(tilesets_.dirty()) {
-          tilesets_.save(true);
-          invalidate_maps();
+      // Save, Undo, Redo and Revert for the scene or map that the viewport, Layers, Entities or Prefabs panel edits. A
+      // viewport tab saves both of its files: the scene and the map it paints, whichever have unsaved edits.
+      class SceneCommands final : public DocumentCommands {
+      public:
+        explicit SceneCommands(Editor &editor) : editor_(editor) {}
+        bool available() const override {
+          bool map = false;
+          return editor_.file_target(map) != nullptr;
         }
-        for(auto it = scenes_.begin(); it != scenes_.end(); ++it) {
-          auto &view = **it;
-          view.save_file(project_, false);
-          if(view.dirty(true) && std::none_of(scenes_.begin(), it, [&](const auto &other) { return view.other_map_view(*other); }))
-            view.save_file(project_, true);
+        const char *kind() const override {
+          bool map;
+          target(map);
+          return map ? "Map" : "Scene";
         }
-      }
+        std::string path() const override {
+          bool map;
+          return target(map).file_path(map);
+        }
+        bool dirty() const override {
+          bool map;
+          const auto &scene = target(map);
+          return saves_scene(scene) || scene.dirty(true);
+        }
+        void save_label(std::string &label, std::string &paths) const override {
+          bool map;
+          const auto &scene = target(map);
+          const bool save_scene = saves_scene(scene), save_map = scene.dirty(true);
+          if(save_scene && save_map) {
+            const auto name = [](const std::string &path) { return fs::u8path(path).filename().u8string(); };
+            paths = scene.file_path(false) + '\n' + scene.file_path(true);
+            label = "Save Scene and Map (" + name(scene.file_path(false)) + ", " + name(scene.file_path(true)) + ')';
+            return;
+          }
+          const bool map_file = !save_scene && (save_map || map);
+          paths = scene.file_path(map_file);
+          label = file_label(map_file ? "Save Map" : "Save Scene", paths);
+        }
+        const char *save_note() const override {
+          bool map;
+          return target(map).pending_drafts() ? "\nResolve unapplied inspector edits first." : "";
+        }
+        void save() override {
+          bool map;
+          auto &scene = target(map);
+          const bool save_scene = saves_scene(scene), save_map = scene.dirty(true);
+          if(save_scene) scene.save_file(editor_.project_, false);
+          if(save_map) scene.save_file(editor_.project_, true);
+        }
+        bool can_history(bool redo) const override {
+          bool map;
+          return target(map).can_history(map, redo);
+        }
+        void history(bool redo) override {
+          bool map;
+          target(map).history(map, redo);
+        }
+        bool can_revert() const override {
+          bool map;
+          return target(map).dirty(map);
+        }
+        std::function<void()> revert() override {
+          bool map;
+          auto *scene = &target(map);
+          return [scene, map, &project = editor_.project_] { scene->revert_file(project, map); };
+        }
+        const char *revert_note() const override {
+          bool map;
+          target(map);
+          return map ? "This also affects other views of the same map." : nullptr;
+        }
+        bool unsaved() const override {
+          return std::any_of(editor_.scenes_.begin(), editor_.scenes_.end(), [](const auto &scene) { return scene->dirty(); });
+        }
+        void save_all() override {
+          auto &scenes = editor_.scenes_;
+          for(auto it = scenes.begin(); it != scenes.end(); ++it) {
+            auto &view = **it;
+            view.save_file(editor_.project_, false);
+            if(view.dirty(true) && std::none_of(scenes.begin(), it, [&](const auto &other) { return view.other_map_view(*other); }))
+              view.save_file(editor_.project_, true);
+          }
+        }
+
+      private:
+        // Only called while available(), so the edited panel has a scene.
+        ScenePreview &target(bool &map) const {
+          map = false;
+          return *editor_.file_target(map);
+        }
+        static bool saves_scene(const ScenePreview &scene) { return !scene.map_only() && scene.dirty(false); }
+
+        Editor &editor_;
+      };
+
+      // Save, Undo and Redo for the file selected in the Documents, UI, Audio, Input or VFX panel. Documents have no
+      // Revert.
+      class DocumentPanelCommands final : public DocumentCommands {
+      public:
+        explicit DocumentPanelCommands(Editor &editor) : editor_(editor) {}
+        const char *kind() const override { return panel().second; }
+        std::string path() const override { return editor_.documents_.active_path(panel().first); }
+        bool dirty() const override { return editor_.documents_.active_dirty(panel().first); }
+        void save() override { editor_.documents_.save_active(panel().first); }
+        bool can_history(bool redo) const override { return editor_.documents_.can_history(panel().first, redo); }
+        void history(bool redo) override { editor_.documents_.history(panel().first, redo); }
+        bool revertible() const override { return false; }
+        std::function<void()> revert() override { return {}; }
+        bool unsaved() const override { return editor_.documents_.dirty(); }
+        void save_all() override { editor_.documents_.save_all(); }
+
+      private:
+        // The Documents panel and the kind of file the menus name, for the edited panel.
+        std::pair<Documents::Panel, const char *> panel() const {
+          switch(editor_.workspace_.edit_panel()) {
+            case Workspace::UiPanel: return {Documents::UI, "UI Layout"};
+            case Workspace::AudioPanel: return {Documents::Audio, "Audio Cues"};
+            case Workspace::InputPanel: return {Documents::Input, "Input Bindings"};
+            case Workspace::VfxPanel: return {Documents::Vfx, "Effect"};
+            default: return {Documents::Text, "Document"};
+          }
+        }
+
+        Editor &editor_;
+      };
+
+      void save_all_files() { commands_.save_all(); }
 
 #ifndef __EMSCRIPTEN__
       struct RenameView {
@@ -858,47 +998,20 @@ namespace editor {
         bool show_attach = false;
 #endif
         bool exit = false;
-        // Save, Revert, Undo and Redo act on the panel the user last worked in (Workspace::edit_panel()); the menu
-        // items name the file they change.
-        const auto panel = workspace_.edit_panel();
-        bool map = false;
-        auto *target = file_target(map);
-        const bool tileset = panel == Workspace::TilesetsPanel && !tilesets_.active_path().empty();
-        const bool sprite = panel == Workspace::SpritesPanel && !sprites_.active_path().empty();
-        const bool ui = panel == Workspace::UiPanel;
-        const bool audio = panel == Workspace::AudioPanel;
-        const bool input = panel == Workspace::InputPanel;
-        const bool vfx = panel == Workspace::VfxPanel;
-        const bool document = ui || audio || vfx || input || panel == Workspace::DocumentPanel;
-        const auto document_panel = vfx ? Documents::Vfx : audio ? Documents::Audio : ui ? Documents::UI :
-          input ? Documents::Input : Documents::Text;
-        // A viewport tab saves both of its files: the scene and the map it paints, whichever have unsaved edits.
-        const bool save_scene = target && !target->map_only() && target->dirty(false);
-        const bool save_map = target && target->dirty(true);
-        const bool can_save = document ? documents_.active_dirty(document_panel) : sprite ? sprites_.active_dirty() :
-          tileset ? tilesets_.active_dirty() : save_scene || save_map;
+        // Save, Revert, Undo and Redo act on the document of the panel the user last worked in
+        // (Workspace::edit_panel()); the menu items name the file they change.
+        auto &edited = commands_.active(workspace_.edit_panel());
+        const bool can_save = edited.dirty();
         const bool can_save_all = has_unsaved_files();
-        const bool can_undo=document?documents_.can_history(document_panel,false):sprite?sprites_.can_history(false):tileset?tilesets_.can_history(false):target && target->can_history(map,false);
-        const bool can_redo=document?documents_.can_history(document_panel,true):sprite?sprites_.can_history(true):tileset?tilesets_.can_history(true):target && target->can_history(map,true);
+        const bool can_undo = edited.can_history(false);
+        const bool can_redo = edited.can_history(true);
         // Menu labels keep the kind of file and add its name, for example "Save Scene (main.scene)"; the tooltip shows
         // the project paths.
-        const auto file_name = [](const std::string &path) { return fs::u8path(path).filename().u8string(); };
-        const auto named = [&](std::string label, const std::string &path) {
-          return path.empty() ? label : label + " (" + file_name(path) + ')';
-        };
+        const char *edit_kind = edited.kind();
         // The file Undo, Redo and Revert change.
-        const std::string edit_path = document ? documents_.active_path(document_panel) : sprite ? sprites_.active_path() :
-          tileset ? tilesets_.active_path() : target ? target->file_path(map) : std::string();
-        const char *edit_kind = vfx ? "Effect" : audio ? "Audio Cues" : ui ? "UI Layout" : input ? "Input Bindings" :
-          document ? "Document" : sprite ? "Sprite" : tileset ? "Tileset" : map ? "Map" : "Scene";
+        const std::string edit_path = edited.path();
         std::string save_label, save_paths;
-        if(save_scene && save_map) {
-          save_paths = target->file_path(false) + '\n' + target->file_path(true);
-          save_label = "Save Scene and Map (" + file_name(target->file_path(false)) + ", " + file_name(target->file_path(true)) + ')';
-        } else {
-          save_paths = save_scene ? target->file_path(false) : save_map ? target->file_path(true) : edit_path;
-          save_label = named(std::string("Save ") + (save_scene ? "Scene" : save_map ? "Map" : edit_kind), save_paths);
-        }
+        edited.save_label(save_label, save_paths);
         bool save = false, save_all = false, revert = false, undo = false, redo = false;
 #ifndef __EMSCRIPTEN__
         bool undo_rename = false, redo_rename = false;
@@ -907,10 +1020,8 @@ namespace editor {
         if(ImGui::BeginMenuBar()) {
           if(ImGui::BeginMenu("File")) {
 #ifdef _WIN32
-            if(ImGui::MenuItem("New Project...", nullptr, false, can_start && !can_save_all)) {
-              new_project_name_.clear();
-              show_new_project_ = true;
-            }
+            if(ImGui::MenuItem("New Project...", nullptr, false, can_start && !can_save_all))
+              new_project_.request(project_.loaded() ? project_.root().parent_path() : documents_folder());
             if(ImGui::MenuItem("Open Project...", nullptr, false, can_start && !can_save_all)) open_project_requested_ = true;
             if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && (!can_start || can_save_all))
               ImGui::SetTooltip("Save or discard your edits and stop or disconnect the game before switching projects.");
@@ -942,12 +1053,10 @@ namespace editor {
             if(ImGui::MenuItem("Open File...", nullptr, false, project_.loaded())) documents_.request_open();
             save = ImGui::MenuItem(save_label.c_str(), "Ctrl+S", false, can_save);
             if(!save_paths.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-              ImGui::SetTooltip("%s%s", save_paths.c_str(), target && target->pending_drafts() ? "\nResolve unapplied inspector edits first." : "");
+              ImGui::SetTooltip("%s%s", save_paths.c_str(), edited.save_note());
             save_all = ImGui::MenuItem("Save All", "Ctrl+Shift+S", false, can_save_all);
-            if(!document) {
-              const bool can_revert = sprite ? sprites_.active_dirty() : tileset ? tilesets_.active_dirty() : target && target->dirty(map);
-              revert = ImGui::MenuItem((named(std::string("Revert ") + edit_kind, edit_path) + "...").c_str(), nullptr, false, can_revert);
-            }
+            if(edited.revertible())
+              revert = ImGui::MenuItem((file_label(std::string("Revert ") + edit_kind, edit_path) + "...").c_str(), nullptr, false, edited.can_revert());
             bool can_change_rendering = project_.loaded() && !can_save_all;
 #ifndef __EMSCRIPTEN__
             can_change_rendering = can_change_rendering && can_start;
@@ -1021,8 +1130,8 @@ namespace editor {
           }
           if(ImGui::BeginMenu("Edit")) {
             // Name the file Ctrl+Z changes.
-            undo = ImGui::MenuItem(named(std::string("Undo ") + edit_kind + " Edit", edit_path).c_str(), "Ctrl+Z", false, can_undo);
-            redo = ImGui::MenuItem(named(std::string("Redo ") + edit_kind + " Edit", edit_path).c_str(), "Ctrl+Y", false, can_redo);
+            undo = ImGui::MenuItem(file_label(std::string("Undo ") + edit_kind + " Edit", edit_path).c_str(), "Ctrl+Z", false, can_undo);
+            redo = ImGui::MenuItem(file_label(std::string("Redo ") + edit_kind + " Edit", edit_path).c_str(), "Ctrl+Y", false, can_redo);
 #ifndef __EMSCRIPTEN__
             ImGui::Separator();
             undo_rename = ImGui::MenuItem("Undo Project Rename", nullptr, false, can_project_history(false));
@@ -1142,23 +1251,8 @@ namespace editor {
           }
         }
         if(save_all) save_all_files();
-        else if(save) {
-          if(document) documents_.save_active(document_panel);
-          else if(sprite) sprites_.save(false);
-          else if(tileset) {
-            tilesets_.save(false);
-            invalidate_maps();
-          } else {
-            if(save_scene) target->save_file(project_, false);
-            if(save_map) target->save_file(project_, true);
-          }
-        }
-        if(undo || redo) {
-          if(document) documents_.history(document_panel,redo);
-          else if(sprite) sprites_.history(redo);
-          else if(tileset) tilesets_.history(redo);
-          else target->history(map, redo);
-        }
+        else if(save) edited.save();
+        if(undo || redo) edited.history(redo);
 #ifndef __EMSCRIPTEN__
         if(undo_rename || redo_rename) {
           try { project_rename_history(redo_rename); }
@@ -1171,19 +1265,16 @@ namespace editor {
         }
 #endif
         if(revert) {
-          revert_path_ = sprite ? sprites_.active_path() : tileset ? tilesets_.active_path() : target->file_path(map);
-          revert_sprite_ = sprite;
-          revert_view_ = target;
-          revert_map_ = map;
+          revert_path_ = edit_path;
+          revert_note_ = edited.revert_note();
+          revert_ = edited.revert();
           ImGui::OpenPopup("Revert unsaved changes?");
         }
         if(ImGui::BeginPopupModal("Revert unsaved changes?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
           ImGui::TextWrapped("Discard unsaved changes to %s?", revert_path_.c_str());
-          if(revert_map_) ImGui::TextUnformatted("This also affects other views of the same map.");
+          if(revert_note_) ImGui::TextUnformatted(revert_note_);
           if(ImGui::Button("Discard Changes")) {
-            if(revert_view_) revert_view_->revert_file(project_, revert_map_);
-            else if(revert_sprite_) sprites_.revert(revert_path_);
-            else tilesets_.revert(revert_path_);
+            std::exchange(revert_, {})();
             ImGui::CloseCurrentPopup();
           }
           ImGui::SameLine();
@@ -1191,21 +1282,20 @@ namespace editor {
           ImGui::EndPopup();
         }
 #ifdef _WIN32
-        if(std::exchange(show_new_project_, false)) ImGui::OpenPopup("New Project");
-        if(ImGui::BeginPopupModal("New Project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-          if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-          ImGui::InputText("Project name", &new_project_name_);
+        new_project_.draw(project_.root(), [this] {
           ImGui::TextDisabled("Create a blank scene and a C++ game in a new folder.");
-          ImGui::BeginDisabled(new_project_name_.empty());
-          if(ImGui::Button("Create...")) {
-            new_project_request_ = new_project_name_;
-            ImGui::CloseCurrentPopup();
+          if(ImGui::Button("Browse for folder...")) {
+            try {
+              const auto owner = static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw);
+              if(auto parent = pick_project_folder(owner, true); !parent.empty())
+                new_project_.path = (parent / fs::u8path(new_project_.path).filename()).generic_u8string();
+            } catch(const std::exception &error) { new_project_.error = error.what(); }
           }
-          ImGui::EndDisabled();
-          ImGui::SameLine();
-          if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-          ImGui::EndPopup();
-        }
+          return true;
+        }, [this](const fs::path &folder, const std::string &name) {
+          check_project_name(name);
+          new_project_request_ = folder;
+        });
 #endif
 #ifndef __EMSCRIPTEN__
         draw_attach_dialog(show_attach);
@@ -1526,9 +1616,11 @@ namespace editor {
       ThreeDPreviewContext three_d_;
       TiledImport tiled_import_;
       bool show_tiled_import_=false;
-      std::string tiled_source_,tiled_sdk_=BLIT_EDITOR_SOURCE_SDK,tiled_python_="python",tiled_import_error_;
+      std::string tiled_sdk_=BLIT_EDITOR_SOURCE_SDK,tiled_python_="python";
       std::string tiled_rasterizer_;
       bool tiled_fonts_=false;
+      NewFileDialog tiled_dialog_{"Import Tiled map", "maps", "level", ".tmj", "Convert and open native scene",
+                                  NewFileDialog::Target::ExistingFile};
       std::vector<std::string> mesh_tabs_;
       std::string active_mesh_, mesh_notice_;
       // One-shot tab selection for a newly opened or restored mesh. Setting SetSelected every frame would undo the
@@ -1547,11 +1639,12 @@ namespace editor {
       int render_fps_draft_ = 60;
       bool motion_interpolation_draft_ = false;
       ScenePreview *active_scene_ = nullptr, *pending_close_ = nullptr;
-      ScenePreview *revert_view_ = nullptr;
+      DocumentCommandTable<Workspace::PanelCount> commands_{std::make_unique<NoDocumentCommands>("Scene")};
+      std::function<void()> revert_;
       std::string revert_path_;
+      const char *revert_note_ = nullptr;
       std::string close_error_;
       int new_viewport_kind_=-1;
-      bool revert_map_ = false, revert_sprite_ = false;
       bool focus_scene_ = false;
       bool new_map_ = false;
       bool new_scene_3d_ = false;
@@ -1567,9 +1660,8 @@ namespace editor {
 #endif
 #ifdef _WIN32
       bool open_project_requested_ = false;
-      bool show_new_project_ = false;
-      std::string new_project_name_;
-      std::optional<std::string> new_project_request_;
+      NewFileDialog new_project_{"New Project", "", "my-game", "", "Create", NewFileDialog::Target::NewFolder};
+      std::optional<fs::path> new_project_request_;
 #endif
 #ifndef __EMSCRIPTEN__
       int tool_ = 0;
@@ -1842,13 +1934,7 @@ namespace editor {
 
     fs::path create_native_project(const fs::path &parent, const std::string &name,
                                    const fs::path &editor_dir, const fs::path &sdk_dir) {
-      // The name becomes the project folder and CMake project name. The 80-character cap keeps deep build paths under
-      // Windows' MAX_PATH, and Windows silently strips a trailing space or dot from folder names, so they are refused
-      // rather than producing a folder whose name differs from the project's.
-      if(name.empty() || name.size() > 80 || name.front() == ' ' || name.back() == ' ' || name.back() == '.' ||
-         !std::all_of(name.begin(), name.end(), [](unsigned char c) {
-           return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '_';
-         })) throw std::runtime_error("Use 1-80 letters, digits, spaces, hyphens or underscores for the project name.");
+      check_project_name(name);
       const auto packaged_seed = editor_dir / "SceneStarter";
       const bool packaged = !editor_dir.empty() && fs::is_directory(packaged_seed);
       const auto seed = packaged ? packaged_seed : sdk_dir / "templates/scene-game";
@@ -1986,10 +2072,9 @@ namespace editor {
           SDL_VERSION(&info.version);
           const auto owner = SDL_GetWindowWMInfo(window, &info) ? info.info.win.window : nullptr;
           try {
-            if(auto folder = pick_project_folder(owner, creation.has_value()); !folder.empty()) {
-              if(creation) folder = create_native_project(folder, *creation, executable_dir, sdk_dir);
-              editor = std::make_unique<Editor>(address, folder.u8string().c_str(), renderer, editor->viewport_size());
-            }
+            const auto folder = creation ? create_native_project(creation->parent_path(), creation->filename().u8string(), executable_dir, sdk_dir)
+                                         : pick_project_folder(owner, false);
+            if(!folder.empty()) editor = std::make_unique<Editor>(address, folder.u8string().c_str(), renderer, editor->viewport_size());
           } catch(const std::exception &error) {
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, creation ? "Could not create project" : "Could not open project", error.what(), window);
           }

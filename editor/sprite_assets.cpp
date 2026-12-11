@@ -1,6 +1,7 @@
 #include "sprite_assets.hpp"
 #include "asset_path_ui.hpp"
 #include "edit_history.hpp"
+#include "tabs.hpp"
 #include "toolbar.hpp"
 #include "numeric_field.hpp"
 #include "timed_frames.hpp"
@@ -144,23 +145,20 @@ namespace editor {
 
   void SpriteAssets::suggest_draft(std::string image) {
     new_image_ = std::move(image);
-    new_error_.clear();
+    new_sprite_.error.clear();
     auto source = fs::u8path(new_image_);
     new_external_ = source.is_absolute();
-    if(new_external_ || source.parent_path() != "assets/sprite")
-      source = fs::path("assets/sprite") / source.filename();
+    if(new_external_ || source.parent_path() != new_sprite_.folder)
+      source = new_sprite_.folder / source.filename();
     const auto candidate = suggested_project_file_path(root_, source.parent_path(), source.stem().u8string(), suffix,
       [&](const fs::path &path) { return tabs_.count(path.generic_u8string()) != 0; });
-    new_path_ = project_file_input_name(candidate, suffix);
+    new_sprite_.path = project_file_input_name(candidate, suffix);
   }
 
-  void SpriteAssets::create() {
-    auto requested = project_file_with_suffix(checked_relative_path(new_path_), suffix);
-    const auto path = descriptor_path(requested.generic_u8string());
-    if(requested.parent_path() == "assets/sprite") ensure_asset_folder(root_, requested.parent_path());
-    const auto file = project_file(root_, fs::u8path(path));
+  void SpriteAssets::create(const fs::path &file, const std::string &relative) {
+    const auto path = descriptor_path(relative);
+    const auto requested = fs::u8path(path);
     if(tabs_.count(path) || fs::exists(fs::symlink_status(file))) throw std::runtime_error("Sprite descriptor already exists.");
-    if(!fs::is_directory(file.parent_path())) throw std::runtime_error("The destination folder must exist.");
     Tab tab;
     std::vector<uint8_t> imported;
     fs::path destination;
@@ -333,46 +331,33 @@ namespace editor {
         pngs_ = list_pngs();
         new_image_.clear();
         new_external_ = false;
-        new_path_.clear();
-        new_error_.clear();
+        new_sprite_.request(root_);
         if(pngs_.size() == 1) suggest_draft(pngs_.front());
-        ImGui::OpenPopup("New sprite descriptor");
       }
-      if(ImGui::IsPopupOpen("New sprite descriptor")) center_creation_popup();
-      if(ImGui::BeginPopupModal("New sprite descriptor",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) {
+      new_sprite_.action = new_external_ ? "Import" : "Create draft";
+      new_sprite_.draw(root_, [&] {
         ImGui::TextUnformatted("Choose the source PNG, then name the new sprite file.");
         if(pick_png(pngs_, new_image_)) suggest_draft(new_image_);
 #ifdef _WIN32
         if(ImGui::Button("Browse for PNG...")) {
           try {
             if(auto image = browse_png(root_); !image.empty()) suggest_draft(std::move(image));
-          } catch(const std::exception &error) { new_error_ = error.what(); }
+          } catch(const std::exception &error) { new_sprite_.error = error.what(); }
         }
         if(new_external_) ImGui::TextWrapped("The PNG is copied beside the descriptor. A suffix is added if its filename is taken.");
 #endif
-        const bool enter = input_asset_path("Name and path", new_path_, ImGui::IsWindowAppearing() && !new_path_.empty(), ImGuiInputTextFlags_EnterReturnsTrue);
-        ImGui::SetItemTooltip("Project-relative folder and name. .sprite.json is added automatically.");
-        ImGui::BeginDisabled(new_image_.empty() || new_path_.empty());
-        const bool add = ImGui::Button(new_external_ ? "Import" : "Create draft") || enter;
-        ImGui::EndDisabled();
-        if(add && !new_image_.empty() && !new_path_.empty()) {
-          try { create(); ImGui::CloseCurrentPopup(); }
-          catch(const std::exception &error) { new_error_ = error.what(); }
-        }
-        ImGui::SameLine();
-        if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-        if(!new_error_.empty()) ImGui::TextWrapped("%s", new_error_.c_str());
-        ImGui::EndPopup();
-      }
+        return !new_image_.empty();
+      }, [&](const fs::path &file, const std::string &relative) { create(file, relative); });
       const auto requested = std::exchange(pending_tab_, {});
       for(auto it = tabs_.begin(); it != tabs_.end();) {
         auto &[path, tab] = *it;
         bool keep = true;
         ImGuiTabItemFlags flags = path == requested ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-        if(tab.dirty || tab.timing_pending()) flags |= ImGuiTabItemFlags_UnsavedDocument;
+        const bool unsaved = tab.dirty || tab.timing_pending();
+        if(unsaved) flags |= ImGuiTabItemFlags_UnsavedDocument;
         ImGui::PushID(path.c_str());
         const auto label = fs::u8path(path).filename().u8string() + "###" + path;
-        if(ImGui::BeginTabItem(label.c_str(),tab.dirty || tab.timing_pending()?nullptr:&keep,flags)) {
+        if(begin_tab(label.c_str(), &keep, flags)) {
           active_tab_ = path;
           ImGui::SetItemTooltip("%s", path.c_str());
           if(tab.loaded) {
@@ -385,6 +370,11 @@ namespace editor {
           ImGui::EndTabItem();
         }
         ImGui::PopID();
+        // Closing a tab with unsaved edits asks first.
+        if(!keep && unsaved) {
+          closing_tab_ = path;
+          keep = true;
+        }
         if(keep) ++it;
         else {
           if(active_tab_ == path) active_tab_.clear();
@@ -392,6 +382,16 @@ namespace editor {
         }
       }
       ImGui::EndTabBar();
+    }
+    if(const auto closing = tabs_.find(closing_tab_); closing != tabs_.end()) {
+      auto &[path, tab] = *closing;
+      const auto choice = unsaved_close_prompt(path, tab.error, [&] { return save_tab(path, tab); });
+      if(choice != CloseChoice::Waiting) closing_tab_.clear();
+      if(choice == CloseChoice::Close) {
+        if(active_tab_ == path) active_tab_.clear();
+        if(pending_tab_ == path) pending_tab_.clear();
+        tabs_.erase(closing);
+      }
     }
     if(tabs_.empty()) wrapped_hint("No sprite open. Use + above to create one, or open a .sprite.json from Project Files.");
     if(refresh_pending_) { refresh_pending_ = false; refresh_files(); }

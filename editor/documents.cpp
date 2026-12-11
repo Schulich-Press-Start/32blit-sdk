@@ -722,20 +722,9 @@ namespace editor {
   void Documents::draw_close_prompt() {
     if(pending_close_.empty()) return;
     const auto tab = std::find_if(tabs_.begin(), tabs_.end(), [&](const Tab &entry) { return entry.path == pending_close_; });
-    constexpr auto title = "Close unsaved file?";
-    if(!ImGui::IsPopupOpen(title)) ImGui::OpenPopup(title);
-    if(ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-      ImGui::TextWrapped("Save changes to %s before closing?", tab->path.c_str());
-      if(ImGui::Button("Save and Close") && save(*tab)) tab->open = false;
-      ImGui::SameLine();
-      if(ImGui::Button("Discard and Close")) tab->open = false;
-      ImGui::SameLine();
-      if(ImGui::Button("Cancel") || !tab->open) {
-        pending_close_.clear();
-        ImGui::CloseCurrentPopup();
-      } else if(!tab->save_error.empty()) ImGui::TextWrapped("%s", tab->save_error.c_str());
-      ImGui::EndPopup();
-    }
+    const auto choice = unsaved_close_prompt(tab->path, tab->save_error, [&] { return save(*tab); });
+    if(choice == CloseChoice::Close) tab->open = false;
+    if(choice != CloseChoice::Waiting) pending_close_.clear();
   }
 
   void Documents::draw(Panel panel) {
