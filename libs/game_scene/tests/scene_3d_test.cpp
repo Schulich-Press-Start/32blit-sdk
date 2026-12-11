@@ -929,6 +929,9 @@ namespace {
       runtime.hero().scale_x=0;
       runtime.time+=10;runtime.scene.update(runtime.time);
       CHECK(runtime.scene.stats().last_update_steps==0);
+      // An invalid edit is never cached as trusted: it keeps failing until corrected.
+      runtime.time+=10;runtime.scene.update(runtime.time);
+      CHECK(runtime.scene.stats().last_update_steps==0);
       runtime.hero().scale_x=1;
       if(motion) {
         motion->velocity_x=std::numeric_limits<float>::quiet_NaN();

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <memory>
 
 namespace sdk::detail {
@@ -34,6 +35,8 @@ namespace sdk::detail {
       const auto &previous = previous_[entity.index()];
       if(!matches(current, entity) || !current.has_2d) { output = *live; return true; }
       if(!matches(previous, entity) || !previous.has_2d) { output = current.two_d; return true; }
+      // A pose unchanged between updates needs no blend, so static entities cost one comparison.
+      if(std::memcmp(&previous.two_d, &current.two_d, sizeof(Transform2D)) == 0) { output = current.two_d; return true; }
       alpha = std::clamp(alpha, 0.0f, 1.0f);
       Transform2D value;
       value.x = blend(previous.two_d.x, current.two_d.x, alpha);
@@ -56,6 +59,7 @@ namespace sdk::detail {
         output = current.three_d;
         return true;
       }
+      if(std::memcmp(&previous.three_d, &current.three_d, sizeof(Transform3D)) == 0) { output = current.three_d; return true; }
       alpha = std::clamp(alpha, 0.0f, 1.0f);
       Transform3D value = current.three_d;
       value.x = blend(previous.three_d.x, value.x, alpha);

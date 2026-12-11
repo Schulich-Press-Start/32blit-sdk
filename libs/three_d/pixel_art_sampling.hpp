@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
@@ -57,9 +58,30 @@ inline Sample sample_axes(const uint16_t* pixels,const uint8_t* alpha,uint16_t t
     const uint8_t a=alpha?alpha[index]:uint8_t(255);
     return {a?pixels[index]:uint16_t(0),a};
   }
-  float coverage=0,red=0,green=0,blue=0;
   const int columns=x.first==x.second?1:2;
   const int rows=y.first==y.second?1:2;
+  if(!alpha) {
+    // Opaque textures have unit weight sum, avoiding per-pixel alpha scaling and division.
+    float red=0,green=0,blue=0;
+    for(int row=0;row<rows;++row) {
+      const int source_v=row?y.second:y.first;
+      const float weight_v=rows==1?1.0f:(row?y.second_weight:1.0f-y.second_weight);
+      const uint16_t* row_pixels=pixels+std::size_t(source_v)*texture_width;
+      for(int column=0;column<columns;++column) {
+        const int source_u=column?x.second:x.first;
+        const float weight=weight_v*(columns==1?1.0f:(column?x.second_weight:1.0f-x.second_weight));
+        const uint16_t color=row_pixels[source_u];
+        red+=weight*float((color>>11)&31);
+        green+=weight*float((color>>5)&63);
+        blue+=weight*float(color&31);
+      }
+    }
+    const uint16_t r=uint16_t(red+.5f);
+    const uint16_t g=uint16_t(green+.5f);
+    const uint16_t b=uint16_t(blue+.5f);
+    return {uint16_t((r<<11)|(g<<5)|b),255};
+  }
+  float coverage=0,red=0,green=0,blue=0;
   for(int row=0;row<rows;++row) {
     const int source_v=row?y.second:y.first;
     const float weight_v=rows==1?1.0f:(row?y.second_weight:1.0f-y.second_weight);
@@ -68,7 +90,7 @@ inline Sample sample_axes(const uint16_t* pixels,const uint8_t* alpha,uint16_t t
       const float weight_u=columns==1?1.0f:(column?x.second_weight:1.0f-x.second_weight);
       const std::size_t index=std::size_t(source_v)*texture_width+std::size_t(source_u);
       const uint16_t color=pixels[index];
-      const float weight=weight_u*weight_v*float(alpha?alpha[index]:255);
+      const float weight=weight_u*weight_v*float(alpha[index]);
       coverage+=weight;
       red+=weight*float((color>>11)&31);
       green+=weight*float((color>>5)&63);
@@ -106,11 +128,18 @@ inline AxisSample sample_axis_wrapped(float coordinate,float footprint,uint32_t 
       wrapped=std::fmod(wrapped,size);
     }
     if(wrapped<0) wrapped+=size;
+    if(wrapped>=size) wrapped=0;
   }
-  AxisSample axis=sample_axis(wrapped+1.0f,footprint,0,int(mask)+2);
-  axis.first=int(uint32_t(axis.first-1)&mask);
-  axis.second=int(uint32_t(axis.second-1)&mask);
-  return axis;
+  const float width=footprint<1.0f?footprint:1.0f;
+  const float half=width*.5f;
+  const int texel=int(wrapped);
+  const float fraction=wrapped-float(texel);
+  if(fraction==0.0f||fraction<half)
+    return {int(uint32_t(texel-1)&mask),texel,.5f+fraction/width};
+  const float distance=1.0f-fraction;
+  if(distance<half)
+    return {texel,int(uint32_t(texel+1)&mask),.5f-distance/width};
+  return {texel,texel,0};
 }
 
 inline Sample sample_wrapped(const uint16_t* pixels,uint32_t mask_u,uint32_t mask_v,
@@ -118,5 +147,36 @@ inline Sample sample_wrapped(const uint16_t* pixels,uint32_t mask_u,uint32_t mas
   return sample_axes(pixels,nullptr,uint16_t(mask_u+1u),
                      sample_axis_wrapped(u,footprint_u,mask_u),sample_axis_wrapped(v,footprint_v,mask_v));
 }
+
+// Span policy for the fast textured span loop (see mapped_span_detail::draw_with_addresses):
+// it yields a filtered colour instead of a texel address. Each pixel evaluates the original
+// planes at its centre and the footprint from the screen-space UV derivatives, exactly as the
+// general rasterizer loop does for a single-level texture.
+struct PerspectiveSpan {
+  static constexpr bool fixed=false;
+  float q_row,uq_row,vq_row;
+  float dq_dx,duq_dx,dvq_dx;
+  float dq_dy,duq_dy,dvq_dy;
+  float x_origin;
+  int x;
+  const uint16_t* pixels;
+  uint32_t mask_u,mask_v;
+  bool constant_u,constant_v;
+  float u,v;
+
+  uint16_t color() const noexcept {
+    const float px=static_cast<float>(x)+0.5f-x_origin;
+    const float inv_q=1.0f/(q_row+px*dq_dx);
+    const float sample_u=constant_u?u:(uq_row+px*duq_dx)*inv_q;
+    const float sample_v=constant_v?v:(vq_row+px*dvq_dx)*inv_q;
+    const float abs_inv_q=std::fabs(inv_q);
+    const float footprint_u=std::clamp(
+      (std::fabs(duq_dx-sample_u*dq_dx)+std::fabs(duq_dy-sample_u*dq_dy))*abs_inv_q,1e-6f,1.0f);
+    const float footprint_v=std::clamp(
+      (std::fabs(dvq_dx-sample_v*dq_dx)+std::fabs(dvq_dy-sample_v*dq_dy))*abs_inv_q,1e-6f,1.0f);
+    return sample_wrapped(pixels,mask_u,mask_v,sample_u,sample_v,footprint_u,footprint_v).color;
+  }
+  void advance(unsigned count) noexcept { x+=static_cast<int>(count); }
+};
 }
 }

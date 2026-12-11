@@ -60,6 +60,12 @@ namespace sdk {
     /// @return false once any attachment to this World has failed; GameScene::open() then fails
     ///   with one logged error instead of running with an empty pool.
     bool valid() const { return !setup_failed_; }
+    /// @brief Monotonic count of entity and component-membership changes on this World.
+    /// Value edits through component pointers do not change it; systems may skip structural
+    /// scans while it is unchanged.
+    uint64_t structure_version() const noexcept { return structure_version_; }
+    /// @brief Attached typed pool for T, or nullptr when T is unregistered or unattached.
+    template<class T> const ComponentPool<T> *component_pool() const noexcept { return typed_pool<T>(); }
 
     /// @brief Add a registered component by id, or return the existing one.
     /// The value is default-constructed when there is room. Pointers stay valid until the pool changes structurally.
@@ -145,6 +151,7 @@ namespace sdk {
     ComponentPoolBase *registered_pools_[max_components] = {};
     bool querying_ = false;
     bool setup_failed_ = false;
+    uint64_t structure_version_ = 1;
     ComponentPoolBase *pool_for(uint16_t component_id) const;
   };
 
@@ -163,6 +170,7 @@ namespace sdk {
     friend struct SceneAccess;
     template<class T> friend class ComponentPool;
     bool querying() const { return world_ && world_->querying_; }
+    void bump_structure() noexcept { if(world_) ++world_->structure_version_; }
     virtual void *add_entity(uint16_t index) = 0;
     virtual const void *get_entity(uint16_t index) const = 0;
     virtual bool remove_entity(uint16_t index) noexcept = 0;
@@ -243,6 +251,7 @@ namespace sdk {
       T *value = ::new (static_cast<void *>(data_[count_].bytes)) T(std::forward<Args>(args)...);
       entities_[count_] = entity;
       sparse_[entity] = count_++;
+      bump_structure();
       return value;
     }
     void *add_entity(uint16_t entity) override {
@@ -269,6 +278,7 @@ namespace sdk {
         sparse_[entities_[index]] = index;
       }
       sparse_[entity] = UINT16_MAX;
+      bump_structure();
       return true;
     }
     void clear() noexcept { while(count_) at(--count_)->~T(); }

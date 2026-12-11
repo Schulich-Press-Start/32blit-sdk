@@ -50,6 +50,7 @@ namespace sdk {
     free_ = slot.next;
     slot.alive = true;
     ++count_;
+    ++structure_version_;
     if(names)
       std::memcpy(names->emplace_index(index)->value, name, length + 1);
     return {slot.generation, index, id_};
@@ -86,6 +87,7 @@ namespace sdk {
     Slot &slot = slots_[entity.index_];
     slot.alive = false;
     --count_;
+    ++structure_version_;
     // Retire the index at wraparound rather than resurrect an ancient handle.
     if(slot.generation != std::numeric_limits<uint32_t>::max()) {
       ++slot.generation;
@@ -131,6 +133,7 @@ namespace sdk {
     world_ = &world;
     next_ = world.pools_;
     world.pools_ = this;
+    ++world.structure_version_;
   }
 
   ComponentPoolBase::~ComponentPoolBase() {
@@ -139,5 +142,6 @@ namespace sdk {
     auto **link = &world_->pools_;
     while(*link != this) link = &(*link)->next_;
     *link = next_;
+    ++world_->structure_version_;
   }
 }

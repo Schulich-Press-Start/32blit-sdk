@@ -176,7 +176,8 @@ string(REPLACE [==[
                 const float z_dy_term = z2 + dy_factor * dz_dy;
                 // Constant q makes perspective UV linear; retain the existing
                 // fixed-point linear span without introducing chord distortion.
-                if (Simple && !PixelArt && !Affine && dq_dx != 0.0f)
+                // Pixel Art shares this loop through a colour-producing span policy.
+                if (Simple && !Affine && dq_dx != 0.0f)
                 {
                     const float row_q = q2 + dy_factor * dq_dy;
                     const float row_uq = u_over_z2 + dy_factor * du_over_z_dy;
@@ -200,19 +201,30 @@ string(REPLACE [==[
                         }
                         sdk::textured_span_detail::State state{z_val,0,0,r,g,b};
                         const sdk::textured_span_detail::Steps steps{z_step,0,0,lr_step,lg_step,lb_step};
-                        sdk::mapped_span_detail::ExactPerspective mapping{
-                            row_q,row_uq,row_vq,dq_dx,du_over_z_dx,dv_over_z_dx,x2,cur_x,
-                            texShiftU,texMaskU,texMaskV,constantU,constantV,tu0,tv0};
-#if defined(BLIT3D_RASTER_PROFILE) && BLIT3D_RASTER_PROFILE
-                        if(auto *p=sdk::raster_profile_detail::current)
-                            p->textured_chunk(depth,unsigned(step),z_val,z_step,!Flat && sdk::textured_span_detail::selected_neon);
-#endif
-                        if constexpr (Flat)
+                        if constexpr (PixelArt)
+                        {
+                            sdk::pixel_art_detail::PerspectiveSpan mapping{
+                                row_q,row_uq,row_vq,dq_dx,du_over_z_dx,dv_over_z_dx,dq_dy,du_over_z_dy,dv_over_z_dy,
+                                x2,cur_x,texData,texMaskU,texMaskV,constantU,constantV,tu0,tv0};
                             sdk::mapped_span_detail::draw_scalar_with_addresses<Flat>(depth,pixels,step,state,steps,
                                 {texData,texShiftU,texMaskU,texMaskV},{flatRw,flatGw,flatBw},mapping);
+                        }
                         else
-                            sdk::mapped_span_detail::draw_with_addresses<Flat>(depth,pixels,step,state,steps,
-                                {texData,texShiftU,texMaskU,texMaskV},{flatRw,flatGw,flatBw},mapping);
+                        {
+                            sdk::mapped_span_detail::ExactPerspective mapping{
+                                row_q,row_uq,row_vq,dq_dx,du_over_z_dx,dv_over_z_dx,x2,cur_x,
+                                texShiftU,texMaskU,texMaskV,constantU,constantV,tu0,tv0};
+#if defined(BLIT3D_RASTER_PROFILE) && BLIT3D_RASTER_PROFILE
+                            if(auto *p=sdk::raster_profile_detail::current)
+                                p->textured_chunk(depth,unsigned(step),z_val,z_step,!Flat && sdk::textured_span_detail::selected_neon);
+#endif
+                            if constexpr (Flat)
+                                sdk::mapped_span_detail::draw_scalar_with_addresses<Flat>(depth,pixels,step,state,steps,
+                                    {texData,texShiftU,texMaskU,texMaskV},{flatRw,flatGw,flatBw},mapping);
+                            else
+                                sdk::mapped_span_detail::draw_with_addresses<Flat>(depth,pixels,step,state,steps,
+                                    {texData,texShiftU,texMaskU,texMaskV},{flatRw,flatGw,flatBw},mapping);
+                        }
                         cur_x += step;
                         count -= step;
                     }
@@ -386,7 +398,7 @@ string(REPLACE [==[                    {
                     }
 
 ]==] content "${content}")
-blit3d_require_perspective_hash("${content}" 7e56f8e8cfab5866affb11e6a637f135a5356a35ea80f335330800f28dd652f3 "Textured.hpp output")
+blit3d_require_perspective_hash("${content}" 1a009026a7eed0e354c4645fbc8ce8c4725564428d506d592e2205f6395ba0e0 "Textured.hpp output")
 file(WRITE "${blit3d_patched_include}/Rendering/Pipeline/Rasterizer/Textured.hpp" "${content}")
 
 # Lightmap.hpp: exact pinned input, reviewable replacements, exact output identity.

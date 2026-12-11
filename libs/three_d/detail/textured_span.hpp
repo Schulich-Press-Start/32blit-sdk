@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <type_traits>
+#include <utility>
 
 #if (defined(__ARM_NEON) || defined(__ARM_NEON__)) && !defined(BLIT3D_SCALAR_SPANS)
 #include <arm_neon.h>
@@ -154,7 +156,13 @@ inline uint16x4_t light_gradient4(uint16x4_t color, const State& s, const Steps&
 namespace sdk::mapped_span_detail {
 using namespace textured_span_detail;
 
+template<class Policy, class = void> struct is_sampled_policy : std::false_type {};
+template<class Policy> struct is_sampled_policy<Policy, std::void_t<decltype(std::declval<const Policy &>().color())>>
+  : std::true_type {};
+
 // UVs are already advanced by State for this policy; no separate cursor exists.
+// Policies either name a texel address (one()/four()) or, when `sampled`, return a
+// filtered colour (color()); sampled policies use the scalar loop.
 struct FixedAddresses {
   static constexpr bool fixed = true;
   const State &state;
@@ -177,7 +185,9 @@ inline void draw_scalar_with_addresses(uint16_t *&depth, uint16_t *&frame, int c
       const uint16_t value = depth_value(state.z);
       if(depth_pass(value, *depth)) {
         *depth = value;
-        const uint16_t color = texture.data[addresses.one()];
+        uint16_t color;
+        if constexpr (is_sampled_policy<Addresses>::value) color = addresses.color();
+        else color = texture.data[addresses.one()];
         if constexpr (Flat) *frame = light_flat(color, weights);
         else *frame = light_gradient(color, state);
       }
@@ -196,6 +206,7 @@ inline void draw_with_addresses(uint16_t *&depth, uint16_t *&frame, int count,
     State &state, const Steps &steps, const Texture &texture,
     const Weights &weights, Addresses &addresses) noexcept {
 #if (defined(__ARM_NEON) || defined(__ARM_NEON__)) && !defined(BLIT3D_SCALAR_SPANS)
+  if constexpr (!is_sampled_policy<Addresses>::value)
   while(count >= 4) {
     const uint16x4_t values = depths4(state.z, steps.z);
     const uint16x4_t pass = depth_pass4(values, depth);

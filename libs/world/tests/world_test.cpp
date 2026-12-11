@@ -343,3 +343,35 @@ TEST(WorldQuery, NestedAndThrowingCallbacksKeepMutationGuardScoped) {
   EXPECT_TRUE(world.remove<sdk::Transform2D>(entity));
   EXPECT_TRUE(world.create());
 }
+
+TEST(World, StructureVersionTracksStructuralMutationsOnly) {
+  sdk::World world(4);
+  const uint64_t initial = world.structure_version();
+  EXPECT_GE(initial, 1u);
+  uint64_t after_attach = initial;
+  {
+    sdk::ComponentPool<sdk::Transform2D> transforms(world, 4);
+    EXPECT_EQ(world.component_pool<sdk::Transform2D>(), &transforms);
+    EXPECT_EQ(world.component_pool<Velocity>(), nullptr);
+    after_attach = world.structure_version();
+    EXPECT_GT(after_attach, initial);
+    const auto entity = world.create();
+    const uint64_t after_create = world.structure_version();
+    EXPECT_GT(after_create, after_attach);
+    auto *pose = world.add<sdk::Transform2D>(entity);
+    ASSERT_NE(pose, nullptr);
+    const uint64_t after_add = world.structure_version();
+    EXPECT_GT(after_add, after_create);
+    // Editing a component in place or re-adding an existing component is not structural.
+    pose->x = 42;
+    EXPECT_EQ(world.add<sdk::Transform2D>(entity), pose);
+    EXPECT_EQ(world.structure_version(), after_add);
+    EXPECT_TRUE(world.remove<sdk::Transform2D>(entity));
+    const uint64_t after_remove = world.structure_version();
+    EXPECT_GT(after_remove, after_add);
+    EXPECT_TRUE(world.destroy(entity));
+    EXPECT_GT(world.structure_version(), after_remove);
+  }
+  EXPECT_EQ(world.component_pool<sdk::Transform2D>(), nullptr);
+  EXPECT_GT(world.structure_version(), after_attach);
+}

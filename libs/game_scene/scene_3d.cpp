@@ -19,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <type_traits>
 #include <vector>
 
 namespace sdk {
@@ -162,6 +163,7 @@ BLIT3D_VARIANT_BEGIN
       std::vector<uint8_t> hierarchy_marks;
       std::vector<PhysicsBuoyancyZone3D> zones;
       bool hierarchy_dirty = true, transforms_dirty = true;
+      uint64_t structure_version = 0;
       std::vector<Instance3D> selected;
       std::vector<detail::SceneBillboard3D> billboards;
       std::vector<Billboard3D> selected_billboards;
@@ -301,6 +303,12 @@ BLIT3D_VARIANT_BEGIN
     bool same_transform(const Transform3D &a, const Transform3D &b) noexcept {
       return a.x==b.x && a.y==b.y && a.z==b.z && a.rotation_x==b.rotation_x && a.rotation_y==b.rotation_y &&
         a.rotation_z==b.rotation_z && a.rotation_w==b.rotation_w && a.scale_x==b.scale_x && a.scale_y==b.scale_y && a.scale_z==b.scale_z;
+    }
+    // Cached component copies were validated when stored, so byte-identical live values skip
+    // revalidation. Padding or bytes after a string terminator only ever cause a harmless recheck.
+    template<class T> bool changed(const T &live, const T &cached) noexcept {
+      static_assert(std::is_trivially_copyable_v<T>, "cached component copies are compared bytewise");
+      return std::memcmp(&live, &cached, sizeof(T)) != 0;
     }
     bool same_velocity(const Velocity3D &a, const Velocity3D &b) noexcept {
       return a.x==b.x && a.y==b.y && a.z==b.z && a.angular_x==b.angular_x && a.angular_y==b.angular_y && a.angular_z==b.angular_z;
@@ -806,6 +814,24 @@ BLIT3D_VARIANT_BEGIN
         return true;
       }
       auto &world=state.runtime->world();
+      const bool same_structure=state.structure_version==world.structure_version();
+      const auto *transforms=world.component_pool<Transform3D>();
+      const auto *parents=world.component_pool<Parent3D>();
+      const auto *meshes=world.component_pool<MeshRenderer3D>();
+      const auto *cameras=world.component_pool<Camera3D>();
+      const auto *lights=world.component_pool<Light3D>();
+      const auto *motions=world.component_pool<Motion3D>();
+      const auto *bodies=world.component_pool<RigidBody3D>();
+      const auto *colliders=world.component_pool<Collider3D>();
+      const auto *velocities=world.component_pool<Velocity3D>();
+      const auto *joints=world.component_pool<Joint3D>();
+      const auto *ropes=world.component_pool<Rope3D>();
+      const auto *zones=world.component_pool<BuoyancyZone3D>();
+      const auto *sprites=world.component_pool<Sprite3D>();
+      const auto *uis=world.component_pool<Ui3D>();
+      const auto fetch=[&](const auto *pool,bool expected,Entity entity) {
+        return pool && (!same_structure || expected) ? pool->get(entity) : nullptr;
+      };
       const auto locate=[&](Entity entity)->uint32_t {
         if(!entity) return scene_end;
         for(uint32_t index=0;index<state.objects.size();++index)
@@ -813,40 +839,45 @@ BLIT3D_VARIANT_BEGIN
         return scene_end;
       };
       for(auto &object:state.objects) {
-        const bool alive=world.alive(object.entity);
-        if(alive!=object.alive) state.transforms_dirty=true;
-        object.alive=alive;
-        if(!alive) {
-          if(object.body_handle || object.joint_handle || object.rope_handle) return invalid("Destroyed physics entity needs reload/restore to remove its prepared simulation resources");
+        if(!same_structure) {
+          const bool alive=world.alive(object.entity);
+          if(alive!=object.alive) state.transforms_dirty=true;
+          object.alive=alive;
+        }
+        if(!object.alive) {
+          if(!same_structure && (object.body_handle || object.joint_handle || object.rope_handle))
+            return invalid("Destroyed physics entity needs reload/restore to remove its prepared simulation resources");
           continue;
         }
-        const auto *transform=world.get<Transform3D>(object.entity);
-        const auto *parent=world.get<Parent3D>(object.entity);
-        const auto *mesh=world.get<MeshRenderer3D>(object.entity);
-        const auto *camera=world.get<Camera3D>(object.entity);
-        const auto *light=world.get<Light3D>(object.entity);
-        const auto *motion=world.get<Motion3D>(object.entity);
-        const auto *body=world.get<RigidBody3D>(object.entity);
-        const auto *collider=world.get<Collider3D>(object.entity);
-        const auto *velocity=world.get<Velocity3D>(object.entity);
-        const auto *joint=world.get<Joint3D>(object.entity);
-        const auto *rope=world.get<Rope3D>(object.entity);
-        const auto *zone=world.get<BuoyancyZone3D>(object.entity);
-        const auto *sprite=world.get<Sprite3D>(object.entity);
-        const auto *ui=world.get<Ui3D>(object.entity);
-        if(bool(transform)!=object.has_transform || bool(parent)!=object.has_parent || bool(mesh)!=object.has_mesh ||
-           bool(camera)!=object.has_camera || bool(light)!=object.has_light || bool(motion)!=object.has_motion ||
-           bool(body)!=object.has_rigid_body || bool(collider)!=object.has_collider || bool(velocity)!=object.has_velocity ||
-           bool(joint)!=object.has_joint || bool(rope)!=object.has_rope || bool(zone)!=object.has_zone ||
-           bool(sprite)!=object.has_sprite || bool(ui)!=object.has_ui ||
-           (sprite && std::strncmp(sprite->asset,object.sprite.asset,path_field_size)) ||
-           (ui && std::strncmp(ui->asset,object.ui.asset,path_field_size)) ||
-           (mesh && (std::strncmp(mesh->mesh,object.mesh.mesh,path_field_size) || std::strncmp(mesh->material,object.mesh.material,path_field_size))) ||
+        const auto *transform=fetch(transforms,object.has_transform,object.entity);
+        const auto *parent=fetch(parents,object.has_parent,object.entity);
+        const auto *mesh=fetch(meshes,object.has_mesh,object.entity);
+        const auto *camera=fetch(cameras,object.has_camera,object.entity);
+        const auto *light=fetch(lights,object.has_light,object.entity);
+        const auto *motion=fetch(motions,object.has_motion,object.entity);
+        const auto *body=fetch(bodies,object.has_rigid_body,object.entity);
+        const auto *collider=fetch(colliders,object.has_collider,object.entity);
+        const auto *velocity=fetch(velocities,object.has_velocity,object.entity);
+        const auto *joint=fetch(joints,object.has_joint,object.entity);
+        const auto *rope=fetch(ropes,object.has_rope,object.entity);
+        const auto *zone=fetch(zones,object.has_zone,object.entity);
+        const auto *sprite=fetch(sprites,object.has_sprite,object.entity);
+        const auto *ui=fetch(uis,object.has_ui,object.entity);
+        if((!same_structure &&
+            (bool(transform)!=object.has_transform || bool(parent)!=object.has_parent || bool(mesh)!=object.has_mesh ||
+             bool(camera)!=object.has_camera || bool(light)!=object.has_light || bool(motion)!=object.has_motion ||
+             bool(body)!=object.has_rigid_body || bool(collider)!=object.has_collider || bool(velocity)!=object.has_velocity ||
+             bool(joint)!=object.has_joint || bool(rope)!=object.has_rope || bool(zone)!=object.has_zone ||
+             bool(sprite)!=object.has_sprite || bool(ui)!=object.has_ui)) ||
            (collider && !same_collider(*collider,object.collider)) ||
            (body && body->enabled!=object.rigid_body.enabled) ||
            (rope && (rope->segments!=object.rope.segments || rope->enabled!=object.rope.enabled)))
           return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
-        if(transform && !same_transform(*transform,object.transform)) {object.transform=*transform;state.transforms_dirty=true;}
+        // Validate before caching: a cached value is trusted on every later poll.
+        if(transform && !same_transform(*transform,object.transform)) {
+          if(const char *reason=validate_transform3d(*transform)) return invalid(reason,Error3D::InvalidTransform);
+          object.transform=*transform;state.transforms_dirty=true;
+        }
         if(parent && (parent->parent.index()!=object.parent_entity.index() || parent->parent.generation()!=object.parent_entity.generation() ||
                       (parent->parent && !world.alive(parent->parent)))) {
           const auto index=locate(parent->parent);
@@ -854,11 +885,10 @@ BLIT3D_VARIANT_BEGIN
             return invalid("Parent3D needs a live prepared Transform3D target",Error3D::InvalidTransform);
           object.parent_object=index;object.parent_entity=parent->parent;state.hierarchy_dirty=true;
         }
-        if(mesh) {
+        if(mesh && changed(*mesh,object.mesh)) {
+          if(std::strncmp(mesh->mesh,object.mesh.mesh,path_field_size) || std::strncmp(mesh->material,object.mesh.material,path_field_size))
+            return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
           if(const auto *reason=validate_mesh_renderer3d(*mesh)) return invalid(reason,Error3D::InvalidRenderOptions);
-          object.mesh.visible=mesh->visible;object.mesh.cast_shadows=mesh->cast_shadows;
-          object.mesh.lighting=mesh->lighting;object.mesh.texture_mapping=mesh->texture_mapping;object.mesh.double_sided=mesh->double_sided;
-          object.mesh.filter=mesh->filter;object.mesh.vertex_colors=mesh->vertex_colors;
           if(mesh->r!=object.mesh.r || mesh->g!=object.mesh.g || mesh->b!=object.mesh.b || mesh->textured!=object.mesh.textured ||
              std::strncmp(mesh->texture,object.mesh.texture,path_field_size)) {
             // Switching only finds a texture the scene already loaded; it never reads or decodes a file here.
@@ -869,10 +899,9 @@ BLIT3D_VARIANT_BEGIN
                 return invalid("MeshRenderer3D texture is not loaded; name it in the scene or call Scene3D::preload_texture first",Error3D::InvalidTexture);
               named=found->second->handle;
             }
-            object.mesh.r=mesh->r;object.mesh.g=mesh->g;object.mesh.b=mesh->b;object.mesh.textured=mesh->textured;
-            std::memcpy(object.mesh.texture,mesh->texture,path_field_size);
             object.named_texture=named;++object.material_version;
           }
+          std::memcpy(&object.mesh,mesh,sizeof(*mesh));
         }
         if(camera) object.camera=*camera;
         if(light) object.light=*light;
@@ -889,40 +918,49 @@ BLIT3D_VARIANT_BEGIN
           object.joint_a_document=a==scene_end?scene_end:state.objects[a].document_index;
           object.joint_b_document=b==scene_end?scene_end:state.objects[b].document_index;
         }
-        const char *reason=transform?validate_transform3d(*transform):nullptr;
-        if(!reason && body) reason=validate_rigidbody3d(*body);
+        const char *reason=nullptr;
+        if(body) reason=validate_rigidbody3d(*body);
         if(!reason && velocity) reason=validate_velocity3d(*velocity);
         if(!reason && motion) reason=validate_motion3d(*motion);
         if(!reason && joint) reason=validate_joint3d(*joint);
         if(!reason && rope) reason=validate_rope3d(*rope);
         if(!reason && zone) reason=validate_buoyancyzone3d(*zone);
-        if(!reason && sprite) reason=validate_sprite3d(*sprite);
-        if(!reason && ui) reason=validate_ui3d(*ui);
         if(reason) return invalid(reason,Error3D::InvalidTransform);
-        if(sprite) {
+        if(sprite && changed(*sprite,object.sprite)) {
+          if(std::strncmp(sprite->asset,object.sprite.asset,path_field_size))
+            return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
+          if(const char *sprite_reason=validate_sprite3d(*sprite)) return invalid(sprite_reason,Error3D::InvalidTransform);
           if(std::strncmp(sprite->clip,object.sprite.clip,string_field_size)) {
             if(object.sprite_draw==scene_end || !detail::select_sprite_clip(state.billboards[object.sprite_draw],sprite->clip))
               return invalid("Unknown Sprite3D clip; reload to refresh asset definitions",Error3D::InvalidTexture);
           }
-          object.sprite=*sprite;
+          std::memcpy(&object.sprite,sprite,sizeof(*sprite));
         }
-        if(ui) object.ui=*ui;
+        if(ui && changed(*ui,object.ui)) {
+          if(std::strncmp(ui->asset,object.ui.asset,path_field_size))
+            return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
+          if(const char *ui_reason=validate_ui3d(*ui)) return invalid(ui_reason,Error3D::InvalidTransform);
+          std::memcpy(&object.ui,ui,sizeof(*ui));
+        }
         if(motion && motion->enabled && collider && (!body || body->mode!=PhysicsMode3D::Kinematic))
           return invalid("Motion3D collider motion requires a kinematic RigidBody3D",Error3D::InvalidTransform);
       }
-      PreparedEntityCheck membership{state.entities};
-      world.each<Transform3D>(membership);
-      world.each<MeshRenderer3D>(membership);
-      world.each<Camera3D>(membership);
-      world.each<Light3D>(membership);
-      world.each<Collider3D>(membership);
-      world.each<Joint3D>(membership);
-      world.each<Rope3D>(membership);
-      world.each<BuoyancyZone3D>(membership);
-      world.each<Sprite3D>(membership);
-      world.each<Ui3D>(membership);
-      if(membership.unknown)
-        return invalid("New 3D entity needs explicit reload/restore to prepare its resources");
+      if(!same_structure) {
+        PreparedEntityCheck membership{state.entities};
+        world.each<Transform3D>(membership);
+        world.each<MeshRenderer3D>(membership);
+        world.each<Camera3D>(membership);
+        world.each<Light3D>(membership);
+        world.each<Collider3D>(membership);
+        world.each<Joint3D>(membership);
+        world.each<Rope3D>(membership);
+        world.each<BuoyancyZone3D>(membership);
+        world.each<Sprite3D>(membership);
+        world.each<Ui3D>(membership);
+        if(membership.unknown)
+          return invalid("New 3D entity needs explicit reload/restore to prepare its resources");
+        state.structure_version=world.structure_version();
+      }
       if(!hierarchy_values(state)) return invalid("Parent3D hierarchy has a cycle, dead parent or unrepresentable transform",Error3D::InvalidTransform);
       return true;
     }
@@ -975,10 +1013,10 @@ BLIT3D_VARIANT_BEGIN
       bool have_camera = false, have_directional = false;
       frame.directional.direction = {0, -1, 0};
       frame.directional.intensity = 0;
-      // Validate every current scalar before publishing this view to shared renderer state.
+      // Camera and light values are validated as they are converted; cached transforms were validated
+      // when stored (scene read, runtime poll, physics or preview).
       for(const auto &object : state.objects) {
         if(!object.alive) continue;
-        if(object.has_transform && validate_transform3d(object.transform)) { frame_error = Error3D::InvalidTransform; return false; }
         if(object.has_camera) {
           Camera3DValue value;
           if(!world_camera(object,value,true)) { frame_error = Error3D::InvalidCamera; return false; }
