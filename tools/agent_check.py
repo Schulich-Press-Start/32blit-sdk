@@ -25,7 +25,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set, Tuple
@@ -309,6 +309,15 @@ def trailing_comment(line: str) -> bool:
     return False
 
 
+QUALIFIED_CALL = re.compile(r"\b\w+::(?=~?\w+\s*\()")
+
+
+def moved_key(line: str) -> str:
+    """A line as compared across files by the content-loss check: stripped, and without the class qualifier that a
+    member definition gains when it moves out of the class body (`void Editor::draw() {` matches `void draw() {`)."""
+    return QUALIFIED_CALL.sub("", line.strip())
+
+
 def has_lambda(line: str) -> bool:
     code, _ = strip_code(line)
     return bool(LAMBDA.search(code))
@@ -399,8 +408,10 @@ class Checker:
         return (c for c in self.changes if not c.binary and c.status != "D")
 
     def run(self, run_format: bool) -> None:
+        # Added lines of the whole change: a removed line found here was moved (a file split), not lost.
+        moved_pool = Counter(moved_key(text) for change in self.changes for _, text in change.added if text.strip())
         for change in self.changes:
-            self.content_loss(change)
+            self.content_loss(change, moved_pool)
         for change in self.text_changes():
             path = change.path
             if path in SELF:
@@ -419,14 +430,26 @@ class Checker:
         if run_format:
             self.clang_format()
 
-    def content_loss(self, change: Change) -> None:
-        lost, added = change.deleted_count, len(change.added)
+    def content_loss(self, change: Change, moved_pool: Counter) -> None:
+        lost = moved = 0
+        for text in change.removed:
+            key = moved_key(text)
+            if not key:
+                continue
+            if moved_pool[key]:
+                moved_pool[key] -= 1
+                moved += 1
+            else:
+                lost += 1
+        added = len(change.added)
         if change.status == "D" and lost >= self.max_loss:
             self.add("warning", "content-loss", change.path, 0,
-                     f"file deleted ({lost} lines): confirm it is obsolete and nothing still needs it")
+                     f"file deleted ({lost} lines not found elsewhere in the change): confirm it is obsolete and "
+                     f"nothing still needs it")
         elif lost >= self.max_loss and added * 4 < lost:
+            moved_note = f" ({moved} more moved to other files)" if moved else ""
             self.add("warning", "content-loss", change.path, 0,
-                     f"{lost} lines removed and only {added} added: a whole-file rewrite or truncated edit? "
+                     f"{lost} lines removed{moved_note} and only {added} added: a whole-file rewrite or truncated edit? "
                      f"Compare with `git show HEAD:{change.path}` and restore anything dropped by mistake")
 
     def hygiene(self, change: Change) -> None:

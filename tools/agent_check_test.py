@@ -87,6 +87,29 @@ class ChangedTree(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("60 lines removed and only 1 added", output)
 
+    def test_lines_moved_to_another_file_are_not_lost(self):
+        write(self.root, "examples/game/game.cpp", "int value0 = 0;\n")
+        write(self.root, "examples/game/values.cpp", "".join(f"int value{i} = {i};\n" for i in range(1, 60)))
+        status, output = run(self.root)
+        self.assertEqual(status, 0)
+        self.assertNotIn("[content-loss]", output)
+
+    def test_lines_found_nowhere_in_the_change_are_still_lost(self):
+        write(self.root, "examples/game/game.cpp", "int value0 = 0;\n")
+        write(self.root, "examples/game/values.cpp", "".join(f"int value{i} = {i};\n" for i in range(1, 11)))
+        status, output = run(self.root)
+        self.assertIn("examples/game/game.cpp: [content-loss] 49 lines removed (10 more moved to other files)", output)
+
+    def test_member_definitions_moved_out_of_a_class_are_not_lost(self):
+        write(self.root, "examples/game/hud.hpp",
+              "struct Hud {\n" + "".join(f"  int f{i}() {{ return {i}; }}\n" for i in range(50)) + "};\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "hud")
+        write(self.root, "examples/game/hud.hpp", "struct Hud {\n" + "".join(f"  int f{i}();\n" for i in range(50)) + "};\n")
+        write(self.root, "examples/game/hud.cpp", "".join(f"int Hud::f{i}() {{ return {i}; }}\n" for i in range(50)))
+        status, output = run(self.root)
+        self.assertNotIn("[content-loss]", output)
+
 
 if __name__ == "__main__":
     unittest.main()
