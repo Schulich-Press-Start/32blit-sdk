@@ -1,5 +1,6 @@
 #pragma once
 
+#include "canvas_view.hpp"
 #include "font_asset.hpp"
 #include "preview_image.hpp"
 #include "project_file_publication.hpp"
@@ -55,9 +56,8 @@ namespace editor {
     bool reload_font_ = true, rebuild_atlas_ = true;
     std::vector<std::size_t> paint_order_;
     std::vector<sdk::ui::WrappedText> wrapped_;
-    float zoom_ = 1.f;
-    float pan_x_ = 0.f, pan_y_ = 0.f;
-    enum class Drag { None, Pan, Widget };
+    CanvasView view_;
+    enum class Drag { None, Widget };
     Drag drag_ = Drag::None;
     int drag_x_ = 0, drag_y_ = 0;
     std::size_t selected_ = std::string::npos;

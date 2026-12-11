@@ -2489,10 +2489,10 @@ namespace editor {
     const auto shift=map_->solid_brush?blit::MapProjectionPoint{}:tiles().layer_local(map_->layer,{});
     const auto polygon=[&](blit::Point cell,ImU32 fill,ImU32 edge) {
       std::array<blit::MapProjectionPoint,6> vertices;const auto count=map->projection.cell_polygon(cell,vertices);ImVec2 points[6];
-      for(unsigned i=0;i<count;++i) points[i]={float((top.x+bottom.x)*.5+(vertices[i].x-shift.x-camera_x_)*zoom_),float((top.y+bottom.y)*.5+(vertices[i].y-shift.y-camera_y_)*zoom_)};
+      for(unsigned i=0;i<count;++i) points[i]=view_.to_screen(vertices[i].x-shift.x,vertices[i].y-shift.y);
       if(fill) draw.AddConvexPolyFilled(points,int(count),fill);draw.AddPolyline(points,int(count),edge,ImDrawFlags_Closed,1.5f);
     };
-    const auto ghost=[&](blit::Point cell,blit::TileRef tile) {if(tile) tiles().draw_tile_at(draw,tile,cell,top,bottom,camera_x_+shift.x,camera_y_+shift.y,zoom_,IM_COL32(255,255,255,170));polygon(cell,tile?0:IM_COL32(230,90,80,70),IM_COL32_WHITE);};
+    const auto ghost=[&](blit::Point cell,blit::TileRef tile) {if(tile) tiles().draw_tile_at(draw,tile,cell,top,bottom,view_.x+shift.x,view_.y+shift.y,view_.scale(),IM_COL32(255,255,255,170));polygon(cell,tile?0:IM_COL32(230,90,80,70),IM_COL32_WHITE);};
     draw.PushClipRect(top,bottom,true);
     if(map_->drag_start || map_->pick_start) {
       const auto start=map_->pick_start?*map_->pick_start:*map_->drag_start;

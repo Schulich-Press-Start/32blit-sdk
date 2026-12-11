@@ -162,6 +162,7 @@ else()
       LIBS BlitProjectAssets ${editor_sdl} nlohmann_json::nlohmann_json)
     editor_test(NumericExpression SOURCES tests/numeric_expression_test.cpp LIBS BlitWorld)
     editor_test(LayoutMath SOURCES tests/layout_math_test.cpp)
+    editor_test(CanvasView SOURCES tests/canvas_view_test.cpp)
     editor_test(LogLevel SOURCES tests/log_level_test.cpp)
     editor_test(InputBindings
       SOURCES tests/bindings_document_test.cpp bindings_document.cpp ../libs/world/input_bindings.cpp ../libs/world/input_names_sdl.cpp

@@ -156,10 +156,7 @@ namespace editor {
   }
 
   bool UiPreview::draw_canvas() {
-    if(ImGui::Button("Fit View")) {
-      zoom_ = 1.f;
-      pan_x_ = pan_y_ = 0.f;
-    }
+    if(ImGui::Button("Fit View")) view_.reset();
     ImGui::SetItemTooltip("Reset pan and fit the layout to this pane. Wheel: zoom at the cursor. Middle drag: pan. Left click: select. Left drag: move widget.");
     ImGui::SameLine();
     ImGui::TextDisabled("%d x %d px", layout_.width, layout_.height);
@@ -168,37 +165,24 @@ namespace editor {
     const float inset = ImGui::GetFontSize() * .5f;
     if(area.x <= 2 * inset || area.y <= 2 * inset) return false;
     const float fit = std::min((area.x - 2 * inset) / layout_.width, (area.y - 2 * inset) / layout_.height);
-    const ImVec2 center{top.x + area.x * .5f, top.y + area.y * .5f};
     const Box viewport{top, {top.x + area.x, top.y + area.y}};
+    view_.place({top.x + area.x * .5f, top.y + area.y * .5f}, fit);
+    if(!view_.fitted()) view_.fit(layout_.width * .5, layout_.height * .5, fit);
 
     ImGui::InvisibleButton("##canvas", area, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
-    ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+    CanvasView::claim_wheel();
     const auto &io = ImGui::GetIO();
     const auto mouse = io.MousePos;
     const bool active = ImGui::IsItemActive();
     const bool activated = ImGui::IsItemActivated();
-    if(activated) {
-      drag_ = ImGui::IsItemClicked(ImGuiMouseButton_Middle) ? Drag::Pan : Drag::None;
-    }
-    // ImGui reports the item deactivated on the frame the middle button is released, and that frame's MouseDelta
-    // is still part of the drag. Applying it keeps the layout exactly under the cursor where the pan ended.
-    if(!activated && drag_ == Drag::Pan &&
-       (active || (ImGui::IsItemDeactivated() && ImGui::IsMouseReleased(ImGuiMouseButton_Middle)))) {
-      pan_x_ += io.MouseDelta.x;
-      pan_y_ += io.MouseDelta.y;
-    }
-    if(ImGui::IsItemHovered() && drag_ != Drag::Widget && io.MouseWheel != 0.f) {
-      const float next = std::clamp(zoom_ * std::pow(1.2f, io.MouseWheel), .1f, 32.f);
-      const float ratio = next / zoom_;
-      // Scale the layout center about the cursor so the point under it stays put.
-      pan_x_ = mouse.x - center.x + (center.x + pan_x_ - mouse.x) * ratio;
-      pan_y_ = mouse.y - center.y + (center.y + pan_y_ - mouse.y) * ratio;
-      zoom_ = next;
-    }
+    if(activated) drag_ = Drag::None;
+    view_.start_pan_on_click(activated);
+    if(view_.follow_pan(active)) view_.pan_by(io.MouseDelta);
+    view_.wheel(ImGui::IsItemHovered() && drag_ != Drag::Widget, {1.2, .1, 32});
 
-    const float scale = fit * zoom_;
+    const float scale = float(view_.scale());
+    const ImVec2 origin = view_.to_screen(0, 0);
     const auto width = layout_.width * scale, height = layout_.height * scale;
-    const ImVec2 origin{center.x + pan_x_ - width * .5f, center.y + pan_y_ - height * .5f};
     const Box canvas{origin, {origin.x + width, origin.y + height}};
     if(activated && ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
       auto index = std::string::npos;

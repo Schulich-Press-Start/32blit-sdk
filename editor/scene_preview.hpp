@@ -1,5 +1,6 @@
 #pragma once
 
+#include "canvas_view.hpp"
 #include "edit_history.hpp"
 #include "scene.hpp"
 #include "scene_metadata.hpp"
@@ -517,9 +518,8 @@ namespace editor {
     uint16_t transform_ = 0;
     uint8_t x_field_ = 0, y_field_ = 0;
     bool markers_dirty_ = true;
-    double camera_x_ = 0, camera_y_ = 0, zoom_ = 0;
+    CanvasView view_;
     std::string shown_tile_property_;
     int screen_size_[2] = {320, 240};
-    int pan_button_ = -1;
   };
 }

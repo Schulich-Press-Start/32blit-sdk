@@ -233,44 +233,38 @@ namespace editor {
     const ImVec2 bottom(top.x + width, top.y + height);
     ImGui::InvisibleButton("scene canvas", {width, height},
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle | ImGuiButtonFlags_MouseButtonRight);
-    ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+    CanvasView::claim_wheel();
     const bool hovered = ImGui::IsItemHovered();
     const bool active = ImGui::IsItemActive();
     const auto &io = ImGui::GetIO();
-    const ImVec2 center(top.x + width * .5f, top.y + height * .5f);
-    const auto project = [&](double x, double y) {
-      return ImVec2(float(center.x + (x - camera_x_) * zoom_), float(center.y + (y - camera_y_) * zoom_));
-    };
+    view_.place({top.x + width * .5f, top.y + height * .5f}, 1);
+    const auto project = [&](double x, double y) { return view_.to_screen(x, y); };
     const auto *map = tiles().map();
     const auto map_bounds=map?map->pixel_bounds():blit::Rect{};
     const auto map_size=map_bounds.size();
     const auto logical_project=[&](double x,double y) {const auto p=map?map->logical_to_world_precise({x,y}):blit::MapProjectionPoint{x,y};return project(p.x,p.y);};
     const int world_width = map_only_ && map ? std::max(1, map_size.w) : screen_size_[0];
     const int world_height = map_only_ && map ? std::max(1, map_size.h) : screen_size_[1];
-    if(!zoom_ || frame_screen) {
+    if(!view_.fitted() || frame_screen) {
       if(owns_paint_stroke()) finish_paint_stroke();
-      camera_x_ = (map_only_&&map?map_bounds.x:0)+world_width*.5;
-      camera_y_ = (map_only_&&map?map_bounds.y:0)+world_height*.5;
-      zoom_ = std::min((width - 2 * inset) / world_width, (height - 2 * inset) / world_height);
+      view_.fit((map_only_&&map?map_bounds.x:0)+world_width*.5, (map_only_&&map?map_bounds.y:0)+world_height*.5,
+                std::min((width - 2 * inset) / world_width, (height - 2 * inset) / world_height));
     }
     frame_selection |= !map_only_ && hovered && !io.WantTextInput && ImGui::IsKeyPressed(frame_key, false);
     if(frame_selection) {
       if(owns_paint_stroke()) finish_paint_stroke();
       const auto marker = std::find_if(markers_.begin(), markers_.end(), [&](const auto &m) { return m.object == selected_; });
-      if(marker!=markers_.end()) {const auto p=map?map->logical_to_world_precise({marker->x,marker->y}):blit::MapProjectionPoint{marker->x,marker->y};camera_x_=p.x;camera_y_=p.y;}
+      if(marker!=markers_.end()) {const auto p=map?map->logical_to_world_precise({marker->x,marker->y}):blit::MapProjectionPoint{marker->x,marker->y};view_.x=p.x;view_.y=p.y;}
     }
     const auto mods = SDL_GetModState();
     const bool pan_modifier = !io.WantTextInput && (pan_key == ImGuiMod_Shift ? (mods & KMOD_SHIFT) != 0 :
       pan_key == ImGuiMod_Alt ? (mods & KMOD_ALT) != 0 : ImGui::IsKeyDown(pan_key));
     const bool paint = paint_mode() && !pan_modifier;
-    if(active && hovered) {
-      if(ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) pan_button_ = ImGuiMouseButton_Middle;
-      else if(pan_modifier && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) pan_button_ = ImGuiMouseButton_Left;
-    }
+    view_.start_pan_on_click(active && hovered, pan_modifier);
     const auto mouse = ImGui::GetMousePos();
     if(!map_only_ && writable_ && show_entities_ && ImGui::BeginDragDropTarget()) {
       if(const auto *payload = ImGui::AcceptDragDropPayload("BLIT_SPRITE_STEM")) {
-        double x = camera_x_ + (mouse.x - center.x) / zoom_, y = camera_y_ + (mouse.y - center.y) / zoom_;
+        double x = view_.content_x(mouse.x), y = view_.content_y(mouse.y);
         if(map) {const auto logical=map->world_to_logical_precise({x,y});x=logical.x;y=logical.y;}
         if(snap_) { x = std::round(x / grid_size_) * grid_size_; y = std::round(y / grid_size_) * grid_size_; }
         place_sprite({static_cast<const char *>(payload->Data), static_cast<size_t>(payload->DataSize)}, float(x), float(y));
@@ -302,12 +296,12 @@ namespace editor {
       if(!visible_height) return {};
       auto origin=pos;
       if(map) {const auto p=sdk::map_sprite_origin(*map,{logical_x,logical_y},{int(asset.frame_width),int(asset.frame_height)});origin=project(p.x,p.y);}
-      const double x=origin.x+m.sprite.offset_x*zoom_,y=origin.y+m.sprite.offset_y*zoom_;
+      const double x=origin.x+m.sprite.offset_x*view_.scale(),y=origin.y+m.sprite.offset_y*view_.scale();
       const auto sx = cell % columns * asset.frame_width, sy = cell / columns * asset.frame_height;
       auto u0 = float(sx) / image.width, u1 = float(sx + asset.frame_width) / image.width;
       if(m.sprite.flip_x) std::swap(u0, u1);
       return {reinterpret_cast<ImTextureID>(image.texture.get()),
-              {float(x), float(y)}, {float(x + asset.frame_width * zoom_), float(y + visible_height * zoom_)},
+              {float(x), float(y)}, {float(x + asset.frame_width * view_.scale()), float(y + visible_height * view_.scale())},
               {u0, float(sy) / image.height}, {u1, float(sy + visible_height) / image.height},preview.surface.get(),{int(sx),int(sy),int(asset.frame_width),int(visible_height)},m.sprite.flip_x};
     };
     const auto in_frame = [&](const SpriteFrame &frame) {
@@ -338,16 +332,16 @@ namespace editor {
       if(sprite_hit && (!hit || (hit->object != selected_ && closest > marker_edge * marker_edge))) hit = sprite_hit;
     }
     if(active && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !paint && !hit)
-      pan_button_ = ImGuiMouseButton_Left;
-    if(!active || (pan_button_ >= 0 && !ImGui::IsMouseDown(pan_button_))) pan_button_ = -1;
-    const bool panning = pan_button_ >= 0;
+      view_.start_pan(ImGuiMouseButton_Left);
+    const bool pan_moves = view_.follow_pan(active);
+    const bool panning = view_.panning();
     const bool released = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
     if(owns_paint_stroke() && (!paint || panning || io.AppFocusLost || paint_problem() ||
         (!active && !released) || (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && !released)))
       finish_paint_stroke();
-    const double mouse_x = camera_x_ + (mouse.x - center.x) / zoom_;
-    const double mouse_y = camera_y_ + (mouse.y - center.y) / zoom_;
-    const auto view_rect=[&] {return blit::MapProjectionRect{camera_x_-width*.5/zoom_,camera_y_-height*.5/zoom_,width/zoom_,height/zoom_};};
+    const double mouse_x = view_.content_x(mouse.x);
+    const double mouse_y = view_.content_y(mouse.y);
+    const auto view_rect=[&] {const double s=view_.scale();return blit::MapProjectionRect{view_.x-width*.5/s,view_.y-height*.5/s,width/s,height/s};};
     tiles().set_view(view_rect());
     const bool paint_hovered = paint && hovered && !panning && !io.AppFocusLost;
     paint_input(paint_hovered, paint && !panning, active, released, mouse_x, mouse_y);
@@ -357,18 +351,10 @@ namespace editor {
     }
     if((hovered && pan_modifier) || panning) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
     if(dragging_ == sdk::scene_end) {
-      if(panning && !ImGui::IsMouseClicked(pan_button_) && ImGui::IsMouseDragging(pan_button_, 0)) {
-        camera_x_ -= io.MouseDelta.x / zoom_;
-        camera_y_ -= io.MouseDelta.y / zoom_;
-      }
-      if(hovered && io.MouseWheel && !panning) {
-        if(owns_paint_stroke()) finish_paint_stroke();
-        const double next = std::clamp(zoom_ * std::pow(1.25, io.MouseWheel), .005, 64.0);
-        camera_x_ += (io.MousePos.x - center.x) * (1 / zoom_ - 1 / next);
-        camera_y_ += (io.MousePos.y - center.y) * (1 / zoom_ - 1 / next);
-        zoom_ = next;
-      }
+      if(pan_moves) view_.pan_by(io.MouseDelta);
+      if(view_.wheel(hovered && !panning, {1.25, .005, 64}) && owns_paint_stroke()) finish_paint_stroke();
     }
+    const double zoom = view_.scale();
     auto *draw = ImGui::GetWindowDrawList();
     const auto grid = ImGui::GetColorU32(ImGuiCol_Border, .55f);
     const auto paper = ImGui::GetColorU32(ImGuiCol_WindowBg);
@@ -400,8 +386,8 @@ namespace editor {
     const auto marker_world = [&](const Marker &m) {
       double x = m.x, y = m.y;
       if(m.object == dragging_ && (active || released) && (delta.x || delta.y)) {
-        if(map) {const auto p=map->logical_to_world_precise({m.x,m.y});const auto logical=map->world_to_logical_precise({p.x+delta.x/zoom_,p.y+delta.y/zoom_});x=logical.x;y=logical.y;}
-        else {x+=delta.x/zoom_;y+=delta.y/zoom_;}
+        if(map) {const auto p=map->logical_to_world_precise({m.x,m.y});const auto logical=map->world_to_logical_precise({p.x+delta.x/zoom,p.y+delta.y/zoom});x=logical.x;y=logical.y;}
+        else {x+=delta.x/zoom;y+=delta.y/zoom;}
         if(snap_) { x = std::round(x / grid_size_) * grid_size_; y = std::round(y / grid_size_) * grid_size_; }
       }
       return std::pair{x, y};
@@ -558,8 +544,8 @@ namespace editor {
     const auto draw_effects = [&](size_t &k) {
       auto *target = tiles().composite_target();
       if(!target) return;
-      if(zoom_ < 1) {
-        draw_effect(*target, *world_draw_[k].effect, blit::Vec2(float(view.x), float(view.y)), float(zoom_), nullptr);
+      if(zoom < 1) {
+        draw_effect(*target, *world_draw_[k].effect, blit::Vec2(float(view.x), float(view.y)), float(zoom), nullptr);
         return;
       }
       const int ox = int(std::floor(view.x)), oy = int(std::floor(view.y));
@@ -588,7 +574,7 @@ namespace editor {
       // Nearest-neighbour magnification that skips clear pixels and spans runs of one colour: effects are sparse.
       const auto saved_pen = target->pen;
       const auto clip = target->clip.intersection({0, 0, target->bounds.w, target->bounds.h});
-      const auto edge = [&](int world, double start) { return int(std::floor((world - start) * zoom_)); };
+      const auto edge = [&](int world, double start) { return int(std::floor((world - start) * zoom)); };
       for(int sy = effect_dirty_.y; sy < effect_dirty_.y + effect_dirty_.h; ++sy) {
         const int row_top = std::max(edge(oy + sy, view.y), clip.y), row_bottom = std::min(edge(oy + sy + 1, view.y), clip.y + clip.h);
         if(row_top >= row_bottom) continue;
@@ -613,22 +599,22 @@ namespace editor {
     // With no tiles or sprites to draw, the background filled above is the whole picture.
     if(world_draw_.empty()) tiles().release_composite();
     else try {
-      if(tiles().begin_composite(renderer_,{width,height},view_rect(),float(zoom_),signature,ImGui::GetColorU32(ImGuiCol_MenuBarBg),time)) {
+      if(tiles().begin_composite(renderer_,{width,height},view_rect(),float(zoom),signature,ImGui::GetColorU32(ImGuiCol_MenuBarBg),time)) {
         for(size_t k = 0; k < world_draw_.size(); ++k) {
           const auto &item = world_draw_[k];
           if(item.tile) tiles().composite_layer(item.index,time);
-          else if(item.surface) tiles().composite_sprite(*item.surface,item.source,{item.min.x-top.x,item.min.y-top.y},float(zoom_),item.flip);
+          else if(item.surface) tiles().composite_sprite(*item.surface,item.source,{item.min.x-top.x,item.min.y-top.y},float(zoom),item.flip);
           else if(item.effect) draw_effects(k);
         }
       }
       tiles().finish_composite(*draw,top,bottom);
     } catch(const std::exception &error) {label({top.x+inset,top.y+inset},ImGui::GetColorU32(ImGuiCol_Text),error.what(),width-2*inset);}
-    tiles().draw_property(*draw, shown_tile_property(), show_solid_overlay(), top, bottom, camera_x_, camera_y_, zoom_);
+    tiles().draw_property(*draw, shown_tile_property(), show_solid_overlay(), top, bottom, view_.x, view_.y, zoom);
     const auto origin=project(map_only_&&map?map_bounds.x:0,map_only_&&map?map_bounds.y:0);
     const auto bounds=project((map_only_&&map?map_bounds.x:0)+world_width,(map_only_&&map?map_bounds.y:0)+world_height);
     if(show_grid_ && map && (map_only_ || paint_mode()) && map->projection.kind!=blit::MapProjectionKind::Orthogonal) {
       const auto cells=map->visible_cells(view_rect());
-      if(std::min(map->projection.cell_width,map->projection.cell_height)*zoom_>=8 && cells.fits_cell_budget(65536)) {
+      if(std::min(map->projection.cell_width,map->projection.cell_height)*zoom>=8 && cells.fits_cell_budget(65536)) {
         for(int64_t y=cells.y;y<int64_t(cells.y)+cells.h;++y) for(int64_t x=cells.x;x<int64_t(cells.x)+cells.w;++x) {
           std::array<blit::MapProjectionPoint,6> vertices;const auto count=map->projection.cell_polygon({int32_t(x),int32_t(y)},vertices);ImVec2 points[6];
           for(unsigned i=0;i<count;++i) points[i]=project(vertices[i].x,vertices[i].y);
@@ -638,11 +624,11 @@ namespace editor {
     } else if(show_grid_) {
       const bool tile_grid=map && (map_only_ || paint_mode());
       double step_x=tile_grid?map->projection.cell_width:grid_size_,step_y=tile_grid?map->projection.cell_height:grid_size_;
-      while(step_x*zoom_<inset) step_x*=2;while(step_y*zoom_<inset) step_y*=2;
-      const auto phase=[&](double camera,float dimension,double step) {const double offset=std::fmod(camera-dimension*.5/zoom_,step);return float((offset<0?-offset:step-offset)*zoom_);};
+      while(step_x*zoom<inset) step_x*=2;while(step_y*zoom<inset) step_y*=2;
+      const auto phase=[&](double camera,float dimension,double step) {const double offset=std::fmod(camera-dimension*.5/zoom,step);return float((offset<0?-offset:step-offset)*zoom);};
       const double origin_x=tile_grid?map->projection.origin.x:0,origin_y=tile_grid?map->projection.origin.y:0;
-      for(float x=top.x+phase(camera_x_-origin_x,width,step_x);x<bottom.x;x+=float(step_x*zoom_)) draw->AddLine({x,top.y},{x,bottom.y},grid);
-      for(float y=top.y+phase(camera_y_-origin_y,height,step_y);y<bottom.y;y+=float(step_y*zoom_)) draw->AddLine({top.x,y},{bottom.x,y},grid);
+      for(float x=top.x+phase(view_.x-origin_x,width,step_x);x<bottom.x;x+=float(step_x*zoom)) draw->AddLine({x,top.y},{x,bottom.y},grid);
+      for(float y=top.y+phase(view_.y-origin_y,height,step_y);y<bottom.y;y+=float(step_y*zoom)) draw->AddLine({top.x,y},{bottom.x,y},grid);
     }
     if(paint_hovered) draw_brush_preview(*draw, top, bottom, mouse_x, mouse_y);
     std::optional<ImVec2> selected_pos;
@@ -752,7 +738,7 @@ namespace editor {
             std::snprintf(text, sizeof(text), "Route (%d, %d): %s", cell.x, cell.y, route_issue_.message);
           } else std::snprintf(text, sizeof(text), "Route: %s", route_issue_.message);
         } else {
-          const float spacing = float(tile * zoom_);
+          const float spacing = float(tile * zoom);
           for(size_t i = 1; i < route_cells_.size(); ++i) {
             const auto a = cell_pos(route_cells_[i - 1], .5), b = cell_pos(route_cells_[i], .5);
             if(std::max(a.x, b.x) < top.x || std::min(a.x, b.x) > bottom.x ||

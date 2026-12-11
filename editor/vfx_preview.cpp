@@ -7,6 +7,7 @@
 #include "vfx_playback.hpp"
 #include "toolbar.hpp"
 #include "numeric_field.hpp"
+#include "canvas_view.hpp"
 #include <imgui_internal.h>
 #include <cmath>
 #include "../libs/world/audio_descriptor.hpp"
@@ -104,6 +105,9 @@ namespace editor {
     unsigned scrub = 0;
     int draw_frame = -1;
     int left = 0, top = 0, right = 1, bottom = 1;
+    // View coordinates are effect pixels relative to the framed bounds' centre, at a zoom relative to the fit, so an
+    // unnavigated view keeps framing the effect as its bounds change.
+    CanvasView view;
     bool needs_parse = true;
 
     const PreviewImage &image(std::string_view name) {
@@ -258,17 +262,26 @@ namespace editor {
     }
 
 
-    void draw_canvas() const {
+    void draw_canvas() {
+      if(ImGui::Button("Fit View")) view.reset();
+      ImGui::SetItemTooltip("Reset pan and frame the effect. Wheel: zoom at the cursor. Middle or left drag: pan.");
       const auto top_left = ImGui::GetCursorScreenPos();
       const ImVec2 size{std::max(1.0f, ImGui::GetContentRegionAvail().x), 9 * ImGui::GetFontSize()};
-      ImGui::Dummy(size);
+      ImGui::InvisibleButton("##vfx_canvas", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
+      CanvasView::claim_wheel();
       const ImVec2 bottom_right{top_left.x + size.x, top_left.y + size.y};
+      const float fit = std::min({3.0f, size.x / (right - left + 16), size.y / (bottom - top + 16)});
+      view.place({top_left.x + size.x * .5f, top_left.y + size.y * .5f}, fit);
+      if(!view.fitted()) view.fit(0, 0, fit);
+      view.start_pan_on_click(ImGui::IsItemActivated(), true);
+      if(view.follow_pan(ImGui::IsItemActive())) view.pan_by(ImGui::GetIO().MouseDelta);
+      view.wheel(ImGui::IsItemHovered(), {1.2, .1, 32});
+      if(view.panning()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
       auto &canvas = *ImGui::GetWindowDrawList();
       canvas.AddRectFilled(top_left, bottom_right, IM_COL32(27, 29, 33, 255));
       canvas.PushClipRect(top_left, bottom_right, true);
-      const auto scale = std::min({3.0f, size.x / (right - left + 16), size.y / (bottom - top + 16)});
-      const ImVec2 origin{top_left.x + (size.x - (left + right) * scale) * .5f,
-                          top_left.y + (size.y - (top + bottom) * scale) * .5f};
+      const auto scale = float(view.scale());
+      const ImVec2 origin = view.to_screen(-(left + right) * .5, -(top + bottom) * .5);
       const auto cross = IM_COL32(110, 113, 120, 255);
       canvas.AddLine({origin.x, top_left.y}, {origin.x, bottom_right.y}, cross);
       canvas.AddLine({top_left.x, origin.y}, {bottom_right.x, origin.y}, cross);
