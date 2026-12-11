@@ -98,6 +98,7 @@ Give an entity the name `player` and a `Transform2D` in the editor, save, and cl
 
 ## Where to go next
 
+- [Your first game](first-game/your-first-game.md): build a small, complete game step by step, from an empty project to a finished game with a menu, sound and a saved high score.
 - [Building on Windows](building.md): compilers, presets and release builds.
 - [Game loop and units](game-loop.md): when each function runs and which units the SDK uses.
 - [World and scenes](../api/world.md) and [Game scene](../api/game_scene.md): entities, components and everything `GameScene` does.

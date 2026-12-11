@@ -1,0 +1,223 @@
+{
+  "components": {
+    "BoxCollider2D": {
+      "category": "uint32",
+      "height": "float",
+      "mask": "uint32",
+      "offset_x": "float",
+      "offset_y": "float",
+      "width": "float"
+    },
+    "BuoyancyZone3D": {
+      "angular_drag": "float",
+      "density": "float",
+      "enabled": "bool",
+      "linear_drag": "float",
+      "max_x": "float",
+      "max_y": "float",
+      "max_z": "float",
+      "min_x": "float",
+      "min_y": "float",
+      "min_z": "float",
+      "surface": "float"
+    },
+    "Camera2D": {
+      "clamp_to_map": "bool",
+      "follow": "entity"
+    },
+    "Camera3D": {
+      "active": "bool",
+      "far_plane": "float",
+      "fov": "float",
+      "near_plane": "float"
+    },
+    "Collider3D": {
+      "convex_mesh": "path",
+      "half_height": "float",
+      "offset_x": "float",
+      "offset_y": "float",
+      "offset_z": "float",
+      "radius": "float",
+      "shape": "uint32",
+      "size_x": "float",
+      "size_y": "float",
+      "size_z": "float"
+    },
+    "Door": {
+      "arrival": "string",
+      "scene": "path"
+    },
+    "Joint3D": {
+      "a": "entity",
+      "anchor_a_x": "float",
+      "anchor_a_y": "float",
+      "anchor_a_z": "float",
+      "anchor_b_x": "float",
+      "anchor_b_y": "float",
+      "anchor_b_z": "float",
+      "b": "entity",
+      "damping": "float",
+      "enabled": "bool",
+      "frequency": "float",
+      "kind": "uint32",
+      "rest_length": "float"
+    },
+    "Light3D": {
+      "b": "uint32",
+      "cast_shadows": "bool",
+      "enabled": "bool",
+      "g": "uint32",
+      "intensity": "float",
+      "kind": "uint32",
+      "r": "uint32",
+      "range": "float",
+      "shadow_opacity": "float",
+      "shadow_plane_y": "float"
+    },
+    "MeshRenderer3D": {
+      "cast_shadows": "bool",
+      "double_sided": "bool",
+      "filter": "uint32",
+      "lighting": "uint32",
+      "material": "path",
+      "mesh": "path",
+      "texture_mapping": "uint32",
+      "visible": "bool"
+    },
+    "Motion3D": {
+      "angular_x": "float",
+      "angular_y": "float",
+      "angular_z": "float",
+      "enabled": "bool",
+      "velocity_x": "float",
+      "velocity_y": "float",
+      "velocity_z": "float"
+    },
+    "Name": {
+      "value": "string"
+    },
+    "Parent3D": {
+      "parent": "entity"
+    },
+    "ParticleEmitter2D": {
+      "asset": "path",
+      "emitting": "bool",
+      "layer": "int32",
+      "seed": "uint32"
+    },
+    "RigidBody3D": {
+      "angular_damping": "float",
+      "can_sleep": "bool",
+      "enabled": "bool",
+      "friction": "float",
+      "gravity_scale": "float",
+      "linear_damping": "float",
+      "mass": "float",
+      "mode": "uint32",
+      "restitution": "float",
+      "trigger": "bool"
+    },
+    "Rope3D": {
+      "air_damping": "float",
+      "collision_friction": "float",
+      "enabled": "bool",
+      "end_x": "float",
+      "end_y": "float",
+      "end_z": "float",
+      "fixed_end": "bool",
+      "fixed_start": "bool",
+      "floor_friction": "float",
+      "floor_height": "float",
+      "iterations": "uint32",
+      "radius": "float",
+      "segments": "uint32",
+      "start_x": "float",
+      "start_y": "float",
+      "start_z": "float"
+    },
+    "ScreenUi": {
+      "asset": "path",
+      "dim": "uint32",
+      "interactive": "bool",
+      "layer": "int32",
+      "menu_toggles": "bool",
+      "modal": "bool",
+      "visible": "bool"
+    },
+    "Sprite": {
+      "asset": "path",
+      "clip": "string",
+      "clip_bottom": "float",
+      "flip_x": "bool",
+      "layer": "int32",
+      "offset_x": "float",
+      "offset_y": "float",
+      "visible": "bool"
+    },
+    "Sprite3D": {
+      "alpha_cutoff": "uint32",
+      "asset": "path",
+      "b": "uint32",
+      "billboard": "uint32",
+      "blend": "uint32",
+      "clip": "string",
+      "clip_bottom": "float",
+      "filter": "uint32",
+      "flip_x": "bool",
+      "g": "uint32",
+      "height": "float",
+      "lit": "bool",
+      "opacity": "uint32",
+      "pivot_x": "float",
+      "pivot_y": "float",
+      "r": "uint32",
+      "visible": "bool",
+      "width": "float"
+    },
+    "Transform2D": {
+      "rotation": "float",
+      "x": "float",
+      "y": "float"
+    },
+    "Transform3D": {
+      "rotation_w": "float",
+      "rotation_x": "float",
+      "rotation_y": "float",
+      "rotation_z": "float",
+      "scale_x": "float",
+      "scale_y": "float",
+      "scale_z": "float",
+      "x": "float",
+      "y": "float",
+      "z": "float"
+    },
+    "Ui3D": {
+      "alpha_cutoff": "uint32",
+      "asset": "path",
+      "billboard": "uint32",
+      "blend": "uint32",
+      "height": "float",
+      "interactive": "bool",
+      "lit": "bool",
+      "opacity": "uint32",
+      "pivot_x": "float",
+      "pivot_y": "float",
+      "visible": "bool",
+      "width": "float"
+    },
+    "Velocity3D": {
+      "angular_x": "float",
+      "angular_y": "float",
+      "angular_z": "float",
+      "x": "float",
+      "y": "float",
+      "z": "float"
+    },
+    "Vfx2D": {
+      "asset": "path",
+      "layer": "int32",
+      "playing": "bool"
+    }
+  },
+  "version": 1
+}

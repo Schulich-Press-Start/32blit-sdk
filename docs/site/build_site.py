@@ -1125,17 +1125,78 @@ def layout(page: Page, pages: list[Page], pages_by_out: dict) -> str:
 SNIPPET_INCLUDES = ("32blit", "libs/world", "libs/game_scene", "libs/three_d", "libs/bridge", "3rd-party")
 
 
+CHAIN_FUNCTION = re.compile(r"^[^=;{}]*?\b([A-Za-z_]\w*)\s*\([^;{]*\)\s*(const\s*)?\{")
+CHAIN_STRUCT = re.compile(r"^\s*(struct|class|enum)\s+(?:class\s+)?([A-Za-z_]\w*)")
+CHAIN_VARIABLE = re.compile(r"\b([A-Za-z_]\w*)\s*(\[[^\]]*\]\s*)?(=|;|\{|\()")
+
+
+def chain_items(code: str, first_line: int) -> list:
+    """Split a chained block into top-level declarations: (kind, key, text, line).
+
+    Comments and blank lines between declarations are dropped; braces are counted to find where
+    each function, struct or variable ends."""
+    items = []
+    current: list[str] = []
+    start = 0
+    depth = 0
+    for number, text in enumerate(code.splitlines()):
+        stripped = text.strip()
+        if not current and (not stripped or stripped.startswith("//") or stripped.startswith("#include")):
+            continue
+        if not current:
+            start = first_line + number
+        current.append(text)
+        depth += text.count("{") - text.count("}")
+        if depth == 0 and (stripped.endswith(";") or stripped.endswith("}") or stripped.startswith("#")):
+            body = "\n".join(current)
+            struct = CHAIN_STRUCT.match(body)
+            function = CHAIN_FUNCTION.match(body)
+            variable = CHAIN_VARIABLE.search(body)
+            if struct:
+                items.append(("type", struct.group(2), body, start))
+            elif function:
+                items.append(("function", function.group(1), body, start))
+            else:
+                items.append(("variable", variable.group(1) if variable else body, body, start))
+            current = []
+    if current:
+        items.append(("variable", "\n".join(current), "\n".join(current), start))
+    return items
+
+
+def chain_unit(blocks: list) -> str:
+    """Merge the blocks of one chain into a single program, as a reader's file grows page by page.
+
+    A later definition with the same name replaces the earlier one in place. Types and variables
+    come first, then a prototype for every function, then the functions, so the order in which
+    a tutorial introduces functions does not matter to the check."""
+    merged: dict = {}
+    for source, line, code in blocks:
+        for kind, key, text, start in chain_items(code, line):
+            merged[(kind == "function", key)] = (kind, text, source, start)
+    data = [value for value in merged.values() if value[0] != "function"]
+    functions = [value for value in merged.values() if value[0] == "function"]
+    prototypes = [text[:text.index("{")].rstrip() + ";" for _, text, _, _ in functions]
+    parts = [f'#line {start} "{source.relative_to(REPO).as_posix()}"\n{text}' for _, text, source, start in data]
+    parts.extend(prototypes)
+    parts.extend(f'#line {start} "{source.relative_to(REPO).as_posix()}"\n{text}' for _, text, source, start in functions)
+    return "\n".join(parts)
+
+
 def collect_snippets(pages: list[Page]) -> dict:
     """Write every ```cpp block from Markdown pages into one translation unit per module or section.
 
     Each block is wrapped in its own namespace, so blocks must be self-contained: they may use anything
-    from 32blit.hpp and must #include any other SDK header. Mark a block ```cpp nocompile to skip it."""
+    from 32blit.hpp and must #include any other SDK header. Mark a block ```cpp nocompile to skip it.
+    Blocks marked ```cpp chain=name are compiled together, across pages in nav order, as one program
+    (see chain_unit), for tutorials that build one file step by step."""
     target = BUILD / "snippets"
     if target.exists():
         shutil.rmtree(target)
     target.mkdir(parents=True)
     units: dict[str, list] = {}
-    for page in pages:
+    chains: dict[tuple, list] = {}
+    for page in sorted(pages, key=nav_key):
         if page.source is None or not page.markdown:
             continue
         unit = page.module or page.section or "home"
@@ -1143,20 +1204,33 @@ def collect_snippets(pages: list[Page]) -> dict:
             if "nocompile" in match.group(2):
                 continue
             line = page.markdown[:match.start()].count("\n") + 2
-            units.setdefault(unit, []).append((page.source, line, match.group(3)))
+            chain = re.search(r"\bchain=(\S+)", match.group(2))
+            if chain:
+                chains.setdefault((unit, chain.group(1)), []).append((page.source, line, match.group(3)))
+            else:
+                units.setdefault(unit, []).append((page.source, line, match.group(3)))
+    counts = {unit: len(snippets) for unit, snippets in units.items()}
+    for (unit, name), blocks in chains.items():
+        includes = "".join(text + "\n" for _, _, code in blocks for text in code.splitlines()
+                           if text.startswith("#include"))
+        units.setdefault(unit, []).append((None, 0, includes + chain_unit(blocks)))
+        counts[unit] = counts.get(unit, 0) + len(blocks)
     files = {}
     for unit, snippets in units.items():
         parts = ["// Generated by build_site.py --check-snippets. Do not edit.\n", '#include "32blit.hpp"\n']
         for number, (source, line, code) in enumerate(snippets, 1):
-            name = source.relative_to(REPO).as_posix()
             lines = code.splitlines()
             parts.extend(text + "\n" for text in lines if text.startswith("#include"))
             body = "\n".join("" if text.startswith("#include") else text for text in lines)
-            parts.append(f'namespace snippet_{number} {{\n#line {line} "{name}"\n{body}\n}}\n')
+            if source is None:
+                parts.append(f"namespace snippet_{number} {{\n{body}\n}}\n")
+            else:
+                name = source.relative_to(REPO).as_posix()
+                parts.append(f'namespace snippet_{number} {{\n#line {line} "{name}"\n{body}\n}}\n')
         files[unit] = target / f"{unit}.cpp"
         files[unit].write_text("".join(parts), encoding="utf-8", newline="\n")
-    print(f"snippets: {sum(len(s) for s in units.values())} blocks in {len(units)} units -> {target.relative_to(REPO)}")
-    return {unit: (path, len(units[unit])) for unit, path in files.items()}
+    print(f"snippets: {sum(counts.values())} blocks in {len(units)} units -> {target.relative_to(REPO)}")
+    return {unit: (path, counts[unit]) for unit, path in files.items()}
 
 
 def compile_snippets(files: dict) -> None:

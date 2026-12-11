@@ -1,0 +1,13 @@
+# action device control - list an action again to add an alternative
+move_left fallback DPAD_LEFT
+move_left keyboard Left
+move_left keyboard A
+move_right fallback DPAD_RIGHT
+move_right keyboard Right
+move_right keyboard D
+move_up fallback DPAD_UP
+move_up keyboard Up
+move_up keyboard W
+move_down fallback DPAD_DOWN
+move_down keyboard Down
+move_down keyboard S

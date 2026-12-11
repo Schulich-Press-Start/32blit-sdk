@@ -1,0 +1,43 @@
+{
+  "height": 240,
+  "initial_focus": "play",
+  "widgets": [
+    {
+      "h": 120,
+      "id": "box",
+      "kind": "panel",
+      "w": 180,
+      "x": 70,
+      "y": 60
+    },
+    {
+      "h": 30,
+      "id": "hint",
+      "kind": "label",
+      "text": "Grab the coins. Dodge the slimes.",
+      "w": 160,
+      "wrap": true,
+      "x": 80,
+      "y": 96
+    },
+    {
+      "h": 24,
+      "id": "play",
+      "kind": "button",
+      "text": "Play",
+      "w": 100,
+      "x": 110,
+      "y": 136
+    },
+    {
+      "h": 16,
+      "id": "title",
+      "kind": "label",
+      "text": "SLIME DODGE",
+      "w": 160,
+      "x": 80,
+      "y": 72
+    }
+  ],
+  "width": 320
+}

@@ -72,6 +72,15 @@ Values are single-line `key: value` pairs (no nested YAML, no quotes needed).
   colons, parentheses or separate sentences. No marketing language.
 - Code: fenced blocks with a language (` ```cpp `, ` ```json `, ` ```text `).
   Tutorial C++ uses named functions, no lambdas, no ternaries.
+- `python docs/site/build_site.py --check-snippets` compiles every ` ```cpp `
+  block. A block must be self-contained (its own `#include` lines and
+  declarations), unless it is marked ` ```cpp nocompile ` or
+  ` ```cpp chain=NAME `. All blocks with the same chain name, across pages in
+  nav order, are compiled together as one program; a later function, struct or
+  variable with the same name replaces the earlier one. Tutorials that grow one
+  `game.cpp` step by step (`src/start/first-game/`) use this, so each step
+  shows only the function it adds or replaces.
+- Images may be PNG or, for short clips of a running game, looping GIF.
 - Callouts: a blockquote whose first word is `Note:`, `Tip:` or `Warning:`
   is styled as a callout box.
 
@@ -91,7 +100,7 @@ path relative to the Markdown file:
 ![The scene view with a selected sprite](../images/editor/scene-view.png)
 ```
 
-Alt text is required (it is also used as the caption). Use PNG, capture at a
+Alt text is required (it is also used as the caption). Use PNG (or a looping GIF for a running game), capture at a
 consistent window size, and crop to the relevant panel where useful.
 
 ## Cross links
