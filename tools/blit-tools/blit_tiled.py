@@ -398,7 +398,18 @@ def _converter_fingerprint():
     return digest.hexdigest()
 
 
-def _unchanged_import(project, source, options, fingerprint, rasterizer):
+def _record_name(project, path):
+    """Name a path in the ownership manifest, which travels with the project: project-relative inside
+    the project; outside it (a build tree's depfile) an opaque digest. A relative path out of the
+    project could spell the user's folders, and none exists across drives. Callers always hold the
+    real path, so a record is matched, never resolved, by recomputing this name."""
+    path = Path(path)
+    if path.is_relative_to(project):
+        return path.relative_to(project).as_posix()
+    return 'external:' + hashlib.sha256(str(path).encode('utf-8')).hexdigest()
+
+
+def _unchanged_import(project, source, options, fingerprint, rasterizer, paths):
     manifest_path = _inside(project, (project / scene_path(source)).with_suffix('.import.json'))
     raw = _read_output(manifest_path, _MANIFEST_LIMIT)
     if raw is None:
@@ -422,8 +433,8 @@ def _unchanged_import(project, source, options, fingerprint, rasterizer):
         if _signature(path) != signature:
             return None
     for key in ('schema', 'registry'):
-        path = options[key]
-        if state.get('contracts', {}).get(key) != (_signature(Path(path)) if path is not None else None):
+        path = paths[key]
+        if state.get('contracts', {}).get(key) != (_signature(path) if path is not None else None):
             return None
     # Renderer files are recorded by name, never host path; their signatures still pin the exact files.
     host = state.get('host', {})
@@ -441,10 +452,10 @@ def _unchanged_import(project, source, options, fingerprint, rasterizer):
             return None
     for name, signature in outputs.items():
         _require(name in manifest['outputs'], 'unchanged-import output lacks ownership')
-        path = Path(name)
-        if path.is_absolute():
-            _require(options['depfile'] is not None and path == Path(options['depfile']), 'unapproved external unchanged-import output')
-            path = path.resolve()
+        if name.startswith('external:'):
+            _require(paths['depfile'] is not None and name == _record_name(project, paths['depfile']),
+                     'unapproved external unchanged-import output')
+            path = paths['depfile']
         else:
             path = _inside(project, project / _relative(name))
         if _signature(path) != signature:
@@ -485,16 +496,21 @@ def _publish(project, outputs, mutable, manifest_file, source, inputs, external_
             raise ValueError(f'invalid import ownership manifest {manifest_file}: {exc}') from exc
         _require(isinstance(manifest, dict) and manifest.get('version') == 1 and manifest.get('source') == source and isinstance(manifest.get('outputs'), dict),
                  f'invalid import ownership manifest: {manifest_file}')
-        previous = manifest['outputs']
         names = manifest.get('auxiliary_outputs', [])
-        _require(isinstance(names, list) and all(isinstance(name, str) and name in previous and
-                 isinstance(previous[name], str) and re.fullmatch('[0-9a-f]{64}', previous[name]) for name in names),
+        _require(isinstance(names, list) and all(isinstance(name, str) for name in names),
                  f'invalid auxiliary output ownership: {manifest_file}')
+        # Records written before portable names keyed outside outputs by absolute path.
+        def portable(name):
+            return _record_name(project, Path(name)) if Path(name).is_absolute() else name
+        previous = {portable(name): digest for name, digest in manifest['outputs'].items()}
+        names = [portable(name) for name in names]
+        _require(all(name in previous and isinstance(previous[name], str) and re.fullmatch('[0-9a-f]{64}', previous[name])
+                     for name in names), f'invalid auxiliary output ownership: {manifest_file}')
         auxiliary = {name: previous[name] for name in names}
     snapshots = {}
     for path, content in outputs.items():
         _require(path not in inputs, f'generated output conflicts with input: {path}')
-        name = path.relative_to(project).as_posix() if path.is_relative_to(project) else str(path)
+        name = _record_name(project, path)
         if path in mutable and name not in previous and path.exists():
             raise ValueError(f'refusing to overwrite authored/unowned or modified import output: {path}; move it aside or import under a new source name')
         existing = _read_output(path)
@@ -506,11 +522,9 @@ def _publish(project, outputs, mutable, manifest_file, source, inputs, external_
                      f'refusing to overwrite authored/unowned or modified import output: {path}; move it aside or import under a new source name')
         else:
             _require(existing == content, f'content-addressed asset has unexpected contents: {path}')
-    current_hashes = {path.relative_to(project).as_posix() if path.is_relative_to(project) else str(path):
-                      hashlib.sha256(content).hexdigest() for path, content in outputs.items()}
-    auxiliary.update({path.relative_to(project).as_posix() if path.is_relative_to(project) else str(path):
-                      current_hashes[path.relative_to(project).as_posix() if path.is_relative_to(project) else str(path)]
-                      for path in external_outputs})
+    record_names = {path: _record_name(project, path) for path in outputs}
+    current_hashes = {record_names[path]: hashlib.sha256(content).hexdigest() for path, content in outputs.items()}
+    auxiliary.update({record_names[path]: current_hashes[record_names[path]] for path in external_outputs})
     manifest_data = {'version': 1, 'source': source, 'outputs': {**auxiliary, **current_hashes},
                      'auxiliary_outputs': sorted(auxiliary)}
     if build_check is not None:
@@ -531,8 +545,7 @@ def _publish(project, outputs, mutable, manifest_file, source, inputs, external_
                 os.fsync(stream.fileno())
         for path, temporary in staged.items():
             if path == manifest_file and build_check is not None:
-                build_check['outputs'] = {name: _signature(project / name) if not Path(name).is_absolute()
-                                           else _signature(Path(name)) for name in current_hashes}
+                build_check['outputs'] = {name: _signature(path) for path, name in record_names.items()}
                 manifest_content = json_bytes(manifest_data)
                 _require(len(manifest_content) <= _MANIFEST_LIMIT, 'import ownership manifest exceeds resource cap')
                 with temporary.open('wb') as stream:
@@ -608,8 +621,8 @@ def _convert_map(project: Path, source: str, schema: Optional[Path], registry: O
               'host_dependencies': sorted(map(str, reader.host_dependencies)), 'baked_assets': reader.baker.assets}
     build_check = {'version': 1, 'converter': fingerprint, 'options': options,
                    'inputs': {reader.relative(path): _signature(path) for path in reader.paths},
-                   'contracts': {key: _signature(Path(options[key])) if options[key] is not None else None
-                                 for key in ('schema', 'registry')},
+                   'contracts': {key: _signature(path.resolve()) if path is not None else None
+                                 for key, path in (('schema', schema), ('registry', registry))},
                    'host': {path.name: _signature(path) for path in reader.host_dependencies},
                    'result': {**result, 'host_dependencies': sorted(path.name for path in reader.host_dependencies)}}
     _publish(project, outputs, mutable, manifest_file, source, inputs,
@@ -624,10 +637,11 @@ def import_map(project: Path, source: str, schema: Optional[Path] = None, regist
     scene_path(source)
     project = project.resolve()
     _require((schema is None) == (registry is None), '--schema and --registry must be supplied together')
-    options = {key: str(path.resolve()) if path is not None else None for key, path in
-               (('schema', schema), ('registry', registry), ('depfile', depfile), ('dep_target', dep_target))}
+    paths = {key: path.resolve() if path is not None else None for key, path in
+             (('schema', schema), ('registry', registry), ('depfile', depfile), ('dep_target', dep_target))}
+    # The manifest is project data: it records these by portable name, and the renderer by program name.
+    options = {key: _record_name(project, path) if path is not None else None for key, path in paths.items()}
     options['acknowledge_fonts'] = acknowledge_fonts
-    # The manifest is project data: name the chosen renderer program, not its host path.
     options['rasterizer'] = rasterizer.name if rasterizer is not None else None
     generated = _inside(project, project / 'generated')
     generated.mkdir(parents=True, exist_ok=True)
@@ -640,7 +654,7 @@ def import_map(project: Path, source: str, schema: Optional[Path] = None, regist
         os.close(descriptor)
         fingerprint = _converter_fingerprint()
         if if_changed:
-            result = _unchanged_import(project, source, options, fingerprint, rasterizer)
+            result = _unchanged_import(project, source, options, fingerprint, rasterizer, paths)
             if result is not None:
                 return result
         return _convert_map(project, source, schema, registry, depfile, dep_target,

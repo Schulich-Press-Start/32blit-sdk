@@ -916,6 +916,11 @@ class TiledImportTests(unittest.TestCase):
         self.assertNotEqual(manifest.stat().st_mtime_ns, times[manifest])
         self.assertTrue(all((self.project / item['image']).is_file() for item in result['baked_assets']))
 
+    def assert_no_host_paths(self):
+        workspace = Path(self.temporary.name).name.encode('utf-8')
+        for name, content in self.outputs().items():
+            self.assertNotIn(workspace, content, name)
+
     def test_bake_records_name_the_renderer_never_its_host_path(self):
         from types import SimpleNamespace
         host = Path(self.temporary.name) / 'host-only-tools'
@@ -933,18 +938,39 @@ class TiledImportTests(unittest.TestCase):
             return SimpleNamespace(stdout='', stderr='')
 
         self.simple(tilesets=[], layers=[{'type': 'objectgroup', 'objects': [{'id': 1, 'width': 20, 'height': 8, 'text': {'text': 'Hi'}}]}])
+        depfile = Path(self.temporary.name) / 'build' / 'test.d'
         with patch.object(blit_tiled_bake.Baker, 'run', fake_run):
-            result, _, _ = self.imported('test.tmj', rasterizer=renderer, acknowledge_fonts=True, if_changed=True)
+            result, _, _ = self.imported('test.tmj', rasterizer=renderer, acknowledge_fonts=True, depfile=depfile, if_changed=True)
             manifest = self.project / 'generated/test.generated.import.json'
             written = manifest.stat().st_mtime_ns
-            unchanged, _, _ = self.imported('test.tmj', rasterizer=renderer, acknowledge_fonts=True, if_changed=True)
+            unchanged, _, _ = self.imported('test.tmj', rasterizer=renderer, acknowledge_fonts=True, depfile=depfile, if_changed=True)
         self.assertEqual(manifest.stat().st_mtime_ns, written)
         self.assertEqual([(item['renderer'], item['renderer_version']) for item in result['baked_assets']],
                          [('tmxrasterizer.exe', 'TmxRasterizer 1.0')])
         self.assertIn(str(renderer.resolve()), result['host_dependencies'])
         self.assertEqual(unchanged['host_dependencies'], result['host_dependencies'])
-        for name, content in self.outputs().items():
-            self.assertNotIn(host.name.encode('utf-8'), content, name)
+        self.assert_no_host_paths()
+
+    def test_manifest_names_schema_registry_and_depfile_without_host_paths(self):
+        schema, registry = self.project / 'file-payload.schema.json', self.project / 'file-payload.registry.json'
+        depfile = Path(self.temporary.name) / 'build' / 'payload.d'
+        self.imported('file-payload.tmj', schema=schema, registry=registry, depfile=depfile, if_changed=True)
+        manifest = self.project / 'generated/file-payload.generated.import.json'
+        options = json.loads(manifest.read_text(encoding='utf-8'))['build_check']['options']
+        self.assertEqual((options['schema'], options['registry']), ('file-payload.schema.json', 'file-payload.registry.json'))
+        self.assertTrue(options['depfile'].startswith('external:'))
+        self.assert_no_host_paths()
+        written = manifest.stat().st_mtime_ns
+        self.imported('file-payload.tmj', schema=schema, registry=registry, depfile=depfile, if_changed=True)
+        self.assertEqual(manifest.stat().st_mtime_ns, written)
+        # A manifest from before portable names keyed the depfile by its absolute path; it keeps ownership.
+        record = json.loads(manifest.read_text(encoding='utf-8'))
+        external = next(name for name in record['outputs'] if name.startswith('external:'))
+        record['outputs'][str(depfile.resolve())] = record['outputs'].pop(external)
+        record['auxiliary_outputs'] = [str(depfile.resolve())]
+        manifest.write_text(json.dumps(record), encoding='utf-8')
+        self.imported('file-payload.tmj', schema=schema, registry=registry, depfile=depfile)
+        self.assert_no_host_paths()
 
 
 if __name__ == '__main__':
