@@ -391,6 +391,8 @@ namespace editor {
       if(choice == CloseChoice::Close) {
         if(active_tab_ == path) active_tab_.clear();
         if(pending_tab_ == path) pending_tab_.clear();
+        // The duration box's ID comes from the path, so a reopened tab would inherit the discarded text.
+        numeric_discard(tab.duration_id);
         tabs_.erase(closing);
       }
     }

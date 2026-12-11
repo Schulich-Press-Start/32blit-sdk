@@ -17,15 +17,22 @@ namespace {
       ImGui::SetNextWindowPos({0, 0});
       ImGui::SetNextWindowSize({400, 200});
       ImGui::Begin("numbers", nullptr, ImGuiWindowFlags_NoDecoration);
-      uint32_t next = value;
-      const bool done = editor::numeric_edit<uint32_t>("##number", sdk::FieldType::UInt32, value, next, 200.0f, 1.0f, 0, maximum);
-      if(done) committed = next;
-      pending = editor::numeric_pending("##number");
+      bool done = false;
+      if(shown) {
+        uint32_t next = value;
+        done = editor::numeric_edit<uint32_t>("##number", sdk::FieldType::UInt32, value, next, 200.0f, 1.0f, 0, maximum);
+        if(done) committed = next;
+      }
+      id = ImGui::GetID("##number");
+      pending = editor::numeric_pending(id);
       ImGui::End();
       ImGui::Render();
       return done;
     }
     bool pending = false;
+    // False while the tab holding the box is closed.
+    bool shown = true;
+    ImGuiID id = 0;
   };
 
   ImVec2 box_center() {
@@ -72,6 +79,43 @@ namespace {
     CHECK(box.value == 100);
     CHECK(box.pending);
   }
+
+  // A sprite or tileset tab closed with unapplied duration text reopens under the same box ID, so closing must discard
+  // the text or the reopened tab stays unsaveable.
+  void discarded_text_does_not_come_back_with_a_reopened_box() {
+    Harness box;
+    box.value = 100;
+    box.maximum = 60000;
+    const auto at = box_center();
+    // Start from a box without text left by an earlier test.
+    box.shown = false;
+    box.frame({300, 150}, false);
+    editor::numeric_discard(box.id);
+    box.shown = true;
+    for(const bool down : {false, true, false, false, true, false, false}) box.frame(at, down);
+    auto &io = ImGui::GetIO();
+    io.AddInputCharactersUTF8("70000");
+    box.frame(at, false);
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    box.frame(at, false);
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    box.frame(at, false);
+    CHECK(box.pending);
+
+    box.shown = false;
+    box.frame({300, 150}, false);
+    box.shown = true;
+    box.frame({300, 150}, false);
+    CHECK(box.pending);
+
+    box.shown = false;
+    box.frame({300, 150}, false);
+    editor::numeric_discard(box.id);
+    box.shown = true;
+    box.frame({300, 150}, false);
+    CHECK(!box.pending);
+    CHECK(box.value == 100);
+  }
 }
 
 int main() {
@@ -87,6 +131,7 @@ int main() {
   io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
   drag_keeps_large_uint32_exact();
   typed_value_out_of_range_is_kept_not_clamped();
+  discarded_text_does_not_come_back_with_a_reopened_box();
   draft_refresh_keeps_pending_text_and_adopts_new_values_otherwise();
   ImGui::DestroyContext();
   std::puts("Numeric field drag and typed-entry tests passed");

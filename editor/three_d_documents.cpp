@@ -85,7 +85,9 @@ void Documents::draw_material(Tab &tab) {
         ImGui::TextWrapped("%s Select Show Text to fix the material.", draft.error.c_str());
         return;
     }
-    draft.changed |= color_edit_button("Diffuse RGB", draft.color);
+    draft.changed |= color_edit_button("##Diffuse RGB", draft.color);
+    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+    ImGui::TextUnformatted("Diffuse RGB");
     draft.changed |= ImGui::InputText("Texture path", &draft.texture);
     if(ImGui::BeginCombo("Project texture", draft.texture.empty() ? "Untextured" : draft.texture.c_str())) {
         if(ImGui::Selectable("Untextured", draft.texture.empty())) { draft.texture.clear(); draft.changed = true; }

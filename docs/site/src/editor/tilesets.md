@@ -112,9 +112,9 @@ Give each terrain a **Representative tile**, untick **Tag terrain**, drag across
 
 - **File > Save Tileset** writes the `.tileset.json`. The PNG is never changed.
 - **File > Revert Tileset...** reloads it after asking.
-- **Edit > Undo** in Tilesets undoes tile animation duration changes.
+- **Edit > Undo** and **Edit > Redo** in Tilesets undo tile animation duration changes and terrain edits: tags, sets, terrain names, colours and representative tiles. One drag across the atlas with **Tag terrain** on is one step.
 
-A tab with unsaved changes shows a dot and cannot be closed until you save or revert.
+A tab with unsaved changes shows a dot. Closing it asks whether to save or discard the changes first.
 
 ## Tilesets the panel cannot edit
 

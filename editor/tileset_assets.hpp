@@ -6,6 +6,7 @@
 #include "split_pane.hpp"
 #include "tileset_descriptor.hpp"
 #include "frame_timing_controls.hpp"
+#include "tileset_history.hpp"
 #include "numeric_field.hpp"
 
 #include <array>
@@ -107,7 +108,11 @@ namespace editor {
       std::optional<std::vector<sdk::TerrainTile>> detect_undo;
       int detect_undo_set = -1;
       std::string detect_status;
-      std::vector<FrameDurationChange> duration_undo,duration_redo;
+      TilesetHistory history;
+      /// True once the current atlas tag stroke, or the focused terrain name box, recorded its Undo step.
+      bool terrain_stroke = false, terrain_typing = false;
+      /// Set by Undo/Redo of a terrain step, so the map brush picks up the restored set on the next draw.
+      bool terrain_restored = false;
       ImGuiID duration_id = 0;
       bool timing_pending() const {return numeric_pending(duration_id);}
       bool loaded=false,dirty=false,native_fields=false;
@@ -120,6 +125,7 @@ namespace editor {
     void draw_animation(Tab &tab);
     void draw_terrains(Tab &tab, bool matches_map, const MapBrush &map);
     bool tag_terrain_at(Tab &tab, int tile, float fx, float fy, uint8_t color);
+    static void record_terrain(Tab &tab);
     bool detect_terrain(Tab &tab);
     void draw_import();
     void choose_png(std::string path);

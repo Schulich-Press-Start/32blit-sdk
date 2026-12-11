@@ -1,4 +1,5 @@
-build-*/
-Runtime/
+/build-*/
+/CMakeUserPresets.json
+/Runtime/
 /.editor-layout.json
 /.editor-layout.json.editor-save/

@@ -206,6 +206,7 @@ else()
     editor_test(LogLevel SOURCES tests/log_level_test.cpp)
     editor_test(DocumentCommands SOURCES tests/document_commands_test.cpp)
     editor_test(UnsavedClosePrompt SOURCES tests/unsaved_close_prompt_test.cpp ${editor_imgui_sources})
+    editor_test(TilesetHistory SOURCES tests/tileset_history_test.cpp LIBS BlitWorld)
     editor_test(InputBindings
       SOURCES tests/bindings_document_test.cpp bindings_document.cpp ../libs/world/input_bindings.cpp ../libs/world/input_names_sdl.cpp
       LIBS ${editor_sdl} nlohmann_json::nlohmann_json)

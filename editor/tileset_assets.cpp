@@ -231,15 +231,20 @@ namespace editor {
 
   bool TilesetAssets::can_history(bool redo) const {
     const auto found=tabs_.find(active_tab_);
-    return found!=tabs_.end() && !found->second.timing_pending() && !(redo?found->second.duration_redo:found->second.duration_undo).empty();
+    return found!=tabs_.end() && !found->second.timing_pending() && found->second.history.can(redo);
   }
   void TilesetAssets::history(bool redo) {
-    if(!can_history(redo)) return;auto &tab=tabs_.at(active_tab_);
-    auto &from=redo?tab.duration_redo:tab.duration_undo;auto &to=redo?tab.duration_undo:tab.duration_redo;
-    auto change=std::move(from.back());from.pop_back();
-    auto clip=std::find_if(tab.descriptor.animations.begin(),tab.descriptor.animations.end(),[&](const auto &clip) {return clip.name==change.animation;});
-    change.exchange(clip->frames.at(change.frame).duration_ms);tab.selected_tile=int(change.cell);tab.animation_frame=change.frame;
-    to.push_back(std::move(change));tab.dirty=true;tab.error.clear();
+    if(!can_history(redo)) return;
+    auto &tab=tabs_.at(active_tab_);
+    if(tab.history.apply(redo,tab)) {
+      tab.detect_undo.reset();
+      tab.terrain_restored=true;
+    }
+    tab.dirty=true;tab.error.clear();
+  }
+
+  void TilesetAssets::record_terrain(Tab &tab) {
+    tab.history.record(TilesetHistory::TerrainChange{tab.descriptor.terrains, tab.terrain_set, tab.terrain_color});
   }
 
   void TilesetAssets::revert(const std::string &path) {
@@ -387,6 +392,8 @@ namespace editor {
       if(choice == CloseChoice::Close) {
         if(active_tab_ == path) active_tab_.clear();
         if(pending_tab_ == path) pending_tab_.clear();
+        // The duration box's ID comes from the path, so a reopened tab would inherit the discarded text.
+        numeric_discard(tab.duration_id);
         tabs_.erase(closing);
       }
     }
@@ -465,6 +472,7 @@ namespace editor {
     const bool hovered_valid = hovered_id > 0 && hovered_id <= count;
 
     auto *set = has_terrain ? &tab.descriptor.terrains[tab.terrain_set] : nullptr;
+    if(!active) tab.terrain_stroke = false;
     if(tagging && hovered_valid && active) {
       const float fx = (mouse.x - origin.x) / step - hx, fy = (mouse.y - origin.y) / step - hy;
       const bool clear = ImGui::IsMouseDown(ImGuiMouseButton_Right);
@@ -545,12 +553,16 @@ namespace editor {
     const int slot = terrain_slot_at(set.kind, std::clamp(fx, 0.f, .999f), std::clamp(fy, 0.f, .999f));
     if(slot < 0 || !sdk::terrain_slot_active(set.kind, unsigned(slot))) return false;
     auto entry = std::find_if(set.tiles.begin(), set.tiles.end(), [&](const auto &t) { return t.cell == tile; });
+    if(entry == set.tiles.end() ? !color : entry->colors[slot] == color) return false;
+    // One drag across the atlas is one Undo step.
+    if(!tab.terrain_stroke) {
+      record_terrain(tab);
+      tab.terrain_stroke = true;
+    }
     if(entry == set.tiles.end()) {
-      if(!color) return false;
       set.tiles.push_back({static_cast<blit::TileRef>(tile), {}});
       entry = set.tiles.end() - 1;
     }
-    if(entry->colors[slot] == color) return false;
     entry->colors[slot] = color;
     if(std::all_of(entry->colors.begin(), entry->colors.end(), [](uint8_t id) { return id == 0; })) set.tiles.erase(entry);
     tab.dirty = true;
@@ -589,6 +601,7 @@ namespace editor {
       tab.detect_status = found.error;
       return false;
     }
+    record_terrain(tab);
     tab.detect_undo = set.tiles;
     tab.detect_undo_set = tab.terrain_set;
     set.tiles.erase(std::remove_if(set.tiles.begin(), set.tiles.end(), [&](const auto &tile) {
@@ -685,6 +698,8 @@ namespace editor {
     auto &sets = tab.descriptor.terrains;
     bool edited = false;
     const auto changed = [&] { tab.dirty = true; tab.error.clear(); edited = true; };
+    // Every terrain edit records the state before it, so Ctrl+Z restores it.
+    const auto edit = [&] { record_terrain(tab); };
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##terrain set name", "New / renamed set name", tab.terrain_name.data(), tab.terrain_name.size());
     const std::string_view draft = tab.terrain_name.data();
@@ -692,6 +707,7 @@ namespace editor {
       std::none_of(sets.begin(), sets.end(), [&](const auto &set) { return set.name == draft; });
     ImGui::BeginDisabled(!valid_name);
     if(ImGui::Button("Create Set")) {
+      edit();
       sdk::TerrainSet set;
       set.name.assign(draft);
       sets.push_back(std::move(set));
@@ -721,13 +737,14 @@ namespace editor {
     }
     auto &set = sets[tab.terrain_set];
     ImGui::BeginDisabled(!valid_name);
-    if(ImGui::Button("Rename Set")) { set.name.assign(draft); tab.terrain_name = {}; changed(); }
+    if(ImGui::Button("Rename Set")) { edit(); set.name.assign(draft); tab.terrain_name = {}; changed(); }
     ImGui::EndDisabled();
     toolbar_next("Delete Set");
     if(ImGui::Button("Delete Set")) ImGui::OpenPopup("Delete Terrain Set");
     if(ImGui::BeginPopupModal("Delete Terrain Set", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
       ImGui::TextWrapped("Delete '%s' and all its tile tags? Map tile art is not changed.", set.name.c_str());
       if(ImGui::Button("Delete")) {
+        edit();
         sets.erase(sets.begin() + tab.terrain_set);
         tab.detect_undo.reset();
         tab.terrain_set = -1;
@@ -745,6 +762,7 @@ namespace editor {
     ImGui::TextUnformatted("Tags");
     ImGui::SetNextItemWidth(-FLT_MIN);
     if(ImGui::Combo("##terrain kind", &kind, "Corner\0Edge\0Mixed (edges + corners)\0")) {
+      edit();
       set.kind = static_cast<sdk::TerrainKind>(kind);
       tab.detect_undo.reset();
       for(auto &tile : set.tiles)
@@ -775,6 +793,7 @@ namespace editor {
       std::none_of(set.colors.begin(), set.colors.end(), [&](const auto &color) { return color.name == color_draft; });
     ImGui::BeginDisabled(!valid_color);
     if(ImGui::Button("Add Terrain Color")) {
+      edit();
       set.colors.push_back({std::string(color_draft), next_terrain_color(set), static_cast<blit::TileRef>(tab.selected_tile)});
       tab.terrain_color = int(set.colors.size());
       tab.terrain_color_name = {};
@@ -785,7 +804,19 @@ namespace editor {
       auto &color = set.colors[tab.terrain_color - 1];
       ImGui::TextUnformatted("Terrain name");
       ImGui::SetNextItemWidth(-FLT_MIN);
-      if(ImGui::InputText("##terrain color label", &color.name)) changed();
+      // Typing in the box is one Undo step: the state is kept while it is focused and recorded at the first change.
+      const ImGuiID label_id = ImGui::GetID("##terrain color label");
+      std::optional<TilesetHistory::TerrainChange> before;
+      if(ImGui::GetActiveID() == label_id && !tab.terrain_typing)
+        before = TilesetHistory::TerrainChange{sets, tab.terrain_set, tab.terrain_color};
+      if(ImGui::InputText("##terrain color label", &color.name)) {
+        if(before) {
+          tab.history.record(std::move(*before));
+          tab.terrain_typing = true;
+        }
+        changed();
+      }
+      if(!ImGui::IsItemActive()) tab.terrain_typing = false;
       // The picker's ID and Apply both belong to this terrain, so an open picker can only ever edit the terrain it
       // was opened for, and its title names that terrain.
       ImGui::TextUnformatted("Terrain color");
@@ -796,6 +827,7 @@ namespace editor {
       if(color_edit_button("##terrain color", tint, title.c_str())) {
         char hex[8];
         std::snprintf(hex, sizeof(hex), "#%02x%02x%02x", int(tint[0] * 255 + .5f), int(tint[1] * 255 + .5f), int(tint[2] * 255 + .5f));
+        edit();
         color.color = hex;
         changed();
       }
@@ -806,15 +838,17 @@ namespace editor {
       int representative = color.cell;
       ImGui::TextUnformatted("Representative tile");
       if(numeric_edit<int>("##terrain representative",sdk::FieldType::Int32,representative,representative,-1.0f,1.0f,0,tile_count(tab.preview, tab.descriptor.tile_size))) {
+        edit();
         color.cell = static_cast<blit::TileRef>(representative);
         changed();
       }
       ImGui::SetItemTooltip("One-based atlas tile ID; 0 means no representative image. This does not assign transition tags.");
-      if(ImGui::Button("Use Selected Tile")) { color.cell = static_cast<blit::TileRef>(tab.selected_tile); changed(); }
+      if(ImGui::Button("Use Selected Tile")) { edit(); color.cell = static_cast<blit::TileRef>(tab.selected_tile); changed(); }
       ImGui::SetItemTooltip("Make tile %d this terrain's representative image.", tab.selected_tile);
       toolbar_next("Remove Color");
       if(ImGui::Button("Remove Color")) {
         const auto removed = static_cast<uint8_t>(tab.terrain_color);
+        edit();
         set.colors.erase(set.colors.begin() + tab.terrain_color - 1);
         tab.detect_undo.reset();
         for(auto &tile : set.tiles) for(auto &id : tile.colors)
@@ -857,6 +891,7 @@ namespace editor {
           ImGui::PushID(int(i));
           const auto &signature = coverage.missing[i];
           if(ImGui::InvisibleButton("missing", {swatch, swatch})) {
+            edit();
             auto tagged = std::find_if(set.tiles.begin(), set.tiles.end(), [&](const auto &tile) { return tile.cell == tab.selected_tile; });
             if(tagged == set.tiles.end()) set.tiles.push_back({static_cast<blit::TileRef>(tab.selected_tile), signature});
             else tagged->colors = signature;
@@ -886,6 +921,7 @@ namespace editor {
     toolbar_next("Undo Detection");
     ImGui::BeginDisabled(!tab.detect_undo || tab.detect_undo_set != tab.terrain_set);
     if(ImGui::Button("Undo Detection")) {
+      edit();
       set.tiles = std::move(*tab.detect_undo);
       tab.detect_undo.reset();
       tab.detect_status = "Restored the tags from before the detection.";
@@ -901,6 +937,7 @@ namespace editor {
     std::array<uint8_t, 8> signature{};
     if(tagged != set.tiles.end()) signature = tagged->colors;
     const auto assign = [&](const std::array<uint8_t, 8> &colors) {
+      edit();
       if(tagged == set.tiles.end()) { set.tiles.push_back({cell, colors}); tagged = set.tiles.end() - 1; }
       else tagged->colors = colors;
       changed();
@@ -914,6 +951,7 @@ namespace editor {
     toolbar_next("Unassign Tile");
     ImGui::BeginDisabled(tagged == set.tiles.end());
     if(ImGui::Button("Unassign Tile") && tagged != set.tiles.end()) {
+      edit();
       set.tiles.erase(tagged);
       tagged = set.tiles.end();
       signature = {};
@@ -958,7 +996,7 @@ namespace editor {
     ImGui::SetCursorScreenPos({origin.x, origin.y + size + 4 * radius});
     ImGui::Dummy({size + 4 * radius, 1});
     ImGui::TextWrapped("Click edge/corner circles to assign Tag color; right click clears. Or turn on Tag terrain and paint tags straight onto the atlas. Empty map tile 0 is always untagged.");
-    if(edited && matches_map && map.refresh_terrain) map.refresh_terrain(set);
+    if((edited || std::exchange(tab.terrain_restored, false)) && matches_map && map.refresh_terrain) map.refresh_terrain(set);
   }
 
   void TilesetAssets::draw_animation(Tab &tab) {
@@ -974,7 +1012,7 @@ namespace editor {
     const std::string_view name = tab.animation_name.data();
     const bool valid_name = name.find_first_not_of(" \t\r\n") != name.npos &&
       std::none_of(animations.begin(), animations.end(), [&](const auto &entry) { return entry.name == name; });
-    const auto changed=[&](bool structure=true) {tab.dirty=true;tab.error.clear();if(structure) {tab.duration_undo.clear();tab.duration_redo.clear();}};
+    const auto changed=[&](bool structure=true) {tab.dirty=true;tab.error.clear();if(structure) tab.history.drop_durations();};
     ImGui::BeginDisabled(!valid_name);
     const bool apply = ImGui::Button(existing ? "Rename Animation" : "Add Animation");
     ImGui::EndDisabled();
@@ -1025,7 +1063,7 @@ namespace editor {
     tab.duration_id = ImGui::GetID("##duration");
     uint32_t duration = frame.duration_ms;
     if(numeric_edit<uint32_t>("##duration",sdk::FieldType::UInt32,frame.duration_ms,duration,ImGui::GetFontSize()*8,1.0f,1,sdk::TileAnimation::max_duration_ms)) {
-      push_history(tab.duration_undo,FrameDurationChange{clip->name,selection,frame.cell,frame.duration_ms});tab.duration_redo.clear();
+      tab.history.record(FrameDurationChange{clip->name,selection,frame.cell,frame.duration_ms});
       frame.duration_ms=duration;changed(false);
     }
 
