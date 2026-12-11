@@ -115,6 +115,26 @@ The importer stores colours in the cheapest form that keeps their look:
 - One colour per face: the faces are grouped into one submesh per colour, each with a tinted copy of its material. This costs nothing extra when drawing, but each colour is one more draw, and a mesh can have at most 64 submeshes.
 - Real gradients, or more than 64 material and colour combinations: the colours are stored per vertex in `colors`, with a message for the second case.
 
+Each colour channel is stored as an 8-bit sRGB value (0 to 255). glTF's linear values are converted to that; the other formats are scaled as they are.
+
+### Painting vertex colours in Blender
+
+Blender stores a Color Attribute either per vertex (the **Vertex** domain) or per corner of each face (the **Face Corner** domain).
+
+- **Smooth colour.** Paint a **Vertex**-domain attribute. Painting one vertex fades its colour across every face around it. This imports as a per-vertex `colors` stream and needs `Gouraud` lighting to show the fade.
+- **Hard-edged faces.** Use a **Face Corner** attribute, and in Vertex Paint mode turn on face selection masking, so a stroke only colours the corners of the selected faces. When every face ends up one colour, the importer turns the colours into tinted materials, one submesh per colour, which costs nothing per frame (up to 64 material and colour combinations).
+- **Mixed.** A mesh with some gradients and some hard edges imports as a per-vertex stream. Hard edges survive in it, because the importer keeps one vertex per distinct corner colour.
+
+Export settings:
+
+| Format | Setting | Why |
+| --- | --- | --- |
+| glTF / GLB | **Data > Mesh > Vertex Color > Use Vertex Color**: **Active** | The default, **Material**, only exports `COLOR_0` when the Blender material uses the colour attribute as a base colour multiplier. **Active** exports the active colour attribute regardless. (Option names from the Blender 4.3 manual; check your version.) |
+| FBX | **Vertex Colors**: **sRGB** (the default; `colors_type='SRGB'` in Blender's Python API) | The importer does not convert FBX colours, and the SDK stores sRGB values. **Linear** values would come out too dark. |
+| OBJ | (none) | OBJ gives each position one colour, so corners of one vertex cannot differ. Hard-edged face painting is lost; use glTF or FBX for it. |
+
+FBX colours are read per face corner. glTF stores one colour per vertex, so the exporter writes separate vertices wherever corner colours differ, and the importer receives the same corner colours. Only the first colour attribute is read; Blender's **Export all vertex colors** extras (`COLOR_1` and later) are ignored.
+
 ### Cost
 
 - Memory: three bytes per triangle corner (per index) in the resource budget. Meshes without colours cost nothing extra.
