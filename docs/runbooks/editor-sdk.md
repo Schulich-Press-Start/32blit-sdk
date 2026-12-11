@@ -1,6 +1,6 @@
 # Editor & Scene SDK Runbook
 
-Use this before touching `editor/`, `libs/game_scene/`, `libs/world/`, `tools/blit-tools/`, `tools/scene-player/`, or `32blit/engine/{particle,fps}.*`. Deep references: [docs/SDKConventions.md](../SDKConventions.md), [editor/README.md](../../editor/README.md), [docs/NativeTilemaps.md](../NativeTilemaps.md), [docs/TiledCompatibility.md](../TiledCompatibility.md), [docs/Particles.md](../Particles.md).
+Read this before touching `editor/`, `libs/game_scene/`, `libs/world/`, `tools/blit-tools/`, `tools/scene-player/`, or `32blit/engine/{particle,fps}.*`. Before you write a widget or helper, look it up in [editor-building-blocks.md](editor-building-blocks.md) (editor) or [sdk-modules.md](sdk-modules.md) (SDK). Deep references: [docs/SDKConventions.md](../SDKConventions.md), [editor/README.md](../../editor/README.md), [docs/NativeTilemaps.md](../NativeTilemaps.md), [docs/TiledCompatibility.md](../TiledCompatibility.md), [docs/Particles.md](../Particles.md).
 
 ## 1. Editor Architecture (Desktop vs Browser)
 
@@ -37,11 +37,16 @@ Use this before touching `editor/`, `libs/game_scene/`, `libs/world/`, `tools/bl
 ## 4. Common Traps
 
 - **Revision mismatch:** Always build the game, `32blit-editor`, `tools/scene-player`, and `registry.json` (`blit_component_metadata`) from the **same SDK checkout revision**. Never hand-add missing declarations to match a stale kit.
-- **Stale `registry.json`:** After adding/changing `SDK_COMPONENT` fields, rebuild the registry exporter and refresh `registry.json` so the editor offers them.
+- **Stale `registry.json`:** After adding or changing `SDK_COMPONENT` fields, build the project's `blit_component_metadata` target and copy the generated `registry.json` over the tracked one. Never hand-edit it. The editor back-fills only some built-in fields, never a game's own components. `tools/agent_check.py` compares every tracked registry with the sources.
+- **Built-in component lists:** A new built-in component must also be added to the back-fill lists in `editor/scene_metadata.hpp` (`read_scene_metadata`).
+- **Undo model:** Every edit commits as one undo step (Enter, focus loss, drag release). Never stage values behind an Apply button. A new document type must be wired into the Save/Undo/Redo dispatch in `editor/main.cpp`; see [editor-building-blocks.md](editor-building-blocks.md#undo-redo-and-dirty-state-the-document-model).
+- **Numeric box vs slider:** The numeric box (`numeric_edit`) is the default for values. `slider_field` is only for live scrubbing (zoom, timeline). Change one field at a time, at the user's request.
 - **Asset paths:** All authored paths in `.scene`, `.sprite.json`, `.tileset.json`, `.map.json`, `.ui.json`, `.audio.json`, and `.vfx.json` are **project-relative** (max 63 UTF-8 bytes for `path_field_size`, `/` separators, no `..`).
 - **Dynamic RGBA layer clearing:** `Surface::clear()` uses source-over blending; zero-alpha pen does **not** erase old pixels. Zero pixel storage explicitly before repainting an RGBA layer.
 
 ## 5. Scoped Verification Commands
+
+**First, always:** `python tools/agent_check.py <files you changed>`. It runs the cheap checks and prints the exact build and ctest commands for the tests that cover those files. Run those, not the whole suite.
 
 **Editor native tests (Windows PowerShell; drop `-DSDL2_DIR` on Linux):**
 ```powershell

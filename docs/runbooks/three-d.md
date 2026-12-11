@@ -63,6 +63,8 @@ Use this before touching `libs/three_d/`, `libs/game_scene/scene_3d*`, `tools/th
 
 ## 5. Scoped Verification Commands
 
+Start with `python tools/agent_check.py <files you changed>`. It catches hygiene leaks, trailing comments, lost content and missing doc comments, and prints the Blit3D tests that cover your files.
+
 Configure and run only the targeted tests for your change via `tools/three-d-checks` (no SDL, no display server, no libdrm needed):
 
 ```sh

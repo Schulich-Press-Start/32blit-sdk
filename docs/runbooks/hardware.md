@@ -68,6 +68,8 @@ When launching a foreground binary or test harness on Miyoo / Onion OS:
 
 ## 5. Scoped Verification Commands
 
+Start with `python tools/agent_check.py <files you changed>`. It catches IP addresses, local paths, tokens and lost content, and prints the `32blit-linux` tests that cover your files. It can't recognise device hostnames, so check those yourself.
+
 **Host `32blit-linux` unit tests (no device or display needed):**
 ```sh
 cmake -S . -B build/linux-tests -D32BLIT_LINUX=ON -DBLIT_LINUX_TESTS=ON
