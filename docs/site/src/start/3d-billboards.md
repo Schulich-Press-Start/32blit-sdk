@@ -56,6 +56,8 @@ Use `Cutout` for characters, trees, grass and anything with hard edges, which is
 
 The facing modes replace only the rotation; position and scale still come from `Transform3D` and its parents.
 
+![Cutout Sprite3D lanterns: a Fixed one turned with its parent, a Camera one with Alpha blending, and an AxialY one partly hidden by a box in front of it](../images/start/3d/sprite3d-billboards.png)
+
 For pixel art that must stay crisp, size the sprite so its frame covers a whole number of screen pixels at the usual camera distance, and use `filter` `PixelArt` when the camera moves toward or away from it.
 
 ### Animation

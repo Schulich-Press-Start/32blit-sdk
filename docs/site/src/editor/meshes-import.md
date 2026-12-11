@@ -76,7 +76,7 @@ Material textures must be opaque PNG or JPEG files with power-of-two sizes up to
 5. If the model is not in metres with Y up, set **Scale**, **Source up axis** and **Source forward axis**; see [Scale and axes](#scale-and-axes).
 6. Click **Import**.
 
-![The Import Model dialog with a GLB model chosen](../images/editor/meshes/import-model-dialog.png)
+![The Import Model dialog with an OBJ model, Scale 0.01, Source up axis +Z and Source forward axis -Y](../images/editor/meshes/import-model-dialog.png)
 
 The new mesh opens in **Meshes**. If the import produced messages (for example, a skipped animation), they appear in **Project Files**. If the import fails, the dialog shows the reason with the file and line, and no files are written.
 

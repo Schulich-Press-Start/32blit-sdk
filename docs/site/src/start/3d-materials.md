@@ -56,12 +56,16 @@ Meshes are always opaque. For leaves, fences, grass and other shapes with holes,
 
 `PixelArt` reads up to four texels for a pixel on a texel edge, where `Nearest` reads one. The documented measurements do not include a `PixelArt` timing. It is not a minification filter: a texture shrunk far below its size still shimmers.
 
+![Two copies of a 16x16 pixel-art texture seen at an angle: Nearest on the left with uneven texel sizes, PixelArt on the right with even ones](../images/start/3d/filter-nearest-pixelart.png)
+
 ## Texture mapping: perspective or affine
 
 `MeshRenderer3D.texture_mapping` chooses how texture coordinates follow depth.
 
 - `Perspective` (default) computes the texture coordinate at each pixel centre, so textures stay straight on surfaces seen at an angle.
 - `Affine` steps texture coordinates linearly across the screen. It skips the per-pixel perspective work, but a texture on a large face that recedes from the camera bends visibly, and the bending moves as the camera moves.
+
+![Two road strips of two triangles each: Perspective on the left keeps the lines straight, Affine on the right bends them at the diagonal](../images/start/3d/texture-mapping.png)
 
 Use `Perspective` for floors, walls, roads and any large face the camera gets near or sees at a low angle. `Affine` is fine for small or distant objects, faces that stay roughly parallel to the screen, and a deliberate retro look. The documented measurements do not include an affine timing, so measure the gain in your own scene before trading the look for it.
 
@@ -80,6 +84,8 @@ texel (or white when untextured) x material colour x tint x vertex colour x ligh
 ```
 
 Each factor is a 0 to 255 value treated as 0.0 to 1.0, so a white vertex colour changes nothing and a mesh whose colours are all white looks exactly like one without colours. Vertex colours work with textured and untextured materials; on a textured mesh they tint the texture. The tint is `MeshRenderer3D`'s `r`, `g`, `b` (white by default); see [Changing materials at runtime](#changing-materials-at-runtime).
+
+![One vertex-coloured, textured house mesh three times: textured with vertex_colors off, tinted with r, g, b, and vertex colours only with textured off](../images/start/3d/material-looks.png)
 
 How the colours spread across a triangle depends on the `lighting` mode:
 

@@ -104,6 +104,8 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Sprite3D` | See [Billboards](#billboards-sprite3d-and-ui3d). |
 | `Ui3D` | See [Billboards](#billboards-sprite3d-and-ui3d). |
 
+![The MeshRenderer3D inspector: Mesh, Material override and Texture override at the top, and the tint, textured, texture and vertex_colors fields under Advanced / all fields](../images/editor/3d/inspector-mesh-renderer.png)
+
 ## Lighting
 
 Each `MeshRenderer3D` chooses how its faces are lit with the `lighting` dropdown. It is under **Advanced / all fields** in the component's inspector section.

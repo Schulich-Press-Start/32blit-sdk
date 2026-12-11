@@ -15,6 +15,8 @@ Each `MeshRenderer3D` (or, with [[sdk::Renderer3D]], each instance through [[sdk
 | `Flat` | Lights each face once, with its face normal. | Faceted. On flat ground and box shapes it looks almost the same as `Gouraud`. | Buildings, terrain, low-poly scenes, and a cheaper setting for everything. |
 | `Unlit` | No lighting: faces show texture, material colour and vertex colours as they are. | Even brightness on every side; textured scenes look washed out. | Skies, glowing objects, UI-like geometry, scenes with lighting painted into the textures. |
 
+![One vertex-coloured mesh under Gouraud, Flat and Unlit, left to right](../images/start/3d/lighting-modes.png)
+
 In the editor the mode is the `lighting` dropdown of `MeshRenderer3D`; see [Lighting](../editor/three-d.md#lighting). The tutorial [Import a model and set its lighting](../editor/tutorials/import-model.md) compares the three on one model.
 
 Lit faces that point away from every light are not black: the renderer adds an ambient fill, set by the ambient level below.

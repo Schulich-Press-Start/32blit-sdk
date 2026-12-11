@@ -105,7 +105,7 @@ The 32blit handheld (STM32) supports only the 160x120 and 320x240 render sizes, 
 | `InvalidLight` | More than one enabled directional light or more than four enabled point lights. |
 | A vertex-colour gradient shows as solid faces | The mesh uses `Flat` or `Unlit`. Gradients need `Gouraud`. |
 | Imported vertex colours look too dark or too light | FBX and OBJ colours are stored as they are, without colour-space conversion. Check the exporter's colour-space setting, or export glTF. |
-| A model is sideways or 100 times too big | OBJ files have no unit or axis information, so they import as written. Export with Y up and metres; see [Meshes and model import](../editor/meshes-import.md#scale-and-axes). |
+| A model is sideways or 100 times too big | OBJ files have no unit or axis information, so they import as written. Reimport with **Scale** and the **Source up axis** and **Source forward axis** set, or export with Y up and metres; see [Meshes and model import](../editor/meshes-import.md#scale-and-axes). |
 | Faces are missing with `double_sided` false | The model's triangles are not all wound the same way, or it has single-sided sheets. Keep `double_sided` true, or fix the winding in the modelling tool. |
 | Textures bend on floors near the camera | `texture_mapping` is `Affine`. Use `Perspective` for large faces. |
 | Pixel-art textures or sprites wobble as the camera moves | Use `filter` `PixelArt`, and size sprites to a whole number of screen pixels. |
