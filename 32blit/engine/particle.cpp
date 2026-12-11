@@ -209,16 +209,20 @@ namespace blit {
           p.pos = m.pos; p.vel = m.vel;
           return;
         }
+        // Keep the last state still on this surface rather than recomputing it, so the stop below
+        // cannot land past the wall through a differently rounded second evaluation.
         uint64_t clear = from, edge = now_us;
+        Motion before{p.initial_pos, p.initial_vel};
         while(edge - clear > 1) {
           const uint64_t mid = clear + (edge - clear) / 2;
-          (surface(p, motion(p.initial_pos, p.initial_vel, from, mid).pos.x) != rest ? edge : clear) = mid;
+          const auto probe = motion(p.initial_pos, p.initial_vel, from, mid);
+          if(surface(p, probe.pos.x) != rest) edge = mid;
+          else { clear = mid; before = probe; }
         }
         const auto at = motion(p.initial_pos, p.initial_vel, from, edge);
         const float next = surface(p, at.pos.x);
         if(next < rest) {
           // A higher surface is a wall: stop against its side, still resting on the current surface.
-          const auto before = motion(p.initial_pos, p.initial_vel, from, clear);
           p.initial_pos = Vec2(before.pos.x, rest);
           p.initial_vel = Vec2(0, 0);
           p.segment_us = uint32_t(clear - p.born_us);
@@ -236,13 +240,14 @@ namespace blit {
         return;
       }
       uint64_t clear = from, hit = now_us;
+      Motion before{p.initial_pos, p.initial_vel};
       while(hit - clear > 1) {
         const uint64_t mid = clear + (hit - clear) / 2;
-        const auto probe = motion(p.initial_pos, p.initial_vel, from, mid).pos;
-        (probe.y > surface(p, probe.x) ? hit : clear) = mid;
+        const auto probe = motion(p.initial_pos, p.initial_vel, from, mid);
+        if(probe.pos.y > surface(p, probe.pos.x)) hit = mid;
+        else { clear = mid; before = probe; }
       }
       const auto at = motion(p.initial_pos, p.initial_vel, from, hit);
-      const auto before = motion(p.initial_pos, p.initial_vel, from, clear);
       const float struck = surface(p, at.pos.x);
       if(surface(p, before.pos.x) != struck && before.pos.y > struck) {
         // It crossed into a raised block below the block's top, so it hit the side: a wall, not a floor.
