@@ -20,8 +20,8 @@ namespace {
 }
 
 void init() {
-  width = sdk::Renderer3D::render_width();
-  height = sdk::Renderer3D::render_height();
+  width = sdk::Renderer3D::screen_width();
+  height = sdk::Renderer3D::screen_height();
   if (!sdk::set_screen_mode_3d()) return;
   static sdk::GameScene3D scene(game);
   view = &scene;
