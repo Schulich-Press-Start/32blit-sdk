@@ -39,7 +39,7 @@ Those numbers are that game, that device and that clock. Measure your own game b
 
 A game with a [[sdk::GameScene3D]] needs five things:
 
-1. Build with a guard band: `"guard_band": 16` in `render3d` in `blit-project.json`; see [The guard band](#the-guard-band).
+1. Build with a guard band: **File > Project Rendering > Guard band > 16 columns** in the editor, which saves `"guard_band": 16` in `render3d` in `blit-project.json`; see [The guard band](#the-guard-band).
 2. Create the [[sdk::Reprojection3D]] after the `GameScene3D`, so it is destroyed first, and attach it with [[sdk::GameScene3D::attach]] so map seams reach it.
 3. Each render, pass the camera of the presented screen and a filter that picks the characters.
 4. After each load, tell it where the ground ends with [[sdk::Reprojection3D::set_ground]].

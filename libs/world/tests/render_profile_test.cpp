@@ -51,4 +51,19 @@ namespace {
     EXPECT_EQ(sdk::read_render_profile3d(manifest).height, 272);
     EXPECT_EQ(manifest.begin().key(), "name");
   }
+
+  TEST(RenderProfile3D, GuardBandRoundTripsAndRejectsOtherWidths) {
+    Json manifest{{"keep", 1}};
+    for(const auto columns : sdk::render_guard_bands3d) {
+      sdk::write_render_profile3d(manifest, {320, 240, columns});
+      EXPECT_EQ(sdk::read_render_profile3d(Json::parse(manifest.dump())).guard_band, columns);
+      EXPECT_EQ(manifest["render3d"].contains("guard_band"), columns != 0);
+    }
+    for(const auto &band : Json::array({8, -16, "16", 16.0, nullptr}))
+      EXPECT_THROW(sdk::read_render_profile3d(Json{{"render3d", {{"width", 320}, {"height", 240}, {"guard_band", band}}}}),
+                   std::runtime_error) << band;
+    const auto before = manifest;
+    EXPECT_THROW(sdk::write_render_profile3d(manifest, {320, 240, 24}), std::runtime_error);
+    EXPECT_EQ(manifest, before);
+  }
 }

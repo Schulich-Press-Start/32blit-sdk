@@ -83,7 +83,7 @@ The manifest is a JSON object. Only `scene` is required. Paths are project-relat
 | `collision_categories` | Up to 32 names for the `BoxCollider2D.category` numbers, in number order. Written by **File > Collision Categories...**. See [Entities](entities.md#boxcollider2d-categories). |
 | `scene_watch` | Extra paths that **Dev** watches for changes, such as sprite descriptors the game loads itself. |
 | `sprite_preloads` | An object that maps a `.scene` path to an array of sprite stems. The player loads these sprites with the scene, for sprites that game code assigns at runtime. |
-| `render3d` | The 3D resolution as `{"width": 320, "height": 240}`. Written by **Project Rendering > 3D Resolution**. |
+| `render3d` | The 3D resolution as `{"width": 320, "height": 240}`, with an optional `"guard_band": 16` or `32`. Written by **Project Rendering > 3D Resolution** and **Guard band**. |
 | `render_fps` | Render target from 1 to 240 frames per second. Default 60. |
 | `motion_interpolation` | `true` to interpolate drawing between fixed updates. Default `false`. |
 
@@ -106,7 +106,8 @@ Edit the manifest in **Documents** (open it from **Project Files**). Reopen the 
 
 ![The Project Rendering menu with the 3D Resolution submenu open](../images/editor/menu-project-rendering.png)
 
-- **3D Resolution** chooses **Build default**, 160x120, 320x240, 480x272 or 640x480. The choice is saved immediately as `render3d`. The next **Build & Run** or **Dev** reconfigures the game at that size, and **Preview saved scene** starts the matching generic player from `preview_profiles`. The 3D views in the editor also render at this size unless you override it with **View > Viewport resolution**.
+- **3D Resolution** chooses **Build default**, 160x120, 320x240, 480x272 or 640x480. The choice is saved immediately as `render3d`. The next **Build & Run** or **Dev** reconfigures the game at that size, and **Preview saved scene** starts the matching generic player from `preview_profiles`. The 3D views in the editor also render at this size unless you override it with **View > Viewport resolution**. Changing the size keeps the guard band; **Build default** removes it with `render3d`.
+- **Guard band** chooses **Off**, **16 columns** or **32 columns**, available once a 3D resolution is chosen. The choice is saved immediately as `render3d.guard_band`, and the next **Build & Run** or **Dev** renders that many extra columns on each side of the game screen (and three quarters as many rows), for [3D reprojection](../start/3d-reprojection.md#the-guard-band). The screen, **Preview saved scene** and the editor's own 3D views keep the chosen resolution. See [Guard band](../start/resolution.md#guard-band) for the sizes.
 - **Render target (FPS)** takes a whole number from 1 to 240. **Motion interpolation** turns on interpolation between fixed updates. Click **Save Rendering** to write both. The simulation always runs at 100 Hz, and the target is a limit, not a guarantee of device speed.
 
 Restart **Play**, **Dev** or **Preview saved scene** to apply new settings. They do not change a game that is already running.

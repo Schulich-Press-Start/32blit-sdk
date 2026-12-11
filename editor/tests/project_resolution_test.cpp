@@ -315,6 +315,46 @@ namespace {
     CHECK(!saved.contains("collision_categories"));
     CHECK(saved["custom"] == config["custom"]);
   }
+
+  // Project Rendering > Guard band: saved inside render3d, kept across resolution changes, removed with
+  // Build default, rejected when malformed, and a conflicting disk change is never overwritten.
+  void guard_band_saves_with_the_resolution() {
+    TemporaryProject files;
+    auto config = manifest();
+    config["render3d"] = {{"width", 320}, {"height", 240}, {"future", {{"keep", true}}}};
+    files.put(config);
+    editor::Project project(files.root.u8string().c_str());
+    CHECK(project.render_profile3d().guard_band == 0);
+    project.set_render_profile3d({320, 240, 16});
+    CHECK(files.read()["render3d"]["guard_band"] == 16);
+    CHECK(files.read()["render3d"]["future"] == config["render3d"]["future"]);
+    editor::Project reopened(files.root.u8string().c_str());
+    CHECK(reopened.render_profile3d().guard_band == 16);
+    project.set_render_profile3d({480, 272, project.render_profile3d().guard_band});
+    CHECK(files.read()["render3d"]["guard_band"] == 16 && files.read()["render3d"]["width"] == 480);
+    project.set_render_profile3d({480, 272, 0});
+    CHECK(!files.read()["render3d"].contains("guard_band"));
+    project.set_render_profile3d({320, 240, 32});
+    project.set_render_profile3d({});
+    CHECK(!files.read().contains("render3d"));
+    const auto baseline = files.text();
+    CHECK(rejects([&] { project.set_render_profile3d({320, 240, 8}); }, "guard band"));
+    CHECK(files.text() == baseline);
+    for(const auto &band : Json::array({8, -16, "16", 16.0, nullptr})) {
+      auto bad = manifest();
+      bad["render3d"] = {{"width", 320}, {"height", 240}, {"guard_band", band}};
+      files.put(bad);
+      CHECK(rejects([&] { editor::Project rejected(files.root.u8string().c_str()); }, "guard_band"));
+    }
+    config["render3d"] = {{"width", 320}, {"height", 240}};
+    files.put(config);
+    editor::Project stale(files.root.u8string().c_str());
+    config["render3d"]["guard_band"] = 16;
+    files.put(config);
+    const auto external = files.text();
+    CHECK(rejects([&] { stale.set_render_profile3d({320, 240, 32}); }, "changed on disk"));
+    CHECK(files.text() == external);
+  }
 }
 
 int main() {
@@ -327,6 +367,7 @@ int main() {
   malformed_render_settings_never_overwrite_disk();
   render_settings_save_preserves_manifest_encoding();
   collision_categories_save_preserves_other_settings();
+  guard_band_saves_with_the_resolution();
   std::puts("Project rendering persistence and exact preview selection tests passed");
   return EXIT_SUCCESS;
 }

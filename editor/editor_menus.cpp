@@ -87,16 +87,19 @@ namespace editor {
             motion_interpolation_draft_ = settings.motion_interpolation;
           }
 #ifndef __EMSCRIPTEN__
+          const auto selected = project_.render_profile3d();
+          const auto save_profile = [&](sdk::RenderProfile3D profile) {
+            try {
+              project_.set_render_profile3d(profile);
+              documents_.reload_saved_file("blit-project.json");
+            } catch(const std::exception &error) { render_settings_error_ = error.what(); render_settings_error = true; }
+          };
           if(ImGui::BeginMenu("3D Resolution")) {
-            const auto selected = project_.render_profile3d();
             const auto choose = [&](sdk::RenderProfile3D profile, const char *label) {
               const bool checked = selected.width == profile.width && selected.height == profile.height;
-              if(ImGui::MenuItem(label, nullptr, checked) && !checked) {
-                try {
-                  project_.set_render_profile3d(profile);
-                  documents_.reload_saved_file("blit-project.json");
-                } catch(const std::exception &error) { render_settings_error_ = error.what(); render_settings_error = true; }
-              }
+              // A new size keeps the guard band; Build default drops render3d and so the band with it.
+              profile.guard_band = profile.selected() ? selected.guard_band : 0;
+              if(ImGui::MenuItem(label, nullptr, checked) && !checked) save_profile(profile);
             };
             choose({}, "Build default");
             for(const auto profile : sdk::render_profiles3d) {
@@ -110,6 +113,24 @@ namespace editor {
             ImGui::EndMenu();
           }
           ImGui::SetItemTooltip("The next Build & Run / Dev configures this size.\nPreview saved scene requires its matching generic player.");
+          if(ImGui::BeginMenu("Guard band", selected.selected())) {
+            for(const auto columns : sdk::render_guard_bands3d) {
+              const auto label = columns ? std::to_string(columns) + " columns" : std::string("Off");
+              const bool checked = selected.guard_band == columns;
+              if(ImGui::MenuItem(label.c_str(), nullptr, checked) && !checked) {
+                auto profile = selected;
+                profile.guard_band = columns;
+                save_profile(profile);
+              }
+            }
+            ImGui::Separator();
+            ImGui::TextDisabled("Extra columns rendered around the game screen for 3D reprojection.");
+            ImGui::TextDisabled("Guard band is saved immediately · next build");
+            ImGui::EndMenu();
+          }
+          ImGui::SetItemTooltip(selected.selected()
+            ? "Renders a larger frame than the screen so reprojection has real pixels at the edges.\nThe next Build & Run / Dev configures it; the editor's views never use it."
+            : "Choose a 3D Resolution first: the guard band is saved with it.");
           ImGui::Separator();
 #endif
           ImGui::TextUnformatted("Render target (FPS)");ImGui::SameLine();

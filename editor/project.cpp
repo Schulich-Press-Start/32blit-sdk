@@ -176,6 +176,7 @@ namespace editor {
       const auto current = sdk::read_render_profile3d(config);
       const auto current_settings = sdk::read_render_settings(config);
       if(current.width != render_profile_.width || current.height != render_profile_.height ||
+         current.guard_band != render_profile_.guard_band ||
          current_settings.render_fps != render_settings_.render_fps ||
          current_settings.motion_interpolation != render_settings_.motion_interpolation)
         throw std::runtime_error("Project rendering changed on disk. Reopen the project before saving; saved settings were not overwritten.");

@@ -10,6 +10,9 @@ namespace sdk {
   /// @brief A project's 3D render size (render3d in blit-project.json); zero means the build default.
   struct RenderProfile3D {
     uint16_t width = 0, height = 0;
+    /// @brief Guard band columns on each side of the screen (render3d.guard_band): 0, 16 or 32.
+    /// Saved only with a selected size; see BLIT3D_GUARD_BAND.
+    uint16_t guard_band = 0;
     /// @brief Test whether a size is selected.
     /// @return false for the build default.
     bool selected() const noexcept { return width != 0; }
@@ -18,6 +21,18 @@ namespace sdk {
       @brief Width in pixels; 0 when no size is selected. */
   /** @var RenderProfile3D::height
       @brief Height in pixels; 0 when no size is selected. */
+
+  /// @brief The guard band choices: off, 16 or 32 columns a side.
+  inline constexpr std::array<uint16_t, 3> render_guard_bands3d{{0, 16, 32}};
+
+  /// @brief Test whether a guard band is one of render_guard_bands3d.
+  /// @param columns Columns on each side.
+  /// @return true for 0, 16 or 32.
+  constexpr bool supported_render_guard_band3d(uint64_t columns) noexcept {
+    for(const auto choice : render_guard_bands3d)
+      if(columns == choice) return true;
+    return false;
+  }
 
   /// @brief The supported 3D render sizes: 160x120, 320x240, 480x272 and 640x480.
   inline constexpr std::array<RenderProfile3D, 4> render_profiles3d{{
@@ -43,8 +58,8 @@ namespace sdk {
 
   /// @brief Read render3d from a parsed blit-project.json.
   /// @param manifest The manifest object.
-  /// @return The size, or the build default (0x0) when render3d is absent.
-  /// @throws std::runtime_error when render3d is not a supported width and height.
+  /// @return The size and guard band, or the build default (0x0) when render3d is absent.
+  /// @throws std::runtime_error when render3d is not a supported width and height, or its guard_band is not 0, 16 or 32.
   template<typename Json>
   RenderProfile3D read_render_profile3d(const Json &manifest) {
     const auto value = manifest.find("render3d");
@@ -58,7 +73,13 @@ namespace sdk {
        (!height->is_number_unsigned() && height->template get<int64_t>() <= 0)) throw std::runtime_error(error);
     const auto w = width->template get<uint64_t>(), h = height->template get<uint64_t>();
     if(!supported_render_profile3d(w, h)) throw std::runtime_error(error);
-    return {static_cast<uint16_t>(w), static_cast<uint16_t>(h)};
+    uint16_t guard = 0;
+    if(const auto band = value->find("guard_band"); band != value->end()) {
+      if(!band->is_number_unsigned() || !supported_render_guard_band3d(band->template get<uint64_t>()))
+        throw std::runtime_error("render3d.guard_band must be 0, 16 or 32.");
+      guard = static_cast<uint16_t>(band->template get<uint64_t>());
+    }
+    return {static_cast<uint16_t>(w), static_cast<uint16_t>(h), guard};
   }
 
   /// @brief Write render3d into a manifest, keeping its other fields; 0x0 removes it.
@@ -70,8 +91,11 @@ namespace sdk {
     if(!profile.width && !profile.height) { manifest.erase("render3d"); return; }
     if(!supported_render_profile3d(profile.width, profile.height))
       throw std::runtime_error("Choose a supported game/preview 3D resolution or Build default.");
+    if(!supported_render_guard_band3d(profile.guard_band)) throw std::runtime_error("Choose a guard band of Off, 16 or 32.");
     // Keep unrelated settings, including future fields in the render3d object.
     manifest["render3d"]["width"] = profile.width;
     manifest["render3d"]["height"] = profile.height;
+    if(profile.guard_band) manifest["render3d"]["guard_band"] = profile.guard_band;
+    else manifest["render3d"].erase("guard_band");
   }
 }
