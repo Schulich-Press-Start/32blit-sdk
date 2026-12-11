@@ -1,6 +1,19 @@
 cmake_minimum_required(VERSION 3.21)
 project(blit_scene_3d_tests LANGUAGES C CXX)
 enable_testing()
+# Configured on its own, supply only the package prerequisites, as tools/three-d-checks does.
+# The full package would add the SDL HAL, which BlitGameScene then links, and these tests
+# supply their own engine API instead of a display or device HAL.
+if(PROJECT_IS_TOP_LEVEL)
+    get_filename_component(blit_scene_tests_sdk "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+    set(CMAKE_CXX_STANDARD 17)
+    set(CMAKE_CXX_STANDARD_REQUIRED ON)
+    set(CMAKE_CXX_EXTENSIONS OFF)
+    add_subdirectory("${blit_scene_tests_sdk}/3rd-party" sdk-third-party)
+    add_subdirectory("${blit_scene_tests_sdk}/32blit" sdk-engine)
+    add_subdirectory("${blit_scene_tests_sdk}/libs/world" sdk-world EXCLUDE_FROM_ALL)
+    set(BLIT_ONCE TRUE)
+endif()
 find_package(32BLIT CONFIG REQUIRED COMPONENTS Scene ThreeD
     HINTS ENV 32BLIT_DIR PATHS "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../Scene3D.cmake")
