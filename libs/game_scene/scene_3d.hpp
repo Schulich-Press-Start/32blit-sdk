@@ -11,7 +11,9 @@
 namespace sdk {
   class ProjectAssets;
   struct Transform3D;
+  BLIT3D_VARIANT_BEGIN
   class Scene3DSession;
+  BLIT3D_VARIANT_END
 
   /// @brief Budgets for a Scene3D and the renderer session it creates.
   struct Scene3DConfig {
@@ -86,6 +88,7 @@ namespace sdk {
     /// @brief Whether sampling is on; null means always.
     bool (*enabled)(const void *) noexcept = nullptr;
   };
+  BLIT3D_VARIANT_BEGIN
   /// @brief No-HAL scene renderer. Shared sessions retain one renderer, while each view
   /// owns its selected instances and published scene independently.
   class Scene3D {
@@ -235,4 +238,5 @@ namespace sdk {
     struct Impl;
     std::unique_ptr<Impl> impl_;
   };
+  BLIT3D_VARIANT_END
 }

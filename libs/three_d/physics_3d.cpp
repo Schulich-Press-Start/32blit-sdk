@@ -9,6 +9,7 @@
 #include <new>
 
 namespace sdk {
+BLIT3D_VARIANT_BEGIN
 namespace {
 using pip3D::Vector3; using pip3D::Quaternion; using pip3D::RigidBody;
 std::atomic<uint64_t> next_owner{1};
@@ -366,4 +367,5 @@ bool Physics3D::raycast(Vec3D origin,Vec3D direction,float max_distance,PhysicsR
   if(!impl_->world.raycast(pip3D::Ray(native(origin),dir),hit,max_distance)) return false;
   out={impl_->body_handle(hit.body),value(hit.point),value(hit.normal),hit.distance}; return true;
 }
+BLIT3D_VARIANT_END
 }

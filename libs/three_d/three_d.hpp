@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include "render_variant.hpp"
 
 namespace blit { struct Surface; }
 namespace sdk {
@@ -15,10 +16,12 @@ enum class Error3D : uint8_t {
   InvalidTransform, InvalidCamera, InvalidLight, InvalidSurface, OutOfMemory,
   InvalidRenderOptions
 };
+BLIT3D_VARIANT_BEGIN
 /// @brief Describe an error for logs and on-screen diagnostics.
 /// @param error The error.
 /// @return A static English string.
 const char* error_text(Error3D error) noexcept;
+BLIT3D_VARIANT_END
 /// @brief A point or direction in world units; right-handed, y up.
 struct Vec3D { float x=0, y=0, z=0; };
 /// @brief 8-bit RGB colour.
@@ -167,6 +170,7 @@ struct Stats3D {
   uint16_t billboards=0;
 };
 
+BLIT3D_VARIANT_BEGIN
 /// @brief Optional software-rendering session. Only one active session per process is
 /// supported because upstream shares rasterizer/job state. No display HAL is
 /// created: render() writes to a caller-owned SDK RGB565 Surface.
@@ -352,4 +356,5 @@ private:
 /// @brief Select a hires RGB565 screen at the compiled 3D render size (Renderer3D::render_width/height).
 /// @return False, after logging the failure once, if the port cannot provide that screen.
 bool set_screen_mode_3d();
+BLIT3D_VARIANT_END
 }

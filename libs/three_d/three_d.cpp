@@ -281,6 +281,7 @@ template<class T> void retire(Slot<T>& slot) {
 }
 namespace pipcore { Platform* GetPlatform() noexcept { return &platform; } }
 namespace sdk {
+BLIT3D_VARIANT_BEGIN
 const char* error_text(Error3D e) noexcept {
  switch(e) {
   case Error3D::None:return "ok";case Error3D::SessionActive:return "a 3D session is already active";
@@ -955,4 +956,5 @@ Stats3D Renderer3D::stats() const noexcept {
  for(uint16_t i=0;i<impl_->config.max_billboards;++i) if(impl_->billboards[i].object) {++result.billboards;result.submitted_triangles+=2;}
  return result;
 }
+BLIT3D_VARIANT_END
 }

@@ -15,7 +15,7 @@
 #include "component_draft.hpp"
 #include <misc/cpp/imgui_stdlib.h>
 #include "builtin_defaults.hpp"
-#include "../libs/game_scene/scene_3d.hpp"
+#include "three_d_variant.hpp"
 #include "../libs/game_scene/project_assets.hpp"
 #include "../libs/game_scene/scene_3d_assets.hpp"
 #include "../libs/game_scene/screen_ui.hpp"
@@ -208,7 +208,7 @@ namespace editor {
       }
     };
     struct PreviewView {
-      std::unique_ptr<sdk::Scene3D> scene;
+      std::unique_ptr<PreviewScene3D> scene;
       PreviewImage image;
       Navigation navigation;
       std::vector<PickMesh> meshes;
@@ -235,7 +235,7 @@ namespace editor {
       bool gizmo_enabled=true;
       char transform_key[sdk::scene_key_size]{};
       bool game_frame=true;
-      int game_width=sdk::Renderer3D::render_width(),game_height=sdk::Renderer3D::render_height();
+      int game_width=0,game_height=0;
       float view_aspect=0;
       OrientationGizmo3D orientation{};
       // Game-sized screen-UI overlay, rebuilt only when this key changes.
@@ -282,7 +282,11 @@ namespace editor {
   struct ThreeDPreviewContext::Impl {
     explicit Impl(SDL_Renderer *r):renderer(r) {}
     SDL_Renderer *renderer;
-    std::shared_ptr<sdk::Scene3DSession> session;
+    // One renderer session, shared by every view, at the size views currently render at.
+    std::unique_ptr<PreviewSession3D> session;
+    // The editor session's chosen size; 0x0 (Auto) follows the open project's saved 3D resolution.
+    sdk::RenderProfile3D requested{};
+    sdk::RenderProfile3D project_size{};
     std::shared_ptr<sdk::ProjectAssets> assets;
     fs::path root;
     uint64_t generation=0;
@@ -301,12 +305,29 @@ namespace editor {
       if(assets && root==new_root) return;
       root=new_root; assets=std::make_shared<sdk::ProjectAssets>(root);++generation;choices_ready=false;
     }
-    sdk::Scene3D &scene(PreviewView &v) {
-      if(!v.scene) {
-        v.scene=session?std::make_unique<sdk::Scene3D>(session):std::make_unique<sdk::Scene3D>();
-        if(!session) session=v.scene->session();
-      }
+    sdk::RenderProfile3D automatic_size() const noexcept {return project_size.selected()?project_size:default_preview_size3d();}
+    sdk::RenderProfile3D target_size() const noexcept {return requested.selected()?requested:automatic_size();}
+    sdk::RenderProfile3D active_size() const noexcept {return session?session->size():target_size();}
+    PreviewScene3D &scene(PreviewView &v) {
+      if(!session) session=create_preview_session3d(target_size());
+      if(!v.scene) v.scene=session->create_scene();
       return *v.scene;
+    }
+    // A new target size swaps the session: every view drops its scene and image, the old renderer is destroyed
+    // before any view creates the new one, and the views prepare again from the same loaded project assets.
+    void follow_size() {
+      const auto target=target_size(),current=active_size();
+      if(target.width==current.width && target.height==current.height) return;
+      const auto release=[&](PreviewView &v) {
+        v.scene.reset();v.image_dirty=true;
+        if(v.image.texture) retired.push_back(std::move(v.image));
+      };
+      for(auto &entry:scenes) release(entry.second);
+      for(auto &entry:meshes) release(entry.second);
+      session.reset();surface.reset();++generation;
+    }
+    void use(const Project &value) {
+      project(value.root());project_size=value.render_profile3d();follow_size();
     }
     void choices() {
       if(choices_ready) return;
@@ -346,7 +367,7 @@ namespace editor {
         if(const auto material=primitive.find("material");material!=primitive.end() && material->is_string())
           material_dependencies(v,material->get_ref<const std::string &>());
     }
-    void describe(PreviewView &v,const sdk::SceneDocument &doc,const nlohmann::json &registry,sdk::Scene3D &prepared,bool include_sources=true) {
+    void describe(PreviewView &v,const sdk::SceneDocument &doc,const nlohmann::json &registry,PreviewScene3D &prepared,bool include_sources=true) {
       v.meshes.clear();v.billboards.clear();v.bounds={};v.dependencies.clear();
       if(include_sources) for(const auto &source:doc.sources()) dependency(v,source.path);
       for(uint32_t i=0;i<doc.objects().size();++i) {
@@ -418,7 +439,7 @@ namespace editor {
       description.navigation=v.navigation;
       description.framed=v.framed;
       sdk::SceneError error;
-      if(!scene(v).prepare(doc,assets,error,false)) {
+      if(!scene(v).prepare(doc,assets,error)) {
         scene(v).finish(false);v.error=std::string(error.file)+(*error.file?": ":"")+error.message;return false;
       }
       try {describe(description,doc,registry,scene(v),include_sources);}
@@ -435,7 +456,8 @@ namespace editor {
     }
     void render(PreviewView &v) {
       if(!v.image_dirty || !v.scene) return;
-      const int width=sdk::Renderer3D::render_width(),height=sdk::Renderer3D::render_height();
+      const auto size=session->size();
+      const int width=size.width,height=size.height;
       if(!surface) {
         surface_pixels.resize((size_t(width)*height+1)/2);
         rgba.resize(size_t(width)*height*4);
@@ -445,7 +467,7 @@ namespace editor {
       auto camera=v.navigation.camera();
       camera.aspect_ratio=v.view_aspect;
       const auto started=profiling?SDL_GetPerformanceCounter():0;
-      if(!v.scene->render(*surface,error,&camera)) {v.render_error=sdk::error_text(error);v.image_dirty=false;return;}
+      if(!v.scene->render(*surface,error,&camera)) {v.render_error=session->error_text(error);v.image_dirty=false;return;}
       const auto rendered=profiling?SDL_GetPerformanceCounter():0;
       if(profiling) {timing.raster_us+=(rendered-started)*1000000/SDL_GetPerformanceFrequency();++timing.passes;}
       const auto *pixels=reinterpret_cast<const uint16_t *>(surface_pixels.data());
@@ -582,7 +604,7 @@ namespace editor {
         auto camera=v.navigation.camera();camera.aspect_ratio=aspect;
         sdk::ScenePick3D hit;sdk::Error3D error;
         selected=scene(v).pick(camera,io.MousePos.x-top.x,io.MousePos.y-top.y,uint16_t(size.x),uint16_t(size.y),hit,error)?hit.document_index:sdk::scene_end;
-        if(error!=sdk::Error3D::None) v.error=sdk::error_text(error);
+        if(error!=sdk::Error3D::None) v.error=session->error_text(error);
       }
       if(v.image_dirty&&!v.billboards.empty()) refresh_bounds(v);
       render(v);
@@ -614,6 +636,21 @@ namespace editor {
   ThreeDPreviewContext::~ThreeDPreviewContext()=default;
   void ThreeDPreviewContext::finish_frame() {impl_->retired.clear();impl_->timing={};++impl_->frame;}
   ThreeDFrameTiming ThreeDPreviewContext::frame_timing() const noexcept {return impl_->timing;}
+  void ThreeDPreviewContext::set_viewport_size(sdk::RenderProfile3D size) {impl_->requested=size;impl_->follow_size();}
+  sdk::RenderProfile3D ThreeDPreviewContext::viewport_size() const noexcept {return impl_->requested;}
+  void ThreeDPreviewContext::draw_viewport_size_menu(const Project &project) {
+    if(!ImGui::BeginMenu("Viewport resolution")) return;
+    impl_->project_size=project.render_profile3d();
+    const auto requested=impl_->requested;
+    const auto automatic="Auto ("+sdk::render_profile3d_key(impl_->automatic_size())+")";
+    if(ImGui::MenuItem(automatic.c_str(),nullptr,!requested.selected())) set_viewport_size({});
+    ImGui::SetItemTooltip("Render 3D viewports at the project's 3D Resolution setting.");
+    for(const auto size:sdk::render_profiles3d) {
+      const auto key=sdk::render_profile3d_key(size);
+      if(ImGui::MenuItem(key.c_str(),nullptr,requested.width==size.width && requested.height==size.height)) set_viewport_size(size);
+    }
+    ImGui::EndMenu();
+  }
   void ThreeDPreviewContext::invalidate(bool textures) {
     auto assets=impl_->assets;
     if(!impl_->root.empty()) assets=std::make_shared<sdk::ProjectAssets>(impl_->root);
@@ -646,10 +683,12 @@ namespace editor {
   }
 
   void ThreeDPreviewContext::draw_mesh(const Project &project,std::string_view descriptor) {
-    impl_->project(project.root());
+    impl_->use(project);
     auto found=impl_->meshes.find(descriptor);
     if(found==impl_->meshes.end()) found=impl_->meshes.try_emplace(std::string(descriptor)).first;
     auto &view=found->second;
+    const auto size=impl_->active_size();
+    view.game_width=size.width;view.game_height=size.height;
     if(!view.attempted || view.generation!=impl_->generation) {
       view.attempted=true;view.generation=impl_->generation;
       try {
@@ -699,7 +738,7 @@ namespace editor {
       else if(name=="Ui3D") validate(sdk::Ui3D{},sdk::validate_ui3d);
       if(failure) {std::snprintf(error.message,sizeof(error.message),"%s",failure);return false;}
       if(!prepare_scene) return true;
-      const bool prepared=context.scene(view).prepare(scene_,context.assets,error,false);context.scene(view).finish(prepared);return prepared;
+      const bool prepared=context.scene(view).prepare(scene_,context.assets,error);context.scene(view).finish(prepared);return prepared;
     } catch(const std::exception &failure) {std::snprintf(error.message,sizeof(error.message),"%s",failure.what());return false;}
   }
   bool ScenePreview::reset_three_d(uint32_t index,uint16_t component_id,uint8_t field) {
@@ -784,7 +823,7 @@ namespace editor {
         }
         c=sdk::Camera3D{};if(!apply(*type,fields_of(c))) return false;
       } else {sdk::Light3D light;light.kind=kind==2?sdk::LightKind3D::Directional:sdk::LightKind3D::Point;if(!apply(*type,fields_of(light))) return false;}
-      const bool prepared=context.scene(view).prepare(scene_,context.assets,error,false);context.scene(view).finish(prepared);return prepared;
+      const bool prepared=context.scene(view).prepare(scene_,context.assets,error);context.scene(view).finish(prepared);return prepared;
       } catch(const std::exception &exception) {
         std::snprintf(error.message,sizeof(error.message),"%s",exception.what());
         return false;
@@ -871,7 +910,7 @@ namespace editor {
       if(!have_native) return true;
       try {
         context.project(maps_.root_);
-        const bool prepared=context.scene(view).prepare(scene_,context.assets,error,false);context.scene(view).finish(prepared);return prepared;
+        const bool prepared=context.scene(view).prepare(scene_,context.assets,error);context.scene(view).finish(prepared);return prepared;
       } catch(const std::exception &failure) {std::snprintf(error.message,sizeof(error.message),"%s",failure.what());return false;}
     })) return false;
     for(auto &[id,field]:inline_fields_) {field.original=field.value;field.error.clear();}
@@ -1026,14 +1065,14 @@ namespace editor {
   }
 
   void ScenePreview::draw_three_d(const Project &project,ImGuiKey frame_key,ImGuiKey pan_key) {
-    auto &context=*three_d_context_->impl_;context.project(project.root());context.choices();auto &view=context.scenes[this];
+    auto &context=*three_d_context_->impl_;context.use(project);context.choices();auto &view=context.scenes[this];
     if(!view.attempted || view.revision!=revision_ || view.epoch!=three_d_epoch_ || view.generation!=context.generation) {
       view.attempted=true;view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;
       context.prepare(view,scene_,registry_);
     }
-    const auto profile=project.render_profile3d();
-    view.game_width=profile.selected()?profile.width:sdk::Renderer3D::render_width();
-    view.game_height=profile.selected()?profile.height:sdk::Renderer3D::render_height();
+    // The game-frame guide and screen UI show the size the viewport renders at.
+    const auto size=context.active_size();
+    view.game_width=size.width;view.game_height=size.height;
     if(view.screen_ui_revision!=revision_ || view.screen_ui_generation!=context.generation || view.screen_ui_selected!=selected_ ||
        view.screen_ui_width!=view.game_width || view.screen_ui_height!=view.game_height) {
       view.screen_ui_revision=revision_;view.screen_ui_generation=context.generation;view.screen_ui_selected=selected_;

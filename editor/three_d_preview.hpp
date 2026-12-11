@@ -1,6 +1,8 @@
 #pragma once
 
 #ifndef __EMSCRIPTEN__
+#include "../libs/world/render_profile.hpp"
+
 #include <filesystem>
 #include <cstdint>
 #include <memory>
@@ -36,6 +38,18 @@ namespace editor {
     /// @brief Rendering time of the last frame.
     /// @return Timing totals.
     ThreeDFrameTiming frame_timing() const noexcept;
+    /// @brief Chooses the render size of every 3D view for this editor session.
+    ///
+    /// A change takes effect at once: views release their renderer resources and prepare again at the new size,
+    /// keeping the project's loaded assets.
+    /// @param size One of sdk::render_profiles3d, or 0x0 (Auto) to follow the open project's saved 3D resolution.
+    void set_viewport_size(sdk::RenderProfile3D size);
+    /// @brief The size chosen with set_viewport_size().
+    /// @return The size, or 0x0 for Auto.
+    sdk::RenderProfile3D viewport_size() const noexcept;
+    /// @brief Draws the View menu's "Viewport resolution" submenu: Auto and every compiled size, applied live.
+    /// @param project Open project, whose saved 3D resolution Auto follows.
+    void draw_viewport_size_menu(const Project &project);
     /// @brief Reloads assets on next use, after files changed.
     /// @param textures Also recreate every texture, after an SDL render device reset.
     void invalidate(bool textures = false);

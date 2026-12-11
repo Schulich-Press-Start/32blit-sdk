@@ -4,6 +4,7 @@
 #else
 #include "bridge_client.hpp"
 #include "three_d_preview.hpp"
+#include "three_d_variant.hpp"
 #include "tiled_import.hpp"
 #include "../libs/game_scene/model_import.hpp"
 #include "../libs/world/scene_text.hpp"
@@ -95,7 +96,9 @@ namespace editor {
 
     class Editor {
     public:
-      Editor([[maybe_unused]] const char *address, const char *project, SDL_Renderer *renderer) : renderer_(renderer), project_(project),
+      // viewport_size: the editor session's 3D viewport resolution, 0x0 for Auto (see ThreeDPreviewContext).
+      Editor([[maybe_unused]] const char *address, const char *project, SDL_Renderer *renderer,
+             [[maybe_unused]] sdk::RenderProfile3D viewport_size = {}) : renderer_(renderer), project_(project),
         documents_(project_.root(), renderer), tilesets_(renderer, project_.root()), sprites_(renderer, project_.root()), maps_(project_.root())
 #ifndef __EMSCRIPTEN__
         , three_d_(renderer)
@@ -103,6 +106,7 @@ namespace editor {
         {
         if(project_.loaded()) documents_.set_registry(project_.registry());
 #ifndef __EMSCRIPTEN__
+        three_d_.set_viewport_size(viewport_size);
         if(project_.loaded()) restore_layout();
 #else
         if(project_.loaded()) open_scene(project_.scene());
@@ -231,6 +235,7 @@ namespace editor {
         }
       }
       ThreeDFrameTiming frame_timing() const noexcept { return three_d_.frame_timing(); }
+      sdk::RenderProfile3D viewport_size() const noexcept { return three_d_.viewport_size(); }
 #endif
 
       bool draw(Appearance &appearance) {
@@ -1004,6 +1009,9 @@ namespace editor {
           if(ImGui::BeginMenu("View")) {
             appearance.draw_menu_item();
             workspace_.draw_view_menu();
+#ifndef __EMSCRIPTEN__
+            three_d_.draw_viewport_size_menu(project_);
+#endif
             ImGui::EndMenu();
           }
           if(ImGui::BeginMenu("Shortcuts")) {
@@ -1765,7 +1773,7 @@ namespace editor {
       }
     }
 
-    int event_loop(SDL_Window *window, SDL_Renderer *renderer, const char *, const char *) {
+    int event_loop(SDL_Window *window, SDL_Renderer *renderer, const char *, const char *, sdk::RenderProfile3D) {
       browser_editor = std::make_unique<BrowserEditor>(window, renderer);
       EM_ASM({ Module['editorReady'](); });
       // Simulate an infinite loop so run() does not destroy its SDL/ImGui state.
@@ -1869,13 +1877,14 @@ namespace editor {
     }
 #endif
 
-    int event_loop(SDL_Window *window, SDL_Renderer *renderer, const char *address, const char *project) {
+    int event_loop(SDL_Window *window, SDL_Renderer *renderer, const char *address, const char *project,
+                   sdk::RenderProfile3D viewport_size) {
       Appearance appearance;
 #ifdef _WIN32
       square_window_corners(window);
       EditorDpi dpi(window, appearance);
 #endif
-      auto editor = std::make_unique<Editor>(address, project, renderer);
+      auto editor = std::make_unique<Editor>(address, project, renderer, viewport_size);
 #ifdef _WIN32
       const std::unique_ptr<char, decltype(&SDL_free)> base(SDL_GetBasePath(), SDL_free);
       auto executable_dir = base ? fs::u8path(base.get()) : fs::path{};
@@ -1936,7 +1945,7 @@ namespace editor {
           try {
             if(auto folder = pick_project_folder(owner, creation.has_value()); !folder.empty()) {
               if(creation) folder = create_native_project(folder, *creation, executable_dir, sdk_dir);
-              editor = std::make_unique<Editor>(address, folder.u8string().c_str(), renderer);
+              editor = std::make_unique<Editor>(address, folder.u8string().c_str(), renderer, editor->viewport_size());
             }
           } catch(const std::exception &error) {
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, creation ? "Could not create project" : "Could not open project", error.what(), window);
@@ -1954,7 +1963,7 @@ namespace editor {
     }
 #endif
 
-    int run(const char *address, const char *project) {
+    int run(const char *address, const char *project, sdk::RenderProfile3D viewport_size) {
       SDL_SetMainReady();
 #ifdef _WIN32
       SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
@@ -2028,7 +2037,7 @@ namespace editor {
       const bool graphics = platform && ImGui_ImplSDLRenderer2_Init(renderer.get());
       int result = 1;
       if(graphics) {
-        result = event_loop(window.get(), renderer.get(), address, project);
+        result = event_loop(window.get(), renderer.get(), address, project, viewport_size);
         ImGui_ImplSDLRenderer2_Shutdown();
       } else {
         std::fprintf(stderr, "Could not initialize the ImGui SDL2 backends\n");
@@ -2058,22 +2067,30 @@ extern "C" EMSCRIPTEN_KEEPALIVE void web_resize_canvas(int width, int height) {
 }
 
 int main() {
-  try { return editor::run(nullptr, nullptr); }
+  try { return editor::run(nullptr, nullptr, {}); }
   catch(const std::exception &error) { std::fprintf(stderr, "%s\n", error.what()); return 1; }
 }
 #else
 int main(int argc, char **argv) {
   const char *address = nullptr, *project = nullptr;
-  constexpr auto usage = "Usage: 32blit-editor [--project <directory>] [--connect 127.0.0.1:<port>]";
+  sdk::RenderProfile3D viewport_size{};
+  bool viewport_chosen = false;
+  constexpr auto usage =
+    "Usage: 32blit-editor [--project <directory>] [--connect 127.0.0.1:<port>] [--viewport-res <WxH>|auto]\n"
+    "  --viewport-res  3D viewport resolution: 160x120, 320x240, 480x272, 640x480, or auto (the project's 3D Resolution)";
   for(int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
     if(flag == "--help") { std::puts(usage); return 0; }
     if(i + 1 == argc) { std::puts(usage); return 2; }
     if(flag == "--project" && !project) project = argv[++i];
     else if(flag == "--connect" && !address && editor::bridge_port(argv[i + 1])) address = argv[++i];
+    else if(flag == "--viewport-res" && !viewport_chosen && editor::parse_preview_size3d(argv[i + 1], viewport_size)) {
+      viewport_chosen = true;
+      ++i;
+    }
     else { std::puts(usage); return 2; }
   }
-  try { return editor::run(address, project); }
+  try { return editor::run(address, project, viewport_size); }
   catch(const std::exception &error) { std::fprintf(stderr, "%s\n", error.what()); return 1; }
 }
 #endif

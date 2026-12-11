@@ -62,6 +62,8 @@ namespace sdk {
     return vec3d_normalize(up);
   }
 
+  // Its default aspect follows the compiled render size, so each size gets its own copy.
+  BLIT3D_VARIANT_BEGIN
   /// @brief The volume a camera can see, for skipping objects that are off screen.
   class Frustum3D {
   public:
@@ -125,4 +127,5 @@ namespace sdk {
     Plane planes_[6];
     bool valid_ = false;
   };
+  BLIT3D_VARIANT_END
 }

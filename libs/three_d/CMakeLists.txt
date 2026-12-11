@@ -38,21 +38,39 @@ if(NOT BLIT3D_RENDER_WORKER_CPU STREQUAL "-1" AND
    (NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT BLIT3D_RENDER_THREADS STREQUAL "2"))
     message(FATAL_ERROR "Worker CPU affinity requires native Linux and BLIT3D_RENDER_THREADS=2")
 endif()
-if(NOT ((BLIT3D_WIDTH STREQUAL "160" AND BLIT3D_HEIGHT STREQUAL "120") OR
-        (BLIT3D_WIDTH STREQUAL "320" AND BLIT3D_HEIGHT STREQUAL "240") OR
-        (BLIT3D_WIDTH STREQUAL "480" AND BLIT3D_HEIGHT STREQUAL "272") OR
-        (BLIT3D_WIDTH STREQUAL "640" AND BLIT3D_HEIGHT STREQUAL "480")))
-    message(FATAL_ERROR "BLIT3D_WIDTH/BLIT3D_HEIGHT must be 160/120, 320/240, 480/272 or 640/480")
-endif()
+# Each size the build compiles must be a supported profile whose height the band count divides.
+function(blit3d_check_size width height)
+    if(NOT (("${width}" STREQUAL "160" AND "${height}" STREQUAL "120") OR
+            ("${width}" STREQUAL "320" AND "${height}" STREQUAL "240") OR
+            ("${width}" STREQUAL "480" AND "${height}" STREQUAL "272") OR
+            ("${width}" STREQUAL "640" AND "${height}" STREQUAL "480")))
+        message(FATAL_ERROR "Blit3D render sizes must be 160x120, 320x240, 480x272 or 640x480; got ${width}x${height}")
+    endif()
+    math(EXPR band_remainder "${height} % ${BLIT3D_BANDS}")
+    math(EXPR band_height "${height} / ${BLIT3D_BANDS}")
+    if(NOT band_remainder EQUAL 0 OR band_height LESS 9)
+        # Upstream's exposure sampling reaches floor(3*band_height/4)+2;
+        # smaller bands are unsafe. Do not silently change its shader algorithms.
+        message(FATAL_ERROR "BLIT3D_BANDS must divide the render height ${height} exactly and leave at least 9 rows per band")
+    endif()
+endfunction()
 if(NOT BLIT3D_BANDS MATCHES "^[1-9][0-9]?$" OR BLIT3D_BANDS GREATER 32)
     message(FATAL_ERROR "BLIT3D_BANDS must be an integer from 1 through 32")
 endif()
-math(EXPR blit3d_band_remainder "${BLIT3D_HEIGHT} % ${BLIT3D_BANDS}")
-math(EXPR blit3d_band_height "${BLIT3D_HEIGHT} / ${BLIT3D_BANDS}")
-if(NOT blit3d_band_remainder EQUAL 0 OR blit3d_band_height LESS 9)
-    # Upstream's exposure sampling reaches floor(3*band_height/4)+2;
-    # smaller bands are unsafe. Do not silently change its shader algorithms.
-    message(FATAL_ERROR "BLIT3D_BANDS must divide BLIT3D_HEIGHT exactly and leave at least 9 rows per band")
+# Games compile one size, BLIT3D_WIDTH x BLIT3D_HEIGHT, as Blit3DPip3D and Blit3D. A program that
+# switches size at run time (the editor) instead sets BLIT3D_RENDER_VARIANTS to a list of WIDTHxHEIGHT
+# sizes before adding this directory: each size then gets Blit3DPip3D_<size> and Blit3D_<size>, whose
+# symbols live in their own namespaces (see render_variant.hpp) so every copy links into one program.
+set(blit3d_variants "")
+foreach(size IN LISTS BLIT3D_RENDER_VARIANTS)
+    if(NOT size MATCHES "^([0-9]+)x([0-9]+)$")
+        message(FATAL_ERROR "BLIT3D_RENDER_VARIANTS entries must be WIDTHxHEIGHT; got ${size}")
+    endif()
+    blit3d_check_size(${CMAKE_MATCH_1} ${CMAKE_MATCH_2})
+    list(APPEND blit3d_variants ${size})
+endforeach()
+if(NOT blit3d_variants)
+    blit3d_check_size(${BLIT3D_WIDTH} ${BLIT3D_HEIGHT})
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/Dependencies.cmake")
@@ -68,58 +86,82 @@ if(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     endforeach()
 endif()
 
-# The source list is the proven single-threaded evaluation's actual Pip3D list.
-# Neither upstream component registration nor asset prebuilds are invoked.
-add_library(Blit3DPip3D STATIC
-    "${blit3d_pip_root}/Core/Jobs.cpp"
-    "${blit3d_pip_root}/Debug/Logging.cpp"
-    "${blit3d_pip_root}/Debug/Gizmos.cpp"
-    "${blit3d_pip_root}/Geometry/Mesh.cpp"
-    "${blit3d_pip_root}/Physics/Collision/Raycast.cpp"
-    "${blit3d_physics_world_source}"
-    "${blit3d_patched_include}/Rendering/Effects.cpp"
-    "${blit3d_pip_root}/Rendering/Effects/Exposure.cpp"
-    "${blit3d_pip_root}/Rendering/Lighting/Shadow.cpp"
-    "${blit3d_mesh_draw_cache_source}"
-    "${blit3d_mesh_pipeline_source}"
-    "${blit3d_pip_root}/Rendering/Pipeline/Telemetry.cpp"
-    "${blit3d_patched_include}/Rendering/Renderer.cpp")
-add_library(Blit3D STATIC three_d.cpp physics_3d.cpp)
-target_compile_features(Blit3D PUBLIC cxx_std_17)
-target_include_directories(Blit3D PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(Blit3D PRIVATE BlitEngine Blit3DPip3D)
-target_compile_definitions(Blit3D PRIVATE BLIT3D_RENDER_WORKER_CPU=${BLIT3D_RENDER_WORKER_CPU})
-target_compile_definitions(Blit3D PRIVATE BLIT3D_CPU_PROFILE=$<BOOL:${BLIT3D_CPU_PROFILE}>)
-if(BLIT3D_RENDER_THREADS STREQUAL "2")
-    find_package(Threads REQUIRED)
-    target_link_libraries(Blit3DPip3D PRIVATE Threads::Threads)
-    target_link_libraries(Blit3D PRIVATE Threads::Threads)
-endif()
-
-# All vendor headers/macros, private shader/projection adaptations, portability
-# forced include and C++20 remain private. Blit3D consumers require only C++17.
-foreach(target IN ITEMS Blit3DPip3D Blit3D)
-    target_compile_features(${target} PRIVATE cxx_std_20)
-    set_target_properties(${target} PROPERTIES
-        CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
-    target_include_directories(${target} PRIVATE
-        "${blit3d_patched_include}" "${blit3d_pip_root}" "${blit3d_pipcore_include}")
-    target_compile_definitions(${target} PRIVATE
-        BLIT3D_WIDTH=${BLIT3D_WIDTH} BLIT3D_HEIGHT=${BLIT3D_HEIGHT} BLIT3D_BANDS=${BLIT3D_BANDS}
-        BLIT3D_RENDER_THREADS=${BLIT3D_RENDER_THREADS}
-        BLIT3D_RASTER_PROFILE=$<BOOL:${BLIT3D_RASTER_PROFILE}>
-        PIP3D_SCREEN_WIDTH=${BLIT3D_WIDTH} PIP3D_SCREEN_HEIGHT=${BLIT3D_HEIGHT}
-        PIP3D_SCREEN_BAND_COUNT=${BLIT3D_BANDS}
-        PIP3D_SIMD=0 PIP3D_TILED_RENDERING=0 PIP3D_ENABLE_LOGGING=0
-        PIP3D_ENABLE_GIZMOS=0 PIP3D_ENABLE_DRAW_TELEMETRY=1 PIP3D_DEBUG_DRAW=1)
-    if(blit3d_msvc)
-        set_target_properties(${target} PROPERTIES MSVC_RUNTIME_CHECKS "")
-        target_compile_options(${target} PRIVATE /O2 "/FI${CMAKE_CURRENT_SOURCE_DIR}/compiler_port.hpp")
-    else()
-        target_compile_options(${target} PRIVATE -O3 -fno-math-errno -fno-trapping-math
-            -include "${CMAKE_CURRENT_SOURCE_DIR}/compiler_port.hpp")
+# Creates the Pip3D build and the Blit3D wrapper for one render size. A nonempty `variant` names the
+# namespace its symbols live in: Blit3D's public sdk declarations through BLIT3D_VARIANT, which
+# consumers inherit, and Pip3D's own pip3D/pipcore namespaces through macro renames, so the vendor
+# sources stay unpatched.
+function(blit3d_add_targets pip_target target width height variant)
+    # The source list is the proven single-threaded evaluation's actual Pip3D list.
+    # Neither upstream component registration nor asset prebuilds are invoked.
+    add_library(${pip_target} STATIC
+        "${blit3d_pip_root}/Core/Jobs.cpp"
+        "${blit3d_pip_root}/Debug/Logging.cpp"
+        "${blit3d_pip_root}/Debug/Gizmos.cpp"
+        "${blit3d_pip_root}/Geometry/Mesh.cpp"
+        "${blit3d_pip_root}/Physics/Collision/Raycast.cpp"
+        "${blit3d_physics_world_source}"
+        "${blit3d_patched_include}/Rendering/Effects.cpp"
+        "${blit3d_pip_root}/Rendering/Effects/Exposure.cpp"
+        "${blit3d_pip_root}/Rendering/Lighting/Shadow.cpp"
+        "${blit3d_mesh_draw_cache_source}"
+        "${blit3d_mesh_pipeline_source}"
+        "${blit3d_pip_root}/Rendering/Pipeline/Telemetry.cpp"
+        "${blit3d_patched_include}/Rendering/Renderer.cpp")
+    add_library(${target} STATIC three_d.cpp physics_3d.cpp)
+    target_compile_features(${target} PUBLIC cxx_std_17)
+    target_include_directories(${target} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(${target} PRIVATE BlitEngine ${pip_target})
+    target_compile_definitions(${target} PRIVATE BLIT3D_RENDER_WORKER_CPU=${BLIT3D_RENDER_WORKER_CPU})
+    target_compile_definitions(${target} PRIVATE BLIT3D_CPU_PROFILE=$<BOOL:${BLIT3D_CPU_PROFILE}>)
+    if(variant)
+        target_compile_definitions(${target} PUBLIC BLIT3D_VARIANT=${variant})
+        target_compile_definitions(${pip_target} PRIVATE BLIT3D_VARIANT=${variant})
     endif()
-endforeach()
+    if(BLIT3D_RENDER_THREADS STREQUAL "2")
+        find_package(Threads REQUIRED)
+        target_link_libraries(${pip_target} PRIVATE Threads::Threads)
+        target_link_libraries(${target} PRIVATE Threads::Threads)
+    endif()
+
+    # All vendor headers/macros, private shader/projection adaptations, portability
+    # forced include and C++20 remain private. Blit3D consumers require only C++17.
+    foreach(library IN ITEMS ${pip_target} ${target})
+        target_compile_features(${library} PRIVATE cxx_std_20)
+        set_target_properties(${library} PROPERTIES
+            CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+        target_include_directories(${library} PRIVATE
+            "${blit3d_patched_include}" "${blit3d_pip_root}" "${blit3d_pipcore_include}")
+        target_compile_definitions(${library} PRIVATE
+            BLIT3D_WIDTH=${width} BLIT3D_HEIGHT=${height} BLIT3D_BANDS=${BLIT3D_BANDS}
+            BLIT3D_RENDER_THREADS=${BLIT3D_RENDER_THREADS}
+            BLIT3D_RASTER_PROFILE=$<BOOL:${BLIT3D_RASTER_PROFILE}>
+            PIP3D_SCREEN_WIDTH=${width} PIP3D_SCREEN_HEIGHT=${height}
+            PIP3D_SCREEN_BAND_COUNT=${BLIT3D_BANDS}
+            PIP3D_SIMD=0 PIP3D_TILED_RENDERING=0 PIP3D_ENABLE_LOGGING=0
+            PIP3D_ENABLE_GIZMOS=0 PIP3D_ENABLE_DRAW_TELEMETRY=1 PIP3D_DEBUG_DRAW=1)
+        if(variant)
+            target_compile_definitions(${library} PRIVATE pip3D=pip3D_${variant} pipcore=pipcore_${variant})
+        endif()
+        if(blit3d_msvc)
+            set_target_properties(${library} PROPERTIES MSVC_RUNTIME_CHECKS "")
+            target_compile_options(${library} PRIVATE /O2 "/FI${CMAKE_CURRENT_SOURCE_DIR}/compiler_port.hpp")
+        else()
+            target_compile_options(${library} PRIVATE -O3 -fno-math-errno -fno-trapping-math
+                -include "${CMAKE_CURRENT_SOURCE_DIR}/compiler_port.hpp")
+        endif()
+    endforeach()
+endfunction()
+
+if(blit3d_variants)
+    foreach(size IN LISTS blit3d_variants)
+        string(REPLACE "x" ";" dimensions ${size})
+        list(GET dimensions 0 width)
+        list(GET dimensions 1 height)
+        blit3d_add_targets(Blit3DPip3D_${size} Blit3D_${size} ${width} ${height} v${size})
+    endforeach()
+else()
+    blit3d_add_targets(Blit3DPip3D Blit3D ${BLIT3D_WIDTH} ${BLIT3D_HEIGHT} "")
+endif()
 
 option(BLIT3D_TESTS "Build the Blit3D public API and real SDK Surface tests" OFF)
 option(BLIT3D_BUILD_EXAMPLE "Build the Blit3D SDK example" OFF)

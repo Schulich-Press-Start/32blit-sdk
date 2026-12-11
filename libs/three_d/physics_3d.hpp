@@ -7,7 +7,9 @@ enum class PhysicsError3D : uint8_t {
   InvalidRope, InvalidZone, InvalidHandle, ResourceInUse, CapacityExceeded,
   InvalidTimeStep, UpdateBusy, InvalidRay, OutOfMemory
 };
+BLIT3D_VARIANT_BEGIN
 const char *error_text(PhysicsError3D) noexcept;
+BLIT3D_VARIANT_END
 struct PhysicsBody3D { Handle3D value{}; explicit operator bool() const noexcept { return bool(value); } };
 struct PhysicsConstraint3D { Handle3D value{}; explicit operator bool() const noexcept { return bool(value); } };
 struct PhysicsRope3D { Handle3D value{}; explicit operator bool() const noexcept { return bool(value); } };
@@ -71,6 +73,7 @@ struct PhysicsContact3D {
 };
 struct PhysicsRayHit3D { PhysicsBody3D body{}; Vec3D point{}, normal{}; float distance=0; };
 
+BLIT3D_VARIANT_BEGIN
 /// Independent CPU-only world; no renderer/display session is needed. Storage is
 /// allocated at creation only. Updates across worlds are serialized (native EPA
 /// scratch is shared); reentrant/concurrent update returns UpdateBusy.
@@ -139,4 +142,5 @@ public:
 private:
   Physics3D(); struct Impl; std::unique_ptr<Impl> impl_;
 };
+BLIT3D_VARIANT_END
 }

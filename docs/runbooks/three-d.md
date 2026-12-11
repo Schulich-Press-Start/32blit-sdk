@@ -42,6 +42,7 @@ Use this before touching `libs/three_d/`, `libs/game_scene/scene_3d*`, `tools/th
 | Option | Allowed values | Notes |
 | --- | --- | --- |
 | `BLIT3D_WIDTH` / `BLIT3D_HEIGHT` | `160/120`, `320/240`, `480/272`, `640/480` | One profile per executable. STM32 supports only `160x120` and `320x240`. Saved `render3d` in `blit-project.json` overrides stale `-D`/cache values. |
+| `BLIT3D_RENDER_VARIANTS` | empty (default) or a list of `WIDTHxHEIGHT` sizes | Editor only. Replaces the single `Blit3DPip3D`/`Blit3D` build with `Blit3DPip3D_<size>`/`Blit3D_<size>` per listed size; each copy's symbols live in their own namespace (`BLIT3D_VARIANT`, see `render_variant.hpp`; Pip3D's `pip3D`/`pipcore` renamed by macro, sources and overlay patches unchanged) so all link into one program. Games never set it. |
 | `BLIT3D_BANDS` | `1..32` (default `8`) | Must divide `BLIT3D_HEIGHT` exactly with `>= 9` rows/band (exposure sampling reaches `floor(3*band_height/4)+2`). |
 | `BLIT3D_RENDER_THREADS` | `1` (default) or `2` | `2` adds a persistent worker claiming disjoint bands; band 0 stays on owner; `render()` finishes all writes before return. Public API remains single-owner-thread. |
 | `BLIT3D_RENDER_WORKER_CPU` | `-1` (default) or `0..1023` | Linux + `BLIT3D_RENDER_THREADS=2` only. Pins worker once at startup; fails if CPU offline. Never pin the owner thread. |

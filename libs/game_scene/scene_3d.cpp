@@ -20,6 +20,7 @@
 #include <vector>
 
 namespace sdk {
+BLIT3D_VARIANT_BEGIN
   namespace {
     // One fixed simulation step is one engine update.
     constexpr uint32_t step_ms = blit::update_interval_ms;
@@ -1543,4 +1544,5 @@ namespace sdk {
     const auto *state = impl_->staged ? impl_->staged.get() : impl_->active.get();
     return state ? state->cpu->bytes() : 0;
   }
+BLIT3D_VARIANT_END
 }
