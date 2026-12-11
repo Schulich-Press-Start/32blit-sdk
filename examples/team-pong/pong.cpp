@@ -204,7 +204,8 @@ void render(uint32_t time) {
   screen.pen = Pen(16, 25, 45);
   screen.clear();
   if (!game.draw(time)) {
-    return; // Leave the SDK's scene error visible instead of drawing a scoreboard on it.
+    // Leave the SDK's scene error visible instead of drawing a scoreboard on it.
+    return;
   }
 
   char hud[64];

@@ -1,6 +1,7 @@
 #pragma once
 
 struct PaddleDrive {
-  float speed = 170.0f; // Pixels per second.
+  // Pixels per second.
+  float speed = 170.0f;
   bool computer = false;
 };
