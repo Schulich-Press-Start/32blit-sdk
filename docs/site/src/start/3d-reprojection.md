@@ -26,7 +26,7 @@ On platforms without threads (the 32blit itself, single-threaded web builds) [[s
 
 ## What it achieved
 
-Measured with the 3D port of a tile-based monster-collecting game on a Miyoo Mini Plus at 1 GHz (two Cortex-A7 cores, two render lanes), on its Town and Route maps:
+Measured with the 3D port of a tile-based monster-collecting game on a Miyoo Mini Plus at 1 GHz (two Cortex-A7 cores, two render lanes), on its Town and Route maps, rendering 352x264 for a 320x240 screen (a 16-column [guard band](#the-guard-band)):
 
 - Native rendering ran at about 28 to 47 frames per second.
 - `Always` held 60 presented frames per second on both maps.
@@ -37,12 +37,13 @@ Those numbers are that game, that device and that clock. Measure your own game b
 
 ## Setting it up
 
-A game with a [[sdk::GameScene3D]] needs four things:
+A game with a [[sdk::GameScene3D]] needs five things:
 
-1. Create the [[sdk::Reprojection3D]] after the `GameScene3D`, so it is destroyed first, and attach it with [[sdk::GameScene3D::attach]] so map seams reach it.
-2. Each render, pass the camera of the presented screen and a filter that picks the characters.
-3. After each load, tell it where the ground ends with [[sdk::Reprojection3D::set_ground]].
-4. Fall back to `render_or_report()` if it fails.
+1. Build with a guard band: `"guard_band": 16` in `render3d` in `blit-project.json`; see [The guard band](#the-guard-band).
+2. Create the [[sdk::Reprojection3D]] after the `GameScene3D`, so it is destroyed first, and attach it with [[sdk::GameScene3D::attach]] so map seams reach it.
+3. Each render, pass the camera of the presented screen and a filter that picks the characters.
+4. After each load, tell it where the ground ends with [[sdk::Reprojection3D::set_ground]].
+5. Fall back to `render_or_report()` if it fails.
 
 ```cpp
 #include "scene_3d_game.hpp"
@@ -145,12 +146,16 @@ Near a map's edge the camera sees past the ground, where the renderer draws only
 
 ## Costs
 
-- **Memory**, allocated once when it first leaves Off: three frames of colour and depth at the render size, a key buffer at the screen size and the renderer's depth capture. At 320x240 that is 921,600 bytes for the frames, 153,600 for the keys and 153,600 for the depth capture: about 1.2 MB. Nothing is allocated per frame after that.
+- **Memory**, allocated once when it first leaves Off: three frames of colour and depth at the render size, a key buffer at the screen size, the renderer's depth capture, and with a guard band a render-sized frame for native renders. At 352x264 for a 320x240 screen that is 1,115,136 bytes for the frames, 153,600 for the keys, 185,856 for the depth capture and 185,856 for the native frame; [[sdk::Scene3D]] keeps one more 185,856-byte frame for its own guard-band crop. About 1.8 MB in all. Without a guard band at 320x240 it is about 1.2 MB. Nothing is allocated per frame after that.
 - **Main thread**: recording the scene, the warp, the hole fill and the overlays. That was about 5 to 6 ms per frame on the Miyoo at 1 GHz with NEON. Builds without NEON use a scalar splat, which is slower.
 - **Render thread**: the renderer's normal cost, shared with the warp on the same cores. The thread uses [[sdk::Scene3D::execute]], which the renderer session serialises with loads, so a load waits for a render in progress (the seam hold avoids that).
 - **Scenes with `Rope3D`** cannot be recorded: their segments read the physics world while rendering. [[sdk::Scene3D::record]] fails with `InvalidHandle`; use `Off` there.
 
-A render frame larger than the screen (a *guard band*: `screen_width` and `screen_height` smaller than the render size, centred) gives the warp real pixels at the leading edge instead of fill. It costs a larger render and larger frames.
+## The guard band
+
+When the camera moves, the warp uncovers a strip at the screen edge it moves toward, and a frame the size of the screen has nothing there: the fill stretches the last pixels into it every frame, which shows as smearing along that edge. A *guard band* renders a frame larger than the screen, centred on it at the same pixel scale, so those pixels are real. Build with `"guard_band": 16` (or 32) in `render3d`, or `-DBLIT3D_GUARD_BAND=16`; [Guard band](resolution.md#guard-band) lists the sizes. The Miyoo measurements used 16. When `edge_px` in the trace is often above 0, the camera moves further between renders than the band covers: try 32.
+
+In a guard-band build [[sdk::set_screen_mode_3d]] selects the screen size, [[sdk::Renderer3D::render_width]] is the larger frame, and [[sdk::Reprojection3D]] warps from the larger frame to the screen by default ([[sdk::ReprojectionSettings3D::screen_width]] 0 means [[sdk::Renderer3D::screen_width]]). Its `Off` mode and [[sdk::Scene3D::render]] both draw the screen's centre of the larger frame, so turning reprojection off shows the same view.
 
 ## Linux tuning
 

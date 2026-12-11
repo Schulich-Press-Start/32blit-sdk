@@ -1,5 +1,6 @@
 #include "reprojection_3d.hpp"
 #include "reproject_3d.hpp"
+#include "../three_d/vec3d_math.hpp"
 #include "scene_threads.hpp"
 #include "engine/engine.hpp"
 
@@ -139,8 +140,8 @@ struct Reprojection3D::Impl {
 
   Impl(Scene3D &view, const ReprojectionSettings3D &values)
     : scene(view), settings(values),
-      screen_width(values.screen_width ? values.screen_width : Renderer3D::render_width()),
-      screen_height(values.screen_height ? values.screen_height : Renderer3D::render_height()),
+      screen_width(values.screen_width ? values.screen_width : Renderer3D::screen_width()),
+      screen_height(values.screen_height ? values.screen_height : Renderer3D::screen_height()),
       render_width(Renderer3D::render_width()), render_height(Renderer3D::render_height()) {
     trace.reserve(settings.trace_frames);
   }
@@ -243,7 +244,7 @@ struct Reprojection3D::Impl {
   }
 
   Camera3DValue render_camera(const Camera3DValue &screen_camera, bool lead) const {
-    auto camera = reproject_detail::guard_band_camera(screen_camera, screen_width, screen_height, render_width, render_height);
+    auto camera = guard_band_camera3d(screen_camera, screen_width, screen_height, render_width, render_height);
     const float lead_ms = settings.lead_ms + hold.lead_ms();
     if(lead && lead_ms > 0) {
       const float t = lead_ms * 0.001f;
@@ -721,18 +722,18 @@ bool Reprojection3D::render_direct(blit::Surface &screen, const Camera3DValue &s
 #endif
   const int rw = self.render_width, rh = self.render_height;
   const auto camera = self.render_camera(screen_camera, false);
-  const uint16_t *frame;
-  size_t frame_stride;
-  if(rw == screen.bounds.w && rh == screen.bounds.h) {
+  const uint16_t *frame = nullptr;
+  size_t frame_stride = 0;
+  if(!adaptive || (rw == screen.bounds.w && rh == screen.bounds.h)) {
+    // Scene3D crops a guard-band frame to a screen-sized surface itself.
     if(!self.scene.render(screen, error, &screen_camera)) return false;
     frame = reinterpret_cast<const uint16_t *>(screen.data);
     frame_stride = screen.row_stride / 2;
   } else {
-    if(!self.screen_fits(screen)) { error = Error3D::InvalidSurface; return false; }
-    if(!self.direct) {
-      const size_t render_pixels = size_t(rw) * size_t(rh);
-      self.direct.reset(new(std::nothrow) uint16_t[render_pixels]());
-      if(!self.direct) { error = Error3D::OutOfMemory; return false; }
+    // Adaptive keeps the whole frame, guard band included, warm for the warp.
+    if(!self.screen_fits(screen) || !self.direct) {
+      error = self.direct ? Error3D::InvalidSurface : Error3D::OutOfMemory;
+      return false;
     }
     blit::Surface target(reinterpret_cast<uint8_t *>(self.direct.get()), blit::PixelFormat::RGB565, blit::Size(rw, rh));
     if(!self.scene.render(target, error, &camera)) return false;

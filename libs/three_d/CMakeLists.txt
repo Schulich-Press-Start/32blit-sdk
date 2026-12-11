@@ -15,8 +15,9 @@ if(ESP_PLATFORM OR ESP32 OR ARDUINO_ARCH_ESP32 OR PIP3D_PC OR IDF_TARGET)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/RenderProfile.cmake")
-set(BLIT3D_WIDTH 160 CACHE STRING "Blit3D compiled render width (160, 320, 480 or 640)")
-set(BLIT3D_HEIGHT 120 CACHE STRING "Blit3D compiled render height (120, 240, 272 or 480)")
+set(BLIT3D_WIDTH 160 CACHE STRING "Blit3D screen width (160, 320, 480 or 640)")
+set(BLIT3D_HEIGHT 120 CACHE STRING "Blit3D screen height (120, 240, 272 or 480)")
+set(BLIT3D_GUARD_BAND 0 CACHE STRING "Blit3D guard band: extra columns rendered on each side of the screen (0, 16 or 32)")
 set(BLIT3D_BANDS 8 CACHE STRING "Blit3D rendering bands (1..32, dividing height, band height >=9)")
 set(BLIT3D_RENDER_THREADS 1 CACHE STRING "Blit3D native rendering threads (1 or 2)")
 set(BLIT3D_RENDER_WORKER_CPU -1 CACHE STRING "Linux worker CPU index; -1 inherits scheduler placement")
@@ -27,6 +28,7 @@ if(BLIT3D_CPU_PROFILE AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 set_property(CACHE BLIT3D_WIDTH PROPERTY STRINGS 160 320 480 640)
 set_property(CACHE BLIT3D_HEIGHT PROPERTY STRINGS 120 240 272 480)
+set_property(CACHE BLIT3D_GUARD_BAND PROPERTY STRINGS 0 16 32)
 set_property(CACHE BLIT3D_RENDER_THREADS PROPERTY STRINGS 1 2)
 if(NOT BLIT3D_RENDER_THREADS STREQUAL "1" AND NOT BLIT3D_RENDER_THREADS STREQUAL "2")
     message(FATAL_ERROR "BLIT3D_RENDER_THREADS must be 1 or 2")
@@ -38,20 +40,21 @@ if(NOT BLIT3D_RENDER_WORKER_CPU STREQUAL "-1" AND
    (NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT BLIT3D_RENDER_THREADS STREQUAL "2"))
     message(FATAL_ERROR "Worker CPU affinity requires native Linux and BLIT3D_RENDER_THREADS=2")
 endif()
-# Each size the build compiles must be a supported profile whose height the band count divides.
-function(blit3d_check_size width height)
+# Each screen size the build compiles must be a supported profile whose render height (the screen
+# plus any guard band) the band count divides.
+function(blit3d_check_size width height render_height)
     if(NOT (("${width}" STREQUAL "160" AND "${height}" STREQUAL "120") OR
             ("${width}" STREQUAL "320" AND "${height}" STREQUAL "240") OR
             ("${width}" STREQUAL "480" AND "${height}" STREQUAL "272") OR
             ("${width}" STREQUAL "640" AND "${height}" STREQUAL "480")))
         message(FATAL_ERROR "Blit3D render sizes must be 160x120, 320x240, 480x272 or 640x480; got ${width}x${height}")
     endif()
-    math(EXPR band_remainder "${height} % ${BLIT3D_BANDS}")
-    math(EXPR band_height "${height} / ${BLIT3D_BANDS}")
+    math(EXPR band_remainder "${render_height} % ${BLIT3D_BANDS}")
+    math(EXPR band_height "${render_height} / ${BLIT3D_BANDS}")
     if(NOT band_remainder EQUAL 0 OR band_height LESS 9)
         # Upstream's exposure sampling reaches floor(3*band_height/4)+2;
         # smaller bands are unsafe. Do not silently change its shader algorithms.
-        message(FATAL_ERROR "BLIT3D_BANDS must divide the render height ${height} exactly and leave at least 9 rows per band")
+        message(FATAL_ERROR "BLIT3D_BANDS must divide the render height ${render_height} exactly and leave at least 9 rows per band")
     endif()
 endfunction()
 if(NOT BLIT3D_BANDS MATCHES "^[1-9][0-9]?$" OR BLIT3D_BANDS GREATER 32)
@@ -66,11 +69,22 @@ foreach(size IN LISTS BLIT3D_RENDER_VARIANTS)
     if(NOT size MATCHES "^([0-9]+)x([0-9]+)$")
         message(FATAL_ERROR "BLIT3D_RENDER_VARIANTS entries must be WIDTHxHEIGHT; got ${size}")
     endif()
-    blit3d_check_size(${CMAKE_MATCH_1} ${CMAKE_MATCH_2})
+    blit3d_check_size(${CMAKE_MATCH_1} ${CMAKE_MATCH_2} ${CMAKE_MATCH_2})
     list(APPEND blit3d_variants ${size})
 endforeach()
+# A guard band renders a larger frame than the screen, BLIT3D_GUARD_BAND columns and 3/4 as many
+# rows on each side at the same pixel scale, so Reprojection3D has real pixels to warp in at the
+# screen's leading edge. Scene3D crops it to the screen.
+if(NOT BLIT3D_GUARD_BAND MATCHES "^(0|16|32)$")
+    message(FATAL_ERROR "BLIT3D_GUARD_BAND must be 0, 16 or 32")
+endif()
+if(NOT BLIT3D_GUARD_BAND STREQUAL "0" AND (blit3d_variants OR CMAKE_SYSTEM_NAME STREQUAL "Generic"))
+    message(FATAL_ERROR "BLIT3D_GUARD_BAND is for game builds with threads: not with BLIT3D_RENDER_VARIANTS or on the 32blit")
+endif()
+math(EXPR blit3d_render_width "${BLIT3D_WIDTH} + 2 * ${BLIT3D_GUARD_BAND}")
+math(EXPR blit3d_render_height "${BLIT3D_HEIGHT} + 3 * ${BLIT3D_GUARD_BAND} / 2")
 if(NOT blit3d_variants)
-    blit3d_check_size(${BLIT3D_WIDTH} ${BLIT3D_HEIGHT})
+    blit3d_check_size(${BLIT3D_WIDTH} ${BLIT3D_HEIGHT} ${blit3d_render_height})
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/Dependencies.cmake")
@@ -86,11 +100,11 @@ if(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     endforeach()
 endif()
 
-# Creates the Pip3D build and the Blit3D wrapper for one render size. A nonempty `variant` names the
-# namespace its symbols live in: Blit3D's public sdk declarations through BLIT3D_VARIANT, which
-# consumers inherit, and Pip3D's own pip3D/pipcore namespaces through macro renames, so the vendor
-# sources stay unpatched.
-function(blit3d_add_targets pip_target target width height variant)
+# Creates the Pip3D build and the Blit3D wrapper for one render size and the screen it is cropped to
+# (the same size without a guard band). A nonempty `variant` names the namespace its symbols live in:
+# Blit3D's public sdk declarations through BLIT3D_VARIANT, which consumers inherit, and Pip3D's own
+# pip3D/pipcore namespaces through macro renames, so the vendor sources stay unpatched.
+function(blit3d_add_targets pip_target target width height screen_width screen_height variant)
     # The source list is the proven single-threaded evaluation's actual Pip3D list.
     # Neither upstream component registration nor asset prebuilds are invoked.
     add_library(${pip_target} STATIC
@@ -133,6 +147,7 @@ function(blit3d_add_targets pip_target target width height variant)
             "${blit3d_patched_include}" "${blit3d_pip_root}" "${blit3d_pipcore_include}")
         target_compile_definitions(${library} PRIVATE
             BLIT3D_WIDTH=${width} BLIT3D_HEIGHT=${height} BLIT3D_BANDS=${BLIT3D_BANDS}
+            BLIT3D_SCREEN_WIDTH=${screen_width} BLIT3D_SCREEN_HEIGHT=${screen_height}
             BLIT3D_RENDER_THREADS=${BLIT3D_RENDER_THREADS}
             BLIT3D_RASTER_PROFILE=$<BOOL:${BLIT3D_RASTER_PROFILE}>
             PIP3D_SCREEN_WIDTH=${width} PIP3D_SCREEN_HEIGHT=${height}
@@ -157,10 +172,11 @@ if(blit3d_variants)
         string(REPLACE "x" ";" dimensions ${size})
         list(GET dimensions 0 width)
         list(GET dimensions 1 height)
-        blit3d_add_targets(Blit3DPip3D_${size} Blit3D_${size} ${width} ${height} v${size})
+        blit3d_add_targets(Blit3DPip3D_${size} Blit3D_${size} ${width} ${height} ${width} ${height} v${size})
     endforeach()
 else()
-    blit3d_add_targets(Blit3DPip3D Blit3D ${BLIT3D_WIDTH} ${BLIT3D_HEIGHT} "")
+    blit3d_add_targets(Blit3DPip3D Blit3D ${blit3d_render_width} ${blit3d_render_height}
+        ${BLIT3D_WIDTH} ${BLIT3D_HEIGHT} "")
 endif()
 
 option(BLIT3D_TESTS "Build the Blit3D public API and real SDK Surface tests" OFF)

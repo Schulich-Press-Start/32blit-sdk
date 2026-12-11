@@ -6,6 +6,7 @@
 #include "scene_billboards.hpp"
 #include "../three_d/billboard_math.hpp"
 #include "../three_d/detail/cpu_profile.hpp"
+#include "../three_d/vec3d_math.hpp"
 #include "scene_threads.hpp"
 #include "engine/engine.hpp"
 
@@ -686,11 +687,18 @@ BLIT3D_VARIANT_BEGIN
     thread_detail::Mutex mutex;
     // Counts published scenes, so a packet recorded before a load is never executed after it.
     uint64_t epoch = 1;
+    // A guard-band build's render frame, which render() crops to a screen-sized target.
+    std::unique_ptr<uint16_t[]> guard_frame;
 
     bool ensure(Error3D &error) {
       if(renderer) { error = Error3D::None; return true; }
       renderer = Renderer3D::create(config.renderer, error);
-      return bool(renderer);
+      if(!renderer) return false;
+      if(Renderer3D::render_width() != Renderer3D::screen_width() || Renderer3D::render_height() != Renderer3D::screen_height()) {
+        guard_frame.reset(new(std::nothrow) uint16_t[size_t(Renderer3D::render_width()) * Renderer3D::render_height()]());
+        if(!guard_frame) { renderer.reset(); error = Error3D::OutOfMemory; return false; }
+      }
+      return true;
     }
     void prune() {
       meshes.erase(std::remove_if(meshes.begin(), meshes.end(), [](const auto &value) { return value.expired(); }), meshes.end());
@@ -990,6 +998,13 @@ BLIT3D_VARIANT_BEGIN
       if(navigation_camera) frame.camera = *navigation_camera;
       else if(!have_camera) { frame_error = Error3D::InvalidCamera; return false; }
       return true;
+    }
+    // Copies the centre of a guard-band render frame to a screen-sized surface.
+    static void crop(const blit::Surface &frame, blit::Surface &screen) noexcept {
+      const int x = (frame.bounds.w - screen.bounds.w) / 2, y = (frame.bounds.h - screen.bounds.h) / 2;
+      for(int row = 0; row < screen.bounds.h; ++row)
+        std::memcpy(screen.data + size_t(row) * screen.row_stride,
+                    frame.data + size_t(row + y) * frame.row_stride + size_t(x) * 2, size_t(screen.bounds.w) * 2);
     }
   };
 
@@ -1409,7 +1424,7 @@ BLIT3D_VARIANT_BEGIN
       found=true;
     }
     if(!found) {error=Error3D::InvalidCamera;return {};}
-    return pointer(camera,x,y,Renderer3D::render_width(),Renderer3D::render_height(),down,error);
+    return pointer(camera,x,y,Renderer3D::screen_width(),Renderer3D::screen_height(),down,error);
   }
 
   Ui3DAction Scene3D::navigate_ui(Entity entity,int dx,int dy,bool accept,Error3D &error) {
@@ -1428,13 +1443,28 @@ BLIT3D_VARIANT_BEGIN
   bool Scene3D::render(blit::Surface &surface, Error3D &error, const Camera3DValue *navigation_camera) {
     error = Error3D::None;
     thread_detail::Lock renderer_lock(impl_->session->mutex);
+    // A guard-band build renders a frame larger than the screen; a screen-sized target gets its centre,
+    // drawn at the screen's pixel scale.
+    const auto &guard_frame = impl_->session->guard_frame;
+    const bool crop = guard_frame && surface.bounds.w == Renderer3D::screen_width() && surface.bounds.h == Renderer3D::screen_height();
+    if(crop && (!surface.data || surface.format != blit::PixelFormat::RGB565 || surface.pixel_stride != 2 ||
+                surface.row_stride < size_t(surface.bounds.w) * 2)) {
+      error = Error3D::InvalidSurface;
+      return false;
+    }
+    blit::Surface guard_surface(crop ? reinterpret_cast<uint8_t *>(guard_frame.get()) : nullptr, blit::PixelFormat::RGB565,
+                                blit::Size(Renderer3D::render_width(), Renderer3D::render_height()));
+    blit::Surface &target = crop ? guard_surface : surface;
     if(!impl_->active || (impl_->active->draws.empty() && impl_->active->rope_draws.empty() && impl_->active->billboards.empty())) {
       if(impl_->session->renderer) {
-        if(!impl_->session->renderer->set_directional_shadows({},error)) return false;
-        return impl_->session->renderer->render_instances(surface, nullptr, 0, error);
+        if(!impl_->session->renderer->set_directional_shadows({},error) ||
+           !impl_->session->renderer->render_instances(target, nullptr, 0, error)) return false;
+        if(crop) impl_->crop(guard_surface, surface);
+        return true;
       }
       if(!surface.data || surface.format != blit::PixelFormat::RGB565 || surface.pixel_stride != 2 ||
-         surface.bounds.w != Renderer3D::render_width() || surface.bounds.h != Renderer3D::render_height() ||
+         ((surface.bounds.w != Renderer3D::render_width() || surface.bounds.h != Renderer3D::render_height()) &&
+          (surface.bounds.w != Renderer3D::screen_width() || surface.bounds.h != Renderer3D::screen_height())) ||
          surface.row_stride < size_t(surface.bounds.w) * 2 || (reinterpret_cast<uintptr_t>(surface.data) & 1) || (surface.row_stride & 1)) {
         error = Error3D::InvalidSurface;
         return false;
@@ -1452,6 +1482,8 @@ BLIT3D_VARIANT_BEGIN
     auto &state = *impl_->active;
     Impl::FrameValues frame;
     if(!impl_->frame_values(state, navigation_camera, frame, error)) return false;
+    if(crop) frame.camera = guard_band_camera3d(frame.camera, Renderer3D::screen_width(), Renderer3D::screen_height(),
+                                                Renderer3D::render_width(), Renderer3D::render_height());
     const auto &directional = frame.directional;
     if(!state.renderer->set_camera(frame.camera, error) ||
        !state.renderer->set_directional_light(directional.direction, directional.color, directional.intensity, error) ||
@@ -1514,7 +1546,10 @@ BLIT3D_VARIANT_BEGIN
       if(!state.renderer->set_billboard(draw.handle,object.render_world,value,error)) return false;
       state.selected_billboards.push_back(draw.handle);
     }
-    return state.renderer->render_scene(surface,state.selected.data(),state.selected.size(),state.selected_billboards.data(),state.selected_billboards.size(),error);
+    if(!state.renderer->render_scene(target,state.selected.data(),state.selected.size(),state.selected_billboards.data(),state.selected_billboards.size(),error))
+      return false;
+    if(crop) impl_->crop(guard_surface, surface);
+    return true;
   }
 
   bool Scene3D::record(ScenePacket3D &packet, Error3D &error, const Camera3DValue *navigation_camera,

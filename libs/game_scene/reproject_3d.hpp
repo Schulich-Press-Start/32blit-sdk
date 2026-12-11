@@ -88,11 +88,6 @@ namespace sdk {
     void draw_overlay(const ScenePacket3D::Overlay &overlay, const Camera3DValue &camera, const View &view,
                       Target &target);
 
-    /// The camera for a render frame larger than the screen by a centred guard band: the same
-    /// pixels per world unit, so the screen is the frame's centre when the camera has not moved.
-    Camera3DValue guard_band_camera(const Camera3DValue &screen_camera, int screen_width, int screen_height,
-                                    int render_width, int render_height) noexcept;
-
     /// Rolling 75th percentile of the last 16 native render times, the adaptive mode's input.
     class RenderTimes {
     public:

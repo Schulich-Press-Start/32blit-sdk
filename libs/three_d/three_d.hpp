@@ -268,12 +268,19 @@ public:
   /// @param error SessionActive when another renderer exists, or InvalidConfig/OutOfMemory.
   /// @return The renderer, or null on failure.
   static std::unique_ptr<Renderer3D> create(const Config3D& config, Error3D& error);
-  /// @brief Width of the compiled render profile; render() needs a surface at least this wide.
+  /// @brief Width of the compiled render frame; render() needs a surface at least this wide. With a
+  /// guard band (BLIT3D_GUARD_BAND) it is wider than screen_width().
   /// @return Pixels.
   static uint16_t render_width() noexcept;
-  /// @brief Height of the compiled render profile.
+  /// @brief Height of the compiled render frame; with a guard band, taller than screen_height().
   /// @return Pixels.
   static uint16_t render_height() noexcept;
+  /// @brief Width of the compiled 3D screen profile (BLIT3D_WIDTH): render_width() without the guard band.
+  /// @return Pixels.
+  static uint16_t screen_width() noexcept;
+  /// @brief Height of the compiled 3D screen profile (BLIT3D_HEIGHT): render_height() without the guard band.
+  /// @return Pixels.
+  static uint16_t screen_height() noexcept;
   /// @brief End the session, freeing every resource; a new renderer can then be created.
   ~Renderer3D();
   Renderer3D(const Renderer3D&)=delete;
@@ -459,7 +466,8 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
-/// @brief Select a hires RGB565 screen at the compiled 3D render size (Renderer3D::render_width/height).
+/// @brief Select a hires RGB565 screen at the compiled 3D screen size (Renderer3D::screen_width/height),
+/// which is the render size unless the build has a guard band.
 /// @return False, after logging the failure once, if the port cannot provide that screen.
 bool set_screen_mode_3d();
 BLIT3D_VARIANT_END

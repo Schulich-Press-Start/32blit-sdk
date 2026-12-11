@@ -3,6 +3,7 @@
 #include "reprojection_3d.hpp"
 #include "reprojection_3d_environment.hpp"
 #include "reproject_3d.hpp"
+#include "../../three_d/vec3d_math.hpp"
 #include "project_assets.hpp"
 #include "three_d_components.hpp"
 #include "physics_3d_components.hpp"
@@ -46,7 +47,7 @@ namespace {
   }
 
   // The same camera for the guard-band render frame.
-  sdk::Camera3DValue overworld_frame(float x, float z) { return reproject::guard_band_camera(overworld(x, z), dw, dh, sw, sh); }
+  sdk::Camera3DValue overworld_frame(float x, float z) { return sdk::guard_band_camera3d(overworld(x, z), dw, dh, sw, sh); }
 
   // Ray-casts a checkered floor (y = 0, ending at floor_max_x) and a house front (z = -3).
   Frame cast(const sdk::Camera3DValue &camera, int w, int h, float floor_max_x) {
@@ -181,7 +182,7 @@ TEST(ReprojectionFill, MapEdgeShowsTheBackgroundInsteadOfStretchedGround) {
 
 TEST(ReprojectionMaths, AnUnmovedGuardBandFrameMapsToTheCentredCrop) {
   const auto screen = overworld(1, 2);
-  const auto frame = reproject::guard_band_camera(screen, dw, dh, sw, sh);
+  const auto frame = sdk::guard_band_camera3d(screen, dw, dh, sw, sh);
   const reproject::Map map = reproject::make_map(reproject::make_view(frame, sw, sh), sw, sh,
                                                  reproject::make_view(screen, dw, dh), dw, dh);
   for(const float depth : {0.0f, 100.0f, 3000.0f, 30000.0f}) {
@@ -423,12 +424,13 @@ namespace {
     bool load() { return scenes.load("good.scene", error); }
   };
 
+  // A surface of the presented screen; in a guard-band build smaller than the render frame.
   struct Screen {
     std::vector<uint16_t> pixels;
     blit::Surface surface;
-    Screen() : pixels(size_t(sdk::Renderer3D::render_width()) * sdk::Renderer3D::render_height()),
-               surface(reinterpret_cast<uint8_t *>(pixels.data()), blit::PixelFormat::RGB565,
-                       blit::Size(sdk::Renderer3D::render_width(), sdk::Renderer3D::render_height())) {}
+    explicit Screen(int width = sdk::Renderer3D::screen_width(), int height = sdk::Renderer3D::screen_height())
+      : pixels(size_t(width) * size_t(height)),
+        surface(reinterpret_cast<uint8_t *>(pixels.data()), blit::PixelFormat::RGB565, blit::Size(width, height)) {}
   };
 
   sdk::Camera3DValue camera_at(float x) {
@@ -546,4 +548,46 @@ TEST(Reprojection3DScene, ACameraJumpWaitsForAFreshRender) {
   EXPECT_EQ(reprojection.trace()[1].kind, sdk::ReprojectionFrameKind3D::WarpAfterRender);
   ASSERT_TRUE(runtime.scene.render(truth.surface, error, &far));
   EXPECT_EQ(differing(screen, truth), 0u);
+}
+
+// Configure the checks with -DBLIT3D_GUARD_BAND=16 (352x264 for a 320x240 screen) to run these two.
+TEST(Reprojection3DGuardBand, AScreenSizedRenderIsTheCentreOfTheWiderFrame) {
+  const int sw = sdk::Renderer3D::screen_width(), sh = sdk::Renderer3D::screen_height();
+  const int rw = sdk::Renderer3D::render_width(), rh = sdk::Renderer3D::render_height();
+  if(rw == sw && rh == sh) GTEST_SKIP() << "built without a guard band";
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load());
+  Screen screen, frame(rw, rh);
+  sdk::Error3D error = sdk::Error3D::None;
+  const auto camera = camera_at(0.1f);
+  ASSERT_TRUE(runtime.scene.render(screen.surface, error, &camera)) << sdk::error_text(error);
+  const auto wide = sdk::guard_band_camera3d(camera, sw, sh, rw, rh);
+  ASSERT_TRUE(runtime.scene.render(frame.surface, error, &wide)) << sdk::error_text(error);
+  const int ox = (rw - sw) / 2, oy = (rh - sh) / 2;
+  size_t different = 0;
+  for(int y = 0; y < sh; ++y)
+    for(int x = 0; x < sw; ++x)
+      different += screen.pixels[size_t(y) * sw + x] != frame.pixels[size_t(y + oy) * rw + x + ox];
+  EXPECT_EQ(different, 0u);
+}
+
+TEST(Reprojection3DGuardBand, ASmallMoveWarpsWithoutEdgeHoles) {
+  const int sw = sdk::Renderer3D::screen_width(), sh = sdk::Renderer3D::screen_height();
+  if(sdk::Renderer3D::render_width() == sw && sdk::Renderer3D::render_height() == sh) GTEST_SKIP() << "built without a guard band";
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load());
+  sdk::Reprojection3D reprojection(runtime.scene, traced(sdk::ReprojectionMode3D::Always));
+  Screen screen, truth;
+  sdk::Error3D error = sdk::Error3D::None;
+  ASSERT_TRUE(reprojection.render(screen.surface, camera_at(0), {}, error)) << sdk::error_text(error);
+  // Smaller than the guard band's columns at the backdrop's distance.
+  const auto next = camera_at(0.2f);
+  ASSERT_TRUE(reprojection.render(screen.surface, next, {}, error)) << sdk::error_text(error);
+  reprojection.stop();
+  ASSERT_EQ(reprojection.trace()[1].kind, sdk::ReprojectionFrameKind3D::Warp);
+  // The leading edge came from the guard band, not from the fill.
+  EXPECT_EQ(reprojection.trace()[1].edge_px, 0u);
+  ASSERT_TRUE(runtime.scene.render(truth.surface, error, &next));
+  EXPECT_LT(differing_colours(screen, truth), truth.pixels.size() / 50);
 }

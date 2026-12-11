@@ -61,7 +61,7 @@ The 3D renderer draws at one size, chosen when the game is built: 160x120, 320x2
 
 Only the editor contains the renderer at all four sizes, built with `BLIT3D_RENDER_VARIANTS`, so that **View > Viewport resolution** can switch its views; see [Viewport resolution](../editor/projects.md#viewport-resolution). Games never set that option.
 
-[[sdk::set_screen_mode_3d]] sets the screen to an RGB565 framebuffer of exactly the compiled render size. Call it in `init()`. It returns `false`, and logs the size it wanted, when the port cannot show that size, for example 480x272 on the 32blit handheld or on a desktop simulator started with a smaller `--panel`.
+[[sdk::set_screen_mode_3d]] sets the screen to an RGB565 framebuffer of exactly the compiled screen size ([[sdk::Renderer3D::screen_width]] by [[sdk::Renderer3D::screen_height]]), which is the render size unless the build has a guard band. Call it in `init()`. It returns `false`, and logs the size it wanted, when the port cannot show that size, for example 480x272 on the 32blit handheld or on a desktop simulator started with a smaller `--panel`. Lay out a 3D game's HUD from the screen size, not the render size.
 
 A 3D game can still switch to another 2D screen mode for a menu or a cutscene, and back with `set_screen_mode_3d()` before it renders 3D again.
 
@@ -80,6 +80,20 @@ void set_map_screen(bool show) {
   }
 }
 ```
+
+### Guard band
+
+A game that uses [3D reprojection](3d-reprojection.md) can render a frame slightly larger than its screen, so the warp has real pixels at the screen edge it moves toward instead of filling them. That margin is the *guard band*. It is set when the game is built, in columns added on each side of the screen; the rows added at the top and bottom are three quarters of that:
+
+| `guard_band` | 160x120 screen | 320x240 screen | 480x272 screen | 640x480 screen |
+| --- | --- | --- | --- | --- |
+| 0 (default) | 160x120 | 320x240 | 480x272 | 640x480 |
+| 16 | 192x144 | 352x264 | 512x296 | 672x504 |
+| 32 | 224x168 | 384x288 | 544x320 | 704x528 |
+
+Set it as `"guard_band": 16` inside `render3d` in `blit-project.json`, next to `width` and `height`, or with `-DBLIT3D_GUARD_BAND=16` for a project without `render3d`. The editor keeps the field when it saves, but **Project Rendering** does not show it yet. A guard band needs threads, so the 32blit handheld cannot use it, and the editor's own views never have one.
+
+With a guard band, [[sdk::Renderer3D::render_width]] and [[sdk::Renderer3D::render_height]] give the larger frame and the screen keeps the profile's size. [[sdk::Scene3D::render]] (and so `GameScene3D::render_or_report`) accepts a screen-sized surface: it renders the wider frame at the same pixels per world unit and copies its centre to the screen, so the screen shows the same view as a build without the band. The cost is the larger render, 21% more pixels at 16 columns for 320x240, plus one more render-sized frame of memory. The Miyoo measurements of reprojection's `Always` mode used 352x264 for a 320x240 screen.
 
 ## Fitting the frame to the display
 

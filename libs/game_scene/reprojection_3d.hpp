@@ -44,10 +44,10 @@ namespace sdk {
   struct ReprojectionSettings3D {
     /// @brief The starting mode; change it later with Reprojection3D::set_mode().
     ReprojectionMode3D mode = ReprojectionMode3D::Off;
-    /// @brief Screen width in pixels; 0 uses Renderer3D::render_width(). A smaller screen than the
-    /// render size leaves a centred guard band of extra pixels around it for the warp to use.
+    /// @brief Screen width in pixels; 0 uses Renderer3D::screen_width(). A build with a guard band
+    /// (BLIT3D_GUARD_BAND) renders a larger, centred frame around the screen for the warp to use.
     uint16_t screen_width = 0;
-    /// @brief Screen height in pixels; 0 uses Renderer3D::render_height().
+    /// @brief Screen height in pixels; 0 uses Renderer3D::screen_height().
     uint16_t screen_height = 0;
     /// @brief Adaptive mode starts warping when the native render time's 75th percentile exceeds this, in ms.
     float adaptive_on_ms = 15.5f;
@@ -141,7 +141,8 @@ namespace sdk {
   /// Call begin_frame() each render and then frame() when it returns true, render_direct() when it
   /// returns false (or call render() for both). Create it after the Scene3D and destroy it first.
   /// It allocates when it first leaves Off: three render-sized colour and depth frames, one
-  /// screen-sized key buffer and the renderer's depth capture; nothing per frame after that. Where
+  /// screen-sized key buffer, the renderer's depth capture and, in a guard-band build, one
+  /// render-sized frame for native renders; nothing per frame after that. Where
   /// the build has no threads (available() is false) it always renders directly.
   class Reprojection3D {
   public:

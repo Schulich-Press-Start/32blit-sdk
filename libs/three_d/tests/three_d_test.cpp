@@ -71,9 +71,13 @@ struct Frame {
               storage(checked_pixels(width, height) + 2 * guard_words, guard),
               surface(reinterpret_cast<uint8_t*>(storage.data() + guard_words),
                       blit::PixelFormat::RGB565, blit::Size(width, height)) {}
+    // The render frame is a screen profile plus any guard band: G columns and 3G/4 rows a side, G 0, 16 or 32.
     static size_t checked_pixels(int w, int h) {
-        CHECK((w == 160 && h == 120) || (w == 320 && h == 240) ||
-              (w == 480 && h == 272) || (w == 640 && h == 480));
+        const int sw = sdk::Renderer3D::screen_width(), sh = sdk::Renderer3D::screen_height();
+        CHECK((sw == 160 && sh == 120) || (sw == 320 && sh == 240) ||
+              (sw == 480 && sh == 272) || (sw == 640 && sh == 480));
+        const int guard = (w - sw) / 2;
+        CHECK((guard == 0 || guard == 16 || guard == 32) && w == sw + 2 * guard && h == sh + 3 * guard / 2);
         return size_t(w) * size_t(h);
     }
     void check_guards() const {

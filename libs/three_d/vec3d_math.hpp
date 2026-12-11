@@ -62,6 +62,30 @@ namespace sdk {
     return vec3d_normalize(up);
   }
 
+  /// @brief The camera that renders a frame larger than the screen (a guard band) at the screen's
+  /// pixel scale, so the screen is that frame's centre: the field of view widens by the extra rows
+  /// and the aspect by the extra columns. Position and orientation are unchanged.
+  /// @param screen_camera The camera of the presented screen; an aspect_ratio of 0 means screen_width / screen_height.
+  /// @param screen_width Screen width in pixels.
+  /// @param screen_height Screen height in pixels.
+  /// @param render_width Render frame width, at least screen_width.
+  /// @param render_height Render frame height, at least screen_height.
+  /// @return The render frame's camera; screen_camera itself when the sizes match.
+  inline Camera3DValue guard_band_camera3d(const Camera3DValue &screen_camera, int screen_width, int screen_height,
+                                           int render_width, int render_height) noexcept {
+    if(render_width == screen_width && render_height == screen_height) return screen_camera;
+    constexpr float degrees_per_radian = 57.29577951f;
+    auto camera = screen_camera;
+    const float half = std::tan(screen_camera.fov_degrees * 0.5f / degrees_per_radian) * float(render_height) /
+                       float(screen_height);
+    const float screen_aspect = screen_camera.aspect_ratio > 0 ? screen_camera.aspect_ratio
+                                                               : float(screen_width) / float(screen_height);
+    camera.fov_degrees = 2.0f * std::atan(half) * degrees_per_radian;
+    camera.aspect_ratio = screen_aspect * float(render_width) * float(screen_height) /
+                          (float(screen_width) * float(render_height));
+    return camera;
+  }
+
   // Its default aspect follows the compiled render size, so each size gets its own copy.
   BLIT3D_VARIANT_BEGIN
   /// @brief The volume a camera can see, for skipping objects that are off screen.

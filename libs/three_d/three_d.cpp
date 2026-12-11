@@ -524,8 +524,10 @@ struct Renderer3D::Impl {
 Renderer3D::Renderer3D()=default;
 uint16_t Renderer3D::render_width() noexcept { return pip3D::SCREEN_WIDTH; }
 uint16_t Renderer3D::render_height() noexcept { return pip3D::SCREEN_HEIGHT; }
+uint16_t Renderer3D::screen_width() noexcept { return BLIT3D_SCREEN_WIDTH; }
+uint16_t Renderer3D::screen_height() noexcept { return BLIT3D_SCREEN_HEIGHT; }
 bool set_screen_mode_3d() {
- const blit::Size size(Renderer3D::render_width(),Renderer3D::render_height());
+ const blit::Size size(Renderer3D::screen_width(),Renderer3D::screen_height());
  if(blit::set_screen_mode(blit::ScreenMode::hires,blit::PixelFormat::RGB565,size)) return true;
  blit::log(blit::LogLevel::Error,"3D screen: this port cannot show a %dx%d RGB565 screen.",int(size.w),int(size.h));
  return false;

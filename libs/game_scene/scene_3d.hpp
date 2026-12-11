@@ -224,7 +224,9 @@ namespace sdk {
     /// @param runtime The runtime that created the entities, for binding them; null in authoring views.
     void finish(bool success, const SceneRuntime *runtime = nullptr) noexcept;
     /// @brief Draw the active scene. Rendering never advances the simulation.
-    /// @param surface The target.
+    /// @param surface The target: Renderer3D::render_width() x render_height(), or in a guard-band build
+    /// also screen_width() x screen_height(), which gets the centre of the larger render frame at the
+    /// camera's own field of view.
     /// @param error Receives the reason on failure.
     /// @param navigation_camera An editor camera to use instead of the scene's, or null.
     /// @return false when nothing could be drawn.

@@ -468,22 +468,6 @@ void draw_overlay(const ScenePacket3D::Overlay &overlay, const Camera3DValue &ca
   }
 }
 
-Camera3DValue guard_band_camera(const Camera3DValue &screen_camera, int screen_width, int screen_height,
-                                int render_width, int render_height) noexcept {
-  auto camera = screen_camera;
-  if(render_width == screen_width && render_height == screen_height) return camera;
-  // Same pixels per world unit at every depth: widen the field of view by the extra lines and the
-  // aspect by the extra columns.
-  const float half = std::tan(screen_camera.fov_degrees * 0.5f / degrees_per_radian) * float(render_height) /
-                     float(screen_height);
-  const float screen_aspect = screen_camera.aspect_ratio > 0 ? screen_camera.aspect_ratio
-                                                             : float(screen_width) / float(screen_height);
-  camera.fov_degrees = 2.0f * std::atan(half) * degrees_per_radian;
-  camera.aspect_ratio = screen_aspect * float(render_width) * float(screen_height) /
-                        (float(screen_width) * float(render_height));
-  return camera;
-}
-
 void RenderTimes::add(float ms) noexcept {
   samples_[next_] = ms;
   next_ = (next_ + 1) % 16;

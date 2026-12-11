@@ -5,6 +5,9 @@ if(BLIT3D_PROFILE_TEST_CHILD)
     if(NOT BLIT3D_WIDTH STREQUAL EXPECTED_WIDTH OR NOT BLIT3D_HEIGHT STREQUAL EXPECTED_HEIGHT)
         message(FATAL_ERROR "Unexpected compiled profile: ${BLIT3D_WIDTH}x${BLIT3D_HEIGHT}; expected ${EXPECTED_WIDTH}x${EXPECTED_HEIGHT}")
     endif()
+    if(DEFINED EXPECTED_GUARD AND NOT BLIT3D_GUARD_BAND STREQUAL EXPECTED_GUARD)
+        message(FATAL_ERROR "Unexpected guard band: ${BLIT3D_GUARD_BAND}; expected ${EXPECTED_GUARD}")
+    endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/blit-project.json")
         get_property(dependencies DIRECTORY PROPERTY CMAKE_CONFIGURE_DEPENDS)
         if(NOT "${CMAKE_SOURCE_DIR}/blit-project.json" IN_LIST dependencies)
@@ -62,3 +65,26 @@ check_profile(mismatched-pair "{\"render3d\":{\"width\":480,\"height\":480}}" 16
 check_profile(unsupported-pair "{\"render3d\":{\"width\":800,\"height\":600}}" 160 120 160 120 FALSE)
 check_profile(negative-width "{\"render3d\":{\"width\":-160,\"height\":120}}" 160 120 160 120 FALSE)
 check_profile(zero-width "{\"render3d\":{\"width\":0,\"height\":120}}" 160 120 160 120 FALSE)
+
+# render3d.guard_band: optional, 0, 16 or 32, and authoritative whenever render3d is saved.
+function(check_guard name manifest initial_guard expected_guard should_succeed)
+    set(fixture "${BLIT3D_PROFILE_TEST_ROOT}/${name}")
+    file(MAKE_DIRECTORY "${fixture}")
+    file(WRITE "${fixture}/blit-project.json" "${manifest}")
+    execute_process(COMMAND "${CMAKE_COMMAND}"
+        -DBLIT3D_PROFILE_TEST_CHILD=ON "-DBLIT3D_PROFILE_TEST_ROOT=${fixture}"
+        -DBLIT3D_WIDTH=320 -DBLIT3D_HEIGHT=240 "-DBLIT3D_GUARD_BAND=${initial_guard}"
+        -DEXPECTED_WIDTH=320 -DEXPECTED_HEIGHT=240 "-DEXPECTED_GUARD=${expected_guard}"
+        -P "${CMAKE_CURRENT_LIST_DIR}/render_profile_test.cmake"
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    if(should_succeed AND NOT result EQUAL 0)
+        message(FATAL_ERROR "${name}: ${output}${error}")
+    elseif(NOT should_succeed AND result EQUAL 0)
+        message(FATAL_ERROR "${name}: invalid guard band was accepted")
+    endif()
+endfunction()
+check_guard(guard-16 "{\"render3d\":{\"width\":320,\"height\":240,\"guard_band\":16}}" 0 16 TRUE)
+check_guard(guard-32 "{\"render3d\":{\"width\":320,\"height\":240,\"guard_band\":32}}" 0 32 TRUE)
+check_guard(guard-absent-resets "{\"render3d\":{\"width\":320,\"height\":240}}" 16 0 TRUE)
+check_guard(guard-odd "{\"render3d\":{\"width\":320,\"height\":240,\"guard_band\":8}}" 0 0 FALSE)
+check_guard(guard-string "{\"render3d\":{\"width\":320,\"height\":240,\"guard_band\":\"16\"}}" 0 0 FALSE)
