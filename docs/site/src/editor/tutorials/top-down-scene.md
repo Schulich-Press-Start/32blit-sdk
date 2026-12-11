@@ -26,10 +26,10 @@ Copy `meadow.png` and `walker.png` into the project's `assets` folder and click 
 
 Then follow steps 2 to 18 of [Tilemaps and terrain](tilemap-terrain.md). At the end you have:
 
-- `assets/tileset/meadow.tileset.json`, with `solid` set on the bush, fence and rock tiles;
-- `scenes/main.map`, beside `scenes/main.scene`, with a **Ground** layer of grass and a dirt path, and a **Props** layer with bushes, a fence and rocks.
+- `assets/tileset/meadow.tileset.json`, with `solid` set on the bush (tile 85), fence (tile 86) and rock (tile 88);
+- `scenes/main.map`, beside `scenes/main.scene`, with a **Ground** layer of grass with a pond and a dirt path, and a **Props** layer with bushes, a fence, rocks and other props.
 
-Steps 11 to 16 (terrain) are optional for this game; the dirt path is decoration.
+Steps 11 to 16 (terrain) are optional for this game; the pond and the path are decoration. Water tiles are not solid, so the player can walk across the pond. If you painted the **Walkable** override of step 17 on a rock, that rock does not block either.
 
 ## 3. Create the player sprite
 
@@ -64,7 +64,7 @@ Steps 11 to 16 (terrain) are optional for this game; the dirt path is decoration
 
 1. Click **Add entity...**, type `camera` and click **Create**.
 2. Choose **Add Component > Camera2D**.
-3. Under **follow**, open the dropdown and choose `@player`. The field now reads **Local**, and the camera keeps the player in view. **None** turns following off; the button beside the dropdown selects the followed entity.
+3. Under **follow**, open the dropdown and choose `@player`. The field now reads **Local**, and the camera keeps the player in view. **None** turns following off; **Select target** under the dropdown selects the followed entity.
 
 ![The camera's Camera2D component with follow set to @player](../../images/editor/tut-topdown/camera-follow.png)
 

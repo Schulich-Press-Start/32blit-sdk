@@ -94,7 +94,7 @@ Left-click or drag to assign, right-click or right-drag to clear.
 
 Every tagged part is tinted with its terrain colour and outlined; outlines join where neighbouring parts share a terrain. A dark terrain colour makes tagged tiles look darker. Untick **Tag terrain** to hide the tint without removing tags.
 
-![Tagged corner tiles: grass corners in green, dirt corners in brown](../images/editor/tut-tilemap/tag-all.png)
+![Tagged corner tiles: grass corners in green, dirt corners in brown, water corners in pale blue](../images/editor/tut-tilemap/tag-all.png)
 
 ### Coverage
 
