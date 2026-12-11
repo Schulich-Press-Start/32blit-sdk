@@ -325,6 +325,12 @@ namespace sdk {
   /// @return The count; ids run from 0 to count - 1.
   uint16_t component_count();
 
+  /// @brief A component name registered twice. The second registration is refused, and its type has
+  /// no component_info(). GameScene::open() fails while this is set, because scenes would bind the
+  /// name to whichever registered first. A game's own `Door` clashes with the built-in sdk::Door.
+  /// @return The first refused name, or nullptr when every name is unique.
+  const char *duplicate_component_name();
+
   namespace detail {
     /// @brief Maps a C++ field type to a FieldType. A field of any other type fails to compile.
     template<class T> struct field_type_of;

@@ -10,13 +10,15 @@ namespace sdk {
   ///
   /// Each update the actor takes at most one step, blocked by tiles with a property such as
   /// "solid". Stepping off the map edge walks into a connected map when the scene has one.
-  /// Walk cells may be larger than the map's tiles: a 16 px cell over 8 px tiles is blocked
-  /// when any of its four tiles is. Keep one GridWalker per actor beside the GameScene.
+  /// Walk cells may be larger than the map's cells: a 16 px cell over 8 px tiles is blocked
+  /// when any of its four tiles is. On non-square map cells each axis steps by its own size.
+  /// Keep one GridWalker per actor beside the GameScene.
   class GridWalker {
   public:
     /// @brief The actor's cell, facing and running step; read it to choose the sprite.
     GridStepState state;
-    /// @brief Pixels per walk cell, a whole multiple of the tile size; 0 uses one tile.
+    /// @brief Walk cell width in pixels, a whole multiple of the map cell width; 0 uses one map
+    /// cell. The height follows the map cells' shape, see GameScene::walk_cell_size().
     int cell_size = 0;
     /// @brief Milliseconds one step takes.
     int step_ms = 200;
@@ -33,8 +35,8 @@ namespace sdk {
     bool place(GameScene &game, std::string_view actor) {
       auto *position = game.position(actor);
       const auto *shape = game.collider(actor);
-      const int size = walk_cell_size(game);
-      if(!position || !shape || size <= 0) return false;
+      const auto size = game.walk_cell_size(cell_size);
+      if(!position || !shape || size.w <= 0) return false;
       grid_place(state, *position, *shape, size);
       holding_ = hold_until_released;
       return true;
@@ -55,13 +57,12 @@ namespace sdk {
                           std::string_view blocked_property = "solid") {
       auto *position = game.position(actor);
       const auto *shape = game.collider(actor);
-      const int size = walk_cell_size(game);
-      if(!position || !shape || size <= 0) return {};
+      const auto size = game.walk_cell_size(cell_size);
+      if(!position || !shape || size.w <= 0) return {};
       if(holding_ && requested == blit::Direction::none) holding_ = false;
       if(holding_) requested = blit::Direction::none;
 
-      const auto map = game.map_size();
-      const blit::Rect cells(0, 0, map.w / size, map.h / size);
+      const blit::Rect cells = game.walk_cells(cell_size);
       const auto previous = state.cell;
       // grid_step refuses cells outside the map, so start a seam step here when the neighbour accepts the actor.
       bool seam_started = false;
@@ -79,7 +80,7 @@ namespace sdk {
       // A step into a connected map loads it when the step ends; tell attachments how soon.
       if(state.moving != blit::Direction::none && !cells.contains(state.destination))
         game.seam_ahead(uint32_t(state.elapsed_ms < step_ms ? step_ms - state.elapsed_ms : 0));
-      auto result = game.grid_step(state, actor, requested, step_ms, size, blocked_property);
+      auto result = game.grid_step(state, actor, requested, step_ms, cell_size, blocked_property);
       result.started = result.started || seam_started;
       if(!result.finished || cells.contains(state.cell)) return result;
 
@@ -97,8 +98,6 @@ namespace sdk {
     }
 
   private:
-    int walk_cell_size(const GameScene &game) const { return cell_size ? cell_size : game.tile_size(); }
-
     bool holding_ = false;
   };
 }

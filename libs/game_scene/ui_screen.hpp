@@ -48,6 +48,14 @@ namespace sdk {
     /// @param project_root Project directory for a project-relative font; empty if the layout names none.
     /// @return True if the layout is valid and its font loaded.
     bool load(const nlohmann::json &json, const std::filesystem::path &project_root);
+    /// @brief A path with a project root is the removed API: use load(project_relative, game).
+    ///
+    /// Without these, a path string would convert to a JSON string and load as a broken layout.
+    bool load(const std::string &path, const std::filesystem::path &project_root) = delete;
+    /// @brief A path with a project root is the removed API: use load(project_relative, game).
+    bool load(const char *path, const std::filesystem::path &project_root) = delete;
+    /// @brief A path with a project root is the removed API: use load(project_relative, game).
+    bool load(std::string_view path, const std::filesystem::path &project_root) = delete;
     /// @brief Reason for the most recent failed load.
     /// @return The message; empty after a successful load.
     const std::string &last_error() const { return last_error_; }

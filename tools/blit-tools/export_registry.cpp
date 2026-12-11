@@ -17,6 +17,10 @@ namespace {
 
 int main(int argc, char **argv) {
   if(argc != 2) return 1;
+  if(const char *duplicate = sdk::duplicate_component_name()) {
+    std::fprintf(stderr, "Two components are named %s; remove the game's own copy (Door is built in).\n", duplicate);
+    return 1;
+  }
   auto *out = std::fopen(argv[1], "wb");
   if(!out) {
     std::perror(argv[1]);

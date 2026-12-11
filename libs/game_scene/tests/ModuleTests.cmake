@@ -9,3 +9,9 @@ add_executable(game_scene_module_tests
 target_link_libraries(game_scene_module_tests PRIVATE BlitGameScene GTest::gtest_main)
 set_target_properties(game_scene_module_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 gtest_discover_tests(game_scene_module_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+# A game's own Door clashes with the built-in one; that fails every open() in its program.
+add_executable(game_scene_duplicate_component_test module_test_api.cpp duplicate_component_test.cpp)
+target_link_libraries(game_scene_duplicate_component_test PRIVATE BlitGameScene GTest::gtest_main)
+set_target_properties(game_scene_duplicate_component_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+gtest_discover_tests(game_scene_duplicate_component_test DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)

@@ -57,7 +57,8 @@ namespace sdk {
     /// @brief Report whether every pool attachment succeeded.
     /// A pool attached during a query, a second pool for one registered type, or a
     /// pool larger than the entity budget is left detached and empty instead.
-    /// @return false once any attachment to this World has failed.
+    /// @return false once any attachment to this World has failed; GameScene::open() then fails
+    ///   with one logged error instead of running with an empty pool.
     bool valid() const { return !setup_failed_; }
 
     /// @brief Add a registered component by id, or return the existing one.

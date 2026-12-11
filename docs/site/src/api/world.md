@@ -121,7 +121,7 @@ void init() {
 ```
 
 - Attach a pool for each of your component types in `init()`, before `game.open()`. A scene that uses a component without a pool fails to load.
-- The pool capacity (64 here) is the most entities that can have the component at once, at most the World's capacity.
+- The pool capacity (64 here) is the most entities that can have the component at once, at most the World's capacity. A pool above that capacity, a second pool for the same type, or a pool attached during a query is left empty and `game.world.valid()` turns false; `game.open()` then fails with one logged error.
 - A component may have at most 18 registered fields, and every type must be safe to move without exceptions.
 
 The editor learns about your components from `registry.json`. In `CMakeLists.txt`, pass the source file with `SDK_COMPONENT` to `blit_component_metadata` as well as to the game, rebuild, and reopen the project:
@@ -301,6 +301,8 @@ entity from_shed
   Transform2D x=152 y=184
 ```
 
+**Migrating an older project:** `Door` used to be a game component (`door.hpp`/`door.cpp` with `SDK_COMPONENT(Door, scene, arrival)`). It is built in now, so delete your own `Door` and use `sdk::Door`; scenes keep working because the fields are the same. Two components with one name are refused: `sdk::duplicate_component_name()` reports the name, `GameScene::open()` fails with one logged error, and the registry exporter stops.
+
 [[sdk::DoorTracker]] reports the door an actor walks into. Reset it after every load, then check it after moving:
 
 ```cpp
@@ -392,7 +394,7 @@ void update(uint32_t time) {
 ```
 
 - `place()` snaps the actor to the cell under its collider. Call it after every load.
-- `cell_size` sets a walk cell larger than one tile (a multiple of the tile size); a walk cell is blocked when any tile inside it is solid.
+- `cell_size` sets a walk cell wider than one map cell (a multiple of the cell width); a walk cell is blocked when any tile inside it is solid. On a map with non-square cells, such as 16 x 8 px tiles, each axis steps by its own size: [[sdk::GameScene::walk_cell_size]] gives the walk cell and [[sdk::GameScene::walk_cells]] the bounds.
 - `hold_until_released` ignores a held direction after `place()` until it is released, so an actor that arrives next to a door does not walk straight back through it.
 - `state.facing` and `state.moving` tell you which way the actor faces and whether it is between cells. `sdk::set_walk_clip()` sets the sprite clip to `left`, `right`, `up` or `down` while moving and `left_idle`, `right_idle`, `up_idle` or `down_idle` while standing.
 - While a step heads into a connected map, each update reports the time left to `GameScene::seam_ahead()`, and the crossing itself reaches the scene's seam hooks ([[sdk::GameScene::SeamHooks]]). A 3D game uses them through [[sdk::GameScene3D::attach]]; see [3D reprojection](../start/3d-reprojection.md#seams-doors-and-cuts).

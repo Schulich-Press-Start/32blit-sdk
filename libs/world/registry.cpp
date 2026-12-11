@@ -25,6 +25,7 @@ namespace sdk {
   namespace {
     const ComponentInfo *registry[max_components];
     uint16_t registry_count;
+    const char *refused_duplicate;
 
     /// Reads a whole number or float, rejecting anything left over.
     template<class T>
@@ -197,6 +198,12 @@ namespace sdk {
                                            bool builtin, const ComponentInfo *&type_info)
       : info{name, registry_count, size, fields, field_count, builtin} {
 
+      // A second component with an existing name is refused: scenes would bind that name to
+      // whichever registered first, which depends on static-initialisation order.
+      if(find_component(name)) {
+        if(!refused_duplicate) refused_duplicate = name;
+        return;
+      }
       if(registry_count == max_components)
         // over the limit: reported by find_component failing, not by crashing here
         return;
@@ -232,5 +239,9 @@ namespace sdk {
 
   uint16_t component_count() {
     return registry_count;
+  }
+
+  const char *duplicate_component_name() {
+    return refused_duplicate;
   }
 }

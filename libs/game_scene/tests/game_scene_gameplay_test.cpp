@@ -55,10 +55,11 @@ namespace {
       out.write(text.data(), std::streamsize(text.size()));
     }
 
-    // A finite map of `columns` x `rows` tiles; a 1 in `tiles` is solid.
-    void map(const char *path, int columns, int rows, int tile, std::vector<blit::TileRef> tiles) {
+    // A finite map of `columns` x `rows` tiles; a 1 in `tiles` is solid. Tiles are `tile` px square
+    // unless `tile_height` is given.
+    void map(const char *path, int columns, int rows, int tile, std::vector<blit::TileRef> tiles, int tile_height = 0) {
       blit::Map map({0, 0, columns, rows});
-      ASSERT_TRUE(map.set_cell_size({tile, tile}));
+      ASSERT_TRUE(map.set_cell_size({tile, tile_height ? tile_height : tile}));
       map.tilesets = {{1, 1, "assets/solid.tileset.json", "{}"}};
       map.add_layer("ground", std::move(tiles));
       const auto bytes = blit::write_map(map);
@@ -150,6 +151,28 @@ TEST_F(GameSceneGameplay, LargeWalkCellIsBlockedByAnyOneOfItsTiles) {
   ASSERT_TRUE(game.open(place_player));
   EXPECT_TRUE(walker.update(game, "player", blit::Direction::right).blocked);
   EXPECT_TRUE(walker.update(game, "player", blit::Direction::down).started);
+}
+
+TEST_F(GameSceneGameplay, WalkerStepsEachAxisByItsOwnCellSizeOnNonSquareTiles) {
+  // 16 x 8 px tiles; the tile two rows below the player is solid.
+  map("main.map", 2, 4, 16, {0, 0,
+                             0, 0,
+                             1, 0,
+                             0, 0}, 8);
+  put("main.scene", "scene 1 Main\nentity player\n Transform2D\n BoxCollider2D width=16 height=8\n");
+  ASSERT_TRUE(game.open(place_player));
+  walk(blit::Direction::down);
+  EXPECT_EQ(walker.state.cell, blit::Point(0, 1));
+  EXPECT_FLOAT_EQ(player().y, 8);
+  EXPECT_EQ(game.cell_at(player()), walker.state.cell);
+  EXPECT_TRUE(walker.update(game, "player", blit::Direction::down).blocked);
+  walk(blit::Direction::right);
+  EXPECT_EQ(walker.state.cell, blit::Point(1, 1));
+  EXPECT_FLOAT_EQ(player().x, 16);
+  walk(blit::Direction::down);
+  walk(blit::Direction::down);
+  EXPECT_EQ(walker.state.cell, blit::Point(1, 3));
+  EXPECT_TRUE(walker.update(game, "player", blit::Direction::down).blocked);
 }
 
 TEST_F(GameSceneGameplay, HeldDirectionIsIgnoredAfterPlacementUntilReleased) {

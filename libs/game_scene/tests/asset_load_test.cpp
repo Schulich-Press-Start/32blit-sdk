@@ -74,3 +74,11 @@ TEST_F(OpenProject, MissingAssetsReportTheirPathInLastErrorAndLogOnce) {
   EXPECT_NE(font.last_error().find("assets/missing.font"), std::string::npos);
   EXPECT_NE(vfx.last_error().find("assets/missing.vfx.json"), std::string::npos);
 }
+
+TEST_F(OpenProject, OpenFailsAndLogsWhenAComponentPoolCannotAttach) {
+  sdk::ComponentPool<sdk::Door> too_large(game.world, static_cast<uint16_t>(game.world.capacity() + 1));
+  ASSERT_FALSE(game.world.valid());
+  EXPECT_FALSE(game.open());
+  EXPECT_EQ(module_test::log_count, 1);
+  EXPECT_NE(module_test::last_log.find("component pool"), std::string::npos);
+}

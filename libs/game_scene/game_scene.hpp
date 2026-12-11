@@ -318,6 +318,15 @@ namespace sdk {
     /// @param cell A map cell.
     /// @return The cell's centre in world pixels, or (0, 0) without a map.
     blit::Point cell_center(blit::Point cell) const;
+    /// @brief Size of one walk cell for grid_step() and GridWalker: a whole number of map cells
+    /// on each axis, so a walk cell keeps the shape of non-square map cells.
+    /// @param cell_size Walk cell width in pixels, a whole multiple of the map cell width; 0 for one map cell.
+    /// @return The walk cell in world pixels, or zero without a map or for a width that is not a multiple.
+    blit::Size walk_cell_size(int cell_size = 0) const;
+    /// @brief Walk cells covering the map, for grid_step() bounds: map_cells() in walk cells.
+    /// @param cell_size Walk cell width in pixels, as for walk_cell_size().
+    /// @return Cells (0, 0) to (w - 1, h - 1), or an empty rectangle when walk_cell_size() is zero.
+    blit::Rect walk_cells(int cell_size = 0) const;
     /// @brief Test a tile property by name.
     /// True if any layer's base atlas cell has the property, except a per-cell solid override wins for "solid".
     /// Outside the map is false; an empty in-bounds cell can be explicitly solid.
@@ -370,7 +379,8 @@ namespace sdk {
     /// @param actor Name of the moving entity.
     /// @param requested The direction to step in, or blit::Direction::none.
     /// @param step_ms Milliseconds one step takes.
-    /// @param cell_size Pixels per walk cell; a multiple of the tile size, or 0 for one tile.
+    /// @param cell_size Walk cell width in pixels; a multiple of the map cell width, or 0 for one
+    ///   map cell. Each axis steps by its own size, see walk_cell_size().
     /// @param blocked_property Tile property that blocks a cell, such as "solid".
     /// @return What the step did; nothing when the actor, its collider or the map is missing.
     GridStepResult grid_step(GridStepState &state, std::string_view actor, blit::Direction requested,

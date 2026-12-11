@@ -922,6 +922,12 @@ namespace sdk {
     p.on_loaded = on_loaded;
     p.diagnostic = {};
     try {
+      // Both would otherwise fail silently later: scenes binding a name to the wrong component,
+      // or a pool with capacity 0 where every add fails. Messages fit SceneError::message.
+      if(const char *duplicate = duplicate_component_name())
+        throw FileError(manifest, std::string("Two components are named ") + duplicate + "; delete the game's own copy.");
+      if(!world.valid())
+        throw FileError(manifest, "A component pool failed to attach: attach each once in init(), within world.capacity().");
       p.root = project_root();
       p.reset_resources();
       p.opening_settings = read_render_settings(*p.manifest_data);
@@ -1148,6 +1154,23 @@ namespace sdk {
     return grid_cell_center(cell, map_cell_size());
   }
 
+  blit::Size GameScene::walk_cell_size(int cell_size) const {
+    const auto cell = map_cell_size();
+    if(cell.w <= 0 || cell.h <= 0) return {};
+    if(!cell_size) return cell;
+    if(cell_size < cell.w || cell_size % cell.w) return {};
+    const int cells = cell_size / cell.w;
+    return blit::Size(cells * cell.w, cells * cell.h);
+  }
+
+  blit::Rect GameScene::walk_cells(int cell_size) const {
+    const auto size = walk_cell_size(cell_size);
+    if(size.w <= 0) return {};
+    const int cells = size.w / map_cell_size().w;
+    const auto count = map_cells();
+    return blit::Rect(0, 0, count.w / cells, count.h / cells);
+  }
+
   const std::vector<blit::Point> &GameScene::find_route(GridNavigation &navigation, blit::Point from, blit::Point goal,
                                                         std::string_view blocked_property) const {
     return navigation.find(from, goal, WalkCells{*this, tile_property_bit(blocked_property), 1});
@@ -1158,13 +1181,10 @@ namespace sdk {
     const auto entity = world.find(actor);
     auto *position = world.get<Transform2D>(entity);
     const auto *shape = world.get<BoxCollider2D>(entity);
-    const int tile = tile_size();
-    if(!cell_size) cell_size = tile;
-    if(!position || !shape || tile <= 0 || cell_size < tile || cell_size % tile) return {};
-    const auto pixels = map_size();
-    const WalkCells walkable{*this, tile_property_bit(blocked_property), cell_size / tile};
-    return sdk::grid_step(state, *position, *shape, requested, blit::Size(cell_size, cell_size), step_ms,
-                          blit::Rect(0, 0, pixels.w / cell_size, pixels.h / cell_size), walkable,
+    const auto size = walk_cell_size(cell_size);
+    if(!position || !shape || size.w <= 0) return {};
+    const WalkCells walkable{*this, tile_property_bit(blocked_property), size.w / map_cell_size().w};
+    return sdk::grid_step(state, *position, *shape, requested, size, step_ms, walk_cells(cell_size), walkable,
                           int(blit::update_interval_ms));
   }
 

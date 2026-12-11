@@ -163,7 +163,7 @@ The game decides what a detected box means; a category or mask alone does not ma
 
 ### Door fields
 
-For a game-defined component with a `scene` and an `arrival` field (such as Garden Walk's `Door`), the inspector offers the project's `.scene` files and the named entities with `Transform2D` in the chosen saved scene. Save the destination scene before you pick an arrival marker.
+For the built-in `Door`, and any game component with a `scene` and an `arrival` field, the inspector offers the project's `.scene` files and the named entities with `Transform2D` in the chosen saved scene. Save the destination scene before you pick an arrival marker.
 
 ## Custom components
 

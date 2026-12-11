@@ -45,6 +45,25 @@ namespace game_code {
   SDK_COMPONENT(Score, points);
 }
 
+// A second component with an existing name, as a game that kept its own Door would have.
+namespace clash {
+  struct Health { int32_t hp; };
+  SDK_COMPONENT(Health, hp);
+}
+
+TEST(Registry, SecondComponentWithAnExistingNameIsRefusedAndReported) {
+  ASSERT_NE(sdk::duplicate_component_name(), nullptr);
+  EXPECT_STREQ(sdk::duplicate_component_name(), "Health");
+  EXPECT_EQ(sdk::component_info<clash::Health>(), nullptr);
+  const auto *health = sdk::find_component("Health");
+  ASSERT_NE(health, nullptr);
+  EXPECT_EQ(health->field_count, 3);
+  uint16_t named_health = 0;
+  for(uint16_t id = 0; id < sdk::component_count(); ++id)
+    if(std::string_view(sdk::component_by_id(id)->name) == "Health") ++named_health;
+  EXPECT_EQ(named_health, 1);
+}
+
 TEST(Registry, OnlyComponentsDeclaredInNamespaceSdkAreBuiltIn) {
   for(const char *name : {"Name", "Transform2D", "BoxCollider2D", "Sprite", "Camera2D", "Door"}) {
     const auto *component = sdk::find_component(name);

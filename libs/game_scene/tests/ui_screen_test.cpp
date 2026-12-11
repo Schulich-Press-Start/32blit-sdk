@@ -14,6 +14,8 @@
 #include <new>
 #include <string>
 #include <vector>
+#include <type_traits>
+#include <utility>
 
 
 namespace {
@@ -27,6 +29,16 @@ namespace {
   Json layout(std::initializer_list<Json> widgets, int width = 40, int height = 24) {
     return {{"width",width},{"height",height},{"widgets",std::vector<Json>(widgets)}};
   }
+
+  // The removed load(path, project_root) call must not compile: a path string would otherwise
+  // convert to a JSON string and load as a broken layout.
+  template<class Path, class = void> struct loads_with_root : std::false_type {};
+  template<class Path> struct loads_with_root<Path, std::void_t<decltype(
+    std::declval<sdk::UiScreen &>().load(std::declval<Path>(), std::declval<const fs::path &>()))>> : std::true_type {};
+  static_assert(!loads_with_root<std::string>::value, "a std::string path must not bind to load(json, root)");
+  static_assert(!loads_with_root<const char *>::value, "a C string path must not bind to load(json, root)");
+  static_assert(!loads_with_root<std::string_view>::value, "a string_view path must not bind to load(json, root)");
+  static_assert(loads_with_root<const Json &>::value, "a decoded layout still loads with a project root");
 
   struct Project {
     fs::path root;
