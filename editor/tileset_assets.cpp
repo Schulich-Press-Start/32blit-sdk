@@ -1,5 +1,6 @@
 #include "tileset_assets.hpp"
 #include "asset_path_ui.hpp"
+#include "atlas_zoom.hpp"
 #include "edit_history.hpp"
 #include "frame_timing_controls.hpp"
 #include "windows_png_picker.hpp"
@@ -418,14 +419,9 @@ namespace editor {
     if(matches_map && map.brush > 0 && map.brush <= count) tab.selected_tile = map.brush;
 
     // Fit the atlas width by default, never smaller than a comfortable click target.
-    const float available = ImGui::GetContentRegionAvail().x;
-    const int readable = std::max(1, int(std::ceil(ImGui::GetFontSize() * 1.5f / cell)));
-    const int fitted = std::clamp(int(available / (columns * cell)), readable, 8);
-    int zoom = tab.palette_zoom ? tab.palette_zoom : fitted;
-    toolbar_next("Zoom 8x");
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
-    if(slider_field("##zoom", zoom, 1, 8, "Zoom %dx")) tab.palette_zoom = zoom;
-    ImGui::SetItemTooltip("Atlas zoom. Ctrl+wheel over the atlas also zooms.");
+    const int zoom = tab.palette_zoom ? tab.palette_zoom
+      : fitted_atlas_zoom(ImGui::GetContentRegionAvail().x, float(columns * cell), float(cell), ImGui::GetFontSize() * 1.5f, max_atlas_zoom);
+    atlas_zoom_slider(tab.palette_zoom, zoom);
     const bool has_terrain = tab.terrain_set >= 0 && tab.terrain_set < int(tab.descriptor.terrains.size());
     if(has_terrain) {
       toolbar_next("Tag terrain");
@@ -448,11 +444,10 @@ namespace editor {
     const float step = float(cell * zoom);
     const ImVec2 origin = ImGui::GetCursorScreenPos(), size(columns * step, rows * step);
     ImGui::InvisibleButton("atlas", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
-    const auto &io = ImGui::GetIO();
     // Plain wheel still scrolls the atlas; Ctrl+wheel zooms it.
-    if(io.KeyCtrl) ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+    atlas_zoom_wheel(tab.palette_zoom, zoom);
+    const auto &io = ImGui::GetIO();
     const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
-    if(hovered && io.KeyCtrl && io.MouseWheel) tab.palette_zoom = std::clamp(zoom + (io.MouseWheel > 0 ? 1 : -1), 1, 8);
     auto &draw = *ImGui::GetWindowDrawList();
     const auto texture = reinterpret_cast<ImTextureID>(tab.preview.texture.get());
     draw.AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, ImGui::GetColorU32(ImGuiCol_FrameBg));

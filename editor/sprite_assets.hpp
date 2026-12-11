@@ -95,6 +95,8 @@ namespace editor {
       std::array<char, 128> clip_name{};
       int width = 8, height = 8;
       unsigned cell = 0;
+      /// Atlas zoom step; 0 fits the panel.
+      int atlas_zoom = 0;
       size_t frame = 0;
       uint64_t started = 0, elapsed = 0;
       std::vector<Revision> undo, redo;

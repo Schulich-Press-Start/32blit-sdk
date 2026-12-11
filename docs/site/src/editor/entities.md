@@ -101,7 +101,7 @@ Bounded values with a fixed range, such as palette zoom, image zoom, a material'
 
 ## Prefabs
 
-**Prefabs** works like **Entities** for the prefabs defined in the scene.
+**Prefabs** works like **Entities** for the prefabs defined in the scene, with the same **Sort: Scene order** / **Sort: Name** toggle and **Filter** above its list. Each panel remembers its own sort.
 
 1. Click **Add prefab...**, enter a key such as `crate` and click **Create**.
 2. Use **Add Component** to add components. The dialog lists each field with its C++ default. Check a field to give the prefab its own value; unchecked fields keep the default. Click **Add**.

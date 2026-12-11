@@ -499,7 +499,8 @@ namespace editor {
     std::string entity_filter_, prefab_filter_, action_error_;
     // Move to folder dialog: the entity it edits (by key, so list edits cannot retarget it), its draft and error.
     std::string entity_group_draft_, entity_group_key_, entity_group_error_;
-    bool sort_entities_by_name_ = false;
+    // Sort: Name instead of scene order, per list.
+    bool sort_entities_by_name_ = false, sort_prefabs_by_name_ = false;
     struct EntityHierarchy {
       uint64_t revision=UINT64_MAX,epoch=UINT64_MAX;
       uint16_t component=UINT16_MAX;

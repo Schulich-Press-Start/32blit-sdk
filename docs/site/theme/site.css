@@ -96,7 +96,8 @@ html[data-theme="light"] .dark-label, html[data-theme="dark"] .light-label { dis
 .sidebar {
   position: sticky; top: var(--topbar);
   flex: 0 0 var(--sidebar); height: calc(100vh - var(--topbar)); overflow-y: auto;
-  padding: 16px 8px 40px 16px; border-right: 1px solid var(--border);
+  /* The disclosure chevrons hang to the left of their text: the extra left padding gives them room. */
+  padding: 16px 8px 40px 28px; border-right: 1px solid var(--border);
   font-size: 14px; background: var(--bg);
 }
 .sidebar ul { list-style: none; margin: 0; padding: 0; }

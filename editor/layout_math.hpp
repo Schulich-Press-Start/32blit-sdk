@@ -77,4 +77,21 @@ namespace editor {
     if((std::fmod(n, 2.0f) == 0.0f) != between_pixels) n += 1.0f;
     return {middle - (n - 1.0f) * 0.5f, middle + (n - 1.0f) * 0.5f};
   }
+
+  /// @brief Default zoom of an image atlas: the largest whole step that fits the panel width.
+  ///
+  /// The result is never below the step that makes the smallest cell side at least `readable_px` on screen (a
+  /// comfortable click target), and stays within [1, max_zoom].
+  ///
+  /// @param available Panel width in pixels.
+  /// @param atlas_width Atlas width in source pixels.
+  /// @param smallest_cell Smaller side of one cell in source pixels.
+  /// @param readable_px Smallest comfortable cell size on screen, in pixels.
+  /// @param max_zoom Largest zoom step.
+  /// @return Zoom step from 1 to max_zoom.
+  inline int fitted_atlas_zoom(float available, float atlas_width, float smallest_cell, float readable_px, int max_zoom) {
+    const int fits = atlas_width > 0 ? int(available / atlas_width) : max_zoom;
+    const int readable = smallest_cell > 0 ? int(std::ceil(readable_px / smallest_cell)) : 1;
+    return std::clamp(std::max(fits, readable), 1, max_zoom);
+  }
 }

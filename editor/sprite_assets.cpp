@@ -1,5 +1,6 @@
 #include "sprite_assets.hpp"
 #include "asset_path_ui.hpp"
+#include "atlas_zoom.hpp"
 #include "edit_history.hpp"
 #include "tabs.hpp"
 #include "toolbar.hpp"
@@ -500,25 +501,34 @@ namespace editor {
     int cell = static_cast<int>(tab.cell);
     ImGui::TextUnformatted("Cell (zero-based)");ImGui::SameLine();
     if(numeric_edit<int>("##Cell",sdk::FieldType::Int32,cell,cell,ImGui::GetFontSize()*6,1.0f,0,int(rows*columns)-1)) tab.cell = cell;
-    const float scale = 2.0f * ImGui::GetFontSize() / std::max(grid.frame_width, grid.frame_height);
-    const ImVec2 size{std::max(1.f, grid.frame_width * scale), std::max(1.f, grid.frame_height * scale)};
-    const auto texture = reinterpret_cast<ImTextureID>(tab.preview.texture.get());
-    ImGuiListClipper clipper;
-    clipper.Begin(rows, size.y + 2 * ImGui::GetStyle().FramePadding.y + ImGui::GetStyle().ItemSpacing.y);
-    while(clipper.Step()) for(int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
-      for(unsigned column = 0; column < columns; ++column) {
-        if(column) ImGui::SameLine();
-        const unsigned index = row * columns + column;
-        ImVec2 uv0, uv1;
-        cell_uv(tab.preview, grid, index, uv0, uv1);
-        const bool selected = tab.cell == index;
-        if(selected) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-        ImGui::PushID(static_cast<int>(index));
-        if(ImGui::ImageButton("Cell", texture, size, uv0, uv1)) tab.cell = index;
-        ImGui::SetItemTooltip("Cell %u", index);
-        ImGui::PopID();
-        if(selected) ImGui::PopStyleColor();
-      }
+    const int zoom = tab.atlas_zoom ? tab.atlas_zoom
+      : fitted_atlas_zoom(ImGui::GetContentRegionAvail().x, float(tab.preview.width),
+                          float(std::min(grid.frame_width, grid.frame_height)), ImGui::GetFontSize() * 1.5f, max_atlas_zoom);
+    atlas_zoom_slider(tab.atlas_zoom, zoom);
+
+    // The whole sheet is one image item, like the tileset atlas: grid lines, the selected cell and a click target.
+    const float cell_w = float(grid.frame_width * zoom), cell_h = float(grid.frame_height * zoom);
+    const ImVec2 origin = ImGui::GetCursorScreenPos(), size(columns * cell_w, rows * cell_h);
+    ImGui::InvisibleButton("atlas cells", size);
+    atlas_zoom_wheel(tab.atlas_zoom, zoom);
+    const ImVec2 end(origin.x + size.x, origin.y + size.y);
+    auto &draw = *ImGui::GetWindowDrawList();
+    draw.AddRectFilled(origin, end, ImGui::GetColorU32(ImGuiCol_FrameBg));
+    draw.AddImage(reinterpret_cast<ImTextureID>(tab.preview.texture.get()), origin, end);
+    const auto line = ImGui::GetColorU32(ImGuiCol_Border, .45f);
+    for(unsigned column = 1; column < columns; ++column) draw.AddLine({origin.x + column * cell_w, origin.y}, {origin.x + column * cell_w, end.y}, line);
+    for(unsigned row = 1; row < rows; ++row) draw.AddLine({origin.x, origin.y + row * cell_h}, {end.x, origin.y + row * cell_h}, line);
+    if(tab.cell < rows * columns) {
+      const ImVec2 selected(origin.x + tab.cell % columns * cell_w, origin.y + tab.cell / columns * cell_h);
+      draw.AddRect(selected, {selected.x + cell_w, selected.y + cell_h}, ImGui::GetColorU32(ImGuiCol_CheckMark), 0.0f, 0, 2.0f);
+    }
+    if(ImGui::IsItemHovered()) {
+      const ImVec2 mouse = ImGui::GetIO().MousePos;
+      const unsigned column = std::min(columns - 1, unsigned((mouse.x - origin.x) / cell_w));
+      const unsigned row = std::min(rows - 1, unsigned((mouse.y - origin.y) / cell_h));
+      const unsigned index = row * columns + column;
+      ImGui::SetTooltip("Cell %u", index);
+      if(ImGui::IsItemClicked(ImGuiMouseButton_Left)) tab.cell = index;
     }
   }
 

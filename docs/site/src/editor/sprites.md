@@ -29,7 +29,7 @@ Click **Sheet settings**. Choose the PNG, set **Frame size (px)** (width and hei
 
 ## Atlas cells
 
-**Atlas cells** shows every frame as a button, numbered from 0 (left to right, then down). Click one to pick it, or type its number in **Cell (zero-based)**.
+**Atlas cells** shows the whole sheet with a grid over its frames, numbered from 0 (left to right, then down). Click a frame to pick it, or type its number in **Cell (zero-based)**; the picked frame has a highlighted border, and hovering a frame shows its number. **Zoom** sets the atlas zoom from 1x to 8x, like the Tilesets atlas, and <kbd>Ctrl</kbd>+wheel over the sheet also zooms.
 
 ![A sheet split into four cells](../images/editor/tut-topdown/sprite-grid.png)
 

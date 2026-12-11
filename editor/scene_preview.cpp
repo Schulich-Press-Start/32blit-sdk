@@ -2015,9 +2015,11 @@ namespace editor {
         }
       return {};
     };
-    if(!prefabs) {
+    // Entities and Prefabs share one list layout: sort toggle, then filter. Each list keeps its own sort.
+    bool &sort_by_name=prefabs?sort_prefabs_by_name_:sort_entities_by_name_;
+    {
       const float sort_width=std::max(ImGui::CalcTextSize("Sort: Scene order").x,ImGui::CalcTextSize("Sort: Name").x)+ImGui::GetStyle().FramePadding.x*2.0f;
-      if(compact_button(sort_entities_by_name_?"Sort: Name":"Sort: Scene order",sort_width)) sort_entities_by_name_=!sort_entities_by_name_;
+      if(compact_button(sort_by_name?"Sort: Name":"Sort: Scene order",sort_width)) sort_by_name=!sort_by_name;
       toolbar_next("Filter");
     }
 
@@ -2118,7 +2120,7 @@ namespace editor {
       if(!filter.empty() && name.find(filter)==name.npos && std::string_view(entity.key).find(filter)==std::string_view(entity.key).npos && group.find(filter)==group.npos && parent.find(filter)==parent.npos) continue;
       rows.push_back(i);
     }
-    if(sort_entities_by_name_ && !prefabs) std::stable_sort(rows.begin(),rows.end(),by_entity_name);
+    if(sort_by_name) std::stable_sort(rows.begin(),rows.end(),by_entity_name);
 
     if(parent_type) for(uint32_t row:rows) hierarchy.visible[row]=1;
     const auto move_neighbor=[&](uint32_t index,int direction) {

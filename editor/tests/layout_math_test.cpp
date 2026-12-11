@@ -50,6 +50,16 @@ namespace {
       }
     }
   }
+
+  void atlas_zoom_fits_the_width_but_keeps_cells_readable() {
+    // 128 px wide atlas in a 520 px panel: 4x fits.
+    CHECK(editor::fitted_atlas_zoom(520, 128, 16, 24, 8) == 4);
+    // A wide atlas would shrink below readable cells: 8 px cells need 3x for 24 px targets.
+    CHECK(editor::fitted_atlas_zoom(300, 512, 8, 24, 8) == 3);
+    // Tiny sheets stop at the largest step; huge cells never go below 1x.
+    CHECK(editor::fitted_atlas_zoom(2000, 16, 16, 24, 8) == 8);
+    CHECK(editor::fitted_atlas_zoom(100, 1024, 256, 24, 8) == 1);
+  }
 }
 
 int main() {
@@ -57,6 +67,7 @@ int main() {
   filter_box_fits_its_text_within_the_row();
   drags_clamp_to_the_range_and_round_integers_only();
   spans_sit_in_the_middle_of_odd_and_even_ranges();
+  atlas_zoom_fits_the_width_but_keeps_cells_readable();
   std::puts("Layout math tests passed");
   return EXIT_SUCCESS;
 }
