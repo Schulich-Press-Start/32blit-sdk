@@ -101,4 +101,17 @@ namespace sdk {
     });
     return best;
   }
+
+  /// @brief Sweep an entity's own box by delta against the categories its BoxCollider2D::mask
+  /// selects, skipping the entity itself. Otherwise like the Box overload.
+  /// @param world World holding the mover and its targets.
+  /// @param mover A live entity with Transform2D and BoxCollider2D.
+  /// @param delta Requested movement.
+  /// @return The first contact, or an invalid entity when nothing is hit or the mover has no box.
+  inline EntitySweepHit sweep_entities(World &world, Entity mover, blit::Vec2 delta) {
+    const auto *position = world.alive(mover) ? world.get<Transform2D>(mover) : nullptr;
+    const auto *shape = position ? world.get<BoxCollider2D>(mover) : nullptr;
+    if(!shape) return {};
+    return sweep_entities(world, bounds(*position, *shape), delta, shape->mask, mover);
+  }
 }

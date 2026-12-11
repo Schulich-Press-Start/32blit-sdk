@@ -11,6 +11,14 @@
 #include <vector>
 
 namespace editor {
+  /// @brief Most collision categories a project can name: one per BoxCollider2D::mask bit.
+  constexpr size_t max_collision_categories = 32;
+
+  /// @brief Checks collision category names before they are saved.
+  /// @param names Names in category order; index n names category n.
+  /// @return A message describing the first problem (too many, empty or duplicate names); empty when they can be saved.
+  std::string collision_categories_error(const std::vector<std::string> &names);
+
   /// @brief The open project: its blit-project.json settings, and the one build or game process it runs at a time.
   class Project {
   public:
@@ -92,8 +100,14 @@ namespace editor {
     /// @return Project-relative path; empty when none is set.
     const std::string &registry() const { return registry_; }
     /// @brief Collision category labels from the manifest, in bit order.
-    /// @return Up to 32 labels.
+    /// @return Up to 32 labels. Updated in place by set_collision_categories().
     const std::vector<std::string> &collision_categories() const { return collision_categories_; }
+    /// @brief Saves collision category names as the manifest's collision_categories, keeping its encoding and every
+    /// other setting. An empty list removes the key. Colliders store category numbers, so renaming or reordering
+    /// changes the names they show, not their numbers.
+    /// @param names Names in category order, valid for collision_categories_error().
+    /// @throws std::runtime_error When no project is open, a name is invalid, or the manifest's categories changed on disk.
+    void set_collision_categories(const std::vector<std::string> &names);
     /// @brief The 3D resolution profile for game and preview builds.
     /// @return The saved profile.
     sdk::RenderProfile3D render_profile3d() const { return render_profile_; }
@@ -112,7 +126,8 @@ namespace editor {
     void set_render_settings(sdk::RenderSettings settings);
   private:
     void load_configuration(const nlohmann::json &config);
-    void save_render_configuration(const sdk::RenderProfile3D *profile, const sdk::RenderSettings *settings);
+    void save_configuration(const sdk::RenderProfile3D *profile, const sdk::RenderSettings *settings,
+                            const std::vector<std::string> *categories);
     std::filesystem::path root_;
     std::string name_, scene_, registry_, status_;
     std::vector<std::string> collision_categories_;

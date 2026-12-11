@@ -107,3 +107,21 @@ TEST(OverlapTracker, MaskFiltersCandidatesBeforePredicateAndChangingMaskEmitsExi
   ASSERT_EQ(f.tracker.update(actor, sdk::collision_bit(0)).size(), 1u);
   expect_event(events[0], sdk::OverlapPhase::Enter, actor, excluded);
 }
+
+TEST(OverlapTracker, ObserverMaskSelectsDetectedCategoriesAndDefaultDetectsAll) {
+  Fixture f;
+  const auto actor = f.place(0), enemy = f.place(2), coin = f.place(3);
+  f.world.get<sdk::BoxCollider2D>(enemy)->category = 1;
+  f.world.get<sdk::BoxCollider2D>(coin)->category = 2;
+  EXPECT_EQ(f.tracker.update(actor).size(), 2u);
+
+  f.tracker.reset();
+  f.world.get<sdk::BoxCollider2D>(actor)->mask = sdk::collision_bit(1);
+  const auto &events = f.tracker.update(actor);
+  ASSERT_EQ(events.size(), 1u);
+  expect_event(events[0], sdk::OverlapPhase::Enter, actor, enemy);
+
+  f.tracker.reset();
+  ASSERT_EQ(f.tracker.update(actor, sdk::collision_bit(2)).size(), 1u);
+  expect_event(events[0], sdk::OverlapPhase::Enter, actor, coin);
+}

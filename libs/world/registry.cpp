@@ -14,7 +14,7 @@
 namespace sdk {
   SDK_COMPONENT(Name, value);
   SDK_COMPONENT(Transform2D, x, y, rotation);
-  SDK_COMPONENT(BoxCollider2D, offset_x, offset_y, width, height, category);
+  SDK_COMPONENT(BoxCollider2D, offset_x, offset_y, width, height, category, mask);
   SDK_COMPONENT(Sprite, asset, clip, offset_x, offset_y, layer, flip_x, clip_bottom, visible);
   SDK_COMPONENT(Camera2D, clamp_to_map, follow);
   SDK_COMPONENT(ScreenUi, asset, layer, dim, visible, interactive, modal, menu_toggles);

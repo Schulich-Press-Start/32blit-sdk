@@ -178,7 +178,7 @@ Most games load scenes through `GameScene::open()` and `GameScene::travel()`. Lo
 | --- | --- | --- |
 | [[sdk::Transform2D]] | `x`, `y`, `rotation` | Position in world pixels (y down) and rotation in radians |
 | [[sdk::Sprite]] | `asset`, `clip`, `offset_x`, `offset_y`, `layer`, `flip_x`, `clip_bottom`, `visible` | Artwork from a `.sprite.json` and its named clip, drawn at the transform plus the offset |
-| [[sdk::BoxCollider2D]] | `offset_x`, `offset_y`, `width`, `height`, `category` | An axis-aligned box relative to the transform |
+| [[sdk::BoxCollider2D]] | `offset_x`, `offset_y`, `width`, `height`, `category`, `mask` | An axis-aligned box relative to the transform |
 | [[sdk::Camera2D]] | `clamp_to_map`, `follow` | A view that game code can draw through |
 | [[sdk::Door]] | `scene`, `arrival` | A travel target, used with `DoorTracker` |
 | [[sdk::ScreenUi]] | `asset`, `layer`, `dim`, `visible`, `interactive`, `modal`, `menu_toggles` | A full-screen `.ui.json` layout over the world |
@@ -214,7 +214,7 @@ The SDK never moves or stops entities on its own when boxes overlap. Your code d
 
 ### Collision categories
 
-`BoxCollider2D::category` is a number from 0 to 31 that says what kind of thing a box is. Name the categories in `blit-project.json` (index 0 first); the editor then shows the names:
+`BoxCollider2D::category` is a number from 0 to 31 that says what kind of thing a box is. Name the categories in the editor with **File > Collision Categories...**. The names are saved in `blit-project.json`, index 0 first, and the inspector shows them:
 
 ```json
 "collision_categories": ["Default", "Door", "Pickup", "Enemy"]
@@ -229,6 +229,37 @@ const sdk::CollisionMask pickups_and_enemies = sdk::collision_bit(2) | sdk::coll
 ```
 
 [[sdk::all_collision_categories]] selects every category. A category of 32 or more matches no mask. The mask filters the targets only; the moving box's own category does not matter.
+
+### Collider masks
+
+`BoxCollider2D::mask` is the set of categories a box detects, like a collision mask in Godot: box A detects box B when A's `mask` has the bit of B's `category`. The default mask has every bit set, so a box detects every category until you clear some of the inspector's mask checkboxes or set `mask` in code.
+
+Calls without a mask argument use the entity's own mask:
+
+| Call | Uses the mask of |
+| --- | --- |
+| `tracker.update(entity)`, `tracker.update(entity, filter)` | the observed entity |
+| `sdk::sweep_entities(world, entity, delta)` | the moving entity, which the sweep skips |
+| `game.sweep(entity, delta)` | the moving entity, which the sweep skips; solid tiles are tested too |
+
+A mask argument, such as `tracker.update(entity, mask)` or `sdk::sweep_entities(world, box, delta, mask)`, replaces the entity's own mask for that call.
+
+```cpp
+#include "game_scene.hpp"
+
+sdk::GameScene game;
+
+// Move the player unless a box in its mask's categories is in the way.
+void step_player(blit::Vec2 delta) {
+  sdk::Entity player = game.world.find("player");
+  const sdk::SceneSweepHit hit = game.sweep(player, delta);
+  sdk::Transform2D *position = game.world.get<sdk::Transform2D>(player);
+  if (position != nullptr && hit.kind == sdk::SceneHitKind::None) {
+    position->x += delta.x;
+    position->y += delta.y;
+  }
+}
+```
 
 ### Sweeps and overlap events
 

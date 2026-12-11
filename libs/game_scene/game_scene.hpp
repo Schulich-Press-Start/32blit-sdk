@@ -367,6 +367,14 @@ namespace sdk {
     SceneSweepHit sweep(Box moving, blit::Vec2 delta, CollisionMask mask = all_collision_categories,
                         Entity ignore = {}, bool solid_tiles = true);
 
+    /// @brief sweep() an entity's own box, testing the entity categories its BoxCollider2D::mask
+    /// selects and skipping the entity itself.
+    /// @param mover A live entity with Transform2D and BoxCollider2D.
+    /// @param delta Requested movement.
+    /// @param solid_tiles false to test entities only.
+    /// @return The first contact, or kind None when nothing is hit or the mover has no box.
+    SceneSweepHit sweep(Entity mover, blit::Vec2 delta, bool solid_tiles = true);
+
     /// @brief A named entity's Transform2D. Reacquire after reload or structural world changes.
     /// @param name Entity name.
     /// @return The component, or nullptr.

@@ -11,6 +11,7 @@
 #endif
 #include "appearance.hpp"
 #include "asset_folders.hpp"
+#include "collision_categories_dialog.hpp"
 #include "project.hpp"
 #include "project_file_publication.hpp"
 #include "asset_path_ui.hpp"
@@ -1004,6 +1005,8 @@ namespace editor {
               ImGui::TextDisabled("Restart the player after changing settings.");
               ImGui::EndMenu();
             }
+            if(ImGui::MenuItem("Collision Categories...", nullptr, false, project_.loaded())) collision_categories_dialog_.open(project_);
+            ImGui::SetItemTooltip("Name the BoxCollider2D categories used by category and mask fields.");
 #ifndef __EMSCRIPTEN__
             ImGui::Separator();
             show_attach = ImGui::MenuItem("Attach to Running Game...", nullptr, false, can_start);
@@ -1127,6 +1130,7 @@ namespace editor {
           if(ImGui::Button("Close")) ImGui::CloseCurrentPopup();
           ImGui::EndPopup();
         }
+        if(collision_categories_dialog_.draw(project_)) documents_.reload_saved_file("blit-project.json");
         if(!ImGui::GetTopMostPopupModal()) {
           constexpr auto global = ImGuiInputFlags_RouteGlobal;
           if(can_save_all) save_all |= ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S, global);
@@ -1539,6 +1543,7 @@ namespace editor {
       std::string rename_replacement_, rename_error_, rename_history_error_;
 #endif
       std::string render_settings_error_;
+      CollisionCategoriesDialog collision_categories_dialog_;
       int render_fps_draft_ = 60;
       bool motion_interpolation_draft_ = false;
       ScenePreview *active_scene_ = nullptr, *pending_close_ = nullptr;

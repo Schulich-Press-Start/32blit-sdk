@@ -278,6 +278,43 @@ namespace {
     CHECK(files.read()["custom"] == config["custom"]);
     CHECK(files.read()[platform_key()] == config[platform_key()]);
   }
+
+  void collision_categories_save_preserves_other_settings() {
+    TemporaryProject files;
+    auto config = manifest();
+    config["render_fps"] = 45;
+    files.put(config);
+    editor::Project project(files.root.u8string().c_str());
+    const std::vector<std::string> renamed{"Player", "Wall", "Enemy"};
+    project.set_collision_categories(renamed);
+    CHECK(project.collision_categories() == renamed);
+    auto saved = files.read();
+    CHECK(saved["collision_categories"] == Json(renamed));
+    for(const auto &key : {"scene", "registry", "custom", "render_fps"}) CHECK(saved[key] == config[key]);
+    CHECK(saved[platform_key()] == config[platform_key()]);
+    CHECK(editor::Project(files.root.u8string().c_str()).collision_categories() == renamed);
+
+    const auto before = files.text();
+    for(const auto &invalid : {std::vector<std::string>{"Player", ""}, std::vector<std::string>{"Wall", "Wall"},
+                               std::vector<std::string>(33, "x")}) {
+      CHECK(!editor::collision_categories_error(invalid).empty());
+      CHECK(rejects([&] { project.set_collision_categories(invalid); }, "ategor"));
+    }
+    CHECK(files.text() == before);
+    CHECK(project.collision_categories() == renamed);
+
+    saved["collision_categories"] = Json::array({"Outside"});
+    files.put(saved);
+    const auto external = files.text();
+    CHECK(rejects([&] { project.set_collision_categories({"Mine"}); }, "changed on disk"));
+    CHECK(files.text() == external);
+
+    editor::Project reopened(files.root.u8string().c_str());
+    reopened.set_collision_categories({});
+    saved = files.read();
+    CHECK(!saved.contains("collision_categories"));
+    CHECK(saved["custom"] == config["custom"]);
+  }
 }
 
 int main() {
@@ -289,6 +326,7 @@ int main() {
   render_settings_conflicts_are_transactional();
   malformed_render_settings_never_overwrite_disk();
   render_settings_save_preserves_manifest_encoding();
+  collision_categories_save_preserves_other_settings();
   std::puts("Project rendering persistence and exact preview selection tests passed");
   return EXIT_SUCCESS;
 }

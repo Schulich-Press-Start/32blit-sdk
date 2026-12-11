@@ -80,7 +80,7 @@ The manifest is a JSON object. Only `scene` is required. Paths are project-relat
 | `registry` | The component registry the editor uses to list components and fields. Without it, the editor looks for `registry.json` in the platform's `build_dir`. |
 | `target` | The CMake target that **Build & Run** and **Dev** build. |
 | `windows`, `linux` | Settings for each host platform (see the next table). The editor reads the one for the platform it runs on. |
-| `collision_categories` | Up to 32 labels for the `BoxCollider2D.category` index, in index order. See [Entities](entities.md#boxcollider2d-categories). |
+| `collision_categories` | Up to 32 names for the `BoxCollider2D.category` numbers, in number order. Written by **File > Collision Categories...**. See [Entities](entities.md#boxcollider2d-categories). |
 | `scene_watch` | Extra paths that **Dev** watches for changes, such as sprite descriptors the game loads itself. |
 | `sprite_preloads` | An object that maps a `.scene` path to an array of sprite stems. The player loads these sprites with the scene, for sprites that game code assigns at runtime. |
 | `render3d` | The 3D resolution as `{"width": 320, "height": 240}`. Written by **Project Rendering > 3D Resolution**. |

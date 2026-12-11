@@ -81,6 +81,11 @@ namespace sdk {
     /// @brief Collision category from 0 to 31, matched by CollisionMask queries; names come from the
     /// project's collision_categories. Values of 32 and above match no query.
     uint32_t category = 0;
+    /// @brief The categories this collider detects, one bit per category (bit n selects category n).
+    /// It detects another box when this mask has the bit of the other box's category. Queries that
+    /// take the collider's own mask (OverlapTracker::update(observer), sweep_entities(world, mover, delta))
+    /// use it; queries given an explicit CollisionMask ignore it. The default detects every category.
+    uint32_t mask = UINT32_MAX;
   };
   /** @var BoxCollider2D::offset_x
       @brief Left edge relative to Transform2D::x, in world pixels. */

@@ -137,7 +137,7 @@ Drag a `.sprite.json` from **Project Files** onto a writable 2D scene in **Scene
 | --- | --- |
 | `Transform2D` | `x`, `y` in world pixels. Dragging an entity's marker in the viewport sets these. |
 | `Sprite` | `asset` is the descriptor path without `.sprite.json` (for example `assets/gardener`). `clip` names an animation, or blank for the first. `offset_x`, `offset_y` place the top left corner relative to the entity. `flip_x` mirrors the frame. |
-| `BoxCollider2D` | `width`, `height` and `offset_x`, `offset_y` describe a rectangle relative to the entity. The selected entity shows it as an orange outline. `category` labels the collision category. |
+| `BoxCollider2D` | `width`, `height` and `offset_x`, `offset_y` describe a rectangle relative to the entity. The selected entity shows it as an orange outline. `category` says what kind of thing the box is; `mask` says which categories it detects. |
 | `Camera2D` | A fixed view centred on the entity, or set `follow` to an entity reference such as `@player`. `clamp_to_map` defaults to true. Selecting a camera shows its frame in the viewport. |
 | `Vfx2D`, `ParticleEmitter2D` | Choose a `.vfx.json` asset. See Effects and particles. |
 
@@ -145,7 +145,21 @@ Drag a `.sprite.json` from **Project Files** onto a writable 2D scene in **Scene
 
 ### BoxCollider2D categories
 
-To give collision categories names, add a `collision_categories` array to `blit-project.json`, for example `["Default", "Door", "Enemy", "Pickup"]`, and reopen the project. **BoxCollider2D > category** then offers the labels. The game supplies the query mask; a category alone does not make an object solid.
+Choose **File > Collision Categories...** to name the 32 collision categories. The dialog lists the names with their category numbers:
+
+- **Add Category** adds a name with the next number. Type in a row to rename it.
+- The arrows move a name up or down, and the cross removes it. The categories after a removed one move up one number.
+- **Save** writes the names to `collision_categories` in `blit-project.json`, leaving its other settings alone. Names must be unique and not empty.
+
+The inspector shows the new names straight away, without reopening the project.
+
+Colliders store the category number, not the name. After you move or remove a name, the dialog warns you: existing colliders keep their numbers, so they show a different name. Check their `category` and `mask` afterwards.
+
+![The Collision Categories dialog with three named categories](../images/start/first-game/collision-categories.png)
+
+**BoxCollider2D > category** offers the names in a dropdown. **BoxCollider2D > mask** shows one checkbox per named category, plus the unnamed numbers under **Categories N-31**. **All** and **None** tick or clear every category. A box detects another box when its mask has the other box's category ticked. The default mask has every category ticked.
+
+The game decides what a detected box means; a category or mask alone does not make an object solid. Code that calls `OverlapTracker::update(entity)`, `sdk::sweep_entities(world, entity, delta)` or `GameScene::sweep(entity, delta)` uses the entity's mask; code that passes its own mask ignores it. See [Collider masks](../api/world.md#collider-masks).
 
 ### Door fields
 

@@ -262,6 +262,47 @@ namespace editor {
       return selected;
     }
 
+    bool is_collision_mask(const sdk::ComponentInfo &type, const sdk::FieldInfo &field) {
+      return std::string_view(type.name) == "BoxCollider2D" &&
+             std::string_view(field.name) == "mask" && field.type == sdk::FieldType::UInt32;
+    }
+
+    // One checkbox per category bit: named categories first (their number when unnamed), the remaining bits
+    // folded away, then All and None. Uses the same labels as pick_collision_category.
+    std::optional<uint32_t> pick_collision_mask(const std::vector<std::string> &labels, const char *value) {
+      uint32_t mask = UINT32_MAX;
+      sdk::parse_value(sdk::FieldType::UInt32, value, &mask);
+      std::optional<uint32_t> chosen;
+      const auto &style = ImGui::GetStyle();
+      const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+      const auto checkboxes = [&](uint32_t first, uint32_t end) {
+        for(uint32_t i = first; i < end; ++i) {
+          char number[4];
+          std::snprintf(number, sizeof(number), "%u", i);
+          const char *label = i < labels.size() && !labels[i].empty() ? labels[i].c_str() : number;
+          const float width = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label, nullptr, true).x;
+          if(i > first && ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right) ImGui::SameLine();
+          ImGui::PushID(static_cast<int>(i));
+          bool detected = mask & (uint32_t{1} << i);
+          if(ImGui::Checkbox(label, &detected)) chosen = detected ? mask | (uint32_t{1} << i) : mask & ~(uint32_t{1} << i);
+          ImGui::SetItemTooltip("Detect boxes in category %u.", i);
+          ImGui::PopID();
+        }
+      };
+      const auto named = static_cast<uint32_t>(std::min<size_t>(labels.size(), 32));
+      checkboxes(0, named);
+      if(named < 32 && ImGui::TreeNode("##other categories", named ? "Categories %u-31" : "Categories 0-31", named)) {
+        checkboxes(named, 32);
+        ImGui::TreePop();
+      }
+      if(compact_button("All")) chosen = UINT32_MAX;
+      ImGui::SetItemTooltip("Detect every category.");
+      ImGui::SameLine();
+      if(compact_button("None")) chosen = 0;
+      ImGui::SetItemTooltip("Detect no category.");
+      return chosen;
+    }
+
     enum class SpriteField { Other, Asset, Clip };
 
     SpriteField sprite_field(const sdk::ComponentInfo &type, const sdk::FieldInfo &field) {
@@ -1040,6 +1081,9 @@ namespace editor {
         } else if(is_collision_category(*type, field)) {
           if(const auto choice = pick_collision_category(collision_categories_, draft.value.c_str()))
             draft.value = std::to_string(*choice);
+        } else if(is_collision_mask(*type, field)) {
+          if(const auto chosen = pick_collision_mask(collision_categories_, draft.value.c_str()))
+            draft.value = std::to_string(*chosen);
         }
         if(field.choice_count) {
           if(const auto choice = pick_field_choice(field, draft.value.c_str())) draft.value = std::to_string(*choice);
@@ -1048,7 +1092,7 @@ namespace editor {
           if(draft.value.empty()) draft.value = "false";
           sdk::parse_value(field.type, draft.value.c_str(), &checked);
           if(ImGui::Checkbox("##initial value", &checked)) draft.value = checked ? "true" : "false";
-        } else {
+        } else if(!is_collision_mask(*type, field)) {
           ImGui::SetNextItemWidth(ImGui::GetFontSize() * 15);
           ImGui::InputText("##initial value", &draft.value);
         }
@@ -1277,18 +1321,19 @@ namespace editor {
         const auto *value = door_picker ? effective_door_value(&field) : local[i] ? local[i] : values[i];
         if(!value) value = field_default(registry_, *type, field, default_buffer);
         const bool category = is_collision_category(*type, field);
-        const char *text = value ? value : category ? "0" : "";
+        const bool mask_field = is_collision_mask(*type, field);
+        const char *text = value ? value : category ? "0" : mask_field ? "4294967295" : "";
         const auto &action_style=ImGui::GetStyle();
         const float reset_action_width=ImGui::GetFrameHeight();
         const float action_width=reset_action_width+action_style.ItemSpacing.x; // Keep value boxes fixed-width when an override creates the reset button.
         const auto picker=sprite_field(*type,field);
-        const bool numeric_field=!field.choice_count && (field.type==sdk::FieldType::Float || field.type==sdk::FieldType::Int32 || field.type==sdk::FieldType::UInt32);
+        const bool numeric_field=!field.choice_count && !mask_field && (field.type==sdk::FieldType::Float || field.type==sdk::FieldType::Int32 || field.type==sdk::FieldType::UInt32);
         const bool vfx_asset=(std::string_view(type->name)=="ParticleEmitter2D" || std::string_view(type->name)=="Vfx2D") && std::string_view(field.name)=="asset";
         const bool parent_field=type_name=="Parent3D" && std::string_view(field.name)=="parent";
         const bool entity_field=field.type==sdk::FieldType::Entity;
         const bool direct_text_field=editable && picker==SpriteField::Other && !door_picker && !category && !field.choice_count && !vfx_asset &&
           (field.type==sdk::FieldType::String || field.type==sdk::FieldType::Path);
-        const bool inline_control=!door_picker && (picker!=SpriteField::Other || category || field.choice_count || field.type==sdk::FieldType::Bool || numeric_field || direct_text_field || vfx_asset || entity_field);
+        const bool inline_control=!door_picker && (picker!=SpriteField::Other || category || mask_field || field.choice_count || field.type==sdk::FieldType::Bool || numeric_field || direct_text_field || vfx_asset || entity_field);
         const float trailing_width=inline_control?action_width:0.0f;
         const char *origin=local[i]?"Local":values[i]?"Prefab: ":value?"Component default":"Default unavailable";
         if(editable) {
@@ -1314,6 +1359,12 @@ namespace editor {
         if(editable && category) {
           if(const auto choice = pick_collision_category(collision_categories_,text,trailing_width)) {
             category_value = std::to_string(*choice);
+            selection = category_value;
+          }
+        }
+        if(editable && mask_field) {
+          if(const auto chosen = pick_collision_mask(collision_categories_, text)) {
+            category_value = std::to_string(*chosen);
             selection = category_value;
           }
         }
@@ -1915,6 +1966,8 @@ namespace editor {
   void ScenePreview::draw_objects(const Project &project,bool prefabs,Documents &documents) {
     if(map_only_) {ImGui::TextDisabled("Entities and prefabs belong to scene tabs.");return;}
     if(!ready(project)) return;
+    // The Collision Categories dialog saves names without reloading scenes.
+    if(collision_categories_ != project.collision_categories()) collision_categories_ = project.collision_categories();
     const char *filename=path_.c_str()+(path_.find_last_of('/')+1);
     ImGui::TextUnformatted(filename);ImGui::SetItemTooltip("Scene: %s",path_.c_str());
     const char *status=dirty(false)?"Authoring · Unsaved":"Authoring · Saved";

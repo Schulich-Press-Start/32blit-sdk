@@ -158,3 +158,13 @@ TEST_F(GameSceneGameplay, HiddenSpriteIsNotDrawnButItsColliderStillBlocks) {
   ASSERT_TRUE(game.draw_to(frame, 1000));
   EXPECT_NE(pixels[(2 * 8 + 2) * 4], 0);
 }
+
+TEST_F(GameSceneGameplay, EntitySweepUsesTheMoversOwnMask) {
+  put("main.scene", "scene 1 Main\nentity mover\n Transform2D x=0 y=0\n BoxCollider2D width=2 height=2 mask=2\n"
+      "entity coin\n Transform2D x=3 y=0\n BoxCollider2D width=2 height=2 category=0\n"
+      "entity wall\n Transform2D x=6 y=0\n BoxCollider2D width=2 height=2 category=1\n");
+  ASSERT_TRUE(game.open());
+  const auto hit = game.sweep(game.world.find("mover"), blit::Vec2(10, 0));
+  EXPECT_EQ(hit.kind, sdk::SceneHitKind::Entity);
+  EXPECT_EQ(hit.entity.index(), game.world.find("wall").index());
+}

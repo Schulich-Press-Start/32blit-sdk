@@ -134,30 +134,59 @@ namespace editor {
 #endif
   }
 
+  std::string collision_categories_error(const std::vector<std::string> &names) {
+    if(names.size() > max_collision_categories) return "A project can name at most 32 collision categories.";
+    for(size_t i = 0; i < names.size(); ++i) {
+      const auto &name = names[i];
+      if(name.find_first_not_of(" \t") == name.npos) return "Category " + std::to_string(i) + " needs a name.";
+      if(name.find('\0') != name.npos) return "Category " + std::to_string(i) + " has an invalid name.";
+      for(size_t j = 0; j < i; ++j)
+        if(names[j] == name) return "Categories " + std::to_string(j) + " and " + std::to_string(i) + " are both named \"" + name + "\".";
+    }
+    return {};
+  }
+
   void Project::set_render_profile3d(sdk::RenderProfile3D profile) {
-    save_render_configuration(&profile, nullptr);
+    save_configuration(&profile, nullptr, nullptr);
     status_ = "Project game/preview 3D resolution saved; next build reconfigures.";
   }
 
   void Project::set_render_settings(sdk::RenderSettings settings) {
-    save_render_configuration(nullptr, &settings);
+    save_configuration(nullptr, &settings, nullptr);
     status_ = "Project rendering saved; restart Play / Dev / Preview saved scene to apply.";
   }
 
-  void Project::save_render_configuration(const sdk::RenderProfile3D *profile, const sdk::RenderSettings *settings) {
-    if(!loaded()) throw std::runtime_error("Open a project before changing its rendering settings.");
+  void Project::set_collision_categories(const std::vector<std::string> &names) {
+    if(const auto error = collision_categories_error(names); !error.empty()) throw std::runtime_error(error);
+    save_configuration(nullptr, nullptr, &names);
+    status_ = "Collision categories saved.";
+  }
+
+  void Project::save_configuration(const sdk::RenderProfile3D *profile, const sdk::RenderSettings *settings,
+                                   const std::vector<std::string> *categories) {
+    if(!loaded()) throw std::runtime_error("Open a project before changing its settings.");
+    const bool rendering = profile || settings;
 #ifndef __EMSCRIPTEN__
-    if(active()) throw std::runtime_error("Stop the game or Preview saved scene before changing project rendering.");
+    if(rendering && active()) throw std::runtime_error("Stop the game or Preview saved scene before changing project rendering.");
 #endif
     const auto path = root_ / "blit-project.json";
     const auto original = read_manifest(path);
     auto config = parse_manifest(original);
-    const auto current = sdk::read_render_profile3d(config);
-    const auto current_settings = sdk::read_render_settings(config);
-    if(current.width != render_profile_.width || current.height != render_profile_.height ||
-       current_settings.render_fps != render_settings_.render_fps ||
-       current_settings.motion_interpolation != render_settings_.motion_interpolation)
-      throw std::runtime_error("Project rendering changed on disk. Reopen the project before saving; saved settings were not overwritten.");
+    if(rendering) {
+      const auto current = sdk::read_render_profile3d(config);
+      const auto current_settings = sdk::read_render_settings(config);
+      if(current.width != render_profile_.width || current.height != render_profile_.height ||
+         current_settings.render_fps != render_settings_.render_fps ||
+         current_settings.motion_interpolation != render_settings_.motion_interpolation)
+        throw std::runtime_error("Project rendering changed on disk. Reopen the project before saving; saved settings were not overwritten.");
+    }
+    if(categories) {
+      const auto saved = config.find("collision_categories");
+      if((saved == config.end() ? std::vector<std::string>() : saved->get<std::vector<std::string>>()) != collision_categories_)
+        throw std::runtime_error("Collision categories changed on disk. Reopen the project before saving; saved categories were not overwritten.");
+      if(categories->empty()) config.erase("collision_categories");
+      else config["collision_categories"] = *categories;
+    }
     if(profile) sdk::write_render_profile3d(config, *profile);
     if(settings) sdk::write_render_settings(config, *settings);
     // Validate every refreshed setting before publishing anything or mutating this Project.
@@ -173,7 +202,7 @@ namespace editor {
     }
     if(original.compare(0, 3, "\xef\xbb\xbf") == 0) output.insert(0, "\xef\xbb\xbf");
     const auto unchanged = [&] { return fs::canonical(path) == path && read_manifest(path) == original; };
-    const std::string changed = "Project manifest changed on disk or is an alias. Reopen the project before saving rendering settings.";
+    const std::string changed = "Project manifest changed on disk or is an alias. Reopen the project before saving project settings.";
     if(!unchanged()) throw std::runtime_error(changed);
     publish_file(path, output, unchanged, changed);
     render_profile_ = candidate.render_profile_;

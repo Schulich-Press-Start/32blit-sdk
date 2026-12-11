@@ -658,3 +658,28 @@ TEST(Scene, NonReservingDocumentGrowsWithoutDanglingRecords) {
   }
   EXPECT_EQ(doc.objects().size(), 41u);
 }
+
+TEST(Scene, ColliderMaskRoundTripsAndDefaultsToEveryCategory) {
+  const sdk::SceneLimits limits{8, 16, 32, 1};
+  sdk::SceneDocument document(limits);
+  sdk::SceneError error;
+  ASSERT_TRUE(sdk::read_scene(document, "scene 1 Masks\nentity hunter\n BoxCollider2D category=1 mask=6\n"
+                              "entity plain\n BoxCollider2D category=2\n", "masks.scene", {}, error)) << error.message;
+  char output[512];
+  const int size = sdk::write_scene(document, output, sizeof(output));
+  ASSERT_GT(size, 0);
+  const File inputs[] = {{"masks.scene", {output, static_cast<size_t>(size)}}};
+  Files files{inputs, 1};
+  sdk::World world(8);
+  sdk::ComponentPool<sdk::Name> names(world, 8);
+  sdk::ComponentPool<sdk::BoxCollider2D> boxes(world, 8);
+  sdk::SceneRuntime runtime(world, limits, {&files, read_file});
+  ASSERT_TRUE(runtime.load("masks.scene", error)) << error.message;
+  const auto *hunter = world.get<sdk::BoxCollider2D>(world.find("hunter"));
+  const auto *plain = world.get<sdk::BoxCollider2D>(world.find("plain"));
+  ASSERT_NE(hunter, nullptr);
+  ASSERT_NE(plain, nullptr);
+  EXPECT_EQ(hunter->mask, 6u);
+  EXPECT_EQ(plain->mask, UINT32_MAX);
+  EXPECT_EQ(plain->category, 2u);
+}

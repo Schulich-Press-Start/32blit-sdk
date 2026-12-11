@@ -44,7 +44,7 @@ namespace sdk {
     /// This samples positions, not swept motion. Event order is unspecified.
     /// The mask selects target categories before geometry and the optional filter.
     /// @param observer The entity whose box is tested; a dead handle ends every contact.
-    /// @param mask Target categories.
+    /// @param mask Target categories; overrides the observer's BoxCollider2D::mask.
     /// @param filter Called as filter(Entity); false ignores that candidate.
     /// @return This update's events.
     template<class Filter>
@@ -91,25 +91,39 @@ namespace sdk {
       return events_;
     }
 
-    /// @brief update() against every category, with a filter.
+    /// @brief update() with the observer's own BoxCollider2D::mask, and a filter.
     /// @param observer The tracked entity.
     /// @param filter Called as filter(Entity).
     /// @return This update's events.
     template<class Filter, std::enable_if_t<std::is_invocable_v<Filter &, Entity &>, int> = 0>
     const std::vector<OverlapEvent> &update(Entity observer, Filter filter) {
-      return update(observer, all_collision_categories, filter);
+      return update(observer, own_mask(observer), filter);
     }
 
     /// @brief update() without a filter.
     /// @param observer The tracked entity.
-    /// @param mask Target categories.
+    /// @param mask Target categories; overrides the observer's BoxCollider2D::mask.
     /// @return This update's events.
-    const std::vector<OverlapEvent> &update(Entity observer, CollisionMask mask = all_collision_categories) {
+    const std::vector<OverlapEvent> &update(Entity observer, CollisionMask mask) {
       return update(observer, mask, [](Entity) { return true; });
+    }
+
+    /// @brief update() with the observer's own BoxCollider2D::mask: it reports the boxes whose
+    /// category bit is set in that mask. A collider with the default mask detects every category.
+    /// @param observer The tracked entity.
+    /// @return This update's events.
+    const std::vector<OverlapEvent> &update(Entity observer) {
+      return update(observer, own_mask(observer), [](Entity) { return true; });
     }
 
   private:
     struct Slot { Entity other; bool seen = false; };
+
+    // The categories an observer detects by itself; a missing collider detects nothing.
+    CollisionMask own_mask(Entity observer) const {
+      const auto *shape = world_.alive(observer) ? world_.get<BoxCollider2D>(observer) : nullptr;
+      return shape ? shape->mask : 0;
+    }
 
     // Inputs are validated against the bound World (or empty), so its identity is implicit.
     static bool same(Entity a, Entity b) { return a.index() == b.index() && a.generation() == b.generation(); }

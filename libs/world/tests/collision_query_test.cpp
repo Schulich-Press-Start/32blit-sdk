@@ -101,3 +101,20 @@ TEST(EntitySweep, EqualHitsPreferLowestSlotDespiteDenseOrderAndIgnoreRequiresIde
   }
   EXPECT_EQ(sdk::sweep_entities(f.world, origin, delta, mask, replacement).entity.index(), other.index());
 }
+
+TEST(EntitySweep, MoverOwnMaskSelectsTargetsAndSkipsTheMover) {
+  Fixture f;
+  const auto mover = f.place(0);
+  const auto wall = f.place(10, 1);
+  const auto pickup = f.place(9, 2);
+  const blit::Vec2 delta(16, 0);
+  EXPECT_EQ(sdk::sweep_entities(f.world, mover, delta).entity.index(), pickup.index());
+
+  f.world.get<sdk::BoxCollider2D>(mover)->mask = sdk::collision_bit(1);
+  const auto hit = sdk::sweep_entities(f.world, mover, delta);
+  EXPECT_EQ(hit.entity.index(), wall.index());
+  expect_contact(hit.contact, 2.0 / 16, -1, 0);
+
+  f.world.get<sdk::BoxCollider2D>(mover)->mask = 0;
+  EXPECT_FALSE(sdk::sweep_entities(f.world, mover, delta).entity);
+}

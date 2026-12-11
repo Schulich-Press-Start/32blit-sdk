@@ -1235,6 +1235,13 @@ namespace sdk {
     return result;
   }
 
+  SceneSweepHit GameScene::sweep(Entity mover, blit::Vec2 delta, bool solid_tiles) {
+    const auto *position = world.alive(mover) ? world.get<Transform2D>(mover) : nullptr;
+    const auto *shape = position ? world.get<BoxCollider2D>(mover) : nullptr;
+    if(!shape) return {};
+    return sweep(bounds(*position, *shape), delta, shape->mask, mover, solid_tiles);
+  }
+
   SceneSweepHit GameScene::sweep(Box moving, blit::Vec2 delta, CollisionMask mask, Entity ignore, bool solid_tiles) {
     SceneSweepHit best;
     if(!(moving.left < moving.right && moving.top < moving.bottom) ||

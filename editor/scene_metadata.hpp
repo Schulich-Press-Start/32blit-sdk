@@ -66,7 +66,7 @@ inline uint16_t read_scene_metadata(nlohmann::json &registry, SceneMetadataTypes
     }
     // Native built-ins gain optional fields without requiring each 2D project's
     // custom exporter to compile the complete 3D runtime first.
-    for(const char *name : {"Sprite", "MeshRenderer3D", "Light3D", "Sprite3D"}) {
+    for(const char *name : {"BoxCollider2D", "Sprite", "MeshRenderer3D", "Light3D", "Sprite3D"}) {
         auto component = components.find(name);
         const auto *native = sdk::find_component(name);
         if(component == components.end() || !component->is_object() || !native) continue;
@@ -79,9 +79,6 @@ inline uint16_t read_scene_metadata(nlohmann::json &registry, SceneMetadataTypes
         if(const auto asset = sprite->find("asset"); asset != sprite->end() && *asset == "string")
             *asset = sdk::field_type_name(sdk::FieldType::Path);
     }
-    if(const auto collider = components.find("BoxCollider2D"); collider != components.end() &&
-       collider->is_object() && !collider->contains("category"))
-        (*collider)["category"] = sdk::field_type_name(sdk::FieldType::UInt32);
     const auto choice_root = registry.find("choices");
     if(choice_root != registry.end()) {
         if(!choice_root->is_object()) throw std::runtime_error("Invalid registry choices.");
