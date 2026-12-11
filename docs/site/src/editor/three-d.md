@@ -1,0 +1,180 @@
+---
+title: 3D scenes
+order: 130
+group: Panels
+summary: Create and navigate 3D scenes, place meshes, sprites, UI, cameras and lights, move objects with gizmos, set lighting and materials, and add physics components.
+---
+
+3D scenes open in **Scene Viewport**, the same panel as 2D scenes, and use the same **Entities** panel and inspector. The viewport renders with the SDK's own 3D renderer, so lighting, materials, vertex colours and billboards look as they do in the game. 3D authoring is available in the Windows desktop editor, not in the browser editor.
+
+![A 3D scene with four vertex-coloured cubes in the Scene Viewport](../images/editor/3d/viewport.png)
+
+## Create and open a 3D scene
+
+- Click **+** at the end of the viewport's tab row and choose **New 3D Scene**, or choose **File > New > 3D Scene...**. Enter a name and folder and click **Create**.
+- Click a `.scene` file in **Project Files**. A scene that uses 3D components opens with the 3D renderer.
+
+A new 3D scene contains one entity, `camera`, with `Transform3D` (6 metres along Z, looking back at the origin) and `Camera3D`. Distances in 3D scenes are in metres (world units). Y points up.
+
+## Navigate the view
+
+| Input | Action |
+| --- | --- |
+| Right drag, or <kbd>Alt</kbd>+left drag | Orbit around the view target. |
+| Middle drag, or <kbd>Shift</kbd>+left drag | Pan. |
+| Mouse wheel | Dolly in and out. |
+| <kbd>F</kbd> (with the mouse over the view) | Frame the selection. Change the key in **Shortcuts > Frame Selection**. |
+
+The pan key can be changed in **Shortcuts > Pan + left drag**. The editor's view camera is separate from the scene's saved `Camera3D`: moving around never changes the scene.
+
+The **orientation gizmo** in the top right corner shows the X, Y and Z axes. Drag it to orbit. Click an axis end for a side, top, bottom, front or back view.
+
+## Toolbar
+
+![The 3D toolbar, with the gizmo modes Move, Rotate and Scale at the right end](../images/editor/3d/toolbar.png)
+
+| Control | Action |
+| --- | --- |
+| **Frame Selection** | Frames the selected entity, or the whole scene when nothing is selected. |
+| **Frame Scene** | Frames everything in the scene. |
+| **Scene tools...** | Places new objects; see [Place objects](#place-objects). |
+| **View options...** | View settings for this tab; see below. |
+| **Move**, **Rotate**, **Scale** | The gizmo mode, at the right end of the toolbar. Keyboard: <kbd>W</kbd>, <kbd>E</kbd> and <kbd>R</kbd> with the mouse over the view. |
+
+**View options...** contains:
+
+| Option | Effect |
+| --- | --- |
+| **Grid** | A ground grid on the XZ plane. Its legend at the bottom of the view shows the spacing and height. The grid is an overlay and is not hidden by objects. |
+| **Transform gizmo** | Shows the gizmo on the selected entity. |
+| **Game frame guide (view only)** | Outlines the part of the view that the game screen shows at the current resolution. |
+| **Screen UI** | Draws visible `ScreenUi` layouts inside the game frame, as the game draws them. The selected one is drawn even when it is hidden. |
+| **Grid metres** | Grid spacing. |
+| **Reload 3D assets** | Reads meshes, materials, textures and sprites from disk again. Unapplied inspector edits are kept. |
+
+These options affect only the view and are not saved in the scene.
+
+## Select and transform
+
+Click an object to select it; click empty space to clear the selection. The selected entity is also selected in **Entities**, and a yellow circle marks its centre in the view.
+
+With **Transform gizmo** on, drag the gizmo of the selected entity:
+
+- **Move**: drag an arrow to move along that axis.
+- **Rotate**: drag a ring to rotate around the entity's local axis.
+- **Scale**: drag an axis box, or the centre box to scale all axes evenly.
+
+Hold <kbd>Shift</kbd> while dragging to snap: Move to 0.25 metres, Rotate to 15 degrees and Scale to steps of 0.1. Press <kbd>Esc</kbd> during a drag to cancel it. A finished drag is one undo step.
+
+Only entities defined in this scene can be moved. Entities from an included scene are read-only here.
+
+## Place objects
+
+**Scene tools...** adds entities at the view target, the point at the centre of the view:
+
+![The Scene tools popup](../images/editor/3d/scene-tools.png)
+
+| Tool | Creates |
+| --- | --- |
+| **Place mesh**, then **Add mesh at view target** | An entity with `Transform3D` and `MeshRenderer3D` for the chosen `.mesh.json`. |
+| **Place sprite**, then **Add sprite at view target** | An entity with a `Sprite3D` billboard for the chosen sprite. |
+| **UI layout**, then **Add world UI at view target** | An entity with a `Ui3D` panel showing the chosen `.ui.json` layout in the world. |
+| **UI layout**, then **Add screen UI** | An entity with a `ScreenUi` component: a full-screen menu over the game, visible, modal and dimming the world. Turn off `visible` to open it from code, or set `menu_toggles` to open it with MENU. |
+| **Add camera from view (make active)** | A saved camera matching the current view. It becomes the active camera, and the previous active camera is turned off. |
+| **Add directional light from view** | A directional light shining in the view direction. |
+| **Add point light at view target** | A point light. |
+
+The **Entity** dropdown at the bottom selects an entity by key.
+
+You can also drag a `.mesh.json` file from **Project Files** onto the view to place it.
+
+## The 3D inspector
+
+Select an entity to edit it in the inspector under **Entities**. 3D components have their own controls at the top of their section. Every field is also listed under **Advanced / all fields**, with the same override and reset rules as 2D components; see [the inspector](entities.md#the-inspector).
+
+An edit is applied as soon as you finish it: a number when you press <kbd>Enter</kbd> or leave the box, and a choice when you click it. The view updates at once. If the renderer rejects a value, the section shows the error and **Discard edits**.
+
+| Component | Controls |
+| --- | --- |
+| `Transform3D` | **Position XYZ (metres)**, **Scale XYZ** and **Rotation XYZ (degrees)**. The line above them says whether the position is in world space or local to a parent (`Parent3D`). The file stores the rotation as a quaternion. On a camera entity, **Align this saved camera to view** copies the current view into the camera's transform. |
+| `MeshRenderer3D` | **Mesh** and **Material override** (**Primitive materials** uses the mesh's own materials). Under **Advanced / all fields**: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided` and `filter`. |
+| `Camera3D` | `fov` (vertical, in degrees), `near_plane`, `far_plane` and `active`. The scene renders through its one active camera. |
+| `Light3D` | `kind` (**Directional** or **Point**), colour `r`, `g`, `b`, `intensity`, `range` (point lights), `enabled`, and ground shadows (`cast_shadows`, `shadow_plane_y`, `shadow_opacity`). A directional light shines along the entity's -Z axis. |
+| `Motion3D` | Constant velocity (metres per second) and spin (degrees per second), applied while the game runs. |
+| `Sprite3D` | See [Billboards](#billboards-sprite3d-and-ui3d). |
+| `Ui3D` | See [Billboards](#billboards-sprite3d-and-ui3d). |
+
+## Lighting
+
+Each `MeshRenderer3D` chooses how its faces are lit with the `lighting` dropdown. It is under **Advanced / all fields** in the component's inspector section.
+
+![The lighting dropdown of a MeshRenderer3D, open with Unlit, Flat and Gouraud](../images/editor/3d/lighting-dropdown.png)
+
+| Mode | Look |
+| --- | --- |
+| **Unlit** | Material colour, texture and vertex colours only, with no light. |
+| **Flat** | One light value per face. Faces look faceted. |
+| **Gouraud** | Light computed per vertex and blended across each face. The default, and the smoothest. |
+
+The change applies live: pick a mode and the viewport redraws with it, with no reload. Add lights with **Scene tools...** or by adding a `Light3D` component. The tutorial [Import a model and set its lighting](tutorials/import-model.md) tries each mode on a vertex-coloured model.
+
+`Sprite3D` and `Ui3D` are unlit by default. Tick their `lit` box to apply scene lighting.
+
+## Materials
+
+A material (`.material.json`) has a diffuse colour and an optional texture. Model import creates materials for you; you can also create one with **File > New > Material...**.
+
+Open a `.material.json` from **Project Files** to edit it in **Documents**:
+
+- **Diffuse RGB**: the base colour. Click the swatch to pick it.
+- **Texture path** or **Project texture**: the texture, or **Untextured**. Textures must be opaque PNG or JPEG files with power-of-two sizes up to 2048 pixels. They are converted to RGB565.
+- Click **Apply Material**, then save. **Show Text** shows the JSON.
+
+The material colour multiplies the texture. To use a different material on one object, set **Material override** on its `MeshRenderer3D`.
+
+## Vertex colours
+
+Meshes can carry a colour per vertex. Imported models keep their vertex colours (see [Vertex colours on import](meshes-import.md#vertex-colours)). Vertex colours multiply the material colour, so a white material shows them unchanged. With **Gouraud** lighting the colours blend smoothly across each face. With **Flat** and **Unlit**, each face takes the average colour of its three corners, so a gradient becomes a pattern of solid faces.
+
+## Billboards: Sprite3D and Ui3D
+
+A billboard is a flat picture in the 3D world.
+
+- `Sprite3D` shows an animated sprite. Choose the **Sprite asset** and a **Clip** (**First clip** uses the first one).
+- `Ui3D` shows a `.ui.json` layout on a surface in the world, such as a sign or a terminal. The game handles its button actions.
+
+Both have these controls:
+
+| Control | Meaning |
+| --- | --- |
+| **Size (metres)** | Width and height in the world. |
+| **Pivot XY** | The point placed at the entity's position, as a fraction of the size. 0.5, 0 is the bottom centre. |
+| **Facing** | **Fixed** (follows the entity's rotation), **Upright billboard** (turns around Y to face the camera) or **Camera billboard** (always faces the camera). |
+| **Transparency** | **Cutout** (pixels below **Alpha cutoff** are discarded) or **Alpha blend**. |
+| **Opacity** | 0 to 255. |
+| **Visible**, **Lit** | Draw at all; apply scene lighting. |
+
+## Physics components
+
+Add physics with **Add Component** in the inspector. These components use the standard field rows:
+
+| Component | Purpose |
+| --- | --- |
+| `RigidBody3D` | Makes the entity a physics body. `mode` is **Static**, **Dynamic** or **Kinematic**; also mass, friction, restitution, damping, gravity scale, `can_sleep`, `trigger` and `enabled`. |
+| `Collider3D` | The body's shape: **Box**, **Sphere**, **Capsule**, **Cylinder** or **Convex** (a `.mesh.json` with 4 to 32 vertices in `convex_mesh`), with size and offset. |
+| `Velocity3D` | Starting linear (metres per second) and angular (radians per second) velocity. |
+| `Joint3D` | Joins bodies `a` and `b` with a **Distance** or **Point** constraint. |
+| `Rope3D` | A rope between two points, with segments, fixed ends and floor settings. |
+| `BuoyancyZone3D` | A box of water that makes bodies float. |
+
+The editor view shows the starting state and does not run the simulation. Use **Preview saved scene** or **Build & Run** to watch bodies fall and collide; see [Play, preview and build](play-and-build.md). The `examples/three-d-physics-workshop` project shows every component.
+
+## Viewport resolution
+
+The view renders at the project's 3D resolution (**File > Project Rendering > 3D Resolution**). To render the editor's 3D views at another size for this session only, use **View > Viewport resolution**. See [Viewport resolution](projects.md#viewport-resolution).
+
+![The View menu with the Viewport resolution submenu open](../images/editor/3d/viewport-resolution-menu.png)
+
+## Save and undo
+
+Scene edits, including gizmo drags and placements, are undoable with **Edit > Undo** (<kbd>Ctrl</kbd>+<kbd>Z</kbd>). Save with **File > Save Scene** (<kbd>Ctrl</kbd>+<kbd>S</kbd>) or **File > Save All**. The view shows **Scene saved.** for a few seconds after saving.

@@ -1,0 +1,100 @@
+---
+title: Interface overview
+order: 10
+summary: The editor window, its three docks, the menu bar, per-project layout and keyboard shortcuts.
+---
+
+The editor is a single window. A menu bar runs along the top, and the space below it is split into three docks. Each dock holds a row of tabs, and each tab is a panel.
+
+![The editor with Garden Walk open: Scene Viewport in the main dock, Entities, Prefabs and Layers on the right, Project Files and Tilesets at the bottom](../images/editor/interface-overview.png)
+
+## Docks and panels
+
+| Dock | Position | Panels it holds by default |
+| --- | --- | --- |
+| Main | Top left, the largest area | Scene Viewport, Meshes, Sprites, Documents, UI, Audio, Input, VFX, Images, Fonts |
+| Right | Right side | Entities, Prefabs, Layers, Live |
+| Bottom | Below the main dock | Project Files, Tilesets, Tools |
+
+A project opened for the first time shows **Scene Viewport** in the main dock, **Entities** in the right dock and **Project Files** in the bottom dock. The other panels start closed.
+
+Any panel can live in any dock:
+
+- Click the **+** at the end of a dock's tab row to open a panel in that dock. If the panel is already open in another dock, it moves here. Panels already open in this dock are shown checked and greyed out.
+- Drag a tab along its own tab row to reorder it, or drop it on another dock to move it there. Dropping it outside the docks leaves it where it was.
+- Click the **x** on a tab to close the panel. Reopen it with **+**.
+- Drag the divider between two docks to resize them.
+
+![The + menu of the main dock lists every panel](../images/editor/dock-add-panel.png)
+
+**View > Right panel** and **View > Bottom panel** hide or show a whole dock. Hiding a dock does not close its panels; showing it again restores them. Showing an empty right dock opens **Entities**, and showing an empty bottom dock opens **Project Files**.
+
+![The View menu](../images/editor/menu-view.png)
+
+Several panels follow the active scene rather than the visible tab. **Entities**, **Prefabs** and **Layers** always show the scene or map that was last active in **Scene Viewport**, even while another panel, such as **Sprites**, is showing in the main dock.
+
+## Per-project layout
+
+The editor saves the layout of each project in `.editor-layout.json` at the project root. It records which panels are open and in which dock, the dock sizes, the active main tab, and the scenes, documents, tilesets, sprites and meshes that were open. The file is written about once a second while the layout changes, and is read the next time you open the project. Files listed in it that no longer exist are skipped.
+
+The layout is not project data. New projects list `.editor-layout.json` in `.gitignore`. Delete the file (with the project closed) to return to the default layout.
+
+## Menu bar
+
+![The File menu with the New submenu open](../images/editor/menu-file-new.png)
+
+| Menu | Contents |
+| --- | --- |
+| **File** | **New Project...** and **Open Project...** (Windows), **New** (2D Scene, 3D Scene, Tilemap, UI layout, Audio cue file, Input bindings, VFX / particles, Material), **Import** (Model, Tiled Map, Font), **Open File...**, Save for the active file, **Save All**, Revert for the active file, **Project Rendering**, **Attach to Running Game...**, **Reconfigure** (once the project has a build folder) and **Exit**. |
+| **Edit** | Undo and redo for the panel you last worked in. The label names what will be undone and the file, for example **Undo Map Edit (main.map)** or **Undo Sprite Edit**. **Undo Project Rename** and **Redo Project Rename** step across project-wide key renames. |
+| **View** | **Dark Mode**, **Right panel**, **Bottom panel** and **Viewport resolution** (3D views). |
+| **Shortcuts** | **Frame Selection** chooses the letter key that frames the selection. **Pan + left drag** chooses the modifier (Shift, Space or Alt) that turns a left drag into a pan. These choices last for the current session. |
+| **Game** | **Refresh entities**, **Pause**, **Step 10 ms**, **Resume** and **Disconnect** for a connected game. See Running and debugging. |
+| Launch items | **Preview saved scene...**, **Play**, **Build & Run**, **Dev** and **Stop**. Only the items the project supports are shown. See Running and debugging. |
+
+The right end of the menu bar shows the connection state (**Disconnected**, **Connecting...**, **Connected to** a game, **Running** or **Paused**) and the project status while a build or launch is in progress.
+
+The Save item names the kind of file and the file it will save, for example **Save Scene (main.scene)**, **Save Tileset (...)**, **Save Effect (...)** or **Save Document (warm.material.json)**. In a scene viewport tab where both the scene and its map have changes it reads **Save Scene and Map (main.scene, main.map)**. Hover it to see the exact file paths.
+
+Save, Revert, Undo and Redo act on the last panel that edits files and received a click or keyboard focus (Scene Viewport, Entities, Prefabs, Layers, Sprites, Tilesets, Documents, UI, Audio, Input or VFX). Clicking Project Files, Images, Fonts, Meshes, Live or Tools does not change that target.
+
+## Theme
+
+**View > Dark Mode** switches between the dark and the light theme. The choice applies to every project and is remembered across restarts. On Windows it is stored in `%APPDATA%\32blit\Editor\theme.txt`, not in the project. The screenshots in this manual use the dark theme.
+
+## Notices and errors
+
+The editor reports problems where they happen rather than in a separate window:
+
+- A panel shows a short message when its file cannot be loaded or a value cannot be resolved, for example a sprite clip that is missing from its descriptor.
+- Invalid values in number boxes stay in the box with a message under it. They are never clamped or silently dropped, and they block saving until you fix or discard them. See [numeric boxes](entities.md#numeric-boxes).
+- Menu items that cannot run right now are greyed out. Hover them to see why, for example "Save or discard your edits and stop or disconnect the game before switching projects."
+- Build and game output goes to **Tools > Build / Game Log**. See Running and debugging.
+- A few operations that need a decision, such as deleting a file or closing a tab with unsaved changes, open a small dialog.
+
+## Keyboard shortcuts
+
+| Keys | Where | Action |
+| --- | --- | --- |
+| <kbd>Ctrl</kbd>+<kbd>S</kbd> | Anywhere | Save the active file |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Anywhere | Save All |
+| <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Outside text boxes | Undo in the panel you last worked in |
+| <kbd>Ctrl</kbd>+<kbd>Y</kbd> or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Outside text boxes | Redo in the panel you last worked in |
+| <kbd>F</kbd> | Scene Viewport, mesh view | Frame the selection (letter set in **Shortcuts > Frame Selection**) |
+| <kbd>Shift</kbd> + left drag | 2D Scene Viewport | Pan (modifier set in **Shortcuts > Pan + left drag**) |
+| Middle drag | 2D and 3D views | Pan |
+| Mouse wheel | 2D and 3D views, image and UI canvases | Zoom at the cursor (dolly in 3D) |
+| <kbd>B</kbd>, <kbd>R</kbd>, <kbd>G</kbd> | 2D Scene Viewport in Paint mode | Pencil, Rect and Fill tools |
+| <kbd>E</kbd> | 2D Scene Viewport in Paint mode | Select the eraser |
+| <kbd>W</kbd>, <kbd>E</kbd>, <kbd>R</kbd> | 3D Scene Viewport | Move, Rotate and Scale gizmo |
+| <kbd>Esc</kbd> | During a 3D gizmo drag, or a key capture in Input | Cancel |
+| <kbd>F5</kbd> | With a connected game | Refresh the Live entity list |
+| <kbd>Ctrl</kbd> + mouse wheel | Tilesets palette | Change the palette zoom |
+
+The single letter keys only act while the pointer is over the view and no text box has focus.
+
+## Undo and redo
+
+Each panel family has its own history: scenes and maps, sprites, tilesets, effects and text documents. **Edit > Undo** and <kbd>Ctrl</kbd>+<kbd>Z</kbd> act on the panel that has focus. You do not need to save before undoing, and saving does not clear the history.
+
+When an inspector or layer edit is still pending (typed but not applied), the first <kbd>Ctrl</kbd>+<kbd>Z</kbd> discards that pending edit. A second press undoes the last applied change.
