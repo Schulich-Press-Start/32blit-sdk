@@ -972,6 +972,40 @@ class TiledImportTests(unittest.TestCase):
         self.imported('file-payload.tmj', schema=schema, registry=registry, depfile=depfile)
         self.assert_no_host_paths()
 
+    def test_renderer_messages_name_no_host_paths(self):
+        from types import SimpleNamespace
+        host = Path(self.temporary.name) / 'host-only-tools'
+        host.mkdir()
+        renderer = host / 'tmxrasterizer.exe'
+        renderer.write_bytes(b'fake renderer build')
+        project = self.project
+
+        def chatty_run(baker, args):
+            if args == ['--help']:
+                return SimpleNamespace(stdout='--hide-object-layers --no-smoothing', stderr='')
+            if args == ['--version']:
+                return SimpleNamespace(stdout='TmxRasterizer 1.0\n', stderr='')
+            source = Path(args[1])
+            document = json.loads(source.read_text(encoding='utf-8'))
+            Image.new('RGBA', (document['width'], document['height']), (255, 255, 255, 255)).save(args[-1])
+            stderr = (f'qt.svg: cannot read {source}\nqt.svg: see file:///{source.parent.as_posix()}/image.svg\n'
+                      f'font lookup near {project / "fonts"} by {renderer}\n')
+            return SimpleNamespace(stdout='', stderr=stderr)
+
+        self.simple(tilesets=[], layers=[{'type': 'objectgroup', 'objects': [{'id': 1, 'width': 20, 'height': 8, 'text': {'text': 'Hi'}}]}])
+        with patch.object(blit_tiled_bake.Baker, 'run', chatty_run):
+            result, _, _ = self.imported('test.tmj', rasterizer=renderer, acknowledge_fonts=True, if_changed=True)
+        messages = [item['message'] for item in result['diagnostics'] if item['code'] == 'rasterizer-message']
+        self.assertEqual(len(messages), 1)
+        self.assertIn('<bake>', messages[0])
+        self.assertIn('file:///<bake>/image.svg', messages[0])
+        self.assertIn('<project>', messages[0])
+        self.assertIn('<renderer>', messages[0])
+        self.assertNotIn('blit-tiled-bake-', messages[0])
+        self.assert_no_host_paths()
+        manifest = (self.project / 'generated/test.generated.import.json').read_bytes()
+        self.assertNotIn(b'blit-tiled-bake-', manifest)
+
 
 if __name__ == '__main__':
     unittest.main()

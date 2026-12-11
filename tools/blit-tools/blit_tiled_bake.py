@@ -54,6 +54,20 @@ def discover_rasterizer(explicit=None):
     return None
 
 
+def redact_paths(text, places):
+    """Replace each (path, label) in renderer output with its label. Diagnostics are stored in the
+    project's import manifest, and Qt echoes the temporary bake files, the project and the renderer
+    by absolute path. Either separator matches, and case does too on Windows."""
+    flags = re.IGNORECASE if os.name == 'nt' else 0
+    for path, label in places:
+        for variant in {str(path), str(Path(path).resolve())}:
+            parts = [re.escape(part) for part in re.split(r'[\\/]+', variant.rstrip('\\/')) if part]
+            if parts:
+                prefix = '' if variant[:1] not in '\\/' else r'[\\/]'
+                text = re.sub(prefix + r'[\\/]+'.join(parts), label, text, flags=flags)
+    return text
+
+
 def rasterizer_dependencies(executable):
     paths = {Path(executable).resolve()}
     for pattern in ('libtiled*', 'Qt*Gui*', 'Qt*Svg*'):
@@ -260,7 +274,9 @@ class Baker:
         self.reader.diagnostic('import-rasterization', owner,
                                f'{kind} baked to a native PNG by {self.executable.name} ({self.version}); install the same Tiled/Qt build and fonts for reproducible reimports. Preview the imported asset; reimport after source/font/renderer changes.')
         if result.stderr.strip():
-            self.reader.diagnostic('rasterizer-message', owner, result.stderr.strip()[-4096:])
+            message = redact_paths(result.stderr.strip(), [(directory, '<bake>'), (self.reader.project, '<project>'),
+                                                           (self.executable.parent, '<renderer>')])
+            self.reader.diagnostic('rasterizer-message', owner, message[-4096:])
         value = {'width': width, 'height': height, 'bytes': raw, 'source': self.reader.relative(owner), 'bake': provenance}
         self.cache[key] = value
         return value
