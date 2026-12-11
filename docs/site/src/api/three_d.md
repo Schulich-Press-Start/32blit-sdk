@@ -15,6 +15,8 @@ The 3D library is a software renderer and a CPU physics world. It draws into an 
 
 In CMake, load the component with `find_package(32BLIT CONFIG REQUIRED COMPONENTS ThreeD)` and link `Blit3D`. A saved-scene game made with `blit_scene_game(game THREE_D SOURCES game.cpp)` gets the 3D library and the scene adapter automatically. Your own code stays C++17.
 
+This page is the reference for the renderer and physics. The **3D games** guides in Getting started explain how to build a game with them: [3D scenes in code](../start/3d-scenes.md), [Materials, textures and vertex colours](../start/3d-materials.md), [Sprites, billboards and world UI](../start/3d-billboards.md), [Lighting and shadows](../start/3d-lighting.md), [3D performance and pitfalls](../start/3d-performance.md) and [3D reprojection](../start/3d-reprojection.md).
+
 ## Coordinates and units
 
 3D space is right-handed with Y up. One unit is one metre. A pose ([[sdk::Transform3DValue]]) is a position, a rotation quaternion stored as `rotation_x`, `rotation_y`, `rotation_z`, `rotation_w`, and a scale per axis. The default quaternion (0, 0, 0, 1) means no rotation. The renderer normalises the quaternion for you, but it must be finite and not all zero, and the scale must be positive.
@@ -145,7 +147,7 @@ void render(uint32_t time) {
 
 ## Render size
 
-The render size is fixed when the game is compiled. The supported sizes are 160x120, 320x240, 480x272 and 640x480, chosen with the CMake variables `BLIT3D_WIDTH` and `BLIT3D_HEIGHT`. [[sdk::Renderer3D::render_width]] and [[sdk::Renderer3D::render_height]] return the compiled size.
+The render size is fixed when the game is compiled, and a running game cannot change it. The supported sizes are 160x120, 320x240, 480x272 and 640x480, chosen with the CMake variables `BLIT3D_WIDTH` and `BLIT3D_HEIGHT`. [[sdk::Renderer3D::render_width]] and [[sdk::Renderer3D::render_height]] return the compiled size. [Resolution and scaling](../start/resolution.md) covers choosing a size and how each port fits it to the display.
 
 [[sdk::Renderer3D::render]] needs an RGB565 surface of exactly that size. It clears the surface to `Config3D::clear_color`, draws, and ignores the surface's clip rectangle. Larger sizes cost more renderer memory outside the resource budget, and more time per frame. The 32blit handheld supports only 160x120 and 320x240.
 
@@ -175,7 +177,7 @@ A mesh is a triangle list. [[sdk::Mesh3DView]] points at your arrays, and [[sdk:
 - `alpha` optionally adds an 8-bit coverage value per pixel. Only billboards use it; meshes are always opaque. Without alpha a texture costs two bytes per pixel, with alpha three.
 - [[sdk::Renderer3D::update_texture]] replaces the pixels of a texture with new ones of the same size (and the same alpha choice) without allocating, which suits animated textures.
 
-An instance is a mesh placed in the world. [[sdk::Renderer3D::create_instance]] takes a mesh and a texture (an empty texture handle draws untextured geometry). [[sdk::Renderer3D::set_material]] changes the texture and the colour the texture is multiplied by. Many instances can share one mesh and one texture.
+An instance is a mesh placed in the world. [[sdk::Renderer3D::create_instance]] takes a mesh and a texture (an empty texture handle draws untextured geometry). [[sdk::Renderer3D::set_material]] changes the texture and the colour the texture is multiplied by, at any time and without allocating. Many instances can share one mesh and one texture. [Changing materials at runtime](../start/3d-materials.md#changing-materials-at-runtime) compares what a `Renderer3D` game and a saved-scene game can change.
 
 Place an instance with [[sdk::Renderer3D::set_transform]], or with [[sdk::Renderer3D::set_affine_transform]] when you already have a matrix (for example a parent and child combined with `affine3d_multiply`). The matrix helpers in `affine_3d.hpp` are [[sdk::affine3d]], [[sdk::affine3d_multiply]], [[sdk::affine3d_point]], [[sdk::affine3d_vector]] and [[sdk::affine3d_inverse]].
 
@@ -402,32 +404,6 @@ The 3D components a scene can hold are `Transform3D`, `Parent3D`, `MeshRenderer3
 
 ### Changing components while the game runs
 
-Game code can change 3D components in `game.world` at any time. The scene reads them again on every update and render. Many fields take effect on the next frame; fields that need resources to be prepared again do not.
-
-| Takes effect on the next frame | Needs the scene to be loaded again |
-| --- | --- |
-| `Transform3D` and `Parent3D` | Adding or removing a 3D component |
-| `MeshRenderer3D`: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter` | `MeshRenderer3D`: `mesh` and `material` paths |
-| `Camera3D`, `Light3D`, `Motion3D` | `Sprite3D` and `Ui3D`: the `asset` path |
-| `Sprite3D`: size, pivot, facing, tint, flip, clip and visibility; `Ui3D`: size, facing and visibility | `Collider3D` shape and size, `Rope3D` segment count, switching `enabled` on a `RigidBody3D` or `Rope3D` |
-| `RigidBody3D` material values, `Velocity3D`, `Joint3D` settings, `BuoyancyZone3D` | Enabling a `Joint3D` that was disabled when the scene loaded; destroying an entity that has a physics body, joint or rope |
-
-A value the renderer cannot use, or a change from the right-hand column, makes the frame fail with an error naming the problem; `render_or_report` prints it on screen. A new `Sprite3D` clip must exist in the sprite asset already loaded.
-
-```cpp
-#include "game_scene.hpp"
-#include "three_d_components.hpp"
-
-// Switch one saved mesh to cheaper Flat lighting while the game runs.
-bool use_flat_lighting(sdk::GameScene &game, const char *entity_name) {
-  sdk::Entity entity = game.world.find(entity_name);
-  sdk::MeshRenderer3D *mesh = game.world.get<sdk::MeshRenderer3D>(entity);
-  if(mesh == nullptr) {
-    return false;
-  }
-  mesh->lighting = sdk::LightingMode3D::Flat;
-  return true;
-}
-```
+Game code can change 3D components in `game.world` at any time. Transforms, cameras, lights, motion, the scalar `MeshRenderer3D`, `Sprite3D` and `Ui3D` fields and most physics values take effect on the next frame. Asset paths, added or removed components and new 3D entities need the scene to be loaded or restored. [3D scenes in code](../start/3d-scenes.md#changing-components-while-the-game-runs) has the full table, and [Changing materials at runtime](../start/3d-materials.md#changing-materials-at-runtime) shows how to change a mesh's material.
 
 In the editor, the same `MeshRenderer3D` fields appear as named controls, and edits apply to the viewport as soon as you commit them. See [3D scenes](../editor/three-d.md).
