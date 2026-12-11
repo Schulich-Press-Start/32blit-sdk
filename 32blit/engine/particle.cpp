@@ -216,9 +216,17 @@ namespace blit {
         }
         const auto at = motion(p.initial_pos, p.initial_vel, from, edge);
         const float next = surface(p, at.pos.x);
-        // A higher surface lifts the particle onto it; a lower one lets it fall from its current height.
-        p.resting = next < rest;
-        p.initial_pos = Vec2(at.pos.x, std::min(next, rest));
+        if(next < rest) {
+          // A higher surface is a wall: stop against its side, still resting on the current surface.
+          const auto before = motion(p.initial_pos, p.initial_vel, from, clear);
+          p.initial_pos = Vec2(before.pos.x, rest);
+          p.initial_vel = Vec2(0, 0);
+          p.segment_us = uint32_t(clear - p.born_us);
+          continue;
+        }
+        // A lower surface lets it fall from its current height.
+        p.resting = false;
+        p.initial_pos = Vec2(at.pos.x, rest);
         p.initial_vel = Vec2(at.vel.x, 0);
         p.segment_us = uint32_t(edge - p.born_us);
         continue;
@@ -234,6 +242,16 @@ namespace blit {
         (probe.y > surface(p, probe.x) ? hit : clear) = mid;
       }
       const auto at = motion(p.initial_pos, p.initial_vel, from, hit);
+      const auto before = motion(p.initial_pos, p.initial_vel, from, clear);
+      const float struck = surface(p, at.pos.x);
+      if(surface(p, before.pos.x) != struck && before.pos.y > struck) {
+        // It crossed into a raised block below the block's top, so it hit the side: a wall, not a floor.
+        // Horizontal speed stops and it keeps falling beside the block.
+        p.initial_pos = before.pos;
+        p.initial_vel = Vec2(0, before.vel.y);
+        p.segment_us = uint32_t(clear - p.born_us);
+        continue;
+      }
       p.contact_random = next_contact_random(p.contact_random);
       const float rebound = std::abs(at.vel.y) * pick(ground.restitution, p.contact_random);
       p.resting = config_.gravity.y > 0 && rebound < rest_speed;

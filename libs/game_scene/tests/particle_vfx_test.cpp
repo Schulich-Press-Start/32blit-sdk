@@ -430,6 +430,25 @@ namespace {
     CHECK(emitter.particles()[0].pos.y == 20 && near(emitter.particles()[0].pos.x, 6.3246f, .01f));
   }
 
+  // A block's sides are walls. Resting on the ground at y = 50 and sliding right at 10 px/s, a particle
+  // reaches the higher block at x = 20 (t = 2 s) and stops there instead of stepping up to its top.
+  // Thrown right at 30 px/s, another reaches x = 20 at t = 2/3 s, 22 px down and below the block's
+  // top at 10: it hits the side, stops moving sideways and falls to the ground beside the block.
+  void ground_block_sides_are_walls() {
+    auto c = dropped(50); c.speed = {10, 10}; c.direction = {0, 0};
+    c.ground.block_count = 1; c.ground.blocks[0] = {20, 100, 30};
+    ParticleEmitter emitter; CHECK(emitter.prepare(c)); emitter.start(0);
+    emitter.update(1500);
+    CHECK(emitter.particles()[0].pos.y == 50 && near(emitter.particles()[0].pos.x, 15, .001f));
+    emitter.update(3000);
+    CHECK(emitter.particles()[0].pos.y == 50 && near(emitter.particles()[0].pos.x, 20, .01f) && emitter.particles()[0].pos.x < 20);
+    CHECK(emitter.particles()[0].vel.x == 0);
+    c.speed = {30, 30}; c.ground.blocks[0] = {20, 100, 10};
+    CHECK(emitter.prepare(c)); emitter.start(0);
+    emitter.update(2000);
+    CHECK(emitter.particles()[0].pos.y == 50 && near(emitter.particles()[0].pos.x, 20, .01f) && emitter.particles()[0].pos.x < 20);
+  }
+
   // Random restitution and splash come from each particle's own stream: the same seed repeats them
   // however updates are split (for trajectories crossing the surface once per segment), and a different
   // seed changes them. A side entry into a raised block can be missed by a long update, so with blocks
@@ -705,6 +724,7 @@ int main() {
   prepared_vfx_real_pixels_lifetime_and_asset_switch();
   ground_bounce_height_time_and_update_independence();
   ground_rest_slide_and_block_edge();
+  ground_block_sides_are_walls();
   ground_jitter_is_seeded_and_update_independent();
   wind_displacement_phase_and_drag();
   velocity_box_bounds();

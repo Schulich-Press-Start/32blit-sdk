@@ -48,7 +48,8 @@ namespace blit {
   };
 
   /// @brief A raised section of ParticleGround: x in [left, right) has its surface at `top`.
-  /// Coordinates are relative to the origin each particle was born at.
+  /// Coordinates are relative to the origin each particle was born at. Its top is a floor; its sides
+  /// are walls that stop a particle's horizontal speed, so particles never step up onto it from the side.
   struct ParticleGroundBlock {
     /// @brief Left edge in pixels, included.
     float left = 0;
@@ -62,7 +63,9 @@ namespace blit {
   /// optionally raised by up to four blocks. A contact reverses and scales vertical speed by `restitution`
   /// and sets horizontal speed to `slide * speed + splash`; both are sampled per contact.
   /// A rebound slower than 1 px/s under downward gravity rests on the surface: it keeps `slide` of its
-  /// horizontal speed, slides with gravity, drag and wind along the surface, and falls again off a block edge.
+  /// horizontal speed, slides with gravity, drag and wind along the surface, falls again off a block edge,
+  /// and stops against the side of a higher block. A falling particle that reaches a block below its top
+  /// hits the side: its horizontal speed stops and it keeps falling beside the block.
   struct ParticleGround {
     /// @brief Collide with the ground at all; off by default.
     bool enabled = false;
