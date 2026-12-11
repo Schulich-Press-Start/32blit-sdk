@@ -71,6 +71,8 @@ cmake --build build-windows --config Debug --target game
 
 For MSYS2 GCC/Ninja, use the `windows-mingw` preset from a UCRT64 environment with the matching toolchain and SDL libraries. To use that toolchain in the editor, set `windows.preset` to `windows-mingw`, `windows.build_dir` to `build-mingw`, and `windows.exe` to `build-mingw/Debug/game.exe` in `blit-project.json`, then launch the editor from that environment and reopen the project. Use separate build folders for different generators. On Linux the starter uses the `linux` preset and `build-linux/game`.
 
+**Packaging the editor.** A source build of the editor falls back to the checkout it was built from when there's no `32blit-sdk` beside it and `32BLIT_DIR` isn't set, so it stores that checkout's absolute path. For a kit you hand to others, configure the editor with `-DBLIT_EDITOR_EMBED_SOURCE_SDK=OFF`: the exe then contains no build-machine path and uses only the sibling `32blit-sdk` or `32BLIT_DIR`, including as the default SDK folder for **File > Import > Tiled Map**.
+
 **Sharing a game.** Build the `game` target and distribute the executable **together with** its runtime libraries and its sibling `data/` directory, preserving that layout. The scene-game build stages authored data automatically; importing a sprite or map does not require editing a CMake asset list. No editor, checkout, or compiler is needed to play a distributed build. To share an *editable* project instead, include its manifest, source, registry, `scenes/`, `assets/`, and `Runtime/` if provided.
 
 ## Author a 3D scene

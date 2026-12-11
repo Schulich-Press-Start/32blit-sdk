@@ -219,7 +219,8 @@ namespace editor {
     ThreeDPreviewContext three_d_;
     TiledImport tiled_import_;
     bool show_tiled_import_=false;
-    std::string tiled_sdk_=BLIT_EDITOR_SOURCE_SDK,tiled_python_="python";
+    // Filled when the Tiled import dialog first opens, from the SDK the editor discovered (32BLIT_DIR).
+    std::string tiled_sdk_,tiled_python_="python";
     std::string tiled_rasterizer_;
     bool tiled_fonts_=false;
     NewFileDialog tiled_dialog_{"Import Tiled map", "maps", "level", ".tmj", "Convert and open native scene",

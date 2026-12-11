@@ -150,7 +150,13 @@ if(EMSCRIPTEN)
     "SHELL:--shell-file \"${web_shell}\"" "SHELL:--pre-js \"${web_script}\""
   )
 else()
-  get_filename_component(editor_source_sdk "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+  # A developer build falls back to the checkout it was built from. Packaged kits turn this off, so the exe holds no
+  # build-machine path and finds its SDK beside the editor or in 32BLIT_DIR.
+  option(BLIT_EDITOR_EMBED_SOURCE_SDK "Fall back to this checkout's SDK when none is beside the editor or in 32BLIT_DIR" ON)
+  set(editor_source_sdk "")
+  if(BLIT_EDITOR_EMBED_SOURCE_SDK)
+    get_filename_component(editor_source_sdk "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+  endif()
   target_compile_definitions(${editor_target} PRIVATE "BLIT_EDITOR_SOURCE_SDK=\"${editor_source_sdk}\"")
   target_link_libraries(${editor_target} PRIVATE BlitUiScreen)
   target_sources(${editor_target} PRIVATE bridge_client.cpp process.cpp scene_rename.cpp)

@@ -1,6 +1,7 @@
 #include "editor_app.hpp"
 #include "project_file_publication.hpp"
 
+#include <SDL.h>
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
 #include <algorithm>
@@ -129,7 +130,14 @@ namespace editor {
 #endif
 
   void Editor::draw_import_tiled() {
-    if(std::exchange(show_tiled_import_, false)) tiled_dialog_.request(project_.root());
+    if(std::exchange(show_tiled_import_, false)) {
+      // Default to the SDK main() discovered and exported: beside the editor, 32BLIT_DIR, or this checkout.
+      if(tiled_sdk_.empty()) {
+        const char *sdk = SDL_getenv("32BLIT_DIR");
+        tiled_sdk_ = sdk && *sdk ? sdk : BLIT_EDITOR_SOURCE_SDK;
+      }
+      tiled_dialog_.request(project_.root());
+    }
     tiled_dialog_.busy = tiled_import_.active();
     tiled_dialog_.draw(project_.root(), [this] {
       ImGui::TextWrapped("One-way host conversion to SDK-native assets. Copy the Tiled source and all external dependencies into this project first. Existing authored or modified outputs are never overwritten.");

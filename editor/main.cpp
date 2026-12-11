@@ -276,7 +276,8 @@ namespace editor {
       if(const auto *configured = SDL_getenv("32BLIT_DIR"); configured && *configured) {
         sdk_dir = fs::u8path(configured);
       } else {
-        if(sdk_dir.empty() || !fs::is_regular_file(sdk_dir / "32blit-config.cmake")) sdk_dir = fs::u8path(BLIT_EDITOR_SOURCE_SDK);
+        if((sdk_dir.empty() || !fs::is_regular_file(sdk_dir / "32blit-config.cmake")) && *BLIT_EDITOR_SOURCE_SDK)
+          sdk_dir = fs::u8path(BLIT_EDITOR_SOURCE_SDK);
         if(fs::is_regular_file(sdk_dir / "32blit-config.cmake"))
           // inherited by CMake; a project's cache still wins
           SetEnvironmentVariableW(L"32BLIT_DIR", sdk_dir.c_str());
