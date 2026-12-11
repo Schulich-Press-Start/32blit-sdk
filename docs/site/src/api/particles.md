@@ -83,7 +83,7 @@ void draw_sparks() {
 These optional fields reproduce effects such as drifting smoke and bouncing rain:
 
 - [[ParticleWind]] is a gust shared by every particle: an acceleration of `amplitude * sin(2 pi (t + phase_ms) / period_ms)` on the emitter's clock.
-- [[ParticleGround]] is a floor `y` pixels below each particle's birth point, optionally raised by up to four [[ParticleGroundBlock]] sections. Particles bounce with a `restitution` fraction of their speed, and slow rebounds come to rest and slide.
+- [[ParticleGround]] is a floor `y` pixels below each particle's birth point, optionally raised by up to four [[ParticleGroundBlock]] sections. Particles bounce with a `restitution` fraction of their speed, and slow rebounds come to rest and slide. A block's top is a floor and its sides are walls: a particle that reaches a side stops moving sideways instead of stepping up onto the block.
 - [[ParticleColorStop]] entries add up to four intermediate colours between `color` and `end_color`.
 
 > Note: Ground contacts are tested only at update times. A particle that enters and leaves a block's side between two updates is not caught, so with ground blocks only the same update sequence replays exactly.
