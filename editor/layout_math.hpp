@@ -56,4 +56,25 @@ namespace editor {
     const double next = std::clamp(origin + delta_pixels * speed, minimum, maximum);
     return integer ? std::round(next) : next;
   }
+
+  /// @brief First and last pixel centre of a centred span, such as one axis of a drawn glyph.
+  struct PixelSpan { float first, last; };
+
+  /// @brief A span of about `length` whole pixels centred on the middle of [lo, hi).
+  ///
+  /// The span is placed symmetrically about the range's exact midpoint. Its length takes the parity that puts both
+  /// ends on pixel centres (even when the midpoint falls between pixels, odd when it falls on one), so the drawn
+  /// span stays crisp and has the same margin on both sides, also when the range is not pixel-aligned.
+  ///
+  /// @param lo Start of the range.
+  /// @param hi End of the range.
+  /// @param length Requested span length, in pixels.
+  /// @return Centres of the span's first and last pixels.
+  inline PixelSpan centered_pixel_span(float lo, float hi, float length) {
+    const float middle = (lo + hi) * 0.5f, fraction = middle - std::floor(middle);
+    const bool between_pixels = fraction < 0.25f || fraction >= 0.75f;
+    float n = std::floor(length);
+    if((std::fmod(n, 2.0f) == 0.0f) != between_pixels) n += 1.0f;
+    return {middle - (n - 1.0f) * 0.5f, middle + (n - 1.0f) * 0.5f};
+  }
 }

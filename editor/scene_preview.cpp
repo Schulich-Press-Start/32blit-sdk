@@ -689,7 +689,7 @@ namespace editor {
 
   void ScenePreview::reload(const Project &project) {
     discard_drafts();
-    entity_group_key_.clear();entity_group_draft_.clear();entity_group_error_.clear();entity_group_active_=false;
+    entity_group_key_.clear();entity_group_draft_.clear();entity_group_error_.clear();
     inline_fields_.clear();
     inspector_scroll_pending_=false;
     selected_prefab_ = sdk::scene_end;
@@ -2003,7 +2003,7 @@ namespace editor {
       hierarchy.visited.resize(object_count);std::fill(hierarchy.visited.begin(),hierarchy.visited.end(),0);
     }
     filter_input("##filter",filter);
-    ImGui::SetItemTooltip("%s",prefabs?"Filter prefab name or key":"Filter name, key, or group");
+    ImGui::SetItemTooltip("%s",prefabs?"Filter prefab name or key":"Filter name, key, or folder");
     const bool reveal=selection!=listed_selection_[prefabs?1:0];
     const auto delete_entity=[&](uint32_t target) {
       if(pending_drafts()) notice_="Apply or discard inspector edits before deleting entities.";
@@ -2013,7 +2013,13 @@ namespace editor {
       }
     };
     uint32_t context_delete=sdk::scene_end,move_from=sdk::scene_end,move_to=sdk::scene_end;
-    uint32_t reparent_child=sdk::scene_end,reparent_target=sdk::scene_end;
+    uint32_t reparent_child=sdk::scene_end,reparent_target=sdk::scene_end,folder_dialog=sdk::scene_end;
+    // An entity dropped on a folder row, applied after the list like the other list edits.
+    uint32_t folder_child=sdk::scene_end;std::string folder_target;
+    const auto set_folder=[&](uint32_t target,const std::string &path)->bool {
+      if(pending_drafts()) {notice_="Apply or discard inspector edits before moving entities to a folder.";return false;}
+      return edit([&](auto &error) {return scene_.set_entity_group(target,path,error);});
+    };
 
     const auto drop_entity=[&](uint32_t target,ImVec2 row_min,ImVec2 row_max,bool allow_reorder,bool allow_parent) {
       if(!ImGui::BeginDragDropTarget()) return;
@@ -2106,6 +2112,7 @@ namespace editor {
         if(ImGui::MenuItem("Move earlier",nullptr,false,writable_ && entity.source==0 && !sort_entities_by_name_ && previous!=sdk::scene_end)) {move_from=i;move_to=previous;}
         if(ImGui::MenuItem("Move later",nullptr,false,writable_ && entity.source==0 && !sort_entities_by_name_ && next!=sdk::scene_end)) {move_from=i;move_to=next+1;}
         if(parent_type && ImGui::MenuItem("Move to root",nullptr,false,writable_ && entity.source==0)) {reparent_child=i;reparent_target=sdk::scene_end;}
+        if(ImGui::MenuItem("Move to folder...",nullptr,false,writable_ && entity.source==0)) folder_dialog=i;
 #ifndef __EMSCRIPTEN__
         if(ImGui::MenuItem("Rename...",nullptr,false,writable_)) {
           const auto source=fs::u8path(scene_.sources()[entity.source].path).lexically_normal().generic_u8string();
@@ -2133,7 +2140,7 @@ namespace editor {
 
     if(rows.empty()) ImGui::TextDisabled("%s",filter.empty()?(prefabs?"No prefabs.":"No placed entities."):"No matching objects.");
     else if(!prefabs) {
-      struct GroupFolder {std::string name;std::vector<GroupFolder> children;std::vector<uint32_t> entities;};
+      struct GroupFolder {std::string name,path;std::vector<GroupFolder> children;std::vector<uint32_t> entities;};
       GroupFolder root;
       const auto &list=parent_type?hierarchy.order:rows;
       for(uint32_t i:list) {
@@ -2148,7 +2155,10 @@ namespace editor {
         while(!path.empty()) {
           const size_t slash=path.find('/');const auto part=path.substr(0,slash);
           auto child=std::find_if(folder->children.begin(),folder->children.end(),[&](const GroupFolder &candidate) {return std::string_view(candidate.name)==part;});
-          if(child==folder->children.end()) {folder->children.push_back({std::string(part),{}, {}});child=folder->children.end()-1;}
+          if(child==folder->children.end()) {
+            std::string nested=folder->path.empty()?std::string(part):folder->path+"/"+std::string(part);
+            folder->children.push_back({std::string(part),std::move(nested),{},{}});child=folder->children.end()-1;
+          }
           folder=&*child;
           if(slash==path.npos) break;
           path.remove_prefix(slash+1);
@@ -2161,13 +2171,59 @@ namespace editor {
           else draw_entity_row(i,false);
         }
         for(auto &child:folder.children) {
-          const bool open=disclosure_tree_row(child.name.c_str(),child.name,ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding);
+          const bool open=disclosure_tree_row(child.path.c_str(),child.name,ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding);
+          if(writable_ && ImGui::BeginDragDropTarget()) {
+            if(const auto *payload=ImGui::AcceptDragDropPayload("SCENE_OBJECT_INDEX");payload && payload->DataSize==sizeof(uint32_t)) {
+              std::memcpy(&folder_child,payload->Data,sizeof(folder_child));folder_target=child.path;
+            }
+            ImGui::EndDragDropTarget();
+          }
+          ImGui::SetItemTooltip("Folder %s. Drop an entity here to move it into this folder.",child.path.c_str());
           if(open) {self(self,child);ImGui::TreePop();}
         }
       };
       draw_folder(draw_folder,root);
     } else for(uint32_t i:rows) draw_entity_row(i,false);
     if(context_delete!=sdk::scene_end) delete_entity(context_delete);
+    if(folder_child<scene_.objects().size() && scene_.objects()[folder_child].source==0) set_folder(folder_child,folder_target);
+    if(folder_dialog!=sdk::scene_end) {
+      entity_group_key_=scene_.objects()[folder_dialog].key;
+      const auto current=scene_.entity_group(folder_dialog);
+      entity_group_draft_.assign(current.data(),current.size());entity_group_error_.clear();
+      ImGui::OpenPopup("Move to folder");
+    }
+    if(ImGui::BeginPopup("Move to folder")) {
+      uint32_t target=sdk::scene_end;
+      for(uint32_t i=0;i<scene_.objects().size();++i) if(!scene_.objects()[i].prefab && entity_group_key_==scene_.objects()[i].key) {target=i;break;}
+      if(target==sdk::scene_end) ImGui::CloseCurrentPopup();
+      else {
+        ImGui::Text("Folder for %s",*scene_.objects()[target].name?scene_.objects()[target].name:scene_.objects()[target].key);
+        if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize()*16);
+        bool apply=ImGui::InputTextWithHint("##folder","Folder, use / to nest",&entity_group_draft_,ImGuiInputTextFlags_EnterReturnsTrue);
+        if(ImGui::IsItemEdited()) entity_group_error_.clear();
+        // Existing folders, so a typo never starts a second folder by accident.
+        std::vector<std::string_view> folders;
+        for(uint32_t i=0;i<scene_.objects().size();++i) if(const auto path=scene_.entity_group(i);!path.empty()) folders.push_back(path);
+        std::sort(folders.begin(),folders.end());folders.erase(std::unique(folders.begin(),folders.end()),folders.end());
+        for(const auto path:folders) {
+          const std::string label(path);
+          if(ImGui::Selectable(label.c_str(),std::string_view(entity_group_draft_)==path,ImGuiSelectableFlags_DontClosePopups)) {entity_group_draft_=label;apply=true;}
+        }
+        if(compact_button("Move")) apply=true;
+        ImGui::SameLine();
+        const bool clear=compact_button("No folder");
+        ImGui::SameLine();
+        if(compact_button("Cancel")) ImGui::CloseCurrentPopup();
+        if(clear) {entity_group_draft_.clear();apply=true;}
+        if(apply) {
+          if(set_folder(target,entity_group_draft_)) ImGui::CloseCurrentPopup();
+          else entity_group_error_=notice_;
+        }
+        if(!entity_group_error_.empty()) ImGui::TextWrapped("%s",entity_group_error_.c_str());
+      }
+      ImGui::EndPopup();
+    }
     if(move_from!=sdk::scene_end && move_to!=sdk::scene_end) {
       std::string selected_key=selection<scene_.objects().size()?scene_.objects()[selection].key:"";
       if(edit([&](auto &error) {return scene_.move_entity(move_from,move_to,error);}))
@@ -2207,30 +2263,6 @@ namespace editor {
     if(compact_button("...")) ImGui::OpenPopup("Selected object actions");
     ImGui::SetItemTooltip("Object actions");
     ImGui::Separator();
-    if(!prefabs && writable_ && scene_.objects()[index].source==0) {
-      const auto &entity=scene_.objects()[index];
-      const auto group=scene_.entity_group(index);
-      if(entity_group_key_!=entity.key) {
-        entity_group_key_=entity.key;
-        if(group.empty()) entity_group_draft_.clear();else entity_group_draft_.assign(group.data(),group.size());
-        entity_group_error_.clear();entity_group_active_=false;
-      }
-      else if(!entity_group_active_ && entity_group_error_.empty() && std::string_view(entity_group_draft_)!=group) {
-        if(group.empty()) entity_group_draft_.clear();else entity_group_draft_.assign(group.data(),group.size());
-      }
-      ImGui::SetNextItemWidth(-FLT_MIN);
-      const bool apply=ImGui::InputTextWithHint("##group path","Group path (optional)",&entity_group_draft_,ImGuiInputTextFlags_EnterReturnsTrue);
-      if(ImGui::IsItemEdited()) entity_group_error_.clear();
-      entity_group_active_=ImGui::IsItemActive();
-      ImGui::SetItemTooltip("Use / for nested folders. Press Enter to apply. This is organization metadata, not a game component.");
-      if(apply && std::string_view(entity_group_draft_)!=group) {
-        if(pending_drafts()) entity_group_error_="Apply or discard component edits before changing the group.";
-        else if(edit([&](auto &error) {return scene_.set_entity_group(index,entity_group_draft_,error);})) {
-          entity_group_error_.clear();
-        } else entity_group_error_=notice_;
-      }
-      if(!entity_group_error_.empty()) ImGui::TextWrapped("%s",entity_group_error_.c_str());
-    }
     bool duplicate=false,remove=false;
     if(ImGui::BeginPopup("Selected object actions")) {
       ImGui::Text("%s: %s",prefabs?"Prefab":"Entity",scene_.objects()[index].key);

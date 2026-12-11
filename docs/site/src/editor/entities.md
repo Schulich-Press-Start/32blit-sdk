@@ -29,17 +29,17 @@ The list of components and their fields comes from the project's component regis
 | **Scene actions...** | **Reveal viewport** switches the main dock back to this scene. **Expand components** and **Collapse components** open or close every component section in the inspector. When there are pending inspector edits, **Apply all inspector edits** and **Discard all inspector edits** also appear. |
 | **Add entity...** | Creates an entity. Enter a **Key**, choose a **Prefab** or **None**, and click **Create**. |
 | **Sort: Scene order** / **Sort: Name** | Changes only how the list is sorted, not the scene. |
-| **Filter** | Shows only entities whose name, key or group path contains the text. |
+| **Filter** | Shows only entities whose name, key or folder contains the text. |
 
 ![The Scene actions menu](../images/editor/scene-actions-menu.png)
 
 Click a row to select the entity. The viewport selects it too, and selecting a marker in the viewport selects its row. Hover a row to see its key, prefab and source file. Prefab instances are marked `[prefab]`. Entities that come from an included scene are read-only and are labelled as such: open their source scene to edit them.
 
-Right-click a row for **Frame in viewport**, **Move earlier**, **Move later**, **Rename...** and **Delete**. With **Sort: Scene order** you can also drag a row up or down; a line shows where it will go. The order is saved in the scene file and can be undone.
+Right-click a row for **Frame in viewport**, **Move earlier**, **Move later**, **Move to folder...**, **Rename...** and **Delete**. With **Sort: Scene order** you can also drag a row up or down; a line shows where it will go. The order is saved in the scene file and can be undone.
 
-### Group folders
+### Folders
 
-Type a path such as `World/Props` in **Group path (optional)** at the top of the inspector and press <kbd>Enter</kbd>. The list then shows the entity inside nested, collapsible folders. Groups only organize the list. They are not components and do nothing in the game.
+Right-click an entity and choose **Move to folder...**. Type a folder name such as `Props`, or a path such as `World/Props` for nested folders, or pick an existing folder from the list, then press <kbd>Enter</kbd> or **Move**. **No folder** takes the entity out of its folder. You can also drag an entity onto a folder row. Folders only organize the list: they are not components and do nothing in the game.
 
 ## The inspector
 
@@ -51,7 +51,6 @@ The inspector header shows the key, the source file and line, and a **...** butt
 
 Below the header:
 
-- **Group path (optional)**, described above.
 - **Prefab:** the prefab of an instance.
 - **Add Component** lists every component in the registry that the entity does not have yet.
 - One collapsible section per component. A section inherited from a prefab is titled, for example, **Sprite (Prefab)**.

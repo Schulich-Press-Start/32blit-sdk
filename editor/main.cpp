@@ -250,8 +250,11 @@ namespace editor {
         const auto *viewport = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(viewport->WorkPos);
         ImGui::SetNextWindowSize(viewport->WorkSize);
+        // The host panel fills the OS window edge to edge: rounded corners would leave gaps at the window's corners.
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
         ImGui::Begin("32blit editor", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar);
+        ImGui::PopStyleVar();
         const bool running = draw_header(appearance);
 #ifndef __EMSCRIPTEN__
         if(has_world_ && !busy_ && ImGui::IsKeyPressed(ImGuiKey_F5, false))

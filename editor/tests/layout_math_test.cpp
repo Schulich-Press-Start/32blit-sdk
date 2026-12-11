@@ -37,12 +37,26 @@ namespace {
     CHECK(near(editor::drag_value(0, 2.6, 1, -100, 100, true), 3));
     CHECK(near(editor::drag_value(0, 2.4, 1, -100, 100, false), 2.4));
   }
+
+  void spans_sit_in_the_middle_of_odd_and_even_ranges() {
+    // Equal margins on both sides and both ends on pixel centres, for even, odd and half-pixel-offset ranges.
+    for(float lo : {5.0f, 7.0f, 4.5f}) {
+      for(float size : {30.0f, 31.0f}) {
+        const auto span = editor::centered_pixel_span(lo, lo + size, 10);
+        const double before = (span.first - 0.5) - lo, after = (lo + size) - (span.last + 0.5);
+        CHECK(near(before, after));
+        CHECK(near(span.first - std::floor(span.first), 0.5) && near(span.last - std::floor(span.last), 0.5));
+        CHECK(span.last - span.first + 1 >= 10 && span.last - span.first + 1 <= 11);
+      }
+    }
+  }
 }
 
 int main() {
   splits_divide_by_ratio_and_keep_both_panes();
   filter_box_fits_its_text_within_the_row();
   drags_clamp_to_the_range_and_round_integers_only();
+  spans_sit_in_the_middle_of_odd_and_even_ranges();
   std::puts("Layout math tests passed");
   return EXIT_SUCCESS;
 }

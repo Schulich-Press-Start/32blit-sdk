@@ -18,9 +18,6 @@ namespace editor {
     const ImVec4 warning_color(0.95f, 0.75f, 0.30f, 1.0f);
     const ImVec4 info_color(0.55f, 0.75f, 1.0f, 1.0f);
 
-    // Label of the button that removes one binding.
-    constexpr const char *remove_label = "x";
-
     struct PhysicalChoice { const char *name; uint16_t code; };
 
     // The SDK's name list for a device, with each name's code so the current row can be matched in any spelling.
@@ -47,10 +44,13 @@ namespace editor {
 
     float button_width(const char *label) { return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2; }
 
-    // compact_button() moved down to the middle of a frame-height line, so every line of the table is one frame high
-    // and button labels share the baseline of the dropdowns and names beside them.
+    // Moves the cursor down to the middle of a frame-height line, so a compact button keeps every line of the table
+    // one frame high and its label on the baseline of the dropdowns and names beside it. The offset is whole pixels,
+    // so the button's frame stays crisp.
+    void to_line_middle() { ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::floor(ImGui::GetStyle().FramePadding.y * 0.5f)); }
+
     bool line_button(const char *label) {
-      ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ImGui::GetStyle().FramePadding.y * 0.5f);
+      to_line_middle();
       return compact_button(label);
     }
 
@@ -248,7 +248,7 @@ namespace editor {
     const float fallback_width = std::max(ImGui::CalcTextSize(headers[1]).x,
                                           fallback_combo_width() + style.ItemSpacing.x + ImGui::CalcTextSize("code").x);
     // A binding line needs a readable dropdown, Press and remove; narrower panels scroll sideways instead of clipping.
-    const float binding_width = ImGui::GetFontSize() * 5 + button_width("Press") + button_width(remove_label) + style.ItemSpacing.x * 2;
+    const float binding_width = ImGui::GetFontSize() * 5 + button_width("Press") + compact_square_size() + style.ItemSpacing.x * 2;
     const float table_width = action_width + fallback_width + binding_width * 2 + style.CellPadding.x * 8;
     const float inner_width = ImGui::GetContentRegionAvail().x - style.ScrollbarSize < table_width ? table_width : 0.0f;
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_BordersInnerV |
@@ -315,7 +315,7 @@ namespace editor {
         for(const auto line_index : row.bindings[device_index(device)]) {
           const auto &line = lines[line_index];
           ImGui::PushID(static_cast<int>(line_index));
-          const float buttons = button_width("Press") + button_width(remove_label) + style.ItemSpacing.x * 2;
+          const float buttons = button_width("Press") + compact_square_size() + style.ItemSpacing.x * 2;
           ImGui::SetNextItemWidth(std::max(ImGui::GetFontSize() * 3, ImGui::GetContentRegionAvail().x - buttons));
           const bool unknown_name = line.kind == sdk::BindingLineKind::UnknownName;
           if(unknown_name) ImGui::PushStyleColor(ImGuiCol_Text, error_color);
@@ -340,7 +340,8 @@ namespace editor {
           if(line_button("Press")) start_capture({row.name, device, line_index});
           ImGui::SetItemTooltip("%s to use instead of %s.", keyboard ? "Press a key" : "Press a controller button", line.physical.c_str());
           ImGui::SameLine();
-          if(line_button(remove_label)) removed = line_index;
+          to_line_middle();
+          if(remove_button("##remove")) removed = line_index;
           ImGui::SetItemTooltip("Remove %s from %s.", line.physical.c_str(), row.name.c_str());
           ImGui::PopID();
         }
