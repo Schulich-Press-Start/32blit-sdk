@@ -717,7 +717,7 @@ namespace editor {
 
   void ScenePreview::save(const Project &project) {
     try {
-      if(pending_drafts()) throw std::runtime_error("Unapplied inspector edits: Apply or Discard edits in Entities / Prefabs before saving.");
+      if(pending_drafts()) throw std::runtime_error("An inspector edit was rejected: correct it or press Discard edits in Entities / Prefabs before saving.");
       const auto path = project.root() / fs::u8path(path_);
       const auto unchanged = [&] {
         std::string current;

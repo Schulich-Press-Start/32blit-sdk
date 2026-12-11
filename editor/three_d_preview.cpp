@@ -932,7 +932,7 @@ namespace editor {
         if(input_xyz("Rotation XYZ (degrees)",degrees)) {xyz_degrees_to_quaternion(degrees,value);draft.error.clear();}
         if(inspector.has_camera) {
           if(ImGui::Button("Align this saved camera to view")) {value=camera_transform(view.navigation.camera());draft.error.clear();}
-          ImGui::SetItemTooltip("Stages this entity's transform. Apply saves it; navigation never changes the saved camera.");
+          ImGui::SetItemTooltip("Saves this entity's transform from the view. Navigation alone never changes the saved camera.");
         }
       } else if constexpr(std::is_same_v<T,sdk::MeshRenderer3D>) {
         if(asset_combo("Mesh",context.mesh_choices,value.mesh,sizeof(value.mesh),false)) draft.error.clear();
@@ -1011,18 +1011,14 @@ namespace editor {
         }
         if(common) ImGui::TreePop();
       }
-      if(!attempted) {
-        const auto count=draft.changed_count();
-        ImGui::TextDisabled("%s · %zu changed fields",draft.pending()?"Unapplied":"Applied",count);
-        ImGui::BeginDisabled(!count);
-        if(ImGui::Button("Apply component")) {
-          attempted=true;
-          try {if(commit_three_d(index,type->name,draft.changes())) draft.applied();else draft.error=notice_;}
-          catch(const std::exception &error) {draft.error=error.what();}
-        }
-        ImGui::EndDisabled();
-        if(draft.pending() && ImGui::Button("Discard edits")) draft.discard();
+      // Edits commit as soon as no control is mid-edit (numbers on Enter or focus loss, choices on click), like the
+      // 2D inspector. A rejected edit keeps its error and is not retried until the user changes a value again.
+      if(!attempted && editable && draft.error.empty() && draft.changed_count() && !ImGui::IsAnyItemActive()) {
+        attempted=true;
+        try {if(commit_three_d(index,type->name,draft.changes())) draft.applied();else draft.error=notice_;}
+        catch(const std::exception &error) {draft.error=error.what();}
       }
+      if(!draft.error.empty() && ImGui::Button("Discard edits")) draft.discard();
       ImGui::EndDisabled();
       if(!draft.error.empty()) ImGui::TextWrapped("%s",draft.error.c_str());
     });
