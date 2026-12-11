@@ -30,6 +30,7 @@
 #endif
 #include <SDL_syswm.h>
 #include <shobjidl.h>
+#include <dwmapi.h>
 #endif
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -969,8 +970,6 @@ namespace editor {
               ImGui::TextDisabled("Restart the player after changing settings.");
               ImGui::EndMenu();
             }
-            if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-              ImGui::SetTooltip("Save All or discard unsaved edits, then stop/disconnect the game before changing rendering.\nSettings are saved to blit-project.json; reload/restart the player to apply them.");
 #ifndef __EMSCRIPTEN__
             ImGui::Separator();
             show_attach = ImGui::MenuItem("Attach to Running Game...", nullptr, false, can_start);
@@ -1566,6 +1565,16 @@ namespace editor {
 #endif
 
 #ifdef _WIN32
+    // Windows 11 rounds top-level window corners by default; the editor's panels run to the frame edge, so ask DWM
+    // for square corners. Older Windows ignores the attribute.
+    void square_window_corners(SDL_Window *window) {
+      SDL_SysWMinfo info{};
+      SDL_VERSION(&info.version);
+      if(!SDL_GetWindowWMInfo(window, &info) || info.subsystem != SDL_SYSWM_WINDOWS) return;
+      const DWM_WINDOW_CORNER_PREFERENCE corners = DWMWCP_DONOTROUND;
+      DwmSetWindowAttribute(info.info.win.window, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners));
+    }
+
     class EditorDpi {
     public:
       EditorDpi(SDL_Window *window, const Appearance &appearance) : appearance_(appearance) {
@@ -1863,6 +1872,7 @@ namespace editor {
     int event_loop(SDL_Window *window, SDL_Renderer *renderer, const char *address, const char *project) {
       Appearance appearance;
 #ifdef _WIN32
+      square_window_corners(window);
       EditorDpi dpi(window, appearance);
 #endif
       auto editor = std::make_unique<Editor>(address, project, renderer);
