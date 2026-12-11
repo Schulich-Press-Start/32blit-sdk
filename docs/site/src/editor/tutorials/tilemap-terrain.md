@@ -26,13 +26,13 @@ Copy `meadow.png` into the project's `assets` folder, then click **Refresh files
 
 1. In **Tilesets**, click **+**. The **Import Tileset PNG** dialog opens.
 2. In **Project PNG**, choose `assets/meadow.png`.
-3. Keep the suggested **Name**, `meadow`, and **Path**, `assets/tileset`. The editor adds `.tileset.json`.
-4. Set **Tile size (px)** to `16`. The width and height of the PNG must both be whole multiples of the tile size.
+3. Set **Tile size (px)** to `16`. The width and height of the PNG must both be whole multiples of the tile size.
+4. Keep the suggested **Name**, `meadow`, and **Path**, `assets/tileset`. The editor adds `.tileset.json`.
 5. Click **Import**.
 
 ![The Import Tileset PNG dialog with the meadow PNG and a tile size of 16](../../images/editor/tut-tilemap/import-tileset.png)
 
-The new tileset opens in its own tab. The left side shows the atlas, the right side shows the properties of the selected tile. Use the **Zoom** slider above the atlas to make the tiles bigger; at `4x` the whole atlas fits in a tall dock. Hover a tile to see its number, column and row.
+The new tileset opens in its own tab. The left side shows the atlas, the right side shows the properties of the selected tile. The atlas opens at a zoom that fills the dock. To see the whole atlas, set **Zoom** to `4x`: <kbd>Ctrl</kbd>+click the **Zoom** slider above the atlas, type `4` and press <kbd>Enter</kbd>, or hold <kbd>Ctrl</kbd> and turn the mouse wheel over the atlas. Hover a tile to see its number, column and row.
 
 ![The imported tileset: the atlas on the left, tile properties on the right](../../images/editor/tut-tilemap/tileset-opened.png)
 
@@ -163,8 +163,8 @@ Each terrain has a colour. It is for you, in the editor only: it marks the corne
 
 Each new terrain takes the next unused colour from a palette of light colours, so Grass, Dirt and Water already got `#5CE65C`, `#E8A050` and `#80EEFF`, the colours in the table below. To change a terrain's colour:
 
-1. Choose the terrain in **Tag color**. The fields below it, **Terrain name**, the colour swatch and **Representative tile**, now belong to that terrain.
-2. Click the colour swatch under **Terrain name**. A colour picker opens.
+1. Choose the terrain in **Tag color**. The fields below it, **Terrain name**, **Terrain color** and **Representative tile**, now belong to that terrain. The hex value is shown beside the colour swatch.
+2. Click the colour swatch under **Terrain color**. A colour picker opens beside it, with the terrain's name in its title.
 3. Click the hex box under the picker, select its text, type the colour and press <kbd>Enter</kbd>.
 4. Click **Apply**. **Cancel**, <kbd>Esc</kbd> or a click outside the picker keeps the old colour.
 
@@ -246,7 +246,7 @@ Move **Tilesets** back to the right-hand dock (its **+** > **Tilesets**), drag t
 2. Make sure **Paint: on** is shown in the viewport toolbar and **Pencil** is the tool.
 3. Open the brush dropdown (it reads **Tiles**), point at **Ground** and choose **Water**.
 
-![The brush dropdown: Tiles, Solid, Walkable, Inherit and the Ground terrain set with Grass, Dirt and Water](../../images/editor/tut-tilemap/brush-menu.png)
+![The brush dropdown: Tiles, Solid, Walkable, Inherit and the Ground terrain set with No terrain, Grass, Dirt and Water, each with its colour](../../images/editor/tut-tilemap/brush-menu.png)
 
 4. Drag across the middle of the map, row by row, to paint a pond about eight cells wide and six high. The dropdown now reads **Terrain**, with **Ground / Water** beside it.
 
