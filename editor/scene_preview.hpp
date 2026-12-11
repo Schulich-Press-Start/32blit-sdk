@@ -5,6 +5,7 @@
 #include "scene_metadata.hpp"
 #include "sprite_clips.hpp"
 #include "tile_preview.hpp"
+#include "vfx_playback.hpp"
 #include "tile_tools.hpp"
 #include "split_pane.hpp"
 #include "../libs/world/grid_route.hpp"
@@ -423,7 +424,56 @@ namespace editor {
                                                    bool scene_field, const char *value, const char *scene,
                                                    int scene_capacity, bool editable);
     std::map<std::string, DoorDestination, std::less<>> door_destinations_;
-    struct Marker { uint32_t object; float x, y; sdk::Sprite sprite{}; ImVec2 canvas_pos{}; bool sprite_drawn = false; };
+    // Placed ParticleEmitter2D/Vfx2D effects play in the 2D viewport like the runtime draws them. An effect file is
+    // loaded once with its own sprite pixels, and reloaded when it or a file it read changes (checked once a second).
+    struct EffectArt {
+      sdk::SpriteClips clips;
+      PngPixels pixels;
+      std::unique_ptr<blit::Surface> surface;
+      sdk::detail::VfxGrid grid{};
+      sdk::detail::VfxAnimations animations;
+    };
+    struct EffectAsset {
+      sdk::detail::VfxDescriptor effect;
+      std::map<std::string, EffectArt, std::less<>> arts;
+      std::vector<const EffectArt *> layer_art; // Null for disc layers.
+      std::vector<const sdk::detail::VfxAnimation *> clips;
+      std::vector<std::pair<std::string, DoorSourceStamp>> sources; // Every file the last load read.
+      std::string error;
+      double next_check = 0;
+      uint64_t generation = 0;
+    };
+    const EffectAsset &effect_asset(const std::filesystem::path &root, std::string_view path);
+    std::map<std::string, EffectAsset, std::less<>> effect_assets_;
+    // One player per placed effect component, kept with its reserved pools across scene edits. It restarts when its
+    // asset, recipe or seed changes, and finite effects loop on the shared viewport clock.
+    struct EffectPlayer {
+      uint32_t object = 0;
+      bool vfx = false;
+      std::string asset;
+      const EffectAsset *bound = nullptr;
+      uint64_t generation = 0;
+      uint32_t seed = 1;
+      double start = 0;
+      uint64_t frame = UINT64_MAX; // Effect frame of the last seek.
+      blit::Vec2 origin;
+      bool particles_in_view = false; // At the last seek, a sprite layer or particle lay in the view.
+      VfxPlayback playback;
+    };
+    // Zoomed in, consecutive effects draw at world resolution into this scratch, exactly like the runtime, and the
+    // touched rectangle is scaled into the composite: far fewer blended pixels than drawing each one magnified.
+    std::vector<uint8_t> effect_pixels_;
+    std::unique_ptr<blit::Surface> effect_surface_;
+    blit::Rect effect_dirty_{};
+    std::vector<EffectPlayer> effect_players_;
+    double effect_clock_ = 0, effect_wall_ = -1; // Viewport clock in ms, and the ImGui time it last advanced.
+    int effects_frame_ = -2; // Last frame that showed a playing effect, for animating().
+    bool play_effects_ = true;
+    struct Marker {
+      uint32_t object; float x, y; sdk::Sprite sprite{}; ImVec2 canvas_pos{}; bool sprite_drawn = false;
+      sdk::ParticleEmitter2D emitter{}; sdk::Vfx2D vfx{};
+      uint32_t effect_player[2] = {UINT32_MAX, UINT32_MAX}; // effect_players_ for the emitter, then the Vfx2D.
+    };
     std::vector<Marker> markers_;
     struct WorldDraw {
       int32_t order;
@@ -434,6 +484,8 @@ namespace editor {
       blit::Surface *surface=nullptr;
       blit::Rect source{};
       bool flip=false;
+      const EffectPlayer *effect=nullptr;
+      uint8_t part=0; // Within one entity: sprite, then particle emitter, then Vfx2D, like the runtime.
     };
     std::vector<WorldDraw> world_draw_;
     uint32_t selected_ = sdk::scene_end, dragging_ = sdk::scene_end;

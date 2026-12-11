@@ -15,12 +15,26 @@ namespace sdk::detail {
   inline constexpr unsigned vfx_layer_limit = 64, vfx_cue_limit = 256;
   inline constexpr int vfx_text_limit = 256 * 1024;
 
+  /// Particle layers only: each particle also draws copies of itself trailing back along its velocity, one per
+  /// whole pixel of `speed * ms / 1000` (at most `max_length`), fading from the particle's alpha to
+  /// `tail_alpha / 255` of it at the far end. Off while `ms` is 0.
+  struct VfxStreak { unsigned ms = 0, max_length = 0, tail_alpha = 255; };
+
+  /// Particle layers without a sprite draw each particle as up to four filled circles, in order: radius
+  /// `int(size * scale)` pixels (0 is a single pixel) in the particle's colour, its alpha scaled by `alpha / 255`.
+  struct VfxDisc { float scale = 1; unsigned alpha = 255; };
+  inline constexpr unsigned vfx_disc_limit = 4;
+
   struct VfxLayer {
     std::string sprite, clip;
     unsigned cell = 0, start_ms = 0, clip_offset_ms = 0;
     int x = 0, y = 0;
     std::optional<blit::ParticleConfig> particles;
     uint32_t seed = 1;
+    VfxStreak streak;
+    /// Nonzero for a disc layer, which has particles and no sprite, clip or cell.
+    unsigned disc_count = 0;
+    VfxDisc discs[vfx_disc_limit];
   };
 
   struct VfxCue { unsigned at_ms; std::string cue; };
@@ -84,17 +98,36 @@ namespace sdk::detail {
         try {
           if(!entry.is_object()) throw std::runtime_error("Expected a sprite layer object.");
           VfxLayer layer;
-          layer.sprite = text(entry, "sprite");
-          if(!vfx_relative_path(layer.sprite) || vfx_has_suffix(layer.sprite, ".sprite.json"))
-            throw std::runtime_error("Choose a project-relative sprite stem without .sprite.json.");
-          if(entry.contains("clip") == entry.contains("cell")) throw std::runtime_error("Choose either 'clip' or 'cell'.");
-          if(entry.contains("clip")) {
-            layer.clip = text(entry, "clip");
-            if(layer.clip.empty() || layer.clip.find('\0') != layer.clip.npos) throw std::runtime_error("Choose a named sprite clip.");
-            layer.clip_offset_ms = number(entry, "clip_offset_ms", 0, vfx_duration_limit, true);
+          if(const auto discs = entry.find("discs"); discs != entry.end()) {
+            if(entry.contains("sprite") || entry.contains("clip") || entry.contains("cell") || entry.contains("clip_offset_ms"))
+              throw std::runtime_error("A disc layer has no sprite, clip or cell.");
+            if(!entry.contains("particles")) throw std::runtime_error("Only a particle layer can draw discs.");
+            if(!discs->is_array() || discs->empty() || discs->size() > vfx_disc_limit) throw std::runtime_error("Expected one to four discs.");
+            for(const auto &value : *discs) {
+              if(!value.is_object()) throw std::runtime_error("Expected a disc object.");
+              for(auto it = value.begin(); it != value.end(); ++it)
+                if(it.key() != "scale" && it.key() != "alpha") throw std::runtime_error("Unknown disc field '" + it.key() + "'.");
+              auto &disc = layer.discs[layer.disc_count++];
+              if(const auto scale = value.find("scale"); scale != value.end()) {
+                if(!scale->is_number() || !(scale->get<double>() >= 0 && scale->get<double>() <= 1024))
+                  throw std::runtime_error("Expected a disc scale from 0 to 1024.");
+                disc.scale = scale->get<float>();
+              }
+              if(value.contains("alpha")) disc.alpha = number(value, "alpha", 0, 255);
+            }
           } else {
-            layer.cell = number(entry, "cell", 0, vfx_cell_limit);
-            if(entry.contains("clip_offset_ms")) throw std::runtime_error("Only a clip can have a clip offset.");
+            layer.sprite = text(entry, "sprite");
+            if(!vfx_relative_path(layer.sprite) || vfx_has_suffix(layer.sprite, ".sprite.json"))
+              throw std::runtime_error("Choose a project-relative sprite stem without .sprite.json.");
+            if(entry.contains("clip") == entry.contains("cell")) throw std::runtime_error("Choose either 'clip' or 'cell'.");
+            if(entry.contains("clip")) {
+              layer.clip = text(entry, "clip");
+              if(layer.clip.empty() || layer.clip.find('\0') != layer.clip.npos) throw std::runtime_error("Choose a named sprite clip.");
+              layer.clip_offset_ms = number(entry, "clip_offset_ms", 0, vfx_duration_limit, true);
+            } else {
+              layer.cell = number(entry, "cell", 0, vfx_cell_limit);
+              if(entry.contains("clip_offset_ms")) throw std::runtime_error("Only a clip can have a clip offset.");
+            }
           }
           layer.start_ms = number(entry, "start_ms", 0, static_cast<int>(effect.duration_ms) - 1, true);
           layer.x = number(entry, "x", -vfx_position_limit, vfx_position_limit, true);
@@ -109,6 +142,16 @@ namespace sdk::detail {
               layer.seed = seed->get<uint32_t>();
             }
           } else if(entry.contains("seed")) throw std::runtime_error("Only a particle layer can have a seed.");
+          if(const auto streak = entry.find("streak"); streak != entry.end()) {
+            if(!layer.particles) throw std::runtime_error("Only a particle layer can have a streak.");
+            if(!streak->is_object()) throw std::runtime_error("Expected a streak object.");
+            for(auto it = streak->begin(); it != streak->end(); ++it)
+              if(it.key() != "ms" && it.key() != "max_length" && it.key() != "tail_alpha")
+                throw std::runtime_error("Unknown streak field '" + it.key() + "'.");
+            layer.streak.ms = number(*streak, "ms", 1, 1000);
+            layer.streak.max_length = number(*streak, "max_length", 1, 64);
+            if(streak->contains("tail_alpha")) layer.streak.tail_alpha = number(*streak, "tail_alpha", 0, 255);
+          }
           effect.layers.push_back(std::move(layer));
         } catch(const std::exception &error) {
           throw std::runtime_error("Layer " + std::to_string(effect.layers.size() + 1) + ": " + error.what());
@@ -142,16 +185,24 @@ namespace sdk::detail {
     using Json = nlohmann::json;
     Json layers = Json::array(), cues = Json::array();
     for(const auto &layer : effect.layers) {
-      Json value = {{"sprite", layer.sprite}, {"x", layer.x}, {"y", layer.y}, {"start_ms", layer.start_ms}};
-      if(layer.clip.empty()) value["cell"] = layer.cell;
-      else {
-        value["clip"] = layer.clip;
-        if(layer.clip_offset_ms) value["clip_offset_ms"] = layer.clip_offset_ms;
+      Json value = {{"x", layer.x}, {"y", layer.y}, {"start_ms", layer.start_ms}};
+      if(layer.disc_count) {
+        auto &discs = value["discs"] = Json::array();
+        for(unsigned i = 0; i < layer.disc_count; ++i) discs.push_back({{"scale", layer.discs[i].scale}, {"alpha", layer.discs[i].alpha}});
+      } else {
+        value["sprite"] = layer.sprite;
+        if(layer.clip.empty()) value["cell"] = layer.cell;
+        else {
+          value["clip"] = layer.clip;
+          if(layer.clip_offset_ms) value["clip_offset_ms"] = layer.clip_offset_ms;
+        }
       }
       if(layer.particles) {
         value["particles"] = write_particle_config(*layer.particles);
         value["seed"] = layer.seed;
       }
+      if(layer.particles && layer.streak.ms)
+        value["streak"] = {{"ms", layer.streak.ms}, {"max_length", layer.streak.max_length}, {"tail_alpha", layer.streak.tail_alpha}};
       layers.push_back(std::move(value));
     }
     for(const auto &[at_ms, cue] : effect.cues) cues.push_back({{"at_ms", at_ms}, {"cue", cue}});

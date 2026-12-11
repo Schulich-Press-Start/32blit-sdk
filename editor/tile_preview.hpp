@@ -56,6 +56,9 @@ namespace editor {
     /// @param zoom Scale.
     /// @param flip Mirror horizontally.
     void composite_sprite(blit::Surface &image,blit::Rect source,ImVec2 position,float zoom,bool flip);
+    /// @brief The composite being re-rendered, for drawing other 2D content between layers and sprites.
+    /// @return The surface in viewport pixels, or null when this frame reuses the last composite.
+    blit::Surface *composite_target() {return recomposite_?composite_surface_.get():nullptr;}
     /// @brief Draws the composite into the viewport and remembers what it shows.
     /// @param draw Target draw list.
     /// @param top Top-left screen corner.

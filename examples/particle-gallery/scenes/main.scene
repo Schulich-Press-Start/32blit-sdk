@@ -1,0 +1,21 @@
+scene 1 ParticleGallery
+entity ground
+  Transform2D x=0 y=239
+  Sprite asset=assets/sprite/ground layer=1
+entity raised_block
+  Transform2D x=291 y=210
+  Sprite asset=assets/sprite/raised-block layer=1
+entity sparks
+  Transform2D x=160 y=140
+  ParticleEmitter2D asset=assets/vfx/sparks.vfx.json seed=1
+entity smoke
+  Transform2D x=50 y=240
+  ParticleEmitter2D asset=assets/vfx/smoke.vfx.json seed=1
+entity bouncing_rain
+  Transform2D x=270 y=-4
+  ParticleEmitter2D asset=assets/vfx/bouncing-rain.vfx.json seed=1
+entity basic_rain
+  Transform2D x=160 y=0
+  ParticleEmitter2D asset=assets/vfx/basic-rain.vfx.json seed=1
+entity labels
+  ScreenUi asset=assets/ui/labels.ui.json interactive=false

@@ -385,7 +385,9 @@ namespace editor {
   TilePreview &ScenePreview::tiles() { return map_->tiles; }
   const TilePreview &ScenePreview::tiles() const { return map_->tiles; }
   bool ScenePreview::paint_mode() const { return !three_d() && tiles().map() && map_->paint; }
-  bool ScenePreview::animating() const { return !three_d() && tiles().map() && !tiles().animations().empty(); }
+  bool ScenePreview::animating() const {
+    return !three_d() && ((tiles().map() && !tiles().animations().empty()) || effects_frame_ >= ImGui::GetFrameCount() - 1);
+  }
   bool ScenePreview::dirty(bool map) const {
     return map ? map_->native.dirty() || map_->sidecar.dirty() : revision_ != saved_revision_ || pending_drafts();
   }
@@ -671,6 +673,9 @@ namespace editor {
     for(auto &entry : sprite_previews_) maps_.retire_image(std::move(entry.second.image));
     sprite_previews_.clear();
     door_destinations_.clear();
+    // A reloaded scene restarts its effects and rereads their files.
+    effect_players_.clear();
+    effect_assets_.clear();
     selected_ = dragging_ = sdk::scene_end;
     add_component_type_ = UINT16_MAX;
     try {
@@ -1455,6 +1460,75 @@ namespace editor {
     return preview;
   }
 
+  const ScenePreview::EffectAsset &ScenePreview::effect_asset(const fs::path &root, std::string_view path) {
+    const auto now = ImGui::GetTime();
+    const auto found = effect_assets_.find(path);
+    const bool first = found == effect_assets_.end();
+    auto &asset = first ? effect_assets_[std::string(path)] : found->second;
+    if(!first && now < asset.next_check) return asset;
+    asset.next_check = now + 1.0;
+    const auto stamp = [&](std::string_view name) {
+      DoorSourceStamp source;
+      try { source.file = scene_path(root, name); }
+      catch(const std::system_error &) {} // An authored byte string need not be a valid filesystem path.
+      catch(const std::range_error &) {}
+      if(!source.file.empty()) {
+        std::error_code error;
+        source.modified = fs::last_write_time(source.file, error);
+        if(!error) source.size = fs::file_size(source.file, error);
+      }
+      return source;
+    };
+    // Every file the last load read, including one that failed, so repairing it reloads too.
+    if(!first && std::all_of(asset.sources.begin(), asset.sources.end(), [&](const auto &source) {
+      return stamp(source.first) == source.second;
+    })) return asset;
+    ++asset.generation;
+    asset.error.clear();
+    asset.layer_art.clear();
+    asset.clips.clear();
+    asset.arts.clear();
+    asset.sources.clear();
+    const auto read = [&](const std::string &name, auto &bytes, size_t limit) {
+      asset.sources.emplace_back(name, stamp(name));
+      const auto &file = asset.sources.back().second.file;
+      if(file.empty() || !read_file_limited(file, limit, bytes)) throw std::runtime_error("Missing or unreadable " + name + ".");
+    };
+    try {
+      std::string text;
+      read(std::string(path), text, sdk::detail::vfx_text_limit);
+      asset.effect = sdk::detail::read_vfx_descriptor(nlohmann::json::parse(text));
+      for(const auto &layer : asset.effect.layers) {
+        if(layer.disc_count) {
+          asset.layer_art.push_back(nullptr);
+          asset.clips.push_back(nullptr);
+          continue;
+        }
+        const auto [entry, inserted] = asset.arts.try_emplace(layer.sprite);
+        auto &art = entry->second;
+        if(inserted) {
+          const auto descriptor = layer.sprite + ".sprite.json";
+          std::string sprite_text;
+          read(descriptor, sprite_text, scene_file_limit);
+          if(const char *error = sdk::read_sprite_clips(nlohmann::json::parse(sprite_text), art.clips)) throw std::runtime_error(descriptor + ": " + error);
+          std::vector<uint8_t> bytes;
+          read(art.clips.image, bytes, 16 * 1024 * 1024);
+          if(const auto error = art.pixels.decode(bytes); !error.empty()) throw std::runtime_error(art.clips.image + ": " + error);
+          art.surface = std::make_unique<blit::Surface>(art.pixels.pixels.get(), blit::PixelFormat::RGBA, blit::Size(art.pixels.width, art.pixels.height));
+          art.grid = sdk::detail::make_vfx_grid(art.clips, unsigned(art.pixels.width), unsigned(art.pixels.height));
+        }
+        asset.layer_art.push_back(&art);
+        asset.clips.push_back(sdk::detail::vfx_clip(layer, art.clips, art.grid, art.animations));
+      }
+    } catch(const std::exception &failure) {
+      asset.error = std::string(path) + ": " + failure.what();
+      asset.layer_art.clear();
+      asset.clips.clear();
+      asset.arts.clear();
+    }
+    return asset;
+  }
+
   const ScenePreview::DoorDestination &ScenePreview::door_destination(const fs::path &root, std::string_view path, bool refresh) {
     const auto now = ImGui::GetTime();
     const auto found = door_destinations_.find(path);
@@ -1682,6 +1756,8 @@ namespace editor {
         if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
           ImGui::SetTooltip("Trace from 'spawn' to 'goal' using the saved 'path' tile property on all layers.\nUses the current scene and tile edits without saving.");
         ImGui::Checkbox("Snap", &snap_);
+        ImGui::Checkbox("Play effects", &play_effects_);
+        ImGui::SetItemTooltip("Play the scene's particle emitters and VFX in the viewport, looping finite effects. View only.");
         ImGui::TextUnformatted("Grid px");ImGui::SameLine();
         numeric_edit<int>("##Grid px",sdk::FieldType::Int32,grid_size_,grid_size_,ImGui::GetFontSize()*5,1.0f,1,512);
         ImGui::SetItemTooltip("Entity grid and snapping in world pixels. In Paint mode the grid follows the tileset.");

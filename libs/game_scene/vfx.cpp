@@ -55,6 +55,10 @@ namespace sdk {
       effect = read_vfx_descriptor(*assets->json(path, vfx_text_limit));
       layers.reserve(effect.layers.size());
       for(const auto &layer : effect.layers) {
+        if(layer.disc_count) {
+          layers.push_back({nullptr, nullptr});
+          continue;
+        }
         try {
           auto &art = sprite(layer.sprite);
           layers.push_back({&art, vfx_clip(layer, art.sprite->clips, art.grid, art.animations)});
@@ -301,6 +305,12 @@ namespace sdk {
       const auto &layer = asset.effect.layers[i];
       if(elapsed < layer.start_ms) continue;
       const auto &resolved = asset.layers[i];
+      if(layer.disc_count) {
+        for_each_vfx_particle(layer, player_->emitters[i], nullptr, [&](const blit::Particle &particle, unsigned) {
+          draw_particle_discs(target, layer, particle, blit::Vec2(float(view_origin.x), float(view_origin.y)));
+        });
+        continue;
+      }
       const auto &grid = resolved.art->grid;
       auto &surface = resolved.art->sprite->image->surface;
       if(layer.particles) {

@@ -13,6 +13,52 @@ namespace blit {
   /// @brief Where particles spawn around the origin: the point itself, a disc of `radius`, or a box of `half_extents`.
   enum class ParticleShape { Point, Circle, Rectangle };
 
+  /// @brief A colour reached at fraction `at` of each particle's life, between ParticleConfig::color (at 0)
+  /// and ParticleConfig::end_color (at 1).
+  struct ParticleColorStop {
+    /// @brief Life fraction, strictly between 0 and 1 and greater than the previous stop's.
+    float at = 0.5f;
+    /// @brief Straight RGBA reached at `at`.
+    ParticleColor color;
+  };
+
+  /// @brief Periodic force `amplitude * sin(2π (t + phase_ms) / period_ms)`, where t is emitter time since start().
+  /// It is shared by every live particle (a gust), unlike gravity it changes over time. Off while period_ms is 0.
+  struct ParticleWind {
+    /// @brief Peak acceleration in pixels / second squared.
+    Vec2 amplitude{};
+    /// @brief Length of one cycle in milliseconds, 1 to 60000; 0 turns the wind off.
+    uint32_t period_ms = 0;
+    /// @brief Emitter time added before taking the sine, 0 to period_ms.
+    uint32_t phase_ms = 0;
+  };
+
+  /// @brief A raised section of ParticleGround: x in [left, right) has its surface at `top`.
+  /// Coordinates are relative to the origin each particle was born at.
+  struct ParticleGroundBlock { float left = 0, right = 0, top = 0; };
+
+  /// @brief A floor particles bounce on, at `y` pixels below the origin each particle was born at (y grows down),
+  /// optionally raised by up to four blocks. A contact reverses and scales vertical speed by `restitution`
+  /// and sets horizontal speed to `slide * speed + splash`; both are sampled per contact.
+  /// A rebound slower than 1 px/s under downward gravity rests on the surface: it keeps `slide` of its
+  /// horizontal speed, slides with gravity, drag and wind along the surface, and falls again off a block edge.
+  struct ParticleGround {
+    /// @brief Collide with the ground at all; off by default.
+    bool enabled = false;
+    /// @brief Surface height below the birth origin in pixels.
+    float y = 0;
+    /// @brief Fraction of downward speed returned upward at each contact, each 0 to 1.
+    ParticleRange restitution{0, 0};
+    /// @brief Fraction of horizontal speed kept at each contact, 0 to 1.
+    float slide = 1;
+    /// @brief Horizontal speed in px/s added at each bounce (not when coming to rest).
+    ParticleRange splash{0, 0};
+    /// @brief Number of entries of `blocks` in use, 0 to 4.
+    uint32_t block_count = 0;
+    /// @brief Raised sections; where several overlap the highest surface wins.
+    ParticleGroundBlock blocks[4];
+  };
+
   /// @brief Pixel/second/radian units. The immutable recipe is copied at prepare time.
   /// The emission rate is kept to the nearest 0.001 per second.
   struct ParticleConfig {
@@ -22,12 +68,24 @@ namespace blit {
     Vec2 half_extents{};
     float rate = 0;
     ParticleRange lifetime_ms{500, 1000}, speed{0, 0}, direction{0, 6.28318530718f};
+    /// @brief Extra initial velocity in px/s, sampled per axis from a box and added to the speed/direction
+    /// velocity. Both default to [0, 0] (off).
+    ParticleRange velocity_x{0, 0}, velocity_y{0, 0};
     Vec2 gravity{};
     float drag = 0;
     ParticleRange size{1, 1};
     float end_size = 1;
     ParticleRange rotation{0, 0}, angular_velocity{0, 0};
     ParticleColor color, end_color;
+    /// @brief Number of entries of `color_stops` in use, 0 to 4. With none, colour blends straight from
+    /// `color` to `end_color`; otherwise it blends linearly through each stop in turn.
+    uint32_t color_stop_count = 0;
+    /// @brief Intermediate colours over life, in increasing `at` order.
+    ParticleColorStop color_stops[4];
+    /// @brief Periodic wind force; off by default.
+    ParticleWind wind;
+    /// @brief Floor to bounce on; off by default.
+    ParticleGround ground;
   };
 
   /// @brief Validates native recipes too; descriptors do not bypass runtime validation.
@@ -35,7 +93,7 @@ namespace blit {
   /// @return true when every field is finite and within its limit.
   bool valid_particle_config(const ParticleConfig &config);
 
-  /// @brief One live particle, recomputed from its birth state on every update.
+  /// @brief One live particle, recomputed from its birth state (or its latest ground contact) on every update.
   struct Particle {
     Vec2 pos, vel;
     float age_ms = 0, lifetime_ms = 0, size = 1, rotation = 0;
@@ -43,11 +101,16 @@ namespace blit {
 
   private:
     friend class ParticleEmitter;
+    // Motion restarts analytically from these at each ground contact (segment_us after birth).
     Vec2 initial_pos, initial_vel;
     float initial_size = 1, initial_rotation = 0, spin = 0;
     // Emitter time in microseconds: whole numbers keep birth and expiry exact without double maths.
     uint64_t born_us = 0;
-    uint32_t lifetime_us = 0;
+    uint32_t lifetime_us = 0, segment_us = 0;
+    // Ground only: per-particle random stream for contacts, so outcomes do not depend on update order.
+    uint32_t contact_random = 0;
+    Vec2 ground_origin;
+    bool resting = false;
   };
 
   /// @brief Bounded 2D simulation. No callbacks, virtual particles, or playback allocations.
@@ -101,12 +164,17 @@ namespace blit {
     uint64_t elapsed_ms() const { return elapsed_us_ / 1000; }
 
   private:
+    struct Motion { Vec2 pos, vel; };
     float random();
     float sample(ParticleRange range);
     uint64_t birth_us(uint64_t index) const;
     void spawn(uint64_t born_us);
     void expire(uint64_t now_us);
     void evaluate(Particle &particle, uint64_t now_us) const;
+    Motion motion(Vec2 pos, Vec2 vel, uint64_t from_us, uint64_t to_us) const;
+    float surface(const Particle &particle, float x) const;
+    void move_on_ground(Particle &particle, uint64_t now_us) const;
+    ParticleColor color_at(float t) const;
     ParticleConfig config_;
     std::vector<Particle> pool_;
     Vec2 origin_;

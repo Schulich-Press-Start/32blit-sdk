@@ -386,6 +386,308 @@ namespace {
       }
     }
   }
+
+  ParticleConfig dropped(float ground_y) {
+    auto c = one();
+    c.lifetime_ms = {5000, 5000}; c.speed = {0, 0}; c.gravity = Vec2(0, 100);
+    c.ground.enabled = true; c.ground.y = ground_y;
+    return c;
+  }
+
+  // Falls 50 px in 1 s to 100 px/s; restitution 0.5 rebounds at 50 px/s to a 12.5 px peak 0.5 s later,
+  // then 25 px/s to a 3.125 px peak at 2.25 s. The ground is relative to the birth origin.
+  void ground_bounce_height_time_and_update_independence() {
+    auto c = dropped(50); c.ground.restitution = {.5f, .5f};
+    ParticleEmitter coarse, fine;
+    CHECK(coarse.prepare(c) && fine.prepare(c));
+    const auto before = allocations;
+    coarse.start(0, Vec2(3, 4)); fine.start(0, Vec2(3, 4));
+    coarse.update(1500);
+    CHECK(near(coarse.particles()[0].pos.y, 41.5f, .01f) && near(coarse.particles()[0].vel.y, 0, .01f));
+    CHECK(coarse.particles()[0].pos.x == 3);
+    coarse.update(2250);
+    CHECK(near(coarse.particles()[0].pos.y, 54 - 3.125f, .01f));
+    for(uint32_t time = 10; time <= 2250; time += 10) fine.update(time);
+    CHECK(fine.particles()[0].pos.y == coarse.particles()[0].pos.y && fine.particles()[0].vel.y == coarse.particles()[0].vel.y);
+    CHECK(allocations == before);
+  }
+
+  // Restitution 0 rests on a block, slides off its edge at x = 10 (t = 1 s) and lands on the lower ground.
+  void ground_rest_slide_and_block_edge() {
+    auto c = dropped(50); c.speed = {10, 10}; c.direction = {0, 0};
+    c.ground.block_count = 1; c.ground.blocks[0] = {-100, 10, 20};
+    ParticleEmitter emitter; CHECK(emitter.prepare(c)); emitter.start(0);
+    emitter.update(900);
+    CHECK(emitter.particles()[0].pos.y == 20 && near(emitter.particles()[0].pos.x, 9, .001f));
+    CHECK(emitter.particles()[0].vel.y == 0);
+    emitter.update(1200);
+    CHECK(near(emitter.particles()[0].pos.x, 12, .001f) && near(emitter.particles()[0].pos.y, 22, .01f));
+    emitter.update(3000);
+    CHECK(emitter.particles()[0].pos.y == 50 && near(emitter.particles()[0].pos.x, 30, .01f));
+    // Slide 0 stops a landing particle where it lands.
+    c.ground.slide = 0; CHECK(emitter.prepare(c)); emitter.start(0);
+    emitter.update(3000);
+    CHECK(emitter.particles()[0].pos.y == 20 && near(emitter.particles()[0].pos.x, 6.3246f, .01f));
+  }
+
+  // Random restitution and splash come from each particle's own stream: the same seed repeats them
+  // however updates are split (for trajectories crossing the surface once per segment), and a different
+  // seed changes them. A side entry into a raised block can be missed by a long update, so with blocks
+  // only the same update sequence is promised to repeat.
+  void ground_jitter_is_seeded_and_update_independent() {
+    auto c = dropped(30); c.capacity = 64; c.burst = 0; c.rate = 40;
+    c.shape = ParticleShape::Rectangle; c.half_extents = Vec2(20, 0); c.speed = {80, 120}; c.direction = {1.5f, 1.6f};
+    c.ground.restitution = {0, .4f}; c.ground.slide = 0; c.ground.splash = {-15, 15};
+    const auto run = [](ParticleEmitter &emitter, const ParticleConfig &config, uint32_t seed, uint32_t step) {
+      CHECK(emitter.prepare(config));
+      emitter.start(0, Vec2(), seed);
+      for(uint32_t time = step; time < 2500; time += step) emitter.update(time);
+      emitter.update(2500);
+    };
+    const auto same = [](const ParticleEmitter &a, const ParticleEmitter &b) {
+      if(a.active_count() != b.active_count()) return false;
+      for(size_t i = 0; i < a.active_count(); ++i)
+        if(a.particles()[i].pos.x != b.particles()[i].pos.x || a.particles()[i].pos.y != b.particles()[i].pos.y) return false;
+      return true;
+    };
+    ParticleEmitter coarse, fine, other;
+    run(coarse, c, 9, 1000); run(fine, c, 9, 7); run(other, c, 10, 1000);
+    CHECK(coarse.active_count() == 64 && same(coarse, fine) && !same(coarse, other));
+    for(size_t i = 0; i < coarse.active_count(); ++i) CHECK(coarse.particles()[i].pos.y <= 30);
+    c.ground.block_count = 1; c.ground.blocks[0] = {0, 10, 20};
+    run(coarse, c, 9, 7); run(fine, c, 9, 7);
+    CHECK(same(coarse, fine));
+  }
+
+  // a = 10 sin(2 pi t): v = 10 / (2 pi) (1 - cos 2 pi t), x = 10 / (2 pi) (t - sin(2 pi t) / (2 pi)).
+  void wind_displacement_phase_and_drag() {
+    auto c = one(); c.speed = {0, 0}; c.lifetime_ms = {3000, 3000};
+    c.wind.amplitude = Vec2(10, 0); c.wind.period_ms = 1000;
+    ParticleEmitter emitter; CHECK(emitter.prepare(c)); emitter.start(500, Vec2(1, 2));
+    const float tau = 6.28318530718f;
+    emitter.update(1000);
+    CHECK(near(emitter.particles()[0].vel.x, 10 / tau * 2, .001f) && near(emitter.particles()[0].pos.x, 1 + 10 / tau * .5f, .001f));
+    emitter.update(1500);
+    CHECK(near(emitter.particles()[0].vel.x, 0, .001f) && near(emitter.particles()[0].pos.x, 1 + 10 / tau, .001f));
+    CHECK(emitter.particles()[0].pos.y == 2);
+    // A quarter-period phase makes it a cosine.
+    c.wind.phase_ms = 250; CHECK(emitter.prepare(c)); emitter.start(0); emitter.update(250);
+    CHECK(near(emitter.particles()[0].vel.x, 10 / tau, .001f));
+    // With drag, against a fine numerical integration of v' = -k v + a(t).
+    c.wind.phase_ms = 100; c.drag = .8f; c.speed = {5, 5}; c.direction = {0, 0}; c.gravity = Vec2(0, 3);
+    CHECK(emitter.prepare(c)); emitter.start(0); emitter.update(1700);
+    double x = 0, v = 5;
+    for(int step = 0; step < 1700000; ++step) {
+      const double t = (step + .5) * 1e-6, a = 10 * std::sin(6.283185307179586 * (t + .1));
+      const double dv = (a - .8 * (v + .5e-6 * (a - .8 * v))) * 1e-6;
+      x += (v + dv / 2) * 1e-6; v += dv;
+    }
+    CHECK(near(emitter.particles()[0].pos.x, float(x), .001f) && near(emitter.particles()[0].vel.x, float(v), .001f));
+    auto bad = c; bad.wind.period_ms = 60001; CHECK(!valid_particle_config(bad));
+    bad = c; bad.wind.phase_ms = 1001; CHECK(!valid_particle_config(bad));
+  }
+
+  // The box is added per axis to the speed/direction velocity, filling it uniformly.
+  void velocity_box_bounds() {
+    auto c = one(); c.capacity = c.burst = 256; c.speed = {0, 0};
+    c.velocity_x = {-20, 20}; c.velocity_y = {-70, 10};
+    ParticleEmitter emitter; CHECK(emitter.prepare(c)); emitter.start(0);
+    float low_x = 0, high_x = 0, low_y = 0, high_y = 0;
+    for(size_t i = 0; i < emitter.active_count(); ++i) {
+      const auto v = emitter.particles()[i].vel;
+      CHECK(v.x >= -20 && v.x <= 20 && v.y >= -70 && v.y <= 10);
+      low_x = std::min(low_x, v.x); high_x = std::max(high_x, v.x); low_y = std::min(low_y, v.y); high_y = std::max(high_y, v.y);
+    }
+    CHECK(low_x < -18 && high_x > 18 && low_y < -67 && high_y > 7);
+    c.speed = {10, 10}; c.direction = {0, 0}; c.velocity_x = {5, 5}; c.velocity_y = {0, 0};
+    CHECK(emitter.prepare(c)); emitter.start(0);
+    CHECK(emitter.particles()[0].vel.x == 15);
+    auto bad = c; bad.velocity_y = {1, 0}; CHECK(!valid_particle_config(bad));
+  }
+
+  void color_ramp_sampling_and_validation() {
+    auto c = one(); c.speed = {0, 0};
+    c.color = {255, 255, 255, 255}; c.end_color = {0, 0, 0, 0};
+    c.color_stop_count = 2; c.color_stops[0] = {.25f, {255, 0, 0, 255}}; c.color_stops[1] = {.5f, {0, 0, 255, 255}};
+    ParticleEmitter emitter; CHECK(emitter.prepare(c)); emitter.start(0);
+    const auto at = [&](uint32_t time) { emitter.update(time); return emitter.particles()[0].color; };
+    auto color = at(125); CHECK(color.r == 255 && color.g == 128 && color.b == 128 && color.a == 255);
+    color = at(250); CHECK(color.r == 255 && color.g == 0 && color.b == 0);
+    color = at(375); CHECK(color.r == 128 && color.g == 0 && color.b == 128);
+    color = at(750); CHECK(color.r == 0 && color.b == 128 && color.a == 128);
+    auto bad = c; bad.color_stops[1].at = .25f; CHECK(!valid_particle_config(bad));
+    bad = c; bad.color_stops[0].at = 0; CHECK(!valid_particle_config(bad));
+    bad = c; bad.color_stops[1].at = 1; CHECK(!valid_particle_config(bad));
+    bad = c; bad.color_stop_count = 5; CHECK(!valid_particle_config(bad));
+    bad = c; bad.ground.restitution = {0, 1.5f}; CHECK(!valid_particle_config(bad));
+    bad = c; bad.ground.block_count = 1; bad.ground.blocks[0] = {5, 4, 0}; CHECK(!valid_particle_config(bad));
+  }
+
+  void new_fields_round_trip_and_reject_misspellings() {
+    auto c = dropped(240); c.ground.restitution = {0, .1f}; c.ground.slide = 0; c.ground.splash = {-15, 15};
+    c.ground.block_count = 1; c.ground.blocks[0] = {20, 46, 210};
+    c.wind.amplitude = Vec2(3, 0); c.wind.period_ms = 6283; c.wind.phase_ms = 10;
+    c.color_stop_count = 1; c.color_stops[0] = {.5f, {1, 2, 3, 4}};
+    c.velocity_x = {-20, 20}; c.velocity_y = {-70, 10};
+    const auto json = write_particle_config(c);
+    const auto read = read_particle_config(json);
+    CHECK(read.ground.enabled && read.ground.block_count == 1 && read.ground.blocks[0].right == 46);
+    CHECK(read.wind.period_ms == 6283 && read.color_stop_count == 1 && read.color_stops[0].color.b == 3);
+    CHECK(read.velocity_x.min == -20 && read.velocity_y.max == 10);
+    CHECK(write_particle_config(read) == json);
+    // Unused operations are not written, so older recipes keep their exact text.
+    const auto plain = write_particle_config(one());
+    CHECK(!plain.contains("ground") && !plain.contains("wind") && !plain.contains("color_stops"));
+    CHECK(!read_particle_config(plain).ground.enabled);
+    rejects([&] { read_particle_config(Json{{"ground", {{"bounce", 1}}}}); });
+    rejects([&] { read_particle_config(Json{{"wind", {{"period_ms", 1.5}}}}); });
+    rejects([&] { read_particle_config(Json{{"color_stops", {{{"at", .5}}}}}); });
+    Json five_blocks = Json::array();
+    for(int i = 0; i < 5; ++i) five_blocks.push_back(Json{{"x", {1, 2}}, {"top", 1}});
+    rejects([&] { read_particle_config(Json{{"ground", Json{{"blocks", five_blocks}}}}); });
+
+    VfxDescriptor effect; effect.name = "Rain"; effect.layers.resize(1);
+    effect.layers[0].sprite = "assets/dot"; effect.layers[0].particles = c; effect.layers[0].streak = {25, 3, 140};
+    const auto written = write_vfx_descriptor(effect);
+    CHECK(read_vfx_descriptor(written).layers[0].streak.tail_alpha == 140);
+    CHECK(write_vfx_descriptor(read_vfx_descriptor(written)) == written);
+    auto invalid = written; invalid["layers"][0].erase("particles"); invalid["layers"][0].erase("seed");
+    rejects([&] { read_vfx_descriptor(invalid); });
+    invalid = written; invalid["layers"][0]["streak"]["max_length"] = 65;
+    rejects([&] { read_vfx_descriptor(invalid); });
+  }
+
+  // 100 px/s for 30 ms is 3 px, capped at 2: copies 2 and 1 px behind, fading towards tail_alpha 51 / 255.
+  void streak_copies_trail_velocity_and_fade() {
+    auto c = one(); c.speed = {100, 100}; c.direction = {1.57079632679f, 1.57079632679f};
+    ParticleEmitter emitter; CHECK(emitter.prepare(c)); emitter.start(0, Vec2(5, 5));
+    VfxLayer layer; layer.streak = {30, 2, 51};
+    Vec2 positions[4]; uint8_t alphas[4]; size_t count = 0;
+    const auto record = [&](const Particle &p, unsigned) { positions[count] = p.pos; alphas[count++] = p.color.a; };
+    for_each_vfx_particle(layer, emitter, nullptr, record);
+    CHECK(count == 3);
+    CHECK(near(positions[0].y, 3) && near(positions[1].y, 4) && near(positions[2].y, 5) && near(positions[0].x, 5));
+    CHECK(alphas[0] == 51 && alphas[1] == 153 && alphas[2] == 255);
+    c.speed = {10, 10}; CHECK(emitter.prepare(c)); emitter.start(0); count = 0;
+    for_each_vfx_particle(layer, emitter, nullptr, record);
+    CHECK(count == 1);
+  }
+
+  // Disc layers are the primitive particle draw: Surface::circle/pixel pixels, inside the clip, one blend per pixel.
+  void disc_layers_draw_surface_primitives_within_the_clip() {
+    constexpr int size = 24;
+    std::array<uint8_t, size * size * 4> disc_pixels{}, circle_pixels{};
+    Surface discs(disc_pixels.data(), PixelFormat::RGBA, {size, size}), circles(circle_pixels.data(), PixelFormat::RGBA, {size, size});
+    const auto background = [&] { for(size_t i = 0; i < disc_pixels.size(); ++i) disc_pixels[i] = circle_pixels[i] = uint8_t(i * 13); };
+    VfxLayer layer; layer.disc_count = 1; layer.discs[0] = {1, 255};
+    Particle p; p.color = {200, 150, 50, 100};
+    discs.pen = Pen(1, 2, 3); const auto before = allocations;
+    for(int radius = 1; radius <= 8; ++radius) {
+      background();
+      p.size = float(radius) + .7f; p.pos = Vec2(11.3f, 12.8f);
+      draw_particle_discs(discs, layer, p);
+      circles.pen = Pen(200, 150, 50, 100); circles.circle(Point(11, 12), radius);
+      CHECK(disc_pixels == circle_pixels);
+    }
+    CHECK(discs.pen.r == 1 && discs.pen.g == 2 && discs.pen.b == 3);
+    // Translucent discs blend each covered pixel exactly once: over black every covered pixel is equal.
+    for(int radius = 1; radius <= 9; ++radius) {
+      disc_pixels.fill(0); p.size = float(radius); p.pos = Vec2(12, 12);
+      draw_particle_discs(discs, layer, p);
+      const Pen once = discs.get_pixel(Point(12, 12));
+      for(int y = 0; y < size; ++y) for(int x = 0; x < size; ++x) {
+        const Pen pixel = discs.get_pixel(Point(x, y));
+        CHECK(pixel.a == 0 || (pixel.r == once.r && pixel.g == once.g && pixel.b == once.b && pixel.a == once.a));
+      }
+    }
+    // Radius 0 is the one pixel containing the particle, also left of and above the origin.
+    disc_pixels.fill(0); layer.discs[0].scale = 0; p.size = 5; p.color = {10, 20, 30, 255};
+    p.pos = Vec2(2.9f, 3.2f); draw_particle_discs(discs, layer, p);
+    p.pos = Vec2(5.5f, 7.5f); draw_particle_discs(discs, layer, p, Vec2(.5f, 3));
+    p.pos = Vec2(-.5f, 3); draw_particle_discs(discs, layer, p);
+    int lit = 0;
+    for(int y = 0; y < size; ++y) for(int x = 0; x < size; ++x) lit += discs.get_pixel(Point(x, y)).a != 0;
+    CHECK(lit == 2 && discs.get_pixel(Point(2, 3)).b == 30 && discs.get_pixel(Point(4, 4)).g == 20);
+    // Discs draw in order with their own alpha: a faint bloom under an opaque core pixel.
+    disc_pixels.fill(0); layer.disc_count = 2; layer.discs[0] = {1, 16}; layer.discs[1] = {0, 255};
+    p.size = 2; p.pos = Vec2(12, 12); p.color = {255, 255, 255, 255};
+    draw_particle_discs(discs, layer, p);
+    CHECK(discs.get_pixel(Point(12, 12)).r == 255 && discs.get_pixel(Point(12, 12)).a == 255);
+    CHECK(discs.get_pixel(Point(13, 12)).a == 16 && discs.get_pixel(Point(15, 12)).a == 0);
+    // A clip limits the circle; inside it the pixels match the unclipped draw.
+    layer.disc_count = 1; layer.discs[0] = {1, 255}; p.size = 6; p.color = {90, 80, 70, 200};
+    background(); draw_particle_discs(circles, layer, p);
+    const auto expected_pixels = circle_pixels;
+    background(); discs.clip = {10, 10, 4, 4}; draw_particle_discs(discs, layer, p); discs.clip = {0, 0, size, size};
+    for(size_t i = 0; i < disc_pixels.size(); ++i) {
+      const int x = int(i / 4 % size), y = int(i / 4 / size);
+      const bool inside = x >= 10 && x < 14 && y >= 10 && y < 14;
+      CHECK(disc_pixels[i] == (inside ? expected_pixels[i] : uint8_t(i * 13)));
+    }
+    // Editor zoom: a pixel becomes a zoom-sized square at its magnified place.
+    disc_pixels.fill(0); layer.discs[0].scale = 0; p.pos = Vec2(3.5f, 2.2f);
+    draw_particle_discs(discs, layer, p, Vec2(1, 0), 3);
+    lit = 0;
+    for(int y = 0; y < size; ++y) for(int x = 0; x < size; ++x) lit += discs.get_pixel(Point(x, y)).a != 0;
+    CHECK(lit == 9 && discs.get_pixel(Point(6, 6)).a && discs.get_pixel(Point(8, 8)).a);
+    p.pos = Vec2(1e20f, -1e20f); draw_particle_discs(discs, layer, p);
+    CHECK(allocations == before);
+  }
+
+  // A disc layer needs no sprite asset at all, and its descriptor round-trips.
+  void disc_layer_descriptor_and_runtime_without_sprite() {
+    VfxDescriptor effect; effect.name = "Rain"; effect.duration_ms = 500; effect.layers.resize(1);
+    auto &layer = effect.layers[0];
+    layer.particles = one(); layer.particles->speed = {0, 0};
+    layer.disc_count = 2; layer.discs[0] = {.5f, 16}; layer.discs[1] = {0, 255};
+    const auto written = write_vfx_descriptor(effect);
+    CHECK(!written["layers"][0].contains("sprite") && !written["layers"][0].contains("cell"));
+    const auto read = read_vfx_descriptor(written);
+    CHECK(read.layers[0].disc_count == 2 && read.layers[0].discs[0].scale == .5f && read.layers[0].discs[0].alpha == 16);
+    CHECK(write_vfx_descriptor(read) == written);
+    const auto with = [&](auto change) { auto json = written; change(json["layers"][0]); return json; };
+    rejects([&] { read_vfx_descriptor(with([](Json &l) { l["sprite"] = "assets/dot"; })); });
+    rejects([&] { read_vfx_descriptor(with([](Json &l) { l["cell"] = 0; })); });
+    rejects([&] { read_vfx_descriptor(with([](Json &l) { l.erase("particles"); l.erase("seed"); })); });
+    rejects([&] { read_vfx_descriptor(with([](Json &l) { l["discs"] = Json::array(); })); });
+    rejects([&] { read_vfx_descriptor(with([](Json &l) { for(int i = 0; i < 3; ++i) l["discs"].push_back(Json::object()); })); });
+    rejects([&] { read_vfx_descriptor(with([](Json &l) { l["discs"][0]["scale"] = -1; })); });
+    rejects([&] { read_vfx_descriptor(with([](Json &l) { l["discs"][0]["alpha"] = 256; })); });
+    rejects([&] { read_vfx_descriptor(with([](Json &l) { l["discs"][0]["radius"] = 1; })); });
+    CHECK(read_vfx_descriptor(with([](Json &l) { l["discs"] = Json::array({Json::object()}); })).layers[0].discs[0].alpha == 255);
+
+    Project project;
+    project.json("assets/rain.vfx.json", written);
+    std::string error;
+    const auto asset = sdk::Vfx::prepare("assets/rain.vfx.json", std::make_shared<sdk::ProjectAssets>(project.root), error);
+    CHECK(asset && error.empty());
+    sdk::Vfx vfx; CHECK(vfx.load(asset) && vfx.start(1000, {5, 6}));
+    std::array<uint8_t, 16 * 16 * 4> pixels{}; Surface target(pixels.data(), PixelFormat::RGBA, {16, 16});
+    vfx.update(1010); vfx.draw(target, {1, 1});
+    CHECK(target.get_pixel(Point(4, 5)).a == 255 && target.get_pixel(Point(5, 5)).a == 0);
+  }
+
+  // Unrotated, unscaled tinted sprites take a direct texel walk with the general path's pixels.
+  void unscaled_tinted_sprite_matches_the_general_walk() {
+    std::array<uint8_t, 3 * 2 * 4> input{255,0,0,255, 0,255,0,128, 0,0,255,0,
+                                        255,255,0,64, 10,20,30,255, 200,100,50,200};
+    Surface source(input.data(), PixelFormat::RGBA, {3, 2});
+    std::array<uint8_t, 8 * 8 * 4> direct_pixels{}, general_pixels{};
+    Surface direct(direct_pixels.data(), PixelFormat::RGBA, {8, 8}), general(general_pixels.data(), PixelFormat::RGBA, {8, 8});
+    const Vec2 positions[]{Vec2(4, 4), Vec2(3.5f, 3.5f), Vec2(3.2f, 4.7f), Vec2(.4f, -.6f), Vec2(7.9f, 2), Vec2(-5, 3)};
+    for(const auto clip : {Rect(0, 0, 8, 8), Rect(2, 3, 3, 2)}) {
+      for(const auto position : positions) {
+        for(size_t i = 0; i < direct_pixels.size(); ++i) direct_pixels[i] = general_pixels[i] = uint8_t(i * 7);
+        direct.clip = general.clip = clip;
+        Particle p; p.pos = position; p.color = {200, 120, 255, 180};
+        draw_particle_sprite(direct, source, {0, 0, 3, 2}, p, Vec2(.25f, 0));
+        // A negligible rotation forces the general inverse-transform walk.
+        p.rotation = 1e-30f;
+        draw_particle_sprite(general, source, {0, 0, 3, 2}, p, Vec2(.25f, 0));
+        CHECK(direct_pixels == general_pixels);
+      }
+    }
+  }
 }
 
 int main() {
@@ -401,5 +703,16 @@ int main() {
   untransformed_sprite_fast_path_draws_the_transformed_pixels();
   timeline_audio_order_and_wrap();
   prepared_vfx_real_pixels_lifetime_and_asset_switch();
+  ground_bounce_height_time_and_update_independence();
+  ground_rest_slide_and_block_edge();
+  ground_jitter_is_seeded_and_update_independent();
+  wind_displacement_phase_and_drag();
+  velocity_box_bounds();
+  color_ramp_sampling_and_validation();
+  new_fields_round_trip_and_reject_misspellings();
+  streak_copies_trail_velocity_and_fade();
+  disc_layers_draw_surface_primitives_within_the_clip();
+  disc_layer_descriptor_and_runtime_without_sprite();
+  unscaled_tinted_sprite_matches_the_general_walk();
   std::puts("particle_vfx_test: passed");
 }

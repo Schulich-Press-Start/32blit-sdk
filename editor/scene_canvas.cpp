@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <climits>
 #include <limits>
 #include <cstring>
 
@@ -77,9 +78,27 @@ namespace editor {
     transform_ = type->id;
     x_field_ = static_cast<uint8_t>(x - type->fields);
     y_field_ = static_cast<uint8_t>(y - type->fields);
-    const sdk::ComponentInfo *sprite = nullptr;
-    for(uint16_t id = 0; (sprite = scene_.type(id)); ++id)
-      if(std::string_view(sprite->name) == "Sprite") break;
+    const auto type_named = [&](std::string_view name) {
+      const sdk::ComponentInfo *found = nullptr;
+      for(uint16_t id = 0; (found = scene_.type(id)); ++id)
+        if(name == found->name) break;
+      return found;
+    };
+    const auto *sprite = type_named("Sprite"), *emitter = type_named("ParticleEmitter2D"), *vfx = type_named("Vfx2D");
+    std::vector<EffectPlayer> players;
+    // Effect players follow their entity across scene edits, keeping their pools; new components get new players.
+    const auto keep_player = [&](Marker &marker, bool vfx_kind) {
+      const auto found = std::find_if(effect_players_.begin(), effect_players_.end(), [&](const EffectPlayer &player) {
+        return player.object == marker.object && player.vfx == vfx_kind;
+      });
+      marker.effect_player[vfx_kind] = static_cast<uint32_t>(players.size());
+      if(found != effect_players_.end()) players.push_back(std::move(*found));
+      else {
+        players.emplace_back();
+        players.back().object = marker.object;
+        players.back().vfx = vfx_kind;
+      }
+    };
     const auto &objects = scene_.objects();
     for(uint32_t i = 0; i < objects.size(); ++i) {
       const auto &object = objects[i];
@@ -97,28 +116,45 @@ namespace editor {
       };
       load(x_field_, marker.x);
       load(y_field_, marker.y);
-      if(sprite) {
-        const auto *sprite_local = component_on(scene_, object, sprite->id);
-        const auto *sprite_base = base ? component_on(scene_, *base, sprite->id) : nullptr;
-        const auto load_sprite = [&](const char *name, sdk::FieldType kind, void *value) {
-          const auto *field = sdk::find_field(*sprite, name);
+      // Reads a component's fields, each authored on the entity or else on its prefab; false without the component.
+      const auto component = [&](const sdk::ComponentInfo *type, auto read) {
+        if(!type) return false;
+        const auto *own = component_on(scene_, object, type->id);
+        const auto *prefab = base ? component_on(scene_, *base, type->id) : nullptr;
+        read([&](const char *name, sdk::FieldType kind, void *value) {
+          const auto *field = sdk::find_field(*type, name);
           if(!field || field->type != kind) return;
-          const auto index = static_cast<uint8_t>(field - sprite->fields);
-          auto *text = field_on(scene_, sprite_local, index);
-          if(!text) text = field_on(scene_, sprite_base, index);
+          const auto index = static_cast<uint8_t>(field - type->fields);
+          auto *text = field_on(scene_, own, index);
+          if(!text) text = field_on(scene_, prefab, index);
           if(text) sdk::parse_value(kind, text, value);
-        };
-        load_sprite("asset", sdk::FieldType::Path, marker.sprite.asset);
-        load_sprite("clip", sdk::FieldType::String, marker.sprite.clip);
-        load_sprite("offset_x", sdk::FieldType::Float, &marker.sprite.offset_x);
-        load_sprite("offset_y", sdk::FieldType::Float, &marker.sprite.offset_y);
-        load_sprite("layer", sdk::FieldType::Int32, &marker.sprite.layer);
-        load_sprite("flip_x", sdk::FieldType::Bool, &marker.sprite.flip_x);
-        load_sprite("clip_bottom", sdk::FieldType::Float, &marker.sprite.clip_bottom);
-        load_sprite("visible", sdk::FieldType::Bool, &marker.sprite.visible);
-      }
+        });
+        return own || prefab;
+      };
+      component(sprite, [&](auto field) {
+        field("asset", sdk::FieldType::Path, marker.sprite.asset);
+        field("clip", sdk::FieldType::String, marker.sprite.clip);
+        field("offset_x", sdk::FieldType::Float, &marker.sprite.offset_x);
+        field("offset_y", sdk::FieldType::Float, &marker.sprite.offset_y);
+        field("layer", sdk::FieldType::Int32, &marker.sprite.layer);
+        field("flip_x", sdk::FieldType::Bool, &marker.sprite.flip_x);
+        field("clip_bottom", sdk::FieldType::Float, &marker.sprite.clip_bottom);
+        field("visible", sdk::FieldType::Bool, &marker.sprite.visible);
+      });
+      if(component(emitter, [&](auto field) {
+        field("asset", sdk::FieldType::Path, marker.emitter.asset);
+        field("layer", sdk::FieldType::Int32, &marker.emitter.layer);
+        field("seed", sdk::FieldType::UInt32, &marker.emitter.seed);
+        field("emitting", sdk::FieldType::Bool, &marker.emitter.emitting);
+      })) keep_player(marker, false);
+      if(component(vfx, [&](auto field) {
+        field("asset", sdk::FieldType::Path, marker.vfx.asset);
+        field("layer", sdk::FieldType::Int32, &marker.vfx.layer);
+        field("playing", sdk::FieldType::Bool, &marker.vfx.playing);
+      })) keep_player(marker, true);
       markers_.push_back(marker);
     }
+    effect_players_ = std::move(players);
   }
 
   void ScenePreview::move_marker(uint32_t index, double x, double y) {
@@ -378,6 +414,21 @@ namespace editor {
         world_draw_.push_back({layer.layer, i, &layer});
       }
     }
+    // One viewport clock drives every effect; it stands still while effects are hidden or turned off. Effects step
+    // in whole 60 Hz frames, so the CPU composite is re-rendered at most 60 times a second however fast the editor draws.
+    const bool effects_on = entities_visible && play_effects_;
+    const double now_ms = ImGui::GetTime() * 1000;
+    if(effects_on && effect_wall_ >= 0) effect_clock_ += std::max(0.0, now_ms - effect_wall_);
+    effect_wall_ = now_ms;
+    constexpr double effect_frame_ms = 1000.0 / 60;
+    const uint64_t effect_frame = uint64_t(effect_clock_ / effect_frame_ms);
+    const auto view = view_rect();
+    const auto in_view = [&](double x, double y) {
+      constexpr double margin = 16;
+      return x >= view.x - margin && x < view.x + view.w + margin && y >= view.y - margin && y < view.y + view.h + margin;
+    };
+    const std::string *effect_problem = nullptr;
+    bool effects_shown = false;
     if(entities_visible) {
       for(size_t i = 0; i < markers_.size(); ++i) {
         auto &m = markers_[i];
@@ -389,31 +440,185 @@ namespace editor {
           world_draw_.push_back({m.sprite.layer, i, nullptr, frame.texture,
                                  frame.min,frame.max,frame.uv_min,frame.uv_max,frame.surface,frame.source,frame.flip});
         }
+        if(effects_on) for(const bool vfx_kind : {false, true}) {
+          if(m.effect_player[vfx_kind] == UINT32_MAX) continue;
+          const char *asset = vfx_kind ? m.vfx.asset : m.emitter.asset;
+          // Like the runtime, a stopped emitter or effect component plays nothing.
+          if(!*asset || !(vfx_kind ? m.vfx.playing : m.emitter.emitting)) continue;
+          const auto &effect = effect_asset(root, asset);
+          if(!effect.error.empty()) {
+            if(!effect_problem) effect_problem = &effect.error;
+            continue;
+          }
+          auto &player = effect_players_[m.effect_player[vfx_kind]];
+          const uint32_t seed = vfx_kind ? 1 : m.emitter.seed;
+          if(player.bound != &effect || player.generation != effect.generation || player.seed != seed || player.asset != asset) {
+            player.bound = nullptr;
+            if(!player.playback.bind(effect.effect)) continue;
+            player.bound = &effect;
+            player.generation = effect.generation;
+            player.seed = seed;
+            player.asset = asset;
+            player.start = double(effect_frame) * effect_frame_ms;
+            player.frame = UINT64_MAX;
+          }
+          const auto world = map ? map->logical_to_world_precise({x, y}) : blit::MapProjectionPoint{x, y};
+          const blit::Vec2 origin(float(std::floor(world.x)), float(std::floor(world.y)));
+          // The editor draws up to twice per effect frame; only a new frame or a moved entity advances the player.
+          if(player.frame != effect_frame || player.origin.x != origin.x || player.origin.y != origin.y) {
+            player.frame = effect_frame;
+            player.origin = origin;
+            // Finite effects loop on the effect's own time since this player (re)started.
+            const auto elapsed = uint64_t(std::max(0.0, double(effect_frame) * effect_frame_ms - player.start)) % effect.effect.duration_ms;
+            player.playback.seek(effect.effect, uint32_t(elapsed), player.origin, seed);
+            player.particles_in_view = false;
+            player.playback.visit(effect.effect, effect.clips, [&](size_t, unsigned) { player.particles_in_view = true; },
+              [&](size_t, const blit::Particle &particle, unsigned) { player.particles_in_view |= in_view(particle.pos.x, particle.pos.y); });
+          }
+          WorldDraw item{vfx_kind ? m.vfx.layer : m.emitter.layer, i, nullptr};
+          item.effect = &player;
+          item.part = vfx_kind ? 2 : 1;
+          world_draw_.push_back(item);
+          effects_shown |= player.particles_in_view || in_view(world.x, world.y);
+        }
         if(m.object == dragging_ && released && (delta.x || delta.y)) move_marker(m.object, x, y);
       }
       if(released || !active) dragging_ = sdk::scene_end;
     }
-    // Draw back to front, preserving authored order within tiles and sprites on ties.
+    // Effects in view keep the editor redrawing (animating()); otherwise it stays event-driven.
+    if(effects_shown) effects_frame_ = ImGui::GetFrameCount();
+    // Draw back to front, preserving authored order within tiles and sprites on ties; an entity's sprite,
+    // particle emitter and Vfx2D keep the runtime's order.
     std::sort(world_draw_.begin(), world_draw_.end(), [](const auto &a, const auto &b) {
       if(a.order != b.order) return a.order > b.order;
       if(bool(a.tile) != bool(b.tile)) return a.tile != nullptr;
-      return a.index < b.index;
+      if(a.index != b.index) return a.index < b.index;
+      return a.part < b.part;
     });
     const auto time=uint32_t(uint64_t(ImGui::GetTime()*1000));
     uint64_t signature=revision_^map_revision();
     const auto hash=[&](uint64_t value) {signature^=value+0x9e3779b97f4a7c15ull+(signature<<6)+(signature>>2);};
+    bool effects_drawn = false;
     for(const auto &item:world_draw_) {
       hash(uint32_t(item.order));hash(item.index);hash(reinterpret_cast<uintptr_t>(item.surface));
       uint32_t bits;std::memcpy(&bits,&item.min.x,sizeof(bits));hash(bits);std::memcpy(&bits,&item.min.y,sizeof(bits));hash(bits);
       hash(uint32_t(item.source.x));hash(uint32_t(item.source.y));hash(uint32_t(item.source.w));hash(uint32_t(item.source.h));hash(item.flip);
+      hash(item.part);effects_drawn|=item.effect!=nullptr;
     }
+    if(effects_drawn) hash(effect_frame);
+    // Effects draw with the SDK's own draw. Zoomed in, a run of consecutive effects draws at world resolution into a
+    // scratch surface exactly as the runtime draws them (view origin `origin`, scale 1, `touched` collecting the
+    // scratch pixels used), then that rectangle is scaled into the composite. Zoomed out they draw at the zoom directly.
+    struct Touched { int left = INT_MAX, top = INT_MAX, right = INT_MIN, bottom = INT_MIN; };
+    const auto draw_effect = [&](blit::Surface &target, const EffectPlayer &player, blit::Vec2 origin, float scale, Touched *touched) {
+      const auto &asset = *player.bound;
+      const auto cell_rect = [](const EffectArt &art, unsigned cell) {
+        return blit::Rect(int(cell % art.grid.columns * art.grid.width), int(cell / art.grid.columns * art.grid.height),
+                          int(art.grid.width), int(art.grid.height));
+      };
+      // Marks a square of target pixels around a centre; far-off squares are clamped before int conversion.
+      const auto touch = [&](float x, float y, float half) {
+        const auto edge = [](float value) { return int(std::clamp(value, -1e6f, 1e6f)); };
+        touched->left = std::min(touched->left, edge(std::floor(x - half)) - 1);
+        touched->top = std::min(touched->top, edge(std::floor(y - half)) - 1);
+        touched->right = std::max(touched->right, edge(std::ceil(x + half)) + 2);
+        touched->bottom = std::max(touched->bottom, edge(std::ceil(y + half)) + 2);
+      };
+      player.playback.visit(asset.effect, asset.clips, [&](size_t i, unsigned cell) {
+        const auto &art = *asset.layer_art[i];
+        const auto &layer = asset.effect.layers[i];
+        if(cell >= art.grid.count()) return;
+        const float x = (player.origin.x + float(layer.x) - origin.x) * scale, y = (player.origin.y + float(layer.y) - origin.y) * scale;
+        if(!touched) {
+          tiles().composite_sprite(*art.surface, cell_rect(art, cell), {x, y}, scale, false);
+          return;
+        }
+        if(std::abs(x) > 1e6f || std::abs(y) > 1e6f) return;
+        target.blit(art.surface.get(), cell_rect(art, cell), blit::Point(int(x), int(y)));
+        touch(x + art.grid.width * .5f, y + art.grid.height * .5f, .5f * float(std::max(art.grid.width, art.grid.height)));
+      }, [&](size_t i, const blit::Particle &particle, unsigned cell) {
+        const auto &layer = asset.effect.layers[i];
+        float half = 0;
+        if(layer.disc_count) {
+          sdk::detail::draw_particle_discs(target, layer, particle, origin, scale);
+          for(unsigned d = 0; d < layer.disc_count; ++d) half = std::max(half, std::floor(particle.size * layer.discs[d].scale) + 1);
+        } else {
+          const auto &art = *asset.layer_art[i];
+          if(cell >= art.grid.count()) return;
+          blit::Particle placed = particle;
+          placed.pos = blit::Vec2((particle.pos.x - origin.x) * scale, (particle.pos.y - origin.y) * scale);
+          placed.size *= scale;
+          sdk::detail::draw_particle_sprite(target, *art.surface, cell_rect(art, cell), placed);
+          // Half the diagonal covers any rotation.
+          half = .71f * particle.size * float(std::max(art.grid.width, art.grid.height)) + 1;
+        }
+        if(touched) touch(particle.pos.x - origin.x, particle.pos.y - origin.y, half);
+      });
+    };
+    const auto draw_effects = [&](size_t &k) {
+      auto *target = tiles().composite_target();
+      if(!target) return;
+      if(zoom_ < 1) {
+        draw_effect(*target, *world_draw_[k].effect, blit::Vec2(float(view.x), float(view.y)), float(zoom_), nullptr);
+        return;
+      }
+      const int ox = int(std::floor(view.x)), oy = int(std::floor(view.y));
+      const int w = int(std::ceil(view.w)) + 2, h = int(std::ceil(view.h)) + 2;
+      if(!effect_surface_ || effect_surface_->bounds.w < w || effect_surface_->bounds.h < h) {
+        const int sw = std::max(w, effect_surface_ ? int(effect_surface_->bounds.w) : 0), sh = std::max(h, effect_surface_ ? int(effect_surface_->bounds.h) : 0);
+        effect_pixels_.assign(size_t(sw) * size_t(sh) * 4, 0);
+        effect_surface_ = std::make_unique<blit::Surface>(effect_pixels_.data(), blit::PixelFormat::RGBA, blit::Size(sw, sh));
+        effect_dirty_ = {};
+      }
+      auto &scratch = *effect_surface_;
+      // Only the rectangle the last pass touched needs clearing.
+      for(int y = effect_dirty_.y; y < effect_dirty_.y + effect_dirty_.h; ++y)
+        std::fill_n(effect_pixels_.data() + (size_t(y) * scratch.bounds.w + size_t(effect_dirty_.x)) * 4, size_t(effect_dirty_.w) * 4, uint8_t(0));
+      scratch.clip = blit::Rect(0, 0, w, h);
+      Touched touched;
+      for(; k < world_draw_.size() && world_draw_[k].effect; ++k)
+        draw_effect(scratch, *world_draw_[k].effect, blit::Vec2(float(ox), float(oy)), 1, &touched);
+      --k;
+      effect_dirty_ = touched.left < touched.right && touched.top < touched.bottom ?
+        scratch.clip.intersection({touched.left, touched.top, touched.right - touched.left, touched.bottom - touched.top}) : blit::Rect{};
+      if(effect_dirty_.w <= 0 || effect_dirty_.h <= 0) {
+        effect_dirty_ = {};
+        return;
+      }
+      // Nearest-neighbour magnification that skips clear pixels and spans runs of one colour: effects are sparse.
+      const auto saved_pen = target->pen;
+      const auto clip = target->clip.intersection({0, 0, target->bounds.w, target->bounds.h});
+      const auto edge = [&](int world, double start) { return int(std::floor((world - start) * zoom_)); };
+      for(int sy = effect_dirty_.y; sy < effect_dirty_.y + effect_dirty_.h; ++sy) {
+        const int row_top = std::max(edge(oy + sy, view.y), clip.y), row_bottom = std::min(edge(oy + sy + 1, view.y), clip.y + clip.h);
+        if(row_top >= row_bottom) continue;
+        const uint8_t *row = effect_pixels_.data() + (size_t(sy) * scratch.bounds.w + size_t(effect_dirty_.x)) * 4;
+        for(int sx = 0; sx < effect_dirty_.w;) {
+          const uint8_t *pixel = row + size_t(sx) * 4;
+          int run = 1;
+          while(sx + run < effect_dirty_.w && std::memcmp(pixel, pixel + size_t(run) * 4, 4) == 0) ++run;
+          if(pixel[3]) {
+            const int from = std::max(edge(ox + effect_dirty_.x + sx, view.x), clip.x);
+            const int to = std::min(edge(ox + effect_dirty_.x + sx + run, view.x), clip.x + clip.w);
+            if(from < to) {
+              target->pen = blit::Pen(pixel[0], pixel[1], pixel[2], pixel[3]);
+              for(int y = row_top; y < row_bottom; ++y) target->h_span({from, y}, int16_t(to - from));
+            }
+          }
+          sx += run;
+        }
+      }
+      target->pen = saved_pen;
+    };
     // With no tiles or sprites to draw, the background filled above is the whole picture.
     if(world_draw_.empty()) tiles().release_composite();
     else try {
       if(tiles().begin_composite(renderer_,{width,height},view_rect(),float(zoom_),signature,ImGui::GetColorU32(ImGuiCol_MenuBarBg),time)) {
-        for(const auto &item:world_draw_) {
+        for(size_t k = 0; k < world_draw_.size(); ++k) {
+          const auto &item = world_draw_[k];
           if(item.tile) tiles().composite_layer(item.index,time);
           else if(item.surface) tiles().composite_sprite(*item.surface,item.source,{item.min.x-top.x,item.min.y-top.y},float(zoom_),item.flip);
+          else if(item.effect) draw_effects(k);
         }
       }
       tiles().finish_composite(*draw,top,bottom);
@@ -522,6 +727,8 @@ namespace editor {
     else if(!map_only_ && (!show_entities_ || markers_.empty()))
       label({top.x + inset, top.y + inset}, ImGui::GetColorU32(ImGuiCol_TextDisabled),
             show_entities_ ? "No entities with Transform2D" : "Entities hidden in Layers");
+    else if(effect_problem)
+      label({top.x + inset, top.y + inset}, ImGui::GetColorU32(ImGuiCol_Text), effect_problem->c_str(), width - 2 * inset);
     if(show_route_) {
       const auto error_color = IM_COL32(255, 100, 100, 255);
       const auto route_color = IM_COL32(87, 232, 255, 255);
