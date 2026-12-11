@@ -89,6 +89,16 @@ bool reprojection_settings_from_environment(ReprojectionSettings3D &settings, co
   ok = read_switch("SPS_REPROJ_OVERLAY", settings.overlays) && ok;
   ok = read_switch("SPS_REPROJ_FILL", settings.fill) && ok;
   ok = read_switch("SPS_REPROJ_BLOCK", settings.block_splat) && ok;
+  long fill_span = settings.max_fill_span_px;
+  if(read_integer("SPS_REPROJ_MAX_FILL_PX", 0, 65535, fill_span)) settings.max_fill_span_px = uint16_t(fill_span);
+  else ok = false;
+  float missing = settings.max_missing_fraction;
+  if(!read_float("SPS_REPROJ_MAX_MISSING_FRACTION", missing)) ok = false;
+  else if(missing <= 1.0f) settings.max_missing_fraction = missing;
+  else {
+    invalid("SPS_REPROJ_MAX_MISSING_FRACTION", "a fraction from 0 to 1");
+    ok = false;
+  }
   ok = read_switch("SPS_REPROJ_VERBOSE", settings.log_switches) && ok;
   ok = read_int("SPS_REPROJ_MAIN_CPU", -1, max_cpu, settings.main_cpu) && ok;
   ok = read_int("SPS_REPROJ_RENDER_CPU", -1, max_cpu, settings.render_cpu) && ok;

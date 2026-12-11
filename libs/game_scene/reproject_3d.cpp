@@ -189,6 +189,31 @@ namespace {
     colour = src.color[k];
     return true;
   }
+
+  // Keep both interpretations until the run ends: only then is its far screen edge known.
+  struct QualityRun {
+    uint32_t missing = 0, edge_missing = 0;
+    uint16_t span = 0, maximum = 0, edge_span = 0, edge_maximum = 0;
+    int start = -1;
+  };
+
+  void extend_quality(uint32_t &missing, uint16_t &span, uint16_t &maximum, bool unreliable) noexcept {
+    if(!unreliable) { span = 0; return; }
+    ++missing;
+    ++span;
+    maximum = std::max(maximum, span);
+  }
+
+  void inspect_hole(QualityRun &run, const Target &t, int x, int y, bool crack, const Edge *edge) noexcept {
+    extend_quality(run.missing, run.span, run.maximum, !crack);
+    const bool background = !crack && edge && beyond_ground(*edge, t, x, y);
+    extend_quality(run.edge_missing, run.edge_span, run.edge_maximum, !crack && !background);
+  }
+
+  void merge_quality(WarpQuality &quality, const QualityRun &run, bool edge) noexcept {
+    quality.missing_pixels += edge ? run.edge_missing : run.missing;
+    quality.max_fill_span_px = std::max(quality.max_fill_span_px, edge ? run.edge_maximum : run.maximum);
+  }
 }
 
 View make_view(const Camera3DValue &camera, int width, int height) {
@@ -412,6 +437,127 @@ uint32_t count_holes(const Target &t) {
   const size_t n = size_t(t.width) * size_t(t.height);
   for(size_t i = 0; i < n; ++i) holes += !t.key[i];
   return holes;
+}
+
+WarpQuality inspect_warp_quality(const Target &t, bool vertical, const Edge &edge) noexcept {
+  const Edge *known = edge.view && edge.ground ? &edge : nullptr;
+  WarpQuality quality;
+  const int w = t.width, h = t.height;
+  if(vertical) {
+    // Four adjacent columns share the filled-word fast path, with bounded per-column state.
+    for(int x = 0; x < w; x += 4) {
+      QualityRun runs[4];
+      const int lanes = std::min(4, w - x);
+      unsigned open = 0;
+      for(int y = 0; y < h; ++y) {
+        const size_t k = size_t(y) * size_t(w) + size_t(x);
+        if(lanes == 4) {
+          uint64_t four;
+          std::memcpy(&four, t.key + k, sizeof(four));
+          if(all_filled(four)) {
+            if(open) {
+              for(int lane = 0; lane < 4; ++lane) {
+                if(!(open & (1u << lane))) continue;
+                merge_quality(quality, runs[lane], runs[lane].start == 0);
+                runs[lane] = {};
+              }
+              open = 0;
+            }
+            continue;
+          }
+        }
+        for(int lane = 0; lane < lanes; ++lane) {
+          QualityRun &run = runs[lane];
+          const unsigned bit = 1u << lane;
+          const size_t pixel = k + size_t(lane);
+          if(t.key[pixel]) {
+            if(open & bit) {
+              merge_quality(quality, run, run.start == 0);
+              run = {};
+              open &= ~bit;
+            }
+            continue;
+          }
+          if(!(open & bit)) { run.start = y; open |= bit; }
+          const int column = x + lane;
+          const bool crack = column > 0 && column + 1 < w && t.key[pixel - 1] && t.key[pixel + 1];
+          inspect_hole(run, t, column, y, crack, known);
+        }
+      }
+      for(int lane = 0; lane < lanes; ++lane)
+        if(open & (1u << lane)) merge_quality(quality, runs[lane], true);
+    }
+  } else {
+    // Entirely empty rows are skipped by the first fill pass. The second pass treats only a
+    // top/bottom-connected block of these rows as an edge, not every empty row as background.
+    WarpQuality empty_raw, empty_edge;
+    int empty_start = -1;
+    for(int y = 0; y < h; ++y) {
+      const size_t row = size_t(y) * size_t(w);
+      bool empty = true;
+      for(int x = 0; x < w;) {
+        if(x + 4 <= w) {
+          uint64_t four;
+          std::memcpy(&four, t.key + row + size_t(x), sizeof(four));
+          if(all_filled(four)) { empty = false; x += 4; continue; }
+        }
+        if(t.key[row + size_t(x)]) { empty = false; ++x; continue; }
+        QualityRun run;
+        run.start = x;
+        while(x < w && !t.key[row + size_t(x)]) ++x;
+        const Edge *open_edge = run.start == 0 || x == w ? known : nullptr;
+        for(int i = run.start; i < x; ++i) {
+          const size_t k = row + size_t(i);
+          const bool crack = y > 0 && y + 1 < h && t.key[k - size_t(w)] && t.key[k + size_t(w)];
+          inspect_hole(run, t, i, y, crack, open_edge);
+        }
+        if(run.start == 0 && x == w) {
+          if(empty_start < 0) empty_start = y;
+          merge_quality(empty_raw, run, false);
+          merge_quality(empty_edge, run, true);
+        } else {
+          merge_quality(quality, run, run.start == 0 || x == w);
+        }
+      }
+      if(!empty && empty_start >= 0) {
+        const WarpQuality &block = empty_start == 0 ? empty_edge : empty_raw;
+        quality.missing_pixels += block.missing_pixels;
+        quality.max_fill_span_px = std::max(quality.max_fill_span_px, block.max_fill_span_px);
+        empty_raw = {};
+        empty_edge = {};
+        empty_start = -1;
+      }
+    }
+    if(empty_start >= 0) {
+      quality.missing_pixels += empty_edge.missing_pixels;
+      quality.max_fill_span_px = std::max(quality.max_fill_span_px, empty_edge.max_fill_span_px);
+    }
+  }
+  return quality;
+}
+
+bool WarpQualityGate::update(WarpQuality quality, uint32_t pixel_count, uint16_t max_fill_span_px,
+                             float max_missing_fraction) noexcept {
+  const bool span_enabled = max_fill_span_px != 0;
+  const bool fraction_enabled = max_missing_fraction > 0;
+  if(!span_enabled && !fraction_enabled) { reset(); return false; }
+  const float missing_limit = float(pixel_count) * max_missing_fraction;
+  if((span_enabled && quality.max_fill_span_px > max_fill_span_px) ||
+     (fraction_enabled && float(quality.missing_pixels) > missing_limit)) {
+    limited_ = true;
+    good_ = 0;
+  } else if(limited_) {
+    const bool half = (!span_enabled || quality.max_fill_span_px <= max_fill_span_px / 2) &&
+                      (!fraction_enabled || float(quality.missing_pixels) <= missing_limit * 0.5f);
+    if(!half) good_ = 0;
+    else if(++good_ == 2) reset();
+  }
+  return limited_;
+}
+
+void WarpQualityGate::reset() noexcept {
+  limited_ = false;
+  good_ = 0;
 }
 
 void draw_overlay(const ScenePacket3D::Overlay &overlay, const Camera3DValue &camera, const View &v, Target &t) {

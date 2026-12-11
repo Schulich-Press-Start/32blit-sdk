@@ -36,6 +36,25 @@ In a textured scene at 1 GHz, two rendering lanes, Gouraud lighting and a 352x26
 
 Reprojection also checks current-camera ground bounds before borrowing neighbouring pixels for an edge crack. An unfilled edge pixel looking beyond the mapped ground must receive the background, not stretched ground, even when both crack neighbours contain pixels. Existing splatted foreground remains untouched. Horizontal, vertical and diagonal camera motion have focused regression coverage. This does not reconstruct hidden geometry or guarantee artifact-free warping after an arbitrarily large movement exhausts the guard band.
 
+Quality-aware reprojection inspects raw keys before any fill. Its defaults reject a consecutive unreliable span larger than 4 screen pixels or unreliable missing coverage larger than 2%; either limit can be disabled with 0. Known background and single-pixel cross-neighbour cracks are excluded. It latches on an exceeded limit and recovers after two consecutive assessments within half of every enabled limit. A stationary old image is not rejected for its age.
+
+A rejected candidate is replaced immediately by a fresh current-camera render, without prediction, followed by current dynamic overlays. The pending packet is submitted once, worker failure propagates without retries, and colour/depth are cropped together. Scene/camera-cut and mode changes reset stale decisions. `QualityRefresh` (trace kind 5), `missing_pixels` and `fill_span_px` distinguish this wait from ordinary warping. This can lower presentation cadence in difficult areas; it is not free frame generation or an adaptive reduction in rendering quality.
+
+Inspection shares the fill's ground-ray rules, skips four already-filled keys at a time, and uses constant scratch (four small column summaries for vertical inspection), not an image-sized work buffer. Preparation reserves packet and overlay storage for both ordinary and refresh paths. No hot-path allocation or per-frame logging is introduced.
+
+Short scripted checks of the strict 4-pixel / 2% policy on a Miyoo Mini Plus at 1 GHz used two lanes, four bands, Gouraud lighting, a 352x264 render cropped to 320x240, native audio and reference capture disabled for timing:
+
+| Camera/workload | Filter | Completed presentations/s | PCM underruns |
+|---|---|---:|---:|
+| Stationary textured scene | Pixel Art | 59.7 | 0 |
+| Horizontal camera motion, lighter map | Pixel Art | 22.9 | 0 |
+| Vertical camera motion, heavy map | Nearest | 19.8 | 0 |
+| Vertical camera motion, heavy map | Pixel Art | 9.0 | 0 |
+
+These are short checks, not thermal or scanout guarantees. No accepted warp exceeded either configured limit in those traces. Two rejected heavy-map frames were captured separately and matched their fresh native reference images byte for byte, including the character overlay. Small accepted warps remain approximations; the gate does not detect every reprojection error. A scripted connected-map crossing completed its seam in 39.7 ms with no PCM underruns.
+
+Fresh-frame waiting initially starved the native audio producer (65 underruns in a short moving-camera check). The optional owner-thread `wait_service` now feeds that backend outside the render queue lock during waits; the corresponding check and the normal-motion cases above then had zero underruns. Do not move game audio callbacks onto an arbitrary worker or hide this with increased buffering. A separate unrestricted heavy-map comparison reached 59.7 presentations/s but had 79 PCM underruns, so it is not an acceptable full-system performance result. Startup asset preloading also produced two underruns with zero 3D frames; servicing reprojection waits does not service unrelated blocking asset loads.
+
 ### Backend-specific boundary
 
 The measured Miyoo presenter is a deployment-specific hybrid: exact CPU integer 2x nearest scaling and NEON colour conversion, followed by MI GFX conversion/copy with 180-degree rotation. Rendering is 320x240 and the physical framebuffer is 640x480. The helper validated RGB24 and SDK RGB565 at both source sizes before use, used reusable buffers and synchronous DMA completion, and did not change panel mode or pan. This is context for the measurements, not a new portable SDK HAL or a redistributable vendor implementation.

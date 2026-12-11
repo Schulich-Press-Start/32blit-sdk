@@ -83,6 +83,29 @@ namespace sdk {
     /// Number of holes in `target`.
     uint32_t count_holes(const Target &target);
 
+    /// @brief Unreliable holes before filling, excluding known background and cross-neighbour cracks.
+    struct WarpQuality {
+      /// @brief Number of unreliable missing pixels, counted once each.
+      uint32_t missing_pixels = 0;
+      /// @brief Longest consecutive unreliable run along the primary fill direction.
+      uint16_t max_fill_span_px = 0;
+    };
+    /// @brief Inspects raw keys without changing keys or colour; needs width <= max_fill_width.
+    WarpQuality inspect_warp_quality(const Target &target, bool vertical, const Edge &edge = {}) noexcept;
+
+    /// @brief Rejects excessive warp gaps, releasing after two consecutive half-limit assessments.
+    class WarpQualityGate {
+    public:
+      /// @brief Returns true while quality is limited; zero disables its respective threshold.
+      bool update(WarpQuality quality, uint32_t pixel_count, uint16_t max_fill_span_px,
+                  float max_missing_fraction) noexcept;
+      /// @brief Clears the quality latch and its consecutive-good count.
+      void reset() noexcept;
+    private:
+      bool limited_ = false;
+      uint8_t good_ = 0;
+    };
+
     /// Draws one dynamic billboard at its current pose: nearest texels, alpha cutout, one depth
     /// tested against target.key. Unlit and untinted.
     void draw_overlay(const ScenePacket3D::Overlay &overlay, const Camera3DValue &camera, const View &view,

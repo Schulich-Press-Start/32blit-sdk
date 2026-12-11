@@ -35,6 +35,7 @@ namespace {
   constexpr uint64_t velocity_gap_ns = 100 * ns_per_ms;
   constexpr float seconds_per_ns = 1e-9f;
   constexpr float ms_per_ns = 1e-6f;
+  constexpr auto wait_service_interval = std::chrono::milliseconds(4);
 
   uint64_t monotonic_ns() {
     return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -179,6 +180,8 @@ struct Reprojection3D::Impl {
   // Where the last source frame had a background pixel.
   size_t background_hint = 0;
   reproject_detail::SeamHold hold;
+  reproject_detail::WarpQualityGate quality;
+  uint64_t quality_epoch = 0;
   Error3D reported_failure = Error3D::None;
   int shown_slot = 2;
 #if BLIT_SCENE_HAS_THREADS
@@ -300,6 +303,26 @@ struct Reprojection3D::Impl {
       camera.target = offset(camera.target, ahead);
     }
     return camera;
+  }
+
+  // A fresh frame is a current-camera crop, never a predicted view with new holes.
+  bool remove_prediction(const Camera3DValue &recorded_camera, const Camera3DValue &screen_camera,
+                         SceneDynamicFilter3D dynamic, Error3D &error) {
+    const auto camera = render_camera(screen_camera, false);
+    if(same_camera(recorded_camera, camera)) return true;
+    if(!scene.record(packet, error, &camera, settings.overlays ? dynamic : SceneDynamicFilter3D{})) return false;
+    overlays.swap(packet.overlays);
+    return true;
+  }
+
+  void crop(const Slot &source, reproject_detail::Target target) const {
+    const int ox = (render_width - screen_width) / 2, oy = (render_height - screen_height) / 2;
+    for(int y = 0; y < screen_height; ++y) {
+      const size_t from = size_t(y + oy) * size_t(render_width) + size_t(ox);
+      const size_t to = size_t(y) * size_t(screen_width);
+      std::memcpy(target.color + to, source.color.get() + from, size_t(screen_width) * 2);
+      for(int x = 0; x < screen_width; ++x) target.key[to + size_t(x)] = uint16_t(source.depth[from + size_t(x)] + 1);
+    }
   }
 
   void track_camera(const Camera3DValue &screen_camera, uint64_t draw_ns) {
@@ -471,6 +494,31 @@ struct Reprojection3D::Impl {
     ++pending_seq;
     work_cv.notify_all();
   }
+
+  // Packet storage swaps with pending; the caller records it once before submission.
+  bool fresh_locked(std::unique_lock<std::mutex> &lock, uint64_t record_ns, Error3D &error) {
+    submit_locked(record_ns);
+    const uint64_t wanted = pending_seq;
+    while(completed_seq < wanted && failed_seq < wanted) {
+      if(!settings.wait_service.service) done_cv.wait(lock);
+      else {
+        // Audio mixing stays on its owner thread while the worker makes the fresh image.
+        lock.unlock();
+        settings.wait_service.service(settings.wait_service.context);
+        lock.lock();
+        if(completed_seq < wanted && failed_seq < wanted)
+          done_cv.wait_for(lock, wait_service_interval);
+      }
+    }
+    if(completed_seq < wanted) {
+      error = failure != Error3D::None ? failure : Error3D::InvalidHandle;
+      failure = Error3D::None;
+      return false;
+    }
+    std::swap(shown_slot, completed_slot);
+    completed_fresh = false;
+    return true;
+  }
 #endif
 };
 
@@ -498,6 +546,7 @@ Camera3DValue Reprojection3D::render_camera(const Camera3DValue &screen_camera, 
 
 void Reprojection3D::set_mode(ReprojectionMode3D mode) {
   auto &self = *impl_;
+  if(self.settings.mode != mode) self.quality.reset();
   self.settings.mode = mode;
   if(mode == ReprojectionMode3D::Always) {
     self.draining = false;
@@ -597,6 +646,10 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
     return false;
   self.overlays.swap(self.packet.overlays);
   const uint64_t recorded_ns = monotonic_ns();
+  if(self.quality_epoch != self.packet.epoch) {
+    self.quality.reset();
+    self.quality_epoch = self.packet.epoch;
+  }
 
   // The newest completed render; a missing, stale-scene or far-away one is replaced synchronously.
   auto kind = self.draining ? ReprojectionFrameKind3D::WarpDraining : ReprojectionFrameKind3D::Warp;
@@ -625,7 +678,10 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
     }
     self.bridge_requested = false;
     self.hold.update(draw_ns, self.packet.epoch);
-    if(self.bridging && shown.epoch != self.bridge_epoch) self.bridging = false;
+    if(self.bridging && shown.epoch != self.bridge_epoch) {
+      self.bridging = false;
+      self.quality.reset();
+    }
     source_camera = shown.camera;
     if(self.bridging) {
       source_camera.position = offset(source_camera.position, self.bridge_offset);
@@ -641,17 +697,12 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
     if(!usable) {
       kind = ReprojectionFrameKind3D::WarpAfterRender;
       self.bridging = false;
-      self.submit_locked(draw_ns);
+      self.quality.reset();
+      lock.unlock();
+      if(!self.remove_prediction(camera, screen_camera, dynamic, error)) return false;
+      lock.lock();
+      if(!self.fresh_locked(lock, draw_ns, error)) return false;
       submitted = true;
-      const uint64_t wanted = self.pending_seq;
-      while(self.completed_seq < wanted && self.failed_seq < wanted) self.done_cv.wait(lock);
-      if(self.completed_seq < wanted) {
-        error = self.failure != Error3D::None ? self.failure : Error3D::InvalidHandle;
-        self.failure = Error3D::None;
-        return false;
-      }
-      std::swap(self.shown_slot, self.completed_slot);
-      self.completed_fresh = false;
       source_camera = self.slots[self.shown_slot].camera;
     } else if(self.bridging) kind = ReprojectionFrameKind3D::WarpAcrossSeam;
   }
@@ -664,15 +715,14 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   const int ox = (rw - sw) / 2, oy = (rh - sh) / 2;
   uint16_t edge_px = 0;
   uint64_t splatted_ns;
+  const bool quality_enabled = self.settings.max_fill_span_px || self.settings.max_missing_fraction > 0;
+  reproject_detail::WarpQuality quality;
+  uint64_t quality_record_ns = 0, quality_wait_ns = 0;
   // A camera that has not moved since the render (standing still) needs a crop, not a warp.
   if(same_camera(source_camera, self.render_camera(screen_camera, false))) {
-    for(int y = 0; y < sh; ++y) {
-      const size_t row = size_t(y + oy) * size_t(rw) + size_t(ox);
-      std::memcpy(target.color + size_t(y) * size_t(sw), source.color.get() + row, size_t(sw) * 2);
-      uint16_t *keys = target.key + size_t(y) * size_t(sw);
-      const uint16_t *depth = source.depth.get() + row;
-      for(int x = 0; x < sw; ++x) keys[x] = uint16_t(depth[x] + 1);
-    }
+    self.crop(source, target);
+    if(quality_enabled)
+      self.quality.update({}, uint32_t(sw) * uint32_t(sh), self.settings.max_fill_span_px, self.settings.max_missing_fraction);
     splatted_ns = monotonic_ns();
   } else {
     const reproject_detail::Map map = reproject_detail::make_map(reproject_detail::make_view(source_camera, rw, rh), rw, rh, screen_view, sw, sh);
@@ -702,13 +752,30 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
         edge_px = uint16_t(std::max({int(edge_px), top, bottom}));
       }
     }
-    if(self.settings.fill) {
-      // Edge holes past the ground take the background, as it appears in this source frame.
-      reproject_detail::Ground ground{self.ground.y, self.ground.min_x, self.ground.max_x, self.ground.min_z,
-                               self.ground.max_z, 0};
-      const bool background = self.has_ground && reproject_detail::find_background(image, self.background_hint, ground.background);
-      reproject_detail::fill_holes(target, reproject_detail::vertical_motion(image, map, ox, oy),
-                            {&screen_view, background ? &ground : nullptr});
+    reproject_detail::Ground ground{self.ground.y, self.ground.min_x, self.ground.max_x, self.ground.min_z,
+                                   self.ground.max_z, 0};
+    const bool background = self.settings.fill && self.has_ground &&
+                            reproject_detail::find_background(image, self.background_hint, ground.background);
+    const reproject_detail::Edge edge{&screen_view, background ? &ground : nullptr};
+    const bool vertical = reproject_detail::vertical_motion(image, map, ox, oy);
+    if(quality_enabled) quality = reproject_detail::inspect_warp_quality(target, vertical, edge);
+    if(!submitted && quality_enabled &&
+       self.quality.update(quality, uint32_t(sw) * uint32_t(sh), self.settings.max_fill_span_px, self.settings.max_missing_fraction)) {
+      const uint64_t prepare_ns = monotonic_ns();
+      if(!self.remove_prediction(camera, screen_camera, dynamic, error)) return false;
+      const uint64_t wait_ns = monotonic_ns();
+      {
+        std::unique_lock<std::mutex> lock(self.mutex);
+        if(!self.fresh_locked(lock, draw_ns, error)) return false;
+      }
+      quality_record_ns = wait_ns - prepare_ns;
+      quality_wait_ns = monotonic_ns() - wait_ns;
+      self.crop(self.slots[self.shown_slot], target);
+      self.bridging = false;
+      submitted = true;
+      kind = ReprojectionFrameKind3D::QualityRefresh;
+    } else if(self.settings.fill) {
+      reproject_detail::fill_holes(target, vertical, edge);
     } else {
       // Holes keep the source pixel at the same screen position.
       for(int y = 0; y < sh; ++y)
@@ -731,19 +798,22 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   self.update_rate(draw_ns);
   if(self.trace.size() < self.trace.capacity()) {
     ReprojectionTraceRow3D row;
+    const auto &displayed = self.slots[self.shown_slot];
     row.draw_ns = draw_ns;
-    row.source_record_ns = source.record_ns;
-    row.source_done_ns = source.done_ns;
-    row.record_us = elapsed_us(draw_ns, recorded_ns);
-    row.wait_us = elapsed_us(recorded_ns, acquired_ns);
+    row.source_record_ns = displayed.record_ns;
+    row.source_done_ns = displayed.done_ns;
+    row.record_us = elapsed_us(draw_ns, recorded_ns) + uint32_t(quality_record_ns / 1000);
+    row.wait_us = elapsed_us(recorded_ns, acquired_ns) + uint32_t(quality_wait_ns / 1000);
     row.warp_us = elapsed_us(acquired_ns, splatted_ns);
-    row.fill_us = elapsed_us(splatted_ns, warped_ns);
+    row.fill_us = elapsed_us(splatted_ns + quality_record_ns + quality_wait_ns, warped_ns);
     row.overlay_us = elapsed_us(warped_ns, overlaid_ns);
-    row.source_seq = uint32_t(source.seq);
+    row.source_seq = uint32_t(displayed.seq);
     row.renders = uint32_t(self.completed_renders());
     row.kind = kind;
     row.edge_px = edge_px;
     row.native_ms = self.times.p75();
+    row.missing_pixels = quality.missing_pixels;
+    row.fill_span_px = quality.max_fill_span_px;
     self.add_trace(row);
   }
   return true;
@@ -837,15 +907,15 @@ bool Reprojection3D::write_trace(const char *path) const {
   FILE *file = std::fopen(path, "w");
   if(!file) return false;
   bool written = std::fprintf(file, "frame,draw_ns,kind,record_us,wait_us,warp_us,fill_us,overlay_us,source_seq,"
-                                    "source_record_ns,source_done_ns,renders,edge_px,native_ms\n") > 0;
+                                    "source_record_ns,source_done_ns,renders,edge_px,native_ms,missing_pixels,fill_span_px\n") > 0;
   for(size_t i = 0; i < impl_->trace.size() && written; ++i) {
     const auto &r = impl_->trace[i];
-    written = std::fprintf(file, "%zu,%llu,%u,%u,%u,%u,%u,%u,%u,%llu,%llu,%u,%u,%.3f\n", i,
+    written = std::fprintf(file, "%zu,%llu,%u,%u,%u,%u,%u,%u,%u,%llu,%llu,%u,%u,%.3f,%u,%u\n", i,
                            static_cast<unsigned long long>(r.draw_ns), unsigned(r.kind), unsigned(r.record_us),
                            unsigned(r.wait_us), unsigned(r.warp_us), unsigned(r.fill_us), unsigned(r.overlay_us),
                            unsigned(r.source_seq), static_cast<unsigned long long>(r.source_record_ns),
                            static_cast<unsigned long long>(r.source_done_ns), unsigned(r.renders), unsigned(r.edge_px),
-                           double(r.native_ms)) > 0;
+                           double(r.native_ms), unsigned(r.missing_pixels), unsigned(r.fill_span_px)) > 0;
   }
   return std::fclose(file) == 0 && written;
 }

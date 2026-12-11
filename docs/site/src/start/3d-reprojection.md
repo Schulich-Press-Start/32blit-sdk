@@ -6,7 +6,7 @@ group: 3D games
 summary: Show a 3D game at the display rate while the world renders slower: warp the newest rendered frame to the current camera, with characters drawn as overlays.
 ---
 
-A software renderer on a handheld often cannot draw a whole 3D world in one display refresh. Reprojection hides that. A second thread renders the world as fast as it can, into an image plus its depth. Every refresh, the main thread takes the newest finished image and moves each of its pixels to where the current camera would see it (a *warp*), fills the gaps the move opens up, and draws the characters on top at their current pose. The display then updates at the refresh rate, and the camera moves smoothly, even though the world itself renders less often.
+A software renderer on a handheld often cannot draw a whole 3D world in one display refresh. Reprojection can make camera motion smoother: a second thread renders the world into an image plus its depth, and the main thread moves its pixels to where the current camera would see them (a *warp*). Small gaps are filled and characters are drawn at their current pose. When too much information is missing, the quality gate waits for a fresh render instead of stretching the old pixels; that frame can take longer than a display refresh.
 
 [[sdk::Reprojection3D]] does this for one [[sdk::Scene3D]]. It is in `reprojection_3d.hpp` and comes with every `blit_scene_game(... THREE_D ...)` game.
 
@@ -20,7 +20,7 @@ Pick a mode with [[sdk::ReprojectionSettings3D::mode]] or [[sdk::Reprojection3D:
 | --- | --- | --- |
 | `Off` | Renders every frame on the main thread, exactly like [[sdk::Scene3D::render]]. Started in `Off`, it uses no thread and no extra memory. Switched to `Off` from another mode, the renderer stops copying depth, and the frames and the idle thread stay until [[sdk::Reprojection3D::stop]]. | The game already keeps up, or the scene moves too much for a warp. This is the default. |
 | `Adaptive` | Renders natively while that keeps up, and warps while it does not. It watches the 75th percentile of the last 16 render times: above `adaptive_on_ms` (15.5 ms) it starts warping, below `adaptive_off_ms` (13.5 ms) it goes back, never twice within `adaptive_dwell_ms` (500 ms). | Frame cost varies by area: native rendering in light scenes, warping in heavy ones. |
-| `Always` | Warps every frame. | The world is too heavy to render at the refresh rate anywhere you care about. |
+| `Always` | Uses reprojection whenever its quality checks allow it; refreshes natively when they reject a warped frame. | The world is too heavy to render at the refresh rate anywhere you care about. |
 
 On platforms without threads (the 32blit itself, web builds) [[sdk::Reprojection3D::available]] is `false` and every mode renders directly; those builds also ignore the project's guard band.
 
@@ -34,6 +34,10 @@ Measured with the 3D port of a tile-based monster-collecting game on a Miyoo Min
 - Crossing a map seam cost one frame of about 58 ms, the same as with reprojection off.
 
 Those numbers are that game, that device and that clock. Measure your own game before you rely on them.
+
+Those measurements preceded the quality gate. They are not a promise of 60 presentations per second when fresh-frame fallback is needed, or of 60 newly rendered 3D frames per second.
+
+With the strict quality limits enabled, short 1 GHz checks of a heavy moving-camera area ran near 20 presentations/s with nearest filtering and 9 with Pixel Art. Large-gap correctness can therefore cost much more than an occasional refresh. Pick this tradeoff deliberately; it is not a way to obtain both native-image correctness and unrestricted 60 Hz motion on an over-budget renderer.
 
 ## Setting it up
 
@@ -132,19 +136,31 @@ If you cross maps without GridWalker, call [[sdk::GameScene::seam_ahead]] each u
 
 Near a map's edge the camera sees past the ground, where the renderer draws only the background. When the camera moves toward that edge, the warp opens a gap at the screen's leading edge. Without help the fill stretches the last row of ground into it. [[sdk::Reprojection3D::set_ground]] tells it the ground plane and its extent: edge gaps whose view ray misses that area take the background colour instead. The colour is read from the rendered frame's background pixels, so it matches the renderer's clear colour after its colour pipeline. Set the ground after every load; [[sdk::Reprojection3D::clear_ground]] forgets it.
 
+## Quality-aware refresh
+
+Both warping modes check the raw gaps **before filling**. [[sdk::ReprojectionSettings3D::max_fill_span_px]] limits a consecutive unreliable gap to 4 screen pixels by default; [[sdk::ReprojectionSettings3D::max_missing_fraction]] limits unreliable missing pixels to 2% of the screen. Known background beyond the ground and thin cracks with valid cross-neighbours are excluded. This uses actual missing coverage, not a low-FPS or frame-age guess: a stationary camera can reuse an old image safely.
+
+Exceeding either limit requests a fresh current-camera render, without look-ahead, then draws the dynamic overlays at their current pose. The rejected candidate is never displayed. Recovery requires two consecutive assessments at or below half of each enabled limit, avoiding rapid changes near a threshold. Scene changes, cuts and mode changes reset the gate.
+
+This exchanges some smoothness for correct newly rendered geometry in difficult areas. It does not invent hidden surfaces or remove pixel-rounding shimmer. Give the ground bounds after every load so known background is not mistaken for missing geometry.
+
+Set either quality limit to 0 to disable that limit. Set **both** to 0 for unrestricted warping, useful for an A/B comparison but allowing large smears again. The environment helper exposes the same settings as `SPS_REPROJ_MAX_FILL_PX` and `SPS_REPROJ_MAX_MISSING_FRACTION` (a fraction from 0 to 1).
+
+A native backend that mixes audio or performs other essential work on the calling thread can supply [[sdk::ReprojectionSettings3D::wait_service]] ([[sdk::ReprojectionWaitService3D]]). It runs outside the queue lock during fresh-render waits, on the same thread that called `render()`. Use it only to service the backend; never advance simulation, mutate the scene, or re-enter rendering there. SDL's independent audio callback needs no hook. Without a service, waits block normally.
+
 ## Artifacts and their causes
 
 | What you see | Why |
 | --- | --- |
 | Fine stripes (roof tiles, fences) shimmer by one pixel | Each pixel moves to the nearest pixel of the screen. Rounding puts some a pixel off, which shows on high-contrast stripes. |
-| Smudged strips behind objects as the camera passes them | *Disocclusion*: the warp uncovers what the old frame never saw. The fill copies the farther neighbouring pixel along the motion, which is usually the background but cannot invent detail. |
+| Smudged strips behind objects as the camera passes them | *Disocclusion*: the warp uncovers what the old frame never saw. Small gaps still borrow neighbouring pixels; large unreliable gaps trigger a [quality refresh](#quality-aware-refresh). |
 | A character leaves ghost copies | It is not an overlay; see [Characters are overlays](#characters-are-overlays). |
 | Moving scenery (doors, platforms, water) moves in steps | The warp assumes a static world. Only overlays move every frame; everything else moves at the render rate. |
 | Shading on lit meshes lags the camera slightly | Lighting that changes with the view is baked into the rendered image; the warp moves the pixels, not the light. It catches up at the next render. Unlit meshes are unaffected. |
 | Ground stretched past the map edge | No ground set; see [The ground edge](#the-ground-edge). |
 | A slow frame on a door or a camera cut | Expected: there is no valid image to warp, so the frame waits for a render. |
 
-`fill = false` leaves the gaps showing the old image, which makes them easy to see while tuning.
+`fill = false` leaves the gaps showing the old image. Set both quality limits to 0 as well when inspecting unrestricted gaps; otherwise a large gap triggers a fresh render instead.
 
 ## Costs
 
@@ -167,10 +183,11 @@ On Linux the settings `main_cpu`, `render_cpu`, `main_fifo_priority` and `render
 
 Set [[sdk::ReprojectionSettings3D::trace_frames]] to keep a record of that many frames (reserved up front), and write it as CSV with [[sdk::Reprojection3D::write_trace]] when the game exits. Each [[sdk::ReprojectionTraceRow3D]] holds:
 
-- `kind`: `Direct` (0), `Warp` (1), `WarpAfterRender` (2), `WarpDraining` (3) or `WarpAcrossSeam` (4). Runs of 2 mean the warp waited for renders: loads, cuts or camera jumps.
+- `kind`: `Direct` (0), `Warp` (1), `WarpAfterRender` (2), `WarpDraining` (3), `WarpAcrossSeam` (4) or `QualityRefresh` (5). Runs of 2 are loads, cuts or camera jumps; 5 means the warped candidate exceeded its quality limits.
 - `record_us`, `wait_us`, `warp_us`, `fill_us`, `overlay_us`: where the main thread's time went.
 - `draw_ns - source_record_ns`: how old the warped image was. Old images show more fill.
 - `edge_px`: the widest gap at a screen edge before the fill. A large value means the camera outran the renders; a guard band or `lead_ms` helps.
 - `native_ms`: the native render time at that frame: measured on native frames, estimated from the render thread's renders while warping. It is the adaptive input, to tune `adaptive_on_ms` and `adaptive_off_ms`, and the seam hold's render time.
+- `missing_pixels` and `fill_span_px`: unreliable coverage and maximum gap of the candidate before filling or refreshing. A `QualityRefresh` row names the fresh displayed source; these two fields retain the rejected candidate's measurements.
 
 [[sdk::Reprojection3D::render_rate]] gives the world renders per second live, for a HUD.

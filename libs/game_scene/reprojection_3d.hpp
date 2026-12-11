@@ -13,7 +13,7 @@ namespace sdk {
     Off,
     /// Native rendering while it keeps up; warped frames while the native render time is too long.
     Adaptive,
-    /// Every frame is warped from the render thread's newest frame.
+    /// Warp whenever usable; refresh natively when the quality gate rejects a warped frame.
     Always
   };
 
@@ -38,6 +38,15 @@ namespace sdk {
     float min_z = 0;
     /// @brief Largest z the ground covers.
     float max_z = 0;
+  };
+
+  /// @brief Optional owner-thread work while a fresh render is pending, such as feeding native audio.
+  /// Never update simulation, mutate the scene, or re-enter reprojection from this callback.
+  struct ReprojectionWaitService3D {
+    /// @brief Passed unchanged to service.
+    void *context = nullptr;
+    /// @brief Called outside the renderer's queue lock on the thread that called render().
+    void (*service)(void *context) noexcept = nullptr;
   };
 
   /// @brief Reprojection3D settings. The defaults are the ones measured on a Miyoo Mini Plus at 1 GHz.
@@ -86,6 +95,14 @@ namespace sdk {
     int render_nice = 0;
     /// @brief Frames the trace keeps (reserved up front); 0 turns tracing off.
     uint32_t trace_frames = 0;
+    /// @brief Largest unreliable hole span to fill, in screen pixels; 0 disables this limit.
+    /// Excludes known background and one-pixel cracks. Recovery needs two assessments at half the limit.
+    uint16_t max_fill_span_px = 4;
+    /// @brief Largest unreliable missing fraction to fill (0..1); 0 disables this limit.
+    /// Both quality limits 0 restore unrestricted warping. Age alone never rejects a stationary view.
+    float max_missing_fraction = 0.02f;
+    /// @brief Optional platform service during a fresh-frame wait; no callback means an ordinary blocking wait.
+    ReprojectionWaitService3D wait_service{};
   };
 
   /// @brief How one frame was produced, in the trace.
@@ -99,7 +116,9 @@ namespace sdk {
     /// Warped while Adaptive waits for the render thread to go idle before rendering natively again.
     WarpDraining,
     /// Warped from the old scene's frame across a map seam, shifted by the seam.
-    WarpAcrossSeam
+    WarpAcrossSeam,
+    /// A warped candidate exceeded the quality limits; replaced by a fresh current-camera render.
+    QualityRefresh
   };
 
   /// @brief One frame of the trace. Times are steady-clock nanoseconds or microsecond durations.
@@ -130,14 +149,18 @@ namespace sdk {
     uint16_t edge_px = 0;
     /// @brief The adaptive input then: the rolling 75th percentile native render time, in ms.
     float native_ms = 0;
+    /// @brief Unreliable missing pixels before filling or replacing the warped candidate.
+    uint32_t missing_pixels = 0;
+    /// @brief Longest unreliable gap along the fill direction, before any quality refresh.
+    uint16_t fill_span_px = 0;
   };
 
   BLIT3D_VARIANT_BEGIN
   /// @brief Image-based reprojection for one Scene3D. A render thread renders the world into
-  /// triple-buffered colour and depth frames; every refresh, the calling thread warps the newest
-  /// finished frame to the current camera, fills the holes, and draws dynamic sprites at their
-  /// current pose on top. The display then runs at the refresh rate while the world renders as fast
-  /// as it can. It assumes a static world: anything else that moves must be an overlay.
+  /// triple-buffered colour and depth frames. The calling thread warps a usable finished frame,
+  /// or waits for a fresh current-camera render when too much information is missing, then draws
+  /// dynamic sprites at their current pose. Reprojection can follow the display refresh while the
+  /// world renders more slowly. It assumes a static world: anything else that moves must be an overlay.
   ///
   /// Call begin_frame() each render and then frame() when it returns true, render_direct() when it
   /// returns false (or call render() for both). Create it after the Scene3D and destroy it first.

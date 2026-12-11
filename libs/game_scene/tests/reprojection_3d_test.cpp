@@ -383,6 +383,8 @@ TEST(ReprojectionEnvironment, ReadsSetVariablesAndRejectsInvalidOnes) {
   set_variable("SPS_REPROJ_ON_MS", "20");
   set_variable("SPS_REPROJ_FILL", "0");
   set_variable("SPS_REPROJ_TRACE", "trace.csv");
+  set_variable("SPS_REPROJ_MAX_FILL_PX", "7");
+  set_variable("SPS_REPROJ_MAX_MISSING_FRACTION", "0.03");
   sdk::ReprojectionSettings3D settings;
   const char *trace = nullptr;
   EXPECT_TRUE(sdk::reprojection_settings_from_environment(settings, &trace));
@@ -392,10 +394,18 @@ TEST(ReprojectionEnvironment, ReadsSetVariablesAndRejectsInvalidOnes) {
   ASSERT_NE(trace, nullptr);
   EXPECT_STREQ(trace, "trace.csv");
   EXPECT_GT(settings.trace_frames, 0u);
+  EXPECT_EQ(settings.max_fill_span_px, 7);
+  EXPECT_FLOAT_EQ(settings.max_missing_fraction, 0.03f);
+  set_variable("SPS_REPROJ_MAX_FILL_PX", "65536");
+  set_variable("SPS_REPROJ_MAX_MISSING_FRACTION", "1.1");
+  EXPECT_FALSE(sdk::reprojection_settings_from_environment(settings));
+  EXPECT_EQ(settings.max_fill_span_px, 7);
+  EXPECT_FLOAT_EQ(settings.max_missing_fraction, 0.03f);
   set_variable("SPS_REPROJ_MAIN_FIFO", "100");
   EXPECT_FALSE(sdk::reprojection_settings_from_environment(settings));
   EXPECT_EQ(settings.main_fifo_priority, 0);
-  for(const char *name : {"SPS_REPROJ", "SPS_REPROJ_ON_MS", "SPS_REPROJ_FILL", "SPS_REPROJ_TRACE", "SPS_REPROJ_MAIN_FIFO"})
+  for(const char *name : {"SPS_REPROJ", "SPS_REPROJ_ON_MS", "SPS_REPROJ_FILL", "SPS_REPROJ_TRACE", "SPS_REPROJ_MAIN_FIFO",
+                          "SPS_REPROJ_MAX_FILL_PX", "SPS_REPROJ_MAX_MISSING_FRACTION"})
     set_variable(name, "");
 }
 
@@ -563,7 +573,11 @@ TEST(Reprojection3DScene, AlwaysWarpsCloseToANativeRenderOfTheMovedCamera) {
   if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
   Runtime runtime;
   ASSERT_TRUE(runtime.load());
-  sdk::Reprojection3D reprojection(runtime.scene, traced(sdk::ReprojectionMode3D::Always));
+  // Exercise unrestricted warp accuracy here; the quality-refresh tests below cover its safer default.
+  auto settings = traced(sdk::ReprojectionMode3D::Always);
+  settings.max_fill_span_px = 0;
+  settings.max_missing_fraction = 0;
+  sdk::Reprojection3D reprojection(runtime.scene, settings);
   Screen still, moved, warped, truth;
   sdk::Error3D error = sdk::Error3D::None;
   // The first frame waits for a render; an unmoved camera then shows it exactly.
@@ -706,7 +720,10 @@ TEST(Reprojection3DGuardBand, ASmallMoveWarpsWithoutEdgeHoles) {
   if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
   Runtime runtime;
   ASSERT_TRUE(runtime.load());
-  sdk::Reprojection3D reprojection(runtime.scene, traced(sdk::ReprojectionMode3D::Always));
+  auto settings = traced(sdk::ReprojectionMode3D::Always);
+  settings.max_fill_span_px = 0;
+  settings.max_missing_fraction = 0;
+  sdk::Reprojection3D reprojection(runtime.scene, settings);
   Screen screen, truth;
   sdk::Error3D error = sdk::Error3D::None;
   ASSERT_TRUE(reprojection.render(screen.surface, camera_at(0), {}, error)) << sdk::error_text(error);
@@ -719,4 +736,83 @@ TEST(Reprojection3DGuardBand, ASmallMoveWarpsWithoutEdgeHoles) {
   EXPECT_EQ(reprojection.trace()[1].edge_px, 0u);
   ASSERT_TRUE(runtime.scene.render(truth.surface, error, &next));
   EXPECT_LT(differing_colours(screen, truth), truth.pixels.size() / 50);
+}
+
+TEST(Reprojection3DScene, QualityRefreshShowsTheCurrentViewAndDoesNotRejectAStationaryCamera) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load());
+  auto settings = traced(sdk::ReprojectionMode3D::Always);
+  settings.max_fill_span_px = 1;
+  settings.max_missing_fraction = 0.0001f;
+  sdk::Reprojection3D reprojection(runtime.scene, settings);
+  Screen shown, truth;
+  sdk::Error3D error = sdk::Error3D::None;
+  ASSERT_TRUE(reprojection.render(shown.surface, camera_at(0), {}, error));
+  const auto next = camera_at(0.75f);
+  ASSERT_TRUE(reprojection.render(shown.surface, next, {}, error)) << sdk::error_text(error);
+  ASSERT_EQ(reprojection.trace()[1].kind, sdk::ReprojectionFrameKind3D::QualityRefresh);
+  EXPECT_GT(reprojection.trace()[1].missing_pixels, 0u);
+  ASSERT_TRUE(runtime.scene.render(truth.surface, error, &next));
+  EXPECT_EQ(differing(shown, truth), 0u);
+  ASSERT_TRUE(reprojection.render(shown.surface, next, {}, error));
+  EXPECT_EQ(reprojection.trace()[2].kind, sdk::ReprojectionFrameKind3D::Warp);
+  EXPECT_EQ(differing(shown, truth), 0u);
+}
+
+TEST(Reprojection3DScene, QualityRefreshRemovesCameraPredictionBeforeRendering) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load());
+  auto settings = traced(sdk::ReprojectionMode3D::Always);
+  settings.max_fill_span_px = 1;
+  settings.max_missing_fraction = 0.0001f;
+  settings.lead_ms = 100;
+  // Isolate quality from the separate camera-cut check, even on very fast hosts.
+  settings.jump_distance = 1000000;
+  sdk::Reprojection3D reprojection(runtime.scene, settings);
+  Screen shown, truth;
+  sdk::Error3D error = sdk::Error3D::None;
+  ASSERT_TRUE(reprojection.render(shown.surface, camera_at(0), {}, error));
+  ASSERT_TRUE(reprojection.render(shown.surface, camera_at(0.5f), {}, error));
+  const auto next = camera_at(1);
+  ASSERT_TRUE(reprojection.render(shown.surface, next, {}, error));
+  EXPECT_EQ(reprojection.trace()[2].kind, sdk::ReprojectionFrameKind3D::QualityRefresh);
+  reprojection.stop();
+  ASSERT_TRUE(runtime.scene.render(truth.surface, error, &next));
+  EXPECT_EQ(differing(shown, truth), 0u);
+}
+
+TEST(Reprojection3DScene, WaitServiceKeepsRunningOnTheCallingThreadDuringFreshRenders) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  struct Service {
+    std::thread::id owner = std::this_thread::get_id();
+    unsigned calls = 0;
+    bool wrong_thread = false;
+    static void pump(void *context) noexcept {
+      auto &self = *static_cast<Service *>(context);
+      ++self.calls;
+      self.wrong_thread = self.wrong_thread || std::this_thread::get_id() != self.owner;
+    }
+  } service;
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load());
+  auto settings = traced(sdk::ReprojectionMode3D::Always);
+  settings.max_fill_span_px = 1;
+  settings.max_missing_fraction = 0.0001f;
+  settings.wait_service = {&service, Service::pump};
+  sdk::Reprojection3D reprojection(runtime.scene, settings);
+  Screen shown;
+  sdk::Error3D error = sdk::Error3D::None;
+  ASSERT_TRUE(reprojection.render(shown.surface, camera_at(0), {}, error));
+  EXPECT_GT(service.calls, 0u);
+  const unsigned before = service.calls;
+  const auto next = camera_at(0.75f);
+  ASSERT_TRUE(reprojection.render(shown.surface, next, {}, error));
+  ASSERT_EQ(reprojection.trace()[1].kind, sdk::ReprojectionFrameKind3D::QualityRefresh);
+  EXPECT_GT(service.calls, before);
+  const unsigned after = service.calls;
+  ASSERT_TRUE(reprojection.render(shown.surface, next, {}, error));
+  EXPECT_EQ(service.calls, after);
+  EXPECT_FALSE(service.wrong_thread);
 }
