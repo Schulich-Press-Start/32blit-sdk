@@ -1,0 +1,119 @@
+---
+title: Resolution and scaling
+order: 65
+summary: Choosing the 2D screen size and the 3D render size, which of them can change while the game runs, and how each port fits the finished frame to its window or panel.
+---
+
+A game draws into `blit::screen`, a framebuffer whose size the game chooses. The port then fits that framebuffer to the real window or panel. This page covers both steps for 2D and 3D games.
+
+## 2D screen size
+
+[[blit::set_screen_mode]] chooses the screen layout and, optionally, its size and pixel format:
+
+| Call | Screen |
+| --- | --- |
+| `set_screen_mode(blit::ScreenMode::lores)` | 160x120 |
+| `set_screen_mode(blit::ScreenMode::hires)` | 320x240 |
+| `set_screen_mode(blit::ScreenMode::hires_palette)` | 320x240 with an 8-bit palette (`PixelFormat::P`) |
+| `set_screen_mode(blit::ScreenMode::hires, blit::Size(480, 272))` | Any other size, where the port allows it |
+| `set_screen_mode(blit::ScreenMode::hires, blit::PixelFormat::RGB565, blit::Size(400, 240))` | Size and pixel format; returns `false` if the port cannot provide them |
+
+Which sizes each port accepts:
+
+| Port | Sizes |
+| --- | --- |
+| 32blit handheld | 160x120 and 320x240 only. |
+| Desktop simulator (SDL) | Any size from 96x96 up to the emulated panel (480x272 unless the game is started with `--panel WxH`). |
+| `32blit-linux` (Linux handhelds) | Any size from 96x96 up to the display's native size. |
+| Browser (Emscripten) | 160x120 and 320x240. |
+
+A size the port does not accept leaves the current screen unchanged. Use the overload that returns `bool` when you ask for a non-default size, and fall back to 320x240 if it fails.
+
+### Changing the size while the game runs
+
+A game can call `set_screen_mode` at any time, not only in `init()`, for example from an options menu. The SDL simulator and `32blit-linux` keep one framebuffer large enough for the biggest accepted size, use the new size from the frame being drawn, fit it to the panel again and clear the old borders. `32blit-linux/test-games/screen-sizes` switches between six sizes while it runs.
+
+Call it from `update()` or at the start of `render()`, never in the middle of drawing a frame, and redraw everything afterwards: the new framebuffer does not keep the old picture. `blit::screen` is replaced, so read its size again from `blit::screen.bounds`.
+
+```cpp
+#include "32blit.hpp"
+
+bool large_screen = false;
+
+// Called from an options menu. Falls back to 320x240 if the port cannot show 400x240.
+void toggle_screen_size() {
+  large_screen = !large_screen;
+  if(large_screen && blit::set_screen_mode(blit::ScreenMode::hires, blit::PixelFormat::RGB, blit::Size(400, 240))) {
+    return;
+  }
+  large_screen = false;
+  blit::set_screen_mode(blit::ScreenMode::hires);
+}
+```
+
+Game code that lays out a HUD or a camera from fixed numbers breaks when the size changes; compute positions from `blit::screen.bounds.w` and `blit::screen.bounds.h`.
+
+## 3D render size
+
+The 3D renderer draws at one size, chosen when the game is built: 160x120, 320x240, 480x272 or 640x480, set by the CMake variables `BLIT3D_WIDTH` and `BLIT3D_HEIGHT`. An editor project saves its choice as `render3d` in `blit-project.json` (**File > Project Rendering > 3D Resolution**; see [Project Rendering](../editor/projects.md#project-rendering)), and that choice overrides the CMake values when the project is built.
+
+**A game cannot change its 3D render size while it runs.** [[sdk::Renderer3D::render_width]] and [[sdk::Renderer3D::render_height]] return the compiled size, and [[sdk::Renderer3D::render]] rejects a surface of any other size with `InvalidSurface`. To offer a choice of 3D size, ship a separate build per size.
+
+Only the editor contains the renderer at all four sizes, built with `BLIT3D_RENDER_VARIANTS`, so that **View > Viewport resolution** can switch its views; see [Viewport resolution](../editor/projects.md#viewport-resolution). Games never set that option.
+
+[[sdk::set_screen_mode_3d]] sets the screen to an RGB565 framebuffer of exactly the compiled render size. Call it in `init()`. It returns `false`, and logs the size it wanted, when the port cannot show that size, for example 480x272 on the 32blit handheld or on a desktop simulator started with a smaller `--panel`.
+
+A 3D game can still switch to another 2D screen mode for a menu or a cutscene, and back with `set_screen_mode_3d()` before it renders 3D again.
+
+```cpp
+#include "three_d.hpp"
+
+bool showing_map = false;
+
+// Show a 2D map screen at 320x240, then return to the 3D view.
+void set_map_screen(bool show) {
+  showing_map = show;
+  if(show) {
+    blit::set_screen_mode(blit::ScreenMode::hires);
+  } else {
+    sdk::set_screen_mode_3d();
+  }
+}
+```
+
+## Fitting the frame to the display
+
+Each port scales the finished framebuffer to its window or panel. None of them changes the game's own pixels: scaling happens after `render()`.
+
+### Desktop simulator (SDL)
+
+- The emulated panel is 480x272 by default. `--panel WxH` changes it, for example `game.exe --panel 640x480` for a 640x480 3D build. The game's screen must fit inside the panel.
+- The screen is drawn on the panel at the largest whole-number scale that fits, centred with black borders. A 320x240 screen on the default 480x272 panel shows at 1x with borders; on a 640x480 panel it shows at 2x.
+- The window opens at about twice the panel size (adjusted for the display's scaling on Windows) and can be resized or made full screen with `--fullscreen`. The panel is scaled into the window by whole numbers too, so pixels stay square and sharp.
+
+### Linux handhelds (`32blit-linux`)
+
+- The panel is the display's native mode. The game's screen is shown at the largest whole-number scale that fits, centred with black borders (letterboxed). On a 480x272 panel, 160x120 shows at 2x and 320x240 at 1x. On a 640x480 panel, 320x240 shows at 2x and fills the screen.
+- `--display auto|drm|fbdev` chooses DRM/KMS (page flips, no tearing) or the framebuffer device.
+- `--scaler auto|on|off` chooses, with DRM, whether the display engine or the CPU does the enlargement. The display engine saves CPU work (four times fewer written pixels at 2x) but may smooth the pixels; `auto` uses it only when it offers sharp nearest-neighbour scaling.
+
+See `32blit-linux/README.md` in the SDK for every option.
+
+### Example: Miyoo Mini Plus
+
+The Miyoo Mini Plus has a 640x480 panel. A 3D game built at 320x240 is shown at 2x and fills the panel, so the renderer draws a quarter of the panel's pixels. All the Miyoo measurements in `docs/3DPerformance.md` use this setup. The measured builds presented frames through a device-specific helper that does the 2x enlargement and rotation; that helper is not part of the SDK, but the fit is the same whole-number 2x that `32blit-linux` uses on a 640x480 panel.
+
+## Choosing a 3D size
+
+Smaller sizes cost less memory and less time. The framebuffer alone is two bytes per pixel; the renderer's depth and band buffers come on top and also grow with the size.
+
+| Render size | Pixels | Relative to 320x240 | RGB565 framebuffer | Fits a 640x480 panel at |
+| --- | ---: | ---: | ---: | --- |
+| 160x120 | 19,200 | 0.25x | 37.5 KiB | 4x |
+| 320x240 | 76,800 | 1x | 150 KiB | 2x |
+| 480x272 | 130,560 | 1.7x | 255 KiB | 1x, with borders |
+| 640x480 | 307,200 | 4x | 600 KiB | 1x |
+
+Measured frame times exist only for 320x240. On the Miyoo Mini Plus at 1 GHz, a private test game's Town scene ran at 54.3 fps and its Route scene at 31.8 fps at that size, with textures, shadows and Gouraud lighting; textured triangle filling took about half the frame time. See [3D performance and pitfalls](3d-performance.md) for these numbers and their scope. Pixel-filling work grows with the pixel count, but triangle setup and scene work do not, so another size will not scale exactly with the "Relative" column; measure it on the device.
+
+The 32blit handheld supports only 160x120 and 320x240. For a Linux handheld, pick the size whose whole-number scale fills the panel: 320x240 for a 640x480 panel, 480x272 for a 480x272 panel.

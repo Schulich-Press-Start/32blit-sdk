@@ -27,7 +27,35 @@ What is imported:
 - Opaque PNG and JPEG diffuse textures, copied into the project.
 - Vertex colours (see [Vertex colours](#vertex-colours)).
 
-What is skipped, each with a message: skins (the mesh imports as static geometry), morph targets (the base shape is used), animations (the rest pose is used), point and line primitives, and zero-area triangles. Transparency, texture transforms and non-diffuse material settings are ignored, and textures that are not PNG or JPEG import untextured. A mesh can have at most 64 submeshes; merge materials in the source model if it has more.
+What is skipped, each with a message: skins (the mesh imports as static geometry), morph targets (the base shape is used), animations (the rest pose is used), point and line primitives, and zero-area triangles. Transparency, texture transforms and non-diffuse material settings (normal, emissive, metallic, roughness and specular maps) are ignored, and textures that are not PNG or JPEG import untextured. Only the first UV set and the first colour set are read, and the alpha of vertex colours is dropped. A mesh can have at most 64 submeshes; merge materials in the source model if it has more.
+
+Limits of the result: 3 to 65535 vertices and at most 196605 indices (65535 triangles) per mesh. Split larger models into several meshes in the modelling tool.
+
+## Scale and axes
+
+Scenes use metres, with Y up and a right-handed coordinate system.
+
+| Format | How it is converted |
+| --- | --- |
+| glTF / GLB | glTF already uses metres, Y up and right-handed axes, so positions are kept. Node transforms are applied. |
+| FBX | Converted from the file's own axes and units to Y up and metres, so a Z-up model in centimetres arrives upright and the right size. Node transforms are applied. |
+| OBJ | Imported exactly as written. OBJ has no unit or axis information, so export with Y up and one unit per metre. A model from a Z-up tool arrives lying on its back. |
+
+There is no scale or rotation option in the import dialog. Fix the size and orientation in the modelling tool and reimport, or set the `Transform3D` scale and rotation of the entity that draws the mesh. Mirrored node transforms (negative scale) are handled: their faces are turned back so they still face outwards.
+
+Texture coordinates are converted to the SDK's top-left origin. OBJ and FBX store V from the bottom, so V is flipped; glTF already matches.
+
+### Materials
+
+Each source material becomes a `.material.json` with its diffuse colour and diffuse texture:
+
+| Format | Colour | Texture |
+| --- | --- | --- |
+| glTF / GLB | `baseColorFactor`, converted from linear to sRGB | `baseColorTexture` |
+| FBX | Diffuse colour, as stored | Diffuse texture, embedded or beside the file |
+| OBJ / MTL | `Kd`, as stored | `map_Kd` (a plain relative path; `map_Kd` options are rejected) |
+
+Material textures must be opaque PNG or JPEG files with power-of-two sizes up to 2048 pixels; see [Materials, textures and vertex colours](../start/3d-materials.md#textures).
 
 ## Import a model
 
@@ -55,6 +83,23 @@ The new mesh opens in **Meshes**. If the import produced messages (for example, 
 
 A first import never replaces existing files. To import the same model again as a new mesh, choose a different name.
 
+### The import record
+
+`<name>.mesh.json.import.json` lets **Reimport Model** find the source again and prove which files the import owns. It is meant to be committed with the project, so it never holds a path on your computer:
+
+| Field | Meaning |
+| --- | --- |
+| `mesh` | The mesh this record belongs to. |
+| `original_source`, `original_source_project` | The model's path relative to the project folder, when the model was inside the project (for example `sources/floor.obj`). |
+| `original_source_external` | `true` when the model was outside the project. Then only its file name is recorded, and reimport rebuilds from the project's snapshot copy. |
+| `source_snapshot`, `sources` | The snapshot copy in `sources/obj/i<id>/`, and each source file with its project-relative path and SHA-256 hash. |
+| `owned` | Every file the import wrote, with its SHA-256 hash, so reimport can tell whether you edited one by hand. |
+| `authentication` | A signature made with a key kept in your user profile, outside the project. |
+
+Keep the model inside the project (for example in `sources/models/`) if you want reimport to pick up edits to it directly. Records written by older SDK versions with an absolute path still reimport, and are rewritten in the portable form.
+
+Do not edit the record by hand: an edited record no longer matches its signature, and reimport refuses it.
+
 ## The Meshes panel
 
 Opening a `.mesh.json` from **Project Files** opens it in **Meshes**, one tab per mesh. The preview renders the mesh with the SDK's 3D renderer and one directional light.
@@ -81,10 +126,10 @@ Edit the model in your modelling tool and save it over the original file, then c
 Reimport reads, in order of preference:
 
 1. The snapshot copy in `sources/obj/i<id>/`, if you edited it.
-2. The original model file, if it still exists.
-3. The unedited snapshot.
+2. The original model file, if it was inside the project and still exists.
+3. The unedited snapshot. A model that was outside the project is always rebuilt from its snapshot, with a message saying so; copy the changed model over the snapshot, or move the model into the project and import it again, to pick up edits.
 
-Reimport refuses to overwrite generated files that were changed by hand since the import, and reports which file changed. Import again to a new name instead. Reimport also needs the same user on the same computer as the first import; a copied project from another computer must be imported to a new name.
+Reimport refuses to overwrite generated files that were changed by hand since the import, and reports which file changed. Import again to a new name instead. Reimport also needs the same user on the same computer as the first import, because the signing key stays on that computer; a project copied to another computer must be imported to a new name.
 
 **Reimport Model** is disabled while material or mesh documents have unsaved changes.
 
@@ -99,3 +144,24 @@ Vertex colours are read from glTF `COLOR_0`, FBX colour sets and OBJ `v x y z r 
 A vertex colour multiplies the material colour and texture. How a gradient looks also depends on the `lighting` mode of the `MeshRenderer3D` that draws it: **Gouraud** blends the colours across each face, while **Flat** and **Unlit** give each face the average of its corners. See [Lighting](three-d.md#lighting).
 
 For a worked example of lighting and vertex colours, see the tutorial [Import a model and set its lighting](tutorials/import-model.md).
+
+glTF colours are linear and are converted to sRGB; FBX and OBJ colours are stored as they are. See [Vertex colours](../start/3d-materials.md#vertex-colours) for how they combine with textures and lighting, and what they cost.
+
+## Importing from code
+
+Tools and build scripts can import without the editor. [[sdk::import_model]] and [[sdk::reimport_model]] in `model_import.hpp` (CMake target `BlitModelImport`) do exactly what the dialog and **Reimport Model** do. They run on the desktop only: games load the resulting `.mesh.json` files, never source models.
+
+```cpp
+#include "model_import.hpp"
+
+bool import_crate(const std::filesystem::path &project) {
+  sdk::ModelImportResult result = sdk::import_model(project / "sources/models/crate.glb", project,
+                                                    "assets/mesh/crate.mesh.json");
+  for(const sdk::ModelImportDiagnostic &message : result.diagnostics) {
+    blit::log("%s:%d: %s", message.file.generic_u8string().c_str(), int(message.line), message.message.c_str());
+  }
+  return result.success;
+}
+```
+
+The mesh path is project-relative and at most 63 bytes. `result.diagnostics` holds the errors on failure and the skipped-feature messages on success. On failure nothing is written.

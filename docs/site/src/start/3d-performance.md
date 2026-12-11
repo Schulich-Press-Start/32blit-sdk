@@ -1,0 +1,116 @@
+---
+title: 3D performance and pitfalls
+nav_title: Performance and pitfalls
+order: 140
+group: 3D games
+summary: Measured 3D costs on the Miyoo Mini Plus with their scope, the settings that matter most on handheld hardware, what is known about the T113, and common mistakes.
+---
+
+The 3D renderer runs on the CPU. On a handheld, the frame rate depends on how many pixels are textured and lit, how many shadows are drawn, and how much scene work runs each frame. This page lists what has been measured, what to change first, and mistakes that cost time.
+
+## Measured numbers and their scope
+
+Every number here comes from `docs/3DPerformance.md` in the SDK repository, which records the exact build, settings and run counts. Read the scope before comparing a number with your game:
+
+- **Device.** Miyoo Mini Plus (ARM Cortex-A7, NEON) at an observed 1 GHz unless a row says 1.2 GHz. No T113 runtime numbers exist; see [T113 class devices](#t113-class-devices).
+- **Render size.** 320x240, scaled to the 640x480 panel.
+- **Length.** Short samples (8 to 256 frames or intervals). None of them shows sustained or thermal performance.
+- **Two kinds of measurement.** The *procedural benchmark* (`blit_renderer_bench`) times only `render()` on generated cubes: no game update, no presenter, no display. The *scene runs* time whole frames of a private test game with tile-based Town and Route scenes, including updates and presentation. Do not mix the two.
+
+### Procedural benchmark
+
+Offscreen `render()` time on the Miyoo at 1.2 GHz, eight bands, two render lanes, Gouraud, perspective textures, no shadows:
+
+| Generated cubes | Triangles submitted | Median render time |
+| ---: | ---: | ---: |
+| 1 | 12 | 0.363 ms |
+| 64 | 768 | 4.610 ms |
+| 512 | 6,144 | 30.290 ms |
+
+At 1 GHz, with four bands and two lanes, Flat untextured cubes rendered in 41% to 44% of the Gouraud untextured time, and Flat textured in 75% to 79% of the Gouraud textured time.
+
+### Scene runs
+
+Whole-frame rates of the Town and Route scenes at 1 GHz with textures, ground shadows and Gouraud lighting, with the display flip pacing output:
+
+| Scene | Frames per second | Median frame | 95th percentile frame |
+| --- | ---: | ---: | ---: |
+| Town | 54.3 | 18.19 ms | 20.27 ms |
+| Route | 31.8 | 31.20 ms | 34.01 ms |
+
+A 60 Hz display needs a frame every 16.7 ms. Profiler sampling of the Town and Route runs (Gouraud and Flat) put about 50% of the time in textured triangle filling, 15% to 21% in ground shadows, 4% to 11% in per-instance mesh drawing and lighting, and 8% to 13% in scene bookkeeping (component reads, name lookups, pose checks). The lighting variants of the same runs are in [What lighting costs](3d-lighting.md#what-lighting-costs).
+
+With image-based reprojection, the same game holds 60 fps on Town and Route at 1 GHz; see [3D reprojection](3d-reprojection.md) for how and at what cost.
+
+## What to change first
+
+In rough order of effect for a scene that misses its frame time:
+
+1. **Render size.** Pixel work scales with the number of pixels. 320x240 has a quarter of the pixels of 640x480. Choose it in **File > Project Rendering > 3D Resolution**.
+2. **Lighting mode.** Set `MeshRenderer3D.lighting` to `Flat` for terrain and buildings. On the measured scenes it looked almost the same and gained 7.5% to 8.5%.
+3. **Shadows.** Set `cast_shadows` only on meshes whose shadow is noticed.
+4. **Textures.** Textured filling is the largest single cost. Untextured meshes with material or vertex colours are much cheaper, though they change the look. Keep textures no larger than they appear on screen.
+5. **What is drawn.** Set `visible` to false on meshes that are off screen or too far away to matter (see [Culling](#culling-large-levels)), and merge many small meshes that share a material into one.
+6. **Render rate.** A game that cannot reach 60 fps steadily often looks better at a steady 30: set `"render_fps": 30` in `blit-project.json`, or call `blit::set_render_rate(30)`. The simulation stays at 100 updates per second. Turn on motion interpolation to keep movement smooth; see [Frame pacing](frame-pacing.md).
+7. **Reprojection.** For a camera that moves through a mostly static world, [3D reprojection](3d-reprojection.md) shows warped frames between rendered ones.
+
+### Build settings for Linux handhelds
+
+| CMake option | Effect |
+| --- | --- |
+| `BLIT3D_RENDER_THREADS=2` | Renders with a second thread on a different band of the screen. Use it on dual-core devices. The game still calls the renderer from one thread. |
+| `BLIT3D_RENDER_WORKER_CPU=1` | Pins that second thread to one CPU core (Linux only). |
+| `BLIT3D_BANDS` | Number of horizontal bands, default 8. It must divide the render height with at least 9 rows per band. |
+
+Always time Release builds. Debug, sanitizer and profiling builds are not comparable with them.
+
+## Culling large levels
+
+The renderer skips triangles outside the view, but every visible mesh still costs scene work and setup each frame. A large level split into chunks can hide chunks outside the camera's view with [[sdk::Frustum3D]]:
+
+```cpp
+#include "three_d_components.hpp"
+#include "vec3d_math.hpp"
+
+// Bounds of one level chunk, in world metres.
+struct ChunkBounds {
+  sdk::Vec3D min;
+  sdk::Vec3D max;
+};
+
+void cull_chunk(const sdk::Camera3DValue &camera, const ChunkBounds &bounds, sdk::MeshRenderer3D &mesh) {
+  sdk::Frustum3D view(camera);
+  mesh.visible = view.intersects_box(bounds.min, bounds.max);
+}
+```
+
+[[sdk::to_camera3d_value]] turns the scene camera's `Transform3D` and `Camera3D` into the `Camera3DValue` the frustum needs. A chunk that casts a shadow into the view must stay visible even when the chunk itself is outside it; widen its box along the light direction.
+
+## T113 class devices
+
+The SDK compiles and links the 3D renderer for the T113-S3 (`tools/check-3d-devices.sh`), and the scene stack builds for it. No T113 frame rate, memory headroom, NEON throughput or timer measurement has been made. The Miyoo numbers above do not carry over: the CPU, memory and display path differ. Measure on the device before planning a T113 game around a frame rate.
+
+The 32blit handheld (STM32) supports only the 160x120 and 320x240 render sizes, and the scene stack (`GameScene`, `GameScene3D`) needs a filesystem, so saved 3D scenes do not run on it. Use [[sdk::Renderer3D]] directly there.
+
+## Common pitfalls
+
+| Symptom | Cause and fix |
+| --- | --- |
+| The frame fails with "asset path changed; reload or restore" | A `mesh`, `material` or `asset` path was changed at runtime. Paths only change through a load or a save and restore; see [Changing materials at runtime](3d-materials.md#changing-materials-at-runtime). |
+| "New 3D entity needs explicit reload/restore" | A 3D entity was created or spawned after the scene loaded. Author it in the scene and hide it with `visible`, or save and restore after spawning. |
+| The texture fails to load: "3D textures must be fully opaque" | A mesh texture has transparent pixels. Remove the alpha channel, or use a `Sprite3D` for cut-out shapes. |
+| "3D texture dimensions must be powers of two" | Resize mesh textures to 16, 32, 64 ... 2048 per side. Sprite sheets are exempt. |
+| The scene is black or very dark | No enabled light, or the directional light points away from the scene. Add a `Light3D`, or use `Unlit`. |
+| `InvalidCamera` on every frame | No active `Camera3D`, or more than one. |
+| `InvalidLight` | More than one enabled directional light or more than four enabled point lights. |
+| A vertex-colour gradient shows as solid faces | The mesh uses `Flat` or `Unlit`. Gradients need `Gouraud`. |
+| Imported vertex colours look too dark or too light | FBX and OBJ colours are stored as they are, without colour-space conversion. Check the exporter's colour-space setting, or export glTF. |
+| A model is sideways or 100 times too big | OBJ files have no unit or axis information, so they import as written. Export with Y up and metres; see [Meshes and model import](../editor/meshes-import.md#scale-and-axes). |
+| Faces are missing with `double_sided` false | The model's triangles are not all wound the same way, or it has single-sided sheets. Keep `double_sided` true, or fix the winding in the modelling tool. |
+| Textures bend on floors near the camera | `texture_mapping` is `Affine`. Use `Perspective` for large faces. |
+| Pixel-art textures or sprites wobble as the camera moves | Use `filter` `PixelArt`, and size sprites to a whole number of screen pixels. |
+| Atlas tiles show thin lines of their neighbours | Pad atlas tiles, or inset UVs by half a texel. |
+| Two alpha sprites flicker in front of each other | Alpha billboards sort by centre distance. Use `Cutout` where edges can be hard. |
+| A crash or stale data after a scene change | A `world.get` pointer or an entity handle was kept across a load, travel or restore. Look entities up again. |
+| Frame time spikes when walking into a new area | The new scene's files are read and prepared on travel. Call `game.preload_scene` for neighbouring scenes so travel reuses their prepared assets. |
+| The game is slow in the editor's Debug build | Time Release builds only. |

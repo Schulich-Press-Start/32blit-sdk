@@ -130,7 +130,7 @@ Open a `.material.json` from **Project Files** to edit it in **Documents**:
 - **Texture path** or **Project texture**: the texture, or **Untextured**. Textures must be opaque PNG or JPEG files with power-of-two sizes up to 2048 pixels. They are converted to RGB565.
 - Click **Apply Material**, then save. **Show Text** shows the JSON.
 
-The material colour multiplies the texture. To use a different material on one object, set **Material override** on its `MeshRenderer3D`.
+The material colour multiplies the texture. To use a different material on one object, set **Material override** on its `MeshRenderer3D`. A running game can change a mesh's lighting, filter, texture mapping and sidedness on any frame, but its material only through a reload; see [Changing materials at runtime](../start/3d-materials.md#changing-materials-at-runtime). Texture formats, filters and mapping are explained in [Materials, textures and vertex colours](../start/3d-materials.md).
 
 ## Vertex colours
 

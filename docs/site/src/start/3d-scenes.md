@@ -1,0 +1,209 @@
+---
+title: 3D scenes in code
+nav_title: 3D scenes
+order: 100
+group: 3D games
+summary: Set up a saved 3D scene, then read and change Transform3D, Parent3D, Camera3D, Light3D, Motion3D and MeshRenderer3D from game code.
+---
+
+A 3D game made with the editor saves its world as a `.scene` file of entities and components, like a 2D game. [[sdk::GameScene3D]] loads the 3D components, prepares the meshes, materials and sprites they name, and draws them with the SDK's software renderer. This page covers the setup and every scene component except billboards, which have their own page.
+
+The pages in this group:
+
+| Page | Covers |
+| --- | --- |
+| 3D scenes in code (this page) | Setup, coordinates, `Transform3D`, `Parent3D`, `Camera3D`, `Light3D`, `Motion3D`, `MeshRenderer3D`, and what can change while the game runs |
+| [Materials, textures and vertex colours](3d-materials.md) | Material files, texture formats and limits, filters, texture mapping, vertex colours, and changing materials at runtime |
+| [Sprites, billboards and world UI](3d-billboards.md) | `Sprite3D`, `Ui3D`, cutout and alpha, facing, animation, sorting, and 2D UI over or inside the 3D world |
+| [Lighting and shadows](3d-lighting.md) | Gouraud, Flat and Unlit, the light limits, and ground shadows |
+| [3D performance and pitfalls](3d-performance.md) | Measured costs on handheld hardware, settings that matter, and common mistakes |
+| [3D reprojection](3d-reprojection.md) | Holding a steady frame rate by warping the last rendered frame |
+
+The renderer itself, for games that draw without saved scenes, is described in [3D renderer](../api/three_d.md). Model import is in [Meshes and model import](../editor/meshes-import.md), and the editor's 3D tools in [3D scenes](../editor/three-d.md).
+
+## Setting up
+
+Create the [[sdk::GameScene3D]] in `init()` before `game.open()`, switch the screen to the 3D render size, and draw with `render_or_report`. `game.update(time)` advances the 3D scene for you.
+
+```cpp
+#include "game_scene.hpp"
+#include "scene_3d_game.hpp"
+#include <memory>
+
+sdk::GameScene game;
+std::unique_ptr<sdk::GameScene3D> game3d;
+bool screen3d_ready = false;
+
+void init() {
+  game3d = std::make_unique<sdk::GameScene3D>(game);
+  screen3d_ready = sdk::set_screen_mode_3d();
+  game.open(nullptr, std::string_view());
+}
+
+void update(uint32_t time) {
+  game.update(time);
+}
+
+void render(uint32_t time) {
+  if(screen3d_ready) {
+    game3d->render_or_report(blit::screen, blit::Point(8, 8));
+  }
+  game.draw_ui();
+}
+```
+
+In CMake, `blit_scene_game(game THREE_D SOURCES game.cpp)` links the 3D library and the scene adapter. The render size (160x120, 320x240, 480x272 or 640x480) is fixed when the game is built; see [Render size](../api/three_d.md#render-size).
+
+### Budgets
+
+A `GameScene3D` made as above uses the default [[sdk::Scene3DConfig]]: 512 meshes, 128 textures, 1024 instances, a 16 MiB resource budget, 256 objects per scene and 512 draws per scene. A scene that needs more, or a device that should use less, passes its own renderer session:
+
+```cpp
+#include "game_scene.hpp"
+#include "scene_3d_game.hpp"
+#include <memory>
+
+sdk::GameScene game;
+std::unique_ptr<sdk::GameScene3D> game3d;
+
+std::shared_ptr<sdk::Scene3DSession> make_session() {
+  sdk::Scene3DConfig config;
+  config.renderer.max_textures = 256;
+  config.renderer.resource_budget_bytes = 8 * 1024 * 1024;
+  config.max_objects = 400;
+  config.max_draws = 600;
+  sdk::Scene3D owner(config);
+  return owner.session();
+}
+
+void create_3d() {
+  game3d = std::make_unique<sdk::GameScene3D>(game, make_session());
+}
+```
+
+`max_draws` counts every mesh primitive, rope segment and billboard the scene submits. A mesh with four materials is four draws. When a scene goes over a budget it fails to load with a message naming the budget.
+
+## Coordinates and units
+
+3D space is right-handed with Y up, and one unit is one metre. Cameras look along their local -Z axis with +Y up. Rotations are stored as quaternions (`rotation_x`, `rotation_y`, `rotation_z`, `rotation_w`); the editor shows them as degrees but saves the quaternion. The renderer normalises a quaternion when it uses it, so you can write any finite, non-zero one.
+
+## Scene components
+
+All of these are in `three_d_components.hpp`. Every field can be set in the editor inspector and read or written from code through `game.world`.
+
+### Transform3D
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `x`, `y`, `z` | 0 | Position in metres. Within +/-1000000. |
+| `rotation_x`, `rotation_y`, `rotation_z`, `rotation_w` | 0, 0, 0, 1 | Rotation quaternion. Finite and not all zero. |
+| `scale_x`, `scale_y`, `scale_z` | 1 | Scale on each local axis. Positive. |
+
+Meshes, cameras, lights, `Motion3D`, sprites, UI panels, colliders, rigid bodies and children of a `Parent3D` all need a `Transform3D` on the same entity; a scene without one fails to load and names the entity. A value the renderer cannot use (zero scale, a zero quaternion, an infinite position) makes the frame fail with the reason on screen.
+
+This turns an entity around Y from code, using the fixed 10 ms update:
+
+```cpp
+#include "game_scene.hpp"
+#include "three_d_components.hpp"
+#include <cmath>
+
+void face_angle(sdk::GameScene &game, const char *name, float radians) {
+  sdk::Transform3D *pose = game.world.get<sdk::Transform3D>(game.world.find(name));
+  if(pose == nullptr) {
+    return;
+  }
+  pose->rotation_x = 0;
+  pose->rotation_y = std::sin(radians * 0.5f);
+  pose->rotation_z = 0;
+  pose->rotation_w = std::cos(radians * 0.5f);
+}
+```
+
+### Parent3D
+
+`Parent3D` has one field, `parent`: another entity with a `Transform3D`. The child's `Transform3D` is then local to the parent's, and moving the parent moves the child. Rotation, non-uniform scale and the shear they produce are all kept. In a `.scene` file it is written `Parent3D parent=@door_frame`. Cycles, dead parents and parents without a `Transform3D` make the frame fail. [[sdk::Scene3D::world_transform]] returns an object's resolved world matrix.
+
+### Camera3D
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `fov` | 60 | Vertical field of view in degrees, 1 to 179. |
+| `near_plane` | 0.1 | Near clip distance in metres, at least 0.001. |
+| `far_plane` | 100 | Far clip distance, at least `near_plane` + 0.1. |
+| `active` | true | The scene renders through its one active camera. |
+
+The camera looks along -Z of its entity's world pose. Exactly one camera may be active: a scene that loads with two fails, and switching a second one on at runtime makes the frame fail with `InvalidCamera` until one is switched off. To cut between cameras, turn the old one off and the new one on in the same update.
+
+Keep `near_plane` as large as the scene allows. Depth precision is spread between the near and far planes, so a very small near plane makes distant faces fight.
+
+### Light3D
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `kind` | `Directional` | `Directional` shines along -Z of the entity's pose; `Point` radiates from its position. |
+| `r`, `g`, `b` | 255 | Colour, 0 to 255 per channel. |
+| `intensity` | 1 | Brightness, 0 to 1000. |
+| `range` | 10 | A point light's reach in metres. |
+| `enabled` | true | Contribute light at all. |
+| `cast_shadows` | false | A directional light casts ground shadows; see [Lighting and shadows](3d-lighting.md#ground-shadows). |
+| `shadow_plane_y`, `shadow_opacity` | 0, 0.3 | Height of the shadow ground plane, and shadow opacity from 0 to 1. |
+
+A scene may have at most one enabled directional light and four enabled point lights. Disabled lights do not count, so a game can keep more lights in the scene and switch between them.
+
+### Motion3D
+
+Constant movement applied on the fixed 10 ms update: `velocity_x`, `velocity_y`, `velocity_z` in metres per second and `angular_x`, `angular_y`, `angular_z` in degrees per second around the local axes, plus `enabled`. Use it for spinning pickups, conveyor objects and simple doors. An entity with a `Collider3D` needs a kinematic `RigidBody3D` to use `Motion3D`.
+
+### MeshRenderer3D
+
+| Field | Default | Meaning | Changes while running |
+| --- | --- | --- | --- |
+| `mesh` | empty | Project-relative `.mesh.json`. | Needs a reload |
+| `material` | empty | Project-relative `.material.json` used for every primitive of the mesh. Empty uses each primitive's own material. | Needs a reload |
+| `visible` | true | Draw at all. An invisible mesh is not sent to the rasterizer. | Next frame |
+| `cast_shadows` | false | Cast a ground shadow from the directional light. | Next frame |
+| `lighting` | `Gouraud` | `Gouraud`, `Flat` or `Unlit`; see [Lighting and shadows](3d-lighting.md). | Next frame |
+| `texture_mapping` | `Perspective` | `Perspective` or `Affine`; see [Texture mapping](3d-materials.md#texture-mapping-perspective-or-affine). | Next frame |
+| `double_sided` | true | Draw back faces too. `false` skips triangles facing away from the camera. | Next frame |
+| `filter` | `Nearest` | `Nearest` or `PixelArt`; see [Texture filters](3d-materials.md#texture-filters). | Next frame |
+
+A `MeshRenderer3D` has no colour or texture field of its own: colour and texture come from the material. [Changing materials at runtime](3d-materials.md#changing-materials-at-runtime) explains how to change them.
+
+## Changing components while the game runs
+
+Game code can write 3D components in `game.world` at any time. The scene reads them again on every update and render: the scalar fields of `MeshRenderer3D` are copied on each update, then sent to the renderer on each frame. Fields that need files read or resources prepared do not change live.
+
+| Takes effect on the next frame | Needs the scene to be loaded or restored |
+| --- | --- |
+| `Transform3D` and `Parent3D` | Adding or removing a 3D component; creating a 3D entity (including `spawn` of a 3D prefab) |
+| `MeshRenderer3D`: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter` | `MeshRenderer3D`: `mesh` and `material` paths |
+| `Camera3D`, `Light3D`, `Motion3D` | `Sprite3D` and `Ui3D`: the `asset` path |
+| `Sprite3D`: size, pivot, facing, tint, opacity, flip, filter, clip and visibility; `Ui3D`: size, facing, opacity and visibility | `Collider3D` shape and size, `Rope3D` segment count, switching `enabled` on a `RigidBody3D` or `Rope3D` |
+| `RigidBody3D` material values, `Velocity3D`, `Joint3D` settings, `BuoyancyZone3D` | Enabling a `Joint3D` that was disabled when the scene loaded; destroying an entity that has a physics body, joint or rope |
+
+A change from the right-hand column, or a value the renderer cannot use, makes the frame fail with an error naming the problem, and `render_or_report` prints it on screen. Undo the change, or save and restore the world as shown in [Changing materials at runtime](3d-materials.md#swapping-the-material-file), which prepares the new paths.
+
+```cpp
+#include "game_scene.hpp"
+#include "three_d_components.hpp"
+
+// Switch one saved mesh to cheaper Flat lighting while the game runs.
+bool use_flat_lighting(sdk::GameScene &game, const char *entity_name) {
+  sdk::Entity entity = game.world.find(entity_name);
+  sdk::MeshRenderer3D *mesh = game.world.get<sdk::MeshRenderer3D>(entity);
+  if(mesh == nullptr) {
+    return false;
+  }
+  mesh->lighting = sdk::LightingMode3D::Flat;
+  return true;
+}
+```
+
+Look entities up again after any load, travel or restore: the old handles are dead, and pointers from `world.get` must never be kept across them.
+
+## Reading the scene's state
+
+- [[sdk::Scene3D::stats]] (through `game3d->scene().stats()`) reports resource use, active draws, physics steps per update and dropped simulation time. Show it on a debug HUD while tuning budgets.
+- [[sdk::Scene3D::pick]] finds the object under a screen point.
+- [[sdk::Scene3D::physics]] and [[sdk::Scene3D::physics_body]] reach the scene's [[sdk::Physics3D]] world for impulses, forces and ray casts.

@@ -1,0 +1,77 @@
+---
+title: Lighting and shadows
+order: 130
+group: 3D games
+summary: The Gouraud, Flat and Unlit lighting modes, directional and point lights, lit billboards, ground shadows, and what each costs.
+---
+
+## Lighting modes
+
+Each `MeshRenderer3D` (or, with [[sdk::Renderer3D]], each instance through [[sdk::MeshRenderOptions3D]]) chooses how its faces are lit with `lighting`. Instances that share a mesh can use different modes, and the mode can change on any frame.
+
+| Mode | How it lights | Looks | Use for |
+| --- | --- | --- | --- |
+| `Gouraud` (default) | Lights each vertex and blends the result across the face. | Smooth on curved models with shared normals; keeps vertex-colour gradients. | Characters, rounded objects, vertex-colour gradients. |
+| `Flat` | Lights each face once, with its face normal. | Faceted. On flat ground and box shapes it looks almost the same as `Gouraud`. | Buildings, terrain, low-poly scenes, and a cheaper setting for everything. |
+| `Unlit` | No lighting: faces show texture, material colour and vertex colours as they are. | Even brightness on every side; textured scenes look washed out. | Skies, glowing objects, UI-like geometry, scenes with lighting painted into the textures. |
+
+In the editor the mode is the `lighting` dropdown of `MeshRenderer3D`; see [Lighting](../editor/three-d.md#lighting). The tutorial [Import a model and set its lighting](../editor/tutorials/import-model.md) compares the three on one model.
+
+Lit faces that point away from every light are not black: the renderer adds a fixed ambient term. A game cannot change the ambient level.
+
+## Lights
+
+A scene has at most one enabled directional light and four enabled point lights (`Light3D`; see [Light3D](3d-scenes.md#light3d)). With [[sdk::Renderer3D]], these are [[sdk::Renderer3D::set_directional_light]] and the four slots of [[sdk::Renderer3D::set_point_light]].
+
+- A directional light shines along -Z of its entity's pose, like the sun. Rotate the entity to aim it.
+- A point light shines from its position and fades to nothing at `range` metres.
+- `intensity` scales brightness, from 0 to 1000. Colour channels tint the light.
+- Lighting is evaluated per vertex (`Gouraud`) or per face (`Flat`), never per pixel. A point light close to a large face with few vertices lights it unevenly or not at all; split large faces if a point light must light them well.
+
+To flicker or move a light, write its `Light3D` or `Transform3D` from `update()`. To use more than four point lights in a level, keep more in the scene and enable only the four nearest the player.
+
+## Lit billboards
+
+`Sprite3D` and `Ui3D` are unlit by default. With `lit` set, a billboard takes one light value for its whole rectangle from the scene lights, so it darkens and tints with the scene but has no shading across its surface.
+
+## Ground shadows
+
+The renderer can project meshes onto one horizontal ground plane, lit by the directional light.
+
+1. On the directional `Light3D`, set `cast_shadows`, the plane height `shadow_plane_y` and `shadow_opacity` (0 to 1).
+2. On each `MeshRenderer3D` that should cast, set `cast_shadows`. It is off by default.
+
+```cpp
+#include "game_scene.hpp"
+#include "three_d_components.hpp"
+
+// Turn ground shadows on or off for the whole scene, for example from a settings menu.
+void set_shadows(sdk::GameScene &game, bool enabled) {
+  sdk::Light3D *sun = game.world.get<sdk::Light3D>(game.world.find("sun"));
+  if(sun != nullptr) {
+    sun->cast_shadows = enabled;
+  }
+}
+```
+
+Limits of these shadows:
+
+- They fall only on the one horizontal plane at `shadow_plane_y`. Raised floors, stairs, walls and other objects do not receive them, and an object does not shadow itself.
+- Only the directional light casts, and it must point downwards. Point lights and billboards cast no shadows.
+- Shadows are dark (black with the given opacity). [[sdk::DirectionalShadow3DValue]] has a `color` for games that use [[sdk::Renderer3D]] directly.
+- Meshes and cutout sprites in front still hide the shadow, so a shadow does not draw over a character standing on it.
+
+Shadows have a real cost. On a private test game's Town and Route scenes on the Miyoo Mini Plus at 1 GHz, planar shadow drawing took 14.8% (Town) to 21.4% (Route) of the sampled render time (`docs/3DPerformance.md`, "Lighting, texturing and presentation on the Miyoo at 1 GHz"). Set `cast_shadows` only on meshes whose shadow the player notices, such as characters, trees and buildings, not on ground tiles or small props.
+
+## What lighting costs
+
+Measured on the Miyoo Mini Plus at 1 GHz, 320x240, on a private test game's Town and Route scenes with their textures, shadows and presenter, over 256 frame intervals per row (`docs/3DPerformance.md`). The rate is completed frames per second with the display flip pacing the output, not a guaranteed display rate:
+
+| Scene | Gouraud textured | Flat textured | Unlit textured | Gouraud untextured | Flat untextured |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Town | 54.3 fps | 58.9 fps | 59.5 fps | 59.7 fps | 59.7 fps |
+| Route | 31.8 fps | 34.2 fps | 35.1 fps | 38.9 fps | 53.4 fps |
+
+On this scene, switching from `Gouraud` to `Flat` changed the image only slightly (mean channel difference 1.7 to 3.2 levels) and gained 7.5% to 8.5% frame rate. `Unlit` gained a little more but looked washed out. Texturing was the largest cost on the heavier Route scene. These are short samples on one device, with no thermal or T113 measurement.
+
+The procedural renderer benchmark gives the same picture in isolation: on the Miyoo at 1 GHz, Flat untextured rendered in 41% to 44% of the Gouraud untextured time, and Flat textured in 75% to 79% of the Gouraud textured time. Desktop numbers for the same benchmark are in [What lighting costs](../api/three_d.md#what-lighting-costs).
