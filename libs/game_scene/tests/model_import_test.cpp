@@ -592,7 +592,8 @@ TEST_F(ObjImportBoundary, RecomputedShaCannotForgeOwnershipIncludingCanonicalGen
     forged.erase("authentication");
     const auto recomputed=sha256(forged.dump());
     forged["integrity"]=recomputed;
-    forged["authentication"]=recomputed; // Unkeyed SHA is never a valid HMAC.
+    // Unkeyed SHA is never a valid HMAC.
+    forged["authentication"]=recomputed;
     put(root/fs::u8path(imported.provenance_path),forged.dump(2));
     const auto before=snapshot(root);
     const auto rejected=again();
@@ -699,13 +700,15 @@ TEST_F(ObjImportBoundary, PinnedParentsPreventSwappedLinkPublicationOnFirstImpor
     EXPECT_TRUE(attempted);
     EXPECT_EQ(snapshot(outside),outside_before);
 #if defined(_WIN32)
-    EXPECT_TRUE(blocked); // Live directory handles deny FILE_SHARE_DELETE.
+    // Live directory handles deny FILE_SHARE_DELETE.
+    EXPECT_TRUE(blocked);
     EXPECT_TRUE(result) << explanation(result);
 #else
     EXPECT_FALSE(blocked);
     EXPECT_FALSE(result);
     EXPECT_NE(explanation(result).find("parent changed"),std::string::npos);
-    EXPECT_EQ(snapshot(detached),assets_before); // Also protect the relocated pinned directory itself.
+    // Also protect the relocated pinned directory itself.
+    EXPECT_EQ(snapshot(detached),assets_before);
     fs::remove(root/"assets"); fs::rename(detached,root/"assets");
 #endif
     if(!reimport && result) {
@@ -820,7 +823,8 @@ TEST_F(ModelImportFormats, GltfNodeTransformsAreBakedIntoPositions) {
   const auto mesh_json=descriptor();
   for(const auto &v : mesh_json["vertices"]) {
     positions.insert({v[0].get<float>(),v[1].get<float>(),v[2].get<float>()});
-    EXPECT_EQ(v[5],1); // Flat normal generated for a normal-less primitive.
+    // Flat normal generated for a normal-less primitive.
+    EXPECT_EQ(v[5],1);
   }
   EXPECT_EQ(positions,(std::set<std::vector<float>>{{10,0,0},{12,0,0},{10,2,0}}));
 }

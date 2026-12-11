@@ -160,7 +160,8 @@ namespace sdk {
         auto signature = original;
         for(unsigned slot = 0; slot < 8; ++slot)
           if(affected & (1u << slot)) signature[slot] = color;
-        if(signature == original) continue; // Retain the current art variant.
+        // Retain the current art variant.
+        if(signature == original) continue;
 
         blit::TileRef selected = 0;
         const std::array<uint8_t, 8> empty{};

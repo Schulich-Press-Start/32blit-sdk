@@ -35,7 +35,8 @@ struct Packet {
   sdk::textured_span_detail::Texture texture;
   sdk::textured_span_detail::Weights weights;
   Kernel kernel;
-  uint32_t addresses[16]; // Test-only: only depth-accepted samples are recorded.
+  // Test-only: only depth-accepted samples are recorded.
+  uint32_t addresses[16];
 };
 
 struct Capture {

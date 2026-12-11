@@ -60,36 +60,46 @@ namespace sdk::model_import {
   /// @brief Encoded PNG/JPEG bytes copied into the project unchanged.
   struct SourceTexture {
     std::shared_ptr<const std::string> bytes;
-    std::string extension; // ".png", ".jpg" or ".jpeg".
-    std::string origin;    // Source file or embedded location, for diagnostics.
+    // ".png", ".jpg" or ".jpeg".
+    std::string extension;
+    // Source file or embedded location, for diagnostics.
+    std::string origin;
   };
   /// @brief Opaque diffuse material; the colour multiplies the texture.
   struct SourceMaterial {
     std::array<int, 3> color{{255, 255, 255}};
-    int texture = -1; // Index into SourceMesh::textures.
-    fs::path file;    // Diagnostic origin.
+    // Index into SourceMesh::textures.
+    int texture = -1;
+    // Diagnostic origin.
+    fs::path file;
     size_t line = 0;
   };
   /// @brief A named submesh with one material.
   struct SourceSlot {
     std::string name;
-    int material = -1; // Index into SourceMesh::materials; -1 is the default white material.
+    // Index into SourceMesh::materials; -1 is the default white material.
+    int material = -1;
   };
   struct SourceTriangle {
-    std::array<uint32_t, 3> corners{}; // Counter-clockwise front face.
+    // Counter-clockwise front face.
+    std::array<uint32_t, 3> corners{};
     uint32_t slot = 0;
-    size_t line = 0; // Source line for diagnostics, or zero.
+    // Source line for diagnostics, or zero.
+    size_t line = 0;
   };
   /// @brief Format-neutral static mesh every reader produces for the native writer.
   /// positions, normals and uvs are parallel; colors is empty or parallel too.
   struct SourceMesh {
     std::vector<Vec> positions;
-    std::vector<Vec> normals; // A zero normal asks the writer for the flat triangle normal.
-    std::vector<Vec> uvs;     // x/y in the native top-left texture origin; z unused.
+    // A zero normal asks the writer for the flat triangle normal.
+    std::vector<Vec> normals;
+    // x/y in the native top-left texture origin; z unused.
+    std::vector<Vec> uvs;
     std::vector<Rgb> colors;
     std::vector<SourceTriangle> triangles;
     std::vector<SourceSlot> slots;
-    std::vector<SourceMaterial> materials; // All written, in order, even when unused.
+    // All written, in order, even when unused.
+    std::vector<SourceMaterial> materials;
     std::vector<SourceTexture> textures;
     std::vector<ModelImportDiagnostic> diagnostics;
   };

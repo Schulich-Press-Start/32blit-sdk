@@ -122,7 +122,8 @@ namespace {
     }
     blit::Surface source(rgba, blit::PixelFormat::RGBA, {3,3});
     source.row_stride = 16;
-    source.alpha = 1; // Drawing state is not part of the stored pixel planes.
+    // Drawing state is not part of the stored pixel planes.
+    source.alpha = 1;
     sdk::TexturePixels3D texture;
     sdk::prepare_texture_pixels3d(source, texture);
     CHECK(texture.width == 4 && texture.height == 4);
@@ -140,8 +141,10 @@ namespace {
         }
       }
     }
-    CHECK(texture.pixels[0] == 0 && texture.alpha[0] == 255); // Genuine black.
-    CHECK(texture.pixels[1] != 0 && texture.alpha[1] == 0); // Coloured hole.
+    // Genuine black.
+    CHECK(texture.pixels[0] == 0 && texture.alpha[0] == 255);
+    // Coloured hole.
+    CHECK(texture.pixels[1] != 0 && texture.alpha[1] == 0);
     CHECK(texture.alpha[2] == 128 && texture.alpha[6] == 1);
     CHECK(texture.byte_cost == sizeof(sdk::TexturePixels3D) + texture.pixels.capacity() * sizeof(uint16_t)
                               + texture.alpha.capacity() * sizeof(uint8_t));
@@ -244,7 +247,8 @@ namespace {
         if(x >= 6 || y >= 3) CHECK(texture.pixels[y * 8 + x] == 0 && texture.alpha[y * 8 + x] == 0);
     std::weak_ptr<const sdk::SpriteAsset3D> weak_packed = packed;
     packed.reset();
-    CHECK(weak_packed.expired()); // Index never pins packed planes.
+    // Index never pins packed planes.
+    CHECK(weak_packed.expired());
     const auto again = assets.sprite3d("assets/actor");
     CHECK(again->sprite == source && assets.stats().read_count == counts.read_count);
     CHECK(assets.stats().decode_count == counts.decode_count);
@@ -263,7 +267,8 @@ namespace {
       weak_sprite = snapshot->sprite;
       weak_image = assets.image("assets/sprite.png");
     }
-    CHECK(!weak_sprite.expired() && !weak_image.expired()); // Ownership outlives service.
+    // Ownership outlives service.
+    CHECK(!weak_sprite.expired() && !weak_image.expired());
     auto changed = sprite_descriptor();
     changed["frame_width"] = 1;
     changed["frame_height"] = 1;
@@ -326,7 +331,8 @@ namespace {
     std::weak_ptr<sdk::ImageAsset> weak_rgba = rgba;
     auto mesh = assets.mesh3d("assets/model.mesh.json");
     CHECK(mesh->vertices.size() == 4);
-    CHECK(mesh->colors.empty()); // Descriptors without "colors" keep their exact old form.
+    // Descriptors without "colors" keep their exact old form.
+    CHECK(mesh->colors.empty());
     CHECK(mesh->vertices[2].position.x == 1 && mesh->vertices[2].position.y == 1);
     CHECK(mesh->vertices[2].u == 1 && mesh->vertices[2].v == 1);
     CHECK(mesh->primitives.size() == 3);
@@ -364,7 +370,8 @@ namespace {
     mesh.reset();
     CHECK(weak_mesh.expired());
     auto reload = assets.mesh3d("assets/model.mesh.json");
-    CHECK(assets.stats().read_count == counts.read_count + 2); // color-key PNG and expired mesh descriptor
+    // color-key PNG and expired mesh descriptor
+    CHECK(assets.stats().read_count == counts.read_count + 2);
     CHECK(reload->primitives[0].material == red);
   }
 

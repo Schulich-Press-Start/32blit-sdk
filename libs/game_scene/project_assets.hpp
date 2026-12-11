@@ -42,7 +42,8 @@ namespace sdk {
 
     /// @brief RGBA pixels, 4 bytes each, row-major.
     Pixels pixels;
-    blit::Surface surface; ///< RGBA surface that borrows pixels; the asset must outlive every draw using it.
+    /// @brief RGBA surface that borrows pixels; the asset must outlive every draw using it.
+    blit::Surface surface;
     /// @brief Bytes held, including the pixels.
     const size_t byte_cost;
   };

@@ -63,7 +63,8 @@ namespace sdk {
     struct TileObject {
       /// @brief Nonzero global tile reference for tile objects; 0 for image objects.
       blit::TileRef tile = 0;
-      uint32_t page = UINT32_MAX; ///< Index into pages for image objects; UINT32_MAX for tile objects.
+      /// @brief Index into pages for image objects; UINT32_MAX for tile objects.
+      uint32_t page = UINT32_MAX;
       blit::MapProjectionPoint position{}, pivot{}, size{};
       float rotation = 0, opacity = 1;
       /// @brief Flip/rotate flags from 0 to 15.
@@ -98,8 +99,10 @@ namespace sdk {
     blit::MapProjectionPoint parallax_origin{};
     /// @brief Map bounds in cells, grown on infinite maps to include every solid override.
     blit::Rect collision_bounds;
-    size_t byte_cost = 0; ///< Bytes of prepared data this map owns exclusively; image storage is host-owned.
-    size_t image_bytes = 0; ///< Decoded RGBA page payload, charged once per distinct page/key.
+    /// @brief Bytes of prepared data this map owns exclusively; image storage is host-owned.
+    size_t byte_cost = 0;
+    /// @brief Decoded RGBA page payload, charged once per distinct page/key.
+    size_t image_bytes = 0;
 
     /// Property names in bit order: tile_property_bit(property_bits[i]) == 1u << i.
     /// "solid" is always bit 0, because solid overrides answer it without a tileset property.

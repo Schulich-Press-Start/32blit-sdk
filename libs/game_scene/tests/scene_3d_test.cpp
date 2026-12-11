@@ -372,7 +372,8 @@ namespace {
     }
     auto *root_parent = runtime.world.get<sdk::Parent3D>(root);
     CHECK(root_parent);
-    root_parent->parent = hero; // Live world cycle, not merely a parse error.
+    // Live world cycle, not merely a parse error.
+    root_parent->parent = hero;
     sdk::Affine3D output;
     output.m.fill(321);
     const auto unchanged = output;
@@ -393,7 +394,8 @@ namespace {
     CHECK(output.m == unchanged.m);
     root_parent->parent = {};
     CHECK(frame.capture(runtime.scene) == baseline);
-    CHECK(runtime.world.destroy(root)); // Existing child's parent disappears.
+    // Existing child's parent disappears.
+    CHECK(runtime.world.destroy(root));
     CHECK(!runtime.scene.world_transform(index, output));
     CHECK(output.m == unchanged.m);
     CHECK(!runtime.scene.render(frame.surface, render_error));
@@ -504,7 +506,8 @@ namespace {
     published_body_matches_simulation(runtime, hero);
     auto *rigid_body = runtime.world.get<sdk::RigidBody3D>(hero);
     CHECK(rigid_body);
-    rigid_body->mode = sdk::PhysicsMode3D::Dynamic; // A live edit must not let Motion3D move a dynamic collider.
+    // A live edit must not let Motion3D move a dynamic collider.
+    rigid_body->mode = sdk::PhysicsMode3D::Dynamic;
     runtime.time += 10;
     runtime.scene.update(runtime.time);
     CHECK(runtime.scene.stats().last_update_steps == 0);
@@ -706,7 +709,8 @@ namespace {
     for(unsigned index = 0; index < 5; ++index) CHECK(frame.capture(runtime.scene) == falling);
     auto *transform = runtime.world.get<sdk::Transform3D>(runtime.world.find("cord"));
     CHECK(transform);
-    transform->x = .75f; // Fixed endpoint follows local-to-world authoring pose on Update.
+    // Fixed endpoint follows local-to-world authoring pose on Update.
+    transform->x = .75f;
     runtime.step();
     CHECK(frame.capture(runtime.scene) != falling);
   }
@@ -738,7 +742,8 @@ namespace {
   }
   void combined_capacity_failure_releases_staged_instances() {
     auto bounded = config();
-    bounded.renderer.max_instances = 2; // Active one + only one staging slot.
+    // Active one + only one staging slot.
+    bounded.renderer.max_instances = 2;
     Runtime runtime(bounded);
     runtime.open();
     Frame frame;
@@ -841,7 +846,8 @@ namespace {
     char snapshot[8192];
     const auto length = runtime.scenes.save(snapshot, sizeof(snapshot));
     CHECK(length > 0);
-    runtime.time = 2007; // Non-aligned endpoint: reset discards old partial-step debt.
+    // Non-aligned endpoint: reset discards old partial-step debt.
+    runtime.time = 2007;
     CHECK(runtime.scenes.restore({snapshot, size_t(length)}, runtime.error));
     CHECK(!runtime.world.alive(old_hero));
     CHECK(runtime.hero().x == .25f);
@@ -850,9 +856,11 @@ namespace {
     CHECK(frame.capture(runtime.scene) != red);
     CHECK(runtime.scene.stats().session.instances == 1);
     CHECK(runtime.scene.stats().session.meshes == 1);
-    runtime.scene.update(runtime.time); // Paused redraw/Update has no elapsed simulation time.
+    // Paused redraw/Update has no elapsed simulation time.
+    runtime.scene.update(runtime.time);
     CHECK(runtime.hero().x == .25f);
-    runtime.scene.update(runtime.time + 10); // First Step after restore uses the endpoint clock.
+    // First Step after restore uses the endpoint clock.
+    runtime.scene.update(runtime.time + 10);
     CHECK(runtime.scene.stats().last_update_steps == 1);
     CHECK(std::fabs(runtime.hero().x - .26f) < .00001f);
     const auto live = runtime.world.find("hero");
@@ -981,9 +989,11 @@ namespace {
     Frame frame;
     for(int i = 0; i < 5; ++i) frame.capture(runtime.scene);
     CHECK(runtime.hero().x == 0);
-    runtime.scene.update(1000); // Paused repeated timestamp.
+    // Paused repeated timestamp.
+    runtime.scene.update(1000);
     CHECK(runtime.hero().x == 0);
-    runtime.scene.update(1010); // First Step is exactly ten milliseconds.
+    // First Step is exactly ten milliseconds.
+    runtime.scene.update(1010);
     CHECK(std::fabs(runtime.hero().x - .01f) < .000001f);
     CHECK(std::fabs(runtime.hero().rotation_y - std::sin(.9 * 3.141592653589793 / 360)) < .000001);
     const auto pose = runtime.hero();
@@ -1000,7 +1010,8 @@ namespace {
     CHECK(runtime.scene.stats().last_update_steps == 25);
     CHECK(runtime.scene.stats().dropped_simulation_ms == 750);
     CHECK(std::fabs(runtime.hero().x - .27f) < .00001f);
-    runtime.scene.reset_clock(8000); // Resume/load seeds simulation, never wall pause debt.
+    // Resume/load seeds simulation, never wall pause debt.
+    runtime.scene.reset_clock(8000);
     runtime.scene.update(8010);
     CHECK(runtime.scene.stats().last_update_steps == 1);
     CHECK(std::fabs(runtime.hero().x - .28f) < .00001f);
@@ -1059,15 +1070,18 @@ namespace {
     const auto press=runtime.scene.pointer(camera,right,top,width,height,true,error);CHECK(press.id.empty());
     sdk::SceneDocument replacement({16,160,768,4});
     CHECK(sdk::read_scene(replacement,"scene 1 Replacement\nentity other\n Transform3D x=4\n Ui3D asset=assets/panel.ui.json\n"+camera_light,"replacement.scene",{},runtime.error));
-    CHECK(runtime.scene.prepare(replacement,runtime.assets,runtime.error)); // Picking must stay with the published World.
+    // Picking must stay with the published World.
+    CHECK(runtime.scene.prepare(replacement,runtime.assets,runtime.error));
     const auto release=runtime.scene.pointer(camera,right,top,width,height,false,error);CHECK(release.id=="go");
     CHECK(runtime.scene.pointer(camera,right,top,width,height,false,error).id.empty());
     runtime.scene.finish(false);
-    CHECK(runtime.scene.pick(camera,left,bottom,width,height,hit,error));CHECK(!hit.ui); // Opaque black is not a transparent key.
+    // Opaque black is not a transparent key.
+    CHECK(runtime.scene.pick(camera,left,bottom,width,height,hit,error));CHECK(!hit.ui);
     CHECK(runtime.scene.pointer(camera,left,bottom,width,height,true,error).id.empty());
     CHECK(runtime.scene.pointer(camera,left,bottom,width,height,false,error).id.empty());
     runtime.scene.pointer(camera,right,top,width,height,true,error);
-    CHECK(runtime.scene.pointer(camera,left,bottom,width,height,false,error).id.empty()); // Release behind portal cancels.
+    // Release behind portal cancels.
+    CHECK(runtime.scene.pointer(camera,left,bottom,width,height,false,error).id.empty());
     auto *blocker=runtime.world.get<sdk::Transform3D>(runtime.world.find("blocker"));blocker->x=.333333f;
     CHECK(runtime.scene.pick(camera,right,top,width,height,hit,error));CHECK(!hit.ui);
     CHECK(runtime.scene.pointer(camera,right,top,width,height,true,error).id.empty());
@@ -1104,16 +1118,19 @@ namespace {
     CHECK(same.prepare(document, runtime.assets, runtime.error, true, nullptr, retained));
     same.finish(true);
     Frame frame;
-    CHECK(channels(frame.capture(same)).red > 0); // The snapshot's mesh still draws.
+    // The snapshot's mesh still draws.
+    CHECK(channels(frame.capture(same)).red > 0);
 
     sdk::Scene3D unshared(runtime.scene.session());
-    CHECK(!unshared.prepare(document, runtime.assets, runtime.error)); // No snapshot: the moved file is refused.
+    // No snapshot: the moved file is refused.
+    CHECK(!unshared.prepare(document, runtime.assets, runtime.error));
     unshared.finish(false);
     CHECK(std::strstr(runtime.error.message, "quad.mesh.json") || std::strstr(runtime.error.file, "quad.mesh.json"));
 
     sdk::Scene3D reloaded(runtime.scene.session());
     auto fresh = std::make_shared<sdk::ProjectAssets>(runtime.project.root);
-    CHECK(!reloaded.prepare(document, fresh, runtime.error, true, nullptr, retained)); // Another generation: revalidated.
+    // Another generation: revalidated.
+    CHECK(!reloaded.prepare(document, fresh, runtime.error, true, nullptr, retained));
     reloaded.finish(false);
   }
 

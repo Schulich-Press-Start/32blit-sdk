@@ -18,9 +18,12 @@
 namespace sdk::ui {
   /// @brief Widget type in a .ui.json layout.
   enum class Kind {
-    Panel,  ///< Box drawn with fill and border; has no text and never takes focus.
-    Label,  ///< Text, optionally wrapped; never takes focus.
-    Button  ///< Focusable, activatable text box.
+    /// @brief Box drawn with fill and border; has no text and never takes focus.
+    Panel,
+    /// @brief Text, optionally wrapped; never takes focus.
+    Label,
+    /// @brief Focusable, activatable text box.
+    Button
   };
 
   /// @brief Largest accepted layout coordinate, size or layer.

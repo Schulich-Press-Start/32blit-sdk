@@ -9,9 +9,12 @@ namespace sdk {
   /// @brief Immutable prepared native map, shared by scene playback and authoring views.
   /// All paths, descriptors, pages and layer metadata are resolved at preparation.
   struct NativeMapAsset : NativeMapData {
-    std::vector<std::shared_ptr<ImageAsset>> images; ///< Decoded images, in the same order as pages.
-    std::vector<blit::Surface *> prepared_pages; ///< Borrowed page surfaces, same order as pages; images or the host pin storage.
-    std::vector<blit::MapTileArt> prepared_tiles; ///< Drawable art for each tile with an image, sorted by global reference.
+    /// @brief Decoded images, in the same order as pages.
+    std::vector<std::shared_ptr<ImageAsset>> images;
+    /// @brief Borrowed page surfaces, same order as pages; images or the host pin storage.
+    std::vector<blit::Surface *> prepared_pages;
+    /// @brief Drawable art for each tile with an image, sorted by global reference.
+    std::vector<blit::MapTileArt> prepared_tiles;
   };
 
   /// Project the original frame's feet, then apply sprite art offsets afterward.

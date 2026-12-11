@@ -150,7 +150,8 @@ namespace sdk {
       if(plain && scale == 1) value.source->draw(target, asset_->prepared_tiles, visible, {area.x, area.y}, &frames);
       else value.source->for_each_visible_tile(visible, asset_->map->art_overhang, [&](blit::Point cell, blit::TileRef ref, uint8_t transform, blit::Rect) {
         const auto *art = tile_art(frames[ref]);
-        if(!art) return; // Known nonvisual native definition, validated during preparation.
+        // Known nonvisual native definition, validated during preparation.
+        if(!art) return;
         const auto size = art->draw_size.x > 0 && art->draw_size.y > 0 ? art->draw_size : blit::MapProjectionPoint(art->source.size());
         draw_art(*art, blit::map_tile_position(asset_->map->projection, cell, size, art->offset, art->box_size), {}, size, transform, 0);
       });

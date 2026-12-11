@@ -57,24 +57,30 @@ namespace {
     CHECK(result.changed && !result.captured && result.activated.empty());
     CHECK(screen.focused_id() == "right");
     CHECK(!screen.pointer(16, 2, false).changed);
-    CHECK(!screen.pointer(24, 2, true).captured); // Right boundary is excluded.
-    CHECK(screen.pointer(23, 2, false).activated.empty()); // A press outside cannot drag in.
+    // Right boundary is excluded.
+    CHECK(!screen.pointer(24, 2, true).captured);
+    // A press outside cannot drag in.
+    CHECK(screen.pointer(23, 2, false).activated.empty());
     CHECK(screen.pointer(16, 2, true).captured);
     CHECK(screen.pointer(16, 2, true).activated.empty());
     result = screen.pointer(23, 9, false);
     CHECK(result.captured && result.activated == "right");
     CHECK(screen.pointer(23, 9, false).activated.empty());
-    CHECK(!screen.pointer(23, 10, true).captured); // Bottom boundary is excluded.
+    // Bottom boundary is excluded.
+    CHECK(!screen.pointer(23, 10, true).captured);
     screen.pointer(23, 10, false);
 
     CHECK(screen.pointer(2, 2, true).captured);
-    CHECK(screen.pointer(-1, 2, true).captured); // Capture remains owned while cancelled.
+    // Capture remains owned while cancelled.
+    CHECK(screen.pointer(-1, 2, true).captured);
     CHECK(screen.pointer(2, 2, true).activated.empty());
     result = screen.pointer(2, 2, false);
-    CHECK(result.captured && result.activated.empty()); // Re-entry does not undo cancellation.
+    // Re-entry does not undo cancellation.
+    CHECK(result.captured && result.activated.empty());
     CHECK(screen.pointer(2, 2, true).captured);
     result = screen.pointer(16, 2, false);
-    CHECK(result.captured && result.activated.empty()); // Cannot release on another button.
+    // Cannot release on another button.
+    CHECK(result.captured && result.activated.empty());
     CHECK(screen.focused_id() == "right");
     CHECK(!screen.pointer(40, 0, true).captured);
     screen.pointer(40, 0, false);
@@ -84,7 +90,8 @@ namespace {
     auto back = button("back",0,0,12,12);
     auto front = button("front",0,0,12,12);
     back["layer"] = 10;
-    front["layer"] = -2; // Existing renderer convention: lower layers paint last.
+    // Existing renderer convention: lower layers paint last.
+    front["layer"] = -2;
     sdk::UiScreen screen;
     CHECK(screen.load(layout({front,back}), {}));
     screen.pointer(1,1,true);
@@ -99,14 +106,16 @@ namespace {
     back.erase("layer");
     CHECK(screen.load(layout({back,front}), {}));
     screen.pointer(1,1,true);
-    CHECK(screen.pointer(1,1,false).activated == "front"); // Equal-layer authored order.
+    // Equal-layer authored order.
+    CHECK(screen.pointer(1,1,false).activated == "front");
     CHECK(screen.load(layout({button("partial",-4,-4,8,8),button("off",40,0)}), {}));
     CHECK(screen.focused_id() == "partial");
     CHECK(!screen.pointer(-1,0,true).captured);
     screen.pointer(-1,0,false);
     CHECK(screen.pointer(0,0,true).captured);
     CHECK(screen.pointer(0,0,false).activated == "partial");
-    CHECK(screen.navigate(1,0,true).activated == "partial"); // Off-canvas buttons are not focusable.
+    // Off-canvas buttons are not focusable.
+    CHECK(screen.navigate(1,0,true).activated == "partial");
   }
 
   void navigation_focus_and_transactional_reload() {
@@ -118,8 +127,10 @@ namespace {
     CHECK(screen.load(document, {}));
     CHECK(screen.focused_id() == "origin");
     auto result = screen.navigate(1,1,true);
-    CHECK(result.changed && result.activated == "right"); // Horizontal wins; same lane wins.
-    CHECK(!screen.navigate(1,0,false).changed); // No wrap.
+    // Horizontal wins; same lane wins.
+    CHECK(result.changed && result.activated == "right");
+    // No wrap.
+    CHECK(!screen.navigate(1,0,false).changed);
     CHECK(screen.navigate(0,1,false).changed);
     CHECK(screen.focused_id() == "diagonal");
     screen.reset_focus();
@@ -127,22 +138,26 @@ namespace {
     screen.pointer(0,0,true);
     result = screen.navigate(1,0,true);
     CHECK(result.captured && result.activated == "right");
-    CHECK(screen.pointer(0,0,false).activated.empty()); // Navigation cancels an in-flight press.
+    // Navigation cancels an in-flight press.
+    CHECK(screen.pointer(0,0,false).activated.empty());
 
     screen.pointer(0,0,true);
     auto invalid = document;
     invalid["width"] = 0;
     CHECK(!screen.load(invalid, {}) && !screen.last_error().empty());
-    CHECK(screen.pointer(0,0,false).activated == "origin"); // Failed load preserved capture too.
+    // Failed load preserved capture too.
+    CHECK(screen.pointer(0,0,false).activated == "origin");
     screen.pointer(0,0,true);
     CHECK(screen.load(document, {}) && screen.last_error().empty());
-    CHECK(screen.pointer(0,0,false).activated.empty()); // Successful load resets capture.
+    // Successful load resets capture.
+    CHECK(screen.pointer(0,0,false).activated.empty());
     CHECK(screen.load(layout({disabled}), {}));
     CHECK(screen.focused_id().empty() && screen.navigate(1,1,true).activated.empty());
 
     document = layout({button("first",0,0),button("tie1",16,4),button("tie2",16,-4)});
     CHECK(screen.load(document, {}));
-    CHECK(screen.navigate(1,0,true).activated == "tie1"); // Deterministic authored-order distance ties.
+    // Deterministic authored-order distance ties.
+    CHECK(screen.navigate(1,0,true).activated == "tie1");
 
     Project project;
     document["initial_focus"] = "tie2";
@@ -186,11 +201,13 @@ namespace {
     dest.pbf(&black,&dest,0,1);
     CHECK(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 255);
     dest.pbf(&red,&dest,0,1);
-    CHECK(pixels[0] == 128 && pixels[3] == 255); // Opaque destination fast path.
+    // Opaque destination fast path.
+    CHECK(pixels[0] == 128 && pixels[3] == 255);
     dest.alpha = 0;
     dest.pbf(&black,&dest,0,1);
     CHECK(pixels[0] == 128 && pixels[3] == 255);
-    dest.pbf(&black,&dest,0,0); // Empty spans are harmless.
+    // Empty spans are harmless.
+    dest.pbf(&black,&dest,0,0);
 
     uint8_t mask_pixels[]{0,255,128,1};
     blit::Surface mask(mask_pixels,blit::PixelFormat::M,{4,1});
@@ -199,10 +216,12 @@ namespace {
     for(auto &channel : pixels) channel = 0;
     dest.pbf(&red,&dest,0,4);
     CHECK(pixels[3] == 0 && pixels[7] == 64 && pixels[11] == 32 && pixels[15] == 0);
-    CHECK(pixels[4] == 255 && pixels[8] == 255); // Global/mask alpha must not darken straight RGB.
+    // Global/mask alpha must not darken straight RGB.
+    CHECK(pixels[4] == 255 && pixels[8] == 255);
     dest.alpha = 255;
     dest.pbf(&black,&dest,3,1);
-    CHECK(pixels[15] == 1); // Small nonzero coverage is not discarded.
+    // Small nonzero coverage is not discarded.
+    CHECK(pixels[15] == 1);
 
     uint8_t source_pixels[]{255,0,0,128, 0,0,255,128, 19,20,21,0, 0,0,0,255};
     blit::Surface source(source_pixels,blit::PixelFormat::RGBA,{4,1});
@@ -261,10 +280,13 @@ namespace {
     const auto &texture = panel.texture();
     CHECK(texture.width == 16 && texture.height == 16 && texture.source_width == 13 && texture.source_height == 9);
     CHECK(texture.alpha[0] == 0);
-    CHECK(texture.pixels[3 * 16 + 3] == 0 && texture.alpha[3 * 16 + 3] == 255); // Real opaque black.
+    // Real opaque black.
+    CHECK(texture.pixels[3 * 16 + 3] == 0 && texture.alpha[3 * 16 + 3] == 255);
     CHECK(texture.pixels[2 * 16 + 8] == 0x001f && texture.alpha[2 * 16 + 8] == 128);
-    CHECK(texture.pixels[3 * 16 + 9] == 0xa80a && texture.alpha[3 * 16 + 9] == 192); // Source-over, not squared alpha.
-    CHECK(texture.alpha[13] == 0 && texture.alpha[9 * 16] == 0); // Padding is transparent.
+    // Source-over, not squared alpha.
+    CHECK(texture.pixels[3 * 16 + 9] == 0xa80a && texture.alpha[3 * 16 + 9] == 192);
+    // Padding is transparent.
+    CHECK(texture.alpha[13] == 0 && texture.alpha[9 * 16] == 0);
     const auto *alpha_pixels = texture.alpha.data();
     CHECK(!panel.load(assets,"../outside.ui.json") && !panel.last_error().empty());
     CHECK(panel.width() == 13 && panel.texture().alpha.data() == alpha_pixels);
@@ -295,7 +317,8 @@ namespace {
     const auto before = allocations;
     panel.pointer(1,1,false);
     for(int i = 0; i < 32; ++i) {
-      panel.pointer(1,1,false); // An actual pointer move may transfer controller focus.
+      // An actual pointer move may transfer controller focus.
+      panel.pointer(1,1,false);
       auto result = panel.pointer(16,1,false);
       CHECK(result.changed && !result.captured);
       CHECK(!panel.pointer(16,1,false).changed);
@@ -304,10 +327,12 @@ namespace {
       CHECK(panel.navigate(-1,0,false).changed);
       CHECK(panel.navigate(0,0,true).activated == "a");
     }
-    CHECK(allocations == before); // Includes all focus-change rasterization and packing.
+    // Includes all focus-change rasterization and packing.
+    CHECK(allocations == before);
     CHECK(panel.texture().pixels.data() == colors && panel.texture().alpha.data() == alpha);
     CHECK(panel.texture().pixels.capacity() == color_capacity && panel.texture().alpha.capacity() == alpha_capacity);
-    CHECK(assets.stats().read_count == reads); // No per-pointer file reads or decodes.
+    // No per-pointer file reads or decodes.
+    CHECK(assets.stats().read_count == reads);
   }
 
   void stationary_pointer_preserves_controller_focus() {
@@ -341,7 +366,8 @@ namespace {
     sdk::Transform2D transform{};
     transform.x = 4.75f;
     transform.y = 1.75f;
-    transform.rotation = 1; // Existing unrotated renderer semantics stay unchanged.
+    // Existing unrotated renderer semantics stay unchanged.
+    transform.rotation = 1;
     const auto draw = [&](float crop, unsigned time, bool flip, unsigned visible_rows) {
       for(auto &channel : pixels) channel = 0;
       sprite.clip_bottom = crop;
@@ -364,7 +390,8 @@ namespace {
     draw(0, 0, false, 4);
     draw(0.25f, 0, false, 3);
     draw(0.25f, 10, true, 3);
-    draw(0.24f, 0, true, 4); // Only complete removed pixel rows are rounded down.
+    // Only complete removed pixel rows are rounded down.
+    draw(0.24f, 0, true, 4);
     draw(0.375f, 10, false, 3);
     draw(0.99f, 0, false, 1);
     draw(1, 10, true, 0);
@@ -373,7 +400,8 @@ namespace {
       sprite.clip_bottom = invalid;
       CHECK(!sdk::draw_sprite(target, sheet, asset, transform, sprite, {1,1}, 0));
       for(auto channel : pixels) CHECK(channel == 0);
-      transform.x = 1000; // Offscreen culling must not accept invalid clipping.
+      // Offscreen culling must not accept invalid clipping.
+      transform.x = 1000;
       CHECK(!sdk::draw_sprite(target, sheet, asset, transform, sprite, {1,1}, 0));
       transform.x = 4.75f;
     }

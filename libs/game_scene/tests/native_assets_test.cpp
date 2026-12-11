@@ -129,7 +129,8 @@ namespace {
     put_sparse_world(project);
     sdk::GameScene game(8); CHECK(game.open());
     Frame frame(16,12);
-    CHECK(game.draw_to(frame.surface, 0)); // the first draw may build lazy caches
+    // the first draw may build lazy caches
+    CHECK(game.draw_to(frame.surface, 0));
     const auto assets = game.project_assets();
     const auto prepared = assets->tilemap("assets/world.map");
     CHECK(prepared->tiles.size() == 2 && prepared->prepared_tiles.back().ref == UINT32_MAX);

@@ -38,7 +38,8 @@ namespace sdk {
       document.sources().empty() ? std::string_view{} : std::string_view(document.sources().front().path);
     if(root.empty()) return {};
     if(auto map = select(root); !map.empty()) return map;
-    if(document.snapshot()) return {}; // Use the authored catalogue to retain include associations on restore.
+    // Use the authored catalogue to retain include associations on restore.
+    if(document.snapshot()) return {};
     std::string result;
     for(size_t i = 1; i < document.sources().size(); ++i) {
       auto map = select(document.sources()[i].path);

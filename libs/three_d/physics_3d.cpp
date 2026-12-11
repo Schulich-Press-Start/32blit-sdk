@@ -47,7 +47,8 @@ bool rope_properties(uint16_t iterations,float air,float floor,float friction,fl
 void configure_rope(pip3D::Rope& r,uint16_t iterations,float air,float floor,float friction,float collision) noexcept {
   r.setIterations(iterations); r.setAirDamping(air); r.setFloorHeight(floor); r.setFloorFriction(friction); r.setCollisionFriction(collision);
 }
-void retire(uint32_t& generation) noexcept { ++generation; } // Zero permanently retires the slot.
+// Zero permanently retires the slot.
+void retire(uint32_t& generation) noexcept { ++generation; }
 }
 const char *error_text(PhysicsError3D e) noexcept {
   switch(e) {

@@ -99,7 +99,8 @@ namespace {
     valid(wav({100, 200, 300, 400}, 1, 16, 44100), {100, 300});
     auto reordered = wav({99});
     reordered = reordered.substr(0, 12) + reordered.substr(36) + reordered.substr(12, 24);
-    valid(reordered, {99}); // data can precede fmt
+    // data can precede fmt
+    valid(reordered, {99});
     valid(wav({100}, 1, 16, 48000), {100});
     const auto bad = [&](std::string bytes) {
       project.put("hit.wav", bytes); CHECK(audio.play("hit"));
@@ -110,21 +111,31 @@ namespace {
     bad(""); bad("RIFF"); bad(wav({})); bad(wav({1}, 3));
     bad(wav({1}, 1, 16, 0)); bad(wav({1}, 1, 16, 7999)); bad(wav({1}, 1, 16, 192001));
     auto malformed = wav({1}); malformed.pop_back(); bad(malformed);
-    malformed = wav({1}); malformed[20] = 3; bad(malformed); // IEEE float tag
+    // IEEE float tag
+    malformed = wav({1}); malformed[20] = 3; bad(malformed);
     malformed = wav({1}); malformed[34] = 24; bad(malformed);
     malformed = wav({1}); malformed[32] = 1; bad(malformed);
     malformed = wav({1}); malformed[28] = 0; bad(malformed);
-    malformed = wav({1}); malformed[40] = 1; bad(malformed); // incomplete PCM16 frame
-    malformed = wav({1}, 1, 16, 22050, true); malformed.erase(23, 1); bad(malformed); // missing odd chunk pad
-    malformed = wav({1}); malformed[40] = char(255); bad(malformed); // oversize chunk
-    malformed = wav({1}); malformed.replace(12, 4, "JUNK"); bad(malformed); // missing format
-    malformed = wav({1}); malformed.replace(36, 4, "JUNK"); bad(malformed); // missing data
-    malformed = wav({1}); malformed[16] = 15; bad(malformed); // short format
-    malformed = wav({1}); malformed[4] = 4; malformed[5] = 0; bad(malformed); // invalid RIFF size
+    // incomplete PCM16 frame
+    malformed = wav({1}); malformed[40] = 1; bad(malformed);
+    // missing odd chunk pad
+    malformed = wav({1}, 1, 16, 22050, true); malformed.erase(23, 1); bad(malformed);
+    // oversize chunk
+    malformed = wav({1}); malformed[40] = char(255); bad(malformed);
+    // missing format
+    malformed = wav({1}); malformed.replace(12, 4, "JUNK"); bad(malformed);
+    // missing data
+    malformed = wav({1}); malformed.replace(36, 4, "JUNK"); bad(malformed);
+    // short format
+    malformed = wav({1}); malformed[16] = 15; bad(malformed);
+    // invalid RIFF size
+    malformed = wav({1}); malformed[4] = 4; malformed[5] = 0; bad(malformed);
     malformed = wav({1}); malformed += malformed.substr(12, 24);
     malformed.replace(4, 4, std::string{}); std::string size; le(size, unsigned(malformed.size() - 4), 4);
-    malformed.insert(4, size); bad(malformed); // duplicate format
-    bad(wav(std::vector<int16_t>(3100000), 1, 16, 8000)); // bounded converted PCM
+    // duplicate format
+    malformed.insert(4, size); bad(malformed);
+    // bounded converted PCM
+    bad(wav(std::vector<int16_t>(3100000), 1, 16, 8000));
     {
       std::ofstream out(project.root / "hit.wav", std::ios::binary);
       out.seekp(sdk::ProjectAssets::asset_limit); out.put('\0'); CHECK(bool(out));
@@ -132,7 +143,8 @@ namespace {
     CHECK(!audio.load("hit.audio.json", assets)); expect(audio, {100});
     project.put("hit.wav", wav(std::vector<int16_t>(1700000), 1, 16, 8000));
     project.put("bad.audio.json", R"({"a":"hit.wav","b":"hit.wav"})");
-    CHECK(!audio.load("bad.audio.json", assets)); expect(audio, {100}); // aggregate PCM bound
+    // aggregate PCM bound
+    CHECK(!audio.load("bad.audio.json", assets)); expect(audio, {100});
     project.put("bad.audio.json", R"({"hit":"hit.wav","hit":"hit.wav"})");
     CHECK(!audio.load("bad.audio.json", assets)); expect(audio, {100});
     project.put("bad.audio.json", R"({"hit":"../hit.wav"})");
@@ -151,7 +163,8 @@ namespace {
     auto a = std::make_unique<AudioCues>(); AudioCues b;
     CHECK(a->load("hit.audio.json", assets)); CHECK(b.load("other.audio.json", assets));
     CHECK(a->play("hit")); CHECK(pcm() == 11); CHECK(b.play("hit"));
-    CHECK(a->load("hit.audio.json", assets)); // Reloading a former owner cannot stop b.
+    // Reloading a former owner cannot stop b.
+    CHECK(a->load("hit.audio.json", assets));
     a.reset(); CHECK(pcm() == 44); CHECK(pcm() == 55); CHECK(pcm() == 0);
     CHECK(b.play("hit")); CHECK(b.load("hit.audio.json", assets)); CHECK(pcm() == 0);
     CHECK(b.play("hit")); CHECK(!b.play("missing")); CHECK(pcm() == 11);

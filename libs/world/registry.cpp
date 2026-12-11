@@ -47,7 +47,8 @@ namespace sdk {
       T value;
       memcpy(&value, src, sizeof(T));
 
-      auto [stopped_at, error] = std::to_chars(buf, buf + cap - 1, value);  // -1 leaves room for the terminator
+      // -1 leaves room for the terminator
+      auto [stopped_at, error] = std::to_chars(buf, buf + cap - 1, value);
 
       if(error != std::errc{})
         return -1;
@@ -131,7 +132,8 @@ namespace sdk {
         return true;
       }
 
-      case FieldType::Entity: return false; // needs a scene's key-to-entity mapping
+      // needs a scene's key-to-entity mapping
+      case FieldType::Entity: return false;
     }
 
     return false;
@@ -196,7 +198,8 @@ namespace sdk {
       : info{name, registry_count, size, fields, field_count, builtin} {
 
       if(registry_count == max_components)
-        return;  // over the limit: reported by find_component failing, not by crashing here
+        // over the limit: reported by find_component failing, not by crashing here
+        return;
 
       registry[registry_count++] = &info;
       type_info = &info;

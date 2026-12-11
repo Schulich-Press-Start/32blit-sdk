@@ -34,7 +34,8 @@ blit::APIConst make_api() {
     return result;
 }
 const blit::APIConst graphics_api = make_api();
-blit::APIData input_data; // Static zero-initialization plus normal explicit member constructors.
+// Static zero-initialization plus normal explicit member constructors.
+blit::APIData input_data;
 }
 
 namespace blit {

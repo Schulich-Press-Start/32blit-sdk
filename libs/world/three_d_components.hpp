@@ -1,7 +1,8 @@
 #pragma once
 
 #include "registry.hpp"
-#include "../three_d/three_d.hpp" // CPU value types only; no renderer or HAL linkage.
+// CPU value types only; no renderer or HAL linkage.
+#include "../three_d/three_d.hpp"
 
 namespace sdk {
   /// @brief 3D pose: position in world units (metres), rotation as a quaternion stored x, y, z, w

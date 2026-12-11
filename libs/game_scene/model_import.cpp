@@ -248,12 +248,14 @@ namespace sdk {
       const size_t bytes=wide.size()*sizeof(wchar_t);
       if(bytes>std::numeric_limits<USHORT>::max()) {SetLastError(ERROR_FILENAME_EXCED_RANGE);return INVALID_HANDLE_VALUE;}
       UNICODE_STRING text{USHORT(bytes),USHORT(bytes),const_cast<PWSTR>(wide.data())};
-      OBJECT_ATTRIBUTES attributes{sizeof(OBJECT_ATTRIBUTES),parent,&text,0x40,nullptr,nullptr}; // OBJ_CASE_INSENSITIVE
+      // OBJ_CASE_INSENSITIVE
+      OBJECT_ATTRIBUTES attributes{sizeof(OBJECT_ATTRIBUTES),parent,&text,0x40,nullptr,nullptr};
       IO_STATUS_BLOCK status{};
       HANDLE result=INVALID_HANDLE_VALUE;
       constexpr ULONG no_follow=0x00200000,synchronous=0x00000020,directory_file=0x00000001,ordinary_file=0x00000040;
       const auto code=open(&result,access|SYNCHRONIZE,&attributes,&status,nullptr,FILE_ATTRIBUTE_NORMAL,
-        FILE_SHARE_READ|FILE_SHARE_WRITE|(directory?0:FILE_SHARE_DELETE),create?2:1, // FILE_CREATE / FILE_OPEN
+        // FILE_CREATE / FILE_OPEN
+        FILE_SHARE_READ|FILE_SHARE_WRITE|(directory?0:FILE_SHARE_DELETE),create?2:1,
         no_follow|synchronous|(directory?directory_file:ordinary_file),nullptr,0);
       if(code<0) {SetLastError(error(code));return INVALID_HANDLE_VALUE;}
       return result;
@@ -978,7 +980,8 @@ namespace sdk {
       }
       ~Staging() {
         if(!retained && tree && tree->cleanup()) {
-          try { remove_directory(tree->root); } catch(...) { /* Unknown/concurrent files are left intact. */ }
+          // Unknown/concurrent files are left intact.
+          try { remove_directory(tree->root); } catch(...) {}
         }
       }
     };
@@ -1115,7 +1118,8 @@ namespace sdk {
         const auto mesh=relative_path(requested_mesh).generic_u8string();
         if(mesh.size()>63 || !ends_with(mesh,mesh_suffix) || fs::u8path(mesh).filename().u8string().size()<=mesh_suffix.size())
           fail(root/fs::u8path(mesh),0,"Output must be a named .mesh.json path of at most 63 UTF-8 bytes.");
-        output_namespace(mesh,root); // Before key creation, staging or any output write.
+        // Before key creation, staging or any output write.
+        output_namespace(mesh,root);
         SecureTree project(root);
         const auto provenance_path=mesh+".import.json";
         const auto provenance_file=root/fs::u8path(provenance_path);
@@ -1238,7 +1242,8 @@ namespace sdk {
             });
             if(authored!=built.sources.end()) {
               if(hash_bytes(existing->read())!=hash_bytes(*bytes)) fail(destination,0,"Authored source changed while importing; retry after completing edits.");
-              continue; // Includes newly authored local MTL/texture dependencies.
+              // Includes newly authored local MTL/texture dependencies.
+              continue;
             }
             const auto old=snapshot_originals.find(path);
             if(old==snapshot_originals.end()) fail(destination,0,"Source snapshot collides with an unrelated project file.");

@@ -185,7 +185,8 @@ namespace {
     const auto world_only = frame.pixels;
     CHECK(red(frame.at(2, 2)) > 20);
     runtime.ui.draw(runtime.world, frame.surface);
-    CHECK(frame.pixels == world_only); // Hidden layouts draw nothing.
+    // Hidden layouts draw nothing.
+    CHECK(frame.pixels == world_only);
     CHECK(!runtime.ui.blocks_world(runtime.world));
 
     const auto opened = runtime.ui.update(runtime.world, frame.size(), menu_button());
@@ -307,7 +308,8 @@ namespace {
     component->modal = true;
     CHECK(runtime.ui.blocks_world(runtime.world));
     CHECK(runtime.ui.update(runtime.world, frame.size(), accept()).activated == "go");
-    std::strcpy(component->asset, "assets/front.ui.json"); // Not named by the scene: never drawn.
+    // Not named by the scene: never drawn.
+    std::strcpy(component->asset, "assets/front.ui.json");
     CHECK(!runtime.ui.blocks_world(runtime.world));
   }
 

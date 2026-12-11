@@ -47,7 +47,8 @@ static_assert(pip3D::SCREEN_HEIGHT > 0 && pip3D::SCREEN_HEIGHT <= std::numeric_l
 static_assert(pip3D::SCREEN_BAND_COUNT > 0 && pip3D::SCREEN_BAND_COUNT <= 32 &&
               pip3D::SCREEN_HEIGHT % pip3D::SCREEN_BAND_COUNT == 0 && pip3D::SCREEN_BAND_HEIGHT >= 9);
 std::atomic<bool> session_active{false};
-uint64_t next_owner=1; // Accessed only while session_active holds exclusive creation rights.
+// Accessed only while session_active holds exclusive creation rights.
+uint64_t next_owner=1;
 std::atomic<size_t> aligned_live{0};
 BLIT3D_RENDER_LOCAL blit::Surface* output=nullptr;
 BLIT3D_RENDER_LOCAL bool output_error=false, display_configured=false;

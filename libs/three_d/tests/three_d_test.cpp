@@ -340,7 +340,8 @@ void fixed_buffer_projection_aspect_changes_geometry_and_culling() {
     // Scaling the fixed image to the chosen display rectangle must recover a
     // square in actual display pixels, not an independently stretched model.
     CHECK(std::abs(double(wide_size[0]) * 2 / wide_size[1] - 1) < .07);
-    CHECK(capture(compiled_aspect * 2) == wide_image); // Identical cached camera.
+    // Identical cached camera.
+    CHECK(capture(compiled_aspect * 2) == wide_image);
     const auto portrait_size = bounds(capture(compiled_aspect * .5f));
     CHECK(std::abs(portrait_size[0] - default_size[0] * 2) <= 3);
     CHECK(std::abs(portrait_size[1] - default_size[1]) <= 2);
@@ -788,7 +789,8 @@ void billboard_resources_updates_and_allocation_boundaries() {
     const auto alternate=renderer->create_texture({pixels.data(),8,8,alpha.data()},error);CHECK(alternate);
     OK(renderer->set_billboard_texture(first,alternate,error));
     CHECK(!renderer->destroy(alternate,error));CHECK(error==sdk::Error3D::ResourceInUse);
-    CHECK(!renderer->destroy(texture,error));CHECK(error==sdk::Error3D::ResourceInUse); // Second still owns original.
+    // Second still owns original.
+    CHECK(!renderer->destroy(texture,error));CHECK(error==sdk::Error3D::ResourceInUse);
     OK(renderer->set_billboard_texture(first,texture,error));OK(renderer->destroy(alternate,error));
     CHECK(frame.capture(*renderer)==original);
     OK(renderer->destroy(first,error));CHECK(!renderer->destroy(first,error));CHECK(error==sdk::Error3D::InvalidHandle);
@@ -816,7 +818,8 @@ void billboard_cutout_black_mesh_depth_and_atlas_flip() {
     for(unsigned y=0;y<8;++y) for(unsigned x=0;x<8;++x) alpha[y*8+x]=x<4?255:0;
     const auto front_texture=renderer->create_texture({black.data(),8,8,alpha.data()},error);
     const auto back_texture=renderer->create_texture({green.data(),8,8},error);CHECK(front_texture&&back_texture);
-    alpha.fill(0);black.fill(rgb565(0,0,255)); // Creation copied both planes; source now disagrees.
+    // Creation copied both planes; source now disagrees.
+    alpha.fill(0);black.fill(rgb565(0,0,255));
     const auto front=renderer->create_billboard(front_texture,error),back=renderer->create_billboard(back_texture,error);CHECK(front&&back);
     sdk::Billboard3DValue value;value.mode=sdk::BillboardMode3D::Camera;value.width=value.height=2;value.pivot_y=.5f;
     OK(renderer->set_billboard(front,{},value,error));
@@ -826,18 +829,22 @@ void billboard_cutout_black_mesh_depth_and_atlas_flip() {
     const std::array<sdk::Billboard3D,2> selected{{front,back}};
     OK(renderer->render_scene(frame.surface,nullptr,0,selected.data(),selected.size(),error));frame.check_guards();
     const auto original=frame.capture(*renderer);
-    CHECK(sample(original,frame,cx-offset,cy)==0); // Genuine opaque black writes depth.
-    CHECK(sample(original,frame,cx+offset,cy)==rgb565(0,255,0)); // Hole writes neither color nor depth.
+    // Genuine opaque black writes depth.
+    CHECK(sample(original,frame,cx-offset,cy)==0);
+    // Hole writes neither color nor depth.
+    CHECK(sample(original,frame,cx+offset,cy)==rgb565(0,255,0));
     const auto mesh=renderer->create_mesh(quad_view(),error);CHECK(mesh);
     const auto instance=renderer->create_instance(mesh,{},error);CHECK(instance);
     OK(renderer->set_material(instance,{}, {0,0,255},error));
     sdk::Transform3DValue transform;transform.position.z=.5f;OK(renderer->set_transform(instance,transform,error));
     const auto behind=frame.capture(*renderer);
     CHECK(sample(behind,frame,cx-offset,cy)==0);
-    CHECK((sample(behind,frame,cx+offset,cy)>>11)>10); // Mesh visible through hole, in front of green.
+    // Mesh visible through hole, in front of green.
+    CHECK((sample(behind,frame,cx+offset,cy)>>11)>10);
     transform.position.z=-1;OK(renderer->set_transform(instance,transform,error));
     const auto in_front=frame.capture(*renderer);
-    CHECK((sample(in_front,frame,cx-offset,cy)>>11)>10); // Mesh also occludes opaque sprite texels.
+    // Mesh also occludes opaque sprite texels.
+    CHECK((sample(in_front,frame,cx-offset,cy)>>11)>10);
     OK(renderer->destroy(instance,error));OK(renderer->destroy(mesh,error));
     std::array<uint16_t,64> atlas{};atlas.fill(rgb565(0,0,255));alpha.fill(255);
     for(unsigned x=2;x<6;++x) {
@@ -887,7 +894,8 @@ void billboard_pixel_art_filter_preserves_details_and_atlas_bounds() {
     const auto nearest=frame.capture(*renderer);
     value.filter=sdk::TextureFilter3D::PixelArt;
     OK(renderer->set_billboard(card,{},value,error));
-    CHECK(frame.capture(*renderer)==nearest); // Aligned 2x pixels must stay exact.
+    // Aligned 2x pixels must stay exact.
+    CHECK(frame.capture(*renderer)==nearest);
     sdk::Affine3D shifted;shifted.m[3]=.5f*5.f/focal;
     OK(renderer->set_billboard(card,shifted,value,error));
     const auto filtered=frame.capture(*renderer);
@@ -896,7 +904,8 @@ void billboard_pixel_art_filter_preserves_details_and_atlas_bounds() {
     CHECK(std::abs(int(edge&31u)-16)<=1);
     CHECK(std::abs(int((edge>>5)&63u)-32)<=1);
     CHECK(std::abs(int((edge>>11)&31u)-16)<=1);
-    CHECK(sample(filtered,frame,cx,cy)==0); // The black eye stays opaque and intact.
+    // The black eye stays opaque and intact.
+    CHECK(sample(filtered,frame,cx,cy)==0);
     CHECK(std::find(filtered.begin(),filtered.end(),rgb565(255,0,255))==filtered.end());
     value.filter=static_cast<sdk::TextureFilter3D>(0x100u);
     CHECK(!renderer->set_billboard(card,shifted,value,error));
@@ -917,7 +926,8 @@ void billboard_alpha_ordering_coverage_and_opaque_depth() {
     OK(renderer->render_scene(frame.surface,nullptr,0,reverse.data(),2,error));
     CHECK(std::equal(first.begin(),first.end(),frame.storage.begin()+Frame::guard_words));
     const auto center=sample(first,frame,frame.width/2,frame.height/2);
-    CHECK((center&31u)==16u&&((center>>11)&31u)==8u); // 8-bit straight-over with RGB565 rounding.
+    // 8-bit straight-over with RGB565 rounding.
+    CHECK((center&31u)==16u&&((center>>11)&31u)==8u);
     // No shared-diagonal double blend: all interior texels have identical output.
     for(int y=frame.height/2-5;y<frame.height/2+5;++y)
         for(int x=frame.width/2-5;x<frame.width/2+5;++x) CHECK(sample(first,frame,x,y)==center);
@@ -1142,7 +1152,8 @@ struct GroundShadowScene {
 void directional_ground_shadows_are_opt_in_and_transactional() {
     GroundShadowScene scene;auto &renderer=*scene.renderer;auto &error=scene.error;
     const auto original=scene.frame.capture(renderer);
-    CHECK(scene.capture(true)==original); // No caster flags is exactly legacy output.
+    // No caster flags is exactly legacy output.
+    CHECK(scene.capture(true)==original);
     OK(renderer.set_cast_shadows(scene.caster,true,error));
     scene.shadow_at({2,0,0});
     const auto shadowed=scene.capture(true);

@@ -252,7 +252,8 @@ TEST(WorldQuery, VisitsOnlyMatchesAfterSwapRemovalAndRecycling) {
   velocity->dx = 6;
   ASSERT_TRUE(world.destroy(removed));
   const auto recycled = world.create();
-  ASSERT_NE(world.add<Velocity>(recycled), nullptr); // no Transform2D
+  // no Transform2D
+  ASSERT_NE(world.add<Velocity>(recycled), nullptr);
 
   int visits = 0;
   world.each<sdk::Transform2D, Velocity>([&](sdk::Entity entity, sdk::Transform2D &t, Velocity &v) {

@@ -101,7 +101,8 @@ TEST(TerrainPaint, CornersShareAllFourVerticesAcrossNineCells) {
   ASSERT_TRUE(sdk::plan_terrain_paint(set, map.data(), nullptr, 3, 3, 1, 1, 1, changes, count, error));
   EXPECT_EQ(error, nullptr);
   EXPECT_EQ(count, 9u);
-  EXPECT_EQ(map, MapCells{}); // Planning is not committing.
+  // Planning is not committing.
+  EXPECT_EQ(map, MapCells{});
   commit(map, changes, count);
   EXPECT_EQ(map, (MapCells{2, 6, 4, 3, 15, 12, 1, 9, 8}));
   expect_compatible(set, map);
@@ -204,10 +205,12 @@ TEST(TerrainPaint, DuplicateSignaturesChooseLowestIdButRetainExistingVariant) {
   EXPECT_EQ(map, 9);
   ASSERT_TRUE(sdk::plan_terrain_paint(set, &map, nullptr, 1, 1, 0, 0, 0, changes, count, error));
   ASSERT_EQ(count, 1u);
-  EXPECT_EQ(changes[0].tile, 0); // Empty is the lowest all-zero candidate.
+  // Empty is the lowest all-zero candidate.
+  EXPECT_EQ(changes[0].tile, 0);
   map = 20;
   ASSERT_TRUE(sdk::plan_terrain_paint(set, &map, nullptr, 1, 1, 0, 0, 0, changes, count, error));
-  EXPECT_EQ(count, 0u); // Existing all-zero art is a valid retained variant.
+  // Existing all-zero art is a valid retained variant.
+  EXPECT_EQ(count, 0u);
 }
 
 TEST(TerrainPaint, MissingLateTransitionDoesNotPublishPartialChanges) {

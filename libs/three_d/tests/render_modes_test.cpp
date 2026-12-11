@@ -342,7 +342,8 @@ void mesh_filter_alignment_motion_depth_and_independence() {
         OK(renderer->set_render_options(object, options, error));
         CHECK(frame.capture(*renderer, object) == aligned_nearest);
         auto moving = pose;
-        moving.position.x = 4.f / float(frame.height); // Half a destination pixel.
+        // Half a destination pixel.
+        moving.position.x = 4.f / float(frame.height);
         OK(renderer->set_transform(object, moving, error));
         const auto filtered = frame.capture(*renderer, object);
         size_t blended = 0;
@@ -461,7 +462,8 @@ void moving_plane_bounded_temporal_reference() {
             previous = image;
         }
         CHECK(partial_samples >= 12);
-        CHECK(total_error < reference_samples); // Mean summed RGB565 error < one channel unit.
+        // Mean summed RGB565 error < one channel unit.
+        CHECK(total_error < reference_samples);
     }
 }
 
@@ -488,7 +490,8 @@ void one_axis_textures_repeat_with_frame_reference() {
     camera.fov_degrees = 90; camera.near_plane = .1f; camera.far_plane = 20;
     OK(renderer->set_camera(camera,error));
     sdk::Transform3DValue pose;
-    const float scale = 128.f/float(frame.height); // 32 screen pixels across.
+    // 32 screen pixels across.
+    const float scale = 128.f/float(frame.height);
     pose.scale = {scale,scale,scale};
     pose.position = {4.f/float(frame.height),-4.f/float(frame.height),0};
     OK(renderer->set_transform(object,pose,error));

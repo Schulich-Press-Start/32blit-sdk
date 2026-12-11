@@ -54,7 +54,8 @@ namespace sdk {
     namespace fs = std::filesystem;
     using Json = nlohmann::json;
     constexpr char manifest[] = "blit-project.json";
-    constexpr size_t asset_limit = 16 * 1024 * 1024; // Same file and PNG limits as the desktop editor.
+    // Same file and PNG limits as the desktop editor.
+    constexpr size_t asset_limit = 16 * 1024 * 1024;
 
     struct FileError : std::runtime_error {
       FileError(std::string_view path, const std::string &reason, uint32_t line = 0)
@@ -410,7 +411,8 @@ namespace sdk {
     struct DrawItem {
       int32_t layer;
       uint32_t sequence;
-      Entity sprite; // Invalid for tiles; their sequence is the map layer index.
+      // Invalid for tiles; their sequence is the map layer index.
+      Entity sprite;
       DrawKind kind = DrawKind::Sprite;
 
       bool operator<(const DrawItem &other) const {
@@ -429,7 +431,8 @@ namespace sdk {
     ComponentPool<Vfx2D> effects;
     ComponentPool<Door> doors;
     SceneRuntime scenes;
-    std::vector<uint32_t> placed_generation; // distinguish placed entities from runtime additions
+    // distinguish placed entities from runtime additions
+    std::vector<uint32_t> placed_generation;
     GameScene &owner;
     std::vector<DrawItem> draw_items;
     struct EffectSlot {
@@ -463,7 +466,8 @@ namespace sdk {
     std::map<fs::path, std::vector<std::string>> preloads;
     std::vector<std::shared_ptr<const std::string>> sources;
     std::shared_ptr<Art> active, staged, cached_art;
-    std::shared_ptr<const void> cached_resources; // The load hooks' retained resources for a cache hit.
+    // The load hooks' retained resources for a cache hit.
+    std::shared_ptr<const void> cached_resources;
     struct CachedScene {
       std::unique_ptr<SceneDocument> catalogue;
       std::shared_ptr<Art> art;
@@ -475,7 +479,8 @@ namespace sdk {
     bool preloading = false, opening = false;
     RenderSettings opening_settings{};
     void (*on_loaded)() = nullptr;
-    const Travel *pending_travel = nullptr; // Scoped to a travel load; cleared by finish().
+    // Scoped to a travel load; cleared by finish().
+    const Travel *pending_travel = nullptr;
     SceneError diagnostic{};
 
     struct PreviousGeneration {
@@ -686,7 +691,8 @@ namespace sdk {
         auto &binding = (kind == DrawKind::Particles ? clock.emitter_bindings : clock.effect_bindings)[entity.index()];
         if(!binding.start) continue;
         uint16_t index = 0;
-        while(clock.slots[index].entity) ++index; // preflight bounded all simultaneous starts
+        // preflight bounded all simultaneous starts
+        while(clock.slots[index].entity) ++index;
         auto &slot = clock.slots[index];
         slot.entity = entity; slot.kind = kind; binding.slot = index;
         if(!slot.playback.load(binding.asset->asset)) std::terminate();
@@ -743,7 +749,8 @@ namespace sdk {
       auto &p = *static_cast<Player *>(context);
       try {
         if(p.sources.empty() && p.active && !p.pending_travel && !p.preloading && !p.opening)
-          p.begin_generation(); // Publish the fresh explicit-reload generation only on success.
+          // Publish the fresh explicit-reload generation only on success.
+          p.begin_generation();
         p.sources.push_back(p.assets->text(path, 1024 * 1024));
         text = *p.sources.back();
         return true;

@@ -61,7 +61,8 @@ TEST(Registry, OnlyComponentsDeclaredInNamespaceSdkAreBuiltIn) {
 TEST(Registry, UnknownNameIsNotFound) {
   EXPECT_EQ(sdk::find_component("Nonexistent"), nullptr);
   EXPECT_EQ(sdk::find_component(nullptr), nullptr);
-  EXPECT_EQ(sdk::find_component("transform"), nullptr);  // lookup is case-sensitive
+  // lookup is case-sensitive
+  EXPECT_EQ(sdk::find_component("transform"), nullptr);
 }
 
 TEST(Registry, RecordsFieldNamesTypesAndOffsets) {

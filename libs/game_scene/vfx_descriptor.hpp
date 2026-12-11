@@ -235,7 +235,8 @@ namespace sdk::detail {
     unsigned cell_at(unsigned elapsed) const { return sprite_clip_cell_at(clip_, elapsed, &times_); }
 
   private:
-    const SpriteClip &clip_; // Validated, nonempty clip owned by the cached SpriteClips.
+    // Validated, nonempty clip owned by the cached SpriteClips.
+    const SpriteClip &clip_;
     PreparedFrameTimes times_;
   };
   using VfxAnimations = std::map<std::string_view, VfxAnimation, std::less<>>;
@@ -281,8 +282,10 @@ namespace sdk::detail {
     template<class Play>
     void update(uint32_t now, const VfxDescriptor &effect, Play play) {
       if(!playing_) return;
-      const uint32_t delta = now - previous_; // Also correct across the engine timestamp's uint32_t wrap.
-      if(delta > UINT32_MAX / 2) return;      // Ignore a stale timestamp rather than jumping to the end.
+      // Also correct across the engine timestamp's uint32_t wrap.
+      const uint32_t delta = now - previous_;
+      // Ignore a stale timestamp rather than jumping to the end.
+      if(delta > UINT32_MAX / 2) return;
       previous_ = now;
       elapsed_ += std::min<unsigned>(delta, duration_ - elapsed_);
       while(next_ < order_.size() && effect.cues[order_[next_]].at_ms <= elapsed_)

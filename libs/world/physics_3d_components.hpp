@@ -1,6 +1,7 @@
 #pragma once
 #include "registry.hpp"
-#include "../three_d/physics_3d.hpp" // Enum and value types only; no physics world linkage.
+// Enum and value types only; no physics world linkage.
+#include "../three_d/physics_3d.hpp"
 
 namespace sdk {
 /// @brief Materials are in [0,1].

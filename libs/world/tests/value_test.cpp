@@ -188,7 +188,8 @@ TEST(Value, ReportsWhenTheBufferIsTooSmall) {
 
 TEST(Value, FormatsStringsWithNoTerminatorOfTheirOwn) {
   char full[sdk::string_field_size];
-  memset(full, 'a', sizeof(full));  // every byte used, nothing left for a terminator
+  // every byte used, nothing left for a terminator
+  memset(full, 'a', sizeof(full));
 
   char buf[sdk::max_value_text];
   const int length = sdk::format_value(sdk::FieldType::String, full, buf, sizeof(buf));

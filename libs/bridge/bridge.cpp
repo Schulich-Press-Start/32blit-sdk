@@ -32,8 +32,10 @@
 
 namespace sdk::dev_bridge {
   namespace {
-    constexpr size_t frame_limit = 1024 * 1024; // Includes the newline.
-    constexpr int io_budget = 32 * 1024;       // Bytes per socket call per poll.
+    // Includes the newline.
+    constexpr size_t frame_limit = 1024 * 1024;
+    // Bytes per socket call per poll.
+    constexpr int io_budget = 32 * 1024;
     constexpr size_t client_limit = 2;
 
 #ifdef _WIN32

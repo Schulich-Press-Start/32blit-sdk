@@ -70,8 +70,10 @@ namespace sdk::model_import {
       const fs::path &model;
       cgltf_data &data;
       SourceMesh mesh;
-      std::vector<std::shared_ptr<const std::string>> owned; // Keeps decoded buffer bytes alive.
-      std::vector<int> texcoords;                            // TEXCOORD set per material.
+      // Keeps decoded buffer bytes alive.
+      std::vector<std::shared_ptr<const std::string>> owned;
+      // TEXCOORD set per material.
+      std::vector<int> texcoords;
       std::map<const cgltf_image *,int> textures;
       std::map<const cgltf_material *,uint32_t> slots;
       bool morphs=false,non_triangles=false;
