@@ -46,6 +46,8 @@ When launching a foreground binary or test harness on Miyoo / Onion OS:
 - **Framebuffer, tearing & T113 DRM/KMS:**
   - SDK RGB565 is **red-low**. Validate channel order, stride, scaling, and 180° rotation with generated primary-color/checker patterns before trusting game visuals.
   - Never treat a MI GFX / DMA fence completion as proof of tear-free LCD scanout. Blitting directly to the single visible `/dev/fb0` page causes horizontal scanout shear/wobble on moving vertical objects; double-buffered `FBIOPAN_DISPLAY` eliminates that shear, while a synchronous `FBIO_WAITFORVSYNC` inside `present()` quantizes any >16.67 ms frame down to 30/20 FPS.
+  - On Miyoo, `FBIOPAN_DISPLAY` blocks until the next vblank (about 16.7 ms per call). A presenter that pans before returning to the game, combined with the loop's own 60 Hz vblank/timer pacing, held 18 ms frames for three refreshes (19.9 fps). Pan after replying, read the next frame only after the pan returns, and let that pan be the only pacing wait (no loop cap). See [Lighting, texturing and presentation](../3DPerformance.md#lighting-texturing-and-presentation-on-the-miyoo-at-1-ghz).
+  - After a page-flip run the sysfs `pan` can read back `0,480` even after the restore wrote `0,0`. Re-read it and write it again before declaring the menu restored.
   - On **T113-S3**, `32blit-linux` uses **DRM/KMS (`display_drm.cpp`)** with non-blocking double-buffered `drmModePageFlip` and flip-completion events—avoiding both single-page tearing and blocking fbdev vsync stalls (still requires physical T113 verification on bring-up).
 - **Input (`evdev` & `gpio_keys_polled`):**
   - `gpio_keys_polled` reasserts held key state on a **~10 ms** polling interval; do not assume sub-10 ms edge timing.

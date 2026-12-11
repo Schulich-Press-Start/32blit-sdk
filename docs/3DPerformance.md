@@ -789,9 +789,82 @@ Desktop measurement used the procedural benchmark's new `--untextured`, `--flat`
 | 512 | Gouraud textured | 10800.6 | 10815.5 | 12120.2 | identical |
 | 512 | Flat textured | 7865.8 | 7957.9 | 7955.2 | identical |
 
-Every uncoloured checksum matched the baseline, including the default textured Gouraud workload. Uncoloured timing moved by −0.4% to +1.2%, with Smooth paths flat and Flat paths slightly slower. The uncoloured face body is the original code, so this is consistent with code layout, but it was not separately isolated. Coloured Smooth and Flat cost about 1% or less over the uncoloured mesh. Coloured textured Gouraud costs about 12%, which is the textured rasterizer's varying-light path, not the colour lookup. These are desktop numbers only: **T113 and Miyoo measurements are still pending.**
+Every uncoloured checksum matched the baseline, including the default textured Gouraud workload. Uncoloured timing moved by −0.4% to +1.2%, with Smooth paths flat and Flat paths slightly slower. The uncoloured face body is the original code, so this is consistent with code layout, but it was not separately isolated. Coloured Smooth and Flat cost about 1% or less over the uncoloured mesh. Coloured textured Gouraud costs about 12%, which is the textured rasterizer's varying-light path, not the colour lookup. These are desktop numbers. Miyoo numbers follow; **T113 measurements are still pending.**
 
+Miyoo Mini Plus at an observed **1 GHz** (checked before and after every run), static GCC 15.3 Release, 320x240, four bands, two lanes, worker CPU 1, moving camera, four warmups and 64 measured frames. Each value is the mean of two runs' median render wall time, the two runs in reversed order. Both runs of every configuration produced the same checksum.
 
+| Cubes | Path | No colours ms | With colours ms | Change | No colours process CPU ms | With colours process CPU ms |
+|---:|---|---:|---:|---:|---:|---:|
+| 64 | Smooth untextured | 4.468 | 4.784 | +7.1% | 8.75 | 9.40 |
+| 64 | Flat untextured | 1.963 | 2.008 | +2.3% | 3.81 | 3.89 |
+| 64 | Gouraud textured | 5.713 | 6.188 | +8.3% | 11.17 | 12.15 |
+| 64 | Flat textured | 4.520 | 4.562 | +0.9% | 8.83 | 8.90 |
+| 512 | Smooth untextured | 30.119 | 32.867 | +9.1% | 59.01 | 64.23 |
+| 512 | Flat untextured | 12.286 | 12.671 | +3.1% | 24.10 | 24.87 |
+| 512 | Gouraud textured | 34.499 | 37.446 | +8.5% | 67.64 | 73.44 |
+| 512 | Flat textured | 26.040 | 26.428 | +1.5% | 51.07 | 51.84 |
+
+On the Cortex-A7 the Flat paths stay cheap (+0.9% to +3.1%), as on the desktop. Coloured Smooth paths cost 7–9%, untextured included, unlike the desktop's ~1% for untextured Smooth. The per-face lookup is the same on both, so the ARM difference is in the per-pixel colour interpolation. It is consistent with the corners no longer being equal, but that was not isolated. Flat untextured renders in 41–44% of the Smooth untextured time, and Flat textured in 75–79% of the Gouraud textured time.
+
+The same gradient test on the real Pokémon scene is in [Lighting, texturing and presentation](#lighting-texturing-and-presentation-on-the-miyoo-at-1-ghz) below.
+
+### Lighting, texturing and presentation on the Miyoo at 1 GHz
+
+This pass measured the private Pokémon slice's deployed configuration: 320x240 rendering to the 640x480 panel through the MI GFX helper, four bands, two lanes, 48 kHz mono audio, interpolation, nearest filtering, shadows, a 100 Hz simulation and the scripted Town/Route camera path. The CPU was at an observed 1 GHz. Every row pools two 128-interval runs (256 intervals) after six warmup frames, with the runs interleaved and in reversed order. Rates divide total intervals by total elapsed time. p50/p95 are nearest-rank over the raw intervals. Lighting and texturing variants were produced by editing copies of the scene and material data: every `MeshRenderer3D` was forced to `lighting=1` (Flat) or `lighting=0` (Unlit), and the untextured materials took each texture's average colour. The executable did not change. Fixed updates stayed at 99.6–100.3/s.
+
+**The presenter, not the renderer, was the largest remaining cost.** The installed page-flip helper called `FBIOPAN_DISPLAY` before replying to the game. On this driver the pan blocks until the next vblank, about 16.7 ms. The game therefore waited for the pan inside `present()` and then waited again in the loop's own vblank/timer pacing. An 18 ms Town frame was held for three refreshes, giving a constant 50.28 ms interval (19.9 fps). The retained helper replies right after the blit to the hidden page and pans afterwards. It reads the next request only after the pan returns, so every blit still targets the hidden page. With that helper, the loop's 60 Hz cap is removed so the blocking pan alone paces the output (`SPS_CAPACITY_UNCAPPED=1`). Static source and actual panel captures were byte-identical to the synchronous helper and to unflipped presentation.
+
+| Town variant | Synchronous flip fps (p50 / p95 ms) | Async flip, vblank-paced fps | p50 ms | p95 ms | Unflipped fps |
+|---|---:|---:|---:|---:|---:|
+| Gouraud textured (shipped) | 19.9 (50.28 / 50.29) | 54.3 | 18.19 | 20.27 | 54.8 |
+| Flat textured | 19.9 (50.28 / 50.30) | 58.9 | 16.77 | 18.25 | 54.3 |
+| Unlit textured | 19.9 (50.28 / 50.31) | 59.5 | 16.74 | 18.20 | 55.3 |
+| Gouraud untextured | 24.8 (33.52 / 50.28) | 59.7 | 16.75 | 16.95 | 57.8 |
+| Flat untextured | 29.2 (33.52 / 33.64) | 59.7 | 16.76 | 16.90 | 58.4 |
+
+| Route variant | Synchronous flip fps (p50 / p95 ms) | Async flip, vblank-paced fps | p50 ms | p95 ms | Unflipped fps |
+|---|---:|---:|---:|---:|---:|
+| Gouraud textured (shipped) | 17.3 (50.28 / 67.04) | 31.8 | 31.20 | 34.01 | 31.2 |
+| Flat textured | 19.3 (50.28 / 67.03) | 34.2 | 29.00 | 31.73 | 34.0 |
+| Unlit textured | 19.2 (50.28 / 67.03) | 35.1 | 28.35 | 31.03 | 34.6 |
+| Gouraud untextured | 19.5 (50.28 / 67.02) | 38.9 | 25.41 | 28.10 | 38.5 |
+| Flat untextured | 19.9 (50.28 / 50.29) | 53.4 | 18.53 | 20.27 | 53.8 |
+
+**Async flip and loop pacing phase-lock.** If the async helper keeps the loop's 60 Hz cap and vblank waiter, frames shorter than 16.7 ms lock to two refreshes. The game finishes early, the next present waits for the pending pan, and then the loop waits for another vblank. Town Flat untextured fell to 30.06 fps (p50 33.52 ms), and Town Flat textured had a p95 of 37.20 ms. Turning off only the loop's vblank waiter left 10 ms timer quantization: 49.98 fps for Flat untextured. Only uncapped, pan-paced output delivered 59.4–59.7 fps for sub-budget frames. Do not combine a blocking flip with another per-frame vblank wait.
+
+The unflipped path blits to the visible page during scanout. It is structurally prone to the shear described in the [hardware runbook](runbooks/hardware.md#3-hardware--os-nuances-checklist); scanout was not measured here. The async flip keeps double buffering with the same throughput.
+
+A pipelined helper variant was rejected. It replied after the CPU copy and deferred the fence wait as well as the pan. Route improved by 3.8% (31.7 to 32.9 fps), but Town tails worsened: p95 rose from 20.0–20.2 to 22.3–23.0 ms and the maximum from 24 to 40–44 ms. A present that arrives while the previous fence and pan are still pending waits up to a refresh.
+
+**Flat textured as a game option.** Flat textured changes 46–68% of pixels in the static captures, but only slightly: mean absolute channel difference 1.7 (Route) to 3.2 (Town), 99th percentile 21 levels. The scenes are mostly horizontal ground and box geometry, so per-face lighting reads almost the same as Gouraud. Unlit textured is visibly washed out (mean difference 34–50). With the corrected presenter, Flat textured takes Town from 54.3 to 58.9 fps (p95 20.27 to 18.25 ms) and Route from 31.8 to 34.2 fps (+7.5%). Route remains far over budget: its cost is textured raster and planar shadows, not lighting. Untextured Flat reaches 53.4 fps on Route, which shows texturing is Route's dominant cost; that is a large look change, not an equivalent renderer.
+
+**Real-scene gradient vertex colours.** A scratch build backported the vertex-colour patch onto the game's SDK base. Every diorama mesh got a per-vertex gradient colour stream from its normalized position, mapped to 160–255 per channel. Textures stayed on. Same contract and pooling as above, with the async helper vblank-paced and the synchronous flip for comparison:
+
+| Workload / variant | Vblank-paced fps | p50 ms | p95 ms | Synchronous flip fps |
+|---|---:|---:|---:|---:|
+| Town, Gouraud, no colours | 53.9 | 18.34 | 20.42 | 19.9 |
+| Town, Gouraud, gradient colours | 52.5 | 18.69 | 20.73 | 19.9 |
+| Town, Flat, no colours | 58.3 | 16.87 | 19.26 | 19.9 |
+| Town, Flat, gradient colours | 58.6 | 16.81 | 18.72 | 19.9 |
+| Route, Gouraud, no colours | 30.9 | 32.09 | 35.38 | 16.7 |
+| Route, Gouraud, gradient colours | 29.2 | 34.19 | 37.50 | 15.5 |
+| Route, Flat, no colours | 33.9 | 29.27 | 32.24 | 19.4 |
+| Route, Flat, gradient colours | 33.7 | 29.47 | 32.39 | 19.5 |
+
+Gradient colours cost about 2.5% (Town) and 5.6% (Route) frame rate under Gouraud, consistent with textured Gouraud losing its equal-corner-light shortcut. Under Flat they are within run-to-run noise.
+
+**Hotspots.** Bounded single-lane `ITIMER_PROF` sampling of the shipped Gouraud workload and its Flat variant (no audio, 256 intervals, 514–1,149 samples) attributed most samples to known costs:
+
+| Sampled share | Route Gouraud | Route Flat | Town Gouraud | Town Flat |
+|---|---:|---:|---:|---:|
+| Textured triangle fill (both instantiations) | 50.7% | 48.9% | 51.2% | 48.5% |
+| Planar shadow triangles and bands | 21.1% | 21.4% | 14.8% | 14.6% |
+| Banded mesh instance drawing, including vertex lighting | 10.8% | 6.5% | 5.9% | 3.9% |
+| Scene runtime values, `World::get`, name comparisons, pose normalization/validation | 8.4% | 8.5% | 10.1% | 12.5% |
+
+A phase sample of the two-lane game, async helper, attributed 24.6 ms of Route's 31.6 ms interval to the render callback (19.9 ms owner CPU), 2.6 ms to fixed updates and 3.9 ms to presentation (0.33 ms CPU, the rest waiting for the GFX fence). Town took 12.5, 1.7 and 4.0 ms. Textured fill and planar shadows are the large single costs, and earlier passes already optimized or rejected changes there (perspective correction, shadow-depth cache, shadow pair NEON, span variants). Banded drawing exceeds 10% only under Gouraud, where Flat lighting is the existing remedy. The scene-side group spans several functions, none above 4.2% on its own. No new renderer change was justified, and none was made.
+
+These are short samples. They do not establish sustained thermal behaviour, unique LCD scanout or T113 performance. Sanitized numbers are in [miyoo-lighting-presenter.json](../tools/three-d-checks/miyoo-lighting-presenter.json).
 
 ## Reproducible before/after records
 

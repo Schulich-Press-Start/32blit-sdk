@@ -1,0 +1,700 @@
+{
+ "record_format": 1,
+ "experiment": "miyoo-1ghz-lighting-texturing-presentation",
+ "scope": "completed-presentation-intervals-not-unique-LCD-frames; renderer bench is offscreen render() capacity",
+ "clock_khz_observed": 1000000,
+ "render_size": [
+  320,
+  240
+ ],
+ "panel_size": [
+  640,
+  480
+ ],
+ "bands": 4,
+ "lanes": 2,
+ "worker_cpu": 1,
+ "fixed_step_ms": 10,
+ "audio": "48kHz mono PCM opened in every game run",
+ "warmup_frames": 6,
+ "intervals_per_run": 128,
+ "runs_per_row": 2,
+ "percentiles": "nearest-rank over pooled raw intervals",
+ "rate": "pooled intervals / pooled elapsed",
+ "presenters": {
+  "sync_flip": "helper pans (blocking until vblank) before replying; previous launcher",
+  "async_flip_vblank_paced": "helper replies after hidden-page blit then pans; SPS_CAPACITY_UNCAPPED=1 removes loop cap; retained",
+  "unflipped": "blit to visible page, normal 60 Hz loop pacing; reference only"
+ },
+ "variants": "scene/material data copies: lighting forced per MeshRenderer3D; untextured materials use texture average colour",
+ "game": {
+  "town": {
+   "base": {
+    "unflipped": {
+     "n": 256,
+     "fps": 54.7955,
+     "p50": 18.1325,
+     "p95": 19.9063,
+     "mx": 25.6707,
+     "over": 251,
+     "tps": 99.9589
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 19.8905,
+     "p50": 50.2753,
+     "p95": 50.2938,
+     "mx": 50.3502,
+     "over": 256,
+     "tps": 99.9963
+    },
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 54.303,
+     "p50": 18.1902,
+     "p95": 20.2652,
+     "mx": 25.3437,
+     "over": 255,
+     "tps": 100.1211
+    }
+   },
+   "flat": {
+    "unflipped": {
+     "n": 256,
+     "fps": 54.3452,
+     "p50": 17.3512,
+     "p95": 23.4358,
+     "mx": 35.1692,
+     "over": 217,
+     "tps": 99.9866
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 19.8905,
+     "p50": 50.2755,
+     "p95": 50.2958,
+     "mx": 50.3627,
+     "over": 256,
+     "tps": 99.9963
+    },
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 58.8976,
+     "p50": 16.7737,
+     "p95": 18.2495,
+     "mx": 23.2303,
+     "over": 194,
+     "tps": 100.0799
+    }
+   },
+   "unlit": {
+    "unflipped": {
+     "n": 256,
+     "fps": 55.2989,
+     "p50": 17.021,
+     "p95": 23.4528,
+     "mx": 30.5463,
+     "over": 208,
+     "tps": 100.0132
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 19.8905,
+     "p50": 50.2752,
+     "p95": 50.3062,
+     "mx": 50.374,
+     "over": 256,
+     "tps": 99.9964
+    },
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 59.4679,
+     "p50": 16.741,
+     "p95": 18.1957,
+     "mx": 27.6912,
+     "over": 140,
+     "tps": 99.8875
+    }
+   },
+   "untex-smooth": {
+    "unflipped": {
+     "n": 256,
+     "fps": 57.7688,
+     "p50": 16.8555,
+     "p95": 20.3773,
+     "mx": 26.984,
+     "over": 156,
+     "tps": 99.7415
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 24.8389,
+     "p50": 33.522,
+     "p95": 50.2817,
+     "mx": 50.4323,
+     "over": 256,
+     "tps": 100.1318
+    },
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 59.742,
+     "p50": 16.7538,
+     "p95": 16.9548,
+     "mx": 18.9008,
+     "over": 229,
+     "tps": 99.6479
+    }
+   },
+   "untex-flat": {
+    "unflipped": {
+     "n": 256,
+     "fps": 58.4018,
+     "p50": 16.7872,
+     "p95": 20.0453,
+     "mx": 22.5365,
+     "over": 163,
+     "tps": 99.9219
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 29.152,
+     "p50": 33.5173,
+     "p95": 33.642,
+     "mx": 50.2842,
+     "over": 256,
+     "tps": 99.9823
+    },
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 59.6722,
+     "p50": 16.7575,
+     "p95": 16.9027,
+     "mx": 17.3227,
+     "over": 228,
+     "tps": 100.2307
+    }
+   }
+  },
+  "route": {
+   "base": {
+    "unflipped": {
+     "n": 256,
+     "fps": 31.2133,
+     "p50": 31.526,
+     "p95": 34.7493,
+     "mx": 48.7607,
+     "over": 256,
+     "tps": 99.98
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 17.2804,
+     "p50": 50.2843,
+     "p95": 67.0425,
+     "mx": 67.1348,
+     "over": 256,
+     "tps": 99.7001
+    },
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 31.7952,
+     "p50": 31.2038,
+     "p95": 34.0108,
+     "mx": 36.4962,
+     "over": 256,
+     "tps": 99.981
+    }
+   },
+   "flat": {
+    "unflipped": {
+     "n": 256,
+     "fps": 34.0159,
+     "p50": 29.1592,
+     "p95": 31.9707,
+     "mx": 45.6245,
+     "over": 256,
+     "tps": 99.7887
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 19.3366,
+     "p50": 50.2763,
+     "p95": 67.0342,
+     "mx": 67.1048,
+     "over": 256,
+     "tps": 100.0064
+    },
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 34.1912,
+     "p50": 29.0047,
+     "p95": 31.7277,
+     "mx": 44.96,
+     "over": 256,
+     "tps": 100.036
+    }
+   },
+   "unlit": {
+    "unflipped": {
+     "n": 256,
+     "fps": 34.6478,
+     "p50": 28.4782,
+     "p95": 31.5425,
+     "mx": 42.6118,
+     "over": 256,
+     "tps": 100.1538
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 19.2392,
+     "p50": 50.2762,
+     "p95": 67.034,
+     "mx": 67.0547,
+     "over": 256,
+     "tps": 100.0287
+    },
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 35.1233,
+     "p50": 28.3463,
+     "p95": 31.0292,
+     "mx": 33.5957,
+     "over": 256,
+     "tps": 100.0191
+    }
+   },
+   "untex-smooth": {
+    "unflipped": {
+     "n": 256,
+     "fps": 38.4833,
+     "p50": 25.5267,
+     "p95": 28.3752,
+     "mx": 42.1708,
+     "over": 256,
+     "tps": 99.9663
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 19.4846,
+     "p50": 50.2755,
+     "p95": 67.0198,
+     "mx": 67.0488,
+     "over": 256,
+     "tps": 100.0867
+    },
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 38.9018,
+     "p50": 25.4088,
+     "p95": 28.1008,
+     "mx": 35.4162,
+     "over": 256,
+     "tps": 99.8379
+    }
+   },
+   "untex-flat": {
+    "unflipped": {
+     "n": 256,
+     "fps": 53.8238,
+     "p50": 18.4368,
+     "p95": 20.5468,
+     "mx": 27.0908,
+     "over": 251,
+     "tps": 100.0785
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 19.8905,
+     "p50": 50.2752,
+     "p95": 50.2933,
+     "mx": 50.3542,
+     "over": 256,
+     "tps": 99.9962
+    },
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 53.4243,
+     "p50": 18.5257,
+     "p95": 20.2708,
+     "mx": 33.7028,
+     "over": 249,
+     "tps": 99.9618
+    }
+   }
+  }
+ },
+ "vertex_colour_game": {
+  "town": {
+   "base": {
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 53.8943,
+     "p50": 18.3407,
+     "p95": 20.4237,
+     "mx": 22.4418,
+     "over": 256,
+     "tps": 100.4203
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 19.8905,
+     "p50": 50.2747,
+     "p95": 50.2997,
+     "mx": 50.3782,
+     "over": 256,
+     "tps": 99.9188
+    }
+   },
+   "vc-smooth": {
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 52.5395,
+     "p50": 18.6855,
+     "p95": 20.7282,
+     "mx": 29.2897,
+     "over": 256,
+     "tps": 99.9483
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 19.8905,
+     "p50": 50.2752,
+     "p95": 50.311,
+     "mx": 50.4598,
+     "over": 256,
+     "tps": 100.0738
+    }
+   },
+   "flat": {
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 58.3285,
+     "p50": 16.8698,
+     "p95": 19.2597,
+     "mx": 21.2665,
+     "over": 172,
+     "tps": 100.0242
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 19.8905,
+     "p50": 50.2748,
+     "p95": 50.3125,
+     "mx": 50.4338,
+     "over": 256,
+     "tps": 99.9966
+    }
+   },
+   "vc-flat": {
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 58.5649,
+     "p50": 16.8063,
+     "p95": 18.7207,
+     "mx": 24.7588,
+     "over": 198,
+     "tps": 99.9721
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 19.8905,
+     "p50": 50.2748,
+     "p95": 50.3145,
+     "mx": 50.5033,
+     "over": 256,
+     "tps": 100.0739
+    }
+   }
+  },
+  "route": {
+   "base": {
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 30.9009,
+     "p50": 32.0937,
+     "p95": 35.3768,
+     "mx": 44.6567,
+     "over": 256,
+     "tps": 99.9449
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 16.7316,
+     "p50": 67.0242,
+     "p95": 67.0437,
+     "mx": 67.2308,
+     "over": 256,
+     "tps": 99.8015
+    }
+   },
+   "vc-smooth": {
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 29.1651,
+     "p50": 34.1882,
+     "p95": 37.4995,
+     "mx": 52.4002,
+     "over": 256,
+     "tps": 99.9132
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 15.4928,
+     "p50": 67.032,
+     "p95": 67.0502,
+     "mx": 67.1997,
+     "over": 256,
+     "tps": 99.9772
+    }
+   },
+   "flat": {
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 33.8822,
+     "p50": 29.2722,
+     "p95": 32.2393,
+     "mx": 35.6443,
+     "over": 256,
+     "tps": 100.0585
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 19.3611,
+     "p50": 50.2753,
+     "p95": 67.0315,
+     "mx": 67.0455,
+     "over": 256,
+     "tps": 100.0577
+    }
+   },
+   "vc-flat": {
+    "async_flip_vblank_paced": {
+     "n": 256,
+     "fps": 33.722,
+     "p50": 29.4677,
+     "p95": 32.39,
+     "mx": 46.0448,
+     "over": 256,
+     "tps": 99.9805
+    },
+    "sync_flip": {
+     "n": 256,
+     "fps": 19.4598,
+     "p50": 50.2758,
+     "p95": 67.019,
+     "mx": 67.0547,
+     "over": 256,
+     "tps": 100.0355
+    }
+   }
+  }
+ },
+ "renderer_bench": [
+  {
+   "cubes": 64,
+   "path": "Smooth untextured",
+   "median_wall_us_runs_no_colours": [
+    4466.583,
+    4469.5
+   ],
+   "median_wall_us_runs_colours": [
+    4785.083,
+    4783.584
+   ],
+   "median_process_cpu_us_no_colours": 8754.3,
+   "median_process_cpu_us_colours": 9397.6,
+   "checksums_stable": true,
+   "frames": 64,
+   "warmups": 4
+  },
+  {
+   "cubes": 64,
+   "path": "Flat untextured",
+   "median_wall_us_runs_no_colours": [
+    1968.0,
+    1957.167
+   ],
+   "median_wall_us_runs_colours": [
+    2005.917,
+    2009.584
+   ],
+   "median_process_cpu_us_no_colours": 3806.7,
+   "median_process_cpu_us_colours": 3891.7,
+   "checksums_stable": true,
+   "frames": 64,
+   "warmups": 4
+  },
+  {
+   "cubes": 64,
+   "path": "Gouraud textured",
+   "median_wall_us_runs_no_colours": [
+    5695.334,
+    5730.0
+   ],
+   "median_wall_us_runs_colours": [
+    6178.916,
+    6196.499
+   ],
+   "median_process_cpu_us_no_colours": 11171.5,
+   "median_process_cpu_us_colours": 12147.3,
+   "checksums_stable": true,
+   "frames": 64,
+   "warmups": 4
+  },
+  {
+   "cubes": 64,
+   "path": "Flat textured",
+   "median_wall_us_runs_no_colours": [
+    4518.333,
+    4521.583
+   ],
+   "median_wall_us_runs_colours": [
+    4556.166,
+    4566.999
+   ],
+   "median_process_cpu_us_no_colours": 8828.5,
+   "median_process_cpu_us_colours": 8900.3,
+   "checksums_stable": true,
+   "frames": 64,
+   "warmups": 4
+  },
+  {
+   "cubes": 512,
+   "path": "Smooth untextured",
+   "median_wall_us_runs_no_colours": [
+    30089.75,
+    30149.084
+   ],
+   "median_wall_us_runs_colours": [
+    32879.25,
+    32855.417
+   ],
+   "median_process_cpu_us_no_colours": 59012.4,
+   "median_process_cpu_us_colours": 64227.0,
+   "checksums_stable": true,
+   "frames": 64,
+   "warmups": 4
+  },
+  {
+   "cubes": 512,
+   "path": "Flat untextured",
+   "median_wall_us_runs_no_colours": [
+    12262.916,
+    12308.25
+   ],
+   "median_wall_us_runs_colours": [
+    12669.084,
+    12672.416
+   ],
+   "median_process_cpu_us_no_colours": 24099.4,
+   "median_process_cpu_us_colours": 24867.6,
+   "checksums_stable": true,
+   "frames": 64,
+   "warmups": 4
+  },
+  {
+   "cubes": 512,
+   "path": "Gouraud textured",
+   "median_wall_us_runs_no_colours": [
+    34476.5,
+    34520.666
+   ],
+   "median_wall_us_runs_colours": [
+    37415.166,
+    37476.166
+   ],
+   "median_process_cpu_us_no_colours": 67644.6,
+   "median_process_cpu_us_colours": 73442.3,
+   "checksums_stable": true,
+   "frames": 64,
+   "warmups": 4
+  },
+  {
+   "cubes": 512,
+   "path": "Flat textured",
+   "median_wall_us_runs_no_colours": [
+    26095.083,
+    25984.084
+   ],
+   "median_wall_us_runs_colours": [
+    26427.249,
+    26427.999
+   ],
+   "median_process_cpu_us_no_colours": 51066.0,
+   "median_process_cpu_us_colours": 51839.1,
+   "checksums_stable": true,
+   "frames": 64,
+   "warmups": 4
+  }
+ ],
+ "phase_two_lane_async_ms_per_interval": {
+  "route": {
+   "tick": 2.634,
+   "render": 24.607,
+   "present": 3.875,
+   "render_owner_cpu": 19.919
+  },
+  "town": {
+   "tick": 1.708,
+   "render": 12.469,
+   "present": 4.02
+  }
+ },
+ "pc_sample_shares_percent": {
+  "route_gouraud": {
+   "textured_fill": 50.7,
+   "planar_shadow": 21.1,
+   "banded_draw": 10.8,
+   "scene_runtime_group": 8.4,
+   "samples": 1149
+  },
+  "route_flat": {
+   "textured_fill": 48.9,
+   "planar_shadow": 21.4,
+   "banded_draw": 6.5,
+   "scene_runtime_group": 8.5,
+   "samples": 1044
+  },
+  "town_gouraud": {
+   "textured_fill": 51.2,
+   "planar_shadow": 14.8,
+   "banded_draw": 5.9,
+   "scene_runtime_group": 10.1,
+   "samples": 596
+  },
+  "town_flat": {
+   "textured_fill": 48.5,
+   "planar_shadow": 14.6,
+   "banded_draw": 3.9,
+   "scene_runtime_group": 12.5,
+   "samples": 514
+  }
+ },
+ "rejected": {
+  "pipelined_helper_reply_after_copy": {
+   "route_fps": [
+    31.69,
+    32.95
+   ],
+   "town_p95_ms": [
+    [
+     19.97,
+     20.19
+    ],
+    [
+     22.34,
+     23.0
+    ]
+   ],
+   "town_max_ms": [
+    24.5,
+    44.2
+   ]
+  },
+  "async_flip_with_60Hz_cap_and_vblank_wait": {
+   "town_flat_untextured_fps": 30.06,
+   "town_flat_untextured_vblank_wait_off_fps": 49.98
+  }
+ },
+ "image_checks": "static Town source and panel captures byte-identical across sync flip, async flip, vblank-paced async flip and unflipped"
+}
