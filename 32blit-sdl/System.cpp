@@ -1,10 +1,17 @@
 #include <chrono>
+#include <cstring>
 #include <iostream>
 #include <random>
 #include "SDL.h"
 
+#ifndef __EMSCRIPTEN__
+#include <vector>
+#include "graphics/screen_fit.hpp"
+#endif
+
 #include "File.hpp"
 #include "System.hpp"
+#include "FrameStatus.hpp"
 #include "Input.hpp"
 #include "32blit.hpp"
 #include "UserCode.hpp"
@@ -13,26 +20,71 @@
 
 #include "engine/api_private.hpp"
 
+#ifdef BLIT_DEV_BRIDGE
+#include "bridge.hpp"
+#ifdef BLIT_MEMORY_CAP_MB
+#include "MemoryBudget.hpp"
+#endif
+
+namespace {
+  struct BridgeClock {
+    bool active = false;
+    uint32_t wall = 0, game = 0;
+    unsigned update_us = 0, render_us = 0;
+  };
+
+  thread_local BridgeClock bridge_clock;
+}
+#endif
+
+#if !defined(__EMSCRIPTEN__) || defined(BLIT_DEV_BRIDGE)
+namespace {
+  unsigned duration_us(std::chrono::steady_clock::time_point begin) {
+    using namespace std::chrono;
+    return static_cast<unsigned>(duration_cast<microseconds>(steady_clock::now() - begin).count());
+  }
+}
+#endif
+
+namespace {
+  uint64_t timestamp_us(std::chrono::steady_clock::time_point time) {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count());
+  }
+}
+
 extern Input *blit_input;
+extern System *blit_system;
 
 // blit audio channels
 static blit::AudioChannel channels[CHANNEL_COUNT];
 
-int System::width = System::max_width;
-int System::height = System::max_height;
-
-// blit framebuffer memory
-static uint8_t framebuffer[System::max_width * System::max_height * 3];
+#ifdef __EMSCRIPTEN__
+int System::width = System::default_width;
+int System::height = System::default_height;
+static uint8_t framebuffer[System::default_width * System::default_height * 3];
+#else
+int System::width = 480;
+int System::height = 272;
+// Allocate once for the largest accepted screen, regardless of the initial mode.
+static std::vector<uint8_t> framebuffer;
+#endif
 static blit::Pen palette[256];
 
 // blit debug callback
 void blit_debug(const char *message) {
 	std::cout << message;
+#ifdef BLIT_DEV_BRIDGE
+	if(bridge_clock.active) sdk::dev_bridge::log(message);
+#endif
 }
 
 // blit screenmode callback
+#ifdef __EMSCRIPTEN__
 blit::ScreenMode _mode = blit::ScreenMode::lores;
 static blit::ScreenMode requested_mode = blit::ScreenMode::lores;
+#else
+static blit::Size requested_bounds, rendered_bounds;
+#endif
 static blit::PixelFormat cur_format = blit::PixelFormat::RGB;
 static blit::PixelFormat requested_format = blit::PixelFormat::RGB;
 
@@ -43,11 +95,16 @@ static void set_screen_palette(const blit::Pen *colours, int num_cols) {
 }
 
 static bool set_screen_mode_format(blit::ScreenMode new_mode, blit::SurfaceTemplate &new_surf_template) {
+#ifdef __EMSCRIPTEN__
   new_surf_template.data = framebuffer;
+#else
+  new_surf_template.data = framebuffer.data();
+#endif
 
   if(new_surf_template.format == (blit::PixelFormat)-1)
     new_surf_template.format = blit::PixelFormat::RGB;
 
+#ifdef __EMSCRIPTEN__
   blit::Size default_bounds(System::width, System::height);
 
   if(new_surf_template.bounds.empty())
@@ -64,10 +121,20 @@ static bool set_screen_mode_format(blit::ScreenMode new_mode, blit::SurfaceTempl
 
   if(new_surf_template.bounds != default_bounds && new_surf_template.bounds != default_bounds / 2)
     return false;
+#else
+  if(new_surf_template.bounds.empty()) {
+    new_surf_template.bounds = new_mode == blit::ScreenMode::lores
+      ? blit::Size(System::lores_width, System::lores_height)
+      : blit::Size(System::default_width, System::default_height);
+  }
+  if(!blit::screen_size_allowed({System::width, System::height}, new_surf_template.bounds))
+    return false;
+#endif
 
   switch(new_surf_template.format) {
     case blit::PixelFormat::RGB:
     case blit::PixelFormat::RGB565:
+      new_surf_template.palette = nullptr;
       break;
     case blit::PixelFormat::P:
       new_surf_template.palette = palette;
@@ -77,8 +144,13 @@ static bool set_screen_mode_format(blit::ScreenMode new_mode, blit::SurfaceTempl
       return false;
   }
 
+#ifdef __EMSCRIPTEN__
   requested_mode = new_mode;
+#else
+  requested_bounds = new_surf_template.bounds;
+#endif
   requested_format = new_surf_template.format;
+  cur_surf_info = blit::SurfaceInfo(new_surf_template);
 
   return true;
 }
@@ -86,22 +158,24 @@ static bool set_screen_mode_format(blit::ScreenMode new_mode, blit::SurfaceTempl
 blit::SurfaceInfo &set_screen_mode(blit::ScreenMode new_mode) {
   blit::SurfaceTemplate temp{nullptr, {0, 0}, new_mode == blit::ScreenMode::hires_palette ? blit::PixelFormat::P : blit::PixelFormat::RGB};
 
-  // won't fail for the modes used here
+  // The panel may be too small for a default mode; keep the prior surface on rejection.
   set_screen_mode_format(new_mode, temp);
-
-  cur_surf_info.data = temp.data;
-  cur_surf_info.bounds = temp.bounds;
-  cur_surf_info.format = temp.format;
-  cur_surf_info.palette = temp.palette;
 
   return cur_surf_info;
 }
 
 // blit timer callback
 std::chrono::steady_clock::time_point start;
-uint32_t now() {
+static uint32_t wall_now() {
 	auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
 	return (uint32_t)elapsed.count();
+}
+
+uint32_t now() {
+#ifdef BLIT_DEV_BRIDGE
+  if(bridge_clock.active) return bridge_clock.game;
+#endif
+  return wall_now();
 }
 
 // blit random callback
@@ -181,7 +255,8 @@ static const blit::APIConst blit_api_const {
 
   ::now,
   ::blit_random,
-  nullptr, // exit
+  // exit
+  nullptr,
   ::blit_debug,
 
   ::open_file,
@@ -205,9 +280,12 @@ static const blit::APIConst blit_api_const {
   blit_decode_jpeg_buffer,
   blit_decode_jpeg_file,
 
-  nullptr, // launch
-  nullptr, // erase_game
-  nullptr, // get_type_handler_metadata
+  // launch
+  nullptr,
+  // erase_game
+  nullptr,
+  // get_type_handler_metadata
+  nullptr,
 
   ::get_launch_path,
 
@@ -215,32 +293,51 @@ static const blit::APIConst blit_api_const {
   blit_set_multiplayer_enabled,
   blit_send_message,
 
-  nullptr, // flash_to_tmp
-  nullptr, // tmp_file_closed
+  // flash_to_tmp
+  nullptr,
+  // tmp_file_closed
+  nullptr,
 
   ::get_metadata,
 
   ::set_screen_mode_format,
 
-  nullptr, // i2c_send
-  nullptr, // i2c_recieve
+  // i2c_send
+  nullptr,
+  // i2c_recieve
+  nullptr,
 
-  nullptr, // set_raw_cdc_enabled
-  nullptr, // cdc_write
-  nullptr, // cdc_read
+  // set_raw_cdc_enabled
+  nullptr,
+  // cdc_write
+  nullptr,
+  // cdc_read
+  nullptr,
 
-  nullptr, // list_installed_games
-  nullptr, // can_launch
+  // list_installed_games
+  nullptr,
+  // can_launch
+  nullptr,
 
-  nullptr, // get_screen_data
-  nullptr, // set_framebuffer
+  // get_screen_data
+  nullptr,
+  // set_framebuffer
+  nullptr,
+
+  [](int64_t &unix_seconds) {
+    using std::chrono::system_clock;
+    unix_seconds = static_cast<int64_t>(system_clock::to_time_t(system_clock::now()));
+    return true;
+  },
 };
 
 static blit::APIData blit_api_data;
+static blit::ActionInput current_action_input;
 
 namespace blit {
   const APIConst &api = blit_api_const;
   APIData &api_data = blit_api_data;
+  const ActionInput &action_input() { return current_action_input; }
 }
 
 // SDL events
@@ -262,9 +359,9 @@ static int system_loop_thread(void *ptr) {
 }
 #endif
 
-System::System() {
+System::System(bool show_fps) : show_fps(show_fps) {
 	m_input = SDL_CreateMutex();
-	s_timer_stop = SDL_CreateSemaphore(0);
+	s_timer_wake = SDL_CreateSemaphore(0);
 	s_loop_update = SDL_CreateSemaphore(0);
 	s_loop_redraw = SDL_CreateSemaphore(0);
 	s_loop_ended = SDL_CreateSemaphore(0);
@@ -272,18 +369,29 @@ System::System() {
 
 System::~System() {
 	SDL_DestroyMutex(m_input);
-	SDL_DestroySemaphore(s_timer_stop);
+	SDL_DestroySemaphore(s_timer_wake);
 	SDL_DestroySemaphore(s_loop_update);
 	SDL_DestroySemaphore(s_loop_redraw);
 	SDL_DestroySemaphore(s_loop_ended);
 }
 
 void System::run() {
+#ifdef __EMSCRIPTEN__
 	running = true;
+#else
+  running.store(true, std::memory_order_relaxed);
+#endif
 
 	start = std::chrono::steady_clock::now();
 
-	blit::update = ::update;
+#ifndef __EMSCRIPTEN__
+	framebuffer.resize(size_t(width) * height * 3);
+#endif
+
+  blit::update = [](uint32_t time) {
+    blit_system->publish_pointer();
+    ::update(time);
+  };
 	blit::render = ::render;
 
 	setup_base_path();
@@ -298,31 +406,52 @@ void System::run() {
 #endif
 }
 
+#ifndef __EMSCRIPTEN__
 int System::timer_thread() {
-	// Signal the system loop every 10 msec.
-	int dropped = 0;
-	SDL_Event event = {};
-	event.type = timer_event;
+  using Clock = std::chrono::steady_clock;
+  constexpr uint64_t update_interval_us = 10000;
+  auto update_deadline = timestamp_us(Clock::now()) + update_interval_us;
+  uint64_t signalled_frame_deadline = 0;
+  auto last_status = blit::simulator::FrameStatus::normal;
+  SDL_Event event = {};
+  event.type = timer_event;
 
-	while (SDL_SemWaitTimeout(s_timer_stop, 10)) {
-		if (SDL_SemValue(s_loop_update)) {
-			dropped++;
-			if(dropped > 100) {
-				dropped = 100;
-				event.user.code = 2;
-				SDL_PushEvent(&event);
-			} else {
-				event.user.code = 1;
-				SDL_PushEvent(&event);
-			}
-		} else {
-			SDL_SemPost(s_loop_update);
-			dropped = 0;
-			event.user.code = 0;
-			SDL_PushEvent(&event);
-		}
-	}
-	return 0;
+  while(running.load(std::memory_order_relaxed)) {
+    const auto time = Clock::now();
+    const auto now_us = timestamp_us(time);
+    const auto frame_deadline = render_deadline_us.load(std::memory_order_relaxed);
+    const bool update_due = now_us >= update_deadline;
+    const bool frame_due = frame_deadline && frame_deadline <= now_us &&
+      frame_deadline != signalled_frame_deadline;
+    if(update_due || frame_due) {
+      // Coalesce wakeups, not simulation time. blit::tick catches up in 10 ms
+      // steps; a pending redraw does not accumulate render events.
+      if(!SDL_SemValue(s_loop_update)) SDL_SemPost(s_loop_update);
+      if(frame_due) signalled_frame_deadline = frame_deadline;
+      if(update_due)
+        update_deadline += ((now_us - update_deadline) / update_interval_us + 1) * update_interval_us;
+    }
+
+    const auto started = active_work_started_us.load(std::memory_order_relaxed);
+    const auto active_us = started && now_us >= started ? now_us - started : 0;
+    const auto status = blit::simulator::frame_status(
+      completed_frame_work_us.load(std::memory_order_relaxed), active_us,
+      frame_budget_us.load(std::memory_order_relaxed));
+    if(status != last_status) {
+      event.user.code = static_cast<int>(status);
+      if(SDL_PushEvent(&event) == 1) last_status = status;
+    }
+
+    auto wake_us = update_deadline;
+    if(frame_deadline && frame_deadline != signalled_frame_deadline && frame_deadline < wake_us)
+      wake_us = frame_deadline;
+    const auto before_wait_us = timestamp_us(Clock::now());
+    const auto timeout = wake_us > before_wait_us
+      ? static_cast<Uint32>((wake_us - before_wait_us + 999) / 1000) : 0;
+    const auto result = SDL_SemWaitTimeout(s_timer_wake, timeout);
+    if(result != 0 && result != SDL_MUTEX_TIMEDOUT) break;
+  }
+  return 0;
 }
 
 int System::update_thread() {
@@ -330,26 +459,49 @@ int System::update_thread() {
   SDL_Event event = {};
   event.type = loop_event;
 
-  ::init(); // Run init here because the user can make it hang.
+  active_work_started_us.store(timestamp_us(std::chrono::steady_clock::now()), std::memory_order_relaxed);
+  // Run init here because the user can make it hang.
+  ::init();
+  active_work_started_us.store(0, std::memory_order_relaxed);
+
+#ifdef BLIT_DEV_BRIDGE
+  if(sdk::dev_bridge::enabled()) {
+    if(!sdk::dev_bridge::after_init()) {
+      event.user.code = -1;
+      SDL_PushEvent(&event);
+      SDL_SemPost(s_loop_ended);
+      return 1;
+    }
+    bridge_clock.wall = wall_now();
+    bridge_clock.game = bridge_clock.wall ? bridge_clock.wall : 1;
+    bridge_clock.active = true;
+    // Prime the fixed-step clock without an update so the first Step runs once.
+    active_work_started_us.store(timestamp_us(std::chrono::steady_clock::now()), std::memory_order_relaxed);
+    blit::tick(bridge_clock.game);
+    active_work_started_us.store(0, std::memory_order_relaxed);
+  }
+#endif
 
   while (true) {
     SDL_SemWait(s_loop_update);
-    if(!running) break;
+    if(!running.load(std::memory_order_relaxed)) break;
     bool rendered = loop();
-    if(!running) break;
+    if(!running.load(std::memory_order_relaxed)) break;
     if(rendered) {
       // present on main thread if we need to
-      SDL_PushEvent(&event);
-      SDL_SemWait(s_loop_redraw);
+      if(SDL_PushEvent(&event) == 1) SDL_SemWait(s_loop_redraw);
     }
   }
   SDL_SemPost(s_loop_ended);
   return 0;
 }
+#endif
 
 bool System::loop() {
   SDL_LockMutex(m_input);
   blit::buttons = shadow_buttons;
+  current_action_input = shadow_action_input;
+  blit::pointer = shadow_pointer.snapshot(false);
   blit::tilt.x = shadow_tilt[0];
   blit::tilt.y = shadow_tilt[1];
   blit::tilt.z = shadow_tilt[2];
@@ -361,25 +513,111 @@ bool System::loop() {
 
   bool rendered = false;
 
-  // only render at 50Hz (main loop runs at 100Hz)
-  // however, the emscripten loop (usually) runs at the display refresh rate
-  auto time_now = ::now();
-#ifndef __EMSCRIPTEN__
-  if(time_now - last_render_time >= 20)
+  // Updates and bridge polling run on every wake, independently of rendering.
+  // Native SDL's legacy 20 ms / 50 Hz render cadence is now the chosen target
+  // (60 Hz by default); fixed-step simulation remains 100 Hz.
+  auto time_now = wall_now();
+#ifdef BLIT_DEV_BRIDGE
+  using sdk::dev_bridge::Tick;
+  auto tick = Tick::Run;
+  if(bridge_clock.active) {
+    const uint32_t elapsed = time_now - bridge_clock.wall;
+    bridge_clock.wall = time_now;
+    sdk::dev_bridge::Info info{metadata_title, blit::screen.bounds.w, blit::screen.bounds.h,
+                               static_cast<unsigned>(blit::screen.format),
+                               bridge_clock.update_us, bridge_clock.render_us};
+#ifdef BLIT_MEMORY_CAP_MB
+    info.memory_capped = true;
+    info.live_bytes = blit::simulator::live_bytes();
+    info.peak_bytes = blit::simulator::peak_bytes();
+#endif
+    tick = sdk::dev_bridge::poll(info, blit::buttons.state);
+    if(tick != Tick::Pause) bridge_clock.game += tick == Tick::Step ? 10 : elapsed;
+  }
+#endif
+#ifdef BLIT_DEV_BRIDGE
+  const bool step_frame = bridge_clock.active && tick == Tick::Step;
+#else
+  const bool step_frame = false;
+#endif
+
+#ifdef BLIT_DEV_BRIDGE
+  if(!bridge_clock.active || tick != Tick::Pause)
 #endif
   {
-    blit::render(time_now);
-    last_render_time = time_now;
+#ifndef __EMSCRIPTEN__
+    const auto update_begin = std::chrono::steady_clock::now();
+    active_work_started_us.store(timestamp_us(update_begin), std::memory_order_relaxed);
+#endif
+    blit::tick(::now());
+#ifndef __EMSCRIPTEN__
+    const unsigned update_us = duration_us(update_begin);
+    active_work_started_us.store(0, std::memory_order_relaxed);
+    frame_work_us += update_us;
+#ifdef BLIT_DEV_BRIDGE
+    if(bridge_clock.active) bridge_clock.update_us = update_us;
+#endif
+#endif
+  }
 
-    if(_mode != requested_mode || cur_format != requested_format) {
-      _mode = requested_mode;
-      cur_format = requested_format;
+  const auto frame_time_us = timestamp_us(std::chrono::steady_clock::now());
+  render_cadence.configure(frame_time_us, blit::render_rate());
+#ifndef __EMSCRIPTEN__
+  frame_budget_us.store(render_cadence.period_us(), std::memory_order_relaxed);
+#endif
+  if(step_frame || render_cadence.due(frame_time_us)) {
+#ifndef __EMSCRIPTEN__
+    const auto render_begin = std::chrono::steady_clock::now();
+    active_work_started_us.store(timestamp_us(render_begin), std::memory_order_relaxed);
+#endif
+    blit::render(::now());
+#ifndef __EMSCRIPTEN__
+    const unsigned render_us = duration_us(render_begin);
+    active_work_started_us.store(0, std::memory_order_relaxed);
+    frame_work_us += render_us;
+#ifdef BLIT_DEV_BRIDGE
+    if(bridge_clock.active) bridge_clock.render_us = render_us;
+#endif
+#endif
+    if(show_fps) {
+      frame_rate.frame(wall_now());
+      blit::draw_fps(blit::screen, frame_rate, blit::Point(2, 2));
     }
-
+    render_cadence.advance(frame_time_us, timestamp_us(std::chrono::steady_clock::now()));
+#ifdef __EMSCRIPTEN__
+    _mode = requested_mode;
+#else
+    rendered_bounds = requested_bounds;
+#endif
+    cur_format = requested_format;
     rendered = true;
   }
 
-  blit::tick(::now());
+#ifndef __EMSCRIPTEN__
+  // Wake the timer when a new frame deadline replaces the one it already
+  // signalled. This also makes targets above 100 Hz independent of update wakes.
+  const auto next_frame_us = render_cadence.next_deadline_us();
+  if(render_deadline_us.exchange(next_frame_us, std::memory_order_relaxed) != next_frame_us &&
+     !SDL_SemValue(s_timer_wake))
+    SDL_SemPost(s_timer_wake);
+#endif
+
+#ifndef __EMSCRIPTEN__
+  // Include update-only ticks since the last frame, not time waiting for SDL or the bridge.
+  if(rendered) {
+    completed_frame_work_us.store(frame_work_us, std::memory_order_relaxed);
+    if(frame_work_us > render_cadence.period_us()) {
+      const auto finished = wall_now();
+      if(!warned_frame_budget || finished - last_budget_warning_time >= 1000) {
+        blit::log(blit::LogLevel::Warning, "update + render took %llu us (over the %llu us frame budget)",
+                  static_cast<unsigned long long>(frame_work_us), static_cast<unsigned long long>(render_cadence.period_us()));
+        last_budget_warning_time = finished;
+        warned_frame_budget = true;
+      }
+    }
+    frame_work_us = 0;
+  }
+#endif
   blit_input->rumble_controllers(blit::vibration);
 
   blit_multiplayer->update();
@@ -387,22 +625,29 @@ bool System::loop() {
   return rendered;
 }
 
+#ifdef __EMSCRIPTEN__
 Uint32 System::mode() {
 	return _mode;
 }
+#else
+SDL_Rect System::frame_rect() const {
+  return {0, 0, rendered_bounds.w, rendered_bounds.h};
+}
+#endif
 
 Uint32 System::format() {
 	return Uint32(cur_format);
 }
 
-void System::update_texture(SDL_Texture *texture) {
+bool System::update_texture(SDL_Texture *texture) {
+#ifdef __EMSCRIPTEN__
   bool is_lores = _mode == blit::ScreenMode::lores;
 
   SDL_Rect dest_rect{0, 0, is_lores ? width / 2 : width, is_lores ? height / 2 : height};
   auto stride = dest_rect.w * blit::pixel_format_stride[int(cur_format)];
 
   if(cur_format == blit::PixelFormat::P) {
-    uint8_t col_fb[max_width * max_height * 3];
+    uint8_t col_fb[default_width * default_height * 3];
 
     auto in = framebuffer, out = col_fb;
     auto size = dest_rect.w * dest_rect.h;
@@ -414,9 +659,40 @@ void System::update_texture(SDL_Texture *texture) {
       (*out++) = palette[index].b;
     }
 
-    SDL_UpdateTexture(texture, &dest_rect, col_fb, stride * 3);
-  } else
-    SDL_UpdateTexture(texture, &dest_rect, framebuffer, stride);
+    return SDL_UpdateTexture(texture, &dest_rect, col_fb, stride * 3) == 0;
+  }
+  return SDL_UpdateTexture(texture, &dest_rect, framebuffer, stride) == 0;
+#else
+  const auto area = frame_rect();
+  void *pixels;
+  int pitch;
+  if(SDL_LockTexture(texture, &area, &pixels, &pitch) != 0)
+    return false;
+
+  auto out = static_cast<uint8_t *>(pixels);
+  const auto *in = framebuffer.data();
+  if(cur_format == blit::PixelFormat::P) {
+    for(int y = 0; y < area.h; ++y) {
+      auto *row = out;
+      for(int x = 0; x < area.w; ++x) {
+        const auto &colour = palette[*in++];
+        *row++ = colour.r;
+        *row++ = colour.g;
+        *row++ = colour.b;
+      }
+      out += pitch;
+    }
+  } else {
+    const int stride = area.w * blit::pixel_format_stride[int(cur_format)];
+    for(int y = 0; y < area.h; ++y) {
+      std::memcpy(out, in, stride);
+      in += stride;
+      out += pitch;
+    }
+  }
+  SDL_UnlockTexture(texture);
+  return true;
+#endif
 }
 
 void System::notify_redraw() {
@@ -439,30 +715,72 @@ void System::set_tilt(int axis, float value) {
 	}
 }
 
-void System::set_button(int button, bool state) {
+void System::set_pointer(blit::Vec2 position, bool active, bool down) {
+  SDL_LockMutex(m_input);
+  shadow_pointer.set(position, active, down);
+  SDL_UnlockMutex(m_input);
+}
+
+void System::publish_pointer() {
+  SDL_LockMutex(m_input);
+  blit::pointer = shadow_pointer.snapshot(true);
+  SDL_UnlockMutex(m_input);
+}
+
+void System::set_keyboard_button(SDL_Scancode key, int button, bool state) {
 	SDL_LockMutex(m_input);
+	if (key > SDL_SCANCODE_UNKNOWN && key < SDL_NUM_SCANCODES) {
+		shadow_action_input.keys.set(key, state);
+	}
+	set_button(button, state);
+	SDL_UnlockMutex(m_input);
+}
+
+void System::clear_action_keys() {
+	SDL_LockMutex(m_input);
+	shadow_action_input.keys.reset();
+	SDL_UnlockMutex(m_input);
+}
+
+void System::set_controller_buttons(uint32_t pad, int button, bool state) {
+	SDL_LockMutex(m_input);
+	shadow_action_input.pad = pad;
+	set_button(button, state);
+	SDL_UnlockMutex(m_input);
+}
+
+void System::set_button(int button, bool state) {
 	if (state) {
 		shadow_buttons |= button;
 	} else {
 		shadow_buttons &= ~button;
 	}
-	SDL_UnlockMutex(m_input);
 }
 
-void System::stop() {
-  int returnValue;
+bool System::stop() {
+#ifdef __EMSCRIPTEN__
   running = false;
+  // Browser execution has no worker threads to join.
+  return true;
+#else
+  int returnValue;
+  running.store(false, std::memory_order_relaxed);
 
   // make sure the update thread is not waiting for a render to complete
   SDL_SemPost(s_loop_redraw);
+  SDL_SemPost(s_loop_update);
+  SDL_SemPost(s_timer_wake);
 
-  if(SDL_SemWaitTimeout(s_loop_ended, 500)) {
+  const bool stopped = SDL_SemWaitTimeout(s_loop_ended, 500) == 0;
+  if(!stopped) {
     std::cerr << "User code appears to have frozen. Detaching thread." << std::endl;
     SDL_DetachThread(t_system_loop);
   } else {
     SDL_WaitThread(t_system_loop, &returnValue);
   }
 
-  SDL_SemPost(s_timer_stop);
+	SDL_SemPost(s_timer_wake);
   SDL_WaitThread(t_system_timer, &returnValue);
+  return stopped;
+#endif
 }

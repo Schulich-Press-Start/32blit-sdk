@@ -33,7 +33,8 @@ namespace blit {
    * \param align Alignment
    */
   void Surface::text(std::string_view message, const Font &font, const Rect &r, bool variable, TextAlign align) {
-    Point c(r.x, r.y); // caret position
+    // caret position
+    Point c(r.x, r.y);
 
     if(!clip.intersects(r))
       return;
@@ -44,7 +45,8 @@ namespace blit {
 
       if ((align & 0b11) == TextAlign::bottom)
         c.y += r.h - bounds.h;
-      else // center
+      // center
+      else
         c.y += (r.h - bounds.h) / 2;
     }
 
@@ -54,7 +56,8 @@ namespace blit {
 
       if ((align & 0b1100) == TextAlign::right)
         c.x += r.w - bounds.w;
-      else // center
+      // center
+      else
         c.x += (r.w - bounds.w) / 2;
     }
 
@@ -115,7 +118,8 @@ namespace blit {
 
           if ((align & 0b1100) == TextAlign::right)
             c.x += r.w - bounds.w;
-          else // center
+          // center
+          else
             c.x += (r.w - bounds.w) / 2;
         }
       }
@@ -229,7 +233,8 @@ std::string Surface::wrap_text(std::string_view message, int32_t width, const Fo
         // break at last space
         ret += message.substr(copied_off, last_space - copied_off);
         ret += "\n";
-        copied_off = last_space + 1; // don't copy the space
+        // don't copy the space
+        copied_off = last_space + 1;
         last_space = std::string::npos;
         current_x = measure_text(message.substr(copied_off, i - copied_off + 1), font, variable).w;
       }

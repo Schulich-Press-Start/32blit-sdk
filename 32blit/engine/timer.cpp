@@ -42,7 +42,8 @@ namespace blit {
       timers.push_back(this);
 
     if(state == PAUSED)
-      started = blit::now() - (paused - started); // Modify start time based on when timer was paused.
+      // Modify start time based on when timer was paused.
+      started = blit::now() - (paused - started);
     else {
       started = blit::now();
       loop_count = 0;
@@ -78,9 +79,11 @@ namespace blit {
   void update_timers(uint32_t time) {
     for (auto t: timers) {
       if (t->state == Timer::RUNNING){
-        if (time > (t->started + t->duration)) { // timer triggered
+        // timer triggered
+        if (time > (t->started + t->duration)) {
           if(t->loops == -1){
-            t->started = time; // reset the start time correcting for any error
+            // reset the start time correcting for any error
+            t->started = time;
           }
           else
           {

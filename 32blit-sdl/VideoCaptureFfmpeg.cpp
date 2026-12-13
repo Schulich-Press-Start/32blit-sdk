@@ -46,7 +46,8 @@ extern "C" {
 
 //#define STREAM_DURATION   60.0
 #define STREAM_FRAME_RATE 50
-#define STREAM_PIX_FMT    AV_PIX_FMT_YUV420P /* default pix_fmt */
+/* default pix_fmt */
+#define STREAM_PIX_FMT    AV_PIX_FMT_YUV420P
 #define SCALE_FLAGS SWS_POINT
 
 // a wrapper around a single output AVStream
@@ -169,7 +170,8 @@ static void add_stream(OutputStream *ost, AVFormatContext *oc,
 		 * identical to 1. */
 		ost->st->time_base = { 1, STREAM_FRAME_RATE };
 		c->time_base = ost->st->time_base;
-		c->gop_size = 12; /* emit one intra frame every twelve frames at most */
+		/* emit one intra frame every twelve frames at most */
+		c->gop_size = 12;
 		c->pix_fmt = STREAM_PIX_FMT;
 		if (c->codec_id == AV_CODEC_ID_MPEG2VIDEO) {
 			/* just for testing, we also add B-frames */
@@ -296,7 +298,8 @@ static AVFrame *get_audio_frame(OutputStream *ost)
 static int write_audio_frame(AVFormatContext *oc, OutputStream *ost)
 {
 	AVCodecContext *c;
-	AVPacket pkt = {}; // data and size must be 0;
+	// data and size must be 0;
+	AVPacket pkt = {};
 	AVFrame *frame;
 	int ret;
 	//int got_packet;

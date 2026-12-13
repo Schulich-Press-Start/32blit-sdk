@@ -4,14 +4,22 @@ namespace blit {
 
   struct Vec3;
 
+  /// @brief A 4x4 matrix for 3D affine transforms, applied to Vec3.
+  /// Element vRC is row R, column C; vectors are treated as columns, so `a * b` applies `b` first.
   struct Mat4 {
+    /// @name Elements
+    /// @brief Row-major elements.
+    /// @{
     float v00, v01, v02, v03;
     float v10, v11, v12, v13;
     float v20, v21, v22, v23;
     float v30, v31, v32, v33;
+    /// @}
 
+    /// @brief A matrix of zeros. Use identity() for a "do nothing" transform.
     Mat4();
 
+    /// @brief Multiply in place: this = this * m.
     inline  Mat4& operator*= (const Mat4 &m) {
       float r00 = this->v00 * m.v00 + this->v01 * m.v10 + this->v02 * m.v20 + this->v03 * m.v30;
       float r01 = this->v00 * m.v01 + this->v01 * m.v11 + this->v02 * m.v21 + this->v03 * m.v31;
@@ -38,12 +46,20 @@ namespace blit {
       return *this;
     }
 
+    /// @brief The identity transform.
     static Mat4 identity();
+    /// @brief A rotation about an axis.
+    /// @param a Angle in degrees (unlike Mat3::rotation, which takes radians).
+    /// @param v Rotation axis; normalised by the call.
     static Mat4 rotation(float a, Vec3 v);
+    /// @brief A translation by `v`.
     static Mat4 translation(Vec3 v);
+    /// @brief A scale by the components of `v`.
     static Mat4 scale(Vec3 v);
+    /// @brief Invert in place. A singular matrix gives non-finite elements.
     void inverse();
   };
 
+  /// @brief Matrix product `lhs * m`.
   inline Mat4 operator*  (Mat4 lhs, const Mat4 &m) { lhs *= m; return lhs; }
 }

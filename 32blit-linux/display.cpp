@@ -6,7 +6,6 @@
 
 #include <cstdio>
 #include <cstring>
-#include <ctime>
 
 #include "display_drm.hpp"
 #include "display_fb.hpp"
@@ -14,7 +13,7 @@
 namespace blit_linux {
 
   namespace {
-    /// fbdev frame interval: about 60 Hz. fbdev has no vsync, so this timer is its only pacing.
+    /// Software fbdev ceiling; the backend may use vblank instead of a coarse timer wake.
     constexpr uint64_t fb_frame_interval_us = 16667;
 
     /// True when DRM is in use, false for fbdev.
@@ -86,10 +85,7 @@ namespace blit_linux {
       return;
     }
 
-    timespec timeout;
-    timeout.tv_sec = time_t(timeout_us / 1000000);
-    timeout.tv_nsec = long(timeout_us % 1000000) * 1000;
-    nanosleep(&timeout, nullptr);
+    fb_wait(timeout_us);
   }
 
   void display_shutdown() {

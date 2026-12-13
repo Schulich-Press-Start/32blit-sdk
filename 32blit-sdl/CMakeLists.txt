@@ -8,7 +8,71 @@ add_library(BlitHalSDL STATIC
 	Renderer.cpp
 	Audio.cpp
 	System.cpp
+	InputBindings.cpp
+	../libs/world/input_names_sdl.cpp
 )
+
+if(NOT EMSCRIPTEN AND NOT ANDROID)
+	if(BLIT_WORLD_TESTS)
+		add_executable(blit_input_actions_tests ../libs/world/tests/input_actions_test.cpp ../libs/world/tests/input_bindings_test.cpp
+			tests/framebuffer_pointer_test.cpp)
+		target_link_libraries(blit_input_actions_tests PRIVATE BlitHalSDL GTest::gtest_main)
+		add_test(NAME InputActions.SDLBindings COMMAND blit_input_actions_tests)
+		# InputActions as device ports build it, reading binding files through blit::File.
+		add_executable(blit_input_actions_none_tests ../libs/world/tests/input_actions_none_test.cpp ../libs/world/input_bindings_none.cpp)
+		target_link_libraries(blit_input_actions_none_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME InputActions.NoPhysicalBindings COMMAND blit_input_actions_none_tests)
+		add_executable(blit_frame_status_tests frame_status_test.cpp)
+		target_link_libraries(blit_frame_status_tests PRIVATE GTest::gtest_main)
+		add_test(NAME Simulator.FrameStatus COMMAND blit_frame_status_tests)
+
+		add_executable(blit_fps_tests ../32blit/engine/fps_test.cpp)
+		target_compile_definitions(blit_fps_tests PRIVATE BLIT_FPS_TEST_API)
+		target_link_libraries(blit_fps_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.FrameRateCounter COMMAND blit_fps_tests)
+
+		add_executable(blit_render_timing_tests ../32blit/engine/render_timing_test.cpp)
+		target_link_libraries(blit_render_timing_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.RenderTiming COMMAND blit_render_timing_tests)
+
+		add_executable(blit_frame_tests ../32blit/graphics/frame_test.cpp)
+		target_link_libraries(blit_frame_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.DrawFrame COMMAND blit_frame_tests)
+
+		add_executable(blit_map_tests ../32blit/types/map_test.cpp)
+		target_link_libraries(blit_map_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.Map COMMAND blit_map_tests)
+
+		add_executable(blit_interpolation_tests ../32blit/math/interpolation_test.cpp)
+		target_link_libraries(blit_interpolation_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.Interpolation COMMAND blit_interpolation_tests)
+
+		add_executable(blit_tweening_tests ../32blit/engine/tweening_test.cpp)
+		target_link_libraries(blit_tweening_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.Tweening COMMAND blit_tweening_tests)
+
+		add_executable(blit_profiler_tests ../32blit/engine/profiler_test.cpp)
+		target_link_libraries(blit_profiler_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.Profiler COMMAND blit_profiler_tests)
+
+		add_executable(blit_mode7_tests ../32blit/graphics/mode7_test.cpp)
+		target_link_libraries(blit_mode7_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.Mode7 COMMAND blit_mode7_tests)
+
+		add_executable(blit_custom_blend_tests ../32blit/graphics/custom_blend_test.cpp)
+		target_link_libraries(blit_custom_blend_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.CustomBlend COMMAND blit_custom_blend_tests)
+
+		add_executable(blit_audio_mix_tests ../32blit/audio/audio_mix_test.cpp)
+		target_link_libraries(blit_audio_mix_tests PRIVATE BlitEngine GTest::gtest_main)
+		add_test(NAME Engine.AudioMix COMMAND blit_audio_mix_tests)
+
+		add_executable(blit_frame_rate_sdl_tests frame_rate_test.cpp)
+		target_link_libraries(blit_frame_rate_sdl_tests PRIVATE BlitHalSDL GTest::gtest_main)
+		add_test(NAME Simulator.FrameRateHUD COMMAND blit_frame_rate_sdl_tests)
+		set_tests_properties(Simulator.FrameRateHUD PROPERTIES TIMEOUT 10)
+	endif()
+endif()
 
 function (find_sdl_lib lib_name header_name)
 	string(TOUPPER ${lib_name} VAR_PREFIX)
@@ -59,7 +123,7 @@ if(EMSCRIPTEN)
 else()
 
 	# fallback guess for SDL location on Windows
-	if(WIN32 AND NOT SDL2_DIR AND 32BLIT_DIR)
+	if(MSVC AND NOT SDL2_DIR AND 32BLIT_DIR)
 		set(SDL2_DIR "${32BLIT_DIR}/vs/sdl")
 	endif()
 
@@ -98,6 +162,31 @@ endif()
 
 target_link_libraries(BlitHalSDL PUBLIC BlitEngine ${SDL2_LIBRARIES} ${SDL2_IMAGE_LIBRARY} ${SDL2_NET_LIBRARY})
 
+if(NOT EMSCRIPTEN)
+	set(BLIT_MEMORY_CAP_MB 0 CACHE STRING "Simulator C++ heap cap in MiB (0 disables)")
+	if(NOT BLIT_MEMORY_CAP_MB MATCHES "^(0|[1-9][0-9]*)$")
+		message(FATAL_ERROR "BLIT_MEMORY_CAP_MB must be a nonnegative integer")
+	endif()
+	if(BLIT_MEMORY_CAP_MB GREATER 0)
+		target_sources(BlitHalSDL PRIVATE MemoryBudget.cpp)
+		target_compile_definitions(BlitHalSDL PRIVATE BLIT_MEMORY_CAP_MB=${BLIT_MEMORY_CAP_MB})
+	endif()
+
+	option(BLIT_DEV_BRIDGE "Enable the desktop development bridge in Debug builds" ON)
+	option(BLIT_RELEASE_BRIDGE "Enable the localhost bridge in distributable editor preview builds" OFF)
+	if(BLIT_DEV_BRIDGE)
+		set(bridge_dir "${CMAKE_CURRENT_LIST_DIR}/../libs/bridge")
+		set(bridge_enabled "$<OR:$<CONFIG:Debug>,$<BOOL:${BLIT_RELEASE_BRIDGE}>>")
+		target_sources(BlitHalSDL PRIVATE "$<${bridge_enabled}:${bridge_dir}/bridge.cpp>")
+		target_include_directories(BlitHalSDL PUBLIC "$<${bridge_enabled}:${bridge_dir}>")
+		target_compile_definitions(BlitHalSDL PUBLIC "$<${bridge_enabled}:BLIT_DEV_BRIDGE=1>")
+		target_link_libraries(BlitHalSDL PUBLIC "$<${bridge_enabled}:BlitWorld>")
+		if(WIN32)
+			target_link_libraries(BlitHalSDL PUBLIC "$<${bridge_enabled}:ws2_32>")
+		endif()
+	endif()
+endif()
+
 # copy SDL2 dlls to build/install dir for windows users
 set(DLLS_TO_COPY)
 
@@ -112,6 +201,17 @@ endif()
 if(SDL2_NET_DLL)
 	list(APPEND DLLS_TO_COPY ${SDL2_NET_DLL})
 endif()
+
+foreach(TEST_TARGET blit_input_actions_tests blit_frame_rate_sdl_tests)
+	if(TARGET ${TEST_TARGET})
+		foreach(DLL IN LISTS DLLS_TO_COPY)
+			add_custom_command(TARGET ${TEST_TARGET} POST_BUILD
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different
+				"${DLL}" "$<TARGET_FILE_DIR:${TEST_TARGET}>"
+				VERBATIM)
+		endforeach()
+	endif()
+endforeach()
 
 set(DLLS_TO_COPY ${DLLS_TO_COPY} PARENT_SCOPE)
 
@@ -213,6 +313,7 @@ function(blit_executable NAME)
 endfunction()
 
 function(blit_metadata TARGET FILE)
+	_blit_require_tools()
 	if(NOT EXISTS ${FILE})
 		set(FILE ${CMAKE_CURRENT_SOURCE_DIR}/${FILE})
 	endif()
