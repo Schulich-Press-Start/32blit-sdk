@@ -6,6 +6,7 @@ A port of the 32blit SDK to Linux that draws straight to the display: no window 
 |---|---|
 | Screen | DRM/KMS (`/dev/dri/card*`, through libdrm): two buffers and page flips, so no tearing and frames paced by the panel's refresh. Falls back to the framebuffer device (`/dev/fb0`, 16- or 32-bit true colour, any channel order; no vsync) |
 | Buttons | Every input device under `/dev/input` (keyboards, gamepads, devicetree `gpio-keys`) |
+| Audio | Vendored tinyalsa through `/dev/snd/pcmC*D*p`; native 22050 Hz mono S16 when supported, otherwise converted mono/stereo S16 |
 | Files and saves | POSIX file calls |
 | Time | `CLOCK_MONOTONIC` |
 
@@ -101,6 +102,26 @@ Any of these quits the game:
 
 The exit code is 1 if the game exited with an error, otherwise 0. The console is restored on every exit, including crashes and signals. Before handing the console back, the game waits until every key is released (at most 2 seconds), so a key still held, such as HOME after holding it to quit, doesn't keep repeating into the shell.
 
+## Audio
+
+No additional audio library is needed. The port queries PCM capabilities, prefers
+the engine's 22050 Hz mono format, and validates fallback rates/channels and buffer
+sizes with the driver. The selected device and actual configuration are printed
+at startup. Device permissions may require membership in the `audio` group.
+
+The game thread owns channel state and mixing, including user sample callbacks.
+Two preallocated converted periods feed a PCM-only worker; there are no audio
+locks around game initialization, updates or rendering. Periods aim for roughly
+10 ms, subject to hardware limits. Software and hardware buffering add latency;
+long game stalls can still underrun. Partial writes retain their unwritten tail,
+and the backend counts/restarts underruns rather than letting tinyalsa hide them.
+Shutdown cancels nonblocking output without waiting for the hardware to drain.
+
+Raw PCM access is exclusive. A desktop sound server or a device's launcher may
+already own the PCM; platform integration must release it before starting a game
+and restore it afterwards. The generic port does not stop system services. If no
+supported device can be opened, the game reports the failure and runs silently.
+
 ## Display
 
 With DRM the game takes over the display while it runs: it picks the first connected output and its preferred (native) mode, and draws into one of two buffers while the panel shows the other. Each frame is swapped in at the panel's vertical blank, so frames never tear and the game renders once per refresh. On exit it puts back what was shown before (normally the text console) and closes the device, which lets the next program (a launcher, the shell) use the display.
@@ -165,9 +186,25 @@ With `-DCMAKE_TOOLCHAIN_FILE=t113.toolchain` in place of `-D32BLIT_LINUX=ON`, th
 
 Add new tests as `tests/<name>_test.cpp` and list them in `tests/CMakeLists.txt`.
 
+## Audio
+
+Audio output is supported via ALSA (tinyalsa, BSD license). The port opens the
+codec's PCM device (`hw:0,0` by default) and plays the engine's mixed audio
+stream on a dedicated thread so the game loop never blocks.
+
+| Parameter | Value |
+|-----------|-------|
+| Format    | Mono, signed 16-bit |
+| Sample rate | 22050 Hz (`blit::sample_rate`) |
+| Buffering | 256-frame periods (~11.6 ms), 3 periods |
+| Underrun recovery | `pcm_prepare()`, counted, non-fatal |
+| Thread    | Dedicated `std::thread`; game thread never blocks |
+| Mixer     | Codec volume left at fixed level (system menu controls later) |
+
+The `audio-test` and `waveform-demo` examples exercise this path.
+
 ## Not supported yet
 
-- **Audio:** the engine mixes it, but nothing plays it.
 - **Vsync with the framebuffer fallback:** the framebuffer device can't page-flip, so frames can tear when DRM isn't available.
 - **JPEG decoding:** `blit::decode_jpeg_*` crashes on this port (the `jpeg` example builds but crashes when it decodes).
 - **Multiplayer:** the link always reports "not connected".

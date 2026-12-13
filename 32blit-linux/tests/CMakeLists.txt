@@ -43,3 +43,16 @@ target_link_libraries(blit_linux_tests PRIVATE BlitEngine GTest::gtest_main)
 # readable names from the tests' name generators (e.g. RGB565_to_RGB666).
 include(GoogleTest)
 gtest_discover_tests(blit_linux_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+# Audio checks need neither a display nor a real sound card. The backend tests
+# supply the PCM boundary; the PCM tests exercise the real vendored C code.
+add_executable(blit_linux_audio_tests audio_alsa_test.cpp audio_output_test.cpp ../audio_alsa.cpp)
+target_include_directories(blit_linux_audio_tests PRIVATE .. ../../32blit ../tinyalsa/include)
+target_link_libraries(blit_linux_audio_tests PRIVATE GTest::gtest_main Threads::Threads)
+target_compile_features(blit_linux_audio_tests PRIVATE cxx_std_17)
+gtest_discover_tests(blit_linux_audio_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES PROPERTIES TIMEOUT 5)
+
+add_executable(blit_linux_pcm_tests pcm_test.cpp ../tinyalsa/src/pcm.c)
+target_include_directories(blit_linux_pcm_tests PRIVATE ../tinyalsa/include ../tinyalsa/src)
+target_link_libraries(blit_linux_pcm_tests PRIVATE GTest::gtest_main)
+gtest_discover_tests(blit_linux_pcm_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES PROPERTIES TIMEOUT 5)
