@@ -11,7 +11,8 @@ sdk::GameScene game;
 
 constexpr float court_top = 24.0f;
 constexpr float court_bottom = 216.0f;
-constexpr float tick_seconds = update_interval_ms / 1000.0f; // update() runs every 10 ms.
+// update() runs every 10 ms.
+constexpr float tick_seconds = update_interval_ms / 1000.0f;
 constexpr float ball_speed = 190.0f;
 
 float vx = 0.0f;
@@ -54,7 +55,8 @@ void move_player() {
 void serve() {
   if (waiting && button_just_pressed(Button::A)) {
     vx = -ball_speed;
-    vy = 140.0f; // This practice serve reaches the bottom wall before the left goal.
+    // This practice serve reaches the bottom wall before the left goal.
+    vy = 140.0f;
     waiting = false;
   }
 }

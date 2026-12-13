@@ -13,7 +13,8 @@ sdk::GameScene game;
 
 constexpr float court_top = 24.0f;
 constexpr float court_bottom = 216.0f;
-constexpr float tick_seconds = update_interval_ms / 1000.0f; // update() runs every 10 ms.
+// update() runs every 10 ms.
+constexpr float tick_seconds = update_interval_ms / 1000.0f;
 constexpr float ball_speed = 190.0f;
 
 float vx = 0.0f;
@@ -205,7 +206,8 @@ void render(uint32_t time) {
   screen.pen = Pen(16, 25, 45);
   screen.clear();
   if (!game.draw(time)) {
-    return; // Leave the SDK's scene error visible instead of drawing a scoreboard on it.
+    // Leave the SDK's scene error visible instead of drawing a scoreboard on it.
+    return;
   }
 
   char hud[64];

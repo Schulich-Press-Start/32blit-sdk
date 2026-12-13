@@ -97,7 +97,8 @@ sdk::GameScene game;
 
 constexpr float court_top = 24.0f;
 constexpr float court_bottom = 216.0f;
-constexpr float tick_seconds = update_interval_ms / 1000.0f; // update() runs every 10 ms.
+// update() runs every 10 ms.
+constexpr float tick_seconds = update_interval_ms / 1000.0f;
 ```
 
 **What changed:** The movement code now has two court limits (`24` and `216` pixels) and a time step: `update_interval_ms` is the 10 ms between updates, so `tick_seconds` is `0.010` seconds. `<algorithm>` makes `std::clamp` available to keep a value between two limits. These declarations don’t move anything yet.
@@ -193,7 +194,8 @@ Find `void init() {`. Insert both functions below above its comment, after the c
 void serve() {
   if (waiting && button_just_pressed(Button::A)) {
     vx = -ball_speed;
-    vy = 140.0f; // This practice serve reaches the bottom wall before the left goal.
+    // This practice serve reaches the bottom wall before the left goal.
+    vy = 140.0f;
     waiting = false;
   }
 }
@@ -432,7 +434,8 @@ Finish the match rules and let a level designer choose each paddle’s role and 
 #pragma once
 
 struct PaddleDrive {
-  float speed = 170.0f; // Pixels per second.
+  // Pixels per second.
+  float speed = 170.0f;
   bool computer = false;
 };
 ```
@@ -474,7 +477,8 @@ sdk::GameScene game;
 
 constexpr float court_top = 24.0f;
 constexpr float court_bottom = 216.0f;
-constexpr float tick_seconds = update_interval_ms / 1000.0f; // update() runs every 10 ms.
+// update() runs every 10 ms.
+constexpr float tick_seconds = update_interval_ms / 1000.0f;
 constexpr float ball_speed = 190.0f;
 
 float vx = 0.0f;
@@ -647,7 +651,8 @@ void render(uint32_t time) {
   screen.pen = Pen(16, 25, 45);
   screen.clear();
   if (!game.draw(time)) {
-    return; // Leave the SDK's scene error visible instead of drawing a scoreboard on it.
+    // Leave the SDK's scene error visible instead of drawing a scoreboard on it.
+    return;
   }
 
   char hud[64];

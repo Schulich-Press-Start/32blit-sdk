@@ -11,7 +11,8 @@ sdk::GameScene game;
 
 constexpr float court_top = 24.0f;
 constexpr float court_bottom = 216.0f;
-constexpr float tick_seconds = update_interval_ms / 1000.0f; // update() runs every 10 ms.
+// update() runs every 10 ms.
+constexpr float tick_seconds = update_interval_ms / 1000.0f;
 
 // Return -1 for up, +1 for down, or 0 when the inputs cancel.
 int player_direction() {

@@ -18,7 +18,7 @@
   "environment": {
     "compiler": "g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
     "cpu": "Intel Core i7-8650U",
-    "os": "Linux 6.6.114.1-microsoft-standard-WSL2 x86_64",
+    "os": "Linux 6.6-microsoft-standard-WSL2 x86_64",
     "clock": "CLOCK_THREAD_CPUTIME_ID",
     "kernel_clocksource": "hyperv_clocksource_tsc_page",
     "requested_cpu_clock_khz": null,
