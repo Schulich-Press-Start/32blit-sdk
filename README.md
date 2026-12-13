@@ -24,6 +24,9 @@ How to set up your editor:
 
 * [Visual Studio Code](docs/VSCode.md)
 
+For scene authoring, prefabs, and live playtesting, see the [32blit Editor Guide](editor/README.md).
+For game-loop, component, and asset coding patterns, see [SDK coding conventions](docs/SDKConventions.md).
+
 # Overview of what is inside?
 
 ## 32blit
@@ -36,6 +39,26 @@ The `32blit-sdl` directory contains an SDL2 HAL for 32blit compatible with Linux
 
 You should be careful relying upon it, however, since `32blit-sdl` is *not an emulator* you may run into memory or performance problems when deploying your game to a 32blit console.
 
+Native SDL uses a 480×272 panel by default. Run with `--panel 640x480` to emulate a different panel (`--size 640,480` is the legacy spelling); the panel must be at least 160×120 and at most 4096 pixels per side. The default game screen is still 160×120 in lores or 320×240 in hires. A game can request explicit bounds from 96×96 up to the panel size. The screen is centered at the largest whole-number scale that fits, with black borders. Changing the window size does not change the emulated panel or the game screen.
+
+Native SDL also warns when game updates and rendering together exceed 16.6 ms for a frame, at most once per second. These panel and timing changes do not affect Emscripten builds.
+
+Run a native SDL or Linux game with `--fps` to show the optional **Render FPS** HUD (off by default). It measures completed game render callbacks over windows of at least one second, not fixed updates, requested frame rate, repeated presents or LCD scanout. The first frame establishes the clock anchor; until the first window completes the HUD shows `--.-`. A pause is included in the next measurement; without a new render the last displayed measurement stays unchanged.
+
+Ordinary games and custom ports can use the same allocation-free C++17 API through `32blit.hpp` (or `engine/fps.hpp`):
+
+```cpp
+blit::FrameRateCounter frame_rate;
+
+// After each completed game render, before presenting:
+frame_rate.frame(actual_monotonic_ms);
+blit::draw_fps(blit::screen, frame_rate, blit::Point(2, 2));
+```
+
+`fps_tenths()` returns the last measured rate in tenths; `reset()` clears a session. Pass actual monotonic milliseconds, not a paused or stepped simulation clock. Unsigned 32-bit clock wrap works; a backwards clock or gap of at least $2^{31}$ ms starts a fresh measurement. The HUD formats only when a measurement completes, uses the tiny built-in font, and restores the surface's pen, clip, alpha and mask. It draws independently of the game's clip and mask; paletted surfaces use their lightest and darkest nontransparent palette colours. Enabling it does not change simulation or frame limits.
+
+With `-DBLIT_WORLD_TESTS=ON`, build just `blit_fps_tests`, `blit_render_timing_tests`, `blit_frame_status_tests` and `blit_frame_rate_sdl_tests`, then run `ctest --test-dir <build> -C Release -R 'Engine\.(FrameRateCounter|RenderTiming)|Simulator\.(FrameStatus|FrameRateHUD)' --output-on-failure`. The SDL HUD regression opens a real window and exercises the render worker and native texture path; it needs a graphical desktop. Linux's `-DBLIT_LINUX_TESTS=ON` registers the same portable counter, surface and cadence regressions without requiring a window.
+
 ## 32blit-stm32
 
 The `32blit-stm32` directory contains the STM32 HAL for 32blit, compatible with the STM32H750. Once you're ready to get your project running on a 32blit console you will need to ensure you have the `gcc-arm-none-eabi` toolchain installed and then follow the instructions below for [Building & Running On 32Blit](docs/32blit.md)
@@ -46,7 +69,13 @@ The [32blit-examples](https://github.com/32blit/32blit-examples) repository cont
 
 Refer to the OS/platform specific documentation files in the `docs/` folder for instructions on how to compile and run these examples.
 
+Before configuring or building an official examples checkout with this SDK, run `python ci/prepare_examples.py PATH_TO_EXAMPLES` from the SDK root. This applies the versioned bounded-particle API migration used by CI, without changing unrelated examples. See [particle migration and local build instructions](docs/Particles.md#official-examples-and-the-api-cutover) for the supported upstream revision and fail-closed behavior.
+
 To get started writing your own game, you should use the 32blit boilerplate - https://github.com/32blit/32blit-boilerplate/
+
+For an editor-first game, follow the [scene workshop](docs/PongStart.md): animate two coins and paint a tilemap without C++, build the same scene as a standalone executable, then program Pong. Scene games use `sdk::GameScene` and `blit_scene_game`; low-level games can continue to use `blit_executable` and draw directly.
+
+See the [scene editor roadmap](docs/EditorRoadmap.md) and [Garden Walk](examples/garden-walk/) for a top-down example with a scrolling camera and editor-authored collision tiles.
 
 ## Help & Support
 
