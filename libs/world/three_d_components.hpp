@@ -1,0 +1,275 @@
+#pragma once
+
+#include "registry.hpp"
+// CPU value types only; no renderer or HAL linkage.
+#include "../three_d/three_d.hpp"
+
+namespace sdk {
+  /// @brief 3D pose: position in world units (metres), rotation as a quaternion stored x, y, z, w
+  /// (normalised on use), and scale per local axis. Local to Parent3D when the entity has one.
+  struct Transform3D {
+    /// @brief Position in world units.
+    float x = 0, y = 0, z = 0;
+    /// @brief Rotation quaternion.
+    float rotation_x = 0, rotation_y = 0, rotation_z = 0, rotation_w = 1;
+    /// @brief Scale on each local axis; positive.
+    float scale_x = 1, scale_y = 1, scale_z = 1;
+  };
+  /** @var Transform3D::y
+      @brief Position on the y axis in world units. */
+  /** @var Transform3D::z
+      @brief Position on the z axis in world units. */
+  /** @var Transform3D::rotation_y
+      @brief Rotation quaternion y component. */
+  /** @var Transform3D::rotation_z
+      @brief Rotation quaternion z component. */
+  /** @var Transform3D::rotation_w
+      @brief Rotation quaternion w component; (0, 0, 0, 1) is no rotation. */
+  /** @var Transform3D::scale_y
+      @brief Scale on the local y axis; positive. */
+  /** @var Transform3D::scale_z
+      @brief Scale on the local z axis; positive. */
+
+  /// @brief Makes this entity's Transform3D local to another entity's.
+  struct Parent3D {
+    /// @brief The parent; an invalid handle means world space.
+    Entity parent{};
+  };
+
+  /// @brief Draws a mesh asset with a material at the entity's Transform3D.
+  struct MeshRenderer3D {
+    /// @brief Project-relative mesh asset.
+    char mesh[path_field_size] = {};
+    /// @brief Project-relative material asset.
+    char material[path_field_size] = {};
+    /// @brief Draw at all.
+    bool visible = true;
+    /// @brief Cast directional ground shadows.
+    bool cast_shadows = false;
+    /// @brief Face shading.
+    LightingMode3D lighting = LightingMode3D::Gouraud;
+    /// @brief How textures follow perspective.
+    TextureMapping3D texture_mapping = TextureMapping3D::Perspective;
+    /// @brief Draw back faces too.
+    bool double_sided = true;
+    /// @brief Texture sampling.
+    TextureFilter3D filter = TextureFilter3D::Nearest;
+    /// @brief Tint multiplied with the material colour, 0 to 255 per channel; white keeps the material colour.
+    uint32_t r = 255, g = 255, b = 255;
+    /// @brief Draw the texture; false shows only the material colour, tint and vertex colours.
+    bool textured = true;
+    /// @brief Project-relative texture image to draw instead of the material's, or empty for the material's.
+    /// A runtime change must name a texture the scene already loaded (see Scene3D::preload_texture).
+    char texture[path_field_size] = {};
+    /// @brief Multiply the mesh's vertex colours in; false draws the mesh as if every vertex were white.
+    bool vertex_colors = true;
+  };
+  /** @var MeshRenderer3D::g
+      @brief Green tint, 0 to 255. */
+  /** @var MeshRenderer3D::b
+      @brief Blue tint, 0 to 255. */
+
+  /// @brief A perspective camera looking along -Z of the entity's pose.
+  struct Camera3D {
+    /// @brief Vertical field of view in degrees, and clip distances in world units.
+    float fov = 60, near_plane = .1f, far_plane = 100;
+    /// @brief The scene renders through its one active camera.
+    bool active = true;
+  };
+  /** @var Camera3D::near_plane
+      @brief Distance of the near clip plane in world units. */
+  /** @var Camera3D::far_plane
+      @brief Distance of the far clip plane in world units. */
+
+  /// @brief A directional light shines along -Z of its pose; a point light radiates from its position.
+  enum class LightKind3D : uint32_t { Directional = 0, Point = 1 };
+
+  /// @brief A directional or point light at the entity's Transform3D.
+  struct Light3D {
+    /// @brief Directional or point.
+    LightKind3D kind = LightKind3D::Directional;
+    /// @brief Colour, 0 to 255 per channel.
+    uint32_t r = 255, g = 255, b = 255;
+    /// @brief Brightness multiplier, and a point light's reach in world units.
+    float intensity = 1, range = 10;
+    /// @brief Contribute light at all.
+    bool enabled = true;
+    /// @brief A directional light casts ground shadows.
+    bool cast_shadows = false;
+    /// @brief Ground plane height in world units and shadow opacity from 0 to 1.
+    float shadow_plane_y = 0, shadow_opacity = .3f;
+    /// @brief Scene-wide ambient (sky and ground fill) level from 0 to 2, read from the enabled directional light.
+    float ambient = default_ambient3d;
+  };
+  /** @var Light3D::g
+      @brief Green, 0 to 255. */
+  /** @var Light3D::b
+      @brief Blue, 0 to 255. */
+  /** @var Light3D::range
+      @brief A point light's reach in world units. */
+  /** @var Light3D::shadow_opacity
+      @brief Shadow opacity from 0 to 1. */
+
+  /// @brief Constant motion applied from Update, never from Render.
+  struct Motion3D {
+    /// @brief Translation in metres per second.
+    float velocity_x = 0, velocity_y = 0, velocity_z = 0;
+    /// @brief Local XYZ angular velocity in degrees per second.
+    float angular_x = 0, angular_y = 0, angular_z = 0;
+    /// @brief Apply the motion at all.
+    bool enabled = true;
+  };
+  /** @var Motion3D::velocity_y
+      @brief Translation along y in metres per second. */
+  /** @var Motion3D::velocity_z
+      @brief Translation along z in metres per second. */
+  /** @var Motion3D::angular_y
+      @brief Angular velocity around the local y axis in degrees per second. */
+  /** @var Motion3D::angular_z
+      @brief Angular velocity around the local z axis in degrees per second. */
+
+  /// @brief Animated sprite asset drawn as a billboard in world units; billboard overrides orientation only.
+  struct Sprite3D {
+    /// @brief Project-relative sprite descriptor stem and clip name.
+    char asset[path_field_size] = {}, clip[string_field_size] = {};
+    /// @brief Size in world units, and pivot as a fraction of the size.
+    float width = 1, height = 1, pivot_x = .5f, pivot_y = 0;
+    /// @brief How it turns toward the camera.
+    BillboardMode3D billboard = BillboardMode3D::AxialY;
+    /// @brief Draw at all, mirror horizontally, apply scene lighting.
+    bool visible = true, flip_x = false, lit = false;
+    /// @brief Tint and opacity, 0 to 255.
+    uint32_t r = 255, g = 255, b = 255, opacity = 255;
+    /// @brief How coverage is applied.
+    BillboardBlend3D blend = BillboardBlend3D::Cutout;
+    /// @brief Coverage below which Cutout discards a texel, 0 to 255.
+    uint32_t alpha_cutoff = 128;
+    /// @brief PixelArt samples a bounded footprint instead of the nearest texel.
+    TextureFilter3D filter = TextureFilter3D::Nearest;
+    /// @brief Normalized fraction removed from the original frame's bottom.
+    float clip_bottom = 0;
+  };
+  /** @var Sprite3D::clip
+      @brief Name of the clip to play. */
+  /** @var Sprite3D::height
+      @brief Height in world units. */
+  /** @var Sprite3D::pivot_x
+      @brief Horizontal pivot as a fraction of the width. */
+  /** @var Sprite3D::pivot_y
+      @brief Vertical pivot as a fraction of the height. */
+  /** @var Sprite3D::flip_x
+      @brief Mirror the frame horizontally. */
+  /** @var Sprite3D::lit
+      @brief Apply scene lighting. */
+  /** @var Sprite3D::g
+      @brief Green tint, 0 to 255. */
+  /** @var Sprite3D::b
+      @brief Blue tint, 0 to 255. */
+  /** @var Sprite3D::opacity
+      @brief Opacity, 0 to 255. */
+
+  /// @brief An existing .ui.json layout on a world-space surface; the game owns its actions.
+  struct Ui3D {
+    /// @brief Project-relative .ui.json layout.
+    char asset[path_field_size] = {};
+    /// @brief Size in world units, and pivot as a fraction of the size.
+    float width = 2, height = 1, pivot_x = .5f, pivot_y = .5f;
+    /// @brief How it turns toward the camera.
+    BillboardMode3D billboard = BillboardMode3D::Fixed;
+    /// @brief Draw at all, accept pointer and navigation input, apply scene lighting.
+    bool visible = true, interactive = true, lit = false;
+    /// @brief Opacity, 0 to 255.
+    uint32_t opacity = 255;
+    /// @brief How coverage is applied.
+    BillboardBlend3D blend = BillboardBlend3D::Alpha;
+    /// @brief Coverage below which Cutout discards a texel, 0 to 255.
+    uint32_t alpha_cutoff = 128;
+  };
+  /** @var Ui3D::height
+      @brief Height in world units. */
+  /** @var Ui3D::pivot_x
+      @brief Horizontal pivot as a fraction of the width. */
+  /** @var Ui3D::pivot_y
+      @brief Vertical pivot as a fraction of the height. */
+  /** @var Ui3D::interactive
+      @brief Accept pointer and navigation input. */
+  /** @var Ui3D::lit
+      @brief Apply scene lighting. */
+
+  /// @brief A light resolved to world space, ready for the renderer.
+  struct Light3DValue {
+    /// @brief Directional or point.
+    LightKind3D kind = LightKind3D::Directional;
+    /// @brief World position, and the unit direction a directional light shines along.
+    Vec3D position{}, direction{0, 0, -1};
+    /// @brief Light colour.
+    Color3D color{};
+    /// @brief Brightness multiplier, and a point light's reach in world units.
+    float intensity = 1, range = 10;
+    /// @brief Contribute light at all.
+    bool enabled = true;
+    /// @brief Ground shadow settings.
+    DirectionalShadow3DValue shadows{};
+    /// @brief Scene-wide ambient level from 0 to 2; a directional light's applies to the whole scene.
+    float ambient = default_ambient3d;
+  };
+  /** @var Light3DValue::direction
+      @brief Unit direction a directional light shines along. */
+  /** @var Light3DValue::range
+      @brief A point light's reach in world units. */
+
+  // These helpers allocate nothing and do not depend on a renderer session.
+  // Failure never changes an output value.
+  /// @brief Check a Transform3D for values the renderer cannot use.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_transform3d(const Transform3D &value) noexcept;
+  /// @brief Check a MeshRenderer3D for values the renderer cannot use.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_mesh_renderer3d(const MeshRenderer3D &value) noexcept;
+  /// @brief Check a Camera3D for values the renderer cannot use.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_camera3d(const Camera3D &value) noexcept;
+  /// @brief Check a Light3D for values the renderer cannot use.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_light3d(const Light3D &value) noexcept;
+  /// @brief Check a Motion3D for values the renderer cannot use.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_motion3d(const Motion3D &value) noexcept;
+  /// @brief Check a Sprite3D for values the renderer cannot use.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_sprite3d(const Sprite3D &value) noexcept;
+  /// @brief Check a Ui3D for values the renderer cannot use.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_ui3d(const Ui3D &value) noexcept;
+  /// @brief Scale a quaternion to unit length in place.
+  /// @param x Quaternion x; updated.
+  /// @param y Quaternion y; updated.
+  /// @param z Quaternion z; updated.
+  /// @param w Quaternion w; updated.
+  /// @return false, leaving the values unchanged, for a zero or non-finite quaternion.
+  bool normalize_quaternion3d(float &x, float &y, float &z, float &w) noexcept;
+  /// @brief Convert a component to the renderer's pose value.
+  /// @param source The component.
+  /// @param output Receives the pose with a normalised rotation.
+  /// @return nullptr on success, else the validation message.
+  const char *to_transform3d_value(const Transform3D &source, Transform3DValue &output) noexcept;
+  /// @brief Convert a camera component and its pose to the renderer's camera value.
+  /// @param pose The camera entity's world pose.
+  /// @param source The component.
+  /// @param output Receives the camera.
+  /// @return nullptr on success, else the validation message.
+  const char *to_camera3d_value(const Transform3D &pose, const Camera3D &source, Camera3DValue &output) noexcept;
+  /// @brief Convert a light component and its pose to a world-space light.
+  /// @param pose The light entity's world pose.
+  /// @param source The component.
+  /// @param output Receives the light.
+  /// @return nullptr on success, else the validation message.
+  const char *to_light3d_value(const Transform3D &pose, const Light3D &source, Light3DValue &output) noexcept;
+}

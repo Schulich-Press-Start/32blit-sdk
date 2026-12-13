@@ -1,0 +1,1490 @@
+#include "../../tests/support/allocation_guard.hpp"
+#include "scene_3d.hpp"
+#include "project_assets.hpp"
+#include "three_d_components.hpp"
+#include "physics_3d_components.hpp"
+#include "graphics/surface.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <limits>
+#include <vector>
+
+namespace {
+  [[noreturn]] void fail(const char *expression, int line) {
+    std::fprintf(stderr, "scene_3d_test.cpp:%d: assertion failed: %s\n", line, expression);
+    std::exit(EXIT_FAILURE);
+  }
+#define CHECK(expression) do { if(!(expression)) fail(#expression, __LINE__); } while(false)
+
+  struct Unattached3DTest { float value = 0; };
+  SDK_COMPONENT(Unattached3DTest, value);
+
+  constexpr const char *mesh_json =
+    "{\"version\":1,\"vertices\":[[-1,-1,0,0,0,1,0,1],[1,-1,0,0,0,1,1,1],"
+    "[1,1,0,0,0,1,1,0],[-1,1,0,0,0,1,0,0]],"
+    "\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}";
+  const std::string camera_light =
+    "entity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
+    "entity sun\n Transform3D\n Light3D intensity=1\n";
+  std::string authored(const char *mesh = "assets/quad.mesh.json", const char *material = "assets/red.material.json") {
+    return std::string("scene 1 Test\nentity hero\n Transform3D\n MeshRenderer3D mesh=") + mesh +
+           " material=" + material + "\n Motion3D velocity_x=1 angular_y=90\n" + camera_light;
+  }
+  struct TemporaryProject {
+    std::filesystem::path root;
+    TemporaryProject() {
+      const auto stamp = std::chrono::high_resolution_clock::now().time_since_epoch().count();
+      root = std::filesystem::temp_directory_path() / ("blit-scene3d-" + std::to_string(stamp));
+      CHECK(std::filesystem::create_directory(root));
+      std::filesystem::create_directory(root / "assets");
+      put("assets/quad.mesh.json", mesh_json);
+      put("assets/red.material.json", "{\"version\":1,\"color\":[255,0,0]}");
+      put("assets/green.material.json", "{\"version\":1,\"color\":[0,255,0]}");
+      put("good.scene", authored());
+    }
+    ~TemporaryProject() { std::error_code ignored; std::filesystem::remove_all(root, ignored); }
+    void put(const char *path, const std::string &text) {
+      std::ofstream stream(root / path, std::ios::binary);
+      stream << text;
+      stream.close();
+      CHECK(bool(stream));
+    }
+  };
+  sdk::Scene3DConfig config() {
+    sdk::Scene3DConfig result;
+    result.renderer = {8, 8, 8, 64 * 1024, {0, 0, 0}};
+    result.max_objects = 16;
+    result.max_draws = 8;
+    return result;
+  }
+  struct Runtime {
+    TemporaryProject project;
+    std::shared_ptr<sdk::ProjectAssets> assets;
+    sdk::World world{16};
+    sdk::ComponentPool<sdk::Name> names{world, 16};
+    sdk::ComponentPool<sdk::Transform3D> transforms{world, 16};
+    sdk::ComponentPool<sdk::MeshRenderer3D> meshes{world, 16};
+    sdk::ComponentPool<sdk::Camera3D> cameras{world, 16};
+    sdk::ComponentPool<sdk::Light3D> lights{world, 16};
+    sdk::ComponentPool<sdk::Motion3D> motions{world, 16};
+    sdk::ComponentPool<sdk::Parent3D> parents{world, 16};
+    sdk::ComponentPool<sdk::Sprite3D> sprites{world,16};
+    sdk::ComponentPool<sdk::Ui3D> panels{world,16};
+    sdk::ComponentPool<sdk::RigidBody3D> rigid_bodies{world, 16};
+    sdk::ComponentPool<sdk::Collider3D> colliders{world, 16};
+    sdk::ComponentPool<sdk::Velocity3D> velocities{world, 16};
+    sdk::ComponentPool<sdk::Joint3D> joints{world, 16};
+    sdk::ComponentPool<sdk::Rope3D> ropes{world, 16};
+    sdk::ComponentPool<sdk::BuoyancyZone3D> buoyancy_zones{world, 16};
+    sdk::Scene3D scene;
+    sdk::SceneRuntime scenes;
+    std::vector<std::shared_ptr<const std::string>> sources;
+    sdk::SceneError error;
+    uint32_t time = 1000;
+    uint32_t reads = 0;
+    explicit Runtime(const sdk::Scene3DConfig &configuration = config())
+      : assets(std::make_shared<sdk::ProjectAssets>(project.root)), scene(configuration),
+        scenes(world, {16, 160, 768, 4}, {this, read, finish, prepare, restore}) {}
+    static bool read(void *context, std::string_view path, std::string_view &text) {
+      auto &self = *static_cast<Runtime *>(context);
+      ++self.reads;
+      try {
+        self.sources.push_back(self.assets->text(path));
+        text = *self.sources.back();
+        return true;
+      } catch(const sdk::ProjectAssetError &) { return false; }
+    }
+    static bool prepare(void *context, const sdk::SceneDocument &document, sdk::SceneError &error) {
+      auto &self = *static_cast<Runtime *>(context);
+      return self.scene.prepare(document, self.assets, error);
+    }
+    static bool restore(void *context, const sdk::SceneDocument &snapshot, const sdk::SceneDocument &catalogue, sdk::SceneError &error) {
+      auto &self = *static_cast<Runtime *>(context);
+      return self.scene.prepare(snapshot, self.assets, error, true, &catalogue);
+    }
+    static void finish(void *context, bool success) noexcept {
+      auto &self = *static_cast<Runtime *>(context);
+      self.scene.finish(success, success ? &self.scenes : nullptr);
+      if(success) self.scene.reset_clock(self.time);
+      self.sources.clear();
+    }
+    void open() { CHECK(scenes.load("good.scene", error)); }
+    sdk::Transform3D &hero() { return *world.get<sdk::Transform3D>(world.find("hero")); }
+    uint32_t document_index(sdk::Entity entity) const {
+      for(uint32_t index = 0; index < scenes.object_binding_count(); ++index)
+        if(scenes.object_binding(index).index()==entity.index() && scenes.object_binding(index).generation()==entity.generation()) return index;
+      CHECK(false);
+      return sdk::scene_end;
+    }
+    void step(unsigned count = 1) {
+      for(unsigned index = 0; index < count; ++index) {
+        time += 10;
+        scene.update(time);
+        CHECK(scene.stats().last_update_steps == 1);
+      }
+    }
+  };
+  struct Frame {
+    static constexpr uint16_t guard = 0xa55a;
+    static constexpr size_t guards = 16;
+    size_t pixels;
+    std::vector<uint16_t> storage;
+    blit::Surface surface;
+    Frame() : pixels(size_t(sdk::Renderer3D::render_width()) * sdk::Renderer3D::render_height()),
+              storage(pixels + 2 * guards, guard),
+              surface(reinterpret_cast<uint8_t *>(storage.data() + guards), blit::PixelFormat::RGB565,
+                      blit::Size(sdk::Renderer3D::render_width(), sdk::Renderer3D::render_height())) {}
+    std::vector<uint16_t> capture(sdk::Scene3D &scene, const sdk::Camera3DValue *navigation = nullptr) {
+      sdk::Error3D error;
+      CHECK(scene.render(surface, error, navigation));
+      CHECK(error == sdk::Error3D::None);
+      CHECK(std::all_of(storage.begin(), storage.begin() + guards, [](uint16_t value) { return value == guard; }));
+      CHECK(std::all_of(storage.end() - guards, storage.end(), [](uint16_t value) { return value == guard; }));
+      return {storage.begin() + guards, storage.end() - guards};
+    }
+  };
+  void new_runtime_components_require_prepared_entities() {
+    Runtime runtime;
+    runtime.open();
+    Frame frame;
+    const auto baseline = frame.capture(runtime.scene);
+    const auto extra = runtime.world.create("extra");
+    CHECK(extra);
+    // An unrelated live entity is not new 3D geometry.
+    CHECK(frame.capture(runtime.scene) == baseline);
+    CHECK(runtime.world.add<sdk::Ui3D>(extra));
+    sdk::Error3D error;
+    // A component-only entity must be detected even without Transform3D.
+    CHECK(!runtime.scene.render(frame.surface, error));
+    CHECK(error == sdk::Error3D::InvalidHandle);
+    CHECK(runtime.world.remove<sdk::Ui3D>(extra));
+    CHECK(frame.capture(runtime.scene) == baseline);
+    CHECK(runtime.world.add<sdk::Transform3D>(extra));
+    CHECK(runtime.world.add<sdk::MeshRenderer3D>(extra));
+    // Several component pools may contain the same unprepared entity.
+    CHECK(!runtime.scene.render(frame.surface, error));
+    CHECK(error == sdk::Error3D::InvalidHandle);
+    CHECK(runtime.world.destroy(extra));
+    CHECK(frame.capture(runtime.scene) == baseline);
+  }
+  struct Channels { uint64_t red=0,green=0,blue=0; };
+  Channels channels(const std::vector<uint16_t> &pixels) {
+    Channels result;
+    for(const auto pixel:pixels) {
+      result.red += (pixel&31)*8;
+      result.green += ((pixel>>5)&63)*4;
+      result.blue += ((pixel>>11)&31)*8;
+    }
+    return result;
+  }
+  void same_resources(const sdk::Stats3D &before, const sdk::Stats3D &after) {
+    CHECK(before.meshes == after.meshes);
+    CHECK(before.textures == after.textures);
+    CHECK(before.instances == after.instances);
+    CHECK(before.resource_bytes == after.resource_bytes);
+  }
+  bool near(float actual, float expected, float tolerance = .00002f) {
+    return std::fabs(actual - expected) <= tolerance;
+  }
+  void same_affine(const sdk::Affine3D &actual, const sdk::Affine3D &expected) {
+    for(size_t index = 0; index < actual.m.size(); ++index) CHECK(near(actual.m[index], expected.m[index]));
+  }
+  sdk::PhysicsBodyState3D body_state(Runtime &runtime, sdk::Entity entity) {
+    CHECK(runtime.scene.physics());
+    const auto handle = runtime.scene.physics_body(entity);
+    CHECK(handle);
+    sdk::PhysicsBodyState3D result;
+    sdk::PhysicsError3D error;
+    CHECK(runtime.scene.physics()->body_state(handle, result, error));
+    CHECK(error == sdk::PhysicsError3D::None);
+    return result;
+  }
+  void published_body_matches_simulation(Runtime &runtime, sdk::Entity entity) {
+    const auto body = body_state(runtime, entity);
+    sdk::Affine3D actual;
+    CHECK(runtime.scene.world_transform(runtime.document_index(entity), actual));
+    CHECK(near(actual.m[3], body.pose.position.x));
+    CHECK(near(actual.m[7], body.pose.position.y));
+    CHECK(near(actual.m[11], body.pose.position.z));
+    sdk::Transform3DValue rigid;
+    CHECK(sdk::affine3d_to_trs(actual, rigid));
+    const auto expected = sdk::affine3d({body.pose.position, body.pose.rotation_x, body.pose.rotation_y,
+      body.pose.rotation_z, body.pose.rotation_w, rigid.scale});
+    same_affine(actual, expected);
+    const auto *velocity = runtime.world.get<sdk::Velocity3D>(entity);
+    CHECK(velocity);
+    CHECK(near(velocity->x, body.velocity.x));
+    CHECK(near(velocity->y, body.velocity.y));
+    CHECK(near(velocity->z, body.velocity.z));
+    CHECK(near(velocity->angular_x, body.angular_velocity.x));
+    CHECK(near(velocity->angular_y, body.angular_velocity.y));
+    CHECK(near(velocity->angular_z, body.angular_velocity.z));
+  }
+  const std::string hierarchy_scene =
+    "scene 1 Hierarchy\nentity hero\n Transform3D x=.25 y=.1 scale_x=.5 scale_y=.5 scale_z=.5\n"
+    " Parent3D parent=@branch\n MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+    "entity branch\n Transform3D rotation_z=.3826834324 rotation_w=.9238795325\n Parent3D parent=@root\n"
+    "entity root\n Transform3D x=-.25 scale_x=2\n Parent3D parent=null\n" + camera_light;
+  void hierarchy_preserves_shear_in_queries_and_actual_render() {
+    Runtime runtime;
+    runtime.project.put("hierarchy.scene", hierarchy_scene);
+    CHECK(runtime.scenes.load("hierarchy.scene", runtime.error));
+    const auto hero = runtime.world.find("hero");
+    const auto index = runtime.document_index(hero);
+    const float diagonal = std::sqrt(.5f);
+    // S(2,1,1) * Rz(45) * T(.25,.1,0) * S(.5): columns are not orthogonal.
+    sdk::Affine3D expected;
+    expected.m = {diagonal, -diagonal, 0, -.25f + .3f * diagonal,
+                  .5f * diagonal, .5f * diagonal, 0, .35f * diagonal,
+                  0, 0, .5f, 0};
+    sdk::Affine3D world, parent;
+    CHECK(runtime.scene.world_transform(index, world));
+    same_affine(world, expected);
+    CHECK(std::fabs(world.m[0] * world.m[1] + world.m[4] * world.m[5]) > .3f);
+    CHECK(runtime.scene.parent_transform(index, parent));
+    sdk::Affine3D expected_parent;
+    expected_parent.m = {2 * diagonal, -2 * diagonal, 0, -.25f,
+                        diagonal, diagonal, 0, 0, 0, 0, 1, 0};
+    same_affine(parent, expected_parent);
+    CHECK(runtime.scene.parent_transform(runtime.document_index(runtime.world.find("root")), parent));
+    same_affine(parent, sdk::Affine3D{});
+    Frame frame;
+    const auto baseline = frame.capture(runtime.scene);
+    CHECK(channels(baseline).red > 0);
+    // Check the silhouette against independent world-space geometry, not a baked
+    // mesh's pixel bytes: create_mesh packs each mesh against its own signed16
+    // extent, so mathematically equivalent meshes need not have identical edges.
+    const auto check_silhouette = [](const std::vector<uint16_t> &pixels, double root_x) {
+      const int width = sdk::Renderer3D::render_width();
+      const int height = sdk::Renderer3D::render_height();
+      const double diagonal = std::sqrt(.5);
+      // The authored camera looks down -Z from z=5, with vertical FOV 60 degrees.
+      const double focal = height / (10.0 * std::tan(std::acos(-1.0) / 6.0));
+      struct Point { double x, y; };
+      const Point corners[] = {{-1,-1},{1,-1},{1,1},{-1,1}};
+      Point projected[4];
+      double min_x = width, max_x = 0, min_y = height, max_y = 0;
+      for(unsigned corner = 0; corner < 4; ++corner) {
+        const double world_x = root_x + .3 * diagonal + diagonal * (corners[corner].x - corners[corner].y);
+        const double world_y = .35 * diagonal + .5 * diagonal * (corners[corner].x + corners[corner].y);
+        projected[corner] = {width * .5 + focal * world_x, height * .5 - focal * world_y};
+        min_x = std::min(min_x, projected[corner].x);
+        max_x = std::max(max_x, projected[corner].x);
+        min_y = std::min(min_y, projected[corner].y);
+        max_y = std::max(max_y, projected[corner].y);
+      }
+      struct Edge { double nx, ny, offset; };
+      Edge edges[4];
+      for(unsigned edge = 0; edge < 4; ++edge) {
+        const auto &a = projected[edge];
+        const auto &b = projected[(edge + 1) % 4];
+        const double dx = b.x - a.x, dy = b.y - a.y;
+        const double length = std::hypot(dx, dy);
+        // Clockwise screen-space winding: positive distance is inside.
+        edges[edge] = {dy / length, -dx / length, (a.y * dx - a.x * dy) / length};
+      }
+      // Packing and lookup-table projection errors here are subpixel. Two pixels
+      // allow pixel-center edge ownership and fixed-point raster rounding only;
+      // the interior and exterior still distinguish shear from an orthogonal TRS.
+      constexpr double tolerance = 2.0;
+      double actual_min_x = width, actual_max_x = 0, actual_min_y = height, actual_max_y = 0;
+      unsigned interior_pixels = 0, red_pixels = 0;
+      for(int y = 0; y < height; ++y) for(int x = 0; x < width; ++x) {
+        double distance = std::numeric_limits<double>::infinity();
+        for(const auto &edge : edges)
+          distance = std::min(distance, edge.nx * (x + .5) + edge.ny * (y + .5) + edge.offset);
+        const auto pixel = pixels[size_t(y) * width + x];
+        const bool red = (pixel & 0xf800) != 0;
+        CHECK(pixel == 0 || red);
+        if(distance > tolerance) { CHECK(red); ++interior_pixels; }
+        if(distance < -tolerance) CHECK(pixel == 0);
+        if(red) {
+          ++red_pixels;
+          actual_min_x = std::min(actual_min_x, x + .5);
+          actual_max_x = std::max(actual_max_x, x + .5);
+          actual_min_y = std::min(actual_min_y, y + .5);
+          actual_max_y = std::max(actual_max_y, y + .5);
+        }
+      }
+      CHECK(interior_pixels > 0 && red_pixels > 0);
+      CHECK(std::fabs(actual_min_x - min_x) <= tolerance);
+      CHECK(std::fabs(actual_max_x - max_x) <= tolerance);
+      CHECK(std::fabs(actual_min_y - min_y) <= tolerance);
+      CHECK(std::fabs(actual_max_y - max_y) <= tolerance);
+    };
+    check_silhouette(baseline, -.25);
+    auto *root = runtime.world.get<sdk::Transform3D>(runtime.world.find("root"));
+    CHECK(root);
+    root->x += .4f;
+    CHECK(runtime.scene.world_transform(index, world));
+    CHECK(near(world.m[3], expected.m[3] + .4f));
+    const auto moved = frame.capture(runtime.scene);
+    CHECK(moved != baseline);
+    check_silhouette(moved, -.25 + .4);
+    root->x -= .4f;
+    check_silhouette(frame.capture(runtime.scene), -.25);
+    world.m.fill(123);
+    const auto unchanged = world;
+    CHECK(!runtime.scene.world_transform(sdk::scene_end, world));
+    CHECK(world.m == unchanged.m);
+    CHECK(!runtime.scene.parent_transform(sdk::scene_end, world));
+    CHECK(world.m == unchanged.m);
+  }
+  void invalid_hierarchies_are_transactional_and_runtime_cycles_recover() {
+    Runtime runtime;
+    runtime.project.put("hierarchy.scene", hierarchy_scene);
+    CHECK(runtime.scenes.load("hierarchy.scene", runtime.error));
+    const auto hero = runtime.world.find("hero");
+    const auto root = runtime.world.find("root");
+    const auto index = runtime.document_index(hero);
+    sdk::Affine3D baseline_world;
+    CHECK(runtime.scene.world_transform(index, baseline_world));
+    Frame frame;
+    const auto baseline = frame.capture(runtime.scene);
+    const auto resources = runtime.scene.stats().session;
+    const std::string bad_scenes[] = {
+      "scene 1 Self\nentity bad\n Transform3D\n Parent3D parent=@bad\n",
+      "scene 1 Cycle\nentity a\n Transform3D\n Parent3D parent=@b\n"
+      "entity b\n Transform3D\n Parent3D parent=@a\n",
+      "scene 1 Missing\nentity bad\n Transform3D\n Parent3D parent=@missing\n",
+      "scene 1 NoPose\nentity bad\n Transform3D\n Parent3D parent=@target\nentity target\n"
+    };
+    unsigned source = 0;
+    for(const auto &text : bad_scenes) {
+      const auto path = "bad-hierarchy-" + std::to_string(source++) + ".scene";
+      runtime.project.put(path.c_str(), text + camera_light);
+      CHECK(!runtime.scenes.load(path.c_str(), runtime.error));
+      CHECK(runtime.world.alive(hero));
+      same_resources(resources, runtime.scene.stats().session);
+      sdk::Affine3D actual;
+      CHECK(runtime.scene.world_transform(index, actual));
+      same_affine(actual, baseline_world);
+      CHECK(frame.capture(runtime.scene) == baseline);
+    }
+    auto *root_parent = runtime.world.get<sdk::Parent3D>(root);
+    CHECK(root_parent);
+    // Live world cycle, not merely a parse error.
+    root_parent->parent = hero;
+    sdk::Affine3D output;
+    output.m.fill(321);
+    const auto unchanged = output;
+    CHECK(!runtime.scene.world_transform(index, output));
+    CHECK(output.m == unchanged.m);
+    CHECK(!runtime.scene.parent_transform(index, output));
+    CHECK(output.m == unchanged.m);
+    sdk::Error3D render_error;
+    CHECK(!runtime.scene.render(frame.surface, render_error));
+    CHECK(render_error == sdk::Error3D::InvalidTransform);
+    root_parent->parent = {};
+    CHECK(frame.capture(runtime.scene) == baseline);
+    const auto stale = runtime.world.create("stale");
+    CHECK(stale);
+    CHECK(runtime.world.destroy(stale));
+    root_parent->parent = stale;
+    CHECK(!runtime.scene.world_transform(index, output));
+    CHECK(output.m == unchanged.m);
+    root_parent->parent = {};
+    CHECK(frame.capture(runtime.scene) == baseline);
+    // Existing child's parent disappears.
+    CHECK(runtime.world.destroy(root));
+    CHECK(!runtime.scene.world_transform(index, output));
+    CHECK(output.m == unchanged.m);
+    CHECK(!runtime.scene.render(frame.surface, render_error));
+    CHECK(render_error == sdk::Error3D::InvalidTransform);
+  }
+  const std::string falling_scene =
+    "scene 1 Falling\nentity hero\n Transform3D y=3\n"
+    " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+    " RigidBody3D restitution=0 linear_damping=0 angular_damping=0\n Collider3D shape=1 radius=.5\n Velocity3D\n"
+    "entity floor\n Transform3D y=-.5\n RigidBody3D mode=0 restitution=0\n"
+    " Collider3D size_x=20 size_y=1 size_z=20\n"
+    "entity camera\n Transform3D y=1.5 z=8\n Camera3D far_plane=20\n"
+    "entity sun\n Transform3D\n Light3D intensity=1\n";
+  void physics_falls_rests_and_publishes_without_render_advancing() {
+    Runtime runtime;
+    runtime.project.put("fall.scene", falling_scene);
+    CHECK(runtime.scenes.load("fall.scene", runtime.error));
+    const auto hero = runtime.world.find("hero");
+    const auto floor = runtime.world.find("floor");
+    Frame frame;
+    const auto baseline = frame.capture(runtime.scene);
+    CHECK(channels(baseline).red > 0);
+    runtime.scene.update(runtime.time);
+    CHECK(runtime.hero().y == 3);
+    runtime.step(20);
+    CHECK(runtime.hero().y < 2.9f);
+    CHECK(runtime.world.get<sdk::Velocity3D>(hero)->y < -1);
+    published_body_matches_simulation(runtime, hero);
+    CHECK(frame.capture(runtime.scene) != baseline);
+    runtime.step(600);
+    CHECK(near(runtime.hero().y, .5f, .08f));
+    CHECK(std::fabs(runtime.world.get<sdk::Velocity3D>(hero)->y) < .15f);
+    published_body_matches_simulation(runtime, hero);
+    CHECK(near(body_state(runtime, floor).pose.position.y, -.5f));
+    const auto resting_pose = runtime.hero();
+    const auto resting_velocity = *runtime.world.get<sdk::Velocity3D>(hero);
+    const auto resting_frame = frame.capture(runtime.scene);
+    for(unsigned index = 0; index < 5; ++index) {
+      CHECK(frame.capture(runtime.scene) == resting_frame);
+      runtime.scene.update(runtime.time);
+      CHECK(runtime.hero().y == resting_pose.y);
+      CHECK(runtime.world.get<sdk::Velocity3D>(hero)->y == resting_velocity.y);
+    }
+  }
+  const std::string impulse_scene =
+    "scene 1 Impulses\nentity hero\n Transform3D x=.25\n Parent3D parent=@root\n"
+    " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+    " RigidBody3D mass=2 linear_damping=0 angular_damping=0 can_sleep=false\n Collider3D\n Velocity3D x=1\n"
+    "entity root\n Transform3D x=1 y=2 rotation_z=.7071067812 rotation_w=.7071067812"
+    " scale_x=2 scale_y=2 scale_z=2\n" + camera_light;
+  void physics_impulses_publish_local_poses_and_velocity() {
+    auto configuration = config();
+    configuration.physics.gravity = {};
+    Runtime runtime(configuration);
+    runtime.project.put("impulse.scene", impulse_scene);
+    CHECK(runtime.scenes.load("impulse.scene", runtime.error));
+    const auto hero = runtime.world.find("hero");
+    const auto handle = runtime.scene.physics_body(hero);
+    CHECK(handle);
+    CHECK(!runtime.scene.physics_body(runtime.world.find("camera")));
+    runtime.step();
+    CHECK(near(body_state(runtime, hero).pose.position.x, 1.01f));
+    CHECK(near(runtime.hero().x, .25f));
+    CHECK(near(runtime.hero().y, -.005f));
+    published_body_matches_simulation(runtime, hero);
+    sdk::PhysicsError3D error;
+    CHECK(runtime.scene.physics()->apply_impulse(handle, {2,0,0}, error));
+    CHECK(error == sdk::PhysicsError3D::None);
+    CHECK(near(body_state(runtime, hero).velocity.x, 2));
+    CHECK(near(runtime.world.get<sdk::Velocity3D>(hero)->x, 1));
+    CHECK(runtime.scene.physics()->apply_angular_impulse(handle, {0,0,.1f}, error));
+    CHECK(error == sdk::PhysicsError3D::None);
+    const auto before = runtime.hero();
+    Frame frame;
+    frame.capture(runtime.scene);
+    CHECK(runtime.hero().y == before.y);
+    CHECK(runtime.hero().rotation_z == before.rotation_z);
+    runtime.step();
+    CHECK(near(body_state(runtime, hero).pose.position.x, 1.03f));
+    CHECK(near(runtime.hero().y, -.015f));
+    CHECK(std::fabs(runtime.hero().rotation_z - before.rotation_z) > .00001f);
+    CHECK(runtime.world.get<sdk::Velocity3D>(hero)->angular_z > .01f);
+    published_body_matches_simulation(runtime, hero);
+    runtime.world.get<sdk::Velocity3D>(hero)->x = -1;
+    runtime.step();
+    CHECK(near(body_state(runtime, hero).velocity.x, -1));
+    CHECK(near(body_state(runtime, hero).pose.position.x, 1.02f));
+    published_body_matches_simulation(runtime, hero);
+  }
+  void kinematic_motion_reaches_physics_targets_in_parent_space() {
+    Runtime runtime;
+    runtime.project.put("kinematic.scene",
+      "scene 1 Kinematic\nentity hero\n Transform3D x=.5\n Parent3D parent=@root\n"
+      " RigidBody3D mode=2\n Collider3D\n Velocity3D\n Motion3D velocity_x=1 angular_z=90\n"
+      "entity root\n Transform3D x=-1 y=1 rotation_z=.7071067812 rotation_w=.7071067812"
+      " scale_x=2 scale_y=2 scale_z=2\n" + camera_light);
+    CHECK(runtime.scenes.load("kinematic.scene", runtime.error));
+    const auto hero = runtime.world.find("hero");
+    runtime.step(10);
+    CHECK(near(runtime.hero().x, .6f));
+    CHECK(near(runtime.hero().y, 0));
+    CHECK(near(runtime.hero().rotation_z, std::sin(9.f * 3.14159265358979323846f / 360)));
+    const auto moving = body_state(runtime, hero);
+    CHECK(near(moving.pose.position.x, -1));
+    CHECK(near(moving.pose.position.y, 2.2f));
+    CHECK(near(moving.velocity.x, 0, .001f));
+    CHECK(near(moving.velocity.y, 2, .003f));
+    published_body_matches_simulation(runtime, hero);
+    auto *rigid_body = runtime.world.get<sdk::RigidBody3D>(hero);
+    CHECK(rigid_body);
+    // A live edit must not let Motion3D move a dynamic collider.
+    rigid_body->mode = sdk::PhysicsMode3D::Dynamic;
+    runtime.time += 10;
+    runtime.scene.update(runtime.time);
+    CHECK(runtime.scene.stats().last_update_steps == 0);
+    CHECK(near(runtime.hero().x, .6f));
+    CHECK(near(body_state(runtime, hero).pose.position.y, moving.pose.position.y));
+    CHECK(near(body_state(runtime, hero).velocity.y, moving.velocity.y));
+    rigid_body->mode = sdk::PhysicsMode3D::Kinematic;
+    runtime.world.get<sdk::Motion3D>(hero)->enabled = false;
+    runtime.step(10);
+    CHECK(near(runtime.hero().x, .6f));
+    CHECK(near(body_state(runtime, hero).pose.position.y, 2.2f));
+    CHECK(near(body_state(runtime, hero).velocity.y, 0, .003f));
+  }
+  void kinematic_snapshot_restores_published_velocity() {
+    Runtime runtime;
+    runtime.project.put("kinematic-snapshot.scene", "scene 1 KinematicSnapshot\nentity hero\n Transform3D\n"
+      " RigidBody3D mode=2\n Collider3D\n Velocity3D\n Motion3D velocity_x=1\n" + camera_light);
+    CHECK(runtime.scenes.load("kinematic-snapshot.scene", runtime.error));
+    runtime.step(10);
+    const float saved_x=runtime.hero().x;
+    CHECK(near(runtime.world.get<sdk::Velocity3D>(runtime.world.find("hero"))->x,1));
+    char snapshot[16384];const int length=runtime.scenes.save(snapshot,sizeof(snapshot));
+    CHECK(length>0);
+    runtime.step(10);
+    CHECK(runtime.hero().x>saved_x+.09f);
+    CHECK(runtime.scenes.restore({snapshot,size_t(length)},runtime.error));
+    CHECK(near(runtime.hero().x,saved_x));
+    CHECK(near(runtime.world.get<sdk::Velocity3D>(runtime.world.find("hero"))->x,1));
+    runtime.step();
+    CHECK(near(runtime.hero().x,saved_x+.01f));
+    CHECK(near(body_state(runtime,runtime.world.find("hero")).velocity.x,1,.003f));
+  }
+  void invalid_physics_loads_preserve_active_simulation_and_pending_force() {
+    auto configuration = config();
+    configuration.physics.gravity = {};
+    Runtime runtime(configuration);
+    runtime.project.put("impulse.scene", impulse_scene);
+    CHECK(runtime.scenes.load("impulse.scene", runtime.error));
+    const auto hero = runtime.world.find("hero");
+    runtime.step(3);
+    auto *physics = runtime.scene.physics();
+    const auto handle = runtime.scene.physics_body(hero);
+    sdk::PhysicsError3D error;
+    CHECK(physics->apply_impulse(handle, {2,0,0}, error));
+    CHECK(error == sdk::PhysicsError3D::None);
+    CHECK(physics->apply_force(handle, {100,0,0}, error));
+    CHECK(error == sdk::PhysicsError3D::None);
+    const auto state = body_state(runtime, hero);
+    const auto pose = runtime.hero();
+    const auto velocity = *runtime.world.get<sdk::Velocity3D>(hero);
+    const auto resources = runtime.scene.stats().session;
+    Frame frame;
+    const auto baseline = frame.capture(runtime.scene);
+    const std::string bad_scenes[] = {
+      "scene 1 Nonuniform\nentity bad\n Transform3D\n Parent3D parent=@root\n RigidBody3D\n Collider3D\n"
+      "entity root\n Transform3D scale_x=2\n",
+      "scene 1 Sheared\nentity bad\n Transform3D\n Parent3D parent=@branch\n RigidBody3D\n Collider3D\n"
+      "entity branch\n Transform3D rotation_z=.3826834324 rotation_w=.9238795325\n Parent3D parent=@root\n"
+      "entity root\n Transform3D scale_x=2\n",
+      "scene 1 DynamicMotion\nentity bad\n Transform3D\n RigidBody3D\n Collider3D\n Motion3D velocity_x=1\n",
+      "scene 1 StaticMotion\nentity bad\n Transform3D\n Collider3D\n Motion3D velocity_x=1\n",
+      "scene 1 KinematicVelocity\nentity bad\n Transform3D\n RigidBody3D mode=2\n Collider3D\n Velocity3D x=1\n",
+      "scene 1 InvalidCollider\nentity bad\n Transform3D\n RigidBody3D\n Collider3D radius=-1\n",
+      "scene 1 NonBodyJoint\nentity a\n Transform3D\n RigidBody3D\n Collider3D\n"
+      "entity b\n Transform3D x=2\nentity joint\n Joint3D a=@a b=@b\n"
+    };
+    unsigned source = 0;
+    for(const auto &text : bad_scenes) {
+      const auto path = "bad-physics-" + std::to_string(source++) + ".scene";
+      runtime.project.put(path.c_str(), text + camera_light);
+      CHECK(!runtime.scenes.load(path.c_str(), runtime.error));
+      CHECK(runtime.world.alive(hero));
+      CHECK(runtime.scene.physics() == physics);
+      const auto current_handle = runtime.scene.physics_body(hero);
+      CHECK(current_handle.value.owner == handle.value.owner);
+      CHECK(current_handle.value.slot == handle.value.slot);
+      CHECK(current_handle.value.generation == handle.value.generation);
+      CHECK(runtime.hero().x == pose.x && runtime.hero().y == pose.y);
+      CHECK(runtime.world.get<sdk::Velocity3D>(hero)->x == velocity.x);
+      const auto current = body_state(runtime, hero);
+      CHECK(current.pose.position.x == state.pose.position.x);
+      CHECK(current.velocity.x == state.velocity.x);
+      same_resources(resources, runtime.scene.stats().session);
+      CHECK(frame.capture(runtime.scene) == baseline);
+    }
+    runtime.step();
+    // The active impulse and queued force survive every failed prepare/finish.
+    CHECK(near(body_state(runtime, hero).velocity.x, 2.5f, .002f));
+    CHECK(body_state(runtime, hero).pose.position.x > state.pose.position.x + .02f);
+    published_body_matches_simulation(runtime, hero);
+  }
+  void physics_reset_restore_reload_rebinds_and_discards_old_world() {
+    Runtime runtime;
+    runtime.project.put("fall.scene", falling_scene);
+    CHECK(runtime.scenes.load("fall.scene", runtime.error));
+    Frame frame;
+    const auto initial_frame = frame.capture(runtime.scene);
+    auto hero = runtime.world.find("hero");
+    runtime.step(20);
+    const float previous_y = runtime.hero().y;
+    runtime.time += 5000;
+    runtime.scene.reset_clock(runtime.time);
+    runtime.scene.update(runtime.time);
+    CHECK(runtime.hero().y == previous_y);
+    runtime.step();
+    CHECK(runtime.hero().y < previous_y);
+    const auto saved_pose = runtime.hero();
+    const auto saved_velocity = *runtime.world.get<sdk::Velocity3D>(hero);
+    const auto saved_frame = frame.capture(runtime.scene);
+    const auto old_handle = runtime.scene.physics_body(hero);
+    char snapshot[16384];
+    const auto length = runtime.scenes.save(snapshot, sizeof(snapshot));
+    CHECK(length > 0);
+    runtime.step(10);
+    CHECK(runtime.hero().y < saved_pose.y);
+    CHECK(runtime.scenes.restore({snapshot, size_t(length)}, runtime.error));
+    CHECK(!runtime.world.alive(hero));
+    CHECK(!runtime.scene.physics_body(hero));
+    hero = runtime.world.find("hero");
+    CHECK(near(runtime.hero().y, saved_pose.y));
+    CHECK(near(runtime.world.get<sdk::Velocity3D>(hero)->y, saved_velocity.y));
+    published_body_matches_simulation(runtime, hero);
+    CHECK(frame.capture(runtime.scene) == saved_frame);
+    sdk::PhysicsBodyState3D output;
+    output.pose.position.y = 123;
+    sdk::PhysicsError3D error;
+    CHECK(!runtime.scene.physics()->body_state(old_handle, output, error));
+    CHECK(error == sdk::PhysicsError3D::InvalidHandle);
+    CHECK(output.pose.position.y == 123);
+    runtime.scene.update(runtime.time);
+    CHECK(near(runtime.hero().y, saved_pose.y));
+    runtime.step();
+    CHECK(runtime.hero().y < saved_pose.y);
+    const auto restored_handle = runtime.scene.physics_body(hero);
+    const auto restored_entity = hero;
+    CHECK(runtime.scenes.load("fall.scene", runtime.error));
+    CHECK(!runtime.world.alive(restored_entity));
+    CHECK(!runtime.scene.physics_body(restored_entity));
+    hero = runtime.world.find("hero");
+    CHECK(runtime.hero().y == 3);
+    CHECK(runtime.world.get<sdk::Velocity3D>(hero)->y == 0);
+    CHECK(!runtime.scene.physics()->body_state(restored_handle, output, error));
+    CHECK(error == sdk::PhysicsError3D::InvalidHandle);
+    CHECK(frame.capture(runtime.scene) == initial_frame);
+    runtime.scene.update(runtime.time);
+    CHECK(runtime.hero().y == 3);
+    runtime.step();
+    CHECK(runtime.hero().y < 3);
+    published_body_matches_simulation(runtime, hero);
+    runtime.project.put("empty-physics.scene", "scene 1 Empty\nentity empty\n");
+    CHECK(runtime.scenes.load("empty-physics.scene", runtime.error));
+    CHECK(!runtime.world.alive(hero));
+    CHECK(!runtime.scene.physics());
+    CHECK(!runtime.scene.physics_body(hero));
+    const auto cleared = frame.capture(runtime.scene);
+    CHECK(std::all_of(cleared.begin(), cleared.end(), [](uint16_t pixel) { return pixel == 0; }));
+  }
+  void authored_joints_hold_retarget_and_release_published_bodies() {
+    Runtime runtime;
+    runtime.project.put("joint.scene",
+      "scene 1 Joint\nentity anchor\n Transform3D y=3\n RigidBody3D mode=0 trigger=true\n Collider3D\n"
+      "entity hero\n Transform3D y=1\n RigidBody3D trigger=true linear_damping=0 angular_damping=0 can_sleep=false\n"
+      " Collider3D\n Velocity3D\nentity tether\n Joint3D a=@anchor b=@hero rest_length=2\n" + camera_light);
+    CHECK(runtime.scenes.load("joint.scene", runtime.error));
+    const auto hero = runtime.world.find("hero");
+    runtime.step(150);
+    CHECK(near(runtime.hero().y, 1, .08f));
+    CHECK(near(body_state(runtime, runtime.world.find("anchor")).pose.position.y, 3));
+    published_body_matches_simulation(runtime, hero);
+    auto *joint = runtime.world.get<sdk::Joint3D>(runtime.world.find("tether"));
+    CHECK(joint);
+    joint->kind = sdk::PhysicsJointKind3D::Point;
+    joint->anchor_a_y = -1;
+    runtime.step(150);
+    CHECK(near(runtime.hero().y, 2, .08f));
+    published_body_matches_simulation(runtime, hero);
+    const float held_y = runtime.hero().y;
+    joint->enabled = false;
+    runtime.step(20);
+    CHECK(runtime.hero().y < held_y - .1f);
+    CHECK(runtime.world.get<sdk::Velocity3D>(hero)->y < -1);
+    published_body_matches_simulation(runtime, hero);
+  }
+  void authored_rope_renders_and_simulation_moves_its_segments() {
+    Runtime runtime;
+    runtime.project.put("rope.scene",
+      "scene 1 Rope\nentity cord\n Transform3D y=1\n"
+      " Rope3D start_x=-1 start_y=1 end_x=1 end_y=1 segments=6 fixed_end=false radius=.08\n" + camera_light);
+    CHECK(runtime.scenes.load("rope.scene", runtime.error));
+    Frame frame;
+    const auto straight = frame.capture(runtime.scene);
+    const auto tint = channels(straight);
+    CHECK(tint.red + tint.green + tint.blue > 0);
+    runtime.step(60);
+    const auto falling = frame.capture(runtime.scene);
+    CHECK(falling != straight);
+    const auto falling_tint = channels(falling);
+    CHECK(falling_tint.red + falling_tint.green + falling_tint.blue > 0);
+    for(unsigned index = 0; index < 5; ++index) CHECK(frame.capture(runtime.scene) == falling);
+    auto *transform = runtime.world.get<sdk::Transform3D>(runtime.world.find("cord"));
+    CHECK(transform);
+    // Fixed endpoint follows local-to-world authoring pose on Update.
+    transform->x = .75f;
+    runtime.step();
+    CHECK(frame.capture(runtime.scene) != falling);
+  }
+  void rollback_preserves_world_and_actual_render() {
+    Runtime runtime;
+    runtime.open();
+    Frame frame;
+    const auto baseline = frame.capture(runtime.scene);
+    const auto tint = channels(baseline);
+    CHECK(tint.red > tint.green && tint.red > tint.blue);
+    const auto hero = runtime.world.find("hero");
+    const auto resources = runtime.scene.stats().session;
+    runtime.project.put("missing.scene", authored("assets/missing.mesh.json"));
+    runtime.project.put("assets/broken.mesh.json", "{\"version\":1,\"vertices\":[]}");
+    runtime.project.put("malformed.scene", authored("assets/broken.mesh.json"));
+    runtime.project.put("preflight.scene", authored() + "entity unavailable\n Unattached3DTest value=1\n");
+    runtime.project.put("invalid.scene", "scene 1 Bad\nentity bad\n Transform3D rotation_w=0\n" + camera_light);
+    for(const auto *path : {"missing.scene", "malformed.scene", "preflight.scene", "invalid.scene"}) {
+      CHECK(!runtime.scenes.load(path, runtime.error));
+      CHECK(runtime.world.alive(hero));
+      CHECK(runtime.hero().x == 0);
+      same_resources(resources, runtime.scene.stats().session);
+      CHECK(frame.capture(runtime.scene) == baseline);
+    }
+    const auto read_count = runtime.reads;
+    for(int i = 0; i < 20; ++i) CHECK(frame.capture(runtime.scene) == baseline);
+    CHECK(runtime.reads == read_count);
+    same_resources(resources, runtime.scene.stats().session);
+  }
+  void combined_capacity_failure_releases_staged_instances() {
+    auto bounded = config();
+    // Active one + only one staging slot.
+    bounded.renderer.max_instances = 2;
+    Runtime runtime(bounded);
+    runtime.open();
+    Frame frame;
+    const auto baseline = frame.capture(runtime.scene);
+    const auto resources = runtime.scene.stats().session;
+    const auto hero = runtime.world.find("hero");
+    runtime.project.put("full.scene", authored() +
+      "entity extra\n Transform3D x=2\n MeshRenderer3D mesh=assets/quad.mesh.json\n");
+    CHECK(!runtime.scenes.load("full.scene", runtime.error));
+    CHECK(runtime.world.alive(hero));
+    same_resources(resources, runtime.scene.stats().session);
+    CHECK(frame.capture(runtime.scene) == baseline);
+  }
+  void resource_budget_failure_preserves_published_resources() {
+    auto bounded = config();
+    bounded.renderer.resource_budget_bytes = 4096;
+    Runtime runtime(bounded);
+    runtime.open();
+    Frame frame;
+    const auto baseline = frame.capture(runtime.scene);
+    const auto resources = runtime.scene.stats().session;
+    const auto hero = runtime.world.find("hero");
+    std::string geometry = "{\"version\":1,\"vertices\":[";
+    std::string indices;
+    for(int triangle = 0; triangle < 1000; ++triangle) {
+      if(triangle) { geometry += ','; indices += ','; }
+      const auto x = std::to_string(triangle % 100);
+      const auto y = std::to_string(triangle / 100);
+      const auto right = std::to_string(triangle % 100 + 1);
+      const auto top = std::to_string(triangle / 100 + 1);
+      geometry += '[' + x + ',' + y + ",0,0,0,1,0,0],[" + right + ',' + y +
+                  ",0,0,0,1,1,0],[" + x + ',' + top + ",0,0,0,1,0,1]";
+      indices += std::to_string(triangle * 3) + ',' + std::to_string(triangle * 3 + 1) + ',' + std::to_string(triangle * 3 + 2);
+    }
+    geometry += "],\"primitives\":[{\"indices\":[" + indices + "]}]}";
+    runtime.project.put("assets/large.mesh.json", geometry);
+    runtime.project.put("budget.scene", authored("assets/large.mesh.json"));
+    CHECK(!runtime.scenes.load("budget.scene", runtime.error));
+    CHECK(runtime.world.alive(hero));
+    same_resources(resources, runtime.scene.stats().session);
+    CHECK(frame.capture(runtime.scene) == baseline);
+  }
+  void shared_views_render_only_their_instances_and_retire_owners() {
+    // Even before a renderer session exists, a successful empty render writes pixels.
+    sdk::Scene3D unprepared(config());
+    Frame initial;
+    initial.surface.clip = blit::Rect(1,1,1,1);
+    const auto clear = initial.capture(unprepared);
+    CHECK(std::all_of(clear.begin(), clear.end(), [](uint16_t pixel) { return pixel == 0; }));
+    CHECK(initial.surface.clip == blit::Rect(1,1,1,1));
+    Runtime runtime;
+    runtime.open();
+    Frame frame;
+    const auto baseline = frame.capture(runtime.scene);
+    const auto before = runtime.scene.stats().session;
+    {
+      sdk::Scene3D view(runtime.scene.session());
+      sdk::SceneDocument document({16, 160, 768, 4});
+      CHECK(sdk::read_scene(document, authored("assets/quad.mesh.json", "assets/green.material.json"), "asset.scene", {}, runtime.error));
+      CHECK(view.prepare(document, runtime.assets, runtime.error, false));
+      view.finish(true);
+      CHECK(runtime.scene.stats().session.meshes == 1);
+      CHECK(runtime.scene.stats().session.instances == 2);
+      sdk::Camera3DValue navigation;
+      navigation.position = {0, 0, 5}; navigation.target = {0, 0, 0};
+      const auto green = frame.capture(view, &navigation);
+      CHECK(green != baseline);
+      const auto tint = channels(green);
+      CHECK(tint.green > tint.red && tint.green > tint.blue);
+      CHECK(frame.capture(runtime.scene) == baseline);
+      sdk::Scene3D empty(runtime.scene.session());
+      sdk::SceneDocument empty_document({16, 160, 768, 4});
+      CHECK(sdk::read_scene(empty_document, "scene 1 Empty\nentity empty\n", "empty.scene", {}, runtime.error));
+      CHECK(empty.prepare(empty_document, runtime.assets, runtime.error, false));
+      empty.finish(true);
+      const auto empty_pixels = frame.capture(empty);
+      CHECK(std::all_of(empty_pixels.begin(), empty_pixels.end(), [](uint16_t pixel) { return pixel == 0; }));
+      // Clearing one selected view cannot discard another view's retained instances.
+      CHECK(frame.capture(runtime.scene) == baseline);
+      CHECK(frame.capture(view, &navigation) == green);
+    }
+    same_resources(before, runtime.scene.stats().session);
+    runtime.project.put("empty.scene", "scene 1 Empty\nentity empty\n");
+    CHECK(runtime.scenes.load("empty.scene", runtime.error));
+    CHECK(!runtime.scene.has_geometry());
+    CHECK(runtime.scene.stats().session.meshes == 0);
+    CHECK(runtime.scene.stats().session.instances == 0);
+    const auto empty_pixels = frame.capture(runtime.scene);
+    CHECK(std::all_of(empty_pixels.begin(), empty_pixels.end(), [](uint16_t pixel) { return pixel == 0; }));
+  }
+  void same_source_snapshot_stages_effective_asset_paths_and_rebinds() {
+    Runtime runtime;
+    runtime.open();
+    Frame frame;
+    const auto red = frame.capture(runtime.scene);
+    const auto old_hero = runtime.world.find("hero");
+    auto *mesh = runtime.world.get<sdk::MeshRenderer3D>(old_hero);
+    std::strcpy(mesh->material, "assets/green.material.json");
+    runtime.hero().x = .25f;
+    char snapshot[8192];
+    const auto length = runtime.scenes.save(snapshot, sizeof(snapshot));
+    CHECK(length > 0);
+    // Non-aligned endpoint: reset discards old partial-step debt.
+    runtime.time = 2007;
+    CHECK(runtime.scenes.restore({snapshot, size_t(length)}, runtime.error));
+    CHECK(!runtime.world.alive(old_hero));
+    CHECK(runtime.hero().x == .25f);
+    CHECK(runtime.scenes.object_binding_count() == 3);
+    CHECK(runtime.world.alive(runtime.scenes.object_binding(0)));
+    CHECK(frame.capture(runtime.scene) != red);
+    CHECK(runtime.scene.stats().session.instances == 1);
+    CHECK(runtime.scene.stats().session.meshes == 1);
+    // Paused redraw/Update has no elapsed simulation time.
+    runtime.scene.update(runtime.time);
+    CHECK(runtime.hero().x == .25f);
+    // First Step after restore uses the endpoint clock.
+    runtime.scene.update(runtime.time + 10);
+    CHECK(runtime.scene.stats().last_update_steps == 1);
+    CHECK(std::fabs(runtime.hero().x - .26f) < .00001f);
+    const auto live = runtime.world.find("hero");
+    const auto green = frame.capture(runtime.scene);
+    std::string broken(snapshot, size_t(length));
+    const auto material = broken.find("assets/green.material.json");
+    CHECK(material != std::string::npos);
+    broken.replace(material, std::strlen("assets/green.material.json"), "assets/missing.material.json");
+    CHECK(!runtime.scenes.restore(broken, runtime.error));
+    CHECK(runtime.world.alive(live));
+    CHECK(frame.capture(runtime.scene) == green);
+  }
+  void restore_validates_prefabs_without_drawing_authored_placements() {
+    Runtime runtime;
+    runtime.open();
+    Frame frame;
+    const auto baseline = frame.capture(runtime.scene);
+    const auto hero = runtime.world.find("hero");
+    char saved[8192];
+    const int length = runtime.scenes.save(saved, sizeof(saved));
+    CHECK(length > 0);
+    std::string snapshot(saved, size_t(length));
+    const auto source = snapshot.find("good.scene");
+    CHECK(source != std::string::npos);
+    snapshot.replace(source, std::strlen("good.scene"), "other.scene");
+    runtime.project.put("other.scene", "scene 1 Other\nprefab extra\n Transform3D\n"
+      " MeshRenderer3D mesh=assets/missing.mesh.json\nentity hero\n Transform3D x=3\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json\n" + camera_light);
+    CHECK(!runtime.scenes.restore(snapshot, runtime.error));
+    CHECK(runtime.world.alive(hero));
+    CHECK(frame.capture(runtime.scene) == baseline);
+    runtime.project.put("other.scene", "scene 1 Other\nprefab extra\n Transform3D\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json\nentity hero\n Transform3D x=3\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json\n" + camera_light);
+    CHECK(runtime.scenes.restore(snapshot, runtime.error));
+    CHECK(!runtime.world.alive(hero));
+    CHECK(runtime.hero().x == 0);
+    CHECK(frame.capture(runtime.scene) == baseline);
+    CHECK(runtime.scene.stats().session.instances == 1);
+    CHECK(runtime.scene.stats().session.meshes == 1);
+  }
+  void stationary_updates_observe_live_edits_and_reject_invalid_values() {
+    for(bool with_motion : {false,true}) {
+      Runtime runtime;
+      runtime.project.put("stationary.scene",std::string("scene 1 Stationary\nentity hero\n Transform3D x=.5\n Parent3D parent=@root\n") +
+        (with_motion ? " Motion3D enabled=false velocity_x=2\n" : "") +
+        "entity root\n Transform3D x=1\nentity other\n Transform3D x=-2\n" + camera_light);
+      CHECK(runtime.scenes.load("stationary.scene",runtime.error));
+      const auto hero=runtime.world.find("hero"),root=runtime.world.find("root"),other=runtime.world.find("other");
+      auto *parent=runtime.world.get<sdk::Parent3D>(hero);
+      auto *motion=runtime.world.get<sdk::Motion3D>(hero);
+      runtime.step(3);
+      CHECK(runtime.hero().x==.5f);
+      runtime.hero().x=1;
+      runtime.world.get<sdk::Transform3D>(root)->x=2;
+      parent->parent=other;
+      runtime.step();
+      sdk::Affine3D pose;
+      CHECK(runtime.scene.world_transform(runtime.document_index(hero),pose));
+      CHECK(near(pose.m[3],-1));
+      // Stationary/disabled motion must not disable validation between updates.
+      parent->parent=hero;
+      runtime.time+=10;runtime.scene.update(runtime.time);
+      CHECK(runtime.scene.stats().last_update_steps==0);
+      parent->parent=root;
+      runtime.hero().scale_x=0;
+      runtime.time+=10;runtime.scene.update(runtime.time);
+      CHECK(runtime.scene.stats().last_update_steps==0);
+      // An invalid edit is never cached as trusted: it keeps failing until corrected.
+      runtime.time+=10;runtime.scene.update(runtime.time);
+      CHECK(runtime.scene.stats().last_update_steps==0);
+      runtime.hero().scale_x=1;
+      if(motion) {
+        motion->velocity_x=std::numeric_limits<float>::quiet_NaN();
+        runtime.time+=10;runtime.scene.update(runtime.time);
+        CHECK(runtime.scene.stats().last_update_steps==0);
+        CHECK(runtime.hero().x==1);
+        motion->velocity_x=0;motion->enabled=true;
+        runtime.time+=30;runtime.scene.update(runtime.time);
+        CHECK(runtime.scene.stats().last_update_steps==3);
+        CHECK(runtime.hero().x==1);
+        motion->velocity_x=2;
+      }
+      runtime.time+=30;runtime.scene.update(runtime.time);
+      CHECK(runtime.scene.stats().last_update_steps==3);
+      CHECK(near(runtime.hero().x,with_motion?1.06f:1.f));
+      CHECK(runtime.scene.world_transform(runtime.document_index(hero),pose));
+      CHECK(near(pose.m[3],with_motion?3.06f:3.f));
+      const auto before_rewind=runtime.hero();
+      runtime.time-=20;runtime.scene.update(runtime.time);
+      CHECK(runtime.scene.stats().last_update_steps==0);
+      CHECK(runtime.hero().x==before_rewind.x);
+      runtime.step();
+      CHECK(near(runtime.hero().x,before_rewind.x+(with_motion?.02f:0.f)));
+    }
+  }
+  void stationary_physics_updates_observe_live_targets_and_geometry() {
+    Runtime runtime;
+    runtime.project.put("stationary-physics.scene","scene 1 StationaryPhysics\nentity hero\n Transform3D\n"
+      " Parent3D parent=@root\n RigidBody3D mode=2\n Collider3D size_x=1\n Velocity3D\n"
+      "entity root\n Transform3D\n"+camera_light);
+    CHECK(runtime.scenes.load("stationary-physics.scene",runtime.error));
+    const auto hero=runtime.world.find("hero");
+    auto *root=runtime.world.get<sdk::Transform3D>(runtime.world.find("root"));
+    auto *collider=runtime.world.get<sdk::Collider3D>(hero);
+    runtime.step(3);
+    runtime.hero().x=1;root->x=2;
+    runtime.step();
+    CHECK(near(body_state(runtime,hero).pose.position.x,3));
+    published_body_matches_simulation(runtime,hero);
+    collider->size_x=2;
+    runtime.hero().x=2;
+    runtime.time+=10;runtime.scene.update(runtime.time);
+    CHECK(runtime.scene.stats().last_update_steps==0);
+    CHECK(runtime.scene.stats().refresh_required);
+    CHECK(near(body_state(runtime,hero).pose.position.x,3));
+    collider->size_x=1;root->scale_x=2;
+    runtime.time+=10;runtime.scene.update(runtime.time);
+    CHECK(runtime.scene.stats().last_update_steps==0);
+    CHECK(near(body_state(runtime,hero).pose.position.x,3));
+    root->scale_x=1;
+    runtime.step();
+    CHECK(near(body_state(runtime,hero).pose.position.x,4));
+    published_body_matches_simulation(runtime,hero);
+  }
+  void update_owns_motion_pause_step_and_bounded_debt() {
+    Runtime runtime;
+    runtime.open();
+    Frame frame;
+    for(int i = 0; i < 5; ++i) frame.capture(runtime.scene);
+    CHECK(runtime.hero().x == 0);
+    // Paused repeated timestamp.
+    runtime.scene.update(1000);
+    CHECK(runtime.hero().x == 0);
+    // First Step is exactly ten milliseconds.
+    runtime.scene.update(1010);
+    CHECK(std::fabs(runtime.hero().x - .01f) < .000001f);
+    CHECK(std::fabs(runtime.hero().rotation_y - std::sin(.9 * 3.141592653589793 / 360)) < .000001);
+    const auto pose = runtime.hero();
+    for(int i = 0; i < 5; ++i) frame.capture(runtime.scene);
+    CHECK(runtime.hero().x == pose.x);
+    CHECK(runtime.hero().rotation_y == pose.rotation_y);
+    runtime.scene.update(1010);
+    CHECK(runtime.hero().x == pose.x);
+    runtime.scene.update(1015);
+    CHECK(runtime.hero().x == pose.x);
+    runtime.scene.update(1020);
+    CHECK(std::fabs(runtime.hero().x - .02f) < .000001f);
+    runtime.scene.update(2020);
+    CHECK(runtime.scene.stats().last_update_steps == 25);
+    CHECK(runtime.scene.stats().dropped_simulation_ms == 750);
+    CHECK(std::fabs(runtime.hero().x - .27f) < .00001f);
+    // Resume/load seeds simulation, never wall pause debt.
+    runtime.scene.reset_clock(8000);
+    runtime.scene.update(8010);
+    CHECK(runtime.scene.stats().last_update_steps == 1);
+    CHECK(std::fabs(runtime.hero().x - .28f) < .00001f);
+    const auto &transform = runtime.hero();
+    const double norm = double(transform.rotation_x) * transform.rotation_x + double(transform.rotation_y) * transform.rotation_y +
+                        double(transform.rotation_z) * transform.rotation_z + double(transform.rotation_w) * transform.rotation_w;
+    CHECK(std::fabs(norm - 1) < .000001);
+  }
+  void sprite_art(TemporaryProject &project) {
+    const unsigned char png[]={137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,4,0,0,0,2,8,6,0,0,0,127,168,125,99,0,0,0,26,73,68,65,84,120,156,99,248,207,192,240,159,1,4,254,67,104,70,16,19,196,2,49,64,66,0,136,178,6,252,71,66,67,59,0,0,0,0,73,69,78,68,174,66,96,130};
+    project.put("assets/actor.png",std::string(reinterpret_cast<const char *>(png),sizeof(png)));
+    project.put("assets/actor.sprite.json", "{\"image\":\"assets/actor.png\",\"frame_width\":2,\"frame_height\":2,\"clips\":{"
+      "\"idle\":{\"loop\":true,\"frames\":[{\"cell\":0,\"duration_ms\":20},{\"cell\":1,\"duration_ms\":20}]},"
+      "\"still\":{\"loop\":false,\"frames\":[{\"cell\":1,\"duration_ms\":20}]}}}");
+  }
+  void sprite_animation_uses_simulation_clock_and_rejects_unknown_clips() {
+    Runtime runtime;sprite_art(runtime.project);
+    runtime.project.put("sprite.scene","scene 1 Sprite\nentity hero\n Transform3D\n"
+      " Sprite3D asset=assets/actor clip=idle width=2 height=2 pivot_y=0.5 billboard=0\n"+camera_light);
+    CHECK(runtime.scenes.load("sprite.scene",runtime.error));Frame frame;
+    const auto red=frame.capture(runtime.scene);CHECK(channels(red).red>channels(red).green);
+    for(unsigned i=0;i<5;++i) CHECK(frame.capture(runtime.scene)==red);
+    runtime.step(2);const auto green=frame.capture(runtime.scene);CHECK(channels(green).green>channels(green).red);
+    runtime.scene.reset_clock(9000);runtime.time=9000;runtime.scene.update(9000);CHECK(frame.capture(runtime.scene)==green);
+    runtime.step(2);CHECK(frame.capture(runtime.scene)==red);
+    auto *sprite=runtime.world.get<sdk::Sprite3D>(runtime.world.find("hero"));CHECK(sprite);
+    std::strcpy(sprite->clip,"still");CHECK(frame.capture(runtime.scene)==green);runtime.step(20);CHECK(frame.capture(runtime.scene)==green);
+    std::strcpy(sprite->clip,"missing");sdk::Error3D error;CHECK(!runtime.scene.render(frame.surface,error));CHECK(error==sdk::Error3D::InvalidTexture);
+    std::strcpy(sprite->clip,"idle");CHECK(frame.capture(runtime.scene)==red);
+    char snapshot[16384];const auto size=runtime.scenes.save(snapshot,sizeof(snapshot));CHECK(size>0);
+    CHECK(runtime.scenes.restore({snapshot,size_t(size)},runtime.error));CHECK(frame.capture(runtime.scene)==red);
+    const auto hero=runtime.world.find("hero");const auto stable=frame.capture(runtime.scene);
+    std::filesystem::remove(runtime.project.root/"assets/actor.png");CHECK(frame.capture(runtime.scene)==stable);
+    auto fresh=std::make_shared<sdk::ProjectAssets>(runtime.project.root);sdk::SceneDocument document({16,160,768,4});
+    CHECK(sdk::read_scene(document,"scene 1 Broken\nentity hero\n Transform3D\n Sprite3D asset=assets/actor\n"+camera_light,"broken.scene",{},runtime.error));
+    CHECK(!runtime.scene.prepare(document,fresh,runtime.error));runtime.scene.finish(false);
+    CHECK(runtime.world.alive(hero));CHECK(frame.capture(runtime.scene)==stable);
+  }
+  void world_ui_ray_mapping_respects_cutout_black_flip_and_occlusion() {
+    Runtime runtime;sprite_art(runtime.project);
+    runtime.project.put("assets/panel.ui.json","{\"width\":16,\"height\":16,\"initial_focus\":\"go\",\"widgets\":["
+      "{\"id\":\"go\",\"kind\":\"button\",\"x\":0,\"y\":0,\"w\":16,\"h\":16,\"text\":\"\"}]}");
+    runtime.project.put("ui.scene","scene 1 WorldUi\nentity panel\n Transform3D z=-1\n"
+      " Ui3D asset=assets/panel.ui.json width=2 height=2 billboard=0\nentity portal\n Transform3D\n"
+      " Sprite3D asset=assets/actor clip=idle width=2 height=2 pivot_y=0.5 billboard=0\n"
+      "entity blocker\n Transform3D x=3 y=0.333333 z=1 scale_x=0.3 scale_y=0.3 scale_z=0.3\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"+camera_light);
+    CHECK(runtime.scenes.load("ui.scene",runtime.error));Frame frame;frame.capture(runtime.scene);
+    sdk::Camera3DValue camera;camera.position={0,0,5};camera.target={0,0,0};camera.far_plane=20;
+    const auto width=sdk::Renderer3D::render_width(),height=sdk::Renderer3D::render_height();
+    const float focal=height/(2*std::tan(3.14159265358979323846f/6));
+    const float right=width*.5f+.5f*focal/6,top=height*.5f-.5f*focal/6;
+    const float left=width*.5f-.5f*focal/6,bottom=height*.5f+.5f*focal/6;
+    sdk::ScenePick3D hit;sdk::Error3D error;
+    CHECK(runtime.scene.pick(camera,right,top,width,height,hit,error));CHECK(hit.ui);
+    const auto press=runtime.scene.pointer(camera,right,top,width,height,true,error);CHECK(press.id.empty());
+    sdk::SceneDocument replacement({16,160,768,4});
+    CHECK(sdk::read_scene(replacement,"scene 1 Replacement\nentity other\n Transform3D x=4\n Ui3D asset=assets/panel.ui.json\n"+camera_light,"replacement.scene",{},runtime.error));
+    // Picking must stay with the published World.
+    CHECK(runtime.scene.prepare(replacement,runtime.assets,runtime.error));
+    const auto release=runtime.scene.pointer(camera,right,top,width,height,false,error);CHECK(release.id=="go");
+    CHECK(runtime.scene.pointer(camera,right,top,width,height,false,error).id.empty());
+    runtime.scene.finish(false);
+    // Opaque black is not a transparent key.
+    CHECK(runtime.scene.pick(camera,left,bottom,width,height,hit,error));CHECK(!hit.ui);
+    CHECK(runtime.scene.pointer(camera,left,bottom,width,height,true,error).id.empty());
+    CHECK(runtime.scene.pointer(camera,left,bottom,width,height,false,error).id.empty());
+    runtime.scene.pointer(camera,right,top,width,height,true,error);
+    // Release behind portal cancels.
+    CHECK(runtime.scene.pointer(camera,left,bottom,width,height,false,error).id.empty());
+    auto *blocker=runtime.world.get<sdk::Transform3D>(runtime.world.find("blocker"));blocker->x=.333333f;
+    CHECK(runtime.scene.pick(camera,right,top,width,height,hit,error));CHECK(!hit.ui);
+    CHECK(runtime.scene.pointer(camera,right,top,width,height,true,error).id.empty());
+    CHECK(runtime.scene.pointer(camera,right,top,width,height,false,error).id.empty());blocker->x=3;
+    auto *portal=runtime.world.get<sdk::Sprite3D>(runtime.world.find("portal"));portal->flip_x=true;
+    CHECK(runtime.scene.pick(camera,right,top,width,height,hit,error));CHECK(!hit.ui);
+    CHECK(runtime.scene.pick(camera,left,top,width,height,hit,error));CHECK(hit.ui);
+    runtime.scene.pointer(camera,left,top,width,height,true,error);
+    CHECK(runtime.scene.pointer(camera,left,top,width,height,false,error).id=="go");
+    CHECK(runtime.scene.pick(camera,right,top,width,height,hit,error));CHECK(!hit.ui);
+    const auto original_u=hit.u,original_v=hit.v;
+    portal->clip_bottom=.5f;
+    CHECK(runtime.scene.pick(camera,right,top,width,height,hit,error));CHECK(!hit.ui);
+    CHECK(near(hit.u,original_u)&&near(hit.v,original_v));
+    CHECK(runtime.scene.pick(camera,right,bottom,width,height,hit,error));CHECK(hit.ui);
+    portal->clip_bottom=1;
+    CHECK(runtime.scene.pick(camera,right,top,width,height,hit,error));CHECK(hit.ui);
+    portal->clip_bottom=0;
+    auto *panel=runtime.world.get<sdk::Ui3D>(runtime.world.find("panel"));panel->interactive=false;
+    runtime.scene.pointer(camera,left,top,width,height,true,error);
+    CHECK(runtime.scene.pointer(camera,left,top,width,height,false,error).id.empty());
+  }
+  // Travel to a cached scene reuses its validated assets; anything else revalidates.
+  void retained_snapshot_reuses_validated_assets_only_in_the_same_generation() {
+    Runtime runtime;
+    runtime.open();
+    const auto retained = runtime.scene.retained_resources();
+    CHECK(retained);
+    std::filesystem::rename(runtime.project.root / "assets/quad.mesh.json", runtime.project.root / "assets/moved.mesh.json");
+    sdk::SceneDocument document({16, 160, 768, 4});
+    CHECK(sdk::read_scene(document, authored(), "good.scene", {}, runtime.error));
+
+    sdk::Scene3D same(runtime.scene.session());
+    CHECK(same.prepare(document, runtime.assets, runtime.error, true, nullptr, retained));
+    same.finish(true);
+    Frame frame;
+    // The snapshot's mesh still draws.
+    CHECK(channels(frame.capture(same)).red > 0);
+
+    sdk::Scene3D unshared(runtime.scene.session());
+    // No snapshot: the moved file is refused.
+    CHECK(!unshared.prepare(document, runtime.assets, runtime.error));
+    unshared.finish(false);
+    CHECK(std::strstr(runtime.error.message, "quad.mesh.json") || std::strstr(runtime.error.file, "quad.mesh.json"));
+
+    sdk::Scene3D reloaded(runtime.scene.session());
+    auto fresh = std::make_shared<sdk::ProjectAssets>(runtime.project.root);
+    // Another generation: revalidated.
+    CHECK(!reloaded.prepare(document, fresh, runtime.error, true, nullptr, retained));
+    reloaded.finish(false);
+  }
+
+  void billboard_bounds_keep_component_identity() {
+    Runtime runtime;sprite_art(runtime.project);
+    runtime.project.put("assets/panel.ui.json","{\"width\":16,\"height\":16,\"widgets\":[]}");
+    runtime.project.put("combined.scene","scene 1 Combined\nentity hero\n Transform3D\n"
+      " Sprite3D asset=assets/actor visible=false width=1 height=1 pivot_y=0.5 billboard=0\n"
+      " Ui3D asset=assets/panel.ui.json width=4 height=2 billboard=0\n"+camera_light);
+    CHECK(runtime.scenes.load("combined.scene",runtime.error));
+    sdk::Camera3DValue camera;camera.position={0,0,5};camera.target={0,0,0};sdk::Vec3D sprite[4],panel[4];
+    const auto index=runtime.document_index(runtime.world.find("hero"));
+    CHECK(runtime.scene.billboard_corners(index,sdk::SceneBillboardKind3D::Sprite,camera,sprite));
+    CHECK(runtime.scene.billboard_corners(index,sdk::SceneBillboardKind3D::Ui,camera,panel));
+    CHECK(near(sprite[1].x-sprite[0].x,1));CHECK(near(panel[1].x-panel[0].x,4));
+    CHECK(near(panel[3].y-panel[0].y,2));
+    const auto original_top=sprite[3];
+    auto *component=runtime.world.get<sdk::Sprite3D>(runtime.world.find("hero"));CHECK(component);
+    component->clip_bottom=.5f;
+    CHECK(runtime.scene.billboard_corners(index,sdk::SceneBillboardKind3D::Sprite,camera,sprite));
+    CHECK(near(sprite[0].y,0));CHECK(near(sprite[3].y,original_top.y));
+    CHECK(runtime.scene.billboard_corners(index,sdk::SceneBillboardKind3D::Ui,camera,panel));
+    CHECK(near(panel[3].y-panel[0].y,2));
+    char snapshot[16384];const auto size=runtime.scenes.save(snapshot,sizeof(snapshot));CHECK(size>0);
+    const bool restored=runtime.scenes.restore({snapshot,size_t(size)},runtime.error);
+    if(!restored) std::fprintf(stderr,"cropped sprite restore: %s:%u: %s\n",runtime.error.file,runtime.error.line,runtime.error.message);
+    CHECK(restored);
+    component=runtime.world.get<sdk::Sprite3D>(runtime.world.find("hero"));CHECK(component);
+    CHECK(near(component->clip_bottom,.5f));
+    component->clip_bottom=1;
+    CHECK(runtime.scene.billboard_corners(index,sdk::SceneBillboardKind3D::Sprite,camera,sprite));
+    CHECK(sprite[0].x==sprite[3].x&&sprite[0].y==sprite[3].y&&sprite[0].z==sprite[3].z);
+    for(float invalid:{-.01f,1.01f,std::numeric_limits<float>::infinity(),
+                       -std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()}) {
+      component->clip_bottom=invalid;CHECK(sdk::validate_sprite3d(*component));
+    }
+    component->clip_bottom=0;CHECK(!sdk::validate_sprite3d(*component));
+  }
+  void scene_directional_shadows_reflect_parented_runtime_changes_and_restore() {
+    Runtime runtime;
+    runtime.project.put("assets/shadow.mesh.json",
+      "{\"version\":1,\"vertices\":[[-0.5,1,-0.5,0,1,0,0,0],[0.5,1,-0.5,0,1,0,1,0],"
+      "[0.5,1,0.5,0,1,0,1,1],[-0.5,1,0.5,0,1,0,0,1]],\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}");
+    const std::string source=
+      "scene 1 Shadows\nentity hero\n Transform3D rotation_y=.3826834324 rotation_w=.9238795325\n"
+      " Parent3D parent=@root\n MeshRenderer3D mesh=assets/shadow.mesh.json material=assets/red.material.json cast_shadows=true\n"
+      "entity root\n Transform3D scale_x=2\n"
+      "entity floor\n Transform3D y=-1 scale_x=40 scale_z=40\n"
+      " MeshRenderer3D mesh=assets/shadow.mesh.json material=assets/green.material.json\n"
+      "entity camera\n Transform3D y=8 rotation_x=-.7071067812 rotation_w=.7071067812\n Camera3D far_plane=40\n"
+      "entity sun\n Transform3D rotation_x=-.3826834324 rotation_w=.9238795325\n Parent3D parent=@light_root\n"
+      " Light3D cast_shadows=true shadow_plane_y=0 shadow_opacity=.6\n"
+      "entity light_root\n Transform3D\n";
+    runtime.project.put("shadow.scene",source);CHECK(runtime.scenes.load("shadow.scene",runtime.error));
+    auto *mesh=runtime.world.get<sdk::MeshRenderer3D>(runtime.world.find("hero"));
+    auto *light=runtime.world.get<sdk::Light3D>(runtime.world.find("sun"));
+    CHECK(mesh->cast_shadows && light->cast_shadows && light->shadow_opacity==.6f);
+    CHECK(!runtime.world.get<sdk::MeshRenderer3D>(runtime.world.find("floor"))->cast_shadows);
+    Frame frame;const auto shadowed=frame.capture(runtime.scene);
+    const auto resources=runtime.scene.stats().session;
+    const auto asset_counts=runtime.assets->stats();
+    mesh->cast_shadows=false;const auto baseline=frame.capture(runtime.scene);CHECK(baseline!=shadowed);
+    mesh->cast_shadows=true;CHECK(frame.capture(runtime.scene)==shadowed);
+    light->cast_shadows=false;CHECK(frame.capture(runtime.scene)==baseline);light->cast_shadows=true;
+    light->enabled=false;const auto unlit=frame.capture(runtime.scene);
+    light->cast_shadows=false;CHECK(frame.capture(runtime.scene)==unlit);light->enabled=true;light->cast_shadows=true;
+    light->intensity=0;const auto zero=frame.capture(runtime.scene);
+    light->cast_shadows=false;CHECK(frame.capture(runtime.scene)==zero);light->intensity=1;light->cast_shadows=true;
+    auto *light_root=runtime.world.get<sdk::Transform3D>(runtime.world.find("light_root"));
+    light_root->rotation_y=.7071067812f;light_root->rotation_w=.7071067812f;
+    const auto rotated=frame.capture(runtime.scene);CHECK(rotated!=shadowed);
+    light->cast_shadows=false;CHECK(frame.capture(runtime.scene)!=rotated);light->cast_shadows=true;
+    runtime.hero().x=.5f;CHECK(frame.capture(runtime.scene)!=rotated);
+    same_resources(resources,runtime.scene.stats().session);
+    CHECK(runtime.assets->stats().read_count==asset_counts.read_count);
+    CHECK(runtime.assets->stats().decode_count==asset_counts.decode_count);
+    char snapshot[8192];const int length=runtime.scenes.save(snapshot,sizeof(snapshot));CHECK(length>0);
+    CHECK(std::strstr(snapshot,"cast_shadows=true") && std::strstr(snapshot,"shadow_opacity="));
+    const auto saved=frame.capture(runtime.scene);mesh->cast_shadows=false;light->shadow_opacity=.1f;
+    CHECK(runtime.scenes.restore({snapshot,size_t(length)},runtime.error));CHECK(frame.capture(runtime.scene)==saved);
+    light=runtime.world.get<sdk::Light3D>(runtime.world.find("sun"));
+    light->kind=sdk::LightKind3D::Point;sdk::Error3D failure;
+    CHECK(!runtime.scene.render(frame.surface,failure));CHECK(failure==sdk::Error3D::InvalidLight);
+    CHECK(std::equal(saved.begin(),saved.end(),frame.storage.begin()+Frame::guards));light->kind=sdk::LightKind3D::Directional;
+    CHECK(frame.capture(runtime.scene)==saved);
+    auto bad=source;const auto location=bad.find("Light3D cast_shadows=true");
+    bad.insert(location+std::strlen("Light3D")," kind=1");runtime.project.put("bad_shadow.scene",bad);
+    CHECK(!runtime.scenes.load("bad_shadow.scene",runtime.error));
+    CHECK(std::strstr(runtime.error.message,"point-light shadows are unsupported"));
+    CHECK(frame.capture(runtime.scene)==saved);
+  }
+  void saved_mesh_options_reach_rendering_preview_and_picking() {
+    Runtime runtime;
+    const unsigned char png[]={0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,0x0d,0x49,0x48,0x44,0x52,0,0,0,2,0,0,0,2,8,6,0,0,0,0x72,0xb6,0x0d,0x24,0,0,0,0x13,0x49,0x44,0x41,0x54,0x78,0x9c,0x63,0xf8,0xcf,0xc0,0xf0,0x1f,0x0c,0x19,0x18,0xfe,0x83,1,0,0x49,0xc8,9,0xf7,0x14,0x63,0x32,0x9d,0,0,0,0,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82};
+    runtime.project.put("assets/checker.png",std::string(reinterpret_cast<const char *>(png),sizeof(png)));
+    runtime.project.put("assets/checker.material.json","{\"version\":1,\"texture\":\"assets/checker.png\"}");
+    const std::string authored_options="scene 1 Options\nentity hero\n Transform3D rotation_y=.3826834324 rotation_w=.9238795325 scale_x=2 scale_y=2\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/checker.material.json lighting=0 texture_mapping=1 double_sided=false\n"
+      "entity camera\n Transform3D z=5\n Camera3D far_plane=20\n";
+    runtime.project.put("options.scene",authored_options);
+    CHECK(runtime.scenes.load("options.scene",runtime.error));
+    Frame frame;
+    const auto affine=frame.capture(runtime.scene);
+    CHECK(channels(affine).red>0);
+    auto *mesh=runtime.world.get<sdk::MeshRenderer3D>(runtime.world.find("hero"));
+    CHECK(mesh);
+    CHECK(mesh->filter==sdk::TextureFilter3D::Nearest);
+    const auto resources=runtime.scene.stats().session;
+    const auto asset_counts=runtime.assets->stats();
+    mesh->filter=sdk::TextureFilter3D::PixelArt;
+    const auto filtered_affine=frame.capture(runtime.scene);
+    CHECK(filtered_affine!=affine);
+    mesh->filter=sdk::TextureFilter3D::Nearest;
+    CHECK(frame.capture(runtime.scene)==affine);
+    mesh->texture_mapping=sdk::TextureMapping3D::Perspective;
+    const auto perspective=frame.capture(runtime.scene);
+    CHECK(perspective!=affine);
+    mesh->lighting=sdk::LightingMode3D::Gouraud;
+    CHECK(channels(frame.capture(runtime.scene)).red<channels(perspective).red);
+    mesh->lighting=sdk::LightingMode3D::Unlit;
+    mesh->filter=sdk::TextureFilter3D::PixelArt;
+    const auto filtered_perspective=frame.capture(runtime.scene);
+    CHECK(filtered_perspective!=perspective);
+    same_resources(resources,runtime.scene.stats().session);
+    CHECK(runtime.assets->stats().read_count==asset_counts.read_count);
+    CHECK(runtime.assets->stats().decode_count==asset_counts.decode_count);
+    sdk::Camera3DValue back;back.position={0,0,-5};back.target={0,0,0};back.far_plane=20;
+    CHECK(channels(frame.capture(runtime.scene,&back)).red==0);
+    sdk::ScenePick3D hit;sdk::Error3D error;
+    const auto width=sdk::Renderer3D::render_width(),height=sdk::Renderer3D::render_height();
+    CHECK(!runtime.scene.pick(back,width*.5f,height*.5f,width,height,hit,error));
+    mesh->double_sided=true;
+    CHECK(channels(frame.capture(runtime.scene,&back)).red>0);
+    CHECK(runtime.scene.pick(back,width*.5f,height*.5f,width,height,hit,error));
+    char snapshot[16384];
+    const auto saved=runtime.scenes.save(snapshot,sizeof(snapshot));CHECK(saved>0);
+    mesh->lighting=sdk::LightingMode3D::Flat;mesh->double_sided=false;mesh->filter=sdk::TextureFilter3D::Nearest;
+    CHECK(runtime.scenes.restore({snapshot,size_t(saved)},runtime.error));
+    mesh=runtime.world.get<sdk::MeshRenderer3D>(runtime.world.find("hero"));
+    CHECK(mesh->lighting==sdk::LightingMode3D::Unlit && mesh->texture_mapping==sdk::TextureMapping3D::Perspective && mesh->double_sided);
+    CHECK(mesh->filter==sdk::TextureFilter3D::PixelArt);
+    CHECK(frame.capture(runtime.scene)==filtered_perspective);
+    mesh->filter=sdk::TextureFilter3D(2);
+    CHECK(!runtime.scene.render(frame.surface,error) && error==sdk::Error3D::InvalidRenderOptions);
+    CHECK(std::equal(filtered_perspective.begin(),filtered_perspective.end(),frame.storage.begin()+Frame::guards));
+    mesh->filter=sdk::TextureFilter3D::PixelArt;
+    mesh->visible=false;mesh->lighting=sdk::LightingMode3D(3);
+    CHECK(!runtime.scene.render(frame.surface,error) && error==sdk::Error3D::InvalidRenderOptions);
+    mesh->lighting=sdk::LightingMode3D::Unlit;mesh->visible=true;
+    sdk::SceneDocument preview_document({16,160,768,4});
+    CHECK(sdk::read_scene(preview_document,authored_options,"options.scene",{},runtime.error));
+    sdk::Scene3D preview(runtime.scene.session());
+    CHECK(preview.prepare(preview_document,runtime.assets,runtime.error));preview.finish(true);
+    CHECK(frame.capture(preview)==affine);
+    const auto hero=runtime.world.find("hero");
+    runtime.project.put("invalid-options.scene","scene 1 Invalid\nentity hero\n Transform3D\n MeshRenderer3D filter=2 visible=false\n"+camera_light);
+    CHECK(!runtime.scenes.load("invalid-options.scene",runtime.error));
+    CHECK(runtime.world.alive(hero));
+    CHECK(frame.capture(runtime.scene)==filtered_perspective);
+  }
+
+  // A solid-colour RGBA PNG with an uncompressed zlib stream, decoded by the production loader.
+  void be32(std::string &out, uint32_t value) {
+    for(int shift = 24; shift >= 0; shift -= 8) out += char(value >> shift);
+  }
+  void png_chunk(std::string &png, const std::string &type, const std::string &bytes) {
+    be32(png, uint32_t(bytes.size()));
+    uint32_t crc = 0xffffffff;
+    for(unsigned char byte : type + bytes) {
+      crc ^= byte;
+      for(int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+    }
+    png += type; png += bytes; be32(png, ~crc);
+  }
+  std::string solid_png(unsigned size, unsigned char r, unsigned char g, unsigned char b) {
+    std::string result = "\x89PNG\r\n\x1a\n", header, pixels;
+    be32(header, size); be32(header, size);
+    header += char(8); header += char(6); header.append(3, '\0');
+    png_chunk(result, "IHDR", header);
+    for(unsigned y = 0; y < size; ++y) {
+      pixels += '\0';
+      for(unsigned x = 0; x < size; ++x) { pixels += char(r); pixels += char(g); pixels += char(b); pixels += char(255); }
+    }
+    std::string deflate = "\x78\x01";
+    deflate += char(1);
+    const uint16_t length = uint16_t(pixels.size()), inverse = uint16_t(~length);
+    deflate += char(length); deflate += char(length >> 8); deflate += char(inverse); deflate += char(inverse >> 8);
+    deflate += pixels;
+    uint32_t a = 1, c = 0;
+    for(unsigned char byte : pixels) { a = (a + byte) % 65521; c = (c + a) % 65521; }
+    be32(deflate, (c << 16) | a);
+    png_chunk(result, "IDAT", deflate); png_chunk(result, "IEND", {});
+    return result;
+  }
+  // RGB565 channels of the pixel at the centre of the last render: red 0-31, green 0-63, blue 0-31.
+  struct Rgb565 { unsigned r = 0, g = 0, b = 0; };
+  Rgb565 centre(const Frame &frame) {
+    const auto pixel = frame.storage[Frame::guards + frame.pixels / 2 + sdk::Renderer3D::render_width() / 2];
+    return {unsigned(pixel & 31u), unsigned((pixel >> 5) & 63u), unsigned(pixel >> 11)};
+  }
+  bool same(Rgb565 a, Rgb565 b) { return a.r == b.r && a.g == b.g && a.b == b.b; }
+
+  void mesh_tint_texture_and_vertex_colours_switch_live_without_allocating() {
+    Runtime runtime;
+    auto &project = runtime.project;
+    project.put("assets/white.png", solid_png(2, 255, 255, 255));
+    project.put("assets/green.png", solid_png(2, 0, 255, 0));
+    project.put("assets/blue.png", solid_png(2, 0, 0, 255));
+    project.put("assets/paint.material.json", "{\"version\":1,\"texture\":\"assets/white.png\"}");
+    project.put("assets/colored.mesh.json",
+      "{\"version\":1,\"vertices\":[[-1,-1,0,0,0,1,0,1],[1,-1,0,0,0,1,1,1],[1,1,0,0,0,1,1,0],[-1,1,0,0,0,1,0,0]],"
+      "\"colors\":[[255,128,255],[255,128,255],[255,128,255],[255,128,255]],\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}");
+    // The prefab is never placed; naming green.png in it loads the texture with the scene.
+    project.put("materials.scene", "scene 1 Materials\nentity hero\n Transform3D\n"
+      " MeshRenderer3D mesh=assets/colored.mesh.json material=assets/paint.material.json lighting=0\n"
+      "prefab swatch\n Transform3D\n MeshRenderer3D mesh=assets/quad.mesh.json texture=assets/green.png\n" + camera_light);
+    CHECK(runtime.scenes.load("materials.scene", runtime.error));
+    Frame frame;
+    sdk::Error3D error;
+    const auto draw = [&] {
+      CHECK(runtime.scene.render(frame.surface, error));
+      CHECK(error == sdk::Error3D::None);
+      return centre(frame);
+    };
+    // Unlit pixels are texel x material colour x vertex colour, so each switch shows exactly.
+    const auto both = draw();
+    CHECK(both.r == 31 && both.g >= 30 && both.g <= 34 && both.b == 31);
+    auto *mesh = runtime.world.get<sdk::MeshRenderer3D>(runtime.world.find("hero"));
+    const auto resources = runtime.scene.stats().session;
+    const auto reads = runtime.assets->stats().read_count;
+
+    // Every switch reaches the next frame, through update or straight to render, without allocating.
+    const auto allocations = test_support::allocations;
+    mesh->vertex_colors = false;
+    runtime.step();
+    const auto white = draw();
+    CHECK(white.r == 31 && white.g == 63 && white.b == 31);
+    std::strcpy(mesh->texture, "assets/green.png");
+    const auto green = draw();
+    CHECK(green.r == 0 && green.g == 63 && green.b == 0);
+    mesh->vertex_colors = true;
+    const auto green_coloured = draw();
+    CHECK(green_coloured.r == 0 && green_coloured.g == both.g && green_coloured.b == 0);
+    mesh->textured = false;
+    CHECK(same(draw(), both));
+    mesh->r = 0;
+    runtime.step();
+    const auto tinted = draw();
+    CHECK(tinted.r == 0 && tinted.g == both.g && tinted.b == 31);
+    CHECK(test_support::allocations == allocations);
+
+    // record()/execute() apply the same switches without allocating, the first execute included:
+    // a render thread runs it.
+    sdk::ScenePacket3D packet;
+    packet.instances.reserve(8); packet.billboards.reserve(8); packet.overlays.reserve(8);
+    const auto recorded_allocations = test_support::allocations;
+    CHECK(runtime.scene.record(packet, error) && runtime.scene.execute(packet, frame.surface, nullptr, error));
+    CHECK(same(centre(frame), tinted));
+    mesh->r = 255; mesh->textured = true; mesh->vertex_colors = false;
+    CHECK(runtime.scene.record(packet, error) && runtime.scene.execute(packet, frame.surface, nullptr, error));
+    CHECK(test_support::allocations == recorded_allocations);
+    CHECK(same(centre(frame), green));
+
+    // Switching to a texture the scene never loaded is an error, not a load.
+    std::strcpy(mesh->texture, "assets/blue.png");
+    CHECK(!runtime.scene.render(frame.surface, error) && error == sdk::Error3D::InvalidTexture);
+    CHECK(std::strstr(runtime.scene.last_error().message, "not loaded"));
+    CHECK(runtime.assets->stats().read_count == reads);
+    CHECK(runtime.scene.preload_texture("assets/blue.png", runtime.error));
+    const auto blue = draw();
+    CHECK(blue.r == 0 && blue.g == 0 && blue.b == 31);
+    CHECK(!runtime.scene.preload_texture("assets/missing.png", runtime.error));
+
+    // Pixel updates change a loaded texture in place, for every mesh showing it.
+    std::strcpy(mesh->texture, "assets/green.png");
+    CHECK(same(draw(), green));
+    const std::array<uint16_t, 4> red{{31, 31, 31, 31}};
+    const auto update_allocations = test_support::allocations;
+    CHECK(runtime.scene.update_texture("assets/green.png", {red.data(), 2, 2}, error));
+    CHECK(test_support::allocations == update_allocations);
+    const auto updated = draw();
+    CHECK(updated.r == 31 && updated.g == 0 && updated.b == 0);
+    CHECK(!runtime.scene.update_texture("assets/green.png", {red.data(), 1, 1}, error) && error == sdk::Error3D::InvalidTexture);
+    CHECK(!runtime.scene.update_texture("assets/unknown.png", {red.data(), 2, 2}, error) && error == sdk::Error3D::InvalidHandle);
+    CHECK(runtime.scene.stats().session.textures == resources.textures + 1);
+
+    // Saved fields restore the same frame; the snapshot names blue.png, so restore loads it.
+    std::strcpy(mesh->texture, "assets/blue.png");
+    mesh->g = 0;
+    const auto saved = draw();
+    char snapshot[8192];
+    const int length = runtime.scenes.save(snapshot, sizeof(snapshot));
+    CHECK(length > 0);
+    CHECK(std::strstr(snapshot, "texture=assets/blue.png") && std::strstr(snapshot, "vertex_colors=false") && std::strstr(snapshot, "g=0"));
+    mesh->vertex_colors = true; mesh->textured = false;
+    CHECK(runtime.scenes.restore({snapshot, size_t(length)}, runtime.error));
+    CHECK(same(draw(), saved));
+
+    // A reload uploads the file's pixels again instead of the updated ones.
+    CHECK(runtime.scenes.load("materials.scene", runtime.error));
+    mesh = runtime.world.get<sdk::MeshRenderer3D>(runtime.world.find("hero"));
+    mesh->vertex_colors = false;
+    std::strcpy(mesh->texture, "assets/green.png");
+    CHECK(same(draw(), green));
+  }
+  void ambient_level_scales_lit_brightness() {
+    Runtime runtime;
+    runtime.open();
+    Frame frame;
+    const auto baseline = frame.capture(runtime.scene);
+    auto *light = runtime.world.get<sdk::Light3D>(runtime.world.find("sun"));
+    light->ambient = .1f;
+    const auto dim = channels(frame.capture(runtime.scene)).red;
+    light->ambient = 1.5f;
+    const auto bright = channels(frame.capture(runtime.scene)).red;
+    CHECK(dim < channels(baseline).red && channels(baseline).red < bright);
+    light->ambient = sdk::default_ambient3d;
+    CHECK(frame.capture(runtime.scene) == baseline);
+    light->ambient = 3;
+    sdk::Error3D error;
+    CHECK(!runtime.scene.render(frame.surface, error) && error == sdk::Error3D::InvalidLight);
+  }
+}
+
+int main() {
+  saved_mesh_options_reach_rendering_preview_and_picking();
+  mesh_tint_texture_and_vertex_colours_switch_live_without_allocating();
+  ambient_level_scales_lit_brightness();
+  new_runtime_components_require_prepared_entities();
+  scene_directional_shadows_reflect_parented_runtime_changes_and_restore();
+  sprite_animation_uses_simulation_clock_and_rejects_unknown_clips();
+  world_ui_ray_mapping_respects_cutout_black_flip_and_occlusion();
+  billboard_bounds_keep_component_identity();
+  retained_snapshot_reuses_validated_assets_only_in_the_same_generation();
+  kinematic_snapshot_restores_published_velocity();
+  restore_validates_prefabs_without_drawing_authored_placements();
+  rollback_preserves_world_and_actual_render();
+  combined_capacity_failure_releases_staged_instances();
+  resource_budget_failure_preserves_published_resources();
+  shared_views_render_only_their_instances_and_retire_owners();
+  same_source_snapshot_stages_effective_asset_paths_and_rebinds();
+  update_owns_motion_pause_step_and_bounded_debt();
+  stationary_updates_observe_live_edits_and_reject_invalid_values();
+  stationary_physics_updates_observe_live_targets_and_geometry();
+  hierarchy_preserves_shear_in_queries_and_actual_render();
+  invalid_hierarchies_are_transactional_and_runtime_cycles_recover();
+  physics_falls_rests_and_publishes_without_render_advancing();
+  physics_impulses_publish_local_poses_and_velocity();
+  kinematic_motion_reaches_physics_targets_in_parent_space();
+  invalid_physics_loads_preserve_active_simulation_and_pending_force();
+  physics_reset_restore_reload_rebinds_and_discards_old_world();
+  authored_joints_hold_retarget_and_release_published_bodies();
+  authored_rope_renders_and_simulation_moves_its_segments();
+}

@@ -1,0 +1,4102 @@
+{
+  "type": "map",
+  "version": "1.12",
+  "tiledversion": "1.12.2",
+  "orientation": "orthogonal",
+  "renderorder": "right-down",
+  "width": 14,
+  "height": 13,
+  "tilewidth": 1,
+  "tileheight": 1,
+  "tilesets": [
+    {
+      "firstgid": 1,
+      "name": "Original singlepixel sourcealpha",
+      "tilewidth": 1,
+      "tileheight": 1,
+      "tilecount": 2,
+      "columns": 0,
+      "tiles": [
+        {
+          "id": 0,
+          "image": "source-255.png"
+        },
+        {
+          "id": 1,
+          "image": "source-128.png"
+        }
+      ]
+    }
+  ],
+  "layers": [
+    {
+      "id": 1,
+      "name": "Backdrop normal 0",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 0,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 2,
+      "name": "Source normal 0",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 0,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true,
+      "mode": "normal"
+    },
+    {
+      "id": 3,
+      "name": "Backdrop normal 1",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 1,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 4,
+      "name": "Source normal 1",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 1,
+      "offsety": 0,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "normal"
+    },
+    {
+      "id": 5,
+      "name": "Backdrop normal 2",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 2,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 6,
+      "name": "Source normal 2",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 2,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true,
+      "mode": "normal"
+    },
+    {
+      "id": 7,
+      "name": "Backdrop normal 3",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 3,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 8,
+      "name": "Source normal 3",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 3,
+      "offsety": 0,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "normal"
+    },
+    {
+      "id": 9,
+      "name": "Backdrop normal 4",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 4,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 10,
+      "name": "Source normal 4",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 4,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true,
+      "mode": "normal"
+    },
+    {
+      "id": 11,
+      "name": "Backdrop normal 5",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 5,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 12,
+      "name": "Source normal 5",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 5,
+      "offsety": 0,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "normal"
+    },
+    {
+      "id": 13,
+      "name": "Backdrop normal 6",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 6,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 14,
+      "name": "Source normal 6",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 6,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true,
+      "mode": "normal"
+    },
+    {
+      "id": 15,
+      "name": "Backdrop normal 7",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 7,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 16,
+      "name": "Source normal 7",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 7,
+      "offsety": 0,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "normal"
+    },
+    {
+      "id": 17,
+      "name": "Backdrop normal 8",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 8,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 18,
+      "name": "Source normal 8",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 8,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true,
+      "mode": "normal"
+    },
+    {
+      "id": 19,
+      "name": "Backdrop normal 9",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 9,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 20,
+      "name": "Source normal 9",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 9,
+      "offsety": 0,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "normal"
+    },
+    {
+      "id": 21,
+      "name": "Backdrop normal 10",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 10,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 22,
+      "name": "Source normal 10",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 10,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true,
+      "mode": "normal"
+    },
+    {
+      "id": 23,
+      "name": "Backdrop normal 11",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 11,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 24,
+      "name": "Source normal 11",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 11,
+      "offsety": 0,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "normal"
+    },
+    {
+      "id": 25,
+      "name": "Backdrop normal 12",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 12,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 27,
+      "name": "Parent normal",
+      "type": "group",
+      "opacity": 0.5,
+      "visible": true,
+      "layers": [
+        {
+          "id": 26,
+          "name": "Source normal 12",
+          "type": "imagelayer",
+          "image": "source-128.png",
+          "offsetx": 12,
+          "offsety": 0,
+          "opacity": 1,
+          "visible": true,
+          "mode": "normal"
+        }
+      ]
+    },
+    {
+      "id": 28,
+      "name": "Backdrop normal 13",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 13,
+      "offsety": 0,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 29,
+      "name": "Object normal",
+      "type": "objectgroup",
+      "visible": true,
+      "opacity": 1,
+      "mode": "normal",
+      "objects": [
+        {
+          "id": 1,
+          "gid": 2,
+          "x": 13,
+          "y": 1,
+          "width": 1,
+          "height": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.5
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "name": "Backdrop add 0",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 0,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 31,
+      "name": "Source add 0",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 0,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true,
+      "mode": "add"
+    },
+    {
+      "id": 32,
+      "name": "Backdrop add 1",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 1,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 33,
+      "name": "Source add 1",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 1,
+      "offsety": 1,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "add"
+    },
+    {
+      "id": 34,
+      "name": "Backdrop add 2",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 2,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 35,
+      "name": "Source add 2",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 2,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true,
+      "mode": "add"
+    },
+    {
+      "id": 36,
+      "name": "Backdrop add 3",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 3,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 37,
+      "name": "Source add 3",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 3,
+      "offsety": 1,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "add"
+    },
+    {
+      "id": 38,
+      "name": "Backdrop add 4",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 4,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 39,
+      "name": "Source add 4",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 4,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true,
+      "mode": "add"
+    },
+    {
+      "id": 40,
+      "name": "Backdrop add 5",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 5,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 41,
+      "name": "Source add 5",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 5,
+      "offsety": 1,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "add"
+    },
+    {
+      "id": 42,
+      "name": "Backdrop add 6",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 6,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 43,
+      "name": "Source add 6",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 6,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true,
+      "mode": "add"
+    },
+    {
+      "id": 44,
+      "name": "Backdrop add 7",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 7,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 45,
+      "name": "Source add 7",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 7,
+      "offsety": 1,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "add"
+    },
+    {
+      "id": 46,
+      "name": "Backdrop add 8",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 8,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 47,
+      "name": "Source add 8",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 8,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true,
+      "mode": "add"
+    },
+    {
+      "id": 48,
+      "name": "Backdrop add 9",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 9,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 49,
+      "name": "Source add 9",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 9,
+      "offsety": 1,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "add"
+    },
+    {
+      "id": 50,
+      "name": "Backdrop add 10",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 10,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 51,
+      "name": "Source add 10",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 10,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true,
+      "mode": "add"
+    },
+    {
+      "id": 52,
+      "name": "Backdrop add 11",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 11,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 53,
+      "name": "Source add 11",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 11,
+      "offsety": 1,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "add"
+    },
+    {
+      "id": 54,
+      "name": "Backdrop add 12",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 12,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 56,
+      "name": "Parent add",
+      "type": "group",
+      "opacity": 0.5,
+      "visible": true,
+      "layers": [
+        {
+          "id": 55,
+          "name": "Source add 12",
+          "type": "imagelayer",
+          "image": "source-128.png",
+          "offsetx": 12,
+          "offsety": 1,
+          "opacity": 1,
+          "visible": true,
+          "mode": "add"
+        }
+      ]
+    },
+    {
+      "id": 57,
+      "name": "Backdrop add 13",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 13,
+      "offsety": 1,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 58,
+      "name": "Object add",
+      "type": "objectgroup",
+      "visible": true,
+      "opacity": 1,
+      "mode": "add",
+      "objects": [
+        {
+          "id": 2,
+          "gid": 2,
+          "x": 13,
+          "y": 2,
+          "width": 1,
+          "height": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.5
+        }
+      ]
+    },
+    {
+      "id": 59,
+      "name": "Backdrop multiply 0",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 0,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 60,
+      "name": "Source multiply 0",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 0,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true,
+      "mode": "multiply"
+    },
+    {
+      "id": 61,
+      "name": "Backdrop multiply 1",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 1,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 62,
+      "name": "Source multiply 1",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 1,
+      "offsety": 2,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "multiply"
+    },
+    {
+      "id": 63,
+      "name": "Backdrop multiply 2",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 2,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 64,
+      "name": "Source multiply 2",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 2,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true,
+      "mode": "multiply"
+    },
+    {
+      "id": 65,
+      "name": "Backdrop multiply 3",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 3,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 66,
+      "name": "Source multiply 3",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 3,
+      "offsety": 2,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "multiply"
+    },
+    {
+      "id": 67,
+      "name": "Backdrop multiply 4",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 4,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 68,
+      "name": "Source multiply 4",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 4,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true,
+      "mode": "multiply"
+    },
+    {
+      "id": 69,
+      "name": "Backdrop multiply 5",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 5,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 70,
+      "name": "Source multiply 5",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 5,
+      "offsety": 2,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "multiply"
+    },
+    {
+      "id": 71,
+      "name": "Backdrop multiply 6",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 6,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 72,
+      "name": "Source multiply 6",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 6,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true,
+      "mode": "multiply"
+    },
+    {
+      "id": 73,
+      "name": "Backdrop multiply 7",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 7,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 74,
+      "name": "Source multiply 7",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 7,
+      "offsety": 2,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "multiply"
+    },
+    {
+      "id": 75,
+      "name": "Backdrop multiply 8",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 8,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 76,
+      "name": "Source multiply 8",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 8,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true,
+      "mode": "multiply"
+    },
+    {
+      "id": 77,
+      "name": "Backdrop multiply 9",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 9,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 78,
+      "name": "Source multiply 9",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 9,
+      "offsety": 2,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "multiply"
+    },
+    {
+      "id": 79,
+      "name": "Backdrop multiply 10",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 10,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 80,
+      "name": "Source multiply 10",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 10,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true,
+      "mode": "multiply"
+    },
+    {
+      "id": 81,
+      "name": "Backdrop multiply 11",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 11,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 82,
+      "name": "Source multiply 11",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 11,
+      "offsety": 2,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "multiply"
+    },
+    {
+      "id": 83,
+      "name": "Backdrop multiply 12",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 12,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 85,
+      "name": "Parent multiply",
+      "type": "group",
+      "opacity": 0.5,
+      "visible": true,
+      "layers": [
+        {
+          "id": 84,
+          "name": "Source multiply 12",
+          "type": "imagelayer",
+          "image": "source-128.png",
+          "offsetx": 12,
+          "offsety": 2,
+          "opacity": 1,
+          "visible": true,
+          "mode": "multiply"
+        }
+      ]
+    },
+    {
+      "id": 86,
+      "name": "Backdrop multiply 13",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 13,
+      "offsety": 2,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 87,
+      "name": "Object multiply",
+      "type": "objectgroup",
+      "visible": true,
+      "opacity": 1,
+      "mode": "multiply",
+      "objects": [
+        {
+          "id": 3,
+          "gid": 2,
+          "x": 13,
+          "y": 3,
+          "width": 1,
+          "height": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.5
+        }
+      ]
+    },
+    {
+      "id": 88,
+      "name": "Backdrop screen 0",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 0,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 89,
+      "name": "Source screen 0",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 0,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true,
+      "mode": "screen"
+    },
+    {
+      "id": 90,
+      "name": "Backdrop screen 1",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 1,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 91,
+      "name": "Source screen 1",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 1,
+      "offsety": 3,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "screen"
+    },
+    {
+      "id": 92,
+      "name": "Backdrop screen 2",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 2,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 93,
+      "name": "Source screen 2",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 2,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true,
+      "mode": "screen"
+    },
+    {
+      "id": 94,
+      "name": "Backdrop screen 3",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 3,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 95,
+      "name": "Source screen 3",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 3,
+      "offsety": 3,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "screen"
+    },
+    {
+      "id": 96,
+      "name": "Backdrop screen 4",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 4,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 97,
+      "name": "Source screen 4",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 4,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true,
+      "mode": "screen"
+    },
+    {
+      "id": 98,
+      "name": "Backdrop screen 5",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 5,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 99,
+      "name": "Source screen 5",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 5,
+      "offsety": 3,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "screen"
+    },
+    {
+      "id": 100,
+      "name": "Backdrop screen 6",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 6,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 101,
+      "name": "Source screen 6",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 6,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true,
+      "mode": "screen"
+    },
+    {
+      "id": 102,
+      "name": "Backdrop screen 7",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 7,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 103,
+      "name": "Source screen 7",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 7,
+      "offsety": 3,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "screen"
+    },
+    {
+      "id": 104,
+      "name": "Backdrop screen 8",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 8,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 105,
+      "name": "Source screen 8",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 8,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true,
+      "mode": "screen"
+    },
+    {
+      "id": 106,
+      "name": "Backdrop screen 9",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 9,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 107,
+      "name": "Source screen 9",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 9,
+      "offsety": 3,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "screen"
+    },
+    {
+      "id": 108,
+      "name": "Backdrop screen 10",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 10,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 109,
+      "name": "Source screen 10",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 10,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true,
+      "mode": "screen"
+    },
+    {
+      "id": 110,
+      "name": "Backdrop screen 11",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 11,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 111,
+      "name": "Source screen 11",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 11,
+      "offsety": 3,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "screen"
+    },
+    {
+      "id": 112,
+      "name": "Backdrop screen 12",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 12,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 114,
+      "name": "Parent screen",
+      "type": "group",
+      "opacity": 0.5,
+      "visible": true,
+      "layers": [
+        {
+          "id": 113,
+          "name": "Source screen 12",
+          "type": "imagelayer",
+          "image": "source-128.png",
+          "offsetx": 12,
+          "offsety": 3,
+          "opacity": 1,
+          "visible": true,
+          "mode": "screen"
+        }
+      ]
+    },
+    {
+      "id": 115,
+      "name": "Backdrop screen 13",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 13,
+      "offsety": 3,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 116,
+      "name": "Object screen",
+      "type": "objectgroup",
+      "visible": true,
+      "opacity": 1,
+      "mode": "screen",
+      "objects": [
+        {
+          "id": 4,
+          "gid": 2,
+          "x": 13,
+          "y": 4,
+          "width": 1,
+          "height": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.5
+        }
+      ]
+    },
+    {
+      "id": 117,
+      "name": "Backdrop overlay 0",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 0,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 118,
+      "name": "Source overlay 0",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 0,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true,
+      "mode": "overlay"
+    },
+    {
+      "id": 119,
+      "name": "Backdrop overlay 1",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 1,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 120,
+      "name": "Source overlay 1",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 1,
+      "offsety": 4,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "overlay"
+    },
+    {
+      "id": 121,
+      "name": "Backdrop overlay 2",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 2,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 122,
+      "name": "Source overlay 2",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 2,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true,
+      "mode": "overlay"
+    },
+    {
+      "id": 123,
+      "name": "Backdrop overlay 3",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 3,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 124,
+      "name": "Source overlay 3",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 3,
+      "offsety": 4,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "overlay"
+    },
+    {
+      "id": 125,
+      "name": "Backdrop overlay 4",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 4,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 126,
+      "name": "Source overlay 4",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 4,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true,
+      "mode": "overlay"
+    },
+    {
+      "id": 127,
+      "name": "Backdrop overlay 5",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 5,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 128,
+      "name": "Source overlay 5",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 5,
+      "offsety": 4,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "overlay"
+    },
+    {
+      "id": 129,
+      "name": "Backdrop overlay 6",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 6,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 130,
+      "name": "Source overlay 6",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 6,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true,
+      "mode": "overlay"
+    },
+    {
+      "id": 131,
+      "name": "Backdrop overlay 7",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 7,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 132,
+      "name": "Source overlay 7",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 7,
+      "offsety": 4,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "overlay"
+    },
+    {
+      "id": 133,
+      "name": "Backdrop overlay 8",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 8,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 134,
+      "name": "Source overlay 8",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 8,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true,
+      "mode": "overlay"
+    },
+    {
+      "id": 135,
+      "name": "Backdrop overlay 9",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 9,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 136,
+      "name": "Source overlay 9",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 9,
+      "offsety": 4,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "overlay"
+    },
+    {
+      "id": 137,
+      "name": "Backdrop overlay 10",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 10,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 138,
+      "name": "Source overlay 10",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 10,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true,
+      "mode": "overlay"
+    },
+    {
+      "id": 139,
+      "name": "Backdrop overlay 11",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 11,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 140,
+      "name": "Source overlay 11",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 11,
+      "offsety": 4,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "overlay"
+    },
+    {
+      "id": 141,
+      "name": "Backdrop overlay 12",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 12,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 143,
+      "name": "Parent overlay",
+      "type": "group",
+      "opacity": 0.5,
+      "visible": true,
+      "layers": [
+        {
+          "id": 142,
+          "name": "Source overlay 12",
+          "type": "imagelayer",
+          "image": "source-128.png",
+          "offsetx": 12,
+          "offsety": 4,
+          "opacity": 1,
+          "visible": true,
+          "mode": "overlay"
+        }
+      ]
+    },
+    {
+      "id": 144,
+      "name": "Backdrop overlay 13",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 13,
+      "offsety": 4,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 145,
+      "name": "Object overlay",
+      "type": "objectgroup",
+      "visible": true,
+      "opacity": 1,
+      "mode": "overlay",
+      "objects": [
+        {
+          "id": 5,
+          "gid": 2,
+          "x": 13,
+          "y": 5,
+          "width": 1,
+          "height": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.5
+        }
+      ]
+    },
+    {
+      "id": 146,
+      "name": "Backdrop darken 0",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 0,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 147,
+      "name": "Source darken 0",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 0,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true,
+      "mode": "darken"
+    },
+    {
+      "id": 148,
+      "name": "Backdrop darken 1",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 1,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 149,
+      "name": "Source darken 1",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 1,
+      "offsety": 5,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "darken"
+    },
+    {
+      "id": 150,
+      "name": "Backdrop darken 2",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 2,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 151,
+      "name": "Source darken 2",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 2,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true,
+      "mode": "darken"
+    },
+    {
+      "id": 152,
+      "name": "Backdrop darken 3",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 3,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 153,
+      "name": "Source darken 3",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 3,
+      "offsety": 5,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "darken"
+    },
+    {
+      "id": 154,
+      "name": "Backdrop darken 4",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 4,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 155,
+      "name": "Source darken 4",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 4,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true,
+      "mode": "darken"
+    },
+    {
+      "id": 156,
+      "name": "Backdrop darken 5",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 5,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 157,
+      "name": "Source darken 5",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 5,
+      "offsety": 5,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "darken"
+    },
+    {
+      "id": 158,
+      "name": "Backdrop darken 6",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 6,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 159,
+      "name": "Source darken 6",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 6,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true,
+      "mode": "darken"
+    },
+    {
+      "id": 160,
+      "name": "Backdrop darken 7",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 7,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 161,
+      "name": "Source darken 7",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 7,
+      "offsety": 5,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "darken"
+    },
+    {
+      "id": 162,
+      "name": "Backdrop darken 8",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 8,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 163,
+      "name": "Source darken 8",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 8,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true,
+      "mode": "darken"
+    },
+    {
+      "id": 164,
+      "name": "Backdrop darken 9",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 9,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 165,
+      "name": "Source darken 9",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 9,
+      "offsety": 5,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "darken"
+    },
+    {
+      "id": 166,
+      "name": "Backdrop darken 10",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 10,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 167,
+      "name": "Source darken 10",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 10,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true,
+      "mode": "darken"
+    },
+    {
+      "id": 168,
+      "name": "Backdrop darken 11",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 11,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 169,
+      "name": "Source darken 11",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 11,
+      "offsety": 5,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "darken"
+    },
+    {
+      "id": 170,
+      "name": "Backdrop darken 12",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 12,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 172,
+      "name": "Parent darken",
+      "type": "group",
+      "opacity": 0.5,
+      "visible": true,
+      "layers": [
+        {
+          "id": 171,
+          "name": "Source darken 12",
+          "type": "imagelayer",
+          "image": "source-128.png",
+          "offsetx": 12,
+          "offsety": 5,
+          "opacity": 1,
+          "visible": true,
+          "mode": "darken"
+        }
+      ]
+    },
+    {
+      "id": 173,
+      "name": "Backdrop darken 13",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 13,
+      "offsety": 5,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 174,
+      "name": "Object darken",
+      "type": "objectgroup",
+      "visible": true,
+      "opacity": 1,
+      "mode": "darken",
+      "objects": [
+        {
+          "id": 6,
+          "gid": 2,
+          "x": 13,
+          "y": 6,
+          "width": 1,
+          "height": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.5
+        }
+      ]
+    },
+    {
+      "id": 175,
+      "name": "Backdrop lighten 0",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 0,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 176,
+      "name": "Source lighten 0",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 0,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true,
+      "mode": "lighten"
+    },
+    {
+      "id": 177,
+      "name": "Backdrop lighten 1",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 1,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 178,
+      "name": "Source lighten 1",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 1,
+      "offsety": 6,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "lighten"
+    },
+    {
+      "id": 179,
+      "name": "Backdrop lighten 2",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 2,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 180,
+      "name": "Source lighten 2",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 2,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true,
+      "mode": "lighten"
+    },
+    {
+      "id": 181,
+      "name": "Backdrop lighten 3",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 3,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 182,
+      "name": "Source lighten 3",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 3,
+      "offsety": 6,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "lighten"
+    },
+    {
+      "id": 183,
+      "name": "Backdrop lighten 4",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 4,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 184,
+      "name": "Source lighten 4",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 4,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true,
+      "mode": "lighten"
+    },
+    {
+      "id": 185,
+      "name": "Backdrop lighten 5",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 5,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 186,
+      "name": "Source lighten 5",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 5,
+      "offsety": 6,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "lighten"
+    },
+    {
+      "id": 187,
+      "name": "Backdrop lighten 6",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 6,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 188,
+      "name": "Source lighten 6",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 6,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true,
+      "mode": "lighten"
+    },
+    {
+      "id": 189,
+      "name": "Backdrop lighten 7",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 7,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 190,
+      "name": "Source lighten 7",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 7,
+      "offsety": 6,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "lighten"
+    },
+    {
+      "id": 191,
+      "name": "Backdrop lighten 8",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 8,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 192,
+      "name": "Source lighten 8",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 8,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true,
+      "mode": "lighten"
+    },
+    {
+      "id": 193,
+      "name": "Backdrop lighten 9",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 9,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 194,
+      "name": "Source lighten 9",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 9,
+      "offsety": 6,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "lighten"
+    },
+    {
+      "id": 195,
+      "name": "Backdrop lighten 10",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 10,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 196,
+      "name": "Source lighten 10",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 10,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true,
+      "mode": "lighten"
+    },
+    {
+      "id": 197,
+      "name": "Backdrop lighten 11",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 11,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 198,
+      "name": "Source lighten 11",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 11,
+      "offsety": 6,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "lighten"
+    },
+    {
+      "id": 199,
+      "name": "Backdrop lighten 12",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 12,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 201,
+      "name": "Parent lighten",
+      "type": "group",
+      "opacity": 0.5,
+      "visible": true,
+      "layers": [
+        {
+          "id": 200,
+          "name": "Source lighten 12",
+          "type": "imagelayer",
+          "image": "source-128.png",
+          "offsetx": 12,
+          "offsety": 6,
+          "opacity": 1,
+          "visible": true,
+          "mode": "lighten"
+        }
+      ]
+    },
+    {
+      "id": 202,
+      "name": "Backdrop lighten 13",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 13,
+      "offsety": 6,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 203,
+      "name": "Object lighten",
+      "type": "objectgroup",
+      "visible": true,
+      "opacity": 1,
+      "mode": "lighten",
+      "objects": [
+        {
+          "id": 7,
+          "gid": 2,
+          "x": 13,
+          "y": 7,
+          "width": 1,
+          "height": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.5
+        }
+      ]
+    },
+    {
+      "id": 204,
+      "name": "Backdrop color-dodge 0",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 0,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 205,
+      "name": "Source color-dodge 0",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 0,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true,
+      "mode": "color-dodge"
+    },
+    {
+      "id": 206,
+      "name": "Backdrop color-dodge 1",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 1,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 207,
+      "name": "Source color-dodge 1",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 1,
+      "offsety": 7,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "color-dodge"
+    },
+    {
+      "id": 208,
+      "name": "Backdrop color-dodge 2",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 2,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 209,
+      "name": "Source color-dodge 2",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 2,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true,
+      "mode": "color-dodge"
+    },
+    {
+      "id": 210,
+      "name": "Backdrop color-dodge 3",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 3,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 211,
+      "name": "Source color-dodge 3",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 3,
+      "offsety": 7,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "color-dodge"
+    },
+    {
+      "id": 212,
+      "name": "Backdrop color-dodge 4",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 4,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 213,
+      "name": "Source color-dodge 4",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 4,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true,
+      "mode": "color-dodge"
+    },
+    {
+      "id": 214,
+      "name": "Backdrop color-dodge 5",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 5,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 215,
+      "name": "Source color-dodge 5",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 5,
+      "offsety": 7,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "color-dodge"
+    },
+    {
+      "id": 216,
+      "name": "Backdrop color-dodge 6",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 6,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 217,
+      "name": "Source color-dodge 6",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 6,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true,
+      "mode": "color-dodge"
+    },
+    {
+      "id": 218,
+      "name": "Backdrop color-dodge 7",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 7,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 219,
+      "name": "Source color-dodge 7",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 7,
+      "offsety": 7,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "color-dodge"
+    },
+    {
+      "id": 220,
+      "name": "Backdrop color-dodge 8",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 8,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 221,
+      "name": "Source color-dodge 8",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 8,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true,
+      "mode": "color-dodge"
+    },
+    {
+      "id": 222,
+      "name": "Backdrop color-dodge 9",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 9,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 223,
+      "name": "Source color-dodge 9",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 9,
+      "offsety": 7,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "color-dodge"
+    },
+    {
+      "id": 224,
+      "name": "Backdrop color-dodge 10",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 10,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 225,
+      "name": "Source color-dodge 10",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 10,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true,
+      "mode": "color-dodge"
+    },
+    {
+      "id": 226,
+      "name": "Backdrop color-dodge 11",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 11,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 227,
+      "name": "Source color-dodge 11",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 11,
+      "offsety": 7,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "color-dodge"
+    },
+    {
+      "id": 228,
+      "name": "Backdrop color-dodge 12",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 12,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 230,
+      "name": "Parent color-dodge",
+      "type": "group",
+      "opacity": 0.5,
+      "visible": true,
+      "layers": [
+        {
+          "id": 229,
+          "name": "Source color-dodge 12",
+          "type": "imagelayer",
+          "image": "source-128.png",
+          "offsetx": 12,
+          "offsety": 7,
+          "opacity": 1,
+          "visible": true,
+          "mode": "color-dodge"
+        }
+      ]
+    },
+    {
+      "id": 231,
+      "name": "Backdrop color-dodge 13",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 13,
+      "offsety": 7,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 232,
+      "name": "Object color-dodge",
+      "type": "objectgroup",
+      "visible": true,
+      "opacity": 1,
+      "mode": "color-dodge",
+      "objects": [
+        {
+          "id": 8,
+          "gid": 2,
+          "x": 13,
+          "y": 8,
+          "width": 1,
+          "height": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.5
+        }
+      ]
+    },
+    {
+      "id": 233,
+      "name": "Backdrop color-burn 0",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 0,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 234,
+      "name": "Source color-burn 0",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 0,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true,
+      "mode": "color-burn"
+    },
+    {
+      "id": 235,
+      "name": "Backdrop color-burn 1",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 1,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 236,
+      "name": "Source color-burn 1",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 1,
+      "offsety": 8,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "color-burn"
+    },
+    {
+      "id": 237,
+      "name": "Backdrop color-burn 2",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 2,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 238,
+      "name": "Source color-burn 2",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 2,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true,
+      "mode": "color-burn"
+    },
+    {
+      "id": 239,
+      "name": "Backdrop color-burn 3",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 3,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 240,
+      "name": "Source color-burn 3",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 3,
+      "offsety": 8,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "color-burn"
+    },
+    {
+      "id": 241,
+      "name": "Backdrop color-burn 4",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 4,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 242,
+      "name": "Source color-burn 4",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 4,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true,
+      "mode": "color-burn"
+    },
+    {
+      "id": 243,
+      "name": "Backdrop color-burn 5",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 5,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 244,
+      "name": "Source color-burn 5",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 5,
+      "offsety": 8,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "color-burn"
+    },
+    {
+      "id": 245,
+      "name": "Backdrop color-burn 6",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 6,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 246,
+      "name": "Source color-burn 6",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 6,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true,
+      "mode": "color-burn"
+    },
+    {
+      "id": 247,
+      "name": "Backdrop color-burn 7",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 7,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 248,
+      "name": "Source color-burn 7",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 7,
+      "offsety": 8,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "color-burn"
+    },
+    {
+      "id": 249,
+      "name": "Backdrop color-burn 8",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 8,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 250,
+      "name": "Source color-burn 8",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 8,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true,
+      "mode": "color-burn"
+    },
+    {
+      "id": 251,
+      "name": "Backdrop color-burn 9",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 9,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 252,
+      "name": "Source color-burn 9",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 9,
+      "offsety": 8,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "color-burn"
+    },
+    {
+      "id": 253,
+      "name": "Backdrop color-burn 10",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 10,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 254,
+      "name": "Source color-burn 10",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 10,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true,
+      "mode": "color-burn"
+    },
+    {
+      "id": 255,
+      "name": "Backdrop color-burn 11",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 11,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 256,
+      "name": "Source color-burn 11",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 11,
+      "offsety": 8,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "color-burn"
+    },
+    {
+      "id": 257,
+      "name": "Backdrop color-burn 12",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 12,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 259,
+      "name": "Parent color-burn",
+      "type": "group",
+      "opacity": 0.5,
+      "visible": true,
+      "layers": [
+        {
+          "id": 258,
+          "name": "Source color-burn 12",
+          "type": "imagelayer",
+          "image": "source-128.png",
+          "offsetx": 12,
+          "offsety": 8,
+          "opacity": 1,
+          "visible": true,
+          "mode": "color-burn"
+        }
+      ]
+    },
+    {
+      "id": 260,
+      "name": "Backdrop color-burn 13",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 13,
+      "offsety": 8,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 261,
+      "name": "Object color-burn",
+      "type": "objectgroup",
+      "visible": true,
+      "opacity": 1,
+      "mode": "color-burn",
+      "objects": [
+        {
+          "id": 9,
+          "gid": 2,
+          "x": 13,
+          "y": 9,
+          "width": 1,
+          "height": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.5
+        }
+      ]
+    },
+    {
+      "id": 262,
+      "name": "Backdrop hard-light 0",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 0,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 263,
+      "name": "Source hard-light 0",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 0,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true,
+      "mode": "hard-light"
+    },
+    {
+      "id": 264,
+      "name": "Backdrop hard-light 1",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 1,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 265,
+      "name": "Source hard-light 1",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 1,
+      "offsety": 9,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "hard-light"
+    },
+    {
+      "id": 266,
+      "name": "Backdrop hard-light 2",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 2,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 267,
+      "name": "Source hard-light 2",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 2,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true,
+      "mode": "hard-light"
+    },
+    {
+      "id": 268,
+      "name": "Backdrop hard-light 3",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 3,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 269,
+      "name": "Source hard-light 3",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 3,
+      "offsety": 9,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "hard-light"
+    },
+    {
+      "id": 270,
+      "name": "Backdrop hard-light 4",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 4,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 271,
+      "name": "Source hard-light 4",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 4,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true,
+      "mode": "hard-light"
+    },
+    {
+      "id": 272,
+      "name": "Backdrop hard-light 5",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 5,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 273,
+      "name": "Source hard-light 5",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 5,
+      "offsety": 9,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "hard-light"
+    },
+    {
+      "id": 274,
+      "name": "Backdrop hard-light 6",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 6,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 275,
+      "name": "Source hard-light 6",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 6,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true,
+      "mode": "hard-light"
+    },
+    {
+      "id": 276,
+      "name": "Backdrop hard-light 7",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 7,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 277,
+      "name": "Source hard-light 7",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 7,
+      "offsety": 9,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "hard-light"
+    },
+    {
+      "id": 278,
+      "name": "Backdrop hard-light 8",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 8,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 279,
+      "name": "Source hard-light 8",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 8,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true,
+      "mode": "hard-light"
+    },
+    {
+      "id": 280,
+      "name": "Backdrop hard-light 9",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 9,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 281,
+      "name": "Source hard-light 9",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 9,
+      "offsety": 9,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "hard-light"
+    },
+    {
+      "id": 282,
+      "name": "Backdrop hard-light 10",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 10,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 283,
+      "name": "Source hard-light 10",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 10,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true,
+      "mode": "hard-light"
+    },
+    {
+      "id": 284,
+      "name": "Backdrop hard-light 11",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 11,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 285,
+      "name": "Source hard-light 11",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 11,
+      "offsety": 9,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "hard-light"
+    },
+    {
+      "id": 286,
+      "name": "Backdrop hard-light 12",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 12,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 288,
+      "name": "Parent hard-light",
+      "type": "group",
+      "opacity": 0.5,
+      "visible": true,
+      "layers": [
+        {
+          "id": 287,
+          "name": "Source hard-light 12",
+          "type": "imagelayer",
+          "image": "source-128.png",
+          "offsetx": 12,
+          "offsety": 9,
+          "opacity": 1,
+          "visible": true,
+          "mode": "hard-light"
+        }
+      ]
+    },
+    {
+      "id": 289,
+      "name": "Backdrop hard-light 13",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 13,
+      "offsety": 9,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 290,
+      "name": "Object hard-light",
+      "type": "objectgroup",
+      "visible": true,
+      "opacity": 1,
+      "mode": "hard-light",
+      "objects": [
+        {
+          "id": 10,
+          "gid": 2,
+          "x": 13,
+          "y": 10,
+          "width": 1,
+          "height": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.5
+        }
+      ]
+    },
+    {
+      "id": 291,
+      "name": "Backdrop soft-light 0",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 0,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 292,
+      "name": "Source soft-light 0",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 0,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true,
+      "mode": "soft-light"
+    },
+    {
+      "id": 293,
+      "name": "Backdrop soft-light 1",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 1,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 294,
+      "name": "Source soft-light 1",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 1,
+      "offsety": 10,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "soft-light"
+    },
+    {
+      "id": 295,
+      "name": "Backdrop soft-light 2",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 2,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 296,
+      "name": "Source soft-light 2",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 2,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true,
+      "mode": "soft-light"
+    },
+    {
+      "id": 297,
+      "name": "Backdrop soft-light 3",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 3,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 298,
+      "name": "Source soft-light 3",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 3,
+      "offsety": 10,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "soft-light"
+    },
+    {
+      "id": 299,
+      "name": "Backdrop soft-light 4",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 4,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 300,
+      "name": "Source soft-light 4",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 4,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true,
+      "mode": "soft-light"
+    },
+    {
+      "id": 301,
+      "name": "Backdrop soft-light 5",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 5,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 302,
+      "name": "Source soft-light 5",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 5,
+      "offsety": 10,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "soft-light"
+    },
+    {
+      "id": 303,
+      "name": "Backdrop soft-light 6",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 6,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 304,
+      "name": "Source soft-light 6",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 6,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true,
+      "mode": "soft-light"
+    },
+    {
+      "id": 305,
+      "name": "Backdrop soft-light 7",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 7,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 306,
+      "name": "Source soft-light 7",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 7,
+      "offsety": 10,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "soft-light"
+    },
+    {
+      "id": 307,
+      "name": "Backdrop soft-light 8",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 8,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 308,
+      "name": "Source soft-light 8",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 8,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true,
+      "mode": "soft-light"
+    },
+    {
+      "id": 309,
+      "name": "Backdrop soft-light 9",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 9,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 310,
+      "name": "Source soft-light 9",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 9,
+      "offsety": 10,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "soft-light"
+    },
+    {
+      "id": 311,
+      "name": "Backdrop soft-light 10",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 10,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 312,
+      "name": "Source soft-light 10",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 10,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true,
+      "mode": "soft-light"
+    },
+    {
+      "id": 313,
+      "name": "Backdrop soft-light 11",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 11,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 314,
+      "name": "Source soft-light 11",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 11,
+      "offsety": 10,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "soft-light"
+    },
+    {
+      "id": 315,
+      "name": "Backdrop soft-light 12",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 12,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 317,
+      "name": "Parent soft-light",
+      "type": "group",
+      "opacity": 0.5,
+      "visible": true,
+      "layers": [
+        {
+          "id": 316,
+          "name": "Source soft-light 12",
+          "type": "imagelayer",
+          "image": "source-128.png",
+          "offsetx": 12,
+          "offsety": 10,
+          "opacity": 1,
+          "visible": true,
+          "mode": "soft-light"
+        }
+      ]
+    },
+    {
+      "id": 318,
+      "name": "Backdrop soft-light 13",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 13,
+      "offsety": 10,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 319,
+      "name": "Object soft-light",
+      "type": "objectgroup",
+      "visible": true,
+      "opacity": 1,
+      "mode": "soft-light",
+      "objects": [
+        {
+          "id": 11,
+          "gid": 2,
+          "x": 13,
+          "y": 11,
+          "width": 1,
+          "height": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.5
+        }
+      ]
+    },
+    {
+      "id": 320,
+      "name": "Backdrop difference 0",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 0,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 321,
+      "name": "Source difference 0",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 0,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true,
+      "mode": "difference"
+    },
+    {
+      "id": 322,
+      "name": "Backdrop difference 1",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 1,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 323,
+      "name": "Source difference 1",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 1,
+      "offsety": 11,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "difference"
+    },
+    {
+      "id": 324,
+      "name": "Backdrop difference 2",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 2,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 325,
+      "name": "Source difference 2",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 2,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true,
+      "mode": "difference"
+    },
+    {
+      "id": 326,
+      "name": "Backdrop difference 3",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 3,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 327,
+      "name": "Source difference 3",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 3,
+      "offsety": 11,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "difference"
+    },
+    {
+      "id": 328,
+      "name": "Backdrop difference 4",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 4,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 329,
+      "name": "Source difference 4",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 4,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true,
+      "mode": "difference"
+    },
+    {
+      "id": 330,
+      "name": "Backdrop difference 5",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 5,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 331,
+      "name": "Source difference 5",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 5,
+      "offsety": 11,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "difference"
+    },
+    {
+      "id": 332,
+      "name": "Backdrop difference 6",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 6,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 333,
+      "name": "Source difference 6",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 6,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true,
+      "mode": "difference"
+    },
+    {
+      "id": 334,
+      "name": "Backdrop difference 7",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 7,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 335,
+      "name": "Source difference 7",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 7,
+      "offsety": 11,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "difference"
+    },
+    {
+      "id": 336,
+      "name": "Backdrop difference 8",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 8,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 337,
+      "name": "Source difference 8",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 8,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true,
+      "mode": "difference"
+    },
+    {
+      "id": 338,
+      "name": "Backdrop difference 9",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 9,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 339,
+      "name": "Source difference 9",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 9,
+      "offsety": 11,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "difference"
+    },
+    {
+      "id": 340,
+      "name": "Backdrop difference 10",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 10,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 341,
+      "name": "Source difference 10",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 10,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true,
+      "mode": "difference"
+    },
+    {
+      "id": 342,
+      "name": "Backdrop difference 11",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 11,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 343,
+      "name": "Source difference 11",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 11,
+      "offsety": 11,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "difference"
+    },
+    {
+      "id": 344,
+      "name": "Backdrop difference 12",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 12,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 346,
+      "name": "Parent difference",
+      "type": "group",
+      "opacity": 0.5,
+      "visible": true,
+      "layers": [
+        {
+          "id": 345,
+          "name": "Source difference 12",
+          "type": "imagelayer",
+          "image": "source-128.png",
+          "offsetx": 12,
+          "offsety": 11,
+          "opacity": 1,
+          "visible": true,
+          "mode": "difference"
+        }
+      ]
+    },
+    {
+      "id": 347,
+      "name": "Backdrop difference 13",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 13,
+      "offsety": 11,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 348,
+      "name": "Object difference",
+      "type": "objectgroup",
+      "visible": true,
+      "opacity": 1,
+      "mode": "difference",
+      "objects": [
+        {
+          "id": 12,
+          "gid": 2,
+          "x": 13,
+          "y": 12,
+          "width": 1,
+          "height": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.5
+        }
+      ]
+    },
+    {
+      "id": 349,
+      "name": "Backdrop exclusion 0",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 0,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 350,
+      "name": "Source exclusion 0",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 0,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true,
+      "mode": "exclusion"
+    },
+    {
+      "id": 351,
+      "name": "Backdrop exclusion 1",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 1,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 352,
+      "name": "Source exclusion 1",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 1,
+      "offsety": 12,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "exclusion"
+    },
+    {
+      "id": 353,
+      "name": "Backdrop exclusion 2",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 2,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 354,
+      "name": "Source exclusion 2",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 2,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true,
+      "mode": "exclusion"
+    },
+    {
+      "id": 355,
+      "name": "Backdrop exclusion 3",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 3,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 356,
+      "name": "Source exclusion 3",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 3,
+      "offsety": 12,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "exclusion"
+    },
+    {
+      "id": 357,
+      "name": "Backdrop exclusion 4",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 4,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 358,
+      "name": "Source exclusion 4",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 4,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true,
+      "mode": "exclusion"
+    },
+    {
+      "id": 359,
+      "name": "Backdrop exclusion 5",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 5,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 360,
+      "name": "Source exclusion 5",
+      "type": "imagelayer",
+      "image": "source-255.png",
+      "offsetx": 5,
+      "offsety": 12,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "exclusion"
+    },
+    {
+      "id": 361,
+      "name": "Backdrop exclusion 6",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 6,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 362,
+      "name": "Source exclusion 6",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 6,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true,
+      "mode": "exclusion"
+    },
+    {
+      "id": 363,
+      "name": "Backdrop exclusion 7",
+      "type": "imagelayer",
+      "image": "back-255.png",
+      "offsetx": 7,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 364,
+      "name": "Source exclusion 7",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 7,
+      "offsety": 12,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "exclusion"
+    },
+    {
+      "id": 365,
+      "name": "Backdrop exclusion 8",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 8,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 366,
+      "name": "Source exclusion 8",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 8,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true,
+      "mode": "exclusion"
+    },
+    {
+      "id": 367,
+      "name": "Backdrop exclusion 9",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 9,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 368,
+      "name": "Source exclusion 9",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 9,
+      "offsety": 12,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "exclusion"
+    },
+    {
+      "id": 369,
+      "name": "Backdrop exclusion 10",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 10,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 370,
+      "name": "Source exclusion 10",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 10,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true,
+      "mode": "exclusion"
+    },
+    {
+      "id": 371,
+      "name": "Backdrop exclusion 11",
+      "type": "imagelayer",
+      "image": "back-0.png",
+      "offsetx": 11,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 372,
+      "name": "Source exclusion 11",
+      "type": "imagelayer",
+      "image": "source-128.png",
+      "offsetx": 11,
+      "offsety": 12,
+      "opacity": 0.5,
+      "visible": true,
+      "mode": "exclusion"
+    },
+    {
+      "id": 373,
+      "name": "Backdrop exclusion 12",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 12,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 375,
+      "name": "Parent exclusion",
+      "type": "group",
+      "opacity": 0.5,
+      "visible": true,
+      "layers": [
+        {
+          "id": 374,
+          "name": "Source exclusion 12",
+          "type": "imagelayer",
+          "image": "source-128.png",
+          "offsetx": 12,
+          "offsety": 12,
+          "opacity": 1,
+          "visible": true,
+          "mode": "exclusion"
+        }
+      ]
+    },
+    {
+      "id": 376,
+      "name": "Backdrop exclusion 13",
+      "type": "imagelayer",
+      "image": "back-128.png",
+      "offsetx": 13,
+      "offsety": 12,
+      "opacity": 1,
+      "visible": true
+    },
+    {
+      "id": 377,
+      "name": "Object exclusion",
+      "type": "objectgroup",
+      "visible": true,
+      "opacity": 1,
+      "mode": "exclusion",
+      "objects": [
+        {
+          "id": 13,
+          "gid": 2,
+          "x": 13,
+          "y": 13,
+          "width": 1,
+          "height": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.5
+        }
+      ]
+    }
+  ]
+}
