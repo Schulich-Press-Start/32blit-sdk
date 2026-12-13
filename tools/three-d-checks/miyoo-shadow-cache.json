@@ -1,0 +1,2815 @@
+{
+  "record_format": 1,
+  "experiment": "miyoo-oneghz-coarse-shadow-cache",
+  "base_commit": "54c2a07cdb35dc665b7b3828a7c42e653a904375",
+  "branch": "feature/3d-performance-regressions",
+  "decision": "rejected-and-removed",
+  "clock_khz": 1000000,
+  "render_size": [
+    320,
+    240
+  ],
+  "panel_size": [
+    640,
+    480
+  ],
+  "bands": 4,
+  "render_lanes": 2,
+  "worker_cpu": 1,
+  "interpolation": true,
+  "audio_active": true,
+  "audio_revision": "09d92d86c5",
+  "audio_format": {
+    "format": "S16_LE",
+    "rate": 48000,
+    "channels": 1
+  },
+  "audio_capture_instrumentation": false,
+  "diagnostic_tone": false,
+  "profile_instrumentation": false,
+  "geometry_or_quality_change": false,
+  "compiler": "GNU 15.3.0, static musl, Cortex-A7 NEON hard-float",
+  "kernel": "4.9.84 SMP PREEMPT armv7l",
+  "scope": "completed presentation intervals, not unique LCD frames; RAM capacity is separate",
+  "prototype": {
+    "tile_size": [
+      16,
+      4
+    ],
+    "cache_range_storage_bytes_per_320x60_band": 1200,
+    "implementation": "eligible receiver min/max; whole-span disjoint interval rejection with conservative rounded-depth envelope; original shader retained for survivors",
+    "source_sha256": {
+      "libs/three_d/detail/shadow_span.hpp": "6d156de9296f39b9917bf6684ffc90343726ee4fc590bd6f2052d6938098a71a",
+      "libs/three_d/three_d.cpp": "fdff936ee68b402353b9d8f5427b9d5cd768a75ed8b3f6ab38a7b1cc0f393976",
+      "libs/three_d/RasterSpans498ceee4.cmake": "6e59c7914611d96d2eec3cea94ab9b52837fb7fcca5cc8a6b2518b408c4d6c81",
+      "libs/three_d/RasterProfile498ceee4.cmake": "5e4f8039643d068bbe514729ce12f3f3050ffe0b4bc44f854586eb8e53a8f4d2",
+      "libs/three_d/detail/raster_profile.hpp": "7520d6b820c3d16730a0e29afef7693a5537320640217072c89d2cccbb02f08d",
+      "libs/three_d/tests/CMakeLists.txt": "7508acf9bb665d3cc70b8b51a5377747ea2c8410c1d1e79716f82b0138909cfe",
+      "libs/three_d/tests/shadow_bounds_test.cpp": "0944c405bf48ad46404f0e006614cac588c24a0134396d77fc4fa8f3472806da",
+      "libs/three_d/tests/shadow_bounds_bench.cpp": "698aace0861456082614c0b7a8f6d02d11125e9534a08f46f10b2ad10c3f1a28"
+    },
+    "source_availability": "Rejected prototype archived locally, not retained as SDK code or distributed with the private game."
+  },
+  "restored_source_sha256": {
+    "libs/three_d/detail/shadow_span.hpp": "1021fbc767c2140c7e98cf936c9c6123996150534fa92edbbe642aecb444c297",
+    "libs/three_d/three_d.cpp": "1efe59469df376632ec6e6b2a5abc9e5563c1a0c0056d7f686626f0edff2e405",
+    "libs/three_d/RasterSpans498ceee4.cmake": "029f8921c8c2d013e6360dfa12bb9d8806d54ee297deef8e24a09ee78cf7b8e6",
+    "libs/three_d/RasterProfile498ceee4.cmake": "82d397116906d31e25d14d3e387f8362ce6a6e0f345cfeb9f638ed21871d3f24",
+    "libs/three_d/detail/raster_profile.hpp": "3cf1ec3c507d70caef2cfbe74033f007b72bbd0f1e65ef3e4fda10a2f195b8fb",
+    "libs/three_d/tests/CMakeLists.txt": "ed139352b85f6df70accc2d06d651d924955a0b02ab0317f9e98fc10396c5692"
+  },
+  "binary_sha256": {
+    "baseline-audio": "c2dcd6e17f5636fb9985adf984ead3ac8ff3006104768c33b7272fb8c33618a2",
+    "candidate-audio": "5dadf957627950930a95d3ce620a373cdfc9dc25b5fd1170dc32b2aac9b85c73",
+    "bounds-arm-test": "35e8df51e63c101fb4bda2036072fd91615ccb26e3f59c951738b88c27ca49a7",
+    "bounds-arm-bench": "e6aff850dacd9e70faa5d402a40b5b378bd433d3877f072a7dea0c63f36cd5b2"
+  },
+  "correctness": {
+    "host_scalar_asan_ubsan": "passed",
+    "actual_arm_neon": "passed",
+    "static_source_images": [
+      "town: exact",
+      "route: exact"
+    ],
+    "static_actual_framebuffer_images": [
+      "town: exact",
+      "route: exact"
+    ]
+  },
+  "microbenchmark": {
+    "width": 320,
+    "band_height": 60,
+    "stride": 333,
+    "spans_per_band": 4620,
+    "tested_pixels_per_band": 29400,
+    "samples": 4,
+    "batches_per_sample": 16,
+    "includes_cache_construction": true,
+    "includes_equal_reset_cost": true,
+    "clock": "CLOCK_THREAD_CPUTIME_ID",
+    "cpu_affinity": "inherited; taskset unavailable",
+    "raw_lines": [
+      "MICRO_CLOCK_KHZ=1000000",
+      "shadow_bounds_test passed (selected=neon)",
+      "benchmark=shadow_bounds width=320 height=60 stride=333 samples=4 batches=16 neon=1 timing_includes_reset=1 candidate_includes_build=1",
+      "cpu_clock=CLOCK_THREAD_CPUTIME_ID",
+      "scenario=rejection_heavy verification=equal span_calls_per_band=4620 tested_pixels_per_band=29400 rejected_rows_per_band=4304 rejected_pixels_per_band=27347 checksum=1603594388718649085",
+      "scenario=rejection_heavy path=baseline sample=0 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=16564667 thread_cpu_ns=16501001 checksum=1603594388718649085",
+      "scenario=rejection_heavy path=build_and_bounded sample=0 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=12457667 thread_cpu_ns=12426500 checksum=1603594388718649085",
+      "scenario=rejection_heavy path=build_and_bounded sample=1 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=12465167 thread_cpu_ns=12427499 checksum=1603594388718649085",
+      "scenario=rejection_heavy path=baseline sample=1 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=16323000 thread_cpu_ns=16291667 checksum=1603594388718649085",
+      "scenario=rejection_heavy path=baseline sample=2 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=16303667 thread_cpu_ns=16272833 checksum=1603594388718649085",
+      "scenario=rejection_heavy path=build_and_bounded sample=2 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=12534167 thread_cpu_ns=12470834 checksum=1603594388718649085",
+      "scenario=rejection_heavy path=build_and_bounded sample=3 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=12292500 thread_cpu_ns=12287000 checksum=1603594388718649085",
+      "scenario=rejection_heavy path=baseline sample=3 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=16261000 thread_cpu_ns=16229334 checksum=1603594388718649085",
+      "scenario=all_pass verification=equal span_calls_per_band=4620 tested_pixels_per_band=29400 rejected_rows_per_band=0 rejected_pixels_per_band=0 checksum=7869861522461984035",
+      "scenario=all_pass path=baseline sample=0 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=17988834 thread_cpu_ns=17955333 checksum=7869861522461984035",
+      "scenario=all_pass path=build_and_bounded sample=0 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=27074000 thread_cpu_ns=27034500 checksum=7869861522461984035",
+      "scenario=all_pass path=build_and_bounded sample=1 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=27433333 thread_cpu_ns=27369833 checksum=7869861522461984035",
+      "scenario=all_pass path=baseline sample=1 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=17864167 thread_cpu_ns=17817666 checksum=7869861522461984035",
+      "scenario=all_pass path=baseline sample=2 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=17928834 thread_cpu_ns=17896334 checksum=7869861522461984035",
+      "scenario=all_pass path=build_and_bounded sample=2 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=27360167 thread_cpu_ns=27303833 checksum=7869861522461984035",
+      "scenario=all_pass path=build_and_bounded sample=3 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=27402833 thread_cpu_ns=27322166 checksum=7869861522461984035",
+      "scenario=all_pass path=baseline sample=3 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=17850000 thread_cpu_ns=17795833 checksum=7869861522461984035",
+      "scenario=mixed_flagged_clear verification=equal span_calls_per_band=4620 tested_pixels_per_band=29400 rejected_rows_per_band=1759 rejected_pixels_per_band=7843 checksum=3010655508015061381",
+      "scenario=mixed_flagged_clear path=baseline sample=0 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=14325167 thread_cpu_ns=14282333 checksum=3010655508015061381",
+      "scenario=mixed_flagged_clear path=build_and_bounded sample=0 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=20895500 thread_cpu_ns=20838666 checksum=3010655508015061381",
+      "scenario=mixed_flagged_clear path=build_and_bounded sample=1 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=20563334 thread_cpu_ns=20535500 checksum=3010655508015061381",
+      "scenario=mixed_flagged_clear path=baseline sample=1 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=14080500 thread_cpu_ns=14042834 checksum=3010655508015061381",
+      "scenario=mixed_flagged_clear path=baseline sample=2 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=14459333 thread_cpu_ns=14378499 checksum=3010655508015061381",
+      "scenario=mixed_flagged_clear path=build_and_bounded sample=2 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=20967000 thread_cpu_ns=20931666 checksum=3010655508015061381",
+      "scenario=mixed_flagged_clear path=build_and_bounded sample=3 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=20763000 thread_cpu_ns=20730000 checksum=3010655508015061381",
+      "scenario=mixed_flagged_clear path=baseline sample=3 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=14158167 thread_cpu_ns=14097332 checksum=3010655508015061381",
+      "scenario=coherent_varying verification=equal span_calls_per_band=4620 tested_pixels_per_band=29400 rejected_rows_per_band=0 rejected_pixels_per_band=0 checksum=896303892163878079",
+      "scenario=coherent_varying path=baseline sample=0 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=17979166 thread_cpu_ns=17946833 checksum=896303892163878079",
+      "scenario=coherent_varying path=build_and_bounded sample=0 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=35217833 thread_cpu_ns=35103999 checksum=896303892163878079",
+      "scenario=coherent_varying path=build_and_bounded sample=1 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=35468834 thread_cpu_ns=35375333 checksum=896303892163878079",
+      "scenario=coherent_varying path=baseline sample=1 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=20113333 thread_cpu_ns=18350504 checksum=896303892163878079",
+      "scenario=coherent_varying path=baseline sample=2 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=17863333 thread_cpu_ns=17828666 checksum=896303892163878079",
+      "scenario=coherent_varying path=build_and_bounded sample=2 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=35044500 thread_cpu_ns=34978167 checksum=896303892163878079",
+      "scenario=coherent_varying path=build_and_bounded sample=3 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=34991167 thread_cpu_ns=34936167 checksum=896303892163878079",
+      "scenario=coherent_varying path=baseline sample=3 batches=16 span_calls=73920 tested_pixels=470400 elapsed_ns=17584000 thread_cpu_ns=17555667 checksum=896303892163878079",
+      "consumed_checksum=0",
+      "MICRO_RESTORED"
+    ],
+    "summary_thread_cpu_ns_per_band": {
+      "all_pass": {
+        "baseline": 1116062.5,
+        "build_and_bounded": 1707062.46875,
+        "candidate_cpu_change_fraction": 0.5295402083216665
+      },
+      "coherent_varying": {
+        "baseline": 1117984.34375,
+        "build_and_bounded": 2190067.6875,
+        "candidate_cpu_change_fraction": 0.9589430744208487
+      },
+      "mixed_flagged_clear": {
+        "baseline": 886864.53125,
+        "build_and_bounded": 1299020.8125,
+        "candidate_cpu_change_fraction": 0.46473420316976966
+      },
+      "rejection_heavy": {
+        "baseline": 1017640.625,
+        "build_and_bounded": 776687.46875,
+        "candidate_cpu_change_fraction": -0.23677627477774876
+      }
+    }
+  },
+  "cases": {
+    "baseline-moving-town": {
+      "exit": 0,
+      "settings": {
+        "SPS_TEST_CLOCK_KHZ": "1000000",
+        "SPS_MI_GFX_PROFILE": "0",
+        "SPS_MI_GFX_LOG_FRAMES": "0",
+        "SPS_BENCH_FRAMES": "64",
+        "SPS_BENCH_WARMUP": "6",
+        "SPS_CAPTURE": "0",
+        "SPS_INTERPOLATION": "1",
+        "SPS_FLOOR_FILTER": "0",
+        "SPS_START_TOWN": "1",
+        "SPS_TEST_MOVEMENT": "1",
+        "BLIT3D_CPU_PROFILE": "0",
+        "SPS_FRAME_TIMES": "1",
+        "SPS_CAPACITY_UNCAPPED": "0",
+        "SPS_BENCH_ROUTE": "0",
+        "SPS_PACING_VSYNC": "1",
+        "SPS_AUDIO_TONE": "0",
+        "SPS_PMU_COUNTERS": "0",
+        "BLIT3D_RASTER_PROFILE": "0"
+      },
+      "measurement_lines": [
+        "TEST case=baseline-moving-town mode=gfx governor=performance clock_khz=1000000",
+        "sps-frametime: END samples=64 min_ms=15.254666 p50_ms=16.994167 p95_ms=25.699500 p99_ms=30.299333 max_ms=30.299333 reference_budget_us=16667 over_reference_budget=41 method=nearest_rank clock=CLOCK_MONOTONIC scope=completed_present_intervals lcd_scanout_not_measured=1",
+        "sps-fps: END mode=gfx completed_frame_intervals=64 elapsed_ns=1183462166 elapsed_ms=1183.462166 presented_fps=54.078619 tickcount=119 ticks_per_second=100.552433 total_presented=70 total_ticks=129",
+        "ALSA: opened hw:0,0 S16_LE 48000 Hz 1 channel(s), 3x512 frames",
+        "ALSA: stopped frames=94208 underruns=0",
+        "RESTORED governor=ondemand max_khz=1200000 pan=0,480"
+      ],
+      "raw_intervals": [
+        {
+          "sample": 1,
+          "completed_elapsed_ns": 15553500,
+          "interval_ns": 15553500
+        },
+        {
+          "sample": 2,
+          "completed_elapsed_ns": 45852833,
+          "interval_ns": 30299333
+        },
+        {
+          "sample": 3,
+          "completed_elapsed_ns": 62427833,
+          "interval_ns": 16575000
+        },
+        {
+          "sample": 4,
+          "completed_elapsed_ns": 80094833,
+          "interval_ns": 17667000
+        },
+        {
+          "sample": 5,
+          "completed_elapsed_ns": 96559333,
+          "interval_ns": 16464500
+        },
+        {
+          "sample": 6,
+          "completed_elapsed_ns": 119939000,
+          "interval_ns": 23379667
+        },
+        {
+          "sample": 7,
+          "completed_elapsed_ns": 136765500,
+          "interval_ns": 16826500
+        },
+        {
+          "sample": 8,
+          "completed_elapsed_ns": 162895000,
+          "interval_ns": 26129500
+        },
+        {
+          "sample": 9,
+          "completed_elapsed_ns": 179210333,
+          "interval_ns": 16315333
+        },
+        {
+          "sample": 10,
+          "completed_elapsed_ns": 196008000,
+          "interval_ns": 16797667
+        },
+        {
+          "sample": 11,
+          "completed_elapsed_ns": 213136166,
+          "interval_ns": 17128166
+        },
+        {
+          "sample": 12,
+          "completed_elapsed_ns": 230821000,
+          "interval_ns": 17684834
+        },
+        {
+          "sample": 13,
+          "completed_elapsed_ns": 246272333,
+          "interval_ns": 15451333
+        },
+        {
+          "sample": 14,
+          "completed_elapsed_ns": 271371333,
+          "interval_ns": 25099000
+        },
+        {
+          "sample": 15,
+          "completed_elapsed_ns": 297070833,
+          "interval_ns": 25699500
+        },
+        {
+          "sample": 16,
+          "completed_elapsed_ns": 313544333,
+          "interval_ns": 16473500
+        },
+        {
+          "sample": 17,
+          "completed_elapsed_ns": 342189000,
+          "interval_ns": 28644667
+        },
+        {
+          "sample": 18,
+          "completed_elapsed_ns": 357443666,
+          "interval_ns": 15254666
+        },
+        {
+          "sample": 19,
+          "completed_elapsed_ns": 380029166,
+          "interval_ns": 22585500
+        },
+        {
+          "sample": 20,
+          "completed_elapsed_ns": 396991666,
+          "interval_ns": 16962500
+        },
+        {
+          "sample": 21,
+          "completed_elapsed_ns": 413764166,
+          "interval_ns": 16772500
+        },
+        {
+          "sample": 22,
+          "completed_elapsed_ns": 431131666,
+          "interval_ns": 17367500
+        },
+        {
+          "sample": 23,
+          "completed_elapsed_ns": 451015666,
+          "interval_ns": 19884000
+        },
+        {
+          "sample": 24,
+          "completed_elapsed_ns": 472969333,
+          "interval_ns": 21953667
+        },
+        {
+          "sample": 25,
+          "completed_elapsed_ns": 488943833,
+          "interval_ns": 15974500
+        },
+        {
+          "sample": 26,
+          "completed_elapsed_ns": 506980500,
+          "interval_ns": 18036667
+        },
+        {
+          "sample": 27,
+          "completed_elapsed_ns": 523586166,
+          "interval_ns": 16605666
+        },
+        {
+          "sample": 28,
+          "completed_elapsed_ns": 548729833,
+          "interval_ns": 25143667
+        },
+        {
+          "sample": 29,
+          "completed_elapsed_ns": 566336833,
+          "interval_ns": 17607000
+        },
+        {
+          "sample": 30,
+          "completed_elapsed_ns": 582644166,
+          "interval_ns": 16307333
+        },
+        {
+          "sample": 31,
+          "completed_elapsed_ns": 600356000,
+          "interval_ns": 17711834
+        },
+        {
+          "sample": 32,
+          "completed_elapsed_ns": 620566833,
+          "interval_ns": 20210833
+        },
+        {
+          "sample": 33,
+          "completed_elapsed_ns": 636715500,
+          "interval_ns": 16148667
+        },
+        {
+          "sample": 34,
+          "completed_elapsed_ns": 660478666,
+          "interval_ns": 23763166
+        },
+        {
+          "sample": 35,
+          "completed_elapsed_ns": 677007166,
+          "interval_ns": 16528500
+        },
+        {
+          "sample": 36,
+          "completed_elapsed_ns": 698197166,
+          "interval_ns": 21190000
+        },
+        {
+          "sample": 37,
+          "completed_elapsed_ns": 714967000,
+          "interval_ns": 16769834
+        },
+        {
+          "sample": 38,
+          "completed_elapsed_ns": 731596833,
+          "interval_ns": 16629833
+        },
+        {
+          "sample": 39,
+          "completed_elapsed_ns": 748421333,
+          "interval_ns": 16824500
+        },
+        {
+          "sample": 40,
+          "completed_elapsed_ns": 766575166,
+          "interval_ns": 18153833
+        },
+        {
+          "sample": 41,
+          "completed_elapsed_ns": 782682166,
+          "interval_ns": 16107000
+        },
+        {
+          "sample": 42,
+          "completed_elapsed_ns": 799676333,
+          "interval_ns": 16994167
+        },
+        {
+          "sample": 43,
+          "completed_elapsed_ns": 819443166,
+          "interval_ns": 19766833
+        },
+        {
+          "sample": 44,
+          "completed_elapsed_ns": 839452166,
+          "interval_ns": 20009000
+        },
+        {
+          "sample": 45,
+          "completed_elapsed_ns": 859358000,
+          "interval_ns": 19905834
+        },
+        {
+          "sample": 46,
+          "completed_elapsed_ns": 883070666,
+          "interval_ns": 23712666
+        },
+        {
+          "sample": 47,
+          "completed_elapsed_ns": 898652833,
+          "interval_ns": 15582167
+        },
+        {
+          "sample": 48,
+          "completed_elapsed_ns": 916373166,
+          "interval_ns": 17720333
+        },
+        {
+          "sample": 49,
+          "completed_elapsed_ns": 931998833,
+          "interval_ns": 15625667
+        },
+        {
+          "sample": 50,
+          "completed_elapsed_ns": 950146500,
+          "interval_ns": 18147667
+        },
+        {
+          "sample": 51,
+          "completed_elapsed_ns": 965553333,
+          "interval_ns": 15406833
+        },
+        {
+          "sample": 52,
+          "completed_elapsed_ns": 982475333,
+          "interval_ns": 16922000
+        },
+        {
+          "sample": 53,
+          "completed_elapsed_ns": 999013166,
+          "interval_ns": 16537833
+        },
+        {
+          "sample": 54,
+          "completed_elapsed_ns": 1016251666,
+          "interval_ns": 17238500
+        },
+        {
+          "sample": 55,
+          "completed_elapsed_ns": 1032710500,
+          "interval_ns": 16458834
+        },
+        {
+          "sample": 56,
+          "completed_elapsed_ns": 1049926333,
+          "interval_ns": 17215833
+        },
+        {
+          "sample": 57,
+          "completed_elapsed_ns": 1066244000,
+          "interval_ns": 16317667
+        },
+        {
+          "sample": 58,
+          "completed_elapsed_ns": 1082739000,
+          "interval_ns": 16495000
+        },
+        {
+          "sample": 59,
+          "completed_elapsed_ns": 1100723000,
+          "interval_ns": 17984000
+        },
+        {
+          "sample": 60,
+          "completed_elapsed_ns": 1116258333,
+          "interval_ns": 15535333
+        },
+        {
+          "sample": 61,
+          "completed_elapsed_ns": 1133347000,
+          "interval_ns": 17088667
+        },
+        {
+          "sample": 62,
+          "completed_elapsed_ns": 1150700500,
+          "interval_ns": 17353500
+        },
+        {
+          "sample": 63,
+          "completed_elapsed_ns": 1166591833,
+          "interval_ns": 15891333
+        },
+        {
+          "sample": 64,
+          "completed_elapsed_ns": 1183462166,
+          "interval_ns": 16870333
+        }
+      ]
+    },
+    "baseline-moving-route": {
+      "exit": 0,
+      "settings": {
+        "SPS_TEST_CLOCK_KHZ": "1000000",
+        "SPS_MI_GFX_PROFILE": "0",
+        "SPS_MI_GFX_LOG_FRAMES": "0",
+        "SPS_BENCH_FRAMES": "64",
+        "SPS_BENCH_WARMUP": "6",
+        "SPS_CAPTURE": "0",
+        "SPS_INTERPOLATION": "1",
+        "SPS_FLOOR_FILTER": "0",
+        "SPS_START_TOWN": "1",
+        "SPS_TEST_MOVEMENT": "1",
+        "BLIT3D_CPU_PROFILE": "0",
+        "SPS_FRAME_TIMES": "1",
+        "SPS_CAPACITY_UNCAPPED": "0",
+        "SPS_BENCH_ROUTE": "1",
+        "SPS_PACING_VSYNC": "1",
+        "SPS_AUDIO_TONE": "0",
+        "SPS_PMU_COUNTERS": "0",
+        "BLIT3D_RASTER_PROFILE": "0"
+      },
+      "measurement_lines": [
+        "TEST case=baseline-moving-route mode=gfx governor=performance clock_khz=1000000",
+        "sps-frametime: END samples=64 min_ms=23.899000 p50_ms=27.409000 p95_ms=29.894500 p99_ms=30.128333 max_ms=30.128333 reference_budget_us=16667 over_reference_budget=64 method=nearest_rank clock=CLOCK_MONOTONIC scope=completed_present_intervals lcd_scanout_not_measured=1",
+        "sps-fps: END mode=gfx completed_frame_intervals=64 elapsed_ns=1758637166 elapsed_ms=1758.637166 presented_fps=36.391816 tickcount=175 ticks_per_second=99.508872 total_presented=70 total_ticks=188",
+        "ALSA: opened hw:0,0 S16_LE 48000 Hz 1 channel(s), 3x512 frames",
+        "ALSA: stopped frames=122880 underruns=0",
+        "RESTORED governor=ondemand max_khz=1200000 pan=0,480"
+      ],
+      "raw_intervals": [
+        {
+          "sample": 1,
+          "completed_elapsed_ns": 26362333,
+          "interval_ns": 26362333
+        },
+        {
+          "sample": 2,
+          "completed_elapsed_ns": 53103166,
+          "interval_ns": 26740833
+        },
+        {
+          "sample": 3,
+          "completed_elapsed_ns": 79366833,
+          "interval_ns": 26263667
+        },
+        {
+          "sample": 4,
+          "completed_elapsed_ns": 106144666,
+          "interval_ns": 26777833
+        },
+        {
+          "sample": 5,
+          "completed_elapsed_ns": 133678333,
+          "interval_ns": 27533667
+        },
+        {
+          "sample": 6,
+          "completed_elapsed_ns": 160299833,
+          "interval_ns": 26621500
+        },
+        {
+          "sample": 7,
+          "completed_elapsed_ns": 187766166,
+          "interval_ns": 27466333
+        },
+        {
+          "sample": 8,
+          "completed_elapsed_ns": 215774000,
+          "interval_ns": 28007834
+        },
+        {
+          "sample": 9,
+          "completed_elapsed_ns": 243005833,
+          "interval_ns": 27231833
+        },
+        {
+          "sample": 10,
+          "completed_elapsed_ns": 270464666,
+          "interval_ns": 27458833
+        },
+        {
+          "sample": 11,
+          "completed_elapsed_ns": 298988000,
+          "interval_ns": 28523334
+        },
+        {
+          "sample": 12,
+          "completed_elapsed_ns": 327754500,
+          "interval_ns": 28766500
+        },
+        {
+          "sample": 13,
+          "completed_elapsed_ns": 356836500,
+          "interval_ns": 29082000
+        },
+        {
+          "sample": 14,
+          "completed_elapsed_ns": 386395666,
+          "interval_ns": 29559166
+        },
+        {
+          "sample": 15,
+          "completed_elapsed_ns": 416026500,
+          "interval_ns": 29630834
+        },
+        {
+          "sample": 16,
+          "completed_elapsed_ns": 445921000,
+          "interval_ns": 29894500
+        },
+        {
+          "sample": 17,
+          "completed_elapsed_ns": 476049333,
+          "interval_ns": 30128333
+        },
+        {
+          "sample": 18,
+          "completed_elapsed_ns": 506034833,
+          "interval_ns": 29985500
+        },
+        {
+          "sample": 19,
+          "completed_elapsed_ns": 535753000,
+          "interval_ns": 29718167
+        },
+        {
+          "sample": 20,
+          "completed_elapsed_ns": 564598166,
+          "interval_ns": 28845166
+        },
+        {
+          "sample": 21,
+          "completed_elapsed_ns": 594164333,
+          "interval_ns": 29566167
+        },
+        {
+          "sample": 22,
+          "completed_elapsed_ns": 623028000,
+          "interval_ns": 28863667
+        },
+        {
+          "sample": 23,
+          "completed_elapsed_ns": 651826500,
+          "interval_ns": 28798500
+        },
+        {
+          "sample": 24,
+          "completed_elapsed_ns": 680091666,
+          "interval_ns": 28265166
+        },
+        {
+          "sample": 25,
+          "completed_elapsed_ns": 708188500,
+          "interval_ns": 28096834
+        },
+        {
+          "sample": 26,
+          "completed_elapsed_ns": 735947333,
+          "interval_ns": 27758833
+        },
+        {
+          "sample": 27,
+          "completed_elapsed_ns": 763698500,
+          "interval_ns": 27751167
+        },
+        {
+          "sample": 28,
+          "completed_elapsed_ns": 790859000,
+          "interval_ns": 27160500
+        },
+        {
+          "sample": 29,
+          "completed_elapsed_ns": 818055333,
+          "interval_ns": 27196333
+        },
+        {
+          "sample": 30,
+          "completed_elapsed_ns": 847808000,
+          "interval_ns": 29752667
+        },
+        {
+          "sample": 31,
+          "completed_elapsed_ns": 875190500,
+          "interval_ns": 27382500
+        },
+        {
+          "sample": 32,
+          "completed_elapsed_ns": 901236666,
+          "interval_ns": 26046166
+        },
+        {
+          "sample": 33,
+          "completed_elapsed_ns": 927890833,
+          "interval_ns": 26654167
+        },
+        {
+          "sample": 34,
+          "completed_elapsed_ns": 954276166,
+          "interval_ns": 26385333
+        },
+        {
+          "sample": 35,
+          "completed_elapsed_ns": 979963500,
+          "interval_ns": 25687334
+        },
+        {
+          "sample": 36,
+          "completed_elapsed_ns": 1005803833,
+          "interval_ns": 25840333
+        },
+        {
+          "sample": 37,
+          "completed_elapsed_ns": 1030949500,
+          "interval_ns": 25145667
+        },
+        {
+          "sample": 38,
+          "completed_elapsed_ns": 1056323500,
+          "interval_ns": 25374000
+        },
+        {
+          "sample": 39,
+          "completed_elapsed_ns": 1081324333,
+          "interval_ns": 25000833
+        },
+        {
+          "sample": 40,
+          "completed_elapsed_ns": 1105223333,
+          "interval_ns": 23899000
+        },
+        {
+          "sample": 41,
+          "completed_elapsed_ns": 1130390500,
+          "interval_ns": 25167167
+        },
+        {
+          "sample": 42,
+          "completed_elapsed_ns": 1155613500,
+          "interval_ns": 25223000
+        },
+        {
+          "sample": 43,
+          "completed_elapsed_ns": 1180320166,
+          "interval_ns": 24706666
+        },
+        {
+          "sample": 44,
+          "completed_elapsed_ns": 1206050666,
+          "interval_ns": 25730500
+        },
+        {
+          "sample": 45,
+          "completed_elapsed_ns": 1231164500,
+          "interval_ns": 25113834
+        },
+        {
+          "sample": 46,
+          "completed_elapsed_ns": 1257061833,
+          "interval_ns": 25897333
+        },
+        {
+          "sample": 47,
+          "completed_elapsed_ns": 1282870000,
+          "interval_ns": 25808167
+        },
+        {
+          "sample": 48,
+          "completed_elapsed_ns": 1309080500,
+          "interval_ns": 26210500
+        },
+        {
+          "sample": 49,
+          "completed_elapsed_ns": 1335551166,
+          "interval_ns": 26470666
+        },
+        {
+          "sample": 50,
+          "completed_elapsed_ns": 1361330333,
+          "interval_ns": 25779167
+        },
+        {
+          "sample": 51,
+          "completed_elapsed_ns": 1388562000,
+          "interval_ns": 27231667
+        },
+        {
+          "sample": 52,
+          "completed_elapsed_ns": 1415614333,
+          "interval_ns": 27052333
+        },
+        {
+          "sample": 53,
+          "completed_elapsed_ns": 1441754666,
+          "interval_ns": 26140333
+        },
+        {
+          "sample": 54,
+          "completed_elapsed_ns": 1469163666,
+          "interval_ns": 27409000
+        },
+        {
+          "sample": 55,
+          "completed_elapsed_ns": 1499148166,
+          "interval_ns": 29984500
+        },
+        {
+          "sample": 56,
+          "completed_elapsed_ns": 1527286833,
+          "interval_ns": 28138667
+        },
+        {
+          "sample": 57,
+          "completed_elapsed_ns": 1555568333,
+          "interval_ns": 28281500
+        },
+        {
+          "sample": 58,
+          "completed_elapsed_ns": 1583727166,
+          "interval_ns": 28158833
+        },
+        {
+          "sample": 59,
+          "completed_elapsed_ns": 1612820500,
+          "interval_ns": 29093334
+        },
+        {
+          "sample": 60,
+          "completed_elapsed_ns": 1642141000,
+          "interval_ns": 29320500
+        },
+        {
+          "sample": 61,
+          "completed_elapsed_ns": 1671310333,
+          "interval_ns": 29169333
+        },
+        {
+          "sample": 62,
+          "completed_elapsed_ns": 1700503833,
+          "interval_ns": 29193500
+        },
+        {
+          "sample": 63,
+          "completed_elapsed_ns": 1729498500,
+          "interval_ns": 28994667
+        },
+        {
+          "sample": 64,
+          "completed_elapsed_ns": 1758637166,
+          "interval_ns": 29138666
+        }
+      ]
+    },
+    "baseline-image-town": {
+      "exit": 0,
+      "settings": {
+        "SPS_TEST_CLOCK_KHZ": "1000000",
+        "SPS_MI_GFX_PROFILE": "0",
+        "SPS_MI_GFX_LOG_FRAMES": "0",
+        "SPS_BENCH_FRAMES": "8",
+        "SPS_BENCH_WARMUP": "6",
+        "SPS_CAPTURE": "1",
+        "SPS_INTERPOLATION": "1",
+        "SPS_FLOOR_FILTER": "0",
+        "SPS_START_TOWN": "1",
+        "SPS_TEST_MOVEMENT": "0",
+        "BLIT3D_CPU_PROFILE": "0",
+        "SPS_FRAME_TIMES": "1",
+        "SPS_CAPACITY_UNCAPPED": "0",
+        "SPS_BENCH_ROUTE": "0",
+        "SPS_PACING_VSYNC": "1",
+        "SPS_AUDIO_TONE": "0",
+        "SPS_PMU_COUNTERS": "0",
+        "BLIT3D_RASTER_PROFILE": "0"
+      },
+      "measurement_lines": [
+        "TEST case=baseline-image-town mode=gfx governor=performance clock_khz=1000000",
+        "sps-frametime: END samples=8 min_ms=15.251500 p50_ms=16.731833 p95_ms=24.445667 p99_ms=24.445667 max_ms=24.445667 reference_budget_us=16667 over_reference_budget=5 method=nearest_rank clock=CLOCK_MONOTONIC scope=completed_present_intervals lcd_scanout_not_measured=1",
+        "sps-fps: END mode=gfx completed_frame_intervals=8 elapsed_ns=149541500 elapsed_ms=149.541500 presented_fps=53.496855 tickcount=15 ticks_per_second=100.306604 total_presented=14 total_ticks=25",
+        "ALSA: opened hw:0,0 S16_LE 48000 Hz 1 channel(s), 3x512 frames",
+        "ALSA: stopped frames=34816 underruns=0",
+        "RESTORED governor=ondemand max_khz=1200000 pan=0,480"
+      ],
+      "raw_intervals": [
+        {
+          "sample": 1,
+          "completed_elapsed_ns": 15836000,
+          "interval_ns": 15836000
+        },
+        {
+          "sample": 2,
+          "completed_elapsed_ns": 36337833,
+          "interval_ns": 20501833
+        },
+        {
+          "sample": 3,
+          "completed_elapsed_ns": 53069666,
+          "interval_ns": 16731833
+        },
+        {
+          "sample": 4,
+          "completed_elapsed_ns": 71600166,
+          "interval_ns": 18530500
+        },
+        {
+          "sample": 5,
+          "completed_elapsed_ns": 87205333,
+          "interval_ns": 15605167
+        },
+        {
+          "sample": 6,
+          "completed_elapsed_ns": 109844333,
+          "interval_ns": 22639000
+        },
+        {
+          "sample": 7,
+          "completed_elapsed_ns": 134290000,
+          "interval_ns": 24445667
+        },
+        {
+          "sample": 8,
+          "completed_elapsed_ns": 149541500,
+          "interval_ns": 15251500
+        }
+      ]
+    },
+    "baseline-image-route": {
+      "exit": 0,
+      "settings": {
+        "SPS_TEST_CLOCK_KHZ": "1000000",
+        "SPS_MI_GFX_PROFILE": "0",
+        "SPS_MI_GFX_LOG_FRAMES": "0",
+        "SPS_BENCH_FRAMES": "8",
+        "SPS_BENCH_WARMUP": "6",
+        "SPS_CAPTURE": "1",
+        "SPS_INTERPOLATION": "1",
+        "SPS_FLOOR_FILTER": "0",
+        "SPS_START_TOWN": "1",
+        "SPS_TEST_MOVEMENT": "0",
+        "BLIT3D_CPU_PROFILE": "0",
+        "SPS_FRAME_TIMES": "1",
+        "SPS_CAPACITY_UNCAPPED": "0",
+        "SPS_BENCH_ROUTE": "1",
+        "SPS_PACING_VSYNC": "1",
+        "SPS_AUDIO_TONE": "0",
+        "SPS_PMU_COUNTERS": "0",
+        "BLIT3D_RASTER_PROFILE": "0"
+      },
+      "measurement_lines": [
+        "TEST case=baseline-image-route mode=gfx governor=performance clock_khz=1000000",
+        "sps-frametime: END samples=8 min_ms=24.316167 p50_ms=25.088333 p95_ms=26.266000 p99_ms=26.266000 max_ms=26.266000 reference_budget_us=16667 over_reference_budget=8 method=nearest_rank clock=CLOCK_MONOTONIC scope=completed_present_intervals lcd_scanout_not_measured=1",
+        "sps-fps: END mode=gfx completed_frame_intervals=8 elapsed_ns=201753000 elapsed_ms=201.753000 presented_fps=39.652446 tickcount=20 ticks_per_second=99.131116 total_presented=14 total_ticks=34",
+        "ALSA: opened hw:0,0 S16_LE 48000 Hz 1 channel(s), 3x512 frames",
+        "ALSA: stopped frames=27648 underruns=0",
+        "RESTORED governor=ondemand max_khz=1200000 pan=0,480"
+      ],
+      "raw_intervals": [
+        {
+          "sample": 1,
+          "completed_elapsed_ns": 24497834,
+          "interval_ns": 24497834
+        },
+        {
+          "sample": 2,
+          "completed_elapsed_ns": 49986667,
+          "interval_ns": 25488833
+        },
+        {
+          "sample": 3,
+          "completed_elapsed_ns": 74315000,
+          "interval_ns": 24328333
+        },
+        {
+          "sample": 4,
+          "completed_elapsed_ns": 100553334,
+          "interval_ns": 26238334
+        },
+        {
+          "sample": 5,
+          "completed_elapsed_ns": 126819334,
+          "interval_ns": 26266000
+        },
+        {
+          "sample": 6,
+          "completed_elapsed_ns": 151907667,
+          "interval_ns": 25088333
+        },
+        {
+          "sample": 7,
+          "completed_elapsed_ns": 176223834,
+          "interval_ns": 24316167
+        },
+        {
+          "sample": 8,
+          "completed_elapsed_ns": 201753000,
+          "interval_ns": 25529166
+        }
+      ]
+    },
+    "baseline-fixed-route-ram": {
+      "exit": 0,
+      "settings": {
+        "SPS_TEST_CLOCK_KHZ": "1000000",
+        "SPS_MI_GFX_PROFILE": "0",
+        "SPS_MI_GFX_LOG_FRAMES": "0",
+        "SPS_BENCH_FRAMES": "16",
+        "SPS_BENCH_WARMUP": "6",
+        "SPS_CAPTURE": "0",
+        "SPS_INTERPOLATION": "1",
+        "SPS_FLOOR_FILTER": "0",
+        "SPS_START_TOWN": "1",
+        "SPS_TEST_MOVEMENT": "0",
+        "BLIT3D_CPU_PROFILE": "0",
+        "SPS_FRAME_TIMES": "1",
+        "SPS_CAPACITY_UNCAPPED": "1",
+        "SPS_BENCH_ROUTE": "1",
+        "SPS_PACING_VSYNC": "1",
+        "SPS_AUDIO_TONE": "0",
+        "SPS_PMU_COUNTERS": "0",
+        "BLIT3D_RASTER_PROFILE": "0"
+      },
+      "measurement_lines": [
+        "TEST case=baseline-fixed-route-ram mode=ram governor=performance clock_khz=1000000",
+        "sps-frametime: END samples=16 min_ms=19.225334 p50_ms=20.070500 p95_ms=22.433500 p99_ms=22.433500 max_ms=22.433500 reference_budget_us=16667 over_reference_budget=16 method=nearest_rank clock=CLOCK_MONOTONIC scope=completed_present_intervals lcd_scanout_not_measured=1",
+        "sps-fps: END mode=ram completed_frame_intervals=16 elapsed_ns=324312500 elapsed_ms=324.312500 presented_fps=49.335132 tickcount=32 ticks_per_second=98.670264 total_presented=22 total_ticks=42",
+        "ALSA: opened hw:0,0 S16_LE 48000 Hz 1 channel(s), 3x512 frames",
+        "ALSA: stopped frames=44032 underruns=0",
+        "RESTORED governor=ondemand max_khz=1200000 pan=0,480"
+      ],
+      "raw_intervals": [
+        {
+          "sample": 1,
+          "completed_elapsed_ns": 20036000,
+          "interval_ns": 20036000
+        },
+        {
+          "sample": 2,
+          "completed_elapsed_ns": 40499666,
+          "interval_ns": 20463666
+        },
+        {
+          "sample": 3,
+          "completed_elapsed_ns": 60464833,
+          "interval_ns": 19965167
+        },
+        {
+          "sample": 4,
+          "completed_elapsed_ns": 80426666,
+          "interval_ns": 19961833
+        },
+        {
+          "sample": 5,
+          "completed_elapsed_ns": 100237833,
+          "interval_ns": 19811167
+        },
+        {
+          "sample": 6,
+          "completed_elapsed_ns": 120382000,
+          "interval_ns": 20144167
+        },
+        {
+          "sample": 7,
+          "completed_elapsed_ns": 140728166,
+          "interval_ns": 20346166
+        },
+        {
+          "sample": 8,
+          "completed_elapsed_ns": 160858500,
+          "interval_ns": 20130334
+        },
+        {
+          "sample": 9,
+          "completed_elapsed_ns": 180836500,
+          "interval_ns": 19978000
+        },
+        {
+          "sample": 10,
+          "completed_elapsed_ns": 201859500,
+          "interval_ns": 21023000
+        },
+        {
+          "sample": 11,
+          "completed_elapsed_ns": 224293000,
+          "interval_ns": 22433500
+        },
+        {
+          "sample": 12,
+          "completed_elapsed_ns": 244598333,
+          "interval_ns": 20305333
+        },
+        {
+          "sample": 13,
+          "completed_elapsed_ns": 265139000,
+          "interval_ns": 20540667
+        },
+        {
+          "sample": 14,
+          "completed_elapsed_ns": 285016666,
+          "interval_ns": 19877666
+        },
+        {
+          "sample": 15,
+          "completed_elapsed_ns": 304242000,
+          "interval_ns": 19225334
+        },
+        {
+          "sample": 16,
+          "completed_elapsed_ns": 324312500,
+          "interval_ns": 20070500
+        }
+      ]
+    },
+    "candidate-image-town": {
+      "exit": 0,
+      "settings": {
+        "SPS_TEST_CLOCK_KHZ": "1000000",
+        "SPS_MI_GFX_PROFILE": "0",
+        "SPS_MI_GFX_LOG_FRAMES": "0",
+        "SPS_BENCH_FRAMES": "8",
+        "SPS_BENCH_WARMUP": "6",
+        "SPS_CAPTURE": "1",
+        "SPS_INTERPOLATION": "1",
+        "SPS_FLOOR_FILTER": "0",
+        "SPS_START_TOWN": "1",
+        "SPS_TEST_MOVEMENT": "0",
+        "BLIT3D_CPU_PROFILE": "0",
+        "SPS_FRAME_TIMES": "1",
+        "SPS_CAPACITY_UNCAPPED": "0",
+        "SPS_BENCH_ROUTE": "0",
+        "SPS_PACING_VSYNC": "1",
+        "SPS_AUDIO_TONE": "0",
+        "SPS_PMU_COUNTERS": "0",
+        "BLIT3D_RASTER_PROFILE": "0"
+      },
+      "measurement_lines": [
+        "TEST case=candidate-image-town mode=gfx governor=performance clock_khz=1000000",
+        "sps-frametime: END samples=8 min_ms=16.192000 p50_ms=17.033833 p95_ms=25.683833 p99_ms=25.683833 max_ms=25.683833 reference_budget_us=16667 over_reference_budget=6 method=nearest_rank clock=CLOCK_MONOTONIC scope=completed_present_intervals lcd_scanout_not_measured=1",
+        "sps-fps: END mode=gfx completed_frame_intervals=8 elapsed_ns=150896333 elapsed_ms=150.896333 presented_fps=53.016530 tickcount=15 ticks_per_second=99.405994 total_presented=14 total_ticks=24",
+        "ALSA: opened hw:0,0 S16_LE 48000 Hz 1 channel(s), 3x512 frames",
+        "ALSA: stopped frames=41984 underruns=0",
+        "RESTORED governor=ondemand max_khz=1200000 pan=0,480"
+      ],
+      "raw_intervals": [
+        {
+          "sample": 1,
+          "completed_elapsed_ns": 16501833,
+          "interval_ns": 16501833
+        },
+        {
+          "sample": 2,
+          "completed_elapsed_ns": 33535666,
+          "interval_ns": 17033833
+        },
+        {
+          "sample": 3,
+          "completed_elapsed_ns": 52175333,
+          "interval_ns": 18639667
+        },
+        {
+          "sample": 4,
+          "completed_elapsed_ns": 72181000,
+          "interval_ns": 20005667
+        },
+        {
+          "sample": 5,
+          "completed_elapsed_ns": 92317333,
+          "interval_ns": 20136333
+        },
+        {
+          "sample": 6,
+          "completed_elapsed_ns": 118001166,
+          "interval_ns": 25683833
+        },
+        {
+          "sample": 7,
+          "completed_elapsed_ns": 134193166,
+          "interval_ns": 16192000
+        },
+        {
+          "sample": 8,
+          "completed_elapsed_ns": 150896333,
+          "interval_ns": 16703167
+        }
+      ]
+    },
+    "candidate-image-route": {
+      "exit": 0,
+      "settings": {
+        "SPS_TEST_CLOCK_KHZ": "1000000",
+        "SPS_MI_GFX_PROFILE": "0",
+        "SPS_MI_GFX_LOG_FRAMES": "0",
+        "SPS_BENCH_FRAMES": "8",
+        "SPS_BENCH_WARMUP": "6",
+        "SPS_CAPTURE": "1",
+        "SPS_INTERPOLATION": "1",
+        "SPS_FLOOR_FILTER": "0",
+        "SPS_START_TOWN": "1",
+        "SPS_TEST_MOVEMENT": "0",
+        "BLIT3D_CPU_PROFILE": "0",
+        "SPS_FRAME_TIMES": "1",
+        "SPS_CAPACITY_UNCAPPED": "0",
+        "SPS_BENCH_ROUTE": "1",
+        "SPS_PACING_VSYNC": "1",
+        "SPS_AUDIO_TONE": "0",
+        "SPS_PMU_COUNTERS": "0",
+        "BLIT3D_RASTER_PROFILE": "0"
+      },
+      "measurement_lines": [
+        "TEST case=candidate-image-route mode=gfx governor=performance clock_khz=1000000",
+        "sps-frametime: END samples=8 min_ms=25.492167 p50_ms=26.202000 p95_ms=29.415834 p99_ms=29.415834 max_ms=29.415834 reference_budget_us=16667 over_reference_budget=8 method=nearest_rank clock=CLOCK_MONOTONIC scope=completed_present_intervals lcd_scanout_not_measured=1",
+        "sps-fps: END mode=gfx completed_frame_intervals=8 elapsed_ns=212422000 elapsed_ms=212.422000 presented_fps=37.660883 tickcount=21 ticks_per_second=98.859817 total_presented=14 total_ticks=35",
+        "ALSA: opened hw:0,0 S16_LE 48000 Hz 1 channel(s), 3x512 frames",
+        "ALSA: stopped frames=27648 underruns=0",
+        "RESTORED governor=ondemand max_khz=1200000 pan=0,480"
+      ],
+      "raw_intervals": [
+        {
+          "sample": 1,
+          "completed_elapsed_ns": 26195166,
+          "interval_ns": 26195166
+        },
+        {
+          "sample": 2,
+          "completed_elapsed_ns": 52546166,
+          "interval_ns": 26351000
+        },
+        {
+          "sample": 3,
+          "completed_elapsed_ns": 81962000,
+          "interval_ns": 29415834
+        },
+        {
+          "sample": 4,
+          "completed_elapsed_ns": 108160333,
+          "interval_ns": 26198333
+        },
+        {
+          "sample": 5,
+          "completed_elapsed_ns": 134473333,
+          "interval_ns": 26313000
+        },
+        {
+          "sample": 6,
+          "completed_elapsed_ns": 159965500,
+          "interval_ns": 25492167
+        },
+        {
+          "sample": 7,
+          "completed_elapsed_ns": 186167500,
+          "interval_ns": 26202000
+        },
+        {
+          "sample": 8,
+          "completed_elapsed_ns": 212422000,
+          "interval_ns": 26254500
+        }
+      ]
+    },
+    "candidate-moving-town": {
+      "exit": 0,
+      "settings": {
+        "SPS_TEST_CLOCK_KHZ": "1000000",
+        "SPS_MI_GFX_PROFILE": "0",
+        "SPS_MI_GFX_LOG_FRAMES": "0",
+        "SPS_BENCH_FRAMES": "64",
+        "SPS_BENCH_WARMUP": "6",
+        "SPS_CAPTURE": "0",
+        "SPS_INTERPOLATION": "1",
+        "SPS_FLOOR_FILTER": "0",
+        "SPS_START_TOWN": "1",
+        "SPS_TEST_MOVEMENT": "1",
+        "BLIT3D_CPU_PROFILE": "0",
+        "SPS_FRAME_TIMES": "1",
+        "SPS_CAPACITY_UNCAPPED": "0",
+        "SPS_BENCH_ROUTE": "0",
+        "SPS_PACING_VSYNC": "1",
+        "SPS_AUDIO_TONE": "0",
+        "SPS_PMU_COUNTERS": "0",
+        "BLIT3D_RASTER_PROFILE": "0"
+      },
+      "measurement_lines": [
+        "TEST case=candidate-moving-town mode=gfx governor=performance clock_khz=1000000",
+        "sps-frametime: END samples=64 min_ms=15.589166 p50_ms=17.144667 p95_ms=25.892166 p99_ms=26.053666 max_ms=26.053666 reference_budget_us=16667 over_reference_budget=43 method=nearest_rank clock=CLOCK_MONOTONIC scope=completed_present_intervals lcd_scanout_not_measured=1",
+        "sps-fps: END mode=gfx completed_frame_intervals=64 elapsed_ns=1212821666 elapsed_ms=1212.821666 presented_fps=52.769506 tickcount=121 ticks_per_second=99.767347 total_presented=70 total_ticks=131",
+        "ALSA: opened hw:0,0 S16_LE 48000 Hz 1 channel(s), 3x512 frames",
+        "ALSA: stopped frames=96256 underruns=0",
+        "RESTORED governor=ondemand max_khz=1200000 pan=0,480"
+      ],
+      "raw_intervals": [
+        {
+          "sample": 1,
+          "completed_elapsed_ns": 16017500,
+          "interval_ns": 16017500
+        },
+        {
+          "sample": 2,
+          "completed_elapsed_ns": 32192000,
+          "interval_ns": 16174500
+        },
+        {
+          "sample": 3,
+          "completed_elapsed_ns": 57559666,
+          "interval_ns": 25367666
+        },
+        {
+          "sample": 4,
+          "completed_elapsed_ns": 73383000,
+          "interval_ns": 15823334
+        },
+        {
+          "sample": 5,
+          "completed_elapsed_ns": 96154666,
+          "interval_ns": 22771666
+        },
+        {
+          "sample": 6,
+          "completed_elapsed_ns": 116157333,
+          "interval_ns": 20002667
+        },
+        {
+          "sample": 7,
+          "completed_elapsed_ns": 141610666,
+          "interval_ns": 25453333
+        },
+        {
+          "sample": 8,
+          "completed_elapsed_ns": 157322666,
+          "interval_ns": 15712000
+        },
+        {
+          "sample": 9,
+          "completed_elapsed_ns": 173900666,
+          "interval_ns": 16578000
+        },
+        {
+          "sample": 10,
+          "completed_elapsed_ns": 190803666,
+          "interval_ns": 16903000
+        },
+        {
+          "sample": 11,
+          "completed_elapsed_ns": 207668000,
+          "interval_ns": 16864334
+        },
+        {
+          "sample": 12,
+          "completed_elapsed_ns": 224605833,
+          "interval_ns": 16937833
+        },
+        {
+          "sample": 13,
+          "completed_elapsed_ns": 242602000,
+          "interval_ns": 17996167
+        },
+        {
+          "sample": 14,
+          "completed_elapsed_ns": 258191166,
+          "interval_ns": 15589166
+        },
+        {
+          "sample": 15,
+          "completed_elapsed_ns": 276491333,
+          "interval_ns": 18300167
+        },
+        {
+          "sample": 16,
+          "completed_elapsed_ns": 292742833,
+          "interval_ns": 16251500
+        },
+        {
+          "sample": 17,
+          "completed_elapsed_ns": 317530166,
+          "interval_ns": 24787333
+        },
+        {
+          "sample": 18,
+          "completed_elapsed_ns": 334152500,
+          "interval_ns": 16622334
+        },
+        {
+          "sample": 19,
+          "completed_elapsed_ns": 351836333,
+          "interval_ns": 17683833
+        },
+        {
+          "sample": 20,
+          "completed_elapsed_ns": 376090166,
+          "interval_ns": 24253833
+        },
+        {
+          "sample": 21,
+          "completed_elapsed_ns": 393504833,
+          "interval_ns": 17414667
+        },
+        {
+          "sample": 22,
+          "completed_elapsed_ns": 417007666,
+          "interval_ns": 23502833
+        },
+        {
+          "sample": 23,
+          "completed_elapsed_ns": 433904666,
+          "interval_ns": 16897000
+        },
+        {
+          "sample": 24,
+          "completed_elapsed_ns": 451007166,
+          "interval_ns": 17102500
+        },
+        {
+          "sample": 25,
+          "completed_elapsed_ns": 476681166,
+          "interval_ns": 25674000
+        },
+        {
+          "sample": 26,
+          "completed_elapsed_ns": 494740500,
+          "interval_ns": 18059334
+        },
+        {
+          "sample": 27,
+          "completed_elapsed_ns": 512007000,
+          "interval_ns": 17266500
+        },
+        {
+          "sample": 28,
+          "completed_elapsed_ns": 538060666,
+          "interval_ns": 26053666
+        },
+        {
+          "sample": 29,
+          "completed_elapsed_ns": 554796333,
+          "interval_ns": 16735667
+        },
+        {
+          "sample": 30,
+          "completed_elapsed_ns": 572871833,
+          "interval_ns": 18075500
+        },
+        {
+          "sample": 31,
+          "completed_elapsed_ns": 588781500,
+          "interval_ns": 15909667
+        },
+        {
+          "sample": 32,
+          "completed_elapsed_ns": 605940000,
+          "interval_ns": 17158500
+        },
+        {
+          "sample": 33,
+          "completed_elapsed_ns": 622453166,
+          "interval_ns": 16513166
+        },
+        {
+          "sample": 34,
+          "completed_elapsed_ns": 644248666,
+          "interval_ns": 21795500
+        },
+        {
+          "sample": 35,
+          "completed_elapsed_ns": 662428166,
+          "interval_ns": 18179500
+        },
+        {
+          "sample": 36,
+          "completed_elapsed_ns": 678694333,
+          "interval_ns": 16266167
+        },
+        {
+          "sample": 37,
+          "completed_elapsed_ns": 696301833,
+          "interval_ns": 17607500
+        },
+        {
+          "sample": 38,
+          "completed_elapsed_ns": 716386333,
+          "interval_ns": 20084500
+        },
+        {
+          "sample": 39,
+          "completed_elapsed_ns": 736521333,
+          "interval_ns": 20135000
+        },
+        {
+          "sample": 40,
+          "completed_elapsed_ns": 753089000,
+          "interval_ns": 16567667
+        },
+        {
+          "sample": 41,
+          "completed_elapsed_ns": 778401500,
+          "interval_ns": 25312500
+        },
+        {
+          "sample": 42,
+          "completed_elapsed_ns": 794323000,
+          "interval_ns": 15921500
+        },
+        {
+          "sample": 43,
+          "completed_elapsed_ns": 816314000,
+          "interval_ns": 21991000
+        },
+        {
+          "sample": 44,
+          "completed_elapsed_ns": 835996666,
+          "interval_ns": 19682666
+        },
+        {
+          "sample": 45,
+          "completed_elapsed_ns": 862017500,
+          "interval_ns": 26020834
+        },
+        {
+          "sample": 46,
+          "completed_elapsed_ns": 881195500,
+          "interval_ns": 19178000
+        },
+        {
+          "sample": 47,
+          "completed_elapsed_ns": 907087666,
+          "interval_ns": 25892166
+        },
+        {
+          "sample": 48,
+          "completed_elapsed_ns": 922890666,
+          "interval_ns": 15803000
+        },
+        {
+          "sample": 49,
+          "completed_elapsed_ns": 945146666,
+          "interval_ns": 22256000
+        },
+        {
+          "sample": 50,
+          "completed_elapsed_ns": 961720833,
+          "interval_ns": 16574167
+        },
+        {
+          "sample": 51,
+          "completed_elapsed_ns": 986523833,
+          "interval_ns": 24803000
+        },
+        {
+          "sample": 52,
+          "completed_elapsed_ns": 1012523000,
+          "interval_ns": 25999167
+        },
+        {
+          "sample": 53,
+          "completed_elapsed_ns": 1028662000,
+          "interval_ns": 16139000
+        },
+        {
+          "sample": 54,
+          "completed_elapsed_ns": 1045114333,
+          "interval_ns": 16452333
+        },
+        {
+          "sample": 55,
+          "completed_elapsed_ns": 1062688333,
+          "interval_ns": 17574000
+        },
+        {
+          "sample": 56,
+          "completed_elapsed_ns": 1078627333,
+          "interval_ns": 15939000
+        },
+        {
+          "sample": 57,
+          "completed_elapsed_ns": 1095610500,
+          "interval_ns": 16983167
+        },
+        {
+          "sample": 58,
+          "completed_elapsed_ns": 1111983166,
+          "interval_ns": 16372666
+        },
+        {
+          "sample": 59,
+          "completed_elapsed_ns": 1129127833,
+          "interval_ns": 17144667
+        },
+        {
+          "sample": 60,
+          "completed_elapsed_ns": 1145775833,
+          "interval_ns": 16648000
+        },
+        {
+          "sample": 61,
+          "completed_elapsed_ns": 1162806500,
+          "interval_ns": 17030667
+        },
+        {
+          "sample": 62,
+          "completed_elapsed_ns": 1179189000,
+          "interval_ns": 16382500
+        },
+        {
+          "sample": 63,
+          "completed_elapsed_ns": 1196022333,
+          "interval_ns": 16833333
+        },
+        {
+          "sample": 64,
+          "completed_elapsed_ns": 1212821666,
+          "interval_ns": 16799333
+        }
+      ]
+    },
+    "candidate-moving-route": {
+      "exit": 0,
+      "settings": {
+        "SPS_TEST_CLOCK_KHZ": "1000000",
+        "SPS_MI_GFX_PROFILE": "0",
+        "SPS_MI_GFX_LOG_FRAMES": "0",
+        "SPS_BENCH_FRAMES": "64",
+        "SPS_BENCH_WARMUP": "6",
+        "SPS_CAPTURE": "0",
+        "SPS_INTERPOLATION": "1",
+        "SPS_FLOOR_FILTER": "0",
+        "SPS_START_TOWN": "1",
+        "SPS_TEST_MOVEMENT": "1",
+        "BLIT3D_CPU_PROFILE": "0",
+        "SPS_FRAME_TIMES": "1",
+        "SPS_CAPACITY_UNCAPPED": "0",
+        "SPS_BENCH_ROUTE": "1",
+        "SPS_PACING_VSYNC": "1",
+        "SPS_AUDIO_TONE": "0",
+        "SPS_PMU_COUNTERS": "0",
+        "BLIT3D_RASTER_PROFILE": "0"
+      },
+      "measurement_lines": [
+        "TEST case=candidate-moving-route mode=gfx governor=performance clock_khz=1000000",
+        "sps-frametime: END samples=64 min_ms=26.306666 p50_ms=28.968000 p95_ms=31.662000 p99_ms=35.460500 max_ms=35.460500 reference_budget_us=16667 over_reference_budget=64 method=nearest_rank clock=CLOCK_MONOTONIC scope=completed_present_intervals lcd_scanout_not_measured=1",
+        "sps-fps: END mode=gfx completed_frame_intervals=64 elapsed_ns=1877256833 elapsed_ms=1877.256833 presented_fps=34.092298 tickcount=187 ticks_per_second=99.613434 total_presented=70 total_ticks=200",
+        "ALSA: opened hw:0,0 S16_LE 48000 Hz 1 channel(s), 3x512 frames",
+        "ALSA: stopped frames=129024 underruns=0",
+        "RESTORED governor=ondemand max_khz=1200000 pan=0,480"
+      ],
+      "raw_intervals": [
+        {
+          "sample": 1,
+          "completed_elapsed_ns": 28968000,
+          "interval_ns": 28968000
+        },
+        {
+          "sample": 2,
+          "completed_elapsed_ns": 57575167,
+          "interval_ns": 28607167
+        },
+        {
+          "sample": 3,
+          "completed_elapsed_ns": 85494333,
+          "interval_ns": 27919166
+        },
+        {
+          "sample": 4,
+          "completed_elapsed_ns": 113375333,
+          "interval_ns": 27881000
+        },
+        {
+          "sample": 5,
+          "completed_elapsed_ns": 148835833,
+          "interval_ns": 35460500
+        },
+        {
+          "sample": 6,
+          "completed_elapsed_ns": 177609333,
+          "interval_ns": 28773500
+        },
+        {
+          "sample": 7,
+          "completed_elapsed_ns": 206414500,
+          "interval_ns": 28805167
+        },
+        {
+          "sample": 8,
+          "completed_elapsed_ns": 235339333,
+          "interval_ns": 28924833
+        },
+        {
+          "sample": 9,
+          "completed_elapsed_ns": 267979667,
+          "interval_ns": 32640334
+        },
+        {
+          "sample": 10,
+          "completed_elapsed_ns": 297683833,
+          "interval_ns": 29704166
+        },
+        {
+          "sample": 11,
+          "completed_elapsed_ns": 327651833,
+          "interval_ns": 29968000
+        },
+        {
+          "sample": 12,
+          "completed_elapsed_ns": 358184167,
+          "interval_ns": 30532334
+        },
+        {
+          "sample": 13,
+          "completed_elapsed_ns": 388931500,
+          "interval_ns": 30747333
+        },
+        {
+          "sample": 14,
+          "completed_elapsed_ns": 419764333,
+          "interval_ns": 30832833
+        },
+        {
+          "sample": 15,
+          "completed_elapsed_ns": 450860667,
+          "interval_ns": 31096334
+        },
+        {
+          "sample": 16,
+          "completed_elapsed_ns": 482378500,
+          "interval_ns": 31517833
+        },
+        {
+          "sample": 17,
+          "completed_elapsed_ns": 513678667,
+          "interval_ns": 31300167
+        },
+        {
+          "sample": 18,
+          "completed_elapsed_ns": 545340667,
+          "interval_ns": 31662000
+        },
+        {
+          "sample": 19,
+          "completed_elapsed_ns": 576149667,
+          "interval_ns": 30809000
+        },
+        {
+          "sample": 20,
+          "completed_elapsed_ns": 606682167,
+          "interval_ns": 30532500
+        },
+        {
+          "sample": 21,
+          "completed_elapsed_ns": 636654500,
+          "interval_ns": 29972333
+        },
+        {
+          "sample": 22,
+          "completed_elapsed_ns": 666621333,
+          "interval_ns": 29966833
+        },
+        {
+          "sample": 23,
+          "completed_elapsed_ns": 696267500,
+          "interval_ns": 29646167
+        },
+        {
+          "sample": 24,
+          "completed_elapsed_ns": 725477000,
+          "interval_ns": 29209500
+        },
+        {
+          "sample": 25,
+          "completed_elapsed_ns": 754213500,
+          "interval_ns": 28736500
+        },
+        {
+          "sample": 26,
+          "completed_elapsed_ns": 783056833,
+          "interval_ns": 28843333
+        },
+        {
+          "sample": 27,
+          "completed_elapsed_ns": 810916167,
+          "interval_ns": 27859334
+        },
+        {
+          "sample": 28,
+          "completed_elapsed_ns": 839008667,
+          "interval_ns": 28092500
+        },
+        {
+          "sample": 29,
+          "completed_elapsed_ns": 866702667,
+          "interval_ns": 27694000
+        },
+        {
+          "sample": 30,
+          "completed_elapsed_ns": 894656667,
+          "interval_ns": 27954000
+        },
+        {
+          "sample": 31,
+          "completed_elapsed_ns": 922260167,
+          "interval_ns": 27603500
+        },
+        {
+          "sample": 32,
+          "completed_elapsed_ns": 949533833,
+          "interval_ns": 27273666
+        },
+        {
+          "sample": 33,
+          "completed_elapsed_ns": 979200000,
+          "interval_ns": 29666167
+        },
+        {
+          "sample": 34,
+          "completed_elapsed_ns": 1006027333,
+          "interval_ns": 26827333
+        },
+        {
+          "sample": 35,
+          "completed_elapsed_ns": 1033050167,
+          "interval_ns": 27022834
+        },
+        {
+          "sample": 36,
+          "completed_elapsed_ns": 1060205833,
+          "interval_ns": 27155666
+        },
+        {
+          "sample": 37,
+          "completed_elapsed_ns": 1089170333,
+          "interval_ns": 28964500
+        },
+        {
+          "sample": 38,
+          "completed_elapsed_ns": 1115916500,
+          "interval_ns": 26746167
+        },
+        {
+          "sample": 39,
+          "completed_elapsed_ns": 1142892667,
+          "interval_ns": 26976167
+        },
+        {
+          "sample": 40,
+          "completed_elapsed_ns": 1169199333,
+          "interval_ns": 26306666
+        },
+        {
+          "sample": 41,
+          "completed_elapsed_ns": 1196673667,
+          "interval_ns": 27474334
+        },
+        {
+          "sample": 42,
+          "completed_elapsed_ns": 1224187833,
+          "interval_ns": 27514166
+        },
+        {
+          "sample": 43,
+          "completed_elapsed_ns": 1251524833,
+          "interval_ns": 27337000
+        },
+        {
+          "sample": 44,
+          "completed_elapsed_ns": 1279240333,
+          "interval_ns": 27715500
+        },
+        {
+          "sample": 45,
+          "completed_elapsed_ns": 1306925333,
+          "interval_ns": 27685000
+        },
+        {
+          "sample": 46,
+          "completed_elapsed_ns": 1334955333,
+          "interval_ns": 28030000
+        },
+        {
+          "sample": 47,
+          "completed_elapsed_ns": 1363396333,
+          "interval_ns": 28441000
+        },
+        {
+          "sample": 48,
+          "completed_elapsed_ns": 1391384833,
+          "interval_ns": 27988500
+        },
+        {
+          "sample": 49,
+          "completed_elapsed_ns": 1419923833,
+          "interval_ns": 28539000
+        },
+        {
+          "sample": 50,
+          "completed_elapsed_ns": 1448790667,
+          "interval_ns": 28866834
+        },
+        {
+          "sample": 51,
+          "completed_elapsed_ns": 1478153500,
+          "interval_ns": 29362833
+        },
+        {
+          "sample": 52,
+          "completed_elapsed_ns": 1507651000,
+          "interval_ns": 29497500
+        },
+        {
+          "sample": 53,
+          "completed_elapsed_ns": 1537690167,
+          "interval_ns": 30039167
+        },
+        {
+          "sample": 54,
+          "completed_elapsed_ns": 1568029167,
+          "interval_ns": 30339000
+        },
+        {
+          "sample": 55,
+          "completed_elapsed_ns": 1598876667,
+          "interval_ns": 30847500
+        },
+        {
+          "sample": 56,
+          "completed_elapsed_ns": 1629900667,
+          "interval_ns": 31024000
+        },
+        {
+          "sample": 57,
+          "completed_elapsed_ns": 1661001833,
+          "interval_ns": 31101166
+        },
+        {
+          "sample": 58,
+          "completed_elapsed_ns": 1692403167,
+          "interval_ns": 31401334
+        },
+        {
+          "sample": 59,
+          "completed_elapsed_ns": 1723850500,
+          "interval_ns": 31447333
+        },
+        {
+          "sample": 60,
+          "completed_elapsed_ns": 1755634167,
+          "interval_ns": 31783667
+        },
+        {
+          "sample": 61,
+          "completed_elapsed_ns": 1786800833,
+          "interval_ns": 31166666
+        },
+        {
+          "sample": 62,
+          "completed_elapsed_ns": 1817304167,
+          "interval_ns": 30503334
+        },
+        {
+          "sample": 63,
+          "completed_elapsed_ns": 1847327000,
+          "interval_ns": 30022833
+        },
+        {
+          "sample": 64,
+          "completed_elapsed_ns": 1877256833,
+          "interval_ns": 29929833
+        }
+      ]
+    },
+    "candidate-fixed-route-ram": {
+      "exit": 0,
+      "settings": {
+        "SPS_TEST_CLOCK_KHZ": "1000000",
+        "SPS_MI_GFX_PROFILE": "0",
+        "SPS_MI_GFX_LOG_FRAMES": "0",
+        "SPS_BENCH_FRAMES": "16",
+        "SPS_BENCH_WARMUP": "6",
+        "SPS_CAPTURE": "0",
+        "SPS_INTERPOLATION": "1",
+        "SPS_FLOOR_FILTER": "0",
+        "SPS_START_TOWN": "1",
+        "SPS_TEST_MOVEMENT": "0",
+        "BLIT3D_CPU_PROFILE": "0",
+        "SPS_FRAME_TIMES": "1",
+        "SPS_CAPACITY_UNCAPPED": "1",
+        "SPS_BENCH_ROUTE": "1",
+        "SPS_PACING_VSYNC": "1",
+        "SPS_AUDIO_TONE": "0",
+        "SPS_PMU_COUNTERS": "0",
+        "BLIT3D_RASTER_PROFILE": "0"
+      },
+      "measurement_lines": [
+        "TEST case=candidate-fixed-route-ram mode=ram governor=performance clock_khz=1000000",
+        "sps-frametime: END samples=16 min_ms=21.109167 p50_ms=21.360667 p95_ms=22.526000 p99_ms=22.526000 max_ms=22.526000 reference_budget_us=16667 over_reference_budget=16 method=nearest_rank clock=CLOCK_MONOTONIC scope=completed_present_intervals lcd_scanout_not_measured=1",
+        "sps-fps: END mode=ram completed_frame_intervals=16 elapsed_ns=343044500 elapsed_ms=343.044500 presented_fps=46.641179 tickcount=35 ticks_per_second=102.027580 total_presented=22 total_ticks=45",
+        "ALSA: opened hw:0,0 S16_LE 48000 Hz 1 channel(s), 3x512 frames",
+        "ALSA: stopped frames=44032 underruns=0",
+        "RESTORED governor=ondemand max_khz=1200000 pan=0,480"
+      ],
+      "raw_intervals": [
+        {
+          "sample": 1,
+          "completed_elapsed_ns": 21187834,
+          "interval_ns": 21187834
+        },
+        {
+          "sample": 2,
+          "completed_elapsed_ns": 42606000,
+          "interval_ns": 21418166
+        },
+        {
+          "sample": 3,
+          "completed_elapsed_ns": 63715167,
+          "interval_ns": 21109167
+        },
+        {
+          "sample": 4,
+          "completed_elapsed_ns": 85610334,
+          "interval_ns": 21895167
+        },
+        {
+          "sample": 5,
+          "completed_elapsed_ns": 106729000,
+          "interval_ns": 21118666
+        },
+        {
+          "sample": 6,
+          "completed_elapsed_ns": 128244167,
+          "interval_ns": 21515167
+        },
+        {
+          "sample": 7,
+          "completed_elapsed_ns": 149560667,
+          "interval_ns": 21316500
+        },
+        {
+          "sample": 8,
+          "completed_elapsed_ns": 171110834,
+          "interval_ns": 21550167
+        },
+        {
+          "sample": 9,
+          "completed_elapsed_ns": 193636834,
+          "interval_ns": 22526000
+        },
+        {
+          "sample": 10,
+          "completed_elapsed_ns": 215370500,
+          "interval_ns": 21733666
+        },
+        {
+          "sample": 11,
+          "completed_elapsed_ns": 236802500,
+          "interval_ns": 21432000
+        },
+        {
+          "sample": 12,
+          "completed_elapsed_ns": 257937000,
+          "interval_ns": 21134500
+        },
+        {
+          "sample": 13,
+          "completed_elapsed_ns": 279300500,
+          "interval_ns": 21363500
+        },
+        {
+          "sample": 14,
+          "completed_elapsed_ns": 300484167,
+          "interval_ns": 21183667
+        },
+        {
+          "sample": 15,
+          "completed_elapsed_ns": 321844834,
+          "interval_ns": 21360667
+        },
+        {
+          "sample": 16,
+          "completed_elapsed_ns": 343044500,
+          "interval_ns": 21199666
+        }
+      ]
+    },
+    "repeat-candidate-route": {
+      "exit": 0,
+      "settings": {
+        "SPS_TEST_CLOCK_KHZ": "1000000",
+        "SPS_MI_GFX_PROFILE": "0",
+        "SPS_MI_GFX_LOG_FRAMES": "0",
+        "SPS_BENCH_FRAMES": "64",
+        "SPS_BENCH_WARMUP": "6",
+        "SPS_CAPTURE": "0",
+        "SPS_INTERPOLATION": "1",
+        "SPS_FLOOR_FILTER": "0",
+        "SPS_START_TOWN": "1",
+        "SPS_TEST_MOVEMENT": "1",
+        "BLIT3D_CPU_PROFILE": "0",
+        "SPS_FRAME_TIMES": "1",
+        "SPS_CAPACITY_UNCAPPED": "0",
+        "SPS_BENCH_ROUTE": "1",
+        "SPS_PACING_VSYNC": "1",
+        "SPS_AUDIO_TONE": "0",
+        "SPS_PMU_COUNTERS": "0",
+        "BLIT3D_RASTER_PROFILE": "0"
+      },
+      "measurement_lines": [
+        "TEST case=repeat-candidate-route mode=gfx governor=performance clock_khz=1000000",
+        "sps-frametime: END samples=64 min_ms=26.204834 p50_ms=29.053834 p95_ms=32.033000 p99_ms=36.907833 max_ms=36.907833 reference_budget_us=16667 over_reference_budget=64 method=nearest_rank clock=CLOCK_MONOTONIC scope=completed_present_intervals lcd_scanout_not_measured=1",
+        "sps-fps: END mode=gfx completed_frame_intervals=64 elapsed_ns=1879660500 elapsed_ms=1879.660500 presented_fps=34.048702 tickcount=188 ticks_per_second=100.018062 total_presented=70 total_ticks=201",
+        "ALSA: opened hw:0,0 S16_LE 48000 Hz 1 channel(s), 3x512 frames",
+        "ALSA: stopped frames=129024 underruns=0",
+        "RESTORED governor=ondemand max_khz=1200000 pan=0,480"
+      ],
+      "raw_intervals": [
+        {
+          "sample": 1,
+          "completed_elapsed_ns": 27472500,
+          "interval_ns": 27472500
+        },
+        {
+          "sample": 2,
+          "completed_elapsed_ns": 55215667,
+          "interval_ns": 27743167
+        },
+        {
+          "sample": 3,
+          "completed_elapsed_ns": 83145500,
+          "interval_ns": 27929833
+        },
+        {
+          "sample": 4,
+          "completed_elapsed_ns": 110289833,
+          "interval_ns": 27144333
+        },
+        {
+          "sample": 5,
+          "completed_elapsed_ns": 138762833,
+          "interval_ns": 28473000
+        },
+        {
+          "sample": 6,
+          "completed_elapsed_ns": 167432333,
+          "interval_ns": 28669500
+        },
+        {
+          "sample": 7,
+          "completed_elapsed_ns": 196254833,
+          "interval_ns": 28822500
+        },
+        {
+          "sample": 8,
+          "completed_elapsed_ns": 225086667,
+          "interval_ns": 28831834
+        },
+        {
+          "sample": 9,
+          "completed_elapsed_ns": 254136667,
+          "interval_ns": 29050000
+        },
+        {
+          "sample": 10,
+          "completed_elapsed_ns": 283100500,
+          "interval_ns": 28963833
+        },
+        {
+          "sample": 11,
+          "completed_elapsed_ns": 312861000,
+          "interval_ns": 29760500
+        },
+        {
+          "sample": 12,
+          "completed_elapsed_ns": 344469333,
+          "interval_ns": 31608333
+        },
+        {
+          "sample": 13,
+          "completed_elapsed_ns": 379460500,
+          "interval_ns": 34991167
+        },
+        {
+          "sample": 14,
+          "completed_elapsed_ns": 410163000,
+          "interval_ns": 30702500
+        },
+        {
+          "sample": 15,
+          "completed_elapsed_ns": 441171333,
+          "interval_ns": 31008333
+        },
+        {
+          "sample": 16,
+          "completed_elapsed_ns": 472613833,
+          "interval_ns": 31442500
+        },
+        {
+          "sample": 17,
+          "completed_elapsed_ns": 504055000,
+          "interval_ns": 31441167
+        },
+        {
+          "sample": 18,
+          "completed_elapsed_ns": 535287667,
+          "interval_ns": 31232667
+        },
+        {
+          "sample": 19,
+          "completed_elapsed_ns": 566727333,
+          "interval_ns": 31439666
+        },
+        {
+          "sample": 20,
+          "completed_elapsed_ns": 597380833,
+          "interval_ns": 30653500
+        },
+        {
+          "sample": 21,
+          "completed_elapsed_ns": 627397833,
+          "interval_ns": 30017000
+        },
+        {
+          "sample": 22,
+          "completed_elapsed_ns": 657535167,
+          "interval_ns": 30137334
+        },
+        {
+          "sample": 23,
+          "completed_elapsed_ns": 687040000,
+          "interval_ns": 29504833
+        },
+        {
+          "sample": 24,
+          "completed_elapsed_ns": 716569833,
+          "interval_ns": 29529833
+        },
+        {
+          "sample": 25,
+          "completed_elapsed_ns": 745476667,
+          "interval_ns": 28906834
+        },
+        {
+          "sample": 26,
+          "completed_elapsed_ns": 774443167,
+          "interval_ns": 28966500
+        },
+        {
+          "sample": 27,
+          "completed_elapsed_ns": 802591500,
+          "interval_ns": 28148333
+        },
+        {
+          "sample": 28,
+          "completed_elapsed_ns": 839499333,
+          "interval_ns": 36907833
+        },
+        {
+          "sample": 29,
+          "completed_elapsed_ns": 867928500,
+          "interval_ns": 28429167
+        },
+        {
+          "sample": 30,
+          "completed_elapsed_ns": 895795833,
+          "interval_ns": 27867333
+        },
+        {
+          "sample": 31,
+          "completed_elapsed_ns": 923459500,
+          "interval_ns": 27663667
+        },
+        {
+          "sample": 32,
+          "completed_elapsed_ns": 955492500,
+          "interval_ns": 32033000
+        },
+        {
+          "sample": 33,
+          "completed_elapsed_ns": 983434333,
+          "interval_ns": 27941833
+        },
+        {
+          "sample": 34,
+          "completed_elapsed_ns": 1009639167,
+          "interval_ns": 26204834
+        },
+        {
+          "sample": 35,
+          "completed_elapsed_ns": 1036582333,
+          "interval_ns": 26943166
+        },
+        {
+          "sample": 36,
+          "completed_elapsed_ns": 1062934167,
+          "interval_ns": 26351834
+        },
+        {
+          "sample": 37,
+          "completed_elapsed_ns": 1089226167,
+          "interval_ns": 26292000
+        },
+        {
+          "sample": 38,
+          "completed_elapsed_ns": 1115778667,
+          "interval_ns": 26552500
+        },
+        {
+          "sample": 39,
+          "completed_elapsed_ns": 1142668500,
+          "interval_ns": 26889833
+        },
+        {
+          "sample": 40,
+          "completed_elapsed_ns": 1169553000,
+          "interval_ns": 26884500
+        },
+        {
+          "sample": 41,
+          "completed_elapsed_ns": 1196791167,
+          "interval_ns": 27238167
+        },
+        {
+          "sample": 42,
+          "completed_elapsed_ns": 1224411833,
+          "interval_ns": 27620666
+        },
+        {
+          "sample": 43,
+          "completed_elapsed_ns": 1251572167,
+          "interval_ns": 27160334
+        },
+        {
+          "sample": 44,
+          "completed_elapsed_ns": 1279081333,
+          "interval_ns": 27509166
+        },
+        {
+          "sample": 45,
+          "completed_elapsed_ns": 1306715333,
+          "interval_ns": 27634000
+        },
+        {
+          "sample": 46,
+          "completed_elapsed_ns": 1334834167,
+          "interval_ns": 28118834
+        },
+        {
+          "sample": 47,
+          "completed_elapsed_ns": 1365084333,
+          "interval_ns": 30250166
+        },
+        {
+          "sample": 48,
+          "completed_elapsed_ns": 1394363333,
+          "interval_ns": 29279000
+        },
+        {
+          "sample": 49,
+          "completed_elapsed_ns": 1423099333,
+          "interval_ns": 28736000
+        },
+        {
+          "sample": 50,
+          "completed_elapsed_ns": 1452153167,
+          "interval_ns": 29053834
+        },
+        {
+          "sample": 51,
+          "completed_elapsed_ns": 1481322167,
+          "interval_ns": 29169000
+        },
+        {
+          "sample": 52,
+          "completed_elapsed_ns": 1510761833,
+          "interval_ns": 29439666
+        },
+        {
+          "sample": 53,
+          "completed_elapsed_ns": 1541258333,
+          "interval_ns": 30496500
+        },
+        {
+          "sample": 54,
+          "completed_elapsed_ns": 1571338000,
+          "interval_ns": 30079667
+        },
+        {
+          "sample": 55,
+          "completed_elapsed_ns": 1602184833,
+          "interval_ns": 30846833
+        },
+        {
+          "sample": 56,
+          "completed_elapsed_ns": 1633026667,
+          "interval_ns": 30841834
+        },
+        {
+          "sample": 57,
+          "completed_elapsed_ns": 1664859333,
+          "interval_ns": 31832666
+        },
+        {
+          "sample": 58,
+          "completed_elapsed_ns": 1697261333,
+          "interval_ns": 32402000
+        },
+        {
+          "sample": 59,
+          "completed_elapsed_ns": 1728615833,
+          "interval_ns": 31354500
+        },
+        {
+          "sample": 60,
+          "completed_elapsed_ns": 1759828167,
+          "interval_ns": 31212334
+        },
+        {
+          "sample": 61,
+          "completed_elapsed_ns": 1790680500,
+          "interval_ns": 30852333
+        },
+        {
+          "sample": 62,
+          "completed_elapsed_ns": 1820680000,
+          "interval_ns": 29999500
+        },
+        {
+          "sample": 63,
+          "completed_elapsed_ns": 1850272500,
+          "interval_ns": 29592500
+        },
+        {
+          "sample": 64,
+          "completed_elapsed_ns": 1879660500,
+          "interval_ns": 29388000
+        }
+      ]
+    },
+    "repeat-baseline-route": {
+      "exit": 0,
+      "settings": {
+        "SPS_TEST_CLOCK_KHZ": "1000000",
+        "SPS_MI_GFX_PROFILE": "0",
+        "SPS_MI_GFX_LOG_FRAMES": "0",
+        "SPS_BENCH_FRAMES": "64",
+        "SPS_BENCH_WARMUP": "6",
+        "SPS_CAPTURE": "0",
+        "SPS_INTERPOLATION": "1",
+        "SPS_FLOOR_FILTER": "0",
+        "SPS_START_TOWN": "1",
+        "SPS_TEST_MOVEMENT": "1",
+        "BLIT3D_CPU_PROFILE": "0",
+        "SPS_FRAME_TIMES": "1",
+        "SPS_CAPACITY_UNCAPPED": "0",
+        "SPS_BENCH_ROUTE": "1",
+        "SPS_PACING_VSYNC": "1",
+        "SPS_AUDIO_TONE": "0",
+        "SPS_PMU_COUNTERS": "0",
+        "BLIT3D_RASTER_PROFILE": "0"
+      },
+      "measurement_lines": [
+        "TEST case=repeat-baseline-route mode=gfx governor=performance clock_khz=1000000",
+        "sps-frametime: END samples=64 min_ms=24.419333 p50_ms=27.092000 p95_ms=30.027833 p99_ms=34.282500 max_ms=34.282500 reference_budget_us=16667 over_reference_budget=64 method=nearest_rank clock=CLOCK_MONOTONIC scope=completed_present_intervals lcd_scanout_not_measured=1",
+        "sps-fps: END mode=gfx completed_frame_intervals=64 elapsed_ns=1753268500 elapsed_ms=1753.268500 presented_fps=36.503251 tickcount=175 ticks_per_second=99.813577 total_presented=70 total_ticks=187",
+        "ALSA: opened hw:0,0 S16_LE 48000 Hz 1 channel(s), 3x512 frames",
+        "ALSA: stopped frames=122880 underruns=0",
+        "RESTORED governor=ondemand max_khz=1200000 pan=0,480"
+      ],
+      "raw_intervals": [
+        {
+          "sample": 1,
+          "completed_elapsed_ns": 27924334,
+          "interval_ns": 27924334
+        },
+        {
+          "sample": 2,
+          "completed_elapsed_ns": 58727667,
+          "interval_ns": 30803333
+        },
+        {
+          "sample": 3,
+          "completed_elapsed_ns": 85016167,
+          "interval_ns": 26288500
+        },
+        {
+          "sample": 4,
+          "completed_elapsed_ns": 111294500,
+          "interval_ns": 26278333
+        },
+        {
+          "sample": 5,
+          "completed_elapsed_ns": 137702500,
+          "interval_ns": 26408000
+        },
+        {
+          "sample": 6,
+          "completed_elapsed_ns": 163971000,
+          "interval_ns": 26268500
+        },
+        {
+          "sample": 7,
+          "completed_elapsed_ns": 198253500,
+          "interval_ns": 34282500
+        },
+        {
+          "sample": 8,
+          "completed_elapsed_ns": 225282000,
+          "interval_ns": 27028500
+        },
+        {
+          "sample": 9,
+          "completed_elapsed_ns": 252395000,
+          "interval_ns": 27113000
+        },
+        {
+          "sample": 10,
+          "completed_elapsed_ns": 280288167,
+          "interval_ns": 27893167
+        },
+        {
+          "sample": 11,
+          "completed_elapsed_ns": 308038500,
+          "interval_ns": 27750333
+        },
+        {
+          "sample": 12,
+          "completed_elapsed_ns": 335494667,
+          "interval_ns": 27456167
+        },
+        {
+          "sample": 13,
+          "completed_elapsed_ns": 363930500,
+          "interval_ns": 28435833
+        },
+        {
+          "sample": 14,
+          "completed_elapsed_ns": 392583667,
+          "interval_ns": 28653167
+        },
+        {
+          "sample": 15,
+          "completed_elapsed_ns": 421346500,
+          "interval_ns": 28762833
+        },
+        {
+          "sample": 16,
+          "completed_elapsed_ns": 450552167,
+          "interval_ns": 29205667
+        },
+        {
+          "sample": 17,
+          "completed_elapsed_ns": 480060167,
+          "interval_ns": 29508000
+        },
+        {
+          "sample": 18,
+          "completed_elapsed_ns": 510088000,
+          "interval_ns": 30027833
+        },
+        {
+          "sample": 19,
+          "completed_elapsed_ns": 539113667,
+          "interval_ns": 29025667
+        },
+        {
+          "sample": 20,
+          "completed_elapsed_ns": 567544834,
+          "interval_ns": 28431167
+        },
+        {
+          "sample": 21,
+          "completed_elapsed_ns": 596201167,
+          "interval_ns": 28656333
+        },
+        {
+          "sample": 22,
+          "completed_elapsed_ns": 624501500,
+          "interval_ns": 28300333
+        },
+        {
+          "sample": 23,
+          "completed_elapsed_ns": 652607500,
+          "interval_ns": 28106000
+        },
+        {
+          "sample": 24,
+          "completed_elapsed_ns": 680538000,
+          "interval_ns": 27930500
+        },
+        {
+          "sample": 25,
+          "completed_elapsed_ns": 708007000,
+          "interval_ns": 27469000
+        },
+        {
+          "sample": 26,
+          "completed_elapsed_ns": 734628334,
+          "interval_ns": 26621334
+        },
+        {
+          "sample": 27,
+          "completed_elapsed_ns": 761540167,
+          "interval_ns": 26911833
+        },
+        {
+          "sample": 28,
+          "completed_elapsed_ns": 788454334,
+          "interval_ns": 26914167
+        },
+        {
+          "sample": 29,
+          "completed_elapsed_ns": 814570834,
+          "interval_ns": 26116500
+        },
+        {
+          "sample": 30,
+          "completed_elapsed_ns": 841033167,
+          "interval_ns": 26462333
+        },
+        {
+          "sample": 31,
+          "completed_elapsed_ns": 867759834,
+          "interval_ns": 26726667
+        },
+        {
+          "sample": 32,
+          "completed_elapsed_ns": 893238000,
+          "interval_ns": 25478166
+        },
+        {
+          "sample": 33,
+          "completed_elapsed_ns": 919257167,
+          "interval_ns": 26019167
+        },
+        {
+          "sample": 34,
+          "completed_elapsed_ns": 944457334,
+          "interval_ns": 25200167
+        },
+        {
+          "sample": 35,
+          "completed_elapsed_ns": 970268667,
+          "interval_ns": 25811333
+        },
+        {
+          "sample": 36,
+          "completed_elapsed_ns": 995774834,
+          "interval_ns": 25506167
+        },
+        {
+          "sample": 37,
+          "completed_elapsed_ns": 1020357667,
+          "interval_ns": 24582833
+        },
+        {
+          "sample": 38,
+          "completed_elapsed_ns": 1046321000,
+          "interval_ns": 25963333
+        },
+        {
+          "sample": 39,
+          "completed_elapsed_ns": 1073992000,
+          "interval_ns": 27671000
+        },
+        {
+          "sample": 40,
+          "completed_elapsed_ns": 1102731167,
+          "interval_ns": 28739167
+        },
+        {
+          "sample": 41,
+          "completed_elapsed_ns": 1128579667,
+          "interval_ns": 25848500
+        },
+        {
+          "sample": 42,
+          "completed_elapsed_ns": 1152999000,
+          "interval_ns": 24419333
+        },
+        {
+          "sample": 43,
+          "completed_elapsed_ns": 1178531834,
+          "interval_ns": 25532834
+        },
+        {
+          "sample": 44,
+          "completed_elapsed_ns": 1203633834,
+          "interval_ns": 25102000
+        },
+        {
+          "sample": 45,
+          "completed_elapsed_ns": 1229428334,
+          "interval_ns": 25794500
+        },
+        {
+          "sample": 46,
+          "completed_elapsed_ns": 1254660667,
+          "interval_ns": 25232333
+        },
+        {
+          "sample": 47,
+          "completed_elapsed_ns": 1280601167,
+          "interval_ns": 25940500
+        },
+        {
+          "sample": 48,
+          "completed_elapsed_ns": 1306617834,
+          "interval_ns": 26016667
+        },
+        {
+          "sample": 49,
+          "completed_elapsed_ns": 1332139500,
+          "interval_ns": 25521666
+        },
+        {
+          "sample": 50,
+          "completed_elapsed_ns": 1358615667,
+          "interval_ns": 26476167
+        },
+        {
+          "sample": 51,
+          "completed_elapsed_ns": 1384842334,
+          "interval_ns": 26226667
+        },
+        {
+          "sample": 52,
+          "completed_elapsed_ns": 1411426667,
+          "interval_ns": 26584333
+        },
+        {
+          "sample": 53,
+          "completed_elapsed_ns": 1438555167,
+          "interval_ns": 27128500
+        },
+        {
+          "sample": 54,
+          "completed_elapsed_ns": 1465057667,
+          "interval_ns": 26502500
+        },
+        {
+          "sample": 55,
+          "completed_elapsed_ns": 1492149667,
+          "interval_ns": 27092000
+        },
+        {
+          "sample": 56,
+          "completed_elapsed_ns": 1520146834,
+          "interval_ns": 27997167
+        },
+        {
+          "sample": 57,
+          "completed_elapsed_ns": 1548161000,
+          "interval_ns": 28014166
+        },
+        {
+          "sample": 58,
+          "completed_elapsed_ns": 1575474167,
+          "interval_ns": 27313167
+        },
+        {
+          "sample": 59,
+          "completed_elapsed_ns": 1604681500,
+          "interval_ns": 29207333
+        },
+        {
+          "sample": 60,
+          "completed_elapsed_ns": 1633690667,
+          "interval_ns": 29009167
+        },
+        {
+          "sample": 61,
+          "completed_elapsed_ns": 1662879000,
+          "interval_ns": 29188333
+        },
+        {
+          "sample": 62,
+          "completed_elapsed_ns": 1692526167,
+          "interval_ns": 29647167
+        },
+        {
+          "sample": 63,
+          "completed_elapsed_ns": 1724353834,
+          "interval_ns": 31827667
+        },
+        {
+          "sample": 64,
+          "completed_elapsed_ns": 1753268500,
+          "interval_ns": 28914666
+        }
+      ]
+    }
+  },
+  "interpretation": [
+    "Rejection-heavy constant-depth microcase improved, but mixed/pass/sloped cases regressed.",
+    "Both moving Route repeats and fixed-camera RAM capacity were slower, so no cache code is retained.",
+    "Measured moving Route shadows average about 6.37 pixels per row. High raw rejection is not proof of profitable coarse rejection.",
+    "Audio-enabled results must not be directly compared with older silent/fallback or audio-disabled baselines."
+  ],
+  "restoration_verification": {
+    "rebuilt_arm_executable_equals_frozen_baseline": true,
+    "restored_release_regressions_passed": 7,
+    "restored_release_regressions_failed": 0,
+    "fresh_device_smoke_clock_khz": 1000000,
+    "fresh_route_source_and_actual_framebuffer_equal_baseline": true,
+    "stock_services_and_cpu_policy_restored": true
+  },
+  "limitations": [
+    "Short bounded runs, not thermal validation",
+    "Private game/assets/images not distributed",
+    "No unique LCD scanout measurement"
+  ]
+}

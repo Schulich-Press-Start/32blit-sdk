@@ -18,6 +18,10 @@ jobs:
         repository: 32blit/32blit-examples
         path: examples
 
+    - name: Prepare bounded particle example
+      shell: bash
+      run: python ci/prepare_examples.py examples
+
     - name: Install deps
       shell: bash
       run: |

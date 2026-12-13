@@ -1,0 +1,663 @@
+{
+  "record_format": 1,
+  "experiment": "mesh-reject-v1-projected-before-backface",
+  "decision": "rejected-before-production-prototype",
+  "stopping_gate": "Do not promote a branch reorder that regresses a plausible broad-triangle/backface workload by more than 5%; do not add a workload-dependent policy or another candidate.",
+  "sdk_commit": "411668f4f000d0d256d7efcda5b3b6489881b96c",
+  "dirty_state": "Preexisting editor/Tiled/particle changes and concurrent renderer-safety work preserved; this experiment changes only its public procedural benchmark and evidence/documentation.",
+  "pip3d_revision": "498ceee4b8a5f0384d6d6cf3e2508d288dc47393",
+  "pipcore_revision": "9759d18f6f24c32711ca8d9f63d507a782a3ba09",
+  "source": {
+    "file": "libs/three_d/tests/mesh_reject_bench.cpp",
+    "sha256": "17155f881ef140cb86b65b18357b20241f9ed6deb2d2c9fe2b0ba8468258382a",
+    "projection_overlay": "libs/three_d/MeshProjection498ceee4.cmake",
+    "projection_overlay_sha256": "95333d7a5f40156f5a37411d3b651ad828590f89d495c2278edff64f00f36ddc",
+    "generated_pipeline_normalized_sha256": "76f0e88e8e5616d8d3c961562bc3f425fae810a68683b02f3f52884038a6cf2b",
+    "production_adaptation_changed": false
+  },
+  "environment": {
+    "compiler": "g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+    "cpu": "Intel Core i7-8650U",
+    "os": "Linux 6.6.114.1-microsoft-standard-WSL2 x86_64",
+    "clock": "CLOCK_THREAD_CPUTIME_ID",
+    "kernel_clocksource": "hyperv_clocksource_tsc_page",
+    "requested_cpu_clock_khz": null,
+    "observed_cpu_clock_khz": null,
+    "affinity": "sched_setaffinity CPU 0 inside the standalone fixture",
+    "thermal_conditions": null,
+    "release_flags": "-std=c++17 -O3 -DNDEBUG -Wall -Wextra -pedantic",
+    "sanitizer_flags": "-std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -Wall -Wextra -pedantic"
+  },
+  "fixture": {
+    "scope": "isolated cached-face classification, not mesh rendering or frame/presentation throughput",
+    "render_size": [
+      320,
+      240
+    ],
+    "bands": 4,
+    "lanes": 1,
+    "backend": "none",
+    "pcm": false,
+    "renderer_diagnostics": "not-linked",
+    "faces": 256,
+    "iterations_per_sample": 1000,
+    "samples_per_variant": 5,
+    "warmup_iterations_per_variant": 16,
+    "sample_order": "reference/proposal on even sample indices, reversed on odd indices",
+    "per_frame_allocations": 0,
+    "correctness": "6,144 face/band cases plus 96 boundary/culling cases per classifier match an independent long-double determinant and bounds oracle",
+    "affinity_cpu": 0
+  },
+  "commands": [
+    "work=$(mktemp -d)",
+    "g++ -std=c++17 -O3 -DNDEBUG -Wall -Wextra -pedantic libs/three_d/tests/mesh_reject_bench.cpp -o \"$work/mesh-reject-release\"",
+    "\"$work/mesh-reject-release\" 1000 > \"$work/release.json\"",
+    "g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -Wall -Wextra -pedantic libs/three_d/tests/mesh_reject_bench.cpp -o \"$work/mesh-reject-asan\"",
+    "ASAN_OPTIONS=detect_leaks=1 \"$work/mesh-reject-asan\" 1 > \"$work/asan.json\"",
+    "\"${T113_TOOLCHAIN_DIR}/bin/arm-buildroot-linux-musleabihf-g++\" -std=c++17 -O3 -DNDEBUG -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -Wall -Wextra -pedantic libs/three_d/tests/mesh_reject_bench.cpp -o \"$work/mesh-reject-arm\"",
+    "Upload only this static procedural executable to a unique owned temporary device directory; invoke the following shell there through the existing authenticated device transport. Never replace a launchable application.",
+    "set -eu\np=/sys/devices/system/cpu/cpu0/cpufreq\nold_min=$(cat \"$p/scaling_min_freq\"); old_max=$(cat \"$p/scaling_max_freq\"); old_governor=$(cat \"$p/scaling_governor\")\nrestore() { set +e; current_max=$(cat \"$p/scaling_max_freq\"); if [ \"$old_min\" -le \"$current_max\" ]; then printf '%s\\n' \"$old_min\" > \"$p/scaling_min_freq\"; printf '%s\\n' \"$old_max\" > \"$p/scaling_max_freq\"; else printf '%s\\n' \"$old_max\" > \"$p/scaling_max_freq\"; printf '%s\\n' \"$old_min\" > \"$p/scaling_min_freq\"; fi; printf '%s\\n' \"$old_governor\" > \"$p/scaling_governor\"; printf 'RESTORED_MIN=%s\\nRESTORED_MAX=%s\\nRESTORED_GOVERNOR=%s\\n' \"$(cat \"$p/scaling_min_freq\")\" \"$(cat \"$p/scaling_max_freq\")\" \"$(cat \"$p/scaling_governor\")\"; }\ntrap restore EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM\nif [ \"$old_min\" -gt 1000000 ]; then printf '1000000\\n' > \"$p/scaling_min_freq\"; fi\nprintf '1000000\\n' > \"$p/scaling_max_freq\"; printf '1000000\\n' > \"$p/scaling_min_freq\"\nif grep -qw performance \"$p/scaling_available_governors\"; then printf 'performance\\n' > \"$p/scaling_governor\"; fi\ncat \"$p/scaling_cur_freq\"; uname -srmo\nps > processes-before.txt; cat /proc/stat > cpu-before.txt; cat /proc/asound/card0/pcm0p/sub0/hw_params > audio-before.txt 2>/dev/null || true\nfor run in 1 2; do ./mesh-reject-arm 200 > \"run-$run.json\"; cat \"$p/scaling_cur_freq\"; done\ncat /proc/stat > cpu-after.txt; ps > processes-after.txt; cat /proc/asound/card0/pcm0p/sub0/hw_params > audio-after.txt 2>/dev/null || true\ncat \"$p/scaling_cur_freq\"\n"
+  ],
+  "observed_binary_sha256": {
+    "release": "4fe65180a9091a402981a3d516faa6767d7581a4a4948d89c0680822156666af",
+    "asan_ubsan": "fe25a839d5e7b90aa93bce22beb4ec31bc5360ef06ac915861c762334ab0ff0c",
+    "arm_release": "7d1db14074878e116062e5a439b83afb3d66e48e9d7c01d4ad2deb299c752ae7"
+  },
+  "verification": {
+    "final_release_exit_code": 0,
+    "final_asan_ubsan_exit_code": 0,
+    "sanitizer_diagnostics": 0,
+    "renderer_tests_run_by_this_experiment": false,
+    "image_depth_comparison": "Not performed: no production renderer change was made.",
+    "actual_miyoo_comparison": "Two bounded standalone procedural runs at observed 1 GHz; no game or presentation comparison was run, because the target micro-workload regression triggered the stopping gate.",
+    "host_noise": "Final-source host timing uses CPU-0 affinity and thread CPU time, with no concurrent build. Host results are not target evidence.",
+    "device_release_exit_codes": [
+      0,
+      0
+    ],
+    "device_oracle_cases_per_classifier_per_run": 6240,
+    "initial_device_attempt": "External taskset command was unavailable (exit 127); the EXIT trap restored CPU policy. Final fixture uses direct sched_setaffinity and both final runs succeeded."
+  },
+  "cases": [
+    {
+      "name": "narrow-front",
+      "checksum": "eb015c32fbc8f006",
+      "oracle_cases": 1024,
+      "reference_backface_evaluations": 1024,
+      "proposal_backface_evaluations": 229,
+      "reference_projected_evaluations": 1024,
+      "proposal_projected_evaluations": 1024,
+      "reference_ns": [
+        16575500,
+        15594900,
+        15628200,
+        15383000,
+        15615400
+      ],
+      "proposal_ns": [
+        11111100,
+        10851600,
+        10842500,
+        10717100,
+        11032900
+      ],
+      "reference_median_ns": 15615400,
+      "proposal_median_ns": 10851600,
+      "median_time_change_percent": -30.507063539838875
+    },
+    {
+      "name": "narrow-quarter-back",
+      "checksum": "e554bf92720dfce7",
+      "oracle_cases": 1024,
+      "reference_backface_evaluations": 1024,
+      "proposal_backface_evaluations": 229,
+      "reference_projected_evaluations": 760,
+      "proposal_projected_evaluations": 1024,
+      "reference_ns": [
+        13105000,
+        13508900,
+        13366900,
+        13257800,
+        21255100
+      ],
+      "proposal_ns": [
+        10887600,
+        17636300,
+        10838600,
+        10929900,
+        10847900
+      ],
+      "reference_median_ns": 13366900,
+      "proposal_median_ns": 10887600,
+      "median_time_change_percent": -18.548055270855624
+    },
+    {
+      "name": "narrow-half-back",
+      "checksum": "362aa723bf5b387b",
+      "oracle_cases": 1024,
+      "reference_backface_evaluations": 1024,
+      "proposal_backface_evaluations": 229,
+      "reference_projected_evaluations": 500,
+      "proposal_projected_evaluations": 1024,
+      "reference_ns": [
+        11323200,
+        12497500,
+        11202100,
+        11408600,
+        11275200
+      ],
+      "proposal_ns": [
+        19608600,
+        10793000,
+        10796300,
+        10684400,
+        10842000
+      ],
+      "reference_median_ns": 11323200,
+      "proposal_median_ns": 10796300,
+      "median_time_change_percent": -4.653278225236679
+    },
+    {
+      "name": "broad-half-back",
+      "checksum": "62f4c1cb3167612d",
+      "oracle_cases": 1024,
+      "reference_backface_evaluations": 1024,
+      "proposal_backface_evaluations": 836,
+      "reference_projected_evaluations": 500,
+      "proposal_projected_evaluations": 1024,
+      "reference_ns": [
+        11548500,
+        15245700,
+        18558500,
+        11523100,
+        11411800
+      ],
+      "proposal_ns": [
+        15413200,
+        15576600,
+        15545700,
+        15393000,
+        16176900
+      ],
+      "reference_median_ns": 11548500,
+      "proposal_median_ns": 15545700,
+      "median_time_change_percent": 34.612287310040266
+    },
+    {
+      "name": "near-half-back",
+      "checksum": "1ba48a78e09954da",
+      "oracle_cases": 1024,
+      "reference_backface_evaluations": 1024,
+      "proposal_backface_evaluations": 399,
+      "reference_projected_evaluations": 500,
+      "proposal_projected_evaluations": 1024,
+      "reference_ns": [
+        9741700,
+        10136300,
+        10030000,
+        10015500,
+        10676400
+      ],
+      "proposal_ns": [
+        10008300,
+        9878800,
+        12854800,
+        17479200,
+        10856000
+      ],
+      "reference_median_ns": 10030000,
+      "proposal_median_ns": 10856000,
+      "median_time_change_percent": 8.23529411764705
+    },
+    {
+      "name": "culling-disabled",
+      "checksum": "eb015c32fbc8f006",
+      "oracle_cases": 1024,
+      "reference_backface_evaluations": 0,
+      "proposal_backface_evaluations": 0,
+      "reference_projected_evaluations": 1024,
+      "proposal_projected_evaluations": 1024,
+      "reference_ns": [
+        12183600,
+        12354600,
+        11844300,
+        12271700,
+        12797900
+      ],
+      "proposal_ns": [
+        9954000,
+        10452800,
+        11246200,
+        10322500,
+        10470400
+      ],
+      "reference_median_ns": 12271700,
+      "proposal_median_ns": 10452800,
+      "median_time_change_percent": -14.821907315204907
+    }
+  ],
+  "device": {
+    "platform": "Actual Miyoo ARMv7 device",
+    "os": "Linux 4.9.84 armv7l GNU/Linux",
+    "online_cpus": [
+      0,
+      1
+    ],
+    "compiler": "arm-buildroot-linux-musleabihf-g++.br_real (toolchains.bootlin.com 2026.08-1) 15.3.0",
+    "flags": "-std=c++17 -O3 -DNDEBUG -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -Wall -Wextra -pedantic",
+    "clock": "CLOCK_THREAD_CPUTIME_ID",
+    "kernel_clocksource": "arch_sys_counter",
+    "requested_cpu_clock_khz": 1000000,
+    "observed_cpu_clock_khz_before_and_after_runs": [
+      1000000,
+      1000000,
+      1000000,
+      1000000
+    ],
+    "active_policy": {
+      "minimum_khz": 1000000,
+      "maximum_khz": 1000000,
+      "governor": "performance"
+    },
+    "restored_policy": {
+      "minimum_khz": 400000,
+      "maximum_khz": 1200000,
+      "governor": "ondemand"
+    },
+    "restored_policy_exact": true,
+    "observed_clock_after_restore_khz": 1200000,
+    "thermal_conditions": null,
+    "bands": 4,
+    "lanes": 1,
+    "affinity_cpu": 0,
+    "backend": "none",
+    "fixture_pcm": false,
+    "renderer_diagnostics": "not-linked",
+    "ambient_pcm_before_and_after": {
+      "format": "S16_LE",
+      "channels": 2,
+      "rate_hz": 8000,
+      "period_frames": 256,
+      "buffer_frames": 512
+    },
+    "ambient_process_summary_before_and_after": {
+      "total_processes": 68,
+      "kernel_threads": 52,
+      "menu_processes": 1,
+      "audio_server_processes": 1,
+      "key_monitor_processes": 1,
+      "other_non_kernel_processes": 13
+    },
+    "aggregate_cpu_ticks_delta": {
+      "user": 275,
+      "nice": 0,
+      "system": 21,
+      "idle": 211,
+      "iowait": 10,
+      "irq": 0,
+      "softirq": 2,
+      "steal": 0,
+      "guest": 0,
+      "guest_nice": 0
+    },
+    "interference_scope": "Menu/audio/key services and other processes remained active; thread CPU timing excludes descheduling but does not eliminate shared-cache/bandwidth effects.",
+    "temporary_upload_removed": true,
+    "runs": [
+      {
+        "record_format": 1,
+        "fixture": "mesh-reject-v1",
+        "scope": "isolated-cached-face-classification-not-render-throughput",
+        "clock": "CLOCK_THREAD_CPUTIME_ID",
+        "render_size": [
+          320,
+          240
+        ],
+        "bands": 4,
+        "lanes": 1,
+        "backend": "none",
+        "pcm": false,
+        "renderer_diagnostics": "not-linked",
+        "edge_oracle_cases": 96,
+        "faces": 256,
+        "iterations": 200,
+        "samples": 5,
+        "cases": [
+          {
+            "name": "narrow-front",
+            "checksum": "eb015c32fbc8f006",
+            "oracle_cases": 1024,
+            "reference_backface_evaluations": 1024,
+            "proposal_backface_evaluations": 229,
+            "reference_projected_evaluations": 1024,
+            "proposal_projected_evaluations": 1024,
+            "reference_ns": [
+              27320833,
+              27090667,
+              26987666,
+              26984666,
+              27049834
+            ],
+            "proposal_ns": [
+              18896334,
+              18788001,
+              18980333,
+              18781166,
+              18960000
+            ],
+            "reference_median_ns": 27049834,
+            "proposal_median_ns": 18896334,
+            "median_time_change_percent": -30.142513998422316
+          },
+          {
+            "name": "narrow-quarter-back",
+            "checksum": "e554bf92720dfce7",
+            "oracle_cases": 1024,
+            "reference_backface_evaluations": 1024,
+            "proposal_backface_evaluations": 229,
+            "reference_projected_evaluations": 760,
+            "proposal_projected_evaluations": 1024,
+            "reference_ns": [
+              23915332,
+              23833334,
+              24245500,
+              23859501,
+              24037499
+            ],
+            "proposal_ns": [
+              18770500,
+              18875666,
+              18876833,
+              18850667,
+              19810001
+            ],
+            "reference_median_ns": 23915332,
+            "proposal_median_ns": 18875666,
+            "median_time_change_percent": -21.07295018944333
+          },
+          {
+            "name": "narrow-half-back",
+            "checksum": "362aa723bf5b387b",
+            "oracle_cases": 1024,
+            "reference_backface_evaluations": 1024,
+            "proposal_backface_evaluations": 229,
+            "reference_projected_evaluations": 500,
+            "proposal_projected_evaluations": 1024,
+            "reference_ns": [
+              20192334,
+              20073667,
+              20898999,
+              20664500,
+              20761498
+            ],
+            "proposal_ns": [
+              19044334,
+              19539500,
+              19355498,
+              18892332,
+              19627335
+            ],
+            "reference_median_ns": 20664500,
+            "proposal_median_ns": 19355498,
+            "median_time_change_percent": -6.334544750659344
+          },
+          {
+            "name": "broad-half-back",
+            "checksum": "62f4c1cb3167612d",
+            "oracle_cases": 1024,
+            "reference_backface_evaluations": 1024,
+            "proposal_backface_evaluations": 836,
+            "reference_projected_evaluations": 500,
+            "proposal_projected_evaluations": 1024,
+            "reference_ns": [
+              21419000,
+              21275499,
+              21260500,
+              21259166,
+              21434334
+            ],
+            "proposal_ns": [
+              30496666,
+              30469000,
+              30468835,
+              30345832,
+              30482333
+            ],
+            "reference_median_ns": 21275499,
+            "proposal_median_ns": 30469000,
+            "median_time_change_percent": 43.211682132578886
+          },
+          {
+            "name": "near-half-back",
+            "checksum": "1ba48a78e09954da",
+            "oracle_cases": 1024,
+            "reference_backface_evaluations": 1024,
+            "proposal_backface_evaluations": 399,
+            "reference_projected_evaluations": 500,
+            "proposal_projected_evaluations": 1024,
+            "reference_ns": [
+              18393833,
+              18491667,
+              18694500,
+              18588666,
+              18482667
+            ],
+            "proposal_ns": [
+              18015500,
+              17971000,
+              17910667,
+              18086834,
+              17996000
+            ],
+            "reference_median_ns": 18491667,
+            "proposal_median_ns": 17996000,
+            "median_time_change_percent": -2.6804884600182377
+          },
+          {
+            "name": "culling-disabled",
+            "checksum": "eb015c32fbc8f006",
+            "oracle_cases": 1024,
+            "reference_backface_evaluations": 0,
+            "proposal_backface_evaluations": 0,
+            "reference_projected_evaluations": 1024,
+            "proposal_projected_evaluations": 1024,
+            "reference_ns": [
+              17581499,
+              17345999,
+              17386000,
+              17380499,
+              17374832
+            ],
+            "proposal_ns": [
+              16518832,
+              16519335,
+              16506666,
+              16612001,
+              16745500
+            ],
+            "reference_median_ns": 17380499,
+            "proposal_median_ns": 16519335,
+            "median_time_change_percent": -4.954771436654381
+          }
+        ]
+      },
+      {
+        "record_format": 1,
+        "fixture": "mesh-reject-v1",
+        "scope": "isolated-cached-face-classification-not-render-throughput",
+        "clock": "CLOCK_THREAD_CPUTIME_ID",
+        "render_size": [
+          320,
+          240
+        ],
+        "bands": 4,
+        "lanes": 1,
+        "backend": "none",
+        "pcm": false,
+        "renderer_diagnostics": "not-linked",
+        "edge_oracle_cases": 96,
+        "faces": 256,
+        "iterations": 200,
+        "samples": 5,
+        "cases": [
+          {
+            "name": "narrow-front",
+            "checksum": "eb015c32fbc8f006",
+            "oracle_cases": 1024,
+            "reference_backface_evaluations": 1024,
+            "proposal_backface_evaluations": 229,
+            "reference_projected_evaluations": 1024,
+            "proposal_projected_evaluations": 1024,
+            "reference_ns": [
+              27435334,
+              27439000,
+              28353668,
+              27287666,
+              27162668
+            ],
+            "proposal_ns": [
+              18803667,
+              18934833,
+              19365666,
+              19667167,
+              19129834
+            ],
+            "reference_median_ns": 27435334,
+            "proposal_median_ns": 19129834,
+            "median_time_change_percent": -30.273004877578668
+          },
+          {
+            "name": "narrow-quarter-back",
+            "checksum": "e554bf92720dfce7",
+            "oracle_cases": 1024,
+            "reference_backface_evaluations": 1024,
+            "proposal_backface_evaluations": 229,
+            "reference_projected_evaluations": 760,
+            "proposal_projected_evaluations": 1024,
+            "reference_ns": [
+              24647667,
+              24200333,
+              23978501,
+              23930501,
+              23929000
+            ],
+            "proposal_ns": [
+              18898000,
+              19386500,
+              18872500,
+              18868999,
+              20019501
+            ],
+            "reference_median_ns": 23978501,
+            "proposal_median_ns": 18898000,
+            "median_time_change_percent": -21.18773396218554
+          },
+          {
+            "name": "narrow-half-back",
+            "checksum": "362aa723bf5b387b",
+            "oracle_cases": 1024,
+            "reference_backface_evaluations": 1024,
+            "proposal_backface_evaluations": 229,
+            "reference_projected_evaluations": 500,
+            "proposal_projected_evaluations": 1024,
+            "reference_ns": [
+              19734333,
+              19837000,
+              19677167,
+              19710667,
+              19853666
+            ],
+            "proposal_ns": [
+              18764834,
+              18767833,
+              18729333,
+              18886666,
+              18761500
+            ],
+            "reference_median_ns": 19734333,
+            "proposal_median_ns": 18764834,
+            "median_time_change_percent": -4.912752815106547
+          },
+          {
+            "name": "broad-half-back",
+            "checksum": "62f4c1cb3167612d",
+            "oracle_cases": 1024,
+            "reference_backface_evaluations": 1024,
+            "proposal_backface_evaluations": 836,
+            "reference_projected_evaluations": 500,
+            "proposal_projected_evaluations": 1024,
+            "reference_ns": [
+              21399834,
+              21378166,
+              21294000,
+              21433001,
+              21395667
+            ],
+            "proposal_ns": [
+              30433833,
+              30569165,
+              30559001,
+              30418833,
+              30531501
+            ],
+            "reference_median_ns": 21395667,
+            "proposal_median_ns": 30531501,
+            "median_time_change_percent": 42.699458726853436
+          },
+          {
+            "name": "near-half-back",
+            "checksum": "1ba48a78e09954da",
+            "oracle_cases": 1024,
+            "reference_backface_evaluations": 1024,
+            "proposal_backface_evaluations": 399,
+            "reference_projected_evaluations": 500,
+            "proposal_projected_evaluations": 1024,
+            "reference_ns": [
+              18513166,
+              18467999,
+              18394000,
+              18389834,
+              18379999
+            ],
+            "proposal_ns": [
+              17998999,
+              18013999,
+              17914166,
+              18034000,
+              17867500
+            ],
+            "reference_median_ns": 18394000,
+            "proposal_median_ns": 17998999,
+            "median_time_change_percent": -2.147444818962707
+          },
+          {
+            "name": "culling-disabled",
+            "checksum": "eb015c32fbc8f006",
+            "oracle_cases": 1024,
+            "reference_backface_evaluations": 0,
+            "proposal_backface_evaluations": 0,
+            "reference_projected_evaluations": 1024,
+            "proposal_projected_evaluations": 1024,
+            "reference_ns": [
+              17338666,
+              18071167,
+              17636834,
+              17635166,
+              17503499
+            ],
+            "proposal_ns": [
+              16637499,
+              16631500,
+              16609500,
+              16533667,
+              17303668
+            ],
+            "reference_median_ns": 17635166,
+            "proposal_median_ns": 16631500,
+            "median_time_change_percent": -5.691276169444615
+          }
+        ]
+      }
+    ]
+  },
+  "decision_evidence": "Actual 1 GHz broad-half-back median time regressed 43.21% and 42.70%, despite narrow-front gains around 30%. The single generic branch reorder was not promoted; no production cache, policy branch, adaptation or hash was added."
+}

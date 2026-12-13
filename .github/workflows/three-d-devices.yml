@@ -1,0 +1,54 @@
+name: 3D device builds
+
+# The main matrix never builds Blit3D; this keeps the 32blit (STM32) and T113
+# builds of the 3D example from silently breaking. See tools/check-3d-devices.sh.
+on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'libs/three_d/**'
+      - 'libs/world/three_d_components.*'
+      - '32blit/**'
+      - '32blit-stm32/**'
+      - '32blit-linux/**'
+      - '32blit.toolchain'
+      - 't113.toolchain'
+      - '32blit-config.cmake'
+      - 'tools/check-3d-devices.sh'
+      - 'tools/get-t113-toolchain.sh'
+      - '.github/workflows/three-d-devices.yml'
+  pull_request:
+    paths:
+      - 'libs/three_d/**'
+      - 'libs/world/three_d_components.*'
+      - '32blit/**'
+      - '32blit-stm32/**'
+      - '32blit-linux/**'
+      - '32blit.toolchain'
+      - 't113.toolchain'
+      - '32blit-config.cmake'
+      - 'tools/check-3d-devices.sh'
+      - 'tools/get-t113-toolchain.sh'
+      - '.github/workflows/three-d-devices.yml'
+
+jobs:
+  build:
+    name: STM32 and T113
+    runs-on: ubuntu-22.04
+    steps:
+    - name: Checkout 32Blit SDK
+      uses: actions/checkout@v7
+
+    - name: Install deps
+      run: |
+        sudo apt update
+        sudo apt install gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+        python3 -m venv .venv
+        .venv/bin/python -m pip install 32blit "bitstring<5"
+        sh tools/get-t113-toolchain.sh
+
+    - uses: ammaraskar/gcc-problem-matcher@master
+
+    - name: Build the 3D example for each device
+      run: PYTHON=$GITHUB_WORKSPACE/.venv/bin/python bash tools/check-3d-devices.sh ${{runner.temp}}/blit3d-devices

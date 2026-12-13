@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "target": "Tiled 1.12.2",
+  "license": "Original fixture definitions and procedurally generated geometric art; no third-party art",
+  "prepare": "python tools/blit-tools/tests/fixtures/tiled12/make_art.py DESTINATION",
+  "group_reference": "python tools/blit-tools/tests/fixtures/tiled12/make_art.py DESTINATION --reference",
+  "fit_reference": "python tools/blit-tools/tests/fixtures/tiled12/make_art.py DESTINATION --fit-reference",
+  "fixtures": [
+    {"source": "isometric.tmj", "features": ["isometric", "external-tsj", "multiple-tilesets", "image-collection", "sparse-tile-ids", "nested-layers", "image-repeat", "tile-objects", "templates", "typed-properties", "class-properties", "list-properties", "animation", "wang", "spacing", "margin", "offsets", "rectangular-tiles", "opacity", "tint", "parallax", "blend-multiply"]},
+    {"source": "sparse.tmx", "features": ["hexagonal", "negative-chunks", "xml-tile-data", "hex-flags", "external-tsx", "legacy-terrain", "legacy-wang"]},
+    {"source": "oblique.tmj", "features": ["oblique", "skew", "embedded-tileset", "capsule", "object-opacity", "unknown-metadata"]},
+    {"source": "baked.tmj", "requires": ["Tiled 1.12.2 tmxrasterizer", "--acknowledge-local-fonts"], "features": ["svg-import-bake", "text-import-bake", "host-font-warning", "unbaked-object-rotation", "source-provenance"]},
+    {"source": "group-reference.tmj", "features": ["parent-opacity-product", "per-leaf-blend", "group-blend-not-inherited", "overlapping-leaves"], "reference_outputs": ["group-reference.tiled.png", "group-reference.rgba.json"]},
+    {"source": "metadata-only.tmj", "features": ["empty-binding", "unused-metadata-only-definitions", "imageless-animated-base", "native-tile-metadata"]},
+    {"source": "infinite-flat.tmj", "features": ["infinite-flat-input-canonical-chunks", "negative-layer-position"]},
+    {"source": "transparent.tmj", "requires": ["Tiled 1.12.2 tmxrasterizer", "--acknowledge-local-fonts"], "features": ["transparent-svg", "empty-text", "whitespace-text", "alpha-zero-text", "transparent-output-diagnostic"]},
+    {"source": "imageless-placed.tmj", "features": ["known-nonvisual-cell", "properties-and-collision-metadata", "nonvisual-animation-frame", "no-exported-editor-marker"], "runtime_frames_ms": [0, 100]},
+    {"source": "fit-reference.tmj", "features": ["fractional-aspect-fit", "centered-grid-fit", "scaled-tile-offset", "scaled-object-offset"], "reference_outputs": ["fit-reference.tiled.png", "fit-reference.rgba.json"]},
+    {"source": "file-payload.tmj", "schema": "file-payload.schema.json", "registry": "file-payload.registry.json", "features": ["native-asset-files-manifest", "ordinary-authoring-payload", "resolved-file-property", "sparse-tile-flags", "semicolon-path", "unique-nonempty-payload-paths"], "payloads": ["authoring/rules.bin", "authoring/rules.txt", "authoring/rules;extra.txt"]}
+  ],
+  "generated_test_families": ["csv", "xml", "json-array", "base64", "zlib", "gzip", "zstd", "all-orthogonal-transforms", "all-hex-transforms", "all-orientations", "all-blends", "malformed-compression", "unsafe-reference", "template-cycle", "ownership-protection", "publication-rollback", "resource-caps"]
+}
