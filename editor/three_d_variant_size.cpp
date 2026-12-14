@@ -1,0 +1,61 @@
+// Compiled once per render size, with that size's BLIT3D_VARIANT; see three_d_variant.hpp.
+#include "three_d_variant.hpp"
+
+#ifndef BLIT3D_VARIANT
+#error three_d_variant_size.cpp must be compiled through a BlitScene3D_<size> library
+#endif
+
+namespace editor {
+  namespace {
+    class Scene final : public PreviewScene3D {
+    public:
+      explicit Scene(std::shared_ptr<sdk::Scene3DSession> session) : scene_(std::move(session)) {}
+      bool prepare(const sdk::SceneDocument &document, std::shared_ptr<sdk::ProjectAssets> assets,
+                   sdk::SceneError &error) override {
+        return scene_.prepare(document, std::move(assets), error, false);
+      }
+      void finish(bool success) noexcept override { scene_.finish(success); }
+      bool render(blit::Surface &surface, sdk::Error3D &error, const sdk::Camera3DValue *navigation_camera) override {
+        return scene_.render(surface, error, navigation_camera);
+      }
+      bool preview_transform(uint32_t document_index, const sdk::Transform3DValue &value,
+                             sdk::Error3D &error) noexcept override {
+        return scene_.preview_transform(document_index, value, error);
+      }
+      bool world_transform(uint32_t document_index, sdk::Affine3D &output) const noexcept override {
+        return scene_.world_transform(document_index, output);
+      }
+      bool parent_transform(uint32_t document_index, sdk::Affine3D &output) const noexcept override {
+        return scene_.parent_transform(document_index, output);
+      }
+      bool pick(const sdk::Camera3DValue &camera, float x, float y, uint16_t width, uint16_t height,
+                sdk::ScenePick3D &hit, sdk::Error3D &error) const noexcept override {
+        return scene_.pick(camera, x, y, width, height, hit, error);
+      }
+      bool billboard_corners(uint32_t document_index, sdk::SceneBillboardKind3D kind, const sdk::Camera3DValue &camera,
+                             sdk::Vec3D *output) const noexcept override {
+        return scene_.billboard_corners(document_index, kind, camera, output);
+      }
+
+    private:
+      sdk::Scene3D scene_;
+    };
+
+    class Session final : public PreviewSession3D {
+    public:
+      sdk::RenderProfile3D size() const noexcept override {
+        return {sdk::Renderer3D::render_width(), sdk::Renderer3D::render_height()};
+      }
+      std::unique_ptr<PreviewScene3D> create_scene() override { return std::make_unique<Scene>(session_); }
+      const char *error_text(sdk::Error3D error) const noexcept override { return sdk::error_text(error); }
+
+    private:
+      // A Scene3D creates the session; its renderer starts on the first prepare.
+      std::shared_ptr<sdk::Scene3DSession> session_ = sdk::Scene3D().session();
+    };
+  }
+
+  namespace BLIT3D_VARIANT {
+    std::unique_ptr<PreviewSession3D> create_preview_session3d() { return std::make_unique<Session>(); }
+  }
+}
