@@ -98,6 +98,10 @@ jobs:
         repository: 32blit/32blit-examples
         path: examples
 
+    - name: Prepare bounded particle example
+      shell: bash
+      run: python ci/prepare_examples.py examples
+
     # pico sdk/extras for some builds
     - name: Checkout Pico SDK
       if: matrix.pico-sdk

@@ -1,0 +1,1 @@
+{"version":1,"components":{"Transform2D":{"x":"float","y":"float"},"Link":{"target":"entity"},"Box":{"width":"float","height":"float"},"Config":{"enabled":"bool","label":"string","asset":"path"}}}

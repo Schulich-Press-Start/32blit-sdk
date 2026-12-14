@@ -1,0 +1,12 @@
+{
+  "width": 320,
+  "height": 240,
+  "widgets": [
+    {"id":"title_bar","kind":"panel","x":0,"y":0,"w":320,"h":14,"style":{"fill":[255,255,255,255],"border":[255,255,255,255]}},
+    {"id":"title","kind":"label","x":5,"y":3,"w":310,"h":10,"text":"PARTICLE GALLERY   A: RESTART   B: SHOW ONE","style":{"text":[0,0,0,255]}},
+    {"id":"smoke","kind":"label","x":8,"y":20,"w":60,"h":10,"text":"SMOKE"},
+    {"id":"sparks","kind":"label","x":122,"y":20,"w":60,"h":10,"text":"SPARKS"},
+    {"id":"basic_rain","kind":"label","x":122,"y":30,"w":80,"h":10,"text":"BASIC RAIN"},
+    {"id":"bouncing_rain","kind":"label","x":232,"y":20,"w":86,"h":10,"text":"BOUNCING RAIN"}
+  ]
+}

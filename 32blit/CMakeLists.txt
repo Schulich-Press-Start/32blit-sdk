@@ -3,6 +3,8 @@ set(SOURCES
 	audio/mp3-stream.cpp
 	audio/wav-stream.cpp
 	engine/engine.cpp
+	engine/update_hooks.cpp
+	engine/render_timing.cpp
 	engine/file.cpp
 	engine/api.cpp
 	engine/input.cpp
@@ -33,12 +35,22 @@ set(SOURCES
 	types/mat4.cpp
 	types/vec2.cpp
 	types/vec3.cpp
+	../libs/world/input_actions.cpp
+	../libs/world/input_bindings.cpp
 )
+# sdk::InputActions reads fallback buttons on every port. The SDL port supplies
+# key and controller bindings itself (32blit-sdl/InputBindings.cpp and
+# libs/world/input_names_sdl.cpp).
+if(32BLIT_HW OR 32BLIT_LINUX OR PICO_SDK_PATH)
+	list(APPEND SOURCES ../libs/world/input_bindings_none.cpp)
+endif()
 
 add_library(BlitEngine STATIC ${SOURCES})
 
 target_include_directories(BlitEngine
 	PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+	# for input_actions.hpp
+	PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../libs/world>"
 )
 
 target_link_libraries(BlitEngine LINK_PRIVATE MiniMP3)

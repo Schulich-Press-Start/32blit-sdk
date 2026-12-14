@@ -1,0 +1,474 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include "render_variant.hpp"
+
+namespace blit { struct Surface; }
+namespace sdk {
+
+struct Affine3D;
+/// @brief Recoverable validation/resource errors. With exceptions disabled, exhaustion
+/// of the platform's underlying STL heap remains a fatal runtime condition.
+enum class Error3D : uint8_t {
+  None, SessionActive, InvalidConfig, InvalidMesh, InvalidTexture,
+  InvalidHandle, ResourceInUse, CapacityExceeded, ResourceBudgetExceeded,
+  InvalidTransform, InvalidCamera, InvalidLight, InvalidSurface, OutOfMemory,
+  InvalidRenderOptions
+};
+BLIT3D_VARIANT_BEGIN
+/// @brief Describe an error for logs and on-screen diagnostics.
+/// @param error The error.
+/// @return A static English string.
+const char* error_text(Error3D error) noexcept;
+BLIT3D_VARIANT_END
+/// @brief A point or direction in world units; right-handed, y up.
+struct Vec3D {
+  /// @brief X component.
+  float x=0;
+  /// @brief Y component; positive y is up.
+  float y=0;
+  /// @brief Z component.
+  float z=0;
+};
+/// @brief 8-bit RGB colour.
+struct Color3D {
+  /// @brief Red, 0 to 255.
+  uint8_t r=255;
+  /// @brief Green, 0 to 255.
+  uint8_t g=255;
+  /// @brief Blue, 0 to 255.
+  uint8_t b=255;
+};
+/// @brief A pose: translate, then rotate by a unit quaternion (x, y, z, w), then scale.
+struct Transform3DValue {
+  /// @brief Position in world units.
+  Vec3D position{};
+  /// @brief Quaternion x component.
+  float rotation_x=0;
+  /// @brief Quaternion y component.
+  float rotation_y=0;
+  /// @brief Quaternion z component.
+  float rotation_z=0;
+  /// @brief Quaternion w component; the default (0, 0, 0, 1) is no rotation. Normalised on use.
+  float rotation_w=1;
+  /// @brief Scale on each local axis.
+  Vec3D scale{1,1,1};
+};
+/// @brief A look-at perspective camera.
+struct Camera3DValue {
+  /// @brief Eye position in world units.
+  Vec3D position{0,0,-5};
+  /// @brief Point looked at.
+  Vec3D target{0,0,0};
+  /// @brief Up direction.
+  Vec3D up{0,1,0};
+  /// @brief Vertical field of view in degrees.
+  float fov_degrees=60;
+  /// @brief Near clip distance in world units.
+  float near_plane=0.1f;
+  /// @brief Far clip distance in world units.
+  float far_plane=100;
+  /// @brief Zero uses the compiled render aspect. A positive finite override changes
+  /// projection/culling, never output size; scale the image to that display aspect.
+  /// Values with an unrepresentable projection/frustum return InvalidCamera.
+  float aspect_ratio=0;
+};
+/// @brief Opt-in mesh projection onto a horizontal ground receiver. No raised-surface
+/// or self-shadow maps; upward/parallel directional lights produce no shadow.
+struct DirectionalShadow3DValue {
+  /// @brief Draw shadows for instances with set_cast_shadows(true).
+  bool enabled=false;
+  /// @brief Height of the ground receiver in world units.
+  float plane_y=0;
+  /// @brief Shadow opacity from 0 to 1.
+  float opacity=.3f;
+  /// @brief Shadow colour.
+  Color3D color{0,0,0};
+};
+/// @brief One mesh vertex.
+struct Vertex3D {
+  /// @brief Position in model units.
+  Vec3D position{};
+  /// @brief Vertex normal, used by Gouraud lighting.
+  Vec3D normal{0,1,0};
+  /// @brief Horizontal texture coordinate; 0 to 1 covers the texture once.
+  float u=0;
+  /// @brief Vertical texture coordinate.
+  float v=0;
+};
+/// @brief Borrowed mesh data for create_mesh; copied during creation.
+struct Mesh3DView {
+  /// @brief Vertex array.
+  const Vertex3D* vertices=nullptr;
+  /// @brief Entries in vertices.
+  size_t vertex_count=0;
+  /// @brief Triangle list of vertex indices.
+  const uint32_t* indices=nullptr;
+  /// @brief Entries in indices; divisible by three.
+  size_t index_count=0;
+  /// @brief Optional per-vertex colours, vertex_count entries; null for none. Each colour multiplies the
+  /// instance colour: Gouraud blends them across a face, Flat and Unlit use each face's corner average.
+  const Color3D* colors=nullptr;
+};
+/// @brief Borrowed texture data for create_texture; copied during creation.
+struct Texture3DView {
+  /// @brief SDK RGB565: red-low, blue-high.
+  const uint16_t* pixels=nullptr;
+  /// @brief Width in pixels; a power of two.
+  uint16_t width=0;
+  /// @brief Height in pixels; a power of two.
+  uint16_t height=0;
+  /// @brief Billboard 8-bit coverage; null is opaque, including black. Meshes remain opaque.
+  const uint8_t* alpha=nullptr;
+};
+/// @brief A generation-checked reference to a renderer resource. Only the creating renderer accepts it,
+/// and destroying the resource makes every copy stale.
+struct Handle3D {
+  /// @brief Identity of the creating renderer; 0 for an empty handle.
+  uint64_t owner=0;
+  /// @brief Slot generation at creation; 0 for an empty handle.
+  uint32_t generation=0;
+  /// @brief Slot index inside the renderer.
+  uint16_t slot=0;
+  /// @brief true for a non-empty handle (it may still be stale).
+  explicit operator bool() const noexcept { return owner!=0 && generation!=0; }
+};
+/// @brief A mesh created by Renderer3D::create_mesh.
+struct Mesh3D {
+  /// @brief The underlying handle.
+  Handle3D value{};
+  /// @brief true for a non-empty handle.
+  explicit operator bool() const noexcept { return bool(value); }
+};
+/// @brief A texture created by Renderer3D::create_texture.
+struct Texture3D {
+  /// @brief The underlying handle.
+  Handle3D value{};
+  /// @brief true for a non-empty handle.
+  explicit operator bool() const noexcept { return bool(value); }
+};
+/// @brief A placed mesh created by Renderer3D::create_instance.
+struct Instance3D {
+  /// @brief The underlying handle.
+  Handle3D value{};
+  /// @brief true for a non-empty handle.
+  explicit operator bool() const noexcept { return bool(value); }
+};
+/// @brief A camera-facing quad created by Renderer3D::create_billboard.
+struct Billboard3D {
+  /// @brief The underlying handle.
+  Handle3D value{};
+  /// @brief true for a non-empty handle.
+  explicit operator bool() const noexcept { return bool(value); }
+};
+/// @brief Mesh shading: none, one normal per face, or per-vertex lighting interpolated across the face.
+enum class LightingMode3D : uint32_t { Unlit=0, Flat=1, Gouraud=2 };
+/// @brief Perspective-correct texturing, or cheaper affine texturing that warps on large near faces.
+enum class TextureMapping3D : uint32_t { Perspective=0, Affine=1 };
+/// @brief Plain nearest-texel sampling, or pixel-art sampling that keeps texel edges crisp when magnified.
+enum class TextureFilter3D : uint32_t { Nearest=0, PixelArt=1 };
+/// @brief Per-instance mesh drawing options.
+struct MeshRenderOptions3D {
+  /// @brief How faces are lit.
+  LightingMode3D lighting=LightingMode3D::Gouraud;
+  /// @brief How textures follow perspective.
+  TextureMapping3D texture_mapping=TextureMapping3D::Perspective;
+  /// @brief Draw back faces too.
+  bool double_sided=true;
+  /// @brief Texture sampling.
+  TextureFilter3D filter=TextureFilter3D::Nearest;
+  /// @brief Multiply the mesh's vertex colours in; false draws the mesh as if every vertex were white.
+  bool vertex_colors=true;
+};
+/// @brief Ambient level a renderer starts with, and the default of set_ambient().
+constexpr float default_ambient3d=.65f;
+/// @brief How a billboard turns toward the camera. uint32_t storage so components can register it.
+enum class BillboardMode3D : uint32_t { Fixed=0, AxialY=1, Camera=2 };
+/// @brief How billboard alpha is applied: a hard cutoff, or blending.
+enum class BillboardBlend3D : uint32_t { Cutout=0, Alpha=1 };
+/// @brief How one billboard is drawn.
+struct Billboard3DValue {
+  /// @brief How it turns toward the camera.
+  BillboardMode3D mode=BillboardMode3D::AxialY;
+  /// @brief Width in world units.
+  float width=1;
+  /// @brief Height in world units.
+  float height=1;
+  /// @brief Horizontal pivot as a fraction of the width; 0.5 is the centre.
+  float pivot_x=.5f;
+  /// @brief Vertical pivot as a fraction of the height; 0 is the bottom edge.
+  float pivot_y=0;
+  /// @brief Left of the texture rectangle in pixels.
+  uint16_t source_x=0;
+  /// @brief Top of the texture rectangle in pixels.
+  uint16_t source_y=0;
+  /// @brief Width of the texture rectangle; 0 uses the whole texture.
+  uint16_t source_width=0;
+  /// @brief Height of the texture rectangle; 0 uses the whole texture.
+  uint16_t source_height=0;
+  /// @brief Tint multiplied with the texture.
+  Color3D color{};
+  /// @brief Overall opacity, 0 to 255.
+  uint8_t opacity=255;
+  /// @brief Coverage below which Cutout discards a texel.
+  uint8_t alpha_cutoff=128;
+  /// @brief How coverage is applied.
+  BillboardBlend3D blend=BillboardBlend3D::Cutout;
+  /// @brief Apply scene lighting.
+  bool lit=false;
+  /// @brief Draw the billboard.
+  bool visible=true;
+  /// @brief Mirror horizontally.
+  bool flip_x=false;
+  /// @brief Texture sampling.
+  TextureFilter3D filter=TextureFilter3D::Nearest;
+  /// @brief Fraction of the original frame removed from the bottom; top, scale and pivot stay fixed.
+  float clip_bottom=0;
+};
+/// @brief Fixed renderer limits, reserved at creation.
+struct Config3D {
+  /// @brief Most live meshes.
+  uint16_t max_meshes=16;
+  /// @brief Most live textures.
+  uint16_t max_textures=16;
+  /// @brief Most live instances.
+  uint16_t max_instances=64;
+  /// @brief Owned geometry/texture payload in bytes, not total RAM.
+  size_t resource_budget_bytes=256*1024;
+  /// @brief Background colour render() clears to.
+  Color3D clear_color{32,39,52};
+  /// @brief Most live billboards.
+  uint16_t max_billboards=64;
+};
+/// @brief Renderer counters.
+struct Stats3D {
+  /// @brief Bytes counted against Config3D::resource_budget_bytes.
+  size_t resource_bytes=0;
+  /// @brief Live meshes.
+  uint16_t meshes=0;
+  /// @brief Live textures.
+  uint16_t textures=0;
+  /// @brief Live instances.
+  uint16_t instances=0;
+  /// @brief Triangles sent to the rasterizer by the last render.
+  uint32_t submitted_triangles=0;
+  /// @brief Live billboards.
+  uint16_t billboards=0;
+};
+
+BLIT3D_VARIANT_BEGIN
+/// @brief Optional software-rendering session. Only one active session per process is
+/// supported because upstream shares rasterizer/job state. No display HAL is
+/// created: render() writes to a caller-owned SDK RGB565 Surface.
+class Renderer3D {
+public:
+  /// @brief Start the session, reserving every limit in `config`.
+  /// @param config Limits and clear colour.
+  /// @param error SessionActive when another renderer exists, or InvalidConfig/OutOfMemory.
+  /// @return The renderer, or null on failure.
+  static std::unique_ptr<Renderer3D> create(const Config3D& config, Error3D& error);
+  /// @brief Width of the compiled render frame; render() needs a surface at least this wide. With a
+  /// guard band (BLIT3D_GUARD_BAND) it is wider than screen_width().
+  /// @return Pixels.
+  static uint16_t render_width() noexcept;
+  /// @brief Height of the compiled render frame; with a guard band, taller than screen_height().
+  /// @return Pixels.
+  static uint16_t render_height() noexcept;
+  /// @brief Width of the compiled 3D screen profile (BLIT3D_WIDTH): render_width() without the guard band.
+  /// @return Pixels.
+  static uint16_t screen_width() noexcept;
+  /// @brief Height of the compiled 3D screen profile (BLIT3D_HEIGHT): render_height() without the guard band.
+  /// @return Pixels.
+  static uint16_t screen_height() noexcept;
+  /// @brief End the session, freeing every resource; a new renderer can then be created.
+  ~Renderer3D();
+  Renderer3D(const Renderer3D&)=delete;
+  Renderer3D& operator=(const Renderer3D&)=delete;
+  Renderer3D(Renderer3D&&)=delete;
+  Renderer3D& operator=(Renderer3D&&)=delete;
+
+  // Every operation below that takes `error` sets it to None on success; on failure it names the
+  // reason and, unless stated otherwise, leaves all renderer state unchanged.
+
+  /// @brief Copy a mesh into the renderer; the caller may release the view immediately.
+  /// @param mesh Vertices and a triangle list.
+  /// @param error Receives the reason on failure.
+  /// @return The mesh, or an empty handle on failure.
+  Mesh3D create_mesh(const Mesh3DView& mesh, Error3D& error);
+  /// @brief Copy a texture into the renderer; the caller may release the view immediately.
+  /// @param texture Power-of-two RGB565 pixels and optional alpha.
+  /// @param error Receives the reason on failure.
+  /// @return The texture, or an empty handle on failure.
+  Texture3D create_texture(const Texture3DView& texture, Error3D& error);
+  /// @brief Place a mesh in the scene; set its pose with set_transform.
+  /// @param mesh A live mesh.
+  /// @param texture A live texture, or an empty handle for untextured geometry.
+  /// @param error Receives the reason on failure.
+  /// @return The instance, or an empty handle on failure.
+  Instance3D create_instance(Mesh3D mesh, Texture3D texture, Error3D& error);
+  /// @brief Add a billboard showing a texture; place and style it with set_billboard.
+  /// @param texture A live texture.
+  /// @param error Receives the reason on failure.
+  /// @return The billboard, or an empty handle on failure.
+  Billboard3D create_billboard(Texture3D texture, Error3D& error);
+  /// @brief Place and style a billboard.
+  /// @param billboard A live billboard.
+  /// @param transform Anchor pose in world space.
+  /// @param value How it is drawn.
+  /// @param error Receives the reason on failure.
+  /// @return false on failure.
+  bool set_billboard(Billboard3D billboard, const Affine3D& transform, const Billboard3DValue& value, Error3D& error);
+  /// @brief Show a different texture on a billboard.
+  /// @param billboard A live billboard.
+  /// @param texture A live texture.
+  /// @param error Receives the reason on failure.
+  /// @return false on failure.
+  bool set_billboard_texture(Billboard3D billboard, Texture3D texture, Error3D& error);
+  /// @brief Same-size RGB565/alpha replacement; alpha-plane presence must match creation.
+  /// Null alpha costs two bytes per pixel; nonnull costs three. No update allocation.
+  /// @param texture A live texture.
+  /// @param view New pixels of the same size.
+  /// @param error Receives the reason on failure.
+  /// @return false on failure.
+  bool update_texture(Texture3D texture, const Texture3DView& view, Error3D& error);
+  /// @brief Change an instance's texture and tint. An empty texture handle selects untextured geometry.
+  /// @param instance A live instance.
+  /// @param texture A live texture, or empty.
+  /// @param color Tint.
+  /// @param error Receives the reason on failure.
+  /// @return false on failure.
+  bool set_material(Instance3D instance, Texture3D texture, Color3D color, Error3D& error);
+  /// @brief Independent per-instance lighting, texture mapping and face culling; no allocation.
+  /// Invalid handles/options leave all prior state intact. Billboards are unaffected.
+  /// @param instance A live instance.
+  /// @param options The new options.
+  /// @param error Receives the reason on failure.
+  /// @return false on failure.
+  bool set_render_options(Instance3D instance, const MeshRenderOptions3D& options, Error3D& error);
+  /// @brief Set an instance's pose.
+  /// @param instance A live instance.
+  /// @param transform The pose; finite, positive scale and a nonzero quaternion.
+  /// @param error Receives the reason on failure.
+  /// @return false on failure.
+  bool set_transform(Instance3D instance, const Transform3DValue& transform, Error3D& error);
+  /// @brief Full positive-determinant affine pose, including hierarchy shear; no allocation.
+  /// @param instance A live instance.
+  /// @param transform The pose.
+  /// @param error Receives the reason on failure.
+  /// @return false on failure.
+  bool set_affine_transform(Instance3D instance, const Affine3D& transform, Error3D& error);
+  /// @brief Independent of other instances sharing this mesh. Default false; no allocation.
+  /// @param instance A live instance.
+  /// @param enabled true to cast directional shadows.
+  /// @param error Receives the reason on failure.
+  /// @return false on failure.
+  bool set_cast_shadows(Instance3D instance, bool enabled, Error3D& error);
+  /// @brief Set the camera used by render().
+  /// @param camera The camera.
+  /// @param error InvalidCamera for a degenerate view or projection.
+  /// @return false on failure.
+  bool set_camera(const Camera3DValue& camera, Error3D& error);
+  /// @brief Set the single directional light.
+  /// @param direction Direction the light travels; need not be normalised.
+  /// @param color Light colour.
+  /// @param intensity Brightness multiplier, 0 to 1000; 0 turns it off.
+  /// @param error InvalidLight for a zero direction or out-of-range intensity.
+  /// @return false on failure.
+  bool set_directional_light(Vec3D direction, Color3D color, float intensity, Error3D& error);
+  /// @brief Finite plane_y within +/-1000000, opacity [0,1]. Failure leaves state intact.
+  /// @param shadows The shadow settings.
+  /// @param error Receives the reason on failure.
+  /// @return false on failure.
+  bool set_directional_shadows(const DirectionalShadow3DValue& shadows, Error3D& error);
+  /// @brief Four bounded point-light slots. Intensity zero removes that slot.
+  /// @param slot 0 to 3.
+  /// @param position World position.
+  /// @param color Light colour.
+  /// @param range Distance at which the light fades to nothing, in world units.
+  /// @param intensity Brightness multiplier.
+  /// @param error InvalidLight for a bad slot or value.
+  /// @return false on failure.
+  bool set_point_light(uint8_t slot, Vec3D position, Color3D color, float range, float intensity, Error3D& error);
+  /// @brief Scale the ambient (sky and ground fill) light on every lit mesh and billboard; no allocation.
+  /// @param level 0 (no fill, unlit sides go black) to 2; a renderer starts at default_ambient3d.
+  /// @param error InvalidLight for a value outside 0 to 2 or not finite.
+  /// @return false on failure.
+  bool set_ambient(float level, Error3D& error);
+  /// @brief Remove an instance; its handle becomes stale.
+  /// @param instance A live instance.
+  /// @param error Receives the reason on failure.
+  /// @return false for an invalid handle.
+  bool destroy(Instance3D instance, Error3D& error);
+  /// @brief Remove a billboard; its handle becomes stale.
+  /// @param billboard A live billboard.
+  /// @param error Receives the reason on failure.
+  /// @return false for an invalid handle.
+  bool destroy(Billboard3D billboard, Error3D& error);
+  /// @brief Free a mesh. Referenced resources cannot be destroyed; the operation leaves state intact.
+  /// @param mesh A live mesh.
+  /// @param error ResourceInUse while an instance uses it.
+  /// @return false on failure.
+  bool destroy(Mesh3D mesh, Error3D& error);
+  /// @brief Free a texture. Referenced resources cannot be destroyed.
+  /// @param texture A live texture.
+  /// @param error ResourceInUse while an instance or billboard uses it.
+  /// @return false on failure.
+  bool destroy(Texture3D texture, Error3D& error);
+  /// @brief Clears owned instances, billboards and resources, invalidating their handles.
+  void clear() noexcept;
+  /// @brief Draw every live instance and billboard.
+  /// @param destination An RGB565 surface of at least render_width() x render_height().
+  /// @param error Receives the reason on failure.
+  /// @return false, leaving the destination unchanged, on failure.
+  bool render(blit::Surface& destination, Error3D& error);
+  /// @brief Mesh-only prepared view. Other live instances and all billboards are excluded.
+  /// Invalid handles leave the destination unchanged; an empty list draws the background only.
+  /// @param destination An RGB565 surface of at least render_width() x render_height().
+  /// @param instances Instances to draw.
+  /// @param count Entries in instances.
+  /// @param error Receives the reason on failure.
+  /// @return false on failure.
+  bool render_instances(blit::Surface& destination, const Instance3D* instances, size_t count, Error3D& error);
+  /// @brief Shared mesh/cutout depth, then center-depth-sorted alpha without depth writes.
+  /// Alpha uses straight 8-bit coverage with RGB565 channel rounding; intersecting
+  /// translucent quads have the usual object-sorted transparency limitation.
+  /// @param destination An RGB565 surface of at least render_width() x render_height().
+  /// @param instances Instances to draw.
+  /// @param count Entries in instances.
+  /// @param billboards Billboards to draw.
+  /// @param billboard_count Entries in billboards.
+  /// @param error Receives the reason on failure.
+  /// @return false on failure.
+  bool render_scene(blit::Surface& destination, const Instance3D* instances, size_t count,
+                    const Billboard3D* billboards, size_t billboard_count, Error3D& error);
+  /// @brief Opt-in full-frame depth copy, e.g. for image-based reprojection. Enabling allocates
+  /// render_width()*render_height() uint16_t values; each render then also copies every band's
+  /// depth (2 bytes per pixel). Disabling frees the buffer.
+  /// @param enabled true to capture.
+  /// @param error OutOfMemory when the buffer cannot be allocated.
+  /// @return false on failure, leaving capture unchanged.
+  bool set_depth_capture(bool enabled, Error3D& error);
+  /// @brief Depth of the last render, row stride render_width(). Each value is
+  /// 32766 * near_plane / view depth (larger is nearer, linear in screen space); 0 means no
+  /// surface (background). Meshes and cutout billboards write depth; alpha billboards and
+  /// ground shadows leave it unchanged. All zero before the first render; unspecified after a failed one.
+  /// @return Null while capture is disabled.
+  const uint16_t* depth_capture() const noexcept;
+  /// @brief Current counters.
+  /// @return A copy of the stats.
+  Stats3D stats() const noexcept;
+private:
+  Renderer3D();
+  bool render_view(blit::Surface& destination, const Instance3D* instances, size_t count,
+                   const Billboard3D* billboards, size_t billboard_count, bool all, Error3D& error);
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+/// @brief Select a hires RGB565 screen at the compiled 3D screen size (Renderer3D::screen_width/height),
+/// which is the render size unless the build has a guard band.
+/// @return False, after logging the failure once, if the port cannot provide that screen.
+bool set_screen_mode_3d();
+BLIT3D_VARIANT_END
+}

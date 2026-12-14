@@ -1,0 +1,4 @@
+scene 1 PavilionPrefabs
+prefab pavilion
+  Transform3D scale_x=0.8 scale_y=0.8 scale_z=0.8
+  MeshRenderer3D mesh=assets/mesh/pavilion.mesh.json

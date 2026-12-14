@@ -28,6 +28,9 @@
     <Filter Include="audio">
       <UniqueIdentifier>{9248dddd-5382-4608-8c3f-7e9c40ec9eff}</UniqueIdentifier>
     </Filter>
+    <Filter Include="world">
+      <UniqueIdentifier>{5b0e7c34-6a8d-4f1e-9c27-3d4a1e8b6f02}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\32blit\32blit.hpp">
@@ -116,6 +119,12 @@
     <ClCompile Include="..\..\32blit\engine\engine.cpp">
       <Filter>engine</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\32blit\engine\update_hooks.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\32blit\engine\render_timing.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\32blit\engine\input.cpp">
       <Filter>engine</Filter>
     </ClCompile>
@@ -178,6 +187,12 @@
     </ClCompile>
     <ClCompile Include="..\..\32blit\types\vec3.cpp">
       <Filter>types</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\libs\world\input_actions.cpp">
+      <Filter>world</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\libs\world\input_bindings.cpp">
+      <Filter>world</Filter>
     </ClCompile>
     <ClCompile Include="..\..\32blit\audio\audio.cpp">
       <Filter>audio</Filter>

@@ -26,13 +26,13 @@ namespace blit {
   }
 
   /**
-   * Initialize the tween.
+   * Set the easing function, range, duration and loop count, and reset loop_count. Call start() to run it.
    *
-   * @param function Callback function to provide tween value.
-   * @param value to tween from
-   * @param value to tween to
-   * @param duration Duration of the tween in milliseconds.
-   * @param loops Number of times the tween should repeat, -1 = forever.
+   * @param function Easing function that computes the value, for example tween_linear.
+   * @param from Value at the start of each loop.
+   * @param to Value at the end of each loop.
+   * @param duration Duration of one loop in milliseconds.
+   * @param loops Number of loops to run, -1 = forever.
    */
   void Tween::init(TweenFunction function, float from, float to, uint32_t duration, int32_t loops) {
     this->loops = loops;
@@ -51,7 +51,8 @@ namespace blit {
       tweens.push_back(this);
 
     if(state == PAUSED) {
-      started = blit::now() - (paused - started); // Modify start time based on when tween was paused.
+      // Modify start time based on when tween was paused.
+      started = blit::now() - (paused - started);
     } else {
       this->started = blit::now();
       this->loop_count = 0;
@@ -90,12 +91,12 @@ namespace blit {
 
   float tween_ease_in_quad(uint32_t t, float b, float c, uint32_t d) {
     float ft = float(t) / float(d);
-    return -(c - b) * ft * (ft - 2) + b;
+    return (c - b) * ft * ft + b;
   }
 
   float tween_ease_out_quad(uint32_t t, float b, float c, uint32_t d) {
     float ft = float(t) / float(d);
-    return (c - b) * ft * ft + b;
+    return -(c - b) * ft * (ft - 2) + b;
   }
 
   float tween_ease_in_out_quad(uint32_t t, float b, float c, uint32_t d) {

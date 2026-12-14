@@ -1,0 +1,24 @@
+{
+  "type": "map",
+  "version": "1.12",
+  "orientation": "orthogonal",
+  "width": 64,
+  "height": 64,
+  "tilewidth": 1,
+  "tileheight": 1,
+  "tilesets": [],
+  "layers": [
+    {
+      "id": 1,
+      "type": "imagelayer",
+      "name": "Original singlepixel repeat",
+      "image": "one.png",
+      "repeatx": true,
+      "repeaty": true,
+      "offsetx": -0.5,
+      "offsety": -0.5,
+      "visible": true,
+      "opacity": 1
+    }
+  ]
+}

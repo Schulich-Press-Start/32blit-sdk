@@ -1,0 +1,13 @@
+scene 1 main
+entity player
+  Transform2D x=160 y=120
+  Sprite asset=assets/sprite/player offset_x=-8 offset_y=-8
+  BoxCollider2D height=10 offset_x=-5 offset_y=-5 width=10
+prefab slime
+  Sprite asset=assets/sprite/slime offset_x=-8 offset_y=-8
+  BoxCollider2D category=1 height=10 offset_x=-6 offset_y=-3 width=12
+prefab coin
+  Sprite asset=assets/sprite/coin offset_x=-8 offset_y=-8
+  BoxCollider2D category=2 height=12 offset_x=-5 offset_y=-6 width=10
+entity menu
+  ScreenUi asset=assets/ui/menu.ui.json dim=96 modal=true

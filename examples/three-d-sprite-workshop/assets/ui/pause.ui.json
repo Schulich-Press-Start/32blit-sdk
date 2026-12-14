@@ -1,0 +1,15 @@
+{
+  "width": 180,
+  "height": 132,
+  "initial_focus": "resume",
+  "widgets": [
+    {"id":"background","kind":"panel","x":0,"y":0,"w":180,"h":132,"style":{"fill":[14,20,34,245],"border":[69,228,214,255]}},
+    {"id":"title","kind":"label","x":12,"y":8,"w":156,"h":12,"text":"PAUSED"},
+    {"id":"resume","kind":"button","x":12,"y":26,"w":156,"h":20,"text":"RESUME"},
+    {"id":"clip","kind":"button","x":12,"y":52,"w":74,"h":20,"text":"CLIP"},
+    {"id":"flip","kind":"button","x":94,"y":52,"w":74,"h":20,"text":"FLIP"},
+    {"id":"facing","kind":"button","x":12,"y":78,"w":74,"h":20,"text":"FACING"},
+    {"id":"reset","kind":"button","x":94,"y":78,"w":74,"h":20,"text":"RESET"},
+    {"id":"hint","kind":"label","x":12,"y":108,"w":156,"h":10,"text":"MENU TO CLOSE"}
+  ]
+}

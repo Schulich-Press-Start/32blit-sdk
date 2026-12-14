@@ -1,0 +1,978 @@
+# 3D performance engineering
+
+This reference covers the public SDK software renderer, scene update path and their regression checks. It distinguishes correctness invariants from performance observations: a faster run is not an optimization if it changes the image, simulation, resource ownership or presentation contract. See [SDK conventions](SDKConventions.md#optional-3d-rendering) for the public API and saved project settings.
+
+## Retained design and invariants
+
+| Area | Retained mechanism and reason | Preserve when changing it |
+|---|---|---|
+| Preparation and ownership | Prepare meshes, textures, per-instance caches, queues and sprite timings before publication. Share immutable decoded assets and prepared clip timings; retain validated scene assets within the cache budget. | No asset decoding, uploads or new scratch allocation in rendering/playback. Failed preparation/reload leaves the previous world and resources usable. Reload creates a new asset generation; cache reuse must not bypass validation of new data. Payload budget is not total RAM. |
+| Mesh projection | `MeshProjection498ceee4.cmake` retains chunk-granular vertex caches, including meshes spanning several chunks. Prepare each visible chunk once instead of thrashing one window across bands. | World positions/normals follow the instance pose; screen projections follow every camera frame. Shared geometry does not mean shared mutable instance scratch. Preserve clipping, lighting, depth, sampling and draw order. |
+| Vertex colours | `VertexColor498ceee4.cmake` reads an optional renderer-owned RGB8 array per face corner (source face order) once per face; uncoloured instances select the original face body once per chunk. See [Vertex colours](#vertex-colours). | Meshes without colours add no storage and no per-face or per-pixel work, and render byte-identically. White corners multiply by exactly 1.0. Smooth (Gouraud) feeds per-corner colours into the existing per-corner lighting; Flat/Unlit/Phong/lightmap use the rounded corner average once per face. No per-frame allocation. |
+| Ground shadows | `DirectionalShadow498ceee4.cmake` prepares instance/settings-dependent projection and clipped footprints outside the repeated band work. Reuse the renderer's planar projection/blend path. | Horizontal ground receivers only, explicit directional light and independent instance caches. Do not reject a visible projected shadow merely because its caster is outside the source frustum. Respect opaque/cutout foreground depth; no new point-light or arbitrary-receiver semantics. |
+| Textured spans | `TexturedSpan498ceee4.cmake` specializes the simple base-texture path; `RasterSpans498ceee4.cmake` connects its real inner loop to the scalar/NEON helper. Triangles with no covered rows skip reciprocal/UV setup after the original degeneracy check. Perspective texture coordinates are corrected separately from same-image optimizations below. | Preserve coverage, depth/light/mip subdivision boundaries (at most 16 pixels), RGB565 channel rounding, wrapping, depth comparisons and return semantics. Varying perspective UV must follow the pixel-centre projective planes, not a linear chord between chunk endpoints. Preserve affine and PixelArt behavior and the general mip/fog path. |
+| Shadow spans | `RasterSpans498ceee4.cmake` connects the real planar rasterizer to the shared scalar/NEON depth/blend span, replacing unsafe packed-pointer punning. | Preserve receiver eligibility, depth tolerance, one-shadow marking and packed-channel blend rounding. Halfword-aligned output is sufficient; do not require four-byte alignment or read past span tails. Keep floating pair-base progression equivalent to the scalar reference. |
+| Raster bounds | `RasterSafety498ceee4.cmake` uses floating edge accumulation and clips before narrowing. A shallow screen-bounded edge can overflow the upstream signed 16.16 slope. | This is correctness, not a removable safety tax. Exercise shallow/near-horizontal edges and all supported profiles; leave shading and depth semantics intact. |
+| Two rendering lanes | The existing persistent worker and owner claim remaining disjoint bands from a bounded atomic counter. Band zero stays with the owner to preserve frame-epoch setup; immutable geometry/textures are shared and mutable renderer/instance scratch remains private. | `render()` completes all writes before return. Worker stop drains work before join. Public API/session ownership remains one calling thread. Single-lane production builds do not gain a renderer thread dependency. No new threads, per-frame allocations or per-band barriers. |
+| Scene update | Retain the first complete per-step component poll/validation/synchronization. Skip only the duplicate post-motion synchronization when SDK `Motion3D` changes no transform. | External component edits, hierarchy changes, invalid data and removals must still be observed. Actual SDK motion still requires synchronization before physics/animation consumers. Never infer an unchanged world merely from an empty motion pool. Physics, sprite animation and fixed-step counts stay intact. |
+| Timing and interpolation | Fixed 10 ms simulation is independent of render targets. Late render slots are skipped; deadlines are rebased rather than adding an unnecessary full-slot sleep. Optional pose history derives render poses from completed simulation endpoints. | No reduced tick rate or catch-up drawing bursts. Interpolation never mutates authoritative world/physics state, adds at most one update interval of visual history, and resets on scene replacement, teleports and camera cuts. Paused modal UI resets the clock instead of accumulating paused debt. |
+| Sampled render hierarchy | Reuse the already validated authoritative world matrix when a local pose and its ancestors are not sampled away from that state. | Still poll/validate live components and invoke the sampler. A sampled ancestor must move descendants with unchanged local poses. Reparenting, interpolation disable/reset and invalid later edits must remain observable. |
+| Native framebuffer wake | `FramebufferWait` borrows the backend descriptor. On millisecond-or-coarser kernels, measure two successful standard framebuffer vblank waits during display initialization; select vblank only when its predicted arrival precedes the timer's predicted wake. Successful sleeps calibrate the shared timer-tick phase. | High-resolution kernels retain timed sleep. Unsupported/non-progressing probes and later driver failures fall back to sleep; interrupted waits return without retrying and interrupted sleeps do not train the phase. Reset discards calibration. No thread, spin loop, heap storage, panel mode change or proprietary API. DRM keeps its event-based wait. |
+| Diagnostics | Linux-only `BLIT3D_CPU_PROFILE` is a private implementation/build option, off by default, with a second runtime opt-in. Accumulate summaries rather than logging each frame. | No profiling clock reads or summary output with the runtime switch disabled. Keep vendor types/macros and C++20 private; consumers remain C++17. |
+
+Resolution, texture filter, lighting, culling, shadows, render target and lane count are separate controls. A quality reduction can be a valid game setting, but is not evidence that an equivalent renderer got faster. The measurements below did not lower resolution, quality or simulation frequency.
+
+### Pixel Art sampling and reprojection edges
+
+Repeated power-of-two mesh UVs preserve their fractional texel and wrap the bounded integer part with a mask instead of calling `fmod`. Coordinates outside the signed-int conversion range retain the original `fmod` fallback. Atlas clamps, boundary footprints, premultiplied alpha and RGB565 rounding are unchanged; do not remove opaque normalization merely because its coverage is mathematically one. Floating-point normalization affects channel half-ties, so that shortcut was rejected rather than changing the image for speed.
+
+The mesh Pixel Art rasterizer also prepares the three projective-plane row origins once per row rather than recalculating them after every depth-buffer store. Pixel-centre perspective division and per-pixel footprints remain unchanged. The versioned overlays retain their full input/output hash chain; downloaded vendor sources are not modified.
+
+An isolated Cortex-A7 sampler comparison at 1 GHz measured approximately 509 ns before and 355 ns after over 150,000 calls, with matching checksums. A separate 200,000-sample comparison found no output differences. These are sampler costs, not whole-frame timings or LCD frame rates. Measure a running scene separately with reference-frame capture disabled: diagnostic reference renders add substantial work and age the frames used for reprojection.
+
+A four-channel NEON/FMA accumulation experiment matched 1,310,720 colour/alpha comparisons but was slower in every measured sampler fixture on this CPU. Wrapped opaque sampling was approximately 267 ns scalar versus 311 ns NEON in that separate fixture. It was not retained; exact SIMD output alone is not evidence of a speedup.
+
+In a textured scene at 1 GHz, two rendering lanes, Gouraud lighting and a 352x264 render cropped to 320x240, reference-capture-disabled native Pixel Art rendering measured 44.9 ms before versus 44.4 ms after. That small short-run difference does not establish a substantial game-level gain. The final nearest-filter run measured 23.9 ms per native render. Pixel Art completed approximately 59.7 presentations per second through reprojection, not 60 newly rendered 3D frames per second. The sampler microbenchmark improvement must not be presented as a corresponding whole-scene speedup, or as proof that guard exhaustion is solved by performance alone.
+
+Reprojection also checks current-camera ground bounds before borrowing neighbouring pixels for an edge crack. An unfilled edge pixel looking beyond the mapped ground must receive the background, not stretched ground, even when both crack neighbours contain pixels. Existing splatted foreground remains untouched. Horizontal, vertical and diagonal camera motion have focused regression coverage. This does not reconstruct hidden geometry or guarantee artifact-free warping after an arbitrarily large movement exhausts the guard band.
+
+Quality-aware reprojection inspects raw keys before any fill. Its broad-gap defaults require both a span larger than 8 screen pixels and unreliable missing coverage larger than 5% before refreshing. With one criterion disabled by 0, the remaining criterion decides; both 0 disable the policy. Known background and single-pixel cross-neighbour cracks are excluded. Decisions are stateless: rejecting one candidate never forces a later acceptable candidate to wait. A stationary old image is not rejected for its age.
+
+A rejected candidate is replaced immediately by a fresh current-camera render, without prediction, followed by current dynamic overlays. The pending packet is submitted once, worker failure propagates without retries, and colour/depth are cropped together. Existing scene/camera-cut checks still invalidate old source images independently. `QualityRefresh` (trace kind 5), `missing_pixels` and `fill_span_px` distinguish this wait from ordinary warping. This can lower presentation cadence in difficult areas; it is not free frame generation or an adaptive reduction in rendering quality.
+
+Inspection shares the fill's ground-ray rules, skips four already-filled keys at a time, and uses constant scratch (four small column summaries for vertical inspection), not an image-sized work buffer. Preparation reserves packet and overlay storage for both ordinary and refresh paths. No hot-path allocation or per-frame logging is introduced.
+
+**Rejected policy, retained as regression evidence:** the original 4-pixel OR 2% gate also latched into native rendering until two half-limit assessments passed. It rejected harmless Nearest gaps and caused a feedback loop: waiting reduced cadence, increased inter-frame motion, and encouraged more refreshes. The following short 1 GHz checks used that obsolete policy, two lanes, four bands, Gouraud lighting, a 352x264 render cropped to 320x240, native audio and reference capture disabled:
+
+| Camera/workload | Filter | Completed presentations/s | PCM underruns |
+|---|---|---:|---:|
+| Stationary textured scene | Pixel Art | 59.7 | 0 |
+| Horizontal camera motion, lighter map | Pixel Art | 22.9 | 0 |
+| Vertical camera motion, heavy map | Nearest | 19.8 | 0 |
+| Vertical camera motion, heavy map | Pixel Art | 9.0 | 0 |
+
+These are short checks, not thermal or scanout guarantees. No accepted warp exceeded either configured limit in those traces. Two rejected heavy-map frames were captured separately and matched their fresh native reference images byte for byte, including the character overlay. Small accepted warps remain approximations; the gate does not detect every reprojection error. A scripted connected-map crossing completed its seam in 39.7 ms with no PCM underruns.
+
+Fresh-frame waiting initially starved the native audio producer (65 underruns in a short moving-camera check). The optional owner-thread `wait_service` now feeds that backend outside the render queue lock during waits; the corresponding check and the normal-motion cases above then had zero underruns. Do not move game audio callbacks onto an arbitrary worker or hide this with increased buffering. A separate unrestricted heavy-map comparison reached 59.7 presentations/s but had 79 PCM underruns, so it is not an acceptable full-system performance result. Startup asset preloading also produced two underruns with zero 3D frames; servicing reprojection waits does not service unrelated blocking asset loads.
+
+**Correction:** monitoring without forced refreshes showed why the old policy was over-sensitive: at 59.7 presentations/s, the known-good Nearest case had a 90th-percentile span of 6 pixels and missing coverage about 3.6%; Pixel Art reached 18 pixels and about 8%. The replacement 8-pixel AND 5% policy has no native-render latch. At 1 GHz it kept Nearest at 59.7 presentations/s with zero quality refreshes in both the moving heavy-area test and a sweep through the former peak-triangle location. The corresponding Pixel Art run reached 27.0 presentations/s, with 24 quality refreshes among 146 post-warmup presentations, instead of remaining stuck at the old 9.0. No accepted warp exceeded both criteria. The two Nearest runs had zero PCM underruns; the Pixel Art run recorded one. These thresholds are empirical reconstruction-risk heuristics, not a promise of perfect images or proportional FPS scaling.
+
+A separate private visual comparison replaced the 48-triangle tree models with original-art camera-facing cutout sprites (2 triangles/tree before clipping), preserving roots and gameplay. It was not the unrecovered old 12,492-triangle mesh scene. Linked overworlds required up to 489 entities, 375 total billboards and 541 material-primitive draws before culling; the isolated comparison executable reserved 512 entities/objects, 1024 draws and 1024 shared billboards. Ordinary game defaults were unchanged.
+
+Using that same higher-capacity executable at 1 GHz, the cube/sprite Nearest cases completed 38.8/38.3 presentations/s; Pixel Art completed 19.7/19.4. The comparison recorded substantial PCM underruns (104 to 188) and is an experimental visual test, not a production-ready performance improvement. The ordinary-capacity Nearest control still completed 59.7 but recorded 51 PCM underruns in that later run; audio cannot be claimed reliably clean, and its cause was not isolated here. The comparison therefore cannot be used to claim that lower triangle count alone improves full-game throughput, or that its slowdown requires more reprojection correction; it needs separate runtime/audio profiling. Native image captures confirmed the original sprite silhouettes and transparency in the running 3D scene.
+
+CPU-stage profiling at 1 GHz isolated two general SDK costs behind the Pixel Art and large-entity slowdowns: perspective Pixel Art fell back to the unspecialized raster loop (68.4 ms vs 35.9 ms on Nearest; 49.1 ms vs 30.1 ms on sprite trees), and `Scene3D::runtime_values` re-queried all 14 component pools, re-ran 10 membership scans and re-validated unchanged components for all 489 entities on every 100 Hz tick and frame (~2.5 ms/tick + 3.4 ms/frame). Routing perspective Pixel Art through the fast span loop with an opaque sampling fast path, skipping re-validation on byte-identical cached components, gating structural scans on `World::structure_version()`, and returning unchanged poses directly in `MotionInterpolation::sample` raised 1 GHz throughput to **59.7** (default Nearest, 0 refreshes), **47.9** (default Pixel Art, up from 27.0, 8 refreshes), **49.2** (sprite-tree Nearest, up from 38.3), and **40.1** (sprite-tree Pixel Art, up from 19.4) presentations/s. Default Pixel Art captures showed no top-edge smear; flat camera-facing tree billboards still produce occasional localized vertical disocclusion streaks (25–65 px, under the 5% area gate), and PCM underruns remain unresolved under load (14–174 across 12 s runs).
+
+### Backend-specific boundary
+
+The measured Miyoo presenter is a deployment-specific hybrid: exact CPU integer 2x nearest scaling and NEON colour conversion, followed by MI GFX conversion/copy with 180-degree rotation. Rendering is 320x240 and the physical framebuffer is 640x480. The helper validated RGB24 and SDK RGB565 at both source sizes before use, used reusable buffers and synchronous DMA completion, and did not change panel mode or pan. This is context for the measurements, not a new portable SDK HAL or a redistributable vendor implementation.
+
+SDK RGB565 has red in the low five bits. Do not substitute a similarly named vendor pixel format without checking actual channel output. CPU integer scaling also keeps exact nearest-neighbour replication independent of hardware-scaler conventions. Backend changes need generated primary-colour/checker patterns, dimension/stride/rotation checks, and completed-transfer validation, not just a successful API return.
+
+## Rejected alternatives and interpretation traps
+
+- **BGR565 shortcut:** the vendor call returned success but the colours were wrong. It was removed. Success/fence completion proves neither colour layout nor the intended image.
+- **Contiguous fixed band assignment:** the earlier tested alternative did not establish an improvement. The new shared-remaining-band schedule is different from both fixed contiguous and fixed alternating assignment.
+- **Pinning the renderer owner:** not retained. Preserve OS placement of the calling/game thread. Worker-only Linux affinity remains an explicit deployment option (`BLIT3D_RENDER_WORKER_CPU`, default `-1`); the measured private configuration selected CPU 1. Do not hard-code that CPU for other devices or CI.
+- **Treating completion wait as the bottleneck:** the measured worker wait consumed very little CPU and the owner did more rendering work. Waiting includes unfinished worker execution, not just lock/notification overhead. A shorter wait alone is not a faster frame.
+- **Removing all scene synchronization:** invalid. The retained optimization removes only demonstrably redundant second synchronization, not the first validation/poll or simulation work.
+- **Busy-spinning to hide coarse sleeps:** not the SDK policy. Opportunistic framebuffer vblank wakes reduce avoidable sleeping without burning a core or changing the 100 Hz simulation. Proper high-resolution timer support remains an OS bring-up concern.
+- **Blind per-loop vblank waiting:** the first trial with post-update frame timestamps fell to about 31 completed presentations/s at 1.2 GHz. Waiting for the next refresh after a late frame can lose an entire extra refresh. Retain the earlier timer wake when appropriate, and timestamp the whole frame before fixed-update work, not only its render callback.
+- **Calling duplicate presentation or interpolation a new motion frame:** a held image or second copy of the same pixels does not increase unique scene updates. Interpolation still rerenders geometry and cannot make an over-budget software render fit 16.67 ms.
+- **Reading a DMA fence as vblank:** MI GFX completion says the copy finished, not that the LCD scanned a complete new image. Without scanout evidence, use completed presentation throughput, not unique displayed FPS.
+
+## Measurement definitions
+
+| Metric | Definition and caveat |
+|---|---|
+| Completed-frame rate | `completed_intervals * 1e9 / elapsed_ns`, measured from an already-completed anchor presentation to the final completed presentation. Exclude warmup explicitly. It is not necessarily panel refresh or unique scanned-out images. |
+| Fixed-update rate | Fixed steps in the same interval divided by elapsed time. Count steps, not calls to a tick wrapper that may catch up several updates. Short-window boundary effects can put it slightly above/below 100 Hz. |
+| Stage wall time | Elapsed monotonic time, including preemption, stalls and waits. Record clock resolution. Summaries nested inside scene/runtime/renderer totals overlap; do not sum them as independent work. |
+| Thread CPU time | Time executing on the measured thread, excluding sleeping/descheduling. Divide a stage's `cpu_ms` by its `cpu_samples` only when those samples cover the intended scope. A CPU delta must be taken on the same thread. |
+| Process CPU time | CPU consumed by all process threads. The procedural benchmark uses `CLOCK_PROCESS_CPUTIME_ID` on POSIX and `GetProcessTimes` on Windows. It can exceed frame wall time with two lanes; it is not presentation time or owner-thread time. |
+| Worker start latency | Wall time between submission and worker start. Cross-thread thread-CPU subtraction is meaningless; the profile reports no CPU samples for this stage. |
+| Renderer capacity | Completed offscreen renders per measured time, without the presenter or normal pacing. CPU-only capacity is not game-loop capacity or displayed FPS. |
+| Real-presentation capacity | Completed render plus the real copy/conversion/IPC/fence path, with intentional render limiting removed for diagnosis. Still not proof of unique LCD frames. |
+| Frame consistency | Distribution of completed interval/work durations, with sample count, warmup, median, p95, p99, maximum and missed-deadline count. Aggregate averages and one maximum do not supply a percentile distribution. |
+
+The Linux profiler reports total calls, wall/CPU totals, CPU sample count, maximum wall duration and both clock resolutions. It reports at teardown; its lifetime may include warmup even when a separate presenter sampler excludes warmup. Compare counts before combining records. Owner/worker lanes overlap in wall time; renderer total CPU covers the owner, not the sum of both lanes. Likewise `tick`, `game_update`, `Scene3D update_total` and its substages are nested.
+
+On the measured stock Miyoo kernel, `CLOCK_MONOTONIC` reported **10,000,000 ns** resolution and thread CPU time reported **1 ns**. Eight-sample sleep probes requesting 1, 2 and 5 ms averaged approximately 10 ms; a 10 ms request averaged approximately 20 ms. These are short local probes, not a universal sleep guarantee. Nanosecond units/decimal formatting do not imply nanosecond wall-clock accuracy. Check kernel `CONFIG_HIGH_RES_TIMERS`, the clock source and actual wakeup behaviour on a new OS image.
+
+### Compiler and profile controls
+
+Use Release for performance comparisons and retain compiler ID/version, full flags, target architecture/ABI, build configuration, sanitizer state, vendor revisions and SDK revision. Blit3D's private implementation requires C++20; its public interface and benchmark consumer use C++17. Compiler-specific optimization/runtime-check choices can make Debug unsuitable for timing comparisons. Sanitizers establish correctness coverage, not representative device speed. Do not compare sanitizer or profiling-on throughput to an uninstrumented baseline as if only the optimization changed.
+
+**Existing vendor warning:** a native GCC 15.2 Release build of the unchanged pinned Pip3D source reported `Pip3D/Physics/Collision/GJK.hpp:80:28: warning: 'void* __builtin_memcpy(void*, const void*, long unsigned int)' writing between 288 and 77309411292 bytes into a region of size 144 overflows destination [-Wstringop-overflow=]`. The reported assignment is `tmp[i] = simplexBuf[i]`, after `GJKVertex tmp[4]` at line 78. This pre-existing vendor-code warning needs independent review: it is neither evidence that the SDK optimization introduced a failure nor established to be a false positive or a runtime fault. Related scoped physics/scene ASan+UBSan checks passed in the recorded local verification, which does not prove every GJK input safe. The public Release headless build may emit the same diagnostic; no warning suppression or weakened correctness check is part of this reference.
+
+One executable has one framebuffer/band profile: 160x120, 320x240, 480x272 or 640x480. Bands must divide the height, with at least nine rows each. The public headless driver defaults to the SDK profile unless overridden; specify width, height and bands explicitly in performance experiments. A saved project's `render3d` choice can override stale CMake cache values in game builds. Record effective values, not just requested flags. `PIP3D_SIMD=0` does not mean the SDK's own ARM NEON span helpers are disabled.
+
+Build Linux diagnostics with `-DBLIT3D_CPU_PROFILE=ON`, then set the environment variable to exactly `BLIT3D_CPU_PROFILE=1` **before process startup**. The runtime opt-in is cached. An ON build without runtime opt-in should remain quiet; an OFF build cannot be enabled by the environment. Keep the final normal executable uninstrumented when making a normal-game throughput claim.
+
+Raster work counts are a separate diagnostic: build with `-DBLIT3D_RASTER_PROFILE=ON` and opt in with `BLIT3D_RASTER_PROFILE=1` before startup. This adds read-only depth/receiver observations and row/chunk histograms, not a faster renderer. It deliberately adds work; never use its FPS as a performance result. Both build-time profile options default OFF. The pinned overlay checks the vendor source before inserting observations; changing the vendor revision requires revalidation, not relaxing its hashes.
+
+`tools/three-d-checks/linux_pmu.hpp` provides optional Linux user-space hardware-event pairs for diagnostic harnesses, without linking them into games. Select cycles/instructions, cache references/misses, or branches/misses separately; limited PMUs may not schedule a large group. It enumerates existing threads before warmup, excludes kernel/hypervisor execution and reports enabled/running times. Only positive-time groups with at least 95% running coverage and a nonzero primary count are marked usable. Check `usable=1` on every included thread; do not treat uncounted zeros as evidence. Thread creation after attachment requires a new measurement. Kernel support and permissions remain device-specific.
+
+## Observed local evidence
+
+These are sanitized numerical extracts from local `miyoo-presentation-study/results.json` and `miyoo-cpu-study/{results.json,update-cpu-savings.json,profile-moving.json,profile-static.json,final-normal-moving.json}`. They describe a private game workload, not a redistributable benchmark fixture. No ROM-derived image, asset, source or raw private log is required or included here. The records do not supply a complete compiler/commit manifest; therefore these historical samples are context, not a fully reproducible public performance baseline.
+
+All rows below used a **1 GHz** Miyoo setting, not the separate 1.2 GHz capacity method described later. The renderer/presenter path was 320x240 to 640x480, with a 60 Hz requested render target and fixed 10 ms updates.
+
+| Observation | Before | After / observed | Sample boundary |
+|---|---|---|---|
+| Static completed-presentation throughput | 33.106/s, 724.947 ms | 50.675/s, 473.610 ms | 24 completed intervals per variant; short, different runs |
+| Separate static image-check throughput | 42.016/s, 285.605 ms | 46.467/s, 258.246 ms | 12 intervals per variant; source image bytes identical |
+| Moving presentation sample | — | 51.693/s over 928.555 ms | 48 intervals; not the post-update-optimization sample |
+| Scene update moving CPU/step | 1.45723 ms | 0.80233 ms; 44.94% less | Mean per fixed step from local before/after profile aggregation |
+| Scene update static CPU/step | 1.45060 ms | 0.79250 ms; 45.37% less | Mean per fixed step from local before/after profile aggregation |
+| Final normal moving run | — | 50.923 completed presentations/s; 99.458 fixed steps/s | 64 intervals over 1256.807 ms; profiling build disabled |
+
+These rates are ratios over each sample, not the mean of per-frame instantaneous FPS. Do not merge the 12-, 24-, 48- and 64-interval windows or infer a sustained 60 FPS claim. Identical static source bytes establish the measured source-image check, not tear-free scanout, moving-image identity, or a correctness guarantee for every future workload.
+
+The pre-optimization moving diagnostic profile accumulated **67 renderer frames** and **127 fixed steps** across its lifetime, while its completed-presentation window covered **64 intervals** after three warmup completions. Owner-lane CPU total was 540.589330 ms (about **8.07 ms/frame**), worker-lane CPU total was 413.004831 ms (about **6.16 ms/frame**), and owner-wait CPU total was 0.286660 ms (about **0.0043 ms/frame**). This supports investigating rendering work/load balance rather than claiming completion synchronization dominates. It does not show that removing the entire worker wait would remove worker execution time. The static diagnostic similarly reported about 7.72 ms owner CPU and 6.25 ms worker CPU per renderer frame.
+
+The local records also report scoped ASan/UBSan checks with one/two lanes, profile ON/OFF checks, extra band configurations and unchanged static source bytes. Those are historical observations, not the result of a fresh CI run on a later revision. Hardware testing of the T113 is explicitly false in the presentation evidence.
+
+## Public headless correctness and procedural benchmark
+
+Requirements: CMake 3.21+, a supported C/C++ toolchain with private C++20 support, and network access to hash-pinned FetchContent archives on first configure. No SDL development packages, Python asset packer, local checkout overrides, display server, private project or vendor board library is needed. The driver uses real SDK Surface/scene code without a display HAL, plus the native port's headless timing/panel checks on Linux; those checks do not require libdrm.
+
+From the SDK root, these are the two CI configurations (POSIX shell):
+
+```sh
+cmake -S tools/three-d-checks -B build/three-d-release \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DBLIT3D_RENDER_THREADS=1 -DBLIT3D_CPU_PROFILE=OFF \
+  -DBLIT3D_CHECKS_SANITIZERS=OFF
+cmake --build build/three-d-release --parallel 2
+BLIT3D_CPU_PROFILE=0 ctest --test-dir build/three-d-release \
+  --output-on-failure --no-tests=error
+cmake --build build/three-d-release --target blit_renderer_bench --parallel 2
+BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
+  --cubes 64 --frames 4 --moving-camera
+
+cmake -S tools/three-d-checks -B build/three-d-sanitized \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DBLIT3D_RENDER_THREADS=2 -DBLIT3D_CPU_PROFILE=ON \
+  -DBLIT3D_CHECKS_SANITIZERS=ON
+cmake --build build/three-d-sanitized --parallel 2
+BLIT3D_CPU_PROFILE=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+  ASAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir build/three-d-sanitized --output-on-failure --no-tests=error
+cmake --build build/three-d-sanitized --target blit_renderer_bench --parallel 2
+BLIT3D_CPU_PROFILE=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+  ASAN_OPTIONS=halt_on_error=1 \
+  build/three-d-sanitized/renderer-tests/blit_renderer_bench \
+  --cubes 64 --frames 4 --moving-camera
+```
+
+CPU profiling is Linux-only; sanitizer support in this driver requires a GCC-compatible GNU/Clang frontend. For a multi-config generator, add `--config Release` to the build, `-C Release` to CTest and the `Release/` executable subdirectory; configure profiling OFF on Windows. Do not request Linux-only options there.
+
+The workflow runs all tests in this focused driver, not the entire SDK suite: public 3D/render modes, raster/span/profile checks, worker lifecycle, physics, Scene3D and GameScene including update hooks, render timing and motion interpolation/runtime tests, and UI integration. No host-speed threshold, board-time expectation or image golden tied to a CPU is a pass criterion. Configure still enforces the existing dependency archive and versioned-overlay hashes.
+
+The named `blit_renderer_bench` target is excluded from normal builds. It generates geometry and uses the public `Renderer3D` path, not a private board runtime. Supported `--cubes` counts are 1, 64 and 512; `--frames` is 1–120 (default 16), with four fixed warmups. `--moving-camera` varies the view; `--untextured` drops the checker texture (untextured Gouraud is the Smooth path), `--flat` selects Flat lighting and `--vertex-colors` gives every cube-face corner a different vertex colour; `--capture-prefix` writes a generated PPM after timing. For example, a short heavier offscreen comparison is:
+
+```sh
+build/three-d-release/renderer-tests/blit_renderer_bench --cubes 512 --frames 16 --moving-camera
+```
+
+Its versioned single-line `key=value` output includes compiler/build/profile/lane metadata, submitted workload, checksum and render wall/process-CPU min/median/p95/p99/max in microseconds. Percentiles use nearest rank; an even-sample median averages its middle pair. Small samples deliberately smoke execution and metadata, not statistically stable tails. There is no presenter, simulation or physical LCD in this benchmark, so its output is **offscreen renderer capacity**, never displayed FPS. Compare output correctness separately before interpreting speed; checksums only compare like-for-like deterministic workload/settings.
+
+Benchmark wall samples surround `render()` only: camera changes, fixture setup, guard checks, checksum, capture and sorting are outside that interval. Process CPU surrounds the wall interval and therefore includes clock-call overhead as well as all rendering threads. Windows `GetProcessTimes` can quantize short samples to zero; retain the emitted clock identity instead of interpreting zero as free rendering. The checksum is 64-bit FNV-1a over final active RGB565 bytes, excluding padding. Capture decodes SDK red-low RGB565; it is a final generated frame, not an LCD capture. The benchmark is intentionally not registered in CTest, so the explicit named-target build and run above are required.
+
+## Capacity and consistency experiment methods
+
+Use a repeatable, publication-safe procedural scene for shared reproduction. Private game diagnostics may establish local deployment behaviour, but must remain outside the public source/artifact set. Preserve resolution, quality, fixed-step rate, input sequence and presentation path across before/after runs. Warm up before opening a measured interval; capture images/log summaries outside that interval. State separately whether the probe includes startup or warmup.
+
+1. **Configured 1.2 GHz capped game:** record requested and observed clock/governor, normal uninstrumented executable and actual backend. Keep the intended render cap and 100 Hz updates. Measure completed-presentation intervals, elapsed time, fixed steps and missed deadlines over a defined repeatable moving input. This measures the configured game's achieved throughput, not the uncapped ceiling. Do not extrapolate the 1 GHz samples above by multiplying clock ratios.
+2. **Diagnostic uncapped capacity:** perform two distinct runs: (a) compute-only/offscreen rendering and (b) rendering plus the real presentation path through completed copy/fence. Remove intentional backend pacing and raise the diagnostic render target above the measured capacity; retain simulation semantics and record both overrides. The local probe requests 240 Hz and removes the backend's 16,667 us minimum period; it is not mathematically unlimited. Restore normal cap/pacing afterward. Label both results capacity, not unique physical LCD frames. Do not substitute the MI fence for scanout timing or publish proprietary presenter binaries.
+3. **Frame-time consistency and heavier workload:** record individual intervals or a bounded histogram suitable for documented percentiles, not just an average rate. Repeat the same scripted movement and increase a named workload dimension (instances/triangles/coverage/shadow casters), keeping other settings fixed. Record median, p95, p99, maximum, over-budget counts and duration/count. Include thermal/clock changes and distinguish update, render and presentation durations. The procedural benchmark's 1/64/512 cube settings provide a public renderer-only comparison; they are not substitutes for complete-game consistency measurements.
+
+### Observed capped, capacity and consistency results
+
+These observations predate the native pacing correction below.
+
+The following short on-device samples use the same uninstrumented Release executable, two render lanes, four bands, 320x240 rendering, 640x480 output, interpolation enabled, nearest-filtered ground and deterministic movement at the unchanged 100 Hz simulation rate. Each row measures 120 completed intervals after six warmup completions. CPU/profile instrumentation is compiled out. GFX completion includes the real conversion/copy/IPC/fence path; RAM completion skips presentation entirely but retains rendering and game updates.
+
+| Workload / mode | Clock | Completed intervals/s | p50 ms | p95 ms | p99 ms | Maximum ms | Intervals over 16.667 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Town, normal 60 Hz target | 1.0 GHz | 50.785 | 18.421 | 26.157 | 31.316 | 33.463 | 109/120 |
+| Town, normal 60 Hz target | 1.2 GHz | 49.675 | 19.933 | 24.604 | 27.252 | 27.441 | 114/120 |
+| Town, normal target, repeat | 1.2 GHz | 50.033 | 19.937 | 23.507 | 25.430 | 25.863 | 113/120 |
+| Town, diagnostic RAM | 1.2 GHz | 95.144 | 10.337 | 11.618 | 12.662 | 13.253 | 0/120 |
+| Town, diagnostic GFX | 1.2 GHz | 64.265 | 14.877 | 19.570 | 19.724 | 21.376 | 26/120 |
+| Route, diagnostic GFX | 1.2 GHz | 38.684 | 25.628 | 27.961 | 30.908 | 34.025 | 120/120 |
+| Route, normal 60 Hz target | 1.2 GHz | 38.848 | 25.582 | 26.617 | 30.080 | 30.421 | 120/120 |
+
+Raw interval sums match the logged elapsed nanoseconds for every included row; percentiles use nearest rank. Fixed updates remain approximately 100/s (99.877–100.482/s over these short windows). The governor and observed starting CPU frequency were checked for each case; the existing 1.2 GHz ceiling and original `ondemand` policy were restored after every run. No thermal sensor was exposed at the standard thermal-zone paths, so thermal stability is not established.
+
+The normal-versus-diagnostic Town comparison exposes pacing/wakeup losses; the coarse-sleep probes above support investigating OS timer behaviour. It does not isolate a particular kernel change or justify busy-spinning. Raising the CPU clock alone did not recover 60 Hz under normal pacing. Diagnostic GFX exceeds 60/s on average but misses the budget in 26 intervals: neither stable 60 FPS nor 64 unique LCD frames/s is established. Route remains over budget without intentional pacing, so a timer-only change cannot solve that workload. RAM versus GFX measures different completion boundaries, not an isolated presenter-stage subtraction.
+
+Town and Route use fixed starting positions and the same scripted movement rule, but differ in scene content and geometry. Their comparison is an integration stress case, not a controlled triangle-count scaling test. Use the public procedural benchmark's 1/64/512 cube workloads for that controlled comparison. The first attempted Town sample ran concurrently with an installed interactive demo and was excluded; the demo was stopped before the included runs. Private raw logs/CSV remain local; sanitized numerical records are retained in [miyoo-capacity.json](../tools/three-d-checks/miyoo-capacity.json). None of these short samples establishes sustained thermal performance or T113 performance.
+
+The public benchmark was also run directly on the Miyoo at 1.2 GHz with Release GCC 15.3.0, profiling off, two lanes, worker CPU 1, **eight bands**, 320x240 output, four warmups and eight measured frames. These are offscreen `render()` timings with a moving camera, Gouraud lighting, perspective mapping, nearest filtering, double-sided triangles and no shadow pass. One combined mesh/instance is used in each case; the intended changing dimension is the number of generated cubes, which also changes coverage. Submitted triangles are not a measured visible-triangle count.
+
+| Generated cubes | Submitted triangles | Median render wall ms | Maximum render wall ms | Median process CPU ms |
+|---:|---:|---:|---:|---:|
+| 1 | 12 | 0.363 | 0.557 | 0.659 |
+| 64 | 768 | 4.610 | 4.755 | 8.793 |
+| 512 | 6,144 | 30.290 | 30.528 | 59.299 |
+
+Process CPU includes both lanes, so it can exceed wall time. Eight samples are execution/scaling evidence, not reliable tail or sustained-speed estimates. This fixture has no game update or presentation cost and is not equivalent to the private scenes. Its full versioned output and checksums are retained in the sanitized record above.
+
+### Native pacing correction
+
+The stock kernel rounded relative `nanosleep`, `ppoll`, absolute `clock_nanosleep`, `timerfd` and `select` requests of 1 or 5 ms to approximately 10 ms in bounded probes. Reducing per-process timer slack did not fix that. Standard `FBIO_WAITFORVSYNC` did work: consecutive waits were approximately 16.74 ms. It is a refresh notification, not proof that a particular copied image was scanned out without tearing.
+
+The retained fix has two parts:
+
+1. The Linux loop timestamps a frame before fixed-update work and uses that timestamp for its cadence. Varying catch-up cost no longer shifts the start of the measured frame. Render deadlines, the backend minimum interval and missed-frame skipping remain enforced.
+2. The framebuffer waiter measures the refresh interval at initialization on coarse-timer kernels. During idle it estimates the next vblank and the requested sleep rounded to the reported clock quantum, then uses the earlier wake source. The estimate is not a real-time guarantee. This avoids unconditional refresh waits after a late frame. High-resolution timers, unsupported drivers and failures retain the old timed wait; `EINTR` returns to the loop so shutdown remains responsive.
+
+The normal fbdev backend and the private GFX deployment adapter reuse the same waiter. There are no game/Pip3D changes, extra renderer threads or per-frame allocations. Fixed simulation still catches up in 10 ms steps. The private capacity diagnostic bypasses intentional pacing separately; normal operation does not raise its requested 60 Hz target.
+
+Final executable comparisons below use identical quality, scripted movement, 320x240 rendering, two lanes/four bands, real GFX completion, six warmup frames and 120 measured intervals. Timer-only versus selected-wake rows use the **same executable**, with only the private adapter's vblank opt-in changed. Both include the whole-frame timestamp correction; the older capacity record remains the separate pre-fix context.
+
+| Workload / wake selection | CPU | Completed intervals/s | p50 ms | p95 ms | p99 ms | Maximum ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Town, timer only | 1.2 GHz | 50.090 | 19.982 | 20.485 | 23.480 | 24.914 |
+| Town, selected wake | 1.2 GHz | 55.837 | 17.008 | 24.102 | 25.660 | 34.210 |
+| Town, selected wake, repeat | 1.2 GHz | 56.368 | 16.854 | 20.543 | 27.038 | 27.790 |
+| Town, timer only | 1.0 GHz | 52.462 | 18.188 | 25.809 | 29.996 | 33.272 |
+| Town, selected wake | 1.0 GHz | 53.162 | 17.321 | 26.132 | 27.252 | 27.611 |
+| Route, selected wake | 1.2 GHz | 38.769 | 25.582 | 27.854 | 28.587 | 28.765 |
+
+This improves normal Town throughput and its median interval; tail latency does **not** improve uniformly, and stable 60 FPS is not established. The 1 GHz gain in this short final comparison is small. The heavier Route remains rendering-bound. A separate final capacity sample completed 65.442 intervals/s at 1.2 GHz; it is not the normal mode or measured unique LCD FPS. The actual native CPU fbdev path also completed a 24-interval smoke at 44.995/s, separately from GFX; that is compatibility evidence, not a paired speed comparison.
+
+Raw intervals, exact totals and settings are retained in [miyoo-pacing.json](../tools/three-d-checks/miyoo-pacing.json). These are short local measurements, not sustained thermal results or T113 performance evidence. Focused deterministic waiter tests cover precise timers, coarse wake selection, late-frame fallback, unsupported/non-progressing drivers, interruption, runtime failure/reopen and zero/closed-display waits. Existing cadence tests retain 30/60 Hz rendering with 100 Hz updates.
+
+### Coarse timer phase calibration at 1 GHz
+
+The Town sensitivity investigation found an error in the earlier wake estimate:
+rounding a relative timeout to 10 ms does not mean sleeping for 10 ms from now.
+The stock kernel expires timers on a shared tick grid. Six observed baseline
+timer sleeps lasted 2.745-7.818 ms, with wake timestamps within 0.109 ms of the
+same 10 ms grid. The old estimate could therefore select a later vblank instead
+of an earlier timer wake. Small render-cost changes alter this phase relationship;
+one traced row-capture comparison reversed the earlier Town ordering. That is
+not proof that either short FPS difference is an intrinsic renderer regression.
+
+`FramebufferWait` now retains the last successful timer-wake timestamp and
+rounds the requested timeout from that phase when comparing wake sources. Before
+calibration it uses the previous conservative estimate. One additional timestamp
+is stored per waiter, and successful coarse-timer sleeps take one extra clock
+reading. Interrupted/failed sleeps do not calibrate; reset clears the timestamp.
+Precise-timer kernels, unsupported drivers, display failures and the unchanged
+100 Hz simulation retain their existing behavior. There is no spinning, new
+thread, per-frame allocation, render-cap relaxation or image-quality change.
+
+Matched normal builds exclude the private per-event trace and stage/CPU/raster
+profilers; the existing completed-interval sampler remains enabled. Both use
+active 48 kHz mono audio, 1 GHz, four bands, two rendering lanes, unchanged
+scripted movement, 320x240 rendering to the real 640x480 GFX presenter, six warmup
+frames and the unchanged 60 Hz render target. Each workload used two runs per
+variant in reversed order. Pooled throughput divides total intervals by total
+elapsed time; pooled percentiles use nearest rank over raw intervals.
+
+| Workload at 1 GHz | Intervals per variant | Baseline completed intervals/s | Calibrated completed intervals/s | Baseline p95 ms | Calibrated p95 ms |
+|---|---:|---:|---:|---:|---:|
+| Moving Town | 192 | 54.827 | 56.020 | 26.060 | 23.890 |
+| Moving Route | 128 | 35.795 | 35.762 | 31.305 | 32.194 |
+
+Town gained about 2.2% throughput and improved p95 in both short pairs. Its pooled
+median was essentially unchanged, and 135/192 calibrated intervals still exceeded
+16.667 ms. Route throughput was essentially unchanged and its tails did not
+improve; this is a pacing correction, not a faster rasterizer or a stable-60 claim.
+Fixed updates remained approximately 100/s. Static Town and Route source pixels
+and actual framebuffer captures matched their respective controls exactly.
+
+The new earlier-timer regression fails against the original waiter. All 13 waiter
+and 11 render-cadence tests passed in both Release and ASan+UBSan, including the
+existing 30/60 Hz rendering with real 100 Hz updates. New cases cover phase-based
+selection, timeout rounding, interrupted sleep and clearing calibration on reset.
+Normal and traced results, settings, source/binary identities and raw intervals
+are retained in [miyoo-timer-phase.json](../tools/three-d-checks/miyoo-timer-phase.json).
+These short samples do not establish thermal stability, unique LCD scanout or
+T113 performance; timer and vblank predictions are not real-time guarantees.
+
+
+### One-gigahertz renderer optimization
+
+The acceptance clock for this pass is **1 GHz**; 1.2 GHz is diagnostic only. The committed `d8ad2ce369` baseline already contained isolated span helpers and their tests/benchmarks, but its production textured and planar raster bodies still used scalar loops rather than dispatching to those helpers. This pass connects them through the hash-pinned `RasterSpans498ceee4.cmake` adaptation, retaining general filtering/fog/mip fallbacks. Previous private experimental builds should not be inferred from that committed-baseline finding.
+
+Existing 1 GHz diagnostics attributed about 11.72 ms of a Town interval and 24.14 ms of a Route interval to the game render callback, plus about 3.88 ms to real GFX presentation. Route recorded no idle waits in that window. Before optimization, renderer owner/worker CPU means were approximately 19.72/13.15 ms per Route renderer call: computation and uneven band work, not the small completion-wait CPU cost, were the useful targets. These CPU totals cover the profiler lifetime, while phase means cover the post-warmup measurement window; do not add nested stages or confuse them with unique scanout frames.
+
+A bounded, separate single-lane instruction-sampling diagnostic located textured pixels and planar-shadow spans among the main hotspots (254 Route samples and 125 Town samples, no overflow). It is not a two-lane speed comparison. The retained changes are actual span dispatch, early rejection of pixel-empty triangles before unused setup, reuse of unchanged sampled world poses, and shared work across the **same two** rendering lanes. No game code, assets, resolution, quality or fixed-update frequency changed.
+
+Each normal comparison below measures 120 completed intervals after six warmup frames, with Release instrumentation compiled out, 320x240 rendering to 640x480, four bands, two lanes, the same scripted movement, nearest filtering, interpolation and real GFX completion. Final ranges are two separate runs, not an averaged FPS result.
+
+| Workload at 1 GHz | Before intervals/s | Final intervals/s | Before p95 ms | Final p95 ms |
+|---|---:|---:|---:|---:|
+| Moving Town | 54.887 | 56.810–57.295 | 25.740 | 22.026–23.786 |
+| Moving Route | 32.936 | 37.434–37.544 | 31.412 | 29.064–29.140 |
+
+Static source **and actual framebuffer** captures for both scenes are byte-identical to their pre-change counterparts with the retained four-band configuration. Dynamic hierarchy/interpolation and per-band completion remain separate correctness-test obligations. Eight bands were rejected for this deployment: they were slower in the short comparison and changed some Town raster rounding; Route happened to match. Do not silently substitute that band profile into a same-image speed claim.
+
+Diagnostic 1.2 GHz runs reached 59.170 Town and 44.131 Route completed intervals/s. They are not acceptance results. Stable moving 60 FPS is **not established at 1 GHz**, and Route still exceeds the frame budget substantially. The existing coarse-kernel caveats, shared-host noise and absence of thermal validation still apply. Sanitized exact totals, raw intervals, binary/source identities, intermediate/rejected cases and profiling summaries are retained in [miyoo-oneghz.json](../tools/three-d-checks/miyoo-oneghz.json); private images and game sources remain local.
+
+### Bounded one-gigahertz frame-budget assessment
+
+This pass adds diagnostics and a decision record, **not another production fast path**. It keeps the retained four bands, two lanes, 320x240 render to 640x480 GFX, interpolation, nearest filtering, shadows and fixed 100 Hz simulation. Every device case below used 1 GHz. The private workload and reference images remain private; sanitized totals, intervals, hashes and measurement modes are in [miyoo-budget.json](../tools/three-d-checks/miyoo-budget.json).
+
+The low-overhead pass measures process CPU and nonoverlapping top-level phases over the same 96 completed intervals after six warmup frames. Per-band CPU clocks and raster counters are compiled out. Times below are wall milliseconds per completed interval, not summed owner/worker CPU. Small unclassified loop overhead accounts for the remaining total.
+
+| Moving workload | Update | Render callback | Real presentation | Idle/display wait | Total | Completed intervals/s |
+|---|---:|---:|---:|---:|---:|---:|
+| Town | 1.64 | 10.11 | 3.88 | 2.37 | 18.07 | 55.34 |
+| Route | 2.22 | 20.41 | 3.88 | 0.00 | 26.55 | 37.66 |
+
+Separate compiled-out controls reached 56.77 Town and 37.86 Route intervals/s; these short, noninterleaved samples are not a precise profiling-overhead estimate. Town has an average pacing opportunity, but its tail latency still prevents a stable-60 claim. Route's render callback alone exceeds 16.67 ms: removing presentation or changing the kernel cannot close that gap by itself.
+
+An optimistic **same-work CPU model**, not a silicon maximum, makes the scheduling boundary explicit. Let `U = tick_owner_cpu_ns / elapsed_ns` be the observed update cost in cores, and `W = (process_cpu_ns - tick_owner_cpu_ns) / completed_intervals` be non-update application CPU seconds per render. With two perfectly utilized cores, the necessary CPU condition is `U + fps * W <= 2`. It assumes the observed per-render work mix and update CPU rate remain fixed; it ignores helper-process CPU, serial dependencies and memory-resource contention.
+
+For moving Route, `U = 0.08319`, `W = 34.8747 ms`, giving an optimistic model ceiling of **54.96 FPS**. At 60, the application would have only 31.9469 non-update CPU milliseconds per render: at least **8.4% less non-update application CPU work** is necessary under this model, and is not sufficient. Profiling noise and changed camera/update mixes can move these estimates. This is not a formal compute/bandwidth roofline: peak throughput, memory bandwidth and operational intensity were not measured.
+
+Separate detailed timing attributes about 21.59 CPU ms per renderer call to mesh bands and 8.90 CPU ms to shadow bands, summed across lanes. Those lifetime averages include warmup and cannot be substituted into the aligned top-level table. Band CPU means were roughly 14.78, 6.79, 4.29 and 5.63 ms on Route; shared scheduling already balances whole bands reasonably, so another scheduling rewrite is not the first candidate.
+
+Separate moving-Route work counts found 16,053 textured rows per frame; 21.9% were one-pixel rows and 41.3% were one to three pixels. One-pixel subdivision chunks were 17.6% of chunks but only 2.2% of tested pixels: do not confuse subdivision tails with tiny rows or equate either fraction with time. About 32.4% of texture samples failed depth, while existing vector paths already handled 79.3% of tested texture pixels. Only 5.9% of tested shadow pixels changed a receiver; 83.6% failed depth, 10.5% were already flagged, and 90.6% of shadow rows changed nothing. Counter runs include warmup and perturb moving-camera timing; fixed-camera checks support the same broad rejection finding, not identical numerical work mixes.
+
+Paired PMU samples reported aggregate user IPC about 0.597, generic cache misses/references about 0.78%, and branch misses/branches about 35.3%. These are different runs and implementation-defined generic events, not a FLOP limit or measured memory-bandwidth utilization. Initial large groups attached but counted zeros; those samples are explicitly rejected.
+
+| Priority | Candidate and evidence | Gate before retention |
+|---|---|---|
+| 1 (tested) | Conservative coarse shadow-receiver rejection. Most tested shadow work changes nothing, and the independently timed stage is substantial. | The 16x4 depth-range cache below was rejected after a real-game slowdown. Do not retain or retry that implementation unchanged. |
+| 2 (measured; later retained) | Separate textured triangle/row setup from pixel work. The replay benchmark and sampled instructions below identify substantial per-row work. | Keep the opt-in benchmark. Value capture was initially held after mixed capped-game results; the corrected final combination below retains it after separate same-image normal-game checks. Neither microbenchmark gains nor this small local gain imply stable 60. |
+| 3 (retained) | Town wakeup/pacing. Coarse timer-phase calibration above corrects the earlier full-quantum estimate. | Retained after normal 1 GHz Town throughput/p95 gains, matched images and focused regressions. Route did not improve; do not treat this as a rendering fix or a stable-60 result. |
+
+Stopping rule: test one candidate against its isolated cost first; discard it if savings are within repeated-run noise or it adds disproportionate complexity. Retain only after focused correctness, unchanged-quality image checks, and repeated normal moving samples at 1 GHz. Recompute the budget after a retained change. If the measured removable cost cannot close the remaining deadline gap, stop promising 60 and choose an explicit quality/workload tradeoff with the user rather than adding speculative fast paths. Stable 60 requires deadline distributions, not a single average; unique panel scanout and thermal stability remain unmeasured.
+
+Diagnostic verification includes scalar/vector counter agreement with actual span writes, histogram boundaries and subdivision-tail separation. Instrumented and compiled-out builds reproduced the accepted static source and actual framebuffer images exactly for both scenes. Compiled-out controls remained silent even with all runtime opt-ins set. No launchable device app was replaced by a profiling build.
+
+**Scoped correctness limit:** at 320x240, the one-lane uninstrumented Release run passed all 15 selected renderer/scene/UI/motion regressions. The two-lane CPU/raster-profiled ASan+UBSan run passed 14/15; `Scene3D.Runtime` stopped in the rope-rendering case on signed fixed-point overflow at `Smooth.hpp:117` (`133 * -18187308`). That generated smooth-raster header is byte-identical to the retained pre-assessment baseline (SHA-256 `68599c4e18f89121d62bdc3829c80ef71704303b350afa98cb80de686c437b45`), not changed by the new raster observers. The new counter checks passed on both the host and actual ARM NEON device. The existing smooth-raster defect remains unfixed in this diagnostic-only pass; do not describe the complete sanitizer selection as passing.
+
+### Rejected coarse shadow-depth cache
+
+Tested a fixed-storage 16x4 receiver-depth cache after opaque geometry, rebuilt
+per band and used only during planar shadows. It rejected a whole span only when
+every touched tile was disjoint from a conservative projected-depth interval.
+Surviving spans retained the original scalar/NEON rounding schedule. No quality,
+resolution, geometry, simulation or shadow settings changed. The range array used
+1,200 bytes per 320x60 band, plus a small ABI-dependent view.
+
+The procedural microbenchmark matched the measured short-span density: 4,620
+spans and 29,400 tested pixels per band. Actual moving Route measurements had
+about 18,419 shadow spans and 117,261 tested pixels per full frame, averaging only
+6.37 pixels per span. Timings included cache construction and equal reset costs;
+four alternating samples used 16 bands each at 1 GHz. Thread CPU time excludes
+descheduling; CPU affinity was inherited because `taskset` was unavailable.
+
+| Procedural pattern | Baseline CPU microseconds/band | Cache CPU microseconds/band | Change |
+|---|---:|---:|---:|
+| Rejection-heavy, constant depth | 1017.64 | 776.69 | -23.68% |
+| All matching depth | 1116.06 | 1707.06 | +52.95% |
+| Mixed flagged/clear/matching | 886.87 | 1299.02 | +46.47% |
+| Coherent sloped depth | 1117.98 | 2190.07 | +95.89% |
+
+The favorable microcase did **not** translate into a game improvement. Complete
+uninstrumented comparisons used the same private native game wrapper, active
+audio from the fixed audio branch, 320x240 to 640x480 GFX, four bands, two lanes,
+1 GHz, and 64 completed intervals after six warmup frames. PCM capture and the
+diagnostic tone were disabled; successful 48 kHz mono PCM initialization was
+checked in every case. These audio-enabled numbers are not a controlled comparison
+against older audio-disabled or silent-fallback samples.
+
+| Workload at 1 GHz with audio | Baseline completed intervals/s | Cache completed intervals/s |
+|---|---:|---:|
+| Moving Town, one short pair | 54.079 | 52.770 |
+| Moving Route, two runs in reversed order | 36.392-36.503 | 34.049-34.092 |
+| Fixed Route, uncapped RAM capacity, 16 intervals | 49.335 | 46.641 |
+
+Route throughput fell about 6.5%, and its p95 interval increased from roughly
+29.9-30.0 ms to 31.7-32.0 ms. RAM capacity also fell, so this was not solely a
+presentation/pacing effect. The cache's construction and per-span checks cost
+more than the saved pixel work for these scenes; a high raw rejection fraction
+does not establish profitable coarse rejection, especially for such short spans.
+
+The prototype passed standalone scalar ASan+UBSan checks and real ARM NEON
+differential checks. Static source and actual framebuffer images were byte-exact
+for both scenes. **Rejected and removed:** no cache, extra counters, test targets
+or runtime toggle remain in the SDK. Production renderer source snapshots were
+restored; the private prototype and raw evidence were archived outside the
+temporary build folder. Sanitized measurements and source/binary identities are
+in [miyoo-shadow-cache.json](../tools/three-d-checks/miyoo-shadow-cache.json).
+The rebuilt ARM executable was byte-identical to the frozen baseline. A fresh
+1 GHz device smoke matched its source and actual framebuffer images, and all
+seven selected Release renderer/caller regressions passed after removal.
+
+
+The next ranked measurement was mesh triangle/row setup versus pixel work,
+reported below. The failed cache is not reopened as another variant.
+
+
+### Mesh setup versus pixel work at one gigahertz
+
+The opt-in `blit_raster_setup_bench` compares the actual pinned textured
+rasterizer with replay of its exact already-computed pixel packets. Capture uses
+a uniquely named test-only rasterizer clone; the timed full path is unmodified.
+Recording is outside timing. Full color and depth buffers must match across
+normal rendering, recording and replay; exhausted capture storage still renders
+normally and reports overflow. Both timed paths include identical buffer resets.
+Packet bandwidth, dispatch and cache locality differ, so subtracting replay from
+full time is **not** an exact additive stage percentage or a game-FPS prediction.
+Mesh decoding, projection, culling and vertex lighting are outside this fixture.
+
+These are private C++20 implementation checks, excluded from default builds;
+games still use the public C++17 API. No clocks, counters, packet storage or
+recording hooks were added to normal game rendering, and the benchmark links
+neither a display HAL nor the full vendor implementation archive.
+
+The existing guarded ARM `ITIMER_PROF` sampler supplied an independent coarse
+check of the real game's hot locations. It requires exactly one native thread,
+so these **diagnostics only** used one render lane and no audio. They are not
+normal two-lane/audio-on performance comparisons. Both scenes used 1 GHz, four
+bands and 64 post-warmup intervals. A requested 1,000 us timer interval produced
+243 stored Route samples and 117 Town samples, with no overflow; the request is
+not proof of 1 kHz delivery on this kernel. Inline source frames were classified
+against the exact sampled shader hash, with unresolved/other samples retained.
+
+| Sampled workload | All samples | Textured setup/row work | Textured pixel kernel | Dispatch/fallback boundary |
+|---|---:|---:|---:|---:|
+| Route | 243 | 69 | 45 | 4 |
+| Town | 117 | 15 | 33 | 1 |
+
+The Route setup/row group contains 14 triangle-setup/dispatch, 14 edge-walk and
+41 span-setup/subdivision samples. These small, timer-driven sample populations
+locate work; they do not establish precise two-core stage times. ARM disassembly
+also showed outlined row operators loading triangle inputs through reference
+captures. This supported testing row state ownership, rather than assuming that
+another NEON pixel rewrite would address all remaining mesh cost.
+
+The public procedural fixtures used 96 triangles, a generated 64x64 RGB565
+texture, no fog/mips, perspective mapping, and the actual NEON span backend.
+All three render paths matched exactly on ARM and on host scalar checks. Four
+alternating timing samples used 64 batches each, including equal reset cost.
+
+| Fixture | Full raster CPU us/batch | Exact pixel replay CPU us/batch | Value-capture full CPU us/batch |
+|---|---:|---:|---:|
+| Thin, flat lighting | 321.00 | 90.28 | 304.79 |
+| Thin, gradient lighting | 334.53 | 111.01 | 323.21 |
+| Broader triangles | 1184.54 | 740.72 | 1146.37 |
+| Depth-rejection-heavy | 312.74 | 80.51 | 291.48 |
+
+The thin fixtures have more short rows than the private game; the emitted row,
+chunk and pixel counts make that distinction explicit. The measurements show
+substantial setup work for small primitives, not that those fixture ratios can
+be multiplied into the game's total frame time.
+
+The small candidate changed only the row lambda from reference capture to value
+capture with private mutable light accumulators. It added no cache, allocation,
+quality setting or compiler-specific optimization flag, and changed no coverage
+or interpolation formulas. It improved these isolated full-raster CPU samples
+by roughly 3-7%, and passed exact image checks, but the normal game comparison
+was mixed. All comparisons below used 1 GHz, 320x240 to 640x480, four bands, two
+lanes, active 48 kHz mono audio, no capture/profiling, and unchanged game settings.
+
+| Workload/window | Baseline completed intervals/s | Value capture completed intervals/s |
+|---|---:|---:|
+| Moving Route, aggregate of three 64-interval runs | 36.186 | 37.104 |
+| Moving Town, aggregate of three 64-interval runs | 56.756 | 55.680 |
+| Final moving Route, 192 intervals | 36.576 | 37.794 |
+| Final moving Town, 192 intervals | 55.882 | 54.567 |
+| Fixed Route RAM capacity, 16 intervals | 50.171 | 51.075 |
+| Fixed Town RAM capacity, 16 intervals | 93.465 | 97.573 |
+
+Aggregates use total intervals divided by total elapsed time, not averaged FPS.
+RAM capacity removes intentional render limiting and panel work; it is not LCD
+FPS. Capped Town's short runs varied widely and the longer final pair was lower;
+the data does not establish a general nonregression or explain that pacing
+interaction. **Historical decision: hold the candidate.** No value-capture
+change or toggle was enabled in production at that stage. The benchmark and
+evidence were retained; the later corrected combination below is a separate
+retention decision, not a reinterpretation of those mixed samples or an unconditional
+claim of faster rendering or 60 FPS. Source/actual framebuffer comparisons were
+byte-exact for Town and Route; six focused Release renderer/caller checks and
+scalar ASan+UBSan plus actual ARM replay checks passed for the candidate.
+
+After holding the candidate, the restored normal ARM game was byte-identical to
+the frozen baseline and passed a fresh 1 GHz audio-enabled source/framebuffer
+comparison. Final Release and ASan+UBSan benchmark verification passed, including
+zero-capacity capture and invalid CLI arguments. The final ARM benchmark binary
+was byte-identical to the one used for the recorded fixture measurements.
+
+To reproduce the public fixture on the host (use the appropriate toolchain and
+record the actual device clock separately for board measurements):
+
+```sh
+cmake -S tools/three-d-checks -B build/raster-setup -DCMAKE_BUILD_TYPE=Release -DBLIT3D_WIDTH=320 -DBLIT3D_HEIGHT=240 -DBLIT3D_BANDS=4
+cmake --build build/raster-setup --target blit_raster_setup_bench --parallel 2
+build/raster-setup/renderer-tests/blit_raster_setup_bench --verify-only
+build/raster-setup/renderer-tests/blit_raster_setup_bench 64
+```
+
+The private game and its sampled executable are not distributed. Sanitized
+sample locations, fixture measurements, all normal comparison windows, hashes
+and the exact held transform are in
+[miyoo-mesh-setup.json](../tools/three-d-checks/miyoo-mesh-setup.json).
+
+### Perspective texture motion: correction versus optimization
+
+The ordinary nearest and Lightmap rasterizers previously reconstructed UV at
+16-pixel chunk endpoints and linearly stepped between them. When reciprocal
+depth varies across a row, that chord is not the true projective mapping. A
+moving tilted generated grid exposed texture deformation beyond the inherent
+nearest-neighbour threshold shimmer. The sprite-billboard sampler was already
+per-pixel perspective; this finding does not justify changing its behavior or
+claiming that nearest sampling can eliminate all temporal aliasing.
+
+The correction evaluates the projective UV planes at pixel centres while
+retaining the original depth, lighting and mip chunk boundaries. For simple
+nearest spans, shared depth/light work remains independent of the address
+policy: flat lighting uses the measured scalar path; gradient lighting retains
+the existing NEON depth/light/gather path with scalar exact addresses. A row
+with exactly zero reciprocal-depth gradient can keep the linear fixed-point
+span because its perspective mapping is mathematically linear. There is no
+small-gradient epsilon, UV bias, reduced resolution or lower-quality filter.
+
+Before scaling, all three vertex UVs use one common whole-texture origin;
+wrapping occurs before integer narrowing. The origin uses truncation, not floor:
+flooring a tiny negative UV and subtracting that origin can round away its sign.
+Constant attributes also need exact preservation rather than reconstruction
+through products/divisions that can underflow or cancel. The regression includes
+negative denormals, large and negative UVs, both triangle diagonals, fast/general
+paths, Lightmap base/atlas coordinates, depth and shadow/foreground flags.
+
+An independent double-precision ray/plane oracle over 24 generated moving frames
+found **104,720 / 1,604,722** wrong nearest samples in the old mapping versus
+**27 / 1,604,722** in the scalar corrected prototype. All 27 residuals were within
+0.000249 texel of an analytic integer boundary; the 0.001-texel classification
+tolerance does not modify sampling. Depth was unchanged. These are prototype
+analytic results, not a claim that the old and corrected images are identical.
+
+The frozen second full-game prototype was measured before final SDK integration.
+Both sides used normal capped presentation, active 48 kHz mono audio, 1 GHz,
+320x240 to 640x480, four bands, two lanes, interpolation, unchanged scripted
+movement and 100 Hz simulation, with all stage/CPU/raster/event profiling off.
+Two reversed-order runs per variant used six warmup completions. Rates divide
+pooled intervals by pooled elapsed time; percentiles pool the raw intervals.
+
+| Pre-integration workload | Intervals per variant | Old mapping with value capture, intervals/s | Corrected v2, intervals/s | Old / corrected p95 ms |
+|---|---:|---:|---:|---:|
+| Moving Town | 192 | 55.850 | 54.777 | 20.689 / 20.364 |
+| Moving Route | 128 | 37.021 | 31.208 | 29.212 / 34.628 |
+
+The correction adds about **0.351 ms/Town interval** and **5.032 ms/Route
+interval** in these pairs, reducing throughput by about 1.9% and 15.7% respectively.
+It is a visual-correctness change with a real cost, **not an equal-output
+speedup**. One corrected Route run reported one audio underrun; it remains in
+the record rather than being discarded. Every included run opened real 48 kHz
+mono PCM. These short windows do not establish thermal stability or stable 60.
+
+Separate old-mapping value-capture controls remain equal-output measurements:
+Town pooled 55.006 to 55.527 intervals/s, and Route 35.968 to 37.487. Town p95
+did not improve uniformly. Fresh static source and actual framebuffer images
+matched exactly for both scenes. That result must not be added to, or confused
+with, the mapping correction's intentionally changed pixels.
+
+#### Final integrated correctness and normal-game result
+
+The final native shader checks passed at **160x120/8 bands, 320x240/4,
+480x272/8 and 640x480/8**, using the real ARM compiler and an observed 1 GHz.
+They retain the independent ray/plane, both-diagonal, fast/general, constant-row-q,
+large/tiny/negative/denormal UV, Lightmap, mip/filter, depth and foreground/shadow
+checks without relaxing assertions. The negative-denormal case now preserves
+the exact constant coordinate instead of losing its sign through underflow.
+
+The actual game-profile ARM check also caught a separate one-green-level
+fast/general discrepancy far from a texture boundary. Different permitted
+floating-point contraction choices crossed a lighting quantization threshold.
+The retained fix gives RGB gradient origins one shared, localized rounding
+contract. It does **not** disable contraction across the rasterizer, UV/depth
+planes, Lightmap or physics, and does not disable NEON. Broad shader-wide control
+was not retained. GCC host and ARM were verified. Reachable MSVC 19.50.35730
+also passed the C++17 mapped-span check (2,640 cases) and a focused gradient
+threshold/caller-policy-restoration probe under `/O2 /fp:fast /arch:AVX2`.
+The full MSVC shader suite and legacy policy branch were not run. No Clang
+compiler was found in the inspected toolchain directories, so that policy
+remains uncompiled; this is a scoped coverage limit, not a claim that the
+Windows toolchains are generally unavailable.
+
+The final ARM procedural motion fixture found **104,724 wrong samples before
+versus 29 after, out of 1,604,722**. Those are native results, distinct from the
+earlier scalar prototype's 27 residuals. Every native residual was within
+0.000201 texel of an analytic integer boundary; sampling itself has no tolerance
+or epsilon. Across **84 full depth buffers / 6,451,200 stored pixels**, old versus
+final had **zero depth changes, zero coverage changes and maximum depth delta
+zero**. Consequently those observed z values cannot change a strict depth
+comparison for an identical initial buffer. This is a fixture-scoped result,
+not a universal claim about every possible triangle or depth winner.
+
+After the final source edit, normal audio-enabled matched comparisons used the
+same clock, quality, simulation, presentation and warmup contract above. Each
+variant has 192 Town or 128 Route intervals pooled from two runs in reversed
+order; the reference and value variants have the **same corrected mapping**.
+
+| Final corrected workload | Reference capture, intervals/s | Retained value capture, intervals/s | Reference / value p95 ms | Retained intervals over 16.667 ms |
+|---|---:|---:|---:|---:|
+| Moving Town | 53.422 | 54.180 | 20.464 / 20.300 | 189 / 192 |
+| Moving Route | 30.507 | 31.031 | 35.664 / 34.762 | 128 / 128 |
+
+Retain value capture for this verified combination: short-window throughput
+rose about **1.42% Town / 1.72% Route**, with byte-identical static source and
+actual framebuffer images for both workloads. The panel images also matched
+exact 2x nearest replication, RGB565 bit expansion and 180-degree rotation,
+with zero mismatches across 307,200 panel pixels per workload. The value variant's
+p99/maximum intervals were worse, so this is not a uniform tail-latency win or
+evidence of stable 60. All 16 final normal runs opened real 48 kHz mono PCM,
+reported zero underruns and retained approximately 100 fixed steps/s.
+
+Contemporaneous **old-mapping** value-capture controls completed 56.540 Town /
+37.317 Route intervals/s. The final corrected renderer's 54.180 / 31.031 is
+therefore still a **quality correction with a material cost**, separately from
+the 1.42% / 1.72% same-image gain. Final static images intentionally changed
+14 Town and 243 Route source pixels versus the old mapping; they matched the
+corrected v2 static images exactly. Do not combine old/new mapping throughput
+into a same-quality speedup or substitute this short comparison for sustained
+thermal or unique LCD scanout evidence.
+
+The final actual game-profile mapped test passed 2,640 full color/depth/state
+cases with rejected-address laziness; fixed/mapped packet capture/replay passed
+all six fixtures and zero-capacity overflow. The one-lane Release selection
+passed 13 checks. The two-lane ASan+UBSan selection passed 11 and retained the
+known `Scene3D.Runtime` rope failure in unchanged `Smooth.hpp:117`
+(`133 * -18187308` signed overflow); it was neither fixed nor suppressed here.
+Do not describe that sanitizer selection as completely passing. Mapped replay
+also removes perspective-address reconstruction, and has different packet
+bandwidth/locality: full-minus-replay is not an additive row-setup percentage
+or a game-FPS prediction.
+
+The rejected experiments remain rejected: a redundant singleton-row branch
+helped isolated single pixels but made broader rows roughly 1% slower; shadow
+pair NEON was approximately noise in its short-span mix and 20–28% slower on
+flagged two/three-pixel spans; NEON projective-address/register-plane variants
+regressed the tested native cases; cached per-pixel reciprocal flags slowed
+varying gradient spans by roughly 10%. None is an additional production toggle.
+An approximate adaptive subdivision prototype is not the selected correction.
+
+A separate final **stage diagnostic**, not a normal-FPS comparison, aligned
+96 Town and 64 Route intervals with low-overhead top-level phase counters.
+CPU/raster/event profiling remained off. These are wall milliseconds per
+completed interval; unclassified loop/audio overhead is included in the total.
+
+| Corrected workload at 1 GHz | Update | Render callback | Real presentation | Idle/display wait | Total |
+|---|---:|---:|---:|---:|---:|
+| Moving Town | 1.629 | 12.464 | 3.883 | 0.000 | 18.432 |
+| Moving Route | 2.620 | 24.792 | 3.862 | 0.000 | 32.210 |
+
+The final Route render callback alone exceeds 16.67 ms; both scenes recorded
+zero idle/display waits in this window. A kernel/pacing change cannot remove
+the measured rendering work. The original uninstrumented normal binary was
+restored byte-identically after collecting the diagnostic.
+
+Using the earlier explicitly optimistic **same-work two-core CPU model**, this
+corrected Route sample has update cost 0.08073 cores and 41.93175 non-update
+application CPU milliseconds per render. Its modeled necessary CPU condition
+allows about 45.77 renders/s; reaching 60 would require at least **23.7% less
+non-update application CPU work** under the fixed observed mix, and that is not
+sufficient. This excludes the helper process, assumes perfect use of both cores
+and ignores serial dependencies/contention. It is not a silicon maximum,
+formal roofline, universal bound or prediction for a changed workload.
+
+Per-pixel projective divisions/address reconstruction are a substantial cost;
+batching depth/light work avoids paying the entire span setup per pixel but
+does not make the divisions free. The rejected short-span/vector/cache variants
+are not reopened. Further substantial gains require evidence-backed generic
+visibility/preparation or an explicit workload/quality tradeoff, not a promise
+that another unproven special case or OS change will establish stable 60 FPS.
+
+Sanitized numerical evidence, raw intervals and source/binary identities are in
+[miyoo-perspective.json](../tools/three-d-checks/miyoo-perspective.json). Private
+game assets, images, logs and vendor binaries are not distributed. Interactive
+launchers were preserved rather than replaced by diagnostics.
+
+### Generic preparation work avoidance: rejected branch reorder
+
+This pass investigated **one** candidate, without changing production renderer
+source or any quality setting. Source review found that `MeshProjection` already
+prepares visible chunks once, retains bounded full-mesh vertex windows, reuses
+unchanged world poses and reprojects for moving cameras. The composed render-mode
+pass already skips lights/normals/probes for Unlit and calculates camera-space
+depth only where needed. Recreating those caches or reopening rejected pixel and
+shadow variants was not part of this pass.
+
+The remaining candidate moved the existing projected near/band/viewport rejection
+ahead of world-space triangle backface arithmetic. Currently a triangle in a
+multi-band chunk can pay that arithmetic even in bands it does not touch. The
+reorder needs no cache, allocation, approximation or extra rendering policy, but
+backfaces that used to exit immediately must instead pay projected rejection.
+
+The original public [procedural fixture](../libs/three_d/tests/mesh_reject_bench.cpp)
+isolates that tradeoff with 256 cached triangles and four 320x240 bands. Both
+orders matched an independent long-double determinant/bounds oracle on **6,144
+face/band cases plus 96 boundary/culling cases**. Final-source C++17 Release and
+ASan+UBSan checks passed. These are classification checks, not rendered image or
+depth-buffer comparisons; no production renderer change was made.
+
+Actual Miyoo ARMv7 measurements used static GCC 15.3, Cortex-A7/NEON hard-float,
+CPU-0 affinity and `CLOCK_THREAD_CPUTIME_ID`. Two short runs each used five samples
+per order, alternating order, 16 warmup iterations and 200 measured iterations
+per sample. CPU minimum/maximum were both 1 GHz with the performance governor;
+all four before/after observations were **1,000,000 kHz**. The original
+400/1200 MHz, ondemand policy was restored exactly afterward.
+
+| Procedural classification mix | Run 1 reference / reorder median ms | Run 2 reference / reorder median ms |
+|---|---:|---:|
+| Narrow, front-facing | 27.050 / 18.896 | 27.435 / 19.130 |
+| Narrow, approximately 25% backfaces | 23.915 / 18.876 | 23.979 / 18.898 |
+| Narrow, approximately 50% backfaces | 20.665 / 19.355 | 19.734 / 18.765 |
+| Broad, approximately 50% backfaces | 21.275 / 30.469 | 21.396 / 30.532 |
+| Near-plane mix, approximately 50% backfaces | 18.492 / 17.996 | 18.394 / 17.999 |
+| Culling disabled | 17.380 / 16.519 | 17.635 / 16.632 |
+
+**Reject the reorder:** broad/backface-heavy work regressed **43.21% and 42.70%**,
+well beyond the 5% stopping gate, despite roughly 30% narrow/front-facing gains.
+In the broad fixture it saves only 188 of 1,024 backface evaluations while adding
+524 projected evaluations. No workload-dependent branch, production adaptation,
+hash update or second candidate was retained. Host measurements are separately
+identified in the record and are not device evidence.
+
+This fixture has **one lane, no presenter/backend and no PCM of its own**, unlike
+the normal game's two lanes, four bands, GFX, 320x240-to-640x480 presentation and
+48 kHz mono PCM contract. Existing menu/audio/key services stayed active; ambient
+PCM remained 8 kHz stereo. Process summaries and aggregate CPU ticks are recorded,
+but thread timing does not remove shared-resource interference. No moving
+Town/Route comparison, sustained thermal test or LCD scanout measurement was
+warranted after this target-device rejection. It establishes no game-FPS gain
+or 60-FPS claim and does not close the corrected Route rendering budget.
+
+Exact source/binary identities, compiler commands, restoring clock commands,
+raw samples and sanitized environment metadata are in
+[mesh-reject.json](../tools/three-d-checks/mesh-reject.json). Only the original
+procedural source and sanitized numerical record are public; temporary device
+uploads were removed and launchable applications were not replaced.
+
+### Renderer fixed interpolation safety at 1 GHz
+
+The earlier `Scene3D.Runtime` rope overflow above describes the **historical
+snapshot**, not the current result. The retained safety adaptation fixes affine
+multiply/add cancellation, gradient multiples and row/span stepping in the
+shared Smooth/Phong rasterizer. It does not alter game content, simulation,
+resolution, texture mapping, filters, shadows or presentation quality.
+
+Plane preparation and offscreen affine cancellation remain wide. A **single
+typed raster kernel** uses 32-bit row/span/shader arithmetic only after a
+conservative four-corner range proof over the full framebuffer-width/half-height
+rectangle. The proof includes one-past row/span advances, unrolled gradient
+multiples and 960 units of Bayer headroom; it rejects large slopes before forming
+its own sums. The affine x multiply/add stays wide even on this proven narrow
+path. Unproven halves retain the general wide fallback, without saturation,
+modulo assumptions, epsilon, input-specific exceptions or quality toggles.
+The public API remains C++17 and the vendor implementation private C++20.
+
+After the final production/test edit, **five Release, five ASan+UBSan and five
+actual Miyoo ARM Release checks passed**: `PublicAPI`, `RenderModes`,
+`SmoothRaster`, `RasterEdges` and the actual `Scene3D.Runtime` rope caller.
+Host Release used 320x240/four bands/one lane; sanitizers and ARM used the same
+resolution/bands with two lanes. Host selections took 0.49 s and 2.02 s.
+The focused regression checks independent color/depth results with high slopes,
+large positive/negative origins, packet tails, row/range/Bayer boundaries,
+clipped and thin triangles, strict depth/shadow-flag preservation, and equivalent
+Phong homogeneous attributes exceeding 32 bits. Sanitizers had no suppression.
+
+Static ARM GCC 15.3 checks observed **1,000,000 kHz before and after every
+caller**. The original 400/1200 MHz, ondemand policy was restored exactly.
+Headless checks did not replace launchable apps or alter menu/audio services;
+temporary uploads were removed.
+
+An isolated CPU raster control used a 63-pixel row, 12,000 iterations per sample,
+seven retained samples per run and two runs per variant in
+selected/narrow/narrow/selected order. Monotonic wall-time medians were
+**33.220 ms selected versus 33.298 ms defined narrow control**, with identical
+checksums. The 0.99766 ratio is **parity/noise, not a speedup**. The earlier
+always-wide control took 65.571 ms versus 33.513 ms narrow (1.957x); that
+unnecessary common-case penalty is absent in the final safe fixture. Unproven
+cases still pay the wide fallback. These are isolated CPU-work measurements,
+**not game-frame/FPS, LCD throughput or sustained thermal evidence**.
+
+Pinned normalized upstream/final Smooth identities, the frozen five-file
+source manifest, exact scoped commands, all verification scopes, raw control
+samples and limits are in
+[smooth-fixed.json](../tools/three-d-checks/smooth-fixed.json). Vendor files and
+source/output hash guards remain intact. New MSVC/Clang compilation, other
+resolution profiles, ARM sanitizers and full-game performance were not checked.
+The separate C++17 mesh-reject benchmark is excluded from the default build,
+links no renderer/HAL and has no default CTest timing threshold; its rejected
+production reorder remains rejected.
+
+### Vertex colours
+
+`.mesh.json` may carry an optional per-vertex `colors` stream ([SDK conventions](SDKConventions.md#saved-3d-project-data)); `Mesh3DView::colors` passes it to `create_mesh`. `Vertex3D` does not grow. At creation the renderer expands the stream to one RGB8 triple per face corner, in source face order, which Pip3D's chunk builder preserves. That costs three bytes per index, counted in the resource budget. A per-vertex attribute would have had to enter Pip3D's chunked UV/normal deduplication. Meshes without colours allocate nothing extra.
+
+`VertexColor498ceee4.cmake` composes after `MeshFilter498ceee4.cmake`. An instance borrows its mesh's corner array. Mesh drawing picks a face-body instantiation once per chunk: uncoloured instances run the original body, unchanged, and coloured ones add the following once-per-face work:
+
+| Path | Behaviour with colours | Added per-pixel work |
+|---|---|---|
+| Smooth (Gouraud, untextured or textured) | Each corner's base colour is material colour × vertex colour, replacing faceR/G/B. The corner is then lit as before, and the existing per-corner RGB interpolation draws the gradient. | None on untextured Smooth, which already interpolates RGB. Textured Gouraud loses the rasterizer's equal-corner-light (`flatLight`) shortcut once its corners differ, as with any varying lighting. |
+| Flat, Unlit, Phong, lightmapped | The rounded integer average of the three corners multiplies faceR/G/B once per triangle. One solid colour per face. | None |
+
+The face pays nine table lookups and multiplies (Smooth) or three (Flat). `c / 255` comes from an exact constant table, so a white vertex colour multiplies by exactly 1.0 and an all-white stream renders byte-identically to no stream. Importers should still prefer one submesh per colour for faces that are uniformly coloured. That costs nothing at runtime, and only real gradients need the stream.
+
+Desktop measurement used the procedural benchmark's new `--untextured`, `--flat` and `--vertex-colors` options (`--vertex-colors` gives each cube-face corner a different colour). Build: Windows, MSVC 19.50 Release, 320x240, four bands, one lane, moving camera, 120 measured frames. Each value is the median of five runs' median render wall time. Baseline is the unmodified renderer built before this change, interleaved run for run with the new build on the same host.
+
+| Cubes | Path | Baseline us | No colours us | With colours us | Checksum, no colours |
+|---:|---|---:|---:|---:|---|
+| 64 | Smooth untextured | 1134.5 | 1130.0 | 1138.4 | identical |
+| 64 | Flat untextured | 576.8 | 583.9 | 585.0 | identical |
+| 64 | Gouraud textured | 1767.4 | 1771.9 | 2002.8 | identical |
+| 64 | Flat textured | 1356.6 | 1366.6 | 1366.7 | identical |
+| 512 | Smooth untextured | 7681.1 | 7694.9 | 7744.8 | identical |
+| 512 | Flat untextured | 3836.8 | 3845.6 | 3867.5 | identical |
+| 512 | Gouraud textured | 10800.6 | 10815.5 | 12120.2 | identical |
+| 512 | Flat textured | 7865.8 | 7957.9 | 7955.2 | identical |
+
+Every uncoloured checksum matched the baseline, including the default textured Gouraud workload. Uncoloured timing moved by −0.4% to +1.2%, with Smooth paths flat and Flat paths slightly slower. The uncoloured face body is the original code, so this is consistent with code layout, but it was not separately isolated. Coloured Smooth and Flat cost about 1% or less over the uncoloured mesh. Coloured textured Gouraud costs about 12%, which is the textured rasterizer's varying-light path, not the colour lookup. These are desktop numbers. Miyoo numbers follow; **T113 measurements are still pending.**
+
+Miyoo Mini Plus at an observed **1 GHz** (checked before and after every run), static GCC 15.3 Release, 320x240, four bands, two lanes, worker CPU 1, moving camera, four warmups and 64 measured frames. Each value is the mean of two runs' median render wall time, the two runs in reversed order. Both runs of every configuration produced the same checksum.
+
+| Cubes | Path | No colours ms | With colours ms | Change | No colours process CPU ms | With colours process CPU ms |
+|---:|---|---:|---:|---:|---:|---:|
+| 64 | Smooth untextured | 4.468 | 4.784 | +7.1% | 8.75 | 9.40 |
+| 64 | Flat untextured | 1.963 | 2.008 | +2.3% | 3.81 | 3.89 |
+| 64 | Gouraud textured | 5.713 | 6.188 | +8.3% | 11.17 | 12.15 |
+| 64 | Flat textured | 4.520 | 4.562 | +0.9% | 8.83 | 8.90 |
+| 512 | Smooth untextured | 30.119 | 32.867 | +9.1% | 59.01 | 64.23 |
+| 512 | Flat untextured | 12.286 | 12.671 | +3.1% | 24.10 | 24.87 |
+| 512 | Gouraud textured | 34.499 | 37.446 | +8.5% | 67.64 | 73.44 |
+| 512 | Flat textured | 26.040 | 26.428 | +1.5% | 51.07 | 51.84 |
+
+On the Cortex-A7 the Flat paths stay cheap (+0.9% to +3.1%), as on the desktop. Coloured Smooth paths cost 7–9%, untextured included, unlike the desktop's ~1% for untextured Smooth. The per-face lookup is the same on both, so the ARM difference is in the per-pixel colour interpolation. It is consistent with the corners no longer being equal, but that was not isolated. Flat untextured renders in 41–44% of the Smooth untextured time, and Flat textured in 75–79% of the Gouraud textured time.
+
+The same gradient test on the real Pokémon scene is in [Lighting, texturing and presentation](#lighting-texturing-and-presentation-on-the-miyoo-at-1-ghz) below.
+
+### Lighting, texturing and presentation on the Miyoo at 1 GHz
+
+This pass measured the private Pokémon slice's deployed configuration: 320x240 rendering to the 640x480 panel through the MI GFX helper, four bands, two lanes, 48 kHz mono audio, interpolation, nearest filtering, shadows, a 100 Hz simulation and the scripted Town/Route camera path. The CPU was at an observed 1 GHz. Every row pools two 128-interval runs (256 intervals) after six warmup frames, with the runs interleaved and in reversed order. Rates divide total intervals by total elapsed time. p50/p95 are nearest-rank over the raw intervals. Lighting and texturing variants were produced by editing copies of the scene and material data: every `MeshRenderer3D` was forced to `lighting=1` (Flat) or `lighting=0` (Unlit), and the untextured materials took each texture's average colour. The executable did not change. Fixed updates stayed at 99.6–100.3/s.
+
+**The presenter, not the renderer, was the largest remaining cost.** The installed page-flip helper called `FBIOPAN_DISPLAY` before replying to the game. On this driver the pan blocks until the next vblank, about 16.7 ms. The game therefore waited for the pan inside `present()` and then waited again in the loop's own vblank/timer pacing. An 18 ms Town frame was held for three refreshes, giving a constant 50.28 ms interval (19.9 fps). The retained helper replies right after the blit to the hidden page and pans afterwards. It reads the next request only after the pan returns, so every blit still targets the hidden page. With that helper, the loop's 60 Hz cap is removed so the blocking pan alone paces the output (`SPS_CAPACITY_UNCAPPED=1`). Static source and actual panel captures were byte-identical to the synchronous helper and to unflipped presentation.
+
+| Town variant | Synchronous flip fps (p50 / p95 ms) | Async flip, vblank-paced fps | p50 ms | p95 ms | Unflipped fps |
+|---|---:|---:|---:|---:|---:|
+| Gouraud textured (shipped) | 19.9 (50.28 / 50.29) | 54.3 | 18.19 | 20.27 | 54.8 |
+| Flat textured | 19.9 (50.28 / 50.30) | 58.9 | 16.77 | 18.25 | 54.3 |
+| Unlit textured | 19.9 (50.28 / 50.31) | 59.5 | 16.74 | 18.20 | 55.3 |
+| Gouraud untextured | 24.8 (33.52 / 50.28) | 59.7 | 16.75 | 16.95 | 57.8 |
+| Flat untextured | 29.2 (33.52 / 33.64) | 59.7 | 16.76 | 16.90 | 58.4 |
+
+| Route variant | Synchronous flip fps (p50 / p95 ms) | Async flip, vblank-paced fps | p50 ms | p95 ms | Unflipped fps |
+|---|---:|---:|---:|---:|---:|
+| Gouraud textured (shipped) | 17.3 (50.28 / 67.04) | 31.8 | 31.20 | 34.01 | 31.2 |
+| Flat textured | 19.3 (50.28 / 67.03) | 34.2 | 29.00 | 31.73 | 34.0 |
+| Unlit textured | 19.2 (50.28 / 67.03) | 35.1 | 28.35 | 31.03 | 34.6 |
+| Gouraud untextured | 19.5 (50.28 / 67.02) | 38.9 | 25.41 | 28.10 | 38.5 |
+| Flat untextured | 19.9 (50.28 / 50.29) | 53.4 | 18.53 | 20.27 | 53.8 |
+
+**Async flip and loop pacing phase-lock.** If the async helper keeps the loop's 60 Hz cap and vblank waiter, frames shorter than 16.7 ms lock to two refreshes. The game finishes early, the next present waits for the pending pan, and then the loop waits for another vblank. Town Flat untextured fell to 30.06 fps (p50 33.52 ms), and Town Flat textured had a p95 of 37.20 ms. Turning off only the loop's vblank waiter left 10 ms timer quantization: 49.98 fps for Flat untextured. Only uncapped, pan-paced output delivered 59.4–59.7 fps for sub-budget frames. Do not combine a blocking flip with another per-frame vblank wait.
+
+The unflipped path blits to the visible page during scanout. It is structurally prone to the shear described in the [hardware runbook](runbooks/hardware.md#3-hardware--os-nuances-checklist); scanout was not measured here. The async flip keeps double buffering with the same throughput.
+
+A pipelined helper variant was rejected. It replied after the CPU copy and deferred the fence wait as well as the pan. Route improved by 3.8% (31.7 to 32.9 fps), but Town tails worsened: p95 rose from 20.0–20.2 to 22.3–23.0 ms and the maximum from 24 to 40–44 ms. A present that arrives while the previous fence and pan are still pending waits up to a refresh.
+
+**Flat textured as a game option.** Flat textured changes 46–68% of pixels in the static captures, but only slightly: mean absolute channel difference 1.7 (Route) to 3.2 (Town), 99th percentile 21 levels. The scenes are mostly horizontal ground and box geometry, so per-face lighting reads almost the same as Gouraud. Unlit textured is visibly washed out (mean difference 34–50). With the corrected presenter, Flat textured takes Town from 54.3 to 58.9 fps (p95 20.27 to 18.25 ms) and Route from 31.8 to 34.2 fps (+7.5%). Route remains far over budget: its cost is textured raster and planar shadows, not lighting. Untextured Flat reaches 53.4 fps on Route, which shows texturing is Route's dominant cost; that is a large look change, not an equivalent renderer.
+
+**Real-scene gradient vertex colours.** A scratch build backported the vertex-colour patch onto the game's SDK base. Every diorama mesh got a per-vertex gradient colour stream from its normalized position, mapped to 160–255 per channel. Textures stayed on. Same contract and pooling as above, with the async helper vblank-paced and the synchronous flip for comparison:
+
+| Workload / variant | Vblank-paced fps | p50 ms | p95 ms | Synchronous flip fps |
+|---|---:|---:|---:|---:|
+| Town, Gouraud, no colours | 53.9 | 18.34 | 20.42 | 19.9 |
+| Town, Gouraud, gradient colours | 52.5 | 18.69 | 20.73 | 19.9 |
+| Town, Flat, no colours | 58.3 | 16.87 | 19.26 | 19.9 |
+| Town, Flat, gradient colours | 58.6 | 16.81 | 18.72 | 19.9 |
+| Route, Gouraud, no colours | 30.9 | 32.09 | 35.38 | 16.7 |
+| Route, Gouraud, gradient colours | 29.2 | 34.19 | 37.50 | 15.5 |
+| Route, Flat, no colours | 33.9 | 29.27 | 32.24 | 19.4 |
+| Route, Flat, gradient colours | 33.7 | 29.47 | 32.39 | 19.5 |
+
+Gradient colours cost about 2.5% (Town) and 5.6% (Route) frame rate under Gouraud, consistent with textured Gouraud losing its equal-corner-light shortcut. Under Flat they are within run-to-run noise.
+
+**Hotspots.** Bounded single-lane `ITIMER_PROF` sampling of the shipped Gouraud workload and its Flat variant (no audio, 256 intervals, 514–1,149 samples) attributed most samples to known costs:
+
+| Sampled share | Route Gouraud | Route Flat | Town Gouraud | Town Flat |
+|---|---:|---:|---:|---:|
+| Textured triangle fill (both instantiations) | 50.7% | 48.9% | 51.2% | 48.5% |
+| Planar shadow triangles and bands | 21.1% | 21.4% | 14.8% | 14.6% |
+| Banded mesh instance drawing, including vertex lighting | 10.8% | 6.5% | 5.9% | 3.9% |
+| Scene runtime values, `World::get`, name comparisons, pose normalization/validation | 8.4% | 8.5% | 10.1% | 12.5% |
+
+A phase sample of the two-lane game, async helper, attributed 24.6 ms of Route's 31.6 ms interval to the render callback (19.9 ms owner CPU), 2.6 ms to fixed updates and 3.9 ms to presentation (0.33 ms CPU, the rest waiting for the GFX fence). Town took 12.5, 1.7 and 4.0 ms. Textured fill and planar shadows are the large single costs, and earlier passes already optimized or rejected changes there (perspective correction, shadow-depth cache, shadow pair NEON, span variants). Banded drawing exceeds 10% only under Gouraud, where Flat lighting is the existing remedy. The scene-side group spans several functions, none above 4.2% on its own. No new renderer change was justified, and none was made.
+
+These are short samples. They do not establish sustained thermal behaviour, unique LCD scanout or T113 performance. Sanitized numbers are in [miyoo-lighting-presenter.json](../tools/three-d-checks/miyoo-lighting-presenter.json).
+
+## Reproducible before/after records
+
+Keep machine-readable records alongside the experiment's public procedural source or in an approved results artifact, with this structure:
+
+- **Identity:** record-format version, experiment ID, SDK commit, dirty-state description, Pip3D/PipCore revisions, overlay versions, public workload/source hash and exact reproducible configure/build/run commands.
+- **Environment:** compiler/version/flags, build type, instrumentation build/runtime state, OS/kernel, clock-source/resolutions, requested/observed CPU clocks/governor, hardware and thermal conditions. Redact network addresses, credentials and user-machine paths before publication.
+- **Effective contract:** render/panel dimensions, bands, lanes, affinity policy, lighting/mapping/filter/culling/shadows, interpolation, fixed step, requested cap, backend and completion boundary. For benchmarks retain emitted version and checksum.
+- **Samples:** warmup rule, start/end definition, count, elapsed time, fixed steps, raw intervals or histogram definition, process/thread CPU scope and sample counts. Preserve totals so readers can recompute ratios rather than averaging rounded FPS.
+- **Comparison:** paired before/after IDs, single intended change, other differences, repetitions, correctness evidence and whether the rate is renderer-only, completed-presentation or measured scanout. Mark unavailable metadata explicitly and do not claim a controlled comparison when it is missing.
+
+A minimal **actual historical numeric extract**, usable as JSON without private artifacts, is:
+
+```json
+{
+  "record_format": 1,
+  "experiment": "miyoo-1ghz-final-normal-moving-short-sample",
+  "source_record": "miyoo-cpu-study/results.json",
+  "scope": "completed-presentation-throughput-not-unique-LCD-frames",
+  "clock_khz": 1000000,
+  "render_size": [320, 240],
+  "panel_size": [640, 480],
+  "requested_render_hz": 60,
+  "fixed_step_ms": 10,
+  "completed_intervals": 64,
+  "elapsed_ns": 1256807333,
+  "fixed_steps": 125,
+  "reported_completed_presentations_per_second": 50.922682,
+  "reported_fixed_steps_per_second": 99.458363,
+  "cpu_profile_build": false,
+  "baseline_record": null,
+  "sdk_commit": null,
+  "compiler_manifest": null,
+  "raw_interval_distribution": null,
+  "reproducibility": "historical-summary-only-not-a-public-workload-baseline"
+}
+```
+
+The null values describe genuinely unavailable fields in that historical summary, not unimplemented measurement hooks. New controlled experiments should capture the identity/environment/sample fields above directly; append observed records only after the run. Do not publish raw local JSON wholesale: it can contain private workload paths, logs and image references even when its numerical summary is safe.
+
+## Updating Pip3D/PipCore and private overlays
+
+The current dependency contract is in `libs/three_d/Dependencies.cmake`: Pip3D `498ceee4b8a5f0384d6d6cf3e2508d288dc47393` and PipCore `9759d18f6f24c32711ca8d9f63d507a782a3ba09`, downloaded with archive SHA256 verification. Local FetchContent overrides must point to repository roots and remain subject to source checks. Ordinary 2D package consumers should not fetch either dependency.
+
+1. Review the upstream source changes and the exact source list compiled by Blit3D; do not start using upstream ESP-IDF component registration, asset prebuilds or PipCore drivers. Only selected PipCore configuration/display/platform contracts are needed.
+2. Inventory every composed adaptation: lighting shader in `Dependencies.cmake`; `ProjectionAspect`, `MeshProjection`, `AffineTransform`, `Physics`, `Billboard`, `TexturedSpan`, `RasterSafety`, `DirectionalShadow`, `ThreadState`, `RenderModes`, `MeshFilter`, `VertexColor`, `RasterSpans` and `TexturePerspective`, currently suffixed `498ceee4`. Preserve their composition order and private staging/final include roots. Quoted includes can require copied adjacent `.cpp` files; include-path order alone does not override them. The perspective correction composes after the span integration and stages shared address/depth/light helpers; an upstream update must revalidate both ordinary and Lightmap sampling, not just one generated shader hash.
+3. For each changed upstream input, review semantics and regenerate the intended private output. Source and output identities are normalized LF hashes; CRLF normalization is not permission to accept other content. An unexpected source must fail configure. Never delete a hash assertion, accept arbitrary hashes or update the expected hash merely to get a build through. Version/review genuinely new adaptations against the new vendor revision; vendor checkouts remain untouched.
+4. Check private mutable render globals/caches and all per-instance scratch for lane isolation, and retain read-only sharing only where actually immutable. Recheck prepare-time memory bounds, stale handle/session ownership, multi-chunk meshes, moving camera invalidation, shared geometry, shallow raster edges, sprite alpha/depth/order, shadow receiver tests and all render options.
+5. Run both focused headless configurations above. Preserve worker stop/restart/publication tests; physics queued-force timing, trigger/contact bounds, synchronous steps, zone replacement, timestep-correct buoyancy drag and quantitative restitution/bounce/rest coverage; scene mutation/validation and motion/interpolation timing. Exercise changed band/profile edge cases with a small targeted run, not timing thresholds.
+6. Build the bare device example using the existing script below, then perform separate on-device correctness/presentation and performance checks. Recompare representative procedural output and bounded CPU/wall records with identical compiler/profile/clock/backend settings. Keep sanitizer and normal-capacity evidence separate.
+
+## T113 and other device bring-up boundaries
+
+The existing device compile check is:
+
+```sh
+bash tools/check-3d-devices.sh build/three-d-devices
+```
+
+Run on Linux/WSL with `arm-none-eabi-gcc` plus newlib/libstdc++, the T113 toolchain installed by `sh tools/get-t113-toolchain.sh`, and Python with the 32blit tools. `PYTHON`, `ARM_GCC_DIR` and `T113_TOOLCHAIN_DIR` select installed tools. It builds the bare example for STM32 at 160x120 and 320x240 and T113 at 320x240. It does not prove heap-allocated renderer buffers fit device RAM. The scene stack requires a filesystem and is not part of the STM32 bare example.
+
+A compile/link pass is not T113 runtime validation. The measured Miyoo results are not transferable evidence of T113 FPS, CPU affinity, memory headroom, timer precision, NEON throughput or presenter correctness. Before making a T113 runtime claim, establish:
+
+- ABI/toolchain and effective optimization settings, CPU clock/governor/thermal behaviour, online CPUs and worker affinity success;
+- real memory consumption including extra lane scratch, not just geometry/texture payload budget;
+- framebuffer channel layout, stride, dimensions, clipping/scaling/rotation, cache coherency and ownership; generated colour/checker tests before game assets;
+- CPU-only versus full presentation completion boundaries, actual vblank/scanout observability, and timer resolution/short-sleep behaviour;
+- fixed 10 ms update semantics, render cap/deadline behaviour, interpolation/reset/pause, one/two lane correctness, and reproducible moving/heavier procedural workloads.
+
+MI-specific headers, shared libraries and helper executables are not public SDK prerequisites. Publish only owned SDK source, generated procedural fixtures and sanitized numerical evidence; keep ROM-derived assets/imagery/private game source, vendor binaries/proprietary headers, credentials, addresses and workstation paths out of source, captures and CI artifacts.
