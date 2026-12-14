@@ -4,23 +4,23 @@ namespace blit {
   inline MapProjectionPoint map_art_pivot(MapProjectionPoint box_size, MapProjectionPoint art_size,
                                           MapProjectionPoint alignment, MapProjectionPoint offset) {
     if(box_size.x <= 0 || box_size.y <= 0) box_size = art_size;
-    return {alignment.x * box_size.x - (box_size.x - art_size.x) * 0.5 - offset.x,
-            alignment.y * box_size.y - (box_size.y - art_size.y) * 0.5 - offset.y};
+    return {alignment.x * box_size.x - (box_size.x - art_size.x) * detail::map_half - offset.x,
+            alignment.y * box_size.y - (box_size.y - art_size.y) * detail::map_half - offset.y};
   }
 
   inline MapProjectionPoint map_tile_position(const MapProjection &projection, Point cell, MapProjectionPoint art_size,
                                               MapProjectionPoint offset, MapProjectionPoint box_size) {
     const auto origin = projection.cell_to_world_precise(cell.x, cell.y);
     const auto pivot = map_art_pivot(box_size, art_size,
-      {projection.kind == MapProjectionKind::Isometric ? 0.5 : 0.0, 1}, offset);
+      {projection.kind == MapProjectionKind::Isometric ? detail::map_half : 0, 1}, offset);
     return {origin.x - pivot.x, origin.y + projection.cell_height - pivot.y};
   }
 
   inline MapProjectionPoint map_art_overhang(MapProjectionPoint art_size, MapProjectionPoint offset, MapProjectionPoint box_size) {
     if(box_size.x <= 0 || box_size.y <= 0) box_size = art_size;
-    const double radius = std::hypot(art_size.x, art_size.y) * 0.5;
-    return {std::abs(offset.x) + box_size.x * 0.5 + radius,
-            std::abs(offset.y) + box_size.y * 0.5 + radius};
+    const double radius = std::hypot(art_size.x, art_size.y) * detail::map_half;
+    return {std::abs(offset.x) + box_size.x * detail::map_half + radius,
+            std::abs(offset.y) + box_size.y * detail::map_half + radius};
   }
 
   inline Rect map_tile_rect(const MapProjection &projection, Point cell, Size art_size, Point offset) {
@@ -28,13 +28,13 @@ namespace blit {
     const auto p = map_tile_position(projection, cell, art_size, offset);
     const auto x = int32_t(std::clamp(std::floor(p.x), double(INT32_MIN), double(INT32_MAX)));
     const auto y = int32_t(std::clamp(std::floor(p.y), double(INT32_MIN), double(INT32_MAX)));
-    return {x, y, int32_t(std::clamp(std::ceil(p.x + art_size.w) - x, 0.0, double(INT32_MAX))),
-                  int32_t(std::clamp(std::ceil(p.y + art_size.h) - y, 0.0, double(INT32_MAX)))};
+    return {x, y, int32_t(std::clamp<double>(std::ceil(p.x + art_size.w) - x, 0, double(INT32_MAX))),
+                  int32_t(std::clamp<double>(std::ceil(p.y + art_size.h) - y, 0, double(INT32_MAX)))};
   }
 
   namespace detail {
     inline Rect map_view_clip(Rect clip, Point destination, MapProjectionRect viewport) {
-      const auto left = std::max(clip.x, destination.x), top = std::max(clip.y, destination.y);
+      const auto left = std::max<int32_t>(clip.x, destination.x), top = std::max<int32_t>(clip.y, destination.y);
       const double right = std::min(double(clip.x) + clip.w, double(destination.x) + viewport.w);
       const double bottom = std::min(double(clip.y) + clip.h, double(destination.y) + viewport.h);
       if(right <= left || bottom <= top) return {left, top, 0, 0};
@@ -43,7 +43,7 @@ namespace blit {
 
     inline std::array<double, 6> map_art_matrix(MapProjectionPoint anchor, MapProjectionPoint pivot, MapProjectionPoint size,
                                                uint8_t transform, bool hexagonal, double degrees, double scale) {
-      constexpr double radians = 0.017453292519943295769;
+      constexpr double radians = 0.017453292519943295769L;
       const double angle = degrees * radians, c = std::cos(angle), s = std::sin(angle);
       const double rotation = hexagonal ? ((transform & 1 ? 60 : 0) + (transform & 8 ? 120 : 0)) * radians : 0;
       const double hc = std::cos(rotation), hs = std::sin(rotation);
@@ -52,13 +52,13 @@ namespace blit {
         else if(transform & 1) std::swap(x, y);
         if(transform & 4) x = -x;
         if(transform & 2) y = -y;
-        x += size.x * 0.5 - pivot.x; y += size.y * 0.5 - pivot.y;
+        x += size.x * detail::map_half - pivot.x; y += size.y * detail::map_half - pivot.y;
         x *= scale; y *= scale;
         return MapProjectionPoint{anchor.x + x * c - y * s, anchor.y + x * s + y * c};
       };
-      const auto p0 = forward(-size.x * 0.5, -size.y * 0.5);
-      const auto p1 = forward(size.x * 0.5, -size.y * 0.5);
-      const auto p3 = forward(-size.x * 0.5, size.y * 0.5);
+      const auto p0 = forward(-size.x * detail::map_half, -size.y * detail::map_half);
+      const auto p1 = forward(size.x * detail::map_half, -size.y * detail::map_half);
+      const auto p3 = forward(-size.x * detail::map_half, size.y * detail::map_half);
       return {p1.x - p0.x, p1.y - p0.y, p3.x - p0.x, p3.y - p0.y, p0.x, p0.y};
     }
     inline std::array<MapProjectionPoint, 4> map_art_corners(const std::array<double, 6> &m) {
@@ -117,17 +117,17 @@ namespace blit {
     const double coverage_y0 = axis_aligned ? std::round(y0) : std::floor(y0);
     const double coverage_x1 = axis_aligned ? std::round(x1) : std::ceil(x1);
     const double coverage_y1 = axis_aligned ? std::round(y1) : std::ceil(y1);
-    const int begin_x = int(std::max<double>(std::max(0, dest.clip.x), std::min<double>(dest.bounds.w, coverage_x0)));
-    const int begin_y = int(std::max<double>(std::max(0, dest.clip.y), std::min<double>(dest.bounds.h, coverage_y0)));
-    const int end_x = int(std::min<double>(std::min<int64_t>(dest.bounds.w, int64_t(dest.clip.x) + dest.clip.w), std::max(0.0, coverage_x1)));
-    const int end_y = int(std::min<double>(std::min<int64_t>(dest.bounds.h, int64_t(dest.clip.y) + dest.clip.h), std::max(0.0, coverage_y1)));
+    const int begin_x = int(std::max<double>(std::max<int32_t>(0, dest.clip.x), std::min<double>(dest.bounds.w, coverage_x0)));
+    const int begin_y = int(std::max<double>(std::max<int32_t>(0, dest.clip.y), std::min<double>(dest.bounds.h, coverage_y0)));
+    const int end_x = int(std::min<double>(std::min<int64_t>(dest.bounds.w, int64_t(dest.clip.x) + dest.clip.w), std::max<double>(0, coverage_x1)));
+    const int end_y = int(std::min<double>(std::min<int64_t>(dest.bounds.h, int64_t(dest.clip.y) + dest.clip.h), std::max<double>(0, coverage_y1)));
     // Nearest affine scanlines use the same 16.16 phase/increment convention as
     // bounded image fetch: quantize once at the clipped scanline start, then step.
     // This defines exact source-boundary ties without a floating coverage epsilon.
     const double sample_step_x = detail::map_sample_fixed(matrix[3] / determinant * art.source.w);
     const double sample_step_y = detail::map_sample_fixed(-matrix[1] / determinant * art.source.h);
     for(int y = begin_y; y < end_y; ++y) {
-      const double initial_x = begin_x + 0.5 - matrix[4], initial_y = y + 0.5 - matrix[5];
+      const double initial_x = begin_x + detail::map_half - matrix[4], initial_y = y + detail::map_half - matrix[5];
       double source_x = detail::map_sample_fixed((matrix[3] * initial_x - matrix[2] * initial_y) / determinant * art.source.w);
       double source_y = detail::map_sample_fixed((matrix[0] * initial_y - matrix[1] * initial_x) / determinant * art.source.h);
       for(int x = begin_x; x < end_x; ++x, source_x += sample_step_x, source_y += sample_step_y) {
@@ -136,15 +136,15 @@ namespace blit {
           sampled_x = detail::map_sample_index(source_x, art.source.w);
           sampled_y = detail::map_sample_index(source_y, art.source.h);
         } else {
-          const double dx = x + 0.5 - matrix[4], dy = y + 0.5 - matrix[5];
+          const double dx = x + detail::map_half - matrix[4], dy = y + detail::map_half - matrix[5];
           const double u = (matrix[3] * dx - matrix[2] * dy) / determinant;
           const double v = (matrix[0] * dy - matrix[1] * dx) / determinant;
           if(u < 0 || u >= 1 || v < 0 || v >= 1) continue;
           sampled_x = std::floor(u * art.source.w);
           sampled_y = std::floor(v * art.source.h);
         }
-        const Point sample(art.source.x + int(std::clamp(sampled_x, 0.0, double(art.source.w - 1))),
-                           art.source.y + int(std::clamp(sampled_y, 0.0, double(art.source.h - 1))));
+        const Point sample(art.source.x + int(std::clamp<double>(sampled_x, 0, art.source.w - 1)),
+                           art.source.y + int(std::clamp<double>(sampled_y, 0, art.source.h - 1)));
         if(writer) writer(writer_context, dest, {x, y}, art.surface->get_pixel(sample));
         else dest.bbf(art.surface, art.surface->offset(sample), &dest, dest.offset(x, y), 1, 1);
       }

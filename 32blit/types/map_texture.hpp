@@ -9,7 +9,7 @@ namespace blit {
       if(repeat) {
         index = std::fmod(index, count);
         if(index < 0) index += count;
-      } else index = std::clamp(index, 0.0, double(count - 1));
+      } else index = std::clamp<double>(index, 0, count - 1);
       return int(index);
     }
   }
@@ -49,13 +49,13 @@ namespace blit {
     // An unscaled texture uses an integer inverse translation. A transformed
     // nearest texture instead puts its device phase just before a fixed subpixel
     // boundary, then quantizes the inverse once per scanline (not per image copy).
-    constexpr double device_phase = 1.0 / detail::map_sample_scale;
-    const double source_step = translated ? detail::map_sample_scale : detail::map_sample_fixed(1.0 / scale);
+    constexpr double device_phase = double(1) / detail::map_sample_scale;
+    const double source_step = translated ? detail::map_sample_scale : detail::map_sample_fixed(double(1) / scale);
     const double start_x = translated ? (first_x + phase_x) * detail::map_sample_scale :
-      detail::map_sample_fixed(phase_x + (double(first_x) - destination.x + 0.5 - device_phase) / scale);
+      detail::map_sample_fixed(phase_x + (double(first_x) - destination.x + detail::map_half - device_phase) / scale);
     for(int y = first_y; y < end_y; ++y) {
       const double source_y = translated ? (y + phase_y) * detail::map_sample_scale :
-        detail::map_sample_fixed(phase_y + (double(y) - destination.y + 0.5 - device_phase) / scale);
+        detail::map_sample_fixed(phase_y + (double(y) - destination.y + detail::map_half - device_phase) / scale);
       const int sample_y = detail::map_sample_index(source_y, source_size.h, repeat_y);
       double source_x = start_x;
       for(int x = first_x; x < end_x; ++x, source_x += source_step)
