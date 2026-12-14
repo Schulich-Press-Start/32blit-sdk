@@ -17,6 +17,7 @@ on:
       - '32blit-config.cmake'
       - 'tools/check-3d-devices.sh'
       - 'tools/get-t113-toolchain.sh'
+      - 'tools/build-libdrm.sh'
       - '.github/workflows/three-d-devices.yml'
   pull_request:
     paths:
@@ -30,12 +31,13 @@ on:
       - '32blit-config.cmake'
       - 'tools/check-3d-devices.sh'
       - 'tools/get-t113-toolchain.sh'
+      - 'tools/build-libdrm.sh'
       - '.github/workflows/three-d-devices.yml'
 
 jobs:
   build:
     name: STM32 and T113
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
     - name: Checkout 32Blit SDK
       uses: actions/checkout@v7
@@ -47,6 +49,8 @@ jobs:
         python3 -m venv .venv
         .venv/bin/python -m pip install 32blit "bitstring<5"
         sh tools/get-t113-toolchain.sh
+        # The T113 port links libdrm, which the toolchain's sysroot lacks.
+        sh tools/build-libdrm.sh
 
     - uses: ammaraskar/gcc-problem-matcher@master
 

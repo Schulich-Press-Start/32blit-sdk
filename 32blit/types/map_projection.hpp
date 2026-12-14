@@ -8,6 +8,12 @@
 #include "tile_geometry.hpp"
 
 namespace blit {
+  namespace detail {
+    // 32blit builds make unsuffixed floating literals single precision, so double
+    // constants are built from integers to stay exact and warning-free.
+    constexpr double map_half = double(1) / 2;
+  }
+
   /// @brief Cell layout: square grid, diamond grid, staggered diamonds, hexagons, or a skewed grid.
   enum class MapProjectionKind : uint8_t { Orthogonal, Isometric, Staggered, Hexagonal, Oblique };
   /// @brief Axis along which staggered and hexagonal rows or columns are offset.
@@ -109,7 +115,7 @@ namespace blit {
       if(kind == MapProjectionKind::Hexagonal && (hex_side_length < 0 ||
          hex_side_length > (stagger_axis == MapStaggerAxis::X ? cell_width : cell_height))) return false;
       return kind != MapProjectionKind::Oblique ||
-             std::abs(double(cell_width) * cell_height - double(skew_x) * skew_y) >= 1e-6;
+             std::abs(double(cell_width) * cell_height - double(skew_x) * double(skew_y)) >= double(1) / 1000000;
     }
 
     /// @brief Test for a Staggered or Hexagonal layout.
@@ -119,7 +125,7 @@ namespace blit {
     /// @brief Distance in pixels between staggered rows or columns along the stagger axis.
     double step() const {
       return ((stagger_axis == MapStaggerAxis::X ? cell_width : cell_height) +
-              (kind == MapProjectionKind::Hexagonal ? hex_side_length : 0)) * 0.5;
+              (kind == MapProjectionKind::Hexagonal ? hex_side_length : 0)) * detail::map_half;
     }
 
     /// Isometric: top diamond vertex. Staggered/hexagonal: cell bounding-box origin.
@@ -127,20 +133,20 @@ namespace blit {
     MapProjectionPoint cell_to_world_precise(double x, double y) const {
       double px, py;
       if(kind == MapProjectionKind::Isometric) {
-        px = (x - y) * cell_width * 0.5;
-        py = (x + y) * cell_height * 0.5;
+        px = (x - y) * cell_width * detail::map_half;
+        py = (x + y) * cell_height * detail::map_half;
       } else if(staggered()) {
         const double ix = std::floor(x), iy = std::floor(y);
         if(stagger_axis == MapStaggerAxis::X) {
           px = ix * step() + (x - ix) * cell_width;
-          py = y * cell_height + (shifted(integer(ix)) ? cell_height * 0.5 : 0);
+          py = y * cell_height + (shifted(integer(ix)) ? cell_height * detail::map_half : 0);
         } else {
-          px = x * cell_width + (shifted(integer(iy)) ? cell_width * 0.5 : 0);
+          px = x * cell_width + (shifted(integer(iy)) ? cell_width * detail::map_half : 0);
           py = iy * step() + (y - iy) * cell_height;
         }
       } else {
-        px = x * cell_width + (kind == MapProjectionKind::Oblique ? y * skew_x : 0);
-        py = y * cell_height + (kind == MapProjectionKind::Oblique ? x * skew_y : 0);
+        px = x * cell_width + (kind == MapProjectionKind::Oblique ? y * double(skew_x) : 0);
+        py = y * cell_height + (kind == MapProjectionKind::Oblique ? x * double(skew_y) : 0);
       }
       return {px + origin.x, py + origin.y};
     }
@@ -157,8 +163,8 @@ namespace blit {
       if(kind == MapProjectionKind::Isometric)
         return {x / cell_width + y / cell_height, y / cell_height - x / cell_width};
       if(kind == MapProjectionKind::Oblique) {
-        const double det = double(cell_width) * cell_height - double(skew_x) * skew_y;
-        return {(x * cell_height - y * skew_x) / det, (y * cell_width - x * skew_y) / det};
+        const double det = double(cell_width) * cell_height - double(skew_x) * double(skew_y);
+        return {(x * cell_height - y * double(skew_x)) / det, (y * cell_width - x * double(skew_y)) / det};
       }
       if(staggered()) {
         const auto cell = pick(px, py);
@@ -176,9 +182,9 @@ namespace blit {
 
     /// @brief World pixel centre of a cell, in double precision.
     MapProjectionPoint cell_center_precise(Point cell) const {
-      if(!staggered()) return cell_to_world_precise(double(cell.x) + 0.5, double(cell.y) + 0.5);
+      if(!staggered()) return cell_to_world_precise(double(cell.x) + detail::map_half, double(cell.y) + detail::map_half);
       const auto p = cell_to_world_precise(cell.x, cell.y);
-      return {p.x + cell_width * 0.5, p.y + cell_height * 0.5};
+      return {p.x + cell_width * detail::map_half, p.y + cell_height * detail::map_half};
     }
 
     /// @brief World pixel centre of a cell.
@@ -202,14 +208,14 @@ namespace blit {
       const double w = cell_width, h = cell_height;
       if(stagger_axis == MapStaggerAxis::X) {
         const double side = kind == MapProjectionKind::Hexagonal ? hex_side_length : 0;
-        const double cut = (w - side) * 0.5;
-        vertices = {MapProjectionPoint{p.x + cut, p.y}, {p.x + w - cut, p.y}, {p.x + w, p.y + h * 0.5},
-                    {p.x + w - cut, p.y + h}, {p.x + cut, p.y + h}, {p.x, p.y + h * 0.5}};
+        const double cut = (w - side) * detail::map_half;
+        vertices = {MapProjectionPoint{p.x + cut, p.y}, {p.x + w - cut, p.y}, {p.x + w, p.y + h * detail::map_half},
+                    {p.x + w - cut, p.y + h}, {p.x + cut, p.y + h}, {p.x, p.y + h * detail::map_half}};
       } else {
         const double side = kind == MapProjectionKind::Hexagonal ? hex_side_length : 0;
-        const double cut = (h - side) * 0.5;
-        vertices = {MapProjectionPoint{p.x + w * 0.5, p.y}, {p.x + w, p.y + cut}, {p.x + w, p.y + h - cut},
-                    {p.x + w * 0.5, p.y + h}, {p.x, p.y + h - cut}, {p.x, p.y + cut}};
+        const double cut = (h - side) * detail::map_half;
+        vertices = {MapProjectionPoint{p.x + w * detail::map_half, p.y}, {p.x + w, p.y + cut}, {p.x + w, p.y + h - cut},
+                    {p.x + w * detail::map_half, p.y + h}, {p.x, p.y + h - cut}, {p.x, p.y + cut}};
       }
       return 6;
     }
@@ -245,8 +251,8 @@ namespace blit {
         for(unsigned i = 0; i < count; ++i) {
           const auto &a = vertices[i], &b = vertices[(i + 1) % count];
           const double cross = (b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x);
-          positive |= cross > 1e-7;
-          negative |= cross < -1e-7;
+          positive |= cross > double(1) / 10000000;
+          negative |= cross < -double(1) / 10000000;
         }
         if(!(positive && negative)) return cell;
       }
@@ -293,10 +299,10 @@ namespace blit {
     /// @param anchor_offset Shift subtracted from the viewport before conversion.
     MapCellBounds visible_cells(MapProjectionRect viewport, MapProjectionPoint art_overhang = {}, MapProjectionPoint anchor_offset = {}) const {
       if(viewport.empty()) return {};
-      const double left = double(viewport.x) - std::max(0.0, art_overhang.x) - anchor_offset.x;
-      const double right = double(viewport.x) + viewport.w + std::max(0.0, art_overhang.x) - anchor_offset.x;
-      const double top = double(viewport.y) - std::max(0.0, art_overhang.y) - anchor_offset.y;
-      const double bottom = double(viewport.y) + viewport.h + std::max(0.0, art_overhang.y) - anchor_offset.y;
+      const double left = double(viewport.x) - std::max<double>(0, art_overhang.x) - anchor_offset.x;
+      const double right = double(viewport.x) + viewport.w + std::max<double>(0, art_overhang.x) - anchor_offset.x;
+      const double top = double(viewport.y) - std::max<double>(0, art_overhang.y) - anchor_offset.y;
+      const double bottom = double(viewport.y) + viewport.h + std::max<double>(0, art_overhang.y) - anchor_offset.y;
       double x0 = (std::numeric_limits<double>::max)(), y0 = x0, x1 = -x0, y1 = -x0;
       for(double y : {top, bottom}) for(double x : {left, right}) {
         MapProjectionPoint p;
