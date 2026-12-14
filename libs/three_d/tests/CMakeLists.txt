@@ -28,8 +28,12 @@ add_executable(blit_renderer_bench EXCLUDE_FROM_ALL renderer_bench.cpp surface_a
 target_link_libraries(blit_renderer_bench PRIVATE Blit3D BlitEngine)
 set_target_properties(blit_renderer_bench PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+# libs/three_d computes the render size in its own directory scope, which a build that adds this
+# directory itself (tools/three-d-checks) does not inherit, so derive it from the cache settings.
+math(EXPR blit3d_bench_width "${BLIT3D_WIDTH} + 2 * ${BLIT3D_GUARD_BAND}")
+math(EXPR blit3d_bench_height "${BLIT3D_HEIGHT} + 3 * ${BLIT3D_GUARD_BAND} / 2")
 target_compile_definitions(blit_renderer_bench PRIVATE
-    BLIT3D_BENCH_WIDTH=${blit3d_render_width} BLIT3D_BENCH_HEIGHT=${blit3d_render_height}
+    BLIT3D_BENCH_WIDTH=${blit3d_bench_width} BLIT3D_BENCH_HEIGHT=${blit3d_bench_height}
     BLIT3D_BENCH_BANDS=${BLIT3D_BANDS} BLIT3D_BENCH_LANES=${BLIT3D_RENDER_THREADS}
     BLIT3D_BENCH_WORKER_CPU=${BLIT3D_RENDER_WORKER_CPU}
     BLIT3D_BENCH_COMPILER_ID="${CMAKE_CXX_COMPILER_ID}"
