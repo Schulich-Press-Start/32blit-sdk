@@ -90,7 +90,7 @@
       <PreprocessorDefinitions>WIN32;_DEBUG;_LIB;WIN32;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
-      <AdditionalIncludeDirectories>..\sdl\include;..\..\32blit</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\sdl\include;..\..\32blit;..\..\libs\world</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
     <Link>
@@ -117,7 +117,7 @@
       <ConformanceMode>true</ConformanceMode>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
       <LanguageStandard>stdcpp17</LanguageStandard>
-      <AdditionalIncludeDirectories>..\sdl\include;..\..\32blit</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\sdl\include;..\..\32blit;..\..\libs\world</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -147,7 +147,7 @@
       <ConformanceMode>true</ConformanceMode>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
       <LanguageStandard>stdcpp17</LanguageStandard>
-      <AdditionalIncludeDirectories>..\sdl\include;..\..\32blit</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\sdl\include;..\..\32blit;..\..\libs\world</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -179,7 +179,7 @@
       <ConformanceMode>true</ConformanceMode>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
       <LanguageStandard>stdcpp17</LanguageStandard>
-      <AdditionalIncludeDirectories>..\sdl\include;..\..\32blit</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\sdl\include;..\..\32blit;..\..\libs\world</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -214,11 +214,13 @@
     <ClCompile Include="..\..\32blit-sdl\DefaultMetadata.cpp" />
     <ClCompile Include="..\..\32blit-sdl\File.cpp" />
     <ClCompile Include="..\..\32blit-sdl\Input.cpp" />
+    <ClCompile Include="..\..\32blit-sdl\InputBindings.cpp" />
     <ClCompile Include="..\..\32blit-sdl\JPEG.cpp" />
     <ClCompile Include="..\..\32blit-sdl\Main.cpp" />
     <ClCompile Include="..\..\32blit-sdl\Multiplayer.cpp" />
     <ClCompile Include="..\..\32blit-sdl\Renderer.cpp" />
     <ClCompile Include="..\..\32blit-sdl\System.cpp" />
+    <ClCompile Include="..\..\libs\world\input_names_sdl.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

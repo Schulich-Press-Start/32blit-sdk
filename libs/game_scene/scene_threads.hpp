@@ -1,5 +1,6 @@
 #pragma once
-// Private to BlitScene3D. BLIT_SCENE_THREADS is set by Scene3D.cmake where the platform has threads;
+// Private to BlitScene3D. BLIT_SCENE_THREADS is set by Scene3D.cmake where the platform has threads
+// and the standard library provides std::mutex and std::thread (MinGW win32 thread model does not);
 // without it the mutex is empty and Reprojection3D stays Off.
 
 #if defined(BLIT_SCENE_THREADS) && BLIT_SCENE_THREADS
