@@ -58,6 +58,17 @@ TEST(NativeMap, RejectsIncompleteOrUnsupportedAssets) {
   EXPECT_FALSE(blit::load_tiled_map(invalid.data(), invalid.size()));
 }
 
+TEST(NativeMap, AddLayerAcceptsEightBitTilesLikeUpstreamExamples) {
+  blit::Map map(blit::Rect(0, 0, 2, 1));
+  const std::vector<uint8_t> tiles{3, 255};
+  map.add_layer("ground", tiles);
+  const auto &layer = map.layers.at("ground");
+  EXPECT_EQ(layer.tiles, (std::vector<blit::TileRef>{3, 255}));
+  EXPECT_EQ(layer.transforms.size(), 2u);
+  EXPECT_EQ(layer.tile_at(blit::Point(1, 0)), 255u);
+  EXPECT_EQ(map.layer_order, (std::vector<std::string>{"ground"}));
+}
+
 TEST(TileGeometry, CountsWholeCellsInAnyNumberOfColumns) {
   EXPECT_EQ(blit::atlas_tile_count(45, 30, 15), 6);
   EXPECT_EQ(blit::atlas_tile_count(255, 1, 1), 255);
