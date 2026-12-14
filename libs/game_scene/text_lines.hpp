@@ -9,6 +9,11 @@ namespace sdk::detail {
     return code < ' ' ? 0 : code - ' ';
   }
 
+  // Advance of one glyph as screen.text measures it: fixed-width fonts have no per-glyph table.
+  inline int glyph_advance(const blit::Font &font, unsigned char c) {
+    return font.char_w_variable ? font.char_w_variable[glyph_index(c)] : font.char_w;
+  }
+
   inline bool wrap_space(char c) { return c == ' ' || c == '\t'; }
 
   // Emits slices of the original text, including empty authored lines. Reject a
@@ -23,7 +28,7 @@ namespace sdk::detail {
         std::size_t end = 0, word_break = std::string_view::npos;
         for(; end < line.size(); ++end) {
           if(end && wrap_space(line[end]) && !wrap_space(line[end - 1])) word_break = end;
-          const int advance = font.char_w_variable[glyph_index(line[end])];
+          const int advance = glyph_advance(font, line[end]);
           if(advance > remaining) break;
           remaining -= advance;
         }

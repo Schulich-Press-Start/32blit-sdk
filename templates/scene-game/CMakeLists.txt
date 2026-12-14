@@ -20,6 +20,6 @@ if(NOT CMAKE_CROSSCOMPILING)
         list(APPEND registry_sources "${32BLIT_DIR}/libs/world/three_d_components.cpp"
             "${32BLIT_DIR}/libs/world/physics_3d_components.cpp")
     endif()
-    blit_component_metadata(scene_game_registry "${CMAKE_CURRENT_BINARY_DIR}/registry.json" ${registry_sources})
+    blit_component_metadata(scene_game_registry "${CMAKE_CURRENT_SOURCE_DIR}/registry.json" ${registry_sources})
     add_dependencies(game scene_game_registry)
 endif()
