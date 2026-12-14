@@ -231,6 +231,8 @@ namespace blit {
     /// @param name Layer key and name.
     /// @param tiles Row-major refs, one per cell of bounds.
     void add_layer(std::string name, std::vector<TileRef> tiles);
+    /// @brief Same as the TileRef overload for 8-bit tile indices; converts once, when called.
+    void add_layer(std::string name, const std::vector<uint8_t> &tiles);
     /// @brief Row-major index of a cell inside bounds.
     /// @return -1 outside bounds.
     int32_t tile_index(Point cell) const;
