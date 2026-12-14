@@ -26,7 +26,11 @@ add_library(BlitWorld STATIC
 )
 
 target_include_directories(BlitWorld PUBLIC ${CMAKE_CURRENT_LIST_DIR})
-target_compile_features(BlitWorld PUBLIC cxx_std_17)
+# The Pico and STM32 toolchains force their compilers, so newer CMake has no feature table for them
+# and rejects cxx_std_17; those builds get C++17 from CMAKE_CXX_STANDARD in 32blit-config.cmake.
+if(CMAKE_CXX_COMPILE_FEATURES)
+	target_compile_features(BlitWorld PUBLIC cxx_std_17)
+endif()
 
 # No /Zc:preprocessor here on purpose. SDK_COMPONENT's SDK_EXPAND indirection
 # makes it expand identically under MSVC's traditional and conformant
