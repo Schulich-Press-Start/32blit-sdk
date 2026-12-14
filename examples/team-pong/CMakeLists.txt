@@ -12,6 +12,6 @@ blit_scene_game(team_pong SOURCES pong.cpp paddle.cpp)
 
 # Registry JSON is for the host editor; the target already links the component.
 if(NOT CMAKE_CROSSCOMPILING)
-    blit_component_metadata(team_pong_registry registry.json paddle.cpp)
+    blit_component_metadata(team_pong_registry "${CMAKE_CURRENT_SOURCE_DIR}/registry.json" paddle.cpp)
     add_dependencies(team_pong team_pong_registry)
 endif()

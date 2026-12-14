@@ -29,7 +29,7 @@ namespace sdk::ui {
     detail::wrap_text_lines(widget.text, width, font, true, [&](std::string_view line) {
       if(lines++) result.text.push_back('\n');
       result.text.append(line);
-      if(line.size() == 1 && font.char_w_variable[detail::glyph_index(line.front())] > width)
+      if(line.size() == 1 && detail::glyph_advance(font, line.front()) > width)
         result.overflows = true;
     });
     const auto block_height = static_cast<int64_t>(lines) * line_height;
