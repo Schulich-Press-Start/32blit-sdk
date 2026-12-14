@@ -184,7 +184,7 @@ void Input::handle_controller_button(SDL_JoystickID instance_id, int button, boo
   static_assert(SDL_CONTROLLER_BUTTON_MAX <= 32, "Action input pad mask must hold all SDL controller buttons");
   const int blit_button = find_button(button);
 
-  std::lock_guard<std::mutex> lock(controllers_mutex);
+  std::lock_guard<ControllerMutex> lock(controllers_mutex);
   const auto controller = find_controller(instance_id);
   if (controller != game_controllers.end() && button >= 0 && button < SDL_CONTROLLER_BUTTON_MAX) {
     const uint32_t bit = uint32_t{1} << button;
@@ -244,7 +244,7 @@ void Input::handle_controller_added(int joystick_index) {
   }
 
   const auto instance_id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(handle));
-  std::lock_guard<std::mutex> lock(controllers_mutex);
+  std::lock_guard<ControllerMutex> lock(controllers_mutex);
   if (instance_id < 0 || find_controller(instance_id) != game_controllers.end()) {
     // SDL can also enqueue an add event for a controller opened at startup.
     SDL_GameControllerClose(handle);
@@ -263,7 +263,7 @@ void Input::handle_controller_added(int joystick_index) {
 }
 
 void Input::handle_controller_removed(SDL_JoystickID instance_id) {
-  std::lock_guard<std::mutex> lock(controllers_mutex);
+  std::lock_guard<ControllerMutex> lock(controllers_mutex);
   const auto controller = find_controller(instance_id);
   if (controller == game_controllers.end()) {
     return;
@@ -278,7 +278,7 @@ void Input::handle_controller_removed(SDL_JoystickID instance_id) {
 void Input::rumble_controllers(const float& volume) {
   if (volume > 0) {
     const auto frequency = volume * 0xFFFF;
-    std::lock_guard<std::mutex> lock(controllers_mutex);
+    std::lock_guard<ControllerMutex> lock(controllers_mutex);
     for (const auto &controller : game_controllers) {
       if (controller.can_rumble) {
         SDL_GameControllerRumble(controller.handle, frequency, frequency, 50);

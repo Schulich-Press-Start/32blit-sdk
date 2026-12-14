@@ -56,8 +56,22 @@ private:
       uint32_t held_buttons = 0;
     };
 
+    // std::mutex is missing from the MinGW win32 thread model, so SDL's own mutex guards the controllers.
+    class ControllerMutex {
+     public:
+      ControllerMutex() : handle(SDL_CreateMutex()) {}
+      ~ControllerMutex() { SDL_DestroyMutex(handle); }
+      ControllerMutex(const ControllerMutex &) = delete;
+      ControllerMutex &operator=(const ControllerMutex &) = delete;
+      void lock() { SDL_LockMutex(handle); }
+      void unlock() { SDL_UnlockMutex(handle); }
+
+     private:
+      SDL_mutex *handle;
+    };
+
     // Hotplug runs on the event thread, but rumble runs on the game thread.
-    std::mutex controllers_mutex;
+    ControllerMutex controllers_mutex;
     std::vector<GameController> game_controllers;
 
     void _virtual_analog(int, int, int, int);

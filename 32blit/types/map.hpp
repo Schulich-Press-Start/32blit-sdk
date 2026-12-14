@@ -5,6 +5,7 @@
 #include <memory>
 #include <string_view>
 #include <string>
+#include <type_traits>
 #include <map>
 #include <vector>
 #include <functional>
@@ -231,8 +232,12 @@ namespace blit {
     /// @param name Layer key and name.
     /// @param tiles Row-major refs, one per cell of bounds.
     void add_layer(std::string name, std::vector<TileRef> tiles);
-    /// @brief Same as the TileRef overload for 8-bit tile indices; converts once, when called.
-    void add_layer(std::string name, const std::vector<uint8_t> &tiles);
+    /// @brief Same as the TileRef overload for a `std::vector<uint8_t>` of 8-bit tile indices; converts once, when called.
+    /// A template, so that a braced list such as `{1, 2}` still selects the TileRef overload instead of being ambiguous.
+    template<typename Tiles, typename = std::enable_if_t<std::is_same_v<Tiles, std::vector<uint8_t>>>>
+    void add_layer(std::string name, const Tiles &tiles) {
+      add_layer(std::move(name), std::vector<TileRef>(tiles.begin(), tiles.end()));
+    }
     /// @brief Row-major index of a cell inside bounds.
     /// @return -1 outside bounds.
     int32_t tile_index(Point cell) const;

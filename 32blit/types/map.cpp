@@ -402,10 +402,6 @@ namespace blit {
     layer.prepare_draw_order();
   }
 
-  void Map::add_layer(std::string name, const std::vector<uint8_t> &tiles) {
-    add_layer(std::move(name), std::vector<TileRef>(tiles.begin(), tiles.end()));
-  }
-
   Map::Map(Rect bounds) : bounds(bounds) {
     if(valid_rect(bounds, true) && area(bounds) <= MapCodecLimits::max_cells) flags.resize(size_t(area(bounds)));
   }

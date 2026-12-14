@@ -69,6 +69,12 @@ TEST(NativeMap, AddLayerAcceptsEightBitTilesLikeUpstreamExamples) {
   EXPECT_EQ(map.layer_order, (std::vector<std::string>{"ground"}));
 }
 
+TEST(NativeMap, AddLayerAcceptsBracedTileLists) {
+  blit::Map map(blit::Rect(0, 0, 2, 1));
+  map.add_layer("braced", {1, 2});
+  EXPECT_EQ(map.layers.at("braced").tiles, (std::vector<blit::TileRef>{1, 2}));
+}
+
 TEST(TileGeometry, CountsWholeCellsInAnyNumberOfColumns) {
   EXPECT_EQ(blit::atlas_tile_count(45, 30, 15), 6);
   EXPECT_EQ(blit::atlas_tile_count(255, 1, 1), 255);
