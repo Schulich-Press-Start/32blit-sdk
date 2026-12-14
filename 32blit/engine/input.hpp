@@ -66,7 +66,7 @@ namespace blit {
   /// HALs without a pointer leave this state inactive.
   struct PointerState {
     /// @brief Framebuffer pixel under the pointer; meaningful only while active.
-    Vec2 position{};
+    Vec2 position = Vec2(0.0f, 0.0f);
     /// @brief The pointer is over the framebuffer and the window has focus.
     bool active = false;
     /// @brief The primary button is held.
