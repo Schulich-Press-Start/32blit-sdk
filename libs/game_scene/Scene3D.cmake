@@ -1,5 +1,32 @@
 include("${CMAKE_CURRENT_LIST_DIR}/ProjectAssets.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/UiScreen.cmake")
+include(CheckCXXSourceCompiles)
+# Native threads are not enough: the MinGW win32 thread model has no std::mutex or std::thread, so
+# check that the compiler's standard library provides them. Cached as BLIT_SCENE_STD_THREADS.
+function(blit_scene_check_std_threads)
+    if(DEFINED CACHE{BLIT_SCENE_STD_THREADS})
+        return()
+    endif()
+    set(CMAKE_REQUIRED_LIBRARIES Threads::Threads)
+    set(CMAKE_REQUIRED_FLAGS "${CMAKE_CXX17_STANDARD_COMPILE_OPTION}")
+    check_cxx_source_compiles("
+        #include <condition_variable>
+        #include <mutex>
+        #include <thread>
+        int main() {
+            std::mutex m;
+            std::condition_variable cv;
+            std::lock_guard<std::mutex> lock(m);
+            std::thread t([] {});
+            t.join();
+            return 0;
+        }" BLIT_SCENE_STD_THREADS)
+    if(NOT BLIT_SCENE_STD_THREADS)
+        message(WARNING "Scene3D: this toolchain has no std::mutex/std::thread (e.g. MinGW win32 thread model); "
+            "building single-threaded, Reprojection3D stays Off. Use a posix thread model compiler to enable it.")
+    endif()
+endfunction()
+
 # The scene layer over one Blit3D build; it inherits that build's render size and namespace.
 function(blit_scene_3d_library target blit3d)
     add_library(${target} STATIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/scene_3d.cpp"
@@ -16,6 +43,9 @@ function(blit_scene_3d_library target blit3d)
         find_package(Threads)
     endif()
     if(Threads_FOUND)
+        blit_scene_check_std_threads()
+    endif()
+    if(Threads_FOUND AND BLIT_SCENE_STD_THREADS)
         target_link_libraries(${target} PUBLIC Threads::Threads)
         target_compile_definitions(${target} PRIVATE BLIT_SCENE_THREADS=1)
     endif()

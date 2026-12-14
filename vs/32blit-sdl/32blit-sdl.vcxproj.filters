@@ -38,6 +38,12 @@
     <ClCompile Include="..\..\32blit-sdl\Input.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\32blit-sdl\InputBindings.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\libs\world\input_names_sdl.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\32blit-sdl\Main.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
