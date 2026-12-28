@@ -38,6 +38,16 @@ cmake --build build-mingw --target game --parallel 4
 ./build-mingw/Debug/game.exe
 ```
 
+## Option C: Visual Studio Code
+
+Use this if you want to edit `game.cpp` in VS Code with autocomplete while you build.
+
+1. Install VS Code with the [C/C++ extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode.cpptools) and the [CMake Tools extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode.cmake-tools). A compiler from Option A or B must also be installed.
+2. Use **File > Open Folder** and open your game project itself (for example `My Game`), **not** the kit root and not `Examples`. Each example ships the same `.vscode` settings and presets, so you can open one directly to read its code.
+3. `Ctrl+Shift+P` → **CMake: Select Configure Preset** → `windows` (MSVC) or `windows-mingw` (MSYS2). If that command is missing, you opened the wrong folder.
+4. `Ctrl+Shift+P` → **CMake: Configure**, then wait for "Generating done". The first configure downloads small header-only libraries; if it fails, IntelliSense stays broken until it succeeds.
+5. `F7` builds, and the launch button (or `Ctrl+F5`) runs `game.exe`. If SDK includes like `nlohmann/json_fwd.hpp` still show red squiggles, run **C/C++: Change Configuration Provider…** → **CMake Tools**, then reload the window.
+
 ## Check your standalone game
 
 **Check:** The built game shows the same art and animation as **Preview Viewport**. After the first configure, repeat just your compiler's **build and run** lines after a source change. Rebuild after an art edit to update the standalone data. Close the executable first on Windows. Do not reuse one compiler's build directory for the other.

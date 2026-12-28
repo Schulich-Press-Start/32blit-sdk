@@ -3,7 +3,8 @@ project(pong_starter LANGUAGES C CXX)
 
 find_package(32BLIT CONFIG REQUIRED PATHS
     "${CMAKE_CURRENT_SOURCE_DIR}/../32blit-sdk"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+    "${CMAKE_CURRENT_SOURCE_DIR}/../.."
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../32blit-sdk")
 blit_executable(pong_starter pong.cpp)
 set_target_properties(pong_starter PROPERTIES
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

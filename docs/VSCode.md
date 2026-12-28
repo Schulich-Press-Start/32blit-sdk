@@ -23,10 +23,14 @@ You'll need to install:
  - The [C/C++ extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode.cpptools)
  - The [CMake Tools extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode.cmake-tools)
 
-Then open the cloned repository with "Open folder...".
+For game code, open one example project with "Open Folder...", for example `examples/garden-walk`. Each example ships a `.vscode/settings.json` and a `CMakePresets.json`, so CMake Tools offers **CMake: Select Configure Preset** (`windows`, `windows-mingw` or `linux`). Opening a parent folder such as `examples/` instead of the example itself leaves CMake Tools without presets; it falls back to "Select a Kit", never configures, and third-party headers such as `nlohmann/json_fwd.hpp` stay unresolved in the editor even though the game itself would build from the command line.
+
+Opening the repository root is for SDK development; the same Configure Preset steps apply there.
 
 ## Initial setup for local builds
-You should get a notification asking if you want to configure the project. Click "Yes" and select "[Unspecified]" from the "Select a Kit" dropdown for a local build with the default compiler.
+Run **CMake: Select Configure Preset** and pick your preset (`windows` for Visual Studio, `windows-mingw` for MSYS2, `linux` for Linux desktop), then run **CMake: Configure** and wait for "Generating done". In the repository root you can instead select "[Unspecified]" from the "Select a Kit" dropdown for a local build with the default compiler.
+
+The first configure downloads header-only dependencies (nlohmann/json, stb) into `<build-dir>/_deps`. If your network blocks GitHub codeload downloads, configure fails there and IntelliSense for SDK headers stays broken until it succeeds.
 
 You should now be able to build by pressing the "⚙ Build:" button, or `F7`. You can also run an example by pressing `Shift` + `F5` and debug by pressing the "Debug" button or `Ctrl` + `F5`.
 

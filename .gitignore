@@ -339,9 +339,11 @@ lib32blit.a
 
 build.*/
 build/
+# Example projects ship .vscode/settings.json for VS Code; STM32's stays ignored.
+!.vscode/
+!examples/*/.vscode/
 
 # STM32 CubeMX Project Output (should be manually synced to 32blit-stm32 tree)
-.vscode/
 32blit-stm32/hardware/.mxproject
 32blit-stm32/hardware/Drivers/
 32blit-stm32/hardware/Inc/

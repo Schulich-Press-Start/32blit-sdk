@@ -23,6 +23,16 @@ When launching a foreground binary or test harness on Miyoo / Onion OS:
 6. **New launcher apps:** `MainUI` lists a new `/mnt/SDCARD/App/<name>` folder only after it restarts. `launch.sh` must have LF line endings; a CRLF shebang fails with `not found`. To run an App the way the menu does, write its command to `/tmp/cmd_to_run.sh` and SIGKILL `MainUI`; `runtime.sh` runs the command and restarts the menu afterwards. After SIGTERM, `MainUI` sometimes discarded the command.
 7. **Scripted input:** there is no `/dev/uinput`. `EV_KEY` events written to `/dev/input/event0` reach the game, but `gpio_keys_polled` reports the real (released) key at its next poll, about 17 ms later. A single injected press can fall between two game polls and be missed, a burst of presses can count more than once, and a hold such as the 1 s HOME exit cannot be produced. Check the game's log after each injected press, and send SIGTERM to end the game; the SDK port shuts down through the same path.
 
+### 2a. Stock firmware (no Onion OS) launcher contract
+
+A data-only card (root holds `miyoo354/`, `Emu/`, `Roms/`, `App/` and **no** `.tmp_update/`) boots stock firmware from NAND. Stock games still run: the static musl binary is the same, only the launcher differs.
+
+- **The contract is `App/<name>/config.json`**, read by stock `MainUI` itself: keys `label`, `icon`, `iconsel`, `launch`, `description`. It runs the `launch` script directly. There is **no** `.emu` shim and no `games_list` key needed; the entry appears under the menu's **App** page (`en.lang` key 107), not Games.
+- **Same folder layout works on both firmwares.** Onion and stock read the identical `App/<name>/config.json`, so one entry serves both. Onion-only extras must be guarded: the Minecraft port's scripts already test `-x /mnt/SDCARD/.tmp_update/bin/prompt` and fall back to `echo`, so they need no patch.
+- **Stock gives no SSH, telnet, FTP or web file server** (those are Onion Tweaks). For logs on a stock card, read `App/<name>/session/launch.log` off the card in the PC, or keep Onion on the dev card.
+- **Stock's own menu services still hold the audio device** (`miyoo354/app/audioserver`) and the input reader (`keymon`). Handoff is the same as section 2 items 3 and 4: capture `audioserver`'s exe path and its level argument from `/proc/<pid>/cmdline`, SIGTERM it, wait for `pcm0p/sub0/status` to clear `owner_pid`, and restart it on exit.
+- **`mi_gfx_helper` ships beside the game.** The MI GFX presenter needs a native glibc (not musl) binary linking the vendor `libmi_gfx`; the device's `/config/lib` and `/customer/lib` carry those vendor libs on both firmwares, so the staged helper runs unmodified on stock. Set `SPS_MI_GFX_HELPER` to that per-app copy.
+
 ## 3. Hardware & OS Nuances Checklist
 
 - **BusyBox gotchas:**
