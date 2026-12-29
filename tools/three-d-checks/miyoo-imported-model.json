@@ -648,32 +648,13 @@
   "c5ec0e50961100c0": 3.31
  },
  "parity": {
-  "matrix": "17 configurations x ARM NEON / ARM scalar (-DBLIT3D_SCALAR_SPANS) / x86-64, all built at BLIT3D_WIDTH=320 BLIT3D_HEIGHT=240, bands 4, lanes 2: 6 procedural, 7 imported-model (pavilion textured, Flat, untextured, static and moving at 64 and 512 copies; floor.mesh.json at 64 and 1 copies with UVs outside 0..1) and 4 --unlit runs",
-  "mesh_configurations": [
-   "pavilion 64 copies Gouraud textured",
-   "pavilion 64 copies Flat",
-   "pavilion 64 copies untextured",
-   "pavilion 512 copies Gouraud static",
-   "pavilion 512 copies Gouraud moving",
-   "floor.mesh.json 64 copies (UVs u 0..8, v -7..1)",
-   "floor.mesh.json 1 copy"
-  ],
-  "result": "byte-identical checksums in every configuration",
-  "device_cross_check": "every device checksum in samples reproduced bit-for-bit under qemu-arm -cpu cortex-a7",
+  "matrix": "Every option combination measured here was built and checksummed three ways at BLIT3D_WIDTH=320 BLIT3D_HEIGHT=240, bands 4, lanes 2: ARM NEON span kernels, ARM scalar (-DBLIT3D_SCALAR_SPANS), and x86-64. Axes covered: procedural and --mesh fixtures; Unlit / Flat / Gouraud; textured and untextured; double-sided and single-sided; Nearest and PixelArt; point lights 0 and 4; vertex colours (procedural only). Floor and pavilion descriptors, and static and moving camera.",
+  "result": "byte-identical checksums across all three paths for every configuration compared",
+  "device_cross_check": "every device checksum reproduced bit-for-bit under qemu-arm -cpu cortex-a7 at the same --frames",
   "note": "x86 must be configured at the same BLIT3D_WIDTH/HEIGHT as the ARM build; a 160x120 host build differs by render size, not by pixel path",
-  "unlit_configurations": [
-   "pavilion 64 copies",
-   "pavilion 512 copies",
-   "procedural 512 cubes",
-   "procedural 512 cubes with vertex colours"
-  ],
-  "procedural_configurations": [
-   "64 cubes Gouraud",
-   "512 cubes Gouraud moving",
-   "64 cubes untextured",
-   "64 cubes Flat",
-   "1 cube with 4 lights",
-   "64 cubes with vertex colours"
+  "caveats": [
+   "x86 must be configured at the same BLIT3D_WIDTH/HEIGHT as the ARM build; a 160x120 host build differs by render size, not by pixel path",
+   "checksums depend on --frames because the moving-camera run ends at a different camera position; compare captures only at identical frame counts"
   ]
  },
  "load_limits": {
