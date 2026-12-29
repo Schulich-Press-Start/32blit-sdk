@@ -1,0 +1,342 @@
+{
+ "record_format": 1,
+ "experiment": "miyoo-1ghz-imported-model-render-capacity",
+ "question": "Do real imported .mesh.json assets change the raster cost picture that the procedural cube fixture gave, and do the Phase 1b (flat/baked colour) and forward-light decisions still hold for them?",
+ "scope": "offscreen-render-capacity-not-displayed-fps",
+ "device": "Miyoo Mini Plus, dual Cortex-A7",
+ "clock_khz_requested": 1000000,
+ "clock_khz_observed": 1000000,
+ "governor_during_runs": "performance",
+ "governor_restored": "ondemand",
+ "configured_min_khz_restored": 400000,
+ "configured_max_khz_restored": 1200000,
+ "thermal_sensor": "not exposed at standard sysfs path on this firmware",
+ "compiler": {
+  "id": "GNU",
+  "version": "15.3.0",
+  "toolchain": "t113.toolchain armv7-eabihf",
+  "build_type": "Release",
+  "fp_contract": "off"
+ },
+ "contract": {
+  "render_size": [
+   320,
+   240
+  ],
+  "bands": 4,
+  "lanes": 2,
+  "worker_cpu": 1,
+  "guard_band": 0,
+  "texture_mapping": "Perspective",
+  "filter": "Nearest",
+  "double_sided": true,
+  "presenter": "none (offscreen render only)",
+  "audio": "none"
+ },
+ "fixture": {
+  "loader": "sdk::ProjectAssets::mesh3d() through the real asset path, not a reimplementation",
+  "project": "examples/three-d-workshop",
+  "mesh": "assets/mesh/pavilion.mesh.json",
+  "vertices": 84,
+  "primitives": 5,
+  "triangles_per_copy": 40,
+  "materials": 4,
+  "texture": "assets/obj/i62078cb49dd142a7/t0.png (8x8, shared by two primitives, uploaded once)",
+  "fit": "model AABB centre to the cell origin, longest axis to 1.6 world units, so one copy occupies the footprint one cube does",
+  "placement": "one instance per primitive per copy; one mesh per primitive shared by all copies",
+  "secondary_mesh": "assets/mesh/floor.mesh.json (4 vertices, 1 primitive, UVs u 0..8 / v -7..1, exercises wrapping)",
+  "device_payload": "blit-project.json + 2 mesh descriptors + 4 material descriptors + 1 texture (7 files) streamed to /mnt/SDCARD/sps-test/workshop"
+ },
+ "command_template": "blit_renderer_bench --mesh <project-root> assets/mesh/pavilion.mesh.json [--cubes 1|64|512] --frames <16|32|8> [--moving-camera] [--flat] [--untextured] [--lights 0|4] | blit_renderer_bench --cubes ... (procedural control)",
+ "warmups": 4,
+ "samples": [
+  {
+   "copies": 64,
+   "fixture": "(procedural cubes)",
+   "lighting": "Flat",
+   "lights": 0,
+   "moving_camera": true,
+   "textured": 1,
+   "vertex_colors": 0,
+   "submitted_triangles": 768,
+   "passes": 5,
+   "wall_median_us": 4965.166,
+   "process_cpu_median_us": 8937.085,
+   "checksum": "19c07fd36cca2250"
+  },
+  {
+   "copies": 64,
+   "fixture": "(procedural cubes)",
+   "lighting": "Gouraud",
+   "lights": 0,
+   "moving_camera": true,
+   "textured": 1,
+   "vertex_colors": 0,
+   "submitted_triangles": 768,
+   "passes": 3,
+   "wall_median_us": 5958.416,
+   "process_cpu_median_us": 11120.167,
+   "checksum": "5a89c61309e10c02"
+  },
+  {
+   "copies": 64,
+   "fixture": "(procedural cubes)",
+   "lighting": "Gouraud",
+   "lights": 0,
+   "moving_camera": true,
+   "textured": 1,
+   "vertex_colors": 1,
+   "submitted_triangles": 768,
+   "passes": 3,
+   "wall_median_us": 6425.75,
+   "process_cpu_median_us": 11718.917,
+   "checksum": "4edd6929c5665ef3"
+  },
+  {
+   "copies": 64,
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "lighting": "Flat",
+   "lights": 0,
+   "moving_camera": true,
+   "textured": 1,
+   "vertex_colors": 0,
+   "submitted_triangles": 2560,
+   "passes": 8,
+   "wall_median_us": 8586.251,
+   "process_cpu_median_us": 15244.958,
+   "checksum": "6dea8b01c3582909"
+  },
+  {
+   "copies": 64,
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "lighting": "Gouraud",
+   "lights": 0,
+   "moving_camera": true,
+   "textured": 0,
+   "vertex_colors": 0,
+   "submitted_triangles": 2560,
+   "passes": 8,
+   "wall_median_us": 12699.166,
+   "process_cpu_median_us": 22819.667,
+   "checksum": "bacb46eef2784140"
+  },
+  {
+   "copies": 64,
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "lighting": "Gouraud",
+   "lights": 0,
+   "moving_camera": true,
+   "textured": 1,
+   "vertex_colors": 0,
+   "submitted_triangles": 2560,
+   "passes": 8,
+   "wall_median_us": 14098.5,
+   "process_cpu_median_us": 25186.251,
+   "checksum": "848cb44397a369f7"
+  },
+  {
+   "copies": 64,
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "lighting": "Gouraud",
+   "lights": 4,
+   "moving_camera": true,
+   "textured": 1,
+   "vertex_colors": 0,
+   "submitted_triangles": 2560,
+   "passes": 5,
+   "wall_median_us": 17451.084,
+   "process_cpu_median_us": 30901.417,
+   "checksum": "6ece992bc3c3dff2"
+  },
+  {
+   "copies": 512,
+   "fixture": "(procedural cubes)",
+   "lighting": "Flat",
+   "lights": 0,
+   "moving_camera": true,
+   "textured": 1,
+   "vertex_colors": 0,
+   "submitted_triangles": 6144,
+   "passes": 5,
+   "wall_median_us": 27462.584,
+   "process_cpu_median_us": 51635.417,
+   "checksum": "ecfb4620db74197e"
+  },
+  {
+   "copies": 512,
+   "fixture": "(procedural cubes)",
+   "lighting": "Gouraud",
+   "lights": 0,
+   "moving_camera": true,
+   "textured": 1,
+   "vertex_colors": 0,
+   "submitted_triangles": 6144,
+   "passes": 3,
+   "wall_median_us": 35204.25,
+   "process_cpu_median_us": 67393.834,
+   "checksum": "624c3c07a9033f0a"
+  },
+  {
+   "copies": 512,
+   "fixture": "(procedural cubes)",
+   "lighting": "Gouraud",
+   "lights": 0,
+   "moving_camera": true,
+   "textured": 1,
+   "vertex_colors": 1,
+   "submitted_triangles": 6144,
+   "passes": 3,
+   "wall_median_us": 37742.0,
+   "process_cpu_median_us": 70574.25,
+   "checksum": "c2d4a1654518fbb0"
+  },
+  {
+   "copies": 512,
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "lighting": "Flat",
+   "lights": 0,
+   "moving_camera": true,
+   "textured": 1,
+   "vertex_colors": 0,
+   "submitted_triangles": 20480,
+   "passes": 3,
+   "wall_median_us": 55090.084,
+   "process_cpu_median_us": 100414.833,
+   "checksum": "99caf120f328b0e0"
+  },
+  {
+   "copies": 512,
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "lighting": "Gouraud",
+   "lights": 0,
+   "moving_camera": true,
+   "textured": 1,
+   "vertex_colors": 0,
+   "submitted_triangles": 20480,
+   "passes": 6,
+   "wall_median_us": 94628.084,
+   "process_cpu_median_us": 173510.125,
+   "checksum": "4a7d7ef72a121eb0"
+  },
+  {
+   "copies": 512,
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "lighting": "Gouraud",
+   "lights": 4,
+   "moving_camera": true,
+   "textured": 1,
+   "vertex_colors": 0,
+   "submitted_triangles": 20480,
+   "passes": 5,
+   "wall_median_us": 106931.25,
+   "process_cpu_median_us": 196006.919,
+   "checksum": "6d515786e864ec7f"
+  }
+ ],
+ "derived": {
+  "model_64_gouraud_over_flat": {
+   "base": "6dea8b01c3582909",
+   "compared": "848cb44397a369f7",
+   "wall_percent_higher": 64.2,
+   "process_cpu_percent_higher": 65.2
+  },
+  "model_512_gouraud_over_flat": {
+   "base": "99caf120f328b0e0",
+   "compared": "4a7d7ef72a121eb0",
+   "wall_percent_higher": 71.8,
+   "process_cpu_percent_higher": 72.8
+  },
+  "cubes_512_gouraud_over_flat": {
+   "base": "ecfb4620db74197e",
+   "compared": "624c3c07a9033f0a",
+   "wall_percent_higher": 28.2,
+   "process_cpu_percent_higher": 30.5
+  },
+  "model_64_textured_over_untextured": {
+   "base": "bacb46eef2784140",
+   "compared": "848cb44397a369f7",
+   "wall_percent_higher": 11.0,
+   "process_cpu_percent_higher": 10.4
+  },
+  "model_64_lights_4_over_0": {
+   "base": "848cb44397a369f7",
+   "compared": "6ece992bc3c3dff2",
+   "wall_percent_higher": 23.8,
+   "process_cpu_percent_higher": 22.7
+  },
+  "model_512_lights_4_over_0": {
+   "base": "4a7d7ef72a121eb0",
+   "compared": "6d515786e864ec7f",
+   "wall_percent_higher": 13.0,
+   "process_cpu_percent_higher": 13.0
+  },
+  "cubes_512_vertex_colors_over_none": {
+   "base": "624c3c07a9033f0a",
+   "compared": "c2d4a1654518fbb0",
+   "wall_percent_higher": 7.2,
+   "process_cpu_percent_higher": 4.7
+  },
+  "cubes_64_vertex_colors_over_none": {
+   "base": "5a89c61309e10c02",
+   "compared": "4edd6929c5665ef3",
+   "wall_percent_higher": 7.8,
+   "process_cpu_percent_higher": 5.4
+  }
+ },
+ "process_cpu_us_per_submitted_triangle": {
+  "f665cd413de35425": 26.71,
+  "3fd8fc402ee4d285": 30.34,
+  "19c07fd36cca2250": 11.64,
+  "5a89c61309e10c02": 14.48,
+  "4edd6929c5665ef3": 15.26,
+  "6dea8b01c3582909": 5.96,
+  "bacb46eef2784140": 8.91,
+  "848cb44397a369f7": 9.84,
+  "6ece992bc3c3dff2": 12.07,
+  "ecfb4620db74197e": 8.4,
+  "624c3c07a9033f0a": 10.97,
+  "c2d4a1654518fbb0": 11.49,
+  "99caf120f328b0e0": 4.9,
+  "4a7d7ef72a121eb0": 8.47,
+  "6d515786e864ec7f": 9.57
+ },
+ "parity": {
+  "matrix": "13 configurations x ARM NEON / ARM scalar (-DBLIT3D_SCALAR_SPANS) / x86-64, all at BLIT3D_WIDTH=320 BLIT3D_HEIGHT=240, bands 4, lanes 2: 6 procedural (64, 512 moving, 64 untextured, 64 flat, 1 lights 4, 64 vertex-colours) and 7 imported-model runs",
+  "mesh_configurations": [
+   "pavilion 64 copies Gouraud textured",
+   "pavilion 64 copies Flat",
+   "pavilion 64 copies untextured",
+   "pavilion 512 copies Gouraud static",
+   "pavilion 512 copies Gouraud moving",
+   "floor.mesh.json 64 copies (UVs u 0..8, v -7..1)",
+   "floor.mesh.json 1 copy"
+  ],
+  "result": "byte-identical checksums in every configuration",
+  "device_cross_check": "every device checksum in samples reproduced bit-for-bit under qemu-arm -cpu cortex-a7",
+  "note": "x86 must be configured at the same BLIT3D_WIDTH/HEIGHT as the ARM build; a 160x120 host build differs by render size, not by pixel path"
+ },
+ "load_limits": {
+  "renderer_capacity_ceiling": 4096,
+  "mesh_descriptor_primitive_ceiling": 64,
+  "max_instances_reachable": "64 primitives x 64 copies = 4096; 512 copies is rejected with an explicit message instead of silently truncating"
+ },
+ "conclusions": [
+  "An imported model costs the same or less process CPU per submitted triangle than the procedural cube fixture (8.47-9.84 us/tri for the model at 2,560-20,480 triangles, 10.97 us/tri for 6,144 cubes), so the loader and the authored shape are not the cost; triangles and lit pixels are.",
+  "Gouraud shading costs 65.2% more process CPU than flat on the 2,560-triangle model and 72.8% more at 20,480 triangles, against 30.5% for 6,144 cubes: baked vertex colour plus flat lighting is the biggest single lever for authored scenes, larger than the cube fixture suggested.",
+  "Turning the texture off on the model saves only 9.4% process CPU (8.91 vs 9.84 us per triangle), which keeps untextured NEON spans (P2) unpromising.",
+  "Four forward point lights cost 22.7% process CPU on the 2,560-triangle model and 13.0% at 20,480 triangles, matching the cube-fixture measurement (17.5% at 768, 12.2% at 6,144): keep the forward path, keep lit area bounded.",
+  "Per-instance vertex colours cost 5.4% (768 triangles) and 4.7% (6,144 triangles) process CPU on cubes, so the colour stream Phase 1b needs is affordable at runtime.",
+  "Every imported-model checksum reproduced bit-for-bit on device, in qemu-arm, and across ARM NEON / ARM scalar / x86-64 at matched render size, so the FP-contraction fix covers real assets and not only generated geometry."
+ ],
+ "excluded_measurements": [
+  {
+   "case": "single model copy (40 triangles) with --lights 0 vs 4, moving camera",
+   "reason": "wall medians 617us vs 1,115us across passes whose own min/max spanned 589us to 9,194us; at sub-millisecond scale the pass-to-pass scheduling noise exceeds the lighting term, so the pair is not like-for-like",
+   "decision": "not used; light cost is taken from the stable 2,560 and 20,480 triangle pairs (22.7% and 13.0% process CPU)"
+  }
+ ],
+ "records_of_previous_runs": [
+  "miyoo-point-lights.json (procedural cubes, forward lights)",
+  "miyoo-fp-contract.json (contraction parity)"
+ ]
+}

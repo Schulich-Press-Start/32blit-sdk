@@ -30,6 +30,16 @@ if(NOT DEFINED blit3d_render_width)
     math(EXPR blit3d_render_height "${BLIT3D_HEIGHT} + 3 * ${BLIT3D_GUARD_BAND} / 2")
 endif()
 
+# --mesh measures imported models through the SDK's own asset loader instead of
+# generated cubes. That loader sits on the world and project-asset targets, so the
+# mode exists only in builds that provide them (tools/three-d-checks does, and that
+# is where the capacity gates run). A bare BLIT3D_TESTS build of libs/three_d keeps
+# the lean procedural fixture and nothing else.
+set(blit3d_bench_mesh OFF)
+if(TARGET BlitProjectAssets)
+    set(blit3d_bench_mesh ON)
+endif()
+
 # Provenance for captured checksums: report the policy actually compiled in.
 if(MSVC)
     set(blit3d_bench_fp_contract "msvc-fp-precise")
@@ -43,7 +53,11 @@ add_executable(blit_renderer_bench EXCLUDE_FROM_ALL renderer_bench.cpp surface_a
 target_link_libraries(blit_renderer_bench PRIVATE Blit3D BlitEngine)
 set_target_properties(blit_renderer_bench PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+if(blit3d_bench_mesh)
+    target_link_libraries(blit_renderer_bench PRIVATE BlitProjectAssets)
+endif()
 target_compile_definitions(blit_renderer_bench PRIVATE
+    BLIT3D_BENCH_MESH=$<BOOL:${blit3d_bench_mesh}>
     BLIT3D_BENCH_WIDTH=${blit3d_render_width} BLIT3D_BENCH_HEIGHT=${blit3d_render_height}
     BLIT3D_BENCH_BANDS=${BLIT3D_BANDS} BLIT3D_BENCH_LANES=${BLIT3D_RENDER_THREADS}
     BLIT3D_BENCH_WORKER_CPU=${BLIT3D_RENDER_WORKER_CPU}

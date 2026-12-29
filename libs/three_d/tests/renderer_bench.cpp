@@ -1,5 +1,11 @@
 #include "three_d.hpp"
 #include "graphics/surface.hpp"
+#if BLIT3D_BENCH_MESH
+// Optional real-asset fixture (--mesh). ProjectAssets is public SDK C++17: the
+// .mesh.json is parsed, validated and converted exactly as a running scene loads it.
+#include "project_assets.hpp"
+#include "scene_3d_assets.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -9,7 +15,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -42,10 +50,16 @@ struct Arguments {
     unsigned cubes = 64, frames = 16, lights = 0;
     bool moving_camera = false, textured = true, flat = false, vertex_colors = false;
     const char* capture_prefix = nullptr;
+    // Imported-model fixture: a project root plus a project-relative .mesh.json name,
+    // i.e. exactly what ProjectAssets::mesh3d() takes. --cubes then counts placed
+    // copies of the model, one instance per primitive per copy.
+    const char* mesh_root = nullptr;
+    const char* mesh_name = nullptr;
 };
 [[noreturn]] void usage() {
     std::fprintf(stderr, "usage: blit_renderer_bench [--cubes 1|64|512] [--frames 1..120] [--lights 0..4] "
-                         "[--moving-camera] [--untextured] [--flat] [--vertex-colors] [--capture-prefix PATH]\n");
+                         "[--moving-camera] [--untextured] [--flat] [--vertex-colors] [--capture-prefix PATH]\n"
+                         "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
     std::exit(2);
 }
 unsigned number(const char* text) {
@@ -84,14 +98,49 @@ Arguments arguments(int argc, char** argv) {
         } else if (!std::strcmp(argv[i], "--capture-prefix")) {
             if (++i == argc || !*argv[i] || argv[i][0] == '-') usage();
             result.capture_prefix = argv[i];
+        } else if (!std::strcmp(argv[i], "--mesh")) {
+            if (++i == argc || argv[i][0] == '-') usage();
+            result.mesh_root = argv[i];
+            if (++i == argc || argv[i][0] == '-') usage();
+            result.mesh_name = argv[i];
         } else {
             usage();
         }
     }
     if ((result.cubes != 1 && result.cubes != 64 && result.cubes != 512) ||
         result.lights > 4 || !result.frames || result.frames > max_frames) usage();
+    if (bool(result.mesh_root) != bool(result.mesh_name)) usage();
     return result;
 }
+
+// A loaded model placed on the same grid as the procedural cubes. Fit is exact and
+// deterministic for a given asset: the AABB centre moves to the origin and the longest
+// axis becomes 1.6 world units, so a copy occupies the footprint one cube does.
+struct PlacedAsset {
+#if BLIT3D_BENCH_MESH
+    std::shared_ptr<const sdk::MeshAsset3D> mesh;
+    sdk::Vec3D origin{};
+    float scale = 1.0f;
+    unsigned triangles = 0;
+    // Longest-axis fit; a degenerate (zero-extent) axis contributes nothing.
+    void fit() {
+        float low[3] = {1e30f, 1e30f, 1e30f}, high[3] = {-1e30f, -1e30f, -1e30f};
+        for (const auto& vertex : mesh->vertices) {
+            const float p[3] = {vertex.position.x, vertex.position.y, vertex.position.z};
+            for (int axis = 0; axis < 3; ++axis) {
+                if (p[axis] < low[axis]) low[axis] = p[axis];
+                if (p[axis] > high[axis]) high[axis] = p[axis];
+            }
+        }
+        origin = {(low[0] + high[0]) * .5f, (low[1] + high[1]) * .5f, (low[2] + high[2]) * .5f};
+        float span = 0;
+        for (int axis = 0; axis < 3; ++axis)
+            if (high[axis] - low[axis] > span) span = high[axis] - low[axis];
+        scale = span > 0.0f ? 1.6f / span : 1.0f;
+        for (const auto& primitive : mesh->primitives) triangles += unsigned(primitive.indices.size()) / 3u;
+    }
+#endif
+};
 
 // Fixed-size fixture storage is reused, never grown during a measurement.
 struct Geometry {
@@ -217,7 +266,29 @@ int main(int argc, char** argv) {
         fail("benchmark configuration differs from renderer");
     static Geometry geometry;
     static Frame frame;
-    geometry.generate(args.cubes);
+    // The imported-model fixture uses the same loader a running scene uses:
+    // ProjectAssets::mesh3d() parses the descriptor, validates vertices, normals and
+    // indices, and resolves each primitive's material and texture. Nothing here
+    // re-implements that validation.
+    PlacedAsset placed;
+    if (args.mesh_name) {
+#if BLIT3D_BENCH_MESH
+        std::shared_ptr<sdk::ProjectAssets> assets;
+        try {
+            assets = std::make_shared<sdk::ProjectAssets>(args.mesh_root);
+            placed.mesh = assets->mesh3d(args.mesh_name);
+        } catch (const sdk::ProjectAssetError& failure) {
+            std::fprintf(stderr, "renderer_bench: %s: %s\n", failure.path.c_str(), failure.what());
+            return 1;
+        }
+        if (!placed.mesh || placed.mesh->primitives.empty()) fail("loaded mesh has no primitives");
+        placed.fit();
+#else
+        fail("--mesh needs an SDK build that provides the asset loader (use tools/three-d-checks)");
+#endif
+    } else {
+        geometry.generate(args.cubes);
+    }
     std::array<uint16_t, texture_size * texture_size> checker{};
     for (unsigned y = 0; y < texture_size; ++y) {
         for (unsigned x = 0; x < texture_size; ++x) {
@@ -225,29 +296,112 @@ int main(int argc, char** argv) {
             checker[y * texture_size + x] = uint16_t(((rgb565 & 31) << 11) | (rgb565 & 0x7e0) | (rgb565 >> 11));
         }
     }
+    // A loaded model supplies one mesh per primitive, reused by every placed copy;
+    // a copy adds one instance per primitive, exactly as a scene does.
+#if BLIT3D_BENCH_MESH
+    const unsigned primitives = placed.mesh ? unsigned(placed.mesh->primitives.size()) : 1u;
+#else
+    const unsigned primitives = 1u;
+#endif
+#if BLIT3D_BENCH_MESH
+    const unsigned copies = placed.mesh ? primitives * args.cubes : 1u;
+    // Renderer3D rejects any capacity above 4096, so a model with many primitives
+    // cannot be repeated up to 512 times. Fail with the real limit instead of
+    // reporting a silently reduced placement count.
+    if (copies > 4096u)
+        fail("--mesh: primitives x copies must stay within the renderer's 4096 instance limit; lower --cubes");
+#else
+    const unsigned copies = 1u;
+#endif
     sdk::Config3D config;
-    config.max_meshes = config.max_textures = config.max_instances = 1;
+    config.max_meshes = uint16_t(primitives);
+    config.max_textures = uint16_t(primitives);
+    config.max_instances = uint16_t(copies);
     config.max_billboards = 1;
     config.resource_budget_bytes = 4 * 1024 * 1024;
     config.clear_color = {16,25,45};
     sdk::Error3D error = sdk::Error3D::None;
     auto renderer = sdk::Renderer3D::create(config, error);
     require(bool(renderer), error);
-    const auto mesh = renderer->create_mesh({geometry.vertices.data(), args.cubes * 24u,
-                                            geometry.indices.data(), args.cubes * 36u,
-                                            args.vertex_colors ? geometry.colors.data() : nullptr}, error);
-    require(bool(mesh), error);
-    const auto texture = renderer->create_texture({checker.data(), texture_size, texture_size}, error);
-    require(bool(texture), error);
-    const auto instance = renderer->create_instance(mesh, args.textured ? texture : sdk::Texture3D{}, error);
-    require(bool(instance), error);
     sdk::MeshRenderOptions3D options;
     options.lighting = args.flat ? sdk::LightingMode3D::Flat : sdk::LightingMode3D::Gouraud;
     options.texture_mapping = sdk::TextureMapping3D::Perspective;
     options.double_sided = true;
     options.filter = sdk::TextureFilter3D::Nearest;
-    const bool options_set = renderer->set_render_options(instance, options, error);
-    require(options_set, error);
+#if BLIT3D_BENCH_MESH
+    if (placed.mesh) {
+        std::vector<sdk::Mesh3D> models;
+        std::vector<sdk::Texture3D> textures;
+        // One GPU texture per distinct loaded texture, as the scene runtime does:
+        // primitives that share a material texture must share one handle.
+        std::vector<const sdk::TextureAsset3D*> uploaded;
+        std::vector<sdk::Texture3D> uploaded_handles;
+        for (const auto& primitive : placed.mesh->primitives) {
+            const auto model = renderer->create_mesh(
+                {placed.mesh->vertices.data(), placed.mesh->vertices.size(),
+                 primitive.indices.data(), primitive.indices.size(),
+                 args.vertex_colors && !placed.mesh->colors.empty() ? placed.mesh->colors.data() : nullptr},
+                error);
+            require(bool(model), error);
+            models.push_back(model);
+            // Authored material first; --untextured drops the texture and is how the
+            // Smooth (untextured) raster path is measured for a real model.
+            const auto texture_asset = args.textured && primitive.material ? primitive.material->texture : nullptr;
+            if (!texture_asset) {
+                textures.push_back({});
+                continue;
+            }
+            const auto reused = std::find(uploaded.begin(), uploaded.end(), texture_asset.get());
+            if (reused != uploaded.end()) {
+                textures.push_back(uploaded_handles[size_t(reused - uploaded.begin())]);
+                continue;
+            }
+            const auto gpu_texture = renderer->create_texture(
+                {texture_asset->pixels.data(), texture_asset->width, texture_asset->height}, error);
+            require(bool(gpu_texture), error);
+            uploaded.push_back(texture_asset.get());
+            uploaded_handles.push_back(gpu_texture);
+            textures.push_back(gpu_texture);
+        }
+        // Each copy occupies the same grid cell a cube would, keeping the two
+        // fixtures directly comparable at the same --cubes setting.
+        const int side = args.cubes == 1 ? 1 : args.cubes == 64 ? 4 : 8;
+        for (unsigned copy = 0; copy < args.cubes; ++copy) {
+            const float x = (int(copy % side) - (side - 1) * .5f) * 1.6f;
+            const float y = (int(copy / side % side) - (side - 1) * .5f) * 1.6f;
+            const float z = 9 + int(copy / (side * side)) * 2.0f;
+            for (unsigned index = 0; index < primitives; ++index) {
+                const auto instance = renderer->create_instance(models[index], textures[index], error);
+                require(bool(instance), error);
+                const auto& material = placed.mesh->primitives[index].material;
+                const sdk::Color3D tint = material ? material->color : sdk::Color3D{255, 255, 255};
+                require(renderer->set_material(instance, textures[index], tint, error), error);
+                require(renderer->set_render_options(instance, options, error), error);
+                // Uniform scale about the model's AABB centre, folded into position:
+                // position + scale * vertex == cell + scale * (vertex - centre).
+                sdk::Transform3DValue transform;
+                transform.position = {x - placed.origin.x * placed.scale,
+                                      y - placed.origin.y * placed.scale,
+                                      z - placed.origin.z * placed.scale};
+                transform.scale = {placed.scale, placed.scale, placed.scale};
+                require(renderer->set_transform(instance, transform, error), error);
+            }
+        }
+    }
+    else
+#endif
+    {
+        const auto mesh = renderer->create_mesh({geometry.vertices.data(), args.cubes * 24u,
+                                                geometry.indices.data(), args.cubes * 36u,
+                                                args.vertex_colors ? geometry.colors.data() : nullptr}, error);
+        require(bool(mesh), error);
+        const auto texture = renderer->create_texture({checker.data(), texture_size, texture_size}, error);
+        require(bool(texture), error);
+        const auto instance = renderer->create_instance(mesh, args.textured ? texture : sdk::Texture3D{}, error);
+        require(bool(instance), error);
+        const bool options_set = renderer->set_render_options(instance, options, error);
+        require(options_set, error);
+    }
     const bool light_set = renderer->set_directional_light({0,0,1}, {255,255,255}, .8f, error);
     require(light_set, error);
     // Lights sit around the cube grid so their falloff covers real span area. Positions
@@ -296,15 +450,39 @@ int main(int argc, char** argv) {
     frame.check_guards();
     const uint64_t checksum = frame.checksum();
     if (args.capture_prefix) frame.capture(args.capture_prefix);
-    std::printf("renderer_bench_version=1 cubes=%u submitted_triangles=%u meshes=1 instances=1"
+    // An asset run's triangle count comes from the loaded primitives, not from 12/cube.
+#if BLIT3D_BENCH_MESH
+    const unsigned triangles = placed.mesh ? args.cubes * placed.triangles : args.cubes * 12u;
+    // Report the colour stream that actually reached the renderer, not just the flag:
+    // an imported model without a "colors" array renders uncoloured either way.
+    const bool colors_in = args.vertex_colors && (!placed.mesh || !placed.mesh->colors.empty());
+#else
+    const unsigned triangles = args.cubes * 12u;
+    const bool colors_in = args.vertex_colors;
+#endif
+    // The procedural fixture is one mesh and one instance holding every cube; an
+    // imported model is one mesh per primitive and one instance per primitive copy.
+#if BLIT3D_BENCH_MESH
+    const unsigned meshes = placed.mesh ? primitives : 1u;
+    const unsigned instances = placed.mesh ? copies : 1u;
+#else
+    const unsigned meshes = 1u, instances = 1u;
+#endif
+    std::printf("renderer_bench_version=1 cubes=%u submitted_triangles=%u meshes=%u instances=%u"
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
                 " lighting=%s mapping=Perspective double_sided=1 filter=Nearest textured=%u vertex_colors=%u"
                 " lights=%u compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s fp_contract=%s process_cpu_clock=%s",
-                args.cubes, args.cubes * 12, args.frames, warmups, unsigned(args.moving_camera), width, height,
+                args.cubes, triangles, meshes, instances,
+                args.frames, warmups, unsigned(args.moving_camera), width, height,
                 BLIT3D_BENCH_BANDS, BLIT3D_BENCH_LANES, BLIT3D_BENCH_WORKER_CPU, args.flat ? "Flat" : "Gouraud",
-                unsigned(args.textured), unsigned(args.vertex_colors), args.lights,
+                unsigned(args.textured), unsigned(colors_in), args.lights,
                 BLIT3D_BENCH_COMPILER_ID, BLIT3D_BENCH_COMPILER_VERSION, BLIT3D_BENCH_BUILD_CONFIG,
                 BLIT3D_BENCH_FP_CONTRACT, process_cpu_clock);
+#if BLIT3D_BENCH_MESH
+    if (placed.mesh)
+        std::printf(" mesh=%s mesh_vertices=%u mesh_primitives=%u mesh_triangles_per_copy=%u",
+                    args.mesh_name, unsigned(placed.mesh->vertices.size()), primitives, placed.triangles);
+#endif
     wall.print("render_wall", args.frames);
     cpu.print("render_process_cpu", args.frames);
     std::printf(" checksum=%016llx\n", static_cast<unsigned long long>(checksum));

@@ -24,6 +24,10 @@ add_subdirectory("${32BLIT_DIR}/libs/world" sdk-world EXCLUDE_FROM_ALL)
 set(BLIT_ONCE TRUE)
 find_package(32BLIT CONFIG REQUIRED COMPONENTS Scene ThreeD
     PATHS "${32BLIT_DIR}" NO_DEFAULT_PATH)
+# Created before the renderer tests so the benchmark's --mesh fixture can load a
+# real .mesh.json through the same loader a running scene uses.
+include("${32BLIT_DIR}/libs/game_scene/ProjectAssets.cmake")
+blit_project_assets_target()
 enable_testing()
 if(NOT TARGET blit_three_d_tests)
     add_subdirectory("${32BLIT_DIR}/libs/three_d/tests" renderer-tests)
