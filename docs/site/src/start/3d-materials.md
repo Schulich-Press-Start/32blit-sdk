@@ -304,6 +304,8 @@ bool animate_water(sdk::GameScene3D &game3d, uint32_t time) {
 
 An update copies two bytes per pixel, so a 16x16 texture is 512 bytes a frame. It fails with `InvalidTexture` for another size and `InvalidHandle` for an image the scene has not loaded.
 
+The every-frame claim is now measured, and the limit is bytes per frame rather than the call. Re-uploading before every frame on a Miyoo Mini Plus at 1 GHz is inside the noise of a 10.6 ms frame up to 32 KiB a frame: 8x8, 16x16, 32x32, 64x64 and 128x128 all land between -0.1% and +0.2% renderer process CPU, against a measured pass-to-pass floor of about 0.5%. A 256x256 screen repainted every frame is the one case that costs anything: **+2.4%** process CPU and **+4.9%** wall, 270 us a frame, about 2.1 us per KiB or 4.1 ns per texel. Animating several textures adds their bytes up. Nothing about an update changes the image, so it is safe on screens that must not shimmer. `tools/three-d-checks/miyoo-texture-uploads.json` holds the ladder.
+
 ### Switching between two meshes instantly
 
 To switch between two different meshes (or two material files) with no load, author both as two entities at the same place, and show one. Both are prepared when the scene loads, so switching is just the `visible` field. The cost is the second mesh's memory; a hidden mesh is not drawn. For a texture, tint or vertex-colour change on one mesh, use the fields above instead.

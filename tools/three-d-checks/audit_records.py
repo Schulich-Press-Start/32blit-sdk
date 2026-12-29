@@ -27,7 +27,7 @@ AXES = (
     "lighting", "vertex_colors", "double_sided", "filter", "mapping",
     "render_size", "bands", "lanes", "guard_band", "mesh", "copies_of_mesh",
     "directional_light", "shadows", "texture", "meshes", "instances",
-    "instance_capacity", "render_call", "drawn",
+    "instance_capacity", "render_call", "drawn", "texture_uploads", "texture_upload_bytes",
 )
 
 REQUIRED_TOP_LEVEL = ("record_format", "experiment", "question", "scope", "device")

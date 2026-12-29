@@ -1297,12 +1297,13 @@ which re-derives each stored percentage from its own samples and rejects compari
 recorded options do not select exactly one row. That is a hard requirement now: a pair must
 carry `base_config` and `compared_config` naming every option axis, because a checksum can
 legitimately be shared by two configurations that were proved pixel-identical and can then
-no longer say which row a comparison meant. All 107 comparisons across the nine
-sample-schema records (122 samples) are anchored that way; the twelve older records use a
+no longer say which row a comparison meant. All 114 comparisons across the ten
+sample-schema records (136 samples) are anchored that way; the twelve older records use a
 different schema and the auditor reports them as skipped rather than silently passing them.
 The axis list the auditor resolves pairs against now includes `texture`, `meshes`,
-`instances`, `instance_capacity`, `render_call` and `drawn`, which is what caught six
-texture-size rows becoming ambiguous the moment the first of those records landed. Samples in these
+`instances`, `instance_capacity`, `render_call`, `drawn`, `texture_uploads` and
+`texture_upload_bytes`, which is what caught six texture-size rows becoming ambiguous the
+moment the first of those records landed. Samples in these
 records are unique by configuration rather than by checksum, because two configurations
 that are proved pixel-identical share one.
 Renderer-only
@@ -1565,6 +1566,66 @@ Samples, derived pairs and commands are in
 [miyoo-texture-size.json](../tools/three-d-checks/miyoo-texture-size.json). Renderer-only
 cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time, not
 T113-S3 evidence.
+
+### Animating a texture's pixels at one gigahertz
+
+The materials page tells authors that `update_texture` has "no file access and no
+allocation, so it can run every frame for water, screens or scrolling signs", and the
+roadmap's animated water plane depends on that. `--animate-texture` calls
+`Renderer3D::update_texture` for every distinct texture the run created, inside the
+measured interval, immediately before each frame — the same call `Scene3D::update_texture`
+makes and the same one `GameScene3D` makes when a texture's pixels change
+(`libs/game_scene/scene_3d.cpp:1587`, `:1653`). It is inside the interval on purpose: an
+author's frame pays for it. The re-upload sends the same pixels, so each pair keeps its
+checksum and the difference is pure cost. Device medians, Miyoo Mini Plus, observed 1 GHz,
+320x240, four bands, two lanes, single-sided and Flat, moving camera, 1,500 triangles, ten
+passes of sixteen frames:
+
+| Texture re-uploaded per frame | Bytes per frame | Process CPU us | vs no upload | Wall us | vs no upload |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| none | 0 | 10,638.5 | — | 5,686.5 | — |
+| 8x8 | 128 | 10,627.2 | −0.1% | 5,760.0 | +1.1% |
+| 16x16 | 512 | 10,640.4 | +0.2% | 5,736.1 | +0.5% |
+| 32x32 | 2,048 | 10,647.5 | +0.1% | 5,750.5 | +1.1% |
+| 64x64 | 8,192 | 10,693.3 | −0.1% | 5,753.9 | −0.1% |
+| 128x128 | 32,768 | 10,918.2 | +0.2% | 5,885.8 | −0.6% |
+| 256x256 | 131,072 | 11,679.0 | **+2.4%** | 6,408.3 | **+4.9%** |
+
+(The 32x32 row is the reference frame; the 8x8 through 256x256 rows are the same fixture at
+`--texture-size`, matching `miyoo-texture-size.json` checksums exactly.)
+
+- **The claim survives.** Re-uploading every frame costs nothing measurable up to 32 KiB a
+  frame on a 10.6 ms frame: −0.1% to +0.2%.
+- **The noise floor is measured, not assumed.** Ten independent passes of the *unchanged*
+  32x32 configuration give per-pass medians of 10,592 to 10,767 us, standard deviation
+  53 us — the harness reproduces this frame to about 0.5%. Every row at or below 32 KiB
+  lands inside that band (deltas of −12 to +27 us), so they are reported as unmeasurable,
+  not as savings or costs. The 128 KiB row at +269.5 us is five standard deviations out.
+- **The dial is bytes per frame, not the call.** Only the 128 KiB row is resolvable:
+  269.5 us per frame, i.e. **2.1 us per KiB** or **4.1 ns per texel** at 1 GHz. The
+  in-cache rate is bounded above by about 1.7 us per KiB rather than measured, because the
+  delta at 32 KiB sits under the floor. `update_texture` is not a memcpy: it byte-swaps
+  every texel into the renderer's own buffer (`libs/three_d/three_d.cpp:662-671`), so cost
+  is per texel with a source-plus-destination working set — 64 KiB combined at 128x128,
+  twice the Cortex-A7 L1.
+- **In practice: animate freely, but count the bytes.** The shipped pavilion asset uploads
+  128 bytes a frame, the guide's water example is 512, and a 32x32 water plane is 2 KiB —
+  all inside the floor. A full-motion 256x256 screen is the one to budget: 269.5 us a
+  frame is 1.6% of a 16.7 ms 60 Hz interval on its own, and it is +2.4% here only because
+  the frame is 11.4 ms; the same 270 us against the 6.6 ms model frame would be about +4%.
+  Cost is per upload, so several animated textures add up — which is why the run reports
+  `texture_uploads` and `texture_upload_bytes`.
+- **Animating never changes the image.** Every pair keeps its fixture's checksum exactly
+  (`727318518ff5d7ee`, `4b814dfc6c5db4c1`, `fe1af4bb65bfa755`, `ea019ee0526f0cd2`,
+  `7bb0db4d8c1579bf`, `87fc03a33e5a9224`, `a81ecf3d323620aa`), and those six procedural
+  ones are identical to the sizes recorded in `miyoo-texture-size.json`, so an animated
+  texture perturbs nothing.
+
+Samples, derived pairs and commands are in
+[miyoo-texture-uploads.json](../tools/three-d-checks/miyoo-texture-uploads.json).
+Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
+frame time, not T113-S3 evidence. It also excludes generating the new pixels, pricing only
+the hand-off to the renderer.
 
 ### Guard band render cost at one gigahertz
 

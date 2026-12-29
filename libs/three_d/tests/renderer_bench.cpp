@@ -105,6 +105,14 @@ struct Arguments {
     // far half of a level the way a scene does. Nothing is destroyed: every instance still
     // exists, so capacity, memory and handle churn are unchanged.
     unsigned draw = 0;
+    // The materials page says update_texture has "no allocation, so it can run every frame"
+    // for water, screens and scrolling signs, and the plan's water plane depends on that.
+    // No measurement backs the claim. --animate-texture re-uploads every texture the run
+    // created, immediately before each timed frame, which is what a scene does: GameScene3D
+    // calls update_texture before rendering when a texture's pixels changed
+    // (libs/game_scene/scene_3d.cpp:1587, :1653). Bytes copied per frame is width*height*2,
+    // so the size axis is the cost axis.
+    bool animate_texture = false;
     const char* capture_prefix = nullptr;
     // Imported-model fixture: a project root plus a project-relative .mesh.json name,
     // i.e. exactly what ProjectAssets::mesh3d() takes. --cubes then counts placed
@@ -118,6 +126,7 @@ struct Arguments {
                          "[--single-sided] [--pixel-art] [--affine] [--sun] [--shadows] "
                          "[--texture-size 8..256 power of two] [--meshes 1..cubes] "
                          "[--capacity live..4096] [--render-list] [--draw 1..instances] "
+                         "[--animate-texture] "
                          "[--capture-prefix PATH]\n"
                          "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
     std::exit(2);
@@ -192,6 +201,8 @@ Arguments arguments(int argc, char** argv) {
             // Zero is this harness's "no limit" sentinel, so --draw 0 must not be read as
             // "draw nothing".
             if (!result.draw) usage();
+        } else if (!std::strcmp(argv[i], "--animate-texture")) {
+            result.animate_texture = true;
         } else if (!std::strcmp(argv[i], "--capture-prefix")) {
             if (++i == argc || !*argv[i] || argv[i][0] == '-') usage();
             result.capture_prefix = argv[i];
@@ -233,6 +244,9 @@ Arguments arguments(int argc, char** argv) {
     // decides by its primitive count, so that is checked after placement.
     if (result.draw)
         result.render_list = true;
+    // No texture attached means nothing to upload.
+    if (result.animate_texture && !result.textured)
+        usage();
     return result;
 }
 
@@ -464,6 +478,15 @@ int main(int argc, char** argv) {
     // that actually reached the renderer.
     std::vector<sdk::Instance3D> placed_instances;
     std::vector<unsigned> instance_triangles;
+    // Textures --animate-texture re-uploads before each timed frame, with the source
+    // pixels update_texture reads from. Distinct GPU handles only: a scene re-uploads the
+    // texture whose pixels changed, not one entry per primitive that samples it.
+    struct UpdatableTexture {
+        sdk::Texture3D handle;
+        const uint16_t* pixels = nullptr;
+        uint16_t width = 0, height = 0;
+    };
+    std::vector<UpdatableTexture> updatable_textures;
     sdk::MeshRenderOptions3D options;
     options.lighting = args.unlit ? sdk::LightingMode3D::Unlit
                    : args.flat ? sdk::LightingMode3D::Flat : sdk::LightingMode3D::Gouraud;
@@ -505,6 +528,8 @@ int main(int argc, char** argv) {
             uploaded.push_back(texture_asset.get());
             uploaded_handles.push_back(gpu_texture);
             textures.push_back(gpu_texture);
+            updatable_textures.push_back({gpu_texture, texture_asset->pixels.data(),
+                                          texture_asset->width, texture_asset->height});
         }
         // Each copy occupies the same grid cell a cube would, keeping the two
         // fixtures directly comparable at the same --cubes setting.
@@ -541,6 +566,8 @@ int main(int argc, char** argv) {
         const auto texture = renderer->create_texture(
             {checker.data(), uint16_t(args.texture_size), uint16_t(args.texture_size)}, error);
         require(bool(texture), error);
+        updatable_textures.push_back({texture, checker.data(), uint16_t(args.texture_size),
+                                      uint16_t(args.texture_size)});
         // One mesh holding every cube (the default, and every earlier measurement), or the
         // same cubes cut into args.meshes meshes with one instance each. Cube positions are
         // baked into the vertices, so the instance transform stays identity and the cubes
@@ -644,12 +671,23 @@ int main(int argc, char** argv) {
         fail("--draw cannot exceed the instances this run places (raise --meshes to cull a "
              "procedural level in parts)");
     const size_t drawn_instances = args.draw ? size_t(args.draw) : placed_instances.size();
+    // Bytes pushed through update_texture per frame, reported so a cost can be attributed
+    // to the copy rather than guessed at.
+    size_t upload_bytes = 0;
+    for (const auto& texture : updatable_textures)
+        upload_bytes += size_t(texture.width) * texture.height * 2u;
+    const auto upload_textures = [&] {
+        for (const auto& texture : updatable_textures)
+            require(renderer->update_texture(texture.handle,
+                                            {texture.pixels, texture.width, texture.height}, error), error);
+    };
     const auto draw = [&](blit::Surface& target) {
         return args.render_list
             ? renderer->render_scene(target, placed_instances.data(), drawn_instances, nullptr, 0, error)
             : renderer->render(target, error);
     };
     for (unsigned i = 0; i < warmups; ++i) {
+        if (args.animate_texture) upload_textures();
         const bool rendered = draw(frame.surface);
         require(rendered, error);
     }
@@ -659,8 +697,11 @@ int main(int argc, char** argv) {
         require(positioned, error);
         // CPU surrounds the wall interval and includes every process thread.
         // Its clock-call overhead is not subtracted. These are not additive times.
+        // The upload sits inside the interval on purpose: an author's frame pays for it,
+        // so the comparison has to charge it to the frame rather than exclude it.
         const auto cpu_start = process_cpu_ns();
         const auto wall_start = WallClock::now();
+        if (args.animate_texture) upload_textures();
         const bool rendered = draw(frame.surface);
         const auto wall_end = WallClock::now();
         const auto cpu_end = process_cpu_ns();
@@ -705,7 +746,7 @@ int main(int argc, char** argv) {
                 " instance_capacity=%u"
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
                 " lighting=%s mapping=%s double_sided=%u filter=%s textured=%u vertex_colors=%u"
-                " lights=%u light=%s shadows=%u render_call=%s"
+                " lights=%u light=%s shadows=%u render_call=%s texture_uploads=%u texture_upload_bytes=%u"
                 " compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s fp_contract=%s process_cpu_clock=%s",
                 args.cubes, triangles, meshes, instances, drawn, unsigned(config.max_instances),
                 args.frames, warmups, unsigned(args.moving_camera), width, height,
@@ -717,6 +758,8 @@ int main(int argc, char** argv) {
                 unsigned(args.textured), unsigned(colors_in), args.lights,
                 args.sun ? "downward" : "forward", unsigned(args.shadows),
                 args.render_list ? "render_scene" : "render",
+                args.animate_texture ? unsigned(updatable_textures.size()) : 0u,
+                args.animate_texture ? unsigned(upload_bytes) : 0u,
                 BLIT3D_BENCH_COMPILER_ID, BLIT3D_BENCH_COMPILER_VERSION, BLIT3D_BENCH_BUILD_CONFIG,
                 BLIT3D_BENCH_FP_CONTRACT, process_cpu_clock);
     if (procedural_fixture)

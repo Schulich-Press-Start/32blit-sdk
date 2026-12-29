@@ -127,6 +127,15 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # with an explicit message above the number of instances the run places: with --meshes 1 a
 # procedural level is a single instance and cannot be culled in parts. submitted_triangles is
 # summed from the instances actually drawn, so a ladder reports the faces it rendered.
+# --animate-texture calls Renderer3D::update_texture for every distinct texture the run
+# created, inside the measured interval, immediately before each frame. That is what an
+# author's animated water, screen or scrolling sign costs, and what GameScene3D does when a
+# texture's pixels change (libs/game_scene/scene_3d.cpp:1587, :1653). It is inside the
+# interval on purpose: excluding it would price the wrong thing. It re-sends the same pixels,
+# so every pair keeps its checksum and the difference is pure cost. Runs report
+# texture_uploads and texture_upload_bytes so cost is attributed to the copy, not guessed at;
+# bytes per frame is width*height*2. Rejected with --untextured, since there would be
+# nothing to upload.
 # --capacity live..4096 raises Config3D::max_instances above what the run places, at
 # identical geometry and identical pixels, to price render()'s walk over unused instance
 # slots. Values below the live instance count are rejected with an explicit message rather
