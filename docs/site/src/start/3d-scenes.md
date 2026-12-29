@@ -58,6 +58,8 @@ In CMake, `blit_scene_game(game THREE_D SOURCES game.cpp)` links the 3D library 
 
 A `GameScene3D` made as above uses the default [[sdk::Scene3DConfig]]: 512 meshes, 128 textures, 1024 instances, a 16 MiB resource budget, 256 objects per scene and 512 draws per scene. A scene that needs more, or a device that should use less, passes its own renderer session:
 
+Size these for memory and for hard limits, not for speed. Measured on a Miyoo Mini Plus at 1 GHz, extra instance slots the renderer never uses cost about 0.03 microseconds each per frame - growing capacity from 125 to 4,096 slots with one visible object cost **+1.0%** renderer CPU. What is actually expensive is the number of objects *drawn*, which is a different number: see [3D performance](3d-performance.md).
+
 ```cpp
 #include "game_scene.hpp"
 #include "scene_3d_game.hpp"

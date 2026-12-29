@@ -119,6 +119,13 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # the oversized-asset case. It is rejected with --mesh: a loaded model's textures come from
 # its asset, so there would be nothing for the flag to change. Runs report texture= for the
 # procedural fixture only, and every size renders a different image.
+# --capacity live..4096 raises Config3D::max_instances above what the run places, at
+# identical geometry and identical pixels, to price render()'s walk over unused instance
+# slots. Values below the live instance count are rejected with an explicit message rather
+# than silently dropping geometry. --render-list switches the measured call to
+# render_scene() with the placed handles, which is the form GameScene3D uses; it and
+# render() must produce identical pixels at any capacity, so a checksum that differs between
+# them is a bug, not a cost.
 # --meshes 1..cubes splits the procedural fixture's cubes into that many contiguous groups,
 # each becoming one mesh plus one instance, so mesh count and instance count move together
 # the way merging moves them in a real scene. Cube positions are baked into the vertices, so

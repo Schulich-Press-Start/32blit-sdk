@@ -1297,13 +1297,14 @@ which re-derives each stored percentage from its own samples and rejects compari
 recorded options do not select exactly one row. That is a hard requirement now: a pair must
 carry `base_config` and `compared_config` naming every option axis, because a checksum can
 legitimately be shared by two configurations that were proved pixel-identical and can then
-no longer say which row a comparison meant. All 89 comparisons across the seven
-sample-schema records (100 samples) are anchored that way; the twelve older records use a
+no longer say which row a comparison meant. All 98 comparisons across the eight
+sample-schema records (110 samples) are anchored that way; the twelve older records use a
 different schema and the auditor reports them as skipped rather than silently passing them.
-The axis list the auditor resolves pairs against now includes `texture`, `meshes` and
-`instances`, which is what caught six texture-size rows becoming ambiguous the moment the
-first of those records landed. Samples in these records are unique by configuration rather
-than by checksum, because two configurations that are proved pixel-identical share one.
+The axis list the auditor resolves pairs against now includes `texture`, `meshes`,
+`instances`, `instance_capacity` and `render_call`, which is what caught six texture-size
+rows becoming ambiguous the moment the first of those records landed. Samples in these
+records are unique by configuration rather than by checksum, because two configurations
+that are proved pixel-identical share one.
 Renderer-only
 capacity at a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time,
 not T113-S3 evidence.
@@ -1407,6 +1408,50 @@ against the one-mesh configuration every earlier record uses:
 
 Samples, derived pairs and commands are in
 [miyoo-mesh-submissions.json](../tools/three-d-checks/miyoo-mesh-submissions.json).
+Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
+frame time, not T113-S3 evidence.
+
+### Renderer capacity and the render entry point at one gigahertz
+
+`Config3D` capacity is normally treated as a memory decision, and the scene guide tells
+authors a device "that should use less" should pass its own renderer session. Meanwhile
+`Renderer3D::render()` walks every configured instance slot, not just the live ones
+(`libs/three_d/three_d.cpp:918-920` selects the all-slots path; the prepare loop at
+`:975-977` tests every slot). So does unused capacity cost frame time? Device medians,
+Miyoo Mini Plus, observed 1 GHz, 320x240, four bands, two lanes, 125 cubes single-sided
+and Flat, moving camera, **one live instance**, ten passes of sixteen frames:
+
+| `max_instances` | `render()` process CPU us | vs 125 | `render_scene()` process CPU us | vs its own 125 |
+| ---: | ---: | ---: | ---: | ---: |
+| 125 | 10,637.6 | — | 10,637.0 | — |
+| 1,000 | 10,656.3 | +0.2% | 10,635.8 | −0.0% |
+| 2,000 | 10,698.0 | +0.6% | 10,630.3 | −0.1% |
+| 4,096 | 10,747.5 | +1.0% | 10,651.2 | +0.1% |
+
+- **Unused instance slots are almost free.** 4,096 slots with one live instance costs
+  +1.0% process CPU — 109.9 us spread over 3,971 unused slots, about **0.028 us per unused
+  slot**, and that rate is flat from 500 to 4,096 slots. Wall time stays inside the
+  run-to-run spread. Trim capacity for memory or to enforce a hard ceiling; do not trim it
+  to buy frames, and do not fear raising it.
+- **The entry point is not a lever either.** `render_scene()` takes an explicit list and
+  skips the walk — which is the form `GameScene3D` already uses
+  (`libs/game_scene/scene_3d.cpp:1593`, `:1704`). It beats `render()` by exactly the walk
+  the all-slots path pays (96.3 us at 4,096 slots, nothing at 125) and both produce
+  byte-identical frames. So there is no reason to restructure a scene around call style.
+- **Keep the two numbers apart.** This is capacity, not draw count. Live draw count *is*
+  expensive and is measured separately in
+  [miyoo-mesh-submissions.json](../tools/three-d-checks/miyoo-mesh-submissions.json);
+  `max_instances` is not.
+
+All ten configurations render the same checksum as the tight-capacity baseline
+(`fe1af4bb65bfa755`), which is what makes these pure-overhead comparisons; that includes
+the device, `qemu-arm -cpu cortex-a7` and x86-64. A harness bug surfaced while measuring
+this and is worth recording: `renderer_bench`'s argument parser capped every numeric flag
+at `max_cubes`, so `--capacity 1000` was rejected as a usage error instead of measured.
+The parser now only guards against overflow and each flag keeps its own bound.
+
+Samples, derived pairs and commands are in
+[miyoo-instance-capacity.json](../tools/three-d-checks/miyoo-instance-capacity.json).
 Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
 frame time, not T113-S3 evidence.
 

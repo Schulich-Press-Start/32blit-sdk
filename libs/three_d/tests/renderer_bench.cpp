@@ -87,6 +87,17 @@ struct Arguments {
     // instances at identical total triangles and identical world positions, so the only
     // variable is how many submissions the renderer has to set up and walk.
     unsigned meshes = 1;
+    // Renderer3D::render() walks every instance slot it was configured with, not just the
+    // live ones, so capacity chosen in Config3D is a per-frame cost rather than a memory
+    // reservation. --capacity sets max_instances above what the fixture uses, at identical
+    // live geometry and identical pixels, to price that walk.
+    unsigned capacity = 0;
+    // Renderer3D::render() walks every configured instance slot; render_scene() takes an
+    // explicit list and walks only what it is given. GameScene3D uses the list form, so an
+    // author who grows max_instances pays the walk only if they call render() directly.
+    // --render-list switches the measured call so the two paths can be compared at
+    // identical geometry and identical capacity.
+    bool render_list = false;
     const char* capture_prefix = nullptr;
     // Imported-model fixture: a project root plus a project-relative .mesh.json name,
     // i.e. exactly what ProjectAssets::mesh3d() takes. --cubes then counts placed
@@ -99,6 +110,7 @@ struct Arguments {
                          "[--moving-camera] [--untextured] [--flat | --unlit] [--vertex-colors] "
                          "[--single-sided] [--pixel-art] [--affine] [--sun] [--shadows] "
                          "[--texture-size 8..256 power of two] [--meshes 1..cubes] "
+                         "[--capacity live..4096] [--render-list] "
                          "[--capture-prefix PATH]\n"
                          "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
     std::exit(2);
@@ -109,7 +121,11 @@ unsigned number(const char* text) {
     for (; *text; ++text) {
         if (*text < '0' || *text > '9') usage();
         result = result * 10 + unsigned(*text - '0');
-        if (result > max_cubes) usage();
+        // Only a guard against runaway input and overflow: each flag's own range check
+        // rejects wrong values, and they differ (cubes stop at max_cubes, instance
+        // capacity at the renderer's 4096). A shared per-flag ceiling here silently
+        // rejected --capacity above max_cubes, so sweeps looked like usage errors.
+        if (result > 65535u) usage();
     }
     return result;
 }
@@ -158,6 +174,11 @@ Arguments arguments(int argc, char** argv) {
         } else if (!std::strcmp(argv[i], "--meshes")) {
             if (++i == argc) usage();
             result.meshes = number(argv[i]);
+        } else if (!std::strcmp(argv[i], "--capacity")) {
+            if (++i == argc) usage();
+            result.capacity = number(argv[i]);
+        } else if (!std::strcmp(argv[i], "--render-list")) {
+            result.render_list = true;
         } else if (!std::strcmp(argv[i], "--capture-prefix")) {
             if (++i == argc || !*argv[i] || argv[i][0] == '-') usage();
             result.capture_prefix = argv[i];
@@ -189,6 +210,11 @@ Arguments arguments(int argc, char** argv) {
     if (result.mesh_root && result.meshes != 1)
         usage();
     if (!result.meshes || result.meshes > result.cubes)
+        usage();
+    // 4096 is Renderer3D's own ceiling for max_instances. The lower bound depends on how
+    // many instances the fixture will actually place, which needs the loaded model, so it
+    // is checked after loading; the ceiling is a static rule and belongs here.
+    if (result.capacity && result.capacity > 4096)
         usage();
     return result;
 }
@@ -402,16 +428,22 @@ int main(int argc, char** argv) {
     // renderer's capacity has to cover it; --meshes only ever splits one mesh, so the
     // texture count stays one.
     const unsigned procedural_submissions = args.meshes;
+    const unsigned live = copies > procedural_submissions ? copies : procedural_submissions;
+    // Capacity has to cover the live geometry; --capacity only ever adds empty slots.
+    if (args.capacity && args.capacity < live)
+        fail("--capacity must be at least the instances this run places");
     sdk::Config3D config;
     config.max_meshes = uint16_t(primitives > procedural_submissions ? primitives : procedural_submissions);
     config.max_textures = uint16_t(primitives);
-    config.max_instances = uint16_t(copies > procedural_submissions ? copies : procedural_submissions);
+    config.max_instances = uint16_t(args.capacity ? args.capacity : live);
     config.max_billboards = 1;
     config.resource_budget_bytes = 4 * 1024 * 1024;
     config.clear_color = {16,25,45};
     sdk::Error3D error = sdk::Error3D::None;
     auto renderer = sdk::Renderer3D::create(config, error);
     require(bool(renderer), error);
+    // Every handle the fixture places, in placement order, for --render-list.
+    std::vector<sdk::Instance3D> placed_instances;
     sdk::MeshRenderOptions3D options;
     options.lighting = args.unlit ? sdk::LightingMode3D::Unlit
                    : args.flat ? sdk::LightingMode3D::Flat : sdk::LightingMode3D::Gouraud;
@@ -464,6 +496,7 @@ int main(int argc, char** argv) {
             for (unsigned index = 0; index < primitives; ++index) {
                 const auto instance = renderer->create_instance(models[index], textures[index], error);
                 require(bool(instance), error);
+                placed_instances.push_back(instance);
                 const auto& material = placed.mesh->primitives[index].material;
                 const sdk::Color3D tint = material ? material->color : sdk::Color3D{255, 255, 255};
                 require(renderer->set_material(instance, textures[index], tint, error), error);
@@ -521,6 +554,7 @@ int main(int argc, char** argv) {
             require(bool(mesh), error);
             const auto instance = renderer->create_instance(mesh, args.textured ? texture : sdk::Texture3D{}, error);
             require(bool(instance), error);
+            placed_instances.push_back(instance);
             const bool options_set = renderer->set_render_options(instance, options, error);
             require(options_set, error);
             require(renderer->set_cast_shadows(instance, args.shadows, error), error);
@@ -577,8 +611,15 @@ int main(int argc, char** argv) {
     }
     const bool camera_set = renderer->set_camera(cameras[0], error);
     require(camera_set, error);
+    // render() walks every configured instance slot; render_scene() walks only the list it
+    // is handed, which is the form GameScene3D uses (libs/game_scene/scene_3d.cpp).
+    const auto draw = [&](blit::Surface& target) {
+        return args.render_list
+            ? renderer->render_scene(target, placed_instances.data(), placed_instances.size(), nullptr, 0, error)
+            : renderer->render(target, error);
+    };
     for (unsigned i = 0; i < warmups; ++i) {
-        const bool rendered = renderer->render(frame.surface, error);
+        const bool rendered = draw(frame.surface);
         require(rendered, error);
     }
     Samples wall, cpu;
@@ -589,7 +630,7 @@ int main(int argc, char** argv) {
         // Its clock-call overhead is not subtracted. These are not additive times.
         const auto cpu_start = process_cpu_ns();
         const auto wall_start = WallClock::now();
-        const bool rendered = renderer->render(frame.surface, error);
+        const bool rendered = draw(frame.surface);
         const auto wall_end = WallClock::now();
         const auto cpu_end = process_cpu_ns();
         require(rendered, error);
@@ -625,11 +666,12 @@ int main(int argc, char** argv) {
     const bool procedural_fixture = true;
 #endif
     std::printf("renderer_bench_version=1 cubes=%u submitted_triangles=%u meshes=%u instances=%u"
+                " instance_capacity=%u"
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
                 " lighting=%s mapping=%s double_sided=%u filter=%s textured=%u vertex_colors=%u"
-                " lights=%u light=%s shadows=%u"
+                " lights=%u light=%s shadows=%u render_call=%s"
                 " compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s fp_contract=%s process_cpu_clock=%s",
-                args.cubes, triangles, meshes, instances,
+                args.cubes, triangles, meshes, instances, unsigned(config.max_instances),
                 args.frames, warmups, unsigned(args.moving_camera), width, height,
                 BLIT3D_BENCH_BANDS, BLIT3D_BENCH_LANES, BLIT3D_BENCH_WORKER_CPU,
                 args.unlit ? "Unlit" : args.flat ? "Flat" : "Gouraud",
@@ -638,6 +680,7 @@ int main(int argc, char** argv) {
                 args.pixel_art ? "PixelArt" : "Nearest",
                 unsigned(args.textured), unsigned(colors_in), args.lights,
                 args.sun ? "downward" : "forward", unsigned(args.shadows),
+                args.render_list ? "render_scene" : "render",
                 BLIT3D_BENCH_COMPILER_ID, BLIT3D_BENCH_COMPILER_VERSION, BLIT3D_BENCH_BUILD_CONFIG,
                 BLIT3D_BENCH_FP_CONTRACT, process_cpu_clock);
     if (procedural_fixture)
