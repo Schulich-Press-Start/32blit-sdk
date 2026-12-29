@@ -205,7 +205,7 @@ Each instance has its own [[sdk::MeshRenderOptions3D]], set with [[sdk::Renderer
 | `texture_mapping` | `Perspective` (default), `Affine` | Affine skips the perspective correction. It is cheaper - 11.2% less renderer CPU on a 1,480-triangle imported model at 320x240 on the Miyoo Mini Plus - but textures on large faces near the camera visibly bend. |
 | `filter` | `Nearest` (default), `PixelArt` | PixelArt keeps each texel a solid block but blends the screen pixels that fall on a texel edge, so magnified pixel art keeps even proportions as it moves. |
 | `double_sided` | `true` (default), `false` | `false` skips triangles facing away from the camera, which is a large saving on closed models. It changes the image wherever an inside face was visible, and it removes faces outright on genuinely two-sided or open geometry (flat planes seen from behind, ribbons, cards, leaves) and on inconsistently wound assets, so check the picture after switching it. |
-| `vertex_colors` | `true` (default), `false` | `false` draws the mesh's vertex colours as white, at the cost of an uncoloured mesh. |
+| `vertex_colors` | `true` (default), `false` | `false` draws the mesh's vertex colours as white, at the cost of an uncoloured mesh. On a real imported model the colour stream itself measured no measurable cost (-0.4% renderer process CPU under `Flat`, -0.1% under `Unlit`), so leave this on unless you want the colours off. |
 
 Mesh textures repeat at their edges. If you pack several images into one texture atlas, leave padding around each image, because filtering near a UV edge can read the neighbouring image.
 
@@ -224,7 +224,9 @@ Lighting is a quality setting you can trade for speed. The SDK's procedural rend
 | 512 | Gouraud, textured | 10800.6 us |
 | 512 | Flat, textured | 7865.8 us |
 
-On this benchmark Flat untextured takes about half the time of Gouraud untextured, and Flat textured about three quarters of Gouraud textured. Vertex colours added about 1% to Gouraud untextured and Flat paths, and about 12% to Gouraud textured. Unlit does less work than Flat, but the benchmark has no Unlit measurement. These are desktop numbers for a generated test scene; measure your own game on its target device.
+On this benchmark Flat untextured takes about half the time of Gouraud untextured, and Flat textured about three quarters of Gouraud textured. Vertex colours added about 1% to Gouraud untextured and Flat paths, and about 12% to Gouraud textured.
+
+The same benchmark on a Miyoo Mini Plus at 1 GHz measures all three modes on a real imported model as well as on generated cubes. `Unlit` does less work than `Flat`, but how much less depends on the rest of your settings: on the model at 1,480 triangles with back-face culling already on, `Flat` to `Unlit` is only **8.4%** of renderer process CPU, while at 2,560 and 20,480 triangles with the default double-sided drawing it is 14.1% and 16.4%. Vertex colours on that same imported model cost **nothing measurable** (-0.4% under `Flat`, -0.1% under `Unlit`, ten passes), so the reason to bake vertex colours is to be allowed to use `Unlit`, not to save the cost of the colour stream; on generated cubes the stream measured +4.7% to +5.4%, which did not reproduce on the model. Full tables, with the option combinations each number was taken at, are under "A Nintendo DS triangle budget at one gigahertz" in `docs/3DPerformance.md` in the SDK repository. These are renderer-only numbers on one device, not displayed frame rates and not T113-S3 evidence; measure your own game on its target device.
 
 ## Billboards
 

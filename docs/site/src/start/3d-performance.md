@@ -13,7 +13,7 @@ The 3D renderer runs on the CPU. On a handheld, the frame rate depends on how ma
 Every number here comes from `docs/3DPerformance.md` in the SDK repository, which records the exact build, settings and run counts. Read the scope before comparing a number with your game:
 
 - **Device.** Miyoo Mini Plus (ARM Cortex-A7, NEON) at an observed 1 GHz unless a row says 1.2 GHz. No T113 runtime numbers exist; see [T113 class devices](#t113-class-devices).
-- **Render size.** 320x240, scaled to the 640x480 panel.
+- **Render size.** 320x240, scaled to the 640x480 panel, with four configurations measured at 160x120 for comparison.
 - **Length.** Short samples (8 to 256 frames or intervals). None of them shows sustained or thermal performance.
 - **Two kinds of measurement.** The *procedural benchmark* (`blit_renderer_bench`) times only `render()` on generated cubes: no game update, no presenter, no display. The *scene runs* time whole frames of a private test game with tile-based Town and Route scenes, including updates and presentation. Do not mix the two.
 
@@ -44,15 +44,19 @@ With image-based reprojection, the same game holds 60 fps on Town and Route at 1
 
 ## What to change first
 
-In rough order of effect for a scene that misses its frame time:
+In rough order of effect for a scene that misses its frame time. The percentages are renderer process CPU measured on the same 1,480 imported triangles on a Miyoo Mini Plus at 1 GHz, so they are directly comparable to each other; each one changes the picture, so check the look after each step. Full tables under "A Nintendo DS triangle budget at one gigahertz" in `docs/3DPerformance.md` in the SDK repository:
 
-1. **Render size.** Pixel work scales with the number of pixels. 320x240 has a quarter of the pixels of 640x480. Choose it in **File > Project Rendering > 3D Resolution**.
-2. **Lighting mode.** Set `MeshRenderer3D.lighting` to `Flat` for terrain and buildings. On the measured scenes it looked almost the same and gained 7.5% to 8.5%.
-3. **Shadows.** Set `cast_shadows` only on meshes whose shadow is noticed.
-4. **Textures.** Textured filling is the largest single cost. Untextured meshes with material or vertex colours are much cheaper, though they change the look. Keep textures no larger than they appear on screen.
-5. **What is drawn.** Set `visible` to false on meshes that are off screen or too far away to matter (see [Culling](#culling-large-levels)), and merge many small meshes that share a material into one.
-6. **Render rate.** A game that cannot reach 60 fps steadily often looks better at a steady 30: set `"render_fps": 30` in `blit-project.json`, or call `blit::set_render_rate(30)`. The simulation stays at 100 updates per second. Turn on motion interpolation to keep movement smooth; see [Frame pacing](frame-pacing.md).
-7. **Reprojection.** For a camera that moves through a mostly static world, [3D reprojection](3d-reprojection.md) shows warped frames between rendered ones.
+1. **Back-face culling.** Set `MeshRenderer3D.double_sided` to `false` on closed models. It removes triangles the camera never sees: **-40.0%** here, the largest single saving measured. It changes the image only where an inside face was previously visible, and it deletes faces outright on genuinely two-sided or open geometry (flat planes seen from behind, ribbons, cards, leaves) and on badly wound assets, so look at the result.
+2. **Lighting mode.** Set `MeshRenderer3D.lighting` to `Flat` for terrain and buildings: a further **-35.5%** measured, and on the scene runs above it looked almost the same and gained 7.5% to 8.5% frame rate. Note that `Flat` ignores point lights entirely, so use `Gouraud` where a point light has to be seen.
+3. **Render size.** One quarter of the pixels is **not** a quarter of the time: 320x240 to 160x120 measured only **-28.4%** on a real model (-38.7% on cubes), because setup and geometry work does not shrink with the screen. Worth taking, but it is third, not first. Choose it in **File > Project Rendering > 3D Resolution**.
+4. **Texture mapping.** `MeshRenderOptions3D::texture_mapping` to `Affine` for flat ground, walls and anything viewed head-on: a further **-11.2%**, at the cost of textures visibly bending on large faces near the camera.
+5. **Shadows.** Set `cast_shadows` only on meshes whose shadow is noticed.
+6. **Textures.** Textured filling is the largest single cost in whole-frame scene runs. Untextured meshes with material or vertex colours are much cheaper, though they change the look. Keep textures no larger than they appear on screen.
+7. **What is drawn.** Set `visible` to false on meshes that are off screen or too far away to matter (see [Culling](#culling-large-levels)), and merge many small meshes that share a material into one.
+8. **Render rate.** A game that cannot reach 60 fps steadily often looks better at a steady 30: set `"render_fps": 30` in `blit-project.json`, or call `blit::set_render_rate(30)`. The simulation stays at 100 updates per second. Turn on motion interpolation to keep movement smooth; see [Frame pacing](frame-pacing.md).
+9. **Reprojection.** For a camera that moves through a mostly static world, [3D reprojection](3d-reprojection.md) shows warped frames between rendered ones.
+
+Taken together on the same 1,480 triangles, culling + `Flat` + `Affine` is **-65.7%** renderer process CPU against the shipped double-sided Gouraud perspective defaults, and adding 160x120 takes it to **-75.9%**. None of that needs a code change: all of it is project or component settings.
 
 ### Build settings for Linux handhelds
 

@@ -1157,6 +1157,9 @@ lanes, moving camera, five passes, renderer only:
 | model, 1,480 tris | defaults, Affine | 8,785 | 16,424 | 11.10 |
 | model, 1,480 tris at 160x120 | defaults (Gouraud, double-sided, Perspective) | 6,786 | 12,334 | 8.33 |
 | model, 1,480 tris at 160x120 | single-sided, Flat, Affine | 2,239 | 4,152 | 2.81 |
+| model, 1,480 tris | single-sided, Flat, vertex colours | 3,471 | 6,642 | 4.49 |
+| model, 1,480 tris | single-sided, Unlit | 3,218 | 6,108 | 4.13 |
+| model, 1,480 tris | single-sided, Unlit, vertex colours | 3,252 | 6,100 | 4.12 |
 | cubes, 1,500 tris at 160x120 | defaults (Gouraud, double-sided, Perspective) | 6,900 | 12,968 | 8.65 |
 | cubes, 1,500 tris at 160x120 | single-sided, Flat, Affine | 2,816 | 5,489 | 3.66 |
 
@@ -1201,7 +1204,24 @@ lanes, moving camera, five passes, renderer only:
   default at 320x240.
 - **The cube fixture is conservative here.** At equal triangle counts the imported model
   is cheaper per triangle under every option combination, so sizing a budget on cubes
-  overstates model cost.
+  overstates model cost. The conservative direction is not uniform, though: on resolution
+  the cubes lose *more* than the model (see the ranking above), so cube-based sizing also
+  overstates the sensitivity of real scenes to render size.
+- **The per-vertex colour stream is free on a real model; the shading mode it unlocks is
+  not.** `--vertex-colors` on the 1,480-triangle imported model costs **-0.4%** process
+  CPU under Flat and **-0.1%** under Unlit over ten passes (wall -0.6% / +1.0%), against
+  the +5.4% / +4.7% measured on procedural cubes — that cube cost does not reproduce on a
+  185-instance imported model. So a vertex-colour bake is not worth doing to avoid
+  colour-stream cost; it is only worth doing to switch a model from `Gouraud` or `Flat` to
+  `Unlit`. With back-face culling already on at this budget that switch is worth **8.4%**
+  process CPU (6,669.6 → 6,107.5 us, wall 3,491.8 → 3,218.3 us), which is smaller than the
+  14.1% and 16.4% Flat-to-Unlit steps recorded in
+  [miyoo-imported-model.json](../tools/three-d-checks/miyoo-imported-model.json) at
+  2,560 and 20,480 double-sided triangles. Both sets are correct for their own contracts;
+  reach for the smaller number when the scene is already disciplined.
+  A `colors` array is inert unless vertex colour is enabled: the colour-carrying probe
+  renders byte-identically to the shipped asset with `--vertex-colors` off
+  (`a81ecf3d323620aa`).
 - **Point lights only reach Gouraud, and they still cost money under the other modes.**
   Adding four point lights to the single-sided Flat model changed no pixels at all
   (`a81ecf3d323620aa` at `--lights 0` and at `--lights 4`) while still costing **+4.1%**
@@ -1223,7 +1243,7 @@ lanes, moving camera, five passes, renderer only:
 - **PixelArt at the budget is expensive too:** +30.4% process CPU on the model
   (6,661 → 8,684 us) on top of single-sided plus Flat, matching the +26.8% measured on
   6,144 cubes.
-- **Parity holds.** All nineteen configurations — 320x240 and 160x120 — are byte-identical
+- **Parity holds.** All twenty-three configurations — 320x240, 160x120, and the colour-stream probe set — are byte-identical
   across ARM NEON, ARM scalar (`-DBLIT3D_SCALAR_SPANS`) and x86-64 at matched render
   settings, and every device checksum reproduced under `qemu-arm -cpu cortex-a7` at the
   same `--frames`. Parity needs `BLIT3D_BANDS` and `BLIT3D_RENDER_THREADS` to match as
@@ -1234,8 +1254,11 @@ lanes, moving camera, five passes, renderer only:
   cross-build (`-DBLIT3D_GUARD_BAND=16`, render size 352x264) also configures, builds
   `--mesh` and renders; its checksum differs by render size, not by pixel path.
 
-Nineteen configurations, each with checksum, pass count and process CPU per triangle, are
-in [miyoo-nds-budget.json](../tools/three-d-checks/miyoo-nds-budget.json); samples there
+Twenty-three configurations, each with checksum, pass count and process CPU per triangle,
+are in [miyoo-nds-budget.json](../tools/three-d-checks/miyoo-nds-budget.json); every
+record in that directory is validated by `python3 tools/three-d-checks/audit_records.py`,
+which re-derives each stored percentage from its own samples and rejects comparisons whose
+recorded options do not select exactly one row. Samples there
 are unique by configuration rather than by checksum, because two configurations that are
 proved pixel-identical share one. Renderer-only
 capacity at a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time,

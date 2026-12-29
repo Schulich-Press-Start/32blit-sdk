@@ -118,6 +118,9 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # holds them, so an exact triangle budget is expressible (--cubes 125 is 1,500
 # procedural triangles; 1/64/512 keep their historical 1x1/4x4/8x8 layouts).
 # See docs/3DPerformance.md "A Nintendo DS triangle budget at one gigahertz".
+# Compare checksums only between builds with identical BLIT3D_WIDTH, BLIT3D_HEIGHT,
+# BLIT3D_BANDS and BLIT3D_RENDER_THREADS, and at the same --frames. A default host
+# build (8 bands, 1 lane) is not a parity partner for a 4-band 2-lane ARM build.
 ```
 
 Bare device compile/link check (Linux/WSL; STM32 160x120 & 320x240, T113 320x240):
