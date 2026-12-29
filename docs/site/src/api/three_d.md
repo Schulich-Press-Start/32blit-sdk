@@ -204,7 +204,7 @@ Each instance has its own [[sdk::MeshRenderOptions3D]], set with [[sdk::Renderer
 | `lighting` | `Gouraud` (default), `Flat`, `Unlit` | Gouraud lights each vertex and blends across the face. Flat lights each face once. Unlit skips lighting: faces show the material colour and texture as they are. Only Gouraud responds to point lights: on Flat they leave the image unchanged, and Unlit ignores the directional light too (see [Lighting modes](#lighting-modes)). |
 | `texture_mapping` | `Perspective` (default), `Affine` | Affine skips the perspective correction. It is cheaper, but textures on large faces near the camera visibly bend. |
 | `filter` | `Nearest` (default), `PixelArt` | PixelArt keeps each texel a solid block but blends the screen pixels that fall on a texel edge, so magnified pixel art keeps even proportions as it moves. |
-| `double_sided` | `true` (default), `false` | `false` skips triangles facing away from the camera. |
+| `double_sided` | `true` (default), `false` | `false` skips triangles facing away from the camera, which is a large saving on closed models. It changes the image wherever an inside face was visible, and it removes faces outright on genuinely two-sided or open geometry (flat planes seen from behind, ribbons, cards, leaves) and on inconsistently wound assets, so check the picture after switching it. |
 | `vertex_colors` | `true` (default), `false` | `false` draws the mesh's vertex colours as white, at the cost of an uncoloured mesh. |
 
 Mesh textures repeat at their edges. If you pack several images into one texture atlas, leave padding around each image, because filtering near a UV edge can read the neighbouring image.

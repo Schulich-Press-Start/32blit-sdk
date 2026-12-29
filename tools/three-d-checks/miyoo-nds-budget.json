@@ -429,5 +429,40 @@
   "doc_gap": "docs/site/src/api/three_d.md said Flat \"lights each face once\" and documented four point-light slots without noting that only Gouraud responds to them. Corrected alongside this record."
  },
  "timed_configurations": 11,
- "derived_note": "base_config / compared_config name the exact sample rows each pair compares, so pairs whose two configurations are pixel-identical (same checksum) stay auditable; the percentages are taken from those rows."
+ "derived_note": "base_config / compared_config name the exact sample rows each pair compares, so pairs whose two configurations are pixel-identical (same checksum) stay auditable; the percentages are taken from those rows.",
+ "culling_pixel_impact": {
+  "summary": "Back-face culling is not a pixel-preserving change: it changes the image wherever an inside face was visible. Measured by capturing full 320x240 RGB565 frames with --capture-prefix and diffing them, at matched options with and without --single-sided.",
+  "measured": [
+   {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Flat",
+    "pixels_different": 722,
+    "pixels": 76800,
+    "percent": 0.94,
+    "mean_max_channel_difference": 0.65
+   },
+   {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 64,
+    "lighting": "Flat",
+    "pixels_different": 768,
+    "pixels": 76800,
+    "percent": 1.0,
+    "mean_max_channel_difference": 0.7
+   },
+   {
+    "fixture": "assets/mesh/floor.mesh.json",
+    "copies": 64,
+    "lighting": "Flat",
+    "pixels_different": 3252,
+    "pixels": 76800,
+    "percent": 4.23,
+    "mean_max_channel_difference": 1.52
+   }
+  ],
+  "where": "Against the 16,25,45 clear colour, no pixel appears or disappears between the two runs on any fixture: every difference is the same pixel drawn with a different colour or depth winner. On these assets that is inside-face and silhouette-edge behaviour, not missing geometry, so culling is drawing the geometrically correct face here.",
+  "rule": "Treat single-sided as an authoring decision per asset, not a global default to flip. It is correct and free on closed, consistently wound models. It will remove faces outright on geometry that is genuinely two-sided or open (flat planes seen from behind, ribbons, cards, leaves) or on assets whose winding is inconsistent, so check the picture after switching, not just the frame time.",
+  "note": "The shipped example descriptors are not all closed solids, so a project importing them should diff or view the result before relying on culling."
+ }
 }

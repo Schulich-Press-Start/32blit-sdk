@@ -1162,6 +1162,17 @@ lanes, moving camera, five passes, renderer only:
   double-sided Gouraud default on the model. The same 1,500-triangle budget therefore
   costs a factor of 2.6 per triangle depending only on options the editor already
   exposes.
+- **Back-face culling is not pixel-preserving, so it is an authoring call per asset.**
+  Diffing full captured frames at matched options with and without `--single-sided`
+  changes 0.94% of pixels on the pavilion at 37 copies (722 of 76,800, mean maximum
+  channel difference 0.65 of 255), 1.00% at 64 copies, and 4.23% on `floor.mesh.json`
+  (mean 1.52). Against the 16,25,45 clear colour no pixel appears or disappears on any
+  fixture — each difference is the same pixel drawn with a different colour or depth
+  winner — which is inside-face and silhouette-edge behaviour, and means culling is
+  picking the geometrically correct face on these assets. Culling removes faces outright
+  on genuinely two-sided or open geometry (flat planes seen from behind, ribbons, cards,
+  leaves) and on inconsistently wound assets, so verify the picture after switching, not
+  only the frame time.
 - **The cube fixture is conservative here.** At equal triangle counts the imported model
   is cheaper per triangle under every option combination, so sizing a budget on cubes
   overstates model cost.
