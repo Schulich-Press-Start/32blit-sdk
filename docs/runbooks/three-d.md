@@ -136,6 +136,13 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # texture_uploads and texture_upload_bytes so cost is attributed to the copy, not guessed at;
 # bytes per frame is width*height*2. Rejected with --untextured, since there would be
 # nothing to upload.
+# --depth-capture turns on the renderer's full-frame depth copy (Renderer3D::set_depth_capture),
+# the prerequisite reprojection needs. It is enabled once, before the timed loop, which is what a
+# scene does when it first leaves Off; the charge measured is the per-render copy each band makes
+# into that buffer, and it sits inside the interval because every rendered frame pays it. Reported
+# as depth_capture and depth_copy_bytes (render width x height x 2 per render). It cannot change
+# the image - the copy reads the z-buffer after each band is drawn - so capture rows share their
+# fixture's reference checksums, which is the check that the flag did not perturb the pipeline.
 # --capacity live..4096 raises Config3D::max_instances above what the run places, at
 # identical geometry and identical pixels, to price render()'s walk over unused instance
 # slots. Values below the live instance count are rejected with an explicit message rather

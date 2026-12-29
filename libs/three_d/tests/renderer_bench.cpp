@@ -113,6 +113,11 @@ struct Arguments {
     // (libs/game_scene/scene_3d.cpp:1587, :1653). Bytes copied per frame is width*height*2,
     // so the size axis is the cost axis.
     bool animate_texture = false;
+    // Reprojection needs the renderer's full-frame depth copy, and the API doc says enabling
+    // it "allocates render_width()*render_height() uint16_t values; each render then also
+    // copies every band's depth (2 bytes per pixel)". That per-render charge is what every
+    // reprojection mode pays before its own warp, and it had never been measured.
+    bool depth_capture = false;
     const char* capture_prefix = nullptr;
     // Imported-model fixture: a project root plus a project-relative .mesh.json name,
     // i.e. exactly what ProjectAssets::mesh3d() takes. --cubes then counts placed
@@ -126,7 +131,7 @@ struct Arguments {
                          "[--single-sided] [--pixel-art] [--affine] [--sun] [--shadows] "
                          "[--texture-size 8..256 power of two] [--meshes 1..cubes] "
                          "[--capacity live..4096] [--render-list] [--draw 1..instances] "
-                         "[--animate-texture] "
+                         "[--animate-texture] [--depth-capture] "
                          "[--capture-prefix PATH]\n"
                          "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
     std::exit(2);
@@ -203,6 +208,8 @@ Arguments arguments(int argc, char** argv) {
             if (!result.draw) usage();
         } else if (!std::strcmp(argv[i], "--animate-texture")) {
             result.animate_texture = true;
+        } else if (!std::strcmp(argv[i], "--depth-capture")) {
+            result.depth_capture = true;
         } else if (!std::strcmp(argv[i], "--capture-prefix")) {
             if (++i == argc || !*argv[i] || argv[i][0] == '-') usage();
             result.capture_prefix = argv[i];
@@ -681,6 +688,12 @@ int main(int argc, char** argv) {
             require(renderer->update_texture(texture.handle,
                                             {texture.pixels, texture.width, texture.height}, error), error);
     };
+    // The reprojection prerequisite itself: allocating the depth buffer and asking the
+    // renderer to fill it happens once, outside the timed loop, which is what a scene does
+    // when it first leaves Off. The charge measured is the per-render copy.
+    if (args.depth_capture)
+        require(renderer->set_depth_capture(true, error), error);
+    const size_t depth_bytes = args.depth_capture ? size_t(width) * height * 2u : 0u;
     const auto draw = [&](blit::Surface& target) {
         return args.render_list
             ? renderer->render_scene(target, placed_instances.data(), drawn_instances, nullptr, 0, error)
@@ -746,7 +759,8 @@ int main(int argc, char** argv) {
                 " instance_capacity=%u"
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
                 " lighting=%s mapping=%s double_sided=%u filter=%s textured=%u vertex_colors=%u"
-                " lights=%u light=%s shadows=%u render_call=%s texture_uploads=%u texture_upload_bytes=%u"
+                " lights=%u light=%s shadows=%u render_call=%s depth_capture=%u depth_copy_bytes=%u"
+                " texture_uploads=%u texture_upload_bytes=%u"
                 " compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s fp_contract=%s process_cpu_clock=%s",
                 args.cubes, triangles, meshes, instances, drawn, unsigned(config.max_instances),
                 args.frames, warmups, unsigned(args.moving_camera), width, height,
@@ -758,6 +772,7 @@ int main(int argc, char** argv) {
                 unsigned(args.textured), unsigned(colors_in), args.lights,
                 args.sun ? "downward" : "forward", unsigned(args.shadows),
                 args.render_list ? "render_scene" : "render",
+                args.depth_capture ? 1u : 0u, unsigned(depth_bytes),
                 args.animate_texture ? unsigned(updatable_textures.size()) : 0u,
                 args.animate_texture ? unsigned(upload_bytes) : 0u,
                 BLIT3D_BENCH_COMPILER_ID, BLIT3D_BENCH_COMPILER_VERSION, BLIT3D_BENCH_BUILD_CONFIG,

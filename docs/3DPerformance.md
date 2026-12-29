@@ -1297,8 +1297,8 @@ which re-derives each stored percentage from its own samples and rejects compari
 recorded options do not select exactly one row. That is a hard requirement now: a pair must
 carry `base_config` and `compared_config` naming every option axis, because a checksum can
 legitimately be shared by two configurations that were proved pixel-identical and can then
-no longer say which row a comparison meant. All 114 comparisons across the ten
-sample-schema records (136 samples) are anchored that way; the twelve older records use a
+no longer say which row a comparison meant. All 118 comparisons across the eleven
+sample-schema records (144 samples) are anchored that way; the twelve older records use a
 different schema and the auditor reports them as skipped rather than silently passing them.
 The axis list the auditor resolves pairs against now includes `texture`, `meshes`,
 `instances`, `instance_capacity`, `render_call`, `drawn`, `texture_uploads` and
@@ -1626,6 +1626,54 @@ Samples, derived pairs and commands are in
 Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
 frame time, not T113-S3 evidence. It also excludes generating the new pixels, pricing only
 the hand-off to the renderer.
+
+### What the reprojection prerequisite costs at one gigahertz
+
+The reprojection page prices memory and the warp's 5 to 6 ms of main-thread time, and its
+API doc says enabling depth capture means "each render then also copies every band's depth
+(2 bytes per pixel)" — but the per-render charge was never in the Costs list, and it is a
+cost every reprojection mode pays whether or not a warp ever happens. `--depth-capture`
+calls `Renderer3D::set_depth_capture(true)` once, before the timed loop, exactly what a
+scene does when it first leaves `Off`; the copy itself then falls inside the measured
+interval. It is a masked pass over each band's z-buffer
+(`libs/three_d/three_d.cpp:483-488`), so it scales with render area and not with scene
+complexity. Device medians, Miyoo Mini Plus, observed 1 GHz, four bands, two lanes,
+single-sided and Flat, moving camera, ten passes of sixteen frames:
+
+| Fixture (capture off → on) | Process CPU us | vs capture off | Wall us | vs capture off | Bytes copied per render |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 320x240, no band, 1,500 triangles | 10,615.1 → 10,981.8 | **+3.5%** | 5,701.6 → 5,915.6 | **+3.8%** | 0 → 153,600 |
+| 320x240, no band, model, 1,480 triangles | 6,614.8 → 6,966.0 | **+5.3%** | 3,473.6 → 3,658.0 | **+5.3%** | 0 → 153,600 |
+| 352x264, guard band 16, 1,500 triangles | 12,044.9 → 12,442.9 | **+3.3%** | 6,425.0 → 6,732.2 | **+4.8%** | 0 → 185,856 |
+| 384x288, guard band 32, 1,500 triangles | 13,611.4 → 14,031.2 | **+3.1%** | 7,269.4 → 7,537.7 | **+3.7%** | 0 → 221,184 |
+
+- **The prerequisite is real: 350 to 420 microseconds a render at 1 GHz**, charged before
+  the warp does anything. +3.5% CPU on a 10.6 ms frame, +5.3% on a cheap 6.6 ms frame.
+- **It is per render pixel, not per scene:** 4.77 ns/pixel (320x240 cubes), 4.57 (320x240
+  model), 4.28 (352x264), 3.80 (384x288). Same ~400 us, so the share shrinks as the frame
+  gets expensive — +5.3% of a 6.6 ms frame, +3.1% of a 13.6 ms one.
+- **The guard band and the capture compound, and reprojection needs both.** The band is
+  already +13.2% CPU on cubes ("Guard band render cost" above); capture adds +3.3% on top,
+  so a reprojection-ready 352x264 frame pays about **+17% before the warp's own 5 to 6 ms
+  or any of its saving**. The disciplined "3.15 ms" frame is about 3.4 ms with capture on
+  and about 3.8 ms with the recommended band and capture both on.
+- **Mechanism:** ~4.3 ns per pixel is roughly four cycles per texel on a Cortex-A7, which
+  reads as cache-bandwidth-bound — source plus destination are 300 KiB at 320x240 and
+  432 KiB at 384x288, far beyond the 32 KiB L1 — and the mask that strips the
+  shadow-receiver flag is why it cannot be a plain memcpy.
+- **It never changes the image.** All four fixtures keep their exact reference checksums
+  with capture on (`fe1af4bb65bfa755`, `a81ecf3d323620aa`, `78cd61331c79ce31`,
+  `fa89637517e48451`), because the copy reads the z-buffer after each band is drawn. So
+  this is a pure cost to budget, never a visual trade.
+- **Noise:** ten-pass sigma is recorded per row (`pass_sigma_us`, 30 to 158 us); the
+  +350 to +420 us signal is 4 to 10 sigma. The model's base row is the loosest at 158 us
+  (2.4%), which is why its CPU and wall agreeing at +5.3% is the meaningful check.
+
+Samples, derived pairs and commands are in
+[miyoo-depth-capture.json](../tools/three-d-checks/miyoo-depth-capture.json). This prices
+the renderer half only: warp, hole fill and overlays are separate main-thread time, and
+the quality gate can still force a fresh render. Renderer-only cost at a pinned clock on
+Miyoo hardware; not displayed FPS, not a game frame time, not T113-S3 evidence.
 
 ### Guard band render cost at one gigahertz
 
