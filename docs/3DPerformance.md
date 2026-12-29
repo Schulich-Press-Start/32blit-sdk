@@ -115,7 +115,7 @@ Raster work counts are a separate diagnostic: build with `-DBLIT3D_RASTER_PROFIL
 
 ## Observed local evidence
 
-These are sanitized numerical extracts from local `miyoo-presentation-study/results.json` and `miyoo-cpu-study/{results.json,update-cpu-savings.json,profile-moving.json,profile-static.json,final-normal-moving.json}`. They describe a private game workload, not a redistributable benchmark fixture. No ROM-derived image, asset, source or raw private log is required or included here. The records do not supply a complete compiler/commit manifest; therefore these historical samples are context, not a fully reproducible public performance baseline.
+These are sanitized numerical extracts from local `miyoo-presentation-study/results.json` and `miyoo-cpu-study/{results.json,update-cpu-savings.json,profile-moving.json,profile-static.json,final-normal-moving.json}`. They describe a private game workload, not a redistributable benchmark fixture. No ROM-derived image, asset, source or raw private log is required or included here. The records do not supply a complete compiler/commit manifest; therefore these historical samples are context, not a fully reproducible public performance baseline. The `miyoo-*.json`, `mesh-reject.json` and `smooth-fixed.json` records cited below are kept outside the repository.
 
 All rows below used a **1 GHz** Miyoo setting, not the separate 1.2 GHz capacity method described later. The renderer/presenter path was 320x240 to 640x480, with a 60 Hz requested render target and fixed 10 ms updates.
 
@@ -209,7 +209,7 @@ Raw interval sums match the logged elapsed nanoseconds for every included row; p
 
 The normal-versus-diagnostic Town comparison exposes pacing/wakeup losses; the coarse-sleep probes above support investigating OS timer behaviour. It does not isolate a particular kernel change or justify busy-spinning. Raising the CPU clock alone did not recover 60 Hz under normal pacing. Diagnostic GFX exceeds 60/s on average but misses the budget in 26 intervals: neither stable 60 FPS nor 64 unique LCD frames/s is established. Route remains over budget without intentional pacing, so a timer-only change cannot solve that workload. RAM versus GFX measures different completion boundaries, not an isolated presenter-stage subtraction.
 
-Town and Route use fixed starting positions and the same scripted movement rule, but differ in scene content and geometry. Their comparison is an integration stress case, not a controlled triangle-count scaling test. Use the public procedural benchmark's 1/64/512 cube workloads for that controlled comparison. The first attempted Town sample ran concurrently with an installed interactive demo and was excluded; the demo was stopped before the included runs. Private raw logs/CSV remain local; sanitized numerical records are retained in [miyoo-capacity.json](../tools/three-d-checks/miyoo-capacity.json). None of these short samples establishes sustained thermal performance or T113 performance.
+Town and Route use fixed starting positions and the same scripted movement rule, but differ in scene content and geometry. Their comparison is an integration stress case, not a controlled triangle-count scaling test. Use the public procedural benchmark's 1/64/512 cube workloads for that controlled comparison. The first attempted Town sample ran concurrently with an installed interactive demo and was excluded; the demo was stopped before the included runs. Private raw logs/CSV remain local; sanitized numerical records are retained in `miyoo-capacity.json`. None of these short samples establishes sustained thermal performance or T113 performance.
 
 The public benchmark was also run directly on the Miyoo at 1.2 GHz with Release GCC 15.3.0, profiling off, two lanes, worker CPU 1, **eight bands**, 320x240 output, four warmups and eight measured frames. These are offscreen `render()` timings with a moving camera, Gouraud lighting, perspective mapping, nearest filtering, double-sided triangles and no shadow pass. One combined mesh/instance is used in each case; the intended changing dimension is the number of generated cubes, which also changes coverage. Submitted triangles are not a measured visible-triangle count.
 
@@ -245,7 +245,7 @@ Final executable comparisons below use identical quality, scripted movement, 320
 
 This improves normal Town throughput and its median interval; tail latency does **not** improve uniformly, and stable 60 FPS is not established. The 1 GHz gain in this short final comparison is small. The heavier Route remains rendering-bound. A separate final capacity sample completed 65.442 intervals/s at 1.2 GHz; it is not the normal mode or measured unique LCD FPS. The actual native CPU fbdev path also completed a 24-interval smoke at 44.995/s, separately from GFX; that is compatibility evidence, not a paired speed comparison.
 
-Raw intervals, exact totals and settings are retained in [miyoo-pacing.json](../tools/three-d-checks/miyoo-pacing.json). These are short local measurements, not sustained thermal results or T113 performance evidence. Focused deterministic waiter tests cover precise timers, coarse wake selection, late-frame fallback, unsupported/non-progressing drivers, interruption, runtime failure/reopen and zero/closed-display waits. Existing cadence tests retain 30/60 Hz rendering with 100 Hz updates.
+Raw intervals, exact totals and settings are retained in `miyoo-pacing.json`. These are short local measurements, not sustained thermal results or T113 performance evidence. Focused deterministic waiter tests cover precise timers, coarse wake selection, late-frame fallback, unsupported/non-progressing drivers, interruption, runtime failure/reopen and zero/closed-display waits. Existing cadence tests retain 30/60 Hz rendering with 100 Hz updates.
 
 ### Coarse timer phase calibration at 1 GHz
 
@@ -292,7 +292,7 @@ and 11 render-cadence tests passed in both Release and ASan+UBSan, including the
 existing 30/60 Hz rendering with real 100 Hz updates. New cases cover phase-based
 selection, timeout rounding, interrupted sleep and clearing calibration on reset.
 Normal and traced results, settings, source/binary identities and raw intervals
-are retained in [miyoo-timer-phase.json](../tools/three-d-checks/miyoo-timer-phase.json).
+are retained in `miyoo-timer-phase.json`.
 These short samples do not establish thermal stability, unique LCD scanout or
 T113 performance; timer and vblank predictions are not real-time guarantees.
 
@@ -314,11 +314,11 @@ Each normal comparison below measures 120 completed intervals after six warmup f
 
 Static source **and actual framebuffer** captures for both scenes are byte-identical to their pre-change counterparts with the retained four-band configuration. Dynamic hierarchy/interpolation and per-band completion remain separate correctness-test obligations. Eight bands were rejected for this deployment: they were slower in the short comparison and changed some Town raster rounding; Route happened to match. Do not silently substitute that band profile into a same-image speed claim.
 
-Diagnostic 1.2 GHz runs reached 59.170 Town and 44.131 Route completed intervals/s. They are not acceptance results. Stable moving 60 FPS is **not established at 1 GHz**, and Route still exceeds the frame budget substantially. The existing coarse-kernel caveats, shared-host noise and absence of thermal validation still apply. Sanitized exact totals, raw intervals, binary/source identities, intermediate/rejected cases and profiling summaries are retained in [miyoo-oneghz.json](../tools/three-d-checks/miyoo-oneghz.json); private images and game sources remain local.
+Diagnostic 1.2 GHz runs reached 59.170 Town and 44.131 Route completed intervals/s. They are not acceptance results. Stable moving 60 FPS is **not established at 1 GHz**, and Route still exceeds the frame budget substantially. The existing coarse-kernel caveats, shared-host noise and absence of thermal validation still apply. Sanitized exact totals, raw intervals, binary/source identities, intermediate/rejected cases and profiling summaries are retained in `miyoo-oneghz.json`; private images and game sources remain local.
 
 ### Bounded one-gigahertz frame-budget assessment
 
-This pass adds diagnostics and a decision record, **not another production fast path**. It keeps the retained four bands, two lanes, 320x240 render to 640x480 GFX, interpolation, nearest filtering, shadows and fixed 100 Hz simulation. Every device case below used 1 GHz. The private workload and reference images remain private; sanitized totals, intervals, hashes and measurement modes are in [miyoo-budget.json](../tools/three-d-checks/miyoo-budget.json).
+This pass adds diagnostics and a decision record, **not another production fast path**. It keeps the retained four bands, two lanes, 320x240 render to 640x480 GFX, interpolation, nearest filtering, shadows and fixed 100 Hz simulation. Every device case below used 1 GHz. The private workload and reference images remain private; sanitized totals, intervals, hashes and measurement modes are in `miyoo-budget.json`.
 
 The low-overhead pass measures process CPU and nonoverlapping top-level phases over the same 96 completed intervals after six warmup frames. Per-band CPU clocks and raster counters are compiled out. Times below are wall milliseconds per completed interval, not summed owner/worker CPU. Small unclassified loop overhead accounts for the remaining total.
 
@@ -400,7 +400,7 @@ for both scenes. **Rejected and removed:** no cache, extra counters, test target
 or runtime toggle remain in the SDK. Production renderer source snapshots were
 restored; the private prototype and raw evidence were archived outside the
 temporary build folder. Sanitized measurements and source/binary identities are
-in [miyoo-shadow-cache.json](../tools/three-d-checks/miyoo-shadow-cache.json).
+in `miyoo-shadow-cache.json`.
 The rebuilt ARM executable was byte-identical to the frozen baseline. A fresh
 1 GHz device smoke matched its source and actual framebuffer images, and all
 seven selected Release renderer/caller regressions passed after removal.
@@ -513,7 +513,7 @@ build/raster-setup/renderer-tests/blit_raster_setup_bench 64
 The private game and its sampled executable are not distributed. Sanitized
 sample locations, fixture measurements, all normal comparison windows, hashes
 and the exact held transform are in
-[miyoo-mesh-setup.json](../tools/three-d-checks/miyoo-mesh-setup.json).
+`miyoo-mesh-setup.json`.
 
 ### Perspective texture motion: correction versus optimization
 
@@ -686,7 +686,7 @@ visibility/preparation or an explicit workload/quality tradeoff, not a promise
 that another unproven special case or OS change will establish stable 60 FPS.
 
 Sanitized numerical evidence, raw intervals and source/binary identities are in
-[miyoo-perspective.json](../tools/three-d-checks/miyoo-perspective.json). Private
+`miyoo-perspective.json`. Private
 game assets, images, logs and vendor binaries are not distributed. Interactive
 launchers were preserved rather than replaced by diagnostics.
 
@@ -747,7 +747,7 @@ or 60-FPS claim and does not close the corrected Route rendering budget.
 
 Exact source/binary identities, compiler commands, restoring clock commands,
 raw samples and sanitized environment metadata are in
-[mesh-reject.json](../tools/three-d-checks/mesh-reject.json). Only the original
+`mesh-reject.json`. Only the original
 procedural source and sanitized numerical record are public; temporary device
 uploads were removed and launchable applications were not replaced.
 
@@ -797,7 +797,7 @@ cases still pay the wide fallback. These are isolated CPU-work measurements,
 Pinned normalized upstream/final Smooth identities, the frozen five-file
 source manifest, exact scoped commands, all verification scopes, raw control
 samples and limits are in
-[smooth-fixed.json](../tools/three-d-checks/smooth-fixed.json). Vendor files and
+`smooth-fixed.json`. Vendor files and
 source/output hash guards remain intact. New MSVC/Clang compilation, other
 resolution profiles, ARM sanitizers and full-game performance were not checked.
 The separate C++17 mesh-reject benchmark is excluded from the default build,
@@ -873,7 +873,7 @@ This pass measured the private Pokémon slice's deployed configuration: 320x240 
 
 **Async flip and loop pacing phase-lock.** If the async helper keeps the loop's 60 Hz cap and vblank waiter, frames shorter than 16.7 ms lock to two refreshes. The game finishes early, the next present waits for the pending pan, and then the loop waits for another vblank. Town Flat untextured fell to 30.06 fps (p50 33.52 ms), and Town Flat textured had a p95 of 37.20 ms. Turning off only the loop's vblank waiter left 10 ms timer quantization: 49.98 fps for Flat untextured. Only uncapped, pan-paced output delivered 59.4–59.7 fps for sub-budget frames. Do not combine a blocking flip with another per-frame vblank wait.
 
-The unflipped path blits to the visible page during scanout. It is structurally prone to the shear described in the [hardware runbook](runbooks/hardware.md#3-hardware--os-nuances-checklist); scanout was not measured here. The async flip keeps double buffering with the same throughput.
+The unflipped path blits to the visible page during scanout. It is structurally prone to the shear described in the hardware notes; scanout was not measured here. The async flip keeps double buffering with the same throughput.
 
 A pipelined helper variant was rejected. It replied after the CPU copy and deferred the fence wait as well as the pan. Route improved by 3.8% (31.7 to 32.9 fps), but Town tails worsened: p95 rose from 20.0–20.2 to 22.3–23.0 ms and the maximum from 24 to 40–44 ms. A present that arrives while the previous fence and pan are still pending waits up to a refresh.
 
@@ -905,7 +905,7 @@ Gradient colours cost about 2.5% (Town) and 5.6% (Route) frame rate under Gourau
 
 A phase sample of the two-lane game, async helper, attributed 24.6 ms of Route's 31.6 ms interval to the render callback (19.9 ms owner CPU), 2.6 ms to fixed updates and 3.9 ms to presentation (0.33 ms CPU, the rest waiting for the GFX fence). Town took 12.5, 1.7 and 4.0 ms. Textured fill and planar shadows are the large single costs, and earlier passes already optimized or rejected changes there (perspective correction, shadow-depth cache, shadow pair NEON, span variants). Banded drawing exceeds 10% only under Gouraud, where Flat lighting is the existing remedy. The scene-side group spans several functions, none above 4.2% on its own. No new renderer change was justified, and none was made.
 
-These are short samples. They do not establish sustained thermal behaviour, unique LCD scanout or T113 performance. Sanitized numbers are in [miyoo-lighting-presenter.json](../tools/three-d-checks/miyoo-lighting-presenter.json).
+These are short samples. They do not establish sustained thermal behaviour, unique LCD scanout or T113 performance. Sanitized numbers are in `miyoo-lighting-presenter.json`.
 
 ## Reproducible before/after records
 

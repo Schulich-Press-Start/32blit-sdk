@@ -51,7 +51,7 @@ Use the actual executable path (with `.exe` and, for multi-config generators, th
 
 The protocol is UTF-8 JSON Lines on IPv4 loopback only. The game accepts two clients and processes at most one command per simulation poll. Frames are capped at 1 MiB, and log notifications are best-effort. The native tools do not start an HTTP server or implement browser reload.
 
-The native simulator defaults to a 480×272 panel; launch the game with `--panel 640x480` to test a different panel. It uses the same integer-fit policy as `32blit-linux`. The game still chooses its own render resolution.
+The native simulator defaults to a 320×240 (4:3) panel; launch the game with `--panel 480x272` for the 16:9 panels, or another size such as `--panel 640x480`. It uses the same integer-fit policy as `32blit-linux`. The game still chooses its own render resolution.
 
 ## Scripted game input
 

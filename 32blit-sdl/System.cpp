@@ -63,8 +63,8 @@ int System::width = System::default_width;
 int System::height = System::default_height;
 static uint8_t framebuffer[System::default_width * System::default_height * 3];
 #else
-int System::width = 480;
-int System::height = 272;
+int System::width = System::default_width;
+int System::height = System::default_height;
 // Allocate once for the largest accepted screen, regardless of the initial mode.
 static std::vector<uint8_t> framebuffer;
 #endif
