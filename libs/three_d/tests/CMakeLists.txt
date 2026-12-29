@@ -22,6 +22,14 @@ set_target_properties(blit_render_modes_tests PROPERTIES
 add_test(NAME Blit3D.RenderModes COMMAND blit_render_modes_tests)
 set_tests_properties(Blit3D.RenderModes PROPERTIES RUN_SERIAL TRUE TIMEOUT 30)
 
+# tools/three-d-checks adds this directory through find_package, as a sibling of
+# libs/three_d, so the parent scope's guard-banded sizes are not visible there.
+# Recompute them from the cached screen options, which are the renderer's source.
+if(NOT DEFINED blit3d_render_width)
+    math(EXPR blit3d_render_width "${BLIT3D_WIDTH} + 2 * ${BLIT3D_GUARD_BAND}")
+    math(EXPR blit3d_render_height "${BLIT3D_HEIGHT} + 3 * ${BLIT3D_GUARD_BAND} / 2")
+endif()
+
 # Public C++17 consumer of the real renderer and Surface, without a display HAL.
 # Kept out of both the default build and CTest: timings have no pass/fail budget.
 add_executable(blit_renderer_bench EXCLUDE_FROM_ALL renderer_bench.cpp surface_api.cpp)
