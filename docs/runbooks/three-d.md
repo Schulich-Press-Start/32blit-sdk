@@ -112,6 +112,10 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # Price authoring options: --single-sided turns off the default double-sided draw
 # (back-face culling), --pixel-art switches the texture filter to PixelArt.
 # Both are reported in the run metadata (double_sided=…, filter=…).
+# --cubes takes any count from 1 to 512; copies sit on the smallest cubic grid that
+# holds them, so an exact triangle budget is expressible (--cubes 125 is 1,500
+# procedural triangles; 1/64/512 keep their historical 1x1/4x4/8x8 layouts).
+# See docs/3DPerformance.md "A Nintendo DS triangle budget at one gigahertz".
 ```
 
 Bare device compile/link check (Linux/WSL; STM32 160x120 & 320x240, T113 320x240):

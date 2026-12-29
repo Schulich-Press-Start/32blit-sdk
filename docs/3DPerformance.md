@@ -1019,7 +1019,8 @@ resolution — then uploaded as one mesh per primitive and placed as one instanc
 primitive per `--cubes` copy, keeping each primitive's authored tint and texture.
 `--unlit` selects `LightingMode3D::Unlit`, the mode a fully baked model uses;
 `--single-sided` disables the default double-sided draw, and `--pixel-art` switches the
-texture filter.
+texture filter. `--cubes` accepts any count from 1 to 512, so an exact triangle budget
+can be placed; for a loaded model it counts copies, one instance per primitive per copy.
 The fixture is `examples/three-d-workshop`: `assets/mesh/pavilion.mesh.json`, 84
 vertices, 5 primitives, 40 triangles per copy, four materials, one 8x8 texture shared
 by two primitives and uploaded once. Each copy sits in the same grid cell a cube
@@ -1124,6 +1125,50 @@ above. Numbers are in
 [miyoo-imported-model.json](../tools/three-d-checks/miyoo-imported-model.json). This
 is renderer-only capacity at a pinned clock on Miyoo hardware; it is not displayed
 FPS, not a game frame time, and not T113-S3 evidence.
+
+### A Nintendo DS triangle budget at one gigahertz
+
+The 3D roadmap sizes its handheld slices against Nintendo DS budgets — at most 1,500
+visible triangles after culling. `--cubes` previously accepted only 1, 64 and 512, so
+that budget was not expressible; it now takes any count from 1 to 512, placing copies on
+the smallest cubic grid that holds them. `1/64/512` keep their historical `1x1/4x4/8x8`
+layouts and checksums, and `--cubes 125` is 1,500 procedural triangles while
+`--cubes 37` on the pavilion is 1,480 triangles in 185 instances through the real asset
+loader. Timed on the Miyoo Mini Plus at an observed 1 GHz, 320x240, four bands, two
+lanes, moving camera, five passes, renderer only:
+
+| Fixture | Options | Wall median us | Process CPU us | us per triangle |
+|---|---|---:|---:|---:|
+| model, 1,480 tris | defaults (Gouraud, double-sided) | 10,420 | 17,225 | 11.64 |
+| model, 1,480 tris | single-sided, Gouraud | 5,695 | 10,327 | 6.98 |
+| model, 1,480 tris | single-sided, Flat | 3,476 | 6,661 | 4.50 |
+| cubes, 1,500 tris | defaults (Gouraud, double-sided) | 11,184 | 21,154 | 14.10 |
+| cubes, 1,500 tris | single-sided, Gouraud | 7,336 | 13,781 | 9.19 |
+| cubes, 1,500 tris | single-sided, Flat | 5,724 | 10,620 | 7.08 |
+
+- **The budget fits with room to spare.** 1,480 triangles through the loader is 3.48 ms
+  wall at the disciplined end against a 16.7 ms frame budget at 60 FPS and 33.3 ms at 30
+  FPS. This is the renderer alone: a real scene adds update, physics, audio, 2D/UI
+  overlay and present on top of it.
+- **Options, not triangles, decide the cost at this size.** Back-face culling removes
+  40.0% of process CPU on the model (34.9% on cubes); Flat on top of culling removes a
+  further 35.5% (22.9%). Single-sided plus Flat is **61.3% below** the shipped
+  double-sided Gouraud default on the model. The same 1,500-triangle budget therefore
+  costs a factor of 2.6 per triangle depending only on options the editor already
+  exposes.
+- **The cube fixture is conservative here.** At equal triangle counts the imported model
+  is cheaper per triangle under every option combination, so sizing a budget on cubes
+  overstates model cost.
+- **Parity holds.** All six configurations are byte-identical across ARM NEON, ARM scalar
+  (`-DBLIT3D_SCALAR_SPANS`) and x86-64 at matched 320x240, and all six device checksums
+  reproduced under `qemu-arm -cpu cortex-a7` at the same `--frames`. A guard-banded t113
+  cross-build (`-DBLIT3D_GUARD_BAND=16`, render size 352x264) also configures, builds
+  `--mesh` and renders; its checksum differs by render size, not by pixel path.
+
+Six configurations, each with checksum, pass count and process CPU per triangle, are in
+[miyoo-nds-budget.json](../tools/three-d-checks/miyoo-nds-budget.json). Renderer-only
+capacity at a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time,
+not T113-S3 evidence.
 
 ## Reproducible before/after records
 

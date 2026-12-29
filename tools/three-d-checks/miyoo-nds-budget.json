@@ -1,0 +1,212 @@
+{
+ "record_format": 1,
+ "experiment": "Nintendo DS triangle budget at one gigahertz",
+ "question": "Does a scene sized to the PLAN Phase 5 NDS budget (<=1,500 visible triangles at 320x240) fit the Miyoo Mini Plus with a moving camera, and how much of that headroom is spent on default render options?",
+ "scope": "Renderer only, like every other record here: blit_renderer_bench with no scene, no input, no audio and no presenter work. Not displayed FPS, not a game frame time, not T113-S3 evidence. Miyoo numbers are evidence about the CPU and NEON paths only.",
+ "device": "Miyoo Mini Plus, dual Cortex-A7",
+ "clock_khz_requested": 1000000,
+ "clock_khz_observed": 1000000,
+ "governor_during_runs": "performance",
+ "governor_restored": "ondemand",
+ "configured_min_khz_restored": 400000,
+ "configured_max_khz_restored": 1200000,
+ "thermal_sensor": "not exposed at standard sysfs path on this firmware",
+ "compiler": {
+  "id": "GNU",
+  "version": "15.3.0",
+  "toolchain": "t113.toolchain armv7-eabihf",
+  "build_type": "Release",
+  "fp_contract": "off"
+ },
+ "contract": {
+  "render_size": [
+   320,
+   240
+  ],
+  "bands": 4,
+  "lanes": 2,
+  "worker_cpu": 1,
+  "guard_band": 0,
+  "texture_mapping": "Perspective",
+  "filter": "Nearest",
+  "double_sided": true,
+  "presenter": "none (offscreen render only)",
+  "audio": "none"
+ },
+ "fixture": {
+  "procedural": "125 cubes = 1,500 triangles, the NDS budget exactly",
+  "imported": "examples/three-d-workshop assets/mesh/pavilion.mesh.json at 37 copies = 1,480 triangles, 185 instances, 5 meshes",
+  "grid": "copies sit on the smallest cubic grid that holds them, so 125 uses a 5x5x5 layout while 1/64/512 keep their historical 1x1/4x4/8x8 layouts"
+ },
+ "command_template": "./bench_nds [--cubes 125 | --mesh workshop assets/mesh/pavilion.mesh.json --cubes 37] --frames 16 --moving-camera [--single-sided] [--flat]",
+ "warmups": 4,
+ "samples": [
+  {
+   "fixture": "(procedural cubes)",
+   "copies": 125,
+   "lighting": "Flat",
+   "textured": 1,
+   "double_sided": 0,
+   "filter": "Nearest",
+   "moving_camera": true,
+   "submitted_triangles": 1500,
+   "instances": 1,
+   "meshes": 1,
+   "passes": 5,
+   "wall_median_us": 5724.083,
+   "process_cpu_median_us": 10619.748,
+   "process_cpu_us_per_triangle": 7.08,
+   "checksum": "fe1af4bb65bfa755"
+  },
+  {
+   "fixture": "(procedural cubes)",
+   "copies": 125,
+   "lighting": "Gouraud",
+   "textured": 1,
+   "double_sided": 0,
+   "filter": "Nearest",
+   "moving_camera": true,
+   "submitted_triangles": 1500,
+   "instances": 1,
+   "meshes": 1,
+   "passes": 5,
+   "wall_median_us": 7335.75,
+   "process_cpu_median_us": 13781.417,
+   "process_cpu_us_per_triangle": 9.19,
+   "checksum": "4c61a097c19051f3"
+  },
+  {
+   "fixture": "(procedural cubes)",
+   "copies": 125,
+   "lighting": "Gouraud",
+   "textured": 1,
+   "double_sided": 1,
+   "filter": "Nearest",
+   "moving_camera": true,
+   "submitted_triangles": 1500,
+   "instances": 1,
+   "meshes": 1,
+   "passes": 5,
+   "wall_median_us": 11183.833,
+   "process_cpu_median_us": 21153.501,
+   "process_cpu_us_per_triangle": 14.1,
+   "checksum": "25289f210cf1d67f"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 37,
+   "lighting": "Flat",
+   "textured": 1,
+   "double_sided": 0,
+   "filter": "Nearest",
+   "moving_camera": true,
+   "submitted_triangles": 1480,
+   "instances": 185,
+   "meshes": 5,
+   "passes": 5,
+   "wall_median_us": 3475.917,
+   "process_cpu_median_us": 6661.5,
+   "process_cpu_us_per_triangle": 4.5,
+   "checksum": "a81ecf3d323620aa"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 37,
+   "lighting": "Gouraud",
+   "textured": 1,
+   "double_sided": 0,
+   "filter": "Nearest",
+   "moving_camera": true,
+   "submitted_triangles": 1480,
+   "instances": 185,
+   "meshes": 5,
+   "passes": 5,
+   "wall_median_us": 5694.584,
+   "process_cpu_median_us": 10327.416,
+   "process_cpu_us_per_triangle": 6.98,
+   "checksum": "474d11c579899b81"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 37,
+   "lighting": "Gouraud",
+   "textured": 1,
+   "double_sided": 1,
+   "filter": "Nearest",
+   "moving_camera": true,
+   "submitted_triangles": 1480,
+   "instances": 185,
+   "meshes": 5,
+   "passes": 5,
+   "wall_median_us": 10420.334,
+   "process_cpu_median_us": 17224.833,
+   "process_cpu_us_per_triangle": 11.64,
+   "checksum": "d31435388955435c"
+  }
+ ],
+ "derived": {
+  "model_single_sided_saves": {
+   "base": "d31435388955435c",
+   "compared": "474d11c579899b81",
+   "note": "back-face culling at the NDS budget",
+   "wall_percent_higher": -45.4,
+   "process_cpu_percent_higher": -40.0
+  },
+  "model_flat_after_culling_saves": {
+   "base": "474d11c579899b81",
+   "compared": "a81ecf3d323620aa",
+   "note": "Gouraud to Flat on top of culling",
+   "wall_percent_higher": -39.0,
+   "process_cpu_percent_higher": -35.5
+  },
+  "model_default_to_disciplined_saves": {
+   "base": "d31435388955435c",
+   "compared": "a81ecf3d323620aa",
+   "note": "shipped defaults to single-sided plus Flat",
+   "wall_percent_higher": -66.6,
+   "process_cpu_percent_higher": -61.3
+  },
+  "cubes_single_sided_saves": {
+   "base": "25289f210cf1d67f",
+   "compared": "4c61a097c19051f3",
+   "note": "back-face culling, procedural control",
+   "wall_percent_higher": -34.4,
+   "process_cpu_percent_higher": -34.9
+  },
+  "cubes_flat_after_culling_saves": {
+   "base": "4c61a097c19051f3",
+   "compared": "fe1af4bb65bfa755",
+   "note": "Gouraud to Flat on top of culling",
+   "wall_percent_higher": -22.0,
+   "process_cpu_percent_higher": -22.9
+  },
+  "cubes_default_to_disciplined_saves": {
+   "base": "25289f210cf1d67f",
+   "compared": "fe1af4bb65bfa755",
+   "note": "shipped defaults to single-sided plus Flat",
+   "wall_percent_higher": -48.8,
+   "process_cpu_percent_higher": -49.8
+  }
+ },
+ "parity": {
+  "matrix": "Every configuration here was built and checksummed three ways at BLIT3D_WIDTH=320 BLIT3D_HEIGHT=240, bands 4, lanes 2: ARM NEON span kernels, ARM scalar (-DBLIT3D_SCALAR_SPANS), and x86-64.",
+  "result": "byte-identical checksums across all three paths",
+  "device_cross_check": "all six device checksums reproduced bit-for-bit under qemu-arm -cpu cortex-a7 at the same --frames 16",
+  "guard_band": "a guard-banded t113 cross-build (BLIT3D_GUARD_BAND=16, render size 352x264) configures, builds --mesh and renders; its checksum differs by render size, as expected, not by pixel path"
+ },
+ "headroom": {
+  "display_refresh_hz": 60,
+  "frame_budget_us": 16667,
+  "interpretation": "renderer wall median against a 16.7 ms frame and a 33.3 ms 30 FPS budget; this is the renderer alone, so a real scene adds scene update, physics, audio, 2D/UI overlay and present on top"
+ },
+ "conclusions": [
+  "A scene at the NDS triangle budget fits comfortably on this CPU: 1,480 triangles through the real asset loader is 3.48 ms wall / 6.66 ms process CPU at 1 GHz with a moving camera, against a 16.7 ms frame budget at 60 FPS and 33.3 ms at 30 FPS.",
+  "Authoring discipline is worth more than the triangle count at this size: single-sided (back-face culling) removes 40.0% of process CPU on the model and 34.9% on the procedural control, and adding Flat on top of that removes a further 35.5% on the model. Single-sided plus Flat is 61.3% below the shipped double-sided Gouraud default on the model (6,661 us vs 17,225 us).",
+  "Per-triangle cost at the budget is 4.50 us (single-sided Flat model) to 11.64 us (default options model), so the same 1,500-triangle budget can cost a factor of 2.6 depending only on options the editor already exposes.",
+  "The procedural cube fixture is conservative for this question: at the same triangle count the imported model is cheaper per triangle under every option combination, so budget sizing on cubes over-states model cost."
+ ],
+ "notes": [
+  "--cubes now accepts 1..512 instead of only 1/64/512, which is what makes an exact triangle budget expressible; the three legacy sizes keep their historical grid layouts and checksums.",
+  "renderer capacity is 4,096 instances and a .mesh.json descriptor holds at most 64 primitives, so 37 copies x 5 primitives = 185 instances is well inside both limits."
+ ]
+}

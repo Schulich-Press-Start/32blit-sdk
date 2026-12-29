@@ -34,6 +34,17 @@
 namespace {
 using WallClock = std::chrono::steady_clock;
 constexpr unsigned max_cubes = 512, max_frames = 120, warmups = 4;
+
+// Copies sit on the smallest cubic grid that holds them, so any count from 1 to
+// max_cubes can be placed while 1, 64 and 512 land on exactly the 1x1, 4x4 and 8x8
+// layouts they always used. Lets the bench express an authored triangle budget
+// (the NDS slices target <=1,500 visible triangles) instead of only the three
+// legacy power-ish sizes.
+constexpr int grid_side(unsigned cubes) noexcept {
+    int side = 1;
+    while (unsigned(side * side * side) < cubes) ++side;
+    return side;
+}
 constexpr unsigned width = BLIT3D_BENCH_WIDTH, height = BLIT3D_BENCH_HEIGHT;
 constexpr unsigned texture_size = 32;
 
@@ -63,7 +74,7 @@ struct Arguments {
     const char* mesh_name = nullptr;
 };
 [[noreturn]] void usage() {
-    std::fprintf(stderr, "usage: blit_renderer_bench [--cubes 1|64|512] [--frames 1..120] [--lights 0..4] "
+    std::fprintf(stderr, "usage: blit_renderer_bench [--cubes 1..512] [--frames 1..120] [--lights 0..4] "
                          "[--moving-camera] [--untextured] [--flat | --unlit] [--vertex-colors] "
                          "[--single-sided] [--pixel-art] [--capture-prefix PATH]\n"
                          "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
@@ -122,7 +133,7 @@ Arguments arguments(int argc, char** argv) {
             usage();
         }
     }
-    if ((result.cubes != 1 && result.cubes != 64 && result.cubes != 512) ||
+    if (!result.cubes || result.cubes > max_cubes ||
         result.lights > 4 || !result.frames || result.frames > max_frames) usage();
     if (bool(result.mesh_root) != bool(result.mesh_name) || (result.flat && result.unlit) ||
         (result.pixel_art && !result.textured)) usage();
@@ -175,7 +186,7 @@ struct Geometry {
             {{{-q,-q,q},{0,-1,0},0,1},{{-q,-q,-q},{0,-1,0},0,0},{{q,-q,-q},{0,-1,0},1,0},{{q,-q,q},{0,-1,0},1,1}}
         };
         constexpr unsigned triangle_indices[]{0,1,2,0,2,3};
-        const int side = cubes == 1 ? 1 : cubes == 64 ? 4 : 8;
+        const int side = grid_side(cubes);
         for (unsigned cube = 0; cube < cubes; ++cube) {
             const float x = (int(cube % side) - (side - 1) * .5f) * 1.6f;
             const float y = (int(cube / side % side) - (side - 1) * .5f) * 1.6f;
@@ -382,7 +393,7 @@ int main(int argc, char** argv) {
         }
         // Each copy occupies the same grid cell a cube would, keeping the two
         // fixtures directly comparable at the same --cubes setting.
-        const int side = args.cubes == 1 ? 1 : args.cubes == 64 ? 4 : 8;
+        const int side = grid_side(args.cubes);
         for (unsigned copy = 0; copy < args.cubes; ++copy) {
             const float x = (int(copy % side) - (side - 1) * .5f) * 1.6f;
             const float y = (int(copy / side % side) - (side - 1) * .5f) * 1.6f;
