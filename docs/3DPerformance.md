@@ -1297,13 +1297,14 @@ which re-derives each stored percentage from its own samples and rejects compari
 recorded options do not select exactly one row. That is a hard requirement now: a pair must
 carry `base_config` and `compared_config` naming every option axis, because a checksum can
 legitimately be shared by two configurations that were proved pixel-identical and can then
-no longer say which row a comparison meant. All 124 comparisons across the twelve
-sample-schema records (151 samples) are anchored that way; the twelve older records use a
+no longer say which row a comparison meant. All 134 comparisons across the thirteen
+sample-schema records (162 samples) are anchored that way; the twelve older records use a
 different schema and the auditor reports them as skipped rather than silently passing them.
 The axis list the auditor resolves pairs against now includes `texture`, `meshes`,
-`instances`, `instance_capacity`, `render_call`, `drawn`, `texture_uploads` and
-`texture_upload_bytes`, which is what caught six texture-size rows becoming ambiguous the
-moment the first of those records landed. Samples in these
+`instances`, `instance_capacity`, `render_call`, `drawn`, `texture_uploads`,
+`texture_upload_bytes`, `shift_z`, `shift_from`, `shifted_instances` and `occluder_z`, which
+is what caught six texture-size rows becoming ambiguous the moment the first of those records
+landed. Samples in these
 records are unique by configuration rather than by checksum, because two configurations
 that are proved pixel-identical share one.
 Renderer-only
@@ -1454,14 +1455,69 @@ passes of sixteen frames:
 - **Read the culling ladder correctly: the 36 to 48 us per draw is for geometry the renderer
   is currently drawing.** It is real for hiding chunks that are on screen but not needed —
   behind a wall, in the next room, an interior courtyard — which the renderer cannot
-  decline. It is not available for chunks already outside the frustum. This fixture has no
-  occluders, so the on-screen-but-hidden case cannot be measured here; that is a scope
-  limit, not a measured zero.
+  decline. It is not available for chunks already outside the frustum. What the renderer
+  *cannot* decline — geometry inside the frustum hidden behind something nearer — is priced
+  in the next section, at 46.0 us an instance.
 
 Samples, derived pairs and commands are in
 [miyoo-offscreen-culling.json](../tools/three-d-checks/miyoo-offscreen-culling.json).
 Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
 frame time, not T113-S3 evidence.
+
+### What hidden-but-submitted geometry costs at one gigahertz
+
+The record above ends on a boundary: the renderer declines geometry outside the view, so
+the 36 to 48 us per draw is available for geometry the renderer is *drawing*. The case that
+was left unmeasured is the one portal culling exists for — a chunk fully inside the frustum,
+fully submitted, invisible because something nearer covers it. The bench could not measure
+it, because its fixture had no occluders. `--occluder` adds one opaque quad as the first
+instance (two triangles, no texture), sized so that at distances 4..8 it covers the whole
+frame for the whole moving-camera path, so the level behind it is inside the frustum and
+fully hidden. Pairing it with `--draw` prices the hidden geometry, because the rows differ
+only in how much invisible geometry is handed to the renderer. Device medians, Miyoo Mini
+Plus, observed 1 GHz, 320x240, four bands, two lanes, single-sided and Flat, moving camera,
+512-cube level plus the plate (513 instances, 6,146 triangles), every row through
+`render_scene()` so the rungs differ by submitted geometry and nothing else, ten passes of
+sixteen frames. Every row is the byte-identical picture `af2a18c9f3a3fb25`:
+
+| Instances drawn (all others hidden by the plate) | Process CPU us | vs all drawn | Wall us | vs all drawn |
+| ---: | ---: | ---: | ---: | ---: |
+| 513 (plate plus whole level submitted) | 24,916.4 | — | 13,468.0 | — |
+| 385 | 20,324.0 | −18.4% | 10,933.1 | −18.8% |
+| 257 (half the level hidden and dropped) | 15,056.4 | −39.6% | 8,204.2 | −39.1% |
+| 129 | 8,953.8 | −64.1% | 4,968.9 | −63.1% |
+| 33 | 3,314.5 | −86.7% | 1,854.6 | −86.2% |
+| 5 | 1,517.1 | −93.9% | 897.8 | −93.3% |
+| 1 (plate alone) | 1,387.0 | −94.4% | 754.1 | −94.4% |
+
+- **A hidden instance costs 46.0 us, 29 times what an off-screen one costs.** Plate up with
+  everything submitted is 24,916.4 us; plate up with the hidden level left out of the list is
+  1,387.0 us, and those two rows are the *same picture* — the 23,529.5 us between them is
+  waste. Against the ~1.6 us the renderer charges an instance it rejects for being off screen
+  (the section above), that is a factor of 29.
+- **This is the number that separates the two culling ideas the guides used to lump
+  together.** A frustum test on off-screen chunks earns ~1.6 us each. A portal or occlusion
+  pass that hides half the chunks earns −39.6% CPU on this fixture, on a byte-identical
+  frame. The renderer can do the first for free and cannot do the second at all.
+- **Adding the plate itself is −25.6% CPU (−25.1% wall), not a cost.** Over a fully drawn
+  level the plate wins the z-buffer, so hidden surfaces stop shading — early-z in one number —
+  while their setup and rasterisation work is still paid for. That residual, not the pixels,
+  is the 46 us. Where the plate stands is irrelevant once it covers the frame: z 6 is −0.1%
+  and z 4 +0.4% against z 8, all rendering the same checksum.
+- **Depth capture on an occluded frame is near free (+1.1% CPU, +2.1% wall).** The z-buffer
+  already holds the hidden geometry, so a reprojection-ready scene adds only the copy. It
+  costs +3.5% on a visible frame
+  ([miyoo-depth-capture.json](../tools/three-d-checks/miyoo-depth-capture.json)), which confirms
+  the capture charge scales with pixels actually shaded.
+- **Read this as an upper bound.** One plate hiding everything, priced as two triangles, is
+  the cheapest conceivably cheap occluder and the maximum payoff. A real level hides
+  fractions of its chunks behind geometry that costs real triangles, so the collectable win is
+  smaller — but 46 us per hidden instance is the price to size a portal system against.
+
+Samples, derived pairs and commands are in
+[miyoo-occlusion.json](../tools/three-d-checks/miyoo-occlusion.json). Renderer-only cost at
+a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time, not T113-S3
+evidence.
 
 ### What omitting a draw is worth at one gigahertz
 

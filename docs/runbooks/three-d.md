@@ -151,6 +151,18 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # shifted_instances. Rejected with --mesh, because the imported fixture places its copies
 # through per-copy scale and centring transforms that a whole-level shift would fight. Rows are
 # not comparable across fixtures, and each one changes the image - the level moved.
+# --occluder 4..8 places one opaque camera-facing quad (4 vertices, 2 triangles, untextured) as the
+# FIRST instance, between the camera and the level, sized to cover the whole frame for the whole
+# moving-camera path. The level then sits inside the frustum and fully hidden, which is the case the
+# renderer cannot decline and portal culling exists for. Pair it with --draw: the rungs render the
+# identical picture, so the difference prices hidden-but-submitted geometry. The accepted window is
+# the verified one: --capture-prefix showed distances 4..8 leave exactly one colour across the frame
+# while 2 and 3 leak the level through the quad, and 1, which does cover, is excluded as it sits close
+# to the near plane. Anything outside 4..8 exits with the usage error, because a partial plate prices
+# an uncontrolled mix of visible and hidden geometry. Rejected with --mesh (the plate is sized against
+# the procedural layout) and with --shift-z (which moves the level out of the frustum, making a row
+# impossible to attribute to either mechanism). Reported as occluder_z. The plate adds one mesh and
+# one instance to the run, so --meshes and --capacity accounting include it.
 # --capacity live..4096 raises Config3D::max_instances above what the run places, at
 # identical geometry and identical pixels, to price render()'s walk over unused instance
 # slots. Values below the live instance count are rejected with an explicit message rather

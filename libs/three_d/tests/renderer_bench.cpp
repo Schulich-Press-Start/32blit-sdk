@@ -132,6 +132,13 @@ struct Arguments {
     // it, and it is the only way to price a chunk that is submitted but automatically
     // rejected against one a scene left out of the list entirely (--draw).
     unsigned shift_from = 0;
+    // The culling ladder prices draws the renderer is declining, and the off-screen record shows the renderer
+    // already declines everything outside the frustum for about 1.6 us. What neither can measure is the case
+    // Phase 5's portal pass actually targets: geometry *inside* the frustum that is hidden behind something
+    // else, which the renderer cannot decline. --occluder places one opaque quad across the view between the
+    // camera and the level, so the level is inside the frustum and invisible. Pair it with --draw: the rows
+    // render the same picture, and the difference is what hidden-but-submitted geometry costs.
+    unsigned occluder_z = 0;
     const char* capture_prefix = nullptr;
     // Imported-model fixture: a project root plus a project-relative .mesh.json name,
     // i.e. exactly what ProjectAssets::mesh3d() takes. --cubes then counts placed
@@ -146,7 +153,7 @@ struct Arguments {
                          "[--texture-size 8..256 power of two] [--meshes 1..cubes] "
                          "[--capacity live..4096] [--render-list] [--draw 1..instances] "
                          "[--animate-texture] [--depth-capture] [--shift-z -2000..2000] "
-                         "[--shift-from 0..instances] "
+                         "[--shift-from 0..instances] [--occluder 4..8] "
                          "[--capture-prefix PATH]\n"
                          "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
     std::exit(2);
@@ -239,6 +246,15 @@ Arguments arguments(int argc, char** argv) {
         } else if (!std::strcmp(argv[i], "--shift-from")) {
             if (++i == argc) usage();
             result.shift_from = number(argv[i]);
+        } else if (!std::strcmp(argv[i], "--occluder")) {
+            if (++i == argc) usage();
+            result.occluder_z = number(argv[i]);
+            // The nearest cube face sits at z 8.45, so the plate has to be nearer than that.
+            // Distances 2 and 3 leak the level through the plate (the quad straddles the
+            // rasteriser's near-plane handling and stops covering the whole frame), so only
+            // the verified full-coverage window 4..8 is accepted: a partial plate would
+            // price an uncontrolled mix of visible and hidden geometry.
+            if (result.occluder_z < 4 || result.occluder_z > 8) usage();
         } else if (!std::strcmp(argv[i], "--capture-prefix")) {
             if (++i == argc || !*argv[i] || argv[i][0] == '-') usage();
             result.capture_prefix = argv[i];
@@ -290,6 +306,14 @@ Arguments arguments(int argc, char** argv) {
     // --shift-from only selects where the shift starts, so without a shift it changes
     // nothing; accepting it would let a run look like a culling row and not be one.
     if (result.shift_from && !result.shift_z)
+        usage();
+    // The occluder is sized against the procedural layout, and it is placed as the first
+    // instance so a --draw prefix always keeps it.
+    if (result.occluder_z && (result.mesh_root || result.mesh_name))
+        usage();
+    // A shift answers where the frustum boundary falls; an occluder answers what happens
+    // inside it. Together they would make a row that cannot be attributed to either.
+    if (result.occluder_z && result.shift_z)
         usage();
     return result;
 }
@@ -503,12 +527,15 @@ int main(int argc, char** argv) {
     // renderer's capacity has to cover it; --meshes only ever splits one mesh, so the
     // texture count stays one.
     const unsigned procedural_submissions = args.meshes;
-    const unsigned live = copies > procedural_submissions ? copies : procedural_submissions;
+    // --occluder adds one mesh and one instance of its own, so capacity has to cover it.
+    const unsigned plate = args.occluder_z ? 1u : 0u;
+    const unsigned level_submissions = procedural_submissions + plate;
+    const unsigned live = copies > level_submissions ? copies : level_submissions;
     // Capacity has to cover the live geometry; --capacity only ever adds empty slots.
     if (args.capacity && args.capacity < live)
         fail("--capacity must be at least the instances this run places");
     sdk::Config3D config;
-    config.max_meshes = uint16_t(primitives > procedural_submissions ? primitives : procedural_submissions);
+    config.max_meshes = uint16_t(primitives > level_submissions ? primitives : level_submissions);
     config.max_textures = uint16_t(primitives);
     config.max_instances = uint16_t(args.capacity ? args.capacity : live);
     config.max_billboards = 1;
@@ -538,6 +565,28 @@ int main(int argc, char** argv) {
                                           : sdk::TextureMapping3D::Perspective;
     options.double_sided = !args.single_sided;
     options.filter = args.pixel_art ? sdk::TextureFilter3D::PixelArt : sdk::TextureFilter3D::Nearest;
+    // One opaque quad across the view. Half-extent 60 at any allowed distance subtends far
+    // past the field of view, so the plate covers the frame for the whole moving-camera path
+    // instead of merely narrowing it. Normals face the camera; two triangles, no texture.
+    // Placed before the level so every --draw prefix keeps the plate: the comparison is
+    // always "the same plate, with or without the geometry behind it".
+    if (args.occluder_z) {
+        const float half = 60.0f;
+        const float z = float(args.occluder_z);
+        const sdk::Vertex3D plate[4]{
+            {{-half, -half, z}, {0, 0, -1}, 0, 1},
+            {{-half,  half, z}, {0, 0, -1}, 0, 0},
+            {{ half,  half, z}, {0, 0, -1}, 1, 0},
+            {{ half, -half, z}, {0, 0, -1}, 1, 1}};
+        const uint32_t plate_indices[6]{0, 1, 2, 0, 2, 3};
+        const auto plate_mesh = renderer->create_mesh({plate, 4, plate_indices, 6, nullptr}, error);
+        require(bool(plate_mesh), error);
+        const auto plate_instance = renderer->create_instance(plate_mesh, sdk::Texture3D{}, error);
+        require(bool(plate_instance), error);
+        require(renderer->set_render_options(plate_instance, options, error), error);
+        placed_instances.push_back(plate_instance);
+        instance_triangles.push_back(2u);
+    }
 #if BLIT3D_BENCH_MESH
     if (placed.mesh) {
         std::vector<sdk::Mesh3D> models;
@@ -785,9 +834,9 @@ int main(int argc, char** argv) {
     // The procedural fixture is one mesh and one instance holding every cube; an
     // imported model is one mesh per primitive and one instance per primitive copy.
 #if BLIT3D_BENCH_MESH
-    const unsigned meshes = placed.mesh ? primitives : args.meshes;
+    const unsigned meshes = (placed.mesh ? primitives : args.meshes) + plate;
 #else
-    const unsigned meshes = args.meshes;
+    const unsigned meshes = args.meshes + plate;
 #endif
     // Instances placed, not instances drawn: --draw leaves handles alive and simply omits
     // them from the frame, which is what an author's culling does.
@@ -805,7 +854,7 @@ int main(int argc, char** argv) {
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
                 " lighting=%s mapping=%s double_sided=%u filter=%s textured=%u vertex_colors=%u"
                 " lights=%u light=%s shadows=%u render_call=%s depth_capture=%u depth_copy_bytes=%u"
-                " shift_z=%d shift_from=%u shifted_instances=%u"
+                " shift_z=%d shift_from=%u shifted_instances=%u occluder_z=%u"
                 " texture_uploads=%u texture_upload_bytes=%u"
                 " compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s fp_contract=%s process_cpu_clock=%s",
                 args.cubes, triangles, meshes, instances, drawn, unsigned(config.max_instances),
@@ -820,6 +869,7 @@ int main(int argc, char** argv) {
                 args.render_list ? "render_scene" : "render",
                 args.depth_capture ? 1u : 0u, unsigned(depth_bytes), args.shift_z,
                 args.shift_from, unsigned(args.shift_z ? (meshes > args.shift_from ? meshes - args.shift_from : 0u) : 0u),
+                args.occluder_z,
                 args.animate_texture ? unsigned(updatable_textures.size()) : 0u,
                 args.animate_texture ? unsigned(upload_bytes) : 0u,
                 BLIT3D_BENCH_COMPILER_ID, BLIT3D_BENCH_COMPILER_VERSION, BLIT3D_BENCH_BUILD_CONFIG,
