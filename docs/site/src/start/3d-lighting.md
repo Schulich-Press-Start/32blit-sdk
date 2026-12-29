@@ -94,7 +94,9 @@ Limits of these shadows:
 - Shadows are dark (black with the given opacity). [[sdk::DirectionalShadow3DValue]] has a `color` for games that use [[sdk::Renderer3D]] directly.
 - Meshes and cutout sprites in front still hide the shadow, so a shadow does not draw over a character standing on it.
 
-Shadows have a real cost. On a private test game's Town and Route scenes on the Miyoo Mini Plus at 1 GHz, planar shadow drawing took 14.8% (Town) to 21.4% (Route) of the sampled render time (`docs/3DPerformance.md`, "Lighting, texturing and presentation on the Miyoo at 1 GHz"). Set `cast_shadows` only on meshes whose shadow the player notices, such as characters, trees and buildings, not on ground tiles or small props.
+Shadows have a real cost, and it is larger than it looks. Profiling a private test game's Town and Route scenes on the Miyoo Mini Plus at 1 GHz put planar shadow drawing at 14.8% (Town) to 21.4% (Route) of sampled render time (`docs/3DPerformance.md`, "Lighting, texturing and presentation on the Miyoo at 1 GHz"). The renderer benchmark measures the other side of the same switch: at 1,480 imported triangles, turning `cast_shadows` on for **every** instance costs **+72.6%** renderer process CPU, and a level where everything casts recovers **42.1%** by stopping. So a level that casts everywhere is the expensive case, not a rounding error.
+
+Cost does not track visibility either. In that benchmark the projected shadows were hidden behind the objects casting them - turning them on changed 2 pixels of 76,800 - and the +72.6% was still charged. So set `cast_shadows` only on meshes whose shadow the player actually notices, such as characters, trees and buildings, not on ground tiles or small props, and check that the shadow is visible where you enabled it.
 
 ## What lighting costs
 

@@ -1021,7 +1021,11 @@ resolution — then uploaded as one mesh per primitive and placed as one instanc
 primitive per `--cubes` copy, keeping each primitive's authored tint and texture.
 `--unlit` selects `LightingMode3D::Unlit`, the mode a fully baked model uses;
 `--single-sided` disables the default double-sided draw, and `--pixel-art` switches the
-texture filter. `--cubes` accepts any count from 1 to 512, so an exact triangle budget
+texture filter. `--affine` selects affine texture mapping. `--shadows` turns on ground
+shadows for every placed instance; the fixture's default directional light `{0,0,1}` runs
+parallel to a horizontal receiver and casts nothing, so `--shadows` implies `--sun`, a unit
+downward light, which makes `--sun` against `--sun --shadows` a one-variable comparison.
+`--cubes` accepts any count from 1 to 512, so an exact triangle budget
 can be placed; for a loaded model it counts copies, one instance per primitive per copy.
 The fixture is `examples/three-d-workshop`: `assets/mesh/pavilion.mesh.json`, 84
 vertices, 5 primitives, 40 triangles per copy, four materials, one 8x8 texture shared
@@ -1160,6 +1164,9 @@ lanes, moving camera, five passes, renderer only:
 | model, 1,480 tris | single-sided, Flat, vertex colours | 3,471 | 6,642 | 4.49 |
 | model, 1,480 tris | single-sided, Unlit | 3,218 | 6,108 | 4.13 |
 | model, 1,480 tris | single-sided, Unlit, vertex colours | 3,252 | 6,100 | 4.12 |
+| model, 1,480 tris | single-sided, Flat, downward light, **shadows** | 6,766 | 11,434 | 7.73 |
+| cubes, 1,500 tris | single-sided, Flat, downward light | 5,738 | 10,652 | 7.10 |
+| cubes, 1,500 tris | single-sided, Flat, downward light, **shadows** | 8,575 | 15,122 | 10.08 |
 | cubes, 1,500 tris at 160x120 | defaults (Gouraud, double-sided, Perspective) | 6,900 | 12,968 | 8.65 |
 | cubes, 1,500 tris at 160x120 | single-sided, Flat, Affine | 2,816 | 5,489 | 3.66 |
 
@@ -1191,12 +1198,36 @@ lanes, moving camera, five passes, renderer only:
   Affine together take the 1,480-triangle model to **65.7% below** the shipped
   double-sided Gouraud perspective default (5,914 vs 17,225 us). Affine does not buy back
   the PixelArt price: PixelArt still costs +37.5% over Nearest once mapping is affine.
+- **Ground shadows are bigger than resolution, and the guide's old ranking had them
+  fifth.** Enabling `cast_shadows` on every instance at the budget costs **+72.6%** process
+  CPU and **+93.0%** wall on the model (6,624.3 → 11,434.2 us) and +42.0% / +49.4% on
+  cubes. From the other side, a level where everything casts recovers **42.1%** by turning
+  shadows off. That 42.1% is not directly comparable with the option ladder below: the
+  ladder steps *down* from the shipped defaults with shadows off throughout, while this adds
+  shadows on top of an already-disciplined scene. It is the biggest single change measured
+  from either side. The earlier framing this replaces ("planar shadow drawing took 14.8% of
+  Town and 21.4% of Route sampled render time") is a share of one scene render with some
+  casters, not a whole-scene delta with every instance casting; both are correct for what
+  they measure.
+- **Shadow cost does not track shadow visibility.** At this budget the 185 copies stand on
+  the receiver and hide it: turning shadows on changed **2 pixels of 76,800** while costing
+  +72.6%. One copy at the same options changes 1.15% of pixels, eight copies 5.12%. A dense
+  field of props resting on the ground is the worst case — full price, no visible shadow.
+  Cast per mesh and look at the result. The fixture needs a downward directional light to
+  cast at all: `--sun` swaps the bench's default `{0,0,1}` (parallel to a horizontal
+  receiver, so no shadow) for a unit downward direction, and `--shadows` implies it, which
+  makes `--sun` versus `--sun --shadows` a one-variable comparison. Shadows are off by
+  default, so every configuration without `--sun` keeps the forward light and reports
+  `light=forward shadows=0`. `Stats3D::submitted_triangles` counts mesh and billboard faces
+  only, not ground-shadow triangles (up to four per face after receiver and near clipping),
+  so microseconds-per-triangle is not comparable across `shadows=0` and `shadows=1`.
 - **Resolution buys less than its pixel count suggests, and less than culling or Flat.**
   320x240 to 160x120 is a quarter of the pixels but only **28.4%** less process CPU on the
   model at the shipped defaults and 29.8% once single-sided + Flat + Affine is already
-  applied (38.7% / 40.8% on cubes). Ranked by what they remove from a 1,480-triangle
-  model's process CPU: **back-face culling 40.0%, Flat 35.5%, halving the render size
-  28.4%, Affine 11.2%.** The model shrinks less than the cube fixture does, so a larger
+  applied (38.7% / 40.8% on cubes). Ranked as steps down from the shipped defaults, shadows
+  off throughout: **back-face culling 40.0%, Flat 35.5%, halving the render size 28.4%,
+  Affine 11.2%** — shadows are an axis you add rather than remove, and are priced above.
+  The model shrinks less than the cube fixture does, so a larger
   share of the model's frame is resolution-independent; `blit_renderer_bench` does not
   split that residual into setup versus raster, so the split is not established here.
   Everything combines: single-sided + Flat +
@@ -1243,7 +1274,7 @@ lanes, moving camera, five passes, renderer only:
 - **PixelArt at the budget is expensive too:** +30.4% process CPU on the model
   (6,661 → 8,684 us) on top of single-sided plus Flat, matching the +26.8% measured on
   6,144 cubes.
-- **Parity holds.** All twenty-three configurations — 320x240, 160x120, and the colour-stream probe set — are byte-identical
+- **Parity holds.** All twenty-seven configurations — 320x240, 160x120, and the colour-stream probe set — are byte-identical
   across ARM NEON, ARM scalar (`-DBLIT3D_SCALAR_SPANS`) and x86-64 at matched render
   settings, and every device checksum reproduced under `qemu-arm -cpu cortex-a7` at the
   same `--frames`. Parity needs `BLIT3D_BANDS` and `BLIT3D_RENDER_THREADS` to match as
@@ -1254,7 +1285,7 @@ lanes, moving camera, five passes, renderer only:
   cross-build (`-DBLIT3D_GUARD_BAND=16`, render size 352x264) also configures, builds
   `--mesh` and renders; its checksum differs by render size, not by pixel path.
 
-Twenty-three configurations, each with checksum, pass count and process CPU per triangle,
+Twenty-seven configurations, each with checksum, pass count and process CPU per triangle,
 are in [miyoo-nds-budget.json](../tools/three-d-checks/miyoo-nds-budget.json); every
 record in that directory is validated by `python3 tools/three-d-checks/audit_records.py`,
 which re-derives each stored percentage from its own samples and rejects comparisons whose

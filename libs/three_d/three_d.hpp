@@ -251,7 +251,10 @@ struct Stats3D {
   uint16_t textures=0;
   /// @brief Live instances.
   uint16_t instances=0;
-  /// @brief Triangles sent to the rasterizer by the last render.
+  /// @brief Faces of the live mesh instances plus two per live billboard. It counts
+  /// neither triangles the last render culled nor ground-shadow triangles (a caster can
+  /// project up to four per face), so it is not a measure of raster work: compare render
+  /// time when shadows are involved.
   uint32_t submitted_triangles=0;
   /// @brief Live billboards.
   uint16_t billboards=0;

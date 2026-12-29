@@ -69,6 +69,12 @@ struct Arguments {
     // Affine texture mapping is documented as cheaper than perspective correction,
     // and is the classic low-budget look, but its cost was never measured here.
     bool affine = false;
+    // Ground shadows need a directional light with a downward component: the fixture's
+    // {0,0,1} light runs parallel to the shadow plane and would draw no shadow at all.
+    // --sun asks for that downward light on its own, and --shadows implies it, so
+    // `--sun` versus `--sun --shadows` changes exactly one thing and prices shadows
+    // against the same lighting.
+    bool sun = false, shadows = false;
     const char* capture_prefix = nullptr;
     // Imported-model fixture: a project root plus a project-relative .mesh.json name,
     // i.e. exactly what ProjectAssets::mesh3d() takes. --cubes then counts placed
@@ -79,7 +85,8 @@ struct Arguments {
 [[noreturn]] void usage() {
     std::fprintf(stderr, "usage: blit_renderer_bench [--cubes 1..512] [--frames 1..120] [--lights 0..4] "
                          "[--moving-camera] [--untextured] [--flat | --unlit] [--vertex-colors] "
-                         "[--single-sided] [--pixel-art] [--affine] [--capture-prefix PATH]\n"
+                         "[--single-sided] [--pixel-art] [--affine] [--sun] [--shadows] "
+                         "[--capture-prefix PATH]\n"
                          "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
     std::exit(2);
 }
@@ -115,6 +122,12 @@ Arguments arguments(int argc, char** argv) {
             result.pixel_art = true;
         } else if (!std::strcmp(argv[i], "--affine")) {
             result.affine = true;
+        } else if (!std::strcmp(argv[i], "--sun")) {
+            result.sun = true;
+        } else if (!std::strcmp(argv[i], "--shadows")) {
+            result.shadows = true;
+            // Shadows need the downward light to be visible at all.
+            result.sun = true;
         } else if (!std::strcmp(argv[i], "--cubes")) {
             if (++i == argc) usage();
             result.cubes = number(argv[i]);
@@ -411,6 +424,7 @@ int main(int argc, char** argv) {
                 const sdk::Color3D tint = material ? material->color : sdk::Color3D{255, 255, 255};
                 require(renderer->set_material(instance, textures[index], tint, error), error);
                 require(renderer->set_render_options(instance, options, error), error);
+                require(renderer->set_cast_shadows(instance, args.shadows, error), error);
                 // Uniform scale about the model's AABB centre, folded into position:
                 // position + scale * vertex == cell + scale * (vertex - centre).
                 sdk::Transform3DValue transform;
@@ -435,9 +449,35 @@ int main(int argc, char** argv) {
         require(bool(instance), error);
         const bool options_set = renderer->set_render_options(instance, options, error);
         require(options_set, error);
+        require(renderer->set_cast_shadows(instance, args.shadows, error), error);
     }
-    const bool light_set = renderer->set_directional_light({0,0,1}, {255,255,255}, .8f, error);
+    // The default {0,0,1} light is what every earlier measurement used, so leaving it
+    // in place keeps all existing reference frames valid. --sun/--shadows swap in a
+    // normalised down-and-across direction, which is what the shipped ground-shadow
+    // path needs (an upward or parallel directional light produces no shadow).
+    // Unit length (sum of squares 1.0000), pointing down and slightly across, so the
+    // shadow it casts falls on the receiver rather than running off along it.
+    constexpr sdk::Vec3D sun_direction{0.356382f, -0.896046f, 0.264741f};
+    const sdk::Vec3D light_direction = args.sun ? sun_direction : sdk::Vec3D{0,0,1};
+    const bool light_set = renderer->set_directional_light(light_direction, {255,255,255}, .8f, error);
     require(light_set, error);
+    if (args.shadows) {
+        // A ground the copies appear to stand on, not an arbitrary distance below
+        // them: too low and the projected shadow leaves the camera frustum entirely,
+        // which would price nothing. Copies sit on a cubic grid of side
+        // grid_side(cubes) at 1.6 spacing; the lowest point of any copy is no lower
+        // than -((side-1)/2)*1.6 - 0.8, because models are fit to a longest axis of
+        // 1.6 and procedural cubes span +/-0.55.
+        const int side = grid_side(args.cubes);
+        const float plane_y = -(float(side - 1) * .5f * 1.6f + 0.8f) - 0.05f;
+        sdk::DirectionalShadow3DValue shadow;
+        shadow.enabled = true;
+        shadow.plane_y = plane_y;
+        shadow.opacity = .3f;
+        shadow.color = {0,0,0};
+        const bool shadow_set = renderer->set_directional_shadows(shadow, error);
+        require(shadow_set, error);
+    }
     // Lights sit around the cube grid so their falloff covers real span area. Positions
     // are static, keeping the measured delta attributable to per-pixel lighting alone.
     for (unsigned slot = 0; slot < args.lights; ++slot) {
@@ -505,7 +545,8 @@ int main(int argc, char** argv) {
     std::printf("renderer_bench_version=1 cubes=%u submitted_triangles=%u meshes=%u instances=%u"
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
                 " lighting=%s mapping=%s double_sided=%u filter=%s textured=%u vertex_colors=%u"
-                " lights=%u compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s fp_contract=%s process_cpu_clock=%s",
+                " lights=%u light=%s shadows=%u"
+                " compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s fp_contract=%s process_cpu_clock=%s",
                 args.cubes, triangles, meshes, instances,
                 args.frames, warmups, unsigned(args.moving_camera), width, height,
                 BLIT3D_BENCH_BANDS, BLIT3D_BENCH_LANES, BLIT3D_BENCH_WORKER_CPU,
@@ -514,6 +555,7 @@ int main(int argc, char** argv) {
                 unsigned(!args.single_sided),
                 args.pixel_art ? "PixelArt" : "Nearest",
                 unsigned(args.textured), unsigned(colors_in), args.lights,
+                args.sun ? "downward" : "forward", unsigned(args.shadows),
                 BLIT3D_BENCH_COMPILER_ID, BLIT3D_BENCH_COMPILER_VERSION, BLIT3D_BENCH_BUILD_CONFIG,
                 BLIT3D_BENCH_FP_CONTRACT, process_cpu_clock);
 #if BLIT3D_BENCH_MESH

@@ -62,7 +62,9 @@
    ],
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "(procedural cubes)",
@@ -88,7 +90,9 @@
    ],
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "(procedural cubes)",
@@ -114,7 +118,9 @@
    ],
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -140,7 +146,9 @@
    ],
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -166,7 +174,9 @@
    ],
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -192,7 +202,9 @@
    ],
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "(procedural cubes)",
@@ -218,7 +230,9 @@
    ],
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -244,7 +258,9 @@
    ],
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -270,7 +286,9 @@
    ],
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -296,7 +314,9 @@
    ],
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -322,7 +342,9 @@
    ],
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "(procedural cubes)",
@@ -348,7 +370,9 @@
    ],
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -374,7 +398,9 @@
    ],
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -400,7 +426,9 @@
    ],
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -426,7 +454,9 @@
    ],
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "(procedural cubes)",
@@ -452,7 +482,9 @@
    "checksum": "fe8f10e0f77c26b7",
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "(procedural cubes)",
@@ -478,7 +510,9 @@
    "checksum": "49b99c4e7de48f17",
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -504,7 +538,9 @@
    "checksum": "d473db254b22be63",
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -530,7 +566,9 @@
    "checksum": "4eae12660f9e4b91",
    "vertex_colors": 0,
    "bands": 4,
-   "lanes": 2
+   "lanes": 2,
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json (local copy with generated colors)",
@@ -560,7 +598,9 @@
    "process_cpu_median_us": 6669.584,
    "process_cpu_us_per_triangle": 4.51,
    "checksum": "a81ecf3d323620aa",
-   "passes_note": "ten passes at an observed 1 GHz; the first five-pass set showed two wall outliers (5,298 and 6,120 us) in one configuration, so the budget was re-measured at ten passes and process CPU medians moved by less than 0.2%"
+   "passes_note": "ten passes at an observed 1 GHz; the first five-pass set showed two wall outliers (5,298 and 6,120 us) in one configuration, so the budget was re-measured at ten passes and process CPU medians moved by less than 0.2%",
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json (local copy with generated colors)",
@@ -590,7 +630,9 @@
    "process_cpu_median_us": 6641.958,
    "process_cpu_us_per_triangle": 4.49,
    "checksum": "0944373b34676c71",
-   "passes_note": "ten passes at an observed 1 GHz; the first five-pass set showed two wall outliers (5,298 and 6,120 us) in one configuration, so the budget was re-measured at ten passes and process CPU medians moved by less than 0.2%"
+   "passes_note": "ten passes at an observed 1 GHz; the first five-pass set showed two wall outliers (5,298 and 6,120 us) in one configuration, so the budget was re-measured at ten passes and process CPU medians moved by less than 0.2%",
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json (local copy with generated colors)",
@@ -620,7 +662,9 @@
    "process_cpu_median_us": 6107.501,
    "process_cpu_us_per_triangle": 4.13,
    "checksum": "4a9a04e9bcbe2ac0",
-   "passes_note": "ten passes at an observed 1 GHz; the first five-pass set showed two wall outliers (5,298 and 6,120 us) in one configuration, so the budget was re-measured at ten passes and process CPU medians moved by less than 0.2%"
+   "passes_note": "ten passes at an observed 1 GHz; the first five-pass set showed two wall outliers (5,298 and 6,120 us) in one configuration, so the budget was re-measured at ten passes and process CPU medians moved by less than 0.2%",
+   "directional_light": "forward",
+   "shadows": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json (local copy with generated colors)",
@@ -650,7 +694,127 @@
    "process_cpu_median_us": 6100.333,
    "process_cpu_us_per_triangle": 4.12,
    "checksum": "d88279f11eb5c792",
-   "passes_note": "ten passes at an observed 1 GHz; the first five-pass set showed two wall outliers (5,298 and 6,120 us) in one configuration, so the budget was re-measured at ten passes and process CPU medians moved by less than 0.2%"
+   "passes_note": "ten passes at an observed 1 GHz; the first five-pass set showed two wall outliers (5,298 and 6,120 us) in one configuration, so the budget was re-measured at ten passes and process CPU medians moved by less than 0.2%",
+   "directional_light": "forward",
+   "shadows": 0
+  },
+  {
+   "fixture": "(procedural cubes)",
+   "copies": 125,
+   "lighting": "Flat",
+   "textured": 1,
+   "double_sided": 0,
+   "filter": "Nearest",
+   "mapping": "Perspective",
+   "lights": 0,
+   "moving_camera": true,
+   "vertex_colors": 0,
+   "render_size": [
+    320,
+    240
+   ],
+   "bands": 4,
+   "lanes": 2,
+   "directional_light": "downward",
+   "shadows": 0,
+   "submitted_triangles": 1500,
+   "instances": 1,
+   "meshes": 1,
+   "passes": 10,
+   "wall_median_us": 5738.167,
+   "process_cpu_median_us": 10651.791,
+   "process_cpu_us_per_triangle": 7.1,
+   "checksum": "b7e27f01bfbdb4ca"
+  },
+  {
+   "fixture": "(procedural cubes)",
+   "copies": 125,
+   "lighting": "Flat",
+   "textured": 1,
+   "double_sided": 0,
+   "filter": "Nearest",
+   "mapping": "Perspective",
+   "lights": 0,
+   "moving_camera": true,
+   "vertex_colors": 0,
+   "render_size": [
+    320,
+    240
+   ],
+   "bands": 4,
+   "lanes": 2,
+   "directional_light": "downward",
+   "shadows": 1,
+   "submitted_triangles": 1500,
+   "instances": 1,
+   "meshes": 1,
+   "passes": 10,
+   "wall_median_us": 8575.167,
+   "process_cpu_median_us": 15122.292,
+   "process_cpu_us_per_triangle": 10.08,
+   "checksum": "b7e27f01bfbdb4ca"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 37,
+   "lighting": "Flat",
+   "textured": 1,
+   "double_sided": 0,
+   "filter": "Nearest",
+   "mapping": "Perspective",
+   "lights": 0,
+   "moving_camera": true,
+   "vertex_colors": 0,
+   "render_size": [
+    320,
+    240
+   ],
+   "bands": 4,
+   "lanes": 2,
+   "directional_light": "downward",
+   "shadows": 0,
+   "submitted_triangles": 1480,
+   "instances": 185,
+   "meshes": 5,
+   "passes": 10,
+   "wall_median_us": 3506.417,
+   "process_cpu_median_us": 6624.291,
+   "process_cpu_us_per_triangle": 4.48,
+   "checksum": "5b5a050754c29ae6",
+   "mesh_vertices": 84,
+   "mesh_primitives": 5,
+   "mesh_triangles_per_copy": 40
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 37,
+   "lighting": "Flat",
+   "textured": 1,
+   "double_sided": 0,
+   "filter": "Nearest",
+   "mapping": "Perspective",
+   "lights": 0,
+   "moving_camera": true,
+   "vertex_colors": 0,
+   "render_size": [
+    320,
+    240
+   ],
+   "bands": 4,
+   "lanes": 2,
+   "directional_light": "downward",
+   "shadows": 1,
+   "submitted_triangles": 1480,
+   "instances": 185,
+   "meshes": 5,
+   "passes": 10,
+   "wall_median_us": 6766.208,
+   "process_cpu_median_us": 11434.249,
+   "process_cpu_us_per_triangle": 7.73,
+   "checksum": "2f42c27ac3281378",
+   "mesh_vertices": 84,
+   "mesh_primitives": 5,
+   "mesh_triangles_per_copy": 40
   }
  ],
  "derived": {
@@ -673,7 +837,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json",
@@ -688,7 +854,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "pixels_changed": true
   },
@@ -711,7 +879,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json",
@@ -726,7 +896,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "pixels_changed": true
   },
@@ -749,7 +921,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json",
@@ -764,7 +938,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "pixels_changed": true
   },
@@ -787,7 +963,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "(procedural cubes)",
@@ -802,7 +980,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "pixels_changed": true
   },
@@ -825,7 +1005,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "(procedural cubes)",
@@ -840,7 +1022,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "pixels_changed": true
   },
@@ -863,7 +1047,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "(procedural cubes)",
@@ -878,7 +1064,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "pixels_changed": true
   },
@@ -902,7 +1090,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json",
@@ -917,7 +1107,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    }
   },
   "cubes_flat_four_point_lights_cost": {
@@ -940,7 +1132,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "(procedural cubes)",
@@ -955,7 +1149,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    }
   },
   "model_gouraud_four_point_lights_cost": {
@@ -978,7 +1174,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json",
@@ -993,7 +1191,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    }
   },
   "model_pixel_art_at_budget_cost": {
@@ -1016,7 +1216,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json",
@@ -1031,7 +1233,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    }
   },
   "model_affine_saves": {
@@ -1050,7 +1254,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json",
@@ -1065,7 +1271,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "note": "perspective to affine mapping, on top of single-sided plus Flat",
    "pixels_changed": true,
@@ -1088,7 +1296,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "(procedural cubes)",
@@ -1103,7 +1313,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "note": "perspective to affine mapping, on top of single-sided plus Flat",
    "pixels_changed": true,
@@ -1126,7 +1338,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json",
@@ -1141,7 +1355,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "note": "affine against the shipped defaults, no other change",
    "pixels_changed": true,
@@ -1164,7 +1380,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json",
@@ -1179,7 +1397,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "note": "PixelArt on top of affine; the PixelArt surcharge persists through affine",
    "pixels_changed": true,
@@ -1202,7 +1422,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json",
@@ -1217,7 +1439,9 @@
     "render_size": [
      160,
      120
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "note": "same 1,480 triangles at a quarter of the pixels, shipped defaults",
    "pixels_changed": true,
@@ -1240,7 +1464,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json",
@@ -1255,7 +1481,9 @@
     "render_size": [
      160,
      120
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "note": "same 1,480 triangles at a quarter of the pixels, single-sided Flat Affine",
    "pixels_changed": true,
@@ -1278,7 +1506,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "(procedural cubes)",
@@ -1293,7 +1523,9 @@
     "render_size": [
      160,
      120
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "note": "same 1,500 triangles at a quarter of the pixels, shipped defaults",
    "pixels_changed": true,
@@ -1316,7 +1548,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "(procedural cubes)",
@@ -1331,7 +1565,9 @@
     "render_size": [
      160,
      120
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "note": "same 1,500 triangles at a quarter of the pixels, single-sided Flat Affine",
    "pixels_changed": true,
@@ -1355,7 +1591,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json (local copy with generated colors)",
@@ -1371,7 +1609,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "note": "per-vertex colour stream added under Flat, on a real imported model",
    "pixels_changed": true,
@@ -1395,7 +1635,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json (local copy with generated colors)",
@@ -1411,7 +1653,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "note": "per-vertex colour stream added under Unlit, on a real imported model",
    "pixels_changed": true,
@@ -1435,7 +1679,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json (local copy with generated colors)",
@@ -1451,7 +1697,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "note": "Flat to Unlit at the budget with back-face culling already on",
    "pixels_changed": true,
@@ -1475,7 +1723,9 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json (local copy with generated colors)",
@@ -1491,12 +1741,146 @@
     "render_size": [
      320,
      240
-    ]
+    ],
+    "directional_light": "forward",
+    "shadows": 0
    },
    "note": "a colors array in the descriptor is inert unless --vertex-colors is set",
    "pixels_changed": false,
    "wall_percent_higher": 0.5,
    "process_cpu_percent_higher": 0.1
+  },
+  "model_ground_shadows_cost": {
+   "base": "5b5a050754c29ae6",
+   "compared": "2f42c27ac3281378",
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0,
+    "render_size": [
+     320,
+     240
+    ],
+    "directional_light": "downward",
+    "shadows": 0
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0,
+    "render_size": [
+     320,
+     240
+    ],
+    "directional_light": "downward",
+    "shadows": 1
+   },
+   "note": "ground shadows on all 185 instances, single-sided Flat, downward directional light held fixed",
+   "pixels_changed": true,
+   "wall_percent_higher": 93.0,
+   "process_cpu_percent_higher": 72.6
+  },
+  "cubes_ground_shadows_cost": {
+   "base": "b7e27f01bfbdb4ca",
+   "compared": "b7e27f01bfbdb4ca",
+   "base_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 125,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0,
+    "render_size": [
+     320,
+     240
+    ],
+    "directional_light": "downward",
+    "shadows": 0
+   },
+   "compared_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 125,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0,
+    "render_size": [
+     320,
+     240
+    ],
+    "directional_light": "downward",
+    "shadows": 1
+   },
+   "note": "ground shadows on the single procedural-cube instance; the image is unchanged",
+   "pixels_changed": false,
+   "wall_percent_higher": 49.4,
+   "process_cpu_percent_higher": 42.0
+  },
+  "model_downward_light_cost": {
+   "base": "a81ecf3d323620aa",
+   "compared": "5b5a050754c29ae6",
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0,
+    "render_size": [
+     320,
+     240
+    ],
+    "directional_light": "forward",
+    "shadows": 0
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0,
+    "render_size": [
+     320,
+     240
+    ],
+    "directional_light": "downward",
+    "shadows": 0
+   },
+   "note": "the --sun baseline alone: forward {0,0,1} light replaced by the unit downward direction, no shadows",
+   "pixels_changed": true,
+   "wall_percent_higher": 0.9,
+   "process_cpu_percent_higher": -0.6
   }
  },
  "parity": {
@@ -1522,7 +1906,8 @@
   "PixelArt sampling at the budget costs +30.4% process CPU on the model on top of single-sided plus Flat (6,661 us to 8,684 us), consistent with the +26.8% measured on 6,144 cubes. An aesthetic option with a real price.",
   "Affine texture mapping is worth 11.2% process CPU on the model at the budget (12.7% on cubes) on top of single-sided plus Flat, and the three settings together take the model to 65.7% below the shipped default. PixelArt remains a surcharge under affine (+37.5%).",
   "Resolution is a weaker lever than render options at the NDS triangle count: 320x240 to 160x120 is a quarter of the pixels yet only 28.4% / 29.8% less process CPU on the model (38.7% / 40.8% on cubes). It is still worth taking - single-sided + Flat + Affine at 160x120 reaches 4,152 us / 2.24 ms wall, 75.9% below the 320x240 shipped default - but it is the last thing to reach for, not the first.",
-  "The per-vertex colour stream costs nothing measurable on a real imported model (-0.4% under Flat, -0.1% under Unlit at the budget, ten passes), so the value of a bake is entirely the shading mode it unlocks. At the budget with culling on, that unlock is Flat to Unlit = 8.4% process CPU, smaller than the 14.1% / 16.4% measured double-sided at larger triangle counts."
+  "The per-vertex colour stream costs nothing measurable on a real imported model (-0.4% under Flat, -0.1% under Unlit at the budget, ten passes), so the value of a bake is entirely the shading mode it unlocks. At the budget with culling on, that unlock is Flat to Unlit = 8.4% process CPU, smaller than the 14.1% / 16.4% measured double-sided at larger triangle counts.",
+  "Ground shadows cost more than a resolution step: +72.6% process CPU with every instance casting at the budget, against 28.4% saved by halving the render size. Turn shadows on per mesh, never level-wide, and confirm the shadow is actually visible - at the budget the projection was hidden by the geometry it belonged to and still cost 72.6%."
  ],
  "notes": [
   "--cubes now accepts 1..512 instead of only 1/64/512, which is what makes an exact triangle budget expressible; the three legacy sizes keep their historical grid layouts and checksums.",
@@ -1537,7 +1922,7 @@
   "note": "samples may repeat a checksum when two configurations are proved pixel-identical; samples are unique by configuration, not by checksum.",
   "doc_gap": "docs/site/src/api/three_d.md said Flat \"lights each face once\" and documented four point-light slots without noting that only Gouraud responds to them. Corrected alongside this record."
  },
- "timed_configurations": 23,
+ "timed_configurations": 27,
  "derived_note": "base_config / compared_config name the exact sample rows each pair compares, so pairs whose two configurations are pixel-identical (same checksum) stay auditable; the percentages are taken from those rows.",
  "culling_pixel_impact": {
   "summary": "Back-face culling is not a pixel-preserving change: it changes the image wherever an inside face was visible. Measured by capturing full 320x240 RGB565 frames with --capture-prefix and diffing them, at matched options with and without --single-sided.",
@@ -1683,5 +2068,18 @@
   "parity": "all four configurations byte-identical across device, ARM NEON under qemu, ARM scalar (-DBLIT3D_SCALAR_SPANS) and x86-64 at 320x240 / 4 bands / 2 lanes with --frames 16 --moving-camera: a81ecf3d323620aa, 0944373b34676c71, 4a9a04e9bcbe2ac0, d88279f11eb5c792",
   "inert_colors": "Flat without --vertex-colors on the colors-carrying copy is byte-identical to the shipped asset (a81ecf3d323620aa): a colors array in a .mesh.json is only read when vertex colour is enabled",
   "passes": 10
+ },
+ "ground_shadows": {
+  "method": "--shadows turns on Renderer3D::set_directional_shadows and set_cast_shadows on every placed instance. The fixture default directional light is {0,0,1}, parallel to a horizontal receiver, which produces no shadow at all, so --sun swaps in a unit downward direction (0.356382, -0.896046, 0.264741) and --shadows implies --sun. --sun versus --sun --shadows changes exactly one thing. Shadows are off by default everywhere, so every existing configuration and reference checksum keeps the forward light and reports light=forward shadows=0.",
+  "measured": {
+   "model_without_shadows_us": 6624.291,
+   "model_with_shadows_us": 11434.249,
+   "cubes_without_shadows_us": 10651.791,
+   "cubes_with_shadows_us": 15122.292
+  },
+  "finding": "Ground shadows are the second largest lever measured, not a minor one: +72.6% process CPU and +93.0% wall on the 1,480-triangle model with single-sided Flat already applied, and +42.0% / +49.4% on the cube fixture. The guide framing this replaced (planar shadow drawing took 14.8% of Town and 21.4% of Route sampled render time) is a share of one scene render with some casters, not a whole-scene delta with every instance casting. Both are correct for what they measure; this is the number for deciding whether a whole level should cast.",
+  "visibility_caveat": "Cost does not track visibility. At the NDS budget the 185 copies stand on the receiver and hide it: enabling shadows changed 2 pixels of 76,800 (0.00%) while costing +72.6%. One copy at the same options changes 1.15% of pixels, eight copies 5.12%. A dense field of props resting on the ground is the worst case - full cost, no visible shadow. Cast selectively.",
+  "stats_caveat": "Stats3D::submitted_triangles counts mesh and billboard faces only; ground-shadow triangles are not included, and the shadow pass projects up to four triangles per face after receiver and near clipping. A microseconds-per-triangle figure is not comparable across shadows=0 and shadows=1; compare total process CPU.",
+  "parity": "all four configurations byte-identical across device, ARM NEON under qemu, ARM scalar (-DBLIT3D_SCALAR_SPANS) and x86-64 at 320x240 / 4 bands / 2 lanes with --frames 16 --moving-camera: 5b5a050754c29ae6, 2f42c27ac3281378, b7e27f01bfbdb4ca (one cube checksum for both cube rows, because the cube fixture renders the same image with and without shadows)"
  }
 }

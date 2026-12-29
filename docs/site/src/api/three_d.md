@@ -195,6 +195,8 @@ There is one directional light ([[sdk::Renderer3D::set_directional_light]]) and 
 
 The renderer can project instances onto one horizontal ground plane. Turn it on with [[sdk::Renderer3D::set_directional_shadows]] and choose which instances cast with [[sdk::Renderer3D::set_cast_shadows]] (off by default). The directional light must point downwards. These are flat projected shadows: there are no shadows on raised surfaces, from point lights, or from billboards.
 
+Casting is expensive and the price is not proportional to what you can see. With every instance casting, ground shadows cost **+72.6%** renderer process CPU at 1,480 imported triangles on a Miyoo Mini Plus at 1 GHz, and in that measurement the projected shadows were hidden behind the casting geometry (2 pixels of 76,800 changed) while the cost was still charged. `Stats3D::submitted_triangles` does not count shadow triangles, so a per-triangle figure will not show them either: compare total render time. Enable `cast_shadows` per mesh and confirm the shadow is visible.
+
 ## Lighting, texture mapping and filtering
 
 Each instance has its own [[sdk::MeshRenderOptions3D]], set with [[sdk::Renderer3D::set_render_options]]. Instances that share a mesh can use different options.
