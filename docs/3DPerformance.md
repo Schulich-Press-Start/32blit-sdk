@@ -1292,12 +1292,52 @@ which re-derives each stored percentage from its own samples and rejects compari
 recorded options do not select exactly one row. That is a hard requirement now: a pair must
 carry `base_config` and `compared_config` naming every option axis, because a checksum can
 legitimately be shared by two configurations that were proved pixel-identical and can then
-no longer say which row a comparison meant. All 44 comparisons across the three
-sample-schema records (54 samples) are anchored that way; the twelve older records use a
+no longer say which row a comparison meant. All 52 comparisons across the four
+sample-schema records (64 samples) are anchored that way; the twelve older records use a
 different schema and the auditor reports them as skipped rather than silently passing them.
 Samples there
 are unique by configuration rather than by checksum, because two configurations that are
 proved pixel-identical share one. Renderer-only
+capacity at a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time,
+not T113-S3 evidence.
+
+### Guard band render cost at one gigahertz
+
+Reprojection needs a guard band, which had never been priced. `BLIT3D_GUARD_BAND=N`
+renders a frame `N` columns wider on each side and `3N/4` rows taller than the screen, at
+the same pixel scale, so a warp has real pixels at the leading edge: for a 320x240 screen,
+16 columns renders 352x264 (+21.0% pixels) and 32 columns renders 384x288 (+44.0%).
+`Scene3D::render` crops the centre back to the screen, so the visible view is unchanged.
+
+Device medians, Miyoo Mini Plus, observed 1 GHz, 320x240 screen, four bands, two lanes,
+moving camera, ten passes of sixteen frames, back-face culling and Flat already applied,
+process CPU:
+
+| Fixture | 320x240 (band 0) | 352x264 (band 16) | 384x288 (band 32) |
+| --- | ---: | ---: | ---: |
+| Imported model, 1,480 triangles | 6,630.0 | 7,377.5 (+11.3%) | 8,039.2 (+21.3%) |
+| Procedural cubes, 1,500 triangles | 10,619.9 | 12,018.4 (+13.2%) | 13,575.8 (+27.8%) |
+
+- The band is charged on every rendered frame whether or not a warp ever runs, so switching
+  reprojection on for a project that was built without one pays +11.3% (16 columns) before
+  the warp's own 5-6 ms of main-thread time. Reprojection still won its measurements -
+  about 28-47 frames per second native against 60 presented - which is why it shipped, but
+  it is not a free lever at this budget.
+- Cost is sublinear in the extra pixels (+21.0% pixels for +11.3% CPU on the model) because
+  the geometry work does not grow with the frame. The cube fixture is closer to linear
+  (+13.2%), so a fill-heavy scene pays more for a band than a geometry-heavy one.
+- Widening a band you already have costs less than adding one: 16 to 32 is a further
+  +9.0% on the model (wall +12.0%). That makes the documented `edge_px` remedy - raise the
+  band when the camera outruns it - a proportionate fix rather than a last resort.
+- Parity: all four guard-banded configurations are byte-identical between the device,
+  `qemu-arm -cpu cortex-a7` on the same binary, and an x86-64 build configured to the same
+  size, bands and lanes: `78cd61331c79ce31` and `662fa3c896e5dfda` at 352x264,
+  `fa89637517e48451` and `914c777d852e08e4` at 384x288. The 320x240 baselines reproduce the checksums already recorded in
+  the NDS budget record (`a81ecf3d323620aa`, `fe1af4bb65bfa755`), so these deltas are
+  same-session and cross-checked against an earlier run.
+
+Samples, derived pairs, configure and run commands are in
+[miyoo-guard-band.json](../tools/three-d-checks/miyoo-guard-band.json). Renderer-only
 capacity at a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time,
 not T113-S3 evidence.
 
