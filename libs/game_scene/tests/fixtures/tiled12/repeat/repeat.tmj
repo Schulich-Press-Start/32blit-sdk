@@ -1,0 +1,28 @@
+{
+  "type": "map",
+  "version": "1.12",
+  "tiledversion": "1.12.2",
+  "orientation": "orthogonal",
+  "renderorder": "right-down",
+  "width": 8,
+  "height": 4,
+  "tilewidth": 1,
+  "tileheight": 1,
+  "tilesets": [],
+  "layers": [
+    {
+      "id": 1,
+      "name": "Repeatx fractional offset",
+      "type": "imagelayer",
+      "image": "two.png",
+      "imagewidth": 2,
+      "imageheight": 1,
+      "visible": true,
+      "opacity": 1,
+      "offsetx": 0.5,
+      "offsety": 1,
+      "repeatx": true,
+      "repeaty": false
+    }
+  ]
+}

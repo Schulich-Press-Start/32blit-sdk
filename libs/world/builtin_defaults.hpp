@@ -1,0 +1,62 @@
+#pragma once
+
+#include "registry.hpp"
+#include "three_d_components.hpp"
+#include "physics_3d_components.hpp"
+
+namespace sdk {
+  /// @brief The default value of a built-in component, for showing defaults and resetting fields in tools.
+  /// Only built-ins are safe to instantiate here; reflection does not expose
+  /// a constructor for arbitrary game components.
+  /// @param info A registered component.
+  /// @return A static default-constructed instance, or nullptr for a game-defined component.
+  inline const void *builtin_component_defaults(const ComponentInfo &info) {
+    static constexpr Name name{};
+    static constexpr Transform2D transform{};
+    static constexpr BoxCollider2D box{};
+    static constexpr Sprite sprite{};
+    static constexpr Camera2D camera{};
+    static constexpr ScreenUi screen_ui{};
+    static constexpr ParticleEmitter2D particles{};
+    static constexpr Vfx2D vfx{};
+    static constexpr Door door{};
+    static constexpr Transform3D transform3d{};
+    static constexpr MeshRenderer3D mesh3d{};
+    static constexpr Camera3D camera3d{};
+    static constexpr Light3D light3d{};
+    static constexpr Motion3D motion3d{};
+    static constexpr Parent3D parent3d{};
+    static constexpr Sprite3D sprite3d{};
+    static constexpr Ui3D ui3d{};
+    static constexpr RigidBody3D rigid_body3d{};
+    static constexpr Collider3D collider3d{};
+    static constexpr Velocity3D velocity3d{};
+    static constexpr Joint3D joint3d{};
+    static constexpr Rope3D rope3d{};
+    static constexpr BuoyancyZone3D buoyancy3d{};
+    if(&info == component_info<Name>()) return &name;
+    if(&info == component_info<Transform2D>()) return &transform;
+    if(&info == component_info<BoxCollider2D>()) return &box;
+    if(&info == component_info<Sprite>()) return &sprite;
+    if(&info == component_info<Camera2D>()) return &camera;
+    if(&info == component_info<ScreenUi>()) return &screen_ui;
+    if(&info == component_info<ParticleEmitter2D>()) return &particles;
+    if(&info == component_info<Vfx2D>()) return &vfx;
+    if(&info == component_info<Door>()) return &door;
+    if(&info == component_info<Transform3D>()) return &transform3d;
+    if(&info == component_info<MeshRenderer3D>()) return &mesh3d;
+    if(&info == component_info<Camera3D>()) return &camera3d;
+    if(&info == component_info<Light3D>()) return &light3d;
+    if(&info == component_info<Motion3D>()) return &motion3d;
+    if(&info == component_info<Parent3D>()) return &parent3d;
+    if(&info == component_info<Sprite3D>()) return &sprite3d;
+    if(&info == component_info<Ui3D>()) return &ui3d;
+    if(&info == component_info<RigidBody3D>()) return &rigid_body3d;
+    if(&info == component_info<Collider3D>()) return &collider3d;
+    if(&info == component_info<Velocity3D>()) return &velocity3d;
+    if(&info == component_info<Joint3D>()) return &joint3d;
+    if(&info == component_info<Rope3D>()) return &rope3d;
+    if(&info == component_info<BuoyancyZone3D>()) return &buoyancy3d;
+    return nullptr;
+  }
+}

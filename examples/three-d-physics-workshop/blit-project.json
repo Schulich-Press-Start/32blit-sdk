@@ -1,0 +1,16 @@
+{
+  "name": "Pip3D Physics Workshop",
+  "target": "game",
+  "scene": "scenes/playground.scene",
+  "registry": "registry.json",
+  "windows": {
+    "preset": "windows",
+    "build_dir": "build-windows",
+    "exe": "build-windows/Debug/game.exe"
+  },
+  "linux": {
+    "preset": "linux",
+    "build_dir": "build-linux",
+    "exe": "build-linux/game"
+  }
+}

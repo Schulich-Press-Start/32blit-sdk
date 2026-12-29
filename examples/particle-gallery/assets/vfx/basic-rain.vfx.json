@@ -1,0 +1,24 @@
+{
+  "name": "Basic rain",
+  "duration_ms": 3600000,
+  "layers": [
+    {
+      "discs": [{"scale": 0}],
+      "seed": 1,
+      "particles": {
+        "capacity": 250,
+        "burst": 0,
+        "rate": 62.5,
+        "lifetime_ms": [4000, 4000],
+        "shape": "rectangle",
+        "half_extents": [60, 0],
+        "speed": [100, 100],
+        "direction": [1.5707964, 1.5707964],
+        "color": [128, 128, 255, 255],
+        "end_color": [128, 128, 255, 255],
+        "ground": {"y": 239.5, "restitution": [0, 0], "slide": 0}
+      }
+    }
+  ],
+  "cues": []
+}

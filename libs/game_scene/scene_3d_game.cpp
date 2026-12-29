@@ -1,0 +1,121 @@
+#include "scene_3d_game.hpp"
+#include "project_assets.hpp"
+
+#include <utility>
+
+namespace sdk {
+  GameScene3D::GameScene3D(GameScene &game, std::shared_ptr<Scene3DSession> session)
+    : game_(game), transforms_(game.world, game.world.capacity()), meshes_(game.world, game.world.capacity()),
+      cameras_(game.world, game.world.capacity()), lights_(game.world, game.world.capacity()),
+      motions_(game.world, game.world.capacity()), parents_(game.world, game.world.capacity()),
+      sprites_(game.world, game.world.capacity()), ui_panels_(game.world, game.world.capacity()),
+      rigid_bodies_(game.world, game.world.capacity()), colliders_(game.world, game.world.capacity()),
+      velocities_(game.world, game.world.capacity()), joints_(game.world, game.world.capacity()),
+      ropes_(game.world, game.world.capacity()), buoyancy_zones_(game.world, game.world.capacity()),
+      scene_(std::move(session)) {
+    game_.set_load_hooks({this, prepare, finish, preload, retain, prepare_restore, true, update_hook, pause_hook});
+    scene_.set_render_transform_sampler({&game_, render_time, sample_transform, interpolation_enabled});
+  }
+  GameScene3D::~GameScene3D() {
+    game_.set_load_hooks({});
+    game_.set_seam_hooks({});
+  }
+
+  void GameScene3D::attach(Reprojection3D *reprojection) noexcept {
+    game_.set_seam_hooks(reprojection ? GameScene::SeamHooks{reprojection, seam_approaching, seam_crossed}
+                                      : GameScene::SeamHooks{});
+  }
+  void GameScene3D::seam_approaching(void *context, uint32_t ms) noexcept {
+    static_cast<Reprojection3D *>(context)->scene_change_in(ms);
+  }
+  void GameScene3D::seam_crossed(void *context) noexcept {
+    static_cast<Reprojection3D *>(context)->bridge_next_scene_change();
+  }
+
+  uint32_t GameScene3D::render_time(const void *) noexcept { return blit::now(); }
+  bool GameScene3D::sample_transform(const void *context,Entity entity,uint32_t time,Transform3D &output) noexcept {
+    return static_cast<const GameScene *>(context)->sample_render_transform(entity,time,output);
+  }
+  bool GameScene3D::interpolation_enabled(const void *context) noexcept {
+    return static_cast<const GameScene *>(context)->motion_interpolation();
+  }
+
+  void GameScene3D::update(uint32_t interval_start) {
+    (void)interval_start;
+    scene_.update(blit::now());
+  }
+
+  void GameScene3D::update_hook(void *context, uint32_t time) { static_cast<GameScene3D *>(context)->update(time); }
+
+  void GameScene3D::pause_hook(void *context, uint32_t now) noexcept { static_cast<GameScene3D *>(context)->reset_clock(now); }
+
+  bool GameScene3D::render_or_report(blit::Surface &surface, blit::Point text_at) {
+    Error3D error = Error3D::None;
+    if(scene_.render(surface, error)) {
+      reported_render_error_ = Error3D::None;
+      return true;
+    }
+    if(error != reported_render_error_) {
+      blit::log(blit::LogLevel::Error, "3D render: %s", error_text(error));
+      reported_render_error_ = error;
+    }
+    const blit::Pen previous = surface.pen;
+    surface.pen = blit::Pen(255, 178, 127);
+    surface.text(error_text(error), blit::minimal_font, text_at);
+    surface.pen = previous;
+    return false;
+  }
+
+  Ui3DAction GameScene3D::pointer(const blit::PointerState &state) {
+    Error3D error = Error3D::None;
+    Ui3DAction action;
+    if(!state.active) {
+      action = scene_.pointer(-1, -1, false, error);
+    } else {
+      // A press and release inside one update still reaches the panel as a click.
+      if(state.pressed && state.released && !state.down) scene_.pointer(state.position.x, state.position.y, true, error);
+      if(error == Error3D::None) action = scene_.pointer(state.position.x, state.position.y, state.down, error);
+    }
+    if(error != reported_pointer_error_ && error != Error3D::None)
+      blit::log(blit::LogLevel::Error, "3D pointer: %s", error_text(error));
+    reported_pointer_error_ = error;
+    return action;
+  }
+
+  bool GameScene3D::prepare(void *context, const SceneDocument &document,
+                            std::shared_ptr<ProjectAssets> assets, SceneError &error,
+                            std::shared_ptr<const void> retained) {
+    return static_cast<GameScene3D *>(context)->scene_.prepare(document, std::move(assets), error, true, nullptr,
+                                                               std::move(retained));
+  }
+  bool GameScene3D::prepare_restore(void *context, const SceneDocument &snapshot, const SceneDocument &catalogue,
+                                    std::shared_ptr<ProjectAssets> assets, SceneError &error) {
+    return static_cast<GameScene3D *>(context)->scene_.prepare(snapshot, std::move(assets), error, true, &catalogue);
+  }
+  void GameScene3D::finish(void *context, bool success, const SceneRuntime *runtime) noexcept {
+    auto &game = *static_cast<GameScene3D *>(context);
+    game.scene_.finish(success, runtime);
+    if(!success) return;
+    game.scene_.reset_clock(blit::now());
+    game.reported_render_error_ = Error3D::None;
+    game.reported_pointer_error_ = Error3D::None;
+  }
+  bool GameScene3D::preload(void *context, const SceneDocument &document,
+                            std::shared_ptr<ProjectAssets> assets, SceneError &error,
+                            std::shared_ptr<const void> &retained, size_t &bytes) {
+    auto &game = *static_cast<GameScene3D *>(context);
+    // Exercise the same full upload/preflight as load without publishing a World.
+    // Only immutable CPU resources survive the temporary prepared renderer view.
+    Scene3D preflight(game.scene_.session());
+    if(!preflight.prepare(document, std::move(assets), error)) return false;
+    retained = preflight.retained_resources();
+    bytes = preflight.retained_resource_bytes();
+    preflight.finish(false);
+    return true;
+  }
+  void GameScene3D::retain(void *context, std::shared_ptr<const void> &retained, size_t &bytes) noexcept {
+    const auto &scene = static_cast<GameScene3D *>(context)->scene_;
+    retained = scene.retained_resources();
+    bytes = scene.retained_resource_bytes();
+  }
+}

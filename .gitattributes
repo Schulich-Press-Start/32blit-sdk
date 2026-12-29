@@ -1,0 +1,4 @@
+# Test fixtures are compared byte for byte (payload text, hashes, reference images):
+# check them out exactly as committed, without line-ending conversion.
+libs/game_scene/tests/fixtures/** -text
+tools/blit-tools/tests/fixtures/** -text

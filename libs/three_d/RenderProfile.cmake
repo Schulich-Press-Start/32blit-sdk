@@ -1,0 +1,62 @@
+# Loaded only by the ThreeD component. An explicit saved project profile owns
+# the compiled raster; without it the caller's existing cache/defaults survive.
+function(blit3d_select_project_render_profile)
+    set(manifest "${CMAKE_SOURCE_DIR}/blit-project.json")
+    if(NOT EXISTS "${manifest}")
+        return()
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${manifest}")
+    file(READ "${manifest}" content)
+    string(JSON root_type ERROR_VARIABLE json_error TYPE "${content}")
+    if(json_error OR NOT root_type STREQUAL "OBJECT")
+        message(FATAL_ERROR "Blit3D requires ${manifest} to contain a JSON object: ${json_error}")
+    endif()
+    string(JSON profile_type ERROR_VARIABLE json_error TYPE "${content}" render3d)
+    if(json_error)
+        # The root was validated above; a missing optional member is legacy mode.
+        return()
+    endif()
+    if(NOT profile_type STREQUAL "OBJECT")
+        message(FATAL_ERROR "${manifest}: render3d must be an object with integer width and height")
+    endif()
+    foreach(dimension IN ITEMS width height)
+        string(JSON value_type ERROR_VARIABLE json_error TYPE "${content}" render3d ${dimension})
+        if(json_error OR NOT value_type STREQUAL "NUMBER")
+            message(FATAL_ERROR "${manifest}: render3d.${dimension} must be an integer")
+        endif()
+        string(JSON ${dimension} GET "${content}" render3d ${dimension})
+        if(NOT "${${dimension}}" MATCHES "^[1-9][0-9]*$")
+            message(FATAL_ERROR "${manifest}: render3d.${dimension} must be a positive integer")
+        endif()
+    endforeach()
+    if(NOT ((width STREQUAL "160" AND height STREQUAL "120") OR
+            (width STREQUAL "320" AND height STREQUAL "240") OR
+            (width STREQUAL "480" AND height STREQUAL "272") OR
+            (width STREQUAL "640" AND height STREQUAL "480")))
+        message(FATAL_ERROR "${manifest}: render3d must select 160x120, 320x240, 480x272 or 640x480")
+    endif()
+    # render3d.guard_band is optional; a saved profile without it renders exactly the screen.
+    set(guard 0)
+    string(JSON guard_type ERROR_VARIABLE json_error TYPE "${content}" render3d guard_band)
+    if(NOT json_error)
+        string(JSON guard GET "${content}" render3d guard_band)
+        if(NOT guard_type STREQUAL "NUMBER" OR NOT guard MATCHES "^(0|16|32)$")
+            message(FATAL_ERROR "${manifest}: render3d.guard_band must be 0, 16 or 32")
+        endif()
+    endif()
+    # The guard band is a project-wide setting, but only builds with a render thread can use it:
+    # the 32blit and web builds of the same project render exactly the screen.
+    if(NOT guard STREQUAL "0" AND (CMAKE_SYSTEM_NAME STREQUAL "Generic" OR EMSCRIPTEN))
+        message(WARNING "${manifest}: render3d.guard_band ignored; this target has no render thread for 3D reprojection")
+        set(guard 0)
+    endif()
+    # A saved explicit selection wins even over stale -D/cache values. Validate
+    # every field first, so a rejected manifest never partly updates the cache.
+    set(BLIT3D_WIDTH "${width}" CACHE STRING "Blit3D screen width (160, 320, 480 or 640)" FORCE)
+    set(BLIT3D_HEIGHT "${height}" CACHE STRING "Blit3D screen height (120, 240, 272 or 480)" FORCE)
+    set(BLIT3D_GUARD_BAND "${guard}" CACHE STRING "Blit3D guard band: extra columns rendered on each side of the screen (0, 16 or 32)" FORCE)
+    set(BLIT3D_WIDTH "${width}" PARENT_SCOPE)
+    set(BLIT3D_HEIGHT "${height}" PARENT_SCOPE)
+    set(BLIT3D_GUARD_BAND "${guard}" PARENT_SCOPE)
+endfunction()
+blit3d_select_project_render_profile()

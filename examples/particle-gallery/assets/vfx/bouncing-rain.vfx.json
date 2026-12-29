@@ -1,0 +1,32 @@
+{
+  "name": "Bouncing rain",
+  "duration_ms": 3600000,
+  "layers": [
+    {
+      "discs": [{"scale": 0}],
+      "seed": 1,
+      "streak": {"ms": 25, "max_length": 3, "tail_alpha": 142},
+      "particles": {
+        "capacity": 200,
+        "burst": 0,
+        "rate": 60,
+        "lifetime_ms": [3333, 3333],
+        "shape": "rectangle",
+        "half_extents": [40, 5],
+        "speed": [140, 140],
+        "direction": [1.5707964, 1.5707964],
+        "gravity": [0, 49],
+        "color": [150, 150, 255, 180],
+        "end_color": [100, 100, 255, 180],
+        "ground": {
+          "y": 243.5,
+          "restitution": [0, 0.1125],
+          "slide": 0,
+          "splash": [-15, 15],
+          "blocks": [{"x": [20, 46], "top": 213.5}]
+        }
+      }
+    }
+  ],
+  "cues": []
+}

@@ -60,10 +60,12 @@ namespace blit {
   }
 
   /**
-   * TODO: Document
+   * Find the index into `tiles` for a cell, applying repeat_mode outside the map.
+   * With DEFAULT_FILL an outside cell returns default_tile_id itself.
    *
-   * \param[in] x
-   * \param[in] y
+   * \param[in] x Cell column.
+   * \param[in] y Cell row.
+   * \return The index, or -1 for an outside cell when repeat_mode is NONE.
    */
   int32_t TileMap::offset(int16_t x, int16_t y) {
     int32_t cx = ((uint32_t)x) & (bounds.w - 1);
@@ -171,13 +173,14 @@ namespace blit {
   }*/
 
   /**
-   * TODO: Document
+   * Draw one horizontal span of the map with texture mapping, stepping linearly through world space.
+   * Used by perspective (mode7-style) drawing.
    *
-   * \param[in] dest
-   * \param[in] s
-   * \param[in] c
-   * \param[in] swc
-   * \param[in] ewc
+   * \param[in] dest Surface to draw on.
+   * \param[in] s First screen pixel of the span.
+   * \param[in] c Number of pixels to draw.
+   * \param[in] swc World position of the first pixel.
+   * \param[in] ewc World position after the last pixel.
    */
   void TileMap::texture_span(Surface *dest, Point s, unsigned int c, Vec2 swc, Vec2 ewc) {
     Surface *src = sprites;

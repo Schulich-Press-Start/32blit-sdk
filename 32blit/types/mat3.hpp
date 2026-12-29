@@ -3,13 +3,21 @@
 namespace blit {
   struct Vec2;
 
+  /// @brief A 3x3 matrix for 2D affine transforms (rotation, scale and translation), applied to Vec2 and Point.
+  /// Element vRC is row R, column C; vectors are treated as columns, so `a * b` applies `b` first.
   struct Mat3 {
+    /// @name Elements
+    /// @brief Row-major elements.
+    /// @{
     float v00, v01, v02;
     float v10, v11, v12;
     float v20, v21, v22;
+    /// @}
 
+    /// @brief A matrix of zeros. Use identity() for a "do nothing" transform.
     Mat3();
 
+    /// @brief Multiply in place: this = this * m.
     inline  Mat3& operator*= (const Mat3 &m) {
       float r00 = this->v00 * m.v00 + this->v01 * m.v10 + this->v02 * m.v20;
       float r01 = this->v00 * m.v01 + this->v01 * m.v11 + this->v02 * m.v21;
@@ -28,13 +36,20 @@ namespace blit {
       return *this;
     }
 
+    /// @brief The identity transform.
     static Mat3 identity();
+    /// @brief A rotation.
+    /// @param a Angle in radians.
     static Mat3 rotation(float a);
+    /// @brief A translation by `v`.
     static Mat3 translation(Vec2 v);
+    /// @brief A scale by `v.x` horizontally and `v.y` vertically.
     static Mat3 scale(Vec2 v);
+    /// @brief Invert in place. A singular matrix gives non-finite elements.
     void inverse();
   };
 
+  /// @brief Matrix product `lhs * m`.
   inline Mat3 operator*  (Mat3 lhs, const Mat3 &m) { lhs *= m; return lhs; }
 
 }

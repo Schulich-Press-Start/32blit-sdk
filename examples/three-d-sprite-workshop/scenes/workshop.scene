@@ -1,0 +1,56 @@
+scene 1 SpriteLanternWorkshop
+include scenes/prefabs.scene
+
+entity floor : workshop_box
+  Transform3D y=-0.15 scale_x=12 scale_y=0.3 scale_z=7
+entity backdrop : workshop_box
+  Transform3D x=0 y=1.8 z=-2.4 scale_x=11 scale_y=3.6 scale_z=0.25
+  MeshRenderer3D material=assets/material/mint.material.json
+entity bench : workshop_box
+  Transform3D x=2.7 y=0.75 z=-0.4 scale_x=3.8 scale_y=1.5 scale_z=1.2
+  MeshRenderer3D material=assets/material/copper.material.json
+entity courier_plinth : workshop_box
+  Transform3D x=-2.5 y=0.15 z=0.3 scale_x=2.4 scale_y=0.3 scale_z=1.4
+  MeshRenderer3D material=assets/material/porcelain.material.json
+
+entity courier : lantern_sprite
+  Transform3D x=-2.5 y=0.3 z=0.3
+  RigidBody3D mode=0
+  Collider3D shape=0 size_x=0.65 size_y=1.1 size_z=0.45 offset_y=0.55
+entity courier_occluder : workshop_box
+  Transform3D x=-2.85 y=0.9 z=1 scale_x=0.4 scale_y=1.8 scale_z=0.45
+  MeshRenderer3D material=assets/material/copper.material.json
+
+entity lantern_parent
+  Transform3D x=-4.3 y=2 z=-0.5 rotation_y=0.1305262 rotation_w=0.9914449
+  Motion3D angular_y=18
+entity fixed_lantern : lantern_sprite
+  Transform3D x=0 y=0 z=0
+  Parent3D parent=@lantern_parent
+  Sprite3D billboard=0 pivot_y=0.5 width=1.8 height=1.2
+entity camera_lantern : lantern_sprite
+  Transform3D x=-0.4 y=2.6 z=-0.8
+  Sprite3D billboard=2 pivot_y=0.5 width=1.8 height=1.2 blend=1 opacity=190
+
+entity workbench_controls
+  Transform3D x=2.7 y=2.1 z=0
+  Ui3D asset=assets/ui/workbench.ui.json width=3.2 height=2.1 billboard=0 pivot_x=0.5 pivot_y=0.5 interactive=true blend=1 opacity=255
+entity portal_cutout
+  Transform3D x=2.7 y=2.1 z=0.5
+  Sprite3D asset=assets/sprite/portal clip=idle width=4.2 height=2.8 pivot_x=0.5 pivot_y=0.5 billboard=0 blend=0 alpha_cutoff=128
+entity panel_occluder : workshop_box
+  Transform3D x=2.7 y=1.5 z=0.8 scale_x=0.2 scale_y=1.4 scale_z=0.3
+  MeshRenderer3D material=assets/material/porcelain.material.json
+
+entity pause_menu
+  ScreenUi asset=assets/ui/pause.ui.json layer=-10 dim=150 visible=false modal=true menu_toggles=true
+
+entity camera
+  Transform3D x=0 y=4.6 z=12 rotation_x=-0.1452131 rotation_w=0.9894004
+  Camera3D fov=48 near_plane=0.1 far_plane=60
+entity sun
+  Transform3D rotation_x=-0.3826834 rotation_y=0.1913417 rotation_z=0.0792563 rotation_w=0.8991554
+  Light3D kind=0 intensity=0.95 r=255 g=240 b=216
+entity fill
+  Transform3D x=0 y=4 z=2
+  Light3D kind=1 intensity=0.55 range=10 r=138 g=208 b=255

@@ -1,0 +1,31 @@
+{
+  "name": "Sparks",
+  "duration_ms": 3600000,
+  "layers": [
+    {
+      "discs": [{"scale": 1, "alpha": 16}, {"scale": 0.5, "alpha": 16}, {"scale": 0}],
+      "seed": 1,
+      "particles": {
+        "capacity": 500,
+        "burst": 0,
+        "rate": 60,
+        "lifetime_ms": [8333, 8333],
+        "size": [3.984, 3.984],
+        "end_size": 0.0196,
+        "shape": "rectangle",
+        "half_extents": [5, 0],
+        "velocity_x": [-20, 20],
+        "velocity_y": [-70, 10],
+        "gravity": [0, 19.6],
+        "color": [255, 255, 255, 255],
+        "color_stops": [
+          {"at": 0.255, "color": [191, 128, 0, 255]},
+          {"at": 0.51, "color": [128, 0, 0, 255]}
+        ],
+        "end_color": [5, 0, 0, 255],
+        "ground": {"y": 100.5, "restitution": [0.7, 0.7], "slide": 1, "splash": [0, 0]}
+      }
+    }
+  ],
+  "cues": []
+}

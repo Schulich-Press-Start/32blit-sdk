@@ -1,0 +1,178 @@
+{
+  "animations": [],
+  "fill_mode": "stretch",
+  "image": "generated/tiled/c7d744cd9946238bf6339a44b20bfd49.png",
+  "margin": 0,
+  "metadata": {
+    "columns": 0,
+    "firstgid": 1,
+    "name": "Original payload tile",
+    "properties": [],
+    "tilecount": 1,
+    "tileheight": 7,
+    "tiles": [
+      {
+        "id": 0,
+        "image": "small.png",
+        "properties": [
+          {
+            "name": "solid",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "name": "rules",
+            "resolved": "authoring/rules.bin",
+            "type": "file",
+            "value": "authoring/rules.bin"
+          },
+          {
+            "name": "notes",
+            "resolved": "authoring/rules.txt",
+            "type": "file",
+            "value": "authoring/rules.txt"
+          },
+          {
+            "name": "tagged",
+            "resolved": "authoring/rules;extra.txt",
+            "type": "file",
+            "value": "authoring/rules;extra.txt"
+          },
+          {
+            "name": "same-rules",
+            "resolved": "authoring/rules.bin",
+            "type": "file",
+            "value": "authoring/rules.bin"
+          },
+          {
+            "name": "unset",
+            "type": "file",
+            "value": ""
+          }
+        ]
+      }
+    ],
+    "tilewidth": 5
+  },
+  "object_alignment": "unspecified",
+  "pages": [
+    {
+      "height": 7,
+      "image": "generated/tiled/c7d744cd9946238bf6339a44b20bfd49.png",
+      "width": 5
+    }
+  ],
+  "properties": [
+    "solid"
+  ],
+  "render_size": "tile",
+  "spacing": 0,
+  "terrains": [],
+  "tile_art": {
+    "1": {
+      "metadata": {
+        "id": 0,
+        "image": "small.png",
+        "properties": [
+          {
+            "name": "solid",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "name": "rules",
+            "resolved": "authoring/rules.bin",
+            "type": "file",
+            "value": "authoring/rules.bin"
+          },
+          {
+            "name": "notes",
+            "resolved": "authoring/rules.txt",
+            "type": "file",
+            "value": "authoring/rules.txt"
+          },
+          {
+            "name": "tagged",
+            "resolved": "authoring/rules;extra.txt",
+            "type": "file",
+            "value": "authoring/rules;extra.txt"
+          },
+          {
+            "name": "same-rules",
+            "resolved": "authoring/rules.bin",
+            "type": "file",
+            "value": "authoring/rules.bin"
+          },
+          {
+            "name": "unset",
+            "type": "file",
+            "value": ""
+          }
+        ]
+      },
+      "page": 0,
+      "probability": 1.0,
+      "source": [
+        0,
+        0,
+        5,
+        7
+      ]
+    }
+  },
+  "tile_height": 7,
+  "tile_metadata": {
+    "1": {
+      "id": 0,
+      "image": "small.png",
+      "properties": [
+        {
+          "name": "solid",
+          "type": "bool",
+          "value": true
+        },
+        {
+          "name": "rules",
+          "resolved": "authoring/rules.bin",
+          "type": "file",
+          "value": "authoring/rules.bin"
+        },
+        {
+          "name": "notes",
+          "resolved": "authoring/rules.txt",
+          "type": "file",
+          "value": "authoring/rules.txt"
+        },
+        {
+          "name": "tagged",
+          "resolved": "authoring/rules;extra.txt",
+          "type": "file",
+          "value": "authoring/rules;extra.txt"
+        },
+        {
+          "name": "same-rules",
+          "resolved": "authoring/rules.bin",
+          "type": "file",
+          "value": "authoring/rules.bin"
+        },
+        {
+          "name": "unset",
+          "type": "file",
+          "value": ""
+        }
+      ]
+    }
+  },
+  "tile_offset": [
+    0,
+    0
+  ],
+  "tile_size": 5,
+  "tile_width": 5,
+  "tiles": {
+    "1": {
+      "solid": true
+    }
+  },
+  "version": 2
+}

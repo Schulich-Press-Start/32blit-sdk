@@ -1,0 +1,1881 @@
+#include "scene_3d.hpp"
+#include "project_assets.hpp"
+#include "three_d_components.hpp"
+#include "physics_3d_components.hpp"
+#include "scene_text.hpp"
+#include "scene_billboards.hpp"
+#include "../three_d/billboard_math.hpp"
+#include "../three_d/detail/cpu_profile.hpp"
+#include "../three_d/vec3d_math.hpp"
+#include "scene_threads.hpp"
+#include "engine/engine.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <type_traits>
+#include <vector>
+
+namespace sdk {
+BLIT3D_VARIANT_BEGIN
+  namespace {
+    // One fixed simulation step is one engine update.
+    constexpr uint32_t step_ms = blit::update_interval_ms;
+    constexpr float step_seconds = step_ms / 1000.0f;
+    struct GpuMesh {
+      Renderer3D *renderer = nullptr;
+      Mesh3D handle{};
+      std::shared_ptr<const MeshAsset3D> asset;
+      size_t primitive = 0;
+      ~GpuMesh() { if(handle) { Error3D error; renderer->destroy(handle, error); } }
+    };
+    struct GpuTexture {
+      Renderer3D *renderer = nullptr;
+      Texture3D handle{};
+      std::shared_ptr<const TextureAsset3D> asset;
+      std::shared_ptr<const SpriteAsset3D> sprite;
+      // Scene3D::update_texture changed the pixels, so a later prepare must upload the file's pixels again.
+      bool modified = false;
+      ~GpuTexture() { if(handle) { Error3D error; renderer->destroy(handle, error); } }
+    };
+    template<class T> void retain_unique(std::vector<std::shared_ptr<T>> &values, std::shared_ptr<T> value) {
+      if(value && std::find(values.begin(), values.end(), value) == values.end()) values.push_back(std::move(value));
+    }
+    struct CpuResources {
+      std::shared_ptr<ProjectAssets> assets;
+      std::vector<std::shared_ptr<const MeshAsset3D>> meshes;
+      std::vector<std::shared_ptr<const MaterialAsset3D>> materials;
+      std::vector<std::shared_ptr<const TextureAsset3D>> textures;
+      std::vector<std::shared_ptr<const SpriteAsset3D>> sprites3d;
+      std::vector<std::shared_ptr<const SpriteAsset>> sprites;
+      std::vector<std::shared_ptr<ImageAsset>> images;
+      std::vector<std::shared_ptr<const nlohmann::json>> ui_layouts;
+      // The validated asset each authored name resolved to, so a later prepare in
+      // the same generation (travel to a retained scene) can skip path resolution.
+      std::map<std::string, std::shared_ptr<const MeshAsset3D>, std::less<>> mesh_names;
+      std::map<std::string, std::shared_ptr<const MaterialAsset3D>, std::less<>> material_names;
+      std::map<std::string, std::shared_ptr<const SpriteAsset3D>, std::less<>> sprite_names;
+      std::map<std::string, std::shared_ptr<const TextureAsset3D>, std::less<>> texture_names;
+      void retain(std::shared_ptr<const MaterialAsset3D> value) {
+        if(!value) return;
+        retain_unique(textures, value->texture);
+        retain_unique(materials, std::move(value));
+      }
+      size_t bytes() const noexcept {
+        size_t result = sizeof(*this) + meshes.capacity() * sizeof(meshes[0]) +
+                        materials.capacity() * sizeof(materials[0]) + textures.capacity() * sizeof(textures[0]);
+        for(const auto &value : meshes) result += value->byte_cost;
+        for(const auto &value : materials) result += value->byte_cost;
+        for(const auto &value : textures) result += value->byte_cost;
+        result += sprites3d.capacity()*sizeof(sprites3d[0]) + sprites.capacity()*sizeof(sprites[0]) +
+                  images.capacity()*sizeof(images[0]) + ui_layouts.capacity()*sizeof(ui_layouts[0]);
+        for(const auto &value : sprites3d) result += value->byte_cost;
+        for(const auto &value : sprites) result += value->byte_cost;
+        for(const auto &value : images) result += value->byte_cost;
+        for(const auto &value : ui_layouts) result += ProjectAssets::byte_cost(value);
+        const auto names = [&](const auto &map) {
+          // 5 pointers approximate a std::map red-black-tree node (three links, colour and allocator header).
+          for(const auto &[name, value] : map) result += name.capacity() + sizeof(value) + 5 * sizeof(void *);
+        };
+        names(mesh_names); names(material_names); names(sprite_names); names(texture_names);
+        return result;
+      }
+    };
+    struct Object3D {
+      uint32_t document_index = 0;
+      Entity entity{};
+      Transform3D transform{};
+      Transform3D render_transform{};
+      MeshRenderer3D mesh{};
+      Camera3D camera{};
+      Light3D light{};
+      Motion3D motion{};
+      bool has_transform = false, has_mesh = false, has_camera = false, has_light = false, has_motion = false;
+      // The texture MeshRenderer3D::texture names, and a count that changes with each tint/texture change.
+      Texture3D named_texture{};
+      uint32_t material_version = 0;
+      Sprite3D sprite{};
+      Ui3D ui{};
+      bool has_sprite=false, has_ui=false;
+      bool render_sampled=false;
+      uint32_t sprite_draw=scene_end, ui_draw=scene_end;
+      const MeshAsset3D *mesh_asset=nullptr;
+      RigidBody3D rigid_body{};
+      Collider3D collider{};
+      Velocity3D velocity{}, published_velocity{};
+      Joint3D joint{};
+      Rope3D rope{};
+      BuoyancyZone3D zone{};
+      bool has_parent = false, has_rigid_body = false, has_collider = false, has_velocity = false;
+      bool has_joint = false, has_rope = false, has_zone = false;
+      uint32_t parent_document = scene_end, parent_object = scene_end;
+      uint32_t joint_a_document = scene_end, joint_b_document = scene_end;
+      Entity parent_entity{}, joint_a_entity{}, joint_b_entity{};
+      Affine3D world{}, published_parent{}, physics_matrix{};
+      Affine3D render_world{};
+      Vec3D physics_scale{1, 1, 1};
+      Transform3D published_transform{};
+      RigidBody3D applied_body{};
+      Rope3D applied_rope{};
+      PhysicsConstraintDesc3D applied_joint{};
+      PhysicsBody3D body_handle{};
+      PhysicsConstraint3D joint_handle{};
+      PhysicsRope3D rope_handle{};
+      bool alive = true;
+    };
+    struct Draw3D {
+      size_t object = 0;
+      Instance3D instance{};
+      // The primitive's material before the MeshRenderer3D tint and texture switches.
+      Texture3D texture{};
+      Color3D color{};
+      // Object3D::material_version last applied to the instance.
+      uint32_t material_version = 0;
+    };
+    struct RopeDraw3D {
+      size_t object = 0;
+      uint16_t segment = 0;
+      Instance3D instance{};
+    };
+    struct Prepared3D {
+      Renderer3D *renderer = nullptr;
+      const SceneRuntime *runtime = nullptr;
+      std::shared_ptr<CpuResources> cpu;
+      std::vector<Object3D> objects;
+      // Sorted stable handles, not component pointers.
+      std::vector<Entity> entities;
+      // Owners also retain unplaced-prefab resources until this scene is retired.
+      std::vector<std::shared_ptr<GpuMesh>> meshes;
+      std::vector<std::shared_ptr<GpuTexture>> textures;
+      // Textures MeshRenderer3D::texture may switch to at runtime, by authored name.
+      std::map<std::string, std::shared_ptr<GpuTexture>, std::less<>> texture_names;
+      std::vector<Draw3D> draws;
+      std::unique_ptr<Physics3D> physics;
+      std::vector<RopeDraw3D> rope_draws;
+      std::vector<uint32_t> document_objects;
+      std::vector<size_t> hierarchy, hierarchy_path;
+      std::vector<uint8_t> hierarchy_marks;
+      std::vector<PhysicsBuoyancyZone3D> zones;
+      bool hierarchy_dirty = true, transforms_dirty = true;
+      uint64_t structure_version = 0;
+      std::vector<Instance3D> selected;
+      std::vector<detail::SceneBillboard3D> billboards;
+      std::vector<Billboard3D> selected_billboards;
+      uint32_t pointer_capture=scene_end, pointer_hover=scene_end;
+      bool pointer_down=false;
+      ~Prepared3D() {
+        if(renderer) for(const auto &draw : draws) { Error3D error; renderer->destroy(draw.instance, error); }
+        if(renderer) for(const auto &draw : rope_draws) { Error3D error; renderer->destroy(draw.instance, error); }
+        if(renderer) for(const auto &draw : billboards) { Error3D error; renderer->destroy(draw.handle,error); }
+      }
+    };
+    bool prepared_entity_slot_less(Entity entity, uint16_t slot) { return entity.index() < slot; }
+    // Prepared membership is checked over live component rows, not every
+    // reserved World slot. Direct field edits are still validated separately.
+    struct PreparedEntityCheck {
+      const std::vector<Entity> &entities;
+      bool unknown = false;
+      template<class T> void operator()(Entity entity, const T &) {
+        if(unknown) return;
+        const auto found = std::lower_bound(entities.begin(), entities.end(), entity.index(), prepared_entity_slot_less);
+        unknown = found == entities.end() || found->index() != entity.index() || found->generation() != entity.generation();
+      }
+    };
+    bool fail_scene(SceneError &error, const SceneDocument &doc, const SceneObject *object, const char *message) {
+      const auto path = object && object->source < doc.sources().size() ? doc.sources()[object->source].path :
+                        doc.sources().empty() ? "" : doc.sources().front().path;
+      return detail::scene_error(error, path, object ? object->line : 0, message);
+    }
+    bool read_reference(const SceneDocument &doc, const SceneObject &source, std::string_view component_name,
+                        const char *field_name, uint32_t &target, SceneError &error) {
+      std::string_view text = "null";
+      const uint16_t type = doc.type_id(component_name);
+      if(type != UINT16_MAX) doc.for_each_field(source, type, [&](const SceneObject &, const SceneField &field) {
+        if(!std::strcmp(doc.type(type)->fields[field.field].name, field_name)) text = field.value;
+      });
+      target = scene_end;
+      if(text == "null") return true;
+      if(!text.empty() && text[0] == '@') target = doc.find_object(text.substr(1), false);
+      return target != scene_end || fail_scene(error, doc, &source, "3D component reference has no entity target");
+    }
+
+    bool read_object(const SceneDocument &doc, const SceneObject &source, Object3D &object, SceneError &error) {
+      Parent3D parent;
+      if(!doc.decode(source, object.transform, object.has_transform, error) ||
+         !doc.decode(source, parent, object.has_parent, error) ||
+         !doc.decode(source, object.mesh, object.has_mesh, error) ||
+         !doc.decode(source, object.camera, object.has_camera, error) ||
+         !doc.decode(source, object.light, object.has_light, error) ||
+         !doc.decode(source, object.motion, object.has_motion, error) ||
+         !doc.decode(source, object.rigid_body, object.has_rigid_body, error) ||
+         !doc.decode(source, object.collider, object.has_collider, error) ||
+         !doc.decode(source, object.velocity, object.has_velocity, error) ||
+         !doc.decode(source, object.joint, object.has_joint, error) ||
+         !doc.decode(source, object.rope, object.has_rope, error) ||
+         !doc.decode(source, object.zone, object.has_zone, error) ||
+         !doc.decode(source, object.sprite, object.has_sprite, error) ||
+         !doc.decode(source, object.ui, object.has_ui, error)) return false;
+      if(!read_reference(doc, source, "Parent3D", "parent", object.parent_document, error) ||
+         !read_reference(doc, source, "Joint3D", "a", object.joint_a_document, error) ||
+         !read_reference(doc, source, "Joint3D", "b", object.joint_b_document, error)) return false;
+      if(((object.has_mesh && object.mesh.visible) || object.has_camera || object.has_light || object.has_motion ||
+          object.has_collider || object.has_rigid_body || object.has_sprite || object.has_ui || object.parent_document != scene_end) && !object.has_transform)
+        return fail_scene(error, doc, &source, "3D geometry/body/parent/motion requires Transform3D on the same entity");
+      if(object.has_rigid_body && object.rigid_body.enabled && !object.has_collider)
+        return fail_scene(error, doc, &source, "RigidBody3D requires Collider3D on the same entity");
+      if(object.has_velocity && !object.has_rigid_body)
+        return fail_scene(error, doc, &source, "Velocity3D requires RigidBody3D on the same entity");
+      if(object.has_motion && object.motion.enabled && object.has_collider &&
+         (!object.has_rigid_body || object.rigid_body.mode != PhysicsMode3D::Kinematic))
+        return fail_scene(error, doc, &source, "Motion3D with a collider requires a kinematic RigidBody3D");
+      const char *reason = object.has_transform ? validate_transform3d(object.transform) : nullptr;
+      if(!reason && object.has_mesh) reason = validate_mesh_renderer3d(object.mesh);
+      if(!reason && object.has_camera) reason = validate_camera3d(object.camera);
+      if(!reason && object.has_light) reason = validate_light3d(object.light);
+      if(!reason && object.has_motion) reason = validate_motion3d(object.motion);
+      if(!reason && object.has_rigid_body) reason = validate_rigidbody3d(object.rigid_body);
+      if(!reason && object.has_collider) reason = validate_collider3d(object.collider);
+      if(!reason && object.has_velocity) reason = validate_velocity3d(object.velocity);
+      if(!reason && object.has_joint) reason = validate_joint3d(object.joint);
+      if(!reason && object.has_rope) reason = validate_rope3d(object.rope);
+      if(!reason && object.has_zone) reason = validate_buoyancyzone3d(object.zone);
+      if(!reason && object.has_sprite) reason = validate_sprite3d(object.sprite);
+      if(!reason && object.has_ui) reason = validate_ui3d(object.ui);
+      if(reason) return fail_scene(error, doc, &source, reason);
+      if(object.has_mesh && object.mesh.visible && !*object.mesh.mesh)
+        return fail_scene(error, doc, &source, "visible MeshRenderer3D requires a .mesh.json asset");
+      return true;
+    }
+    MeshRenderOptions3D render_options(const MeshRenderer3D &mesh) noexcept {
+      return {mesh.lighting, mesh.texture_mapping, mesh.double_sided, mesh.filter, mesh.vertex_colors};
+    }
+    std::string_view path_text(const char (&text)[path_field_size]) noexcept {
+      return {text, size_t(std::find(text, text + path_field_size, '\0') - text)};
+    }
+    // A primitive's texture after MeshRenderer3D's texture switch.
+    Texture3D draw_texture(const Object3D &object, const Draw3D &draw) noexcept {
+      if(!object.mesh.textured) return {};
+      return object.named_texture ? object.named_texture : draw.texture;
+    }
+    // A primitive's material colour times the MeshRenderer3D tint, rounded per channel.
+    Color3D draw_color(const Object3D &object, const Draw3D &draw) noexcept {
+      const auto channel = [](uint8_t base, uint32_t tint) { return uint8_t((base * tint + 127) / 255); };
+      return {channel(draw.color.r, object.mesh.r), channel(draw.color.g, object.mesh.g), channel(draw.color.b, object.mesh.b)};
+    }
+    bool world_camera(const Object3D &object,Camera3DValue &value,bool rendering=false) noexcept {
+      const auto &pose=rendering?object.render_transform:object.transform;
+      const auto &world=rendering?object.render_world:object.world;
+      if(to_camera3d_value(pose,object.camera,value)) return false;
+      if(object.parent_object==scene_end) return true;
+      auto forward=affine3d_vector(world,{0,0,-1});
+      auto up=affine3d_vector(world,{0,1,0});
+      const float length=std::hypot(forward.x,forward.y,forward.z);
+      if(!std::isfinite(length) || length==0) return false;
+      forward={forward.x/length,forward.y/length,forward.z/length};
+      const float along=up.x*forward.x+up.y*forward.y+up.z*forward.z;
+      up={up.x-forward.x*along,up.y-forward.y*along,up.z-forward.z*along};
+      const float up_length=std::hypot(up.x,up.y,up.z);
+      if(!std::isfinite(up_length) || up_length<=.000001f) return false;
+      value.position={world.m[3],world.m[7],world.m[11]};
+      value.target={value.position.x+forward.x,value.position.y+forward.y,value.position.z+forward.z};
+      value.up={up.x/up_length,up.y/up_length,up.z/up_length};
+      return true;
+    }
+    bool world_light(const Object3D &object,Light3DValue &value,bool rendering=false) noexcept {
+      const auto &pose=rendering?object.render_transform:object.transform;
+      const auto &world=rendering?object.render_world:object.world;
+      if(to_light3d_value(pose,object.light,value)) return false;
+      if(object.parent_object==scene_end) return true;
+      value.position={world.m[3],world.m[7],world.m[11]};
+      const auto direction=affine3d_vector(world,{0,0,-1});
+      const float length=std::hypot(direction.x,direction.y,direction.z);
+      if(!std::isfinite(length) || length==0) return false;
+      value.direction={direction.x/length,direction.y/length,direction.z/length};
+      return true;
+    }
+
+    bool same_transform(const Transform3D &a, const Transform3D &b) noexcept {
+      return a.x==b.x && a.y==b.y && a.z==b.z && a.rotation_x==b.rotation_x && a.rotation_y==b.rotation_y &&
+        a.rotation_z==b.rotation_z && a.rotation_w==b.rotation_w && a.scale_x==b.scale_x && a.scale_y==b.scale_y && a.scale_z==b.scale_z;
+    }
+    // Cached component copies were validated when stored, so byte-identical live values skip
+    // revalidation. Padding or bytes after a string terminator only ever cause a harmless recheck.
+    template<class T> bool changed(const T &live, const T &cached) noexcept {
+      static_assert(std::is_trivially_copyable_v<T>, "cached component copies are compared bytewise");
+      return std::memcmp(&live, &cached, sizeof(T)) != 0;
+    }
+    bool same_velocity(const Velocity3D &a, const Velocity3D &b) noexcept {
+      return a.x==b.x && a.y==b.y && a.z==b.z && a.angular_x==b.angular_x && a.angular_y==b.angular_y && a.angular_z==b.angular_z;
+    }
+    bool same_body(const RigidBody3D &a, const RigidBody3D &b) noexcept {
+      return a.mode==b.mode && a.mass==b.mass && a.friction==b.friction && a.restitution==b.restitution &&
+        a.linear_damping==b.linear_damping && a.angular_damping==b.angular_damping && a.gravity_scale==b.gravity_scale &&
+        a.can_sleep==b.can_sleep && a.trigger==b.trigger && a.enabled==b.enabled;
+    }
+    bool same_collider(const Collider3D &a, const Collider3D &b) noexcept {
+      return a.shape==b.shape && a.size_x==b.size_x && a.size_y==b.size_y && a.size_z==b.size_z &&
+        a.radius==b.radius && a.half_height==b.half_height && a.offset_x==b.offset_x && a.offset_y==b.offset_y &&
+        a.offset_z==b.offset_z && !std::strncmp(a.convex_mesh,b.convex_mesh,path_field_size);
+    }
+    bool nonzero_velocity(const Velocity3D &v) noexcept {
+      return v.x!=0 || v.y!=0 || v.z!=0 || v.angular_x!=0 || v.angular_y!=0 || v.angular_z!=0;
+    }
+    bool hierarchy_values(Prepared3D &state) noexcept {
+      if(state.hierarchy_dirty) {
+        state.hierarchy.clear();
+        std::fill(state.hierarchy_marks.begin(),state.hierarchy_marks.end(),0);
+        for(size_t start=0;start<state.objects.size();++start) {
+          if(state.hierarchy_marks[start]) continue;
+          state.hierarchy_path.clear();
+          size_t current=start;
+          while(current!=scene_end && !state.hierarchy_marks[current]) {
+            state.hierarchy_marks[current]=1;
+            state.hierarchy_path.push_back(current);
+            current=state.objects[current].parent_object;
+          }
+          if(current!=scene_end && state.hierarchy_marks[current]==1) return false;
+          while(!state.hierarchy_path.empty()) {
+            const auto index=state.hierarchy_path.back();state.hierarchy_path.pop_back();
+            state.hierarchy_marks[index]=2;state.hierarchy.push_back(index);
+          }
+        }
+        state.hierarchy_dirty=false;state.transforms_dirty=true;
+      }
+      if(!state.transforms_dirty) return true;
+      for(const auto index:state.hierarchy) {
+        auto &object=state.objects[index];
+        if(!object.alive) continue;
+        Transform3DValue local;
+        if(object.has_transform && to_transform3d_value(object.transform,local)) return false;
+        const auto parent=object.parent_object;
+        if(parent!=scene_end && !state.objects[parent].alive) return false;
+        object.world=parent==scene_end?affine3d(local):affine3d_multiply(state.objects[parent].world,affine3d(local));
+        Affine3D inverse;
+        if(!affine3d_inverse(object.world,inverse)) return false;
+      }
+      state.transforms_dirty=false;
+      return true;
+    }
+    bool uniform_scale(const Vec3D &scale) noexcept {
+      const float largest=std::max({scale.x,scale.y,scale.z});
+      return std::fabs(scale.x-scale.y)<=largest*.00002f && std::fabs(scale.x-scale.z)<=largest*.00002f;
+    }
+    bool rigid_parent(const Prepared3D &state,const Object3D &object) noexcept {
+      if(object.parent_object==scene_end) return true;
+      Transform3DValue parent;
+      return affine3d_to_trs(state.objects[object.parent_object].world,parent) && uniform_scale(parent.scale);
+    }
+    bool compound_parent(const Prepared3D &state,const Object3D &object) noexcept {
+      for(auto parent=object.parent_object;parent!=scene_end;parent=state.objects[parent].parent_object)
+        if(state.objects[parent].has_rigid_body && state.objects[parent].rigid_body.enabled && state.objects[parent].rigid_body.mode==PhysicsMode3D::Dynamic) return true;
+      return false;
+    }
+    PhysicsPose3D physics_pose(const Transform3DValue &value) noexcept {
+      return {value.position,value.rotation_x,value.rotation_y,value.rotation_z,value.rotation_w};
+    }
+    bool collider_description(Prepared3D &state,Object3D &object,PhysicsBodyDesc3D &body,
+                              std::array<Vec3D,32> &points,const char *&reason,bool snapshot) {
+      const auto &shape=object.collider;
+      body.mode=object.has_rigid_body?object.rigid_body.mode:PhysicsMode3D::Static;
+      body.shape=shape.shape;
+      Transform3DValue pose;
+      const bool trs=affine3d_to_trs(object.world,pose);
+      if(compound_parent(state,object)) {reason="Physics bodies under dynamic bodies need Joint3D; compound body parenting is not supported";return false;}
+      if(body.mode==PhysicsMode3D::Dynamic && !rigid_parent(state,object)) {
+        reason="Dynamic RigidBody3D needs a rigid/uniform-scale parent; rotating physics cannot represent parent shear";return false;
+      }
+      if(!trs && (body.mode!=PhysicsMode3D::Static || (body.shape!=PhysicsShape3D::Box && body.shape!=PhysicsShape3D::Convex))) {
+        reason="This collider cannot represent a sheared world transform; use a static box/convex collider";return false;
+      }
+      if(trs) {
+        object.physics_scale=pose.scale;body.pose=physics_pose(pose);
+        body.offset={shape.offset_x*pose.scale.x,shape.offset_y*pose.scale.y,shape.offset_z*pose.scale.z};
+        body.size={shape.size_x*pose.scale.x,shape.size_y*pose.scale.y,shape.size_z*pose.scale.z};
+        if((body.shape==PhysicsShape3D::Sphere || body.shape==PhysicsShape3D::Capsule || body.shape==PhysicsShape3D::Cylinder) && !uniform_scale(pose.scale)) {
+          reason="Sphere/capsule/cylinder colliders require uniform world scale; nonuniform scale changes their geometry";return false;
+        }
+        body.radius=shape.radius*pose.scale.x;body.half_height=shape.half_height*pose.scale.y;
+      } else {
+        body.pose.position={object.world.m[3],object.world.m[7],object.world.m[11]};
+        body.offset=affine3d_vector(object.world,{shape.offset_x,shape.offset_y,shape.offset_z});
+      }
+      if(body.shape==PhysicsShape3D::Box && !trs) {
+        body.shape=PhysicsShape3D::Convex;body.convex_count=8;
+        for(unsigned index=0;index<8;++index)
+          points[index]=affine3d_vector(object.world,{(index&1? .5f:-.5f)*shape.size_x,(index&2? .5f:-.5f)*shape.size_y,(index&4? .5f:-.5f)*shape.size_z});
+        body.convex_points=points.data();
+      } else if(body.shape==PhysicsShape3D::Convex) {
+        const auto mesh=state.cpu->assets->mesh3d(shape.convex_mesh);
+        if(mesh->vertices.size()<4 || mesh->vertices.size()>points.size()) {
+          reason="Exact convex Collider3D needs 4..32 mesh vertices; no implicit hull sampling is performed";return false;
+        }
+        retain_unique(state.cpu->meshes,mesh);body.convex_count=mesh->vertices.size();
+        for(size_t index=0;index<body.convex_count;++index) {
+          const auto vertex=mesh->vertices[index].position;
+          points[index]=trs?Vec3D{vertex.x*pose.scale.x,vertex.y*pose.scale.y,vertex.z*pose.scale.z}:affine3d_vector(object.world,vertex);
+        }
+        body.convex_points=points.data();
+      }
+      const auto &rb=object.rigid_body;
+      body.mass=rb.mass;body.friction=rb.friction;body.restitution=rb.restitution;body.linear_damping=rb.linear_damping;
+      body.angular_damping=rb.angular_damping;body.gravity_scale=rb.gravity_scale;body.can_sleep=rb.can_sleep;body.trigger=object.has_rigid_body && rb.trigger;
+      if(body.mode==PhysicsMode3D::Dynamic) {
+        body.velocity={object.velocity.x,object.velocity.y,object.velocity.z};
+        body.angular_velocity={object.velocity.angular_x,object.velocity.angular_y,object.velocity.angular_z};
+      } else if(nonzero_velocity(object.velocity) && !snapshot) {
+        reason="Velocity3D input is dynamic-only; use Motion3D targets for kinematic motion";return false;
+      }
+      return true;
+    }
+    bool prepare_physics(Prepared3D &state,const SceneDocument &doc,const Scene3DConfig &config,SceneError &error) {
+      bool needed=false;
+      for(const auto &object:state.objects)
+        needed|=(object.has_collider && (!object.has_rigid_body || object.rigid_body.enabled)) ||
+          (object.has_joint && object.joint.enabled) || (object.has_rope && object.rope.enabled) || (object.has_zone && object.zone.enabled);
+      if(!needed) return true;
+      if(config.physics.fixed_step!=step_seconds) return fail_scene(error,doc,nullptr,"Scene3D physics uses the engine's fixed update interval");
+      PhysicsError3D failure;
+      state.physics=Physics3D::create(config.physics,failure);
+      if(!state.physics) return fail_scene(error,doc,nullptr,error_text(failure));
+      for(auto &object:state.objects) {
+        const auto &source=doc.objects()[object.document_index];
+        if(object.has_collider && (!object.has_rigid_body || object.rigid_body.enabled)) {
+          PhysicsBodyDesc3D body;
+          std::array<Vec3D,32> points;
+          const char *reason=nullptr;
+          if(!collider_description(state,object,body,points,reason,doc.snapshot())) return fail_scene(error,doc,&source,reason);
+          object.body_handle=state.physics->create_body(body,failure);
+          if(!object.body_handle) return fail_scene(error,doc,&source,error_text(failure));
+          object.published_transform=object.transform;object.published_velocity=object.velocity;
+          object.physics_matrix=object.world;
+          object.applied_body=object.rigid_body;
+          object.published_parent=object.parent_object==scene_end?Affine3D{}:state.objects[object.parent_object].world;
+        }
+        if(object.has_rope && object.rope.enabled) {
+          const auto &rope=object.rope;
+          PhysicsRopeDesc3D description;
+          description.start=affine3d_point(object.world,{rope.start_x,rope.start_y,rope.start_z});
+          description.end=affine3d_point(object.world,{rope.end_x,rope.end_y,rope.end_z});
+          description.segments=static_cast<uint16_t>(rope.segments);description.iterations=static_cast<uint16_t>(rope.iterations);
+          description.fixed_start=rope.fixed_start;description.fixed_end=rope.fixed_end;
+          description.air_damping=rope.air_damping;description.floor_height=rope.floor_height;
+          description.floor_friction=rope.floor_friction;description.collision_friction=rope.collision_friction;
+          object.rope_handle=state.physics->create_rope(description,failure);
+          if(!object.rope_handle) return fail_scene(error,doc,&source,error_text(failure));
+          object.applied_rope=rope;
+        }
+        if(object.has_zone && object.zone.enabled) {
+          if(state.zones.size()==8) return fail_scene(error,doc,&source,"At most eight enabled BuoyancyZone3D components are supported");
+          state.zones.push_back({{object.zone.min_x,object.zone.min_y,object.zone.min_z},
+            {object.zone.max_x,object.zone.max_y,object.zone.max_z},object.zone.surface,object.zone.density,
+            object.zone.linear_drag,object.zone.angular_drag});
+        }
+      }
+      const auto body_for=[&](uint32_t document)->PhysicsBody3D {
+        if(document>=state.document_objects.size()) return {};
+        const auto index=state.document_objects[document];
+        return index==scene_end?PhysicsBody3D{}:state.objects[index].body_handle;
+      };
+      for(auto &object:state.objects) {
+        if(!object.has_joint || !object.joint.enabled) continue;
+        const auto &joint=object.joint;
+        PhysicsConstraintDesc3D description;
+        description.kind=joint.kind;
+        description.a=body_for(object.joint_a_document);description.b=body_for(object.joint_b_document);
+        description.anchor_a={joint.anchor_a_x,joint.anchor_a_y,joint.anchor_a_z};
+        description.anchor_b={joint.anchor_b_x,joint.anchor_b_y,joint.anchor_b_z};
+        description.rest_length=joint.rest_length;description.frequency=joint.frequency;description.damping=joint.damping;
+        object.joint_handle=state.physics->create_constraint(description,failure);
+        if(!object.joint_handle) return fail_scene(error,doc,&doc.objects()[object.document_index],error_text(failure));
+        object.applied_joint=description;
+      }
+      if(!state.physics->set_buoyancy_zones(state.zones.data(),state.zones.size(),failure))
+        return fail_scene(error,doc,nullptr,error_text(failure));
+      return true;
+    }
+    bool simulate_physics(Prepared3D &state,SceneError &error) {
+      if(!state.physics || !state.runtime) return true;
+      auto &world=state.runtime->world();
+      PhysicsError3D failure;
+      const auto fail=[&](const char *reason) {return detail::scene_error(error,{},0,reason);};
+      const auto failed=[&] {return fail(error_text(failure));};
+      for(auto &object:state.objects) {
+        if(!object.alive || !object.body_handle) continue;
+        const auto mode=object.has_rigid_body?object.rigid_body.mode:PhysicsMode3D::Static;
+        Transform3DValue pose;
+        if(!affine3d_to_trs(object.world,pose)) {
+          if(mode!=PhysicsMode3D::Static) return fail("Rigid body world pose cannot contain shear");
+          for(unsigned row=0;row<3;++row) for(unsigned column=0;column<3;++column)
+            if(object.world.m[row*4+column]!=object.physics_matrix.m[row*4+column])
+              return fail("Sheared collider geometry changed; reload to rebuild the convex collider");
+          pose.position={object.world.m[3],object.world.m[7],object.world.m[11]};
+        } else {
+          const float largest=std::max({pose.scale.x,pose.scale.y,pose.scale.z});
+          if(std::fabs(pose.scale.x-object.physics_scale.x)>largest*.00002f ||
+             std::fabs(pose.scale.y-object.physics_scale.y)>largest*.00002f ||
+             std::fabs(pose.scale.z-object.physics_scale.z)>largest*.00002f)
+            return fail("Collider scale changed; reload to rebuild its physical dimensions");
+        }
+        if(compound_parent(state,object)) return fail("Use Joint3D rather than parenting a physics body under a dynamic body");
+        if(mode==PhysicsMode3D::Dynamic && !rigid_parent(state,object))
+          return fail("Dynamic RigidBody3D cannot rotate under a nonuniform/sheared parent");
+        if(!same_body(object.rigid_body,object.applied_body)) {
+          const auto &rb=object.rigid_body;
+          if(!state.physics->set_properties(object.body_handle,mode,rb.mass,rb.friction,rb.restitution,rb.linear_damping,
+              rb.angular_damping,rb.gravity_scale,rb.can_sleep,rb.trigger,failure)) return failed();
+          object.applied_body=rb;
+        }
+        const auto parent=object.parent_object==scene_end?Affine3D{}:state.objects[object.parent_object].world;
+        if(!same_transform(object.transform,object.published_transform) || parent.m!=object.published_parent.m) {
+          if(mode==PhysicsMode3D::Kinematic) {
+            if(!state.physics->set_kinematic_target(object.body_handle,physics_pose(pose),failure)) return failed();
+          } else if(!state.physics->set_pose(object.body_handle,physics_pose(pose),failure)) return failed();
+        }
+        if(!same_velocity(object.velocity,object.published_velocity)) {
+          if(mode!=PhysicsMode3D::Dynamic && nonzero_velocity(object.velocity))
+            return fail("Velocity3D edits are dynamic-only; move kinematic bodies using Transform3D/Motion3D targets");
+          if(mode==PhysicsMode3D::Dynamic && !state.physics->set_velocity(object.body_handle,
+              {object.velocity.x,object.velocity.y,object.velocity.z},
+              {object.velocity.angular_x,object.velocity.angular_y,object.velocity.angular_z},failure)) return failed();
+        }
+      }
+      const auto body_for=[&](uint32_t document)->PhysicsBody3D {
+        if(document>=state.document_objects.size()) return {};
+        const auto index=state.document_objects[document];
+        return index==scene_end?PhysicsBody3D{}:state.objects[index].body_handle;
+      };
+      for(auto &object:state.objects) {
+        if(!object.alive) continue;
+        if(object.joint_handle) {
+          const auto &joint=object.joint;
+          PhysicsConstraintDesc3D description;
+          description.kind=joint.kind;
+          description.a=body_for(object.joint_a_document);description.b=body_for(object.joint_b_document);
+          description.anchor_a={joint.anchor_a_x,joint.anchor_a_y,joint.anchor_a_z};
+          description.anchor_b={joint.anchor_b_x,joint.anchor_b_y,joint.anchor_b_z};
+          description.rest_length=joint.rest_length;description.frequency=joint.frequency;description.damping=joint.damping;description.enabled=joint.enabled;
+          const auto &previous=object.applied_joint;
+          const auto same_handle=[](PhysicsBody3D a,PhysicsBody3D b) {return a.value.owner==b.value.owner && a.value.slot==b.value.slot && a.value.generation==b.value.generation;};
+          const bool unchanged=description.kind==previous.kind && same_handle(description.a,previous.a) && same_handle(description.b,previous.b) &&
+            description.anchor_a.x==previous.anchor_a.x && description.anchor_a.y==previous.anchor_a.y && description.anchor_a.z==previous.anchor_a.z &&
+            description.anchor_b.x==previous.anchor_b.x && description.anchor_b.y==previous.anchor_b.y && description.anchor_b.z==previous.anchor_b.z &&
+            description.rest_length==previous.rest_length && description.frequency==previous.frequency && description.damping==previous.damping && description.enabled==previous.enabled;
+          if(!unchanged) {
+            if(!state.physics->set_constraint(object.joint_handle,description,failure)) return failed();
+            object.applied_joint=description;
+          }
+        } else if(object.has_joint && object.joint.enabled) return fail("Enabling an unprepared Joint3D requires reload");
+        if(object.rope_handle) {
+          const auto &rope=object.rope;const auto &previous=object.applied_rope;
+          if(rope.iterations!=previous.iterations || rope.air_damping!=previous.air_damping || rope.floor_height!=previous.floor_height ||
+             rope.floor_friction!=previous.floor_friction || rope.collision_friction!=previous.collision_friction) {
+            if(!state.physics->set_rope_properties(object.rope_handle,static_cast<uint16_t>(rope.iterations),rope.air_damping,
+                rope.floor_height,rope.floor_friction,rope.collision_friction,failure)) return failed();
+          }
+          const Vec3D endpoints[]={affine3d_point(object.world,{rope.start_x,rope.start_y,rope.start_z}),
+                                  affine3d_point(object.world,{rope.end_x,rope.end_y,rope.end_z})};
+          const bool fixed[]={rope.fixed_start,rope.fixed_end};
+          const uint16_t indices[]={0,static_cast<uint16_t>(rope.segments)};
+          for(unsigned endpoint=0;endpoint<2;++endpoint) {
+            PhysicsRopeNode3D node;
+            if(!state.physics->rope_node(object.rope_handle,indices[endpoint],node,failure)) return failed();
+            const auto position=fixed[endpoint]?endpoints[endpoint]:node.position;
+            if((fixed[endpoint] || node.fixed!=fixed[endpoint]) &&
+               !state.physics->set_rope_node(object.rope_handle,indices[endpoint],position,fixed[endpoint],failure)) return failed();
+          }
+          object.applied_rope=rope;
+        }
+      }
+      bool zone_change=false;
+      size_t zone_index=0;
+      for(const auto &object:state.objects) if(object.alive && object.has_zone && object.zone.enabled) {
+        PhysicsBuoyancyZone3D zone{{object.zone.min_x,object.zone.min_y,object.zone.min_z},
+          {object.zone.max_x,object.zone.max_y,object.zone.max_z},object.zone.surface,object.zone.density,object.zone.linear_drag,object.zone.angular_drag};
+        if(zone_index==8) return fail("At most eight enabled BuoyancyZone3D components are supported");
+        if(zone_index>=state.zones.size()) {state.zones.push_back(zone);zone_change=true;}
+        else {
+          const auto &previous=state.zones[zone_index];
+          if(zone.minimum.x!=previous.minimum.x || zone.minimum.y!=previous.minimum.y || zone.minimum.z!=previous.minimum.z ||
+             zone.maximum.x!=previous.maximum.x || zone.maximum.y!=previous.maximum.y || zone.maximum.z!=previous.maximum.z ||
+             zone.surface!=previous.surface || zone.density!=previous.density || zone.linear_drag!=previous.linear_drag || zone.angular_drag!=previous.angular_drag) {
+            state.zones[zone_index]=zone;zone_change=true;
+          }
+        }
+        ++zone_index;
+      }
+      if(zone_index!=state.zones.size()) {state.zones.resize(zone_index);zone_change=true;}
+      if(zone_change && !state.physics->set_buoyancy_zones(state.zones.data(),state.zones.size(),failure)) return failed();
+      if(!state.physics->update(step_seconds,failure)) return failed();
+      for(const auto index:state.hierarchy) {
+        auto &object=state.objects[index];
+        if(!object.alive || !object.body_handle) continue;
+        PhysicsBodyState3D body;
+        if(!state.physics->body_state(object.body_handle,body,failure)) return failed();
+        const auto mode=object.has_rigid_body?object.rigid_body.mode:PhysicsMode3D::Static;
+        if(mode==PhysicsMode3D::Dynamic) {
+          Transform3DValue pose{body.pose.position,body.pose.rotation_x,body.pose.rotation_y,body.pose.rotation_z,body.pose.rotation_w,object.physics_scale};
+          auto local=affine3d(pose);
+          if(object.parent_object!=scene_end) {
+            Affine3D inverse;
+            if(!affine3d_inverse(state.objects[object.parent_object].world,inverse)) return fail("Dynamic parent inverse is not representable");
+            local=affine3d_multiply(inverse,local);
+          }
+          Transform3DValue converted;
+          if(!affine3d_to_trs(local,converted)) return fail("Simulated body cannot be expressed as local Transform3D without shear");
+          Transform3D next{converted.position.x,converted.position.y,converted.position.z,converted.rotation_x,converted.rotation_y,
+            converted.rotation_z,converted.rotation_w,converted.scale.x,converted.scale.y,converted.scale.z};
+          if(const auto *reason=validate_transform3d(next)) return fail(reason);
+          if(auto *transform=world.get<Transform3D>(object.entity)) *transform=next;
+          object.transform=next;state.transforms_dirty=true;
+          object.world=affine3d(pose);
+        }
+        object.published_transform=object.transform;
+        object.published_parent=object.parent_object==scene_end?Affine3D{}:state.objects[object.parent_object].world;
+        object.published_velocity={body.velocity.x,body.velocity.y,body.velocity.z,body.angular_velocity.x,body.angular_velocity.y,body.angular_velocity.z};
+        object.velocity=object.published_velocity;
+        if(auto *velocity=world.get<Velocity3D>(object.entity)) *velocity=object.velocity;
+      }
+      if(!hierarchy_values(state)) return fail("Simulated hierarchy transform is not representable");
+      return true;
+    }
+
+    std::shared_ptr<const MeshAsset3D> rope_mesh_asset() {
+      static const auto asset=[] {
+        auto mesh=std::make_shared<MeshAsset3D>();
+        mesh->vertices.reserve(26);mesh->primitives.resize(1);
+        auto &indices=mesh->primitives.front().indices;indices.reserve(72);
+        constexpr double turn=6.283185307179586;
+        for(unsigned side=0;side<6;++side) {
+          const float x=float(std::cos(side*turn/6)),z=float(std::sin(side*turn/6));
+          mesh->vertices.push_back({{x,0,z},{x,0,z},float(side)/6,0});
+          mesh->vertices.push_back({{x,1,z},{x,0,z},float(side)/6,1});
+        }
+        for(unsigned side=0;side<6;++side) {
+          const unsigned next=(side+1)%6;
+          indices.insert(indices.end(),{side*2,side*2+1,next*2,side*2+1,next*2+1,next*2});
+        }
+        for(unsigned cap=0;cap<2;++cap) {
+          const unsigned center=static_cast<unsigned>(mesh->vertices.size());
+          const float normal=cap?1.f:-1.f;
+          mesh->vertices.push_back({{0,float(cap),0},{0,normal,0},.5f,.5f});
+          for(unsigned side=0;side<6;++side) {
+            const float x=float(std::cos(side*turn/6)),z=float(std::sin(side*turn/6));
+            mesh->vertices.push_back({{x,float(cap),z},{0,normal,0},(x+1)*.5f,(z+1)*.5f});
+          }
+          for(unsigned side=0;side<6;++side) {
+            const unsigned a=center+1+side,b=center+1+(side+1)%6;
+            if(cap) indices.insert(indices.end(),{center,b,a});else indices.insert(indices.end(),{center,a,b});
+          }
+        }
+        mesh->byte_cost=sizeof(MeshAsset3D)+mesh->vertices.capacity()*sizeof(Vertex3D)+
+          sizeof(MeshPrimitive3D)+indices.capacity()*sizeof(uint32_t);
+        return std::shared_ptr<const MeshAsset3D>(std::move(mesh));
+      }();
+      return asset;
+    }
+  }
+
+  class Scene3DSession {
+  public:
+    explicit Scene3DSession(const Scene3DConfig &value) : config(value) {
+      meshes.reserve(config.renderer.max_meshes);
+      textures.reserve(config.renderer.max_textures);
+    }
+    Scene3DConfig config;
+    std::unique_ptr<Renderer3D> renderer;
+    std::vector<std::weak_ptr<GpuMesh>> meshes;
+    std::vector<std::weak_ptr<GpuTexture>> textures;
+    // Serialises renderer use between the simulation thread (prepare, finish, render, record's
+    // texture uploads) and a Reprojection3D render thread (execute).
+    thread_detail::Mutex mutex;
+    // Counts published scenes, so a packet recorded before a load is never executed after it.
+    uint64_t epoch = 1;
+    // A guard-band build's render frame, which render() crops to a screen-sized target.
+    std::unique_ptr<uint16_t[]> guard_frame;
+
+    bool ensure(Error3D &error) {
+      if(renderer) { error = Error3D::None; return true; }
+      renderer = Renderer3D::create(config.renderer, error);
+      if(!renderer) return false;
+      if(Renderer3D::render_width() != Renderer3D::screen_width() || Renderer3D::render_height() != Renderer3D::screen_height()) {
+        guard_frame.reset(new(std::nothrow) uint16_t[size_t(Renderer3D::render_width()) * Renderer3D::render_height()]());
+        if(!guard_frame) { renderer.reset(); error = Error3D::OutOfMemory; return false; }
+      }
+      return true;
+    }
+    void prune() {
+      meshes.erase(std::remove_if(meshes.begin(), meshes.end(), [](const auto &value) { return value.expired(); }), meshes.end());
+      textures.erase(std::remove_if(textures.begin(), textures.end(), [](const auto &value) { return value.expired(); }), textures.end());
+    }
+    std::shared_ptr<GpuMesh> mesh(std::shared_ptr<const MeshAsset3D> asset, size_t primitive, Error3D &error) {
+      for(const auto &weak : meshes) if(auto value = weak.lock())
+        if(value->asset == asset && value->primitive == primitive) return value;
+      if(meshes.size() >= config.renderer.max_meshes) { error = Error3D::CapacityExceeded; return {}; }
+      auto value = std::make_shared<GpuMesh>();
+      value->renderer = renderer.get(); value->asset = std::move(asset); value->primitive = primitive;
+      const auto &source = *value->asset;
+      const auto &indices = source.primitives[primitive].indices;
+      value->handle = renderer->create_mesh({source.vertices.data(), source.vertices.size(), indices.data(), indices.size(),
+                                             source.colors.empty() ? nullptr : source.colors.data()}, error);
+      if(!value->handle) return {};
+      meshes.push_back(value);
+      return value;
+    }
+    std::shared_ptr<GpuTexture> texture(std::shared_ptr<const TextureAsset3D> asset, Error3D &error) {
+      if(!asset) return {};
+      for(const auto &weak : textures) if(auto value = weak.lock()) if(value->asset == asset && !value->modified) return value;
+      if(textures.size() >= config.renderer.max_textures) { error = Error3D::CapacityExceeded; return {}; }
+      auto value = std::make_shared<GpuTexture>();
+      value->renderer = renderer.get(); value->asset = std::move(asset);
+      value->handle = renderer->create_texture({value->asset->pixels.data(), value->asset->width, value->asset->height}, error);
+      if(!value->handle) return {};
+      textures.push_back(value);
+      return value;
+    }
+    std::shared_ptr<GpuTexture> billboard_texture(const TexturePixels3D &pixels,
+                                                std::shared_ptr<const SpriteAsset3D> sprite, Error3D &error) {
+      if(sprite) for(const auto &weak : textures) if(auto value=weak.lock()) if(value->sprite==sprite) return value;
+      if(textures.size()>=config.renderer.max_textures) {error=Error3D::CapacityExceeded;return {};}
+      auto value=std::make_shared<GpuTexture>();value->renderer=renderer.get();value->sprite=std::move(sprite);
+      value->handle=renderer->create_texture({pixels.pixels.data(),pixels.width,pixels.height,pixels.alpha.data()},error);
+      if(!value->handle) return {};
+      textures.push_back(value);return value;
+    }
+    // Loads a texture MeshRenderer3D::texture may name, once per scene; a retained snapshot's asset skips the file.
+    // Throws ProjectAssetError for a missing or unusable image.
+    std::shared_ptr<GpuTexture> named_texture(Prepared3D &state, const CpuResources *previous, std::string_view name, Error3D &error) {
+      if(const auto found = state.texture_names.find(name); found != state.texture_names.end()) return found->second;
+      std::shared_ptr<const TextureAsset3D> asset;
+      if(const auto found = state.cpu->texture_names.find(name); found != state.cpu->texture_names.end()) asset = found->second;
+      else if(previous && previous->texture_names.count(name)) asset = previous->texture_names.find(name)->second;
+      else asset = state.cpu->assets->texture3d(name);
+      state.cpu->texture_names.emplace(std::string(name), asset);
+      retain_unique(state.cpu->textures, asset);
+      auto value = texture(std::move(asset), error);
+      if(!value) return {};
+      retain_unique(state.textures, value);
+      state.texture_names.emplace(std::string(name), value);
+      return value;
+    }
+  };
+
+  struct Scene3D::Impl {
+    explicit Impl(std::shared_ptr<Scene3DSession> value) : session(std::move(value)) {
+      // execute() runs on a render thread, which must not allocate.
+      executed_instances.reserve(session->config.max_draws);
+      executed_billboards.reserve(session->config.max_draws);
+    }
+    std::shared_ptr<Scene3DSession> session;
+    std::unique_ptr<Prepared3D> active, staged;
+    SceneError error{};
+    Scene3DStats statistics{};
+    uint32_t clock = 0, remainder = 0;
+    bool clock_seeded = false;
+    SceneTransformSampler3D render_sampler{};
+    // Handles execute() submits; used only under the session mutex.
+    std::vector<Instance3D> executed_instances;
+    std::vector<Billboard3D> executed_billboards;
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+    struct CpuProfile {
+      profile_detail::Totals update_total, update_sync_before, update_motion, update_sync_after, update_physics, update_billboards;
+      profile_detail::Totals render_values, render_sync, render_hierarchy;
+      uint64_t fixed_steps=0, motion_rows=0, enabled_motions=0;
+      ~CpuProfile() {
+        if(!profile_detail::enabled() || (!update_total.calls && !render_values.calls)) return;
+        std::fprintf(stderr,"blit3d-cpu: owner=Scene3D update_calls=%llu fixed_steps=%llu motion_rows=%llu enabled_motions=%llu\n",
+          static_cast<unsigned long long>(update_total.calls),static_cast<unsigned long long>(fixed_steps),
+          static_cast<unsigned long long>(motion_rows),static_cast<unsigned long long>(enabled_motions));
+        update_total.report("Scene3D","update_total");
+        update_sync_before.report("Scene3D","update_sync_before");
+        update_motion.report("Scene3D","update_motion");
+        update_sync_after.report("Scene3D","update_sync_after");
+        update_physics.report("Scene3D","update_physics");
+        update_billboards.report("Scene3D","update_billboards");
+        render_values.report("Scene3D","render_values");
+        render_sync.report("Scene3D","render_sync");
+        render_hierarchy.report("Scene3D","render_hierarchy");
+      }
+    } cpu_profile;
+#endif
+
+    bool runtime_values(Prepared3D &state, Error3D &render_error) {
+      const auto invalid=[&](const char *message,Error3D code=Error3D::InvalidHandle) {
+        statistics.refresh_required=code==Error3D::InvalidHandle;
+        detail::scene_error(error,{},0,message);render_error=code;return false;
+      };
+      if(!state.runtime) {
+        if(!hierarchy_values(state)) return invalid("Parent3D hierarchy has a cycle or unrepresentable transform",Error3D::InvalidTransform);
+        return true;
+      }
+      auto &world=state.runtime->world();
+      const bool same_structure=state.structure_version==world.structure_version();
+      const auto *transforms=world.component_pool<Transform3D>();
+      const auto *parents=world.component_pool<Parent3D>();
+      const auto *meshes=world.component_pool<MeshRenderer3D>();
+      const auto *cameras=world.component_pool<Camera3D>();
+      const auto *lights=world.component_pool<Light3D>();
+      const auto *motions=world.component_pool<Motion3D>();
+      const auto *bodies=world.component_pool<RigidBody3D>();
+      const auto *colliders=world.component_pool<Collider3D>();
+      const auto *velocities=world.component_pool<Velocity3D>();
+      const auto *joints=world.component_pool<Joint3D>();
+      const auto *ropes=world.component_pool<Rope3D>();
+      const auto *zones=world.component_pool<BuoyancyZone3D>();
+      const auto *sprites=world.component_pool<Sprite3D>();
+      const auto *uis=world.component_pool<Ui3D>();
+      const auto fetch=[&](const auto *pool,bool expected,Entity entity) {
+        return pool && (!same_structure || expected) ? pool->get(entity) : nullptr;
+      };
+      const auto locate=[&](Entity entity)->uint32_t {
+        if(!entity) return scene_end;
+        for(uint32_t index=0;index<state.objects.size();++index)
+          if(state.objects[index].entity.index()==entity.index() && state.objects[index].entity.generation()==entity.generation() && world.alive(entity)) return index;
+        return scene_end;
+      };
+      for(auto &object:state.objects) {
+        if(!same_structure) {
+          const bool alive=world.alive(object.entity);
+          if(alive!=object.alive) state.transforms_dirty=true;
+          object.alive=alive;
+        }
+        if(!object.alive) {
+          if(!same_structure && (object.body_handle || object.joint_handle || object.rope_handle))
+            return invalid("Destroyed physics entity needs reload/restore to remove its prepared simulation resources");
+          continue;
+        }
+        const auto *transform=fetch(transforms,object.has_transform,object.entity);
+        const auto *parent=fetch(parents,object.has_parent,object.entity);
+        const auto *mesh=fetch(meshes,object.has_mesh,object.entity);
+        const auto *camera=fetch(cameras,object.has_camera,object.entity);
+        const auto *light=fetch(lights,object.has_light,object.entity);
+        const auto *motion=fetch(motions,object.has_motion,object.entity);
+        const auto *body=fetch(bodies,object.has_rigid_body,object.entity);
+        const auto *collider=fetch(colliders,object.has_collider,object.entity);
+        const auto *velocity=fetch(velocities,object.has_velocity,object.entity);
+        const auto *joint=fetch(joints,object.has_joint,object.entity);
+        const auto *rope=fetch(ropes,object.has_rope,object.entity);
+        const auto *zone=fetch(zones,object.has_zone,object.entity);
+        const auto *sprite=fetch(sprites,object.has_sprite,object.entity);
+        const auto *ui=fetch(uis,object.has_ui,object.entity);
+        if((!same_structure &&
+            (bool(transform)!=object.has_transform || bool(parent)!=object.has_parent || bool(mesh)!=object.has_mesh ||
+             bool(camera)!=object.has_camera || bool(light)!=object.has_light || bool(motion)!=object.has_motion ||
+             bool(body)!=object.has_rigid_body || bool(collider)!=object.has_collider || bool(velocity)!=object.has_velocity ||
+             bool(joint)!=object.has_joint || bool(rope)!=object.has_rope || bool(zone)!=object.has_zone ||
+             bool(sprite)!=object.has_sprite || bool(ui)!=object.has_ui)) ||
+           (collider && !same_collider(*collider,object.collider)) ||
+           (body && body->enabled!=object.rigid_body.enabled) ||
+           (rope && (rope->segments!=object.rope.segments || rope->enabled!=object.rope.enabled)))
+          return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
+        // Validate before caching: a cached value is trusted on every later poll.
+        if(transform && !same_transform(*transform,object.transform)) {
+          if(const char *reason=validate_transform3d(*transform)) return invalid(reason,Error3D::InvalidTransform);
+          object.transform=*transform;state.transforms_dirty=true;
+        }
+        if(parent && (parent->parent.index()!=object.parent_entity.index() || parent->parent.generation()!=object.parent_entity.generation() ||
+                      (parent->parent && !world.alive(parent->parent)))) {
+          const auto index=locate(parent->parent);
+          if(parent->parent && (index==scene_end || !state.objects[index].has_transform))
+            return invalid("Parent3D needs a live prepared Transform3D target",Error3D::InvalidTransform);
+          object.parent_object=index;object.parent_entity=parent->parent;state.hierarchy_dirty=true;
+        }
+        if(mesh && changed(*mesh,object.mesh)) {
+          if(std::strncmp(mesh->mesh,object.mesh.mesh,path_field_size) || std::strncmp(mesh->material,object.mesh.material,path_field_size))
+            return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
+          if(const auto *reason=validate_mesh_renderer3d(*mesh)) return invalid(reason,Error3D::InvalidRenderOptions);
+          if(mesh->r!=object.mesh.r || mesh->g!=object.mesh.g || mesh->b!=object.mesh.b || mesh->textured!=object.mesh.textured ||
+             std::strncmp(mesh->texture,object.mesh.texture,path_field_size)) {
+            // Switching only finds a texture the scene already loaded; it never reads or decodes a file here.
+            Texture3D named{};
+            if(*mesh->texture) {
+              const auto found=state.texture_names.find(path_text(mesh->texture));
+              if(found==state.texture_names.end())
+                return invalid("MeshRenderer3D texture is not loaded; name it in the scene or call Scene3D::preload_texture first",Error3D::InvalidTexture);
+              named=found->second->handle;
+            }
+            object.named_texture=named;++object.material_version;
+          }
+          std::memcpy(&object.mesh,mesh,sizeof(*mesh));
+        }
+        if(camera) object.camera=*camera;
+        if(light) object.light=*light;
+        if(motion) object.motion=*motion;
+        if(body) object.rigid_body=*body;
+        if(velocity) object.velocity=*velocity;
+        if(rope) object.rope=*rope;
+        if(zone) object.zone=*zone;
+        if(joint) {
+          object.joint=*joint;
+          const auto a=locate(joint->a),b=locate(joint->b);
+          if(joint->enabled && (a==scene_end || b==scene_end))
+            return invalid("Joint3D needs live prepared body targets",Error3D::InvalidTransform);
+          object.joint_a_document=a==scene_end?scene_end:state.objects[a].document_index;
+          object.joint_b_document=b==scene_end?scene_end:state.objects[b].document_index;
+        }
+        const char *reason=nullptr;
+        if(body) reason=validate_rigidbody3d(*body);
+        if(!reason && velocity) reason=validate_velocity3d(*velocity);
+        if(!reason && motion) reason=validate_motion3d(*motion);
+        if(!reason && joint) reason=validate_joint3d(*joint);
+        if(!reason && rope) reason=validate_rope3d(*rope);
+        if(!reason && zone) reason=validate_buoyancyzone3d(*zone);
+        if(reason) return invalid(reason,Error3D::InvalidTransform);
+        if(sprite && changed(*sprite,object.sprite)) {
+          if(std::strncmp(sprite->asset,object.sprite.asset,path_field_size))
+            return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
+          if(const char *sprite_reason=validate_sprite3d(*sprite)) return invalid(sprite_reason,Error3D::InvalidTransform);
+          if(std::strncmp(sprite->clip,object.sprite.clip,string_field_size)) {
+            if(object.sprite_draw==scene_end || !detail::select_sprite_clip(state.billboards[object.sprite_draw],sprite->clip))
+              return invalid("Unknown Sprite3D clip; reload to refresh asset definitions",Error3D::InvalidTexture);
+          }
+          std::memcpy(&object.sprite,sprite,sizeof(*sprite));
+        }
+        if(ui && changed(*ui,object.ui)) {
+          if(std::strncmp(ui->asset,object.ui.asset,path_field_size))
+            return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
+          if(const char *ui_reason=validate_ui3d(*ui)) return invalid(ui_reason,Error3D::InvalidTransform);
+          std::memcpy(&object.ui,ui,sizeof(*ui));
+        }
+        if(motion && motion->enabled && collider && (!body || body->mode!=PhysicsMode3D::Kinematic))
+          return invalid("Motion3D collider motion requires a kinematic RigidBody3D",Error3D::InvalidTransform);
+      }
+      if(!same_structure) {
+        PreparedEntityCheck membership{state.entities};
+        world.each<Transform3D>(membership);
+        world.each<MeshRenderer3D>(membership);
+        world.each<Camera3D>(membership);
+        world.each<Light3D>(membership);
+        world.each<Collider3D>(membership);
+        world.each<Joint3D>(membership);
+        world.each<Rope3D>(membership);
+        world.each<BuoyancyZone3D>(membership);
+        world.each<Sprite3D>(membership);
+        world.each<Ui3D>(membership);
+        if(membership.unknown)
+          return invalid("New 3D entity needs explicit reload/restore to prepare its resources");
+        state.structure_version=world.structure_version();
+      }
+      if(!hierarchy_values(state)) return invalid("Parent3D hierarchy has a cycle, dead parent or unrepresentable transform",Error3D::InvalidTransform);
+      return true;
+    }
+
+    bool render_values(Prepared3D &state,Error3D &render_error) {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+      profile_detail::Scope values_profile(cpu_profile.render_values);
+#endif
+      {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        profile_detail::Scope sync_profile(cpu_profile.render_sync);
+#endif
+      if(!runtime_values(state,render_error)) return false;
+      }
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+      profile_detail::Scope hierarchy_profile(cpu_profile.render_hierarchy);
+#endif
+      const bool sampled=state.runtime && render_sampler.sample && (!render_sampler.enabled || render_sampler.enabled(render_sampler.context));
+      const uint32_t time=sampled && render_sampler.time?render_sampler.time(render_sampler.context):0;
+      for(const auto index:state.hierarchy) {
+        auto &object=state.objects[index];
+        if(!object.alive) continue;
+        object.render_transform=object.transform;
+        if(sampled && object.has_transform && !render_sampler.sample(render_sampler.context,object.entity,time,object.render_transform)) {
+          render_error=Error3D::InvalidTransform;return false;
+        }
+        const auto parent=object.parent_object;
+        object.render_sampled=sampled && (!same_transform(object.render_transform,object.transform) ||
+          (parent!=scene_end && state.objects[parent].render_sampled));
+        // The authoritative world pose has already passed hierarchy validation.
+        // Rebuild only sampled poses and descendants of sampled ancestors.
+        if(!object.render_sampled) {object.render_world=object.world;continue;}
+        Transform3DValue local;
+        if(object.has_transform && to_transform3d_value(object.render_transform,local)) {render_error=Error3D::InvalidTransform;return false;}
+        object.render_world=parent==scene_end?affine3d(local):affine3d_multiply(state.objects[parent].render_world,affine3d(local));
+        Affine3D inverse;
+        if(!affine3d_inverse(object.render_world,inverse)) {render_error=Error3D::InvalidTransform;return false;}
+      }
+      return true;
+    }
+    // The camera and lights of one frame, shared by render() and record().
+    struct FrameValues {
+      Camera3DValue camera;
+      Light3DValue directional;
+      Light3DValue points[4];
+      size_t point_count = 0;
+    };
+    bool frame_values(Prepared3D &state, const Camera3DValue *navigation_camera, FrameValues &frame, Error3D &frame_error) {
+      if(!render_values(state, frame_error)) return false;
+      bool have_camera = false, have_directional = false;
+      frame.directional.direction = {0, -1, 0};
+      frame.directional.intensity = 0;
+      // Camera and light values are validated as they are converted; cached transforms were validated
+      // when stored (scene read, runtime poll, physics or preview).
+      for(const auto &object : state.objects) {
+        if(!object.alive) continue;
+        if(object.has_camera) {
+          Camera3DValue value;
+          if(!world_camera(object,value,true)) { frame_error = Error3D::InvalidCamera; return false; }
+          if(object.camera.active) {
+            if(have_camera) { frame_error = Error3D::InvalidCamera; return false; }
+            frame.camera = value; have_camera = true;
+          }
+        }
+        if(object.has_light) {
+          Light3DValue value;
+          if(!world_light(object,value,true)) { frame_error = Error3D::InvalidLight; return false; }
+          if(!value.enabled) continue;
+          if(value.kind == LightKind3D::Directional) {
+            if(have_directional) { frame_error = Error3D::InvalidLight; return false; }
+            frame.directional = value; have_directional = true;
+          } else {
+            if(frame.point_count == 4) { frame_error = Error3D::InvalidLight; return false; }
+            frame.points[frame.point_count++] = value;
+          }
+        }
+      }
+      if(navigation_camera) frame.camera = *navigation_camera;
+      else if(!have_camera) { frame_error = Error3D::InvalidCamera; return false; }
+      return true;
+    }
+    // Copies the centre of a guard-band render frame to a screen-sized surface.
+    static void crop(const blit::Surface &frame, blit::Surface &screen) noexcept {
+      const int x = (frame.bounds.w - screen.bounds.w) / 2, y = (frame.bounds.h - screen.bounds.h) / 2;
+      for(int row = 0; row < screen.bounds.h; ++row)
+        std::memcpy(screen.data + size_t(row) * screen.row_stride,
+                    frame.data + size_t(row + y) * frame.row_stride + size_t(x) * 2, size_t(screen.bounds.w) * 2);
+    }
+  };
+
+  Scene3D::Scene3D() : Scene3D(Scene3DConfig{}) {}
+  Scene3D::Scene3D(const Scene3DConfig &config) : impl_(new Impl(std::make_shared<Scene3DSession>(config))) {}
+  Scene3D::Scene3D(std::shared_ptr<Scene3DSession> session)
+    : impl_(new Impl(session ? std::move(session) : std::make_shared<Scene3DSession>(Scene3DConfig{}))) {}
+  Scene3D::~Scene3D() {
+    // A render thread may still be executing a packet against this view's renderer handles.
+    const auto session = impl_->session;
+    thread_detail::Lock lock(session->mutex);
+    impl_.reset();
+  }
+  std::shared_ptr<Scene3DSession> Scene3D::session() const noexcept { return impl_->session; }
+  const Scene3DConfig &Scene3D::config() const noexcept { return impl_->session->config; }
+  void Scene3D::set_render_transform_sampler(SceneTransformSampler3D sampler) noexcept {impl_->render_sampler=sampler;}
+
+  bool Scene3D::prepare(const SceneDocument &doc, std::shared_ptr<ProjectAssets> assets, SceneError &error,
+                        bool require_camera, const SceneDocument *catalogue, std::shared_ptr<const void> retained) {
+    struct ErrorAttempt {
+      SceneError &source, &destination;
+      ~ErrorAttempt() { destination = source; }
+    } error_attempt{error, impl_->error};
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
+    impl_->staged.reset();
+    auto &session = *impl_->session;
+    session.prune();
+    try {
+      if(!assets) return fail_scene(error, doc, nullptr, "3D scene requires a project asset generation");
+      if(!config().max_objects || !config().max_draws || !config().max_catch_up_steps)
+        return fail_scene(error, doc, nullptr, "invalid Scene3D bounded configuration");
+      if(doc.objects().size() > config().max_objects)
+        return fail_scene(error, doc, nullptr, "3D scene exceeds the configured object budget");
+      auto state = std::make_unique<Prepared3D>();
+      state->cpu = std::make_shared<CpuResources>();
+      state->cpu->assets = std::move(assets);
+      state->objects.reserve(config().max_objects);
+      state->entities.reserve(config().max_objects);
+      state->draws.reserve(config().max_draws);
+      state->selected.reserve(config().max_draws);
+      state->rope_draws.reserve(config().max_draws);
+      state->document_objects.resize(doc.objects().size(),scene_end);
+      state->hierarchy.reserve(config().max_objects);state->hierarchy_path.reserve(config().max_objects);
+      state->hierarchy_marks.reserve(config().max_objects);state->zones.reserve(8);
+      state->billboards.reserve(config().max_draws);state->selected_billboards.reserve(config().max_draws);
+      uint32_t cameras = 0, directionals = 0, points = 0;
+      Error3D resource_error = Error3D::None;
+      // A snapshot from another asset generation could hold assets a reload has since replaced.
+      const auto *previous = static_cast<const CpuResources *>(retained.get());
+      if(previous && previous->assets != state->cpu->assets) previous = nullptr;
+      // Each name resolves once per prepare, from the snapshot when it has it.
+      const auto named = [](auto &names, const auto *earlier, std::string_view name, auto load) {
+        if(const auto found = names.find(name); found != names.end()) return found->second;
+        if(earlier)
+          if(const auto found = earlier->find(name); found != earlier->end())
+            return names.emplace(std::string(name), found->second).first->second;
+        return names.emplace(std::string(name), load()).first->second;
+      };
+      auto stage_object = [&](const SceneDocument &source_doc, size_t index) {
+        const auto &source = source_doc.objects()[index];
+        Object3D object;
+        object.document_index = static_cast<uint32_t>(index);
+        if(!read_object(source_doc, source, object, error)) return false;
+        const bool relevant = object.has_transform || object.has_mesh || object.has_camera || object.has_light || object.has_motion ||
+          object.has_parent || object.has_rigid_body || object.has_collider || object.has_velocity || object.has_joint || object.has_rope || object.has_zone || object.has_sprite || object.has_ui;
+        if(!source.prefab && relevant) {
+          if(object.has_camera && object.camera.active && ++cameras > 1)
+            return fail_scene(error, source_doc, &source, "at most one active Camera3D is supported");
+          if(object.has_light && object.light.enabled) {
+            if(object.light.kind == LightKind3D::Directional && ++directionals > 1)
+              return fail_scene(error, source_doc, &source, "at most one enabled directional Light3D is supported");
+            if(object.light.kind == LightKind3D::Point && ++points > 4)
+              return fail_scene(error, source_doc, &source, "at most four enabled point Light3D components are supported");
+          }
+          state->objects.push_back(object);
+          state->document_objects[index]=static_cast<uint32_t>(state->objects.size()-1);
+        }
+        if(object.has_sprite && *object.sprite.asset) {
+          auto sprite=named(state->cpu->sprite_names,previous?&previous->sprite_names:nullptr,object.sprite.asset,
+                            [&]{return state->cpu->assets->sprite3d(object.sprite.asset);});
+          retain_unique(state->cpu->sprites3d,sprite);retain_unique(state->cpu->sprites,sprite->sprite);
+          retain_unique(state->cpu->images,sprite->sprite->image);
+          detail::SceneBillboard3D draw;draw.object=state->objects.size()-1;draw.sprite=sprite;
+          if(!detail::select_sprite_clip(draw,object.sprite.clip)) return fail_scene(error,source_doc,&source,"Unknown Sprite3D clip");
+          if(!session.ensure(resource_error)) return fail_scene(error,source_doc,&source,error_text(resource_error));
+          state->renderer=session.renderer.get();
+          auto texture=session.billboard_texture(sprite->texture,sprite,resource_error);
+          if(!texture) return fail_scene(error,source_doc,&source,error_text(resource_error));
+          retain_unique(state->textures,texture);draw.texture=texture->handle;
+          if(!source.prefab) {
+            if(state->billboards.size()+state->draws.size()>=config().max_draws) return fail_scene(error,source_doc,&source,"3D scene exceeds its billboard draw budget");
+            draw.handle=state->renderer->create_billboard(draw.texture,resource_error);
+            if(!draw.handle) return fail_scene(error,source_doc,&source,error_text(resource_error));
+            state->objects.back().sprite_draw=uint32_t(state->billboards.size());state->billboards.push_back(std::move(draw));
+          }
+        } else if(object.has_sprite && *object.sprite.clip) return fail_scene(error,source_doc,&source,"Sprite3D clip needs an asset");
+        if(object.has_ui && *object.ui.asset) {
+          auto layout=state->cpu->assets->json(object.ui.asset);retain_unique(state->cpu->ui_layouts,layout);
+          detail::SceneBillboard3D draw;draw.object=state->objects.size()-1;draw.panel=std::make_unique<WorldUiPanel>();
+          if(!draw.panel->load(*state->cpu->assets,object.ui.asset)) return fail_scene(error,source_doc,&source,draw.panel->last_error().c_str());
+          if(!session.ensure(resource_error)) return fail_scene(error,source_doc,&source,error_text(resource_error));
+          state->renderer=session.renderer.get();
+          auto texture=session.billboard_texture(draw.panel->texture(),{},resource_error);
+          if(!texture) return fail_scene(error,source_doc,&source,error_text(resource_error));
+          retain_unique(state->textures,texture);draw.texture=texture->handle;
+          if(!source.prefab) {
+            if(state->billboards.size()+state->draws.size()>=config().max_draws) return fail_scene(error,source_doc,&source,"3D scene exceeds its billboard draw budget");
+            draw.handle=state->renderer->create_billboard(draw.texture,resource_error);
+            if(!draw.handle) return fail_scene(error,source_doc,&source,error_text(resource_error));
+            state->objects.back().ui_draw=uint32_t(state->billboards.size());state->billboards.push_back(std::move(draw));
+          }
+        }
+        if(!object.has_mesh || !*object.mesh.mesh) return true;
+        auto mesh_asset = named(state->cpu->mesh_names, previous ? &previous->mesh_names : nullptr, object.mesh.mesh,
+                                [&] { return state->cpu->assets->mesh3d(object.mesh.mesh); });
+        retain_unique(state->cpu->meshes, mesh_asset);
+        if(!source.prefab) state->objects.back().mesh_asset=mesh_asset.get();
+        auto override_material = *object.mesh.material ?
+          named(state->cpu->material_names, previous ? &previous->material_names : nullptr, object.mesh.material,
+                [&] { return state->cpu->assets->material3d(object.mesh.material); }) : nullptr;
+        state->cpu->retain(override_material);
+        if(!session.ensure(resource_error)) return fail_scene(error, source_doc, &source, error_text(resource_error));
+        state->renderer = session.renderer.get();
+        // A texture named here is loaded with the scene, so switching to it at runtime never reads a file.
+        if(*object.mesh.texture) {
+          const auto named_texture = session.named_texture(*state, previous, path_text(object.mesh.texture), resource_error);
+          if(!named_texture) return fail_scene(error, source_doc, &source, error_text(resource_error));
+          if(!source.prefab) state->objects.back().named_texture = named_texture->handle;
+        }
+        Transform3DValue transform;
+        if(const auto *reason = to_transform3d_value(object.transform, transform)) return fail_scene(error, source_doc, &source, reason);
+        for(size_t primitive = 0; primitive < mesh_asset->primitives.size(); ++primitive) {
+          auto gpu_mesh = session.mesh(mesh_asset, primitive, resource_error);
+          if(!gpu_mesh) return fail_scene(error, source_doc, &source, error_text(resource_error));
+          if(std::find(state->meshes.begin(), state->meshes.end(), gpu_mesh) == state->meshes.end()) state->meshes.push_back(gpu_mesh);
+          const auto material = override_material ? override_material : mesh_asset->primitives[primitive].material;
+          state->cpu->retain(mesh_asset->primitives[primitive].material);
+          auto gpu_texture = material && material->texture ? session.texture(material->texture, resource_error) : nullptr;
+          if(material && material->texture && !gpu_texture) return fail_scene(error, source_doc, &source, error_text(resource_error));
+          if(gpu_texture && std::find(state->textures.begin(), state->textures.end(), gpu_texture) == state->textures.end()) state->textures.push_back(gpu_texture);
+          if(source.prefab) continue;
+          if(state->draws.size()+state->billboards.size()>=config().max_draws) return fail_scene(error, source_doc, &source, "3D scene exceeds the configured primitive draw budget");
+          Draw3D draw{state->objects.size() - 1, {}, gpu_texture ? gpu_texture->handle : Texture3D{}, material ? material->color : Color3D{}};
+          const auto &staged = state->objects.back();
+          draw.instance = state->renderer->create_instance(gpu_mesh->handle, draw_texture(staged, draw), resource_error);
+          if(!draw.instance) return fail_scene(error, source_doc, &source, error_text(resource_error));
+          state->draws.push_back(draw);
+          if(!state->renderer->set_transform(draw.instance, transform, resource_error) ||
+             !state->renderer->set_material(draw.instance, draw_texture(staged, draw), draw_color(staged, draw), resource_error) ||
+             !state->renderer->set_render_options(draw.instance, render_options(object.mesh), resource_error))
+            return fail_scene(error, source_doc, &source, error_text(resource_error));
+        }
+        return true;
+      };
+      for(size_t index = 0; index < doc.objects().size(); ++index)
+        if(!stage_object(doc, index)) return false;
+      if(catalogue && catalogue != &doc) {
+        if(catalogue->objects().size() > config().max_objects)
+          return fail_scene(error, *catalogue, nullptr, "3D catalogue exceeds the configured object budget");
+        for(size_t index = 0; index < catalogue->objects().size(); ++index)
+          if(catalogue->objects()[index].prefab && !stage_object(*catalogue, index)) return false;
+      }
+      for(auto &object:state->objects) {
+        if(object.parent_document==scene_end) continue;
+        if(object.parent_document>=state->document_objects.size() || state->document_objects[object.parent_document]==scene_end ||
+           !state->objects[state->document_objects[object.parent_document]].has_transform)
+          return fail_scene(error,doc,&doc.objects()[object.document_index],"Parent3D needs a Transform3D entity in the same scene");
+        object.parent_object=state->document_objects[object.parent_document];
+      }
+      state->hierarchy_marks.resize(state->objects.size(),0);
+      if(!hierarchy_values(*state)) return fail_scene(error,doc,nullptr,"Parent3D hierarchy has a cycle or unrepresentable affine transform");
+      if(!prepare_physics(*state,doc,config(),error)) return false;
+      for(const auto &object:state->objects) {
+        Camera3DValue camera;Light3DValue light;
+        if(object.has_camera && !world_camera(object,camera)) return fail_scene(error,doc,nullptr,"Parented Camera3D basis is not representable");
+        if(object.has_light && !world_light(object,light)) return fail_scene(error,doc,nullptr,"Parented Light3D basis is not representable");
+      }
+      for(const auto &draw:state->draws) {
+        const auto &object=state->objects[draw.object];
+        if(object.parent_object!=scene_end && !state->renderer->set_affine_transform(draw.instance,object.world,resource_error))
+          return fail_scene(error,doc,&doc.objects()[object.document_index],error_text(resource_error));
+      }
+      for(const auto &draw:state->billboards) {
+        const auto &object=state->objects[draw.object];
+        const auto value=draw.sprite?detail::sprite_billboard(object.sprite,draw):detail::ui_billboard(object.ui,draw);
+        if(!state->renderer->set_billboard(draw.handle,object.world,value,resource_error)) return fail_scene(error,doc,&doc.objects()[object.document_index],error_text(resource_error));
+      }
+      for(size_t index=0;index<state->objects.size();++index) {
+        const auto &object=state->objects[index];
+        if(!object.rope_handle) continue;
+        if(!session.ensure(resource_error)) return fail_scene(error,doc,nullptr,error_text(resource_error));
+        state->renderer=session.renderer.get();
+        const auto rope_asset=rope_mesh_asset();retain_unique(state->cpu->meshes,rope_asset);
+        const auto mesh=session.mesh(rope_asset,0,resource_error);
+        if(!mesh) return fail_scene(error,doc,nullptr,error_text(resource_error));
+        if(std::find(state->meshes.begin(),state->meshes.end(),mesh)==state->meshes.end()) state->meshes.push_back(mesh);
+        for(uint16_t segment=0;segment<object.rope.segments;++segment) {
+          if(state->draws.size()+state->rope_draws.size()+state->billboards.size()>=config().max_draws)
+            return fail_scene(error,doc,nullptr,"Rope3D segments exceed the configured draw budget");
+          const auto instance=state->renderer->create_instance(mesh->handle,{},resource_error);
+          if(!instance) return fail_scene(error,doc,nullptr,error_text(resource_error));
+          state->rope_draws.push_back({index,segment,instance});
+          if(!state->renderer->set_material(instance,{},Color3D{165,115,65},resource_error))
+            return fail_scene(error,doc,nullptr,error_text(resource_error));
+        }
+      }
+      if(require_camera && (!state->draws.empty() || !state->rope_draws.empty() || !state->billboards.empty()) && cameras!=1)
+        return fail_scene(error,doc,nullptr,"3D geometry requires exactly one active Camera3D");
+      impl_->staged = std::move(state);
+      impl_->error = error = {};
+      return true;
+    } catch(const ProjectAssetError &exception) {
+      detail::scene_error(error, exception.path, 0, exception.what());
+    } catch(const std::bad_alloc &) {
+      fail_scene(error, doc, nullptr, "3D preparation ran out of memory; active scene retained");
+    } catch(const std::exception &exception) {
+      fail_scene(error, doc, nullptr, exception.what());
+    }
+    impl_->error = error;
+    return false;
+  }
+
+  void Scene3D::finish(bool success, const SceneRuntime *runtime) noexcept {
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
+    if(success && impl_->staged) {
+      impl_->staged->runtime = runtime;
+      if(runtime) {
+        for(auto &object : impl_->staged->objects) {
+          object.entity = runtime->object_binding(object.document_index);
+          if(const auto *parent=runtime->world().get<Parent3D>(object.entity)) object.parent_entity=parent->parent;
+          impl_->staged->entities.push_back(object.entity);
+        }
+        std::sort(impl_->staged->entities.begin(), impl_->staged->entities.end(),
+                  [](Entity a, Entity b) { return a.index() < b.index(); });
+      }
+      impl_->active.swap(impl_->staged);
+      ++impl_->session->epoch;
+      impl_->statistics.refresh_required = false;
+      reset_clock(impl_->clock);
+    }
+    impl_->staged.reset();
+  }
+
+  bool Scene3D::preview_transform(uint32_t document_index, const Transform3DValue &value, Error3D &error) noexcept {
+    error=Error3D::None;
+    if(!impl_->active || impl_->active->runtime) {error=Error3D::InvalidHandle;return false;}
+    Transform3D transform{value.position.x,value.position.y,value.position.z,value.rotation_x,value.rotation_y,value.rotation_z,value.rotation_w,
+                          value.scale.x,value.scale.y,value.scale.z};
+    if(validate_transform3d(transform)) {error=Error3D::InvalidTransform;return false;}
+    normalize_quaternion3d(transform.rotation_x,transform.rotation_y,transform.rotation_z,transform.rotation_w);
+    auto &state=*impl_->active;
+    for(auto &object:state.objects) {
+      if(object.document_index!=document_index || !object.has_transform || !object.alive) continue;
+      const auto before=object.transform;object.transform=transform;state.transforms_dirty=true;
+      if(!hierarchy_values(state)) {
+        object.transform=before;state.transforms_dirty=true;hierarchy_values(state);
+        error=Error3D::InvalidTransform;return false;
+      }
+      return true;
+    }
+    error=Error3D::InvalidHandle;return false;
+  }
+
+  bool Scene3D::world_transform(uint32_t document_index,Affine3D &output) const noexcept {
+    auto *state=impl_->staged?impl_->staged.get():impl_->active.get();
+    if(!state || document_index>=state->document_objects.size()) return false;
+    const auto index=state->document_objects[document_index];
+    Error3D error;
+    if(index==scene_end || !impl_->render_values(*state,error)) return false;
+    const auto &object=state->objects[index];
+    if(!object.alive || !object.has_transform) return false;
+    output=object.render_world;return true;
+  }
+
+  bool Scene3D::parent_transform(uint32_t document_index,Affine3D &output) const noexcept {
+    auto *state=impl_->staged?impl_->staged.get():impl_->active.get();
+    if(!state || document_index>=state->document_objects.size()) return false;
+    const auto index=state->document_objects[document_index];
+    Error3D error;
+    if(index==scene_end || !impl_->render_values(*state,error)) return false;
+    const auto &object=state->objects[index];
+    if(!object.alive || !object.has_transform) return false;
+    output=object.parent_object==scene_end?Affine3D{}:state->objects[object.parent_object].render_world;return true;
+  }
+
+  Physics3D *Scene3D::physics() noexcept {return impl_->active?impl_->active->physics.get():nullptr;}
+  PhysicsBody3D Scene3D::physics_body(Entity entity) const noexcept {
+    if(!impl_->active || !entity || (impl_->active->runtime && !impl_->active->runtime->world().alive(entity))) return {};
+    for(const auto &object:impl_->active->objects)
+      if(object.entity.index()==entity.index() && object.entity.generation()==entity.generation() && object.alive) return object.body_handle;
+    return {};
+  }
+  bool Scene3D::billboard_corners(uint32_t document_index,SceneBillboardKind3D kind,const Camera3DValue &camera,Vec3D *output) const noexcept {
+    auto *state=impl_->staged?impl_->staged.get():impl_->active.get();Error3D error;
+    if(!state || document_index>=state->document_objects.size() || !impl_->render_values(*state,error)) return false;
+    const auto index=state->document_objects[document_index];if(index==scene_end) return false;
+    const auto &object=state->objects[index];if(!object.alive) return false;
+    const auto draw_index=kind==SceneBillboardKind3D::Ui?object.ui_draw:object.sprite_draw;
+    if(draw_index==scene_end) return false;
+    const auto &draw=state->billboards[draw_index];
+    const auto value=draw.sprite?detail::sprite_billboard(object.sprite,draw):detail::ui_billboard(object.ui,draw);
+    return billboard_corners3d(object.render_world,value,camera,output);
+  }
+
+  bool Scene3D::pick(const Camera3DValue &camera,float x,float y,uint16_t width,uint16_t height,
+                     ScenePick3D &output,Error3D &error) const noexcept {
+    error=Error3D::None;Vec3D origin,direction,forward,right,up;
+    if(!camera_ray3d(camera,x,y,width,height,origin,direction) || !camera_basis3d(camera,forward,right,up)) {
+      error=Error3D::InvalidCamera;return false;
+    }
+    auto *state=impl_->active.get();
+    if(!state || !impl_->render_values(*state,error)) return false;
+    const double ray_depth=vec3d_dot(direction,forward);
+    if(ray_depth<=0) return false;
+    const double near_distance=camera.near_plane/ray_depth,far_distance=camera.far_plane/ray_depth;
+    float nearest=std::numeric_limits<float>::max();ScenePick3D hit;bool found=false;
+    const auto accept=[&](float distance,const Object3D &object,float u,float v,bool ui) {
+      if(distance<near_distance || distance>far_distance || distance>=nearest) return;
+      nearest=distance;found=true;hit={object.entity,object.document_index,distance,
+        {origin.x+direction.x*distance,origin.y+direction.y*distance,origin.z+direction.z*distance},u,v,ui};
+    };
+    const auto mesh_hit=[&](const MeshAsset3D &asset,const Affine3D &world,const Object3D &object) {
+      Affine3D inverse;if(!affine3d_inverse(world,inverse)) return;
+      const auto local_origin=affine3d_point(inverse,origin),local_direction=affine3d_vector(inverse,direction);
+      for(const auto &primitive:asset.primitives) for(size_t i=0;i<primitive.indices.size();i+=3) {
+        float distance,u,v;
+        const auto a=asset.vertices[primitive.indices[i]].position;
+        const auto b=asset.vertices[primitive.indices[i+1]].position;
+        const auto c=asset.vertices[primitive.indices[i+2]].position;
+        if(!object.mesh.double_sided && vec3d_dot(vec3d_cross(vec3d_subtract(b,a),vec3d_subtract(c,a)),local_direction)>=0) continue;
+        if(ray_triangle3d(local_origin,local_direction,a,b,c,distance,u,v))
+          accept(distance,object,u,v,false);
+      }
+    };
+    for(const auto &object:state->objects)
+      if(object.alive && object.has_mesh && object.mesh.visible && object.mesh_asset) mesh_hit(*object.mesh_asset,object.render_world,object);
+    for(const auto &draw:state->billboards) {
+      const auto &object=state->objects[draw.object];if(!object.alive) continue;
+      const auto value=draw.sprite?detail::sprite_billboard(object.sprite,draw):detail::ui_billboard(object.ui,draw);
+      if(!value.visible || !value.opacity || value.clip_bottom == 1) continue;
+      Vec3D corners[4];if(!billboard_corners3d(object.render_world,value,camera,corners)) {error=Error3D::InvalidTransform;return false;}
+      const auto &texture=draw.sprite?draw.sprite->texture:draw.panel->texture();
+      for(unsigned triangle=0;triangle<2;++triangle) {
+        float distance,u,v;
+        if(!ray_triangle3d(origin,direction,corners[0],corners[triangle?2:1],corners[triangle?3:2],distance,u,v)) continue;
+        const float tx=triangle?u:u+v,ty=triangle?1-u-v:1-v;
+        const float source_u=value.flip_x?1-tx:tx;
+        const float source_v=ty*(1-value.clip_bottom);
+        const auto px=value.source_x+std::min<unsigned>(value.source_width-1,unsigned(std::max(0.f,source_u)*value.source_width));
+        const auto py=value.source_y+std::min<unsigned>(value.source_height-1,unsigned(std::max(0.f,source_v)*value.source_height));
+        const unsigned alpha=(unsigned(texture.alpha[size_t(py)*texture.width+px])*value.opacity+127)/255;
+        if(!alpha || (value.blend==BillboardBlend3D::Cutout && alpha<value.alpha_cutoff)) continue;
+        accept(distance,object,tx,source_v,bool(draw.panel));
+      }
+    }
+    // Rope segments are opaque meshes too; they must not permit clicks through them.
+    for(const auto &draw:state->rope_draws) {
+      const auto &object=state->objects[draw.object];if(!object.alive || !object.rope.enabled) continue;
+      PhysicsRopeNode3D a,b;PhysicsError3D failure;
+      if(!state->physics->rope_node(object.rope_handle,draw.segment,a,failure) ||
+         !state->physics->rope_node(object.rope_handle,draw.segment+1,b,failure)) {error=Error3D::InvalidHandle;return false;}
+      Vec3D axis=vec3d_subtract(b.position,a.position);const float length=std::hypot(axis.x,axis.y,axis.z);
+      if(length<=.000001f) continue;
+      const Vec3D y_axis{axis.x/length,axis.y/length,axis.z/length};
+      Vec3D x_axis=vec3d_cross(std::fabs(y_axis.y)<.9f?Vec3D{0,1,0}:Vec3D{1,0,0},y_axis);
+      vec3d_normalize(x_axis);const auto z_axis=vec3d_cross(x_axis,y_axis);const float radius=object.rope.radius;
+      const Affine3D transform{{x_axis.x*radius,axis.x,z_axis.x*radius,a.position.x,
+        x_axis.y*radius,axis.y,z_axis.y*radius,a.position.y,x_axis.z*radius,axis.z,z_axis.z*radius,a.position.z}};
+      mesh_hit(*rope_mesh_asset(),transform,object);
+    }
+    if(found) output=hit;
+    return found;
+  }
+
+  Ui3DAction Scene3D::pointer(const Camera3DValue &camera,float x,float y,uint16_t width,uint16_t height,bool down,Error3D &error) {
+    error=Error3D::None;if(!impl_->active) return {};
+    auto &state=*impl_->active;if(!impl_->render_values(state,error)) return {};
+    ScenePick3D hit;bool picked=false;
+    if(x>=0 && y>=0 && x<width && y<height) {
+      picked=pick(camera,x,y,width,height,hit,error);if(error!=Error3D::None) return {};
+    }
+    uint32_t hovered=scene_end;
+    if(picked && hit.ui && hit.document_index<state.document_objects.size()) {
+      const auto object_index=state.document_objects[hit.document_index];
+      if(object_index!=scene_end && state.objects[object_index].ui.interactive) hovered=state.objects[object_index].ui_draw;
+    }
+    if(down && !state.pointer_down) state.pointer_capture=hovered;
+    Ui3DAction action;
+    const auto apply=[&](uint32_t index,bool pressed,bool inside) {
+      auto &draw=state.billboards[index];const auto &object=state.objects[draw.object];
+      const int px=inside?std::min<int>(draw.panel->width()-1,int(hit.u*draw.panel->width())):-1;
+      const int py=inside?std::min<int>(draw.panel->height()-1,int(hit.v*draw.panel->height())):-1;
+      const auto result=draw.panel->pointer(px,py,pressed);draw.texture_dirty|=result.changed;
+      action={object.entity,object.document_index,result.activated,result.captured};
+    };
+    if(state.pointer_capture!=scene_end) {
+      const auto index=state.pointer_capture;const auto &object=state.objects[state.billboards[index].object];
+      const bool enabled=object.alive && object.ui.visible && object.ui.interactive;
+      apply(index,down && enabled,enabled && hovered==index);
+      action.captured=true;
+      if(!down || !enabled) state.pointer_capture=scene_end;
+    } else if(hovered!=scene_end) apply(hovered,false,true);
+    if(state.pointer_hover!=scene_end && state.pointer_hover!=hovered && state.pointer_hover!=state.pointer_capture) {
+      auto &draw=state.billboards[state.pointer_hover];const auto result=draw.panel->pointer(-1,-1,false);draw.texture_dirty|=result.changed;
+    }
+    state.pointer_hover=hovered;state.pointer_down=down;return action;
+  }
+
+  Ui3DAction Scene3D::pointer(float x,float y,bool down,Error3D &error) {
+    error=Error3D::None;if(!impl_->active) return {};
+    auto &state=*impl_->active;if(!impl_->render_values(state,error)) return {};
+    bool have_ui=false;for(const auto &draw:state.billboards) have_ui|=bool(draw.panel);
+    if(!have_ui) return {};
+    Camera3DValue camera;bool found=false;
+    for(const auto &object:state.objects) if(object.alive && object.has_camera && object.camera.active) {
+      if(found || !world_camera(object,camera,true)) {error=Error3D::InvalidCamera;return {};}
+      found=true;
+    }
+    if(!found) {error=Error3D::InvalidCamera;return {};}
+    return pointer(camera,x,y,Renderer3D::screen_width(),Renderer3D::screen_height(),down,error);
+  }
+
+  Ui3DAction Scene3D::navigate_ui(Entity entity,int dx,int dy,bool accept,Error3D &error) {
+    error=Error3D::None;if(!impl_->active || !entity) {error=Error3D::InvalidHandle;return {};}
+    auto &state=*impl_->active;if(!impl_->runtime_values(state,error)) return {};
+    if(state.runtime && !state.runtime->world().alive(entity)) {error=Error3D::InvalidHandle;return {};}
+    for(auto &object:state.objects) if(object.entity.index()==entity.index() && object.entity.generation()==entity.generation() && object.alive) {
+      if(object.ui_draw==scene_end) {error=Error3D::InvalidHandle;return {};}
+      if(!object.ui.visible || !object.ui.interactive) return {};
+      auto &draw=state.billboards[object.ui_draw];const auto result=draw.panel->navigate(dx,dy,accept);draw.texture_dirty|=result.changed;
+      return {object.entity,object.document_index,result.activated,result.captured};
+    }
+    error=Error3D::InvalidHandle;return {};
+  }
+
+  bool Scene3D::render(blit::Surface &surface, Error3D &error, const Camera3DValue *navigation_camera) {
+    error = Error3D::None;
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
+    // A guard-band build renders a frame larger than the screen; a screen-sized target gets its centre,
+    // drawn at the screen's pixel scale.
+    const auto &guard_frame = impl_->session->guard_frame;
+    const bool crop = guard_frame && surface.bounds.w == Renderer3D::screen_width() && surface.bounds.h == Renderer3D::screen_height();
+    if(crop && (!surface.data || surface.format != blit::PixelFormat::RGB565 || surface.pixel_stride != 2 ||
+                surface.row_stride < size_t(surface.bounds.w) * 2)) {
+      error = Error3D::InvalidSurface;
+      return false;
+    }
+    blit::Surface guard_surface(crop ? reinterpret_cast<uint8_t *>(guard_frame.get()) : nullptr, blit::PixelFormat::RGB565,
+                                blit::Size(Renderer3D::render_width(), Renderer3D::render_height()));
+    blit::Surface &target = crop ? guard_surface : surface;
+    if(!impl_->active || (impl_->active->draws.empty() && impl_->active->rope_draws.empty() && impl_->active->billboards.empty())) {
+      if(impl_->session->renderer) {
+        if(!impl_->session->renderer->set_directional_shadows({},error) ||
+           !impl_->session->renderer->render_instances(target, nullptr, 0, error)) return false;
+        if(crop) impl_->crop(guard_surface, surface);
+        return true;
+      }
+      if(!surface.data || surface.format != blit::PixelFormat::RGB565 || surface.pixel_stride != 2 ||
+         ((surface.bounds.w != Renderer3D::render_width() || surface.bounds.h != Renderer3D::render_height()) &&
+          (surface.bounds.w != Renderer3D::screen_width() || surface.bounds.h != Renderer3D::screen_height())) ||
+         surface.row_stride < size_t(surface.bounds.w) * 2 || (reinterpret_cast<uintptr_t>(surface.data) & 1) || (surface.row_stride & 1)) {
+        error = Error3D::InvalidSurface;
+        return false;
+      }
+      const auto pen = surface.pen;
+      const auto clip = surface.clip;
+      surface.clip = blit::Rect(0, 0, surface.bounds.w, surface.bounds.h);
+      surface.pen = blit::Pen(config().renderer.clear_color.r, config().renderer.clear_color.g,
+                              config().renderer.clear_color.b);
+      surface.clear();
+      surface.pen = pen;
+      surface.clip = clip;
+      return true;
+    }
+    auto &state = *impl_->active;
+    Impl::FrameValues frame;
+    if(!impl_->frame_values(state, navigation_camera, frame, error)) return false;
+    if(crop) frame.camera = guard_band_camera3d(frame.camera, Renderer3D::screen_width(), Renderer3D::screen_height(),
+                                                Renderer3D::render_width(), Renderer3D::render_height());
+    const auto &directional = frame.directional;
+    if(!state.renderer->set_camera(frame.camera, error) ||
+       !state.renderer->set_directional_light(directional.direction, directional.color, directional.intensity, error) ||
+       !state.renderer->set_directional_shadows(directional.shadows,error) ||
+       !state.renderer->set_ambient(directional.ambient,error)) return false;
+    for(uint8_t slot = 0; slot < 4; ++slot) {
+      const auto &point = frame.points[slot];
+      if(!state.renderer->set_point_light(slot, point.position, point.color, slot < frame.point_count ? point.range : 1,
+                                          slot < frame.point_count ? point.intensity : 0, error)) return false;
+    }
+    state.selected.clear();
+    for(auto &draw : state.draws) {
+      const auto &object = state.objects[draw.object];
+      if(!object.alive || !object.mesh.visible) continue;
+      if(draw.material_version!=object.material_version) {
+        if(!state.renderer->set_material(draw.instance,draw_texture(object,draw),draw_color(object,draw),error)) return false;
+        draw.material_version=object.material_version;
+      }
+      if(object.parent_object==scene_end) {
+        Transform3DValue transform;
+        if(to_transform3d_value(object.render_transform,transform)) {error=Error3D::InvalidTransform;return false;}
+        if(!state.renderer->set_transform(draw.instance,transform,error)) return false;
+      } else if(!state.renderer->set_affine_transform(draw.instance,object.render_world,error)) return false;
+      if(!state.renderer->set_cast_shadows(draw.instance,object.mesh.cast_shadows,error) ||
+         !state.renderer->set_render_options(draw.instance,render_options(object.mesh),error)) return false;
+      state.selected.push_back(draw.instance);
+    }
+    for(const auto &draw:state.rope_draws) {
+      const auto &object=state.objects[draw.object];
+      if(!object.alive || !object.rope.enabled) continue;
+      PhysicsRopeNode3D a,b;PhysicsError3D failure;
+      if(!state.physics->rope_node(object.rope_handle,draw.segment,a,failure) ||
+         !state.physics->rope_node(object.rope_handle,draw.segment+1,b,failure)) {error=Error3D::InvalidHandle;return false;}
+      const Vec3D delta{b.position.x-a.position.x,b.position.y-a.position.y,b.position.z-a.position.z};
+      const float length=std::hypot(delta.x,delta.y,delta.z);
+      // A collapsed segment has no visible volume.
+      if(length<=.000001f) continue;
+      const Vec3D y{delta.x/length,delta.y/length,delta.z/length};
+      const Vec3D reference=std::fabs(y.y)<.9f?Vec3D{0,1,0}:Vec3D{1,0,0};
+      Vec3D x{reference.y*y.z-reference.z*y.y,reference.z*y.x-reference.x*y.z,reference.x*y.y-reference.y*y.x};
+      const float axis_length=std::hypot(x.x,x.y,x.z);x={x.x/axis_length,x.y/axis_length,x.z/axis_length};
+      const Vec3D z{x.y*y.z-x.z*y.y,x.z*y.x-x.x*y.z,x.x*y.y-x.y*y.x};
+      const float radius=object.rope.radius;
+      Affine3D transform{{x.x*radius,delta.x,z.x*radius,a.position.x,
+                          x.y*radius,delta.y,z.y*radius,a.position.y,
+                          x.z*radius,delta.z,z.z*radius,a.position.z}};
+      if(!state.renderer->set_affine_transform(draw.instance,transform,error)) return false;
+      state.selected.push_back(draw.instance);
+    }
+    state.selected_billboards.clear();
+    for(auto &draw:state.billboards) {
+      const auto &object=state.objects[draw.object];
+      if(!object.alive) continue;
+      const auto value=draw.sprite?detail::sprite_billboard(object.sprite,draw):detail::ui_billboard(object.ui,draw);
+      if(!value.visible || !value.opacity) continue;
+      if(draw.texture_dirty) {
+        const auto &pixels=draw.panel->texture();
+        if(!state.renderer->update_texture(draw.texture,{pixels.pixels.data(),pixels.width,pixels.height,pixels.alpha.data()},error)) return false;
+        draw.texture_dirty=false;
+      }
+      if(!state.renderer->set_billboard(draw.handle,object.render_world,value,error)) return false;
+      state.selected_billboards.push_back(draw.handle);
+    }
+    if(!state.renderer->render_scene(target,state.selected.data(),state.selected.size(),state.selected_billboards.data(),state.selected_billboards.size(),error))
+      return false;
+    if(crop) impl_->crop(guard_surface, surface);
+    return true;
+  }
+
+  bool Scene3D::record(ScenePacket3D &packet, Error3D &error, const Camera3DValue *navigation_camera,
+                       SceneDynamicFilter3D dynamic) {
+    error = Error3D::None;
+    packet.epoch = impl_->session->epoch;
+    packet.instances.clear();
+    packet.billboards.clear();
+    packet.overlays.clear();
+    packet.empty = !has_geometry();
+    if(packet.empty) return true;
+    auto &state = *impl_->active;
+    // Rope segments read physics nodes while rendering, which a packet cannot carry.
+    if(!state.rope_draws.empty()) { error = Error3D::InvalidHandle; return false; }
+    Impl::FrameValues frame;
+    if(!impl_->frame_values(state, navigation_camera, frame, error)) return false;
+    packet.camera = frame.camera;
+    packet.light_direction = frame.directional.direction;
+    packet.light_color = frame.directional.color;
+    packet.light_intensity = frame.directional.intensity;
+    packet.shadows = frame.directional.shadows;
+    packet.ambient = frame.directional.ambient;
+    for(uint8_t slot = 0; slot < 4; ++slot) {
+      const auto &point = frame.points[slot];
+      packet.points[slot] = {point.position, point.color, slot < frame.point_count ? point.range : 1,
+                             slot < frame.point_count ? point.intensity : 0};
+    }
+    for(auto &draw : state.draws) {
+      const auto &object = state.objects[draw.object];
+      if(!object.alive || !object.mesh.visible) continue;
+      if(draw.material_version!=object.material_version) {
+        // Material changes are rare, so they go straight to the renderer instead of into every packet.
+        thread_detail::Lock renderer_lock(impl_->session->mutex);
+        if(!state.renderer->set_material(draw.instance,draw_texture(object,draw),draw_color(object,draw),error)) return false;
+        draw.material_version=object.material_version;
+      }
+      ScenePacket3D::Instance item;
+      item.handle = draw.instance;
+      if(object.parent_object==scene_end) {
+        if(to_transform3d_value(object.render_transform,item.transform)) {error=Error3D::InvalidTransform;return false;}
+      } else {
+        item.affine = true;
+        item.world = object.render_world;
+      }
+      item.cast_shadows = object.mesh.cast_shadows;
+      item.options = render_options(object.mesh);
+      packet.instances.push_back(item);
+    }
+    for(auto &draw:state.billboards) {
+      const auto &object=state.objects[draw.object];
+      if(!object.alive) continue;
+      const auto value=draw.sprite?detail::sprite_billboard(object.sprite,draw):detail::ui_billboard(object.ui,draw);
+      if(!value.visible || !value.opacity) continue;
+      if(draw.texture_dirty) {
+        thread_detail::Lock renderer_lock(impl_->session->mutex);
+        const auto &pixels=draw.panel->texture();
+        if(!state.renderer->update_texture(draw.texture,{pixels.pixels.data(),pixels.width,pixels.height,pixels.alpha.data()},error)) return false;
+        draw.texture_dirty=false;
+      }
+      if(draw.sprite && dynamic.dynamic && dynamic.dynamic(dynamic.context, object.entity)) {
+        const auto &texture = draw.sprite->texture;
+        ScenePacket3D::Overlay overlay;
+        overlay.world = object.render_world;
+        overlay.value = value;
+        overlay.pixels = texture.pixels.data();
+        overlay.alpha = texture.alpha.empty() ? nullptr : texture.alpha.data();
+        overlay.width = texture.width;
+        overlay.height = texture.height;
+        packet.overlays.push_back(overlay);
+        continue;
+      }
+      packet.billboards.push_back({draw.handle, object.render_world, value});
+    }
+    return true;
+  }
+
+  bool Scene3D::execute(const ScenePacket3D &packet, blit::Surface &surface, uint16_t *depth, Error3D &error) {
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
+    error = Error3D::None;
+    auto *renderer = impl_->session->renderer.get();
+    if(packet.epoch != impl_->session->epoch || !renderer) { error = Error3D::InvalidHandle; return false; }
+    if(packet.empty || !impl_->active) {
+      if(!renderer->set_directional_shadows({},error) || !renderer->render_instances(surface, nullptr, 0, error)) return false;
+    } else {
+      if(!renderer->set_camera(packet.camera, error) ||
+         !renderer->set_directional_light(packet.light_direction, packet.light_color, packet.light_intensity, error) ||
+         !renderer->set_directional_shadows(packet.shadows, error) ||
+         !renderer->set_ambient(packet.ambient, error)) return false;
+      for(uint8_t slot = 0; slot < 4; ++slot) {
+        const auto &point = packet.points[slot];
+        if(!renderer->set_point_light(slot, point.position, point.color, point.range, point.intensity, error)) return false;
+      }
+      auto &instances = impl_->executed_instances;
+      auto &billboards = impl_->executed_billboards;
+      instances.clear();
+      billboards.clear();
+      for(const auto &item : packet.instances) {
+        if(item.affine) { if(!renderer->set_affine_transform(item.handle, item.world, error)) return false; }
+        else if(!renderer->set_transform(item.handle, item.transform, error)) return false;
+        if(!renderer->set_cast_shadows(item.handle, item.cast_shadows, error) ||
+           !renderer->set_render_options(item.handle, item.options, error)) return false;
+        instances.push_back(item.handle);
+      }
+      for(const auto &item : packet.billboards) {
+        if(!renderer->set_billboard(item.handle, item.world, item.value, error)) return false;
+        billboards.push_back(item.handle);
+      }
+      if(!renderer->render_scene(surface, instances.data(), instances.size(), billboards.data(), billboards.size(), error))
+        return false;
+    }
+    if(depth) {
+      const uint16_t *captured = renderer->depth_capture();
+      if(!captured) { error = Error3D::InvalidConfig; return false; }
+      std::memcpy(depth, captured, size_t(Renderer3D::render_width()) * Renderer3D::render_height() * sizeof(uint16_t));
+    }
+    return true;
+  }
+
+  bool Scene3D::set_depth_capture(bool enabled, Error3D &error) {
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
+    if(!impl_->session->ensure(error)) return false;
+    return impl_->session->renderer->set_depth_capture(enabled, error);
+  }
+
+  const uint16_t *Scene3D::depth_capture() const noexcept {
+    const auto &renderer = impl_->session->renderer;
+    return renderer ? renderer->depth_capture() : nullptr;
+  }
+
+  uint64_t Scene3D::epoch() const noexcept { return impl_->session->epoch; }
+
+  void Scene3D::reset_clock(uint32_t simulation_time) noexcept {
+    impl_->clock = simulation_time;
+    impl_->clock_seeded = true;
+    impl_->remainder = 0;
+    impl_->statistics.last_update_steps = 0;
+  }
+  void Scene3D::update(uint32_t simulation_time) {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+    profile_detail::Scope update_profile(impl_->cpu_profile.update_total);
+    const bool profiling=profile_detail::enabled();
+#endif
+    impl_->statistics.last_update_steps = 0;
+    if(!impl_->clock_seeded) { reset_clock(simulation_time); return; }
+    const uint32_t elapsed = simulation_time - impl_->clock;
+    impl_->clock = simulation_time;
+    // Rewinding a simulation clock is a reset, not a multi-week catch-up.
+    if(elapsed > UINT32_MAX / 2) { impl_->remainder = 0; return; }
+    const uint64_t accumulated = uint64_t(impl_->remainder) + elapsed;
+    const uint64_t available = accumulated / step_ms;
+    const uint32_t steps = static_cast<uint32_t>(std::min<uint64_t>(available, config().max_catch_up_steps));
+    impl_->remainder = static_cast<uint32_t>(accumulated % step_ms);
+    impl_->statistics.dropped_simulation_ms += (available - steps) * step_ms;
+    if(!impl_->active || !impl_->active->runtime) return;
+    auto &world = impl_->active->runtime->world();
+    auto &state=*impl_->active;
+    Error3D validation_error;
+    constexpr double radians = 3.14159265358979323846 / 180.0;
+    for(uint32_t step = 0; step < steps; ++step) {
+      {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        profile_detail::Scope sync_profile(impl_->cpu_profile.update_sync_before);
+#endif
+        if(!impl_->runtime_values(state,validation_error)) return;
+      }
+      bool motion_changed=false;
+      {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        profile_detail::Scope motion_profile(impl_->cpu_profile.update_motion);
+#endif
+      world.each<Transform3D, Motion3D>([&](Entity, Transform3D &transform, Motion3D &motion) {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        if(profiling) ++impl_->cpu_profile.motion_rows;
+#endif
+        if(!motion.enabled) return;
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        if(profiling) ++impl_->cpu_profile.enabled_motions;
+#endif
+        const char *reason = validate_transform3d(transform);
+        if(!reason) reason = validate_motion3d(motion);
+        if(reason) { detail::scene_error(impl_->error, {}, 0, reason); return; }
+        Transform3D next = transform;
+        next.x += motion.velocity_x * step_seconds;
+        next.y += motion.velocity_y * step_seconds;
+        next.z += motion.velocity_z * step_seconds;
+        const double ax = motion.angular_x * radians, ay = motion.angular_y * radians, az = motion.angular_z * radians;
+        const double speed = std::sqrt(ax * ax + ay * ay + az * az);
+        if(speed > 0) {
+          normalize_quaternion3d(next.rotation_x, next.rotation_y, next.rotation_z, next.rotation_w);
+          // Half the step angle, for the delta quaternion.
+          const double half_step = step_seconds * 0.5;
+          const double factor = std::sin(speed * half_step) / speed;
+          const double x = ax * factor, y = ay * factor, z = az * factor, w = std::cos(speed * half_step);
+          // Angular velocity is local-space; pose post-multiplies delta quaternion.
+          const double ox = next.rotation_x, oy = next.rotation_y, oz = next.rotation_z, ow = next.rotation_w;
+          next.rotation_x = static_cast<float>(ow * x + ox * w + oy * z - oz * y);
+          next.rotation_y = static_cast<float>(ow * y - ox * z + oy * w + oz * x);
+          next.rotation_z = static_cast<float>(ow * z + ox * y - oy * x + oz * w);
+          next.rotation_w = static_cast<float>(w * ow - x * ox - y * oy - z * oz);
+          normalize_quaternion3d(next.rotation_x, next.rotation_y, next.rotation_z, next.rotation_w);
+        }
+        if(const auto *invalid = validate_transform3d(next)) detail::scene_error(impl_->error, {}, 0, invalid);
+        else {
+          motion_changed|=!same_transform(transform,next);
+          transform=next;
+        }
+      });
+      }
+      // The motion loop only writes transforms. Keep the first full poll on
+      // every step for direct component edits, but repeat it only after a change.
+      if(motion_changed) {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        profile_detail::Scope sync_profile(impl_->cpu_profile.update_sync_after);
+#endif
+        if(!impl_->runtime_values(state,validation_error)) return;
+      }
+      {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        profile_detail::Scope physics_profile(impl_->cpu_profile.update_physics);
+#endif
+        if(!simulate_physics(state,impl_->error)) return;
+      }
+      {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        profile_detail::Scope billboard_profile(impl_->cpu_profile.update_billboards);
+#endif
+      for(auto &draw:state.billboards) if(draw.sprite && state.objects[draw.object].alive) {
+        draw.elapsed+=step_ms;
+        draw.cell=draw.clip?detail::sprite_clip_cell_at(*draw.clip,draw.elapsed,draw.timing):0;
+      }
+      }
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+      if(profiling) ++impl_->cpu_profile.fixed_steps;
+#endif
+      ++impl_->statistics.last_update_steps;
+    }
+  }
+  bool Scene3D::active() const noexcept { return bool(impl_->active); }
+  bool Scene3D::has_geometry() const noexcept { return impl_->active && (!impl_->active->draws.empty() || !impl_->active->rope_draws.empty() || !impl_->active->billboards.empty()); }
+  bool Scene3D::preload_texture(std::string_view texture, SceneError &error) {
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
+    if(!impl_->active) return detail::scene_error(error, texture, 0, "preload_texture needs a loaded 3D scene");
+    try {
+      Error3D resource_error = Error3D::None;
+      if(!impl_->session->ensure(resource_error) || !impl_->session->named_texture(*impl_->active, nullptr, texture, resource_error))
+        return detail::scene_error(error, texture, 0, error_text(resource_error));
+    } catch(const ProjectAssetError &exception) {
+      return detail::scene_error(error, exception.path, 0, exception.what());
+    } catch(const std::bad_alloc &) {
+      return detail::scene_error(error, texture, 0, "3D texture preload ran out of memory");
+    }
+    error = {};
+    return true;
+  }
+  bool Scene3D::update_texture(std::string_view texture, const Texture3DView &pixels, Error3D &error) {
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
+    error = Error3D::None;
+    if(!impl_->active) { error = Error3D::InvalidHandle; return false; }
+    const auto found = impl_->active->texture_names.find(texture);
+    if(found == impl_->active->texture_names.end()) { error = Error3D::InvalidHandle; return false; }
+    if(!impl_->session->renderer->update_texture(found->second->handle, pixels, error)) return false;
+    found->second->modified = true;
+    return true;
+  }
+  Scene3DStats Scene3D::stats() const noexcept {
+    auto result = impl_->statistics;
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
+    if(impl_->session->renderer) result.session = impl_->session->renderer->stats();
+    if(impl_->active) {
+      result.cpu_resource_bytes = impl_->active->cpu->bytes();
+      result.active_draws = static_cast<uint32_t>(impl_->active->draws.size()+impl_->active->rope_draws.size()+impl_->active->billboards.size());
+    }
+    return result;
+  }
+  const SceneError &Scene3D::last_error() const noexcept { return impl_->error; }
+  std::shared_ptr<const void> Scene3D::retained_resources() const noexcept {
+    const auto *state = impl_->staged ? impl_->staged.get() : impl_->active.get();
+    return state ? state->cpu : nullptr;
+  }
+  size_t Scene3D::retained_resource_bytes() const noexcept {
+    const auto *state = impl_->staged ? impl_->staged.get() : impl_->active.get();
+    return state ? state->cpu->bytes() : 0;
+  }
+BLIT3D_VARIANT_END
+}

@@ -1,11 +1,14 @@
 /*! \file engine.cpp
 */
 #include <cstdarg>
+#include <cstdio>
+#include <cstring>
 
 #include "engine.hpp"
 #include "api_private.hpp"
 #include "timer.hpp"
 #include "tweening.hpp"
+#include "update_hooks.hpp"
 
 namespace blit {
 
@@ -58,8 +61,18 @@ namespace blit {
   uint32_t us_diff(uint32_t from, uint32_t to) {
     if(to >= from)
       return to - from;
-    else // wrap
+    // wrap
+    else
       return (api.get_max_us_timer() - from) + to;
+  }
+
+  bool get_wall_clock(int64_t &unix_seconds) {
+    constexpr uint16_t wall_clock_api_minor = 3;
+    // Older HAL tables do not contain this slot.
+    if(api.version_major != api_version_major || api.version_minor < wall_clock_api_minor)
+      return false;
+
+    return api.get_wall_clock && api.get_wall_clock(unix_seconds);
   }
 
   uint32_t random() {
@@ -89,9 +102,41 @@ namespace blit {
     return ret;
   }
 
+  namespace {
+    // One stack buffer keeps logging allocation-free on every target.
+    void log_line(LogLevel level, const char *format, va_list args) {
+      // The prefix is how the editor picks a colour; it must match editor/log_level.hpp.
+      static const char *const prefixes[] = {"", "WARNING: ", "ERROR: "};
+      const char *prefix = prefixes[int(level)];
+      char line[256];
+      const size_t prefix_length = std::strlen(prefix);
+      std::memcpy(line, prefix, prefix_length);
+      line[prefix_length] = '\0';
+      // One byte stays free for the newline; vsnprintf cuts the message to fit.
+      std::vsnprintf(line + prefix_length, sizeof(line) - prefix_length - 1, format, args);
+      const size_t length = std::strlen(line);
+      line[length] = '\n';
+      line[length + 1] = '\0';
+      api.debug(line);
+    }
+  }
+
+  void log(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    log_line(LogLevel::Info, format, args);
+    va_end(args);
+  }
+
+  void log(LogLevel level, const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    log_line(level, format, args);
+    va_end(args);
+  }
+
   Surface screen(nullptr, PixelFormat::M, Size(0, 0));
 
-  static const uint32_t update_rate_ms = 10;
   static uint32_t pending_update_time = 0;
 
   static uint32_t last_tick_time = 0;
@@ -109,6 +154,7 @@ namespace blit {
     if (api_data.tick_function_changed) {
       auto skipped_time = time - last_tick_time;
       last_tick_time = time;
+      detail::reset_fixed_update_clock();
 
       for (auto &timer : timers) {
         timer->started += skipped_time;
@@ -129,7 +175,7 @@ namespace blit {
 
     // catch up on updates if any pending
     pending_update_time += (time - last_tick_time);
-    while (pending_update_time >= update_rate_ms) {
+    while (pending_update_time >= update_interval_ms) {
       // button state changes
       uint32_t changed = api_data.buttons.state ^ last_state;
 
@@ -137,13 +183,17 @@ namespace blit {
       api_data.buttons.released = changed & last_state;
       last_state = api_data.buttons.state;
 
-      update(time - pending_update_time); // create fake timestamp that would have been accurate for the update event
-      pending_update_time -= update_rate_ms;
+      // Keep the original interval-start timestamp supplied to game code.
+      const auto interval_start = time - pending_update_time;
+      detail::begin_fixed_update(interval_start, update_interval_ms);
+      update(interval_start);
+      detail::end_fixed_update(interval_start, update_interval_ms);
+      pending_update_time -= update_interval_ms;
     }
 
     last_tick_time = time;
 
-    return update_rate_ms - pending_update_time;
+    return update_interval_ms - pending_update_time;
   }
 
   const char *get_launch_path() {

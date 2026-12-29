@@ -16,6 +16,35 @@ namespace blit {
     rectangle(clip);
   }
 
+  void draw_outline(Surface &target, Rect bounds, Pen pen, int thickness) {
+    if(thickness < 1 || bounds.empty()) return;
+    const Pen previous = target.pen;
+    target.pen = pen;
+    if(thickness * 2 >= bounds.w || thickness * 2 >= bounds.h) {
+      target.rectangle(bounds);
+    } else {
+      const int side_height = bounds.h - thickness * 2;
+      target.rectangle(Rect(bounds.x, bounds.y, bounds.w, thickness));
+      target.rectangle(Rect(bounds.x, bounds.y + bounds.h - thickness, bounds.w, thickness));
+      target.rectangle(Rect(bounds.x, bounds.y + thickness, thickness, side_height));
+      target.rectangle(Rect(bounds.x + bounds.w - thickness, bounds.y + thickness, thickness, side_height));
+    }
+    target.pen = previous;
+  }
+
+  void draw_frame(Surface &target, Rect bounds, Pen border, Pen fill, int thickness) {
+    if(bounds.empty()) return;
+    if(thickness < 0) thickness = 0;
+    const Rect inside(bounds.x + thickness, bounds.y + thickness, bounds.w - thickness * 2, bounds.h - thickness * 2);
+    if(!inside.empty()) {
+      const Pen previous = target.pen;
+      target.pen = fill;
+      target.rectangle(inside);
+      target.pen = previous;
+    }
+    draw_outline(target, bounds, border, thickness);
+  }
+
   /**
    * Draw a filled rectangle in the current pen colour.
    *
@@ -265,7 +294,8 @@ namespace blit {
    * \param[in] points `std::vector<point>` of points describing the polygon.
    */
   void Surface::polygon(std::vector<Point> points) {
-    int32_t nodes[64]; // maximum allowed number of nodes per scanline for polygon rendering
+    // maximum allowed number of nodes per scanline for polygon rendering
+    int32_t nodes[64];
 
     int32_t miny = points[0].y, maxy = points[0].y;
 
@@ -289,7 +319,8 @@ namespace blit {
           int32_t ex = points[j].x;
           int32_t px = int32_t(sx + float(fy - sy) / float(ey - sy) * float(ex - sx));
 
-          nodes[n++] = px < clip.x ? clip.x : (px >= clip.x + clip.w ? clip.x + clip.w - 1 : px);// clamp(int32_t(sx + float(fy - sy) / float(ey - sy) * float(ex - sx)), clip.x, clip.x + clip.w);
+          // clamp(int32_t(sx + float(fy - sy) / float(ey - sy) * float(ex - sx)), clip.x, clip.x + clip.w);
+          nodes[n++] = px < clip.x ? clip.x : (px >= clip.x + clip.w ? clip.x + clip.w - 1 : px);
         }
       }
 

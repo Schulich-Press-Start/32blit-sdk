@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "tile_flags": {"solid": 0, "ladder": 1},
+  "classes": {
+    "PlayerSpawn": {
+      "shape": "point", "prefab": "pilot",
+      "fields": {"Transform2D.x": "$x", "Transform2D.y": "$y", "Link.target": "target", "Config.enabled": "enabled", "Config.label": "label", "Config.asset": "asset"},
+      "defaults": {"enabled": true, "label": "seed", "asset": "assets/walk.sprite"}
+    },
+    "Gate": {
+      "shape": "rectangle",
+      "fields": {"Transform2D.x": "$x", "Transform2D.y": "$y", "Box.width": "$width", "Box.height": "$height", "Link.target": "target"}
+    }
+  }
+}

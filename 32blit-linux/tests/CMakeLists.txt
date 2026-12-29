@@ -43,3 +43,51 @@ target_link_libraries(blit_linux_tests PRIVATE BlitEngine GTest::gtest_main)
 # readable names from the tests' name generators (e.g. RGB565_to_RGB666).
 include(GoogleTest)
 gtest_discover_tests(blit_linux_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+# InputActions as every non-SDL port builds it: fallback rows from binding files, no key bindings.
+add_executable(blit_linux_input_actions_tests ../../libs/world/tests/input_actions_none_test.cpp)
+target_link_libraries(blit_linux_input_actions_tests PRIVATE BlitEngine GTest::gtest_main)
+# BlitEngine carries the no-bindings source only in real port builds; a host test build adds it here.
+if(NOT (32BLIT_HW OR 32BLIT_LINUX OR PICO_SDK_PATH))
+  target_sources(blit_linux_input_actions_tests PRIVATE ../../libs/world/input_bindings_none.cpp)
+endif()
+gtest_discover_tests(blit_linux_input_actions_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+# Exercise real wait-selection code without opening a display or sleeping.
+add_executable(blit_framebuffer_wait_tests framebuffer_wait_test.cpp ../framebuffer_wait.cpp)
+target_include_directories(blit_framebuffer_wait_tests PRIVATE ..)
+target_link_libraries(blit_framebuffer_wait_tests PRIVATE GTest::gtest_main)
+target_compile_features(blit_framebuffer_wait_tests PRIVATE cxx_std_17)
+target_link_options(blit_framebuffer_wait_tests PRIVATE
+	"LINKER:--wrap=ioctl" "LINKER:--wrap=nanosleep"
+	"LINKER:--wrap=clock_gettime" "LINKER:--wrap=clock_getres")
+gtest_discover_tests(blit_framebuffer_wait_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+add_executable(blit_fps_tests ../../32blit/engine/fps_test.cpp)
+target_compile_definitions(blit_fps_tests PRIVATE BLIT_FPS_TEST_API)
+target_link_libraries(blit_fps_tests PRIVATE BlitEngine GTest::gtest_main)
+gtest_discover_tests(blit_fps_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+add_executable(blit_render_timing_tests ../../32blit/engine/render_timing_test.cpp)
+target_link_libraries(blit_render_timing_tests PRIVATE BlitEngine GTest::gtest_main)
+gtest_discover_tests(blit_render_timing_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+add_executable(blit_audio_mix_tests ../../32blit/audio/audio_mix_test.cpp)
+target_link_libraries(blit_audio_mix_tests PRIVATE BlitEngine GTest::gtest_main)
+gtest_discover_tests(blit_audio_mix_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+add_executable(blit_tweening_tests ../../32blit/engine/tweening_test.cpp)
+target_link_libraries(blit_tweening_tests PRIVATE BlitEngine GTest::gtest_main)
+gtest_discover_tests(blit_tweening_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+add_executable(blit_profiler_tests ../../32blit/engine/profiler_test.cpp)
+target_link_libraries(blit_profiler_tests PRIVATE BlitEngine GTest::gtest_main)
+gtest_discover_tests(blit_profiler_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+add_executable(blit_mode7_tests ../../32blit/graphics/mode7_test.cpp)
+target_link_libraries(blit_mode7_tests PRIVATE BlitEngine GTest::gtest_main)
+gtest_discover_tests(blit_mode7_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+add_executable(blit_custom_blend_tests ../../32blit/graphics/custom_blend_test.cpp)
+target_link_libraries(blit_custom_blend_tests PRIVATE BlitEngine GTest::gtest_main)
+gtest_discover_tests(blit_custom_blend_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)

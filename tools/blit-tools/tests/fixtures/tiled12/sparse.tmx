@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.12" tiledversion="1.12.2" orientation="hexagonal" infinite="1" width="0" height="0" tilewidth="10" tileheight="8" hexsidelength="4" staggeraxis="x" staggerindex="even">
+ <tileset firstgid="1" source="legacy.tsx"/>
+ <layer id="1" name="Sparse" width="0" height="0"><data><chunk x="-100000" y="-3" width="2" height="1"><tile gid="1"/><tile gid="268435458"/></chunk><chunk x="100000" y="4" width="1" height="1"><tile gid="536870913"/></chunk></data></layer>
+</map>

@@ -1,0 +1,160 @@
+{
+  "type": "map",
+  "version": "1.12",
+  "tiledversion": "1.12.2",
+  "orientation": "orthogonal",
+  "width": 6,
+  "height": 1,
+  "tilewidth": 1,
+  "tileheight": 1,
+  "tilesets": [],
+  "layers": [
+    {
+      "id": 1,
+      "type": "imagelayer",
+      "name": "Original backdrop",
+      "image": "back.png",
+      "offsetx": 0,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": 2,
+      "type": "imagelayer",
+      "name": "Translucent tint source",
+      "image": "source.png",
+      "offsetx": 0,
+      "visible": true,
+      "opacity": 1,
+      "mode": "normal",
+      "tintcolor": "#8080c040"
+    },
+    {
+      "id": 3,
+      "type": "imagelayer",
+      "name": "Original backdrop",
+      "image": "back.png",
+      "offsetx": 1,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": 5,
+      "type": "group",
+      "name": "Inherited RGBA tint",
+      "tintcolor": "#8080c040",
+      "visible": true,
+      "opacity": 1,
+      "layers": [
+        {
+          "id": 4,
+          "type": "imagelayer",
+          "name": "Translucent tint source",
+          "image": "source.png",
+          "offsetx": 1,
+          "visible": true,
+          "opacity": 1,
+          "mode": "normal"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "imagelayer",
+      "name": "Original backdrop",
+      "image": "back.png",
+      "offsetx": 2,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": 7,
+      "type": "imagelayer",
+      "name": "Translucent tint source",
+      "image": "source.png",
+      "offsetx": 2,
+      "visible": true,
+      "opacity": 1,
+      "mode": "add",
+      "tintcolor": "#8080c040"
+    },
+    {
+      "id": 8,
+      "type": "imagelayer",
+      "name": "Original backdrop",
+      "image": "back.png",
+      "offsetx": 3,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": 10,
+      "type": "group",
+      "name": "Inherited RGBA tint",
+      "tintcolor": "#8080c040",
+      "visible": true,
+      "opacity": 1,
+      "layers": [
+        {
+          "id": 9,
+          "type": "imagelayer",
+          "name": "Translucent tint source",
+          "image": "source.png",
+          "offsetx": 3,
+          "visible": true,
+          "opacity": 1,
+          "mode": "add"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "imagelayer",
+      "name": "Original backdrop",
+      "image": "back.png",
+      "offsetx": 4,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": 12,
+      "type": "imagelayer",
+      "name": "Translucent tint source",
+      "image": "source.png",
+      "offsetx": 4,
+      "visible": true,
+      "opacity": 1,
+      "mode": "multiply",
+      "tintcolor": "#8080c040"
+    },
+    {
+      "id": 13,
+      "type": "imagelayer",
+      "name": "Original backdrop",
+      "image": "back.png",
+      "offsetx": 5,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": 15,
+      "type": "group",
+      "name": "Inherited RGBA tint",
+      "tintcolor": "#8080c040",
+      "visible": true,
+      "opacity": 1,
+      "layers": [
+        {
+          "id": 14,
+          "type": "imagelayer",
+          "name": "Translucent tint source",
+          "image": "source.png",
+          "offsetx": 5,
+          "visible": true,
+          "opacity": 1,
+          "mode": "multiply"
+        }
+      ]
+    }
+  ]
+}

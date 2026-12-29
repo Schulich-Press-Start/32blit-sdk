@@ -78,7 +78,8 @@ namespace blit {
 
     // some restrictions
     // just refusing to play anything that wastes space
-    if(head->fmt_format != 1 /*PCM*/ || head->fmt_channels != 1 || (head->fmt_sample_rate != 22050 && head->fmt_sample_rate != 11025))
+    // format 1 is PCM
+    if(head->fmt_format != 1 || head->fmt_channels != 1 || (head->fmt_sample_rate != 22050 && head->fmt_sample_rate != 11025))
       return false;
 
     bits_per_sample = head->fmt_bits_per_sample;
@@ -196,7 +197,8 @@ namespace blit {
         channel.off();
         return;
       } else if(file_buffer_filled[cur_play_buf]) {
-        data_end = file_buffers[cur_play_buf] + file_buffer_filled[cur_play_buf]; // recovered from underrun
+        // recovered from underrun
+        data_end = file_buffers[cur_play_buf] + file_buffer_filled[cur_play_buf];
       } else {
         memset(channel.wave_buffer, 0, 64 * sizeof(int16_t));
         return;
@@ -208,9 +210,11 @@ namespace blit {
     int i = 0;
     for(; i < 64 && current_sample; i++) {
 
-      if(bits_per_sample == 8) // 8-bit
+      // 8-bit
+      if(bits_per_sample == 8)
         *(out++) = (*current_sample << 8)  - 0x7F00;
-      else // 16-bit
+      // 16-bit
+      else
         *(out++) = *(const int16_t *)current_sample;
 
       // the other rate is half, so only increment on even samples
@@ -223,7 +227,8 @@ namespace blit {
         cur_play_buf++;
         cur_play_buf %= 2;
 
-        if(file_buffer_filled[cur_play_buf] == -1) // EOF
+        // EOF
+        if(file_buffer_filled[cur_play_buf] == -1)
           current_sample = data_end = nullptr;
         else {
           current_sample = file_buffers[cur_play_buf];

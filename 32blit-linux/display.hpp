@@ -7,7 +7,8 @@
  *   so frames change only at the panel's vertical blank (no tearing) and
  *   presenting waits for the panel's refresh.
  * - **fbdev** (display_fb.cpp, the fallback): writes straight into
- *   `/dev/fb0`. No vsync, so frames can tear; paced by a 60 Hz timer.
+ *   `/dev/fb0`. Frames can tear; coarse-timer kernels use an earlier predicted
+ *   vblank wake when supported, otherwise a timed sleep.
  *
  * The game's screen is shown at the largest whole-number scale that fits
  * the panel, centred with black borders (screen_fit.hpp). Both backends use
@@ -79,7 +80,7 @@ namespace blit_linux {
   /**
    * \brief Shortest time between presented frames.
    *
-   * fbdev: 1/60 s, its only pacing. DRM: just under the panel's refresh
+   * fbdev: 1/60 s software ceiling. DRM: just under the panel's refresh
    * period; vblank does the pacing, this only caps the rate where vblank is
    * fake (virtual GPUs).
    */
@@ -100,7 +101,7 @@ namespace blit_linux {
    */
   void display_present(const blit::SurfaceInfo &frame);
 
-  /** \brief Sleep up to `timeout_us`; returns early when a page flip completes or a signal arrives. */
+  /** \brief Request an idle delay; may wake on a flip, fbdev vblank or signal. Kernel scheduling can overrun it. */
   void display_wait(uint64_t timeout_us);
 
   /**

@@ -1,0 +1,17 @@
+{
+  "linux": {
+    "build_dir": "build-linux",
+    "exe": "build-linux/game",
+    "preset": "linux"
+  },
+  "name": "Slime Dodge",
+  "collision_categories": ["Player", "Enemy", "Coin"],
+  "registry": "registry.json",
+  "scene": "scenes/main.scene",
+  "target": "game",
+  "windows": {
+    "build_dir": "build-windows",
+    "exe": "build-windows/Debug/game.exe",
+    "preset": "windows"
+  }
+}

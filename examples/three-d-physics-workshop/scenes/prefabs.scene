@@ -1,0 +1,55 @@
+scene 1 PhysicsCatalogue
+
+prefab static_box
+  Transform3D
+  MeshRenderer3D mesh=assets/mesh/box.mesh.json material=assets/material/wall.material.json
+  RigidBody3D mode=0 friction=0.7 restitution=0.1
+  Collider3D shape=0 size_x=1 size_y=1 size_z=1
+
+prefab falling_box
+  Transform3D
+  MeshRenderer3D mesh=assets/mesh/box.mesh.json material=assets/material/orange.material.json
+  RigidBody3D mode=1 mass=1.5 friction=0.6 restitution=0.25 linear_damping=0.06 angular_damping=0.08
+  Collider3D shape=0 size_x=1 size_y=1 size_z=1
+  Velocity3D
+
+prefab bouncing_ball
+  Transform3D
+  MeshRenderer3D mesh=assets/mesh/sphere.mesh.json material=assets/material/cyan.material.json
+  RigidBody3D mode=1 mass=1 friction=0.4 restitution=0.75 linear_damping=0.03 angular_damping=0.05
+  Collider3D shape=1 radius=0.55
+  Velocity3D
+
+prefab falling_capsule
+  Transform3D
+  MeshRenderer3D mesh=assets/mesh/capsule.mesh.json material=assets/material/violet.material.json
+  RigidBody3D mode=1 mass=1.4 friction=0.5 restitution=0.2 linear_damping=0.06 angular_damping=0.08
+  Collider3D shape=2 radius=0.4 half_height=0.55
+  Velocity3D
+
+prefab falling_cylinder
+  Transform3D
+  MeshRenderer3D mesh=assets/mesh/cylinder.mesh.json material=assets/material/lime.material.json
+  RigidBody3D mode=1 mass=1.6 friction=0.6 restitution=0.2 linear_damping=0.06 angular_damping=0.08
+  Collider3D shape=3 radius=0.5 half_height=0.6
+  Velocity3D
+
+prefab falling_tetra
+  Transform3D
+  MeshRenderer3D mesh=assets/mesh/tetra.mesh.json material=assets/material/gold.material.json
+  RigidBody3D mode=1 mass=0.8 friction=0.55 restitution=0.3 linear_damping=0.06 angular_damping=0.08
+  Collider3D shape=4 convex_mesh=assets/mesh/tetra.mesh.json
+  Velocity3D
+
+prefab point_beam
+  Transform3D
+  MeshRenderer3D mesh=assets/mesh/point_beam.mesh.json material=assets/material/orange.material.json
+  RigidBody3D mode=1 mass=0.8 friction=0.6 restitution=0.1 linear_damping=0.06 angular_damping=0.1
+  Collider3D shape=0 size_x=0.35 size_y=1.1 size_z=0.35
+  Velocity3D
+
+prefab static_pin
+  Transform3D
+  MeshRenderer3D mesh=assets/mesh/pin.mesh.json material=assets/material/anchor.material.json
+  RigidBody3D mode=0 friction=0.7 restitution=0.1
+  Collider3D shape=0 size_x=0.2 size_y=0.2 size_z=0.2
