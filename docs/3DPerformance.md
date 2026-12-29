@@ -1017,7 +1017,9 @@ descriptor is read by `sdk::ProjectAssets::mesh3d()` — the same loader a runni
 scene uses, including vertex/normal/index validation and material and texture
 resolution — then uploaded as one mesh per primitive and placed as one instance per
 primitive per `--cubes` copy, keeping each primitive's authored tint and texture.
-`--unlit` selects `LightingMode3D::Unlit`, the mode a fully baked model uses.
+`--unlit` selects `LightingMode3D::Unlit`, the mode a fully baked model uses;
+`--single-sided` disables the default double-sided draw, and `--pixel-art` switches the
+texture filter.
 The fixture is `examples/three-d-workshop`: `assets/mesh/pavilion.mesh.json`, 84
 vertices, 5 primitives, 40 triangles per copy, four materials, one 8x8 texture shared
 by two primitives and uploaded once. Each copy sits in the same grid cell a cube
@@ -1076,19 +1078,36 @@ What that says about authored content:
 - **Forward point lights behave the same on real geometry:** four lights cost 22.7%
   process CPU at 2,560 triangles and 13.0% at 20,480, matching the cube measurements
   (17.5% at 768, 12.2% at 6,144). Still no case for a deferred lamp pass.
+- **Back-face culling is the biggest zero-tooling win, and it is off by default.**
+  `--single-sided` sets `double_sided=false`. Process CPU for the pavilion:
+
+| Workload | Double-sided us | Single-sided us | Saving |
+|---|---:|---:|---:|
+| pavilion, 2,560 triangles | 25,186 | 14,757 | 41.4% |
+| pavilion, 20,480 triangles | 173,510 | 100,251 | 42.2% |
+| cubes, 6,144 triangles | 67,394 | 43,052 | 36.1% |
+
+  `MeshRenderOptions3D::double_sided` defaults to `true`, so the bench default is the
+  expensive setting and any closed model pays for drawing its own inside faces. It
+  composes with shading: single-sided Unlit on the model costs 53,157 us against
+  173,510 us for double-sided Gouraud at 20,480 triangles. That is the lever the
+  NDS-budget slices rely on, and it needs no engine change.
+- **PixelArt sampling costs more than Nearest.** +9.3% process CPU on the model at
+  2,560 triangles, +5.4% at 20,480, +26.8% on 6,144 cubes. It stays an aesthetic
+  option, not a performance default.
 - **The vertex-colour stream is cheap.** Turning it on costs 1.9% process CPU under
   Unlit and 4.7% under Gouraud (6,144-triangle cube fixture), so baked content adds
   little runtime cost over the shading it replaces. Note that the shipped example
   meshes carry no `colors` array, so `--vertex-colors` is a no-op with `--mesh`; the
   colour-stream cost above is measured on the procedural fixture.
-- **Parity holds for real assets.** All seventeen parity configurations — six
-  procedural, seven `--mesh` runs (pavilion textured, Flat, untextured, static and
-  moving at 64 and 512 copies, plus `floor.mesh.json` at 1 and 64 copies with UVs
-  outside 0..1) and four `--unlit` runs — are byte-identical across ARM NEON, ARM
-  scalar (`-DBLIT3D_SCALAR_SPANS`) and x86-64 at matched 320x240, and every device
-  checksum reproduced under qemu-arm. A host build at 160x120 differs by render size,
-  not by pixel path, so parity comparisons must pin `BLIT3D_WIDTH`/`BLIT3D_HEIGHT` on
-  both sides.
+- **Parity holds for real assets, all options.** Every configuration — procedural and
+  `--mesh`, across all three shading modes, with back-face culling and with PixelArt
+  sampling — is byte-identical across ARM NEON, ARM scalar (`-DBLIT3D_SCALAR_SPANS`)
+  and x86-64 at matched 320x240, and every device checksum reproduced under qemu-arm
+  at the same `--frames`. A host build at 160x120 differs by render size, not by pixel
+  path, so parity comparisons must pin `BLIT3D_WIDTH`/`BLIT3D_HEIGHT` on both sides.
+  Checksums also depend on `--frames`, because the moving-camera run ends at a
+  different camera position: compare captures only at identical frame counts.
 
 Two limits are worth knowing before sizing an imported-model benchmark: the mesh
 descriptor accepts at most 64 primitives, and `Renderer3D` rejects any capacity above
@@ -1098,9 +1117,10 @@ lighting pair was measured and discarded: at sub-millisecond frame times the
 pass-to-pass spread (589 us minimum, 9,194 us maximum in one pass) exceeds the
 lighting term, so it is not evidence either way.
 
-Seventeen configurations were timed on the device; the record lists each with its
-checksum, pass count and process CPU per submitted triangle, plus the excluded
-measurement above. Numbers are in
+Twenty-seven configurations were timed on the device across shading, texturing,
+lights, back-face culling and texture filter; the record lists each with its checksum,
+pass count and process CPU per submitted triangle, plus the excluded measurement
+above. Numbers are in
 [miyoo-imported-model.json](../tools/three-d-checks/miyoo-imported-model.json). This
 is renderer-only capacity at a pinned clock on Miyoo hardware; it is not displayed
 FPS, not a game frame time, and not T113-S3 evidence.

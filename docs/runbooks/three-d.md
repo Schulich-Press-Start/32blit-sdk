@@ -109,6 +109,9 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 #   (see docs/3DPerformance.md "Imported-model render capacity")
 # Price the shading ladder: --flat is per-face, --unlit is no shading at all
 # (what a fully baked model uses). They are mutually exclusive.
+# Price authoring options: --single-sided turns off the default double-sided draw
+# (back-face culling), --pixel-art switches the texture filter to PixelArt.
+# Both are reported in the run metadata (double_sided=…, filter=…).
 ```
 
 Bare device compile/link check (Linux/WSL; STM32 160x120 & 320x240, T113 320x240):

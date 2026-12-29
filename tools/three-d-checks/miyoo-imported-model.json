@@ -63,7 +63,9 @@
    "passes": 5,
    "wall_median_us": 4965.166,
    "process_cpu_median_us": 8937.085,
-   "checksum": "19c07fd36cca2250"
+   "checksum": "19c07fd36cca2250",
+   "double_sided": 1,
+   "filter": "Nearest"
   },
   {
    "copies": 64,
@@ -77,7 +79,9 @@
    "passes": 3,
    "wall_median_us": 5958.416,
    "process_cpu_median_us": 11120.167,
-   "checksum": "5a89c61309e10c02"
+   "checksum": "5a89c61309e10c02",
+   "double_sided": 1,
+   "filter": "Nearest"
   },
   {
    "copies": 64,
@@ -91,7 +95,9 @@
    "passes": 3,
    "wall_median_us": 6425.75,
    "process_cpu_median_us": 11718.917,
-   "checksum": "4edd6929c5665ef3"
+   "checksum": "4edd6929c5665ef3",
+   "double_sided": 1,
+   "filter": "Nearest"
   },
   {
    "copies": 64,
@@ -105,7 +111,9 @@
    "passes": 8,
    "wall_median_us": 8586.251,
    "process_cpu_median_us": 15244.958,
-   "checksum": "6dea8b01c3582909"
+   "checksum": "6dea8b01c3582909",
+   "double_sided": 1,
+   "filter": "Nearest"
   },
   {
    "copies": 64,
@@ -119,7 +127,9 @@
    "passes": 8,
    "wall_median_us": 12699.166,
    "process_cpu_median_us": 22819.667,
-   "checksum": "bacb46eef2784140"
+   "checksum": "bacb46eef2784140",
+   "double_sided": 1,
+   "filter": "Nearest"
   },
   {
    "copies": 64,
@@ -133,7 +143,9 @@
    "passes": 8,
    "wall_median_us": 14098.5,
    "process_cpu_median_us": 25186.251,
-   "checksum": "848cb44397a369f7"
+   "checksum": "848cb44397a369f7",
+   "double_sided": 1,
+   "filter": "Nearest"
   },
   {
    "copies": 64,
@@ -147,7 +159,9 @@
    "passes": 5,
    "wall_median_us": 17451.084,
    "process_cpu_median_us": 30901.417,
-   "checksum": "6ece992bc3c3dff2"
+   "checksum": "6ece992bc3c3dff2",
+   "double_sided": 1,
+   "filter": "Nearest"
   },
   {
    "copies": 64,
@@ -161,7 +175,9 @@
    "passes": 5,
    "wall_median_us": 7608.084,
    "process_cpu_median_us": 13361.75,
-   "checksum": "2f8f5499c60a0228"
+   "checksum": "2f8f5499c60a0228",
+   "double_sided": 1,
+   "filter": "Nearest"
   },
   {
    "copies": 512,
@@ -175,7 +191,9 @@
    "passes": 5,
    "wall_median_us": 27462.584,
    "process_cpu_median_us": 51635.417,
-   "checksum": "ecfb4620db74197e"
+   "checksum": "ecfb4620db74197e",
+   "double_sided": 1,
+   "filter": "Nearest"
   },
   {
    "copies": 512,
@@ -189,7 +207,9 @@
    "passes": 3,
    "wall_median_us": 35204.25,
    "process_cpu_median_us": 67393.834,
-   "checksum": "624c3c07a9033f0a"
+   "checksum": "624c3c07a9033f0a",
+   "double_sided": 1,
+   "filter": "Nearest"
   },
   {
    "copies": 512,
@@ -203,7 +223,9 @@
    "passes": 3,
    "wall_median_us": 37742.0,
    "process_cpu_median_us": 70574.25,
-   "checksum": "c2d4a1654518fbb0"
+   "checksum": "c2d4a1654518fbb0",
+   "double_sided": 1,
+   "filter": "Nearest"
   },
   {
    "copies": 512,
@@ -217,7 +239,9 @@
    "passes": 5,
    "wall_median_us": 26535.751,
    "process_cpu_median_us": 47118.749,
-   "checksum": "1082af79c023ca15"
+   "checksum": "1082af79c023ca15",
+   "double_sided": 1,
+   "filter": "Nearest"
   },
   {
    "copies": 512,
@@ -231,7 +255,9 @@
    "passes": 5,
    "wall_median_us": 25430.166,
    "process_cpu_median_us": 48025.584,
-   "checksum": "6d4c81087e20f580"
+   "checksum": "6d4c81087e20f580",
+   "double_sided": 1,
+   "filter": "Nearest"
   },
   {
    "copies": 512,
@@ -245,7 +271,9 @@
    "passes": 3,
    "wall_median_us": 55090.084,
    "process_cpu_median_us": 100414.833,
-   "checksum": "99caf120f328b0e0"
+   "checksum": "99caf120f328b0e0",
+   "double_sided": 1,
+   "filter": "Nearest"
   },
   {
    "copies": 512,
@@ -259,7 +287,9 @@
    "passes": 6,
    "wall_median_us": 94628.084,
    "process_cpu_median_us": 173510.125,
-   "checksum": "4a7d7ef72a121eb0"
+   "checksum": "4a7d7ef72a121eb0",
+   "double_sided": 1,
+   "filter": "Nearest"
   },
   {
    "copies": 512,
@@ -273,7 +303,9 @@
    "passes": 5,
    "wall_median_us": 106931.25,
    "process_cpu_median_us": 196006.919,
-   "checksum": "6d515786e864ec7f"
+   "checksum": "6d515786e864ec7f",
+   "double_sided": 1,
+   "filter": "Nearest"
   },
   {
    "copies": 512,
@@ -287,7 +319,169 @@
    "passes": 5,
    "wall_median_us": 47232.917,
    "process_cpu_median_us": 86236.082,
-   "checksum": "089ed7db3a428f3a"
+   "checksum": "089ed7db3a428f3a",
+   "double_sided": 1,
+   "filter": "Nearest"
+  },
+  {
+   "fixture": "(procedural cubes)",
+   "copies": 512,
+   "lighting": "Gouraud",
+   "textured": 1,
+   "lights": 0,
+   "vertex_colors": 0,
+   "double_sided": 0,
+   "filter": "Nearest",
+   "moving_camera": true,
+   "submitted_triangles": 6144,
+   "passes": 5,
+   "wall_median_us": 22461.084,
+   "process_cpu_median_us": 43052.332,
+   "checksum": "dc7b3931a5a1fd2d"
+  },
+  {
+   "fixture": "(procedural cubes)",
+   "copies": 512,
+   "lighting": "Gouraud",
+   "textured": 1,
+   "lights": 0,
+   "vertex_colors": 0,
+   "double_sided": 0,
+   "filter": "PixelArt",
+   "moving_camera": true,
+   "submitted_triangles": 6144,
+   "passes": 5,
+   "wall_median_us": 30789.834,
+   "process_cpu_median_us": 58816.0,
+   "checksum": "1bb10a61b1e1d39f"
+  },
+  {
+   "fixture": "(procedural cubes)",
+   "copies": 512,
+   "lighting": "Gouraud",
+   "textured": 1,
+   "lights": 0,
+   "vertex_colors": 0,
+   "double_sided": 1,
+   "filter": "PixelArt",
+   "moving_camera": true,
+   "submitted_triangles": 6144,
+   "passes": 5,
+   "wall_median_us": 48390.084,
+   "process_cpu_median_us": 85473.332,
+   "checksum": "3d7fcc8c33f5ec46"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 512,
+   "lighting": "Gouraud",
+   "textured": 1,
+   "lights": 0,
+   "vertex_colors": 0,
+   "double_sided": 0,
+   "filter": "Nearest",
+   "moving_camera": true,
+   "submitted_triangles": 20480,
+   "passes": 5,
+   "wall_median_us": 55049.083,
+   "process_cpu_median_us": 100251.165,
+   "checksum": "8f4f79dc17ea1c99"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 512,
+   "lighting": "Gouraud",
+   "textured": 1,
+   "lights": 0,
+   "vertex_colors": 0,
+   "double_sided": 1,
+   "filter": "PixelArt",
+   "moving_camera": true,
+   "submitted_triangles": 20480,
+   "passes": 5,
+   "wall_median_us": 99724.084,
+   "process_cpu_median_us": 182922.417,
+   "checksum": "38bbee2be9236814"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 64,
+   "lighting": "Gouraud",
+   "textured": 1,
+   "lights": 0,
+   "vertex_colors": 0,
+   "double_sided": 0,
+   "filter": "Nearest",
+   "moving_camera": true,
+   "submitted_triangles": 2560,
+   "passes": 5,
+   "wall_median_us": 8227.666,
+   "process_cpu_median_us": 14757.251,
+   "checksum": "ac33eb8c2dcedb5e"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 64,
+   "lighting": "Gouraud",
+   "textured": 1,
+   "lights": 0,
+   "vertex_colors": 0,
+   "double_sided": 1,
+   "filter": "PixelArt",
+   "moving_camera": true,
+   "submitted_triangles": 2560,
+   "passes": 5,
+   "wall_median_us": 14814.416,
+   "process_cpu_median_us": 27532.834,
+   "checksum": "1e0357f8aa83fe81"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 512,
+   "lighting": "Flat",
+   "double_sided": 0,
+   "filter": "Nearest",
+   "moving_camera": true,
+   "submitted_triangles": 20480,
+   "textured": 1,
+   "lights": 0,
+   "vertex_colors": 0,
+   "passes": 5,
+   "wall_median_us": 33388.167,
+   "process_cpu_median_us": 60036.333,
+   "checksum": "5b729095e46053ec"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 512,
+   "lighting": "Unlit",
+   "double_sided": 0,
+   "filter": "Nearest",
+   "moving_camera": true,
+   "submitted_triangles": 20480,
+   "textured": 1,
+   "lights": 0,
+   "vertex_colors": 0,
+   "passes": 5,
+   "wall_median_us": 30027.833,
+   "process_cpu_median_us": 53156.916,
+   "checksum": "7bd6677207bbcf03"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 64,
+   "lighting": "Unlit",
+   "double_sided": 0,
+   "filter": "Nearest",
+   "moving_camera": true,
+   "submitted_triangles": 2560,
+   "textured": 1,
+   "lights": 0,
+   "vertex_colors": 0,
+   "passes": 5,
+   "wall_median_us": 4661.167,
+   "process_cpu_median_us": 8477.584,
+   "checksum": "c5ec0e50961100c0"
   }
  ],
  "derived": {
@@ -380,6 +574,48 @@
    "compared": "6d4c81087e20f580",
    "wall_percent_higher": -4.2,
    "process_cpu_percent_higher": 1.9
+  },
+  "model_64_single_sided_saves": {
+   "base": "848cb44397a369f7",
+   "compared": "ac33eb8c2dcedb5e",
+   "wall_percent_higher": -41.6,
+   "process_cpu_percent_higher": -41.4
+  },
+  "model_512_single_sided_saves": {
+   "base": "4a7d7ef72a121eb0",
+   "compared": "8f4f79dc17ea1c99",
+   "wall_percent_higher": -41.8,
+   "process_cpu_percent_higher": -42.2
+  },
+  "cubes_512_single_sided_saves": {
+   "base": "624c3c07a9033f0a",
+   "compared": "dc7b3931a5a1fd2d",
+   "wall_percent_higher": -36.2,
+   "process_cpu_percent_higher": -36.1
+  },
+  "model_64_pixel_art_cost": {
+   "base": "848cb44397a369f7",
+   "compared": "1e0357f8aa83fe81",
+   "wall_percent_higher": 5.1,
+   "process_cpu_percent_higher": 9.3
+  },
+  "model_512_pixel_art_cost": {
+   "base": "4a7d7ef72a121eb0",
+   "compared": "38bbee2be9236814",
+   "wall_percent_higher": 5.4,
+   "process_cpu_percent_higher": 5.4
+  },
+  "cubes_512_pixel_art_cost": {
+   "base": "624c3c07a9033f0a",
+   "compared": "3d7fcc8c33f5ec46",
+   "wall_percent_higher": 37.5,
+   "process_cpu_percent_higher": 26.8
+  },
+  "model_512_double_gouraud_over_single_unlit": {
+   "base": "4a7d7ef72a121eb0",
+   "compared": "7bd6677207bbcf03",
+   "wall_percent_higher": -68.3,
+   "process_cpu_percent_higher": -69.4
   }
  },
  "process_cpu_us_per_submitted_triangle": {
@@ -399,7 +635,17 @@
   "99caf120f328b0e0": 4.9,
   "4a7d7ef72a121eb0": 8.47,
   "6d515786e864ec7f": 9.57,
-  "089ed7db3a428f3a": 4.21
+  "089ed7db3a428f3a": 4.21,
+  "dc7b3931a5a1fd2d": 7.01,
+  "1bb10a61b1e1d39f": 9.57,
+  "3d7fcc8c33f5ec46": 13.91,
+  "8f4f79dc17ea1c99": 4.9,
+  "38bbee2be9236814": 8.93,
+  "ac33eb8c2dcedb5e": 5.76,
+  "1e0357f8aa83fe81": 10.76,
+  "5b729095e46053ec": 2.93,
+  "7bd6677207bbcf03": 2.6,
+  "c5ec0e50961100c0": 3.31
  },
  "parity": {
   "matrix": "17 configurations x ARM NEON / ARM scalar (-DBLIT3D_SCALAR_SPANS) / x86-64, all built at BLIT3D_WIDTH=320 BLIT3D_HEIGHT=240, bands 4, lanes 2: 6 procedural, 7 imported-model (pavilion textured, Flat, untextured, static and moving at 64 and 512 copies; floor.mesh.json at 64 and 1 copies with UVs outside 0..1) and 4 --unlit runs",
@@ -442,7 +688,11 @@
   "The vertex-colour stream itself is cheap: +1.9% process CPU under Unlit and +4.7% under Gouraud (6,144-triangle cube fixture), so baked content adds little runtime cost over the shading it replaces.",
   "Turning the texture off on the model saves only 9.4% process CPU, which keeps untextured NEON spans (P2) unpromising.",
   "Four forward point lights cost 22.7% process CPU at 2,560 triangles and 13.0% at 20,480 on real geometry, matching the cube fixture: keep the forward path, keep lit area bounded.",
-  "All seventeen parity configurations (six procedural, seven --mesh, four --unlit) are byte-identical across ARM NEON, ARM scalar (-DBLIT3D_SCALAR_SPANS) and x86-64 at matched 320x240, and every device checksum reproduced under qemu-arm, so the FP-contraction fix covers real assets and all three shading paths."
+  "All seventeen parity configurations (six procedural, seven --mesh, four --unlit) are byte-identical across ARM NEON, ARM scalar (-DBLIT3D_SCALAR_SPANS) and x86-64 at matched 320x240, and every device checksum reproduced under qemu-arm, so the FP-contraction fix covers real assets and all three shading paths.",
+  "Back-face culling (--single-sided, double_sided=false) is the single biggest zero-tooling win on closed models: on the pavilion it cuts process CPU 41.4% at 2,560 triangles and 42.2% at 20,480 versus double-sided. The bench default (double_sided=true) is the expensive setting. Back-face culling is the default authoring choice on Nintendo DS 3D for exactly this reason.",
+  "The PixelArt texture filter is a cost, not a win: +9.3% (2,560 triangles) and +5.4% (20,480) process CPU on the model versus Nearest. It stays an aesthetic option, not a performance default.",
+  "PixelArt sampling costs more process CPU than Nearest everywhere: +9.3% (2,560 triangles) and +5.4% (20,480) on the model, +26.8% on 6,144 cubes. It is an aesthetic option, not a performance default.",
+  "Back-face culling beats every per-pixel trick and composes with shading: single-sided removes 41.4% / 42.2% of process CPU on the pavilion at 2,560 / 20,480 triangles versus double-sided (36.1% for cubes). Combined with Unlit on the same 20,480-triangle model, single-sided Unlit costs 53,157 us against 173,510 us for the shipped double-sided Gouraud default - 69.4% less process CPU, from two options that already exist and are editable in the editor."
  ],
  "excluded_measurements": [
   {
@@ -473,5 +723,13 @@
    "gouraud": 67393.8
   }
  },
- "timed_configurations": 17
+ "timed_configurations": 27,
+ "options_measured": [
+  "lighting (Unlit/Flat/Gouraud)",
+  "textured on/off",
+  "point lights 0/4",
+  "vertex colours (procedural)",
+  "double_sided (back-face culling)",
+  "texture filter (Nearest/PixelArt)"
+ ]
 }
