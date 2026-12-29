@@ -98,6 +98,13 @@ struct Arguments {
     // --render-list switches the measured call so the two paths can be compared at
     // identical geometry and identical capacity.
     bool render_list = false;
+    // The guides' seventh lever is to stop drawing what is not on screen, and GameScene3D
+    // implements it by leaving invisible objects out of the list handed to render_scene().
+    // --draw hands the renderer only the first N placed instances, which for this fixture
+    // are the near grid layers (cube index rises with depth), so it measures culling the
+    // far half of a level the way a scene does. Nothing is destroyed: every instance still
+    // exists, so capacity, memory and handle churn are unchanged.
+    unsigned draw = 0;
     const char* capture_prefix = nullptr;
     // Imported-model fixture: a project root plus a project-relative .mesh.json name,
     // i.e. exactly what ProjectAssets::mesh3d() takes. --cubes then counts placed
@@ -110,7 +117,7 @@ struct Arguments {
                          "[--moving-camera] [--untextured] [--flat | --unlit] [--vertex-colors] "
                          "[--single-sided] [--pixel-art] [--affine] [--sun] [--shadows] "
                          "[--texture-size 8..256 power of two] [--meshes 1..cubes] "
-                         "[--capacity live..4096] [--render-list] "
+                         "[--capacity live..4096] [--render-list] [--draw 1..instances] "
                          "[--capture-prefix PATH]\n"
                          "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
     std::exit(2);
@@ -179,6 +186,12 @@ Arguments arguments(int argc, char** argv) {
             result.capacity = number(argv[i]);
         } else if (!std::strcmp(argv[i], "--render-list")) {
             result.render_list = true;
+        } else if (!std::strcmp(argv[i], "--draw")) {
+            if (++i == argc) usage();
+            result.draw = number(argv[i]);
+            // Zero is this harness's "no limit" sentinel, so --draw 0 must not be read as
+            // "draw nothing".
+            if (!result.draw) usage();
         } else if (!std::strcmp(argv[i], "--capture-prefix")) {
             if (++i == argc || !*argv[i] || argv[i][0] == '-') usage();
             result.capture_prefix = argv[i];
@@ -216,6 +229,10 @@ Arguments arguments(int argc, char** argv) {
     // is checked after loading; the ceiling is a static rule and belongs here.
     if (result.capacity && result.capacity > 4096)
         usage();
+    // The upper bound is the number of instances actually placed, which an imported model
+    // decides by its primitive count, so that is checked after placement.
+    if (result.draw)
+        result.render_list = true;
     return result;
 }
 
@@ -442,8 +459,11 @@ int main(int argc, char** argv) {
     sdk::Error3D error = sdk::Error3D::None;
     auto renderer = sdk::Renderer3D::create(config, error);
     require(bool(renderer), error);
-    // Every handle the fixture places, in placement order, for --render-list.
+    // Every handle the fixture places, in placement order, for --render-list, with the
+    // mesh faces each one contributes so an omitted prefix can report the triangle count
+    // that actually reached the renderer.
     std::vector<sdk::Instance3D> placed_instances;
+    std::vector<unsigned> instance_triangles;
     sdk::MeshRenderOptions3D options;
     options.lighting = args.unlit ? sdk::LightingMode3D::Unlit
                    : args.flat ? sdk::LightingMode3D::Flat : sdk::LightingMode3D::Gouraud;
@@ -497,6 +517,8 @@ int main(int argc, char** argv) {
                 const auto instance = renderer->create_instance(models[index], textures[index], error);
                 require(bool(instance), error);
                 placed_instances.push_back(instance);
+                instance_triangles.push_back(
+                    unsigned(placed.mesh->primitives[index].indices.size()) / 3u);
                 const auto& material = placed.mesh->primitives[index].material;
                 const sdk::Color3D tint = material ? material->color : sdk::Color3D{255, 255, 255};
                 require(renderer->set_material(instance, textures[index], tint, error), error);
@@ -555,6 +577,7 @@ int main(int argc, char** argv) {
             const auto instance = renderer->create_instance(mesh, args.textured ? texture : sdk::Texture3D{}, error);
             require(bool(instance), error);
             placed_instances.push_back(instance);
+            instance_triangles.push_back(span * 12u);
             const bool options_set = renderer->set_render_options(instance, options, error);
             require(options_set, error);
             require(renderer->set_cast_shadows(instance, args.shadows, error), error);
@@ -613,9 +636,17 @@ int main(int argc, char** argv) {
     require(camera_set, error);
     // render() walks every configured instance slot; render_scene() walks only the list it
     // is handed, which is the form GameScene3D uses (libs/game_scene/scene_3d.cpp).
+    // --draw is an instance count. Cube and copy indices both rise with depth in this
+    // fixture, so a prefix of the placement order is exactly "stop drawing the far part of
+    // the level". With --meshes 1 the whole level is one instance and cannot be culled in
+    // parts, which is why --draw is checked against what was actually placed.
+    if (args.draw && args.draw > placed_instances.size())
+        fail("--draw cannot exceed the instances this run places (raise --meshes to cull a "
+             "procedural level in parts)");
+    const size_t drawn_instances = args.draw ? size_t(args.draw) : placed_instances.size();
     const auto draw = [&](blit::Surface& target) {
         return args.render_list
-            ? renderer->render_scene(target, placed_instances.data(), placed_instances.size(), nullptr, 0, error)
+            ? renderer->render_scene(target, placed_instances.data(), drawn_instances, nullptr, 0, error)
             : renderer->render(target, error);
     };
     for (unsigned i = 0; i < warmups; ++i) {
@@ -640,24 +671,29 @@ int main(int argc, char** argv) {
     frame.check_guards();
     const uint64_t checksum = frame.checksum();
     if (args.capture_prefix) frame.capture(args.capture_prefix);
-    // An asset run's triangle count comes from the loaded primitives, not from 12/cube.
+    // Summed from the instances actually handed to the renderer, so a --draw run reports
+    // the faces it drew rather than the faces it placed.
+    unsigned triangles = 0;
+    for (size_t i = 0; i < drawn_instances; ++i)
+        triangles += instance_triangles[i];
 #if BLIT3D_BENCH_MESH
-    const unsigned triangles = placed.mesh ? args.cubes * placed.triangles : args.cubes * 12u;
     // Report the colour stream that actually reached the renderer, not just the flag:
     // an imported model without a "colors" array renders uncoloured either way.
     const bool colors_in = args.vertex_colors && (!placed.mesh || !placed.mesh->colors.empty());
 #else
-    const unsigned triangles = args.cubes * 12u;
     const bool colors_in = args.vertex_colors;
 #endif
     // The procedural fixture is one mesh and one instance holding every cube; an
     // imported model is one mesh per primitive and one instance per primitive copy.
 #if BLIT3D_BENCH_MESH
     const unsigned meshes = placed.mesh ? primitives : args.meshes;
-    const unsigned instances = placed.mesh ? copies : args.meshes;
 #else
-    const unsigned meshes = args.meshes, instances = args.meshes;
+    const unsigned meshes = args.meshes;
 #endif
+    // Instances placed, not instances drawn: --draw leaves handles alive and simply omits
+    // them from the frame, which is what an author's culling does.
+    const unsigned instances = unsigned(placed_instances.size());
+    const unsigned drawn = unsigned(drawn_instances);
     // Only the procedural fixture's checker is resizable; a loaded model's texture size
     // belongs to its asset, so the field is reported for the fixture it describes.
 #if BLIT3D_BENCH_MESH
@@ -665,13 +701,13 @@ int main(int argc, char** argv) {
 #else
     const bool procedural_fixture = true;
 #endif
-    std::printf("renderer_bench_version=1 cubes=%u submitted_triangles=%u meshes=%u instances=%u"
+    std::printf("renderer_bench_version=1 cubes=%u submitted_triangles=%u meshes=%u instances=%u drawn=%u"
                 " instance_capacity=%u"
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
                 " lighting=%s mapping=%s double_sided=%u filter=%s textured=%u vertex_colors=%u"
                 " lights=%u light=%s shadows=%u render_call=%s"
                 " compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s fp_contract=%s process_cpu_clock=%s",
-                args.cubes, triangles, meshes, instances, unsigned(config.max_instances),
+                args.cubes, triangles, meshes, instances, drawn, unsigned(config.max_instances),
                 args.frames, warmups, unsigned(args.moving_camera), width, height,
                 BLIT3D_BENCH_BANDS, BLIT3D_BENCH_LANES, BLIT3D_BENCH_WORKER_CPU,
                 args.unlit ? "Unlit" : args.flat ? "Flat" : "Gouraud",

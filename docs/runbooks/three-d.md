@@ -119,6 +119,14 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # the oversized-asset case. It is rejected with --mesh: a loaded model's textures come from
 # its asset, so there would be nothing for the flag to change. Runs report texture= for the
 # procedural fixture only, and every size renders a different image.
+# --draw N hands the renderer only the first N placed instances, which is how a scene drops
+# invisible objects: they are left out of the list passed to render_scene(), not destroyed, so
+# capacity, memory and handle lifetime stay identical along a ladder. Cube and copy indices
+# rise with depth in the fixture, so a prefix is "stop drawing the far part of the level". It
+# implies --render-list, because the all-slots call cannot omit an instance, and it is rejected
+# with an explicit message above the number of instances the run places: with --meshes 1 a
+# procedural level is a single instance and cannot be culled in parts. submitted_triangles is
+# summed from the instances actually drawn, so a ladder reports the faces it rendered.
 # --capacity live..4096 raises Config3D::max_instances above what the run places, at
 # identical geometry and identical pixels, to price render()'s walk over unused instance
 # slots. Values below the live instance count are rejected with an explicit message rather

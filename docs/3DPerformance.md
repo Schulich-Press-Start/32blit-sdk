@@ -1297,12 +1297,12 @@ which re-derives each stored percentage from its own samples and rejects compari
 recorded options do not select exactly one row. That is a hard requirement now: a pair must
 carry `base_config` and `compared_config` naming every option axis, because a checksum can
 legitimately be shared by two configurations that were proved pixel-identical and can then
-no longer say which row a comparison meant. All 98 comparisons across the eight
-sample-schema records (110 samples) are anchored that way; the twelve older records use a
+no longer say which row a comparison meant. All 107 comparisons across the nine
+sample-schema records (122 samples) are anchored that way; the twelve older records use a
 different schema and the auditor reports them as skipped rather than silently passing them.
 The axis list the auditor resolves pairs against now includes `texture`, `meshes`,
-`instances`, `instance_capacity` and `render_call`, which is what caught six texture-size
-rows becoming ambiguous the moment the first of those records landed. Samples in these
+`instances`, `instance_capacity`, `render_call` and `drawn`, which is what caught six
+texture-size rows becoming ambiguous the moment the first of those records landed. Samples in these
 records are unique by configuration rather than by checksum, because two configurations
 that are proved pixel-identical share one.
 Renderer-only
@@ -1408,6 +1408,68 @@ against the one-mesh configuration every earlier record uses:
 
 Samples, derived pairs and commands are in
 [miyoo-mesh-submissions.json](../tools/three-d-checks/miyoo-mesh-submissions.json).
+Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
+frame time, not T113-S3 evidence.
+
+### What omitting a draw is worth at one gigahertz
+
+The performance guide's seventh lever — set `visible` to false on meshes that are off
+screen or too far away — has never been priced, while the cost of having a draw at all now
+has been. `--draw` hands the renderer a prefix of the placed instances, which is exactly
+what `GameScene3D` does for invisible objects: it leaves them out of the list passed to
+`render_scene()` (`libs/game_scene/scene_3d.cpp:1593`, `:1704`). Nothing is destroyed, so
+instance capacity, memory and handle lifetime are identical down a ladder. Cube and copy
+indices rise with depth in the fixture, so a prefix means "stop drawing the far part of the
+level". Device medians, Miyoo Mini Plus, observed 1 GHz, 320x240, four bands, two lanes,
+single-sided and Flat, moving camera, ten passes of sixteen frames:
+
+512-instance procedural level, 6,144 triangles drawn at full:
+
+| Instances drawn | Triangles drawn | Process CPU us | vs all | Wall us |
+| ---: | ---: | ---: | ---: | ---: |
+| 512 | 6,144 | 33,581.7 | — | 18,080.9 |
+| 384 | 4,608 | 28,886.9 | −14.0% | 15,493.0 |
+| 256 | 3,072 | 23,516.2 | −30.0% | 12,621.2 |
+| 128 | 1,536 | 16,917.0 | −49.6% | 9,071.2 |
+| 64 | 768 | 11,931.4 | −64.5% | 6,506.7 |
+
+The same lever on the imported model, where 185 instances are five primitives per copy and
+a prefix can end part-way through a copy:
+
+| Instances drawn | Triangles drawn | Process CPU us | vs all | Wall us |
+| ---: | ---: | ---: | ---: | ---: |
+| 185 | 1,480 | 6,635.7 | — | 3,541.5 |
+| 148 | 1,192 | 5,840.3 | −12.0% | 3,144.9 |
+| 111 | 896 | 4,965.5 | −25.2% | 2,614.0 |
+| 74 | 594 | 3,898.3 | −41.3% | 2,158.6 |
+| 37 | 300 | 2,373.0 | −64.2% | 1,502.5 |
+
+- **Culling is close to linear in draws omitted, and it is the largest lever left.** On the
+  512-instance level, halving the draws is −49.6% process CPU (−49.8% wall); on the
+  imported model, drawing 37 of 185 instances is −64.2% (−57.6% wall).
+- **Price a saved draw at 21 to 48 microseconds.** The saving per omitted draw is 36.7 to
+  48.3 us on the cube level and 21.5 to 28.8 us on the model, rising as more is culled
+  because the first omissions are the deepest, largest-on-screen layers.
+- **This is the other half of the mesh-count result, and the two are an order of magnitude
+  apart.** Adding a submission that draws the same pixels costs about 3.4 us
+  ([miyoo-mesh-submissions.json](../tools/three-d-checks/miyoo-mesh-submissions.json));
+  removing one that owned its own screen area saves 21 to 48 us. The per-draw cost is
+  dominated by the pixels that draw owns, not the bookkeeping. Guides that put "set
+  `visible` to false" and "merge small meshes" in one sentence rank them as comparable;
+  they are not.
+- **Not everything scales, so know the floor.** On the cube level, cost per drawn triangle
+  climbs from 5.47 us to 15.54 us as coverage drops, so a level culled to one eighth of its
+  draws still keeps roughly 39% of the frame in geometry setup, band preparation and
+  clearing. That is the same non-scaling work the render-size axis measures.
+- **Culling needs a splittable level.** With one mesh, the whole procedural level is one
+  instance and cannot be partly culled at all — the bench rejects `--draw` above the placed
+  instance count and says so. Aggressive merging for the +4% therefore removes the ability
+  to take the −50%. Split by what can be culled, not only by material.
+
+Samples, derived pairs and commands are in
+[miyoo-omitted-draws.json](../tools/three-d-checks/miyoo-omitted-draws.json). Every ladder
+row is byte-identical across the device, `qemu-arm -cpu cortex-a7` and x86-64 at matched
+size, bands and lanes; each step changes pixels by construction, since geometry is removed.
 Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
 frame time, not T113-S3 evidence.
 
