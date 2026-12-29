@@ -49,6 +49,7 @@ Use this before touching `libs/three_d/`, `libs/game_scene/scene_3d*`, `tools/th
 | `BLIT3D_RENDER_WORKER_CPU` | `-1` (default) or `0..1023` | Linux + `BLIT3D_RENDER_THREADS=2` only. Pins worker once at startup; fails if CPU offline. Never pin the owner thread. |
 | `BLIT3D_CPU_PROFILE` | `OFF` (default) / `ON` | Linux-only; requires `BLIT3D_CPU_PROFILE=1` at runtime before startup. |
 | `BLIT3D_RASTER_PROFILE` | `OFF` (default) / `ON` | Work counters only (adds overhead); requires `BLIT3D_RASTER_PROFILE=1` at runtime. |
+| `BLIT3D_FP_CONTRACT` | `off` (default), `fast`, `on` | GCC/Clang only; MSVC's default `/fp:precise` does not contract. Applies to the `Blit3DPip3D`/`Blit3D` renderer targets. `off` keeps float triangle setup bit-identical whether or not the NEON span kernels are selected: with `fast`, GCC contracts a different set of multiply-adds per inlining shape and the two paths disagree on pixels at diagonal triangle edges (56/230,400 bytes at 64 cubes). Cost of `off` on the Miyoo Mini Plus at 1 GHz: 2.6% wall / 1.0% process CPU in the 512-cube moving-camera fixture. Do not flip to `fast` without re-proving NEON/scalar capture parity (`docs/3DPerformance.md`, "Float contraction and span-path parity"). |
 
 - `PIP3D_SIMD=0` is set for upstream Pip3D; it does **not** disable the SDK's own ARM NEON span helpers.
 - MSVC Debug strips `/RTC*` only inside `libs/three_d/` so `/O2` works on the rasterizer; always use **Release** for timing comparisons.

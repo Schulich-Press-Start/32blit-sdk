@@ -21,6 +21,7 @@ set(BLIT3D_GUARD_BAND 0 CACHE STRING "Blit3D guard band: extra columns rendered 
 set(BLIT3D_BANDS 8 CACHE STRING "Blit3D rendering bands (1..32, dividing height, band height >=9)")
 set(BLIT3D_RENDER_THREADS 1 CACHE STRING "Blit3D native rendering threads (1 or 2)")
 set(BLIT3D_RENDER_WORKER_CPU -1 CACHE STRING "Linux worker CPU index; -1 inherits scheduler placement")
+set(BLIT3D_FP_CONTRACT off CACHE STRING "Renderer-target FP contraction: off, fast or on (off keeps span paths bit-identical)")
 option(BLIT3D_CPU_PROFILE "Build opt-in native Linux CPU-stage diagnostics" OFF)
 option(BLIT3D_RASTER_PROFILE "Build opt-in raster work counters, not performance timings" OFF)
 if(BLIT3D_CPU_PROFILE AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -164,11 +165,22 @@ function(blit3d_add_targets pip_target target width height screen_width screen_h
             set_target_properties(${library} PROPERTIES MSVC_RUNTIME_CHECKS "")
             target_compile_options(${library} PRIVATE /O2 "/FI${CMAKE_CURRENT_SOURCE_DIR}/compiler_port.hpp")
         else()
+            # Contraction off keeps the rasterizer's float triangle setup
+            # bit-identical whether or not the NEON span kernels are selected.
+            # GCC otherwise contracts different multiply-adds into vfma.f32 for
+            # each inlining shape, so the two paths disagree on texel selection
+            # and lighting at near-boundary pixels (see docs/3DPerformance.md,
+            # "Float contraction and span-path parity"). MSVC's default
+            # /fp:precise does not contract, so its branch needs no option.
             target_compile_options(${library} PRIVATE -O3 -fno-math-errno -fno-trapping-math
-                -include "${CMAKE_CURRENT_SOURCE_DIR}/compiler_port.hpp")
+                -ffp-contract=${BLIT3D_FP_CONTRACT} -include "${CMAKE_CURRENT_SOURCE_DIR}/compiler_port.hpp")
         endif()
     endforeach()
 endfunction()
+
+if(NOT BLIT3D_FP_CONTRACT MATCHES "^(off|fast|on)$")
+    message(FATAL_ERROR "BLIT3D_FP_CONTRACT must be off, fast or on, got '${BLIT3D_FP_CONTRACT}'")
+endif()
 
 if(blit3d_variants)
     foreach(size IN LISTS blit3d_variants)

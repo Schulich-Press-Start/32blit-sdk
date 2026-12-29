@@ -30,6 +30,13 @@ if(NOT DEFINED blit3d_render_width)
     math(EXPR blit3d_render_height "${BLIT3D_HEIGHT} + 3 * ${BLIT3D_GUARD_BAND} / 2")
 endif()
 
+# Provenance for captured checksums: report the policy actually compiled in.
+if(MSVC)
+    set(blit3d_bench_fp_contract "msvc-fp-precise")
+else()
+    set(blit3d_bench_fp_contract "${BLIT3D_FP_CONTRACT}")
+endif()
+
 # Public C++17 consumer of the real renderer and Surface, without a display HAL.
 # Kept out of both the default build and CTest: timings have no pass/fail budget.
 add_executable(blit_renderer_bench EXCLUDE_FROM_ALL renderer_bench.cpp surface_api.cpp)
@@ -42,6 +49,7 @@ target_compile_definitions(blit_renderer_bench PRIVATE
     BLIT3D_BENCH_WORKER_CPU=${BLIT3D_RENDER_WORKER_CPU}
     BLIT3D_BENCH_COMPILER_ID="${CMAKE_CXX_COMPILER_ID}"
     BLIT3D_BENCH_COMPILER_VERSION="${CMAKE_CXX_COMPILER_VERSION}"
+    BLIT3D_BENCH_FP_CONTRACT="${blit3d_bench_fp_contract}"
     BLIT3D_BENCH_BUILD_CONFIG="$<IF:$<BOOL:$<CONFIG>>,$<CONFIG>,unspecified>")
 
 add_executable(blit_pixel_art_sampling_tests pixel_art_sampling_test.cpp)

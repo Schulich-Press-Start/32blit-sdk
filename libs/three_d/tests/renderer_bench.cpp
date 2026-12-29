@@ -299,11 +299,12 @@ int main(int argc, char** argv) {
     std::printf("renderer_bench_version=1 cubes=%u submitted_triangles=%u meshes=1 instances=1"
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
                 " lighting=%s mapping=Perspective double_sided=1 filter=Nearest textured=%u vertex_colors=%u"
-                " lights=%u compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s process_cpu_clock=%s",
+                " lights=%u compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s fp_contract=%s process_cpu_clock=%s",
                 args.cubes, args.cubes * 12, args.frames, warmups, unsigned(args.moving_camera), width, height,
                 BLIT3D_BENCH_BANDS, BLIT3D_BENCH_LANES, BLIT3D_BENCH_WORKER_CPU, args.flat ? "Flat" : "Gouraud",
                 unsigned(args.textured), unsigned(args.vertex_colors), args.lights,
-                BLIT3D_BENCH_COMPILER_ID, BLIT3D_BENCH_COMPILER_VERSION, BLIT3D_BENCH_BUILD_CONFIG, process_cpu_clock);
+                BLIT3D_BENCH_COMPILER_ID, BLIT3D_BENCH_COMPILER_VERSION, BLIT3D_BENCH_BUILD_CONFIG,
+                BLIT3D_BENCH_FP_CONTRACT, process_cpu_clock);
     wall.print("render_wall", args.frames);
     cpu.print("render_process_cpu", args.frames);
     std::printf(" checksum=%016llx\n", static_cast<unsigned long long>(checksum));

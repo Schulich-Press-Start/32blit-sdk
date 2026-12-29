@@ -24,25 +24,31 @@
     "double_sided": true,
     "presenter": "none (offscreen render only)",
     "audio": "none",
+    "fp_contract": "off (BLIT3D_FP_CONTRACT default; see miyoo-fp-contract.json)",
     "light_slots": "Renderer3D::set_point_light, range 8, intensity 0.9, static positions"
   },
-  "command_template": "blit_renderer_bench --cubes <1|64|512> --frames 32 --moving-camera --lights <0|4>",
+  "command_template": "blit_renderer_bench --cubes <1|64|512> --frames 32 [--moving-camera] --lights <0|4>",
   "warmups": 4,
   "repetitions": 3,
   "samples": [
-    {"cubes": 512, "submitted_triangles": 6144, "moving_camera": true, "lights": 0, "wall_median_us": [34960.500, 35056.416, 35424.666], "process_cpu_median_us": [66098.249, 66083.418, 66212.500], "checksum": "84ccc095c1eff997"},
-    {"cubes": 512, "submitted_triangles": 6144, "moving_camera": true, "lights": 4, "wall_median_us": [39761.084, 39467.666, 40270.333], "process_cpu_median_us": [74719.583, 74766.583, 74711.416], "checksum": "a650154f716cc80f"},
-    {"cubes": 64, "submitted_triangles": 768, "moving_camera": false, "lights": 0, "wall_median_us": [5853.500], "process_cpu_median_us": [10897.001], "checksum": "752113ae2488db69"},
-    {"cubes": 64, "submitted_triangles": 768, "moving_camera": false, "lights": 4, "wall_median_us": [6962.750], "process_cpu_median_us": [13009.666], "checksum": "3f7fa154184a03bc"}
+    {"cubes": 512, "submitted_triangles": 6144, "moving_camera": true, "lights": 0, "wall_median_us": [36052.916, 36056.584, 35482.834], "process_cpu_median_us": [66848.915, 67019.000, 66817.499], "checksum": "256fd52780dba8bd"},
+    {"cubes": 512, "submitted_triangles": 6144, "moving_camera": true, "lights": 4, "wall_median_us": [39738.417, 39771.749, 39901.583], "process_cpu_median_us": [74984.334, 74992.334, 75209.333], "checksum": "747a9bae0756f2da"},
+    {"cubes": 64, "submitted_triangles": 768, "moving_camera": false, "lights": 0, "wall_median_us": [6023.166, 5925.000, 5969.916], "process_cpu_median_us": [11060.251, 11044.001, 11017.250], "checksum": "ee28db797abda1c7"},
+    {"cubes": 64, "submitted_triangles": 768, "moving_camera": false, "lights": 4, "wall_median_us": [6929.334, 6959.917, 6967.833], "process_cpu_median_us": [12950.333, 12989.583, 12976.666], "checksum": "4462d92f6ace5d44"}
   ],
   "comparison": {
     "paired_by": "cubes + moving_camera",
     "single_change": "number of enabled forward point-light slots",
-    "wall_delta_percent_6144_tri": 13.4,
-    "process_cpu_delta_percent_6144_tri": 13.0,
-    "wall_delta_percent_768_tri": 19.0,
-    "correctness": "checksum stable per configuration; lights change pixels by design",
-    "notes": "64-cube rows are single-pass smoke runs; the 512-cube rows are the paired three-pass comparison."
+    "wall_delta_percent_6144_tri": 10.3,
+    "process_cpu_delta_percent_6144_tri": 12.2,
+    "wall_delta_percent_768_tri": 16.6,
+    "process_cpu_delta_percent_768_tri": 17.5,
+    "correctness": "checksum stable per configuration across all three passes; lights change pixels by design",
+    "notes": "Medians are nearest-rank over 32 frames after four warmups; per-cell medians of three interleaved passes. All rows are three-pass pairs at the same binary."
+  },
+  "superseded_records": {
+    "note": "The first pass of this experiment ran before the float-contraction fix and therefore used the contracting build. Its checksums were 84ccc095c1eff997 (512 cubes, lights 0), a650154f716cc80f (512 cubes, lights 4), 752113ae2488db69 (64 cubes, lights 0) and 3f7fa154184a03bc (64 cubes, lights 4), with wall medians 34960/35056/35424 us at lights 0 and 39761/39468/40270 us at lights 4. Those numbers measured the same renderer modulo contraction; the fixed build is authoritative here.",
+    "delta_percent_under_contract": {"wall_6144_tri": 13.4, "process_cpu_6144_tri": 13.0}
   },
   "decision": "Keep the forward point-light path. Do not port Pip3D v1.0.0's per-band deferred lamp pass on these numbers; its ZCurve/ScreenProjector encoding is absent at the pinned 498ceee4. Revisit only if cpu_profile.hpp sampling on a real scene shows lighting-dominated hotspots.",
   "boundary": "Renderer-only offscreen capacity on Miyoo Mini Plus at a pinned clock. Not displayed FPS, not full-game frame time, not physical T113-S3 evidence."

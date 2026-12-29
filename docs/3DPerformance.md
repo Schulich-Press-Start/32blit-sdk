@@ -923,20 +923,25 @@ an observed 1 GHz (`cpuinfo_cur_freq` read back as 1000000 before and after). Bu
 `t113.toolchain` (Bootlin `armv7-eabihf`, GCC 15.3.0), Release, `BLIT3D_WIDTH=320`,
 `BLIT3D_HEIGHT=240`, `BLIT3D_BANDS=4`, `BLIT3D_RENDER_THREADS=2`,
 `BLIT3D_RENDER_WORKER_CPU=1`, guard band 0. Medians are nearest-rank over 32 frames
-after four warmups; three interleaved passes per case at the heavy size.
+after four warmups; three interleaved passes per case.
+
+Medians below are per-cell medians of three interleaved passes, taken with float
+contraction disabled (see "Float contraction and span-path parity" below).
 
 | Workload | Lights | Wall median us | Process CPU median us |
 |---|---:|---:|---:|
-| 512 cubes (6,144 triangles), moving camera | 0 | 34,960 / 35,056 / 35,424 | 66,098 / 66,083 / 66,212 |
-| 512 cubes (6,144 triangles), moving camera | 4 | 39,761 / 39,468 / 40,270 | 74,719 / 74,767 / 74,711 |
-| 64 cubes (768 triangles), static camera | 0 | 5,854 | 10,897 |
-| 64 cubes (768 triangles), static camera | 4 | 6,963 | 13,010 |
+| 512 cubes (6,144 triangles), moving camera | 0 | 35,483 / 36,053 / 36,057 | 66,817 / 66,849 / 67,019 |
+| 512 cubes (6,144 triangles), moving camera | 4 | 39,738 / 39,772 / 39,902 | 74,984 / 74,992 / 75,209 |
+| 64 cubes (768 triangles), static camera | 0 | 5,925 / 5,970 / 6,023 | 11,017 / 11,044 / 11,060 |
+| 64 cubes (768 triangles), static camera | 4 | 6,929 / 6,960 / 6,968 | 12,950 / 12,977 / 12,990 |
 
-**Four point lights cost 13.4% wall and 13.0% process CPU at 6,144 triangles, and
-about 19% at 768.** The share rises as geometry falls because lit-pixel count does not
-scale with triangle count. Checksums are stable per configuration (moving-camera
-512-cube: `84ccc095c1eff997` with no lights, `a650154f716cc80f` with four), so the
-delta is not a rendering-order artifact.
+**Four point lights cost 10.3% wall / 12.2% process CPU at 6,144 triangles, and
+16.6% / 17.5% at 768.** The share rises as geometry falls because lit-pixel count does
+not scale with triangle count. Checksums are stable per configuration across all three
+passes (moving-camera 512-cube: `256fd52780dba8bd` with no lights, `747a9bae0756f2da`
+with four), so the delta is not a rendering-order artifact. The same experiment run on
+the contracting build gave 13.4% / 13.0%; that pass is recorded as superseded in the
+JSON rather than discarded.
 
 This keeps the earlier attribution intact: at shipped scene settings textured fill and
 planar shadows dominate, and per-pixel lighting never appears as a sampled hotspot.
@@ -950,6 +955,57 @@ pinned `498ceee4`. Revisit only if a real scene shows lighting dominating
 
 Sanitized numbers are in
 [miyoo-point-lights.json](../tools/three-d-checks/miyoo-point-lights.json). This is
+renderer-only capacity at a pinned clock on Miyoo hardware; it is not displayed FPS,
+not a game frame time, and not T113-S3 evidence.
+
+### Float contraction and span-path parity
+
+`blit_renderer_bench` was built three ways at 320x240 on the same source: ARM with the
+NEON span kernels, ARM with `-DBLIT3D_SCALAR_SPANS`, and x86-64. The NEON capture did
+not match the other two: **56 of 230,400 framebuffer bytes at 64 cubes, 48 with Flat
+lighting, 52 with vertex colours, 137 at 512 cubes.** The untextured Smooth fixture
+matched exactly, and so did the moving-camera case.
+
+What the differences were not:
+
+- **Not nondeterminism.** Three repeats of one binary produced byte-identical captures.
+- **Not the span kernels.** A randomized probe of `draw_reference` against
+  `draw_selected` (200,000 chunks, Flat and Gouraud, random depth patterns including
+  shadow-flagged and zero entries) found **zero** mismatches.
+- **Not NEON depth narrowing.** `vshrn_n_s32` in `depths4` matched the scalar
+  `static_cast<uint16_t>(z >> 14)` at every extreme probed, including `INT32_MIN` and
+  `INT32_MAX`.
+- **Not the `fp-contract=off` guard in `detail/perspective_span.hpp`.** Widening that
+  guard from `gradient_origin` to the whole header changed nothing (56/48/137/52,
+  identical). The guard stays as it was.
+
+The cause was **GCC's default `-ffp-contract=fast` inside the pinned pip3d rasterizer
+translation unit** (`Pipeline.cpp.o` holds 2,995 `vfma`/`vfms` in the contracting
+build). Choosing the scalar span kernels changes inlining, GCC then contracts a
+different set of triangle-setup multiply-adds, and float setup rounds differently
+before it is converted to fixed point. The differing pixels sit on diagonal triangle
+edges and swap a dark texel for a lit one, which is what a one-texel address change
+looks like.
+
+The renderer targets now build with `-ffp-contract=${BLIT3D_FP_CONTRACT}`, defaulting
+to `off`. With that default, **all 11 bench configurations are byte-identical across
+the ARM NEON, ARM scalar and x86-64 paths**, and `ctest -R Blit3D` passes 13/13 under
+qemu-arm and 13/13 on the Windows host. Setting `-DBLIT3D_FP_CONTRACT=fast`
+reproduces the original 56/137-byte divergence exactly, which confirms both the
+mechanism and the lever.
+
+Contraction is a real optimization, so its cost was measured on the Miyoo Mini Plus at
+an observed 1 GHz, 512 cubes, moving camera, three alternating passes: **disabling it
+costs 2.6% wall and 1.0% process CPU** (contraction off: wall 35,483-36,057 us,
+process CPU 66,817-67,019 us; contraction fast: wall 34,974-35,694 us, process CPU
+66,103-66,183 us). That is
+cheaper than having two renderer paths disagree on pixels, so `off` is the default.
+`fast` remains available as a documented knob; re-enabling it requires re-proving
+NEON/scalar pixel parity first. MSVC's default `/fp:precise` does not contract, so the
+MSVC branch needs no option.
+
+Sanitized numbers, the falsified hypotheses and the parity matrix are in
+[miyoo-fp-contract.json](../tools/three-d-checks/miyoo-fp-contract.json). This is
 renderer-only capacity at a pinned clock on Miyoo hardware; it is not displayed FPS,
 not a game frame time, and not T113-S3 evidence.
 
