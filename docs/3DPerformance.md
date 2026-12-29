@@ -1297,8 +1297,8 @@ which re-derives each stored percentage from its own samples and rejects compari
 recorded options do not select exactly one row. That is a hard requirement now: a pair must
 carry `base_config` and `compared_config` naming every option axis, because a checksum can
 legitimately be shared by two configurations that were proved pixel-identical and can then
-no longer say which row a comparison meant. All 134 comparisons across the thirteen
-sample-schema records (162 samples) are anchored that way; the twelve older records use a
+no longer say which row a comparison meant. All 149 comparisons across the fourteen
+sample-schema records (179 samples) are anchored that way; the twelve older records use a
 different schema and the auditor reports them as skipped rather than silently passing them.
 The axis list the auditor resolves pairs against now includes `texture`, `meshes`,
 `instances`, `instance_capacity`, `render_call`, `drawn`, `texture_uploads`,
@@ -1463,6 +1463,53 @@ Samples, derived pairs and commands are in
 [miyoo-offscreen-culling.json](../tools/three-d-checks/miyoo-offscreen-culling.json).
 Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
 frame time, not T113-S3 evidence.
+
+### What billboards cost at one gigahertz
+
+Three guide pages describe sprites and world UI and none of them had a number. `--billboards N`
+adds N textured quads to the disciplined NDS-budget fixture (125 cubes split into 125 meshes,
+1,500 triangles), one per cube cell in cube order, each 2x2 world units standing on its cell
+floor, so the ladder changes only how many sprites are submitted. Device medians, Miyoo Mini
+Plus, observed 1 GHz, 320x240, four bands, two lanes, single-sided and Flat, moving camera,
+ten passes of sixteen frames, every row through `render_scene()`. Base frame (no sprites):
+11,047.8 us process CPU, 5,991.3 us wall.
+
+| Sprites | Process CPU us | vs no sprites | Wall us | vs no sprites | us per sprite |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 16,567.8 | **+50.0%** | 8,827.5 | +47.3% | 690 |
+| 16 | 21,909.1 | **+98.3%** | 11,615.5 | +93.9% | 679 |
+| 32 | 31,037.4 | **+180.9%** | 16,609.1 | +177.2% | 625 |
+| 64 | 43,014.9 | **+289.4%** | 23,890.0 | +298.7% | 499 |
+| 128 | 57,541.5 | **+420.8%** | 30,562.0 | +410.1% | 363 |
+
+- **A sprite is the most expensive object the renderer draws, per object: 363 to 690 us.**
+  That is 8 to 20 times the 21 to 48 us of an omitted mesh draw, because a mesh triangle at this
+  budget covers a few dozen pixels while these quads cover far more. Cost is fill, not
+  bookkeeping — and that is also what prices `max_billboards`, whose default of 64 already
+  quadruples this frame, so raising it is a frame-time decision, not a free capacity one.
+- **Facing mode and lighting are free.** Camera facing against the shipped `AxialY` is **+0.5%**
+  CPU (+0.1% wall), `Fixed` is **−1.3%** (−1.5%), and `lit` is **+0.1%** (−0.8% wall) — all
+  inside the row sigmas. Choose them for behaviour and look, never for speed.
+- **Alpha over Cutout is about 6%** (**+6.1%** CPU, +5.5% wall) at 64 sprites. Prefer Cutout
+  where edges can be hard, as the sprites page says; now it carries the size of the prize.
+- **A hidden sprite is mostly free: `visible=false` on half of 64 is −45.5% CPU (−46.8% wall),
+  and hiding all 64 is −74.2% (−74.9%).** Hidden billboards still sit in the list and their
+  slots are still walked, which is why the all-hidden row does not return to the base.
+- **Sprites are never rejected by nearer geometry, so `visible` is the only off switch.**
+  Behind the occluder plate — same checksum, nothing of them visible — 64 sprites still cost
+  **+387.2%** CPU, and marking them invisible instead costs **−0.4%**. For meshes, hidden
+  geometry stops shading and keeps only setup; for billboards, hidden geometry is fully shaded
+  (they draw after the meshes without depth writes).
+- **Coverage is the dial.** The same 64 sprites at a quarter the area, fully behind the cubes and
+  byte-identical to no sprites at all, still cost **+77.3%**; at 4x4 the frame is **+1088.6%**.
+  A full-screen UI panel is that case.
+
+Samples, derived pairs and commands are in
+[miyoo-billboards.json](../tools/three-d-checks/miyoo-billboards.json). The no-sprite base
+reproduces `c94df2c1becd3680` from [miyoo-nds-budget.json](../tools/three-d-checks/miyoo-nds-budget.json)
+and the plate rows reproduce `af2a18c9f3a3fb25` from the occlusion record below. Renderer-only
+cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time, not
+T113-S3 evidence.
 
 ### What hidden-but-submitted geometry costs at one gigahertz
 

@@ -30,7 +30,8 @@ AXES = (
     "instance_capacity", "render_call", "drawn", "texture_uploads",
     "texture_upload_bytes", "depth_capture", "depth_copy_bytes",
     "shift_z", "shift_from", "shifted_instances",
-    "occluder_z",
+    "occluder_z", "billboards", "billboard_mode", "billboard_blend", "billboard_lit",
+    "billboard_hidden", "billboard_size", "billboard_triangles",
 )
 
 REQUIRED_TOP_LEVEL = ("record_format", "experiment", "question", "scope", "device")

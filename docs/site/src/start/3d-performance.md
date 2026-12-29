@@ -54,8 +54,9 @@ In rough order of effect for a scene that misses its frame time. The percentages
 6. **Textures.** Whether a surface samples a texture at all is the big dial: dropping the texture from a fill-heavy scene measured **-58.3%** renderer process CPU (-60.0% wall) on a Miyoo at 1 GHz, and it is the largest single change measured on that fixture. It changes the look, so it is a trade, not a free win. Keeping textures no larger than they appear is still worth doing, but for capacity and shimmer rather than frame time: a texture 4x oversized costs only **+0.6%** process CPU and 64x oversized **+7.2%**, while costing 2 bytes per texel of the renderer's resource budget (128 KiB at 256x256 against 2 KiB at 32x32). Replacing a texture's pixels every frame with [[sdk::Scene3D::update_texture]] is measured and free up to 32 KiB a frame; a 256x256 screen repainted every frame is **+2.4%** / **+4.9%** wall. See [Animating a texture's pixels](3d-materials.md#animating-a-textures-pixels).
 7. **What is drawn - cull the parts that are on screen but not needed.** Removing half the chunks of a 512-chunk level measured **-49.6%** renderer process CPU (**-49.8%** wall) at 1 GHz, and one saved draw is worth 21-48 us - but only for geometry the renderer is currently drawing. Chunks that are simply off screen the renderer already declines: they cost about **1.6 us** each instead (see [Culling large levels](#culling-large-levels)). So the paid-for win is occlusion and portals - walls, room boundaries, courtyards - not a frustum test on chunks the camera cannot see. That is now measured too: geometry hidden behind a nearer wall still costs **46 us an instance**, and hiding half the chunks of a level behind one measured **-39.6%** renderer process CPU (**-39.1%** wall) with a byte-identical picture (`tools/three-d-checks/miyoo-occlusion.json`). It needs the level split into chunks either way.
 8. **What is drawn - merge it.** Many small meshes that share a material should become one. This is now priced and it is small: one mesh and one instance per prop instead of one per level measured **+4.0%** renderer process CPU (**+5.8%** wall) at 1,500 triangles and **+3.1%** / **+4.2%** at 6,144 - about 3 to 14 us per extra submission at 1 GHz. Worth taking, and an order of magnitude cheaper than the cull above, so do not let merging delete a chunk you could have culled. Note also that a mesh's vertex precision is set by its own largest coordinate, so re-centre large chunks rather than only splitting them: see [Coordinates and units](3d-scenes.md#coordinates-and-units).
-9. **Render rate.** A game that cannot reach 60 fps steadily often looks better at a steady 30: set `"render_fps": 30` in `blit-project.json`, or call `blit::set_render_rate(30)`. The simulation stays at 100 updates per second. Turn on motion interpolation to keep movement smooth; see [Frame pacing](frame-pacing.md).
-10. **Reprojection.** For a camera that moves through a mostly static world, [3D reprojection](3d-reprojection.md) shows warped frames between rendered ones. It needs a [guard band](resolution.md#guard-band), which is extra pixels rendered on every frame: **+11.3%** renderer process CPU at 16 columns, **+21.3%** at 32, on a 1,480-triangle scene at 1 GHz. It still won its measurements there, but budget for the band rather than treating reprojection as free.
+9. **What is drawn - budget the sprite layer.** Billboards are the most expensive object per object: **363-690 us each** at 1 GHz on a 1,500-triangle level, and 64 of them measured **+289.4%** renderer process CPU (**+298.7%** wall). Cost is coverage, not count: the same sprites at a quarter the area are **+77.3%**, at 4x the area **+1088.6%**. A sprite hidden behind geometry still pays in full - `visible=false` is the only off switch (hiding all 64: **-74.2%**). Facing mode and `lit` are free; `Alpha` over `Cutout` is ~6%. See [Sprites and world UI](#sprites-and-world-ui).
+10. **Render rate.** A game that cannot reach 60 fps steadily often looks better at a steady 30: set `"render_fps": 30` in `blit-project.json`, or call `blit::set_render_rate(30)`. The simulation stays at 100 updates per second. Turn on motion interpolation to keep movement smooth; see [Frame pacing](frame-pacing.md).
+11. **Reprojection.** For a camera that moves through a mostly static world, [3D reprojection](3d-reprojection.md) shows warped frames between rendered ones. It needs a [guard band](resolution.md#guard-band), which is extra pixels rendered on every frame: **+11.3%** renderer process CPU at 16 columns, **+21.3%** at 32, on a 1,480-triangle scene at 1 GHz. It still won its measurements there, but budget for the band rather than treating reprojection as free.
 
 Taken together on the same 1,480 triangles, back-face culling + `Flat` + `Affine` is **-65.7%** renderer process CPU against the shipped double-sided Gouraud perspective defaults, and adding 160x120 takes it to **-75.9%**. Shadows sit on a different axis: that same disciplined scene costs **+72.6%** more when every instance casts. None of this needs a code change: all of it is project or component settings.
 
@@ -97,6 +98,36 @@ Writing the test is still the right thing to do for a large level: it is how you
 [[sdk::to_camera3d_value]] turns the scene camera's `Transform3D` and `Camera3D` into the `Camera3DValue` the frustum needs. A chunk that casts a shadow into the view must stay visible even when the chunk itself is outside it; widen its box along the light direction.
 
 Culling is the largest lever left after the shading ones, and it is close to linear in the draws you remove - for geometry the renderer is drawing. Measured on a Miyoo Mini Plus at 1 GHz: hiding half the chunks of a 512-chunk level is **-49.6%** renderer process CPU (**-49.8%** wall); on a 185-instance imported model, drawing 37 of 185 is **-64.2%** / **-57.6%**. Price one saved draw at **21 to 48 microseconds** at 1 GHz. That is why splitting a level into chunks pays even though adding a submission that draws the *same* pixels costs only about 3.4 microseconds - the saving comes from the pixels a hidden chunk stops drawing, not from the bookkeeping. So split by what can be culled, not only by material: a level merged into a single mesh cannot be culled in parts at all. A heavily culled scene still keeps a floor - about 39% of the frame at one-eighth coverage is geometry setup, band preparation and clearing, which do not scale down. `tools/three-d-checks/miyoo-omitted-draws.json` holds the ladder.
+
+## Sprites and world UI
+
+Billboards are priced now (`tools/three-d-checks/miyoo-billboards.json`), and they change how the
+sprite page's advice should be read. On a 1,500-triangle level at 1 GHz, with sprites about two
+metres square at 320x240:
+
+| Sprites | Renderer process CPU |
+| ---: | ---: |
+| 0 | 11,047.8 us |
+| 8 | **+50.0%** |
+| 16 | **+98.3%** |
+| 32 | **+180.9%** |
+| 64 | **+289.4%** |
+| 128 | **+420.8%** |
+
+- **A sprite is the most expensive object per object: 363-690 us each**, 8-20 times the 21-48 us of
+  an omitted mesh draw, because the cost is the pixels a quad covers, not the bookkeeping. That also
+  prices the 64-billboard renderer limit: at this coverage 64 sprites already quadruple the frame,
+  so raising it is a frame-time decision.
+- **Coverage, not count, is the dial.** The same 64 sprites at a quarter the area costs **+77.3%**;
+  at four times the area it is **+1088.6%**. A full-screen `Ui3D` panel is the expensive case.
+- **`visible=false` is the only off switch.** A hidden sprite is nearly free: hiding half of 64 is
+  **-45.5%** CPU, hiding all of them **-74.2%**. Unlike meshes, sprites are never rejected by nearer
+  geometry - behind a wall that hides them completely, 64 sprites still cost **+387.2%**, while
+  marking them invisible costs nothing. Depth-test does not save you the work.
+- **The look-you-want choices are free.** `Camera` facing vs `AxialY` is +0.5% and `Fixed` is
+  -1.3% (inside measurement noise); `lit` is +0.1%. Pick them for behaviour. `Alpha` over `Cutout`
+  costs about **+6.1%**, so prefer `Cutout` where hard edges are acceptable, but the frame-time
+  reason to do so is small; the sorting behaviour is the real reason.
 
 ## T113 class devices
 

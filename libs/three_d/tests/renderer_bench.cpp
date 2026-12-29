@@ -1,4 +1,7 @@
 #include "three_d.hpp"
+// Billboard poses are Affine3D, which three_d.hpp only forward declares; the helper that
+// builds one from a Transform3DValue lives with the type. Public header, same library.
+#include "affine_3d.hpp"
 #include "graphics/surface.hpp"
 #if BLIT3D_BENCH_MESH
 // Optional real-asset fixture (--mesh). ProjectAssets is public SDK C++17: the
@@ -139,6 +142,23 @@ struct Arguments {
     // camera and the level, so the level is inside the frustum and invisible. Pair it with --draw: the rows
     // render the same picture, and the difference is what hidden-but-submitted geometry costs.
     unsigned occluder_z = 0;
+    // Billboards are the sprite/UI layer every 3D guide page describes, and they have never been
+    // measured: no number for how much one costs, whether the facing mode matters, or what Alpha
+    // costs over Cutout. --billboards places N textured quads on the procedural grid, and the
+    // remaining flags pick the axes the guide tells authors to choose between. They are passed
+    // through the explicit render_scene() list, which is what GameScene3D does.
+    unsigned billboards = 0;
+    // Billboard facing mode: 0 Fixed, 1 AxialY (the shipped default), 2 Camera.
+    unsigned billboard_mode = 1;
+    // Billboard blend: 0 Cutout (the shipped default), 1 Alpha.
+    unsigned billboard_blend = 0;
+    bool billboard_lit = false;
+    // How many of the placed billboards stay in the list but are marked invisible. The renderer
+    // rejects an invisible billboard before it computes any corners, so this measures the price of
+    // a listed, hidden sprite - the sprite-side answer to --occluder's hidden geometry.
+    unsigned billboard_hidden = 0;
+    // World-unit side of each billboard quad, so screen coverage is controllable.
+    unsigned billboard_size = 2;
     const char* capture_prefix = nullptr;
     // Imported-model fixture: a project root plus a project-relative .mesh.json name,
     // i.e. exactly what ProjectAssets::mesh3d() takes. --cubes then counts placed
@@ -154,6 +174,9 @@ struct Arguments {
                          "[--capacity live..4096] [--render-list] [--draw 1..instances] "
                          "[--animate-texture] [--depth-capture] [--shift-z -2000..2000] "
                          "[--shift-from 0..instances] [--occluder 4..8] "
+                         "[--billboards 1..512] [--billboard-mode fixed|axial|camera] "
+                         "[--billboard-blend cutout|alpha] [--billboard-lit] "
+                         "[--billboard-hidden 0..billboards] [--billboard-size 1..8] "
                          "[--capture-prefix PATH]\n"
                          "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
     std::exit(2);
@@ -255,6 +278,30 @@ Arguments arguments(int argc, char** argv) {
             // the verified full-coverage window 4..8 is accepted: a partial plate would
             // price an uncontrolled mix of visible and hidden geometry.
             if (result.occluder_z < 4 || result.occluder_z > 8) usage();
+        } else if (!std::strcmp(argv[i], "--billboards")) {
+            if (++i == argc) usage();
+            result.billboards = number(argv[i]);
+            if (result.billboards < 1 || result.billboards > 512) usage();
+        } else if (!std::strcmp(argv[i], "--billboard-mode")) {
+            if (++i == argc) usage();
+            if (!std::strcmp(argv[i], "fixed")) result.billboard_mode = 0;
+            else if (!std::strcmp(argv[i], "axial")) result.billboard_mode = 1;
+            else if (!std::strcmp(argv[i], "camera")) result.billboard_mode = 2;
+            else usage();
+        } else if (!std::strcmp(argv[i], "--billboard-blend")) {
+            if (++i == argc) usage();
+            if (!std::strcmp(argv[i], "cutout")) result.billboard_blend = 0;
+            else if (!std::strcmp(argv[i], "alpha")) result.billboard_blend = 1;
+            else usage();
+        } else if (!std::strcmp(argv[i], "--billboard-lit")) {
+            result.billboard_lit = true;
+        } else if (!std::strcmp(argv[i], "--billboard-hidden")) {
+            if (++i == argc) usage();
+            result.billboard_hidden = number(argv[i]);
+        } else if (!std::strcmp(argv[i], "--billboard-size")) {
+            if (++i == argc) usage();
+            result.billboard_size = number(argv[i]);
+            if (result.billboard_size < 1 || result.billboard_size > 8) usage();
         } else if (!std::strcmp(argv[i], "--capture-prefix")) {
             if (++i == argc || !*argv[i] || argv[i][0] == '-') usage();
             result.capture_prefix = argv[i];
@@ -314,6 +361,18 @@ Arguments arguments(int argc, char** argv) {
     // A shift answers where the frustum boundary falls; an occluder answers what happens
     // inside it. Together they would make a row that cannot be attributed to either.
     if (result.occluder_z && result.shift_z)
+        usage();
+    if (result.billboards && result.billboard_hidden > result.billboards)
+        usage();
+    // A billboard modifier with no billboards draws nothing either way, so accepting it would
+    // let a row look like a sprite measurement without being one.
+    if (!result.billboards && (result.billboard_hidden || result.billboard_lit ||
+                               result.billboard_mode != 1 || result.billboard_blend != 0 ||
+                               result.billboard_size != 2))
+        usage();
+    // The billboard grid is laid out against the procedural cube cells, and a loaded model's
+    // copies carry their own scale and centring, so the two fixtures cannot share a run.
+    if (result.billboards && (result.mesh_root || result.mesh_name))
         usage();
     return result;
 }
@@ -538,7 +597,7 @@ int main(int argc, char** argv) {
     config.max_meshes = uint16_t(primitives > level_submissions ? primitives : level_submissions);
     config.max_textures = uint16_t(primitives);
     config.max_instances = uint16_t(args.capacity ? args.capacity : live);
-    config.max_billboards = 1;
+    config.max_billboards = uint16_t(args.billboards > 1 ? args.billboards : 1);
     config.resource_budget_bytes = 4 * 1024 * 1024;
     config.clear_color = {16,25,45};
     sdk::Error3D error = sdk::Error3D::None;
@@ -549,6 +608,7 @@ int main(int argc, char** argv) {
     // that actually reached the renderer.
     std::vector<sdk::Instance3D> placed_instances;
     std::vector<unsigned> instance_triangles;
+    std::vector<sdk::Billboard3D> placed_billboards;
     // Textures --animate-texture re-uploads before each timed frame, with the source
     // pixels update_texture reads from. Distinct GPU handles only: a scene re-uploads the
     // texture whose pixels changed, not one entry per primitive that samples it.
@@ -661,6 +721,34 @@ int main(int argc, char** argv) {
         require(bool(texture), error);
         updatable_textures.push_back({texture, checker.data(), uint16_t(args.texture_size),
                                       uint16_t(args.texture_size)});
+        // Billboards on the same grid cells as the cubes, one per cell in cube order, so a
+        // ladder over --billboards changes only how many sprites are submitted, at fixed world
+        // positions and fixed coverage. pivot_y 0 stands each quad on its cell floor.
+        for (unsigned index = 0; index < args.billboards; ++index) {
+            const auto billboard = renderer->create_billboard(texture, error);
+            require(bool(billboard), error);
+            const int side = grid_side(args.cubes);
+            const float x = (int(index % side) - (side - 1) * .5f) * 1.6f;
+            const float y = (int(index / side % side) - (side - 1) * .5f) * 1.6f;
+            const float z = 9 + int(index / (side * side)) * 2.0f;
+            sdk::Transform3DValue pose;
+            pose.position = {x, y - .5f * float(args.billboard_size), z};
+            sdk::Billboard3DValue value;
+            value.width = float(args.billboard_size);
+            value.height = float(args.billboard_size);
+            value.pivot_y = 0.0f;
+            value.color = {255, 255, 255};
+            value.mode = sdk::BillboardMode3D(args.billboard_mode);
+            value.blend = sdk::BillboardBlend3D(args.billboard_blend);
+            value.lit = args.billboard_lit;
+            value.filter = options.filter;
+            // Invisible billboards stay in the list handed to the renderer, which is what a
+            // scene does with a hidden sprite: the slot is still walked and the value still
+            // validated, only the corner work and the pixels are skipped.
+            value.visible = index >= args.billboard_hidden;
+            require(renderer->set_billboard(billboard, sdk::affine3d(pose), value, error), error);
+            placed_billboards.push_back(billboard);
+        }
         // One mesh holding every cube (the default, and every earlier measurement), or the
         // same cubes cut into args.meshes meshes with one instance each. Cube positions are
         // baked into the vertices, so the instance transform stays identity and the cubes
@@ -788,9 +876,14 @@ int main(int argc, char** argv) {
     if (args.depth_capture)
         require(renderer->set_depth_capture(true, error), error);
     const size_t depth_bytes = args.depth_capture ? size_t(width) * height * 2u : 0u;
+    // Billboards reach the renderer only through the explicit list entry point, so a run that
+    // places any uses the list form rather than silently drawing none. This is what
+    // GameScene3D calls.
+    const bool list_form = args.render_list || args.billboards > 0;
     const auto draw = [&](blit::Surface& target) {
-        return args.render_list
-            ? renderer->render_scene(target, placed_instances.data(), drawn_instances, nullptr, 0, error)
+        return list_form
+            ? renderer->render_scene(target, placed_instances.data(), drawn_instances,
+                                     placed_billboards.data(), placed_billboards.size(), error)
             : renderer->render(target, error);
     };
     for (unsigned i = 0; i < warmups; ++i) {
@@ -854,6 +947,8 @@ int main(int argc, char** argv) {
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
                 " lighting=%s mapping=%s double_sided=%u filter=%s textured=%u vertex_colors=%u"
                 " lights=%u light=%s shadows=%u render_call=%s depth_capture=%u depth_copy_bytes=%u"
+                " billboards=%u billboard_mode=%s billboard_blend=%s billboard_lit=%u"
+                " billboard_hidden=%u billboard_size=%u billboard_triangles=%u"
                 " shift_z=%d shift_from=%u shifted_instances=%u occluder_z=%u"
                 " texture_uploads=%u texture_upload_bytes=%u"
                 " compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s fp_contract=%s process_cpu_clock=%s",
@@ -866,8 +961,14 @@ int main(int argc, char** argv) {
                 args.pixel_art ? "PixelArt" : "Nearest",
                 unsigned(args.textured), unsigned(colors_in), args.lights,
                 args.sun ? "downward" : "forward", unsigned(args.shadows),
-                args.render_list ? "render_scene" : "render",
-                args.depth_capture ? 1u : 0u, unsigned(depth_bytes), args.shift_z,
+                list_form ? "render_scene" : "render",
+                args.depth_capture ? 1u : 0u, unsigned(depth_bytes),
+                args.billboards,
+                args.billboard_mode == 0 ? "Fixed" : args.billboard_mode == 1 ? "AxialY" : "Camera",
+                args.billboard_blend == 0 ? "Cutout" : "Alpha",
+                unsigned(args.billboard_lit), args.billboard_hidden, args.billboard_size,
+                2u * (args.billboards - args.billboard_hidden),
+                args.shift_z,
                 args.shift_from, unsigned(args.shift_z ? (meshes > args.shift_from ? meshes - args.shift_from : 0u) : 0u),
                 args.occluder_z,
                 args.animate_texture ? unsigned(updatable_textures.size()) : 0u,

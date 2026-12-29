@@ -92,6 +92,14 @@ void animate_hero(sdk::GameScene &game, float velocity_x, bool moving) {
 }
 ```
 
+### What they cost
+
+A billboard is the most expensive object per object in the renderer: on a 1,500-triangle scene at 1 GHz, each sprite costs **363-690 microseconds**, and 64 of them measured **+289.4%** renderer process CPU. The cost is the pixels the quad covers, not the number of them: the same 64 sprites at a quarter the area are **+77.3%**, and at four times the area **+1088.6%**. Three consequences for how the options above should be read:
+
+- **Facing mode and `lit` are free** (+0.5%, -1.3% and +0.1% - inside measurement noise). Choose `Fixed`, `AxialY` or `Camera` for behaviour, never for speed. `Alpha` over `Cutout` is about **+6%**, so the real reason to prefer `Cutout` is sorting, not frame time.
+- **Set `visible` to false on anything off screen.** A hidden sprite is nearly free (hiding all 64: **-74.2%**). A sprite that is simply behind something is not: depth-testing stops it being *seen* but it is still fully shaded, and 64 sprites hidden behind a wall still cost **+387.2%**.
+- **Keep world UI small.** A `Ui3D` panel that covers much of the screen is the four-times-area case; give panels the smallest area that still reads. The full ladder is in `tools/three-d-checks/miyoo-billboards.json`, and [3D performance and pitfalls](3d-performance.md#sprites-and-world-ui) has the same numbers with their scope.
+
 ### Limits
 
 - Billboards do not cast ground shadows. A small dark `Sprite3D` (a blob shadow) under a character is the usual substitute.

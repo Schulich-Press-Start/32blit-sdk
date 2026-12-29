@@ -163,6 +163,18 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # the procedural layout) and with --shift-z (which moves the level out of the frustum, making a row
 # impossible to attribute to either mechanism). Reported as occluder_z. The plate adds one mesh and
 # one instance to the run, so --meshes and --capacity accounting include it.
+# --billboards 1..512 places that many textured billboard quads on the procedural grid cells, one per
+# cell in cube order, each --billboard-size world units square standing on its cell floor (pivot_y 0).
+# Billboards reach the renderer only through render_scene(), so a run that places any uses the list
+# form even without --render-list, and config.max_billboards is sized to the run. The remaining flags
+# pick the axes the author guides offer: --billboard-mode fixed|axial|camera (AxialY default),
+# --billboard-blend cutout|alpha (Cutout default), --billboard-lit, and --billboard-hidden N, which
+# marks the first N invisible while leaving every billboard in the list - what a scene does with a
+# hidden sprite. Reported as billboards, billboard_mode, billboard_blend, billboard_lit,
+# billboard_hidden, billboard_size and billboard_triangles (2 per visible quad, so fill can be
+# attributed). Rejected with --mesh (the grid is laid out against the procedural cells), and every
+# billboard modifier is rejected without --billboards, so no row can look like a sprite measurement
+# without being one; --billboard-hidden above --billboards exits with the usage error.
 # --capacity live..4096 raises Config3D::max_instances above what the run places, at
 # identical geometry and identical pixels, to price render()'s walk over unused instance
 # slots. Values below the live instance count are rejected with an explicit message rather
