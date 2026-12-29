@@ -143,6 +143,14 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # as depth_capture and depth_copy_bytes (render width x height x 2 per render). It cannot change
 # the image - the copy reads the z-buffer after each band is drawn - so capture rows share their
 # fixture's reference checksums, which is the check that the flag did not perturb the pipeline.
+# --shift-z -2000..2000 translates procedural instances along the view axis, and --shift-from
+# picks the first instance to translate, so a chosen number of chunks can sit beyond the far
+# plane while the rest stay in view. It prices the renderer's own view rejection: nothing is
+# destroyed and nothing leaves the list, so submitted_triangles and drawn stay fixed across the
+# ladder and only automatic rejection can save anything. Reported as shift_z, shift_from and
+# shifted_instances. Rejected with --mesh, because the imported fixture places its copies
+# through per-copy scale and centring transforms that a whole-level shift would fight. Rows are
+# not comparable across fixtures, and each one changes the image - the level moved.
 # --capacity live..4096 raises Config3D::max_instances above what the run places, at
 # identical geometry and identical pixels, to price render()'s walk over unused instance
 # slots. Values below the live instance count are rejected with an explicit message rather

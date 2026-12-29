@@ -118,6 +118,20 @@ struct Arguments {
     // copies every band's depth (2 bytes per pixel)". That per-render charge is what every
     // reprojection mode pays before its own warp, and it had never been measured.
     bool depth_capture = false;
+    // The performance guide tells authors "the renderer skips triangles outside the view, but
+    // every visible mesh still costs scene work and setup each frame". The second half is what
+    // --draw measures; the first half has never been measured, and it decides whether an
+    // off-screen chunk costs pixels or only bookkeeping. --shift-z moves the whole procedural
+    // level along the camera's view axis by an instance transform, so the same 6,144 triangles
+    // can be placed in front of the camera, beyond the far plane, or behind it. Nothing is
+    // removed: the instances still exist and are still submitted, so only the renderer's own
+    // culling can save anything.
+    int shift_z = 0;
+    // Which instance the shift starts applying to. Half the chunks beyond the far plane and
+    // half in front of the camera is what an authored level actually looks like from inside
+    // it, and it is the only way to price a chunk that is submitted but automatically
+    // rejected against one a scene left out of the list entirely (--draw).
+    unsigned shift_from = 0;
     const char* capture_prefix = nullptr;
     // Imported-model fixture: a project root plus a project-relative .mesh.json name,
     // i.e. exactly what ProjectAssets::mesh3d() takes. --cubes then counts placed
@@ -131,7 +145,8 @@ struct Arguments {
                          "[--single-sided] [--pixel-art] [--affine] [--sun] [--shadows] "
                          "[--texture-size 8..256 power of two] [--meshes 1..cubes] "
                          "[--capacity live..4096] [--render-list] [--draw 1..instances] "
-                         "[--animate-texture] [--depth-capture] "
+                         "[--animate-texture] [--depth-capture] [--shift-z -2000..2000] "
+                         "[--shift-from 0..instances] "
                          "[--capture-prefix PATH]\n"
                          "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
     std::exit(2);
@@ -210,6 +225,20 @@ Arguments arguments(int argc, char** argv) {
             result.animate_texture = true;
         } else if (!std::strcmp(argv[i], "--depth-capture")) {
             result.depth_capture = true;
+        } else if (!std::strcmp(argv[i], "--shift-z")) {
+            if (++i == argc) usage();
+            // signed: the two directions are different code paths (beyond the far plane and
+            // behind the camera), so both must be reachable.
+            const char* text = argv[i];
+            bool negative = *text == '-';
+            if (negative || *text == '+') ++text;
+            result.shift_z = int(number(text));
+            if (negative)
+                result.shift_z = -result.shift_z;
+            if (result.shift_z < -2000 || result.shift_z > 2000) usage();
+        } else if (!std::strcmp(argv[i], "--shift-from")) {
+            if (++i == argc) usage();
+            result.shift_from = number(argv[i]);
         } else if (!std::strcmp(argv[i], "--capture-prefix")) {
             if (++i == argc || !*argv[i] || argv[i][0] == '-') usage();
             result.capture_prefix = argv[i];
@@ -253,6 +282,14 @@ Arguments arguments(int argc, char** argv) {
         result.render_list = true;
     // No texture attached means nothing to upload.
     if (result.animate_texture && !result.textured)
+        usage();
+    // The imported fixture places its copies through transforms that already carry
+    // per-copy scale and centring, so a whole-level shift would fight that placement.
+    if (result.shift_z && (result.mesh_root || result.mesh_name))
+        usage();
+    // --shift-from only selects where the shift starts, so without a shift it changes
+    // nothing; accepting it would let a run look like a culling row and not be one.
+    if (result.shift_from && !result.shift_z)
         usage();
     return result;
 }
@@ -615,6 +652,14 @@ int main(int argc, char** argv) {
             const bool options_set = renderer->set_render_options(instance, options, error);
             require(options_set, error);
             require(renderer->set_cast_shadows(instance, args.shadows, error), error);
+            // The level is one mesh per group, positions baked in the vertices, so a single
+            // translation per instance moves the whole level and leaves the triangles,
+            // quantisation and submission count untouched.
+            if (args.shift_z && group >= args.shift_from) {
+                sdk::Transform3DValue shifted;
+                shifted.position = {0, 0, float(args.shift_z)};
+                require(renderer->set_transform(instance, shifted, error), error);
+            }
         }
     }
     // The default {0,0,1} light is what every earlier measurement used, so leaving it
@@ -760,6 +805,7 @@ int main(int argc, char** argv) {
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
                 " lighting=%s mapping=%s double_sided=%u filter=%s textured=%u vertex_colors=%u"
                 " lights=%u light=%s shadows=%u render_call=%s depth_capture=%u depth_copy_bytes=%u"
+                " shift_z=%d shift_from=%u shifted_instances=%u"
                 " texture_uploads=%u texture_upload_bytes=%u"
                 " compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s fp_contract=%s process_cpu_clock=%s",
                 args.cubes, triangles, meshes, instances, drawn, unsigned(config.max_instances),
@@ -772,7 +818,8 @@ int main(int argc, char** argv) {
                 unsigned(args.textured), unsigned(colors_in), args.lights,
                 args.sun ? "downward" : "forward", unsigned(args.shadows),
                 args.render_list ? "render_scene" : "render",
-                args.depth_capture ? 1u : 0u, unsigned(depth_bytes),
+                args.depth_capture ? 1u : 0u, unsigned(depth_bytes), args.shift_z,
+                args.shift_from, unsigned(args.shift_z ? (meshes > args.shift_from ? meshes - args.shift_from : 0u) : 0u),
                 args.animate_texture ? unsigned(updatable_textures.size()) : 0u,
                 args.animate_texture ? unsigned(upload_bytes) : 0u,
                 BLIT3D_BENCH_COMPILER_ID, BLIT3D_BENCH_COMPILER_VERSION, BLIT3D_BENCH_BUILD_CONFIG,

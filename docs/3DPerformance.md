@@ -1297,8 +1297,8 @@ which re-derives each stored percentage from its own samples and rejects compari
 recorded options do not select exactly one row. That is a hard requirement now: a pair must
 carry `base_config` and `compared_config` naming every option axis, because a checksum can
 legitimately be shared by two configurations that were proved pixel-identical and can then
-no longer say which row a comparison meant. All 118 comparisons across the eleven
-sample-schema records (144 samples) are anchored that way; the twelve older records use a
+no longer say which row a comparison meant. All 124 comparisons across the twelve
+sample-schema records (151 samples) are anchored that way; the twelve older records use a
 different schema and the auditor reports them as skipped rather than silently passing them.
 The axis list the auditor resolves pairs against now includes `texture`, `meshes`,
 `instances`, `instance_capacity`, `render_call`, `drawn`, `texture_uploads` and
@@ -1412,6 +1412,57 @@ Samples, derived pairs and commands are in
 Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
 frame time, not T113-S3 evidence.
 
+### What the renderer's own view culling already saves at one gigahertz
+
+The guide's culling advice says "the renderer skips triangles outside the view, but every
+visible mesh still costs scene work and setup each frame". The second half is what `--draw`
+measures below. The first half had never been measured, and it decides how much of that
+saving a scene gets for free. `--shift-z` translates instances along the view axis and
+`--shift-from` picks the first one, so a chosen number of chunks sit beyond the far plane
+while the rest stay in view — nothing is destroyed and nothing leaves the list
+(`submitted_triangles` stays 6,144, `drawn` stays 512), so only the renderer's own
+rejection can save anything. Device medians, Miyoo Mini Plus, observed 1 GHz, 320x240,
+four bands, two lanes, single-sided and Flat, moving camera, 512-instance level, ten
+passes of sixteen frames:
+
+| Level state | Process CPU us | vs all on screen | Wall us | vs all on screen |
+| --- | ---: | ---: | ---: | ---: |
+| all 512 chunks in view | 33,427.3 | — | 17,845.7 | — |
+| 32 chunks out, 480 in view | 32,252.1 | −3.5% | 17,466.6 | −2.1% |
+| 128 chunks out, 384 in view | 28,866.6 | −13.6% | 15,482.7 | −13.2% |
+| 256 chunks out, 256 in view | 23,504.8 | −29.7% | 12,621.6 | −29.3% |
+| 512 chunks out, none in view | 816.7 | **−97.6%** | 609.8 | **−96.6%** |
+| whole level 8 units closer (still partly on screen) | 21,344.8 | −36.1% | 11,934.7 | −33.1% |
+| whole level 40 units out (past `far_plane` 40) | 691.4 | −97.9% | 676.6 | −96.2% |
+
+- **The renderer reclaims almost all of an off-screen draw: a submitted-and-rejected chunk
+  costs about 1.6 us** (512 live, listed, rejected instances cost 816.7 us total), against
+  36.7 to 48.3 us for a chunk whose pixels are drawn ("What omitting a draw is worth"
+  below).
+- **So hand-written frustum culling of off-screen chunks is worth about 0.3%, not 30%.**
+  With half the level off-screen the renderer already gets −29.7% CPU; an author removing
+  those instances from the list as well gets −30.0%. The remaining margin is the
+  bookkeeping.
+- **Both mechanisms do the same work, and the pixels prove it.** Half off-screen renders
+  `ea6efa208f51521c` — byte-identical to the `--draw 256` row of the culling record — and
+  costs 23,504.8 us against 23,516.2 us, within 0.1%. 128 chunks out renders
+  `e313953a236be780`, identical to `--draw 384`, at 28,866.6 us against 28,886.9 us.
+- **Rejection is by the frustum, not by a tunable distance.** The level 8 units closer is
+  still partly on screen and costs 21,344.8 us; 40 units out is past `far_plane = 40` and
+  costs 691.4 us. Distance beyond that is free: 40 and 200 units out render the same
+  background checksum `6659d29496566325`.
+- **Read the culling ladder correctly: the 36 to 48 us per draw is for geometry the renderer
+  is currently drawing.** It is real for hiding chunks that are on screen but not needed —
+  behind a wall, in the next room, an interior courtyard — which the renderer cannot
+  decline. It is not available for chunks already outside the frustum. This fixture has no
+  occluders, so the on-screen-but-hidden case cannot be measured here; that is a scope
+  limit, not a measured zero.
+
+Samples, derived pairs and commands are in
+[miyoo-offscreen-culling.json](../tools/three-d-checks/miyoo-offscreen-culling.json).
+Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
+frame time, not T113-S3 evidence.
+
 ### What omitting a draw is worth at one gigahertz
 
 The performance guide's seventh lever — set `visible` to false on meshes that are off
@@ -1445,9 +1496,12 @@ a prefix can end part-way through a copy:
 | 74 | 594 | 3,898.3 | −41.3% | 2,158.6 |
 | 37 | 300 | 2,373.0 | −64.2% | 1,502.5 |
 
-- **Culling is close to linear in draws omitted, and it is the largest lever left.** On the
-  512-instance level, halving the draws is −49.6% process CPU (−49.8% wall); on the
-  imported model, drawing 37 of 185 instances is −64.2% (−57.6% wall).
+- **Culling is close to linear in draws omitted, for geometry the renderer is drawing.** On
+  the 512-instance level, halving the draws is −49.6% process CPU (−49.8% wall); on the
+  imported model, drawing 37 of 185 instances is −64.2% (−57.6% wall). The section above
+  bounds what that means: the renderer already declines geometry outside the view at about
+  1.6 us a chunk, so this saving is available for on-screen-but-unneeded geometry, not for
+  chunks the camera cannot see.
 - **Price a saved draw at 21 to 48 microseconds.** The saving per omitted draw is 36.7 to
   48.3 us on the cube level and 21.5 to 28.8 us on the model, rising as more is culled
   because the first omissions are the deepest, largest-on-screen layers.
