@@ -175,6 +175,19 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # attributed). Rejected with --mesh (the grid is laid out against the procedural cells), and every
 # billboard modifier is rejected without --billboards, so no row can look like a sprite measurement
 # without being one; --billboard-hidden above --billboards exits with the usage error.
+# --ropes 1..512 places that many instances of the shipped rope geometry - the hexagonal prism
+# libs/game_scene/scene_3d.cpp:648-684 builds (12 side vertices, two 6-fan caps, 24 triangles), rebuilt
+# vertex for vertex - on the procedural grid cells in cube order, 0.6 towards the camera so a segment
+# hangs in front of its cube. One GPU mesh serves every segment, mirroring the runtime sharing one mesh
+# across a rope's segments (scene_3d.cpp:1243-1252). Segment shape is the shipped default rope's: 0.125
+# long (Rope3D spans 2 units at segments=16) and --rope-radius/100 wide (Rope3D::radius defaults to .04,
+# so the default flag value is 4). The scene creates each segment instance, sets its material and
+# transform, and never calls set_render_options, so segments keep the renderer's default
+# MeshRenderOptions3D (Gouraud, perspective, double-sided) whatever the level is set to; --rope-single
+# culls back faces only and --rope-match applies the run's own options, which is what a fixed scene
+# would do (the two are mutually exclusive). Reported as ropes, rope_radius, rope_single, rope_match and
+# rope_triangles (24 per segment). Rejected with --mesh and with --draw (a prefix of a list where ropes
+# come first is not the far part of the level), and every rope modifier is rejected without --ropes.
 # --capacity live..4096 raises Config3D::max_instances above what the run places, at
 # identical geometry and identical pixels, to price render()'s walk over unused instance
 # slots. Values below the live instance count are rejected with an explicit message rather

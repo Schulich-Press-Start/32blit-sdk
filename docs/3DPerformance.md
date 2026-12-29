@@ -1297,13 +1297,15 @@ which re-derives each stored percentage from its own samples and rejects compari
 recorded options do not select exactly one row. That is a hard requirement now: a pair must
 carry `base_config` and `compared_config` naming every option axis, because a checksum can
 legitimately be shared by two configurations that were proved pixel-identical and can then
-no longer say which row a comparison meant. All 149 comparisons across the fourteen
-sample-schema records (179 samples) are anchored that way; the twelve older records use a
+no longer say which row a comparison meant. All 160 comparisons across the fifteen
+sample-schema records (192 samples) are anchored that way; the twelve older records use a
 different schema and the auditor reports them as skipped rather than silently passing them.
 The axis list the auditor resolves pairs against now includes `texture`, `meshes`,
 `instances`, `instance_capacity`, `render_call`, `drawn`, `texture_uploads`,
-`texture_upload_bytes`, `shift_z`, `shift_from`, `shifted_instances` and `occluder_z`, which
-is what caught six texture-size rows becoming ambiguous the moment the first of those records
+`texture_upload_bytes`, `shift_z`, `shift_from`, `shifted_instances`, `occluder_z`, `billboards`,
+`billboard_mode`, `billboard_blend`, `billboard_lit`, `billboard_hidden`, `billboard_size`,
+`billboard_triangles`, `ropes`, `rope_radius`, `rope_single`, `rope_match` and `rope_triangles`,
+which is what caught six texture-size rows becoming ambiguous the moment the first of those records
 landed. Samples in these
 records are unique by configuration rather than by checksum, because two configurations
 that are proved pixel-identical share one.
@@ -1464,6 +1466,59 @@ Samples, derived pairs and commands are in
 Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
 frame time, not T113-S3 evidence.
 
+### What rope segments cost at one gigahertz
+
+`3d-scenes.md:86` says every rope segment counts in `max_draws`, and nothing had priced one.
+`--ropes N` adds N instances of the shipped rope geometry - the hexagonal prism
+`libs/game_scene/scene_3d.cpp:648-684` builds (12 side vertices, two 6-fan caps, 24 triangles) - on
+the cube grid cells in cube order, at the shipped default rope's shape (0.125 long: `Rope3D` spans
+2 units with `segments=16`; radius 0.04, the default `Rope3D::radius`). One GPU mesh serves every
+segment, exactly as the runtime shares one mesh across a rope's segments. Device medians, Miyoo
+Mini Plus, observed 1 GHz, 320x240, four bands, two lanes, single-sided and Flat, moving camera, the
+1,500-triangle NDS-budget fixture, ten passes of sixteen frames. Base frame (no ropes): 11,135.5 us
+process CPU, 6,069.6 us wall.
+
+| Segments | Process CPU us | vs no ropes | Wall us | vs no ropes | us per segment |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 12,151.5 | **+9.1%** | 6,705.4 | +10.5% | 127.0 |
+| 16 | 13,224.1 | **+18.8%** | 7,233.0 | +19.2% | 130.5 |
+| 32 | 15,103.0 | **+35.6%** | 8,192.6 | +35.0% | 124.0 |
+| 64 | 18,422.5 | **+65.4%** | 9,853.3 | +62.3% | 113.9 |
+| 128 | 24,990.2 | **+124.4%** | 14,101.7 | +132.3% | 108.2 |
+| 256 | 37,956.1 | **+240.9%** | 22,170.7 | +265.3% | 104.8 |
+
+- **A segment costs 105-131 us, and the bill is per segment, not per rope.** At 4.4-5.4 us per
+  triangle a segment is *cheaper* than the level's own geometry (7.4 us/triangle); the cost is that
+  one `Rope3D` buys 16 to 63 submissions. One default rope adds 16 instances and **+18.8%** of a
+  disciplined 11 ms frame; eight default ropes are **+124%**, and they also eat instance slots, so
+  `Config3D::max_instances` default 64 cannot hold four of them. Fewer, longer segments: 4 segments
+  is 0.5 ms where 63 is 7 ms.
+- **Cost is setup, not coverage - the opposite of sprites.** Radius 0.01 (about one pixel across,
+  effectively invisible) changes nothing measurable (**−1.0%**, inside the row's own spread); radius
+  0.2, five times the default, adds only **+5.7%**. There is no coverage dial to turn.
+- **Occlusion reclaims nothing.** Behind the occluder plate, byte-identically invisible
+  (`af2a18c9f3a3fb25`, the plate-only checksum), 64 segments still cost **+91.6%** over the plate-only
+  frame - **113.8 us a segment, the same 113.9 us they cost in full view**. Inside the ladder: the
+  32, 64 and 128-segment rows render the **identical frame `d49be816ccb3a87d`** (the extra segments
+  hide behind the cubes) and the 128 row still costs **+65.5%** more than the 32 row. 96 invisible
+  segments at 103.0 us each bought no pixels.
+- **Back-face culling never reaches ropes, because the scene sets no render options on segments**
+  (`libs/game_scene/scene_3d.cpp:1243-1252` and `:1557-1577` set material and transform only). They
+  therefore keep the renderer's defaults - Gouraud, perspective mapping, double-sided - whatever the
+  project sets for its meshes. Setting the level's single-sided option on 64 segments is **−16.2%**
+  CPU (**−14.4%** wall); applying the level's whole option set (Flat as well) is **−28.9%**
+  (**−27.9%**). Neither is free of image consequence: 3 of 76,800 pixels differ for the single-sided
+  pair (a double-sided interior back face shows through the shipped cap fans' sub-pixel gaps), and
+  198 (0.26%) for the full match, where the prism stops being Gouraud-shaded against a Flat level.
+  The decision belongs to the engine, not to authors; the prices are now known.
+
+Samples, derived pairs and commands are in
+[miyoo-rope-segments.json](../tools/three-d-checks/miyoo-rope-segments.json). Rope physics - solver
+steps, `rope_node` reads and the scene's per-frame transform work, which reads two node positions
+per segment per frame (`scene_3d.cpp:1560-1562`) - is outside the fixture, so real rope cost is
+above these figures. Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not
+a game frame time, not T113-S3 evidence.
+
 ### What billboards cost at one gigahertz
 
 Three guide pages describe sprites and world UI and none of them had a number. `--billboards N`
@@ -1495,11 +1550,11 @@ ten passes of sixteen frames, every row through `render_scene()`. Base frame (no
 - **A hidden sprite is mostly free: `visible=false` on half of 64 is −45.5% CPU (−46.8% wall),
   and hiding all 64 is −74.2% (−74.9%).** Hidden billboards still sit in the list and their
   slots are still walked, which is why the all-hidden row does not return to the base.
-- **Sprites are never rejected by nearer geometry, so `visible` is the only off switch.**
-  Behind the occluder plate — same checksum, nothing of them visible — 64 sprites still cost
-  **+387.2%** CPU, and marking them invisible instead costs **−0.4%**. For meshes, hidden
-  geometry stops shading and keeps only setup; for billboards, hidden geometry is fully shaded
-  (they draw after the meshes without depth writes).
+- **A sprite hidden behind something pays for everything except the final pixels, so `visible`
+  is the only off switch.** Sprites are depth-tested against meshes, so a wall does hide them -
+  but nothing rejects a sprite as an object: its corner math, frustum clipping and span setup all
+  run first. Behind the occluder plate - same checksum, nothing of them visible - 64 sprites still
+  cost **+387.2%** CPU, and marking them invisible instead costs **−0.4%**.
 - **Coverage is the dial.** The same 64 sprites at a quarter the area, fully behind the cubes and
   byte-identical to no sprites at all, still cost **+77.3%**; at 4x4 the frame is **+1088.6%**.
   A full-screen UI panel is that case.

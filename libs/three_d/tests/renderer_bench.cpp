@@ -159,6 +159,32 @@ struct Arguments {
     unsigned billboard_hidden = 0;
     // World-unit side of each billboard quad, so screen coverage is controllable.
     unsigned billboard_size = 2;
+    // 3d-scenes.md:86 counts every rope segment in max_draws, but no rope measurement exists.
+    // A Rope3D renders as one hexagonal-prism instance per segment (libs/game_scene/scene_3d.cpp
+    // :648-684 builds the mesh; :1557-1577 places it), and that path never calls
+    // set_render_options, so segments keep the double-sided default no matter what the project
+    // sets elsewhere - the guide's biggest lever (-40.0% on meshes) silently misses ropes.
+    // --ropes places that many segment instances of the shipped prism geometry in a straight
+    // row, which is what one rope of N segments looks like once it settles. Only the renderer
+    // side is priced: the physics solver, rope_node reads and the scene's per-frame transform
+    // work are not in this fixture.
+    unsigned ropes = 0;
+    // Segment radius in hundredths of a world unit; the shipped Rope3D default is .04, so the
+    // default here is 4. The ladder over radius separates setup cost from fill.
+    unsigned rope_radius = 4;
+    // Set the single-sided render options on rope segments, which the scene path never does. The
+    // prism is closed and convex, so back faces should never be visible and the pair should be a
+    // pure cost comparison - measured, it is not quite: on a one-cube frame with one segment at
+    // radius 0.5, 3 of 76,800 pixels show a shaded interior back face double-sided that single-sided
+    // replaces with the correct background. The shipped cap fans leave sub-pixel gaps at these
+    // sizes, so culling back faces is both cheaper and, there, more correct. The frame difference
+    // is reported with the cost rather than assumed away.
+    bool rope_single = false;
+    // Apply the run's full MeshRenderOptions3D to rope segments, which is what a fixed scene
+    // would do: a Flat, single-sided, PixelArt level would then draw its ropes Flat and
+    // single-sided too. Segments otherwise stay Gouraud with perspective mapping regardless of
+    // the project's shading, so this prices the whole omission rather than one field of it.
+    bool rope_match = false;
     const char* capture_prefix = nullptr;
     // Imported-model fixture: a project root plus a project-relative .mesh.json name,
     // i.e. exactly what ProjectAssets::mesh3d() takes. --cubes then counts placed
@@ -177,6 +203,7 @@ struct Arguments {
                          "[--billboards 1..512] [--billboard-mode fixed|axial|camera] "
                          "[--billboard-blend cutout|alpha] [--billboard-lit] "
                          "[--billboard-hidden 0..billboards] [--billboard-size 1..8] "
+                         "[--ropes 1..512] [--rope-radius 1..100] [--rope-single] [--rope-match] "
                          "[--capture-prefix PATH]\n"
                          "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
     std::exit(2);
@@ -302,6 +329,17 @@ Arguments arguments(int argc, char** argv) {
             if (++i == argc) usage();
             result.billboard_size = number(argv[i]);
             if (result.billboard_size < 1 || result.billboard_size > 8) usage();
+        } else if (!std::strcmp(argv[i], "--ropes")) {
+            if (++i == argc) usage();
+            result.ropes = number(argv[i]);
+            if (result.ropes < 1 || result.ropes > 512) usage();
+        } else if (!std::strcmp(argv[i], "--rope-radius")) {
+            if (++i == argc) usage();
+            result.rope_radius = number(argv[i]);
+        } else if (!std::strcmp(argv[i], "--rope-single")) {
+            result.rope_single = true;
+        } else if (!std::strcmp(argv[i], "--rope-match")) {
+            result.rope_match = true;
         } else if (!std::strcmp(argv[i], "--capture-prefix")) {
             if (++i == argc || !*argv[i] || argv[i][0] == '-') usage();
             result.capture_prefix = argv[i];
@@ -373,6 +411,17 @@ Arguments arguments(int argc, char** argv) {
     // The billboard grid is laid out against the procedural cube cells, and a loaded model's
     // copies carry their own scale and centring, so the two fixtures cannot share a run.
     if (result.billboards && (result.mesh_root || result.mesh_name))
+        usage();
+    if (result.ropes && (result.rope_radius < 1 || result.rope_radius > 100))
+        usage();
+    if (!result.ropes && (result.rope_radius != 4 || result.rope_single || result.rope_match))
+        usage();
+    // --rope-match sets the field --rope-single sets, so the two cannot be combined.
+    if (result.rope_single && result.rope_match)
+        usage();
+    // Ropes sit on the procedural grid like billboards; a loaded model's copies carry their
+    // own scale and centring, so the two fixtures cannot share a run.
+    if (result.ropes && (result.mesh_root || result.mesh_name))
         usage();
     return result;
 }
@@ -588,13 +637,17 @@ int main(int argc, char** argv) {
     const unsigned procedural_submissions = args.meshes;
     // --occluder adds one mesh and one instance of its own, so capacity has to cover it.
     const unsigned plate = args.occluder_z ? 1u : 0u;
-    const unsigned level_submissions = procedural_submissions + plate;
+    // --ropes adds one shared mesh plus one instance per segment, exactly as the scene runtime
+    // does (one GpuMesh per rope, one Instance3D per segment), so both budgets have to cover it.
+    const unsigned rope_mesh = args.ropes ? 1u : 0u;
+    const unsigned level_submissions = procedural_submissions + plate + args.ropes;
     const unsigned live = copies > level_submissions ? copies : level_submissions;
     // Capacity has to cover the live geometry; --capacity only ever adds empty slots.
     if (args.capacity && args.capacity < live)
         fail("--capacity must be at least the instances this run places");
     sdk::Config3D config;
-    config.max_meshes = uint16_t(primitives > level_submissions ? primitives : level_submissions);
+    config.max_meshes = uint16_t(primitives > level_submissions + rope_mesh
+        ? primitives : level_submissions + rope_mesh);
     config.max_textures = uint16_t(primitives);
     config.max_instances = uint16_t(args.capacity ? args.capacity : live);
     config.max_billboards = uint16_t(args.billboards > 1 ? args.billboards : 1);
@@ -749,6 +802,90 @@ int main(int argc, char** argv) {
             require(renderer->set_billboard(billboard, sdk::affine3d(pose), value, error), error);
             placed_billboards.push_back(billboard);
         }
+        // Rope segments: the shipped hexagonal prism from scene_3d.cpp:648-684 (12 side
+        // vertices plus two 6-fan caps, 24 triangles), one instance per segment, on the same
+        // grid cells as the cubes and billboards in cube order, offset 0.6 towards the camera
+        // so a segment hangs in front of its cube instead of inside it. A ladder over the
+        // segment count then changes nothing else. The scene builds one mesh per rope and
+        // shares it across the segments (scene_3d.cpp:1243-1252), so one GPU mesh serves the
+        // whole ladder. Segment length is the shipped default rope's: Rope3D spans 2 units
+        // with segments=16, so 0.125 long, and radius comes in hundredths of a world unit
+        // because Rope3D::radius defaults to .04. --rope-single applies the render options the
+        // scene path never applies to segments.
+        if (args.ropes) {
+            const unsigned rope_side = 12;
+            const unsigned rope_cap = 7;
+            sdk::Vertex3D rope_vertices[rope_side + 2 * rope_cap];
+            for (unsigned side = 0; side < 6; ++side) {
+                const float angle = 6.283185307179586f * float(side) / 6.0f;
+                const float x = std::cos(angle), z = std::sin(angle);
+                rope_vertices[side * 2] = {{x, 0, z}, {x, 0, z}, float(side) / 6.0f, 0.0f};
+                rope_vertices[side * 2 + 1] = {{x, 1, z}, {x, 0, z}, float(side) / 6.0f, 1.0f};
+            }
+            std::vector<uint32_t> rope_indices;
+            for (unsigned side = 0; side < 6; ++side) {
+                const unsigned next = (side + 1) % 6;
+                rope_indices.insert(rope_indices.end(),
+                    {side * 2, side * 2 + 1, next * 2, side * 2 + 1, next * 2 + 1, side * 2});
+            }
+            for (unsigned cap = 0; cap < 2; ++cap) {
+                const unsigned center = rope_side + cap * rope_cap;
+                const float height = cap ? 1.0f : 0.0f;
+                const float normal = cap ? 1.0f : -1.0f;
+                rope_vertices[center] = {{0, height, 0}, {0, normal, 0}, 0.5f, 0.5f};
+                for (unsigned side = 0; side < 6; ++side) {
+                    const float angle = 6.283185307179586f * float(side) / 6.0f;
+                    const float x = std::cos(angle), z = std::sin(angle);
+                    rope_vertices[center + 1 + side] = {{x, height, z}, {0, normal, 0},
+                        (x + 1.0f) * .5f, (z + 1.0f) * .5f};
+                }
+                for (unsigned side = 0; side < 6; ++side) {
+                    const unsigned a = center + 1 + side, b = center + 1 + (side + 1) % 6;
+                    if (cap) rope_indices.insert(rope_indices.end(), {center, b, a});
+                    else rope_indices.insert(rope_indices.end(), {center, a, b});
+                }
+            }
+            const auto rope_mesh = renderer->create_mesh(
+                {rope_vertices, rope_side + 2 * rope_cap, rope_indices.data(),
+                 unsigned(rope_indices.size()), nullptr}, error);
+            require(bool(rope_mesh), error);
+            // Deliberately NOT built from the run's options: the scene never calls
+            // set_render_options for rope segments, so a segment gets the renderer's default
+            // MeshRenderOptions3D (Gouraud, perspective, double-sided) no matter what the
+            // level is set to, and that is what is being priced. --rope-single changes only
+            // the one field a fixed scene could change, leaving every other axis identical.
+            sdk::MeshRenderOptions3D rope_options;
+            const float rope_length = .125f;
+            const float rope_radius = float(args.rope_radius) * .01f;
+            for (unsigned segment = 0; segment < args.ropes; ++segment) {
+                const auto instance = renderer->create_instance(rope_mesh, sdk::Texture3D{}, error);
+                require(bool(instance), error);
+                const int side = grid_side(args.cubes);
+                const float x = (int(segment % side) - (side - 1) * .5f) * 1.6f;
+                const float y = (int(segment / side % side) - (side - 1) * .5f) * 1.6f;
+                const float z = 9 + int(segment / (side * side)) * 2.0f - .6f;
+                // The scene's per-segment transform scales the unit prism by radius about the
+                // segment axis and moves it to the node position (scene_3d.cpp:1572-1575); the
+                // axis here is y, the same construction with the rope hanging rather than
+                // spanning, so radius is x/z scale and length is y scale.
+                sdk::Transform3DValue pose;
+                pose.position = {x, y, z};
+                pose.scale = {rope_radius, rope_length, rope_radius};
+                require(renderer->set_transform(instance, pose, error), error);
+                // Exactly the scene's per-segment work minus the physics read: instance,
+                // untextured material of the scene's rope colour, transform.
+                const sdk::Color3D rope_color{165, 115, 65};
+                require(renderer->set_material(instance, sdk::Texture3D{}, rope_color, error), error);
+                if (args.rope_single) {
+                    rope_options.double_sided = false;
+                    require(renderer->set_render_options(instance, rope_options, error), error);
+                } else if (args.rope_match) {
+                    require(renderer->set_render_options(instance, options, error), error);
+                }
+                placed_instances.push_back(instance);
+                instance_triangles.push_back(24u);
+            }
+        }
         // One mesh holding every cube (the default, and every earlier measurement), or the
         // same cubes cut into args.meshes meshes with one instance each. Cube positions are
         // baked into the vertices, so the instance transform stays identity and the cubes
@@ -856,6 +993,9 @@ int main(int argc, char** argv) {
     // fixture, so a prefix of the placement order is exactly "stop drawing the far part of
     // the level". With --meshes 1 the whole level is one instance and cannot be culled in
     // parts, which is why --draw is checked against what was actually placed.
+    if (args.draw && args.ropes)
+        fail("--draw and --ropes together are not measured: rope segments are placed before the "
+             "level's instances, so a prefix would not be the far part of the level");
     if (args.draw && args.draw > placed_instances.size())
         fail("--draw cannot exceed the instances this run places (raise --meshes to cull a "
              "procedural level in parts)");
@@ -949,6 +1089,7 @@ int main(int argc, char** argv) {
                 " lights=%u light=%s shadows=%u render_call=%s depth_capture=%u depth_copy_bytes=%u"
                 " billboards=%u billboard_mode=%s billboard_blend=%s billboard_lit=%u"
                 " billboard_hidden=%u billboard_size=%u billboard_triangles=%u"
+                " ropes=%u rope_radius=%u rope_single=%u rope_match=%u rope_triangles=%u"
                 " shift_z=%d shift_from=%u shifted_instances=%u occluder_z=%u"
                 " texture_uploads=%u texture_upload_bytes=%u"
                 " compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s fp_contract=%s process_cpu_clock=%s",
@@ -968,6 +1109,8 @@ int main(int argc, char** argv) {
                 args.billboard_blend == 0 ? "Cutout" : "Alpha",
                 unsigned(args.billboard_lit), args.billboard_hidden, args.billboard_size,
                 2u * (args.billboards - args.billboard_hidden),
+                args.ropes, args.rope_radius, unsigned(args.rope_single), unsigned(args.rope_match),
+                24u * args.ropes,
                 args.shift_z,
                 args.shift_from, unsigned(args.shift_z ? (meshes > args.shift_from ? meshes - args.shift_from : 0u) : 0u),
                 args.occluder_z,

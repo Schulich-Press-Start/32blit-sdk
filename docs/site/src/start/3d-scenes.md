@@ -83,7 +83,7 @@ void create_3d() {
 }
 ```
 
-`max_draws` counts every mesh primitive, rope segment and billboard the scene submits. A mesh with four materials is four draws. When a scene goes over a budget it fails to load with a message naming the budget.
+`max_draws` counts every mesh primitive, rope segment and billboard the scene submits. A mesh with four materials is four draws. When a scene goes over a budget it fails to load with a message naming the budget. A rope's worth of draws is the least obvious of these: `Rope3D` submits one instance per segment, so a rope at the default 16 segments costs 16 draws and about **130 microseconds** of rendering per segment at 1 GHz - more than a whole culled mesh draw is worth ([3D performance and pitfalls](3d-performance.md#rope-segments)).
 
 ## Coordinates and units
 
