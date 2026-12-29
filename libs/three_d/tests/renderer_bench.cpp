@@ -48,7 +48,7 @@ void require(bool result, sdk::Error3D error) {
 
 struct Arguments {
     unsigned cubes = 64, frames = 16, lights = 0;
-    bool moving_camera = false, textured = true, flat = false, vertex_colors = false;
+    bool moving_camera = false, textured = true, flat = false, unlit = false, vertex_colors = false;
     const char* capture_prefix = nullptr;
     // Imported-model fixture: a project root plus a project-relative .mesh.json name,
     // i.e. exactly what ProjectAssets::mesh3d() takes. --cubes then counts placed
@@ -58,7 +58,8 @@ struct Arguments {
 };
 [[noreturn]] void usage() {
     std::fprintf(stderr, "usage: blit_renderer_bench [--cubes 1|64|512] [--frames 1..120] [--lights 0..4] "
-                         "[--moving-camera] [--untextured] [--flat] [--vertex-colors] [--capture-prefix PATH]\n"
+                         "[--moving-camera] [--untextured] [--flat | --unlit] [--vertex-colors] "
+                         "[--capture-prefix PATH]\n"
                          "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
     std::exit(2);
 }
@@ -82,6 +83,10 @@ Arguments arguments(int argc, char** argv) {
             result.textured = false;
         } else if (!std::strcmp(argv[i], "--flat")) {
             result.flat = true;
+        } else if (!std::strcmp(argv[i], "--unlit")) {
+            // No shading at all: what a fully baked model (vertex colours carrying the
+            // lighting) would be drawn with, so it prices the baker's runtime win.
+            result.unlit = true;
         } else if (!std::strcmp(argv[i], "--vertex-colors")) {
             result.vertex_colors = true;
         } else if (!std::strcmp(argv[i], "--cubes")) {
@@ -109,7 +114,7 @@ Arguments arguments(int argc, char** argv) {
     }
     if ((result.cubes != 1 && result.cubes != 64 && result.cubes != 512) ||
         result.lights > 4 || !result.frames || result.frames > max_frames) usage();
-    if (bool(result.mesh_root) != bool(result.mesh_name)) usage();
+    if (bool(result.mesh_root) != bool(result.mesh_name) || (result.flat && result.unlit)) usage();
     return result;
 }
 
@@ -324,7 +329,8 @@ int main(int argc, char** argv) {
     auto renderer = sdk::Renderer3D::create(config, error);
     require(bool(renderer), error);
     sdk::MeshRenderOptions3D options;
-    options.lighting = args.flat ? sdk::LightingMode3D::Flat : sdk::LightingMode3D::Gouraud;
+    options.lighting = args.unlit ? sdk::LightingMode3D::Unlit
+                   : args.flat ? sdk::LightingMode3D::Flat : sdk::LightingMode3D::Gouraud;
     options.texture_mapping = sdk::TextureMapping3D::Perspective;
     options.double_sided = true;
     options.filter = sdk::TextureFilter3D::Nearest;
@@ -474,7 +480,8 @@ int main(int argc, char** argv) {
                 " lights=%u compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s fp_contract=%s process_cpu_clock=%s",
                 args.cubes, triangles, meshes, instances,
                 args.frames, warmups, unsigned(args.moving_camera), width, height,
-                BLIT3D_BENCH_BANDS, BLIT3D_BENCH_LANES, BLIT3D_BENCH_WORKER_CPU, args.flat ? "Flat" : "Gouraud",
+                BLIT3D_BENCH_BANDS, BLIT3D_BENCH_LANES, BLIT3D_BENCH_WORKER_CPU,
+                args.unlit ? "Unlit" : args.flat ? "Flat" : "Gouraud",
                 unsigned(args.textured), unsigned(colors_in), args.lights,
                 BLIT3D_BENCH_COMPILER_ID, BLIT3D_BENCH_COMPILER_VERSION, BLIT3D_BENCH_BUILD_CONFIG,
                 BLIT3D_BENCH_FP_CONTRACT, process_cpu_clock);

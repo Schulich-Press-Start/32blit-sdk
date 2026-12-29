@@ -45,7 +45,8 @@
   "fit": "model AABB centre to the cell origin, longest axis to 1.6 world units, so one copy occupies the footprint one cube does",
   "placement": "one instance per primitive per copy; one mesh per primitive shared by all copies",
   "secondary_mesh": "assets/mesh/floor.mesh.json (4 vertices, 1 primitive, UVs u 0..8 / v -7..1, exercises wrapping)",
-  "device_payload": "blit-project.json + 2 mesh descriptors + 4 material descriptors + 1 texture (7 files) streamed to /mnt/SDCARD/sps-test/workshop"
+  "device_payload": "blit-project.json + 2 mesh descriptors + 4 material descriptors + 1 texture (7 files) streamed to /mnt/SDCARD/sps-test/workshop",
+  "vertex_colour_limitation": "the shipped example meshes carry no \"colors\" array, so --vertex-colors is a no-op for --mesh; colour-stream cost is measured on the procedural fixture only"
  },
  "command_template": "blit_renderer_bench --mesh <project-root> assets/mesh/pavilion.mesh.json [--cubes 1|64|512] --frames <16|32|8> [--moving-camera] [--flat] [--untextured] [--lights 0|4] | blit_renderer_bench --cubes ... (procedural control)",
  "warmups": 4,
@@ -149,6 +150,20 @@
    "checksum": "6ece992bc3c3dff2"
   },
   {
+   "copies": 64,
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "lighting": "Unlit",
+   "lights": 0,
+   "moving_camera": true,
+   "textured": 1,
+   "vertex_colors": 0,
+   "submitted_triangles": 2560,
+   "passes": 5,
+   "wall_median_us": 7608.084,
+   "process_cpu_median_us": 13361.75,
+   "checksum": "2f8f5499c60a0228"
+  },
+  {
    "copies": 512,
    "fixture": "(procedural cubes)",
    "lighting": "Flat",
@@ -192,6 +207,34 @@
   },
   {
    "copies": 512,
+   "fixture": "(procedural cubes)",
+   "lighting": "Unlit",
+   "lights": 0,
+   "moving_camera": true,
+   "textured": 1,
+   "vertex_colors": 0,
+   "submitted_triangles": 6144,
+   "passes": 5,
+   "wall_median_us": 26535.751,
+   "process_cpu_median_us": 47118.749,
+   "checksum": "1082af79c023ca15"
+  },
+  {
+   "copies": 512,
+   "fixture": "(procedural cubes)",
+   "lighting": "Unlit",
+   "lights": 0,
+   "moving_camera": true,
+   "textured": 1,
+   "vertex_colors": 1,
+   "submitted_triangles": 6144,
+   "passes": 5,
+   "wall_median_us": 25430.166,
+   "process_cpu_median_us": 48025.584,
+   "checksum": "6d4c81087e20f580"
+  },
+  {
+   "copies": 512,
    "fixture": "assets/mesh/pavilion.mesh.json",
    "lighting": "Flat",
    "lights": 0,
@@ -231,6 +274,20 @@
    "wall_median_us": 106931.25,
    "process_cpu_median_us": 196006.919,
    "checksum": "6d515786e864ec7f"
+  },
+  {
+   "copies": 512,
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "lighting": "Unlit",
+   "lights": 0,
+   "moving_camera": true,
+   "textured": 1,
+   "vertex_colors": 0,
+   "submitted_triangles": 20480,
+   "passes": 5,
+   "wall_median_us": 47232.917,
+   "process_cpu_median_us": 86236.082,
+   "checksum": "089ed7db3a428f3a"
   }
  ],
  "derived": {
@@ -240,17 +297,53 @@
    "wall_percent_higher": 64.2,
    "process_cpu_percent_higher": 65.2
   },
+  "model_64_gouraud_over_unlit": {
+   "base": "2f8f5499c60a0228",
+   "compared": "848cb44397a369f7",
+   "wall_percent_higher": 85.3,
+   "process_cpu_percent_higher": 88.5
+  },
+  "model_64_flat_over_unlit": {
+   "base": "2f8f5499c60a0228",
+   "compared": "6dea8b01c3582909",
+   "wall_percent_higher": 12.9,
+   "process_cpu_percent_higher": 14.1
+  },
   "model_512_gouraud_over_flat": {
    "base": "99caf120f328b0e0",
    "compared": "4a7d7ef72a121eb0",
    "wall_percent_higher": 71.8,
    "process_cpu_percent_higher": 72.8
   },
+  "model_512_gouraud_over_unlit": {
+   "base": "089ed7db3a428f3a",
+   "compared": "4a7d7ef72a121eb0",
+   "wall_percent_higher": 100.3,
+   "process_cpu_percent_higher": 101.2
+  },
+  "model_512_flat_over_unlit": {
+   "base": "089ed7db3a428f3a",
+   "compared": "99caf120f328b0e0",
+   "wall_percent_higher": 16.6,
+   "process_cpu_percent_higher": 16.4
+  },
   "cubes_512_gouraud_over_flat": {
    "base": "ecfb4620db74197e",
    "compared": "624c3c07a9033f0a",
    "wall_percent_higher": 28.2,
    "process_cpu_percent_higher": 30.5
+  },
+  "cubes_512_gouraud_over_unlit": {
+   "base": "1082af79c023ca15",
+   "compared": "624c3c07a9033f0a",
+   "wall_percent_higher": 32.7,
+   "process_cpu_percent_higher": 43.0
+  },
+  "cubes_512_flat_over_unlit": {
+   "base": "1082af79c023ca15",
+   "compared": "ecfb4620db74197e",
+   "wall_percent_higher": 3.5,
+   "process_cpu_percent_higher": 9.6
   },
   "model_64_textured_over_untextured": {
    "base": "bacb46eef2784140",
@@ -270,22 +363,26 @@
    "wall_percent_higher": 13.0,
    "process_cpu_percent_higher": 13.0
   },
-  "cubes_512_vertex_colors_over_none": {
+  "cubes_512_vertex_colors_under_gouraud": {
    "base": "624c3c07a9033f0a",
    "compared": "c2d4a1654518fbb0",
    "wall_percent_higher": 7.2,
    "process_cpu_percent_higher": 4.7
   },
-  "cubes_64_vertex_colors_over_none": {
+  "cubes_64_vertex_colors_under_gouraud": {
    "base": "5a89c61309e10c02",
    "compared": "4edd6929c5665ef3",
    "wall_percent_higher": 7.8,
    "process_cpu_percent_higher": 5.4
+  },
+  "cubes_512_vertex_colors_under_unlit": {
+   "base": "1082af79c023ca15",
+   "compared": "6d4c81087e20f580",
+   "wall_percent_higher": -4.2,
+   "process_cpu_percent_higher": 1.9
   }
  },
  "process_cpu_us_per_submitted_triangle": {
-  "f665cd413de35425": 26.71,
-  "3fd8fc402ee4d285": 30.34,
   "19c07fd36cca2250": 11.64,
   "5a89c61309e10c02": 14.48,
   "4edd6929c5665ef3": 15.26,
@@ -293,15 +390,19 @@
   "bacb46eef2784140": 8.91,
   "848cb44397a369f7": 9.84,
   "6ece992bc3c3dff2": 12.07,
+  "2f8f5499c60a0228": 5.22,
   "ecfb4620db74197e": 8.4,
   "624c3c07a9033f0a": 10.97,
   "c2d4a1654518fbb0": 11.49,
+  "1082af79c023ca15": 7.67,
+  "6d4c81087e20f580": 7.82,
   "99caf120f328b0e0": 4.9,
   "4a7d7ef72a121eb0": 8.47,
-  "6d515786e864ec7f": 9.57
+  "6d515786e864ec7f": 9.57,
+  "089ed7db3a428f3a": 4.21
  },
  "parity": {
-  "matrix": "13 configurations x ARM NEON / ARM scalar (-DBLIT3D_SCALAR_SPANS) / x86-64, all at BLIT3D_WIDTH=320 BLIT3D_HEIGHT=240, bands 4, lanes 2: 6 procedural (64, 512 moving, 64 untextured, 64 flat, 1 lights 4, 64 vertex-colours) and 7 imported-model runs",
+  "matrix": "17 configurations x ARM NEON / ARM scalar (-DBLIT3D_SCALAR_SPANS) / x86-64, all built at BLIT3D_WIDTH=320 BLIT3D_HEIGHT=240, bands 4, lanes 2: 6 procedural, 7 imported-model (pavilion textured, Flat, untextured, static and moving at 64 and 512 copies; floor.mesh.json at 64 and 1 copies with UVs outside 0..1) and 4 --unlit runs",
   "mesh_configurations": [
    "pavilion 64 copies Gouraud textured",
    "pavilion 64 copies Flat",
@@ -313,7 +414,21 @@
   ],
   "result": "byte-identical checksums in every configuration",
   "device_cross_check": "every device checksum in samples reproduced bit-for-bit under qemu-arm -cpu cortex-a7",
-  "note": "x86 must be configured at the same BLIT3D_WIDTH/HEIGHT as the ARM build; a 160x120 host build differs by render size, not by pixel path"
+  "note": "x86 must be configured at the same BLIT3D_WIDTH/HEIGHT as the ARM build; a 160x120 host build differs by render size, not by pixel path",
+  "unlit_configurations": [
+   "pavilion 64 copies",
+   "pavilion 512 copies",
+   "procedural 512 cubes",
+   "procedural 512 cubes with vertex colours"
+  ],
+  "procedural_configurations": [
+   "64 cubes Gouraud",
+   "512 cubes Gouraud moving",
+   "64 cubes untextured",
+   "64 cubes Flat",
+   "1 cube with 4 lights",
+   "64 cubes with vertex colours"
+  ]
  },
  "load_limits": {
   "renderer_capacity_ceiling": 4096,
@@ -321,12 +436,13 @@
   "max_instances_reachable": "64 primitives x 64 copies = 4096; 512 copies is rejected with an explicit message instead of silently truncating"
  },
  "conclusions": [
-  "An imported model costs the same or less process CPU per submitted triangle than the procedural cube fixture (8.47-9.84 us/tri for the model at 2,560-20,480 triangles, 10.97 us/tri for 6,144 cubes), so the loader and the authored shape are not the cost; triangles and lit pixels are.",
-  "Gouraud shading costs 65.2% more process CPU than flat on the 2,560-triangle model and 72.8% more at 20,480 triangles, against 30.5% for 6,144 cubes: baked vertex colour plus flat lighting is the biggest single lever for authored scenes, larger than the cube fixture suggested.",
-  "Turning the texture off on the model saves only 9.4% process CPU (8.91 vs 9.84 us per triangle), which keeps untextured NEON spans (P2) unpromising.",
-  "Four forward point lights cost 22.7% process CPU on the 2,560-triangle model and 13.0% at 20,480 triangles, matching the cube-fixture measurement (17.5% at 768, 12.2% at 6,144): keep the forward path, keep lit area bounded.",
-  "Per-instance vertex colours cost 5.4% (768 triangles) and 4.7% (6,144 triangles) process CPU on cubes, so the colour stream Phase 1b needs is affordable at runtime.",
-  "Every imported-model checksum reproduced bit-for-bit on device, in qemu-arm, and across ARM NEON / ARM scalar / x86-64 at matched render size, so the FP-contraction fix covers real assets and not only generated geometry."
+  "An imported model costs the same or less process CPU per submitted triangle than the procedural cube fixture, so the loader and the authored shape are not the cost; triangles and lit pixels are.",
+  "Shading mode is the largest single lever, and much larger for real models than for cubes. On the pavilion, Gouraud costs 88.5% more process CPU than Unlit at 2,560 triangles and 101.2% at 20,480, against 43.0% for 6,144 procedural cubes.",
+  "Flat already captures most of that win: the Flat-to-Unlit step is only 14.1% (2,560 triangles) and 16.4% (20,480). Switching an authored scene away from Gouraud recovers roughly half the raster cost; the final 14.1-16.4% only matters once vertex colours genuinely carry the lighting.",
+  "The vertex-colour stream itself is cheap: +1.9% process CPU under Unlit and +4.7% under Gouraud (6,144-triangle cube fixture), so baked content adds little runtime cost over the shading it replaces.",
+  "Turning the texture off on the model saves only 9.4% process CPU, which keeps untextured NEON spans (P2) unpromising.",
+  "Four forward point lights cost 22.7% process CPU at 2,560 triangles and 13.0% at 20,480 on real geometry, matching the cube fixture: keep the forward path, keep lit area bounded.",
+  "All seventeen parity configurations (six procedural, seven --mesh, four --unlit) are byte-identical across ARM NEON, ARM scalar (-DBLIT3D_SCALAR_SPANS) and x86-64 at matched 320x240, and every device checksum reproduced under qemu-arm, so the FP-contraction fix covers real assets and all three shading paths."
  ],
  "excluded_measurements": [
   {
@@ -338,5 +454,24 @@
  "records_of_previous_runs": [
   "miyoo-point-lights.json (procedural cubes, forward lights)",
   "miyoo-fp-contract.json (contraction parity)"
- ]
+ ],
+ "shading_ladder_process_cpu_us": {
+  "model_2560_triangles": {
+   "unlit": 13361.8,
+   "flat": 15245.0,
+   "gouraud": 25186.3
+  },
+  "model_20480_triangles": {
+   "unlit": 86236.1,
+   "flat": 100414.8,
+   "gouraud": 173510.1
+  },
+  "cubes_6144_triangles": {
+   "unlit": 47118.7,
+   "unlit_with_vertex_colors": 48025.6,
+   "flat": 51635.4,
+   "gouraud": 67393.8
+  }
+ },
+ "timed_configurations": 17
 }

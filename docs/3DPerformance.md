@@ -1017,6 +1017,7 @@ descriptor is read by `sdk::ProjectAssets::mesh3d()` — the same loader a runni
 scene uses, including vertex/normal/index validation and material and texture
 resolution — then uploaded as one mesh per primitive and placed as one instance per
 primitive per `--cubes` copy, keeping each primitive's authored tint and texture.
+`--unlit` selects `LightingMode3D::Unlit`, the mode a fully baked model uses.
 The fixture is `examples/three-d-workshop`: `assets/mesh/pavilion.mesh.json`, 84
 vertices, 5 primitives, 40 triangles per copy, four materials, one 8x8 texture shared
 by two primitives and uploaded once. Each copy sits in the same grid cell a cube
@@ -1032,13 +1033,17 @@ read back before and after; `t113.toolchain` GCC 15.3.0, Release, 320x240, 4 ban
 | cubes | 64 | Flat | 0 | no | yes | 768 | 5 | 4,965 | 8,937 |
 | cubes | 64 | Gouraud | 0 | no | yes | 768 | 3 | 5,958 | 11,120 |
 | cubes | 64 | Gouraud | 0 | yes | yes | 768 | 3 | 6,426 | 11,719 |
+| pavilion | 64 | Unlit | 0 | no | yes | 2,560 | 5 | 7,608 | 13,362 |
 | pavilion | 64 | Flat | 0 | no | yes | 2,560 | 8 | 8,586 | 15,245 |
 | pavilion | 64 | Gouraud | 0 | no | no | 2,560 | 8 | 12,699 | 22,820 |
 | pavilion | 64 | Gouraud | 0 | no | yes | 2,560 | 8 | 14,098 | 25,186 |
 | pavilion | 64 | Gouraud | 4 | no | yes | 2,560 | 5 | 17,451 | 30,901 |
+| cubes | 512 | Unlit | 0 | no | yes | 6,144 | 5 | 26,536 | 47,119 |
+| cubes | 512 | Unlit | 0 | yes | yes | 6,144 | 5 | 25,430 | 48,026 |
 | cubes | 512 | Flat | 0 | no | yes | 6,144 | 5 | 27,463 | 51,635 |
 | cubes | 512 | Gouraud | 0 | no | yes | 6,144 | 3 | 35,204 | 67,394 |
 | cubes | 512 | Gouraud | 0 | yes | yes | 6,144 | 3 | 37,742 | 70,574 |
+| pavilion | 512 | Unlit | 0 | no | yes | 20,480 | 5 | 47,233 | 86,236 |
 | pavilion | 512 | Flat | 0 | no | yes | 20,480 | 3 | 55,090 | 100,415 |
 | pavilion | 512 | Gouraud | 0 | no | yes | 20,480 | 6 | 94,628 | 173,510 |
 | pavilion | 512 | Gouraud | 4 | no | yes | 20,480 | 5 | 106,931 | 196,007 |
@@ -1046,27 +1051,44 @@ read back before and after; `t113.toolchain` GCC 15.3.0, Release, 320x240, 4 ban
 What that says about authored content:
 
 - **The model is not slower than cubes per triangle.** Process CPU per submitted
-  triangle is 8.47-9.84 us for the pavilion at 2,560-20,480 triangles, against 10.97 us
-  for 6,144 Gouraud cubes. Loading and authored shape are not costs of their own;
-  triangle count and lit pixels are.
-- **Flat shading is the largest single lever, and it is larger for real models than the
-  cube fixture suggested.** Gouraud costs 65.2% more process CPU than Flat at 2,560
-  triangles and 72.8% more at 20,480, versus 30.5% for 6,144 cubes. That strengthens
-  the Phase 1b plan (bake vertex colour, shade flat) rather than weakening it.
+  triangle is 8.47-9.84 us for the pavilion at 2,560-20,480 Gouraud triangles, against
+  10.97 us for 6,144 Gouraud cubes. Loading and authored shape are not costs of their
+  own; triangle count and lit pixels are.
+- **Shading mode is the largest single lever, and it is far larger for real models than
+  the cube fixture suggested.** `--unlit` (no shading at all, which is what fully baked
+  vertex colour would be drawn with) makes the ladder measurable:
+
+| Workload | Unlit us | Flat us | Gouraud us | Gouraud over Unlit |
+|---|---:|---:|---:|---:|
+| pavilion, 2,560 triangles | 13,362 | 15,245 | 25,186 | +88.5% |
+| pavilion, 20,480 triangles | 86,236 | 100,415 | 173,510 | +101.2% |
+| cubes, 6,144 triangles | 47,119 | 51,635 | 67,394 | +43.0% |
+
+  Gouraud therefore costs 88.5% / 101.2% more process CPU than no shading on the real
+  model, against 43.0% for cubes. Flat already captures most of that win — the
+  Flat-to-Unlit step is only 14.1% (2,560 triangles) and 16.4% (20,480) — so moving an
+  authored scene off Gouraud recovers about half the raster cost immediately, and the
+  last 14-16% only becomes available once vertex colours genuinely carry the lighting
+  instead of the shader computing it. That strengthens the Phase 1b plan (bake colour,
+  shade flat or unlit) rather than weakening it.
 - **Removing the texture saves only 9.4% process CPU** (8.91 vs 9.84 us per triangle),
   which keeps hand-written untextured NEON spans (P2) unpromising.
 - **Forward point lights behave the same on real geometry:** four lights cost 22.7%
   process CPU at 2,560 triangles and 13.0% at 20,480, matching the cube measurements
   (17.5% at 768, 12.2% at 6,144). Still no case for a deferred lamp pass.
-- **The vertex-colour stream itself is affordable:** +5.4% (768 triangles) and +4.7%
-  (6,144 triangles) process CPU on cubes.
-- **Parity holds for real assets.** All thirteen configurations, including seven
-  `--mesh` runs (pavilion textured, Flat, untextured, static and moving at 64 and 512
-  copies, plus `floor.mesh.json` at 1 and 64 copies with UVs outside 0..1), are
-  byte-identical across ARM NEON, ARM scalar (`-DBLIT3D_SCALAR_SPANS`) and x86-64 at
-  matched 320x240, and every device checksum reproduced under qemu-arm.
-  A host build at 160x120 differs by size, not by pixel path, so parity comparisons
-  must pin `BLIT3D_WIDTH`/`BLIT3D_HEIGHT` on both sides.
+- **The vertex-colour stream is cheap.** Turning it on costs 1.9% process CPU under
+  Unlit and 4.7% under Gouraud (6,144-triangle cube fixture), so baked content adds
+  little runtime cost over the shading it replaces. Note that the shipped example
+  meshes carry no `colors` array, so `--vertex-colors` is a no-op with `--mesh`; the
+  colour-stream cost above is measured on the procedural fixture.
+- **Parity holds for real assets.** All seventeen parity configurations — six
+  procedural, seven `--mesh` runs (pavilion textured, Flat, untextured, static and
+  moving at 64 and 512 copies, plus `floor.mesh.json` at 1 and 64 copies with UVs
+  outside 0..1) and four `--unlit` runs — are byte-identical across ARM NEON, ARM
+  scalar (`-DBLIT3D_SCALAR_SPANS`) and x86-64 at matched 320x240, and every device
+  checksum reproduced under qemu-arm. A host build at 160x120 differs by render size,
+  not by pixel path, so parity comparisons must pin `BLIT3D_WIDTH`/`BLIT3D_HEIGHT` on
+  both sides.
 
 Two limits are worth knowing before sizing an imported-model benchmark: the mesh
 descriptor accepts at most 64 primitives, and `Renderer3D` rejects any capacity above
@@ -1076,7 +1098,9 @@ lighting pair was measured and discarded: at sub-millisecond frame times the
 pass-to-pass spread (589 us minimum, 9,194 us maximum in one pass) exceeds the
 lighting term, so it is not evidence either way.
 
-Numbers, samples and the excluded measurement are in
+Seventeen configurations were timed on the device; the record lists each with its
+checksum, pass count and process CPU per submitted triangle, plus the excluded
+measurement above. Numbers are in
 [miyoo-imported-model.json](../tools/three-d-checks/miyoo-imported-model.json). This
 is renderer-only capacity at a pinned clock on Miyoo hardware; it is not displayed
 FPS, not a game frame time, and not T113-S3 evidence.

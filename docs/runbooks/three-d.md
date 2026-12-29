@@ -107,6 +107,8 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # ProjectAssets::mesh3d(); --cubes then counts model copies):
 #   --mesh examples/three-d-workshop assets/mesh/pavilion.mesh.json
 #   (see docs/3DPerformance.md "Imported-model render capacity")
+# Price the shading ladder: --flat is per-face, --unlit is no shading at all
+# (what a fully baked model uses). They are mutually exclusive.
 ```
 
 Bare device compile/link check (Linux/WSL; STM32 160x120 & 320x240, T113 320x240):
