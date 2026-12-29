@@ -57,7 +57,8 @@
    "process_cpu_median_us": 10619.748,
    "process_cpu_us_per_triangle": 7.08,
    "checksum": "fe1af4bb65bfa755",
-   "lights": 0
+   "lights": 0,
+   "mapping": "Perspective"
   },
   {
    "fixture": "(procedural cubes)",
@@ -75,7 +76,8 @@
    "process_cpu_median_us": 13781.417,
    "process_cpu_us_per_triangle": 9.19,
    "checksum": "4c61a097c19051f3",
-   "lights": 0
+   "lights": 0,
+   "mapping": "Perspective"
   },
   {
    "fixture": "(procedural cubes)",
@@ -93,7 +95,8 @@
    "process_cpu_median_us": 21153.501,
    "process_cpu_us_per_triangle": 14.1,
    "checksum": "25289f210cf1d67f",
-   "lights": 0
+   "lights": 0,
+   "mapping": "Perspective"
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -111,7 +114,8 @@
    "process_cpu_median_us": 6661.5,
    "process_cpu_us_per_triangle": 4.5,
    "checksum": "a81ecf3d323620aa",
-   "lights": 0
+   "lights": 0,
+   "mapping": "Perspective"
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -129,7 +133,8 @@
    "process_cpu_median_us": 10327.416,
    "process_cpu_us_per_triangle": 6.98,
    "checksum": "474d11c579899b81",
-   "lights": 0
+   "lights": 0,
+   "mapping": "Perspective"
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -147,7 +152,8 @@
    "process_cpu_median_us": 17224.833,
    "process_cpu_us_per_triangle": 11.64,
    "checksum": "d31435388955435c",
-   "lights": 0
+   "lights": 0,
+   "mapping": "Perspective"
   },
   {
    "fixture": "(procedural cubes)",
@@ -165,7 +171,8 @@
    "wall_median_us": 5772.583,
    "process_cpu_median_us": 10660.084,
    "process_cpu_us_per_triangle": 7.11,
-   "checksum": "fe1af4bb65bfa755"
+   "checksum": "fe1af4bb65bfa755",
+   "mapping": "Perspective"
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -183,7 +190,8 @@
    "wall_median_us": 3757.583,
    "process_cpu_median_us": 6937.834,
    "process_cpu_us_per_triangle": 4.69,
-   "checksum": "a81ecf3d323620aa"
+   "checksum": "a81ecf3d323620aa",
+   "mapping": "Perspective"
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -201,7 +209,8 @@
    "wall_median_us": 4561.75,
    "process_cpu_median_us": 8684.333,
    "process_cpu_us_per_triangle": 5.87,
-   "checksum": "3b0ce27d9a17965a"
+   "checksum": "3b0ce27d9a17965a",
+   "mapping": "Perspective"
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -219,7 +228,8 @@
    "wall_median_us": 4890.501,
    "process_cpu_median_us": 8924.416,
    "process_cpu_us_per_triangle": 6.03,
-   "checksum": "3b0ce27d9a17965a"
+   "checksum": "3b0ce27d9a17965a",
+   "mapping": "Perspective"
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -237,7 +247,84 @@
    "wall_median_us": 11006.001,
    "process_cpu_median_us": 20638.999,
    "process_cpu_us_per_triangle": 13.95,
-   "checksum": "43d942da2db1f90d"
+   "checksum": "43d942da2db1f90d",
+   "mapping": "Perspective"
+  },
+  {
+   "fixture": "(procedural cubes)",
+   "copies": 125,
+   "lighting": "Flat",
+   "textured": 1,
+   "double_sided": 0,
+   "filter": "Nearest",
+   "mapping": "Affine",
+   "lights": 0,
+   "moving_camera": true,
+   "submitted_triangles": 1500,
+   "instances": 1,
+   "meshes": 1,
+   "passes": 5,
+   "wall_median_us": 5025.166,
+   "process_cpu_median_us": 9268.167,
+   "process_cpu_us_per_triangle": 6.18,
+   "checksum": "581617a7c9fc6b18"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 37,
+   "lighting": "Flat",
+   "textured": 1,
+   "double_sided": 0,
+   "filter": "Nearest",
+   "mapping": "Affine",
+   "lights": 0,
+   "moving_camera": true,
+   "submitted_triangles": 1480,
+   "instances": 185,
+   "meshes": 5,
+   "passes": 5,
+   "wall_median_us": 3151.5,
+   "process_cpu_median_us": 5914.166,
+   "process_cpu_us_per_triangle": 4.0,
+   "checksum": "0d5d54d6af094391"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 37,
+   "lighting": "Flat",
+   "textured": 1,
+   "double_sided": 0,
+   "filter": "PixelArt",
+   "mapping": "Affine",
+   "lights": 0,
+   "moving_camera": true,
+   "submitted_triangles": 1480,
+   "instances": 185,
+   "meshes": 5,
+   "passes": 5,
+   "wall_median_us": 4503.75,
+   "process_cpu_median_us": 8129.916,
+   "process_cpu_us_per_triangle": 5.49,
+   "checksum": "7e145ed6c5c05b6d"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 37,
+   "lighting": "Gouraud",
+   "textured": 1,
+   "double_sided": 1,
+   "filter": "Nearest",
+   "mapping": "Affine",
+   "lights": 0,
+   "moving_camera": true,
+   "submitted_triangles": 1480,
+   "instances": 185,
+   "meshes": 5,
+   "passes": 5,
+   "wall_median_us": 8785.167,
+   "process_cpu_median_us": 16423.584,
+   "process_cpu_us_per_triangle": 11.1,
+   "checksum": "a7929755ce76a0c2"
   }
  ],
  "derived": {
@@ -246,42 +333,180 @@
    "compared": "474d11c579899b81",
    "note": "back-face culling at the NDS budget",
    "wall_percent_higher": -45.4,
-   "process_cpu_percent_higher": -40.0
+   "process_cpu_percent_higher": -40.0,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "pixels_changed": true
   },
   "model_flat_after_culling_saves": {
    "base": "474d11c579899b81",
    "compared": "a81ecf3d323620aa",
    "note": "Gouraud to Flat on top of culling",
    "wall_percent_higher": -39.0,
-   "process_cpu_percent_higher": -35.5
+   "process_cpu_percent_higher": -35.5,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "pixels_changed": true
   },
   "model_default_to_disciplined_saves": {
    "base": "d31435388955435c",
    "compared": "a81ecf3d323620aa",
    "note": "shipped defaults to single-sided plus Flat",
    "wall_percent_higher": -66.6,
-   "process_cpu_percent_higher": -61.3
+   "process_cpu_percent_higher": -61.3,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "pixels_changed": true
   },
   "cubes_single_sided_saves": {
    "base": "25289f210cf1d67f",
    "compared": "4c61a097c19051f3",
    "note": "back-face culling, procedural control",
    "wall_percent_higher": -34.4,
-   "process_cpu_percent_higher": -34.9
+   "process_cpu_percent_higher": -34.9,
+   "base_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 125,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "compared_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 125,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "pixels_changed": true
   },
   "cubes_flat_after_culling_saves": {
    "base": "4c61a097c19051f3",
    "compared": "fe1af4bb65bfa755",
    "note": "Gouraud to Flat on top of culling",
    "wall_percent_higher": -22.0,
-   "process_cpu_percent_higher": -22.9
+   "process_cpu_percent_higher": -22.9,
+   "base_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 125,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "compared_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 125,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "pixels_changed": true
   },
   "cubes_default_to_disciplined_saves": {
    "base": "25289f210cf1d67f",
    "compared": "fe1af4bb65bfa755",
    "note": "shipped defaults to single-sided plus Flat",
    "wall_percent_higher": -48.8,
-   "process_cpu_percent_higher": -49.8
+   "process_cpu_percent_higher": -49.8,
+   "base_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 125,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "compared_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 125,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "pixels_changed": true
   },
   "model_flat_four_point_lights_cost": {
    "base": "a81ecf3d323620aa",
@@ -298,7 +523,8 @@
     "double_sided": 0,
     "filter": "Nearest",
     "lights": 0,
-    "moving_camera": true
+    "moving_camera": true,
+    "mapping": "Perspective"
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json",
@@ -308,7 +534,8 @@
     "double_sided": 0,
     "filter": "Nearest",
     "lights": 4,
-    "moving_camera": true
+    "moving_camera": true,
+    "mapping": "Perspective"
    }
   },
   "cubes_flat_four_point_lights_cost": {
@@ -326,7 +553,8 @@
     "double_sided": 0,
     "filter": "Nearest",
     "lights": 0,
-    "moving_camera": true
+    "moving_camera": true,
+    "mapping": "Perspective"
    },
    "compared_config": {
     "fixture": "(procedural cubes)",
@@ -336,7 +564,8 @@
     "double_sided": 0,
     "filter": "Nearest",
     "lights": 4,
-    "moving_camera": true
+    "moving_camera": true,
+    "mapping": "Perspective"
    }
   },
   "model_gouraud_four_point_lights_cost": {
@@ -354,7 +583,8 @@
     "double_sided": 1,
     "filter": "Nearest",
     "lights": 0,
-    "moving_camera": true
+    "moving_camera": true,
+    "mapping": "Perspective"
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json",
@@ -364,7 +594,8 @@
     "double_sided": 1,
     "filter": "Nearest",
     "lights": 4,
-    "moving_camera": true
+    "moving_camera": true,
+    "mapping": "Perspective"
    }
   },
   "model_pixel_art_at_budget_cost": {
@@ -382,7 +613,8 @@
     "double_sided": 0,
     "filter": "Nearest",
     "lights": 0,
-    "moving_camera": true
+    "moving_camera": true,
+    "mapping": "Perspective"
    },
    "compared_config": {
     "fixture": "assets/mesh/pavilion.mesh.json",
@@ -392,8 +624,129 @@
     "double_sided": 0,
     "filter": "PixelArt",
     "lights": 0,
-    "moving_camera": true
+    "moving_camera": true,
+    "mapping": "Perspective"
    }
+  },
+  "model_affine_saves": {
+   "base": "a81ecf3d323620aa",
+   "compared": "0d5d54d6af094391",
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Affine",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "note": "perspective to affine mapping, on top of single-sided plus Flat",
+   "pixels_changed": true,
+   "wall_percent_higher": -9.3,
+   "process_cpu_percent_higher": -11.2
+  },
+  "cubes_affine_saves": {
+   "base": "fe1af4bb65bfa755",
+   "compared": "581617a7c9fc6b18",
+   "base_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 125,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "compared_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 125,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Affine",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "note": "perspective to affine mapping, on top of single-sided plus Flat",
+   "pixels_changed": true,
+   "wall_percent_higher": -12.2,
+   "process_cpu_percent_higher": -12.7
+  },
+  "model_affine_gouraud_saves": {
+   "base": "d31435388955435c",
+   "compared": "a7929755ce76a0c2",
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Affine",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "note": "affine against the shipped defaults, no other change",
+   "pixels_changed": true,
+   "wall_percent_higher": -15.7,
+   "process_cpu_percent_higher": -4.7
+  },
+  "model_pixel_art_affine_cost": {
+   "base": "0d5d54d6af094391",
+   "compared": "7e145ed6c5c05b6d",
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Affine",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "PixelArt",
+    "mapping": "Affine",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "note": "PixelArt on top of affine; the PixelArt surcharge persists through affine",
+   "pixels_changed": true,
+   "wall_percent_higher": 42.9,
+   "process_cpu_percent_higher": 37.5
   }
  },
  "parity": {
@@ -413,7 +766,8 @@
   "Per-triangle cost at the budget is 4.50 us (single-sided Flat model) to 11.64 us (default options model), so the same 1,500-triangle budget can cost a factor of 2.6 depending only on options the editor already exposes.",
   "The procedural cube fixture is conservative for this question: at the same triangle count the imported model is cheaper per triangle under every option combination, so budget sizing on cubes over-states model cost.",
   "Point lights only affect Gouraud. Adding four changes no pixels under Flat or Unlit while still costing 4.1% process CPU on the model at the budget, because the pin collects and scores the lights before discarding them. A scene that moves to Flat must expect point lights to stop working visually, not merely get cheaper.",
-  "PixelArt sampling at the budget costs +30.4% process CPU on the model on top of single-sided plus Flat (6,661 us to 8,684 us), consistent with the +26.8% measured on 6,144 cubes. An aesthetic option with a real price."
+  "PixelArt sampling at the budget costs +30.4% process CPU on the model on top of single-sided plus Flat (6,661 us to 8,684 us), consistent with the +26.8% measured on 6,144 cubes. An aesthetic option with a real price.",
+  "Affine texture mapping is worth 11.2% process CPU on the model at the budget (12.7% on cubes) on top of single-sided plus Flat, and the three settings together take the model to 65.7% below the shipped default. PixelArt remains a surcharge under affine (+37.5%)."
  ],
  "notes": [
   "--cubes now accepts 1..512 instead of only 1/64/512, which is what makes an exact triangle budget expressible; the three legacy sizes keep their historical grid layouts and checksums.",
@@ -428,7 +782,7 @@
   "note": "samples may repeat a checksum when two configurations are proved pixel-identical; samples are unique by configuration, not by checksum.",
   "doc_gap": "docs/site/src/api/three_d.md said Flat \"lights each face once\" and documented four point-light slots without noting that only Gouraud responds to them. Corrected alongside this record."
  },
- "timed_configurations": 11,
+ "timed_configurations": 15,
  "derived_note": "base_config / compared_config name the exact sample rows each pair compares, so pairs whose two configurations are pixel-identical (same checksum) stay auditable; the percentages are taken from those rows.",
  "culling_pixel_impact": {
   "summary": "Back-face culling is not a pixel-preserving change: it changes the image wherever an inside face was visible. Measured by capturing full 320x240 RGB565 frames with --capture-prefix and diffing them, at matched options with and without --single-sided.",
@@ -464,5 +818,45 @@
   "where": "Against the 16,25,45 clear colour, no pixel appears or disappears between the two runs on any fixture: every difference is the same pixel drawn with a different colour or depth winner. On these assets that is inside-face and silhouette-edge behaviour, not missing geometry, so culling is drawing the geometrically correct face here.",
   "rule": "Treat single-sided as an authoring decision per asset, not a global default to flip. It is correct and free on closed, consistently wound models. It will remove faces outright on geometry that is genuinely two-sided or open (flat planes seen from behind, ribbons, cards, leaves) or on assets whose winding is inconsistent, so check the picture after switching, not just the frame time.",
   "note": "The shipped example descriptors are not all closed solids, so a project importing them should diff or view the result before relying on culling."
- }
+ },
+ "affine_mapping": {
+  "finding": "Affine texture mapping is genuinely cheaper than perspective, as the SDK docs claim, and the saving was previously unmeasured.",
+  "measured": [
+   {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "on_top_of": "single-sided + Flat",
+    "process_cpu_us": 5914,
+    "saving_percent": 11.2,
+    "checksum": "0d5d54d6af094391"
+   },
+   {
+    "fixture": "(procedural cubes)",
+    "copies": 125,
+    "on_top_of": "single-sided + Flat",
+    "process_cpu_us": 9268,
+    "saving_percent": 12.7,
+    "checksum": "581617a7c9fc6b18"
+   },
+   {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "on_top_of": "shipped defaults (Gouraud, double-sided)",
+    "process_cpu_us": 16424,
+    "saving_percent": 4.7,
+    "checksum": "a7929755ce76a0c2"
+   }
+  ],
+  "combined": "single-sided + Flat + Affine on the model is 5,914 us process CPU, 65.7% below the shipped default of double-sided Gouraud perspective (17,225 us) at the same 1,480 triangles.",
+  "surcharge_persists": "PixelArt still costs +37.5% over Nearest once mapping is affine (5,914 to 8,130 us), so affine does not buy back the PixelArt price.",
+  "visual": "Affine skips the per-pixel perspective divide, so textures on large faces near the camera bend. Measured at this fixture (1.6 unit cells viewed from 9 units, --capture-prefix frames diffed at 320x240) the difference is small: 0.36% of pixels on the pavilion and 1.85% on floor.mesh.json, mean maximum channel difference 0.07 and 0.30 of 255, maximum 20. That under-states the artefact; large faces close to the camera are where it shows, and the check for a real scene is a look, not a number."
+ },
+ "options_measured": [
+  "lighting (Unlit/Flat/Gouraud)",
+  "textured on/off",
+  "point lights 0/4",
+  "double_sided (back-face culling)",
+  "texture filter (Nearest/PixelArt)",
+  "texture mapping (Perspective/Affine)"
+ ]
 }

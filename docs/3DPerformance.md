@@ -1151,6 +1151,10 @@ lanes, moving camera, five passes, renderer only:
 | model, 1,480 tris | single-sided, Flat, PixelArt | 4,562 | 8,684 | 5.87 |
 | model, 1,480 tris | defaults, 4 point lights | 11,006 | 20,639 | 13.95 |
 | cubes, 1,500 tris | single-sided, Flat, 4 point lights | 5,773 | 10,660 | 7.11 |
+| model, 1,480 tris | single-sided, Flat, Affine | 3,152 | 5,914 | 4.00 |
+| cubes, 1,500 tris | single-sided, Flat, Affine | 5,025 | 9,268 | 6.18 |
+| model, 1,480 tris | single-sided, Flat, PixelArt, Affine | 4,504 | 8,130 | 5.49 |
+| model, 1,480 tris | defaults, Affine | 8,785 | 16,424 | 11.10 |
 
 - **The budget fits with room to spare.** 1,480 triangles through the loader is 3.48 ms
   wall at the disciplined end against a 16.7 ms frame budget at 60 FPS and 33.3 ms at 30
@@ -1173,6 +1177,13 @@ lanes, moving camera, five passes, renderer only:
   on genuinely two-sided or open geometry (flat planes seen from behind, ribbons, cards,
   leaves) and on inconsistently wound assets, so verify the picture after switching, not
   only the frame time.
+- **Affine texture mapping is cheaper, as documented, and now measured.** `--affine`
+  removes the per-pixel perspective divide: **11.2%** less process CPU on the model at the
+  budget on top of single-sided plus Flat (6,661 → 5,914 us), 12.7% on cubes, and 4.7%
+  against the shipped Gouraud defaults with nothing else changed. Single-sided + Flat +
+  Affine together take the 1,480-triangle model to **65.7% below** the shipped
+  double-sided Gouraud perspective default (5,914 vs 17,225 us). Affine does not buy back
+  the PixelArt price: PixelArt still costs +37.5% over Nearest once mapping is affine.
 - **The cube fixture is conservative here.** At equal triangle counts the imported model
   is cheaper per triangle under every option combination, so sizing a budget on cubes
   overstates model cost.
@@ -1197,13 +1208,13 @@ lanes, moving camera, five passes, renderer only:
 - **PixelArt at the budget is expensive too:** +30.4% process CPU on the model
   (6,661 → 8,684 us) on top of single-sided plus Flat, matching the +26.8% measured on
   6,144 cubes.
-- **Parity holds.** All eleven configurations are byte-identical across ARM NEON, ARM
+- **Parity holds.** All fifteen configurations are byte-identical across ARM NEON, ARM
   scalar (`-DBLIT3D_SCALAR_SPANS`) and x86-64 at matched 320x240, and every device
   checksum reproduced under `qemu-arm -cpu cortex-a7` at the same `--frames`. A guard-banded t113
   cross-build (`-DBLIT3D_GUARD_BAND=16`, render size 352x264) also configures, builds
   `--mesh` and renders; its checksum differs by render size, not by pixel path.
 
-Eleven configurations, each with checksum, pass count and process CPU per triangle, are
+Fifteen configurations, each with checksum, pass count and process CPU per triangle, are
 in [miyoo-nds-budget.json](../tools/three-d-checks/miyoo-nds-budget.json); samples there
 are unique by configuration rather than by checksum, because two configurations that are
 proved pixel-identical share one. Renderer-only

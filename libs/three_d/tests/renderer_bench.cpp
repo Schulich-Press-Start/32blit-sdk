@@ -66,6 +66,9 @@ struct Arguments {
     // PixelArt sampling is the shipped 2D/3D hybrid look; its span cost was never
     // measured against Nearest.
     bool pixel_art = false;
+    // Affine texture mapping is documented as cheaper than perspective correction,
+    // and is the classic low-budget look, but its cost was never measured here.
+    bool affine = false;
     const char* capture_prefix = nullptr;
     // Imported-model fixture: a project root plus a project-relative .mesh.json name,
     // i.e. exactly what ProjectAssets::mesh3d() takes. --cubes then counts placed
@@ -76,7 +79,7 @@ struct Arguments {
 [[noreturn]] void usage() {
     std::fprintf(stderr, "usage: blit_renderer_bench [--cubes 1..512] [--frames 1..120] [--lights 0..4] "
                          "[--moving-camera] [--untextured] [--flat | --unlit] [--vertex-colors] "
-                         "[--single-sided] [--pixel-art] [--capture-prefix PATH]\n"
+                         "[--single-sided] [--pixel-art] [--affine] [--capture-prefix PATH]\n"
                          "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
     std::exit(2);
 }
@@ -110,6 +113,8 @@ Arguments arguments(int argc, char** argv) {
             result.single_sided = true;
         } else if (!std::strcmp(argv[i], "--pixel-art")) {
             result.pixel_art = true;
+        } else if (!std::strcmp(argv[i], "--affine")) {
+            result.affine = true;
         } else if (!std::strcmp(argv[i], "--cubes")) {
             if (++i == argc) usage();
             result.cubes = number(argv[i]);
@@ -136,7 +141,7 @@ Arguments arguments(int argc, char** argv) {
     if (!result.cubes || result.cubes > max_cubes ||
         result.lights > 4 || !result.frames || result.frames > max_frames) usage();
     if (bool(result.mesh_root) != bool(result.mesh_name) || (result.flat && result.unlit) ||
-        (result.pixel_art && !result.textured)) usage();
+        (result.pixel_art && !result.textured) || (result.affine && !result.textured)) usage();
     return result;
 }
 
@@ -353,7 +358,8 @@ int main(int argc, char** argv) {
     sdk::MeshRenderOptions3D options;
     options.lighting = args.unlit ? sdk::LightingMode3D::Unlit
                    : args.flat ? sdk::LightingMode3D::Flat : sdk::LightingMode3D::Gouraud;
-    options.texture_mapping = sdk::TextureMapping3D::Perspective;
+    options.texture_mapping = args.affine ? sdk::TextureMapping3D::Affine
+                                          : sdk::TextureMapping3D::Perspective;
     options.double_sided = !args.single_sided;
     options.filter = args.pixel_art ? sdk::TextureFilter3D::PixelArt : sdk::TextureFilter3D::Nearest;
 #if BLIT3D_BENCH_MESH
@@ -498,12 +504,13 @@ int main(int argc, char** argv) {
 #endif
     std::printf("renderer_bench_version=1 cubes=%u submitted_triangles=%u meshes=%u instances=%u"
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
-                " lighting=%s mapping=Perspective double_sided=%u filter=%s textured=%u vertex_colors=%u"
+                " lighting=%s mapping=%s double_sided=%u filter=%s textured=%u vertex_colors=%u"
                 " lights=%u compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s fp_contract=%s process_cpu_clock=%s",
                 args.cubes, triangles, meshes, instances,
                 args.frames, warmups, unsigned(args.moving_camera), width, height,
                 BLIT3D_BENCH_BANDS, BLIT3D_BENCH_LANES, BLIT3D_BENCH_WORKER_CPU,
                 args.unlit ? "Unlit" : args.flat ? "Flat" : "Gouraud",
+                args.affine ? "Affine" : "Perspective",
                 unsigned(!args.single_sided),
                 args.pixel_art ? "PixelArt" : "Nearest",
                 unsigned(args.textured), unsigned(colors_in), args.lights,

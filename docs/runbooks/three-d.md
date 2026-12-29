@@ -110,8 +110,10 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # Price the shading ladder: --flat is per-face, --unlit is no shading at all
 # (what a fully baked model uses). They are mutually exclusive.
 # Price authoring options: --single-sided turns off the default double-sided draw
-# (back-face culling), --pixel-art switches the texture filter to PixelArt.
-# Both are reported in the run metadata (double_sided=…, filter=…).
+# (back-face culling), --pixel-art switches the texture filter to PixelArt,
+# --affine switches texture mapping to Affine. All three are reported in the run
+# metadata (double_sided=…, filter=…, mapping=…). --pixel-art and --affine need
+# a texture, so they are rejected with --untextured.
 # --cubes takes any count from 1 to 512; copies sit on the smallest cubic grid that
 # holds them, so an exact triangle budget is expressible (--cubes 125 is 1,500
 # procedural triangles; 1/64/512 keep their historical 1x1/4x4/8x8 layouts).
