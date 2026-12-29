@@ -56,7 +56,8 @@
    "wall_median_us": 5724.083,
    "process_cpu_median_us": 10619.748,
    "process_cpu_us_per_triangle": 7.08,
-   "checksum": "fe1af4bb65bfa755"
+   "checksum": "fe1af4bb65bfa755",
+   "lights": 0
   },
   {
    "fixture": "(procedural cubes)",
@@ -73,7 +74,8 @@
    "wall_median_us": 7335.75,
    "process_cpu_median_us": 13781.417,
    "process_cpu_us_per_triangle": 9.19,
-   "checksum": "4c61a097c19051f3"
+   "checksum": "4c61a097c19051f3",
+   "lights": 0
   },
   {
    "fixture": "(procedural cubes)",
@@ -90,7 +92,8 @@
    "wall_median_us": 11183.833,
    "process_cpu_median_us": 21153.501,
    "process_cpu_us_per_triangle": 14.1,
-   "checksum": "25289f210cf1d67f"
+   "checksum": "25289f210cf1d67f",
+   "lights": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -107,7 +110,8 @@
    "wall_median_us": 3475.917,
    "process_cpu_median_us": 6661.5,
    "process_cpu_us_per_triangle": 4.5,
-   "checksum": "a81ecf3d323620aa"
+   "checksum": "a81ecf3d323620aa",
+   "lights": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -124,7 +128,8 @@
    "wall_median_us": 5694.584,
    "process_cpu_median_us": 10327.416,
    "process_cpu_us_per_triangle": 6.98,
-   "checksum": "474d11c579899b81"
+   "checksum": "474d11c579899b81",
+   "lights": 0
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -141,7 +146,98 @@
    "wall_median_us": 10420.334,
    "process_cpu_median_us": 17224.833,
    "process_cpu_us_per_triangle": 11.64,
-   "checksum": "d31435388955435c"
+   "checksum": "d31435388955435c",
+   "lights": 0
+  },
+  {
+   "fixture": "(procedural cubes)",
+   "copies": 125,
+   "lighting": "Flat",
+   "textured": 1,
+   "double_sided": 0,
+   "filter": "Nearest",
+   "lights": 4,
+   "moving_camera": true,
+   "submitted_triangles": 1500,
+   "instances": 1,
+   "meshes": 1,
+   "passes": 5,
+   "wall_median_us": 5772.583,
+   "process_cpu_median_us": 10660.084,
+   "process_cpu_us_per_triangle": 7.11,
+   "checksum": "fe1af4bb65bfa755"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 37,
+   "lighting": "Flat",
+   "textured": 1,
+   "double_sided": 0,
+   "filter": "Nearest",
+   "lights": 4,
+   "moving_camera": true,
+   "submitted_triangles": 1480,
+   "instances": 185,
+   "meshes": 5,
+   "passes": 5,
+   "wall_median_us": 3757.583,
+   "process_cpu_median_us": 6937.834,
+   "process_cpu_us_per_triangle": 4.69,
+   "checksum": "a81ecf3d323620aa"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 37,
+   "lighting": "Flat",
+   "textured": 1,
+   "double_sided": 0,
+   "filter": "PixelArt",
+   "lights": 0,
+   "moving_camera": true,
+   "submitted_triangles": 1480,
+   "instances": 185,
+   "meshes": 5,
+   "passes": 5,
+   "wall_median_us": 4561.75,
+   "process_cpu_median_us": 8684.333,
+   "process_cpu_us_per_triangle": 5.87,
+   "checksum": "3b0ce27d9a17965a"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 37,
+   "lighting": "Flat",
+   "textured": 1,
+   "double_sided": 0,
+   "filter": "PixelArt",
+   "lights": 4,
+   "moving_camera": true,
+   "submitted_triangles": 1480,
+   "instances": 185,
+   "meshes": 5,
+   "passes": 5,
+   "wall_median_us": 4890.501,
+   "process_cpu_median_us": 8924.416,
+   "process_cpu_us_per_triangle": 6.03,
+   "checksum": "3b0ce27d9a17965a"
+  },
+  {
+   "fixture": "assets/mesh/pavilion.mesh.json",
+   "copies": 37,
+   "lighting": "Gouraud",
+   "textured": 1,
+   "double_sided": 1,
+   "filter": "Nearest",
+   "lights": 4,
+   "moving_camera": true,
+   "submitted_triangles": 1480,
+   "instances": 185,
+   "meshes": 5,
+   "passes": 5,
+   "wall_median_us": 11006.001,
+   "process_cpu_median_us": 20638.999,
+   "process_cpu_us_per_triangle": 13.95,
+   "checksum": "43d942da2db1f90d"
   }
  ],
  "derived": {
@@ -186,6 +282,118 @@
    "note": "shipped defaults to single-sided plus Flat",
    "wall_percent_higher": -48.8,
    "process_cpu_percent_higher": -49.8
+  },
+  "model_flat_four_point_lights_cost": {
+   "base": "a81ecf3d323620aa",
+   "compared": "a81ecf3d323620aa",
+   "note": "four point lights added under Flat: identical pixels, still costs CPU",
+   "pixels_changed": false,
+   "wall_percent_higher": 8.1,
+   "process_cpu_percent_higher": 4.1,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "lights": 4,
+    "moving_camera": true
+   }
+  },
+  "cubes_flat_four_point_lights_cost": {
+   "base": "fe1af4bb65bfa755",
+   "compared": "fe1af4bb65bfa755",
+   "note": "four point lights added under Flat: identical pixels, still costs CPU",
+   "pixels_changed": false,
+   "wall_percent_higher": 0.8,
+   "process_cpu_percent_higher": 0.4,
+   "base_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 125,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "compared_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 125,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "lights": 4,
+    "moving_camera": true
+   }
+  },
+  "model_gouraud_four_point_lights_cost": {
+   "base": "d31435388955435c",
+   "compared": "43d942da2db1f90d",
+   "note": "four point lights added under Gouraud: pixels do change",
+   "pixels_changed": true,
+   "wall_percent_higher": 5.6,
+   "process_cpu_percent_higher": 19.8,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "lights": 4,
+    "moving_camera": true
+   }
+  },
+  "model_pixel_art_at_budget_cost": {
+   "base": "a81ecf3d323620aa",
+   "compared": "3b0ce27d9a17965a",
+   "note": "Nearest to PixelArt at the budget, on top of single-sided plus Flat",
+   "pixels_changed": true,
+   "wall_percent_higher": 31.2,
+   "process_cpu_percent_higher": 30.4,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "lights": 0,
+    "moving_camera": true
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 37,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "PixelArt",
+    "lights": 0,
+    "moving_camera": true
+   }
   }
  },
  "parity": {
@@ -203,10 +411,23 @@
   "A scene at the NDS triangle budget fits comfortably on this CPU: 1,480 triangles through the real asset loader is 3.48 ms wall / 6.66 ms process CPU at 1 GHz with a moving camera, against a 16.7 ms frame budget at 60 FPS and 33.3 ms at 30 FPS.",
   "Authoring discipline is worth more than the triangle count at this size: single-sided (back-face culling) removes 40.0% of process CPU on the model and 34.9% on the procedural control, and adding Flat on top of that removes a further 35.5% on the model. Single-sided plus Flat is 61.3% below the shipped double-sided Gouraud default on the model (6,661 us vs 17,225 us).",
   "Per-triangle cost at the budget is 4.50 us (single-sided Flat model) to 11.64 us (default options model), so the same 1,500-triangle budget can cost a factor of 2.6 depending only on options the editor already exposes.",
-  "The procedural cube fixture is conservative for this question: at the same triangle count the imported model is cheaper per triangle under every option combination, so budget sizing on cubes over-states model cost."
+  "The procedural cube fixture is conservative for this question: at the same triangle count the imported model is cheaper per triangle under every option combination, so budget sizing on cubes over-states model cost.",
+  "Point lights only affect Gouraud. Adding four changes no pixels under Flat or Unlit while still costing 4.1% process CPU on the model at the budget, because the pin collects and scores the lights before discarding them. A scene that moves to Flat must expect point lights to stop working visually, not merely get cheaper.",
+  "PixelArt sampling at the budget costs +30.4% process CPU on the model on top of single-sided plus Flat (6,661 us to 8,684 us), consistent with the +26.8% measured on 6,144 cubes. An aesthetic option with a real price."
  ],
  "notes": [
   "--cubes now accepts 1..512 instead of only 1/64/512, which is what makes an exact triangle budget expressible; the three legacy sizes keep their historical grid layouts and checksums.",
   "renderer capacity is 4,096 instances and a .mesh.json descriptor holds at most 64 primitives, so 37 copies x 5 primitives = 185 instances is well inside both limits."
- ]
+ ],
+ "pixel_invariance": {
+  "finding": "Under Flat and Unlit, lighting four point-light slots changes no pixels at all; only Gouraud responds to point lights.",
+  "evidence": "model 1,480 tris single-sided Flat: a81ecf3d323620aa at --lights 0 and at --lights 4. cubes 1,500 tris single-sided Flat: fe1af4bb65bfa755 at both. Confirmed independently on x86 at 320x240 for the pavilion (25d92037ef32df8f at both), for floor.mesh.json (fd79e1ac7811f325 at both) and for 64 cubes (e7173c6c8b07ba4e at both). Under Gouraud the same --lights 4 does change pixels: model 43d942da2db1f90d vs d31435388955435c, cubes 4462d92f6ace5d44 vs ee28db797abda1c7.",
+  "cause": "Flat rasterises through pip3D Shading::calculateFaceLighting -> calculateLambert, which loops the active lights handling only light.type == LIGHT_DIRECTIONAL; there is no LIGHT_POINT branch, unlike calculateLighting used by Gouraud. Unlit takes the uniform-colour path and skips shading entirely. collectActiveLightsForBounds still runs in both cases, which is the cost that remains.",
+  "cost": "Lights are collected and scored, then discarded: +4.1% process CPU on the model and +0.4% on cubes at the budget, for zero visual effect.",
+  "scope": "Pinned Pip3D at 498ceee4 with our versioned overlays applied. Shading.hpp is itself an overlay-patched file, so closing the gap is possible, but it changes pixels for every existing Flat scene and needs an overlay SHA re-derivation; deliberately not changed here.",
+  "note": "samples may repeat a checksum when two configurations are proved pixel-identical; samples are unique by configuration, not by checksum.",
+  "doc_gap": "docs/site/src/api/three_d.md said Flat \"lights each face once\" and documented four point-light slots without noting that only Gouraud responds to them. Corrected alongside this record."
+ },
+ "timed_configurations": 11,
+ "derived_note": "base_config / compared_config name the exact sample rows each pair compares, so pairs whose two configurations are pixel-identical (same checksum) stay auditable; the percentages are taken from those rows."
 }

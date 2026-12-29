@@ -187,6 +187,10 @@ Place an instance with [[sdk::Renderer3D::set_transform]], or with [[sdk::Render
 
 There is one directional light ([[sdk::Renderer3D::set_directional_light]]) and four point-light slots ([[sdk::Renderer3D::set_point_light]], slots 0 to 3). A point light with intensity 0 switches that slot off. [[sdk::Renderer3D::set_ambient]] sets the ambient fill on lit faces, 0 to 2, starting at `sdk::default_ambient3d` (0.65); see [Ambient light](../start/3d-lighting.md#ambient-light).
 
+#### Lighting modes
+
+`Flat` is much cheaper than `Gouraud` and is usually the right choice for static geometry, but it lights each face from the **directional light and ambient fill only**: point lights do not change the image at all under `Flat`, and under `Unlit` neither light does. The renderer still spends a little work collecting point lights in both modes, so switch unused slots off with intensity 0 rather than leaving them lit. If a scene needs lamps to visibly light surfaces, it has to use `Gouraud`. Measured on the Miyoo Mini Plus at 1 GHz: `Gouraud` with four point lights costs 19.8% more process CPU than `Gouraud` with none and produces different pixels, while `Flat` with four point lights costs 4.1% more than `Flat` with none and produces an identical image. See [What lighting costs](#what-lighting-costs) and `docs/3DPerformance.md`, "A Nintendo DS triangle budget at one gigahertz".
+
 ### Ground shadows
 
 The renderer can project instances onto one horizontal ground plane. Turn it on with [[sdk::Renderer3D::set_directional_shadows]] and choose which instances cast with [[sdk::Renderer3D::set_cast_shadows]] (off by default). The directional light must point downwards. These are flat projected shadows: there are no shadows on raised surfaces, from point lights, or from billboards.
@@ -197,7 +201,7 @@ Each instance has its own [[sdk::MeshRenderOptions3D]], set with [[sdk::Renderer
 
 | Option | Values | Effect |
 | --- | --- | --- |
-| `lighting` | `Gouraud` (default), `Flat`, `Unlit` | Gouraud lights each vertex and blends across the face. Flat lights each face once. Unlit skips lighting: faces show the material colour and texture as they are. |
+| `lighting` | `Gouraud` (default), `Flat`, `Unlit` | Gouraud lights each vertex and blends across the face. Flat lights each face once. Unlit skips lighting: faces show the material colour and texture as they are. Only Gouraud responds to point lights: on Flat they leave the image unchanged, and Unlit ignores the directional light too (see [Lighting modes](#lighting-modes)). |
 | `texture_mapping` | `Perspective` (default), `Affine` | Affine skips the perspective correction. It is cheaper, but textures on large faces near the camera visibly bend. |
 | `filter` | `Nearest` (default), `PixelArt` | PixelArt keeps each texel a solid block but blends the screen pixels that fall on a texel edge, so magnified pixel art keeps even proportions as it moves. |
 | `double_sided` | `true` (default), `false` | `false` skips triangles facing away from the camera. |

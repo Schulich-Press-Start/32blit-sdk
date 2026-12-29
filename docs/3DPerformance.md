@@ -171,7 +171,9 @@ CPU profiling is Linux-only; sanitizer support in this driver requires a GCC-com
 
 The workflow runs all tests in this focused driver, not the entire SDK suite: public 3D/render modes, raster/span/profile checks, worker lifecycle, physics, Scene3D and GameScene including update hooks, render timing and motion interpolation/runtime tests, and UI integration. No host-speed threshold, board-time expectation or image golden tied to a CPU is a pass criterion. Configure still enforces the existing dependency archive and versioned-overlay hashes.
 
-The named `blit_renderer_bench` target is excluded from normal builds. It generates geometry and uses the public `Renderer3D` path, not a private board runtime. Supported `--cubes` counts are 1, 64 and 512; `--frames` is 1–120 (default 16), with four fixed warmups. `--moving-camera` varies the view; `--untextured` drops the checker texture (untextured Gouraud is the Smooth path), `--flat` selects Flat lighting and `--vertex-colors` gives every cube-face corner a different vertex colour; `--capture-prefix` writes a generated PPM after timing. `--mesh PROJECT_ROOT NAME` replaces the generated cubes with a real imported model: it loads `NAME` (a project-relative `.mesh.json`) through `sdk::ProjectAssets::mesh3d()`, the same loader a running scene uses, then uploads one mesh per primitive and places one instance per primitive per `--cubes` copy, keeping each primitive's authored material tint and texture. `--cubes` then counts model copies, and reported `submitted_triangles`/`meshes`/`instances` come from the loaded asset. For example, a short heavier offscreen comparison is:
+The named `blit_renderer_bench` target is excluded from normal builds. It generates geometry and uses the public `Renderer3D` path, not a private board runtime. `--cubes` accepts any count from 1 to 512, laid out on the smallest cubic grid that holds
+them (`1`, `64` and `512` land on the historical 1×1, 4×4 and 8×8 layouts); `--frames` is
+1–120 (default 16), with four fixed warmups. `--moving-camera` varies the view; `--untextured` drops the checker texture (untextured Gouraud is the Smooth path), `--flat` selects Flat lighting and `--vertex-colors` gives every cube-face corner a different vertex colour; `--capture-prefix` writes a generated PPM after timing. `--mesh PROJECT_ROOT NAME` replaces the generated cubes with a real imported model: it loads `NAME` (a project-relative `.mesh.json`) through `sdk::ProjectAssets::mesh3d()`, the same loader a running scene uses, then uploads one mesh per primitive and places one instance per primitive per `--cubes` copy, keeping each primitive's authored material tint and texture. `--cubes` then counts model copies, and reported `submitted_triangles`/`meshes`/`instances` come from the loaded asset. For example, a short heavier offscreen comparison is:
 
 ```sh
 build/three-d-release/renderer-tests/blit_renderer_bench --cubes 512 --frames 16 --moving-camera
@@ -1145,6 +1147,10 @@ lanes, moving camera, five passes, renderer only:
 | cubes, 1,500 tris | defaults (Gouraud, double-sided) | 11,184 | 21,154 | 14.10 |
 | cubes, 1,500 tris | single-sided, Gouraud | 7,336 | 13,781 | 9.19 |
 | cubes, 1,500 tris | single-sided, Flat | 5,724 | 10,620 | 7.08 |
+| model, 1,480 tris | single-sided, Flat, 4 point lights | 3,758 | 6,938 | 4.69 |
+| model, 1,480 tris | single-sided, Flat, PixelArt | 4,562 | 8,684 | 5.87 |
+| model, 1,480 tris | defaults, 4 point lights | 11,006 | 20,639 | 13.95 |
+| cubes, 1,500 tris | single-sided, Flat, 4 point lights | 5,773 | 10,660 | 7.11 |
 
 - **The budget fits with room to spare.** 1,480 triangles through the loader is 3.48 ms
   wall at the disciplined end against a 16.7 ms frame budget at 60 FPS and 33.3 ms at 30
@@ -1159,14 +1165,37 @@ lanes, moving camera, five passes, renderer only:
 - **The cube fixture is conservative here.** At equal triangle counts the imported model
   is cheaper per triangle under every option combination, so sizing a budget on cubes
   overstates model cost.
-- **Parity holds.** All six configurations are byte-identical across ARM NEON, ARM scalar
-  (`-DBLIT3D_SCALAR_SPANS`) and x86-64 at matched 320x240, and all six device checksums
-  reproduced under `qemu-arm -cpu cortex-a7` at the same `--frames`. A guard-banded t113
+- **Point lights only reach Gouraud, and they still cost money under the other modes.**
+  Adding four point lights to the single-sided Flat model changed no pixels at all
+  (`a81ecf3d323620aa` at `--lights 0` and at `--lights 4`) while still costing **+4.1%**
+  process CPU (6,938 vs 6,661 us); the same held for cubes (`fe1af4bb65bfa755` at both,
+  +0.4%) and, checked independently on x86, for `floor.mesh.json` and for the procedural
+  fixture. Under Gouraud the same four lights do change pixels and cost **+19.8%**. The
+  cause is in the pinned Pip3D: the Flat path rasterises through
+  `Shading::calculateFaceLighting` → `calculateLambert`, whose light loop handles only
+  `light.type == LIGHT_DIRECTIONAL` — there is no `LIGHT_POINT` branch, unlike
+  `calculateLighting` used by Gouraud. `Unlit` takes the uniform-colour path and skips
+  shading entirely. `collectActiveLightsForBounds` runs in both modes, which is the cost
+  that remains. `Shading.hpp` is one of our versioned overlay files, so the gap can be
+  closed, but it changes the image for every existing Flat scene and needs an overlay SHA
+  re-derivation; it was left alone deliberately. The practical rule for scenes: switch
+  unused point-light slots to intensity 0, and use Gouraud wherever a lamp has to visibly
+  light a surface. The public guides
+  (`docs/site/src/start/3d-lighting.md`, `docs/site/src/api/three_d.md`) previously
+  implied Flat responded to point lights and are corrected alongside this record.
+- **PixelArt at the budget is expensive too:** +30.4% process CPU on the model
+  (6,661 → 8,684 us) on top of single-sided plus Flat, matching the +26.8% measured on
+  6,144 cubes.
+- **Parity holds.** All eleven configurations are byte-identical across ARM NEON, ARM
+  scalar (`-DBLIT3D_SCALAR_SPANS`) and x86-64 at matched 320x240, and every device
+  checksum reproduced under `qemu-arm -cpu cortex-a7` at the same `--frames`. A guard-banded t113
   cross-build (`-DBLIT3D_GUARD_BAND=16`, render size 352x264) also configures, builds
   `--mesh` and renders; its checksum differs by render size, not by pixel path.
 
-Six configurations, each with checksum, pass count and process CPU per triangle, are in
-[miyoo-nds-budget.json](../tools/three-d-checks/miyoo-nds-budget.json). Renderer-only
+Eleven configurations, each with checksum, pass count and process CPU per triangle, are
+in [miyoo-nds-budget.json](../tools/three-d-checks/miyoo-nds-budget.json); samples there
+are unique by configuration rather than by checksum, because two configurations that are
+proved pixel-identical share one. Renderer-only
 capacity at a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time,
 not T113-S3 evidence.
 
