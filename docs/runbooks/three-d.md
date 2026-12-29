@@ -114,6 +114,11 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # --affine switches texture mapping to Affine. All three are reported in the run
 # metadata (double_sided=…, filter=…, mapping=…). --pixel-art and --affine need
 # a texture, so they are rejected with --untextured.
+# --texture-size 8..256 (power of two) resizes the procedural fixture's checker texture;
+# geometry UVs are fixed, so a bigger texture means more texels per screen pixel, which is
+# the oversized-asset case. It is rejected with --mesh: a loaded model's textures come from
+# its asset, so there would be nothing for the flag to change. Runs report texture= for the
+# procedural fixture only, and every size renders a different image.
 # --shadows turns on ground shadows for every placed instance. The fixture's default
 # directional light {0,0,1} is parallel to a horizontal receiver and casts nothing, so
 # --shadows implies --sun (a unit downward light); compare --sun against

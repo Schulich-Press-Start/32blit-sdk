@@ -1019,6 +1019,8 @@ descriptor is read by `sdk::ProjectAssets::mesh3d()` — the same loader a runni
 scene uses, including vertex/normal/index validation and material and texture
 resolution — then uploaded as one mesh per primitive and placed as one instance per
 primitive per `--cubes` copy, keeping each primitive's authored tint and texture.
+`--texture-size 8..256` resizes the procedural fixture's checker only, and is rejected
+with `--mesh`, since a loaded model's textures are fixed by their asset.
 `--unlit` selects `LightingMode3D::Unlit`, the mode a fully baked model uses;
 `--single-sided` disables the default double-sided draw, and `--pixel-art` switches the
 texture filter. `--affine` selects affine texture mapping. `--shadows` turns on ground
@@ -1295,9 +1297,11 @@ which re-derives each stored percentage from its own samples and rejects compari
 recorded options do not select exactly one row. That is a hard requirement now: a pair must
 carry `base_config` and `compared_config` naming every option axis, because a checksum can
 legitimately be shared by two configurations that were proved pixel-identical and can then
-no longer say which row a comparison meant. All 52 comparisons across the four
-sample-schema records (64 samples) are anchored that way; the twelve older records use a
+no longer say which row a comparison meant. All 79 comparisons across the six
+sample-schema records (89 samples) are anchored that way; the twelve older records use a
 different schema and the auditor reports them as skipped rather than silently passing them.
+The axis list the auditor resolves pairs against now includes `texture`, which is what
+caught six texture-size rows becoming ambiguous the moment the new record landed.
 Samples there
 are unique by configuration rather than by checksum, because two configurations that are
 proved pixel-identical share one. Renderer-only
@@ -1357,6 +1361,55 @@ Samples, derived pairs and commands are in
 [miyoo-bands.json](../tools/three-d-checks/miyoo-bands.json). Renderer-only cost at a
 pinned clock on Miyoo hardware; not displayed FPS, not a game frame time, not T113-S3
 evidence.
+
+### Texture size, texture presence and filtering at one gigahertz
+
+The guides tell authors to keep textures no larger than they appear on screen and call
+textured filling the largest cost in a frame. Both are true, and the sizes of the two
+claims were never separated. Device medians, Miyoo Mini Plus, observed 1 GHz, 320x240,
+four bands, two lanes, 125 cubes (1,500 triangles) single-sided and Flat, moving camera,
+ten passes of sixteen frames, process CPU against the 32x32 checker every earlier record
+uses (which reproduces its checksum `fe1af4bb65bfa755`):
+
+| Configuration | Process CPU us | vs 32x32 | Wall us |
+| --- | ---: | ---: | ---: |
+| texture 8x8 | 10,625.0 | +0.1% | 5,713.0 |
+| texture 16x16 | 10,612.8 | −0.0% | 5,651.0 |
+| texture 32x32 | 10,616.9 | — | 5,689.6 |
+| texture 64x64 | 10,681.3 | +0.6% | 5,730.9 |
+| texture 128x128 | 10,835.0 | +2.1% | 5,812.3 |
+| texture 256x256 | 11,385.9 | +7.2% | 6,121.9 |
+| untextured | 4,424.0 | −58.3% | 2,276.2 |
+| Pixel Art filter at 32x32 | 17,793.2 | +67.6% | 9,540.4 |
+
+- **Oversizing costs little time.** 4x oversized is +0.6% process CPU, 16x is +2.1% and
+  64x is +7.2% (+7.6% wall). The same 64x penalty repeats under affine mapping (+7.9%) and
+  under the Pixel Art filter (+6.5%), so it is sampler cost, not one code path. Fix
+  oversized art, but expect single-digit percent back at this budget.
+- **Oversizing costs memory outright.** Textures are RGB565, 2 bytes per texel, charged
+  against `Config3D::resource_budget_bytes` in `create_texture`: 2 KiB at 32x32, 32 KiB at
+  128x128, 128 KiB at 256x256. A 4 MiB budget holds 2,048 textures at 32x32 and 32 at
+  256x256. Capacity, not frame time, is where oversized art actually hurts.
+- **Whether a surface is textured at all is the big dial**: −58.3% process CPU (−60.0%
+  wall) by dropping the texture from this scene, −61.1% against the 256x256 texture. It is
+  the largest single change measured on this fixture and it changes the look, so it is a
+  trade, not a free win. The share is fixture-dependent: this cube fixture is fill-heavy,
+  while the imported model at the same triangle budget texts only some primitives, which is
+  why the imported-model records show smaller texturing shares. Price it on your own scene.
+- **The Pixel Art filter is dearer than the earlier records suggested**: +67.6% here against
+  the +26.8% (6,144 cubes, shipped shading) and +30.4% (imported model at the budget,
+  single-sided + Flat) recorded previously. The filter multiplies the sampler's cost, so its
+  share grows as the rest of the frame gets cheaper and as textured area grows. Treat the
+  earlier figures as a floor.
+- **Every texture size renders a different image** (8x8 through 256x256 all differ), so
+  texture size is never a neutral sweep. Parity: 32x32 reproduces `fe1af4bb65bfa755` and
+  64x64 `ea019ee0526f0cd2` byte-identically on the device, under `qemu-arm -cpu cortex-a7`
+  and on x86-64; 256x256 gives `87fc03a33e5a9224` on device and x86-64.
+
+Samples, derived pairs and commands are in
+[miyoo-texture-size.json](../tools/three-d-checks/miyoo-texture-size.json). Renderer-only
+cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time, not
+T113-S3 evidence.
 
 ### Guard band render cost at one gigahertz
 

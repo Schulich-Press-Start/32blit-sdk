@@ -39,6 +39,8 @@ Each primitive (submesh) of a `.mesh.json` names its own material. `MeshRenderer
 
 The SDK does not build mipmaps. A large texture on a small or distant face is sampled sparsely and shimmers as the camera moves. Size textures for how big they appear on screen, not larger.
 
+Oversizing costs memory outright and frame time mildly. Measured on a Miyoo Mini Plus at 1 GHz with 1,500 textured triangles, a texture 4x larger than it appears is **+0.6%** renderer process CPU, 16x larger **+2.1%**, and 64x larger **+7.2%**; the penalty is the same under affine mapping and under the `PixelArt` filter. The capacity cost is harsher and immediate: 2 bytes per texel against `Config3D::resource_budget_bytes`, so a 4 MiB budget holds 2,048 textures at 32x32 and only 32 at 256x256. Size down for capacity and for the shimmer; the frame time is a smaller part of the reason than it looks. `tools/three-d-checks/miyoo-texture-size.json` holds the numbers.
+
 If you pack several images into one atlas texture, leave padding around each image, or inset the UVs by half a texel. Filtering near a UV edge reads the neighbouring texels, and the texture repeats across its own edges.
 
 ### Alpha and cutout
@@ -54,7 +56,7 @@ Meshes are always opaque. For leaves, fences, grass and other shapes with holes,
 | `Nearest` (default) | Each screen pixel takes the nearest texel. When a texture is magnified by a non-whole factor, some texel rows and columns are repeated and others are not, and which ones changes as the camera moves. | Photographic and noisy textures, distant surfaces, the lowest cost. |
 | `PixelArt` | Each texel stays a solid block, and only the screen pixels that straddle a texel edge are blended. Texels keep even proportions as the object moves. | Pixel-art textures seen close up, where `Nearest` makes texels wobble in size. |
 
-`PixelArt` reads up to four texels for a pixel on a texel edge, where `Nearest` reads one. The documented measurements do not include a `PixelArt` timing. It is not a minification filter: a texture shrunk far below its size still shimmers.
+`PixelArt` reads up to four texels for a pixel on a texel edge, where `Nearest` reads one, and it is expensive: measured on a Miyoo Mini Plus at 1 GHz it costs **+67.6%** renderer process CPU on a fill-heavy scene that is already single-sided and `Flat`, and **+30.4%** on a 1,480-triangle imported model at the same options. Its share grows as the rest of the frame gets cheaper and as textured area grows, so price it on your own scene rather than assuming the smaller number. `tools/three-d-checks/miyoo-texture-size.json` and `miyoo-nds-budget.json` hold the measurements. It is not a minification filter: a texture shrunk far below its size still shimmers.
 
 ![Two copies of a 16x16 pixel-art texture seen at an angle: Nearest on the left with uneven texel sizes, PixelArt on the right with even ones](../images/start/3d/filter-nearest-pixelart.png)
 

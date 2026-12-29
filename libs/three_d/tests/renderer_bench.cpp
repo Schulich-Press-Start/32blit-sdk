@@ -46,7 +46,7 @@ constexpr int grid_side(unsigned cubes) noexcept {
     return side;
 }
 constexpr unsigned width = BLIT3D_BENCH_WIDTH, height = BLIT3D_BENCH_HEIGHT;
-constexpr unsigned texture_size = 32;
+constexpr unsigned default_texture_size = 32;
 
 [[noreturn]] void fail(const char* message) {
     std::fprintf(stderr, "renderer_bench: %s\n", message);
@@ -75,6 +75,13 @@ struct Arguments {
     // `--sun` versus `--sun --shadows` changes exactly one thing and prices shadows
     // against the same lighting.
     bool sun = false, shadows = false;
+    // The guides tell authors to keep textures no larger than they appear on screen and
+    // never priced it. UVs are fixed, so a larger texture means more texels per screen
+    // pixel and a bigger working set: exactly the oversized-asset case. Only the
+    // procedural fixture's checker is resizable; an imported model's textures come from
+    // its asset, so --texture-size is rejected with --mesh rather than reported as a
+    // one-variable change that did not change the asset.
+    unsigned texture_size = default_texture_size;
     const char* capture_prefix = nullptr;
     // Imported-model fixture: a project root plus a project-relative .mesh.json name,
     // i.e. exactly what ProjectAssets::mesh3d() takes. --cubes then counts placed
@@ -86,6 +93,7 @@ struct Arguments {
     std::fprintf(stderr, "usage: blit_renderer_bench [--cubes 1..512] [--frames 1..120] [--lights 0..4] "
                          "[--moving-camera] [--untextured] [--flat | --unlit] [--vertex-colors] "
                          "[--single-sided] [--pixel-art] [--affine] [--sun] [--shadows] "
+                         "[--texture-size 8..256 power of two] "
                          "[--capture-prefix PATH]\n"
                          "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
     std::exit(2);
@@ -139,6 +147,9 @@ Arguments arguments(int argc, char** argv) {
             // per-pixel lighting ever dominates; 4 is the renderer's fixed slot count.
             if (++i == argc) usage();
             result.lights = number(argv[i]);
+        } else if (!std::strcmp(argv[i], "--texture-size")) {
+            if (++i == argc) usage();
+            result.texture_size = number(argv[i]);
         } else if (!std::strcmp(argv[i], "--capture-prefix")) {
             if (++i == argc || !*argv[i] || argv[i][0] == '-') usage();
             result.capture_prefix = argv[i];
@@ -155,6 +166,15 @@ Arguments arguments(int argc, char** argv) {
         result.lights > 4 || !result.frames || result.frames > max_frames) usage();
     if (bool(result.mesh_root) != bool(result.mesh_name) || (result.flat && result.unlit) ||
         (result.pixel_art && !result.textured) || (result.affine && !result.textured)) usage();
+    // The renderer accepts powers of two from 1 to 2048; the bench caps the sweep at 256
+    // so an accidental 2048 cannot silently allocate 8 MB of texture per fixture texture.
+    if (result.texture_size < 8 || result.texture_size > 256 ||
+        (result.texture_size & (result.texture_size - 1))) usage();
+    // Nothing for this flag to change unless a procedural texture is actually attached: a
+    // loaded model takes its textures from its asset, and --untextured attaches none. Fail
+    // explicitly instead of reporting a comparison that held the variable fixed.
+    if ((result.mesh_root || !result.textured) && result.texture_size != default_texture_size)
+        usage();
     return result;
 }
 
@@ -334,11 +354,16 @@ int main(int argc, char** argv) {
     } else {
         geometry.generate(args.cubes);
     }
-    std::array<uint16_t, texture_size * texture_size> checker{};
-    for (unsigned y = 0; y < texture_size; ++y) {
-        for (unsigned x = 0; x < texture_size; ++x) {
+    // The same checker pattern at any power-of-two size: UVs are fixed by the geometry, so
+    // a larger texture means more texels per screen pixel, which is the oversized-asset
+    // case the guides warn about. Four screen pixels per texel at every size, so the
+    // pattern stays legible rather than aliasing away.
+    std::vector<uint16_t> checker(size_t(args.texture_size) * args.texture_size);
+    for (unsigned y = 0; y < args.texture_size; ++y) {
+        for (unsigned x = 0; x < args.texture_size; ++x) {
             const uint16_t rgb565 = ((x / 4 + y / 4) & 1) ? 0x04dd : 0xfca4;
-            checker[y * texture_size + x] = uint16_t(((rgb565 & 31) << 11) | (rgb565 & 0x7e0) | (rgb565 >> 11));
+            checker[size_t(y) * args.texture_size + x] =
+                uint16_t(((rgb565 & 31) << 11) | (rgb565 & 0x7e0) | (rgb565 >> 11));
         }
     }
     // A loaded model supplies one mesh per primitive, reused by every placed copy;
@@ -443,7 +468,8 @@ int main(int argc, char** argv) {
                                                 geometry.indices.data(), args.cubes * 36u,
                                                 args.vertex_colors ? geometry.colors.data() : nullptr}, error);
         require(bool(mesh), error);
-        const auto texture = renderer->create_texture({checker.data(), texture_size, texture_size}, error);
+        const auto texture = renderer->create_texture(
+            {checker.data(), uint16_t(args.texture_size), uint16_t(args.texture_size)}, error);
         require(bool(texture), error);
         const auto instance = renderer->create_instance(mesh, args.textured ? texture : sdk::Texture3D{}, error);
         require(bool(instance), error);
@@ -542,6 +568,13 @@ int main(int argc, char** argv) {
 #else
     const unsigned meshes = 1u, instances = 1u;
 #endif
+    // Only the procedural fixture's checker is resizable; a loaded model's texture size
+    // belongs to its asset, so the field is reported for the fixture it describes.
+#if BLIT3D_BENCH_MESH
+    const bool procedural_fixture = !placed.mesh;
+#else
+    const bool procedural_fixture = true;
+#endif
     std::printf("renderer_bench_version=1 cubes=%u submitted_triangles=%u meshes=%u instances=%u"
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
                 " lighting=%s mapping=%s double_sided=%u filter=%s textured=%u vertex_colors=%u"
@@ -558,6 +591,8 @@ int main(int argc, char** argv) {
                 args.sun ? "downward" : "forward", unsigned(args.shadows),
                 BLIT3D_BENCH_COMPILER_ID, BLIT3D_BENCH_COMPILER_VERSION, BLIT3D_BENCH_BUILD_CONFIG,
                 BLIT3D_BENCH_FP_CONTRACT, process_cpu_clock);
+    if (procedural_fixture)
+        std::printf(" texture=%u", args.texture_size);
 #if BLIT3D_BENCH_MESH
     if (placed.mesh)
         std::printf(" mesh=%s mesh_vertices=%u mesh_primitives=%u mesh_triangles_per_copy=%u",
