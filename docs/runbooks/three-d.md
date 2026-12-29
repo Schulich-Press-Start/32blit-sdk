@@ -123,6 +123,18 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # build (8 bands, 1 lane) is not a parity partner for a 4-band 2-lane ARM build.
 ```
 
+After adding or editing anything in `tools/three-d-checks/*.json`, re-audit the records:
+they are the evidence `docs/3DPerformance.md` quotes, and every stored percentage must
+still follow from its own samples.
+
+```sh
+python3 tools/three-d-checks/audit_records.py
+```
+
+A new comparison must name both sides with `base_config` and `compared_config` covering
+every option axis; comparing by checksum alone is rejected, because configurations proved
+pixel-identical share a checksum.
+
 Bare device compile/link check (Linux/WSL; STM32 160x120 & 320x240, T113 320x240):
 ```sh
 bash tools/check-3d-devices.sh build/three-d-devices

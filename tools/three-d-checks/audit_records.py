@@ -98,22 +98,16 @@ def check_file(path: Path) -> list[str]:
         for side, config_key, want_checksum in (("base", "base_config", base),
                                                 ("compared", "compared_config", compared)):
             config = pair.get(config_key)
-            if config is not None:
-                matches = [s for s in samples if all(s.get(k) == v for k, v in config.items())]
-                label = config_key
-            else:
-                # Older pairs compare by checksum alone. That is only sound while
-                # each checksum belongs to one configuration; records that prove
-                # two configurations pixel-identical must anchor the pair instead.
-                matches = [s for s in samples if s.get("checksum") == want_checksum]
-                label = f"{config_key} absent, checksum {want_checksum}"
-                if len(matches) > 1:
-                    problems.append(
-                        f"derived {name}: {config_key} absent and checksum {want_checksum} "
-                        f"matches {len(matches)} rows; add {config_key}")
-                    continue
+            if config is None:
+                problems.append(
+                    f"derived {name}: {config_key} missing; every comparison must name "
+                    "the options it compared, because a checksum can be shared by two "
+                    "configurations that were proved pixel-identical")
+                continue
+            matches = [s for s in samples if all(s.get(k) == v for k, v in config.items())]
             if len(matches) != 1:
-                problems.append(f"derived {name}: {label} resolves to {len(matches)} rows, expected 1")
+                problems.append(
+                    f"derived {name}: {config_key} resolves to {len(matches)} rows, expected 1")
                 continue
             if matches[0].get("checksum") != want_checksum:
                 problems.append(
@@ -127,6 +121,12 @@ def check_file(path: Path) -> list[str]:
         pixels = pair.get("pixels_changed")
         if pixels is not None and pixels != (base != compared):
             problems.append(f"derived {name}: pixels_changed disagrees with its checksums")
+
+        # A comparison is only meaningful if it changed the options it claims to
+        # have changed. Anything the two sides share is held constant, and the pair
+        # is meaningless if they differ on nothing.
+        if pair.get("base_config") == pair.get("compared_config"):
+            problems.append(f"derived {name}: base_config and compared_config are identical")
 
         for field, suffix in (("wall_percent_higher", "wall_median_us"),
                               ("process_cpu_percent_higher", "process_cpu_median_us")):

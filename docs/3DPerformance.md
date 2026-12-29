@@ -1258,7 +1258,13 @@ Twenty-three configurations, each with checksum, pass count and process CPU per 
 are in [miyoo-nds-budget.json](../tools/three-d-checks/miyoo-nds-budget.json); every
 record in that directory is validated by `python3 tools/three-d-checks/audit_records.py`,
 which re-derives each stored percentage from its own samples and rejects comparisons whose
-recorded options do not select exactly one row. Samples there
+recorded options do not select exactly one row. That is a hard requirement now: a pair must
+carry `base_config` and `compared_config` naming every option axis, because a checksum can
+legitimately be shared by two configurations that were proved pixel-identical and can then
+no longer say which row a comparison meant. All 44 comparisons across the three
+sample-schema records (54 samples) are anchored that way; the twelve older records use a
+different schema and the auditor reports them as skipped rather than silently passing them.
+Samples there
 are unique by configuration rather than by checksum, because two configurations that are
 proved pixel-identical share one. Renderer-only
 capacity at a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time,

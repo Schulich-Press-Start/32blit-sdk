@@ -65,7 +65,8 @@
    "process_cpu_median_us": 8937.085,
    "checksum": "19c07fd36cca2250",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "copies": 64,
@@ -81,7 +82,8 @@
    "process_cpu_median_us": 11120.167,
    "checksum": "5a89c61309e10c02",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "copies": 64,
@@ -97,7 +99,8 @@
    "process_cpu_median_us": 11718.917,
    "checksum": "4edd6929c5665ef3",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "copies": 64,
@@ -113,7 +116,8 @@
    "process_cpu_median_us": 15244.958,
    "checksum": "6dea8b01c3582909",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "copies": 64,
@@ -129,7 +133,8 @@
    "process_cpu_median_us": 22819.667,
    "checksum": "bacb46eef2784140",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "copies": 64,
@@ -145,7 +150,8 @@
    "process_cpu_median_us": 25186.251,
    "checksum": "848cb44397a369f7",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "copies": 64,
@@ -161,7 +167,8 @@
    "process_cpu_median_us": 30901.417,
    "checksum": "6ece992bc3c3dff2",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "copies": 64,
@@ -177,7 +184,8 @@
    "process_cpu_median_us": 13361.75,
    "checksum": "2f8f5499c60a0228",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "copies": 512,
@@ -193,7 +201,8 @@
    "process_cpu_median_us": 51635.417,
    "checksum": "ecfb4620db74197e",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "copies": 512,
@@ -209,7 +218,8 @@
    "process_cpu_median_us": 67393.834,
    "checksum": "624c3c07a9033f0a",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "copies": 512,
@@ -225,7 +235,8 @@
    "process_cpu_median_us": 70574.25,
    "checksum": "c2d4a1654518fbb0",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "copies": 512,
@@ -241,7 +252,8 @@
    "process_cpu_median_us": 47118.749,
    "checksum": "1082af79c023ca15",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "copies": 512,
@@ -257,7 +269,8 @@
    "process_cpu_median_us": 48025.584,
    "checksum": "6d4c81087e20f580",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "copies": 512,
@@ -273,7 +286,8 @@
    "process_cpu_median_us": 100414.833,
    "checksum": "99caf120f328b0e0",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "copies": 512,
@@ -289,7 +303,8 @@
    "process_cpu_median_us": 173510.125,
    "checksum": "4a7d7ef72a121eb0",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "copies": 512,
@@ -305,7 +320,8 @@
    "process_cpu_median_us": 196006.919,
    "checksum": "6d515786e864ec7f",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "copies": 512,
@@ -321,7 +337,8 @@
    "process_cpu_median_us": 86236.082,
    "checksum": "089ed7db3a428f3a",
    "double_sided": 1,
-   "filter": "Nearest"
+   "filter": "Nearest",
+   "mapping": "Perspective"
   },
   {
    "fixture": "(procedural cubes)",
@@ -337,7 +354,8 @@
    "passes": 5,
    "wall_median_us": 22461.084,
    "process_cpu_median_us": 43052.332,
-   "checksum": "dc7b3931a5a1fd2d"
+   "checksum": "dc7b3931a5a1fd2d",
+   "mapping": "Perspective"
   },
   {
    "fixture": "(procedural cubes)",
@@ -353,7 +371,8 @@
    "passes": 5,
    "wall_median_us": 30789.834,
    "process_cpu_median_us": 58816.0,
-   "checksum": "1bb10a61b1e1d39f"
+   "checksum": "1bb10a61b1e1d39f",
+   "mapping": "Perspective"
   },
   {
    "fixture": "(procedural cubes)",
@@ -369,7 +388,8 @@
    "passes": 5,
    "wall_median_us": 48390.084,
    "process_cpu_median_us": 85473.332,
-   "checksum": "3d7fcc8c33f5ec46"
+   "checksum": "3d7fcc8c33f5ec46",
+   "mapping": "Perspective"
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -385,7 +405,8 @@
    "passes": 5,
    "wall_median_us": 55049.083,
    "process_cpu_median_us": 100251.165,
-   "checksum": "8f4f79dc17ea1c99"
+   "checksum": "8f4f79dc17ea1c99",
+   "mapping": "Perspective"
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -401,7 +422,8 @@
    "passes": 5,
    "wall_median_us": 99724.084,
    "process_cpu_median_us": 182922.417,
-   "checksum": "38bbee2be9236814"
+   "checksum": "38bbee2be9236814",
+   "mapping": "Perspective"
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -417,7 +439,8 @@
    "passes": 5,
    "wall_median_us": 8227.666,
    "process_cpu_median_us": 14757.251,
-   "checksum": "ac33eb8c2dcedb5e"
+   "checksum": "ac33eb8c2dcedb5e",
+   "mapping": "Perspective"
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -433,7 +456,8 @@
    "passes": 5,
    "wall_median_us": 14814.416,
    "process_cpu_median_us": 27532.834,
-   "checksum": "1e0357f8aa83fe81"
+   "checksum": "1e0357f8aa83fe81",
+   "mapping": "Perspective"
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -449,7 +473,8 @@
    "passes": 5,
    "wall_median_us": 33388.167,
    "process_cpu_median_us": 60036.333,
-   "checksum": "5b729095e46053ec"
+   "checksum": "5b729095e46053ec",
+   "mapping": "Perspective"
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -465,7 +490,8 @@
    "passes": 5,
    "wall_median_us": 30027.833,
    "process_cpu_median_us": 53156.916,
-   "checksum": "7bd6677207bbcf03"
+   "checksum": "7bd6677207bbcf03",
+   "mapping": "Perspective"
   },
   {
    "fixture": "assets/mesh/pavilion.mesh.json",
@@ -481,7 +507,8 @@
    "passes": 5,
    "wall_median_us": 4661.167,
    "process_cpu_median_us": 8477.584,
-   "checksum": "c5ec0e50961100c0"
+   "checksum": "c5ec0e50961100c0",
+   "mapping": "Perspective"
   }
  ],
  "derived": {
@@ -489,133 +516,661 @@
    "base": "6dea8b01c3582909",
    "compared": "848cb44397a369f7",
    "wall_percent_higher": 64.2,
-   "process_cpu_percent_higher": 65.2
+   "process_cpu_percent_higher": 65.2,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 64,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 64,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "model_64_gouraud_over_unlit": {
    "base": "2f8f5499c60a0228",
    "compared": "848cb44397a369f7",
    "wall_percent_higher": 85.3,
-   "process_cpu_percent_higher": 88.5
+   "process_cpu_percent_higher": 88.5,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 64,
+    "lighting": "Unlit",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 64,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "model_64_flat_over_unlit": {
    "base": "2f8f5499c60a0228",
    "compared": "6dea8b01c3582909",
    "wall_percent_higher": 12.9,
-   "process_cpu_percent_higher": 14.1
+   "process_cpu_percent_higher": 14.1,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 64,
+    "lighting": "Unlit",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 64,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "model_512_gouraud_over_flat": {
    "base": "99caf120f328b0e0",
    "compared": "4a7d7ef72a121eb0",
    "wall_percent_higher": 71.8,
-   "process_cpu_percent_higher": 72.8
+   "process_cpu_percent_higher": 72.8,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 512,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "model_512_gouraud_over_unlit": {
    "base": "089ed7db3a428f3a",
    "compared": "4a7d7ef72a121eb0",
    "wall_percent_higher": 100.3,
-   "process_cpu_percent_higher": 101.2
+   "process_cpu_percent_higher": 101.2,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 512,
+    "lighting": "Unlit",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "model_512_flat_over_unlit": {
    "base": "089ed7db3a428f3a",
    "compared": "99caf120f328b0e0",
    "wall_percent_higher": 16.6,
-   "process_cpu_percent_higher": 16.4
+   "process_cpu_percent_higher": 16.4,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 512,
+    "lighting": "Unlit",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 512,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "cubes_512_gouraud_over_flat": {
    "base": "ecfb4620db74197e",
    "compared": "624c3c07a9033f0a",
    "wall_percent_higher": 28.2,
-   "process_cpu_percent_higher": 30.5
+   "process_cpu_percent_higher": 30.5,
+   "base_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 512,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "cubes_512_gouraud_over_unlit": {
    "base": "1082af79c023ca15",
    "compared": "624c3c07a9033f0a",
    "wall_percent_higher": 32.7,
-   "process_cpu_percent_higher": 43.0
+   "process_cpu_percent_higher": 43.0,
+   "base_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 512,
+    "lighting": "Unlit",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "cubes_512_flat_over_unlit": {
    "base": "1082af79c023ca15",
    "compared": "ecfb4620db74197e",
    "wall_percent_higher": 3.5,
-   "process_cpu_percent_higher": 9.6
+   "process_cpu_percent_higher": 9.6,
+   "base_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 512,
+    "lighting": "Unlit",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 512,
+    "lighting": "Flat",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "model_64_textured_over_untextured": {
    "base": "bacb46eef2784140",
    "compared": "848cb44397a369f7",
    "wall_percent_higher": 11.0,
-   "process_cpu_percent_higher": 10.4
+   "process_cpu_percent_higher": 10.4,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 64,
+    "lighting": "Gouraud",
+    "textured": 0,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 64,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "model_64_lights_4_over_0": {
    "base": "848cb44397a369f7",
    "compared": "6ece992bc3c3dff2",
    "wall_percent_higher": 23.8,
-   "process_cpu_percent_higher": 22.7
+   "process_cpu_percent_higher": 22.7,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 64,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 64,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 4,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "model_512_lights_4_over_0": {
    "base": "4a7d7ef72a121eb0",
    "compared": "6d515786e864ec7f",
    "wall_percent_higher": 13.0,
-   "process_cpu_percent_higher": 13.0
+   "process_cpu_percent_higher": 13.0,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 4,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "cubes_512_vertex_colors_under_gouraud": {
    "base": "624c3c07a9033f0a",
    "compared": "c2d4a1654518fbb0",
    "wall_percent_higher": 7.2,
-   "process_cpu_percent_higher": 4.7
+   "process_cpu_percent_higher": 4.7,
+   "base_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 1
+   }
   },
   "cubes_64_vertex_colors_under_gouraud": {
    "base": "5a89c61309e10c02",
    "compared": "4edd6929c5665ef3",
    "wall_percent_higher": 7.8,
-   "process_cpu_percent_higher": 5.4
+   "process_cpu_percent_higher": 5.4,
+   "base_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 64,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 64,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 1
+   }
   },
   "cubes_512_vertex_colors_under_unlit": {
    "base": "1082af79c023ca15",
    "compared": "6d4c81087e20f580",
    "wall_percent_higher": -4.2,
-   "process_cpu_percent_higher": 1.9
+   "process_cpu_percent_higher": 1.9,
+   "base_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 512,
+    "lighting": "Unlit",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 512,
+    "lighting": "Unlit",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 1
+   }
   },
   "model_64_single_sided_saves": {
    "base": "848cb44397a369f7",
    "compared": "ac33eb8c2dcedb5e",
    "wall_percent_higher": -41.6,
-   "process_cpu_percent_higher": -41.4
+   "process_cpu_percent_higher": -41.4,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 64,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 64,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "model_512_single_sided_saves": {
    "base": "4a7d7ef72a121eb0",
    "compared": "8f4f79dc17ea1c99",
    "wall_percent_higher": -41.8,
-   "process_cpu_percent_higher": -42.2
+   "process_cpu_percent_higher": -42.2,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "cubes_512_single_sided_saves": {
    "base": "624c3c07a9033f0a",
    "compared": "dc7b3931a5a1fd2d",
    "wall_percent_higher": -36.2,
-   "process_cpu_percent_higher": -36.1
+   "process_cpu_percent_higher": -36.1,
+   "base_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "model_64_pixel_art_cost": {
    "base": "848cb44397a369f7",
    "compared": "1e0357f8aa83fe81",
    "wall_percent_higher": 5.1,
-   "process_cpu_percent_higher": 9.3
+   "process_cpu_percent_higher": 9.3,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 64,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 64,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "PixelArt",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "model_512_pixel_art_cost": {
    "base": "4a7d7ef72a121eb0",
    "compared": "38bbee2be9236814",
    "wall_percent_higher": 5.4,
-   "process_cpu_percent_higher": 5.4
+   "process_cpu_percent_higher": 5.4,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "PixelArt",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "cubes_512_pixel_art_cost": {
    "base": "624c3c07a9033f0a",
    "compared": "3d7fcc8c33f5ec46",
    "wall_percent_higher": 37.5,
-   "process_cpu_percent_higher": 26.8
+   "process_cpu_percent_higher": 26.8,
+   "base_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "(procedural cubes)",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "PixelArt",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   },
   "model_512_double_gouraud_over_single_unlit": {
    "base": "4a7d7ef72a121eb0",
    "compared": "7bd6677207bbcf03",
    "wall_percent_higher": -68.3,
-   "process_cpu_percent_higher": -69.4
+   "process_cpu_percent_higher": -69.4,
+   "base_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 512,
+    "lighting": "Gouraud",
+    "textured": 1,
+    "double_sided": 1,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   },
+   "compared_config": {
+    "fixture": "assets/mesh/pavilion.mesh.json",
+    "copies": 512,
+    "lighting": "Unlit",
+    "textured": 1,
+    "double_sided": 0,
+    "filter": "Nearest",
+    "mapping": "Perspective",
+    "lights": 0,
+    "moving_camera": true,
+    "vertex_colors": 0
+   }
   }
  },
  "process_cpu_us_per_submitted_triangle": {
@@ -654,7 +1209,8 @@
   "note": "x86 must be configured at the same BLIT3D_WIDTH/HEIGHT as the ARM build; a 160x120 host build differs by render size, not by pixel path",
   "caveats": [
    "x86 must be configured at the same BLIT3D_WIDTH/HEIGHT as the ARM build; a 160x120 host build differs by render size, not by pixel path",
-   "checksums depend on --frames because the moving-camera run ends at a different camera position; compare captures only at identical frame counts"
+   "checksums depend on --frames because the moving-camera run ends at a different camera position; compare captures only at identical frame counts",
+   "every derived pair now carries base_config / compared_config over all option axes, which required a mapping axis on samples taken before the mapping axis existed; all of those runs used the bench default Perspective, so mapping is recorded as Perspective rather than omitted. No sample was re-measured to add it."
   ]
  },
  "load_limits": {
