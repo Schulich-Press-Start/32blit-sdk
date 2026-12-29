@@ -1,0 +1,49 @@
+{
+  "record_format": 1,
+  "experiment": "miyoo-1ghz-forward-point-light-capacity-cost",
+  "question": "Does the forward per-pixel point-light term justify a per-band deferred lamp pass?",
+  "scope": "offscreen-render-capacity-not-displayed-fps",
+  "device": "Miyoo Mini Plus, dual Cortex-A7",
+  "clock_khz_requested": 1000000,
+  "clock_khz_observed": 1000000,
+  "governor_during_runs": "performance",
+  "governor_restored": "ondemand",
+  "configured_min_khz_restored": 400000,
+  "configured_max_khz_restored": 1200000,
+  "thermal_sensor": "not exposed at standard sysfs path on this firmware",
+  "compiler": {"id": "GNU", "version": "15.3.0", "toolchain": "t113.toolchain armv7-eabihf", "build_type": "Release"},
+  "contract": {
+    "render_size": [320, 240],
+    "bands": 4,
+    "lanes": 2,
+    "worker_cpu": 1,
+    "guard_band": 0,
+    "lighting": "Gouraud",
+    "texture_mapping": "Perspective",
+    "filter": "Nearest",
+    "double_sided": true,
+    "presenter": "none (offscreen render only)",
+    "audio": "none",
+    "light_slots": "Renderer3D::set_point_light, range 8, intensity 0.9, static positions"
+  },
+  "command_template": "blit_renderer_bench --cubes <1|64|512> --frames 32 --moving-camera --lights <0|4>",
+  "warmups": 4,
+  "repetitions": 3,
+  "samples": [
+    {"cubes": 512, "submitted_triangles": 6144, "moving_camera": true, "lights": 0, "wall_median_us": [34960.500, 35056.416, 35424.666], "process_cpu_median_us": [66098.249, 66083.418, 66212.500], "checksum": "84ccc095c1eff997"},
+    {"cubes": 512, "submitted_triangles": 6144, "moving_camera": true, "lights": 4, "wall_median_us": [39761.084, 39467.666, 40270.333], "process_cpu_median_us": [74719.583, 74766.583, 74711.416], "checksum": "a650154f716cc80f"},
+    {"cubes": 64, "submitted_triangles": 768, "moving_camera": false, "lights": 0, "wall_median_us": [5853.500], "process_cpu_median_us": [10897.001], "checksum": "752113ae2488db69"},
+    {"cubes": 64, "submitted_triangles": 768, "moving_camera": false, "lights": 4, "wall_median_us": [6962.750], "process_cpu_median_us": [13009.666], "checksum": "3f7fa154184a03bc"}
+  ],
+  "comparison": {
+    "paired_by": "cubes + moving_camera",
+    "single_change": "number of enabled forward point-light slots",
+    "wall_delta_percent_6144_tri": 13.4,
+    "process_cpu_delta_percent_6144_tri": 13.0,
+    "wall_delta_percent_768_tri": 19.0,
+    "correctness": "checksum stable per configuration; lights change pixels by design",
+    "notes": "64-cube rows are single-pass smoke runs; the 512-cube rows are the paired three-pass comparison."
+  },
+  "decision": "Keep the forward point-light path. Do not port Pip3D v1.0.0's per-band deferred lamp pass on these numbers; its ZCurve/ScreenProjector encoding is absent at the pinned 498ceee4. Revisit only if cpu_profile.hpp sampling on a real scene shows lighting-dominated hotspots.",
+  "boundary": "Renderer-only offscreen capacity on Miyoo Mini Plus at a pinned clock. Not displayed FPS, not full-game frame time, not physical T113-S3 evidence."
+}

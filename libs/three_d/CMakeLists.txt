@@ -84,8 +84,12 @@ endif()
 if(NOT BLIT3D_GUARD_BAND STREQUAL "0" AND blit3d_variants)
     message(FATAL_ERROR "BLIT3D_GUARD_BAND is for game builds, not with BLIT3D_RENDER_VARIANTS")
 endif()
+# Cache-visible: tools/three-d-checks adds libs/three_d/tests as a sibling directory
+# through find_package, so the tests scope cannot see directory-scope variables.
 math(EXPR blit3d_render_width "${BLIT3D_WIDTH} + 2 * ${BLIT3D_GUARD_BAND}")
 math(EXPR blit3d_render_height "${BLIT3D_HEIGHT} + 3 * ${BLIT3D_GUARD_BAND} / 2")
+set(blit3d_render_width "${blit3d_render_width}" CACHE INTERNAL "Guard-banded render width")
+set(blit3d_render_height "${blit3d_render_height}" CACHE INTERNAL "Guard-banded render height")
 if(NOT blit3d_variants)
     blit3d_check_size(${BLIT3D_WIDTH} ${BLIT3D_HEIGHT} ${blit3d_render_height})
 endif()

@@ -907,6 +907,52 @@ A phase sample of the two-lane game, async helper, attributed 24.6 ms of Route's
 
 These are short samples. They do not establish sustained thermal behaviour, unique LCD scanout or T113 performance. Sanitized numbers are in [miyoo-lighting-presenter.json](../tools/three-d-checks/miyoo-lighting-presenter.json).
 
+### Forward point-light cost at one gigahertz
+
+`blit_renderer_bench` gained `--lights 0..4`, which installs that many static forward
+point lights (`Renderer3D::set_point_light`, the renderer's fixed four slots) around
+the cube grid at range 8 and intensity .9, alongside the usual directional light. The
+fixture is otherwise unchanged: offscreen `render()` capacity only, no presenter, no
+simulation, no audio, 320x240, four bands, two lanes pinned to CPU 1, Gouraud
+perspective-textured cubes.
+
+The question this answers is whether the per-pixel lighting term is large enough to
+justify replacing the forward path with Pip3D v1.0.0's per-band deferred lamp pass.
+Device: Miyoo Mini Plus, dual Cortex-A7, governor `performance` with min/max pinned to
+an observed 1 GHz (`cpuinfo_cur_freq` read back as 1000000 before and after). Build:
+`t113.toolchain` (Bootlin `armv7-eabihf`, GCC 15.3.0), Release, `BLIT3D_WIDTH=320`,
+`BLIT3D_HEIGHT=240`, `BLIT3D_BANDS=4`, `BLIT3D_RENDER_THREADS=2`,
+`BLIT3D_RENDER_WORKER_CPU=1`, guard band 0. Medians are nearest-rank over 32 frames
+after four warmups; three interleaved passes per case at the heavy size.
+
+| Workload | Lights | Wall median us | Process CPU median us |
+|---|---:|---:|---:|
+| 512 cubes (6,144 triangles), moving camera | 0 | 34,960 / 35,056 / 35,424 | 66,098 / 66,083 / 66,212 |
+| 512 cubes (6,144 triangles), moving camera | 4 | 39,761 / 39,468 / 40,270 | 74,719 / 74,767 / 74,711 |
+| 64 cubes (768 triangles), static camera | 0 | 5,854 | 10,897 |
+| 64 cubes (768 triangles), static camera | 4 | 6,963 | 13,010 |
+
+**Four point lights cost 13.4% wall and 13.0% process CPU at 6,144 triangles, and
+about 19% at 768.** The share rises as geometry falls because lit-pixel count does not
+scale with triangle count. Checksums are stable per configuration (moving-camera
+512-cube: `84ccc095c1eff997` with no lights, `a650154f716cc80f` with four), so the
+delta is not a rendering-order artifact.
+
+This keeps the earlier attribution intact: at shipped scene settings textured fill and
+planar shadows dominate, and per-pixel lighting never appears as a sampled hotspot.
+Forward point lights are affordable but not free, so the practical authoring rule is
+to keep lit area bounded rather than to rewrite the lighting stage. A per-band
+deferred lamp pass is **not** justified by these numbers: the geometry in the sampled
+workloads is already cheaper to rasterize than the pixels lights touch, and v1.0.0's
+lamp pass carries a Z-curve/`ScreenProjector` encoding that does not exist at the
+pinned `498ceee4`. Revisit only if a real scene shows lighting dominating
+`cpu_profile.hpp` samples with lights enabled.
+
+Sanitized numbers are in
+[miyoo-point-lights.json](../tools/three-d-checks/miyoo-point-lights.json). This is
+renderer-only capacity at a pinned clock on Miyoo hardware; it is not displayed FPS,
+not a game frame time, and not T113-S3 evidence.
+
 ## Reproducible before/after records
 
 Keep machine-readable records alongside the experiment's public procedural source or in an approved results artifact, with this structure:

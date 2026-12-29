@@ -39,12 +39,12 @@ void require(bool result, sdk::Error3D error) {
 }
 
 struct Arguments {
-    unsigned cubes = 64, frames = 16;
+    unsigned cubes = 64, frames = 16, lights = 0;
     bool moving_camera = false, textured = true, flat = false, vertex_colors = false;
     const char* capture_prefix = nullptr;
 };
 [[noreturn]] void usage() {
-    std::fprintf(stderr, "usage: blit_renderer_bench [--cubes 1|64|512] [--frames 1..120] "
+    std::fprintf(stderr, "usage: blit_renderer_bench [--cubes 1|64|512] [--frames 1..120] [--lights 0..4] "
                          "[--moving-camera] [--untextured] [--flat] [--vertex-colors] [--capture-prefix PATH]\n");
     std::exit(2);
 }
@@ -76,6 +76,11 @@ Arguments arguments(int argc, char** argv) {
         } else if (!std::strcmp(argv[i], "--frames")) {
             if (++i == argc) usage();
             result.frames = number(argv[i]);
+        } else if (!std::strcmp(argv[i], "--lights")) {
+            // Forward point-light slots, all lit through the whole run. Answers whether
+            // per-pixel lighting ever dominates; 4 is the renderer's fixed slot count.
+            if (++i == argc) usage();
+            result.lights = number(argv[i]);
         } else if (!std::strcmp(argv[i], "--capture-prefix")) {
             if (++i == argc || !*argv[i] || argv[i][0] == '-') usage();
             result.capture_prefix = argv[i];
@@ -84,7 +89,7 @@ Arguments arguments(int argc, char** argv) {
         }
     }
     if ((result.cubes != 1 && result.cubes != 64 && result.cubes != 512) ||
-        !result.frames || result.frames > max_frames) usage();
+        result.lights > 4 || !result.frames || result.frames > max_frames) usage();
     return result;
 }
 
@@ -245,6 +250,14 @@ int main(int argc, char** argv) {
     require(options_set, error);
     const bool light_set = renderer->set_directional_light({0,0,1}, {255,255,255}, .8f, error);
     require(light_set, error);
+    // Lights sit around the cube grid so their falloff covers real span area. Positions
+    // are static, keeping the measured delta attributable to per-pixel lighting alone.
+    for (unsigned slot = 0; slot < args.lights; ++slot) {
+        const float angle = float(slot) * 1.5707963f;
+        const bool point_set = renderer->set_point_light(uint8_t(slot),
+            {std::sin(angle) * 4.0f, std::cos(angle) * 4.0f, 10.0f}, {255,255,255}, 8.0f, .9f, error);
+        require(point_set, error);
+    }
 
     std::array<sdk::Camera3DValue, max_frames> cameras{};
     for (unsigned i = 0; i < args.frames; ++i) {
@@ -286,10 +299,10 @@ int main(int argc, char** argv) {
     std::printf("renderer_bench_version=1 cubes=%u submitted_triangles=%u meshes=1 instances=1"
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
                 " lighting=%s mapping=Perspective double_sided=1 filter=Nearest textured=%u vertex_colors=%u"
-                " compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s process_cpu_clock=%s",
+                " lights=%u compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s process_cpu_clock=%s",
                 args.cubes, args.cubes * 12, args.frames, warmups, unsigned(args.moving_camera), width, height,
                 BLIT3D_BENCH_BANDS, BLIT3D_BENCH_LANES, BLIT3D_BENCH_WORKER_CPU, args.flat ? "Flat" : "Gouraud",
-                unsigned(args.textured), unsigned(args.vertex_colors),
+                unsigned(args.textured), unsigned(args.vertex_colors), args.lights,
                 BLIT3D_BENCH_COMPILER_ID, BLIT3D_BENCH_COMPILER_VERSION, BLIT3D_BENCH_BUILD_CONFIG, process_cpu_clock);
     wall.print("render_wall", args.frames);
     cpu.print("render_process_cpu", args.frames);

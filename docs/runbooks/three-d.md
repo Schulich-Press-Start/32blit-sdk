@@ -100,6 +100,8 @@ Procedural offscreen benchmark (excluded from default build and CTest):
 cmake --build build/three-d-release --target blit_renderer_bench --parallel 2
 BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
   --cubes 64 --frames 16 --moving-camera
+# Add up to four forward point lights to price the per-pixel lighting term:
+#   --lights 0|4   (see docs/3DPerformance.md "Forward point-light cost")
 ```
 
 Bare device compile/link check (Linux/WSL; STM32 160x120 & 320x240, T113 320x240):
