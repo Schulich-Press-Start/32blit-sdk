@@ -1155,6 +1155,10 @@ lanes, moving camera, five passes, renderer only:
 | cubes, 1,500 tris | single-sided, Flat, Affine | 5,025 | 9,268 | 6.18 |
 | model, 1,480 tris | single-sided, Flat, PixelArt, Affine | 4,504 | 8,130 | 5.49 |
 | model, 1,480 tris | defaults, Affine | 8,785 | 16,424 | 11.10 |
+| model, 1,480 tris at 160x120 | defaults (Gouraud, double-sided, Perspective) | 6,786 | 12,334 | 8.33 |
+| model, 1,480 tris at 160x120 | single-sided, Flat, Affine | 2,239 | 4,152 | 2.81 |
+| cubes, 1,500 tris at 160x120 | defaults (Gouraud, double-sided, Perspective) | 6,900 | 12,968 | 8.65 |
+| cubes, 1,500 tris at 160x120 | single-sided, Flat, Affine | 2,816 | 5,489 | 3.66 |
 
 - **The budget fits with room to spare.** 1,480 triangles through the loader is 3.48 ms
   wall at the disciplined end against a 16.7 ms frame budget at 60 FPS and 33.3 ms at 30
@@ -1184,6 +1188,17 @@ lanes, moving camera, five passes, renderer only:
   Affine together take the 1,480-triangle model to **65.7% below** the shipped
   double-sided Gouraud perspective default (5,914 vs 17,225 us). Affine does not buy back
   the PixelArt price: PixelArt still costs +37.5% over Nearest once mapping is affine.
+- **Resolution buys less than its pixel count suggests, and less than culling or Flat.**
+  320x240 to 160x120 is a quarter of the pixels but only **28.4%** less process CPU on the
+  model at the shipped defaults and 29.8% once single-sided + Flat + Affine is already
+  applied (38.7% / 40.8% on cubes). Ranked by what they remove from a 1,480-triangle
+  model's process CPU: **back-face culling 40.0%, Flat 35.5%, halving the render size
+  28.4%, Affine 11.2%.** The model shrinks less than the cube fixture does, so a larger
+  share of the model's frame is resolution-independent; `blit_renderer_bench` does not
+  split that residual into setup versus raster, so the split is not established here.
+  Everything combines: single-sided + Flat +
+  Affine at 160x120 is 4,152 us process CPU and 2.24 ms wall, **75.9% below** the shipped
+  default at 320x240.
 - **The cube fixture is conservative here.** At equal triangle counts the imported model
   is cheaper per triangle under every option combination, so sizing a budget on cubes
   overstates model cost.
@@ -1208,13 +1223,18 @@ lanes, moving camera, five passes, renderer only:
 - **PixelArt at the budget is expensive too:** +30.4% process CPU on the model
   (6,661 → 8,684 us) on top of single-sided plus Flat, matching the +26.8% measured on
   6,144 cubes.
-- **Parity holds.** All fifteen configurations are byte-identical across ARM NEON, ARM
-  scalar (`-DBLIT3D_SCALAR_SPANS`) and x86-64 at matched 320x240, and every device
-  checksum reproduced under `qemu-arm -cpu cortex-a7` at the same `--frames`. A guard-banded t113
+- **Parity holds.** All nineteen configurations — 320x240 and 160x120 — are byte-identical
+  across ARM NEON, ARM scalar (`-DBLIT3D_SCALAR_SPANS`) and x86-64 at matched render
+  settings, and every device checksum reproduced under `qemu-arm -cpu cortex-a7` at the
+  same `--frames`. Parity needs `BLIT3D_BANDS` and `BLIT3D_RENDER_THREADS` to match as
+  well as width and height: the same 160x120 mesh run is `9c1e4ebc5cba6def` at 4 bands /
+  2 lanes (both ARM paths and a matching x86 build) and `a714fcb81c21ef90` at the default
+  8 bands / 1 lane, so a default host build is not a parity partner for a 4-band 2-lane
+  ARM build. A guard-banded t113
   cross-build (`-DBLIT3D_GUARD_BAND=16`, render size 352x264) also configures, builds
   `--mesh` and renders; its checksum differs by render size, not by pixel path.
 
-Fifteen configurations, each with checksum, pass count and process CPU per triangle, are
+Nineteen configurations, each with checksum, pass count and process CPU per triangle, are
 in [miyoo-nds-budget.json](../tools/three-d-checks/miyoo-nds-budget.json); samples there
 are unique by configuration rather than by checksum, because two configurations that are
 proved pixel-identical share one. Renderer-only
