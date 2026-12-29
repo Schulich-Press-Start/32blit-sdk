@@ -122,9 +122,17 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # holds them, so an exact triangle budget is expressible (--cubes 125 is 1,500
 # procedural triangles; 1/64/512 keep their historical 1x1/4x4/8x8 layouts).
 # See docs/3DPerformance.md "A Nintendo DS triangle budget at one gigahertz".
-# Compare checksums only between builds with identical BLIT3D_WIDTH, BLIT3D_HEIGHT,
-# BLIT3D_BANDS and BLIT3D_RENDER_THREADS, and at the same --frames. A default host
-# build (8 bands, 1 lane) is not a parity partner for a 4-band 2-lane ARM build.
+# Compare checksums only between builds with identical BLIT3D_WIDTH, BLIT3D_HEIGHT and
+# BLIT3D_BANDS, and at the same --frames. --frames matters because the fixture drives the
+# camera from the frame index (phase = i * 0.075) and reports the checksum of the LAST
+# rendered frame, so a frames-16 run and a frames-8 run of one build end at different
+# camera poses (the same 160x120 configuration is 4eae12660f9e4b91 at 16 and
+# e3affe509182dfc9 at 8). BLIT3D_RENDER_THREADS never changes the framebuffer. BLIT3D_BANDS
+# changes pixels only on Gouraud paths, in steps of band height (double-sided Gouraud model
+# at 320x240 frames 16: d31435388955435c at bands 1/2/4, 870003750815221e at 8,
+# 95cfc79a78691696 at 16); a Flat or Unlit scene is pixel-identical at every band count.
+# A default host build (8 bands, 1 lane) is therefore a valid parity partner for a
+# 4-band 2-lane ARM build only for Flat/Unlit configurations.
 ```
 
 After adding or editing anything in `tools/three-d-checks/*.json`, re-audit the records:

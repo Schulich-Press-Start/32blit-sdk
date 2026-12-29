@@ -1277,11 +1277,14 @@ lanes, moving camera, five passes, renderer only:
 - **Parity holds.** All twenty-seven configurations — 320x240, 160x120, and the colour-stream probe set — are byte-identical
   across ARM NEON, ARM scalar (`-DBLIT3D_SCALAR_SPANS`) and x86-64 at matched render
   settings, and every device checksum reproduced under `qemu-arm -cpu cortex-a7` at the
-  same `--frames`. Parity needs `BLIT3D_BANDS` and `BLIT3D_RENDER_THREADS` to match as
-  well as width and height: the same 160x120 mesh run is `9c1e4ebc5cba6def` at 4 bands /
-  2 lanes (both ARM paths and a matching x86 build) and `a714fcb81c21ef90` at the default
-  8 bands / 1 lane, so a default host build is not a parity partner for a 4-band 2-lane
-  ARM build. A guard-banded t113
+  same `--frames`. Parity needs `BLIT3D_WIDTH`, `BLIT3D_HEIGHT` and the bench's `--frames`
+  to match: the fixture drives the camera from the frame index (`phase = i * 0.075`) and
+  reports the checksum of the *last* rendered frame, so the same 160x120 configuration is
+  `4eae12660f9e4b91` at `--frames 16` and `e3affe509182dfc9` at `--frames 8`. An earlier
+  revision of this section blamed such a mismatch on `BLIT3D_BANDS` and
+  `BLIT3D_RENDER_THREADS`; that attribution was wrong and is corrected below and in
+  `tools/three-d-checks/miyoo-bands.json`. `BLIT3D_RENDER_THREADS` never changes the
+  framebuffer at all. A guard-banded t113
   cross-build (`-DBLIT3D_GUARD_BAND=16`, render size 352x264) also configures, builds
   `--mesh` and renders; its checksum differs by render size, not by pixel path.
 
@@ -1300,6 +1303,60 @@ are unique by configuration rather than by checksum, because two configurations 
 proved pixel-identical share one. Renderer-only
 capacity at a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time,
 not T113-S3 evidence.
+
+### Render band count and lane count at one gigahertz
+
+`BLIT3D_BANDS` (default 8) and `BLIT3D_RENDER_THREADS` (default 1) are build options with
+no measured price until now. Device medians, Miyoo Mini Plus, observed 1 GHz, 320x240,
+moving camera, ten passes of sixteen frames, single-sided Flat already applied, process CPU
+(wall in brackets), against the 4 bands / 2 lanes contract every record here uses:
+
+| Bands / lanes | Imported model, 1,480 triangles | Cubes, 1,500 triangles |
+| --- | ---: | ---: |
+| 1 / 2 | −10.3% [+69.4%] | −12.3% [+62.9%] |
+| 2 / 2 | −6.9% [+2.7%] | −6.1% [−7.9%] |
+| 4 / 2 (contract) | 6,656.0 [3,501.3] | 10,668.5 [5,744.2] |
+| 8 / 2 (default bands) | +7.1% [+11.8%] | +10.7% [+36.8%] |
+| 16 / 2 | +26.0% [+26.1%] | +30.3% [+29.3%] |
+| 4 / 1 (default threads) | −8.3% [+74.7%] | −4.1% [+78.5%] |
+| 8 / 1 (both defaults) | −2.2% [+86.4%] | +9.3% [+103.5%] |
+
+- **The default band count is a cost.** 320x240 with `BLIT3D_BANDS=8` (the default) costs
+  **+7.1%** process CPU and **+11.8%** wall over 4 bands on the model, and **+10.7%** /
+  **+36.8%** on cubes; 16 bands is +26.0% / +30.3%. Per-band setup and synchronisation is
+  not free. The saving is pixel-identical for Flat and Unlit scenes — see the pixels point
+  below — so it is the cheapest lever measured on those paths.
+- **Never go below two bands with two lanes.** Band 0 stays on the owner thread, so one band
+  leaves the worker idle and wall time rises **+69.4%** (model) / **+62.9%** (cubes) even
+  though process CPU falls. Two bands is the cheapest CPU setting that still fills both
+  lanes; four bands is the fastest wall time measured.
+- **The second lane costs CPU to buy wall time.** At 4 bands, one lane uses **8.3%** less
+  process CPU on model (**4.1%** on cubes) and takes **74.7%** longer in wall (78.5% on
+  cubes). That is the quantified price of the guides' "use `BLIT3D_RENDER_THREADS=2` on
+  dual-core devices": a few percent of renderer CPU for roughly half the frame.
+- **Bands can change pixels; lanes never do.** Single-sided Flat renders `a81ecf3d323620aa`
+  and 125 cubes render `fe1af4bb65bfa755` at bands 1, 2, 4, 8 and 16 with one or two lanes,
+  on the device. The shipped default is not invariant: the same model drawn double-sided
+  Gouraud with perspective mapping gives `d31435388955435c` at 1, 2 or 4 bands,
+  `870003750815221e` at 8 and `95cfc79a78691696` at 16 — in steps of band height, and the
+  x86 ladder fills in the same way (bands 3 and 6 both give `2f5a1fce88dde879`, 10 gives
+  `13f2e7634b38aa5d`). Frame diffing the default at 4 against 8 bands at 320x240:
+  **1,257 of 76,800 pixels** differ (1.64%, mean channel difference 0.043 of 255). The
+  mechanism was not traced to a line; exposure sampling reaching
+  `floor(3*band_height/4)+2` rows into a band is consistent with the step pattern.
+- **Corrected claim.** A caveat published with the resolution-axis and shadow records said
+  parity requires matching `BLIT3D_BANDS` and `BLIT3D_RENDER_THREADS`, citing
+  `9c1e4ebc5cba6def` at 4 bands / 2 lanes against `a714fcb81c21ef90` at 8 bands / 1 lane at
+  160x120. Neither checksum reproduces at 160x120 at `--frames` 5, 8, 16 or 32 in either
+  build, and the mechanism was misattributed: lanes never change pixels, and the variable
+  that actually differed was `--frames`, because the checksum is of the last frame and the
+  camera pose is indexed by frame number. No stored percentage in any record is affected —
+  every timing pair held bands, lanes and frames fixed at 4 / 2 / 16.
+
+Samples, derived pairs and commands are in
+[miyoo-bands.json](../tools/three-d-checks/miyoo-bands.json). Renderer-only cost at a
+pinned clock on Miyoo hardware; not displayed FPS, not a game frame time, not T113-S3
+evidence.
 
 ### Guard band render cost at one gigahertz
 

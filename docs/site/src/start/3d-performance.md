@@ -62,9 +62,9 @@ Taken together on the same 1,480 triangles, culling + `Flat` + `Affine` is **-65
 
 | CMake option | Effect |
 | --- | --- |
-| `BLIT3D_RENDER_THREADS=2` | Renders with a second thread on a different band of the screen. Use it on dual-core devices. The game still calls the renderer from one thread. |
+| `BLIT3D_RENDER_THREADS=2` | Renders with a second thread on a different band of the screen. Use it on dual-core devices. The game still calls the renderer from one thread. Measured at 1,480 triangles on a Miyoo Mini Plus at 1 GHz: it costs **+4% to +9%** renderer process CPU and takes **43% less wall time**. Worth it; it is not free. |
 | `BLIT3D_RENDER_WORKER_CPU=1` | Pins that second thread to one CPU core (Linux only). |
-| `BLIT3D_BANDS` | Number of horizontal bands, default 8. It must divide the render height with at least 9 rows per band. |
+| `BLIT3D_BANDS` | Number of horizontal bands, default 8. It must divide the render height with at least 9 rows per band. Fewer bands means less per-band overhead: at 320x240, 4 bands cost **-7.1%** process CPU and **-11.8%** wall against the default 8 on a 1,480-triangle scene, and for a `Flat` or `Unlit` scene that change is pixel-identical (`Gouraud` scenes do change pixels with band height, so look at the result). Do not go below 2 bands with `BLIT3D_RENDER_THREADS=2`: the first band always stays on the game's thread, so a single band leaves the second lane idle and wall time rises **+63% to +69%**. |
 
 Always time Release builds. Debug, sanitizer and profiling builds are not comparable with them.
 

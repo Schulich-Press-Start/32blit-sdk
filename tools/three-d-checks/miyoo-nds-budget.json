@@ -1889,7 +1889,9 @@
   "device_cross_check": "all six device checksums reproduced bit-for-bit under qemu-arm -cpu cortex-a7 at the same --frames 16",
   "guard_band": "a guard-banded t113 cross-build (BLIT3D_GUARD_BAND=16, render size 352x264) configures, builds --mesh and renders; its checksum differs by render size, as expected, not by pixel path",
   "caveats": [
-   "parity requires matching BLIT3D_BANDS and BLIT3D_RENDER_THREADS as well as width and height: the same 160x120 mesh configuration is 9c1e4ebc5cba6def at bands 4 / lanes 2 (both ARM paths and a matching x86 build) and a714fcb81c21ef90 at bands 8 / lanes 1, so a default host build is not a parity partner for a 4-band 2-lane ARM build"
+      "parity requires matching BLIT3D_WIDTH, BLIT3D_HEIGHT and the bench's --frames, because the fixture drives the camera from the frame index (phase = i * 0.075) and reports the checksum of the last rendered frame: the same 160x120 configuration is 4eae12660f9e4b91 at --frames 16 and e3affe509182dfc9 at --frames 8.",
+      "BLIT3D_RENDER_THREADS never changes the framebuffer: 4 bands / 1 lane and 4 bands / 2 lanes give d31435388955435c (double-sided Gouraud) and a81ecf3d323620aa (single-sided Flat) on the device and on x86-64. BLIT3D_BANDS changes pixels only on Gouraud paths, in steps of band height: the same Gouraud model is d31435388955435c at 1, 2 or 4 bands, 870003750815221e at 8 and 95cfc79a78691696 at 16. A Flat or Unlit scene is pixel-identical across every band count.",
+      "superseded: an earlier revision of this caveat attributed a 160x120 mismatch (9c1e4ebc5cba6def versus a714fcb81c21ef90) to bands and lanes. Neither checksum reproduces at 160x120 at frames 5, 8, 16 or 32 in either build and the attribution was wrong; the variable that differed was --frames. See tools/three-d-checks/miyoo-bands.json parity_correction. No timing pair in this record compared across band counts, so no stored percentage is affected."
   ]
  },
  "headroom": {
