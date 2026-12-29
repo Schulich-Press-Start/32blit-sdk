@@ -26,7 +26,7 @@ AXES = (
     "fixture", "copies", "frames", "lights", "moving_camera", "textured",
     "lighting", "vertex_colors", "double_sided", "filter", "mapping",
     "render_size", "bands", "lanes", "guard_band", "mesh", "copies_of_mesh",
-    "directional_light", "shadows", "texture",
+    "directional_light", "shadows", "texture", "meshes", "instances",
 )
 
 REQUIRED_TOP_LEVEL = ("record_format", "experiment", "question", "scope", "device")

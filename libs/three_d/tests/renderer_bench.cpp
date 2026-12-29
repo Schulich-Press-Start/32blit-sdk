@@ -82,6 +82,11 @@ struct Arguments {
     // its asset, so --texture-size is rejected with --mesh rather than reported as a
     // one-variable change that did not change the asset.
     unsigned texture_size = default_texture_size;
+    // The guides say "merge many small meshes that share a material into one" without
+    // pricing it. --meshes splits the procedural cubes into that many separate meshes and
+    // instances at identical total triangles and identical world positions, so the only
+    // variable is how many submissions the renderer has to set up and walk.
+    unsigned meshes = 1;
     const char* capture_prefix = nullptr;
     // Imported-model fixture: a project root plus a project-relative .mesh.json name,
     // i.e. exactly what ProjectAssets::mesh3d() takes. --cubes then counts placed
@@ -93,7 +98,7 @@ struct Arguments {
     std::fprintf(stderr, "usage: blit_renderer_bench [--cubes 1..512] [--frames 1..120] [--lights 0..4] "
                          "[--moving-camera] [--untextured] [--flat | --unlit] [--vertex-colors] "
                          "[--single-sided] [--pixel-art] [--affine] [--sun] [--shadows] "
-                         "[--texture-size 8..256 power of two] "
+                         "[--texture-size 8..256 power of two] [--meshes 1..cubes] "
                          "[--capture-prefix PATH]\n"
                          "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
     std::exit(2);
@@ -150,6 +155,9 @@ Arguments arguments(int argc, char** argv) {
         } else if (!std::strcmp(argv[i], "--texture-size")) {
             if (++i == argc) usage();
             result.texture_size = number(argv[i]);
+        } else if (!std::strcmp(argv[i], "--meshes")) {
+            if (++i == argc) usage();
+            result.meshes = number(argv[i]);
         } else if (!std::strcmp(argv[i], "--capture-prefix")) {
             if (++i == argc || !*argv[i] || argv[i][0] == '-') usage();
             result.capture_prefix = argv[i];
@@ -174,6 +182,13 @@ Arguments arguments(int argc, char** argv) {
     // loaded model takes its textures from its asset, and --untextured attaches none. Fail
     // explicitly instead of reporting a comparison that held the variable fixed.
     if ((result.mesh_root || !result.textured) && result.texture_size != default_texture_size)
+        usage();
+    // Splitting applies to the procedural fixture, which owns one mesh holding every
+    // cube. An imported model is already one mesh per primitive, so its instance count is
+    // a property of the asset; splitting it would be a different fixture, not a knob.
+    if (result.mesh_root && result.meshes != 1)
+        usage();
+    if (!result.meshes || result.meshes > result.cubes)
         usage();
     return result;
 }
@@ -383,10 +398,14 @@ int main(int argc, char** argv) {
 #else
     const unsigned copies = 1u;
 #endif
+    // The procedural fixture's submission count is the variable --meshes controls, so the
+    // renderer's capacity has to cover it; --meshes only ever splits one mesh, so the
+    // texture count stays one.
+    const unsigned procedural_submissions = args.meshes;
     sdk::Config3D config;
-    config.max_meshes = uint16_t(primitives);
+    config.max_meshes = uint16_t(primitives > procedural_submissions ? primitives : procedural_submissions);
     config.max_textures = uint16_t(primitives);
-    config.max_instances = uint16_t(copies);
+    config.max_instances = uint16_t(copies > procedural_submissions ? copies : procedural_submissions);
     config.max_billboards = 1;
     config.resource_budget_bytes = 4 * 1024 * 1024;
     config.clear_color = {16,25,45};
@@ -464,18 +483,48 @@ int main(int argc, char** argv) {
     else
 #endif
     {
-        const auto mesh = renderer->create_mesh({geometry.vertices.data(), args.cubes * 24u,
-                                                geometry.indices.data(), args.cubes * 36u,
-                                                args.vertex_colors ? geometry.colors.data() : nullptr}, error);
-        require(bool(mesh), error);
         const auto texture = renderer->create_texture(
             {checker.data(), uint16_t(args.texture_size), uint16_t(args.texture_size)}, error);
         require(bool(texture), error);
-        const auto instance = renderer->create_instance(mesh, args.textured ? texture : sdk::Texture3D{}, error);
-        require(bool(instance), error);
-        const bool options_set = renderer->set_render_options(instance, options, error);
-        require(options_set, error);
-        require(renderer->set_cast_shadows(instance, args.shadows, error), error);
+        // One mesh holding every cube (the default, and every earlier measurement), or the
+        // same cubes cut into args.meshes meshes with one instance each. Cube positions are
+        // baked into the vertices, so the instance transform stays identity and the cubes
+        // occupy exactly the same world cells either way: total triangles, coverage and
+        // pixel area are fixed, and only the submission count changes.
+        //
+        // Splitting is not pixel-neutral, and that is a finding rather than a bug:
+        // create_mesh quantises positions to int16 against each mesh's own extent, so a
+        // mesh holding a whole level quantises coarsely while a mesh holding one cube is
+        // far finer. The index buffers are rebuilt per group with remapped indices because
+        // indices are mesh-local.
+        std::vector<uint32_t> group_indices;
+        for (unsigned group = 0; group < args.meshes; ++group) {
+            const unsigned lo = args.cubes * group / args.meshes;
+            const unsigned hi = args.cubes * (group + 1) / args.meshes;
+            const unsigned span = hi - lo;
+            sdk::Mesh3D mesh;
+            if (args.meshes == 1) {
+                mesh = renderer->create_mesh({geometry.vertices.data(), args.cubes * 24u,
+                                              geometry.indices.data(), args.cubes * 36u,
+                                              args.vertex_colors ? geometry.colors.data() : nullptr}, error);
+            } else {
+                // Indices are mesh-local, so every index in the group's slice of the shared
+                // buffer shifts down by the vertices the group does not carry.
+                group_indices.resize(size_t(span) * 36u);
+                for (unsigned index = 0; index < size_t(span) * 36u; ++index)
+                    group_indices[index] = geometry.indices[size_t(lo) * 36u + index] - lo * 24u;
+                mesh = renderer->create_mesh({geometry.vertices.data() + size_t(lo) * 24u, span * 24u,
+                                              group_indices.data(), span * 36u,
+                                              args.vertex_colors ? geometry.colors.data() + size_t(lo) * 24u
+                                                                 : nullptr}, error);
+            }
+            require(bool(mesh), error);
+            const auto instance = renderer->create_instance(mesh, args.textured ? texture : sdk::Texture3D{}, error);
+            require(bool(instance), error);
+            const bool options_set = renderer->set_render_options(instance, options, error);
+            require(options_set, error);
+            require(renderer->set_cast_shadows(instance, args.shadows, error), error);
+        }
     }
     // The default {0,0,1} light is what every earlier measurement used, so leaving it
     // in place keeps all existing reference frames valid. --sun/--shadows swap in a
@@ -563,10 +612,10 @@ int main(int argc, char** argv) {
     // The procedural fixture is one mesh and one instance holding every cube; an
     // imported model is one mesh per primitive and one instance per primitive copy.
 #if BLIT3D_BENCH_MESH
-    const unsigned meshes = placed.mesh ? primitives : 1u;
-    const unsigned instances = placed.mesh ? copies : 1u;
+    const unsigned meshes = placed.mesh ? primitives : args.meshes;
+    const unsigned instances = placed.mesh ? copies : args.meshes;
 #else
-    const unsigned meshes = 1u, instances = 1u;
+    const unsigned meshes = args.meshes, instances = args.meshes;
 #endif
     // Only the procedural fixture's checker is resizable; a loaded model's texture size
     // belongs to its asset, so the field is reported for the fixture it describes.

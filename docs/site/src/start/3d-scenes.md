@@ -87,6 +87,8 @@ void create_3d() {
 
 3D space is right-handed with Y up, and one unit is one metre. Cameras look along their local -Z axis with +Y up. Rotations are stored as quaternions (`rotation_x`, `rotation_y`, `rotation_z`, `rotation_w`); the editor shows them as degrees but saves the quaternion. The renderer normalises a quaternion when it uses it, so you can write any finite, non-zero one.
 
+Keep large levels near the origin, and keep each mesh's own vertices near *their* centre. Vertex positions are stored relative to a per-mesh scale: when a mesh is created, its largest absolute coordinate sets the scale, and all of its positions are quantised against it. The further a mesh's vertices sit from the origin, the coarser they become - a mesh reaching 900 units quantises to about 0.03 units, which is enough to move a silhouette. Measured on a Miyoo Mini Plus at 1 GHz, changing only how one level is split into meshes changed 0.21-0.22% of screen pixels, and every changed pixel was a hard edge rather than a shading shift. So splitting a level for culling is not visually neutral, and one large mesh is coarser than several centred ones. The fix for both is to build or import each mesh around its own centre and place it with `Transform3D`, which is also what a `Parent3D` hierarchy gives you for free.
+
 ## Scene components
 
 All of these are in `three_d_components.hpp`. Every field can be set in the editor inspector and read or written from code through `game.world`.

@@ -119,6 +119,14 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # the oversized-asset case. It is rejected with --mesh: a loaded model's textures come from
 # its asset, so there would be nothing for the flag to change. Runs report texture= for the
 # procedural fixture only, and every size renders a different image.
+# --meshes 1..cubes splits the procedural fixture's cubes into that many contiguous groups,
+# each becoming one mesh plus one instance, so mesh count and instance count move together
+# the way merging moves them in a real scene. Cube positions are baked into the vertices, so
+# every cube stays in the same world cell and only the submission count changes; renderer
+# capacity (max_meshes, max_instances) is raised to cover the split. It is rejected with
+# --mesh, since a loaded model is already one mesh per primitive. Splitting is not
+# pixel-neutral: create_mesh quantises positions against each mesh's own largest coordinate,
+# so each group snaps its vertices differently and runs report a different checksum.
 # --shadows turns on ground shadows for every placed instance. The fixture's default
 # directional light {0,0,1} is parallel to a horizontal receiver and casts nothing, so
 # --shadows implies --sun (a unit downward light); compare --sun against

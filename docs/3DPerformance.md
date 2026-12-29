@@ -1297,14 +1297,14 @@ which re-derives each stored percentage from its own samples and rejects compari
 recorded options do not select exactly one row. That is a hard requirement now: a pair must
 carry `base_config` and `compared_config` naming every option axis, because a checksum can
 legitimately be shared by two configurations that were proved pixel-identical and can then
-no longer say which row a comparison meant. All 79 comparisons across the six
-sample-schema records (89 samples) are anchored that way; the twelve older records use a
+no longer say which row a comparison meant. All 89 comparisons across the seven
+sample-schema records (100 samples) are anchored that way; the twelve older records use a
 different schema and the auditor reports them as skipped rather than silently passing them.
-The axis list the auditor resolves pairs against now includes `texture`, which is what
-caught six texture-size rows becoming ambiguous the moment the new record landed.
-Samples there
-are unique by configuration rather than by checksum, because two configurations that are
-proved pixel-identical share one. Renderer-only
+The axis list the auditor resolves pairs against now includes `texture`, `meshes` and
+`instances`, which is what caught six texture-size rows becoming ambiguous the moment the
+first of those records landed. Samples in these records are unique by configuration rather
+than by checksum, because two configurations that are proved pixel-identical share one.
+Renderer-only
 capacity at a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time,
 not T113-S3 evidence.
 
@@ -1361,6 +1361,54 @@ Samples, derived pairs and commands are in
 [miyoo-bands.json](../tools/three-d-checks/miyoo-bands.json). Renderer-only cost at a
 pinned clock on Miyoo hardware; not displayed FPS, not a game frame time, not T113-S3
 evidence.
+
+### Mesh and instance count at one gigahertz
+
+The guides say to merge many small meshes that share a material into one, without pricing
+it. `--meshes` cuts the procedural fixture's cubes into that many contiguous groups, each
+becoming one mesh, one instance and one submission. Cube positions are baked into the
+vertices, so instance transforms stay identity and every cube occupies exactly the same
+world cell at every split: triangles and textured screen area are fixed and only the
+submission count moves. Device medians, Miyoo Mini Plus, observed 1 GHz, 320x240, four
+bands, two lanes, single-sided and Flat, moving camera, ten passes of sixteen frames,
+against the one-mesh configuration every earlier record uses:
+
+| Submissions | 1,500 triangles: process CPU us | vs 1 | Wall us | 6,144 triangles: process CPU us | vs 1 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 10,606.7 | — | 5,679.7 | 31,898.2 | — |
+| 8 | 10,749.3 | +1.3% | 5,726.9 | 32,169.3 | +0.8% |
+| 32 | 11,020.6 | +3.9% | 5,927.7 | — | — |
+| 125 | 11,030.7 | +4.0% | 6,007.1 | 32,874.1 | +3.1% |
+
+- **Merging is worth doing and worth little.** One mesh and one instance per cube instead
+  of one per level costs +4.0% process CPU and +5.8% wall at 1,500 triangles (+3.1% /
+  +4.2% at 6,144). That is one to two orders of magnitude below back-face culling, shading
+  mode, texturing and render size, so it belongs in the "do it anyway" tier, not the
+  "this will save my frame" tier.
+- **The cost is per submission, not per triangle, and it is front-loaded.** At 1,500
+  triangles the second submission alone adds 45.6 us of process CPU while the average across
+  all 124 extra submissions is 3.4 us each. Budget by how many meshes and instances a scene
+  has, not by how they are grouped.
+- **Splitting is not pixel-neutral, and the reason matters more than the numbers.**
+  `create_mesh` quantises vertex positions to int16 against the maximum absolute coordinate
+  of that mesh alone (`libs/three_d/three_d.cpp:596-608`: extent is the max of `|x|`, `|y|`,
+  `|z|` over the mesh, then position is scaled by `32767 / extent`), so the absolute step is
+  about `extent / 32767` and each group snaps its own vertices differently. A 125-way split
+  changed 169 of 76,800 pixels (0.22%) and an 8-way split 160 (0.21%), and the differences
+  are hard edges — mean channel difference 141 of 255, maximum 205 — which is silhouette and
+  face-boundary coverage flipping, not shading drift. A 64-way and a 125-way split come out
+  byte-identical (`c94df2c1becd3680`), consistent with those groups sharing per-mesh extents.
+- **This cuts against naive splitting.** Because the step is the mesh's own extent over
+  32767, a single mesh spanning a large or far-from-origin level is coarse: a mesh reaching
+  900 world units quantises at roughly 0.027 units. Re-centre a chunk's vertices about the
+  origin and place it with the instance transform, which minimises that chunk's extent;
+  splitting an already absolute mesh barely changes the extent, which is why the pixel
+  differences above stay at 0.2%.
+
+Samples, derived pairs and commands are in
+[miyoo-mesh-submissions.json](../tools/three-d-checks/miyoo-mesh-submissions.json).
+Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
+frame time, not T113-S3 evidence.
 
 ### Texture size, texture presence and filtering at one gigahertz
 
