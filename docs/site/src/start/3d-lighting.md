@@ -67,6 +67,8 @@ void set_dusk(sdk::GameScene &game, bool dusk) {
 
 `Sprite3D` and `Ui3D` are unlit by default. With `lit` set, a billboard takes one light value for its whole rectangle from the scene lights, so it darkens and tints with the scene but has no shading across its surface.
 
+`lit` costs nothing measurable: on a 1,500-triangle scene at 1 GHz, lighting 64 sprites moved renderer process CPU **+0.1%** (wall −0.8%), inside measurement noise. Set it for how the sprite should look. What does cost with sprites is how many pixels they cover, and whether they are `visible` at all - see [3D performance and pitfalls](3d-performance.md#sprites-and-world-ui).
+
 ## Ground shadows
 
 The renderer can project meshes onto one horizontal ground plane, lit by the directional light.
