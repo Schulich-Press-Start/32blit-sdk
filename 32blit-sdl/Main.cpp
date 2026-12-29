@@ -293,7 +293,7 @@ int main(int argc, char *argv[]) {
 #ifdef __EMSCRIPTEN__
       std::cout << " --size w,h           -- Set display size. (max 320x240)" << std::endl;
 #else
-			std::cout << " --panel WxH          -- Set the emulated panel size (default 480x272).\n"
+			std::cout << " --panel WxH          -- Set the emulated panel size (default 320x240; use 480x272 for the 16:9 panels).\n"
 			             " --size w,h           -- Legacy spelling for --panel.\n";
 #endif
 			std::cout << " --launch_path <file> -- Emulates the file associations on the console." << std::endl;
