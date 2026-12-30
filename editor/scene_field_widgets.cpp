@@ -151,7 +151,7 @@ namespace editor {
   // The one picker for every FieldType::Entity field: None, then each placed entity in the document. A value naming
   // no placed entity stays visible as missing until replaced or cleared. Returns scene text only when it changes.
   std::optional<std::string> pick_entity_reference(const sdk::SceneDocument &scene,const char *label,const char *value,
-    uint32_t exclude,float trailing_width) {
+    uint32_t exclude,float trailing_width,uint16_t require_component) {
     const auto current=resolve_entity_reference(scene,value);
     using State=EntityReference::State;
     std::optional<std::string> selection;
@@ -162,9 +162,13 @@ namespace editor {
       if(ImGui::Selectable("None",current.state==State::None) && current.state!=State::None)
         selection=std::string(null_entity_reference);
       if(current.state==State::None) ImGui::SetItemDefaultFocus();
+      unsigned offered=0;
       for(uint32_t p=0;p<scene.objects().size();++p) {
+        // A Portal3D or ZoneMember3D reference must name a room, so only room entities are
+        // offered; naming anything else fails the load, and offering it would be a trap.
+        if(!entity_reference_candidate(scene,p,exclude,require_component)) continue;
+        ++offered;
         const auto &candidate=scene.objects()[p];
-        if(candidate.prefab || p==exclude) continue;
         const auto reference=entity_reference_value(candidate.key);
         const bool selected=current.object==p;
         ImGui::PushID(static_cast<int>(p));
@@ -173,6 +177,8 @@ namespace editor {
         ImGui::SetItemTooltip("%s · %s",*candidate.name?candidate.name:candidate.key,scene.sources()[candidate.source].path);
         ImGui::PopID();
       }
+      if(!offered && require_component!=UINT16_MAX)
+        ImGui::TextDisabled("No entity here has the component this field needs.");
       ImGui::EndCombo();
     }
     if(ImGui::BeginComboPreview()) {

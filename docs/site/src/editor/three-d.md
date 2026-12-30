@@ -49,6 +49,7 @@ The **orientation gizmo** in the top right corner shows the X, Y and Z axes. Dra
 | **Transform gizmo** | Shows the gizmo on the selected entity. |
 | **Game frame guide (view only)** | Outlines the part of the view that the game screen shows at the current resolution. |
 | **Screen UI** | Draws visible `ScreenUi` layouts inside the game frame, as the game draws them. The selected one is drawn even when it is hidden. |
+| **Rooms and doors (view only)** | Wireframe `Zone3D` room boxes and `Portal3D` openings, coloured by what this view's camera submits. See [Rooms, doors and distance meshes](rooms-portals.md#watch-what-the-pass-can-see). |
 | **Grid metres** | Grid spacing. |
 | **Reload 3D assets** | Reads meshes, materials, textures and sprites from disk again. Unapplied inspector edits are kept. |
 
@@ -83,6 +84,8 @@ Only entities defined in this scene can be moved. Entities from an included scen
 | **Add camera from view (make active)** | A saved camera matching the current view. It becomes the active camera, and the previous active camera is turned off. |
 | **Add directional light from view** | A directional light shining in the view direction. |
 | **Add point light at view target** | A point light. |
+| **Add room (Zone3D) at view target** | An axis-aligned room box for whole-room culling; see [Rooms, doors and distance meshes](rooms-portals.md). |
+| **Add door (Portal3D) at view target** | An opening between two rooms, whose two ends you name in the inspector. |
 
 The **Entity** dropdown at the bottom selects an entity by key.
 
@@ -170,6 +173,10 @@ Add physics with **Add Component** in the inspector. These components use the st
 | `BuoyancyZone3D` | A box of water that makes bodies float. |
 
 The editor view shows the starting state and does not run the simulation. Use **Preview saved scene** or **Build & Run** to watch bodies fall and collide; see [Play, preview and build](play-and-build.md). The `examples/three-d-physics-workshop` project shows every component.
+
+## Rooms, doors and distance meshes
+
+`Zone3D`, `Portal3D`, `ZoneMember3D` and `Lod3D` also use the standard field rows, with two differences: the entity pickers for `Portal3D` `zone_a`/`zone_b` and `ZoneMember3D` `zone` list only entities that have a `Zone3D`, and the `Lod3D` `mesh_1`/`mesh_2` boxes name `.mesh.json` files that the scene then depends on. **View options... > Rooms and doors (view only)** draws the room boxes and doorways the renderer tested, coloured by what this view submits. See [Rooms, doors and distance meshes](rooms-portals.md).
 
 ## Viewport resolution
 

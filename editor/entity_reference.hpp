@@ -34,6 +34,24 @@ namespace editor {
     return {object == sdk::scene_end ? EntityReference::State::Missing : EntityReference::State::Placed, object, key};
   }
 
+  /// @brief Whether an entity may be offered for an Entity field of a component being edited.
+  /// A prefab is never a target, and the field's own entity can be excluded. Some fields name a
+  /// component of a particular kind - Portal3D's two ends and ZoneMember3D's zone must name a
+  /// Zone3D entity, since anything else fails the load - and then only entities that own that
+  /// component are offered.
+  /// @param scene Document being edited.
+  /// @param object Candidate's index in scene.objects().
+  /// @param exclude Index never offered, such as the field's own entity; sdk::scene_end for none.
+  /// @param require_component Component id the candidate must have; UINT16_MAX for any placed entity.
+  /// @return False for a prefab, the excluded entity, or a candidate missing the required component.
+  inline bool entity_reference_candidate(const sdk::SceneDocument &scene, uint32_t object, uint32_t exclude,
+                                         uint16_t require_component) {
+    if(object == exclude || object >= scene.objects().size()) return false;
+    const auto &candidate = scene.objects()[object];
+    if(candidate.prefab) return false;
+    return require_component == UINT16_MAX || scene.has_component(candidate, require_component);
+  }
+
   /// @brief Scene text referencing a placed entity, as the parser reads it.
   /// @param key Entity key without '@'.
   /// @return `@key`.

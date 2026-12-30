@@ -1444,6 +1444,27 @@ BLIT3D_VARIANT_BEGIN
       }
       return no_zone;
     }
+    // The world box a Portal3D is tested against: its opening taken through the entity's pose
+    // and one unit deep, so the box is not flat and the frustum test behaves. Shared by the
+    // per-frame flood and by zone_debug(), so an authoring overlay cannot disagree with the
+    // box the pass actually tested. validate_portal3d ran on prepare and the poll re-runs it on
+    // every live edit, so the opening size is finite and positive here.
+    static void portal_bounds(const Object3D &object, const Affine3D &pose, float *low, float *high) noexcept {
+      const float half_width = object.portal.width * .5f, half_height = object.portal.height * .5f;
+      const float ex = std::fabs(affine3d_vector(pose, {half_width, 0, 0}).x) +
+                       std::fabs(affine3d_vector(pose, {0, half_height, 0}).x) +
+                       std::fabs(affine3d_vector(pose, {0, 0, 1}).x);
+      const float ey = std::fabs(affine3d_vector(pose, {half_width, 0, 0}).y) +
+                       std::fabs(affine3d_vector(pose, {0, half_height, 0}).y) +
+                       std::fabs(affine3d_vector(pose, {0, 0, 1}).y);
+      const float ez = std::fabs(affine3d_vector(pose, {half_width, 0, 0}).z) +
+                       std::fabs(affine3d_vector(pose, {0, half_height, 0}).z) +
+                       std::fabs(affine3d_vector(pose, {0, 0, 1}).z);
+      const Vec3D centre{pose.m[3], pose.m[7], pose.m[11]};
+      low[0] = centre.x - ex; high[0] = centre.x + ex;
+      low[1] = centre.y - ey; high[1] = centre.y + ey;
+      low[2] = centre.z - ez; high[2] = centre.z + ez;
+    }
     // The portal flood. Zones the camera's own room reaches through open doors, with a door
     // only usable when the camera's view volume actually intersects it - the same arithmetic
     // the priced pass used (tools/three-d-checks/miyoo-portals.json), including the point
@@ -1501,20 +1522,10 @@ BLIT3D_VARIANT_BEGIN
           const auto &room = state.objects[state.zone_object[edge.other]];
           if(!frustum.intersects_box({room.zone_low[0], room.zone_low[1], room.zone_low[2]},
                                      {room.zone_high[0], room.zone_high[1], room.zone_high[2]})) continue;
-          const auto &door = portal.render_world;
-          const float half_width = portal.portal.width * .5f, half_height = portal.portal.height * .5f;
-          const float ex = std::fabs(affine3d_vector(door, {half_width, 0, 0}).x) +
-                           std::fabs(affine3d_vector(door, {0, half_height, 0}).x) +
-                           std::fabs(affine3d_vector(door, {0, 0, 1}).x);
-          const float ey = std::fabs(affine3d_vector(door, {half_width, 0, 0}).y) +
-                           std::fabs(affine3d_vector(door, {0, half_height, 0}).y) +
-                           std::fabs(affine3d_vector(door, {0, 0, 1}).y);
-          const float ez = std::fabs(affine3d_vector(door, {half_width, 0, 0}).z) +
-                           std::fabs(affine3d_vector(door, {0, half_height, 0}).z) +
-                           std::fabs(affine3d_vector(door, {0, 0, 1}).z);
-          const Vec3D centre{door.m[3], door.m[7], door.m[11]};
-          if(!frustum.intersects_box({centre.x - ex, centre.y - ey, centre.z - ez},
-                                     {centre.x + ex, centre.y + ey, centre.z + ez})) continue;
+          float door_low[3], door_high[3];
+          portal_bounds(portal, portal.render_world, door_low, door_high);
+          if(!frustum.intersects_box({door_low[0], door_low[1], door_low[2]},
+                                     {door_high[0], door_high[1], door_high[2]})) continue;
           mask |= 1ull << edge.other;
           queue[tail++] = edge.other;
         }
@@ -1994,6 +2005,34 @@ BLIT3D_VARIANT_BEGIN
     // Not a zone entity: nothing to decline, so a caller asking about it gets the answer
     // that keeps its own behaviour unchanged.
     return true;
+  }
+  size_t Scene3D::zone_debug(const Camera3DValue *camera, ZoneDebug3D *output, size_t capacity) const noexcept {
+    auto *state = impl_->staged ? impl_->staged.get() : impl_->active.get();
+    if(!state || !output || capacity == 0 || state->zone_count == 0) return 0;
+    Error3D error;
+    if(!impl_->render_values(*state, error)) return 0;
+    // A supplied camera is asked the same question the frame's camera is asked, so the overlay
+    // shows the pass's real answer for the view it is drawn into rather than a guess. Passing
+    // null reads the last frame's cached decision and leaves it alone.
+    const uint64_t mask = camera ? impl_->visible_zone_mask(*state, *camera) : state->visible_zones;
+    size_t written = 0;
+    for(uint16_t slot = 0; slot < state->zone_count && written < capacity; ++slot) {
+      const auto &zone = state->objects[state->zone_object[slot]];
+      if(!zone.has_visibility_zone || validate_zone3d(zone.visibility_zone)) continue;
+      float low[3], high[3];
+      impl_->zone_bounds(zone, zone.world, low, high);
+      output[written++] = {true, zone.document_index, {low[0], low[1], low[2]},
+                           {high[0], high[1], high[2]}, (mask & (1ull << slot)) != 0};
+    }
+    for(const auto &object : state->objects) {
+      if(written >= capacity) break;
+      if(!object.has_portal || !object.alive) continue;
+      float low[3], high[3];
+      impl_->portal_bounds(object, object.render_world, low, high);
+      output[written++] = {false, object.document_index, {low[0], low[1], low[2]},
+                           {high[0], high[1], high[2]}, object.portal.open};
+    }
+    return written;
   }
   bool Scene3D::billboard_corners(uint32_t document_index,SceneBillboardKind3D kind,const Camera3DValue &camera,Vec3D *output) const noexcept {
     auto *state=impl_->staged?impl_->staged.get():impl_->active.get();Error3D error;

@@ -159,7 +159,7 @@ else()
   endif()
   target_compile_definitions(${editor_target} PRIVATE "BLIT_EDITOR_SOURCE_SDK=\"${editor_source_sdk}\"")
   target_link_libraries(${editor_target} PRIVATE BlitUiScreen)
-  target_sources(${editor_target} PRIVATE bridge_client.cpp process.cpp scene_rename.cpp)
+  target_sources(${editor_target} PRIVATE bridge_client.cpp process.cpp scene_rename.cpp three_d_zone_overlay.cpp)
   target_sources(${editor_target} PRIVATE editor_game.cpp editor_layout.cpp editor_project_dialogs.cpp editor_project_rename.cpp)
   target_sources(${editor_target} PRIVATE sdk_api.cpp three_d_preview.cpp three_d_documents.cpp project_references.cpp three_d_grid.cpp three_d_rotation.cpp three_d_game_frame.cpp)
   target_sources(${editor_target} PRIVATE three_d_transform.cpp)
@@ -190,7 +190,8 @@ else()
     editor_test(SceneMetadata SOURCES tests/scene_metadata_test.cpp ../libs/world/three_d_components.cpp
       LIBS BlitWorld nlohmann_json::nlohmann_json)
     editor_test(SceneRename SOURCES tests/scene_rename_test.cpp scene_rename.cpp LIBS BlitWorld nlohmann_json::nlohmann_json)
-    editor_test(EntityReference SOURCES tests/entity_reference_test.cpp LIBS BlitWorld)
+    editor_test(EntityReference SOURCES tests/entity_reference_test.cpp ../libs/world/three_d_components.cpp
+      LIBS BlitWorld nlohmann_json::nlohmann_json)
     editor_test(TileTools SOURCES tests/tile_tools_test.cpp LIBS BlitWorld)
     editor_test(ProjectFiles SOURCES tests/project_files_test.cpp LIBS BlitWorld)
     editor_test(TextFile SOURCES tests/text_file_test.cpp)
@@ -218,7 +219,8 @@ else()
       LIBS ${editor_sdl} nlohmann_json::nlohmann_json)
     target_include_directories(editor_test_InputBindings PRIVATE ../32blit)
     editor_test(ThreeDVariants
-      SOURCES tests/three_d_variant_test.cpp sdk_api.cpp ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
+      SOURCES tests/three_d_variant_test.cpp sdk_api.cpp three_d_zone_overlay.cpp ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
+        ${editor_imgui_sources}
       LIBS EditorPreview3D BlitEngine)
     editor_test(ThreeDDescriptorSave SOURCES tests/three_d_descriptor_test.cpp sdk_api.cpp LIBS BlitProjectAssets)
   endif()

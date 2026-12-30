@@ -163,9 +163,11 @@ namespace editor {
   /// @param value Field value text.
   /// @param exclude Entity not offered, such as the field's own entity; sdk::scene_end for none.
   /// @param trailing_width Width to leave free after the box.
+  /// @param require_component Component id a candidate must have to be offered, such as the Zone3D id of
+  /// this document for a Portal3D endpoint; UINT16_MAX offers any placed entity.
   /// @return The new reference text on the frame the user picks a different one.
   std::optional<std::string> pick_entity_reference(const sdk::SceneDocument &scene,const char *label,const char *value,
-    uint32_t exclude,float trailing_width);
+    uint32_t exclude,float trailing_width,uint16_t require_component=UINT16_MAX);
 
   /// @brief Explains a Sprite.clip value: a missing clip, or what a blank value uses.
   /// @param value Field value text.

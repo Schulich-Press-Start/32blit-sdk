@@ -1,8 +1,11 @@
 #include "../three_d_variant.hpp"
+#include "../three_d_zone_overlay.hpp"
 #include "../../libs/game_scene/project_assets.hpp"
 #include "check.hpp"
 
 #include <graphics/surface.hpp>
+
+#include <imgui.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -108,6 +111,153 @@ namespace {
     }
   }
 
+  // Two rooms joined by one door, with a mesh each. The scene's own camera stands in room_a
+  // facing -z, so the pass reaches room_b through the door; sealing the door must decline
+  // room_b. The overlay's data source therefore reports the pass's own verdict, not a guess.
+  constexpr const char *zone_scene_text =
+    "scene 1 Zones\n"
+    "entity camera\n  Transform3D z=8\n  Camera3D far_plane=40\n"
+    "entity sun\n  Transform3D\n  Light3D intensity=1\n"
+    "entity room_a\n  Transform3D z=6\n  Zone3D half_x=4 half_y=3 half_z=3\n"
+    "entity room_b\n  Transform3D z=-2\n  Zone3D half_x=4 half_y=3 half_z=3\n"
+    "entity door\n  Transform3D z=1.5\n  Portal3D zone_a=@room_a zone_b=@room_b width=2 height=2\n"
+    "entity wall\n  Transform3D x=-3 z=3 scale_x=.25 scale_y=.25\n"
+    "  MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+    "entity target\n  Transform3D x=1.5 z=-2 scale_x=.25 scale_y=.25\n"
+    "  MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n";
+
+  struct ZoneProject {
+    TemporaryFolder folder{"blit-editor-zones"};
+    std::shared_ptr<sdk::ProjectAssets> assets;
+    sdk::SceneDocument document{sdk::SceneLimits{}};
+    ZoneProject() {
+      std::filesystem::create_directory(folder.root / "assets");
+      put(folder.root / "assets/quad.mesh.json",
+          "{\"version\":1,\"vertices\":[[-1,-1,0,0,0,1,0,1],[1,-1,0,0,0,1,1,1],"
+          "[1,1,0,0,0,1,1,0],[-1,1,0,0,0,1,0,0]],\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}");
+      put(folder.root / "assets/red.material.json", "{\"version\":1,\"color\":[255,0,0]}");
+      assets = std::make_shared<sdk::ProjectAssets>(folder.root);
+      sdk::SceneError error;
+      CHECK(sdk::read_scene(document, zone_scene_text, "rooms.scene", {}, error));
+    }
+  };
+
+  void zone_debug_reports_rooms_doors_and_the_pass_verdict() {
+    ZoneProject project;
+    const auto session = editor::create_preview_session3d(sdk::render_profiles3d.front());
+    CHECK(session);
+    const auto view = session->create_scene();
+    sdk::SceneError error;
+    CHECK(view->prepare(project.document, project.assets, error));
+    view->finish(true);
+    Image image(session->size());
+    sdk::Error3D render_error;
+    CHECK(view->render(image.surface, render_error, nullptr));
+    sdk::ZoneDebug3D boxes[8];
+    // Rooms first, in the pass's order, then the door: two rooms and one opening.
+    CHECK(view->zone_debug(nullptr, boxes, 8) == 3);
+    // camera, sun, room_a, room_b, door, wall, target: the rooms are documents 2 and 3 and
+    // the door is 4, so a tool can match each box to the entity the author selected.
+    CHECK(boxes[0].zone && boxes[0].document_index == 2 && boxes[0].active);
+    CHECK(boxes[1].zone && boxes[1].document_index == 3 && boxes[1].active);
+    CHECK(!boxes[2].zone && boxes[2].document_index == 4 && boxes[2].active);
+    // room_a is centred on z=6 with half extents 4,3,3 and no pose offset, so the reported box
+    // is the exact box the pass culled by - the overlay can never show a room at a box the
+    // renderer did not test.
+    CHECK(boxes[0].low.x == -4.0f && boxes[0].high.x == 4.0f);
+    CHECK(boxes[0].low.y == -3.0f && boxes[0].high.y == 3.0f);
+    CHECK(boxes[0].low.z == 3.0f && boxes[0].high.z == 9.0f);
+    // A supplied camera answers for that camera: a view beyond room_b looking away from the
+    // door reaches no room at all, so room_a is declined for it.
+    sdk::Camera3DValue elsewhere;
+    elsewhere.position = {0, 0, -20};
+    elsewhere.target = {0, 0, -30};
+    elsewhere.near_plane = .01f;
+    elsewhere.far_plane = 100;
+    CHECK(view->zone_debug(&elsewhere, boxes, 8) == 3);
+    CHECK(!boxes[0].active && !boxes[1].active);
+
+    // Sealing a door is an authored edit, so the scene is re-authored and prepared again: the
+    // far room is declined and the opening reports itself closed.
+    std::string sealed_text{zone_scene_text};
+    sealed_text = sealed_text.substr(0, sealed_text.find("width=2 height=2") + 16) + " open=false" +
+                  sealed_text.substr(sealed_text.find("width=2 height=2") + 16);
+    sdk::SceneDocument sealed{sdk::SceneLimits{}};
+    CHECK(sdk::read_scene(sealed, sealed_text, "rooms.scene", {}, error));
+    const auto reopened = session->create_scene();
+    CHECK(reopened->prepare(sealed, project.assets, error));
+    reopened->finish(true);
+    // A scene that has never been drawn has no pass result cached yet, so the cached answer is
+    // "everything"; the pass runs on the first render and is reported after it.
+    CHECK(reopened->zone_debug(nullptr, boxes, 8) == 3);
+    CHECK(boxes[0].active && boxes[1].active);
+    Image sealed_image(session->size());
+    CHECK(reopened->render(sealed_image.surface, render_error, nullptr));
+    CHECK(reopened->zone_debug(nullptr, boxes, 8) == 3);
+    CHECK(boxes[0].active && !boxes[1].active);
+    CHECK(!boxes[2].zone && !boxes[2].active);
+    // A scene with no zones reports nothing, so the overlay stays silent on an ordinary scene.
+    const auto plain = session->create_scene();
+    sdk::SceneDocument plain_document{sdk::SceneLimits{}};
+    CHECK(sdk::read_scene(plain_document, scene_text, "plain.scene", {}, error));
+    CHECK(plain->prepare(plain_document, project.assets, error));
+    plain->finish(true);
+    CHECK(plain->zone_debug(nullptr, boxes, 8) == 0);
+  }
+
+  // The wireframe belongs to the image rectangle: every command it queues is clipped to it, so
+  // it cannot draw over the toolbar or the panels around the view. A view too small to project,
+  // and a scene with no boxes, both have to queue nothing at all.
+  void zone_overlay_stays_inside_the_image_and_says_nothing_when_there_is_nothing_to_show() {
+    const sdk::ZoneDebug3D boxes[]{
+      {true, 2, {-4, 3, 3}, {4, 9, 9}, true},
+      {false, 4, {-1, -.5f, 1.4f}, {1, 1.5f, 2.4f}, false},
+    };
+    const editor::view3d::Frame view{
+      {{-4, 8, 10}, {0, 6, 0}, {0, 1, 0}, 60.f, .01f, 100.f},
+      {10, 10}, {200, 150},
+    };
+    const editor::view3d::Frame tiny{view.camera, {0, 0}, {10, 8}};
+    int drew = 0, contained = 0, empty_view = 0, empty_boxes = 0;
+    for(int pass = 0; pass < 2; ++pass) {
+      ImGui::NewFrame();
+      ImGui::SetNextWindowPos({0, 0});
+      ImGui::SetNextWindowSize({400, 300});
+      ImGui::Begin("host", nullptr, ImGuiWindowFlags_NoDecoration);
+      auto *list = ImGui::GetWindowDrawList();
+      // Snapshot every command's length and clip, then require that the overlay's geometry
+      // only ever lands inside commands clipped to the image rectangle. ImGui reuses the
+      // trailing empty command when a clip rect changes, so "commands added after the call"
+      // is the wrong thing to count; growth of an existing command is what to watch.
+      struct Before { unsigned elem; ImVec4 clip; };
+      std::vector<Before> previous;
+      for(const auto &cmd : list->CmdBuffer) previous.push_back({cmd.ElemCount, cmd.ClipRect});
+      const int vertices_before = list->VtxBuffer.Size;
+      editor::draw_zone_overlay3d(list, view, boxes, 2, 3);
+      if(list->VtxBuffer.Size > vertices_before) ++drew;
+      for(size_t command = 0; command < list->CmdBuffer.size(); ++command) {
+        const auto &cmd = list->CmdBuffer[command];
+        const unsigned grown = command < previous.size() ? cmd.ElemCount - previous[command].elem : cmd.ElemCount;
+        if(grown == 0) continue;
+        const auto &clip = cmd.ClipRect;
+        if(clip.x >= view.top.x && clip.y >= view.top.y &&
+           clip.z <= view.top.x + view.size.x && clip.w <= view.top.y + view.size.y) ++contained;
+      }
+      // A view too small to project, and an empty box list, must both stay silent.
+      const int after = list->CmdBuffer.Size;
+      const int commands_after = after;
+      editor::draw_zone_overlay3d(list, tiny, boxes, 2, 3);
+      empty_view += list->CmdBuffer.Size - commands_after;
+      editor::draw_zone_overlay3d(list, view, boxes, 0, 3);
+      empty_boxes += list->CmdBuffer.Size - commands_after;
+      ImGui::End();
+      ImGui::Render();
+    }
+    CHECK(drew == 2);
+    CHECK(contained == 2);
+    CHECK(empty_view == 0 && empty_boxes == 0);
+  }
+
   void unsupported_sizes_have_no_session() {
     CHECK(!editor::create_preview_session3d({320, 120}));
     CHECK(!editor::create_preview_session3d({}));
@@ -127,10 +277,23 @@ namespace {
 }
 
 int main() {
+  // The overlay test needs a draw list, so a context with a display size and rasterized fonts;
+  // the renderer tests never touch ImGui.
+  ImGui::CreateContext();
+  auto &io = ImGui::GetIO();
+  io.IniFilename = nullptr;
+  io.DisplaySize = {1840, 950};
+  io.DeltaTime = 1.0f / 60.0f;
+  unsigned char *pixels = nullptr;
+  int width = 0, height = 0;
+  io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
   every_supported_size_renders_at_its_compiled_size();
+  zone_debug_reports_rooms_doors_and_the_pass_verdict();
+  zone_overlay_stays_inside_the_image_and_says_nothing_when_there_is_nothing_to_show();
   sessions_swap_through_sizes_and_back();
   unsupported_sizes_have_no_session();
   viewport_option_accepts_auto_and_supported_sizes_only();
+  ImGui::DestroyContext();
   std::puts("3D render size variant tests passed");
   return EXIT_SUCCESS;
 }

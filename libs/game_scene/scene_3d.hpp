@@ -72,6 +72,22 @@ namespace sdk {
   };
   /** @var ScenePick3D::v
       @brief Vertical texture coordinate at the hit, 0 to 1. */
+  /// @brief One Zone3D box or Portal3D opening of the current view, as the visibility pass placed it.
+  /// Authoring tools draw these to show what the pass can see; games rarely need them, because
+  /// zone_visible() already answers the question for one entity.
+  struct ZoneDebug3D {
+    /// @brief True for a Zone3D room box, false for a Portal3D opening.
+    bool zone = true;
+    /// @brief Index of the component's object in the scene document, so a tool can match it to an entity.
+    uint32_t document_index = scene_end;
+    /// @brief Low corner of the world-space box. A Portal3D box is its opening, taken through the
+    /// entity's pose and one unit deep, which is the box the pass tests against the view volume.
+    Vec3D low{};
+    /// @brief High corner of the same box, as the pass tested it.
+    Vec3D high{};
+    /// @brief A zone: whether this camera's pass submits its contents. A portal: whether it is open.
+    bool active = true;
+  };
   /// @brief What a world-space UI panel did with pointer or navigation input.
   struct Ui3DAction {
     /// @brief The panel's entity, or invalid when no panel was involved.
@@ -274,6 +290,15 @@ namespace sdk {
     /// @param zone An entity with Zone3D in the active scene.
     /// @return Whether that zone was submitted by the last render()/record().
     bool zone_visible(Entity zone) const noexcept;
+    /// @brief The Zone3D boxes and Portal3D openings of the current view, for a debug overlay.
+    /// Zones come first, in the pass's slot order, then portals in object order. Passing a camera
+    /// answers for that camera - the editor's own view, say - without changing what the game's
+    /// last frame decided; passing null reports the last frame's decision.
+    /// @param camera The camera to ask for, or null for the last rendered frame's.
+    /// @param output Receives up to capacity entries.
+    /// @param capacity Entries `output` can hold.
+    /// @return How many were written; 0 for a scene with no zones, or an unusable pose.
+    size_t zone_debug(const Camera3DValue *camera, ZoneDebug3D *output, size_t capacity) const noexcept;
     /// @brief Same geometry/alpha as rendering. Miss returns false/None without changing output.
     /// @param camera The camera to cast from.
     /// @param x Screen x in pixels.

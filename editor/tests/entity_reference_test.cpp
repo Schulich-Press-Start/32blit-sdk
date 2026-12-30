@@ -73,11 +73,48 @@ namespace {
     CHECK(scene.edit_field(camera, component, member, &value, error));
     CHECK(text(scene).find("follow=null") != std::string::npos);
   }
+  // A Portal3D endpoint must name a room, so the picker filters its list to the entities that
+  // own Zone3D; the chosen value still saves as '@key' and resolves after a reload.
+  void zone_reference_fields_offer_only_room_entities_and_survive_a_reload() {
+    sdk::SceneDocument scene({});
+    sdk::SceneError error{};
+    CHECK(sdk::read_scene(scene,
+      "scene 1 Rooms\n"
+      "entity room_a\n  Zone3D\n"
+      "entity room_b\n  Zone3D\n"
+      "entity prop\n  MeshRenderer3D mesh=assets/quad.mesh.json\n"
+      "entity door\n  Portal3D zone_a=@room_a\n",
+      "rooms.scene", {}, error));
+    const uint16_t zone = scene.type_id("Zone3D");
+    CHECK(zone != UINT16_MAX);
+    const uint16_t portal = scene.type_id("Portal3D");
+    CHECK(portal != UINT16_MAX);
+    const auto *field = sdk::find_field(*scene.type(portal), "zone_a");
+    CHECK(field && field->type == sdk::FieldType::Entity);
+    const auto member = static_cast<uint8_t>(field - scene.type(portal)->fields);
+    const auto door = object(scene, "door");
+    // The two rooms are offered; the prop and the door itself are not, because naming them
+    // would fail the load. With no component required, any placed entity is offered.
+    CHECK(editor::entity_reference_candidate(scene, object(scene, "room_a"), door, zone));
+    CHECK(editor::entity_reference_candidate(scene, object(scene, "room_b"), door, zone));
+    CHECK(!editor::entity_reference_candidate(scene, object(scene, "prop"), door, zone));
+    CHECK(!editor::entity_reference_candidate(scene, door, door, zone));
+    CHECK(editor::entity_reference_candidate(scene, object(scene, "prop"), door, UINT16_MAX));
+    const auto reference = editor::entity_reference_value("room_b");
+    std::string_view value = reference;
+    CHECK(scene.edit_field(door, portal, member, &value, error));
+    const auto saved = text(scene);
+    CHECK(saved.find("Portal3D zone_a=@room_b") != std::string::npos);
+    sdk::SceneDocument reopened({});
+    CHECK(sdk::read_scene(reopened, saved, "rooms.scene", {}, error));
+    CHECK(editor::resolve_entity_reference(reopened, "@room_b").object == object(reopened, "room_b"));
+  }
 }
 
 int main() {
   values_resolve_only_to_placed_entities();
   picked_values_save_as_parser_syntax_and_clear_to_null();
+  zone_reference_fields_offer_only_room_entities_and_survive_a_reload();
   std::puts("Entity reference picker value tests passed");
   return EXIT_SUCCESS;
 }

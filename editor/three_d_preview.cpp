@@ -4,6 +4,7 @@
 #include "project.hpp"
 #include "preview_image.hpp"
 #include "three_d_grid.hpp"
+#include "three_d_zone_overlay.hpp"
 #include "three_d_rotation.hpp"
 #include "three_d_transform.hpp"
 #include "three_d_game_frame.hpp"
@@ -238,6 +239,9 @@ namespace editor {
       int game_width=0,game_height=0;
       float view_aspect=0;
       OrientationGizmo3D orientation{};
+      // Zone3D / Portal3D wireframes, collected for the overlay whenever the view is drawn.
+      bool show_zones=true;
+      std::vector<sdk::ZoneDebug3D> zone_boxes;
       // Game-sized screen-UI overlay, rebuilt only when this key changes.
       bool show_screen_ui=true;
       PreviewImage screen_ui;
@@ -618,6 +622,16 @@ namespace editor {
         v.queued_frame=frame;
       }
       draw_grid3d(draw,{v.navigation.camera(),top,size},v.grid);
+      // Rooms and doors, drawn as the exact boxes the visibility pass tested so the overlay
+      // cannot disagree with the renderer. The view's own camera is the question being asked,
+      // which is what an author orbiting around a level wants answered.
+      if(v.show_zones && v.scene) {
+        auto zones_camera=v.navigation.camera();
+        zones_camera.aspect_ratio=aspect;
+        if(v.zone_boxes.size()<128) v.zone_boxes.resize(128);
+        const auto written=v.scene->zone_debug(&zones_camera,v.zone_boxes.data(),v.zone_boxes.size());
+        draw_zone_overlay3d(draw,projection,v.zone_boxes.data(),written,selected);
+      }
       ImVec2 game_start,game_end;
       if(v.show_screen_ui && v.screen_ui.texture && game_frame_rect3d({v.navigation.camera(),top,size},v.game_width,v.game_height,game_start,game_end))
         draw->AddImage(reinterpret_cast<ImTextureID>(v.screen_ui.texture.get()),game_start,game_end);
@@ -740,6 +754,13 @@ namespace editor {
       else if(name=="Motion3D") validate(sdk::Motion3D{},sdk::validate_motion3d);
       else if(name=="Sprite3D") validate(sdk::Sprite3D{},sdk::validate_sprite3d);
       else if(name=="Ui3D") validate(sdk::Ui3D{},sdk::validate_ui3d);
+      // Zone3D and Lod3D hold only numbers and paths, so effective() reads them and the SDK's
+      // own message names the bad value. Portal3D and ZoneMember3D name entities, which the
+      // document keeps as text and SceneDocument::decode leaves as invalid handles, so their
+      // authored rules (two different rooms, a sized opening, a room that exists) are caught by
+      // the prepare below - which is where the scene reports them with file and line anyway.
+      else if(name=="Zone3D") validate(sdk::Zone3D{},sdk::validate_zone3d);
+      else if(name=="Lod3D") validate(sdk::Lod3D{},sdk::validate_lod3d);
       if(failure) {std::snprintf(error.message,sizeof(error.message),"%s",failure);return false;}
       if(!prepare_scene) return true;
       const bool prepared=context.scene(view).prepare(scene_,context.assets,error);context.scene(view).finish(prepared);return prepared;
@@ -791,9 +812,11 @@ namespace editor {
     const bool has_asset=kind==0||kind==4||kind==5||kind==6;
     if(has_asset && (!sdk::valid_project_relative_path(asset)||asset.size()>=sdk::path_field_size)) {notice_="Choose a project-relative asset path with at most 63 UTF-8 bytes.";return;}
     const auto *transform=type_named(scene_,"Transform3D");
-    const auto *type=type_named(scene_,kind==0?"MeshRenderer3D":kind==1?"Camera3D":kind==4?"Sprite3D":kind==5?"Ui3D":kind==6?"ScreenUi":"Light3D");
+    const auto *type=type_named(scene_,kind==0?"MeshRenderer3D":kind==1?"Camera3D":kind==4?"Sprite3D":kind==5?"Ui3D":kind==6?"ScreenUi":
+      kind==7?"Zone3D":kind==8?"Portal3D":"Light3D");
     if(!transform || !type) {notice_="Missing native 3D component metadata.";return;}
-    std::string base=has_asset?fs::u8path(asset).stem().stem().u8string():kind==1?"camera":kind==2?"directional":"point";
+      std::string base=has_asset?fs::u8path(asset).stem().stem().u8string():kind==1?"camera":kind==2?"directional":
+        kind==7?"room":kind==8?"door":"point";
     for(char &c:base) if(!((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='_')) c='_';
     if(base.empty()) base="mesh";
     std::string key=base.substr(0,sdk::string_field_size-1);
@@ -817,7 +840,13 @@ namespace editor {
       } else if(kind==0) {sdk::MeshRenderer3D m;std::copy(asset.begin(),asset.end(),m.mesh);m.mesh[asset.size()]=0;if(!apply(*type,fields_of(m))) return false;}
       else if(kind==4) {sdk::Sprite3D sprite;std::copy(asset.begin(),asset.end(),sprite.asset);sprite.asset[asset.size()]=0;if(!apply(*type,fields_of(sprite))) return false;}
       else if(kind==5) {sdk::Ui3D panel;std::copy(asset.begin(),asset.end(),panel.asset);panel.asset[asset.size()]=0;if(!apply(*type,fields_of(panel))) return false;}
-      else if(kind==1) {
+      else if(kind==7) {
+        // A room or a door is placed where the view is aimed, at the defaults: the author sizes
+        // it in the inspector, and the debug overlay shows the box that results.
+        if(!apply(*type,fields_of(sdk::Zone3D{}))) return false;
+      } else if(kind==8) {
+        if(!apply(*type,fields_of(sdk::Portal3D{}))) return false;
+      } else if(kind==1) {
         // New saved camera takes ownership of the single active-camera slot.
         sdk::Camera3D c;
         for(uint32_t i=0;i<index;++i) if(!scene_.objects()[i].prefab && effective(scene_,i,registry_,c) && c.active) {
@@ -1107,6 +1136,8 @@ namespace editor {
       ImGui::Checkbox("Grid",&view.grid.enabled);ImGui::Checkbox("Transform gizmo",&view.gizmo_enabled);
       ImGui::Checkbox("Game frame guide (view only)",&view.game_frame);
       ImGui::Checkbox("Screen UI",&view.show_screen_ui);
+      ImGui::Checkbox("Rooms and doors (view only)",&view.show_zones);
+      ImGui::SetItemTooltip("Wireframe Zone3D rooms and Portal3D openings, coloured by what this view's camera submits.");
       ImGui::TextUnformatted("Grid metres");ImGui::SameLine();
       float grid_metres=view.grid.spacing;
       if(numeric_edit<float>("##Grid metres",sdk::FieldType::Float,view.grid.spacing,grid_metres,ImGui::GetFontSize()*7,.1f,.01f,1000.0)) view.grid.spacing=grid_metres;
@@ -1142,6 +1173,12 @@ namespace editor {
       ImGui::SetItemTooltip("Creates a saved camera and deactivates the previous editable active camera. One Undo step.");
       if(ImGui::Button("Add directional light from view")) place_three_d(project,{},2);
       if(ImGui::Button("Add point light at view target")) place_three_d(project,{},3);
+      if(ImGui::Button("Add room (Zone3D) at view target")) place_three_d(project,{},7);
+      ImGui::SetItemTooltip("An axis-aligned room box. Its contents are submitted only when this view's camera can "
+                            "reach it, so switch on Rooms and doors to see what that hides.");
+      if(ImGui::Button("Add door (Portal3D) at view target")) place_three_d(project,{},8);
+      ImGui::SetItemTooltip("An opening between two Zone3D entities; name them in the inspector. Until you do, the "
+                            "door connects nothing and the pass treats the level as open ground.");
       ImGui::EndDisabled();
       if(ImGui::BeginCombo("Entity",selected_<scene_.objects().size()?scene_.objects()[selected_].key:"Select entity")) {
         for(uint32_t i=0;i<scene_.objects().size();++i) if(!scene_.objects()[i].prefab && ImGui::Selectable(scene_.objects()[i].key,selected_==i)) selected_=i;

@@ -406,6 +406,11 @@ namespace editor {
         const bool vfx_asset=(std::string_view(type->name)=="ParticleEmitter2D" || std::string_view(type->name)=="Vfx2D") && std::string_view(field.name)=="asset";
         const bool parent_field=type_name=="Parent3D" && std::string_view(field.name)=="parent";
         const bool entity_field=field.type==sdk::FieldType::Entity;
+        // A portal's two ends and a member's room must name a Zone3D entity: the scene refuses
+        // any other target at load, so the picker offers only rooms.
+        const bool zone_field=entity_field &&
+          ((type_name=="Portal3D" && (std::string_view(field.name)=="zone_a"||std::string_view(field.name)=="zone_b"))||
+           (type_name=="ZoneMember3D" && std::string_view(field.name)=="zone"));
         const bool direct_text_field=editable && picker==SpriteField::Other && !door_picker && !category && !field.choice_count && !vfx_asset &&
           (field.type==sdk::FieldType::String || field.type==sdk::FieldType::Path);
         const bool inline_control=!door_picker && (picker!=SpriteField::Other || category || mask_field || field.choice_count || field.type==sdk::FieldType::Bool || numeric_field || direct_text_field || vfx_asset || entity_field);
@@ -484,7 +489,10 @@ namespace editor {
           if(!inline_field.error.empty()) ImGui::TextWrapped("%s",inline_field.error.c_str());
         }
         if(editable && entity_field) {
-          if(auto chosen=pick_entity_reference(scene_,parent_field?"Parent entity":"##entity reference",text,parent_field?index:sdk::scene_end,trailing_width)) {
+          const auto *room=sdk::component_info<sdk::Zone3D>();
+          const uint16_t room_id=zone_field&&room?scene_.type_id(room->name):UINT16_MAX;
+          const char *label=parent_field?"Parent entity":zone_field?"Room entity":"##entity reference";
+          if(auto chosen=pick_entity_reference(scene_,label,text,parent_field?index:sdk::scene_end,trailing_width,room_id)) {
             category_value=std::move(*chosen);selection=category_value;
           }
         }

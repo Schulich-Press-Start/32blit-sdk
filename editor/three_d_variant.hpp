@@ -74,6 +74,12 @@ namespace editor {
     /// @return False when the object has no such billboard.
     virtual bool billboard_corners(uint32_t document_index, sdk::SceneBillboardKind3D kind,
                                    const sdk::Camera3DValue &camera, sdk::Vec3D *output) const noexcept = 0;
+    /// @brief The Zone3D boxes and Portal3D openings of this view, for the debug overlay.
+    /// @param camera The camera to ask for, or null for the last rendered frame's decision.
+    /// @param output Receives up to capacity entries.
+    /// @param capacity Entries `output` can hold.
+    /// @return How many were written.
+    virtual size_t zone_debug(const sdk::Camera3DValue *camera, sdk::ZoneDebug3D *output, size_t capacity) const noexcept = 0;
   };
 
   /// @brief A renderer session at one compiled size; every scene it creates shares its renderer.

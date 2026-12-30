@@ -36,6 +36,9 @@ namespace editor {
                              sdk::Vec3D *output) const noexcept override {
         return scene_.billboard_corners(document_index, kind, camera, output);
       }
+      size_t zone_debug(const sdk::Camera3DValue *camera, sdk::ZoneDebug3D *output, size_t capacity) const noexcept override {
+        return scene_.zone_debug(camera, output, capacity);
+      }
 
     private:
       sdk::Scene3D scene_;

@@ -193,7 +193,7 @@ Every submission joins exactly one zone: its own `ZoneMember3D` pin first, then 
 
 The decision each frame is: seed the room the camera stands in plus every `always_visible` room, then walk outward through portals that are open, inside the view volume and lead to a room inside the view volume. A room the walk does not reach is declined whole. If the camera is inside no room at all, or the scene submits anything that belongs to no room, the pass has no evidence about where the player is looking and falls back to the frustum's own answer - rooms in view are kept, rooms out of view are still declined.
 
-[[sdk::Scene3D::zone_visible]] reports the decision for one zone, which is how an optional component living on the same entity - a sound, an enemy's wake-up, a physics sleep - asks the same question the renderer asked. `stats().visible_zones` and `stats().zone_count` count them for a debug HUD.
+[[sdk::Scene3D::zone_visible]] reports the decision for one zone, which is how an optional component living on the same entity - a sound, an enemy's wake-up, a physics sleep - asks the same question the renderer asked. `stats().visible_zones` and `stats().zone_count` count them for a debug HUD. [[sdk::Scene3D::zone_debug]] hands out the boxes the pass tested and its verdict for each, for a game or tool that wants to draw them; the editor's **Rooms and doors** overlay is exactly that, and the [editor guide](../editor/rooms-portals.md) explains how to read it.
 
 ### Lod3D
 
