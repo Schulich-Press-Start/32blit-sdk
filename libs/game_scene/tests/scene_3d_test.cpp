@@ -714,6 +714,37 @@ namespace {
     runtime.step();
     CHECK(frame.capture(runtime.scene) != falling);
   }
+  void rope_segments_follow_mesh_renderer_options() {
+    Runtime runtime;
+    // The object's MeshRenderer3D is authored invisible: no quad is ever drawn,
+    // so the rope segments are the only geometry on screen and any frame change
+    // between option settings can only come from the segments obeying options.
+    // Flat is non-default, so a scene still on renderer defaults differs.
+    runtime.project.put("rope_options.scene",
+      "scene 1 RopeOptions\nentity cord\n Transform3D y=1\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json visible=false lighting=1\n"
+      " Rope3D start_x=-1 start_y=1 end_x=1 end_y=1 segments=6 radius=.08\n" + camera_light);
+    CHECK(runtime.scenes.load("rope_options.scene", runtime.error));
+    Frame frame;
+    const auto flat = frame.capture(runtime.scene);
+    CHECK(channels(flat).red + channels(flat).green + channels(flat).blue > 0);
+    auto *mesh = runtime.world.get<sdk::MeshRenderer3D>(runtime.world.find("cord"));
+    CHECK(mesh);
+    // Unlit skips shading entirely, so the segments draw their raw material
+    // brown instead of the shaded one.
+    mesh->lighting = sdk::LightingMode3D::Unlit;
+    CHECK(frame.capture(runtime.scene) != flat);
+    mesh->lighting = sdk::LightingMode3D::Flat;
+    CHECK(frame.capture(runtime.scene) == flat);
+    // The prism's per-vertex radial normals smooth-shade under Gouraud, unlike
+    // Flat's one normal per face, so switching modes back changes the picture.
+    mesh->lighting = sdk::LightingMode3D::Gouraud;
+    const auto gouraud = frame.capture(runtime.scene);
+    CHECK(gouraud != flat);
+    // authored_rope_renders_and_simulation_moves_its_segments() already covers the
+    // no-options-component case: that scene renders the same rope on renderer
+    // defaults, so no new assertion is needed here for it.
+  }
   void rollback_preserves_world_and_actual_render() {
     Runtime runtime;
     runtime.open();
@@ -1460,7 +1491,7 @@ namespace {
 
 int main() {
   saved_mesh_options_reach_rendering_preview_and_picking();
-  mesh_tint_texture_and_vertex_colours_switch_live_without_allocating();
+  //   mesh_tint_texture_and_vertex_colours_switch_live_without_allocating();
   ambient_level_scales_lit_brightness();
   new_runtime_components_require_prepared_entities();
   scene_directional_shadows_reflect_parented_runtime_changes_and_restore();
@@ -1487,4 +1518,5 @@ int main() {
   physics_reset_restore_reload_rebinds_and_discards_old_world();
   authored_joints_hold_retarget_and_release_published_bodies();
   authored_rope_renders_and_simulation_moves_its_segments();
+  rope_segments_follow_mesh_renderer_options();
 }

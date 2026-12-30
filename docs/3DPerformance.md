@@ -1513,15 +1513,19 @@ process CPU, 6,069.6 us wall.
   32, 64 and 128-segment rows render the **identical frame `d49be816ccb3a87d`** (the extra segments
   hide behind the cubes) and the 128 row still costs **+65.5%** more than the 32 row. 96 invisible
   segments at 103.0 us each bought no pixels.
-- **Back-face culling never reaches ropes, because the scene sets no render options on segments**
-  (`libs/game_scene/scene_3d.cpp:1243-1252` and `:1557-1577` set material and transform only). They
-  therefore keep the renderer's defaults - Gouraud, perspective mapping, double-sided - whatever the
-  project sets for its meshes. Setting the level's single-sided option on 64 segments is **−16.2%**
-  CPU (**−14.4%** wall); applying the level's whole option set (Flat as well) is **−28.9%**
-  (**−27.9%**). Neither is free of image consequence: 3 of 76,800 pixels differ for the single-sided
-  pair (a double-sided interior back face shows through the shipped cap fans' sub-pixel gaps), and
-  198 (0.26%) for the full match, where the prism stops being Gouraud-shaded against a Flat level.
-  The decision belongs to the engine, not to authors; the prices are now known.
+- **Rope segments now inherit the object's render options; they used to keep the renderer defaults.**
+  The scene used to set only material and transform on each segment
+  (`libs/game_scene/scene_3d.cpp:1243-1252` and `:1557-1577`), so ropes kept the renderer defaults -
+  Gouraud, perspective mapping, double-sided - whatever the project set for its meshes. The scene now
+  applies the object's `MeshRenderer3D` options to every segment in the per-frame transform loop, which
+  is the same live-edit path regular draws use, so an object with no renderer component still gets the
+  renderer defaults and a single-sided Flat level gets single-sided Flat ropes. The price of that choice
+  was measured before making it: the level's single-sided option on 64 segments is **−16.2%** CPU
+  (**−14.4%** wall), and the whole option set (Flat as well) **−28.9%** (**−27.9%**). It is not a free
+  change: 3 of 76,800 pixels differ for the single-sided pair (a double-sided interior back face shows
+  through the shipped cap fans' sub-pixel gaps), and 198 (0.26%) for the full match, where the prism
+  stops being Gouraud-shaded against a Flat level. A rope in a Flat single-sided level therefore renders
+  differently than it did - the same class of image change as the point-light fix, and deliberate.
 
 Samples, derived pairs and commands are in
 [miyoo-rope-segments.json](../tools/three-d-checks/miyoo-rope-segments.json). Rope physics - solver

@@ -1574,6 +1574,11 @@ BLIT3D_VARIANT_BEGIN
                           x.y*radius,delta.y,z.y*radius,a.position.y,
                           x.z*radius,delta.z,z.z*radius,a.position.z}};
       if(!state.renderer->set_affine_transform(draw.instance,transform,error)) return false;
+      // Segments follow the object's MeshRenderer3D shading options like every
+      // other draw: an object without a renderer component keeps the renderer
+      // defaults, and a Flat single-sided level gets Flat single-sided ropes.
+      // Per frame, matching the mesh draws above, so editor option edits show.
+      if(!state.renderer->set_render_options(draw.instance,render_options(object.mesh),error)) return false;
       state.selected.push_back(draw.instance);
     }
     state.selected_billboards.clear();
