@@ -1126,7 +1126,7 @@ lighting pair was measured and discarded: at sub-millisecond frame times the
 pass-to-pass spread (589 us minimum, 9,194 us maximum in one pass) exceeds the
 lighting term, so it is not evidence either way.
 
-Twenty-seven configurations were timed on the device across shading, texturing,
+Twenty-five configurations were timed on the device across shading, texturing,
 lights, back-face culling and texture filter; the record lists each with its checksum,
 pass count and process CPU per submitted triangle, plus the excluded measurement
 above. Numbers are in
@@ -1143,44 +1143,46 @@ the smallest cubic grid that holds them. `1/64/512` keep their historical `1x1/4
 layouts and checksums, and `--cubes 125` is 1,500 procedural triangles while
 `--cubes 37` on the pavilion is 1,480 triangles in 185 instances through the real asset
 loader. Timed on the Miyoo Mini Plus at an observed 1 GHz, 320x240, four bands, two
-lanes, moving camera, five passes, renderer only:
+lanes, moving camera, ten passes, renderer only (an earlier version of this section timed
+the same fixture in five passes; every number below is the ten-pass battery):
 
 | Fixture | Options | Wall median us | Process CPU us | us per triangle |
 |---|---|---:|---:|---:|
-| model, 1,480 tris | defaults (Gouraud, double-sided) | 10,420 | 17,225 | 11.64 |
-| model, 1,480 tris | single-sided, Gouraud | 5,695 | 10,327 | 6.98 |
-| model, 1,480 tris | single-sided, Flat | 3,476 | 6,661 | 4.50 |
-| cubes, 1,500 tris | defaults (Gouraud, double-sided) | 11,184 | 21,154 | 14.10 |
-| cubes, 1,500 tris | single-sided, Gouraud | 7,336 | 13,781 | 9.19 |
-| cubes, 1,500 tris | single-sided, Flat | 5,724 | 10,620 | 7.08 |
-| model, 1,480 tris | single-sided, Flat, 4 point lights | 3,758 | 6,938 | 4.69 |
-| model, 1,480 tris | single-sided, Flat, PixelArt | 4,562 | 8,684 | 5.87 |
-| model, 1,480 tris | defaults, 4 point lights | 11,006 | 20,639 | 13.95 |
-| cubes, 1,500 tris | single-sided, Flat, 4 point lights | 5,773 | 10,660 | 7.11 |
-| model, 1,480 tris | single-sided, Flat, Affine | 3,152 | 5,914 | 4.00 |
-| cubes, 1,500 tris | single-sided, Flat, Affine | 5,025 | 9,268 | 6.18 |
-| model, 1,480 tris | single-sided, Flat, PixelArt, Affine | 4,504 | 8,130 | 5.49 |
-| model, 1,480 tris | defaults, Affine | 8,785 | 16,424 | 11.10 |
-| model, 1,480 tris at 160x120 | defaults (Gouraud, double-sided, Perspective) | 6,786 | 12,334 | 8.33 |
-| model, 1,480 tris at 160x120 | single-sided, Flat, Affine | 2,239 | 4,152 | 2.81 |
-| model, 1,480 tris | single-sided, Flat, vertex colours | 3,471 | 6,642 | 4.49 |
-| model, 1,480 tris | single-sided, Unlit | 3,218 | 6,108 | 4.13 |
-| model, 1,480 tris | single-sided, Unlit, vertex colours | 3,252 | 6,100 | 4.12 |
-| model, 1,480 tris | single-sided, Flat, downward light, **shadows** | 6,766 | 11,434 | 7.73 |
-| cubes, 1,500 tris | single-sided, Flat, downward light | 5,738 | 10,652 | 7.10 |
-| cubes, 1,500 tris | single-sided, Flat, downward light, **shadows** | 8,575 | 15,122 | 10.08 |
-| cubes, 1,500 tris at 160x120 | defaults (Gouraud, double-sided, Perspective) | 6,900 | 12,968 | 8.65 |
-| cubes, 1,500 tris at 160x120 | single-sided, Flat, Affine | 2,816 | 5,489 | 3.66 |
+| model, 1,480 tris | defaults (Gouraud, double-sided) | 9,435 | 17,057 | 11.53 |
+| model, 1,480 tris | single-sided, Gouraud | 5,706 | 10,275 | 6.94 |
+| model, 1,480 tris | single-sided, Flat | 3,572 | 6,694 | 4.52 |
+| cubes, 1,500 tris | defaults (Gouraud, double-sided) | 11,230 | 21,176 | 14.12 |
+| cubes, 1,500 tris | single-sided, Gouraud | 7,380 | 13,794 | 9.20 |
+| cubes, 1,500 tris | single-sided, Flat | 5,818 | 10,682 | 7.12 |
+| model, 1,480 tris | single-sided, Flat, 1 point light | 3,611 | 6,901 | 4.66 |
+| model, 1,480 tris | single-sided, Flat, 4 point lights | 3,816 | 7,315 | 4.94 |
+| model, 1,480 tris | single-sided, Flat, PixelArt | 4,752 | 8,683 | 5.87 |
+| model, 1,480 tris | defaults, 4 point lights | 10,946 | 20,610 | 13.93 |
+| cubes, 1,500 tris | single-sided, Flat, 4 point lights | 5,993 | 11,095 | 7.40 |
+| model, 1,480 tris | single-sided, Flat, Affine | 3,241 | 5,947 | 4.02 |
+| cubes, 1,500 tris | single-sided, Flat, Affine | 4,982 | 9,299 | 6.20 |
+| model, 1,480 tris | single-sided, Flat, PixelArt, Affine | 4,297 | 8,183 | 5.53 |
+| model, 1,480 tris | defaults, Affine | 8,832 | 16,442 | 11.11 |
+| model, 1,480 tris at 160x120 | defaults (Gouraud, double-sided, Perspective) | 6,556 | 12,231 | 8.26 |
+| model, 1,480 tris at 160x120 | single-sided, Flat, Affine | 2,210 | 4,094 | 2.77 |
+| model, 1,480 tris | single-sided, Flat, vertex colours | 3,550 | 6,726 | 4.54 |
+| model, 1,480 tris | single-sided, Unlit | 3,242 | 6,132 | 4.14 |
+| model, 1,480 tris | single-sided, Unlit, vertex colours | 3,251 | 6,169 | 4.17 |
+| model, 1,480 tris | single-sided, Flat, downward light, **shadows** | 6,777 | 11,440 | 7.73 |
+| cubes, 1,500 tris | single-sided, Flat, downward light | 5,814 | 10,693 | 7.13 |
+| cubes, 1,500 tris | single-sided, Flat, downward light, **shadows** | 8,540 | 15,122 | 10.08 |
+| cubes, 1,500 tris at 160x120 | defaults (Gouraud, double-sided, Perspective) | 7,010 | 13,099 | 8.73 |
+| cubes, 1,500 tris at 160x120 | single-sided, Flat, Affine | 2,781 | 5,415 | 3.61 |
 
-- **The budget fits with room to spare.** 1,480 triangles through the loader is 3.48 ms
+- **The budget fits with room to spare.** 1,480 triangles through the loader is 3.57 ms
   wall at the disciplined end against a 16.7 ms frame budget at 60 FPS and 33.3 ms at 30
   FPS. This is the renderer alone: a real scene adds update, physics, audio, 2D/UI
   overlay and present on top of it.
 - **Options, not triangles, decide the cost at this size.** Back-face culling removes
-  40.0% of process CPU on the model (34.9% on cubes); Flat on top of culling removes a
-  further 35.5% (22.9%). Single-sided plus Flat is **61.3% below** the shipped
+  39.8% of process CPU on the model (34.9% on cubes); Flat on top of culling removes a
+  further 34.8% (22.6%). Single-sided plus Flat is **60.8% below** the shipped
   double-sided Gouraud default on the model. The same 1,500-triangle budget therefore
-  costs a factor of 2.6 per triangle depending only on options the editor already
+  costs a factor of 2.9 per triangle depending only on options the editor already
   exposes.
 - **Back-face culling is not pixel-preserving, so it is an authoring call per asset.**
   Diffing full captured frames at matched options with and without `--single-sided`
@@ -1195,15 +1197,15 @@ lanes, moving camera, five passes, renderer only:
   only the frame time.
 - **Affine texture mapping is cheaper, as documented, and now measured.** `--affine`
   removes the per-pixel perspective divide: **11.2%** less process CPU on the model at the
-  budget on top of single-sided plus Flat (6,661 → 5,914 us), 12.7% on cubes, and 4.7%
+  budget on top of single-sided plus Flat (6,694 → 5,947 us), 12.9% on cubes, and 3.6%
   against the shipped Gouraud defaults with nothing else changed. Single-sided + Flat +
-  Affine together take the 1,480-triangle model to **65.7% below** the shipped
-  double-sided Gouraud perspective default (5,914 vs 17,225 us). Affine does not buy back
-  the PixelArt price: PixelArt still costs +37.5% over Nearest once mapping is affine.
+  Affine together take the 1,480-triangle model to **65.1% below** the shipped
+  double-sided Gouraud perspective default (5,947 vs 17,057 us). Affine does not buy back
+  the PixelArt price: PixelArt still costs +37.6% over Nearest once mapping is affine.
 - **Ground shadows are bigger than resolution, and the guide's old ranking had them
   fifth.** Enabling `cast_shadows` on every instance at the budget costs **+72.6%** process
-  CPU and **+93.0%** wall on the model (6,624.3 → 11,434.2 us) and +42.0% / +49.4% on
-  cubes. From the other side, a level where everything casts recovers **42.1%** by turning
+  CPU and **+88.3%** wall on the model (6,695.2 → 11,440.2 us) and +41.4% / +46.9% on
+  cubes. From the other side, a level where everything casts recovers **41.5%** by turning
   shadows off. That 42.1% is not directly comparable with the option ladder below: the
   ladder steps *down* from the shipped defaults with shadows off throughout, while this adds
   shadows on top of an already-disciplined scene. It is the biggest single change measured
@@ -1213,7 +1215,7 @@ lanes, moving camera, five passes, renderer only:
   they measure.
 - **Shadow cost does not track shadow visibility.** At this budget the 185 copies stand on
   the receiver and hide it: turning shadows on changed **2 pixels of 76,800** while costing
-  +72.6%. One copy at the same options changes 1.15% of pixels, eight copies 5.12%. A dense
+  +70.9%. One copy at the same options changes 1.15% of pixels, eight copies 5.12%. A dense
   field of props resting on the ground is the worst case — full price, no visible shadow.
   Cast per mesh and look at the result. The fixture needs a downward directional light to
   cast at all: `--sun` swaps the bench's default `{0,0,1}` (parallel to a horizontal
@@ -1225,15 +1227,15 @@ lanes, moving camera, five passes, renderer only:
   so microseconds-per-triangle is not comparable across `shadows=0` and `shadows=1`.
 - **Resolution buys less than its pixel count suggests, and less than culling or Flat.**
   320x240 to 160x120 is a quarter of the pixels but only **28.4%** less process CPU on the
-  model at the shipped defaults and 29.8% once single-sided + Flat + Affine is already
-  applied (38.7% / 40.8% on cubes). Ranked as steps down from the shipped defaults, shadows
-  off throughout: **back-face culling 40.0%, Flat 35.5%, halving the render size 28.4%,
+  model at the shipped defaults and 31.2% once single-sided + Flat + Affine is already
+  applied (38.1% / 41.8% on cubes). Ranked as steps down from the shipped defaults, shadows
+  off throughout: **back-face culling 39.8%, Flat 34.8%, halving the render size 28.3%,
   Affine 11.2%** — shadows are an axis you add rather than remove, and are priced above.
   The model shrinks less than the cube fixture does, so a larger
   share of the model's frame is resolution-independent; `blit_renderer_bench` does not
   split that residual into setup versus raster, so the split is not established here.
   Everything combines: single-sided + Flat +
-  Affine at 160x120 is 4,152 us process CPU and 2.24 ms wall, **75.9% below** the shipped
+  Affine at 160x120 is 4,094 us process CPU and 2.21 ms wall, **76.0% below** the shipped
   default at 320x240.
 - **The cube fixture is conservative here.** At equal triangle counts the imported model
   is cheaper per triangle under every option combination, so sizing a budget on cubes
@@ -1241,38 +1243,47 @@ lanes, moving camera, five passes, renderer only:
   the cubes lose *more* than the model (see the ranking above), so cube-based sizing also
   overstates the sensitivity of real scenes to render size.
 - **The per-vertex colour stream is free on a real model; the shading mode it unlocks is
-  not.** `--vertex-colors` on the 1,480-triangle imported model costs **-0.4%** process
-  CPU under Flat and **-0.1%** under Unlit over ten passes (wall -0.6% / +1.0%), against
+  not.** `--vertex-colors` on the 1,480-triangle imported model costs **+0.4%** process
+  CPU under Flat and **+1.0%** under Unlit over ten passes (wall -0.5% / +0.2%), against
   the +5.4% / +4.7% measured on procedural cubes — that cube cost does not reproduce on a
   185-instance imported model. So a vertex-colour bake is not worth doing to avoid
   colour-stream cost; it is only worth doing to switch a model from `Gouraud` or `Flat` to
-  `Unlit`. With back-face culling already on at this budget that switch is worth **8.4%**
-  process CPU (6,669.6 → 6,107.5 us, wall 3,491.8 → 3,218.3 us), which is smaller than the
+  `Unlit`. With back-face culling already on at this budget that switch is worth **8.9%**
+  process CPU (6,694.3 → 6,132.0 us, wall 3,572.3 → 3,241.9 us), which is smaller than the
   14.1% and 16.4% Flat-to-Unlit steps recorded in
   [miyoo-imported-model.json](../tools/three-d-checks/miyoo-imported-model.json) at
   2,560 and 20,480 double-sided triangles. Both sets are correct for their own contracts;
   reach for the smaller number when the scene is already disciplined.
   A `colors` array is inert unless vertex colour is enabled: the colour-carrying probe
   renders byte-identically to the shipped asset with `--vertex-colors` off
-  (`a81ecf3d323620aa`).
-- **Point lights only reach Gouraud, and they still cost money under the other modes.**
-  Adding four point lights to the single-sided Flat model changed no pixels at all
-  (`a81ecf3d323620aa` at `--lights 0` and at `--lights 4`) while still costing **+4.1%**
-  process CPU (6,938 vs 6,661 us); the same held for cubes (`fe1af4bb65bfa755` at both,
-  +0.4%) and, checked independently on x86, for `floor.mesh.json` and for the procedural
-  fixture. Under Gouraud the same four lights do change pixels and cost **+19.8%**. The
-  cause is in the pinned Pip3D: the Flat path rasterises through
-  `Shading::calculateFaceLighting` → `calculateLambert`, whose light loop handles only
-  `light.type == LIGHT_DIRECTIONAL` — there is no `LIGHT_POINT` branch, unlike
-  `calculateLighting` used by Gouraud. `Unlit` takes the uniform-colour path and skips
-  shading entirely. `collectActiveLightsForBounds` runs in both modes, which is the cost
-  that remains. `Shading.hpp` is one of our versioned overlay files, so the gap can be
-  closed, but it changes the image for every existing Flat scene and needs an overlay SHA
-  re-derivation; it was left alone deliberately. The practical rule for scenes: switch
-  unused point-light slots to intensity 0, and use Gouraud wherever a lamp has to visibly
-  light a surface. The public guides
-  (`docs/site/src/start/3d-lighting.md`, `docs/site/src/api/three_d.md`) previously
-  implied Flat responded to point lights and are corrected alongside this record.
+  (`a81ecf3d323620aa`), and that identity still holds after the point-light change below.
+- **Point lights reach Flat as well as Gouraud now — this is a behaviour change.** The
+  pinned Pip3D Flat path used to have no `LIGHT_POINT` case:
+  `Shading::calculateFaceLighting` → `calculateLambert` handled only
+  `light.type == LIGHT_DIRECTIONAL`, unlike the Gouraud path's `calculateLighting`. Four
+  point lights under Flat therefore changed **no pixels at all** (`a81ecf3d323620aa` at
+  both `--lights 0` and `--lights 4`) while still costing **+4.1%** process CPU, because
+  `collectActiveLightsForBounds` ran in both modes; the same identity held for cubes and,
+  checked independently on x86, for `floor.mesh.json`. That gap has been closed: the
+  overlay's `calculateLambert` now has a `LIGHT_POINT` branch that samples each face's
+  centre with the same quadratic falloff and range test Gouraud uses, and the banded
+  single-colour path passes the instance centre. Flat lights four costs **+9.3%** process
+  CPU (**6,694 → 7,315 us**) and now changes pixels; one light alone is **+3.1%** and
+  changes 8,064 of 76,800 pixels (10.5% of the frame, captured with `--capture-prefix` and
+  diffed). On the cube fixture four lights go from +0.4% (invisible) to **+3.9%**. Gouraud
+  is unchanged by this and is still the most expensive place to put them: **+20.8%**.
+  `Unlit` still takes the uniform-colour path and skips shading, so an Unlit frame with a
+  light stays **byte-identical** to none — the shipped model's Unlit checksum and the
+  colour-probe Unlit checksum match across the change (`4a9a04e9bcbe2ac0`), which is the
+  cleanest statement of what is still inert. Flat samples once per face, so a lamp lights
+  a whole large face at one step rather than fading across it; smooth lamp falloff still
+  needs Gouraud or smaller faces. `Shading.hpp` is one of our versioned overlay files, so
+  the fix is an overlay change and the whole pin chain (RenderModes → MeshFilter →
+  VertexColor) was re-derived to carry it. **Every existing Flat scene with a point light
+  now renders differently**; this was not gated behind an option. The practical rule is
+  unchanged: switch unused point-light slots to intensity 0. The public guides
+  (`docs/site/src/start/3d-lighting.md`, `docs/site/src/api/three_d.md`) said Flat ignored
+  point lights, and are corrected alongside this record.
 - **PixelArt at the budget is expensive too:** +30.4% process CPU on the model
   (6,661 → 8,684 us) on top of single-sided plus Flat, matching the +26.8% measured on
   6,144 cubes.
@@ -1297,8 +1308,8 @@ which re-derives each stored percentage from its own samples and rejects compari
 recorded options do not select exactly one row. That is a hard requirement now: a pair must
 carry `base_config` and `compared_config` naming every option axis, because a checksum can
 legitimately be shared by two configurations that were proved pixel-identical and can then
-no longer say which row a comparison meant. All 160 comparisons across the fifteen
-sample-schema records (192 samples) are anchored that way; the twelve older records use a
+no longer say which row a comparison meant. All 163 comparisons across the fifteen
+sample-schema records (197 samples) are anchored that way; the twelve older records use a
 different schema and the auditor reports them as skipped rather than silently passing them.
 The axis list the auditor resolves pairs against now includes `texture`, `meshes`,
 `instances`, `instance_capacity`, `render_call`, `drawn`, `texture_uploads`,

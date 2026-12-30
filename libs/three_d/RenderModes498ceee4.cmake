@@ -42,7 +42,75 @@ function(blit3d_adapt_render_modes relative expected_hash output_hash)
             [=[        SHADING_PHONG = 2,
         SHADING_UNLIT = 3]=]
             content "${content}")
+        # Flat shading had no LIGHT_POINT case in calculateLambert, so point
+        # lights silently did nothing to any Flat or Unlit-with-lights surface.
+        # The face/instance sample position is Flat's own per-face constant
+        # semantics; attenuation mirrors the Gouraud path exactly
+        # (quadratic 1/(1+d^2/r^2), skipped beyond range).
+        string(REPLACE [=[        calculateLambert(const Vector3 &normal,
+                         const Light *lights, int lightCount,
+                         float baseR, float baseG, float baseB,
+                         float &outR, float &outG, float &outB) noexcept]=]
+            [=[        calculateLambert(const Vector3 &normal,
+                         const Light *lights, int lightCount,
+                         float baseR, float baseG, float baseB,
+                         float &outR, float &outG, float &outB,
+                         const Vector3 *facePos = nullptr) noexcept]=]
+            content "${content}")
+        string(REPLACE [=[                    diffB += diff * atten * light.cachedB;
+                }
+            }
+
+            outR = baseR * diffR;]=]
+            [=[                    diffB += diff * atten * light.cachedB;
+                }
+                else if (light.type == LIGHT_POINT && facePos != nullptr)
+                {
+                    const float ldx = light.position.x - facePos->x;
+                    const float ldy = light.position.y - facePos->y;
+                    const float ldz = light.position.z - facePos->z;
+                    const float distSq = ldx * ldx + ldy * ldy + ldz * ldz;
+                    if (light.range > 0.0f && distSq > light.rangeSq)
+                        continue;
+                    const float invDist = (distSq > 1e-8f)
+                                              ? FastMath::fastInvSqrt(distSq)
+                                              : 0.0f;
+                    const float NdotL = (ldx * nx + ldy * ny + ldz * nz) * invDist;
+                    const float diff = smoothPositive(NdotL + p.diffuseWrap,
+                                                      DIFFUSE_SMOOTH_EPS) *
+                                       diffScale;
+                    const float atten = light.intensity *
+                        ((light.range > 0.0f && distSq > 1e-8f)
+                             ? FastMath::fastReciprocal(1.0f + distSq * light.invRangeSq)
+                             : 1.0f);
+                    diffR += diff * atten * light.cachedR;
+                    diffG += diff * atten * light.cachedG;
+                    diffB += diff * atten * light.cachedB;
+                }
+            }
+
+            outR = baseR * diffR;]=]
+            content "${content}")
+        string(REPLACE [=[            calculateLambert(normal, lights, lightCount,
+                             baseR, baseG, baseB,
+                             outR, outG, outB);]=]
+            [=[            const Vector3 faceCenter((v0.x + v1.x + v2.x) * (1.0f / 3.0f),
+                                     (v0.y + v1.y + v2.y) * (1.0f / 3.0f),
+                                     (v0.z + v1.z + v2.z) * (1.0f / 3.0f));
+            calculateLambert(normal, lights, lightCount,
+                             baseR, baseG, baseB,
+                             outR, outG, outB, &faceCenter);]=]
+            content "${content}")
     elseif(relative STREQUAL "Rendering/Pipeline/Pipeline.cpp")
+        # The single-colour Flat path shades once per instance; give the point
+        # lights the instance centre so they reach this path too.
+        string(REPLACE [=[                Shading::calculateLambert(worldNormal, localLights, localLightCount,
+                                          instR, instG, instB,
+                                          litR, litG, litB);]=]
+            [=[                Shading::calculateLambert(worldNormal, localLights, localLightCount,
+                                          instR, instG, instB,
+                                          litR, litG, litB, &center);]=]
+            content "${content}")
         string(REPLACE [=[            if (chunk.coneSin > 0)]=]
             [=[            if (instance->backfaceCullEnabled(r.getBackfaceCullingEnabled()) && chunk.coneSin > 0)]=]
             content "${content}")
@@ -172,10 +240,10 @@ blit3d_adapt_render_modes("Geometry/Instance.hpp"
     0d7ed9020eff3f047c78c57c9c5e714b0e3d45900a705cd62166cc1bbb4b6df4)
 blit3d_adapt_render_modes("Rendering/Pipeline/Shading.hpp"
     4044dd5653dd0a7f68ea9717fe3d7adf00ba228afc09345369810606401f5002
-    c6fb775808899062d87e8028371fc3abe1ccff5d85f9e8152a7332d3175a8eed)
+    7cb8aaff559e349e56426552dc250e5face792be4a167ba0b27fb57799be0144)
 blit3d_adapt_render_modes("Rendering/Pipeline/Pipeline.cpp"
     9bf09c3670b60598fbef6b9106df0ea147efa49152d1cde2fa345dc358dca564
-    3222b38f0d2cbd91869bfb44b98044691d421fcf077f543da5c202a0bb58ed3e)
+    86e7d8ce0b1a44cbc29b669ccec41bd49f153a7713444d97280c4a8f05070cea)
 blit3d_adapt_render_modes("Rendering/Pipeline/Rasterizer/Textured.hpp"
     8f8e4831e83a7731cf9c9c4aaf5e44306fb6309c298232af66cda0ddde2a4496
     901c24620af3c361c8372fe0bbb4d5384deeca96ffb70358e79a93cfd3481574)

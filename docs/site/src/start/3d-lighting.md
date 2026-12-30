@@ -12,7 +12,7 @@ Each `MeshRenderer3D` (or, with [[sdk::Renderer3D]], each instance through [[sdk
 | Mode | How it lights | Looks | Use for |
 | --- | --- | --- | --- |
 | `Gouraud` (default) | Lights each vertex and blends the result across the face. | Smooth on curved models with shared normals; keeps vertex-colour gradients. | Characters, rounded objects, vertex-colour gradients. |
-| `Flat` | Lights each face once, with its face normal, from the directional light and ambient fill only. `Flat` ignores point lights completely. | Faceted. On flat ground and box shapes it looks almost the same as `Gouraud`, except that point lights make no difference at all. | Buildings, terrain, low-poly scenes, and a cheaper setting for everything. |
+| `Flat` | Lights each face once, with its face normal, from the directional light, the ambient fill and the point lights sampled at the face centre. | Faceted. On flat ground and box shapes it looks almost the same as `Gouraud`. A point light reaches a `Flat` face, but as one step for the whole face instead of a blend across it. | Buildings, terrain, low-poly scenes, and a cheaper setting for everything. |
 | `Unlit` | No lighting: faces show texture, material colour and vertex colours as they are. | Even brightness on every side; textured scenes look washed out. | Skies, glowing objects, UI-like geometry, scenes with lighting painted into the textures. |
 
 ![One vertex-coloured mesh under Gouraud, Flat and Unlit, left to right](../images/start/3d/lighting-modes.png)
@@ -29,7 +29,7 @@ A scene has at most one enabled directional light and four enabled point lights 
 - A point light shines from its position and fades to nothing at `range` metres.
 - `intensity` scales brightness, from 0 to 1000. Colour channels tint the light.
 - Lighting is evaluated per vertex (`Gouraud`) or per face (`Flat`), never per pixel. A point light close to a large face with few vertices lights it unevenly; split large faces if a point light must light them well.
-- **Point lights only affect `Gouraud`.** On a `Flat` face a point light changes nothing in the image, and `Unlit` ignores both lights, so a lamp that has to visibly light a surface needs that surface in `Gouraud`. Leaving unused point-light slots enabled still costs a little each frame, because the renderer collects them before discarding them; set `intensity` to 0 to switch a slot off. On the Miyoo Mini Plus at 1 GHz, four point lights cost 19.8% more process CPU than none under `Gouraud` and change the image, and 4.1% more under `Flat` and change nothing.
+- **`Gouraud` and `Flat` both respond to point lights; `Unlit` ignores them.** A `Flat` face takes one light value from the light sampled at its centre, so a nearby lamp lights the whole face at once; where a lamp has to fade smoothly across a surface, that surface needs `Gouraud`, or smaller faces. Leaving unused point-light slots enabled still costs a little each frame, because the renderer collects them before using or discarding them; set `intensity` to 0 to switch a slot off. On the Miyoo Mini Plus at 1 GHz, four point lights cost **+20.8%** more process CPU than none under `Gouraud` and **+9.3%** under `Flat` (one light alone **+3.1%**, and it changes 10.5% of the frame's pixels); `Unlit` leaves the image byte-identical either way.
 
 To flicker or move a light, write its `Light3D` or `Transform3D` from `update()`. To use more than four point lights in a level, keep more in the scene and enable only the four nearest the player.
 
@@ -96,9 +96,9 @@ Limits of these shadows:
 - Shadows are dark (black with the given opacity). [[sdk::DirectionalShadow3DValue]] has a `color` for games that use [[sdk::Renderer3D]] directly.
 - Meshes and cutout sprites in front still hide the shadow, so a shadow does not draw over a character standing on it.
 
-Shadows have a real cost, and it is larger than it looks. Profiling a private test game's Town and Route scenes on the Miyoo Mini Plus at 1 GHz put planar shadow drawing at 14.8% (Town) to 21.4% (Route) of sampled render time (`docs/3DPerformance.md`, "Lighting, texturing and presentation on the Miyoo at 1 GHz"). The renderer benchmark measures the other side of the same switch: at 1,480 imported triangles, turning `cast_shadows` on for **every** instance costs **+72.6%** renderer process CPU, and a level where everything casts recovers **42.1%** by stopping. So a level that casts everywhere is the expensive case, not a rounding error.
+Shadows have a real cost, and it is larger than it looks. Profiling a private test game's Town and Route scenes on the Miyoo Mini Plus at 1 GHz put planar shadow drawing at 14.8% (Town) to 21.4% (Route) of sampled render time (`docs/3DPerformance.md`, "Lighting, texturing and presentation on the Miyoo at 1 GHz"). The renderer benchmark measures the other side of the same switch: at 1,480 imported triangles, turning `cast_shadows` on for **every** instance costs **+70.9%** renderer process CPU, and a level where everything casts recovers **41.5%** by stopping. So a level that casts everywhere is the expensive case, not a rounding error.
 
-Cost does not track visibility either. In that benchmark the projected shadows were hidden behind the objects casting them - turning them on changed 2 pixels of 76,800 - and the +72.6% was still charged. So set `cast_shadows` only on meshes whose shadow the player actually notices, such as characters, trees and buildings, not on ground tiles or small props, and check that the shadow is visible where you enabled it.
+Cost does not track visibility either. In that benchmark the projected shadows were hidden behind the objects casting them - turning them on changed 2 pixels of 76,800 - and the +70.9% was still charged. So set `cast_shadows` only on meshes whose shadow the player actually notices, such as characters, trees and buildings, not on ground tiles or small props, and check that the shadow is visible where you enabled it.
 
 ## What lighting costs
 
