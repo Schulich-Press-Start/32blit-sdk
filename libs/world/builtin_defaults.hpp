@@ -34,6 +34,9 @@ namespace sdk {
     static constexpr Joint3D joint3d{};
     static constexpr Rope3D rope3d{};
     static constexpr BuoyancyZone3D buoyancy3d{};
+    static constexpr Zone3D zone3d{};
+    static constexpr Portal3D portal3d{};
+    static constexpr ZoneMember3D zone_member3d{};
     if(&info == component_info<Name>()) return &name;
     if(&info == component_info<Transform2D>()) return &transform;
     if(&info == component_info<BoxCollider2D>()) return &box;
@@ -57,6 +60,9 @@ namespace sdk {
     if(&info == component_info<Joint3D>()) return &joint3d;
     if(&info == component_info<Rope3D>()) return &rope3d;
     if(&info == component_info<BuoyancyZone3D>()) return &buoyancy3d;
+    if(&info == component_info<Zone3D>()) return &zone3d;
+    if(&info == component_info<Portal3D>()) return &portal3d;
+    if(&info == component_info<ZoneMember3D>()) return &zone_member3d;
     return nullptr;
   }
 }

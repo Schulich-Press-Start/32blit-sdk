@@ -197,6 +197,66 @@ namespace sdk {
   /** @var Ui3D::lit
       @brief Apply scene lighting. */
 
+  /// @brief A box of the level a camera can be inside, used to decide what may be drawn.
+  /// A zone is purely spatial: any other system that wants to know whether a room is on
+  /// screen adds its own component to the same entity and asks the scene, so the zone
+  /// itself never grows lighting, audio or gameplay fields. Nothing reads these
+  /// components yet; the renderer cost of acting on them is measured in
+  /// tools/three-d-checks/miyoo-portals.json (-41.5% at four sealed rooms, 15-30 us a
+  /// frame for the pass) and docs/3DPerformance.md.
+  struct Zone3D {
+    /// @brief Half-extents in world units, so the box is 2x half_x wide, tall and deep.
+    float half_x = 4, half_y = 2, half_z = 4;
+    /// @brief Draw whatever this zone holds even when no portal path reaches it.
+    /// A scene's courtyard, sky and any other outdoor region need this, because an
+    /// outside camera has no containing zone and therefore reaches nothing.
+    bool always_visible = false;
+  };
+  /** @var Zone3D::half_x
+      @brief Half-extent on x in world units; positive. */
+  /** @var Zone3D::half_y
+      @brief Half-extent on y in world units; positive. */
+  /** @var Zone3D::half_z
+      @brief Half-extent on z in world units; positive. */
+  /** @var Zone3D::always_visible
+      @brief Stay drawn whatever the portal pass decides. */
+
+  /// @brief A doorway between two Zone3D entities; the only way a zone gets reached.
+  /// The entity's Transform3D gives the opening's centre, and its rotation gives the
+  /// plane the opening lies in, so a wall running across a room's mouth is one entity.
+  struct Portal3D {
+    /// @brief The zone the camera can already see, and the zone this opening leads to.
+    /// Either may be invalid, which leaves that side unzoned.
+    Entity zone_a{}, zone_b{};
+    /// @brief Opening size in world units, centred on the entity.
+    float width = 2, height = 2;
+    /// @brief Open, so the far zone may be reached; false seals it. Live-mutable at
+    /// runtime for a door, and toggling allocates nothing.
+    bool open = true;
+  };
+  /** @var Portal3D::zone_a
+      @brief First zone. */
+  /** @var Portal3D::zone_b
+      @brief Zone on the far side of the opening. */
+  /** @var Portal3D::width
+      @brief Opening width in world units; positive. */
+  /** @var Portal3D::height
+      @brief Opening height in world units; positive. */
+  /** @var Portal3D::open
+      @brief Reachable in both directions. */
+
+  /// @brief Puts this entity in one specific Zone3D rather than in the zone it stands in.
+  /// Use it for geometry that straddles a wall, or for an actor that keeps the room it
+  /// came from lit as it walks through a doorway. Omitted, a drawn entity belongs to the
+  /// zone its position falls inside, and an entity outside every zone stays always drawn -
+  /// which is what keeps a scene with no zones at all behaving exactly as it does today.
+  struct ZoneMember3D {
+    /// @brief The zone to draw with; invalid means unzoned and always drawn.
+    Entity zone{};
+  };
+  /** @var ZoneMember3D::zone
+      @brief Zone this entity belongs to. */
+
   /// @brief A light resolved to world space, ready for the renderer.
   struct Light3DValue {
     /// @brief Directional or point.
@@ -249,6 +309,29 @@ namespace sdk {
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.
   const char *validate_ui3d(const Ui3D &value) noexcept;
+  /// @brief Check a Zone3D for values the visibility pass cannot use.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_zone3d(const Zone3D &value) noexcept;
+  /// @brief Check a Portal3D for values the visibility pass cannot use.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_portal3d(const Portal3D &value) noexcept;
+  /// @brief Half-extents of a Zone3D box placed at a world pose, scaled like the pose.
+  /// A zone's box is axis-aligned, so its rotation does not turn the box; only position
+  /// and scale move and size it.
+  /// @param pose The zone entity's world pose.
+  /// @param source The component.
+  /// @param min_x Receives the low corner.
+  /// @param min_y Receives the low corner.
+  /// @param min_z Receives the low corner.
+  /// @param max_x Receives the high corner.
+  /// @param max_y Receives the high corner.
+  /// @param max_z Receives the high corner.
+  /// @return nullptr on success, else the validation message.
+  const char *to_zone3d_bounds(const Transform3D &pose, const Zone3D &source,
+                               float &min_x, float &min_y, float &min_z,
+                               float &max_x, float &max_y, float &max_z) noexcept;
   /// @brief Scale a quaternion to unit length in place.
   /// @param x Quaternion x; updated.
   /// @param y Quaternion y; updated.

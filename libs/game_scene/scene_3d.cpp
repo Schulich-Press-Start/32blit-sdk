@@ -28,6 +28,10 @@ BLIT3D_VARIANT_BEGIN
     // One fixed simulation step is one engine update.
     constexpr uint32_t step_ms = blit::update_interval_ms;
     constexpr float step_seconds = step_ms / 1000.0f;
+    // One uint64_t mask covers the zone graph, which is what the measured pass scales
+    // with: 14.9 us a frame at four zones against 29.7 us at sixty-four, so about 0.25 us
+    // per extra zone (tools/three-d-checks/miyoo-portals.json).
+    constexpr uint16_t max_visibility_zones = 64;
     struct GpuMesh {
       Renderer3D *renderer = nullptr;
       Mesh3D handle{};
@@ -117,10 +121,24 @@ BLIT3D_VARIANT_BEGIN
       Joint3D joint{};
       Rope3D rope{};
       BuoyancyZone3D zone{};
+      // Zone3D / Portal3D / ZoneMember3D. Named away from the buoyancy zone so one
+      // entity can carry both, which is what an underwater room would need.
+      Zone3D visibility_zone{};
+      Portal3D portal{};
+      ZoneMember3D membership{};
       bool has_parent = false, has_rigid_body = false, has_collider = false, has_velocity = false;
       bool has_joint = false, has_rope = false, has_zone = false;
+      bool has_visibility_zone = false, has_portal = false, has_membership = false;
       uint32_t parent_document = scene_end, parent_object = scene_end;
       uint32_t joint_a_document = scene_end, joint_b_document = scene_end;
+      uint32_t portal_a_document = scene_end, portal_b_document = scene_end;
+      uint32_t membership_document = scene_end;
+      uint32_t portal_a_object = scene_end, portal_b_object = scene_end;
+      uint32_t membership_object = scene_end;
+      // Mirrors ZoneMember3D::zone so a live change is detectable without comparing
+      // resolved object indices (an invalid zone and an unresolved one both store
+      // scene_end). Portal3D needs no mirror: object.portal holds its handles.
+      Entity membership_entity{};
       Entity parent_entity{}, joint_a_entity{}, joint_b_entity{};
       Affine3D world{}, published_parent{}, physics_matrix{};
       Affine3D render_world{};
@@ -230,10 +248,21 @@ BLIT3D_VARIANT_BEGIN
          !doc.decode(source, object.rope, object.has_rope, error) ||
          !doc.decode(source, object.zone, object.has_zone, error) ||
          !doc.decode(source, object.sprite, object.has_sprite, error) ||
-         !doc.decode(source, object.ui, object.has_ui, error)) return false;
+         !doc.decode(source, object.ui, object.has_ui, error) ||
+         !doc.decode(source, object.visibility_zone, object.has_visibility_zone, error) ||
+         !doc.decode(source, object.portal, object.has_portal, error) ||
+         !doc.decode(source, object.membership, object.has_membership, error)) return false;
       if(!read_reference(doc, source, "Parent3D", "parent", object.parent_document, error) ||
          !read_reference(doc, source, "Joint3D", "a", object.joint_a_document, error) ||
-         !read_reference(doc, source, "Joint3D", "b", object.joint_b_document, error)) return false;
+         !read_reference(doc, source, "Joint3D", "b", object.joint_b_document, error) ||
+         !read_reference(doc, source, "Portal3D", "zone_a", object.portal_a_document, error) ||
+         !read_reference(doc, source, "Portal3D", "zone_b", object.portal_b_document, error) ||
+         !read_reference(doc, source, "ZoneMember3D", "zone", object.membership_document, error)) return false;
+      // A zone is a box in the level, so it needs a pose to place it; a portal needs one
+      // to say where the opening is. ZoneMember3D carries no geometry of its own, so it
+      // is legal on an entity with no Transform3D (a prop pinned to a zone by name).
+      if((object.has_visibility_zone || object.has_portal) && !object.has_transform)
+        return fail_scene(error, doc, &source, "Zone3D and Portal3D require Transform3D on the same entity");
       if(((object.has_mesh && object.mesh.visible) || object.has_camera || object.has_light || object.has_motion ||
           object.has_collider || object.has_rigid_body || object.has_sprite || object.has_ui || object.parent_document != scene_end) && !object.has_transform)
         return fail_scene(error, doc, &source, "3D geometry/body/parent/motion requires Transform3D on the same entity");
@@ -257,6 +286,8 @@ BLIT3D_VARIANT_BEGIN
       if(!reason && object.has_zone) reason = validate_buoyancyzone3d(object.zone);
       if(!reason && object.has_sprite) reason = validate_sprite3d(object.sprite);
       if(!reason && object.has_ui) reason = validate_ui3d(object.ui);
+      if(!reason && object.has_visibility_zone) reason = validate_zone3d(object.visibility_zone);
+      if(!reason && object.has_portal) reason = validate_portal3d(object.portal);
       if(reason) return fail_scene(error, doc, &source, reason);
       if(object.has_mesh && object.mesh.visible && !*object.mesh.mesh)
         return fail_scene(error, doc, &source, "visible MeshRenderer3D requires a .mesh.json asset");
@@ -328,6 +359,15 @@ BLIT3D_VARIANT_BEGIN
     }
     bool same_velocity(const Velocity3D &a, const Velocity3D &b) noexcept {
       return a.x==b.x && a.y==b.y && a.z==b.z && a.angular_x==b.angular_x && a.angular_y==b.angular_y && a.angular_z==b.angular_z;
+    }
+    // Entity carries padding, so handle equality is field-by-field rather than bytewise;
+    // memcmp could report a change from uninitialised padding alone.
+    bool same_entity(const Entity &a, const Entity &b) noexcept {
+      return a.index()==b.index() && a.generation()==b.generation();
+    }
+    bool same_portal(const Portal3D &a, const Portal3D &b) noexcept {
+      return same_entity(a.zone_a,b.zone_a) && same_entity(a.zone_b,b.zone_b) &&
+             a.width==b.width && a.height==b.height && a.open==b.open;
     }
     bool same_body(const RigidBody3D &a, const RigidBody3D &b) noexcept {
       return a.mode==b.mode && a.mass==b.mass && a.friction==b.friction && a.restitution==b.restitution &&
@@ -850,6 +890,9 @@ BLIT3D_VARIANT_BEGIN
       const auto *zones=world.component_pool<BuoyancyZone3D>();
       const auto *sprites=world.component_pool<Sprite3D>();
       const auto *uis=world.component_pool<Ui3D>();
+      const auto *visibility_zones=world.component_pool<Zone3D>();
+      const auto *portals=world.component_pool<Portal3D>();
+      const auto *memberships=world.component_pool<ZoneMember3D>();
       const auto fetch=[&](const auto *pool,bool expected,Entity entity) {
         return pool && (!same_structure || expected) ? pool->get(entity) : nullptr;
       };
@@ -884,12 +927,17 @@ BLIT3D_VARIANT_BEGIN
         const auto *zone=fetch(zones,object.has_zone,object.entity);
         const auto *sprite=fetch(sprites,object.has_sprite,object.entity);
         const auto *ui=fetch(uis,object.has_ui,object.entity);
+        const auto *visibility_zone=fetch(visibility_zones,object.has_visibility_zone,object.entity);
+        const auto *portal=fetch(portals,object.has_portal,object.entity);
+        const auto *membership=fetch(memberships,object.has_membership,object.entity);
         if((!same_structure &&
             (bool(transform)!=object.has_transform || bool(parent)!=object.has_parent || bool(mesh)!=object.has_mesh ||
              bool(camera)!=object.has_camera || bool(light)!=object.has_light || bool(motion)!=object.has_motion ||
              bool(body)!=object.has_rigid_body || bool(collider)!=object.has_collider || bool(velocity)!=object.has_velocity ||
              bool(joint)!=object.has_joint || bool(rope)!=object.has_rope || bool(zone)!=object.has_zone ||
-             bool(sprite)!=object.has_sprite || bool(ui)!=object.has_ui)) ||
+             bool(sprite)!=object.has_sprite || bool(ui)!=object.has_ui ||
+             bool(visibility_zone)!=object.has_visibility_zone || bool(portal)!=object.has_portal ||
+             bool(membership)!=object.has_membership)) ||
            (collider && !same_collider(*collider,object.collider)) ||
            (body && body->enabled!=object.rigid_body.enabled) ||
            (rope && (rope->segments!=object.rope.segments || rope->enabled!=object.rope.enabled)))
@@ -960,7 +1008,32 @@ BLIT3D_VARIANT_BEGIN
         if(!reason && joint) reason=validate_joint3d(*joint);
         if(!reason && rope) reason=validate_rope3d(*rope);
         if(!reason && zone) reason=validate_buoyancyzone3d(*zone);
+        // Zone graphs are edited live in the editor and by doors in a game, so all three
+        // components are polled: nothing here reloads, and toggling Portal3D::open must
+        // allocate nothing. Membership and portal endpoints are re-resolved on any change,
+        // because a door can be re-aimed at a different pair of rooms at runtime.
+        if(!reason && visibility_zone) reason=validate_zone3d(*visibility_zone);
+        if(!reason && portal) reason=validate_portal3d(*portal);
         if(reason) return invalid(reason,Error3D::InvalidTransform);
+        if(visibility_zone) object.visibility_zone=*visibility_zone;
+        // A zone entity can be destroyed without the door that points at it changing, so
+        // liveness is re-checked every poll the way Parent3D's is.
+        if(portal && (!same_portal(*portal,object.portal) || (portal->zone_a && !world.alive(portal->zone_a)) ||
+                      (portal->zone_b && !world.alive(portal->zone_b)))) {
+          const auto first=locate(portal->zone_a),second=locate(portal->zone_b);
+          if((portal->zone_a && first==scene_end) || (portal->zone_b && second==scene_end))
+            return invalid("Portal3D needs live prepared Zone3D targets",Error3D::InvalidTransform);
+          object.portal_a_object=first;object.portal_b_object=second;
+          object.portal=*portal;
+        }
+        if(membership && (!same_entity(membership->zone,object.membership_entity) ||
+                          (membership->zone && !world.alive(membership->zone)))) {
+          const auto target=locate(membership->zone);
+          if(membership->zone && (target==scene_end || !state.objects[target].has_visibility_zone))
+            return invalid("ZoneMember3D needs a live prepared Zone3D target",Error3D::InvalidTransform);
+          object.membership_object=target;object.membership_entity=membership->zone;
+          object.membership=*membership;
+        }
         if(sprite && changed(*sprite,object.sprite)) {
           if(std::strncmp(sprite->asset,object.sprite.asset,path_field_size))
             return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
@@ -992,6 +1065,9 @@ BLIT3D_VARIANT_BEGIN
         world.each<BuoyancyZone3D>(membership);
         world.each<Sprite3D>(membership);
         world.each<Ui3D>(membership);
+        world.each<Zone3D>(membership);
+        world.each<Portal3D>(membership);
+        world.each<ZoneMember3D>(membership);
         if(membership.unknown)
           return invalid("New 3D entity needs explicit reload/restore to prepare its resources");
         state.structure_version=world.structure_version();
@@ -1128,7 +1204,7 @@ BLIT3D_VARIANT_BEGIN
       state->hierarchy.reserve(config().max_objects);state->hierarchy_path.reserve(config().max_objects);
       state->hierarchy_marks.reserve(config().max_objects);state->zones.reserve(8);
       state->billboards.reserve(config().max_draws);state->selected_billboards.reserve(config().max_draws);
-      uint32_t cameras = 0, directionals = 0, points = 0;
+      uint32_t cameras = 0, directionals = 0, points = 0, visibility_zones = 0;
       Error3D resource_error = Error3D::None;
       // A snapshot from another asset generation could hold assets a reload has since replaced.
       const auto *previous = static_cast<const CpuResources *>(retained.get());
@@ -1147,8 +1223,11 @@ BLIT3D_VARIANT_BEGIN
         object.document_index = static_cast<uint32_t>(index);
         if(!read_object(source_doc, source, object, error)) return false;
         const bool relevant = object.has_transform || object.has_mesh || object.has_camera || object.has_light || object.has_motion ||
-          object.has_parent || object.has_rigid_body || object.has_collider || object.has_velocity || object.has_joint || object.has_rope || object.has_zone || object.has_sprite || object.has_ui;
+          object.has_parent || object.has_rigid_body || object.has_collider || object.has_velocity || object.has_joint || object.has_rope || object.has_zone || object.has_sprite || object.has_ui ||
+          object.has_visibility_zone || object.has_portal || object.has_membership;
         if(!source.prefab && relevant) {
+          if(object.has_visibility_zone && ++visibility_zones > max_visibility_zones)
+            return fail_scene(error, source_doc, &source, "at most 64 Zone3D components are supported");
           if(object.has_camera && object.camera.active && ++cameras > 1)
             return fail_scene(error, source_doc, &source, "at most one active Camera3D is supported");
           if(object.has_light && object.light.enabled) {
@@ -1249,12 +1328,39 @@ BLIT3D_VARIANT_BEGIN
         for(size_t index = 0; index < catalogue->objects().size(); ++index)
           if(catalogue->objects()[index].prefab && !stage_object(*catalogue, index)) return false;
       }
+      // A zone reference resolves through the document index, the same way Parent3D does,
+      // so a portal may name a zone that appears later in the file.
+      const auto resolve_zone_reference=[&](uint32_t document_target,const SceneObject &source,uint32_t &object_target)->bool {
+        object_target=scene_end;
+        if(document_target==scene_end) return true;
+        if(document_target>=state->document_objects.size() || state->document_objects[document_target]==scene_end ||
+           !state->objects[state->document_objects[document_target]].has_visibility_zone)
+          return fail_scene(error,doc,&source,"Zone3D reference needs a Zone3D entity in the same scene");
+        object_target=state->document_objects[document_target];
+        return true;
+      };
       for(auto &object:state->objects) {
         if(object.parent_document==scene_end) continue;
         if(object.parent_document>=state->document_objects.size() || state->document_objects[object.parent_document]==scene_end ||
            !state->objects[state->document_objects[object.parent_document]].has_transform)
           return fail_scene(error,doc,&doc.objects()[object.document_index],"Parent3D needs a Transform3D entity in the same scene");
         object.parent_object=state->document_objects[object.parent_document];
+      }
+      // Only objects that actually hold a link index into this file, mirroring how the
+      // Parent3D pass above reads parent_document.
+      for(auto &object:state->objects) {
+        const bool linked=object.membership_document!=scene_end ||
+          (object.has_portal && (object.portal_a_document!=scene_end || object.portal_b_document!=scene_end));
+        if(!linked) continue;
+        const auto &source=doc.objects()[object.document_index];
+        if(!resolve_zone_reference(object.membership_document,source,object.membership_object)) return false;
+        if(!object.has_portal) continue;
+        if(!resolve_zone_reference(object.portal_a_document,source,object.portal_a_object) ||
+           !resolve_zone_reference(object.portal_b_document,source,object.portal_b_object)) return false;
+        // Authored handles are not decoded into the component (SceneDocument leaves Entity
+        // fields invalid), so a room named on both sides is caught here on the document links.
+        if(object.portal_a_object!=scene_end && object.portal_a_object==object.portal_b_object)
+          return fail_scene(error,doc,&source,"Portal3D needs two different zones");
       }
       state->hierarchy_marks.resize(state->objects.size(),0);
       if(!hierarchy_values(*state)) return fail_scene(error,doc,nullptr,"Parent3D hierarchy has a cycle or unrepresentable affine transform");

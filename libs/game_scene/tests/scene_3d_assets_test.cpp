@@ -621,6 +621,48 @@ namespace {
     sdk::Motion3D motion;
     motion.angular_x = std::numeric_limits<float>::infinity();
     CHECK(sdk::validate_motion3d(motion));
+
+    // Zone boxes: the pass cannot place a camera inside a box with no interior, so a
+    // zero, negative or unrepresentable half extent is refused before the scene sees it.
+    sdk::Zone3D room;
+    CHECK(!sdk::validate_zone3d(room));
+    for(float bad:{0.0f,-1.0f,std::numeric_limits<float>::infinity(),
+                   -std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()}) {
+      room={};room.half_x=bad;CHECK(sdk::validate_zone3d(room));
+      room={};room.half_y=bad;CHECK(sdk::validate_zone3d(room));
+      room={};room.half_z=bad;CHECK(sdk::validate_zone3d(room));
+    }
+    room={};room.half_x=room.half_y=room.half_z=1000000;CHECK(!sdk::validate_zone3d(room));
+    room.half_x=1000001;CHECK(sdk::validate_zone3d(room));
+    // Bounds follow the pose's position and its scale; a zone is axis-aligned, so its
+    // rotation must not move the box - the corner values below are what an unrotated
+    // 8x4x8 box at the same pose gives even though this pose is turned 90 degrees.
+    pose.x=2;pose.y=1;pose.z=-4;pose.scale_x=2;pose.scale_y=.5f;pose.scale_z=1;
+    pose.rotation_y=.7071067812f;pose.rotation_w=.7071067812f;
+    float min_x,min_y,min_z,max_x,max_y,max_z=42;
+    room={};room.half_x=4;room.half_y=2;room.half_z=4;
+    CHECK(!sdk::to_zone3d_bounds(pose,room,min_x,min_y,min_z,max_x,max_y,max_z));
+    CHECK(min_x==-6 && max_x==10 && min_y==0 && max_y==2 && min_z==-8 && max_z==0);
+    // A refused conversion leaves the corners untouched.
+    room.half_y=0;
+    CHECK(sdk::to_zone3d_bounds(pose,room,min_x,min_y,min_z,max_x,max_y,max_z));
+    CHECK(max_z==0);
+    pose.scale_y=std::numeric_limits<float>::quiet_NaN();
+    room.half_y=2;
+    CHECK(std::strstr(sdk::to_zone3d_bounds(pose,room,min_x,min_y,min_z,max_x,max_y,max_z),"Transform3D"));
+
+    // An opening must have two rooms and a size; two invalid handles are legal because
+    // an authored decode leaves Entity fields unset until the scene resolves links.
+    sdk::Portal3D door;
+    CHECK(!sdk::validate_portal3d(door));
+    for(float bad:{0.0f,-1.0f,std::numeric_limits<float>::infinity(),
+                   std::numeric_limits<float>::quiet_NaN()}) {
+      door={};door.width=bad;CHECK(sdk::validate_portal3d(door));
+      door={};door.height=bad;CHECK(sdk::validate_portal3d(door));
+    }
+    CHECK(sdk::builtin_component_defaults(*sdk::component_info<sdk::Zone3D>()));
+    CHECK(sdk::builtin_component_defaults(*sdk::component_info<sdk::Portal3D>()));
+    CHECK(sdk::builtin_component_defaults(*sdk::component_info<sdk::ZoneMember3D>()));
   }
 
   void vertex_colors_round_trip() {

@@ -85,6 +85,9 @@ namespace {
     sdk::ComponentPool<sdk::Joint3D> joints{world, 16};
     sdk::ComponentPool<sdk::Rope3D> ropes{world, 16};
     sdk::ComponentPool<sdk::BuoyancyZone3D> buoyancy_zones{world, 16};
+    sdk::ComponentPool<sdk::Zone3D> visibility_zones{world, 16};
+    sdk::ComponentPool<sdk::Portal3D> portals{world, 16};
+    sdk::ComponentPool<sdk::ZoneMember3D> memberships{world, 16};
     sdk::Scene3D scene;
     sdk::SceneRuntime scenes;
     std::vector<std::shared_ptr<const std::string>> sources;
@@ -1506,6 +1509,133 @@ namespace {
     sdk::Error3D error;
     CHECK(!runtime.scene.render(frame.surface, error) && error == sdk::Error3D::InvalidLight);
   }
+
+  // The zone graph is authored but not yet acted on, so the contract this test holds is
+  // that decoding, live editing and rejecting a zone graph cannot change a frame: the
+  // scene submits the same geometry it did before the components existed.
+  void zone_graph_decodes_and_edits_live_without_changing_a_frame() {
+    Runtime runtime;
+    const std::string source=
+      "scene 1 Zones\nentity camera\n Transform3D z=5\n Camera3D far_plane=40\n"
+      "entity sun\n Transform3D\n Light3D intensity=1\n"
+      "entity room_a\n Transform3D x=-3\n Zone3D half_x=3 half_y=2 half_z=3\n"
+      "entity room_b\n Transform3D x=3\n Zone3D half_x=3 half_y=2 half_z=3 always_visible=true\n"
+      "entity door\n Transform3D x=0\n Portal3D zone_a=@room_a zone_b=@room_b width=1.5 height=2\n"
+      "entity crate\n Transform3D x=3\n MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+      " ZoneMember3D zone=@room_b\nentity wall\n Transform3D x=-3\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json\n";
+    runtime.project.put("rooms.scene",source);
+    if(!runtime.scenes.load("rooms.scene",runtime.error)) std::fprintf(stderr,"rooms load: %s:%u: %s\n",runtime.error.file,runtime.error.line,runtime.error.message);
+    CHECK(runtime.scenes.load("rooms.scene",runtime.error));
+    auto *zone=runtime.world.get<sdk::Zone3D>(runtime.world.find("room_a"));
+    const auto *door=runtime.world.get<sdk::Portal3D>(runtime.world.find("door"));
+    const auto *member=runtime.world.get<sdk::ZoneMember3D>(runtime.world.find("crate"));
+    CHECK(zone && door && member);
+    CHECK(zone->half_x==3 && zone->half_y==2 && zone->half_z==3 && !zone->always_visible);
+    CHECK(runtime.world.get<sdk::Zone3D>(runtime.world.find("room_b"))->always_visible);
+    CHECK(door->open && door->width==1.5f && door->height==2);
+    const auto room_a=runtime.world.find("room_a"),room_b=runtime.world.find("room_b");
+    CHECK(door->zone_a.index()==room_a.index() && door->zone_a.generation()==room_a.generation());
+    CHECK(door->zone_b.index()==room_b.index() && door->zone_b.generation()==room_b.generation());
+    CHECK(member->zone.index()==room_b.index() && member->zone.generation()==room_b.generation());
+
+    // Authored values survive a save/restore round trip, including both entity handles.
+    char snapshot[8192];const int length=runtime.scenes.save(snapshot,sizeof(snapshot));CHECK(length>0);
+    // A saved scene writes entity handles as @e<slot>, the format every other 3D link uses.
+    CHECK(std::strstr(snapshot,"Zone3D") && std::strstr(snapshot,"Portal3D zone_a=@e"));
+    CHECK(std::strstr(snapshot,"Portal3D zone_a=@e") && std::strstr(snapshot,"zone_b=@e"));
+    CHECK(std::strstr(snapshot,"ZoneMember3D zone=@e"));
+    CHECK(runtime.scenes.restore({snapshot,size_t(length)},runtime.error));
+    // Restore rebuilds the entity table, so both ends are re-resolved before comparing:
+    // a portal that still pointed at the pre-restore handle would be a dangling link.
+    door=runtime.world.get<sdk::Portal3D>(runtime.world.find("door"));
+    const auto restored_a=runtime.world.find("room_a"),restored_b=runtime.world.find("room_b");
+    CHECK(door->zone_a.index()==restored_a.index() && door->zone_a.generation()==restored_a.generation());
+    CHECK(door->zone_b.index()==restored_b.index() && door->zone_b.generation()==restored_b.generation());
+    CHECK(runtime.world.get<sdk::ZoneMember3D>(runtime.world.find("crate"))->zone.index()==restored_b.index());
+
+    Frame frame;const auto baseline=frame.capture(runtime.scene);
+    // A door closing, a room resized, a room moved and a prop re-pinned (then unpinned)
+    // all reach the scene live and allocate nothing: the poll re-resolves links in place.
+    // The capture is outside the counted window because it returns a pixel vector.
+    auto *member_live=runtime.world.get<sdk::ZoneMember3D>(runtime.world.find("crate"));
+    const auto allocations=test_support::allocations;
+    runtime.world.get<sdk::Portal3D>(runtime.world.find("door"))->open=false;
+    runtime.step();
+    zone=runtime.world.get<sdk::Zone3D>(runtime.world.find("room_a"));
+    zone->half_x=6;zone->half_z=1;
+    runtime.step();
+    runtime.world.get<sdk::Transform3D>(runtime.world.find("room_b"))->z=1;
+    runtime.step();
+    member_live->zone=runtime.world.find("room_a");
+    runtime.step();
+    member_live->zone={};
+    runtime.step();
+    CHECK(test_support::allocations==allocations);
+    CHECK(frame.capture(runtime.scene)==baseline);
+
+    // A room with a degenerate box is rejected live, and the previous frame survives.
+    zone->half_x=0;sdk::Error3D failure;
+    CHECK(!runtime.scene.render(frame.surface,failure));CHECK(failure==sdk::Error3D::InvalidTransform);
+    CHECK(std::strstr(runtime.scene.last_error().message,"half extents"));
+    zone->half_x=3;CHECK(frame.capture(runtime.scene)==baseline);
+
+    // An unopenable door is rejected live: World-side handles are decoded, so the
+    // validator can see a room named on both sides.
+    auto *door_live=runtime.world.get<sdk::Portal3D>(runtime.world.find("door"));
+    door_live->zone_b=door_live->zone_a;
+    CHECK(!runtime.scene.render(frame.surface,failure));CHECK(failure==sdk::Error3D::InvalidTransform);
+    CHECK(std::strstr(runtime.scene.last_error().message,"two different zones"));
+    CHECK(runtime.scenes.load("rooms.scene",runtime.error));
+    CHECK(frame.capture(runtime.scene)==baseline);
+
+    // Re-aiming a prop at an entity that is not a room, or at a dead entity, needs a reload.
+    member_live->zone=runtime.world.find("wall");
+    CHECK(!runtime.scene.render(frame.surface,failure));CHECK(failure==sdk::Error3D::InvalidTransform);
+    CHECK(std::strstr(runtime.scene.last_error().message,"ZoneMember3D needs a live prepared Zone3D target"));
+    if(!runtime.scenes.load("rooms.scene",runtime.error)) std::fprintf(stderr,"rooms load: %s:%u: %s\n",runtime.error.file,runtime.error.line,runtime.error.message);
+    CHECK(runtime.scenes.load("rooms.scene",runtime.error));
+    CHECK(frame.capture(runtime.scene)==baseline);
+    // A room destroyed under a pinned prop leaves a dangling link: the scene refuses
+    // rather than guessing, and a reload re-binds. Every handle here comes from after the
+    // last load, since each load rebuilds the entity table.
+    member_live=runtime.world.get<sdk::ZoneMember3D>(runtime.world.find("crate"));
+    const auto room_b_now=runtime.world.find("room_b");
+    member_live->zone=room_b_now;
+    CHECK(runtime.scene.render(frame.surface,failure)&&failure==sdk::Error3D::None);
+    CHECK(runtime.world.destroy(room_b_now));
+    CHECK(!runtime.scene.render(frame.surface,failure));CHECK(failure==sdk::Error3D::InvalidTransform);
+    CHECK(runtime.scenes.load("rooms.scene",runtime.error));
+    CHECK(frame.capture(runtime.scene)==baseline);
+  }
+
+  void zone_graph_rejects_bad_authored_links() {
+    Runtime runtime;
+    const char *base="scene 1 Zones\nentity camera\n Transform3D z=5\n Camera3D far_plane=40\n"
+      "entity room_a\n Transform3D x=-3\n Zone3D half_x=3\n"
+      "entity room_b\n Transform3D x=3\n Zone3D half_x=3\n";
+    const struct { const char *tail; const char *reason; } cases[]{
+      // A door that names one room twice links nothing.
+      {"entity door\n Transform3D\n Portal3D zone_a=@room_a zone_b=@room_a\n","two different zones"},
+      // A box with no interior cannot be stood in.
+      {"entity bad\n Transform3D\n Zone3D half_x=0\n","half extents"},
+      {"entity bad\n Transform3D\n Zone3D half_y=-1\n","half extents"},
+      {"entity bad\n Transform3D\n Zone3D half_z=-0.000001\n","half extents"},
+      // A zone and an opening are places, so both need a pose.
+      {"entity door\n Portal3D zone_a=@room_a zone_b=@room_b\n","require Transform3D"},
+      {"entity bad\n Zone3D half_x=2\n","require Transform3D"},
+      // Endpoints and pins must name a room that exists in the same file. The document
+      // reader rejects an unknown key before the scene sees the link.
+      {"entity door\n Transform3D\n Portal3D zone_a=@nowhere zone_b=@room_b\n","unknown entity reference target"},
+      {"entity wall\n Transform3D\n MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n ZoneMember3D zone=@wall\n","needs a Zone3D entity"},
+    };
+    for(size_t index=0;index<sizeof(cases)/sizeof(*cases);++index) {
+      const std::string name="bad-"+std::to_string(index)+".scene";
+      runtime.project.put(name.c_str(),std::string(base)+cases[index].tail);
+      CHECK(!runtime.scenes.load(name.c_str(),runtime.error));
+      CHECK(std::strstr(runtime.error.message,cases[index].reason));
+    }
+  }
 }
 
 int main() {
@@ -1538,4 +1668,6 @@ int main() {
   authored_joints_hold_retarget_and_release_published_bodies();
   authored_rope_renders_and_simulation_moves_its_segments();
   rope_segments_follow_rope3d_options_not_the_mesh_renderer();
+  zone_graph_decodes_and_edits_live_without_changing_a_frame();
+  zone_graph_rejects_bad_authored_links();
 }

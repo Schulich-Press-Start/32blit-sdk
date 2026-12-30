@@ -27,6 +27,9 @@ namespace sdk {
   SDK_COMPONENT(Sprite3D, asset, clip, width, height, pivot_x, pivot_y, billboard, visible, flip_x, lit,
                 r, g, b, opacity, blend, alpha_cutoff, filter, clip_bottom);
   SDK_COMPONENT(Ui3D, asset, width, height, pivot_x, pivot_y, billboard, visible, interactive, lit, opacity, blend, alpha_cutoff);
+  SDK_COMPONENT(Zone3D, half_x, half_y, half_z, always_visible);
+  SDK_COMPONENT(Portal3D, zone_a, zone_b, width, height, open);
+  SDK_COMPONENT(ZoneMember3D, zone);
 
   namespace {
     bool bounded(float value) noexcept {
@@ -150,6 +153,45 @@ namespace sdk {
       return "Ui3D asset must be an empty or project-relative UI layout path.";
     return billboard_parameters(value.width, value.height, value.pivot_x, value.pivot_y,
                                 value.billboard, value.opacity, value.blend, value.alpha_cutoff);
+  }
+
+  const char *validate_zone3d(const Zone3D &value) noexcept {
+    if(!bounded(value.half_x) || !bounded(value.half_y) || !bounded(value.half_z) ||
+       value.half_x <= 0 || value.half_y <= 0 || value.half_z <= 0)
+      return "Zone3D half extents must be finite, positive and at most 1000000 metres.";
+    return nullptr;
+  }
+
+  const char *validate_portal3d(const Portal3D &value) noexcept {
+    // Entity has no operator==: two handles name the same zone when both their slot and
+    // their generation match. Two invalid handles match too, and that pair is legal here:
+    // SceneDocument::decode leaves every Entity field invalid (the scene reads authored
+    // references separately), so this validator sees only live World-side handles. One
+    // invalid side is also legal - that is a door onto open, unzoned ground.
+    const bool same_zone = value.zone_a.index() == value.zone_b.index() &&
+                           value.zone_a.generation() == value.zone_b.generation();
+    if(same_zone && bool(value.zone_a)) return "Portal3D needs two different zones.";
+    if(!bounded(value.width) || !bounded(value.height) || value.width <= 0 || value.height <= 0)
+      return "Portal3D width/height must be finite, positive and at most 1000000 metres.";
+    return nullptr;
+  }
+
+  const char *to_zone3d_bounds(const Transform3D &pose, const Zone3D &source,
+                               float &min_x, float &min_y, float &min_z,
+                               float &max_x, float &max_y, float &max_z) noexcept {
+    if(const char *error = validate_transform3d(pose)) return error;
+    if(const char *error = validate_zone3d(source)) return error;
+    // validate_transform3d above already requires positive finite scale, so the pose can
+    // only move and size the box. The rotation is deliberately ignored: a zone is
+    // axis-aligned so the pass can test it with the SDK's own box/frustum intersection,
+    // and a rotated wall mesh inside the zone is still covered by the box around it.
+    const float hx = source.half_x * pose.scale_x;
+    const float hy = source.half_y * pose.scale_y;
+    const float hz = source.half_z * pose.scale_z;
+    min_x = pose.x - hx; max_x = pose.x + hx;
+    min_y = pose.y - hy; max_y = pose.y + hy;
+    min_z = pose.z - hz; max_z = pose.z + hz;
+    return nullptr;
   }
 
   const char *to_transform3d_value(const Transform3D &source, Transform3DValue &output) noexcept {
