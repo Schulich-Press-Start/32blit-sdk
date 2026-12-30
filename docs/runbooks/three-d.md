@@ -183,9 +183,10 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # long (Rope3D spans 2 units at segments=16) and --rope-radius/100 wide (Rope3D::radius defaults to .04,
 # so the default flag value is 4). The bench leaves every segment on the renderer's default
 # MeshRenderOptions3D (Gouraud, perspective, double-sided) so the option ladder can be measured against
-# it: --rope-single culls back faces only and --rope-match applies the run's own options, which is what a
-# scene now does (scene_3d.cpp:1581 copies the object's MeshRenderer3D onto every segment each frame), and
-# --rope-single is the older scene behaviour where segments kept the defaults (the two are mutually exclusive). Reported as ropes, rope_radius, rope_single, rope_match and
+# it. --rope-single culls back faces only; --rope-match applies the run's own full option set, which is
+# what a scene does now (scene_3d.cpp:1581 copies the object's MeshRenderer3D onto every segment each
+# frame), so the unmodified run prices the pre-fix scene where segments kept renderer defaults. The two
+# modifiers are mutually exclusive. Reported as ropes, rope_radius, rope_single, rope_match and
 # rope_triangles (24 per segment). Rejected with --mesh and with --draw (a prefix of a list where ropes
 # come first is not the far part of the level), and every rope modifier is rejected without --ropes.
 # --capacity live..4096 raises Config3D::max_instances above what the run places, at
