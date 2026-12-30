@@ -34,7 +34,8 @@ AXES = (
     "billboard_hidden", "billboard_size", "billboard_triangles",
     "ropes", "rope_radius", "rope_single", "rope_match", "rope_triangles",
     "sync", "rooms", "portals", "walls", "visibility", "room_far_plane",
-    "face_centroid_guard",
+    "face_centroid_guard", "vertices", "faces", "bones", "blend", "render",
+    "bounds_from_measured_box",
 )
 
 REQUIRED_TOP_LEVEL = ("record_format", "experiment", "question", "scope", "device")

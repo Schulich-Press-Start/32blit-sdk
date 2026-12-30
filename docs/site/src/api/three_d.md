@@ -176,7 +176,8 @@ A normal mesh is frozen when it is created: only the instance transform moves it
 - Topology is fixed. The triangle list, the vertex count and the texture coordinates stay as created; `update_dynamic_mesh` refuses a `vertex_count` that is not the one the mesh was created with.
 - Vertex colours stay as created too. Normals follow the vertices, which is what lighting needs after a blend.
 - A dynamic mesh is validated like a static one, and its storage is counted in `stats().resource_bytes` at creation.
-- Positions must stay finite; a deformed mesh whose bounds grow re-quantises against the new bounds, so precision follows the shape rather than a guess made at load.
+- Each chunk keeps a bounding box that follows the pose, so the renderer still culls chunks outside the view. What a dynamic mesh does not get is the vendor's per-chunk back-facing cone cull, which is built once from a fixed surface set and would be wrong for a deforming one.
+- Positions must stay finite; a deformed mesh whose bounds grow re-quantises against the box its new vertices actually occupy, so precision follows the shape rather than a guess made at load. The bounding volume for culling is finished from that same box: the update never walks the mesh a second time.
 
 ```cpp
 sdk::Mesh3D actor = renderer->create_dynamic_mesh(rest_view, error);

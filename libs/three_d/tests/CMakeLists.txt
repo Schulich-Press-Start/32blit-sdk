@@ -66,6 +66,20 @@ target_compile_definitions(blit_renderer_bench PRIVATE
     BLIT3D_BENCH_FP_CONTRACT="${blit3d_bench_fp_contract}"
     BLIT3D_BENCH_BUILD_CONFIG="$<IF:$<BOOL:$<CONFIG>>,$<CONFIG>,unspecified>")
 
+# Prices the CPU side of a skinned character: the 2-bone blend and the dynamic-mesh write,
+# measured apart and together. Timings have no pass/fail budget, so this stays out of the
+# default build and out of CTest; tools/three-d-checks records quote its columns.
+add_executable(blit_skin_bench EXCLUDE_FROM_ALL skin_bench.cpp surface_api.cpp)
+target_link_libraries(blit_skin_bench PRIVATE Blit3D BlitEngine)
+set_target_properties(blit_skin_bench PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+target_compile_definitions(blit_skin_bench PRIVATE
+    BLIT3D_BENCH_WIDTH=${blit3d_render_width} BLIT3D_BENCH_HEIGHT=${blit3d_render_height}
+    BLIT3D_BENCH_BANDS=${BLIT3D_BANDS}
+    BLIT3D_BENCH_COMPILER_ID="${CMAKE_CXX_COMPILER_ID}"
+    BLIT3D_BENCH_COMPILER_VERSION="${CMAKE_CXX_COMPILER_VERSION}"
+    BLIT3D_BENCH_BUILD_CONFIG="$<IF:$<BOOL:$<CONFIG>>,$<CONFIG>,unspecified>")
+
 add_executable(blit_pixel_art_sampling_tests pixel_art_sampling_test.cpp)
 target_include_directories(blit_pixel_art_sampling_tests PRIVATE ..)
 set_target_properties(blit_pixel_art_sampling_tests PROPERTIES

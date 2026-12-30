@@ -239,6 +239,28 @@ triangles pay **+0.1%** at one submission. Rope segments (24 triangles each) are
 **+0.5%** to **+0.7%**. Nothing in a game's own code should repeat this pattern: if you push render
 state per object per frame, compare it first. `tools/three-d-checks/miyoo-render-sync.json`.
 
+## Skinned characters
+
+A mesh that deforms costs more than a mesh that only moves. Skeletal animation is drawn by
+rewriting one mesh's vertices each frame, and on Miyoo hardware at 1 GHz that costs **273 ns per
+vertex to blend two bones, 437 ns to hand the new shape to the renderer, about 772 ns for both**.
+So the budget, not the file format, is what limits a character:
+
+| Skinned vertices in the mesh | Cost per frame at 1 GHz |
+| ---: | ---: |
+| 128 | 0.10 ms |
+| 512 | 0.36 ms |
+| 1,024 | 0.72 ms |
+| 2,048 | 1.48 ms |
+
+A 16.7 ms frame has room for roughly **1,300 skinned vertices** if the skinning budget is 1 ms, so
+a crowd of skinned actors needs cheap distant versions - use `Lod3D` with lower-detail meshes for
+the ones far away, and leave `visible` false for anyone off screen. The blend maths is only a third
+of the price: adding bones does not make a character slower, because each vertex follows at most
+two of them. A skinned mesh still gets per-chunk view culling, but not the renderer's back-face
+cone cull. `tools/three-d-checks/miyoo-skinning.json`; see
+[3D animation assets](3d-animation-assets.md) for the rig files.
+
 ## T113 class devices
 
 The SDK compiles and links the 3D renderer for the T113-S3 (`tools/check-3d-devices.sh`), and the scene stack builds for it. No T113 frame rate, memory headroom, NEON throughput or timer measurement has been made. The Miyoo numbers above do not carry over: the CPU, memory and display path differ. Measure on the device before planning a T113 game around a frame rate.

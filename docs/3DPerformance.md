@@ -2075,6 +2075,59 @@ Samples, derived pairs, configure and run commands are in
 capacity at a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time,
 not T113-S3 evidence.
 
+### What skinning a mesh costs at one gigahertz
+
+`Renderer3D::create_dynamic_mesh`/`update_dynamic_mesh` let one mesh handle change shape in
+place, which is the only way skeletal animation can be drawn on the pinned Pip3D revision.
+Nothing in the scene uses it yet, so the vertex path is priced before anything is wired to
+it. `blit_skin_bench` (procedural quad strip, `--vertices 128..3072`, 8-bone palette, scalar
+2-bone linear blend) takes three arms: `--blend 0` rewrite only, `--blend 2` blend only,
+`--blend 1` both, which is the shape a skinned character frame pays for. Device medians,
+Miyoo Mini Plus, observed 1 GHz, 320x240, four bands, five passes of eight frames, nothing
+rendered (the CPU-only arms price the work; the drawn arms only prove the pixels):
+
+| Skinned vertices | Blend only | Rewrite only | Blend + rewrite |
+| ---: | ---: | ---: | ---: |
+| 128 | 33.5 us | 55.8 us | 90.5 us |
+| 512 | 131.0 | 217.7 | 359.3 |
+| 1,024 | 263.2 | 435.6 | 720.3 |
+| 2,048 | 533.0 | 882.0 | 1,481.3 |
+| 3,072 | 829.2 | 1,335.9 | 2,334.2 |
+
+Marginal cost between 512 and 3,072 vertices, which is the number to size a character
+against: **273 ns per vertex to blend, 437 ns to requantise, 772 ns for both.** A 1 ms
+skinning budget is therefore **about 1,300 skinned vertices per frame**, and a 16.7 ms frame
+has room for more than one skinned actor only if the budget is deliberately spent.
+
+- **The maths is not the expensive part.** The blend (two matrix-vector multiplies per
+  position, two per normal, plus the weighted sum) is a third of the total. The rewrite, which
+  quantises to int16, re-packs octahedral normals with a real `1.0f/l1` divide per chunk
+  occurrence of a vertex, and rewrites the delta streams in place, is two thirds.
+- **A lazy bounds recompute was 14.3% of the rewrite.** The rewrite calls
+  `autoScale(extent*2)`, which clears Pip3D's `kFlagBoundsValid`; the next `getLocalExtents()`
+  therefore re-decodes the *quantised* stream twice (`Mesh::calculateBoundingSphere`). The
+  rewrite now finishes the bounds from the axis-aligned box its own vertex pass measured.
+  That is the only difference between these rows and the ones recorded in the same file's
+  history: the update-only arm fell 505.8 -> 435.6 us at 1,024 vertices and
+  1,556.3 -> 1,335.9 us at 3,072, while the blend-only arm, which touches nothing the change
+  affects, moved -0.5% to +0.5%.
+- **The pixels do not move.** Two drawn-pixel arms (`--render`, 512 and 2,048 vertices) are
+  byte-identical between the two builds: `ce37b6e10d9217a5` at 512, `f3decec9a8d350a1` at
+  2,048. The bounds change is a timing change, nothing else.
+- **Chunk culling survives, cone culling does not.** The rewrite refreshes each chunk's
+  min/max box every frame, so a deformed mesh is still frustum-culled per chunk. Its
+  `coneSin` stays 0, so the vendor's back-facing cone cull never fires for a skinned mesh;
+  it is derived from a fixed surface set and would be wrong for a deforming one.
+- **Bone count barely shows.** All arms use eight bones and only two pull each vertex, which
+  is the shipped format's limit. The blend cost is dominated by the two matrix multiplies,
+  not by the palette, so a 32-bone character costs the same as an 8-bone one.
+
+Samples, derived pairs and the exact device commands are in
+[miyoo-skinning.json](../tools/three-d-checks/miyoo-skinning.json). The CPU-only rows carry
+checksum `not-drawn` on purpose: those arms never call `render()`, and a hash of a surface
+nothing was drawn into is not a pixel identity proof. Renderer-only CPU work at a pinned
+clock on Miyoo hardware; not displayed FPS, not a game frame time, not T113-S3 evidence.
+
 ## Reproducible before/after records
 
 Keep machine-readable records alongside the experiment's public procedural source or in an approved results artifact, with this structure:

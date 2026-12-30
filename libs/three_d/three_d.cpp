@@ -128,11 +128,19 @@ public:
  ~OwnedMesh()=default;
  bool rewrite_dynamic(const sdk::Vec3D* positions,const sdk::Vec3D* normals) noexcept {
   if(!dynamic_vertex_count||!positions||!normals) return false;
+  // The vertex pass already knows the axis-aligned box the new pose occupies, so the bounding
+  // sphere is finished here rather than re-derived by walking the quantised stream twice. That
+  // walk was the single largest term in the rewrite; skipping it changes no pixel, because
+  // autoScale only clears the bounds flag and finalizeBounds refills it from the same box.
   float extent=0;
+  float min_x=1e30f,min_y=1e30f,min_z=1e30f,max_x=-1e30f,max_y=-1e30f,max_z=-1e30f;
   for(uint32_t i=0;i<dynamic_vertex_count;++i) {
    const auto& p=positions[i];const auto& n=normals[i];
    const float ns=n.x*n.x+n.y*n.y+n.z*n.z;
    if(!bounded(p)||!sdk::vec3d_finite(n)||!std::isfinite(ns)||ns<1e-12f) return false;
+   if(p.x<min_x) min_x=p.x; if(p.x>max_x) max_x=p.x;
+   if(p.y<min_y) min_y=p.y; if(p.y>max_y) max_y=p.y;
+   if(p.z<min_z) min_z=p.z; if(p.z>max_z) max_z=p.z;
    extent=std::max({extent,std::fabs(p.x),std::fabs(p.y),std::fabs(p.z)});
   }
   if(extent==0) return false;
@@ -170,7 +178,9 @@ public:
    slot_offset+=ch.posCount;
   }
   autoScale(extent*2);
-  pip3D::Vector3 half_extents;getLocalExtents(half_extents);
+  const pip3D::Vector3 center((min_x+max_x)*.5f,(min_y+max_y)*.5f,(min_z+max_z)*.5f);
+  const float half_x=(max_x-min_x)*.5f,half_y=(max_y-min_y)*.5f,half_z=(max_z-min_z)*.5f;
+  finalizeBounds(center,std::sqrt(half_x*half_x+half_y*half_y+half_z*half_z));
   return true;
  }
  // Optional RGB8 per face corner in source face order (Pip3D keeps that order), so colours need no
