@@ -714,36 +714,55 @@ namespace {
     runtime.step();
     CHECK(frame.capture(runtime.scene) != falling);
   }
-  void rope_segments_follow_mesh_renderer_options() {
+  // Rope3D owns its appearance (Sprite3D/Ui3D precedent), so the fields it carries
+  // all reach the drawn segments and a MeshRenderer3D on the same entity styles only
+  // its own meshes. double_sided and cast_shadows are renderer-level and covered by
+  // libs/three_d/tests/render_modes_test.cpp.
+  void rope_segments_follow_rope3d_options_not_the_mesh_renderer() {
     Runtime runtime;
-    // The object's MeshRenderer3D is authored invisible: no quad is ever drawn,
-    // so the rope segments are the only geometry on screen and any frame change
-    // between option settings can only come from the segments obeying options.
-    // Flat is non-default, so a scene still on renderer defaults differs.
+    // The MeshRenderer3D is authored invisible, so no quad is ever drawn: the rope
+    // segments are the only geometry on screen and any frame change can only come
+    // from options the segments obey. The tint it names is red, which no rope pixel
+    // may ever show.
     runtime.project.put("rope_options.scene",
       "scene 1 RopeOptions\nentity cord\n Transform3D y=1\n"
       " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json visible=false lighting=1\n"
       " Rope3D start_x=-1 start_y=1 end_x=1 end_y=1 segments=6 radius=.08\n" + camera_light);
     CHECK(runtime.scenes.load("rope_options.scene", runtime.error));
     Frame frame;
-    const auto flat = frame.capture(runtime.scene);
-    CHECK(channels(flat).red + channels(flat).green + channels(flat).blue > 0);
+    const auto default_frame = frame.capture(runtime.scene);
+    CHECK(channels(default_frame).red + channels(default_frame).green + channels(default_frame).blue > 0);
     auto *mesh = runtime.world.get<sdk::MeshRenderer3D>(runtime.world.find("cord"));
-    CHECK(mesh);
-    // Unlit skips shading entirely, so the segments draw their raw material
-    // brown instead of the shaded one.
+    auto *rope = runtime.world.get<sdk::Rope3D>(runtime.world.find("cord"));
+    CHECK(mesh && rope);
+    // A MeshRenderer3D shading mode no longer reaches the segments at all.
     mesh->lighting = sdk::LightingMode3D::Unlit;
-    CHECK(frame.capture(runtime.scene) != flat);
-    mesh->lighting = sdk::LightingMode3D::Flat;
-    CHECK(frame.capture(runtime.scene) == flat);
-    // The prism's per-vertex radial normals smooth-shade under Gouraud, unlike
-    // Flat's one normal per face, so switching modes back changes the picture.
+    CHECK(frame.capture(runtime.scene) == default_frame);
     mesh->lighting = sdk::LightingMode3D::Gouraud;
-    const auto gouraud = frame.capture(runtime.scene);
-    CHECK(gouraud != flat);
-    // authored_rope_renders_and_simulation_moves_its_segments() already covers the
-    // no-options-component case: that scene renders the same rope on renderer
-    // defaults, so no new assertion is needed here for it.
+    CHECK(frame.capture(runtime.scene) == default_frame);
+    // Rope3D::lighting does reach them. The prism's per-vertex radial normals
+    // smooth-shade under Gouraud, unlike Flat's one normal per face, and Unlit
+    // skips shading, so all three differ from each other and back again.
+    rope->lighting = sdk::LightingMode3D::Flat;
+    const auto flat = frame.capture(runtime.scene);
+    CHECK(flat != default_frame);
+    rope->lighting = sdk::LightingMode3D::Unlit;
+    const auto unlit = frame.capture(runtime.scene);
+    CHECK(unlit != flat);
+    rope->lighting = sdk::LightingMode3D::Gouraud;
+    CHECK(frame.capture(runtime.scene) == default_frame);
+    // The tint is the rope's own, not the primitive material's.
+    rope->r = 20; rope->g = 200; rope->b = 30;
+    CHECK(frame.capture(runtime.scene) != default_frame);
+    rope->r = 165; rope->g = 115; rope->b = 65;
+    CHECK(frame.capture(runtime.scene) == default_frame);
+    // visible=false drops the segments from the frame; the rope keeps simulating.
+    rope->visible = false;
+    const auto hidden = frame.capture(runtime.scene);
+    const auto hidden_channels = channels(hidden);
+    CHECK(hidden_channels.red + hidden_channels.green + hidden_channels.blue == 0);
+    rope->visible = true;
+    CHECK(frame.capture(runtime.scene) == default_frame);
   }
   void rollback_preserves_world_and_actual_render() {
     Runtime runtime;
@@ -1518,5 +1537,5 @@ int main() {
   physics_reset_restore_reload_rebinds_and_discards_old_world();
   authored_joints_hold_retarget_and_release_published_bodies();
   authored_rope_renders_and_simulation_moves_its_segments();
-  rope_segments_follow_mesh_renderer_options();
+  rope_segments_follow_rope3d_options_not_the_mesh_renderer();
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "registry.hpp"
+#include "component_choices_3d.hpp"
 // CPU value types only; no renderer or HAL linkage.
 #include "../three_d/three_d.hpp"
 

@@ -1,5 +1,8 @@
 #pragma once
 #include "registry.hpp"
+// Rope3D carries a LightingMode3D, so its inspector needs the same choice labels
+// three_d_components.hpp uses for MeshRenderer3D.
+#include "component_choices_3d.hpp"
 // Enum and value types only; no physics world linkage.
 #include "../three_d/physics_3d.hpp"
 
@@ -113,6 +116,17 @@ struct Rope3D {
   uint32_t iterations=8;
   float air_damping=.99f, floor_height=0, floor_friction=.8f,
     collision_friction=.3f, radius=.04f;
+  // Drawn appearance. A rope owns its visuals the way Sprite3D and Ui3D do, so a
+  // MeshRenderer3D on the same entity does not style it and none of these fields is
+  // a silent no-op. Defaults reproduce what the renderer has always drawn. Segments
+  // are never textured, so the texture fields MeshRenderer3D has are left out.
+  /// @brief Draw the segments at all; false still simulates the rope.
+  bool visible=true, cast_shadows=false, double_sided=true;
+  /// @brief How segments are lit.
+  LightingMode3D lighting=LightingMode3D::Gouraud;
+  /// @brief Segment tint multiplied with the shipped prism's own shading, 0 to 255 per channel.
+  uint32_t r=165, g=115, b=65;
+  /// @brief Simulate the rope at all.
   bool enabled=true;
 };
 /** @var Rope3D::start_x
@@ -145,6 +159,14 @@ struct Rope3D {
     @brief Friction against bodies, 0 to 1. */
 /** @var Rope3D::radius
     @brief Drawn thickness in world units; collisions treat the rope as points. */
+/** @var Rope3D::cast_shadows
+    @brief Project the rope's segments onto the directional shadow plane. */
+/** @var Rope3D::double_sided
+    @brief Draw back faces too. The drawn prism is closed, so false is usually correct and cheaper. */
+/** @var Rope3D::g
+    @brief Segment tint, green 0 to 255. */
+/** @var Rope3D::b
+    @brief Segment tint, blue 0 to 255. */
 /** @var Rope3D::enabled
     @brief Simulate the rope at all. */
 /// @brief World-axis-aligned bounds/world-Y water. Native four-corner approximate

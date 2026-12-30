@@ -22,7 +22,7 @@ SDK_COMPONENT(RigidBody3D, mode, mass, friction, restitution, linear_damping, an
 SDK_COMPONENT(Collider3D, shape, size_x, size_y, size_z, radius, half_height, offset_x, offset_y, offset_z, convex_mesh);
 SDK_COMPONENT(Velocity3D, x, y, z, angular_x, angular_y, angular_z);
 SDK_COMPONENT(Joint3D, kind, a, b, anchor_a_x, anchor_a_y, anchor_a_z, anchor_b_x, anchor_b_y, anchor_b_z, rest_length, frequency, damping, enabled);
-SDK_COMPONENT(Rope3D, start_x, start_y, start_z, end_x, end_y, end_z, segments, fixed_start, fixed_end, iterations, air_damping, floor_height, floor_friction, collision_friction, radius, enabled);
+SDK_COMPONENT(Rope3D, start_x, start_y, start_z, end_x, end_y, end_z, segments, fixed_start, fixed_end, iterations, air_damping, floor_height, floor_friction, collision_friction, radius, visible, cast_shadows, double_sided, lighting, r, g, b, enabled);
 SDK_COMPONENT(BuoyancyZone3D, min_x, min_y, min_z, max_x, max_y, max_z, surface, density, linear_drag, angular_drag, enabled);
 namespace {
 bool bounded(float v) noexcept { return std::isfinite(v) && std::fabs(v)<=1000000; }
@@ -68,6 +68,8 @@ const char *validate_rope3d(const Rope3D& v) noexcept {
   if(v.iterations<1||v.iterations>32) return "Rope3D iterations must be between 1 and 32.";
   if(!unit(v.air_damping)||!unit(v.floor_friction)||!unit(v.collision_friction)) return "Rope3D damping/friction must be finite and in [0,1].";
   if(!bounded(v.floor_height)||!positive(v.radius)) return "Rope3D floor height must be finite and radius positive, within +/-1000000 metres.";
+  if(uint32_t(v.lighting)>uint32_t(LightingMode3D::Gouraud)) return "Rope3D lighting must be 0 (Unlit), 1 (Flat) or 2 (Gouraud).";
+  if(v.r>255||v.g>255||v.b>255) return "Rope3D tint channels r, g and b must be integers between 0 and 255.";
   return nullptr;
 }
 const char *validate_buoyancyzone3d(const BuoyancyZone3D& v) noexcept {

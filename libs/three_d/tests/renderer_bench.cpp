@@ -159,11 +159,12 @@ struct Arguments {
     unsigned billboard_hidden = 0;
     // World-unit side of each billboard quad, so screen coverage is controllable.
     unsigned billboard_size = 2;
-    // 3d-scenes.md:86 counts every rope segment in max_draws, but no rope measurement exists.
+    // 3d-scenes.md counts every rope segment in max_draws, but no rope measurement existed.
     // A Rope3D renders as one hexagonal-prism instance per segment (libs/game_scene/scene_3d.cpp
-    // :648-684 builds the mesh; :1557-1577 places it), and that path never calls
-    // set_render_options, so segments keep the double-sided default no matter what the project
-    // sets elsewhere - the guide's biggest lever (-40.0% on meshes) silently misses ropes.
+    // builds the mesh and places each segment), and segments take their appearance from Rope3D
+    // itself, so an entity's MeshRenderer3D never styles them. --rope-single and --rope-match
+    // price what applying the level's cheaper options to segments would have bought, before the
+    // rope carried its own fields.
     // --ropes places that many segment instances of the shipped prism geometry in a straight
     // row, which is what one rope of N segments looks like once it settles. Only the renderer
     // side is priced: the physics solver, rope_node reads and the scene's per-frame transform
@@ -180,10 +181,10 @@ struct Arguments {
     // sizes, so culling back faces is both cheaper and, there, more correct. The frame difference
     // is reported with the cost rather than assumed away.
     bool rope_single = false;
-    // Apply the run's full MeshRenderOptions3D to rope segments, which is what a fixed scene
-    // would do: a Flat, single-sided, PixelArt level would then draw its ropes Flat and
-    // single-sided too. Segments otherwise stay Gouraud with perspective mapping regardless of
-    // the project's shading, so this prices the whole omission rather than one field of it.
+    // Apply the run's full MeshRenderOptions3D to rope segments, which is what an author gets
+    // by setting the level's shading on the rope too: a Flat, single-sided, PixelArt level then
+    // draws its ropes Flat and single-sided. Segments otherwise stay Gouraud with perspective
+    // mapping, so this prices the whole set rather than one field of it.
     bool rope_match = false;
     const char* capture_prefix = nullptr;
     // Imported-model fixture: a project root plus a project-relative .mesh.json name,
@@ -191,6 +192,20 @@ struct Arguments {
     // copies of the model, one instance per primitive per copy.
     const char* mesh_root = nullptr;
     const char* mesh_name = nullptr;
+    // The scene used to hand every draw's render options and shadow flag to the renderer on
+    // every frame so an editor option edit showed up without a reload; it now re-applies them
+    // only when the component changed. --sync prices that path:
+    //   0  never re-apply after placement - the floor the scene now reaches
+    //   1  re-apply the identical options and flag every frame - what the scene used to do
+    //   2  re-apply, but toggling vertex_colors and the shadow flag so a per-instance
+    //      options cache in the renderer would miss and take the full setter walk
+    // Arm 2 is inert on the shipped tree: Renderer3D holds no options cache, so 1 and 2 cost
+    // the same. tools/three-d-checks/miyoo-render-sync.json records both arms measured on the
+    // build that did hold such a cache (it was reverted at 0.0%), which is the only build
+    // whose sync=2 rows reproduce; sync=0 and sync=1 rows reproduce on any build with this
+    // flag. Every arm draws byte-identical pixels: arm 2's vertex_colors toggle selects a
+    // colour stream the mesh does not have, so the setter hands Pip3D a null array either way.
+    unsigned sync = 0;
 };
 [[noreturn]] void usage() {
     std::fprintf(stderr, "usage: blit_renderer_bench [--cubes 1..512] [--frames 1..120] [--lights 0..4] "
@@ -204,7 +219,7 @@ struct Arguments {
                          "[--billboard-blend cutout|alpha] [--billboard-lit] "
                          "[--billboard-hidden 0..billboards] [--billboard-size 1..8] "
                          "[--ropes 1..512] [--rope-radius 1..100] [--rope-single] [--rope-match] "
-                         "[--capture-prefix PATH]\n"
+                         "[--sync 0|1|2] [--capture-prefix PATH]\n"
                          "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
     std::exit(2);
 }
@@ -340,6 +355,10 @@ Arguments arguments(int argc, char** argv) {
             result.rope_single = true;
         } else if (!std::strcmp(argv[i], "--rope-match")) {
             result.rope_match = true;
+        } else if (!std::strcmp(argv[i], "--sync")) {
+            if (++i == argc) usage();
+            result.sync = number(argv[i]);
+            if (result.sync > 2) usage();
         } else if (!std::strcmp(argv[i], "--capture-prefix")) {
             if (++i == argc || !*argv[i] || argv[i][0] == '-') usage();
             result.capture_prefix = argv[i];
@@ -422,6 +441,12 @@ Arguments arguments(int argc, char** argv) {
     // Ropes sit on the procedural grid like billboards; a loaded model's copies carry their
     // own scale and centring, so the two fixtures cannot share a run.
     if (result.ropes && (result.mesh_root || result.mesh_name))
+        usage();
+    // Arm 2 defeats the renderer's caches by toggling the two fields whose cache defeat has
+    // to be inert for the pixels to stay identical: vertex_colors is inert only when no mesh
+    // carries a colour stream, and a shadow flag is inert only while shadows are off. With
+    // either on, the row would change the image and stop being a pure cost comparison.
+    if (result.sync == 2 && (result.vertex_colors || result.shadows))
         usage();
     return result;
 }
@@ -661,6 +686,9 @@ int main(int argc, char** argv) {
     // that actually reached the renderer.
     std::vector<sdk::Instance3D> placed_instances;
     std::vector<unsigned> instance_triangles;
+    // The options each instance was placed with, so --sync replays exactly what
+    // placement set rather than a struct that happens to differ for some instances.
+    std::vector<sdk::MeshRenderOptions3D> placed_options;
     std::vector<sdk::Billboard3D> placed_billboards;
     // Textures --animate-texture re-uploads before each timed frame, with the source
     // pixels update_texture reads from. Distinct GPU handles only: a scene re-uploads the
@@ -699,6 +727,7 @@ int main(int argc, char** argv) {
         require(renderer->set_render_options(plate_instance, options, error), error);
         placed_instances.push_back(plate_instance);
         instance_triangles.push_back(2u);
+        placed_options.push_back(options);
     }
 #if BLIT3D_BENCH_MESH
     if (placed.mesh) {
@@ -755,6 +784,7 @@ int main(int argc, char** argv) {
                 require(renderer->set_material(instance, textures[index], tint, error), error);
                 require(renderer->set_render_options(instance, options, error), error);
                 require(renderer->set_cast_shadows(instance, args.shadows, error), error);
+                placed_options.push_back(options);
                 // Uniform scale about the model's AABB centre, folded into position:
                 // position + scale * vertex == cell + scale * (vertex - centre).
                 sdk::Transform3DValue transform;
@@ -849,11 +879,11 @@ int main(int argc, char** argv) {
                 {rope_vertices, rope_side + 2 * rope_cap, rope_indices.data(),
                  unsigned(rope_indices.size()), nullptr}, error);
             require(bool(rope_mesh), error);
-            // Deliberately NOT built from the run's options: the scene never calls
-            // set_render_options for rope segments, so a segment gets the renderer's default
-            // MeshRenderOptions3D (Gouraud, perspective, double-sided) no matter what the
-            // level is set to, and that is what is being priced. --rope-single changes only
-            // the one field a fixed scene could change, leaving every other axis identical.
+            // Deliberately NOT built from the run's options: this is what a shipped rope is
+            // drawn with whatever the level is set to - Rope3D's own defaults are Gouraud,
+            // perspective and double-sided, which is the same struct as the renderer default.
+            // --rope-single changes only the one field the rope could change, leaving every
+            // other axis identical.
             sdk::MeshRenderOptions3D rope_options;
             const float rope_length = .125f;
             const float rope_radius = float(args.rope_radius) * .01f;
@@ -879,8 +909,14 @@ int main(int argc, char** argv) {
                 if (args.rope_single) {
                     rope_options.double_sided = false;
                     require(renderer->set_render_options(instance, rope_options, error), error);
+                    placed_options.push_back(rope_options);
                 } else if (args.rope_match) {
                     require(renderer->set_render_options(instance, options, error), error);
+                    placed_options.push_back(options);
+                } else {
+                    // No call at all, which leaves the instance on create_instance's
+                    // options; recorded so a --sync replay can repeat the same thing.
+                    placed_options.push_back({});
                 }
                 placed_instances.push_back(instance);
                 instance_triangles.push_back(24u);
@@ -926,6 +962,7 @@ int main(int argc, char** argv) {
             const bool options_set = renderer->set_render_options(instance, options, error);
             require(options_set, error);
             require(renderer->set_cast_shadows(instance, args.shadows, error), error);
+            placed_options.push_back(options);
             // The level is one mesh per group, positions baked in the vertices, so a single
             // translation per instance moves the whole level and leaves the triangles,
             // quantisation and submission count untouched.
@@ -1026,8 +1063,27 @@ int main(int argc, char** argv) {
                                      placed_billboards.data(), placed_billboards.size(), error)
             : renderer->render(target, error);
     };
+    // The re-apply sits inside the timed interval because the scene paid for it in its own
+    // frame. Arm 1 hands back the struct placement used; arm 2 also flips vertex_colors and
+    // the shadow flag, which only matters on a build whose renderer caches per-instance
+    // options. Both flips are inert on this fixture (no colour stream, shadows off), so the
+    // checksum proves all arms drew the same frame. The toggle alternates every call, so
+    // arm 2 never lets a frame land back on the value the cache holds.
+    bool sync_toggle = false;
+    const auto sync_apply = [&] {
+        if (args.sync == 0) return;
+        if (args.sync == 2) sync_toggle = !sync_toggle;
+        for (size_t i = 0; i < drawn_instances; ++i) {
+            auto value = placed_options[i];
+            if (sync_toggle) value.vertex_colors = !value.vertex_colors;
+            require(renderer->set_render_options(placed_instances[i], value, error), error);
+            require(renderer->set_cast_shadows(placed_instances[i],
+                                               args.sync == 2 ? sync_toggle : args.shadows, error), error);
+        }
+    };
     for (unsigned i = 0; i < warmups; ++i) {
         if (args.animate_texture) upload_textures();
+        sync_apply();
         const bool rendered = draw(frame.surface);
         require(rendered, error);
     }
@@ -1041,6 +1097,7 @@ int main(int argc, char** argv) {
         // so the comparison has to charge it to the frame rather than exclude it.
         const auto cpu_start = process_cpu_ns();
         const auto wall_start = WallClock::now();
+        sync_apply();
         if (args.animate_texture) upload_textures();
         const bool rendered = draw(frame.surface);
         const auto wall_end = WallClock::now();
@@ -1089,7 +1146,7 @@ int main(int argc, char** argv) {
                 " lights=%u light=%s shadows=%u render_call=%s depth_capture=%u depth_copy_bytes=%u"
                 " billboards=%u billboard_mode=%s billboard_blend=%s billboard_lit=%u"
                 " billboard_hidden=%u billboard_size=%u billboard_triangles=%u"
-                " ropes=%u rope_radius=%u rope_single=%u rope_match=%u rope_triangles=%u"
+                " ropes=%u rope_radius=%u rope_single=%u rope_match=%u rope_triangles=%u sync=%u"
                 " shift_z=%d shift_from=%u shifted_instances=%u occluder_z=%u"
                 " texture_uploads=%u texture_upload_bytes=%u"
                 " compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s fp_contract=%s process_cpu_clock=%s",
@@ -1110,7 +1167,7 @@ int main(int argc, char** argv) {
                 unsigned(args.billboard_lit), args.billboard_hidden, args.billboard_size,
                 2u * (args.billboards - args.billboard_hidden),
                 args.ropes, args.rope_radius, unsigned(args.rope_single), unsigned(args.rope_match),
-                24u * args.ropes,
+                24u * args.ropes, args.sync,
                 args.shift_z,
                 args.shift_from, unsigned(args.shift_z ? (meshes > args.shift_from ? meshes - args.shift_from : 0u) : 0u),
                 args.occluder_z,

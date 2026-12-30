@@ -4,29 +4,14 @@
 #include <cmath>
 #include <cstring>
 
+// The shared 3D enum choice labels live in component_choices_3d.hpp, where every
+// component carrying one of those fields can see a single specialization.
+
 namespace sdk::detail {
-  template<> struct field_choices_of<LightingMode3D> {
-    static constexpr FieldChoice values[] = {{0, "Unlit"}, {1, "Flat"}, {2, "Gouraud"}};
-    static constexpr uint8_t count = 3;
-  };
-  template<> struct field_choices_of<TextureMapping3D> {
-    static constexpr FieldChoice values[] = {{0, "Perspective"}, {1, "Affine"}};
-    static constexpr uint8_t count = 2;
-  };
-  template<> struct field_choices_of<TextureFilter3D> {
-    static constexpr FieldChoice values[] = {{0, "Nearest"}, {1, "PixelArt"}};
-    static constexpr uint8_t count = 2;
-  };
+  // LightKind3D is declared by this header, so only Light3D can carry it and this is
+  // the only translation unit that needs the labels.
   template<> struct field_choices_of<LightKind3D> {
     static constexpr FieldChoice values[] = {{0, "Directional"}, {1, "Point"}};
-    static constexpr uint8_t count = 2;
-  };
-  template<> struct field_choices_of<BillboardMode3D> {
-    static constexpr FieldChoice values[] = {{0, "Fixed"}, {1, "AxialY"}, {2, "Camera"}};
-    static constexpr uint8_t count = 3;
-  };
-  template<> struct field_choices_of<BillboardBlend3D> {
-    static constexpr FieldChoice values[] = {{0, "Cutout"}, {1, "Alpha"}};
     static constexpr uint8_t count = 2;
   };
 }

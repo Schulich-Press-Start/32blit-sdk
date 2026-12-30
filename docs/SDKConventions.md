@@ -363,7 +363,7 @@ Include `physics_3d.hpp` and link `Blit3D` for an independent `Physics3D` world;
 | `Collider3D` | Shape 0 box, 1 sphere, 2 capsule, 3 cylinder or 4 convex; full box dimensions, radius/half-height, local offset and optional convex mesh path |
 | `Velocity3D` | World linear metres/sec and angular radians/sec; dynamic input and published body velocity |
 | `Joint3D` | Kind 0 Distance or 1 scalar Point; `a`/`b` entity references, body-local anchors, rest length, frequency and damping |
-| `Rope3D` | Independent Verlet rope, at most 63 segments/64 nodes; fixed endpoints, solver/drag/floor controls and visualization radius |
+| `Rope3D` | Independent Verlet rope, at most 63 segments/64 nodes; fixed endpoints, solver/drag/floor controls and visualization radius, plus its own drawn appearance (`visible`, `cast_shadows`, `double_sided`, `lighting`, `r`/`g`/`b`) so a `MeshRenderer3D` on the same entity never styles it |
 | `BuoyancyZone3D` | World-axis-aligned bounds and world-Y water surface; density and linear/angular drag |
 
 Native registrars are in `physics_3d_components.cpp`; `THREE_D` scene games and the generic scene player register them automatically. A collider without `RigidBody3D` is static. Scene preparation constructs physics transactionally before replacing the active World. Update applies kinematic targets, steps bodies/ropes and publishes dynamic local `Transform3D` and world `Velocity3D`. Use `game3d.scene().physics()` and `physics_body(entity)` for body queries, impulses and queued forces/torques. Forces survive until the next fixed step and apply through its adaptive subdivisions, then clear.

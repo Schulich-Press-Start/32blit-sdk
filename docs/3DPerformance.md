@@ -1310,16 +1310,16 @@ which re-derives each stored percentage from its own samples and rejects compari
 recorded options do not select exactly one row. That is a hard requirement now: a pair must
 carry `base_config` and `compared_config` naming every option axis, because a checksum can
 legitimately be shared by two configurations that were proved pixel-identical and can then
-no longer say which row a comparison meant. All 163 comparisons across the fifteen
-sample-schema records (197 samples) are anchored that way; the twelve older records use a
+no longer say which row a comparison meant. All 177 comparisons across the sixteen
+sample-schema records (218 samples) are anchored that way; the twelve older records use a
 different schema and the auditor reports them as skipped rather than silently passing them.
 The axis list the auditor resolves pairs against now includes `texture`, `meshes`,
 `instances`, `instance_capacity`, `render_call`, `drawn`, `texture_uploads`,
 `texture_upload_bytes`, `shift_z`, `shift_from`, `shifted_instances`, `occluder_z`, `billboards`,
 `billboard_mode`, `billboard_blend`, `billboard_lit`, `billboard_hidden`, `billboard_size`,
-`billboard_triangles`, `ropes`, `rope_radius`, `rope_single`, `rope_match` and `rope_triangles`,
-which is what caught six texture-size rows becoming ambiguous the moment the first of those records
-landed. Samples in these
+`billboard_triangles`, `ropes`, `rope_radius`, `rope_single`, `rope_match`, `rope_triangles` and
+`sync`, which is what caught six texture-size rows becoming ambiguous the moment the first of those
+records landed. Samples in these
 records are unique by configuration rather than by checksum, because two configurations
 that are proved pixel-identical share one.
 Renderer-only
@@ -1515,19 +1515,21 @@ process CPU, 6,069.6 us wall.
   32, 64 and 128-segment rows render the **identical frame `d49be816ccb3a87d`** (the extra segments
   hide behind the cubes) and the 128 row still costs **+65.5%** more than the 32 row. 96 invisible
   segments at 103.0 us each bought no pixels.
-- **Rope segments now inherit the object's render options; they used to keep the renderer defaults.**
-  The scene used to set only material and transform on each segment
-  (`libs/game_scene/scene_3d.cpp:1243-1252` and `:1557-1577`), so ropes kept the renderer defaults -
-  Gouraud, perspective mapping, double-sided - whatever the project set for its meshes. The scene now
-  applies the object's `MeshRenderer3D` options to every segment in the per-frame transform loop, which
-  is the same live-edit path regular draws use, so an object with no renderer component still gets the
-  renderer defaults and a single-sided Flat level gets single-sided Flat ropes. The price of that choice
-  was measured before making it: the level's single-sided option on 64 segments is **−16.2%** CPU
-  (**−14.4%** wall), and the whole option set (Flat as well) **−28.9%** (**−27.9%**). It is not a free
-  change: 3 of 76,800 pixels differ for the single-sided pair (a double-sided interior back face shows
-  through the shipped cap fans' sub-pixel gaps), and 198 (0.26%) for the full match, where the prism
-  stops being Gouraud-shaded against a Flat level. A rope in a Flat single-sided level therefore renders
-  differently than it did - the same class of image change as the point-light fix, and deliberate.
+- **A rope styles itself, and the measured lever finally reaches it.** The scene used to set only
+  material and transform on each segment, so ropes kept the renderer defaults - Gouraud, perspective
+  mapping, double-sided - whatever the project set for its meshes, and the biggest measured lever
+  (back-face culling, −40% on meshes) silently missed them. `--rope-single` and `--rope-match` priced
+  closing that gap before anything was changed: the level's single-sided option on 64 segments is
+  **−16.2%** CPU (**−14.4%** wall), the whole option set (Flat as well) **−28.9%** (**−27.9%**). It is
+  not free either: 3 of 76,800 pixels differ for the single-sided pair (a double-sided interior back
+  face shows through the shipped cap fans' sub-pixel gaps) and 198 (0.26%) for the full match, where
+  the prism stops being Gouraud-shaded against a Flat level. The shipped fix is *not* to borrow the
+  level's `MeshRenderer3D`: a rope is now self-contained the way `Sprite3D` and `Ui3D` are, with
+  `Rope3D` carrying `visible`, `cast_shadows`, `double_sided`, `lighting` and its own `r`/`g`/`b` tint.
+  A `MeshRenderer3D` on the same entity now styles only that entity's meshes, so no field of either
+  component is a silent no-op, and an author sets the rope's shading directly instead of inheriting a
+  level's. Defaults keep the old picture (`Gouraud`, double-sided, the brown tint), so existing scenes
+  render unchanged; an author who wants the cheaper look asks for it on the rope.
 
 Samples, derived pairs and commands are in
 [miyoo-rope-segments.json](../tools/three-d-checks/miyoo-rope-segments.json). Rope physics - solver
@@ -1535,6 +1537,53 @@ steps, `rope_node` reads and the scene's per-frame transform work, which reads t
 per segment per frame (`scene_3d.cpp:1560-1562`) - is outside the fixture, so real rope cost is
 above these figures. Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not
 a game frame time, not T113-S3 evidence.
+
+### What re-applying a draw's render options each frame costs
+
+The scene handed every draw its `MeshRenderOptions3D` and `cast_shadows` flag on *every* frame, in
+both the mesh and rope loops, so an inspector edit showed up without a reload. Nothing had priced
+that, and caching the applied options per instance inside `Renderer3D` looked like an obvious win.
+`--sync 0|1|2` separates the two costs: `0` sets them once at placement and never again (a floor),
+`1` re-applies the identical struct (what the scene did), `2` re-applies but toggles
+`vertex_colors` and the shadow flag so any cache misses and the full Pip3D setter walk runs. All
+three arms draw byte-identical frames by construction, and the record's `pixel_identity` block
+lists the checksum that proves it for every rung. Device medians, Miyoo Mini Plus, observed 1 GHz,
+320x240, four bands, two lanes, single-sided and Flat, moving camera, ten passes of sixteen frames.
+
+| Submissions (1,500 triangles) | Re-apply vs never | Forced cache miss vs cached |
+| ---: | ---: | ---: |
+| 1 mesh, 1 instance | +0.1% | +0.1% |
+| 8 | −0.1% | −0.1% |
+| 32 | 0.0% | 0.0% |
+| 64 | +0.4% | −0.3% |
+| 125 (the disciplined fixture) | **+0.8%** | **0.0%** |
+| 125 + 16 rope segments | +0.5% | - |
+| 125 + 64 rope segments | +0.7% | - |
+| 125 + 128 rope segments | +0.2% | - |
+
+- **A renderer-side cache is not worth having: 0.0% at 125 submissions.** Forcing every instance's
+  caches to miss costs nothing against a cache hit - the raw difference is 3 us on an 11.2 ms frame,
+  and across meshes=1..125 the figure sits inside ±0.3%. The Pip3D setter walk behind the call is
+  free here for a specific reason worth knowing: the overlay's `setDoubleSided` clears each
+  instance's `chunkBandCache_.frameStamp`, and `Pipeline.cpp:1239-1244` rebuilds that cache whenever
+  its stamp differs from the frame's, so it is already rebuilt once per render with or without the
+  call. The proposal was implemented, measured at 0.0%, and reverted.
+- **The calls themselves are the cost, and they scale with submissions, not triangles.** At the same
+  1,500 triangles: +0.1% at one submission, +0.8% at 125. Ropes are the extreme because each
+  segment is 24 triangles - +0.5% at 16 segments, +0.7% at 64 - then dilute as the frame grows
+  (+0.2% at 128). A 24-pass alternating A/B run at 125 submissions puts the paired per-pass delta at
+  +38.8 us (**+0.35%**), slower on 16 of 24 passes; that is the conservative number, and the +0.8%
+  ladder figure is the single-configuration one.
+- **The fix belongs in the scene, and is shipped.** `Scene3D` now compares the component and
+  re-applies options and the shadow flag only when they changed (`options_version` on `Draw3D` and
+  `RopeDraw3D`), which reaches the never-re-apply floor while keeping live editing. Transforms are
+  *not* gated: the render-sample step can move any draw on any frame, and `set_transform` /
+  `set_affine_transform` already short-circuit on an unchanged value.
+
+Samples, derived pairs and commands are in
+[miyoo-render-sync.json](../tools/three-d-checks/miyoo-render-sync.json). Renderer-only cost at a
+pinned clock; the scene's own component polling is not in the fixture, so the shipped gate costs a
+comparison this ladder does not pay. Not displayed FPS, not a game frame time, not T113-S3 evidence.
 
 ### What billboards cost at one gigahertz
 

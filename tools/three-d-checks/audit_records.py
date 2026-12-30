@@ -33,6 +33,7 @@ AXES = (
     "occluder_z", "billboards", "billboard_mode", "billboard_blend", "billboard_lit",
     "billboard_hidden", "billboard_size", "billboard_triangles",
     "ropes", "rope_radius", "rope_single", "rope_match", "rope_triangles",
+    "sync",
 )
 
 REQUIRED_TOP_LEVEL = ("record_format", "experiment", "question", "scope", "device")

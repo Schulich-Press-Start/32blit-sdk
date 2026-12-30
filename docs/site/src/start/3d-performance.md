@@ -151,12 +151,30 @@ shape (`segments=16` over 2 metres, `radius` 0.04), `tools/three-d-checks/miyoo-
 - **The bill is per segment.** Length and thickness barely matter: radius 0.01, small enough to be
   about one pixel wide, is **−1.0%** - inside measurement noise - and radius 0.2, five times the
   default, is only **+5.7%**. So the only dial is how many segments you ask for.
-- **Hiding a rope saves nothing.** Segments behind a wall render a byte-identical frame and cost
-  exactly the per-segment amount they cost in full view (**113.8 us vs 113.9 us**); inside the
-  ladder, 32, 64 and 128 segments produce the **same image** and the 128 row costs **+65.5%** more
-  than the 32 row. Rope physics is not included in these figures either, so real cost is higher.
+- **Geometry in front of a rope saves nothing.** Segments hidden behind a wall render a
+  byte-identical frame and cost exactly the per-segment amount they cost in full view
+  (**113.8 us vs 113.9 us**); inside the ladder, 32, 64 and 128 segments produce the **same image**
+  and the 128 row costs **+65.5%** more than the 32 row. That is occlusion, not `visible`: a rope
+  with `visible` set to `false` is not submitted at all, so it does cost nothing. Rope physics is
+  not included in these figures either, so real cost is higher.
 - Segments count against `max_draws` and consume instance slots, so four default ropes already
   exceed `Config3D`'s default `max_instances` of 64 - see [Setting up](3d-scenes.md#setting-up).
+- **A rope styles itself.** `Rope3D` carries its own `lighting`, `double_sided`, `cast_shadows`,
+  `visible` and `r`/`g`/`b` tint, exactly as `Sprite3D` carries its own look. A `MeshRenderer3D` on
+  the same entity does not style the rope, so the two cheapest visual levers - back-face culling
+  (**-39.8%** on meshes) and `Flat` (**-34.8%**) - reach ropes when you set them on the rope. The
+  shipped defaults keep the old look (`Gouraud`, double-sided, brown), so setting `double_sided` to
+  `false` on a rope whose prism is closed is free money: **-16.2%** of the frame for 64 segments.
+
+## Per-draw calls
+
+The scene re-applies a draw's shading options and shadow flag only when `MeshRenderer3D` or `Rope3D`
+changed, not every frame, while `Transform3D` and parented poses are handed over every frame. On
+Miyoo hardware at 1 GHz, forcing the re-apply for every draw costs **+0.8%** of a disciplined
+125-submission frame and scales with the *number of submissions*, not the triangles: the same 1,500
+triangles pay **+0.1%** at one submission. Rope segments (24 triangles each) are the worst case at
+**+0.5%** to **+0.7%**. Nothing in a game's own code should repeat this pattern: if you push render
+state per object per frame, compare it first. `tools/three-d-checks/miyoo-render-sync.json`.
 
 ## T113 class devices
 

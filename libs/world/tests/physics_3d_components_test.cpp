@@ -51,6 +51,16 @@ TEST(Physics3DComponents, ReflectedEditsHitValidationBoundaries) {
   ASSERT_TRUE(edit(&rope,"Rope3D","iterations","32")); ASSERT_TRUE(!validate_rope3d(rope));
   ASSERT_TRUE(edit(&rope,"Rope3D","radius","0")); ASSERT_TRUE(validate_rope3d(rope));
   ASSERT_TRUE(edit(&rope,"Rope3D","radius","0.0001")); ASSERT_TRUE(!validate_rope3d(rope));
+  // The drawn appearance a rope owns: the same shading modes MeshRenderer3D accepts, and an
+  // out-of-range mode or tint channel rejected rather than passed through to the renderer.
+  ASSERT_TRUE(edit(&rope,"Rope3D","lighting","0")); ASSERT_TRUE(!validate_rope3d(rope));
+  ASSERT_TRUE(edit(&rope,"Rope3D","lighting","2")); ASSERT_TRUE(!validate_rope3d(rope));
+  ASSERT_TRUE(edit(&rope,"Rope3D","lighting","3")); ASSERT_TRUE(validate_rope3d(rope));
+  ASSERT_TRUE(edit(&rope,"Rope3D","lighting","2")); ASSERT_TRUE(!validate_rope3d(rope));
+  ASSERT_TRUE(edit(&rope,"Rope3D","r","0")); ASSERT_TRUE(edit(&rope,"Rope3D","b","255")); ASSERT_TRUE(!validate_rope3d(rope));
+  ASSERT_TRUE(edit(&rope,"Rope3D","g","256")); ASSERT_TRUE(validate_rope3d(rope));
+  ASSERT_TRUE(edit(&rope,"Rope3D","g","115")); ASSERT_TRUE(!validate_rope3d(rope));
+  ASSERT_TRUE(edit(&rope,"Rope3D","b","256")); ASSERT_TRUE(validate_rope3d(rope));
 
   BuoyancyZone3D zone;
   ASSERT_TRUE(edit(&zone,"BuoyancyZone3D","min_x","1")); ASSERT_TRUE(validate_buoyancyzone3d(zone));

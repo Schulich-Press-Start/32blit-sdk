@@ -100,6 +100,11 @@ BLIT3D_VARIANT_BEGIN
       // The texture MeshRenderer3D::texture names, and a count that changes with each tint/texture change.
       Texture3D named_texture{};
       uint32_t material_version = 0;
+      // Bumped when a component changes anything the renderer's per-instance options or
+      // shadow flag depend on, so those two calls stop running for every draw every frame.
+      // Measured on device: applying them unconditionally costs +0.8% of a 125-draw frame
+      // (call overhead; the Pip3D setter walk behind it is free), docs/3DPerformance.md.
+      uint32_t options_version = 0;
       Sprite3D sprite{};
       Ui3D ui{};
       bool has_sprite=false, has_ui=false;
@@ -137,11 +142,16 @@ BLIT3D_VARIANT_BEGIN
       Color3D color{};
       // Object3D::material_version last applied to the instance.
       uint32_t material_version = 0;
+      // Object3D::options_version last applied to the instance.
+      uint32_t options_version = 0;
     };
     struct RopeDraw3D {
       size_t object = 0;
       uint16_t segment = 0;
       Instance3D instance{};
+      // Rope3D carries its own appearance, so one version covers tint, shadow flag and
+      // options for every segment of the rope.
+      uint32_t options_version = 0;
     };
     struct Prepared3D {
       Renderer3D *renderer = nullptr;
@@ -254,6 +264,12 @@ BLIT3D_VARIANT_BEGIN
     }
     MeshRenderOptions3D render_options(const MeshRenderer3D &mesh) noexcept {
       return {mesh.lighting, mesh.texture_mapping, mesh.double_sided, mesh.filter, mesh.vertex_colors};
+    }
+    // A rope's drawn segments use the options Rope3D carries, not any MeshRenderer3D
+    // on the entity: segments are never textured, so mapping and filter keep the
+    // defaults and vertex_colors stays true for the shipped prism's own normals.
+    MeshRenderOptions3D rope_render_options(const Rope3D &rope) noexcept {
+      return {rope.lighting, TextureMapping3D::Perspective, rope.double_sided, TextureFilter3D::Nearest, true};
     }
     std::string_view path_text(const char (&text)[path_field_size]) noexcept {
       return {text, size_t(std::find(text, text + path_field_size, '\0') - text)};
@@ -894,6 +910,12 @@ BLIT3D_VARIANT_BEGIN
           if(std::strncmp(mesh->mesh,object.mesh.mesh,path_field_size) || std::strncmp(mesh->material,object.mesh.material,path_field_size))
             return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
           if(const auto *reason=validate_mesh_renderer3d(*mesh)) return invalid(reason,Error3D::InvalidRenderOptions);
+          // Only the fields the renderer's per-instance options and shadow flag read.
+          // A cached value was validated when stored, so the comparison below is enough.
+          if(mesh->lighting!=object.mesh.lighting || mesh->texture_mapping!=object.mesh.texture_mapping ||
+             mesh->double_sided!=object.mesh.double_sided || mesh->filter!=object.mesh.filter ||
+             mesh->vertex_colors!=object.mesh.vertex_colors || mesh->cast_shadows!=object.mesh.cast_shadows)
+            ++object.options_version;
           if(mesh->r!=object.mesh.r || mesh->g!=object.mesh.g || mesh->b!=object.mesh.b || mesh->textured!=object.mesh.textured ||
              std::strncmp(mesh->texture,object.mesh.texture,path_field_size)) {
             // Switching only finds a texture the scene already loaded; it never reads or decodes a file here.
@@ -913,7 +935,15 @@ BLIT3D_VARIANT_BEGIN
         if(motion) object.motion=*motion;
         if(body) object.rigid_body=*body;
         if(velocity) object.velocity=*velocity;
-        if(rope) object.rope=*rope;
+        // The shared validator below already checks a changed rope, so only the
+        // appearance fields that make the renderer calls worth repeating are read here.
+        if(rope && changed(*rope,object.rope)) {
+          if(rope->visible!=object.rope.visible || rope->cast_shadows!=object.rope.cast_shadows ||
+             rope->lighting!=object.rope.lighting || rope->double_sided!=object.rope.double_sided ||
+             rope->r!=object.rope.r || rope->g!=object.rope.g || rope->b!=object.rope.b)
+            ++object.options_version;
+          object.rope=*rope;
+        }
         if(zone) object.zone=*zone;
         if(joint) {
           object.joint=*joint;
@@ -1199,9 +1229,13 @@ BLIT3D_VARIANT_BEGIN
           const auto &staged = state->objects.back();
           draw.instance = state->renderer->create_instance(gpu_mesh->handle, draw_texture(staged, draw), resource_error);
           if(!draw.instance) return fail_scene(error, source_doc, &source, error_text(resource_error));
+          draw.options_version = staged.options_version;
           state->draws.push_back(draw);
+          // Creation applies the whole appearance, including the shadow flag, because the
+          // per-frame loop below only re-applies it once MeshRenderer3D actually changes.
           if(!state->renderer->set_transform(draw.instance, transform, resource_error) ||
              !state->renderer->set_material(draw.instance, draw_texture(staged, draw), draw_color(staged, draw), resource_error) ||
+             !state->renderer->set_cast_shadows(draw.instance, object.mesh.cast_shadows, resource_error) ||
              !state->renderer->set_render_options(draw.instance, render_options(object.mesh), resource_error))
             return fail_scene(error, source_doc, &source, error_text(resource_error));
         }
@@ -1254,8 +1288,10 @@ BLIT3D_VARIANT_BEGIN
             return fail_scene(error,doc,nullptr,"Rope3D segments exceed the configured draw budget");
           const auto instance=state->renderer->create_instance(mesh->handle,{},resource_error);
           if(!instance) return fail_scene(error,doc,nullptr,error_text(resource_error));
-          state->rope_draws.push_back({index,segment,instance});
-          if(!state->renderer->set_material(instance,{},Color3D{165,115,65},resource_error))
+          state->rope_draws.push_back({index,segment,instance,object.options_version});
+          if(!state->renderer->set_material(instance,{},Color3D{uint8_t(object.rope.r),uint8_t(object.rope.g),uint8_t(object.rope.b)},resource_error) ||
+             !state->renderer->set_cast_shadows(instance,object.rope.cast_shadows,resource_error) ||
+             !state->renderer->set_render_options(instance,rope_render_options(object.rope),resource_error))
             return fail_scene(error,doc,nullptr,error_text(resource_error));
         }
       }
@@ -1553,13 +1589,19 @@ BLIT3D_VARIANT_BEGIN
         if(to_transform3d_value(object.render_transform,transform)) {error=Error3D::InvalidTransform;return false;}
         if(!state.renderer->set_transform(draw.instance,transform,error)) return false;
       } else if(!state.renderer->set_affine_transform(draw.instance,object.render_world,error)) return false;
-      if(!state.renderer->set_cast_shadows(draw.instance,object.mesh.cast_shadows,error) ||
-         !state.renderer->set_render_options(draw.instance,render_options(object.mesh),error)) return false;
+      // Options and shadow flag follow the component, not the frame: they only change
+      // when MeshRenderer3D does, and re-applying them for every draw cost +0.8% of a
+      // 125-draw frame on device (measured - the calls, not the Pip3D setters).
+      if(draw.options_version!=object.options_version) {
+        if(!state.renderer->set_cast_shadows(draw.instance,object.mesh.cast_shadows,error) ||
+           !state.renderer->set_render_options(draw.instance,render_options(object.mesh),error)) return false;
+        draw.options_version=object.options_version;
+      }
       state.selected.push_back(draw.instance);
     }
-    for(const auto &draw:state.rope_draws) {
+    for(auto &draw:state.rope_draws) {
       const auto &object=state.objects[draw.object];
-      if(!object.alive || !object.rope.enabled) continue;
+      if(!object.alive || !object.rope.enabled || !object.rope.visible) continue;
       PhysicsRopeNode3D a,b;PhysicsError3D failure;
       if(!state.physics->rope_node(object.rope_handle,draw.segment,a,failure) ||
          !state.physics->rope_node(object.rope_handle,draw.segment+1,b,failure)) {error=Error3D::InvalidHandle;return false;}
@@ -1577,11 +1619,15 @@ BLIT3D_VARIANT_BEGIN
                           x.y*radius,delta.y,z.y*radius,a.position.y,
                           x.z*radius,delta.z,z.z*radius,a.position.z}};
       if(!state.renderer->set_affine_transform(draw.instance,transform,error)) return false;
-      // Segments follow the object's MeshRenderer3D shading options like every
-      // other draw: an object without a renderer component keeps the renderer
-      // defaults, and a Flat single-sided level gets Flat single-sided ropes.
-      // Per frame, matching the mesh draws above, so editor option edits show.
-      if(!state.renderer->set_render_options(draw.instance,render_options(object.mesh),error)) return false;
+      // Segments follow Rope3D's own appearance, so a MeshRenderer3D on the same
+      // entity styles only the entity's own meshes, never the rope. Applied when
+      // Rope3D changes rather than every frame, like the mesh draws above.
+      if(draw.options_version!=object.options_version) {
+        if(!state.renderer->set_material(draw.instance,{},Color3D{uint8_t(object.rope.r),uint8_t(object.rope.g),uint8_t(object.rope.b)},error) ||
+           !state.renderer->set_cast_shadows(draw.instance,object.rope.cast_shadows,error) ||
+           !state.renderer->set_render_options(draw.instance,rope_render_options(object.rope),error)) return false;
+        draw.options_version=object.options_version;
+      }
       state.selected.push_back(draw.instance);
     }
     state.selected_billboards.clear();

@@ -182,13 +182,21 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # across a rope's segments (scene_3d.cpp:1243-1252). Segment shape is the shipped default rope's: 0.125
 # long (Rope3D spans 2 units at segments=16) and --rope-radius/100 wide (Rope3D::radius defaults to .04,
 # so the default flag value is 4). The bench leaves every segment on the renderer's default
-# MeshRenderOptions3D (Gouraud, perspective, double-sided) so the option ladder can be measured against
-# it. --rope-single culls back faces only; --rope-match applies the run's own full option set, which is
-# what a scene does now (scene_3d.cpp:1581 copies the object's MeshRenderer3D onto every segment each
-# frame), so the unmodified run prices the pre-fix scene where segments kept renderer defaults. The two
-# modifiers are mutually exclusive. Reported as ropes, rope_radius, rope_single, rope_match and
-# rope_triangles (24 per segment). Rejected with --mesh and with --draw (a prefix of a list where ropes
-# come first is not the far part of the level), and every rope modifier is rejected without --ropes.
+# MeshRenderOptions3D (Gouraud, perspective, double-sided) - the same struct Rope3D's own visual defaults
+# give - so the option ladder can be measured against it. --rope-single culls back faces only;
+# --rope-match applies the run's own full option set, which is what an author gets by setting the level's
+# shading on the rope as well. The two modifiers are mutually exclusive. Reported as ropes, rope_radius,
+# rope_single, rope_match and rope_triangles (24 per segment). Rejected with --mesh and with --draw (a
+# prefix of a list where ropes come first is not the far part of the level), and every rope modifier is
+# rejected without --ropes.
+# --sync 0|1|2 prices the scene's per-draw render-state re-apply. 0 sets each instance's options and
+# shadow flag once at placement; 1 re-applies the identical struct before every measured frame (what the
+# scene used to do); 2 re-applies while toggling vertex_colors and the shadow flag, so a renderer holding a
+# per-instance options cache would miss and take the full setter walk. All three arms are pixel-identical
+# by construction (the toggles are inert without --vertex-colors and --shadows, which --sync 2 therefore
+# rejects), so the comparison is pure overhead. Note for re-deriving records: the shipped Renderer3D holds
+# no such cache, so 1 and 2 time identically here - miyoo-render-sync.json's sync=2 rows come from the
+# build that did, and that build no longer exists. Reported as sync.
 # --capacity live..4096 raises Config3D::max_instances above what the run places, at
 # identical geometry and identical pixels, to price render()'s walk over unused instance
 # slots. Values below the live instance count are rejected with an explicit message rather

@@ -27,9 +27,11 @@ namespace sdk {
   constexpr int max_components = 64;
 
   /// @brief Largest number of fields one component may have (the `SDK_COMPONENT` limit).
-  /// SDK_COMPONENT counts its arguments with a fixed macro table (SDK_ARG_N / SDK_FE1..18);
-  /// raising the limit means extending that table, and 18 covers every built-in component.
-  constexpr int max_component_fields = 18;
+  /// SDK_COMPONENT counts its arguments with a fixed macro table (SDK_ARG_N / SDK_FE1..24);
+  /// raising the limit means extending that table, and 24 covers every built-in component.
+  /// The widest built-in is Rope3D (23 fields), which carries its physics settings and its
+  /// drawn appearance in one component so no field is a silent no-op.
+  constexpr int max_component_fields = 24;
 
   /// @brief Length of a String field, including its terminator.
   /// Strings are names and short keys: 24 bytes keeps Name and similar components small
@@ -395,8 +397,8 @@ namespace sdk {
 #define SDK_CONCAT_(a, b) a##b
 #define SDK_CONCAT(a, b) SDK_CONCAT_(a, b)
 
-#define SDK_ARG_N(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, _17, _18, N, ...) N
-#define SDK_NARG(...) SDK_EXPAND(SDK_ARG_N(__VA_ARGS__, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1))
+#define SDK_ARG_N(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, _17, _18, _19, _20, _21, _22, _23, _24, N, ...) N
+#define SDK_NARG(...) SDK_EXPAND(SDK_ARG_N(__VA_ARGS__, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1))
 
 #define SDK_FE1(m, T, a) m(T, a)
 #define SDK_FE2(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE1(m, T, __VA_ARGS__))
@@ -416,6 +418,12 @@ namespace sdk {
 #define SDK_FE16(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE15(m, T, __VA_ARGS__))
 #define SDK_FE17(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE16(m, T, __VA_ARGS__))
 #define SDK_FE18(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE17(m, T, __VA_ARGS__))
+#define SDK_FE19(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE18(m, T, __VA_ARGS__))
+#define SDK_FE20(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE19(m, T, __VA_ARGS__))
+#define SDK_FE21(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE20(m, T, __VA_ARGS__))
+#define SDK_FE22(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE21(m, T, __VA_ARGS__))
+#define SDK_FE23(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE22(m, T, __VA_ARGS__))
+#define SDK_FE24(m, T, a, ...) m(T, a) SDK_EXPAND(SDK_FE23(m, T, __VA_ARGS__))
 
 #define SDK_FOR_EACH_FIELD(m, T, ...) SDK_EXPAND(SDK_CONCAT(SDK_FE, SDK_NARG(__VA_ARGS__))(m, T, __VA_ARGS__))
 
