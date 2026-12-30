@@ -37,7 +37,8 @@ namespace sdk {
     Stats3D session{};
     /// @brief CPU bytes held by the active scene's prepared assets.
     size_t cpu_resource_bytes = 0;
-    /// @brief Draws the active scene submits.
+    /// @brief Draws the active scene holds: every mesh primitive, rope segment and billboard,
+    /// including the extra instances a Lod3D keeps ready for its farther levels.
     uint32_t active_draws = 0;
     /// @brief Fixed physics steps run by the last update().
     uint32_t last_update_steps = 0;

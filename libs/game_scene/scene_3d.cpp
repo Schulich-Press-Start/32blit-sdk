@@ -118,7 +118,10 @@ BLIT3D_VARIANT_BEGIN
       bool has_sprite=false, has_ui=false;
       bool render_sampled=false;
       uint32_t sprite_draw=scene_end, ui_draw=scene_end;
-      const MeshAsset3D *mesh_asset=nullptr;
+      // The mesh drawn at each Lod3D level, owned by the scene's CPU resources; index 0 is
+      // MeshRenderer3D::mesh and mesh_asset is that same pointer. Levels the component does
+      // not use are never indexed.
+      const MeshAsset3D *mesh_asset=nullptr, *mesh_levels[3]={nullptr,nullptr,nullptr};
       RigidBody3D rigid_body{};
       Collider3D collider{};
       Velocity3D velocity{}, published_velocity{};
@@ -130,9 +133,10 @@ BLIT3D_VARIANT_BEGIN
       Zone3D visibility_zone{};
       Portal3D portal{};
       ZoneMember3D membership{};
+      Lod3D lod{};
       bool has_parent = false, has_rigid_body = false, has_collider = false, has_velocity = false;
       bool has_joint = false, has_rope = false, has_zone = false;
-      bool has_visibility_zone = false, has_portal = false, has_membership = false;
+      bool has_visibility_zone = false, has_portal = false, has_membership = false, has_lod = false;
       uint32_t parent_document = scene_end, parent_object = scene_end;
       uint32_t joint_a_document = scene_end, joint_b_document = scene_end;
       uint32_t portal_a_document = scene_end, portal_b_document = scene_end;
@@ -146,6 +150,16 @@ BLIT3D_VARIANT_BEGIN
       // World-space AABB of a Zone3D box, computed once per prepare from the object's world
       // pose so the per-frame pass only reads it.
       float zone_low[3] = {0, 0, 0}, zone_high[3] = {0, 0, 0};
+      // Lod3D swap points, compacted at prepare: lod_count is 0 without the component, else
+      // the number of levels that actually name a mesh the earlier level does not already
+      // draw (1 or 2). lod_dist2[level] is the square of the distance past which that level is
+      // drawn, so the frame's choice is a compare of squared distances - no square root per
+      // object per frame - and lod_field[level] records which authored field that threshold
+      // came from, so editing dist_1 or dist_2 live moves the right one. lod_level is the
+      // level chosen for the frame being drawn.
+      float lod_dist2[2] = {0, 0};
+      uint8_t lod_field[2] = {0, 0};
+      uint8_t lod_count = 0, lod_level = 0;
       // Mirrors ZoneMember3D::zone so a live change is detectable without comparing
       // resolved object indices (an invalid zone and an unresolved one both store
       // scene_end). Portal3D needs no mirror: object.portal holds its handles.
@@ -169,9 +183,13 @@ BLIT3D_VARIANT_BEGIN
       // The primitive's material before the MeshRenderer3D tint and texture switches.
       Texture3D texture{};
       Color3D color{};
-      // Object3D::material_version last applied to the instance.
+      // Bit per Object3D::lod_level value this instance is the mesh to draw. Bit 0 is
+      // MeshRenderer3D::mesh, so an entity without Lod3D holds bit 0 only and a scene with no
+      // Lod3D submits exactly what it did before; testing a level is one AND.
+      uint8_t lod_mask = 1;
+      // Object3D::material_version last applied to this instance.
       uint32_t material_version = 0;
-      // Object3D::options_version last applied to the instance.
+      // Object3D::options_version last applied to this instance.
       uint32_t options_version = 0;
     };
     // A contiguous run of one container belonging to one zone, so the pass submits a range
@@ -195,6 +213,18 @@ BLIT3D_VARIANT_BEGIN
       // options for every segment of the rope.
       uint32_t options_version = 0;
     };
+    // Which Lod3D level a view point draws: how many of the object's swap points that point
+    // has passed. Squared distances throughout, so a level costs no square root. An object
+    // without Lod3D has no swap points and is always level 0, which is why selection cannot
+    // change a scene that does not use the component.
+    static uint8_t lod_level_for(const Object3D &object, const Vec3D &eye) noexcept {
+      const float dx = object.render_world.m[3] - eye.x, dy = object.render_world.m[7] - eye.y,
+                  dz = object.render_world.m[11] - eye.z;
+      const float distance2 = dx * dx + dy * dy + dz * dz;
+      uint8_t level = 0;
+      while(level < object.lod_count && distance2 >= object.lod_dist2[level]) ++level;
+      return level;
+    }
     // A point light's world value plus the object that carries it, for the four-slot choice.
     struct LampValue {
       Light3DValue value{};
@@ -297,7 +327,8 @@ BLIT3D_VARIANT_BEGIN
          !doc.decode(source, object.ui, object.has_ui, error) ||
          !doc.decode(source, object.visibility_zone, object.has_visibility_zone, error) ||
          !doc.decode(source, object.portal, object.has_portal, error) ||
-         !doc.decode(source, object.membership, object.has_membership, error)) return false;
+         !doc.decode(source, object.membership, object.has_membership, error) ||
+         !doc.decode(source, object.lod, object.has_lod, error)) return false;
       if(!read_reference(doc, source, "Parent3D", "parent", object.parent_document, error) ||
          !read_reference(doc, source, "Joint3D", "a", object.joint_a_document, error) ||
          !read_reference(doc, source, "Joint3D", "b", object.joint_b_document, error) ||
@@ -307,6 +338,10 @@ BLIT3D_VARIANT_BEGIN
       // A zone is a box in the level, so it needs a pose to place it; a portal needs one
       // to say where the opening is. ZoneMember3D carries no geometry of its own, so it
       // is legal on an entity with no Transform3D (a prop pinned to a zone by name).
+      // A cheaper mesh only means anything about a mesh that is already drawn, so Lod3D is
+      // an option on MeshRenderer3D rather than a way to draw a mesh by itself.
+      if(object.has_lod && !(object.has_mesh && *object.mesh.mesh))
+        return fail_scene(error, doc, &source, "Lod3D requires a MeshRenderer3D with a mesh on the same entity");
       if((object.has_visibility_zone || object.has_portal) && !object.has_transform)
         return fail_scene(error, doc, &source, "Zone3D and Portal3D require Transform3D on the same entity");
       if(((object.has_mesh && object.mesh.visible) || object.has_camera || object.has_light || object.has_motion ||
@@ -334,6 +369,7 @@ BLIT3D_VARIANT_BEGIN
       if(!reason && object.has_ui) reason = validate_ui3d(object.ui);
       if(!reason && object.has_visibility_zone) reason = validate_zone3d(object.visibility_zone);
       if(!reason && object.has_portal) reason = validate_portal3d(object.portal);
+      if(!reason && object.has_lod) reason = validate_lod3d(object.lod);
       if(reason) return fail_scene(error, doc, &source, reason);
       if(object.has_mesh && object.mesh.visible && !*object.mesh.mesh)
         return fail_scene(error, doc, &source, "visible MeshRenderer3D requires a .mesh.json asset");
@@ -942,6 +978,7 @@ BLIT3D_VARIANT_BEGIN
       const auto *visibility_zones=world.component_pool<Zone3D>();
       const auto *portals=world.component_pool<Portal3D>();
       const auto *memberships=world.component_pool<ZoneMember3D>();
+      const auto *lods=world.component_pool<Lod3D>();
       const auto fetch=[&](const auto *pool,bool expected,Entity entity) {
         return pool && (!same_structure || expected) ? pool->get(entity) : nullptr;
       };
@@ -979,6 +1016,7 @@ BLIT3D_VARIANT_BEGIN
         const auto *visibility_zone=fetch(visibility_zones,object.has_visibility_zone,object.entity);
         const auto *portal=fetch(portals,object.has_portal,object.entity);
         const auto *membership=fetch(memberships,object.has_membership,object.entity);
+        const auto *lod=fetch(lods,object.has_lod,object.entity);
         if((!same_structure &&
             (bool(transform)!=object.has_transform || bool(parent)!=object.has_parent || bool(mesh)!=object.has_mesh ||
              bool(camera)!=object.has_camera || bool(light)!=object.has_light || bool(motion)!=object.has_motion ||
@@ -986,7 +1024,7 @@ BLIT3D_VARIANT_BEGIN
              bool(joint)!=object.has_joint || bool(rope)!=object.has_rope || bool(zone)!=object.has_zone ||
              bool(sprite)!=object.has_sprite || bool(ui)!=object.has_ui ||
              bool(visibility_zone)!=object.has_visibility_zone || bool(portal)!=object.has_portal ||
-             bool(membership)!=object.has_membership)) ||
+             bool(membership)!=object.has_membership || bool(lod)!=object.has_lod)) ||
            (collider && !same_collider(*collider,object.collider)) ||
            (body && body->enabled!=object.rigid_body.enabled) ||
            (rope && (rope->segments!=object.rope.segments || rope->enabled!=object.rope.enabled)))
@@ -1086,6 +1124,21 @@ BLIT3D_VARIANT_BEGIN
           if(object.portal_a_object!=first || object.portal_b_object!=second) state.zone_links_dirty=true;
           object.portal_a_object=first;object.portal_b_object=second;
           object.portal=*portal;
+        }
+        // A cheaper mesh has to be loaded with the scene, so naming a different one is a
+        // reload like MeshRenderer3D::mesh is. The two distances are live: a game can pull
+        // its LOD swap points in when a frame goes long, and only the compacted copy of the
+        // two authored fields has to move.
+        if(lod && (std::strncmp(lod->mesh_1,object.lod.mesh_1,path_field_size) ||
+                   std::strncmp(lod->mesh_2,object.lod.mesh_2,path_field_size)))
+          return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
+        if(lod && (lod->dist_1!=object.lod.dist_1 || lod->dist_2!=object.lod.dist_2)) {
+          if(const char *reason=validate_lod3d(*lod)) return invalid(reason,Error3D::InvalidTransform);
+          object.lod.dist_1=lod->dist_1;object.lod.dist_2=lod->dist_2;
+          for(uint8_t level=0;level<object.lod_count;++level) {
+            const float distance=object.lod_field[level]==0?lod->dist_1:lod->dist_2;
+            object.lod_dist2[level]=distance*distance;
+          }
         }
         if(membership && (!same_entity(membership->zone,object.membership_entity) ||
                           (membership->zone && !world.alive(membership->zone)))) {
@@ -1222,6 +1275,10 @@ BLIT3D_VARIANT_BEGIN
       else if(!have_camera) { frame_error = Error3D::InvalidCamera; return false; }
       // The four slots are filled after the camera is known, because a lamp behind a wall the
       // pass declined must not spend a slot on geometry nobody can see.
+      // Each entity draws the level its distance from this frame's camera selects, decided
+      // once here so the submission loop only compares a bit.
+      const Vec3D eye{frame.camera.position.x, frame.camera.position.y, frame.camera.position.z};
+      for(auto &object:state.objects) object.lod_level = lod_level_for(object, eye);
       if(state.zone_count) apply_zone_pass(state, frame.camera);
       frame.point_count = 0;
       if(!state.lamps.empty()) select_frame_lights(state, frame.camera, state.lamps, frame.points, frame.point_count);
@@ -1583,7 +1640,7 @@ BLIT3D_VARIANT_BEGIN
         if(!read_object(source_doc, source, object, error)) return false;
         const bool relevant = object.has_transform || object.has_mesh || object.has_camera || object.has_light || object.has_motion ||
           object.has_parent || object.has_rigid_body || object.has_collider || object.has_velocity || object.has_joint || object.has_rope || object.has_zone || object.has_sprite || object.has_ui ||
-          object.has_visibility_zone || object.has_portal || object.has_membership;
+          object.has_visibility_zone || object.has_portal || object.has_membership || object.has_lod;
         if(!source.prefab && relevant) {
         if(object.has_visibility_zone && ++visibility_zones > max_visibility_zones)
           return fail_scene(error, source_doc, &source, "at most 64 Zone3D components are supported");
@@ -1632,10 +1689,45 @@ BLIT3D_VARIANT_BEGIN
           }
         }
         if(!object.has_mesh || !*object.mesh.mesh) return true;
-        auto mesh_asset = named(state->cpu->mesh_names, previous ? &previous->mesh_names : nullptr, object.mesh.mesh,
-                                [&] { return state->cpu->assets->mesh3d(object.mesh.mesh); });
-        retain_unique(state->cpu->meshes, mesh_asset);
-        if(!source.prefab) state->objects.back().mesh_asset=mesh_asset.get();
+        // A cheaper mesh has to be loaded and uploaded before it is ever needed, so every
+        // Lod3D level is prepared here: no file is read and nothing is allocated on a frame
+        // that swaps between them. A level that names no new path, or one that names the
+        // path the previous level already draws, is dropped - it would upload the same mesh
+        // twice and draw the same thing - and the level below it keeps being drawn past that
+        // level's distance instead.
+        std::array<std::string_view, 3> level_paths{std::string_view(object.mesh.mesh), std::string_view(), std::string_view()};
+        if(object.has_lod) {
+          if(*object.lod.mesh_1) level_paths[1] = object.lod.mesh_1;
+          if(*object.lod.mesh_2) level_paths[2] = object.lod.mesh_2;
+        }
+        std::array<std::shared_ptr<const MeshAsset3D>, 3> level_assets{named(state->cpu->mesh_names, previous ? &previous->mesh_names : nullptr, object.mesh.mesh,
+                                [&] { return state->cpu->assets->mesh3d(object.mesh.mesh); }), nullptr, nullptr};
+        retain_unique(state->cpu->meshes, level_assets[0]);
+        std::array<uint8_t, 2> kept{{0, 0}};
+        uint8_t kept_count = 0;
+        for(uint8_t level = 1; level < 3; ++level) {
+          if(level_paths[level].empty() || level_paths[level] == level_paths[level - 1]) continue;
+          // A missing or unusable level mesh throws out of assets->mesh3d and is reported by
+          // prepare's own handler, the same way a missing MeshRenderer3D::mesh is.
+          auto asset = named(state->cpu->mesh_names, previous ? &previous->mesh_names : nullptr, level_paths[level],
+                             [&] { return state->cpu->assets->mesh3d(level_paths[level]); });
+          retain_unique(state->cpu->meshes, asset);
+          level_assets[level] = asset;
+          kept[kept_count++] = level;
+        }
+        if(!source.prefab) {
+          state->objects.back().mesh_asset=level_assets[0].get();
+          state->objects.back().mesh_levels[0]=level_assets[0].get();
+          for(uint8_t slot = 0; slot < kept_count; ++slot) {
+            const auto level = kept[slot];
+            const float distance = level == 1 ? object.lod.dist_1 : object.lod.dist_2;
+            state->objects.back().lod_dist2[slot] = distance * distance;
+            state->objects.back().lod_field[slot] = level == 1 ? 0 : 1;
+            state->objects.back().mesh_levels[slot + 1] = level_assets[level].get();
+          }
+          state->objects.back().lod_count = kept_count;
+        }
+        const auto mesh_asset = level_assets[0];
         auto override_material = *object.mesh.material ?
           named(state->cpu->material_names, previous ? &previous->material_names : nullptr, object.mesh.material,
                 [&] { return state->cpu->assets->material3d(object.mesh.material); }) : nullptr;
@@ -1650,8 +1742,12 @@ BLIT3D_VARIANT_BEGIN
         }
         Transform3DValue transform;
         if(const auto *reason = to_transform3d_value(object.transform, transform)) return fail_scene(error, source_doc, &source, reason);
-        for(size_t primitive = 0; primitive < mesh_asset->primitives.size(); ++primitive) {
-          auto gpu_mesh = session.mesh(mesh_asset, primitive, resource_error);
+        // Each kept level contributes its own instances for the primitives it has, so a level
+        // with fewer primitives simply stops contributing there and the level below it keeps
+        // drawing those parts. A draw therefore covers the range of selected levels for which
+        // it is the mesh to draw, which is one comparison against the object's chosen level.
+        for(size_t primitive = 0; primitive < level_assets[0]->primitives.size(); ++primitive) {
+          auto gpu_mesh = session.mesh(level_assets[0], primitive, resource_error);
           if(!gpu_mesh) return fail_scene(error, source_doc, &source, error_text(resource_error));
           if(std::find(state->meshes.begin(), state->meshes.end(), gpu_mesh) == state->meshes.end()) state->meshes.push_back(gpu_mesh);
           const auto material = override_material ? override_material : mesh_asset->primitives[primitive].material;
@@ -1666,6 +1762,7 @@ BLIT3D_VARIANT_BEGIN
           draw.instance = state->renderer->create_instance(gpu_mesh->handle, draw_texture(staged, draw), resource_error);
           if(!draw.instance) return fail_scene(error, source_doc, &source, error_text(resource_error));
           draw.options_version = staged.options_version;
+          const size_t base_index = state->draws.size();
           state->draws.push_back(draw);
           // Creation applies the whole appearance, including the shadow flag, because the
           // per-frame loop below only re-applies it once MeshRenderer3D actually changes.
@@ -1674,6 +1771,41 @@ BLIT3D_VARIANT_BEGIN
              !state->renderer->set_cast_shadows(draw.instance, object.mesh.cast_shadows, resource_error) ||
              !state->renderer->set_render_options(draw.instance, render_options(object.mesh), resource_error))
             return fail_scene(error, source_doc, &source, error_text(resource_error));
+          // A level mesh with fewer primitives than the nearest mesh leaves those primitives to
+          // the nearest mesh at that distance rather than dropping part of the object: the base
+          // draw simply keeps covering the level the missing one would have drawn.
+          uint8_t base_mask = 1;
+          for(uint8_t slot = 0; slot < kept_count; ++slot) {
+            const auto &level_asset = level_assets[kept[slot]];
+            if(primitive >= level_asset->primitives.size()) { base_mask |= uint8_t(1u << (slot + 1)); continue; }
+            if(state->draws.size()+state->billboards.size()>=config().max_draws)
+              return fail_scene(error, source_doc, &source, "3D scene exceeds the configured primitive draw budget");
+            auto level_mesh = session.mesh(level_asset, primitive, resource_error);
+            if(!level_mesh) return fail_scene(error, source_doc, &source, error_text(resource_error));
+            if(std::find(state->meshes.begin(), state->meshes.end(), level_mesh) == state->meshes.end()) state->meshes.push_back(level_mesh);
+            // An explicit MeshRenderer3D::material overrides every level's primitives, exactly
+            // as it overrides the nearest mesh's; otherwise each level's own material applies,
+            // so a cheaper mesh may carry a cheaper material.
+            const auto level_material = override_material ? override_material : level_asset->primitives[primitive].material;
+            state->cpu->retain(level_asset->primitives[primitive].material);
+            auto level_texture = level_material && level_material->texture ? session.texture(level_material->texture, resource_error) : nullptr;
+            if(level_material && level_material->texture && !level_texture) return fail_scene(error, source_doc, &source, error_text(resource_error));
+            if(level_texture && std::find(state->textures.begin(), state->textures.end(), level_texture) == state->textures.end()) state->textures.push_back(level_texture);
+            Draw3D level_draw{state->objects.size() - 1, {}, level_texture ? level_texture->handle : Texture3D{},
+                              level_material ? level_material->color : Color3D{}};
+            level_draw.instance = state->renderer->create_instance(level_mesh->handle, draw_texture(staged, level_draw), resource_error);
+            if(!level_draw.instance) return fail_scene(error, source_doc, &source, error_text(resource_error));
+            level_draw.options_version = staged.options_version;
+            level_draw.lod_mask = uint8_t(1u << (slot + 1));
+            state->draws.push_back(level_draw);
+            if(!state->renderer->set_transform(level_draw.instance, transform, resource_error) ||
+               !state->renderer->set_material(level_draw.instance, draw_texture(staged, level_draw), draw_color(staged, level_draw), resource_error) ||
+               !state->renderer->set_cast_shadows(level_draw.instance, object.mesh.cast_shadows, resource_error) ||
+               !state->renderer->set_render_options(level_draw.instance, render_options(object.mesh), resource_error))
+              return fail_scene(error, source_doc, &source, error_text(resource_error));
+          }
+          // push_back may have reallocated, so the base draw is addressed by index again.
+          state->draws[base_index].lod_mask = base_mask;
         }
         return true;
       };
@@ -1905,8 +2037,14 @@ BLIT3D_VARIANT_BEGIN
           accept(distance,object,u,v,false);
       }
     };
-    for(const auto &object:state->objects)
-      if(object.alive && object.has_mesh && object.mesh.visible && object.mesh_asset) mesh_hit(*object.mesh_asset,object.render_world,object);
+    // Picking tests the mesh that is actually drawn, so a distant entity is hit where its
+    // cheaper level has geometry rather than where the nearest one did. The level comes from
+    // the camera this pick casts from, which need not be the one that drew the last frame.
+    const Vec3D pick_eye{camera.position.x, camera.position.y, camera.position.z};
+    for(const auto &object:state->objects) {
+      if(!object.alive || !object.has_mesh || !object.mesh.visible || !object.mesh_asset) continue;
+      if(const auto *asset=object.mesh_levels[lod_level_for(object,pick_eye)]) mesh_hit(*asset,object.render_world,object);
+    }
     for(const auto &draw:state->billboards) {
       const auto &object=state->objects[draw.object];if(!object.alive) continue;
       const auto value=draw.sprite?detail::sprite_billboard(object.sprite,draw):detail::ui_billboard(object.ui,draw);
@@ -2051,6 +2189,8 @@ BLIT3D_VARIANT_BEGIN
     // A guard-band render widens the camera after the pass ran, so both decisions are taken
     // again on the camera that is actually drawn with. Once per frame, no allocation.
     if(crop) {
+      const Vec3D eye{frame.camera.position.x, frame.camera.position.y, frame.camera.position.z};
+      for(auto &object:state.objects) object.lod_level = lod_level_for(object, eye);
       impl_->apply_zone_pass(state, frame.camera);
       frame.point_count = 0;
       impl_->select_frame_lights(state, frame.camera, state.lamps, frame.points, frame.point_count);
@@ -2070,7 +2210,8 @@ BLIT3D_VARIANT_BEGIN
     state.selected.clear();
     for(auto &draw : state.draws) {
       const auto &object = state.objects[draw.object];
-      if(!object.alive || !object.mesh.visible || !impl_->submitted(state, draw.object)) continue;
+      if(!object.alive || !object.mesh.visible || !impl_->submitted(state, draw.object) ||
+         !(draw.lod_mask & (1u << object.lod_level))) continue;
       if(draw.material_version!=object.material_version) {
         if(!state.renderer->set_material(draw.instance,draw_texture(object,draw),draw_color(object,draw),error)) return false;
         draw.material_version=object.material_version;
@@ -2168,7 +2309,8 @@ BLIT3D_VARIANT_BEGIN
     }
     for(auto &draw : state.draws) {
       const auto &object = state.objects[draw.object];
-      if(!object.alive || !object.mesh.visible || !impl_->submitted(state, draw.object)) continue;
+      if(!object.alive || !object.mesh.visible || !impl_->submitted(state, draw.object) ||
+         !(draw.lod_mask & (1u << object.lod_level))) continue;
       if(draw.material_version!=object.material_version) {
         // Material changes are rare, so they go straight to the renderer instead of into every packet.
         thread_detail::Lock renderer_lock(impl_->session->mutex);

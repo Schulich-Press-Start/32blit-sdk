@@ -30,6 +30,7 @@ namespace sdk {
   SDK_COMPONENT(Zone3D, half_x, half_y, half_z, always_visible);
   SDK_COMPONENT(Portal3D, zone_a, zone_b, width, height, open);
   SDK_COMPONENT(ZoneMember3D, zone);
+  SDK_COMPONENT(Lod3D, dist_1, dist_2, mesh_1, mesh_2);
 
   namespace {
     bool bounded(float value) noexcept {
@@ -173,6 +174,23 @@ namespace sdk {
     if(same_zone && bool(value.zone_a)) return "Portal3D needs two different zones.";
     if(!bounded(value.width) || !bounded(value.height) || value.width <= 0 || value.height <= 0)
       return "Portal3D width/height must be finite, positive and at most 1000000 metres.";
+    return nullptr;
+  }
+
+  const char *validate_lod3d(const Lod3D &value) noexcept {
+    // A threshold is a distance, so it has to be a real number the scene can compare a
+    // camera distance against. dist_2 may sit *before* dist_1 only when one of the two
+    // meshes is unused, because that pair is what "mesh_1 is empty" degenerates to; the
+    // scene clamps it there rather than refusing a legal one-mesh authoring.
+    if(!bounded(value.dist_1) || !bounded(value.dist_2) || value.dist_1 < 0 || value.dist_2 < 0)
+      return "Lod3D dist_1 and dist_2 must be finite, non-negative distances in metres.";
+    if(!*value.mesh_1 && !*value.mesh_2)
+      return "Lod3D needs at least one of mesh_1 or mesh_2.";
+    if((*value.mesh_1 && !valid_project_relative_path(value.mesh_1)) ||
+       (*value.mesh_2 && !valid_project_relative_path(value.mesh_2)))
+      return "Lod3D mesh_1 and mesh_2 must be project-relative .mesh.json paths.";
+    if(*value.mesh_1 && *value.mesh_2 && value.dist_2 < value.dist_1)
+      return "Lod3D dist_2 must not be closer than dist_1 when both meshes are set.";
     return nullptr;
   }
 

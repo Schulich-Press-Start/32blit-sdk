@@ -88,6 +88,7 @@ namespace {
     sdk::ComponentPool<sdk::Zone3D> visibility_zones{world, 16};
     sdk::ComponentPool<sdk::Portal3D> portals{world, 16};
     sdk::ComponentPool<sdk::ZoneMember3D> memberships{world, 16};
+    sdk::ComponentPool<sdk::Lod3D> lods{world, 16};
     sdk::Scene3D scene;
     sdk::SceneRuntime scenes;
     std::vector<std::shared_ptr<const std::string>> sources;
@@ -1808,6 +1809,246 @@ namespace {
   }
 }
 
+  sdk::Camera3DValue navigation(Runtime &runtime) {
+    const auto camera = runtime.world.get<sdk::Camera3D>(runtime.world.find("camera"));
+    const auto pose = runtime.world.get<sdk::Transform3D>(runtime.world.find("camera"));
+    CHECK(camera && pose);
+    sdk::Camera3DValue value;
+    value.position = {pose->x, pose->y, pose->z};
+    value.target = {0, 0, 0};
+    value.far_plane = camera->far_plane;
+    return value;
+  }
+
+  // The cheaper mesh has to exist in memory before the frame that draws it, so every Lod3D
+  // level is loaded and uploaded at prepare; a swap is then a handle choice that reads no
+  // file, allocates nothing and leaves pose, material and options untouched.
+  // Lit (non-black) pixels in a range of screen columns, so a test can say which part of the
+  // frame a mesh covers without depending on what the light does to its colour.
+  unsigned lit_between(const std::vector<uint16_t> &pixels, unsigned first, unsigned last) {
+    const unsigned width = sdk::Renderer3D::render_width();
+    unsigned count = 0;
+    for(unsigned index = first; index <= last; ++index)
+      for(unsigned row = 0; row < sdk::Renderer3D::render_height(); ++row)
+        if(pixels[size_t(row) * width + index]) ++count;
+    return count;
+  }
+  // A 0.5 m square facing the camera (+Z normals), centred on x and standing at z, so the
+  // camera at z=5 sees it head on. Same footprint at every level: only which mesh is drawn
+  // differs, so a frame difference or a pick distance cannot be explained by size or pose.
+  std::string quad_mesh(float centre_x, float centre_z) {
+    const auto x0 = std::to_string(centre_x - .25f), x1 = std::to_string(centre_x + .25f);
+    const auto y0 = std::to_string(-.25f), y1 = std::to_string(.25f), z = std::to_string(centre_z);
+    return "{\"version\":1,\"vertices\":[["+x0+","+y0+","+z+",0,0,1,0,1],["+x1+","+y0+","+z+
+           ",0,0,1,1,1],["+x1+","+y1+","+z+",0,0,1,1,0],["+x0+","+y1+","+z+",0,0,1,0,0]],"+
+           "\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}";
+  }
+
+  void lod3d_levels_are_prepared_at_load_and_swap_without_reading_or_allocating() {
+    // Two quads: the authored one 0.5 m wide at z=0, and a cheaper one the same size at z=2,
+    // two metres nearer the camera. Only the mesh changes when a swap point moves, so a
+    // different frame plus a pick that lands two metres nearer proves the level swapped -
+    // and proves it swapped to the mesh the component named, not to something else.
+    const std::string near_mesh = quad_mesh(0, 0), far_mesh = quad_mesh(0, 2), back_mesh = quad_mesh(0, -2);
+    const std::string scene_body =
+      "scene 1 Lod\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
+      "entity sun\n Transform3D\n Light3D intensity=1\n"
+      "entity hero\n Transform3D\n MeshRenderer3D mesh=assets/near.mesh.json\n"
+      " Lod3D dist_1=10 dist_2=30 mesh_1=assets/far.mesh.json\n";
+    Runtime runtime;
+    runtime.project.put("assets/near.mesh.json", near_mesh);
+    runtime.project.put("assets/far.mesh.json", far_mesh);
+    runtime.project.put("assets/back.mesh.json", back_mesh);
+    runtime.project.put("lod.scene", scene_body);
+    CHECK(runtime.scenes.load("lod.scene", runtime.error));
+    Frame frame;
+    sdk::ScenePick3D hit;
+    sdk::Error3D failure;
+    const auto width = sdk::Renderer3D::screen_width(), height = sdk::Renderer3D::screen_height();
+    // 5 metres from a swap point at 10: the authored mesh is drawn and picking stops at it.
+    const auto fine = frame.capture(runtime.scene);
+    CHECK(lit_between(fine, 0, width - 1) > 0);
+    CHECK(runtime.scene.pick(navigation(runtime), float(width) / 2, float(height) / 2, width, height, hit, failure));
+    CHECK(hit.distance > 4.9f && hit.distance < 5.1f);
+    // Pull the swap point past the camera's distance: the cheaper mesh takes over, and a pick
+    // follows it, so a hit lands where the player can actually see geometry.
+    auto *lod = runtime.world.get<sdk::Lod3D>(runtime.world.find("hero"));
+    CHECK(lod && lod->dist_1 == 10 && lod->dist_2 == 30);
+    const auto reads = runtime.assets->stats().read_count;
+    const auto decodes = runtime.assets->stats().decode_count;
+    const auto allocations = test_support::allocations;
+    lod->dist_1 = 3;
+    runtime.step();
+    CHECK(test_support::allocations == allocations);
+    const auto coarse = frame.capture(runtime.scene);
+    CHECK(coarse != fine);
+    CHECK(runtime.scene.pick(navigation(runtime), float(width) / 2, float(height) / 2, width, height, hit, failure));
+    CHECK(hit.distance > 2.9f && hit.distance < 3.1f);
+    // Swapping either way reads no file and allocates nothing: the meshes were prepared with
+    // the scene, which is the whole point of preparing them there. The captures stay outside
+    // the counted window, because capture returns a pixel vector of its own.
+    lod->dist_1 = 10;
+    runtime.step();
+    CHECK(frame.capture(runtime.scene) == fine);
+    lod->dist_1 = 3;
+    CHECK(frame.capture(runtime.scene) == coarse);
+    CHECK(runtime.assets->stats().read_count == reads);
+    CHECK(runtime.assets->stats().decode_count == decodes);
+    const auto swap_allocations = test_support::allocations;
+    lod->dist_1 = 10;
+    runtime.step();
+    lod->dist_1 = 3;
+    runtime.step();
+    CHECK(test_support::allocations == swap_allocations);
+    CHECK(frame.capture(runtime.scene) == coarse);
+    // Which level is drawn, proven on pixels rather than on distance: three level meshes cover
+    // the left, middle and right thirds of the screen, so the third that is lit is the level.
+    runtime.project.put("thirds.scene",
+      "scene 1 Thirds\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
+      "entity sun\n Transform3D\n Light3D intensity=1\n"
+      "entity hero\n Transform3D\n MeshRenderer3D mesh=assets/left.mesh.json\n"
+      " Lod3D dist_1=3 dist_2=30 mesh_1=assets/middle.mesh.json mesh_2=assets/right.mesh.json\n");
+    runtime.project.put("assets/left.mesh.json", quad_mesh(-2, 0));
+    runtime.project.put("assets/middle.mesh.json", quad_mesh(0, 0));
+    runtime.project.put("assets/right.mesh.json", quad_mesh(2, 0));
+    CHECK(runtime.scenes.load("thirds.scene", runtime.error));
+    const auto first = width / 3, second = (width * 2) / 3;
+    auto level_of = [&](const std::vector<uint16_t> &pixels) {
+      const auto left = lit_between(pixels, 0, first - 1);
+      const auto middle = lit_between(pixels, first, second - 1);
+      const auto right = lit_between(pixels, second, width - 1);
+      return middle > 0 && !left && !right ? 1 : right > 0 && !left && !middle ? 2 : left > 0 && !middle && !right ? 0 : -1;
+    };
+    CHECK(level_of(frame.capture(runtime.scene)) == 1);
+    lod = runtime.world.get<sdk::Lod3D>(runtime.world.find("hero"));
+    lod->dist_2 = 4;
+    CHECK(level_of(frame.capture(runtime.scene)) == 2);
+    // Both swap points move together, because an unordered pair that names two meshes is the
+    // authoring error the validator refuses, not a state the scene has to tolerate.
+    lod->dist_1 = 20;
+    lod->dist_2 = 30;
+    CHECK(level_of(frame.capture(runtime.scene)) == 0);
+    lod->dist_1 = 3;
+    lod->dist_2 = 4;
+    CHECK(level_of(frame.capture(runtime.scene)) == 2);
+    // Reordering the swap points is refused live, for the same reason it is refused authored.
+    lod->dist_1 = 40;
+    CHECK(!runtime.scene.render(frame.surface, failure));
+    CHECK(std::strstr(runtime.scene.last_error().message, "not be closer"));
+    lod->dist_1 = 3;
+  }
+
+  // Levels are instances, so they are accounted for the way every other draw is, and a level
+  // that would draw what the level below already draws is not created at all. Both facts are
+  // proved through the draw budget: a scene that needs one draw loads, one that needs two does
+  // not, and the single-draw frame is the same at every distance.
+  void lod3d_levels_share_the_scene_draw_budget() {
+    const std::string near_mesh = quad_mesh(0, 0), far_mesh = quad_mesh(0, 2);
+    sdk::Scene3DConfig single = config();
+    single.max_draws = 1;
+    // No Lod3D at all, as the control for what one draw buys.
+    std::vector<uint16_t> plain;
+    {
+      Runtime control(single);
+      control.project.put("assets/near.mesh.json", near_mesh);
+      control.project.put("plain.scene",
+        "scene 1 Plain\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
+        "entity sun\n Transform3D\n Light3D intensity=1\n"
+        "entity hero\n Transform3D\n MeshRenderer3D mesh=assets/near.mesh.json\n");
+      CHECK(control.scenes.load("plain.scene", control.error));
+      Frame frame;
+      plain = frame.capture(control.scene);
+      CHECK(lit_between(plain, 0, sdk::Renderer3D::render_width() - 1) > 0);
+    }
+    // A level that names the mesh the level below already draws is dropped at prepare rather
+    // than uploaded twice to draw the same thing, so this scene still needs one draw.
+    {
+      Runtime same(single);
+      same.project.put("assets/near.mesh.json", near_mesh);
+      same.project.put("lod.scene",
+        "scene 1 Same\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
+        "entity sun\n Transform3D\n Light3D intensity=1\n"
+        "entity hero\n Transform3D\n MeshRenderer3D mesh=assets/near.mesh.json\n"
+        " Lod3D dist_1=3 mesh_1=assets/near.mesh.json\n");
+      CHECK(same.scenes.load("lod.scene", same.error));
+      Frame frame;
+      CHECK(frame.capture(same.scene) == plain);
+      auto *lod = same.world.get<sdk::Lod3D>(same.world.find("hero"));
+      lod->dist_1 = 40;
+      CHECK(frame.capture(same.scene) == plain);
+    }
+    // A level that does name another mesh is a second instance and spends a second draw.
+    {
+      Runtime small(single);
+      small.project.put("assets/near.mesh.json", near_mesh);
+      small.project.put("assets/far.mesh.json", far_mesh);
+      small.project.put("lod.scene",
+        "scene 1 Lod\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
+        "entity sun\n Transform3D\n Light3D intensity=1\n"
+        "entity hero\n Transform3D\n MeshRenderer3D mesh=assets/near.mesh.json\n"
+        " Lod3D dist_1=3 mesh_1=assets/far.mesh.json\n");
+      CHECK(!small.scenes.load("lod.scene", small.error));
+      CHECK(std::strstr(small.error.message, "draw budget"));
+    }
+    // A missing level mesh fails the load instead of leaving the player a hole at forty metres.
+    {
+      Runtime missing;
+      missing.project.put("assets/near.mesh.json", near_mesh);
+      missing.project.put("lod.scene",
+        "scene 1 Missing\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
+        "entity sun\n Transform3D\n Light3D intensity=1\n"
+        "entity hero\n Transform3D\n MeshRenderer3D mesh=assets/near.mesh.json\n"
+        " Lod3D mesh_1=assets/nope.mesh.json\n");
+      CHECK(!missing.scenes.load("lod.scene", missing.error));
+    }
+  }
+
+  // A validator has to refuse an authored value the scene cannot swap between, and the scene
+  // has to refuse a component with no mesh to be a level of.
+  void lod3d_rejects_authored_values_it_cannot_swap_between() {
+    Runtime runtime;
+    runtime.project.put("assets/far.mesh.json",
+      "{\"version\":1,\"vertices\":[[-1,-1,1,0,0,1,0,1],[1,-1,1,0,0,1,1,1],"
+      "[1,1,1,0,0,1,1,0],[-1,1,1,0,0,1,0,0]],\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}");
+    const std::string base = "scene 1 BadLod\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
+      "entity sun\n Transform3D\n Light3D intensity=1\n"
+      "entity hero\n Transform3D\n MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n";
+    struct Case { const char *tail; const char *reason; };
+    const Case cases[]{
+      {" Lod3D\n", "at least one of mesh_1 or mesh_2"},
+      {" Lod3D mesh_1=assets/far.mesh.json dist_1=-1\n", "non-negative distances"},
+      {" Lod3D mesh_1=/absolute.mesh.json\n", "project-relative"},
+      {" Lod3D mesh_1=assets/far.mesh.json dist_1=40 dist_2=10 mesh_2=assets/near.mesh.json\n", "not be closer"},
+      {" Lod3D mesh_1=assets/far.mesh.json\n", ""},
+    };
+    for(size_t index = 0; index < sizeof(cases) / sizeof(*cases); ++index) {
+      const std::string name = "bad-lod-" + std::to_string(index) + ".scene";
+      runtime.project.put(name.c_str(), base + cases[index].tail);
+      // The last row is the minimum useful authoring: one level, both distances defaulted.
+      if(index + 1 == sizeof(cases) / sizeof(*cases)) { CHECK(runtime.scenes.load(name.c_str(), runtime.error)); continue; }
+      CHECK(!runtime.scenes.load(name.c_str(), runtime.error));
+      CHECK(std::strstr(runtime.error.message, cases[index].reason));
+    }
+    // Lod3D on an entity with no mesh has nothing whose levels could swap.
+    runtime.project.put("orphan_lod.scene",
+      "scene 1 Orphan\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
+      "entity marker\n Transform3D\n Lod3D mesh_1=assets/far.mesh.json\n");
+    CHECK(!runtime.scenes.load("orphan_lod.scene", runtime.error));
+    CHECK(std::strstr(runtime.error.message, "requires a MeshRenderer3D"));
+    sdk::Lod3D lod;
+    CHECK(sdk::validate_lod3d(lod));
+    std::memcpy(lod.mesh_1, "a.mesh.json", 12);
+    CHECK(!sdk::validate_lod3d(lod));
+    // dist_2 only has to sit beyond dist_1 when it selects a mesh of its own.
+    lod.dist_2 = 1;
+    CHECK(!sdk::validate_lod3d(lod));
+    std::memcpy(lod.mesh_2, "b.mesh.json", 12);
+    CHECK(sdk::validate_lod3d(lod));
+    lod.dist_2 = 60;
+    CHECK(!sdk::validate_lod3d(lod));
+  }
+
+
 int main() {
   saved_mesh_options_reach_rendering_preview_and_picking();
   mesh_tint_texture_and_vertex_colours_switch_live_without_allocating();
@@ -1843,4 +2084,7 @@ int main() {
   zone_pass_declines_a_sealed_room_and_restores_it();
   point_light_slots_take_more_than_four_and_choose_the_strongest();
   scenes_without_zones_are_unchanged_by_the_pass();
+  lod3d_levels_are_prepared_at_load_and_swap_without_reading_or_allocating();
+  lod3d_levels_share_the_scene_draw_budget();
+  lod3d_rejects_authored_values_it_cannot_swap_between();
 }

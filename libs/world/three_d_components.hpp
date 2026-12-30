@@ -245,6 +245,34 @@ namespace sdk {
   /** @var Portal3D::open
       @brief Reachable in both directions. */
 
+  /// @brief Distance-swapped meshes for one MeshRenderer3D, so distant geometry costs less.
+  /// A level authored at one level of detail draws a 200-triangle barrel at forty metres and
+  /// at four metres. This component names the cheaper meshes and how far away they start, on
+  /// the same entity as the MeshRenderer3D whose `mesh` is the nearest (finest) version. All
+  /// the meshes are loaded when the scene loads, so switching is a handle swap: no file is
+  /// read, nothing is allocated and no instance is rebuilt while the game runs. The distance
+  /// is from the frame's camera to the entity, so it works outdoors as well as indoors, and
+  /// independently of Zone3D.
+  struct Lod3D {
+    /// @brief Distance in metres past which mesh_1 is drawn instead of MeshRenderer3D::mesh.
+    float dist_1 = 20;
+    /// @brief Distance in metres past which mesh_2 is drawn instead of mesh_1.
+    float dist_2 = 60;
+    /// @brief Project-relative mesh used from dist_1 to dist_2; empty keeps the nearest mesh.
+    char mesh_1[path_field_size] = {};
+    /// @brief Project-relative mesh used beyond dist_2; empty keeps mesh_1.
+    char mesh_2[path_field_size] = {};
+  };
+  /** @var Lod3D::dist_1
+      @brief Distance in metres past which mesh_1 replaces MeshRenderer3D::mesh; positive. */
+  /** @var Lod3D::dist_2
+      @brief Distance in metres past which mesh_2 replaces mesh_1; greater than dist_1. */
+  /** @var Lod3D::mesh_1
+      @brief Mesh drawn from dist_1 to dist_2; empty means the nearest mesh is kept. */
+  /** @var Lod3D::mesh_2
+      @brief Mesh drawn beyond dist_2; empty means mesh_1 is kept. */
+
+
   /// @brief Puts this entity in one specific Zone3D rather than in the zone it stands in.
   /// Use it for geometry that straddles a wall, or for an actor that keeps the room it
   /// came from lit as it walks through a doorway. Omitted, a drawn entity belongs to the
@@ -317,6 +345,11 @@ namespace sdk {
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.
   const char *validate_portal3d(const Portal3D &value) noexcept;
+  /// @brief Check a Lod3D for values the scene cannot swap between.
+  /// Two thresholds that are not ordered would make the farther mesh the nearer one.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_lod3d(const Lod3D &value) noexcept;
   /// @brief Half-extents of a Zone3D box placed at a world pose, scaled like the pose.
   /// A zone's box is axis-aligned, so its rotation does not turn the box; only position
   /// and scale move and size it.

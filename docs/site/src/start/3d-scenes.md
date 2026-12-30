@@ -83,7 +83,7 @@ void create_3d() {
 }
 ```
 
-`max_draws` counts every mesh primitive, rope segment and billboard the scene submits. A mesh with four materials is four draws. When a scene goes over a budget it fails to load with a message naming the budget. A rope's worth of draws is the least obvious of these: `Rope3D` submits one instance per segment, so a rope at the default 16 segments costs 16 draws and about **130 microseconds** of rendering per segment at 1 GHz - more than a whole culled mesh draw is worth ([3D performance and pitfalls](3d-performance.md#rope-segments)).
+`max_draws` counts every mesh primitive, rope segment and billboard the scene submits. A mesh with four materials is four draws, and a `Lod3D` with two named levels is three draws for one entity - the extra instances exist so a distance swap costs nothing while the game runs. When a scene goes over a budget it fails to load with a message naming the budget. A rope's worth of draws is the least obvious of these: `Rope3D` submits one instance per segment, so a rope at the default 16 segments costs 16 draws and about **130 microseconds** of rendering per segment at 1 GHz - more than a whole culled mesh draw is worth ([3D performance and pitfalls](3d-performance.md#rope-segments)).
 
 ## Coordinates and units
 
@@ -195,6 +195,20 @@ The decision each frame is: seed the room the camera stands in plus every `alway
 
 [[sdk::Scene3D::zone_visible]] reports the decision for one zone, which is how an optional component living on the same entity - a sound, an enemy's wake-up, a physics sleep - asks the same question the renderer asked. `stats().visible_zones` and `stats().zone_count` count them for a debug HUD.
 
+### Lod3D
+
+Distance is the other half of the same problem: a barrel that is four metres away and a barrel that is forty metres away do not need the same mesh. `Lod3D` sits on the entity that already has a `MeshRenderer3D` and names what to draw once the camera is further away than each threshold.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `dist_1` | 20 | Distance in metres past which `mesh_1` is drawn instead of `MeshRenderer3D::mesh`. |
+| `dist_2` | 60 | Distance in metres past which `mesh_2` is drawn instead of `mesh_1`. |
+| `mesh_1`, `mesh_2` | empty | Project-relative `.mesh.json` for that distance. Empty keeps the previous level's mesh; naming a mesh the level below already draws is ignored. |
+
+Every mesh in the set is loaded, uploaded and given its own instance when the scene loads, so a swap during play is a choice of which prepared instance to submit: no file is read, nothing is allocated, and no instance is rebuilt. That is also what they cost - a `Lod3D` with two named levels spends three of the scene's `max_draws` and holds three meshes in the resource budget, whether or not the player ever gets far enough away to see the cheaper ones.
+
+Distance is measured from the frame's camera to the entity, so the component works outdoors and independently of `Zone3D`; a zone that declines a room declines its contents at every distance, and a room that is submitted still picks its level. Each entity picks its own level, and the mesh each level draws has its own material, so a cheaper mesh may carry a cheaper material - unless `MeshRenderer3D::material` overrides all of them, as it overrides the nearest mesh. [[sdk::Scene3D::pick]] tests the mesh that is actually drawn, so a distant entity can be hit only where its cheaper level has geometry.
+
 ## Changing components while the game runs
 
 Game code can write 3D components in `game.world` at any time. The scene reads them again on every update and render: the scalar fields of `MeshRenderer3D` are copied on each update, then sent to the renderer on each frame. Fields that need files read or resources prepared do not change live.
@@ -207,7 +221,7 @@ Game code can write 3D components in `game.world` at any time. The scene reads t
 | `Sprite3D`: size, pivot, facing, tint, opacity, flip, filter, clip and visibility; `Ui3D`: size, facing, opacity and visibility | `Collider3D` shape and size, `Rope3D` segment count, switching `enabled` on a `RigidBody3D` or `Rope3D` |
 | `Rope3D`: `visible`, `cast_shadows`, `double_sided`, `lighting` and its `r`, `g`, `b` tint - a rope styles itself, so a `MeshRenderer3D` on the same entity does not style it | |
 | `RigidBody3D` material values, `Velocity3D`, `Joint3D` settings, `BuoyancyZone3D` | Enabling a `Joint3D` that was disabled when the scene loaded; destroying an entity that has a physics body, joint or rope |
-| `Zone3D` half-extents and `always_visible`, `Portal3D` `zone_a`/`zone_b`/`width`/`height`/`open`, `ZoneMember3D` `zone`, and the `Transform3D` of any of them | Adding `Zone3D` to a scene that had none, or giving a scene more than 64 of them |
+| `Zone3D` half-extents and `always_visible`, `Portal3D` `zone_a`/`zone_b`/`width`/`height`/`open`, `ZoneMember3D` `zone`, `Lod3D` `dist_1`/`dist_2`, and the `Transform3D` of any of them | `Lod3D` `mesh_1`/`mesh_2`; adding `Zone3D` to a scene that had none, or giving a scene more than 64 of them |
 
 A change from the right-hand column, or a value the renderer cannot use, makes the frame fail with an error naming the problem, and `render_or_report` prints it on screen. Undo the change, or save and restore the world as shown in [Changing materials at runtime](3d-materials.md#swapping-the-mesh-or-material-file), which prepares the new paths.
 

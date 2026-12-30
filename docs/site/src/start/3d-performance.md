@@ -148,6 +148,19 @@ the numbers below are what the feature is worth and what it costs, measured on M
   most of the same saving for free. The portal pass earns its keep on geometry that is inside the
   frustum but behind something else.
 
+### Distance levels
+
+The other way to draw less is to draw less *mesh*: `Lod3D` swaps an entity for a cheaper mesh past
+a distance ([Lod3D](3d-scenes.md#lod3d)). Deciding costs nothing measurable - one comparison of
+squared distance per entity per frame - and it never reads a file or allocates during play, because
+every level is loaded, uploaded and instantiated at scene load. That prepare cost is the number to
+budget for: a component with two named levels spends **three draws** from `max_draws` and holds three
+meshes in the resource budget, whether or not the player ever gets far enough away to see the cheaper
+ones. The saving is the same arithmetic as the per-draw records above, proportional to the triangles
+the cheaper level does not have, and it is worth least on geometry that already covers few pixels.
+Not priced on device as a swap: the records above are the basis for sizing it, and a measured swap
+row belongs here once one is run.
+
 ## Sprites and world UI
 
 Billboards are priced now (`tools/three-d-checks/miyoo-billboards.json`), and they change how the
@@ -207,6 +220,8 @@ shape (`segments=16` over 2 metres, `radius` 0.04), `tools/three-d-checks/miyoo-
   not included in these figures either, so real cost is higher.
 - Segments count against `max_draws` and consume instance slots, so four default ropes already
   exceed `Config3D`'s default `max_instances` of 64 - see [Setting up](3d-scenes.md#setting-up).
+  `Lod3D` consumes instance slots the same way, one per level, whether or not the player ever sees
+  the far levels.
 - **A rope styles itself.** `Rope3D` carries its own `lighting`, `double_sided`, `cast_shadows`,
   `visible` and `r`/`g`/`b` tint, exactly as `Sprite3D` carries its own look. A `MeshRenderer3D` on
   the same entity does not style the rope, so the two cheapest visual levers - back-face culling
