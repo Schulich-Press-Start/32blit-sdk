@@ -32,6 +32,10 @@ BLIT3D_VARIANT_BEGIN
     // with: 14.9 us a frame at four zones against 29.7 us at sixty-four, so about 0.25 us
     // per extra zone (tools/three-d-checks/miyoo-portals.json).
     constexpr uint16_t max_visibility_zones = 64;
+    // Slot value meaning "this object belongs to no zone", which is also the index of the
+    // unzoned slice in the bucket tables.
+    constexpr uint16_t no_zone = max_visibility_zones;
+    constexpr uint16_t no_link = UINT16_MAX;
     struct GpuMesh {
       Renderer3D *renderer = nullptr;
       Mesh3D handle{};
@@ -135,6 +139,13 @@ BLIT3D_VARIANT_BEGIN
       uint32_t membership_document = scene_end;
       uint32_t portal_a_object = scene_end, portal_b_object = scene_end;
       uint32_t membership_object = scene_end;
+      // Dense zone index for a Zone3D entity, and the zone whose draw bucket this object's
+      // submissions sit in (its own, its ZoneMember3D target, or its placement zone found at
+      // load). no_zone means always submitted.
+      uint16_t zone_slot = no_zone, visibility_slot = no_zone;
+      // World-space AABB of a Zone3D box, computed once per prepare from the object's world
+      // pose so the per-frame pass only reads it.
+      float zone_low[3] = {0, 0, 0}, zone_high[3] = {0, 0, 0};
       // Mirrors ZoneMember3D::zone so a live change is detectable without comparing
       // resolved object indices (an invalid zone and an unresolved one both store
       // scene_end). Portal3D needs no mirror: object.portal holds its handles.
@@ -163,6 +174,19 @@ BLIT3D_VARIANT_BEGIN
       // Object3D::options_version last applied to the instance.
       uint32_t options_version = 0;
     };
+    // A contiguous run of one container belonging to one zone, so the pass submits a range
+    // instead of searching: slices[zone] for zone < zone_count, slices[zone_count] for the
+    // unzoned run. Offsets stay valid across frames because bucketing only reorders.
+    struct ZoneSlice {
+      uint32_t offset = 0, count = 0;
+    };
+    // One direction of one Portal3D, walked as a linked list per zone so a frame only
+    // visits the doors that actually touch a room it has reached.
+    struct ZoneLink {
+      uint16_t zone = 0, other = 0;
+      uint32_t portal = 0;
+      uint16_t next = no_link;
+    };
     struct RopeDraw3D {
       size_t object = 0;
       uint16_t segment = 0;
@@ -170,6 +194,11 @@ BLIT3D_VARIANT_BEGIN
       // Rope3D carries its own appearance, so one version covers tint, shadow flag and
       // options for every segment of the rope.
       uint32_t options_version = 0;
+    };
+    // A point light's world value plus the object that carries it, for the four-slot choice.
+    struct LampValue {
+      Light3DValue value{};
+      uint16_t object = 0;
     };
     struct Prepared3D {
       Renderer3D *renderer = nullptr;
@@ -190,6 +219,23 @@ BLIT3D_VARIANT_BEGIN
       std::vector<size_t> hierarchy, hierarchy_path;
       std::vector<uint8_t> hierarchy_marks;
       std::vector<PhysicsBuoyancyZone3D> zones;
+      // Zone graph: zone_slot -> object index, the per-zone draw buckets, and the portal
+      // adjacency the BFS walks. Reserved once with the scene; the pass allocates nothing.
+      uint16_t zone_count = 0;
+      uint16_t zone_object[max_visibility_zones] = {};
+      uint16_t link_head[max_visibility_zones] = {};
+      std::vector<ZoneLink> links;
+      std::vector<ZoneSlice> draw_slices, rope_slices, billboard_slices;
+      // The enabled point lights of one frame: the object index plus the world-space value
+      // already converted and validated, collected before the camera is known and winnowed to
+      // four afterwards. Reserved with the scene, so collecting allocates nothing.
+      std::vector<LampValue> lamps;
+      // Set when a live edit moved a door's endpoints or re-pinned a member, both of which
+      // change the graph or the buckets rather than needing a reload.
+      bool zone_links_dirty = true, zone_buckets_dirty = true;
+      // What the last frame's pass decided; zone_visible() and the draw loops read it. All
+      // ones before a pass has run, which is also the state of a scene with no zones.
+      uint64_t visible_zones = ~0ull;
       bool hierarchy_dirty = true, transforms_dirty = true;
       uint64_t structure_version = 0;
       std::vector<Instance3D> selected;
@@ -364,6 +410,9 @@ BLIT3D_VARIANT_BEGIN
     // memcmp could report a change from uninitialised padding alone.
     bool same_entity(const Entity &a, const Entity &b) noexcept {
       return a.index()==b.index() && a.generation()==b.generation();
+    }
+    bool same_zone3d(const Zone3D &a, const Zone3D &b) noexcept {
+      return a.half_x == b.half_x && a.half_y == b.half_y && a.half_z == b.half_z && a.always_visible == b.always_visible;
     }
     bool same_portal(const Portal3D &a, const Portal3D &b) noexcept {
       return same_entity(a.zone_a,b.zone_a) && same_entity(a.zone_b,b.zone_b) &&
@@ -946,6 +995,11 @@ BLIT3D_VARIANT_BEGIN
         if(transform && !same_transform(*transform,object.transform)) {
           if(const char *reason=validate_transform3d(*transform)) return invalid(reason,Error3D::InvalidTransform);
           object.transform=*transform;state.transforms_dirty=true;
+          // A moved room moves its box, so the rooms' boxes and the props inside them are
+          // recomputed. A prop that merely walks between rooms keeps its bucket: an author
+          // who wants it to travel with a room pins it with ZoneMember3D, because placement
+          // is measured once at load and re-measured only when the graph or a box changes.
+          if(object.has_visibility_zone) state.zone_buckets_dirty=true;
         }
         if(parent && (parent->parent.index()!=object.parent_entity.index() || parent->parent.generation()!=object.parent_entity.generation() ||
                       (parent->parent && !world.alive(parent->parent)))) {
@@ -1015,7 +1069,11 @@ BLIT3D_VARIANT_BEGIN
         if(!reason && visibility_zone) reason=validate_zone3d(*visibility_zone);
         if(!reason && portal) reason=validate_portal3d(*portal);
         if(reason) return invalid(reason,Error3D::InvalidTransform);
-        if(visibility_zone) object.visibility_zone=*visibility_zone;
+        if(visibility_zone && !same_zone3d(*visibility_zone,object.visibility_zone)) {
+          object.visibility_zone=*visibility_zone;
+          // Resizing a room changes which props it contains, so placement buckets refresh.
+          state.zone_buckets_dirty=true;
+        }
         // A zone entity can be destroyed without the door that points at it changing, so
         // liveness is re-checked every poll the way Parent3D's is.
         if(portal && (!same_portal(*portal,object.portal) || (portal->zone_a && !world.alive(portal->zone_a)) ||
@@ -1023,6 +1081,9 @@ BLIT3D_VARIANT_BEGIN
           const auto first=locate(portal->zone_a),second=locate(portal->zone_b);
           if((portal->zone_a && first==scene_end) || (portal->zone_b && second==scene_end))
             return invalid("Portal3D needs live prepared Zone3D targets",Error3D::InvalidTransform);
+          // Re-aiming a door changes the graph itself, so the adjacency list is rebuilt on the
+          // next frame rather than needing a reload.
+          if(object.portal_a_object!=first || object.portal_b_object!=second) state.zone_links_dirty=true;
           object.portal_a_object=first;object.portal_b_object=second;
           object.portal=*portal;
         }
@@ -1031,6 +1092,9 @@ BLIT3D_VARIANT_BEGIN
           const auto target=locate(membership->zone);
           if(membership->zone && (target==scene_end || !state.objects[target].has_visibility_zone))
             return invalid("ZoneMember3D needs a live prepared Zone3D target",Error3D::InvalidTransform);
+          // A prop pinned to another room moves between draw buckets, which is a re-bucket,
+          // not a reload.
+          if(object.membership_object!=target) state.zone_buckets_dirty=true;
           object.membership_object=target;object.membership_entity=membership->zone;
           object.membership=*membership;
         }
@@ -1121,6 +1185,8 @@ BLIT3D_VARIANT_BEGIN
     };
     bool frame_values(Prepared3D &state, const Camera3DValue *navigation_camera, FrameValues &frame, Error3D &frame_error) {
       if(!render_values(state, frame_error)) return false;
+
+      state.lamps.clear();
       bool have_camera = false, have_directional = false;
       frame.directional.direction = {0, -1, 0};
       frame.directional.intensity = 0;
@@ -1144,14 +1210,307 @@ BLIT3D_VARIANT_BEGIN
             if(have_directional) { frame_error = Error3D::InvalidLight; return false; }
             frame.directional = value; have_directional = true;
           } else {
-            if(frame.point_count == 4) { frame_error = Error3D::InvalidLight; return false; }
-            frame.points[frame.point_count++] = value;
+            // Point lights are converted and validated here, exactly as before, but only
+            // collected: the renderer has four forward slots, so which four of them reach it
+            // is decided once the camera and the zone pass are known (select_frame_lights()).
+            // A level may therefore author more than four.
+            state.lamps.push_back({value, static_cast<uint16_t>(&object - state.objects.data())});
           }
         }
       }
       if(navigation_camera) frame.camera = *navigation_camera;
       else if(!have_camera) { frame_error = Error3D::InvalidCamera; return false; }
+      // The four slots are filled after the camera is known, because a lamp behind a wall the
+      // pass declined must not spend a slot on geometry nobody can see.
+      if(state.zone_count) apply_zone_pass(state, frame.camera);
+      frame.point_count = 0;
+      if(!state.lamps.empty()) select_frame_lights(state, frame.camera, state.lamps, frame.points, frame.point_count);
       return true;
+    }
+    // The world box of a Zone3D: authored half-extents taken through the entity's world pose.
+    // An unrotated pose gives exactly to_zone3d_bounds(); a rotated or parented pose gives the
+    // axis-aligned box around the rotated extents, which is still conservative because the
+    // frustum test only ever declines a box wholly outside the view volume. validate_zone3d
+    // ran on prepare and the poll re-runs it on every live edit, so the extents are finite
+    // and positive here. Called when the pose or the component changes, never per frame.
+    static void zone_bounds(const Object3D &object, const Affine3D &pose, float *low, float *high) noexcept {
+      const Vec3D extent{object.visibility_zone.half_x, object.visibility_zone.half_y, object.visibility_zone.half_z};
+      const float ex = std::fabs(affine3d_vector(pose, {extent.x, 0, 0}).x) +
+                       std::fabs(affine3d_vector(pose, {0, extent.y, 0}).x) +
+                       std::fabs(affine3d_vector(pose, {0, 0, extent.z}).x);
+      const float ey = std::fabs(affine3d_vector(pose, {extent.x, 0, 0}).y) +
+                       std::fabs(affine3d_vector(pose, {0, extent.y, 0}).y) +
+                       std::fabs(affine3d_vector(pose, {0, 0, extent.z}).y);
+      const float ez = std::fabs(affine3d_vector(pose, {extent.x, 0, 0}).z) +
+                       std::fabs(affine3d_vector(pose, {0, extent.y, 0}).z) +
+                       std::fabs(affine3d_vector(pose, {0, 0, extent.z}).z);
+      const Vec3D centre{pose.m[3], pose.m[7], pose.m[11]};
+      low[0] = centre.x - ex; high[0] = centre.x + ex;
+      low[1] = centre.y - ey; high[1] = centre.y + ey;
+      low[2] = centre.z - ez; high[2] = centre.z + ez;
+    }
+    // Assign a dense slot to every prepared Zone3D and rebuild the portal adjacency the BFS
+    // walks: two entries per Portal3D, in storage reserved when the scene was prepared, so
+    // rebuilding allocates nothing. Called by prepare once the objects, the hierarchy and the
+    // authored links are all known, and by the pass when a live edit re-aimed a door.
+    bool prepare_zones(Prepared3D &state) noexcept {
+      build_zone_graph(state);
+      state.zone_links_dirty = false;
+      bucket_zones(state);
+      state.visible_zones = ~0ull;
+      return true;
+    }
+    // The per-frame decision: which zones to submit, cached for zone_visible() and for the
+    // point-light selection. The pass is O(zones + reached portals), allocates nothing, and
+    // costs about 0.25 us per zone on a 1 GHz Miyoo Mini Plus (docs/3DPerformance.md,
+    // tools/three-d-checks/miyoo-portals.json) - the ladder that justified writing it.
+    void apply_zone_pass(Prepared3D &state, const Camera3DValue &camera) noexcept {
+      if(state.zone_count == 0) { state.visible_zones = ~0ull; return; }
+      state.visible_zones = visible_zone_mask(state, camera);
+    }
+    bool build_zone_graph(Prepared3D &state) noexcept {
+      state.zone_count = 0;
+      std::fill(state.zone_object, state.zone_object + max_visibility_zones, uint16_t(0));
+      std::fill(state.link_head, state.link_head + max_visibility_zones, uint16_t(no_link));
+      for(auto &object:state.objects) object.zone_slot = no_zone;
+      // stage_object refuses a scene with more than max_visibility_zones Zone3D components, so
+      // this loop cannot pass the end of the table; the bound is written anyway because the
+      // arrays it fills are fixed size.
+      for(size_t index = 0; index < state.objects.size() && state.zone_count < max_visibility_zones; ++index) {
+        auto &object = state.objects[index];
+        if(!object.has_visibility_zone) continue;
+        object.zone_slot = state.zone_count;
+        state.zone_object[state.zone_count++] = uint16_t(index);
+      }
+      state.links.clear();
+      if(state.zone_count == 0) { state.zone_buckets_dirty = true; return true; }
+      // A door with only one room at its end opens onto unzoned ground: nothing to traverse,
+      // and unzoned ground is always submitted, so such a door needs no link at all.
+      for(size_t index = 0; index < state.objects.size(); ++index) {
+        const auto &object = state.objects[index];
+        if(!object.has_portal) continue;
+        if(object.portal_a_object == scene_end || object.portal_b_object == scene_end) continue;
+        const auto a = state.objects[object.portal_a_object].zone_slot;
+        const auto b = state.objects[object.portal_b_object].zone_slot;
+        if(a == no_zone || b == no_zone) continue;
+        state.links.push_back({a, b, uint32_t(index), state.link_head[a]});
+        state.link_head[a] = uint16_t(state.links.size() - 1);
+        state.links.push_back({b, a, uint32_t(index), state.link_head[b]});
+        state.link_head[b] = uint16_t(state.links.size() - 1);
+      }
+      state.zone_buckets_dirty = true;
+      return true;
+    }
+    // Sort one container into contiguous per-zone runs so submitting a zone is a range, not a
+    // search. Only positions in the vector move: no renderer handle is created, destroyed or
+    // re-configured, and a scene with no zones has exactly one run covering the container in
+    // its original order (stable_sort keeps objects that share a slot in object order, which
+    // is how they were staged) - that is why bucketing cannot change an unzoned frame.
+    template<class Container>
+    static void bucket(Prepared3D &state, Container &items, std::vector<ZoneSlice> &slices) noexcept {
+      const auto unzoned = state.zone_count;
+      slices.assign(size_t(unzoned) + 1, ZoneSlice{});
+      std::stable_sort(items.begin(), items.end(), [&state, unzoned](const auto &a, const auto &b) {
+        const auto left = state.objects[a.object].visibility_slot;
+        const auto right = state.objects[b.object].visibility_slot;
+        // Objects with no zone of their own sort as one run at the end of the range table.
+        const auto first = left == no_zone ? unzoned : left;
+        const auto second = right == no_zone ? unzoned : right;
+        if(first != second) return first < second;
+        return a.object < b.object;
+      });
+      for(size_t run = 0; run < items.size();) {
+        const auto raw = state.objects[items[run].object].visibility_slot;
+        const auto slot = raw == no_zone ? unzoned : raw;
+        size_t end = run;
+        while(end < items.size() && state.objects[items[end].object].visibility_slot == raw) ++end;
+        slices[slot] = {uint32_t(run), uint32_t(end - run)};
+        run = end;
+      }
+    }
+    // Rebuild the zone boxes, each object's bucket and the per-container ranges. Runs on
+    // prepare and after a live edit that changes the graph or the buckets - a moved or
+    // resized room, a re-aimed door, a re-pinned prop - never on an ordinary frame.
+    void bucket_zones(Prepared3D &state) noexcept {
+      for(uint16_t slot = 0; slot < state.zone_count; ++slot) {
+        auto &zone = state.objects[state.zone_object[slot]];
+        zone_bounds(zone, zone.world, zone.zone_low, zone.zone_high);
+      }
+      for(auto &object:state.objects) {
+        // Membership is an explicit pin, so it wins over placement; a room buckets its own
+        // box. Placement is measured once here, from the pose the scene simulation holds, so
+        // a prop that walks between rooms needs ZoneMember3D to travel with it - the same
+        // reason PLAN keeps ZoneMember3D for dynamic actors.
+        if(object.membership_object != scene_end)
+          object.visibility_slot = state.objects[object.membership_object].zone_slot;
+        else if(object.zone_slot != no_zone) object.visibility_slot = object.zone_slot;
+        else object.visibility_slot = placement_zone(object.world, state);
+      }
+      bucket(state, state.draws, state.draw_slices);
+      bucket(state, state.rope_draws, state.rope_slices);
+      // Pointer state is a billboard index, so it travels with the panel it captured rather
+      // than being invalidated: re-bucketing happens on a zone edit, which can land in the
+      // middle of a player holding a UI panel down.
+      const Entity captured{}, hovered{};
+      const bool holding = state.pointer_capture != scene_end, pointing = state.pointer_hover != scene_end;
+      const auto captured_entity = holding ? state.objects[state.billboards[state.pointer_capture].object].entity : captured;
+      const auto hovered_entity = pointing ? state.objects[state.billboards[state.pointer_hover].object].entity : hovered;
+      bucket(state, state.billboards, state.billboard_slices);
+      // Billboard slots are addressed by object.sprite_draw / object.ui_draw, so the new
+      // positions have to be written back after the sort.
+      const auto find=[&](Entity entity) {
+        for(size_t index = 0; index < state.billboards.size(); ++index)
+          if(state.objects[state.billboards[index].object].entity.index()==entity.index() &&
+             state.objects[state.billboards[index].object].entity.generation()==entity.generation()) return uint32_t(index);
+        return uint32_t(scene_end);
+      };
+      for(size_t index = 0; index < state.billboards.size(); ++index) {
+        auto &object = state.objects[state.billboards[index].object];
+        if(state.billboards[index].sprite) object.sprite_draw = uint32_t(index);
+        else object.ui_draw = uint32_t(index);
+      }
+      if(holding) state.pointer_capture = find(captured_entity);
+      if(pointing) state.pointer_hover = find(hovered_entity);
+      state.zone_buckets_dirty = false;
+    }
+    // Which room a static object was authored inside, by box containment only: the cheapest
+    // rule, and the one that can be checked in the editor against the zone wireframe. A prop
+    // outside every room stays always visible, so scenes with zones but no placement keep
+    // drawing exactly as they did before the component existed.
+    static uint16_t placement_zone(const Affine3D &pose, const Prepared3D &state) noexcept {
+      const Vec3D point{pose.m[3], pose.m[7], pose.m[11]};
+      for(uint16_t slot = 0; slot < state.zone_count; ++slot) {
+        const auto &zone = state.objects[state.zone_object[slot]];
+        if(point.x >= zone.zone_low[0] && point.x <= zone.zone_high[0] &&
+           point.y >= zone.zone_low[1] && point.y <= zone.zone_high[1] &&
+           point.z >= zone.zone_low[2] && point.z <= zone.zone_high[2]) return slot;
+      }
+      return no_zone;
+    }
+    // The portal flood. Zones the camera's own room reaches through open doors, with a door
+    // only usable when the camera's view volume actually intersects it - the same arithmetic
+    // the priced pass used (tools/three-d-checks/miyoo-portals.json), including the point
+    // that the result must stay conservative: an object the renderer would have drawn is
+    // never dropped by an untested shortcut.
+    uint64_t visible_zone_mask(Prepared3D &state, const Camera3DValue &camera) noexcept {
+      if(state.zone_links_dirty) { build_zone_graph(state); state.zone_links_dirty = false; }
+      if(state.zone_buckets_dirty) bucket_zones(state);
+      const Frustum3D frustum(camera);
+      // No camera basis means no evidence: draw everything and let set_camera report it.
+      if(!frustum.valid()) return ~0ull;
+      const Vec3D eye{camera.position.x, camera.position.y, camera.position.z};
+      uint64_t mask = 0;
+      unsigned queue[max_visibility_zones];
+      unsigned head = 0, tail = 0;
+      const auto seed=[&](uint16_t slot) {
+        if(mask & (1ull << slot)) return;
+        mask |= 1ull << slot;
+        queue[tail++] = slot;
+      };
+      // An outdoor region marked always_visible is a seed whatever the camera reaches.
+      for(uint16_t slot = 0; slot < state.zone_count; ++slot)
+        if(state.objects[state.zone_object[slot]].visibility_zone.always_visible) seed(slot);
+      // A scene that draws anything with no zone of its own has an area between its rooms that
+      // the player can stand in, and no room owns the sightlines from it. Declining a room
+      // would then remove geometry the camera can already see past, so such a scene only ever
+      // gets the frustum's own answer: zones in view are kept, zones out of view are not.
+      const bool open_ground = state.draw_slices[state.zone_count].count ||
+                               state.rope_slices[state.zone_count].count ||
+                               state.billboard_slices[state.zone_count].count;
+      bool inside = false;
+      for(uint16_t slot = 0; slot < state.zone_count; ++slot) {
+        const auto &zone = state.objects[state.zone_object[slot]];
+        if(eye.x < zone.zone_low[0] || eye.x > zone.zone_high[0] ||
+           eye.y < zone.zone_low[1] || eye.y > zone.zone_high[1] ||
+           eye.z < zone.zone_low[2] || eye.z > zone.zone_high[2]) continue;
+        inside = true;
+        seed(slot);
+      }
+      if(open_ground || !inside) {
+        for(uint16_t slot = 0; slot < state.zone_count; ++slot) {
+          const auto &zone = state.objects[state.zone_object[slot]];
+          if(frustum.intersects_box({zone.zone_low[0], zone.zone_low[1], zone.zone_low[2]},
+                                    {zone.zone_high[0], zone.zone_high[1], zone.zone_high[2]})) mask |= 1ull << slot;
+        }
+        return mask;
+      }
+      while(head < tail) {
+        const auto slot = queue[head++];
+        for(auto link = state.link_head[slot]; link != no_link; link = state.links[link].next) {
+          const auto &edge = state.links[link];
+          if(mask & (1ull << edge.other)) continue;
+          const auto &portal = state.objects[edge.portal];
+          if(!portal.portal.open) continue;
+          const auto &room = state.objects[state.zone_object[edge.other]];
+          if(!frustum.intersects_box({room.zone_low[0], room.zone_low[1], room.zone_low[2]},
+                                     {room.zone_high[0], room.zone_high[1], room.zone_high[2]})) continue;
+          const auto &door = portal.render_world;
+          const float half_width = portal.portal.width * .5f, half_height = portal.portal.height * .5f;
+          const float ex = std::fabs(affine3d_vector(door, {half_width, 0, 0}).x) +
+                           std::fabs(affine3d_vector(door, {0, half_height, 0}).x) +
+                           std::fabs(affine3d_vector(door, {0, 0, 1}).x);
+          const float ey = std::fabs(affine3d_vector(door, {half_width, 0, 0}).y) +
+                           std::fabs(affine3d_vector(door, {0, half_height, 0}).y) +
+                           std::fabs(affine3d_vector(door, {0, 0, 1}).y);
+          const float ez = std::fabs(affine3d_vector(door, {half_width, 0, 0}).z) +
+                           std::fabs(affine3d_vector(door, {0, half_height, 0}).z) +
+                           std::fabs(affine3d_vector(door, {0, 0, 1}).z);
+          const Vec3D centre{door.m[3], door.m[7], door.m[11]};
+          if(!frustum.intersects_box({centre.x - ex, centre.y - ey, centre.z - ez},
+                                     {centre.x + ex, centre.y + ey, centre.z + ez})) continue;
+          mask |= 1ull << edge.other;
+          queue[tail++] = edge.other;
+        }
+      }
+      return mask;
+    }
+    static bool submitted(const Prepared3D &state, size_t object) noexcept {
+      const auto slot = state.objects[object].visibility_slot;
+      return slot == no_zone || (state.visible_zones & (1ull << slot));
+    }
+    // The renderer has four forward point-light slots, and a level can author dozens of
+    // lamps. The four that reach it are chosen per frame: a light only counts when its zone
+    // was submitted this frame and the view volume can reach its area of influence, and the
+    // ranking is the renderer's own quadratic falloff evaluated at the closest point of that
+    // area to the eye - intensity / (1 + d^2 / range^2), the arithmetic RenderModes'
+    // calculateLambert applies, so range matters as much as raw intensity. A lamp the
+    // renderer would fade to nothing anyway scores zero and never displaces one it would
+    // show. Values arrive already converted, so an unusable light is still an error rather
+    // than a lamp that quietly stops existing.
+    void select_frame_lights(const Prepared3D &state, const Camera3DValue &camera,
+                             const std::vector<LampValue> &lamps, Light3DValue *points, size_t &count) const noexcept {
+      const Frustum3D frustum(camera);
+      struct Candidate { float score; size_t lamp; };
+      Candidate best[4] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}};
+      size_t kept = 0;
+      for(size_t entry = 0; entry < lamps.size(); ++entry) {
+        const auto &lamp = lamps[entry];
+        const auto &object = state.objects[lamp.object];
+        if(!object.alive || !submitted(state, lamp.object)) continue;
+        const auto &value = lamp.value;
+        if(value.intensity <= 0) continue;
+        const float radius = value.range;
+        const float dx = value.position.x - camera.position.x, dy = value.position.y - camera.position.y,
+                    dz = value.position.z - camera.position.z;
+        // The light's influence is a sphere of radius range; its box against the view volume
+        // answers "could this lamp touch anything on screen at all". A sphere wholly behind
+        // the near plane cannot, which is exactly what this test rejects.
+        if(!frustum.intersects_box({value.position.x - radius, value.position.y - radius, value.position.z - radius},
+                                   {value.position.x + radius, value.position.y + radius, value.position.z + radius}))
+          continue;
+        const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        const float nearest = std::max(distance - radius, 0.0f);
+        const float score = value.intensity / (1.0f + (nearest * nearest) / (radius * radius));
+        if(score <= 0) continue;
+        if(kept == 4 && score <= best[3].score) continue;
+        // best stays sorted strongest first, so the fourth place is the one that goes.
+        size_t place = kept < 4 ? kept : 3;
+        while(place > 0 && best[place - 1].score < score) { best[place] = best[place - 1]; --place; }
+        best[place] = {score, entry};
+        if(kept < 4) ++kept;
+      }
+      count = kept;
+      for(size_t slot = 0; slot < kept; ++slot) points[slot] = lamps[best[slot].lamp].value;
     }
     // Copies the centre of a guard-band render frame to a screen-sized surface.
     static void crop(const blit::Surface &frame, blit::Surface &screen) noexcept {
@@ -1204,7 +1563,7 @@ BLIT3D_VARIANT_BEGIN
       state->hierarchy.reserve(config().max_objects);state->hierarchy_path.reserve(config().max_objects);
       state->hierarchy_marks.reserve(config().max_objects);state->zones.reserve(8);
       state->billboards.reserve(config().max_draws);state->selected_billboards.reserve(config().max_draws);
-      uint32_t cameras = 0, directionals = 0, points = 0, visibility_zones = 0;
+      uint32_t cameras = 0, directionals = 0, visibility_zones = 0, portals = 0;
       Error3D resource_error = Error3D::None;
       // A snapshot from another asset generation could hold assets a reload has since replaced.
       const auto *previous = static_cast<const CpuResources *>(retained.get());
@@ -1226,16 +1585,14 @@ BLIT3D_VARIANT_BEGIN
           object.has_parent || object.has_rigid_body || object.has_collider || object.has_velocity || object.has_joint || object.has_rope || object.has_zone || object.has_sprite || object.has_ui ||
           object.has_visibility_zone || object.has_portal || object.has_membership;
         if(!source.prefab && relevant) {
-          if(object.has_visibility_zone && ++visibility_zones > max_visibility_zones)
-            return fail_scene(error, source_doc, &source, "at most 64 Zone3D components are supported");
+        if(object.has_visibility_zone && ++visibility_zones > max_visibility_zones)
+          return fail_scene(error, source_doc, &source, "at most 64 Zone3D components are supported");
+        if(object.has_portal) ++portals;
           if(object.has_camera && object.camera.active && ++cameras > 1)
             return fail_scene(error, source_doc, &source, "at most one active Camera3D is supported");
-          if(object.has_light && object.light.enabled) {
-            if(object.light.kind == LightKind3D::Directional && ++directionals > 1)
-              return fail_scene(error, source_doc, &source, "at most one enabled directional Light3D is supported");
-            if(object.light.kind == LightKind3D::Point && ++points > 4)
-              return fail_scene(error, source_doc, &source, "at most four enabled point Light3D components are supported");
-          }
+          if(object.has_light && object.light.enabled && object.light.kind == LightKind3D::Directional &&
+             ++directionals > 1)
+            return fail_scene(error, source_doc, &source, "at most one enabled directional Light3D is supported");
           state->objects.push_back(object);
           state->document_objects[index]=static_cast<uint32_t>(state->objects.size()-1);
         }
@@ -1364,6 +1721,12 @@ BLIT3D_VARIANT_BEGIN
       }
       state->hierarchy_marks.resize(state->objects.size(),0);
       if(!hierarchy_values(*state)) return fail_scene(error,doc,nullptr,"Parent3D hierarchy has a cycle or unrepresentable affine transform");
+      // The zone graph and its draw buckets are built here, once, so the first frame does not
+      // allocate. links holds two entries per Portal3D and nothing else can grow it at run
+      // time: adding or removing a component needs a reload.
+      state->links.reserve(size_t(portals) * 2);
+      state->lamps.reserve(state->objects.size());
+      impl_->prepare_zones(*state);
       if(!prepare_physics(*state,doc,config(),error)) return false;
       for(const auto &object:state->objects) {
         Camera3DValue camera;Light3DValue light;
@@ -1486,6 +1849,19 @@ BLIT3D_VARIANT_BEGIN
     for(const auto &object:impl_->active->objects)
       if(object.entity.index()==entity.index() && object.entity.generation()==entity.generation() && object.alive) return object.body_handle;
     return {};
+  }
+  bool Scene3D::zone_visible(Entity zone) const noexcept {
+    auto *state=impl_->active.get();
+    if(!state || !zone || state->zone_count==0) return true;
+    if(state->runtime && !state->runtime->world().alive(zone)) return true;
+    for(uint16_t slot=0;slot<state->zone_count;++slot) {
+      const auto &object=state->objects[state->zone_object[slot]];
+      if(object.entity.index()==zone.index() && object.entity.generation()==zone.generation())
+        return (state->visible_zones & (1ull<<slot)) != 0;
+    }
+    // Not a zone entity: nothing to decline, so a caller asking about it gets the answer
+    // that keeps its own behaviour unchanged.
+    return true;
   }
   bool Scene3D::billboard_corners(uint32_t document_index,SceneBillboardKind3D kind,const Camera3DValue &camera,Vec3D *output) const noexcept {
     auto *state=impl_->staged?impl_->staged.get():impl_->active.get();Error3D error;
@@ -1672,6 +2048,13 @@ BLIT3D_VARIANT_BEGIN
     if(!impl_->frame_values(state, navigation_camera, frame, error)) return false;
     if(crop) frame.camera = guard_band_camera3d(frame.camera, Renderer3D::screen_width(), Renderer3D::screen_height(),
                                                 Renderer3D::render_width(), Renderer3D::render_height());
+    // A guard-band render widens the camera after the pass ran, so both decisions are taken
+    // again on the camera that is actually drawn with. Once per frame, no allocation.
+    if(crop) {
+      impl_->apply_zone_pass(state, frame.camera);
+      frame.point_count = 0;
+      impl_->select_frame_lights(state, frame.camera, state.lamps, frame.points, frame.point_count);
+    }
     const auto &directional = frame.directional;
     if(!state.renderer->set_camera(frame.camera, error) ||
        !state.renderer->set_directional_light(directional.direction, directional.color, directional.intensity, error) ||
@@ -1682,10 +2065,12 @@ BLIT3D_VARIANT_BEGIN
       if(!state.renderer->set_point_light(slot, point.position, point.color, slot < frame.point_count ? point.range : 1,
                                           slot < frame.point_count ? point.intensity : 0, error)) return false;
     }
+    // Submissions follow the zone mask: a whole room is one contiguous run, so a declined
+    // room costs nothing rather than costing a test per draw.
     state.selected.clear();
     for(auto &draw : state.draws) {
       const auto &object = state.objects[draw.object];
-      if(!object.alive || !object.mesh.visible) continue;
+      if(!object.alive || !object.mesh.visible || !impl_->submitted(state, draw.object)) continue;
       if(draw.material_version!=object.material_version) {
         if(!state.renderer->set_material(draw.instance,draw_texture(object,draw),draw_color(object,draw),error)) return false;
         draw.material_version=object.material_version;
@@ -1707,7 +2092,7 @@ BLIT3D_VARIANT_BEGIN
     }
     for(auto &draw:state.rope_draws) {
       const auto &object=state.objects[draw.object];
-      if(!object.alive || !object.rope.enabled || !object.rope.visible) continue;
+      if(!object.alive || !object.rope.enabled || !object.rope.visible || !impl_->submitted(state, draw.object)) continue;
       PhysicsRopeNode3D a,b;PhysicsError3D failure;
       if(!state.physics->rope_node(object.rope_handle,draw.segment,a,failure) ||
          !state.physics->rope_node(object.rope_handle,draw.segment+1,b,failure)) {error=Error3D::InvalidHandle;return false;}
@@ -1739,7 +2124,7 @@ BLIT3D_VARIANT_BEGIN
     state.selected_billboards.clear();
     for(auto &draw:state.billboards) {
       const auto &object=state.objects[draw.object];
-      if(!object.alive) continue;
+      if(!object.alive || !impl_->submitted(state, draw.object)) continue;
       const auto value=draw.sprite?detail::sprite_billboard(object.sprite,draw):detail::ui_billboard(object.ui,draw);
       if(!value.visible || !value.opacity) continue;
       if(draw.texture_dirty) {
@@ -1783,7 +2168,7 @@ BLIT3D_VARIANT_BEGIN
     }
     for(auto &draw : state.draws) {
       const auto &object = state.objects[draw.object];
-      if(!object.alive || !object.mesh.visible) continue;
+      if(!object.alive || !object.mesh.visible || !impl_->submitted(state, draw.object)) continue;
       if(draw.material_version!=object.material_version) {
         // Material changes are rare, so they go straight to the renderer instead of into every packet.
         thread_detail::Lock renderer_lock(impl_->session->mutex);
@@ -1804,7 +2189,7 @@ BLIT3D_VARIANT_BEGIN
     }
     for(auto &draw:state.billboards) {
       const auto &object=state.objects[draw.object];
-      if(!object.alive) continue;
+      if(!object.alive || !impl_->submitted(state, draw.object)) continue;
       const auto value=draw.sprite?detail::sprite_billboard(object.sprite,draw):detail::ui_billboard(object.ui,draw);
       if(!value.visible || !value.opacity) continue;
       if(draw.texture_dirty) {
@@ -2025,6 +2410,11 @@ BLIT3D_VARIANT_BEGIN
     if(impl_->active) {
       result.cpu_resource_bytes = impl_->active->cpu->bytes();
       result.active_draws = static_cast<uint32_t>(impl_->active->draws.size()+impl_->active->rope_draws.size()+impl_->active->billboards.size());
+      uint16_t reached = 0;
+      for(uint16_t slot = 0; slot < impl_->active->zone_count; ++slot)
+        if(impl_->active->visible_zones & (1ull << slot)) ++reached;
+      result.visible_zones = reached;
+      result.zone_count = impl_->active->zone_count;
     }
     return result;
   }

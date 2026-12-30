@@ -105,10 +105,10 @@ Culling is the largest lever left after the shading ones, and it is close to lin
 A frustum test hides what is off screen; it cannot hide what is on screen behind a wall. For an
 indoor level the second test is a room graph: label each chunk with the room it belongs to, put a
 door or wall on each boundary between two rooms, then each frame work out which room the camera is
-in and flood outward through the doors. Submit only the rooms you reach. There is no SDK component
-for this yet - it is your code, on top of the same [[sdk::Frustum3D]] box test - but it is now
-priced on Miyoo hardware at 1 GHz (`tools/three-d-checks/miyoo-portals.json`), so the design
-decisions can be made against numbers:
+in and flood outward through the doors. Submit only the rooms you reach. `Zone3D`, `Portal3D` and
+`ZoneMember3D` do that for you ([Rooms, portals and zones](3d-scenes.md#zone3d-portal3d-zonemember3d));
+the numbers below are what the feature is worth and what it costs, measured on Miyoo hardware at
+1 GHz (`tools/three-d-checks/miyoo-portals.json`):
 
 | Rooms in the level, all boundaries sealed | Renderer process CPU vs no pass |
 | ---: | ---: |
@@ -125,14 +125,24 @@ decisions can be made against numbers:
 - **Keep each room's draws together.** The rows above keep one room's submissions as one contiguous
   run, and at that shape rebuilding the submission list costs nothing measurable. If a room's
   objects are scattered through the list you pay a test per object instead of one range copy, and
-  the pass stops being free. Sorting once at load time is enough.
+  the pass stops being free. The scene does this sort once when the level loads, so authoring a
+  room as one group is what earns the row; a room's objects scattered through the entity list is
+  the shape that gives part of it back.
+- **The camera has to be inside a room for the pass to decline anything.** The rows above stand in
+  a room at one end of the chain. A camera that is inside no zone, or a level that submits geometry
+  belonging to no zone, has nothing that says which room the player means, so the pass falls back
+  to the frustum's answer and recovers only what is outside the view volume. Use
+  `Zone3D.always_visible` for outdoor regions instead of leaving them unzoned, because unzoned
+  geometry anywhere in the scene switches the whole pass to that fallback.
 - **The win is the share behind a boundary.** A room the player can see straight down the corridor
   is not a saving; the percentages above are for a chain where the camera can see one room. The
   cost, by contrast, is paid on every frame whatever the level looks like, so an open-plan level
   pays the 15-30 us and banks nothing.
 - **A sealed boundary has to be sealed.** The fixture puts a solid wall across every boundary the
   flood does not cross, which is why skipping the room behind it draws a byte-identical frame. If
-  your wall has a gap the camera can see through, the room is visible and must stay submitted.
+  your wall has a gap the camera can see through, the room is visible and must stay submitted - in
+  the shipped pass that gap is a `Portal3D` with `open` true, and a `Portal3D` the view volume
+  cannot reach is not used whether or not it is open.
 - **Beyond the far plane needs no portal.** Geometry past the far plane is already declined for
   about 1.6 us an instance, so an outdoor level whose chunks fall outside a tight far plane gets
   most of the same saving for free. The portal pass earns its keep on geometry that is inside the
@@ -230,7 +240,7 @@ The 32blit handheld (STM32) supports only the 160x120 and 320x240 render sizes, 
 | "3D texture dimensions must be powers of two" | Resize mesh textures to 16, 32, 64 ... 2048 per side. Sprite sheets are exempt. |
 | The scene is black or very dark | No enabled light, or the directional light points away from the scene. Add a `Light3D`, or use `Unlit`. |
 | `InvalidCamera` on every frame | No active `Camera3D`, or more than one. |
-| `InvalidLight` | More than one enabled directional light or more than four enabled point lights. |
+| `InvalidLight` | More than one enabled directional light, or a point light with a value the renderer cannot use. Authoring more than four point lights is fine: the scene selects the four that reach the renderer each frame. |
 | A vertex-colour gradient shows as solid faces | The mesh uses `Flat` or `Unlit`. Gradients need `Gouraud`. |
 | Imported vertex colours look too dark or too light | FBX and OBJ colours are stored as they are, without colour-space conversion. Check the exporter's colour-space setting, or export glTF. |
 | A model is sideways or 100 times too big | OBJ files have no unit or axis information, so they import as written. Reimport with **Scale** and the **Source up axis** and **Source forward axis** set, or export with Y up and metres; see [Meshes and model import](../editor/meshes-import.md#scale-and-axes). |

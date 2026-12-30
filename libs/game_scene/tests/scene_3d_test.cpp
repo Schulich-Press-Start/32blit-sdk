@@ -1510,9 +1510,12 @@ namespace {
     CHECK(!runtime.scene.render(frame.surface, error) && error == sdk::Error3D::InvalidLight);
   }
 
-  // The zone graph is authored but not yet acted on, so the contract this test holds is
-  // that decoding, live editing and rejecting a zone graph cannot change a frame: the
-  // scene submits the same geometry it did before the components existed.
+  // Decoding, live editing and rejecting a zone graph must not disturb a frame this fixture
+  // draws. It still does not, for a reason that has to be stated now the pass is live: the
+  // camera stands at z=5, outside every room box, so the pass has no containing zone to seed
+  // and falls back to the frustum's own answer - both rooms are in view, so everything is
+  // submitted. A camera inside a room changes that, which is what
+  // zone_pass_declines_a_sealed_room_and_restores_it() holds instead.
   void zone_graph_decodes_and_edits_live_without_changing_a_frame() {
     Runtime runtime;
     const std::string source=
@@ -1636,6 +1639,173 @@ namespace {
       CHECK(std::strstr(runtime.error.message,cases[index].reason));
     }
   }
+
+  // A closed boundary is a decision the player can see: the room behind it stops being
+  // submitted. Frames differ here on purpose - that is what the pass is for.
+  void zone_pass_declines_a_sealed_room_and_restores_it() {
+    Runtime runtime;
+    // The camera sits inside room_a at z=8 facing -z. room_a's own red quad (z=3, x=-1)
+    // covers the left of the view and room_b's green quad (z=-2, x=+1.5) covers the right;
+    // both are scaled to a quarter, so their screen rectangles do not overlap. An identical
+    // frame is what one quad hiding the other would give, and that would prove nothing about
+    // the pass - these two are separately visible, so a missing colour is a declined room.
+    const std::string source=
+      "scene 1 Sealed\nentity camera\n Transform3D z=8\n Camera3D far_plane=40\n"
+      "entity room_a\n Transform3D z=6\n Zone3D half_x=4 half_y=3 half_z=3\n"
+      "entity room_b\n Transform3D z=-2\n Zone3D half_x=4 half_y=3 half_z=3\n"
+      "entity door\n Transform3D z=1.5\n Portal3D zone_a=@room_a zone_b=@room_b width=2 height=2\n"
+      "entity wall\n Transform3D x=-3 z=3 scale_x=.25 scale_y=.25\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+      "entity target\n Transform3D x=1.5 z=-2 scale_x=.25 scale_y=.25\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json\n";
+    runtime.project.put("sealed.scene",source);
+    CHECK(runtime.scenes.load("sealed.scene",runtime.error));
+    const auto room_a=runtime.world.find("room_a"),room_b=runtime.world.find("room_b");
+    Frame frame;
+    const auto through=frame.capture(runtime.scene);
+    CHECK(channels(through).red>0 && channels(through).green>0);
+    CHECK(runtime.scene.stats().zone_count==2);
+    CHECK(runtime.scene.stats().visible_zones==2);
+    CHECK(runtime.scene.zone_visible(room_a) && runtime.scene.zone_visible(room_b));
+
+    auto *door=runtime.world.get<sdk::Portal3D>(runtime.world.find("door"));
+    door->open=false;
+    const auto sealed=frame.capture(runtime.scene);
+    // The near room keeps drawing and the far room's quad is gone: the pass declined it.
+    CHECK(sealed!=through);
+    CHECK(channels(sealed).red>0 && channels(sealed).green==0);
+    CHECK(runtime.scene.stats().visible_zones==1);
+    CHECK(runtime.scene.zone_visible(room_a) && !runtime.scene.zone_visible(room_b));
+
+    // Closing and reopening returns to the identical frame, and neither step allocates:
+    // the graph is rebuilt in storage reserved when the scene was prepared.
+    const auto allocations=test_support::allocations;
+    door->open=true;
+    runtime.step();
+    door->open=false;
+    runtime.step();
+    CHECK(test_support::allocations==allocations);
+    CHECK(frame.capture(runtime.scene)==sealed);
+    door->open=true;
+    CHECK(frame.capture(runtime.scene)==through);
+
+    // An opening with no size is rejected rather than drawn.
+    door->width=0;
+    sdk::Error3D failure;
+    CHECK(!runtime.scene.render(frame.surface,failure));CHECK(failure==sdk::Error3D::InvalidTransform);
+    door->width=2;
+    CHECK(frame.capture(runtime.scene)==through);
+
+    // Slide the opening off the view axis: it is still a real door, just not one this camera
+    // can see through, so the flood cannot use it.
+    runtime.world.get<sdk::Transform3D>(runtime.world.find("door"))->x=20;
+    CHECK(frame.capture(runtime.scene)==sealed);
+    CHECK(!runtime.scene.zone_visible(room_b));
+    runtime.world.get<sdk::Transform3D>(runtime.world.find("door"))->x=0;
+    CHECK(frame.capture(runtime.scene)==through);
+
+    // A room marked always_visible survives a closed door: that is the outdoor region, and
+    // it is how a level keeps sky or a neighbouring district on screen.
+    door->open=false;
+    CHECK(frame.capture(runtime.scene)==sealed);
+    auto *outdoor=runtime.world.get<sdk::Zone3D>(runtime.world.find("room_b"));
+    outdoor->always_visible=true;
+    CHECK(frame.capture(runtime.scene)==through);
+    CHECK(runtime.scene.zone_visible(room_b));
+    outdoor->always_visible=false;
+    CHECK(frame.capture(runtime.scene)==sealed);
+
+    // Standing in the other room makes it the seed and the first room the one that has to be
+    // reached, so the same door decides the opposite pair of contents.
+    sdk::Camera3DValue inside;
+    inside.position={0,0,-4};inside.target={0,0,2};inside.far_plane=40;
+    door->open=true;
+    const auto from_b_open=frame.capture(runtime.scene,&inside);
+    CHECK(runtime.scene.zone_visible(room_b) && runtime.scene.zone_visible(room_a));
+    door->open=false;
+    const auto from_b_closed=frame.capture(runtime.scene,&inside);
+    CHECK(runtime.scene.zone_visible(room_b) && !runtime.scene.zone_visible(room_a));
+    CHECK(from_b_closed!=from_b_open);
+  }
+
+  // The renderer has four forward point-light slots. A level can author more; the scene
+  // picks which four reach the renderer instead of refusing to draw at all.
+  void point_light_slots_take_more_than_four_and_choose_the_strongest() {
+    Runtime runtime;
+    std::string source="scene 1 Lamps\nentity camera\n Transform3D z=4\n Camera3D far_plane=40\n"
+      "entity hero\n Transform3D\n MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n";
+    // Six lamps in front of the camera, all within range, one per authoring order slot so
+    // nothing but strength can explain which four win.
+    // range covers every lamp's distance from the camera, so the ranking is intensity alone.
+    const int intensities[]{1,2,3,4,5,6};
+    for(int index=0;index<6;++index)
+      source+="entity lamp"+std::to_string(index)+"\n Transform3D x="+std::to_string(index)+" z=6"+
+              "\n Light3D kind=1 range=20 intensity="+std::to_string(intensities[index])+"\n";
+    runtime.project.put("lamps.scene",source);
+    CHECK(runtime.scenes.load("lamps.scene",runtime.error));
+    Frame frame;
+    const auto six=frame.capture(runtime.scene);
+    CHECK(channels(six).red>0);
+    sdk::Error3D failure;
+    CHECK(runtime.scene.render(frame.surface,failure) && failure==sdk::Error3D::None);
+    // The weakest lamp is not one of the four, so disabling it cannot change the frame.
+    auto *weak=runtime.world.get<sdk::Light3D>(runtime.world.find("lamp0"));
+    CHECK(weak && weak->intensity==1);
+    weak->enabled=false;
+    CHECK(frame.capture(runtime.scene)==six);
+    // The strongest is, so disabling it must.
+    auto *strong=runtime.world.get<sdk::Light3D>(runtime.world.find("lamp5"));
+    CHECK(strong && strong->intensity==6);
+    strong->enabled=false;
+    const auto five=frame.capture(runtime.scene);
+    CHECK(five!=six);
+    // Turning every lamp off leaves nothing lit: with no directional light in the scene there
+    // is no ambient fill either, so the quad goes black and rendering still succeeds.
+    for(int index=0;index<6;++index) {
+      auto *lamp=runtime.world.get<sdk::Light3D>(runtime.world.find(("lamp"+std::to_string(index)).c_str()));
+      CHECK(lamp);lamp->enabled=false;
+    }
+    // Every slot is empty, which is a legal frame: the renderer's own ambient fill is all
+    // that is left, and no error is reported for a level whose lamps are all switched off.
+    const auto dark=frame.capture(runtime.scene);
+    CHECK(runtime.scene.render(frame.surface,failure) && failure==sdk::Error3D::None);
+    // A zone the pass declines takes its lamps with it, so a lamp in the next room cannot
+    // spend a slot on geometry nobody can see.
+    const std::string zoned=
+      "scene 1 Zoned\nentity camera\n Transform3D z=8\n Camera3D far_plane=40\n"
+      "entity room_a\n Transform3D z=6\n Zone3D half_x=4 half_y=3 half_z=3\n"
+      "entity room_b\n Transform3D z=-2\n Zone3D half_x=4 half_y=3 half_z=3\n"
+      "entity door\n Transform3D z=2\n Portal3D zone_a=@room_a zone_b=@room_b width=2 height=2\n"
+      "entity hero\n Transform3D z=-2\n MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+      "entity lamp_a\n Transform3D z=5\n Light3D kind=1 range=20 intensity=1\n"
+      "entity lamp_b\n Transform3D z=-1\n Light3D kind=1 range=20 intensity=1\n";
+    runtime.project.put("zoned_lamps.scene",zoned);
+    CHECK(runtime.scenes.load("zoned_lamps.scene",runtime.error));
+    const auto open=frame.capture(runtime.scene);
+    CHECK(channels(open).red>0);
+    runtime.world.get<sdk::Portal3D>(runtime.world.find("door"))->open=false;
+    const auto closed=frame.capture(runtime.scene);
+    CHECK(closed!=open && channels(closed).red==0);
+  }
+
+  // Nothing is zoned, so the pass must be invisible: the same fixture, the same frame, and
+  // no scene in the repo pays a cost for a feature it does not use.
+  void scenes_without_zones_are_unchanged_by_the_pass() {
+    Runtime runtime;
+    runtime.open();
+    Frame frame;
+    const auto baseline=frame.capture(runtime.scene);
+    CHECK(runtime.scene.stats().zone_count==0);
+    CHECK(runtime.scene.stats().visible_zones==0);
+    CHECK(runtime.scene.zone_visible(runtime.world.find("hero")));
+    const auto allocations=test_support::allocations;
+    runtime.step();
+    runtime.hero().x=.5f;
+    runtime.step();
+    CHECK(test_support::allocations==allocations);
+    CHECK(frame.capture(runtime.scene)!=baseline);
+    CHECK(runtime.scene.stats().visible_zones==0);
+  }
 }
 
 int main() {
@@ -1670,4 +1840,7 @@ int main() {
   rope_segments_follow_rope3d_options_not_the_mesh_renderer();
   zone_graph_decodes_and_edits_live_without_changing_a_frame();
   zone_graph_rejects_bad_authored_links();
+  zone_pass_declines_a_sealed_room_and_restores_it();
+  point_light_slots_take_more_than_four_and_choose_the_strongest();
+  scenes_without_zones_are_unchanged_by_the_pass();
 }

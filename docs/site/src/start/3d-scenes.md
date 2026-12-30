@@ -154,7 +154,7 @@ Keep `near_plane` as large as the scene allows. Depth precision is spread betwee
 | `shadow_plane_y`, `shadow_opacity` | 0, 0.3 | Height of the shadow ground plane, and shadow opacity from 0 to 1. |
 | `ambient` | 0.65 | Ambient fill level for the whole scene, 0 to 2, read from the enabled directional light; see [Ambient light](3d-lighting.md#ambient-light). |
 
-A scene may have at most one enabled directional light and four enabled point lights. Disabled lights do not count, so a game can keep more lights in the scene and switch between them.
+A scene may have at most one enabled directional light. Author as many point lights as the level needs: the scene picks the four that reach the renderer each frame, strongest first, and a lamp in a room the player cannot see is not a candidate ([Lighting and shadows](3d-lighting.md#lights)). A disabled light never competes, so a game that wants to choose the four itself can still switch them on and off.
 
 ### Motion3D
 
@@ -179,6 +179,22 @@ Constant movement applied on the fixed 10 ms update: `velocity_x`, `velocity_y`,
 
 The material file gives the base colour and texture; the tint, texture switch and vertex-colour fields change them per entity. [Changing materials at runtime](3d-materials.md#changing-materials-at-runtime) explains each one.
 
+### Zone3D, Portal3D, ZoneMember3D
+
+A frustum test hides what is off screen; it cannot hide what is on screen behind a wall. These three components describe the second test - which room the player is in, and which rooms the view can reach through its doors - so a room the player cannot see is not sent to the rasterizer at all. Measured on a Miyoo Mini Plus at 1 GHz, that is **−41.5%** of renderer CPU in a four-room chain and **−81.5%** at sixty-four rooms, with the frame byte-identical ([3D performance and pitfalls](3d-performance.md#rooms-and-portals)). Nothing is required: a scene with no `Zone3D` draws every draw it always did.
+
+| Component | Fields | Meaning |
+| --- | --- | --- |
+| `Zone3D` | `half_x`, `half_y`, `half_z`; `always_visible` | A room: an axis-aligned box, `half_*` in metres, centred on this entity. Up to 64 per scene. `always_visible` keeps the contents drawn whatever the camera reaches - a courtyard, sky, or any outdoor region. |
+| `Portal3D` | `zone_a`, `zone_b`; `width`, `height`; `open` | An opening between two zones, centred and aimed by this entity's `Transform3D`, `width`/`height` metres. `open` false seals it; toggling that is the door switch, and it costs nothing. |
+| `ZoneMember3D` | `zone` | Draw this entity with the named room. Without one, a `MeshRenderer3D`/`Sprite3D`/`Ui3D` whose position is inside a room joins it automatically, and anything outside every room is drawn on every frame. |
+
+Every submission joins exactly one zone: its own `ZoneMember3D` pin first, then a `Zone3D` on the same entity, then which room its position falls inside. Two entities named the same zone by both a pin and containment is fine; a prop that walks from one room to another keeps its first room unless you pin it, because placement is measured when the scene loads and again only when a room's box, a door's endpoints or a pin change.
+
+The decision each frame is: seed the room the camera stands in plus every `always_visible` room, then walk outward through portals that are open, inside the view volume and lead to a room inside the view volume. A room the walk does not reach is declined whole. If the camera is inside no room at all, or the scene submits anything that belongs to no room, the pass has no evidence about where the player is looking and falls back to the frustum's own answer - rooms in view are kept, rooms out of view are still declined.
+
+[[sdk::Scene3D::zone_visible]] reports the decision for one zone, which is how an optional component living on the same entity - a sound, an enemy's wake-up, a physics sleep - asks the same question the renderer asked. `stats().visible_zones` and `stats().zone_count` count them for a debug HUD.
+
 ## Changing components while the game runs
 
 Game code can write 3D components in `game.world` at any time. The scene reads them again on every update and render: the scalar fields of `MeshRenderer3D` are copied on each update, then sent to the renderer on each frame. Fields that need files read or resources prepared do not change live.
@@ -191,6 +207,7 @@ Game code can write 3D components in `game.world` at any time. The scene reads t
 | `Sprite3D`: size, pivot, facing, tint, opacity, flip, filter, clip and visibility; `Ui3D`: size, facing, opacity and visibility | `Collider3D` shape and size, `Rope3D` segment count, switching `enabled` on a `RigidBody3D` or `Rope3D` |
 | `Rope3D`: `visible`, `cast_shadows`, `double_sided`, `lighting` and its `r`, `g`, `b` tint - a rope styles itself, so a `MeshRenderer3D` on the same entity does not style it | |
 | `RigidBody3D` material values, `Velocity3D`, `Joint3D` settings, `BuoyancyZone3D` | Enabling a `Joint3D` that was disabled when the scene loaded; destroying an entity that has a physics body, joint or rope |
+| `Zone3D` half-extents and `always_visible`, `Portal3D` `zone_a`/`zone_b`/`width`/`height`/`open`, `ZoneMember3D` `zone`, and the `Transform3D` of any of them | Adding `Zone3D` to a scene that had none, or giving a scene more than 64 of them |
 
 A change from the right-hand column, or a value the renderer cannot use, makes the frame fail with an error naming the problem, and `render_or_report` prints it on screen. Undo the change, or save and restore the world as shown in [Changing materials at runtime](3d-materials.md#swapping-the-mesh-or-material-file), which prepares the new paths.
 

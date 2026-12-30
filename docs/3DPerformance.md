@@ -1740,7 +1740,8 @@ whole chain so the far rooms are inside the frustum.
   rebuilding the list costs nothing measurable: at every all-boundaries-open configuration,
   submitting the rebuilt list stayed within 3.4% of submitting the full list while the pass alone
   accounted for most of that. A zone scattered through the list would need a test per submission
-  instead of a range copy.
+  instead of a range copy. The shipped scene removes that design burden by sorting the submission
+  vectors by zone once at prepare, so a room is one run whatever order its entities were authored in.
 - **Zone count is a design budget with a small price.** 64 zones cost about 15 us a frame more than
   8 zones in the pass itself, which is nothing against the 41-82% the sealed rows recover. The 64
   rooms here are the shape of an indoor level; the ceiling on the saving is how much of the level
@@ -1756,6 +1757,17 @@ a locally written frustum, then re-run on device after substituting the shipped 
 with all 28 checksum sets identical between runs, so the recorded mechanism is the one
 `libs/game_scene` would call. Renderer-only cost at a pinned clock on Miyoo hardware; not displayed
 FPS, not a game frame time, not T113-S3 evidence.
+
+`libs/game_scene` now ships this pass: `Zone3D`, `Portal3D` and `ZoneMember3D` carry the graph, the
+scene sorts each zone's draws into one contiguous run at prepare, and the mask is the same flood over
+`sdk::Frustum3D::intersects_box` measured here, in reserved storage, allocating nothing per frame.
+Two differences from the fixture matter when reading these rows against a real game. First, the arm
+that declines zones only applies when the camera is inside a zone; a camera inside none, or a level
+with unzoned submissions, takes the frustum-only fallback, so these percentages are not available to
+an outdoor camera that leaves geometry unzoned. Second, the fixture sealed boundaries with geometry
+that stayed submitted, while the shipped pass also declines the wall itself when its zone is
+unreached - that makes the saving at least as large, never smaller. The pass cost quoted above
+(0.25 us per extra zone) is the shipped pass's cost too.
 
 ### What omitting a draw is worth at one gigahertz
 

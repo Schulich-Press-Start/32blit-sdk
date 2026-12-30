@@ -41,6 +41,11 @@ namespace sdk {
     uint32_t active_draws = 0;
     /// @brief Fixed physics steps run by the last update().
     uint32_t last_update_steps = 0;
+    /// @brief Zones the last render() reached; every zone before the first render, 0 when
+    /// nothing is zoned.
+    uint16_t visible_zones = 0;
+    /// @brief Prepared Zone3D components in the active scene; 0 means nothing is zoned.
+    uint16_t zone_count = 0;
     /// @brief Simulation time skipped because updates exceeded max_catch_up_steps, in milliseconds.
     uint64_t dropped_simulation_ms = 0;
     /// @brief The renderer lost resources and the scene must be prepared again.
@@ -258,6 +263,16 @@ namespace sdk {
     /// @param entity A live entity of the active scene.
     /// @return The body handle, or an empty handle when the entity has none.
     PhysicsBody3D physics_body(Entity entity) const noexcept;
+    /// @brief Whether the last rendered frame submitted a Zone3D's contents.
+    /// The zone graph is traversed from the room the camera stands in, through open Portal3D
+    /// components the camera's view volume reaches, so this answers "did the player's view
+    /// include this room" without the caller owning any of that bookkeeping. Optional
+    /// components on the same zone entity - audio, AI wake-up, physics sleep - read it the
+    /// same way. True before any frame has been drawn with zones, for an entity that is not a
+    /// Zone3D, and for every zone in a scene that has none.
+    /// @param zone An entity with Zone3D in the active scene.
+    /// @return Whether that zone was submitted by the last render()/record().
+    bool zone_visible(Entity zone) const noexcept;
     /// @brief Same geometry/alpha as rendering. Miss returns false/None without changing output.
     /// @param camera The camera to cast from.
     /// @param x Screen x in pixels.
