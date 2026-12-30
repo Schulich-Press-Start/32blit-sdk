@@ -697,7 +697,10 @@ BLIT3D_VARIANT_BEGIN
     // Counts published scenes, so a packet recorded before a load is never executed after it.
     uint64_t epoch = 1;
     // A guard-band build's render frame, which render() crops to a screen-sized target.
+    // The matching blit::Surface wraps it once per session so render() never constructs
+    // one per frame (its mipmaps vector alone costs an allocation on Debug STL builds).
     std::unique_ptr<uint16_t[]> guard_frame;
+    std::unique_ptr<blit::Surface> guard_surface;
 
     bool ensure(Error3D &error) {
       if(renderer) { error = Error3D::None; return true; }
@@ -706,6 +709,8 @@ BLIT3D_VARIANT_BEGIN
       if(Renderer3D::render_width() != Renderer3D::screen_width() || Renderer3D::render_height() != Renderer3D::screen_height()) {
         guard_frame.reset(new(std::nothrow) uint16_t[size_t(Renderer3D::render_width()) * Renderer3D::render_height()]());
         if(!guard_frame) { renderer.reset(); error = Error3D::OutOfMemory; return false; }
+        guard_surface = std::make_unique<blit::Surface>(reinterpret_cast<uint8_t *>(guard_frame.get()), blit::PixelFormat::RGB565,
+                                                       blit::Size(Renderer3D::render_width(), Renderer3D::render_height()));
       }
       return true;
     }
@@ -1495,14 +1500,12 @@ BLIT3D_VARIANT_BEGIN
       error = Error3D::InvalidSurface;
       return false;
     }
-    blit::Surface guard_surface(crop ? reinterpret_cast<uint8_t *>(guard_frame.get()) : nullptr, blit::PixelFormat::RGB565,
-                                blit::Size(Renderer3D::render_width(), Renderer3D::render_height()));
-    blit::Surface &target = crop ? guard_surface : surface;
+    blit::Surface &target = crop ? *impl_->session->guard_surface : surface;
     if(!impl_->active || (impl_->active->draws.empty() && impl_->active->rope_draws.empty() && impl_->active->billboards.empty())) {
       if(impl_->session->renderer) {
         if(!impl_->session->renderer->set_directional_shadows({},error) ||
            !impl_->session->renderer->render_instances(target, nullptr, 0, error)) return false;
-        if(crop) impl_->crop(guard_surface, surface);
+        if(crop) impl_->crop(*impl_->session->guard_surface, surface);
         return true;
       }
       if(!surface.data || surface.format != blit::PixelFormat::RGB565 || surface.pixel_stride != 2 ||
@@ -1597,7 +1600,7 @@ BLIT3D_VARIANT_BEGIN
     }
     if(!state.renderer->render_scene(target,state.selected.data(),state.selected.size(),state.selected_billboards.data(),state.selected_billboards.size(),error))
       return false;
-    if(crop) impl_->crop(guard_surface, surface);
+    if(crop) impl_->crop(*impl_->session->guard_surface, surface);
     return true;
   }
 

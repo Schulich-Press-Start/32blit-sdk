@@ -1491,7 +1491,7 @@ namespace {
 
 int main() {
   saved_mesh_options_reach_rendering_preview_and_picking();
-  //   mesh_tint_texture_and_vertex_colours_switch_live_without_allocating();
+  mesh_tint_texture_and_vertex_colours_switch_live_without_allocating();
   ambient_level_scales_lit_brightness();
   new_runtime_components_require_prepared_entities();
   scene_directional_shadows_reflect_parented_runtime_changes_and_restore();
