@@ -122,6 +122,8 @@ namespace sdk {
     prune_map(textures3d_, [](const auto &entry) { return entry.expired(); });
     prune_map(materials3d_, [](const auto &entry) { return entry.expired(); });
     prune_map(meshes3d_, [](const auto &entry) { return entry.expired(); });
+    prune_map(skeletons3d_, [](const auto &entry) { return entry.expired(); });
+    prune_map(animations3d_, [](const auto &entry) { return entry.expired(); });
   }
 
   std::string ProjectAssets::read(const fs::path &path, std::string_view name, size_t limit) {

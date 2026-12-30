@@ -665,6 +665,165 @@ namespace {
     CHECK(sdk::builtin_component_defaults(*sdk::component_info<sdk::ZoneMember3D>()));
   }
 
+  // A skinned mesh carries one [bone_a,weight_a,bone_b,weight_b] row per vertex. Weights are
+  // 256ths summing to 255, and the decoder stores the heavier bone first so the runtime blend
+  // needs no sorting; an author may write either order.
+  void skin_weights_round_trip_and_normalise_order() {
+    Project project;
+    populate(project);
+    auto descriptor = mesh_descriptor();
+    // The model fixture has four vertices: two written heavy-first, one written light-first
+    // (which must be swapped), and one rigid vertex that repeats its bone.
+    descriptor["skin"] = Json::array({
+      Json::array({0, 200, 1, 55}),
+      Json::array({1, 128, 0, 127}),
+      Json::array({3, 255, 3, 0}),
+      Json::array({31, 0, 30, 255}),
+    });
+    project.json("assets/skinned.mesh.json", descriptor);
+    sdk::ProjectAssets assets(project.root);
+    const auto plain = assets.mesh3d("assets/model.mesh.json");
+    const auto mesh = assets.mesh3d("assets/skinned.mesh.json");
+    CHECK(mesh->skin.size() == mesh->vertices.size());
+    CHECK(mesh->skin[0].bones[0] == 0 && mesh->skin[0].bones[1] == 1);
+    CHECK(mesh->skin[0].weights[0] == 200 && mesh->skin[0].weights[1] == 55);
+    CHECK(mesh->skin[1].bones[0] == 1 && mesh->skin[1].bones[1] == 0);
+    CHECK(mesh->skin[1].weights[0] == 128 && mesh->skin[1].weights[1] == 127);
+    CHECK(mesh->skin[2].bones[0] == 3 && mesh->skin[2].bones[1] == 3 && mesh->skin[2].weights[0] == 255);
+    CHECK(mesh->skin[2].weights[1] == 0);
+    CHECK(mesh->skin[3].bones[0] == 30 && mesh->skin[3].bones[1] == 31);
+    CHECK(mesh->skin[3].weights[0] == 255 && mesh->skin[3].weights[1] == 0);
+    for(const auto &entry : mesh->skin) CHECK(unsigned(entry.weights[0]) + entry.weights[1] == 255);
+    // Skin leaves every other field exactly as an unskinned load decoded it.
+    CHECK(mesh->primitives.size() == plain->primitives.size());
+    CHECK(mesh->primitives[1].indices == plain->primitives[1].indices);
+    CHECK(mesh->vertices[2].position.x == plain->vertices[2].position.x);
+    CHECK(mesh->colors.empty() && plain->colors.empty());
+    CHECK(mesh->byte_cost >= plain->byte_cost + mesh->skin.size() * sizeof(sdk::SkinVertex3D));
+
+    std::vector<std::pair<Json,std::string>> malformed;
+    auto add = [&](const Json &value, const char *reason) { malformed.emplace_back(value, reason); };
+    Json bad = descriptor;
+    bad["skin"] = Json::array({Json::array({0,200,1,55}),Json::array({1,128,0,127}),Json::array({3,255,3,0})});
+    add(bad, "one [bone_a,weight_a,bone_b,weight_b] entry per vertex");
+    bad = descriptor; bad["skin"][0] = Json::array({0,200,1}); add(bad, "exactly [bone_a,weight_a,bone_b,weight_b]");
+    bad = descriptor; bad["skin"][0] = Json::array({0,200,1,54}); add(bad, "sum to exactly 255");
+    bad = descriptor; bad["skin"][0] = Json::array({0,200,1,-1}); add(bad, "between 0 and 255");
+    bad = descriptor; bad["skin"][0] = Json::array({0,200,32,55}); add(bad, "between 0 and 31");
+    bad = descriptor; bad["skin"][0] = "bone"; add(bad, "exactly [bone_a,weight_a,bone_b,weight_b]");
+    for(size_t i = 0; i < malformed.size(); ++i) {
+      const auto name = "assets/badskin" + std::to_string(i) + ".mesh.json";
+      project.json(name, malformed[i].first);
+      rejects([&] { assets.mesh3d(name); }, name, malformed[i].second);
+      CHECK(assets.mesh3d("assets/skinned.mesh.json") == mesh);
+    }
+  }
+
+  // A skeleton is 1..32 bones in parent-first order; an animation is named clips of per-bone
+  // keyframe tracks. Both are loaded by their own loader and checked by the editor before save.
+  void skeleton_and_animation_decode_and_reject_bad_values() {
+    Project project;
+    std::fflush(stderr);
+    populate(project);
+    const auto skeleton = Json::parse(R"({"version":1,"bones":[
+      {"name":"hips"},
+      {"name":"spine","parent":0,"rest":[0,0.4,0, 0,0,0,1, 1,1,1]},
+      {"name":"arm_l","parent":1,"rest":[0.2,0.8,0, 0,0.70710678,0,0.70710678, 1,1,1],
+       "inverse_bind":[-1,0,0,0, 0,-1,0,-0.8, 0,0,1,0]}]})");
+    project.json("assets/actor.skel.json", skeleton);
+    const auto animation = Json::parse(R"({"version":1,"clips":[
+      {"name":"walk","duration":1.0,"tracks":[
+        {"bone":1,"keys":[[0, 0,0.4,0, 0,0,0,1, 1,1,1],[0.5, 0,0.45,0, 0,0.1,0,0.99498744, 1,1,1],
+                          [1.0, 0,0.4,0, 0,0,0,1, 1,1,1]]},
+        {"bone":2,"keys":[[0, 0.2,0.8,0, 0,0.70710678,0,0.70710678, 1,1,1],
+                          [1.0, 0.2,0.8,0, 0,0.3,0,0.95390576, 1,1,1]]}]},
+      {"name":"idle","tracks":[{"bone":0,"keys":[[0, 0,0,0, 0,0,0,1, 1,1,1],[2.0, 0,0.05,0, 0,0,0,1, 1,1,1]]}]}]})");
+    project.json("assets/actor.anim3d.json", animation);
+
+    sdk::ProjectAssets assets(project.root);
+    const auto rig = assets.skeleton3d("assets/actor.skel.json");
+    CHECK(rig->bones.size() == 3);
+    CHECK(rig->bones[0].name == "hips" && rig->bones[0].parent == -1);
+    CHECK(rig->bones[1].name == "spine" && rig->bones[1].parent == 0);
+    CHECK(rig->bones[1].rest.position.y == 0.4f && rig->bones[1].rest.rotation_w == 1);
+    CHECK(rig->bones[2].parent == 1);
+    CHECK(!rig->bones[0].has_bind && !rig->bones[1].has_bind);
+    // The descriptor names the inverse bind row-major; it is kept as the twelve numbers an
+    // Affine3D would hold, so the runtime can multiply without reordering.
+    CHECK(rig->bones[2].has_bind);
+    CHECK(rig->bones[2].bind[0] == -1 && rig->bones[2].bind[5] == -1 && rig->bones[2].bind[11] == 0);
+    CHECK(rig->bones[2].bind[7] == -0.8f);
+    // An unnormalised quaternion is normalised on the way in, like a mesh normal: this fixture's
+    // 90-degree arm rotation comes through with unit length and its sign unchanged.
+    const auto &arm = rig->bones[2].rest;
+    const double length = std::sqrt(double(arm.rotation_x) * arm.rotation_x + double(arm.rotation_y) * arm.rotation_y +
+                                   double(arm.rotation_z) * arm.rotation_z + double(arm.rotation_w) * arm.rotation_w);
+    CHECK(std::fabs(length - 1.0) < 1e-6);
+    CHECK(arm.rotation_y > 0.7f && arm.rotation_w > 0.7f && arm.rotation_x == 0);
+
+    const auto clips = assets.animation3d("assets/actor.anim3d.json");
+    CHECK(clips->clips.size() == 2);
+    CHECK(clips->clips[0].name == "walk" && clips->clips[0].duration == 1.0f);
+    CHECK(clips->clips[0].tracks.size() == 2);
+    CHECK(clips->clips[0].tracks[0].bone == 1 && clips->clips[0].tracks[0].keys.size() == 3);
+    CHECK(clips->clips[0].tracks[1].keys.size() == 2);
+    CHECK(clips->clips[0].tracks[0].keys[1].time == 0.5f);
+    CHECK(clips->clips[0].tracks[0].keys[1].pose.position.y == 0.45f);
+    // An unlisted duration is inferred from the last key.
+    CHECK(clips->clips[1].name == "idle" && clips->clips[1].duration == 2.0f);
+
+    // Loading both counts as file work, and a second load is a cache hit.
+    const auto before = assets.stats();
+    CHECK(assets.skeleton3d("assets/actor.skel.json") == rig);
+    CHECK(assets.animation3d("assets/actor.anim3d.json") == clips);
+    CHECK(assets.stats().read_count == before.read_count);
+    CHECK(assets.stats().decode_count == before.decode_count);
+
+    std::vector<std::pair<Json,std::string>> bad_skeletons;
+    auto add_bone = [&](const Json &value, const char *reason) { bad_skeletons.emplace_back(value, reason); };
+    Json bad = skeleton;
+    bad["bones"] = Json::array(); add_bone(bad, "1..32");
+    bad = skeleton; bad["bones"][1]["parent"] = 2; add_bone(bad, "an earlier bone");
+    bad = skeleton; bad["bones"][1]["parent"] = 1; add_bone(bad, "an earlier bone");
+    bad = skeleton; bad["bones"][0]["parent"] = 0; add_bone(bad, "the first bone has no parent");
+    bad = skeleton; bad["bones"][0]["parent"] = -2; add_bone(bad, "the first bone has no parent");
+    bad = skeleton; bad["bones"][1]["rest"] = Json::array({0,0.4,0}); add_bone(bad, "[x,y,z,rx,ry,rz,rw,sx,sy,sz]");
+    bad = skeleton; bad["bones"][1]["rest"][6] = 0; add_bone(bad, "quaternion must be nonzero");
+    bad = skeleton; bad["bones"][2]["inverse_bind"] = Json::array({0,0,0,0, 0,0,0,0, 0,0,0,0});
+    add_bone(bad, "invertible");
+    bad = skeleton; bad["bones"][2]["inverse_bind"] = Json::array({1,0,0,0,0,1,0,0,0,0,1}); add_bone(bad, "twelve numbers");
+    for(size_t i = 0; i < bad_skeletons.size(); ++i) {
+      const auto name = "assets/bad" + std::to_string(i) + ".skel.json";
+      project.json(name, bad_skeletons[i].first);
+      rejects([&] { assets.skeleton3d(name); }, name, bad_skeletons[i].second);
+      CHECK(assets.skeleton3d("assets/actor.skel.json") == rig);
+    }
+
+    std::vector<std::pair<Json,std::string>> bad_clips;
+    auto add_clip = [&](const Json &value, const char *reason) { bad_clips.emplace_back(value, reason); };
+    bad = animation; bad["clips"] = Json::array(); add_clip(bad, "1..16");
+    bad = animation; bad["clips"][1]["name"] = "walk"; add_clip(bad, "duplicates an earlier clip");
+    bad = animation; bad["clips"][0].erase("name"); add_clip(bad, "name is required");
+    bad = animation; bad["clips"][0]["tracks"] = Json::array(); add_clip(bad, "1..32 bone tracks");
+    bad = animation; bad["clips"][0]["tracks"][0].erase("bone"); add_clip(bad, ".bone is required");
+    bad = animation; bad["clips"][0]["tracks"][0]["bone"] = 32; add_clip(bad, "between 0 and 31");
+    bad = animation; bad["clips"][0]["tracks"][0]["keys"] = Json::array(); add_clip(bad, "1..256 keyframes");
+    bad = animation; bad["clips"][0]["tracks"][0]["keys"][1][0] = 0;
+    add_clip(bad, "greater than the previous key");
+    bad = animation; bad["clips"][0]["tracks"][0]["keys"][1][0] = -1; add_clip(bad, "must not be negative");
+    bad = animation; bad["clips"][0]["tracks"][0]["keys"][0] = Json::array({0,0,0,0,0,0,1,1,1});
+    add_clip(bad, "[time,x,y,z,rx,ry,rz,rw,sx,sy,sz]");
+    bad = animation; bad["clips"][0]["duration"] = 0.5;
+    add_clip(bad, "at least the last keyframe time");
+    bad = animation; bad["clips"][1]["duration"] = 0; add_clip(bad, "greater than zero");
+    for(size_t i = 0; i < bad_clips.size(); ++i) {
+      const auto name = "assets/bad" + std::to_string(i) + ".anim3d.json";
+      project.json(name, bad_clips[i].first);
+      rejects([&] { assets.animation3d(name); }, name, bad_clips[i].second);
+      CHECK(assets.animation3d("assets/actor.anim3d.json") == clips);
+    }
+  }
+
   void vertex_colors_round_trip() {
     Project project;
     populate(project);
@@ -696,6 +855,8 @@ int main() {
   sprite_grid_and_clip_validation();
   malformed_values_are_transactional();
   vertex_colors_round_trip();
+  skin_weights_round_trip_and_normalise_order();
+  skeleton_and_animation_decode_and_reject_bad_values();
   defaults_paths_and_safe_normals();
   cached_paths_revalidate_confinement();
   component_conversion_boundaries();

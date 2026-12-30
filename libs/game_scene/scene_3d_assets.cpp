@@ -44,20 +44,56 @@ namespace sdk {
         invalid(path, "Expected version: 1; other 3D asset versions are not supported.");
     }
 
-    float scalar(const Json &value, std::string_view path, size_t vertex, size_t component, bool coordinate) {
-      const auto label = [&] {
-        return "vertices[" + std::to_string(vertex) + "][" + std::to_string(component) + "]";
-      };
-      if(!value.is_number()) invalid(path, label() + " must be a finite number, not a string or boolean.");
-      const double number = value.get<double>();
+    float number(const Json &value, std::string_view path, const std::string &label, bool coordinate) {
+      if(!value.is_number()) invalid(path, label + " must be a finite number, not a string or boolean.");
+      const double parsed = value.get<double>();
       const double maximum = coordinate ? 1000000 : double(std::numeric_limits<float>::max());
-      if(!std::isfinite(number) || std::fabs(number) > maximum)
-        invalid(path, label() + (coordinate ? " must be finite and within +/-1000000."
-                                           : " must be finite and representable as a float."));
-      const float converted = float(number);
-      if(number != 0 && converted == 0)
-        invalid(path, label() + " is too small to represent as a nonzero float.");
+      if(!std::isfinite(parsed) || std::fabs(parsed) > maximum)
+        invalid(path, label + (coordinate ? " must be finite and within +/-1000000."
+                                         : " must be finite and representable as a float."));
+      const float converted = float(parsed);
+      if(parsed != 0 && converted == 0)
+        invalid(path, label + " is too small to represent as a nonzero float.");
       return converted;
+    }
+
+    float scalar(const Json &value, std::string_view path, size_t vertex, size_t component, bool coordinate) {
+      return number(value, path, "vertices[" + std::to_string(vertex) + "][" + std::to_string(component) + "]",
+                    coordinate);
+    }
+
+    // A pose is [x,y,z, rx,ry,rz,rw, sx,sy,sz]: the same order Transform3DValue holds, so an
+    // author can paste a Transform3D row into a keyframe. Quaternions are normalised on the way
+    // in, exactly like mesh normals, so a wobble in an exported file cannot distort a pose.
+    void pose_row(const Json &row, std::string_view path, const std::string &field, Transform3DValue &pose) {
+      if(!row.is_array() || row.size() != 10)
+        invalid(path, field + " must contain exactly [x,y,z,rx,ry,rz,rw,sx,sy,sz].");
+      pose.position = {number(row[0], path, field + "[0]", true), number(row[1], path, field + "[1]", true),
+                       number(row[2], path, field + "[2]", true)};
+      pose.rotation_x = number(row[3], path, field + "[3]", false);
+      pose.rotation_y = number(row[4], path, field + "[4]", false);
+      pose.rotation_z = number(row[5], path, field + "[5]", false);
+      pose.rotation_w = number(row[6], path, field + "[6]", false);
+      pose.scale = {number(row[7], path, field + "[7]", true), number(row[8], path, field + "[8]", true),
+                    number(row[9], path, field + "[9]", true)};
+      const double magnitude = std::max({std::fabs(double(pose.rotation_x)), std::fabs(double(pose.rotation_y)),
+                                         std::fabs(double(pose.rotation_z)), std::fabs(double(pose.rotation_w))});
+      if(magnitude == 0) invalid(path, field + " quaternion must be nonzero.");
+      const double x = pose.rotation_x / magnitude, y = pose.rotation_y / magnitude, z = pose.rotation_z / magnitude,
+                   w = pose.rotation_w / magnitude;
+      const double inverse = 1 / std::sqrt(x * x + y * y + z * z + w * w);
+      pose.rotation_x = float(x * inverse);
+      pose.rotation_y = float(y * inverse);
+      pose.rotation_z = float(z * inverse);
+      pose.rotation_w = float(w * inverse);
+    }
+
+    // Row-major 3x4, matching Affine3D, so a descriptor can be read straight against the SDK's
+    // own matrix type. The translation column is index 3, 7 and 11.
+    void matrix_row(const Json &row, std::string_view path, const std::string &field, float *out) {
+      if(!row.is_array() || row.size() != 12)
+        invalid(path, field + " must contain exactly twelve numbers as a row-major 3x4 matrix.");
+      for(size_t i = 0; i < 12; ++i) out[i] = number(row[i], path, field + "[" + std::to_string(i) + "]", true);
     }
 
     std::string_view dependency(const Json &descriptor, const char *field, std::string_view path) {
@@ -276,6 +312,31 @@ namespace sdk {
       }
     }
 
+    // Skin is optional and parallel to vertices, exactly like colors. One row is
+    // [bone_a, weight_a, bone_b, weight_b] in 256ths; the pair is stored heaviest first so the
+    // runtime blend never has to sort, and a rigid vertex simply repeats its bone.
+    if(const auto skin = descriptor.find("skin"); skin != descriptor.end()) {
+      if(!skin->is_array() || skin->size() != vertices->size())
+        invalid(name, "skin must contain exactly one [bone_a,weight_a,bone_b,weight_b] entry per vertex (" +
+                      std::to_string(vertices->size()) + ").");
+      converted.skin.reserve(skin->size());
+      for(size_t i = 0; i < skin->size(); ++i) {
+        const auto &row = (*skin)[i];
+        const auto field = "skin[" + std::to_string(i) + "]";
+        if(!row.is_array() || row.size() != 4)
+          invalid(name, field + " must contain exactly [bone_a,weight_a,bone_b,weight_b].");
+        auto a = uint8_t(integer(row[0], name, field, 31, 0)), wa = uint8_t(integer(row[1], name, field, 255, 1));
+        auto b = uint8_t(integer(row[2], name, field, 31, 2)), wb = uint8_t(integer(row[3], name, field, 255, 3));
+        if(unsigned(wa) + wb != 255) invalid(name, field + " weights must sum to exactly 255.");
+        // Store the heavier bone first so the runtime blend needs no sorting or branching; an
+        // author may write either order, and a repeated bone is exactly a rigid vertex.
+        if(wb > wa || (wb == wa && b < a)) { std::swap(a, b); std::swap(wa, wb); }
+        // Both weights on one bone mean the vertex follows that bone completely.
+        if(a == b) { wa = 255; wb = 0; }
+        converted.skin.push_back(SkinVertex3D{{a, b}, {wa, wb}});
+      }
+    }
+
     converted.primitives.reserve(primitives->size());
     size_t total_indices = 0;
     for(size_t i = 0; i < primitives->size(); ++i) {
@@ -308,10 +369,171 @@ namespace sdk {
       converted.primitives.push_back(std::move(primitive));
     }
     converted.byte_cost = sizeof(MeshAsset3D) + ownership_cost + converted.vertices.capacity() * sizeof(Vertex3D)
-                        + converted.colors.capacity() * sizeof(Color3D) + converted.primitives.capacity() * sizeof(MeshPrimitive3D);
+                        + converted.colors.capacity() * sizeof(Color3D) + converted.skin.capacity() * sizeof(SkinVertex3D)
+                        + converted.primitives.capacity() * sizeof(MeshPrimitive3D);
     for(const auto &primitive : converted.primitives)
       converted.byte_cost += string_allocation(primitive.name) + primitive.indices.capacity() * sizeof(uint32_t);
     if(converted.byte_cost > asset_limit) invalid(name, "Converted 3D mesh exceeds the supported asset size limit.");
+    return converted;
+  }
+
+  std::shared_ptr<const SkeletonAsset3D> ProjectAssets::skeleton3d(std::string_view name) {
+    resource_name(name);
+    prune();
+    const auto resolved = resource_path(name);
+    if(const auto found = skeletons3d_.find(resolved); found != skeletons3d_.end())
+      if(auto value = found->second.lock()) return value;
+    auto value = std::make_shared<const SkeletonAsset3D>(convert_skeleton3d(*json(name), name));
+    skeletons3d_.emplace(resolved, value);
+    return value;
+  }
+
+  void ProjectAssets::check_skeleton3d(std::string_view name, std::string_view contents) {
+    resource_name(name);
+    path(name);
+    convert_skeleton3d(parsed_descriptor(name, contents), name);
+  }
+
+  SkeletonAsset3D ProjectAssets::convert_skeleton3d(const Json &descriptor, std::string_view name) {
+    version(descriptor, name);
+    const auto bones = descriptor.find("bones");
+    if(bones == descriptor.end() || !bones->is_array() || bones->empty() || bones->size() > 32)
+      invalid(name, "bones must be an array containing 1..32 bones.");
+
+    SkeletonAsset3D converted;
+    converted.bones.reserve(bones->size());
+    for(size_t i = 0; i < bones->size(); ++i) {
+      const auto &row = (*bones)[i];
+      const auto field = "bones[" + std::to_string(i) + "]";
+      if(!row.is_object()) invalid(name, field + " must be a bone object.");
+      BoneRest3D bone;
+      if(const auto label = row.find("name"); label != row.end()) {
+        if(!label->is_string()) invalid(name, field + ".name must be a string.");
+        bone.name = label->get_ref<const std::string &>();
+      }
+      // A parent is optional and, when present, must be an earlier bone. Parent-first order is
+      // what lets the runtime build the palette in one forward pass, and it makes a cycle
+      // impossible rather than something a loader has to detect.
+      if(const auto parent = row.find("parent"); parent != row.end()) {
+        if(!parent->is_number_integer()) invalid(name, field + ".parent must be an integer bone index or -1.");
+        const auto index = parent->get<int64_t>();
+        if(index < -1 || (index >= 0 && size_t(index) >= i))
+          invalid(name, i == 0 ? std::string(field + ".parent must be -1: the first bone has no parent.")
+                               : field + ".parent must be -1 or an earlier bone (0 to " + std::to_string(i - 1) + ").");
+        bone.parent = int8_t(index);
+      }
+      if(const auto rest = row.find("rest"); rest != row.end()) pose_row(*rest, name, field + ".rest", bone.rest);
+      if(const auto bind = row.find("inverse_bind"); bind != row.end()) {
+        matrix_row(*bind, name, field + ".inverse_bind", bone.bind);
+        // A bind matrix that cannot be undone would silently collapse the mesh, so it is
+        // rejected here instead of at the first frame.
+        const auto &m = bone.bind;
+        const double determinant = double(m[0]) * (double(m[5]) * m[10] - double(m[6]) * m[9])
+                                 - double(m[1]) * (double(m[4]) * m[10] - double(m[6]) * m[8])
+                                 + double(m[2]) * (double(m[4]) * m[9] - double(m[5]) * m[8]);
+        if(determinant == 0) invalid(name, field + ".inverse_bind must be invertible; a flat bone matrix cannot bind a mesh.");
+        bone.has_bind = true;
+      }
+      converted.bones.push_back(std::move(bone));
+    }
+    converted.byte_cost = sizeof(SkeletonAsset3D) + ownership_cost + converted.bones.capacity() * sizeof(BoneRest3D);
+    for(const auto &bone : converted.bones) converted.byte_cost += string_allocation(bone.name);
+    if(converted.byte_cost > asset_limit) invalid(name, "Converted 3D skeleton exceeds the supported asset size limit.");
+    return converted;
+  }
+
+  std::shared_ptr<const AnimationAsset3D> ProjectAssets::animation3d(std::string_view name) {
+    resource_name(name);
+    prune();
+    const auto resolved = resource_path(name);
+    if(const auto found = animations3d_.find(resolved); found != animations3d_.end())
+      if(auto value = found->second.lock()) return value;
+    auto value = std::make_shared<const AnimationAsset3D>(convert_animation3d(*json(name), name));
+    animations3d_.emplace(resolved, value);
+    return value;
+  }
+
+  void ProjectAssets::check_animation3d(std::string_view name, std::string_view contents) {
+    resource_name(name);
+    path(name);
+    convert_animation3d(parsed_descriptor(name, contents), name);
+  }
+
+  AnimationAsset3D ProjectAssets::convert_animation3d(const Json &descriptor, std::string_view name) {
+    version(descriptor, name);
+    const auto clips = descriptor.find("clips");
+    if(clips == descriptor.end() || !clips->is_array() || clips->empty() || clips->size() > 16)
+      invalid(name, "clips must be an array containing 1..16 named clips.");
+
+    AnimationAsset3D converted;
+    converted.clips.reserve(clips->size());
+    for(size_t i = 0; i < clips->size(); ++i) {
+      const auto &row = (*clips)[i];
+      const auto field = "clips[" + std::to_string(i) + "]";
+      if(!row.is_object()) invalid(name, field + " must be a clip object.");
+      AnimationClip3D clip;
+      const auto label = row.find("name");
+      if(label == row.end() || !label->is_string())
+        invalid(name, field + ".name is required: an Animator3D picks clips by name.");
+      clip.name = label->get_ref<const std::string &>();
+      if(clip.name.empty() || clip.name.size() >= path_field_size)
+        invalid(name, field + ".name must be 1 to 63 bytes, matching Animator3D clip.");
+      for(size_t earlier = 0; earlier < converted.clips.size(); ++earlier)
+        if(converted.clips[earlier].name == clip.name) invalid(name, field + ".name duplicates an earlier clip.");
+      const auto tracks = row.find("tracks");
+      if(tracks == row.end() || !tracks->is_array() || tracks->empty() || tracks->size() > 32)
+        invalid(name, field + ".tracks must be an array containing 1..32 bone tracks.");
+      clip.tracks.reserve(tracks->size());
+      for(size_t t = 0; t < tracks->size(); ++t) {
+        const auto &track_row = (*tracks)[t];
+        const auto track_field = field + ".tracks[" + std::to_string(t) + "]";
+        if(!track_row.is_object()) invalid(name, track_field + " must be a bone track object.");
+        BoneTrack3D track;
+        const auto bone = track_row.find("bone");
+        if(bone == track_row.end() || !bone->is_number_integer())
+          invalid(name, track_field + ".bone is required: the skeleton slot this track animates.");
+        track.bone = uint8_t(integer(*bone, name, track_field + ".bone", 31));
+        const auto keys = track_row.find("keys");
+        if(keys == track_row.end() || !keys->is_array() || keys->empty() || keys->size() > 256)
+          invalid(name, track_field + ".keys must be an array containing 1..256 keyframes.");
+        track.keys.reserve(keys->size());
+        for(size_t k = 0; k < keys->size(); ++k) {
+          const auto &key_row = (*keys)[k];
+          const auto key_field = track_field + ".keys[" + std::to_string(k) + "]";
+          if(!key_row.is_array() || key_row.size() != 11)
+            invalid(name, key_field + " must contain exactly [time,x,y,z,rx,ry,rz,rw,sx,sy,sz].");
+          BoneKey3D key;
+          key.time = number(key_row[0], name, key_field + "[0]", true);
+          if(key.time < 0) invalid(name, key_field + " time must not be negative.");
+          if(k > 0 && key.time <= track.keys[k - 1].time)
+            invalid(name, key_field + " time must be greater than the previous key in the same track.");
+          // The key's pose is the row minus its leading time, which pose_row reads as a
+          // ten-entry pose.
+          Json pose_values = Json::array();
+          for(size_t component = 1; component < 11; ++component) pose_values.push_back(key_row[component]);
+          pose_row(pose_values, name, key_field, key.pose);
+          if(key.time > clip.duration) clip.duration = key.time;
+          track.keys.push_back(key);
+        }
+        clip.tracks.push_back(std::move(track));
+      }
+      // duration is optional, but when given it must cover the clip: a shorter duration would
+      // silently truncate the animation the author keyed.
+      if(const auto span = row.find("duration"); span != row.end()) {
+        const auto declared = number(*span, name, field + ".duration", true);
+        if(declared <= 0) invalid(name, field + ".duration must be greater than zero.");
+        if(declared < clip.duration)
+          invalid(name, field + ".duration must be at least the last keyframe time (" + std::to_string(clip.duration) + "s).");
+        clip.duration = declared;
+      }
+      converted.clips.push_back(std::move(clip));
+    }
+    converted.byte_cost = sizeof(AnimationAsset3D) + ownership_cost + converted.clips.capacity() * sizeof(AnimationClip3D);
+    for(const auto &clip : converted.clips) {
+      converted.byte_cost += string_allocation(clip.name) + clip.tracks.capacity() * sizeof(BoneTrack3D);
+      for(const auto &track : clip.tracks) converted.byte_cost += track.keys.capacity() * sizeof(BoneKey3D);
+    }
+    if(converted.byte_cost > asset_limit) invalid(name, "Converted 3D animation exceeds the supported asset size limit.");
     return converted;
   }
 }

@@ -46,6 +46,36 @@ namespace {
     CHECK(throws([&] { editor::check_three_d_descriptor(folder.root, mesh_path, mesh(imported_folder + "m9.material.json")); }));
   }
 
+  // A skeleton or an animation is a 3D descriptor too: the editor must reject bad bones and
+  // bad keyframes on save, with the same path rules as a mesh.
+  const std::string skeleton = R"({"version":1,"bones":[{"name":"hips"},{"name":"spine","parent":0}]})";
+  const std::string animation = R"({"version":1,"clips":[{"name":"walk","tracks":[{"bone":0,"keys":[[0,0,0,0,0,0,0,1,1,1,1]]}]}]})";
+
+  void skeletons_and_animations_pass_at_ordinary_paths() {
+    TemporaryFolder folder;
+    write(folder.root / "assets/rig/actor.skel.json", skeleton);
+    write(folder.root / "assets/rig/actor.anim3d.json", animation);
+    editor::check_three_d_descriptor(folder.root, "assets/rig/actor.skel.json", skeleton);
+    editor::check_three_d_descriptor(folder.root, "assets/rig/actor.anim3d.json", animation);
+    // A new file checks before its file exists.
+    editor::check_three_d_descriptor(folder.root, "assets/rig/new.skel.json", skeleton);
+    editor::check_three_d_descriptor(folder.root, "assets/rig/new.anim3d.json", animation);
+  }
+
+  void bad_rig_descriptors_are_rejected_like_meshes() {
+    TemporaryFolder folder;
+    CHECK(throws([&] { editor::check_three_d_descriptor(folder.root, "assets/rig/actor.skel.json", "{"); }));
+    CHECK(throws([&] { editor::check_three_d_descriptor(folder.root, "assets/rig/actor.skel.json",
+      R"({"version":1,"bones":[{"name":"hips"},{"name":"spine","parent":5}]})"); }));
+    CHECK(throws([&] { editor::check_three_d_descriptor(folder.root, "assets/rig/actor.anim3d.json",
+      R"({"version":1,"clips":[{"name":"walk","tracks":[{"bone":0,"keys":[[0,0,0,0,0,0,0,1,1,1]]}]}]})"); }));
+    // 63 bytes is the asset path limit: "assets/rig/" plus 56 x plus ".skel.json" is over it.
+    const auto long_path = fs::u8path("assets/rig/" + std::string(56, 'x') + ".skel.json");
+    CHECK(throws([&] { editor::check_three_d_descriptor(folder.root, long_path, skeleton); }));
+    // A plain JSON file that is not a rig descriptor is not checked.
+    editor::check_three_d_descriptor(folder.root, "assets/rig/notes.json", "{");
+  }
+
   void invalid_contents_and_paths_are_still_rejected() {
     TemporaryFolder folder;
     const fs::path path = "assets/material/warm.material.json";
@@ -66,6 +96,8 @@ namespace {
 int main() {
   materials_at_ordinary_paths_pass();
   meshes_at_ordinary_paths_pass_with_their_materials();
+  skeletons_and_animations_pass_at_ordinary_paths();
+  bad_rig_descriptors_are_rejected_like_meshes();
   invalid_contents_and_paths_are_still_rejected();
   std::puts("3D descriptor save checks passed");
   return EXIT_SUCCESS;

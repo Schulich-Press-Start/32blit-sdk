@@ -140,6 +140,15 @@ namespace sdk {
     /// @brief Check new .mesh.json contents as if they were saved at @p descriptor_path; same rules as check_material3d().
     /// Referenced materials and their textures load from the project as usual.
     void check_mesh3d(std::string_view descriptor_path, std::string_view contents);
+    /// @brief Load a .skel.json descriptor: 1 to 32 bones in parent-first order, each with a rest
+    /// transform and an optional explicit inverse bind matrix.
+    std::shared_ptr<const SkeletonAsset3D> skeleton3d(std::string_view descriptor_path);
+    /// @brief Load a .anim3d.json descriptor: 1 to 16 named clips, each with per-bone keyframe tracks.
+    std::shared_ptr<const AnimationAsset3D> animation3d(std::string_view descriptor_path);
+    /// @brief Check new .skel.json contents as if they were saved at @p descriptor_path; same rules as check_mesh3d().
+    void check_skeleton3d(std::string_view descriptor_path, std::string_view contents);
+    /// @brief Check new .anim3d.json contents as if they were saved at @p descriptor_path; same rules as check_mesh3d().
+    void check_animation3d(std::string_view descriptor_path, std::string_view contents);
     /// @brief Current counters.
     Stats stats() const { return {read_count_, decode_count_, paths_.size()}; }
 
@@ -159,6 +168,8 @@ namespace sdk {
     std::string read(const std::filesystem::path &path, std::string_view name, size_t limit);
     MaterialAsset3D convert_material3d(const nlohmann::json &descriptor, std::string_view name);
     MeshAsset3D convert_mesh3d(const nlohmann::json &descriptor, std::string_view name);
+    SkeletonAsset3D convert_skeleton3d(const nlohmann::json &descriptor, std::string_view name);
+    AnimationAsset3D convert_animation3d(const nlohmann::json &descriptor, std::string_view name);
 
     const std::filesystem::path root_;
     std::map<std::string, std::filesystem::path, std::less<>> paths_;
@@ -171,6 +182,8 @@ namespace sdk {
     std::map<std::filesystem::path, std::weak_ptr<const TextureAsset3D>> textures3d_;
     std::map<std::filesystem::path, std::weak_ptr<const MaterialAsset3D>> materials3d_;
     std::map<std::filesystem::path, std::weak_ptr<const MeshAsset3D>> meshes3d_;
+    std::map<std::filesystem::path, std::weak_ptr<const SkeletonAsset3D>> skeletons3d_;
+    std::map<std::filesystem::path, std::weak_ptr<const AnimationAsset3D>> animations3d_;
     uint64_t read_count_ = 0;
     uint64_t decode_count_ = 0;
   };
