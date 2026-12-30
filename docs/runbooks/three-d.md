@@ -189,6 +189,28 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # rope_single, rope_match and rope_triangles (24 per segment). Rejected with --mesh and with --draw (a
 # prefix of a list where ropes come first is not the far part of the level), and every rope modifier is
 # rejected without --ropes.
+# --rooms 1..64 re-lays the procedural cubes as a chain of equal rooms along the view axis
+# (room r's front layer at z = 9 + r*(depth+3)) so a zone is one contiguous run of submissions,
+# which is the shape a portal pass needs. The same cube count stays the same workload: each room
+# holds cubes/rooms cubes on its own grid_side grid, so per-room density matches the single-grid
+# fixture at that count. --meshes must be a multiple of --rooms. Room 0's bounds run back behind
+# the eye because the fixture's camera has always stood at the origin, and the far plane widens to
+# cover the whole chain - otherwise the renderer's existing frustum cull already declines the far
+# rooms and the rows measure the far plane, not the pass. --rooms 1 keeps the historic single grid,
+# so it reproduces the pre-existing layouts and their checksums. Boundary walls: --portals 0..rooms-1
+# makes that many boundaries doors (no wall at all, aperture = the whole cross-section) and the rest
+# solid rects across the room, placed inside the room in front of them. The walls are what make an
+# unreached room genuinely invisible: skipping a room behind a solid wall must draw a byte-identical
+# frame, and a door-shaped hole in a closed boundary would leak it and turn the saving into a visual
+# change. --visibility selects the arm: 0 no pass (what the scene does today), 1 pass runs every
+# frame and the full list is still submitted (the mechanism's price alone), 2 pass runs and only
+# reached zones plus unzoned submissions are handed over. The pass is the SDK's own culling
+# primitive - sdk::Frustum3D(camera) and intersects_box - plus a flood fill over boundaries that
+# are open, in view and lead to a zone in view, with no allocation per frame. Reported as rooms,
+# room_side, room_layers, per_room, portals, walls, groups_per_room, visibility, zones_visible
+# (+min/max), zone_submissions (+min/max), zone_triangles and room_far_plane, with a separate
+# zone_pass_wall timing so arm 2's saving can be separated from its cost. --rooms rejects --mesh,
+# --ropes, --billboards, --draw, --shift-z, --occluder and --sync, and --visibility requires --rooms.
 # --sync 0|1|2 prices the scene's per-draw render-state re-apply. 0 sets each instance's options and
 # shadow flag once at placement; 1 re-applies the identical struct before every measured frame (what the
 # scene used to do); 2 re-applies while toggling vertex_colors and the shadow flag, so a renderer holding a

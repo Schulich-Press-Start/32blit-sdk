@@ -1310,16 +1310,16 @@ which re-derives each stored percentage from its own samples and rejects compari
 recorded options do not select exactly one row. That is a hard requirement now: a pair must
 carry `base_config` and `compared_config` naming every option axis, because a checksum can
 legitimately be shared by two configurations that were proved pixel-identical and can then
-no longer say which row a comparison meant. All 177 comparisons across the sixteen
-sample-schema records (218 samples) are anchored that way; the twelve older records use a
+no longer say which row a comparison meant. All 197 comparisons across the seventeen
+sample-schema records (246 samples) are anchored that way; the twelve older records use a
 different schema and the auditor reports them as skipped rather than silently passing them.
 The axis list the auditor resolves pairs against now includes `texture`, `meshes`,
 `instances`, `instance_capacity`, `render_call`, `drawn`, `texture_uploads`,
 `texture_upload_bytes`, `shift_z`, `shift_from`, `shifted_instances`, `occluder_z`, `billboards`,
 `billboard_mode`, `billboard_blend`, `billboard_lit`, `billboard_hidden`, `billboard_size`,
-`billboard_triangles`, `ropes`, `rope_radius`, `rope_single`, `rope_match`, `rope_triangles` and
-`sync`, which is what caught six texture-size rows becoming ambiguous the moment the first of those
-records landed. Samples in these
+`billboard_triangles`, `ropes`, `rope_radius`, `rope_single`, `rope_match`, `rope_triangles`,
+`sync`, `rooms`, `portals`, `walls`, `visibility` and `room_far_plane`, which is what caught six
+texture-size rows becoming ambiguous the moment the first of those records landed. Samples in these
 records are unique by configuration rather than by checksum, because two configurations
 that are proved pixel-identical share one.
 Renderer-only
@@ -1686,6 +1686,59 @@ Samples, derived pairs and commands are in
 [miyoo-occlusion.json](../tools/three-d-checks/miyoo-occlusion.json). Renderer-only cost at
 a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time, not T113-S3
 evidence.
+
+### What a room/portal visibility pass costs at one gigahertz
+
+The occlusion section above ended with "46 us per hidden instance is the price to size a portal
+system against". `--rooms`, `--portals` and `--visibility` size the system itself. `--rooms 4..64`
+re-lays the same 128 cubes as a chain of equal rooms along the view axis, split so each room is one
+contiguous run of submissions; `--portals` decides how many boundaries are doors (no wall) and the
+rest get a solid wall inside the room in front of them, which is what makes an unreached room
+genuinely invisible rather than merely unreached. `--visibility` selects the arm: `0` no pass (what
+the scene does today), `1` the pass runs every frame and the full list is still submitted, `2` the
+pass runs and only reached zones are submitted. The pass is `sdk::Frustum3D` plus one box test per
+zone plus a flood fill over boundaries that are open, in view and lead to a zone in view, and it
+allocates nothing per frame. Device medians, observed 1 GHz, 320x240, four bands, two lanes,
+single-sided and Flat, moving camera, five passes of sixteen frames, far plane widened to cover the
+whole chain so the far rooms are inside the frustum.
+
+| Zones, all boundaries sealed | Submitted | Renderer process CPU vs no pass | Same frame? |
+| ---: | ---: | ---: | :--- |
+| 4 rooms | 9 of 35 | **−41.5%** | byte-identical |
+| 8 rooms | 5 of 39 | **−56.2%** | byte-identical |
+| 16 rooms | 3 of 47 | **−69.3%** | byte-identical |
+| 32 rooms | 2 of 63 | **−74.0%** | byte-identical |
+| 64 rooms | 2 of 127 | **−81.5%** | byte-identical |
+
+- **The pass is cheap and the skipping is the whole win.** The pass itself measures 14.9 us per
+  frame at four zones and 29.7 us at sixty-four, roughly 0.25 us per extra zone, which is well under
+  a per cent of these frames; its arm-to-arm delta brackets zero (−0.7% to +2.3% process CPU), so it
+  is too small to price by A/B and the separate `zone_pass_wall` timing is the number to quote.
+  Acting on the answer then removes 41.5% to 81.5% of renderer process CPU as the chain gets longer.
+- **Skipping a sealed zone is exact, not approximate.** At every room count and portal count, all
+  three arms draw the byte-identical frame (`23564f9f64608915` at four zones … `9e719d3f6fbe8cee` at
+  sixty-four), so the saving is work the renderer was doing on invisible geometry rather than
+  geometry deleted from the level.
+- **Zones must be contiguous runs of submissions to be cheap.** With zones laid out as ranges,
+  rebuilding the list costs nothing measurable: at every all-boundaries-open configuration,
+  submitting the rebuilt list stayed within 3.4% of submitting the full list while the pass alone
+  accounted for most of that. A zone scattered through the list would need a test per submission
+  instead of a range copy.
+- **Zone count is a design budget with a small price.** 64 zones cost about 15 us a frame more than
+  8 zones in the pass itself, which is nothing against the 41-82% the sealed rows recover. The 64
+  rooms here are the shape of an indoor level; the ceiling on the saving is how much of the level
+  sits behind an unreached boundary, so a corridor the player can see straight down recovers nothing.
+- **The far plane is part of the comparison.** These rows widen `far_plane` to cover the chain,
+  because otherwise the renderer's own frustum cull already declines the far rooms at about 1.6 us
+  an instance (see the off-screen record) and the rows would measure the far plane instead of the
+  pass. A real level whose far rooms are beyond the far plane needs no portal pass to hide them.
+
+Samples, derived pairs and commands are in
+[miyoo-portals.json](../tools/three-d-checks/miyoo-portals.json). The sweep was run twice: once with
+a locally written frustum, then re-run on device after substituting the shipped `sdk::Frustum3D`,
+with all 28 checksum sets identical between runs, so the recorded mechanism is the one
+`libs/game_scene` would call. Renderer-only cost at a pinned clock on Miyoo hardware; not displayed
+FPS, not a game frame time, not T113-S3 evidence.
 
 ### What omitting a draw is worth at one gigahertz
 

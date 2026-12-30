@@ -2,6 +2,9 @@
 // Billboard poses are Affine3D, which three_d.hpp only forward declares; the helper that
 // builds one from a Transform3DValue lives with the type. Public header, same library.
 #include "affine_3d.hpp"
+// The zone pass prices the SDK's own culling primitive rather than a stand-in, so the number
+// recorded is the cost of what libs/game_scene would actually call.
+#include "vec3d_math.hpp"
 #include "graphics/surface.hpp"
 #if BLIT3D_BENCH_MESH
 // Optional real-asset fixture (--mesh). ProjectAssets is public SDK C++17: the
@@ -206,6 +209,39 @@ struct Arguments {
     // flag. Every arm draws byte-identical pixels: arm 2's vertex_colors toggle selects a
     // colour stream the mesh does not have, so the setter hands Pip3D a null array either way.
     unsigned sync = 0;
+    // Phase 4.3's plan is a zone/portal pass in the scene: rooms with world bounds, doors
+    // between them, and a per-frame flood fill from the camera's room that hands
+    // render_scene() only the rooms it can reach. Nothing about that has been priced, and it
+    // is a mechanism that costs every frame whether or not it saves anything, so it is
+    // measured here before any component exists.
+    //
+    // --rooms 1..64 replaces the single cubic grid with that many rooms along the view axis,
+    // each holding cubes/rooms cubes on its own grid_side(per_room) grid, room r's front face
+    // at z = 3 + r*(room_depth + 3). The camera moves inside room 0: a camera outside every
+    // room makes the plan's own "unzoned stays always-visible" rule fire on every frame, so
+    // every row would price nothing. Far plane widens to cover the whole chain, otherwise
+    // the far rooms sit outside the frustum and the renderer's existing cull already declines
+    // them - which is a finding, not a fixture. Each room's submissions are contiguous, and
+    // --meshes must split into a whole number of groups per room, so a zone is a slice.
+    // Each boundary between rooms gets a wall across the room's cross-section, with an
+    // opening only where a portal exists; those walls are what make a sealed room's geometry
+    // genuinely invisible today rather than merely unreached, which is the difference between
+    // "the pass saved work" and "the pass deleted the level".
+    unsigned rooms = 0;
+    // --portals 0..rooms-1 is how many of the boundaries are doors; the rest are solid wall.
+    // Fewer portals than boundaries is the shape of the win: a room the fill cannot reach is
+    // hidden behind a real wall, so skipping it draws a byte-identical frame. Unset means
+    // every boundary open, i.e. one straight corridor the fill must traverse, which prices the
+    // mechanism with nothing to save; --portals 0 is the other extreme, a sealed room per
+    // zone, where skipping unreached zones must leave the frame byte-identical.
+    int portals = -1;
+    // Which of the three states of the pass is measured:
+    //   0  no pass at all - the scene today, every submission handed over
+    //   1  pass runs every frame, list still holds everything - the mechanism's cost alone
+    //   2  pass runs and only reached zones are handed over - the mechanism plus its saving
+    // Arm 1 and arm 2 may or may not draw the same frame; the reported checksum decides
+    // whether what the pass skipped was actually invisible.
+    unsigned visibility = 0;
 };
 [[noreturn]] void usage() {
     std::fprintf(stderr, "usage: blit_renderer_bench [--cubes 1..512] [--frames 1..120] [--lights 0..4] "
@@ -219,7 +255,8 @@ struct Arguments {
                          "[--billboard-blend cutout|alpha] [--billboard-lit] "
                          "[--billboard-hidden 0..billboards] [--billboard-size 1..8] "
                          "[--ropes 1..512] [--rope-radius 1..100] [--rope-single] [--rope-match] "
-                         "[--sync 0|1|2] [--capture-prefix PATH]\n"
+                         "[--sync 0|1|2] [--rooms 1..64] [--portals 0..rooms-1] "
+                         "[--visibility 0|1|2] [--capture-prefix PATH]\n"
                          "       blit_renderer_bench --mesh PROJECT_ROOT MESH_NAME [same options; --cubes = copies]\n");
     std::exit(2);
 }
@@ -355,6 +392,15 @@ Arguments arguments(int argc, char** argv) {
             result.rope_single = true;
         } else if (!std::strcmp(argv[i], "--rope-match")) {
             result.rope_match = true;
+        } else if (!std::strcmp(argv[i], "--rooms")) {
+            if (++i == argc) usage();
+            result.rooms = number(argv[i]);
+        } else if (!std::strcmp(argv[i], "--portals")) {
+            if (++i == argc) usage();
+            result.portals = number(argv[i]);
+        } else if (!std::strcmp(argv[i], "--visibility")) {
+            if (++i == argc) usage();
+            result.visibility = number(argv[i]);
         } else if (!std::strcmp(argv[i], "--sync")) {
             if (++i == argc) usage();
             result.sync = number(argv[i]);
@@ -448,6 +494,30 @@ Arguments arguments(int argc, char** argv) {
     // either on, the row would change the image and stop being a pure cost comparison.
     if (result.sync == 2 && (result.vertex_colors || result.shadows))
         usage();
+    // Zone/portal pricing. A room chain is a property of the procedural layout, so it shares
+    // no run with an imported model (whose copies carry their own centring), ropes or
+    // billboards (separate instances with no zone to belong to), --draw (which already picks a
+    // prefix of the list by hand, the same thing the pass would do), --shift-z (which would
+    // slide whole groups through walls) or --occluder (which asks what happens inside the
+    // frustum, a different question). Combining them would produce a row that cannot be
+    // attributed to either mechanism.
+    if (result.visibility > 2) usage();
+    if (result.rooms) {
+        if (result.rooms > 64 || result.mesh_root || result.mesh_name || result.ropes ||
+            result.billboards || result.draw || result.shift_z || result.occluder_z || result.sync)
+            usage();
+        // Every room must hold the same number of cubes, and the level must split into a whole
+        // number of groups per room, or a submission straddles two rooms and no bucketing could
+        // name which zone it belongs to. --rooms 1 is the control: one zone, no boundaries.
+        if (result.cubes % result.rooms || result.meshes < result.rooms || result.meshes % result.rooms)
+            usage();
+        // Unset means every boundary is a door: one corridor the fill must cross, which prices
+        // the mechanism with nothing to skip. --portals 0 is the other extreme, a sealed room
+        // per zone, where skipping unreached zones has to leave the frame byte-identical.
+        if (result.portals < 0) result.portals = int(result.rooms) - 1;
+        if (result.portals >= int(result.rooms)) usage();
+    }
+    else if (result.portals >= 0 || result.visibility) usage();
     return result;
 }
 
@@ -481,11 +551,125 @@ struct PlacedAsset {
 };
 
 // Fixed-size fixture storage is reused, never grown during a measurement.
+//
+// The room chain --rooms builds. Rooms lie along the view axis in the order their cubes were
+// generated, so a room's submissions are one contiguous slice of the placement order, which
+// is what the scene's planned zone bucketing needs. Room r's first cube layer sits at
+// front_z(r); the boundary wall with room r+1 stands halfway across the gap between them,
+// and a room's own bounds run wall to wall so a camera standing in empty floor still counts
+// as inside it - the plan's rule, since an outside camera makes every zone always-visible and
+// would price nothing. Room 0 starts at the z the single-grid fixture has always used, so
+// --rooms 1 reproduces the existing layouts and their checksums exactly and the room axis is
+// self-checking against every measurement already recorded.
+constexpr unsigned max_rooms = 64;
+struct RoomLayout {
+    unsigned rooms = 1, per_room = 1, side = 1, layers = 1, groups_per_room = 1, portals = 0;
+    float half_x = 0.0f, half_y = 0.0f, room_span = 0.0f;
+    float front_z(unsigned room) const { return 9.0f + float(room) * (room_span + 3.0f); }
+    float wall_z(unsigned boundary) const { return front_z(boundary) + room_span + 1.5f; }
+    // Room 0's bounds run back behind the eye. The fixture's camera has always stood at the
+    // origin with the level ahead of it, so a room that starts at its first cube would leave
+    // the camera unzoned on every row and every row would price the "unzoned keeps everything"
+    // escape hatch instead of the pass.
+    float bounds_min_z(unsigned room) const { return room ? wall_z(room - 1) : -1.0f; }
+    float bounds_max_z(unsigned room) const { return room + 1u < rooms ? wall_z(room) : front_z(room) + room_span + 1.5f; }
+    // A boundary is a door when its index is below the portal count; every other boundary is a
+    // wall with a door-shaped opening in it.
+    bool open(unsigned boundary) const { return boundary < portals; }
+    unsigned closed_walls() const { return rooms - 1u - portals; }
+    void build(unsigned cubes, unsigned room_count, unsigned groups, unsigned portal_count) {
+        rooms = room_count;
+        portals = portal_count;
+        per_room = cubes / room_count;
+        side = unsigned(grid_side(per_room));
+        layers = (per_room + side * side - 1) / (side * side);
+        groups_per_room = groups / room_count;
+        // The cross-section is the outer cube faces, exactly as the single-grid fixture has them.
+        half_x = float(side - 1) * .5f * 1.6f + .55f;
+        half_y = half_x;
+        room_span = float(layers - 1) * 2.0f;
+    }
+    unsigned room_of_group(unsigned group) const { return group / groups_per_room; }
+    // The boundary wall with the next room belongs to this room, so skipping a room takes its
+    // own far wall with it while the wall that hides it stays with the room in front of it.
+    bool wall_after_group(unsigned group) const {
+        return (group + 1u) % groups_per_room == 0u && (group + 1u) / groups_per_room < rooms
+               && !open((group + 1u) / groups_per_room - 1u);
+    }
+};
+
+// The zone graph and the per-frame pass a scene would run, priced against the same arithmetic
+// the real thing would use. Fixed-size arrays throughout: the pass allocates nothing, which is
+// the scene's own rule for its render path. Rooms form a chain, so boundary i joins room i and
+// room i + 1 and a room's only boundaries are i-1 behind it and i in front of it - no adjacency
+// list is needed to walk the graph.
+struct ZoneGraph {
+    unsigned rooms = 1;
+    float low[max_rooms][3]{};
+    float high[max_rooms][3]{};
+    // One entry per boundary: the plane it sits in, the opening's extent, and whether it is a
+    // wall (closed to the fill) or a door.
+    float boundary_z[max_rooms]{};
+    float boundary_half_x = 0.0f, boundary_bottom = 0.0f, boundary_top = 0.0f;
+    bool closed[max_rooms]{};
+    unsigned wall_count = 0;
+    // Bounds outside the view are pruned once per frame by an AABB test and reused by the walk,
+    // so it is scratch state the pass writes: visible_zones is not const for that reason.
+    bool zone_in_view[max_rooms]{};
+    unsigned zone_for(const sdk::Vec3D& point) const {
+        for (unsigned room = 0; room < rooms; ++room)
+            if (point.x >= low[room][0] && point.x <= high[room][0]
+                && point.y >= low[room][1] && point.y <= high[room][1]
+                && point.z >= low[room][2] && point.z <= high[room][2])
+                return room;
+        // No room contains the camera. The plan's rule is that unzoned content stays visible,
+        // which the caller reads as "keep everything"; pricing that row would measure nothing.
+        return max_rooms;
+    }
+    // Portal opening as a testable box: thin in z, so a slab half a world unit either side.
+    bool portal_in_view(const sdk::Frustum3D& frustum, unsigned boundary) const {
+        const float z = boundary_z[boundary];
+        return frustum.intersects_box({-boundary_half_x, boundary_bottom, z - .5f},
+                                      {boundary_half_x, boundary_top, z + .5f});
+    }
+    // The pass: locate the camera's room, then walk outward through boundaries that are open,
+    // still in view, and lead to a room still in view. queue is caller-owned and reused per
+    // frame. Returns the mask of rooms to submit; ~0 means the camera is unzoned.
+    uint64_t visible_zones(const sdk::Frustum3D& frustum, const sdk::Vec3D& eye, unsigned queue[max_rooms]) {
+        const unsigned start = zone_for(eye);
+        if (start >= rooms) return ~0ull;
+        for (unsigned room = 0; room < rooms; ++room)
+            zone_in_view[room] = frustum.intersects_box(
+                {low[room][0], low[room][1], low[room][2]},
+                {high[room][0], high[room][1], high[room][2]});
+        uint64_t mask = 1ull << start;
+        unsigned head = 0, tail = 0;
+        queue[tail++] = start;
+        while (head < tail) {
+            const unsigned room = queue[head++];
+            // Boundary room joins room and room+1; boundary room-1 joins room-1 and room.
+            for (unsigned side = 0; side < 2; ++side) {
+                const unsigned boundary = side ? room : room - 1u;
+                if (room == 0u && side == 0u) continue;
+                if (room + 1u >= rooms && side == 1u) continue;
+                if (closed[boundary]) continue;
+                const unsigned other = side ? room + 1u : room - 1u;
+                if (mask & (1ull << other)) continue;
+                if (!zone_in_view[other] || !portal_in_view(frustum, boundary)) continue;
+                mask |= 1ull << other;
+                queue[tail++] = other;
+            }
+        }
+        return mask;
+    }
+};
+
 struct Geometry {
     std::array<sdk::Vertex3D, max_cubes * 24> vertices{};
     std::array<uint32_t, max_cubes * 36> indices{};
     // A different colour on each corner of every cube face, so each face is a gradient.
     std::array<sdk::Color3D, max_cubes * 24> colors{};
+    // One cubic grid for the whole level (every measurement taken before --rooms).
     void generate(unsigned cubes) {
         constexpr float q = .55f;
         constexpr sdk::Vertex3D faces[6][4] = {
@@ -511,6 +695,43 @@ struct Geometry {
                     value.position.z += z;
                     vertices[base + vertex] = value;
                     constexpr sdk::Color3D corner_colors[4]{{255,64,32},{32,255,64},{64,32,255},{255,255,255}};
+                    colors[base + vertex] = corner_colors[vertex];
+                }
+                for (unsigned index = 0; index < 6; ++index)
+                    indices[cube * 36 + face * 6 + index] = base + triangle_indices[index];
+            }
+        }
+    }
+    // The same cubes and the same face/colour construction, laid out as rooms instead of one
+    // grid: each room reuses the small cubic grid, so per-room density matches the single-grid
+    // fixture at that cube count rather than thinning out.
+    void generate_rooms(const RoomLayout& layout, unsigned cubes) {
+        constexpr float q = .55f;
+        constexpr sdk::Vertex3D faces[6][4] = {
+            {{{-q,-q,-q},{0,0,-1},0,1},{{-q,q,-q},{0,0,-1},0,0},{{q,q,-q},{0,0,-1},1,0},{{q,-q,-q},{0,0,-1},1,1}},
+            {{{-q,-q,q},{-1,0,0},0,1},{{-q,q,q},{-1,0,0},0,0},{{-q,q,-q},{-1,0,0},1,0},{{-q,-q,-q},{-1,0,0},1,1}},
+            {{{q,-q,-q},{1,0,0},0,1},{{q,q,-q},{1,0,0},0,0},{{q,q,q},{1,0,0},1,0},{{q,-q,q},{1,0,0},1,1}},
+            {{{q,-q,q},{0,0,1},0,1},{{q,q,q},{0,0,1},0,0},{{-q,q,q},{0,0,1},1,0},{{-q,-q,q},{0,0,1},1,1}},
+            {{{-q,q,-q},{0,1,0},0,1},{{-q,q,q},{0,1,0},0,0},{{q,q,q},{0,1,0},1,0},{{q,q,-q},{0,1,0},1,1}},
+            {{{-q,-q,q},{0,-1,0},0,1},{{-q,-q,-q},{0,-1,0},0,0},{{q,-q,-q},{0,-1,0},1,0},{{q,-q,q},{0,-1,0},1,1}}
+        };
+        constexpr unsigned triangle_indices[]{0,1,2,0,2,3};
+        constexpr sdk::Color3D corner_colors[4]{{255,64,32},{32,255,64},{64,32,255},{255,255,255}};
+        for (unsigned cube = 0; cube < cubes; ++cube) {
+            const unsigned room = cube / layout.per_room;
+            const unsigned index_in_room = cube % layout.per_room;
+            const float x = (float(int(index_in_room % layout.side)) - float(layout.side - 1) * .5f) * 1.6f;
+            const float y = (float(int(index_in_room / layout.side % layout.side))
+                             - float(layout.side - 1) * .5f) * 1.6f;
+            const float z = layout.front_z(room) + float(index_in_room / (layout.side * layout.side)) * 2.0f;
+            for (unsigned face = 0; face < 6; ++face) {
+                const unsigned base = cube * 24 + face * 4;
+                for (unsigned vertex = 0; vertex < 4; ++vertex) {
+                    auto value = faces[face][vertex];
+                    value.position.x += x;
+                    value.position.y += y;
+                    value.position.z += z;
+                    vertices[base + vertex] = value;
                     colors[base + vertex] = corner_colors[vertex];
                 }
                 for (unsigned index = 0; index < 6; ++index)
@@ -603,6 +824,8 @@ int main(int argc, char** argv) {
     if (sdk::Renderer3D::render_width() != width || sdk::Renderer3D::render_height() != height)
         fail("benchmark configuration differs from renderer");
     static Geometry geometry;
+    static RoomLayout layout;
+    static ZoneGraph graph;
     static Frame frame;
     // The imported-model fixture uses the same loader a running scene uses:
     // ProjectAssets::mesh3d() parses the descriptor, validates vertices, normals and
@@ -625,7 +848,12 @@ int main(int argc, char** argv) {
         fail("--mesh needs an SDK build that provides the asset loader (use tools/three-d-checks)");
 #endif
     } else {
-        geometry.generate(args.cubes);
+        if (args.rooms)
+            layout.build(args.cubes, args.rooms, args.meshes, unsigned(args.portals));
+        if (layout.rooms > 1)
+            geometry.generate_rooms(layout, args.cubes);
+        else
+            geometry.generate(args.cubes);
     }
     // The same checker pattern at any power-of-two size: UVs are fixed by the geometry, so
     // a larger texture means more texels per screen pixel, which is the oversized-asset
@@ -659,7 +887,11 @@ int main(int argc, char** argv) {
     // The procedural fixture's submission count is the variable --meshes controls, so the
     // renderer's capacity has to cover it; --meshes only ever splits one mesh, so the
     // texture count stays one.
-    const unsigned procedural_submissions = args.meshes;
+    // Wall geometry is shared by every closed boundary: all rooms are the same size, so one mesh
+    // serves the whole chain and each wall is a translated instance, the way an authored level's
+    // rooms would share wall meshes. Computed after the layout exists.
+    const unsigned wall_mesh = layout.closed_walls() ? 1u : 0u;
+    const unsigned procedural_submissions = args.meshes + layout.closed_walls();
     // --occluder adds one mesh and one instance of its own, so capacity has to cover it.
     const unsigned plate = args.occluder_z ? 1u : 0u;
     // --ropes adds one shared mesh plus one instance per segment, exactly as the scene runtime
@@ -671,8 +903,8 @@ int main(int argc, char** argv) {
     if (args.capacity && args.capacity < live)
         fail("--capacity must be at least the instances this run places");
     sdk::Config3D config;
-    config.max_meshes = uint16_t(primitives > level_submissions + rope_mesh
-        ? primitives : level_submissions + rope_mesh);
+    config.max_meshes = uint16_t(primitives > level_submissions + rope_mesh + wall_mesh
+        ? primitives : level_submissions + rope_mesh + wall_mesh);
     config.max_textures = uint16_t(primitives);
     config.max_instances = uint16_t(args.capacity ? args.capacity : live);
     config.max_billboards = uint16_t(args.billboards > 1 ? args.billboards : 1);
@@ -686,6 +918,10 @@ int main(int argc, char** argv) {
     // that actually reached the renderer.
     std::vector<sdk::Instance3D> placed_instances;
     std::vector<unsigned> instance_triangles;
+    // Which zone each placed submission belongs to, so the measured pass can drop a whole
+    // contiguous slice of the list rather than search it. max_rooms means unzoned: kept on
+    // every frame, which is the plan's rule for content with no zone.
+    std::vector<unsigned> instance_zone;
     // The options each instance was placed with, so --sync replays exactly what
     // placement set rather than a struct that happens to differ for some instances.
     std::vector<sdk::MeshRenderOptions3D> placed_options;
@@ -728,6 +964,7 @@ int main(int argc, char** argv) {
         placed_instances.push_back(plate_instance);
         instance_triangles.push_back(2u);
         placed_options.push_back(options);
+        instance_zone.push_back(max_rooms);
     }
 #if BLIT3D_BENCH_MESH
     if (placed.mesh) {
@@ -920,6 +1157,7 @@ int main(int argc, char** argv) {
                 }
                 placed_instances.push_back(instance);
                 instance_triangles.push_back(24u);
+                instance_zone.push_back(max_rooms);
             }
         }
         // One mesh holding every cube (the default, and every earlier measurement), or the
@@ -933,6 +1171,26 @@ int main(int argc, char** argv) {
         // mesh holding a whole level quantises coarsely while a mesh holding one cube is
         // far finer. The index buffers are rebuilt per group with remapped indices because
         // indices are mesh-local.
+        // Boundary walls, shared by every closed boundary: all rooms are the same size, so one
+        // mesh serves the whole chain and each wall is a translated instance, the way an authored
+        // level's rooms would share wall meshes. A closed boundary is a solid rect across the
+        // room's whole cross-section - the opening belongs to the boundaries that ARE portals,
+        // which get no wall at all. That is what makes the arms comparable: a room the fill
+        // cannot reach is behind solid wall, so skipping it must draw a byte-identical frame, and
+        // a door-shaped hole would leak the room and turn the saving into a visual change. Each
+        // wall sits inside its own room's slice, keeping a zone one contiguous run of submissions
+        // as the plan's ZoneSlice bucketing needs; the wall that hides a room belongs to the room
+        // in front of it, so skipping a room takes its own far wall with it.
+        sdk::Mesh3D wall;
+        if (wall_mesh) {
+            const float hx = layout.half_x, hy = layout.half_y;
+            const sdk::Vertex3D wall_vertices[4]{
+                {{-hx, -hy, 0}, {0, 0, -1}, 0, 1}, {{-hx, hy, 0}, {0, 0, -1}, 0, 0},
+                {{hx, hy, 0}, {0, 0, -1}, 1, 0}, {{hx, -hy, 0}, {0, 0, -1}, 1, 1}};
+            const uint32_t wall_indices[6]{0, 1, 2, 0, 2, 3};
+            wall = renderer->create_mesh({wall_vertices, 4, wall_indices, 6, nullptr}, error);
+            require(bool(wall), error);
+        }
         std::vector<uint32_t> group_indices;
         for (unsigned group = 0; group < args.meshes; ++group) {
             const unsigned lo = args.cubes * group / args.meshes;
@@ -971,6 +1229,41 @@ int main(int argc, char** argv) {
                 shifted.position = {0, 0, float(args.shift_z)};
                 require(renderer->set_transform(instance, shifted, error), error);
             }
+            instance_zone.push_back(args.rooms ? layout.room_of_group(group) : max_rooms);
+            if (wall && layout.wall_after_group(group)) {
+                const auto instance = renderer->create_instance(wall, sdk::Texture3D{}, error);
+                require(bool(instance), error);
+                sdk::Transform3DValue pose;
+                pose.position = {0, 0, layout.wall_z(layout.room_of_group(group))};
+                require(renderer->set_transform(instance, pose, error), error);
+                require(renderer->set_material(instance, sdk::Texture3D{}, {110, 104, 96}, error), error);
+                require(renderer->set_render_options(instance, options, error), error);
+                placed_instances.push_back(instance);
+                instance_triangles.push_back(2u);
+                placed_options.push_back(options);
+                instance_zone.push_back(layout.room_of_group(group));
+            }
+        }
+        // The zone graph the measured pass walks. Bounds are the rooms' own volumes, wall to
+        // wall, so the fill's "which room is the camera in" step matches the geometry.
+        graph.rooms = layout.rooms;
+        // A portal's aperture is the whole cross-section, because a boundary that is a portal has
+        // no wall in it at all.
+        graph.boundary_half_x = layout.half_x;
+        graph.boundary_bottom = -layout.half_y;
+        graph.boundary_top = layout.half_y;
+        for (unsigned room = 0; room < layout.rooms; ++room) {
+            graph.low[room][0] = -layout.half_x;
+            graph.low[room][1] = -layout.half_y;
+            graph.low[room][2] = layout.bounds_min_z(room);
+            graph.high[room][0] = layout.half_x;
+            graph.high[room][1] = layout.half_y;
+            graph.high[room][2] = layout.bounds_max_z(room);
+        }
+        for (unsigned boundary = 0; boundary + 1u < layout.rooms; ++boundary) {
+            graph.boundary_z[boundary] = layout.wall_z(boundary);
+            graph.closed[boundary] = !layout.open(boundary);
+            if (graph.closed[boundary]) ++graph.wall_count;
         }
     }
     // The default {0,0,1} light is what every earlier measurement used, so leaving it
@@ -1010,11 +1303,17 @@ int main(int argc, char** argv) {
     }
 
     std::array<sdk::Camera3DValue, max_frames> cameras{};
+    // The whole room chain has to be inside the frustum. Left at the historic 40, the far
+    // rooms would sit past the far plane and the renderer's existing frustum cull would
+    // already decline them, which measures the far plane rather than the portal pass. The
+    // wide value is a documented part of these rows, never a hidden extra lever.
+    const float room_far = layout.rooms > 1
+        ? std::max(40.0f, layout.bounds_max_z(layout.rooms - 1) + 2.0f) : 40.0f;
     for (unsigned i = 0; i < args.frames; ++i) {
         auto& camera = cameras[i];
         camera.position = {0,0,0};
         camera.target = {0,0,1};
-        camera.far_plane = 40;
+        camera.far_plane = room_far;
         if (args.moving_camera) {
             // Fixed frame-index path, independent of measured speed or frame count.
             const float phase = float(i) * .075f;
@@ -1055,11 +1354,78 @@ int main(int argc, char** argv) {
     const size_t depth_bytes = args.depth_capture ? size_t(width) * height * 2u : 0u;
     // Billboards reach the renderer only through the explicit list entry point, so a run that
     // places any uses the list form rather than silently drawing none. This is what
-    // GameScene3D calls.
-    const bool list_form = args.render_list || args.billboards > 0;
+    // GameScene3D calls. A room run uses it on every arm, including --visibility 0: the arms
+    // must differ only in whether the pass runs, not in which entry point they measure, so the
+    // control row has to be the same render_scene() call the acting arm uses.
+    const bool list_form = args.render_list || args.billboards > 0 || args.rooms > 0;
+    // Zones as contiguous submission ranges, which is what the plan's bucketing needs and what
+    // makes skipping a room one memcpy instead of a test per submission. Built once here, from
+    // the placement order, so no per-frame work pays for the layout.
+    struct ZoneSlice { size_t offset, count; };
+    std::vector<ZoneSlice> slices(graph.rooms);
+    unsigned unzoned_offset = 0, unzoned_count = 0;
+    if (layout.rooms > 1) {
+        if (instance_zone.size() != placed_instances.size())
+            fail("--rooms recorded a zone for a submission it did not place");
+        size_t cursor = 0;
+        for (unsigned room = 0; room < graph.rooms; ++room) {
+            size_t end = cursor;
+            while (end < instance_zone.size() && instance_zone[end] == room) ++end;
+            if (end == cursor) fail("--rooms placed no submissions for a zone");
+            slices[room] = {cursor, end - cursor};
+            cursor = end;
+        }
+        // Anything left after the last zone is unzoned and stays on every frame.
+        unzoned_offset = cursor;
+        unzoned_count = unsigned(instance_zone.size() - cursor);
+    }
+    // The pass a scene would run: find the camera's zone, flood outward through boundaries that
+    // are open and still in view, then hand render_scene() the slices on the mask.
+    // --visibility 1 runs it and passes the full list anyway, so the row prices the mechanism
+    // alone; --visibility 2 acts on the answer. The pass is timed on its own as well, because
+    // arm 2's wall folds its cost together with its saving and only a separate timer can say
+    // which is which. zone_list is reserved once: the measured interval allocates nothing.
+    std::vector<sdk::Instance3D> zone_list;
+    zone_list.reserve(placed_instances.size());
+    unsigned zone_queue[max_rooms]{};
+    size_t zone_submissions = 0;
+    unsigned zone_triangles = 0, zones_visible = 0, zones_min = 0, zones_max = 0;
+    size_t submissions_min = 0, submissions_max = 0;
+    const auto zone_pass = [&](const sdk::Camera3DValue& camera) {
+        if (layout.rooms <= 1 || args.visibility == 0) return;
+        // The SDK's own culling primitive, so the recorded cost is the cost of the real call.
+        const sdk::Frustum3D frustum(camera);
+        const uint64_t mask = graph.visible_zones(frustum, camera.position, zone_queue);
+        // Unzoned submissions (the occluder, ropes, anything with no zone) stay, exactly as the
+        // plan specifies for content with no zone.
+        zone_list.assign(placed_instances.begin() + unzoned_offset,
+                        placed_instances.begin() + unzoned_offset + unzoned_count);
+        unsigned triangles = 0;
+        for (unsigned room = 0; room < graph.rooms; ++room) {
+            if (!(mask & (1ull << room))) continue;
+            const ZoneSlice& slice = slices[room];
+            zone_list.insert(zone_list.end(), placed_instances.begin() + slice.offset,
+                             placed_instances.begin() + slice.offset + slice.count);
+            for (size_t i = slice.offset; i < slice.offset + slice.count; ++i)
+                triangles += instance_triangles[i];
+        }
+        unsigned visible_zones = 0;
+        for (unsigned room = 0; room < graph.rooms; ++room)
+            if (mask & (1ull << room)) ++visible_zones;
+        zone_submissions = zone_list.size();
+        zone_triangles = triangles;
+        zones_visible = visible_zones;
+        if (!zones_min || visible_zones < zones_min) zones_min = visible_zones;
+        if (visible_zones > zones_max) zones_max = visible_zones;
+        if (!submissions_min || zone_submissions < submissions_min) submissions_min = zone_submissions;
+        if (zone_submissions > submissions_max) submissions_max = zone_submissions;
+    };
     const auto draw = [&](blit::Surface& target) {
+        const bool filtered = layout.rooms > 1 && args.visibility == 2;
         return list_form
-            ? renderer->render_scene(target, placed_instances.data(), drawn_instances,
+            ? renderer->render_scene(target,
+                                     filtered ? zone_list.data() : placed_instances.data(),
+                                     filtered ? zone_submissions : drawn_instances,
                                      placed_billboards.data(), placed_billboards.size(), error)
             : renderer->render(target, error);
     };
@@ -1084,10 +1450,11 @@ int main(int argc, char** argv) {
     for (unsigned i = 0; i < warmups; ++i) {
         if (args.animate_texture) upload_textures();
         sync_apply();
+        if (args.visibility) zone_pass(cameras[0]);
         const bool rendered = draw(frame.surface);
         require(rendered, error);
     }
-    Samples wall, cpu;
+    Samples wall, cpu, pass;
     for (unsigned i = 0; i < args.frames; ++i) {
         const bool positioned = renderer->set_camera(cameras[i], error);
         require(positioned, error);
@@ -1099,21 +1466,30 @@ int main(int argc, char** argv) {
         const auto wall_start = WallClock::now();
         sync_apply();
         if (args.animate_texture) upload_textures();
+        // Timed inside the frame's interval, because the frame pays for it, and again on its
+        // own so arm 2's saving can be separated from arm 2's cost.
+        const auto pass_start = WallClock::now();
+        if (args.visibility) zone_pass(cameras[i]);
+        const auto pass_end = WallClock::now();
         const bool rendered = draw(frame.surface);
         const auto wall_end = WallClock::now();
         const auto cpu_end = process_cpu_ns();
         require(rendered, error);
         wall.values[i] = std::chrono::duration<double, std::micro>(wall_end - wall_start).count();
         cpu.values[i] = double(cpu_end - cpu_start) / 1000.0;
+        pass.values[i] = std::chrono::duration<double, std::micro>(pass_end - pass_start).count();
     }
     frame.check_guards();
     const uint64_t checksum = frame.checksum();
     if (args.capture_prefix) frame.capture(args.capture_prefix);
     // Summed from the instances actually handed to the renderer, so a --draw run reports
     // the faces it drew rather than the faces it placed.
-    unsigned triangles = 0;
-    for (size_t i = 0; i < drawn_instances; ++i)
-        triangles += instance_triangles[i];
+    const bool zone_filtered = layout.rooms > 1 && args.visibility == 2;
+    const size_t submitted = zone_filtered ? zone_submissions : drawn_instances;
+    // The filtered list is rebuilt per frame in zone order, so its face count is what the last
+    // measured frame actually handed over; otherwise this is the placement prefix --draw used.
+    const unsigned triangles = zone_filtered ? zone_triangles
+        : [&] { unsigned sum = 0; for (size_t i = 0; i < submitted; ++i) sum += instance_triangles[i]; return sum; }();
 #if BLIT3D_BENCH_MESH
     // Report the colour stream that actually reached the renderer, not just the flag:
     // an imported model without a "colors" array renders uncoloured either way.
@@ -1126,12 +1502,12 @@ int main(int argc, char** argv) {
 #if BLIT3D_BENCH_MESH
     const unsigned meshes = (placed.mesh ? primitives : args.meshes) + plate;
 #else
-    const unsigned meshes = args.meshes + plate;
+    const unsigned meshes = args.meshes + plate + wall_mesh;
 #endif
     // Instances placed, not instances drawn: --draw leaves handles alive and simply omits
     // them from the frame, which is what an author's culling does.
     const unsigned instances = unsigned(placed_instances.size());
-    const unsigned drawn = unsigned(drawn_instances);
+    const unsigned drawn = unsigned(submitted);
     // Only the procedural fixture's checker is resizable; a loaded model's texture size
     // belongs to its asset, so the field is reported for the fixture it describes.
 #if BLIT3D_BENCH_MESH
@@ -1147,6 +1523,10 @@ int main(int argc, char** argv) {
                 " billboards=%u billboard_mode=%s billboard_blend=%s billboard_lit=%u"
                 " billboard_hidden=%u billboard_size=%u billboard_triangles=%u"
                 " ropes=%u rope_radius=%u rope_single=%u rope_match=%u rope_triangles=%u sync=%u"
+                " rooms=%u room_side=%u room_layers=%u per_room=%u portals=%u walls=%u "
+                "groups_per_room=%u visibility=%u zones_visible=%u zones_visible_min=%u "
+                "zones_visible_max=%u zone_submissions=%u zone_submissions_min=%u "
+                "zone_submissions_max=%u zone_triangles=%u room_far_plane=%d"
                 " shift_z=%d shift_from=%u shifted_instances=%u occluder_z=%u"
                 " texture_uploads=%u texture_upload_bytes=%u"
                 " compiler_id=%s compiler_version=%s consumer_cxx=17 build_config=%s fp_contract=%s process_cpu_clock=%s",
@@ -1168,6 +1548,11 @@ int main(int argc, char** argv) {
                 2u * (args.billboards - args.billboard_hidden),
                 args.ropes, args.rope_radius, unsigned(args.rope_single), unsigned(args.rope_match),
                 24u * args.ropes, args.sync,
+                layout.rooms, layout.side, layout.layers, layout.per_room,
+                layout.rooms > 1 ? unsigned(args.portals) : 0u, graph.wall_count,
+                layout.groups_per_room, args.visibility, zones_visible, zones_min, zones_max,
+                unsigned(zone_submissions), unsigned(submissions_min), unsigned(submissions_max),
+                zone_triangles, int(room_far),
                 args.shift_z,
                 args.shift_from, unsigned(args.shift_z ? (meshes > args.shift_from ? meshes - args.shift_from : 0u) : 0u),
                 args.occluder_z,
@@ -1184,6 +1569,8 @@ int main(int argc, char** argv) {
 #endif
     wall.print("render_wall", args.frames);
     cpu.print("render_process_cpu", args.frames);
+    // Reported separately so arm 2 can be split into what the pass costs and what it saves.
+    if (args.visibility) pass.print("zone_pass_wall", args.frames);
     std::printf(" checksum=%016llx\n", static_cast<unsigned long long>(checksum));
     return 0;
 }

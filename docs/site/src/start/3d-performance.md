@@ -52,7 +52,7 @@ In rough order of effect for a scene that misses its frame time. The percentages
 4. **Render size.** One quarter of the pixels is **not** a quarter of the time: 320x240 to 160x120 measured only **-28.3%** on a real model (-38.1% on cubes), because setup and geometry work does not shrink with the screen. Worth taking, but it is fourth, not first. Choose it in **File > Project Rendering > 3D Resolution**.
 5. **Texture mapping.** `MeshRenderOptions3D::texture_mapping` to `Affine` for flat ground, walls and anything viewed head-on: a further **-11.2%**, at the cost of textures visibly bending on large faces near the camera.
 6. **Textures.** Whether a surface samples a texture at all is the big dial: dropping the texture from a fill-heavy scene measured **-58.3%** renderer process CPU (-60.0% wall) on a Miyoo at 1 GHz, and it is the largest single change measured on that fixture. It changes the look, so it is a trade, not a free win. Keeping textures no larger than they appear is still worth doing, but for capacity and shimmer rather than frame time: a texture 4x oversized costs only **+0.6%** process CPU and 64x oversized **+7.2%**, while costing 2 bytes per texel of the renderer's resource budget (128 KiB at 256x256 against 2 KiB at 32x32). Replacing a texture's pixels every frame with [[sdk::Scene3D::update_texture]] is measured and free up to 32 KiB a frame; a 256x256 screen repainted every frame is **+2.4%** / **+4.9%** wall. See [Animating a texture's pixels](3d-materials.md#animating-a-textures-pixels).
-7. **What is drawn - cull the parts that are on screen but not needed.** Removing half the chunks of a 512-chunk level measured **-49.6%** renderer process CPU (**-49.8%** wall) at 1 GHz, and one saved draw is worth 21-48 us - but only for geometry the renderer is currently drawing. Chunks that are simply off screen the renderer already declines: they cost about **1.6 us** each instead (see [Culling large levels](#culling-large-levels)). So the paid-for win is occlusion and portals - walls, room boundaries, courtyards - not a frustum test on chunks the camera cannot see. That is now measured too: geometry hidden behind a nearer wall still costs **46 us an instance**, and hiding half the chunks of a level behind one measured **-39.6%** renderer process CPU (**-39.1%** wall) with a byte-identical picture (`tools/three-d-checks/miyoo-occlusion.json`). It needs the level split into chunks either way.
+7. **What is drawn - cull the parts that are on screen but not needed.** Removing half the chunks of a 512-chunk level measured **-49.6%** renderer process CPU (**-49.8%** wall) at 1 GHz, and one saved draw is worth 21-48 us - but only for geometry the renderer is currently drawing. Chunks that are simply off screen the renderer already declines: they cost about **1.6 us** each instead (see [Culling large levels](#culling-large-levels)). So the paid-for win is occlusion and portals - walls, room boundaries, courtyards - not a frustum test on chunks the camera cannot see. That is now measured too: geometry hidden behind a nearer wall still costs **46 us an instance**, and hiding half the chunks of a level behind one measured **-39.6%** renderer process CPU. A room/portal pass over that geometry is priced as well: skipping the rooms the camera cannot reach measured **-41.5%** renderer process CPU for four rooms up to **-81.5%** for sixty-four, each one byte-identical to the frame that drew everything, and the pass itself costs 15-30 us a frame (`tools/three-d-checks/miyoo-portals.json`). Both need the level split into chunks either way.
 8. **What is drawn - merge it.** Many small meshes that share a material should become one. This is now priced and it is small: one mesh and one instance per prop instead of one per level measured **+4.0%** renderer process CPU (**+5.8%** wall) at 1,500 triangles and **+3.1%** / **+4.2%** at 6,144 - about 3 to 14 us per extra submission at 1 GHz. Worth taking, and an order of magnitude cheaper than the cull above, so do not let merging delete a chunk you could have culled. Note also that a mesh's vertex precision is set by its own largest coordinate, so re-centre large chunks rather than only splitting them: see [Coordinates and units](3d-scenes.md#coordinates-and-units).
 9. **What is drawn - budget the sprite layer.** Billboards are the most expensive object per object: **363-690 us each** at 1 GHz on a 1,500-triangle level, and 64 of them measured **+289.4%** renderer process CPU (**+298.7%** wall). Cost is coverage, not count: the same sprites at a quarter the area are **+77.3%**, at 4x the area **+1088.6%**. A sprite hidden behind geometry still pays in full - `visible=false` is the only off switch (hiding all 64: **-74.2%**). Facing mode and `lit` are free; `Alpha` over `Cutout` is ~6%. See [Sprites and world UI](#sprites-and-world-ui).
 10. **What is drawn - budget rope segments.** A `Rope3D` is not one object to the renderer: it draws one instance per segment, and each costs **105-131 us** at 1 GHz. One rope at the default `segments=16` measured **+18.8%** renderer process CPU (**+19.2%** wall) on a 1,500-triangle level; eight default ropes are **+124%**. Unlike sprites there is no coverage dial - a segment at a sub-pixel radius still costs the full amount - so use fewer, longer segments (4 is 0.5 ms, 63 is 7 ms). Hidden segments cost exactly what visible ones do. See [Rope segments](#rope-segments).
@@ -99,6 +99,44 @@ Writing the test is still the right thing to do for a large level: it is how you
 [[sdk::to_camera3d_value]] turns the scene camera's `Transform3D` and `Camera3D` into the `Camera3DValue` the frustum needs. A chunk that casts a shadow into the view must stay visible even when the chunk itself is outside it; widen its box along the light direction.
 
 Culling is the largest lever left after the shading ones, and it is close to linear in the draws you remove - for geometry the renderer is drawing. Measured on a Miyoo Mini Plus at 1 GHz: hiding half the chunks of a 512-chunk level is **-49.6%** renderer process CPU (**-49.8%** wall); on a 185-instance imported model, drawing 37 of 185 is **-64.2%** / **-57.6%**. Price one saved draw at **21 to 48 microseconds** at 1 GHz. That is why splitting a level into chunks pays even though adding a submission that draws the *same* pixels costs only about 3.4 microseconds - the saving comes from the pixels a hidden chunk stops drawing, not from the bookkeeping. So split by what can be culled, not only by material: a level merged into a single mesh cannot be culled in parts at all. A heavily culled scene still keeps a floor - about 39% of the frame at one-eighth coverage is geometry setup, band preparation and clearing, which do not scale down. `tools/three-d-checks/miyoo-omitted-draws.json` holds the ladder. Sprites in the same hidden-behind-a-wall condition are worse off than meshes: nearer geometry rejects a mesh's shading through the depth buffer, but a sprite's corner math, clipping and span setup run before any test, so the author has to set `visible=false` instead. See [Sprites and world UI](#sprites-and-world-ui).
+
+### Rooms and portals
+
+A frustum test hides what is off screen; it cannot hide what is on screen behind a wall. For an
+indoor level the second test is a room graph: label each chunk with the room it belongs to, put a
+door or wall on each boundary between two rooms, then each frame work out which room the camera is
+in and flood outward through the doors. Submit only the rooms you reach. There is no SDK component
+for this yet - it is your code, on top of the same [[sdk::Frustum3D]] box test - but it is now
+priced on Miyoo hardware at 1 GHz (`tools/three-d-checks/miyoo-portals.json`), so the design
+decisions can be made against numbers:
+
+| Rooms in the level, all boundaries sealed | Renderer process CPU vs no pass |
+| ---: | ---: |
+| 4 | **-41.5%** |
+| 8 | **-56.2%** |
+| 16 | **-69.3%** |
+| 32 | **-74.0%** |
+| 64 | **-81.5%** |
+
+- **The pass is not the cost; the skipping is.** Locating the camera's room, box-testing every zone
+  and flooding over the doors took 15 us a frame at four zones and 30 us at sixty-four - roughly
+  0.25 us per extra zone, and well under 1% of these frames. So run it on every frame and do not
+  try to be clever about skipping the skip.
+- **Keep each room's draws together.** The rows above keep one room's submissions as one contiguous
+  run, and at that shape rebuilding the submission list costs nothing measurable. If a room's
+  objects are scattered through the list you pay a test per object instead of one range copy, and
+  the pass stops being free. Sorting once at load time is enough.
+- **The win is the share behind a boundary.** A room the player can see straight down the corridor
+  is not a saving; the percentages above are for a chain where the camera can see one room. The
+  cost, by contrast, is paid on every frame whatever the level looks like, so an open-plan level
+  pays the 15-30 us and banks nothing.
+- **A sealed boundary has to be sealed.** The fixture puts a solid wall across every boundary the
+  flood does not cross, which is why skipping the room behind it draws a byte-identical frame. If
+  your wall has a gap the camera can see through, the room is visible and must stay submitted.
+- **Beyond the far plane needs no portal.** Geometry past the far plane is already declined for
+  about 1.6 us an instance, so an outdoor level whose chunks fall outside a tight far plane gets
+  most of the same saving for free. The portal pass earns its keep on geometry that is inside the
+  frustum but behind something else.
 
 ## Sprites and world UI
 
