@@ -168,6 +168,22 @@ A mesh is a triangle list. [[sdk::Mesh3DView]] points at your arrays, and [[sdk:
 
 `Mesh3DView::colors` optionally points at one [[sdk::Color3D]] per vertex. Each vertex colour multiplies the instance colour. With Gouraud lighting the colours blend smoothly across each face. With Flat and Unlit lighting each face takes the average of its three corner colours. A mesh without colours costs nothing extra; a coloured mesh costs three bytes per index in the resource budget. If a face is one solid colour, a separate mesh (or material) for it is cheaper than vertex colours. An instance can ignore its mesh's colours (draw them as white) with `MeshRenderOptions3D::vertex_colors`.
 
+### Meshes that change shape
+
+A normal mesh is frozen when it is created: only the instance transform moves it. [[sdk::Renderer3D::create_dynamic_mesh]] makes a mesh whose **positions and normals you can replace every frame**, for CPU-skinned characters and other deforming geometry. [[sdk::Renderer3D::update_dynamic_mesh]] writes new positions and normals into the mesh's own storage: it never allocates, never re-reads a file, and needs no destroy/recreate.
+
+- The handle still names one mesh, so every instance showing it draws the new shape from the next frame; live instances and their ground-shadow caches are invalidated for you.
+- Topology is fixed. The triangle list, the vertex count and the texture coordinates stay as created; `update_dynamic_mesh` refuses a `vertex_count` that is not the one the mesh was created with.
+- Vertex colours stay as created too. Normals follow the vertices, which is what lighting needs after a blend.
+- A dynamic mesh is validated like a static one, and its storage is counted in `stats().resource_bytes` at creation.
+- Positions must stay finite; a deformed mesh whose bounds grow re-quantises against the new bounds, so precision follows the shape rather than a guess made at load.
+
+```cpp
+sdk::Mesh3D actor = renderer->create_dynamic_mesh(rest_view, error);
+// Each frame, after blending the pose on the CPU:
+renderer->update_dynamic_mesh(actor, pose_positions, pose_normals, vertex_count, error);
+```
+
 ## Textures and materials
 
 [[sdk::Texture3DView]] describes a texture for [[sdk::Renderer3D::create_texture]], which copies it.

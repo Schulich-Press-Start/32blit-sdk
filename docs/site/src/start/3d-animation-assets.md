@@ -98,6 +98,10 @@ const auto clips = assets->animation3d("assets/rig/actor.anim3d.json");
 
 The byte cost of all three counts against the project's 16 MiB converted-asset ceiling, so an over-large rig fails the load instead of exhausting memory at runtime.
 
+## Where the blended pose goes
+
+Blending a pose moves vertices relative to each other, and a normal mesh is frozen at creation. The renderer therefore offers [[sdk::Renderer3D::create_dynamic_mesh]] and [[sdk::Renderer3D::update_dynamic_mesh]]: the same triangle list and texture coordinates, but writable positions and normals, written in place with no allocation and no destroy/recreate. A skinning pass blends the `skin` rows against a bone palette and hands the result to `update_dynamic_mesh` once per mesh per frame. That pass is not part of the scene runtime yet, so today these three files describe a rig that a game can load and evaluate itself; the scene component over them is the next step. Until it lands, the cost of a blend is the one thing to measure, not assume: it runs per vertex on one core, so the number of visible skinned vertices is a budget like the draw count, not something free.
+
 ## Related
 
 - [Meshes and model import](../editor/meshes-import.md) - importing models, and what the importer skips today.

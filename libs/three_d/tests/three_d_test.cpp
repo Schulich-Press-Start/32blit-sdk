@@ -1351,6 +1351,84 @@ void depth_capture_is_opt_in_and_reports_view_depth() {
     OK(renderer->set_depth_capture(false,error));
     CHECK(renderer->depth_capture()==nullptr);
 }
+void dynamic_mesh_updates_positions_and_normals_in_place_without_allocating() {
+    auto renderer=session();Frame frame;sdk::Error3D error;
+    configure(*renderer);
+    // Match quad_view()'s upright quad at z=0, seen from z=-5 looking toward +z.
+    const sdk::Vertex3D rest[4]={
+        {{-1,-1,0},{0,0,-1},0,0},
+        {{1,-1,0},{0,0,-1},1,0},
+        {{1,1,0},{0,0,-1},1,1},
+        {{-1,1,0},{0,0,-1},0,1},
+    };
+    const uint32_t indices[6]={0,1,2,0,2,3};
+    const sdk::Mesh3DView view{rest,4,indices,6,nullptr};
+
+    const auto static_mesh=renderer->create_mesh(view,error);CHECK(static_mesh);
+    const auto dynamic_mesh=renderer->create_dynamic_mesh(view,error);CHECK(dynamic_mesh);
+    const auto static_inst=renderer->create_instance(static_mesh,{},error);CHECK(static_inst);
+    const auto dynamic_inst=renderer->create_instance(dynamic_mesh,{},error);CHECK(dynamic_inst);
+    OK(renderer->set_material(static_inst,{},{220,180,140},error));
+    OK(renderer->set_material(dynamic_inst,{},{220,180,140},error));
+    const sdk::Transform3DValue identity{};
+    OK(renderer->set_transform(static_inst,identity,error));
+    OK(renderer->set_transform(dynamic_inst,identity,error));
+
+    const auto capture_one=[&](sdk::Instance3D inst) {
+        OK(renderer->render_instances(frame.surface,&inst,1,error));
+        frame.check_guards();
+        const auto* p=frame.storage.data()+Frame::guard_words;
+        return std::vector<uint16_t>(p,p+size_t(frame.width)*frame.height);
+    };
+    const auto lit=[](const std::vector<uint16_t>& pixels) {
+        size_t count=0;
+        for(uint16_t p:pixels) if(p!=0) ++count;
+        return count;
+    };
+
+    // Rest pose must match the static mesh's rendered pixels.
+    const auto static_pixels=capture_one(static_inst);
+    const auto dynamic_pixels=capture_one(dynamic_inst);
+    CHECK(static_pixels==dynamic_pixels);
+    CHECK(lit(dynamic_pixels)>0);
+
+    // Move the quad +3m in x (well past the rest extent) inside a zero-allocation window.
+    const sdk::Vec3D shifted_pos[4]={{2,-1,0},{4,-1,0},{4,1,0},{2,1,0}};
+    const sdk::Vec3D rest_nrm[4]={{0,0,-1},{0,0,-1},{0,0,-1},{0,0,-1}};
+    {
+        const auto before=heap_allocations;
+        OK(renderer->update_dynamic_mesh(dynamic_mesh,shifted_pos,rest_nrm,4,error));
+        CHECK(heap_allocations==before);
+    }
+    const auto shifted_pixels=capture_one(dynamic_inst);
+    CHECK(shifted_pixels!=dynamic_pixels);
+    CHECK(lit(shifted_pixels)>0);
+
+    // Turning normals away from the directional light must change the lit pixels in place.
+    const sdk::Vec3D rest_pos[4]={{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0}};
+    const sdk::Vec3D turned_nrm[4]={{0,0,1},{0,0,1},{0,0,1},{0,0,1}};
+    OK(renderer->update_dynamic_mesh(dynamic_mesh,rest_pos,turned_nrm,4,error));
+    const auto dark_pixels=capture_one(dynamic_inst);
+    CHECK(dark_pixels!=dynamic_pixels);
+
+    // Restoring rest positions and normals reproduces the exact rest-pose pixels.
+    OK(renderer->update_dynamic_mesh(dynamic_mesh,rest_pos,rest_nrm,4,error));
+    CHECK(capture_one(dynamic_inst)==dynamic_pixels);
+
+    // Refusals are transactional and leave the mesh untouched.
+    CHECK(!renderer->update_dynamic_mesh(static_mesh,rest_pos,rest_nrm,4,error)&&error==sdk::Error3D::InvalidMesh);
+    CHECK(!renderer->update_dynamic_mesh(dynamic_mesh,rest_pos,rest_nrm,3,error)&&error==sdk::Error3D::InvalidMesh);
+    const sdk::Vec3D zero_nrm[4]={{0,0,0},{0,0,-1},{0,0,-1},{0,0,-1}};
+    CHECK(!renderer->update_dynamic_mesh(dynamic_mesh,rest_pos,zero_nrm,4,error)&&error==sdk::Error3D::InvalidMesh);
+    const sdk::Vec3D zero_pos[4]={{0,0,0},{0,0,0},{0,0,0},{0,0,0}};
+    CHECK(!renderer->update_dynamic_mesh(dynamic_mesh,zero_pos,rest_nrm,4,error)&&error==sdk::Error3D::InvalidMesh);
+    CHECK(capture_one(dynamic_inst)==dynamic_pixels);
+
+    // Destroying the instance and mesh releases the dynamic buffers cleanly.
+    OK(renderer->destroy(dynamic_inst,error));
+    OK(renderer->destroy(dynamic_mesh,error));
+    CHECK(!renderer->update_dynamic_mesh(dynamic_mesh,rest_pos,rest_nrm,4,error)&&error==sdk::Error3D::InvalidHandle);
+}
 }
 
 void frustum_rejects_boxes_behind_the_near_plane_and_keeps_side_straddlers() {
@@ -1378,6 +1456,7 @@ void frustum_rejects_boxes_behind_the_near_plane_and_keeps_side_straddlers() {
 }
 
 int main() {
+    dynamic_mesh_updates_positions_and_normals_in_place_without_allocating();
     frustum_rejects_boxes_behind_the_near_plane_and_keeps_side_straddlers();
     depth_capture_is_opt_in_and_reports_view_depth();
     shared_mesh_instances_keep_independent_materials();

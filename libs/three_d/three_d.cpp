@@ -113,12 +113,77 @@ bool same(const sdk::Camera3DValue& a,const sdk::Camera3DValue& b) {
 }
 class OwnedMesh final : public pip3D::Mesh {
 public:
+ struct DynamicTag {};
  OwnedMesh(const pip3D::Vertex* v,uint32_t vc,const pip3D::Face16* f,uint32_t fc,float extent)
   :Mesh(FromInterleavedTag{},v,vc,f,fc,false,true,true) { autoScale(extent*2);pip3D::Vector3 half_extents;getLocalExtents(half_extents);(void)maxChunkPosCount();(void)maxChunkAttrCount();setCastShadows(false); }
+ OwnedMesh(DynamicTag,std::unique_ptr<pip3D::MeshChunk[]> chunks,uint32_t chunk_count,
+           std::unique_ptr<uint8_t[]> stream,std::unique_ptr<pip3D::Face[]> faces,uint32_t face_count,
+           std::unique_ptr<uint16_t[]> slots,std::unique_ptr<int16_t[]> quantised,uint32_t vertex_count)
+  :Mesh(chunks.get(),chunk_count,stream.get(),faces.get(),face_count,true,true,true),
+   dynamic_chunks(std::move(chunks)),dynamic_stream(std::move(stream)),dynamic_faces(std::move(faces)),
+   dynamic_slots(std::move(slots)),dynamic_quantised(std::move(quantised)),
+   dynamic_chunk_count(chunk_count),dynamic_vertex_count(vertex_count) {
+  (void)maxChunkPosCount();(void)maxChunkAttrCount();setCastShadows(false);
+ }
  ~OwnedMesh()=default;
+ bool rewrite_dynamic(const sdk::Vec3D* positions,const sdk::Vec3D* normals) noexcept {
+  if(!dynamic_vertex_count||!positions||!normals) return false;
+  float extent=0;
+  for(uint32_t i=0;i<dynamic_vertex_count;++i) {
+   const auto& p=positions[i];const auto& n=normals[i];
+   const float ns=n.x*n.x+n.y*n.y+n.z*n.z;
+   if(!bounded(p)||!sdk::vec3d_finite(n)||!std::isfinite(ns)||ns<1e-12f) return false;
+   extent=std::max({extent,std::fabs(p.x),std::fabs(p.y),std::fabs(p.z)});
+  }
+  if(extent==0) return false;
+  const float inv=32767.0f/extent;
+  for(uint32_t i=0;i<dynamic_vertex_count;++i) {
+   dynamic_quantised[i*3+0]=int16_t(std::lround(positions[i].x*inv));
+   dynamic_quantised[i*3+1]=int16_t(std::lround(positions[i].y*inv));
+   dynamic_quantised[i*3+2]=int16_t(std::lround(positions[i].z*inv));
+  }
+  size_t slot_offset=0;
+  for(uint32_t ci=0;ci<dynamic_chunk_count;++ci) {
+   auto& ch=dynamic_chunks[ci];
+   const uint16_t* chunk_slots=dynamic_slots.get()+slot_offset;
+   int16_t min_x=32767,min_y=32767,min_z=32767,max_x=-32767,max_y=-32767,max_z=-32767;
+   for(uint32_t s=0;s<ch.posCount;++s) {
+    const uint32_t src=chunk_slots[s];
+    const int16_t qx=dynamic_quantised[src*3+0],qy=dynamic_quantised[src*3+1],qz=dynamic_quantised[src*3+2];
+    if(qx<min_x) min_x=qx; if(qx>max_x) max_x=qx;
+    if(qy<min_y) min_y=qy; if(qy>max_y) max_y=qy;
+    if(qz<min_z) min_z=qz; if(qz>max_z) max_z=qz;
+   }
+   ch.minX=min_x;ch.minY=min_y;ch.minZ=min_z;ch.maxX=max_x;ch.maxY=max_y;ch.maxZ=max_z;
+   uint8_t* pos_rec=dynamic_stream.get()+ch.dataOffset;
+   uint8_t* attr_rec=pos_rec+size_t(ch.posCount)*6;
+   for(uint32_t s=0;s<ch.posCount;++s,pos_rec+=6,attr_rec+=6) {
+    const uint32_t src=chunk_slots[s];
+    const uint16_t rx=uint16_t(int32_t(dynamic_quantised[src*3+0])-int32_t(min_x));
+    const uint16_t ry=uint16_t(int32_t(dynamic_quantised[src*3+1])-int32_t(min_y));
+    const uint16_t rz=uint16_t(int32_t(dynamic_quantised[src*3+2])-int32_t(min_z));
+    std::memcpy(pos_rec,&rx,2);std::memcpy(pos_rec+2,&ry,2);std::memcpy(pos_rec+4,&rz,2);
+    const auto& n=normals[src];
+    const uint16_t oct=pip3D::packNormalRaw(n.x,n.y,n.z);
+    std::memcpy(attr_rec+4,&oct,2);
+   }
+   slot_offset+=ch.posCount;
+  }
+  autoScale(extent*2);
+  pip3D::Vector3 half_extents;getLocalExtents(half_extents);
+  return true;
+ }
  // Optional RGB8 per face corner in source face order (Pip3D keeps that order), so colours need no
  // change to its chunked UV/normal attribute dedup. Null for uncoloured meshes, which pay nothing.
  std::unique_ptr<uint8_t[]> corner_colors;
+ // Owned buffers for dynamic meshes (staticStorage=true on Mesh so Mesh::cleanup() leaves them alone).
+ std::unique_ptr<pip3D::MeshChunk[]> dynamic_chunks;
+ std::unique_ptr<uint8_t[]> dynamic_stream;
+ std::unique_ptr<pip3D::Face[]> dynamic_faces;
+ std::unique_ptr<uint16_t[]> dynamic_slots;
+ std::unique_ptr<int16_t[]> dynamic_quantised;
+ uint32_t dynamic_chunk_count=0;
+ uint32_t dynamic_vertex_count=0;
 };
 template<class T> struct Slot {
  std::unique_ptr<T> object;
@@ -595,6 +660,129 @@ Mesh3D Renderer3D::create_mesh(const Mesh3DView& view,Error3D& error) {
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
  } catch(const std::bad_alloc&) {error=Error3D::OutOfMemory;return {};}
 #endif
+}
+Mesh3D Renderer3D::create_dynamic_mesh(const Mesh3DView& view,Error3D& error) {
+ error=Error3D::None;
+ if(!view.vertices||!view.indices||view.vertex_count<3||view.vertex_count>65535||!view.index_count||view.index_count%3||view.index_count>196605) {error=Error3D::InvalidMesh;return {};}
+ float extent=0,min_u=1e30f,max_u=-1e30f,min_v=1e30f,max_v=-1e30f;
+ for(size_t i=0;i<view.vertex_count;++i) {
+  const auto& v=view.vertices[i];
+  const float ns=v.normal.x*v.normal.x+v.normal.y*v.normal.y+v.normal.z*v.normal.z;
+  if(!bounded(v.position)||!sdk::vec3d_finite(v.normal)||!std::isfinite(ns)||ns<1e-12f||!std::isfinite(v.u)||!std::isfinite(v.v)||std::fabs(v.u)>1000000||std::fabs(v.v)>1000000) {error=Error3D::InvalidMesh;return {};}
+  extent=std::max({extent,std::fabs(v.position.x),std::fabs(v.position.y),std::fabs(v.position.z)});
+  if(v.u<min_u) min_u=v.u; if(v.u>max_u) max_u=v.u;
+  if(v.v<min_v) min_v=v.v; if(v.v>max_v) max_v=v.v;
+ }
+ if(extent==0) {error=Error3D::InvalidMesh;return {};}
+ for(size_t i=0;i<view.index_count;++i) if(view.indices[i]>=view.vertex_count) {error=Error3D::InvalidMesh;return {};}
+ const int index=impl_->empty(impl_->meshes.get(),impl_->config.max_meshes);if(index<0) {error=Error3D::CapacityExceeded;return {};}
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+ try {
+#endif
+  const uint32_t face_count=uint32_t(view.index_count/3);
+  constexpr uint32_t max_tris=64;
+  const uint32_t chunk_count=(face_count+max_tris-1)/max_tris;
+  // First pass: deduplicate by source vertex index within each 64-face chunk so every slot maps
+  // 1-to-1 to a source vertex and never changes size when positions move.
+  std::unique_ptr<pip3D::MeshChunk[]> chunks(new(std::nothrow) pip3D::MeshChunk[chunk_count]);
+  std::unique_ptr<pip3D::Face[]> faces(new(std::nothrow) pip3D::Face[face_count]);
+  std::unique_ptr<uint16_t[]> local_map(new(std::nothrow) uint16_t[view.vertex_count]);
+  if(!chunks||!faces||!local_map) {error=Error3D::OutOfMemory;return {};}
+  constexpr uint16_t unmapped=0xFFFFu;
+  std::fill_n(local_map.get(),view.vertex_count,unmapped);
+  uint32_t total_slots=0;
+  for(uint32_t ci=0;ci<chunk_count;++ci) {
+   const uint32_t first_face=ci*max_tris;
+   const uint32_t count=std::min(max_tris,face_count-first_face);
+   uint16_t local_count=0;
+   uint16_t touched[max_tris*3];
+   for(uint32_t f=0;f<count;++f) {
+    const uint32_t base=(first_face+f)*3;
+    uint8_t s[3];
+    for(uint32_t k=0;k<3;++k) {
+     const uint32_t v=view.indices[base+k];
+     if(local_map[v]==unmapped) {local_map[v]=local_count;touched[local_count]=uint16_t(v);++local_count;}
+     s[k]=uint8_t(local_map[v]);
+    }
+    faces[first_face+f]={s[0],s[1],s[2],s[0],s[1],s[2]};
+   }
+   for(uint16_t k=0;k<local_count;++k) local_map[touched[k]]=unmapped;
+   chunks[ci]={0,0,0,0,0,0,total_slots*12u,first_face,uint8_t(local_count),uint8_t(local_count),uint8_t(count),0,0,0,0};
+   total_slots+=local_count;
+  }
+  const size_t stream_bytes=size_t(total_slots)*12u;
+  const size_t corner_bytes=view.colors?view.index_count*3:0;
+  const size_t bytes=size_t(chunk_count)*sizeof(pip3D::MeshChunk)+stream_bytes+size_t(face_count)*sizeof(pip3D::Face)
+                    +size_t(total_slots)*sizeof(uint16_t)+view.vertex_count*3*sizeof(int16_t)+corner_bytes;
+  if(bytes>impl_->config.resource_budget_bytes-impl_->resource_bytes) {error=Error3D::ResourceBudgetExceeded;return {};}
+  std::unique_ptr<uint8_t[]> stream(new(std::nothrow) uint8_t[stream_bytes]);
+  std::unique_ptr<uint16_t[]> slots(new(std::nothrow) uint16_t[total_slots]);
+  std::unique_ptr<int16_t[]> quantised(new(std::nothrow) int16_t[view.vertex_count*3]);
+  std::unique_ptr<Vec3D[]> init_pos(new(std::nothrow) Vec3D[view.vertex_count]);
+  std::unique_ptr<Vec3D[]> init_nrm(new(std::nothrow) Vec3D[view.vertex_count]);
+  if(!stream||!slots||!quantised||!init_pos||!init_nrm) {error=Error3D::OutOfMemory;return {};}
+  // Fill slots[] and UV coordinates once; rewrite_dynamic() fills positions, normals and bounds.
+  const float span_u=(max_u-min_u)<1e-6f?1.0f:(max_u-min_u);
+  const float span_v=(max_v-min_v)<1e-6f?1.0f:(max_v-min_v);
+  uint32_t slot_cursor=0;
+  for(uint32_t ci=0;ci<chunk_count;++ci) {
+   const uint32_t first_face=chunks[ci].faceOffset;
+   const uint32_t count=chunks[ci].faceCount;
+   uint16_t local_count=0;
+   for(uint32_t f=0;f<count;++f) {
+    const uint32_t base=(first_face+f)*3;
+    for(uint32_t k=0;k<3;++k) {
+     const uint32_t v=view.indices[base+k];
+     if(local_map[v]==unmapped) {local_map[v]=local_count;slots[slot_cursor+local_count]=uint16_t(v);++local_count;}
+    }
+   }
+   uint8_t* attr_rec=stream.get()+chunks[ci].dataOffset+size_t(local_count)*6;
+   for(uint16_t k=0;k<local_count;++k,attr_rec+=6) {
+    const uint32_t src=slots[slot_cursor+k];
+    local_map[src]=unmapped;
+    const auto& v=view.vertices[src];
+    const float un=std::clamp((v.u-min_u)/span_u,0.0f,1.0f);
+    const float vn=std::clamp((v.v-min_v)/span_v,0.0f,1.0f);
+    const uint16_t qu=uint16_t(std::lround(un*65535.0f)),qv=uint16_t(std::lround(vn*65535.0f));
+    std::memcpy(attr_rec,&qu,2);std::memcpy(attr_rec+2,&qv,2);
+   }
+   slot_cursor+=local_count;
+  }
+  for(size_t i=0;i<view.vertex_count;++i) {init_pos[i]=view.vertices[i].position;init_nrm[i]=view.vertices[i].normal;}
+  std::unique_ptr<OwnedMesh> mesh(new(std::nothrow) OwnedMesh(
+   OwnedMesh::DynamicTag{},std::move(chunks),chunk_count,std::move(stream),std::move(faces),face_count,
+   std::move(slots),std::move(quantised),uint32_t(view.vertex_count)));
+  if(!mesh) {error=Error3D::OutOfMemory;return {};}
+  mesh->finalizeUVRange(min_u,span_u,min_v,span_v);
+  if(!mesh->rewrite_dynamic(init_pos.get(),init_nrm.get())) {error=Error3D::InvalidMesh;return {};}
+  if(view.colors) {
+   mesh->corner_colors.reset(new(std::nothrow) uint8_t[corner_bytes]);
+   if(!mesh->corner_colors) {error=Error3D::OutOfMemory;return {};}
+   for(size_t i=0;i<view.index_count;++i) {
+    const auto c=view.colors[view.indices[i]];
+    mesh->corner_colors[i*3]=c.r;mesh->corner_colors[i*3+1]=c.g;mesh->corner_colors[i*3+2]=c.b;
+   }
+  }
+  auto& slot=impl_->meshes[index];slot.bytes=bytes;slot.object=std::move(mesh);impl_->resource_bytes+=bytes;
+  return {impl_->handle(uint16_t(index),slot.generation)};
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+ } catch(const std::bad_alloc&) {error=Error3D::OutOfMemory;return {};}
+#endif
+}
+bool Renderer3D::update_dynamic_mesh(Mesh3D mesh,const Vec3D* positions,const Vec3D* normals,size_t vertex_count,Error3D& error) noexcept {
+ error=Error3D::None;
+ if(!impl_->valid(mesh.value,impl_->meshes.get(),impl_->config.max_meshes)) return fail(error,Error3D::InvalidHandle);
+ auto* owned=impl_->meshes[mesh.value.slot].object.get();
+ if(!owned->dynamic_vertex_count||!positions||!normals||vertex_count!=owned->dynamic_vertex_count) return fail(error,Error3D::InvalidMesh);
+ if(!owned->rewrite_dynamic(positions,normals)) return fail(error,Error3D::InvalidMesh);
+ for(uint16_t i=0;i<impl_->config.max_instances;++i) {
+  auto& inst=impl_->instances[i];
+  if(!inst.object||inst.object->mesh.value.slot!=mesh.value.slot||inst.object->mesh.value.generation!=mesh.value.generation) continue;
+  inst.object->for_each_instance([owned](pip3D::MeshInstance& target) { target.setMesh(owned); });
+  inst.object->shadow_world_version=0;
+  inst.object->shadow_projection_version=0;
+ }
+ return true;
 }
 Texture3D Renderer3D::create_texture(const Texture3DView& view,Error3D& error) {
  error=Error3D::None;

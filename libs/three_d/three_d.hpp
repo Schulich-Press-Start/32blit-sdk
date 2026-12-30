@@ -299,6 +299,24 @@ public:
   /// @param error Receives the reason on failure.
   /// @return The mesh, or an empty handle on failure.
   Mesh3D create_mesh(const Mesh3DView& mesh, Error3D& error);
+  /// @brief Create a mesh whose vertex positions and normals may be updated in place each frame.
+  /// Uses the same validation, limits and resource-budget accounting as create_mesh(), with a
+  /// fixed per-chunk vertex layout so update_dynamic_mesh() never allocates or rebuilds caches.
+  /// @param mesh Initial rest-pose vertices, triangle list and optional vertex colours.
+  /// @param error Receives the reason on failure.
+  /// @return The dynamic mesh, or an empty handle on failure.
+  Mesh3D create_dynamic_mesh(const Mesh3DView& mesh, Error3D& error);
+  /// @brief Replace every position and normal of a dynamic mesh in place without allocating.
+  /// Topology, UVs and vertex colours stay as created; every live instance using @p mesh has its
+  /// transform and shadow caches invalidated automatically.
+  /// @param mesh A live handle returned by create_dynamic_mesh().
+  /// @param positions Replacement positions in mesh-local metres, length @p vertex_count.
+  /// @param normals Replacement non-zero finite normals, length @p vertex_count.
+  /// @param vertex_count Must equal the vertex_count passed to create_dynamic_mesh().
+  /// @param error Receives the reason on failure.
+  /// @return false on failure, leaving the mesh unchanged.
+  bool update_dynamic_mesh(Mesh3D mesh, const Vec3D* positions, const Vec3D* normals,
+                           size_t vertex_count, Error3D& error) noexcept;
   /// @brief Copy a texture into the renderer; the caller may release the view immediately.
   /// @param texture Power-of-two RGB565 pixels and optional alpha.
   /// @param error Receives the reason on failure.
