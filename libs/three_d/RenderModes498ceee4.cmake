@@ -91,15 +91,29 @@ function(blit3d_adapt_render_modes relative expected_hash output_hash)
 
             outR = baseR * diffR;]=]
             content "${content}")
+        # Only LIGHT_POINT needs a sample position, and a directional-only scene is the
+        # common case, so the centroid is built only when the light list actually holds a
+        # point light. The scan exits on the first hit, and the light list is at most five
+        # entries, so the guard is cheaper than the centroid it skips. Pixels cannot change:
+        # facePos stays null exactly when the shading loop would never have read it.
         string(REPLACE [=[            calculateLambert(normal, lights, lightCount,
                              baseR, baseG, baseB,
                              outR, outG, outB);]=]
-            [=[            const Vector3 faceCenter((v0.x + v1.x + v2.x) * (1.0f / 3.0f),
+            [=[            const Vector3 *facePos = nullptr;
+            Vector3 faceCenter;
+            for (int lightIndex = 0; lightIndex < lightCount; ++lightIndex)
+            {
+                if (lights[lightIndex].type != LIGHT_POINT)
+                    continue;
+                faceCenter = Vector3((v0.x + v1.x + v2.x) * (1.0f / 3.0f),
                                      (v0.y + v1.y + v2.y) * (1.0f / 3.0f),
                                      (v0.z + v1.z + v2.z) * (1.0f / 3.0f));
+                facePos = &faceCenter;
+                break;
+            }
             calculateLambert(normal, lights, lightCount,
                              baseR, baseG, baseB,
-                             outR, outG, outB, &faceCenter);]=]
+                             outR, outG, outB, facePos);]=]
             content "${content}")
     elseif(relative STREQUAL "Rendering/Pipeline/Pipeline.cpp")
         # The single-colour Flat path shades once per instance; give the point
@@ -240,7 +254,7 @@ blit3d_adapt_render_modes("Geometry/Instance.hpp"
     0d7ed9020eff3f047c78c57c9c5e714b0e3d45900a705cd62166cc1bbb4b6df4)
 blit3d_adapt_render_modes("Rendering/Pipeline/Shading.hpp"
     4044dd5653dd0a7f68ea9717fe3d7adf00ba228afc09345369810606401f5002
-    7cb8aaff559e349e56426552dc250e5face792be4a167ba0b27fb57799be0144)
+    e8b3a98e64a522b2b9fd8237602ffbdb542da1e0906eb0c03fa57032b3b9eb0f)
 blit3d_adapt_render_modes("Rendering/Pipeline/Pipeline.cpp"
     9bf09c3670b60598fbef6b9106df0ea147efa49152d1cde2fa345dc358dca564
     86e7d8ce0b1a44cbc29b669ccec41bd49f153a7713444d97280c4a8f05070cea)

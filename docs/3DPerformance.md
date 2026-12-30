@@ -1286,6 +1286,23 @@ the same fixture in five passes; every number below is the ten-pass battery):
   unchanged: switch unused point-light slots to intensity 0. The public guides
   (`docs/site/src/start/3d-lighting.md`, `docs/site/src/api/three_d.md`) said Flat ignored
   point lights, and are corrected alongside this record.
+- **A Flat face's centre is now built only when the light list holds a point light, and it
+  saves nothing measurable.** That centroid exists purely as the sample position for the new
+  branch, so a directional-only Flat scene was paying three adds, three multiplies and a
+  `Vector3` per face for a value nothing read. The overlay now scans the (at most five) light
+  entries for `LIGHT_POINT` first and leaves the sample pointer null when there is none, which
+  is provably pixel-neutral: the pointer stays null exactly when the shading loop would never
+  have dereferenced it. Measured against the unguarded build on the device at a pinned 1 GHz,
+  five passes per arm, byte-identical at every light count on ARM and x86: **+0.3%** and
+  **−0.1%** process CPU at 6,144 triangles (no point light / four point lights), **0.0%** and
+  **+0.1%** at 1,500, against a five-pass sigma of 33-77 us. Nine operations per face are
+  cheaper to leave in than the scan that avoids them, so this stays as dead-work removal and is
+  not a lever. The cost of Flat point lights is the lighting term itself, which the guard does
+  not touch: four lights measured **+3.9%** at 1,500 triangles (10,807 → 11,233 us) and **+3.2%**
+  at 6,144 (32,116 → 33,147 us). Samples and pairs are in
+  [miyoo-lambert-guard.json](../tools/three-d-checks/miyoo-lambert-guard.json); the overlay's
+  `Shading.hpp` output pin moves with it (chain: ThreadState → RenderModes → MeshFilter →
+  VertexColor).
 - **PixelArt at the budget is expensive too:** +29.7% process CPU on the model
   (6,694 → 8,683 us) on top of single-sided plus Flat, matching the +26.8% measured on
   6,144 cubes.
