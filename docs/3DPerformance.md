@@ -1203,10 +1203,10 @@ the same fixture in five passes; every number below is the ten-pass battery):
   double-sided Gouraud perspective default (5,947 vs 17,057 us). Affine does not buy back
   the PixelArt price: PixelArt still costs +37.6% over Nearest once mapping is affine.
 - **Ground shadows are bigger than resolution, and the guide's old ranking had them
-  fifth.** Enabling `cast_shadows` on every instance at the budget costs **+72.6%** process
+  fifth.** Enabling `cast_shadows` on every instance at the budget costs **+70.9%** process
   CPU and **+88.3%** wall on the model (6,695.2 → 11,440.2 us) and +41.4% / +46.9% on
   cubes. From the other side, a level where everything casts recovers **41.5%** by turning
-  shadows off. That 42.1% is not directly comparable with the option ladder below: the
+  shadows off. That 41.5% is not directly comparable with the option ladder below: the
   ladder steps *down* from the shipped defaults with shadows off throughout, while this adds
   shadows on top of an already-disciplined scene. It is the biggest single change measured
   from either side. The earlier framing this replaces ("planar shadow drawing took 14.8% of
@@ -1226,7 +1226,7 @@ the same fixture in five passes; every number below is the ten-pass battery):
   only, not ground-shadow triangles (up to four per face after receiver and near clipping),
   so microseconds-per-triangle is not comparable across `shadows=0` and `shadows=1`.
 - **Resolution buys less than its pixel count suggests, and less than culling or Flat.**
-  320x240 to 160x120 is a quarter of the pixels but only **28.4%** less process CPU on the
+  320x240 to 160x120 is a quarter of the pixels but only **28.3%** less process CPU on the
   model at the shipped defaults and 31.2% once single-sided + Flat + Affine is already
   applied (38.1% / 41.8% on cubes). Ranked as steps down from the shipped defaults, shadows
   off throughout: **back-face culling 39.8%, Flat 34.8%, halving the render size 28.3%,
@@ -1249,7 +1249,9 @@ the same fixture in five passes; every number below is the ten-pass battery):
   185-instance imported model. So a vertex-colour bake is not worth doing to avoid
   colour-stream cost; it is only worth doing to switch a model from `Gouraud` or `Flat` to
   `Unlit`. With back-face culling already on at this budget that switch is worth **8.9%**
-  process CPU (6,694.3 → 6,132.0 us, wall 3,572.3 → 3,241.9 us), which is smaller than the
+  process CPU (6,700.4 → 6,105.5 us, wall 3,567.0 → 3,243.4 us on the colour-probe fixture
+  the claim is anchored to; the shipped asset gives the same answer, 6,694.3 → 6,131.8 us),
+  which is smaller than the
   14.1% and 16.4% Flat-to-Unlit steps recorded in
   [miyoo-imported-model.json](../tools/three-d-checks/miyoo-imported-model.json) at
   2,560 and 20,480 double-sided triangles. Both sets are correct for their own contracts;
@@ -1284,10 +1286,10 @@ the same fixture in five passes; every number below is the ten-pass battery):
   unchanged: switch unused point-light slots to intensity 0. The public guides
   (`docs/site/src/start/3d-lighting.md`, `docs/site/src/api/three_d.md`) said Flat ignored
   point lights, and are corrected alongside this record.
-- **PixelArt at the budget is expensive too:** +30.4% process CPU on the model
-  (6,661 → 8,684 us) on top of single-sided plus Flat, matching the +26.8% measured on
+- **PixelArt at the budget is expensive too:** +29.7% process CPU on the model
+  (6,694 → 8,683 us) on top of single-sided plus Flat, matching the +26.8% measured on
   6,144 cubes.
-- **Parity holds.** All twenty-seven configurations — 320x240, 160x120, and the colour-stream probe set — are byte-identical
+- **Parity holds.** All thirty-two configurations — 320x240, 160x120, and the colour-stream probe set — are byte-identical
   across ARM NEON, ARM scalar (`-DBLIT3D_SCALAR_SPANS`) and x86-64 at matched render
   settings, and every device checksum reproduced under `qemu-arm -cpu cortex-a7` at the
   same `--frames`. Parity needs `BLIT3D_WIDTH`, `BLIT3D_HEIGHT` and the bench's `--frames`
@@ -1301,7 +1303,7 @@ the same fixture in five passes; every number below is the ten-pass battery):
   cross-build (`-DBLIT3D_GUARD_BAND=16`, render size 352x264) also configures, builds
   `--mesh` and renders; its checksum differs by render size, not by pixel path.
 
-Twenty-seven configurations, each with checksum, pass count and process CPU per triangle,
+Thirty-two configurations, each with checksum, pass count and process CPU per triangle,
 are in [miyoo-nds-budget.json](../tools/three-d-checks/miyoo-nds-budget.json); every
 record in that directory is validated by `python3 tools/three-d-checks/audit_records.py`,
 which re-derives each stored percentage from its own samples and rejects comparisons whose
@@ -1780,7 +1782,7 @@ uses (which reproduces its checksum `fe1af4bb65bfa755`):
   while the imported model at the same triangle budget texts only some primitives, which is
   why the imported-model records show smaller texturing shares. Price it on your own scene.
 - **The Pixel Art filter is dearer than the earlier records suggested**: +67.6% here against
-  the +26.8% (6,144 cubes, shipped shading) and +30.4% (imported model at the budget,
+  the +26.8% (6,144 cubes, shipped shading) and +29.7% (imported model at the budget,
   single-sided + Flat) recorded previously. The filter multiplies the sampler's cost, so its
   share grows as the rest of the frame gets cheaper and as textured area grows. Treat the
   earlier figures as a floor.
