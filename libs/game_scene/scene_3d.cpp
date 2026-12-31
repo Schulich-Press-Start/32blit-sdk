@@ -7,6 +7,7 @@
 #include "collider_query_3d.hpp"
 #include "scene_text.hpp"
 #include "scene_billboards.hpp"
+#include "post_fx_3d.hpp"
 #include "../three_d/billboard_math.hpp"
 #include "../three_d/detail/cpu_profile.hpp"
 #include "../three_d/skeleton_3d.hpp"
@@ -245,6 +246,8 @@ BLIT3D_VARIANT_BEGIN
       Ui3D ui{};
       Decal3D decal{};
       UvScroll3D uv_scroll{};
+      PostFx3D post_fx{};
+      bool has_post_fx=false;
       double uv_u=0, uv_v=0;
       bool has_sprite=false, has_ui=false, has_decal=false, has_uv_scroll=false;
       bool render_sampled=false;
@@ -431,6 +434,10 @@ BLIT3D_VARIANT_BEGIN
       std::vector<detail::SceneBillboard3D> billboards;
       std::vector<Billboard3D> selected_billboards;
       std::vector<uint32_t> uv_objects;
+      std::vector<uint32_t> post_fx_objects;
+      uint32_t root_post_fx=scene_end;
+      detail::PostFx3DPass post_fx;
+      thread_detail::Mutex post_fx_mutex;
       uint32_t pointer_capture=scene_end, pointer_hover=scene_end;
       bool pointer_down=false;
       // Skinned vertices the prepared rigs rewrite per step, summed at prepare. update() reports it
@@ -540,6 +547,7 @@ BLIT3D_VARIANT_BEGIN
          !doc.decode(source, object.trigger, object.has_trigger, error) ||
          !doc.decode(source, object.decal, object.has_decal, error) ||
          !doc.decode(source, object.uv_scroll, object.has_uv_scroll, error) ||
+         !doc.decode(source, object.post_fx, object.has_post_fx, error) ||
          !doc.decode(source, object.rig_view, object.has_rig_view, error)) return false;
       if(!read_reference(doc, source, "Parent3D", "parent", object.parent_document, error) ||
          !read_reference(doc, source, "Joint3D", "a", object.joint_a_document, error) ||
@@ -591,6 +599,11 @@ BLIT3D_VARIANT_BEGIN
       if(!reason && object.has_sprite) reason = validate_sprite3d(object.sprite);
       if(!reason && object.has_ui) reason = validate_ui3d(object.ui);
       if(!reason && object.has_decal) reason = validate_decal3d(object.decal);
+      if(!reason && object.has_post_fx) {
+        if(!object.has_camera && object.parent_document!=scene_end)
+          return fail_scene(error, doc, &source, "PostFx3D needs a camera or a root entity");
+        reason=validate_post_fx3d(object.post_fx);
+      }
       if(!reason && object.has_uv_scroll) {
         if(!object.has_mesh || !*object.mesh.mesh || !object.has_transform)
           return fail_scene(error, doc, &source, "UvScroll3D requires a MeshRenderer3D with a mesh and Transform3D on the same entity");
@@ -1641,6 +1654,7 @@ BLIT3D_VARIANT_BEGIN
       const auto *lods=world.component_pool<Lod3D>();
       const auto *decals=world.component_pool<Decal3D>();
       const auto *uv_scrolls=world.component_pool<UvScroll3D>();
+      const auto *post_effects=world.component_pool<PostFx3D>();
       const auto *animators=world.component_pool<Animator3D>();
       const auto *controllers=world.component_pool<CharacterController3D>();
       const auto *triggers=world.component_pool<TriggerVolume3D>();
@@ -1694,6 +1708,7 @@ BLIT3D_VARIANT_BEGIN
         const auto *rig_view=fetch(rig_views,object.has_rig_view,object.entity);
         const auto *decal=fetch(decals,object.has_decal,object.entity);
         const auto *uv_scroll=fetch(uv_scrolls,object.has_uv_scroll,object.entity);
+        const auto *post_fx=fetch(post_effects,object.has_post_fx,object.entity);
         if((!same_structure &&
             (bool(transform)!=object.has_transform || bool(parent)!=object.has_parent || bool(mesh)!=object.has_mesh ||
              bool(camera)!=object.has_camera || bool(light)!=object.has_light || bool(motion)!=object.has_motion ||
@@ -1704,7 +1719,7 @@ BLIT3D_VARIANT_BEGIN
              bool(membership)!=object.has_membership || bool(lod)!=object.has_lod ||
              bool(animator)!=object.has_animator || bool(controller)!=object.has_controller ||
              bool(trigger)!=object.has_trigger || bool(rig_view)!=object.has_rig_view ||
-             bool(decal)!=object.has_decal || bool(uv_scroll)!=object.has_uv_scroll)) ||
+             bool(decal)!=object.has_decal || bool(uv_scroll)!=object.has_uv_scroll || bool(post_fx)!=object.has_post_fx)) ||
            (collider && !same_collider(*collider,object.collider)) ||
            (body && body->enabled!=object.rigid_body.enabled) ||
            (rope && (rope->segments!=object.rope.segments || rope->enabled!=object.rope.enabled)))
@@ -1931,6 +1946,14 @@ BLIT3D_VARIANT_BEGIN
           if(const char *reason=validate_decal3d(*decal)) return invalid(reason,Error3D::InvalidRenderOptions);
           std::memcpy(&object.decal,decal,sizeof(*decal));
         }
+        if(post_fx) {
+          if(!object.has_camera && parent && parent->parent)
+            return invalid("PostFx3D needs a camera or a root entity",Error3D::InvalidTransform);
+          if(changed(*post_fx,object.post_fx)) {
+            if(const auto *reason=validate_post_fx3d(*post_fx)) return invalid(reason,Error3D::InvalidRenderOptions);
+            object.post_fx=*post_fx;
+          }
+        }
         if(uv_scroll && changed(*uv_scroll,object.uv_scroll)) {
           if(const auto *reason=validate_uvscroll3d(*uv_scroll)) return invalid(reason,Error3D::InvalidRenderOptions);
           object.uv_scroll=*uv_scroll;
@@ -1955,6 +1978,7 @@ BLIT3D_VARIANT_BEGIN
         world.each<Ui3D>(membership);
         world.each<Decal3D>(membership);
         world.each<UvScroll3D>(membership);
+        world.each<PostFx3D>(membership);
         world.each<Zone3D>(membership);
         world.each<Portal3D>(membership);
         world.each<ZoneMember3D>(membership);
@@ -2025,6 +2049,25 @@ BLIT3D_VARIANT_BEGIN
       }
       return true;
     }
+    static PostFx3D screen_effects(const Prepared3D &state) noexcept {
+      for(const auto index:state.post_fx_objects) {
+        const auto &object=state.objects[index];
+        if(object.alive && object.has_camera && object.camera.active) return object.post_fx;
+      }
+      if(state.root_post_fx!=scene_end) {
+        const auto &root=state.objects[state.root_post_fx];
+        if(root.alive) return root.post_fx;
+      }
+      return {};
+    }
+    static bool apply_effects(Prepared3D *state, blit::Surface &surface, const PostFx3D &fx, Error3D &error) noexcept {
+      if(!state || state->post_fx_objects.empty() || !fx.enabled) return true;
+      thread_detail::Lock lock(state->post_fx_mutex);
+      if(state->post_fx.apply(surface,fx)) return true;
+      error=Error3D::InvalidSurface;
+      return false;
+    }
+
     // The camera and lights of one frame, shared by render() and record().
     struct FrameValues {
       Camera3DValue camera;
@@ -2564,7 +2607,7 @@ BLIT3D_VARIANT_BEGIN
         const bool relevant = object.has_transform || object.has_mesh || object.has_camera || object.has_light || object.has_motion ||
           object.has_parent || object.has_rigid_body || object.has_collider || object.has_velocity || object.has_joint || object.has_rope || object.has_zone || object.has_sprite || object.has_ui ||
           object.has_visibility_zone || object.has_portal || object.has_membership || object.has_lod ||
-          object.has_controller || object.has_trigger || object.has_decal;
+          object.has_controller || object.has_trigger || object.has_decal || object.has_post_fx;
         if(!source.prefab && relevant) {
         if(object.has_visibility_zone && ++visibility_zones > max_visibility_zones)
           return fail_scene(error, source_doc, &source, "at most 64 Zone3D components are supported");
@@ -2577,6 +2620,15 @@ BLIT3D_VARIANT_BEGIN
           state->objects.push_back(object);
           state->document_objects[index]=static_cast<uint32_t>(state->objects.size()-1);
           if(object.has_uv_scroll) state->uv_objects.push_back(state->document_objects[index]);
+          if(object.has_post_fx) {
+            const auto slot=state->document_objects[index];
+            if(!object.has_camera) {
+              if(state->root_post_fx!=scene_end)
+                return fail_scene(error,source_doc,&source,"Only one root PostFx3D is allowed");
+              state->root_post_fx=slot;
+            }
+            state->post_fx_objects.push_back(slot);
+          }
         }
         if(object.has_sprite && *object.sprite.asset) {
           auto sprite=named(state->cpu->sprite_names,previous?&previous->sprite_names:nullptr,object.sprite.asset,
@@ -2876,6 +2928,7 @@ BLIT3D_VARIANT_BEGIN
       // time: adding or removing a component needs a reload.
       state->links.reserve(size_t(portals) * 2);
       state->lamps.reserve(state->objects.size());
+      if(!state->post_fx_objects.empty()) state->post_fx.prepare(Renderer3D::render_width(),Renderer3D::render_height());
       impl_->prepare_zones(*state);
       if(!prepare_physics(*state,doc,config(),error)) return false;
       for(const auto &object:state->objects) {
@@ -3303,6 +3356,10 @@ BLIT3D_VARIANT_BEGIN
   }
 
   bool Scene3D::render(blit::Surface &surface, Error3D &error, const Camera3DValue *navigation_camera) {
+    return render_frame(surface,error,navigation_camera,nullptr);
+  }
+
+  bool Scene3D::render_frame(blit::Surface &surface, Error3D &error, const Camera3DValue *navigation_camera, PostFx3D *raw_fx) {
     error = Error3D::None;
     thread_detail::Lock renderer_lock(impl_->session->mutex);
     // A guard-band build renders a frame larger than the screen; a screen-sized target gets its centre,
@@ -3315,12 +3372,19 @@ BLIT3D_VARIANT_BEGIN
       return false;
     }
     blit::Surface &target = crop ? *impl_->session->guard_surface : surface;
+    const auto finish_frame=[&] {
+      if(crop) impl_->crop(*impl_->session->guard_surface,surface);
+      auto *state=impl_->active.get();
+      const auto fx=state?Impl::screen_effects(*state):PostFx3D{};
+      if(raw_fx) { *raw_fx=fx;return true; }
+      return Impl::apply_effects(state,surface,fx,error);
+    };
     if(!impl_->active || (impl_->active->draws.empty() && impl_->active->rope_draws.empty() && impl_->active->billboards.empty())) {
+      if(impl_->active && !impl_->active->post_fx_objects.empty() && !impl_->runtime_values(*impl_->active,error)) return false;
       if(impl_->session->renderer) {
         if(!impl_->session->renderer->set_directional_shadows({},error) ||
            !impl_->session->renderer->render_instances(target, nullptr, 0, error)) return false;
-        if(crop) impl_->crop(*impl_->session->guard_surface, surface);
-        return true;
+        return finish_frame();
       }
       if(!surface.data || surface.format != blit::PixelFormat::RGB565 || surface.pixel_stride != 2 ||
          ((surface.bounds.w != Renderer3D::render_width() || surface.bounds.h != Renderer3D::render_height()) &&
@@ -3337,7 +3401,7 @@ BLIT3D_VARIANT_BEGIN
       surface.clear();
       surface.pen = pen;
       surface.clip = clip;
-      return true;
+      return finish_frame();
     }
     auto &state = *impl_->active;
     Impl::FrameValues frame;
@@ -3440,8 +3504,7 @@ BLIT3D_VARIANT_BEGIN
     }
     if(!state.renderer->render_scene(target,state.selected.data(),state.selected.size(),state.selected_billboards.data(),state.selected_billboards.size(),error))
       return false;
-    if(crop) impl_->crop(*impl_->session->guard_surface, surface);
-    return true;
+    return finish_frame();
   }
 
   bool Scene3D::record(ScenePacket3D &packet, Error3D &error, const Camera3DValue *navigation_camera,
@@ -3452,7 +3515,14 @@ BLIT3D_VARIANT_BEGIN
     packet.billboards.clear();
     packet.overlays.clear();
     packet.empty = !has_geometry();
-    if(packet.empty) return true;
+    packet.post_fx={};
+    if(packet.empty) {
+      if(impl_->active && !impl_->active->post_fx_objects.empty()) {
+        if(!impl_->runtime_values(*impl_->active,error)) return false;
+        packet.post_fx=Impl::screen_effects(*impl_->active);
+      }
+      return true;
+    }
     auto &state = *impl_->active;
     // Rope segments read physics nodes while rendering, which a packet cannot carry.
     if(!state.rope_draws.empty()) { error = Error3D::InvalidHandle; return false; }
@@ -3464,6 +3534,7 @@ BLIT3D_VARIANT_BEGIN
     packet.light_intensity = frame.directional.intensity;
     packet.shadows = frame.directional.shadows;
     packet.ambient = frame.directional.ambient;
+    packet.post_fx = Impl::screen_effects(state);
     for(uint8_t slot = 0; slot < 4; ++slot) {
       const auto &point = frame.points[slot];
       packet.points[slot] = {point.position, point.color, slot < frame.point_count ? point.range : 1,
@@ -3525,6 +3596,14 @@ BLIT3D_VARIANT_BEGIN
   }
 
   bool Scene3D::execute(const ScenePacket3D &packet, blit::Surface &surface, uint16_t *depth, Error3D &error) {
+    return execute_frame(packet,surface,depth,error,false);
+  }
+
+  bool Scene3D::present_effects(blit::Surface &surface, const PostFx3D &fx, Error3D &error) {
+    return Impl::apply_effects(impl_->active.get(),surface,fx,error);
+  }
+
+  bool Scene3D::execute_frame(const ScenePacket3D &packet, blit::Surface &surface, uint16_t *depth, Error3D &error, bool raw) {
     thread_detail::Lock renderer_lock(impl_->session->mutex);
     error = Error3D::None;
     auto *renderer = impl_->session->renderer.get();
@@ -3564,7 +3643,7 @@ BLIT3D_VARIANT_BEGIN
       if(!captured) { error = Error3D::InvalidConfig; return false; }
       std::memcpy(depth, captured, size_t(Renderer3D::render_width()) * Renderer3D::render_height() * sizeof(uint16_t));
     }
-    return true;
+    return raw || Impl::apply_effects(impl_->active.get(),surface,packet.post_fx,error);
   }
 
   bool Scene3D::set_depth_capture(bool enabled, Error3D &error) {

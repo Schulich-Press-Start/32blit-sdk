@@ -473,6 +473,7 @@ namespace {
     sdk::ComponentPool<sdk::Parent3D> parents{world, 16};
     sdk::ComponentPool<sdk::Sprite3D> sprites{world, 16};
     sdk::ComponentPool<sdk::Ui3D> panels{world, 16};
+    sdk::ComponentPool<sdk::PostFx3D> post_effects{world, 16};
     sdk::ComponentPool<sdk::RigidBody3D> rigid_bodies{world, 16};
     sdk::ComponentPool<sdk::Collider3D> colliders{world, 16};
     sdk::ComponentPool<sdk::Velocity3D> velocities{world, 16};
@@ -567,6 +568,33 @@ TEST(Reprojection3DScene, OffRendersExactlyLikeTheScene) {
   EXPECT_EQ(differing(direct, shown), 0u);
   ASSERT_EQ(reprojection.trace_size(), 1u);
   EXPECT_EQ(reprojection.trace()[0].kind, sdk::ReprojectionFrameKind3D::Direct);
+}
+
+TEST(Reprojection3DScene, CameraPostEffectsAreAppliedOnceToThePresentedFrame) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  Runtime runtime;
+  std::string source=scene_text;
+  source.insert(source.find("entity sun")," PostFx3D exposure=.5 vignette=.6 bloom_enabled=true\n");
+  source+="entity settings\n PostFx3D exposure=0\n";
+  runtime.project.put("graded.scene",source);
+  ASSERT_TRUE(runtime.load("graded.scene"));
+  auto *fx=runtime.world.get<sdk::PostFx3D>(runtime.world.find("camera"));
+  ASSERT_NE(fx,nullptr);
+  Screen bare, direct, shown;
+  sdk::Error3D error;
+  const auto camera=camera_at(0);
+  fx->enabled=false;
+  ASSERT_TRUE(runtime.scene.render(bare.surface,error,&camera));
+  fx->enabled=true;
+  ASSERT_TRUE(runtime.scene.render(direct.surface,error,&camera));
+  EXPECT_GT(differing(bare,direct),0u);
+  sdk::Reprojection3D reprojection(runtime.scene,traced(sdk::ReprojectionMode3D::Always));
+  ASSERT_TRUE(reprojection.render(shown.surface,camera,{},error)) << sdk::error_text(error);
+  EXPECT_EQ(differing(direct,shown),0u);
+  fx->enabled=false;
+  ASSERT_TRUE(reprojection.render(shown.surface,camera,{},error)) << sdk::error_text(error);
+  reprojection.stop();
+  EXPECT_EQ(differing(bare,shown),0u);
 }
 
 TEST(Reprojection3DScene, AlwaysWarpsCloseToANativeRenderOfTheMovedCamera) {

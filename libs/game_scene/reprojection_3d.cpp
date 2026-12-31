@@ -448,12 +448,12 @@ struct Reprojection3D::Impl {
       uint64_t lane_before[4] = {};
       for(size_t i = 0; i < lanes; ++i) lane_before[i] = task_cpu_ns(lane_tids[i]);
       const uint64_t owner_before = thread_cpu_ns();
-      const bool ok = scene.execute(working, target, slot.depth.get(), error);
+      const bool ok = scene.execute_frame(working, target, slot.depth.get(), error, true);
       uint64_t native = thread_cpu_ns() - owner_before;
       for(size_t i = 0; i < lanes; ++i) native = std::max(native, task_cpu_ns(lane_tids[i]) - lane_before[i]);
 #else
       (void)lanes;
-      const bool ok = scene.execute(working, target, slot.depth.get(), error);
+      const bool ok = scene.execute_frame(working, target, slot.depth.get(), error, true);
       const uint64_t native = monotonic_ns() - start_ns;
 #endif
       const uint64_t done_ns = monotonic_ns();
@@ -775,6 +775,8 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   }
   const uint64_t warped_ns = monotonic_ns();
   for(const auto &overlay : self.overlays) reproject_detail::draw_overlay(overlay, screen_camera, screen_view, target);
+  // Grade once after the warp and overlays; the worker's source must remain ungraded.
+  if(!self.scene.present_effects(screen,self.packet.post_fx,error)) return false;
   const uint64_t overlaid_ns = monotonic_ns();
   // While held, only the one look-ahead render is submitted.
   if(!submitted && !self.draining && (!self.hold.held() || self.hold.lead_ms() > 0)) {
@@ -830,9 +832,10 @@ bool Reprojection3D::render_direct(blit::Surface &screen, const Camera3DValue &s
   const auto camera = self.render_camera(screen_camera, false);
   const uint16_t *frame = nullptr;
   size_t frame_stride = 0;
+  PostFx3D post_fx;
   if(!adaptive || (rw == screen.bounds.w && rh == screen.bounds.h)) {
     // Scene3D crops a guard-band frame to a screen-sized surface itself.
-    if(!self.scene.render(screen, error, &screen_camera)) return false;
+    if(!self.scene.render_frame(screen, error, &screen_camera, &post_fx)) return false;
     frame = reinterpret_cast<const uint16_t *>(screen.data);
     frame_stride = screen.row_stride / 2;
   } else {
@@ -842,7 +845,7 @@ bool Reprojection3D::render_direct(blit::Surface &screen, const Camera3DValue &s
       return false;
     }
     blit::Surface target(reinterpret_cast<uint8_t *>(self.direct.get()), blit::PixelFormat::RGB565, blit::Size(rw, rh));
-    if(!self.scene.render(target, error, &camera)) return false;
+    if(!self.scene.render_frame(target, error, &camera, &post_fx)) return false;
     frame = self.direct.get();
     frame_stride = size_t(rw);
     const int ox = (rw - screen.bounds.w) / 2, oy = (rh - screen.bounds.h) / 2;
@@ -856,6 +859,7 @@ bool Reprojection3D::render_direct(blit::Surface &screen, const Camera3DValue &s
     self.times.add(float(rendered_ns - draw_ns) * ms_per_ns);
     self.keep_warm(frame, frame_stride, camera, draw_ns, rendered_ns);
   }
+  if(!self.scene.present_effects(screen,post_fx,error)) return false;
   self.track_camera(screen_camera, draw_ns);
   self.update_rate(rendered_ns);
   if(self.trace.size() < self.trace.capacity()) {

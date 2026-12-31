@@ -40,6 +40,7 @@ namespace sdk {
     static constexpr Lod3D lod3d{};
     static constexpr Decal3D decal3d{};
     static constexpr UvScroll3D uvscroll3d{};
+    static constexpr PostFx3D post_fx3d{};
     static constexpr Animator3D animator3d{};
     static constexpr CameraRig3D camera_rig3d{};
     static constexpr CharacterController3D character3d{};
@@ -73,6 +74,7 @@ namespace sdk {
     if(&info == component_info<Lod3D>()) return &lod3d;
     if(&info == component_info<Decal3D>()) return &decal3d;
     if(&info == component_info<UvScroll3D>()) return &uvscroll3d;
+    if(&info == component_info<PostFx3D>()) return &post_fx3d;
     if(&info == component_info<Animator3D>()) return &animator3d;
     if(&info == component_info<CameraRig3D>()) return &camera_rig3d;
     if(&info == component_info<CharacterController3D>()) return &character3d;

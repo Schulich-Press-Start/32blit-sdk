@@ -377,6 +377,28 @@ namespace sdk {
   /** @var Decal3D::depth_bias
       @brief Metres the quad floats out of the surface along its front. */
 
+  /// @brief Grade the rendered 3D image before the game's screen UI is drawn.
+  struct PostFx3D {
+    /// @brief Apply post effects; false leaves every pixel unchanged.
+    bool enabled = true;
+    /// @brief Spread bright texels into a soft glow.
+    bool bloom_enabled = false;
+    /// @brief Minimum brightness for bloom, from zero to one.
+    float bloom_threshold = .78f;
+    /// @brief Gain of the blurred highlights, from zero to four.
+    float bloom_intensity = .5f;
+    /// @brief Whole-image colour gain, from zero to eight.
+    float exposure = 1;
+    /// @brief Strength of darkening toward the screen edges, from zero to one.
+    float vignette = 0;
+    /// @brief Red channel multiplier, 0 to 255.
+    uint32_t tint_r = 255;
+    /// @brief Green channel multiplier, 0 to 255.
+    uint32_t tint_g = 255;
+    /// @brief Blue channel multiplier, 0 to 255.
+    uint32_t tint_b = 255;
+  };
+
   /// @brief Scroll the textures of this entity's MeshRenderer3D on the simulation clock.
   struct UvScroll3D {
     /// @brief Horizontal scroll speed, in texture repeats per second; negative reverses direction.
@@ -498,6 +520,10 @@ namespace sdk {
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.
   const char *validate_uvscroll3d(const UvScroll3D &value) noexcept;
+  /// @brief Check finite and bounded 3D post-effect settings.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_post_fx3d(const PostFx3D &value) noexcept;
   /// @brief Check a CameraRig3D for values a view cannot be built from.
   /// A pitch window that crosses over, or a negative pivot distance, would put the eye somewhere the
   /// maths cannot aim at; the angles are authored in degrees because that is what an author thinks in.

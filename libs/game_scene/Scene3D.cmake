@@ -3,6 +3,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/UiScreen.cmake")
 # The scene layer over one Blit3D build; it inherits that build's render size and namespace.
 function(blit_scene_3d_library target blit3d)
     add_library(${target} STATIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/scene_3d.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/post_fx_3d.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/reprojection_3d.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/reprojection_3d_environment.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/reproject_3d.cpp")

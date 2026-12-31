@@ -40,6 +40,11 @@ target_link_libraries(screen_ui_test PRIVATE BlitScene3D)
 foreach(target IN ITEMS scene_3d_assets_test scene_3d_test ui_screen_test screen_ui_test)
     set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 endforeach()
+# The isolated 320x240 pass cost is measured on hardware, not asserted in CTest.
+add_executable(post_fx_3d_bench EXCLUDE_FROM_ALL post_fx_3d_bench.cpp "${surface_api}")
+target_link_libraries(post_fx_3d_bench PRIVATE BlitScene3D BlitEngine)
+set_target_properties(post_fx_3d_bench PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+
 add_test(NAME Scene3D.Assets COMMAND scene_3d_assets_test)
 add_test(NAME Scene3D.Runtime COMMAND scene_3d_test)
 add_test(NAME UiScreen.Behavior COMMAND ui_screen_test)

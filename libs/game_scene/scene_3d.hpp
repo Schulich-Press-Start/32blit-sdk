@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scene.hpp"
+#include "three_d_components.hpp"
 #include "../three_d/three_d.hpp"
 #include "../three_d/affine_3d.hpp"
 #include "../three_d/physics_3d.hpp"
@@ -268,6 +269,8 @@ namespace sdk {
     DirectionalShadow3DValue shadows{};
     /// @brief Ambient level from the directional light (Renderer3D::set_ambient).
     float ambient = default_ambient3d;
+    /// @brief Settings to apply to the presented frame, not the reprojection source.
+    PostFx3D post_fx{};
     /// @brief The four point light slots.
     Point points[4];
     /// @brief Mesh instances to draw.
@@ -558,6 +561,10 @@ namespace sdk {
     size_t retained_resource_bytes() const noexcept;
 
   private:
+    friend class Reprojection3D;
+    bool render_frame(blit::Surface &, Error3D &, const Camera3DValue *, PostFx3D *raw_fx);
+    bool execute_frame(const ScenePacket3D &, blit::Surface &, uint16_t *, Error3D &, bool raw);
+    bool present_effects(blit::Surface &, const PostFx3D &, Error3D &);
     struct Impl;
     std::unique_ptr<Impl> impl_;
   };

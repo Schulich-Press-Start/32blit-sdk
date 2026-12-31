@@ -389,6 +389,15 @@ A swept sphere is a ray against the level grown by the query's radius, which mak
 [[sdk::Scene3D::stats]] reports `colliders` and `triggers` - the prepared counts a query and the overlap pass scale with - and `trigger_events` for what the last update reported.
 What they cost is measured, not guessed. On a Miyoo Mini Plus pinned at 1 GHz, a step that moves one character, pulls in one camera, fires one hitscan and holds 64 colliders and 8 triggers costs about 128 microseconds - 1.3% of the 10 ms step. At 256 colliders it is about 350 microseconds, and each added trigger volume costs about 12 microseconds per step at that size, so trigger count is what a large level runs out of first. The long hitscan is the one query that does not get cheaper with more colliders, because it genuinely reaches most of the level: keep the collider count down, or split rooms with `Zone3D` and `Portal3D`. The numbers, the two guards that keep them low, and how to reproduce them are in [Characters, triggers and cameras](3d-performance.md#characters-triggers-and-cameras).
 
+## Post-processing the 3D image
+
+Add `PostFx3D` to the active camera or to one root entity for scene-wide defaults. Camera settings override the root, even when the camera's effect is disabled. Effects run once on the final 3D image, after reprojection and world-space billboards, and before the game draws its screen UI.
+
+- `exposure` scales brightness from 0 to 8. `tint_r`, `tint_g`, and `tint_b` scale the colour channels from 0 to 255. The defaults are neutral.
+- `vignette` darkens the edges of the screen, from 0 (off) to 1 (strongest).
+- `bloom_enabled` turns on a small glow around highlights. `bloom_threshold` selects bright texels from 0 to 1, and `bloom_intensity` scales the glow from 0 to 4. Bloom is off by default.
+- `enabled=false` bypasses all effects. The settings can change while the scene runs; the workspace is reserved at load.
+
 ## Changing components while the game runs
 
 Game code can write 3D components in `game.world` at any time. The scene reads them again on every update and render: the scalar fields of `MeshRenderer3D` are copied on each update, then sent to the renderer on each frame. Fields that need files read or resources prepared do not change live.

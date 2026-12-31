@@ -39,6 +39,7 @@ namespace sdk {
   SDK_COMPONENT(Decal3D, texture, width, height, pivot_x, pivot_y, visible, lit, r, g, b, opacity,
                 alpha_cutoff, blend, filter, depth_bias);
   SDK_COMPONENT(UvScroll3D, scroll_u, scroll_v);
+  SDK_COMPONENT(PostFx3D, enabled, bloom_enabled, bloom_threshold, bloom_intensity, exposure, vignette, tint_r, tint_g, tint_b);
   SDK_COMPONENT(Animator3D, skeleton, animations, clip, speed, loop, enabled);
   SDK_COMPONENT(CameraRig3D, mode, target, yaw, pitch, min_pitch, max_pitch, eye_height, orbit_distance,
                 smoothing, collide_walls, enabled);
@@ -238,6 +239,15 @@ namespace sdk {
 
   const char *validate_uvscroll3d(const UvScroll3D &value) noexcept {
     return bounded(value.scroll_u) && bounded(value.scroll_v) ? nullptr : "UvScroll3D speeds must be finite and within one million texture repeats per second.";
+  }
+
+  const char *validate_post_fx3d(const PostFx3D &value) noexcept {
+    if(!(value.bloom_threshold >= 0 && value.bloom_threshold <= 1)) return "PostFx3D bloom_threshold must be between zero and one.";
+    if(!(value.bloom_intensity >= 0 && value.bloom_intensity <= 4)) return "PostFx3D bloom_intensity must be between zero and four.";
+    if(!(value.exposure >= 0 && value.exposure <= 8)) return "PostFx3D exposure must be between zero and eight.";
+    if(!(value.vignette >= 0 && value.vignette <= 1)) return "PostFx3D vignette must be between zero and one.";
+    if(value.tint_r > 255 || value.tint_g > 255 || value.tint_b > 255) return "PostFx3D tint channels must be between 0 and 255.";
+    return nullptr;
   }
 
   const char *validate_animator3d(const Animator3D &value) noexcept {

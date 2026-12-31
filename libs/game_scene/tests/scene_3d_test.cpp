@@ -103,6 +103,7 @@ namespace {
     sdk::ComponentPool<sdk::CameraRig3D> camera_rigs{world, 16};
     sdk::ComponentPool<sdk::Decal3D> decals{world, 16};
     sdk::ComponentPool<sdk::UvScroll3D> uv_scrolls{world, 16};
+    sdk::ComponentPool<sdk::PostFx3D> post_effects{world, 16};
     sdk::Scene3D scene;
     sdk::SceneRuntime scenes;
     std::vector<std::shared_ptr<const std::string>> sources;
@@ -2941,6 +2942,45 @@ namespace {
     return rgba_png(size, [=](unsigned x, unsigned) { return std::array<int, 4>{255, 255, 255, x < size / 2 ? 255 : 0}; });
   }
 
+  void scene_post_effects_grade_the_frame_and_spread_highlights_without_allocating() {
+    Runtime runtime;
+    runtime.project.put("effects.scene", "scene 1 Effects\nentity settings\n PostFx3D enabled=false\n"
+      "entity panel\n Transform3D scale_x=.2 scale_y=.2\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json lighting=0\n" + camera_light);
+    CHECK(runtime.scenes.load("effects.scene",runtime.error));
+    Frame frame;
+    sdk::Error3D error;
+    const auto bare=frame.capture(runtime.scene);
+    auto *fx=runtime.world.get<sdk::PostFx3D>(runtime.world.find("settings"));
+    CHECK(fx);
+    fx->enabled=true;
+    CHECK(frame.capture(runtime.scene)==bare);
+    fx->tint_g=0;fx->tint_b=0;fx->exposure=.5f;
+    const auto graded=frame.capture(runtime.scene);
+    CHECK(graded!=bare);
+    CHECK(centre(frame).r==16 && !centre(frame).g && !centre(frame).b);
+    sdk::ScenePacket3D packet;
+    CHECK(runtime.scene.record(packet,error));
+    fx->enabled=false;fx->bloom_enabled=true;fx->exposure=1;fx->tint_g=fx->tint_b=255;
+    CHECK(frame.capture(runtime.scene)==bare);
+    CHECK(runtime.scene.execute(packet,frame.surface,nullptr,error));
+    CHECK(std::equal(graded.begin(),graded.end(),frame.storage.begin()+Frame::guards));
+    fx->enabled=true;
+    const auto allocations=test_support::allocations;
+    CHECK(runtime.scene.render(frame.surface,error));
+    CHECK(test_support::allocations==allocations);
+    bool halo=false;
+    for(size_t i=0;i<bare.size();++i) if(!bare[i] && frame.storage[Frame::guards+i]) { halo=true;break; }
+    CHECK(halo);
+    fx->bloom_threshold=1;
+    CHECK(frame.capture(runtime.scene)==bare);
+    fx->vignette=std::numeric_limits<float>::quiet_NaN();
+    CHECK(!runtime.scene.render(frame.surface,error) && error==sdk::Error3D::InvalidRenderOptions);
+    runtime.project.put("duplicate.scene", "scene 1 Effects\nentity a\n PostFx3D\nentity b\n PostFx3D\n"+camera_light);
+    CHECK(!runtime.scenes.load("duplicate.scene",runtime.error));
+    CHECK(std::strstr(runtime.error.message,"Only one root PostFx3D"));
+  }
+
   void uv_scroll_wraps_on_the_simulation_clock_without_touching_shared_art() {
     Runtime runtime;
     runtime.project.put("assets/tiles.png", rgba_png(4, [](unsigned x, unsigned y) {
@@ -3252,4 +3292,5 @@ int main() {
   decal3d_is_declined_with_its_room_and_refuses_bad_authoring();
   decal3d_swaps_live_values_without_a_reload_and_reports_structure_change();
   uv_scroll_wraps_on_the_simulation_clock_without_touching_shared_art();
+  scene_post_effects_grade_the_frame_and_spread_highlights_without_allocating();
 }

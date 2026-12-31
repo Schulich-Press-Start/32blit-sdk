@@ -10,6 +10,7 @@ namespace sdk {
       motions_(game.world, game.world.capacity()), parents_(game.world, game.world.capacity()),
       sprites_(game.world, game.world.capacity()), ui_panels_(game.world, game.world.capacity()),
       decals_(game.world, game.world.capacity()), uv_scrolls_(game.world, game.world.capacity()),
+      post_effects_(game.world, game.world.capacity()),
       rigid_bodies_(game.world, game.world.capacity()), colliders_(game.world, game.world.capacity()),
       velocities_(game.world, game.world.capacity()), joints_(game.world, game.world.capacity()),
       ropes_(game.world, game.world.capacity()), buoyancy_zones_(game.world, game.world.capacity()),
