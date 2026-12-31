@@ -506,8 +506,10 @@ struct Renderer3D::Impl {
   target.setClearColor(color(config.clear_color));target.setShadowsEnabled(false);target.setCloudsEnabled(false);
   target.setSkyboxEnabled(false);target.setSunEnabled(false);target.setShadingMode(pip3D::SHADING_GOURAUD);
   target.setDeferredLightingEnabled(false);target.setBackfaceCullingEnabled(false);target.setAmbientScale(default_ambient3d);
+  // Reserve 4 point-light slots once at init so subsequent clear+add syncs never allocate,
+  // while leaving 0 active point lights when no slot has intensity > 0.
   target.clearPointLights();for(int i=0;i<4;++i) target.addPointLight({0,0,0},pip3D::Color::WHITE,1,0);
-  target.syncPointLightsForward();return true;
+  target.clearPointLights();target.syncPointLightsForward();return true;
  }
  void draw_band(pip3D::Renderer& target,const pip3D::BandCullItem* items,int band,const pip3D::DisplayConfig& shadow_config) {
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
@@ -1033,8 +1035,16 @@ bool Renderer3D::set_point_light(uint8_t index,Vec3D pos,Color3D tint,float rang
  error=Error3D::None;if(index>=4||!bounded(pos)||!std::isfinite(range)||range<=0||range>1000000||!std::isfinite(intensity)||intensity<0||intensity>1000) return fail(error,Error3D::InvalidLight);
  auto& previous=impl_->points[index];
  if(previous.set&&same(previous.position,pos)&&same(previous.color,tint)&&previous.range==range&&previous.intensity==intensity) return true;
- impl_->for_each_renderer([&](pip3D::Renderer& target) { target.setPointLight(index,vector(pos),color(tint),range,intensity);target.syncPointLightsForward(); });
- previous={pos,tint,range,intensity,true};return true;
+ const bool had_active=previous.set&&previous.intensity>0;
+ previous={pos,tint,range,intensity,true};
+ if(!had_active&&intensity<=0) return true;
+ impl_->for_each_renderer([&](pip3D::Renderer& target) {
+  target.clearPointLights();
+  for(const auto& slot:impl_->points)
+   if(slot.set&&slot.intensity>0) target.addPointLight(vector(slot.position),color(slot.color),slot.range,slot.intensity);
+  target.syncPointLightsForward();
+ });
+ return true;
 }
 bool Renderer3D::set_ambient(float level,Error3D& error) {
  error=Error3D::None;

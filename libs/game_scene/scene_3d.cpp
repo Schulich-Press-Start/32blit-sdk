@@ -1626,14 +1626,36 @@ BLIT3D_VARIANT_BEGIN
     //
     // The caller holds the session mutex: this writes renderer mesh storage, and a Reprojection3D
     // render thread rasterising the same mesh on the other side of that mutex would otherwise read
+    static bool rig_pending(const Prepared3D &state, const SkinnedRig3D &rig, bool only_visible) noexcept {
+      if(rig.broken) return false;
+      const auto &object = state.objects[rig.object];
+      if(!object.alive || !object.has_animator || !object.animator.enabled) return false;
+      if(only_visible && (!object.mesh.visible || !submitted(state, rig.object))) return false;
+      return !rig.written || rig.time != rig.written_time;
+    }
+    static bool has_pending_rigs(const Prepared3D &state, bool only_visible, bool &needs_skin_lock) noexcept {
+      bool any = false;
+      needs_skin_lock = false;
+      for(const auto &holder : state.rigs) {
+        const auto &rig = *holder;
+        if(!rig_pending(state, rig, only_visible)) continue;
+        any = true;
+        if(!needs_skin_lock) {
+          for(const auto &target : rig.targets)
+            if(target.rigid_bone == SkinnedRig3D::no_rigid_bone) { needs_skin_lock = true; break; }
+        }
+      }
+      return any;
+    }
     // a shape mid-rewrite.
-    void write_rigs(Prepared3D &state) noexcept {
+    void write_rigs(Prepared3D &state, bool only_visible = true) noexcept {
       state.skinned_vertices = 0;
       for(const auto &holder : state.rigs) {
         auto &rig = *holder;
         if(rig.broken) continue;
         const auto &object = state.objects[rig.object];
         if(!object.alive || !object.has_animator || !object.animator.enabled) { rig.vertices = 0; continue; }
+        if(only_visible && (!object.mesh.visible || !submitted(state, rig.object))) { rig.vertices = 0; continue; }
         if(rig.written && rig.time == rig.written_time) { rig.vertices = 0; continue; }
         // Resolve the animated pose of each keyed bone. A bone the clip does not key keeps its entry
         // null, which makes the palette pass hold its rest offset while still carrying whatever its
@@ -3103,7 +3125,7 @@ BLIT3D_VARIANT_BEGIN
       // never stepped - an editor preview, a paused menu - still has to show something, so the first
       // pose is applied here rather than waiting for the first update(). prepare already holds the
       // session mutex, which is exactly what rewriting renderer mesh storage needs.
-      if(!state->rigs.empty()) impl_->write_rigs(*state);
+      if(!state->rigs.empty()) impl_->write_rigs(*state, false);
       for(const auto &draw : state->draws) {
         const auto &object = state->objects[draw.object];
         if((draw.bone_pose || object.parent_object != scene_end) &&
@@ -3595,6 +3617,11 @@ BLIT3D_VARIANT_BEGIN
       if(!state.renderer->set_point_light(slot, point.position, point.color, slot < frame.point_count ? point.range : 1,
                                           slot < frame.point_count ? point.intensity : 0, error)) return false;
     }
+    // Catch up any rig whose zone just opened or mesh just became visible since the last step.
+    if(!state.rigs.empty()) {
+      bool needs_lock = false;
+      if(Impl::has_pending_rigs(state, true, needs_lock)) impl_->write_rigs(state, true);
+    }
     // Submissions follow the zone mask: a whole room is one contiguous run, so a declined
     // room costs nothing rather than costing a test per draw.
     state.selected.clear();
@@ -3709,6 +3736,17 @@ BLIT3D_VARIANT_BEGIN
       const auto &point = frame.points[slot];
       packet.points[slot] = {point.position, point.color, slot < frame.point_count ? point.range : 1,
                              slot < frame.point_count ? point.intensity : 0};
+    }
+    if(!state.rigs.empty()) {
+      bool needs_lock = false;
+      if(Impl::has_pending_rigs(state, true, needs_lock)) {
+        if(needs_lock) {
+          thread_detail::Lock rig_lock(impl_->session->mutex);
+          impl_->write_rigs(state, true);
+        } else {
+          impl_->write_rigs(state, true);
+        }
+      }
     }
     for(auto &draw : state.draws) {
       const auto &object = state.objects[draw.object];
@@ -3978,11 +4016,16 @@ BLIT3D_VARIANT_BEGIN
       // rigid-only scenes write CPU bone poses read on this same thread by record()/render().
       impl_->advance_rigs(state);
       if(!state.rigs.empty()) {
-        if(state.skinned_total > 0) {
-          thread_detail::Lock rig_lock(impl_->session->mutex);
-          impl_->write_rigs(state);
+        bool needs_lock = false;
+        if(Impl::has_pending_rigs(state, true, needs_lock)) {
+          if(needs_lock) {
+            thread_detail::Lock rig_lock(impl_->session->mutex);
+            impl_->write_rigs(state, true);
+          } else {
+            impl_->write_rigs(state, true);
+          }
         } else {
-          impl_->write_rigs(state);
+          state.skinned_vertices = 0;
         }
       }
       }

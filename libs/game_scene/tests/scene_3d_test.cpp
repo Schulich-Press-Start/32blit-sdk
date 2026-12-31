@@ -2841,6 +2841,38 @@ namespace {
     CHECK(lit > 100 && different * 20 < lit);
   }
 
+  void animator3d_skips_skinning_when_hidden_and_catches_up_when_shown() {
+    Runtime runtime;
+    std::string weighted_mesh = skinned_mesh_json;
+    constexpr std::string_view full_weight = "[2,255,2,0]";
+    weighted_mesh.replace(weighted_mesh.find(full_weight), full_weight.size(), "[2,192,1,63]");
+    runtime.project.put("assets/actor.mesh.json", weighted_mesh);
+    runtime.project.put("assets/actor.skel.json", skeleton_json);
+    runtime.project.put("assets/actor.anim3d.json", animation_json);
+    const std::string text =
+      "scene 1 HiddenRig\n"
+      "entity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
+      "entity sun\n Transform3D\n Light3D intensity=1\n"
+      "entity actor\n Transform3D\n"
+      " MeshRenderer3D mesh=assets/actor.mesh.json visible=false\n"
+      " Animator3D skeleton=assets/actor.skel.json animations=assets/actor.anim3d.json clip=walk\n";
+    runtime.project.put("hidden.scene", text);
+    CHECK(runtime.scenes.load("hidden.scene", runtime.error));
+    // Advance while hidden: the animation clock ticks, but dynamic vertex skinning is skipped.
+    runtime.step();
+    CHECK(runtime.scene.stats().skinned_vertices == 0);
+    // Unhide the mesh and render: render() catches up the pending rig pose before drawing.
+    auto *mesh = runtime.world.get<sdk::MeshRenderer3D>(runtime.world.find("actor"));
+    CHECK(mesh != nullptr);
+    mesh->visible = true;
+    Frame frame;
+    const auto pixels = frame.capture(runtime.scene);
+    CHECK(runtime.scene.stats().skinned_vertices == 4);
+    size_t lit = 0;
+    for(uint16_t p : pixels) if(p) ++lit;
+    CHECK(lit > 100);
+  }
+
   // What Animator3D refuses at load: an over-budget rig, a skin naming a bone the skeleton does
   // not have, and the authoring mistakes that would leave a rig with no files or a component with
   // no mesh to deform. A skinned mesh with no Animator3D is legal and stays exactly as authored.
@@ -3360,6 +3392,7 @@ int main() {
   lod3d_levels_are_prepared_at_load_and_swap_without_reading_or_allocating();
   animator3d_skinned_mesh_poses_off_the_simulation_clock_without_allocating();
   animator3d_rigid_primitives_share_geometry_and_record_independent_poses();
+  animator3d_skips_skinning_when_hidden_and_catches_up_when_shown();
   animator3d_refuses_rigs_it_cannot_afford_or_resolve();
   animator3d_validator_bounds_the_component();
   lod3d_levels_share_the_scene_draw_budget();
