@@ -2130,6 +2130,63 @@ checksum `not-drawn` on purpose: those arms never call `render()`, and a hash of
 nothing was drawn into is not a pixel identity proof. Renderer-only CPU work at a pinned
 clock on Miyoo hardware; not displayed FPS, not a game frame time, not T113-S3 evidence.
 
+### What the 3D gameplay layer costs at one gigahertz
+
+`libs/world/` answers the questions a 3D character, trigger and camera ask - measure a collider,
+sweep it, ask what is inside a volume, ask what is between two points. All of it is header-only maths
+the scene calls through `Scene3D`, so the cost is the scene's per-step cost, and it is measured with
+`blit_spatial_query_bench` (`libs/world/tests/`, `EXCLUDE_FROM_ALL`, no renderer, no display, no
+asset): a procedural grid of colliders, one floor and wall-length boxes at 5 m spacing with a sphere
+and a capsule every sixteenth collider, plus 2x2x2 trigger volumes spaced along the diagonal.
+
+Per 10 ms fixed step, at 1 GHz, one character moved and one camera pulled in:
+
+Per-step totals and each pass's own median, five passes per configuration, the middle pass reported:
+
+| Colliders | Triggers | Moving | Bounds reject | Step total | Refresh | Trigger pass | Hitscan | Ground probe | Character move | Camera pull-in |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0 | 1 | yes | 11.0 us | 3.2 | 0.3 | 0.8 | 1.3 | 1.8 | 0.8 |
+| 64 | 8 | 4 | yes | 127.9 us | 20.3 | 54.7 | 29.7 | 2.7 | 13.7 | 2.2 |
+| 64 | 8 | 4 | **no** | 307.9 us | 20.3 | 54.8 | 26.3 | 20.2 | **157.3** | 20.2 |
+| 64 | 8 | **64** | yes | 292.5 us | **181.7** | 51.8 | 27.5 | 2.7 | 13.7 | 2.2 |
+| 256 | 8 | 4 | yes | 350.0 us | 50.5 | 94.7 | 118.2 | 5.3 | 44.3 | 5.0 |
+| 256 | 32 | 4 | yes | 634.5 us | 50.3 | **374.3** | 117.3 | 5.3 | 44.3 | 5.0 |
+| 256 | 8 | 4 | **no** | 1068.3 us | 49.8 | 94.7 | 104.5 | 77.8 | **635.0** | 79.2 |
+
+- **A played step is cheap.** 127.9 us is 1.3% of a 10 ms step; the same level at 256 colliders is
+  350.0 us (3.5%). The pass that scales worst is the trigger sweep, at about 11.7 us per added volume
+  per step at 256 colliders, so 8 -> 32 volumes costs +284.5 us. Trigger count, not collider count, is
+  what a large level runs out of first.
+- **The two guards hold that up, and both are priced rather than assumed.** The collider table stamps
+  every volume with the world pose it was measured from, and a refresh only re-measures the slots whose
+  pose actually changed: a 64-collider level with four things moving refreshes in 20.3 us, and measuring
+  all 64 costs 181.7 us, so a level with one moving platform pays nine times less than one re-measured
+  whole. Separately, every query and the overlap pass first reject against a plain six-float bounds
+  array, without touching the measured volume (a hundred-odd bytes of axes, extents and shape identity -
+  far more than a Cortex-A7's 32 KB L1 holds for a couple hundred colliders). Asking the same queries
+  without that reject takes the step from 127.9 to 307.9 us at 64 colliders and from 350.0 to 1068.3 us
+  at 256, because one `move_and_slide` asks a dozen swept-sphere questions and each would otherwise walk
+  every collider: the move alone goes 13.7 -> 157.3 us and 44.3 -> 635.0 us (14.3x).
+- **A long hitscan is the one query the reject cannot rescue.** 29.7 us at 64 colliders against 118.2 us
+  at 256: a 200 m ray genuinely reaches most of the level either way, and turning the reject off does not
+  make it worse (118.2 -> 104.5 us). A level that wants long shots keeps its collider count down, or
+  splits rooms with `Zone3D`/`Portal3D` - the same advice the visibility records give for draws.
+- **The refresh has a floor.** It walks every slot to compare a stamp, so it costs roughly a fifth to a
+  third of a microsecond per collider per step even when nothing moves (3.2 us at 1 collider, 20.3 us at
+  64, 50.5 us at 256). That is why the scene refreshes once per update rather than per query, and why
+  `stats().colliders` is the number to watch.
+- **Authoring still matters.** A swept sphere is a ray against the collider grown by the query radius:
+  exact for spheres and capsules, and a box's grown boundary is a box. Cylinders and convex hulls are
+  queried as their world-aligned bounds, the way the solver already treats a sheared box and a hull, so
+  a wall authored from a hull gets the bounds answer rather than its own face. Levels should author
+  walls as boxes.
+
+Samples, derived pairs and the exact cross-compile, clock-pinning and run commands are in
+[miyoo-spatial-query.json](../tools/three-d-checks/miyoo-spatial-query.json). Every row carries
+checksum `not-drawn`: nothing is rendered, so the identity claimed is numerical, not pixel. CPU work
+only at a pinned clock on Miyoo hardware, from the same ARMv7/NEON code the scene compiles for T113;
+not displayed FPS, not a full game frame time, not physical T113-S3 evidence.
+
 ## Reproducible before/after records
 
 Keep machine-readable records alongside the experiment's public procedural source or in an approved results artifact, with this structure:

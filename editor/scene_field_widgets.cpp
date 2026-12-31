@@ -57,8 +57,11 @@ namespace editor {
   }
 
   bool is_collision_category(const sdk::ComponentInfo &type, const sdk::FieldInfo &field) {
-    return std::string_view(type.name) == "BoxCollider2D" &&
-           std::string_view(field.name) == "category" && field.type == sdk::FieldType::UInt32;
+    // One category vocabulary for 2D and 3D: BoxCollider2D and Collider3D both name a project
+    // category 0..31, so both get the named-category picker from the project's collision_categories.
+    const auto name=std::string_view(type.name);
+    const bool owner=name=="BoxCollider2D"||name=="Collider3D";
+    return owner&&std::string_view(field.name)=="category"&&field.type==sdk::FieldType::UInt32;
   }
 
   const char *collision_category_label(const std::vector<std::string> &labels, const char *value) {
@@ -86,8 +89,16 @@ namespace editor {
   }
 
   bool is_collision_mask(const sdk::ComponentInfo &type, const sdk::FieldInfo &field) {
-    return std::string_view(type.name) == "BoxCollider2D" &&
-           std::string_view(field.name) == "mask" && field.type == sdk::FieldType::UInt32;
+    // The bit-per-category mask, for every component that carries one: BoxCollider2D::mask and
+    // Collider3D::mask, plus the masks that steer the 3D queries - a character's collision_mask and
+    // a trigger volume's collision_mask.
+    const auto name=std::string_view(type.name);
+    const auto field_name=std::string_view(field.name);
+    if(field.type!=sdk::FieldType::UInt32) return false;
+    if(name=="BoxCollider2D"&&field_name=="mask") return true;
+    if(name=="Collider3D"&&field_name=="mask") return true;
+    if(name=="CharacterController3D"&&field_name=="collision_mask") return true;
+    return name=="TriggerVolume3D"&&field_name=="collision_mask";
   }
 
   // One checkbox per category bit: named categories first (their number when unnamed), the remaining bits

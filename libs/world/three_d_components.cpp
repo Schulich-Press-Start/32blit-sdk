@@ -14,6 +14,11 @@ namespace sdk::detail {
     static constexpr FieldChoice values[] = {{0, "Directional"}, {1, "Point"}};
     static constexpr uint8_t count = 2;
   };
+  // CameraRigMode3D is declared here too, so its labels sit beside the component's own.
+  template<> struct field_choices_of<CameraRigMode3D> {
+    static constexpr FieldChoice values[] = {{0, "FirstPerson"}, {1, "ThirdPersonOrbit"}};
+    static constexpr uint8_t count = 2;
+  };
 }
 
 namespace sdk {
@@ -32,6 +37,8 @@ namespace sdk {
   SDK_COMPONENT(ZoneMember3D, zone);
   SDK_COMPONENT(Lod3D, dist_1, dist_2, mesh_1, mesh_2);
   SDK_COMPONENT(Animator3D, skeleton, animations, clip, speed, loop, enabled);
+  SDK_COMPONENT(CameraRig3D, mode, target, yaw, pitch, min_pitch, max_pitch, eye_height, orbit_distance,
+                smoothing, collide_walls, enabled);
 
   namespace {
     bool bounded(float value) noexcept {
@@ -175,6 +182,26 @@ namespace sdk {
     if(same_zone && bool(value.zone_a)) return "Portal3D needs two different zones.";
     if(!bounded(value.width) || !bounded(value.height) || value.width <= 0 || value.height <= 0)
       return "Portal3D width/height must be finite, positive and at most 1000000 metres.";
+    return nullptr;
+  }
+
+  const char *validate_camerarig3d(const CameraRig3D &value) noexcept {
+    // Every angle is a window the view is held inside, and every distance is a length the eye is
+    // placed at, so all of them have to be finite numbers the rig maths can use.
+    if(uint32_t(value.mode) > uint32_t(CameraRigMode3D::ThirdPersonOrbit))
+      return "CameraRig3D mode must be 0 (FirstPerson) or 1 (ThirdPersonOrbit).";
+    if(!bounded(value.yaw) || !bounded(value.pitch) || !bounded(value.min_pitch) || !bounded(value.max_pitch))
+      return "CameraRig3D yaw and pitch window must be finite angles in degrees.";
+    if(value.min_pitch < -90 || value.max_pitch > 90 || value.min_pitch > value.max_pitch)
+      return "CameraRig3D pitch window must sit inside -90 to 90 and not cross over.";
+    if(std::fabs(value.yaw) > 360000)
+      return "CameraRig3D yaw must stay inside +/-360000 degrees; wrap it rather than accumulating.";
+    if(!bounded(value.eye_height) || value.eye_height < 0 || value.eye_height > 1000)
+      return "CameraRig3D eye_height must be a height in world units from 0 to 1000.";
+    if(!bounded(value.orbit_distance) || value.orbit_distance < 0 || value.orbit_distance > 1000)
+      return "CameraRig3D orbit_distance must be a distance in world units from 0 to 1000.";
+    if(!bounded(value.smoothing) || value.smoothing < 0 || value.smoothing > 1000)
+      return "CameraRig3D smoothing must be a rate in 1/s from 0 (snap) to 1000.";
     return nullptr;
   }
 

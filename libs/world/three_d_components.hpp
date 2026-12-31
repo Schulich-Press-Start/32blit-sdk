@@ -245,6 +245,64 @@ namespace sdk {
   /** @var Portal3D::open
       @brief Reachable in both directions. */
 
+  /// @brief How a CameraRig3D holds its camera: at the character's eyes, or behind it on a pivot.
+  enum class CameraRigMode3D : uint32_t { FirstPerson = 0, ThirdPersonOrbit = 1 };
+
+  /// @brief Keeps a Camera3D on a character and aims it, so a game only reads input into yaw and pitch.
+  /// Put it on the entity that already carries the scene's active Camera3D and name the character it
+  /// follows. update() writes the camera's Transform3D from the rig, so the next render draws through
+  /// the new view and nothing in the game has to build a quaternion, resolve a wall or ease a camera.
+  /// FirstPerson puts the eye at the character's feet plus eye_height and turns with yaw and pitch.
+  /// ThirdPersonOrbit swings the eye around the character at orbit_distance, and with collide_walls it
+  /// pulls in to the nearest wall instead of letting the level come between the player and the view -
+  /// the push-in is a sphere_cast_3d against the colliders the camera's own query mask selects, so a
+  /// mesh the level forgot to give a Collider3D is not a wall to the camera either.
+  /// smoothing eases the eye towards where the rig asks for it, in 1/s; 0 snaps, which is what an
+  /// author who wants no lag sets, and a Slice A first-person view is usually 0.
+  struct CameraRig3D {
+    /// @brief FirstPerson or ThirdPersonOrbit.
+    CameraRigMode3D mode = CameraRigMode3D::FirstPerson;
+    /// @brief The character this view follows. Empty in FirstPerson means the camera's own
+    /// Transform3D is the anchor, so a level that already pins the camera to the player works too.
+    Entity target{};
+    /// @brief Look angle around the vertical axis, in degrees; the game writes controller or mouse input here.
+    float yaw = 0;
+    /// @brief Look angle up and down, in degrees, clamped to min_pitch and max_pitch.
+    float pitch = 0;
+    /// @brief Lowest pitch in degrees; -90 looks straight down.
+    float min_pitch = -80;
+    /// @brief Highest pitch in degrees; 90 looks straight up.
+    float max_pitch = 80;
+    /// @brief Eye height above the character's feet, in world units.
+    float eye_height = 1.4f;
+    /// @brief Distance behind the character in ThirdPersonOrbit, in world units.
+    float orbit_distance = 3.5f;
+    /// @brief How quickly the eye reaches where the rig asks for it, in 1/s; 0 snaps to it.
+    float smoothing = 12;
+    /// @brief Pull the eye in to the nearest wall instead of drawing the level in front of the player.
+    bool collide_walls = true;
+    /// @brief Run the rig at all. False leaves the camera exactly where the game or an author put it.
+    bool enabled = true;
+  };
+/** @var CameraRig3D::yaw
+    @brief Look angle around the vertical axis in degrees. */
+/** @var CameraRig3D::pitch
+    @brief Look angle up and down in degrees, clamped to min_pitch and max_pitch. */
+/** @var CameraRig3D::min_pitch
+    @brief Lowest allowed pitch in degrees. */
+/** @var CameraRig3D::max_pitch
+    @brief Highest allowed pitch in degrees. */
+/** @var CameraRig3D::eye_height
+    @brief Eye height above the followed character's feet, in world units. */
+/** @var CameraRig3D::orbit_distance
+    @brief Pivot distance for ThirdPersonOrbit, in world units. */
+/** @var CameraRig3D::smoothing
+    @brief Ease rate in 1/s; 0 snaps the eye to where the rig asks for it. */
+/** @var CameraRig3D::collide_walls
+    @brief Pull the eye in to the nearest wall in ThirdPersonOrbit. */
+/** @var CameraRig3D::enabled
+    @brief Run the rig at all. */
+
   /// @brief Distance-swapped meshes for one MeshRenderer3D, so distant geometry costs less.
   /// A level authored at one level of detail draws a 200-triangle barrel at forty metres and
   /// at four metres. This component names the cheaper meshes and how far away they start, on
@@ -377,6 +435,12 @@ namespace sdk {
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.
   const char *validate_lod3d(const Lod3D &value) noexcept;
+  /// @brief Check a CameraRig3D for values a view cannot be built from.
+  /// A pitch window that crosses over, or a negative pivot distance, would put the eye somewhere the
+  /// maths cannot aim at; the angles are authored in degrees because that is what an author thinks in.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_camerarig3d(const CameraRig3D &value) noexcept;
   /// @brief Check an Animator3D for values the scene cannot play.
   /// Both rig files are required: a skeleton with no clips has nothing to play, and clips with no
   /// skeleton have nothing to play them on.

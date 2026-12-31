@@ -141,6 +141,43 @@ The camera looks along -Z of its entity's world pose. Exactly one camera may be 
 
 Keep `near_plane` as large as the scene allows. Depth precision is spread between the near and far planes, so a very small near plane makes distant faces fight.
 
+### CameraRig3D
+
+A game that drives its own camera writes the same four things every frame: a yaw and pitch turned into a quaternion, an eye position relative to the character, an ease, and a check for whether the level is in the way. `CameraRig3D` does that part, so the game only reads input into two numbers. It sits on the entity that already has the scene's active `Camera3D` and names the character the view follows.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `mode` | `FirstPerson` | `FirstPerson` puts the eye at the followed entity's feet plus `eye_height`. `ThirdPersonOrbit` puts it `orbit_distance` behind that point, looking back at it. |
+| `target` | empty | The character to follow; it needs a `Transform3D`. In `FirstPerson`, empty means the level has already pinned the camera to the player (usually with `Parent3D`) and the rig only aims it. |
+| `yaw`, `pitch` | 0 | Look angles in degrees. Write controller or mouse input straight into these. |
+| `min_pitch`, `max_pitch` | -80, 80 | The window `pitch` is held inside, -90 to 90. This is what stops a third-person view from rolling through the floor. |
+| `eye_height` | 1.4 | Eye height above the character's feet, in metres. |
+| `orbit_distance` | 3.5 | Pivot distance in `ThirdPersonOrbit`, in metres. |
+| `smoothing` | 12 | How fast the eye reaches where the rig asks, in 1/s. 0 snaps, which is what a first-person view usually wants: lag between the player's aim and what they see feels wrong. |
+| `collide_walls` | true | Pull the eye in to the nearest wall instead of drawing the level across the player. |
+| `enabled` | true | Off leaves the camera exactly where the author put it, which is how a level holds a fixed shot without deleting the component. |
+
+The rig writes the camera's `Transform3D` on the fixed 10 ms update, the same way `Motion3D` writes poses, so the next frame draws through the new view and nothing else in the game has to know the camera moved. It runs after `Motion3D` and after the solver, so a character driven by either is followed in the pose that step settled on. Yaw is measured about the world up axis; pitch turns about the camera's own, so the horizon stays level while you turn. `pitch` is clamped to the rig's own window before it becomes a rotation, which is why a game can add raw mouse deltas to it without watching for a flip.
+
+`collide_walls` is a swept sphere from the point the camera looks at, back along the view, against the level's colliders: the eye is held a short distance clear of whatever it hits, so a corridor wall stops the pivot rather than filling the screen. Because it is a query, a wall has to carry a `Collider3D` to be felt by the camera - the same rule as every other query in this page. The followed character and the camera's own entity are skipped, so the orbit never snags on the thing it is orbiting. `stats().trigger_events` and `stats().colliders` are the numbers to watch with it; the pull-in costs at most one swept sphere per rig per step.
+
+```cpp
+#include "game_scene.hpp"
+#include "three_d_components.hpp"
+
+// Turn the view with an analog stick, leaving placement to the rig.
+void aim_view(sdk::GameScene &game, float stick_x, float stick_y) {
+  sdk::CameraRig3D *view = game.world.get<sdk::CameraRig3D>(game.world.find("camera"));
+  if(view == nullptr) {
+    return;
+  }
+  view->yaw += stick_x * 2.0f;
+  view->pitch += stick_y * 1.5f;
+}
+```
+
+A rig with no `Camera3D` on the same entity has no view to hold, and a `target` with no `Transform3D` has no place to stand; both fail the frame with the reason on screen. Handing the view to another character at runtime is allowed and re-seeds the ease, so the eye starts from the new focus instead of swinging across the level from the old one.
+
 ### Light3D
 
 | Field | Default | Meaning |
@@ -240,6 +277,118 @@ counts vertices across every `Animator3D`, and a scene that names more fails to 
 naming the number rather than quietly clamping the rig. [[sdk::Scene3D::stats]] reports
 `skinned_vertices` for the last fixed step, which is the number the frame just paid for.
 
+### CharacterController3D
+
+A character that walks, climbs a step, lands on a floor and jumps is the same plumbing every 3D game writes again: sweep a capsule, slide along what it hits, step up what is short enough, refuse what is too steep, keep the fall between frames. `CharacterController3D` carries the shape of that character and the rules it obeys; the movement is one call. It is kinematic and needs no `RigidBody3D` - the scene owns gravity for it, and it composes with the entity's `Collider3D` for its queries rather than with the solver.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `radius` | 0.35 | Capsule radius in metres. |
+| `height` | 1.6 | Total height in metres, measured from the feet. Must be more than twice `radius`, so the capsule has a straight section. |
+| `step_height` | 0.3 | The tallest ledge the character walks up instead of stopping against. |
+| `max_slope_deg` | 45 | The steepest surface it will stand on and walk along, in degrees from level. |
+| `gravity` | 18 | Downward acceleration in metres per second squared, used when `apply_gravity` is on. |
+| `collision_mask` | all | The collision categories the character is stopped by. |
+| `snap_to_ground` | true | Stay on the level after walking off a one-step lip, instead of starting a fall nobody asked for. |
+
+The capsule stands on the entity's `Transform3D` position, so that position is where the character's feet are, not the middle of its body. [[sdk::Scene3D::move_and_slide]] asks the scene to move it:
+
+```cpp
+#include "game_scene.hpp"
+#include "scene_3d.hpp"
+#include "three_d_components.hpp"
+
+// Walk the hero with the stick and jump with the button, once per update.
+void move_hero(sdk::GameScene &game, float stick_x, float stick_z, bool pressed_jump, float seconds) {
+  const sdk::Entity hero = game.world.find("hero");
+  sdk::CharacterMove3D move;
+  move.velocity = {stick_x * 4.0f, 0.0f, stick_z * 4.0f};
+  move.jump_speed = pressed_jump ? 6.0f : 0.0f;
+  sdk::CharacterStep3D step;
+  if(!game.scene().move_and_slide(hero, move, seconds, step)) {
+    return;
+  }
+  // step.position is where the character now stands; the scene has already written it to the
+  // entity's Transform3D, so the next frame draws it there. step.grounded tells you whether a
+  // second jump is allowed.
+}
+```
+
+The call is per-frame, not per fixed step: pass the elapsed time you measured, not the 10 ms update interval. Order matters only in that it must happen after the scene has loaded, because it queries the level. The scene keeps the fall between calls - a jump starts it, `gravity` drives it, and landing ends it - so the game never tracks vertical speed itself. A game that wants its own fall rules (a hover, a jump with its own arc) sets `apply_gravity` false and supplies `velocity.y` itself.
+
+What comes back is what the game needs to react to: where the character ended up, whether it is standing, the normal of what it is standing on, whether it climbed a step this call, and how many colliders stopped it. A ledge taller than `step_height` is a wall, and a surface steeper than `max_slope_deg` is not a floor, so the character slides off it rather than sticking. A character pushed inside geometry - spawned inside a wall, or squashed by a moving one - is lifted out on the next call rather than staying buried.
+
+Everything the controller reads is authored, so a size, a step height, a slope limit, a gravity or a mask written while the game runs takes effect on the next call. A `Collider3D` reshaped on the same entity is not live (see the table below), and destroying an entity with a physics body or collider still needs a reload.
+
+### TriggerVolume3D
+
+A door, a pickup, a level boundary or a zone that wakes an enemy up is a volume and a rule for who it watches. `TriggerVolume3D` reports when something enters it and when it leaves; there is no physics response, no contact, and no solver involved.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `half_x`, `half_y`, `half_z` | 1 | Half extents in metres, centred and aimed by this entity's `Transform3D`. |
+| `collision_mask` | all | The collision categories it reports. A volume that watches only category 3 ignores everything else. |
+| `enabled` | true | Watch at all. Turning one off reports an exit for whatever was inside. |
+
+Only entities with a `Collider3D` can be inside a volume: the picture a `Sprite3D` draws does not collide, and neither does a mesh. Categories and masks work exactly as they do for 2D `BoxCollider2D`, using the project's `collision_categories` names - one vocabulary for both dimensions, edited in the same dialog.
+
+The scene samples overlaps on the fixed 10 ms update, after the solver, so an event follows the settled pose that step produced: a player who has already walked through a doorway reacts in the step it happened. [[sdk::Scene3D::trigger_events]] returns what the last update produced, each event naming the volume, the other entity, and whether it is an entry (`entered` true) or an exit. A volume that keeps overlapping the same entity reports nothing further until something changes, which is what makes the pass free when nothing is happening: it costs one compare per collider, not an event.
+
+```cpp
+#include "game_scene.hpp"
+#include "scene_3d.hpp"
+
+// React to whatever crossed a trigger volume this update.
+void check_triggers(sdk::GameScene &game) {
+  for(const sdk::TriggerEvent3D &event : game3d->scene().trigger_events()) {
+    if(!game.world.alive(event.other)) {
+      // It left by being destroyed; free whatever you keyed to that handle.
+      continue;
+    }
+    // event.trigger names the volume, event.other the entity that crossed it, and event.entered
+    // says which way. Handles have no == of their own, so re-look the entity up by name or keep the
+    // name the scene used, and recheck it with world.alive every time.
+  }
+}
+```
+
+Read the events on the frame after the update that produced them, and treat every `other` handle as needing a `world.alive` check: an exit can name an entity that has since been destroyed, which is why events carry handles rather than indices. Resizing, moving, re-masking or disabling a volume re-reads that volume's overlaps on the next step, so an entity that was inside a volume which has moved away gets its exit instead of staying stuck in it. That is a live edit; destroying the entity inside is not, and the scene refuses to step until the scene is loaded or restored, like any other restructure.
+
+### Asking the level a question
+
+The same colliders the character and the trigger volumes use answer the questions a game asks directly, with no solver and no physics body anywhere in sight. These are the scene-level queries and they are the ones a slice should call: they know about `Collider3D` components, categories, the live poses of the level, and the entities involved.
+
+| Call | Answers |
+| --- | --- |
+| [[sdk::Scene3D::raycast_3d]] | What is the first thing along this ray, how far away is it, and which entity is it. |
+| [[sdk::Scene3D::sphere_cast_3d]] | The same for a sphere swept along the ray - a hitscan with thickness, a ground probe, or an "am I inside" test at one position. |
+| [[sdk::Scene3D::world_to_screen]] | Where a world point lands on the screen, in the view the scene is actually drawing through. |
+
+```cpp
+#include "game_scene.hpp"
+#include "scene_3d.hpp"
+
+// A hitscan from the camera, 40 metres, ignoring the shooter.
+bool shoot_forward(sdk::GameScene &game, const sdk::Vec3D &origin, const sdk::Vec3D &forward, sdk::Entity shooter) {
+  sdk::SceneQueryHit3D hit;
+  if(!game3d->scene().raycast_3d(origin, forward, 40.0f, 0xffffffffu, hit, shooter)) {
+    return false;
+  }
+  // hit.distance is always in metres, whatever the direction's length; hit.point and hit.normal are
+  // on the real surface; hit.entity names what was hit and hit.category is its collision category.
+  return true;
+}
+```
+
+Every query takes a category mask: pass `0xffffffffu` to hit everything, or one bit per category (`1u << category`) to hit only what you mean. A shot should not hit the shooter, so a query can name one entity to skip. Distances are always metres, since the direction is normalised for you.
+
+A swept sphere is a ray against the level grown by the query's radius, which makes one entry point answer a hitscan (radius 0), a swept sphere and a ground probe. That is exact for spheres and capsules, and for a box the grown boundary is a box - so off a face edge the stop is at or beyond the true swept-sphere boundary, never inside it, which is the safe direction for a character. Cylinders and convex hulls are queried as their world-aligned bounds, the same way the solver treats a sheared box and a hull. **This is why level walls should be authored as boxes**: a wall built from a convex hull gets the bounds answer, not the shape's own face.
+
+`world_to_screen` uses the scene's one active camera and the screen it draws into, so it stays correct on a guard-band build (which renders a wider image and crops the centre) where a marker pinned to the render camera would land off the character it labels. It reports the rounded pixel, the depth, and how far outside the frame the point is, returning false for a point at or behind the eye.
+
+[[sdk::Scene3D::stats]] reports `colliders` and `triggers` - the prepared counts a query and the overlap pass scale with - and `trigger_events` for what the last update reported.
+What they cost is measured, not guessed. On a Miyoo Mini Plus pinned at 1 GHz, a step that moves one character, pulls in one camera, fires one hitscan and holds 64 colliders and 8 triggers costs about 128 microseconds - 1.3% of the 10 ms step. At 256 colliders it is about 350 microseconds, and each added trigger volume costs about 12 microseconds per step at that size, so trigger count is what a large level runs out of first. The long hitscan is the one query that does not get cheaper with more colliders, because it genuinely reaches most of the level: keep the collider count down, or split rooms with `Zone3D` and `Portal3D`. The numbers, the two guards that keep them low, and how to reproduce them are in [Characters, triggers and cameras](3d-performance.md#characters-triggers-and-cameras).
+
 ## Changing components while the game runs
 
 Game code can write 3D components in `game.world` at any time. The scene reads them again on every update and render: the scalar fields of `MeshRenderer3D` are copied on each update, then sent to the renderer on each frame. Fields that need files read or resources prepared do not change live.
@@ -254,6 +403,7 @@ Game code can write 3D components in `game.world` at any time. The scene reads t
 | `RigidBody3D` material values, `Velocity3D`, `Joint3D` settings, `BuoyancyZone3D` | Enabling a `Joint3D` that was disabled when the scene loaded; destroying an entity that has a physics body, joint or rope |
 | `Zone3D` half-extents and `always_visible`, `Portal3D` `zone_a`/`zone_b`/`width`/`height`/`open`, `ZoneMember3D` `zone`, `Lod3D` `dist_1`/`dist_2`, and the `Transform3D` of any of them | `Lod3D` `mesh_1`/`mesh_2`; adding `Zone3D` to a scene that had none, or giving a scene more than 64 of them |
 | `Animator3D` `clip` (a name in the named `.anim3d.json`), `speed`, `loop` and `enabled` | `Animator3D` `skeleton` and `animations` paths |
+| `CharacterController3D` every field, `Collider3D` `category` and `mask`, `TriggerVolume3D` every field (half extents, mask and `enabled`), `CameraRig3D` every field including its `target` | Adding or removing any of them (the general rule above), and a `Collider3D` shape or size, which the row above already covers |
 
 A change from the right-hand column, or a value the renderer cannot use, makes the frame fail with an error naming the problem, and `render_or_report` prints it on screen. Undo the change, or save and restore the world as shown in [Changing materials at runtime](3d-materials.md#swapping-the-mesh-or-material-file), which prepares the new paths.
 

@@ -4,6 +4,7 @@
 #include "../three_d/three_d.hpp"
 #include "../three_d/affine_3d.hpp"
 #include "../three_d/physics_3d.hpp"
+#include "../three_d/vec3d_math.hpp"
 
 #include <memory>
 #include <string_view>
@@ -61,6 +62,15 @@ namespace sdk {
     /// Animator3D that was enabled. Multiply by the measured per-vertex cost to get the skinning
     /// time a frame paid; 0 means the scene animates nothing.
     uint32_t skinned_vertices = 0;
+    /// @brief TriggerVolume3D enter/exit events the last update() produced, summed over its fixed
+    /// steps. A level whose triggers nothing enters or leaves reports 0, which is the point of the
+    /// overlap bitset: the pass costs the compare of one word per collider, not an event.
+    uint32_t trigger_events = 0;
+    /// @brief Prepared Collider3D components in the active scene - the colliders a spatial query
+    /// walks. This is the count the query and trigger cost scales with.
+    uint32_t colliders = 0;
+    /// @brief Prepared TriggerVolume3D components in the active scene.
+    uint32_t triggers = 0;
     /// @brief Simulation time skipped because updates exceeded max_catch_up_steps, in milliseconds.
     uint64_t dropped_simulation_ms = 0;
     /// @brief The renderer lost resources and the scene must be prepared again.
@@ -101,6 +111,58 @@ namespace sdk {
     Vec3D high{};
     /// @brief A zone: whether this camera's pass submits its contents. A portal: whether it is open.
     bool active = true;
+  };
+  /// @brief Where a spatial query stopped, and what it stopped on.
+  struct SceneQueryHit3D {
+    /// @brief The entity the query hit; invalid in an authoring view.
+    Entity entity{};
+    /// @brief Index of the hit object in the scene document.
+    uint32_t document_index=scene_end;
+    /// @brief Distance from the query origin along its direction, in world units.
+    float distance=0;
+    /// @brief World-space contact point.
+    Vec3D point{};
+    /// @brief Surface normal at the contact, pointing back towards the query origin.
+    Vec3D normal{};
+    /// @brief The collider's `Collider3D::category`, so a caller can branch on what it hit
+    /// without a second lookup.
+    uint32_t category=0;
+  };
+  /// @brief What a character controller wants moved this step.
+  struct CharacterMove3D {
+    /// @brief Desired horizontal velocity in world units per second; y is ignored when
+    /// apply_gravity is true, because the scene owns the fall.
+    Vec3D velocity{};
+    /// @brief Upward speed to apply before gravity, in world units per second; 0 for no jump.
+    float jump_speed=0;
+    /// @brief Let CharacterController3D::gravity drive the vertical velocity for this step.
+    bool apply_gravity=true;
+  };
+  /// @brief The step a character controller actually took, after collision.
+  struct CharacterStep3D {
+    /// @brief World position of the capsule base after the move; the entity's Transform3D holds it.
+    Vec3D position{};
+    /// @brief The velocity that actually moved the character. A wall clips a component to 0.
+    Vec3D velocity{};
+    /// @brief Up-facing normal of the surface the character stands on; (0,1,0) on flat ground.
+    Vec3D ground_normal{0,1,0};
+    /// @brief The character rests on something.
+    bool grounded=false;
+    /// @brief The move climbed a step within CharacterController3D::step_height.
+    bool stepped_up=false;
+    /// @brief How many colliders clipped the move; 0 for a clean move.
+    uint8_t blocked_by=0;
+  };
+  /// @brief One TriggerVolume3D overlap change from the last fixed step.
+  struct TriggerEvent3D {
+    /// @brief The TriggerVolume3D's entity.
+    Entity trigger{};
+    /// @brief The other entity, whose Collider3D entered or left the volume. A recycled or
+    /// destroyed handle is possible on Exit, so recheck it with World::alive before using it.
+    Entity other{};
+    /// @brief true when the overlap began, false when it ended. A volume that keeps overlapping
+    /// an entity reports nothing until it changes, which is what makes the pass free.
+    bool entered=true;
   };
   /// @brief What a world-space UI panel did with pointer or navigation input.
   struct Ui3DAction {
@@ -304,6 +366,65 @@ namespace sdk {
     /// @param zone An entity with Zone3D in the active scene.
     /// @return Whether that zone was submitted by the last render()/record().
     bool zone_visible(Entity zone) const noexcept;
+    /// @brief Where a world point lands in the image the active scene draws or would draw.
+    /// This is the pairing every world-space HUD marker needs: project the entity's head with it,
+    /// plot the result with ScreenUi, and the marker sits where the camera sees the head. Nothing
+    /// is rendered and nothing is allocated. A point behind the camera has no screen position, so
+    /// it returns false rather than mirroring the point across the screen.
+    /// @param world The point, in world units.
+    /// @param output Receives pixel coordinates, forward-axis depth and an on-screen test.
+    /// @return false when there is no active scene, no single active camera, or the point is at
+    /// or behind the camera.
+    bool world_to_screen(Vec3D world, ProjectPoint3D &output) const noexcept;
+    /// @brief Where a world-space ray first meets a collider, against the prepared scene.
+    /// Hitscan, line-of-sight, camera wall push-in and ground probes all ask this, and the answer
+    /// comes from the colliders the level already has rather than from the drawn triangles, so it
+    /// is cheap and it does not care which LOD is showing.
+    /// @param origin Ray start in world units.
+    /// @param direction Ray direction; normalised here, so any length works.
+    /// @param max_distance Reach in world units, positive.
+    /// @param mask Collider categories to test, one bit per Collider3D::category; 0 hits nothing.
+    /// @param hit Receives the nearest contact; untouched on a miss.
+    /// @param ignore An entity to skip, usually the owner of the ray.
+    /// @return false when nothing was hit within max_distance.
+    bool raycast_3d(Vec3D origin, Vec3D direction, float max_distance, uint32_t mask,
+                    SceneQueryHit3D &hit, Entity ignore = {}) const noexcept;
+    /// @brief Where a swept sphere first meets a collider. Projectiles, character ground probes
+    /// and camera collision all need the radius, because they collide with a volume rather than a
+    /// line. Box, sphere and capsule Collider3D shapes are tested exactly for their own geometry;
+    /// a cylinder tests its bounding cylinder, and a convex collider its world-aligned bounds.
+    /// @param origin Sphere centre at the start of the sweep.
+    /// @param direction Sweep direction; normalised here. A zero direction is a valid sphere test
+    /// of a single position.
+    /// @param max_distance Sweep length in world units, at least 0.
+    /// @param radius Sphere radius in world units, positive.
+    /// @param mask Collider categories to test.
+    /// @param hit Receives the nearest contact, with the outward surface normal; untouched on a miss.
+    /// @param ignore An entity to skip, usually the mover.
+    /// @return false when nothing was hit.
+    bool sphere_cast_3d(Vec3D origin, Vec3D direction, float max_distance, float radius, uint32_t mask,
+                        SceneQueryHit3D &hit, Entity ignore = {}) const noexcept;
+    /// @brief Move a CharacterController3D capsule through the level for one fixed step.
+    /// The scene owns the wall resolution so neither slice rolls its own: the capsule is swept
+    /// against the colliders its collision_mask selects, steps up to step_height are climbed,
+    /// surfaces steeper than max_slope_deg are slid down, and gravity is applied when asked.
+    /// It writes the entity's Transform3D position, so the next render() draws the character where
+    /// it ended up. Kinematic by design: the controller is driven by the game, not by the solver,
+    /// and needs no RigidBody3D.
+    /// @param entity A live entity with Transform3D and CharacterController3D.
+    /// @param move Desired velocity, jump and gravity for this step.
+    /// @param step_seconds Elapsed time in seconds; the engine's fixed step is what update() uses.
+    /// @param output Receives the step that was actually taken.
+    /// @return false when the entity has no controller, its fields are invalid, or step_seconds is
+    /// not a positive finite number.
+    bool move_and_slide(Entity entity, const CharacterMove3D &move, float step_seconds,
+                        CharacterStep3D &output) noexcept;
+    /// @brief TriggerVolume3D overlaps that changed during the fixed steps of the last update().
+    /// Events are produced inside the step, so they are in the same order as the motion that caused
+    /// them, and the storage is reserved when the scene is prepared: reporting an overlap costs no
+    /// allocation, and a volume nothing enters or leaves reports nothing at all.
+    /// @return The events; empty after an update() with no changes, and valid until the next update().
+    const std::vector<TriggerEvent3D> &trigger_events() const noexcept;
     /// @brief The Zone3D boxes and Portal3D openings of the current view, for a debug overlay.
     /// Zones come first, in the pass's slot order, then portals in object order. Passing a camera
     /// answers for that camera - the editor's own view, say - without changing what the game's

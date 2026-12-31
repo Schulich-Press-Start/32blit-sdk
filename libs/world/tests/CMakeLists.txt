@@ -21,6 +21,8 @@ FetchContent_MakeAvailable(googletest nlohmann_json)
 add_executable(blit_world_tests
 	actions_test.cpp
 	collision_query_test.cpp
+	collider_query_3d_test.cpp
+	camera_rig_3d_test.cpp
 	door_tracker_test.cpp
 	grid_navigation_test.cpp
 	grid_route_test.cpp
@@ -56,6 +58,16 @@ endif()
 
 include(GoogleTest)
 gtest_discover_tests(blit_world_tests DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
+# Per-step cost of the spatial-query work, priced on device rather than asserted. Not a GoogleTest
+# case and EXCLUDE_FROM_ALL: a normal test run never spends time on it. It links only BlitWorld, so
+# it needs no renderer, no display HAL and no asset.
+add_executable(blit_spatial_query_bench EXCLUDE_FROM_ALL spatial_query_bench.cpp)
+target_link_libraries(blit_spatial_query_bench PRIVATE BlitWorld)
+set_target_properties(blit_spatial_query_bench PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+if(WIN32)
+	target_compile_definitions(blit_spatial_query_bench PRIVATE WIN32)
+endif()
 
 # Its own program, not a GoogleTest case: it replaces global operator new and
 # delete, which has to account for every allocation in the binary.

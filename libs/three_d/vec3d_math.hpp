@@ -86,6 +86,69 @@ namespace sdk {
     return camera;
   }
 
+  /// @brief Where a world point lands in the image a camera produces, without a renderer.
+  ///
+  /// This is the exact inverse of `camera_ray3d`: same eye, same basis, same tangents, so a marker
+  /// projected with it sits where that camera draws the thing it labels. Depth is world distance
+  /// along the camera's forward axis, which is what an occlusion test or a scale-with-distance
+  /// rule wants, and it is exact rather than the reciprocal the rasteriser keeps.
+  struct ProjectPoint3D {
+    /// @brief Horizontal pixel from the left edge of the image, unrounded.
+    float x = 0;
+    /// @brief Vertical pixel from the top edge of the image, unrounded.
+    float y = 0;
+    /// @brief World units from the camera along its forward axis; always positive.
+    float depth = 0;
+    /// @brief How far into the frame the point is: the larger of the two normalised device
+    /// coordinates. 1 or less means the point is inside the frame at that depth, so a caller
+    /// that only wants on-screen markers tests one number.
+    float in_frame = 0;
+    /// @brief Rounded pixel column, ready to plot; may fall outside the image.
+    int screen_x = 0;
+    /// @brief Rounded pixel row, ready to plot; may fall outside the image.
+    int screen_y = 0;
+  };
+
+  /// @brief Project a world point into a camera's image space.
+  /// @param world The point to place.
+  /// @param camera The camera to project with. An aspect_ratio of 0 uses `width / height`.
+  /// @param width Image width in pixels, positive.
+  /// @param height Image height in pixels, positive.
+  /// @param output Receives the projection; untouched when nothing could be computed.
+  /// @return false for an unusable camera or size, or a point at or behind the eye. A point far
+  /// off screen still projects, so a marker can be kept while it slides out of frame.
+  inline bool project_point3d(Vec3D world, const Camera3DValue &camera, int width, int height,
+                              ProjectPoint3D &output) noexcept {
+    if(width <= 0 || height <= 0 || !vec3d_finite(world)) return false;
+    Vec3D forward, right, up;
+    if(!camera_basis3d(camera, forward, right, up)) return false;
+    const double aspect = camera.aspect_ratio > 0 ? double(camera.aspect_ratio) : double(width) / double(height);
+    const double pi = std::acos(double(-1));
+    const double tangent = std::tan(double(camera.fov_degrees) * pi / 360);
+    if(!(tangent > 0) || !std::isfinite(aspect) || aspect <= 0) return false;
+    const Vec3D from{world.x - camera.position.x, world.y - camera.position.y, world.z - camera.position.z};
+    const double depth = vec3d_dot(from, forward);
+    // A point on the eye plane has no image position; behind it the projection would mirror.
+    if(!(depth > 0)) return false;
+    const double horizontal = tangent * aspect;
+    // camera_ray3d maps ndc x to (2x/width - 1) * horizontal and ndc y to (1 - 2y/height) * tangent;
+    // inverting those two gives the pixel that samples the same ray.
+    const double ndc_x = vec3d_dot(from, right) / (depth * horizontal);
+    const double ndc_y = vec3d_dot(from, up) / (depth * tangent);
+    const double x = (ndc_x + 1) * 0.5 * width;
+    const double y = (1 - ndc_y) * 0.5 * height;
+    if(!std::isfinite(x) || !std::isfinite(y)) return false;
+    ProjectPoint3D result;
+    result.x = float(x);
+    result.y = float(y);
+    result.depth = float(depth);
+    result.in_frame = float(std::max(std::fabs(ndc_x), std::fabs(ndc_y)));
+    result.screen_x = int(x < 0 ? -std::llround(-x) : std::llround(x));
+    result.screen_y = int(y < 0 ? -std::llround(-y) : std::llround(y));
+    output = result;
+    return true;
+  }
+
   // Its default aspect follows the compiled render size, so each size gets its own copy.
   BLIT3D_VARIANT_BEGIN
   /// @brief The volume a camera can see, for skipping objects that are off screen.

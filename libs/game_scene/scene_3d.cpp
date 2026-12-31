@@ -2,6 +2,9 @@
 #include "project_assets.hpp"
 #include "three_d_components.hpp"
 #include "physics_3d_components.hpp"
+#include "camera_rig_3d.hpp"
+#include "capsule_move_3d.hpp"
+#include "collider_query_3d.hpp"
 #include "scene_text.hpp"
 #include "scene_billboards.hpp"
 #include "../three_d/billboard_math.hpp"
@@ -37,6 +40,16 @@ BLIT3D_VARIANT_BEGIN
     // unzoned slice in the bucket tables.
     constexpr uint16_t no_zone = max_visibility_zones;
     constexpr uint16_t no_link = UINT16_MAX;
+    // TriggerVolume3D is bounded the way Zone3D is, which bounds the overlap bitset to
+    // max_triggers words-per-trigger of storage prepared with the scene.
+    constexpr uint16_t max_triggers = 64;
+    constexpr uint16_t no_trigger = max_triggers;
+    // The category bit a query mask tests. Written here rather than borrowed from
+    // collision_query.hpp, which brings the 2D Box/Point vocabulary with it; the 3D components use
+    // the same 0..31 categories and the same mask width, so one vocabulary still covers both.
+    constexpr uint32_t category_bit(uint32_t category) noexcept {
+      return category < 32 ? uint32_t(1) << category : 0;
+    }
     struct GpuMesh {
       Renderer3D *renderer = nullptr;
       Mesh3D handle{};
@@ -233,6 +246,20 @@ BLIT3D_VARIANT_BEGIN
       const MeshAsset3D *mesh_asset=nullptr, *mesh_levels[3]={nullptr,nullptr,nullptr};
       RigidBody3D rigid_body{};
       Collider3D collider{};
+      // Where this entity sits in the scene's collider table, or scene_end when it has no Collider3D.
+      uint32_t collider_slot = scene_end;
+      CharacterController3D controller{};
+      TriggerVolume3D trigger{};
+      // The view this entity's Camera3D is held by, plus the object its target names.
+      CameraRig3D rig_view{};
+      uint32_t rig_target_document = scene_end, rig_target_object = scene_end;
+      // Where the rig's eye stood last step, so smoothing has something to ease from. Not authored:
+      // seeded on the rig's first step.
+      Vec3D rig_eye{0, 0, 0};
+      bool rig_seeded = false;
+      // The hull vertices a Convex Collider3D names, resolved at prepare. A poll may not read a
+      // file (the asset service throws), so queries use this pointer instead of the asset service.
+      const MeshAsset3D *convex_hull = nullptr;
       Velocity3D velocity{}, published_velocity{};
       Joint3D joint{};
       Rope3D rope{};
@@ -248,6 +275,13 @@ BLIT3D_VARIANT_BEGIN
       bool has_joint = false, has_rope = false, has_zone = false;
       bool has_visibility_zone = false, has_portal = false, has_membership = false, has_lod = false;
       bool has_animator = false;
+      bool has_controller = false, has_trigger = false;
+      bool has_rig_view = false;
+      // Dense TriggerVolume3D slot, so the overlap bitset is indexed by slot rather than searched.
+      uint16_t trigger_slot = no_trigger;
+      // Vertical speed the controller carries between calls, so a fall spans frames without the game
+      // tracking it; 0 while grounded. Not authored, so not part of the component.
+      float fall_speed = 0;
       // The rig prepared for this entity, or null when it has none. Non-null means the entity's
       // skinned primitives are drawn through this rig's dynamic meshes, so a live edit that would
       // need a different mesh set is a reload rather than a re-skin.
@@ -391,6 +425,40 @@ BLIT3D_VARIANT_BEGIN
       // Skinned vertices the prepared rigs rewrite per step, summed at prepare. update() reports it
       // in Scene3DStats::skinned_vertices and refuses to exceed the configured ceiling.
       uint32_t skinned_total = 0;
+      // Spatial-query bookkeeping, one slot per collider in the level, kept as three parallel arrays
+      // so a query walks only what it reads. Object3D carries meshes, materials, rig state and zone
+      // slots a query never touches, and at a few hundred colliders chasing those objects dominates
+      // the cost of the maths itself.
+      // Slot -> object index, for naming the entity a query hit.
+      std::vector<uint32_t> colliders;
+      // Slot -> the collider measured into world space. Invalid when its entity is gone.
+      std::vector<ColliderVolume3D> collider_volumes;
+      // Slot -> the world pose that volume was measured from. The refresh re-measures only the slots
+      // whose pose has moved since, which is the difference between a level where a door swings and a
+      // level being measured again in full for it.
+      std::vector<Affine3D> collider_poses;
+      // Slot -> that volume's world-aligned bounds as six floats, held apart from the volumes
+      // themselves. A measured volume carries three world axes, half sizes, a radius and the shape's
+      // identity - over a hundred bytes - and the overlap pass rejects almost every collider before it
+      // needs any of that. Reading only these twenty-four bytes per collider is what keeps the pass
+      // inside the cache of a 32 KB-L1 device when a level carries a couple hundred of them.
+      std::vector<float> collider_aabbs;
+      // The camera rigs update() drives, in object order, so a step walks a flat list.
+      std::vector<uint32_t> camera_rigs;
+      // TriggerVolume3D overlap baseline: trigger slot -> object index, and one bit per object per
+      // trigger for the overlaps last seen. Sized with the scene, so an update() where nothing
+      // entered or left allocates nothing.
+      std::vector<uint32_t> trigger_objects;
+      std::vector<uint64_t> trigger_contacts;
+      // Hull vertices copied out of a Convex Collider3D's mesh while measuring it, sized at prepare
+      // to the widest hull the scene names, so measuring one costs no allocation.
+      std::vector<Vec3D> hull_points;
+      std::vector<TriggerEvent3D> trigger_events;
+      // uint64_t words of trigger_contacts per trigger; 0 when the scene has no triggers.
+      uint32_t contact_words = 0;
+      // Set when a pose changed, so the next query refreshes the table once rather than for every
+      // ray. The refresh itself then only re-measures the colliders that actually moved.
+      bool collider_bounds_dirty = true;
       // One rig per Animator3D, in object order, so update() walks a flat list rather than
       // searching objects. Kept alive until the scene is retired, which is what keeps every
       // renderer handle in it alive as long as any instance points at it.
@@ -456,13 +524,17 @@ BLIT3D_VARIANT_BEGIN
          !doc.decode(source, object.portal, object.has_portal, error) ||
          !doc.decode(source, object.membership, object.has_membership, error) ||
          !doc.decode(source, object.lod, object.has_lod, error) ||
-         !doc.decode(source, object.animator, object.has_animator, error)) return false;
+         !doc.decode(source, object.animator, object.has_animator, error) ||
+         !doc.decode(source, object.controller, object.has_controller, error) ||
+         !doc.decode(source, object.trigger, object.has_trigger, error) ||
+         !doc.decode(source, object.rig_view, object.has_rig_view, error)) return false;
       if(!read_reference(doc, source, "Parent3D", "parent", object.parent_document, error) ||
          !read_reference(doc, source, "Joint3D", "a", object.joint_a_document, error) ||
          !read_reference(doc, source, "Joint3D", "b", object.joint_b_document, error) ||
          !read_reference(doc, source, "Portal3D", "zone_a", object.portal_a_document, error) ||
          !read_reference(doc, source, "Portal3D", "zone_b", object.portal_b_document, error) ||
          !read_reference(doc, source, "ZoneMember3D", "zone", object.membership_document, error)) return false;
+      if(!read_reference(doc, source, "CameraRig3D", "target", object.rig_target_document, error)) return false;
       // A zone is a box in the level, so it needs a pose to place it; a portal needs one
       // to say where the opening is. ZoneMember3D carries no geometry of its own, so it
       // is legal on an entity with no Transform3D (a prop pinned to a zone by name).
@@ -474,6 +546,11 @@ BLIT3D_VARIANT_BEGIN
       // mesh rather than a second way to draw one.
       if(object.has_animator && !(object.has_mesh && *object.mesh.mesh))
         return fail_scene(error, doc, &source, "Animator3D requires a MeshRenderer3D with a mesh on the same entity");
+      // A camera rig is only meaningful on the entity whose view it drives: with no Camera3D there is
+      // no view to hold, and the scene would write a Transform3D nothing draws through. The target is
+      // checked with the other entity references, after the whole document has been staged.
+      if(object.has_rig_view && !object.has_camera)
+        return fail_scene(error, doc, &source, "CameraRig3D requires a Camera3D on the same entity");
       if((object.has_visibility_zone || object.has_portal) && !object.has_transform)
         return fail_scene(error, doc, &source, "Zone3D and Portal3D require Transform3D on the same entity");
       if(((object.has_mesh && object.mesh.visible) || object.has_camera || object.has_light || object.has_motion ||
@@ -503,6 +580,9 @@ BLIT3D_VARIANT_BEGIN
       if(!reason && object.has_portal) reason = validate_portal3d(object.portal);
       if(!reason && object.has_lod) reason = validate_lod3d(object.lod);
       if(!reason && object.has_animator) reason = validate_animator3d(object.animator);
+      if(!reason && object.has_controller) reason = validate_character_controller3d(object.controller);
+      if(!reason && object.has_trigger) reason = validate_trigger_volume3d(object.trigger);
+      if(!reason && object.has_rig_view) reason = validate_camerarig3d(object.rig_view);
       if(reason) return fail_scene(error, doc, &source, reason);
       if(object.has_mesh && object.mesh.visible && !*object.mesh.mesh)
         return fail_scene(error, doc, &source, "visible MeshRenderer3D requires a .mesh.json asset");
@@ -628,6 +708,10 @@ BLIT3D_VARIANT_BEGIN
         state.hierarchy_dirty=false;state.transforms_dirty=true;
       }
       if(!state.transforms_dirty) return true;
+      // Every world pose is about to be rebuilt, whether the cause was a live Transform3D edit, a
+      // Motion3D step, a simulated body published back, or a re-aimed parent. Query volumes are
+      // measured from those poses, so they are stale with them.
+      state.collider_bounds_dirty=true;
       for(const auto index:state.hierarchy) {
         auto &object=state.objects[index];
         if(!object.alive) continue;
@@ -642,6 +726,209 @@ BLIT3D_VARIANT_BEGIN
       state.transforms_dirty=false;
       return true;
     }
+    // A stamp no world pose can match, so the next refresh measures that collider. World poses are
+    // validated finite before they reach the table, which is what makes NaN a safe "never measured".
+    Affine3D unmeasured_stamp() noexcept {
+      return Affine3D{NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN};
+    }
+
+
+    // Whether two world poses are the same matrix. Comparing twelve floats is far cheaper than
+    // measuring a collider, which is the whole point of stamping the table by pose.
+    bool same_affine(const Affine3D &a,const Affine3D &b) noexcept {
+      for(size_t index=0;index<a.m.size();++index) if(a.m[index]!=b.m[index]) return false;
+      return true;
+    }
+    // Bring the collider table up to date after the level's poses were rebuilt. A collider is
+    // measured only when its pose changed since it was last measured, so a level with one moving door
+    // pays for one measure rather than for every collider in it. Poses and authored shapes were
+    // already validated when cached, so measuring cannot fail on scene data; a collider whose pose
+    // cannot hold its shape (a sphere under shear, a hull whose mesh is missing) is marked invalid
+    // and matches nothing, which is the same answer the solver gives for that collider.
+    void refresh_collider_bounds(Prepared3D &state) noexcept {
+      for(size_t slot=0;slot<state.colliders.size();++slot) {
+        auto &volume=state.collider_volumes[slot];
+        auto &pose=state.collider_poses[slot];
+        auto &object=state.objects[state.colliders[slot]];
+        if(!object.alive) {volume=ColliderVolume3D{};pose=unmeasured_stamp();continue;}
+        // The table and the object disagree on which slot is theirs, which only a reload can undo.
+        if(object.collider_slot!=slot) continue;
+        if(same_affine(pose,object.world)) {
+          // Measured from this exact pose already, so the answer cannot have changed; only the
+          // category can have moved, and that is a live edit written straight onto the volume.
+          volume.category=object.collider.category;
+          continue;
+        }
+        ColliderVolume3D placed;
+        if(object.convex_hull) {
+          // The scratch buffer was sized at prepare to the widest hull the scene names, so measuring
+          // a hull costs no allocation. A mesh vertex carries a normal and texture coordinates a
+          // query does not use, so only positions are copied out.
+          for(size_t vertex=0;vertex<object.convex_hull->vertices.size();++vertex)
+            state.hull_points[vertex]=object.convex_hull->vertices[vertex].position;
+          prepare_collider3d(object.collider,object.world,state.hull_points.data(),
+                             object.convex_hull->vertices.size(),placed);
+        } else {
+          prepare_collider3d(object.collider,object.world,nullptr,0,placed);
+        }
+        volume=placed;
+        pose=object.world;
+      }
+      for(size_t slot=0;slot<state.colliders.size();++slot) {
+        const auto &measured=state.collider_volumes[slot];
+        auto *bounds=&state.collider_aabbs[slot*6];
+        bounds[0]=measured.bounds_low.x;bounds[1]=measured.bounds_low.y;bounds[2]=measured.bounds_low.z;
+        bounds[3]=measured.bounds_high.x;bounds[4]=measured.bounds_high.y;bounds[5]=measured.bounds_high.z;
+      }
+      state.collider_bounds_dirty=false;
+    }
+    // The world-aligned box through a TriggerVolume3D's corners. A volume turned in the level is
+    // measured by the box that holds it, which reports a little too much at the corners rather than
+    // too little: a door that opens when the player is nearly through it is the forgiving direction.
+    void trigger_bounds(const Object3D &object,float *low,float *high) noexcept {
+      const auto along=affine3d_vector(object.world,{object.trigger.half_x,0,0});
+      const auto across=affine3d_vector(object.world,{0,object.trigger.half_y,0});
+      const auto deep=affine3d_vector(object.world,{0,0,object.trigger.half_z});
+      // Half-extent along each world axis: the turned box's span is the sum of the three rotated
+      // half-axes' absolute components, which is the standard AABB-of-a-rotated-box measure.
+      const float ex=std::fabs(along.x)+std::fabs(across.x)+std::fabs(deep.x);
+      const float ey=std::fabs(along.y)+std::fabs(across.y)+std::fabs(deep.y);
+      const float ez=std::fabs(along.z)+std::fabs(across.z)+std::fabs(deep.z);
+      const Vec3D centre{object.world.m[3],object.world.m[7],object.world.m[11]};
+      low[0]=centre.x-ex;high[0]=centre.x+ex;
+      low[1]=centre.y-ey;high[1]=centre.y+ey;
+      low[2]=centre.z-ez;high[2]=centre.z+ez;
+    }
+    // The overlap pass for TriggerVolume3D, run inside the fixed step so an event is ordered with
+    // the motion that caused it. One bit per object per trigger records the overlaps last seen, so
+    // staying inside costs one compare and an unchanged step reports nothing at all. The bitset,
+    // the slot table and the event buffer are sized when the scene is prepared: this allocates
+    // nothing, and it walks the level's colliders rather than every object.
+    void run_trigger_pass(Prepared3D &state) noexcept {
+      state.trigger_events.clear();
+      if(state.trigger_objects.empty()) return;
+      const size_t words=state.contact_words;
+      for(size_t slot=0;slot<state.trigger_objects.size();++slot) {
+        const auto trigger_index=state.trigger_objects[slot];
+        const auto &volume=state.objects[trigger_index];
+        if(!volume.alive||!volume.trigger.enabled) continue;
+        auto *contacts=&state.trigger_contacts[slot*words];
+        const uint32_t mask=volume.trigger.collision_mask;
+        float low[3],high[3];
+        trigger_bounds(volume,low,high);
+        for(size_t slot=0;slot<state.colliders.size();++slot) {
+          const auto other=state.colliders[slot];
+          if(other==trigger_index) continue;
+          // The reject runs against the compact bounds first, so a collider that is nowhere near this
+          // volume and was not recorded inside it last step is skipped without ever bringing that
+          // volume's hundred-odd bytes into the cache. shape_overlaps_box3d repeats the same test for
+          // callers outside the scene, so a pair rejected here cannot be inside.
+          auto &word=contacts[other/64];
+          const uint64_t bit=uint64_t(1)<<(other%64);
+          const auto *bounds=&state.collider_aabbs[slot*6];
+          const bool near=bounds[0]<=high[0]&&bounds[3]>=low[0]&&bounds[1]<=high[1]&&
+            bounds[4]>=low[1]&&bounds[2]<=high[2]&&bounds[5]>=low[2];
+          if(!near&&!bool(word&bit)) continue;
+          const auto &measured=state.collider_volumes[slot];
+          // An entity stops being inside the volume by being destroyed, by losing or invalidating its
+          // collider, by moving its category out of the mask, or by walking out. All five end the
+          // overlap the same way, and a destroyed entity's handle is still reported, which is why the
+          // public event tells callers to recheck it with World::alive. A pair that walked out of the
+          // bounds still has its recorded overlap cleared, which is the Exit.
+          const bool inside=near&&measured.valid&&(mask&category_bit(measured.category))&&
+            shape_overlaps_box3d(measured,{low[0],low[1],low[2]},{high[0],high[1],high[2]});
+          if(inside==bool(word&bit)) continue;
+          word=inside?word|bit:word&~bit;
+          state.trigger_events.push_back({volume.entity,state.objects[other].entity,inside});
+        }
+      }
+    }
+    // A collider set filtered by category, and asked the capsule-movement question: sweep a sphere
+    // and report the nearest touch. One callable answers the walk, the vertical probes and the
+    // un-stick push, and it never touches the heap.
+    struct LevelQuery3D {
+      const Prepared3D &state;
+      uint32_t mask=UINT32_MAX;
+      size_t ignore=SIZE_MAX;
+      // A second entity to skip. A camera rig needs both: the view is not stopped by its own collider,
+      // and it is not stopped by the character it is meant to look at.
+      size_t ignore2=SIZE_MAX;
+      // Which object the nearest touch came from, so a caller can name the entity it hit. Mutable
+      // because answering a query is a const operation on the level; the index is an out-parameter.
+      mutable size_t hit_object=SIZE_MAX;
+      bool operator()(Vec3D centre,Vec3D direction,float distance,float radius,ShapeContact3D &contact) const noexcept {
+        if(!(distance>=0)) return false;
+        float best=-1;
+        ShapeContact3D found;
+        // The box the query could possibly reach. Testing it against the compact bounds array rejects a
+        // far collider without reading its measured volume, which on a 32 KB-L1 device is the whole
+        // difference between walking 24 bytes a collider and walking over a hundred.
+        const float reach=distance+radius;
+        const float low_x=centre.x-reach, high_x=centre.x+reach;
+        const float low_y=centre.y-reach, high_y=centre.y+reach;
+        const float low_z=centre.z-reach, high_z=centre.z+reach;
+        for(size_t slot=0;slot<state.colliders.size();++slot) {
+          const auto index=state.colliders[slot];
+          if(index==ignore||index==ignore2) continue;
+          const auto *bounds=&state.collider_aabbs[slot*6];
+          if(bounds[0]>high_x||bounds[3]<low_x||bounds[1]>high_y||
+             bounds[4]<low_y||bounds[2]>high_z||bounds[5]<low_z) continue;
+          const auto &volume=state.collider_volumes[slot];
+          if(!volume.valid||!(mask&category_bit(volume.category))) continue;
+          ShapeContact3D hit;
+          if(!ray_collider3d(volume,centre,direction,distance,radius,hit)) continue;
+          if(best<0||hit.distance<best) {best=hit.distance;found=hit;hit_object=index;}
+        }
+        if(best<0) return false;
+        contact=found;
+        return true;
+      }
+    };
+
+    // Aim the scene's camera rigs for one fixed step. Each one reads where its target ended up (after
+    // motion and the solver, so a character driven by either is followed accurately), asks the query
+    // side what is between the focus and the orbit point, and writes the camera's Transform3D - the
+    // same way Motion3D writes poses, so the next render draws through the new view. The camera's own
+    // entity and the followed character are both excluded from the wall test: the view is not stopped
+    // by itself, and it is not stopped by the character it is meant to look at.
+    void run_camera_rigs(Prepared3D &state) noexcept {
+      for(const auto index:state.camera_rigs) {
+        auto &camera_object=state.objects[index];
+        if(!camera_object.alive||!camera_object.rig_view.enabled) continue;
+        // An empty target in FirstPerson means the level has already pinned the camera to the player,
+        // usually with Parent3D: the rig then only aims it, leaving the placement alone.
+        uint32_t anchor_index=index;
+        if(camera_object.rig_view.target) {
+          if(camera_object.rig_target_object==scene_end) continue;
+          anchor_index=camera_object.rig_target_object;
+          if(!state.objects[anchor_index].alive) continue;
+        }
+        const auto &anchor=state.objects[anchor_index].world;
+        const Vec3D feet{anchor.m[3],anchor.m[7],anchor.m[11]};
+        // The camera's entity is skipped so a Collider3D on it (a pickup-shaped camera, say) is not a
+        // wall; the followed character too, so an orbit does not snag on the character it orbits.
+        LevelQuery3D query{state,UINT32_MAX,size_t(index),size_t(anchor_index)};
+        CameraRigPose3D wanted;
+        if(!camera_rig_pose3d(camera_object.rig_view,feet,query,wanted)) continue;
+        const Vec3D goal=state.objects[index].rig_seeded
+          ?camera_rig_smooth3d(state.objects[index].rig_eye,wanted.eye,camera_object.rig_view.smoothing,step_seconds)
+          :wanted.eye;
+        state.objects[index].rig_eye=goal;
+        state.objects[index].rig_seeded=true;
+        Transform3D next=camera_object.transform;
+        next.x=goal.x;next.y=goal.y;next.z=goal.z;
+        next.rotation_x=wanted.rotation_x;next.rotation_y=wanted.rotation_y;
+        next.rotation_z=wanted.rotation_z;next.rotation_w=wanted.rotation_w;
+        if(validate_transform3d(next)) continue;
+        if(same_transform(next,camera_object.transform)) continue;
+        camera_object.transform=next;
+        if(state.runtime) {
+          if(auto *transform=state.runtime->world().get<Transform3D>(camera_object.entity)) *transform=next;
+        }
+        state.transforms_dirty=true;
+      }
+    }
+
     bool uniform_scale(const Vec3D &scale) noexcept {
       const float largest=std::max({scale.x,scale.y,scale.z});
       return std::fabs(scale.x-scale.y)<=largest*.00002f && std::fabs(scale.x-scale.z)<=largest*.00002f;
@@ -1170,7 +1457,7 @@ BLIT3D_VARIANT_BEGIN
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
     struct CpuProfile {
       profile_detail::Totals update_total, update_sync_before, update_motion, update_sync_after, update_physics, update_billboards;
-      profile_detail::Totals update_rigs;
+      profile_detail::Totals update_rigs, update_triggers, update_camera_rigs;
       profile_detail::Totals render_values, render_sync, render_hierarchy;
       uint64_t fixed_steps=0, motion_rows=0, enabled_motions=0;
       ~CpuProfile() {
@@ -1183,6 +1470,8 @@ BLIT3D_VARIANT_BEGIN
         update_motion.report("Scene3D","update_motion");
         update_sync_after.report("Scene3D","update_sync_after");
         update_physics.report("Scene3D","update_physics");
+        update_triggers.report("Scene3D","update_triggers");
+        update_camera_rigs.report("Scene3D","update_camera_rigs");
         update_billboards.report("Scene3D","update_billboards");
         update_rigs.report("Scene3D","update_rigs");
         render_values.report("Scene3D","render_values");
@@ -1324,6 +1613,9 @@ BLIT3D_VARIANT_BEGIN
       const auto *memberships=world.component_pool<ZoneMember3D>();
       const auto *lods=world.component_pool<Lod3D>();
       const auto *animators=world.component_pool<Animator3D>();
+      const auto *controllers=world.component_pool<CharacterController3D>();
+      const auto *triggers=world.component_pool<TriggerVolume3D>();
+      const auto *rig_views=world.component_pool<CameraRig3D>();
       const auto fetch=[&](const auto *pool,bool expected,Entity entity) {
         return pool && (!same_structure || expected) ? pool->get(entity) : nullptr;
       };
@@ -1368,6 +1660,9 @@ BLIT3D_VARIANT_BEGIN
         const auto *membership=fetch(memberships,object.has_membership,object.entity);
         const auto *lod=fetch(lods,object.has_lod,object.entity);
         const auto *animator=fetch(animators,object.has_animator,object.entity);
+        const auto *controller=fetch(controllers,object.has_controller,object.entity);
+        const auto *trigger=fetch(triggers,object.has_trigger,object.entity);
+        const auto *rig_view=fetch(rig_views,object.has_rig_view,object.entity);
         if((!same_structure &&
             (bool(transform)!=object.has_transform || bool(parent)!=object.has_parent || bool(mesh)!=object.has_mesh ||
              bool(camera)!=object.has_camera || bool(light)!=object.has_light || bool(motion)!=object.has_motion ||
@@ -1376,7 +1671,8 @@ BLIT3D_VARIANT_BEGIN
              bool(sprite)!=object.has_sprite || bool(ui)!=object.has_ui ||
              bool(visibility_zone)!=object.has_visibility_zone || bool(portal)!=object.has_portal ||
              bool(membership)!=object.has_membership || bool(lod)!=object.has_lod ||
-             bool(animator)!=object.has_animator)) ||
+             bool(animator)!=object.has_animator || bool(controller)!=object.has_controller ||
+             bool(trigger)!=object.has_trigger || bool(rig_view)!=object.has_rig_view)) ||
            (collider && !same_collider(*collider,object.collider)) ||
            (body && body->enabled!=object.rigid_body.enabled) ||
            (rope && (rope->segments!=object.rope.segments || rope->enabled!=object.rope.enabled)))
@@ -1427,6 +1723,59 @@ BLIT3D_VARIANT_BEGIN
         if(motion) object.motion=*motion;
         if(body) object.rigid_body=*body;
         if(velocity) object.velocity=*velocity;
+        // A controller's capsule and a trigger's volume are read live: changing a size or a mask is
+        // a query answer, not a renderer resource, so nothing here reloads.
+        if(controller) {
+          if(const char *reason=validate_character_controller3d(*controller))
+            return invalid(reason,Error3D::InvalidTransform);
+          // Nothing to invalidate: the controller's own capsule is measured from its entity's pose when
+          // move_and_slide runs, and the collider table holds Collider3D shapes, not this one.
+          object.controller=*controller;
+        }
+        if(trigger) {
+          if(const char *reason=validate_trigger_volume3d(*trigger))
+            return invalid(reason,Error3D::InvalidTransform);
+          if(changed(*trigger,object.trigger) && object.trigger_slot!=no_trigger) {
+            // Resizing, moving, re-masking or disabling a volume can change what it overlaps, so that
+            // volume's own baseline is dropped and the next pass reads it again: an entity that was
+            // inside a volume which has since moved away gets its Exit instead of staying stuck in the
+            // volume, and an entity still inside a volume that was only re-aimed gets a fresh Enter.
+            // Only this volume's row is cleared, so a mask edit on one door does not re-report the
+            // overlaps every other door was already reporting.
+            const auto start=state.trigger_contacts.begin()+long(object.trigger_slot*state.contact_words);
+            std::fill(start,start+long(state.contact_words),0);
+          }
+          object.trigger=*trigger;
+        }
+        // A rig is authored numbers the view reads every step, so all of them are live: an aim is a
+        // per-frame input, an orbit distance is a zoom, and smoothing is a feel knob. The target is
+        // re-resolved on any change, because a game can hand the view to another character - the same
+        // liveness rule Portal3D's endpoints follow.
+        if(rig_view && object.has_rig_view) {
+          if(const char *reason=validate_camerarig3d(*rig_view))
+            return invalid(reason,Error3D::InvalidTransform);
+          if(!same_entity(rig_view->target,object.rig_view.target)) {
+            const auto target=locate(rig_view->target);
+            if(rig_view->target&&target==scene_end)
+              return invalid("CameraRig3D target needs a live prepared entity with Transform3D",Error3D::InvalidTransform);
+            object.rig_target_object=target;
+            // A different character means a different place to stand: ease from the new focus rather
+            // than swinging the eye across the level from the old one.
+            object.rig_seeded=false;
+          }
+          object.rig_view=*rig_view;
+        }
+        // Category and mask steer queries only, so they are copied live; the reload refusal above
+        // already covers the geometry fields same_collider compares.
+        if(collider && (collider->category!=object.collider.category||collider->mask!=object.collider.mask)) {
+          object.collider.category=collider->category;
+          object.collider.mask=collider->mask;
+          // A category is what a mask test reads off the measured volume, so a live category edit has
+          // to reach the table too. The refresh's pose check will not re-measure a collider that has
+          // not moved, so this is written directly rather than by marking the level dirty.
+          if(object.collider_slot!=scene_end&&object.collider_slot<state.collider_volumes.size())
+            state.collider_volumes[object.collider_slot].category=collider->category;
+        }
         // The shared validator below already checks a changed rope, so only the
         // appearance fields that make the renderer calls worth repeating are read here.
         if(rope && changed(*rope,object.rope)) {
@@ -1551,6 +1900,9 @@ BLIT3D_VARIANT_BEGIN
         world.each<Camera3D>(membership);
         world.each<Light3D>(membership);
         world.each<Collider3D>(membership);
+        world.each<CharacterController3D>(membership);
+        world.each<TriggerVolume3D>(membership);
+        world.each<CameraRig3D>(membership);
         world.each<Joint3D>(membership);
         world.each<Rope3D>(membership);
         world.each<BuoyancyZone3D>(membership);
@@ -1566,6 +1918,28 @@ BLIT3D_VARIANT_BEGIN
       }
       if(!hierarchy_values(state)) return invalid("Parent3D hierarchy has a cycle, dead parent or unrepresentable transform",Error3D::InvalidTransform);
       return true;
+    }
+    // Every query entry point asks the same question first: are the colliders placed where the
+    // level now is? One refresh covers every ray in the frame, and the flag is only set by a pose
+    // or collider edit, so a frame that changed nothing measures nothing.
+    bool query_ready(Prepared3D &state,Error3D &error) noexcept {
+      if(!runtime_values(state,error)) return false;
+      if(state.collider_bounds_dirty) refresh_collider_bounds(state);
+      return true;
+    }
+    // The scene's one active camera, in the pairing a screen-space marker needs: the camera as the
+    // screen sees it, with the screen's own size. A guard-band build renders 352x264 through
+    // guard_band_camera3d and crops the centre, so a marker pinned to the wider camera would land
+    // off the character it labels; these are deliberately the screen's numbers, which is what
+    // Scene3D::pointer() pairs with too.
+    bool screen_camera(Prepared3D &state,Camera3DValue &camera) noexcept {
+      bool found=false;
+      for(const auto &object:state.objects) {
+        if(!object.alive||!object.has_camera||!object.camera.active) continue;
+        if(found||!world_camera(object,camera,true)) return false;
+        found=true;
+      }
+      return found;
     }
 
     bool render_values(Prepared3D &state,Error3D &render_error) {
@@ -2006,7 +2380,7 @@ BLIT3D_VARIANT_BEGIN
       state->hierarchy.reserve(config().max_objects);state->hierarchy_path.reserve(config().max_objects);
       state->hierarchy_marks.reserve(config().max_objects);state->zones.reserve(8);
       state->billboards.reserve(config().max_draws);state->selected_billboards.reserve(config().max_draws);
-      uint32_t cameras = 0, directionals = 0, visibility_zones = 0, portals = 0;
+      uint32_t cameras = 0, directionals = 0, visibility_zones = 0, portals = 0, trigger_count = 0;
       Error3D resource_error = Error3D::None;
       // A snapshot from another asset generation could hold assets a reload has since replaced.
       const auto *previous = static_cast<const CpuResources *>(retained.get());
@@ -2141,7 +2515,8 @@ BLIT3D_VARIANT_BEGIN
         if(!read_object(source_doc, source, object, error)) return false;
         const bool relevant = object.has_transform || object.has_mesh || object.has_camera || object.has_light || object.has_motion ||
           object.has_parent || object.has_rigid_body || object.has_collider || object.has_velocity || object.has_joint || object.has_rope || object.has_zone || object.has_sprite || object.has_ui ||
-          object.has_visibility_zone || object.has_portal || object.has_membership || object.has_lod;
+          object.has_visibility_zone || object.has_portal || object.has_membership || object.has_lod ||
+          object.has_controller || object.has_trigger;
         if(!source.prefab && relevant) {
         if(object.has_visibility_zone && ++visibility_zones > max_visibility_zones)
           return fail_scene(error, source_doc, &source, "at most 64 Zone3D components are supported");
@@ -2369,6 +2744,61 @@ BLIT3D_VARIANT_BEGIN
       }
       state->hierarchy_marks.resize(state->objects.size(),0);
       if(!hierarchy_values(*state)) return fail_scene(error,doc,nullptr,"Parent3D hierarchy has a cycle or unrepresentable affine transform");
+      // The collider and trigger tables spatial queries and the overlap pass walk, plus the storage
+      // their state lives in, all sized here so a frame allocates nothing. A hull Collider3D's
+      // vertices are resolved now too: a poll cannot read a file, so queries keep the pointer the
+      // asset service gave them. The budget bounds the trigger overlap bitset: triggers x words of
+      // uint64_t, which at the shipped caps is 64 x 4 x 8 = 2 KiB.
+      if(state->objects.size()>size_t(config().max_objects))
+        return fail_scene(error,doc,nullptr,"3D scene exceeds the configured object budget");
+      for(size_t index=0;index<state->objects.size();++index) {
+        auto &object=state->objects[index];
+        if(object.has_collider) {
+          state->colliders.push_back(uint32_t(index));
+          object.collider_slot=uint32_t(state->colliders.size()-1);
+          state->collider_volumes.emplace_back();
+          state->collider_aabbs.resize((state->colliders.size())*6,NAN);
+          // A stamp no pose can match, so the first refresh measures every collider exactly once.
+          state->collider_poses.push_back(unmeasured_stamp());
+          if(object.collider.shape==PhysicsShape3D::Convex&&*object.collider.convex_mesh) {
+            const auto hull=state->cpu->assets->mesh3d(object.collider.convex_mesh);
+            retain_unique(state->cpu->meshes,hull);
+            object.convex_hull=hull.get();
+            if(hull->vertices.size()>state->hull_points.size())
+              state->hull_points.resize(hull->vertices.size());
+          }
+        }
+        if(!object.has_trigger) continue;
+        if(++trigger_count>max_triggers)
+          return fail_scene(error,doc,&doc.objects()[object.document_index],"at most 64 TriggerVolume3D components are supported");
+        object.trigger_slot=uint16_t(state->trigger_objects.size());
+        state->trigger_objects.push_back(uint32_t(index));
+      }
+      // The camera rigs update() drives, and their targets resolved through the document the way
+      // Parent3D's are, so a rig may name a character that appears later in the file.
+      for(size_t index=0;index<state->objects.size();++index) {
+        auto &object=state->objects[index];
+        if(!object.has_rig_view) continue;
+        state->camera_rigs.push_back(uint32_t(index));
+        if(object.rig_target_document==scene_end) continue;
+        if(object.rig_target_document>=state->document_objects.size()||
+           state->document_objects[object.rig_target_document]==scene_end||
+           !state->objects[state->document_objects[object.rig_target_document]].has_transform)
+          return fail_scene(error,doc,&doc.objects()[object.document_index],
+                            "CameraRig3D target needs a Transform3D entity in the same scene");
+        object.rig_target_object=state->document_objects[object.rig_target_document];
+      }
+      state->contact_words=(state->objects.size()+63)/64;
+      state->trigger_contacts.assign(state->trigger_objects.size()*state->contact_words,0);
+      // Steady state allocates nothing: the reserve covers a step reporting two overlap changes per
+      // object, and a step that changes more grows the buffer once and keeps the capacity for the
+      // rest of the scene's life.
+      state->trigger_events.reserve(state->objects.size()*2);
+      // Measure the level once here, so the first query of the first frame answers from finished
+      // volumes rather than paying for a refresh mid-frame. The refresh stamps each volume's pose as
+      // it measures it, which is what lets a later step skip the colliders that have not moved.
+      state->collider_bounds_dirty=true;
+      refresh_collider_bounds(*state);
       // The zone graph and its draw buckets are built here, once, so the first frame does not
       // allocate. links holds two entries per Portal3D and nothing else can grow it at run
       // time: adding or removing a component needs a reload.
@@ -2556,6 +2986,110 @@ BLIT3D_VARIANT_BEGIN
     return billboard_corners3d(object.render_world,value,camera,output);
   }
 
+  bool Scene3D::world_to_screen(Vec3D world_point,ProjectPoint3D &output) const noexcept {
+    auto *state=impl_->active.get();
+    if(!state) return false;
+    Error3D error;
+    if(!impl_->render_values(*state,error)) return false;
+    Camera3DValue camera;
+    if(!impl_->screen_camera(*state,camera)) return false;
+    return project_point3d(world_point,camera,Renderer3D::screen_width(),Renderer3D::screen_height(),output);
+  }
+  bool Scene3D::sphere_cast_3d(Vec3D origin,Vec3D direction,float max_distance,float radius,uint32_t mask,
+                               SceneQueryHit3D &hit,Entity ignore) const noexcept {
+    auto *state=impl_->active.get();
+    if(!state||!(max_distance>=0)||!(radius>=0)||mask==0) return false;
+    Error3D error;
+    if(!impl_->query_ready(*state,error)) return false;
+    LevelQuery3D query{*state,mask};
+    if(ignore) for(size_t index=0;index<state->objects.size();++index)
+      if(same_entity(state->objects[index].entity,ignore)) {query.ignore=index;break;}
+    ShapeContact3D contact;
+    if(!query(origin,direction,max_distance,radius,contact)) return false;
+    const auto &object=state->objects[query.hit_object];
+    hit={object.entity,object.document_index,contact.distance,contact.point,contact.normal,
+         object.collider.category};
+    return true;
+  }
+  bool Scene3D::raycast_3d(Vec3D origin,Vec3D direction,float max_distance,uint32_t mask,
+                           SceneQueryHit3D &hit,Entity ignore) const noexcept {
+    // A hitscan is a sphere cast of radius 0: one entry point answers a ray, a swept sphere and a
+    // ground probe, because a swept sphere is a ray against the collider grown by that radius.
+    return sphere_cast_3d(origin,direction,max_distance,0,mask,hit,ignore);
+  }
+  bool Scene3D::move_and_slide(Entity entity,const CharacterMove3D &move,float seconds,
+                               CharacterStep3D &output) noexcept {
+    auto *state=impl_->active.get();
+    if(!state||!entity) return false;
+    Error3D error;
+    if(!impl_->query_ready(*state,error)) return false;
+    if(state->runtime&&!state->runtime->world().alive(entity)) return false;
+    Object3D *object=nullptr;
+    size_t object_index=SIZE_MAX;
+    for(size_t index=0;index<state->objects.size();++index) {
+      if(!same_entity(state->objects[index].entity,entity)) continue;
+      if(!state->objects[index].alive) return false;
+      object=&state->objects[index];object_index=index;break;
+    }
+    if(!object||!object->has_controller||!object->has_transform) return false;
+    const auto &controller=object->controller;
+    CapsuleRules3D rules;
+    rules.radius=controller.radius;
+    rules.height=controller.height;
+    rules.step_height=controller.step_height;
+    // One cosine per call rather than per contact: an author thinks in degrees, and the capsule
+    // maths wants a compare it can do cheaply.
+    rules.max_slope_cos=float(std::cos(double(controller.max_slope_deg)*3.14159265358979323846/180.0));
+    // The entity origin is the capsule base, the convention CharacterController3D documents: the
+    // Transform3D position is where the character stands, not the middle of its capsule.
+    const Vec3D feet{object->transform.x,object->transform.y,object->transform.z};
+    // The scene owns the fall so a game need not carry vertical speed between frames: jump_speed
+    // starts it, gravity drives it, landing ends it. apply_gravity=false hands the vertical speed to
+    // the caller instead, which is what a game with its own fall rules - or a hover - needs.
+    float vertical=move.apply_gravity
+      ?(move.jump_speed>0?move.jump_speed:object->fall_speed)-controller.gravity*seconds
+      :move.velocity.y;
+    LevelQuery3D query{*state,controller.collision_mask};
+    query.ignore=object_index;
+    CapsuleStep3D step;
+    if(!move_capsule3d(rules,feet,{move.velocity.x,vertical,move.velocity.z},seconds,query,step)) return false;
+    // Snap: a character that walked off a lip one step_height tall stays on the level instead of
+    // starting a fall it never asked for. Probed only when the walk ended off the floor, and only
+    // straight down, which is what a step-height lip needs and nothing more.
+    if(controller.snap_to_ground&&!step.grounded&&rules.step_height>0) {
+      ShapeContact3D below;
+      if(query(Vec3D{step.feet.x,step.feet.y+rules.radius,step.feet.z},Vec3D{0,-1,0},
+               rules.step_height,rules.radius,below)&&below.normal.y>=rules.max_slope_cos) {
+        step.feet.y-=below.distance;
+        step.risen-=below.distance;
+        step.grounded=true;
+        step.ground_normal=below.normal;
+      }
+    }
+    output={step.feet,{step.travelled.x/seconds,step.risen/seconds,step.travelled.z/seconds},
+            step.ground_normal,step.grounded,step.stepped_up,step.blocked_by};
+    // The fall carries across frames, so a game only ever says "walk this way, jump now": landing
+    // ends the fall, and a jump outranks the current fall speed for the step it is issued on.
+    object->fall_speed=step.grounded?0:vertical;
+    Transform3D next=object->transform;
+    next.x=step.feet.x;next.y=step.feet.y;next.z=step.feet.z;
+    if(const char *reason=validate_transform3d(next)) {detail::scene_error(impl_->error,{},0,reason);return false;}
+    // Writing the live Transform3D is what Motion3D does (update() writes it and re-polls), so the
+    // next render() draws the character where the move ended it and any parent follows it.
+    if(state->runtime) {
+      if(auto *live=state->runtime->world().get<Transform3D>(entity)) *live=next;
+    }
+    object->transform=next;
+    state->transforms_dirty=true;
+    // The mover may carry a Collider3D that other queries and triggers test, so the measured volumes
+    // are stale the moment it moves.
+    state->collider_bounds_dirty=true;
+    return true;
+  }
+  const std::vector<TriggerEvent3D> &Scene3D::trigger_events() const noexcept {
+    static const std::vector<TriggerEvent3D> none;
+    return impl_->active?impl_->active->trigger_events:none;
+  }
   bool Scene3D::pick(const Camera3DValue &camera,float x,float y,uint16_t width,uint16_t height,
                      ScenePick3D &output,Error3D &error) const noexcept {
     error=Error3D::None;Vec3D origin,direction,forward,right,up;
@@ -2973,6 +3507,13 @@ BLIT3D_VARIANT_BEGIN
     const bool profiling=profile_detail::enabled();
 #endif
     impl_->statistics.last_update_steps = 0;
+    // Reported per update(), like last_update_steps: what this call's fixed steps produced, not what
+    // the scene has reported since it loaded.
+    impl_->statistics.trigger_events = 0;
+    // Cleared here rather than only inside the pass, so a caller that reads trigger_events() after an
+    // update() which refused to step (a restructure needing a reload) sees no events at all instead of
+    // the previous update's. The buffer keeps its capacity, so this is free.
+    if(impl_->active) impl_->active->trigger_events.clear();
     if(!impl_->clock_seeded) { reset_clock(simulation_time); return; }
     const uint32_t elapsed = simulation_time - impl_->clock;
     impl_->clock = simulation_time;
@@ -3054,6 +3595,25 @@ BLIT3D_VARIANT_BEGIN
       }
       {
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        profile_detail::Scope trigger_profile(impl_->cpu_profile.update_triggers);
+#endif
+      // TriggerVolume3D overlaps are sampled after the solver, so an event follows the settled pose
+      // the step produced rather than the pose the step started from, and a door opened by a player
+      // who has already moved through it reacts in the same step it happened.
+      if(state.collider_bounds_dirty) refresh_collider_bounds(state);
+      run_trigger_pass(state);
+      impl_->statistics.trigger_events+=uint32_t(state.trigger_events.size());
+      }
+      // The view follows the poses the step just settled, and its wall test reads the collider volumes
+      // the pass above has already made fresh, so a camera rig costs at most one swept sphere a step.
+      {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        profile_detail::Scope rig_view_profile(impl_->cpu_profile.update_camera_rigs);
+#endif
+      run_camera_rigs(state);
+      }
+      {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
         profile_detail::Scope billboard_profile(impl_->cpu_profile.update_billboards);
 #endif
       for(auto &draw:state.billboards) if(draw.sprite && state.objects[draw.object].alive) {
@@ -3123,6 +3683,8 @@ BLIT3D_VARIANT_BEGIN
       // What the last fixed step actually skinned, so a game can see the bill it is paying rather
       // than guessing from how many characters are on screen.
       result.skinned_vertices = impl_->active->skinned_vertices;
+      result.colliders = uint32_t(impl_->active->colliders.size());
+      result.triggers = uint32_t(impl_->active->trigger_objects.size());
     }
     return result;
   }

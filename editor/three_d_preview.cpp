@@ -765,6 +765,13 @@ namespace editor {
       // judge; whether the named clips and bones line up is caught by the prepare below, which
       // reports it with file and line.
       else if(name=="Animator3D") validate(sdk::Animator3D{},sdk::validate_animator3d);
+      // CharacterController3D and TriggerVolume3D hold only numbers, so the SDK's own validator
+      // catches a bad capsule or volume as the field is typed, rather than at the prepare below.
+      else if(name=="CharacterController3D") validate(sdk::CharacterController3D{},sdk::validate_character_controller3d);
+      else if(name=="TriggerVolume3D") validate(sdk::TriggerVolume3D{},sdk::validate_trigger_volume3d);
+      // CameraRig3D is all numbers and one entity reference, so the SDK's validator catches a crossed
+      // pitch window or a wild orbit distance as the field is typed.
+      else if(name=="CameraRig3D") validate(sdk::CameraRig3D{},sdk::validate_camerarig3d);
       if(failure) {std::snprintf(error.message,sizeof(error.message),"%s",failure);return false;}
       if(!prepare_scene) return true;
       const bool prepared=context.scene(view).prepare(scene_,context.assets,error);context.scene(view).finish(prepared);return prepared;

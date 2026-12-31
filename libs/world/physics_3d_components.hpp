@@ -40,6 +40,12 @@ struct Collider3D {
   float size_x=1, size_y=1, size_z=1, radius=.5f, half_height=.5f,
     offset_x=0, offset_y=0, offset_z=0;
   char convex_mesh[path_field_size]={};
+  /// @brief Collision category from 0 to 31, matched by CollisionMask queries; names come from the
+  /// project's collision_categories, the same list BoxCollider2D::category uses.
+  uint32_t category=0;
+  /// @brief The categories this collider detects, one bit per category. Spatial queries
+  /// (raycast_3d, sphere_cast_3d, TriggerVolume3D) that take an explicit mask ignore it.
+  uint32_t mask=UINT32_MAX;
 };
 /** @var Collider3D::shape
     @brief Box, Sphere, Capsule, Cylinder or Convex. */
@@ -61,6 +67,10 @@ struct Collider3D {
     @brief Collider centre relative to the body origin, z. */
 /** @var Collider3D::convex_mesh
     @brief Project-relative mesh asset whose 4 to 32 vertices form the hull (Convex only). */
+  /** @var Collider3D::category
+      @brief Collision category, matched by CollisionMask queries. */
+  /** @var Collider3D::mask
+      @brief The categories this collider detects; the default detects every category. */
 /// @brief World linear metres/sec and angular radians/sec; not Motion3D degrees/sec.
 struct Velocity3D { float x=0, y=0, z=0, angular_x=0, angular_y=0, angular_z=0; };
 /** @var Velocity3D::x
@@ -198,6 +208,60 @@ struct BuoyancyZone3D {
     @brief Angular drag while submerged. */
 /** @var BuoyancyZone3D::enabled
     @brief The zone is active. */
+  /// @brief A kinematic capsule the game drives by hand: level geometry is the world it moves
+  /// through, and move_and_slide() is what keeps it out of that geometry.
+  struct CharacterController3D {
+    /// @brief Capsule radius in world units.
+    float radius=.35f;
+    /// @brief Total capsule height in world units, including the two caps.
+    float height=1.6f;
+    /// @brief Tallest step the capsule climbs without a ramp.
+    float step_height=.3f;
+    /// @brief Steepest surface, in degrees from horizontal, the capsule walks on.
+    float max_slope_deg=45;
+    /// @brief Downward acceleration in world units per second squared.
+    float gravity=18;
+    /// @brief The categories that block this character, one bit per Collider3D::category
+    /// (bit n selects category n). The default selects every category.
+    uint32_t collision_mask=UINT32_MAX;
+    /// @brief Snap to the ground instead of falling off a ledge the capsule walked past.
+    bool snap_to_ground=true;
+  };
+/** @var CharacterController3D::radius
+    @brief Capsule radius in world units. */
+/** @var CharacterController3D::height
+    @brief Total capsule height in world units, including both caps. */
+/** @var CharacterController3D::step_height
+    @brief Tallest climbable step, in world units. */
+/** @var CharacterController3D::max_slope_deg
+    @brief Steepest walkable surface in degrees from horizontal. */
+/** @var CharacterController3D::gravity
+    @brief Downward acceleration in world units per second squared. */
+/** @var CharacterController3D::collision_mask
+    @brief The collider categories that block this character. */
+/** @var CharacterController3D::snap_to_ground
+    @brief Keep the character on the floor across a one-step gap. */
+  /// @brief A volume that reports entities entering, staying in and leaving it.
+  struct TriggerVolume3D {
+    /// @brief Half-size along x in world units.
+    float half_x=1, half_y=1, half_z=1;
+    /// @brief The categories this volume reports, one bit per Collider3D::category (bit n
+    /// selects category n). A door that opens for the player alone sets one bit; a hazard
+    /// that burns anything sets all. The default reports every category.
+    uint32_t collision_mask=UINT32_MAX;
+    /// @brief Report the volume at all.
+    bool enabled=true;
+  };
+/** @var TriggerVolume3D::half_x
+    @brief Half-size along x in world units. */
+/** @var TriggerVolume3D::half_y
+    @brief Half-size along y in world units. */
+/** @var TriggerVolume3D::half_z
+    @brief Half-size along z in world units. */
+/** @var TriggerVolume3D::collision_mask
+    @brief The collider categories the volume reports. */
+/** @var TriggerVolume3D::enabled
+    @brief Report the volume at all. */
 // Allocation-free scalar validation; scene preparation additionally validates
 // entity references, convex assets and affine support.
 /// @brief Check a RigidBody3D's scalar fields.
@@ -224,4 +288,12 @@ const char *validate_rope3d(const Rope3D &value) noexcept;
 /// @param value The component.
 /// @return nullptr when valid, else a static message naming the problem.
 const char *validate_buoyancyzone3d(const BuoyancyZone3D &value) noexcept;
+/// @brief Check a CharacterController3D's scalar fields.
+/// @param value The component.
+/// @return nullptr when valid, else a static message naming the problem.
+const char *validate_character_controller3d(const CharacterController3D &value) noexcept;
+/// @brief Check a TriggerVolume3D's scalar fields.
+/// @param value The component.
+/// @return nullptr when valid, else a static message naming the problem.
+const char *validate_trigger_volume3d(const TriggerVolume3D &value) noexcept;
 }

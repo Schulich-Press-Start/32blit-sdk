@@ -19,11 +19,13 @@ template<> struct field_choices_of<PhysicsJointKind3D> {
 
 namespace sdk {
 SDK_COMPONENT(RigidBody3D, mode, mass, friction, restitution, linear_damping, angular_damping, gravity_scale, can_sleep, trigger, enabled);
-SDK_COMPONENT(Collider3D, shape, size_x, size_y, size_z, radius, half_height, offset_x, offset_y, offset_z, convex_mesh);
+  SDK_COMPONENT(Collider3D, shape, size_x, size_y, size_z, radius, half_height, offset_x, offset_y, offset_z, convex_mesh, category, mask);
 SDK_COMPONENT(Velocity3D, x, y, z, angular_x, angular_y, angular_z);
 SDK_COMPONENT(Joint3D, kind, a, b, anchor_a_x, anchor_a_y, anchor_a_z, anchor_b_x, anchor_b_y, anchor_b_z, rest_length, frequency, damping, enabled);
 SDK_COMPONENT(Rope3D, start_x, start_y, start_z, end_x, end_y, end_z, segments, fixed_start, fixed_end, iterations, air_damping, floor_height, floor_friction, collision_friction, radius, visible, cast_shadows, double_sided, lighting, r, g, b, enabled);
 SDK_COMPONENT(BuoyancyZone3D, min_x, min_y, min_z, max_x, max_y, max_z, surface, density, linear_drag, angular_drag, enabled);
+SDK_COMPONENT(CharacterController3D, radius, height, step_height, max_slope_deg, gravity, collision_mask, snap_to_ground);
+SDK_COMPONENT(TriggerVolume3D, half_x, half_y, half_z, collision_mask, enabled);
 namespace {
 bool bounded(float v) noexcept { return std::isfinite(v) && std::fabs(v)<=1000000; }
 bool positive(float v) noexcept { return bounded(v) && v>=.0001f; }
@@ -41,6 +43,7 @@ const char *validate_rigidbody3d(const RigidBody3D& v) noexcept {
 }
 const char *validate_collider3d(const Collider3D& v) noexcept {
   if(v.shape>PhysicsShape3D::Convex) return "Collider3D shape must be 0 box, 1 sphere, 2 capsule, 3 cylinder or 4 convex.";
+  if(v.category>=32) return "Collider3D category must be a collision category from 0 to 31.";
   if(!xyz(v.offset_x,v.offset_y,v.offset_z)) return "Collider3D offsets must be finite and within +/-1000000 metres.";
   if(!positive(v.size_x)||!positive(v.size_y)||!positive(v.size_z)) return "Collider3D full sizes must be finite, at least 0.0001 and at most 1000000 metres.";
   if(!positive(v.radius)||!nonnegative(v.half_height)) return "Collider3D radius must be positive and half_height nonnegative, finite and at most 1000000.";
@@ -76,6 +79,19 @@ const char *validate_buoyancyzone3d(const BuoyancyZone3D& v) noexcept {
   if(!xyz(v.min_x,v.min_y,v.min_z)||!xyz(v.max_x,v.max_y,v.max_z)||v.min_x>=v.max_x||v.min_y>=v.max_y||v.min_z>=v.max_z) return "BuoyancyZone3D requires finite ordered world bounds within +/-1000000 metres.";
   if(!bounded(v.surface)||v.surface<v.min_y||v.surface>v.max_y) return "BuoyancyZone3D surface must be inside its world-Y bounds.";
   if(!nonnegative(v.density)||!nonnegative(v.linear_drag)||!nonnegative(v.angular_drag)) return "BuoyancyZone3D density/drag must be finite, nonnegative and at most 1000000.";
+  return nullptr;
+}
+const char *validate_character_controller3d(const CharacterController3D& v) noexcept {
+  if(!positive(v.radius)||!positive(v.height)) return "CharacterController3D radius and height must be finite, positive and at most 1000000 metres.";
+  if(double(v.height)<=2*double(v.radius)) return "CharacterController3D height must exceed twice its radius, so the capsule has a straight section.";
+  if(!nonnegative(v.step_height)||double(v.step_height)>=double(v.height)) return "CharacterController3D step_height must be nonnegative and shorter than height.";
+  if(!bounded(v.max_slope_deg)||v.max_slope_deg<0||v.max_slope_deg>90) return "CharacterController3D max_slope_deg must be between 0 and 90 degrees.";
+  if(!bounded(v.gravity)) return "CharacterController3D gravity must be finite and within +/-1000000 metres per second squared.";
+  return nullptr;
+}
+const char *validate_trigger_volume3d(const TriggerVolume3D& v) noexcept {
+  if(!positive(v.half_x)||!positive(v.half_y)||!positive(v.half_z)) return "TriggerVolume3D half_x, half_y and half_z must be finite, positive and at most 1000000 metres.";
+  if(v.collision_mask==0) return "TriggerVolume3D collision_mask must select at least one collision category.";
   return nullptr;
 }
 }

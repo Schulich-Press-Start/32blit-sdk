@@ -39,6 +39,9 @@ namespace sdk {
     static constexpr ZoneMember3D zone_member3d{};
     static constexpr Lod3D lod3d{};
     static constexpr Animator3D animator3d{};
+    static constexpr CameraRig3D camera_rig3d{};
+    static constexpr CharacterController3D character3d{};
+    static constexpr TriggerVolume3D trigger3d{};
     if(&info == component_info<Name>()) return &name;
     if(&info == component_info<Transform2D>()) return &transform;
     if(&info == component_info<BoxCollider2D>()) return &box;
@@ -67,6 +70,9 @@ namespace sdk {
     if(&info == component_info<ZoneMember3D>()) return &zone_member3d;
     if(&info == component_info<Lod3D>()) return &lod3d;
     if(&info == component_info<Animator3D>()) return &animator3d;
+    if(&info == component_info<CameraRig3D>()) return &camera_rig3d;
+    if(&info == component_info<CharacterController3D>()) return &character3d;
+    if(&info == component_info<TriggerVolume3D>()) return &trigger3d;
     return nullptr;
   }
 }

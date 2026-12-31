@@ -271,6 +271,42 @@ nothing to animate rewrites nothing: a clip paused with `speed` 0, a non-looping
 zero rather than a share of the frame. [[sdk::Scene3D::stats]] reports `skinned_vertices` for the
 last fixed step - read it on a debug HUD to see what your cast actually costs.
 
+## Characters, triggers and cameras
+
+Moving a character, testing a trigger volume and pulling a camera in off a wall are queries against
+the level's colliders, and their cost scales with how many colliders a level carries. Measured on
+Miyoo hardware at 1 GHz, per 10 ms fixed step, with one character moved, one camera pulled in and one
+hitscan fired:
+
+| Colliders | Triggers | Cost per step | Share of the step |
+| ---: | ---: | ---: | ---: |
+| 1 | 0 | 11.0 us | 0.1% |
+| 64 | 8 | 127.9 us | 1.3% |
+| 256 | 8 | 350.0 us | 3.5% |
+| 256 | 32 | 634.5 us | 6.3% |
+
+Two things keep that affordable, and both are measured rather than assumed. A collider is measured
+from the world pose it sits at and only re-measured when that pose changes, so a level with one moving
+platform costs about a ninth of what re-measuring the whole level each step would. And every query and
+overlap test first rejects against a plain six-float bounds array before it touches the collider's
+full shape: without that reject, one character's move at 256 colliders costs 635.0 us instead of
+44.3 us, because one move asks a dozen swept-sphere questions.
+
+The practical limits:
+
+- **Trigger count is what a large level runs out of first.** Each added `TriggerVolume3D` costs about
+  12 us per step at 256 colliders, so 8 volumes are nearly free and 32 cost 284 us.
+- **A long hitscan is the query that does not get cheaper.** A 200 m ray costs 118.2 us at 256
+  colliders against 29.7 us at 64, because it genuinely reaches most of the level either way. Keep
+  the collider count down, or split rooms with `Zone3D` and `Portal3D` and shoot inside a room.
+- **Author walls as boxes.** A swept sphere is answered by growing a collider by the query's radius:
+  exact for spheres and capsules, a box for boxes, but cylinders and convex hulls are answered as
+  their world-aligned bounds - the same approximation the solver already makes.
+
+`tools/three-d-checks/miyoo-spatial-query.json` holds the samples and the exact device commands.
+[[sdk::Scene3D::stats]] reports `colliders` and `triggers` for the loaded scene, and
+`trigger_events` for what the last update reported.
+
 ## T113 class devices
 
 The SDK compiles and links the 3D renderer for the T113-S3 (`tools/check-3d-devices.sh`), and the scene stack builds for it. No T113 frame rate, memory headroom, NEON throughput or timer measurement has been made. The Miyoo numbers above do not carry over: the CPU, memory and display path differ. Measure on the device before planning a T113 game around a frame rate.

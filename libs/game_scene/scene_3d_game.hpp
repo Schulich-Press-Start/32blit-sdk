@@ -68,6 +68,9 @@ namespace sdk {
     ComponentPool<Joint3D> joints_;
     ComponentPool<Rope3D> ropes_;
     ComponentPool<BuoyancyZone3D> buoyancy_zones_;
+    ComponentPool<CharacterController3D> controllers_;
+    ComponentPool<TriggerVolume3D> triggers_;
+    ComponentPool<CameraRig3D> camera_rigs_;
     Scene3D scene_;
     // The last error logged by render_or_report() and pointer(), so a repeating error logs once.
     Error3D reported_render_error_ = Error3D::None;

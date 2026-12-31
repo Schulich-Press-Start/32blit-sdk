@@ -32,6 +32,13 @@ namespace {
     "{\"version\":1,\"vertices\":[[-1,-1,0,0,0,1,0,1],[1,-1,0,0,0,1,1,1],"
     "[1,1,0,0,0,1,1,0],[-1,1,0,0,0,1,0,0]],"
     "\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}";
+  // A solid tetrahedron whose corners all sit at |x|=|y|=|z|=1, so a hull collider placed at x=18 has
+  // its world-aligned near face at 17. It also gives the solver the non-degenerate 4-point hull a
+  // Convex Collider3D needs, which a flat quad does not.
+  constexpr const char *hull_mesh_json =
+    "{\"version\":1,\"vertices\":[[-1,-1,-1,0,0,-1,0,0],[1,-1,-1,0,0,-1,1,0],"
+    "[-1,1,-1,0,0,-1,0,1],[-1,-1,1,0,0,1,1,1]],"
+    "\"primitives\":[{\"indices\":[0,1,2,0,2,3,0,3,1,1,3,2]}]}";
   const std::string camera_light =
     "entity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
     "entity sun\n Transform3D\n Light3D intensity=1\n";
@@ -49,6 +56,7 @@ namespace {
       put("assets/quad.mesh.json", mesh_json);
       put("assets/red.material.json", "{\"version\":1,\"color\":[255,0,0]}");
       put("assets/green.material.json", "{\"version\":1,\"color\":[0,255,0]}");
+      put("assets/tetra.mesh.json", hull_mesh_json);
       put("good.scene", authored());
     }
     ~TemporaryProject() { std::error_code ignored; std::filesystem::remove_all(root, ignored); }
@@ -81,6 +89,8 @@ namespace {
     sdk::ComponentPool<sdk::Ui3D> panels{world,16};
     sdk::ComponentPool<sdk::RigidBody3D> rigid_bodies{world, 16};
     sdk::ComponentPool<sdk::Collider3D> colliders{world, 16};
+    sdk::ComponentPool<sdk::CharacterController3D> controllers{world, 16};
+    sdk::ComponentPool<sdk::TriggerVolume3D> triggers{world, 16};
     sdk::ComponentPool<sdk::Velocity3D> velocities{world, 16};
     sdk::ComponentPool<sdk::Joint3D> joints{world, 16};
     sdk::ComponentPool<sdk::Rope3D> ropes{world, 16};
@@ -90,6 +100,7 @@ namespace {
     sdk::ComponentPool<sdk::ZoneMember3D> memberships{world, 16};
     sdk::ComponentPool<sdk::Lod3D> lods{world, 16};
     sdk::ComponentPool<sdk::Animator3D> animators{world, 16};
+    sdk::ComponentPool<sdk::CameraRig3D> camera_rigs{world, 16};
     sdk::Scene3D scene;
     sdk::SceneRuntime scenes;
     std::vector<std::shared_ptr<const std::string>> sources;
@@ -1834,6 +1845,545 @@ namespace {
         if(pixels[size_t(row) * width + index]) ++count;
     return count;
   }
+  // The level spatial queries run against: a floor, a box wall, a sphere, a 45-degree box, a hull
+  // and a capsule, each in its own collision category so a mask can be tested against them.
+  const std::string query_scene =
+    "scene 1 Queries\n"
+    "entity floor\n Transform3D y=-.5\n Collider3D size_x=40 size_y=1 size_z=40 category=1\n"
+    "entity wall\n Transform3D x=5\n Collider3D size_x=1 size_y=4 size_z=4 category=2\n"
+    " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+    "entity ball\n Transform3D x=10\n Collider3D shape=1 radius=1 category=3\n"
+    "entity turned\n Transform3D x=8 rotation_y=.3826834324 rotation_w=.9238795325\n"
+    " Collider3D size_x=2 size_y=2 size_z=2 category=4\n"
+    "entity hull\n Transform3D x=18\n Collider3D shape=4 convex_mesh=assets/tetra.mesh.json category=5\n"
+    "entity capsule\n Transform3D x=22\n Collider3D shape=2 radius=.5 half_height=1\n" + camera_light;
+  bool entity_equal(sdk::Entity left, sdk::Entity right) {
+    return left.index()==right.index() && left.generation()==right.generation();
+  }
+  void spatial_queries_answer_from_shapes_and_filter_by_category() {
+    Runtime runtime;
+    runtime.project.put("queries.scene", query_scene);
+    CHECK(runtime.scenes.load("queries.scene", runtime.error));
+    CHECK(runtime.scene.stats().colliders==6);
+    CHECK(runtime.scene.stats().triggers==0);
+    const auto same=entity_equal;
+    const auto wall=runtime.world.find("wall");
+    const auto turned=runtime.world.find("turned");
+    sdk::SceneQueryHit3D hit;
+    // A hitscan stops on the authored face and names the entity, the document index and the
+    // category it stopped on: the +x face of a box centred at x=5, size 1, is at x=4.5.
+    CHECK(runtime.scene.raycast_3d({0,0,0},{1,0,0},50,UINT32_MAX,hit));
+    CHECK(near(hit.distance,4.5f,.0005f));
+    CHECK(near(hit.point.x,4.5f,.0005f));
+    CHECK(near(hit.point.y,0.0f,.0005f));
+    CHECK(near(hit.normal.x,-1.0f,.0005f));
+    CHECK(hit.category==2);
+    CHECK(same(hit.entity,wall));
+    CHECK(hit.document_index<runtime.scene.stats().colliders);
+    // Distance is always world units, so a doubled direction is the same hit at the same distance.
+    CHECK(runtime.scene.raycast_3d({0,0,0},{2,0,0},50,UINT32_MAX,hit));
+    CHECK(near(hit.distance,4.5f,.0005f));
+    CHECK(near(hit.point.x,4.5f,.0005f));
+    // Out of reach, and pointing away from everything: no hit, and the caller's own hit is untouched.
+    hit={};
+    CHECK(!runtime.scene.raycast_3d({0,0,0},{1,0,0},4,UINT32_MAX,hit));
+    CHECK(hit.distance==0);
+    CHECK(!runtime.scene.raycast_3d({0,0,0},{-1,0,0},50,UINT32_MAX,hit));
+    // Categories filter before geometry: the floor is category 1, so a mask of only that category
+    // answers nothing along +x, and a mask of the wall's category 2 answers 4.5.
+    CHECK(!runtime.scene.raycast_3d({0,0,0},{1,0,0},50,0x2,hit));
+    CHECK(runtime.scene.raycast_3d({0,0,0},{1,0,0},50,0x4,hit));
+    CHECK(near(hit.distance,4.5f,.0005f));
+    // A ray running along the floor's own top face does not hit the floor: resting contact on the
+    // surface you are standing on is not a wall in front of you.
+    CHECK(!runtime.scene.raycast_3d({0,0,0},{1,0,0},50,0x2,hit));
+    // The shape is what gets hit, not a box around it: a 2-unit cube turned 45 degrees about Y
+    // reaches sqrt(2) from its centre, so along +x the first thing met is at 8 - 1.4142 = 6.5858
+    // and the surface there is a corner, 45 degrees off axis. An axis-aligned proxy would give the
+    // same distance with a face-on normal, which is what a character would feel as a flat wall.
+    CHECK(runtime.scene.raycast_3d({0,0,0},{1,0,0},50,0x10,hit));
+    CHECK(near(hit.distance,8.0f-1.4142136f,.0005f));
+    CHECK(same(hit.entity,turned));
+    CHECK(near(std::fabs(hit.normal.x),0.7071068f,.0005f));
+    CHECK(near(std::fabs(hit.normal.z),0.7071068f,.0005f));
+    // Off the corner, the same shot meets one of the turned faces: the ray at z=-0.5 crosses the
+    // z-plane of the box's own frame first, at 7.0858, and the normal is that face's, again
+    // 45 degrees off axis.
+    CHECK(runtime.scene.raycast_3d({0,0,-0.5f},{1,0,0},50,0x10,hit));
+    CHECK(near(hit.distance,7.0857864f,.0005f));
+    CHECK(near(std::fabs(hit.normal.x),0.7071068f,.0005f));
+    CHECK(near(std::fabs(hit.normal.z),0.7071068f,.0005f));
+    // A swept sphere stops one radius early and reports the collider's real surface, not the grown
+    // one: a radius-0.5 sphere heading for the face at 4.5 travels to x=4.0.
+    CHECK(runtime.scene.sphere_cast_3d({0,0,0},{1,0,0},50,0.5f,0x4,hit));
+    CHECK(near(hit.distance,4.0f,.0005f));
+    CHECK(near(hit.point.x,4.5f,.0005f));
+    // A capsule's flank is a cylinder test and its cap is a sphere test: at mid height a radius-0.5
+    // sphere reaches 22 - 0.5 - 0.5 = 21, while 1.2 up (past the straight half-height of 1) the end
+    // sphere owns the touch and the answer is the chord through it.
+    CHECK(runtime.scene.sphere_cast_3d({0,0,0},{1,0,0},50,0.5f,0x1,hit));
+    CHECK(near(hit.distance,21.0f,.0005f));
+    CHECK(runtime.scene.sphere_cast_3d({0,1.2f,0},{1,0,0},50,0,0x1,hit));
+    CHECK(near(hit.distance,22.0f-std::sqrt(0.25f-0.04f),.0005f));
+    // A hull is measured from its own vertices: the named tetrahedron's corners all sit at x=-1, so
+    // placed at x=18 its near face is at 17. A Convex collider is queried through its world-aligned
+    // bounds, the same way the solver treats it, which is why a Slice authors walls as boxes.
+    CHECK(runtime.scene.raycast_3d({0,0,0},{1,0,0},50,0x20,hit));
+    CHECK(near(hit.distance,17.0f,.0005f));
+    CHECK(same(hit.entity,runtime.world.find("hull")));
+    // A sphere query at one position is the "am I inside" question. The floor's top face is at y=0,
+    // so a radius-0.5 sphere centred at 0.35 is already 0.15 inside the grown boundary at 0.5: the
+    // answer is zero travel with the way out pointing up. Centred exactly on that boundary and
+    // heading into it, it is touching: also zero travel.
+    CHECK(runtime.scene.sphere_cast_3d({0,0.35f,0},{0,-1,0},0.1f,0.5f,0x2,hit));
+    CHECK(near(hit.distance,0.0f,.0005f));
+    CHECK(near(hit.normal.y,1.0f,.0005f));
+    CHECK(runtime.scene.sphere_cast_3d({0,0.5f,0},{0,-1,0},0.1f,0.5f,0x2,hit));
+    CHECK(near(hit.distance,0.0f,.0005f));
+    CHECK(near(hit.normal.y,1.0f,.0005f));
+    // Clear of the floor, the same 0.1 probe answers nothing.
+    CHECK(!runtime.scene.sphere_cast_3d({0,2,0},{0,-1,0},0.1f,0.5f,0x2,hit));
+    // The nearest collider wins, and a query can skip its own owner: a shot fired from the wall does
+    // not hit the wall, and the turned box at 6.5858 is the next thing along.
+    CHECK(runtime.scene.raycast_3d({0,0,0},{1,0,0},50,UINT32_MAX,hit));
+    CHECK(near(hit.distance,4.5f,.0005f));
+    CHECK(runtime.scene.raycast_3d({0,0,0},{1,0,0},50,UINT32_MAX,hit,wall));
+    CHECK(near(hit.distance,8.0f-1.4142136f,.0005f));
+    CHECK(same(hit.entity,turned));
+    // A mask of no categories hits nothing, and a run of queries allocates nothing.
+    const auto allocations=test_support::allocations;
+    CHECK(!runtime.scene.raycast_3d({0,0,0},{1,0,0},50,0,hit));
+    for(unsigned index=0;index<32;++index) CHECK(runtime.scene.raycast_3d({0,0,0},{1,0,0},50,UINT32_MAX,hit));
+    CHECK(test_support::allocations==allocations);
+  }
+  void category_and_pose_edits_change_query_answers_without_a_reload() {
+    Runtime runtime;
+    runtime.project.put("queries.scene", query_scene);
+    CHECK(runtime.scenes.load("queries.scene", runtime.error));
+    Frame frame;
+    const auto baseline = frame.capture(runtime.scene);
+    sdk::SceneQueryHit3D hit;
+    CHECK(runtime.scene.raycast_3d({0,0,0},{1,0,0},50,UINT32_MAX,hit));
+    CHECK(near(hit.distance,4.5f,.0005f));
+    // Re-categorying a collider only changes what a query answers, not a renderer resource or the
+    // solver's body, so it is live: no reload, and the drawn frame is byte-identical.
+    auto *wall=runtime.world.get<sdk::Collider3D>(runtime.world.find("wall"));
+    wall->category=8;
+    CHECK(!runtime.scene.raycast_3d({0,0,0},{1,0,0},50,0x4,hit));
+    CHECK(runtime.scene.raycast_3d({0,0,0},{1,0,0},50,0x100,hit));
+    CHECK(near(hit.distance,4.5f,.0005f));
+    CHECK(runtime.scene.raycast_3d({0,0,0},{1,0,0},50,0x10,hit));
+    CHECK(near(hit.distance,8.0f-1.4142136f,.0005f));
+    CHECK(frame.capture(runtime.scene)==baseline);
+    // Reshaping it is a reload: the solver body and the query volume were both built from the
+    // authored shape, so the existing 3D structure rule refuses the frame and the query alike.
+    wall->size_x=4;
+    sdk::Error3D error;
+    CHECK(!runtime.scene.render(frame.surface,error));
+    CHECK(error==sdk::Error3D::InvalidHandle);
+    runtime.time+=10;
+    runtime.scene.update(runtime.time);
+    // The solver body was built from the authored shape, so the step refuses and asks for the
+    // reload too, exactly as an authored collider edit does today.
+    CHECK(runtime.scene.stats().last_update_steps==0);
+    CHECK(runtime.scene.stats().refresh_required);
+    CHECK(!runtime.scene.raycast_3d({0,0,0},{1,0,0},50,0x100,hit));
+    CHECK(runtime.scenes.load("queries.scene",runtime.error));
+    // The reload restores the authored shape and category.
+    CHECK(runtime.scene.raycast_3d({0,0,0},{1,0,0},50,0x4,hit));
+    CHECK(near(hit.distance,4.5f,.0005f));
+    CHECK(!runtime.scene.raycast_3d({0,0,0},{1,0,0},50,0x100,hit));
+    // A moved collider moves the answer, through the same pose path a game uses for a moving wall,
+    // and a swept sphere stops a radius short of it.
+    auto *wall_pose=runtime.world.get<sdk::Transform3D>(runtime.world.find("wall"));
+    wall_pose->x=10;
+    CHECK(runtime.scene.raycast_3d({0,0,0},{1,0,0},50,0x4,hit));
+    CHECK(near(hit.distance,9.5f,.0005f));
+    CHECK(runtime.scene.sphere_cast_3d({0,0,0},{1,0,0},50,0.5f,0x4,hit));
+    CHECK(near(hit.distance,9.0f,.0005f));
+    CHECK(frame.capture(runtime.scene)==baseline);
+  }
+  void character_controller_walks_climbs_falls_and_jumps_through_the_level() {
+    const std::string level =
+      "scene 1 Controller\nentity hero\n Transform3D\n CharacterController3D radius=.35 height=1.6\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+      "entity floor\n Transform3D y=-.5\n Collider3D size_x=80 size_y=1 size_z=40\n"
+      "entity step\n Transform3D x=12 y=-.375\n Collider3D size_x=20 size_y=1.25 size_z=40\n"
+      "entity wall\n Transform3D x=30 y=1.5\n Collider3D size_x=1 size_y=3 size_z=40\n" + camera_light;
+    Runtime runtime;
+    runtime.project.put("level.scene",level);
+    CHECK(runtime.scenes.load("level.scene",runtime.error));
+    const auto hero=runtime.world.find("hero");
+    sdk::CharacterMove3D move;
+    move.velocity={4,0,0};
+    sdk::CharacterStep3D step;
+    // A 0.25 step is within step_height, so the capsule climbs it and keeps walking instead of
+    // stopping at its face, and ends up standing on the higher floor.
+    CHECK(runtime.scene.move_and_slide(hero,move,1.0f,step));
+    CHECK(step.stepped_up);
+    CHECK(near(step.position.x,4.0f,.001f));
+    CHECK(near(step.position.y,0.25f,.001f));
+    CHECK(step.grounded);
+    CHECK(near(step.ground_normal.y,1.0f,.001f));
+    // The entity's Transform3D holds where the character ended up, so the next render draws it there.
+    CHECK(runtime.hero().x==step.position.x);
+    CHECK(runtime.hero().y==step.position.y);
+    // A ledge taller than step_height is a wall: the capsule's surface touches x=29.5, so its base
+    // stops a radius short of it, and walking off the step settles it back on the floor.
+    move.velocity={40,0,0};
+    CHECK(runtime.scene.move_and_slide(hero,move,1.0f,step));
+    CHECK(!step.stepped_up);
+    CHECK(near(step.position.x,29.5f-0.35f,.001f));
+    CHECK(near(step.position.y,0.0f,.001f));
+    CHECK(step.grounded);
+    CHECK(step.blocked_by>0);
+    // The scene owns the fall: nothing is asked for, and the character drops from y=3 to the floor in
+    // two calls, then stands still instead of sinking a hair each step.
+    runtime.hero().x=0;
+    runtime.hero().y=3;
+    move.velocity={};
+    CHECK(runtime.scene.move_and_slide(hero,move,0.25f,step));
+    CHECK(near(step.position.y,1.875f,.001f));
+    CHECK(!step.grounded);
+    CHECK(runtime.scene.move_and_slide(hero,move,0.25f,step));
+    CHECK(near(step.position.y,0.0f,.001f));
+    CHECK(step.grounded);
+    const auto resting=runtime.hero().y;
+    for(unsigned index=0;index<5;++index) {
+      CHECK(runtime.scene.move_and_slide(hero,move,0.25f,step));
+      CHECK(step.grounded);
+      CHECK(runtime.hero().y==resting);
+    }
+    // A jump leaves the ground for the distance the step covers, and gravity brings it back.
+    move.jump_speed=6;
+    CHECK(runtime.scene.move_and_slide(hero,move,0.25f,step));
+    CHECK(!step.grounded);
+    CHECK(near(step.position.y,0.375f,.001f));
+    move.jump_speed=0;
+    CHECK(runtime.scene.move_and_slide(hero,move,0.25f,step));
+    CHECK(near(step.position.y,0.0f,.001f));
+    CHECK(step.grounded);
+    // apply_gravity=false hands the vertical speed to the game: with nothing asked for the character
+    // holds its height, which is what a hover, or a game with its own fall rules, needs.
+    move.apply_gravity=false;
+    move.velocity={0,6,0};
+    CHECK(runtime.scene.move_and_slide(hero,move,0.25f,step));
+    CHECK(near(step.position.y,1.5f,.001f));
+    move.velocity={};
+    CHECK(runtime.scene.move_and_slide(hero,move,0.25f,step));
+    CHECK(near(step.position.y,1.5f,.001f));
+    // A controller that does not describe a capsule is refused, as is an entity with none, an invalid
+    // handle, and one that has gone away.
+    auto *controller=runtime.world.get<sdk::CharacterController3D>(hero);
+    controller->height=0.7f;
+    CHECK(!runtime.scene.move_and_slide(hero,move,0.25f,step));
+    controller->height=1.6f;
+    CHECK(runtime.scene.move_and_slide(hero,move,0.25f,step));
+    CHECK(!runtime.scene.move_and_slide(runtime.world.find("floor"),move,0.25f,step));
+    CHECK(!runtime.scene.move_and_slide({},move,0.25f,step));
+    CHECK(runtime.world.destroy(hero));
+    CHECK(!runtime.scene.move_and_slide(hero,move,0.25f,step));
+  }
+  const std::string trigger_scene =
+    "scene 1 Triggers\nentity player\n Transform3D x=-3\n"
+    " Collider3D size_x=.6 size_y=1.6 size_z=.6 category=1\n"
+    " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+    "entity door\n Transform3D\n TriggerVolume3D half_x=1 half_y=1 half_z=1 collision_mask=6\n"
+    "entity hazard\n Transform3D\n TriggerVolume3D half_x=1 half_y=1 half_z=1 collision_mask=4\n"
+    "entity wall\n Transform3D x=14\n Collider3D size_x=1 size_y=3 size_z=3 category=8\n" + camera_light;
+  void trigger_volumes_report_each_change_once_and_cost_nothing_to_stay_in() {
+    Runtime runtime;
+    runtime.project.put("doors.scene",trigger_scene);
+    runtime.project.put("plain.scene",authored());
+    CHECK(runtime.scenes.load("doors.scene",runtime.error));
+    CHECK(runtime.scene.stats().triggers==2);
+    CHECK(runtime.scene.stats().colliders==2);
+    const auto same=entity_equal;
+    const auto player=runtime.world.find("player");
+    const auto door=runtime.world.find("door");
+    const auto hazard=runtime.world.find("hazard");
+    auto *player_pose=runtime.world.get<sdk::Transform3D>(player);
+    auto *door_pose=runtime.world.get<sdk::Transform3D>(door);
+    CHECK(player_pose);
+    CHECK(door_pose);
+    // Short of the volume: the player's collider spans -3.3..-2.7 and the door's spans -1..1.
+    runtime.step();
+    CHECK(runtime.scene.trigger_events().empty());
+    CHECK(runtime.scene.stats().trigger_events==0);
+    // Walking in reports one Enter, and only for the volumes whose mask names the category: the
+    // hazard reports category 2, and the player is category 1.
+    player_pose->x=-1;
+    runtime.step();
+    CHECK(runtime.scene.trigger_events().size()==1);
+    CHECK(same(runtime.scene.trigger_events()[0].trigger,door));
+    CHECK(same(runtime.scene.trigger_events()[0].other,player));
+    CHECK(runtime.scene.trigger_events()[0].entered);
+    // Staying in reports nothing and allocates nothing: the pass compares one word per collider.
+    const auto allocations=test_support::allocations;
+    runtime.step(4);
+    CHECK(runtime.scene.trigger_events().empty());
+    CHECK(runtime.scene.stats().trigger_events==0);
+    CHECK(test_support::allocations==allocations);
+    // Widening a mask is a live edit, and it drops that volume's baseline, so the overlap that has
+    // been there all along is reported as an Enter.
+    runtime.world.get<sdk::TriggerVolume3D>(hazard)->collision_mask=2;
+    runtime.step();
+    CHECK(runtime.scene.trigger_events().size()==1);
+    CHECK(same(runtime.scene.trigger_events()[0].trigger,hazard));
+    CHECK(runtime.scene.trigger_events()[0].entered);
+    // Walking out ends both, once each.
+    player_pose->x=6;
+    runtime.step();
+    CHECK(runtime.scene.trigger_events().size()==2);
+    for(const auto &event:runtime.scene.trigger_events()) {
+      CHECK(!event.entered);
+      CHECK(same(event.other,player));
+    }
+    runtime.step();
+    CHECK(runtime.scene.trigger_events().empty());
+    // Moving the volume ends the overlap too: an Exit follows the volume, not only the mover.
+    player_pose->x=0;
+    runtime.step();
+    CHECK(runtime.scene.trigger_events().size()==2);
+    door_pose->x=12;
+    runtime.step();
+    CHECK(runtime.scene.trigger_events().size()==1);
+    CHECK(same(runtime.scene.trigger_events()[0].trigger,door));
+    CHECK(!runtime.scene.trigger_events()[0].entered);
+    // A volume that stops watching reports nothing at all, and its return is a fresh Enter rather
+    // than a carry-over of whatever it had been reporting.
+    runtime.world.get<sdk::TriggerVolume3D>(hazard)->enabled=false;
+    runtime.step();
+    CHECK(runtime.scene.trigger_events().empty());
+    runtime.world.get<sdk::TriggerVolume3D>(hazard)->enabled=true;
+    runtime.step();
+    CHECK(runtime.scene.trigger_events().size()==1);
+    CHECK(same(runtime.scene.trigger_events()[0].trigger,hazard));
+    CHECK(runtime.scene.trigger_events()[0].entered);
+    // Re-categorising the entity inside is live, so it ends and restarts the overlaps without a
+    // reload: the entity that walks out of the mask gets the same Exit as the one that walks out of
+    // the volume.
+    // Only the hazard is watching here: the door was moved away earlier, so one Exit follows.
+    runtime.world.get<sdk::Collider3D>(player)->category=16;
+    runtime.step();
+    CHECK(runtime.scene.trigger_events().size()==1);
+    CHECK(same(runtime.scene.trigger_events()[0].trigger,hazard));
+    CHECK(!runtime.scene.trigger_events()[0].entered);
+    CHECK(same(runtime.scene.trigger_events()[0].other,player));
+    runtime.step();
+    CHECK(runtime.scene.trigger_events().empty());
+    runtime.world.get<sdk::Collider3D>(player)->category=1;
+    runtime.step();
+    CHECK(runtime.scene.trigger_events().size()==1);
+    CHECK(same(runtime.scene.trigger_events()[0].trigger,hazard));
+    CHECK(runtime.scene.trigger_events()[0].entered);
+    // Losing or destroying the entity is a restructure the scene refuses to step over - the collider
+    // it was tracking has to be released, which is a reload's job - so no event is invented for it.
+    // That is why an Exit can name a handle the game has to recheck with World::alive.
+    CHECK(runtime.world.destroy(player));
+    runtime.time+=10;
+    runtime.scene.update(runtime.time);
+    CHECK(runtime.scene.stats().last_update_steps==0);
+    CHECK(runtime.scene.stats().refresh_required);
+    CHECK(runtime.scene.trigger_events().empty());
+    // A scene with no TriggerVolume3D reports nothing at all. One 3D session is live per process, so
+    // this is a second scene loaded into the same runtime rather than a second runtime.
+    CHECK(runtime.scenes.load("plain.scene",runtime.error));
+    CHECK(runtime.scene.stats().triggers==0);
+    CHECK(runtime.scene.stats().colliders==0);
+    runtime.step(3);
+    CHECK(runtime.scene.trigger_events().empty());
+  }
+  void world_to_screen_and_pick_agree_on_where_an_entity_is() {
+    const std::string aimed =
+      "scene 1 Aim\nentity camera\n Transform3D y=1 z=4\n Camera3D far_plane=50\n"
+      "entity sun\n Transform3D\n Light3D intensity=1\n"
+      "entity target\n Transform3D\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n";
+    Runtime runtime;
+    runtime.project.put("aim.scene",aimed);
+    CHECK(runtime.scenes.load("aim.scene",runtime.error));
+    const auto width=sdk::Renderer3D::screen_width();
+    const auto height=sdk::Renderer3D::screen_height();
+    sdk::ProjectPoint3D point;
+    // The pairing every HUD pin needs: the scene's own camera with the screen it drew into, so a
+    // guard-band build still lands the marker on the thing it labels.
+    CHECK(runtime.scene.world_to_screen({0,0,0},point));
+    CHECK(near(point.depth,4.0f,.0005f));
+    CHECK(point.in_frame<=1.0f);
+    CHECK(point.screen_x==width/2);
+    CHECK(point.screen_x==int(point.x+.5f));
+    CHECK(point.screen_y>=0&&point.screen_y<height);
+    // Off to the side and above, the point slides out of frame without being mirrored; at the eye
+    // plane and behind it there is no screen position at all.
+    CHECK(runtime.scene.world_to_screen({8,1,0},point));
+    CHECK(point.in_frame>1.0f);
+    CHECK(runtime.scene.world_to_screen({0,6,0},point));
+    CHECK(point.in_frame>1.0f);
+    CHECK(!runtime.scene.world_to_screen({0,1,4},point));
+    CHECK(!runtime.scene.world_to_screen({0,1,8},point));
+    CHECK(!runtime.scene.world_to_screen({NAN,0,0},point));
+    // Projecting the entity and then picking the pixel the marker was drawn at lands on that entity:
+    // the round trip a lock-on reticle or a health bar depends on.
+    CHECK(runtime.scene.world_to_screen({0,0,0},point));
+    sdk::Camera3DValue camera;
+    camera.position={0,1,4};camera.target={0,1,3};camera.up={0,1,0};camera.far_plane=50;
+    sdk::ScenePick3D picked;
+    sdk::Error3D error;
+    CHECK(runtime.scene.pick(camera,float(point.screen_x),float(point.screen_y),width,height,picked,error));
+    CHECK(entity_equal(picked.entity,runtime.world.find("target")));
+    CHECK(picked.distance>0);
+    // A view with no prepared scene cannot answer, so a marker cannot drift on stale numbers.
+    Runtime empty;
+    CHECK(!empty.scene.world_to_screen({0,0,0},point));
+  }
+  const std::string sun_light =
+    "entity sun\n Transform3D\n Light3D intensity=1\n";
+  const std::string rig_scene =
+    "scene 1 View\nentity camera\n Transform3D z=-20\n Camera3D far_plane=50\n"
+    " CameraRig3D target=@hero smoothing=0 eye_height=1.4\n"
+    "entity hero\n Transform3D z=2\n"
+    " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+    "entity other\n Transform3D x=8 z=2\n"
+    " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json\n" + sun_light;
+  void camera_rig_aims_the_view_and_pulls_in_to_a_wall_without_any_game_code() {
+    Runtime runtime;
+    runtime.project.put("view.scene",rig_scene);
+    CHECK(runtime.scenes.load("view.scene",runtime.error));
+    const auto camera=runtime.world.find("camera");
+    const auto hero=runtime.world.find("hero");
+    auto *view=runtime.world.get<sdk::Transform3D>(camera);
+    // The authored camera pose is replaced the first step: the rig, not the level, owns where the view
+    // stands. smoothing=0 means it snaps, which is what a first-person view wants.
+    CHECK(near(view->z,-20.0f,0.0f));
+    runtime.step();
+    CHECK(near(view->x,0.0f,.0005f));
+    CHECK(near(view->y,1.4f,.0005f));
+    CHECK(near(view->z,2.0f,.0005f));
+    CHECK(near(view->rotation_w,1.0f,.0005f));
+    CHECK(near(view->rotation_x,0.0f,.0005f));
+    CHECK(near(view->rotation_y,0.0f,.0005f));
+    // The character is not the thing that moved: a step where nothing else happened left it alone.
+    CHECK(near(runtime.world.get<sdk::Transform3D>(hero)->z,2.0f,0.0f));
+    // Yaw and pitch are live every frame, which is the whole point: a game writes input into the rig
+    // rather than building a quaternion. The eye does not move in FirstPerson, only the aim.
+    auto *rig=runtime.world.get<sdk::CameraRig3D>(camera);
+    rig->yaw=90;
+    rig->pitch=30;
+    runtime.step();
+    CHECK(near(view->z,2.0f,.0005f));
+    CHECK(near(view->y,1.4f,.0005f));
+    // The quaternion is yaw 90 about Y then pitch 30 about the camera's own X, by hand: half-angles
+    // 45 and 15 give w=cos45*cos15=.683013, y=sin45*cos15=.683013, x=cos45*sin15=.183013 and
+    // z=-sin45*sin15=-.183013. A level-driven view and a rig must agree to the last digit, or a HUD
+    // marker computed from the camera lands off the thing it labels.
+    CHECK(near(view->rotation_x,.183013f,.0005f));
+    CHECK(near(view->rotation_y,.683013f,.0005f));
+    CHECK(near(view->rotation_z,-.183013f,.0005f));
+    CHECK(near(view->rotation_w,.683013f,.0005f));
+    // The view follows the character wherever it goes, including a character driven by Motion3D.
+    rig->yaw=0;rig->pitch=0;
+    runtime.hero().z=6;
+    runtime.step();
+    CHECK(near(view->z,6.0f,.0005f));
+    // A rig with smoothing eases rather than snapping: seeded on its first step, then closing part of
+    // the gap, so a hand-off or a jolt does not whip the view across the level.
+    rig->smoothing=12;
+    runtime.hero().z=10;
+    runtime.step();
+    CHECK(view->z>6.0f&&view->z<10.0f);
+    const auto eased=view->z;
+    // 12/s over a 10 ms step closes 11.3% of the gap, so it takes the better part of a second to
+    // settle. The approach is monotonic, which is what a follow camera must be.
+    CHECK(view->z<7.0f);
+    for(unsigned index=0;index<60;++index) runtime.step();
+    CHECK(near(view->z,10.0f,.01f));
+    CHECK(view->z>eased);
+    // Handing the view to another character is a live edit, and it re-seeds rather than swinging the
+    // eye the length of the level.
+    rig->target=runtime.world.find("other");
+    runtime.step();
+    CHECK(near(view->x,8.0f,.0005f));
+    CHECK(near(view->z,2.0f,.0005f));
+    // Turning the orbit off leaves the camera exactly where the author put it, which is how a level
+    // holds a fixed shot without deleting the component.
+    rig->enabled=false;
+    rig->smoothing=0;
+    const auto parked=*view;
+    runtime.hero().z=-4;
+    runtime.step();
+    runtime.step();
+    CHECK(view->x==parked.x&&view->y==parked.y&&view->z==parked.z);
+    // A crossed pitch window cannot be aimed at, so the poll refuses it and no step runs: the view
+    // stays where it was rather than being driven by numbers that have no meaning.
+    const auto held=*view;
+    rig->min_pitch=40;
+    rig->max_pitch=-40;
+    runtime.time+=10;
+    runtime.scene.update(runtime.time);
+    CHECK(runtime.scene.stats().last_update_steps==0);
+    CHECK(view->x==held.x&&view->y==held.y&&view->z==held.z);
+  }
+  void third_person_camera_rig_pulls_in_to_a_wall_and_refuses_bad_authoring() {
+    const std::string orbit =
+      "scene 1 Orbit\nentity camera\n Transform3D\n Camera3D far_plane=50\n"
+      " CameraRig3D target=@hero smoothing=0 eye_height=1.4 mode=1 orbit_distance=3.5\n"
+      "entity hero\n Transform3D z=2\n Collider3D size_x=.6 size_y=1.6 size_z=.6\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+      "entity wall\n Transform3D z=8\n Collider3D size_x=6 size_y=3 size_z=1\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json\n" + sun_light;
+    Runtime third;
+    third.project.put("orbit.scene",orbit);
+    CHECK(third.scenes.load("orbit.scene",third.error));
+    auto *orbit_view=third.world.get<sdk::Transform3D>(third.world.find("camera"));
+    third.step();
+    // Nothing in the way: the eye sits orbit_distance behind, along +Z for a view looking down -Z.
+    CHECK(near(orbit_view->z,5.5f,.0005f));
+    CHECK(near(orbit_view->y,1.4f,.0005f));
+    CHECK(near(orbit_view->rotation_w,1.0f,.0005f));
+    // Move the wall into the orbit: its near face lands at z=2.5, so the grown face at z=2.3 is met
+    // 0.3 from the focus and the eye is held there, .2 clear of the surface.
+    auto *wall_pose=third.world.get<sdk::Transform3D>(third.world.find("wall"));
+    wall_pose->z=3.0f;
+    third.step();
+    CHECK(near(orbit_view->z,2.3f,.0005f));
+    // The character it follows is not a wall to its own camera, and neither is the camera's entity.
+    wall_pose->z=-8;
+    third.step();
+    CHECK(near(orbit_view->z,5.5f,.0005f));
+    // A rig with no Camera3D on the entity has no view to hold, and a target with no Transform3D has
+    // no place to stand, so both are refused at load rather than ignored.
+    const std::string no_view =
+      "scene 1 Bad\nentity prop\n Transform3D\n CameraRig3D target=@hero\n"
+      "entity hero\n Transform3D\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n" + sun_light;
+    third.project.put("bad.scene",no_view);
+    CHECK(!third.scenes.load("bad.scene",third.error));
+    CHECK(std::strstr(third.error.message,"CameraRig3D requires a Camera3D")!=nullptr);
+    const std::string bad_target =
+      "scene 1 Bad\nentity camera\n Transform3D\n Camera3D\n CameraRig3D target=@prop\n"
+      "entity prop\n" + sun_light;
+    third.project.put("bad2.scene",bad_target);
+    CHECK(!third.scenes.load("bad2.scene",third.error));
+    CHECK(std::strstr(third.error.message,"CameraRig3D target needs a Transform3D entity")!=nullptr);
+    // A refused load leaves the level that was drawing unchanged, so a bad authoring pass cannot blank
+    // the screen.
+    CHECK(third.scenes.load("orbit.scene",third.error));
+    third.step();
+    CHECK(near(third.world.get<sdk::Transform3D>(third.world.find("camera"))->z,5.5f,.0005f));
+  }
+  void spatial_query_inputs_are_refused_before_they_can_guess() {
+    Runtime runtime;
+    runtime.project.put("queries.scene",query_scene);
+    CHECK(runtime.scenes.load("queries.scene",runtime.error));
+    sdk::SceneQueryHit3D hit;
+    hit.distance=7;
+    CHECK(!runtime.scene.sphere_cast_3d({0,0,0},{1,0,0},-1,0,UINT32_MAX,hit));
+    CHECK(!runtime.scene.sphere_cast_3d({0,0,0},{1,0,0},50,-1,UINT32_MAX,hit));
+    CHECK(!runtime.scene.sphere_cast_3d({NAN,0,0},{1,0,0},50,0,UINT32_MAX,hit));
+    CHECK(near(hit.distance,7.0f,0.0f));
+    CHECK(runtime.scene.stats().colliders==6);
+  }
   // A skinned quad 2 m wide standing at z=0, whose left half is weighted to bone 1 and right half
   // to bone 2. The normals point at the camera at z=5, and both halves stay lit in every pose the
   // tests below key, so a lit-pixel count is a real read of what was drawn rather than a guess.
@@ -2419,4 +2969,12 @@ int main() {
   animator3d_validator_bounds_the_component();
   lod3d_levels_share_the_scene_draw_budget();
   lod3d_rejects_authored_values_it_cannot_swap_between();
+  spatial_queries_answer_from_shapes_and_filter_by_category();
+  category_and_pose_edits_change_query_answers_without_a_reload();
+  character_controller_walks_climbs_falls_and_jumps_through_the_level();
+  trigger_volumes_report_each_change_once_and_cost_nothing_to_stay_in();
+  world_to_screen_and_pick_agree_on_where_an_entity_is();
+  camera_rig_aims_the_view_and_pulls_in_to_a_wall_without_any_game_code();
+  third_person_camera_rig_pulls_in_to_a_wall_and_refuses_bad_authoring();
+  spatial_query_inputs_are_refused_before_they_can_guess();
 }

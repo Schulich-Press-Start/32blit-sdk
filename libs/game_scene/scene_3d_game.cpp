@@ -12,6 +12,8 @@ namespace sdk {
       rigid_bodies_(game.world, game.world.capacity()), colliders_(game.world, game.world.capacity()),
       velocities_(game.world, game.world.capacity()), joints_(game.world, game.world.capacity()),
       ropes_(game.world, game.world.capacity()), buoyancy_zones_(game.world, game.world.capacity()),
+      controllers_(game.world, game.world.capacity()), triggers_(game.world, game.world.capacity()),
+      camera_rigs_(game.world, game.world.capacity()),
       scene_(std::move(session)) {
     game_.set_load_hooks({this, prepare, finish, preload, retain, prepare_restore, true, update_hook, pause_hook});
     scene_.set_render_transform_sampler({&game_, render_time, sample_transform, interpolation_enabled});

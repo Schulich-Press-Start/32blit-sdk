@@ -36,6 +36,7 @@ AXES = (
     "sync", "rooms", "portals", "walls", "visibility", "room_far_plane",
     "face_centroid_guard", "vertices", "faces", "bones", "blend", "render",
     "bounds_from_measured_box",
+    "colliders", "triggers", "movers", "bounds_reject",
 )
 
 REQUIRED_TOP_LEVEL = ("record_format", "experiment", "question", "scope", "device")

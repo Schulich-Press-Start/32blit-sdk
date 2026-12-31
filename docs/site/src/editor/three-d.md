@@ -171,6 +171,11 @@ Add physics with **Add Component** in the inspector. These components use the st
 | `Joint3D` | Joins bodies `a` and `b` with a **Distance** or **Point** constraint. |
 | `Rope3D` | A rope between two points, with segments, fixed ends and floor settings. |
 | `BuoyancyZone3D` | A box of water that makes bodies float. |
+| `CharacterController3D` | The shape and rules of a walking character: `radius`, `height`, `step_height`, `max_slope_deg`, `gravity`, `collision_mask`, `snap_to_ground`. It needs no `RigidBody3D`; the game moves it with one SDK call. |
+| `TriggerVolume3D` | A box that reports what enters and leaves it: `half_x`/`half_y`/`half_z` and `collision_mask`. No physics response. |
+| `CameraRig3D` | Holds the scene's camera on a character: `mode` (**First Person** or **Third Person Orbit**), `target`, `yaw`/`pitch`, pitch limits, `eye_height`, `orbit_distance`, `smoothing`, `collide_walls`. |
+
+The `category` and `mask` fields of `Collider3D`, and the `collision_mask` of `CharacterController3D` and `TriggerVolume3D`, use the same named-category picker and checkbox list as `BoxCollider2D`: see [Collision categories](entities.md#collision-categories). These queries and the solver share one category vocabulary across 2D and 3D. `CameraRig3D` `target` uses the entity picker and lists the entities in the scene.
 
 The editor view shows the starting state and does not run the simulation. Use **Preview saved scene** or **Build & Run** to watch bodies fall and collide; see [Play, preview and build](play-and-build.md). The `examples/three-d-physics-workshop` project shows every component.
 
