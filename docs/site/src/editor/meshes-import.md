@@ -26,10 +26,23 @@ What is imported:
 - Diffuse (base) colours, which become materials.
 - Opaque PNG and JPEG diffuse textures, copied into the project.
 - Vertex colours (see [Vertex colours](#vertex-colours)).
+- glTF / GLB skeletons and animations: a single-skin glTF/GLB writes a `skin` stream into `.mesh.json` (two heaviest influences per vertex, normalized to 255), a sibling `s0.skel.json` (up to 32 parent-first bones) and, when the file has animation channels on those bones, `a0.anim3d.json` (up to 16 clips, 32 tracks per clip, 256 keyframes per track). Attach them to an entity with `Animator3D`.
 
-What is skipped, each with a message: skins (the mesh imports as static geometry), morph targets (the base shape is used), animations (the rest pose is used), point and line primitives, and zero-area triangles. Transparency, texture transforms and non-diffuse material settings (normal, emissive, metallic, roughness and specular maps) are ignored, and textures that are not PNG or JPEG import untextured. Only the first UV set and the first colour set are read, and the alpha of vertex colours is dropped. A mesh can have at most 64 submeshes; merge materials in the source model if it has more.
+What is skipped, each with a message: FBX skins and animations (imported as static geometry in rest pose), glTF skins with more than 32 joints or non-TRS (sheared/mirrored) joint chains (imported as static geometry), morph targets (the base shape is used), point and line primitives, and zero-area triangles. Transparency, texture transforms and non-diffuse material settings (normal, emissive, metallic, roughness and specular maps) are ignored, and textures that are not PNG or JPEG import untextured. Only the first UV set and the first colour set are read, and the alpha of vertex colours is dropped. A mesh can have at most 64 submeshes; merge materials in the source model if it has more.
 
-Limits of the result: 3 to 65535 vertices and at most 196605 indices (65535 triangles) per mesh. Split larger models into several meshes in the modelling tool.
+Limits of the result: 3 to 65535 vertices and at most 196605 indices (65535 triangles) per mesh. Split larger models into several meshes in the modelling tool. A rig adds its own limits: 32 bones, 16 clips, 32 tracks per clip and 256 keyframes per track; the importer refuses or trims instead of writing rig files the game would reject.
+
+## Skinned models
+
+A glTF/GLB file with one skin imports the rig beside the mesh: each vertex keeps its two heaviest bone influences (weights renormalised to 255), bones are renumbered parent-first, and joint animation is baked into per-bone tracks, so [[sdk::Animator3D]] can play the file's clips with no extra work. The importer writes three files: the `.mesh.json` gains a `skin` stream, and `s0.skel.json` plus `a0.anim3d.json` sit beside it. **Reimport Model** refreshes all three.
+
+- A skinned mesh node's own transform is ignored, matching glTF; the joints place the geometry.
+- Geometry inside a skinned model that is not weighted (a prop glued to a bone, or a primitive without `JOINTS_0`) is pinned to the rig's `static` bone and stays put while the rig moves.
+- glTF's four influences per vertex become two: the two heaviest are kept and renormalised, the other two are dropped.
+- Scale and axes apply to bones, bind matrices and animation the same way they apply to vertices, so a rigged model imports correctly whatever axes you choose.
+- A model with two or more different skins is refused: export one skinned mesh per file.
+- STEP keyframes ease instead of popping, CUBICSPLINE keys keep only their values, and channels that animate morphs or non-skeleton nodes are skipped, each with a message.
+- A clip named longer than 63 bytes is shortened at import, because that is the space an `Animator3D` has for a clip name.
 
 ## Scale and axes
 
@@ -37,11 +50,11 @@ Scenes use metres, with Y up and a right-handed coordinate system.
 
 | Format | How it is converted |
 | --- | --- |
-| glTF / GLB | glTF already uses metres, Y up and right-handed axes, so positions are kept. Node transforms are applied. |
+| glTF / GLB | glTF already uses metres, Y up and right-handed axes, so positions are kept. Node transforms are applied, except on a skinned mesh: its own node transform is ignored (as glTF requires) and the joints pose it instead. |
 | FBX | Converted from the file's own axes and units to Y up and metres, so a Z-up model in centimetres arrives upright and the right size. Node transforms are applied. |
 | OBJ | Imported as written. OBJ has no unit or axis information, so export with Y up and one unit per metre, or set the scale and axes below. Otherwise a model from a Z-up tool arrives lying on its back. |
 
-The import dialog's **Scale**, **Source up axis** and **Source forward axis** then place the model, after the conversion above and with every format:
+The import dialog's **Scale**, **Source up axis** and **Source forward axis** then place the model, after the conversion above and with every format. For a rigged glTF they apply to bones, bind matrices and animation too, so the skin keeps fitting the mesh:
 
 | Option | Default | Effect |
 | --- | --- | --- |

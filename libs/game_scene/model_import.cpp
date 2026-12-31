@@ -20,6 +20,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 #include <cstdio>
 #include <utility>
 
@@ -76,6 +77,82 @@ namespace sdk::model_import {
     auto extension=path.extension().u8string();
     std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return char(std::tolower(c));});
     return extension;
+  }
+  Placement placement(const ModelImportTransform &transform,const fs::path &file) {
+    if(!std::isfinite(transform.scale) || transform.scale<=0 || transform.scale>1e6)
+      fail(file,0,"Import scale must be finite, greater than zero and at most 1000000.");
+    if(size_t(transform.up)>=axis_names.size() || size_t(transform.forward)>=axis_names.size() ||
+       size_t(transform.up)/2==size_t(transform.forward)/2)
+      fail(file,0,"Import up and forward must be two different source axes (X, Y or Z).");
+    const auto up=axis_vector(transform.up),forward=axis_vector(transform.forward);
+    // Right-handed: +X is up x forward.
+    const std::array<int,3> right{{up[1]*forward[2]-up[2]*forward[1],up[2]*forward[0]-up[0]*forward[2],up[0]*forward[1]-up[1]*forward[0]}};
+    const std::array<std::array<int,3>,3> rows{{right,up,forward}};
+    Placement result;
+    result.scale=transform.scale;
+    for(size_t row=0;row<3;++row)
+      for(int column=0;column<3;++column)
+        if(rows[row][size_t(column)]) { result.index[row]=column; result.sign[row]=rows[row][size_t(column)]; }
+    return result;
+  }
+  bool matrix_inverse(const Matrix3x4 &m,Matrix3x4 &out) {
+    for(const double value : m) if(!std::isfinite(value)) return false;
+    const double c00=m[5]*m[10]-m[6]*m[9],c01=m[6]*m[8]-m[4]*m[10],c02=m[4]*m[9]-m[5]*m[8];
+    const double det=m[0]*c00+m[1]*c01+m[2]*c02;
+    if(!std::isfinite(det) || !(std::fabs(det)>1e-12)) return false;
+    const double inv=1.0/det;
+    out[0]=c00*inv;
+    out[1]=(m[2]*m[9]-m[1]*m[10])*inv;
+    out[2]=(m[1]*m[6]-m[2]*m[5])*inv;
+    out[4]=c01*inv;
+    out[5]=(m[0]*m[10]-m[2]*m[8])*inv;
+    out[6]=(m[2]*m[4]-m[0]*m[6])*inv;
+    out[8]=c02*inv;
+    out[9]=(m[1]*m[8]-m[0]*m[9])*inv;
+    out[10]=(m[0]*m[5]-m[1]*m[4])*inv;
+    out[3]=-(out[0]*m[3]+out[1]*m[7]+out[2]*m[11]);
+    out[7]=-(out[4]*m[3]+out[5]*m[7]+out[6]*m[11]);
+    out[11]=-(out[8]*m[3]+out[9]*m[7]+out[10]*m[11]);
+    for(const double value : out) if(!std::isfinite(value)) return false;
+    return true;
+  }
+  // Mirrors affine3d_to_trs() in libs/three_d/affine_3d.hpp so every decomposed bone pose
+  // passes ProjectAssets::check_skeleton3d()/check_animation3d() without loss.
+  bool matrix_pose(const Matrix3x4 &m,std::array<double,10> &pose) {
+    for(const double value : m) if(!std::isfinite(value)) return false;
+    if(std::fabs(m[3])>1e6 || std::fabs(m[7])>1e6 || std::fabs(m[11])>1e6) return false;
+    const double sx=std::sqrt(m[0]*m[0]+m[4]*m[4]+m[8]*m[8]);
+    const double sy=std::sqrt(m[1]*m[1]+m[5]*m[5]+m[9]*m[9]);
+    const double sz=std::sqrt(m[2]*m[2]+m[6]*m[6]+m[10]*m[10]);
+    if(!(sx>1e-7) || !(sy>1e-7) || !(sz>1e-7)) return false;
+    const double r00=m[0]/sx,r01=m[1]/sy,r02=m[2]/sz;
+    const double r10=m[4]/sx,r11=m[5]/sy,r12=m[6]/sz;
+    const double r20=m[8]/sx,r21=m[9]/sy,r22=m[10]/sz;
+    // Reject shear and reflection: columns must be mutually orthogonal and right-handed.
+    const double d01=r00*r01+r10*r11+r20*r21;
+    const double d02=r00*r02+r10*r12+r20*r22;
+    const double d12=r01*r02+r11*r12+r21*r22;
+    const double det=r00*(r11*r22-r12*r21)-r01*(r10*r22-r12*r20)+r02*(r10*r21-r11*r20);
+    if(std::fabs(d01)>1e-3 || std::fabs(d02)>1e-3 || std::fabs(d12)>1e-3 || det<0.999) return false;
+    double qx=0,qy=0,qz=0,qw=1;
+    const double trace=r00+r11+r22;
+    if(trace>0) {
+      const double s=std::sqrt(trace+1.0)*2.0;
+      qw=0.25*s; qx=(r21-r12)/s; qy=(r02-r20)/s; qz=(r10-r01)/s;
+    } else if(r00>r11 && r00>r22) {
+      const double s=std::sqrt(1.0+r00-r11-r22)*2.0;
+      qw=(r21-r12)/s; qx=0.25*s; qy=(r01+r10)/s; qz=(r02+r20)/s;
+    } else if(r11>r22) {
+      const double s=std::sqrt(1.0+r11-r00-r22)*2.0;
+      qw=(r02-r20)/s; qx=(r01+r10)/s; qy=0.25*s; qz=(r12+r21)/s;
+    } else {
+      const double s=std::sqrt(1.0+r22-r00-r11)*2.0;
+      qw=(r10-r01)/s; qx=(r02+r20)/s; qy=(r12+r21)/s; qz=0.25*s;
+    }
+    const double norm=std::sqrt(qx*qx+qy*qy+qz*qz+qw*qw);
+    if(!std::isfinite(norm) || !(norm>0)) return false;
+    pose={m[3],m[7],m[11],qx/norm,qy/norm,qz/norm,qw/norm,sx,sy,sz};
+    return true;
   }
   namespace {
     std::string read_file(const fs::path &file) {
@@ -739,41 +816,6 @@ namespace sdk {
       return bytes;
     }
 
-    // ModelImportTransform as a signed axis permutation: output axis i reads source component
-    // index[i] times sign[i]. No sums, so the default keeps every value, including -0, exactly.
-    struct Placement {
-      std::array<int,3> index{{0,1,2}};
-      std::array<double,3> sign{{1,1,1}};
-      double scale=1;
-    };
-    constexpr std::array<const char *,6> axis_names{{"+x","-x","+y","-y","+z","-z"}};
-    std::array<int,3> axis_vector(ModelImportAxis axis) {
-      std::array<int,3> result{};
-      result[size_t(axis)/2]=size_t(axis)%2?-1:1;
-      return result;
-    }
-    Placement placement(const ModelImportTransform &transform,const fs::path &file) {
-      if(!std::isfinite(transform.scale) || transform.scale<=0 || transform.scale>1e6)
-        fail(file,0,"Import scale must be finite, greater than zero and at most 1000000.");
-      if(size_t(transform.up)>=axis_names.size() || size_t(transform.forward)>=axis_names.size() ||
-         size_t(transform.up)/2==size_t(transform.forward)/2)
-        fail(file,0,"Import up and forward must be two different source axes (X, Y or Z).");
-      const auto up=axis_vector(transform.up),forward=axis_vector(transform.forward);
-      // Right-handed: +X is up x forward.
-      const std::array<int,3> right{{up[1]*forward[2]-up[2]*forward[1],up[2]*forward[0]-up[0]*forward[2],up[0]*forward[1]-up[1]*forward[0]}};
-      const std::array<std::array<int,3>,3> rows{{right,up,forward}};
-      Placement result;
-      result.scale=transform.scale;
-      for(size_t row=0;row<3;++row)
-        for(int column=0;column<3;++column)
-          if(rows[row][size_t(column)]) { result.index[row]=column; result.sign[row]=rows[row][size_t(column)]; }
-      return result;
-    }
-    double component(const Vec &v,int index) { return index==0?v.x:index==1?v.y:v.z; }
-    Vec place(const Vec &v,const Placement &placement,double scale) {
-      return {placement.sign[0]*component(v,placement.index[0])*scale,placement.sign[1]*component(v,placement.index[1])*scale,
-              placement.sign[2]*component(v,placement.index[2])*scale};
-    }
     ModelImportAxis axis_named(const Json &value,const fs::path &file) {
       for(size_t index=0;index<axis_names.size();++index)
         if(value.is_string() && value.get_ref<const std::string &>()==axis_names[index]) return ModelImportAxis(index);
@@ -823,20 +865,20 @@ namespace sdk {
       const Vec normal=cross(p[1]-p[0],p[2]-p[0]);
       return normal.x==0 && normal.y==0 && normal.z==0;
     }
-    SourceMesh read_source(SourceFiles &files) {
+    SourceMesh read_source(SourceFiles &files,const ModelImportTransform &transform) {
       const auto extension=lower_extension(files.model());
       if(extension==".obj") return read_obj(files);
       if(extension==".fbx") return read_fbx(files);
-      return read_gltf(files);
+      return read_gltf(files,transform);
     }
 
     // The one native writer: every reader's SourceMesh becomes the mesh, its
-    // materials and copied textures here.
+    // materials, copied textures and any skeleton/animation sidecars here.
     Built build(const fs::path &input,const fs::path &root,const std::string &mesh,const std::string &asset_dir,const std::string &source_dir,
                 const ModelImportTransform &transform) {
       const auto placed=placement(transform,input);
       SourceFiles files(input);
-      auto source=read_source(files);
+      auto source=read_source(files,transform);
       const auto &model=files.model();
       Built result;
       result.origins.emplace(mesh,ModelImportDiagnostic{model,0,{}});
@@ -903,8 +945,10 @@ namespace sdk {
         return outputs.back();
       };
 
-      Json vertices=Json::array(),colors=Json::array();
-      std::map<std::pair<std::array<float,8>,Rgb>,uint32_t> unique;
+      const bool has_skin=!source.skin.empty();
+      Json vertices=Json::array(),colors=Json::array(),skin=Json::array();
+      using VertexKey=std::tuple<std::array<float,8>,Rgb,std::array<uint8_t,4>>;
+      std::map<VertexKey,uint32_t> unique;
       size_t skipped=0,total_indices=0;
       for(const auto &triangle : source.triangles) {
         std::array<Vec,3> positions;
@@ -931,12 +975,15 @@ namespace sdk {
           const std::array<float,8> row{{float(positions[corner].x),float(positions[corner].y),float(positions[corner].z),
                                          float(normal.x),float(normal.y),float(normal.z),float(uv.x),float(uv.y)}};
           const Rgb color=mode==ColorMode::PerVertex?source.colors[index]:white;
-          auto found=unique.find({row,color});
+          const std::array<uint8_t,4> weights=has_skin?source.skin[index]:std::array<uint8_t,4>{};
+          const VertexKey key{row,color,weights};
+          auto found=unique.find(key);
           if(found==unique.end()) {
             if(vertices.size()==65535) fail(model,triangle.line,"Mesh exceeds 65535 vertices after UV/normal/colour seams; split the source mesh.");
-            found=unique.emplace(std::make_pair(row,color),uint32_t(vertices.size())).first;
+            found=unique.emplace(key,uint32_t(vertices.size())).first;
             vertices.push_back(row);
             if(mode==ColorMode::PerVertex) colors.push_back(color);
+            if(has_skin) skin.push_back(weights);
           }
           output.indices.push_back(found->second);
         }
@@ -951,7 +998,45 @@ namespace sdk {
       }
       Json descriptor={{"version",1},{"vertices",std::move(vertices)},{"primitives",std::move(primitives)}};
       if(mode==ColorMode::PerVertex) descriptor["colors"]=std::move(colors);
+      if(has_skin) descriptor["skin"]=std::move(skin);
       result.generated.emplace(mesh,std::make_shared<const std::string>(descriptor.dump()+"\n"));
+      if(!source.bones.empty()) {
+        Json bones=Json::array();
+        for(const auto &bone : source.bones) {
+          std::array<float,10> rest{};
+          for(size_t i=0;i<10;++i) rest[i]=float(bone.rest[i]);
+          std::array<float,12> bind{};
+          for(size_t i=0;i<12;++i) bind[i]=float(bone.bind[i]);
+          Json row={{"name",bone.name},{"rest",rest},{"inverse_bind",bind}};
+          if(bone.parent>=0) row["parent"]=bone.parent;
+          bones.push_back(std::move(row));
+        }
+        const std::string path=asset_dir+"/s0.skel.json";
+        Json skel={{"version",1},{"bones",std::move(bones)}};
+        result.origins.emplace(path,ModelImportDiagnostic{model,0,{}});
+        result.generated.emplace(path,std::make_shared<const std::string>(skel.dump()+"\n"));
+      }
+      if(!source.clips.empty()) {
+        Json clips=Json::array();
+        for(const auto &clip : source.clips) {
+          Json tracks=Json::array();
+          for(const auto &track : clip.tracks) {
+            Json keys=Json::array();
+            for(const auto &key : track.keys) {
+              std::array<float,11> row{};
+              row[0]=float(key.time);
+              for(size_t i=0;i<10;++i) row[i+1]=float(key.pose[i]);
+              keys.push_back(row);
+            }
+            tracks.push_back({{"bone",track.bone},{"keys",std::move(keys)}});
+          }
+          clips.push_back({{"name",clip.name},{"tracks",std::move(tracks)}});
+        }
+        const std::string path=asset_dir+"/a0.anim3d.json";
+        Json anim={{"version",1},{"clips",std::move(clips)}};
+        result.origins.emplace(path,ModelImportDiagnostic{model,0,{}});
+        result.generated.emplace(path,std::make_shared<const std::string>(anim.dump()+"\n"));
+      }
       for(const auto &[file,bytes] : files.files()) {
         const auto relative=file.lexically_relative(files.root()).generic_u8string();
         const auto snapshot=source_dir+"/"+relative;
@@ -1100,6 +1185,8 @@ namespace sdk {
           if(name.size()<3 || digits.empty() || digits.find_first_not_of("0123456789")!=digits.npos ||
              (digits.size()>1 && digits.front()=='0') ||
              !((name.front()=='m' && name.substr(suffix)==".material.json") ||
+               (name.front()=='s' && name.substr(suffix)==".skel.json") ||
+               (name.front()=='a' && name.substr(suffix)==".anim3d.json") ||
                (name.front()=='t' && (name.substr(suffix)==".png" || name.substr(suffix)==".jpg" || name.substr(suffix)==".jpeg"))))
             fail(file,0,"Provenance claims a non-canonical importer-generated filename; import to a new output path.");
         }
@@ -1272,6 +1359,8 @@ namespace sdk {
           for(const auto &[path,bytes] : built.generated) {
             (void)bytes;
             if(ends_with(path,".material.json")) validated_materials.push_back(validation.material3d(path));
+            else if(ends_with(path,".skel.json")) validation.skeleton3d(path);
+            else if(ends_with(path,".anim3d.json")) validation.animation3d(path);
           }
           validation.mesh3d(mesh);
         } catch(const ProjectAssetError &error) {

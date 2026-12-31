@@ -87,8 +87,43 @@ namespace sdk::model_import {
     // Source line for diagnostics, or zero.
     size_t line = 0;
   };
+  /// @brief One skeleton bone, as the reader found it, already in the SDK's rig format.
+  /// A bone's `rest` is the ten-entry pose the native skeleton stores, relative to its parent bone,
+  /// and `bind` is the row-major 3x4 inverse bind matrix that pairs with it. Readers convert the
+  /// source's own convention (glTF joint hierarchies and bind matrices) into these two fields.
+  struct SourceBone {
+    // Reader-side bone name, used for the .skel.json entry and diagnostics.
+    std::string name;
+    // The bone this one hangs from, always an earlier slot; -1 for a root bone.
+    int parent = -1;
+    // [x,y,z,rx,ry,rz,rw,sx,sy,sz] relative to the parent bone.
+    std::array<double,10> rest{};
+    // Row-major 3x4, matching Affine3D; skeleton space into this bone's bound space.
+    std::array<double,12> bind{};
+  };
+  /// @brief One keyframe of a bone track, as a pose relative to the same bone's parent.
+  struct SourceKey {
+    // Seconds from the start of the clip.
+    double time = 0;
+    // [x,y,z,rx,ry,rz,rw,sx,sy,sz], the same ten entries as a bone's rest pose.
+    std::array<double,10> pose{};
+  };
+  /// @brief One bone's keyframes inside one clip.
+  struct SourceTrack {
+    // The bone slot this track poses.
+    int bone = -1;
+    // Keyframes in increasing time order.
+    std::vector<SourceKey> keys;
+  };
+  /// @brief One named animation, its channels already folded onto skeleton bones.
+  struct SourceClip {
+    // Clip name an Animator3D can select.
+    std::string name;
+    // One track per animated bone.
+    std::vector<SourceTrack> tracks;
+  };
   /// @brief Format-neutral static mesh every reader produces for the native writer.
-  /// positions, normals and uvs are parallel; colors is empty or parallel too.
+  /// positions, normals and uvs are parallel; colors and skin are empty or parallel too.
   struct SourceMesh {
     std::vector<Vec> positions;
     // A zero normal asks the writer for the flat triangle normal.
@@ -96,6 +131,13 @@ namespace sdk::model_import {
     // x/y in the native top-left texture origin; z unused.
     std::vector<Vec> uvs;
     std::vector<Rgb> colors;
+    // [bone_a,weight_a,bone_b,weight_b] in 256ths, heaviest first, weights summing to 255. A bone
+    // index of 255 means "this vertex is rigid", resolved to the identity bone by the writer.
+    std::vector<std::array<uint8_t,4>> skin;
+    // Empty unless the source carries a skeleton the runtime can drive.
+    std::vector<SourceBone> bones;
+    // Clips that skeleton can play; empty with no animation.
+    std::vector<SourceClip> clips;
     std::vector<SourceTriangle> triangles;
     std::vector<SourceSlot> slots;
     // All written, in order, even when unused.
@@ -135,10 +177,74 @@ namespace sdk::model_import {
   /// @brief Lower-case extension of a path, including the dot.
   std::string lower_extension(const fs::path &path);
 
+  // ModelImportTransform as a signed axis permutation: output axis i reads source component
+  // index[i] times sign[i]. No sums, so the default keeps every value, including -0, exactly.
+  // Readers and the writer share it, so a skinned model's bones, bind matrices and animation
+  // translations land in exactly the space its baked vertex positions do.
+  struct Placement {
+    // Output axis i reads source component index[i].
+    std::array<int,3> index{{0,1,2}};
+    // ...times sign[i].
+    std::array<double,3> sign{{1,1,1}};
+    // Uniform scale applied after the axis change.
+    double scale=1;
+  };
+  inline constexpr std::array<const char *,6> axis_names{{"+x","-x","+y","-y","+z","-z"}};
+  /// @brief Axis as a signed unit vector along one source component.
+  inline std::array<int,3> axis_vector(ModelImportAxis axis) {
+    std::array<int,3> result{};
+    result[size_t(axis)/2]=size_t(axis)%2?-1:1;
+    return result;
+  }
+  /// @brief Validate an import transform and turn it into a Placement, failing on bad axes/scale.
+  Placement placement(const ModelImportTransform &transform, const fs::path &file);
+  /// @brief Component of a vector named by a placement index.
+  inline double placement_component(const Vec &v, int index) { return index==0?v.x:index==1?v.y:v.z; }
+  /// @brief Apply a placement (axis change and scale) to a position; normals use scale 1.
+  inline Vec place(const Vec &v, const Placement &placement, double scale) {
+    return {placement.sign[0]*placement_component(v,placement.index[0])*scale,
+            placement.sign[1]*placement_component(v,placement.index[1])*scale,
+            placement.sign[2]*placement_component(v,placement.index[2])*scale};
+  }
+
+  // Import must stay inside the caps ProjectAssets enforces, so a generated .skel.json or
+  // .anim3d.json always loads instead of failing later at scene prepare. These mirror the
+  // limits convert_skeleton3d()/convert_animation3d() apply, and live here so the reader that
+  // fills them and the writer that emits them agree.
+  constexpr size_t rig_max_bones=32,rig_max_clips=16,rig_max_tracks=32,rig_max_keys=256;
+
+  /// @brief Row-major 3x4 affine matrix, the same layout the runtime's Affine3D uses.
+  using Matrix3x4 = std::array<double,12>;
+  /// @brief parent * local for row-major 3x4 affine matrices.
+  inline Matrix3x4 matrix_multiply(const Matrix3x4 &parent, const Matrix3x4 &local) {
+    Matrix3x4 out{};
+    for(size_t row=0;row<3;++row)
+      for(size_t column=0;column<4;++column)
+        out[row*4+column]=parent[row*4]*local[column]+parent[row*4+1]*local[4+column]+
+                          parent[row*4+2]*local[8+column]+(column==3?parent[row*4+3]:0.0);
+    return out;
+  }
+  /// @brief Invert an affine matrix; false when its 3x3 part is flat.
+  bool matrix_inverse(const Matrix3x4 &m, Matrix3x4 &out);
+  /// @brief Decompose a matrix into [x,y,z,rx,ry,rz,rw,sx,sy,sz]; false for shear, mirroring or non-finite input.
+  bool matrix_pose(const Matrix3x4 &m, std::array<double,10> &pose);
+  /// @brief Rewrite a source-space matrix in placed space: A*m*A^-1 for the placement A.
+  /// The scale cancels out of the 3x3 part and scales only the translation, exactly like place().
+  inline Matrix3x4 place_matrix(const Matrix3x4 &m, const Placement &placement) {
+    Matrix3x4 out{};
+    for(size_t row=0;row<3;++row) {
+      const double s=placement.sign[row];
+      for(size_t column=0;column<3;++column)
+        out[row*4+column]=s*placement.sign[column]*m[size_t(placement.index[row])*4+size_t(placement.index[column])];
+      out[row*4+3]=s*placement.scale*m[size_t(placement.index[row])*4+3];
+    }
+    return out;
+  }
+
   /// @brief Parse a static OBJ/MTL model.
   SourceMesh read_obj(SourceFiles &files);
-  /// @brief Parse a glTF 2.0 JSON or GLB model.
-  SourceMesh read_gltf(SourceFiles &files);
+  /// @brief Parse a glTF 2.0 JSON or GLB model, placing its rig through the import transform.
+  SourceMesh read_gltf(SourceFiles &files, const ModelImportTransform &transform);
   /// @brief Parse a binary or ASCII FBX model.
   SourceMesh read_fbx(SourceFiles &files);
 }

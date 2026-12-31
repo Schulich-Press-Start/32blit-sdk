@@ -170,7 +170,7 @@ void Documents::draw_import_model() {
         }
         const auto format = model_format(model_source_);
         if(!model_source_.empty()) ImGui::TextDisabled("Format: %s", format ? format : "unsupported; choose .obj, .gltf, .glb or .fbx");
-        ImGui::TextDisabled("Static meshes: transforms baked, diffuse colour/texture, vertex colours. Skins, morphs and animation are skipped.");
+        ImGui::TextDisabled("Diffuse colour/texture and vertex colours. glTF/GLB also imports skins and animations (.skel.json/.anim3d.json); morphs are skipped.");
         ImGui::TextUnformatted("Scale");
         ImGui::SameLine();
         float scale = float(model_scale_), next = scale;

@@ -7,7 +7,7 @@ summary: The three text files skeletal animation uses: a mesh's bone weights, a 
 
 Skeletal animation needs three files next to each other: the mesh with its weights, the skeleton it bends, and the clips that move it. All three are plain JSON, version 1, and you can read or edit them by hand the way you read a `.material.json`. This page is the format reference for all three.
 
-They are documented here so a tool, a script or a hand edit can produce them. Each loads through the same validated service as every other 3D asset - [[sdk::ProjectAssets::skeleton3d]] and [[sdk::ProjectAssets::animation3d]] - and the decoded result is a plain validated array you can drive from your own code.
+They are documented here so a tool, a script or a hand edit can produce them. The editor's glTF/GLB importer already writes all three (see [Meshes and model import](../editor/meshes-import.md)), so a rigged model usually needs no hand editing. Each loads through the same validated service as every other 3D asset - [[sdk::ProjectAssets::skeleton3d]] and [[sdk::ProjectAssets::animation3d]] - and the decoded result is a plain validated array you can drive from your own code.
 
 ## Bone weights inside a `.mesh.json`
 

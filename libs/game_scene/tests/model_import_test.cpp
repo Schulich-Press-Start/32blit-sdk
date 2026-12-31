@@ -896,16 +896,239 @@ TEST_F(ModelImportFormats, ObjVertexColorExtensionImportsColors) {
   EXPECT_EQ(mesh_json["colors"],Json::parse("[[255,0,0],[0,255,0],[0,0,255]]"));
 }
 
-TEST_F(ModelImportFormats, SkinIsReportedAndSkippedNotFatal) {
-  auto json=triangle_gltf(3,false);
-  json["nodes"]=Json::parse(R"([{"mesh":0,"skin":0},{"name":"bone"}])");
-  json["scenes"]=Json::parse(R"([{"nodes":[0,1]}])");
-  json["skins"]=Json::parse(R"([{"joints":[1]}])");
-  put(source/"skinned.glb",glb(json.dump(),floats({0,0,0, 1,0,0, 0,1,0})));
-  const auto imported=import("skinned.glb");
+namespace {
+  std::string bytes_u8(std::initializer_list<uint8_t> values) {
+    return std::string(reinterpret_cast<const char *>(values.begin()),values.size());
+  }
+  std::string pad4(std::string data) {
+    while(data.size()%4) data.push_back('\0');
+    return data;
+  }
+  // Build a 2-joint skinned + animated GLB:
+  //   root joint (node 1) at (0,0,0), child joint (node 2) at (0,1,0) relative to root.
+  //   Triangle vertices: v0=(0,0,0) 100% root, v1=(1,1,0) 75% child / 25% root (via 4 influences
+  //   with two tiny weights that get dropped), v2=(0,2,0) 100% child.
+  //   Mesh node 0 carries a decoy translation (99,0,0) that the glTF skinning spec requires ignoring.
+  //   Animation "wave" rotates child joint +90° around Z between t=0 and t=1.
+  std::string skinned_wave_glb(const std::string &clip_name="wave") {
+    const auto positions=floats({0,0,0, 1,1,0, 0,2,0});
+    // 4 joints per vertex (UNSIGNED_BYTE, 12 bytes).
+    const auto joints=bytes_u8({0,0,0,0,  1,0,1,0,  1,0,0,0});
+    // 4 float weights per vertex: v1 has (0.6, 0.2, 0.15, 0.05) where joint 1 appears twice -> 0.75 / 0.25.
+    const auto weights=floats({1,0,0,0,  0.6f,0.2f,0.15f,0.05f,  1,0,0,0});
+    // Column-major MAT4 inverse bind matrices: root = I, child = translate(0,-1,0).
+    const auto ibms=floats({
+      1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1,
+      1,0,0,0, 0,1,0,0, 0,0,1,0, 0,-1,0,1});
+    const auto times=floats({0.0f,1.0f});
+    const float s=0.70710678f;
+    const auto rots=floats({0,0,0,1,  0,0,s,s});
+
+    std::string bin;
+    const auto append=[&](const std::string &chunk) {
+      const size_t offset=bin.size();
+      bin+=chunk;
+      bin=pad4(std::move(bin));
+      return std::pair<size_t,size_t>{offset,chunk.size()};
+    };
+    const auto p_view=append(positions);
+    const auto j_view=append(joints);
+    const auto w_view=append(weights);
+    const auto i_view=append(ibms);
+    const auto t_view=append(times);
+    const auto r_view=append(rots);
+
+    Json json=Json::parse(R"({
+      "asset":{"version":"2.0"},
+      "buffers":[{}],
+      "bufferViews":[],
+      "accessors":[],
+      "meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}}]}],
+      "nodes":[
+        {"name":"mesh","mesh":0,"skin":0,"translation":[99,0,0]},
+        {"name":"root","children":[2]},
+        {"name":"arm","translation":[0,1,0]}
+      ],
+      "skins":[{"joints":[2,1],"inverseBindMatrices":3}],
+      "animations":[{
+        "name":"",
+        "samplers":[{"input":4,"output":5,"interpolation":"LINEAR"}],
+        "channels":[{"sampler":0,"target":{"node":2,"path":"rotation"}}]
+      }],
+      "scenes":[{"nodes":[0,1]}],
+      "scene":0
+    })");
+    // Swap IBM order to match joints:[2,1] (child first, root second) to test parent-first reordering!
+    const auto ibms_swapped=floats({
+      1,0,0,0, 0,1,0,0, 0,0,1,0, 0,-1,0,1,
+      1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1});
+    bin.replace(i_view.first,i_view.second,ibms_swapped);
+    // And swap JOINTS_0 indices: joint 0 is node 2 (arm), joint 1 is node 1 (root).
+    const auto joints_swapped=bytes_u8({1,0,0,0,  0,1,0,1,  0,0,0,0});
+    bin.replace(j_view.first,j_view.second,joints_swapped);
+
+    json["animations"][0]["name"]=clip_name;
+    json["buffers"][0]["byteLength"]=bin.size();
+    json["bufferViews"]=Json::array({
+      {{"buffer",0},{"byteOffset",p_view.first},{"byteLength",p_view.second}},
+      {{"buffer",0},{"byteOffset",j_view.first},{"byteLength",j_view.second}},
+      {{"buffer",0},{"byteOffset",w_view.first},{"byteLength",w_view.second}},
+      {{"buffer",0},{"byteOffset",i_view.first},{"byteLength",i_view.second}},
+      {{"buffer",0},{"byteOffset",t_view.first},{"byteLength",t_view.second}},
+      {{"buffer",0},{"byteOffset",r_view.first},{"byteLength",r_view.second}}
+    });
+    json["accessors"]=Json::array({
+      {{"bufferView",0},{"componentType",5126},{"count",3},{"type","VEC3"}},
+      {{"bufferView",1},{"componentType",5121},{"count",3},{"type","VEC4"}},
+      {{"bufferView",2},{"componentType",5126},{"count",3},{"type","VEC4"}},
+      {{"bufferView",3},{"componentType",5126},{"count",2},{"type","MAT4"}},
+      {{"bufferView",4},{"componentType",5126},{"count",2},{"type","SCALAR"}},
+      {{"bufferView",5},{"componentType",5126},{"count",2},{"type","VEC4"}}
+    });
+    return glb(json.dump(),bin);
+  }
+}
+
+TEST_F(ModelImportFormats, SkinnedGltfEmitsSkinSkeletonAndAnimation) {
+  put(source/"wave.glb",skinned_wave_glb());
+  const auto imported=import("wave.glb");
   ASSERT_TRUE(imported) << explanation(imported);
-  EXPECT_TRUE(has_diagnostic(imported,"Skins are skipped"));
-  EXPECT_EQ(descriptor()["vertices"].size(),3u);
+
+  const auto mesh_json=descriptor();
+  ASSERT_TRUE(mesh_json.contains("skin"));
+  ASSERT_EQ(mesh_json["vertices"].size(),3u);
+  ASSERT_EQ(mesh_json["skin"].size(),3u);
+  // Decoy translation [99,0,0] on the skinned mesh node MUST be ignored per glTF 2.0 §3.7.3.2.
+  for(const auto &v : mesh_json["vertices"]) EXPECT_LT(std::abs(v[0].get<float>()),5.0f);
+
+  std::string skel_path,anim_path;
+  for(const auto &file : imported.related_files) {
+    if(file.size()>10 && file.substr(file.size()-10)==".skel.json") skel_path=file;
+    if(file.size()>12 && file.substr(file.size()-12)==".anim3d.json") anim_path=file;
+  }
+  ASSERT_FALSE(skel_path.empty());
+  ASSERT_FALSE(anim_path.empty());
+
+  sdk::ProjectAssets assets(root);
+  const auto loaded_mesh=assets.mesh3d(mesh);
+  const auto loaded_skel=assets.skeleton3d(skel_path);
+  const auto loaded_anim=assets.animation3d(anim_path);
+
+  // Parent-first ordering: root (slot 0, parent -1) before arm (slot 1, parent 0) even though
+  // glTF skin.joints listed [arm, root].
+  ASSERT_EQ(loaded_skel->bones.size(),2u);
+  EXPECT_EQ(loaded_skel->bones[0].name,"root");
+  EXPECT_EQ(loaded_skel->bones[0].parent,-1);
+  EXPECT_EQ(loaded_skel->bones[1].name,"arm");
+  EXPECT_EQ(loaded_skel->bones[1].parent,0);
+  EXPECT_NEAR(loaded_skel->bones[1].rest.position.y,1.0f,1e-5f);
+  EXPECT_NEAR(loaded_skel->bones[1].bind[7],-1.0f,1e-5f);
+  EXPECT_TRUE(loaded_skel->bones[1].has_bind);
+
+  // Check vertex skin rows (including merged 0.75/0.25 weights -> 191/64).
+  bool saw_blended=false;
+  for(size_t i=0;i<loaded_mesh->vertices.size();++i) {
+    const auto &row=loaded_mesh->skin[i];
+    EXPECT_EQ(int(row.weights[0])+int(row.weights[1]),255);
+    if(std::abs(loaded_mesh->vertices[i].position.x-1.0f)<1e-4f) {
+      EXPECT_EQ(row.bones[0],1u);
+      EXPECT_EQ(row.bones[1],0u);
+      EXPECT_EQ(row.weights[0],191u);
+      EXPECT_EQ(row.weights[1],64u);
+      saw_blended=true;
+    }
+  }
+  EXPECT_TRUE(saw_blended);
+
+  // Animation clip "wave" animates bone 1 (arm) with +90° Z rotation at t=1.
+  ASSERT_EQ(loaded_anim->clips.size(),1u);
+  EXPECT_EQ(loaded_anim->clips[0].name,"wave");
+  ASSERT_EQ(loaded_anim->clips[0].tracks.size(),1u);
+  EXPECT_EQ(loaded_anim->clips[0].tracks[0].bone,1u);
+  ASSERT_EQ(loaded_anim->clips[0].tracks[0].keys.size(),2u);
+  EXPECT_NEAR(loaded_anim->clips[0].tracks[0].keys[1].time,1.0f,1e-5f);
+  EXPECT_NEAR(loaded_anim->clips[0].tracks[0].keys[1].pose.position.y,1.0f,1e-5f);
+  EXPECT_NEAR(std::fabs(loaded_anim->clips[0].tracks[0].keys[1].pose.rotation_z),0.70710678f,1e-4f);
+  EXPECT_NEAR(std::fabs(loaded_anim->clips[0].tracks[0].keys[1].pose.rotation_w),0.70710678f,1e-4f);
+
+  // Reimport succeeds with canonical s0.skel.json and a0.anim3d.json provenance ownership.
+  const auto reimported=sdk::reimport_model(root,mesh,{},options);
+  ASSERT_TRUE(reimported) << explanation(reimported);
+}
+
+TEST_F(ModelImportFormats, SkinnedGltfRespectsImportScaleAndAxes) {
+  put(source/"wave.glb",skinned_wave_glb());
+  auto opts=options;
+  opts.transform=sdk::ModelImportTransform{2.0,sdk::ModelImportAxis::PositiveZ,sdk::ModelImportAxis::NegativeY};
+  const auto imported=sdk::import_model(source/"wave.glb",root,mesh,opts);
+  ASSERT_TRUE(imported) << explanation(imported);
+
+  std::string skel_path,anim_path;
+  for(const auto &file : imported.related_files) {
+    if(file.size()>10 && file.substr(file.size()-10)==".skel.json") skel_path=file;
+    if(file.size()>12 && file.substr(file.size()-12)==".anim3d.json") anim_path=file;
+  }
+  sdk::ProjectAssets assets(root);
+  const auto skel=assets.skeleton3d(skel_path);
+  const auto anim=assets.animation3d(anim_path);
+  // Source +Y maps to placed -Z with scale 2 -> arm rest translation (0,1,0) becomes (0,0,-2)
+  // and its inverse bind translation (0,-1,0) becomes (0,0,+2).
+  EXPECT_NEAR(skel->bones[1].rest.position.z,-2.0f,1e-4f);
+  EXPECT_NEAR(skel->bones[1].bind[11],2.0f,1e-4f);
+  EXPECT_NEAR(anim->clips[0].tracks[0].keys[1].pose.position.z,-2.0f,1e-4f);
+}
+
+TEST_F(ModelImportFormats, SkinnedGltfLongClipNameIsShortenedNotRejected) {
+  // convert_animation3d rejects a clip name over 63 bytes (Animator3D::clip's field), so an
+  // 80-byte glTF name must be shortened at import, with the change reported.
+  const std::string long_name(80,'x');
+  put(source/"long_name.glb",skinned_wave_glb(long_name));
+  const auto imported=import("long_name.glb");
+  ASSERT_TRUE(imported) << explanation(imported);
+  EXPECT_TRUE(has_diagnostic(imported,"shortened"));
+  std::string anim_path;
+  for(const auto &file : imported.related_files)
+    if(file.size()>12 && file.substr(file.size()-12)==".anim3d.json") anim_path=file;
+  ASSERT_FALSE(anim_path.empty());
+  sdk::ProjectAssets assets(root);
+  const auto anim=assets.animation3d(anim_path);
+  ASSERT_TRUE(anim);
+  ASSERT_EQ(anim->clips.size(),1u);
+  EXPECT_EQ(anim->clips[0].name.size(),63u);
+  EXPECT_EQ(anim->clips[0].name,std::string(63,'x'));
+}
+
+TEST_F(ModelImportFormats, SkinnedGltfOver32JointsFallsBackToStatic) {
+  auto json=triangle_gltf(3,false);
+  Json nodes=Json::array({{{"mesh",0},{"skin",0}}});
+  Json joints=Json::array();
+  for(int i=1;i<=33;++i) {
+    nodes.push_back({{"name","j"+std::to_string(i)}});
+    joints.push_back(i);
+  }
+  json["nodes"]=nodes;
+  Json scene_nodes=Json::array();
+  for(size_t i=0;i<nodes.size();++i) scene_nodes.push_back(i);
+  json["scenes"]=Json::array({{{"nodes",scene_nodes}}});
+  json["skins"]=Json::array({{{"joints",joints}}});
+  put(source/"many_bones.glb",glb(json.dump(),floats({0,0,0, 1,0,0, 0,1,0})));
+  const auto imported=import("many_bones.glb");
+  ASSERT_TRUE(imported) << explanation(imported);
+  EXPECT_TRUE(has_diagnostic(imported,"33 joints"));
+  EXPECT_FALSE(descriptor().contains("skin"));
+}
+
+TEST_F(ModelImportFormats, SkinnedGltfWithMultipleSkinsIsRefused) {
+  auto json=triangle_gltf(3,false);
+  // Two skinned nodes, each with its own mesh and skin, since one mesh per skinned node is typical.
+  json["meshes"]=Json::parse(R"([{"primitives":[{"attributes":{"POSITION":0}}]},{"primitives":[{"attributes":{"POSITION":0}}]}])");
+  json["nodes"]=Json::parse(R"([{"mesh":0,"skin":0},{"mesh":1,"skin":1},{"name":"a"},{"name":"b"}])");
+  json["scenes"]=Json::parse(R"([{"nodes":[0,1,2,3]}])");
+  json["skins"]=Json::parse(R"([{"joints":[2]},{"joints":[3]}])");
+  put(source/"two_skins.glb",glb(json.dump(),floats({0,0,0, 1,0,0, 0,1,0})));
+  const auto imported=import("two_skins.glb");
+  EXPECT_FALSE(imported);
+  EXPECT_TRUE(has_diagnostic(imported,"More than one skin"));
 }
 
 TEST_F(ModelImportFormats, GlbEmbeddedBaseColorTextureIsCopiedIntoProject) {
