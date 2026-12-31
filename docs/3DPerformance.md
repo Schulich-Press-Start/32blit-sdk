@@ -2078,9 +2078,11 @@ not T113-S3 evidence.
 ### What skinning a mesh costs at one gigahertz
 
 `Renderer3D::create_dynamic_mesh`/`update_dynamic_mesh` let one mesh handle change shape in
-place, which is the only way skeletal animation can be drawn on the pinned Pip3D revision.
-Nothing in the scene uses it yet, so the vertex path is priced before anything is wired to
-it. `blit_skin_bench` (procedural quad strip, `--vertices 128..3072`, 8-bone palette, scalar
+place, which is the only way skeletal animation can be drawn on the pinned Pip3D revision, and
+`Animator3D` is what calls it in a scene. The rows below price the vertex path on its own, with
+nothing else in the frame: they are the per-skinned-vertex cost the scene pays, not a whole
+character's cost, which also includes the bone palette and the usual instance draw.
+`blit_skin_bench` (procedural quad strip, `--vertices 128..3072`, 8-bone palette, scalar
 2-bone linear blend) takes three arms: `--blend 0` rewrite only, `--blend 2` blend only,
 `--blend 1` both, which is the shape a skinned character frame pays for. Device medians,
 Miyoo Mini Plus, observed 1 GHz, 320x240, four bands, five passes of eight frames, nothing

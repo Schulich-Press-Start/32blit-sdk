@@ -41,4 +41,27 @@ void nonfinite_drafts_survive_unrelated_revisions() {
   CHECK(!text.pending());
 }
 }
-int main() {unrelated_apply_preserves_pending_transform_and_rebases_inherited_channels();invalid_draft_and_per_field_discard_survive_refresh();nonfinite_drafts_survive_unrelated_revisions();std::puts("Component draft tests passed");}
+// Animator3D is the component whose fields are two Paths, a String and two bools at once, which is
+// the combination that hides authoring mistakes: an untouched rig must save nothing at all, and the
+// flags must save as scene bool text rather than 1/0.
+void animator3d_draft_saves_only_edited_rig_fields() {
+  sdk::Animator3D authored;
+  std::snprintf(authored.skeleton,sizeof(authored.skeleton),"assets/actor.skel.json");
+  std::snprintf(authored.animations,sizeof(authored.animations),"assets/actor.anim3d.json");
+  editor::ComponentDraft<sdk::Animator3D> rig;rig.refresh(authored);
+  CHECK(!rig.pending());CHECK(rig.changes().empty());
+  std::snprintf(rig.value.clip,sizeof(rig.value.clip),"walk");
+  rig.value.loop=false;
+  const auto changes=rig.changes();
+  CHECK((changes==editor::ComponentFields{{"clip","walk"},{"loop","false"}}));
+  // A re-read of the document keeps the typed edits and rebases the rest, including the fields the
+  // game cannot edit - speed and enabled - so Apply never writes a channel nobody touched.
+  sdk::Animator3D reloaded=authored;
+  std::snprintf(reloaded.clip,sizeof(reloaded.clip),"idle");reloaded.speed=2;reloaded.enabled=false;
+  rig.refresh(reloaded);
+  CHECK(std::strcmp(rig.value.clip,"walk")==0 && !rig.value.loop && rig.value.speed==2 && !rig.value.enabled);
+  rig.discard_field("loop");
+  CHECK(rig.value.loop && std::strcmp(rig.value.clip,"walk")==0);
+  rig.applied();CHECK(!rig.pending());
+}
+int main() {unrelated_apply_preserves_pending_transform_and_rebases_inherited_channels();invalid_draft_and_per_field_discard_survive_refresh();nonfinite_drafts_survive_unrelated_revisions();animator3d_draft_saves_only_edited_rig_fields();std::puts("Component draft tests passed");}

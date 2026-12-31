@@ -89,6 +89,7 @@ namespace {
     sdk::ComponentPool<sdk::Portal3D> portals{world, 16};
     sdk::ComponentPool<sdk::ZoneMember3D> memberships{world, 16};
     sdk::ComponentPool<sdk::Lod3D> lods{world, 16};
+    sdk::ComponentPool<sdk::Animator3D> animators{world, 16};
     sdk::Scene3D scene;
     sdk::SceneRuntime scenes;
     std::vector<std::shared_ptr<const std::string>> sources;
@@ -1833,6 +1834,32 @@ namespace {
         if(pixels[size_t(row) * width + index]) ++count;
     return count;
   }
+  // A skinned quad 2 m wide standing at z=0, whose left half is weighted to bone 1 and right half
+  // to bone 2. The normals point at the camera at z=5, and both halves stay lit in every pose the
+  // tests below key, so a lit-pixel count is a real read of what was drawn rather than a guess.
+  constexpr const char *skinned_mesh_json =
+    "{\"version\":1,\"vertices\":[[-1,-1,0,0,0,1,0,1],[-1,1,0,0,0,1,0,0],"
+    "[1,1,0,0,0,1,1,0],[1,-1,0,0,0,1,1,1]],"
+    "\"skin\":[[1,255,1,0],[1,255,1,0],[2,255,2,0],[2,255,2,0]],"
+    "\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}";
+  // Three bones at the origin with identity binds, plus a walk clip that slides the right half of
+  // the mesh 1 m toward the camera over 0.2 s, holds it to 0.3 s, then slides it back to the rest
+  // pose by 0.8 s; and an idle clip that lifts the left half. Bone 2 is keyed by walk and bone 1 by
+  // idle, so switching clip moves a different half of the mesh. The held window is what makes a
+  // pose reached by two different clock routes comparable byte for byte: interpolating between two
+  // identical key poses cannot be shifted by accumulated float error in the clip time.
+  constexpr const char *skeleton_json =
+    "{\"version\":1,\"bones\":[{\"name\":\"hips\"},{\"name\":\"leg_l\",\"parent\":0},"
+    "{\"name\":\"leg_r\",\"parent\":0}]}";
+  constexpr const char *animation_json =
+    "{\"version\":1,\"clips\":["
+    "{\"name\":\"walk\",\"duration\":1,\"tracks\":[{\"bone\":2,\"keys\":["
+      "[0, 0,0,0, 0,0,0,1, 1,1,1],[0.2, 0,0,1, 0,0,0,1, 1,1,1],"
+      "[0.3, 0,0,1, 0,0,0,1, 1,1,1],[0.8, 0,0,0, 0,0,0,1, 1,1,1],"
+      "[1, 0,0,0, 0,0,0,1, 1,1,1]]}]},"
+    "{\"name\":\"idle\",\"duration\":1,\"tracks\":[{\"bone\":1,\"keys\":["
+      "[0, 0,0,0, 0,0,0,1, 1,1,1],[1, 0,1,0, 0,0,0,1, 1,1,1]]}]}]}";
+
   // A 0.5 m square facing the camera (+Z normals), centred on x and standing at z, so the
   // camera at z=5 sees it head on. Same footprint at every level: only which mesh is drawn
   // differs, so a frame difference or a pick distance cannot be explained by size or pose.
@@ -2005,6 +2032,308 @@ namespace {
 
   // A validator has to refuse an authored value the scene cannot swap between, and the scene
   // has to refuse a component with no mesh to be a level of.
+  // Animator3D moves the mesh the renderer already draws: the pose the clip names at time 0 is on
+  // screen before the scene is stepped at all, the clip plays off the simulation clock, speed,
+  // direction, loop and enabled are read live, and the whole pass allocates nothing because prepare
+  // sized every buffer. Walk holds its fully forward pose across the 0.2 s to 0.3 s window, so a
+  // pose reached by two different clock routes is comparable byte for byte.
+  void animator3d_skinned_mesh_poses_off_the_simulation_clock_without_allocating() {
+    Runtime runtime;
+    runtime.project.put("assets/actor.mesh.json", skinned_mesh_json);
+    runtime.project.put("assets/actor.skel.json", skeleton_json);
+    runtime.project.put("assets/actor.anim3d.json", animation_json);
+    const std::string actor =
+      "scene 1 Actor\nentity hero\n Transform3D\n MeshRenderer3D mesh=assets/actor.mesh.json material=assets/red.material.json\n"
+      " Animator3D skeleton=assets/actor.skel.json animations=assets/actor.anim3d.json clip=walk\n";
+    runtime.project.put("actor.scene", actor + camera_light);
+    if(!runtime.scenes.load("actor.scene", runtime.error))
+      std::fprintf(stderr, "actor load: %s:%u: %s\n", runtime.error.file, runtime.error.line, runtime.error.message);
+    CHECK(runtime.scenes.load("actor.scene", runtime.error));
+    Frame frame;
+    const auto width = sdk::Renderer3D::screen_width(), height = sdk::Renderer3D::render_height();
+    // The box of lit pixels. A pose that moves a vertex in z shows as a wider column span, a pose
+    // that lifts one edge as a taller one, so the assertions are about geometry that moved and not
+    // about how it was shaded.
+    const auto box = [width, height](const std::vector<uint16_t> &pixels) {
+      unsigned left = width, right = 0, top = height, bottom = 0;
+      for(unsigned column = 0; column < width; ++column)
+        for(unsigned row = 0; row < height; ++row)
+          if(pixels[size_t(row) * width + column]) {
+            left = std::min(left, column); right = std::max(right, column);
+            top = std::min(top, row); bottom = std::max(bottom, row);
+          }
+      return std::array{left, right, top, bottom};
+    };
+    // Prepare wrote the pose time 0 names, so the character is already posed on the very first
+    // frame: a scene that is loaded but never stepped still has to draw something.
+    const auto rest = frame.capture(runtime.scene);
+    CHECK(runtime.scene.stats().skinned_vertices == 4);
+    CHECK(lit_between(rest, 0, width - 1) > 0);
+    auto *animator = runtime.world.get<sdk::Animator3D>(runtime.world.find("hero"));
+    CHECK(animator && std::strcmp(animator->clip, "walk") == 0);
+    // render() alone never advances a clip: the clock belongs to update().
+    CHECK(frame.capture(runtime.scene) == rest);
+    // 25 steps of 10 ms is 0.25 s, inside the window where walk holds its fully forward pose, so
+    // the right half of the mesh stands 1 m nearer the camera.
+    runtime.step(25);
+    const auto swung = frame.capture(runtime.scene);
+    CHECK(swung != rest);
+    // The blend moved only the half weighted to bone 2: the outline's left edge is exactly where it
+    // was, its right edge reaches further right, and the nearer half also covers more rows.
+    CHECK(box(swung)[0] == box(rest)[0]);
+    CHECK(box(swung)[1] > box(rest)[1]);
+    CHECK(box(swung)[2] < box(rest)[2] && box(swung)[3] > box(rest)[3]);
+    CHECK(runtime.scene.stats().skinned_vertices == 4);
+    // One step on and the held window is behind it, so the pose changes again.
+    runtime.step(15);
+    CHECK(frame.capture(runtime.scene) != swung);
+    // 0.9 s is past the last key: walk's tail keys both hold the rest pose, so the character is
+    // back where it started.
+    runtime.step(50);
+    CHECK(frame.capture(runtime.scene) == rest);
+    // Rewinding plays the clip backwards. 0.9 s back 65 steps is 0.25 s - the same pose the forward
+    // pass reached there, which also proves the sampler's scan hints were repointed when the clock
+    // ran backwards instead of being left pointing past the end.
+    animator->speed = -1;
+    runtime.step(65);
+    CHECK(frame.capture(runtime.scene) == swung);
+    animator->speed = 1;
+    // A looping clip that runs off the end wraps: 0.25 s plus 0.75 s is exactly the clip length, so
+    // the wrapped time is 0 and the rest pose is on screen.
+    runtime.step(75);
+    CHECK(frame.capture(runtime.scene) == rest);
+    // A non-looping clip holds at its end instead of wrapping or running off.
+    animator->loop = false;
+    runtime.step(120);
+    const auto held = frame.capture(runtime.scene);
+    CHECK(held == rest);
+    CHECK(runtime.scene.stats().skinned_vertices == 0);
+    runtime.step(100);
+    CHECK(frame.capture(runtime.scene) == held);
+    // Pause, live and free: speed 0 advances nothing, so a frozen character stops paying its
+    // skinning bill rather than paying its full price to stand still, and it keeps drawing the
+    // pose it was given. enabled=false stops the pass outright the same way.
+    animator->loop = true;
+    animator->speed = 0;
+    runtime.step(30);
+    CHECK(runtime.scene.stats().skinned_vertices == 0);
+    animator->speed = 1;
+    animator->enabled = false;
+    runtime.step(40);
+    CHECK(runtime.scene.stats().skinned_vertices == 0);
+    CHECK(frame.capture(runtime.scene) == rest);
+    animator->enabled = true;
+    runtime.step(2);
+    CHECK(runtime.scene.stats().skinned_vertices == 4);
+    CHECK(frame.capture(runtime.scene) != rest);
+    // Switching clip restarts that clip's clock and moves the other half of the mesh: idle keys
+    // bone 1, the left edge, and lifts it, so the outline grows upward while its columns stay put.
+    std::strcpy(animator->clip, "idle");
+    runtime.step(50);
+    const auto idled = frame.capture(runtime.scene);
+    CHECK(idled != rest);
+    CHECK(box(idled)[2] < box(rest)[2]);
+    CHECK(box(idled)[0] == box(rest)[0] && box(idled)[1] == box(rest)[1]);
+    // A name the file does not have is refused live, and the rig keeps playing what it was rather
+    // than going quiet on the way to reporting the mistake.
+    const auto before_failure = frame.capture(runtime.scene);
+    std::strcpy(animator->clip, "missing");
+    sdk::Error3D failure;
+    CHECK(!runtime.scene.render(frame.surface, failure) && failure == sdk::Error3D::InvalidTransform);
+    CHECK(std::strstr(runtime.scene.last_error().message, "clips in the named"));
+    // Naming walk again while the clip edit is refused does not disturb idle; correcting the name
+    // resumes it, so a misnamed clip never silences a character.
+    std::strcpy(animator->clip, "idle");
+    runtime.step(25);
+    CHECK(frame.capture(runtime.scene) != before_failure);
+    // An empty clip holds the rest pose, and holding it costs nothing after the first write: the
+    // pose never changes, so the guard skips the palette, the blend and the rewrite every step.
+    std::strcpy(animator->clip, "");
+    runtime.step(1);
+    const auto held_rest = frame.capture(runtime.scene);
+    CHECK(lit_between(held_rest, 0, width - 1) > 0);
+    runtime.step(20);
+    CHECK(runtime.scene.stats().skinned_vertices == 0);
+    CHECK(frame.capture(runtime.scene) == held_rest);
+    // A skinned mesh drawn as authored - same vertices, same pose, no rig at all - produces those
+    // exact pixels. This is the row every skinned mesh has to agree with at rest.
+    runtime.project.put("plain.scene",
+      "scene 1 Plain\nentity hero\n Transform3D\n MeshRenderer3D mesh=assets/actor.mesh.json material=assets/red.material.json\n" + camera_light);
+    CHECK(runtime.scenes.load("plain.scene", runtime.error));
+    CHECK(runtime.scene.stats().skinned_vertices == 0);
+    CHECK(frame.capture(runtime.scene) == held_rest);
+    // Live edits read no file and allocate nothing: every clip in the named .anim3d.json had its
+    // key times flattened at prepare, and switching between them is a pointer swap plus a hint
+    // reset. Captures stay outside the counted window because each returns a pixel vector.
+    runtime.project.put("actor.scene", actor + camera_light);
+    CHECK(runtime.scenes.load("actor.scene", runtime.error));
+    animator = runtime.world.get<sdk::Animator3D>(runtime.world.find("hero"));
+    const auto reads = runtime.assets->stats().read_count;
+    const auto allocations = test_support::allocations;
+    std::strcpy(animator->clip, "idle");
+    runtime.step(30);
+    std::strcpy(animator->clip, "");
+    runtime.step(10);
+    std::strcpy(animator->clip, "walk");
+    runtime.step(40);
+    animator->speed = 3;
+    runtime.step(10);
+    animator->speed = -2;
+    runtime.step(10);
+    animator->speed = 1;
+    animator->loop = false;
+    runtime.step(60);
+    animator->enabled = false;
+    runtime.step(10);
+    animator->enabled = true;
+    runtime.step(10);
+    animator->speed = 1;
+    animator->loop = true;
+    runtime.step(25);
+    CHECK(runtime.scene.stats().skinned_vertices == 4);
+    CHECK(test_support::allocations == allocations);
+    CHECK(runtime.assets->stats().read_count == reads);
+    // Wrapping back into the held window draws the frame this rig drew before the scene was
+    // reloaded: a pose is a function of the clip and its time, not of which rig computed it.
+    CHECK(frame.capture(runtime.scene) == swung);
+    // Destroying the entity that carries a rig is a reload, not a silent release of the meshes its
+    // draws still point at.
+    runtime.world.destroy(runtime.world.find("hero"));
+    CHECK(!runtime.scene.render(frame.surface, failure));
+    CHECK(std::strstr(runtime.scene.last_error().message, "prepared rig"));
+  }
+
+  // What Animator3D refuses at load: an over-budget rig, a skin naming a bone the skeleton does
+  // not have, and the authoring mistakes that would leave a rig with no files or a component with
+  // no mesh to deform. A skinned mesh with no Animator3D is legal and stays exactly as authored.
+  void animator3d_refuses_rigs_it_cannot_afford_or_resolve() {
+    sdk::Scene3DConfig tight;
+    tight.renderer = {8, 8, 8, 64 * 1024, {0, 0, 0}};
+    tight.max_objects = 16;
+    tight.max_draws = 8;
+    // Each fixture quad is 4 skinned vertices, so two of them are over this budget and one is not.
+    tight.max_skinned_vertices = 6;
+    Runtime runtime(tight);
+    runtime.project.put("assets/actor.mesh.json", skinned_mesh_json);
+    runtime.project.put("assets/actor.skel.json", skeleton_json);
+    runtime.project.put("assets/actor.anim3d.json", animation_json);
+    runtime.project.put("assets/boned.mesh.json",
+      "{\"version\":1,\"vertices\":[[-1,-1,0,0,0,1,0,1],[-1,1,0,0,0,1,0,0],"
+      "[1,1,0,0,0,1,1,0],[1,-1,0,0,0,1,1,1]],\"skin\":[[0,255,0,0],[7,255,7,0],[0,255,0,0],[0,255,0,0]],"
+      "\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}");
+    const std::string head =
+      "scene 1 Rig\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
+      "entity sun\n Transform3D\n Light3D intensity=1\n";
+    const auto actor = [](const char *name) {
+      return std::string("entity ") + name +
+             "\n Transform3D\n MeshRenderer3D mesh=assets/actor.mesh.json material=assets/red.material.json\n"
+             " Animator3D skeleton=assets/actor.skel.json animations=assets/actor.anim3d.json clip=walk\n";
+    };
+    struct Case { std::string source; const char *reason; bool loads; };
+    const Case cases[]{
+      // The third rig does not fit: it is refused, naming the cost that made it so, rather than
+      // being clamped to a rig the level did not author.
+      {head + actor("hero") + actor("second") + actor("third"), "exceed the configured budget", false},
+      // A skin row naming bone 7 of a 3-bone skeleton would index past the end of the palette.
+      {head + "entity hero\n Transform3D\n MeshRenderer3D mesh=assets/boned.mesh.json\n"
+       " Animator3D skeleton=assets/actor.skel.json animations=assets/actor.anim3d.json clip=walk\n",
+       "bone the skeleton does not have", false},
+      {head + "entity hero\n Transform3D\n MeshRenderer3D mesh=assets/actor.mesh.json\n"
+       " Animator3D animations=assets/actor.anim3d.json clip=walk\n", "skeleton must be", false},
+      {head + "entity hero\n Transform3D\n MeshRenderer3D mesh=assets/actor.mesh.json\n"
+       " Animator3D skeleton=assets/actor.skel.json clip=walk\n", "animations must be", false},
+      // Animator3D is an option on a mesh, not a second way to draw one.
+      {head + "entity marker\n Transform3D\n Animator3D skeleton=assets/actor.skel.json "
+       "animations=assets/actor.anim3d.json\n", "requires a MeshRenderer3D", false},
+      // A clip the file does not have is refused at load rather than quietly holding the rest pose.
+      {head + "entity hero\n Transform3D\n MeshRenderer3D mesh=assets/actor.mesh.json\n"
+       " Animator3D skeleton=assets/actor.skel.json animations=assets/actor.anim3d.json clip=run\n",
+       "clip is not one of the clips", false},
+      // One rig fits the same budget, and it is the same quad drawn by the static path when no
+      // Animator3D names it at all.
+      {head + actor("hero"), "", true},
+      {head + "entity hero\n Transform3D\n MeshRenderer3D mesh=assets/actor.mesh.json material=assets/red.material.json\n",
+       "", true},
+    };
+    for(size_t index = 0; index < sizeof(cases) / sizeof(*cases); ++index) {
+      const std::string name = "rig-" + std::to_string(index) + ".scene";
+      runtime.project.put(name.c_str(), cases[index].source);
+      if(cases[index].loads) { CHECK(runtime.scenes.load(name.c_str(), runtime.error)); continue; }
+      CHECK(!runtime.scenes.load(name.c_str(), runtime.error));
+      CHECK(std::strstr(runtime.error.message, cases[index].reason));
+    }
+    // The last load was the unskinned one, and it prepares no rig at all: a static mesh is still
+    // the cheaper path, so skinned cost is exactly what an Animator3D asked for.
+    CHECK(runtime.scene.stats().skinned_vertices == 0);
+
+    // A skinned mesh drawn without a rig is drawn as authored: same pixels, no skinned vertices.
+    Frame frame;
+    const auto authored_rest = frame.capture(runtime.scene);
+    CHECK(lit_between(authored_rest, 0, sdk::Renderer3D::screen_width() - 1) > 0);
+    runtime.project.put("rest.scene", head + "entity hero\n Transform3D\n"
+      " MeshRenderer3D mesh=assets/actor.mesh.json material=assets/red.material.json\n"
+      " Animator3D skeleton=assets/actor.skel.json animations=assets/actor.anim3d.json\n");
+    CHECK(runtime.scenes.load("rest.scene", runtime.error));
+    CHECK(runtime.scene.stats().skinned_vertices == 4);
+    CHECK(frame.capture(runtime.scene) == authored_rest);
+
+    // Live edits: a Path field change is a reload, a non-finite speed is refused, and losing the
+    // component is a restructure because the rig holds renderer handles.
+    runtime.project.put("actor.scene", head + actor("hero"));
+    CHECK(runtime.scenes.load("actor.scene", runtime.error));
+    auto *animator = runtime.world.get<sdk::Animator3D>(runtime.world.find("hero"));
+    CHECK(animator);
+    const auto reads = runtime.assets->stats().read_count;
+    sdk::Error3D failure;
+    std::strcpy(animator->skeleton, "assets/boned.mesh.json");
+    CHECK(!runtime.scene.render(frame.surface, failure));
+    CHECK(std::strstr(runtime.scene.last_error().message, "asset path changed"));
+    CHECK(runtime.assets->stats().read_count == reads);
+    std::strcpy(animator->skeleton, "assets/actor.skel.json");
+    animator->speed = std::numeric_limits<float>::infinity();
+    CHECK(!runtime.scene.render(frame.surface, failure));
+    CHECK(std::strstr(runtime.scene.last_error().message, "finite multiplier"));
+    animator->speed = 1;
+    // The refused edit left the rig where it was: two frames of an unstepped scene are identical.
+    const auto stable = frame.capture(runtime.scene);
+    CHECK(frame.capture(runtime.scene) == stable);
+    CHECK(runtime.world.remove<sdk::Animator3D>(runtime.world.find("hero")));
+    CHECK(!runtime.scene.render(frame.surface, failure));
+    CHECK(std::strstr(runtime.scene.last_error().message, "reload or restore"));
+    // Gaining the component later is the same restructure: prepare is what loads a rig.
+    CHECK(runtime.world.add<sdk::Animator3D>(runtime.world.find("hero")));
+    CHECK(!runtime.scene.render(frame.surface, failure));
+    CHECK(std::strstr(runtime.scene.last_error().message, "reload or restore"));
+  }
+
+  // The validator has to refuse what the runtime cannot use: no rig files, a clip name that does
+  // not terminate, and a speed the clip clock cannot carry.
+  void animator3d_validator_bounds_the_component() {
+    sdk::Animator3D animator;
+    // The default component names no rig, which is what an entity with no Animator3D looks like;
+    // a component with the fields present has to name both files.
+    CHECK(sdk::validate_animator3d(animator) != nullptr);
+    std::memcpy(animator.skeleton, "a.skel.json", 11);
+    CHECK(sdk::validate_animator3d(animator) != nullptr);
+    std::memcpy(animator.animations, "a.anim3d.json", 14);
+    CHECK(!sdk::validate_animator3d(animator));
+    // An empty clip is legal and means hold the rest pose; a speed of 0 or a negative speed is a
+    // pause or a rewind, both of which the clock handles.
+    std::memcpy(animator.clip, "walk", 4);
+    CHECK(!sdk::validate_animator3d(animator));
+    animator.speed = 0;
+    CHECK(!sdk::validate_animator3d(animator));
+    animator.speed = -1;
+    CHECK(!sdk::validate_animator3d(animator));
+    animator.speed = std::numeric_limits<float>::infinity();
+    CHECK(sdk::validate_animator3d(animator) != nullptr);
+    animator.speed = 1;
+    CHECK(!sdk::validate_animator3d(animator));
+    // A Path field has to be project-relative, so a rig cannot name a file outside the project.
+    std::memcpy(animator.skeleton, "/absolute.skel.json", 17);
+    CHECK(sdk::validate_animator3d(animator) != nullptr);
+  }
+
   void lod3d_rejects_authored_values_it_cannot_swap_between() {
     Runtime runtime;
     runtime.project.put("assets/far.mesh.json",
@@ -2085,6 +2414,9 @@ int main() {
   point_light_slots_take_more_than_four_and_choose_the_strongest();
   scenes_without_zones_are_unchanged_by_the_pass();
   lod3d_levels_are_prepared_at_load_and_swap_without_reading_or_allocating();
+  animator3d_skinned_mesh_poses_off_the_simulation_clock_without_allocating();
+  animator3d_refuses_rigs_it_cannot_afford_or_resolve();
+  animator3d_validator_bounds_the_component();
   lod3d_levels_share_the_scene_draw_budget();
   lod3d_rejects_authored_values_it_cannot_swap_between();
 }

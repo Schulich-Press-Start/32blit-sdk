@@ -31,6 +31,7 @@ namespace sdk {
   SDK_COMPONENT(Portal3D, zone_a, zone_b, width, height, open);
   SDK_COMPONENT(ZoneMember3D, zone);
   SDK_COMPONENT(Lod3D, dist_1, dist_2, mesh_1, mesh_2);
+  SDK_COMPONENT(Animator3D, skeleton, animations, clip, speed, loop, enabled);
 
   namespace {
     bool bounded(float value) noexcept {
@@ -191,6 +192,20 @@ namespace sdk {
       return "Lod3D mesh_1 and mesh_2 must be project-relative .mesh.json paths.";
     if(*value.mesh_1 && *value.mesh_2 && value.dist_2 < value.dist_1)
       return "Lod3D dist_2 must not be closer than dist_1 when both meshes are set.";
+    return nullptr;
+  }
+
+  const char *validate_animator3d(const Animator3D &value) noexcept {
+    // Both rig files are named by the component rather than guessed from the mesh path, because
+    // one skeleton can serve several meshes and one mesh can be played from several clip files.
+    if(!*value.skeleton || !valid_project_relative_path(value.skeleton))
+      return "Animator3D skeleton must be a project-relative .skel.json path.";
+    if(!*value.animations || !valid_project_relative_path(value.animations))
+      return "Animator3D animations must be a project-relative .anim3d.json path.";
+    if(!std::memchr(value.clip, 0, sizeof(value.clip)))
+      return "Animator3D clip must be a clip name or empty to hold the rest pose.";
+    if(!bounded(value.speed))
+      return "Animator3D speed must be a finite multiplier.";
     return nullptr;
   }
 

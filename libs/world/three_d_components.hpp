@@ -273,6 +273,33 @@ namespace sdk {
       @brief Mesh drawn beyond dist_2; empty means mesh_1 is kept. */
 
 
+  /// @brief Plays a rig on this entity's MeshRenderer3D, so its mesh deforms instead of moving rigidly.
+  /// The mesh must carry a `skin` array (see the rig-file guide); a mesh without one is refused,
+  /// because there would be nothing to animate. The scene loads the skeleton and the clips with the
+  /// scene, then advances one clip per update() and hands the posed vertices to the renderer: no
+  /// file is read and no memory is allocated while the game runs. One rig per entity; an entity
+  /// that needs two rigs needs two entities.
+  /// The cost is per skinned vertex, not per bone - about 0.77 us a vertex at 1 GHz, so a character
+  /// budgeted at 1,000 vertices costs 0.8 ms a frame (docs/3DPerformance.md,
+  /// tools/three-d-checks/miyoo-skinning.json). Scene3DStats::skinned_vertices reports what a frame
+  /// actually paid for.
+  struct Animator3D {
+    /// @brief Project-relative .skel.json holding the bones the mesh's skin rows name.
+    char skeleton[path_field_size] = {};
+    /// @brief Project-relative .anim3d.json holding the clips this component can play.
+    char animations[path_field_size] = {};
+    /// @brief Clip to play, named in that file; empty holds the rig's rest pose.
+    /// Live-mutable, so a game switches animation without a reload.
+    char clip[string_field_size] = {};
+    /// @brief Clip playback speed: 1 plays at authored speed, 0 freezes, negative plays backwards.
+    float speed = 1;
+    /// @brief Wrap to the start of the clip at the end; false plays once and holds the last keys.
+    bool loop = true;
+    /// @brief Animate at all. False stops the clock and leaves the mesh as it stands, which is
+    /// cheaper than a frozen animation because the vertices are not rewritten.
+    bool enabled = true;
+  };
+
   /// @brief Puts this entity in one specific Zone3D rather than in the zone it stands in.
   /// Use it for geometry that straddles a wall, or for an actor that keeps the room it
   /// came from lit as it walks through a doorway. Omitted, a drawn entity belongs to the
@@ -350,6 +377,12 @@ namespace sdk {
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.
   const char *validate_lod3d(const Lod3D &value) noexcept;
+  /// @brief Check an Animator3D for values the scene cannot play.
+  /// Both rig files are required: a skeleton with no clips has nothing to play, and clips with no
+  /// skeleton have nothing to play them on.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_animator3d(const Animator3D &value) noexcept;
   /// @brief Half-extents of a Zone3D box placed at a world pose, scaled like the pose.
   /// A zone's box is axis-aligned, so its rotation does not turn the box; only position
   /// and scale move and size it.

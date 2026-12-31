@@ -761,6 +761,10 @@ namespace editor {
       // the prepare below - which is where the scene reports them with file and line anyway.
       else if(name=="Zone3D") validate(sdk::Zone3D{},sdk::validate_zone3d);
       else if(name=="Lod3D") validate(sdk::Lod3D{},sdk::validate_lod3d);
+      // Animator3D names two rig files and a clip name, all of which the SDK's own validator can
+      // judge; whether the named clips and bones line up is caught by the prepare below, which
+      // reports it with file and line.
+      else if(name=="Animator3D") validate(sdk::Animator3D{},sdk::validate_animator3d);
       if(failure) {std::snprintf(error.message,sizeof(error.message),"%s",failure);return false;}
       if(!prepare_scene) return true;
       const bool prepared=context.scene(view).prepare(scene_,context.assets,error);context.scene(view).finish(prepared);return prepared;

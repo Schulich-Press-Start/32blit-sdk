@@ -73,6 +73,10 @@ std::set<std::filesystem::path> scene_3d_references(const std::filesystem::path 
                     // A Lod3D level mesh is loaded with the scene, so deleting the file breaks
                     // the scene the same way MeshRenderer3D::mesh does.
                     else if(type_name=="Lod3D"&&(key=="mesh_1"||key=="mesh_2")&&*value.value) mesh(value.value);
+                    // A rig's skeleton and clip file are loaded with the scene, so deleting either
+                    // breaks the scene exactly like deleting its mesh does.
+                    else if(type_name=="Animator3D"&&key=="skeleton"&&*value.value) references.insert(assets.path(value.value));
+                    else if(type_name=="Animator3D"&&key=="animations"&&*value.value) references.insert(assets.path(value.value));
                     else if(type_name=="Sprite3D"&&key=="asset"&&*value.value) {
                         const auto sprite=assets.sprite(value.value);
                         references.insert(assets.path(std::string(value.value)+".sprite.json"));references.insert(assets.path(sprite->clips.image));

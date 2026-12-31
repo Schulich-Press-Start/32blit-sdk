@@ -25,6 +25,16 @@ namespace sdk {
     uint16_t max_objects = 256;
     /// @brief Most draws (meshes, ropes and billboards) one scene may submit.
     uint16_t max_draws = 512;
+    /// @brief Most Animator3D components one scene may prepare. Each one owns a bone palette and a
+    /// copy of its mesh's vertex streams, prepared with the scene, so this bounds memory; the
+    /// per-frame cost is bounded by max_skinned_vertices instead, because cost follows vertices.
+    uint16_t max_animators = 64;
+    /// @brief Most skinned vertices one scene may prepare across every Animator3D. This is the
+    /// skinning budget: 2,048 vertices cost 1,583 us per fixed step on a 1 GHz Miyoo Mini Plus, and
+    /// the marginal cost above that is 772 ns a vertex (docs/3DPerformance.md,
+    /// tools/three-d-checks/miyoo-skinning.json). A scene that names more is refused at prepare
+    /// rather than shipping a frame that cannot hold it.
+    uint16_t max_skinned_vertices = 2048;
     /// @brief Most fixed physics steps one update may run; 25 is 250 ms. Whole excess steps are dropped.
     uint16_t max_catch_up_steps = 25;
     /// @brief Physics world settings.
@@ -47,6 +57,10 @@ namespace sdk {
     uint16_t visible_zones = 0;
     /// @brief Prepared Zone3D components in the active scene; 0 means nothing is zoned.
     uint16_t zone_count = 0;
+    /// @brief Skinned vertices the last update() rewrote for skinned meshes, summed over every
+    /// Animator3D that was enabled. Multiply by the measured per-vertex cost to get the skinning
+    /// time a frame paid; 0 means the scene animates nothing.
+    uint32_t skinned_vertices = 0;
     /// @brief Simulation time skipped because updates exceeded max_catch_up_steps, in milliseconds.
     uint64_t dropped_simulation_ms = 0;
     /// @brief The renderer lost resources and the scene must be prepared again.

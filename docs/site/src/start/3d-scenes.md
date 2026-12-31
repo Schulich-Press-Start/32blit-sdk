@@ -209,6 +209,37 @@ Every mesh in the set is loaded, uploaded and given its own instance when the sc
 
 Distance is measured from the frame's camera to the entity, so the component works outdoors and independently of `Zone3D`; a zone that declines a room declines its contents at every distance, and a room that is submitted still picks its level. Each entity picks its own level, and the mesh each level draws has its own material, so a cheaper mesh may carry a cheaper material - unless `MeshRenderer3D::material` overrides all of them, as it overrides the nearest mesh. [[sdk::Scene3D::pick]] tests the mesh that is actually drawn, so a distant entity can be hit only where its cheaper level has geometry.
 
+### Animating a mesh: Animator3D
+
+`Animator3D` deforms the mesh the entity already draws. It sits on the entity that has the
+`MeshRenderer3D` and names the two rig files; the mesh itself has to carry `skin`, one entry per
+vertex. The rig files and their rules are in [3D animation assets](3d-animation-assets.md).
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `skeleton` | empty | Project-relative `.skel.json`. Required. |
+| `animations` | empty | Project-relative `.anim3d.json`. Required. |
+| `clip` | empty | Clip to play. Empty holds the mesh's rest pose. |
+| `speed` | 1 | Clip time per second of game time. 0 pauses, negative plays backwards. |
+| `loop` | true | Wrap at the end of the clip, or hold its last pose. |
+| `enabled` | true | Off stops the pass outright, leaving the mesh in the last pose it was given. |
+
+A skinned primitive is drawn through a dynamic mesh the scene creates at load, so the deformation
+happens in place with no allocation and no destroy/recreate, and the entity keeps its ordinary
+draw: one instance per primitive, its own material, its own transform, and the same view culling as
+any other mesh. The pose the clip names at time 0 is written while the scene loads, so a scene that
+is drawn but never stepped - an editor preview, a paused menu - is already posed.
+
+`Animator3D` deforms `MeshRenderer3D::mesh` only. A `Lod3D` level keeps drawing its own mesh as
+authored, which is the point of a cheaper level: a distant character stops deforming instead of
+paying the full skinning bill at every distance. Naming a skinned mesh as a level is legal and
+simply draws it in its rest pose from there.
+
+A skinned mesh is one budget per scene: `Scene3DConfig::max_skinned_vertices` (2,048 by default)
+counts vertices across every `Animator3D`, and a scene that names more fails to load with a message
+naming the number rather than quietly clamping the rig. [[sdk::Scene3D::stats]] reports
+`skinned_vertices` for the last fixed step, which is the number the frame just paid for.
+
 ## Changing components while the game runs
 
 Game code can write 3D components in `game.world` at any time. The scene reads them again on every update and render: the scalar fields of `MeshRenderer3D` are copied on each update, then sent to the renderer on each frame. Fields that need files read or resources prepared do not change live.
@@ -222,6 +253,7 @@ Game code can write 3D components in `game.world` at any time. The scene reads t
 | `Rope3D`: `visible`, `cast_shadows`, `double_sided`, `lighting` and its `r`, `g`, `b` tint - a rope styles itself, so a `MeshRenderer3D` on the same entity does not style it | |
 | `RigidBody3D` material values, `Velocity3D`, `Joint3D` settings, `BuoyancyZone3D` | Enabling a `Joint3D` that was disabled when the scene loaded; destroying an entity that has a physics body, joint or rope |
 | `Zone3D` half-extents and `always_visible`, `Portal3D` `zone_a`/`zone_b`/`width`/`height`/`open`, `ZoneMember3D` `zone`, `Lod3D` `dist_1`/`dist_2`, and the `Transform3D` of any of them | `Lod3D` `mesh_1`/`mesh_2`; adding `Zone3D` to a scene that had none, or giving a scene more than 64 of them |
+| `Animator3D` `clip` (a name in the named `.anim3d.json`), `speed`, `loop` and `enabled` | `Animator3D` `skeleton` and `animations` paths |
 
 A change from the right-hand column, or a value the renderer cannot use, makes the frame fail with an error naming the problem, and `render_or_report` prints it on screen. Undo the change, or save and restore the world as shown in [Changing materials at runtime](3d-materials.md#swapping-the-mesh-or-material-file), which prepares the new paths.
 

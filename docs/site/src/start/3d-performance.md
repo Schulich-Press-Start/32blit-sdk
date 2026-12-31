@@ -261,6 +261,16 @@ two of them. A skinned mesh still gets per-chunk view culling, but not the rende
 cone cull. `tools/three-d-checks/miyoo-skinning.json`; see
 [3D animation assets](3d-animation-assets.md) for the rig files.
 
+In a scene this is what `Animator3D` pays for you, and the same number is the scene's budget:
+`Scene3DConfig::max_skinned_vertices` bounds skinned vertices across every rig in the scene, and a
+scene that asks for more fails to load rather than shipping a frame that cannot hold it. Two things
+make the bill smaller than a count of characters suggests. Only the nearest mesh of an entity
+deforms, so a `Lod3D` level stops paying the moment the camera gets far enough away. And a rig with
+nothing to animate rewrites nothing: a clip paused with `speed` 0, a non-looping clip at its end, or
+`enabled` false skips the palette, the blend and the rewrite, so an idle guard in a corridor costs
+zero rather than a share of the frame. [[sdk::Scene3D::stats]] reports `skinned_vertices` for the
+last fixed step - read it on a debug HUD to see what your cast actually costs.
+
 ## T113 class devices
 
 The SDK compiles and links the 3D renderer for the T113-S3 (`tools/check-3d-devices.sh`), and the scene stack builds for it. No T113 frame rate, memory headroom, NEON throughput or timer measurement has been made. The Miyoo numbers above do not carry over: the CPU, memory and display path differ. Measure on the device before planning a T113 game around a frame rate.
