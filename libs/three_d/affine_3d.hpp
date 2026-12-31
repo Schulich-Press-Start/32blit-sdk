@@ -83,6 +83,27 @@ namespace sdk {
     };
   }
 
+  /// @brief Test whether a matrix could be inverted, without computing the inverse.
+  /// This is the determinant of the 3x3 part, so it costs a few multiplies rather than a
+  /// division and a full adjugate: use it to reject a flat matrix on a path that will not use
+  /// the inverse, and call affine3d_inverse() when you need the inverse anyway.
+  /// @param matrix The matrix to test.
+  /// @return false when any entry is non-finite or the 3x3 part has no inverse.
+  inline bool affine3d_invertible(const Affine3D &matrix) noexcept {
+    if(!affine3d_finite(matrix)) return false;
+    const auto v = [&](unsigned index) { return double(matrix.m[index]); };
+    double scale = 0;
+    for(unsigned row = 0; row < 3; ++row)
+      for(unsigned column = 0; column < 3; ++column)
+        scale = std::max(scale, std::fabs(v(row * 4 + column)));
+    if(scale == 0) return false;
+    const double a = v(0) / scale, b = v(1) / scale, c = v(2) / scale;
+    const double d = v(4) / scale, e = v(5) / scale, f = v(6) / scale;
+    const double g = v(8) / scale, h = v(9) / scale, i = v(10) / scale;
+    const double determinant = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+    return std::isfinite(determinant) && determinant != 0;
+  }
+
   /// @brief Invert a matrix.
   /// @return false, leaving output unchanged, when the matrix is not finite or not invertible.
   inline bool affine3d_inverse(const Affine3D &matrix, Affine3D &output) noexcept {

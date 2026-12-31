@@ -80,6 +80,13 @@ target_compile_definitions(blit_skin_bench PRIVATE
     BLIT3D_BENCH_COMPILER_VERSION="${CMAKE_CXX_COMPILER_VERSION}"
     BLIT3D_BENCH_BUILD_CONFIG="$<IF:$<BOOL:$<CONFIG>>,$<CONFIG>,unspecified>")
 
+add_executable(blit_skeleton_3d_tests skeleton_3d_test.cpp)
+target_link_libraries(blit_skeleton_3d_tests PRIVATE Blit3D)
+set_target_properties(blit_skeleton_3d_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME Blit3D.SkeletonMaths COMMAND blit_skeleton_3d_tests)
+set_tests_properties(Blit3D.SkeletonMaths PROPERTIES TIMEOUT 10)
+
 add_executable(blit_pixel_art_sampling_tests pixel_art_sampling_test.cpp)
 target_include_directories(blit_pixel_art_sampling_tests PRIVATE ..)
 set_target_properties(blit_pixel_art_sampling_tests PROPERTIES
