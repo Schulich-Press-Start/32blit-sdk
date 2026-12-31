@@ -101,6 +101,32 @@ struct ExactPerspective {
     void advance(unsigned count) noexcept { x += static_cast<int>(count); }
 #if (defined(__ARM_NEON) || defined(__ARM_NEON__)) && !defined(BLIT3D_SCALAR_SPANS)
     uint32x4_t four() const noexcept {
+        alignas(16) static constexpr float lanes[4] = {0.5f, 1.5f, 2.5f, 3.5f};
+        const float32x4_t px = vaddq_f32(vdupq_n_f32(static_cast<float>(x) - x_origin), vld1q_f32(lanes));
+        const float32x4_t q = vmlaq_n_f32(vdupq_n_f32(q_row), px, dq_dx);
+        // Two Newton-Raphson steps refine vrecpeq_f32 to full 24-bit IEEE float precision.
+        float32x4_t inv = vrecpeq_f32(q);
+        inv = vmulq_f32(vrecpsq_f32(q, inv), inv);
+        inv = vmulq_f32(vrecpsq_f32(q, inv), inv);
+        const float32x4_t su = constant_u ? vdupq_n_f32(u)
+            : vmulq_f32(vmlaq_n_f32(vdupq_n_f32(uq_row), px, duq_dx), inv);
+        const float32x4_t sv = constant_v ? vdupq_n_f32(v)
+            : vmulq_f32(vmlaq_n_f32(vdupq_n_f32(vq_row), px, dvq_dx), inv);
+        const float32x4_t uv_limit = vdupq_n_f32(2147483520.0f);
+        const uint32x4_t ok = vandq_u32(
+            vandq_u32(vcltq_f32(vabsq_f32(su), uv_limit), vcltq_f32(vabsq_f32(sv), uv_limit)),
+            vcgtq_f32(vabsq_f32(q), vdupq_n_f32(1e-30f)));
+        if (vget_lane_u64(vreinterpret_u64_u32(vand_u32(vget_low_u32(ok), vget_high_u32(ok))), 0)
+            == 0xffffffffffffffffull) {
+            int32x4_t iu = vcvtq_s32_f32(su);
+            int32x4_t iv = vcvtq_s32_f32(sv);
+            // Floor negative fractions: vcgtq_f32 yields 0xffffffff (-1) where trunc > value.
+            iu = vaddq_s32(iu, vreinterpretq_s32_u32(vcgtq_f32(vcvtq_f32_s32(iu), su)));
+            iv = vaddq_s32(iv, vreinterpretq_s32_u32(vcgtq_f32(vcvtq_f32_s32(iv), sv)));
+            const uint32x4_t tu = vandq_u32(vreinterpretq_u32_s32(iu), vdupq_n_u32(mask_u));
+            const uint32x4_t tv = vandq_u32(vreinterpretq_u32_s32(iv), vdupq_n_u32(mask_v));
+            return vorrq_u32(tu, vshlq_u32(tv, vdupq_n_s32(static_cast<int32_t>(shift))));
+        }
         uint32x4_t value = vdupq_n_u32(at(x));
         value = vsetq_lane_u32(at(x + 1), value, 1);
         value = vsetq_lane_u32(at(x + 2), value, 2);

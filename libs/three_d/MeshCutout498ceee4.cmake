@@ -8,7 +8,7 @@ function(blit3d_stage_cutout)
 
     set(shader "${blit3d_patched_include}/Rendering/Pipeline/Rasterizer/Textured.hpp")
     file(READ "${shader}" content)
-    blit3d_require_perspective_hash("${content}" 1a009026a7eed0e354c4645fbc8ce8c4725564428d506d592e2205f6395ba0e0 "mesh cutout Textured.hpp input")
+    blit3d_require_perspective_hash("${content}" 845f42f3ce2eca2823b9402a185de10be1fca2b809bc2b6d2a4aceca6f6baf67 "mesh cutout Textured.hpp input")
     string(REPLACE "<bool Simple, bool Flat>" "<bool Simple, bool Flat, bool Cutout = false>" content "${content}")
     string(REPLACE "operator()<Simple, Flat>" "operator()<Simple, Flat, Cutout>" content "${content}")
     string(REPLACE [=[                    p->textured_row(unsigned(count),Simple && !PixelArt,Flat,Affine,PixelArt);]=]
@@ -22,13 +22,14 @@ function(blit3d_stage_cutout)
         "if (Simple && !Affine && (Cutout || dq_dx != 0.0f))" content "${content}")
     string(REPLACE [=[                                p->textured_chunk(depth,unsigned(step),z_val,z_step,!Flat && sdk::textured_span_detail::selected_neon);
 #endif
-                            if constexpr (Flat)]=]
-        [=[                                p->textured_chunk(depth,unsigned(step),z_val,z_step,!Cutout && !Flat && sdk::textured_span_detail::selected_neon);
+                            sdk::mapped_span_detail::draw_with_addresses<Flat>]=]
+        [=[                                p->textured_chunk(depth,unsigned(step),z_val,z_step,!Cutout && sdk::textured_span_detail::selected_neon);
 #endif
                             if constexpr (Cutout)
                                 sdk::mapped_span_detail::draw_cutout<Flat>(depth,pixels,step,state,steps,
                                     {texData,texShiftU,texMaskU,texMaskV},{flatRw,flatGw,flatBw},mapping,tex.coverage);
-                            else if constexpr (Flat)]=] content "${content}")
+                            else
+                                sdk::mapped_span_detail::draw_with_addresses<Flat>]=] content "${content}")
     string(REPLACE "p->textured_chunk(zb,unsigned(step),z_val,z_step,sdk::textured_span_detail::selected_neon);"
         "p->textured_chunk(zb,unsigned(step),z_val,z_step,!Cutout && sdk::textured_span_detail::selected_neon);" content "${content}")
     string(REPLACE [=[                        sdk::textured_span_detail::draw_selected<Flat>(depth, pixels, step, state, steps,

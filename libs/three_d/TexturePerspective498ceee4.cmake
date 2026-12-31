@@ -218,12 +218,8 @@ string(REPLACE [==[
                             if(auto *p=sdk::raster_profile_detail::current)
                                 p->textured_chunk(depth,unsigned(step),z_val,z_step,!Flat && sdk::textured_span_detail::selected_neon);
 #endif
-                            if constexpr (Flat)
-                                sdk::mapped_span_detail::draw_scalar_with_addresses<Flat>(depth,pixels,step,state,steps,
-                                    {texData,texShiftU,texMaskU,texMaskV},{flatRw,flatGw,flatBw},mapping);
-                            else
-                                sdk::mapped_span_detail::draw_with_addresses<Flat>(depth,pixels,step,state,steps,
-                                    {texData,texShiftU,texMaskU,texMaskV},{flatRw,flatGw,flatBw},mapping);
+                            sdk::mapped_span_detail::draw_with_addresses<Flat>(depth,pixels,step,state,steps,
+                                {texData,texShiftU,texMaskU,texMaskV},{flatRw,flatGw,flatBw},mapping);
                         }
                         cur_x += step;
                         count -= step;
@@ -398,7 +394,7 @@ string(REPLACE [==[                    {
                     }
 
 ]==] content "${content}")
-blit3d_require_perspective_hash("${content}" 1a009026a7eed0e354c4645fbc8ce8c4725564428d506d592e2205f6395ba0e0 "Textured.hpp output")
+blit3d_require_perspective_hash("${content}" 845f42f3ce2eca2823b9402a185de10be1fca2b809bc2b6d2a4aceca6f6baf67 "Textured.hpp output")
 file(WRITE "${blit3d_patched_include}/Rendering/Pipeline/Rasterizer/Textured.hpp" "${content}")
 
 # Lightmap.hpp: exact pinned input, reviewable replacements, exact output identity.
