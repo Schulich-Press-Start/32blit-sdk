@@ -7,6 +7,7 @@
 #include "engine/api_private.hpp"
 #include "engine/update_hooks.hpp"
 #include "engine/render_timing.hpp"
+#include "audio/audio.hpp"
 
 #include <algorithm>
 #include <array>
@@ -39,10 +40,12 @@ namespace {
     return state;
   }
   void debug_line(const char *text) { std::fprintf(stderr, "%s\n", text); }
+  blit::AudioChannel audio_channels[CHANNEL_COUNT];
   const blit::APIConst graphics_api = [] {
     blit::APIConst result{};
     result.version_major = blit::api_version_major;
     result.version_minor = blit::api_version_minor;
+    result.channels = audio_channels;
     result.now = milliseconds; result.random = random_value; result.debug = debug_line;
     result.get_us_timer = microseconds; result.get_max_us_timer = maximum_timer;
     return result;
@@ -414,6 +417,74 @@ namespace {
 }
 
 namespace {
+  std::string test_tone() {
+    std::string result="RIFF";
+    const auto le=[&](uint32_t n,unsigned count) { for(unsigned i=0;i<count;++i) result+=char(n>>(8*i)); };
+    le(42,4);result+="WAVEfmt ";le(16,4);le(1,2);le(1,2);
+    le(22050,4);le(44100,4);le(2,2);le(16,2);
+    result+="data";le(6,4);le(1024,2);le(1024,2);le(1024,2);
+    return result;
+  }
+
+  void authored_audio_follows_the_listener_and_a_sealed_room() {
+    Project project;
+    project.put("assets/tone.wav",test_tone());
+    project.put("motion.scene","scene 1 Sound\nentity camera\n Transform3D z=8\n Camera3D far_plane=30\n"
+      "entity room_a\n Transform3D z=6\n Zone3D half_x=4 half_y=3 half_z=3\n"
+      "entity room_b\n Transform3D z=-2\n Zone3D half_x=4 half_y=3 half_z=3\n AudioZone3D occlusion_damp=.25\n"
+      "entity door\n Transform3D z=1.5\n Portal3D zone_a=@room_a zone_b=@room_b width=2 height=2\n"
+      "entity tone\n Transform3D x=2 z=-2\n"
+      " AudioEmitter3D clip=assets/tone.wav loop=true play_on_start=true min_distance=11 max_distance=13\n"
+      "entity cue\n Transform3D\n AudioEmitter3D clip=assets/tone.wav spatial=false volume=.5\n");
+    sdk::GameScene game{16};
+    sdk::GameScene3D view{game};
+    CHECK(game.open());
+    auto &scene=view.scene();
+    const auto tone=game.world.find("tone"),cue=game.world.find("cue");
+    const auto allocations_before=allocations;
+    CHECK(blit::is_audio_playing());
+    const auto open=blit::get_stereo_audio_frame();
+    CHECK(open.right==1024 && open.left>0 && open.left<open.right);
+    CHECK(int(blit::get_audio_frame())-32768==1024);
+    CHECK(allocations==allocations_before);
+    auto *door=game.world.get<sdk::Portal3D>(game.world.find("door"));
+    auto *position=game.world.get<sdk::Transform3D>(tone);
+    CHECK(door && position);
+    const auto advance=[&] { clock_time+=10;view.update(clock_time-10); };
+    door->open=false;
+    advance();
+    CHECK(!scene.zone_visible(game.world.find("room_b")));
+    const auto closed=blit::get_stereo_audio_frame();
+    CHECK(closed.right==256 && closed.left>0 && closed.left<closed.right);
+    door->open=true;
+    position->x=-2;
+    advance();
+    const auto left=blit::get_stereo_audio_frame();
+    CHECK(left.left==open.right && left.right==open.left);
+    position->z=-8;
+    advance();
+    const auto far=blit::get_stereo_audio_frame();
+    CHECK(far.left==0 && far.right==0);
+    CHECK(scene.play_audio(cue));
+    for(int i=0;i<3;++i) {
+      const auto both=blit::get_stereo_audio_frame();
+      CHECK(both.left==512 && both.right==512);
+    }
+    CHECK(scene.stop_audio(tone));
+    CHECK(!blit::is_audio_playing());
+    CHECK(!scene.play_audio(game.world.find("door")));
+    position->z=-2;
+    advance();
+    CHECK(scene.play_audio(tone));
+    project.put("motion.scene","scene 1 Missing\nentity tone\n Transform3D\n AudioEmitter3D clip=assets/gone.wav\n");
+    CHECK(!game.open());
+    CHECK(blit::get_stereo_audio_frame().left==1024);
+    project.put("motion.scene","scene 1 Silent\nentity camera\n Transform3D z=8\n Camera3D\n");
+    CHECK(game.open());
+    CHECK(!blit::is_audio_playing());
+    CHECK(blit::get_stereo_audio_frame().left==0);
+  }
+
   void authored_decal_is_reused_through_the_native_game() {
     Project project;
     project.put("motion.scene", "scene 1 Decal\nentity camera\n Transform3D z=5\n Camera3D\n"
@@ -441,6 +512,7 @@ namespace {
 
 int main() {
   authored_decal_is_reused_through_the_native_game();
+  authored_audio_follows_the_listener_and_a_sealed_room();
   rendering_samples_committed_updates_without_touching_simulation();
   reset_render_interpolation_snaps_to_the_current_pose();
   reload_and_travel_restart_history_and_failed_loads_keep_it();

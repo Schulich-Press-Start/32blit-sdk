@@ -9,7 +9,7 @@ public:
 
     static constexpr int sample_rate = 22050;
     static constexpr SDL_AudioFormat format = AUDIO_S16SYS;
-    static constexpr Uint8 channels = 1;
+    static constexpr Uint8 channels = 2;
 
     static bool cues_available();
     // One borrowed clip at a time. Its owner must stop it before freeing the data.

@@ -8,6 +8,7 @@
 #include "scene_text.hpp"
 #include "scene_billboards.hpp"
 #include "post_fx_3d.hpp"
+#include "spatial_audio_3d.hpp"
 #include "../three_d/billboard_math.hpp"
 #include "../three_d/detail/cpu_profile.hpp"
 #include "../three_d/skeleton_3d.hpp"
@@ -192,6 +193,8 @@ BLIT3D_VARIANT_BEGIN
       std::map<std::string, std::shared_ptr<const SpriteAsset3D>, std::less<>> sprite_names;
       std::map<std::string, std::shared_ptr<const TextureAsset3D>, std::less<>> texture_names;
       std::map<std::string, std::shared_ptr<const DecalAsset3D>, std::less<>> decal_names;
+      std::map<std::string, std::shared_ptr<const detail::NativeCueClip>, std::less<>> audio_names;
+      size_t audio_bytes=0;
       void retain(std::shared_ptr<const MaterialAsset3D> value) {
         if(!value) return;
         retain_unique(textures, value->texture);
@@ -221,6 +224,7 @@ BLIT3D_VARIANT_BEGIN
         };
         names(mesh_names); names(material_names); names(sprite_names); names(texture_names); names(decal_names);
         names(skeleton_names); names(animation_names);
+        names(audio_names); result += audio_bytes;
         return result;
       }
     };
@@ -248,6 +252,10 @@ BLIT3D_VARIANT_BEGIN
       UvScroll3D uv_scroll{};
       PostFx3D post_fx{};
       bool has_post_fx=false;
+      AudioEmitter3D emitter{};
+      AudioZone3D audio_zone{};
+      uint32_t audio_voice=scene_end;
+      bool has_emitter=false, has_audio_zone=false;
       double uv_u=0, uv_v=0;
       bool has_sprite=false, has_ui=false, has_decal=false, has_uv_scroll=false;
       bool render_sampled=false;
@@ -438,6 +446,9 @@ BLIT3D_VARIANT_BEGIN
       uint32_t root_post_fx=scene_end;
       detail::PostFx3DPass post_fx;
       thread_detail::Mutex post_fx_mutex;
+      std::vector<uint32_t> audio_objects;
+      detail::SpatialAudio3D audio;
+      bool has_audio_zones=false;
       uint32_t pointer_capture=scene_end, pointer_hover=scene_end;
       bool pointer_down=false;
       // Skinned vertices the prepared rigs rewrite per step, summed at prepare. update() reports it
@@ -548,6 +559,8 @@ BLIT3D_VARIANT_BEGIN
          !doc.decode(source, object.decal, object.has_decal, error) ||
          !doc.decode(source, object.uv_scroll, object.has_uv_scroll, error) ||
          !doc.decode(source, object.post_fx, object.has_post_fx, error) ||
+         !doc.decode(source, object.emitter, object.has_emitter, error) ||
+         !doc.decode(source, object.audio_zone, object.has_audio_zone, error) ||
          !doc.decode(source, object.rig_view, object.has_rig_view, error)) return false;
       if(!read_reference(doc, source, "Parent3D", "parent", object.parent_document, error) ||
          !read_reference(doc, source, "Joint3D", "a", object.joint_a_document, error) ||
@@ -603,6 +616,14 @@ BLIT3D_VARIANT_BEGIN
         if(!object.has_camera && object.parent_document!=scene_end)
           return fail_scene(error, doc, &source, "PostFx3D needs a camera or a root entity");
         reason=validate_post_fx3d(object.post_fx);
+      }
+      if(!reason && object.has_emitter) {
+        if(!object.has_transform) return fail_scene(error,doc,&source,"AudioEmitter3D requires Transform3D on the same entity");
+        reason=validate_audio_emitter3d(object.emitter);
+      }
+      if(!reason && object.has_audio_zone) {
+        if(!object.has_visibility_zone) return fail_scene(error,doc,&source,"AudioZone3D requires Zone3D on the same entity");
+        reason=validate_audio_zone3d(object.audio_zone);
       }
       if(!reason && object.has_uv_scroll) {
         if(!object.has_mesh || !*object.mesh.mesh || !object.has_transform)
@@ -1655,6 +1676,8 @@ BLIT3D_VARIANT_BEGIN
       const auto *decals=world.component_pool<Decal3D>();
       const auto *uv_scrolls=world.component_pool<UvScroll3D>();
       const auto *post_effects=world.component_pool<PostFx3D>();
+      const auto *emitters=world.component_pool<AudioEmitter3D>();
+      const auto *audio_zones=world.component_pool<AudioZone3D>();
       const auto *animators=world.component_pool<Animator3D>();
       const auto *controllers=world.component_pool<CharacterController3D>();
       const auto *triggers=world.component_pool<TriggerVolume3D>();
@@ -1709,6 +1732,8 @@ BLIT3D_VARIANT_BEGIN
         const auto *decal=fetch(decals,object.has_decal,object.entity);
         const auto *uv_scroll=fetch(uv_scrolls,object.has_uv_scroll,object.entity);
         const auto *post_fx=fetch(post_effects,object.has_post_fx,object.entity);
+        const auto *emitter=fetch(emitters,object.has_emitter,object.entity);
+        const auto *audio_zone=fetch(audio_zones,object.has_audio_zone,object.entity);
         if((!same_structure &&
             (bool(transform)!=object.has_transform || bool(parent)!=object.has_parent || bool(mesh)!=object.has_mesh ||
              bool(camera)!=object.has_camera || bool(light)!=object.has_light || bool(motion)!=object.has_motion ||
@@ -1719,7 +1744,8 @@ BLIT3D_VARIANT_BEGIN
              bool(membership)!=object.has_membership || bool(lod)!=object.has_lod ||
              bool(animator)!=object.has_animator || bool(controller)!=object.has_controller ||
              bool(trigger)!=object.has_trigger || bool(rig_view)!=object.has_rig_view ||
-             bool(decal)!=object.has_decal || bool(uv_scroll)!=object.has_uv_scroll || bool(post_fx)!=object.has_post_fx)) ||
+             bool(decal)!=object.has_decal || bool(uv_scroll)!=object.has_uv_scroll || bool(post_fx)!=object.has_post_fx ||
+             bool(emitter)!=object.has_emitter || bool(audio_zone)!=object.has_audio_zone)) ||
            (collider && !same_collider(*collider,object.collider)) ||
            (body && body->enabled!=object.rigid_body.enabled) ||
            (rope && (rope->segments!=object.rope.segments || rope->enabled!=object.rope.enabled)))
@@ -1946,6 +1972,16 @@ BLIT3D_VARIANT_BEGIN
           if(const char *reason=validate_decal3d(*decal)) return invalid(reason,Error3D::InvalidRenderOptions);
           std::memcpy(&object.decal,decal,sizeof(*decal));
         }
+        if(emitter && changed(*emitter,object.emitter)) {
+          if(std::strncmp(emitter->clip,object.emitter.clip,path_field_size))
+            return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
+          if(const auto *reason=validate_audio_emitter3d(*emitter)) return invalid(reason,Error3D::InvalidRenderOptions);
+          std::memcpy(&object.emitter,emitter,sizeof(*emitter));
+        }
+        if(audio_zone && changed(*audio_zone,object.audio_zone)) {
+          if(const auto *reason=validate_audio_zone3d(*audio_zone)) return invalid(reason,Error3D::InvalidRenderOptions);
+          object.audio_zone=*audio_zone;
+        }
         if(post_fx) {
           if(!object.has_camera && parent && parent->parent)
             return invalid("PostFx3D needs a camera or a root entity",Error3D::InvalidTransform);
@@ -1979,6 +2015,8 @@ BLIT3D_VARIANT_BEGIN
         world.each<Decal3D>(membership);
         world.each<UvScroll3D>(membership);
         world.each<PostFx3D>(membership);
+        world.each<AudioEmitter3D>(membership);
+        world.each<AudioZone3D>(membership);
         world.each<Zone3D>(membership);
         world.each<Portal3D>(membership);
         world.each<ZoneMember3D>(membership);
@@ -2270,6 +2308,36 @@ BLIT3D_VARIANT_BEGIN
       if(pointing) state.pointer_hover = find(hovered_entity);
       state.zone_buckets_dirty = false;
     }
+    void sync_audio(Prepared3D &state) noexcept {
+      if(state.audio_objects.empty()) return;
+      Camera3DValue listener;
+      bool have_listener=false;
+      for(const auto &object:state.objects) if(object.alive && object.has_camera && object.camera.active) {
+        have_listener=world_camera(object,listener);
+        break;
+      }
+      Vec3D right{};
+      if(have_listener) {
+        right=vec3d_cross(vec3d_subtract(listener.target,listener.position),listener.up);
+        vec3d_normalize(right);
+        if(state.has_audio_zones) apply_zone_pass(state,listener);
+      }
+      for(const auto index:state.audio_objects) {
+        const auto &object=state.objects[index];
+        if(!object.alive) { state.audio.stop(object.audio_voice);continue; }
+        const Vec3D position{object.world.m[3],object.world.m[7],object.world.m[11]};
+        float damping=have_listener?1.f:0.f;
+        if(have_listener && object.emitter.spatial && state.has_audio_zones) {
+          const auto slot=object.membership_object!=scene_end ? state.objects[object.membership_object].zone_slot : placement_zone(object.world,state);
+          if(slot!=no_zone && !(state.visible_zones&(1ull<<slot))) {
+            const auto &zone=state.objects[state.zone_object[slot]];
+            if(zone.alive && zone.has_audio_zone) damping=zone.audio_zone.occlusion_damp;
+          }
+        }
+        state.audio.gain(object.audio_voice,object.emitter,damping,vec3d_subtract(position,listener.position),right);
+      }
+    }
+
     // Which room a static object was authored inside, by box containment only: the cheapest
     // rule, and the one that can be checked in the editor against the zone wireframe. A prop
     // outside every room stays always visible, so scenes with zones but no placement keep
@@ -2599,6 +2667,7 @@ BLIT3D_VARIANT_BEGIN
         staged.rig = rig.get();
         return true;
       };
+      std::vector<const detail::NativeCueClip *> audio_clips;
       auto stage_object = [&](const SceneDocument &source_doc, size_t index) {
         const auto &source = source_doc.objects()[index];
         Object3D object;
@@ -2620,6 +2689,7 @@ BLIT3D_VARIANT_BEGIN
           state->objects.push_back(object);
           state->document_objects[index]=static_cast<uint32_t>(state->objects.size()-1);
           if(object.has_uv_scroll) state->uv_objects.push_back(state->document_objects[index]);
+          if(object.has_audio_zone) state->has_audio_zones=true;
           if(object.has_post_fx) {
             const auto slot=state->document_objects[index];
             if(!object.has_camera) {
@@ -2628,6 +2698,25 @@ BLIT3D_VARIANT_BEGIN
               state->root_post_fx=slot;
             }
             state->post_fx_objects.push_back(slot);
+          }
+        }
+        if(object.has_emitter && *object.emitter.clip) {
+          const std::string_view path=object.emitter.clip;
+          const bool first=state->cpu->audio_names.find(path)==state->cpu->audio_names.end();
+          const auto clip=named(state->cpu->audio_names,previous?&previous->audio_names:nullptr,path,[&] {
+            try {
+              return std::make_shared<const detail::NativeCueClip>(detail::load_native_wav(*state->cpu->assets,path));
+            } catch(const std::runtime_error &failure) { throw ProjectAssetError(path,failure.what()); }
+          });
+          if(first) {
+            state->cpu->audio_bytes+=sizeof(*clip)+clip->samples.capacity()*sizeof(int16_t);
+            if(state->cpu->audio_bytes>ProjectAssets::asset_limit)
+              return fail_scene(error,source_doc,&source,"Prepared AudioEmitter3D clips exceed the PCM size limit");
+          }
+          if(!source.prefab) {
+            state->objects.back().audio_voice=uint32_t(audio_clips.size());
+            state->audio_objects.push_back(state->document_objects[index]);
+            audio_clips.push_back(clip.get());
           }
         }
         if(object.has_sprite && *object.sprite.asset) {
@@ -2929,6 +3018,7 @@ BLIT3D_VARIANT_BEGIN
       state->links.reserve(size_t(portals) * 2);
       state->lamps.reserve(state->objects.size());
       if(!state->post_fx_objects.empty()) state->post_fx.prepare(Renderer3D::render_width(),Renderer3D::render_height());
+      if(!audio_clips.empty()) state->audio.prepare(std::move(audio_clips));
       impl_->prepare_zones(*state);
       if(!prepare_physics(*state,doc,config(),error)) return false;
       for(const auto &object:state->objects) {
@@ -3003,6 +3093,15 @@ BLIT3D_VARIANT_BEGIN
                   [](Entity a, Entity b) { return a.index() < b.index(); });
       }
       impl_->active.swap(impl_->staged);
+      if(runtime && !impl_->active->audio_objects.empty()) {
+        auto &state=*impl_->active;
+        impl_->sync_audio(state);
+        for(const auto index:state.audio_objects) {
+          const auto &object=state.objects[index];
+          if(object.emitter.play_on_start) state.audio.play(object.audio_voice);
+        }
+        state.audio.activate();
+      }
       ++impl_->session->epoch;
       impl_->statistics.refresh_required = false;
       reset_clock(impl_->clock);
@@ -3071,6 +3170,30 @@ BLIT3D_VARIANT_BEGIN
     // Not a zone entity: nothing to decline, so a caller asking about it gets the answer
     // that keeps its own behaviour unchanged.
     return true;
+  }
+  bool Scene3D::play_audio(Entity entity) noexcept {
+    if(!impl_->active || !impl_->active->runtime || !impl_->active->runtime->world().alive(entity)) return false;
+    auto &state=*impl_->active;
+    for(const auto index:state.audio_objects) {
+      const auto &object=state.objects[index];
+      if(object.entity.index()==entity.index() && object.entity.generation()==entity.generation()) {
+        state.audio.play(object.audio_voice);
+        return true;
+      }
+    }
+    return false;
+  }
+  bool Scene3D::stop_audio(Entity entity) noexcept {
+    if(!impl_->active || !impl_->active->runtime || !impl_->active->runtime->world().alive(entity)) return false;
+    auto &state=*impl_->active;
+    for(const auto index:state.audio_objects) {
+      const auto &object=state.objects[index];
+      if(object.entity.index()==entity.index() && object.entity.generation()==entity.generation()) {
+        state.audio.stop(object.audio_voice);
+        return true;
+      }
+    }
+    return false;
   }
   size_t Scene3D::zone_debug(const Camera3DValue *camera, ZoneDebug3D *output, size_t capacity) const noexcept {
     auto *state = impl_->staged ? impl_->staged.get() : impl_->active.get();
@@ -3776,6 +3899,7 @@ BLIT3D_VARIANT_BEGIN
 #endif
       run_camera_rigs(state);
       }
+      impl_->sync_audio(state);
       const auto advance_uv=[](double &phase,float speed) {
         if(!speed) return;
         constexpr double seconds=double(step_ms)/1000.0;

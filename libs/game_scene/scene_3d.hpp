@@ -373,8 +373,16 @@ namespace sdk {
     /// same way. True before any frame has been drawn with zones, for an entity that is not a
     /// Zone3D, and for every zone in a scene that has none.
     /// @param zone An entity with Zone3D in the active scene.
-    /// @return Whether that zone was submitted by the last render()/record().
+    /// @return Whether the latest visibility pass submitted that zone.
     bool zone_visible(Entity zone) const noexcept;
+    /// @brief Start or restart a prepared emitter. It plays alongside other emitters and ordinary audio cues.
+    /// @param entity The live entity carrying AudioEmitter3D.
+    /// @return False when the scene has no prepared clip for this entity.
+    bool play_audio(Entity entity) noexcept;
+    /// @brief Stop a prepared emitter without releasing its clip.
+    /// @param entity The live entity carrying AudioEmitter3D.
+    /// @return False when the scene has no prepared clip for this entity.
+    bool stop_audio(Entity entity) noexcept;
     /// @brief Where a world point lands in the image the active scene draws or would draw.
     /// This is the pairing every world-space HUD marker needs: project the entity's head with it,
     /// plot the result with ScreenUi, and the marker sits where the camera sees the head. Nothing

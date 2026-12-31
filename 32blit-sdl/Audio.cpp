@@ -58,8 +58,10 @@ void Audio::stop_cue(const void *owner) {
 void Audio::fill(void *userdata, Uint8 *stream, int len) {
     auto &audio = *static_cast<Audio *>(userdata);
     auto *samples = reinterpret_cast<Sint16 *>(stream);
-    for(int i = 0; i < len / static_cast<int>(sizeof(Sint16)); ++i) {
-        samples[i] = static_cast<int>(blit::get_audio_frame()) - 0x8000;
+    for(int i=0;i<len/static_cast<int>(channels*sizeof(Sint16));++i) {
+        const auto frame=blit::get_stereo_audio_frame();
+        samples[2*i]=frame.left;
+        samples[2*i+1]=frame.right;
     }
 
     if(audio.cue_remaining) {

@@ -769,6 +769,8 @@ namespace editor {
       else if(name=="Decal3D") validate(sdk::Decal3D{},sdk::validate_decal3d);
       else if(name=="UvScroll3D") validate(sdk::UvScroll3D{},sdk::validate_uvscroll3d);
       else if(name=="PostFx3D") validate(sdk::PostFx3D{},sdk::validate_post_fx3d);
+      else if(name=="AudioEmitter3D") validate(sdk::AudioEmitter3D{},sdk::validate_audio_emitter3d);
+      else if(name=="AudioZone3D") validate(sdk::AudioZone3D{},sdk::validate_audio_zone3d);
       // Animator3D names two rig files and a clip name, all of which the SDK's own validator can
       // judge; whether the named clips and bones line up is caught by the prepare below, which
       // reports it with file and line.

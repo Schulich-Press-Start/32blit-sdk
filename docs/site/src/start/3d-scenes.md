@@ -398,6 +398,12 @@ Add `PostFx3D` to the active camera or to one root entity for scene-wide default
 - `bloom_enabled` turns on a small glow around highlights. `bloom_threshold` selects bright texels from 0 to 1, and `bloom_intensity` scales the glow from 0 to 4. Bloom is off by default.
 - `enabled=false` bypasses all effects. The settings can change while the scene runs; the workspace is reserved at load.
 
+## Spatial sound
+
+Attach `AudioEmitter3D` to an entity with `Transform3D` and set `clip` to a project-relative PCM WAV. `play_on_start` starts it on a successful load; `loop` repeats it. To play or stop an authored emitter from game code, call [[sdk::Scene3D::play_audio]] or [[sdk::Scene3D::stop_audio]] with its entity. A clip change needs a reload; position, distance range, volume and loop settings are live.
+
+A spatial voice stays at full `volume` to `min_distance`, then fades linearly to silence at `max_distance`. Stereo output pans relative to the active camera; mono output preserves distance and room attenuation. Add `AudioZone3D` alongside `Zone3D` to multiply the gain of voices in that room by `occlusion_damp` when the room is hidden. `spatial=false` plays centered without distance or room attenuation.
+
 ## Changing components while the game runs
 
 Game code can write 3D components in `game.world` at any time. The scene reads them again on every update and render: the scalar fields of `MeshRenderer3D` are copied on each update, then sent to the renderer on each frame. Fields that need files read or resources prepared do not change live.

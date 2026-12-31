@@ -106,6 +106,8 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Motion3D` | Constant velocity (metres per second) and spin (degrees per second), applied while the game runs. |
 | `UvScroll3D` | `scroll_u` and `scroll_v` set the [texture scroll speeds](../start/3d-materials.md#scrolling-a-mesh-texture) of a `MeshRenderer3D` while the game runs. |
 | `PostFx3D` | Exposure, tint, vignette and bloom for the [final 3D image](../start/3d-scenes.md#post-processing-the-3d-image). Attach to a camera or a scene root. |
+| `AudioEmitter3D` | A project WAV, placed by `Transform3D`, with distance range, volume, loop, start and spatial options. See [Spatial sound](../start/3d-scenes.md#spatial-sound). |
+| `AudioZone3D` | `occlusion_damp` for voices in a hidden room. Attach to the same entity as `Zone3D`. |
 | `Sprite3D` | See [Billboards](#billboards-sprite3d-and-ui3d). |
 | `Ui3D` | See [Billboards](#billboards-sprite3d-and-ui3d). |
 | `Decal3D` | An image stuck to a surface - a scorch mark, a footprint, a hit spark. The standard field rows: `texture` (any project image), `width`/`height` (metres), `pivot_x`/`pivot_y`, `visible`, `lit`, tint `r`, `g`, `b`, `opacity`, `alpha_cutoff`, `blend` (**Cutout**/**Alpha**), `filter` and `depth_bias` (metres the quad floats in front of the surface it marks). The image's own alpha decides the shape. See [Decal3D](../start/3d-billboards.md#decal3d-sticking-a-picture-to-a-surface). |

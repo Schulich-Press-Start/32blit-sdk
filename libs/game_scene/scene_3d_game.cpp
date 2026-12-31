@@ -11,12 +11,14 @@ namespace sdk {
       sprites_(game.world, game.world.capacity()), ui_panels_(game.world, game.world.capacity()),
       decals_(game.world, game.world.capacity()), uv_scrolls_(game.world, game.world.capacity()),
       post_effects_(game.world, game.world.capacity()),
+      audio_emitters_(game.world, game.world.capacity()), audio_zones_(game.world, game.world.capacity()),
+      zones_(game.world, game.world.capacity()), portals_(game.world, game.world.capacity()), zone_members_(game.world, game.world.capacity()),
       rigid_bodies_(game.world, game.world.capacity()), colliders_(game.world, game.world.capacity()),
       velocities_(game.world, game.world.capacity()), joints_(game.world, game.world.capacity()),
       ropes_(game.world, game.world.capacity()), buoyancy_zones_(game.world, game.world.capacity()),
       controllers_(game.world, game.world.capacity()), triggers_(game.world, game.world.capacity()),
-      camera_rigs_(game.world, game.world.capacity()),
-      scene_(std::move(session)) {
+      camera_rigs_(game.world, game.world.capacity()), animators_(game.world, game.world.capacity()),
+      lods_(game.world, game.world.capacity()), scene_(std::move(session)) {
     game_.set_load_hooks({this, prepare, finish, preload, retain, prepare_restore, true, update_hook, pause_hook});
     scene_.set_render_transform_sampler({&game_, render_time, sample_transform, interpolation_enabled});
   }

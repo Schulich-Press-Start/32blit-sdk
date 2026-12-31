@@ -377,6 +377,30 @@ namespace sdk {
   /** @var Decal3D::depth_bias
       @brief Metres the quad floats out of the surface along its front. */
 
+  /// @brief A prepared PCM voice placed by the entity's Transform3D.
+  struct AudioEmitter3D {
+    /// @brief Project-relative PCM WAV. An empty path produces no sound.
+    char clip[path_field_size] = {};
+    /// @brief Distance in metres before falloff begins.
+    float min_distance = 1.5f;
+    /// @brief Distance in metres where the voice becomes inaudible.
+    float max_distance = 18;
+    /// @brief Gain from zero to one.
+    float volume = 1;
+    /// @brief Repeat the clip until stopped.
+    bool loop = false;
+    /// @brief Start the clip after a successful scene load.
+    bool play_on_start = false;
+    /// @brief Use distance, room occlusion and stereo pan; otherwise play centered at volume.
+    bool spatial = true;
+  };
+
+  /// @brief Optional acoustic settings on the same entity as a Zone3D.
+  struct AudioZone3D {
+    /// @brief Gain multiplier for spatial voices when the room is not visible, from zero to one.
+    float occlusion_damp = .45f;
+  };
+
   /// @brief Grade the rendered 3D image before the game's screen UI is drawn.
   struct PostFx3D {
     /// @brief Apply post effects; false leaves every pixel unchanged.
@@ -524,6 +548,14 @@ namespace sdk {
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.
   const char *validate_post_fx3d(const PostFx3D &value) noexcept;
+  /// @brief Validate an emitter's project path, range and gain.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_audio_emitter3d(const AudioEmitter3D &value) noexcept;
+  /// @brief Validate an audio zone's occlusion gain.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_audio_zone3d(const AudioZone3D &value) noexcept;
   /// @brief Check a CameraRig3D for values a view cannot be built from.
   /// A pitch window that crosses over, or a negative pivot distance, would put the eye somewhere the
   /// maths cannot aim at; the angles are authored in degrees because that is what an author thinks in.

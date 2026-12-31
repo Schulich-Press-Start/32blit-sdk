@@ -65,6 +65,11 @@ namespace sdk {
     ComponentPool<Decal3D> decals_;
     ComponentPool<UvScroll3D> uv_scrolls_;
     ComponentPool<PostFx3D> post_effects_;
+    ComponentPool<AudioEmitter3D> audio_emitters_;
+    ComponentPool<AudioZone3D> audio_zones_;
+    ComponentPool<Zone3D> zones_;
+    ComponentPool<Portal3D> portals_;
+    ComponentPool<ZoneMember3D> zone_members_;
     ComponentPool<RigidBody3D> rigid_bodies_;
     ComponentPool<Collider3D> colliders_;
     ComponentPool<Velocity3D> velocities_;
@@ -74,6 +79,8 @@ namespace sdk {
     ComponentPool<CharacterController3D> controllers_;
     ComponentPool<TriggerVolume3D> triggers_;
     ComponentPool<CameraRig3D> camera_rigs_;
+    ComponentPool<Animator3D> animators_;
+    ComponentPool<Lod3D> lods_;
     Scene3D scene_;
     // The last error logged by render_or_report() and pointer(), so a repeating error logs once.
     Error3D reported_render_error_ = Error3D::None;

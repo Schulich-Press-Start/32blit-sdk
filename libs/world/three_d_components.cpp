@@ -40,6 +40,8 @@ namespace sdk {
                 alpha_cutoff, blend, filter, depth_bias);
   SDK_COMPONENT(UvScroll3D, scroll_u, scroll_v);
   SDK_COMPONENT(PostFx3D, enabled, bloom_enabled, bloom_threshold, bloom_intensity, exposure, vignette, tint_r, tint_g, tint_b);
+  SDK_COMPONENT(AudioEmitter3D, clip, min_distance, max_distance, volume, loop, play_on_start, spatial);
+  SDK_COMPONENT(AudioZone3D, occlusion_damp);
   SDK_COMPONENT(Animator3D, skeleton, animations, clip, speed, loop, enabled);
   SDK_COMPONENT(CameraRig3D, mode, target, yaw, pitch, min_pitch, max_pitch, eye_height, orbit_distance,
                 smoothing, collide_walls, enabled);
@@ -239,6 +241,19 @@ namespace sdk {
 
   const char *validate_uvscroll3d(const UvScroll3D &value) noexcept {
     return bounded(value.scroll_u) && bounded(value.scroll_v) ? nullptr : "UvScroll3D speeds must be finite and within one million texture repeats per second.";
+  }
+
+  const char *validate_audio_emitter3d(const AudioEmitter3D &value) noexcept {
+    if(!std::memchr(value.clip,0,sizeof(value.clip)) || (*value.clip && !valid_project_relative_path(value.clip)))
+      return "AudioEmitter3D clip must be an empty or project-relative WAV path.";
+    if(!(value.min_distance>=0 && value.max_distance>value.min_distance && bounded(value.max_distance)))
+      return "AudioEmitter3D needs finite distances with 0 <= min_distance < max_distance.";
+    if(!(value.volume>=0 && value.volume<=1)) return "AudioEmitter3D volume must be between zero and one.";
+    return nullptr;
+  }
+
+  const char *validate_audio_zone3d(const AudioZone3D &value) noexcept {
+    return value.occlusion_damp>=0 && value.occlusion_damp<=1 ? nullptr : "AudioZone3D occlusion_damp must be between zero and one.";
   }
 
   const char *validate_post_fx3d(const PostFx3D &value) noexcept {

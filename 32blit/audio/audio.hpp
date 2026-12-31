@@ -212,6 +212,29 @@ namespace blit {
   /// @return The descriptor, or nullptr when none is attached.
   const AudioMixSource *audio_mix_source() noexcept;
 
+  /// @brief Independent spatial PCM bus, mixed alongside synth and auxiliary cues.
+  /// Use a descriptor with static lifetime. Callbacks run on the audio thread without allocating or blocking.
+  struct SpatialPcmSource {
+    /// @brief Add one sample frame to the accumulators. Mono output uses only @p left.
+    void (*mix)(bool stereo, int32_t &left, int32_t &right);
+    /// @brief Report whether any spatial voice is playing.
+    bool (*playing)();
+  };
+  /// @brief Attach or detach an immutable spatial PCM source. The owner synchronizes any mutable voice data.
+  /// @param source Static descriptor or nullptr.
+  void set_spatial_pcm_source(const SpatialPcmSource *source) noexcept;
+
+  /// @brief Signed left and right output at the engine sample rate.
+  struct StereoAudioFrame {
+    /// @brief Left output sample.
+    int16_t left;
+    /// @brief Right output sample.
+    int16_t right;
+  };
+  /// @brief Mix and advance the engine once, with separate left and right spatial output.
+  /// @return Signed stereo samples for the audio driver.
+  StereoAudioFrame get_stereo_audio_frame();
+
   /// @brief Mix the next output sample from all channels. Called by the port's audio driver, not by games.
   /// @return One unsigned 16-bit sample.
   uint16_t get_audio_frame();
