@@ -58,6 +58,16 @@ namespace sdk {
     size_t byte_cost = 0;
   };
 
+  /// @brief A decal image packed for a 3D billboard, loaded by ProjectAssets::decal3d().
+  /// Unlike an opaque mesh texture, a decal keeps the image's alpha: that alpha *is* the
+  /// decal's silhouette, which is why it cannot reuse texture3d()'s opaque RGB565 form.
+  struct DecalAsset3D {
+    /// @brief The image packed into RGB565 and alpha planes.
+    TexturePixels3D texture;
+    /// @brief Exclusive packed planes/owner cost.
+    size_t byte_cost = 0;
+  };
+
   /// @brief Sprite sheet packed for 3D billboards, loaded by ProjectAssets::sprite3d().
   struct SpriteAsset3D {
     /// @brief The 2D sprite it was converted from.
@@ -126,6 +136,9 @@ namespace sdk {
     std::shared_ptr<const SpriteAsset3D> sprite3d(std::string_view stem);
     /// @brief Load a fully opaque image with power-of-two sides (1 to 2048 pixels) as an RGB565 texture.
     std::shared_ptr<const TextureAsset3D> texture3d(std::string_view image_path);
+    /// @brief Load an image as a decal: RGB565 plus the image's own alpha, so coverage survives.
+    /// @throws ProjectAssetError for the same path, size and decoding problems texture3d() reports.
+    std::shared_ptr<const DecalAsset3D> decal3d(std::string_view image_path);
     /// @brief Load a material descriptor: an optional RGB "color" and an optional "texture" image.
     std::shared_ptr<const MaterialAsset3D> material3d(std::string_view descriptor_path);
     /// @brief Load a .mesh.json descriptor and its materials: 3 to 65535 [x,y,z,nx,ny,nz,u,v] vertices,
@@ -180,6 +193,7 @@ namespace sdk {
     std::map<std::filesystem::path, std::weak_ptr<const NativeMapAsset>> tilemaps_;
     std::map<std::filesystem::path, std::weak_ptr<const SpriteAsset3D>> sprites3d_;
     std::map<std::filesystem::path, std::weak_ptr<const TextureAsset3D>> textures3d_;
+    std::map<std::filesystem::path, std::weak_ptr<const DecalAsset3D>> decals3d_;
     std::map<std::filesystem::path, std::weak_ptr<const MaterialAsset3D>> materials3d_;
     std::map<std::filesystem::path, std::weak_ptr<const MeshAsset3D>> meshes3d_;
     std::map<std::filesystem::path, std::weak_ptr<const SkeletonAsset3D>> skeletons3d_;

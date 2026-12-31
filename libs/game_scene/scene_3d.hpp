@@ -78,7 +78,7 @@ namespace sdk {
   };
 
   /// @brief Which billboard of an object billboard_corners describes.
-  enum class SceneBillboardKind3D : uint8_t { Sprite, Ui };
+  enum class SceneBillboardKind3D : uint8_t { Sprite, Ui, Decal };
   /// @brief The nearest object under a screen point, from Scene3D::pick.
   struct ScenePick3D {
     /// @brief The entity hit (invalid in authoring views).

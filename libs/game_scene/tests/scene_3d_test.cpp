@@ -101,6 +101,7 @@ namespace {
     sdk::ComponentPool<sdk::Lod3D> lods{world, 16};
     sdk::ComponentPool<sdk::Animator3D> animators{world, 16};
     sdk::ComponentPool<sdk::CameraRig3D> camera_rigs{world, 16};
+    sdk::ComponentPool<sdk::Decal3D> decals{world, 16};
     sdk::Scene3D scene;
     sdk::SceneRuntime scenes;
     std::vector<std::shared_ptr<const std::string>> sources;
@@ -2928,6 +2929,233 @@ namespace {
   }
 
 
+  // A decal is an RGBA image, so the test PNG carries a real alpha channel: the left half opaque,
+  // the right half transparent. That split is what proves coverage reaches the quad - a decal drawn
+  // as opaque white would fill the whole square instead of half of it.
+  std::string split_alpha_png(unsigned size) {
+    std::string result = "\x89PNG\r\n\x1a\n", header, pixels;
+    be32(header, size); be32(header, size);
+    header += char(8); header += char(6); header.append(3, '\0');
+    png_chunk(result, "IHDR", header);
+    for(unsigned y = 0; y < size; ++y) {
+      pixels += '\0';
+      for(unsigned x = 0; x < size; ++x) {
+        pixels += char(255); pixels += char(255); pixels += char(255);
+        pixels += x < size / 2 ? char(255) : char(0);
+      }
+    }
+    std::string deflate = "\x78\x01";
+    deflate += char(1);
+    const uint16_t length = uint16_t(pixels.size()), inverse = uint16_t(~length);
+    deflate += char(length); deflate += char(length >> 8); deflate += char(inverse); deflate += char(inverse >> 8);
+    deflate += pixels;
+    uint32_t a = 1, c = 0;
+    for(unsigned char byte : pixels) { a = (a + byte) % 65521; c = (c + a) % 65521; }
+    be32(deflate, (c << 16) | a);
+    png_chunk(result, "IDAT", deflate); png_chunk(result, "IEND", {});
+    return result;
+  }
+
+  void decal3d_paints_a_placed_quad_with_the_image_alpha_as_coverage() {
+    Runtime runtime;
+    runtime.project.put("assets/split.png", split_alpha_png(4));
+    // Floor at z=0 faces +z toward the camera at z=5. The decal is 2x2 world units centred on the
+    // view, and its image is opaque on the left half only - so the paint must cover the left half of
+    // that square and nothing on the right.
+    const std::string source =
+      "scene 1 Paint\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
+      "entity sun\n Transform3D\n Light3D intensity=1\n"
+      "entity floor\n Transform3D scale_x=6 scale_y=6\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+      "entity mark\n Transform3D\n Decal3D texture=assets/split.png width=2 height=2 depth_bias=0.02\n";
+    runtime.project.put("paint.scene", source);
+    CHECK(runtime.scenes.load("paint.scene", runtime.error));
+    Frame frame;
+    const auto painted = frame.capture(runtime.scene);
+    const auto width = sdk::Renderer3D::render_width(), height = sdk::Renderer3D::render_height();
+    // An unlit white decal over the red floor: red material pixels read as (31,0,0) so blue is 0,
+    // while painted texels read as white with blue at 31. Counting blue-full pixels per column
+    // separates "a quad is there" from "the image's alpha decided where it is": the left column
+    // sits over the image's opaque half, the right column over its transparent half.
+    const auto painted_column = [&](unsigned column) {
+      unsigned lit = 0;
+      for(unsigned row = height / 2 - 8; row < height / 2 + 8; ++row)
+        if((painted[size_t(row) * width + column] & 31u) == 31u) ++lit;
+      return lit;
+    };
+    CHECK(painted_column(width / 2 - 12) == 16);
+    CHECK(painted_column(width / 2 + 12) == 0);
+
+    // Toggling visibility and opacity is live and costs nothing to allocate: a game fading a
+    // scorch mark out is one field write per frame, not a reload.
+    auto *decal = runtime.world.get<sdk::Decal3D>(runtime.world.find("mark"));
+    CHECK(decal);
+    decal->visible = false;
+    runtime.step();
+    const auto hidden = frame.capture(runtime.scene);
+    CHECK(hidden != painted);
+    unsigned hidden_lit = 0;
+    for(unsigned row = height / 2 - 8; row < height / 2 + 8; ++row)
+      if((hidden[size_t(row) * width + width / 2 - 12] & 31u) == 31u) ++hidden_lit;
+    CHECK(hidden_lit == 0);
+    decal->opacity = 0;
+    decal->visible = true;
+    runtime.step();
+    CHECK(frame.capture(runtime.scene) == hidden);
+    // Turning the mark back on is one field write and one step, with nothing allocated on the way.
+    decal->opacity = 255;
+    const auto allocations = test_support::allocations;
+    runtime.step();
+    CHECK(test_support::allocations == allocations);
+    CHECK(frame.capture(runtime.scene) == painted);
+
+    // An image the scene never loaded is refused at prepare, with the scene left as it was.
+    runtime.project.put("missing.scene",
+      "scene 1 Missing\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
+      "entity sun\n Transform3D\n Light3D intensity=1\n"
+      "entity mark\n Transform3D\n Decal3D texture=assets/gone.png\n");
+    CHECK(!runtime.scenes.load("missing.scene", runtime.error));
+    CHECK(std::strstr(runtime.error.file, "assets/gone.png"));
+    CHECK(std::strstr(runtime.error.message, "missing"));
+    CHECK(frame.capture(runtime.scene) == painted);
+    CHECK(runtime.world.alive(runtime.world.find("mark")));
+
+    // Picking reads the same alpha the renderer did. Project a point on each half of the decal's
+    // quad, then pick the pixel a marker was drawn at: the opaque half answers mark, the
+    // transparent half answers the floor behind it.
+    sdk::Camera3DValue camera;
+    camera.position = {0, 0, 5}; camera.target = {0, 0, 0}; camera.far_plane = 20;
+    sdk::ProjectPoint3D point;
+    sdk::ScenePick3D picked;
+    sdk::Error3D failure;
+    const auto w = sdk::Renderer3D::screen_width(), h = sdk::Renderer3D::screen_height();
+    CHECK(runtime.scene.world_to_screen({-0.5f, 0.0f, 0.02f}, point));
+    CHECK(runtime.scene.pick(camera, float(point.screen_x), float(point.screen_y), w, h, picked, failure));
+    CHECK(entity_equal(picked.entity, runtime.world.find("mark")));
+    CHECK(picked.distance > 0);
+    CHECK(runtime.scene.world_to_screen({0.5f, 0.0f, 0}, point));
+    CHECK(runtime.scene.pick(camera, float(point.screen_x), float(point.screen_y), w, h, picked, failure));
+    CHECK(entity_equal(picked.entity, runtime.world.find("floor")));
+  }
+
+  void decal3d_is_declined_with_its_room_and_refuses_bad_authoring() {
+    Runtime runtime;
+    runtime.project.put("assets/split.png", split_alpha_png(4));
+    // The same paint, but inside room_a. Closing the only door seals the room, and the decal has
+    // to go with it - it is a draw like any other, bucketed by where it was authored.
+    const std::string source =
+      "scene 1 SealedPaint\nentity camera\n Transform3D z=8\n Camera3D far_plane=40\n"
+      "entity sun\n Transform3D\n Light3D intensity=1\n"
+      "entity room_a\n Transform3D z=6\n Zone3D half_x=4 half_y=3 half_z=3\n"
+      "entity room_b\n Transform3D z=-2\n Zone3D half_x=4 half_y=3 half_z=3\n"
+      "entity door\n Transform3D z=1.5\n Portal3D zone_a=@room_a zone_b=@room_b width=2 height=2\n"
+      "entity wall\n Transform3D x=-3 z=3 scale_x=.25 scale_y=.25\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+      "entity mark\n Transform3D z=-2\n Decal3D texture=assets/split.png width=1 height=1\n";
+    runtime.project.put("sealed.scene", source);
+    CHECK(runtime.scenes.load("sealed.scene", runtime.error));
+    Frame frame;
+    // The decal was authored inside room_b, so the shared zone pass takes it away with the room.
+    const auto open = frame.capture(runtime.scene);
+    CHECK(runtime.scene.zone_visible(runtime.world.find("room_b")));
+    unsigned white_open = 0;
+    for(const auto pixel : open) if((pixel & 31u) == 31u && ((pixel >> 5) & 63u) == 63u) ++white_open;
+    CHECK(white_open > 0);
+
+    auto *door = runtime.world.get<sdk::Portal3D>(runtime.world.find("door"));
+    CHECK(door);
+    const auto allocations = test_support::allocations;
+    door->open = false;
+    runtime.step();
+    CHECK(test_support::allocations == allocations);
+    const auto sealed = frame.capture(runtime.scene);
+    CHECK(sealed != open);
+    unsigned white_sealed = 0;
+    for(const auto pixel : sealed) if((pixel & 31u) == 31u && ((pixel >> 5) & 63u) == 63u) ++white_sealed;
+    CHECK(white_sealed == 0);
+    door->open = true;
+    runtime.step();
+    CHECK(frame.capture(runtime.scene) == open);
+
+    // Authored values the renderer could not draw are refused when the scene loads, and by the
+    // validator as an author types them.
+    struct { const char *fields; const char *reason; } cases[] {
+      {"width=0", "Billboard dimensions must be finite, positive"},
+      {"pivot_x=1.5", "Billboard pivots must be finite and within [0,1]"},
+      {"alpha_cutoff=256", "Billboard opacity/cutoff must be 0..255"},
+      {"blend=2", "Billboard opacity/cutoff must be 0..255"},
+      {"filter=3", "Decal3D filter must be 0 (nearest) or 1 (pixel-art)"},
+      {"depth_bias=-1", "Decal3D depth_bias must be a finite distance"},
+      {"depth_bias=11", "Decal3D depth_bias must be a finite distance"},
+      {"opacity=256", "Billboard opacity/cutoff must be 0..255"},
+    };
+    for(size_t index = 0; index < sizeof(cases) / sizeof(*cases); ++index) {
+      const std::string name = "bad_decal_" + std::to_string(index) + ".scene";
+      runtime.project.put(name.c_str(), std::string("scene 1 Bad\nentity camera\n Transform3D z=5\n"
+        " Camera3D far_plane=20\nentity sun\n Transform3D\n Light3D intensity=1\nentity mark\n"
+        " Transform3D\n Decal3D texture=assets/split.png ") + cases[index].fields + "\n");
+      CHECK(!runtime.scenes.load(name.c_str(), runtime.error));
+      CHECK(std::strstr(runtime.error.message, cases[index].reason));
+    }
+    sdk::Decal3D value;
+    // An empty texture is legal: a pool entry waiting to be aimed at an image.
+    CHECK(!sdk::validate_decal3d(value));
+    std::strcpy(value.texture, "assets/split.png");
+    CHECK(!sdk::validate_decal3d(value));
+    // A path that escapes the project is the same refusal the other path fields give.
+    std::strcpy(value.texture, "../outside.png");
+    CHECK(sdk::validate_decal3d(value));
+    std::strcpy(value.texture, "assets/split.png");
+    value.depth_bias = 10;
+    CHECK(!sdk::validate_decal3d(value));
+    value.depth_bias = -1;
+    CHECK(sdk::validate_decal3d(value));
+  }
+
+  void decal3d_swaps_live_values_without_a_reload_and_reports_structure_change() {
+    Runtime runtime;
+    runtime.project.put("assets/split.png", split_alpha_png(4));
+    runtime.project.put("assets/red2.png", solid_png(2, 255, 0, 0));
+    runtime.project.put("live.scene",
+      "scene 1 Live\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\n"
+      "entity sun\n Transform3D\n Light3D intensity=1\n"
+      "entity mark\n Transform3D\n Decal3D texture=assets/split.png width=2 height=2\n");
+    CHECK(runtime.scenes.load("live.scene", runtime.error));
+    const auto mark = runtime.world.find("mark");
+    auto *decal = runtime.world.get<sdk::Decal3D>(mark);
+    CHECK(decal);
+    Frame frame;
+    const auto painted = frame.capture(runtime.scene);
+    // Size, pivot, tint, cutoff and bias all reach the renderer without a reload and without
+    // allocating, which is the whole point of pooling decals in a game.
+    decal->width = 4; decal->pivot_x = 0; decal->r = 0; decal->alpha_cutoff = 200; decal->depth_bias = 1;
+    const auto allocations = test_support::allocations;
+    runtime.step();
+    CHECK(test_support::allocations == allocations);
+    const auto tuned = frame.capture(runtime.scene);
+    CHECK(tuned != painted);
+    // Choosing a different image is a structure change, not a live one: the GPU texture was picked
+    // when the scene loaded.
+    std::strcpy(decal->texture, "assets/red2.png");
+    sdk::Error3D failure;
+    CHECK(!runtime.scene.render(frame.surface, failure));
+    CHECK(std::strstr(runtime.scene.last_error().message, "asset path changed"));
+    // Restoring the path makes the scene renderable again with the texture it already prepared.
+    std::strcpy(decal->texture, "assets/split.png");
+    CHECK(frame.capture(runtime.scene) == tuned);
+    // The depth_bias the author set floats the quad off the floor it shares with a mesh; the
+    // corners the editor and picking read carry the same offset the renderer drew.
+    sdk::Camera3DValue camera;
+    camera.position = {0, 0, 5}; camera.target = {0, 0, 0};
+    sdk::Vec3D corners[4];
+    const auto index = runtime.document_index(mark);
+    CHECK(runtime.scene.billboard_corners(index, sdk::SceneBillboardKind3D::Decal, camera, corners));
+    CHECK(near(corners[0].z, 1.0f));
+    CHECK(near(corners[1].x - corners[0].x, 4.0f));
+    CHECK(!runtime.scene.billboard_corners(index, sdk::SceneBillboardKind3D::Sprite, camera, corners));
+    CHECK(!runtime.scene.billboard_corners(index, sdk::SceneBillboardKind3D::Ui, camera, corners));
+  }
+
 int main() {
   saved_mesh_options_reach_rendering_preview_and_picking();
   mesh_tint_texture_and_vertex_colours_switch_live_without_allocating();
@@ -2977,4 +3205,7 @@ int main() {
   camera_rig_aims_the_view_and_pulls_in_to_a_wall_without_any_game_code();
   third_person_camera_rig_pulls_in_to_a_wall_and_refuses_bad_authoring();
   spatial_query_inputs_are_refused_before_they_can_guess();
+  decal3d_paints_a_placed_quad_with_the_image_alpha_as_coverage();
+  decal3d_is_declined_with_its_room_and_refuses_bad_authoring();
+  decal3d_swaps_live_values_without_a_reload_and_reports_structure_change();
 }

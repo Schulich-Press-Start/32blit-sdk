@@ -69,6 +69,8 @@ std::set<std::filesystem::path> scene_3d_references(const std::filesystem::path 
                     if(type_name=="MeshRenderer3D"&&key=="mesh") mesh(value.value);
                     else if(type_name=="MeshRenderer3D"&&key=="material") material(value.value);
                     else if(type_name=="MeshRenderer3D"&&key=="texture"&&*value.value) references.insert(assets.path(value.value));
+                    // A Decal3D image is loaded with the scene, so deleting the file breaks the scene.
+                    else if(type_name=="Decal3D"&&key=="texture"&&*value.value) references.insert(assets.path(value.value));
                     else if(type_name=="Collider3D"&&key=="convex_mesh") mesh(value.value);
                     // A Lod3D level mesh is loaded with the scene, so deleting the file breaks
                     // the scene the same way MeshRenderer3D::mesh does.

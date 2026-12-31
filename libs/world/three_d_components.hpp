@@ -330,6 +330,52 @@ namespace sdk {
   /** @var Lod3D::mesh_2
       @brief Mesh drawn beyond dist_2; empty means mesh_1 is kept. */
 
+  /// @brief A flat textured quad stuck to the surface it is placed on: scorch marks, footprints,
+  /// bullet hits, signs and decals on the ground. The entity's Transform3D places it - the quad
+  /// lies in the entity's local XY plane, its front facing local +Z - so putting one on a wall is
+  /// a rotation, not a special case. The image's own alpha is the coverage: a texel below
+  /// alpha_cutoff is dropped, so a scorch mark can be any silhouette instead of a rectangle.
+  /// Decals draw through the same billboard path sprites use, so their price is the measured
+  /// billboard price (docs/3DPerformance.md), and they follow Zone3D visibility like any draw.
+  struct Decal3D {
+    /// @brief Project-relative PNG/JPEG image; its alpha channel is the decal's coverage.
+    char texture[path_field_size] = {};
+    /// @brief Size in world units, and pivot as a fraction of the size.
+    float width = 0.5f, height = 0.5f, pivot_x = .5f, pivot_y = .5f;
+    /// @brief Draw at all, apply scene lighting.
+    bool visible = true, lit = false;
+    /// @brief Tint and opacity, 0 to 255.
+    uint32_t r = 255, g = 255, b = 255, opacity = 255;
+    /// @brief Coverage below which a texel is dropped.
+    uint32_t alpha_cutoff = 128;
+    /// @brief How coverage is applied.
+    BillboardBlend3D blend = BillboardBlend3D::Cutout;
+    /// @brief Texture sampling.
+    TextureFilter3D filter = TextureFilter3D::Nearest;
+    /// @brief Distance in world units the quad floats out of the surface along its front, so it
+    /// cannot z-fight with the wall or floor it was placed on.
+    float depth_bias = 0.01f;
+  };
+  /** @var Decal3D::texture
+      @brief Project-relative image path; the alpha channel becomes billboard coverage. */
+  /** @var Decal3D::height
+      @brief Height in world units. */
+  /** @var Decal3D::pivot_x
+      @brief Horizontal pivot as a fraction of the width. */
+  /** @var Decal3D::pivot_y
+      @brief Vertical pivot as a fraction of the height. */
+  /** @var Decal3D::lit
+      @brief Apply scene lighting. */
+  /** @var Decal3D::g
+      @brief Green tint, 0 to 255. */
+  /** @var Decal3D::b
+      @brief Blue tint, 0 to 255. */
+  /** @var Decal3D::opacity
+      @brief Opacity, 0 to 255. */
+  /** @var Decal3D::alpha_cutoff
+      @brief Coverage below which Cutout discards a texel. */
+  /** @var Decal3D::depth_bias
+      @brief Metres the quad floats out of the surface along its front. */
 
   /// @brief Plays a rig on this entity's MeshRenderer3D, so its mesh deforms instead of moving rigidly.
   /// The mesh must carry a `skin` array (see the rig-file guide); a mesh without one is refused,
@@ -435,6 +481,11 @@ namespace sdk {
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.
   const char *validate_lod3d(const Lod3D &value) noexcept;
+  /// @brief Check a Decal3D for values the renderer cannot draw.
+  /// The size and coverage rules are the billboard rules every other quad surface uses.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_decal3d(const Decal3D &value) noexcept;
   /// @brief Check a CameraRig3D for values a view cannot be built from.
   /// A pitch window that crosses over, or a negative pivot distance, would put the eye somewhere the
   /// maths cannot aim at; the angles are authored in degrees because that is what an author thinks in.

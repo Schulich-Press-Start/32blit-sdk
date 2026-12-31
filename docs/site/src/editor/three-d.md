@@ -106,6 +106,7 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Motion3D` | Constant velocity (metres per second) and spin (degrees per second), applied while the game runs. |
 | `Sprite3D` | See [Billboards](#billboards-sprite3d-and-ui3d). |
 | `Ui3D` | See [Billboards](#billboards-sprite3d-and-ui3d). |
+| `Decal3D` | An image stuck to a surface - a scorch mark, a footprint, a hit spark. The standard field rows: `texture` (any project image), `width`/`height` (metres), `pivot_x`/`pivot_y`, `visible`, `lit`, tint `r`, `g`, `b`, `opacity`, `alpha_cutoff`, `blend` (**Cutout**/**Alpha**), `filter` and `depth_bias` (metres the quad floats in front of the surface it marks). The image's own alpha decides the shape. See [Decal3D](../start/3d-billboards.md#decal3d-sticking-a-picture-to-a-surface). |
 
 ![The MeshRenderer3D inspector: Mesh, Material override and Texture override at the top, and the tint, textured, texture and vertex_colors fields under Advanced / all fields](../images/editor/3d/inspector-mesh-renderer.png)
 

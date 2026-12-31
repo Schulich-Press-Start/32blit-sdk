@@ -36,6 +36,8 @@ namespace sdk {
   SDK_COMPONENT(Portal3D, zone_a, zone_b, width, height, open);
   SDK_COMPONENT(ZoneMember3D, zone);
   SDK_COMPONENT(Lod3D, dist_1, dist_2, mesh_1, mesh_2);
+  SDK_COMPONENT(Decal3D, texture, width, height, pivot_x, pivot_y, visible, lit, r, g, b, opacity,
+                alpha_cutoff, blend, filter, depth_bias);
   SDK_COMPONENT(Animator3D, skeleton, animations, clip, speed, loop, enabled);
   SDK_COMPONENT(CameraRig3D, mode, target, yaw, pitch, min_pitch, max_pitch, eye_height, orbit_distance,
                 smoothing, collide_walls, enabled);
@@ -220,6 +222,17 @@ namespace sdk {
     if(*value.mesh_1 && *value.mesh_2 && value.dist_2 < value.dist_1)
       return "Lod3D dist_2 must not be closer than dist_1 when both meshes are set.";
     return nullptr;
+  }
+
+  const char *validate_decal3d(const Decal3D &value) noexcept {
+    if(!std::memchr(value.texture, 0, sizeof(value.texture)) ||
+       (*value.texture && !valid_project_relative_path(value.texture)))
+      return "Decal3D texture must be an empty or project-relative image path.";
+    if(!bounded(value.depth_bias) || value.depth_bias < 0 || value.depth_bias > 10)
+      return "Decal3D depth_bias must be a finite distance in metres from 0 to 10.";
+    if(value.filter > TextureFilter3D::PixelArt) return "Decal3D filter must be 0 (nearest) or 1 (pixel-art).";
+    return billboard_parameters(value.width, value.height, value.pivot_x, value.pivot_y,
+                                BillboardMode3D::Fixed, value.opacity, value.blend, value.alpha_cutoff);
   }
 
   const char *validate_animator3d(const Animator3D &value) noexcept {

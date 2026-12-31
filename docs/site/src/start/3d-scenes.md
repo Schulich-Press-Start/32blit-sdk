@@ -14,7 +14,7 @@ The pages in this group:
 | --- | --- |
 | 3D scenes in code (this page) | Setup, coordinates, `Transform3D`, `Parent3D`, `Camera3D`, `Light3D`, `Motion3D`, `MeshRenderer3D`, and what can change while the game runs |
 | [Materials, textures and vertex colours](3d-materials.md) | Material files, texture formats and limits, filters, texture mapping, vertex colours, and changing materials at runtime |
-| [Sprites, billboards and world UI](3d-billboards.md) | `Sprite3D`, `Ui3D`, cutout and alpha, facing, animation, sorting, and 2D UI over or inside the 3D world |
+| [Sprites, billboards and world UI](3d-billboards.md) | `Sprite3D`, `Ui3D`, `Decal3D`, cutout and alpha, facing, animation, sorting, and 2D UI over or inside the 3D world |
 | [Lighting and shadows](3d-lighting.md) | Gouraud, Flat and Unlit, the light limits, and ground shadows |
 | [3D performance and pitfalls](3d-performance.md) | Measured costs on handheld hardware, settings that matter, and common mistakes |
 | [3D reprojection](3d-reprojection.md) | Holding a steady frame rate by warping the last rendered frame |
@@ -397,8 +397,8 @@ Game code can write 3D components in `game.world` at any time. The scene reads t
 | --- | --- |
 | `Transform3D` and `Parent3D` | Adding or removing a 3D component; creating a 3D entity (including `spawn` of a 3D prefab) |
 | `MeshRenderer3D`: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter`, `r`, `g`, `b`, `textured`, `vertex_colors`, and `texture` when the scene has loaded that image | `MeshRenderer3D`: `mesh` and `material` paths |
-| `Camera3D`, `Light3D`, `Motion3D` | `Sprite3D` and `Ui3D`: the `asset` path |
-| `Sprite3D`: size, pivot, facing, tint, opacity, flip, filter, clip and visibility; `Ui3D`: size, facing, opacity and visibility | `Collider3D` shape and size, `Rope3D` segment count, switching `enabled` on a `RigidBody3D` or `Rope3D` |
+| `Camera3D`, `Light3D`, `Motion3D` | `Sprite3D`, `Ui3D` and `Decal3D`: the `asset`/`texture` path |
+| `Sprite3D`: size, pivot, facing, tint, opacity, flip, filter, clip and visibility; `Ui3D`: size, facing, opacity and visibility; `Decal3D`: size, pivot, tint, opacity, cutoff, blend, filter, visibility and `depth_bias` | `Collider3D` shape and size, `Rope3D` segment count, switching `enabled` on a `RigidBody3D` or `Rope3D` |
 | `Rope3D`: `visible`, `cast_shadows`, `double_sided`, `lighting` and its `r`, `g`, `b` tint - a rope styles itself, so a `MeshRenderer3D` on the same entity does not style it | |
 | `RigidBody3D` material values, `Velocity3D`, `Joint3D` settings, `BuoyancyZone3D` | Enabling a `Joint3D` that was disabled when the scene loaded; destroying an entity that has a physics body, joint or rope |
 | `Zone3D` half-extents and `always_visible`, `Portal3D` `zone_a`/`zone_b`/`width`/`height`/`open`, `ZoneMember3D` `zone`, `Lod3D` `dist_1`/`dist_2`, and the `Transform3D` of any of them | `Lod3D` `mesh_1`/`mesh_2`; adding `Zone3D` to a scene that had none, or giving a scene more than 64 of them |

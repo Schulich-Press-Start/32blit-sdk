@@ -155,6 +155,7 @@ BLIT3D_VARIANT_BEGIN
       Texture3D handle{};
       std::shared_ptr<const TextureAsset3D> asset;
       std::shared_ptr<const SpriteAsset3D> sprite;
+      std::shared_ptr<const DecalAsset3D> decal;
       // Scene3D::update_texture changed the pixels, so a later prepare must upload the file's pixels again.
       bool modified = false;
       ~GpuTexture() { if(handle) { Error3D error; renderer->destroy(handle, error); } }
@@ -170,6 +171,7 @@ BLIT3D_VARIANT_BEGIN
       std::vector<std::shared_ptr<const SpriteAsset3D>> sprites3d;
       std::vector<std::shared_ptr<const SpriteAsset>> sprites;
       std::vector<std::shared_ptr<ImageAsset>> images;
+      std::vector<std::shared_ptr<const DecalAsset3D>> decals3d;
       std::vector<std::shared_ptr<const nlohmann::json>> ui_layouts;
       // The rig files an Animator3D named. The rig objects themselves are owned by Prepared3D, like
       // the renderer-handle wrappers, because a CpuResources snapshot can outlive the renderer that
@@ -187,6 +189,7 @@ BLIT3D_VARIANT_BEGIN
       std::map<std::string, std::shared_ptr<const MaterialAsset3D>, std::less<>> material_names;
       std::map<std::string, std::shared_ptr<const SpriteAsset3D>, std::less<>> sprite_names;
       std::map<std::string, std::shared_ptr<const TextureAsset3D>, std::less<>> texture_names;
+      std::map<std::string, std::shared_ptr<const DecalAsset3D>, std::less<>> decal_names;
       void retain(std::shared_ptr<const MaterialAsset3D> value) {
         if(!value) return;
         retain_unique(textures, value->texture);
@@ -204,6 +207,8 @@ BLIT3D_VARIANT_BEGIN
         for(const auto &value : sprites) result += value->byte_cost;
         for(const auto &value : images) result += value->byte_cost;
         for(const auto &value : ui_layouts) result += ProjectAssets::byte_cost(value);
+        result += decals3d.capacity() * sizeof(decals3d[0]);
+        for(const auto &value : decals3d) result += value->byte_cost;
         result += skeletons.capacity() * sizeof(skeletons[0]) + animations.capacity() * sizeof(animations[0]);
         for(const auto &value : skeletons) result += value->byte_cost;
         for(const auto &value : animations) result += value->byte_cost;
@@ -212,7 +217,7 @@ BLIT3D_VARIANT_BEGIN
           // 5 pointers approximate a std::map red-black-tree node (three links, colour and allocator header).
           for(const auto &[name, value] : map) result += name.capacity() + sizeof(value) + 5 * sizeof(void *);
         };
-        names(mesh_names); names(material_names); names(sprite_names); names(texture_names);
+        names(mesh_names); names(material_names); names(sprite_names); names(texture_names); names(decal_names);
         names(skeleton_names); names(animation_names);
         return result;
       }
@@ -237,9 +242,10 @@ BLIT3D_VARIANT_BEGIN
       uint32_t options_version = 0;
       Sprite3D sprite{};
       Ui3D ui{};
-      bool has_sprite=false, has_ui=false;
+      Decal3D decal{};
+      bool has_sprite=false, has_ui=false, has_decal=false;
       bool render_sampled=false;
-      uint32_t sprite_draw=scene_end, ui_draw=scene_end;
+      uint32_t sprite_draw=scene_end, ui_draw=scene_end, decal_draw=scene_end;
       // The mesh drawn at each Lod3D level, owned by the scene's CPU resources; index 0 is
       // MeshRenderer3D::mesh and mesh_asset is that same pointer. Levels the component does
       // not use are never indexed.
@@ -527,6 +533,7 @@ BLIT3D_VARIANT_BEGIN
          !doc.decode(source, object.animator, object.has_animator, error) ||
          !doc.decode(source, object.controller, object.has_controller, error) ||
          !doc.decode(source, object.trigger, object.has_trigger, error) ||
+         !doc.decode(source, object.decal, object.has_decal, error) ||
          !doc.decode(source, object.rig_view, object.has_rig_view, error)) return false;
       if(!read_reference(doc, source, "Parent3D", "parent", object.parent_document, error) ||
          !read_reference(doc, source, "Joint3D", "a", object.joint_a_document, error) ||
@@ -554,7 +561,8 @@ BLIT3D_VARIANT_BEGIN
       if((object.has_visibility_zone || object.has_portal) && !object.has_transform)
         return fail_scene(error, doc, &source, "Zone3D and Portal3D require Transform3D on the same entity");
       if(((object.has_mesh && object.mesh.visible) || object.has_camera || object.has_light || object.has_motion ||
-          object.has_collider || object.has_rigid_body || object.has_sprite || object.has_ui || object.parent_document != scene_end) && !object.has_transform)
+          object.has_collider || object.has_rigid_body || object.has_sprite || object.has_ui || object.has_decal ||
+          object.parent_document != scene_end) && !object.has_transform)
         return fail_scene(error, doc, &source, "3D geometry/body/parent/motion requires Transform3D on the same entity");
       if(object.has_rigid_body && object.rigid_body.enabled && !object.has_collider)
         return fail_scene(error, doc, &source, "RigidBody3D requires Collider3D on the same entity");
@@ -576,6 +584,7 @@ BLIT3D_VARIANT_BEGIN
       if(!reason && object.has_zone) reason = validate_buoyancyzone3d(object.zone);
       if(!reason && object.has_sprite) reason = validate_sprite3d(object.sprite);
       if(!reason && object.has_ui) reason = validate_ui3d(object.ui);
+      if(!reason && object.has_decal) reason = validate_decal3d(object.decal);
       if(!reason && object.has_visibility_zone) reason = validate_zone3d(object.visibility_zone);
       if(!reason && object.has_portal) reason = validate_portal3d(object.portal);
       if(!reason && object.has_lod) reason = validate_lod3d(object.lod);
@@ -1411,11 +1420,16 @@ BLIT3D_VARIANT_BEGIN
       textures.push_back(value);
       return value;
     }
+    // One GPU texture per sprite sheet or decal image. Both are RGB565+alpha planes, which is why
+    // they share this entry point even though their CPU owners are different asset types.
     std::shared_ptr<GpuTexture> billboard_texture(const TexturePixels3D &pixels,
-                                                std::shared_ptr<const SpriteAsset3D> sprite, Error3D &error) {
-      if(sprite) for(const auto &weak : textures) if(auto value=weak.lock()) if(value->sprite==sprite) return value;
+                                                std::shared_ptr<const SpriteAsset3D> sprite,
+                                                std::shared_ptr<const DecalAsset3D> decal, Error3D &error) {
+      for(const auto &weak : textures) if(auto value=weak.lock())
+        if((sprite&&value->sprite==sprite)||(decal&&value->decal==decal)) return value;
       if(textures.size()>=config.renderer.max_textures) {error=Error3D::CapacityExceeded;return {};}
-      auto value=std::make_shared<GpuTexture>();value->renderer=renderer.get();value->sprite=std::move(sprite);
+      auto value=std::make_shared<GpuTexture>();value->renderer=renderer.get();
+      value->sprite=std::move(sprite);value->decal=std::move(decal);
       value->handle=renderer->create_texture({pixels.pixels.data(),pixels.width,pixels.height,pixels.alpha.data()},error);
       if(!value->handle) return {};
       textures.push_back(value);return value;
@@ -1612,6 +1626,7 @@ BLIT3D_VARIANT_BEGIN
       const auto *portals=world.component_pool<Portal3D>();
       const auto *memberships=world.component_pool<ZoneMember3D>();
       const auto *lods=world.component_pool<Lod3D>();
+      const auto *decals=world.component_pool<Decal3D>();
       const auto *animators=world.component_pool<Animator3D>();
       const auto *controllers=world.component_pool<CharacterController3D>();
       const auto *triggers=world.component_pool<TriggerVolume3D>();
@@ -1663,6 +1678,7 @@ BLIT3D_VARIANT_BEGIN
         const auto *controller=fetch(controllers,object.has_controller,object.entity);
         const auto *trigger=fetch(triggers,object.has_trigger,object.entity);
         const auto *rig_view=fetch(rig_views,object.has_rig_view,object.entity);
+        const auto *decal=fetch(decals,object.has_decal,object.entity);
         if((!same_structure &&
             (bool(transform)!=object.has_transform || bool(parent)!=object.has_parent || bool(mesh)!=object.has_mesh ||
              bool(camera)!=object.has_camera || bool(light)!=object.has_light || bool(motion)!=object.has_motion ||
@@ -1672,7 +1688,8 @@ BLIT3D_VARIANT_BEGIN
              bool(visibility_zone)!=object.has_visibility_zone || bool(portal)!=object.has_portal ||
              bool(membership)!=object.has_membership || bool(lod)!=object.has_lod ||
              bool(animator)!=object.has_animator || bool(controller)!=object.has_controller ||
-             bool(trigger)!=object.has_trigger || bool(rig_view)!=object.has_rig_view)) ||
+             bool(trigger)!=object.has_trigger || bool(rig_view)!=object.has_rig_view ||
+             bool(decal)!=object.has_decal)) ||
            (collider && !same_collider(*collider,object.collider)) ||
            (body && body->enabled!=object.rigid_body.enabled) ||
            (rope && (rope->segments!=object.rope.segments || rope->enabled!=object.rope.enabled)))
@@ -1890,6 +1907,15 @@ BLIT3D_VARIANT_BEGIN
           if(const char *ui_reason=validate_ui3d(*ui)) return invalid(ui_reason,Error3D::InvalidTransform);
           std::memcpy(&object.ui,ui,sizeof(*ui));
         }
+        // Everything a decal can change at runtime - which game spawned it, whether it has faded
+        // out, how far off the wall it sits - is live: the image is chosen at prepare, and the rest
+        // is a Billboard3DValue the renderer takes per frame.
+        if(decal && changed(*decal,object.decal)) {
+          if(std::strncmp(decal->texture,object.decal.texture,path_field_size))
+            return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
+          if(const char *reason=validate_decal3d(*decal)) return invalid(reason,Error3D::InvalidRenderOptions);
+          std::memcpy(&object.decal,decal,sizeof(*decal));
+        }
         if(motion && motion->enabled && collider && (!body || body->mode!=PhysicsMode3D::Kinematic))
           return invalid("Motion3D collider motion requires a kinematic RigidBody3D",Error3D::InvalidTransform);
       }
@@ -1908,6 +1934,7 @@ BLIT3D_VARIANT_BEGIN
         world.each<BuoyancyZone3D>(membership);
         world.each<Sprite3D>(membership);
         world.each<Ui3D>(membership);
+        world.each<Decal3D>(membership);
         world.each<Zone3D>(membership);
         world.each<Portal3D>(membership);
         world.each<ZoneMember3D>(membership);
@@ -2173,6 +2200,7 @@ BLIT3D_VARIANT_BEGIN
       for(size_t index = 0; index < state.billboards.size(); ++index) {
         auto &object = state.objects[state.billboards[index].object];
         if(state.billboards[index].sprite) object.sprite_draw = uint32_t(index);
+        else if(state.billboards[index].decal) object.decal_draw = uint32_t(index);
         else object.ui_draw = uint32_t(index);
       }
       if(holding) state.pointer_capture = find(captured_entity);
@@ -2516,7 +2544,7 @@ BLIT3D_VARIANT_BEGIN
         const bool relevant = object.has_transform || object.has_mesh || object.has_camera || object.has_light || object.has_motion ||
           object.has_parent || object.has_rigid_body || object.has_collider || object.has_velocity || object.has_joint || object.has_rope || object.has_zone || object.has_sprite || object.has_ui ||
           object.has_visibility_zone || object.has_portal || object.has_membership || object.has_lod ||
-          object.has_controller || object.has_trigger;
+          object.has_controller || object.has_trigger || object.has_decal;
         if(!source.prefab && relevant) {
         if(object.has_visibility_zone && ++visibility_zones > max_visibility_zones)
           return fail_scene(error, source_doc, &source, "at most 64 Zone3D components are supported");
@@ -2538,7 +2566,7 @@ BLIT3D_VARIANT_BEGIN
           if(!detail::select_sprite_clip(draw,object.sprite.clip)) return fail_scene(error,source_doc,&source,"Unknown Sprite3D clip");
           if(!session.ensure(resource_error)) return fail_scene(error,source_doc,&source,error_text(resource_error));
           state->renderer=session.renderer.get();
-          auto texture=session.billboard_texture(sprite->texture,sprite,resource_error);
+          auto texture=session.billboard_texture(sprite->texture,sprite,{},resource_error);
           if(!texture) return fail_scene(error,source_doc,&source,error_text(resource_error));
           retain_unique(state->textures,texture);draw.texture=texture->handle;
           if(!source.prefab) {
@@ -2554,7 +2582,7 @@ BLIT3D_VARIANT_BEGIN
           if(!draw.panel->load(*state->cpu->assets,object.ui.asset)) return fail_scene(error,source_doc,&source,draw.panel->last_error().c_str());
           if(!session.ensure(resource_error)) return fail_scene(error,source_doc,&source,error_text(resource_error));
           state->renderer=session.renderer.get();
-          auto texture=session.billboard_texture(draw.panel->texture(),{},resource_error);
+          auto texture=session.billboard_texture(draw.panel->texture(),{},{},resource_error);
           if(!texture) return fail_scene(error,source_doc,&source,error_text(resource_error));
           retain_unique(state->textures,texture);draw.texture=texture->handle;
           if(!source.prefab) {
@@ -2562,6 +2590,26 @@ BLIT3D_VARIANT_BEGIN
             draw.handle=state->renderer->create_billboard(draw.texture,resource_error);
             if(!draw.handle) return fail_scene(error,source_doc,&source,error_text(resource_error));
             state->objects.back().ui_draw=uint32_t(state->billboards.size());state->billboards.push_back(std::move(draw));
+          }
+        }
+        // A decal is the same billboard quad as a sprite, but placed by the entity instead of turned
+        // toward the camera, and with the image's own alpha as coverage. The image loads with the
+        // scene, so a spawned decal that reuses an already loaded image costs one billboard slot.
+        if(object.has_decal && *object.decal.texture) {
+          auto image=named(state->cpu->decal_names,previous?&previous->decal_names:nullptr,object.decal.texture,
+                           [&]{return state->cpu->assets->decal3d(object.decal.texture);});
+          retain_unique(state->cpu->decals3d,image);
+          detail::SceneBillboard3D draw;draw.object=state->objects.size()-1;draw.decal=image;
+          if(!session.ensure(resource_error)) return fail_scene(error,source_doc,&source,error_text(resource_error));
+          state->renderer=session.renderer.get();
+          auto texture=session.billboard_texture(image->texture,{},image,resource_error);
+          if(!texture) return fail_scene(error,source_doc,&source,error_text(resource_error));
+          retain_unique(state->textures,texture);draw.texture=texture->handle;
+          if(!source.prefab) {
+            if(state->billboards.size()+state->draws.size()>=config().max_draws) return fail_scene(error,source_doc,&source,"3D scene exceeds its billboard draw budget");
+            draw.handle=state->renderer->create_billboard(draw.texture,resource_error);
+            if(!draw.handle) return fail_scene(error,source_doc,&source,error_text(resource_error));
+            state->objects.back().decal_draw=uint32_t(state->billboards.size());state->billboards.push_back(std::move(draw));
           }
         }
         if(!object.has_mesh || !*object.mesh.mesh) return true;
@@ -2818,8 +2866,9 @@ BLIT3D_VARIANT_BEGIN
       }
       for(const auto &draw:state->billboards) {
         const auto &object=state->objects[draw.object];
-        const auto value=draw.sprite?detail::sprite_billboard(object.sprite,draw):detail::ui_billboard(object.ui,draw);
-        if(!state->renderer->set_billboard(draw.handle,object.world,value,resource_error)) return fail_scene(error,doc,&doc.objects()[object.document_index],error_text(resource_error));
+        const auto value=detail::billboard_value(object,draw);
+        const auto pose=draw.decal?detail::decal_pose(object.world,object.decal.depth_bias):object.world;
+        if(!state->renderer->set_billboard(draw.handle,pose,value,resource_error)) return fail_scene(error,doc,&doc.objects()[object.document_index],error_text(resource_error));
       }
       for(size_t index=0;index<state->objects.size();++index) {
         const auto &object=state->objects[index];
@@ -2979,11 +3028,12 @@ BLIT3D_VARIANT_BEGIN
     if(!state || document_index>=state->document_objects.size() || !impl_->render_values(*state,error)) return false;
     const auto index=state->document_objects[document_index];if(index==scene_end) return false;
     const auto &object=state->objects[index];if(!object.alive) return false;
-    const auto draw_index=kind==SceneBillboardKind3D::Ui?object.ui_draw:object.sprite_draw;
+    const auto draw_index=kind==SceneBillboardKind3D::Ui?object.ui_draw:kind==SceneBillboardKind3D::Decal?object.decal_draw:object.sprite_draw;
     if(draw_index==scene_end) return false;
     const auto &draw=state->billboards[draw_index];
-    const auto value=draw.sprite?detail::sprite_billboard(object.sprite,draw):detail::ui_billboard(object.ui,draw);
-    return billboard_corners3d(object.render_world,value,camera,output);
+    const auto value=detail::billboard_value(object,draw);
+    const auto pose=draw.decal?detail::decal_pose(object.render_world,object.decal.depth_bias):object.render_world;
+    return billboard_corners3d(pose,value,camera,output);
   }
 
   bool Scene3D::world_to_screen(Vec3D world_point,ProjectPoint3D &output) const noexcept {
@@ -3130,10 +3180,11 @@ BLIT3D_VARIANT_BEGIN
     }
     for(const auto &draw:state->billboards) {
       const auto &object=state->objects[draw.object];if(!object.alive) continue;
-      const auto value=draw.sprite?detail::sprite_billboard(object.sprite,draw):detail::ui_billboard(object.ui,draw);
+      const auto value=detail::billboard_value(object,draw);
       if(!value.visible || !value.opacity || value.clip_bottom == 1) continue;
-      Vec3D corners[4];if(!billboard_corners3d(object.render_world,value,camera,corners)) {error=Error3D::InvalidTransform;return false;}
-      const auto &texture=draw.sprite?draw.sprite->texture:draw.panel->texture();
+      const auto pose=draw.decal?detail::decal_pose(object.render_world,object.decal.depth_bias):object.render_world;
+      Vec3D corners[4];if(!billboard_corners3d(pose,value,camera,corners)) {error=Error3D::InvalidTransform;return false;}
+      const auto &texture=detail::billboard_pixels(draw);
       for(unsigned triangle=0;triangle<2;++triangle) {
         float distance,u,v;
         if(!ray_triangle3d(origin,direction,corners[0],corners[triangle?2:1],corners[triangle?3:2],distance,u,v)) continue;
@@ -3349,14 +3400,17 @@ BLIT3D_VARIANT_BEGIN
     for(auto &draw:state.billboards) {
       const auto &object=state.objects[draw.object];
       if(!object.alive || !impl_->submitted(state, draw.object)) continue;
-      const auto value=draw.sprite?detail::sprite_billboard(object.sprite,draw):detail::ui_billboard(object.ui,draw);
+      const auto value=detail::billboard_value(object,draw);
       if(!value.visible || !value.opacity) continue;
       if(draw.texture_dirty) {
         const auto &pixels=draw.panel->texture();
         if(!state.renderer->update_texture(draw.texture,{pixels.pixels.data(),pixels.width,pixels.height,pixels.alpha.data()},error)) return false;
         draw.texture_dirty=false;
       }
-      if(!state.renderer->set_billboard(draw.handle,object.render_world,value,error)) return false;
+      // A decal's quad sits in front of the surface it was stuck to, so its pose carries the
+      // depth_bias; placed and camera-facing billboards use the entity's pose unchanged.
+      const auto pose=draw.decal?detail::decal_pose(object.render_world,object.decal.depth_bias):object.render_world;
+      if(!state.renderer->set_billboard(draw.handle,pose,value,error)) return false;
       state.selected_billboards.push_back(draw.handle);
     }
     if(!state.renderer->render_scene(target,state.selected.data(),state.selected.size(),state.selected_billboards.data(),state.selected_billboards.size(),error))
@@ -3415,7 +3469,7 @@ BLIT3D_VARIANT_BEGIN
     for(auto &draw:state.billboards) {
       const auto &object=state.objects[draw.object];
       if(!object.alive || !impl_->submitted(state, draw.object)) continue;
-      const auto value=draw.sprite?detail::sprite_billboard(object.sprite,draw):detail::ui_billboard(object.ui,draw);
+      const auto value=detail::billboard_value(object,draw);
       if(!value.visible || !value.opacity) continue;
       if(draw.texture_dirty) {
         thread_detail::Lock renderer_lock(impl_->session->mutex);
@@ -3435,7 +3489,8 @@ BLIT3D_VARIANT_BEGIN
         packet.overlays.push_back(overlay);
         continue;
       }
-      packet.billboards.push_back({draw.handle, object.render_world, value});
+      packet.billboards.push_back({draw.handle,
+        draw.decal?detail::decal_pose(object.render_world,object.decal.depth_bias):object.render_world, value});
     }
     return true;
   }

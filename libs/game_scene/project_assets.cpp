@@ -120,6 +120,7 @@ namespace sdk {
     prune_map(tilemaps_, [](const auto &entry) { return entry.expired(); });
     prune_map(sprites3d_, [](const auto &entry) { return entry.expired(); });
     prune_map(textures3d_, [](const auto &entry) { return entry.expired(); });
+    prune_map(decals3d_, [](const auto &entry) { return entry.expired(); });
     prune_map(materials3d_, [](const auto &entry) { return entry.expired(); });
     prune_map(meshes3d_, [](const auto &entry) { return entry.expired(); });
     prune_map(skeletons3d_, [](const auto &entry) { return entry.expired(); });

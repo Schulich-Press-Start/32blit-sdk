@@ -225,6 +225,31 @@ namespace sdk {
     return value;
   }
 
+  std::shared_ptr<const DecalAsset3D> ProjectAssets::decal3d(std::string_view name) {
+    resource_name(name);
+    prune();
+    const auto resolved = resource_path(name);
+    if(const auto found = decals3d_.find(resolved); found != decals3d_.end())
+      if(auto value = found->second.lock()) return value;
+
+    // A decal keeps the image's alpha, so it goes through the billboard packer rather than
+    // texture3d(): that form drops alpha and demands power-of-two sides, while prepare_
+    // texture_pixels3d() pads both sides and marks the padding transparent.
+    const auto decoded = image(name);
+    DecalAsset3D converted;
+    try {
+      prepare_texture_pixels3d(decoded->surface, converted.texture);
+    } catch(const std::domain_error &error) {
+      throw ProjectAssetError(name, error.what());
+    }
+    converted.byte_cost = sizeof(DecalAsset3D) + ownership_cost + converted.texture.byte_cost - sizeof(TexturePixels3D);
+    if(converted.byte_cost > asset_limit)
+      throw ProjectAssetError(name, "Decal image exceeds the supported asset size limit.");
+    auto value = std::make_shared<const DecalAsset3D>(std::move(converted));
+    decals3d_.emplace(resolved, value);
+    return value;
+  }
+
   std::shared_ptr<const MaterialAsset3D> ProjectAssets::material3d(std::string_view name) {
     resource_name(name);
     prune();

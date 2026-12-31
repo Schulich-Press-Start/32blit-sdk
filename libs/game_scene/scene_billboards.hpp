@@ -13,6 +13,7 @@ namespace sdk::detail {
     Billboard3D handle{};
     Texture3D texture{};
     std::shared_ptr<const SpriteAsset3D> sprite;
+    std::shared_ptr<const DecalAsset3D> decal;
     std::unique_ptr<WorldUiPanel> panel;
     const SpriteClip *clip = nullptr;
     const PreparedFrameTimes *timing = nullptr;
@@ -36,15 +37,22 @@ namespace sdk::detail {
     return true;
   }
 
-  template<class T> Billboard3DValue billboard_style(const T &source) noexcept {
+  // The fields every surface component shares. Split from the mode so a component that is
+  // always placed (Decal3D) can reuse it without carrying a billboard field it would ignore.
+  template<class T> Billboard3DValue billboard_shape(const T &source) noexcept {
     Billboard3DValue value;
-    value.mode = source.billboard;
     value.width = source.width; value.height = source.height;
     value.pivot_x = source.pivot_x; value.pivot_y = source.pivot_y;
     value.opacity = static_cast<uint8_t>(source.opacity);
     value.alpha_cutoff = static_cast<uint8_t>(source.alpha_cutoff);
     value.blend = source.blend;
     value.visible = source.visible; value.lit = source.lit;
+    return value;
+  }
+
+  template<class T> Billboard3DValue billboard_style(const T &source) noexcept {
+    auto value = billboard_shape(source);
+    value.mode = source.billboard;
     return value;
   }
 
@@ -67,5 +75,46 @@ namespace sdk::detail {
     auto value = billboard_style(source);
     value.source_width = draw.panel->width(); value.source_height = draw.panel->height();
     return value;
+  }
+
+  // A decal is placed, never turned: the entity's own pose carries the quad's orientation, which is
+  // how one component does floors, walls and ceilings. depth_bias slides it along the pose's front
+  // so it cannot z-fight with the surface it was stuck to; the offset is folded into the pose at
+  // submission rather than stored, so moving the entity can never lose it.
+  inline Billboard3DValue decal_billboard(const Decal3D &source, const SceneBillboard3D &draw) noexcept {
+    auto value = billboard_shape(source);
+    value.mode = BillboardMode3D::Fixed;
+    value.flip_x = false; value.clip_bottom = 0;
+    value.filter = source.filter;
+    value.color = {uint8_t(source.r), uint8_t(source.g), uint8_t(source.b)};
+    // The image is padded to power-of-two sides for the renderer, with the padding transparent.
+    // Naming the source rectangle keeps that padding off the quad and keeps picking's UVs honest.
+    value.source_width = draw.decal->texture.source_width;
+    value.source_height = draw.decal->texture.source_height;
+    return value;
+  }
+
+  /// @brief The billboard a draw describes, whichever surface component placed it.
+  template<class Object>
+  inline Billboard3DValue billboard_value(const Object &object, const SceneBillboard3D &draw) noexcept {
+    if(draw.sprite) return sprite_billboard(object.sprite, draw);
+    if(draw.decal) return decal_billboard(object.decal, draw);
+    return ui_billboard(object.ui, draw);
+  }
+
+  /// @brief The packed pixels behind a billboard's GPU texture, for update_texture and picking.
+  inline const TexturePixels3D &billboard_pixels(const SceneBillboard3D &draw) noexcept {
+    return draw.sprite ? draw.sprite->texture : draw.decal ? draw.decal->texture : draw.panel->texture();
+  }
+
+  /// @brief The pose a decal's quad is drawn through: the entity's pose slid forward by depth_bias.
+  inline Affine3D decal_pose(const Affine3D &pose, float depth_bias) noexcept {
+    if(!(depth_bias > 0)) return pose;
+    Affine3D offset = pose;
+    // Column 3 of the 3x4 row-major affine is the translation; the pose's local +Z is its front.
+    offset.m[3] += pose.m[2] * depth_bias;
+    offset.m[7] += pose.m[6] * depth_bias;
+    offset.m[11] += pose.m[10] * depth_bias;
+    return offset;
   }
 }

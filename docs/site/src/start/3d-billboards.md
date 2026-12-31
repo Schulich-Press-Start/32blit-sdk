@@ -161,6 +161,47 @@ The pointer is available on the desktop simulator; handheld ports do not report 
 
 [[sdk::WorldUiPanel]] is the class behind `Ui3D`. A game using [[sdk::Renderer3D]] directly can load a layout into one and upload its `texture()` to a billboard.
 
+## Decal3D: sticking a picture to a surface
+
+`Decal3D` draws an ordinary image as a quad placed by the entity's own pose: a scorch mark on a wall, a footprint on sand, a hit spark on a crate. It is a billboard like `Sprite3D` and `Ui3D`, so it costs the same as one of those, but it never turns - the rotation you author is the orientation the quad gets, which is how one component does floors, walls and ceilings.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `texture` | empty | Project-relative image. Changing it needs a reload. |
+| `width`, `height` | 0.5, 0.5 | Size in metres. |
+| `pivot_x`, `pivot_y` | 0.5, 0.5 | Anchor point as a fraction of the size. |
+| `visible` | true | Draw at all. |
+| `lit` | false | Apply scene lighting. Unlit decals keep the image's own colours. |
+| `r`, `g`, `b` | 255 | Tint multiplied with the texels. |
+| `opacity` | 255 | Overall opacity, 0 to 255. |
+| `alpha_cutoff` | 128 | Coverage below which `Cutout` discards a texel, 0 to 255. |
+| `blend` | `Cutout` | `Cutout` or `Alpha`, exactly as for `Sprite3D`. |
+| `filter` | `Nearest` | `Nearest` or `PixelArt`; see [Texture filters](3d-materials.md#texture-filters). |
+| `depth_bias` | 0.01 | Metres the quad is pushed along the entity's front, so it does not flicker against the surface it lies on. 0 to 10. |
+
+The image's alpha channel is the decal's shape: texels below `alpha_cutoff` are not drawn at all, so a 32×32 image with a soft-edged blob in the middle marks a soft-edged blob on the wall and nothing around it. That is the same coverage rule [Cutout and alpha blending](#cutout-and-alpha-blending) describes, and the same rule [[sdk::Scene3D::pick]] uses, so a click on the empty part of the image reaches whatever is behind it. `Alpha` blending gives a fading mark, with the sorting caveats that row names.
+
+Push a decal along its front with `depth_bias` when it shares a plane with the surface it marks - a mark at exactly the floor's height would flicker wherever the depth buffer cannot tell them apart. Raise it if the flicker stays and lower it if the mark starts floating in front of a wall the player walks past.
+
+```cpp
+#include "game_scene.hpp"
+#include "three_d_components.hpp"
+#include <cstring>
+
+void stick_scorch(sdk::GameScene &game, blit::Point hit_xz, float yaw) {
+  sdk::Entity mark = game.world.create();
+  auto *transform = game.world.add<sdk::Transform3D>(mark);
+  transform->x = float(hit_xz.x); transform->y = 0.01f; transform->z = float(hit_xz.y);
+  // A half-turn around Y flips the quad's front from +z to -z, the way an author would rotate it.
+  transform->rotation_y = yaw;
+  auto *decal = game.world.add<sdk::Decal3D>(mark);
+  std::strcpy(decal->texture, "assets/scorch.png");
+  decal->width = 0.6f; decal->height = 0.6f;
+}
+```
+
+A spawned decal follows the general rule in [Changing components while the game runs](3d-scenes.md#changing-components-while-the-game-runs): adding `Decal3D` to an entity that did not have it needs the scene to be reloaded or restored, because its image is loaded and its instance made when the scene is prepared. A decal that the scene already prepared can be moved, tinted, resized and hidden one field at a time while the game runs.
+
 ## 2D UI over a 3D scene
 
 The 3D image is an ordinary RGB565 screen, so anything drawn after the 3D render lands on top of it:

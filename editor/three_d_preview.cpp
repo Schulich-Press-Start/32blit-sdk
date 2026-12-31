@@ -761,6 +761,9 @@ namespace editor {
       // the prepare below - which is where the scene reports them with file and line anyway.
       else if(name=="Zone3D") validate(sdk::Zone3D{},sdk::validate_zone3d);
       else if(name=="Lod3D") validate(sdk::Lod3D{},sdk::validate_lod3d);
+      // Decal3D is one path and plain numbers, so the SDK's validator judges a bad size,
+      // cutoff or bias as the field is typed; the prepare below reports a missing image.
+      else if(name=="Decal3D") validate(sdk::Decal3D{},sdk::validate_decal3d);
       // Animator3D names two rig files and a clip name, all of which the SDK's own validator can
       // judge; whether the named clips and bones line up is caught by the prepare below, which
       // reports it with file and line.
