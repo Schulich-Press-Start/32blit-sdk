@@ -62,6 +62,7 @@ namespace sdk {
     ComponentPool<Parent3D> parents_;
     ComponentPool<Sprite3D> sprites_;
     ComponentPool<Ui3D> ui_panels_;
+    ComponentPool<Decal3D> decals_;
     ComponentPool<RigidBody3D> rigid_bodies_;
     ComponentPool<Collider3D> colliders_;
     ComponentPool<Velocity3D> velocities_;

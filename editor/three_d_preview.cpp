@@ -381,9 +381,11 @@ namespace editor {
         if(doc.objects()[i].prefab) continue;
         sdk::Collider3D collider;
         if(effective(doc,i,registry,collider)&&*collider.convex_mesh) mesh_dependencies(v,collider.convex_mesh);
-        sdk::Sprite3D sprite;sdk::Ui3D panel;
+        sdk::Sprite3D sprite;sdk::Ui3D panel;sdk::Decal3D decal;
         const bool sprite_present=effective(doc,i,registry,sprite)&&*sprite.asset;
         const bool ui_present=effective(doc,i,registry,panel)&&*panel.asset;
+        const bool decal_present=effective(doc,i,registry,decal)&&*decal.texture;
+        if(decal_present) dependency(v,decal.texture);
         if(sprite_present) {
           dependency(v,std::string(sprite.asset)+".sprite.json");
           const auto asset=assets->sprite3d(sprite.asset);dependency(v,asset->sprite->clips.image);
@@ -392,7 +394,7 @@ namespace editor {
           dependency(v,panel.asset);const auto layout=assets->json(panel.asset);
           if(const auto font=layout->find("font");font!=layout->end()&&font->is_string()&&!font->get_ref<const std::string&>().empty()) dependency(v,font->get_ref<const std::string&>());
         }
-        if((sprite_present&&sprite.visible)||(ui_present&&panel.visible)) {
+        if((sprite_present&&sprite.visible)||(ui_present&&panel.visible)||(decal_present&&decal.visible)) {
           const auto include=[&](sdk::SceneBillboardKind3D kind) {
             sdk::Vec3D corners[4];
             if(!prepared.billboard_corners(i,kind,v.navigation.camera(),corners)) throw std::runtime_error("Cannot resolve billboard bounds.");
@@ -401,6 +403,7 @@ namespace editor {
           };
           if(sprite_present&&sprite.visible) include(sdk::SceneBillboardKind3D::Sprite);
           if(ui_present&&panel.visible) include(sdk::SceneBillboardKind3D::Ui);
+          if(decal_present&&decal.visible) include(sdk::SceneBillboardKind3D::Decal);
         }
         sdk::Transform3D transform; sdk::MeshRenderer3D renderer;
         if(!effective(doc,i,registry,transform) || !effective(doc,i,registry,renderer) || !*renderer.mesh) continue;

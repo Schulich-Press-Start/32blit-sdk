@@ -179,28 +179,11 @@ The pointer is available on the desktop simulator; handheld ports do not report 
 | `filter` | `Nearest` | `Nearest` or `PixelArt`; see [Texture filters](3d-materials.md#texture-filters). |
 | `depth_bias` | 0.01 | Metres the quad is pushed along the entity's front, so it does not flicker against the surface it lies on. 0 to 10. |
 
-The image's alpha channel is the decal's shape: texels below `alpha_cutoff` are not drawn at all, so a 32×32 image with a soft-edged blob in the middle marks a soft-edged blob on the wall and nothing around it. That is the same coverage rule [Cutout and alpha blending](#cutout-and-alpha-blending) describes, and the same rule [[sdk::Scene3D::pick]] uses, so a click on the empty part of the image reaches whatever is behind it. `Alpha` blending gives a fading mark, with the sorting caveats that row names.
+The image's alpha channel is the decal's shape. `Cutout` discards texels below `alpha_cutoff` and draws the rest solid. `Alpha` preserves soft edges and lets the mark fade, subject to the [billboard sorting limits](#cutout-and-alpha-blending). [[sdk::Scene3D::pick]] passes through transparent texels.
 
 Push a decal along its front with `depth_bias` when it shares a plane with the surface it marks - a mark at exactly the floor's height would flicker wherever the depth buffer cannot tell them apart. Raise it if the flicker stays and lower it if the mark starts floating in front of a wall the player walks past.
 
-```cpp
-#include "game_scene.hpp"
-#include "three_d_components.hpp"
-#include <cstring>
-
-void stick_scorch(sdk::GameScene &game, blit::Point hit_xz, float yaw) {
-  sdk::Entity mark = game.world.create();
-  auto *transform = game.world.add<sdk::Transform3D>(mark);
-  transform->x = float(hit_xz.x); transform->y = 0.01f; transform->z = float(hit_xz.y);
-  // A half-turn around Y flips the quad's front from +z to -z, the way an author would rotate it.
-  transform->rotation_y = yaw;
-  auto *decal = game.world.add<sdk::Decal3D>(mark);
-  std::strcpy(decal->texture, "assets/scorch.png");
-  decal->width = 0.6f; decal->height = 0.6f;
-}
-```
-
-A spawned decal follows the general rule in [Changing components while the game runs](3d-scenes.md#changing-components-while-the-game-runs): adding `Decal3D` to an entity that did not have it needs the scene to be reloaded or restored, because its image is loaded and its instance made when the scene is prepared. A decal that the scene already prepared can be moved, tinted, resized and hidden one field at a time while the game runs.
+For marks placed during play, author a pool of hidden entities with `Transform3D` and `Decal3D`. Set `texture` on each one so the scene prepares it even while hidden. Reuse a slot by moving it to the contact point, rotating local +Z toward the surface normal, and setting `visible=true`. Hide the slot when it expires, or recycle the oldest when the pool fills. Adding a 3D component or changing the image still [requires a reload or restore](3d-scenes.md#changing-components-while-the-game-runs). If the scene uses rooms, update any explicit `ZoneMember3D` when moving a mark to another room.
 
 ## 2D UI over a 3D scene
 

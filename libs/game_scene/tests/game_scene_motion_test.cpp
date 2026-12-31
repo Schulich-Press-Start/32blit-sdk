@@ -413,7 +413,34 @@ namespace {
   }
 }
 
+namespace {
+  void authored_decal_is_reused_through_the_native_game() {
+    Project project;
+    project.put("motion.scene", "scene 1 Decal\nentity camera\n Transform3D z=5\n Camera3D\n"
+      "entity mark\n Transform3D\n Decal3D texture=assets/actor.png visible=false width=2 height=2\n");
+    sdk::GameScene game{16};
+    sdk::GameScene3D view{game};
+    CHECK(game.open());
+    const auto mark = game.world.find("mark");
+    auto *decal = game.world.get<sdk::Decal3D>(mark);
+    auto *pose = game.world.get<sdk::Transform3D>(mark);
+    CHECK(decal && pose);
+    Frame frame({sdk::Renderer3D::screen_width(), sdk::Renderer3D::screen_height()});
+    sdk::Error3D error;
+    CHECK(view.render(frame.surface, error));
+    const auto hidden = frame.pixels;
+    pose->x = .5f;
+    decal->visible = true;
+    CHECK(view.render(frame.surface, error));
+    CHECK(frame.pixels != hidden);
+    decal->visible = false;
+    CHECK(view.render(frame.surface, error));
+    CHECK(frame.pixels == hidden);
+  }
+}
+
 int main() {
+  authored_decal_is_reused_through_the_native_game();
   rendering_samples_committed_updates_without_touching_simulation();
   reset_render_interpolation_snaps_to_the_current_pose();
   reload_and_travel_restart_history_and_failed_loads_keep_it();
