@@ -1,0 +1,19 @@
+{
+  "device": "Miyoo Mini Plus",
+  "date": "2026-12-31",
+  "clock_khz_before": 1000000,
+  "clock_khz_after": 1000000,
+  "restored_policy": {"governor": "ondemand", "minimum_khz": 400000, "maximum_khz": 1200000},
+  "source_commit": "4f30508d28a8f907cd9c7d2e824d01ad08a9d796",
+  "benchmark": "libs/game_scene/tests/post_fx_3d_bench.cpp",
+  "build": "Release ARMv7 Cortex-A7 musl, t113.toolchain, GCC 15.3",
+  "scope": "Isolated 320x240 post-effect pass plus the identical source framebuffer reset in every mode. Process CPU clock; 20 batches of 64 frames. Not whole-game timing or physical T113-S3 evidence.",
+  "settings": {"width": 320, "height": 240, "exposure": 0.85, "tint_b": 220, "bloom_threshold": 0.78, "bloom_intensity": 0.5, "vignette": 0},
+  "rows": [
+    {"mode": "off", "p50_us": 76.54, "p95_us": 111.69, "checksum": "991a4000"},
+    {"mode": "grading", "p50_us": 1753.65, "p95_us": 1827.94, "checksum": "3c889800"},
+    {"mode": "bloom+grading", "p50_us": 6938.32, "p95_us": 6988.80, "checksum": "379ea800"}
+  ],
+  "parity": "All three checksums match the Windows Release and qemu-arm Cortex-A7 runs.",
+  "limits": "Short headless run; no thermal stability or complete-frame pacing claim. No display, input or audio service was stopped. Original CPU policy restored and verified after measurement."
+}

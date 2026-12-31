@@ -398,6 +398,16 @@ Add `PostFx3D` to the active camera or to one root entity for scene-wide default
 - `bloom_enabled` turns on a small glow around highlights. `bloom_threshold` selects bright texels from 0 to 1, and `bloom_intensity` scales the glow from 0 to 4. Bloom is off by default.
 - `enabled=false` bypasses all effects. The settings can change while the scene runs; the workspace is reserved at load.
 
+Measured on the Miyoo Mini Plus pinned at 1 GHz, at 320×240:
+
+| Mode | Median CPU time (µs) | 95th percentile (µs) |
+| --- | ---: | ---: |
+| Off | 76.54 | 111.69 |
+| Grading | 1753.65 | 1827.94 |
+| Bloom + grading | 6938.32 | 6988.80 |
+
+These isolate the post-effect pass and include the same framebuffer reset in every mode. Grading uses exposure and tint; bloom adds the quarter-resolution bright pass, two blur directions and composite. This is not a complete game frame or a sustained thermal test. The settings and matching desktop/ARM checksums are recorded in `tools/three-d-checks/miyoo-post-fx.json`.
+
 ## Spatial sound
 
 Attach `AudioEmitter3D` to an entity with `Transform3D` and set `clip` to a project-relative PCM WAV. `play_on_start` starts it on a successful load; `loop` repeats it. To play or stop an authored emitter from game code, call [[sdk::Scene3D::play_audio]] or [[sdk::Scene3D::stop_audio]] with its entity. A clip change needs a reload; position, distance range, volume and loop settings are live.

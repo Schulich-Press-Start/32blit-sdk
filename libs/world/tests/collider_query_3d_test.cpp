@@ -301,6 +301,23 @@ TEST(CapsuleMove3D, WalksUpAStepInsteadOfStoppingAtItsFace) {
   ASSERT_TRUE(step.grounded);
 }
 
+TEST(CapsuleMove3D, ForwardAndBackwardSweepsDoNotRequireXMotion) {
+  CapsuleRules3D rules;
+  BoxLevel level;
+  level.volumes.push_back(box_at(0,-.5f,0,40,1,40));
+  CapsuleStep3D step;
+  for(const float sign:{-1.f,1.f}) {
+    ASSERT_TRUE(move_capsule3d(rules,{0,0,0},{0,0,sign*4},.25f,level,step));
+    EXPECT_TRUE(close(step.feet,{0,0,sign}));
+    EXPECT_TRUE(close(step.travelled,{0,0,sign}));
+    EXPECT_TRUE(step.grounded);
+  }
+  level.volumes.push_back(box_at(0,1.5f,3,40,3,1));
+  ASSERT_TRUE(move_capsule3d(rules,{0,0,0},{0,0,10},1,level,step));
+  EXPECT_TRUE(close(step.feet.z,2.5f-rules.radius));
+  EXPECT_GT(step.blocked_by,0u);
+}
+
 TEST(CapsuleMove3D, FallsStopsOnFloorAndStandsStill) {
   CapsuleRules3D rules;
   BoxLevel level;

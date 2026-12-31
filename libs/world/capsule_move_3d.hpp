@@ -160,7 +160,7 @@ namespace capsule_move {
     Vec3D wanted{velocity.x*seconds,0,velocity.z*seconds};
     float remaining=length(wanted);
     Vec3D direction=remaining>0?Vec3D{wanted.x/remaining,0,wanted.z/remaining}:Vec3D{0,0,0};
-    for(int bounce=0;bounce<3&&remaining>1e-6f&&direction.x!=0;++bounce) {
+    for(int bounce=0;bounce<3&&remaining>1e-6f;++bounce) {
       ShapeContact3D contact;
       if(!sweep(step.feet,direction,remaining,contact)) {
         step.feet=add(step.feet,Vec3D{direction.x*remaining,0,direction.z*remaining});
