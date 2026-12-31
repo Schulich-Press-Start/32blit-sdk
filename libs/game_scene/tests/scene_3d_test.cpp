@@ -2397,8 +2397,9 @@ namespace {
   constexpr const char *skinned_mesh_json =
     "{\"version\":1,\"vertices\":[[-1,-1,0,0,0,1,0,1],[-1,1,0,0,0,1,0,0],"
     "[1,1,0,0,0,1,1,0],[1,-1,0,0,0,1,1,1]],"
+    "\"colors\":[[255,0,0],[255,0,0],[96,0,0],[96,0,0]],"
     "\"skin\":[[1,255,1,0],[1,255,1,0],[2,255,2,0],[2,255,2,0]],"
-    "\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}";
+    "\"primitives\":[{\"indices\":[1,2,0,2,3,0]}]}";
   // Three bones at the origin with identity binds, plus a walk clip that slides the right half of
   // the mesh 1 m toward the camera over 0.2 s, holds it to 0.3 s, then slides it back to the rest
   // pose by 0.8 s; and an idle clip that lifts the left half. Bone 2 is keyed by walk and bone 1 by
@@ -2600,7 +2601,7 @@ namespace {
     runtime.project.put("assets/actor.skel.json", skeleton_json);
     runtime.project.put("assets/actor.anim3d.json", animation_json);
     const std::string actor =
-      "scene 1 Actor\nentity hero\n Transform3D\n MeshRenderer3D mesh=assets/actor.mesh.json material=assets/red.material.json\n"
+      "scene 1 Actor\nentity hero\n Transform3D\n MeshRenderer3D mesh=assets/actor.mesh.json material=assets/red.material.json vertex_colors=true\n"
       " Animator3D skeleton=assets/actor.skel.json animations=assets/actor.anim3d.json clip=walk\n";
     runtime.project.put("actor.scene", actor + camera_light);
     if(!runtime.scenes.load("actor.scene", runtime.error))
@@ -2715,7 +2716,7 @@ namespace {
     // A skinned mesh drawn as authored - same vertices, same pose, no rig at all - produces those
     // exact pixels. This is the row every skinned mesh has to agree with at rest.
     runtime.project.put("plain.scene",
-      "scene 1 Plain\nentity hero\n Transform3D\n MeshRenderer3D mesh=assets/actor.mesh.json material=assets/red.material.json\n" + camera_light);
+      "scene 1 Plain\nentity hero\n Transform3D\n MeshRenderer3D mesh=assets/actor.mesh.json material=assets/red.material.json vertex_colors=true\n" + camera_light);
     CHECK(runtime.scenes.load("plain.scene", runtime.error));
     CHECK(runtime.scene.stats().skinned_vertices == 0);
     CHECK(frame.capture(runtime.scene) == held_rest);

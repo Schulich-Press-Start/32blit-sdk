@@ -2606,6 +2606,8 @@ BLIT3D_VARIANT_BEGIN
         // of vertices it actually references is what create_mesh() does for any static mesh; a dynamic
         // mesh additionally fixes that slot count so its storage can be rewritten in place forever.
         uint32_t skinned_vertices = 0;
+        std::vector<Vertex3D> vertices;
+        std::vector<Color3D> colors;
         for(size_t primitive = 0; primitive < asset->primitives.size(); ++primitive) {
           std::vector<uint32_t> local(asset->vertices.size(), scene_end);
           std::vector<uint32_t> indices;
@@ -2624,11 +2626,19 @@ BLIT3D_VARIANT_BEGIN
           target.position.resize(target.gather.size());
           target.normal.resize(target.gather.size());
           target.weight.resize(target.gather.size());
-          for(size_t slot = 0; slot < target.gather.size(); ++slot)
-            target.weight[slot] = skin_weight_01(asset->skin[target.gather[slot]].weights[0]);
+          vertices.clear();
+          vertices.reserve(target.gather.size());
+          colors.clear();
+          if(!asset->colors.empty()) colors.reserve(target.gather.size());
+          for(size_t slot = 0; slot < target.gather.size(); ++slot) {
+            const auto source_index = target.gather[slot];
+            target.weight[slot] = skin_weight_01(asset->skin[source_index].weights[0]);
+            vertices.push_back(asset->vertices[source_index]);
+            if(!asset->colors.empty()) colors.push_back(asset->colors[source_index]);
+          }
           target.mesh = session.renderer->create_dynamic_mesh(
-            {asset->vertices.data(), asset->vertices.size(), indices.data(), indices.size(),
-             asset->colors.empty() ? nullptr : asset->colors.data(), staged.has_uv_scroll}, resource_error);
+            {vertices.data(), vertices.size(), indices.data(), indices.size(),
+             colors.empty() ? nullptr : colors.data(), staged.has_uv_scroll}, resource_error);
           if(!target.mesh) return fail_scene(error, doc, &source, error_text(resource_error));
           skinned_vertices += uint32_t(target.gather.size());
           rig->targets.push_back(std::move(target));
