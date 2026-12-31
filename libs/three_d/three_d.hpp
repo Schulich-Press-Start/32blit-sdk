@@ -110,6 +110,8 @@ struct Mesh3DView {
   /// @brief Optional per-vertex colours, vertex_count entries; null for none. Each colour multiplies the
   /// instance colour: Gouraud blends them across a face, Flat and Unlit use each face's corner average.
   const Color3D* colors=nullptr;
+  /// @brief Keep the original UV range so set_mesh_uv_offset() can shift this mesh.
+  bool scrollable_uv=false;
 };
 /// @brief Borrowed texture data for create_texture; copied during creation.
 struct Texture3DView {
@@ -317,6 +319,13 @@ public:
   /// @return false on failure, leaving the mesh unchanged.
   bool update_dynamic_mesh(Mesh3D mesh, const Vec3D* positions, const Vec3D* normals,
                            size_t vertex_count, Error3D& error) noexcept;
+  /// @brief Shift the texture coordinates of all instances of a scrollable mesh without rewriting vertices.
+  /// @param mesh Live mesh created with Mesh3DView::scrollable_uv.
+  /// @param u Horizontal offset in turns of the texture, from zero to one.
+  /// @param v Vertical offset in turns of the texture, from zero to one.
+  /// @param error Receives the reason on failure.
+  /// @return False for a stale handle, non-scrollable mesh or out-of-range offset.
+  bool set_mesh_uv_offset(Mesh3D mesh, float u, float v, Error3D &error) noexcept;
   /// @brief Copy a texture into the renderer; the caller may release the view immediately.
   /// @param texture Power-of-two RGB565 pixels and optional alpha.
   /// @param error Receives the reason on failure.

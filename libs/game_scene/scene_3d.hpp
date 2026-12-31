@@ -209,6 +209,12 @@ namespace sdk {
       bool cast_shadows = false;
       /// @brief Lighting, mapping, sidedness and filter.
       MeshRenderOptions3D options{};
+      /// @brief Unique mesh to shift, or empty when the instance does not scroll.
+      Mesh3D scroll_mesh{};
+      /// @brief Horizontal texture offset captured for this frame.
+      float uv_u = 0;
+      /// @brief Vertical texture offset captured for this frame.
+      float uv_v = 0;
     };
     /// @brief A billboard and the values render() would give it.
     struct Billboard {

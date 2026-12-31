@@ -377,6 +377,14 @@ namespace sdk {
   /** @var Decal3D::depth_bias
       @brief Metres the quad floats out of the surface along its front. */
 
+  /// @brief Scroll the textures of this entity's MeshRenderer3D on the simulation clock.
+  struct UvScroll3D {
+    /// @brief Horizontal scroll speed, in texture repeats per second; negative reverses direction.
+    float scroll_u = 0;
+    /// @brief Vertical scroll speed, in texture repeats per second; negative reverses direction.
+    float scroll_v = 0;
+  };
+
   /// @brief Plays a rig on this entity's MeshRenderer3D, so its mesh deforms instead of moving rigidly.
   /// The mesh must carry a `skin` array (see the rig-file guide); a mesh without one is refused,
   /// because there would be nothing to animate. The scene loads the skeleton and the clips with the
@@ -486,6 +494,10 @@ namespace sdk {
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.
   const char *validate_decal3d(const Decal3D &value) noexcept;
+  /// @brief Check that both texture scroll speeds are finite and bounded.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_uvscroll3d(const UvScroll3D &value) noexcept;
   /// @brief Check a CameraRig3D for values a view cannot be built from.
   /// A pitch window that crosses over, or a negative pivot distance, would put the eye somewhere the
   /// maths cannot aim at; the angles are authored in degrees because that is what an author thinks in.

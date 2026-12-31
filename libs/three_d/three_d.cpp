@@ -126,6 +126,19 @@ public:
   (void)maxChunkPosCount();(void)maxChunkAttrCount();setCastShadows(false);
  }
  ~OwnedMesh()=default;
+ void remember_uv(float min_u,float span_u,float min_v,float span_v) noexcept {
+  uv_origin={min_u,span_u,min_v,span_v};
+ }
+ bool shift_uv(float u,float v) noexcept {
+  if(uv_origin[1]==0) return false;
+  if(u!=uv_u || v!=uv_v) {
+   finalizeUVRange(uv_origin[0]+u,uv_origin[1],uv_origin[2]+v,uv_origin[3]);
+   uv_u=u;uv_v=v;
+  }
+  return true;
+ }
+ std::array<float,4> uv_origin{};
+ float uv_u=0,uv_v=0;
  bool rewrite_dynamic(const sdk::Vec3D* positions,const sdk::Vec3D* normals) noexcept {
   if(!dynamic_vertex_count||!positions||!normals) return false;
   // The vertex pass already knows the axis-aligned box the new pose occupies, so the bounding
@@ -654,6 +667,17 @@ Mesh3D Renderer3D::create_mesh(const Mesh3DView& view,Error3D& error) {
   const auto before=aligned_live.load(std::memory_order_relaxed);
   std::unique_ptr<OwnedMesh> mesh(new(std::nothrow) OwnedMesh(vertices.get(),uint32_t(view.vertex_count),faces.get(),uint32_t(view.index_count/3),extent));
   if(!mesh||!mesh->numChunks()||!mesh->numVertices()) {error=Error3D::OutOfMemory;return {};}
+  if(view.scrollable_uv) {
+   // Match the static packer's range over referenced vertices, not all asset vertices.
+   float min_u=view.vertices[view.indices[0]].u,max_u=min_u;
+   float min_v=view.vertices[view.indices[0]].v,max_v=min_v;
+   for(size_t i=1;i<view.index_count;++i) {
+    const auto& vertex=view.vertices[view.indices[i]];
+    min_u=std::min(min_u,vertex.u);max_u=std::max(max_u,vertex.u);
+    min_v=std::min(min_v,vertex.v);max_v=std::max(max_v,vertex.v);
+   }
+   mesh->remember_uv(min_u,max_u-min_u>1e-9f?max_u-min_u:1.f,min_v,max_v-min_v>1e-9f?max_v-min_v:1.f);
+  }
   const size_t corner_bytes=view.colors?view.index_count*3:0;
   const auto bytes=aligned_live.load(std::memory_order_relaxed)-before+corner_bytes;
   if(bytes>impl_->config.resource_budget_bytes-impl_->resource_bytes) {error=Error3D::ResourceBudgetExceeded;return {};}
@@ -764,6 +788,7 @@ Mesh3D Renderer3D::create_dynamic_mesh(const Mesh3DView& view,Error3D& error) {
    std::move(slots),std::move(quantised),uint32_t(view.vertex_count)));
   if(!mesh) {error=Error3D::OutOfMemory;return {};}
   mesh->finalizeUVRange(min_u,span_u,min_v,span_v);
+  if(view.scrollable_uv) mesh->remember_uv(min_u,span_u,min_v,span_v);
   if(!mesh->rewrite_dynamic(init_pos.get(),init_nrm.get())) {error=Error3D::InvalidMesh;return {};}
   if(view.colors) {
    mesh->corner_colors.reset(new(std::nothrow) uint8_t[corner_bytes]);
@@ -792,6 +817,13 @@ bool Renderer3D::update_dynamic_mesh(Mesh3D mesh,const Vec3D* positions,const Ve
   inst.object->shadow_world_version=0;
   inst.object->shadow_projection_version=0;
  }
+ return true;
+}
+bool Renderer3D::set_mesh_uv_offset(Mesh3D mesh,float u,float v,Error3D& error) noexcept {
+ error=Error3D::None;
+ if(!impl_->valid(mesh.value,impl_->meshes.get(),impl_->config.max_meshes)) return fail(error,Error3D::InvalidHandle);
+ if(!(u>=0 && u<=1 && v>=0 && v<=1)) return fail(error,Error3D::InvalidRenderOptions);
+ if(!impl_->meshes[mesh.value.slot].object->shift_uv(u,v)) return fail(error,Error3D::InvalidMesh);
  return true;
 }
 Texture3D Renderer3D::create_texture(const Texture3DView& view,Error3D& error) {

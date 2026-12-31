@@ -55,6 +55,7 @@ BLIT3D_VARIANT_BEGIN
       Mesh3D handle{};
       std::shared_ptr<const MeshAsset3D> asset;
       size_t primitive = 0;
+      bool scrollable = false;
       ~GpuMesh() { if(handle) { Error3D error; renderer->destroy(handle, error); } }
     };
     // A clip's key times flattened for the sampler: sample_bone_keys3d() walks a flat float array,
@@ -243,7 +244,9 @@ BLIT3D_VARIANT_BEGIN
       Sprite3D sprite{};
       Ui3D ui{};
       Decal3D decal{};
-      bool has_sprite=false, has_ui=false, has_decal=false;
+      UvScroll3D uv_scroll{};
+      double uv_u=0, uv_v=0;
+      bool has_sprite=false, has_ui=false, has_decal=false, has_uv_scroll=false;
       bool render_sampled=false;
       uint32_t sprite_draw=scene_end, ui_draw=scene_end, decal_draw=scene_end;
       // The mesh drawn at each Lod3D level, owned by the scene's CPU resources; index 0 is
@@ -346,6 +349,7 @@ BLIT3D_VARIANT_BEGIN
       uint32_t material_version = 0;
       // Object3D::options_version last applied to this instance.
       uint32_t options_version = 0;
+      Mesh3D scroll_mesh{};
     };
     // A contiguous run of one container belonging to one zone, so the pass submits a range
     // instead of searching: slices[zone] for zone < zone_count, slices[zone_count] for the
@@ -426,6 +430,7 @@ BLIT3D_VARIANT_BEGIN
       std::vector<Instance3D> selected;
       std::vector<detail::SceneBillboard3D> billboards;
       std::vector<Billboard3D> selected_billboards;
+      std::vector<uint32_t> uv_objects;
       uint32_t pointer_capture=scene_end, pointer_hover=scene_end;
       bool pointer_down=false;
       // Skinned vertices the prepared rigs rewrite per step, summed at prepare. update() reports it
@@ -534,6 +539,7 @@ BLIT3D_VARIANT_BEGIN
          !doc.decode(source, object.controller, object.has_controller, error) ||
          !doc.decode(source, object.trigger, object.has_trigger, error) ||
          !doc.decode(source, object.decal, object.has_decal, error) ||
+         !doc.decode(source, object.uv_scroll, object.has_uv_scroll, error) ||
          !doc.decode(source, object.rig_view, object.has_rig_view, error)) return false;
       if(!read_reference(doc, source, "Parent3D", "parent", object.parent_document, error) ||
          !read_reference(doc, source, "Joint3D", "a", object.joint_a_document, error) ||
@@ -585,6 +591,11 @@ BLIT3D_VARIANT_BEGIN
       if(!reason && object.has_sprite) reason = validate_sprite3d(object.sprite);
       if(!reason && object.has_ui) reason = validate_ui3d(object.ui);
       if(!reason && object.has_decal) reason = validate_decal3d(object.decal);
+      if(!reason && object.has_uv_scroll) {
+        if(!object.has_mesh || !*object.mesh.mesh || !object.has_transform)
+          return fail_scene(error, doc, &source, "UvScroll3D requires a MeshRenderer3D with a mesh and Transform3D on the same entity");
+        reason = validate_uvscroll3d(object.uv_scroll);
+      }
       if(!reason && object.has_visibility_zone) reason = validate_zone3d(object.visibility_zone);
       if(!reason && object.has_portal) reason = validate_portal3d(object.portal);
       if(!reason && object.has_lod) reason = validate_lod3d(object.lod);
@@ -1395,16 +1406,18 @@ BLIT3D_VARIANT_BEGIN
       meshes.erase(std::remove_if(meshes.begin(), meshes.end(), [](const auto &value) { return value.expired(); }), meshes.end());
       textures.erase(std::remove_if(textures.begin(), textures.end(), [](const auto &value) { return value.expired(); }), textures.end());
     }
-    std::shared_ptr<GpuMesh> mesh(std::shared_ptr<const MeshAsset3D> asset, size_t primitive, Error3D &error) {
-      for(const auto &weak : meshes) if(auto value = weak.lock())
-        if(value->asset == asset && value->primitive == primitive) return value;
+    std::shared_ptr<GpuMesh> mesh(std::shared_ptr<const MeshAsset3D> asset, size_t primitive, Error3D &error, bool scrollable=false) {
+      // A scrolling placement changes only its own UV range; ordinary placements still share geometry.
+      if(!scrollable) for(const auto &weak : meshes) if(auto value = weak.lock())
+        if(!value->scrollable && value->asset == asset && value->primitive == primitive) return value;
       if(meshes.size() >= config.renderer.max_meshes) { error = Error3D::CapacityExceeded; return {}; }
       auto value = std::make_shared<GpuMesh>();
       value->renderer = renderer.get(); value->asset = std::move(asset); value->primitive = primitive;
+      value->scrollable = scrollable;
       const auto &source = *value->asset;
       const auto &indices = source.primitives[primitive].indices;
       value->handle = renderer->create_mesh({source.vertices.data(), source.vertices.size(), indices.data(), indices.size(),
-                                             source.colors.empty() ? nullptr : source.colors.data()}, error);
+                                             source.colors.empty() ? nullptr : source.colors.data(), scrollable}, error);
       if(!value->handle) return {};
       meshes.push_back(value);
       return value;
@@ -1627,6 +1640,7 @@ BLIT3D_VARIANT_BEGIN
       const auto *memberships=world.component_pool<ZoneMember3D>();
       const auto *lods=world.component_pool<Lod3D>();
       const auto *decals=world.component_pool<Decal3D>();
+      const auto *uv_scrolls=world.component_pool<UvScroll3D>();
       const auto *animators=world.component_pool<Animator3D>();
       const auto *controllers=world.component_pool<CharacterController3D>();
       const auto *triggers=world.component_pool<TriggerVolume3D>();
@@ -1679,6 +1693,7 @@ BLIT3D_VARIANT_BEGIN
         const auto *trigger=fetch(triggers,object.has_trigger,object.entity);
         const auto *rig_view=fetch(rig_views,object.has_rig_view,object.entity);
         const auto *decal=fetch(decals,object.has_decal,object.entity);
+        const auto *uv_scroll=fetch(uv_scrolls,object.has_uv_scroll,object.entity);
         if((!same_structure &&
             (bool(transform)!=object.has_transform || bool(parent)!=object.has_parent || bool(mesh)!=object.has_mesh ||
              bool(camera)!=object.has_camera || bool(light)!=object.has_light || bool(motion)!=object.has_motion ||
@@ -1689,7 +1704,7 @@ BLIT3D_VARIANT_BEGIN
              bool(membership)!=object.has_membership || bool(lod)!=object.has_lod ||
              bool(animator)!=object.has_animator || bool(controller)!=object.has_controller ||
              bool(trigger)!=object.has_trigger || bool(rig_view)!=object.has_rig_view ||
-             bool(decal)!=object.has_decal)) ||
+             bool(decal)!=object.has_decal || bool(uv_scroll)!=object.has_uv_scroll)) ||
            (collider && !same_collider(*collider,object.collider)) ||
            (body && body->enabled!=object.rigid_body.enabled) ||
            (rope && (rope->segments!=object.rope.segments || rope->enabled!=object.rope.enabled)))
@@ -1916,6 +1931,10 @@ BLIT3D_VARIANT_BEGIN
           if(const char *reason=validate_decal3d(*decal)) return invalid(reason,Error3D::InvalidRenderOptions);
           std::memcpy(&object.decal,decal,sizeof(*decal));
         }
+        if(uv_scroll && changed(*uv_scroll,object.uv_scroll)) {
+          if(const auto *reason=validate_uvscroll3d(*uv_scroll)) return invalid(reason,Error3D::InvalidRenderOptions);
+          object.uv_scroll=*uv_scroll;
+        }
         if(motion && motion->enabled && collider && (!body || body->mode!=PhysicsMode3D::Kinematic))
           return invalid("Motion3D collider motion requires a kinematic RigidBody3D",Error3D::InvalidTransform);
       }
@@ -1935,6 +1954,7 @@ BLIT3D_VARIANT_BEGIN
         world.each<Sprite3D>(membership);
         world.each<Ui3D>(membership);
         world.each<Decal3D>(membership);
+        world.each<UvScroll3D>(membership);
         world.each<Zone3D>(membership);
         world.each<Portal3D>(membership);
         world.each<ZoneMember3D>(membership);
@@ -2497,7 +2517,7 @@ BLIT3D_VARIANT_BEGIN
             target.weight[slot] = skin_weight_01(asset->skin[target.gather[slot]].weights[0]);
           target.mesh = session.renderer->create_dynamic_mesh(
             {asset->vertices.data(), asset->vertices.size(), indices.data(), indices.size(),
-             asset->colors.empty() ? nullptr : asset->colors.data()}, resource_error);
+             asset->colors.empty() ? nullptr : asset->colors.data(), staged.has_uv_scroll}, resource_error);
           if(!target.mesh) return fail_scene(error, doc, &source, error_text(resource_error));
           skinned_vertices += uint32_t(target.gather.size());
           rig->targets.push_back(std::move(target));
@@ -2556,6 +2576,7 @@ BLIT3D_VARIANT_BEGIN
             return fail_scene(error, source_doc, &source, "at most one enabled directional Light3D is supported");
           state->objects.push_back(object);
           state->document_objects[index]=static_cast<uint32_t>(state->objects.size()-1);
+          if(object.has_uv_scroll) state->uv_objects.push_back(state->document_objects[index]);
         }
         if(object.has_sprite && *object.sprite.asset) {
           auto sprite=named(state->cpu->sprite_names,previous?&previous->sprite_names:nullptr,object.sprite.asset,
@@ -2685,7 +2706,7 @@ BLIT3D_VARIANT_BEGIN
             dynamic = state->objects.back().rig->targets[primitive].mesh;
           std::shared_ptr<GpuMesh> gpu_mesh;
           if(!dynamic) {
-            gpu_mesh = session.mesh(level_assets[0], primitive, resource_error);
+            gpu_mesh = session.mesh(level_assets[0], primitive, resource_error, object.has_uv_scroll && !source.prefab);
             if(!gpu_mesh) return fail_scene(error, source_doc, &source, error_text(resource_error));
             if(std::find(state->meshes.begin(), state->meshes.end(), gpu_mesh) == state->meshes.end()) state->meshes.push_back(gpu_mesh);
           }
@@ -2698,7 +2719,9 @@ BLIT3D_VARIANT_BEGIN
           if(state->draws.size()+state->billboards.size()>=config().max_draws) return fail_scene(error, source_doc, &source, "3D scene exceeds the configured primitive draw budget");
           Draw3D draw{state->objects.size() - 1, {}, gpu_texture ? gpu_texture->handle : Texture3D{}, material ? material->color : Color3D{}};
           const auto &staged = state->objects.back();
-          draw.instance = state->renderer->create_instance(dynamic ? dynamic : gpu_mesh->handle, draw_texture(staged, draw), resource_error);
+          const auto mesh_handle = dynamic ? dynamic : gpu_mesh->handle;
+          draw.instance = state->renderer->create_instance(mesh_handle, draw_texture(staged, draw), resource_error);
+          if(object.has_uv_scroll) draw.scroll_mesh=mesh_handle;
           if(!draw.instance) return fail_scene(error, source_doc, &source, error_text(resource_error));
           draw.options_version = staged.options_version;
           const size_t base_index = state->draws.size();
@@ -2719,7 +2742,7 @@ BLIT3D_VARIANT_BEGIN
             if(primitive >= level_asset->primitives.size()) { base_mask |= uint8_t(1u << (slot + 1)); continue; }
             if(state->draws.size()+state->billboards.size()>=config().max_draws)
               return fail_scene(error, source_doc, &source, "3D scene exceeds the configured primitive draw budget");
-            auto level_mesh = session.mesh(level_asset, primitive, resource_error);
+            auto level_mesh = session.mesh(level_asset, primitive, resource_error, object.has_uv_scroll);
             if(!level_mesh) return fail_scene(error, source_doc, &source, error_text(resource_error));
             if(std::find(state->meshes.begin(), state->meshes.end(), level_mesh) == state->meshes.end()) state->meshes.push_back(level_mesh);
             // An explicit MeshRenderer3D::material overrides every level's primitives, exactly
@@ -2733,6 +2756,7 @@ BLIT3D_VARIANT_BEGIN
             Draw3D level_draw{state->objects.size() - 1, {}, level_texture ? level_texture->handle : Texture3D{},
                               level_material ? level_material->color : Color3D{}};
             level_draw.instance = state->renderer->create_instance(level_mesh->handle, draw_texture(staged, level_draw), resource_error);
+            if(object.has_uv_scroll) level_draw.scroll_mesh=level_mesh->handle;
             if(!level_draw.instance) return fail_scene(error, source_doc, &source, error_text(resource_error));
             level_draw.options_version = staged.options_version;
             level_draw.lod_mask = uint8_t(1u << (slot + 1));
@@ -3363,6 +3387,7 @@ BLIT3D_VARIANT_BEGIN
            !state.renderer->set_render_options(draw.instance,render_options(object.mesh),error)) return false;
         draw.options_version=object.options_version;
       }
+      if(draw.scroll_mesh && !state.renderer->set_mesh_uv_offset(draw.scroll_mesh,float(object.uv_u),float(object.uv_v),error)) return false;
       state.selected.push_back(draw.instance);
     }
     for(auto &draw:state.rope_draws) {
@@ -3464,6 +3489,10 @@ BLIT3D_VARIANT_BEGIN
       }
       item.cast_shadows = object.mesh.cast_shadows;
       item.options = render_options(object.mesh);
+      if(draw.scroll_mesh) {
+        item.scroll_mesh=draw.scroll_mesh;
+        item.uv_u=float(object.uv_u);item.uv_v=float(object.uv_v);
+      }
       packet.instances.push_back(item);
     }
     for(auto &draw:state.billboards) {
@@ -3520,6 +3549,7 @@ BLIT3D_VARIANT_BEGIN
         else if(!renderer->set_transform(item.handle, item.transform, error)) return false;
         if(!renderer->set_cast_shadows(item.handle, item.cast_shadows, error) ||
            !renderer->set_render_options(item.handle, item.options, error)) return false;
+        if(item.scroll_mesh && !renderer->set_mesh_uv_offset(item.scroll_mesh,item.uv_u,item.uv_v,error)) return false;
         instances.push_back(item.handle);
       }
       for(const auto &item : packet.billboards) {
@@ -3666,6 +3696,18 @@ BLIT3D_VARIANT_BEGIN
         profile_detail::Scope rig_view_profile(impl_->cpu_profile.update_camera_rigs);
 #endif
       run_camera_rigs(state);
+      }
+      const auto advance_uv=[](double &phase,float speed) {
+        if(!speed) return;
+        constexpr double seconds=double(step_ms)/1000.0;
+        phase+=seconds*speed;
+        phase-=std::floor(phase);
+      };
+      for(const auto index:state.uv_objects) {
+        auto &object=state.objects[index];
+        if(!object.alive) continue;
+        advance_uv(object.uv_u,object.uv_scroll.scroll_u);
+        advance_uv(object.uv_v,object.uv_scroll.scroll_v);
       }
       {
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE

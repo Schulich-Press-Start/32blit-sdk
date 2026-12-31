@@ -73,6 +73,12 @@ Use `Perspective` for floors, walls, roads and any large face the camera gets ne
 
 Splitting a large face into several smaller triangles reduces affine bending, at the cost of more vertices.
 
+## Scrolling a mesh texture
+
+Attach `UvScroll3D` to the same entity as `Transform3D` and `MeshRenderer3D`. Set `scroll_u` and `scroll_v` in texture repeats per second; a negative speed reverses that axis. Both are live fields. Setting a speed to zero holds the current offset, and pausing the simulation stops the scroll. The texture must tile: its UVs wrap at the edges.
+
+For water, use a repeating ripple texture and paint foam or depth tint into the mesh's vertex colours. Only the texture moves; the vertex tint, mesh shape, and collider stay in place. Each scrolling entity reserves its own renderer mesh for each drawn primitive so it can share the image with other entities without moving their textures.
+
 ## Vertex colours
 
 A mesh can carry one colour per vertex, in the `colors` list of its `.mesh.json` (one `[r, g, b]` per vertex, 0 to 255) or in `Mesh3DView::colors` for meshes made in code.

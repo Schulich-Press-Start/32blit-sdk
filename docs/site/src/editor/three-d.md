@@ -104,6 +104,7 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Camera3D` | `fov` (vertical, in degrees), `near_plane`, `far_plane` and `active`. The scene renders through its one active camera. |
 | `Light3D` | `kind` (**Directional** or **Point**), colour `r`, `g`, `b`, `intensity`, `range` (point lights), `enabled`, ground shadows (`cast_shadows`, `shadow_plane_y`, `shadow_opacity`) and `ambient`, the scene's ambient fill level, read from the directional light. A directional light shines along the entity's -Z axis. |
 | `Motion3D` | Constant velocity (metres per second) and spin (degrees per second), applied while the game runs. |
+| `UvScroll3D` | `scroll_u` and `scroll_v` set the [texture scroll speeds](../start/3d-materials.md#scrolling-a-mesh-texture) of a `MeshRenderer3D` while the game runs. |
 | `Sprite3D` | See [Billboards](#billboards-sprite3d-and-ui3d). |
 | `Ui3D` | See [Billboards](#billboards-sprite3d-and-ui3d). |
 | `Decal3D` | An image stuck to a surface - a scorch mark, a footprint, a hit spark. The standard field rows: `texture` (any project image), `width`/`height` (metres), `pivot_x`/`pivot_y`, `visible`, `lit`, tint `r`, `g`, `b`, `opacity`, `alpha_cutoff`, `blend` (**Cutout**/**Alpha**), `filter` and `depth_bias` (metres the quad floats in front of the surface it marks). The image's own alpha decides the shape. See [Decal3D](../start/3d-billboards.md#decal3d-sticking-a-picture-to-a-surface). |

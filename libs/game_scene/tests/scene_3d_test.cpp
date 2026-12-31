@@ -102,6 +102,7 @@ namespace {
     sdk::ComponentPool<sdk::Animator3D> animators{world, 16};
     sdk::ComponentPool<sdk::CameraRig3D> camera_rigs{world, 16};
     sdk::ComponentPool<sdk::Decal3D> decals{world, 16};
+    sdk::ComponentPool<sdk::UvScroll3D> uv_scrolls{world, 16};
     sdk::Scene3D scene;
     sdk::SceneRuntime scenes;
     std::vector<std::shared_ptr<const std::string>> sources;
@@ -1375,14 +1376,15 @@ namespace {
     }
     png += type; png += bytes; be32(png, ~crc);
   }
-  std::string solid_png(unsigned size, unsigned char r, unsigned char g, unsigned char b) {
+  template<class Pixel>
+  std::string rgba_png(unsigned size, Pixel pixel) {
     std::string result = "\x89PNG\r\n\x1a\n", header, pixels;
     be32(header, size); be32(header, size);
     header += char(8); header += char(6); header.append(3, '\0');
     png_chunk(result, "IHDR", header);
     for(unsigned y = 0; y < size; ++y) {
       pixels += '\0';
-      for(unsigned x = 0; x < size; ++x) { pixels += char(r); pixels += char(g); pixels += char(b); pixels += char(255); }
+      for(unsigned x = 0; x < size; ++x) for(const auto channel : pixel(x, y)) pixels += char(channel);
     }
     std::string deflate = "\x78\x01";
     deflate += char(1);
@@ -1394,6 +1396,9 @@ namespace {
     be32(deflate, (c << 16) | a);
     png_chunk(result, "IDAT", deflate); png_chunk(result, "IEND", {});
     return result;
+  }
+  std::string solid_png(unsigned size, unsigned char r, unsigned char g, unsigned char b) {
+    return rgba_png(size, [=](unsigned, unsigned) { return std::array<unsigned char, 4>{r, g, b, 255}; });
   }
   // RGB565 channels of the pixel at the centre of the last render: red 0-31, green 0-63, blue 0-31.
   struct Rgb565 { unsigned r = 0, g = 0, b = 0; };
@@ -2933,27 +2938,65 @@ namespace {
   // the right half transparent. That split is what proves coverage reaches the quad - a decal drawn
   // as opaque white would fill the whole square instead of half of it.
   std::string split_alpha_png(unsigned size) {
-    std::string result = "\x89PNG\r\n\x1a\n", header, pixels;
-    be32(header, size); be32(header, size);
-    header += char(8); header += char(6); header.append(3, '\0');
-    png_chunk(result, "IHDR", header);
-    for(unsigned y = 0; y < size; ++y) {
-      pixels += '\0';
-      for(unsigned x = 0; x < size; ++x) {
-        pixels += char(255); pixels += char(255); pixels += char(255);
-        pixels += x < size / 2 ? char(255) : char(0);
-      }
+    return rgba_png(size, [=](unsigned x, unsigned) { return std::array<int, 4>{255, 255, 255, x < size / 2 ? 255 : 0}; });
+  }
+
+  void uv_scroll_wraps_on_the_simulation_clock_without_touching_shared_art() {
+    Runtime runtime;
+    runtime.project.put("assets/tiles.png", rgba_png(4, [](unsigned x, unsigned y) {
+      return std::array<int, 4>{x < 2 ? 255 : 0, y < 2 ? 255 : 0, 0, 255};
+    }));
+    runtime.project.put("scroll.scene", "scene 1 Scroll\nentity water\n Transform3D x=-1.25\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json texture=assets/tiles.png lighting=0\n"
+      " UvScroll3D scroll_u=50\nentity static\n Transform3D x=1.25\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json texture=assets/tiles.png lighting=0\n" + camera_light);
+    CHECK(runtime.scenes.load("scroll.scene", runtime.error));
+    auto *scroll=runtime.world.get<sdk::UvScroll3D>(runtime.world.find("water"));
+    CHECK(scroll);
+    Frame frame;
+    const auto rest=frame.capture(runtime.scene);
+    sdk::ScenePacket3D recorded;
+    recorded.instances.reserve(2);
+    sdk::Error3D error;
+    CHECK(runtime.scene.record(recorded,error));
+    const auto reads=runtime.assets->stats().read_count;
+    const auto allocations=test_support::allocations;
+    runtime.step();
+    CHECK(runtime.scene.render(frame.surface,error));
+    CHECK(test_support::allocations==allocations);
+    CHECK(runtime.assets->stats().read_count==reads);
+    const auto shifted=frame.capture(runtime.scene);
+    CHECK(shifted!=rest);
+    const auto width=sdk::Renderer3D::render_width();
+    for(size_t row=0; row<sdk::Renderer3D::render_height(); ++row) {
+      const auto mid=row*width+width/2;
+      CHECK(std::equal(rest.begin()+mid,rest.begin()+(row+1)*width,shifted.begin()+mid));
     }
-    std::string deflate = "\x78\x01";
-    deflate += char(1);
-    const uint16_t length = uint16_t(pixels.size()), inverse = uint16_t(~length);
-    deflate += char(length); deflate += char(length >> 8); deflate += char(inverse); deflate += char(inverse >> 8);
-    deflate += pixels;
-    uint32_t a = 1, c = 0;
-    for(unsigned char byte : pixels) { a = (a + byte) % 65521; c = (c + a) % 65521; }
-    be32(deflate, (c << 16) | a);
-    png_chunk(result, "IDAT", deflate); png_chunk(result, "IEND", {});
-    return result;
+    // Executing the older packet must draw the old phase even after a newer direct render.
+    CHECK(runtime.scene.execute(recorded,frame.surface,nullptr,error));
+    CHECK(std::equal(rest.begin(),rest.end(),frame.storage.begin()+Frame::guards));
+    CHECK(frame.capture(runtime.scene)==shifted);
+    scroll->scroll_u=-50;
+    runtime.step();
+    CHECK(frame.capture(runtime.scene)==rest);
+    scroll->scroll_u=0;
+    scroll->scroll_v=-50;
+    runtime.step();
+    const auto vertical=frame.capture(runtime.scene);
+    CHECK(vertical!=rest && vertical!=shifted);
+    scroll->scroll_v=0;
+    runtime.step();
+    CHECK(frame.capture(runtime.scene)==vertical);
+    scroll->scroll_v=std::numeric_limits<float>::infinity();
+    CHECK(!runtime.scene.render(frame.surface,error));
+    CHECK(error==sdk::Error3D::InvalidRenderOptions);
+    scroll->scroll_v=50;
+    runtime.step();
+    CHECK(frame.capture(runtime.scene)==rest);
+    runtime.project.put("orphan.scene", "scene 1 Orphan\nentity water\n Transform3D\n UvScroll3D\n" + camera_light);
+    CHECK(!runtime.scenes.load("orphan.scene",runtime.error));
+    CHECK(std::strstr(runtime.error.message,"UvScroll3D requires a MeshRenderer3D"));
+    CHECK(frame.capture(runtime.scene)==rest);
   }
 
   void decal3d_paints_a_placed_quad_with_the_image_alpha_as_coverage() {
@@ -3208,4 +3251,5 @@ int main() {
   decal3d_paints_a_placed_quad_with_the_image_alpha_as_coverage();
   decal3d_is_declined_with_its_room_and_refuses_bad_authoring();
   decal3d_swaps_live_values_without_a_reload_and_reports_structure_change();
+  uv_scroll_wraps_on_the_simulation_clock_without_touching_shared_art();
 }
