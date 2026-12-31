@@ -302,8 +302,10 @@ namespace sdk::model_import {
               mesh.diagnostics.push_back({model,0,"Material '"+name+"' texture transform is ignored."});
           }
         }
-        if(source.alpha_mode!=cgltf_alpha_mode_opaque)
-          mesh.diagnostics.push_back({model,0,"Material '"+name+"' transparency is ignored; imported materials are opaque."});
+        if(source.alpha_mode==cgltf_alpha_mode_blend)
+          mesh.diagnostics.push_back({model,0,"Material '"+name+"' uses blending; mesh textures use PNG alpha cutout instead."});
+        if(source.alpha_mode==cgltf_alpha_mode_mask && source.alpha_cutoff!=0.5f)
+          mesh.diagnostics.push_back({model,0,"Material '"+name+"' uses a custom alpha cutoff; mesh textures use 0.5."});
         texcoords.push_back(texcoord);
         mesh.materials.push_back(material);
       }

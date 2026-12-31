@@ -37,12 +37,14 @@ namespace sdk {
   /// strides are invalid, or the planes would exceed ProjectAssets::asset_limit.
   void prepare_texture_pixels3d(const blit::Surface &source, TexturePixels3D &destination);
 
-  /// @brief Opaque RGB565 texture loaded by ProjectAssets::texture3d().
+  /// @brief RGB565 texture with optional cutout coverage loaded by ProjectAssets::texture3d().
   /// Owned validated values, with no pinned descriptor DOM or decoded RGBA image.
   /// byte_cost is exclusive: shared dependencies are accounted once by identity.
   struct TextureAsset3D {
     /// @brief width x height RGB565 pixels, row-major.
     std::vector<uint16_t> pixels;
+    /// @brief Coverage per pixel; empty when the image is fully opaque.
+    std::vector<uint8_t> alpha;
     uint16_t width = 0, height = 0;
     /// @brief Exclusive bytes held by this texture.
     size_t byte_cost = 0;

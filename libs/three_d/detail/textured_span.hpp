@@ -31,7 +31,10 @@ struct Weights {
 };
 
 inline uint16_t depth_value(int32_t z) noexcept {
-    return static_cast<uint16_t>(z >> 14);
+    // Clamp to the 15-bit Z-buffer range so far-plane rounding below 0 never wraps to 0xffff.
+    if (z <= 0) return 0;
+    const uint32_t d = static_cast<uint32_t>(z >> 14);
+    return static_cast<uint16_t>(d > 0x7fffu ? 0x7fffu : d);
 }
 inline bool depth_pass(uint16_t d, uint16_t stored) noexcept {
     return d > (stored & 0x7fffu);
@@ -108,7 +111,7 @@ inline int32x4_t progression4(int32_t value, int32_t step) noexcept {
     return vmlaq_n_s32(vdupq_n_s32(value), vld1q_s32(lanes), step);
 }
 inline uint16x4_t depths4(int32_t z, int32_t step) noexcept {
-    return vreinterpret_u16_s16(vshrn_n_s32(progression4(z, step), 14));
+    return vmin_u16(vqshrun_n_s32(progression4(z, step), 14), vdup_n_u16(0x7fff));
 }
 inline uint16x4_t depth_pass4(uint16x4_t d, const uint16_t* depth) noexcept {
     return vcgt_u16(d, vand_u16(vld1_u16(depth), vdup_n_u16(0x7fff)));
@@ -168,6 +171,7 @@ struct FixedAddresses {
   const State &state;
   const Steps &steps;
   const Texture &texture;
+  uint32_t one() const noexcept { return texture_address(state.u, state.v, texture); }
   void advance(unsigned) noexcept {}
 #if (defined(__ARM_NEON) || defined(__ARM_NEON__)) && !defined(BLIT3D_SCALAR_SPANS)
   uint32x4_t four() const noexcept { return addresses4(state, steps, texture); }
@@ -196,6 +200,30 @@ inline void draw_scalar_with_addresses(uint16_t *&depth, uint16_t *&frame, int c
       ++depth;
       ++frame;
     }
+  }
+}
+
+// Nearest cutouts use the same address policies but only commit color and depth
+// after both tests. A hole must leave even a stored shadow receiver flag intact.
+template<bool Flat, class Addresses>
+inline void draw_cutout(uint16_t *&depth, uint16_t *&frame, int count,
+    State &state, const Steps &steps, const Texture &texture,
+    const Weights &weights, Addresses &addresses, const uint8_t *coverage) noexcept {
+  while(count-- > 0) {
+    const uint16_t value = depth_value(state.z);
+    if(depth_pass(value, *depth)) {
+      const uint32_t index = addresses.one();
+      if(coverage[index] >= 128) {
+        *depth = value;
+        const uint16_t color = texture.data[index];
+        if constexpr (Flat) *frame = light_flat(color, weights);
+        else *frame = light_gradient(color, state);
+      }
+    }
+    textured_span_detail::advance<Flat>(state, steps);
+    addresses.advance(1);
+    ++depth;
+    ++frame;
   }
 }
 

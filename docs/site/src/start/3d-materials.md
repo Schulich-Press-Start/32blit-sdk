@@ -32,7 +32,7 @@ Each primitive (submesh) of a `.mesh.json` names its own material. `MeshRenderer
 | --- | --- |
 | File formats | PNG and JPEG. Other formats fail to load; on import they become untextured with a message. |
 | Size | Width and height must each be a power of two (1, 2, 4 ... 2048), at most 2048x2048. Non-square sizes such as 256x64 are fine. |
-| Transparency | Mesh textures must be fully opaque. A pixel with alpha below 255 fails the load with "3D textures must be fully opaque". |
+| Transparency | PNG alpha becomes cutout coverage. Samples below 128 are skipped; black with opaque alpha is still visible. |
 | Colour depth | Converted to RGB565 when loaded, so 24-bit colours are rounded to 5, 6 and 5 bits. Smooth gradients can show bands. |
 | Wrapping | Texture coordinates outside 0 to 1 repeat the texture. There is no clamp mode for meshes. |
 | Memory | Two bytes per texel in the renderer's resource budget: a 256x256 texture is 128 KiB. |
@@ -45,7 +45,7 @@ If you pack several images into one atlas texture, leave padding around each ima
 
 ### Alpha and cutout
 
-Meshes are always opaque. For leaves, fences, grass and other shapes with holes, use a `Sprite3D` billboard with **Cutout** blending, which discards texels below `alpha_cutoff`, or model the shape as geometry. See [Sprites, billboards and world UI](3d-billboards.md#cutout-and-alpha-blending).
+Use an RGBA PNG for mesh leaves, fences, grass and other shapes with holes. Cutout pixels write neither color nor depth; planar shadows still use the mesh triangles. Cutout is not partial blending: for a flat effect that needs a smooth fade or a configurable cutoff, use a `Sprite3D` billboard. Imported glTF and GLB meshes use the same PNG cutout rule; they do not carry custom alpha cutoffs, material opacity or blending. See [Sprites, billboards and world UI](3d-billboards.md#cutout-and-alpha-blending).
 
 ## Texture filters
 

@@ -420,8 +420,10 @@ namespace {
     rejects([&] { assets.material3d("assets/bad.material.json"); }, "assets/bad.material.json", "integer");
     project.json("assets/bad.material.json", Json{{"version",1},{"color",{256,0,0}}});
     rejects([&] { assets.material3d("assets/bad.material.json"); }, "assets/bad.material.json", "255");
-    project.json("assets/bad.material.json", Json{{"version",1},{"texture","assets/alpha.png"}});
-    rejects([&] { assets.material3d("assets/bad.material.json"); }, "assets/alpha.png", "opaque");
+    project.json("assets/cutout.material.json", Json{{"version",1},{"texture","assets/alpha.png"}});
+    const auto cutout = assets.material3d("assets/cutout.material.json");
+    CHECK(cutout->texture->alpha.size() == 1 && cutout->texture->alpha[0] < 255);
+    CHECK(assets.texture3d("assets/checker.png")->alpha.empty());
     rejects([&] { assets.texture3d("assets/nonpot.png"); }, "assets/nonpot.png", "powers of two");
     const char invalid_image[] = "not PNG or JPEG";
     project.bytes("assets/broken.png", invalid_image, sizeof(invalid_image));

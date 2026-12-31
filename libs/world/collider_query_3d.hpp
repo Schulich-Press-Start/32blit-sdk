@@ -319,7 +319,9 @@ namespace spatial_query {
           break;
         }
       }
-      if(found.depth<=0&&dot(found.normal,heading)>=-touch_tolerance) return false;
+      // Touching or grazing a surface within float rounding only blocks movement into it,
+      // never movement away from it. A deeper overlap still reports so the escape pass pushes out.
+      if(found.depth<=touch_tolerance&&dot(found.normal,heading)>=-touch_tolerance) return false;
       found.point=add(origin,mul(found.normal,found.depth));
       if(!finite(found.point)||!finite(found.normal)) return false;
       contact=found;

@@ -201,8 +201,7 @@ namespace sdk {
     if(const auto found = textures3d_.find(resolved); found != textures3d_.end())
       if(auto value = found->second.lock()) return value;
 
-    // Reuse the project's sole image decoder and generation cache. Do not retain
-    // its RGBA owner after converting to the renderer's opaque RGB565 value type.
+    // Reuse the image decoder without keeping its RGBA surface pinned.
     const auto decoded = image(name);
     const int width = decoded->surface.bounds.w, height = decoded->surface.bounds.h;
     if(width <= 0 || height <= 0 || width > 2048 || height > 2048 ||
@@ -210,15 +209,18 @@ namespace sdk {
       invalid(name, "3D texture dimensions must be powers of two, from 1 to 2048 pixels.");
     const size_t count = size_t(width) * size_t(height);
     const auto *rgba = decoded->pixels.get();
-    for(size_t i = 0; i < count; ++i)
-      if(rgba[i * 4 + 3] != 255)
-        invalid(name, "3D textures must be fully opaque; remove alpha/transparency before importing.");
     TextureAsset3D converted;
     converted.width = uint16_t(width);
     converted.height = uint16_t(height);
     converted.pixels.resize(count);
-    for(size_t i = 0; i < count; ++i) converted.pixels[i] = packed_rgb565(rgba + i * 4);
-    converted.byte_cost = sizeof(TextureAsset3D) + ownership_cost + converted.pixels.capacity() * sizeof(uint16_t);
+    for(size_t i = 0; i < count; ++i) {
+      const auto *pixel = rgba + i * 4;
+      converted.pixels[i] = packed_rgb565(pixel);
+      if(pixel[3] != 255 && converted.alpha.empty()) converted.alpha.resize(count, 255);
+      if(!converted.alpha.empty()) converted.alpha[i] = pixel[3];
+    }
+    converted.byte_cost = sizeof(TextureAsset3D) + ownership_cost + converted.pixels.capacity() * sizeof(uint16_t)
+      + converted.alpha.capacity() * sizeof(uint8_t);
     if(converted.byte_cost > asset_limit) invalid(name, "Converted 3D texture exceeds the supported asset size limit.");
     auto value = std::make_shared<const TextureAsset3D>(std::move(converted));
     textures3d_.emplace(resolved, value);

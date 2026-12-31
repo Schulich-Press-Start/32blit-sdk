@@ -96,7 +96,7 @@ namespace {
   }
 
   // Actual PNG fixtures, encoded as uncompressed zlib streams. This exercises
-  // the production ProjectAssets decoder, including alpha and POT rejection.
+  // the production ProjectAssets decoder, including alpha and dimension checks.
   void be32(std::string &out,uint32_t value) {
     for(int shift=24;shift>=0;shift-=8) out+=char(value>>shift);
   }
@@ -345,9 +345,9 @@ TEST_F(ObjImportBoundary, ExternalGeneratedEditsRefuseReimportWithoutChangingAny
   EXPECT_EQ(snapshot(root),before);
 }
 
-TEST_F(ObjImportBoundary, DecoderRejectsAlphaNonPotAndCorruptTexturesBeforePublication) {
+TEST_F(ObjImportBoundary, DecoderRejectsNonPotAndCorruptTexturesBeforePublication) {
   textured();
-  for(const auto &bytes : std::vector<std::string>{png(2,2,100),png(3,2),"not an image"}) {
+  for(const auto &bytes : std::vector<std::string>{png(3,2),"not an image"}) {
     put(source/"paint.png",bytes);
     const auto rejected=first();
     EXPECT_FALSE(rejected);
@@ -360,8 +360,12 @@ TEST_F(ObjImportBoundary, DecoderRejectsAlphaNonPotAndCorruptTexturesBeforePubli
   ASSERT_TRUE(first());
   const auto before=snapshot(root);
   put(source/"paint.png",png(2,2,0));
-  EXPECT_FALSE(again(source/"model.obj"));
-  EXPECT_EQ(snapshot(root),before);
+  ASSERT_TRUE(again(source/"model.obj"));
+  sdk::ProjectAssets authored(root);
+  const auto texture = authored.mesh3d(mesh)->primitives.front().material->texture;
+  ASSERT_TRUE(texture);
+  EXPECT_EQ(texture->alpha, std::vector<uint8_t>(4, 0));
+  EXPECT_NE(snapshot(root),before);
 }
 
 TEST_F(ObjImportBoundary, LocalSourceEditsRemainSelectedAcrossRepeatedReimports) {

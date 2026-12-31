@@ -876,6 +876,147 @@ void billboard_cutout_black_mesh_depth_and_atlas_flip() {
     const auto clear=rgb565(255,255,0);
     CHECK(sample(std::vector<uint16_t>(frame.storage.begin()+Frame::guard_words,frame.storage.end()-Frame::guard_words),frame,cx,cy)==clear);
 }
+void mesh_cutout_keeps_black_and_does_not_occlude_through_holes() {
+    auto renderer=session();configure(*renderer);Frame frame;sdk::Error3D error;
+    std::array<uint16_t,64> black{};
+    std::array<uint8_t,64> alpha{};
+    for(unsigned y=0;y<8;++y) for(unsigned x=0;x<8;++x) alpha[y*8+x]=x<4?128:127;
+    const auto texture=renderer->create_texture({black.data(),8,8,alpha.data()},error);
+    const auto mesh=renderer->create_mesh(quad_view(),error);CHECK(texture&&mesh);
+    const auto front=renderer->create_instance(mesh,texture,error),back=renderer->create_instance(mesh,{},error);
+    CHECK(front&&back);
+    sdk::Transform3DValue pose;pose.position.z=1;
+    OK(renderer->set_transform(back,pose,error));
+    OK(renderer->set_material(back,{}, {0,255,0},error));
+    sdk::MeshRenderOptions3D options;options.double_sided=true;options.lighting=sdk::LightingMode3D::Unlit;
+    OK(renderer->set_render_options(back,options,error));
+    const int cx=frame.width/2,cy=frame.height/2,offset=frame.width/16;
+    const auto *pixels=frame.storage.data()+Frame::guard_words;
+    OK(renderer->render_instances(frame.surface,&back,1,error));
+    CHECK(pixels[cy*frame.width+cx-offset]==rgb565(0,255,0));
+    CHECK(pixels[cy*frame.width+cx+offset]==rgb565(0,255,0));
+    for(auto mapping : {sdk::TextureMapping3D::Perspective,sdk::TextureMapping3D::Affine}) {
+        options.texture_mapping=mapping;
+        for(auto filter : {sdk::TextureFilter3D::Nearest,sdk::TextureFilter3D::PixelArt}) {
+            options.filter=filter;
+            OK(renderer->set_render_options(front,options,error));
+            const std::array<sdk::Instance3D,2> ordered{{front,back}};
+            OK(renderer->render_instances(frame.surface,ordered.data(),ordered.size(),error));frame.check_guards();
+            const auto left=pixels[cy*frame.width+cx-offset],right=pixels[cy*frame.width+cx+offset];
+            CHECK((left==0 && right==rgb565(0,255,0)) || (right==0 && left==rgb565(0,255,0)));
+        }
+    }
+}
+void nearest_mesh_cutout_matches_mapped_color_and_depth_on_padded_rows() {
+    auto config=small_config();config.clear_color={255,255,0};
+    auto renderer=session(config);configure(*renderer);Frame frame;sdk::Error3D error;
+    OK(renderer->set_depth_capture(true,error));
+    constexpr int width=16,height=8;
+    constexpr auto green=rgb565(0,255,0),magenta=rgb565(255,0,255),blue=rgb565(0,0,255);
+    std::array<uint16_t,width*height> colors{},updated_colors{};
+    std::array<uint8_t,width*height> alpha{},updated_alpha{};
+    for(int y=0;y<height;++y) for(int x=0;x<width;++x) {
+        const int i=y*width+x;
+        const bool solid=((x/3+y/2)&1)==0;
+        colors[i]=solid?0:magenta;
+        alpha[i]=solid?128:127;
+        updated_colors[i]=blue;
+        updated_alpha[i]=solid?127:128;
+    }
+    const auto opaque=renderer->create_texture({colors.data(),width,height},error);CHECK(opaque);
+    const auto cutout=renderer->create_texture({colors.data(),width,height,alpha.data()},error);CHECK(cutout);
+    auto vertices=quad_vertices;
+    for(auto& vertex : vertices) vertex.position.z=vertex.position.x;
+    const auto slanted=renderer->create_mesh({vertices.data(),vertices.size(),quad_indices.data(),quad_indices.size()},error);
+    const auto quad=renderer->create_mesh(quad_view(),error);CHECK(slanted&&quad);
+    const auto front=renderer->create_instance(slanted,opaque,error),back=renderer->create_instance(quad,{},error);
+    CHECK(front&&back);
+    sdk::Transform3DValue pose;pose.position.z=2;pose.scale={2,2,1};
+    OK(renderer->set_transform(back,pose,error));
+    OK(renderer->set_material(back,{}, {0,255,0},error));
+    sdk::MeshRenderOptions3D options;options.double_sided=true;options.lighting=sdk::LightingMode3D::Unlit;
+    OK(renderer->set_render_options(back,options,error));
+    const std::array<sdk::Instance3D,2> ordered{{front,back}};
+    OK(renderer->render_instances(frame.surface,&back,1,error));
+    const size_t count=size_t(frame.width)*frame.height;
+    const auto* depth=renderer->depth_capture();
+    const std::vector<uint16_t> background_depth(depth,depth+count);
+    const auto* tight=frame.storage.data()+Frame::guard_words;
+    const std::vector<uint16_t> background(tight,tight+count);
+    const size_t stride=size_t(frame.width)+7;
+    std::vector<uint16_t> storage(stride*frame.height+2*Frame::guard_words,Frame::guard);
+    blit::Surface padded(reinterpret_cast<uint8_t*>(storage.data()+Frame::guard_words),
+                         blit::PixelFormat::RGB565,blit::Size(frame.width,frame.height));
+    padded.row_stride=uint16_t(stride*sizeof(uint16_t));
+    for(auto mapping : {sdk::TextureMapping3D::Affine,sdk::TextureMapping3D::Perspective}) {
+        options.texture_mapping=mapping;
+        OK(renderer->set_render_options(front,options,error));
+        OK(renderer->set_material(front,opaque,{255,255,255},error));
+        OK(renderer->render_instances(frame.surface,ordered.data(),ordered.size(),error));
+        frame.check_guards();
+        const std::vector<uint16_t> reference(tight,tight+count),reference_depth(depth,depth+count);
+        CHECK(std::find(reference.begin(),reference.end(),0)!=reference.end());
+        CHECK(std::find(reference.begin(),reference.end(),magenta)!=reference.end());
+        OK(renderer->set_material(front,cutout,{255,255,255},error));
+        OK(renderer->update_texture(cutout,{colors.data(),width,height,alpha.data()},error));
+        const auto verify=[&](uint16_t solid, uint16_t updated) {
+            OK(renderer->render_instances(padded,ordered.data(),ordered.size(),error));
+            for(int y=0;y<frame.height;++y) {
+                const auto* row=storage.data()+Frame::guard_words+size_t(y)*stride;
+                for(int x=0;x<frame.width;++x) {
+                    const size_t i=size_t(y)*frame.width+x;
+                    const bool covered=reference[i]==solid;
+                    if(covered) { CHECK(background[i]==green);CHECK(reference_depth[i]>background_depth[i]); }
+                    CHECK(row[x]==(covered?updated:background[i]));
+                    CHECK(depth[i]==(covered?reference_depth[i]:background_depth[i]));
+                }
+                CHECK(std::all_of(row+frame.width,row+stride,[](uint16_t p) { return p==Frame::guard; }));
+            }
+        };
+        verify(0,0);
+        // Cannot discard the alpha plane while live instances still sample it.
+        CHECK(!renderer->update_texture(cutout,{updated_colors.data(),width,height},error));
+        CHECK(error==sdk::Error3D::InvalidTexture);
+        verify(0,0);
+        const auto allocations=heap_allocations;
+        OK(renderer->update_texture(cutout,{updated_colors.data(),width,height,updated_alpha.data()},error));
+        verify(magenta,blue);
+        CHECK(heap_allocations==allocations);
+    }
+    CHECK(std::all_of(storage.begin(),storage.begin()+Frame::guard_words,[](uint16_t p) { return p==Frame::guard; }));
+    CHECK(std::all_of(storage.end()-Frame::guard_words,storage.end(),[](uint16_t p) { return p==Frame::guard; }));
+}
+
+void distant_textured_quad_does_not_wrap_depth_in_front_of_foreground() {
+    auto renderer=session();Frame frame;sdk::Error3D error;
+    sdk::Camera3DValue camera;
+    camera.position={0,0,0};camera.target={0,0,-10};camera.up={0,1,0};
+    camera.fov_degrees=55;camera.near_plane=.1f;camera.far_plane=1600;
+    OK(renderer->set_camera(camera,error));
+    OK(renderer->set_directional_light({0,0,1},{255,255,255},.7f,error));
+    std::array<uint16_t,64> green{},red{};
+    green.fill(rgb565(0,255,0));red.fill(rgb565(255,0,0));
+    const auto far_tex=renderer->create_texture({green.data(),8,8},error);
+    const auto near_tex=renderer->create_texture({red.data(),8,8},error);
+    const auto mesh=renderer->create_mesh(quad_view(),error);CHECK(far_tex&&near_tex&&mesh);
+    const auto far_inst=renderer->create_instance(mesh,far_tex,error);
+    const auto near_inst=renderer->create_instance(mesh,near_tex,error);
+    CHECK(far_inst&&near_inst);
+    sdk::Transform3DValue far_pose;far_pose.position={0,0,-650};far_pose.scale={700,40,1};
+    sdk::Transform3DValue near_pose;near_pose.position={0,0,-10};near_pose.scale={20,20,1};
+    OK(renderer->set_transform(far_inst,far_pose,error));
+    OK(renderer->set_transform(near_inst,near_pose,error));
+    sdk::MeshRenderOptions3D options;options.double_sided=true;options.lighting=sdk::LightingMode3D::Unlit;
+    OK(renderer->set_render_options(far_inst,options,error));
+    OK(renderer->set_render_options(near_inst,options,error));
+    const std::array<sdk::Instance3D,2> ordered{{near_inst,far_inst}};
+    OK(renderer->render_instances(frame.surface,ordered.data(),ordered.size(),error));frame.check_guards();
+    const auto *pixels=frame.storage.data()+Frame::guard_words;
+    const uint16_t expected=rgb565(255,0,0);
+    for(int y=0;y<frame.height;y+=8)
+        for(int x=0;x<frame.width;x+=8)
+            CHECK(pixels[y*frame.width+x]==expected);
+}
 void billboard_pixel_art_filter_preserves_details_and_atlas_bounds() {
     auto config=small_config();config.clear_color={0,255,0};
     auto renderer=session(config);Frame frame;sdk::Error3D error;
@@ -1476,6 +1617,9 @@ int main() {
     exclusivity_clear_recreation_and_foreign_handles();
     billboard_resources_updates_and_allocation_boundaries();
     billboard_cutout_black_mesh_depth_and_atlas_flip();
+    mesh_cutout_keeps_black_and_does_not_occlude_through_holes();
+    distant_textured_quad_does_not_wrap_depth_in_front_of_foreground();
+    nearest_mesh_cutout_matches_mapped_color_and_depth_on_padded_rows();
     billboard_pixel_art_filter_preserves_details_and_atlas_bounds();
     billboard_alpha_ordering_coverage_and_opaque_depth();
     billboard_bottom_crop_preserves_top_texels_and_hides_pixels();

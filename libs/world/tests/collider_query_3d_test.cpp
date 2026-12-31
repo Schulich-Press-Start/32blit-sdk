@@ -437,3 +437,22 @@ TEST(CapsuleMove3D, EscapesGeometryAndRefusesImpossibleRules) {
   ASSERT_TRUE(!step.grounded);
   ASSERT_TRUE(step.blocked_by == 0);
 }
+
+TEST(CapsuleMove3D, CanWalkAwayFromAWallAfterPressingIntoIt) {
+  CapsuleRules3D rules;
+  rules.radius = 0.30f; rules.height = 1.52f; rules.step_height = 0.14f;
+  BoxLevel level;
+  level.volumes.push_back(box_at(0, -0.175f, 26, 20, 0.35f, 20));
+  level.volumes.push_back(box_at(0, 0.24f, 32, 12, 0.48f, 0.35f));
+  CapsuleStep3D step;
+  Vec3D feet{2.9f, 0.0f, 31.4f};
+  // Walk into the south wall until stopped, then walk straight back out.
+  for(int i = 0; i < 20; ++i) {
+    ASSERT_TRUE(move_capsule3d(rules, feet, {0, 0, 4.25f}, 0.01f, level, step));
+    feet = step.feet;
+  }
+  const float at_wall_z = feet.z;
+  ASSERT_TRUE(move_capsule3d(rules, feet, {0, 0, -4.25f}, 0.01f, level, step));
+  ASSERT_TRUE(step.feet.z < at_wall_z - 0.03f);
+  ASSERT_TRUE(step.blocked_by == 0);
+}

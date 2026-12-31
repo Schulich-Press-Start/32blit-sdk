@@ -2761,6 +2761,86 @@ namespace {
     CHECK(std::strstr(runtime.scene.last_error().message, "prepared rig"));
   }
 
+  void animator3d_rigid_primitives_share_geometry_and_record_independent_poses() {
+    const std::string mesh = " MeshRenderer3D mesh=assets/rigid.mesh.json material=assets/red.material.json\n";
+    const std::string animator =
+      " Animator3D skeleton=assets/rigid.skel.json animations=assets/rigid.anim3d.json clip=stretch loop=false";
+    const std::string left = "entity left\n Transform3D x=.125\n Parent3D parent=@root\n";
+    const std::string right = "entity right\n Transform3D x=1.25\n";
+    const std::string root = "entity root\n Transform3D x=-1.375 scale_x=2\n";
+    Frame frame;
+    std::vector<uint16_t> posed;
+    {
+    auto limits = config();
+    limits.renderer.max_meshes = 1;
+    limits.max_skinned_vertices = 0;
+    Runtime runtime(limits);
+    // The unused vertex would erase the small quad if it set the primitive's quantization extent.
+    runtime.project.put("assets/rigid.mesh.json",
+      "{\"version\":1,\"vertices\":[[-0.25,-0.375,0.25,1,0,1,0,1],[0.25,-0.375,-0.25,1,0,1,1,1],"
+      "[0.25,0.375,-0.25,1,0,1,1,0],[-0.25,0.375,0.25,1,0,1,0,0],[100000,0,0,0,0,1,0,0]],"
+      "\"skin\":[[1,255,0,0],[0,0,1,255],[1,255,1,0],[1,255,0,0],[0,255,0,0]],"
+      "\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}");
+    runtime.project.put("assets/rigid.skel.json",
+      "{\"version\":1,\"bones\":[{}, {\"parent\":0,\"rest\":[0.25,0,0,0,0,0,1,1,1,1]}]}");
+    runtime.project.put("assets/rigid.anim3d.json",
+      "{\"version\":1,\"clips\":[{\"name\":\"stretch\",\"duration\":1,\"tracks\":[{\"bone\":1,\"keys\":["
+      "[0,0.25,0,0,0,0,0,1,1,1,1],[1,0.75,0.125,0,0,0,0,1,2,1,1]]}]}]}");
+    runtime.project.put("rigid.scene", "scene 1 Rigid\n" + left + mesh + animator + " speed=100\n" +
+                        right + mesh + animator + " speed=0\n" + root + camera_light);
+    CHECK(runtime.scenes.load("rigid.scene", runtime.error));
+    const auto rest = frame.capture(runtime.scene);
+    sdk::ScenePacket3D recorded;
+    sdk::Error3D error;
+    CHECK(runtime.scene.record(recorded, error));
+    const auto allocations = test_support::allocations;
+    runtime.step();
+    CHECK(runtime.scene.render(frame.surface, error));
+    CHECK(test_support::allocations == allocations);
+    CHECK(runtime.scene.stats().skinned_vertices == 0);
+    posed = frame.capture(runtime.scene);
+    CHECK(posed != rest);
+    // The packet keeps the old pose even after a later update and draw of the same handles.
+    CHECK(runtime.scene.execute(recorded, frame.surface, nullptr, error));
+    CHECK(std::equal(rest.begin(), rest.end(), frame.storage.begin() + Frame::guards));
+    runtime.step();
+    CHECK(frame.capture(runtime.scene) == posed);
+
+    auto *live = runtime.world.get<sdk::Animator3D>(runtime.world.find("left"));
+    CHECK(live);
+    live->speed = 0;
+    runtime.step();
+    CHECK(frame.capture(runtime.scene) == posed);
+    live->clip[0] = '\0';
+    runtime.step();
+    CHECK(frame.capture(runtime.scene) == rest);
+
+    }
+
+    Runtime reference;
+    reference.project.put("assets/posed.mesh.json",
+      "{\"version\":1,\"vertices\":[[-0.25,-0.25,0.25,0.5,0,1,0,1],[0.75,-0.25,-0.25,0.5,0,1,1,1],"
+      "[0.75,0.5,-0.25,0.5,0,1,1,0],[-0.25,0.5,0.25,0.5,0,1,0,0]],"
+      "\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}");
+    reference.project.put("assets/rigid.mesh.json",
+      "{\"version\":1,\"vertices\":[[-0.25,-0.375,0.25,1,0,1,0,1],[0.25,-0.375,-0.25,1,0,1,1,1],"
+      "[0.25,0.375,-0.25,1,0,1,1,0],[-0.25,0.375,0.25,1,0,1,0,0]],"
+      "\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}");
+    reference.project.put("posed.scene", "scene 1 Posed\n" + left +
+      " MeshRenderer3D mesh=assets/posed.mesh.json material=assets/red.material.json\n" + right + mesh + root + camera_light);
+    CHECK(reference.scenes.load("posed.scene", reference.error));
+    const auto authored = frame.capture(reference.scene);
+    // Baking first uses a different position lattice and quantizes a different normal. Allow
+    // rounding on color and at edges without accepting a misplaced quad or wrong normal math.
+    size_t lit = 0, different = 0;
+    for(size_t i = 0; i < posed.size(); ++i) {
+      if(!posed[i] && !authored[i]) continue;
+      ++lit;
+      if(!posed[i] || !authored[i] || std::abs(int(posed[i] & 31u) - int(authored[i] & 31u)) > 2) ++different;
+    }
+    CHECK(lit > 100 && different * 20 < lit);
+  }
+
   // What Animator3D refuses at load: an over-budget rig, a skin naming a bone the skeleton does
   // not have, and the authoring mistakes that would leave a rig with no files or a component with
   // no mesh to deform. A skinned mesh with no Animator3D is legal and stays exactly as authored.
@@ -2772,7 +2852,10 @@ namespace {
     // Each fixture quad is 4 skinned vertices, so two of them are over this budget and one is not.
     tight.max_skinned_vertices = 6;
     Runtime runtime(tight);
-    runtime.project.put("assets/actor.mesh.json", skinned_mesh_json);
+    std::string weighted_mesh = skinned_mesh_json;
+    constexpr std::string_view full_weight = "[2,255,2,0]";
+    weighted_mesh.replace(weighted_mesh.find(full_weight), full_weight.size(), "[2,192,1,63]");
+    runtime.project.put("assets/actor.mesh.json", weighted_mesh);
     runtime.project.put("assets/actor.skel.json", skeleton_json);
     runtime.project.put("assets/actor.anim3d.json", animation_json);
     runtime.project.put("assets/boned.mesh.json",
@@ -2789,9 +2872,8 @@ namespace {
     };
     struct Case { std::string source; const char *reason; bool loads; };
     const Case cases[]{
-      // The third rig does not fit: it is refused, naming the cost that made it so, rather than
-      // being clamped to a rig the level did not author.
-      {head + actor("hero") + actor("second") + actor("third"), "exceed the configured budget", false},
+      // Two genuinely weighted quads do not fit, even though either one fits alone.
+      {head + actor("hero") + actor("second"), "exceed the configured budget", false},
       // A skin row naming bone 7 of a 3-bone skeleton would index past the end of the palette.
       {head + "entity hero\n Transform3D\n MeshRenderer3D mesh=assets/boned.mesh.json\n"
        " Animator3D skeleton=assets/actor.skel.json animations=assets/actor.anim3d.json clip=walk\n",
@@ -3277,6 +3359,7 @@ int main() {
   scenes_without_zones_are_unchanged_by_the_pass();
   lod3d_levels_are_prepared_at_load_and_swap_without_reading_or_allocating();
   animator3d_skinned_mesh_poses_off_the_simulation_clock_without_allocating();
+  animator3d_rigid_primitives_share_geometry_and_record_independent_poses();
   animator3d_refuses_rigs_it_cannot_afford_or_resolve();
   animator3d_validator_bounds_the_component();
   lod3d_levels_share_the_scene_draw_budget();

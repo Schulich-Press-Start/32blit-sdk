@@ -24,11 +24,11 @@ What is imported:
 - Normals. Flat normals are generated where the model has none.
 - The first UV set.
 - Diffuse (base) colours, which become materials.
-- Opaque PNG and JPEG diffuse textures, copied into the project.
+- PNG and JPEG diffuse textures, copied into the project. PNG alpha is rendered as cutout coverage.
 - Vertex colours (see [Vertex colours](#vertex-colours)).
 - glTF / GLB skeletons and animations: a single-skin glTF/GLB writes a `skin` stream into `.mesh.json` (two heaviest influences per vertex, normalized to 255), a sibling `s0.skel.json` (up to 32 parent-first bones) and, when the file has animation channels on those bones, `a0.anim3d.json` (up to 16 clips, 32 tracks per clip, 256 keyframes per track). Attach them to an entity with `Animator3D`.
 
-What is skipped, each with a message: FBX skins and animations (imported as static geometry in rest pose), glTF skins with more than 32 joints or non-TRS (sheared/mirrored) joint chains (imported as static geometry), morph targets (the base shape is used), point and line primitives, and zero-area triangles. Transparency, texture transforms and non-diffuse material settings (normal, emissive, metallic, roughness and specular maps) are ignored, and textures that are not PNG or JPEG import untextured. Only the first UV set and the first colour set are read, and the alpha of vertex colours is dropped. A mesh can have at most 64 submeshes; merge materials in the source model if it has more.
+What is skipped, each with a message: FBX skins and animations (imported as static geometry in rest pose), glTF skins with more than 32 joints or non-TRS (sheared/mirrored) joint chains (imported as static geometry), morph targets (the base shape is used), point and line primitives, and zero-area triangles. Mesh materials use a fixed alpha cutoff of 0.5; material-level translucency and custom cutoff values are not applied. Texture transforms and non-diffuse material settings (normal, emissive, metallic, roughness and specular maps) are ignored, and textures that are not PNG or JPEG import untextured. Only the first UV set and the first colour set are read, and the alpha of vertex colours is dropped. A mesh can have at most 64 submeshes; merge materials in the source model if it has more.
 
 Limits of the result: 3 to 65535 vertices and at most 196605 indices (65535 triangles) per mesh. Split larger models into several meshes in the modelling tool. A rig adds its own limits: 32 bones, 16 clips, 32 tracks per clip and 256 keyframes per track; the importer refuses or trims instead of writing rig files the game would reject.
 
@@ -78,7 +78,7 @@ Each source material becomes a `.material.json` with its diffuse colour and diff
 | FBX | Diffuse colour, as stored | Diffuse texture, embedded or beside the file |
 | OBJ / MTL | `Kd`, as stored | `map_Kd` (a plain relative path; `map_Kd` options are rejected) |
 
-Material textures must be opaque PNG or JPEG files with power-of-two sizes up to 2048 pixels; see [Materials, textures and vertex colours](../start/3d-materials.md#textures).
+Material textures must be PNG or JPEG files with power-of-two sizes up to 2048 pixels. PNG alpha becomes cutout coverage; see [Materials, textures and vertex colours](../start/3d-materials.md#textures).
 
 ## Import a model
 

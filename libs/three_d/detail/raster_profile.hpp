@@ -11,6 +11,7 @@ struct Counters {
   uint64_t frames=0, triangles=0, no_y_rows=0;
   uint64_t texture_rows=0, fast_rows=0, fallback_rows=0, flat_rows=0, gradient_rows=0;
   uint64_t pixel_art_rows=0, affine_rows=0, texture_bins[7]={}, chunks[17]={};
+  uint64_t cutout_rows=0, cutout_pixels=0, cutout_fast_rows=0, cutout_fast_pixels=0;
   uint64_t texture_tested=0, texture_passed=0, texture_rejected=0, single_rejected=0;
   uint64_t vector_pass=0, vector_reject=0, vector_mixed=0, scalar_pixels=0;
   uint64_t shadow_rows=0, shadow_bins[7]={}, shadow_tested=0, shadow_clear=0;
@@ -30,6 +31,11 @@ struct Counters {
     if(flat) ++flat_rows; else ++gradient_rows;
     if(affine) ++affine_rows;
     if(pixel_art) ++pixel_art_rows;
+  }
+  void cutout_row(unsigned count,bool fast) noexcept {
+    ++cutout_rows;
+    cutout_pixels+=count;
+    if(fast) { ++cutout_fast_rows; cutout_fast_pixels+=count; }
   }
   // The actual nearest/base-texture kernel receives chunks of 1..16 pixels.
   // No depth/frame writes or texture reads are performed by this observation.
@@ -101,6 +107,8 @@ struct Counters {
     value(lane,"fast_rows",fast_rows);value(lane,"fallback_rows",fallback_rows);
     value(lane,"flat_rows",flat_rows);value(lane,"gradient_rows",gradient_rows);
     value(lane,"pixel_art_rows",pixel_art_rows);value(lane,"affine_rows",affine_rows);
+    value(lane,"cutout_rows",cutout_rows);value(lane,"cutout_pixels",cutout_pixels);
+    value(lane,"cutout_fast_rows",cutout_fast_rows);value(lane,"cutout_fast_pixels",cutout_fast_pixels);
     value(lane,"texture_tested",texture_tested);value(lane,"texture_passed",texture_passed);
     value(lane,"texture_rejected",texture_rejected);value(lane,"single_rejected",single_rejected);
     value(lane,"vector_pass_groups",vector_pass);value(lane,"vector_reject_groups",vector_reject);

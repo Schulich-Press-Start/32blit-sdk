@@ -143,8 +143,8 @@ inline AxisSample sample_axis_wrapped(float coordinate,float footprint,uint32_t 
 }
 
 inline Sample sample_wrapped(const uint16_t* pixels,uint32_t mask_u,uint32_t mask_v,
-                             float u,float v,float footprint_u,float footprint_v) noexcept {
-  return sample_axes(pixels,nullptr,uint16_t(mask_u+1u),
+                             float u,float v,float footprint_u,float footprint_v,const uint8_t* alpha=nullptr) noexcept {
+  return sample_axes(pixels,alpha,uint16_t(mask_u+1u),
                      sample_axis_wrapped(u,footprint_u,mask_u),sample_axis_wrapped(v,footprint_v,mask_v));
 }
 

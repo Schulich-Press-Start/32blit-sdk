@@ -134,7 +134,7 @@ namespace sdk {
     std::shared_ptr<const NativeMapAsset> tilemap(std::string_view path);
     /// @brief Load sprite() and pack its sheet for 3D billboards.
     std::shared_ptr<const SpriteAsset3D> sprite3d(std::string_view stem);
-    /// @brief Load a fully opaque image with power-of-two sides (1 to 2048 pixels) as an RGB565 texture.
+    /// @brief Load a power-of-two image (1 to 2048 pixels per side) as RGB565 with optional cutout coverage.
     std::shared_ptr<const TextureAsset3D> texture3d(std::string_view image_path);
     /// @brief Load an image as a decal: RGB565 plus the image's own alpha, so coverage survives.
     /// @throws ProjectAssetError for the same path, size and decoding problems texture3d() reports.

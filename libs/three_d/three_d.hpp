@@ -121,7 +121,8 @@ struct Texture3DView {
   uint16_t width=0;
   /// @brief Height in pixels; a power of two.
   uint16_t height=0;
-  /// @brief Billboard 8-bit coverage; null is opaque, including black. Meshes remain opaque.
+  /// @brief Optional 8-bit coverage; null is fully opaque, including black.
+  /// Meshes discard samples below 128; billboards use their configured blend and cutoff.
   const uint8_t* alpha=nullptr;
 };
 /// @brief A generation-checked reference to a renderer resource. Only the creating renderer accepts it,

@@ -844,6 +844,7 @@ Texture3D Renderer3D::create_texture(const Texture3DView& view,Error3D& error) {
  texture->width=view.width;texture->height=view.height;
  texture->texture.explicitHeight=true;
  texture->texture.data=texture->pixels.get();
+ texture->texture.coverage=texture->alpha.get();
  while((1u<<texture->texture.shiftU)<view.width) ++texture->texture.shiftU;
  while((1u<<texture->texture.shiftV)<view.height) ++texture->texture.shiftV;
  auto& slot=impl_->textures[index];slot.bytes=bytes;slot.object=std::move(texture);impl_->resource_bytes+=bytes;

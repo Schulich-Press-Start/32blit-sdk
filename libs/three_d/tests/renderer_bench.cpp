@@ -931,8 +931,7 @@ int main(int argc, char** argv) {
     // texture whose pixels changed, not one entry per primitive that samples it.
     struct UpdatableTexture {
         sdk::Texture3D handle;
-        const uint16_t* pixels = nullptr;
-        uint16_t width = 0, height = 0;
+        sdk::Texture3DView view;
     };
     std::vector<UpdatableTexture> updatable_textures;
     sdk::MeshRenderOptions3D options;
@@ -994,14 +993,14 @@ int main(int argc, char** argv) {
                 textures.push_back(uploaded_handles[size_t(reused - uploaded.begin())]);
                 continue;
             }
-            const auto gpu_texture = renderer->create_texture(
-                {texture_asset->pixels.data(), texture_asset->width, texture_asset->height}, error);
+            const sdk::Texture3DView view{texture_asset->pixels.data(), texture_asset->width, texture_asset->height,
+                texture_asset->alpha.empty() ? nullptr : texture_asset->alpha.data()};
+            const auto gpu_texture = renderer->create_texture(view, error);
             require(bool(gpu_texture), error);
             uploaded.push_back(texture_asset.get());
             uploaded_handles.push_back(gpu_texture);
             textures.push_back(gpu_texture);
-            updatable_textures.push_back({gpu_texture, texture_asset->pixels.data(),
-                                          texture_asset->width, texture_asset->height});
+            updatable_textures.push_back({gpu_texture, view});
         }
         // Each copy occupies the same grid cell a cube would, keeping the two
         // fixtures directly comparable at the same --cubes setting.
@@ -1039,8 +1038,8 @@ int main(int argc, char** argv) {
         const auto texture = renderer->create_texture(
             {checker.data(), uint16_t(args.texture_size), uint16_t(args.texture_size)}, error);
         require(bool(texture), error);
-        updatable_textures.push_back({texture, checker.data(), uint16_t(args.texture_size),
-                                      uint16_t(args.texture_size)});
+        updatable_textures.push_back({texture, {checker.data(), uint16_t(args.texture_size),
+                                               uint16_t(args.texture_size)}});
         // Billboards on the same grid cells as the cubes, one per cell in cube order, so a
         // ladder over --billboards changes only how many sprites are submitted, at fixed world
         // positions and fixed coverage. pivot_y 0 stands each quad on its cell floor.
@@ -1340,11 +1339,10 @@ int main(int argc, char** argv) {
     // to the copy rather than guessed at.
     size_t upload_bytes = 0;
     for (const auto& texture : updatable_textures)
-        upload_bytes += size_t(texture.width) * texture.height * 2u;
+        upload_bytes += size_t(texture.view.width) * texture.view.height * (texture.view.alpha ? 3u : 2u);
     const auto upload_textures = [&] {
         for (const auto& texture : updatable_textures)
-            require(renderer->update_texture(texture.handle,
-                                            {texture.pixels, texture.width, texture.height}, error), error);
+            require(renderer->update_texture(texture.handle, texture.view, error), error);
     };
     // The reprojection prerequisite itself: allocating the depth buffer and asking the
     // renderer to fill it happens once, outside the timed loop, which is what a scene does

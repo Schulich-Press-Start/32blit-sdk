@@ -58,7 +58,35 @@ BLIT3D_VARIANT_BEGIN
       std::shared_ptr<const MeshAsset3D> asset;
       size_t primitive = 0;
       bool scrollable = false;
+      bool compact = false;
       ~GpuMesh() { if(handle) { Error3D error; renderer->destroy(handle, error); } }
+    };
+    // Pack only the referenced vertices so another primitive's extent cannot reduce position precision.
+    struct CompactPrimitive3D {
+      std::vector<uint32_t> indices;
+      std::vector<Vertex3D> vertices;
+      std::vector<Color3D> colors;
+
+      void pack(const MeshAsset3D &asset, size_t primitive, std::vector<uint32_t> *gather = nullptr) {
+        std::vector<uint32_t> local(asset.vertices.size(), scene_end);
+        indices.clear(); vertices.clear(); colors.clear();
+        const auto &source = asset.primitives[primitive].indices;
+        indices.reserve(source.size());
+        for(const auto index : source) {
+          auto &slot = local[index];
+          if(slot == scene_end) {
+            slot = uint32_t(vertices.size());
+            if(gather) gather->push_back(index);
+            vertices.push_back(asset.vertices[index]);
+            if(!asset.colors.empty()) colors.push_back(asset.colors[index]);
+          }
+          indices.push_back(slot);
+        }
+      }
+      Mesh3DView view(bool scrollable) const noexcept {
+        return {vertices.data(), vertices.size(), indices.data(), indices.size(),
+                colors.empty() ? nullptr : colors.data(), scrollable};
+      }
     };
     // A clip's key times flattened for the sampler: sample_bone_keys3d() walks a flat float array,
     // while the asset stores a {time,pose} pair per key, so the times alone are not contiguous.
@@ -69,15 +97,9 @@ BLIT3D_VARIANT_BEGIN
       std::vector<float> times;
       std::vector<uint32_t> track_first;
     };
-    // One Animator3D's prepared rig: the skeleton, the clip being played, and one dynamic mesh per
-    // primitive of the skinned asset. Everything is sized at prepare, so a frame that animates
-    // allocates nothing: the vectors below never grow once prepare() returns, and the blend only
-    // ever writes into storage that already exists.
-    //
-    // The rig owns its dynamic meshes and nothing else - the instances of them are ordinary Draw3D
-    // entries, so transform, material, options, LOD choice and zone bucketing all stay on the one
-    // path every other mesh takes. ~Prepared3D destroys those instances, and the rig outlives that
-    // body, which is the release order the renderer's handle table needs.
+    // One Animator3D's prepared rig: the skeleton, clip and a target per primitive. A target
+    // either rewrites a private mesh or places a shared static mesh through a single bone pose.
+    // Draw3D instances are destroyed before either kind of mesh by ~Prepared3D.
     struct SkinnedRig3D {
       // The asset being deformed. Its `skin` array is parallel to `vertices`, so a skinned asset is
       // skinned throughout: there is no half-skinned mesh to reason about, and no copy to keep.
@@ -85,13 +107,12 @@ BLIT3D_VARIANT_BEGIN
       std::shared_ptr<const SkeletonAsset3D> skeleton;
       std::shared_ptr<const AnimationAsset3D> animations;
       Renderer3D *renderer = nullptr;
-      // One dynamic mesh per primitive, in primitive order, so each keeps its own material and its
-      // own draw. A dynamic mesh numbers only the vertices its primitive references - the indices
-      // are renumbered into that compact range at prepare, exactly once - so a frame rewrites each
-      // of the asset's vertices once and no more. The measured 772 ns a vertex then applies to
-      // SkinnedRig3D::vertices directly, with no hidden per-primitive factor.
+      static constexpr uint8_t no_rigid_bone = UINT8_MAX;
       struct Target {
         Mesh3D mesh{};
+        uint8_t rigid_bone = no_rigid_bone;
+        // Last applied pose; changing clips or failing an update must not discard it.
+        Affine3D rigid_pose{};
         // Asset vertex index behind each local slot, in the order create_dynamic_mesh() numbered
         // them: the blend reads rest vertices through this list and writes the two streams below in
         // the order update_dynamic_mesh() expects.
@@ -150,7 +171,7 @@ BLIT3D_VARIANT_BEGIN
       ~SkinnedRig3D() {
         if(!renderer) return;
         Error3D error;
-        for(const auto &target : targets) renderer->destroy(target.mesh, error);
+        for(const auto &target : targets) if(target.mesh) renderer->destroy(target.mesh, error);
       }
     };
     struct GpuTexture {
@@ -361,6 +382,13 @@ BLIT3D_VARIANT_BEGIN
       // Object3D::options_version last applied to this instance.
       uint32_t options_version = 0;
       Mesh3D scroll_mesh{};
+      // Set only on the base draw of a rigid target (including when this draw fills a LOD gap).
+      const Affine3D *bone_pose = nullptr;
+
+      Affine3D world_pose(const Affine3D &object_pose) const noexcept {
+        // The renderer applies the inverse transpose of the combined linear transform to normals.
+        return bone_pose ? affine3d_multiply(object_pose, *bone_pose) : object_pose;
+      }
     };
     // A contiguous run of one container belonging to one zone, so the pass submits a range
     // instead of searching: slices[zone] for zone < zone_count, slices[zone_count] for the
@@ -1310,6 +1338,16 @@ BLIT3D_VARIANT_BEGIN
     // than per vertex, because a divide per vertex on a Cortex-A7 is not free.
     inline float skin_weight_01(uint8_t weight) noexcept { return float(weight) / 255.0f; }
 
+    bool rigid_bind_supported(const SkeletonBone3D &bone) noexcept {
+      if(!bone.has_inverse_bind) return true;
+      // Bone TRS scales are positive. Only an authored inverse bind can make the palette
+      // reflective, which the renderer's affine instance path does not accept.
+      const auto &m = bone.inverse_bind.m;
+      const auto v = [&](unsigned index) { return double(m[index]); };
+      return v(0) * (v(5) * v(10) - v(6) * v(9)) - v(1) * (v(4) * v(10) - v(6) * v(8)) +
+             v(2) * (v(4) * v(9) - v(5) * v(8)) > 0;
+    }
+
     // Bytes a prepared rig holds. Split out so CpuResources::bytes() and the code that builds the rig
     // agree on one formula instead of restating it.
     size_t rig_cost(const SkinnedRig3D &rig) noexcept {
@@ -1440,18 +1478,26 @@ BLIT3D_VARIANT_BEGIN
       meshes.erase(std::remove_if(meshes.begin(), meshes.end(), [](const auto &value) { return value.expired(); }), meshes.end());
       textures.erase(std::remove_if(textures.begin(), textures.end(), [](const auto &value) { return value.expired(); }), textures.end());
     }
-    std::shared_ptr<GpuMesh> mesh(std::shared_ptr<const MeshAsset3D> asset, size_t primitive, Error3D &error, bool scrollable=false) {
+    std::shared_ptr<GpuMesh> mesh(std::shared_ptr<const MeshAsset3D> asset, size_t primitive, Error3D &error,
+                                  bool scrollable=false, bool compact=false) {
       // A scrolling placement changes only its own UV range; ordinary placements still share geometry.
       if(!scrollable) for(const auto &weak : meshes) if(auto value = weak.lock())
-        if(!value->scrollable && value->asset == asset && value->primitive == primitive) return value;
+        if(!value->scrollable && value->asset == asset && value->primitive == primitive && value->compact == compact) return value;
       if(meshes.size() >= config.renderer.max_meshes) { error = Error3D::CapacityExceeded; return {}; }
       auto value = std::make_shared<GpuMesh>();
       value->renderer = renderer.get(); value->asset = std::move(asset); value->primitive = primitive;
-      value->scrollable = scrollable;
+      value->scrollable = scrollable; value->compact = compact;
       const auto &source = *value->asset;
-      const auto &indices = source.primitives[primitive].indices;
-      value->handle = renderer->create_mesh({source.vertices.data(), source.vertices.size(), indices.data(), indices.size(),
-                                             source.colors.empty() ? nullptr : source.colors.data(), scrollable}, error);
+      if(compact) {
+        // Rigid meshes are quantized once in rest space, not re-quantized in each posed space.
+        CompactPrimitive3D packed;
+        packed.pack(source, primitive);
+        value->handle = renderer->create_mesh(packed.view(scrollable), error);
+      } else {
+        const auto &indices = source.primitives[primitive].indices;
+        value->handle = renderer->create_mesh({source.vertices.data(), source.vertices.size(), indices.data(), indices.size(),
+                                               source.colors.empty() ? nullptr : source.colors.data(), scrollable}, error);
+      }
       if(!value->handle) return {};
       meshes.push_back(value);
       return value;
@@ -1462,7 +1508,9 @@ BLIT3D_VARIANT_BEGIN
       if(textures.size() >= config.renderer.max_textures) { error = Error3D::CapacityExceeded; return {}; }
       auto value = std::make_shared<GpuTexture>();
       value->renderer = renderer.get(); value->asset = std::move(asset);
-      value->handle = renderer->create_texture({value->asset->pixels.data(), value->asset->width, value->asset->height}, error);
+      const auto &pixels = *value->asset;
+      value->handle = renderer->create_texture({pixels.pixels.data(), pixels.width, pixels.height,
+                                               pixels.alpha.empty() ? nullptr : pixels.alpha.data()}, error);
       if(!value->handle) return {};
       textures.push_back(value);
       return value;
@@ -1568,10 +1616,9 @@ BLIT3D_VARIANT_BEGIN
       }
     }
     // The skinning pass: for each rig whose pose has actually moved, resolve its keyed bones, rebuild
-    // the bone palette, blend every vertex of the skinned mesh and rewrite each dynamic mesh in
-    // place. Allocation-free by construction: every buffer was sized at prepare, and a step that
-    // moves nothing (a paused clip, a non-looping clip past its end, an enabled=false component, or
-    // a frame with no fixed steps) rewrites nothing at all.
+    // the bone palette, publish the pose of rigid targets and rewrite only the dynamic meshes.
+    // Buffers were sized at prepare, and a step that moves nothing (a paused clip, a non-looping
+    // clip past its end, an enabled=false component, or a frame with no fixed steps) writes nothing.
     //
     // The measured cost is 772 ns per skinned vertex at 1 GHz, so the number of skinned vertices is
     // the budget and max_skinned_vertices is what holds a scene to it (docs/3DPerformance.md,
@@ -1618,6 +1665,10 @@ BLIT3D_VARIANT_BEGIN
         }
         uint32_t blended = 0;
         for(auto &target : rig.targets) {
+          if(target.rigid_bone != SkinnedRig3D::no_rigid_bone) {
+            target.rigid_pose = rig.palette[target.rigid_bone];
+            continue;
+          }
           for(size_t slot = 0; slot < target.gather.size(); ++slot) {
             const auto &rest = rig.asset->vertices[target.gather[slot]];
             const auto &row = rig.asset->skin[target.gather[slot]];
@@ -2602,46 +2653,30 @@ BLIT3D_VARIANT_BEGIN
         }
         rig->palette.resize(rig->bones.size());
         rig->animated.resize(rig->bones.size(), nullptr);
-        // One dynamic mesh per primitive. Renumbering the primitive's indices into the compact range
-        // of vertices it actually references is what create_mesh() does for any static mesh; a dynamic
-        // mesh additionally fixes that slot count so its storage can be rewritten in place forever.
         uint32_t skinned_vertices = 0;
-        std::vector<Vertex3D> vertices;
-        std::vector<Color3D> colors;
+        CompactPrimitive3D packed;
+        rig->targets.reserve(asset->primitives.size());
         for(size_t primitive = 0; primitive < asset->primitives.size(); ++primitive) {
-          std::vector<uint32_t> local(asset->vertices.size(), scene_end);
-          std::vector<uint32_t> indices;
-          indices.reserve(asset->primitives[primitive].indices.size());
-          std::vector<uint32_t> gather;
-          gather.reserve(asset->vertices.size());
-          for(const auto index : asset->primitives[primitive].indices) {
-            if(local[index] == scene_end) { local[index] = uint32_t(gather.size()); gather.push_back(index); }
-            indices.push_back(local[index]);
+          auto &target = rig->targets.emplace_back();
+          const auto &indices = asset->primitives[primitive].indices;
+          const auto bone = asset->skin[indices.front()].bones[0];
+          // UV scrolling mutates a mesh's UV range and must remain private to this entity.
+          if(!staged.has_uv_scroll && rigid_bind_supported(rig->bones[bone]) &&
+             std::all_of(indices.begin(), indices.end(), [&](uint32_t index) {
+               const auto &row = asset->skin[index];
+               return row.bones[0] == bone && row.weights[1] == 0;
+             })) {
+            target.rigid_bone = bone;
+            continue;
           }
-          if(gather.size() < 3 || indices.size() < 3)
-            return fail_scene(error, doc, &source,
-                              "skinned .mesh.json primitive references fewer than 3 vertices");
-          SkinnedRig3D::Target target;
-          target.gather = std::move(gather);
+          packed.pack(*asset, primitive, &target.gather);
           target.position.resize(target.gather.size());
           target.normal.resize(target.gather.size());
-          target.weight.resize(target.gather.size());
-          vertices.clear();
-          vertices.reserve(target.gather.size());
-          colors.clear();
-          if(!asset->colors.empty()) colors.reserve(target.gather.size());
-          for(size_t slot = 0; slot < target.gather.size(); ++slot) {
-            const auto source_index = target.gather[slot];
-            target.weight[slot] = skin_weight_01(asset->skin[source_index].weights[0]);
-            vertices.push_back(asset->vertices[source_index]);
-            if(!asset->colors.empty()) colors.push_back(asset->colors[source_index]);
-          }
-          target.mesh = session.renderer->create_dynamic_mesh(
-            {vertices.data(), vertices.size(), indices.data(), indices.size(),
-             colors.empty() ? nullptr : colors.data(), staged.has_uv_scroll}, resource_error);
+          target.weight.reserve(target.gather.size());
+          for(const auto index : target.gather) target.weight.push_back(skin_weight_01(asset->skin[index].weights[0]));
+          target.mesh = session.renderer->create_dynamic_mesh(packed.view(staged.has_uv_scroll), resource_error);
           if(!target.mesh) return fail_scene(error, doc, &source, error_text(resource_error));
           skinned_vertices += uint32_t(target.gather.size());
-          rig->targets.push_back(std::move(target));
         }
         // Flatten every clip's key times now, so a live Animator3D::clip edit costs a pointer swap
         // and a hint reset rather than any allocation.
@@ -2849,15 +2884,13 @@ BLIT3D_VARIANT_BEGIN
         // drawing those parts. A draw therefore covers the range of selected levels for which
         // it is the mesh to draw, which is one comparison against the object's chosen level.
         for(size_t primitive = 0; primitive < level_assets[0]->primitives.size(); ++primitive) {
-          // A skinned primitive is drawn through the rig's own dynamic mesh, which update() rewrites
-          // in place; a primitive the rig does not cover keeps the shared static mesh, so an
-          // unskinned primitive of the same asset costs exactly what it cost before.
-          Mesh3D dynamic;
-          if(!source.prefab && state->objects.back().rig && primitive < state->objects.back().rig->targets.size())
-            dynamic = state->objects.back().rig->targets[primitive].mesh;
+          const auto *rig = source.prefab ? nullptr : state->objects.back().rig;
+          const auto *target = rig ? &rig->targets[primitive] : nullptr;
+          const Mesh3D dynamic_mesh = target ? target->mesh : Mesh3D{};
+          const bool rigid = target && target->rigid_bone != SkinnedRig3D::no_rigid_bone;
           std::shared_ptr<GpuMesh> gpu_mesh;
-          if(!dynamic) {
-            gpu_mesh = session.mesh(level_assets[0], primitive, resource_error, object.has_uv_scroll && !source.prefab);
+          if(!dynamic_mesh) {
+            gpu_mesh = session.mesh(level_assets[0], primitive, resource_error, object.has_uv_scroll && !source.prefab, rigid);
             if(!gpu_mesh) return fail_scene(error, source_doc, &source, error_text(resource_error));
             if(std::find(state->meshes.begin(), state->meshes.end(), gpu_mesh) == state->meshes.end()) state->meshes.push_back(gpu_mesh);
           }
@@ -2870,7 +2903,8 @@ BLIT3D_VARIANT_BEGIN
           if(state->draws.size()+state->billboards.size()>=config().max_draws) return fail_scene(error, source_doc, &source, "3D scene exceeds the configured primitive draw budget");
           Draw3D draw{state->objects.size() - 1, {}, gpu_texture ? gpu_texture->handle : Texture3D{}, material ? material->color : Color3D{}};
           const auto &staged = state->objects.back();
-          const auto mesh_handle = dynamic ? dynamic : gpu_mesh->handle;
+          const auto mesh_handle = dynamic_mesh ? dynamic_mesh : gpu_mesh->handle;
+          if(rigid) draw.bone_pose = &target->rigid_pose;
           draw.instance = state->renderer->create_instance(mesh_handle, draw_texture(staged, draw), resource_error);
           if(object.has_uv_scroll) draw.scroll_mesh=mesh_handle;
           if(!draw.instance) return fail_scene(error, source_doc, &source, error_text(resource_error));
@@ -2879,7 +2913,7 @@ BLIT3D_VARIANT_BEGIN
           state->draws.push_back(draw);
           // Creation applies the whole appearance, including the shadow flag, because the
           // per-frame loop below only re-applies it once MeshRenderer3D actually changes.
-          if(!state->renderer->set_transform(draw.instance, transform, resource_error) ||
+          if((!rigid && !state->renderer->set_transform(draw.instance, transform, resource_error)) ||
              !state->renderer->set_material(draw.instance, draw_texture(staged, draw), draw_color(staged, draw), resource_error) ||
              !state->renderer->set_cast_shadows(draw.instance, object.mesh.cast_shadows, resource_error) ||
              !state->renderer->set_render_options(draw.instance, render_options(object.mesh), resource_error))
@@ -3036,11 +3070,6 @@ BLIT3D_VARIANT_BEGIN
         if(object.has_camera && !world_camera(object,camera)) return fail_scene(error,doc,nullptr,"Parented Camera3D basis is not representable");
         if(object.has_light && !world_light(object,light)) return fail_scene(error,doc,nullptr,"Parented Light3D basis is not representable");
       }
-      for(const auto &draw:state->draws) {
-        const auto &object=state->objects[draw.object];
-        if(object.parent_object!=scene_end && !state->renderer->set_affine_transform(draw.instance,object.world,resource_error))
-          return fail_scene(error,doc,&doc.objects()[object.document_index],error_text(resource_error));
-      }
       for(const auto &draw:state->billboards) {
         const auto &object=state->objects[draw.object];
         const auto value=detail::billboard_value(object,draw);
@@ -3072,9 +3101,15 @@ BLIT3D_VARIANT_BEGIN
         return fail_scene(error,doc,nullptr,"3D geometry requires exactly one active Camera3D");
       // Draw the pose the scene starts in. Time 0 of a clip is a real pose, and a scene that is
       // never stepped - an editor preview, a paused menu - still has to show something, so the first
-      // blend happens here rather than waiting for the first update(). prepare already holds the
+      // pose is applied here rather than waiting for the first update(). prepare already holds the
       // session mutex, which is exactly what rewriting renderer mesh storage needs.
       if(!state->rigs.empty()) impl_->write_rigs(*state);
+      for(const auto &draw : state->draws) {
+        const auto &object = state->objects[draw.object];
+        if((draw.bone_pose || object.parent_object != scene_end) &&
+           !state->renderer->set_affine_transform(draw.instance, draw.world_pose(object.world), resource_error))
+          return fail_scene(error, doc, &doc.objects()[object.document_index], error_text(resource_error));
+      }
       impl_->staged = std::move(state);
       impl_->error = error = {};
       return true;
@@ -3571,11 +3606,13 @@ BLIT3D_VARIANT_BEGIN
         if(!state.renderer->set_material(draw.instance,draw_texture(object,draw),draw_color(object,draw),error)) return false;
         draw.material_version=object.material_version;
       }
-      if(object.parent_object==scene_end) {
+      if(draw.bone_pose || object.parent_object != scene_end) {
+        if(!state.renderer->set_affine_transform(draw.instance, draw.world_pose(object.render_world), error)) return false;
+      } else {
         Transform3DValue transform;
         if(to_transform3d_value(object.render_transform,transform)) {error=Error3D::InvalidTransform;return false;}
         if(!state.renderer->set_transform(draw.instance,transform,error)) return false;
-      } else if(!state.renderer->set_affine_transform(draw.instance,object.render_world,error)) return false;
+      }
       // Options and shadow flag follow the component, not the frame: they only change
       // when MeshRenderer3D does, and re-applying them for every draw cost +0.8% of a
       // 125-draw frame on device (measured - the calls, not the Pip3D setters).
@@ -3685,11 +3722,11 @@ BLIT3D_VARIANT_BEGIN
       }
       ScenePacket3D::Instance item;
       item.handle = draw.instance;
-      if(object.parent_object==scene_end) {
-        if(to_transform3d_value(object.render_transform,item.transform)) {error=Error3D::InvalidTransform;return false;}
-      } else {
+      if(draw.bone_pose || object.parent_object != scene_end) {
         item.affine = true;
-        item.world = object.render_world;
+        item.world = draw.world_pose(object.render_world);
+      } else if(to_transform3d_value(object.render_transform,item.transform)) {
+        error=Error3D::InvalidTransform;return false;
       }
       item.cast_shadows = object.mesh.cast_shadows;
       item.options = render_options(object.mesh);
@@ -3936,13 +3973,17 @@ BLIT3D_VARIANT_BEGIN
         profile_detail::Scope rig_profile(impl_->cpu_profile.update_rigs);
 #endif
       // The character clock and the skinning pass, last in the step so a pose is written once from
-      // the transforms the step settled, and never rewritten again in the same update(). The session
-      // mutex is held for the rewrite because it moves renderer mesh storage that a render thread may
-      // be rasterising; the clock advance alone needs no lock, so it stays outside.
+      // the transforms the step settled, and never rewritten again in the same update(). Only
+      // dynamic vertex rewrites touch renderer mesh storage that a render thread may be rasterising;
+      // rigid-only scenes write CPU bone poses read on this same thread by record()/render().
       impl_->advance_rigs(state);
       if(!state.rigs.empty()) {
-        thread_detail::Lock rig_lock(impl_->session->mutex);
-        impl_->write_rigs(state);
+        if(state.skinned_total > 0) {
+          thread_detail::Lock rig_lock(impl_->session->mutex);
+          impl_->write_rigs(state);
+        } else {
+          impl_->write_rigs(state);
+        }
       }
       }
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE

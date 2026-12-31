@@ -319,7 +319,7 @@ The 32blit handheld (STM32) supports only the 160x120 and 320x240 render sizes, 
 | --- | --- |
 | The frame fails with "asset path changed; reload or restore" | A `mesh`, `material` or `asset` path was changed at runtime. Paths only change through a load or a save and restore; see [Changing materials at runtime](3d-materials.md#changing-materials-at-runtime). |
 | "New 3D entity needs explicit reload/restore" | A 3D entity was created or spawned after the scene loaded. Author it in the scene and hide it with `visible`, or save and restore after spawning. |
-| The texture fails to load: "3D textures must be fully opaque" | A mesh texture has transparent pixels. Remove the alpha channel, or use a `Sprite3D` for cut-out shapes. |
+| A black border appears around foliage | Export with a real alpha channel; an RGB PNG with black baked into it remains opaque. Mesh alpha uses a hard cutout, not blending. |
 | "3D texture dimensions must be powers of two" | Resize mesh textures to 16, 32, 64 ... 2048 per side. Sprite sheets are exempt. |
 | The scene is black or very dark | No enabled light, or the directional light points away from the scene. Add a `Light3D`, or use `Unlit`. |
 | `InvalidCamera` on every frame | No active `Camera3D`, or more than one. |

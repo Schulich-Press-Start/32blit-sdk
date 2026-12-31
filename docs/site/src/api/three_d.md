@@ -191,7 +191,7 @@ renderer->update_dynamic_mesh(actor, pose_positions, pose_normals, vertex_count,
 
 - Pixels are SDK RGB565: red in the low five bits, blue in the high five bits.
 - Width and height must be powers of two, at most 2048.
-- `alpha` optionally adds an 8-bit coverage value per pixel. Only billboards use it; meshes are always opaque. Without alpha a texture costs two bytes per pixel, with alpha three.
+- `alpha` optionally adds an 8-bit coverage value per pixel. Meshes discard coverage below 128; billboards use their chosen blend mode and cutoff. Without alpha a texture costs two bytes per pixel, with alpha three.
 - [[sdk::Renderer3D::update_texture]] replaces the pixels of a texture with new ones of the same size (and the same alpha choice) without allocating, which suits animated textures.
 
 An instance is a mesh placed in the world. [[sdk::Renderer3D::create_instance]] takes a mesh and a texture (an empty texture handle draws untextured geometry). [[sdk::Renderer3D::set_material]] changes the texture and the colour the texture is multiplied by, at any time and without allocating. Many instances can share one mesh and one texture. [Changing materials at runtime](../start/3d-materials.md#changing-materials-at-runtime) compares what a `Renderer3D` game and a saved-scene game can change.
@@ -312,7 +312,7 @@ A `.mesh.json` file (version 1) holds the vertices as `[x, y, z, nx, ny, nz, u, 
 
 Limits: 3 to 65535 vertices, 1 to 64 primitives and at most 196605 indices in total. Indices must be in range, triangles must not be degenerate, and normals must be finite and not zero.
 
-A `.material.json` file (version 1) has an optional `color` (`[r, g, b]`, 0 to 255) and an optional `texture` path to a PNG or JPEG. A material without a texture draws untextured. Material textures must be opaque, with power-of-two sizes up to 2048x2048. All paths are relative to the project folder.
+A `.material.json` file (version 1) has an optional `color` (`[r, g, b]`, 0 to 255) and an optional `texture` path to a PNG or JPEG. A material without a texture draws untextured. Material textures must have power-of-two sizes up to 2048x2048. PNG alpha below 128 cuts holes in the mesh. All paths are relative to the project folder.
 
 ## Physics
 

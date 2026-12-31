@@ -521,8 +521,8 @@ namespace sdk {
     /// Every mesh and material showing it, in every view sharing the session, draws the new
     /// pixels from the next render. A later load uploads the image file's pixels again.
     /// @param texture A name preload_texture() loaded or a MeshRenderer3D::texture in the scene names.
-    /// @param pixels New SDK RGB565 pixels, the texture's width and height, with null alpha.
-    /// @param error InvalidHandle for a texture the active scene has not loaded, InvalidTexture for another size.
+    /// @param pixels New SDK RGB565 pixels; dimensions and presence of alpha must match the loaded texture.
+    /// @param error InvalidHandle for an unloaded texture, InvalidTexture for another size or alpha layout.
     /// @return false on failure, leaving the pixels unchanged.
     bool update_texture(std::string_view texture, const Texture3DView &pixels, Error3D &error);
     /// @brief Record what render() would draw, as plain values, without rendering. Call it where

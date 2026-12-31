@@ -96,7 +96,7 @@ The scene could not be prepared, for example because a mesh, material or texture
 Click **Reload 3D assets** in the 3D view's **View options...**, or **Reload 3D Assets** in **Meshes**.
 
 **A texture is rejected.**
-3D textures must be opaque PNG or JPEG images whose width and height are powers of two (such as 64, 128 or 256), at most 2048 pixels.
+3D textures must be PNG or JPEG images whose width and height are powers of two (such as 64, 128 or 256), at most 2048 pixels. For transparent areas, use a PNG with an alpha channel rather than an RGB image with a black border.
 
 **The 3D view is slow.**
 Choose a smaller size in **View > Viewport resolution**. It changes only the editor's views, not the game. See [Viewport resolution](projects.md#viewport-resolution).
