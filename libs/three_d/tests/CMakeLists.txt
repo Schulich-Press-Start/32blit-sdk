@@ -141,6 +141,15 @@ set_target_properties(blit_ground_shadow_tests PROPERTIES
 add_test(NAME Blit3D.GroundShadow COMMAND blit_ground_shadow_tests)
 set_tests_properties(Blit3D.GroundShadow PROPERTIES TIMEOUT 120)
 
+# Atmosphere kernels against their scalar definitions, without the renderer.
+add_executable(blit_fog_effect_tests fog_effect_test.cpp)
+add_test(NAME Blit3D.FogEffect COMMAND blit_fog_effect_tests)
+foreach(effect IN ITEMS fog_effect)
+    target_include_directories(blit_${effect}_tests PRIVATE ..)
+    set_target_properties(blit_${effect}_tests PROPERTIES
+        CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+endforeach()
+
 add_executable(blit_mapped_span_tests mapped_span_test.cpp)
 target_include_directories(blit_mapped_span_tests PRIVATE ..)
 set_target_properties(blit_mapped_span_tests PROPERTIES
