@@ -471,6 +471,18 @@ inline void selectable_row_background(bool selected,float height) {
 inline bool disclosure_tree_row(const char *id,std::string_view label,ImGuiTreeNodeFlags flags) {
   return ImGui::TreeNodeEx(id,flags,"%.*s",static_cast<int>(label.size()),label.data());
 }
+/// @brief Header of one collapsible inspector section, on a band in the chrome colour so sections stand apart.
+/// @param id ImGui ID of the section.
+/// @param label Text shown, drawn literally.
+/// @return True while the section is open; then call ImGui::TreePop() after its contents.
+inline bool section_header(const char *id,std::string_view label) {
+  ImGui::PushStyleColor(ImGuiCol_Header,ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,0.0f);
+  const bool open=disclosure_tree_row(id,label,ImGuiTreeNodeFlags_Framed|ImGuiTreeNodeFlags_AllowOverlap);
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor();
+  return open;
+}
 /// @brief Tree node drawn as a section separator: a line with the label set into it.
 /// @param id ImGui ID of the node.
 /// @param label Text set into the line.

@@ -343,13 +343,8 @@ namespace editor {
       else if(component_disclosure_) ImGui::SetNextItemOpen(component_disclosure_>0,ImGuiCond_Always);
       else if(auto_expand) ImGui::SetNextItemOpen(true,ImGuiCond_Once);
       char header[160];
-      if(local_count>0 && inherited[id])
-        std::snprintf(header,sizeof(header),"%s (%zu %s, Prefab)",type->name,local_count,local_count==1?"override":"overrides");
-      else if(inherited[id])
-        std::snprintf(header,sizeof(header),"%s (Prefab)",type->name);
-      else
-        std::snprintf(header,sizeof(header),"%s",type->name);
-      const bool expanded=ImGui::TreeNodeEx("component",ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding,"%s",header);
+      std::snprintf(header,sizeof(header),"%s%s",type->name,inherited[id]?" (Prefab)":"");
+      const bool expanded=section_header("component",header);
       if(pending) {
         const ImVec2 min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();
         const float radius=std::max(1.5f,ImGui::GetFontSize()*.16f);

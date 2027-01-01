@@ -37,7 +37,7 @@ If nothing fits, extend the shared helper: add an option, then update all its ca
 | The label of an inspector field | `field_label(label, trailing_width)` right before the value: beside it in a wide pane, above it in a narrow one | `toolbar.hpp`, `layout_math.hpp` (`label_column_width`) | `Editor.LayoutMath` |
 | A label that fits a narrow panel | `labelled_item_width`, `wrapped_hint` | `toolbar.hpp` | none |
 | A list row with user text (`#`, `%` shown literally) | `literal_selectable`, `selectable_row_background`, `editor_list_row_height` | `toolbar.hpp` | none |
-| Collapsible rows and sections | `disclosure_tree_row`, `disclosure_separator_row` | `toolbar.hpp` | none |
+| Collapsible rows and sections | `disclosure_tree_row`, `disclosure_separator_row`; `section_header` for an inspector section | `toolbar.hpp` | none |
 | A "reset to default" button beside a field | `reset_icon_button` (drawn arrow, not a glyph); reserve its width so boxes don't change size | `toolbar.hpp` | none |
 | Centred text in an input | `centered_input_padding` | `toolbar.hpp` | none |
 | Status messages over a viewport without taking layout space | `viewport_notices(min, max, {...})` | `toolbar.hpp` | none |
