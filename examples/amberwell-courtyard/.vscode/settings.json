@@ -1,0 +1,5 @@
+{
+  "cmake.useCMakePresets": "always",
+  "cmake.options.statusBarVisibility": "visible",
+  "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools"
+}

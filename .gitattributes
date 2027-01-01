@@ -2,3 +2,7 @@
 # check them out exactly as committed, without line-ending conversion.
 libs/game_scene/tests/fixtures/** -text
 tools/blit-tools/tests/fixtures/** -text
+# generate_assets.py --check compares these byte for byte.
+examples/amberwell-courtyard/assets/** -text
+examples/cold-circuit/assets/** -text
+examples/cold-circuit/scenes/** -text
