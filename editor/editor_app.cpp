@@ -48,6 +48,9 @@ namespace editor {
 #ifndef __EMSCRIPTEN__
   void Editor::tick() {
     if(auto reply = client_.take_reply()) receive(*reply);
+    auto &ragdolls = three_d_.running_ragdolls();
+    ragdolls.set_game(has_world_, paused_);
+    if(const auto *command = ragdolls.command()) submit({Operation::Ragdoll, *command});
     project_.tick();
     tiled_import_.tick();
     if(const auto scene=tiled_import_.take_scene()) {documents_.refresh_files();invalidate_maps();open_scene(*scene);}

@@ -2,6 +2,7 @@
 
 #ifndef __EMSCRIPTEN__
 #include "bridge_client.hpp"
+#include "ragdoll_inspector.hpp"
 #include "three_d_preview.hpp"
 #include "tiled_import.hpp"
 #endif

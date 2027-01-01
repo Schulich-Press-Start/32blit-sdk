@@ -201,6 +201,10 @@ else()
     editor_test(PopupList SOURCES tests/popup_list_test.cpp ${editor_imgui_sources} LIBS BlitWorld)
     editor_test(ComponentDraft SOURCES tests/component_draft_test.cpp ../libs/world/three_d_components.cpp
       LIBS BlitWorld nlohmann_json::nlohmann_json)
+    editor_test(RagdollInspector SOURCES tests/ragdoll_inspector_test.cpp ../libs/world/three_d_components.cpp
+      LIBS BlitWorld nlohmann_json::nlohmann_json)
+    editor_test(BridgeClient SOURCES tests/bridge_client_test.cpp bridge_client.cpp
+      LIBS nlohmann_json::nlohmann_json Threads::Threads $<$<PLATFORM_ID:Windows>:ws2_32>)
     editor_test(MapEditing SOURCES tests/map_edit_test.cpp sdk_api.cpp LIBS BlitWorld BlitEngine nlohmann_json::nlohmann_json)
     editor_test(TilePreviewPixels
       SOURCES tests/tile_preview_test.cpp tile_preview.cpp preview_image.cpp sdk_api.cpp ${editor_imgui_sources}

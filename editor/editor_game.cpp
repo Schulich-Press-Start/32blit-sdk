@@ -22,6 +22,7 @@ namespace editor {
         case Operation::Components: return "List component types";
         case Operation::Get: return "Read component";
         case Operation::Set: return "Apply field";
+        case Operation::Ragdoll: return "Ragdoll";
         case Operation::Console: return "Console";
         case Operation::Pause: return "Pause";
         case Operation::Step: return "Step";
@@ -143,6 +144,11 @@ namespace editor {
       next.push_back(std::move(entity));
     }
     entities_ = std::move(next);
+    std::vector<std::string> ragdolls;
+    for(const auto &entity : entities_)
+      if(console_name(entity.name) && std::find(entity.components.begin(), entity.components.end(), "Ragdoll3D") != entity.components.end())
+        ragdolls.push_back(entity.name);
+    three_d_.running_ragdolls().set_entities(std::move(ragdolls));
     if(selection < 0) {
       clear_selection();
       return;
@@ -188,6 +194,7 @@ namespace editor {
         if(data.contains("file")) feedback_ += " (" + data.at("file").get<std::string>() + ')';
         if(data.contains("line")) feedback_ += " at line " + data.at("line").dump();
         if(op == Operation::Components) submit({Operation::Entities});
+        if(op == Operation::Ragdoll) three_d_.running_ragdolls().replied(data.at("error").get<std::string>());
         return;
       }
       paused_ = data.at("paused").get<bool>();
@@ -218,6 +225,11 @@ namespace editor {
           } else {
             get_component();
           }
+          break;
+        case Operation::Ragdoll:
+          three_d_.running_ragdolls().replied({});
+          // The Live panel may be showing the same component.
+          if(!three_d_.running_ragdolls().busy() && component_ == "Ragdoll3D") get_component();
           break;
         case Operation::Console:
           feedback_ = "Console OK: " + sent_command_;

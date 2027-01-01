@@ -90,15 +90,15 @@ namespace editor {
 
   bool is_collision_mask(const sdk::ComponentInfo &type, const sdk::FieldInfo &field) {
     // The bit-per-category mask, for every component that carries one: BoxCollider2D::mask and
-    // Collider3D::mask, plus the masks that steer the 3D queries - a character's collision_mask and
-    // a trigger volume's collision_mask.
+    // Collider3D::mask, plus the masks that steer the 3D queries - the collision_mask of a character,
+    // a trigger volume and a ragdoll.
     const auto name=std::string_view(type.name);
     const auto field_name=std::string_view(field.name);
     if(field.type!=sdk::FieldType::UInt32) return false;
     if(name=="BoxCollider2D"&&field_name=="mask") return true;
     if(name=="Collider3D"&&field_name=="mask") return true;
     if(name=="CharacterController3D"&&field_name=="collision_mask") return true;
-    return name=="TriggerVolume3D"&&field_name=="collision_mask";
+    return (name=="TriggerVolume3D"||name=="Ragdoll3D")&&field_name=="collision_mask";
   }
 
   // One checkbox per category bit: named categories first (their number when unnamed), the remaining bits
