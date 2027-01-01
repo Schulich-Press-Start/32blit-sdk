@@ -14,6 +14,8 @@
 #include "numeric_field.hpp"
 #include <cstring>
 #include "component_draft.hpp"
+#include "ragdoll_inspector.hpp"
+#include "scene_field_widgets.hpp"
 #include <misc/cpp/imgui_stdlib.h>
 #include "builtin_defaults.hpp"
 #include "three_d_variant.hpp"
@@ -61,11 +63,12 @@ namespace editor {
     }
     // Edits one numeric value stored in an inspector field's byte buffer. Commits write back with memcpy, so the
     // buffer does not have to be aligned for T.
-    template <class T> bool numeric_bytes(const char *id, char *bytes, sdk::FieldType type, float width) {
+    // A hint supplies the drag speed and range.
+    template <class T> bool numeric_bytes(const char *id, char *bytes, sdk::FieldType type, float width, const FieldHint *hint) {
       T value{};
       std::memcpy(&value,bytes,sizeof(T));
       T next=value;
-      if(!numeric_edit<T>(id,type,value,next,width)) return false;
+      if(!(hint?numeric_edit<T>(id,type,value,next,width,hint->speed,hint->minimum,hint->maximum):numeric_edit<T>(id,type,value,next,width))) return false;
       std::memcpy(bytes,&next,sizeof(T));
       return true;
     }
@@ -183,9 +186,10 @@ namespace editor {
       ComponentDraft<sdk::Camera3D> camera;
       ComponentDraft<sdk::Light3D> light;
       ComponentDraft<sdk::Motion3D> motion;
+      ComponentDraft<sdk::Ragdoll3D> ragdoll;
       ComponentDraft<sdk::Sprite3D> sprite;
       ComponentDraft<sdk::Ui3D> ui;
-      bool has_transform=false,has_mesh=false,has_camera=false,has_light=false,has_motion=false,has_sprite=false,has_ui=false;
+      bool has_transform=false,has_mesh=false,has_camera=false,has_light=false,has_motion=false,has_ragdoll=false,has_sprite=false,has_ui=false;
       std::shared_ptr<const sdk::SpriteAsset3D> sprite_asset;
       std::string sprite_asset_path,sprite_error;
       bool sprite_attempted=false;
@@ -195,6 +199,7 @@ namespace editor {
         if(has_camera) f(camera);
         if(has_light) f(light);
         if(has_motion) f(motion);
+        if(has_ragdoll) f(ragdoll);
         if(has_sprite) f(sprite);
         if(has_ui) f(ui);
       }
@@ -204,6 +209,7 @@ namespace editor {
         if(has_camera) f(camera);
         if(has_light) f(light);
         if(has_motion) f(motion);
+        if(has_ragdoll) f(ragdoll);
         if(has_sprite) f(sprite);
         if(has_ui) f(ui);
       }
@@ -271,6 +277,26 @@ namespace editor {
       ImGui::PopID();
       return changed;
     }
+    // The Drop and Stand up buttons. They act on the running game's live component, so they work with unsaved tuning
+    // and never touch the document.
+    void ragdoll_buttons(RunningRagdolls &running,const sdk::SceneObject &object,const sdk::Ragdoll3D &tuning,bool has_animator) {
+      if(!has_animator)
+        ImGui::TextWrapped("Ragdoll3D needs an Animator3D on the same entity: it drops the skeleton that animates this character. "
+                           "Choose Add Component > Animator3D and give it the character's .skel.json and .anim3d.json.");
+      const std::string name=*object.name?object.name:object.key;
+      const std::string blocker=!has_animator?"Add an Animator3D first."
+        :object.prefab?"Place this prefab in the scene, then drop the placed entity.":running.blocker(name);
+      ImGui::BeginDisabled(!blocker.empty());
+      if(ImGui::Button("Drop")) running.drop(name,tuning);
+      if(blocker.empty()) ImGui::SetItemTooltip("Let this character fall in the running game, with the values shown here.\nNothing is saved.");
+      ImGui::SameLine();
+      if(ImGui::Button("Stand up")) running.stand_up(name);
+      if(blocker.empty()) ImGui::SetItemTooltip("Give this character back to its clip in the running game.");
+      ImGui::EndDisabled();
+      const auto status=running.status(name);
+      const std::string_view message=blocker.empty()?status.empty()?std::string_view("Drop tries these values in the running game, saved or not."):status:blocker;
+      if(has_animator) wrapped_hint("%.*s",int(message.size()),message.data());
+    }
     template<class T> bool billboard_controls(T &value) {
       bool changed=false;float dimensions[]{value.width,value.height};property_label("Size (metres)");
       if(numeric_pair<float>("##size width","##size height",sdk::FieldType::Float,dimensions,.02f,0)) {value.width=dimensions[0];value.height=dimensions[1];changed=true;}
@@ -297,6 +323,7 @@ namespace editor {
     uint64_t generation=0;
     uint64_t frame=0;
     std::map<const ScenePreview *,PreviewView> scenes;
+    RunningRagdolls ragdolls;
     std::map<std::string,PreviewView,std::less<>> meshes;
     std::vector<PreviewImage> retired;
     std::vector<uint32_t> surface_pixels;
@@ -657,6 +684,7 @@ namespace editor {
   ThreeDPreviewContext::~ThreeDPreviewContext()=default;
   void ThreeDPreviewContext::finish_frame() {impl_->retired.clear();impl_->timing={};++impl_->frame;}
   ThreeDFrameTiming ThreeDPreviewContext::frame_timing() const noexcept {return impl_->timing;}
+  RunningRagdolls &ThreeDPreviewContext::running_ragdolls() {return impl_->ragdolls;}
   void ThreeDPreviewContext::set_viewport_size(sdk::RenderProfile3D size) {impl_->requested=size;impl_->follow_size();}
   sdk::RenderProfile3D ThreeDPreviewContext::viewport_size() const noexcept {return impl_->requested;}
   void ThreeDPreviewContext::draw_viewport_size_menu(const Project &project) {
@@ -775,6 +803,7 @@ namespace editor {
       // judge; whether the named clips and bones line up is caught by the prepare below, which
       // reports it with file and line.
       else if(name=="Animator3D") validate(sdk::Animator3D{},sdk::validate_animator3d);
+      else if(name=="Ragdoll3D") validate(sdk::Ragdoll3D{},sdk::validate_ragdoll3d);
       // CharacterController3D and TriggerVolume3D hold only numbers, so the SDK's own validator
       // catches a bad capsule or volume as the field is typed, rather than at the prepare below.
       else if(name=="CharacterController3D") validate(sdk::CharacterController3D{},sdk::validate_character_controller3d);
@@ -990,7 +1019,7 @@ namespace editor {
       try {
         refresh(inspector.transform,inspector.has_transform);refresh(inspector.mesh,inspector.has_mesh);
         refresh(inspector.camera,inspector.has_camera);refresh(inspector.light,inspector.has_light);
-        refresh(inspector.motion,inspector.has_motion);refresh(inspector.sprite,inspector.has_sprite);refresh(inspector.ui,inspector.has_ui);
+        refresh(inspector.motion,inspector.has_motion);refresh(inspector.ragdoll,inspector.has_ragdoll);refresh(inspector.sprite,inspector.has_sprite);refresh(inspector.ui,inspector.has_ui);
         inspector.revision=revision_;inspector.epoch=three_d_epoch_;
       } catch(const std::exception &error) {notice_=error.what();return false;}
     }
@@ -1005,6 +1034,13 @@ namespace editor {
       const auto *type=sdk::component_info<T>();
       if(std::string_view(type->name)!=authored_type->name) return;
       auto &value=draft.value;
+      if constexpr(std::is_same_v<T,sdk::Ragdoll3D>) {
+        sdk::Animator3D animator;
+        bool has_animator=false;
+        try {has_animator=effective(scene_,index,registry_,animator);}
+        catch(const std::exception &error) {notice_=error.what();}
+        ragdoll_buttons(context.ragdolls,object,value,has_animator);
+      }
       ImGui::BeginDisabled(!editable);
       if constexpr(std::is_same_v<T,sdk::Transform3D>) {
         const auto *parent=type_named(scene_,"Parent3D");
@@ -1064,8 +1100,13 @@ namespace editor {
         const auto *base=base_for(scene_,object);
         const auto *inherited=base?component(scene_,*base,component_id):nullptr;
         for(uint8_t f=0;f<type->field_count;++f) {
-          const auto &field=type->fields[f];const auto *authored=sdk::find_field(*authored_type,field.name);
+          // A component with hints shows its fields in their order, under their headings.
+          const FieldHint *hint=nullptr;
+          if constexpr(std::is_same_v<T,sdk::Ragdoll3D>) hint=&ragdoll_hints[f];
+          const auto &field=hint?*sdk::find_field(*type,hint->field):type->fields[f];
+          const auto *authored=sdk::find_field(*authored_type,field.name);
           if(!authored) continue;
+          if(hint && hint->section) ImGui::SeparatorText(hint->section);
           const auto member=uint8_t(authored-authored_type->fields);
           const auto *here=field_value(scene_,local,member);const auto *from_base=field_value(scene_,inherited,member);
           char *bytes=reinterpret_cast<char *>(&value)+field.offset;
@@ -1073,17 +1114,22 @@ namespace editor {
           const auto &style=ImGui::GetStyle();
           const float reset_width=ImGui::GetFrameHeight();
           const float action_width=here?reset_width+style.ItemSpacing.x:0.0f;
-          property_label(field.name,action_width);
-          ImGui::SetItemTooltip("%s · %s",field.name,sdk::field_type_name(field.type));
+          const bool mask=is_collision_mask(*authored_type,*authored);
+          if(hint && *hint->unit) property_label((std::string(field.name)+" ("+hint->unit+")").c_str(),action_width);
+          else property_label(field.name,action_width);
+          if(hint) ImGui::SetItemTooltip("%s",hint->help);
+          else ImGui::SetItemTooltip("%s · %s",field.name,sdk::field_type_name(field.type));
           bool changed=false;
           char formatted[sdk::max_value_text]{};
           if(sdk::format_value(field.type,bytes,formatted,sizeof(formatted))<0) std::snprintf(formatted,sizeof(formatted),"Invalid value");
           if(authored->choice_count) {
             if(const auto choice=pick_field_choice(*authored,formatted)) {const auto text=std::to_string(*choice);changed=sdk::parse_value(field.type,text.c_str(),bytes);}
+          } else if(mask) {
+            if(const auto chosen=pick_collision_mask(collision_categories_,formatted)) {std::memcpy(bytes,&*chosen,sizeof(*chosen));changed=true;}
           } else if(field.type==sdk::FieldType::Bool) changed=ImGui::Checkbox("##value",reinterpret_cast<bool *>(bytes));
-          else if(field.type==sdk::FieldType::Float) changed=numeric_bytes<float>("##value",bytes,sdk::FieldType::Float,std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width));
-          else if(field.type==sdk::FieldType::Int32) changed=numeric_bytes<int32_t>("##value",bytes,sdk::FieldType::Int32,std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width));
-          else if(field.type==sdk::FieldType::UInt32) changed=numeric_bytes<uint32_t>("##value",bytes,sdk::FieldType::UInt32,std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width));
+          else if(field.type==sdk::FieldType::Float) changed=numeric_bytes<float>("##value",bytes,sdk::FieldType::Float,std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width),hint);
+          else if(field.type==sdk::FieldType::Int32) changed=numeric_bytes<int32_t>("##value",bytes,sdk::FieldType::Int32,std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width),hint);
+          else if(field.type==sdk::FieldType::UInt32) changed=numeric_bytes<uint32_t>("##value",bytes,sdk::FieldType::UInt32,std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width),hint);
           else {
             const auto capacity=sdk::text_field_size(field.type);
             if(capacity) changed=ImGui::InputText("##value",bytes,static_cast<size_t>(capacity));

@@ -91,7 +91,7 @@ namespace editor {
   /// @return The chosen category on the frame the user picks one; nothing when no category is named.
   std::optional<uint32_t> pick_collision_category(const std::vector<std::string> &labels,const char *value,float trailing_width=0.0f);
 
-  /// @brief Reports whether a field is BoxCollider2D.mask.
+  /// @brief Reports whether a field holds one bit per collision category, such as BoxCollider2D.mask.
   /// @param type Component.
   /// @param field Field of the component.
   /// @return True for the mask field.

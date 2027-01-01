@@ -1,0 +1,19 @@
+{
+  "name": "Cold Circuit",
+  "target": "game",
+  "scene": "scenes/main.scene",
+  "registry": "registry.json",
+  "render_fps": 60,
+  "render3d": {"width": 320, "height": 240, "guard_band": 16},
+  "collision_categories": ["Architecture", "Operator", "Warden", "Relay"],
+  "windows": {
+    "preset": "windows",
+    "build_dir": "build-windows",
+    "exe": "build-windows/Debug/game.exe"
+  },
+  "linux": {
+    "preset": "linux",
+    "build_dir": "build-linux",
+    "exe": "build-linux/game"
+  }
+}

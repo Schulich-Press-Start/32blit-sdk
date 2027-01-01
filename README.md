@@ -75,7 +75,7 @@ To get started writing your own game, you should use the 32blit boilerplate - ht
 
 For an editor-first game, follow the [scene workshop](docs/PongStart.md): animate two coins and paint a tilemap without C++, build the same scene as a standalone executable, then program Pong. Scene games use `sdk::GameScene` and `blit_scene_game`; low-level games can continue to use `blit_executable` and draw directly.
 
-See the [scene editor roadmap](docs/EditorRoadmap.md) and [Garden Walk](examples/garden-walk/) for a top-down example with a scrolling camera and editor-authored collision tiles.
+See the [scene editor roadmap](docs/EditorRoadmap.md) and [Garden Walk](examples/garden-walk/) for a top-down example with a scrolling camera and editor-authored collision tiles. For 3D, play [Amberwell Courtyard](examples/amberwell-courtyard/), a third-person duel, and [Cold Circuit](examples/cold-circuit/), a first-person raid.
 
 ## Help & Support
 

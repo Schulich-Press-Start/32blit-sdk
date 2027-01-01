@@ -458,6 +458,34 @@ namespace sdk {
     bool enabled = true;
   };
 
+  /// @brief Lets this entity's Animator3D character go limp, and says how its body falls.
+  /// Turn `limp` on, from a trigger or any other game code, and the character drops from the pose its
+  /// clip is in onto the scene's Collider3D shapes. Turn it off and it goes back to its clip. The other
+  /// fields are read when the character drops, so a change shows at the next fall. To add a push, pass
+  /// it to Scene3D::start_ragdoll, which uses this tuning. Needs an Animator3D on the same entity.
+  struct Ragdoll3D {
+    /// @brief The character is limp. Read every fixed step, and kept up to date when code starts or
+    /// stops the ragdoll. On in a saved scene, the character falls as soon as the scene starts.
+    bool limp = false;
+    /// @brief Downward acceleration in metres per second squared. Lower it for a slow, floating fall.
+    float gravity = 9.81f;
+    /// @brief Share of the speed lost to the air per second. Higher falls more softly.
+    float damping = .6f;
+    /// @brief Grip on the floor and walls: 0 slides like ice, 1 hardly slides.
+    float friction = .7f;
+    /// @brief Collision radius of every joint in metres, or 0 to measure each limb from the mesh.
+    float radius = 0;
+    /// @brief The body comes to rest once every joint is slower than this, in metres per second.
+    float rest_speed = .06f;
+    /// @brief Seconds after which the body rests wherever it is, even if it is still moving.
+    float max_seconds = 8;
+    /// @brief The collision categories the body lands on, one bit per category. The default is all of them.
+    uint32_t collision_mask = UINT32_MAX;
+    /// @brief How far a hit spreads over the body, in metres. Around 1.5 topples a person hit in the
+    /// chest; 0 pushes the whole body alike, so it slides.
+    float impulse_radius = 0;
+  };
+
   /// @brief Puts this entity in one specific Zone3D rather than in the zone it stands in.
   /// Use it for geometry that straddles a wall, or for an actor that keeps the room it
   /// came from lit as it walks through a doorway. Omitted, a drawn entity belongs to the
@@ -568,6 +596,10 @@ namespace sdk {
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.
   const char *validate_animator3d(const Animator3D &value) noexcept;
+  /// @brief Check a Ragdoll3D for values a body cannot fall with.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_ragdoll3d(const Ragdoll3D &value) noexcept;
   /// @brief Half-extents of a Zone3D box placed at a world pose, scaled like the pose.
   /// A zone's box is axis-aligned, so its rotation does not turn the box; only position
   /// and scale move and size it.

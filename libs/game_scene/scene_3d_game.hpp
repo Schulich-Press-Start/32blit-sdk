@@ -80,11 +80,14 @@ namespace sdk {
     ComponentPool<TriggerVolume3D> triggers_;
     ComponentPool<CameraRig3D> camera_rigs_;
     ComponentPool<Animator3D> animators_;
+    ComponentPool<Ragdoll3D> ragdolls_;
     ComponentPool<Lod3D> lods_;
     Scene3D scene_;
     // The last error logged by render_or_report() and pointer(), so a repeating error logs once.
     Error3D reported_render_error_ = Error3D::None;
     Error3D reported_pointer_error_ = Error3D::None;
+    // The last Scene3D::ragdoll_problem() logged by update(), so a waiting character logs once.
+    const char *reported_ragdoll_problem_ = nullptr;
     static bool prepare(void *, const SceneDocument &, std::shared_ptr<ProjectAssets>, SceneError &,
                         std::shared_ptr<const void> retained);
     static bool prepare_restore(void *, const SceneDocument &, const SceneDocument &,

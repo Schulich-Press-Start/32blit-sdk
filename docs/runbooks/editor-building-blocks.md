@@ -86,6 +86,8 @@ Every editor document follows one contract. Don't invent a staged "Apply" flow: 
 | Frame-duration lists | `draw_frame_timing_list` + `numeric_edit` | `frame_timing_controls.hpp` | none |
 | Log line colouring | `log_level(line)` | `log_level.hpp` | `Editor.LogLevel` |
 | Collision category names | `CollisionCategoriesDialog` | `collision_categories_dialog.hpp` | `Editor.ProjectResolution` |
+| Units, tooltips, ranges, order and headings for a 3D component's fields | a `FieldHint` table, used by `draw_three_d_inspector` (see `ragdoll_hints`) | `ragdoll_inspector.hpp` | `Editor.RagdollInspector` |
+| A button that tries something in the running game without touching the document | `RunningRagdolls`: queued console commands the editor sends over the bridge, with a reason while they cannot be sent | `ragdoll_inspector.hpp` | `Editor.RagdollInspector` |
 
 ## Known gaps (don't copy these patterns)
 

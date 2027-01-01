@@ -1,0 +1,230 @@
+scene 1 ColdCircuit
+
+entity intake
+  Transform3D x=0 y=1.75 z=4
+  Zone3D half_x=4.26 half_y=1.95 half_z=4
+  AudioZone3D occlusion_damp=0.34
+
+entity intake_ceiling
+  Transform3D x=0 y=3.65 z=4
+  Collider3D size_x=8.5 size_y=0.3 size_z=8 category=0 offset_y=0
+
+entity intake_left
+  Transform3D x=-4.12 y=1.75 z=4
+  Collider3D size_x=0.24 size_y=3.5 size_z=8.25 category=0 offset_y=0
+
+entity intake_right
+  Transform3D x=4.12 y=1.75 z=4
+  Collider3D size_x=0.24 size_y=3.5 size_z=8.25 category=0 offset_y=0
+
+entity intake_endwall
+  Transform3D x=0 y=1.75 z=8.125
+  Collider3D size_x=8 size_y=3.5 size_z=0.25 category=0 offset_y=0
+
+entity intake_shell
+  Transform3D x=0 y=0 z=4
+  MeshRenderer3D mesh=assets/intake.mesh.json lighting=1 texture_mapping=1 textured=false double_sided=false
+  ZoneMember3D zone=@intake
+
+entity intake_panels
+  Transform3D x=0 y=0 z=4
+  MeshRenderer3D mesh=assets/intake_panels.mesh.json lighting=0 texture_mapping=1 textured=false double_sided=false
+  ZoneMember3D zone=@intake
+
+entity intake_lamp
+  Transform3D x=0 y=2.55 z=5.1
+  Light3D kind=1 r=130 g=219 b=255 range=5.2 intensity=1.25 enabled=true
+  ZoneMember3D zone=@intake
+
+entity vault
+  Transform3D x=0 y=1.75 z=-5
+  Zone3D half_x=4.26 half_y=1.95 half_z=5
+  AudioZone3D occlusion_damp=0.22
+
+entity vault_ceiling
+  Transform3D x=0 y=3.65 z=-5
+  Collider3D size_x=8.5 size_y=0.3 size_z=10 category=0 offset_y=0
+
+entity vault_left
+  Transform3D x=-4.12 y=1.75 z=-5
+  Collider3D size_x=0.24 size_y=3.5 size_z=10.25 category=0 offset_y=0
+
+entity vault_right
+  Transform3D x=4.12 y=1.75 z=-5
+  Collider3D size_x=0.24 size_y=3.5 size_z=10.25 category=0 offset_y=0
+
+entity vault_endwall
+  Transform3D x=0 y=1.75 z=-10.125
+  Collider3D size_x=8 size_y=3.5 size_z=0.25 category=0 offset_y=0
+
+entity vault_plinth
+  Transform3D x=0 y=0.33 z=-8.13
+  Collider3D size_x=2.12 size_y=0.66 size_z=1.54 category=0 offset_y=0
+
+entity vault_shell
+  Transform3D x=0 y=0 z=-5
+  MeshRenderer3D mesh=assets/vault.mesh.json lighting=1 texture_mapping=1 textured=false double_sided=false
+  ZoneMember3D zone=@vault
+
+entity vault_panels
+  Transform3D x=0 y=0 z=-5
+  MeshRenderer3D mesh=assets/vault_panels.mesh.json lighting=0 texture_mapping=1 textured=false double_sided=false
+  ZoneMember3D zone=@vault
+
+entity vault_lamp
+  Transform3D x=0 y=2.55 z=-3.9
+  Light3D kind=1 r=205 g=149 b=255 range=5.2 intensity=0.55 enabled=true
+  ZoneMember3D zone=@vault
+
+entity frame_solid_0
+  Transform3D x=-2.64 y=1.75 z=0
+  Collider3D size_x=2.72 size_y=3.5 size_z=0.32 category=0 offset_y=0
+
+entity frame_solid_1
+  Transform3D x=2.64 y=1.75 z=0
+  Collider3D size_x=2.72 size_y=3.5 size_z=0.32 category=0 offset_y=0
+
+entity frame_solid_2
+  Transform3D x=0 y=3.1 z=0
+  Collider3D size_x=2.56 size_y=0.8 size_z=0.32 category=0 offset_y=0
+
+entity intake_bulkhead
+  Transform3D x=0 y=0 z=0
+  MeshRenderer3D mesh=assets/intake_bulkhead.mesh.json lighting=1 texture_mapping=1 textured=false double_sided=false
+  ZoneMember3D zone=@intake
+
+entity intake_bulkhead_lamps
+  Transform3D x=0 y=0 z=0
+  MeshRenderer3D mesh=assets/intake_bulkhead_lamps.mesh.json lighting=0 texture_mapping=1 textured=false double_sided=false
+  ZoneMember3D zone=@intake
+
+entity vault_bulkhead
+  Transform3D x=0 y=0 z=0
+  MeshRenderer3D mesh=assets/vault_bulkhead.mesh.json lighting=1 texture_mapping=1 textured=false double_sided=false
+  ZoneMember3D zone=@vault
+
+entity vault_bulkhead_lamps
+  Transform3D x=0 y=0 z=0
+  MeshRenderer3D mesh=assets/vault_bulkhead_lamps.mesh.json lighting=0 texture_mapping=1 textured=false double_sided=false
+  ZoneMember3D zone=@vault
+
+entity transit_portal
+  Transform3D x=0 y=1.35 z=0
+  Portal3D zone_a=@intake zone_b=@vault width=2.56 height=2.7 open=true
+
+entity station_floor
+  Transform3D x=0 y=-0.16 z=-1
+  Collider3D size_x=8.5 size_y=0.32 size_z=18 category=0 offset_y=0
+
+entity key
+  Transform3D x=0 y=0 z=0 rotation_x=-0.6 rotation_y=0.09 rotation_w=0.795
+  Light3D kind=0 ambient=0.75 intensity=0.5 r=194 g=214 b=246 cast_shadows=true shadow_opacity=0.3
+
+entity operator
+  Transform3D x=0 y=0 z=6.6
+  CharacterController3D radius=0.3 height=1.7 step_height=0.18 collision_mask=13
+  Collider3D shape=2 radius=0.3 half_height=0.52 offset_y=0.82 category=1
+
+entity visor
+  Transform3D x=0 y=1.46 z=6.6
+  Camera3D fov=59 near_plane=0.08 far_plane=30
+  CameraRig3D target=@operator eye_height=1.46 smoothing=0 min_pitch=-70 max_pitch=70 collide_walls=false
+  PostFx3D bloom_enabled=true bloom_threshold=0.65 bloom_intensity=0.74 exposure=1.1 vignette=0.23 tint_r=232 tint_g=247 tint_b=255
+
+entity warden
+  Transform3D x=0 y=1.46 z=-4.9
+  MeshRenderer3D mesh=assets/warden.mesh.json lighting=1 texture_mapping=1 textured=false double_sided=false cast_shadows=true
+  ZoneMember3D zone=@vault
+  Animator3D skeleton=assets/warden.skel.json animations=assets/warden.anim3d.json clip=stabilize
+  Ragdoll3D radius=0.11 collision_mask=9 impulse_radius=1.4
+  Collider3D size_x=1.28 size_y=0.77 size_z=0.98 category=2 offset_y=0
+  AudioEmitter3D clip=assets/warn.wav volume=0.49 max_distance=15 loop=false play_on_start=false spatial=true
+
+entity relay
+  Transform3D x=0 y=1.62 z=-8.13
+  MeshRenderer3D mesh=assets/relay.mesh.json lighting=0 texture_mapping=1 textured=false double_sided=false
+  Collider3D size_x=1.25 size_y=1.51 size_z=1.17 category=3 offset_y=0
+  ZoneMember3D zone=@vault
+  Light3D kind=1 r=200 g=156 b=255 range=6.4 intensity=0.8 enabled=true
+  AudioEmitter3D clip=assets/hum_vault.wav volume=0.5 max_distance=14 loop=true play_on_start=true spatial=true
+
+entity relay_shaft
+  Transform3D x=0 y=1.62 z=-8.13
+  Decal3D texture=assets/shaft.png width=1.25 height=2.94 blend=1 opacity=145 depth_bias=0
+  ZoneMember3D zone=@vault
+
+entity relay_shaft_cross
+  Transform3D x=0 y=1.62 z=-8.13 rotation_y=0.707107 rotation_w=0.707107
+  Decal3D texture=assets/shaft.png width=1.25 height=2.94 blend=1 opacity=145 depth_bias=0
+  ZoneMember3D zone=@vault
+
+entity vent
+  Transform3D x=-3.6 y=1.1 z=3.1
+  ZoneMember3D zone=@intake
+  AudioEmitter3D clip=assets/hum_intake.wav volume=0.38 max_distance=14 loop=true play_on_start=true spatial=true
+
+entity shot
+  Transform3D x=0 y=0 z=0
+  AudioEmitter3D clip=assets/shot.wav volume=0.65 max_distance=14 loop=false play_on_start=false spatial=false
+
+entity impact
+  Transform3D x=0 y=0 z=0
+  AudioEmitter3D clip=assets/impact.wav volume=0.62 max_distance=14 loop=false play_on_start=false spatial=true
+
+entity clear
+  Transform3D x=0 y=0 z=0
+  AudioEmitter3D clip=assets/clear.wav volume=0.53 max_distance=14 loop=false play_on_start=false spatial=false
+
+entity pulse_0
+  Transform3D x=0 y=0 z=0
+  ZoneMember3D zone=@intake
+  MeshRenderer3D mesh=assets/pulse.mesh.json lighting=0 texture_mapping=1 textured=false double_sided=false visible=false r=120 g=236 b=255
+  Light3D kind=1 r=120 g=236 b=255 range=2.4 intensity=0.94 enabled=false
+
+entity pulse_1
+  Transform3D x=0 y=0 z=0
+  ZoneMember3D zone=@intake
+  MeshRenderer3D mesh=assets/pulse.mesh.json lighting=0 texture_mapping=1 textured=false double_sided=false visible=false r=120 g=236 b=255
+  Light3D kind=1 r=120 g=236 b=255 range=2.4 intensity=0.94 enabled=false
+
+entity pulse_2
+  Transform3D x=0 y=0 z=0
+  ZoneMember3D zone=@intake
+  MeshRenderer3D mesh=assets/pulse.mesh.json lighting=0 texture_mapping=1 textured=false double_sided=false visible=false r=120 g=236 b=255
+  Light3D kind=1 r=120 g=236 b=255 range=2.4 intensity=0.94 enabled=false
+
+entity hostile_pulse
+  Transform3D x=0 y=0 z=0
+  ZoneMember3D zone=@vault
+  MeshRenderer3D mesh=assets/pulse.mesh.json lighting=0 texture_mapping=1 textured=false double_sided=false visible=false r=255 g=143 b=88
+  Light3D kind=1 r=255 g=143 b=88 range=2.4 intensity=0.94 enabled=false
+
+entity scorch_0
+  Transform3D x=0 y=0 z=0
+  ZoneMember3D zone=@intake
+  Decal3D texture=assets/scorch.png width=0.58 height=0.58 blend=1 visible=false opacity=210 depth_bias=0.014
+
+entity scorch_1
+  Transform3D x=0 y=0 z=0
+  ZoneMember3D zone=@intake
+  Decal3D texture=assets/scorch.png width=0.58 height=0.58 blend=1 visible=false opacity=210 depth_bias=0.014
+
+entity scorch_2
+  Transform3D x=0 y=0 z=0
+  ZoneMember3D zone=@intake
+  Decal3D texture=assets/scorch.png width=0.58 height=0.58 blend=1 visible=false opacity=210 depth_bias=0.014
+
+entity scorch_3
+  Transform3D x=0 y=0 z=0
+  ZoneMember3D zone=@intake
+  Decal3D texture=assets/scorch.png width=0.58 height=0.58 blend=1 visible=false opacity=210 depth_bias=0.014
+
+entity scorch_4
+  Transform3D x=0 y=0 z=0
+  ZoneMember3D zone=@intake
+  Decal3D texture=assets/scorch.png width=0.58 height=0.58 blend=1 visible=false opacity=210 depth_bias=0.014
+
+entity scorch_5
+  Transform3D x=0 y=0 z=0
+  ZoneMember3D zone=@intake
+  Decal3D texture=assets/scorch.png width=0.58 height=0.58 blend=1 visible=false opacity=210 depth_bias=0.014

@@ -256,7 +256,7 @@ namespace editor {
       const std::string_view type_name=type->name;
 #ifndef __EMSCRIPTEN__
       const bool native_editor=three_d_context_&&
-        (type_name=="Transform3D"||type_name=="MeshRenderer3D"||type_name=="Camera3D"||type_name=="Light3D"||type_name=="Motion3D"||type_name=="Sprite3D"||type_name=="Ui3D");
+        (type_name=="Transform3D"||type_name=="MeshRenderer3D"||type_name=="Camera3D"||type_name=="Light3D"||type_name=="Motion3D"||type_name=="Ragdoll3D"||type_name=="Sprite3D"||type_name=="Ui3D");
       if(native_editor) draw_three_d_inspector(root,index);
 #endif
       ImGui::PushID(id);

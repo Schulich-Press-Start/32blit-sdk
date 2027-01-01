@@ -13,6 +13,7 @@ struct SDL_Renderer;
 namespace editor {
   class Project;
   class ScenePreview;
+  class RunningRagdolls;
 
   /// @brief Time spent rendering 3D previews in the last frame, for the performance overlay.
   struct ThreeDFrameTiming {
@@ -66,6 +67,9 @@ namespace editor {
     /// @brief Drops a mesh preview's retained state, after its tab closed.
     /// @param descriptor Project-relative .mesh.json.
     void forget_mesh(std::string_view descriptor);
+    /// @brief The inspector's Drop and Stand up requests, for the editor to send to the running game.
+    /// @return The queue; lives as long as this context.
+    RunningRagdolls &running_ragdolls();
 
   private:
     friend class ScenePreview;
