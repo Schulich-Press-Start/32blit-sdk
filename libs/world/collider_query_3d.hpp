@@ -386,10 +386,11 @@ namespace spatial_query {
         if(enter>max_distance) return false;
         const Vec3D local_hit{from.x+along.x*enter,from.y+along.y*enter,from.z+along.z*enter};
         // The closest point of the un-grown box gives the outward normal of the grown surface at a
-        // face, an edge or a corner alike.
+        // face, an edge or a corner alike. A ray has no grown surface: only rounding separates its hit
+        // from that point, so it takes the face it entered through.
         const auto core=clamp_box(local_hit,mul(volume.half,-1),volume.half);
         auto normal=to_world(volume,sub(local_hit,core));
-        if(!normalize(normal)) normal=to_world(volume,axis(plane,side));
+        if(radius==0||!normalize(normal)) normal=to_world(volume,axis(plane,side));
         if(!normalize(normal)) normal=volume.axis_y;
         return forward(enter,add(origin,mul(unit,enter)),normal);
       }
