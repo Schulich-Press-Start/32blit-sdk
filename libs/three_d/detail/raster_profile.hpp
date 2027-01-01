@@ -14,8 +14,7 @@ struct Counters {
   uint64_t cutout_rows=0, cutout_pixels=0, cutout_fast_rows=0, cutout_fast_pixels=0;
   uint64_t texture_tested=0, texture_passed=0, texture_rejected=0, single_rejected=0;
   uint64_t vector_pass=0, vector_reject=0, vector_mixed=0, scalar_pixels=0;
-  uint64_t shadow_rows=0, shadow_bins[7]={}, shadow_tested=0, shadow_clear=0;
-  uint64_t shadow_flagged=0, shadow_rejected=0, shadow_passed=0, shadow_empty_rows=0;
+  uint64_t shadow_tested=0, shadow_clear=0, shadow_rejected=0, shadow_passed=0;
 
   static unsigned bucket(unsigned count) noexcept {
     if(count<=3) return count-1;
@@ -67,32 +66,12 @@ struct Counters {
     scalar_pixels+=count-vector_pixels;
   }
 
-  using DepthMatch=bool (*)(uint16_t,float) noexcept;
-  void shadow_pixel(uint16_t stored,float projected,DepthMatch matches) noexcept {
+  // A pixel that a shadow covers. Each one is tested once per frame.
+  void shadow_pixel(uint16_t stored,bool on_ground) noexcept {
     ++shadow_tested;
     if(!stored) ++shadow_clear;
-    else if(stored&0x8000u) ++shadow_flagged;
-    else if(matches(stored,projected)) ++shadow_passed;
+    else if(on_ground) ++shadow_passed;
     else ++shadow_rejected;
-  }
-  // Preserve the production single/pair/tail float schedule, including odd X.
-  void shadow_span(const uint16_t *depth,unsigned count,unsigned x,float projected,float step,DepthMatch matches) noexcept {
-    ++shadow_rows;
-    ++shadow_bins[bucket(count)];
-    const uint64_t before=shadow_passed;
-    unsigned i=0;
-    if(x&1) {
-      shadow_pixel(depth[i++],projected,matches);
-      projected+=step;
-    }
-    const float pair_step=step*2;
-    for(;i+1<count;i+=2) {
-      shadow_pixel(depth[i],projected,matches);
-      shadow_pixel(depth[i+1],projected+step,matches);
-      projected+=pair_step;
-    }
-    if(i<count) shadow_pixel(depth[i],projected,matches);
-    if(shadow_passed==before) ++shadow_empty_rows;
   }
 
   static void value(unsigned lane,const char *metric,uint64_t count) noexcept {
@@ -113,15 +92,11 @@ struct Counters {
     value(lane,"texture_rejected",texture_rejected);value(lane,"single_rejected",single_rejected);
     value(lane,"vector_pass_groups",vector_pass);value(lane,"vector_reject_groups",vector_reject);
     value(lane,"vector_mixed_stops",vector_mixed);value(lane,"scalar_pixels",scalar_pixels);
-    value(lane,"shadow_rows",shadow_rows);value(lane,"shadow_tested",shadow_tested);
-    value(lane,"shadow_clear",shadow_clear);value(lane,"shadow_flagged",shadow_flagged);
+    value(lane,"shadow_tested",shadow_tested);value(lane,"shadow_clear",shadow_clear);
     value(lane,"shadow_rejected",shadow_rejected);value(lane,"shadow_passed",shadow_passed);
-    value(lane,"shadow_empty_rows",shadow_empty_rows);
     const char *names[]={"1","2","3","4_7","8_15","16_31","32_plus"};
-    for(unsigned i=0;i<7;++i) {
+    for(unsigned i=0;i<7;++i)
       std::fprintf(stderr,"blit3d-raster: lane=%u histogram=texture_rows bin=%s value=%llu\n",lane,names[i],static_cast<unsigned long long>(texture_bins[i]));
-      std::fprintf(stderr,"blit3d-raster: lane=%u histogram=shadow_rows bin=%s value=%llu\n",lane,names[i],static_cast<unsigned long long>(shadow_bins[i]));
-    }
     for(unsigned i=1;i<=16;++i)
       std::fprintf(stderr,"blit3d-raster: lane=%u histogram=texture_chunks bin=%u value=%llu\n",lane,i,static_cast<unsigned long long>(chunks[i]));
   }

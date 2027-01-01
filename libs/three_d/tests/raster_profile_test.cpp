@@ -1,5 +1,5 @@
 #include "detail/raster_profile.hpp"
-#include "detail/shadow_span.hpp"
+#include "detail/shadow_mask.hpp"
 #include "detail/textured_span.hpp"
 
 #include <array>
@@ -9,7 +9,6 @@
 namespace {
 using sdk::raster_profile_detail::Counters;
 namespace texture=sdk::textured_span_detail;
-namespace shadow=sdk::shadow_span_detail;
 void check(bool good) {
   if(!good) {std::fputs("raster work counter mismatch\n",stderr);std::exit(1);}
 }
@@ -54,32 +53,24 @@ void textured_observations_match_actual_depth_writes() {
   }
 }
 void shadow_observations_match_actual_receiver_writes() {
-  const float steps[]={0,1.375f,-17.25f,4096.25f};
-  for(unsigned count=1;count<=33;++count) for(unsigned x=0;x<2;++x) for(float step:steps) {
-    std::array<uint16_t,40> original,depth,pixels;
-    for(unsigned i=0;i<original.size();++i) {
-      if(i%5==0) original[i]=0;
-      else if(i%5==1) original[i]=0x8000u|1000u;
-      else original[i]=uint16_t(992+i%18);
-    }
-    depth=original;pixels.fill(0xfde7);
-    const float base=1000*4096.f+4095.5f;
-    Counters observed;
-    observed.shadow_span(original.data()+x,count,x,base,step,shadow::depth_matches);
-    check(original==depth);
-    shadow::shade_span(depth.data()+x,pixels.data()+x,int(count),int(x),base,step,{32,0,0});
-    unsigned clear=0,flagged=0,eligible=0,written=0;
-    for(unsigned i=0;i<count;++i) {
-      const uint16_t before=original[x+i],after=depth[x+i];
-      if(!before) ++clear;
-      else if(before&0x8000) ++flagged;
-      else {++eligible;written+=(after&0x8000)!=0;}
-    }
-    check(observed.shadow_tested==count && observed.shadow_clear==clear);
-    check(observed.shadow_flagged==flagged && observed.shadow_passed==written);
-    check(observed.shadow_rejected==eligible-written);
-    check(observed.shadow_empty_rows==unsigned(written==0));
-  }
+  using namespace sdk::shadow_detail;
+  Mask<32,2> mask;
+  const auto vertex=[](int x,int y) { return ScreenVertex{x*screen_one,y*screen_one,0}; };
+  const ScreenVertex a=vertex(1,0),b=vertex(31,0),c=vertex(31,2);
+  mask.fill(&a,&b,&c,0);
+  const GroundDepth plane{1000u<<15,0,0};
+  std::array<uint16_t,64> depth,pixels;
+  for(unsigned i=0;i<depth.size();++i) depth[i]=i%5?uint16_t(992+i%18):uint16_t(0);
+  pixels.fill(0xfde7);
+  Counters observed;
+  unsigned covered=0,clear=0,written=0;
+  for(int y=0;y<2;++y) for(int x=0;x<32;++x) if(mask.covers(x,y)) {++covered;clear+=!depth[size_t(y)*32+x];}
+  mask.observe(depth.data(),0,plane,[&](uint16_t stored,bool on_ground) { observed.shadow_pixel(stored,on_ground); });
+  mask.shade(depth.data(),pixels.data(),0,plane,{0,32});
+  for(uint16_t pixel:pixels) written+=pixel!=0xfde7;
+  check(covered>20 && clear>0 && written>0 && written+clear<covered);
+  check(observed.shadow_tested==covered && observed.shadow_clear==clear);
+  check(observed.shadow_passed==written && observed.shadow_rejected==covered-clear-written);
 }
 void row_histograms_separate_rows_from_subdivision_tails() {
   Counters observed;

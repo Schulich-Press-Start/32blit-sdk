@@ -549,7 +549,13 @@ struct Renderer3D::Impl {
     caster.draw(mask,band,shadow_view);
     shadowed=true;
    }
-   if(shadowed) mask.shade(target.getZBuffer().data(),target.getFrameBuffer(),band_top,shadow_view.depth,shadow_blend);
+   if(shadowed) {
+#if defined(BLIT3D_RASTER_PROFILE) && BLIT3D_RASTER_PROFILE
+    if(auto* counts=raster_profile_detail::current)
+     mask.observe(target.getZBuffer().data(),band_top,shadow_view.depth,[counts](uint16_t stored,bool on_ground) { counts->shadow_pixel(stored,on_ground); });
+#endif
+    mask.shade(target.getZBuffer().data(),target.getFrameBuffer(),band_top,shadow_view.depth,shadow_blend);
+   }
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    shadow_profile.finish();
    Profile::Scope billboard_profile(profile.active,profile.billboard_bands[band]);
@@ -562,12 +568,8 @@ struct Renderer3D::Impl {
    billboard_profile.finish();
    Profile::Scope flush_profile(profile.active,profile.flush_bands[band]);
 #endif
-   if(depth_capture) {
-    // Bands share one ZBuffer per lane; the top bit is a flag, not depth.
-    const uint16_t* source=target.getZBuffer().data();
-    uint16_t* destination=depth_capture.get()+size_t(band)*pip3D::ZBuffer::kPixelCount;
-    for(uint32_t i=0;i<pip3D::ZBuffer::kPixelCount;++i) destination[i]=source[i]&pip3D::Z_DEPTH_MASK;
-   }
+   // Bands share one ZBuffer per lane, and the next one overwrites it.
+   if(depth_capture) std::memcpy(depth_capture.get()+size_t(band)*pip3D::ZBuffer::kPixelCount,target.getZBuffer().data(),pip3D::ZBuffer::kByteSize);
    target.endFrameBand(band);
  }
  bool draw_bands(pip3D::Renderer& target,const pip3D::BandCullItem* items,int first_band,ShadowCaster::BandMask& mask) {

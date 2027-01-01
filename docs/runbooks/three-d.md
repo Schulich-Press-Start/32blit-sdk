@@ -23,14 +23,13 @@ Use this before touching `libs/three_d/`, `libs/game_scene/scene_3d*`, `tools/th
 6. `Billboard498ceee4.cmake`
 7. `TexturedSpan498ceee4.cmake`
 8. `RasterSafety498ceee4.cmake`
-9. `DirectionalShadow498ceee4.cmake`
-10. `ThreadState498ceee4.cmake`
-11. `RenderModes498ceee4.cmake`
-12. `MeshFilter498ceee4.cmake`
-13. `VertexColor498ceee4.cmake` (optional per-face-corner vertex colours; last `Instance.hpp`/`Pipeline.cpp` overlay)
-14. `RasterSpans498ceee4.cmake`
-15. `RasterProfile498ceee4.cmake`
-16. `TexturePerspective498ceee4.cmake` (must run after `RasterSpans`; validates both ordinary and Lightmap paths)
+9. `ThreadState498ceee4.cmake`
+10. `RenderModes498ceee4.cmake`
+11. `MeshFilter498ceee4.cmake`
+12. `VertexColor498ceee4.cmake` (optional per-face-corner vertex colours; last `Instance.hpp`/`Pipeline.cpp` overlay)
+13. `RasterSpans498ceee4.cmake`
+14. `RasterProfile498ceee4.cmake`
+15. `TexturePerspective498ceee4.cmake` (must run after `RasterSpans`; validates both ordinary and Lightmap paths)
 
 **Rules:**
 - **Never** delete a hash check, accept arbitrary hashes, or update an expected hash just to unblock a build.
@@ -92,7 +91,7 @@ BLIT3D_CPU_PROFILE=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 ```
 
 Useful CTest filters (`-R`):
-- Renderer/raster: `Blit3D\.(PublicAPI|RenderModes|SmoothRaster|TextureMapping|RasterEdges|GroundShadow|shadowSpan|texturedSpan|MappedSpan|PixelArtSampling|RenderWorker|RasterProfile|RenderProfile)`
+- Renderer/raster: `Blit3D\.(PublicAPI|RenderModes|SmoothRaster|TextureMapping|RasterEdges|GroundShadow|texturedSpan|MappedSpan|PixelArtSampling|RenderWorker|RasterProfile|RenderProfile)`
 - Physics: `Blit3D\.Physics`
 - Scene3D & motion: `Scene3D\.(Assets|Runtime)|GameScene\.(MotionPoses|MotionRuntime)`
 

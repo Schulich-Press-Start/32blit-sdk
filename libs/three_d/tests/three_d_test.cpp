@@ -1395,7 +1395,7 @@ void directional_shadows_clip_bands_and_respect_foreground_and_billboard_depth()
     OK(renderer.set_billboard(billboard,sdk::affine3d(pose),value,error));
     baseline=scene.capture(false);shadowed=scene.capture(true);
     CHECK(shadowed[left]!=baseline[left]);CHECK(shadowed[right]!=baseline[right]);
-    // A billboard behind ground must not defeat the native shadow depth flag.
+    // A billboard behind shaded ground stays hidden.
     pose.position.y=-.25f;OK(renderer.set_billboard(billboard,sdk::affine3d(pose),value,error));
     shadowed=scene.capture(true);OK(renderer.destroy(billboard,error));CHECK(scene.capture(true)==shadowed);
     scene.frame.check_guards();
