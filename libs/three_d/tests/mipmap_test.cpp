@@ -422,6 +422,7 @@ void updates_refresh_every_level_without_allocating() {
 void smaller_copies_only_use_spare_budget() {
   sdk::Error3D error;
   sdk::Config3D config;
+  config.mipmaps = true;
   config.max_billboards = 0;
   const Image image = gravel(64);
   const sdk::Texture3DView view{image.pixels.data(), 64, 64};

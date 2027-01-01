@@ -183,8 +183,8 @@ struct MeshRenderOptions3D {
   TextureFilter3D filter=TextureFilter3D::Nearest;
   /// @brief Multiply the mesh's vertex colours in; false draws the mesh as if every vertex were white.
   bool vertex_colors=true;
-  /// @brief Use smaller copies of the texture where it is shrunk on screen; see Config3D::mipmaps.
-  /// false always samples the full-size texture, which shimmers as the camera moves.
+  /// @brief Use the smaller copies of the texture that Config3D::mipmaps builds; without them this
+  /// has no effect. false always samples the full-size texture.
   bool mipmaps=true;
 };
 /// @brief Ambient level a renderer starts with, and the default of set_ambient().
@@ -246,10 +246,11 @@ struct Config3D {
   Color3D clear_color{32,39,52};
   /// @brief Most live billboards.
   uint16_t max_billboards=64;
-  /// @brief Build smaller copies of every texture, which keep distant and steeply seen meshes calm.
-  /// They add a third to a texture's bytes, but only use what the budget has left: creating a
-  /// resource that would not fit drops them again, largest first. false builds none.
-  bool mipmaps=true;
+  /// @brief Build smaller copies of every texture, which keep fine textures calm where meshes are far
+  /// away or seen at a low angle. Costs some frame time and adds a third to a texture's bytes. The
+  /// copies only use what the budget has left: creating a resource that would not fit drops them
+  /// again, largest first.
+  bool mipmaps=false;
 };
 /// @brief Renderer counters.
 struct Stats3D {

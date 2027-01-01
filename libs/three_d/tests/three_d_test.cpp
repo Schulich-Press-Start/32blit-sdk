@@ -803,9 +803,7 @@ void billboard_resources_updates_and_allocation_boundaries() {
     const auto exact=renderer->create_texture({pixels.data(),8,8,alpha.data()},error);CHECK(exact);
     CHECK(!renderer->create_texture({pixels.data(),8,8},error));CHECK(error==sdk::Error3D::ResourceBudgetExceeded);
     OK(renderer->destroy(exact,error));
-    const auto opaque=renderer->create_texture({pixels.data(),8,8},error);CHECK(opaque);
-    // 8x8 texels and the 21 of its smaller copies, two bytes each.
-    CHECK(renderer->stats().resource_bytes==170);
+    const auto opaque=renderer->create_texture({pixels.data(),8,8},error);CHECK(opaque);CHECK(renderer->stats().resource_bytes==128);
     CHECK(!renderer->update_texture(opaque,{pixels.data(),8,8,alpha.data()},error));CHECK(error==sdk::Error3D::InvalidTexture);
     OK(renderer->update_texture(opaque,{pixels.data(),8,8},error));
 }
