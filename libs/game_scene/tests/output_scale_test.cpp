@@ -246,6 +246,15 @@ namespace {
     view.load(scene_text(false, true));
     CHECK(view.scene.render(screen.surface, error));
     CHECK(screen.pixels == cleared.pixels);
+    for(const auto mode : {Mode::Off, Mode::Adaptive, Mode::Always, Mode::Overlap}) {
+      sdk::Reprojection3D frames(view.scene, settings(mode));
+      for(int i = 0; i < 2; ++i) {
+        // Nothing of the last picture may stay on the screen.
+        std::fill(screen.pixels.begin(), screen.pixels.end(), uint16_t(0xBEEF));
+        show(frames, screen, .5f);
+        CHECK(screen.pixels == cleared.pixels);
+      }
+    }
   }
 
   void the_filter_applies_to_every_path(const Project &project) {

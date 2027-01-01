@@ -4115,6 +4115,8 @@ BLIT3D_VARIANT_BEGIN
     packet.empty = !has_geometry();
     packet.post_fx={};
     if(packet.empty) {
+      // The frame is only background, but a warp still compares its camera with the next one.
+      if(navigation_camera) packet.camera = *navigation_camera;
       if(impl_->active && !impl_->active->post_fx_objects.empty()) {
         if(!impl_->runtime_values(*impl_->active,error)) return false;
         packet.post_fx=Impl::screen_effects(*impl_->active);
