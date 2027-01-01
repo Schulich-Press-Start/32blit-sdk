@@ -2363,24 +2363,24 @@ With `render3d.output_scale` 2 the 3D picture is rendered, warped and graded at 
 | `Adaptive` while native | one kept copy, plus a crop with a guard band | one kept copy, one enlargement |
 | `Overlap` | one copy | one enlargement, straight from the finished frame |
 
-ARM instructions of one 320x240 to 640x480 enlargement, counted under qemu-arm with GCC 15, `-O3 -mcpu=cortex-a7`. They compare kernels; they are not times.
+One 320x240 to 640x480 enlargement on one core of the Miyoo Mini Plus at 1 GHz, median of 300 frames from `blit_upscale_3d_bench`, in microseconds:
 
 | Picture | `Nearest` | `Edges` |
 | --- | ---: | ---: |
-| Flat-shaded interior (`examples/cold-circuit`) | 126,000 | 697,000 |
-| Textured courtyard (`examples/amberwell-courtyard`) | 126,000 | 1,016,000 |
-| Sprite workshop | 126,000 | 637,000 |
+| The benchmark's generated picture | 1,155 | 2,297 |
+| Textured courtyard (`examples/amberwell-courtyard`) | 1,186 | 2,492 |
+| Flat-shaded interior (`examples/cold-circuit`) | 1,146 | 1,909 |
 
-`Nearest` is limited by writing 600 KiB, not by its instructions. `Edges` costs more where a picture has more edges. Both run on the drawing thread only. Time them on a device with:
+`Nearest` is limited by writing 600 KiB. A NEON version took 1,208, 1,224 and 1,200, no faster than the plain loop, so it was removed. `Edges` adds 0.8 to 1.3 ms, more where a picture has more edges, and uses NEON. Both run on the drawing thread only. Time them with:
 
 ```sh
 cmake --build build/three-d-release --target blit_upscale_3d_bench
 blit_upscale_3d_bench [320x240 picture.ppm]
 ```
 
-It prints the median and 95th percentile in microseconds and a checksum. The checksums of a filter's scalar and NEON rows must match.
+It prints the median and 95th percentile in microseconds and a checksum. The checksums of the scalar and NEON `Edges` rows must match.
 
-The port pays too: `32blit-linux` converts each screen pixel to the panel's format, which takes 8.0 million instructions for a 640x480 screen against 4.1 million for a 320x240 screen shown at 2x.
+The port pays too: `32blit-linux` converts each screen pixel to the panel's format, which takes 8.0 million instructions for a 640x480 screen against 4.1 million for a 320x240 screen shown at 2x, counted under qemu-arm. That is not a time.
 
 ### Reusing unchanged bands
 

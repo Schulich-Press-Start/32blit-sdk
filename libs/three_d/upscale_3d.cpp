@@ -6,7 +6,7 @@ namespace sdk {
   void upscale3d(const uint16_t *source, size_t source_stride, int width, int height, uint16_t *target,
                  size_t target_stride, UpscaleFilter3D filter) noexcept {
     if(filter == UpscaleFilter3D::Edges) upscale_detail::edges<true>(source, source_stride, width, height, target, target_stride);
-    else upscale_detail::nearest<true>(source, source_stride, width, height, target, target_stride);
+    else upscale_detail::nearest(source, source_stride, width, height, target, target_stride);
   }
   BLIT3D_VARIANT_END
 }

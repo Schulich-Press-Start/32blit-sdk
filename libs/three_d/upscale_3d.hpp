@@ -24,8 +24,8 @@ namespace sdk {
 
   BLIT3D_VARIANT_BEGIN
   /// @brief Enlarge an RGB565 picture to twice its width and height. Scene3D and Reprojection3D call it
-  /// for you; use it after Renderer3D::render() in a game without a scene. Uses NEON where the build
-  /// has it, with the same result. Never allocates, and never reads outside the source.
+  /// for you; use it after Renderer3D::render() in a game without a scene. Edges uses NEON where the
+  /// build has it, with the same result. Never allocates, and never reads outside the source.
   /// @param source First source pixel.
   /// @param source_stride Pixels from one source row to the next, at least `width`.
   /// @param width Source width in pixels.

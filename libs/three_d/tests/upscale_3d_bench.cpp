@@ -66,12 +66,11 @@ int main(int argc, char **argv) {
     return 1;
   }
   if(argc == 1) generate(source);
-  // Scalar and vector checksums of a filter must agree.
+  // The checksums of the two edge kernels must agree.
   constexpr int frames = 300;
   namespace kernels = sdk::upscale_detail;
   std::printf("320x240 to 640x480 RGB565, %d frames, simd=%s\n", frames, kernels::has_simd ? "neon" : "none");
-  measure("nearest", source, target, frames, kernels::nearest<true>);
-  measure("nearest scalar", source, target, frames, kernels::nearest<false>);
+  measure("nearest", source, target, frames, kernels::nearest);
   measure("edges", source, target, frames, kernels::edges<true>);
   measure("edges scalar", source, target, frames, kernels::edges<false>);
 }

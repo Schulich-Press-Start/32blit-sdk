@@ -1,6 +1,6 @@
 #pragma once
-// Private to Blit3D: the 2x enlargement kernels behind upscale3d(). `Simd` false selects the scalar
-// code on every target, so the tests can compare the two.
+// Private to Blit3D: the 2x enlargement kernels behind upscale3d(). `Simd` false selects the
+// scalar edge code on every target, so the tests can compare the two.
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -11,36 +11,19 @@
 #endif
 
 namespace sdk::upscale_detail {
-  /// @brief Whether this build has the NEON kernels.
+  /// @brief Whether this build has the NEON edge kernel.
 #if defined(__ARM_NEON)
   constexpr bool has_simd = true;
 #else
   constexpr bool has_simd = false;
 #endif
 
-#if defined(__ARM_NEON)
-  /// @brief Writes eight pixels as 2x2 blocks.
-  inline void store_doubled(uint16_t *top, uint16_t *bottom, uint16x8_t pixels) noexcept {
-    const uint16x8x2_t pairs = vzipq_u16(pixels, pixels);
-    vst1q_u16(top, pairs.val[0]);
-    vst1q_u16(top + 8, pairs.val[1]);
-    vst1q_u16(bottom, pairs.val[0]);
-    vst1q_u16(bottom + 8, pairs.val[1]);
-  }
-#endif
-
-  /// @brief Every pixel becomes a 2x2 block.
-  template<bool Simd>
-  void nearest(const uint16_t *source, size_t source_stride, int width, int height, uint16_t *target,
-               size_t target_stride) noexcept {
+  /// @brief Every pixel becomes a 2x2 block. Writing the target takes the time here, so NEON gains nothing.
+  inline void nearest(const uint16_t *source, size_t source_stride, int width, int height, uint16_t *target,
+                      size_t target_stride) noexcept {
     for(int y = 0; y < height; ++y, source += source_stride, target += 2 * target_stride) {
       uint16_t *const below = target + target_stride;
-      int x = 0;
-#if defined(__ARM_NEON)
-      if constexpr(Simd)
-        for(; x + 8 <= width; x += 8) store_doubled(target + 2 * x, below + 2 * x, vld1q_u16(source + x));
-#endif
-      for(; x < width; ++x) {
+      for(int x = 0; x < width; ++x) {
         const uint32_t pair = source[x] * 0x10001u;
         std::memcpy(target + 2 * x, &pair, sizeof(pair));
         std::memcpy(below + 2 * x, &pair, sizeof(pair));
@@ -128,6 +111,14 @@ namespace sdk::upscale_detail {
   }
 
 #if defined(__ARM_NEON)
+  /// @brief Writes eight pixels as 2x2 blocks.
+  inline void store_doubled(uint16_t *top, uint16_t *bottom, uint16x8_t pixels) noexcept {
+    const uint16x8x2_t pairs = vzipq_u16(pixels, pixels);
+    vst1q_u16(top, pairs.val[0]);
+    vst1q_u16(top + 8, pairs.val[1]);
+    vst1q_u16(bottom, pairs.val[0]);
+    vst1q_u16(bottom + 8, pairs.val[1]);
+  }
   /// @brief Sixteen pixels of a Row.
   struct Planes { uint8x16_t red, green, blue; };
   /// @brief Loads sixteen pixels from `pixel`, a position in the red plane.

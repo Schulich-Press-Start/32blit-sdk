@@ -1,5 +1,5 @@
-// The 2x enlargement behind upscale3d(): exact doubling, what Edges may and may not change, and the
-// NEON kernels against the scalar ones. Built on its own, it also runs under qemu-arm.
+// The 2x enlargement behind upscale3d(): exact doubling, what Edges may and may not change, and its
+// NEON kernel against the scalar one. Built on its own, it also runs under qemu-arm.
 #include "../upscale_3d.hpp"
 #include "../detail/upscale_kernels.hpp"
 
@@ -131,7 +131,7 @@ namespace {
     }
   }
 
-  // The selected kernels against the scalar ones, over noise and over blocky shapes that have many edges.
+  // The selected edge kernel against the scalar one, over noise and over blocky shapes that have many edges.
   // Without NEON both are the scalar code.
   void simd_matches_scalar() {
     Random random;
@@ -150,8 +150,6 @@ namespace {
         Output scalar(picture);
         sdk::upscale_detail::edges<false>(picture.data(), picture.stride, width, 9, scalar.data(), scalar.stride);
         CHECK(enlarge(picture, sdk::UpscaleFilter3D::Edges).pixels == scalar.pixels);
-        sdk::upscale_detail::nearest<false>(picture.data(), picture.stride, width, 9, scalar.data(), scalar.stride);
-        CHECK(enlarge(picture, sdk::UpscaleFilter3D::Nearest).pixels == scalar.pixels);
       }
   }
 
