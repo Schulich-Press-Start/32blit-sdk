@@ -2520,13 +2520,22 @@ run-to-run variation. Scalar builds keep the previous loop.
 Recovering the exact surface colour by drawing the lit meshes a second time was also considered. It would roughly double their cost, so the pass scales the pixel it finds instead.
 
 - **Order.** The pass runs in the band, after meshes, ground shadows and cutout billboards and before alpha billboards. It reads the lane's depth and writes the lane's pixels, so lanes and bands need no meeting point. In warping modes it is part of the warped picture.
-- **Work.** The cone's volume is enclosed by 17 points. Their outline on the screen gives the pixels of each row, in steps of eight. Groups whose depth is out of the light's reach are skipped. Two reciprocals per pixel replace square roots and angles.
-- **Brightness.** A pixel holds surface colour times scene light. The pass divides by an estimate of that light from the ambient level and the sun, so an intensity of 1 looks alike by day and by night. Dark pixels have few shades left. Each channel is scaled from the middle of its shade and first moved toward grey by up to half a red step, because rounding errors would otherwise light up as colours.
+- **Work.** The cone's volume is enclosed by 17 points. Their outline on the screen gives the pixels of each row, in cells of eight.
+- **Cells.** A cell whose stored depths lie on a straight line shows one flat surface. For such a cell the pass measures the light at its first pixel and at the next cell's, four cells at a time in floating point. It bends the line between them by the cells next to it and works out the eight pixels in 16-bit integers. What is interpolated is the place in the cone, not the brightness, so the soft edge keeps its shape. Two lights share the depth check and the final colour step.
+- **Uneven cells.** Where the depth is not a line, or the light turns too quickly between two cells, every pixel is measured, so no light leaks past an outline. That costs about as much as measuring every pixel always did.
+- **Brightness.** A pixel holds surface colour times scene light. The pass divides by an estimate of that light from the ambient level and the sun, so an intensity of 1 looks alike by day and by night. Dark pixels have few shades left. Each channel may have been rounded down from any value in its shade. The pass scales the one closest to grey, because rounding errors would otherwise light up as colours.
 - **Several lights.** Their light is summed per pixel and added once.
 - **Reuse.** With `set_band_reuse`, a light that changes redraws only the bands it reaches.
-- **Identical results.** The scalar code repeats the NEON steps, including the reciprocal estimate, so both give the same picture. Every row is computed from the screen's centre, so neither bands nor a guard band move the light or its rounding pattern.
+- **Identical results.** The pass is written once over the small set of operations in `detail/spot_lanes.hpp`, which has a NEON and a plain version, including the reciprocal estimate. Both give the same picture. Every row is computed from the screen's centre, so neither bands nor a guard band move the light or its rounding pattern.
 
-Not measured on the device yet. To price it, use a flat wall that fills the screen, and the same frame without the lights:
+The first version measured every pixel in floating point. Added time on a Miyoo Mini Plus at 1 GHz, 320x240, two lanes, four bands, over the same frame without lights:
+
+| Lights | Changed pixels | Wall ms | CPU ms, both lanes |
+|---|---:|---:|---:|
+| 1 / 2 / 4 small | 4,622 / 9,232 / 18,457 | 0.43 / 0.88 / 1.20 | 0.54 / 1.09 / 2.12 |
+| 1 / 2 / 4 large | 41,837 / 47,947 / 53,172 | 2.39 / 4.00 / 7.39 | 3.99 / 7.14 / 13.35 |
+
+One large light cost about 95 cycles per changed pixel, 81 per visited one: it visits 49,384 pixels and changes 85% of them. Skipping pixels could therefore not help much, and the work per pixel had to go down. The version above with cells replaced it and has not been measured on the device yet. To price it, use a flat wall that fills the screen, and the same frame without the lights:
 
 ```sh
 blit_renderer_bench --cubes 64 --occluder 6 --frames 60

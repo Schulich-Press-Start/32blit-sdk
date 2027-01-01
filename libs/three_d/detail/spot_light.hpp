@@ -1,19 +1,12 @@
 #pragma once
 
 #include "../vec3d_math.hpp"
+#include "spot_lanes.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
-
-#if (defined(__ARM_NEON) || defined(__ARM_NEON__)) && !defined(BLIT3D_SCALAR_SPANS)
-#define BLIT3D_SPOT_NEON 1
-#include <arm_neon.h>
-#else
-#define BLIT3D_SPOT_NEON 0
-#endif
 
 // Spot lights as a pass over finished pixels. A pixel's stored depth gives its place in the world, so the
 // pool of light is round on a wall of two triangles, and no rasterizer path has to know about it. The owner
@@ -112,8 +105,6 @@ struct Light {
   float along, along_x, along_y, along_fixed;
   // Turns a squared cosine into 0 at the outer cone and 1 at the inner one.
   float edge_scale, edge_offset;
-  // Stored depths outside this range are out of reach.
-  uint16_t depth_low, depth_high;
   // Brightness factor per channel, named after where the channel sits in the pixel.
   int16_t high, middle, low;
   int16_t first_row, last_row;
@@ -209,13 +200,11 @@ bool prepare(const SpotLight3DValue &value, const View &view, float gain, Lights
   // more points than needed, and never too few.
   Point points[corner_count + (corner_count / 2) * (corner_count / 2 + 1)];
   int count = 0;
-  float nearest = view.near_plane, farthest = 0, closest = shape[0].z;
+  const float nearest = view.near_plane;
   const auto add = [&](float x, float y, float z) {
     points[count++] = {float(Width) * 0.5f + x / z * view.focal_x, float(Height) * 0.5f - y / z * view.focal_y};
   };
   for(const auto &p : shape) {
-    closest = std::min(closest, p.z);
-    farthest = std::max(farthest, p.z);
     if(p.z >= nearest) add(p.x, p.y, p.z);
     else for(const auto &q : shape) {
       if(q.z < nearest) continue;
@@ -224,7 +213,6 @@ bool prepare(const SpotLight3DValue &value, const View &view, float gain, Lights
     }
   }
   if(!count) return false;
-  nearest = std::max(nearest, closest);
 
   Light &light = result.lights[result.count];
   auto *spans = result.spans[result.count];
@@ -232,8 +220,6 @@ bool prepare(const SpotLight3DValue &value, const View &view, float gain, Lights
   if(!outline_spans<Width>(points, count, Height, spans, light)) return false;
 
   const float depth_scale = depth_numerator * view.near_plane, inverse = 1.0f / value.range, inverse2 = inverse * inverse;
-  light.depth_low = uint16_t(std::max(depth_scale / farthest - 1.0f, 1.0f));
-  light.depth_high = uint16_t(std::min(depth_scale / nearest + 2.0f, 32767.0f));
   light.square = depth_scale * depth_scale * inverse2;
   light.square_x = light.square * view.step_x * view.step_x;
   light.square_y = light.square * view.step_y * view.step_y;
@@ -259,10 +245,14 @@ bool prepare(const SpotLight3DValue &value, const View &view, float gain, Lights
   return true;
 }
 
-// Ordered 8x8 rounding pattern in 64ths of a shade, by distance from the screen's centre.
-inline constexpr uint16_t pattern[8][8] = {
-  {0, 32, 8, 40, 2, 34, 10, 42},  {48, 16, 56, 24, 50, 18, 58, 26}, {12, 44, 4, 36, 14, 46, 6, 38},  {60, 28, 52, 20, 62, 30, 54, 22},
-  {3, 35, 11, 43, 1, 33, 9, 41},  {51, 19, 59, 27, 49, 17, 57, 25}, {15, 47, 7, 39, 13, 45, 5, 37},  {63, 31, 55, 23, 61, 29, 53, 21}};
+// Ordered 8x8 rounding pattern by distance from the screen's centre, in eighths of a red or blue shade and in quarters
+// of a green one.
+inline constexpr uint8_t round5_pattern[8][8] = {
+  {0, 4, 1, 5, 0, 4, 1, 5}, {6, 2, 7, 3, 6, 2, 7, 3}, {1, 5, 0, 4, 1, 5, 0, 4}, {7, 3, 6, 2, 7, 3, 6, 2},
+  {0, 4, 1, 5, 0, 4, 1, 5}, {6, 2, 7, 3, 6, 2, 7, 3}, {1, 5, 0, 4, 1, 5, 0, 4}, {7, 3, 6, 2, 7, 3, 6, 2}};
+inline constexpr uint8_t round6_pattern[8][8] = {
+  {0, 2, 0, 2, 0, 2, 0, 2}, {3, 1, 3, 1, 3, 1, 3, 1}, {0, 2, 0, 2, 0, 2, 0, 2}, {3, 1, 3, 1, 3, 1, 3, 1},
+  {0, 2, 0, 2, 0, 2, 0, 2}, {3, 1, 3, 1, 3, 1, 3, 1}, {0, 2, 0, 2, 0, 2, 0, 2}, {3, 1, 3, 1, 3, 1, 3, 1}};
 
 // The values of one light that stay the same along a row.
 struct Row {
@@ -272,217 +262,257 @@ inline Row row_of(const Light &light, float v) noexcept {
   return {light.square + v * v * light.square_y, light.cross + v * light.cross_y, light.along + v * light.along_y};
 }
 
-// What VRECPE returns, from its definition in the Arm architecture manual, for a normal positive number.
-struct ReciprocalDigits {
-  uint32_t of[256] = {};
-  constexpr ReciprocalDigits() {
-    for(uint32_t i = 0; i < 256; ++i) {
-      const uint32_t odd = 2 * (256 + i) + 1;
-      of[i] = ((524288 + odd) / (2 * odd) - 256) << 15;
-    }
+template<class V>
+typename V::F32 reciprocal(typename V::F32 value) noexcept {
+  const auto estimate = V::reciprocal_estimate(value);
+  return V::multiply(estimate, V::subtract(V::all(2.0f), V::multiply(value, estimate)));
+}
+
+// Where a place is in the cone, in two numbers that change evenly from pixel to pixel on a flat surface: `edge`
+// goes from 0 at the outer cone to edge_one at the inner one and on beyond both, and `fade` from 0 at the
+// light's range to 32767 at the lamp.
+inline constexpr float edge_one = 1024.0f;
+inline constexpr int16_t rough_limit = 48;
+template<class V>
+struct Measure {
+  typename V::F32 square, cross, along, square_x, cross_x, along_x, fixed, along_fixed, edge_scale, edge_offset;
+  Measure(const Light &light, const Row &row) noexcept
+    : square(V::all(row.square)), cross(V::all(row.cross)), along(V::all(row.along)), square_x(V::all(light.square_x)), cross_x(V::all(light.cross_x)),
+      along_x(V::all(light.along_x)), fixed(V::all(light.fixed)), along_fixed(V::all(light.along_fixed)),
+      edge_scale(V::all(light.edge_scale * edge_one)), edge_offset(V::all(light.edge_offset * edge_one)) {}
+  // Four places: `s` is one over their stored depth and `u` their distance from the screen's centre in pixels.
+  void operator()(typename V::F32 s, typename V::F32 u, int16_t *edge, int16_t *fade) const noexcept {
+    const auto zero = V::all(0.0f);
+    const auto a = V::add(square, V::multiply(V::multiply(u, u), square_x));
+    const auto b = V::add(cross, V::multiply(u, cross_x));
+    const auto c = V::add(along, V::multiply(u, along_x));
+    const auto distance2 = V::most(V::add(V::multiply(V::subtract(V::multiply(a, s), b), s), fixed), V::all(1e-6f));
+    const auto ahead = V::most(V::subtract(V::multiply(c, s), along_fixed), zero);
+    const auto cosine2 = V::multiply(V::multiply(ahead, ahead), reciprocal<V>(distance2));
+    const auto inside = V::most(V::subtract(V::all(1.0f), distance2), zero);
+    V::store_cut(edge, V::subtract(V::multiply(cosine2, edge_scale), edge_offset));
+    V::store_cut(fade, V::multiply(V::multiply(inside, inside), V::all(32767.0f)));
   }
 };
-inline constexpr ReciprocalDigits reciprocal_digits;
-inline float reciprocal_estimate(float value) noexcept {
-  uint32_t bits;
-  std::memcpy(&bits, &value, 4);
-  bits = (253 - (bits >> 23)) << 23 | reciprocal_digits.of[bits >> 15 & 255];
-  std::memcpy(&value, &bits, 4);
-  return value;
-}
-inline float reciprocal(float value) noexcept {
-  const float estimate = reciprocal_estimate(value), product = value * estimate, rest = 2.0f - product;
-  return estimate * rest;
-}
-inline int16_t level1(uint16_t depth, float u, const Light &light, const Row &row) noexcept {
-  const float s = reciprocal(float(depth));
-  const float square = row.square + u * u * light.square_x, cross = row.cross + u * light.cross_x, along = row.along + u * light.along_x;
-  const float distance2 = std::max((square * s - cross) * s + light.fixed, 1e-6f);
-  const float ahead = std::max(along * s - light.along_fixed, 0.0f);
-  const float cosine2 = ahead * ahead * reciprocal(distance2);
-  const float edge = std::min(std::max(cosine2 * light.edge_scale - light.edge_offset, 0.0f), 1.0f);
-  const float fade = std::max(1.0f - distance2, 0.0f);
-  const float ramp = edge * edge * (3.0f - (edge + edge));
-  return int16_t(ramp * (fade * fade) * 32767.0f);
-}
-// How bright the light is at each pixel of [begin, end), from 0 to 32767. Returns false when it reaches none.
-// The _scalar functions are the reference for the NEON ones and must give the same values.
-inline bool light_levels_scalar(const Light &light, const uint16_t *depth, int begin, int end, int center_x, float v, int16_t *levels) noexcept {
-  const Row row = row_of(light, v);
-  int16_t any = 0;
-  for(int x = begin; x < end; ++x) {
-    const float u = float(x - center_x) + 0.5f;
-    levels[x] = depth[x] >= light.depth_low && depth[x] <= light.depth_high ? level1(depth[x], u, light, row) : int16_t(0);
-    any |= levels[x];
-  }
-  return any != 0;
-}
 
-// One light's part in a row of pixels.
-struct Share {
-  const int16_t *levels;
-  int begin, end;
-  int16_t high, middle, low;
+// Everything one row needs besides its pixels. A cell is `lanes` pixels, and node i is the first pixel of cell i.
+template<int Width>
+struct RowWork {
+  static constexpr int cells = Width / lanes, nodes = (cells + 1 + 7) / 8 * 8;
+  // One more entry on each side, so a cell's neighbours always exist.
+  struct Nodes {
+    int16_t edge[nodes + 8], fade[nodes + 8], bend[nodes + 8];
+    // Not 0 where the nodes do not tell enough about a cell, so each of its pixels is measured.
+    uint8_t exact[nodes + 8];
+  };
+  Nodes light[max_spot_lights3d];
+  Row row[max_spot_lights3d];
+  // The cells with something to do.
+  int first, last;
+  uint16_t depth[nodes];
+  float inverse[nodes];
+  // -1 for a cell whose depth is even enough to work with its nodes alone, 0 for any other; offset by one.
+  int16_t flat[nodes + 16];
+  // Per pixel: 1 where the depth leaves the line between two nodes, 2 for background.
+  uint8_t odd[cells * lanes];
+  // Per cell: the lights that shine on it, one bit each; 255 where its depth is uneven; and 0 where it is all background.
+  uint8_t shining[nodes + 8], uneven[nodes + 8], seen[nodes + 8];
 };
 
-// (2 * a * b) >> 16, as the NEON instruction does it.
-inline int32_t high_product(int32_t a, int32_t b) noexcept { return (a * b) >> 15; }
+inline constexpr uint8_t first_bytes[16] = {255, 255, 255, 255, 255, 255, 255, 255};
+inline constexpr int16_t eighths[lanes] = {0, 4096, 8192, 12288, 16384, 20480, 24576, 28672};
+// 4 * x * (1 - x) for the same eighths: how far a curve bends away from the line at each pixel.
+inline constexpr int16_t bow[lanes] = {0, 14336, 24576, 30720, 32767, 30720, 24576, 14336};
 
-// A channel moves this much of a red or blue step toward grey before it is scaled up. That is as far as rounding can
-// have moved it, and a dark surface would otherwise light up in the colours of that rounding.
-inline constexpr int16_t calm = 512;
-
-// Brightens [begin, end) by the sum of the lights. Each channel is scaled up from the middle of the shade it was
-// rounded down to, so dark surfaces answer too, and the result is rounded with the pattern.
-inline void brighten_scalar(uint16_t *pixels, int begin, int end, const Share *shares, int count, const uint16_t *round) noexcept {
-  for(int x = begin; x < end; ++x) {
-    int32_t high = 0, middle = 0, low = 0, any = 0;
-    for(int i = 0; i < count; ++i) {
-      const Share &share = shares[i];
-      if(x < share.begin || x >= share.end) continue;
-      const int32_t level = share.levels[x];
-      any |= level;
-      high = std::min(high + high_product(level, share.high), 32767);
-      middle = std::min(middle + high_product(level, share.middle), 32767);
-      low = std::min(low + high_product(level, share.low), 32767);
-    }
-    if(!any) continue;
-    const int32_t h = pixels[x] >> 11, m = pixels[x] >> 5 & 63, l = pixels[x] & 31, r = round[x & 7];
-    const int32_t own_h = h << 10 | 512, own_m = m << 9 | 256, own_l = l << 10 | 512;
-    const int32_t grey = (((own_h + own_l) >> 1) + own_m) >> 1;
-    const auto base = [&](int32_t own) { return own - std::min(std::max(own - grey, -int32_t(calm)), int32_t(calm)); };
-    high = std::min(high_product(high, base(own_h)) + (h << 6) + r, 2047);
-    middle = std::min(high_product(middle, base(own_m)) + (m << 5) + (r >> 1), 2047);
-    low = std::min(high_product(low, base(own_l)) + (l << 6) + r, 2047);
-    pixels[x] = uint16_t((high >> 6) << 11 | (middle >> 5) << 5 | low >> 6);
+// Reads the depth of the cells [first, last) and finds the ones whose pixels lie on one flat surface.
+template<class V, int Width>
+void examine(const uint16_t *depth, int first, int last, RowWork<Width> &work) noexcept {
+  constexpr int cells = RowWork<Width>::cells;
+  for(int i = first; i <= last && i < cells; ++i) work.depth[i] = depth[i * lanes];
+  // Past the picture's edge the surface goes on as it did.
+  if(last == cells) work.depth[cells] = uint16_t(std::min(std::max(2 * int(depth[Width - 4]) - int(depth[Width - 8]), 0), 32767));
+  const auto steps = V::load(eighths);
+  const auto one = V::all_bytes(1), two = V::all_bytes(2);
+  for(int i = first; i < last; ++i) {
+    const auto stored = V::load(depth + i * lanes);
+    const auto begin = V::all(reinterpret_cast<const int16_t *>(work.depth + i)), end = V::all(reinterpret_cast<const int16_t *>(work.depth + i + 1));
+    const auto line = V::add(begin, V::multiply_near(V::subtract(end, begin), steps));
+    const auto allowed = V::add(V::template down<7>(begin), V::all(int16_t(1)));
+    V::store(work.odd + i * lanes, V::either(V::both(V::above(V::distance(stored, line), allowed), one), V::both(V::zero(stored), two)));
+  }
+  for(int i = first; i < last; ++i) {
+    uint32_t marks[2];
+    std::memcpy(marks, work.odd + i * lanes, sizeof(marks));
+    const uint32_t any = marks[0] | marks[1];
+    work.flat[i + 1] = any ? 0 : -1;
+    work.uneven[i] = any ? 255 : 0;
+    work.seen[i] = (marks[0] & marks[1] & 0x02020202u) == 0x02020202u ? 0 : 255;
   }
 }
 
-#if BLIT3D_SPOT_NEON
-inline float32x4_t reciprocal(float32x4_t value, float32x4_t two) noexcept {
-  const float32x4_t estimate = vrecpeq_f32(value);
-  return vmulq_f32(estimate, vsubq_f32(two, vmulq_f32(value, estimate)));
-}
-// The values of one light and row, held in registers as far as they fit.
-struct RowValues {
-  float32x4_t square, cross, fixed, along, along_fixed, edge_offset;
-  // square_x with cross_x, and along_x with edge_scale.
-  float32x2_t steps, along_and_edge;
-  RowValues(const Light &light, const Row &row) noexcept
-    : square(vdupq_n_f32(row.square)), cross(vdupq_n_f32(row.cross)), fixed(vdupq_n_f32(light.fixed)), along(vdupq_n_f32(row.along)),
-      along_fixed(vdupq_n_f32(light.along_fixed)), edge_offset(vdupq_n_f32(light.edge_offset)), steps(vld1_f32(&light.square_x)) {
-    const float pair[2] = {light.along_x, light.edge_scale};
-    along_and_edge = vld1_f32(pair);
+// Measures one light at the nodes of the cells [begin, end) and notes the cells it may shine on.
+template<class V, int Width>
+void measure_row(const Light &light, const Row &row, int begin, int end, int first, int last, uint8_t bit, RowWork<Width> &work,
+                 typename RowWork<Width>::Nodes &nodes) noexcept {
+  const Measure<V> measure(light, row);
+  // One node more on each side shows how the light bends across a cell.
+  const int from = std::max(begin - 1, first) & ~3, to = std::min(end + 1, last);
+  const float places[4] = {0, lanes, 2 * lanes, 3 * lanes};
+  auto u = V::add(V::load(places), V::all(float(from * lanes - Width / 2) + 0.5f));
+  for(int i = from; i <= to; i += 4) {
+    measure(V::load(work.inverse + i), u, nodes.edge + i + 1, nodes.fade + i + 1);
+    u = V::add(u, V::all(float(4 * lanes)));
   }
-};
-inline int16x4_t level4(uint16x4_t depth, float32x4_t u, const RowValues &row) noexcept {
-  const float32x4_t zero = vdupq_n_f32(0), one = vdupq_n_f32(1), two = vdupq_n_f32(2);
-  const float32x4_t s = reciprocal(vcvtq_f32_u32(vmovl_u16(depth)), two);
-  const float32x4_t square = vaddq_f32(row.square, vmulq_lane_f32(vmulq_f32(u, u), row.steps, 0));
-  const float32x4_t cross = vaddq_f32(row.cross, vmulq_lane_f32(u, row.steps, 1));
-  const float32x4_t along = vaddq_f32(row.along, vmulq_lane_f32(u, row.along_and_edge, 0));
-  float32x4_t distance2 = vaddq_f32(vmulq_f32(vsubq_f32(vmulq_f32(square, s), cross), s), row.fixed);
-  distance2 = vmaxq_f32(distance2, vdupq_n_f32(1e-6f));
-  const float32x4_t ahead = vmaxq_f32(vsubq_f32(vmulq_f32(along, s), row.along_fixed), zero);
-  const float32x4_t cosine2 = vmulq_f32(vmulq_f32(ahead, ahead), reciprocal(distance2, two));
-  float32x4_t edge = vsubq_f32(vmulq_lane_f32(cosine2, row.along_and_edge, 1), row.edge_offset);
-  edge = vminq_f32(vmaxq_f32(edge, zero), one);
-  const float32x4_t fade = vmaxq_f32(vsubq_f32(one, distance2), zero);
-  const float32x4_t ramp = vmulq_f32(vmulq_f32(edge, edge), vsubq_f32(vdupq_n_f32(3), vaddq_f32(edge, edge)));
-  const float32x4_t level = vmulq_f32(ramp, vmulq_f32(fade, fade));
-  return vqmovn_s32(vcvtq_s32_f32(vmulq_f32(level, vdupq_n_f32(32767.0f))));
-}
-inline bool light_levels_neon(const Light &light, const uint16_t *depth, int begin, int end, int center_x, float v, int16_t *levels) noexcept {
-  const RowValues row(light, row_of(light, v));
-  static constexpr float ramp[4] = {0, 1, 2, 3};
-  float32x4_t left = vaddq_f32(vld1q_f32(ramp), vdupq_n_f32(float(begin - center_x) + 0.5f));
-  const uint16x8_t lowest = vdupq_n_u16(light.depth_low), reach = vdupq_n_u16(uint16_t(light.depth_high - light.depth_low));
-  int16x8_t any = vdupq_n_s16(0);
-  for(int x = begin; x < end; x += lanes) {
-    const uint16x8_t stored = vld1q_u16(depth + x);
-    const uint16x8_t reached = vcleq_u16(vsubq_u16(stored, lowest), reach);
-    int16x8_t level = vdupq_n_s16(0);
-    if(vget_lane_u64(vreinterpret_u64_u8(vmovn_u16(reached)), 0)) {
-      const float32x4_t right = vaddq_f32(left, vdupq_n_f32(4));
-      level = vcombine_s16(level4(vget_low_u16(stored), left, row), level4(vget_high_u16(stored), right, row));
-      level = vandq_s16(level, vreinterpretq_s16_u16(reached));
-      any = vorrq_s16(any, level);
-    }
-    vst1q_s16(levels + x, level);
-    left = vaddq_f32(left, vdupq_n_f32(float(lanes)));
-  }
-  return vget_lane_s64(vreinterpret_s64_s16(vorr_s16(vget_low_s16(any), vget_high_s16(any))), 0) != 0;
-}
-inline int16x8_t calmed(int16x8_t own, int16x8_t grey) noexcept {
-  return vsubq_s16(own, vminq_s16(vmaxq_s16(vsubq_s16(own, grey), vdupq_n_s16(-calm)), vdupq_n_s16(calm)));
-}
-inline void brighten_neon(uint16_t *pixels, int begin, int end, const Share *shares, int count, const uint16_t *round) noexcept {
-  const uint16x8_t round6 = vld1q_u16(round), round5 = vshrq_n_u16(round6, 1);
-  const int16x8_t top = vdupq_n_s16(2047);
-  for(int x = begin; x < end; x += lanes) {
-    int16x8_t high = vdupq_n_s16(0), middle = high, low = high, any = high;
-    for(int i = 0; i < count; ++i) {
-      const Share &share = shares[i];
-      if(x < share.begin || x >= share.end) continue;
-      const int16x8_t level = vld1q_s16(share.levels + x);
-      any = vorrq_s16(any, level);
-      high = vqaddq_s16(high, vqdmulhq_n_s16(level, share.high));
-      middle = vqaddq_s16(middle, vqdmulhq_n_s16(level, share.middle));
-      low = vqaddq_s16(low, vqdmulhq_n_s16(level, share.low));
-    }
-    if(!vget_lane_s64(vreinterpret_s64_s16(vorr_s16(vget_low_s16(any), vget_high_s16(any))), 0)) continue;
-    const uint16x8_t pixel = vld1q_u16(pixels + x);
-    const int16x8_t h = vreinterpretq_s16_u16(vshrq_n_u16(pixel, 11));
-    const int16x8_t m = vreinterpretq_s16_u16(vandq_u16(vshrq_n_u16(pixel, 5), vdupq_n_u16(63)));
-    const int16x8_t l = vreinterpretq_s16_u16(vandq_u16(pixel, vdupq_n_u16(31)));
-    const int16x8_t own_h = vorrq_s16(vshlq_n_s16(h, 10), vdupq_n_s16(512));
-    const int16x8_t own_m = vorrq_s16(vshlq_n_s16(m, 9), vdupq_n_s16(256));
-    const int16x8_t own_l = vorrq_s16(vshlq_n_s16(l, 10), vdupq_n_s16(512));
-    const int16x8_t grey = vhaddq_s16(vhaddq_s16(own_h, own_l), own_m);
-    high = vqdmulhq_s16(high, calmed(own_h, grey));
-    middle = vqdmulhq_s16(middle, calmed(own_m, grey));
-    low = vqdmulhq_s16(low, calmed(own_l, grey));
-    high = vminq_s16(vqaddq_s16(vqaddq_s16(high, vshlq_n_s16(h, 6)), vreinterpretq_s16_u16(round6)), top);
-    middle = vminq_s16(vqaddq_s16(vqaddq_s16(middle, vshlq_n_s16(m, 5)), vreinterpretq_s16_u16(round5)), top);
-    low = vminq_s16(vqaddq_s16(vqaddq_s16(low, vshlq_n_s16(l, 6)), vreinterpretq_s16_u16(round6)), top);
-    // The five or six whole bits of each channel now end at bit 10.
-    uint16x8_t lit = vshlq_n_u16(vreinterpretq_u16_s16(high), 5);
-    lit = vsriq_n_u16(lit, vshlq_n_u16(vreinterpretq_u16_s16(middle), 5), 5);
-    lit = vsriq_n_u16(lit, vshlq_n_u16(vreinterpretq_u16_s16(low), 5), 11);
-    vst1q_u16(pixels + x, lit);
+  const auto zero = V::all(int16_t(0));
+  const auto mark = V::all_bytes(bit);
+  for(int i = begin; i < end; i += 8) {
+    const auto before = V::load(nodes.edge + i), left = V::load(nodes.edge + i + 1);
+    const auto right = V::load(nodes.edge + i + 2), after = V::load(nodes.edge + i + 3);
+    // Half the second difference on either side. A side whose cell leaves the surface borrows the other one's.
+    const auto back_flat = V::load(work.flat + i), ahead_flat = V::load(work.flat + i + 2), every = V::all(int16_t(-1));
+    const auto back = V::both(V::add(V::half_difference(before, left), V::half_difference(right, left)), back_flat);
+    const auto ahead = V::both(V::add(V::half_difference(left, right), V::half_difference(after, right)), ahead_flat);
+    const auto sum = V::half_sum(V::add(back, V::both(ahead, V::subtract(every, back_flat))),
+                                 V::add(ahead, V::both(back, V::subtract(every, ahead_flat))));
+    const auto bend = V::template down<2>(V::subtract(zero, sum));
+    V::store(nodes.bend + i, bend);
+    // Where the two sides disagree the light does not follow a simple curve, as in a pool of a few pixels or close to the
+    // lamp, and every pixel is measured.
+    const auto unlike = V::distance(back, ahead);
+    const auto brightest = V::add(V::add(V::most(left, right), V::most(bend, zero)), unlike);
+    const auto fade = V::most(V::load(nodes.fade + i + 1), V::load(nodes.fade + i + 2));
+    const auto lit = V::both(V::above(brightest, zero), V::above(fade, zero));
+    const auto lonely = V::zero(V::half_sum(back_flat, ahead_flat));
+    const auto uneven = V::load(work.uneven + i);
+    V::store(nodes.exact + i, V::either(uneven, V::either(V::above(unlike, V::all(rough_limit)), lonely)));
+    const auto shining = V::both(V::both(V::either(lit, uneven), V::load(work.seen + i)), V::both(mark, V::load(first_bytes + 8 - std::min(end - i, 8))));
+    V::store(work.shining + i, V::either(V::load(work.shining + i), shining));
   }
 }
+
+// The light's brightness from 0 to 32767 for eight pixels, from their places in the cone.
+template<class V>
+typename V::I16 shape(typename V::I16 edge, typename V::I16 fade) noexcept {
+  const auto e = V::template up<5>(V::least(V::most(edge, V::all(int16_t(0))), V::all(int16_t(edge_one))));
+  const auto ramp = V::template up<2>(V::multiply(V::multiply(e, e), V::subtract(V::all(int16_t(24576)), V::template down<1>(e))));
+  return V::multiply(ramp, fade);
+}
+template<class V, int Width>
+typename V::I16 cell_level(const typename RowWork<Width>::Nodes &nodes, int i) noexcept {
+  const auto steps = V::load(eighths);
+  const auto edge = V::all(nodes.edge + i + 1), fade = V::all(nodes.fade + i + 1);
+  const auto line = V::add(edge, V::multiply(V::subtract(V::all(nodes.edge + i + 2), edge), steps));
+  return shape<V>(V::add(line, V::multiply(V::all(nodes.bend + i), V::load(bow))),
+                  V::add(fade, V::multiply(V::subtract(V::all(nodes.fade + i + 2), fade), steps)));
+}
+// The same where the depth is uneven: every pixel is measured on its own, and background stays dark.
+template<class V>
+#if defined(__GNUC__)
+__attribute__((noinline))
 #endif
+void exact_level(const Light &light, const Row &row, const uint16_t *depth, float u, int16_t *level) noexcept {
+  const Measure<V> measure(light, row);
+  uint16_t stored[lanes];
+  int16_t edge[lanes], fade[lanes];
+  for(int i = 0; i < lanes; ++i) stored[i] = std::max(depth[i], uint16_t(1));
+  constexpr float places[4] = {0, 1, 2, 3};
+  for(int i = 0; i < lanes; i += 4)
+    measure(reciprocal<V>(V::load_depth(stored + i)), V::add(V::load(places), V::all(u + float(i))), edge + i, fade + i);
+  V::store(level, shape<V>(V::load(edge), V::load(fade)));
+  for(int i = 0; i < lanes; ++i) if(!depth[i]) level[i] = 0;
+}
+
+// Brightens eight pixels. Each channel is scaled from inside the range of shades it may have been rounded from,
+// as close to grey as that range allows: a dark surface would otherwise light up in the colours of its rounding.
+// The result is rounded with the pattern; a pixel without light keeps its exact colour.
+template<class V>
+void brighten(uint16_t *pixels, typename V::I16 high, typename V::I16 middle, typename V::I16 low, typename V::U8 round5, typename V::U8 round6) noexcept {
+  const auto bytes = V::load_pixels(pixels);
+  const auto seven = V::all_bytes(7), three = V::all_bytes(3);
+  const auto h = V::both(bytes.high, V::all_bytes(0xf8)), l = V::template up<3>(bytes.low);
+  const auto m = V::both(V::template follow<3>(V::template up<5>(bytes.high), bytes.low), V::all_bytes(0xfc));
+  const auto four = V::all_bytes(4), half = V::all_bytes(2);
+  const auto grey = V::half_sum(V::half_sum(V::either(h, four), V::either(l, four)), V::either(m, half));
+  const auto add = [&](typename V::I16 gain, typename V::U8 own, typename V::U8 spare, typename V::U8 round) {
+    const auto base = V::least(V::most(grey, own), V::either(own, spare));
+    return V::add(V::add(own, V::narrow(V::multiply(gain, V::widen(base)))), round);
+  };
+  const auto lit_h = add(high, h, seven, round5), lit_m = add(middle, m, three, round6), lit_l = add(low, l, seven, round5);
+  V::store_pixels(pixels, V::template follow<3>(V::template up<3>(lit_m), lit_l), V::template follow<5>(lit_h, lit_m));
+}
+
+// Finds the cells of row `y` that lights may reach, and measures the lights at their nodes. `depth` starts at the row.
+template<class V, int Width, int Height>
+void begin_row(const uint16_t *depth, int y, const Lights<Width, Height> &lights, RowWork<Width> &work) noexcept {
+  int first = RowWork<Width>::cells, last = 0;
+  for(int i = 0; i < lights.count; ++i) {
+    const auto span = lights.spans[i][y];
+    if(span.left >= span.right) continue;
+    first = std::min(first, int(span.left));
+    last = std::max(last, int(span.right));
+  }
+  work.first = first;
+  work.last = last;
+  if(first >= last) return;
+  // The nodes are measured four at a time.
+  const int from = first & ~3;
+  for(int i = from; i < first; ++i) work.depth[i] = 1;
+  for(int i = last + 1; i < RowWork<Width>::nodes && i < last + 5; ++i) work.depth[i] = 1;
+  examine<V>(depth, first, last, work);
+  work.flat[first] = work.flat[last + 1] = 0;
+  for(int i = from; i <= last; i += 4) V::store(work.inverse + i, reciprocal<V>(V::most(V::load_depth(work.depth + i), V::all(1.0f))));
+  std::fill(work.shining + first, work.shining + last, uint8_t(0));
+  const float v = float(Height / 2 - y) - 0.5f;
+  for(int i = 0; i < lights.count; ++i) {
+    const auto span = lights.spans[i][y];
+    if(span.left >= span.right) continue;
+    work.row[i] = row_of(lights.lights[i], v);
+    measure_row<V>(lights.lights[i], work.row[i], span.left, span.right, first, last, uint8_t(1 << i), work, work.light[i]);
+  }
+}
+// How bright light `i` is on the pixels of a cell it shines on.
+template<class V, int Width, int Height>
+typename V::I16 level_at(const uint16_t *depth, const Lights<Width, Height> &lights, const RowWork<Width> &work, int i, int cell) noexcept {
+  if(!work.light[i].exact[cell]) return cell_level<V, Width>(work.light[i], cell);
+  int16_t levels[lanes];
+  exact_level<V>(lights.lights[i], work.row[i], depth + cell * lanes, float(cell * lanes - Width / 2) + 0.5f, levels);
+  return V::load(levels);
+}
 
 // Lights the rows [first_row, first_row + rows); `pixels` and `depth` start at the first of them.
+template<class V, int Width, int Height>
+void light_rows(uint16_t *pixels, const uint16_t *depth, int first_row, int rows, const Lights<Width, Height> &lights) noexcept {
+  static_assert(Width / 2 % lanes == 0, "the rounding pattern is placed from the screen's centre");
+  RowWork<Width> work;
+  for(int y = first_row; y < first_row + rows; ++y, pixels += Width, depth += Width) {
+    begin_row<V>(depth, y, lights, work);
+    const auto round5 = V::load(round5_pattern[(y - Height / 2) & 7]), round6 = V::load(round6_pattern[(y - Height / 2) & 7]);
+    for(int cell = work.first; cell < work.last; ++cell) {
+      unsigned shining = work.shining[cell];
+      if(!shining) continue;
+      int i = 0;
+      for(; !(shining & 1); shining >>= 1) ++i;
+      const Light *light = lights.lights + i;
+      auto level = level_at<V>(depth, lights, work, i, cell);
+      auto high = V::multiply(level, V::all(&light->high)), middle = V::multiply(level, V::all(&light->middle));
+      auto low = V::multiply(level, V::all(&light->low));
+      // The light of several lamps is added before it meets the pixels.
+      while(shining >>= 1) {
+        ++i;
+        if(!(shining & 1)) continue;
+        light = lights.lights + i;
+        level = level_at<V>(depth, lights, work, i, cell);
+        high = V::add(high, V::multiply(level, V::all(&light->high)));
+        middle = V::add(middle, V::multiply(level, V::all(&light->middle)));
+        low = V::add(low, V::multiply(level, V::all(&light->low)));
+      }
+      brighten<V>(pixels + cell * lanes, high, middle, low, round5, round6);
+    }
+  }
+}
 template<int Width, int Height>
 void light_band(uint16_t *pixels, const uint16_t *depth, int first_row, int rows, const Lights<Width, Height> &lights) noexcept {
-#if BLIT3D_SPOT_NEON
-  const auto measure = light_levels_neon;
-  const auto apply = brighten_neon;
-#else
-  const auto measure = light_levels_scalar;
-  const auto apply = brighten_scalar;
-#endif
-  int16_t levels[max_spot_lights3d][Width];
-  static_assert(Width / 2 % lanes == 0, "the rounding pattern is placed from the screen's centre");
-  for(int y = first_row; y < first_row + rows; ++y, pixels += Width, depth += Width) {
-    Share shares[max_spot_lights3d];
-    int count = 0, begin = Width, end = 0;
-    const float v = float(Height / 2 - y) - 0.5f;
-    for(int i = 0; i < lights.count; ++i) {
-      const auto span = lights.spans[i][y];
-      if(span.left >= span.right) continue;
-      const int from = span.left * lanes, to = span.right * lanes;
-      const Light &light = lights.lights[i];
-      if(!measure(light, depth, from, to, Width / 2, v, levels[count])) continue;
-      shares[count] = {levels[count], from, to, light.high, light.middle, light.low};
-      begin = std::min(begin, from);
-      end = std::max(end, to);
-      ++count;
-    }
-    if(count) apply(pixels, begin, end, shares, count, pattern[(y - Height / 2) & 7]);
-  }
+  light_rows<Lanes>(pixels, depth, first_row, rows, lights);
 }
 
 }
