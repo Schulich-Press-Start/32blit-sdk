@@ -167,46 +167,8 @@ file(READ "${blit3d_lightmap_raster}" content)
 blit3d_replace_once(content "detail::rasterizeTriangleRows(" "::sdk::raster_detail::rasterize_rows(" "lightmap rows")
 file(WRITE "${blit3d_lightmap_raster}" "${content}")
 
-# Hand corners over in the layout the rasterizer sorts, instead of as 24 stack arguments.
 set(blit3d_mesh_pipeline "${blit3d_patched_include}/Rendering/Pipeline/Pipeline.cpp")
 file(READ "${blit3d_mesh_pipeline}" content)
-blit3d_replace_once(content [=[                    drew = Rasterizer::fillTriangleTextured(
-                        p0.x, p0.y - ctx.bandTopF, p0.z,
-                        p1.x, p1.y - ctx.bandTopF, p1.z,
-                        p2.x, p2.y - ctx.bandTopF, p2.z,
-                        tu0, tv0,
-                        tu1, tv1,
-                        tu2, tv2,
-                        d0, d1, d2,
-                        lr0, lg0, lb0,
-                        lr1, lg1, lb1,
-                        lr2, lg2, lb2,
-                        *ctx.meshTexture,]=] [=[                    const Rasterizer::TexturedCorner corners[3] = {
-                        {p0.x, p0.y - ctx.bandTopF, p0.z, d0, lr0, lg0, lb0, tu0, tv0},
-                        {p1.x, p1.y - ctx.bandTopF, p1.z, d1, lr1, lg1, lb1, tu1, tv1},
-                        {p2.x, p2.y - ctx.bandTopF, p2.z, d2, lr2, lg2, lb2, tu2, tv2}};
-                    drew = Rasterizer::fillTriangleTextured(
-                        corners[0], corners[1], corners[2],
-                        *ctx.meshTexture,]=] "mesh corners")
-blit3d_replace_once(content [=[                                                             return Rasterizer::fillTriangleTextured(
-                                                                 proj[a].x, proj[a].y - ctx.bandTopF, proj[a].z,
-                                                                 proj[b].x, proj[b].y - ctx.bandTopF, proj[b].z,
-                                                                 proj[c].x, proj[c].y - ctx.bandTopF, proj[c].z,
-                                                                 cvp[a].u, cvp[a].v,
-                                                                 cvp[b].u, cvp[b].v,
-                                                                 cvp[c].u, cvp[c].v,
-                                                                 cvp[a].d, cvp[b].d, cvp[c].d,
-                                                                 cvp[a].lr, cvp[a].lg, cvp[a].lb,
-                                                                 cvp[b].lr, cvp[b].lg, cvp[b].lb,
-                                                                 cvp[c].lr, cvp[c].lg, cvp[c].lb,
-                                                                 *ctx.meshTexture,]=] [=[                                                             const auto corner = [&](int i) -> Rasterizer::TexturedCorner
-                                                             {
-                                                                 return {proj[i].x, proj[i].y - ctx.bandTopF, proj[i].z, cvp[i].d,
-                                                                         cvp[i].lr, cvp[i].lg, cvp[i].lb, cvp[i].u, cvp[i].v};
-                                                             };
-                                                             return Rasterizer::fillTriangleTextured(
-                                                                 corner(a), corner(b), corner(c),
-                                                                 *ctx.meshTexture,]=] "clipped corners")
 
 # Reject triangles with integer comparisons, and only test what the chunk's box leaves open.
 blit3d_replace_once(content "            bool testTriangles = false;\n" [=[            bool testTriangles = false;
@@ -354,4 +316,252 @@ blit3d_replace_once(content "                    if (!ctx.testTriangles)\n" [=[ 
                     ctx.crossesSides = rec.minX <= 0 || rec.maxX >= SCREEN_WIDTH - 1;
                     if (!ctx.testTriangles)
 ]=] "chunk tests")
+
+# Light, decode and measure each corner once per chunk and band instead of once per triangle. A
+# corner costs up to two square roots and eight divides, and neighbouring triangles share most of them.
+function(blit3d_replace_region variable begin end replacement label)
+    set(content "${${variable}}")
+    string(FIND "${content}" "${begin}" first)
+    string(FIND "${content}" "${begin}" last REVERSE)
+    if(first EQUAL -1 OR NOT first EQUAL last)
+        message(FATAL_ERROR "Blit3D overlay patch: ${label} must start exactly once")
+    endif()
+    string(SUBSTRING "${content}" 0 ${first} before)
+    string(SUBSTRING "${content}" ${first} -1 rest)
+    string(FIND "${rest}" "${end}" length)
+    if(length EQUAL -1)
+        message(FATAL_ERROR "Blit3D overlay patch: ${label} has no end")
+    endif()
+    string(SUBSTRING "${rest}" ${length} -1 after)
+    set(${variable} "${before}${replacement}${after}" PARENT_SCOPE)
+endfunction()
+blit3d_replace_once(content "        struct FaceDrawCtx\n" [=[        // Prepared corners of the current chunk in the current band, by position index. Chunk indices
+        // are bytes, so the table never grows. A position whose faces disagree about the attribute or
+        // the vertex colour keeps the latest pair: faces that share a pair are usually neighbours.
+        struct CornerCache
+        {
+            Rasterizer::TexturedCorner corners[256];
+            uint32_t keys[256];
+            uint32_t filled[8];
+
+            PIP3D_FORCE_INLINE void clear() noexcept { std::memset(filled, 0, sizeof(filled)); }
+            PIP3D_FORCE_INLINE bool holds(uint32_t position, uint32_t key) const noexcept
+            {
+                return ((filled[position >> 5] >> (position & 31u)) & 1u) != 0 && keys[position] == key;
+            }
+            PIP3D_FORCE_INLINE void mark(uint32_t position, uint32_t key) noexcept
+            {
+                filled[position >> 5] |= 1u << (position & 31u);
+                keys[position] = key;
+            }
+        };
+        static BLIT3D_RENDER_LOCAL CornerCache g_corners;
+
+        struct FaceDrawCtx
+]=] "corner cache")
+blit3d_replace_once(content "            bool inFront = false," "            CornerCache &corners = g_corners;\n            bool inFront = false," "corner cache reference")
+blit3d_replace_once(content "        template <bool VertexColors>\n        PIP3D_HOT PIP3D_FORCE_INLINE static void drawMeshFace(" [=[        // Fills one cache entry. Out of line: Gouraud lighting is large and was expanded twelve times.
+        PIP3D_NOINLINE_HOT static void prepareCorner(
+            const FaceDrawCtx &ctx, const ProbeCache *probes, uint32_t position, uint32_t attribute,
+            const uint8_t *rgb, const Vector3 &v, const Vector3 &p,
+            float baseR, float baseG, float baseB) noexcept
+        {
+            Rasterizer::TexturedCorner &corner = ctx.corners.corners[position];
+            const uint8_t *const attributes = ctx.attrBase + attribute * ctx.attrRecSize;
+            corner.x = p.x;
+            corner.y = p.y - ctx.bandTopF;
+            corner.z = p.z;
+            if (ctx.effectiveTextured)
+            {
+                const Vector3 &camPos = ctx.camPos, &camFwd = ctx.camFwd;
+                // Affine mapping never reads the eye distance.
+                corner.w = ctx.instance->affineTextureMapping()
+                               ? 0.0f
+                               : (v.x - camPos.x) * camFwd.x + (v.y - camPos.y) * camFwd.y + (v.z - camPos.z) * camFwd.z;
+                if (ctx.mesh->hasUV())
+                    ctx.mesh->attrUV(attributes, corner.u, corner.v);
+                else
+                    corner.u = corner.v = 0.0f;
+            }
+            if (ctx.effectiveMode != SHADING_GOURAUD)
+            {
+                corner.r = baseR;
+                corner.g = baseG;
+                corner.b = baseB;
+                return;
+            }
+            if (rgb)
+            {
+                baseR *= kUnitColor.value[rgb[0]];
+                baseG *= kUnitColor.value[rgb[1]];
+                baseB *= kUnitColor.value[rgb[2]];
+            }
+            // SDK meshes always store normals.
+            const Vector3 normal = likely(ctx.worldNormals) ? ctx.worldNormals[ctx.winNormBase + attribute]
+                                                            : ctx.mesh->attrNormal(attributes);
+            if (ctx.useProbes)
+            {
+                ProbeLightSample sample;
+                if (probes)
+                    probes->sample(ctx.winPosBase + position, sample);
+                else
+                    sampleProbe(ctx.instance, v, sample);
+                probeShadeVertex(v, normal, ctx.camPos, ctx.localLights, ctx.localLightCount,
+                                 baseR, baseG, baseB, sample, corner.r, corner.g, corner.b);
+            }
+            else
+                Shading::calculateVertexLightingGouraud(v, normal, ctx.camPos, ctx.localLights, ctx.localLightCount,
+                                                        baseR, baseG, baseB, corner.r, corner.g, corner.b);
+        }
+
+        template <bool VertexColors>
+        PIP3D_HOT PIP3D_FORCE_INLINE static void drawMeshFace(]=] "corner preparation")
+blit3d_replace_once(content "            if (partiallyClipped || (ctx.effectiveTextured && !ctx.instance->affineTextureMapping()) || ctx.lmActive ||\n"
+    "            if (partiallyClipped || ctx.lmActive ||\n" "eye distances")
+blit3d_replace_once(content "                       faceIdx >= ctx.mesh->subMeshFaceEnd(ctx.currentSubMesh))\n                    ++ctx.currentSubMesh;\n" [=[                       faceIdx >= ctx.mesh->subMeshFaceEnd(ctx.currentSubMesh))
+                {
+                    ++ctx.currentSubMesh;
+                    // Cached light includes the previous submesh's colour.
+                    ctx.corners.clear();
+                }
+]=] "submesh colour change")
+blit3d_replace_region(content "            // Optional vertex colours, RGB8 per face corner in source face order."
+    "            if (ctx.effectiveTextured)\n" [=[            // Optional vertex colours, RGB8 per face corner in source face order. Gouraud shading lights
+            // each corner's colour times the material colour and the rasterizer interpolates the result;
+            // every other path uses the corner average once per face. Per-pixel work is unchanged.
+            const uint8_t *cornerRgb = nullptr;
+            if constexpr (VertexColors)
+            {
+                const uint8_t *corner = ctx.instance->cornerColors() + static_cast<size_t>(faceIdx) * 9u;
+                if (ctx.effectiveMode == SHADING_GOURAUD && !ctx.lmActive)
+                    cornerRgb = corner;
+                else
+                {
+                    // Rounded integer average: three equal corners keep exactly their own colour.
+                    faceR *= kUnitColor.value[(corner[0] + corner[3] + corner[6] + 1u) / 3u];
+                    faceG *= kUnitColor.value[(corner[1] + corner[4] + corner[7] + 1u) / 3u];
+                    faceB *= kUnitColor.value[(corner[2] + corner[5] + corner[8] + 1u) / 3u];
+                }
+            }
+
+            // The prepared corner k of this face. Two corners share an entry only when they share a
+            // position, and such a face has no area.
+            const auto preparedCorner = [&](uint32_t k, const Vector3 &v, const Vector3 &p) -> Rasterizer::TexturedCorner &
+            {
+                const uint32_t position = frec[k], attribute = frec[3 + k];
+                const uint8_t *rgb = nullptr;
+                uint32_t key = attribute;
+                if constexpr (VertexColors)
+                    if (cornerRgb)
+                    {
+                        rgb = cornerRgb + k * 3u;
+                        key |= static_cast<uint32_t>(rgb[0]) << 8 | static_cast<uint32_t>(rgb[1]) << 16 |
+                               static_cast<uint32_t>(rgb[2]) << 24;
+                    }
+                if (!ctx.corners.holds(position, key))
+                {
+                    ctx.corners.mark(position, key);
+                    prepareCorner(ctx, probes, position, attribute, rgb, v, p, faceR, faceG, faceB);
+                }
+                return ctx.corners.corners[position];
+            };
+
+]=] "corner colours")
+blit3d_replace_once(content "            if (ctx.effectiveTextured)\n            {\n                float tu0, tv0, tu1, tv1, tu2, tv2;\n"
+    "            if (ctx.effectiveTextured)\n            {\n                if (ctx.lmActive)\n                {\n                float tu0, tv0, tu1, tv1, tu2, tv2;\n" "lightmap coordinates")
+blit3d_replace_once(content "                if (ctx.lmActive)\n                {\n                    float mu0, mv0, mu1, mv1, mu2, mv2;\n"
+    "                    float mu0, mv0, mu1, mv1, mu2, mv2;\n" "lightmap branch")
+blit3d_replace_region(content "                float lr0 = 0.0f, lg0 = 0.0f, lb0 = 0.0f;
+                float lr1 = 0.0f, lg1 = 0.0f, lb1 = 0.0f;
+                float lr2 = 0.0f, lg2 = 0.0f, lb2 = 0.0f;
+
+                if (ctx.effectiveMode == SHADING_UNLIT)"
+    "            if (ctx.lmActive)\n            {\n                float mu0," [=[                const bool faceLit = ctx.effectiveMode != SHADING_UNLIT && ctx.effectiveMode != SHADING_GOURAUD;
+                float litR = faceR, litG = faceG, litB = faceB;
+                if (faceLit)
+                {
+                    float prFaceR = faceR, prFaceG = faceG, prFaceB = faceB;
+                    const Light *prLights = ctx.localLights;
+                    Light prMod[4];
+                    if (ctx.useProbes)
+                    {
+                        Vector3 cen = (v0 + v1 + v2) * (1.0f / 3.0f);
+                        ProbeLightSample ps;
+                        sampleProbe(ctx.instance, cen, ps);
+                        probeScaleLights(prMod, ctx.localLights, ctx.localLightCount, ps);
+                        prLights = prMod;
+                        probeShadeFace(prFaceR, prFaceG, prFaceB, faceR, faceG, faceB, ps);
+                    }
+                    Shading::calculateFaceLighting(
+                        v0, v1, v2, camPos,
+                        prLights, ctx.localLightCount,
+                        prFaceR, prFaceG, prFaceB,
+                        litR, litG, litB);
+                }
+                // One colour for the whole face replaces whatever the last face left in the entry.
+                const bool oneColor = faceLit || (VertexColors && ctx.effectiveMode == SHADING_UNLIT);
+                const auto texturedCorner = [&](uint32_t k, const Vector3 &v, const Vector3 &p) -> const Rasterizer::TexturedCorner &
+                {
+                    Rasterizer::TexturedCorner &corner = preparedCorner(k, v, p);
+                    if (oneColor)
+                    {
+                        corner.r = litR;
+                        corner.g = litG;
+                        corner.b = litB;
+                    }
+                    return corner;
+                };
+
+                bool drew = false;
+                if (!partiallyClipped)
+                {
+                    drew = Rasterizer::fillTriangleTextured(
+                        texturedCorner(0, v0, p0), texturedCorner(1, v1, p1), texturedCorner(2, v2, p2),
+                        *ctx.meshTexture,
+                        ctx.frameBuffer,
+                        ctx.zBuffer,
+                        ctx.fbConfig, ctx.instance->affineTextureMapping(), ctx.instance->pixelArtSampling());
+                }
+                else
+                {
+                    const auto clipCorner = [&](uint32_t k, const Vector3 &v, const Vector3 &p, float d) -> MeshRenderer::ClipVertLM
+                    {
+                        const Rasterizer::TexturedCorner &corner = texturedCorner(k, v, p);
+                        return {v, corner.u, corner.v, d, corner.r, corner.g, corner.b};
+                    };
+                    const MeshRenderer::ClipVertLM cv[3] = {
+                        clipCorner(0, v0, p0, d0), clipCorner(1, v1, p1, d1), clipCorner(2, v2, p2, d2)};
+                    drew = MeshRenderer::clipAndDrawNear(cv, ctx.nearClip, ctx.viewport, ctx.viewProjMatrix, ctx.framebuffer,
+                                                         [&](const Vector3 *proj, const MeshRenderer::ClipVertLM *cvp, int a, int b, int c) -> bool
+                                                         {
+                                                             const auto corner = [&](int i) -> Rasterizer::TexturedCorner
+                                                             {
+                                                                 return {proj[i].x, proj[i].y - ctx.bandTopF, proj[i].z, cvp[i].d,
+                                                                         cvp[i].lr, cvp[i].lg, cvp[i].lb, cvp[i].u, cvp[i].v};
+                                                             };
+                                                             return Rasterizer::fillTriangleTextured(
+                                                                 corner(a), corner(b), corner(c),
+                                                                 *ctx.meshTexture, ctx.frameBuffer, ctx.zBuffer, ctx.fbConfig,
+                                                                 ctx.instance->affineTextureMapping(), ctx.instance->pixelArtSampling());
+                                                         });
+                }
+                if (unlikely(!drew))
+                    ++ctx.statsCulled;
+                return;
+            }
+
+]=] "textured face")
+blit3d_replace_region(content "            case SHADING_GOURAUD:\n            {\n                Vector3 n0, n1, n2;"
+    "                bool drew = false;\n                if (likely(!partiallyClipped))\n                {\n                    drew = MeshRenderer::drawTriangle3D_Smooth_Preprojected(" [=[            case SHADING_GOURAUD:
+            {
+                // Copies: a clipped face may use one entry for two corners with different colours.
+                const Rasterizer::TexturedCorner &c0 = preparedCorner(0, v0, p0);
+                const float lr0 = c0.r, lg0 = c0.g, lb0 = c0.b;
+                const Rasterizer::TexturedCorner &c1 = preparedCorner(1, v1, p1);
+                const float lr1 = c1.r, lg1 = c1.g, lb1 = c1.b;
+                const Rasterizer::TexturedCorner &c2 = preparedCorner(2, v2, p2);
+                const float lr2 = c2.r, lg2 = c2.g, lb2 = c2.b;
+
+]=] "smooth face")
+blit3d_replace_once(content "                currentSubMesh = 0;\n" "                currentSubMesh = 0;\n                ctx.corners.clear();\n" "chunk start")
 file(WRITE "${blit3d_mesh_pipeline}" "${content}")
