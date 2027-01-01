@@ -41,6 +41,11 @@ namespace sdk {
     static constexpr Decal3D decal3d{};
     static constexpr UvScroll3D uvscroll3d{};
     static constexpr PostFx3D post_fx3d{};
+    static constexpr Sky3D sky3d{};
+    static constexpr Fog3D fog3d{};
+    static constexpr Weather3D weather3d{};
+    static constexpr LightBeam3D light_beam3d{};
+    static constexpr Water3D water3d{};
     static constexpr AudioEmitter3D audio_emitter3d{};
     static constexpr AudioZone3D audio_zone3d{};
     static constexpr Animator3D animator3d{};
@@ -78,6 +83,11 @@ namespace sdk {
     if(&info == component_info<Decal3D>()) return &decal3d;
     if(&info == component_info<UvScroll3D>()) return &uvscroll3d;
     if(&info == component_info<PostFx3D>()) return &post_fx3d;
+    if(&info == component_info<Sky3D>()) return &sky3d;
+    if(&info == component_info<Fog3D>()) return &fog3d;
+    if(&info == component_info<Weather3D>()) return &weather3d;
+    if(&info == component_info<LightBeam3D>()) return &light_beam3d;
+    if(&info == component_info<Water3D>()) return &water3d;
     if(&info == component_info<AudioEmitter3D>()) return &audio_emitter3d;
     if(&info == component_info<AudioZone3D>()) return &audio_zone3d;
     if(&info == component_info<Animator3D>()) return &animator3d;

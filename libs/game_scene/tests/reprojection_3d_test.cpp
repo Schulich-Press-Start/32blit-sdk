@@ -4,6 +4,8 @@
 #include "reprojection_3d_environment.hpp"
 #include "reproject_3d.hpp"
 #include "../../three_d/vec3d_math.hpp"
+#include "../../three_d/detail/fog.hpp"
+#include "../../three_d/detail/sky.hpp"
 #include "project_assets.hpp"
 #include "three_d_components.hpp"
 #include "physics_3d_components.hpp"
@@ -248,6 +250,26 @@ TEST(ReprojectionFill, DiagonalCameraMovesRespectMapBoundsAndPreserveCoveredFore
   }
 }
 
+TEST(ReprojectionFill, HolesPastTheGroundTakeTheSkyOfTheirRow) {
+  constexpr int w = 8, h = 8;
+  sdk::Camera3DValue camera;
+  const reproject::View view = reproject::make_view(camera, w, h);
+  std::vector<sdk::effects::SkyRow> rows(h);
+  for(int y = 0; y < h; ++y)
+    for(int x = 0; x < 8; ++x) rows[size_t(y)].pixels[x] = uint16_t(0x100 * (y + 1) + x);
+  const reproject::Ground ground{0, -1, 1, -1, 1, sky, rows.data()};
+  for(const bool vertical : {false, true}) {
+    std::vector<uint16_t> color(w * h, light), key(w * h, 1);
+    for(const int k : {0, 1, w, w + 1}) key[size_t(k)] = 0;
+    reproject::Target target{color.data(), key.data(), w, h};
+    reproject::fill_holes(target, vertical, {&view, &ground});
+    EXPECT_EQ(color[0], 0x100);
+    EXPECT_EQ(color[1], 0x101);
+    EXPECT_EQ(color[w], 0x200);
+    EXPECT_EQ(color[w + 1], 0x201);
+  }
+}
+
 // ---------------------------------------------------------------- maths
 
 TEST(ReprojectionMaths, AnUnmovedGuardBandFrameMapsToTheCentredCrop) {
@@ -362,6 +384,19 @@ TEST(ReprojectionMaths, OverlayDrawsInFrontOfFartherPixelsOnly) {
   std::fill(key.begin(), key.end(), uint16_t(32767));
   reproject::draw_overlay(overlay, camera, view, target);
   EXPECT_EQ(color[centre], 0);
+  // Fog that starts behind the card leaves it alone; past its end only the fog's colour is left.
+  const auto fogged = [&](float start, float end) {
+    sdk::Fog3DValue value;
+    value.start = start;
+    value.end = end;
+    value.color = {255, 0, 0};
+    const auto fog = sdk::effects::make_fog(value, camera.near_plane, sdk::effects::RedBits::Low);
+    std::fill(key.begin(), key.end(), uint16_t(0));
+    reproject::draw_overlay(overlay, camera, view, target, &fog);
+    return color[centre];
+  };
+  EXPECT_EQ(fogged(6, 9), texels[3]);
+  EXPECT_EQ(fogged(1, 4), 31);
 }
 
 // ---------------------------------------------------------------- decisions
@@ -526,6 +561,11 @@ namespace {
     sdk::ComponentPool<sdk::Sprite3D> sprites{world, 16};
     sdk::ComponentPool<sdk::Ui3D> panels{world, 16};
     sdk::ComponentPool<sdk::PostFx3D> post_effects{world, 16};
+    sdk::ComponentPool<sdk::Sky3D> skies{world, 16};
+    sdk::ComponentPool<sdk::Fog3D> fogs{world, 16};
+    sdk::ComponentPool<sdk::Weather3D> weathers{world, 16};
+    sdk::ComponentPool<sdk::Water3D> waters{world, 16};
+    sdk::ComponentPool<sdk::LightBeam3D> light_beams{world, 16};
     sdk::ComponentPool<sdk::RigidBody3D> rigid_bodies{world, 16};
     sdk::ComponentPool<sdk::Collider3D> colliders{world, 16};
     sdk::ComponentPool<sdk::Velocity3D> velocities{world, 16};
@@ -678,6 +718,36 @@ TEST(Reprojection3DScene, AlwaysWarpsCloseToANativeRenderOfTheMovedCamera) {
   const size_t stale = differing_colours(still, truth), wrong = differing_colours(moved, truth);
   EXPECT_GT(stale, truth.pixels.size() / 50);
   EXPECT_LT(wrong * 5, stale);
+}
+
+TEST(Reprojection3DScene, LookingUpFillsTheEdgeWithTheSkysGradient) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  Runtime runtime;
+  runtime.project.put("sky.scene", "scene 1 Sky\nentity card\n Transform3D z=1\n"
+    " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json lighting=0\n"
+    "entity camera\n Transform3D z=5\n Camera3D far_plane=20\n Sky3D time=12 clouds=0\n");
+  ASSERT_TRUE(runtime.load("sky.scene"));
+  auto settings = traced(sdk::ReprojectionMode3D::Always);
+  settings.max_fill_span_px = 0;
+  settings.max_missing_fraction = 0;
+  sdk::Reprojection3D reprojection(runtime.scene, settings);
+  reprojection.set_ground({-50, -1, 1, -1, 1});
+  Screen warped, truth;
+  sdk::Error3D error = sdk::Error3D::None;
+  ASSERT_TRUE(reprojection.render(warped.surface, camera_at(0), {}, error)) << sdk::error_text(error);
+  auto up = camera_at(0);
+  up.target.y = 1.5f;
+  ASSERT_TRUE(reprojection.render(warped.surface, up, {}, error)) << sdk::error_text(error);
+  reprojection.stop();
+  ASSERT_EQ(reprojection.trace()[1].kind, sdk::ReprojectionFrameKind3D::Warp);
+  ASSERT_TRUE(runtime.scene.render(truth.surface, error, &up));
+  const size_t width = size_t(truth.surface.bounds.w);
+  size_t wrong = 0;
+  for(size_t i = 0; i < width * 4; ++i) {
+    const int p = warped.pixels[i], q = truth.pixels[i];
+    wrong += std::abs((p & 31) - (q & 31)) > 1 || std::abs(((p >> 5) & 63) - ((q >> 5) & 63)) > 1 || std::abs((p >> 11) - (q >> 11)) > 1;
+  }
+  EXPECT_EQ(wrong, 0u);
 }
 
 TEST(Reprojection3DScene, ASceneChangeRendersFreshUnlessBridgedAcrossASeam) {

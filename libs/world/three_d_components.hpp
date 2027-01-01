@@ -4,6 +4,7 @@
 #include "component_choices_3d.hpp"
 // CPU value types only; no renderer or HAL linkage.
 #include "../three_d/three_d.hpp"
+#include "../three_d/environment_3d.hpp"
 
 namespace sdk {
   /// @brief 3D pose: position in world units (metres), rotation as a quaternion stored x, y, z, w
@@ -401,6 +402,111 @@ namespace sdk {
     float occlusion_damp = .45f;
   };
 
+  /// @brief A sky with sun, moon, stars and clouds whose look follows the time of day. One per scene, on
+  /// the camera or on an entity without a parent. It needs no Transform3D.
+  struct Sky3D {
+    /// @brief Draw the sky; false shows the background colour and leaves the light alone.
+    bool enabled = true;
+    /// @brief Time of day in hours, 0 to 24. While day_seconds is above 0 the scene advances it.
+    float time = 10;
+    /// @brief Seconds a whole day takes; 0 stops the clock.
+    float day_seconds = 0;
+    /// @brief Direction the sun sets in, in degrees about y: 0 is -z, positive turns left.
+    float sunset_yaw = 0;
+    /// @brief Cloud cover from 0 to 1; 0 costs nothing. Above about half the sky turns grey.
+    float clouds = .35f;
+    /// @brief Cloud speed multiplier; 0 holds them still, and a negative speed reverses them.
+    float cloud_speed = 1;
+    /// @brief Let the time of day set the directional light's direction and colour. Its intensity, ambient
+    /// level and shadow opacity are then multiplied by what suits the time.
+    bool drive_light = true;
+    /// @brief Strength of the glare from looking at the sun, 0 to 1.
+    float lens_flare = 0;
+  };
+
+  /// @brief Fog that thickens with the distance from the camera. One per scene, on the camera or on an
+  /// entity without a parent. It needs no Transform3D.
+  struct Fog3D {
+    /// @brief Draw the fog.
+    bool enabled = true;
+    /// @brief Distance in metres where fog begins.
+    float start = 10;
+    /// @brief Distance in metres where fog hides everything; more than start.
+    float end = 40;
+    /// @brief Red part of the fog colour, 0 to 255.
+    uint32_t r = 150;
+    /// @brief Green part of the fog colour, 0 to 255.
+    uint32_t g = 165;
+    /// @brief Blue part of the fog colour, 0 to 255.
+    uint32_t b = 180;
+    /// @brief Use the sky's horizon colour instead, when the scene has an enabled Sky3D.
+    bool use_sky_color = true;
+    /// @brief Do not draw meshes that lie completely past end. Tall ones then vanish against a sky.
+    bool skip_hidden = false;
+  };
+
+  /// @brief Rain or snow around the camera. One per scene, on the camera or on an entity without a
+  /// parent. It stops while the camera is inside a Zone3D that is not always_visible.
+  struct Weather3D {
+    /// @brief Let it rain or snow.
+    bool enabled = true;
+    /// @brief Rain or snow.
+    WeatherKind3D kind = WeatherKind3D::Rain;
+    /// @brief How many drops fall, 0 to 1.
+    float amount = .5f;
+    /// @brief Wind along world x in metres per second.
+    float wind_x = 0;
+    /// @brief Wind along world z in metres per second.
+    float wind_z = 0;
+  };
+
+  /// @brief A soft shaft of light along the entity's -y axis. It lights nothing; add a Light3D for that.
+  struct LightBeam3D {
+    /// @brief Draw the beam.
+    bool visible = true;
+    /// @brief Length in metres.
+    float length = 3;
+    /// @brief Width at the lamp in metres.
+    float start_width = .3f;
+    /// @brief Width at the far end in metres.
+    float end_width = 1;
+    /// @brief Red part of the beam's colour, 0 to 255.
+    uint32_t r = 255;
+    /// @brief Green part of the beam's colour, 0 to 255.
+    uint32_t g = 244;
+    /// @brief Blue part of the beam's colour, 0 to 255.
+    uint32_t b = 214;
+    /// @brief Brightness, 0 to 1.
+    float strength = .5f;
+  };
+
+  /// @brief A level sheet of water that mirrors the sky and sun, centred on the entity. A scene may have
+  /// max_water3d of them. Only the turn about y is used; any tilt is ignored.
+  struct Water3D {
+    /// @brief Draw the water.
+    bool visible = true;
+    /// @brief An ellipse instead of a rectangle.
+    bool round = false;
+    /// @brief Size along the entity's x axis in metres.
+    float size_x = 4;
+    /// @brief Size along the entity's z axis in metres.
+    float size_z = 4;
+    /// @brief Red part of the water's colour, 0 to 255.
+    uint32_t r = 54;
+    /// @brief Green part of the water's colour, 0 to 255.
+    uint32_t g = 130;
+    /// @brief Blue part of the water's colour, 0 to 255.
+    uint32_t b = 163;
+    /// @brief How much shows through the water, 0 to 1.
+    float clarity = .3f;
+    /// @brief How much the water mirrors the sky, 0 to 1.
+    float reflection = .6f;
+    /// @brief How rough the surface is, 0 to 1.
+    float ripples = .5f;
+    /// @brief Ripple speed multiplier; 0 holds them still.
+    float speed = 1;
+  };
+
   /// @brief Grade the rendered 3D image before the game's screen UI is drawn.
   struct PostFx3D {
     /// @brief Apply post effects; false leaves every pixel unchanged.
@@ -576,6 +682,26 @@ namespace sdk {
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.
   const char *validate_post_fx3d(const PostFx3D &value) noexcept;
+  /// @brief Check a Sky3D for values that cannot be drawn.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_sky3d(const Sky3D &value) noexcept;
+  /// @brief Check a Fog3D for values that cannot be drawn.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_fog3d(const Fog3D &value) noexcept;
+  /// @brief Check a Weather3D for values that cannot be drawn.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_weather3d(const Weather3D &value) noexcept;
+  /// @brief Check a LightBeam3D for values that cannot be drawn.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_light_beam3d(const LightBeam3D &value) noexcept;
+  /// @brief Check a Water3D for values that cannot be drawn.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_water3d(const Water3D &value) noexcept;
   /// @brief Validate an emitter's project path, range and gain.
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.

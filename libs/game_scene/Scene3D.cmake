@@ -31,6 +31,7 @@ endfunction()
 function(blit_scene_3d_library target blit3d)
     add_library(${target} STATIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/scene_3d.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/post_fx_3d.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/day_cycle_3d.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/spatial_audio_3d.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/reprojection_3d.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/reprojection_3d_environment.cpp"

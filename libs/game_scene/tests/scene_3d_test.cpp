@@ -105,6 +105,11 @@ namespace {
     sdk::ComponentPool<sdk::Decal3D> decals{world, 16};
     sdk::ComponentPool<sdk::UvScroll3D> uv_scrolls{world, 16};
     sdk::ComponentPool<sdk::PostFx3D> post_effects{world, 16};
+    sdk::ComponentPool<sdk::Sky3D> skies{world, 16};
+    sdk::ComponentPool<sdk::Fog3D> fogs{world, 16};
+    sdk::ComponentPool<sdk::Weather3D> weathers{world, 16};
+    sdk::ComponentPool<sdk::Water3D> waters{world, 16};
+    sdk::ComponentPool<sdk::LightBeam3D> light_beams{world, 16};
     sdk::Scene3D scene;
     sdk::SceneRuntime scenes;
     std::vector<std::shared_ptr<const std::string>> sources;
@@ -3619,6 +3624,39 @@ namespace {
     CHECK(frame.capture(runtime.scene)==rest);
   }
 
+  void the_day_runs_on_the_simulation_clock_and_follows_live_edits() {
+    Runtime runtime;
+    runtime.project.put("day.scene", "scene 1 Day\nentity sky\n Sky3D time=23.99 day_seconds=86400 clouds=0\n" + camera_light);
+    CHECK(runtime.scenes.load("day.scene", runtime.error));
+    auto *sky = runtime.world.get<sdk::Sky3D>(runtime.world.find("sky"));
+    CHECK(sky);
+    // A real-time day: one step is less than a float can add to 23.99 hours without drifting.
+    runtime.step(1000);
+    CHECK(std::fabs(sky->time - (23.99f + 10 / 3600.0f)) < .0001f);
+    runtime.step(3000);
+    CHECK(sky->time >= 0 && sky->time < .01f);
+    sky->day_seconds = 0;
+    sky->time = 12;
+    runtime.step(10);
+    CHECK(sky->time == 12);
+    Frame frame;
+    const auto noon = frame.capture(runtime.scene);
+    sky->time = 0;
+    const auto night = frame.capture(runtime.scene);
+    CHECK(night != noon);
+    sky->time = 12;
+    CHECK(frame.capture(runtime.scene) == noon);
+    sky->time = 25;
+    sdk::Error3D error;
+    CHECK(!runtime.scene.render(frame.surface, error));
+    CHECK(error == sdk::Error3D::InvalidRenderOptions);
+    for(const char *extra : {"entity two\n Sky3D\n", "entity child\n Transform3D\n Parent3D parent=sky\n Fog3D\n", "entity pond\n Water3D\n",
+                             "entity haze\n Fog3D start=5 end=5\n"}) {
+      runtime.project.put("bad.scene", "scene 1 Bad\nentity sky\n Transform3D\n Sky3D\n" + std::string(extra) + camera_light);
+      CHECK(!runtime.scenes.load("bad.scene", runtime.error));
+    }
+  }
+
   void decal3d_paints_a_placed_quad_with_the_image_alpha_as_coverage() {
     Runtime runtime;
     runtime.project.put("assets/split.png", split_alpha_png(4));
@@ -3887,4 +3925,5 @@ int main() {
   decal3d_swaps_live_values_without_a_reload_and_reports_structure_change();
   uv_scroll_wraps_on_the_simulation_clock_without_touching_shared_art();
   scene_post_effects_grade_the_frame_and_spread_highlights_without_allocating();
+  the_day_runs_on_the_simulation_clock_and_follows_live_edits();
 }

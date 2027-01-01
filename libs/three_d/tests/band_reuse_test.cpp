@@ -1,6 +1,7 @@
 // Renderer3D::set_band_reuse() must never change a pixel. Every test compares a renderer that reuses
 // bands with one that draws everything, because a missed input shows up only as a stale band.
 #include "three_d.hpp"
+#include "environment_3d.hpp"
 #include "../../tests/support/allocation_guard.hpp"
 #include "../../tests/support/check.hpp"
 #include "affine_3d.hpp"
@@ -61,6 +62,7 @@ struct World {
     sdk::Camera3DValue camera{};
     sdk::DirectionalShadow3DValue shadows{};
     sdk::MeshRenderOptions3D options{};
+    sdk::Environment3DValue around{};
     sdk::Billboard3DValue cutout{}, glass{};
     sdk::Transform3DValue cutout_pose{}, glass_pose{};
     sdk::Mesh3D ground, wall, painted_mesh, soft, scrolling;
@@ -151,6 +153,7 @@ struct World {
     }
     void set_options() { OK(renderer->set_render_options(painted, options, error)); }
     void set_camera() { OK(renderer->set_camera(camera, error)); }
+    void set_around() { OK(renderer->prepare_environment(error)); OK(renderer->set_environment(around, error)); }
     void set_shadows() { OK(renderer->set_directional_shadows(shadows, error)); }
     void remove(sdk::Instance3D instance) {
         OK(renderer->destroy(instance, error));
@@ -303,6 +306,16 @@ const Step steps[] = {
         CHECK(second && second.value.slot == first.value.slot);
         w.mover = w.place(second, w.temporary, {-2.7f,2.2f,0}, .3f);
     }},
+    {"sky", [](World& w) { w.around.sky.enabled = true; w.around.sky.clouds = .6f; w.set_around(); }},
+    {"clouds moved", [](World& w) { w.around.sky.cloud_phase = .1f; w.set_around(); }},
+    {"fog", [](World& w) { w.around.fog.enabled = true; w.around.fog.start = 3; w.around.fog.end = 12; w.set_around(); }},
+    {"fog colour", [](World& w) { w.around.fog.color = {200,90,90}; w.set_around(); }},
+    {"rain", [](World& w) { w.around.weather.enabled = true; w.around.weather.amount = 1; w.set_around(); }},
+    {"rain fell", [](World& w) { w.around.weather.time = .05; w.set_around(); }},
+    {"snow", [](World& w) { w.around.weather.kind = sdk::WeatherKind3D::Snow; w.set_around(); }},
+    {"water", [](World& w) { w.around.water[0].position = {0,-1.5f,0}; w.around.water_count = 1; w.set_around(); }},
+    {"ripples moved", [](World& w) { w.around.water[0].phase = .3f; w.set_around(); }},
+    {"surroundings off", [](World& w) { w.around = {}; w.set_around(); }},
     {"everything removed", [](World& w) { w.instances.clear(); w.billboards.clear(); }},
 };
 constexpr size_t step_count = sizeof(steps) / sizeof(steps[0]);
@@ -347,6 +360,23 @@ void every_change_matches_a_fresh_renderer() {
         CHECK(reused[i * renders_per_step + renders_per_step - 1] == bands);
         previous = expected;
     }
+}
+
+void default_surroundings_draw_nothing() {
+    World plain(false);
+    const auto expected = plain.render();
+    plain.set_around();
+    CHECK(plain.render() == expected);
+    plain.around.fog.enabled = true;
+    plain.around.fog.start = 1;
+    plain.set_around();
+    CHECK(!(plain.render() == expected));
+    plain.around.fog.end = .5f;
+    CHECK(!plain.renderer->set_environment(plain.around, plain.error));
+    CHECK(plain.error == sdk::Error3D::InvalidEnvironment);
+    plain.around = {};
+    plain.set_around();
+    CHECK(plain.render() == expected);
 }
 
 struct Random {
@@ -499,6 +529,7 @@ int main() {
     depth_capture_enabled_later_is_complete();
     reused_bands_reach_another_surface_with_padded_rows();
     every_change_matches_a_fresh_renderer();
+    default_surroundings_draw_nothing();
     random_changes_match_full_redraws();
     std::puts("Blit3D band reuse: unchanged bands are copied and no change leaves a stale pixel");
     return EXIT_SUCCESS;

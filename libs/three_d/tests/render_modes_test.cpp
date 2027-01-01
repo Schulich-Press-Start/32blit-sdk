@@ -1,4 +1,5 @@
 #include "three_d.hpp"
+#include "environment_3d.hpp"
 #include "graphics/surface.hpp"
 
 #include <algorithm>
@@ -692,6 +693,39 @@ void ambient_level_scales_lit_faces() {
 }
 
 }
+// Fog is a pass over finished pixels, so a mesh it does not reach must keep the exact pixels it had.
+void fog_leaves_near_meshes_alone_and_can_skip_hidden_ones() {
+    auto renderer = session();
+    const auto geometry = mesh(*renderer);
+    const sdk::Instance3D items[] = {instance(*renderer, geometry, texture(*renderer)), instance(*renderer, geometry)};
+    sdk::Error3D error;
+    sdk::Transform3DValue pose;
+    pose.position = {0,0,20};
+    pose.scale = {8,8,8};
+    OK(renderer->set_transform(items[1], pose, error));
+    OK(renderer->prepare_environment(error));
+    OK(renderer->set_depth_capture(true, error));
+    Frame frame;
+    const auto clear = frame.capture(*renderer, items[0]);
+    sdk::Environment3DValue around;
+    around.fog.enabled = true;
+    around.fog.start = 7;
+    around.fog.end = 8;
+    around.fog.color = {0,0,0};
+    OK(renderer->set_environment(around, error));
+    CHECK(frame.capture(*renderer, items[0]) == clear);
+    around.fog.color = {120,130,140};
+    OK(renderer->set_environment(around, error));
+    const auto foggy = frame.capture(*renderer, items, 2);
+    CHECK(foggy != clear);
+    const auto drawn = [&] { return std::count_if(renderer->depth_capture(), renderer->depth_capture() + foggy.size(), [](uint16_t depth) { return depth != 0; }); };
+    const auto all = drawn();
+    around.fog.skip_hidden = true;
+    OK(renderer->set_environment(around, error));
+    CHECK(frame.capture(*renderer, items, 2) == foggy);
+    CHECK(drawn() > 0 && drawn() < all);
+}
+
 int main() {
     lighting_and_transactional_options();
     independent_shared_mesh_and_culling();
@@ -702,5 +736,6 @@ int main() {
     vertex_colors_blend_on_smooth_and_average_on_flat();
     vertex_color_toggle_draws_white_per_instance();
     ambient_level_scales_lit_faces();
+    fog_leaves_near_meshes_alone_and_can_skip_hidden_ones();
     std::puts("Blit3D render modes: passed");
 }

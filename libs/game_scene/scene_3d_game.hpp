@@ -65,6 +65,11 @@ namespace sdk {
     ComponentPool<Decal3D> decals_;
     ComponentPool<UvScroll3D> uv_scrolls_;
     ComponentPool<PostFx3D> post_effects_;
+    ComponentPool<Sky3D> skies_;
+    ComponentPool<Fog3D> fogs_;
+    ComponentPool<Weather3D> weathers_;
+    ComponentPool<LightBeam3D> light_beams_;
+    ComponentPool<Water3D> waters_;
     ComponentPool<AudioEmitter3D> audio_emitters_;
     ComponentPool<AudioZone3D> audio_zones_;
     ComponentPool<Zone3D> zones_;

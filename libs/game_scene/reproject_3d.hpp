@@ -10,6 +10,7 @@
 #include <cstdint>
 
 namespace sdk {
+  namespace effects { struct Fog; struct SkyRow; }
   BLIT3D_VARIANT_BEGIN
   namespace reproject_detail {
     /// Renderer3D::depth_capture() stores depth_numerator * near_plane / view_depth; 0 is background.
@@ -75,9 +76,9 @@ namespace sdk {
     /// ox, oy: offset of the target inside the source when the camera has not moved (guard band).
     bool vertical_motion(const Source &source, const Map &map, int ox, int oy);
 
-    /// The flat ground's mapped area in world units (`y` is its height) and the colour the
-    /// renderer shows past it.
-    struct Ground { float y, min_x, max_x, min_z, max_z; uint16_t background; };
+    /// The flat ground's mapped area in world units (`y` is its height) and what the renderer shows
+    /// past it: one colour, or with a sky one entry of `sky` per target row.
+    struct Ground { float y, min_x, max_x, min_z, max_z; uint16_t background; const effects::SkyRow *sky = nullptr; };
     /// Finds a background pixel (depth 0) on the border of `source`, trying index `hint` first and
     /// updating it, and stores its colour. False when the frame shows no background.
     bool find_background(const Source &source, size_t &hint, uint16_t &colour);
@@ -106,9 +107,9 @@ namespace sdk {
                             float max_missing_fraction) noexcept;
 
     /// Draws one dynamic billboard at its current pose: nearest texels, alpha cutout, one depth
-    /// tested against target.key. Unlit and untinted.
+    /// tested against target.key. Unlit and untinted. `fog` covers it as the renderer's fog would.
     void draw_overlay(const ScenePacket3D::Overlay &overlay, const Camera3DValue &camera, const View &view,
-                      Target &target);
+                      Target &target, const effects::Fog *fog = nullptr);
 
     /// Rolling 75th percentile of the last 16 native render times, the adaptive mode's input.
     class RenderTimes {
