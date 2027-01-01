@@ -92,8 +92,8 @@ namespace sdk {
     bool refresh_required = false;
   };
 
-  /// @brief Which billboard of an object billboard_corners describes.
-  enum class SceneBillboardKind3D : uint8_t { Sprite, Ui, Decal };
+  /// @brief Which flat surface of an object billboard_corners describes.
+  enum class SceneBillboardKind3D : uint8_t { Sprite, Ui, Decal, Beam, Water };
   /// @brief The nearest object under a screen point, from Scene3D::pick.
   struct ScenePick3D {
     /// @brief The entity hit (invalid in authoring views).
@@ -552,12 +552,13 @@ namespace sdk {
     /// @return true on a hit.
     bool pick(const Camera3DValue &camera, float x, float y, uint16_t width, uint16_t height, ScenePick3D &hit,
               Error3D &error) const noexcept;
-    /// @brief The four world-space corners of an object's sprite or UI billboard, as drawn for `camera`.
+    /// @brief The four world-space corners of an object's sprite, UI panel, decal, light beam or water, as
+    /// drawn for `camera`. Round water gives the rectangle around it.
     /// @param document_index Object index in the document.
-    /// @param kind Which billboard.
+    /// @param kind Which surface.
     /// @param camera The camera it faces.
     /// @param output Receives four corners.
-    /// @return false when the object has no such billboard.
+    /// @return false when the object has no such surface.
     bool billboard_corners(uint32_t document_index, SceneBillboardKind3D kind, const Camera3DValue &camera,
                            Vec3D *output) const noexcept;
     /// @brief Route a pointer to world-space UI panels through an explicit camera.
@@ -597,7 +598,7 @@ namespace sdk {
     /// @return true after a successful finish().
     bool active() const noexcept;
     /// @brief Test whether the active scene draws anything.
-    /// @return true when it has meshes, ropes, billboards, a Sky3D, Fog3D, Weather3D or Water3D.
+    /// @return true when it has meshes, ropes, billboards, a Sky3D, Fog3D, Weather3D, LightBeam3D or Water3D.
     bool has_geometry() const noexcept;
     /// @brief Load a texture image into the active scene, so MeshRenderer3D::texture can switch to it
     /// and update_texture() can change it without reading a file. Call it after a load, outside
@@ -660,6 +661,9 @@ namespace sdk {
 
   private:
     friend class Reprojection3D;
+    // pick(), or what a pointer reaches: that passes through beams.
+    bool pick_surface(const Camera3DValue &, float x, float y, uint16_t width, uint16_t height, bool beams, ScenePick3D &,
+                      Error3D &) const noexcept;
     // With `raw_fx` the surface must have the render size; it then receives the effects instead of applying them.
     bool render_frame(blit::Surface &, Error3D &, const Camera3DValue *, PostFx3D *raw_fx);
     bool execute_frame(const ScenePacket3D &, blit::Surface &, uint16_t *, Error3D &, bool raw);
