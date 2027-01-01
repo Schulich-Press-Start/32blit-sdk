@@ -1,3 +1,4 @@
+#include "font_asset.hpp"
 #include "scene_3d_game.hpp"
 #include "scene.hpp"
 
@@ -14,6 +15,8 @@ using blit::Pen;
 using blit::Point;
 using blit::Rect;
 
+// The HUD is laid out for 320x240. Screen pixels per layout pixel: 2 when "output_scale" in blit-project.json is 2.
+const int hud_scale = sdk::Renderer3D::output_scale();
 constexpr int width = 320, height = 240;
 constexpr float radians = .01745329252f;
 constexpr unsigned architecture = 0, player_category = 1, warden_category = 2, relay_category = 3;
@@ -26,6 +29,8 @@ constexpr float wreck_seconds = 5;
 sdk::GameScene game;
 sdk::GameScene3D *view = nullptr;
 sdk::Reprojection3D *frames = nullptr;
+// Drawn for the doubled screen; the SDK's smaller font fits the 320x240 one.
+sdk::FontAsset hud_font;
 
 struct Pulse {
   Entity entity;
@@ -277,8 +282,9 @@ void gameplay(float dt) {
   rig.yaw -= strafe ? 0.f : float(pad.x) * 145.f * dt;
   rig.pitch += float(int(blit::button_held(blit::Button::X)) - int(blit::button_held(blit::Button::Y))) * 95.f * dt;
   if (blit::pointer.active && run.tracked_mouse) {
-    rig.yaw -= (blit::pointer.position.x - run.mouse.x) * .32f;
-    rig.pitch -= (blit::pointer.position.y - run.mouse.y) * .28f;
+    // The pointer moves in screen pixels, so a doubled screen halves the turn for each.
+    rig.yaw -= (blit::pointer.position.x - run.mouse.x) * .32f / hud_scale;
+    rig.pitch -= (blit::pointer.position.y - run.mouse.y) * .28f / hud_scale;
   }
   run.tracked_mouse = blit::pointer.active;
   run.mouse = blit::pointer.position;
@@ -340,17 +346,25 @@ const Pen quiet(129, 158, 178), orange(255, 164, 95), deep(33, 54, 72);
 
 void rect(Pen color, int x, int y, int w, int h) {
   blit::screen.pen = color;
-  blit::screen.rectangle(Rect(x, y, w, h));
+  blit::screen.rectangle(Rect(x * hud_scale, y * hud_scale, w * hud_scale, h * hud_scale));
 }
 
 void text(std::string_view value, int x, int y, Pen color = white) {
   blit::screen.pen = color;
-  blit::screen.text(value, blit::minimal_font, Point(x, y));
+  blit::screen.text(value, hud_scale > 1 ? hud_font.font() : blit::minimal_font, Point(x * hud_scale, y * hud_scale));
 }
 
+// A line as thick as one layout pixel.
+void line(Point from, Point to) {
+  for (int y = 0; y < hud_scale; ++y)
+    for (int x = 0; x < hud_scale; ++x)
+      blit::screen.line(from * hud_scale + Point(x, y), to * hud_scale + Point(x, y));
+}
+
+// "at" is in screen pixels, so that the receiver moves smoothly; its corners are layout pixels.
 void triangle(Point at, Pen pen, Point a, Point b, Point c) {
   blit::screen.pen = pen;
-  blit::screen.triangle(at + a, at + b, at + c);
+  blit::screen.triangle(at + a * hud_scale, at + b * hud_scale, at + c * hud_scale);
 }
 
 void quad(Point at, Pen pen, Point a, Point b, Point c, Point d) {
@@ -361,8 +375,9 @@ void quad(Point at, Pen pen, Point a, Point b, Point c, Point d) {
 // Draw the compact faceted receiver in screen space, after world reprojection and bloom.
 // A camera-attached world mesh would smear during a warp, including while standing still and firing.
 void receiver() {
-  const Point at(227 + int(4.f * run.bob * std::sin(run.stride)) + int(8.f * run.recoil),
-                 186 + int(3.f * run.bob * std::cos(run.stride * 2.f)) + int(7.f * run.recoil));
+  const float scale = float(hud_scale);
+  const Point at(227 * hud_scale + int(4.f * scale * run.bob * std::sin(run.stride)) + int(8.f * scale * run.recoil),
+                 186 * hud_scale + int(3.f * scale * run.bob * std::cos(run.stride * 2.f)) + int(7.f * scale * run.recoil));
   quad(at, Pen(10, 18, 30), {-16, 5}, {6, -17}, {58, 13}, {71, 48});
   quad(at, Pen(64, 87, 107), {-13, 5}, {7, -13}, {50, 9}, {29, 25});
   quad(at, Pen(33, 49, 72), {-13, 5}, {29, 25}, {35, 38}, {-7, 20});
@@ -398,13 +413,13 @@ void draw_hud() {
 
   const Point center(width / 2, height / 2);
   blit::screen.pen = run.blocked > 0 ? orange : (run.hit > 0 ? white : cyan);
-  blit::screen.line(center + Point(-9, 0), center + Point(-4, 0));
-  blit::screen.line(center + Point(4, 0), center + Point(9, 0));
-  blit::screen.line(center + Point(0, -9), center + Point(0, -4));
-  blit::screen.line(center + Point(0, 4), center + Point(0, 9));
+  line(center + Point(-9, 0), center + Point(-4, 0));
+  line(center + Point(4, 0), center + Point(9, 0));
+  line(center + Point(0, -9), center + Point(0, -4));
+  line(center + Point(0, 4), center + Point(0, 9));
   if (run.hit > 0) {
     for (int dx : {-1, 1}) for (int dy : {-1, 1})
-      blit::screen.line(center + Point(dx * 7, dy * 7), center + Point(dx * 4, dy * 4));
+      line(center + Point(dx * 7, dy * 7), center + Point(dx * 4, dy * 4));
   }
   if (run.charge_timer > 0 && run.hull > 0) {
     rect(ink, 97, 40, 126, 14);
@@ -442,6 +457,18 @@ void init() {
   frames = &compositor;
   native.attach(frames);
   loaded = game.open(setup_scene);
+  if (hud_scale > 1) hud_font.load("assets/hud.font", game);
+}
+
+// The screen did not fit: on a desktop, the panel is smaller unless the game is started with a larger one.
+void report_small_panel() {
+  char message[96];
+  std::snprintf(message, sizeof(message), "This game needs\na %dx%d screen.\n\nOn a desktop, add\n--panel %dx%d",
+                width * hud_scale, height * hud_scale, width * hud_scale, height * hud_scale);
+  blit::screen.pen = Pen(0, 0, 0);
+  blit::screen.clear();
+  blit::screen.pen = Pen(255, 255, 255);
+  blit::screen.text(message, blit::minimal_font, Point(8, 8));
 }
 
 void update(uint32_t time) {
@@ -464,7 +491,10 @@ void update(uint32_t time) {
 }
 
 void render(uint32_t time) {
-  if (!view) return;
+  if (!view) {
+    report_small_panel();
+    return;
+  }
   if (!loaded) {
     rect(ink, 0, 0, width, height);
     text("COLD CIRCUIT / SCENE LOAD FAILED", 10, 10, orange);

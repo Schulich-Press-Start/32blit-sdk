@@ -28,7 +28,13 @@ cmake --preset windows
 cmake --build build-windows --config Release --target game
 ```
 
-Then start `build-windows/Release/game.exe`. On Linux use the `linux` preset and run `build-linux/game`. The SDK is found two folders up; for a copy of this project elsewhere, set `32BLIT_DIR` to the SDK folder. For a handheld build, see the [Linux port](../../32blit-linux/README.md).
+Then start it with a panel that fits its 640x480 screen; the desktop default is 480x272:
+
+```text
+build-windows/Release/game.exe --panel 640x480
+```
+
+On Linux use the `linux` preset and run `build-linux/game --panel 640x480`. The editor chooses the panel itself. The SDK is found two folders up; for a copy of this project elsewhere, set `32BLIT_DIR` to the SDK folder. For a handheld build, see the [Linux port](../../32blit-linux/README.md).
 
 ## What to look at
 
@@ -36,6 +42,7 @@ Then start `build-windows/Release/game.exe`. On Linux use the `linux` preset and
 | --- | --- |
 | Ragdolls: `Ragdoll3D` for how it falls, `Scene3D::start_ragdoll` for the shot | the `warden` entity, and `drop_warden()` and `remove_wreck()` in `game.cpp` |
 | Drawing a frame while the game prepares the next: `Reprojection3D` with `Overlap` | `init()` and `render()` |
+| Sharp text and HUD over a smaller 3D picture: `output_scale` | `blit-project.json`, and `hud_scale` in `game.cpp` |
 | Two rooms and a doorway: `Zone3D`, `Portal3D`, `ZoneMember3D` | `intake`, `vault` and `transit_portal` in the scene |
 | Shots and line of sight: `raycast_3d` with collision categories | `travel_pulse()` and `advance_warden()` |
 | Scorch marks: `Decal3D` | `mark_surface()` |
@@ -43,6 +50,18 @@ Then start `build-windows/Release/game.exe`. On Linux use the `linux` preset and
 | Glow and sound muffled between rooms: `PostFx3D`, `AudioZone3D` | the `visor`, `intake` and `vault` entities |
 
 The Warden has no legs or spine, yet the same call works: its arms and pods hang from the hull as bones, and the ragdoll lets them swing. It lies on the floor for five seconds, then vanishes.
+
+## Sharp text and HUD
+
+The 3D picture is 320x240 and the screen is 640x480, so the text and HUD have the full resolution of a 640x480 handheld. The HUD is laid out for 320x240 and multiplied by `hud_scale`, and `assets/hud.font` is a font drawn for the larger size. To compare, turn off **File > Project Rendering > Sharp text and HUD (2x)** in the editor, or set `"output_scale": 1` in `blit-project.json`, and build again: the HUD then uses the SDK's small font.
+
+To soften the stair steps of the 3D picture too, add this to `init()` after `view = &native;`. It costs about 1 ms more per frame on a handheld:
+
+```cpp
+native.scene().set_upscale_filter(sdk::UpscaleFilter3D::Edges);
+```
+
+See [Output scale](../../docs/site/src/start/resolution.md#output-scale) for how it works.
 
 ## Changing the art or the rooms
 

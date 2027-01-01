@@ -289,6 +289,62 @@ def png(path, size, pixel):
                    + chunk(b'IDAT', zlib.compress(rows, 0)) + chunk(b'IEND', b''))
 
 
+# The HUD font for the doubled screen, drawn for this game. Each glyph is a set of pen strokes: points are
+# an x digit (0 to 6) and a hexadecimal y digit, 0 at the top of a capital and a on the baseline.
+GLYPHS = {
+    ' ': '', '!': '00 07;0a 0a', '"': '00 03;30 33', '#': '10 1a;50 5a;03 63;07 67',
+    '$': '62 51 11 02 04 15 55 66 68 59 19 08;30 3a', '%': '60 0a;00 10 11 01 00;59 69 6a 5a 59',
+    '&': '6a 13 11 20 30 41 42 06 08 1a 3a 66', "'": '00 03', '(': '20 02 08 2a', ')': '00 22 28 0a',
+    '*': '32 38;13 57;17 53', '+': '32 38;05 65', ',': '1a 0c', '-': '05 45', '.': '0a 0a', '/': '50 0a',
+    '0': '20 40 62 68 4a 2a 08 02 20;34 36', '1': '02 20 2a;0a 4a', '2': '02 20 40 62 63 0a 6a',
+    '3': '01 10 40 62 63 45 25;45 67 68 4a 1a 09', '4': '4a 40 07 67', '5': '60 00 04 44 66 68 4a 1a 09',
+    '6': '51 40 20 02 08 2a 4a 68 66 44 05', '7': '00 60 62 26 2a',
+    '8': '20 40 62 63 45 25 03 02 20;25 07 08 2a 4a 68 67 45', '9': '19 2a 4a 68 62 40 20 02 04 26 65',
+    ':': '03 03;09 09', ';': '13 13;1a 0c', '<': '52 05 58', '=': '03 53;07 57', '>': '02 55 08',
+    '?': '02 20 40 62 63 36 37;3a 3a', '@': '46 44 24 26 46 66 62 40 20 02 08 2a 5a',
+    'A': '0a 02 20 40 62 6a;06 66', 'B': '00 40 62 63 45 05;45 67 68 4a 0a 00', 'C': '62 40 20 02 08 2a 4a 68',
+    'D': '00 40 62 68 4a 0a 00', 'E': '60 00 0a 6a;05 45', 'F': '60 00 0a;05 45',
+    'G': '62 40 20 02 08 2a 4a 68 65 35', 'H': '00 0a;60 6a;05 65', 'I': '00 40;20 2a;0a 4a', 'J': '60 68 4a 2a 08',
+    'K': '00 0a;60 15 6a;05 15', 'L': '00 0a 6a', 'M': '0a 00 34 60 6a', 'N': '0a 00 6a 60',
+    'O': '20 40 62 68 4a 2a 08 02 20', 'P': '0a 00 40 62 64 46 06', 'Q': '20 40 62 68 4a 2a 08 02 20;47 6a',
+    'R': '0a 00 40 62 64 46 06;36 6a', 'S': '62 40 20 02 03 25 45 67 68 4a 2a 08', 'T': '00 60;30 3a',
+    'U': '00 08 2a 4a 68 60', 'V': '00 03 3a 63 60', 'W': '00 0a 36 6a 60', 'X': '00 6a;60 0a', 'Y': '00 35 60;35 3a',
+    'Z': '00 60 0a 6a', '[': '30 00 0a 3a', '\\': '00 5a', ']': '00 30 3a 0a', '^': '03 30 63', '_': '0c 6c',
+    '`': '00 22', 'a': '13 43 54 5a;56 16 07 09 1a 3a 58', 'b': '00 0a;05 23 43 54 59 4a 2a 08',
+    'c': '54 43 13 04 09 1a 4a 59', 'd': '50 5a;55 33 13 04 09 1a 3a 58', 'e': '06 56 54 43 13 04 09 1a 4a 59',
+    'f': '40 30 12 1a;04 44', 'g': '53 5c 4d 1d;55 33 13 04 08 19 39 57', 'h': '00 0a;05 23 43 54 5a',
+    'i': '00 00;03 0a', 'j': '30 30;33 3c 2d 0d', 'k': '00 0a;53 07;26 5a', 'l': '00 09 1a 2a',
+    'm': '0a 03 23 34 3a;34 43 53 64 6a', 'n': '03 0a;05 23 43 54 5a', 'o': '13 43 54 59 4a 1a 09 04 13',
+    'p': '03 0d;05 23 43 54 59 4a 2a 08', 'q': '53 5d;55 33 13 04 09 1a 3a 58', 'r': '03 0a;06 23 43',
+    's': '53 13 04 05 16 46 57 59 4a 0a', 't': '10 19 2a 4a;03 43', 'u': '03 09 1a 3a 58;53 5a', 'v': '03 2a 53',
+    'w': '03 1a 36 5a 63', 'x': '03 5a;53 0a', 'y': '03 2a;53 1d 0d', 'z': '03 53 0a 5a',
+    '{': '30 10 14 05 16 1a 3a', '|': '00 0c', '}': '00 20 24 35 26 2a 0a', '~': '06 24 46 64', '\x7f': '',
+}
+
+
+def font(path):
+    # Packed 32blit font: a header, the advance of each character, then each glyph column from left to right
+    # with its top pixel in the lowest bit.
+    width, height, line_gap, space = 8, 16, 2, 6
+    advances, bitmaps = bytearray(), bytearray()
+    for code in range(32, 128):
+        pixels = set()
+        for stroke in filter(None, GLYPHS[chr(code)].split(';')):
+            points = [(int(p[0]), int(p[1], 16)) for p in stroke.split()]
+            for (x0, y0), (x1, y1) in zip(points, points[1:]):
+                steps = max(abs(x1 - x0), abs(y1 - y0), 1)
+                for step in range(steps + 1):
+                    # Rounded to the nearest pixel in whole numbers, then drawn with a pen two pixels wide.
+                    x = x0 + (2 * step * (x1 - x0) + steps) // (2 * steps)
+                    y = y0 + (2 * step * (y1 - y0) + steps) // (2 * steps)
+                    pixels |= {(x + i, y + j) for i in range(2) for j in range(2)}
+        assert all(0 <= x < width and 0 <= y < height for x, y in pixels), chr(code)
+        advances.append(max((x for x, _ in pixels), default=space - 3) + 3)
+        for x in range(width):
+            bitmaps += sum(1 << y for y in range(height) if (x, y) in pixels).to_bytes((height + 7) // 8, 'little')
+    FILES[path] = b'FONT' + bytes((96, width, height, line_gap)) + bytes(advances) + bytes(bitmaps)
+
+
 def scorch(x, y):
     x, y = (x - 15.5) / 15.5, (y - 15.5) / 15.5
     radius = hypot(x, y)
@@ -346,6 +402,7 @@ def generate():
     actors()
     png('assets/scorch.png', 32, scorch)
     png('assets/shaft.png', 32, shaft)
+    font('assets/hud.font')
     original_audio()
     text('scenes/main.scene', '\n'.join(SCENE) + '\n')
 

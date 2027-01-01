@@ -4,7 +4,7 @@
   "scene": "scenes/main.scene",
   "registry": "registry.json",
   "render_fps": 60,
-  "render3d": {"width": 320, "height": 240, "guard_band": 16},
+  "render3d": {"width": 320, "height": 240, "guard_band": 16, "output_scale": 2},
   "collision_categories": ["Architecture", "Operator", "Warden", "Relay"],
   "windows": {
     "preset": "windows",
