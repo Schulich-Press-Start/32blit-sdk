@@ -407,6 +407,9 @@ namespace editor {
       };
       const auto *target = effective_door_value(door.scene);
       const auto order = field_order(*type);
+      const auto origin_of=[&](uint8_t member,const char *value) {
+        return local[member]?FieldOrigin::Local:values[member]?FieldOrigin::Prefab:value?FieldOrigin::Default:FieldOrigin::Unknown;
+      };
       for(uint8_t position = 0; position < type->field_count; ++position) {
         const auto i = order[position];
         const auto &field = type->fields[i];
@@ -415,15 +418,17 @@ namespace editor {
         if(const std::string_view red=field.name;editable && type->field_count-position>2 && (red=="r" || red=="tint_r") && help) {
           std::array<const sdk::FieldInfo *,3> channels{&field,type->fields+order[position+1],type->fields+order[position+2]};
           float rgb[3];
+          bool changed=false;
           for(size_t channel=0;channel<3;++channel) {
             const auto member=channels[channel]-type->fields;
+            changed|=local[member]!=nullptr;
             char buffer[sdk::max_value_text];
             const char *text=local[member]?local[member]:values[member]?values[member]:field_default(registry_,*type,*channels[channel],buffer);
             uint32_t number=255;
             if(text) sdk::parse_value(sdk::FieldType::UInt32,text,&number);
             rgb[channel]=float(std::min(number,255u))/255.0f;
           }
-          field_label("Color");
+          field_label("Color",0.0f,changed);
           const bool applied=color_edit_button("##color",rgb);
           if(applied) {
             std::vector<std::pair<std::string,std::string>> edits;
@@ -439,17 +444,15 @@ namespace editor {
           const auto *y_field=sdk::find_field(*type,"y");
           if(y_field && y_field->type==sdk::FieldType::Float) {
             const auto y_index=static_cast<uint8_t>(y_field-type->fields);
-            field_label("Position XY");
+            field_label("Position XY",0.0f,local[i] || local[y_index]);
+            field_tooltip(*type,field,origin_of(i,""),entity.base);
             if(ImGui::BeginTable("##position_xy",2,ImGuiTableFlags_SizingStretchSame)) {
-              const auto draw_axis=[&](uint8_t axis_index,const char *axis_name) {
+              const auto draw_axis=[&](uint8_t axis_index) {
                 const auto &axis=type->fields[axis_index];
                 char axis_default[sdk::max_value_text];
                 const char *axis_value=local[axis_index]?local[axis_index]:values[axis_index];
                 if(!axis_value) axis_value=field_default(registry_,*type,axis,axis_default);
-                const char *axis_origin=local[axis_index]?"Local":values[axis_index]?"Prefab: ":axis_value?"Component default":"Default unavailable";
                 ImGui::TableNextColumn();
-                ImGui::TextDisabled("%s · %s%s",axis_name,axis_origin,!local[axis_index]&&values[axis_index]?entity.base:"");
-                field_tooltip(*type,axis);
                 ImGui::PushID(axis_index);
                 auto &draft=inline_fields_[{index,id,axis_index}];
                 const char *text_value=axis_value?axis_value:"";
@@ -479,8 +482,8 @@ namespace editor {
                 if(!draft.error.empty()) ImGui::TextWrapped("%s",draft.error.c_str());
                 ImGui::PopID();
               };
-              draw_axis(i,"X");
-              draw_axis(y_index,"Y");
+              draw_axis(i);
+              draw_axis(y_index);
               ImGui::EndTable();
             }
             continue;
@@ -516,16 +519,15 @@ namespace editor {
         const bool direct_text_field=editable && picker==SpriteField::Other && !door_picker && !category && !field.choice_count && !asset && !clip_field &&
           (field.type==sdk::FieldType::String || field.type==sdk::FieldType::Path);
         const float trailing_width=action_width;
-        const char *origin=local[i]?"Local":values[i]?"Prefab: ":value?"Component default":"Default unavailable";
+        const auto origin=origin_of(i,value);
         if(editable) {
           // Checkboxes for a mask fill several rows, so they start under the label.
-          if(mask_field) ImGui::TextUnformatted(field.name);
-          else field_label(field.name,trailing_width);
-          field_tooltip(*type,field);
+          if(mask_field) local[i]?ImGui::TextUnformatted(field.name):ImGui::TextDisabled("%s",field.name);
+          else field_label(field.name,trailing_width,local[i]!=nullptr);
         } else {
-          ImGui::TextWrapped("%s: %s",field.name,value?(*value?value:"\"\""):"Default unavailable");field_tooltip(*type,field);
-          ImGui::TextDisabled("%s%s",origin,!local[i]&&values[i]?entity.base:"");
+          ImGui::TextWrapped("%s: %s",field.name,value?(*value?value:"\"\""):"Default unavailable");
         }
+        field_tooltip(*type,field,origin,entity.base);
         ImGui::PushID(i);
         const float value_x=ImGui::GetCursorPosX();
         std::optional<std::string_view> selection;

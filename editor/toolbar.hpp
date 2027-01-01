@@ -132,12 +132,15 @@ inline float labelled_item_width(const char *label, float trailing = 0.0f) {
 /// last item, so an item_tooltip() right after this call describes it.
 /// @param label Text of the label.
 /// @param trailing_width Width to leave free after the value, such as for a reset button.
-inline void field_label(const char *label, float trailing_width = 0.0f) {
+/// @param changed True when the value is set here rather than inherited or a default; the label is then drawn brighter.
+inline void field_label(const char *label, float trailing_width = 0.0f, bool changed = false) {
   const float column = label_column_width(ImGui::GetContentRegionAvail().x,
     ImGui::CalcTextSize(label).x + ImGui::GetStyle().ItemSpacing.x, ImGui::GetFontSize());
   const float start = ImGui::GetCursorPosX();
   if(column > 0.0f) ImGui::AlignTextToFramePadding();
+  ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(changed ? ImGuiCol_Text : ImGuiCol_TextDisabled));
   ImGui::TextUnformatted(label);
+  ImGui::PopStyleColor();
   if(column > 0.0f) {
     ImGui::SameLine();
     ImGui::SetCursorPosX(start + column);

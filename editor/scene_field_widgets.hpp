@@ -48,10 +48,16 @@ namespace editor {
   /// @return Field indexes; only the first field_count entries are used.
   std::array<uint8_t, sdk::max_component_fields> field_order(const sdk::ComponentInfo &type);
 
-  /// @brief Tooltip of a field's name: what it does, then its name and type.
+  /// @brief Where a field's current value comes from.
+  enum class FieldOrigin { Unstated, Local, Prefab, Default, Unknown };
+
+  /// @brief Tooltip of a field's name: what it does, its name and type, then where its value comes from.
   /// @param type Component.
   /// @param field Field of the component.
-  void field_tooltip(const sdk::ComponentInfo &type, const sdk::FieldInfo &field);
+  /// @param origin Source of the value; Unstated leaves the last line out.
+  /// @param prefab Key of the prefab, for FieldOrigin::Prefab.
+  void field_tooltip(const sdk::ComponentInfo &type, const sdk::FieldInfo &field,
+                     FieldOrigin origin = FieldOrigin::Unstated, const char *prefab = "");
 
   /// @brief A field that names a project file, chosen from the files of the right type.
   struct AssetField {

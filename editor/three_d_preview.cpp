@@ -50,8 +50,8 @@ namespace editor {
       for(uint16_t i=0; const auto *type=doc.type(i); ++i) if(name==type->name) return type;
       return nullptr;
     }
-    bool input_xyz(const char *label, float values[3]) {
-      field_label(label);
+    bool input_xyz(const char *label, float values[3], bool set_here) {
+      field_label(label,0.0f,set_here);
       ImGui::PushID(label);
       const auto &style=ImGui::GetStyle();
       const float width=std::max(0.0f,(ImGui::GetContentRegionAvail().x-2.0f*style.ItemInnerSpacing.x)/3.0f);
@@ -274,13 +274,13 @@ namespace editor {
       uint32_t screen_ui_selected=sdk::scene_end;
       int screen_ui_width=0,screen_ui_height=0;
     };
-    void property_label(const char *label,float trailing_width=0.0f,const char *help=nullptr) {
-      field_label(label,trailing_width);
+    void property_label(const char *label,float trailing_width=0.0f,const char *help=nullptr,bool set_here=false) {
+      field_label(label,trailing_width,set_here);
       if(help) item_tooltip("%s",help);
     }
     bool asset_combo(const char *label,const std::vector<std::string> &choices,char *value,size_t capacity,bool allow_empty,
-                     const char *empty_label="None",const char *help=nullptr) {
-      bool changed=false;ImGui::PushID(label);property_label(label,0,help);
+                     bool set_here,const char *empty_label="None",const char *help=nullptr) {
+      bool changed=false;ImGui::PushID(label);property_label(label,0,help,set_here);
       if(begin_value_combo("##asset",*value?value:allow_empty?empty_label:"Choose asset")) {
         if(allow_empty && ImGui::Selectable(empty_label,!*value)) {value[0]=0;changed=true;}
         for(const auto &choice:choices) {
@@ -312,22 +312,23 @@ namespace editor {
       const std::string_view message=blocker.empty()?status.empty()?std::string_view("Drop tries these values in the running game, saved or not."):status:blocker;
       if(has_animator) wrapped_hint("%.*s",int(message.size()),message.data());
     }
-    template<class T> bool billboard_controls(T &value) {
+    // `set_here` tells whether the entity itself sets a named field.
+    template<class T,class SetHere> bool billboard_controls(T &value,const SetHere &set_here) {
       const auto help=[](const char *field) {return field_help(sdk::component_info<T>()->name,field);};
-      bool changed=false;float dimensions[]{value.width,value.height};property_label("Size (metres)");
+      bool changed=false;float dimensions[]{value.width,value.height};property_label("Size (metres)",0,nullptr,set_here("width")||set_here("height"));
       if(numeric_pair<float>("##size width","##size height",sdk::FieldType::Float,dimensions,.02f,0)) {value.width=dimensions[0];value.height=dimensions[1];changed=true;}
-      float pivot[]{value.pivot_x,value.pivot_y};property_label("Pivot XY",0,"The point held at the entity's position. 0, 0 is the bottom left and 1, 1 the top right.");
+      float pivot[]{value.pivot_x,value.pivot_y};property_label("Pivot XY",0,"The point held at the entity's position. 0, 0 is the bottom left and 1, 1 the top right.",set_here("pivot_x")||set_here("pivot_y"));
       if(numeric_pair<float>("##pivot x","##pivot y",sdk::FieldType::Float,pivot,.01f,0,1)) {value.pivot_x=pivot[0];value.pivot_y=pivot[1];changed=true;}
-      int mode=int(value.billboard);property_label("Facing",0,help("billboard"));if(ImGui::Combo("##facing",&mode,"Fixed\0Upright billboard\0Camera billboard\0")) {value.billboard=decltype(value.billboard)(mode);changed=true;}
-      int blend=int(value.blend);property_label("Transparency",0,help("blend"));if(ImGui::Combo("##blend",&blend,"Cutout\0Alpha blend\0")) {value.blend=decltype(value.blend)(blend);changed=true;}
-      uint32_t opacity=value.opacity;property_label("Opacity",0,help("opacity"));if(numeric_edit<uint32_t>("##opacity",sdk::FieldType::UInt32,value.opacity,opacity,-1.0f,1.0f,0,255)) {value.opacity=opacity;changed=true;}
-      int cutoff=int(value.alpha_cutoff);property_label("Alpha cutoff",0,help("alpha_cutoff"));if(slider_field("##cutoff",cutoff,0,255)) {value.alpha_cutoff=uint32_t(cutoff);changed=true;}
+      int mode=int(value.billboard);property_label("Facing",0,help("billboard"),set_here("billboard"));if(ImGui::Combo("##facing",&mode,"Fixed\0Upright billboard\0Camera billboard\0")) {value.billboard=decltype(value.billboard)(mode);changed=true;}
+      int blend=int(value.blend);property_label("Transparency",0,help("blend"),set_here("blend"));if(ImGui::Combo("##blend",&blend,"Cutout\0Alpha blend\0")) {value.blend=decltype(value.blend)(blend);changed=true;}
+      uint32_t opacity=value.opacity;property_label("Opacity",0,help("opacity"),set_here("opacity"));if(numeric_edit<uint32_t>("##opacity",sdk::FieldType::UInt32,value.opacity,opacity,-1.0f,1.0f,0,255)) {value.opacity=opacity;changed=true;}
+      int cutoff=int(value.alpha_cutoff);property_label("Alpha cutoff",0,help("alpha_cutoff"),set_here("alpha_cutoff"));if(slider_field("##cutoff",cutoff,0,255)) {value.alpha_cutoff=uint32_t(cutoff);changed=true;}
       changed|=ImGui::Checkbox("Visible",&value.visible);changed|=ImGui::Checkbox("Lit",&value.lit);item_tooltip("%s",help("lit"));return changed;
     }
     // One swatch for a component's r, g and b channels, so a colour is one choice and one Undo step.
-    template<class T> bool tint_swatch(T &value) {
+    template<class T,class SetHere> bool tint_swatch(T &value,const SetHere &set_here) {
       float rgb[]{float(std::min(value.r,255u))/255.f,float(std::min(value.g,255u))/255.f,float(std::min(value.b,255u))/255.f};
-      field_label("Color");
+      field_label("Color",0.0f,set_here("r")||set_here("g")||set_here("b"));
       const bool applied=color_edit_button("##color",rgb);
       if(!applied) return false;
       const auto byte=[](float channel) {return uint32_t(std::lround(std::clamp(channel,0.f,1.f)*255.f));};
@@ -1148,6 +1149,11 @@ namespace editor {
     const auto &object=scene_.objects()[index];
     const bool editable=writable_ && object.source==0;
     bool attempted=false;
+    const auto *local=component(scene_,object,component_id);
+    const auto set_here=[&](const char *name) {
+      const auto *field=sdk::find_field(*authored_type,name);
+      return field && field_value(scene_,local,uint8_t(field-authored_type->fields));
+    };
     inspector.each([&](auto &draft) {
       using T=std::decay_t<decltype(draft.value)>;
       const auto *type=sdk::component_info<T>();
@@ -1172,24 +1178,24 @@ namespace editor {
         if(!parent_key) parent_key=field_value(scene_,inherited_parent,field_id);
         ImGui::TextWrapped("%s%s",parent_key&&*parent_key?"Local to parent ":"World (no parent)",parent_key?parent_key:"");
         float xyz[]{value.x,value.y,value.z};
-        if(input_xyz("Position XYZ (metres)",xyz)) {value.x=xyz[0];value.y=xyz[1];value.z=xyz[2];draft.error.clear();}
+        if(input_xyz("Position XYZ (metres)",xyz,set_here("x")||set_here("y")||set_here("z"))) {value.x=xyz[0];value.y=xyz[1];value.z=xyz[2];draft.error.clear();}
         float scale[]{value.scale_x,value.scale_y,value.scale_z};
-        if(input_xyz("Scale XYZ",scale)) {value.scale_x=scale[0];value.scale_y=scale[1];value.scale_z=scale[2];draft.error.clear();}
+        if(input_xyz("Scale XYZ",scale,set_here("scale_x")||set_here("scale_y")||set_here("scale_z"))) {value.scale_x=scale[0];value.scale_y=scale[1];value.scale_z=scale[2];draft.error.clear();}
         float degrees[3];quaternion_to_xyz_degrees(value,degrees);
         for(float &d:degrees) if(std::abs(d)<.0005f) d=0.f;
-        if(input_xyz("Rotation XYZ (degrees)",degrees)) {xyz_degrees_to_quaternion(degrees,value);draft.error.clear();}
+        if(input_xyz("Rotation XYZ (degrees)",degrees,set_here("rotation_x")||set_here("rotation_y")||set_here("rotation_z")||set_here("rotation_w"))) {xyz_degrees_to_quaternion(degrees,value);draft.error.clear();}
         if(inspector.has_camera) {
           if(ImGui::Button("Align this saved camera to view")) {value=camera_transform(view.navigation.camera());draft.error.clear();}
           item_tooltip("Saves this entity's transform from the view. Navigation alone never changes the saved camera.");
         }
       } else if constexpr(std::is_same_v<T,sdk::MeshRenderer3D>) {
         const auto help=[](const char *field) {return field_help("MeshRenderer3D",field);};
-        if(asset_combo("Mesh",context.mesh_choices,value.mesh,sizeof(value.mesh),false,"",help("mesh"))) draft.error.clear();
-        if(asset_combo("Material override",context.material_choices,value.material,sizeof(value.material),true,"Mesh materials",help("material"))) draft.error.clear();
-        if(asset_combo("Texture override",context.texture_choices,value.texture,sizeof(value.texture),true,"Material texture",help("texture"))) draft.error.clear();
-        if(tint_swatch(value)) draft.error.clear();
+        if(asset_combo("Mesh",context.mesh_choices,value.mesh,sizeof(value.mesh),false,set_here("mesh"),"",help("mesh"))) draft.error.clear();
+        if(asset_combo("Material override",context.material_choices,value.material,sizeof(value.material),true,set_here("material"),"Mesh materials",help("material"))) draft.error.clear();
+        if(asset_combo("Texture override",context.texture_choices,value.texture,sizeof(value.texture),true,set_here("texture"),"Material texture",help("texture"))) draft.error.clear();
+        if(tint_swatch(value,set_here)) draft.error.clear();
       } else if constexpr(std::is_same_v<T,sdk::Sprite3D>) {
-        if(asset_combo("Sprite asset",context.sprite_choices,value.asset,sizeof(value.asset),false)) {inspector.sprite_asset.reset();inspector.sprite_attempted=false;draft.error.clear();}
+        if(asset_combo("Sprite asset",context.sprite_choices,value.asset,sizeof(value.asset),false,set_here("asset"))) {inspector.sprite_asset.reset();inspector.sprite_attempted=false;draft.error.clear();}
         if(inspector.sprite_asset_path!=value.asset && !ImGui::IsAnyItemActive()) {inspector.sprite_asset_path=value.asset;inspector.sprite_asset.reset();inspector.sprite_attempted=false;}
         if(*value.asset && !inspector.sprite_attempted) {
           inspector.sprite_attempted=true;
@@ -1197,7 +1203,7 @@ namespace editor {
           catch(const std::exception &error) {inspector.sprite_error=error.what();}
         }
         if(!inspector.sprite_error.empty()) ImGui::TextWrapped("%s",inspector.sprite_error.c_str());
-        property_label("Clip");
+        property_label("Clip",0,nullptr,set_here("clip"));
         if(ImGui::BeginCombo("##clip",*value.clip?value.clip:"First clip")) {
           if(ImGui::Selectable("First clip",!*value.clip)) {value.clip[0]=0;draft.error.clear();}
           if(inspector.sprite_asset) for(const auto &[name,clip]:inspector.sprite_asset->sprite->clips.clips) {
@@ -1207,18 +1213,17 @@ namespace editor {
           }
           ImGui::EndCombo();
         }
-        if(billboard_controls(value)) draft.error.clear();
-        if(tint_swatch(value)) draft.error.clear();
+        if(billboard_controls(value,set_here)) draft.error.clear();
+        if(tint_swatch(value,set_here)) draft.error.clear();
       } else if constexpr(std::is_same_v<T,sdk::Ui3D>) {
-        if(asset_combo("UI layout",context.ui_choices,value.asset,sizeof(value.asset),false)) draft.error.clear();
-        if(billboard_controls(value)) draft.error.clear();
+        if(asset_combo("UI layout",context.ui_choices,value.asset,sizeof(value.asset),false,set_here("asset"))) draft.error.clear();
+        if(billboard_controls(value,set_here)) draft.error.clear();
       }
       // The same reflected rows own every remaining native field, including
       // custom registry additions and Sprite3D.clip_bottom; no second inspector.
       const bool common=std::is_same_v<T,sdk::Transform3D> || std::is_same_v<T,sdk::MeshRenderer3D> || std::is_same_v<T,sdk::Sprite3D> || std::is_same_v<T,sdk::Ui3D>;
       const bool expanded=!common || ImGui::TreeNode("Advanced / all fields");
       if(expanded) {
-        const auto *local=component(scene_,object,component_id);
         const auto *base=base_for(scene_,object);
         const auto *inherited=base?component(scene_,*base,component_id):nullptr;
         for(uint8_t f=0;f<type->field_count;++f) {
@@ -1233,16 +1238,16 @@ namespace editor {
           const auto *here=field_value(scene_,local,member);const auto *from_base=field_value(scene_,inherited,member);
           char *bytes=reinterpret_cast<char *>(&value)+field.offset;
           ImGui::PushID(field.name);
-          if constexpr(std::is_same_v<T,sdk::Light3D>) if(std::string_view(field.name)=="r" && tint_swatch(value)) draft.error.clear();
+          if constexpr(std::is_same_v<T,sdk::Light3D>) if(std::string_view(field.name)=="r" && tint_swatch(value,set_here)) draft.error.clear();
           const auto &style=ImGui::GetStyle();
           const float reset_width=ImGui::GetFrameHeight();
-          const float action_width=here?reset_width+style.ItemSpacing.x:0.0f;
+          const float action_width=reset_width+style.ItemSpacing.x;
           const bool mask=is_collision_mask(*authored_type,*authored);
           // Checkboxes for a mask fill several rows, so they start under the label.
-          if(mask) ImGui::TextUnformatted(field.name);
-          else if(hint && *hint->unit) property_label((std::string(field.name)+" ("+hint->unit+")").c_str(),action_width);
-          else property_label(field.name,action_width);
-          field_tooltip(*type,field);
+          if(mask) here?ImGui::TextUnformatted(field.name):ImGui::TextDisabled("%s",field.name);
+          else if(hint && *hint->unit) property_label((std::string(field.name)+" ("+hint->unit+")").c_str(),action_width,nullptr,here!=nullptr);
+          else property_label(field.name,action_width,nullptr,here!=nullptr);
+          field_tooltip(*type,field,here?FieldOrigin::Local:from_base?FieldOrigin::Prefab:FieldOrigin::Default,object.base);
           bool changed=false;
           char formatted[sdk::max_value_text]{};
           if(sdk::format_value(field.type,bytes,formatted,sizeof(formatted))<0) std::snprintf(formatted,sizeof(formatted),"Invalid value");
@@ -1270,7 +1275,6 @@ namespace editor {
             }
             item_tooltip("Use %s",from_base?"prefab value":"component default");
           }
-          ImGui::TextDisabled("%s%s",here?"Local":from_base?"Prefab: ":"Component default",!here&&from_base?object.base:"");
           ImGui::PopID();
         }
         if(common) ImGui::TreePop();

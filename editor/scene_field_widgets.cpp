@@ -69,9 +69,11 @@ namespace editor {
     return order;
   }
 
-  void field_tooltip(const sdk::ComponentInfo &type, const sdk::FieldInfo &field) {
+  void field_tooltip(const sdk::ComponentInfo &type, const sdk::FieldInfo &field, FieldOrigin origin, const char *prefab) {
+    static constexpr const char *origins[] = {"", "\nSet here", "\nFrom the prefab ", "\nDefault value", "\nDefault value not known"};
     const char *help = field_help(type.name, field.name);
-    item_tooltip("%s%s%s · %s", help ? help : "", help ? "\n" : "", field.name, sdk::field_type_name(field.type));
+    item_tooltip("%s%s%s · %s%s%s", help ? help : "", help ? "\n" : "", field.name, sdk::field_type_name(field.type),
+                 origins[static_cast<size_t>(origin)], origin == FieldOrigin::Prefab ? prefab : "");
   }
 
   const AssetField *asset_field(const sdk::ComponentInfo &type, const sdk::FieldInfo &field) {

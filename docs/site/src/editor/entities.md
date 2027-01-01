@@ -63,15 +63,15 @@ A component that is not finished says what it still needs, such as **Choose the 
 
 ### Field rows
 
-Each field row shows the field name and where its current value comes from. Hover the name to read what the field does, with its unit and range.
+A field's name is beside its value, or above it when the panel is narrow. Hover the name to read what the field does, with its unit and range. The last line says where the value comes from:
 
-| Label | Meaning |
-| --- | --- |
-| **Local** | This entity overrides the value. |
-| **Prefab: crate** | The value comes from the prefab `crate`. |
-| **Component default** | Nobody sets the field, so the C++ default applies. |
+| Name | Last line of the tooltip | Meaning |
+| --- | --- | --- |
+| Bright | **Set here** | This entity sets the value. |
+| Dim | **From the prefab crate** | The value comes from the prefab `crate`. |
+| Dim | **Default value** | Nobody sets the field, so the C++ default applies. |
 
-A local value has a reset button (the circular arrow) at the end of the row. Hover it to see the value you will get back, for example "Remove this local override. Destination: 0". Clicking it removes only that field's override. An empty text value is a real override and is different from no override.
+A value set here has a reset button (the circular arrow) at the end of the row. Hover it to see the value you will get back, for example "Remove this local override. Destination: 0". Clicking it removes only that field's override. An empty text value is a real override and is different from no override.
 
 ![Transform2D with x set locally and its reset button](../images/editor/inspector-local-override.png)
 
