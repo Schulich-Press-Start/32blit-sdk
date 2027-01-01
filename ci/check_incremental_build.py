@@ -8,6 +8,7 @@ configure, or a custom command with a missing output, breaks it without any erro
 import argparse
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -19,7 +20,7 @@ def outputs(build):
     found = {}
     for folder, children, files in os.walk(build):
         # Skip downloaded sources and CMake's own compiler checks, in CMakeFiles/<version>.
-        children[:] = [child for child in children if not child.endswith(("-src", "-subbuild")) and not child[0].isdigit()]
+        children[:] = [child for child in children if not child.endswith(("-src", "-subbuild")) and not re.match(r"\d+\.\d+", child)]
         for name in files:
             if name.endswith(OUTPUT_SUFFIXES):
                 path = Path(folder) / name
