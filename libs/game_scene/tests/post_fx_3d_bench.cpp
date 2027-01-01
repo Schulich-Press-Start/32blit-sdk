@@ -21,10 +21,12 @@ int main() {
   sdk::PostFx3D fx;
   // The sun near a corner, so every ghost is on the picture.
   sdk::detail::ScreenLayers3D layers;
-  layers.camera.aspect_ratio=float(width)/float(height);
+  layers.camera.position={0,0,5};
   layers.sky.enabled=true;layers.sky.lens_flare=1;layers.sky.sun={-.45f,.3f,-1};
   layers.sun_visible=1;
-  for(int mode=0;mode<4;++mode) {
+  // The flare is placed on the compiled render frame, so its row needs a 320x240 build.
+  const int modes=sdk::Renderer3D::render_width()==width && sdk::Renderer3D::render_height()==height ? 4 : 3;
+  for(int mode=0;mode<modes;++mode) {
     fx.enabled=mode==1 || mode==2;
     fx.exposure=.85f;fx.tint_b=220;
     fx.bloom_enabled=mode==2;

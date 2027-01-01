@@ -361,6 +361,8 @@ namespace {
     auto moved = camera_at(.006f), turned = start;
     turned.target.x = .15f;
     bool seen[3] = {};
+    // A drop on the edge between two pixels can round to the other one in the larger frame of a guard band.
+    const size_t rounding = render_width == view_width ? 0 : size_t(16 * scale * scale);
     View view(project, card_text(beside, false, false));
     for(const float card : {beside, half, over})
       for(const auto &next : {moved, turned})
@@ -396,7 +398,9 @@ namespace {
               int points = 0;
               const auto &camera = cameras[mode == Mode::Overlap && i ? i - 1 : i];
               const Image expected = layered(bare[i], camera, weather, flare, points);
-              CHECK(shown[i].pixels == expected.pixels);
+              size_t wrong = 0;
+              for(size_t pixel = 0; pixel < expected.pixels.size(); ++pixel) wrong += shown[i].pixels[pixel] != expected.pixels[pixel];
+              CHECK(wrong <= rounding);
               CHECK((expected.pixels != bare[i].pixels) == (rain || points > 0));
               seen[points == 0 ? 0 : points == sdk::effects::flare_points ? 2 : 1] = true;
             }
