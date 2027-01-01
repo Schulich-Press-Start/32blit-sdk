@@ -174,6 +174,11 @@ function(blit3d_add_targets pip_target target width height screen_width screen_h
             # /fp:precise does not contract, so its branch needs no option.
             target_compile_options(${library} PRIVATE -O3 -fno-math-errno -fno-trapping-math
                 -ffp-contract=${BLIT3D_FP_CONTRACT} -include "${CMAKE_CURRENT_SOURCE_DIR}/compiler_port.hpp")
+            # On 32-bit ARM, GCC's automatic vectorization of the triangle setup costs 4-20% of a
+            # Cortex-A7 frame for the same image. The span kernels use NEON explicitly either way.
+            if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm")
+                target_compile_options(${library} PRIVATE -fno-tree-vectorize)
+            endif()
         endif()
     endforeach()
 endfunction()
