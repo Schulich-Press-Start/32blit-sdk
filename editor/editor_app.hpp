@@ -277,6 +277,8 @@ namespace editor {
     std::unique_ptr<FileWatcher> file_watcher_;
     // project_files_changed at the last tick().
     uint64_t files_seen_ = 0;
+    // project_files_listed at the last tick().
+    uint64_t files_listed_ = project_files_listed.load();
 #endif
 #ifdef _WIN32
     bool open_project_requested_ = false;

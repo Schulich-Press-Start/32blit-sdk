@@ -22,12 +22,17 @@ namespace editor {
       });
     }
 
-    // Reports whether a ReadDirectoryChangesW result names a file the editor shows.
-    bool relevant(const BYTE *bytes) {
+    // What a ReadDirectoryChangesW result says about the files the editor shows.
+    struct Changes { bool any = false, names = false; };
+    Changes read_changes(const BYTE *bytes) {
+      Changes changes;
       for(;;) {
         const auto &entry = *reinterpret_cast<const FILE_NOTIFY_INFORMATION *>(bytes);
-        if(!ignored(std::wstring_view(entry.FileName, entry.FileNameLength / sizeof(WCHAR)))) return true;
-        if(!entry.NextEntryOffset) return false;
+        if(!ignored(std::wstring_view(entry.FileName, entry.FileNameLength / sizeof(WCHAR)))) {
+          changes.any = true;
+          changes.names |= entry.Action != FILE_ACTION_MODIFIED;
+        }
+        if(!entry.NextEntryOffset) return changes;
         bytes += entry.NextEntryOffset;
       }
     }
@@ -71,7 +76,9 @@ namespace editor {
         }
         if(!GetOverlappedResult(folder, &overlapped, &size, TRUE)) return;
         // No bytes means too many changes to list.
-        if(!size || relevant(buffer)) {
+        const auto seen = size ? read_changes(buffer) : Changes{true, true};
+        if(seen.names) ++project_files_listed;
+        if(seen.any) {
           ++project_files_changed;
           wake();
         }

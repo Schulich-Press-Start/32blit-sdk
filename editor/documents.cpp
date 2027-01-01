@@ -566,6 +566,7 @@ namespace editor {
     ImGui::EndDisabled();
     if(compact_button("Refresh WAV Files")) refresh_files();
     if(!browser_error_.empty()) ImGui::TextWrapped("%s", browser_error_.c_str());
+    if(!scan_error_.empty()) ImGui::TextWrapped("%s", scan_error_.c_str());
     if(wav_paths_.empty()) ImGui::TextDisabled("No WAV files found in the project.");
 
     const bool valid_wav = is_relative_wav(audio.wav);
@@ -981,7 +982,7 @@ namespace editor {
     });
   }
 
-  void Documents::refresh_files() {
+  void Documents::refresh_files(bool keep_message) {
     files_.clear();
     sprite_stems_.clear();
     scene_paths_.clear();
@@ -991,7 +992,8 @@ namespace editor {
       if(tab.ui) tab.ui->refresh_fonts();
       else if(tab.font) tab.font->invalidate();
     }
-    browser_error_.clear();
+    if(!keep_message) browser_error_.clear();
+    scan_error_.clear();
     audio_paths_.clear();
 #ifndef __EMSCRIPTEN__
     model_paths_.clear();
@@ -1040,7 +1042,7 @@ namespace editor {
       if(extension == ".png" || extension == ".jpg" || extension == ".jpeg") image_paths_.emplace_back(path);
       #endif
     }
-    if(error) browser_error_ = "Could not finish scanning project files: " + error.message();
+    if(error) scan_error_ = "Could not finish scanning project files: " + error.message();
   }
 
   void Documents::draw_files(const std::function<bool(const std::filesystem::path &)> &is_asset_open) {
@@ -1049,6 +1051,7 @@ namespace editor {
     if(!copied_path_.empty()) ImGui::TextWrapped("Copied: %s", copied_path_.c_str());
     if(files_.empty()) ImGui::TextDisabled("No project files found.");
     if(!browser_error_.empty()) ImGui::TextWrapped("%s", browser_error_.c_str());
+    if(!scan_error_.empty()) ImGui::TextWrapped("%s", scan_error_.c_str());
     const auto padding = ImGui::GetStyle().FramePadding;
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padding.x * .25f, padding.y));
     const bool expanded = disclosure_tree_row("Project root","Project root",ImGuiTreeNodeFlags_DefaultOpen |

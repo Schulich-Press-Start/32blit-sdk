@@ -157,6 +157,20 @@ namespace {
     std::ofstream(folder.root / "assets/sub/hero.sprite.json") << 1;
     CHECK(woken(2000));
     CHECK(editor::project_files_changed > before);
+    CHECK(editor::project_files_listed > 0);
+  }
+
+  // Rescanning the project for every write would be costly: a running game may save its log or progress constantly.
+  void rewritten_file_does_not_change_the_file_list() {
+    editor::test::TemporaryFolder folder;
+    std::ofstream(folder.root / "save.json") << 1;
+    const editor::FileWatcher watcher(folder.root, editor::wake_editor);
+    const auto listed = editor::project_files_listed.load(), changed = editor::project_files_changed.load();
+    std::ofstream(folder.root / "save.json") << 22;
+    while(editor::project_files_changed == changed) CHECK(woken(2000));
+    CHECK(editor::project_files_listed == listed);
+    std::filesystem::rename(folder.root / "save.json", folder.root / "other.json");
+    while(editor::project_files_listed == listed) CHECK(woken(2000));
   }
 #endif
 }
@@ -176,6 +190,7 @@ int main() {
   bridge_reply_wakes_the_editor();
 #ifdef _WIN32
   changed_project_file_wakes_the_editor();
+  rewritten_file_does_not_change_the_file_list();
 #endif
   SDL_Quit();
 }

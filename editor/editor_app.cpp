@@ -56,6 +56,11 @@ namespace editor {
       // One frame shows it; a file that is written all the time must not add the settling frames each time.
       request_frame();
     }
+    if(const auto listed = project_files_listed.load(); listed != files_listed_) {
+      files_listed_ = listed;
+      documents_.refresh_files(true);
+      changed = true;
+    }
     if(auto reply = client_.take_reply()) {
       // A failed attempt shows only as the end of "Connecting...", which the check below covers.
       changed |= reply->operation != Operation::Connect || reply->transport_error.empty();
