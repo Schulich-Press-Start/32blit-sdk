@@ -19,6 +19,7 @@ namespace sdk {
   BLIT3D_VARIANT_BEGIN
   class Scene3DSession;
   BLIT3D_VARIANT_END
+  struct ParticlePicture3D;
 
   /// @brief Budgets for a Scene3D and the renderer session it creates.
   struct Scene3DConfig {
@@ -46,6 +47,10 @@ namespace sdk {
     /// @brief Most characters that may be ragdolls at once. Their storage, about 11 KB each, is
     /// reserved with the scene and never exceeds one per Animator3D; 0 reserves nothing.
     uint16_t max_ragdolls = 4;
+    /// @brief Most particles all ParticleEmitter3D components of one scene may have alive together. Each
+    /// component reserves what its settings can need when the scene loads; a scene that needs more is
+    /// refused then. A scene without the component reserves nothing.
+    uint16_t max_particles = 512;
     /// @brief Copy horizontal bands of the picture that did not change since the last frame instead
     /// of drawing them again. For scenes with a still camera: menus over 3D, dialogue, fixed views
     /// and pauses. It keeps one more frame of pixels (150 KB at 320x240) and never changes the image;
@@ -86,6 +91,12 @@ namespace sdk {
     /// @brief Ragdolls the last update() still had to move. One that has come to rest is not counted
     /// and costs nothing.
     uint32_t moving_ragdolls = 0;
+    /// @brief Live particles of every ParticleEmitter3D. `session` tells how many were drawn.
+    uint32_t particles = 0;
+    /// @brief Particles that were not born because an emitter's pool was full, since each emitter last
+    /// started. Anything but 0 means an effect is played faster, or turned up further, than the room
+    /// reserved for it when the scene loaded.
+    uint32_t dropped_particles = 0;
     /// @brief Simulation time skipped because updates exceeded max_catch_up_steps, in milliseconds.
     uint64_t dropped_simulation_ms = 0;
     /// @brief The renderer lost resources and the scene must be prepared again.
@@ -323,6 +334,8 @@ namespace sdk {
     std::vector<Instance> instances;
     /// @brief Billboards to draw.
     std::vector<Billboard> billboards;
+    /// @brief Particles to draw.
+    std::vector<Particle3DValue> particles;
     /// @brief Dynamic billboards the caller draws itself.
     std::vector<Overlay> overlays;
   };
@@ -532,6 +545,18 @@ namespace sdk {
     /// GameScene3D logs each new problem once.
     /// @return A static message, or nullptr when no character is waiting to fall.
     const char *ragdoll_problem() const noexcept;
+    /// @brief Play an entity's particle effect once now, for example an explosion where a shot landed.
+    /// It starts at the entity's current place, so move the entity first. This works whether the
+    /// ParticleEmitter3D is enabled or not, particles that are still flying stay, and nothing is allocated.
+    /// For an effect that only plays when asked, save the scene with `loop` and `enabled` off.
+    /// @param entity A live entity with ParticleEmitter3D in the active scene.
+    /// @return false when the entity has no prepared emitter.
+    bool burst_particles(Entity entity) noexcept;
+    /// @brief Authoring-only: play the particle effects of a scene that is not running. Effects that play
+    /// once start again after a short pause. Performs no allocation.
+    /// @param elapsed_ms Time since the last call in milliseconds.
+    /// @return true when the scene has an effect to show, so it must be drawn again.
+    bool preview_particles(uint32_t elapsed_ms) noexcept;
     /// @brief TriggerVolume3D overlaps that changed during the fixed steps of the last update().
     /// Events are produced inside the step, so they are in the same order as the motion that caused
     /// them, and the storage is reserved when the scene is prepared: reporting an overlap costs no
@@ -604,7 +629,8 @@ namespace sdk {
     /// @return true after a successful finish().
     bool active() const noexcept;
     /// @brief Test whether the active scene draws anything.
-    /// @return true when it has meshes, ropes, billboards, a Sky3D, Fog3D, Weather3D, LightBeam3D or Water3D.
+    /// @return true when it has meshes, ropes, billboards, a ParticleEmitter3D, Sky3D, Fog3D, Weather3D,
+    /// LightBeam3D or Water3D.
     bool has_geometry() const noexcept;
     /// @brief Load a texture image into the active scene, so MeshRenderer3D::texture can switch to it
     /// and update_texture() can change it without reading a file. Call it after a load, outside
@@ -673,11 +699,15 @@ namespace sdk {
     // With `raw` the surface must have the render size. `raw` then receives the layers, weather included,
     // instead of the picture.
     bool render_frame(blit::Surface &, Error3D &, const Camera3DValue *, detail::ScreenLayers3D *raw);
-    // With `raw` it receives the layers instead of the picture; weather stays in the picture.
+    // With `raw` it receives the layers instead of the picture; weather and particles stay in the picture.
     bool execute_frame(const ScenePacket3D &, blit::Surface &, uint16_t *, Error3D &, detail::ScreenLayers3D *raw);
     bool present_layers(blit::Surface &, const detail::ScreenLayers3D &, Error3D &);
     // Draws the layers on the 3D picture in place, then enlarges it to the screen.
     bool present_view(blit::Surface &view, blit::Surface &screen, const detail::ScreenLayers3D &, Error3D &);
+    // The particles a raw render_frame() left out of its picture.
+    const std::vector<Particle3DValue> &frame_particles() const noexcept;
+    // Draws particles over a picture. Presenting thread only.
+    void present_particles(const std::vector<Particle3DValue> &, const Camera3DValue &, const ParticlePicture3D &) noexcept;
     // Rain or snow over a whole picture, tested against its depth plus `key_offset`. Presenting thread only.
     void present_weather(const Weather3DValue &, const Camera3DValue &, const effects::Band &, uint16_t key_offset) noexcept;
     struct Impl;

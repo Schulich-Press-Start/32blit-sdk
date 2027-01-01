@@ -328,6 +328,43 @@ namespace {
     CHECK(empty_view == 0 && empty_boxes == 0);
   }
 
+  // The viewport plays effects although no game runs, and repeats one that plays once, so its author sees it.
+  void particle_effects_play_in_an_authoring_view() {
+    Project project;
+    const auto size = sdk::render_profiles3d.front();
+    const auto session = editor::create_preview_session3d(size);
+    const auto scene = session->create_scene();
+    const auto load = [&](const char *effect) {
+      const std::string text = std::string("scene 1 Effects\nentity camera\n  Transform3D z=5\n  Camera3D\nentity boom\n  Transform3D\n") + effect;
+      sdk::SceneDocument document{sdk::SceneLimits{}};
+      sdk::SceneError error;
+      CHECK(sdk::read_scene(document, text, "effects.scene", {}, error));
+      CHECK(scene->prepare(document, project.assets, error));
+      scene->finish(true);
+    };
+    const auto draw = [&] {
+      Image image(size);
+      sdk::Error3D error;
+      CHECK(scene->render(image.surface, error, nullptr));
+      return image.pixels;
+    };
+    load("  ParticleEmitter3D enabled=false\n");
+    const auto empty = draw();
+    load("  ParticleEmitter3D preset=4 loop=false\n");
+    CHECK(draw() != empty);
+    bool ended = false, repeated = false;
+    for(int i = 0; i < 100; ++i) {
+      CHECK(scene->preview_particles(50));
+      const bool shown = draw() != empty;
+      ended |= !shown;
+      repeated |= ended && shown;
+    }
+    CHECK(ended && repeated);
+    CHECK(scene->prepare(project.document, project.assets, *std::make_unique<sdk::SceneError>()));
+    scene->finish(true);
+    CHECK(!scene->preview_particles(50));
+  }
+
   void unsupported_sizes_have_no_session() {
     CHECK(!editor::create_preview_session3d({320, 120}));
     CHECK(!editor::create_preview_session3d({}));
@@ -363,6 +400,7 @@ int main() {
   zone_debug_reports_rooms_doors_and_the_pass_verdict();
   zone_overlay_stays_inside_the_image_and_says_nothing_when_there_is_nothing_to_show();
   sessions_swap_through_sizes_and_back();
+  particle_effects_play_in_an_authoring_view();
   unsupported_sizes_have_no_session();
   viewport_option_accepts_auto_and_supported_sizes_only();
   ImGui::DestroyContext();

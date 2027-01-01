@@ -4,37 +4,11 @@
 #include <cstdint>
 #include <vector>
 #include "../types/vec2.hpp"
+#include "particle_core.hpp"
 
 namespace blit {
-  /// @brief A value picked uniformly from [min, max] for each particle; equal ends give a constant.
-  struct ParticleRange {
-    /// @brief Lowest value.
-    float min = 0;
-    /// @brief Highest value; must not be below `min`.
-    float max = 0;
-  };
-  /// @brief Straight (not premultiplied) 8-bit RGBA.
-  struct ParticleColor {
-    /// @brief Red, 0 to 255.
-    uint8_t r = 255;
-    /// @brief Green, 0 to 255.
-    uint8_t g = 255;
-    /// @brief Blue, 0 to 255.
-    uint8_t b = 255;
-    /// @brief Alpha, 0 (transparent) to 255 (opaque).
-    uint8_t a = 255;
-  };
   /// @brief Where particles spawn around the origin: the point itself, a disc of `radius`, or a box of `half_extents`.
   enum class ParticleShape { Point, Circle, Rectangle };
-
-  /// @brief A colour reached at fraction `at` of each particle's life, between ParticleConfig::color (at 0)
-  /// and ParticleConfig::end_color (at 1).
-  struct ParticleColorStop {
-    /// @brief Life fraction, strictly between 0 and 1 and greater than the previous stop's.
-    float at = 0.5f;
-    /// @brief Straight RGBA reached at `at`.
-    ParticleColor color;
-  };
 
   /// @brief Periodic force `amplitude * sin(2π (t + phase_ms) / period_ms)`, where t is emitter time since start().
   /// It is shared by every live particle (a gust), unlike gravity it changes over time. Off while period_ms is 0.
@@ -165,9 +139,8 @@ namespace blit {
     // Motion restarts analytically from these at each ground contact (segment_us after birth).
     Vec2 initial_pos, initial_vel;
     float initial_size = 1, initial_rotation = 0, spin = 0;
-    // Emitter time in microseconds: whole numbers keep birth and expiry exact without double maths.
-    uint64_t born_us = 0;
-    uint32_t lifetime_us = 0, segment_us = 0;
+    particle_core::Life life;
+    uint32_t segment_us = 0;
     // Ground only: per-particle random stream for contacts, so outcomes do not depend on update order.
     uint32_t contact_random = 0;
     Vec2 ground_origin;
@@ -226,26 +199,20 @@ namespace blit {
 
   private:
     struct Motion { Vec2 pos, vel; };
-    float random();
-    float sample(ParticleRange range);
-    uint64_t birth_us(uint64_t index) const;
     void spawn(uint64_t born_us);
     void expire(uint64_t now_us);
     void evaluate(Particle &particle, uint64_t now_us) const;
     Motion motion(Vec2 pos, Vec2 vel, uint64_t from_us, uint64_t to_us) const;
     float surface(const Particle &particle, float x) const;
     void move_on_ground(Particle &particle, uint64_t now_us) const;
-    ParticleColor color_at(float t) const;
     ParticleConfig config_;
     std::vector<Particle> pool_;
     Vec2 origin_;
     size_t count_ = 0;
-    uint32_t previous_ = 0, random_ = 1;
-    // Birth k happens at exactly k * 10^9 / rate_mhz_ microseconds (rounded up), so the
-    // schedule never drifts however updates are split.
-    uint64_t rate_mhz_ = 0;
+    uint32_t previous_ = 0;
+    particle_core::Random random_;
+    particle_core::Births births_;
     uint64_t elapsed_us_ = 0, next_expiry_us_ = 0;
-    uint64_t next_birth_index_ = 1;
     bool prepared_ = false, emitting_ = false;
   };
 }

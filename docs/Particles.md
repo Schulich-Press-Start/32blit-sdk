@@ -158,7 +158,7 @@ After explicit reservation, an out-of-bound asset fails to load instead of enlar
 
 The design borrows principles—not code or assets—from [Deki Particles](https://github.com/dekiengine/deki-particles) and its [generated component reference](https://dekiengine.github.io/deki-particles/): reusable immutable authoring recipes, private bounded emitter state, point/circle/rectangle spawning, and gravity/drag/lifetime/size/color/rotation operations. The repository has no `/docs` directory; its README links the generated reference. No Deki graph implementation, renderer or artwork is included. This SDK deliberately uses a small named recipe instead of a node-graph framework.
 
-This is the 2D authoring/runtime boundary. Future 3D particles should consume an appropriate Pip 3D integration; these changes do not introduce a second 3D engine or claim 3D particle support.
+This page is about 2D particles. 3D scenes use `ParticleEmitter3D` and games without a scene `sdk::ParticleEffect3D` (`libs/three_d/particles_3d.hpp`); see `docs/site/src/start/3d-particles.md`. Both share their random numbers, birth times, drag, colours and expiry with `blit::ParticleEmitter` through `engine/particle_core.hpp`, so a fix there reaches 2D and 3D. A `.vfx.json` recipe works in pixels and cannot be used for a 3D effect.
 
 ## Official examples and the API cutover
 

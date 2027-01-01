@@ -411,7 +411,7 @@ namespace editor {
         const auto &field = type->fields[i];
 #ifndef __EMSCRIPTEN__
         // One swatch edits an SDK component's three colour channels as one step; the numbers stay below it.
-        if(const std::string_view red=field.name;editable && type->field_count-position>2 && (red=="r" || red=="tint_r") && help) {
+        if(const std::string_view red=field.name;editable && type->field_count-position>2 && (red=="r" || red=="tint_r" || red=="end_r") && help) {
           std::array<const sdk::FieldInfo *,3> channels{&field,type->fields+order[position+1],type->fields+order[position+2]};
           float rgb[3];
           bool changed=false;
@@ -424,8 +424,9 @@ namespace editor {
             if(text) sdk::parse_value(sdk::FieldType::UInt32,text,&number);
             rgb[channel]=float(std::min(number,255u))/255.0f;
           }
-          field_label("Color",0.0f,changed);
-          const bool applied=color_edit_button("##color",rgb);
+          const bool end_color=red=="end_r";
+          field_label(end_color?"End color":"Color",0.0f,changed);
+          const bool applied=color_edit_button(end_color?"##end_color":"##color",rgb);
           if(applied) {
             std::vector<std::pair<std::string,std::string>> edits;
             for(size_t channel=0;channel<3;++channel)

@@ -234,6 +234,43 @@ struct Billboard3DValue {
   /// @brief Fraction of the original frame removed from the bottom; top, scale and pivot stay fixed.
   float clip_bottom=0;
 };
+/// @brief What one particle looks like.
+enum class ParticleShape3D : uint8_t {
+  /// @brief A round dot that fades to its edge.
+  Soft = 0,
+  /// @brief An uneven cloud, for flames and smoke.
+  Puff = 1,
+  /// @brief A small hard dot, or a streak when `streak` is set.
+  Spark = 2
+};
+/// @brief One particle to draw. ParticleEffect3D (particles_3d.hpp) makes them, or fill them in yourself.
+struct Particle3DValue {
+  /// @brief Centre in the world.
+  Vec3D position{};
+  /// @brief Radius in world units.
+  float radius=.1f;
+  /// @brief From the centre to the far end of its tail, for Spark; zero draws a dot.
+  Vec3D streak{};
+  /// @brief Colour.
+  Color3D color{};
+  /// @brief Opacity, 0 to 255.
+  uint8_t opacity=255;
+  /// @brief How much it shines: 0 covers what is behind it, 255 only adds light.
+  uint8_t glow=0;
+  /// @brief Shape.
+  ParticleShape3D shape=ParticleShape3D::Soft;
+  /// @brief Any number; its low three bits pick one of eight versions of Puff.
+  uint8_t variant=0;
+};
+/// @brief What the renderer reserves for particles.
+struct ParticleLimits3D {
+  /// @brief Most particles in one frame, up to 4096.
+  uint16_t particles=256;
+  /// @brief Most pixels all particles of one frame may cover together, counting overlaps. When an effect
+  /// comes so close that it needs more, its largest particles are drawn smaller until it fits. 0 allows
+  /// as many as the picture has.
+  uint32_t pixels=0;
+};
 /// @brief Fixed renderer limits, reserved at creation.
 struct Config3D {
   /// @brief Most live meshes.
@@ -274,6 +311,12 @@ struct Stats3D {
   /// @brief Horizontal bands the last completed render copied from the previous frame instead of drawing;
   /// always 0 unless Renderer3D::set_band_reuse() is on. The frame has BLIT3D_BANDS bands.
   uint16_t reused_bands=0;
+  /// @brief Particles the last render drew; those outside the picture are not counted.
+  uint16_t particles=0;
+  /// @brief Particles it drew smaller to stay within ParticleLimits3D::pixels.
+  uint16_t shrunk_particles=0;
+  /// @brief Pixels they covered, counting overlaps and what scenery hid.
+  uint32_t particle_pixels=0;
 };
 
 BLIT3D_VARIANT_BEGIN
@@ -449,9 +492,9 @@ public:
   /// @return false on failure.
   bool prepare_environment(Error3D& error);
   /// @brief Choose the sky, fog, weather and water (environment_3d.hpp) of the next frames; no allocation.
-  /// Meshes and cutout billboards are drawn first, then water, clouds and sun, fog, alpha billboards
-  /// (which fade into the fog) and weather. A default value turns everything off. Every changed value,
-  /// so also a moving cloud or a falling drop, makes set_band_reuse() draw all bands again.
+  /// Meshes and cutout billboards are drawn first, then water, clouds and sun, fog, alpha billboards and
+  /// particles (which fade into the fog) and weather. A default value turns everything off. Every changed
+  /// value, so also a moving cloud or a falling drop, makes set_band_reuse() draw all bands again.
   /// @param environment What surrounds the scene.
   /// @param error InvalidEnvironment for a value that is not finite or out of range, InvalidConfig when
   /// something is switched on before prepare_environment().
@@ -509,6 +552,22 @@ public:
   /// @return false on failure.
   bool render_scene(blit::Surface& destination, const Instance3D* instances, size_t count,
                     const Billboard3D* billboards, size_t billboard_count, Error3D& error);
+  /// @brief Reserve what drawing particles needs: about 13 KB plus 130 bytes for each particle. Call it
+  /// while loading. Another call can raise the number of particles and replaces the pixel limit.
+  /// @param limits How many particles and pixels one frame may have.
+  /// @param error InvalidConfig for more than 4096 particles, OutOfMemory when it cannot be allocated.
+  /// @return false on failure.
+  bool prepare_particles(const ParticleLimits3D& limits, Error3D& error);
+  /// @brief Choose the particles of the next frames; they are copied and nothing is allocated. Every
+  /// render draws them until the next call. They are hidden by meshes and cutout billboards, sorted
+  /// together with alpha billboards by distance, fade into fog and where they meet a surface, and
+  /// neither cast shadows nor receive light.
+  /// @param particles The particles in any order; null with a count of 0.
+  /// @param count How many.
+  /// @param error CapacityExceeded for more than prepare_particles() reserved, InvalidTransform for a
+  /// value that is not finite or a negative radius.
+  /// @return false on failure, leaving the particles unchanged.
+  bool set_particles(const Particle3DValue* particles, size_t count, Error3D& error);
   /// @brief Opt-in full-frame depth copy, e.g. for image-based reprojection. Enabling allocates
   /// render_width()*render_height() uint16_t values; each render then also copies every band's
   /// depth (2 bytes per pixel). Disabling frees the buffer.

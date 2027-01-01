@@ -104,6 +104,19 @@ target_compile_definitions(blit_skin_bench PRIVATE
     BLIT3D_BENCH_COMPILER_VERSION="${CMAKE_CXX_COMPILER_VERSION}"
     BLIT3D_BENCH_BUILD_CONFIG="$<IF:$<BOOL:$<CONFIG>>,$<CONFIG>,unspecified>")
 
+# The particle simulation and how it is drawn. Counts every allocation, so it stays a program of its own.
+add_executable(blit_particles_3d_tests particles_3d_test.cpp surface_api.cpp)
+target_link_libraries(blit_particles_3d_tests PRIVATE Blit3D BlitEngine)
+set_target_properties(blit_particles_3d_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME Blit3D.Particles COMMAND blit_particles_3d_tests)
+set_tests_properties(Blit3D.Particles PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
+# The cost of every preset near and far, and the picture sheet; not a test.
+add_executable(blit_particles_bench EXCLUDE_FROM_ALL particles_bench.cpp surface_api.cpp)
+target_link_libraries(blit_particles_bench PRIVATE Blit3D BlitEngine)
+set_target_properties(blit_particles_bench PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+
 add_executable(blit_skeleton_3d_tests skeleton_3d_test.cpp)
 target_link_libraries(blit_skeleton_3d_tests PRIVATE Blit3D)
 set_target_properties(blit_skeleton_3d_tests PROPERTIES
@@ -219,7 +232,9 @@ set_tests_properties(Blit3D.TextureMapping PROPERTIES TIMEOUT 30)
 # Real private billboard rasterizer against a plain per-pixel loop, and the cost of both.
 add_executable(blit_billboard_span_tests billboard_span_test.cpp)
 add_executable(blit_billboard_bench EXCLUDE_FROM_ALL billboard_bench.cpp)
-foreach(target IN ITEMS blit_billboard_span_tests blit_billboard_bench)
+# The particle pixel loop uses the same private header.
+add_executable(blit_particle_draw_tests particle_draw_test.cpp)
+foreach(target IN ITEMS blit_billboard_span_tests blit_billboard_bench blit_particle_draw_tests)
     set_target_properties(${target} PROPERTIES
         CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
     foreach(property IN ITEMS INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS)
@@ -233,6 +248,7 @@ foreach(target IN ITEMS blit_billboard_span_tests blit_billboard_bench)
         endif()
     endforeach()
 endforeach()
+add_test(NAME Blit3D.ParticlePixels COMMAND blit_particle_draw_tests)
 add_test(NAME Blit3D.BillboardSpans COMMAND blit_billboard_span_tests)
 set_tests_properties(Blit3D.BillboardSpans PROPERTIES TIMEOUT 60)
 

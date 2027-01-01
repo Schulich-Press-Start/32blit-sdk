@@ -11,6 +11,7 @@ namespace editor {
     constexpr Companion companions[] = {
       {"MeshRenderer3D", "Transform3D"}, {"Camera3D", "Transform3D"}, {"Light3D", "Transform3D"},
       {"Motion3D", "Transform3D"}, {"Collider3D", "Transform3D"}, {"RigidBody3D", "Transform3D"},
+      {"ParticleEmitter3D", "Transform3D"},
       {"Sprite3D", "Transform3D"}, {"Ui3D", "Transform3D"}, {"Decal3D", "Transform3D"}, {"Zone3D", "Transform3D"},
       {"Portal3D", "Transform3D"}, {"Parent3D", "Transform3D"}, {"AudioEmitter3D", "Transform3D"},
       {"LightBeam3D", "Transform3D"}, {"Water3D", "Transform3D"},

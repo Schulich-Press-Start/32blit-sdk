@@ -22,6 +22,8 @@ BLIT3D_VARIANT_BEGIN
     float sun_visible = 0;
     /// @brief Rain or snow that is not in the picture yet.
     Weather3DValue weather{};
+    /// @brief The fog the picture was drawn with. Particles that are not in the picture yet fade into it.
+    Fog3DValue fog{};
   };
 
   /// @brief Whether a picture of this sky can have a lens flare at all.

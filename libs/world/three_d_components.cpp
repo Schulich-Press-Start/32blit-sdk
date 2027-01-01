@@ -40,6 +40,7 @@ namespace sdk {
   SDK_COMPONENT(Portal3D, zone_a, zone_b, width, height, open);
   SDK_COMPONENT(ZoneMember3D, zone);
   SDK_COMPONENT(Lod3D, dist_1, dist_2, mesh_1, mesh_2);
+  SDK_COMPONENT(ParticleEmitter3D, enabled, preset, loop, amount, size, speed, life, opacity, own_colors, r, g, b, end_r, end_g, end_b, seed);
   SDK_COMPONENT(Decal3D, texture, width, height, pivot_x, pivot_y, visible, lit, r, g, b, opacity,
                 alpha_cutoff, blend, filter, depth_bias);
   SDK_COMPONENT(UvScroll3D, scroll_u, scroll_v);
@@ -251,6 +252,27 @@ namespace sdk {
 
   const char *validate_uvscroll3d(const UvScroll3D &value) noexcept {
     return bounded(value.scroll_u) && bounded(value.scroll_v) ? nullptr : "UvScroll3D speeds must be finite and within one million texture repeats per second.";
+  }
+
+  ParticleSettings3D to_particle_settings3d(const ParticleEmitter3D &value) noexcept {
+    ParticleSettings3D settings;
+    settings.preset = value.preset;
+    settings.loop = value.loop;
+    settings.amount = value.amount;
+    settings.size = value.size;
+    settings.speed = value.speed;
+    settings.life = value.life;
+    settings.opacity = value.opacity;
+    settings.own_colors = value.own_colors;
+    settings.start_color = {uint8_t(value.r), uint8_t(value.g), uint8_t(value.b)};
+    settings.end_color = {uint8_t(value.end_r), uint8_t(value.end_g), uint8_t(value.end_b)};
+    return settings;
+  }
+
+  const char *validate_particle_emitter3d(const ParticleEmitter3D &value) noexcept {
+    if(value.r > 255 || value.g > 255 || value.b > 255 || value.end_r > 255 || value.end_g > 255 || value.end_b > 255)
+      return "Particle colours must be between 0 and 255.";
+    return validate_particle_settings3d(to_particle_settings3d(value));
   }
 
   const char *validate_audio_emitter3d(const AudioEmitter3D &value) noexcept {

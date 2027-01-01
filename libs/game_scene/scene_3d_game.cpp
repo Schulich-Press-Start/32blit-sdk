@@ -9,6 +9,7 @@ namespace sdk {
       cameras_(game.world, game.world.capacity()), lights_(game.world, game.world.capacity()),
       motions_(game.world, game.world.capacity()), parents_(game.world, game.world.capacity()),
       sprites_(game.world, game.world.capacity()), ui_panels_(game.world, game.world.capacity()),
+      particle_emitters_(game.world, game.world.capacity()),
       decals_(game.world, game.world.capacity()), uv_scrolls_(game.world, game.world.capacity()),
       post_effects_(game.world, game.world.capacity()), skies_(game.world, game.world.capacity()),
       fogs_(game.world, game.world.capacity()), weathers_(game.world, game.world.capacity()),

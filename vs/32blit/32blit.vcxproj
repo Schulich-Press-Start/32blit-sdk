@@ -154,6 +154,7 @@
     <ClInclude Include="..\..\32blit\engine\file.hpp" />
     <ClInclude Include="..\..\32blit\engine\input.hpp" />
     <ClInclude Include="..\..\32blit\engine\particle.hpp" />
+    <ClInclude Include="..\..\32blit\engine\particle_core.hpp" />
     <ClInclude Include="..\..\32blit\engine\save.hpp" />
     <ClInclude Include="..\..\32blit\engine\timer.hpp" />
     <ClInclude Include="..\..\32blit\engine\tweening.hpp" />

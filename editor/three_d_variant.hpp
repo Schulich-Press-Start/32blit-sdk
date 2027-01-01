@@ -45,6 +45,10 @@ namespace editor {
     /// @return False when the object cannot be previewed.
     virtual bool preview_transform(uint32_t document_index, const sdk::Transform3DValue &value,
                                    sdk::Error3D &error) noexcept = 0;
+    /// @brief Play the scene's particle effects for a while.
+    /// @param elapsed_ms Time since the last call in milliseconds.
+    /// @return True when the scene has an effect, so it must be drawn again.
+    virtual bool preview_particles(uint32_t elapsed_ms) noexcept = 0;
     /// @brief An object's world transform.
     /// @param document_index Object index in the document.
     /// @param output Receives the transform; unchanged on failure.

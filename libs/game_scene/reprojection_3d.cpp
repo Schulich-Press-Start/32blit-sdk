@@ -6,6 +6,7 @@
 #include "../three_d/detail/fog.hpp"
 #include "../three_d/detail/sky.hpp"
 #include "scene_threads.hpp"
+#include "../three_d/particles_3d.hpp"
 #include "engine/engine.hpp"
 
 #include <algorithm>
@@ -178,6 +179,8 @@ struct Reprojection3D::Impl {
   std::unique_ptr<uint16_t[]> keys, direct;
   // The sky's colour in each row of the view, for holes past the ground.
   std::unique_ptr<effects::SkyRow[]> sky_rows;
+  // Particles of the frame being drawn, which the packet's own picture leaves out.
+  std::vector<Particle3DValue> particles;
   ScenePacket3D packet;
   std::vector<ScenePacket3D::Overlay> overlays;
   // Rain or snow of the frame being drawn, which the packet's own picture leaves out.
@@ -239,13 +242,14 @@ struct Reprojection3D::Impl {
       direct.reset(new(std::nothrow) uint16_t[render_pixels]());
       if(!direct) return fail_allocation();
     }
-    const size_t draws = scene.config().max_draws;
-    reserve(packet, draws);
+    const size_t draws = scene.config().max_draws, most_particles = scene.config().max_particles;
+    reserve(packet, draws, most_particles);
 #if BLIT_SCENE_HAS_THREADS
-    reserve(pending, draws);
-    reserve(working, draws);
+    reserve(pending, draws, most_particles);
+    reserve(working, draws, most_particles);
 #endif
     overlays.reserve(draws);
+    particles.reserve(most_particles);
     keys.reset(new(std::nothrow) uint16_t[size_t(view_width) * size_t(view_height)]());
     sky_rows.reset(new(std::nothrow) effects::SkyRow[size_t(view_height)]);
     return (keys && sky_rows) || fail_allocation();
@@ -296,7 +300,8 @@ struct Reprojection3D::Impl {
     disable_capture();
   }
 
-  static void reserve(ScenePacket3D &each, size_t draws) {
+  static void reserve(ScenePacket3D &each, size_t draws, size_t most_particles) {
+    each.particles.reserve(most_particles);
     each.instances.reserve(draws);
     each.billboards.reserve(draws);
     each.overlays.reserve(draws);
@@ -371,11 +376,13 @@ struct Reprojection3D::Impl {
     return camera;
   }
 
-  // Records the picture a warp starts from. Falling drops would be stretched with the wall behind them,
-  // so they stay out of it and are drawn after the warp.
+  // Records the picture a warp starts from, without what is drawn after the warp. Falling drops and
+  // particles would be stretched with the wall behind them.
   bool record_source(const Camera3DValue &camera, SceneDynamicFilter3D dynamic, Error3D &error) {
     if(!scene.record(packet, error, &camera, settings.overlays ? dynamic : SceneDynamicFilter3D{})) return false;
     overlays.swap(packet.overlays);
+    particles.swap(packet.particles);
+    packet.particles.clear();
     weather = packet.environment.weather;
     packet.environment.weather = {};
     return true;
@@ -386,6 +393,31 @@ struct Reprojection3D::Impl {
                          SceneDynamicFilter3D dynamic, Error3D &error) {
     const auto camera = render_camera(screen_camera, false);
     return same_camera(recorded_camera, camera) || record_source(camera, dynamic, error);
+  }
+
+  // Particles over a whole picture that was drawn without them.
+  void draw_particles(const std::vector<Particle3DValue> &values, const Camera3DValue &camera, const Fog3DValue &fog, uint16_t *color,
+                      size_t stride, const uint16_t *depth, size_t depth_stride, uint16_t depth_offset, int width, int height) {
+    if(values.empty()) return;
+    ParticlePicture3D target;
+    target.pixels = color;
+    target.stride = stride;
+    target.depth = depth;
+    target.depth_stride = depth_stride;
+    target.depth_offset = depth_offset;
+    target.width = width;
+    target.height = height;
+    target.shown_width = view_width;
+    target.shown_height = view_height;
+    target.fog = fog;
+    scene.present_particles(values, camera, target);
+  }
+
+  // The particles a raw Scene3D::render_frame() left out of the picture that keep_warm() copied.
+  void draw_warm_particles(uint16_t *color, size_t stride, const Camera3DValue &camera) {
+    const Slot &slot = slots[shown_slot];
+    draw_particles(scene.frame_particles(), camera, slot.layers.fog, color, stride, slot.depth.get(), size_t(render_width), 0, render_width,
+                   render_height);
   }
 
   void crop(const Slot &source, reproject_detail::Target target) const {
@@ -520,6 +552,7 @@ struct Reprojection3D::Impl {
       if(stopping) break;
       pending.instances.swap(working.instances);
       pending.billboards.swap(working.billboards);
+      pending.particles.swap(working.particles);
       copy_values(pending, working);
       const uint64_t seq = pending_seq, record_ns = pending_record_ns;
       const bool with_depth = pending_depth;
@@ -580,9 +613,11 @@ struct Reprojection3D::Impl {
   void submit_locked(uint64_t record_ns) {
     pending.instances.swap(packet.instances);
     pending.billboards.swap(packet.billboards);
+    pending.particles.swap(packet.particles);
     copy_values(packet, pending);
     pending_record_ns = record_ns;
-    pending_depth = capturing;
+    // A picture with particles in it is never warped: that would stretch them with the wall behind them.
+    pending_depth = capturing && pending.particles.empty();
     ++pending_seq;
     work_cv.notify_all();
   }
@@ -870,7 +905,7 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   }
   const auto shown_camera = self.render_camera(screen_camera, false);
   // A turn only needs depth for what is drawn behind something later on.
-  const bool needs_depth = !self.overlays.empty() || self.weather.enabled ||
+  const bool needs_depth = !self.overlays.empty() || !self.particles.empty() || self.weather.enabled ||
                            detail::warped_sun_visibility3d(source.layers.sky, shown_camera, nullptr) > 0;
   // A camera that has not moved since the render (standing still) needs a crop, not a warp.
   if(same_camera(source_camera, shown_camera)) {
@@ -966,12 +1001,14 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   const effects::Fog fog = foggy ? effects::make_fog(fog_value, screen_camera.near_plane, effects::RedBits::Low) : effects::Fog{};
   for(const auto &overlay : self.overlays)
     reproject_detail::draw_overlay(overlay, screen_camera, screen_view, target, foggy ? &fog : nullptr);
+  // Warp keys are depth + 1.
+  self.draw_particles(self.particles, screen_camera, fog_value, target.color, size_t(sw), target.key, size_t(sw), 1, sw, sh);
   if(self.weather.enabled)
     self.scene.present_weather(self.weather, screen_camera, {target.color, size_t(sw), target.key, size_t(sw), sw, 0, sh}, 1);
   // The layers go on once, after the warp; the worker's source must stay without them. The sun is the
   // source's own, but where it shows and what hides it follow the warped picture.
   const auto &sky = self.slots[self.shown_slot].layers.sky;
-  const detail::ScreenLayers3D layers{self.packet.post_fx, shown_camera, sky, detail::warped_sun_visibility3d(sky, shown_camera, target.key), {}};
+  const detail::ScreenLayers3D layers{self.packet.post_fx, shown_camera, sky, detail::warped_sun_visibility3d(sky, shown_camera, target.key), {}, {}};
   if(self.scale > 1 ? !self.enlarge(target.color, sw, screen, layers, error)
                     : !self.scene.present_layers(screen, layers, error)) return false;
   const uint64_t overlaid_ns = monotonic_ns();
@@ -1038,6 +1075,7 @@ bool Reprojection3D::render_direct(blit::Surface &screen, const Camera3DValue &s
     rendered_ns = monotonic_ns();
     auto *const pixels = reinterpret_cast<uint16_t *>(screen.data);
     self.keep_warm(pixels, screen.row_stride / 2, camera, layers, draw_ns, rendered_ns);
+    self.draw_warm_particles(pixels, screen.row_stride / 2, camera);
     self.draw_warm_weather(pixels, screen.row_stride / 2, camera);
     if(!self.scene.present_layers(screen, layers, error)) return false;
   } else {
@@ -1051,6 +1089,7 @@ bool Reprojection3D::render_direct(blit::Surface &screen, const Camera3DValue &s
     rendered_ns = monotonic_ns();
     // Before show(), which may finish the frame in place.
     self.keep_warm(self.direct.get(), size_t(rw), camera, layers, draw_ns, rendered_ns);
+    self.draw_warm_particles(self.direct.get(), size_t(rw), camera);
     self.draw_warm_weather(self.direct.get(), size_t(rw), camera);
     if(!self.show(self.direct.get(), screen, layers, error)) return false;
   }

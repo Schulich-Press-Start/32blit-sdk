@@ -2542,6 +2542,27 @@ is measured.
 
 While walking with reprojection, a warp is often drawn and then replaced, because it misses too much of the picture. A cheap test of the best possible coverage found some of those beforehand. In a private first-person level it cut warp and fill time from 8.55 to 8.11 ms a frame while walking and from 4.42 to 4.31 ms while turning, but presentations did not rise (38.9 to 38.6 and 48.4 to 48.0 per second, three runs each), so it was not kept.
 
+### 3D particles
+
+Not measured on a device yet. `blit_particles_bench` (built by `tools/three-d-checks`, not a test) prices every preset:
+
+```sh
+blit_particles_bench                                  # all presets, near (1.5 m) and far (8 m)
+blit_particles_bench --preset smoke --distance near   # one row
+blit_particles_bench --distance near --limit 38400    # half the pixel limit
+blit_particles_bench --sheet sheet.ppm                # the picture of every preset, near and far
+```
+
+Each frame is drawn without and with the particles in turns, so `added` and `cpu` are what the effect costs. The checksum covers every picture with particles. It does not depend on bands or lanes, so compare it only to prove that two builds of one compiler draw the same.
+
+What the design rests on:
+
+- A particle faces the camera exactly, so it is an upright square with one depth and one colour. `detail/particle_draw.hpp` therefore needs no triangle setup, perspective divide or texture colour: it stretches one row of a 64x64 coverage map, reuses it for every screen row that shows the same texels, and blends with the arithmetic of the alpha billboard loop. `Blit3D.ParticlePixels` compares the two.
+- The owner thread places and sorts the particles once per frame. The bands then only read them, merged with the alpha billboards by distance. Nothing writes depth.
+- One pixel limit for the whole frame bounds fill. When it is exceeded, one largest radius is searched for all particles, so small ones never change, none disappears, and the picture changes gradually while an effect comes closer. Dropping particles would make them flicker.
+- A particle fades over one radius in front of a surface, by the difference of two stored depths. It makes hidden pixels keep their value without a compare, and removes the hard line where smoke meets the floor.
+- `Reprojection3D` leaves particles out of the picture it warps and draws them over the result on the presenting thread, like its overlays. They then cost one core, and `Alpha` billboards are always behind them.
+
 ## Reproducible before/after records
 
 Keep machine-readable records alongside the experiment's public procedural source or in an approved results artifact, with this structure:

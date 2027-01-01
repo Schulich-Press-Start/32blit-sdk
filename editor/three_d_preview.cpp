@@ -12,6 +12,7 @@
 #include "three_d_orientation.hpp"
 #include "project_file_publication.hpp"
 #include "toolbar.hpp"
+#include "frame_pacing.hpp"
 #include "numeric_field.hpp"
 #include <cstring>
 #include "component_draft.hpp"
@@ -265,6 +266,9 @@ namespace editor {
       OrientationGizmo3D orientation{};
       // Zone3D / Portal3D wireframes, collected for the overlay whenever the view is drawn.
       bool show_zones=true;
+      // Particle effects move while this view is shown.
+      bool play_particles=true;
+      uint64_t particles_ms=0;
       std::vector<sdk::ZoneDebug3D> zone_boxes;
       // Game-sized screen-UI overlay, rebuilt only when this key changes.
       bool show_screen_ui=true;
@@ -672,6 +676,14 @@ namespace editor {
         if(error!=sdk::Error3D::None) v.error=session->error_text(error);
       }
       if(v.image_dirty&&!v.billboards.empty()) refresh_bounds(v);
+      if(v.play_particles && v.scene) {
+        // A view that was hidden for a while carries on instead of catching up.
+        constexpr uint64_t longest_step_ms=100;
+        constexpr double frame_ms=1000.0/30;
+        const uint64_t now=SDL_GetTicks64();
+        if(v.scene->preview_particles(uint32_t(std::min(now-v.particles_ms,longest_step_ms)))) {v.image_dirty=true;request_frame(frame_ms);}
+        v.particles_ms=now;
+      }
       render(v);
       draw->AddRectFilled(origin,{origin.x+available.x,origin.y+available.y},IM_COL32(32,39,52,255));
       if(v.image.texture) {
@@ -870,6 +882,7 @@ namespace editor {
       // Decal3D is one path and plain numbers, so the SDK's validator judges a bad size,
       // cutoff or bias as the field is typed; the prepare below reports a missing image.
       else if(name=="Decal3D") validate(sdk::Decal3D{},sdk::validate_decal3d);
+      else if(name=="ParticleEmitter3D") validate(sdk::ParticleEmitter3D{},sdk::validate_particle_emitter3d);
       else if(name=="UvScroll3D") validate(sdk::UvScroll3D{},sdk::validate_uvscroll3d);
       else if(name=="PostFx3D") validate(sdk::PostFx3D{},sdk::validate_post_fx3d);
       else if(name=="Sky3D") validate(sdk::Sky3D{},sdk::validate_sky3d);
@@ -959,6 +972,7 @@ namespace editor {
         case Placement3D::PointLight: return {"Light3D","point"};
         case Placement3D::Room: return {"Zone3D","room"};
         case Placement3D::Door: return {"Portal3D","door"};
+        case Placement3D::Particles: return {"ParticleEmitter3D","effect"};
       }
       return {};
     }();
@@ -1017,6 +1031,7 @@ namespace editor {
         // and the debug overlay shows the box that results.
         case Placement3D::Room: added=place(sdk::Zone3D{},at(camera.target));break;
         case Placement3D::Door: added=place(sdk::Portal3D{},at(camera.target));break;
+        case Placement3D::Particles: added=place(sdk::ParticleEmitter3D{},at(standing_point(camera,0)));break;
       }
       return added && accept_three_d_edit(index,type->name,was_ready,prepared,error);
       } catch(const std::exception &exception) {
@@ -1335,6 +1350,8 @@ namespace editor {
       ImGui::Checkbox("Screen UI",&view.show_screen_ui);
       ImGui::Checkbox("Rooms and doors (view only)",&view.show_zones);
       item_tooltip("Wireframe Zone3D rooms and Portal3D openings, coloured by what this view's camera submits.");
+      ImGui::Checkbox("Play particles (view only)",&view.play_particles);
+      item_tooltip("Turn this off to hold the particle effects still, which also saves battery.");
       ImGui::TextUnformatted("Grid metres");ImGui::SameLine();
       float grid_metres=view.grid.spacing;
       if(numeric_edit<float>("##Grid metres",sdk::FieldType::Float,view.grid.spacing,grid_metres,ImGui::GetFontSize()*7,.1f,.01f,1000.0)) view.grid.spacing=grid_metres;
@@ -1352,6 +1369,8 @@ namespace editor {
       item_tooltip("Creates a saved camera and deactivates the previous editable active camera. One Undo step.");
       if(ImGui::Button("Add directional light from view")) place_three_d(project,Placement3D::DirectionalLight);
       if(ImGui::Button("Add point light at view target")) place_three_d(project,Placement3D::PointLight);
+      if(ImGui::Button("Add particle effect")) place_three_d(project,Placement3D::Particles);
+      item_tooltip("Adds a fire on the ground in front of the view. Choose smoke, sparks, steam or an explosion in the inspector.");
       if(ImGui::Button("Add room (Zone3D) at view target")) place_three_d(project,Placement3D::Room);
       item_tooltip("An axis-aligned room box. Its contents are submitted only when this view's camera can "
                             "reach it, so switch on Rooms and doors to see what that hides.");
