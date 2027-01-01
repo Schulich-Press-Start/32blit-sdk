@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <limits>
+#include <random>
+#include <utility>
 #include <vector>
 
 #include "Core/Color.hpp"
@@ -316,10 +318,53 @@ bool sampling_modes() {
     }
     return true;
 }
+// Triangle setup compares float bits and works in NEON; the plain float expressions are the contract.
+bool setup_helpers_match_plain_floats() {
+    namespace setup=sdk::triangle_setup_detail;
+    std::mt19937 random(11);
+    const float special[]={0.0f,-0.0f,.5f,-.5f,1.0f,-1.0f,.25f,.251f,.2505f,8388607.5f,-8388609.0f,4e9f,1e-30f,59.5f,60.0f,60.5f};
+    const auto value=[&](float low,float high) {
+        return random()%4==0 ? special[random()%std::size(special)] : std::uniform_real_distribution<float>(low,high)(random);
+    };
+    size_t flat=0, empty=0;
+    for (int i=0; i<200000; ++i) {
+        std::array<setup::Corner,3> c;
+        for (auto &corner : c) {
+            const float light=value(-.2f,1.2f);
+            corner={value(-9,330),value(-9,70),value(1,9),value(1,9),light,light,light,value(-40,40),value(-40,40)};
+        }
+        // Half the cases keep light within the flat limit of the first corner, or close to it.
+        if (i&1) for (int k=1; k<3; ++k) {
+            c[k].r=c[0].r+std::uniform_real_distribution<float>(-7e-4f,7e-4f)(random);
+            c[k].g=c[0].g; c[k].b=c[0].b;
+        }
+        const setup::Corner *a=&c[0], *b=&c[1], *d=&c[2], *ra=a, *rb=b, *rd=d;
+        setup::sort_by_y(a,b,d);
+        if (ra->y>rb->y) std::swap(ra,rb);
+        if (rb->y>rd->y) std::swap(rb,rd);
+        if (ra->y>rb->y) std::swap(ra,rb);
+        CHECK(a==ra && b==rb && d==rd);
+        const auto row=[](float y) { return int(std::ceil(std::clamp(y-.5f,0.0f,60.0f))); };
+        const auto rows=setup::covered_rows(*a,*b,*d,60);
+        CHECK(rows.top==row(a->y) && rows.middle==row(b->y) && rows.bottom==row(d->y));
+        empty+=rows.top==rows.bottom;
+        CHECK(setup::whole(a->u)==std::trunc(a->u));
+        const auto near=[](float p,float q) { return std::fabs(p-q)<1e-3f; };
+        const bool same=near(a->r,b->r)&&near(b->r,d->r)&&near(a->g,b->g)&&near(b->g,d->g)&&near(a->b,b->b)&&near(b->b,d->b);
+        CHECK(setup::same_light(*a,*b,*d)==same);
+        flat+=same;
+        const auto level=[](float light,float maximum) { return unsigned(std::clamp(light,0.0f,1.0f)*maximum+.5f); };
+        const unsigned r=level(a->r,31), g=level(a->g,63), blue=level(a->b,31);
+        const auto weights=setup::light_weights(*a);
+        CHECK(weights.r==r+(r>>4) && weights.g==g+(g>>5) && weights.b==blue+(blue>>4));
+    }
+    CHECK(flat>1000 && flat<190000 && empty>1000);
+    return true;
+}
 }
 
 int main() {
-    if (!moving_plane() || !repeated_uvs() || !sampling_modes()) return 1;
+    if (!setup_helpers_match_plain_floats() || !moving_plane() || !repeated_uvs() || !sampling_modes()) return 1;
     std::puts("Texture mapping: moving plane, both diagonals, fast/general, depth, repeated UVs, mip/filter and Lightmap passed");
     return 0;
 }

@@ -13,8 +13,10 @@
 // For code expanded once per specialization, whose call would spill every live float.
 #if defined(__GNUC__)
 #define BLIT3D_ALWAYS_INLINE inline __attribute__((always_inline))
+#define BLIT3D_INLINE_LAMBDA __attribute__((always_inline))
 #else
 #define BLIT3D_ALWAYS_INLINE inline
+#define BLIT3D_INLINE_LAMBDA
 #endif
 
 namespace sdk::raster_detail {
