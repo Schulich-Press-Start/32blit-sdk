@@ -37,6 +37,8 @@ struct Scene {
   PreparedWater water;
   PreparedFlare flare;
   FlareSun sun;
+  // Volatile, or the compiler works out the whole pose beforehand.
+  volatile float beam_length = 3;
   uint8_t beam[beam_image_width * beam_image_height];
   // Results of kernels that draw nothing, so they cannot be optimised away.
   float sum = 0;
@@ -141,7 +143,13 @@ void run_prepare_sky() { prepare_sky(scene.day.sky, scene.view, RedBits::High, s
 void run_prepare_weather() { prepare_weather(scene.weather, scene.view, RedBits::High, scene.drops); }
 void run_prepare_water() { prepare_water(scene.pool, scene.day.sky, scene.view, RedBits::High, scene.spans, scene.water); }
 void run_day() { scene.sum += day_state3d(17.5f, 24).light_strength; }
-void run_beam() { scene.sum += beam_pose(Affine3D{}, {3, 1, 2}, 3, 1).opacity; }
+void run_beam() {
+  const float length = scene.beam_length;
+  Affine3D world;
+  world.m[3] = length;
+  const BeamPose beam = beam_pose(world, {length * 2, 1, 2}, length, 1);
+  scene.sum += beam.opacity + beam.pose.m[0];
+}
 void run_beam_image() { build_beam_image(0.3f, 1, scene.beam); }
 
 struct Kernel {
