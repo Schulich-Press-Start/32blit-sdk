@@ -16,6 +16,7 @@ The pages in this group:
 | [Materials, textures and vertex colours](3d-materials.md) | Material files, texture formats and limits, filters, texture mapping, vertex colours, and changing materials at runtime |
 | [Sprites, billboards and world UI](3d-billboards.md) | `Sprite3D`, `Ui3D`, `Decal3D`, cutout and alpha, facing, animation, sorting, and 2D UI over or inside the 3D world |
 | [Lighting and shadows](3d-lighting.md) | Gouraud, Flat and Unlit, the light limits, and ground shadows |
+| [3D particles](3d-particles.md) | `ParticleEmitter3D`: fire, smoke, sparks, steam and explosions, from the editor and from code |
 | [3D performance and pitfalls](3d-performance.md) | Measured costs on handheld hardware, settings that matter, and common mistakes |
 | [3D reprojection](3d-reprojection.md) | Holding a steady frame rate by warping the last rendered frame |
 

@@ -173,6 +173,23 @@ namespace editor {
       CHECK(view.scene_.objects().size() == before && !view.dirty(false));
     }
 
+    static void an_added_particle_effect_plays_in_the_view_and_refuses_bad_values() {
+      EditorTestAccess test;
+      auto &view = test.open("scenes/room.scene");
+      const auto before = uint32_t(view.scene_.objects().size());
+      view.place_three_d(test.editor->project_, Placement3D::Particles, {});
+      CHECK(view.notice_.empty() && view.selected_ == before && has(view, "effect"));
+      // The view has prepared the scene with its effect.
+      CHECK(view.refresh_three_d());
+      CHECK(!view.commit_three_d(before, "ParticleEmitter3D", {{"amount", "9"}}));
+      CHECK(contains(view.notice_, "amount"));
+      CHECK(view.commit_three_d(before, "ParticleEmitter3D", {{"preset", "4"}}));
+      CHECK(value(view, "effect", "ParticleEmitter3D", "preset") == "4");
+      view.history(false, false);
+      view.history(false, false);
+      CHECK(view.scene_.objects().size() == before && !view.dirty(false));
+    }
+
     static void an_added_sprite_is_in_the_middle_of_the_2d_view() {
       EditorTestAccess test;
       auto &view = test.open("scenes/a.scene");
@@ -214,6 +231,7 @@ int main(int argc, char **argv) {
   Test::a_file_changed_on_disk_stops_the_start();
   Test::an_unfinished_component_stops_the_start();
   Test::an_added_mesh_stands_on_the_ground_and_one_undo_removes_it();
+  Test::an_added_particle_effect_plays_in_the_view_and_refuses_bad_values();
   Test::an_added_sprite_is_in_the_middle_of_the_2d_view();
 
   ImGui::DestroyContext();

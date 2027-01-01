@@ -48,6 +48,9 @@
     <ClInclude Include="..\..\32blit\engine\particle.hpp">
       <Filter>engine</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\32blit\engine\particle_core.hpp">
+      <Filter>engine</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\32blit\engine\timer.hpp">
       <Filter>engine</Filter>
     </ClInclude>

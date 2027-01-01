@@ -5,12 +5,13 @@
 /// translation unit, so these labels live here rather than in one component's .cpp:
 /// MeshRenderer3D, Sprite3D and Ui3D reach them through three_d_components.hpp, and
 /// Rope3D through physics_3d_components.hpp. Including this header from both is what
-/// keeps them one definition. Only enums three_d.hpp declares belong here; the
+/// keeps them one definition. Only enums libs/three_d declares belong here; the
 /// LightKind3D labels stay in three_d_components.cpp beside that component.
 #pragma once
 
 #include "registry.hpp"
 #include "../three_d/three_d.hpp"
+#include "../three_d/particle_settings_3d.hpp"
 
 namespace sdk::detail {
   template<> struct field_choices_of<LightingMode3D> {
@@ -32,5 +33,9 @@ namespace sdk::detail {
   template<> struct field_choices_of<BillboardBlend3D> {
     static constexpr FieldChoice values[] = {{0, "Cutout"}, {1, "Alpha"}};
     static constexpr uint8_t count = 2;
+  };
+  template<> struct field_choices_of<ParticlePreset3D> {
+    static constexpr FieldChoice values[] = {{0, "Fire"}, {1, "Smoke"}, {2, "Sparks"}, {3, "Steam"}, {4, "Explosion"}};
+    static constexpr uint8_t count = 5;
   };
 }

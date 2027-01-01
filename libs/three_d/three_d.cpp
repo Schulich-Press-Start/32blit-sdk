@@ -17,6 +17,7 @@
 #include "Math/Quant.hpp"
 #include <Platform.hpp>
 #include "detail/ground_shadow.hpp"
+#include "detail/particle_draw.hpp"
 #include "BlitTextureLevels.hpp"
 #include <algorithm>
 #include <atomic>
@@ -459,6 +460,14 @@ struct Renderer3D::Impl {
  // Owners of the instances in `bands`, by the same index.
  std::unique_ptr<InstanceResource*[]> visible;
  std::unique_ptr<uint16_t[]> depth_capture;
+ // Null until prepare_particles().
+ struct Particles {
+  particle_detail::Painter painter;
+  std::unique_ptr<Particle3DValue[]> values;
+  size_t count=0;
+  uint32_t pixel_limit=0;
+ };
+ std::unique_ptr<Particles> particles;
  // Every change that can alter a pixel takes the next number, so a number names one resource in one
  // state: a slot reused by another resource, or a value changed and restored, never looks unchanged.
  uint64_t last_revision=0;
@@ -637,6 +646,10 @@ struct Renderer3D::Impl {
   for(size_t i=0;i<frame.billboard_count;++i)
    if(prepared_billboards[i].resource->value.blend==BillboardBlend3D::Cutout) sign_billboard(prepared_billboards[i]);
   for(size_t i=0;i<frame.alpha_count;++i) sign_billboard(*alpha_order[i]);
+  // Where they come between the alpha billboards follows from both signatures, which contain the distance.
+  if(particles) particles->painter.sign([&](int top,int bottom,uint64_t value) {
+   sign(top/pip3D::SCREEN_BAND_HEIGHT,bottom/pip3D::SCREEN_BAND_HEIGHT,value);
+  });
   for(int band=0;band<pip3D::SCREEN_BAND_COUNT;++band) {
    auto& history=band_history[band];const uint32_t bit=uint32_t(1)<<band;
    if(history.signature!=signatures[band]) history={signatures[band],false};
@@ -672,6 +685,19 @@ struct Renderer3D::Impl {
   // while leaving 0 active point lights when no slot has intensity > 0.
   target.clearPointLights();for(int i=0;i<4;++i) target.addPointLight({0,0,0},pip3D::Color::WHITE,1,0);
   target.clearPointLights();target.syncPointLightsForward();return true;
+ }
+ // Alpha billboards and particles, merged from the farthest to the nearest.
+ void draw_blended(pip3D::Renderer& target,int band) const {
+  const size_t particle_count=particles?particles->painter.size():0;
+  size_t particle=0;
+  const particle_detail::Target rows{target.getFrameBuffer(),pip3D::SCREEN_WIDTH,reinterpret_cast<const uint16_t*>(target.getZBuffer().data()),
+   pip3D::SCREEN_WIDTH,band*pip3D::SCREEN_BAND_HEIGHT,pip3D::SCREEN_BAND_HEIGHT};
+  for(size_t i=0;i<frame.alpha_count;++i) {
+   for(;particle<particle_count&&double(particles->painter.distance(particle))>=alpha_order[i]->center_depth;++particle)
+    particles->painter.draw(particle,rows);
+   draw_billboard(*alpha_order[i],target,band,camera.near_plane);
+  }
+  for(;particle<particle_count;++particle) particles->painter.draw(particle,rows);
  }
  void draw_band(pip3D::Renderer& target,const pip3D::BandCullItem* items,int band,ShadowCaster::BandMask& mask) {
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
@@ -719,7 +745,7 @@ struct Renderer3D::Impl {
    for(size_t i=0;i<frame.billboard_count;++i)
     if(prepared_billboards[i].resource->value.blend==BillboardBlend3D::Cutout)
      draw_billboard(prepared_billboards[i],target,band,camera.near_plane);
-   for(size_t i=0;i<frame.alpha_count;++i) draw_billboard(*alpha_order[i],target,band,camera.near_plane);
+   draw_blended(target,band);
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    billboard_profile.finish();
    Profile::Scope flush_profile(profile.active,profile.flush_bands[band]);
@@ -1264,6 +1290,40 @@ bool Renderer3D::set_ambient(float level,Error3D& error) {
  impl_->for_each_renderer([&](pip3D::Renderer& target) { target.setAmbientScale(level); });
  impl_->ambient=level;impl_->view_revision=impl_->next_revision();return true;
 }
+bool Renderer3D::prepare_particles(const ParticleLimits3D& limits,Error3D& error) {
+ error=Error3D::None;
+ if(limits.particles>particle_detail::most_particles) return fail(error,Error3D::InvalidConfig);
+ if(!impl_->particles) {
+  impl_->particles.reset(new(std::nothrow) Impl::Particles);
+  if(!impl_->particles) return fail(error,Error3D::OutOfMemory);
+ }
+ auto& particles=*impl_->particles;
+ if(!particles.values||limits.particles>particles.painter.capacity()) {
+  std::unique_ptr<Particle3DValue[]> values(new(std::nothrow) Particle3DValue[std::max<size_t>(limits.particles,1)]);
+  if(!values||!particles.painter.reserve(limits.particles)) return fail(error,Error3D::OutOfMemory);
+  std::copy_n(particles.values.get(),particles.count,values.get());
+  particles.values=std::move(values);
+ }
+ particles.pixel_limit=limits.pixels;
+ return true;
+}
+bool Renderer3D::set_particles(const Particle3DValue* values,size_t count,Error3D& error) {
+ error=Error3D::None;
+ if(!count) {
+  if(impl_->particles) impl_->particles->count=0;
+  return true;
+ }
+ if(!values) return fail(error,Error3D::InvalidHandle);
+ if(!impl_->particles||count>impl_->particles->painter.capacity()) return fail(error,Error3D::CapacityExceeded);
+ for(size_t i=0;i<count;++i) {
+  const auto& value=values[i];
+  if(!bounded(value.position)||!vec3d_finite(value.streak)||!(value.radius>=0&&value.radius<=1000000)||value.shape>ParticleShape3D::Spark)
+   return fail(error,Error3D::InvalidTransform);
+ }
+ std::copy_n(values,count,impl_->particles->values.get());
+ impl_->particles->count=count;
+ return true;
+}
 bool Renderer3D::destroy(Instance3D h,Error3D& error) {
  error=Error3D::None;if(!impl_->valid(h.value,impl_->instances.get(),impl_->config.max_instances)) return fail(error,Error3D::InvalidHandle);
  auto& s=impl_->instances[h.value.slot];--impl_->meshes[s.object->mesh.value.slot].references;
@@ -1293,6 +1353,7 @@ void Renderer3D::clear() noexcept {
  if(impl_->billboards) for(uint16_t i=0;i<impl_->config.max_billboards;++i) if(impl_->billboards[i].object) retire(impl_->billboards[i]);
  if(impl_->meshes) for(uint16_t i=0;i<impl_->config.max_meshes;++i) if(impl_->meshes[i].object) retire(impl_->meshes[i]);
  if(impl_->textures) for(uint16_t i=0;i<impl_->config.max_textures;++i) if(impl_->textures[i].object) retire(impl_->textures[i]);
+ if(impl_->particles) impl_->particles->count=0;
  impl_->resource_bytes=0;
 }
 bool Renderer3D::render(blit::Surface& destination,Error3D& error) {
@@ -1391,6 +1452,12 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
   if(a->center_depth!=b->center_depth) return a->center_depth>b->center_depth;
   return a->resource->texture.value.slot<b->resource->texture.value.slot;
  });
+ if(auto* particles=impl_->particles.get()) {
+  const int scale=output_scale();
+  // set_camera() accepted this camera, so it can be used.
+  particles->painter.prepare(particles->values.get(),particles->count,impl_->camera,
+   {render_width(),render_height(),screen_width()/scale,screen_height()/scale},particle_detail::RedEnd::High,particles->pixel_limit);
+ }
  impl_->frame={&destination,count,caster_count,billboard_count,alpha_count};
  impl_->plan_bands();
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
@@ -1458,6 +1525,10 @@ bool Renderer3D::set_band_reuse(bool enabled,Error3D& error) {
 const uint16_t* Renderer3D::depth_capture() const noexcept { return impl_->depth_capture.get(); }
 Stats3D Renderer3D::stats() const noexcept {
  Stats3D result;result.resource_bytes=impl_->resource_bytes;result.reused_bands=impl_->last_reused_bands;
+ if(impl_->particles) {
+  const auto& drawn=impl_->particles->painter.summary();
+  result.particles=drawn.drawn;result.shrunk_particles=drawn.shrunk;result.particle_pixels=drawn.pixels;
+ }
  for(uint16_t i=0;i<impl_->config.max_meshes;++i) if(impl_->meshes[i].object) ++result.meshes;
  for(uint16_t i=0;i<impl_->config.max_textures;++i) if(impl_->textures[i].object) ++result.textures;
  for(uint16_t i=0;i<impl_->config.max_instances;++i) if(impl_->instances[i].object) {++result.instances;result.submitted_triangles+=impl_->meshes[impl_->instances[i].object->mesh.value.slot].object->numFaces();}

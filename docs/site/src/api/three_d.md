@@ -9,6 +9,7 @@ The 3D library is a software renderer and a CPU physics world. It draws into an 
 | Header | What it gives you |
 | --- | --- |
 | `three_d.hpp` | [[sdk::Renderer3D]] and its value types: meshes, textures, instances, billboards, camera and lights |
+| `particles_3d.hpp` | [[sdk::ParticleEffect3D]]: fire, smoke, sparks, steam, explosions and your own [particle effects](../start/3d-particles.md#without-a-scene) |
 | `physics_3d.hpp` | [[sdk::Physics3D]]: rigid bodies, joints, ropes and water volumes |
 | `affine_3d.hpp`, `billboard_math.hpp`, `vec3d_math.hpp` | Small math helpers for poses, picking rays and culling |
 | `scene_3d_game.hpp` (game scene library) | `GameScene3D`, which loads and runs 3D scenes saved by the editor |

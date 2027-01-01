@@ -13,6 +13,7 @@ namespace editor {
       {"Motion3D", "Transform3D"}, {"Collider3D", "Transform3D"}, {"RigidBody3D", "Transform3D"},
       {"Sprite3D", "Transform3D"}, {"Ui3D", "Transform3D"}, {"Decal3D", "Transform3D"}, {"Zone3D", "Transform3D"},
       {"Portal3D", "Transform3D"}, {"Parent3D", "Transform3D"}, {"AudioEmitter3D", "Transform3D"},
+      {"ParticleEmitter3D", "Transform3D"},
       {"Lod3D", "MeshRenderer3D"}, {"Animator3D", "MeshRenderer3D"}, {"UvScroll3D", "MeshRenderer3D"},
       {"Ragdoll3D", "Animator3D"},
       {"RigidBody3D", "Collider3D"}, {"Velocity3D", "RigidBody3D"}, {"CameraRig3D", "Camera3D"},

@@ -1,5 +1,6 @@
 #include "reprojection_3d.hpp"
 #include "reproject_3d.hpp"
+#include "../three_d/particles_3d.hpp"
 #include "../three_d/vec3d_math.hpp"
 #include "scene_threads.hpp"
 #include "engine/engine.hpp"
@@ -143,7 +144,8 @@ struct Reprojection3D::Impl {
     Camera3DValue camera{};
     uint64_t epoch = 0, seq = 0, record_ns = 0, start_ns = 0, done_ns = 0;
     // `graded`: show() applied the screen effects in place, so the colours are no longer a warp source.
-    bool valid = false, has_depth = false, graded = false;
+    // `particles`: the picture shows particles, which a warp would stretch with the wall behind them.
+    bool valid = false, has_depth = false, graded = false, particles = false;
   };
 
   Impl(Scene3D &view, const ReprojectionSettings3D &values)
@@ -171,6 +173,8 @@ struct Reprojection3D::Impl {
   std::unique_ptr<uint16_t[]> keys, direct;
   ScenePacket3D packet;
   std::vector<ScenePacket3D::Overlay> overlays;
+  // Particles of the frame being drawn, which the packet's own picture leaves out.
+  std::vector<Particle3DValue> particles;
   std::vector<ReprojectionTraceRow3D> trace;
   float rate = 0;
   uint64_t rate_window_ns = 0, rate_window_renders = 0, direct_renders = 0;
@@ -229,13 +233,14 @@ struct Reprojection3D::Impl {
       direct.reset(new(std::nothrow) uint16_t[render_pixels]());
       if(!direct) return fail_allocation();
     }
-    const size_t draws = scene.config().max_draws;
-    reserve(packet, draws);
+    const size_t draws = scene.config().max_draws, most_particles = scene.config().max_particles;
+    reserve(packet, draws, most_particles);
 #if BLIT_SCENE_HAS_THREADS
-    reserve(pending, draws);
-    reserve(working, draws);
+    reserve(pending, draws, most_particles);
+    reserve(working, draws, most_particles);
 #endif
     overlays.reserve(draws);
+    particles.reserve(most_particles);
     keys.reset(new(std::nothrow) uint16_t[size_t(view_width) * size_t(view_height)]());
     return keys || fail_allocation();
   }
@@ -289,7 +294,8 @@ struct Reprojection3D::Impl {
     disable_capture();
   }
 
-  static void reserve(ScenePacket3D &each, size_t draws) {
+  static void reserve(ScenePacket3D &each, size_t draws, size_t most_particles) {
+    each.particles.reserve(most_particles);
     each.instances.reserve(draws);
     each.billboards.reserve(draws);
     each.overlays.reserve(draws);
@@ -364,14 +370,37 @@ struct Reprojection3D::Impl {
     return camera;
   }
 
+  // Records the picture a warp starts from, without what is drawn after the warp.
+  bool record_source(const Camera3DValue &camera, SceneDynamicFilter3D dynamic, Error3D &error) {
+    if(!scene.record(packet, error, &camera, settings.overlays ? dynamic : SceneDynamicFilter3D{})) return false;
+    overlays.swap(packet.overlays);
+    particles.swap(packet.particles);
+    packet.particles.clear();
+    return true;
+  }
+
+  // Particles over a whole picture that was drawn without them.
+  void draw_particles(const std::vector<Particle3DValue> &values, const Camera3DValue &camera, uint16_t *color, size_t stride,
+                      const uint16_t *depth, size_t depth_stride, uint16_t depth_offset, int width, int height) {
+    if(values.empty()) return;
+    ParticlePicture3D target;
+    target.pixels = color;
+    target.stride = stride;
+    target.depth = depth;
+    target.depth_stride = depth_stride;
+    target.depth_offset = depth_offset;
+    target.width = width;
+    target.height = height;
+    target.shown_width = view_width;
+    target.shown_height = view_height;
+    scene.present_particles(values, camera, target);
+  }
+
   // A fresh frame is a current-camera crop, never a predicted view with new holes.
   bool remove_prediction(const Camera3DValue &recorded_camera, const Camera3DValue &screen_camera,
                          SceneDynamicFilter3D dynamic, Error3D &error) {
     const auto camera = render_camera(screen_camera, false);
-    if(same_camera(recorded_camera, camera)) return true;
-    if(!scene.record(packet, error, &camera, settings.overlays ? dynamic : SceneDynamicFilter3D{})) return false;
-    overlays.swap(packet.overlays);
-    return true;
+    return same_camera(recorded_camera, camera) || record_source(camera, dynamic, error);
   }
 
   void crop(const Slot &source, reproject_detail::Target target) const {
@@ -460,7 +489,12 @@ struct Reprojection3D::Impl {
     slot.record_ns = slot.start_ns = draw_ns;
     slot.done_ns = done_ns;
     slot.valid = slot.has_depth = true;
-    slot.graded = false;
+    slot.graded = slot.particles = false;
+  }
+
+  // The particles a raw Scene3D::render_frame() left out of the picture that keep_warm() copied.
+  void draw_warm_particles(uint16_t *color, size_t stride, const Camera3DValue &camera) {
+    draw_particles(scene.frame_particles(), camera, color, stride, scene.depth_capture(), size_t(render_width), 0, render_width, render_height);
   }
 
 #if BLIT_SCENE_HAS_THREADS
@@ -497,6 +531,7 @@ struct Reprojection3D::Impl {
       if(stopping) break;
       pending.instances.swap(working.instances);
       pending.billboards.swap(working.billboards);
+      pending.particles.swap(working.particles);
       copy_values(pending, working);
       const uint64_t seq = pending_seq, record_ns = pending_record_ns;
       const bool with_depth = pending_depth;
@@ -534,6 +569,7 @@ struct Reprojection3D::Impl {
         slot.valid = true;
         slot.has_depth = with_depth;
         slot.graded = false;
+        slot.particles = !working.particles.empty();
       }
       lock.lock();
       executing = false;
@@ -556,6 +592,7 @@ struct Reprojection3D::Impl {
   void submit_locked(uint64_t record_ns) {
     pending.instances.swap(packet.instances);
     pending.billboards.swap(packet.billboards);
+    pending.particles.swap(packet.particles);
     copy_values(packet, pending);
     pending_record_ns = record_ns;
     pending_depth = capturing;
@@ -773,9 +810,7 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   if(!self.ensure_started(error)) return false;
   if(self.settings.mode == ReprojectionMode3D::Overlap) return self.overlap_frame(screen, screen_camera, error);
   const auto camera = self.render_camera(screen_camera, true);
-  if(!self.scene.record(self.packet, error, &camera, self.settings.overlays ? dynamic : SceneDynamicFilter3D{}))
-    return false;
-  self.overlays.swap(self.packet.overlays);
+  if(!self.record_source(camera, dynamic, error)) return false;
   const uint64_t recorded_ns = monotonic_ns();
 
   // The newest completed render; a missing, stale-scene or far-away one is replaced synchronously.
@@ -815,7 +850,7 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
                 dz = source_camera.position.z - camera.position.z;
     const float jump = self.settings.jump_distance;
     // Field-of-view changes (zooms) need a fresh frame; 0.01 degrees ignores float noise.
-    const bool usable = shown.valid && shown.has_depth && !shown.graded && (shown.epoch == self.packet.epoch || self.bridging) &&
+    const bool usable = shown.valid && shown.has_depth && !shown.graded && !shown.particles && (shown.epoch == self.packet.epoch || self.bridging) &&
                         std::fabs(source_camera.fov_degrees - camera.fov_degrees) < 0.01f &&
                         dx * dx + dy * dy + dz * dz < jump * jump;
     if(!usable) {
@@ -899,8 +934,8 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
                          reproject_detail::warp_needs_refresh(quality, uint32_t(sw) * uint32_t(sh), self.settings.max_fill_span_px,
                                                               self.settings.max_missing_fraction);
     if(turned && quality_enabled && !refresh) {
-      // Only overlays test depth, and a turn's holes all reach the frame's border, where fill has one side.
-      if(self.overlays.empty()) reproject_detail::rotate_color(image, inverse, target);
+      // Only overlays and particles test depth, and a turn's holes all reach the frame's border, where fill has one side.
+      if(self.overlays.empty() && self.particles.empty()) reproject_detail::rotate_color(image, inverse, target);
       else reproject_detail::rotate_view(image, inverse, target);
     }
     if(refresh) {
@@ -930,6 +965,8 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   }
   const uint64_t warped_ns = monotonic_ns();
   for(const auto &overlay : self.overlays) reproject_detail::draw_overlay(overlay, screen_camera, screen_view, target);
+  // Warp keys are depth + 1.
+  self.draw_particles(self.particles, screen_camera, target.color, size_t(sw), target.key, size_t(sw), 1, sw, sh);
   // Grade once after the warp and overlays; the worker's source must remain ungraded.
   if(self.scale > 1 ? !self.enlarge(target.color, sw, screen, self.packet.post_fx, error)
                     : !self.scene.present_effects(screen,self.packet.post_fx,error)) return false;
@@ -996,6 +1033,7 @@ bool Reprojection3D::render_direct(blit::Surface &screen, const Camera3DValue &s
     if(!self.scene.render_frame(screen, error, &screen_camera, &post_fx)) return false;
     rendered_ns = monotonic_ns();
     self.keep_warm(reinterpret_cast<const uint16_t *>(screen.data), screen.row_stride / 2, camera, draw_ns, rendered_ns);
+    self.draw_warm_particles(reinterpret_cast<uint16_t *>(screen.data), screen.row_stride / 2, camera);
     if(!self.scene.present_effects(screen,post_fx,error)) return false;
   } else {
     // Adaptive keeps the whole frame, guard band included, warm for the warp.
@@ -1008,6 +1046,7 @@ bool Reprojection3D::render_direct(blit::Surface &screen, const Camera3DValue &s
     rendered_ns = monotonic_ns();
     // Before show(), which may grade the frame in place.
     self.keep_warm(self.direct.get(), size_t(rw), camera, draw_ns, rendered_ns);
+    self.draw_warm_particles(self.direct.get(), size_t(rw), camera);
     if(!self.show(self.direct.get(), screen, post_fx, error)) return false;
   }
   ++self.direct_renders;

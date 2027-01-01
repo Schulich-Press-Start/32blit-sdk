@@ -110,6 +110,7 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Ragdoll3D` | **Drop** and **Stand up** buttons, and how the character falls. Needs an `Animator3D` on the same entity. See [Try a ragdoll](#try-a-ragdoll). |
 | `UvScroll3D` | `scroll_u` and `scroll_v` set the [texture scroll speeds](../start/3d-materials.md#scrolling-a-mesh-texture) of a `MeshRenderer3D` while the game runs. |
 | `PostFx3D` | Exposure, tint, vignette and bloom for the [final 3D image](../start/3d-scenes.md#post-processing-the-3d-image). Attach to a camera or a scene root. |
+| `ParticleEmitter3D` | Fire, smoke, sparks, steam or an explosion: `preset`, `loop`, `amount`, `size`, `speed`, `life` and colours. It plays in the view. See [3D particles](../start/3d-particles.md). |
 | `AudioEmitter3D` | A project WAV, placed by `Transform3D`, with distance range, volume, loop, start and spatial options. See [Spatial sound](../start/3d-scenes.md#spatial-sound). |
 | `AudioZone3D` | `occlusion_damp` for voices in a hidden room. Attach to the same entity as `Zone3D`. |
 | `Sprite3D` | See [Billboards](#billboards-sprite3d-and-ui3d). |

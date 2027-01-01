@@ -41,6 +41,7 @@ namespace sdk {
     static constexpr Decal3D decal3d{};
     static constexpr UvScroll3D uvscroll3d{};
     static constexpr PostFx3D post_fx3d{};
+    static constexpr ParticleEmitter3D particle_emitter3d{};
     static constexpr AudioEmitter3D audio_emitter3d{};
     static constexpr AudioZone3D audio_zone3d{};
     static constexpr Animator3D animator3d{};
@@ -78,6 +79,7 @@ namespace sdk {
     if(&info == component_info<Decal3D>()) return &decal3d;
     if(&info == component_info<UvScroll3D>()) return &uvscroll3d;
     if(&info == component_info<PostFx3D>()) return &post_fx3d;
+    if(&info == component_info<ParticleEmitter3D>()) return &particle_emitter3d;
     if(&info == component_info<AudioEmitter3D>()) return &audio_emitter3d;
     if(&info == component_info<AudioZone3D>()) return &audio_zone3d;
     if(&info == component_info<Animator3D>()) return &animator3d;

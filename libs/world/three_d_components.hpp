@@ -423,6 +423,48 @@ namespace sdk {
     uint32_t tint_b = 255;
   };
 
+  /// @brief Fire, smoke, sparks, steam or an explosion at the entity's Transform3D.
+  /// Particles fly along the entity's y axis, so turn the entity to aim them. They stay where they are in
+  /// the world when the entity moves. Change any field while the game runs, or call
+  /// Scene3D::burst_particles() to play the effect once from code. Games without a scene use
+  /// ParticleEffect3D (particles_3d.hpp).
+  struct ParticleEmitter3D {
+    /// @brief The effect plays while this is on. With `loop` off it plays once each time this is turned
+    /// on. Particles that are already flying finish when it is turned off.
+    bool enabled = true;
+    /// @brief The effect.
+    ParticlePreset3D preset = ParticlePreset3D::Fire;
+    /// @brief Keep going; false plays the effect once.
+    bool loop = true;
+    /// @brief How many particles, 0 to 4. Room for them is reserved when the scene loads, for this amount
+    /// or 1, whichever is larger.
+    float amount = 1;
+    /// @brief Size of the whole effect, 0.01 to 100. The entity's scale does not change it.
+    float size = 1;
+    /// @brief How fast particles fly, 0 to 10.
+    float speed = 1;
+    /// @brief How long each particle lives, 0.1 to 10.
+    float life = 1;
+    /// @brief How solid the particles are, 0 to 1.
+    float opacity = 1;
+    /// @brief Use the two colours below instead of the effect's own.
+    bool own_colors = false;
+    /// @brief Red part of a new particle's colour, 0 to 255.
+    uint32_t r = 255;
+    /// @brief Green part of a new particle's colour, 0 to 255.
+    uint32_t g = 255;
+    /// @brief Blue part of a new particle's colour, 0 to 255.
+    uint32_t b = 255;
+    /// @brief Red part of the colour particles end with, 0 to 255.
+    uint32_t end_r = 255;
+    /// @brief Green part of the colour particles end with, 0 to 255.
+    uint32_t end_g = 255;
+    /// @brief Blue part of the colour particles end with, 0 to 255.
+    uint32_t end_b = 255;
+    /// @brief Start of the random numbers. The same seed always gives the same particles.
+    uint32_t seed = 1;
+  };
+
   /// @brief Scroll the textures of this entity's MeshRenderer3D on the simulation clock.
   struct UvScroll3D {
     /// @brief Horizontal scroll speed, in texture repeats per second; negative reverses direction.
@@ -576,6 +618,14 @@ namespace sdk {
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.
   const char *validate_post_fx3d(const PostFx3D &value) noexcept;
+  /// @brief Check a ParticleEmitter3D for values that cannot be played.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_particle_emitter3d(const ParticleEmitter3D &value) noexcept;
+  /// @brief The effect settings (particle_settings_3d.hpp) of a valid ParticleEmitter3D.
+  /// @param value The component.
+  /// @return The settings.
+  ParticleSettings3D to_particle_settings3d(const ParticleEmitter3D &value) noexcept;
   /// @brief Validate an emitter's project path, range and gain.
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.

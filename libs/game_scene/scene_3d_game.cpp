@@ -11,6 +11,7 @@ namespace sdk {
       sprites_(game.world, game.world.capacity()), ui_panels_(game.world, game.world.capacity()),
       decals_(game.world, game.world.capacity()), uv_scrolls_(game.world, game.world.capacity()),
       post_effects_(game.world, game.world.capacity()),
+      particle_emitters_(game.world, game.world.capacity()),
       audio_emitters_(game.world, game.world.capacity()), audio_zones_(game.world, game.world.capacity()),
       zones_(game.world, game.world.capacity()), portals_(game.world, game.world.capacity()), zone_members_(game.world, game.world.capacity()),
       rigid_bodies_(game.world, game.world.capacity()), colliders_(game.world, game.world.capacity()),
