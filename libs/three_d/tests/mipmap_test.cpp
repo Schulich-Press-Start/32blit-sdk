@@ -287,7 +287,7 @@ struct Chain {
 };
 void levels_average_light() {
   CHECK(levels::level_count(1, 1, false) == 1 && levels::level_count(2048, 2048, false) == 12);
-  CHECK(levels::level_count(256, 4, false) == 9 && levels::level_count(64, 64, true) == 4 && levels::level_count(8, 8, true) == 1);
+  CHECK(levels::level_count(256, 4, false) == 3 && levels::level_count(256, 1, false) == 1 && levels::level_count(64, 64, true) == 4 && levels::level_count(8, 8, true) == 1);
   CHECK(levels::extra_texels(128, 128, 8) == 5461);
   for(const auto &[width, height] : {std::pair{64, 64}, {128, 8}, {4, 32}}) {
     std::vector<uint16_t> pixels;
@@ -297,7 +297,8 @@ void levels_average_light() {
       const int w = int(chain.level[i].mask_u) + 1, h = int(chain.level[i].mask_v) + 1;
       CHECK(w == std::max(width >> i, 1) && h == std::max(height >> i, 1) && (1 << chain.level[i].shift) == w);
       for(int y = 0; y < h; ++y) for(int x = 0; x < w; ++x) {
-        // Each texel is the root mean square of the whole block it replaces, rounded once.
+        // The root mean square of the whole block. Later levels start from rounded ones, which may
+        // cost one step of a channel but must not add up.
         double sum[3] = {};
         const int bw = width / w, bh = height / h;
         for(int by = 0; by < bh; ++by) for(int bx = 0; bx < bw; ++bx) {
@@ -307,7 +308,7 @@ void levels_average_light() {
         }
         const uint16_t p = chain.level[i].texels[y * w + x];
         const int c[3] = {p >> 11, (p >> 5) & 63, p & 31};
-        for(int k = 0; k < 3; ++k) CHECK(std::abs(c[k] - std::sqrt(sum[k] / (bw * bh))) <= .5001);
+        for(int k = 0; k < 3; ++k) CHECK(std::abs(c[k] - std::sqrt(sum[k] / (bw * bh))) <= (i == 1 ? .5001 : 1.0));
       }
     }
   }
@@ -343,18 +344,54 @@ void depth_alone_chooses_the_level() {
   for(float z = 20000; z > 20; z *= .97f) {
     // Texels per pixel grow with the cube of distance on a plane seen at a fixed angle to its depth.
     const double exact = .5 * std::log2(double(area) / (double(z) * z * z));
-    const int level = choice.at(z);
+    const int level = choice.at_bits(levels::bits_of(z));
     CHECK(level >= std::clamp(int(std::floor(exact - .13)), 0, 5) && level <= std::clamp(int(std::floor(exact + .13)), 0, 5));
     CHECK(level >= previous);
     previous = level;
   }
-  CHECK(previous == 5 && levels::Choice(0, 6, .6f).at(1) == 0);
+  CHECK(previous == 5 && levels::Choice(0, 6, .6f).at_bits(levels::bits_of(1)) == 0);
+  // A surface at one depth gets the same level from its size alone.
+  for(float size = .01f; size < 20000; size *= 1.07f) {
+    const int32_t bits = levels::bits_of(size);
+    const int whole = bits < levels::first_smaller ? 0 : levels::whole_level(bits, 6);
+    CHECK(whole == levels::Choice(size, 6, levels::level_offset).at_bits(levels::bits_of(1)));
+  }
 }
 
 std::vector<uint16_t> frame(const Scene &scene, bool mipmaps, sdk::MeshRenderOptions3D options, Camera camera) {
   Session session(scene, mipmaps, options);
   return session.draw(camera);
 }
+// A triangle that spans levels is drawn in parts. Together they must cover each row exactly once,
+// or the surface shows holes or draws twice, and each pixel must get the level of its own depth.
+void parts_share_rows_without_gaps() {
+  const levels::Level chain[6]{};
+  for(int i = 0; i < 4000; ++i) {
+    const auto pick = [&](int salt, float low, float high) { return low + float(hash(i, salt)) * (high - low); };
+    const levels::Choice choice(std::exp2(pick(11, -14, 6)), 6, levels::level_offset);
+    const float slope = i % 5 == 0 ? 0 : i % 5 == 1 ? 1e-9f : pick(13, -.003f, .003f);
+    const levels::DepthPlane plane{pick(14, -40, 360), pick(15, -40, 280), pick(16, .02f, 1), slope, pick(17, -.002f, .002f)};
+    for(int y = 0; y < 8; ++y) {
+      int covered = 0, next = 0;
+      for(int pass = 0; pass < 6; ++pass) {
+        const int index = slope > 0 ? 5 - pass : pass;
+        int16_t first = 0, last = 319;
+        levels::part_of(choice, chain, index, 0, 5, plane).clip(y, y, first, last);
+        if(first > last) continue;
+        CHECK(first == next);
+        next = last + 1;
+        covered += last - first + 1;
+        // The limit itself may round to either side.
+        for(int x = first + 1; x < last; ++x) {
+          const float depth = plane.depth + (float(y) + .5f - plane.y) * plane.dy + (float(x) + .5f - plane.x) * plane.dx;
+          if(depth > 1e-4f) CHECK(choice.at_bits(levels::bits_of(depth), levels::row_dither(y)) == index);
+        }
+      }
+      CHECK(covered == 320);
+    }
+  }
+}
+
 void raw_and_magnified_textures_are_unchanged() {
   const Scene scene;
   sdk::MeshRenderOptions3D raw;
@@ -448,6 +485,7 @@ int main(int argc, char **argv) {
   levels_average_light();
   cutouts_keep_their_solid_share_and_colour();
   depth_alone_chooses_the_level();
+  parts_share_rows_without_gaps();
   raw_and_magnified_textures_are_unchanged();
   updates_refresh_every_level_without_allocating();
   smaller_copies_only_use_spare_budget();
