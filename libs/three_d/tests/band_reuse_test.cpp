@@ -327,7 +327,7 @@ const Step steps[] = {
     {"spot light", [](World& w) { w.set_spot({0,-.2f,1}, 1); }},
     {"spot light turned", [](World& w) { w.set_spot({.1f,-.2f,1}, 1); }},
     {"spot light dimmed", [](World& w) { w.set_spot({.1f,-.2f,1}, .5f); }},
-    {"surroundings off", [](World& w) { w.around = sdk::Environment3DValue{}; w.set_around(); }},
+    {"surroundings off", [](World& w) { w.around = {}; w.set_around(); }},
     {"spot light off", [](World& w) { w.set_spot({.1f,-.2f,1}, 0); }},
     {"everything removed", [](World& w) { w.instances.clear(); w.billboards.clear(); }},
 };
@@ -387,7 +387,7 @@ void default_surroundings_draw_nothing() {
     plain.around.fog.end = .5f;
     CHECK(!plain.renderer->set_environment(plain.around, plain.error));
     CHECK(plain.error == sdk::Error3D::InvalidEnvironment);
-    plain.around = sdk::Environment3DValue{};
+    plain.around = {};
     plain.set_around();
     CHECK(plain.render() == expected);
 }

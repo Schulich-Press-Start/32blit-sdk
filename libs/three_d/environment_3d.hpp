@@ -120,7 +120,8 @@ struct Environment3DValue {
   /// @brief Rain or snow.
   Weather3DValue weather{};
   /// @brief Water surfaces; the first water_count entries are used.
-  Water3DValue water[max_water3d]{};
+  // No braces: GCC before 13.4 then refuses `{}` for the whole struct. Every member has a default anyway.
+  Water3DValue water[max_water3d];
   /// @brief Used entries in water.
   uint8_t water_count = 0;
 };
