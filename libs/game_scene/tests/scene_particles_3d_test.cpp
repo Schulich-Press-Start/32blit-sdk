@@ -62,6 +62,8 @@ namespace {
     sdk::ComponentPool<sdk::ParticleEmitter3D> emitters{world, 16};
     sdk::ComponentPool<sdk::Fog3D> fogs{world, 16};
     sdk::ComponentPool<sdk::Weather3D> weathers{world, 16};
+    sdk::ComponentPool<sdk::Collider3D> colliders{world, 16};
+    sdk::ComponentPool<sdk::RoundShadow3D> round_shadows{world, 16};
     sdk::Scene3D scene{config()};
     sdk::SceneRuntime scenes;
     std::vector<std::shared_ptr<const std::string>> sources;
@@ -328,6 +330,94 @@ TEST(SceneParticles3D, EveryFrameModeShowsTheSameParticles) {
       previous = direct;
     }
     reprojection.stop();
+  }
+}
+
+// A shadow belongs to the ground: fog and fire cover it, and a warp moves it with the floor.
+TEST(SceneParticles3D, RoundShadowsLieUnderFogAndParticlesInEveryFrameMode) {
+  using Mode = sdk::ReprojectionMode3D;
+  const std::string ground =
+    "entity floor\n Transform3D rotation_x=-.7071068 rotation_w=.7071068 scale_x=6 scale_y=3\n"
+    " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json lighting=0\n"
+    "entity solid\n Transform3D y=-.5\n Collider3D size_x=12 size_y=1 size_z=6\n"
+    "entity hero\n Transform3D y=.1\n RoundShadow3D radius=.8 opacity=.9\n";
+  const auto view_from = [](float x) {
+    sdk::Camera3DValue camera;
+    camera.position = {x, 2.5f, 4};
+    camera.target = {x, .2f, 0};
+    camera.far_plane = 30;
+    return camera;
+  };
+  const auto camera = view_from(0);
+  const auto show_shadow = [](Runtime &runtime, bool visible) {
+    runtime.world.get<sdk::RoundShadow3D>(runtime.world.find("hero"))->visible = visible;
+  };
+  // The floor has no red, so a shadow drawn over the fire is the only thing that could take red away.
+  {
+    Runtime runtime;
+    ASSERT_TRUE(runtime.load(ground + fire)) << runtime.error.message;
+    runtime.play(.5f);
+    const auto with = picture(runtime, &camera);
+    show_shadow(runtime, false);
+    const auto without = picture(runtime, &camera);
+    EXPECT_GT(differing(with, without), 100u);
+    size_t under_fire = 0, red_changed = 0;
+    for(size_t i = 0; i < with.size(); ++i) {
+      under_fire += with[i] != without[i] && (without[i] & 31) > 4;
+      red_changed += (with[i] & 31) != (without[i] & 31);
+    }
+    EXPECT_GT(under_fire, 10u);
+    EXPECT_EQ(red_changed, 0u);
+  }
+  // Fog that is complete before the floor begins leaves nothing of the shadow.
+  {
+    Runtime runtime;
+    ASSERT_TRUE(runtime.load(ground + "entity air\n Fog3D start=.5 end=1.2 r=60 g=70 b=90\n")) << runtime.error.message;
+    const auto with = picture(runtime, &camera);
+    show_shadow(runtime, false);
+    EXPECT_EQ(differing(with, picture(runtime, &camera)), 0u);
+  }
+  for(const auto mode : {Mode::Off, Mode::Overlap, Mode::Adaptive, Mode::Always}) {
+    if(mode != Mode::Off && !sdk::Reprojection3D::available()) continue;
+    SCOPED_TRACE(int(mode));
+    Runtime runtime;
+    ASSERT_TRUE(runtime.load(ground + fire + fog_and_rain)) << runtime.error.message;
+    sdk::ReprojectionSettings3D settings;
+    settings.mode = mode;
+    settings.log_switches = false;
+    settings.max_fill_span_px = 0;
+    settings.max_missing_fraction = 0;
+    settings.trace_frames = 8;
+    sdk::Reprojection3D reprojection(runtime.scene, settings);
+    std::vector<uint16_t> previous;
+    Screen shown;
+    sdk::Error3D error = sdk::Error3D::None;
+    for(int i = 0; i < 5; ++i) {
+      runtime.play(.04f);
+      const auto direct = picture(runtime, &camera);
+      ASSERT_TRUE(reprojection.render(shown.surface, camera, {}, error)) << sdk::error_text(error);
+      if(mode != Mode::Overlap) EXPECT_EQ(differing(direct, shown.pixels), 0u) << i;
+      else if(i > 1) EXPECT_EQ(differing(previous, shown.pixels), 0u) << i;
+      previous = direct;
+    }
+    if(mode != Mode::Always) { reprojection.stop(); continue; }
+    const auto moved = view_from(.15f);
+    ASSERT_TRUE(reprojection.render(shown.surface, moved, {}, error));
+    reprojection.stop();
+    EXPECT_EQ(reprojection.trace()[5].kind, sdk::ReprojectionFrameKind3D::Warp);
+    const auto direct = picture(runtime, &moved);
+    show_shadow(runtime, false);
+    const auto bare = picture(runtime, &moved);
+    const auto green = [](uint16_t pixel) { return pixel >> 5 & 63; };
+    // Drawn twice it would be darker than in `direct`; left behind, it would differ along two sides.
+    size_t shadowed = 0, wrong = 0;
+    for(size_t i = 0; i < bare.size(); ++i) {
+      if(green(bare[i]) - green(direct[i]) < 3) continue;
+      ++shadowed;
+      wrong += std::abs(green(shown.pixels[i]) - green(direct[i])) > 2;
+    }
+    EXPECT_GT(shadowed, 100u);
+    EXPECT_LT(wrong * 10, shadowed);
   }
 }
 

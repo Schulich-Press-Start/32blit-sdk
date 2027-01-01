@@ -120,6 +120,57 @@ namespace {
     }
   }
 
+  // The view has no running game, yet the shadow has to find the floor and follow a dragged entity. The
+  // view's shape is the dock panel's, not the picture's.
+  void every_size_shows_a_round_shadow_that_follows_its_entity() {
+    Project project;
+    sdk::SceneDocument document{sdk::SceneLimits{}};
+    sdk::SceneError error;
+    CHECK(sdk::read_scene(document,
+      "scene 1 Shadow\n"
+      "entity floor\n  Transform3D rotation_x=-0.7071068 rotation_w=0.7071068 scale_x=4 scale_y=4\n"
+      "  MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json lighting=0\n"
+      "entity ground\n  Transform3D y=-0.5\n  Collider3D size_x=8 size_y=1 size_z=8\n"
+      "entity hero\n  Transform3D y=10\n  RoundShadow3D radius=1 opacity=0.9\n"
+      "entity camera\n  Transform3D z=5\n  Camera3D far_plane=20\n", "shadow.scene", {}, error));
+    for(const auto size : sdk::render_profiles3d) {
+      const auto session = editor::create_preview_session3d(size);
+      CHECK(session);
+      const auto scene = session->create_scene();
+      CHECK(scene->prepare(document, project.assets, error));
+      scene->finish(true);
+      sdk::Camera3DValue camera;
+      camera.position = {0, 4, 5};
+      camera.far_plane = 20;
+      camera.aspect_ratio = 2;
+      Image image(size);
+      sdk::Error3D render_error;
+      const auto render_at = [&](float x, float y) {
+        sdk::Transform3DValue pose;
+        pose.position = {x, y, 0};
+        CHECK(scene->preview_transform(2, pose, render_error));
+        CHECK(scene->render(image.surface, render_error, &camera));
+      };
+      // Ten metres up is above max_height, so this is the floor without a shadow.
+      render_at(0, 10);
+      const auto bare = image.pixels;
+      const auto darkness_at = [&](float x, float y) {
+        render_at(x, y);
+        int left = 0, right = 0;
+        for(int row = 0; row < size.height; ++row)
+          for(int column = 0; column < size.width; ++column) {
+            const int lost = (bare[size_t(row) * size.width + column] & 31) - (image.at(column, row) & 31);
+            CHECK(lost >= 0);
+            (column < size.width / 2 ? left : right) += lost;
+          }
+        return std::pair{left, right};
+      };
+      const auto on_left = darkness_at(-2, 0), on_right = darkness_at(2, 1);
+      CHECK(on_left.first > int(image.pixels.size() / 50) && on_left.second == 0);
+      CHECK(on_right.second > 0 && on_right.second < on_left.first && on_right.first == 0);
+    }
+  }
+
   // Swapping sizes, as the editor does, ends one session before starting the next; views sharing a session keep
   // working, project assets loaded once serve every size, and returning to an earlier size works again.
   void sessions_swap_through_sizes_and_back() {
@@ -397,6 +448,7 @@ int main() {
   every_supported_size_renders_at_its_compiled_size();
   every_size_draws_the_sky_its_flare_and_rain();
   beams_and_water_can_be_framed_and_selected();
+  every_size_shows_a_round_shadow_that_follows_its_entity();
   zone_debug_reports_rooms_doors_and_the_pass_verdict();
   zone_overlay_stays_inside_the_image_and_says_nothing_when_there_is_nothing_to_show();
   sessions_swap_through_sizes_and_back();

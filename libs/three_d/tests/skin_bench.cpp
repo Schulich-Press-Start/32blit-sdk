@@ -9,10 +9,16 @@
 // It is scalar and NEON-free on purpose: an NEON version is a later lever, and pricing the
 // boring version first is what keeps the later one honest.
 //
+// --player 1..64 times something else instead: SkeletonPlayer3D for that many characters, without any
+// vertices. One frame is begin_update(), advance() and palette() for each. --player-mode plain is one
+// clip, as before fades existed, fade is in the middle of a crossfade, upper adds an upper-body clip,
+// and both does the two together with the upper body fading as well.
+//
 // Timings have no pass/fail budget, so this is EXCLUDE_FROM_ALL and outside CTest.
 // It reports wall, process CPU and a frame checksum, the same three columns the renderer
 // bench records, so a device record can quote it directly.
 #include "three_d.hpp"
+#include "skeleton_3d.hpp"
 #include "graphics/surface.hpp"
 
 #include <algorithm>
@@ -95,12 +101,15 @@ struct Arguments {
     // Draw the deformed mesh, which charges the rasteriser too; 0 times the CPU work alone.
     bool render = false;
     unsigned texture_size = 32;
+    // Characters for the SkeletonPlayer3D arm, or 0 for the vertex arms; and whether they fade and aim.
+    unsigned player = 0;
+    bool player_fade = false, player_upper = false;
 };
 
 Arguments arguments(int argc, char** argv) {
     Arguments result;
     const auto number = [](const char* text) {
-        if (!text || !*text) { std::fprintf(stderr, "usage: skin_bench [--vertices 3..3072] [--frames 1..120] [--blend 0|1|2] [--bones 1..8] [--render] [--texture-size 8..256]\n"); std::exit(2); }
+        if (!text || !*text) { std::fprintf(stderr, "usage: skin_bench [--vertices 3..3072] [--frames 1..120] [--blend 0|1|2] [--bones 1..8] [--render] [--texture-size 8..256]\n       skin_bench --player 1..64 [--player-mode plain|fade|upper|both] [--frames 1..120]\n"); std::exit(2); }
         unsigned value = 0;
         for (; *text; ++text) { if (*text < '0' || *text > '9') std::exit(2); value = value * 10 + unsigned(*text - '0'); }
         return value;
@@ -112,6 +121,16 @@ Arguments arguments(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--bones")) result.bones = number(argv[++i]);
         else if (!std::strcmp(argv[i], "--render")) result.render = true;
         else if (!std::strcmp(argv[i], "--texture-size")) result.texture_size = number(argv[++i]);
+        else if (!std::strcmp(argv[i], "--player")) {
+            result.player = number(argv[++i]);
+            if (!result.player || result.player > 64) fail("--player must be 1..64");
+        } else if (!std::strcmp(argv[i], "--player-mode")) {
+            const char* mode = ++i < argc ? argv[i] : "";
+            const bool both = !std::strcmp(mode, "both");
+            result.player_fade = both || !std::strcmp(mode, "fade");
+            result.player_upper = both || !std::strcmp(mode, "upper");
+            if (!result.player_fade && !result.player_upper && std::strcmp(mode, "plain")) fail("--player-mode must be plain, fade, upper or both");
+        }
         else { std::fprintf(stderr, "skin_bench: unknown option %s\n", argv[i]); std::exit(2); }
     }
     // Odd counts below six cannot make a closed quad strip; the fixture builds four
@@ -279,8 +298,77 @@ struct Surface {
 };
 }
 
+// A person of 24 bones: hips, then a spine chain whose bones carry the arms and head, then the legs.
+// Every bone has a track with 16 keys, which is what a converted motion capture clip looks like.
+int bench_player(const Arguments& args) {
+    constexpr unsigned bone_count = 24, legs = 16, keys = 16;
+    sdk::SkeletonBone3D bones[bone_count];
+    for (unsigned bone = 1; bone < bone_count; ++bone) {
+        bones[bone].parent = bone == legs ? 0 : int(bone) - 1;
+        bones[bone].rest.position = {.02f, .1f, 0};
+    }
+    for (auto& bone : bones) bone.has_inverse_bind = true;
+    const auto clip = [&](float duration, float swing) {
+        sdk::AnimationClip3D result;
+        result.duration = duration;
+        for (unsigned bone = 0; bone < bone_count; ++bone) {
+            sdk::BoneTrack3D track;
+            track.bone = uint8_t(bone);
+            for (unsigned key = 0; key < keys; ++key) {
+                sdk::BoneKey3D entry;
+                entry.time = duration * float(key) / float(keys - 1);
+                const float angle = swing * std::sin(float(key) * .42f + float(bone));
+                entry.pose.position = bones[bone].rest.position;
+                entry.pose.rotation_x = std::sin(angle);
+                entry.pose.rotation_w = std::cos(angle);
+                track.keys.push_back(entry);
+            }
+            result.tracks.push_back(track);
+        }
+        return result;
+    };
+    const auto walk = clip(1.1f, .3f), run = clip(.7f, .6f), aim = clip(2, .05f);
+    using Part = sdk::AnimationPart3D;
+    std::vector<sdk::SkeletonPlayer3D> players(args.player);
+    for (auto& player : players) {
+        if (!player.set_skeleton(bones, bone_count)) fail("the bench skeleton was refused");
+        player.set_upper_body(1);
+        player.play(Part::Body, &walk);
+        // A fade that outlasts the run, so that every frame pays for it.
+        constexpr float endless = 1000;
+        if (args.player_fade) player.play(Part::Body, &run, {1, true, endless});
+        if (args.player_upper) player.play(Part::UpperBody, &aim, {1, true, args.player_fade ? endless : 0});
+    }
+    Samples wall, cpu;
+    sdk::Affine3D palette[bone_count];
+    double sum = 0;
+    for (unsigned i = 0; i < warmups + args.frames; ++i) {
+        const auto cpu_start = process_cpu_ns();
+        const auto wall_start = WallClock::now();
+        for (auto& player : players) {
+            player.begin_update();
+            player.advance(.01f);
+            if (!player.palette(sdk::Affine3D{}, palette)) fail("the bench pose was refused");
+            sum += double(palette[bone_count - 1].m[3]);
+        }
+        const auto wall_end = WallClock::now();
+        if (i < warmups) continue;
+        wall.values[i - warmups] = std::chrono::duration<double, std::micro>(wall_end - wall_start).count();
+        cpu.values[i - warmups] = double(process_cpu_ns() - cpu_start) / 1000.0;
+    }
+    std::printf("skin_bench_version=1 player=%u player_fade=%u player_upper=%u player_bones=%u player_bytes=%zu frames=%u warmups=%u"
+                " compiler_id=%s compiler_version=%s build_config=%s process_cpu_clock=%s", args.player, unsigned(args.player_fade),
+                unsigned(args.player_upper), bone_count, sizeof(sdk::SkeletonPlayer3D), args.frames, warmups,
+                BLIT3D_BENCH_COMPILER_ID, BLIT3D_BENCH_COMPILER_VERSION, BLIT3D_BENCH_BUILD_CONFIG, process_cpu_clock);
+    wall.print("player_wall", args.frames);
+    cpu.print("player_process_cpu", args.frames);
+    std::printf(" pose_sum=%.6f\n", sum);
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char** argv) {
     const auto args = arguments(argc, argv);
+    if (args.player) return bench_player(args);
     if (sdk::Renderer3D::render_width() != width || sdk::Renderer3D::render_height() != height)
         fail("benchmark configuration differs from renderer");
 

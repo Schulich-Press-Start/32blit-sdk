@@ -17,6 +17,7 @@
 #include "Math/Quant.hpp"
 #include <Platform.hpp>
 #include "detail/ground_shadow.hpp"
+#include "detail/round_shadow.hpp"
 #include "BlitTextureLevels.hpp"
 #include "detail/fog.hpp"
 #include "detail/lens_flare.hpp"
@@ -219,6 +220,16 @@ struct Atmosphere {
    if(prepare_water(value.water[i],value.sky,view,RedBits::High,spans[water_count],water[water_count])) ++water_count;
  }
 };
+// A round shadow as given, and as the current camera sees it. Both lanes only read them while drawing.
+struct RoundShadowResource {
+ sdk::RoundShadow3DValue value{};
+ // 0 until the first value is set.
+ uint64_t revision=0;
+ sdk::shadow_detail::RoundShadow seen;
+};
+bool same(const sdk::RoundShadow3DValue& a,const sdk::RoundShadow3DValue& b) {
+ return same(a.position,b.position)&&same(a.normal,b.normal)&&a.radius==b.radius&&a.opacity==b.opacity&&same(a.color,b.color);
+}
 using ShadowCaster=sdk::shadow_detail::Caster<pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT,pip3D::SCREEN_BAND_COUNT>;
 class OwnedMesh final : public pip3D::Mesh {
 public:
@@ -541,6 +552,10 @@ struct Renderer3D::Impl {
  std::unique_ptr<Slot<InstanceResource>[]> instances;
  std::unique_ptr<InstanceResource*[]> casters;
  std::unique_ptr<Slot<BillboardResource>[]> billboards;
+ std::unique_ptr<RoundShadowResource[]> round_shadows;
+ size_t round_shadow_count=0;
+ // The visible ones, in the order they were given.
+ std::unique_ptr<RoundShadowResource*[]> visible_round_shadows;
  std::unique_ptr<PreparedBillboard[]> prepared_billboards;
  std::unique_ptr<PreparedBillboard*[]> alpha_order;
  std::unique_ptr<pip3D::BandCullItem[]> bands;
@@ -591,6 +606,7 @@ struct Renderer3D::Impl {
  struct Frame {
   blit::Surface* destination=nullptr;
   size_t visible_count=0,caster_count=0,billboard_count=0,alpha_count=0;
+  size_t round_count=0;
   // One bit per band. Written before the worker starts, so both lanes only read them.
   uint32_t reused_bands=0,saved_bands=0;
   // Something visible reaches into the fog.
@@ -730,6 +746,10 @@ struct Renderer3D::Impl {
    for(int band=0;band<pip3D::SCREEN_BAND_COUNT;++band)
     if(casters[i]->shadow.bands()&(uint32_t(1)<<band)) signatures[band]=mix(signatures[band],value);
   }
+  for(size_t i=0;i<frame.round_count;++i) {
+   const auto& shadow=*visible_round_shadows[i];
+   sign(shadow.seen.top()/pip3D::SCREEN_BAND_HEIGHT,(shadow.seen.bottom()-1)/pip3D::SCREEN_BAND_HEIGHT,shadow.revision);
+  }
   const auto sign_billboard=[&](const PreparedBillboard& prepared) {
    double top=prepared.vertices[0].y,bottom=top;
    for(unsigned i=1;i<prepared.count;++i) {
@@ -838,6 +858,12 @@ struct Renderer3D::Impl {
 #endif
     mask.shade(target.getZBuffer().data(),target.getFrameBuffer(),band_top,shadow_view.depth,shadow_blend);
    }
+   for(size_t i=0;i<frame.round_count;++i) {
+    const auto& shadow=*visible_round_shadows[i];
+    if(shadow.seen.top()<band_bottom&&shadow.seen.bottom()>band_top)
+     shadow.seen.draw<pip3D::SCREEN_WIDTH>(target.getZBuffer().data(),target.getFrameBuffer(),band_top,pip3D::SCREEN_BAND_HEIGHT,
+      color(shadow.value.color).rgb565,shadow.value.opacity);
+   }
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    shadow_profile.finish();
    Profile::Scope billboard_profile(profile.active,profile.billboard_bands[band]);
@@ -919,7 +945,9 @@ struct Renderer3D::Impl {
   prepared_billboards.reset(new(std::nothrow) PreparedBillboard[config.max_billboards]);
   alpha_order.reset(new(std::nothrow) PreparedBillboard*[config.max_billboards]);
   casters.reset(new(std::nothrow) InstanceResource*[config.max_instances]);
-  if(!meshes||!textures||!instances||!bands||!draw_order||!visible||!billboards||!prepared_billboards||!alpha_order||!casters) return false;
+  round_shadows.reset(new(std::nothrow) RoundShadowResource[config.max_round_shadows]);
+  visible_round_shadows.reset(new(std::nothrow) RoundShadowResource*[config.max_round_shadows]);
+  if(!meshes||!textures||!instances||!bands||!draw_order||!visible||!billboards||!prepared_billboards||!alpha_order||!casters||!round_shadows||!visible_round_shadows) return false;
   if(!initialize_renderer(renderer)) return false;
 #if BLIT3D_RENDER_THREADS == 2
   worker_bands.reset(new(std::nothrow) pip3D::BandCullItem[config.max_instances]);
@@ -1375,6 +1403,23 @@ bool Renderer3D::set_directional_shadows(const DirectionalShadow3DValue& value,E
  impl_->shadow_blend={color(value.color).rgb565,uint16_t(uint8_t(value.opacity*255.0f)>>2)};
  return true;
 }
+bool Renderer3D::set_round_shadows(const RoundShadow3DValue* shadows,size_t count,Error3D& error) {
+ error=Error3D::None;
+ if(count>impl_->config.max_round_shadows) return fail(error,Error3D::CapacityExceeded);
+ if(count&&!shadows) return fail(error,Error3D::InvalidLight);
+ for(size_t i=0;i<count;++i) {
+  const auto& value=shadows[i];
+  if(!bounded(value.position)||!bounded(value.normal)||vector(value.normal).lengthSquared()<1e-12f||
+     !(value.radius>0&&value.radius<=1000000)||!(value.opacity>=0&&value.opacity<=1)) return fail(error,Error3D::InvalidLight);
+ }
+ for(size_t i=0;i<count;++i) {
+  auto& target=impl_->round_shadows[i];
+  if(target.revision&&same(target.value,shadows[i])) continue;
+  target.value=shadows[i];target.revision=impl_->next_revision();
+ }
+ impl_->round_shadow_count=count;
+ return true;
+}
 bool Renderer3D::set_point_light(uint8_t index,Vec3D pos,Color3D tint,float range,float intensity,Error3D& error) {
  error=Error3D::None;if(index>=4||!bounded(pos)||!std::isfinite(range)||range<=0||range>1000000||!std::isfinite(intensity)||intensity<0||intensity>1000) return fail(error,Error3D::InvalidLight);
  auto& previous=impl_->points[index];
@@ -1535,6 +1580,12 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  instances_profile.finish();
  Impl::Profile::Scope billboards_profile(profile.active,profile.billboard_prepare);
 #endif
+ size_t round_count=0;
+ for(size_t i=0;i<impl_->round_shadow_count;++i) {
+  auto& shadow=impl_->round_shadows[i];
+  if(shadow.value.opacity>0&&shadow.seen.set(impl_->renderer.getViewProjMatrix().m,impl_->camera.position,shadow.value,render_width(),render_height(),
+     impl_->camera.near_plane,float(pip3D::Z_DEPTH_MAX)*impl_->camera.near_plane)) impl_->visible_round_shadows[round_count++]=&shadow;
+ }
  size_t billboard_count=0,alpha_count=0;
  const auto prepare_sprite=[&](BillboardResource* resource) {
   auto& prepared=impl_->prepared_billboards[billboard_count];
@@ -1571,6 +1622,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  }
  impl_->frame={&destination,count,caster_count,billboard_count,alpha_count};
  impl_->frame.foggy=foggy;
+ impl_->frame.round_count=round_count;
  impl_->plan_bands();
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
  billboards_profile.finish();

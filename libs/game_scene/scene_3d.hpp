@@ -7,6 +7,7 @@
 #include "../three_d/affine_3d.hpp"
 #include "../three_d/physics_3d.hpp"
 #include "../three_d/ragdoll_3d.hpp"
+#include "../three_d/skeleton_3d.hpp"
 #include "../three_d/vec3d_math.hpp"
 
 #include <memory>
@@ -190,6 +191,13 @@ namespace sdk {
     /// an entity reports nothing until it changes, which is what makes the pass free.
     bool entered=true;
   };
+  /// @brief What a character's clips are doing, from Scene3D::animation_state().
+  struct AnimationState3D {
+    /// @brief Animator3D::clip.
+    ClipState3D body{};
+    /// @brief Animator3D::upper_clip.
+    ClipState3D upper{};
+  };
   /// @brief What Scene3D::ragdoll_state reports about a character.
   enum class RagdollState3D : uint8_t {
     /// @brief Animator3D's clip poses the character.
@@ -338,6 +346,8 @@ namespace sdk {
     std::vector<Particle3DValue> particles;
     /// @brief Dynamic billboards the caller draws itself.
     std::vector<Overlay> overlays;
+    /// @brief Round shadows, already placed on the ground.
+    std::vector<RoundShadow3DValue> round_shadows;
   };
   /// @brief Chooses the sprite billboards Scene3D::record() returns as overlays instead of drawing.
   struct SceneDynamicFilter3D {
@@ -511,6 +521,19 @@ namespace sdk {
     /// not a positive finite number.
     bool move_and_slide(Entity entity, const CharacterMove3D &move, float step_seconds,
                         CharacterStep3D &output) noexcept;
+    /// @brief Where a character is in its clips: to wait for an attack to finish, or to play a footstep
+    /// at the right moment with ClipState3D::passed(). It describes the last update(); a clip named
+    /// since then starts in the next one.
+    /// @param entity A live entity with Animator3D in the active scene.
+    /// @param output Receives the state.
+    /// @return false when the entity has no animated skeleton.
+    bool animation_state(Entity entity, AnimationState3D &output) const noexcept;
+    /// @brief Play the current clip from its beginning again, for a second attack with the same clip.
+    /// It fades over Animator3D::fade_seconds. Naming another clip needs no call.
+    /// @param entity A live entity with Animator3D in the active scene.
+    /// @param part Body for Animator3D::clip, UpperBody for Animator3D::upper_clip.
+    /// @return false when that part plays no clip.
+    bool restart_animation(Entity entity, AnimationPart3D part = AnimationPart3D::Body) noexcept;
     /// @brief Let an animated character go limp: its body falls from the pose it is in, carries on
     /// with the movement of its clip, and lands on the scene's colliders.
     /// A character that only has to drop needs no call: turn on the `limp` field of its Ragdoll3D.

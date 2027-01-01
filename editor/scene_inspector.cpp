@@ -502,7 +502,8 @@ namespace editor {
         const bool numeric_field=!field.choice_count && !mask_field && (field.type==sdk::FieldType::Float || field.type==sdk::FieldType::Int32 || field.type==sdk::FieldType::UInt32);
         const auto *asset=asset_field(*type,field);
 #ifndef __EMSCRIPTEN__
-        const bool clip_field=type_name=="Animator3D" && std::string_view(field.name)=="clip";
+        const std::string_view rig_field=type_name=="Animator3D"?std::string_view(field.name):std::string_view();
+        const bool bone_field=rig_field=="upper_bone", clip_field=bone_field || rig_field=="clip" || rig_field=="upper_clip";
 #else
         constexpr bool clip_field=false;
 #endif
@@ -537,14 +538,15 @@ namespace editor {
         }
 #ifndef __EMSCRIPTEN__
         if(editable && clip_field) {
-          std::vector<std::string> clips;
-          if(const auto chosen=pick_string("Rest pose (blank)",text,[&](const auto &option) {
-            const auto *animations=typed_field(*type,"animations",sdk::FieldType::Path);
-            const auto member=animations-type->fields;
+          std::vector<std::string> names;
+          const char *blank=bone_field?"No bone (blank)":rig_field=="clip"?"Rest pose (blank)":"Follow the body (blank)";
+          if(const auto chosen=pick_string(blank,text,[&](const auto &option) {
+            const auto *file=typed_field(*type,bone_field?"skeleton":"animations",sdk::FieldType::Path);
+            const auto member=file-type->fields;
             const char *path=local[member]?local[member]:values[member]?values[member]:"";
-            clips=animation_clips(path);
-            for(const auto &clip:clips) option(clip);
-            if(clips.empty()) ImGui::TextDisabled("Choose an animations file to list its clips.");
+            names=rig_names(path,bone_field?"bones":"clips");
+            for(const auto &name:names) option(name);
+            if(names.empty()) ImGui::TextDisabled("%s",bone_field?"Choose a skeleton file with named bones.":"Choose an animations file to list its clips.");
           },sdk::string_field_size,trailing_width)) {category_value.assign(*chosen);selection=category_value;}
         }
 #endif

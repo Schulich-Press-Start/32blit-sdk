@@ -170,6 +170,10 @@ struct Arguments {
     // Billboard blend: 0 Cutout (the shipped default), 1 Alpha.
     unsigned billboard_blend = 0;
     bool billboard_lit = false;
+    // Renderer3D::set_round_shadows with this many shadows, one on the camera-facing side of each cube in
+    // cube order, or on the --occluder plate at the same x and y, where no pixel of theirs is rejected.
+    // The radius is in tenths of a unit; the default is a person's at about nine metres.
+    unsigned round_shadows = 0, round_shadow_radius = 5;
     // How many of the placed billboards stay in the list but are marked invisible. The renderer
     // rejects an invisible billboard before it computes any corners, so this measures the price of
     // a listed, hidden sprite - the sprite-side answer to --occluder's hidden geometry.
@@ -268,6 +272,7 @@ struct Arguments {
                          "[--billboards 1..512] [--billboard-mode fixed|axial|camera] "
                          "[--billboard-blend cutout|alpha] [--billboard-lit] "
                          "[--billboard-hidden 0..billboards] [--billboard-size 1..8] "
+                         "[--round-shadows 1..32] [--round-shadow-radius 1..40] "
                          "[--ropes 1..512] [--rope-radius 1..100] [--rope-single] [--rope-match] "
                          "[--sync 0|1|2] [--rooms 1..64] [--portals 0..rooms-1] "
                          "[--visibility 0|1|2] [--capture-prefix PATH]\n"
@@ -390,6 +395,14 @@ Arguments arguments(int argc, char** argv) {
             // the verified full-coverage window 4..8 is accepted: a partial plate would
             // price an uncontrolled mix of visible and hidden geometry.
             if (result.occluder_z < 4 || result.occluder_z > 8) usage();
+        } else if (!std::strcmp(argv[i], "--round-shadows")) {
+            if (++i == argc) usage();
+            result.round_shadows = number(argv[i]);
+            if (result.round_shadows < 1 || result.round_shadows > 32) usage();
+        } else if (!std::strcmp(argv[i], "--round-shadow-radius")) {
+            if (++i == argc) usage();
+            result.round_shadow_radius = number(argv[i]);
+            if (result.round_shadow_radius < 1 || result.round_shadow_radius > 40) usage();
         } else if (!std::strcmp(argv[i], "--billboards")) {
             if (++i == argc) usage();
             result.billboards = number(argv[i]);
@@ -504,6 +517,9 @@ Arguments arguments(int argc, char** argv) {
     if (result.occluder_z && result.shift_z)
         usage();
     if (result.billboards && result.billboard_hidden > result.billboards)
+        usage();
+    // The shadows are laid out against the procedural cubes' fixed places.
+    if (result.round_shadows ? (result.mesh_root || result.rooms > 1 || result.shift_z) : result.round_shadow_radius != 5)
         usage();
     // A billboard modifier with no billboards draws nothing either way, so accepting it would
     // let a row look like a sprite measurement without being one.
@@ -1313,6 +1329,17 @@ int main(int argc, char** argv) {
     const sdk::Vec3D light_direction = args.sun ? sun_direction : sdk::Vec3D{0,0,1};
     const bool light_set = renderer->set_directional_light(light_direction, {255,255,255}, .8f, error);
     require(light_set, error);
+    if (args.round_shadows) {
+        sdk::RoundShadow3DValue round[32];
+        const int side = grid_side(args.cubes);
+        for (unsigned index = 0; index < args.round_shadows; ++index) {
+            round[index].position = {(int(index % side) - (side - 1) * .5f) * 1.6f, (int(index / side % side) - (side - 1) * .5f) * 1.6f,
+                                     args.occluder_z ? float(args.occluder_z) : 8.45f + int(index / (side * side)) * 2.0f};
+            round[index].normal = {0, 0, -1};
+            round[index].radius = args.round_shadow_radius * .1f;
+        }
+        require(renderer->set_round_shadows(round, args.round_shadows, error), error);
+    }
     if (args.shadows) {
         // A ground the copies appear to stand on, not an arbitrary distance below
         // them: too low and the projected shadow leaves the camera frustum entirely,
@@ -1589,6 +1616,7 @@ int main(int argc, char** argv) {
                 " band_reuse=%u moving_object=%u reused_bands=%llu"
                 " billboards=%u billboard_mode=%s billboard_blend=%s billboard_lit=%u"
                 " billboard_hidden=%u billboard_size=%u billboard_triangles=%u"
+                " round_shadows=%u round_shadow_radius=%u"
                 " ropes=%u rope_radius=%u rope_single=%u rope_match=%u rope_triangles=%u sync=%u"
                 " rooms=%u room_side=%u room_layers=%u per_room=%u portals=%u walls=%u "
                 "groups_per_room=%u visibility=%u zones_visible=%u zones_visible_min=%u "
@@ -1614,6 +1642,7 @@ int main(int argc, char** argv) {
                 args.billboard_blend == 0 ? "Cutout" : "Alpha",
                 unsigned(args.billboard_lit), args.billboard_hidden, args.billboard_size,
                 2u * (args.billboards - args.billboard_hidden),
+                args.round_shadows, args.round_shadow_radius,
                 args.ropes, args.rope_radius, unsigned(args.rope_single), unsigned(args.rope_match),
                 24u * args.ropes, args.sync,
                 layout.rooms, layout.side, layout.layers, layout.per_room,

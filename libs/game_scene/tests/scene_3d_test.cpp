@@ -101,6 +101,7 @@ namespace {
     sdk::ComponentPool<sdk::Lod3D> lods{world, 16};
     sdk::ComponentPool<sdk::Animator3D> animators{world, 16};
     sdk::ComponentPool<sdk::Ragdoll3D> ragdolls{world, 16};
+    sdk::ComponentPool<sdk::RoundShadow3D> round_shadows{world, 16};
     sdk::ComponentPool<sdk::CameraRig3D> camera_rigs{world, 16};
     sdk::ComponentPool<sdk::Decal3D> decals{world, 16};
     sdk::ComponentPool<sdk::UvScroll3D> uv_scrolls{world, 16};
@@ -2807,6 +2808,257 @@ namespace {
     CHECK(std::strstr(runtime.scene.last_error().message, "prepared rig"));
   }
 
+  struct LitBox { unsigned left, right, top, bottom; };
+  LitBox lit_box(const std::vector<uint16_t> &pixels, unsigned first_column = 0) {
+    const unsigned width = sdk::Renderer3D::render_width(), height = sdk::Renderer3D::render_height();
+    LitBox box{width, 0, height, 0};
+    for(unsigned row = 0; row < height; ++row)
+      for(unsigned column = first_column; column < width; ++column)
+        if(pixels[size_t(row) * width + column]) {
+          box.left = std::min(box.left, column); box.right = std::max(box.right, column);
+          box.top = std::min(box.top, row); box.bottom = std::max(box.bottom, row);
+        }
+    return box;
+  }
+
+  std::vector<uint16_t> recorded_frame(Runtime &runtime, Frame &frame) {
+    sdk::ScenePacket3D packet;
+    sdk::Error3D error;
+    CHECK(runtime.scene.record(packet, error) && runtime.scene.execute(packet, frame.surface, nullptr, error));
+    return {frame.storage.begin() + Frame::guards, frame.storage.end() - Frame::guards};
+  }
+  void open_actor(Runtime &runtime, const std::string &animator) {
+    runtime.project.put("assets/actor.mesh.json", skinned_mesh_json);
+    runtime.project.put("assets/actor.skel.json", skeleton_json);
+    runtime.project.put("assets/actor.anim3d.json", animation_json);
+    runtime.project.put("actor.scene",
+      "scene 1 Actor\nentity hero\n Transform3D\n MeshRenderer3D mesh=assets/actor.mesh.json material=assets/red.material.json\n"
+      " Animator3D skeleton=assets/actor.skel.json animations=assets/actor.anim3d.json" + animator + "\n" + camera_light);
+    runtime.scenes.load("actor.scene", runtime.error);
+  }
+
+  // The maths of a fade is checked with the skeleton. Here the component has to start, interrupt and
+  // finish one, and the picture must not jump where a clip changes.
+  void animator3d_fades_between_clips_without_a_jump_or_an_allocation() {
+    std::vector<uint16_t> cut;
+    {
+      Runtime plain;
+      open_actor(plain, " clip=walk");
+      plain.step(25);
+      std::strcpy(plain.world.get<sdk::Animator3D>(plain.world.find("hero"))->clip, "idle");
+      plain.step(40);
+      Frame frame;
+      cut = frame.capture(plain.scene);
+    }
+    Runtime runtime;
+    open_actor(runtime, " clip=walk fade_seconds=0.2");
+    Frame frame;
+    auto *animator = runtime.world.get<sdk::Animator3D>(runtime.world.find("hero"));
+    CHECK(animator && animator->fade_seconds == .2f);
+    const auto hero = runtime.world.find("hero");
+    sdk::AnimationState3D state;
+    CHECK(runtime.scene.animation_state(hero, state) && state.body.playing && !state.body.fading && !state.upper.playing);
+    runtime.step(25);
+    const auto walking = frame.capture(runtime.scene);
+    std::strcpy(animator->clip, "idle");
+    CHECK(frame.capture(runtime.scene) == walking);
+    runtime.step(10);
+    const auto halfway = frame.capture(runtime.scene);
+    CHECK(halfway != walking && recorded_frame(runtime, frame) == halfway);
+    CHECK(runtime.scene.animation_state(hero, state) && state.body.fading && near(state.body.time, .1f, 1e-4f));
+    runtime.step(30);
+    // The fade is over, so the pose is the clip's alone and the clock ran from the change on.
+    CHECK(frame.capture(runtime.scene) == cut);
+    // Interrupted twice, once before any time has gone by: the picture carries on from where it is.
+    std::strcpy(animator->clip, "walk");
+    runtime.step(7);
+    const auto between = frame.capture(runtime.scene);
+    std::strcpy(animator->clip, "idle");
+    CHECK(frame.capture(runtime.scene) == between);
+    std::strcpy(animator->clip, "walk");
+    CHECK(frame.capture(runtime.scene) == between);
+    // A paused character's fade waits with it.
+    animator->enabled = false;
+    runtime.step(30);
+    CHECK(frame.capture(runtime.scene) == between);
+    animator->enabled = true;
+    sdk::Error3D error;
+    const auto allocations = test_support::allocations;
+    for(unsigned change = 0; change < 6; ++change) {
+      std::strcpy(animator->clip, change & 1 ? "walk" : change & 2 ? "" : "idle");
+      runtime.step(8);
+      CHECK(runtime.scene.render(frame.surface, error));
+    }
+    CHECK(runtime.scene.restart_animation(hero));
+    runtime.step(5);
+    CHECK(test_support::allocations == allocations);
+    CHECK(runtime.scene.animation_state(hero, state) && near(state.body.time, .05f, 1e-4f));
+  }
+
+  void animator3d_plays_an_upper_body_clip_over_the_body() {
+    std::vector<uint16_t> walking;
+    {
+      Runtime plain;
+      open_actor(plain, " clip=walk");
+      plain.step(25);
+      Frame frame;
+      walking = frame.capture(plain.scene);
+    }
+    {
+      // Nothing of a layer shows while only its bone is chosen.
+      Runtime waiting;
+      open_actor(waiting, " clip=walk upper_bone=leg_l");
+      waiting.step(25);
+      Frame frame;
+      CHECK(frame.capture(waiting.scene) == walking);
+    }
+    Runtime runtime;
+    open_actor(runtime, " clip=walk upper_bone=leg_l upper_clip=idle upper_loop=false");
+    const auto hero = runtime.world.find("hero");
+    auto *animator = runtime.world.get<sdk::Animator3D>(hero);
+    Frame frame;
+    runtime.step(25);
+    const auto both = frame.capture(runtime.scene);
+    // Walk swings the right half closer and idle lifts the left half, in one picture.
+    const auto one = lit_box(walking), two = lit_box(both);
+    CHECK(two.right == one.right && two.bottom == one.bottom && two.top <= one.top && both != walking);
+    sdk::AnimationState3D state;
+    unsigned ends = 0;
+    for(unsigned step = 0; step < 100; ++step) {
+      runtime.step();
+      CHECK(runtime.scene.animation_state(hero, state));
+      ends += state.upper.passed(state.upper.duration);
+    }
+    CHECK(ends == 1 && state.upper.finished && !state.body.finished);
+    CHECK(runtime.scene.restart_animation(hero, sdk::AnimationPart3D::UpperBody));
+    CHECK(runtime.scene.animation_state(hero, state) && !state.upper.finished && state.upper.time == 0);
+    // Naming no clip gives the upper body back to the body, over the same fade.
+    animator->fade_seconds = .1f;
+    animator->upper_clip[0] = '\0';
+    // 225 steps in all, where walk holds the pose it had after 25.
+    runtime.step(100);
+    CHECK(runtime.scene.animation_state(hero, state) && !state.upper.playing && !state.upper.fading);
+    CHECK(!runtime.scene.restart_animation(hero, sdk::AnimationPart3D::UpperBody));
+    CHECK(frame.capture(runtime.scene) == walking);
+    // Wrong names are refused while playing, and the character goes on.
+    sdk::Error3D error;
+    std::strcpy(animator->upper_clip, "missing");
+    CHECK(!runtime.scene.render(frame.surface, error) && std::strstr(runtime.scene.last_error().message, "upper_clip"));
+    animator->upper_clip[0] = '\0';
+    std::strcpy(animator->upper_bone, "tail");
+    CHECK(!runtime.scene.render(frame.surface, error) && std::strstr(runtime.scene.last_error().message, "upper_bone"));
+    animator->upper_bone[0] = '\0';
+    CHECK(frame.capture(runtime.scene) == walking);
+    for(const char *bad : {" upper_clip=idle", " upper_clip=idle upper_bone=tail", " upper_clip=nope upper_bone=leg_l", " fade_seconds=-1"}) {
+      open_actor(runtime, std::string(" clip=walk") + bad);
+      CHECK(std::strstr(runtime.error.message, "Animator3D"));
+    }
+  }
+
+  // The floor is 4 wide and stops at x = 2, with a step 1 high on its left half. Everything looks down
+  // at it from the front.
+  std::string shadow_scene(const std::string &hero, const std::string &extra = "") {
+    const std::string plate = " MeshRenderer3D mesh=assets/plate.mesh.json lighting=0\n";
+    return "scene 1 Shadow\nentity camera\n Transform3D y=5 z=5 rotation_x=-0.3826834 rotation_w=0.9238795\n Camera3D far_plane=30\n"
+           "entity floor\n Transform3D x=1 scale_z=2\n Collider3D size_x=2 size_y=0.2 size_z=2 offset_y=-0.1\n" + plate +
+           "entity step\n Transform3D x=-1 y=1 scale_z=2\n Collider3D size_x=2 size_y=0.2 size_z=2 offset_y=-0.1\n" + plate +
+           "entity hero\n Transform3D " + hero + extra;
+  }
+  void open_shadow(Runtime &runtime, const std::string &hero, const std::string &extra = "") {
+    runtime.project.put("assets/plate.mesh.json",
+      "{\"version\":1,\"vertices\":[[-1,0,-1,0,1,0,0,0],[1,0,-1,0,1,0,1,0],[1,0,1,0,1,0,1,1],[-1,0,1,0,1,0,0,1]],"
+      "\"primitives\":[{\"indices\":[0,2,1,0,3,2]}]}");
+    runtime.project.put("shadow.scene", shadow_scene(hero, extra));
+    runtime.scenes.load("shadow.scene", runtime.error);
+  }
+  unsigned changed_pixels(const std::vector<uint16_t> &a, const std::vector<uint16_t> &b) {
+    unsigned count = 0;
+    for(size_t index = 0; index < a.size(); ++index) count += a[index] != b[index];
+    return count;
+  }
+
+  void round_shadow_finds_the_ground_below_its_entity() {
+    std::vector<uint16_t> bare;
+    {
+      Runtime plain;
+      open_shadow(plain, "x=1\n");
+      CHECK(plain.scene.active());
+      Frame frame;
+      bare = frame.capture(plain.scene);
+    }
+    Runtime runtime;
+    // A collider of its own and a hit box around it must not catch the shadow.
+    open_shadow(runtime, "x=1\n Collider3D size_x=0.5 size_y=1 size_z=0.5 offset_y=0.5\n RoundShadow3D radius=0.6 opacity=0.9 max_height=3\n",
+      "entity hitbox\n Transform3D\n Parent3D parent=@hero\n Collider3D size_x=1 size_y=2 size_z=1\n");
+    if(!runtime.scene.active()) std::fprintf(stderr, "shadow: %s\n", runtime.error.message);
+    CHECK(runtime.scene.active());
+    Frame frame;
+    auto *shadow = runtime.world.get<sdk::RoundShadow3D>(runtime.world.find("hero"));
+    const auto place = [&](float x, float y) {
+      runtime.hero().x = x;
+      runtime.hero().y = y;
+      const auto pixels = frame.capture(runtime.scene);
+      CHECK(recorded_frame(runtime, frame) == pixels);
+      return pixels;
+    };
+    const auto darkness = [&](const std::vector<uint16_t> &pixels) {
+      unsigned sum = 0;
+      for(size_t index = 0; index < bare.size(); ++index) sum += (bare[index] & 31) - (pixels[index] & 31);
+      return sum;
+    };
+    const auto standing = place(1, 0), jumping = place(1, 1.5f), on_step = place(-1, 1);
+    CHECK(changed_pixels(standing, bare) > 30 && changed_pixels(on_step, bare) > 30);
+    // Half as dark halfway up, in the same place. The step carries its own.
+    CHECK(std::fabs(float(darkness(jumping)) / float(darkness(standing)) - .5f) < .1f);
+    CHECK(place(1, 3) == bare);
+    // At the edge of the step it is cut off; past it, it lies on the floor below and is paler.
+    const unsigned edge = changed_pixels(place(-.1f, 1), bare);
+    CHECK(edge > changed_pixels(on_step, bare) / 3 && edge < changed_pixels(on_step, bare) * 3 / 4);
+    CHECK(place(.9f, 1) != bare && darkness(place(.9f, 1)) < darkness(standing));
+    // Beyond the floor there is nothing to lie on.
+    CHECK(place(2.5f, 0) == bare);
+    place(1, 0);
+    shadow->visible = false;
+    CHECK(frame.capture(runtime.scene) == bare);
+    shadow->visible = true;
+    shadow->collision_mask = 2;
+    CHECK(frame.capture(runtime.scene) == bare);
+    shadow->collision_mask = UINT32_MAX;
+    // An entity around its own middle: the feet are half a metre lower.
+    shadow->feet_y = -.5f;
+    CHECK(place(1, .5f) == standing);
+    shadow->feet_y = 0;
+    sdk::Error3D error;
+    runtime.hero().y = 0;
+    CHECK(runtime.scene.render(frame.surface, error));
+    const auto allocations = test_support::allocations;
+    for(unsigned step = 0; step < 20; ++step) {
+      runtime.hero().x -= .1f;
+      runtime.step();
+      CHECK(runtime.scene.render(frame.surface, error));
+    }
+    CHECK(test_support::allocations == allocations);
+    shadow->radius = 0;
+    CHECK(!runtime.scene.render(frame.surface, error) && std::strstr(runtime.scene.last_error().message, "radius"));
+    shadow->radius = .6f;
+    CHECK(runtime.world.add<sdk::RoundShadow3D>(runtime.world.find("floor")));
+    CHECK(!runtime.scene.render(frame.surface, error) && error == sdk::Error3D::InvalidHandle);
+  }
+
+  void round_shadow_is_checked_at_load() {
+    auto limits = config();
+    limits.renderer.max_round_shadows = 1;
+    Runtime runtime(limits);
+    for(const char *bad : {"x=1\n RoundShadow3D opacity=2\n", "x=1\n RoundShadow3D max_height=0\n",
+                           "x=1\n RoundShadow3D\nentity ghost\n RoundShadow3D\n",
+                           "x=1\n RoundShadow3D\nentity two\n Transform3D\n RoundShadow3D\n"}) {
+      open_shadow(runtime, bad);
+      CHECK(!runtime.scene.active() && std::strstr(runtime.error.message, "RoundShadow3D"));
+    }
+    open_shadow(runtime, "x=1\n RoundShadow3D\n");
+    CHECK(runtime.scene.active());
+  }
+
   // A small person for ragdolls: a motion root, hips, a twist bone of no length, chest, head, two
   // arms and two legs. Each bone carries a slim box around the line to its end, so what is drawn
   // is where the bones are.
@@ -2870,19 +3122,6 @@ namespace {
     settings.impulse_radius = 1.5f;
     return settings;
   }
-  struct LitBox { unsigned left, right, top, bottom; };
-  LitBox lit_box(const std::vector<uint16_t> &pixels, unsigned first_column = 0) {
-    const unsigned width = sdk::Renderer3D::render_width(), height = sdk::Renderer3D::render_height();
-    LitBox box{width, 0, height, 0};
-    for(unsigned row = 0; row < height; ++row)
-      for(unsigned column = first_column; column < width; ++column)
-        if(pixels[size_t(row) * width + column]) {
-          box.left = std::min(box.left, column); box.right = std::max(box.right, column);
-          box.top = std::min(box.top, row); box.bottom = std::max(box.bottom, row);
-        }
-    return box;
-  }
-
   void ragdoll_falls_onto_the_scene_colliders_and_rests() {
     Runtime runtime;
     put_person(runtime.project);
@@ -3017,6 +3256,41 @@ namespace {
     if(!runtime.scenes.load("person.scene", runtime.error)) std::fprintf(stderr, "person: %s\n", runtime.error.message);
     CHECK(runtime.scene.active());
   }
+  // Going limp in the middle of a fade: the body starts from the blended pose on show, and its speed
+  // is that of the blended limbs, so an arm that swings up keeps going instead of stopping dead.
+  void ragdoll_starts_from_the_middle_of_a_fade() {
+    Runtime runtime;
+    open_person(runtime, person_scene("", " RoundShadow3D\n"));
+    Frame frame;
+    const auto hero = runtime.world.find("hero");
+    auto *animator = runtime.world.get<sdk::Animator3D>(hero);
+    runtime.step(40);
+    animator->fade_seconds = .3f;
+    animator->clip[0] = '\0';
+    runtime.step(12);
+    const auto fading = frame.capture(runtime.scene);
+    sdk::AnimationState3D state;
+    CHECK(runtime.scene.animation_state(hero, state) && state.body.fading);
+    const auto allocations = test_support::allocations;
+    CHECK(runtime.scene.start_ragdoll(hero));
+    sdk::Error3D error;
+    CHECK(runtime.scene.render(frame.surface, error));
+    CHECK(std::equal(fading.begin(), fading.end(), frame.storage.begin() + Frame::guards));
+    runtime.step(50);
+    CHECK(runtime.scene.render(frame.surface, error));
+    // A clip named while limp is simply there when the character stands up: nobody saw the one before.
+    std::strcpy(animator->clip, "wave");
+    animator->speed = 0;
+    runtime.step(1);
+    CHECK(runtime.scene.stop_ragdoll(hero));
+    CHECK(runtime.scene.animation_state(hero, state) && !state.body.fading && state.body.time == 0);
+    CHECK(runtime.scene.render(frame.surface, error));
+    CHECK(test_support::allocations == allocations);
+    const auto stood_up = frame.capture(runtime.scene);
+    CHECK(runtime.scenes.load("person.scene", runtime.error));
+    CHECK(frame.capture(runtime.scene) == stood_up);
+  }
+
   sdk::Ragdoll3D &ragdoll_of(Runtime &runtime, const char *name) {
     auto *value = runtime.world.get<sdk::Ragdoll3D>(runtime.world.find(name));
     CHECK(value);
@@ -4124,6 +4398,11 @@ int main() {
   scenes_without_zones_are_unchanged_by_the_pass();
   lod3d_levels_are_prepared_at_load_and_swap_without_reading_or_allocating();
   animator3d_skinned_mesh_poses_off_the_simulation_clock_without_allocating();
+  animator3d_fades_between_clips_without_a_jump_or_an_allocation();
+  animator3d_plays_an_upper_body_clip_over_the_body();
+  ragdoll_starts_from_the_middle_of_a_fade();
+  round_shadow_finds_the_ground_below_its_entity();
+  round_shadow_is_checked_at_load();
   ragdoll_falls_onto_the_scene_colliders_and_rests();
   ragdoll_stays_put_when_its_entity_is_moved();
   stopping_a_ragdoll_resumes_the_clip_where_it_stood();

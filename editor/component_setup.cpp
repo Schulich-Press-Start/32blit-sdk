@@ -16,7 +16,7 @@ namespace editor {
       {"Portal3D", "Transform3D"}, {"Parent3D", "Transform3D"}, {"AudioEmitter3D", "Transform3D"},
       {"LightBeam3D", "Transform3D"}, {"Water3D", "Transform3D"},
       {"Lod3D", "MeshRenderer3D"}, {"Animator3D", "MeshRenderer3D"}, {"UvScroll3D", "MeshRenderer3D"},
-      {"Ragdoll3D", "Animator3D"},
+      {"Ragdoll3D", "Animator3D"}, {"RoundShadow3D", "Transform3D"},
       {"RigidBody3D", "Collider3D"}, {"Velocity3D", "RigidBody3D"}, {"CameraRig3D", "Camera3D"},
       {"AudioZone3D", "Zone3D"},
       {"Sprite", "Transform2D"}, {"BoxCollider2D", "Transform2D"}, {"ParticleEmitter2D", "Transform2D"},
@@ -83,6 +83,8 @@ namespace editor {
     };
     for(const auto &entry : required)
       if(component == entry.component && unset(entry.field)) return ComponentNeed{entry.message};
+    if(component == "Animator3D" && !unset("upper_clip") && unset("upper_bone"))
+      return ComponentNeed{"Choose the upper_bone, the bone where the upper body starts."};
     if(component == "Collider3D") {
       const auto *shape = component_value(scene, entity, component, "shape");
       // PhysicsShape3D::Convex; this file builds without the physics headers.

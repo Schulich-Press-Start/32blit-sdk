@@ -87,6 +87,7 @@ namespace sdk {
     ComponentPool<CameraRig3D> camera_rigs_;
     ComponentPool<Animator3D> animators_;
     ComponentPool<Ragdoll3D> ragdolls_;
+    ComponentPool<RoundShadow3D> round_shadows_;
     ComponentPool<Lod3D> lods_;
     Scene3D scene_;
     // The last error logged by render_or_report() and pointer(), so a repeating error logs once.

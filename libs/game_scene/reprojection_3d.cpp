@@ -242,14 +242,13 @@ struct Reprojection3D::Impl {
       direct.reset(new(std::nothrow) uint16_t[render_pixels]());
       if(!direct) return fail_allocation();
     }
-    const size_t draws = scene.config().max_draws, most_particles = scene.config().max_particles;
-    reserve(packet, draws, most_particles);
+    reserve(packet);
 #if BLIT_SCENE_HAS_THREADS
-    reserve(pending, draws, most_particles);
-    reserve(working, draws, most_particles);
+    reserve(pending);
+    reserve(working);
 #endif
-    overlays.reserve(draws);
-    particles.reserve(most_particles);
+    overlays.reserve(scene.config().max_draws);
+    particles.reserve(scene.config().max_particles);
     keys.reset(new(std::nothrow) uint16_t[size_t(view_width) * size_t(view_height)]());
     sky_rows.reset(new(std::nothrow) effects::SkyRow[size_t(view_height)]);
     return (keys && sky_rows) || fail_allocation();
@@ -300,11 +299,13 @@ struct Reprojection3D::Impl {
     disable_capture();
   }
 
-  static void reserve(ScenePacket3D &each, size_t draws, size_t most_particles) {
-    each.particles.reserve(most_particles);
-    each.instances.reserve(draws);
-    each.billboards.reserve(draws);
-    each.overlays.reserve(draws);
+  void reserve(ScenePacket3D &each) const {
+    const auto &limits = scene.config();
+    each.instances.reserve(limits.max_draws);
+    each.billboards.reserve(limits.max_draws);
+    each.overlays.reserve(limits.max_draws);
+    each.particles.reserve(limits.max_particles);
+    each.round_shadows.reserve(limits.renderer.max_round_shadows);
   }
 
   bool screen_fits(const blit::Surface &screen) const {
@@ -553,6 +554,7 @@ struct Reprojection3D::Impl {
       pending.instances.swap(working.instances);
       pending.billboards.swap(working.billboards);
       pending.particles.swap(working.particles);
+      pending.round_shadows.swap(working.round_shadows);
       copy_values(pending, working);
       const uint64_t seq = pending_seq, record_ns = pending_record_ns;
       const bool with_depth = pending_depth;
@@ -614,6 +616,7 @@ struct Reprojection3D::Impl {
     pending.instances.swap(packet.instances);
     pending.billboards.swap(packet.billboards);
     pending.particles.swap(packet.particles);
+    pending.round_shadows.swap(packet.round_shadows);
     copy_values(packet, pending);
     pending_record_ns = record_ns;
     // A picture with particles in it is never warped: that would stretch them with the wall behind them.

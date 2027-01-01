@@ -112,6 +112,26 @@ namespace sdk {
   /** @var Light3D::shadow_opacity
       @brief Shadow opacity from 0 to 1. */
 
+  /// @brief A soft round shadow on the ground below this entity, for characters and pickups. It finds
+  /// the highest Collider3D below, lies flat against stairs and slopes, and fades with height. Over a
+  /// gap it drops to whatever lies below, and with nothing within max_height there is none. It needs no
+  /// light. The entity's own collider is ignored, and a limp Ragdoll3D carries its shadow along.
+  struct RoundShadow3D {
+    /// @brief Draw the shadow. An entity whose MeshRenderer3D is not visible has none either.
+    bool visible = true;
+    /// @brief Distance from the middle to where the shadow has faded out, in metres. Scales with the entity.
+    float radius = .5f;
+    /// @brief Darkness in the middle while the entity stands on the ground, 0 to 1.
+    float opacity = .5f;
+    /// @brief Height above the ground at which the shadow is gone, in metres. It fades on the way up.
+    float max_height = 4;
+    /// @brief Height of the lowest point of the model above the entity's position, in its own units. 0 for a
+    /// character that stands on its position; -0.5 for a ball 1 metre wide around it.
+    float feet_y = 0;
+    /// @brief The collider categories the shadow falls on, one bit per category. The default is all of them.
+    uint32_t collision_mask = UINT32_MAX;
+  };
+
   /// @brief Constant motion applied from Update, never from Render.
   struct Motion3D {
     /// @brief Translation in metres per second.
@@ -604,6 +624,19 @@ namespace sdk {
     /// @brief Animate at all. False stops the clock and leaves the mesh as it stands, which is
     /// cheaper than a frozen animation because the vertices are not rewritten.
     bool enabled = true;
+    /// @brief Seconds over which a changed clip, or upper_clip, takes over from the pose on show. 0 cuts
+    /// to it at once. The old clip keeps running while it fades. Set it before or with the new clip.
+    float fade_seconds = 0;
+    /// @brief Clip for the upper body only, so a character can aim while `clip` makes it run. It plays
+    /// over `clip` on upper_bone and the bones below it; empty lets the whole body follow `clip`.
+    char upper_clip[string_field_size] = {};
+    /// @brief The bone where the upper body starts, named in the skeleton file: usually the first spine
+    /// bone above the hips. Changing it while the game runs takes effect at once, without a fade.
+    char upper_bone[string_field_size] = {};
+    /// @brief Playback speed of upper_clip, like `speed`.
+    float upper_speed = 1;
+    /// @brief Start upper_clip again at its end; false plays it once and holds the last pose.
+    bool upper_loop = true;
   };
 
   /// @brief Lets this entity's Animator3D character go limp, and says how its body falls.
@@ -752,6 +785,10 @@ namespace sdk {
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.
   const char *validate_water3d(const Water3D &value) noexcept;
+  /// @brief Check a RoundShadow3D for values that cannot be drawn.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_round_shadow3d(const RoundShadow3D &value) noexcept;
   /// @brief Validate an emitter's project path, range and gain.
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.

@@ -32,6 +32,7 @@ namespace sdk {
                 r, g, b, textured, texture, vertex_colors);
   SDK_COMPONENT(Camera3D, fov, near_plane, far_plane, active);
   SDK_COMPONENT(Light3D, kind, r, g, b, intensity, range, enabled, cast_shadows, shadow_plane_y, shadow_opacity, ambient);
+  SDK_COMPONENT(RoundShadow3D, visible, radius, opacity, max_height, feet_y, collision_mask);
   SDK_COMPONENT(Motion3D, velocity_x, velocity_y, velocity_z, angular_x, angular_y, angular_z, enabled);
   SDK_COMPONENT(Sprite3D, asset, clip, width, height, pivot_x, pivot_y, billboard, visible, flip_x, lit,
                 r, g, b, opacity, blend, alpha_cutoff, filter, clip_bottom);
@@ -52,7 +53,7 @@ namespace sdk {
   SDK_COMPONENT(Water3D, visible, round, size_x, size_z, r, g, b, clarity, reflection, ripples, speed);
   SDK_COMPONENT(AudioEmitter3D, clip, min_distance, max_distance, volume, loop, play_on_start, spatial);
   SDK_COMPONENT(AudioZone3D, occlusion_damp);
-  SDK_COMPONENT(Animator3D, skeleton, animations, clip, speed, loop, enabled);
+  SDK_COMPONENT(Animator3D, skeleton, animations, clip, speed, loop, enabled, fade_seconds, upper_clip, upper_bone, upper_speed, upper_loop);
   SDK_COMPONENT(Ragdoll3D, limp, gravity, damping, friction, radius, rest_speed, max_seconds, collision_mask, impulse_radius);
   SDK_COMPONENT(CameraRig3D, mode, target, yaw, pitch, min_pitch, max_pitch, eye_height, orbit_distance,
                 smoothing, collide_walls, enabled);
@@ -250,6 +251,14 @@ namespace sdk {
                                 BillboardMode3D::Fixed, value.opacity, value.blend, value.alpha_cutoff);
   }
 
+  const char *validate_round_shadow3d(const RoundShadow3D &value) noexcept {
+    if(!(value.radius > 0 && value.radius <= 1000)) return "RoundShadow3D radius must be more than 0 and at most 1000 metres.";
+    if(!(value.opacity >= 0 && value.opacity <= 1)) return "RoundShadow3D opacity must be between 0 and 1.";
+    if(!(value.max_height > 0 && value.max_height <= 1000)) return "RoundShadow3D max_height must be more than 0 and at most 1000 metres.";
+    if(!(std::fabs(value.feet_y) <= 1000)) return "RoundShadow3D feet_y must be between -1000 and 1000 metres.";
+    return nullptr;
+  }
+
   const char *validate_uvscroll3d(const UvScroll3D &value) noexcept {
     return bounded(value.scroll_u) && bounded(value.scroll_v) ? nullptr : "UvScroll3D speeds must be finite and within one million texture repeats per second.";
   }
@@ -354,6 +363,11 @@ namespace sdk {
       return "Animator3D clip must be a clip name or empty to hold the rest pose.";
     if(!bounded(value.speed))
       return "Animator3D speed must be a finite multiplier.";
+    if(!(value.fade_seconds >= 0 && value.fade_seconds <= 60)) return "Animator3D fade_seconds must be between 0 and 60.";
+    if(!std::memchr(value.upper_clip, 0, sizeof(value.upper_clip)) || !std::memchr(value.upper_bone, 0, sizeof(value.upper_bone)))
+      return "Animator3D upper_clip and upper_bone must be names from the animations and skeleton files, or empty.";
+    if(*value.upper_clip && !*value.upper_bone) return "Animator3D upper_clip needs an upper_bone, the bone where the upper body starts.";
+    if(!bounded(value.upper_speed)) return "Animator3D upper_speed must be a finite multiplier.";
     return nullptr;
   }
 

@@ -179,6 +179,15 @@ set_target_properties(blit_ground_shadow_tests PROPERTIES
 add_test(NAME Blit3D.GroundShadow COMMAND blit_ground_shadow_tests)
 set_tests_properties(Blit3D.GroundShadow PROPERTIES TIMEOUT 120)
 
+# Round shadows against a double-precision reference, then on a floor, a step, a slope and a ledge.
+add_executable(blit_round_shadow_tests round_shadow_test.cpp surface_api.cpp)
+target_include_directories(blit_round_shadow_tests PRIVATE ..)
+target_link_libraries(blit_round_shadow_tests PRIVATE Blit3D BlitEngine)
+set_target_properties(blit_round_shadow_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME Blit3D.RoundShadow COMMAND blit_round_shadow_tests)
+set_tests_properties(Blit3D.RoundShadow PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
+
 # Checks the smaller texture copies and measures how much a moving camera makes textures crawl,
 # against a reference that averages 64 samples per pixel. --pictures PREFIX writes the frames.
 add_executable(blit_mipmap_tests mipmap_test.cpp surface_api.cpp)

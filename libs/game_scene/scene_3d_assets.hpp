@@ -4,8 +4,10 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "../three_d/three_d.hpp"
+#include "../three_d/skeleton_3d.hpp"
 
 namespace blit { struct Surface; }
 
@@ -113,30 +115,6 @@ namespace sdk {
     /// @brief Exclusive bytes held by this skeleton.
     size_t byte_cost = 0;
   };
-  /// @brief One keyframe of a clip: the full pose of one bone at one time.
-  struct BoneKey3D {
-    /// @brief Seconds from the start of the clip; strictly increasing within a track.
-    float time = 0;
-    /// @brief Pose to hold or blend toward.
-    Transform3DValue pose{};
-  };
-  /// @brief One bone's animation within a clip.
-  struct BoneTrack3D {
-    /// @brief Skeleton slot animated, 0 to 31.
-    uint8_t bone = 0;
-    /// @brief 1 to 256 keys in increasing time order; position and scale interpolate linearly,
-    /// rotation by shortest-arc spherical blend.
-    std::vector<BoneKey3D> keys;
-  };
-  /// @brief A named animation sequence.
-  struct AnimationClip3D {
-    /// @brief Name an Animator3D names in its `clip` field.
-    std::string name;
-    /// @brief Length in seconds; at least the last key's time, and greater than zero.
-    float duration = 0;
-    /// @brief 1 to 32 tracks, one per animated bone; a bone with no track holds its rest pose.
-    std::vector<BoneTrack3D> tracks;
-  };
   /// @brief Animations loaded by ProjectAssets::animation3d(): the clips one skeleton can play.
   struct AnimationAsset3D {
     /// @brief 1 to 16 clips, looked up by name; duplicate names are rejected at load.
@@ -144,6 +122,14 @@ namespace sdk {
     /// @brief Exclusive bytes held by these clips.
     size_t byte_cost = 0;
   };
+  /// @brief Look up one of an asset's clips.
+  /// @param asset The animations.
+  /// @param name The clip's name.
+  /// @return The clip, owned by the asset, or nullptr when there is none of that name.
+  inline const AnimationClip3D *find_clip3d(const AnimationAsset3D &asset, std::string_view name) noexcept {
+    for(const auto &clip : asset.clips) if(clip.name == name) return &clip;
+    return nullptr;
+  }
 
   /// @brief Static mesh loaded by ProjectAssets::mesh3d().
   struct MeshAsset3D {

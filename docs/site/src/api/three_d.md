@@ -186,6 +186,47 @@ sdk::Mesh3D actor = renderer->create_dynamic_mesh(rest_view, error);
 renderer->update_dynamic_mesh(actor, pose_positions, pose_normals, vertex_count, error);
 ```
 
+### Playing skeletal animation without a scene
+
+[[sdk::SkeletonPlayer3D]] in `skeleton_3d.hpp` plays clips on a skeleton and gives you the matrices that move a dynamic mesh. It is what [Animator3D](../start/3d-scenes.md#animating-a-mesh-animator3d) uses, so fades and the upper body work the same. It allocates nothing after its clips are loaded; keep the bones and clips in place while they play.
+
+```cpp
+#include "skeleton_3d.hpp"
+
+// Filled once while loading: bones with their inverse_bind, and the clips.
+sdk::SkeletonBone3D bones[bone_count];
+sdk::AnimationClip3D idle, run, aim;
+sdk::SkeletonPlayer3D player;
+
+void load_character() {
+  player.set_skeleton(bones, bone_count);
+  player.set_upper_body(spine);
+  player.play(sdk::AnimationPart3D::Body, &idle);
+}
+
+void start_running() {
+  sdk::ClipPlayback3D playback;
+  playback.fade_seconds = 0.2f;
+  player.play(sdk::AnimationPart3D::Body, &run, playback);
+}
+
+void update_character() {
+  player.begin_update();
+  player.advance(0.01f);
+  if(player.state(sdk::AnimationPart3D::Body).passed(0.15f)) play_footstep();
+}
+
+void draw_character(sdk::Error3D &error) {
+  sdk::Affine3D palette[bone_count];
+  if(!player.palette(sdk::Affine3D{}, palette)) return;
+  for(size_t i = 0; i < vertex_count; ++i)
+    sdk::skin_vertex3d(palette, bone_a[i], bone_b[i], weight_a[i], rest_position[i], rest_normal[i], position[i], normal[i]);
+  renderer->update_dynamic_mesh(actor, position, normal, vertex_count, error);
+}
+```
+
+Play a clip on `AnimationPart3D::UpperBody` to lay it over the body, and play `nullptr` there, with a fade, to drop it again. `version()` stays the same while the pose does, so a character that stands still needs no new vertices.
+
 ## Textures and materials
 
 [[sdk::Texture3DView]] describes a texture for [[sdk::Renderer3D::create_texture]], which copies it.
@@ -214,6 +255,33 @@ There is one directional light ([[sdk::Renderer3D::set_directional_light]]) and 
 The renderer can project instances onto one horizontal ground plane. Turn it on with [[sdk::Renderer3D::set_directional_shadows]] and choose which instances cast with [[sdk::Renderer3D::set_cast_shadows]] (off by default). The directional light must point downwards. These are flat projected shadows: there are no shadows on raised surfaces, from point lights, or from billboards.
 
 Casting is expensive and the price is not proportional to what you can see. With every instance casting, ground shadows cost **+70.9%** renderer process CPU at 1,480 imported triangles on a Miyoo Mini Plus at 1 GHz, and in that measurement the projected shadows were hidden behind the casting geometry (2 pixels of 76,800 changed) while the cost was still charged. `Stats3D::submitted_triangles` does not count shadow triangles, so a per-triangle figure will not show them either: compare total render time. Enable `cast_shadows` per mesh and confirm the shadow is visible.
+
+### Round shadows
+
+[[sdk::Renderer3D::set_round_shadows]] draws soft round spots on surfaces: one [[sdk::RoundShadow3DValue]] each, with a centre, the direction the surface faces, a radius and a darkness. They stay until the next call. A shadow darkens only pixels that lie on its own surface, so it stops at the edge of a step and never covers the character standing in it. `Config3D::max_round_shadows` is the limit, 32 by default.
+
+[[sdk::find_round_shadow3d]] in `round_shadow_3d.hpp` places one under an object. You answer one question: what is straight below this point?
+
+```cpp
+#include "round_shadow_3d.hpp"
+
+// The level of this game is a grid of blocks with flat tops.
+bool block_below(sdk::Vec3D origin, float distance, sdk::RoundShadowGround3D &ground) {
+  const float top = block_height(origin.x, origin.z);
+  if(top > origin.y || origin.y - top > distance) return false;
+  ground.point = {origin.x, top, origin.z};
+  return true;
+}
+
+void place_shadow(sdk::Vec3D feet, sdk::Error3D &error) {
+  sdk::RoundShadowStyle3D style;
+  sdk::RoundShadow3DValue shadow;
+  const bool found = sdk::find_round_shadow3d(feet, style, block_below, shadow);
+  renderer->set_round_shadows(&shadow, found ? 1 : 0, error);
+}
+```
+
+It returns false over a gap deeper than `style.max_height` and with nothing below. Saved scenes use the [RoundShadow3D component](../start/3d-lighting.md#round-shadows), which asks the scene's colliders.
 
 ## Lighting, texture mapping and filtering
 

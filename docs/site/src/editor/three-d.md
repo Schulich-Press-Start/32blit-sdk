@@ -109,6 +109,8 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Motion3D` | Constant velocity (metres per second) and spin (degrees per second), applied while the game runs. |
 | `Ragdoll3D` | **Drop** and **Stand up** buttons, and how the character falls. Needs an `Animator3D` on the same entity. See [Try a ragdoll](#try-a-ragdoll). |
 | `ParticleEmitter3D` | Fire, smoke, sparks, steam or an explosion: `preset`, `loop`, `amount`, `size`, `speed`, `life` and colours. It plays in the view. See [3D particles](../start/3d-particles.md). |
+| `Animator3D` | `skeleton` and `animations` files, and lists of the clips and bones in them for `clip`, `upper_clip` and `upper_bone`. The view shows the first pose. See [Animating a mesh](../start/3d-scenes.md#animating-a-mesh-animator3d). |
+| `RoundShadow3D` | A soft shadow on the floor below the entity. The view shows it at once: move the entity over a step or a slope to check it. See [Round shadows](../start/3d-lighting.md#round-shadows). |
 | `UvScroll3D` | `scroll_u` and `scroll_v` set the [texture scroll speeds](../start/3d-materials.md#scrolling-a-mesh-texture) of a `MeshRenderer3D` while the game runs. |
 | `PostFx3D` | Exposure, tint, vignette and bloom for the [final 3D image](../start/3d-scenes.md#post-processing-the-3d-image). Attach to a camera or a scene root. |
 | `Sky3D` | A [sky with a day cycle](../start/3d-scenes.md#sky-and-time-of-day): `time`, `day_seconds`, `clouds` and more. Attach to a camera or a root entity. |
@@ -259,7 +261,7 @@ Add physics with **Add Component** in the inspector. These components use the st
 | `TriggerVolume3D` | A box that reports what enters and leaves it: `half_x`/`half_y`/`half_z` and `collision_mask`. No physics response. |
 | `CameraRig3D` | Holds the scene's camera on a character: `mode` (**First Person** or **Third Person Orbit**), `target`, `yaw`/`pitch`, pitch limits, `eye_height`, `orbit_distance`, `smoothing`, `collide_walls`. |
 
-The `category` and `mask` fields of `Collider3D`, and the `collision_mask` of `CharacterController3D`, `TriggerVolume3D` and `Ragdoll3D`, use the same named-category picker and checkbox list as `BoxCollider2D`: see [Collision categories](entities.md#collision-categories). These queries and the solver share one category vocabulary across 2D and 3D. `CameraRig3D` `target` uses the entity picker and lists the entities in the scene.
+The `category` and `mask` fields of `Collider3D`, and the `collision_mask` of `CharacterController3D`, `TriggerVolume3D`, `Ragdoll3D` and `RoundShadow3D`, use the same named-category picker and checkbox list as `BoxCollider2D`: see [Collision categories](entities.md#collision-categories). These queries and the solver share one category vocabulary across 2D and 3D. `CameraRig3D` `target` uses the entity picker and lists the entities in the scene.
 
 The editor view shows the starting state and does not run the simulation. Use **Preview** or **Run** to watch bodies fall and collide; see [Play, preview and build](play-and-build.md). The `examples/three-d-physics-workshop` project shows every component.
 
