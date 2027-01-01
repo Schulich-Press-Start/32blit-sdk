@@ -175,11 +175,10 @@ public:
     if(((bits_ ^ first) | (first ^ second)) >> 23 || second - first != first - bits_) return;
     spacing_ = second - first;
     const int32_t mantissa = bits_ & 0x7fffff;
+    // reciprocals() is not exact for this one.
+    if(mantissa == 0x7fffff) return;
     if(spacing_ == 0) {
       even_ = 1 << 30;
-    } else if(mantissa == 0x7fffff) {
-      // reciprocals() is not exact here.
-      return;
     } else {
       // Stay off both ends of the exponent's range, where rounding may already differ.
       const int32_t space = spacing_ > 0 ? 0x7ffffe - mantissa : mantissa - 1;
