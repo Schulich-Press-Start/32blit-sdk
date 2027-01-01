@@ -20,7 +20,7 @@ Use this before touching `libs/three_d/`, `libs/game_scene/scene_3d*`, `tools/th
 3. `MeshProjection498ceee4.cmake`
 4. `AffineTransform498ceee4.cmake`
 5. `Physics498ceee4.cmake`
-6. `Billboard498ceee4.cmake`
+6. `Billboard498ceee4.cmake` (stages `detail/billboard_span.hpp`; its per-pixel loop stays for fog, varying light and extreme perspective)
 7. `TexturedSpan498ceee4.cmake`
 8. `RasterSafety498ceee4.cmake`
 9. `ThreadState498ceee4.cmake`
@@ -94,7 +94,7 @@ BLIT3D_CPU_PROFILE=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 ```
 
 Useful CTest filters (`-R`):
-- Renderer/raster: `Blit3D\.(PublicAPI|RenderModes|SmoothRaster|TextureMapping|RasterEdges|GroundShadow|texturedSpan|MappedSpan|PixelArtSampling|RenderWorker|RasterProfile|RenderProfile)`
+- Renderer/raster: `Blit3D\.(PublicAPI|RenderModes|SmoothRaster|TextureMapping|RasterEdges|GroundShadow|BillboardSpans|texturedSpan|MappedSpan|PixelArtSampling|RenderWorker|RasterProfile|RenderProfile)`
 - Physics: `Blit3D\.Physics`
 - Scene3D & motion: `Scene3D\.(Assets|Runtime)|GameScene\.(MotionPoses|MotionRuntime)`
 
