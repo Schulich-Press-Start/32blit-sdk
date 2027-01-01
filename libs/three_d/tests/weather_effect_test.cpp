@@ -21,14 +21,14 @@ Weather3DValue weather(WeatherKind3D kind, double time) {
 
 // Moving the camera either leaves a drop where it is or moves it by whole boxes.
 void drops_stay_in_the_world() {
-  constexpr float box[3] = {weather_box_x, weather_box_y, weather_box_z};
   for(const WeatherKind3D kind : {WeatherKind3D::Rain, WeatherKind3D::Snow}) {
     WeatherMotion motion;
     motion.set(weather(kind, 123.456));
+    const float box[3] = {motion.size.x, motion.size.y, motion.size.z};
     int stayed = 0, wrapped = 0;
     for(int i = 0; i < max_drops; ++i) {
       const Vec3D from{5, 1, -3}, to{6, 1.5f, -3.5f};
-      const Vec3D a = motion.place(i, weather_detail::Box(from)), b = motion.place(i, weather_detail::Box(to));
+      const Vec3D a = motion.place(i, weather_detail::Box(from, motion.size)), b = motion.place(i, weather_detail::Box(to, motion.size));
       const float moved[3] = {b.x - a.x, b.y - a.y, b.z - a.z}, offset[3] = {b.x - to.x, b.y - to.y, b.z - to.z};
       bool same = true;
       for(int axis = 0; axis < 3; ++axis) {
@@ -39,7 +39,7 @@ void drops_stay_in_the_world() {
       }
       ++(same ? stayed : wrapped);
     }
-    CHECK(stayed > max_drops * 3 / 4 && wrapped > 0);
+    CHECK(stayed > max_drops * 2 / 3 && wrapped > 0);
   }
 }
 
@@ -49,7 +49,7 @@ void drops_fall_with_the_clock() {
     before.set(weather(WeatherKind3D::Rain, time));
     after.set(weather(WeatherKind3D::Rain, time + 0.01));
     for(int i = 0; i < 64; ++i) {
-      const Vec3D a = before.place(i, weather_detail::Box({})), b = after.place(i, weather_detail::Box({}));
+      const Vec3D a = before.place(i, weather_detail::Box({}, before.size)), b = after.place(i, weather_detail::Box({}, after.size));
       float fell = a.y - b.y;
       if(fell < 0) fell += weather_box_y;
       CHECK(std::fabs(fell + before.group[i % WeatherMotion::speeds].velocity.y * 0.01f) < 0.001f);

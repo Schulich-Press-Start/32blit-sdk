@@ -9,6 +9,9 @@ namespace sdk::effects {
 
 inline constexpr int max_drops = 640;
 inline constexpr float weather_box_x = 9, weather_box_y = 7, weather_box_z = 9;
+// Snow falls in a smaller box: flakes farther away are single pixels that nobody sees, and the same number
+// of them nearby looks twice as dense.
+inline constexpr float snow_box_scale = 0.78f;
 // Nothing is drawn closer to the camera than this.
 inline constexpr float nearest_drop = 0.3f;
 
@@ -46,11 +49,11 @@ struct Falling {
 };
 // The box around a place: its low corner in the world and in turns.
 struct Box {
-  Vec3D low;
+  Vec3D size, low;
   uint32_t x, y, z;
-  explicit Box(Vec3D center) noexcept
-    : low{center.x - weather_box_x * 0.5f, center.y - weather_box_y * 0.5f, center.z - weather_box_z * 0.5f},
-      x(turns(low.x / weather_box_x)), y(turns(low.y / weather_box_y)), z(turns(low.z / weather_box_z)) {}
+  Box(Vec3D center, Vec3D box) noexcept
+    : size(box), low{center.x - box.x * 0.5f, center.y - box.y * 0.5f, center.z - box.z * 0.5f},
+      x(turns(low.x / box.x)), y(turns(low.y / box.y)), z(turns(low.z / box.z)) {}
 };
 // Rounds down, for values above -16384.
 inline int floor_pixel(float value) noexcept { return int(value + 16384.0f) - 16384; }
@@ -68,16 +71,21 @@ struct WeatherMotion {
   weather_detail::Falling group[speeds];
   float sway = 0;
   bool snow = false;
+  // Everything below is measured for rain and multiplied by this.
+  float scale = 1;
+  Vec3D size{};
 
   void set(const Weather3DValue &weather) noexcept {
     snow = weather.kind == WeatherKind3D::Snow;
+    scale = snow ? snow_box_scale : 1.0f;
+    size = {weather_box_x * scale, weather_box_y * scale, weather_box_z * scale};
     for(int i = 0; i < speeds; ++i) {
       const float fall = snow ? 0.75f + 0.17f * float(i) : 8.5f + 0.9f * float(i);
       group[i].velocity = {weather.wind_x, -fall, weather.wind_z};
-      const auto moved = [&](float speed, float size) { return turns(float(std::fmod(double(speed) * weather.time / double(size), 1.0))); };
-      group[i].moved_x = moved(weather.wind_x, weather_box_x);
-      group[i].moved_y = moved(-fall, weather_box_y);
-      group[i].moved_z = moved(weather.wind_z, weather_box_z);
+      const auto moved = [&](float speed, float length) { return turns(float(std::fmod(double(speed) * weather.time / double(length), 1.0))); };
+      group[i].moved_x = moved(weather.wind_x, size.x);
+      group[i].moved_y = moved(-fall, size.y);
+      group[i].moved_z = moved(weather.wind_z, size.z);
     }
     constexpr float sway_seconds = 5;
     sway = float(std::fmod(weather.time, double(sway_seconds))) / sway_seconds;
@@ -97,12 +105,12 @@ struct WeatherMotion {
         return uint32_t(int32_t(t * (1.5f - 0.5f * t * t) * part * 4294967296.0f));
       };
       const float phase = float(b >> 16) * (1.0f / 65536.0f);
-      x += wave(sway + phase, 0.16f / weather_box_x);
-      z += wave(sway + phase * 7.0f + 0.25f, 0.12f / weather_box_z);
+      x += wave(sway + phase, 0.16f / size.x);
+      z += wave(sway + phase * 7.0f + 0.25f, 0.12f / size.z);
     }
     constexpr float one = 1.0f / 4294967296.0f;
-    return {box.low.x + float(x - box.x) * (weather_box_x * one), box.low.y + float(y - box.y) * (weather_box_y * one),
-            box.low.z + float(z - box.z) * (weather_box_z * one)};
+    return {box.low.x + float(x - box.x) * (box.size.x * one), box.low.y + float(y - box.y) * (box.size.y * one),
+            box.low.z + float(z - box.z) * (box.size.z * one)};
   }
 };
 
@@ -116,7 +124,8 @@ inline void prepare_weather(const Weather3DValue &weather, const View &view, Red
   motion.set(weather);
   const int wanted = int(unit(weather.amount) * float(max_drops) + 0.5f);
   // Most of the box lies in front of the camera, but not below it, where the ground would hide the drops.
-  constexpr float ahead = 3.6f, rain_length = 0.5f, flake = 0.036f;
+  const float ahead = 3.6f * motion.scale, farthest = 7.8f * motion.scale, fading = 5.0f * motion.scale;
+  constexpr float rain_length = 0.5f, flake = 0.046f;
   const Vec3D center{view.eye.x + view.forward.x * ahead, view.eye.y + std::max(view.forward.y * ahead, -1.0f), view.eye.z + view.forward.z * ahead};
   const float limit_x = view.center_x / view.focal_x, limit_y = view.center_y / view.focal_y;
   const float depth_scale = depth_numerator * view.near_plane;
@@ -126,21 +135,22 @@ inline void prepare_weather(const Weather3DValue &weather, const View &view, Red
     const float part = -rain_length / length(v);
     streak[i] = view.turn({v.x * part, v.y * part, v.z * part});
   }
-  constexpr float fade_in = 1.0f / (1.1f - nearest_drop), fade_out = 1.0f / (7.8f - 5.0f);
+  constexpr float fade_in = 1.0f / (1.1f - nearest_drop);
   const auto ease = [](float t) { t = unit(t); return t * t * (3.0f - 2.0f * t); };
-  const weather_detail::Box box(center);
+  const float fade_out = 1.0f / (farthest - fading);
+  const weather_detail::Box box(center, motion.size);
   for(int i = 0; i < wanted; ++i) {
     const Vec3D world = motion.place(i, box);
     const Vec3D offset{world.x - view.eye.x, world.y - view.eye.y, world.z - view.eye.z};
     Vec3D low;
     low.z = view.forward.x * offset.x + view.forward.y * offset.y + view.forward.z * offset.z;
-    if(low.z < nearest_drop || low.z > 7.8f) continue;
+    if(low.z < nearest_drop || low.z > farthest) continue;
     low.x = view.right.x * offset.x + view.right.y * offset.y + view.right.z * offset.z;
     low.y = view.up.x * offset.x + view.up.y * offset.y + view.up.z * offset.z;
     if(std::fabs(low.x) > low.z * limit_x + 0.4f || std::fabs(low.y) > low.z * limit_y + 0.4f) continue;
     const float inverse = 1.0f / low.z;
     // Fades in from the camera and out toward the far side of the box, where drops enter and leave it.
-    const float strength = ease((low.z - nearest_drop) * fade_in) * (1.0f - ease((low.z - 5.0f) * fade_out));
+    const float strength = ease((low.z - nearest_drop) * fade_in) * (1.0f - ease((low.z - fading) * fade_out));
     const auto pixel = [](float pixels) { return weather_detail::floor_pixel(std::clamp(pixels, -9000.0f, 9000.0f)); };
     Drop &drop = out.drops[out.count];
     drop.depth = uint16_t(std::min(depth_scale * inverse, depth_numerator));
@@ -150,7 +160,7 @@ inline void prepare_weather(const Weather3DValue &weather, const View &view, Red
       const float pixels = flake * view.focal_y * inverse;
       const int size = std::clamp(int(pixels + 0.5f), 1, 4);
       drop.size = uint8_t(size);
-      drop.weight = uint8_t(strength * std::clamp(pixels * 60.0f, 26.0f, 60.0f));
+      drop.weight = uint8_t(strength * std::clamp(pixels * 60.0f, 36.0f, 60.0f));
       if(!drop.weight) continue;
       left = x1 - size / 2;
       right = left + size - 1;
@@ -203,11 +213,13 @@ inline void draw_weather(const Band &band, const PreparedWeather &weather, uint1
     if(drop.size) {
       const int size = drop.size;
       for(int y = std::max(int(drop.top), band.first_row); y <= std::min(int(drop.bottom), last_row); ++y) {
-        // Big flakes have no corners.
-        const int inset = size > 2 && (y == drop.top || y == drop.bottom) ? 1 : 0;
+        // Big flakes have faint corners, which makes them round.
+        const bool edge = size > 2 && (y == drop.top || y == drop.bottom);
         const size_t row = size_t(y - band.first_row);
-        for(int x = std::max(drop.x + inset, 0); x < std::min(drop.x + size - inset, band.width); ++x)
-          if(band.depth[row * band.depth_stride + size_t(x)] < key) blend(band.pixels[row * band.pixel_stride + size_t(x)], drop.weight);
+        for(int x = std::max(int(drop.x), 0); x < std::min(drop.x + size, band.width); ++x) {
+          const bool corner = edge && (x == drop.x || x == drop.x + size - 1);
+          if(band.depth[row * band.depth_stride + size_t(x)] < key) blend(band.pixels[row * band.pixel_stride + size_t(x)], corner ? drop.weight / 3u : drop.weight);
+        }
       }
       continue;
     }
