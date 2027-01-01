@@ -143,8 +143,8 @@ namespace {
     blit::Surface surface;
     Frame() : pixels(size_t(width()) * height()),
               surface(reinterpret_cast<uint8_t *>(pixels.data()), blit::PixelFormat::RGB565, blit::Size(width(), height())) {}
-    static int width() { return sdk::Renderer3D::render_width(); }
-    static int height() { return sdk::Renderer3D::render_height(); }
+    static int width() { return sdk::Renderer3D::screen_width(); }
+    static int height() { return sdk::Renderer3D::screen_height(); }
     blit::Size size() const { return {width(), height()}; }
     void render(sdk::Scene3D &scene) {
       sdk::Error3D error;

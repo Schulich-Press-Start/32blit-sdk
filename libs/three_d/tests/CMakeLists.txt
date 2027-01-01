@@ -133,6 +133,15 @@ target_include_directories(blit_textured_span_bench PRIVATE ..)
 set_target_properties(blit_textured_span_bench PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 
+# The 2x enlargement: exact doubling, edge smoothing, and NEON against scalar.
+add_executable(blit_upscale_3d_tests upscale_3d_test.cpp ../upscale_3d.cpp)
+set_target_properties(blit_upscale_3d_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME Blit3D.Upscale COMMAND blit_upscale_3d_tests)
+add_executable(blit_upscale_3d_bench EXCLUDE_FROM_ALL upscale_3d_bench.cpp)
+set_target_properties(blit_upscale_3d_bench PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+
 # Ground shadows against a double-precision reference, without the renderer.
 add_executable(blit_ground_shadow_tests ground_shadow_test.cpp)
 target_include_directories(blit_ground_shadow_tests PRIVATE ..)

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include "render_variant.hpp"
+#include "upscale_3d.hpp"
 
 namespace blit { struct Surface; }
 namespace sdk {
@@ -277,19 +278,23 @@ public:
   /// @param error SessionActive when another renderer exists, or InvalidConfig/OutOfMemory.
   /// @return The renderer, or null on failure.
   static std::unique_ptr<Renderer3D> create(const Config3D& config, Error3D& error);
-  /// @brief Width of the compiled render frame; render() needs a surface at least this wide. With a
-  /// guard band (BLIT3D_GUARD_BAND) it is wider than screen_width().
+  /// @brief Width of the compiled render frame; render() needs a surface exactly this wide. It differs
+  /// from screen_width() in a build with a guard band (BLIT3D_GUARD_BAND) or an output scale.
   /// @return Pixels.
   static uint16_t render_width() noexcept;
-  /// @brief Height of the compiled render frame; with a guard band, taller than screen_height().
+  /// @brief Height of the compiled render frame; see render_width().
   /// @return Pixels.
   static uint16_t render_height() noexcept;
-  /// @brief Width of the compiled 3D screen profile (BLIT3D_WIDTH): render_width() without the guard band.
+  /// @brief Width of the game's screen: BLIT3D_WIDTH times output_scale(). Lay out a HUD from it.
   /// @return Pixels.
   static uint16_t screen_width() noexcept;
-  /// @brief Height of the compiled 3D screen profile (BLIT3D_HEIGHT): render_height() without the guard band.
+  /// @brief Height of the game's screen: BLIT3D_HEIGHT times output_scale().
   /// @return Pixels.
   static uint16_t screen_height() noexcept;
+  /// @brief Screen pixels per pixel of the 3D picture, in each direction (BLIT3D_OUTPUT_SCALE). At 2,
+  /// Scene3D and Reprojection3D enlarge the picture once and 2D drawing over it has the full resolution.
+  /// @return 1 or 2.
+  static uint16_t output_scale() noexcept;
   /// @brief End the session, freeing every resource; a new renderer can then be created.
   ~Renderer3D();
   Renderer3D(const Renderer3D&)=delete;
@@ -514,7 +519,7 @@ private:
 };
 
 /// @brief Select a hires RGB565 screen at the compiled 3D screen size (Renderer3D::screen_width/height),
-/// which is the render size unless the build has a guard band.
+/// which is the render size unless the build has a guard band or an output scale.
 /// @return False, after logging the failure once, if the port cannot provide that screen.
 bool set_screen_mode_3d();
 BLIT3D_VARIANT_END

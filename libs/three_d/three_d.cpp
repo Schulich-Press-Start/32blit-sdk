@@ -758,6 +758,7 @@ uint16_t Renderer3D::render_width() noexcept { return pip3D::SCREEN_WIDTH; }
 uint16_t Renderer3D::render_height() noexcept { return pip3D::SCREEN_HEIGHT; }
 uint16_t Renderer3D::screen_width() noexcept { return BLIT3D_SCREEN_WIDTH; }
 uint16_t Renderer3D::screen_height() noexcept { return BLIT3D_SCREEN_HEIGHT; }
+uint16_t Renderer3D::output_scale() noexcept { return BLIT3D_OUTPUT_SCALE; }
 bool set_screen_mode_3d() {
  const blit::Size size(Renderer3D::screen_width(),Renderer3D::screen_height());
  if(blit::set_screen_mode(blit::ScreenMode::hires,blit::PixelFormat::RGB565,size)) return true;

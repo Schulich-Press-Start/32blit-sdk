@@ -37,7 +37,9 @@ add_executable(ui_screen_test ui_screen_test.cpp "${surface_api}")
 target_link_libraries(ui_screen_test PRIVATE BlitUiScreen)
 add_executable(screen_ui_test screen_ui_test.cpp ${components} "${surface_api}")
 target_link_libraries(screen_ui_test PRIVATE BlitScene3D)
-foreach(target IN ITEMS scene_3d_assets_test scene_3d_test ui_screen_test screen_ui_test)
+add_executable(output_scale_test output_scale_test.cpp ${components} "${surface_api}")
+target_link_libraries(output_scale_test PRIVATE BlitScene3D)
+foreach(target IN ITEMS scene_3d_assets_test scene_3d_test ui_screen_test screen_ui_test output_scale_test)
     set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 endforeach()
 # Renders a project's scene to an image; the light-baking test compares runtime and baked frames.
@@ -62,9 +64,10 @@ set_target_properties(post_fx_3d_bench PROPERTIES CXX_STANDARD 17 CXX_STANDARD_R
 
 add_test(NAME Scene3D.Assets COMMAND scene_3d_assets_test)
 add_test(NAME Scene3D.Runtime COMMAND scene_3d_test)
+add_test(NAME Scene3D.OutputScale COMMAND output_scale_test)
 add_test(NAME UiScreen.Behavior COMMAND ui_screen_test)
 add_test(NAME ScreenUi.Over3D COMMAND screen_ui_test)
-set_tests_properties(Scene3D.Assets Scene3D.Runtime UiScreen.Behavior ScreenUi.Over3D PROPERTIES TIMEOUT 120)
+set_tests_properties(Scene3D.Assets Scene3D.Runtime Scene3D.OutputScale UiScreen.Behavior ScreenUi.Over3D PROPERTIES TIMEOUT 120)
 
 include(FetchContent)
 FetchContent_Declare(googletest

@@ -2352,6 +2352,36 @@ A camera that turns outruns the guard band sooner than one that walks. Three cha
 
 In a private first-person level turning at 145 degrees per second, prediction and the lookup took quality refreshes from 123 to 62 of 128 frames, and presentations from 24.6 to 30.0 per second. These are single short runs of one level. Walking while turning still moves the eye, so it uses the ordinary warp and gained little from these three changes.
 
+### Enlarging the picture with an output scale
+
+With `render3d.output_scale` 2 the 3D picture is rendered, warped and graded at its own size and enlarged into the screen once (`upscale3d()` in `libs/three_d/upscale_3d.hpp`). Where the copies are, per presented frame:
+
+| Path | Scale 1 | Scale 2 |
+| --- | --- | --- |
+| `Scene3D::render`, `Off` | none, or one crop with a guard band | one enlargement |
+| `Always`, `Adaptive` while warping | the warp writes the screen | the warp writes a buffer, one enlargement |
+| `Adaptive` while native | one kept copy, plus a crop with a guard band | one kept copy, one enlargement |
+| `Overlap` | one copy | one enlargement, straight from the finished frame |
+
+ARM instructions of one 320x240 to 640x480 enlargement, counted under qemu-arm with GCC 15, `-O3 -mcpu=cortex-a7`. They compare kernels; they are not times.
+
+| Picture | `Nearest` | `Edges` |
+| --- | ---: | ---: |
+| Flat-shaded interior (`examples/cold-circuit`) | 126,000 | 697,000 |
+| Textured courtyard (`examples/amberwell-courtyard`) | 126,000 | 1,016,000 |
+| Sprite workshop | 126,000 | 637,000 |
+
+`Nearest` is limited by writing 600 KiB, not by its instructions. `Edges` costs more where a picture has more edges. Both run on the drawing thread only. Time them on a device with:
+
+```sh
+cmake --build build/three-d-release --target blit_upscale_3d_bench
+blit_upscale_3d_bench [320x240 picture.ppm]
+```
+
+It prints the median and 95th percentile in microseconds and a checksum. The checksums of a filter's scalar and NEON rows must match.
+
+The port pays too: `32blit-linux` converts each screen pixel to the panel's format, which takes 8.0 million instructions for a 640x480 screen against 4.1 million for a 320x240 screen shown at 2x.
+
 ### Reusing unchanged bands
 
 `Renderer3D::set_band_reuse(true, error)` copies a horizontal band from the previous frame when nothing that affects it has changed. It suits fixed cameras, menus over 3D, dialogue and paused scenes. It is off by default because it keeps one more frame of RGB565 pixels: 150 KB at 320x240 and 600 KB at 640x480, more with a guard band. Call it while preparing a scene; `render()` does not allocate. In a scene, set `Scene3DConfig::reuse_unchanged_bands`.

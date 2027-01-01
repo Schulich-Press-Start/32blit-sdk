@@ -61,7 +61,8 @@ namespace sdk {
     /// @brief The starting mode; change it later with Reprojection3D::set_mode().
     ReprojectionMode3D mode = ReprojectionMode3D::Off;
     /// @brief Screen width in pixels; 0 uses Renderer3D::screen_width(). A build with a guard band
-    /// (BLIT3D_GUARD_BAND) renders a larger, centred frame around the screen for the warp to use.
+    /// (BLIT3D_GUARD_BAND) renders a larger, centred frame around the screen for the warp to use. With an
+    /// output scale it is the enlarged screen, a whole multiple of the scale.
     uint16_t screen_width = 0;
     /// @brief Screen height in pixels; 0 uses Renderer3D::screen_height().
     uint16_t screen_height = 0;
@@ -106,7 +107,7 @@ namespace sdk {
     int render_nice = 0;
     /// @brief Frames the trace keeps (reserved up front); 0 turns tracing off.
     uint32_t trace_frames = 0;
-    /// @brief Broad-gap span threshold in screen pixels; 0 disables this criterion.
+    /// @brief Broad-gap span threshold in pixels of the 3D picture, before any output scale; 0 disables this criterion.
     /// When both criteria are enabled, refresh only when span AND missing coverage exceed them.
     uint16_t max_fill_span_px = 8;
     /// @brief Broad-gap missing-coverage threshold (0..1); 0 disables this criterion.
@@ -159,6 +160,7 @@ namespace sdk {
     /// @brief How the frame was produced.
     ReprojectionFrameKind3D kind = ReprojectionFrameKind3D::Direct;
     /// @brief The widest run of holes at a screen edge, on three rows and three columns, before the fill.
+    /// This, missing_pixels and fill_span_px count pixels of the 3D picture, before any output scale.
     uint16_t edge_px = 0;
     /// @brief The adaptive input then: the rolling 75th percentile native render time, in ms.
     float native_ms = 0;
@@ -178,8 +180,8 @@ namespace sdk {
   /// Call begin_frame() each render and then frame() when it returns true, render_direct() when it
   /// returns false (or call render() for both). Create it after the Scene3D and destroy it first.
   /// It allocates when it first leaves Off: three render-sized colour and depth frames, one
-  /// screen-sized key buffer, the renderer's depth capture and, in a guard-band build, one
-  /// render-sized frame for native renders; nothing per frame after that, on either thread. If that
+  /// key buffer of the 3D picture's size, the renderer's depth capture and, in a build with a guard band
+  /// or an output scale, one more render-sized frame; nothing per frame after that, on either thread. If that
   /// fails it logs once and renders directly from then on. Where the build has no threads
   /// (available() is false) it always renders directly.
   class Reprojection3D {
@@ -230,7 +232,8 @@ namespace sdk {
     /// @return The render camera.
     Camera3DValue render_camera(const Camera3DValue &screen_camera, bool lead) const noexcept;
     /// @brief Warp the newest render to `screen_camera`, draw the overlays, and send this frame's
-    /// recording to the render thread.
+    /// recording to the render thread. An output scale enlarges the finished picture once, with the
+    /// scene's Scene3D::upscale_filter().
     /// @param screen RGB565 target of the settings' screen size, rows packed (row_stride = width * 2).
     /// @param screen_camera The camera of the presented screen.
     /// @param dynamic The sprites drawn as overlays at their current pose (characters, moving props).

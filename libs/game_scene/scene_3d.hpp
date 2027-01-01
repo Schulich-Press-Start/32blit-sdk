@@ -370,9 +370,10 @@ namespace sdk {
     /// @param runtime The runtime that created the entities, for binding them; null in authoring views.
     void finish(bool success, const SceneRuntime *runtime = nullptr) noexcept;
     /// @brief Draw the active scene. Rendering never advances the simulation.
-    /// @param surface The target: Renderer3D::render_width() x render_height(), or in a guard-band build
-    /// also screen_width() x screen_height(), which gets the centre of the larger render frame at the
-    /// camera's own field of view.
+    /// @param surface The target. Normally the screen, Renderer3D::screen_width() x screen_height(): in a
+    /// guard-band build it gets the centre of the larger render frame at the camera's own field of view,
+    /// and in a build with an output scale the finished picture is enlarged into it once, so draw the
+    /// HUD afterwards. A surface of render_width() x render_height() gets the whole render frame as it is.
     /// @param error Receives the reason on failure.
     /// @param navigation_camera An editor camera to use instead of the scene's, or null.
     /// @return false when nothing could be drawn.
@@ -380,6 +381,14 @@ namespace sdk {
     /// @brief Use interpolated poses when rendering and picking.
     /// @param sampler The callbacks; a default-constructed sampler turns sampling off.
     void set_render_transform_sampler(SceneTransformSampler3D sampler) noexcept;
+    /// @brief Choose how a build with an output scale of 2 enlarges the picture to the screen, also
+    /// through Reprojection3D. Change it at any time, for example from an options menu; the next frame
+    /// uses it. Without an output scale it has no effect.
+    /// @param filter The filter; Nearest until this is called.
+    void set_upscale_filter(UpscaleFilter3D filter) noexcept;
+    /// @brief The filter chosen with set_upscale_filter().
+    /// @return The filter.
+    UpscaleFilter3D upscale_filter() const noexcept;
     /// @brief Authoring-only transform preview; refuses runtime-bound worlds and performs no allocation/IO.
     /// @param document_index Object index in the document.
     /// @param value The pose to show.
@@ -428,7 +437,8 @@ namespace sdk {
     /// is rendered and nothing is allocated. A point behind the camera has no screen position, so
     /// it returns false rather than mirroring the point across the screen.
     /// @param world The point, in world units.
-    /// @param output Receives pixel coordinates, forward-axis depth and an on-screen test.
+    /// @param output Receives screen pixels (within Renderer3D::screen_width() x screen_height(), also
+    /// with an output scale), forward-axis depth and an on-screen test.
     /// @return false when there is no active scene, no single active camera, or the point is at
     /// or behind the camera.
     bool world_to_screen(Vec3D world, ProjectPoint3D &output) const noexcept;
@@ -555,8 +565,8 @@ namespace sdk {
     Ui3DAction pointer(const Camera3DValue &camera, float x, float y, uint16_t width, uint16_t height, bool down,
                        Error3D &error);
     /// @brief Route a framebuffer pointer to world-space UI panels through the scene's one active camera.
-    /// @param x Pointer x in framebuffer pixels.
-    /// @param y Pointer y in framebuffer pixels.
+    /// @param x Pointer x in screen pixels, as blit::pointer gives it.
+    /// @param y Pointer y in screen pixels.
     /// @param down true while the button is held.
     /// @param error Receives InvalidCamera when the scene does not have exactly one active camera.
     /// @return What the panel under the pointer did.
@@ -643,9 +653,12 @@ namespace sdk {
 
   private:
     friend class Reprojection3D;
+    // With `raw_fx` the surface must have the render size; it then receives the effects instead of applying them.
     bool render_frame(blit::Surface &, Error3D &, const Camera3DValue *, PostFx3D *raw_fx);
     bool execute_frame(const ScenePacket3D &, blit::Surface &, uint16_t *, Error3D &, bool raw);
     bool present_effects(blit::Surface &, const PostFx3D &, Error3D &);
+    // Applies the effects to the 3D picture in place, then enlarges it to the screen.
+    bool present_view(blit::Surface &view, blit::Surface &screen, const PostFx3D &, Error3D &);
     struct Impl;
     std::unique_ptr<Impl> impl_;
   };

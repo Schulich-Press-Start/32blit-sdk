@@ -2486,7 +2486,7 @@ namespace {
     Frame frame;
     sdk::ScenePick3D hit;
     sdk::Error3D failure;
-    const auto width = sdk::Renderer3D::screen_width(), height = sdk::Renderer3D::screen_height();
+    const auto width = sdk::Renderer3D::render_width(), height = sdk::Renderer3D::render_height();
     // 5 metres from a swap point at 10: the authored mesh is drawn and picking stops at it.
     const auto fine = frame.capture(runtime.scene);
     CHECK(lit_between(fine, 0, width - 1) > 0);
@@ -2645,7 +2645,7 @@ namespace {
       std::fprintf(stderr, "actor load: %s:%u: %s\n", runtime.error.file, runtime.error.line, runtime.error.message);
     CHECK(runtime.scenes.load("actor.scene", runtime.error));
     Frame frame;
-    const auto width = sdk::Renderer3D::screen_width(), height = sdk::Renderer3D::render_height();
+    const auto width = sdk::Renderer3D::render_width(), height = sdk::Renderer3D::render_height();
     // The box of lit pixels. A pose that moves a vertex in z shows as a wider column span, a pose
     // that lifts one edge as a taller one, so the assertions are about geometry that moved and not
     // about how it was shaded.
@@ -3406,7 +3406,7 @@ namespace {
     // A skinned mesh drawn without a rig is drawn as authored: same pixels, no skinned vertices.
     Frame frame;
     const auto authored_rest = frame.capture(runtime.scene);
-    CHECK(lit_between(authored_rest, 0, sdk::Renderer3D::screen_width() - 1) > 0);
+    CHECK(lit_between(authored_rest, 0, sdk::Renderer3D::render_width() - 1) > 0);
     runtime.project.put("rest.scene", head + "entity hero\n Transform3D\n"
       " MeshRenderer3D mesh=assets/actor.mesh.json material=assets/red.material.json\n"
       " Animator3D skeleton=assets/actor.skel.json animations=assets/actor.anim3d.json\n");

@@ -13,6 +13,9 @@ namespace sdk {
     /// @brief Guard band columns on each side of the screen (render3d.guard_band): 0, 16 or 32.
     /// Saved only with a selected size; see BLIT3D_GUARD_BAND.
     uint16_t guard_band = 0;
+    /// @brief Screen pixels per 3D pixel in each direction (render3d.output_scale): 1 or 2.
+    /// Saved only with a selected size; see BLIT3D_OUTPUT_SCALE.
+    uint16_t output_scale = 1;
     /// @brief Test whether a size is selected.
     /// @return false for the build default.
     bool selected() const noexcept { return width != 0; }
@@ -49,7 +52,17 @@ namespace sdk {
     return false;
   }
 
-  /// @brief The "WxH" key used for preview_profiles and the `--panel` option, such as "320x240".
+  /// @brief Test whether a 3D size can be shown at an output scale. 2 needs a doubled size that is
+  /// itself a supported screen: 160x120 and 320x240.
+  /// @param profile The size.
+  /// @param scale The output scale.
+  /// @return true for 1, and for 2 with a size that supports it.
+  constexpr bool supported_render_output_scale3d(RenderProfile3D profile, uint64_t scale) noexcept {
+    return scale == 1 || (scale == 2 && supported_render_profile3d(profile.width * 2u, profile.height * 2u));
+  }
+
+  /// @brief The "WxH" key of a 3D size, used for preview_profiles, such as "320x240". The `--panel`
+  /// option of a desktop run needs the screen: this size times output_scale.
   /// @param profile The size.
   /// @return The key text.
   inline std::string render_profile3d_key(RenderProfile3D profile) {
@@ -58,8 +71,9 @@ namespace sdk {
 
   /// @brief Read render3d from a parsed blit-project.json.
   /// @param manifest The manifest object.
-  /// @return The size and guard band, or the build default (0x0) when render3d is absent.
-  /// @throws std::runtime_error when render3d is not a supported width and height, or its guard_band is not 0, 16 or 32.
+  /// @return The size, guard band and output scale, or the build default (0x0) when render3d is absent.
+  /// @throws std::runtime_error when render3d is not a supported width and height, its guard_band is not 0, 16 or 32,
+  /// or its output_scale is not 1, or 2 with a size that supports it.
   template<typename Json>
   RenderProfile3D read_render_profile3d(const Json &manifest) {
     const auto value = manifest.find("render3d");
@@ -79,23 +93,33 @@ namespace sdk {
         throw std::runtime_error("render3d.guard_band must be 0, 16 or 32.");
       guard = static_cast<uint16_t>(band->template get<uint64_t>());
     }
-    return {static_cast<uint16_t>(w), static_cast<uint16_t>(h), guard};
+    RenderProfile3D profile{static_cast<uint16_t>(w), static_cast<uint16_t>(h), guard};
+    if(const auto scale = value->find("output_scale"); scale != value->end()) {
+      if(!scale->is_number_unsigned() || !supported_render_output_scale3d(profile, scale->template get<uint64_t>()))
+        throw std::runtime_error("render3d.output_scale must be 1, or 2 with a 160x120 or 320x240 size.");
+      profile.output_scale = static_cast<uint16_t>(scale->template get<uint64_t>());
+    }
+    return profile;
   }
 
   /// @brief Write render3d into a manifest, keeping its other fields; 0x0 removes it.
   /// @param manifest The manifest object to change.
   /// @param profile The size to store.
-  /// @throws std::runtime_error for an unsupported size.
+  /// @throws std::runtime_error for an unsupported size, guard band or output scale.
   template<typename Json>
   void write_render_profile3d(Json &manifest, RenderProfile3D profile) {
     if(!profile.width && !profile.height) { manifest.erase("render3d"); return; }
     if(!supported_render_profile3d(profile.width, profile.height))
       throw std::runtime_error("Choose a supported game/preview 3D resolution or Build default.");
     if(!supported_render_guard_band3d(profile.guard_band)) throw std::runtime_error("Choose a guard band of Off, 16 or 32.");
+    if(!supported_render_output_scale3d(profile, profile.output_scale))
+      throw std::runtime_error("Choose an output scale of 1, or 2 with a 160x120 or 320x240 size.");
     // Keep unrelated settings, including future fields in the render3d object.
     manifest["render3d"]["width"] = profile.width;
     manifest["render3d"]["height"] = profile.height;
     if(profile.guard_band) manifest["render3d"]["guard_band"] = profile.guard_band;
     else manifest["render3d"].erase("guard_band");
+    if(profile.output_scale != 1) manifest["render3d"]["output_scale"] = profile.output_scale;
+    else manifest["render3d"].erase("output_scale");
   }
 }

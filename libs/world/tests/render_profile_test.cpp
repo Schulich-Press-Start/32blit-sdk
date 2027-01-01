@@ -66,4 +66,28 @@ namespace {
     EXPECT_THROW(sdk::write_render_profile3d(manifest, {320, 240, 24}), std::runtime_error);
     EXPECT_EQ(manifest, before);
   }
+
+  TEST(RenderProfile3D, OutputScaleRoundTripsWhereTheDoubledScreenIsSupported) {
+    Json manifest{{"keep", 1}};
+    for(const auto size : sdk::render_profiles3d) {
+      const bool doubles = size.width <= 320;
+      EXPECT_EQ(sdk::supported_render_output_scale3d(size, 2), doubles);
+      sdk::write_render_profile3d(manifest, size);
+      EXPECT_FALSE(manifest["render3d"].contains("output_scale"));
+      EXPECT_EQ(sdk::read_render_profile3d(manifest).output_scale, 1);
+      auto profile = size;
+      profile.output_scale = 2;
+      if(!doubles) {
+        const auto before = manifest;
+        EXPECT_THROW(sdk::write_render_profile3d(manifest, profile), std::runtime_error);
+        EXPECT_EQ(manifest, before);
+        continue;
+      }
+      sdk::write_render_profile3d(manifest, profile);
+      EXPECT_EQ(sdk::read_render_profile3d(Json::parse(manifest.dump())).output_scale, 2);
+    }
+    for(const auto &scale : Json::array({0, 3, -2, "2", 2.0, nullptr}))
+      EXPECT_THROW(sdk::read_render_profile3d(Json{{"render3d", {{"width", 320}, {"height", 240}, {"output_scale", scale}}}}),
+                   std::runtime_error) << scale;
+  }
 }
