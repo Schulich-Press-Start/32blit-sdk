@@ -2312,7 +2312,35 @@ The route measured 1.7% slower in the last build of this table than in the one b
 | Off | 48.5 | 54.6 |
 | Overlap | 52.3 | 59.7, the panel's limit |
 
+In a later session, four runs each, the tile-map route went from 48.7 to 57.1.
+
 Each image is shown one frame later, so it stays off unless a game selects it.
+
+Rejected: other thread settings for Overlap. On the route, one or two runs each, none beat the default (58.2): a lower priority for the render thread gave 54.9 and 57.5, a real-time main thread 57.2, and keeping the main thread on one core 56.8 and 56.6. Keeping each thread on its own core was far worse, at 39.1 and 39.2.
+
+### The two public first-person and third-person examples
+
+Neither example was used to tune the renderer. Presentations per second at 1 GHz with a 60 FPS cap and scripted input, three runs each:
+
+| Scene | Off | Overlap | Always |
+|---|---:|---:|---:|
+| `amberwell-courtyard`, camera turning | 59.5 | 59.7 | not measured |
+| `amberwell-courtyard`, walking and striking | 59.6 | 59.7 | not measured |
+| `cold-circuit`, turning | 59.7 | 59.7 | 59.6 |
+| `cold-circuit`, walking and shooting | 50.9 | 51.1 | 44.1 |
+
+Resident memory was 8.4 MB and 8.1 MB, plus 2.3 MB for the display helper.
+
+The drop in `cold-circuit` comes from scorch decals that overlap on a wall close to the camera: billboard work took most of the frame. Overlap does not help, because that work is drawing and both cores already share it.
+
+### Drawing at 640x480
+
+The plaza at 1 GHz, two runs each, in the same session. At 640x480 audio underran in every run.
+
+| Size | Off | Overlap |
+|---|---:|---:|
+| 320x240 | 53.7 | 59.9 |
+| 640x480 | 18.6 | 21.9 |
 
 ### Turning with reprojection at one gigahertz
 
