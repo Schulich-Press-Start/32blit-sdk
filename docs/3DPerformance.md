@@ -2356,6 +2356,14 @@ Medians of four alternating runs on a Miyoo Mini Plus at 1 GHz, 160x120, two lan
 | One moving object, fixed camera | 2,864 to 2,491 us | 5,380 to 2,817 us |
 | Moving camera | 2,889 to 2,761 us (within noise) | 5,386 to 5,328 us |
 
+### Skipping the empty part of a HUD image
+
+Drawing an RGBA image on an RGB565 screen now skips transparent pixels 16 at a time and fetches ahead. Three full-screen
+overlays that are over 90% empty went from 1,580 to 1,030 us a frame at 1 GHz, with identical pixels. The first-person
+level, which draws three, turns at 49.5 instead of 48.2 frames a second with reprojection off, and at 53.1 instead of 52.8
+with Overlap. The plaza (54.0 to 54.2) and the tile-map route (49.6 to 49.1) draw no such overlays and stayed within
+run-to-run variation. Scalar builds keep the previous loop.
+
 ### Rejected: skipping warps that will be refused
 
 While walking with reprojection, a warp is often drawn and then replaced, because it misses too much of the picture. A cheap test of the best possible coverage found some of those beforehand. In a private first-person level it cut warp and fill time from 8.55 to 8.11 ms a frame while walking and from 4.42 to 4.31 ms while turning, but presentations did not rise (38.9 to 38.6 and 48.4 to 48.0 per second, three runs each), so it was not kept.

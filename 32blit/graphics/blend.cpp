@@ -383,9 +383,19 @@ namespace blit {
 
   namespace {
     // One row of RGBA pixels in order onto RGB565, with no mask and full surface alpha. Gives the
-    // same pixels as the general loop below; overlays are mostly empty, so empty runs go four at a time.
+    // same pixels as the general loop below; overlays are mostly empty, so empty runs go in groups.
     void rgba_row_rgb565(const uint8_t *s, uint16_t *d, uint32_t cnt) {
       while(cnt) {
+#if defined(__ARM_NEON)
+        while(cnt >= 16) {
+          // Reading a full-screen overlay misses the cache on every group; half a kilobyte ahead is in time.
+          __builtin_prefetch(s + 512);
+          const uint8x16_t any = vorrq_u8(vorrq_u8(vld1q_u8(s), vld1q_u8(s + 16)), vorrq_u8(vld1q_u8(s + 32), vld1q_u8(s + 48)));
+          const uint32x2_t pair = vreinterpret_u32_u8(vorr_u8(vget_low_u8(any), vget_high_u8(any)));
+          if((vget_lane_u32(pair, 0) | vget_lane_u32(pair, 1)) >> 24) break;
+          s += 64; d += 16; cnt -= 16;
+        }
+#endif
         while(cnt >= 4) {
           uint32_t p[4];
           memcpy(p, s, sizeof(p));
