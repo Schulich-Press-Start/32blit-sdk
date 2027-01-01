@@ -38,7 +38,7 @@ TEST(SurfaceBlit, RGBARowsOntoRGB565MatchThePixelFormula) {
     for(int x = 0; x < w; ++x) {
       uint8_t *p = &source_pixels[size_t(y * w + x) * 4];
       for(int c = 0; c < 3; ++c) p[c] = uint8_t(next());
-      const int run = (x / 9 + y) % 4;
+      const int run = (x / (y & 4 ? 23 : 9) + y) % 4;
       p[3] = run == 0 ? 0 : run == 1 ? uint8_t(255 - (next() & 1)) : run == 2 ? uint8_t(y) : uint8_t(next());
       before[size_t(y * w + x)] = uint16_t(next());
     }
