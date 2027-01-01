@@ -226,7 +226,7 @@ Walk around with the arrow keys or <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D
 
 | Problem | Fix |
 | --- | --- |
-| **Build & Run** is greyed out. | A file has unsaved changes. Choose **File > Save All**. |
+| **Build & Run** is greyed out. | A game is still running or connected. Click **Stop**. |
 | The player does not move. | The action names in `assets/input.bindings` must match the code exactly, for example `move_left`. Check the **Build / Game Log** for a message about the bindings file. |
 | The player walks through the wall. | The wall tile needs `solid` ticked in the tileset, and the tileset must be saved. |
 | The player is drawn down and to the right of where you placed it. | Set the `Sprite` offsets to `-8`. |

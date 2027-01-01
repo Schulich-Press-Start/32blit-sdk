@@ -219,6 +219,17 @@ namespace editor {
         if(has_ui) f(ui);
       }
     };
+    // Calls visit(object, type) for each component on a placed entity that still misses something.
+    template<class Visit> void each_unfinished(const sdk::SceneDocument &scene,const Visit &visit) {
+      for(uint32_t i=0;i<scene.objects().size();++i) {
+        const auto &object=scene.objects()[i];
+        if(object.prefab) continue;
+        for(auto c=object.first_component;c!=sdk::scene_end;c=scene.component(c).next) {
+          const auto *type=scene.type(scene.component(c).type);
+          if(type && component_need(scene,i,type->name)) visit(i,*type);
+        }
+      }
+    }
     struct PreviewView {
       std::unique_ptr<PreviewScene3D> scene;
       PreviewImage image;
@@ -235,6 +246,8 @@ namespace editor {
       uint64_t queued_frame=UINT64_MAX;
       bool attempted=false, image_dirty=true,framed=false;
       std::string error;
+      // The part of error that names unfinished components.
+      std::string unfinished;
       std::string render_error;
       std::map<uint32_t,Inspector> inspectors;
       Grid3D grid{};
@@ -781,20 +794,19 @@ namespace editor {
       if(!context.prepare(view,scene_,registry_)) {
         // The renderer names one problem, sometimes in its own terms. List what is unfinished, so it can be found.
         std::string names;unsigned more=0;
-        for(uint32_t i=0;i<scene_.objects().size();++i) {
-          const auto &object=scene_.objects()[i];
-          if(object.prefab) continue;
-          for(auto c=object.first_component;c!=sdk::scene_end;c=scene_.component(c).next) {
-            const auto *type=scene_.type(scene_.component(c).type);
-            if(!type || !component_need(scene_,i,type->name)) continue;
-            if(names.size()>120) {++more;continue;}
-            names+=(names.empty()?"":", ")+std::string(object.key)+" ("+type->name+")";
-          }
-        }
-        if(!names.empty()) view.error="Unfinished: "+names+(more?" and "+std::to_string(more)+" more":std::string())+".\n"+view.error;
-      }
+        each_unfinished(scene_,[&](uint32_t i,const sdk::ComponentInfo &type) {
+          if(names.size()>120) ++more;
+          else names+=(names.empty()?"":", ")+std::string(scene_.objects()[i].key)+" ("+type.name+")";
+        });
+        view.unfinished=names.empty()?names:"Unfinished: "+names+(more?" and "+std::to_string(more)+" more":std::string())+".";
+        if(!names.empty()) view.error=view.unfinished+"\n"+view.error;
+      } else view.unfinished.clear();
     }
     return view.error.empty();
+  }
+
+  std::string ScenePreview::unfinished() {
+    return !three_d_context_ || refresh_three_d()?std::string():three_d_context_->impl_->scenes[this].unfinished;
   }
 
   bool ScenePreview::prepared_world_transform(uint32_t object,sdk::Affine3D &output) {
@@ -835,7 +847,7 @@ namespace editor {
   void ScenePreview::adopt_prepared_three_d() {
     auto &context=*three_d_context_->impl_;auto &view=context.scenes[this];
     view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;view.attempted=true;
-    try {context.describe(view,scene_,registry_,context.scene(view));view.error.clear();} catch(const std::exception &e) {view.error=e.what();}
+    try {context.describe(view,scene_,registry_,context.scene(view));view.error.clear();view.unfinished.clear();} catch(const std::exception &e) {view.error=e.what();}
   }
 
   bool ScenePreview::validate_three_d_edit(uint32_t index,std::string_view name,sdk::SceneError &error) {
@@ -999,6 +1011,19 @@ namespace editor {
     for(const auto &[index,inspector]:found->second.inspectors)
       inspector.each([&](const auto &draft) { if(draft.pending()) ++count; });
     return count;
+  }
+
+  void ScenePreview::select_problem() {
+    uint32_t found=sdk::scene_end;
+    for(const auto &[id,field]:inline_fields_) if(field.pending()) {found=std::get<0>(id);break;}
+    if(three_d_context_) {
+      const auto &inspectors=three_d_context_->impl_->scenes[this].inspectors;
+      for(auto at=inspectors.begin();at!=inspectors.end()&&found==sdk::scene_end;++at)
+        at->second.each([&](const auto &draft) {if(draft.pending()) found=at->first;});
+    }
+    if(found==sdk::scene_end && !unfinished().empty())
+      each_unfinished(scene_,[&](uint32_t i,const sdk::ComponentInfo &) {if(found==sdk::scene_end) found=i;});
+    if(found<scene_.objects().size() && !scene_.objects()[found].prefab) selected_=found;
   }
 
   bool ScenePreview::component_pending(uint32_t index,std::string_view name) const {

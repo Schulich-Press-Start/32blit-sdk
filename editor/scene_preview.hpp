@@ -152,6 +152,9 @@ namespace editor {
     /// @brief The scene as edited, including unsaved changes.
     /// @return The document; valid until the next edit.
     const sdk::SceneDocument &document() const { return scene_; }
+    /// @brief Names the components that stop a 3D scene from loading because something they need is missing.
+    /// @return Text such as "Unfinished: bot (Animator3D).", or empty when the scene loads or fails for another reason.
+    std::string unfinished();
     /// @brief Counts inspector fields with typed but unapplied values.
     /// @return Number of pending drafts.
     size_t pending_drafts() const;
@@ -165,6 +168,8 @@ namespace editor {
     bool apply_drafts() { return apply_fields(); }
     void discard_drafts() { inline_fields_.clear(); }
 #endif
+    /// @brief Selects the entity whose rejected edit or unfinished component stopped a save; keeps the selection when none did.
+    void select_problem();
     /// @brief The last load or save problem of one document.
     /// @param map True for the map, false for the scene.
     /// @return A message, or an empty string.
@@ -263,6 +268,7 @@ namespace editor {
 #endif
 
   private:
+    friend struct EditorTestAccess;
     void reload(const Project &project);
     size_t pending_fields() const;
     bool apply_fields();

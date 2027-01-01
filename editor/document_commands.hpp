@@ -13,6 +13,16 @@
 #include <vector>
 
 namespace editor {
+  /// @brief A file that could not be saved before a game start.
+  struct SaveProblem {
+    /// Project-relative path.
+    std::string path;
+    /// Why it was not saved.
+    std::string message;
+    /// Shows the file in its panel.
+    std::function<void()> show;
+  };
+
   /// @brief Appends a file's name to a menu label, for example "Save Sprite (player.sprite.json)".
   /// @param label Label without the file.
   /// @param path Project-relative path; empty leaves the label unchanged.
@@ -79,6 +89,15 @@ namespace editor {
     virtual bool unsaved() const = 0;
     /// @brief Saves every file of this kind that has unsaved edits (Save All). Errors show in each panel.
     virtual void save_all() = 0;
+    /// @brief Lists the files of this kind that still have unsaved edits after save_all(), with the reason.
+    /// @param problems Receives one entry per file.
+    virtual void save_problems(std::vector<SaveProblem> &problems) const = 0;
+    /// @brief Saves every file of this kind that a game start needs, and lists the ones that could not be saved.
+    /// @param problems Receives one entry per file.
+    virtual void save_to_run(std::vector<SaveProblem> &problems) {
+      save_all();
+      save_problems(problems);
+    }
   };
 
   /// @brief The commands shown while the edited panel has no document: every command is disabled.
@@ -95,6 +114,7 @@ namespace editor {
     std::function<void()> revert() override { return {}; }
     bool unsaved() const override { return false; }
     void save_all() override {}
+    void save_problems(std::vector<SaveProblem> &) const override {}
 
   private:
     const char *kind_;
@@ -103,15 +123,16 @@ namespace editor {
   /// @brief Commands for a panel of tabs, one file per tab: SpriteAssets and TilesetAssets.
   ///
   /// `Assets` provides `active_path()`, `active_dirty()`, `dirty()`, `can_history(redo)`, `history(redo)`,
-  /// `save(all)` and `revert(path)`.
+  /// `save(all)`, `revert(path)`, `open(path)` and `each_unsaved(visit)`, which calls `visit(path, error)` per edited tab.
   /// @tparam Assets The panel type.
   template<class Assets> class TabbedAssetCommands final : public DocumentCommands {
   public:
     /// @param assets The panel.
     /// @param kind The kind of file the menus name.
+    /// @param show Brings the panel to the front.
     /// @param saved Runs after the panel saved files, for example to reload maps that draw a saved tileset.
-    TabbedAssetCommands(Assets &assets, const char *kind, std::function<void()> saved = {})
-      : assets_(assets), kind_(kind), saved_(std::move(saved)) {}
+    TabbedAssetCommands(Assets &assets, const char *kind, std::function<void()> show, std::function<void()> saved = {})
+      : assets_(assets), kind_(kind), show_(std::move(show)), saved_(std::move(saved)) {}
     bool available() const override { return !assets_.active_path().empty(); }
     const char *kind() const override { return kind_; }
     std::string path() const override { return assets_.active_path(); }
@@ -131,11 +152,19 @@ namespace editor {
       assets_.save(true);
       if(saved_) saved_();
     }
+    void save_problems(std::vector<SaveProblem> &problems) const override {
+      assets_.each_unsaved([&](const std::string &path, const std::string &error) {
+        problems.push_back({path, error, [&assets = assets_, path, show = show_] {
+          assets.open(path);
+          show();
+        }});
+      });
+    }
 
   private:
     Assets &assets_;
     const char *kind_;
-    std::function<void()> saved_;
+    std::function<void()> show_, saved_;
   };
 
   /// @brief The registered DocumentCommands, looked up by the panel the user last worked in.
@@ -173,6 +202,15 @@ namespace editor {
     /// @brief Saves every registered document with unsaved edits, in registration order.
     void save_all() {
       for(const auto &commands : owned_) commands->save_all();
+    }
+    /// @brief Saves every unsaved document, then starts the game only when all of them were saved.
+    /// @param start Starts the game.
+    /// @return The files that could not be saved; empty when `start` ran.
+    std::vector<SaveProblem> save_then_run(const std::function<void()> &start) {
+      std::vector<SaveProblem> problems;
+      for(const auto &commands : owned_) if(commands->unsaved()) commands->save_to_run(problems);
+      if(problems.empty()) start();
+      return problems;
     }
 
   private:

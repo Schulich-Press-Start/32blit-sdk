@@ -47,13 +47,13 @@ Open a trusted project with **File → Open Project...** on Windows, or pass `--
 | Top-bar action | What runs |
 | --- | --- |
 | **Preview saved scene** | The generic player at the platform's `preview_exe`, with the project as its working directory and the selected saved scene passed through `--launch_path`. It supports native built-in 2D/3D components, not game-specific C++. The preview build exposes local Pause/Step controls. |
-| **Restart Viewport Preview** | Stops the editor-managed generic player and launches the same saved selection again. Save All first; authoring state and history remain separate. |
+| **Restart Viewport Preview** | Stops the editor-managed generic player and launches the same saved selection again. It saves your changes first; Undo still works afterwards. |
 | **Build & Run** | CMake configures the project's platform preset, builds its `target` in Debug, then runs the manifest's `exe` from the project folder. Choose this for rules written in C++ **even when Preview saved scene is available**. A failed build does not fall back to the preview. |
 | **Play** | For an existing project with `windows.play_exe`, runs that project's packaged game without rebuilding it. |
 | **Dev** | Configures the project, then starts the installed `blit dev` CLI with build-on-save. It watches the startup scene and its associated map for reload; optional `scene_watch` paths add dependencies. |
 | **Stop** | Ends the editor-managed game or watcher. Close independent watchers before sharing a Dev build folder. |
 
-**File → Save All** before **Preview saved scene**, **Restart Viewport Preview**, or **Build & Run**. These actions do not save for you. For configuration, build, and game output, open **Tools → Build / Game Log**; a failed build or game opens it at the first error. **File → Reconfigure** configures without launching.
+**Preview saved scene**, **Restart Viewport Preview**, **Build & Run** and **Dev** save every change first. If a file cannot be saved, nothing starts and a window names the file and the reason. For configuration, build, and game output, open **Tools → Build / Game Log**; a failed build or game opens it at the first error. **File → Reconfigure** configures without launching.
 
 The log follows running command output while scrolled to the bottom. Scroll up to read earlier output without jumping; scroll to the bottom to resume following.
 

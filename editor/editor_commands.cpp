@@ -93,17 +93,49 @@ namespace editor {
     bool unsaved() const override {
       return std::any_of(editor_.scenes_.begin(), editor_.scenes_.end(), [](const auto &scene) { return scene->dirty(); });
     }
-    void save_all() override {
-      auto &scenes = editor_.scenes_;
-      for(auto it = scenes.begin(); it != scenes.end(); ++it) {
-        auto &view = **it;
-        view.save_file(editor_.project_, false);
-        if(view.dirty(true) && std::none_of(scenes.begin(), it, [&](const auto &other) { return view.other_map_view(*other); }))
-          view.save_file(editor_.project_, true);
-      }
+    void save_all() override { save_views(false); }
+    void save_problems(std::vector<SaveProblem> &problems) const override { list_problems(problems, false); }
+    // A scene that cannot load would only fail in the game, so it stays unsaved and stops the start. Save keeps
+    // accepting it: a half-finished scene is still work worth keeping.
+    void save_to_run(std::vector<SaveProblem> &problems) override {
+      save_views(true);
+      list_problems(problems, true);
     }
 
   private:
+    // Calls visit(view, map) for each scene and map once, although several views can share one map.
+    template<class Visit> void each_file(const Visit &visit) const {
+      const auto &scenes = editor_.scenes_;
+      for(auto it = scenes.begin(); it != scenes.end(); ++it) {
+        visit(**it, false);
+        if(std::none_of(scenes.begin(), it, [&](const auto &other) { return (*it)->other_map_view(*other); })) visit(**it, true);
+      }
+    }
+    static std::string unfinished([[maybe_unused]] ScenePreview &view) {
+#ifndef __EMSCRIPTEN__
+      if(view.three_d() && view.dirty(false) && !view.pending_drafts()) return view.unfinished();
+#endif
+      return {};
+    }
+    void save_views(bool to_run) {
+      each_file([&](ScenePreview &view, bool map) {
+        if(map || !to_run || unfinished(view).empty()) view.save_file(editor_.project_, map);
+      });
+    }
+    void list_problems(std::vector<SaveProblem> &problems, bool to_run) const {
+      each_file([&](ScenePreview &view, bool map) {
+        if(!view.dirty(map)) return;
+        auto message = map || !to_run ? std::string() : unfinished(view);
+        if(!message.empty()) message += "\nFinish it, remove it, or use File > Save Scene to run the scene as it is.";
+        else message = view.save_problem(map);
+        problems.push_back({view.file_path(map), std::move(message), [&editor = editor_, &view, map] {
+          editor.open_scene(view.path());
+          if(map) return;
+          view.select_problem();
+          editor.workspace_.show(Workspace::EntitiesPanel);
+        }});
+      });
+    }
     // Only called while available(), so the edited panel has a scene.
     ScenePreview &target(bool &map) const {
       map = false;
@@ -129,6 +161,12 @@ namespace editor {
     std::function<void()> revert() override { return {}; }
     bool unsaved() const override { return editor_.documents_.dirty(); }
     void save_all() override { editor_.documents_.save_all(); }
+    void save_problems(std::vector<SaveProblem> &problems) const override {
+      auto &documents = editor_.documents_;
+      documents.each_unsaved([&](Documents::Panel panel, const std::string &path, const std::string &error) {
+        problems.push_back({path, error, [&documents, panel, path] { documents.show_tab(panel, path); }});
+      });
+    }
 
   private:
     // The Documents panel and the kind of file the menus name, for the edited panel.
@@ -148,9 +186,11 @@ namespace editor {
   void Editor::add_document_commands() {
     commands_.add({Workspace::DocumentPanel, Workspace::UiPanel, Workspace::AudioPanel, Workspace::InputPanel, Workspace::VfxPanel},
                   std::make_unique<DocumentPanelCommands>(*this));
-    commands_.add({Workspace::SpritesPanel}, std::make_unique<TabbedAssetCommands<SpriteAssets>>(sprites_, "Sprite"));
+    commands_.add({Workspace::SpritesPanel}, std::make_unique<TabbedAssetCommands<SpriteAssets>>(
+      sprites_, "Sprite", [this] { workspace_.show(Workspace::SpritesPanel, true); }));
     commands_.add({Workspace::TilesetsPanel},
-                  std::make_unique<TabbedAssetCommands<TilesetAssets>>(tilesets_, "Tileset", [this] { invalidate_maps(); }));
+                  std::make_unique<TabbedAssetCommands<TilesetAssets>>(
+                    tilesets_, "Tileset", [this] { workspace_.show(Workspace::TilesetsPanel, true); }, [this] { invalidate_maps(); }));
     commands_.add({Workspace::SceneViewportPanel, Workspace::LayersPanel, Workspace::EntitiesPanel, Workspace::PrefabsPanel},
                   std::make_unique<SceneCommands>(*this));
   }

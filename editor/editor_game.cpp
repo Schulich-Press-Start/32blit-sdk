@@ -100,6 +100,37 @@ namespace editor {
     project_.start(mode, address_, preview_scene_path());
   }
 
+  void Editor::save_then_run(const char *command, const std::function<void()> &start) {
+    save_problems_ = commands_.save_then_run(start);
+    stopped_command_ = command;
+    if(!save_problems_.empty()) ImGui::OpenPopup("Unsaved files");
+  }
+
+  void Editor::draw_save_problems() {
+    center_creation_popup(38.0f, ImGuiCond_Always);
+    if(!ImGui::BeginPopupModal("Unsaved files", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::TextWrapped("%s did not start, because %s could not be saved. Your edits are still open in the editor.",
+                       stopped_command_, save_problems_.size() == 1 ? "this file" : "these files");
+    ImGui::Separator();
+    for(const auto &problem : save_problems_) {
+      ImGui::PushID(&problem);
+      if(compact_button("Show")) {
+        problem.show();
+        ImGui::CloseCurrentPopup();
+      }
+      ImGui::SameLine();
+      ImGui::TextWrapped("%s", problem.path.c_str());
+      ImGui::PushStyleColor(ImGuiCol_Text, warning_text_color());
+      ImGui::TextWrapped("%s", problem.message.empty() ? "The file could not be saved." : problem.message.c_str());
+      ImGui::PopStyleColor();
+      ImGui::Spacing();
+      ImGui::PopID();
+    }
+    ImGui::Separator();
+    if(ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+  }
+
   void Editor::submit(Request request) {
     if(!busy_ && client_.submit(std::move(request))) busy_ = true;
   }

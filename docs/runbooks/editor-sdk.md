@@ -12,7 +12,7 @@ Read this before touching `editor/`, `libs/game_scene/`, `libs/world/`, `tools/b
 | Raw Tiled import (`blit_tools.py`) | Yes (invokes host Python CLI) | **No** — convert on host, then Import Project ZIP |
 | `Build & Run`, `Preview saved scene`, `Dev`, Live | Yes | **No** — ZIP import/export only (in-memory working copy) |
 
-- **Preview vs Build & Run:** **Preview saved scene** runs the generic player (`tools/scene-player`, built-in 2D/3D components only, saved files only). **Build & Run** compiles and runs the project's C++ (`game.cpp`). Always **File → Save All** before either.
+- **Preview vs Build & Run:** **Preview saved scene** runs the generic player (`tools/scene-player`, built-in 2D/3D components only, saved files only). **Build & Run** compiles and runs the project's C++ (`game.cpp`). Both save every edit first through `DocumentCommandTable::save_then_run`; a file that cannot be saved stops the start.
 - **Windows GDI captures:** Set `SDL_RENDER_DRIVER=software` when taking GDI window screenshots of the editor or SDL player.
 
 ## 2. Native Tilemaps (BTMP v3) & Tiled 1.12.2 Intake
