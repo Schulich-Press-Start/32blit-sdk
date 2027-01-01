@@ -2530,14 +2530,34 @@ Recovering the exact surface colour by drawing the lit meshes a second time was 
 
 The first version measured every pixel in floating point; the present one works in cells. Added time on a Miyoo Mini Plus at 1 GHz, 320x240, two lanes, four bands, over the same frame without lights:
 
-| Lights | Wall ms, first version | Wall ms, cells | CPU ms, first version | CPU ms, cells |
+| Scene and lights | Wall ms, first version | Wall ms, cells | CPU ms, first version | CPU ms, cells |
 |---|---:|---:|---:|---:|
-| 1 / 2 / 4 small | 0.43 / 0.88 / 1.20 | 0.34 / 0.61 / 1.08 | 0.54 / 1.09 / 2.12 | 0.48 / 0.83 / 1.65 |
-| 1 / 2 / 4 large | 2.39 / 4.00 / 7.39 | 1.38 / 2.41 / 3.99 | 3.99 / 7.14 / 13.35 | 2.55 / 4.16 / 6.94 |
+| Flat wall, 1 small | 0.43 | 0.46 | 0.54 | 0.48 |
+| Flat wall, 4 small | 1.20 | 0.87 | 2.12 | 1.57 |
+| Flat wall, 1 large | 2.39 | 1.39 | 3.99 | 2.51 |
+| 125 cubes, 1 small | not timed | 0.41 | not timed | 0.67 |
+| 125 cubes, 4 small | not timed | 1.36 | not timed | 2.61 |
+| 125 cubes, 1 large | not timed | 1.61 | not timed | 3.20 |
 
-The timed build with cells also prefetched memory and skipped the edge work inside the inner cone. It draws the same pictures as the code kept here, which does neither and has not been timed on its own.
+The two versions were timed in separate sessions. Wall time of a small pool varies by a few tenths of a millisecond between builds, so compare CPU time there.
 
-One large light visits 49,384 pixels and changes 85% of them, so skipping pixels could not help much and the work per pixel had to go down: from 81 to 52 cycles of CPU time per visited pixel. That still misses the goal of 1 ms for one light over more than half of the screen. Between the small and the large pool, 1 ms is reached at about 33,000 visited pixels, or 40% of a 320x240 screen. This is an interpolation on one flat wall; depth edges cost more. To price it, use a flat wall that fills the screen, and the same frame without the lights:
+One large light visits 49,384 pixels and changes 84% of them, so skipping pixels could not help much and the work per pixel had to go down: from 81 to 51 cycles of CPU time per visited pixel. Alone, with a warm cache, the pass takes this long per visited pixel:
+
+| Step, one large light | ns |
+|---|---:|
+| First version, whole pass | 77.8 |
+| Cells, whole pass | 46.7 |
+| of which the depth check | 8.4 |
+| of which measuring the light at the cells' ends | 11.0 |
+| of which interpolation and colour | 27.3 |
+| Cells, every cell uneven | 105.3 |
+| Only reading depth and rewriting colour (11.0 with a cold cache) | 2.3 |
+
+One light over more than half of the screen still misses the goal of 1 ms. Between the small and the large pool, 1 ms is reached at about 31,000 visited pixels on the flat wall, or 40% of a 320x240 screen, and at about 27,000 among the cubes. Both are interpolations.
+
+Rejected: prefetching depth and colour, and skipping the edge work inside the inner cone. Alone or together they changed CPU time by no more than the noise, with the same pictures.
+
+To price it, use a flat wall that fills the screen, and the same frame without the lights:
 
 ```sh
 blit_renderer_bench --cubes 64 --occluder 6 --frames 60
