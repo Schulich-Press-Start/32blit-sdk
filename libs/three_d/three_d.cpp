@@ -404,6 +404,9 @@ struct Renderer3D::Impl {
  std::unique_ptr<PreparedBillboard[]> prepared_billboards;
  std::unique_ptr<PreparedBillboard*[]> alpha_order;
  std::unique_ptr<pip3D::BandCullItem[]> bands;
+ // Visible instances nearest first, shared by both lanes; `item` indexes their band arrays.
+ struct DrawOrder { float near_z;uint16_t item; };
+ std::unique_ptr<DrawOrder[]> draw_order;
  std::unique_ptr<uint16_t[]> depth_capture;
  size_t resource_bytes=0;
  Camera3DValue camera{};bool camera_set=false;
@@ -520,7 +523,12 @@ struct Renderer3D::Impl {
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    Profile::Scope mesh_profile(profile.active,profile.mesh_bands[band]);
 #endif
-   target.drawBandInstances(band,items,frame.visible_count);
+   target.beginBandOcclusion();
+   const int band_top=band*pip3D::SCREEN_BAND_HEIGHT,band_bottom=band_top+pip3D::SCREEN_BAND_HEIGHT;
+   for(size_t i=0;i<frame.visible_count;++i) {
+    const auto& item=items[draw_order[i].item];
+    if(item.maxY>=band_top&&item.minY<band_bottom) target.drawBandInstances(band,&item,1);
+   }
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    mesh_profile.finish();
    Profile::Scope shadow_profile(profile.active,profile.shadow_bands[band]);
@@ -597,11 +605,12 @@ struct Renderer3D::Impl {
   meshes.reset(new(std::nothrow) Slot<OwnedMesh>[config.max_meshes]);textures.reset(new(std::nothrow) Slot<TextureResource>[config.max_textures]);
   instances.reset(new(std::nothrow) Slot<InstanceResource>[config.max_instances]);
   bands.reset(new(std::nothrow) pip3D::BandCullItem[config.max_instances]);
+  draw_order.reset(new(std::nothrow) DrawOrder[config.max_instances]);
   billboards.reset(new(std::nothrow) Slot<BillboardResource>[config.max_billboards]);
   prepared_billboards.reset(new(std::nothrow) PreparedBillboard[config.max_billboards]);
   alpha_order.reset(new(std::nothrow) PreparedBillboard*[config.max_billboards]);
   casters.reset(new(std::nothrow) InstanceResource*[config.max_instances]);
-  if(!meshes||!textures||!instances||!bands||!billboards||!prepared_billboards||!alpha_order||!casters) return false;
+  if(!meshes||!textures||!instances||!bands||!draw_order||!billboards||!prepared_billboards||!alpha_order||!casters) return false;
   if(!initialize_renderer(renderer)) return false;
 #if BLIT3D_RENDER_THREADS == 2
   worker_bands.reset(new(std::nothrow) pip3D::BandCullItem[config.max_instances]);
@@ -1131,6 +1140,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
    if(resource->shadow_bands) impl_->casters[caster_count++]=resource;
   }
   if(impl_->renderer.buildPreparedBandCullList(&instance,1,impl_->bands.get()+count)) {
+   impl_->draw_order[count]={impl_->bands[count].zEye-instance->radius(),uint16_t(count)};
 #if BLIT3D_RENDER_THREADS == 2
    const auto& item=impl_->bands[count];
    impl_->worker_bands[count]={&resource->worker_instance,item.minY,item.maxY,item.zEye,item.radiusPixels};
@@ -1144,6 +1154,10 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  } else {
   for(size_t i=0;i<size;++i) prepare_instance(impl_->instances[instances[i].value.slot].object.get());
  }
+ // Nearest first, so later instances meet a filled depth buffer; equal ones keep submission order.
+ std::sort(impl_->draw_order.get(),impl_->draw_order.get()+count,[](const Impl::DrawOrder& a,const Impl::DrawOrder& b) {
+  return a.near_z!=b.near_z?a.near_z<b.near_z:a.item<b.item;
+ });
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
  instances_profile.finish();
  Impl::Profile::Scope billboards_profile(profile.active,profile.billboard_prepare);

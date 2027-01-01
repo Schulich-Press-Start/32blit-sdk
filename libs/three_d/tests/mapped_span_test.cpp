@@ -1,5 +1,6 @@
 #include "detail/textured_span.hpp"
 #include "detail/perspective_span.hpp"
+#include "detail/occlusion.hpp"
 #include <array>
 #include <algorithm>
 #include <cstdio>
@@ -103,9 +104,43 @@ void perspective_edges() {
     }
   }
 }
+// "Hidden" must never be claimed for a rectangle holding a pixel that could still pass, whatever
+// was drawn since the map last read the depth buffer.
+void occlusion_is_conservative() {
+  constexpr int width=64,height=60;
+  static std::array<uint16_t,size_t(width)*height> depth;
+  static sdk::occlusion_detail::CoarseDepth<width,height> map;
+  unsigned claimed=0;
+  for(int round=0;round<200;++round) {
+    depth.fill(0);map.reset();
+    for(int step=0;step<60;++step) {
+      const int x0=int(random_value()%80)-8,y0=int(random_value()%76)-8;
+      const int x1=x0+int(random_value()%48),y1=y0+int(random_value()%40);
+      const uint16_t near_depth=uint16_t(random_value()%32768);
+      bool visible=false;
+      for(int y=std::max(y0,0);y<=std::min(y1,height-1);++y)
+        for(int x=std::max(x0,0);x<=std::min(x1,width-1);++x)
+          visible|=near_depth>(depth[size_t(y)*width+x]&0x7fff);
+      const bool hidden=map.hidden(x0,y0,x1,y1,near_depth,depth.data());
+      require(!(hidden&&visible));
+      claimed+=hidden;
+      if(hidden) continue;
+      map.drew(x0,y0,x1,y1);
+      for(int y=std::max(y0,0);y<=std::min(y1,height-1);++y)
+        for(int x=std::max(x0,0);x<=std::min(x1,width-1);++x) {
+          auto &stored=depth[size_t(y)*width+x];
+          // The shadow flag shares the word and must not read as depth.
+          if(near_depth>(stored&0x7fff)) stored=uint16_t(near_depth|(random_value()&0x8000));
+        }
+    }
+  }
+  require(claimed>500);
+  require(!map.hidden(0,0,15,7,sdk::occlusion_detail::unbounded,depth.data()));
+}
 int main() {
   for(auto &value:texels)value=uint16_t(random_value());
   check<true>();check<false>();
   perspective_edges();
+  occlusion_is_conservative();
   std::printf("PASS mapped_kernel_cases=2640 fixed_and_listed=1 state_and_full_buffers=1 rejected_mapping_not_evaluated=1 neon=%d\n",int(selected_neon));
 }
