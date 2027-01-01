@@ -17,6 +17,8 @@ BLIT3D_VARIANT_BEGIN
     int vignette_width_ = 0, vignette_height_ = 0;
     std::vector<Light> bright_, blur_;
     std::vector<uint16_t> vignette_x_, vignette_y_;
+    // One row of scaled glow: red, green, then blue.
+    std::vector<uint8_t> glow_;
   };
 BLIT3D_VARIANT_END
 }
