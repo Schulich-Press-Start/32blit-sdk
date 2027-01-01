@@ -19,6 +19,7 @@
 #include "detail/ground_shadow.hpp"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -579,8 +580,12 @@ struct Renderer3D::Impl {
 #endif
   if(first_band==0) draw_band(target,items,0,mask);
 #if BLIT3D_RENDER_THREADS == 2
-  for(int band=remaining_bands.take();band>0;band=remaining_bands.take())
+  using Clock=std::chrono::steady_clock;
+  for(int band=remaining_bands.take();band>0;band=remaining_bands.take()) {
+   const auto begin=Clock::now();
    draw_band(target,items,band,mask);
+   remaining_bands.record(band,uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-begin).count()));
+  }
 #else
   for(int band=1;band<pip3D::SCREEN_BAND_COUNT;++band)
    draw_band(target,items,band,mask);

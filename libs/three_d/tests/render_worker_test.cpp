@@ -63,6 +63,21 @@ void shared_band_completion() {
   }
   worker.stop();
 }
+void longest_band_first() {
+  sdk::render_detail::BandWork work;
+  const auto takes=[&](std::initializer_list<int> expected) {
+    for(const int band:expected) check(work.take()==band);
+    check(work.take()==0&&work.take()==0);
+  };
+  work.reset(4);takes({3,2,1});
+  work.record(1,45);work.record(2,46);work.record(3,27);
+  work.reset(4);takes({2,1,3});
+  // Times from the last frame stay until a band is drawn again.
+  work.record(3,90);
+  work.reset(4);takes({3,2,1});
+  work.reset(3);takes({2,1});
+  work.reset(1);takes({});
+}
 #ifdef __linux__
 void record_cpu(void* context) {
   *static_cast<int*>(context)=sched_getcpu();
@@ -103,6 +118,7 @@ void lane_name() {
 }
 int main() {
   shared_band_completion();
+  longest_band_first();
 #ifdef __linux__
   affinity_policy();
   lane_name();
