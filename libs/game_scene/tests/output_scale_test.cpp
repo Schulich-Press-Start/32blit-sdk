@@ -277,7 +277,8 @@ namespace {
       "entity camera\n Transform3D z=5\n Camera3D fov=60 near_plane=.1 far_plane=40\n";
     const std::string sky = "entity sky\n Sky3D time=17.2 clouds=.5 lens_flare=.8\n", fog = "entity fog\n Fog3D start=4 end=14 use_sky_color=false r=200\n",
       rain = "entity rain\n Weather3D amount=1\n", snow = "entity snow\n Weather3D kind=1 amount=1\n",
-      water = "entity water\n Transform3D y=-.9 z=1\n Water3D size_x=8 size_z=5\n";
+      water = "entity water\n Transform3D y=-.9 z=1\n Water3D size_x=8 size_z=5\n",
+      beam = "entity beam\n Transform3D x=-1 y=1.5 z=1.5\n LightBeam3D strength=1\n";
     const auto draw = [](View &view) {
       Image screen;
       sdk::Error3D error;
@@ -287,7 +288,7 @@ namespace {
     };
     View view(project, base);
     const auto bare = draw(view);
-    for(const auto &part : {sky, fog, rain, snow, water, sky + fog + rain + water}) {
+    for(const auto &part : {sky, fog, rain, snow, water, beam, sky + fog + rain + water + beam}) {
       view.load(base + part);
       const auto direct = draw(view);
       CHECK(direct != bare);

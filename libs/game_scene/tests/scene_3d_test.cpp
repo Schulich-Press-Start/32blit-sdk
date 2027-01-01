@@ -3657,6 +3657,235 @@ namespace {
     }
   }
 
+  sdk::Camera3DValue looking(sdk::Vec3D from, sdk::Vec3D to, sdk::Vec3D up = {0, 1, 0}) {
+    sdk::Camera3DValue camera;
+    camera.position = from;
+    camera.target = to;
+    camera.up = up;
+    camera.far_plane = 40;
+    return camera;
+  }
+  // The picture a recorded frame gives.
+  std::vector<uint16_t> replayed(Runtime &runtime, Frame &frame, const sdk::Camera3DValue &camera) {
+    sdk::ScenePacket3D packet;
+    sdk::Error3D error;
+    CHECK(runtime.scene.record(packet, error, &camera));
+    std::fill(frame.storage.begin() + Frame::guards, frame.storage.end() - Frame::guards, uint16_t(0xbeef));
+    CHECK(runtime.scene.execute(packet, frame.surface, nullptr, error));
+    return {frame.storage.begin() + Frame::guards, frame.storage.end() - Frame::guards};
+  }
+  void light_beam3d_turns_about_its_axis_and_fades_along_it() {
+    Runtime runtime;
+    // One hangs down, the other leans to the side by 60 degrees.
+    runtime.project.put("beams.scene", "scene 1 Beams\nentity down\n Transform3D x=-1.5 y=1.5\n LightBeam3D strength=1\n"
+      "entity leaning\n Transform3D x=.5 y=1.2 rotation_z=.5 rotation_w=.8660254\n LightBeam3D length=2 start_width=.2 end_width=.8 strength=1\n" + camera_light);
+    CHECK(runtime.scenes.load("beams.scene", runtime.error));
+    CHECK(runtime.scene.has_geometry());
+    Frame frame;
+    for(const auto &camera : {looking({0, 0, 5}, {0, 0, 0}), looking({4, 2, 3}, {0, 0, 0}), looking({-3, -2, 2}, {0, .5f, 0}), looking({1, .5f, -6}, {0, 0, 0})}) {
+      const auto picture = frame.capture(runtime.scene, &camera);
+      CHECK(channels(picture).red > 0);
+      CHECK(replayed(runtime, frame, camera) == picture);
+      for(const char *name : {"down", "leaning"}) {
+        const auto index = runtime.document_index(runtime.world.find(name));
+        const auto &beam = *runtime.world.get<sdk::LightBeam3D>(runtime.world.find(name));
+        sdk::Vec3D corner[4];
+        sdk::Affine3D world;
+        CHECK(runtime.scene.billboard_corners(index, sdk::SceneBillboardKind3D::Beam, camera, corner));
+        CHECK(!runtime.scene.billboard_corners(index, sdk::SceneBillboardKind3D::Decal, camera, corner));
+        CHECK(runtime.scene.world_transform(index, world));
+        const auto lamp = sdk::affine3d_point(world, {0, 0, 0}), end = sdk::affine3d_point(world, {0, -beam.length, 0});
+        const auto middle = [&](int a, int b) { return sdk::Vec3D{(corner[a].x + corner[b].x) / 2, (corner[a].y + corner[b].y) / 2, (corner[a].z + corner[b].z) / 2}; };
+        CHECK(near(middle(2, 3).x, lamp.x) && near(middle(2, 3).y, lamp.y) && near(middle(2, 3).z, lamp.z));
+        CHECK(near(middle(0, 1).x, end.x) && near(middle(0, 1).y, end.y) && near(middle(0, 1).z, end.z));
+        const auto across = sdk::vec3d_subtract(corner[1], corner[0]), to_eye = sdk::vec3d_subtract(camera.position, lamp);
+        CHECK(std::fabs(sdk::vec3d_dot(across, to_eye)) < 1e-4);
+        CHECK(near(float(std::sqrt(sdk::vec3d_dot(across, across))), beam.end_width));
+      }
+    }
+    // Along the axis there is nothing to see, and nothing fails.
+    auto *leaning = runtime.world.get<sdk::LightBeam3D>(runtime.world.find("leaning"));
+    leaning->visible = false;
+    for(const float height : {6.f, 1.5f, 0.f, -5.f}) {
+      const auto camera = looking({-1.5f, height, 0}, {-1.5f, height - 1, 0}, {0, 0, -1});
+      const auto picture = frame.capture(runtime.scene, &camera);
+      CHECK(std::all_of(picture.begin(), picture.end(), [&](uint16_t pixel) { return pixel == picture.front(); }));
+      CHECK(replayed(runtime, frame, camera) == picture);
+      sdk::Vec3D corner[4];
+      CHECK(runtime.scene.billboard_corners(runtime.document_index(runtime.world.find("down")), sdk::SceneBillboardKind3D::Beam, camera, corner));
+    }
+  }
+  void light_beam3d_takes_live_values_without_allocating() {
+    Runtime runtime;
+    const auto text = [](const char *fields) {
+      return std::string("scene 1 Beam\nentity beam\n Transform3D y=1.5\n LightBeam3D strength=1") + fields + "\n" + camera_light;
+    };
+    runtime.project.put("thin.scene", text(""));
+    runtime.project.put("wide.scene", text(" start_width=1.5 end_width=.5"));
+    runtime.project.put("large.scene", text(" start_width=.6 end_width=2"));
+    runtime.project.put("none.scene", text(" start_width=0 end_width=0"));
+    Frame frame;
+    std::vector<uint16_t> expected[3];
+    const char *const names[] = {"wide.scene", "large.scene", "thin.scene"};
+    for(int i = 0; i < 3; ++i) {
+      CHECK(runtime.scenes.load(names[i], runtime.error));
+      expected[i] = frame.capture(runtime.scene);
+    }
+    CHECK(expected[0] != expected[1] && expected[1] != expected[2] && expected[0] != expected[2]);
+    auto *beam = runtime.world.get<sdk::LightBeam3D>(runtime.world.find("beam"));
+    const sdk::LightBeam3D thin = *beam;
+    const auto camera = looking({0, 0, 5}, {0, 0, 0});
+    sdk::ScenePacket3D packet;
+    sdk::Error3D error;
+    CHECK(runtime.scene.record(packet, error, &camera));
+    const float widths[3][2] = {{1.5f, .5f}, {.6f, 2}, {thin.start_width, thin.end_width}};
+    for(const bool recorded : {false, true})
+      for(int i = 0; i < 3; ++i) {
+        beam->start_width = widths[i][0];
+        beam->end_width = widths[i][1];
+        const auto allocations = test_support::allocations;
+        runtime.step();
+        if(recorded) CHECK(runtime.scene.record(packet, error) && runtime.scene.execute(packet, frame.surface, nullptr, error));
+        else CHECK(runtime.scene.render(frame.surface, error));
+        CHECK(test_support::allocations == allocations);
+        CHECK(std::equal(expected[i].begin(), expected[i].end(), frame.storage.begin() + Frame::guards));
+      }
+    beam->strength = 0;
+    const auto dark = frame.capture(runtime.scene);
+    CHECK(channels(dark).red == 0);
+    *beam = thin;
+    beam->visible = false;
+    CHECK(frame.capture(runtime.scene) == dark);
+    *beam = thin;
+    beam->r = beam->g = 0;
+    const auto blue = channels(frame.capture(runtime.scene));
+    CHECK(blue.blue > 0 && blue.red == 0 && blue.green == 0);
+    beam->length = 0;
+    CHECK(!runtime.scene.render(frame.surface, error) && error == sdk::Error3D::InvalidRenderOptions);
+    *beam = thin;
+    CHECK(frame.capture(runtime.scene) == expected[2]);
+    CHECK(!runtime.scenes.load("none.scene", runtime.error));
+    // Beams count as draws.
+    std::string many = "scene 1 Many\n" + camera_light;
+    for(int i = 0; i < 9; ++i) many += "entity beam" + std::to_string(i) + "\n Transform3D\n LightBeam3D\n";
+    runtime.project.put("many.scene", many);
+    CHECK(!runtime.scenes.load("many.scene", runtime.error));
+    CHECK(frame.capture(runtime.scene) == expected[2]);
+  }
+  void light_beam3d_is_hidden_by_walls_rooms_and_fog() {
+    Runtime runtime;
+    const std::string beam = "entity beam\n Transform3D y=1.5\n LightBeam3D strength=1\n",
+      wall = "entity wall\n Transform3D x=-1 z=1\n MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json lighting=0\n",
+      haze = "entity haze\n Fog3D use_sky_color=false r=0 g=0 b=0 start=";
+    const auto draw = [&](const std::string &text) {
+      runtime.project.put("hidden.scene", "scene 1 Hidden\n" + text + camera_light);
+      CHECK(runtime.scenes.load("hidden.scene", runtime.error));
+      Frame frame;
+      return frame.capture(runtime.scene);
+    };
+    const auto open = draw(beam), blocked = draw(beam + wall), bare = draw(wall);
+    unsigned covered = 0;
+    for(size_t i = 0; i < bare.size(); ++i) {
+      if(bare[i]) { CHECK(blocked[i] == bare[i]); covered += open[i] != 0; }
+      else CHECK(blocked[i] == open[i]);
+    }
+    CHECK(covered > 20);
+    const auto hazy = channels(draw(beam + haze + "2 end=8\n")), thick = channels(draw(beam + haze + "1 end=4\n"));
+    CHECK(hazy.green > 0 && hazy.green < channels(open).green * 3 / 4);
+    CHECK(thick.green == 0);
+
+    Frame frame;
+    draw("entity near\n Transform3D z=5\n Zone3D half_x=4 half_y=3 half_z=3\nentity far\n Transform3D z=-2\n Zone3D half_x=4 half_y=3 half_z=3\n"
+         "entity door\n Transform3D z=1.5\n Portal3D zone_a=@near zone_b=@far width=4 height=4\n"
+         "entity beam\n Transform3D y=1 z=-2\n LightBeam3D strength=1\n" + wall);
+    const auto through = frame.capture(runtime.scene);
+    CHECK(channels(through).green > 0);
+    runtime.world.get<sdk::Portal3D>(runtime.world.find("door"))->open = false;
+    runtime.step();
+    CHECK(channels(frame.capture(runtime.scene)).green == 0);
+  }
+  void beams_and_water_can_be_picked_where_they_show() {
+    Runtime runtime;
+    runtime.project.put("assets/panel.ui.json","{\"width\":16,\"height\":16,\"initial_focus\":\"go\",\"widgets\":["
+      "{\"id\":\"go\",\"kind\":\"button\",\"x\":0,\"y\":0,\"w\":16,\"h\":16,\"text\":\"\"}]}");
+    runtime.project.put("pick.scene", "scene 1 Pick\nentity beam\n Transform3D y=1.5\n LightBeam3D strength=1\n"
+      "entity pond\n Transform3D x=6 rotation_y=.38268343 rotation_w=.92387953\n Water3D size_x=4 size_z=2\n"
+      "entity screen\n Transform3D z=-1\n Ui3D asset=assets/panel.ui.json width=2 height=2\n" + camera_light);
+    CHECK(runtime.scenes.load("pick.scene", runtime.error));
+    const auto name_at = [&](const sdk::Camera3DValue &camera, float x, float y) {
+      sdk::ScenePick3D hit;
+      sdk::Error3D error;
+      const bool found = runtime.scene.pick(camera, x, y, 200, 200, hit, error);
+      CHECK(error == sdk::Error3D::None);
+      if(!found) return std::string();
+      for(const char *name : {"beam", "pond", "screen"})
+        if(hit.document_index == runtime.document_index(runtime.world.find(name))) return std::string(name);
+      return std::string("other");
+    };
+    const auto ahead = looking({0, 0, 5}, {0, 0, 0});
+    CHECK(name_at(ahead, 100, 85) == "beam");
+    // Past its faint edge, and beside everything.
+    CHECK(name_at(ahead, 118, 85) == "screen");
+    CHECK(name_at(ahead, 180, 85).empty());
+    // The button behind the beam still works.
+    sdk::Error3D error;
+    runtime.scene.pointer(ahead, 100, 85, 200, 200, true, error);
+    CHECK(runtime.scene.pointer(ahead, 100, 85, 200, 200, false, error).id == "go");
+
+    const auto index = runtime.document_index(runtime.world.find("pond"));
+    const auto above = looking({6, 6, .01f}, {6, 0, 0}), below = looking({6, -6, .01f}, {6, 0, 0});
+    sdk::Vec3D corner[4];
+    CHECK(runtime.scene.billboard_corners(index, sdk::SceneBillboardKind3D::Water, above, corner));
+    CHECK(!runtime.scene.billboard_corners(index, sdk::SceneBillboardKind3D::Beam, above, corner));
+    auto *pond = runtime.world.get<sdk::Water3D>(runtime.world.find("pond"));
+    for(const bool round : {false, true}) {
+      pond->round = round;
+      for(const auto &point : corner) {
+        // Just inside a corner; round water does not reach there.
+        sdk::ProjectPoint3D screen;
+        const sdk::Vec3D inside{6 + (point.x - 6) * .95f, 0, point.z * .95f}, outside{6 + (point.x - 6) * 1.05f, 0, point.z * 1.05f};
+        CHECK(sdk::project_point3d(inside, above, 200, 200, screen));
+        CHECK(name_at(above, screen.x, screen.y) == (round ? "" : "pond"));
+        CHECK(sdk::project_point3d(outside, above, 200, 200, screen));
+        CHECK(name_at(above, screen.x, screen.y).empty());
+      }
+      CHECK(name_at(above, 100, 100) == "pond");
+      CHECK(name_at(below, 100, 100).empty());
+    }
+    pond->visible = false;
+    CHECK(name_at(above, 100, 100).empty());
+  }
+  void water3d_is_level_and_shares_depth_with_the_scene() {
+    Runtime runtime;
+    const std::string floor = "entity floor\n Transform3D y=-1 rotation_x=-.70710678 rotation_w=.70710678 scale_x=2 scale_y=2\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n",
+      // The same place and size as the floor; the parent tilts it, which water ignores.
+      pond = "entity stand\n Transform3D y=-1 rotation_x=.1 rotation_w=.99498744\nentity pond\n Transform3D\n Parent3D parent=@stand\n Water3D size_x=4 size_z=4\n";
+    runtime.project.put("floor.scene", "scene 1 Floor\n" + floor + camera_light);
+    runtime.project.put("pond.scene", "scene 1 Pond\n" + pond + camera_light);
+    sdk::Error3D error;
+    CHECK(runtime.scene.set_depth_capture(true, error));
+    Frame frame;
+    const auto depth = [&](const char *scene) {
+      CHECK(runtime.scenes.load(scene, runtime.error));
+      const auto camera = looking({0, 1, 5}, {0, -1, 0});
+      const auto picture = frame.capture(runtime.scene, &camera);
+      const auto *captured = runtime.scene.depth_capture();
+      std::vector<uint16_t> result(captured, captured + picture.size());
+      CHECK(replayed(runtime, frame, camera) == picture);
+      return result;
+    };
+    const auto mesh = depth("floor.scene"), water = depth("pond.scene");
+    const int width = sdk::Renderer3D::render_width();
+    int compared = 0;
+    for(size_t i = size_t(width); i + size_t(width) < mesh.size(); ++i) {
+      if(!mesh[i] || !mesh[i - 1] || !mesh[i + 1] || !mesh[i - size_t(width)] || !mesh[i + size_t(width)]) continue;
+      CHECK(std::abs(int(mesh[i]) - int(water[i])) <= 1);
+      ++compared;
+    }
+    CHECK(compared > 1000);
+  }
+
   void decal3d_paints_a_placed_quad_with_the_image_alpha_as_coverage() {
     Runtime runtime;
     runtime.project.put("assets/split.png", split_alpha_png(4));
@@ -3910,6 +4139,11 @@ int main() {
   unchanged_bands_are_reused_only_when_the_scene_asks();
   animator3d_refuses_rigs_it_cannot_afford_or_resolve();
   animator3d_validator_bounds_the_component();
+  light_beam3d_turns_about_its_axis_and_fades_along_it();
+  light_beam3d_takes_live_values_without_allocating();
+  light_beam3d_is_hidden_by_walls_rooms_and_fog();
+  beams_and_water_can_be_picked_where_they_show();
+  water3d_is_level_and_shares_depth_with_the_scene();
   lod3d_levels_share_the_scene_draw_budget();
   lod3d_rejects_authored_values_it_cannot_swap_between();
   spatial_queries_answer_from_shapes_and_filter_by_category();

@@ -3,6 +3,7 @@
 #include "project_assets.hpp"
 #include "world_ui_panel.hpp"
 #include "three_d_components.hpp"
+#include "../three_d/detail/light_beam.hpp"
 #include <cstring>
 #include <memory>
 
@@ -15,6 +16,11 @@ namespace sdk::detail {
     std::shared_ptr<const SpriteAsset3D> sprite;
     std::shared_ptr<const DecalAsset3D> decal;
     std::unique_ptr<WorldUiPanel> panel;
+    // The LightBeam3D of this draw in the scene's list, or no_beam.
+    static constexpr uint32_t no_beam = UINT32_MAX;
+    uint32_t beam = no_beam;
+    // The effects::beam_taper() the texture was built for.
+    float beam_taper = 0;
     const SpriteClip *clip = nullptr;
     const PreparedFrameTimes *timing = nullptr;
     char requested_clip[string_field_size] = {};
@@ -94,7 +100,23 @@ namespace sdk::detail {
     return value;
   }
 
-  /// @brief The billboard a draw describes, whichever surface component placed it.
+  // `opacity` is what the eye's place leaves of the beam.
+  inline Billboard3DValue beam_billboard(const LightBeam3D &source, float opacity) noexcept {
+    Billboard3DValue value;
+    value.mode = BillboardMode3D::Fixed;
+    value.width = std::max(source.start_width, source.end_width);
+    value.height = source.length;
+    value.pivot_y = 1;
+    value.color = {uint8_t(source.r), uint8_t(source.g), uint8_t(source.b)};
+    value.opacity = uint8_t(source.strength * opacity * 255.0f + 0.5f);
+    value.blend = BillboardBlend3D::Alpha;
+    value.visible = source.visible;
+    value.source_width = effects::beam_image_width;
+    value.source_height = effects::beam_image_height;
+    return value;
+  }
+
+  /// @brief The billboard a draw other than a beam describes, whichever surface component placed it.
   template<class Object>
   inline Billboard3DValue billboard_value(const Object &object, const SceneBillboard3D &draw) noexcept {
     if(draw.sprite) return sprite_billboard(object.sprite, draw);

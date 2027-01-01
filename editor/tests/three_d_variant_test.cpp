@@ -7,6 +7,7 @@
 
 #include <imgui.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -143,6 +144,41 @@ namespace {
         CHECK(image.at(size.width / 2, size.height / 2) != image.at(0, 0));
       }
     }
+  }
+
+  // The editor frames a beam or water by these corners and selects it by this pick, from any side and also
+  // where the beam has faded out.
+  void beams_and_water_can_be_framed_and_selected() {
+    Project project;
+    sdk::SceneError error;
+    CHECK(sdk::read_scene(project.document,
+      "scene 1 Surfaces\nentity beam\n  Transform3D y=3\n  LightBeam3D strength=1\n"
+      "entity pond\n  Transform3D x=6\n  Water3D size_x=4 size_z=2\n", "surfaces.scene", {}, error));
+    const auto session = editor::create_preview_session3d(sdk::render_profiles3d.front());
+    const auto scene = session->create_scene();
+    CHECK(scene->prepare(project.document, project.assets, error));
+    scene->finish(true);
+    sdk::Camera3DValue side, above;
+    side.position = {0, 2, 6};
+    side.target = {0, 2, 0};
+    above.position = {0, 9, 0};
+    above.target = {0, 0, 0};
+    above.up = {0, 0, -1};
+    for(const auto &camera : {side, above}) {
+      sdk::Vec3D corner[4];
+      CHECK(scene->billboard_corners(0, sdk::SceneBillboardKind3D::Beam, camera, corner));
+      CHECK(std::fabs(corner[0].y) < 1e-4f && std::fabs(corner[3].y - 3) < 1e-4f);
+      CHECK(scene->billboard_corners(1, sdk::SceneBillboardKind3D::Water, camera, corner));
+      CHECK(corner[0].x == 4 && corner[2].x == 8 && corner[0].z == 1 && corner[2].z == -1);
+      CHECK(!scene->billboard_corners(1, sdk::SceneBillboardKind3D::Beam, camera, corner));
+      CHECK(!scene->billboard_corners(0, sdk::SceneBillboardKind3D::Water, camera, corner));
+    }
+    sdk::ScenePick3D hit;
+    sdk::Error3D pick_error;
+    CHECK(scene->pick(side, 50, 50, 100, 100, hit, pick_error) && hit.document_index == 0);
+    CHECK(!scene->pick(above, 50, 50, 100, 100, hit, pick_error) && pick_error == sdk::Error3D::None);
+    above.position.x = above.target.x = 6;
+    CHECK(scene->pick(above, 50, 50, 100, 100, hit, pick_error) && hit.document_index == 1);
   }
 
   // Two rooms joined by one door, with a mesh each. The scene's own camera stands in room_a
@@ -323,6 +359,7 @@ int main() {
   io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
   every_supported_size_renders_at_its_compiled_size();
   every_size_draws_the_sky_its_flare_and_rain();
+  beams_and_water_can_be_framed_and_selected();
   zone_debug_reports_rooms_doors_and_the_pass_verdict();
   zone_overlay_stays_inside_the_image_and_says_nothing_when_there_is_nothing_to_show();
   sessions_swap_through_sizes_and_back();

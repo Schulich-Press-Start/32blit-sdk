@@ -30,6 +30,18 @@ target_compile_definitions(blit_band_reuse_tests PRIVATE BLIT3D_TEST_BANDS=${BLI
 add_test(NAME Blit3D.BandReuse COMMAND blit_band_reuse_tests)
 set_tests_properties(Blit3D.BandReuse PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
 
+# Water in finished frames, against a mesh and against one band as high as the frame.
+add_executable(blit_water_render_tests water_render_test.cpp surface_api.cpp)
+target_link_libraries(blit_water_render_tests PRIVATE Blit3D BlitEngine)
+set_target_properties(blit_water_render_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+# It repeats the renderer's own float setup, which must round the same way.
+if(NOT MSVC)
+    target_compile_options(blit_water_render_tests PRIVATE "-ffp-contract=${BLIT3D_FP_CONTRACT}")
+endif()
+add_test(NAME Blit3D.Water COMMAND blit_water_render_tests)
+set_tests_properties(Blit3D.Water PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
+
 # tools/three-d-checks adds this directory through find_package, as a sibling of
 # libs/three_d, so the parent scope's guard-banded sizes are not visible there.
 # Recompute them from the cached screen options, which are the renderer's source.

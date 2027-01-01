@@ -523,6 +523,8 @@ BLIT3D_VARIANT_BEGIN
       std::vector<Instance3D> selected;
       std::vector<detail::SceneBillboard3D> billboards;
       std::vector<Billboard3D> selected_billboards;
+      // Where beam images are built before they are uploaded. Empty without a LightBeam3D.
+      TexturePixels3D beam_image;
       std::vector<uint32_t> uv_objects;
       std::vector<uint32_t> post_fx_objects;
       uint32_t root_post_fx=scene_end;
@@ -2647,6 +2649,54 @@ BLIT3D_VARIANT_BEGIN
       for(auto &part : parts.weathers) part.clock += seconds;
       for(auto &part : parts.waters) turn(part.clock, seconds * double(part.value.speed) * double(effects::water_turns_per_second));
     }
+    // Where a Water3D lies and how large it is; the turn about y is all that is left of a tilt.
+    static Water3DValue water_sheet(const Water3D &water, const Affine3D &world) noexcept {
+      const auto &m = world.m;
+      Water3DValue value;
+      value.position = {m[3], m[7], m[11]};
+      value.yaw = std::atan2(-m[8], m[0]);
+      value.size_x = water.size_x * std::hypot(m[0], m[4], m[8]);
+      value.size_z = water.size_z * std::hypot(m[2], m[6], m[10]);
+      value.round = water.round;
+      return value;
+    }
+    struct PlacedBillboard {
+      Affine3D pose;
+      Billboard3DValue value;
+      bool shown() const noexcept { return value.visible && value.opacity; }
+    };
+    // What one billboard draws for an eye; `world` is its object's pose.
+    static PlacedBillboard place_billboard(const Prepared3D &state, const detail::SceneBillboard3D &draw, const Affine3D &world,
+                                           Vec3D eye) noexcept {
+      if(draw.beam != draw.no_beam) {
+        const auto &beam = state.surroundings.beams[draw.beam].value;
+        const auto placed = effects::beam_pose(world, eye, beam.length, std::max(beam.start_width, beam.end_width));
+        return {placed.pose, detail::beam_billboard(beam, placed.opacity)};
+      }
+      const auto &object = state.objects[draw.object];
+      // A decal's quad sits in front of the surface it was stuck to, so its pose carries the
+      // depth_bias; placed and camera-facing billboards use the entity's pose unchanged.
+      return {draw.decal ? detail::decal_pose(world, object.decal.depth_bias) : world, detail::billboard_value(object, draw)};
+    }
+    static bool texture_outdated(const Prepared3D &state, const detail::SceneBillboard3D &draw) noexcept {
+      if(draw.beam == draw.no_beam) return draw.texture_dirty;
+      const auto &beam = state.surroundings.beams[draw.beam].value;
+      return draw.beam_taper != effects::beam_taper(beam.start_width, beam.end_width);
+    }
+    static void build_beam(Prepared3D &state, detail::SceneBillboard3D &draw) noexcept {
+      const auto &beam = state.surroundings.beams[draw.beam].value;
+      effects::build_beam_image(beam.start_width, beam.end_width, state.beam_image.alpha.data());
+      draw.beam_taper = effects::beam_taper(beam.start_width, beam.end_width);
+    }
+    // The caller holds the session mutex.
+    static bool upload_billboard(Prepared3D &state, detail::SceneBillboard3D &draw, Error3D &error) noexcept {
+      const bool beam = draw.beam != draw.no_beam;
+      if(beam) build_beam(state, draw);
+      const auto &pixels = beam ? state.beam_image : draw.panel->texture();
+      if(!state.renderer->update_texture(draw.texture, {pixels.pixels.data(), pixels.width, pixels.height, pixels.alpha.data()}, error)) return false;
+      draw.texture_dirty = false;
+      return true;
+    }
     // Turns the surroundings into what one frame draws, and lets the time of day set the light.
     void surround(const Prepared3D &state, SceneView3D &view) const noexcept {
       const auto &parts = state.surroundings;
@@ -2689,13 +2739,8 @@ BLIT3D_VARIANT_BEGIN
         const auto &object = state.objects[part.object];
         const auto &water = part.value;
         if(!object.alive || !water.visible || !submitted(state, part.object)) continue;
-        const auto &m = object.render_world.m;
         auto &value = around.water[around.water_count++];
-        value.position = {m[3], m[7], m[11]};
-        value.yaw = std::atan2(-m[8], m[0]);
-        value.size_x = water.size_x * std::hypot(m[0], m[4], m[8]);
-        value.size_z = water.size_z * std::hypot(m[2], m[6], m[10]);
-        value.round = water.round;
+        value = water_sheet(water, object.render_world);
         value.color = tinted3d(color(water.r, water.g, water.b), day.tint);
         value.clarity = water.clarity;
         value.reflection = water.reflection;
@@ -2870,7 +2915,7 @@ BLIT3D_VARIANT_BEGIN
       // positions have to be written back after the sort.
       const auto find=[&](Entity entity) {
         for(size_t index = 0; index < state.billboards.size(); ++index)
-          if(state.objects[state.billboards[index].object].entity.index()==entity.index() &&
+          if(state.billboards[index].panel && state.objects[state.billboards[index].object].entity.index()==entity.index() &&
              state.objects[state.billboards[index].object].entity.generation()==entity.generation()) return uint32_t(index);
         return uint32_t(scene_end);
       };
@@ -2878,7 +2923,7 @@ BLIT3D_VARIANT_BEGIN
         auto &object = state.objects[state.billboards[index].object];
         if(state.billboards[index].sprite) object.sprite_draw = uint32_t(index);
         else if(state.billboards[index].decal) object.decal_draw = uint32_t(index);
-        else object.ui_draw = uint32_t(index);
+        else if(state.billboards[index].panel) object.ui_draw = uint32_t(index);
       }
       if(holding) state.pointer_capture = find(captured_entity);
       if(pointing) state.pointer_hover = find(hovered_entity);
@@ -3672,6 +3717,28 @@ BLIT3D_VARIANT_BEGIN
         state->renderer=session.renderer.get();
       }
       if(thread_detail::available && !state->surroundings.weathers.empty()) state->screen_weather=std::make_unique<effects::PreparedWeather>();
+      const auto &beams=state->surroundings.beams;
+      if(!beams.empty()) {
+        if(!session.ensure(resource_error)) return fail_scene(error,doc,nullptr,error_text(resource_error));
+        state->renderer=session.renderer.get();
+        auto &image=state->beam_image;
+        image.width=image.source_width=effects::beam_image_width;
+        image.height=image.source_height=effects::beam_image_height;
+        image.pixels.assign(size_t(image.width)*image.height,UINT16_MAX);
+        image.alpha.resize(image.pixels.size());
+      }
+      for(uint32_t index=0;index<beams.size();++index) {
+        detail::SceneBillboard3D draw;draw.object=beams[index].object;draw.beam=index;
+        const auto *source=&doc.objects()[state->objects[draw.object].document_index];
+        if(state->billboards.size()+state->draws.size()>=config().max_draws) return fail_scene(error,doc,source,"3D scene exceeds its billboard draw budget");
+        Impl::build_beam(*state,draw);
+        const auto texture=session.billboard_texture(state->beam_image,{},{},resource_error);
+        if(!texture) return fail_scene(error,doc,source,error_text(resource_error));
+        state->textures.push_back(texture);draw.texture=texture->handle;
+        draw.handle=state->renderer->create_billboard(draw.texture,resource_error);
+        if(!draw.handle) return fail_scene(error,doc,source,error_text(resource_error));
+        state->billboards.push_back(std::move(draw));
+      }
       if(!audio_clips.empty()) state->audio.prepare(std::move(audio_clips));
       impl_->prepare_zones(*state);
       if(!prepare_physics(*state,doc,config(),error)) return false;
@@ -3682,9 +3749,8 @@ BLIT3D_VARIANT_BEGIN
       }
       for(const auto &draw:state->billboards) {
         const auto &object=state->objects[draw.object];
-        const auto value=detail::billboard_value(object,draw);
-        const auto pose=draw.decal?detail::decal_pose(object.world,object.decal.depth_bias):object.world;
-        if(!state->renderer->set_billboard(draw.handle,pose,value,resource_error)) return fail_scene(error,doc,&doc.objects()[object.document_index],error_text(resource_error));
+        const auto placed=Impl::place_billboard(*state,draw,object.world,{});
+        if(!state->renderer->set_billboard(draw.handle,placed.pose,placed.value,resource_error)) return fail_scene(error,doc,&doc.objects()[object.document_index],error_text(resource_error));
       }
       for(size_t index=0;index<state->objects.size();++index) {
         const auto &object=state->objects[index];
@@ -3884,12 +3950,29 @@ BLIT3D_VARIANT_BEGIN
     if(!state || document_index>=state->document_objects.size() || !impl_->render_values(*state,error)) return false;
     const auto index=state->document_objects[document_index];if(index==scene_end) return false;
     const auto &object=state->objects[index];if(!object.alive) return false;
-    const auto draw_index=kind==SceneBillboardKind3D::Ui?object.ui_draw:kind==SceneBillboardKind3D::Decal?object.decal_draw:object.sprite_draw;
+    if(kind==SceneBillboardKind3D::Water) {
+      for(const auto &part:state->surroundings.waters) if(part.object==index) {
+        const auto sheet=Impl::water_sheet(part.value,object.render_world);
+        const float cosine=std::cos(sheet.yaw),sine=std::sin(sheet.yaw);
+        for(unsigned corner=0;corner<4;++corner) {
+          const float x=(corner==1||corner==2?.5f:-.5f)*sheet.size_x,z=(corner<2?.5f:-.5f)*sheet.size_z;
+          output[corner]={sheet.position.x+x*cosine+z*sine,sheet.position.y,sheet.position.z-x*sine+z*cosine};
+        }
+        return true;
+      }
+      return false;
+    }
+    auto draw_index=kind==SceneBillboardKind3D::Ui?object.ui_draw:kind==SceneBillboardKind3D::Decal?object.decal_draw:object.sprite_draw;
+    if(kind==SceneBillboardKind3D::Beam) {
+      draw_index=scene_end;
+      for(size_t slot=0;slot<state->billboards.size();++slot) {
+        const auto &draw=state->billboards[slot];
+        if(draw.beam!=draw.no_beam && draw.object==index) draw_index=uint32_t(slot);
+      }
+    }
     if(draw_index==scene_end) return false;
-    const auto &draw=state->billboards[draw_index];
-    const auto value=detail::billboard_value(object,draw);
-    const auto pose=draw.decal?detail::decal_pose(object.render_world,object.decal.depth_bias):object.render_world;
-    return billboard_corners3d(pose,value,camera,output);
+    const auto placed=Impl::place_billboard(*state,state->billboards[draw_index],object.render_world,camera.position);
+    return billboard_corners3d(placed.pose,placed.value,camera,output);
   }
 
   bool Scene3D::world_to_screen(Vec3D world_point,ProjectPoint3D &output) const noexcept {
@@ -4020,6 +4103,10 @@ BLIT3D_VARIANT_BEGIN
   }
   bool Scene3D::pick(const Camera3DValue &camera,float x,float y,uint16_t width,uint16_t height,
                      ScenePick3D &output,Error3D &error) const noexcept {
+    return pick_surface(camera,x,y,width,height,true,output,error);
+  }
+  bool Scene3D::pick_surface(const Camera3DValue &camera,float x,float y,uint16_t width,uint16_t height,bool beams,
+                             ScenePick3D &output,Error3D &error) const noexcept {
     error=Error3D::None;Vec3D origin,direction,forward,right,up;
     if(!camera_ray3d(camera,x,y,width,height,origin,direction) || !camera_basis3d(camera,forward,right,up)) {
       error=Error3D::InvalidCamera;return false;
@@ -4058,15 +4145,25 @@ BLIT3D_VARIANT_BEGIN
     }
     for(const auto &draw:state->billboards) {
       const auto &object=state->objects[draw.object];if(!object.alive) continue;
-      const auto value=detail::billboard_value(object,draw);
-      if(!value.visible || !value.opacity || value.clip_bottom == 1) continue;
-      const auto pose=draw.decal?detail::decal_pose(object.render_world,object.decal.depth_bias):object.render_world;
-      Vec3D corners[4];if(!billboard_corners3d(pose,value,camera,corners)) {error=Error3D::InvalidTransform;return false;}
-      const auto &texture=detail::billboard_pixels(draw);
+      const bool beam=draw.beam!=draw.no_beam;
+      if(beam && !beams) continue;
+      const auto placed=Impl::place_billboard(*state,draw,object.render_world,camera.position);
+      const auto &value=placed.value;
+      if(!placed.shown() || value.clip_bottom == 1) continue;
+      Vec3D corners[4];if(!billboard_corners3d(placed.pose,value,camera,corners)) {error=Error3D::InvalidTransform;return false;}
       for(unsigned triangle=0;triangle<2;++triangle) {
         float distance,u,v;
         if(!ray_triangle3d(origin,direction,corners[0],corners[triangle?2:1],corners[triangle?3:2],distance,u,v)) continue;
         const float tx=triangle?u:u+v,ty=triangle?1-u-v:1-v;
+        if(beam) {
+          // A beam's faint edge is not something to click on.
+          constexpr float clickable=12;
+          const auto &source=state->surroundings.beams[draw.beam].value;
+          if(effects::beam_row(source.start_width,source.end_width,ty).at(tx*2-1)*float(value.opacity)>=clickable)
+            accept(distance,object,tx,ty,false);
+          continue;
+        }
+        const auto &texture=detail::billboard_pixels(draw);
         const float source_u=value.flip_x?1-tx:tx;
         const float source_v=ty*(1-value.clip_bottom);
         const auto px=value.source_x+std::min<unsigned>(value.source_width-1,unsigned(std::max(0.f,source_u)*value.source_width));
@@ -4075,6 +4172,19 @@ BLIT3D_VARIANT_BEGIN
         if(!alpha || (value.blend==BillboardBlend3D::Cutout && alpha<value.alpha_cutoff)) continue;
         accept(distance,object,tx,source_v,bool(draw.panel));
       }
+    }
+    for(const auto &part:state->surroundings.waters) {
+      const auto &object=state->objects[part.object];
+      // Water is only drawn from above.
+      if(!object.alive || !part.value.visible || direction.y>=0) continue;
+      const auto sheet=Impl::water_sheet(part.value,object.render_world);
+      const float distance=(sheet.position.y-origin.y)/direction.y;
+      if(!(distance>0)) continue;
+      const float dx=origin.x+direction.x*distance-sheet.position.x,dz=origin.z+direction.z*distance-sheet.position.z;
+      const float cosine=std::cos(sheet.yaw),sine=std::sin(sheet.yaw);
+      const float across=(dx*cosine-dz*sine)/sheet.size_x,along=(dx*sine+dz*cosine)/sheet.size_z;
+      if(sheet.round?across*across+along*along<=.25f:std::fabs(across)<=.5f&&std::fabs(along)<=.5f)
+        accept(distance,object,across+.5f,along+.5f,false);
     }
     // Rope segments are opaque meshes too; they must not permit clicks through them.
     for(const auto &draw:state->rope_draws) {
@@ -4100,7 +4210,8 @@ BLIT3D_VARIANT_BEGIN
     auto &state=*impl_->active;if(!impl_->render_values(state,error)) return {};
     ScenePick3D hit;bool picked=false;
     if(x>=0 && y>=0 && x<width && y<height) {
-      picked=pick(camera,x,y,width,height,hit,error);if(error!=Error3D::None) return {};
+      // A panel stays usable behind a beam of light.
+      picked=pick_surface(camera,x,y,width,height,false,hit,error);if(error!=Error3D::None) return {};
     }
     uint32_t hovered=scene_end;
     if(picked && hit.ui && hit.document_index<state.document_objects.size()) {
@@ -4290,17 +4401,10 @@ BLIT3D_VARIANT_BEGIN
     for(auto &draw:state.billboards) {
       const auto &object=state.objects[draw.object];
       if(!object.alive || !impl_->submitted(state, draw.object)) continue;
-      const auto value=detail::billboard_value(object,draw);
-      if(!value.visible || !value.opacity) continue;
-      if(draw.texture_dirty) {
-        const auto &pixels=draw.panel->texture();
-        if(!state.renderer->update_texture(draw.texture,{pixels.pixels.data(),pixels.width,pixels.height,pixels.alpha.data()},error)) return false;
-        draw.texture_dirty=false;
-      }
-      // A decal's quad sits in front of the surface it was stuck to, so its pose carries the
-      // depth_bias; placed and camera-facing billboards use the entity's pose unchanged.
-      const auto pose=draw.decal?detail::decal_pose(object.render_world,object.decal.depth_bias):object.render_world;
-      if(!state.renderer->set_billboard(draw.handle,pose,value,error)) return false;
+      const auto placed=Impl::place_billboard(state,draw,object.render_world,frame.camera.position);
+      if(!placed.shown()) continue;
+      if(Impl::texture_outdated(state,draw) && !Impl::upload_billboard(state,draw,error)) return false;
+      if(!state.renderer->set_billboard(draw.handle,placed.pose,placed.value,error)) return false;
       state.selected_billboards.push_back(draw.handle);
     }
     if(!state.renderer->render_scene(target,state.selected.data(),state.selected.size(),state.selected_billboards.data(),state.selected_billboards.size(),error))
@@ -4375,19 +4479,17 @@ BLIT3D_VARIANT_BEGIN
     for(auto &draw:state.billboards) {
       const auto &object=state.objects[draw.object];
       if(!object.alive || !impl_->submitted(state, draw.object)) continue;
-      const auto value=detail::billboard_value(object,draw);
-      if(!value.visible || !value.opacity) continue;
-      if(draw.texture_dirty) {
+      const auto placed=Impl::place_billboard(state,draw,object.render_world,frame.camera.position);
+      if(!placed.shown()) continue;
+      if(Impl::texture_outdated(state,draw)) {
         thread_detail::Lock renderer_lock(impl_->session->mutex);
-        const auto &pixels=draw.panel->texture();
-        if(!state.renderer->update_texture(draw.texture,{pixels.pixels.data(),pixels.width,pixels.height,pixels.alpha.data()},error)) return false;
-        draw.texture_dirty=false;
+        if(!Impl::upload_billboard(state,draw,error)) return false;
       }
       if(draw.sprite && dynamic.dynamic && dynamic.dynamic(dynamic.context, object.entity)) {
         const auto &texture = draw.sprite->texture;
         ScenePacket3D::Overlay overlay;
         overlay.world = object.render_world;
-        overlay.value = value;
+        overlay.value = placed.value;
         overlay.pixels = texture.pixels.data();
         overlay.alpha = texture.alpha.empty() ? nullptr : texture.alpha.data();
         overlay.width = texture.width;
@@ -4395,8 +4497,7 @@ BLIT3D_VARIANT_BEGIN
         packet.overlays.push_back(overlay);
         continue;
       }
-      packet.billboards.push_back({draw.handle,
-        draw.decal?detail::decal_pose(object.render_world,object.decal.depth_bias):object.render_world, value});
+      packet.billboards.push_back({draw.handle, placed.pose, placed.value});
     }
     return true;
   }

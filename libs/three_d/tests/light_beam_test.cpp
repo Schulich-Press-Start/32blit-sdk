@@ -54,9 +54,24 @@ void fades_instead_of_failing() {
     last = now;
   }
   CHECK(last == 0);
+  // A hidden beam still has a place, which the editor frames.
+  for(const Vec3D eye : {Vec3D{1, 9, -2}, Vec3D{1, 4, -2}, Vec3D{1, -9, -2}}) {
+    const Affine3D pose = beam_pose(world, eye, length_of_beam, widest).pose;
+    Affine3D inverse;
+    CHECK(affine3d_inverse(pose, inverse));
+    CHECK(length(vec3d_subtract(affine3d_point(pose, {0, -length_of_beam, 0}), {1, 1, -2})) < 1e-4f);
+  }
   Affine3D flat;
   flat.m.fill(0);
   CHECK(beam_pose(flat, {3, 3, 3}, 1, 1).opacity == 0 && beam_pose(world, {6, 3, -2}, 0, 1).opacity == 0);
+}
+
+void widths_follow_the_scale() {
+  Affine3D wide;
+  wide.m = {4, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+  const auto &m = beam_pose(wide, {0, 0, 9}, 1, 1).pose.m;
+  CHECK(std::fabs(length({m[0], m[4], m[8]}) - 2) < 1e-4f && std::fabs(length({m[1], m[5], m[9]}) - 1) < 1e-4f);
+  CHECK(beam_taper(.3f, 1) == beam_taper(.6f, 2) && beam_taper(1, .3f) == -beam_taper(.3f, 1));
 }
 
 void image_is_soft_and_grows() {
@@ -69,11 +84,17 @@ void image_is_soft_and_grows() {
     for(int x = 0; x < beam_image_width; ++x) count += at(x, y) > 8;
     return count;
   };
-  CHECK(wide(40) > wide(8) + 6);
-  CHECK(at(16, 10) > 180 && at(16, 63) < 4);
+  CHECK(wide(40) > wide(8) + beam_image_width / 5);
+  CHECK(at(beam_image_width / 2, 10) > 180 && at(beam_image_width / 2, beam_image_height - 1) < 4);
   for(int y = 0; y < beam_image_height; ++y) {
     CHECK(at(0, y) < 24);
-    for(int x = 0; x < beam_image_width / 2; ++x) CHECK(at(x, y) == at(beam_image_width - 1 - x, y) && (!x || at(x, y) >= at(x - 1, y)));
+    const BeamRow row = beam_row(0.3f, 1, (float(y) + 0.5f) / float(beam_image_height));
+    for(int x = 0; x < beam_image_width; ++x) {
+      const float side = (float(x) + 0.5f) / float(beam_image_width) * 2 - 1, smooth = 255 * row.at(side);
+      // The dither stays within one step of the picture's colours, and leaves the dark outside dark.
+      CHECK(std::fabs(float(at(x, y)) - smooth) < 7.6f && (smooth > 0 || !at(x, y)));
+      CHECK(row.at(side) == row.at(-side) && (side > 0 || row.at(side) <= row.at(side + 0.01f)));
+    }
   }
 }
 }
@@ -81,6 +102,7 @@ void image_is_soft_and_grows() {
 int main() {
   quad_contains_the_axis_and_faces_the_eye();
   fades_instead_of_failing();
+  widths_follow_the_scale();
   image_is_soft_and_grows();
   std::puts("light beam tests passed");
 }
