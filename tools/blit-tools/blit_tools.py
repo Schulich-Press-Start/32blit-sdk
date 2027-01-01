@@ -12,6 +12,8 @@ import time
 
 MAX_FRAME = 1024 * 1024
 TIMEOUT = 5.0
+# A debug build can load its scene for many seconds on a busy PC. A game that stops is noticed at once.
+START_TIMEOUT = 60.0
 POLL = 0.25
 DEBOUNCE = 0.5
 DEFAULT_CONNECT = ('127.0.0.1', 6132)
@@ -258,7 +260,7 @@ class Game:
 
     def start(self):
         self.process = subprocess.Popen(self.command, cwd=self.project)
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + START_TIMEOUT
         while True:
             if self.process.poll() is not None:
                 raise ProtocolError(f'game exited before hello (status {self.process.returncode})')
