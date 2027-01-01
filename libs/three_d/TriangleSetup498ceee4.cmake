@@ -207,4 +207,151 @@ blit3d_replace_once(content [=[                                                 
                                                              return Rasterizer::fillTriangleTextured(
                                                                  corner(a), corner(b), corner(c),
                                                                  *ctx.meshTexture,]=] "clipped corners")
+
+# Reject triangles with integer comparisons, and only test what the chunk's box leaves open.
+blit3d_replace_once(content "            bool testTriangles = false;\n" [=[            bool testTriangles = false;
+            // What the current chunk's box leaves to test on each triangle.
+            bool inFront = false, crossesBand = true, crossesSides = true;
+]=] "face tests")
+blit3d_replace_once(content [=[        template <bool VertexColors>
+        PIP3D_HOT PIP3D_FORCE_INLINE static void drawMeshFace(]=] [=[        // Corner positions of the current face when the vertex cache could not be allocated.
+        static BLIT3D_RENDER_LOCAL Vector3 g_uncachedWorld[3], g_uncachedScreen[3];
+
+        template <bool VertexColors>
+        PIP3D_HOT PIP3D_FORCE_INLINE static void drawMeshFace(]=] "uncached corners")
+string(FIND "${content}" "            Vector3 v0, v1, v2;\n            if (likely(ctx.worldVerts))" face_begin)
+string(FIND "${content}" "            ++ctx.statsTotal;\n" face_end)
+if(face_begin EQUAL -1 OR face_end LESS face_begin)
+    message(FATAL_ERROR "Blit3D triangle setup: upstream face rejection not found")
+endif()
+string(SUBSTRING "${content}" 0 ${face_begin} before_face)
+string(SUBSTRING "${content}" ${face_end} -1 after_face)
+set(face [=[            const Vector3 *world = g_uncachedWorld, *screen = g_uncachedScreen;
+            uint32_t i0 = 0, i1 = 1, i2 = 2;
+            if (likely(ctx.worldVerts && ctx.screenVerts))
+            {
+                world = ctx.worldVerts + ctx.winPosBase;
+                screen = ctx.screenVerts + ctx.winPosBase;
+                i0 = pi0;
+                i1 = pi1;
+                i2 = pi2;
+            }
+            else
+            {
+                const uint32_t corners[3] = {pi0, pi1, pi2};
+                for (int i = 0; i < 3; ++i)
+                {
+                    g_uncachedWorld[i] = ctx.worldTransform.transformNoDiv(
+                        Mesh::chunkPosition(*ctx.chunk, ctx.posDecode, ctx.posBase + corners[i] * ctx.posRecSize));
+                    g_uncachedScreen[i] = CameraController::project(g_uncachedWorld[i], ctx.viewProjMatrix,
+                                                                    ctx.viewportHalfWidth, ctx.viewportHalfHeight, 0, 0);
+                }
+            }
+            const Vector3 &v0 = world[i0], &v1 = world[i1], &v2 = world[i2];
+            const Vector3 &p0 = screen[i0], &p1 = screen[i1], &p2 = screen[i2];
+
+            // Float bits order like the floats when one side is not negative, as every bound here is.
+            // VFP comparisons would stall for their flags up to fourteen times per triangle.
+            using ::sdk::triangle_setup_detail::float_bits;
+            const auto misses = [&]() -> bool
+            {
+                if (ctx.crossesBand)
+                {
+                    const int32_t top = float_bits(ctx.bandTopF), bottom = ctx.bandBottomBits;
+                    const int32_t y0 = float_bits(p0.y), y1 = float_bits(p1.y), y2 = float_bits(p2.y);
+                    if ((y0 < top && y1 < top && y2 < top) || (y0 >= bottom && y1 >= bottom && y2 >= bottom))
+                        return true;
+                }
+                if (ctx.crossesSides)
+                {
+                    const int32_t right = float_bits(ctx.viewportWidth);
+                    const int32_t x0 = float_bits(p0.x), x1 = float_bits(p1.x), x2 = float_bits(p2.x);
+                    if ((x0 < 0 && x1 < 0 && x2 < 0) || (x0 >= right && x1 >= right && x2 >= right))
+                        return true;
+                }
+                return false;
+            };
+            // Screen positions mean nothing behind the near plane, so only a chunk that is wholly in
+            // front may test them before the costlier facing test.
+            if (likely(ctx.inFront) && misses())
+                return;
+
+            if (ctx.doBackfaceCull)
+            {
+                const float e1x = v1.x - v0.x, e1y = v1.y - v0.y, e1z = v1.z - v0.z;
+                const float e2x = v2.x - v0.x, e2y = v2.y - v0.y, e2z = v2.z - v0.z;
+                const float nx = e1y * e2z - e1z * e2y;
+                const float ny = e1z * e2x - e1x * e2z;
+                const float nz = e1x * e2y - e1y * e2x;
+                const float vx = v0.x - camPos.x;
+                const float vy = v0.y - camPos.y;
+                const float vz = v0.z - camPos.z;
+                if (nx * vx + ny * vy + nz * vz >= 0.0f)
+                {
+                    ++ctx.statsCulled;
+                    return;
+                }
+            }
+
+            bool partiallyClipped = false;
+            if (unlikely(!ctx.inFront))
+            {
+                // Behind is a depth of zero or less, or one beyond the near plane's. Subtracting one
+                // from the bits wraps zero and negative depths past every positive one.
+                const uint32_t nearest = static_cast<uint32_t>(float_bits(ctx.nearZWThreshold));
+                const auto behind = [&](const Vector3 &p)
+                { return static_cast<uint32_t>(float_bits(p.z)) - 1u >= nearest; };
+                const bool behind0 = behind(p0), behind1 = behind(p1), behind2 = behind(p2);
+                if (behind0 && behind1 && behind2)
+                {
+                    ++ctx.statsCulled;
+                    return;
+                }
+                partiallyClipped = behind0 || behind1 || behind2;
+                if (!partiallyClipped && misses())
+                    return;
+            }
+
+            if (ctx.testTriangles)
+            {
+                if (partiallyClipped)
+                    g_coarseDepth.drew(0, 0, SCREEN_WIDTH - 1, SCREEN_BAND_HEIGHT - 1);
+                else
+                {
+                    const float minX = std::min(std::min(p0.x, p1.x), p2.x), maxX = std::max(std::max(p0.x, p1.x), p2.x);
+                    const float minY = std::min(std::min(p0.y, p1.y), p2.y), maxY = std::max(std::max(p0.y, p1.y), p2.y);
+                    const float farZ = std::min(std::min(p0.z, p1.z), p2.z), nearZ = std::max(std::max(p0.z, p1.z), p2.z);
+                    const auto pixel = [](float value, float limit)
+                    { return static_cast<int>(value <= 0.0f ? 0.0f : (value >= limit ? limit : value)); };
+                    const int left = pixel(minX - 1.0f, ctx.viewportWidth), right = pixel(maxX + 1.0f, ctx.viewportWidth);
+                    const int top = pixel(minY - 1.0f - ctx.bandTopF, SCREEN_BAND_HEIGHT);
+                    const int bottom = pixel(maxY + 1.0f - ctx.bandTopF, SCREEN_BAND_HEIGHT);
+                    if (g_coarseDepth.triangle_hidden(left, top, right, bottom,
+                            ::sdk::occlusion_detail::nearest_depth(farZ, nearZ), ctx.zBuffer->data()))
+                        return;
+                    g_coarseDepth.drew(left, top, right, bottom);
+                }
+            }
+
+]=])
+set(content "${before_face}${face}${after_face}")
+blit3d_replace_once(content "            float bandTopF;\n" "            float bandTopF;\n            int32_t bandBottomBits;\n" "band bound")
+blit3d_replace_once(content "            bandTop, bandBottom, bandTopF,\n            viewportWidth, viewportHalfWidth, viewportHalfHeight,\n            currentSubMesh,"
+    "            bandTop, bandBottom, bandTopF,\n            ::sdk::triangle_setup_detail::float_bits(static_cast<float>(bandBottom)),\n            viewportWidth, viewportHalfWidth, viewportHalfHeight,\n            currentSubMesh," "band bound value")
+blit3d_replace_once(content [=[        const float qScale = mesh->getQScale();
+
+        const BakedProbeGrid]=] [=[        const float qScale = mesh->getQScale();
+
+        // A chunk box nearer than this may have corners behind the near plane. The margin covers
+        // rounding in world positions, which grows with their distance from the origin.
+        const float frontDistance = 2.0f * nearClip +
+                                    (fabsf(camPos.x) + fabsf(camPos.y) + fabsf(camPos.z)) * 1e-5f;
+
+        const BakedProbeGrid]=] "front distance")
+blit3d_replace_once(content "                    if (!ctx.testTriangles)\n" [=[                    // Record bounds are clamped to the screen, so touching its border may mean beyond it.
+                    ctx.inFront = rec.nearEyeZ > frontDistance;
+                    ctx.crossesBand = rec.minY <= bandTop || rec.maxY >= bandBottom - 1;
+                    ctx.crossesSides = rec.minX <= 0 || rec.maxX >= SCREEN_WIDTH - 1;
+                    if (!ctx.testTriangles)
+]=] "chunk tests")
 file(WRITE "${blit3d_mesh_pipeline}" "${content}")
