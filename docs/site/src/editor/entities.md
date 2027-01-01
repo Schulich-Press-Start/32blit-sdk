@@ -57,7 +57,7 @@ Below the header:
 
 ![The Add Component list](../images/editor/add-component-list.png)
 
-Each component section has **Remove component** and one row per field. A component that comes from a prefab can only be removed on the prefab. Removing a local copy of a prefab component brings back the prefab's values.
+An open component section has one row per field, and a cross at the right end of its header that removes the component. Removing is one undo step. A component that comes from a prefab can only be removed on the prefab. Removing a local copy of a prefab component brings back the prefab's values.
 
 A component that is not finished says what it still needs, such as **Choose the skeleton file.** When that is another component, a button adds it. You can set the values in any order.
 

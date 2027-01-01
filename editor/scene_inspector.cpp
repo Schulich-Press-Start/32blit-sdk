@@ -345,16 +345,17 @@ namespace editor {
       char header[160];
       std::snprintf(header,sizeof(header),"%s%s",type->name,inherited[id]?" (Prefab)":"");
       const bool expanded=section_header("component",header);
+      const bool removable=expanded && editable && authored[id];
       if(pending) {
         const ImVec2 min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();
         const float radius=std::max(1.5f,ImGui::GetFontSize()*.16f);
-        ImGui::GetWindowDrawList()->AddCircleFilled({max.x-ImGui::GetStyle().FramePadding.x-radius,(min.y+max.y)*.5f},radius,ImGui::GetColorU32(ImGuiCol_PlotHistogram),8);
+        ImGui::GetWindowDrawList()->AddCircleFilled({max.x-(removable?ImGui::GetFrameHeight():ImGui::GetStyle().FramePadding.x)-radius,(min.y+max.y)*.5f},radius,ImGui::GetColorU32(ImGuiCol_PlotHistogram),8);
       }
       const char *help=component_help(type_name);
       item_tooltip("%s%s%zu local field overrides%s%s",help?help:type->name,help?"\n":" · ",local_count,inherited[id]?" · Prefab inheritance":"",pending?" · Unapplied / error":"");
       if(reveal_component) {ImGui::SetScrollHereY(.2f);reveal_component_object_=sdk::scene_end;reveal_component_=UINT16_MAX;}
       if(!expanded) {ImGui::PopID();continue;}
-      if(editable && authored[id] && compact_button(inherited[id] ? "Remove local component overrides" : "Remove component")) {
+      if(removable && section_remove_button("##remove component",inherited[id]?"Remove this entity's changes and use the prefab's values":"Remove component")) {
         const float scroll_y=ImGui::GetScrollY();
         if(pending_drafts()) notice_="Apply or discard inspector edits before removing components.";
         else edit([&](auto &error) { return scene_.edit_component(index, id, false, error); });

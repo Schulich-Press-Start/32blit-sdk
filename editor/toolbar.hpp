@@ -217,14 +217,11 @@ inline bool compact_button(const char *label, float width = 0.0f) {
 }
 /// @brief Side of a square compact button: the height compact_button() gives a one-line label.
 inline float compact_square_size() { return ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y; }
-/// @brief Square compact button that removes an item, showing a cross at the centre of its frame.
+/// @brief Draws a cross at the centre of the previous item.
 ///
 /// A text "x" sits on the text baseline and reads low inside a button; the cross is drawn in the exact middle of
 /// the frame instead, with the same equal margin on every side.
-/// @param id ImGui ID of the button; nothing is shown as text.
-/// @return True on the frame the button is clicked.
-inline bool remove_button(const char *id) {
-  const bool clicked = compact_button(id, compact_square_size());
+inline void draw_item_cross() {
   const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
   const float length = std::floor(ImGui::GetFontSize() * 0.5f);
   const PixelSpan x = centered_pixel_span(min.x, max.x, length), y = centered_pixel_span(min.y, max.y, length);
@@ -234,6 +231,13 @@ inline bool remove_button(const char *id) {
   const float x0 = x.first - 0.5f, x1 = x.last - 0.5f, y0 = y.first - 0.5f, y1 = y.last - 0.5f;
   draw->AddLine({x0, y0}, {x1, y1}, color);
   draw->AddLine({x0, y1}, {x1, y0}, color);
+}
+/// @brief Square compact button that removes an item, showing a cross.
+/// @param id ImGui ID of the button; nothing is shown as text.
+/// @return True on the frame the button is clicked.
+inline bool remove_button(const char *id) {
+  const bool clicked = compact_button(id, compact_square_size());
+  draw_item_cross();
   return clicked;
 }
 /// @brief Compact toggle button for one mode; the current choice is drawn in the pressed colour.
@@ -482,6 +486,25 @@ inline bool section_header(const char *id,std::string_view label) {
   ImGui::PopStyleVar();
   ImGui::PopStyleColor();
   return open;
+}
+/// @brief Cross at the right end of a section_header() that removes the section. Call while the header is the last item.
+/// @param id ImGui ID of the button.
+/// @param tooltip Names what is removed.
+/// @return True on the frame the button is clicked.
+inline bool section_remove_button(const char *id,const char *tooltip) {
+  const float size=ImGui::GetFrameHeight();
+  const ImVec2 corner(ImGui::GetItemRectMax().x-size,ImGui::GetItemRectMin().y);
+  ImGui::SameLine();
+  ImGui::SetCursorScreenPos(corner);
+  // No frame until hovered, like reset_icon_button(), but a real button so the keyboard reaches it.
+  ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(0,0,0,0));
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,0.0f);
+  const bool clicked=ImGui::Button(id,{size,size});
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor();
+  draw_item_cross();
+  item_tooltip("%s",tooltip);
+  return clicked;
 }
 /// @brief Tree node drawn as a section separator: a line with the label set into it.
 /// @param id ImGui ID of the node.
