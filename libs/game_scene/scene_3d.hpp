@@ -675,9 +675,10 @@ namespace sdk {
     bool render_frame(blit::Surface &, Error3D &, const Camera3DValue *, detail::ScreenLayers3D *raw);
     // With `raw` it receives the layers instead of the picture; weather stays in the picture.
     bool execute_frame(const ScenePacket3D &, blit::Surface &, uint16_t *, Error3D &, detail::ScreenLayers3D *raw);
-    bool present_layers(blit::Surface &, const detail::ScreenLayers3D &, Error3D &);
+    // `lanes` is the renderer when its second core is free to help, or null.
+    bool present_layers(blit::Surface &, const detail::ScreenLayers3D &, Error3D &, Renderer3D *lanes = nullptr);
     // Draws the layers on the 3D picture in place, then enlarges it to the screen.
-    bool present_view(blit::Surface &view, blit::Surface &screen, const detail::ScreenLayers3D &, Error3D &);
+    bool present_view(blit::Surface &view, blit::Surface &screen, const detail::ScreenLayers3D &, Error3D &, Renderer3D *lanes = nullptr);
     // Rain or snow over a whole picture, tested against its depth plus `key_offset`. Presenting thread only.
     void present_weather(const Weather3DValue &, const Camera3DValue &, const effects::Band &, uint16_t key_offset) noexcept;
     struct Impl;
