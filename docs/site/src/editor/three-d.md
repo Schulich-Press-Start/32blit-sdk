@@ -105,7 +105,7 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Transform3D` | **Position XYZ (metres)**, **Scale XYZ** and **Rotation XYZ (degrees)**. The line above them says whether the position is in world space or local to a parent (`Parent3D`). The file stores the rotation as a quaternion. On a camera entity, **Align this saved camera to view** copies the current view into the camera's transform. |
 | `MeshRenderer3D` | **Mesh**, **Material override** (**Mesh materials** uses the mesh's own materials) and **Texture override** (an image drawn instead of the material's texture; **Material texture** keeps it), and **Color**, a tint. Under **Advanced / all fields**: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter`, the tint `r`, `g`, `b`, `textured`, `texture` and `vertex_colors`. |
 | `Camera3D` | `fov` (vertical, in degrees), `near_plane`, `far_plane` and `active`. The scene renders through its one active camera. |
-| `Light3D` | `kind` (**Directional** or **Point**), colour `r`, `g`, `b`, `intensity`, `range` (point lights), `enabled`, ground shadows (`cast_shadows`, `shadow_plane_y`, `shadow_opacity`) and `ambient`, the scene's ambient fill level, read from the directional light. A directional light shines along the entity's -Z axis. |
+| `Light3D` | `kind` (**Directional**, **Point** or **Spot**), colour `r`, `g`, `b`, `intensity`, `range` (point and spot lights), `angle` and `softness` (spot lights), `enabled`, ground shadows (`cast_shadows`, `shadow_plane_y`, `shadow_opacity`) and `ambient`, the scene's ambient fill level, read from the directional light. Directional and spot lights shine along the entity's -Z axis. Select a spot light to see its cone: the outer ring is its edge at full range, and the faint ring is the part with the full light. **Scene tools... > Add spot light from view** adds one that shines where you are looking. |
 | `Motion3D` | Constant velocity (metres per second) and spin (degrees per second), applied while the game runs. |
 | `Ragdoll3D` | **Drop** and **Stand up** buttons, and how the character falls. Needs an `Animator3D` on the same entity. See [Try a ragdoll](#try-a-ragdoll). |
 | `ParticleEmitter3D` | Fire, smoke, sparks, steam or an explosion: `preset`, `loop`, `amount`, `size`, `speed`, `life` and colours. It plays in the view. See [3D particles](../start/3d-particles.md). |
@@ -147,7 +147,13 @@ Both buttons change only the running game: the scene is not edited and nothing i
 3. Move the entity to the lamp. The beam starts there and shines down. Use the **Rotate** gizmo to aim it.
 4. Set `length` so that it ends at the floor, and `start_width` and `end_width` to the width at the lamp and at the far end. `r`, `g`, `b` and `strength` set its colour and brightness.
 
-**A beam does not light anything.** The floor under it stays as dark as before. To light the floor, add a point `Light3D` near the spot the beam falls on, in the same colour.
+**A beam does not light anything.** The floor under it stays as dark as before. To light the floor as well, make one lamp of both:
+
+1. Add a `Light3D` to the beam's entity and set `kind` to **Spot**.
+2. Turn on the beam's `forward`. Both now shine along the entity's -Z axis, and the **Rotate** gizmo aims them together.
+3. Give them the same colour. Set the light's `range` a little longer than the beam's `length`, because the light fades to nothing at its end.
+
+For a pool as wide as the beam, compare `end_width` with `length`: with an `angle` of 40, `end_width` is about 0.7 times `length`; with 60, about 1.2 times. A `forward` beam that hangs from a ceiling needs the entity turned down, with `rotation_x` at -0.7071 and `rotation_w` at 0.7071.
 
 - The beam always turns its broad side to the camera. It fades out when the camera comes close to it or looks along it, so a beam straight above the camera cannot be seen.
 - Walls and objects in front hide it. Where it passes through an object, you can see the edge, so let it end at the floor or just above it.

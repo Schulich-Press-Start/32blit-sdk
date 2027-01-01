@@ -1,6 +1,7 @@
 #include "three_d_zone_overlay.hpp"
 
 #include "../libs/game_scene/scene_3d.hpp"
+#include "../libs/three_d/vec3d_math.hpp"
 #include "three_d_view_math.hpp"
 
 #include <imgui.h>
@@ -80,6 +81,23 @@ namespace editor {
              static_cast<float>(std::clamp(y, double(camera.top.y), double(camera.top.y) + camera.size.y))};
       return true;
     }
+    Camera overlay_camera(const view3d::Frame &frame, const view3d::Projection &projection) {
+      Camera camera{
+        {double(projection.position.x), double(projection.position.y), double(projection.position.z)},
+        {double(projection.right.x), double(projection.right.y), double(projection.right.z)},
+        {double(projection.up.x), double(projection.up.y), double(projection.up.z)},
+        {double(projection.forward.x), double(projection.forward.y), double(projection.forward.z)},
+        double(projection.near_plane), double(projection.far_plane), 0, 0, double(projection.focal),
+        frame.top, frame.size,
+      };
+      camera.half_y = double(frame.size.y) / (2 * camera.focal);
+      camera.half_x = camera.half_y * double(frame.size.x) / double(frame.size.y);
+      return camera;
+    }
+    void line(ImDrawList *draw, const Camera &camera, Point a, Point b, ImU32 ink, float thickness) {
+      ImVec2 start, end;
+      if(clip_segment(camera, a, b) && pixel(camera, a, start) && pixel(camera, b, end)) draw->AddLine(start, end, ink, thickness);
+    }
     void legend(ImDrawList *draw, const view3d::Frame &frame, const char *text) {
       const ImVec2 size = ImGui::CalcTextSize(text);
       // The second line at the left, under the game-screen label: the orientation gizmo owns the right corner.
@@ -92,21 +110,42 @@ namespace editor {
     }
   }
 
+  void draw_spot_cone3d(ImDrawList *draw, const view3d::Frame &frame, const sdk::SpotLight3DValue &light) {
+    const view3d::Projection projection(frame);
+    sdk::Vec3D axis = light.direction;
+    if(!draw || !projection.valid || !sdk::vec3d_normalize(axis) || !(light.range > 0) ||
+       !(light.angle >= sdk::min_spot_angle3d && light.angle <= sdk::max_spot_angle3d)) return;
+    const Camera camera = overlay_camera(frame, projection);
+    const auto side = view3d::unit(view3d::cross(axis, std::fabs(axis.y) < .9f ? view3d::Vec{0, 1, 0} : view3d::Vec{1, 0, 0}));
+    const auto other = view3d::cross(axis, side);
+    constexpr int segments = 48, spokes = 4;
+    constexpr float half_degree = .008726646259971648f, turn = 6.2831853f / segments;
+    // A circle where a cone this wide meets the light's range.
+    const auto rim = [&](float half_angle, int index) {
+      const float ahead = light.range * std::cos(half_angle), wide = light.range * std::sin(half_angle);
+      const float across = wide * std::cos(float(index) * turn), over = wide * std::sin(float(index) * turn);
+      return camera_point(camera, view3d::add(light.position, view3d::add(view3d::mul(axis, ahead),
+        view3d::add(view3d::mul(side, across), view3d::mul(other, over)))));
+    };
+    const ImU32 ink = ImGui::GetColorU32(ImVec4(1.f, .84f, .42f, .9f)), faint = ImGui::GetColorU32(ImVec4(1.f, .84f, .42f, .4f));
+    const float outer = light.angle * half_degree, inner = outer * (1 - std::clamp(light.softness, 0.f, 1.f));
+    draw->PushClipRect(frame.top, {frame.top.x + frame.size.x, frame.top.y + frame.size.y}, true);
+    for(int i = 0; i < segments; ++i) {
+      line(draw, camera, rim(outer, i), rim(outer, i + 1), ink, 1.6f);
+      if(inner > 0) line(draw, camera, rim(inner, i), rim(inner, i + 1), faint, 1.2f);
+    }
+    const Point lamp = camera_point(camera, light.position);
+    for(int i = 0; i < spokes; ++i) line(draw, camera, lamp, rim(outer, i * segments / spokes), ink, 1.6f);
+    line(draw, camera, lamp, camera_point(camera, view3d::add(light.position, view3d::mul(axis, light.range))), faint, 1.2f);
+    draw->PopClipRect();
+  }
+
   void draw_zone_overlay3d(ImDrawList *draw, const view3d::Frame &frame, const sdk::ZoneDebug3D *entries,
                            size_t count, uint32_t selected) {
     if(!draw || !entries || count == 0) return;
     const view3d::Projection projection(frame);
     if(!projection.valid) return;
-    Camera camera{
-      {double(projection.position.x), double(projection.position.y), double(projection.position.z)},
-      {double(projection.right.x), double(projection.right.y), double(projection.right.z)},
-      {double(projection.up.x), double(projection.up.y), double(projection.up.z)},
-      {double(projection.forward.x), double(projection.forward.y), double(projection.forward.z)},
-      double(projection.near_plane), double(projection.far_plane), 0, 0, double(projection.focal),
-      frame.top, frame.size,
-    };
-    camera.half_y = double(frame.size.y) / (2 * camera.focal);
-    camera.half_x = camera.half_y * double(frame.size.x) / double(frame.size.y);
+    const Camera camera = overlay_camera(frame, projection);
     unsigned zones = 0, reached = 0, doors = 0, open = 0;
     for(size_t i = 0; i < count; ++i) {
       if(!entries[i].zone) { ++doors; if(entries[i].active) ++open; continue; }
@@ -133,12 +172,7 @@ namespace editor {
       const float thickness = emphasis ? 2.2f : 1.4f;
       Point corners[8];
       for(int c = 0; c < 8; ++c) corners[c] = corner(camera, box, c);
-      for(const auto &edge : box_edges) {
-        Point a = corners[edge[0]], b = corners[edge[1]];
-        ImVec2 start, end;
-        if(clip_segment(camera, a, b) && pixel(camera, a, start) && pixel(camera, b, end))
-          draw->AddLine(start, end, ink, thickness);
-      }
+      for(const auto &edge : box_edges) line(draw, camera, corners[edge[0]], corners[edge[1]], ink, thickness);
       // A portal is a doorway rather than a volume, so its front face gets a light fill: a box
       // one unit deep would otherwise be hard to see edge on.
       ImVec2 face[4];

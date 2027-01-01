@@ -190,6 +190,17 @@ namespace editor {
       CHECK(view.scene_.objects().size() == before && !view.dirty(false));
     }
 
+    static void an_added_spot_light_is_ready_and_one_undo_removes_it() {
+      EditorTestAccess test;
+      auto &view = test.open("scenes/room.scene");
+      const auto before = view.scene_.objects().size();
+      view.place_three_d(test.editor->project_, Placement3D::SpotLight);
+      CHECK(view.notice_.empty() && view.selected_ == before && has(view, "spot"));
+      CHECK(value(view, "spot", "Light3D", "kind") == "2");
+      view.history(false, false);
+      CHECK(view.scene_.objects().size() == before && !view.dirty(false));
+    }
+
     static void an_added_sprite_is_in_the_middle_of_the_2d_view() {
       EditorTestAccess test;
       auto &view = test.open("scenes/a.scene");
@@ -232,6 +243,7 @@ int main(int argc, char **argv) {
   Test::an_unfinished_component_stops_the_start();
   Test::an_added_mesh_stands_on_the_ground_and_one_undo_removes_it();
   Test::an_added_particle_effect_plays_in_the_view_and_refuses_bad_values();
+  Test::an_added_spot_light_is_ready_and_one_undo_removes_it();
   Test::an_added_sprite_is_in_the_middle_of_the_2d_view();
 
   ImGui::DestroyContext();

@@ -67,6 +67,10 @@ void require(bool result, sdk::Error3D error) {
 
 struct Arguments {
     unsigned cubes = 64, frames = 16, lights = 0;
+    // Spot lights held at the camera. Small pools lie side by side and cover about 6% of the picture each;
+    // large ones overlap, and each covers about 60%. With --occluder the surface they fall on is one flat wall.
+    unsigned spot_lights = 0;
+    bool large_spots = false;
     bool moving_camera = false, textured = true, flat = false, unlit = false, vertex_colors = false;
     // Back-face culling: closed models (the imported fixture) do not need the
     // default double-sided draw, so this prices what authoring discipline buys.
@@ -263,6 +267,7 @@ struct Arguments {
 };
 [[noreturn]] void usage() {
     std::fprintf(stderr, "usage: blit_renderer_bench [--cubes 1..512] [--frames 1..120] [--lights 0..4] "
+                         "[--spot-lights 0..4] [--spot-size small|large] "
                          "[--moving-camera] [--untextured] [--flat | --unlit] [--vertex-colors] "
                          "[--single-sided] [--pixel-art] [--affine] [--sun] [--shadows] "
                          "[--texture-size 8..256 power of two] [--meshes 1..cubes] "
@@ -332,6 +337,13 @@ Arguments arguments(int argc, char** argv) {
             // per-pixel lighting ever dominates; 4 is the renderer's fixed slot count.
             if (++i == argc) usage();
             result.lights = number(argv[i]);
+        } else if (!std::strcmp(argv[i], "--spot-lights")) {
+            if (++i == argc) usage();
+            result.spot_lights = number(argv[i]);
+        } else if (!std::strcmp(argv[i], "--spot-size")) {
+            if (++i == argc) usage();
+            result.large_spots = !std::strcmp(argv[i], "large");
+            if (!result.large_spots && std::strcmp(argv[i], "small")) usage();
         } else if (!std::strcmp(argv[i], "--texture-size")) {
             if (++i == argc) usage();
             result.texture_size = number(argv[i]);
@@ -464,7 +476,7 @@ Arguments arguments(int argc, char** argv) {
         }
     }
     if (!result.cubes || result.cubes > max_cubes ||
-        result.lights > 4 || !result.frames || result.frames > max_frames) usage();
+        result.lights > 4 || result.spot_lights > sdk::max_spot_lights3d || !result.frames || result.frames > max_frames) usage();
     if (bool(result.mesh_root) != bool(result.mesh_name) || (result.flat && result.unlit) ||
         (result.pixel_art && !result.textured) || (result.affine && !result.textured)) usage();
     // The renderer accepts powers of two from 1 to 2048; the bench caps the sweep at 256
@@ -1366,6 +1378,21 @@ int main(int argc, char** argv) {
         require(point_set, error);
     }
 
+    const auto shine = [&](bool on) {
+        for (unsigned slot = 0; slot < args.spot_lights; ++slot) {
+            constexpr float aims[sdk::max_spot_lights3d][2] = {{-.25f, .2f}, {.25f, .2f}, {-.25f, -.2f}, {.25f, -.2f}};
+            const float spread = args.large_spots ? .2f : 1.0f;
+            sdk::SpotLight3DValue light;
+            light.direction = {aims[slot][0] * spread, aims[slot][1] * spread, 1};
+            light.color = {uint8_t(slot & 1 ? 180 : 255), 230, uint8_t(slot & 2 ? 180 : 255)};
+            light.range = 30;
+            light.angle = args.large_spots ? 60.0f : 20.0f;
+            light.intensity = on ? .5f : 0;
+            require(renderer->set_spot_light(uint8_t(slot), light, error), error);
+        }
+    };
+    shine(true);
+
     std::array<sdk::Camera3DValue, max_frames> cameras{};
     // The whole room chain has to be inside the frustum. Left at the historic 40, the far
     // rooms would sit past the far plane and the renderer's existing frustum cull would
@@ -1575,6 +1602,17 @@ int main(int argc, char** argv) {
     frame.check_guards();
     const uint64_t checksum = frame.checksum();
     if (args.capture_prefix) frame.capture(args.capture_prefix);
+    // How much of the last picture the spot lights changed, from one more frame without them.
+    unsigned spot_pixels = 0;
+    if (args.spot_lights) {
+        const std::vector<uint8_t> lit(frame.surface.data, frame.surface.data + size_t(height) * frame.surface.row_stride);
+        shine(false);
+        require(draw(frame.surface), error);
+        for (unsigned y = 0; y < height; ++y) for (unsigned x = 0; x < width; ++x) {
+            const size_t at = size_t(y) * frame.surface.row_stride + size_t(x) * 2;
+            spot_pixels += std::memcmp(lit.data() + at, frame.surface.data + at, 2) != 0;
+        }
+    }
     // Summed from the instances actually handed to the renderer, so a --draw run reports
     // the faces it drew rather than the faces it placed.
     const bool zone_filtered = layout.rooms > 1 && args.visibility == 2;
@@ -1612,7 +1650,7 @@ int main(int argc, char** argv) {
                 " instance_capacity=%u"
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
                 " lighting=%s mapping=%s double_sided=%u filter=%s textured=%u vertex_colors=%u"
-                " lights=%u light=%s shadows=%u render_call=%s depth_capture=%u depth_copy_bytes=%u weather=%s"
+                " lights=%u spot_lights=%u spot_size=%s spot_pixels=%u light=%s shadows=%u render_call=%s depth_capture=%u depth_copy_bytes=%u weather=%s"
                 " band_reuse=%u moving_object=%u reused_bands=%llu"
                 " billboards=%u billboard_mode=%s billboard_blend=%s billboard_lit=%u"
                 " billboard_hidden=%u billboard_size=%u billboard_triangles=%u"
@@ -1633,6 +1671,7 @@ int main(int argc, char** argv) {
                 unsigned(!args.single_sided),
                 args.pixel_art ? "PixelArt" : "Nearest",
                 unsigned(args.textured), unsigned(colors_in), args.lights,
+                args.spot_lights, args.large_spots ? "large" : "small", spot_pixels,
                 args.sun ? "downward" : "forward", unsigned(args.shadows),
                 list_form ? "render_scene" : "render",
                 args.depth_capture ? 1u : 0u, unsigned(depth_bytes), args.weather ? args.weather : "off",

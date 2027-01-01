@@ -458,6 +458,82 @@ namespace {
     }
   }
 
+  // A lamp over a dim scene, and a flashlight the camera carries.
+  const char *const lamp = "entity lamp\n Transform3D x=-1 y=1 z=3\n Light3D kind=2 angle=50 range=9 intensity=.8 r=200\n";
+  const char *const torch = "entity torch\n Transform3D x=.2\n Parent3D parent=@camera\n Light3D kind=2 softness=1 intensity=.5\n";
+  void spot_lights_are_the_same_in_every_mode(const Project &project) {
+    const auto draw = [](View &view) {
+      Image screen;
+      sdk::Error3D error;
+      const auto camera = camera_at(0);
+      if(!view.scene.render(screen.surface, error, &camera)) test_support::fail(__FILE__, __LINE__, sdk::error_text(error));
+      return screen.pixels;
+    };
+    View view(project, scene_text(true, false));
+    const auto bare = draw(view);
+    std::vector<uint16_t> previous = bare;
+    for(const auto &lights : {std::string(lamp), std::string(lamp) + torch}) {
+      view.load(scene_text(true, false) + lights);
+      const auto direct = draw(view);
+      CHECK(direct != previous);
+      previous = direct;
+      if(!sdk::Reprojection3D::available()) continue;
+      for(const auto mode : {Mode::Off, Mode::Overlap, Mode::Adaptive, Mode::Always}) {
+        sdk::Reprojection3D frames(view.scene, settings(mode));
+        Image screen;
+        for(int i = 0; i < 3; ++i) {
+          show(frames, screen, 0);
+          CHECK(screen.pixels == direct);
+        }
+      }
+    }
+    // Nor in the picture of a scene with nothing to draw.
+    view.load(scene_text(false, false));
+    const auto cleared = draw(view);
+    CHECK(std::all_of(cleared.begin(), cleared.end(), [&](uint16_t pixel) { return pixel == cleared.front(); }));
+    // The renderer outlives the scene, and its lights must not.
+    view.load(scene_text(true, false));
+    CHECK(draw(view) == bare);
+  }
+
+  // Night dims the sun and the ambient light, never a lamp. The lamp shines on what lies under clear water,
+  // but not on the water's own colour.
+  void a_lamp_stays_on_at_night_and_leaves_the_water_alone(const Project &project) {
+    const std::string floor = "scene 1 Night\nentity floor\n Transform3D y=-1 rotation_x=-.70711 rotation_w=.70711 scale_x=9 scale_y=9\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json\n"
+      "entity sun\n Transform3D rotation_x=-.38268 rotation_w=.92388\n Light3D\n"
+      "entity camera\n Transform3D y=1 z=5\n Camera3D fov=60 near_plane=.1 far_plane=40\n";
+    const std::string down = "entity lamp\n Transform3D y=2 rotation_x=-.70711 rotation_w=.70711\n Light3D kind=2 angle=50 range=9\n";
+    const auto camera = camera_at(0);
+    sdk::Error3D error;
+    {
+      View view(project, floor + down + "entity sky\n Sky3D time=12\n");
+      sdk::ScenePacket3D day, night;
+      CHECK(view.scene.record(day, error, &camera));
+      view.load(floor + down + "entity sky\n Sky3D time=0\n");
+      CHECK(view.scene.record(night, error, &camera));
+      CHECK(night.light_intensity < day.light_intensity && night.ambient < day.ambient);
+      CHECK(night.spots[0].intensity == 1 && night.spots[0].intensity == day.spots[0].intensity && night.spots[1].intensity == 0);
+    }
+    const auto changed = [&](const std::string &more) {
+      std::vector<uint16_t> pictures[2];
+      for(const bool lit : {false, true}) {
+        View view(project, floor + (lit ? down : "") + more);
+        Image screen;
+        CHECK(view.scene.render(screen.surface, error, &camera));
+        pictures[lit] = screen.pixels;
+      }
+      size_t count = 0;
+      for(size_t i = 0; i < pictures[0].size(); ++i) count += pictures[0][i] != pictures[1][i];
+      return count;
+    };
+    const std::string water = "entity water\n Transform3D y=-.95\n Water3D size_x=18 size_z=18 reflection=.5 clarity=";
+    const size_t dry = changed("");
+    CHECK(dry > size_t(screen_width) * size_t(screen_height) / 50);
+    CHECK(changed(water + "1\n") > dry / 2);
+    CHECK(changed(water + "0\n") == 0);
+  }
+
   void the_filter_applies_to_every_path(const Project &project) {
     const Image smooth = expected(project, 0, true, sdk::UpscaleFilter3D::Edges);
     const Image plain = expected(project, 0);
@@ -537,7 +613,7 @@ namespace {
   }
 
   void frames_do_not_allocate(const Project &project) {
-    View view(project, scene_text(true, true) + "entity around\n Transform3D y=-1\n Sky3D time=17.5 lens_flare=.6\n Fog3D\n Weather3D\n Water3D\n");
+    View view(project, scene_text(true, true) + "entity around\n Transform3D y=-1\n Sky3D time=17.5 lens_flare=.6\n Fog3D\n Weather3D\n Water3D\n" + lamp + torch);
     Image screen;
     for(const auto filter : {sdk::UpscaleFilter3D::Nearest, sdk::UpscaleFilter3D::Edges}) {
       view.scene.set_upscale_filter(filter);
@@ -571,6 +647,8 @@ int main() {
   reused_bands_keep_the_flare(project);
   a_hud_stays_untouched(project);
   an_empty_scene_has_no_flare(project);
+  spot_lights_are_the_same_in_every_mode(project);
+  a_lamp_stays_on_at_night_and_leaves_the_water_alone(project);
   the_filter_applies_to_every_path(project);
   text_over_the_scene_has_the_screens_resolution(project);
   screen_coordinates_round_trip(project);

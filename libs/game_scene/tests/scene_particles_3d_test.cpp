@@ -421,6 +421,79 @@ TEST(SceneParticles3D, RoundShadowsLieUnderFogAndParticlesInEveryFrameMode) {
   }
 }
 
+// A lamp lights the floor and the shadow on it; fog and fire cover both, in every frame mode.
+TEST(SceneParticles3D, ASpotLightLiesUnderFogAndParticlesInEveryFrameMode) {
+  using Mode = sdk::ReprojectionMode3D;
+  const std::string ground =
+    "entity floor\n Transform3D rotation_x=-.7071068 rotation_w=.7071068 scale_x=6 scale_y=3\n"
+    " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json lighting=0\n"
+    "entity solid\n Transform3D y=-.5\n Collider3D size_x=12 size_y=1 size_z=6\n"
+    "entity hero\n Transform3D y=.1\n RoundShadow3D radius=.8 opacity=.9\n"
+    "entity lamp\n Transform3D y=3 rotation_x=-.7071068 rotation_w=.7071068\n Light3D kind=2 angle=60 range=9\n";
+  sdk::Camera3DValue camera;
+  camera.position = {0, 2.5f, 4};
+  camera.target = {0, .2f, 0};
+  camera.far_plane = 30;
+  const auto show = [](Runtime &runtime, bool light, bool shadow) {
+    runtime.world.get<sdk::Light3D>(runtime.world.find("lamp"))->enabled = light;
+    runtime.world.get<sdk::RoundShadow3D>(runtime.world.find("hero"))->visible = shadow;
+  };
+  const auto green = [](uint16_t pixel) { return pixel >> 5 & 63; };
+  {
+    Runtime runtime;
+    ASSERT_TRUE(runtime.load(ground)) << runtime.error.message;
+    std::vector<uint16_t> pictures[2][2];
+    for(const bool light : {false, true})
+      for(const bool shadow : {false, true}) {
+        show(runtime, light, shadow);
+        pictures[light][shadow] = picture(runtime, &camera);
+      }
+    size_t shadowed = 0;
+    for(size_t i = 0; i < pictures[0][0].size(); ++i) {
+      if(green(pictures[0][0][i]) - green(pictures[0][1][i]) < 8) continue;
+      ++shadowed;
+      // The lamp brightens a shadow, and the floor beside it more.
+      EXPECT_GE(green(pictures[1][1][i]), green(pictures[0][1][i]));
+      EXPECT_GT(green(pictures[1][0][i]), green(pictures[1][1][i]));
+    }
+    EXPECT_GT(shadowed, 100u);
+  }
+  // Fog that is complete before the floor begins leaves nothing of the light.
+  {
+    Runtime runtime;
+    ASSERT_TRUE(runtime.load(ground + "entity air\n Fog3D start=.5 end=1.2 r=60 g=70 b=90\n")) << runtime.error.message;
+    const auto with = picture(runtime, &camera);
+    show(runtime, false, true);
+    EXPECT_EQ(differing(with, picture(runtime, &camera)), 0u);
+  }
+  for(const auto mode : {Mode::Off, Mode::Overlap, Mode::Adaptive, Mode::Always}) {
+    if(mode != Mode::Off && !sdk::Reprojection3D::available()) continue;
+    SCOPED_TRACE(int(mode));
+    Runtime runtime;
+    ASSERT_TRUE(runtime.load(ground + fire + fog_and_rain)) << runtime.error.message;
+    sdk::ReprojectionSettings3D settings;
+    settings.mode = mode;
+    settings.log_switches = false;
+    settings.max_fill_span_px = 0;
+    settings.max_missing_fraction = 0;
+    sdk::Reprojection3D reprojection(runtime.scene, settings);
+    std::vector<uint16_t> previous;
+    Screen shown;
+    sdk::Error3D error = sdk::Error3D::None;
+    for(int i = 0; i < 5; ++i) {
+      runtime.play(.04f);
+      const auto direct = picture(runtime, &camera);
+      ASSERT_TRUE(reprojection.render(shown.surface, camera, {}, error)) << sdk::error_text(error);
+      if(mode != Mode::Overlap) EXPECT_EQ(differing(direct, shown.pixels), 0u) << i;
+      else if(i > 1) EXPECT_EQ(differing(previous, shown.pixels), 0u) << i;
+      previous = direct;
+    }
+    reprojection.stop();
+    show(runtime, false, true);
+    EXPECT_GT(differing(previous, picture(runtime, &camera)), 500u);
+  }
+}
+
 // Overlap draws particles into its pictures. None of those may be warped after a change of mode.
 TEST(SceneParticles3D, APictureWithParticlesIsNeverWarped) {
   if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";

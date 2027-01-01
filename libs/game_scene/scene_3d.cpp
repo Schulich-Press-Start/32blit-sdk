@@ -28,6 +28,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -451,7 +452,7 @@ BLIT3D_VARIANT_BEGIN
       if(level && object.rig && object.rig->ragdoll) return 0;
       return level;
     }
-    // A point light's world value plus the object that carries it, for the four-slot choice.
+    // A point or spot light's world value plus the object that carries it, for the choice of slots.
     struct LampValue {
       Light3DValue value{};
       uint16_t object = 0;
@@ -2513,7 +2514,14 @@ BLIT3D_VARIANT_BEGIN
       Light3DValue directional;
       Light3DValue points[4];
       size_t point_count = 0;
+      // Unused slots have an intensity of 0.
+      SpotLight3DValue spots[max_spot_lights3d];
     };
+    static bool set_spot_lights(Renderer3D &renderer, const SpotLight3DValue *spots, Error3D &error) noexcept {
+      for(uint8_t slot = 0; slot < max_spot_lights3d; ++slot)
+        if(!renderer.set_spot_light(slot, spots[slot], error)) return false;
+      return true;
+    }
     bool frame_values(Prepared3D &state, const Camera3DValue *navigation_camera, FrameValues &frame, Error3D &frame_error) {
       if(!render_values(state, frame_error)) return false;
 
@@ -2541,9 +2549,9 @@ BLIT3D_VARIANT_BEGIN
             if(have_directional) { frame_error = Error3D::InvalidLight; return false; }
             frame.directional = value; have_directional = true;
           } else {
-            // Point lights are converted and validated here, exactly as before, but only
-            // collected: the renderer has four forward slots, so which four of them reach it
-            // is decided once the camera and the zone pass are known (select_frame_lights()).
+            // Point and spot lights are converted and validated here, exactly as before, but
+            // only collected: the renderer has four slots for each kind, so which of them reach
+            // it is decided once the camera and the zone pass are known (select_frame_lights()).
             // A level may therefore author more than four.
             state.lamps.push_back({value, static_cast<uint16_t>(&object - state.objects.data())});
           }
@@ -2551,15 +2559,14 @@ BLIT3D_VARIANT_BEGIN
       }
       if(navigation_camera) frame.camera = *navigation_camera;
       else if(!have_camera) { frame_error = Error3D::InvalidCamera; return false; }
-      // The four slots are filled after the camera is known, because a lamp behind a wall the
+      // The slots are filled after the camera is known, because a lamp behind a wall the
       // pass declined must not spend a slot on geometry nobody can see.
       // Each entity draws the level its distance from this frame's camera selects, decided
       // once here so the submission loop only compares a bit.
       const Vec3D eye{frame.camera.position.x, frame.camera.position.y, frame.camera.position.z};
       for(auto &object:state.objects) object.lod_level = lod_level_for(object, eye);
       if(state.zone_count) apply_zone_pass(state, frame.camera);
-      frame.point_count = 0;
-      if(!state.lamps.empty()) select_frame_lights(state, frame.camera, state.lamps, frame.points, frame.point_count);
+      select_frame_lights(state, frame);
       return true;
     }
     // Weather stops in a room, which is a Zone3D that is not always drawn.
@@ -2613,7 +2620,9 @@ BLIT3D_VARIANT_BEGIN
                                            Vec3D eye) noexcept {
       if(draw.beam != draw.no_beam) {
         const auto &beam = state.surroundings.beams[draw.beam].value;
-        const auto placed = effects::beam_pose(world, eye, beam.length, std::max(beam.start_width, beam.end_width));
+        Affine3D aimed = world;
+        if(beam.forward) for(int row = 0; row < 12; row += 4) std::swap(aimed.m[row + 1], aimed.m[row + 2]);
+        const auto placed = effects::beam_pose(aimed, eye, beam.length, std::max(beam.start_width, beam.end_width));
         return {placed.pose, detail::beam_billboard(beam, placed.opacity)};
       }
       const auto &object = state.objects[draw.object];
@@ -2706,6 +2715,7 @@ BLIT3D_VARIANT_BEGIN
         const bool lit = slot < frame.point_count;
         view.points[slot] = {point.position, point.color, lit ? point.range : 1, lit ? point.intensity : 0};
       }
+      std::copy(std::begin(frame.spots), std::end(frame.spots), view.spots);
       if(state.surroundings.drawn()) surround(state, view);
       return view;
     }
@@ -2718,12 +2728,13 @@ BLIT3D_VARIANT_BEGIN
         const auto &point = view.points[slot];
         if(!renderer.set_point_light(slot, point.position, point.color, point.range, point.intensity, error)) return false;
       }
-      return true;
+      return set_spot_lights(renderer, view.spots, error);
     }
     // A frame with only the background.
     static bool clear_view(Renderer3D &renderer, blit::Surface &surface, Error3D &error) {
       return renderer.set_directional_shadows({}, error) && renderer.set_round_shadows(nullptr, 0, error) &&
              renderer.set_environment({}, error) && renderer.set_particles(nullptr, 0, error) &&
+             set_spot_lights(renderer, SceneView3D().spots, error) &&
              renderer.render_instances(surface, nullptr, 0, error);
     }
     // Round shadows of one frame: one ray down per shadow the camera could see. Call it once the camera
@@ -3098,8 +3109,21 @@ BLIT3D_VARIANT_BEGIN
       const auto slot = state.objects[object].visibility_slot;
       return slot == no_zone || (state.visible_zones & (1ull << slot));
     }
-    // The renderer has four forward point-light slots, and a level can author dozens of
-    // lamps. The four that reach it are chosen per frame: a light only counts when its zone
+    void select_frame_lights(const Prepared3D &state, FrameValues &frame) const noexcept {
+      frame.point_count = 0;
+      for(auto &spot : frame.spots) spot.intensity = 0;
+      if(state.lamps.empty()) return;
+      select_lamps(state, frame.camera, state.lamps, LightKind3D::Point, frame.points, frame.point_count);
+      Light3DValue chosen[max_spot_lights3d];
+      size_t count = 0;
+      select_lamps(state, frame.camera, state.lamps, LightKind3D::Spot, chosen, count);
+      for(size_t slot = 0; slot < count; ++slot) {
+        const auto &value = chosen[slot];
+        frame.spots[slot] = {value.position, value.direction, value.color, value.range, value.intensity, value.angle, value.softness};
+      }
+    }
+    // The renderer has four slots for point lights and four for spot lights, and a level can
+    // author dozens of lamps. The four of a kind that reach it are chosen per frame: a light only counts when its zone
     // was submitted this frame and the view volume can reach its area of influence, and the
     // ranking is the renderer's own quadratic falloff evaluated at the closest point of that
     // area to the eye - intensity / (1 + d^2 / range^2), the arithmetic RenderModes'
@@ -3107,8 +3131,9 @@ BLIT3D_VARIANT_BEGIN
     // renderer would fade to nothing anyway scores zero and never displaces one it would
     // show. Values arrive already converted, so an unusable light is still an error rather
     // than a lamp that quietly stops existing.
-    void select_frame_lights(const Prepared3D &state, const Camera3DValue &camera,
-                             const std::vector<LampValue> &lamps, Light3DValue *points, size_t &count) const noexcept {
+    void select_lamps(const Prepared3D &state, const Camera3DValue &camera, const std::vector<LampValue> &lamps,
+                      LightKind3D kind, Light3DValue *points, size_t &count) const noexcept {
+      static_assert(max_spot_lights3d == 4, "both kinds of light share this choice");
       const Frustum3D frustum(camera);
       struct Candidate { float score; size_t lamp; };
       Candidate best[4] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}};
@@ -3116,7 +3141,7 @@ BLIT3D_VARIANT_BEGIN
       for(size_t entry = 0; entry < lamps.size(); ++entry) {
         const auto &lamp = lamps[entry];
         const auto &object = state.objects[lamp.object];
-        if(!object.alive || !submitted(state, lamp.object)) continue;
+        if(lamp.value.kind != kind || !object.alive || !submitted(state, lamp.object)) continue;
         const auto &value = lamp.value;
         if(value.intensity <= 0) continue;
         const float radius = value.range;
@@ -4378,8 +4403,7 @@ BLIT3D_VARIANT_BEGIN
       const Vec3D eye{frame.camera.position.x, frame.camera.position.y, frame.camera.position.z};
       for(auto &object:state.objects) object.lod_level = lod_level_for(object, eye);
       impl_->apply_zone_pass(state, frame.camera);
-      frame.point_count = 0;
-      impl_->select_frame_lights(state, frame.camera, state.lamps, frame.points, frame.point_count);
+      impl_->select_frame_lights(state, frame);
     }
     auto view = impl_->scene_view(state, frame);
     Weather3DValue weather;
@@ -4481,7 +4505,7 @@ BLIT3D_VARIANT_BEGIN
     packet.post_fx={};
     if(packet.empty) {
       // The frame is only background, but a warp still compares its camera with the next one.
-      static_cast<SceneView3D &>(packet) = {};
+      static_cast<SceneView3D &>(packet) = SceneView3D();
       if(navigation_camera) packet.camera = *navigation_camera;
       if(impl_->active && !impl_->active->post_fx_objects.empty()) {
         if(!impl_->runtime_values(*impl_->active,error)) return false;

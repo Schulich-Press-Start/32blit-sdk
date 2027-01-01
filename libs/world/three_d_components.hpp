@@ -83,16 +83,19 @@ namespace sdk {
   /** @var Camera3D::far_plane
       @brief Distance of the far clip plane in world units. */
 
-  /// @brief A directional light shines along -Z of its pose; a point light radiates from its position.
-  enum class LightKind3D : uint32_t { Directional = 0, Point = 1 };
+  /// @brief A directional light shines along -Z of its pose; a point light radiates from its position; a spot
+  /// light is a cone from its position along -Z, as in SpotLight3DValue.
+  enum class LightKind3D : uint32_t { Directional = 0, Point = 1, Spot = 2 };
 
-  /// @brief A directional or point light at the entity's Transform3D.
+  /// @brief A directional, point or spot light at the entity's Transform3D. A scene can hold any number of point
+  /// and spot lights; each frame the four strongest point lights and the max_spot_lights3d strongest spot lights
+  /// that can reach the view are drawn.
   struct Light3D {
-    /// @brief Directional or point.
+    /// @brief Directional, point or spot.
     LightKind3D kind = LightKind3D::Directional;
     /// @brief Colour, 0 to 255 per channel.
     uint32_t r = 255, g = 255, b = 255;
-    /// @brief Brightness multiplier, and a point light's reach in world units.
+    /// @brief Brightness multiplier, and a point or spot light's reach in world units.
     float intensity = 1, range = 10;
     /// @brief Contribute light at all.
     bool enabled = true;
@@ -102,13 +105,17 @@ namespace sdk {
     float shadow_plane_y = 0, shadow_opacity = .3f;
     /// @brief Scene-wide ambient (sky and ground fill) level from 0 to 2, read from the enabled directional light.
     float ambient = default_ambient3d;
+    /// @brief Width of a spot light's cone in degrees, and how much of it fades toward the edge, from 0 to 1.
+    float angle = 40, softness = .5f;
   };
+  /** @var Light3D::softness
+      @brief How much of a spot light's cone fades toward its edge, from 0 (sharp) to 1 (from the middle). */
   /** @var Light3D::g
       @brief Green, 0 to 255. */
   /** @var Light3D::b
       @brief Blue, 0 to 255. */
   /** @var Light3D::range
-      @brief A point light's reach in world units. */
+      @brief A point or spot light's reach in world units. */
   /** @var Light3D::shadow_opacity
       @brief Shadow opacity from 0 to 1. */
 
@@ -480,7 +487,8 @@ namespace sdk {
     float wind_z = 0;
   };
 
-  /// @brief A soft shaft of light along the entity's -y axis. It lights nothing; add a Light3D for that.
+  /// @brief A soft shaft of light along the entity's -y axis, or its -z axis with `forward`. It lights nothing;
+  /// add a Light3D for that.
   struct LightBeam3D {
     /// @brief Draw the beam.
     bool visible = true;
@@ -498,6 +506,8 @@ namespace sdk {
     uint32_t b = 214;
     /// @brief Brightness, 0 to 1.
     float strength = .5f;
+    /// @brief Shine along the entity's -z axis, where a spot Light3D on the same entity shines, instead of down.
+    bool forward = false;
   };
 
   /// @brief A level sheet of water that mirrors the sky and sun, centred on the entity. A scene may have
@@ -681,13 +691,13 @@ namespace sdk {
 
   /// @brief A light resolved to world space, ready for the renderer.
   struct Light3DValue {
-    /// @brief Directional or point.
+    /// @brief Directional, point or spot.
     LightKind3D kind = LightKind3D::Directional;
-    /// @brief World position, and the unit direction a directional light shines along.
+    /// @brief World position, and the unit direction a directional or spot light shines along.
     Vec3D position{}, direction{0, 0, -1};
     /// @brief Light colour.
     Color3D color{};
-    /// @brief Brightness multiplier, and a point light's reach in world units.
+    /// @brief Brightness multiplier, and a point or spot light's reach in world units.
     float intensity = 1, range = 10;
     /// @brief Contribute light at all.
     bool enabled = true;
@@ -695,11 +705,15 @@ namespace sdk {
     DirectionalShadow3DValue shadows{};
     /// @brief Scene-wide ambient level from 0 to 2; a directional light's applies to the whole scene.
     float ambient = default_ambient3d;
+    /// @brief Width of a spot light's cone in degrees, and how much of it fades toward the edge, from 0 to 1.
+    float angle = 40, softness = .5f;
   };
   /** @var Light3DValue::direction
-      @brief Unit direction a directional light shines along. */
+      @brief Unit direction a directional or spot light shines along. */
   /** @var Light3DValue::range
-      @brief A point light's reach in world units. */
+      @brief A point or spot light's reach in world units. */
+  /** @var Light3DValue::softness
+      @brief How much of a spot light's cone fades toward its edge, from 0 to 1. */
 
   // These helpers allocate nothing and do not depend on a renderer session.
   // Failure never changes an output value.

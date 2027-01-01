@@ -2541,6 +2541,66 @@ level, which draws three, turns at 49.5 instead of 48.2 frames a second with rep
 with Overlap. The plaza (54.0 to 54.2) and the tile-map route (49.6 to 49.1) draw no such overlays and stayed within
 run-to-run variation. Scalar builds keep the previous loop.
 
+### Spot lights
+
+`Renderer3D::set_spot_light` lights finished pixels from their depth (`detail/spot_light.hpp`). Three ways were compared before it was written:
+
+| Where the light is added | Two-triangle wall | Cost when used | Cost when not used | Verdict |
+|---|---|---|---|---|
+| At the vertices, like point lights | Wrong: a pool between the corners is missing, and one on a corner stretches over the face | Cheapest | None | Cannot meet the goal |
+| In the mesh spans | Correct, and with the true surface colour | The cone for every drawn pixel, plus a second set of perspective, affine, flat, smooth and pixel-art kernels without the present shortcuts for even light | Larger hot loops; earlier extra variants slowed most scenes | Too much code for the gain |
+| A pass over each band after its opaque geometry | Correct | Only the pixels in the cone's outline | One test per band | Chosen |
+
+Recovering the exact surface colour by drawing the lit meshes a second time was also considered. It would roughly double their cost, so the pass scales the pixel it finds instead.
+
+- **Order.** The pass runs in the band, after meshes, ground shadows and cutout billboards and before alpha billboards. It reads the lane's depth and writes the lane's pixels, so lanes and bands need no meeting point. In warping modes it is part of the warped picture.
+- **Work.** The cone's volume is enclosed by 17 points. Their outline on the screen gives the pixels of each row, in cells of eight.
+- **Cells.** A cell whose stored depths lie on a straight line shows one flat surface. For such a cell the pass measures the light at its first pixel and at the next cell's, four cells at a time in floating point. It bends the line between them by the cells next to it and works out the eight pixels in 16-bit integers. What is interpolated is the place in the cone, not the brightness, so the soft edge keeps its shape. Two lights share the depth check and the final colour step.
+- **Uneven cells.** Where the depth is not a line, or the light turns too quickly between two cells, every pixel is measured, so no light leaks past an outline. Such a cell costs more than twice as much as an even one, and about a third more than in the first version, because its depth is checked first.
+- **Brightness.** A pixel holds surface colour times scene light. The pass divides by an estimate of that light from the ambient level and the sun, so an intensity of 1 looks alike by day and by night. Dark pixels have few shades left. Each channel may have been rounded down from any value in its shade. The pass scales the one closest to grey, because rounding errors would otherwise light up as colours.
+- **Several lights.** Their light is summed per pixel and added once.
+- **Reuse.** With `set_band_reuse`, a light that changes redraws only the bands it reaches.
+- **Identical results.** The pass is written once over the small set of operations in `detail/spot_lanes.hpp`, which has a NEON and a plain version, including the reciprocal estimate. Both give the same picture. Every row is computed from the screen's centre, so neither bands nor a guard band move the light or its rounding pattern.
+
+The first version measured every pixel in floating point; the present one works in cells. Added time on a Miyoo Mini Plus at 1 GHz, 320x240, two lanes, four bands, over the same frame without lights:
+
+| Scene and lights | Wall ms, first version | Wall ms, cells | CPU ms, first version | CPU ms, cells |
+|---|---:|---:|---:|---:|
+| Flat wall, 1 small | 0.43 | 0.46 | 0.54 | 0.48 |
+| Flat wall, 4 small | 1.20 | 0.87 | 2.12 | 1.57 |
+| Flat wall, 1 large | 2.39 | 1.39 | 3.99 | 2.51 |
+| 125 cubes, 1 small | not timed | 0.41 | not timed | 0.67 |
+| 125 cubes, 4 small | not timed | 1.36 | not timed | 2.61 |
+| 125 cubes, 1 large | not timed | 1.61 | not timed | 3.20 |
+
+The two versions were timed in separate sessions. Wall time of a small pool varies by a few tenths of a millisecond between builds, so compare CPU time there.
+
+One large light visits 49,384 pixels and changes 84% of them, so skipping pixels could not help much and the work per pixel had to go down: from 81 to 51 cycles of CPU time per visited pixel. Alone, with a warm cache, the pass takes this long per visited pixel:
+
+| Step, one large light | ns |
+|---|---:|
+| First version, whole pass | 77.8 |
+| Cells, whole pass | 46.7 |
+| of which the depth check | 8.4 |
+| of which measuring the light at the cells' ends | 11.0 |
+| of which interpolation and colour | 27.3 |
+| Cells, every cell uneven | 105.3 |
+| Only reading depth and rewriting colour (11.0 with a cold cache) | 2.3 |
+
+One light over more than half of the screen still misses the goal of 1 ms. Between the small and the large pool, 1 ms is reached at about 31,000 visited pixels on the flat wall, or 40% of a 320x240 screen, and at about 27,000 among the cubes. Both are interpolations.
+
+Rejected: prefetching depth and colour, and skipping the edge work inside the inner cone. Alone or together they changed CPU time by no more than the noise, with the same pictures.
+
+To price it, use a flat wall that fills the screen, and the same frame without the lights:
+
+```sh
+blit_renderer_bench --cubes 64 --occluder 6 --frames 60
+blit_renderer_bench --cubes 64 --occluder 6 --frames 60 --spot-lights 1|2|4 --spot-size small
+blit_renderer_bench --cubes 64 --occluder 6 --frames 60 --spot-lights 1|2|4 --spot-size large
+```
+
+`spot_pixels` reports how many pixels the lights changed. At 320x240 one small pool changes about 4,600 and one large pool about 42,000, more than half of the screen. Large pools overlap, so 2 and 4 of them show the cost per light at the same place.
+
 ### A vignette without rings
 
 The vignette used to round every pixel alike, so on a plain surface each RGB565 step showed as a ring. It now rounds with

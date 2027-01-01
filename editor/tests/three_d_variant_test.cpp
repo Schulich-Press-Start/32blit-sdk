@@ -7,6 +7,7 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -416,6 +417,37 @@ namespace {
     CHECK(!scene->preview_particles(50));
   }
 
+  // The cone is drawn around what the light reaches: in front of the lamp, and only inside the image.
+  void a_spot_cone_is_drawn_where_the_light_shines() {
+    const editor::view3d::Frame view{{{0, 0, 10}, {0, 0, 0}, {0, 1, 0}, 60.f, .1f, 100.f}, {10, 10}, {200, 200}};
+    sdk::SpotLight3DValue right, behind, bad;
+    right.direction = {2, 0, 0};
+    right.range = 4;
+    behind.position = {0, 0, 30};
+    behind.direction = {0, 0, 1};
+    bad.angle = 0;
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos({0, 0});
+    ImGui::SetNextWindowSize({400, 300});
+    ImGui::Begin("host", nullptr, ImGuiWindowFlags_NoDecoration);
+    auto *list = ImGui::GetWindowDrawList();
+    const int before = list->VtxBuffer.Size;
+    editor::draw_spot_cone3d(list, view, behind);
+    editor::draw_spot_cone3d(list, view, bad);
+    CHECK(list->VtxBuffer.Size == before);
+    editor::draw_spot_cone3d(list, view, right);
+    CHECK(list->VtxBuffer.Size > before);
+    float low = 1000, high = 0;
+    for(int i = before; i < list->VtxBuffer.Size; ++i) {
+      low = std::min(low, list->VtxBuffer[i].pos.x);
+      high = std::max(high, list->VtxBuffer[i].pos.x);
+    }
+    // From the lamp in the middle to the near side of the far ring, 3.76 metres right and 1.37 metres closer: 75 pixels.
+    CHECK(low > 107 && low < 111 && high > 184 && high < 189);
+    ImGui::End();
+    ImGui::Render();
+  }
+
   void unsupported_sizes_have_no_session() {
     CHECK(!editor::create_preview_session3d({320, 120}));
     CHECK(!editor::create_preview_session3d({}));
@@ -451,6 +483,7 @@ int main() {
   every_size_shows_a_round_shadow_that_follows_its_entity();
   zone_debug_reports_rooms_doors_and_the_pass_verdict();
   zone_overlay_stays_inside_the_image_and_says_nothing_when_there_is_nothing_to_show();
+  a_spot_cone_is_drawn_where_the_light_shines();
   sessions_swap_through_sizes_and_back();
   particle_effects_play_in_an_authoring_view();
   unsupported_sizes_have_no_session();

@@ -88,7 +88,7 @@ void set_fire(sdk::GameScene &game, float strength) {
 
 - Meshes and cutout sprites hide the particles behind them. Where a particle touches a wall or the floor, it fades out softly.
 - Particles and sprites with `blend` set to **Alpha** are drawn from back to front.
-- Scene lights do not change particles, and particles do not light the scene. Put a point `Light3D` next to a fire if it should glow on the walls. For smoke at night, turn on `own_colors` and choose darker colours.
+- Scene lights, spot lights too, do not change particles, and particles do not light the scene. Put a point `Light3D` next to a fire if it should glow on the walls. For smoke at night, turn on `own_colors` and choose darker colours.
 - Particles fade into `Fog3D` like everything else. Rain and snow fall in front of them.
 - Particles do not bounce. Sparks fall through the floor and vanish there.
 - In a room that is not drawn (see [`Zone3D`](3d-scenes.md#zone3d-portal3d-zonemember3d)), effects are not drawn either.

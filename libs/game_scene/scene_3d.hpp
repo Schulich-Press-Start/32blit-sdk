@@ -277,8 +277,12 @@ namespace sdk {
     float ambient = default_ambient3d;
     /// @brief The four point light slots.
     Point points[4];
+    /// @brief The spot light slots; an unused one has an intensity of 0. The time of day does not change them.
+    SpotLight3DValue spots[max_spot_lights3d];
     /// @brief Sky, fog, weather and water.
     Environment3DValue environment{};
+    /// @brief A view without lights.
+    SceneView3D() noexcept { for(auto &spot : spots) spot.intensity = 0; }
   };
 
   /// @brief One Scene3D frame split into plain values: Scene3D::record() fills it on the thread

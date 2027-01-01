@@ -430,6 +430,9 @@ class Loader:
             values = self.scene.component(entity, 'Light3D')
             if values is None or not _flag(values, 'enabled', True):
                 continue
+            # A spot light shines on baked meshes at runtime, so baking it would light them twice.
+            if values.get('kind', '0') == '2':
+                continue
             if values.get('kind', '0') == '0':
                 _require(sun is None, f'{entity.key}: the scene already has the directional light {sun}')
                 sun, ambient = entity.key, float(values.get('ambient', DEFAULT_AMBIENT))

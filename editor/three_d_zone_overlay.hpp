@@ -8,6 +8,15 @@
 namespace sdk { struct ZoneDebug3D; }
 
 namespace editor {
+  /// @brief Draws the cone of a spot light as a wireframe over the image: its outer edge up to the light's range, and
+  /// a fainter ring around the part that gets the full light.
+  ///
+  /// Like the rooms overlay it is not depth-tested and changes nothing in the scene. A light with unusable values, or
+  /// one that is out of view, draws nothing.
+  /// @param draw Target draw list.
+  /// @param frame Camera and screen rectangle the image was drawn with.
+  /// @param light The light in world space.
+  void draw_spot_cone3d(ImDrawList *draw, const view3d::Frame &frame, const sdk::SpotLight3DValue &light);
   /// @brief Draws the scene's Zone3D rooms and Portal3D openings as wireframe boxes over the image.
   ///
   /// The entries come from PreviewScene3D::zone_debug, so a box is exactly the box the visibility pass tested and

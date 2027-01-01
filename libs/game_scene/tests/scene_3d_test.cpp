@@ -1851,6 +1851,51 @@ namespace {
     CHECK(closed!=open && channels(closed).red==0);
   }
 
+  void spot_lights_follow_their_entity_and_the_strongest_ones_shine() {
+    Runtime runtime;
+    std::string source="scene 1 Spots\nentity camera\n Transform3D z=4\n Camera3D far_plane=40\n"
+      "entity wall\n Transform3D scale_x=9 scale_y=9\n MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+      "entity sun\n Transform3D\n Light3D intensity=.3\n"
+      // Held by the camera and turned half around, so it shines behind the player.
+      "entity torch\n Transform3D rotation_y=1 rotation_w=0\n Parent3D parent=@camera\n Light3D kind=2 range=20 enabled=false intensity=9\n";
+    for(int index=0;index<5;++index)
+      source+="entity lamp"+std::to_string(index)+"\n Transform3D x="+std::to_string(index-2)+" z=3\n Light3D kind=2 angle=12 range=20 intensity="+
+              std::to_string(index+1)+"\n";
+    runtime.project.put("spots.scene",source);
+    CHECK(runtime.scenes.load("spots.scene",runtime.error));
+    const auto light=[&](const char *name) {auto *value=runtime.world.get<sdk::Light3D>(runtime.world.find(name));CHECK(value);return value;};
+    Frame frame;
+    const auto four=frame.capture(runtime.scene);
+    // The weakest of five has no slot, so its pool is missing until a stronger one goes out.
+    light("lamp0")->enabled=false;
+    CHECK(frame.capture(runtime.scene)==four);
+    light("lamp4")->enabled=false;
+    const auto three=frame.capture(runtime.scene);
+    CHECK(three!=four);
+    light("lamp0")->enabled=true;
+    CHECK(frame.capture(runtime.scene)!=three);
+    for(const char *name:{"lamp0","lamp1","lamp2","lamp3"}) light(name)->enabled=false;
+    const auto dim=frame.capture(runtime.scene);
+    light("torch")->enabled=true;
+    CHECK(frame.capture(runtime.scene)==dim);
+    auto *pose=runtime.world.get<sdk::Transform3D>(runtime.world.find("torch"));
+    pose->rotation_y=0;pose->rotation_w=1;
+    const auto ahead=frame.capture(runtime.scene);
+    CHECK(ahead!=dim && channels(ahead).red>channels(dim).red);
+    // A carried light keeps its place in the picture of an even wall, while a fixed one would not.
+    runtime.world.get<sdk::Transform3D>(runtime.world.find("camera"))->x=1;
+    const auto moved=frame.capture(runtime.scene);
+    const size_t centre=size_t(sdk::Renderer3D::render_width())*(size_t(sdk::Renderer3D::render_height())+1)/2;
+    CHECK(moved[centre]==ahead[centre]);
+    light("torch")->angle=0;
+    sdk::Error3D failure;
+    CHECK(!runtime.scene.render(frame.surface,failure));
+    for(const char *bad:{"angle=0","angle=161","softness=-.1","softness=2","cast_shadows=true"}) {
+      runtime.project.put("bad_spot.scene","scene 1 Bad\nentity camera\n Transform3D z=4\n Camera3D\nentity lamp\n Transform3D\n Light3D kind=2 "+std::string(bad)+"\n");
+      CHECK(!runtime.scenes.load("bad_spot.scene",runtime.error));
+    }
+  }
+
   // Nothing is zoned, so the pass must be invisible: the same fixture, the same frame, and
   // no scene in the repo pays a cost for a feature it does not use.
   void scenes_without_zones_are_unchanged_by_the_pass() {
@@ -3952,7 +3997,8 @@ namespace {
     Runtime runtime;
     // One hangs down, the other leans to the side by 60 degrees.
     runtime.project.put("beams.scene", "scene 1 Beams\nentity down\n Transform3D x=-1.5 y=1.5\n LightBeam3D strength=1\n"
-      "entity leaning\n Transform3D x=.5 y=1.2 rotation_z=.5 rotation_w=.8660254\n LightBeam3D length=2 start_width=.2 end_width=.8 strength=1\n" + camera_light);
+      "entity leaning\n Transform3D x=.5 y=1.2 rotation_z=.5 rotation_w=.8660254\n LightBeam3D length=2 start_width=.2 end_width=.8 strength=1\n"
+      "entity torch\n Transform3D y=-1 rotation_y=.5 rotation_w=.8660254\n LightBeam3D length=2 strength=1 forward=true\n" + camera_light);
     CHECK(runtime.scenes.load("beams.scene", runtime.error));
     CHECK(runtime.scene.has_geometry());
     Frame frame;
@@ -3960,7 +4006,7 @@ namespace {
       const auto picture = frame.capture(runtime.scene, &camera);
       CHECK(channels(picture).red > 0);
       CHECK(replayed(runtime, frame, camera) == picture);
-      for(const char *name : {"down", "leaning"}) {
+      for(const char *name : {"down", "leaning", "torch"}) {
         const auto index = runtime.document_index(runtime.world.find(name));
         const auto &beam = *runtime.world.get<sdk::LightBeam3D>(runtime.world.find(name));
         sdk::Vec3D corner[4];
@@ -3968,7 +4014,7 @@ namespace {
         CHECK(runtime.scene.billboard_corners(index, sdk::SceneBillboardKind3D::Beam, camera, corner));
         CHECK(!runtime.scene.billboard_corners(index, sdk::SceneBillboardKind3D::Decal, camera, corner));
         CHECK(runtime.scene.world_transform(index, world));
-        const auto lamp = sdk::affine3d_point(world, {0, 0, 0}), end = sdk::affine3d_point(world, {0, -beam.length, 0});
+        const auto lamp = sdk::affine3d_point(world, {0, 0, 0}), end = sdk::affine3d_point(world, beam.forward ? sdk::Vec3D{0, 0, -beam.length} : sdk::Vec3D{0, -beam.length, 0});
         const auto middle = [&](int a, int b) { return sdk::Vec3D{(corner[a].x + corner[b].x) / 2, (corner[a].y + corner[b].y) / 2, (corner[a].z + corner[b].z) / 2}; };
         CHECK(near(middle(2, 3).x, lamp.x) && near(middle(2, 3).y, lamp.y) && near(middle(2, 3).z, lamp.z));
         CHECK(near(middle(0, 1).x, end.x) && near(middle(0, 1).y, end.y) && near(middle(0, 1).z, end.z));
@@ -3980,6 +4026,7 @@ namespace {
     // Along the axis there is nothing to see, and nothing fails.
     auto *leaning = runtime.world.get<sdk::LightBeam3D>(runtime.world.find("leaning"));
     leaning->visible = false;
+    runtime.world.get<sdk::LightBeam3D>(runtime.world.find("torch"))->visible = false;
     for(const float height : {6.f, 1.5f, 0.f, -5.f}) {
       const auto camera = looking({-1.5f, height, 0}, {-1.5f, height - 1, 0}, {0, 0, -1});
       const auto picture = frame.capture(runtime.scene, &camera);
@@ -4395,6 +4442,7 @@ int main() {
   zone_pass_narrows_the_view_through_each_door();
   zone_pass_declines_a_sealed_room_and_restores_it();
   point_light_slots_take_more_than_four_and_choose_the_strongest();
+  spot_lights_follow_their_entity_and_the_strongest_ones_shine();
   scenes_without_zones_are_unchanged_by_the_pass();
   lod3d_levels_are_prepared_at_load_and_swap_without_reading_or_allocating();
   animator3d_skinned_mesh_poses_off_the_simulation_clock_without_allocating();

@@ -154,6 +154,15 @@ struct World {
     void set_options() { OK(renderer->set_render_options(painted, options, error)); }
     void set_camera() { OK(renderer->set_camera(camera, error)); }
     void set_around() { OK(renderer->prepare_environment(error)); OK(renderer->set_environment(around, error)); }
+    void set_spot(sdk::Vec3D direction, float intensity) {
+        sdk::SpotLight3DValue light;
+        light.position = {0,1.5f,-6};
+        light.direction = direction;
+        light.intensity = intensity;
+        light.angle = 20;
+        light.range = 15;
+        OK(renderer->set_spot_light(2, light, error));
+    }
     void set_shadows() { OK(renderer->set_directional_shadows(shadows, error)); }
     void remove(sdk::Instance3D instance) {
         OK(renderer->destroy(instance, error));
@@ -315,7 +324,11 @@ const Step steps[] = {
     {"snow", [](World& w) { w.around.weather.kind = sdk::WeatherKind3D::Snow; w.set_around(); }},
     {"water", [](World& w) { w.around.water[0].position = {0,-1.5f,0}; w.around.water_count = 1; w.set_around(); }},
     {"ripples moved", [](World& w) { w.around.water[0].phase = .3f; w.set_around(); }},
+    {"spot light", [](World& w) { w.set_spot({0,-.2f,1}, 1); }},
+    {"spot light turned", [](World& w) { w.set_spot({.1f,-.2f,1}, 1); }},
+    {"spot light dimmed", [](World& w) { w.set_spot({.1f,-.2f,1}, .5f); }},
     {"surroundings off", [](World& w) { w.around = sdk::Environment3DValue{}; w.set_around(); }},
+    {"spot light off", [](World& w) { w.set_spot({.1f,-.2f,1}, 0); }},
     {"everything removed", [](World& w) { w.instances.clear(); w.billboards.clear(); }},
 };
 constexpr size_t step_count = sizeof(steps) / sizeof(steps[0]);

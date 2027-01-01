@@ -68,7 +68,8 @@ namespace editor {
         plan.meshes.push_back({object.key, mesh_reason(scene, i)});
       if(has(scene, i, "Sky3D") && enabled(scene, i, "Sky3D") && number_after(value(scene, i, "Sky3D", "day_seconds", "0"), "") > 0)
         plan.warning = std::string(object.key) + " has a Sky3D whose day_seconds is above 0. Baked light keeps one time of day while the sky changes.";
-      if(has(scene, i, "Light3D") && enabled(scene, i, "Light3D")) plan.lights.push_back({object.key, movement(scene, i)});
+      // Spot lights also shine on baked meshes while the game runs, so baking one would light them twice.
+      if(has(scene, i, "Light3D") && value(scene, i, "Light3D", "kind", "0") != "2" && enabled(scene, i, "Light3D")) plan.lights.push_back({object.key, movement(scene, i)});
     }
     return plan;
   }
