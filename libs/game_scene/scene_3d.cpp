@@ -252,13 +252,22 @@ BLIT3D_VARIANT_BEGIN
     struct Object3D {
       uint32_t document_index = 0;
       Entity entity{};
+      // Polling reads every flag of every object each step: kept together, next to the entity and
+      // pose, they cost one or two cache lines instead of one line each.
+      bool has_transform = false, has_mesh = false, has_camera = false, has_light = false, has_motion = false,
+           has_post_fx = false, has_emitter = false, has_audio_zone = false, has_sprite = false,
+           has_ui = false, has_decal = false, has_uv_scroll = false, has_parent = false,
+           has_rigid_body = false, has_collider = false, has_velocity = false, has_joint = false,
+           has_rope = false, has_zone = false, has_visibility_zone = false, has_portal = false,
+           has_membership = false, has_lod = false, has_animator = false, has_controller = false,
+           has_trigger = false, has_rig_view = false;
+      bool alive = true, render_sampled = false;
       Transform3D transform{};
       Transform3D render_transform{};
       MeshRenderer3D mesh{};
       Camera3D camera{};
       Light3D light{};
       Motion3D motion{};
-      bool has_transform = false, has_mesh = false, has_camera = false, has_light = false, has_motion = false;
       // The texture MeshRenderer3D::texture names, and a count that changes with each tint/texture change.
       Texture3D named_texture{};
       uint32_t material_version = 0;
@@ -272,14 +281,10 @@ BLIT3D_VARIANT_BEGIN
       Decal3D decal{};
       UvScroll3D uv_scroll{};
       PostFx3D post_fx{};
-      bool has_post_fx=false;
       AudioEmitter3D emitter{};
       AudioZone3D audio_zone{};
       uint32_t audio_voice=scene_end;
-      bool has_emitter=false, has_audio_zone=false;
       double uv_u=0, uv_v=0;
-      bool has_sprite=false, has_ui=false, has_decal=false, has_uv_scroll=false;
-      bool render_sampled=false;
       uint32_t sprite_draw=scene_end, ui_draw=scene_end, decal_draw=scene_end;
       // The mesh drawn at each Lod3D level, owned by the scene's CPU resources; index 0 is
       // MeshRenderer3D::mesh and mesh_asset is that same pointer. Levels the component does
@@ -312,12 +317,6 @@ BLIT3D_VARIANT_BEGIN
       ZoneMember3D membership{};
       Lod3D lod{};
       Animator3D animator{};
-      bool has_parent = false, has_rigid_body = false, has_collider = false, has_velocity = false;
-      bool has_joint = false, has_rope = false, has_zone = false;
-      bool has_visibility_zone = false, has_portal = false, has_membership = false, has_lod = false;
-      bool has_animator = false;
-      bool has_controller = false, has_trigger = false;
-      bool has_rig_view = false;
       // Dense TriggerVolume3D slot, so the overlap bitset is indexed by slot rather than searched.
       uint16_t trigger_slot = no_trigger;
       // Vertical speed the controller carries between calls, so a fall spans frames without the game
@@ -365,7 +364,6 @@ BLIT3D_VARIANT_BEGIN
       PhysicsBody3D body_handle{};
       PhysicsConstraint3D joint_handle{};
       PhysicsRope3D rope_handle{};
-      bool alive = true;
     };
     struct Draw3D {
       size_t object = 0;
