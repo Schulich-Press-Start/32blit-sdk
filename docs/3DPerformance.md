@@ -2465,6 +2465,13 @@ level, which draws three, turns at 49.5 instead of 48.2 frames a second with rep
 with Overlap. The plaza (54.0 to 54.2) and the tile-map route (49.6 to 49.1) draw no such overlays and stayed within
 run-to-run variation. Scalar builds keep the previous loop.
 
+### A vignette without rings
+
+The vignette used to round every pixel alike, so on a plain surface each RGB565 step showed as a ring. It now rounds with
+an 8x8 ordered pattern. At 1 GHz, 320x240, one core, two sessions: vignette alone 962-974 to 1,038-1,059 us, with bloom
+1,750-1,780 to 1,831-1,862 us. Pixels the vignette does not darken keep their colour, and NEON and scalar give the same
+picture.
+
 ### Rejected: skipping warps that will be refused
 
 While walking with reprojection, a warp is often drawn and then replaced, because it misses too much of the picture. A cheap test of the best possible coverage found some of those beforehand. In a private first-person level it cut warp and fill time from 8.55 to 8.11 ms a frame while walking and from 4.42 to 4.31 ms while turning, but presentations did not rise (38.9 to 38.6 and 48.4 to 48.0 per second, three runs each), so it was not kept.

@@ -20,6 +20,13 @@ BLIT3D_VARIANT_BEGIN
         factors[i] = uint16_t(d * d * 256 / extent);
       }
     }
+    // Rounding values for the vignette, in 256ths, as an ordered pattern. A smooth fade over RGB565's few shades shows
+    // as rings when every pixel rounds alike. A whole value stays whole, so pixels outside the vignette keep their colour.
+    constexpr uint16_t fade_rounding[8][8] = {
+      {2, 130, 34, 162, 10, 138, 42, 170}, {194, 66, 226, 98, 202, 74, 234, 106},
+      {50, 178, 18, 146, 58, 186, 26, 154}, {242, 114, 210, 82, 250, 122, 218, 90},
+      {14, 142, 46, 174, 6, 134, 38, 166}, {206, 78, 238, 110, 198, 70, 230, 102},
+      {62, 190, 30, 158, 54, 182, 22, 150}, {254, 126, 222, 94, 246, 118, 214, 86}};
     // (a + 2c + b + 2) / 4 over `n` bytes.
     void tent_row(const uint8_t *a, const uint8_t *c, const uint8_t *b, uint8_t *dst, int n) noexcept {
       int i = 0;
@@ -206,6 +213,8 @@ BLIT3D_VARIANT_BEGIN
         }
         auto *pixels = row(y);
         const unsigned vy = vignette_q8 ? vignette_y_[y] : 0;
+        const uint16_t *const rounding = fade_rounding[y & 7];
+        const uint16x8_t rounding8 = vld1q_u16(rounding);
         int x = 0;
         for(; x + 8 <= w; x += 8) {
           if(plain && !vignette_q8) {
@@ -227,9 +236,9 @@ BLIT3D_VARIANT_BEGIN
             const uint16x4_t strength = vdup_n_u16(uint16_t(vignette_q8));
             const uint16x8_t factor = vsubq_u16(whole, vcombine_u16(vrshrn_n_u32(vmull_u16(vget_low_u16(distance), strength), 8),
                                                                      vrshrn_n_u32(vmull_u16(vget_high_u16(distance), strength), 8)));
-            r = vrshrn_n_u16(vmulq_u16(vmovl_u8(r), factor), 8);
-            g = vrshrn_n_u16(vmulq_u16(vmovl_u8(g), factor), 8);
-            b = vrshrn_n_u16(vmulq_u16(vmovl_u8(b), factor), 8);
+            r = vshrn_n_u16(vmlaq_u16(rounding8, vmovl_u8(r), factor), 8);
+            g = vshrn_n_u16(vmlaq_u16(rounding8, vmovl_u8(g), factor), 8);
+            b = vshrn_n_u16(vmlaq_u16(rounding8, vmovl_u8(b), factor), 8);
           }
           r = vmin_u8(r, five); g = vmin_u8(g, six); b = vmin_u8(b, five);
           vst1q_u16(pixels + x, vorrq_u16(vorrq_u16(vmovl_u8(r), vshll_n_u8(vshl_n_u8(g, 2), 3)), vshlq_n_u16(vmovl_u8(b), 11)));
@@ -240,7 +249,8 @@ BLIT3D_VARIANT_BEGIN
           if(vignette_q8) {
             const unsigned distance = std::min(256u, unsigned(vignette_x_[x]) + vy);
             const unsigned factor = 256 - ((distance * vignette_q8 + 128) >> 8);
-            r = (r * factor + 128) >> 8; g = (g * factor + 128) >> 8; b = (b * factor + 128) >> 8;
+            const unsigned half = rounding[x & 7];
+            r = (r * factor + half) >> 8; g = (g * factor + half) >> 8; b = (b * factor + half) >> 8;
           }
           pixels[x] = uint16_t(std::min(r, 31u) | (std::min(g, 63u) << 5) | (std::min(b, 31u) << 11));
         }
@@ -294,14 +304,15 @@ BLIT3D_VARIANT_BEGIN
     for(int y = 0; y < h; ++y) {
       auto *pixels = row(y);
       const unsigned vy = vignette_y_[y];
+      const uint16_t *const rounding = fade_rounding[y & 7];
       if(!bloom) {
         for(int x = 0; x < w; ++x) {
           const unsigned p = pixels[x];
           const unsigned distance = std::min(256u, unsigned(vignette_x_[x]) + vy);
           const unsigned factor = 256 - ((distance * vignette_q8 + 128) >> 8);
-          const unsigned r = (red[p & 31] * factor + 128) >> 8;
-          const unsigned g = (green[(p >> 5) & 63] * factor + 128) >> 8;
-          const unsigned b = (blue[p >> 11] * factor + 128) >> 8;
+          const unsigned r = (red[p & 31] * factor + rounding[x & 7]) >> 8;
+          const unsigned g = (green[(p >> 5) & 63] * factor + rounding[x & 7]) >> 8;
+          const unsigned b = (blue[p >> 11] * factor + rounding[x & 7]) >> 8;
           pixels[x] = uint16_t(std::min(r, 31u) | (std::min(g, 63u) << 5) | (std::min(b, 31u) << 11));
         }
       } else {
@@ -316,9 +327,9 @@ BLIT3D_VARIANT_BEGIN
             const unsigned p = pixels[x];
             const unsigned distance = std::min(256u, unsigned(vignette_x_[x]) + vy);
             const unsigned factor = 256 - ((distance * vignette_q8 + 128) >> 8);
-            const unsigned r = ((red[p & 31] + gr) * factor + 128) >> 8;
-            const unsigned g = ((green[(p >> 5) & 63] + gg) * factor + 128) >> 8;
-            const unsigned b = ((blue[p >> 11] + gb) * factor + 128) >> 8;
+            const unsigned r = ((red[p & 31] + gr) * factor + rounding[x & 7]) >> 8;
+            const unsigned g = ((green[(p >> 5) & 63] + gg) * factor + rounding[x & 7]) >> 8;
+            const unsigned b = ((blue[p >> 11] + gb) * factor + rounding[x & 7]) >> 8;
             pixels[x] = uint16_t(std::min(r, 31u) | (std::min(g, 63u) << 5) | (std::min(b, 31u) << 11));
           }
         }
