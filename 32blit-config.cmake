@@ -17,11 +17,25 @@ if(NOT 32BLIT_FOUND)
 	return()
 endif()
 
+# Download nlohmann/json, stb and Pip3D without a separate CMake project for each, which took seconds on every
+# configure even when nothing was downloaded. find_package keeps the policy out of the calling project.
+if(POLICY CMP0168)
+	cmake_policy(SET CMP0168 NEW)
+endif()
+
 if (NOT DEFINED BLIT_ONCE)
 	set(BLIT_ONCE TRUE)
 
 	set(CMAKE_CXX_STANDARD 17)
 	set(CMAKE_CXX_EXTENSIONS OFF)
+
+	# Visual Studio otherwise compiles the files of a target one at a time. These settings start one compiler per file,
+	# up to CL_MPCount (by default, the number of processors) across all targets, and leave the compiler options alone.
+	list(APPEND CMAKE_VS_GLOBALS UseMultiToolTask=true EnforceProcessCountAcrossBuilds=true)
+	# Let libraries compile at the same time instead of after the libraries they use; only the game's link waits.
+	if(NOT DEFINED CMAKE_OPTIMIZE_DEPENDENCIES)
+		set(CMAKE_OPTIMIZE_DEPENDENCIES ON)
+	endif()
 	# Scene projects read authored files directly. Keep the legacy package's
 	# tool discovery for existing callers, and for any packer used explicitly.
 	macro(_blit_require_tools)

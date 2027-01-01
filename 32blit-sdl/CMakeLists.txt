@@ -268,15 +268,15 @@ function(blit_executable NAME)
   		target_link_libraries(${NAME} -Wl,--whole-archive BlitHalSDL -Wl,--no-whole-archive)
 	endif()
 
-	# copy dlls to build dir for dev
-	foreach(DLL ${DLLS_TO_COPY})
+	# copy dlls to build dir for dev, in one command because this runs after every link
+	if(DLLS_TO_COPY)
 		add_custom_command(TARGET ${NAME} POST_BUILD
-    		COMMAND ${CMAKE_COMMAND} -E copy_if_different
-			"${DLL}"
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different
+			${DLLS_TO_COPY}
 			$<TARGET_FILE_DIR:${NAME}>
 			VERBATIM
 		)
-	endforeach()
+	endif()
 
 	if(EMSCRIPTEN)
 		set_target_properties(${NAME} PROPERTIES
