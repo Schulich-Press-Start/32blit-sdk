@@ -203,6 +203,7 @@ else()
     editor_test(LightBake SOURCES tests/light_bake_test.cpp light_bake.cpp component_setup.cpp process.cpp
         ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
       LIBS BlitWorld nlohmann_json::nlohmann_json Threads::Threads)
+    editor_test(EntityPlacement SOURCES tests/entity_placement_test.cpp LIBS BlitWorld)
     editor_test(TextHistory SOURCES tests/text_history_test.cpp)
     editor_test(TileTools SOURCES tests/tile_tools_test.cpp LIBS BlitWorld)
     editor_test(ProjectFiles SOURCES tests/project_files_test.cpp LIBS BlitWorld)

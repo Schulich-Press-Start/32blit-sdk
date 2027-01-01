@@ -1,5 +1,6 @@
 // Flows that need the whole editor: saving before a start, and adding an entity from a file.
 #include "../editor_app.hpp"
+#include "../component_setup.hpp"
 #include "check.hpp"
 
 #include <cstdio>
@@ -142,6 +143,50 @@ namespace editor {
       test.wait_for_player();
       CHECK(contains(read(test.root / started), "entity bot"));
     }
+
+    // A flat triangle two metres below its own origin.
+    void write_mesh() {
+      write(root / "assets/stone-wall.mesh.json", R"({"version":1,"vertices":[[0,-2,0,0,1,0,0,0],[0,-2,1,0,1,0,0,0],)"
+        R"([1,-2,0,0,1,0,0,0]],"primitives":[{"indices":[0,1,2]}]})");
+    }
+
+    static std::string value(const ScenePreview &view, const char *key, const char *component, const char *field) {
+      const auto *text = component_value(view.scene_, view.scene_.objects()[view.scene_.find_object(key, false)], component, field);
+      return text ? text : "";
+    }
+
+    static void an_added_mesh_stands_on_the_ground_and_one_undo_removes_it() {
+      EditorTestAccess test;
+      test.write_mesh();
+      auto &view = test.open("scenes/room.scene");
+      const auto before = view.scene_.objects().size();
+      view.place_three_d(test.editor->project_, Placement3D::Mesh, "assets/stone-wall.mesh.json");
+      CHECK(view.notice_.empty() && view.scene_.objects().size() == before + 1);
+      CHECK(view.selected_ == before && has(view, "stone_wall"));
+      CHECK(value(view, "stone_wall", "MeshRenderer3D", "mesh") == "assets/stone-wall.mesh.json");
+      CHECK(value(view, "stone_wall", "Transform3D", "y") == "2");
+      view.place_three_d(test.editor->project_, Placement3D::Mesh, "assets/stone-wall.mesh.json");
+      CHECK(has(view, "stone_wall2"));
+      view.history(false, false);
+      CHECK(!has(view, "stone_wall2") && has(view, "stone_wall"));
+      view.history(false, false);
+      CHECK(view.scene_.objects().size() == before && !view.dirty(false));
+    }
+
+    static void an_added_sprite_is_in_the_middle_of_the_2d_view() {
+      EditorTestAccess test;
+      auto &view = test.open("scenes/a.scene");
+      view.view_.place({0, 0}, 1);
+      view.view_.fit(40, 30, 2);
+      view.place_sprite_in_view("assets/door");
+      CHECK(value(view, "door", "Transform2D", "x") == "40" && value(view, "door", "Transform2D", "y") == "30");
+      CHECK(view.selected_ == view.scene_.find_object("door", false));
+      view.place_sprite_in_view("assets/door");
+      CHECK(has(view, "door2"));
+      view.history(false, false);
+      view.history(false, false);
+      CHECK(view.scene_.objects().empty() && !view.dirty(false));
+    }
   };
 }
 
@@ -168,6 +213,8 @@ int main(int argc, char **argv) {
   Test::a_start_saves_every_edit_first();
   Test::a_file_changed_on_disk_stops_the_start();
   Test::an_unfinished_component_stops_the_start();
+  Test::an_added_mesh_stands_on_the_ground_and_one_undo_removes_it();
+  Test::an_added_sprite_is_in_the_middle_of_the_2d_view();
 
   ImGui::DestroyContext();
   SDL_DestroyRenderer(renderer);

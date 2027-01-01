@@ -27,7 +27,7 @@ The list of components and their fields comes from the project's component regis
 | Control | Action |
 | --- | --- |
 | **Scene actions...** | **Reveal viewport** switches the main dock back to this scene. **Expand components** and **Collapse components** open or close every component section in the inspector. When there are pending inspector edits, **Apply all inspector edits** and **Discard all inspector edits** also appear. |
-| **Add entity...** | Creates an entity. Enter a **Key**, choose a **Prefab** or **None**, and click **Create**. |
+| **Add entity...** | Creates an entity. Enter a **Key**, choose a **Prefab** or **None**, and click **Create**. Or pick a file under **Or add a file to the view**: **Add sprite...** in a 2D scene, and also meshes and UI layouts in a 3D scene. The entity appears in the middle of the view with the components it needs, named after the file. |
 | **Sort: Scene order** / **Sort: Name** | Changes only how the list is sorted, not the scene. |
 | **Filter** | Shows only entities whose name, key or folder contains the text. Capital letters do not matter. |
 

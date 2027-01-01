@@ -177,7 +177,7 @@ namespace editor {
     }
     if(active_scene_) {
       ImGui::PushID(active_scene_->path().c_str());
-      active_scene_->draw_viewport(project_, frame_key_, pan_key_);
+      active_scene_->draw_viewport(project_, frame_key_, pan_key_, documents_);
       ImGui::PopID();
     } else ImGui::TextDisabled("Open a scene or tilemap from Project Files, or use + above to create one.");
   }
