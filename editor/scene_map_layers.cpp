@@ -51,9 +51,9 @@ namespace editor {
   void ScenePreview::draw_layers(const Project &project) {
     prepare_map(project);
     const char *map_label=map_->display_path.c_str()+(map_->display_path.find_last_of('/')+1);
-    ImGui::TextUnformatted(map_label);ImGui::SetItemTooltip("Map: %s",map_->display_path.c_str());
+    ImGui::TextUnformatted(map_label);item_tooltip("Map: %s",map_->display_path.c_str());
     ImGui::SameLine();ImGui::TextDisabled("%s",dirty(true)?"Unsaved":"Saved");
-    if(!map_only_) {ImGui::SameLine();if(ImGui::Checkbox("Entities",&show_entities_)) dragging_=sdk::scene_end;ImGui::SetItemTooltip("Show entities on the map.");}
+    if(!map_only_) {ImGui::SameLine();if(ImGui::Checkbox("Entities",&show_entities_)) dragging_=sdk::scene_end;item_tooltip("Show entities on the map.");}
     auto *map=tiles().map();if(!map) {ImGui::TextWrapped("%s",tiles().error().empty()?"No native map for this scene.":tiles().error().c_str());return;}
     if(!tiles().data().diagnostics.empty()) {
       if(ImGui::TreeNodeEx("Native map diagnostics",0,"%zu native asset diagnostics",tiles().data().diagnostics.size())) {
@@ -77,7 +77,7 @@ namespace editor {
       toolbar_next("+ Layer");
       ImGui::BeginDisabled(!map_->writable);
       if(compact_button("+ Layer")) {map_->new_layer.clear();map_->layer_error.clear();ImGui::OpenPopup("New map layer");}
-      ImGui::SetItemTooltip("Add a tile layer.");
+      item_tooltip("Add a tile layer.");
       ImGui::EndDisabled();
       if(ImGui::BeginPopup("New map layer")) {
         if(ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();

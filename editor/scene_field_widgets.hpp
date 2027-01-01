@@ -48,10 +48,16 @@ namespace editor {
   /// @return Field indexes; only the first field_count entries are used.
   std::array<uint8_t, sdk::max_component_fields> field_order(const sdk::ComponentInfo &type);
 
-  /// @brief Tooltip of a field's name: what it does, then its name and type.
+  /// @brief Where a field's current value comes from.
+  enum class FieldOrigin { Unstated, Local, Prefab, Default, Unknown };
+
+  /// @brief Tooltip of a field's name: what it does, its name and type, then where its value comes from.
   /// @param type Component.
   /// @param field Field of the component.
-  void field_tooltip(const sdk::ComponentInfo &type, const sdk::FieldInfo &field);
+  /// @param origin Source of the value; Unstated leaves the last line out.
+  /// @param prefab Key of the prefab, for FieldOrigin::Prefab.
+  void field_tooltip(const sdk::ComponentInfo &type, const sdk::FieldInfo &field,
+                     FieldOrigin origin = FieldOrigin::Unstated, const char *prefab = "");
 
   /// @brief A field that names a project file, chosen from the files of the right type.
   struct AssetField {
@@ -148,7 +154,7 @@ namespace editor {
     Options options,int capacity=0,float trailing_width=0.0f) {
     std::optional<std::string_view> selection;
     ImGui::SetNextItemWidth(std::max(0.0f,ImGui::GetContentRegionAvail().x-trailing_width));
-    if(ImGui::BeginCombo("##reference value", nullptr, ImGuiComboFlags_CustomPreview)) {
+    if(begin_value_combo("##reference value", *value ? value : blank)) {
       if(ImGui::Selectable(blank, !*value)) selection = "";
       if(!*value) ImGui::SetItemDefaultFocus();
       bool too_long = false;
@@ -157,17 +163,13 @@ namespace editor {
         ImGui::PushID(name.data(), name.data() + name.size());
         const bool selected = name == value;
         if(literal_selectable("##option", name.c_str(), selected)) selection = name;
-        ImGui::SetItemTooltip("%s", name.c_str());
+        item_tooltip("%s", name.c_str());
         if(selected) ImGui::SetItemDefaultFocus();
         ImGui::PopID();
       };
       options(option);
       if(too_long) ImGui::TextDisabled("Entries over %d UTF-8 bytes are omitted.", capacity - 1);
       ImGui::EndCombo();
-    }
-    if(ImGui::BeginComboPreview()) {
-      ImGui::TextUnformatted(*value ? value : blank);
-      ImGui::EndComboPreview();
     }
     return selection;
   }

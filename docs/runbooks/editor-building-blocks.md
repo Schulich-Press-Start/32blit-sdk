@@ -19,7 +19,7 @@ If nothing fits, extend the shared helper: add an option, then update all its ca
 | A named colour in a list or menu | `color_chip_selectable`, `rgb_color` | `toolbar.hpp` | none |
 | A filter/search box that grows with its text | `filter_input(id, text)`; reserve the Sort button width beside it | `toolbar.hpp`, `layout_math.hpp` (`filter_box_width`) | `Editor.LayoutMath` |
 | To test list text against a filter box | `matches_filter(text, filter)` (ignores case) | `toolbar.hpp` | none |
-| A tooltip longer than a few words | `item_tooltip(format, ...)` (wraps; `ImGui::SetItemTooltip` does not) | `toolbar.hpp` | none |
+| A tooltip of the item just drawn | `item_tooltip(format, ...)` (wraps, and stays clear of the item and its neighbours; `ImGui::SetItemTooltip` does neither) | `toolbar.hpp`, `layout_math.hpp` (`tooltip_position`) | `Editor.LayoutMath` |
 | What a component or field means | `component_help`, `field_help`, `field_tooltip`. Describe every new built-in component and field in `component_help.cpp`; the test fails until you do | `component_help.hpp`, `scene_field_widgets.hpp` | `Editor.ComponentHelp` |
 | A picker for a component field that names a file | Add a row to `asset_field()`; the inspector and the prefab dialog then use `pick_asset` | `scene_field_widgets.hpp` | none |
 | To say what an unfinished component still needs | Add a row to `companions` or `required` in `component_setup.cpp`; `component_need` reads them | `component_setup.hpp` | `Editor.ComponentSetup` |
@@ -32,10 +32,12 @@ If nothing fits, extend the shared helper: add an option, then update all its ca
 | I need… | Use | File | Test |
 |---|---|---|---|
 | Two panes with a draggable divider (list above/beside properties) | `split_pane(state, SplitOptions{...}, draw_first, draw_second)`; keep one `SplitState` member per split; `choose_split_axis` picks rows or columns | `split_pane.hpp`, `layout_math.hpp` (`split_first_extent`) | `Editor.LayoutMath` |
-| A toolbar row of small buttons | `compact_button`, `toolbar_next` (wraps when full), `toolbar_right` (right-aligned group), `mode_button` (toggle), `remove_button` (centred cross), `compact_square_size` | `toolbar.hpp` | none |
+| A row of small buttons in a panel or toolbar (dialogs and forms keep `ImGui::Button`) | `compact_button`, `toolbar_next` (wraps when full), `toolbar_right` (right-aligned group), `mode_button` (toggle), `remove_button` (centred cross), `compact_square_size` | `toolbar.hpp` | none |
+| A file path or long name in a box or row | `begin_value_combo(label, value)` for a list, `fit_text(text, width, buffer)` elsewhere: cut in the middle, full text on hover | `toolbar.hpp`, `layout_math.hpp` (`shorten_middle`) | `Editor.LayoutMath` |
+| The label of an inspector field | `field_label(label, trailing_width)` right before the value: beside it in a wide pane, above it in a narrow one | `toolbar.hpp`, `layout_math.hpp` (`label_column_width`) | `Editor.LayoutMath` |
 | A label that fits a narrow panel | `labelled_item_width`, `wrapped_hint` | `toolbar.hpp` | none |
 | A list row with user text (`#`, `%` shown literally) | `literal_selectable`, `selectable_row_background`, `editor_list_row_height` | `toolbar.hpp` | none |
-| Collapsible rows and sections | `disclosure_tree_row`, `disclosure_separator_row` | `toolbar.hpp` | none |
+| Collapsible rows and sections | `disclosure_tree_row`, `disclosure_separator_row`; `section_header` with `section_remove_button` for an inspector section | `toolbar.hpp` | none |
 | A "reset to default" button beside a field | `reset_icon_button` (drawn arrow, not a glyph); reserve its width so boxes don't change size | `toolbar.hpp` | none |
 | Centred text in an input | `centered_input_padding` | `toolbar.hpp` | none |
 | Status messages over a viewport without taking layout space | `viewport_notices(min, max, {...})` | `toolbar.hpp` | none |

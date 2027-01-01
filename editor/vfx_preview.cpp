@@ -624,7 +624,7 @@ namespace editor {
       if(!disclosure_separator_row("##audio_timeline","Audio timeline",
          ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding|ImGuiTreeNodeFlags_NoTreePushOnOpen)) return false;
       ImGui::SetNextItemWidth(labelled_item_width("Audio descriptor"));
-      if(ImGui::BeginCombo("Audio descriptor", effect.audio.empty() ? "None" : effect.audio.c_str())) {
+      if(begin_value_combo("Audio descriptor", effect.audio.empty() ? "None" : effect.audio.c_str())) {
         ImGui::BeginDisabled(!effect.cues.empty());
         if(ImGui::Selectable("None", effect.audio.empty()) && !effect.audio.empty()) {
           effect.audio.clear();
@@ -810,7 +810,7 @@ namespace editor {
     for(const auto &layer : s.effect.layers) min_duration = std::max(min_duration, layer.start_ms + 1);
     for(const auto &event : s.effect.cues) min_duration = std::max(min_duration, event.at_ms);
     changed |= bounded_input("Duration (ms)", s.effect.duration_ms, min_duration, vfx_duration_limit);
-    ImGui::SetItemTooltip("Must contain every layer start and cue offset (minimum %u ms).", min_duration);
+    item_tooltip("Must contain every layer start and cue offset (minimum %u ms).", min_duration);
     changed |= s.draw_layers(sprites, new_sprite_layer);
     changed |= s.draw_cues(audio);
     // Visual edits are committed as one Undo step per gesture, not per frame. `pending_active` remembers which widget

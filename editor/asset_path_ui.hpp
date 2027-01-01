@@ -210,9 +210,9 @@ struct NewFileDialog {
     ImGui::BeginDisabled(busy);
     const bool ready = extra();
     const bool enter = input_asset_path("Name and path", path, ImGui::IsWindowAppearing(), ImGuiInputTextFlags_EnterReturnsTrue);
-    if(target == Target::NewFile) ImGui::SetItemTooltip("Project-relative folder and name. %s is added automatically.", suffix.c_str());
-    else if(target == Target::ExistingFile) ImGui::SetItemTooltip("Project-relative folder and name of the file.");
-    else ImGui::SetItemTooltip("The folder to create it in.");
+    if(target == Target::NewFile) item_tooltip("Project-relative folder and name. %s is added automatically.", suffix.c_str());
+    else if(target == Target::ExistingFile) item_tooltip("Project-relative folder and name of the file.");
+    else item_tooltip("The folder to create it in.");
     const bool enabled = ready && !busy && !path.empty();
     ImGui::BeginDisabled(!enabled);
     const bool confirm = ImGui::Button(action);

@@ -60,6 +60,42 @@ namespace {
     CHECK(editor::fitted_atlas_zoom(2000, 16, 16, 24, 8) == 8);
     CHECK(editor::fitted_atlas_zoom(100, 1024, 256, 24, 8) == 1);
   }
+
+  void labels_share_a_row_only_where_both_parts_fit() {
+    // Labels of different lengths put their values in one column.
+    CHECK(near(editor::label_column_width(400, 30, 16), 168) && near(editor::label_column_width(400, 160, 16), 168));
+    // Wide panes keep the value near its label.
+    CHECK(near(editor::label_column_width(1000, 30, 16), 192));
+    // A narrow pane, or a label longer than the column, stacks them. The same pane at 150% is narrow.
+    CHECK(near(editor::label_column_width(300, 30, 16), 0) && near(editor::label_column_width(400, 200, 16), 0));
+    CHECK(near(editor::label_column_width(400, 30, 24), 0));
+  }
+
+  void tooltips_stay_clear_of_the_item_and_its_neighbours() {
+    const editor::ScreenRect screen{0, 0, 1000, 700};
+    // Right-hand pane: beside it, level with the item.
+    auto at = editor::tooltip_position({710, 300, 980, 320}, {700, 100, 1000, 600}, {200, 60}, screen, 8);
+    CHECK(near(at.x, 492) && near(at.y, 300));
+    // A narrow pane at the left edge: on its right.
+    at = editor::tooltip_position({10, 690, 180, 700}, {0, 0, 200, 700}, {200, 60}, screen, 8);
+    CHECK(near(at.x, 208) && near(at.y, 640));
+    // A wide pane: under the item, and above it at the bottom of the screen.
+    at = editor::tooltip_position({900, 10, 960, 30}, {0, 0, 1000, 700}, {200, 60}, screen, 8);
+    CHECK(near(at.x, 800) && near(at.y, 38));
+    at = editor::tooltip_position({20, 660, 80, 680}, {0, 500, 1000, 700}, {200, 60}, screen, 8);
+    CHECK(near(at.x, 20) && near(at.y, 592));
+  }
+
+  void long_text_keeps_its_start_and_its_file_name() {
+    const auto within = [](size_t limit) { return [limit](std::string_view text) { return text.size() <= limit; }; };
+    CHECK(editor::shorten_middle("assets/characters/gardener.sprite.json", within(21)) == "assets....sprite.json");
+    CHECK(editor::shorten_middle("assets/gardener.png", within(2)) == "...");
+    // "e" with an accent is two bytes: a cut never leaves half of it.
+    for(size_t limit = 3; limit < 12; ++limit) {
+      const auto text = editor::shorten_middle("\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9", within(limit));
+      CHECK(text.size() <= limit && text.size() % 2 == 1);
+    }
+  }
 }
 
 int main() {
@@ -68,6 +104,9 @@ int main() {
   drags_clamp_to_the_range_and_round_integers_only();
   spans_sit_in_the_middle_of_odd_and_even_ranges();
   atlas_zoom_fits_the_width_but_keeps_cells_readable();
+  labels_share_a_row_only_where_both_parts_fit();
+  tooltips_stay_clear_of_the_item_and_its_neighbours();
+  long_text_keeps_its_start_and_its_file_name();
   std::puts("Layout math tests passed");
   return EXIT_SUCCESS;
 }

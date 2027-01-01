@@ -146,7 +146,7 @@ namespace editor {
       selectable_row_background(selected==i,row_height);
       const auto &label=layer.name.empty()?map()->layer_order[i]:layer.name;
       if(literal_selectable("##layer",label.c_str(),selected==i,ImGui::GetStyle().FramePadding.x*2.0f,row_height,false)) selected=i;
-      ImGui::SetItemTooltip("%s%s · %s",map()->layer_order[i].c_str(),layer.locked?" · Locked":"",layer.kind==blit::MapLayerKind::Tile?"Tile layer":layer.kind==blit::MapLayerKind::Image?"Image layer":layer.kind==blit::MapLayerKind::Object?"Object layer":"Group");
+      item_tooltip("%s%s · %s",map()->layer_order[i].c_str(),layer.locked?" · Locked":"",layer.kind==blit::MapLayerKind::Tile?"Tile layer":layer.kind==blit::MapLayerKind::Image?"Image layer":layer.kind==blit::MapLayerKind::Object?"Object layer":"Group");
       if(indent>0.0f) ImGui::Unindent(indent);ImGui::PopID();
     }
   }
@@ -256,7 +256,7 @@ namespace editor {
         const auto size=art->second.source.size();const float scale=std::min(cell/size.w,cell/size.h);
         const ImVec2 min{position.x+(cell-size.w*scale)*.5f,position.y+(cell-size.h*scale)*.5f};
         draw_tile(*ImGui::GetWindowDrawList(),ref,min,{min.x+size.w*scale,min.y+size.h*scale});
-        ImGui::SetItemTooltip("Native tile %u · %d × %d\n%s",ref,size.w,size.h,asset_->pages[art->second.page].image.c_str());
+        item_tooltip("Native tile %u · %d × %d\n%s",ref,size.w,size.h,asset_->pages[art->second.page].image.c_str());
       } else {
         char label[48];std::snprintf(label,sizeof(label),"%u\nNo pixels",ref);ImGui::GetWindowDrawList()->AddText(position,ImGui::GetColorU32(ImGuiCol_TextDisabled),label);
         item_tooltip("Native tile %u · metadata only · no pixels. This is a legitimate nonvisual cell, not a missing-image placeholder.",ref);

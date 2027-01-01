@@ -69,9 +69,11 @@ namespace editor {
     return order;
   }
 
-  void field_tooltip(const sdk::ComponentInfo &type, const sdk::FieldInfo &field) {
+  void field_tooltip(const sdk::ComponentInfo &type, const sdk::FieldInfo &field, FieldOrigin origin, const char *prefab) {
+    static constexpr const char *origins[] = {"", "\nSet here", "\nFrom the prefab ", "\nDefault value", "\nDefault value not known"};
     const char *help = field_help(type.name, field.name);
-    item_tooltip("%s%s%s · %s", help ? help : "", help ? "\n" : "", field.name, sdk::field_type_name(field.type));
+    item_tooltip("%s%s%s · %s%s%s", help ? help : "", help ? "\n" : "", field.name, sdk::field_type_name(field.type),
+                 origins[static_cast<size_t>(origin)], origin == FieldOrigin::Prefab ? prefab : "");
   }
 
   const AssetField *asset_field(const sdk::ComponentInfo &type, const sdk::FieldInfo &field) {
@@ -169,7 +171,7 @@ namespace editor {
         ImGui::PushID(static_cast<int>(i));
         bool detected = mask & (uint32_t{1} << i);
         if(ImGui::Checkbox(label, &detected)) chosen = detected ? mask | (uint32_t{1} << i) : mask & ~(uint32_t{1} << i);
-        ImGui::SetItemTooltip("Detect category %u.", i);
+        item_tooltip("Detect category %u.", i);
         ImGui::PopID();
       }
     };
@@ -180,10 +182,10 @@ namespace editor {
       ImGui::TreePop();
     }
     if(compact_button("All")) chosen = UINT32_MAX;
-    ImGui::SetItemTooltip("Detect every category.");
+    item_tooltip("Detect every category.");
     ImGui::SameLine();
     if(compact_button("None")) chosen = 0;
-    ImGui::SetItemTooltip("Detect no category.");
+    item_tooltip("Detect no category.");
     return chosen;
   }
 
@@ -235,7 +237,7 @@ namespace editor {
         ImGui::PushID(static_cast<int>(p));
         if(literal_selectable("##entity",reference.c_str(),selected) && !selected) selection=reference;
         if(selected) ImGui::SetItemDefaultFocus();
-        ImGui::SetItemTooltip("%s · %s",*candidate.name?candidate.name:candidate.key,scene.sources()[candidate.source].path);
+        item_tooltip("%s · %s",*candidate.name?candidate.name:candidate.key,scene.sources()[candidate.source].path);
         ImGui::PopID();
       }
       if(!offered && require_component!=UINT16_MAX)

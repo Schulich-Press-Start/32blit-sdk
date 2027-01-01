@@ -90,7 +90,7 @@ void Documents::draw_material(Tab &tab) {
     ImGui::TextUnformatted("Diffuse RGB");
     auto texture = draft.texture;
     ImGui::SetNextItemWidth(labelled_item_width("Texture"));
-    if(ImGui::BeginCombo("Texture", texture.empty() ? "Untextured" : texture.c_str())) {
+    if(begin_value_combo("Texture", texture.empty() ? "Untextured" : texture.c_str())) {
         if(ImGui::IsWindowAppearing()) refresh_files();
         if(ImGui::Selectable("Untextured", texture.empty())) { texture.clear(); changed = true; }
         for(const auto &path : image_paths_)
@@ -154,7 +154,7 @@ void Documents::draw_import_model() {
             } catch(const std::exception &exception) { new_mesh_.error = exception.what(); }
         }
 #endif
-        if(ImGui::BeginCombo("Project model", model_source_.empty() ? "Choose a source" : model_source_.c_str())) {
+        if(begin_value_combo("Project model", model_source_.empty() ? "Choose a source" : model_source_.c_str())) {
             for(const auto &path : model_paths_)
                 if(ImGui::Selectable(path.c_str(), path == model_source_)) { model_source_ = path; source_changed = true; }
             ImGui::EndCombo();
@@ -175,7 +175,7 @@ void Documents::draw_import_model() {
             std::snprintf(text, sizeof(text), "%.7g", double(next));
             model_scale_ = std::strtod(text, nullptr);
         }
-        ImGui::SetItemTooltip("Multiplies every position. Use 0.01 for a model made in centimetres.");
+        item_tooltip("Multiplies every position. Use 0.01 for a model made in centimetres.");
         model_axis_combo("Source up axis", model_up_);
         item_tooltip("The source axis that points up. Blender OBJ/FBX exports without axis conversion use +Z.");
         model_axis_combo("Source forward axis", model_forward_);

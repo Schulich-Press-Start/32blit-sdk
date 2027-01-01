@@ -21,7 +21,7 @@ namespace editor {
     toolbar_next("Zoom 8x");
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
     if(slider_field("##atlas zoom", current, 1, max_atlas_zoom, "Zoom %dx")) stored = current;
-    ImGui::SetItemTooltip("Atlas zoom. Ctrl+wheel over the atlas also zooms.");
+    item_tooltip("Atlas zoom. Ctrl+wheel over the atlas also zooms.");
   }
 
   /// @brief Ctrl+wheel zoom over the atlas item drawn just before this call; a plain wheel keeps scrolling.

@@ -345,7 +345,7 @@ namespace editor {
         const auto filename = path.c_str() + (path.find_last_of('/') + 1);
         // The tileset of the map in the viewport stays open while the map paints with it.
         if(begin_tab(filename, path == map_tab_ ? nullptr : &keep, flags)) {
-          ImGui::SetItemTooltip("%s", path.c_str());
+          item_tooltip("%s", path.c_str());
           active_tab_ = path;
           if(tab.timing_pending()) {
             ImGui::TextWrapped("Unapplied frame duration input. Apply it in its animation / frame before Save.");
@@ -415,7 +415,7 @@ namespace editor {
       const bool erase = ImGui::Button("Eraser");
       if(map.brush == 0) ImGui::PopStyleColor();
       if(erase) map.select_stamp(TileStamp::single(0));
-      ImGui::SetItemTooltip("Erase tiles on the map (E while painting).");
+      item_tooltip("Erase tiles on the map (E while painting).");
     } else ImGui::TextUnformatted("Editing tileset only (not the active map's tileset).");
     const int cell = tab.descriptor.tile_size, columns = cell > 0 ? tab.preview.width / cell : 0;
     const int count = tile_count(tab.preview, cell);
@@ -620,10 +620,10 @@ namespace editor {
     ImGui::Text("Tile %d properties", tab.selected_tile);
     toolbar_next(tab.descriptor.image.c_str());
     ImGui::TextDisabled("Image: %s",tab.descriptor.image.c_str());
-    ImGui::SetItemTooltip("Project-relative source image");
+    item_tooltip("Project-relative source image");
     toolbar_next("Settings");
     if(compact_button("Settings")) ImGui::OpenPopup("Tileset Settings");
-    ImGui::SetItemTooltip("Tileset Settings");
+    item_tooltip("Tileset Settings");
     if(ImGui::BeginPopup("Tileset Settings")) {
       ImGui::TextUnformatted("Tile size (px)");ImGui::SameLine();
       if(numeric_edit<int>("##Tile size",sdk::FieldType::Int32,tab.tile_size_draft,tab.tile_size_draft,ImGui::GetFontSize()*6,1.0f,1)) {
@@ -835,7 +835,7 @@ namespace editor {
       ImGui::PopID();
       ImGui::SameLine();
       ImGui::TextDisabled("%s", color.color.c_str());
-      ImGui::SetItemTooltip("Shown only in the editor: tag fills, outlines and Coverage swatches.");
+      item_tooltip("Shown only in the editor: tag fills, outlines and Coverage swatches.");
       int representative = color.cell;
       ImGui::TextUnformatted("Representative tile");
       if(numeric_edit<int>("##terrain representative",sdk::FieldType::Int32,representative,representative,-1.0f,1.0f,0,tile_count(tab.preview, tab.descriptor.tile_size))) {
@@ -845,7 +845,7 @@ namespace editor {
       }
       item_tooltip("One-based atlas tile ID; 0 means no representative image. This does not assign transition tags.");
       if(ImGui::Button("Use Selected Tile")) { edit(); color.cell = static_cast<blit::TileRef>(tab.selected_tile); changed(); }
-      ImGui::SetItemTooltip("Make tile %d this terrain's representative image.", tab.selected_tile);
+      item_tooltip("Make tile %d this terrain's representative image.", tab.selected_tile);
       toolbar_next("Remove Color");
       if(ImGui::Button("Remove Color")) {
         const auto removed = static_cast<uint8_t>(tab.terrain_color);
@@ -903,7 +903,7 @@ namespace editor {
             if(sdk::terrain_slot_active(set.kind, unsigned(slot)))
               draw_terrain_zone(draw, set.kind, slot, a, b, terrain_color(set, signature[slot], 255));
           draw.AddRect(a, b, ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_Text : ImGuiCol_Border));
-          ImGui::SetItemTooltip("%s", describe_terrain_tags(set, signature).c_str());
+          item_tooltip("%s", describe_terrain_tags(set, signature).c_str());
           ImGui::PopID();
         }
         if(coverage.missing.size() < coverage.required - coverage.covered)
@@ -981,7 +981,7 @@ namespace editor {
         signature[slot] = ImGui::IsItemClicked(ImGuiMouseButton_Right) ? 0 : static_cast<uint8_t>(tab.terrain_color);
         assign(signature);
       }
-      ImGui::SetItemTooltip("%s: %s\nClick assigns Tag color; right click clears.", labels[slot], color_name(signature[slot]));
+      item_tooltip("%s: %s\nClick assigns Tag color; right click clears.", labels[slot], color_name(signature[slot]));
       unsigned rgb = 0x555555;
       if(signature[slot]) std::sscanf(set.colors[signature[slot] - 1].color.c_str(), "#%x", &rgb);
       draw->AddCircleFilled(point, radius, IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, 255));
@@ -1107,7 +1107,7 @@ namespace editor {
 
   void TilesetAssets::draw_import() {
     import_dialog_.draw(root_, [&] {
-      if(ImGui::BeginCombo("Project PNG", import_source_.empty() ? "Choose an image" : import_source_.c_str())) {
+      if(begin_value_combo("Project PNG", import_source_.empty() ? "Choose an image" : import_source_.c_str())) {
         if(project_pngs_.empty()) ImGui::TextDisabled("No PNGs in this project.");
         for(const auto &path : project_pngs_)
           if(ImGui::Selectable(path.c_str(), path == import_source_)) choose_png(path);

@@ -57,18 +57,63 @@ inline void wrapped_hint(const char *format, ...) {
   va_end(args);
   ImGui::PopStyleColor();
 }
-/// @brief Tooltip of the previous item, like ImGui::SetItemTooltip(), wrapped so a sentence never runs off the window.
+/// @brief Tooltip of the previous item, like ImGui::SetItemTooltip(), but wrapped and placed by tooltip_position(), so it
+/// never covers the item or the rows beside it.
 /// @param format printf-style format.
 inline void item_tooltip(const char *format, ...) IM_FMTARGS(1);
 inline void item_tooltip(const char *format, ...) {
-  if(!ImGui::BeginItemTooltip()) return;
-  ImGui::PushTextWrapPos(std::min(ImGui::GetFontSize() * 32.0f, ImGui::GetMainViewport()->WorkSize.x * 0.8f));
+  if(!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) return;
+  const char *begin, *end;
   va_list args;
   va_start(args, format);
-  ImGui::TextV(format, args);
+  ImFormatStringToTempBufferV(&begin, &end, format, args);
   va_end(args);
+  const std::string text(begin, end);
+  // Measured before the window opens, so the tooltip is in its final place on its first frame.
+  const auto *view = ImGui::GetMainViewport();
+  const auto &style = ImGui::GetStyle();
+  const float wrap = std::min(ImGui::GetFontSize() * 32.0f, view->WorkSize.x * 0.8f);
+  const ImVec2 measured = ImGui::CalcTextSize(text.data(), text.data() + text.size(), false, wrap);
+  const ImVec2 item_min = ImGui::GetItemRectMin(), item_max = ImGui::GetItemRectMax();
+  const ImVec2 pane = ImGui::GetWindowPos(), pane_size = ImGui::GetWindowSize();
+  const auto at = tooltip_position({item_min.x, item_min.y, item_max.x, item_max.y},
+    {pane.x, pane.y, pane.x + pane_size.x, pane.y + pane_size.y},
+    {measured.x + style.WindowPadding.x * 2.0f, measured.y + style.WindowPadding.y * 2.0f},
+    {view->WorkPos.x, view->WorkPos.y, view->WorkPos.x + view->WorkSize.x, view->WorkPos.y + view->WorkSize.y},
+    style.ItemSpacing.y);
+  // The tooltip's own text must not use up a width already set for the next widget, as field_label() does.
+  const ImGuiNextItemData next_item = GImGui->NextItemData;
+  ImGui::SetNextWindowPos({at.x, at.y});
+  if(!ImGui::BeginTooltip()) return;
+  ImGui::PushTextWrapPos(style.WindowPadding.x + wrap);
+  ImGui::TextUnformatted(text.data(), text.data() + text.size());
   ImGui::PopTextWrapPos();
   ImGui::EndTooltip();
+  GImGui->NextItemData = next_item;
+}
+/// @brief Text that fits a width: the text itself, or a copy shortened in the middle.
+/// @param text Text to show.
+/// @param width Available width in pixels.
+/// @param buffer Holds the shortened copy; must outlive the result.
+/// @return `text` when it fits, otherwise `buffer`'s text. Show the full text in a tooltip when they differ.
+inline const char *fit_text(const char *text, float width, std::string &buffer) {
+  const auto fits = [width](std::string_view shown) { return ImGui::CalcTextSize(shown.data(), shown.data() + shown.size()).x <= width; };
+  if(fits(text)) return text;
+  buffer = shorten_middle(text, fits);
+  return buffer.c_str();
+}
+/// @brief ImGui::BeginCombo() for a file path or another long value: cut in the middle, in full on hover.
+/// @param label ImGui label of the box.
+/// @param value Current value, drawn in the box.
+/// @param flags ImGui combo flags.
+/// @return True while the list is open; then call ImGui::EndCombo().
+inline bool begin_value_combo(const char *label, const char *value, ImGuiComboFlags flags = 0) {
+  std::string buffer;
+  const float width = ImGui::CalcItemWidth() - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2.0f;
+  const char *shown = fit_text(value, width, buffer);
+  const bool open = ImGui::BeginCombo(label, shown, flags);
+  if(!open && shown != value) item_tooltip("%s", value);
+  return open;
 }
 /// @brief Width for the next labelled widget so its right-hand label stays inside narrow panels.
 ///
@@ -80,6 +125,27 @@ inline float labelled_item_width(const char *label, float trailing = 0.0f) {
   const float available = ImGui::GetContentRegionAvail().x;
   const float reserve = ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().ItemInnerSpacing.x + trailing;
   return std::max(ImGui::GetFontSize() * 4, std::min(available * .65f, available - reserve));
+}
+/// @brief Label of an inspector field: to the left of its value in a wide pane, above it in a narrow one.
+///
+/// Leaves the cursor where the value goes and sets the next widget's width to the rest of the row. The label stays the
+/// last item, so an item_tooltip() right after this call describes it.
+/// @param label Text of the label.
+/// @param trailing_width Width to leave free after the value, such as for a reset button.
+/// @param changed True when the value is set here rather than inherited or a default; the label is then drawn brighter.
+inline void field_label(const char *label, float trailing_width = 0.0f, bool changed = false) {
+  const float column = label_column_width(ImGui::GetContentRegionAvail().x,
+    ImGui::CalcTextSize(label).x + ImGui::GetStyle().ItemSpacing.x, ImGui::GetFontSize());
+  const float start = ImGui::GetCursorPosX();
+  if(column > 0.0f) ImGui::AlignTextToFramePadding();
+  ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(changed ? ImGuiCol_Text : ImGuiCol_TextDisabled));
+  ImGui::TextUnformatted(label);
+  ImGui::PopStyleColor();
+  if(column > 0.0f) {
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(start + column);
+  }
+  ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - trailing_width));
 }
 /// @brief Places a group of compact buttons against the right edge of the current toolbar row.
 ///
@@ -151,14 +217,11 @@ inline bool compact_button(const char *label, float width = 0.0f) {
 }
 /// @brief Side of a square compact button: the height compact_button() gives a one-line label.
 inline float compact_square_size() { return ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y; }
-/// @brief Square compact button that removes an item, showing a cross at the centre of its frame.
+/// @brief Draws a cross at the centre of the previous item.
 ///
 /// A text "x" sits on the text baseline and reads low inside a button; the cross is drawn in the exact middle of
 /// the frame instead, with the same equal margin on every side.
-/// @param id ImGui ID of the button; nothing is shown as text.
-/// @return True on the frame the button is clicked.
-inline bool remove_button(const char *id) {
-  const bool clicked = compact_button(id, compact_square_size());
+inline void draw_item_cross() {
   const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
   const float length = std::floor(ImGui::GetFontSize() * 0.5f);
   const PixelSpan x = centered_pixel_span(min.x, max.x, length), y = centered_pixel_span(min.y, max.y, length);
@@ -168,6 +231,13 @@ inline bool remove_button(const char *id) {
   const float x0 = x.first - 0.5f, x1 = x.last - 0.5f, y0 = y.first - 0.5f, y1 = y.last - 0.5f;
   draw->AddLine({x0, y0}, {x1, y1}, color);
   draw->AddLine({x0, y1}, {x1, y0}, color);
+}
+/// @brief Square compact button that removes an item, showing a cross.
+/// @param id ImGui ID of the button; nothing is shown as text.
+/// @return True on the frame the button is clicked.
+inline bool remove_button(const char *id) {
+  const bool clicked = compact_button(id, compact_square_size());
+  draw_item_cross();
   return clicked;
 }
 /// @brief Compact toggle button for one mode; the current choice is drawn in the pressed colour.
@@ -378,7 +448,7 @@ inline float editor_list_row_height() {return ImGui::GetFrameHeight()*1.25f;}
 /// @return True on the frame the button is clicked.
 inline bool trailing_add_tab_button(const char *tooltip) {
   const bool clicked=ImGui::TabItemButton("+",ImGuiTabItemFlags_Trailing);
-  ImGui::SetItemTooltip("%s",tooltip);
+  item_tooltip("%s",tooltip);
   return clicked;
 }
 /// @brief Paints the hover or selection background of a row that the caller draws itself.
@@ -404,6 +474,37 @@ inline void selectable_row_background(bool selected,float height) {
 /// @return True while the node is open; then call ImGui::TreePop() unless NoTreePushOnOpen is set.
 inline bool disclosure_tree_row(const char *id,std::string_view label,ImGuiTreeNodeFlags flags) {
   return ImGui::TreeNodeEx(id,flags,"%.*s",static_cast<int>(label.size()),label.data());
+}
+/// @brief Header of one collapsible inspector section, on a band in the chrome colour so sections stand apart.
+/// @param id ImGui ID of the section.
+/// @param label Text shown, drawn literally.
+/// @return True while the section is open; then call ImGui::TreePop() after its contents.
+inline bool section_header(const char *id,std::string_view label) {
+  ImGui::PushStyleColor(ImGuiCol_Header,ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,0.0f);
+  const bool open=disclosure_tree_row(id,label,ImGuiTreeNodeFlags_Framed|ImGuiTreeNodeFlags_AllowOverlap);
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor();
+  return open;
+}
+/// @brief Cross at the right end of a section_header() that removes the section. Call while the header is the last item.
+/// @param id ImGui ID of the button.
+/// @param tooltip Names what is removed.
+/// @return True on the frame the button is clicked.
+inline bool section_remove_button(const char *id,const char *tooltip) {
+  const float size=ImGui::GetFrameHeight();
+  const ImVec2 corner(ImGui::GetItemRectMax().x-size,ImGui::GetItemRectMin().y);
+  ImGui::SameLine();
+  ImGui::SetCursorScreenPos(corner);
+  // No frame until hovered, like reset_icon_button(), but a real button so the keyboard reaches it.
+  ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(0,0,0,0));
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,0.0f);
+  const bool clicked=ImGui::Button(id,{size,size});
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor();
+  draw_item_cross();
+  item_tooltip("%s",tooltip);
+  return clicked;
 }
 /// @brief Tree node drawn as a section separator: a line with the label set into it.
 /// @param id ImGui ID of the node.

@@ -454,9 +454,13 @@ namespace editor {
       uint64_t files_seen = 0;
     };
     const DoorDestination &door_destination(const std::filesystem::path &root, std::string_view path, bool refresh = false);
+    // The scene a door leads to, or null when its path is blank or not usable.
+    const DoorDestination *chosen_door_destination(const std::filesystem::path &root, const char *scene, int scene_capacity);
     std::optional<std::string_view> draw_door_field(const std::filesystem::path &root, Documents &documents,
                                                    bool scene_field, const char *value, const char *scene,
-                                                   int scene_capacity, bool editable);
+                                                   int scene_capacity, float trailing_width = 0.0f);
+    void describe_door_field(const std::filesystem::path &root, bool scene_field, const char *value, const char *scene,
+                             int scene_capacity);
     std::map<std::string, DoorDestination, std::less<>> door_destinations_;
     // Placed ParticleEmitter2D/Vfx2D effects play in the 2D viewport like the runtime draws them. An effect file is
     // loaded once with its own sprite pixels, and reloaded when it or a file it read changes (checked once a second).

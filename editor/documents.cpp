@@ -458,7 +458,7 @@ namespace editor {
       ImGui::BeginDisabled(tab.vfx && tab.vfx->pending());
       if(compact_button(tab.show_source ? visual : "Show Text")) tab.show_source = !tab.show_source;
       ImGui::EndDisabled();
-      if(tab.vfx && tab.vfx->pending()) ImGui::SetItemTooltip("Correct or discard the invalid visual draft before switching editors.");
+      if(tab.vfx && tab.vfx->pending()) item_tooltip("Correct or discard the invalid visual draft before switching editors.");
     }
     if(!tab.save_error.empty()) ImGui::TextWrapped("%s", tab.save_error.c_str());
     ImGui::Separator();
@@ -546,9 +546,9 @@ namespace editor {
     const bool existing = audio.selected < audio.cues.size();
     // Changes to an existing cue apply on Enter or when the box loses focus, and on choosing a WAV file.
     bool commit = ImGui::InputText("Cue ID", &audio.id, ImGuiInputTextFlags_EnterReturnsTrue) || ImGui::IsItemDeactivatedAfterEdit();
-    ImGui::SetItemTooltip("The name the game's code plays this sound by.");
+    item_tooltip("The name the game's code plays this sound by.");
     ImGui::BeginDisabled(wav_paths_.empty());
-    if(ImGui::BeginCombo("WAV", audio.wav.empty() ? "Select a project WAV" : audio.wav.c_str(), ImGuiComboFlags_HeightLarge)) {
+    if(begin_value_combo("WAV", audio.wav.empty() ? "Select a project WAV" : audio.wav.c_str(), ImGuiComboFlags_HeightLarge)) {
       for(std::size_t i = 0; i < wav_paths_.size(); ++i) {
         const auto &path = wav_paths_[i];
         ImGui::PushID(static_cast<int>(i));
@@ -798,10 +798,10 @@ namespace editor {
     // The buttons start from the zoom on screen, which is the fit scale measured by the last drawn frame.
     const float shown=tab.image_fit?tab.image_fit_scale:tab.image_zoom;
     if(compact_button("Fit")) tab.image_fit=true;
-    ImGui::SetItemTooltip("Fit the whole image in the panel.");
+    item_tooltip("Fit the whole image in the panel.");
     toolbar_next("1:1");
     if(compact_button("1:1")) {tab.image_fit=false;tab.image_zoom=1.0f;}
-    ImGui::SetItemTooltip("Show one image pixel per screen pixel.");
+    item_tooltip("Show one image pixel per screen pixel.");
     toolbar_next("-");
     if(compact_button("-")) {tab.image_zoom=std::max(.125f,shown/1.25f);tab.image_fit=false;}
     toolbar_next("+");
@@ -810,7 +810,7 @@ namespace editor {
     float zoom=std::clamp(shown,.125f,16.0f);
     ImGui::SetNextItemWidth(ImGui::GetFontSize()*8);
     if(slider_field("##image zoom",zoom,.125f,16.0f,"%.2fx")) {tab.image_zoom=zoom;tab.image_fit=false;}
-    ImGui::SetItemTooltip("Image zoom. Fit and 1:1 also set it.");
+    item_tooltip("Image zoom. Fit and 1:1 also set it.");
     if(ImGui::BeginChild("Image preview",ImVec2(0,0),false,ImGuiWindowFlags_HorizontalScrollbar)) {
       const ImVec2 available=ImGui::GetContentRegionAvail();
       tab.image_fit_scale=std::min({1.0f,std::max(1.0f,available.x)/tab.image.width,std::max(1.0f,available.y)/tab.image.height});
@@ -935,7 +935,7 @@ namespace editor {
     }
     const auto inputs = [&] {
       ImGui::PushItemWidth(ImGui::GetFontSize() * 24);
-      if(ImGui::BeginCombo("PNG sheet", draft.source.empty() ? "Choose a project PNG" : draft.source.c_str())) {
+      if(begin_value_combo("PNG sheet", draft.source.empty() ? "Choose a project PNG" : draft.source.c_str())) {
         if(draft.pngs.empty()) ImGui::TextDisabled("No PNGs in this project.");
         for(const auto &source : draft.pngs) {
           ImGui::PushID(source.c_str());
@@ -952,10 +952,10 @@ namespace editor {
       changed |= numeric_pair<int>("##Font frame width","##Font frame height",sdk::FieldType::Int32,draft.sheet.frame,1.0f,1);
       ImGui::TextUnformatted("Sheet gap X / Y");
       changed |= numeric_pair<int>("##Font gap X","##Font gap Y",sdk::FieldType::Int32,draft.sheet.gap,1.0f,0);
-      ImGui::SetItemTooltip("Pixels between frames. No outer margin.");
+      item_tooltip("Pixels between frames. No outer margin.");
       ImGui::TextUnformatted("Glyph spacing");ImGui::SameLine();
       changed |= numeric_edit<int>("##Font glyph spacing",sdk::FieldType::Int32,draft.sheet.glyph_spacing,draft.sheet.glyph_spacing,-1.0f,1.0f,0);
-      ImGui::SetItemTooltip("Extra pixels after each glyph, added to the frame width.");
+      item_tooltip("Extra pixels after each glyph, added to the frame width.");
       ImGui::TextUnformatted("Line spacing");ImGui::SameLine();
       changed |= numeric_edit<int>("##Font line spacing",sdk::FieldType::Int32,draft.sheet.line_spacing,draft.sheet.line_spacing,-1.0f,1.0f,0);
       if(changed) new_font_.error.clear();
@@ -1047,7 +1047,7 @@ namespace editor {
 
   void Documents::draw_files(const std::function<bool(const std::filesystem::path &)> &is_asset_open) {
     if(root_.empty()) { ImGui::TextDisabled("Open the editor with --project to browse files."); return; }
-    if(ImGui::Button("Refresh files")) refresh_files();
+    if(compact_button("Refresh files")) refresh_files();
     if(!copied_path_.empty()) ImGui::TextWrapped("Copied: %s", copied_path_.c_str());
     if(files_.empty()) ImGui::TextDisabled("No project files found.");
     if(!browser_error_.empty()) ImGui::TextWrapped("%s", browser_error_.c_str());
@@ -1102,7 +1102,7 @@ namespace editor {
       constexpr std::string_view sprite_suffix = ".sprite.json";
       const std::string_view path(file.path);
       if(project_file_has_suffix(path, sprite_suffix)) {
-        ImGui::SetItemTooltip("Drag into a scene to place this sprite.");
+        item_tooltip("Drag into a scene to place this sprite.");
         if(ImGui::BeginDragDropSource()) {
           ImGui::SetDragDropPayload("BLIT_SPRITE_STEM", path.data(), path.size() - sprite_suffix.size(), ImGuiCond_Once);
           ImGui::Text("Place %s", name);
@@ -1111,7 +1111,7 @@ namespace editor {
       }
 #ifndef __EMSCRIPTEN__
       if(project_file_has_suffix(path, ".mesh.json")) {
-        ImGui::SetItemTooltip("Drop to add at the 3D view target (not under the pointer).");
+        item_tooltip("Drop to add at the 3D view target (not under the pointer).");
         if(ImGui::BeginDragDropSource()) {
           ImGui::SetDragDropPayload("BLIT_MESH_PATH", path.data(), path.size(), ImGuiCond_Once);
           ImGui::Text("Place %s", name);

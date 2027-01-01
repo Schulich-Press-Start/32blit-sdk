@@ -91,7 +91,7 @@ namespace editor {
           ImGui::PushID(i);
           const bool active = pngs[i] == selected;
           if(ImGui::Selectable(pngs[i].c_str(), active) && !active) { selected = pngs[i]; changed = true; }
-          ImGui::SetItemTooltip("%s", pngs[i].c_str());
+          item_tooltip("%s", pngs[i].c_str());
           ImGui::PopID();
         }
         ImGui::EndListBox();
@@ -356,7 +356,7 @@ namespace editor {
         const auto label = fs::u8path(path).filename().u8string() + "###" + path;
         if(begin_tab(label.c_str(), &keep, flags)) {
           active_tab_ = path;
-          ImGui::SetItemTooltip("%s", path.c_str());
+          item_tooltip("%s", path.c_str());
           if(tab.loaded) {
             if(!tab.vfx_path.empty()) draw_vfx_binding(path, tab, bind_vfx);
             draw_tab(tab, list_pngs);
@@ -401,12 +401,12 @@ namespace editor {
     ImGui::BeginDisabled(!tab.descriptor.clips.count(tab.clip));
     const bool use_clip = ImGui::Button("Save & bind clip");
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Save the sprite and add the selected clip to the effect.");
+    item_tooltip("Save the sprite and add the selected clip to the effect.");
     ImGui::SameLine();
     ImGui::BeginDisabled(!tab.preview.texture);
     const bool use_cell = ImGui::Button("Save & bind cell");
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Save the sprite and add the picked atlas cell to the effect.");
+    item_tooltip("Save the sprite and add the picked atlas cell to the effect.");
     ImGui::SameLine();
     if(compact_button("Cancel binding")) {
       tab.vfx_path.clear();
@@ -429,7 +429,7 @@ namespace editor {
     }
     ImGui::SameLine();
     ImGui::TextDisabled("%u x %u px frames", tab.descriptor.frame_width, tab.descriptor.frame_height);
-    ImGui::SetItemTooltip("%s", tab.descriptor.image.c_str());
+    item_tooltip("%s", tab.descriptor.image.c_str());
     // The same bounded, centred popup as Add Component: the image list scrolls and Apply grid stays visible.
     ImVec2 max_size(0, 0);
     if(ImGui::IsPopupOpen("Sprite sheet settings")) max_size = center_creation_popup(30.0f, ImGuiCond_Always);
@@ -660,7 +660,7 @@ namespace editor {
       changed(tab);
     }
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Apply the selected duration to every frame in this clip.");
+    item_tooltip("Apply the selected duration to every frame in this clip.");
     ImGui::BeginDisabled(!count || tab.cell == frame.cell);
     if(ImGui::Button("Use picked cell")) { record_edit(tab); frame.cell = tab.cell; changed(tab); }
     ImGui::EndDisabled();

@@ -64,7 +64,7 @@ Steps 11 to 16 (terrain) are optional for this game; the pond and the path are d
 
 1. Click **Add entity...**, type `camera` and click **Create**.
 2. Choose **Add Component > Camera2D**.
-3. Under **follow**, open the dropdown and choose `@player`. The field now reads **Local**, and the camera keeps the player in view. **None** turns following off; **Select target** under the dropdown selects the followed entity.
+3. Under **follow**, open the dropdown and choose `@player`. The field's name turns bright and a reset button appears after it, and the camera keeps the player in view. **None** turns following off; **Select target** under the dropdown selects the followed entity.
 
 ![The camera's Camera2D component with follow set to @player](../../images/editor/tut-topdown/camera-follow.png)
 

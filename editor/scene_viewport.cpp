@@ -78,7 +78,7 @@ namespace editor {
     ImGui::BeginDisabled(dirty(map_only_));
     if(compact_button("Reload")) reload_view();
     ImGui::EndDisabled();
-    if(dirty(map_only_)) ImGui::SetItemTooltip("Save or use File > Revert before reloading.");
+    if(dirty(map_only_)) item_tooltip("Save or use File > Revert before reloading.");
     if(!ready(project)) return;
     if(three_d()) {
 #ifndef __EMSCRIPTEN__
@@ -94,7 +94,7 @@ namespace editor {
     toolbar_next("Frame");
     const bool frame = !map_only_ && (compact_button("Frame") || std::exchange(frame_requested_, false));
     if(!map_only_) {
-      ImGui::SetItemTooltip("Frame Selection (%s)", ImGui::GetKeyName(frame_key));
+      item_tooltip("Frame Selection (%s)", ImGui::GetKeyName(frame_key));
       toolbar_next("Fit Screen");
     }
     const bool fit = compact_button(map_only_ ? "Fit Map" : "Fit Screen");
@@ -163,9 +163,9 @@ namespace editor {
       } else {
         if(!map_->solid_brush && !paint_problem()) {
           const auto &layer = tiles().map()->layer_order[map_->layer];
-          if(map_->terrain_brush) ImGui::SetItemTooltip("Terrain %s -> %s", map_->terrain_brush->name.c_str(), layer.c_str());
-          else if(map_->brush == 0) ImGui::SetItemTooltip("Eraser -> %s", layer.c_str());
-          else ImGui::SetItemTooltip("Tile %llu -> %s",static_cast<unsigned long long>(map_->brush),layer.c_str());
+          if(map_->terrain_brush) item_tooltip("Terrain %s -> %s", map_->terrain_brush->name.c_str(), layer.c_str());
+          else if(map_->brush == 0) item_tooltip("Eraser -> %s", layer.c_str());
+          else item_tooltip("Tile %llu -> %s",static_cast<unsigned long long>(map_->brush),layer.c_str());
         }
         using Override = sdk::SolidOverride;
         const std::pair<const char *, std::optional<Override>> brushes[] = {

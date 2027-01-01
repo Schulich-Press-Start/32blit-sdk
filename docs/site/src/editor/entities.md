@@ -57,21 +57,21 @@ Below the header:
 
 ![The Add Component list](../images/editor/add-component-list.png)
 
-Each component section has **Remove component** and one row per field. A component that comes from a prefab can only be removed on the prefab. Removing a local copy of a prefab component brings back the prefab's values.
+An open component section has one row per field, and a cross at the right end of its header that removes the component. Removing is one undo step. A component that comes from a prefab can only be removed on the prefab. Removing a local copy of a prefab component brings back the prefab's values.
 
 A component that is not finished says what it still needs, such as **Choose the skeleton file.** When that is another component, a button adds it. You can set the values in any order.
 
 ### Field rows
 
-Each field row shows the field name and where its current value comes from. Hover the name to read what the field does, with its unit and range.
+A field's name is beside its value, or above it when the panel is narrow. Hover the name to read what the field does, with its unit and range. The last line says where the value comes from:
 
-| Label | Meaning |
-| --- | --- |
-| **Local** | This entity overrides the value. |
-| **Prefab: crate** | The value comes from the prefab `crate`. |
-| **Component default** | Nobody sets the field, so the C++ default applies. |
+| Name | Last line of the tooltip | Meaning |
+| --- | --- | --- |
+| Bright | **Set here** | This entity sets the value. |
+| Dim | **From the prefab crate** | The value comes from the prefab `crate`. |
+| Dim | **Default value** | Nobody sets the field, so the C++ default applies. |
 
-A local value has a reset button (the circular arrow) at the end of the row. Hover it to see the value you will get back, for example "Remove this local override. Destination: 0". Clicking it removes only that field's override. An empty text value is a real override and is different from no override.
+A value set here has a reset button (the circular arrow) at the end of the row. Hover it to see the value you will get back, for example "Remove this local override. Destination: 0". Clicking it removes only that field's override. An empty text value is a real override and is different from no override.
 
 ![Transform2D with x set locally and its reset button](../images/editor/inspector-local-override.png)
 
