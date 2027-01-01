@@ -19,7 +19,7 @@ If nothing fits, extend the shared helper: add an option, then update all its ca
 | A named colour in a list or menu | `color_chip_selectable`, `rgb_color` | `toolbar.hpp` | none |
 | A filter/search box that grows with its text | `filter_input(id, text)`; reserve the Sort button width beside it | `toolbar.hpp`, `layout_math.hpp` (`filter_box_width`) | `Editor.LayoutMath` |
 | To test list text against a filter box | `matches_filter(text, filter)` (ignores case) | `toolbar.hpp` | none |
-| A tooltip longer than a few words | `item_tooltip(format, ...)` (wraps; `ImGui::SetItemTooltip` does not) | `toolbar.hpp` | none |
+| A tooltip of the item just drawn | `item_tooltip(format, ...)` (wraps, and stays clear of the item and its neighbours; `ImGui::SetItemTooltip` does neither) | `toolbar.hpp`, `layout_math.hpp` (`tooltip_position`) | `Editor.LayoutMath` |
 | What a component or field means | `component_help`, `field_help`, `field_tooltip`. Describe every new built-in component and field in `component_help.cpp`; the test fails until you do | `component_help.hpp`, `scene_field_widgets.hpp` | `Editor.ComponentHelp` |
 | A picker for a component field that names a file | Add a row to `asset_field()`; the inspector and the prefab dialog then use `pick_asset` | `scene_field_widgets.hpp` | none |
 | To say what an unfinished component still needs | Add a row to `companions` or `required` in `component_setup.cpp`; `component_need` reads them | `component_setup.hpp` | `Editor.ComponentSetup` |

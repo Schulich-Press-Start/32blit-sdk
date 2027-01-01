@@ -157,7 +157,7 @@ namespace editor {
         ImGui::PushID(name.data(), name.data() + name.size());
         const bool selected = name == value;
         if(literal_selectable("##option", name.c_str(), selected)) selection = name;
-        ImGui::SetItemTooltip("%s", name.c_str());
+        item_tooltip("%s", name.c_str());
         if(selected) ImGui::SetItemDefaultFocus();
         ImGui::PopID();
       };

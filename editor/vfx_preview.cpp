@@ -810,7 +810,7 @@ namespace editor {
     for(const auto &layer : s.effect.layers) min_duration = std::max(min_duration, layer.start_ms + 1);
     for(const auto &event : s.effect.cues) min_duration = std::max(min_duration, event.at_ms);
     changed |= bounded_input("Duration (ms)", s.effect.duration_ms, min_duration, vfx_duration_limit);
-    ImGui::SetItemTooltip("Must contain every layer start and cue offset (minimum %u ms).", min_duration);
+    item_tooltip("Must contain every layer start and cue offset (minimum %u ms).", min_duration);
     changed |= s.draw_layers(sprites, new_sprite_layer);
     changed |= s.draw_cues(audio);
     // Visual edits are committed as one Undo step per gesture, not per frame. `pending_active` remembers which widget

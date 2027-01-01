@@ -369,7 +369,7 @@ namespace editor {
           changed = true;
         }
       }
-      ImGui::SetItemTooltip("Lower layers draw in front. Ties follow widget order.");
+      item_tooltip("Lower layers draw in front. Ties follow widget order.");
       if(widget.kind != ui::Kind::Panel) {
         ImGui::TextUnformatted("Text");
         changed |= ImGui::InputTextMultiline("##widget text", &widget.text, {-FLT_MIN, ImGui::GetTextLineHeightWithSpacing() * 3});

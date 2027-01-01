@@ -469,7 +469,7 @@ namespace editor {
                   reset=reset_icon_button("##reset_default");
                   char reset_buffer[sdk::max_value_text];
                   const auto *destination=values[axis_index]?values[axis_index]:field_default(registry_,*type,axis,reset_buffer);
-                  ImGui::SetItemTooltip("Remove this local override. Destination: %s",destination?(*destination?destination:"\"\""):"Default unavailable");
+                  item_tooltip("Remove this local override. Destination: %s",destination?(*destination?destination:"\"\""):"Default unavailable");
                 }
                 if(reset) {
                   draft.error.clear();
@@ -588,7 +588,7 @@ namespace editor {
             const bool enter=ImGui::InputText("##field value",&inline_field.value,ImGuiInputTextFlags_EnterReturnsTrue|ImGuiInputTextFlags_AutoSelectAll);
             if(ImGui::IsItemEdited()) inline_field.error.clear();
             const bool finished=enter||ImGui::IsItemDeactivatedAfterEdit();
-            ImGui::SetItemTooltip("Edit directly; commits on Enter or when focus leaves the field.");
+            item_tooltip("Edit directly; commits on Enter or when focus leaves the field.");
             const auto capacity=sdk::text_field_size(field.type);
             if(capacity && inline_field.value.size()>=static_cast<size_t>(capacity))
               ImGui::TextDisabled("Maximum %d UTF-8 bytes.",capacity-1);
@@ -631,7 +631,7 @@ namespace editor {
           }
           char reset_buffer[sdk::max_value_text];
           const auto *destination=values[i]?values[i]:field_default(registry_,*type,field,reset_buffer);
-          ImGui::SetItemTooltip("Remove this local override. Destination: %s",destination?(*destination?destination:"\"\""):"Default unavailable");
+          item_tooltip("Remove this local override. Destination: %s",destination?(*destination?destination:"\"\""):"Default unavailable");
         }
         if(entity_field) {
           const auto target=resolve_entity_reference(scene_,text);

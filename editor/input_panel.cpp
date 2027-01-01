@@ -276,7 +276,7 @@ namespace editor {
       ImGui::SameLine();
       ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), cell_x + action_width - menu_width));
       if(line_button("...")) ImGui::OpenPopup("action menu");
-      ImGui::SetItemTooltip("Rename or delete %s.", row.name.c_str());
+      item_tooltip("Rename or delete %s.", row.name.c_str());
       if(ImGui::BeginPopup("action menu")) {
         if(ImGui::MenuItem("Rename...")) name_dialog_ = NameDialog{row.name, row.name, {}};
         if(ImGui::MenuItem(row.declared ? "Remove from file" : "Delete action", nullptr, false, in_file)) removed_action = row.name;
@@ -315,7 +315,7 @@ namespace editor {
           if(unknown_name) ImGui::PushStyleColor(ImGuiCol_Text, error_color);
           const bool open = ImGui::BeginCombo("##control", line.physical.c_str(), ImGuiComboFlags_HeightLarge);
           if(unknown_name) ImGui::PopStyleColor();
-          if(unknown_name) ImGui::SetItemTooltip("Unknown name; choose one from the list.");
+          if(unknown_name) item_tooltip("Unknown name; choose one from the list.");
           if(open) {
             if(ImGui::IsWindowAppearing()) {
               filter_.clear();
@@ -332,15 +332,15 @@ namespace editor {
           }
           ImGui::SameLine();
           if(line_button("Press")) start_capture({row.name, device, line_index});
-          ImGui::SetItemTooltip("%s to use instead of %s.", keyboard ? "Press a key" : "Press a controller button", line.physical.c_str());
+          item_tooltip("%s to use instead of %s.", keyboard ? "Press a key" : "Press a controller button", line.physical.c_str());
           ImGui::SameLine();
           to_line_middle();
           if(remove_button("##remove")) removed = line_index;
-          ImGui::SetItemTooltip("Remove %s from %s.", line.physical.c_str(), row.name.c_str());
+          item_tooltip("Remove %s from %s.", line.physical.c_str(), row.name.c_str());
           ImGui::PopID();
         }
         if(line_button(keyboard ? "+ Key" : "+ Button")) start_capture({row.name, device, BindingIssue::no_line});
-        ImGui::SetItemTooltip("%s to add to %s.", keyboard ? "Press a key" : "Press a controller button", row.name.c_str());
+        item_tooltip("%s to add to %s.", keyboard ? "Press a key" : "Press a controller button", row.name.c_str());
         ImGui::PopID();
       }
       ImGui::PopID();

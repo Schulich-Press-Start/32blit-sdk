@@ -60,6 +60,21 @@ namespace {
     CHECK(editor::fitted_atlas_zoom(2000, 16, 16, 24, 8) == 8);
     CHECK(editor::fitted_atlas_zoom(100, 1024, 256, 24, 8) == 1);
   }
+
+  void tooltips_stay_clear_of_the_item_and_its_neighbours() {
+    const editor::ScreenRect screen{0, 0, 1000, 700};
+    // Right-hand pane: beside it, level with the item.
+    auto at = editor::tooltip_position({710, 300, 980, 320}, {700, 100, 1000, 600}, {200, 60}, screen, 8);
+    CHECK(near(at.x, 492) && near(at.y, 300));
+    // A narrow pane at the left edge: on its right.
+    at = editor::tooltip_position({10, 690, 180, 700}, {0, 0, 200, 700}, {200, 60}, screen, 8);
+    CHECK(near(at.x, 208) && near(at.y, 640));
+    // A wide pane: under the item, and above it at the bottom of the screen.
+    at = editor::tooltip_position({900, 10, 960, 30}, {0, 0, 1000, 700}, {200, 60}, screen, 8);
+    CHECK(near(at.x, 800) && near(at.y, 38));
+    at = editor::tooltip_position({20, 660, 80, 680}, {0, 500, 1000, 700}, {200, 60}, screen, 8);
+    CHECK(near(at.x, 20) && near(at.y, 592));
+  }
 }
 
 int main() {
@@ -68,6 +83,7 @@ int main() {
   drags_clamp_to_the_range_and_round_integers_only();
   spans_sit_in_the_middle_of_odd_and_even_ranges();
   atlas_zoom_fits_the_width_but_keeps_cells_readable();
+  tooltips_stay_clear_of_the_item_and_its_neighbours();
   std::puts("Layout math tests passed");
   return EXIT_SUCCESS;
 }

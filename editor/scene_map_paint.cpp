@@ -247,7 +247,7 @@ namespace editor {
         map_->drag_start.reset();
       }
       if(active) ImGui::PopStyleColor();
-      ImGui::SetItemTooltip("%s\nRight-click the map to pick a tile; right-drag to pick a stamp.", choice.tip);
+      item_tooltip("%s\nRight-click the map to pick a tile; right-drag to pick a stamp.", choice.tip);
     }
     if(map_->solid_brush || map_->terrain_brush || map_->brush < 0) return;
     const auto &stamp = map_->stamp;
@@ -263,8 +263,8 @@ namespace editor {
         if(const auto tile = stamp.at(x, y)) tiles().draw_tile(draw, tile, a, b);
         else draw.AddLine(a, b, IM_COL32(230, 90, 80, 255));
       }
-    if(stamp.is_single()) ImGui::SetItemTooltip(stamp.at(0,0)?"Brush: native tile %u":"Brush: eraser",stamp.at(0,0));
-    else ImGui::SetItemTooltip("Brush: %d x %d stamp", stamp.width, stamp.height);
+    if(stamp.is_single()) item_tooltip(stamp.at(0,0)?"Brush: native tile %u":"Brush: eraser",stamp.at(0,0));
+    else item_tooltip("Brush: %d x %d stamp", stamp.width, stamp.height);
   }
 
   void ScenePreview::draw_brush_preview(ImDrawList &draw,ImVec2 top,ImVec2 bottom,double x,double y) {

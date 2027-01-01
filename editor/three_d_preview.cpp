@@ -289,7 +289,7 @@ namespace editor {
           ImGui::BeginDisabled(!fits);
           if(ImGui::Selectable(choice.c_str(),choice==value)) {std::copy(choice.begin(),choice.end(),value);value[choice.size()]=0;changed=true;}
           ImGui::EndDisabled();
-          if(!fits) ImGui::SetItemTooltip("Path exceeds the component's UTF-8 path capacity.");
+          if(!fits) item_tooltip("Path exceeds the component's UTF-8 path capacity.");
         }
         ImGui::EndCombo();
       }
@@ -304,10 +304,10 @@ namespace editor {
         :object.prefab?"Place this prefab in the scene, then drop the placed entity.":running.blocker(name);
       ImGui::BeginDisabled(!blocker.empty());
       if(ImGui::Button("Drop")) running.drop(name,tuning);
-      if(blocker.empty()) ImGui::SetItemTooltip("Let this character fall in the running game, with the values shown here.\nNothing is saved.");
+      if(blocker.empty()) item_tooltip("Let this character fall in the running game, with the values shown here.\nNothing is saved.");
       ImGui::SameLine();
       if(ImGui::Button("Stand up")) running.stand_up(name);
-      if(blocker.empty()) ImGui::SetItemTooltip("Give this character back to its clip in the running game.");
+      if(blocker.empty()) item_tooltip("Give this character back to its clip in the running game.");
       ImGui::EndDisabled();
       const auto status=running.status(name);
       const std::string_view message=blocker.empty()?status.empty()?std::string_view("Drop tries these values in the running game, saved or not."):status:blocker;
@@ -720,7 +720,7 @@ namespace editor {
     const auto requested=impl_->requested;
     const auto automatic="Auto ("+sdk::render_profile3d_key(impl_->automatic_size())+")";
     if(ImGui::MenuItem(automatic.c_str(),nullptr,!requested.selected())) set_viewport_size({});
-    ImGui::SetItemTooltip("Render 3D viewports at the project's 3D Resolution setting.");
+    item_tooltip("Render 3D viewports at the project's 3D Resolution setting.");
     for(const auto size:sdk::render_profiles3d) {
       const auto key=sdk::render_profile3d_key(size);
       if(ImGui::MenuItem(key.c_str(),nullptr,requested.width==size.width && requested.height==size.height)) set_viewport_size(size);
@@ -780,7 +780,7 @@ namespace editor {
       } catch(const std::exception &error) {view.error=error.what();}
     }
     if(ImGui::Button("Frame Mesh")) {view.navigation.frame(view.bounds);view.image_dirty=true;}
-    ImGui::SetItemTooltip("Right-drag or Alt-left: orbit. Middle/Shift-drag: pan. Wheel: dolly.");
+    item_tooltip("Right-drag or Alt-left: orbit. Middle/Shift-drag: pan. Wheel: dolly.");
     ImGui::SameLine();
     if(!view.error.empty()) ImGui::TextWrapped("%s",view.error.c_str());
     if(ImGui::TreeNode("Dependencies")) {for(const auto &file:view.dependencies) ImGui::TextWrapped("%s",file.lexically_relative(project.root()).generic_u8string().c_str());ImGui::TreePop();}
@@ -1267,7 +1267,7 @@ namespace editor {
               } else draft.error=notice_;
               ImGui::PopID();break;
             }
-            ImGui::SetItemTooltip("Use %s",from_base?"prefab value":"component default");
+            item_tooltip("Use %s",from_base?"prefab value":"component default");
           }
           ImGui::TextDisabled("%s%s",here?"Local":from_base?"Prefab: ":"Component default",!here&&from_base?object.base:"");
           ImGui::PopID();
@@ -1317,7 +1317,7 @@ namespace editor {
     for(int mode=0;mode<3;++mode) {
       if(mode) toolbar_next(gizmo_names[mode]);
       if(mode_button(gizmo_names[mode],view.gizmo_mode==mode)) view.gizmo_mode=mode;
-      ImGui::SetItemTooltip("%s (%s)",gizmo_names[mode],gizmo_keys[mode]);
+      item_tooltip("%s (%s)",gizmo_names[mode],gizmo_keys[mode]);
     }
     if(ImGui::BeginPopup("3D view options")) {
       ImGui::Checkbox("Grid",&view.grid.enabled);ImGui::Checkbox("Transform gizmo",&view.gizmo_enabled);

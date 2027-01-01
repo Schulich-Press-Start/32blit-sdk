@@ -57,16 +57,34 @@ inline void wrapped_hint(const char *format, ...) {
   va_end(args);
   ImGui::PopStyleColor();
 }
-/// @brief Tooltip of the previous item, like ImGui::SetItemTooltip(), wrapped so a sentence never runs off the window.
+/// @brief Tooltip of the previous item, like ImGui::SetItemTooltip(), but wrapped and placed by tooltip_position(), so it
+/// never covers the item or the rows beside it.
 /// @param format printf-style format.
 inline void item_tooltip(const char *format, ...) IM_FMTARGS(1);
 inline void item_tooltip(const char *format, ...) {
-  if(!ImGui::BeginItemTooltip()) return;
-  ImGui::PushTextWrapPos(std::min(ImGui::GetFontSize() * 32.0f, ImGui::GetMainViewport()->WorkSize.x * 0.8f));
+  if(!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) return;
+  const char *begin, *end;
   va_list args;
   va_start(args, format);
-  ImGui::TextV(format, args);
+  ImFormatStringToTempBufferV(&begin, &end, format, args);
   va_end(args);
+  const std::string text(begin, end);
+  // Measured before the window opens, so the tooltip is in its final place on its first frame.
+  const auto *view = ImGui::GetMainViewport();
+  const auto &style = ImGui::GetStyle();
+  const float wrap = std::min(ImGui::GetFontSize() * 32.0f, view->WorkSize.x * 0.8f);
+  const ImVec2 measured = ImGui::CalcTextSize(text.data(), text.data() + text.size(), false, wrap);
+  const ImVec2 item_min = ImGui::GetItemRectMin(), item_max = ImGui::GetItemRectMax();
+  const ImVec2 pane = ImGui::GetWindowPos(), pane_size = ImGui::GetWindowSize();
+  const auto at = tooltip_position({item_min.x, item_min.y, item_max.x, item_max.y},
+    {pane.x, pane.y, pane.x + pane_size.x, pane.y + pane_size.y},
+    {measured.x + style.WindowPadding.x * 2.0f, measured.y + style.WindowPadding.y * 2.0f},
+    {view->WorkPos.x, view->WorkPos.y, view->WorkPos.x + view->WorkSize.x, view->WorkPos.y + view->WorkSize.y},
+    style.ItemSpacing.y);
+  ImGui::SetNextWindowPos({at.x, at.y});
+  if(!ImGui::BeginTooltip()) return;
+  ImGui::PushTextWrapPos(style.WindowPadding.x + wrap);
+  ImGui::TextUnformatted(text.data(), text.data() + text.size());
   ImGui::PopTextWrapPos();
   ImGui::EndTooltip();
 }
@@ -378,7 +396,7 @@ inline float editor_list_row_height() {return ImGui::GetFrameHeight()*1.25f;}
 /// @return True on the frame the button is clicked.
 inline bool trailing_add_tab_button(const char *tooltip) {
   const bool clicked=ImGui::TabItemButton("+",ImGuiTabItemFlags_Trailing);
-  ImGui::SetItemTooltip("%s",tooltip);
+  item_tooltip("%s",tooltip);
   return clicked;
 }
 /// @brief Paints the hover or selection background of a row that the caller draws itself.

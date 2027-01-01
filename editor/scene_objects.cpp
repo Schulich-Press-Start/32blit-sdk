@@ -219,7 +219,7 @@ namespace editor {
     // The Collision Categories dialog saves names without reloading scenes.
     if(collision_categories_ != project.collision_categories()) collision_categories_ = project.collision_categories();
     const char *filename=path_.c_str()+(path_.find_last_of('/')+1);
-    ImGui::TextUnformatted(filename);ImGui::SetItemTooltip("Scene: %s",path_.c_str());
+    ImGui::TextUnformatted(filename);item_tooltip("Scene: %s",path_.c_str());
     const char *status=dirty(false)?"Authoring · Unsaved":"Authoring · Saved";
     toolbar_next(status);ImGui::TextDisabled("%s",status);
     if(compact_button("Scene actions...")) ImGui::OpenPopup("Scene inspector actions");
@@ -312,7 +312,7 @@ namespace editor {
       hierarchy.visited.resize(object_count);std::fill(hierarchy.visited.begin(),hierarchy.visited.end(),0);
     }
     filter_input("##filter",filter);
-    ImGui::SetItemTooltip("%s",prefabs?"Filter prefab name or key":"Filter name, key, or folder");
+    item_tooltip("%s",prefabs?"Filter prefab name or key":"Filter name, key, or folder");
     const bool reveal=selection!=listed_selection_[prefabs?1:0];
     const auto delete_entity=[&](uint32_t target) {
       if(pending_drafts()) notice_="Apply or discard inspector edits before deleting entities.";
@@ -408,8 +408,8 @@ namespace editor {
         if(literal_selectable("##object",label.c_str(),selection==i,label_offset)) selection=i;
       }
       row_min=ImGui::GetItemRectMin();row_max=ImGui::GetItemRectMax();
-      if(parent.empty()) ImGui::SetItemTooltip("%s%s%s%s\n%s",entity.key,entity.source?" · Read-only include":"",*entity.base?" · Prefab: ":"",entity.base,scene_.sources()[entity.source].path);
-      else ImGui::SetItemTooltip("%s%s%s%s\n%s\nParent: %.*s",entity.key,entity.source?" · Read-only include":"",*entity.base?" · Prefab: ":"",entity.base,scene_.sources()[entity.source].path,int(parent.size()),parent.data());
+      if(parent.empty()) item_tooltip("%s%s%s%s\n%s",entity.key,entity.source?" · Read-only include":"",*entity.base?" · Prefab: ":"",entity.base,scene_.sources()[entity.source].path);
+      else item_tooltip("%s%s%s%s\n%s\nParent: %.*s",entity.key,entity.source?" · Read-only include":"",*entity.base?" · Prefab: ":"",entity.base,scene_.sources()[entity.source].path,int(parent.size()),parent.data());
       if(!prefabs && writable_ && entity.source==0 && (!sort_entities_by_name_ || parent_type) && ImGui::BeginDragDropSource()) {
         ImGui::SetDragDropPayload("SCENE_OBJECT_INDEX",&i,sizeof(i));ImGui::TextUnformatted(label.c_str());ImGui::EndDragDropSource();
       }
@@ -487,7 +487,7 @@ namespace editor {
             }
             ImGui::EndDragDropTarget();
           }
-          ImGui::SetItemTooltip("Folder %s. Drop an entity here to move it into this folder.",child.path.c_str());
+          item_tooltip("Folder %s. Drop an entity here to move it into this folder.",child.path.c_str());
           if(open) {self(self,child);ImGui::TreePop();}
         }
       };
@@ -566,11 +566,11 @@ namespace editor {
       if(entity.line) ImGui::TextDisabled("· %s :%u",source.path,entity.line);
       else ImGui::TextDisabled("· %s",source.path);
     }
-    ImGui::SetItemTooltip("Key: %s · source: %s",entity.key,source.path);
+    item_tooltip("Key: %s · source: %s",entity.key,source.path);
     if(!writable_ || entity.source!=0) {toolbar_next("Read-only");ImGui::TextDisabled("Read-only");}
     toolbar_next("...");
     if(compact_button("...")) ImGui::OpenPopup("Selected object actions");
-    ImGui::SetItemTooltip("Object actions");
+    item_tooltip("Object actions");
     ImGui::Separator();
     bool duplicate=false,remove=false;
     if(ImGui::BeginPopup("Selected object actions")) {

@@ -65,16 +65,16 @@ namespace editor {
         ImGui::BeginDisabled(i == 0);
         if(ImGui::ArrowButton("##up", ImGuiDir_Up)) { action = Action::Up; target = i; }
         ImGui::EndDisabled();
-        ImGui::SetItemTooltip("Move up: swaps this category's number with the one above.");
+        item_tooltip("Move up: swaps this category's number with the one above.");
         ImGui::SameLine();
         ImGui::BeginDisabled(i + 1 == names_.size());
         if(ImGui::ArrowButton("##down", ImGuiDir_Down)) { action = Action::Down; target = i; }
         ImGui::EndDisabled();
-        ImGui::SetItemTooltip("Move down: swaps this category's number with the one below.");
+        item_tooltip("Move down: swaps this category's number with the one below.");
         ImGui::SameLine();
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (ImGui::GetFrameHeight() - compact_square_size()) * 0.5f);
         if(remove_button("##remove")) { action = Action::Remove; target = i; }
-        ImGui::SetItemTooltip(i + 1 == names_.size() ? "Remove this category." :
+        item_tooltip(i + 1 == names_.size() ? "Remove this category." :
                               "Remove this category; the categories after it move up one number.");
         ImGui::PopID();
       }

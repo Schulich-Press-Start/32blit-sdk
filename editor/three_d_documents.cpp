@@ -175,7 +175,7 @@ void Documents::draw_import_model() {
             std::snprintf(text, sizeof(text), "%.7g", double(next));
             model_scale_ = std::strtod(text, nullptr);
         }
-        ImGui::SetItemTooltip("Multiplies every position. Use 0.01 for a model made in centimetres.");
+        item_tooltip("Multiplies every position. Use 0.01 for a model made in centimetres.");
         model_axis_combo("Source up axis", model_up_);
         item_tooltip("The source axis that points up. Blender OBJ/FBX exports without axis conversion use +Z.");
         model_axis_combo("Source forward axis", model_forward_);

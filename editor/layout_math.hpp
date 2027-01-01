@@ -94,4 +94,32 @@ namespace editor {
     const int readable = smallest_cell > 0 ? int(std::ceil(readable_px / smallest_cell)) : 1;
     return std::clamp(std::max(fits, readable), 1, max_zoom);
   }
+
+  /// @brief A point on screen, in pixels.
+  struct ScreenPoint { float x, y; };
+
+  /// @brief A rectangle on screen, in pixels: top-left corner, then bottom-right corner.
+  struct ScreenRect { float x0, y0, x1, y1; };
+
+  /// @brief Top-left corner of a tooltip that leaves the described item and its neighbours visible.
+  ///
+  /// In a pane no wider than half the screen, such as the inspector or a popup, the tooltip goes beside the pane.
+  /// Otherwise it goes under the item, or above it when there is no room below.
+  ///
+  /// @param item The described item.
+  /// @param pane The window the item is in.
+  /// @param size Tooltip size.
+  /// @param screen Usable screen area; the tooltip stays inside it when it fits at all.
+  /// @param gap Space left between the tooltip and the pane or item.
+  /// @return The tooltip's top-left corner.
+  inline ScreenPoint tooltip_position(ScreenRect item, ScreenRect pane, ScreenPoint size, ScreenRect screen, float gap) {
+    const auto fit = [](float value, float low, float high) { return std::max(low, std::min(value, high)); };
+    const float x = fit(item.x0, screen.x0, screen.x1 - size.x), y = fit(item.y0, screen.y0, screen.y1 - size.y);
+    if(pane.x1 - pane.x0 <= (screen.x1 - screen.x0) * 0.5f) {
+      if(pane.x0 - gap - size.x >= screen.x0) return {pane.x0 - gap - size.x, y};
+      if(pane.x1 + gap + size.x <= screen.x1) return {pane.x1 + gap, y};
+    }
+    if(item.y1 + gap + size.y <= screen.y1) return {x, item.y1 + gap};
+    return {x, std::max(screen.y0, item.y0 - gap - size.y)};
+  }
 }

@@ -119,7 +119,7 @@ namespace editor {
             ImGui::TextDisabled("Resolution is saved immediately · next player launch");
             ImGui::EndMenu();
           }
-          ImGui::SetItemTooltip("The next Build & Run / Dev configures this size.\nPreview saved scene requires its matching generic player.");
+          item_tooltip("The next Build & Run / Dev configures this size.\nPreview saved scene requires its matching generic player.");
           if(ImGui::BeginMenu("Guard band", selected.selected())) {
             for(const auto columns : sdk::render_guard_bands3d) {
               const auto label = columns ? std::to_string(columns) + " columns" : std::string("Off");
@@ -142,9 +142,9 @@ namespace editor {
 #endif
           ImGui::TextUnformatted("Render target (FPS)");ImGui::SameLine();
           numeric_edit<int>("##Render target FPS",sdk::FieldType::Int32,render_fps_draft_,render_fps_draft_,ImGui::GetFontSize()*5,1.0f,1,240);
-          ImGui::SetItemTooltip("Target 1-240 FPS; actual rendering speed depends on the game and device.\nSimulation stays at 100 Hz.");
+          item_tooltip("Target 1-240 FPS; actual rendering speed depends on the game and device.\nSimulation stays at 100 Hz.");
           ImGui::Checkbox("Motion interpolation", &motion_interpolation_draft_);
-          ImGui::SetItemTooltip("Opt-in interpolation between fixed updates; no generated frames.\nDisabled by default.");
+          item_tooltip("Opt-in interpolation between fixed updates; no generated frames.\nDisabled by default.");
           const bool valid = render_fps_draft_ >= 1 && render_fps_draft_ <= 240;
           const bool changed = render_fps_draft_ != settings.render_fps ||
             motion_interpolation_draft_ != settings.motion_interpolation;
