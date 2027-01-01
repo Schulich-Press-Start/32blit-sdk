@@ -109,6 +109,11 @@ blit3d_replace_once(content "::sdk::raster_detail::rasterize_rows(runTop, clampS
                                               [&](int y, int16_t x_start, int16_t x_end) BLIT3D_INLINE_LAMBDA\n"
     "textured row ranges")
 
+# A simple perspective span only gets here when q does not change along the row, as on floors and
+# walls that face the camera squarely, so the next chunk has the same reciprocal.
+blit3d_replace_once(content "const float next_w = Affine ? 1.0f : FastMath::fastReciprocal(next_q);"
+    "const float next_w = Affine ? 1.0f : Simple ? w_start : FastMath::fastReciprocal(next_q);" "constant q")
+
 string(FIND "${content}" "            };\n            // Select once per triangle." tail_begin)
 if(tail_begin EQUAL -1)
     message(FATAL_ERROR "Blit3D triangle setup: upstream mapping dispatch not found")

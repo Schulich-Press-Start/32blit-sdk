@@ -43,11 +43,16 @@ inline void gradient_origin(int32_t &r, int32_t &g, int32_t &b,
 #endif
 
 namespace sdk::perspective_span_detail {
-// Wrap before narrowing. Keeping the signed fraction separate preserves the
+// Wrap large coordinates before narrowing. Keeping the signed fraction separate preserves the
 // texel immediately below zero, including negative subnormal coordinates.
 inline int32_t fixed_coordinate(float coordinate, float period) noexcept {
-    if (coordinate >= 0.0f && coordinate < period)
-        return static_cast<int32_t>(coordinate * 65536.0f);
+    // Callers mask whole texels to the power-of-two period, so repeats need no wrapping as long as
+    // the fixed value and a span's steps fit 32 bits. Repeated textures take this path constantly.
+    if (std::fabs(coordinate) < 8192.0f) {
+        const float scaled = coordinate * 65536.0f;
+        const int32_t fixed = static_cast<int32_t>(scaled);
+        return fixed - static_cast<int32_t>(static_cast<float>(fixed) > scaled);
+    }
     const float integral = std::trunc(coordinate);
     float wrapped = std::fmod(integral, period);
     if (wrapped < 0.0f) wrapped += period;
