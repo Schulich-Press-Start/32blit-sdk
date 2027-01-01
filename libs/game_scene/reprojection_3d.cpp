@@ -291,6 +291,29 @@ struct Reprojection3D::Impl {
            screen_width <= reproject_detail::max_fill_width;
   }
 
+  // The screen camera's turn as axis * radians per second, and the usual age of a warped render.
+  Vec3D turn{}, last_forward{};
+  float render_age_s = 0;
+
+  static Vec3D cross(Vec3D a, Vec3D b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+  static Vec3D forward_of(const Camera3DValue &camera) {
+    const Vec3D f{camera.target.x - camera.position.x, camera.target.y - camera.position.y, camera.target.z - camera.position.z};
+    const float length = std::sqrt(f.x * f.x + f.y * f.y + f.z * f.z);
+    if(!(length > 0)) return {};
+    return {f.x / length, f.y / length, f.z / length};
+  }
+  void turn_ahead(Camera3DValue &camera, float guard_degrees) const {
+    const float rate = std::sqrt(turn.x * turn.x + turn.y * turn.y + turn.z * turn.z);
+    const float angle = std::min(rate * render_age_s, guard_degrees * (3.14159265f / 180.0f));
+    if(!(angle > 1e-4f)) return;
+    // The axis is perpendicular to the view direction, so this is the whole rotation.
+    const Vec3D axis{turn.x / rate, turn.y / rate, turn.z / rate};
+    const Vec3D view{camera.target.x - camera.position.x, camera.target.y - camera.position.y, camera.target.z - camera.position.z};
+    const Vec3D side = cross(axis, view);
+    const float c = std::cos(angle), s = std::sin(angle);
+    camera.target = offset(camera.position, {view.x * c + side.x * s, view.y * c + side.y * s, view.z * c + side.z * s});
+  }
+
   Camera3DValue render_camera(const Camera3DValue &screen_camera, bool lead) const {
     auto camera = guard_band_camera3d(screen_camera, screen_width, screen_height, render_width, render_height);
     const float lead_ms = settings.lead_ms + hold.lead_ms();
@@ -300,6 +323,7 @@ struct Reprojection3D::Impl {
       camera.position = offset(camera.position, ahead);
       camera.target = offset(camera.target, ahead);
     }
+    if(lead && settings.predict_turns) turn_ahead(camera, (camera.fov_degrees - screen_camera.fov_degrees) * 0.5f);
     return camera;
   }
 
@@ -330,7 +354,11 @@ struct Reprojection3D::Impl {
       const Vec3D v{(screen_camera.position.x - last_position.x) / dt, (screen_camera.position.y - last_position.y) / dt,
                     (screen_camera.position.z - last_position.z) / dt};
       velocity = {(velocity.x + v.x) * 0.5f, (velocity.y + v.y) * 0.5f, (velocity.z + v.z) * 0.5f};
-    } else velocity = {};
+      // For the small turn between two refreshes the cross product is the axis times the angle.
+      const Vec3D forward = forward_of(screen_camera), step = cross(last_forward, forward);
+      turn = {(turn.x + step.x / dt) * 0.5f, (turn.y + step.y / dt) * 0.5f, (turn.z + step.z / dt) * 0.5f};
+    } else velocity = turn = {};
+    last_forward = forward_of(screen_camera);
     last_position = screen_camera.position;
     last_camera_ns = draw_ns;
   }
@@ -707,14 +735,27 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   const bool quality_enabled = self.settings.max_fill_span_px || self.settings.max_missing_fraction > 0;
   reproject_detail::WarpQuality quality;
   uint64_t quality_record_ns = 0, quality_wait_ns = 0;
+  if(!submitted) {
+    const float age = std::min(float(draw_ns - source.record_ns) * seconds_per_ns, 0.1f);
+    self.render_age_s = self.render_age_s > 0 ? self.render_age_s * 0.75f + age * 0.25f : age;
+  }
   // A camera that has not moved since the render (standing still) needs a crop, not a warp.
   if(same_camera(source_camera, self.render_camera(screen_camera, false))) {
     self.crop(source, target);
     splatted_ns = monotonic_ns();
   } else {
-    const reproject_detail::Map map = reproject_detail::make_map(reproject_detail::make_view(source_camera, rw, rh), rw, rh, screen_view, sw, sh);
+    const reproject_detail::View source_view = reproject_detail::make_view(source_camera, rw, rh);
+    const reproject_detail::Map map = reproject_detail::make_map(source_view, rw, rh, screen_view, sw, sh);
     reproject_detail::clear_keys(target);
-    if(self.settings.block_splat) reproject_detail::splat_blocks(image, map, target);
+    const float ex = source_camera.position.x - screen_camera.position.x, ey = source_camera.position.y - screen_camera.position.y,
+                ez = source_camera.position.z - screen_camera.position.z;
+    // With the eye still, no pixel's place depends on its depth: which pixels are missing is known
+    // before any is moved, so a turn past the guard band goes straight to a fresh render.
+    const bool turned = ex * ex + ey * ey + ez * ez < 1e-10f;
+    const reproject_detail::Map inverse = turned ? reproject_detail::make_map(screen_view, sw, sh, source_view, rw, rh) : map;
+    if(turned && quality_enabled) reproject_detail::rotate_coverage(image, inverse, target);
+    else if(turned) reproject_detail::rotate_view(image, inverse, target);
+    else if(self.settings.block_splat) reproject_detail::splat_blocks(image, map, target);
 #if defined(__ARM_NEON)
     else if(reproject_detail::neon_fits(image, target)) reproject_detail::splat_neon(image, map, target);
 #endif
@@ -746,9 +787,15 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
     const reproject_detail::Edge edge{&screen_view, background ? &ground : nullptr};
     const bool vertical = reproject_detail::vertical_motion(image, map, ox, oy);
     if(quality_enabled) quality = reproject_detail::inspect_warp_quality(target, vertical, edge);
-    if(!submitted && quality_enabled &&
-       reproject_detail::warp_needs_refresh(quality, uint32_t(sw) * uint32_t(sh), self.settings.max_fill_span_px,
-                                           self.settings.max_missing_fraction)) {
+    const bool refresh = !submitted && quality_enabled &&
+                         reproject_detail::warp_needs_refresh(quality, uint32_t(sw) * uint32_t(sh), self.settings.max_fill_span_px,
+                                                              self.settings.max_missing_fraction);
+    if(turned && quality_enabled && !refresh) {
+      // Only overlays test depth, and a turn's holes all reach the frame's border, where fill has one side.
+      if(self.overlays.empty()) reproject_detail::rotate_color(image, inverse, target);
+      else reproject_detail::rotate_view(image, inverse, target);
+    }
+    if(refresh) {
       const uint64_t prepare_ns = monotonic_ns();
       if(!self.remove_prediction(camera, screen_camera, dynamic, error)) return false;
       const uint64_t wait_ns = monotonic_ns();

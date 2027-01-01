@@ -80,6 +80,10 @@ namespace sdk {
     /// @brief Render this many milliseconds ahead along the camera's motion, so warped frames show
     /// less of the leading edge.
     float lead_ms = 0;
+    /// @brief Turn background renders ahead by the camera's current turn and their usual age, so fast
+    /// turns outrun the guard band less often. Never ahead by more than the guard band covers, so
+    /// stopping or reversing opens no gap; without a guard band it has no effect.
+    bool predict_turns = true;
     /// @brief Log adaptive switches with blit::log.
     bool log_switches = true;
     /// @brief Linux: pin the thread that calls frame() to this CPU; -1 leaves it. Best effort.

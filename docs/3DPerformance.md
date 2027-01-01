@@ -2187,6 +2187,61 @@ checksum `not-drawn`: nothing is rendered, so the identity claimed is numerical,
 only at a pinned clock on Miyoo hardware, from the same ARMv7/NEON code the scene compiles for T113;
 not displayed FPS, not a full game frame time, not physical T113-S3 evidence.
 
+### Draw order, coarse occlusion and screen passes at one gigahertz
+
+Measured on a Miyoo Mini Plus (Cortex-A7, two render lanes, four bands, 320x240) with the CPU fixed at 1 GHz. Scene times are wall milliseconds per `render()` of the procedural bench scenes, before (`f02f4eb5`) and after all three renderer changes below. Repeated runs differ by about 3%.
+
+| Scene | Before ms | After ms |
+|---|---:|---:|
+| 64 open cubes | 1.89 | 1.69 |
+| 125 flat cubes | 3.23 | 3.13 |
+| 512 dense cubes | 11.68 | 9.46 |
+| 512 cubes, one mesh | 10.18 | 8.50 |
+| 512 cubes behind a wall | 10.74 | 2.04 |
+| 8 rooms, open | 7.88 | 6.74 |
+| 8 rooms, sealed | 7.60 | 3.95 |
+| 4 point lights | 5.94 | 5.20 |
+| 64 affine cubes | 1.91 | 1.67 |
+| 125 untextured cubes | 4.33 | 4.00 |
+| 125 unlit cubes | 2.87 | 2.71 |
+
+- **Order.** Opaque instances, and the chunks inside a mesh, draw nearest first. The depth test already makes the result independent of order except where two surfaces have equal depth.
+- **Coarse depth.** `detail/occlusion.hpp` keeps the farthest depth of each 16x8 cell of a band and rescans a cell only when a query needs it. `Occlusion498ceee4.cmake` rejects whole chunks by their exact box. It tests single triangles only in chunks that cover at least 64x48 pixels of the band, because testing every triangle cost 7-10% on small open objects. A brute-force test checks that nothing visible is rejected.
+- **Compiler.** 32-bit ARM builds of the renderer use `-fno-tree-vectorize`. GCC's automatic vectorization moved values between the NEON and integer registers inside short pixel loops; the hand-written NEON paths are unaffected. This alone gave 4.5-20% in every scene, with the same images.
+
+Of 39 fixed comparison frames, 33 were byte-identical. Six frames of closed, double-sided cubes differed by 4-27 pixels. Equal depths at shared edges are the likely cause; this was not proven.
+
+Two full-screen passes outside the mesh renderer were also rewritten with identical output:
+
+| 320x240 pass | Before ms | After ms |
+|---|---:|---:|
+| RGBA image onto the screen, 92% empty | 2.02 | 0.60 |
+| RGBA image, opaque | 2.73 | 1.64 |
+| RGBA image, blended | 5.01 | 1.67 |
+| Bloom | 3.54 | 1.21 |
+| Bloom and grading | 3.56 | 1.44 |
+| Bloom and vignette | 5.09 | 1.74 |
+| Grading | 1.51 | 0.65 |
+| Vignette | 3.06 | 0.96 |
+
+The image path covers unmasked RGBA rows drawn left to right at full surface alpha; other formats keep the general loop. Bloom keeps the scalar loop when exposure plus glow could exceed 255. The comparison covered every alpha value for images, and 4,320 combinations of size, exposure, tint, threshold, intensity and vignette for the effects.
+
+**Rejected:**
+
+- Sorting triangles into bands once per frame needed either a second copy of the face loop, up to 26% slower (probably instruction-cache misses), or one shared copy, within 2% of not having it.
+- Masked NEON writes for partly visible groups of four pixels: from 1.4% faster to 7.3% slower, and slower in most scenes.
+- A separate kernel for surfaces at exactly full light: 0.2% on a fully unlit scene.
+
+### Turning with reprojection at one gigahertz
+
+A camera that turns outruns the guard band sooner than one that walks. Three changes reduce that cost without changing the quality limits:
+
+- `predict_turns` aims background renders ahead by the current turn rate times the usual age of a warped render. The lead never exceeds half of the field of view the guard band adds, so stopping or reversing opens no gap.
+- A camera that only turned is warped by looking up each screen pixel in the source (`rotate_view`). This leaves no cracks, and depth is read only when overlays need it.
+- For such a turn, which pixels are missing is known before any pixel moves. The quality check runs on that coverage first, so a rejected frame skips the warp. The decision is the same as after a full warp.
+
+In a private first-person level turning at 145 degrees per second, prediction and the lookup took quality refreshes from 123 to 62 of 128 frames, and presentations from 24.6 to 30.0 per second. These are single short runs of one level. Walking while turning still moves the eye, so it uses the ordinary warp and gained little from these three changes.
+
 ## Reproducible before/after records
 
 Keep machine-readable records alongside the experiment's public procedural source or in an approved results artifact, with this structure:
@@ -2231,7 +2286,7 @@ The null values describe genuinely unavailable fields in that historical summary
 The current dependency contract is in `libs/three_d/Dependencies.cmake`: Pip3D `498ceee4b8a5f0384d6d6cf3e2508d288dc47393` and PipCore `9759d18f6f24c32711ca8d9f63d507a782a3ba09`, downloaded with archive SHA256 verification. Local FetchContent overrides must point to repository roots and remain subject to source checks. Ordinary 2D package consumers should not fetch either dependency.
 
 1. Review the upstream source changes and the exact source list compiled by Blit3D; do not start using upstream ESP-IDF component registration, asset prebuilds or PipCore drivers. Only selected PipCore configuration/display/platform contracts are needed.
-2. Inventory every composed adaptation: lighting shader in `Dependencies.cmake`; `ProjectionAspect`, `MeshProjection`, `AffineTransform`, `Physics`, `Billboard`, `TexturedSpan`, `RasterSafety`, `DirectionalShadow`, `ThreadState`, `RenderModes`, `MeshFilter`, `VertexColor`, `RasterSpans` and `TexturePerspective`, currently suffixed `498ceee4`. Preserve their composition order and private staging/final include roots. Quoted includes can require copied adjacent `.cpp` files; include-path order alone does not override them. The perspective correction composes after the span integration and stages shared address/depth/light helpers; an upstream update must revalidate both ordinary and Lightmap sampling, not just one generated shader hash.
+2. Inventory every composed adaptation: lighting shader in `Dependencies.cmake`; `ProjectionAspect`, `MeshProjection`, `AffineTransform`, `Physics`, `Billboard`, `TexturedSpan`, `RasterSafety`, `DirectionalShadow`, `ThreadState`, `RenderModes`, `MeshFilter`, `VertexColor`, `RasterSpans`, `TexturePerspective` and `Occlusion`, currently suffixed `498ceee4`. Preserve their composition order and private staging/final include roots. Quoted includes can require copied adjacent `.cpp` files; include-path order alone does not override them. The perspective correction composes after the span integration and stages shared address/depth/light helpers; an upstream update must revalidate both ordinary and Lightmap sampling, not just one generated shader hash.
 3. For each changed upstream input, review semantics and regenerate the intended private output. Source and output identities are normalized LF hashes; CRLF normalization is not permission to accept other content. An unexpected source must fail configure. Never delete a hash assertion, accept arbitrary hashes or update the expected hash merely to get a build through. Version/review genuinely new adaptations against the new vendor revision; vendor checkouts remain untouched.
 4. Check private mutable render globals/caches and all per-instance scratch for lane isolation, and retain read-only sharing only where actually immutable. Recheck prepare-time memory bounds, stale handle/session ownership, multi-chunk meshes, moving camera invalidation, shared geometry, shallow raster edges, sprite alpha/depth/order, shadow receiver tests and all render options.
 5. Run both focused headless configurations above. Preserve worker stop/restart/publication tests; physics queued-force timing, trigger/contact bounds, synchronous steps, zone replacement, timestep-correct buoyancy drag and quantitative restitution/bounce/rest coverage; scene mutation/validation and motion/interpolation timing. Exercise changed band/profile edge cases with a small targeted run, not timing thresholds.

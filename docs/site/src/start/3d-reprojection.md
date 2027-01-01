@@ -138,6 +138,10 @@ If you cross maps without GridWalker, call [[sdk::GameScene::seam_ahead]] each u
 
 Near a map's edge the camera sees past the ground, where the renderer draws only the background. When the camera moves toward that edge, the warp opens a gap at the screen's leading edge. Without help the fill stretches the last row of ground into it. [[sdk::Reprojection3D::set_ground]] tells it the ground plane and its extent: edge gaps whose view ray misses that area take the background colour instead. The colour is read from the rendered frame's background pixels, so it matches the renderer's clear colour after its colour pipeline. Set the ground after every load; [[sdk::Reprojection3D::clear_ground]] forgets it.
 
+## Turning
+
+While the camera turns, background renders aim ahead of it ([[sdk::ReprojectionSettings3D::predict_turns]], on by default), so the finished image already covers most of where the view has moved. The lead stays inside the guard band, so stopping or reversing does not open a gap at the edge. Without a guard band the setting has no effect. `lead_ms` does the same for walking.
+
 ## Quality-aware refresh
 
 Both warping modes check raw gaps **before filling**. By default a fresh render is requested only when a candidate has **both** a span larger than 8 screen pixels ([[sdk::ReprojectionSettings3D::max_fill_span_px]]) **and** unreliable missing coverage larger than 5% ([[sdk::ReprojectionSettings3D::max_missing_fraction]]). Known background and thin cross-neighbour cracks are excluded. This avoids treating many harmless small gaps, or one isolated long gap, as a broadly unreliable image.

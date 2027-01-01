@@ -268,6 +268,58 @@ TEST(ReprojectionMaths, AnUnmovedGuardBandFrameMapsToTheCentredCrop) {
   }
 }
 
+TEST(ReprojectionMaths, ATurnLooksUpTheSameSceneWithoutCracks) {
+  const auto from = overworld_frame(0, 0);
+  const Frame source = cast(from, sw, sh, 1e30f);
+  const reproject::Source image{source.color.data(), source.depth.data(), sw, sh};
+  // Turns of the view target inside and past the guard band, about both axes.
+  for(const auto &[yaw, pitch] : {std::pair{0.0f, 0.0f}, {0.02f, 0.0f}, {-0.03f, 0.01f}, {0.15f, 0.0f}, {0.0f, -0.12f}}) {
+    SCOPED_TRACE(::testing::Message() << yaw << ',' << pitch);
+    auto to = overworld(0, 0);
+    const float x = to.target.x - to.position.x, y = to.target.y - to.position.y, z = to.target.z - to.position.z;
+    to.target = {to.position.x + x * std::cos(yaw) + z * std::sin(yaw), to.position.y + y + pitch * std::fabs(z),
+                 to.position.z - x * std::sin(yaw) + z * std::cos(yaw)};
+    const Frame truth = cast(to, dw, dh, 1e30f);
+    std::vector<uint16_t> color(size_t(dw) * dh, sentinel), key(size_t(dw) * dh);
+    reproject::Target target{color.data(), key.data(), dw, dh};
+    const reproject::View view = reproject::make_view(to, dw, dh), source_view = reproject::make_view(from, sw, sh);
+    reproject::clear_keys(target);
+    reproject::rotate_view(image, reproject::make_map(view, dw, dh, source_view, sw, sh), target);
+    int holes = 0, covered = 0, wrong = 0, wrong_depth = 0, interior_holes = 0;
+    for(int row = 0; row < dh; ++row) {
+      int changes = 0;
+      for(int column = 0; column < dw; ++column) {
+        const size_t k = size_t(row) * dw + size_t(column);
+        const bool hole = !key[k];
+        if(column && hole != !key[k - 1]) ++changes;
+        if(hole) { ++holes; EXPECT_EQ(color[k], sentinel); continue; }
+        ++covered;
+        wrong += color[k] != truth.color[k];
+        // Keys are depth + 1. One texel of slope near the horizon is the largest honest difference.
+        const int expected = truth.depth[k] + 1;
+        wrong_depth += std::abs(int(key[k]) - expected) > 2 + expected / 20;
+      }
+      interior_holes += changes > 2;
+    }
+    std::vector<uint16_t> marks(size_t(dw) * dh);
+    reproject::Target marked{color.data(), marks.data(), dw, dh};
+    reproject::clear_keys(marked);
+    reproject::rotate_coverage(image, reproject::make_map(view, dw, dh, source_view, sw, sh), marked);
+    int disagree = 0;
+    for(size_t k = 0; k < key.size(); ++k) disagree += !key[k] != !marks[k];
+    EXPECT_EQ(disagree, 0);
+    std::vector<uint16_t> plain(size_t(dw) * dh, sentinel);
+    reproject::Target colored{plain.data(), marks.data(), dw, dh};
+    reproject::rotate_color(image, reproject::make_map(view, dw, dh, source_view, sw, sh), colored);
+    EXPECT_EQ(plain, color);
+    EXPECT_EQ(interior_holes, 0);
+    if(std::fabs(yaw) + std::fabs(pitch) < 0.01f) EXPECT_EQ(holes, 0);
+    if(std::fabs(yaw) > 0.1f || std::fabs(pitch) > 0.1f) EXPECT_GT(holes, 0);
+    // Nearest sampling moves checker edges by up to a pixel.
+    EXPECT_LT(wrong, covered / 10);
+    EXPECT_LT(wrong_depth, covered / 50);
+  }
+}
 TEST(ReprojectionMaths, BackgroundIsFoundOnTheBorderAndRemembered) {
   constexpr int w = 8, h = 6;
   std::vector<uint16_t> color(w * h, 7), depth(w * h, 100);

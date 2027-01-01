@@ -55,6 +55,14 @@ namespace sdk {
     /// splat() four pixels per step; needs neon_fits().
     void splat_neon(const Source &source, const Map &map, Target &target);
 #endif
+    /// For a camera that only turned: looks up each target pixel in `source`, so there are no cracks and
+    /// depth is not read to place a pixel. Pixels outside the source stay holes. `inverse` maps the
+    /// target's view onto the source's: make_map(target view, ..., source view, ...).
+    void rotate_view(const Source &source, const Map &inverse, Target &target);
+    /// Marks the keys rotate_view would write without moving colour or depth, so hole checks can run first.
+    void rotate_coverage(const Source &source, const Map &inverse, Target &target);
+    /// rotate_view without depth, for frames with nothing to depth-test: keys must already hold rotate_coverage.
+    void rotate_color(const Source &source, const Map &inverse, Target &target);
     /// 2x2 source blocks whose four depths agree move as one (one transform, four stores); other
     /// blocks splat per pixel. Exact for a translating camera at unit scale. Needs even source sizes.
     void splat_blocks(const Source &source, const Map &map, Target &target);

@@ -396,6 +396,68 @@ void splat_blocks(const Source &src, const Map &m, Target &t) {
 
 void fill_rows(Target &t) { fill_row_runs(t, false, nullptr); }
 
+namespace {
+enum class Rotate { ColorAndDepth, Coverage, Color };
+template<Rotate mode>
+void rotate(const Source &src, const Map &m, Target &t) {
+  // Exact at every 16th pixel and linear between: a turn that stays near the guard band bends a row
+  // by a few hundredths of a pixel over that distance.
+  constexpr int span = 16;
+  constexpr float fixed = 65536.0f;
+  const int sw = src.width, sh = src.height, dw = t.width, dh = t.height;
+  const float bias = 0.5f - center;
+  const float limit_x = float(sw), limit_y = float(sh);
+  for(int y = 0; y < dh; ++y) {
+    const float py = float(y) + center;
+    const float gx = m.x.dx * center + m.x.dy * py + m.x.c0;
+    const float gy = m.y.dx * center + m.y.dy * py + m.y.c0;
+    const float gw = m.w.dx * center + m.w.dy * py + m.w.c0;
+    uint16_t *color = t.color + size_t(y) * size_t(dw), *key = t.key + size_t(y) * size_t(dw);
+    for(int from = 0; from < dw; from += span) {
+      const int count = std::min(span, dw - from);
+      const float a = float(from), b = float(from + count);
+      const float wa = gw + m.w.dx * a, wb = gw + m.w.dx * b;
+      // Turned past a right angle: nothing of the source is there.
+      if(!(wa > 0.05f && wb > 0.05f)) continue;
+      const float ia = 1.0f / wa, ib = 1.0f / wb;
+      const float ua = (gx + m.x.dx * a) * ia + bias, ub = (gx + m.x.dx * b) * ib + bias;
+      const float va = (gy + m.y.dx * a) * ia + bias, vb = (gy + m.y.dx * b) * ib + bias;
+      if(std::max(ua, ub) < 0 || std::min(ua, ub) >= limit_x || std::max(va, vb) < 0 || std::min(va, vb) >= limit_y) continue;
+      if(std::fabs(ua) > 16000 || std::fabs(ub) > 16000 || std::fabs(va) > 16000 || std::fabs(vb) > 16000) continue;
+      const bool inside = std::min(ua, ub) >= 0 && std::max(ua, ub) < limit_x - 1 && std::min(va, vb) >= 0 && std::max(va, vb) < limit_y - 1;
+      if(mode == Rotate::Coverage && inside) {
+        std::memset(key + from, 1, size_t(count) * sizeof(*key));
+        continue;
+      }
+      const float each = fixed / float(count);
+      int32_t u = int32_t(ua * fixed), v = int32_t(va * fixed);
+      const int32_t du = int32_t((ub - ua) * each), dv = int32_t((vb - va) * each);
+      // Raw depth is near / view depth, and both views share the eye, so it scales with w alone.
+      const uint32_t depth_scale = uint32_t((wa + wb) * 0.5f / m.depth_ratio * 32768.0f);
+      const auto copy = [&](int i, uint32_t ix, uint32_t iy) {
+        if(mode == Rotate::Coverage) { key[i] = 1; return; }
+        const size_t k = size_t(iy) * size_t(sw) + ix;
+        color[i] = src.color[k];
+        if(mode == Rotate::ColorAndDepth) key[i] = uint16_t(std::min((src.depth[k] * depth_scale) >> 15, uint32_t(depth_numerator)) + 1);
+      };
+      if(inside) {
+        for(int i = from; i < from + count; ++i, u += du, v += dv) copy(i, uint32_t(u) >> 16, uint32_t(v) >> 16);
+      } else {
+        for(int i = from; i < from + count; ++i, u += du, v += dv) {
+          const int32_t ix = u >> 16, iy = v >> 16;
+          if(uint32_t(ix) < uint32_t(sw) && uint32_t(iy) < uint32_t(sh)) copy(i, uint32_t(ix), uint32_t(iy));
+        }
+      }
+    }
+  }
+}
+
+}
+
+void rotate_view(const Source &src, const Map &m, Target &t) { rotate<Rotate::ColorAndDepth>(src, m, t); }
+void rotate_coverage(const Source &src, const Map &m, Target &t) { rotate<Rotate::Coverage>(src, m, t); }
+void rotate_color(const Source &src, const Map &m, Target &t) { rotate<Rotate::Color>(src, m, t); }
+
 bool vertical_motion(const Source &src, const Map &m, int ox, int oy) {
   // Where the source's centre pixel lands, against where it would land with no camera change.
   const int x = src.width / 2, y = src.height / 2;
