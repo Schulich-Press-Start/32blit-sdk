@@ -148,7 +148,7 @@ namespace editor {
     Options options,int capacity=0,float trailing_width=0.0f) {
     std::optional<std::string_view> selection;
     ImGui::SetNextItemWidth(std::max(0.0f,ImGui::GetContentRegionAvail().x-trailing_width));
-    if(ImGui::BeginCombo("##reference value", nullptr, ImGuiComboFlags_CustomPreview)) {
+    if(begin_value_combo("##reference value", *value ? value : blank)) {
       if(ImGui::Selectable(blank, !*value)) selection = "";
       if(!*value) ImGui::SetItemDefaultFocus();
       bool too_long = false;
@@ -164,10 +164,6 @@ namespace editor {
       options(option);
       if(too_long) ImGui::TextDisabled("Entries over %d UTF-8 bytes are omitted.", capacity - 1);
       ImGui::EndCombo();
-    }
-    if(ImGui::BeginComboPreview()) {
-      ImGui::TextUnformatted(*value ? value : blank);
-      ImGui::EndComboPreview();
     }
     return selection;
   }

@@ -88,6 +88,30 @@ inline void item_tooltip(const char *format, ...) {
   ImGui::PopTextWrapPos();
   ImGui::EndTooltip();
 }
+/// @brief Text that fits a width: the text itself, or a copy shortened in the middle.
+/// @param text Text to show.
+/// @param width Available width in pixels.
+/// @param buffer Holds the shortened copy; must outlive the result.
+/// @return `text` when it fits, otherwise `buffer`'s text. Show the full text in a tooltip when they differ.
+inline const char *fit_text(const char *text, float width, std::string &buffer) {
+  const auto fits = [width](std::string_view shown) { return ImGui::CalcTextSize(shown.data(), shown.data() + shown.size()).x <= width; };
+  if(fits(text)) return text;
+  buffer = shorten_middle(text, fits);
+  return buffer.c_str();
+}
+/// @brief ImGui::BeginCombo() for a file path or another long value: cut in the middle, in full on hover.
+/// @param label ImGui label of the box.
+/// @param value Current value, drawn in the box.
+/// @param flags ImGui combo flags.
+/// @return True while the list is open; then call ImGui::EndCombo().
+inline bool begin_value_combo(const char *label, const char *value, ImGuiComboFlags flags = 0) {
+  std::string buffer;
+  const float width = ImGui::CalcItemWidth() - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2.0f;
+  const char *shown = fit_text(value, width, buffer);
+  const bool open = ImGui::BeginCombo(label, shown, flags);
+  if(!open && shown != value) item_tooltip("%s", value);
+  return open;
+}
 /// @brief Width for the next labelled widget so its right-hand label stays inside narrow panels.
 ///
 /// Wide panels keep ImGui's usual 65% of the row; narrow ones shrink the widget instead of clipping the label.

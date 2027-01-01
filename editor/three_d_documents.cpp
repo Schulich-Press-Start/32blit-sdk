@@ -90,7 +90,7 @@ void Documents::draw_material(Tab &tab) {
     ImGui::TextUnformatted("Diffuse RGB");
     auto texture = draft.texture;
     ImGui::SetNextItemWidth(labelled_item_width("Texture"));
-    if(ImGui::BeginCombo("Texture", texture.empty() ? "Untextured" : texture.c_str())) {
+    if(begin_value_combo("Texture", texture.empty() ? "Untextured" : texture.c_str())) {
         if(ImGui::IsWindowAppearing()) refresh_files();
         if(ImGui::Selectable("Untextured", texture.empty())) { texture.clear(); changed = true; }
         for(const auto &path : image_paths_)
@@ -154,7 +154,7 @@ void Documents::draw_import_model() {
             } catch(const std::exception &exception) { new_mesh_.error = exception.what(); }
         }
 #endif
-        if(ImGui::BeginCombo("Project model", model_source_.empty() ? "Choose a source" : model_source_.c_str())) {
+        if(begin_value_combo("Project model", model_source_.empty() ? "Choose a source" : model_source_.c_str())) {
             for(const auto &path : model_paths_)
                 if(ImGui::Selectable(path.c_str(), path == model_source_)) { model_source_ = path; source_changed = true; }
             ImGui::EndCombo();

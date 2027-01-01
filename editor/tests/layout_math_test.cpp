@@ -75,6 +75,17 @@ namespace {
     at = editor::tooltip_position({20, 660, 80, 680}, {0, 500, 1000, 700}, {200, 60}, screen, 8);
     CHECK(near(at.x, 20) && near(at.y, 592));
   }
+
+  void long_text_keeps_its_start_and_its_file_name() {
+    const auto within = [](size_t limit) { return [limit](std::string_view text) { return text.size() <= limit; }; };
+    CHECK(editor::shorten_middle("assets/characters/gardener.sprite.json", within(21)) == "assets....sprite.json");
+    CHECK(editor::shorten_middle("assets/gardener.png", within(2)) == "...");
+    // "e" with an accent is two bytes: a cut never leaves half of it.
+    for(size_t limit = 3; limit < 12; ++limit) {
+      const auto text = editor::shorten_middle("\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9", within(limit));
+      CHECK(text.size() <= limit && text.size() % 2 == 1);
+    }
+  }
 }
 
 int main() {
@@ -84,6 +95,7 @@ int main() {
   spans_sit_in_the_middle_of_odd_and_even_ranges();
   atlas_zoom_fits_the_width_but_keeps_cells_readable();
   tooltips_stay_clear_of_the_item_and_its_neighbours();
+  long_text_keeps_its_start_and_its_file_name();
   std::puts("Layout math tests passed");
   return EXIT_SUCCESS;
 }

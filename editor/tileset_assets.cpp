@@ -1107,7 +1107,7 @@ namespace editor {
 
   void TilesetAssets::draw_import() {
     import_dialog_.draw(root_, [&] {
-      if(ImGui::BeginCombo("Project PNG", import_source_.empty() ? "Choose an image" : import_source_.c_str())) {
+      if(begin_value_combo("Project PNG", import_source_.empty() ? "Choose an image" : import_source_.c_str())) {
         if(project_pngs_.empty()) ImGui::TextDisabled("No PNGs in this project.");
         for(const auto &path : project_pngs_)
           if(ImGui::Selectable(path.c_str(), path == import_source_)) choose_png(path);

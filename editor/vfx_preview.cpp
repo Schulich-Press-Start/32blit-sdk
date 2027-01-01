@@ -624,7 +624,7 @@ namespace editor {
       if(!disclosure_separator_row("##audio_timeline","Audio timeline",
          ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding|ImGuiTreeNodeFlags_NoTreePushOnOpen)) return false;
       ImGui::SetNextItemWidth(labelled_item_width("Audio descriptor"));
-      if(ImGui::BeginCombo("Audio descriptor", effect.audio.empty() ? "None" : effect.audio.c_str())) {
+      if(begin_value_combo("Audio descriptor", effect.audio.empty() ? "None" : effect.audio.c_str())) {
         ImGui::BeginDisabled(!effect.cues.empty());
         if(ImGui::Selectable("None", effect.audio.empty()) && !effect.audio.empty()) {
           effect.audio.clear();

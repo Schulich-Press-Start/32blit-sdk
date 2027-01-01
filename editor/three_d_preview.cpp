@@ -282,7 +282,7 @@ namespace editor {
     bool asset_combo(const char *label,const std::vector<std::string> &choices,char *value,size_t capacity,bool allow_empty,
                      const char *empty_label="None",const char *help=nullptr) {
       bool changed=false;ImGui::PushID(label);property_label(label,0,help);
-      if(ImGui::BeginCombo("##asset",*value?value:allow_empty?empty_label:"Choose asset")) {
+      if(begin_value_combo("##asset",*value?value:allow_empty?empty_label:"Choose asset")) {
         if(allow_empty && ImGui::Selectable(empty_label,!*value)) {value[0]=0;changed=true;}
         for(const auto &choice:choices) {
           const bool fits=choice.size()<capacity;

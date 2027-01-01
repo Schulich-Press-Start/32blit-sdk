@@ -548,7 +548,7 @@ namespace editor {
     bool commit = ImGui::InputText("Cue ID", &audio.id, ImGuiInputTextFlags_EnterReturnsTrue) || ImGui::IsItemDeactivatedAfterEdit();
     item_tooltip("The name the game's code plays this sound by.");
     ImGui::BeginDisabled(wav_paths_.empty());
-    if(ImGui::BeginCombo("WAV", audio.wav.empty() ? "Select a project WAV" : audio.wav.c_str(), ImGuiComboFlags_HeightLarge)) {
+    if(begin_value_combo("WAV", audio.wav.empty() ? "Select a project WAV" : audio.wav.c_str(), ImGuiComboFlags_HeightLarge)) {
       for(std::size_t i = 0; i < wav_paths_.size(); ++i) {
         const auto &path = wav_paths_[i];
         ImGui::PushID(static_cast<int>(i));
@@ -934,7 +934,7 @@ namespace editor {
     }
     const auto inputs = [&] {
       ImGui::PushItemWidth(ImGui::GetFontSize() * 24);
-      if(ImGui::BeginCombo("PNG sheet", draft.source.empty() ? "Choose a project PNG" : draft.source.c_str())) {
+      if(begin_value_combo("PNG sheet", draft.source.empty() ? "Choose a project PNG" : draft.source.c_str())) {
         if(draft.pngs.empty()) ImGui::TextDisabled("No PNGs in this project.");
         for(const auto &source : draft.pngs) {
           ImGui::PushID(source.c_str());

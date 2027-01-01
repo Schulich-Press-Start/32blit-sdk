@@ -559,13 +559,11 @@ namespace editor {
     const bool distinct_name=*entity.name && std::string_view(entity.name)!=entity.key;
     ImGui::TextUnformatted(*entity.name?entity.name:entity.key);
     ImGui::SameLine();
-    if(distinct_name) {
-      if(entity.line) ImGui::TextDisabled("Key: %s · %s :%u",entity.key,source.path,entity.line);
-      else ImGui::TextDisabled("Key: %s · %s",entity.key,source.path);
-    } else {
-      if(entity.line) ImGui::TextDisabled("· %s :%u",source.path,entity.line);
-      else ImGui::TextDisabled("· %s",source.path);
-    }
+    std::string location=distinct_name?std::string("Key: ")+entity.key+" · "+source.path:std::string("· ")+source.path;
+    if(entity.line) location+=" :"+std::to_string(entity.line);
+    std::string shortened;
+    const float actions_width=ImGui::CalcTextSize("...").x+ImGui::GetStyle().FramePadding.x*2+ImGui::GetStyle().ItemSpacing.x;
+    ImGui::TextDisabled("%s",fit_text(location.c_str(),ImGui::GetContentRegionAvail().x-actions_width,shortened));
     item_tooltip("Key: %s · source: %s",entity.key,source.path);
     if(!writable_ || entity.source!=0) {toolbar_next("Read-only");ImGui::TextDisabled("Read-only");}
     toolbar_next("...");

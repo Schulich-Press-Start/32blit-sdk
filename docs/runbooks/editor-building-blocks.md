@@ -33,6 +33,7 @@ If nothing fits, extend the shared helper: add an option, then update all its ca
 |---|---|---|---|
 | Two panes with a draggable divider (list above/beside properties) | `split_pane(state, SplitOptions{...}, draw_first, draw_second)`; keep one `SplitState` member per split; `choose_split_axis` picks rows or columns | `split_pane.hpp`, `layout_math.hpp` (`split_first_extent`) | `Editor.LayoutMath` |
 | A row of small buttons in a panel or toolbar (dialogs and forms keep `ImGui::Button`) | `compact_button`, `toolbar_next` (wraps when full), `toolbar_right` (right-aligned group), `mode_button` (toggle), `remove_button` (centred cross), `compact_square_size` | `toolbar.hpp` | none |
+| A file path or long name in a box or row | `begin_value_combo(label, value)` for a list, `fit_text(text, width, buffer)` elsewhere: cut in the middle, full text on hover | `toolbar.hpp`, `layout_math.hpp` (`shorten_middle`) | `Editor.LayoutMath` |
 | A label that fits a narrow panel | `labelled_item_width`, `wrapped_hint` | `toolbar.hpp` | none |
 | A list row with user text (`#`, `%` shown literally) | `literal_selectable`, `selectable_row_background`, `editor_list_row_height` | `toolbar.hpp` | none |
 | Collapsible rows and sections | `disclosure_tree_row`, `disclosure_separator_row` | `toolbar.hpp` | none |

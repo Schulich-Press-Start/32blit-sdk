@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
+#include <string_view>
 
 /// @file layout_math.hpp
 /// Pure sizing and drag arithmetic used by the editor's ImGui widgets. Kept free of ImGui so the rules can be unit
@@ -121,5 +123,31 @@ namespace editor {
     }
     if(item.y1 + gap + size.y <= screen.y1) return {x, item.y1 + gap};
     return {x, std::max(screen.y0, item.y0 - gap - size.y)};
+  }
+
+  /// @brief Shortens text in the middle with "...", keeping the longest start and end that fit.
+  ///
+  /// Two thirds of the kept text come from the end, where a path has its file name. UTF-8 characters stay whole.
+  ///
+  /// @tparam Fits Callable taking a std::string_view and returning whether it fits.
+  /// @param text Text that does not fit as it is.
+  /// @param fits Measures a candidate.
+  /// @return The shortened text; "..." when nothing more fits.
+  template <class Fits> std::string shorten_middle(std::string_view text, Fits &&fits) {
+    const auto continues = [&](size_t i) { return i < text.size() && (static_cast<unsigned char>(text[i]) & 0xC0) == 0x80; };
+    const auto keeping = [&](size_t kept) {
+      size_t head = kept / 3, tail = text.size() - (kept - head);
+      while(head > 0 && continues(head)) --head;
+      while(continues(tail)) ++tail;
+      std::string shortened(text.substr(0, head));
+      shortened.append("...").append(text.substr(tail));
+      return shortened;
+    };
+    size_t low = 0, high = text.size();
+    while(low + 1 < high) {
+      const size_t middle = low + (high - low) / 2;
+      (fits(std::string_view(keeping(middle))) ? low : high) = middle;
+    }
+    return keeping(low);
   }
 }
