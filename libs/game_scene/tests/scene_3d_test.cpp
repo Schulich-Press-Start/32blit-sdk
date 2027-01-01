@@ -3310,6 +3310,34 @@ namespace {
     CHECK(lit > 100);
   }
 
+  void unchanged_bands_are_reused_only_when_the_scene_asks() {
+    const std::string actor =
+      "scene 1 Still\nentity hero\n Transform3D\n MeshRenderer3D mesh=assets/actor.mesh.json material=assets/red.material.json\n"
+      " Animator3D skeleton=assets/actor.skel.json animations=assets/actor.anim3d.json clip=walk\n";
+    std::vector<uint16_t> posed;
+    for(const bool reuse : {false, true}) {
+      auto limits = config();
+      limits.reuse_unchanged_bands = reuse;
+      Runtime runtime(limits);
+      runtime.project.put("assets/actor.mesh.json", skinned_mesh_json);
+      runtime.project.put("assets/actor.skel.json", skeleton_json);
+      runtime.project.put("assets/actor.anim3d.json", animation_json);
+      runtime.project.put("still.scene", actor + camera_light);
+      CHECK(runtime.scenes.load("still.scene", runtime.error));
+      Frame frame;
+      const auto still = frame.capture(runtime.scene);
+      // A new view takes three frames to be recognised as still and kept, and is copied from the fourth.
+      for(int repeat = 0; repeat < 3; ++repeat) CHECK(frame.capture(runtime.scene) == still);
+      CHECK((runtime.scene.stats().session.reused_bands > 0) == reuse);
+      // A character that moves is drawn again at once.
+      runtime.step(25);
+      const auto moved = frame.capture(runtime.scene);
+      CHECK(moved != still);
+      if(reuse) CHECK(moved == posed);
+      else posed = moved;
+    }
+  }
+
   // What Animator3D refuses at load: an over-budget rig, a skin naming a bone the skeleton does
   // not have, and the authoring mistakes that would leave a rig with no files or a component with
   // no mesh to deform. A skinned mesh with no Animator3D is legal and stays exactly as authored.
@@ -3841,6 +3869,7 @@ int main() {
   ragdoll3d_round_trips_and_defaults_to_the_code_settings();
   animator3d_rigid_primitives_share_geometry_and_record_independent_poses();
   animator3d_skips_skinning_when_hidden_and_catches_up_when_shown();
+  unchanged_bands_are_reused_only_when_the_scene_asks();
   animator3d_refuses_rigs_it_cannot_afford_or_resolve();
   animator3d_validator_bounds_the_component();
   lod3d_levels_share_the_scene_draw_budget();

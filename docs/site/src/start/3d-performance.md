@@ -308,6 +308,12 @@ The practical limits:
 [[sdk::Scene3D::stats]] reports `colliders` and `triggers` for the loaded scene, and
 `trigger_events` for what the last update reported.
 
+## Still cameras
+
+Set [[sdk::Scene3DConfig::reuse_unchanged_bands]] when a scene often shows the same picture twice: a menu over 3D, dialogue, a fixed camera or a pause. The renderer then copies the horizontal bands of the picture that did not change instead of drawing them again, and the image stays exactly the same. On a Miyoo Mini Plus at 1 GHz a still 64-cube test frame fell from 2.4 ms to 0.03 ms, and one with a single moving object used about half the CPU time.
+
+It saves nothing while the camera moves, and keeps one more frame of pixels (150 KB at 320x240), so it is off by default. `stats().session.reused_bands` shows how many bands the last frame copied.
+
 ## T113 class devices
 
 The SDK compiles and links the 3D renderer for the T113-S3 (`tools/check-3d-devices.sh`), and the scene stack builds for it. No T113 frame rate, memory headroom, NEON throughput or timer measurement has been made. The Miyoo numbers above do not carry over: the CPU, memory and display path differ. Measure on the device before planning a T113 game around a frame rate.
