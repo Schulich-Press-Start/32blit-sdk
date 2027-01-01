@@ -4,6 +4,7 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <mstcpip.h>
 #else
 #include <cerrno>
 #include <fcntl.h>
@@ -129,6 +130,13 @@ namespace editor {
         if(socket_ >= FD_SETSIZE) throw std::runtime_error("Socket exceeds select descriptor limit");
 #endif
         if(!nonblocking(socket_)) fail_socket("Could not set socket nonblocking");
+#ifdef _WIN32
+        // Windows retries a refused connection for two seconds. Report it at once, so the caller can look for a
+        // starting game again soon. Best effort: without it, connecting is only slower.
+        TCP_INITIAL_RTO_PARAMETERS retry{TCP_INITIAL_RTO_UNSPECIFIED_RTT, TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS};
+        DWORD returned = 0;
+        (void)WSAIoctl(socket_, SIO_TCP_INITIAL_RTO, &retry, sizeof(retry), nullptr, 0, &returned, nullptr, nullptr);
+#endif
 #ifdef SO_NOSIGPIPE
         const int enabled = 1;
         if(setsockopt(socket_, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) != 0)

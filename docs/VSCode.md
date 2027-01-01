@@ -30,7 +30,7 @@ Opening the repository root is for SDK development; the same Configure Preset st
 ## Initial setup for local builds
 Run **CMake: Select Configure Preset** and pick your preset (`windows` for Visual Studio, `windows-mingw` for MSYS2, `linux` for Linux desktop), then run **CMake: Configure** and wait for "Generating done". In the repository root you can instead select "[Unspecified]" from the "Select a Kit" dropdown for a local build with the default compiler.
 
-The first configure downloads header-only dependencies (nlohmann/json, stb) into `<build-dir>/_deps`. If your network blocks GitHub codeload downloads, configure fails there and IntelliSense for SDK headers stays broken until it succeeds.
+The first configure downloads header-only dependencies (nlohmann/json, stb) into `<build-dir>/_deps`. If your network blocks GitHub downloads, configure fails there and IntelliSense for SDK headers stays broken until it succeeds.
 
 You should now be able to build by pressing the "⚙ Build:" button, or `F7`. You can also run an example by pressing `Shift` + `F5` and debug by pressing the "Debug" button or `Ctrl` + `F5`.
 

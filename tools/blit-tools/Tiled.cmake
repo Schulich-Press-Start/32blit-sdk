@@ -16,6 +16,8 @@ function(blit_component_metadata TARGET OUTPUT)
 		COMMAND ${CMAKE_COMMAND} -E rename "${output}.tmp" "${output}"
 		DEPENDS ${TARGET}_export VERBATIM)
 	add_custom_target(${TARGET} DEPENDS "${output}")
+	# It only runs when the exporter changes; see _blit_write_stage_script.
+	set_target_properties(${TARGET} PROPERTIES BLIT_TRACKED_INPUTS TRUE)
 endfunction()
 
 function(blit_tiled_assets TARGET MAP SCHEMA REGISTRY)

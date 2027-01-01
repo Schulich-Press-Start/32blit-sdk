@@ -7,9 +7,9 @@ find_package(32BLIT CONFIG REQUIRED COMPONENTS Scene
     PATHS "${CMAKE_CURRENT_SOURCE_DIR}/../32blit-sdk" "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
 if(BLIT_SCENE_3D)
-    blit_scene_game(game THREE_D SOURCES game.cpp)
+    blit_scene_game(game THREE_D PRECOMPILED_HEADERS SOURCES game.cpp)
 else()
-    blit_scene_game(game SOURCES game.cpp)
+    blit_scene_game(game PRECOMPILED_HEADERS SOURCES game.cpp)
 endif()
 
 # Export the registry from this SDK build, not a stale packaged preview runtime.
