@@ -502,7 +502,7 @@ namespace editor {
     const auto draw_inspector=[&] {
     if(selection>=scene_.objects().size() || scene_.objects()[selection].prefab!=prefabs) {
       ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-      ImGui::TextWrapped("%s",prefabs?"Click a prefab above to edit it. Add prefab... creates one.":"Click an entity above or in the viewport to edit it. Add entity... creates one.");
+      ImGui::TextWrapped("%s",prefabs?"Click a prefab above to edit it, or add a new one.":"Click an entity to edit it, or add a new one.");
       ImGui::PopStyleColor();
       return;
     }
