@@ -282,13 +282,6 @@ namespace editor {
 #endif
       ImGui::EndMenuBar();
     }
-#ifndef __EMSCRIPTEN__
-    if(project_.has_scene_preview()) {
-      const auto &path=preview_scene_path();
-      ImGui::TextDisabled("%s",can_save_all?"Preview saves your changes first · external generic player":"Saved scene -> external generic player");
-      ImGui::SetItemTooltip("%s · Authoring preview does not run game-specific C++.",path.c_str());
-    }
-#endif
     if(render_settings_error) ImGui::OpenPopup("Project Rendering Conflict");
     if(ImGui::BeginPopupModal("Project Rendering Conflict", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
       ImGui::TextWrapped("%s", render_settings_error_.c_str());
