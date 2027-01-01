@@ -202,7 +202,11 @@ inline bool filter_input(const char *id, std::string &text) {
   const float content = ImGui::CalcTextSize(shown.data(), shown.data() + shown.size()).x;
   const float width = filter_box_width(content, style.FramePadding.x, ImGui::GetFontSize(), ImGui::GetContentRegionAvail().x);
   ImGui::SetNextItemWidth(width);
-  return ImGui::InputTextWithHint(id, hint, &text);
+  // As tall as compact_button(), so the box lines up with the Sort button beside it.
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x, style.FramePadding.y * 0.5f));
+  const bool changed = ImGui::InputTextWithHint(id, hint, &text);
+  ImGui::PopStyleVar();
+  return changed;
 }
 /// @brief Draft colours for color_edit_button, keyed by the button's ImGui ID.
 ///

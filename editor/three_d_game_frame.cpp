@@ -55,7 +55,7 @@ namespace editor {
     const float font_size=ImGui::GetFontSize();
     if(std::isfinite(font_size)&&font_size>0&&frame.size.y>=font_size+2*padding) {
       char label[96];
-      std::snprintf(label,sizeof(label),"%dx%d aspect guide / authoring camera",
+      std::snprintf(label,sizeof(label),"Game screen %dx%d",
                     game_width,game_height);
       const float wrap=std::max(1.f,frame.size.x-2*padding);
       const ImVec2 text_pos{frame.top.x+padding,frame.top.y+padding};
