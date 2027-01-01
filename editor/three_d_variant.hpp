@@ -66,12 +66,13 @@ namespace editor {
     /// @return True on a hit.
     virtual bool pick(const sdk::Camera3DValue &camera, float x, float y, uint16_t width, uint16_t height,
                       sdk::ScenePick3D &hit, sdk::Error3D &error) const noexcept = 0;
-    /// @brief The four world-space corners of an object's sprite or UI billboard, as drawn for `camera`.
+    /// @brief The four world-space corners of an object's sprite, UI panel, decal, light beam or water, as
+    /// drawn for `camera`.
     /// @param document_index Object index in the document.
-    /// @param kind Which billboard.
+    /// @param kind Which surface.
     /// @param camera The camera it faces.
     /// @param output Receives four corners.
-    /// @return False when the object has no such billboard.
+    /// @return False when the object has no such surface.
     virtual bool billboard_corners(uint32_t document_index, sdk::SceneBillboardKind3D kind,
                                    const sdk::Camera3DValue &camera, sdk::Vec3D *output) const noexcept = 0;
     /// @brief The Zone3D boxes and Portal3D openings of this view, for the debug overlay.

@@ -435,7 +435,7 @@ namespace editor {
         if(doc.objects()[i].prefab) continue;
         sdk::Collider3D collider;
         if(effective(doc,i,registry,collider)&&*collider.convex_mesh) mesh_dependencies(v,collider.convex_mesh);
-        sdk::Sprite3D sprite;sdk::Ui3D panel;sdk::Decal3D decal;
+        sdk::Sprite3D sprite;sdk::Ui3D panel;sdk::Decal3D decal;sdk::LightBeam3D beam;sdk::Water3D water;
         const bool sprite_present=effective(doc,i,registry,sprite)&&*sprite.asset;
         const bool ui_present=effective(doc,i,registry,panel)&&*panel.asset;
         const bool decal_present=effective(doc,i,registry,decal)&&*decal.texture;
@@ -448,17 +448,17 @@ namespace editor {
           dependency(v,panel.asset);const auto layout=assets->json(panel.asset);
           if(const auto font=layout->find("font");font!=layout->end()&&font->is_string()&&!font->get_ref<const std::string&>().empty()) dependency(v,font->get_ref<const std::string&>());
         }
-        if((sprite_present&&sprite.visible)||(ui_present&&panel.visible)||(decal_present&&decal.visible)) {
-          const auto include=[&](sdk::SceneBillboardKind3D kind) {
-            sdk::Vec3D corners[4];
-            if(!prepared.billboard_corners(i,kind,v.navigation.camera(),corners)) throw std::runtime_error("Cannot resolve billboard bounds.");
-            PickBillboard pick{i,kind,{}};for(const auto corner:corners) {pick.bounds.include(corner);v.bounds.include(corner);}
-            v.billboards.push_back(pick);
-          };
-          if(sprite_present&&sprite.visible) include(sdk::SceneBillboardKind3D::Sprite);
-          if(ui_present&&panel.visible) include(sdk::SceneBillboardKind3D::Ui);
-          if(decal_present&&decal.visible) include(sdk::SceneBillboardKind3D::Decal);
-        }
+        const auto include=[&](sdk::SceneBillboardKind3D kind) {
+          sdk::Vec3D corners[4];
+          if(!prepared.billboard_corners(i,kind,v.navigation.camera(),corners)) throw std::runtime_error("Cannot resolve billboard bounds.");
+          PickBillboard pick{i,kind,{}};for(const auto corner:corners) {pick.bounds.include(corner);v.bounds.include(corner);}
+          v.billboards.push_back(pick);
+        };
+        if(sprite_present&&sprite.visible) include(sdk::SceneBillboardKind3D::Sprite);
+        if(ui_present&&panel.visible) include(sdk::SceneBillboardKind3D::Ui);
+        if(decal_present&&decal.visible) include(sdk::SceneBillboardKind3D::Decal);
+        if(effective(doc,i,registry,beam)&&beam.visible) include(sdk::SceneBillboardKind3D::Beam);
+        if(effective(doc,i,registry,water)&&water.visible) include(sdk::SceneBillboardKind3D::Water);
         sdk::Transform3D transform; sdk::MeshRenderer3D renderer;
         if(!effective(doc,i,registry,transform) || !effective(doc,i,registry,renderer) || !*renderer.mesh) continue;
         if(const auto *error=sdk::validate_transform3d(transform)) throw std::runtime_error(error);
