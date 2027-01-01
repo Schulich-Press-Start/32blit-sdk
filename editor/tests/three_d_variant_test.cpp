@@ -284,8 +284,8 @@ namespace {
       low = std::min(low, list->VtxBuffer[i].pos.x);
       high = std::max(high, list->VtxBuffer[i].pos.x);
     }
-    // From the lamp in the middle to four metres right of it, which is 69 pixels at this distance.
-    CHECK(low > 107 && low < 111 && high > 176 && high < 184);
+    // From the lamp in the middle to the near side of the far ring, 3.76 metres right and 1.37 metres closer: 75 pixels.
+    CHECK(low > 107 && low < 111 && high > 184 && high < 189);
     ImGui::End();
     ImGui::Render();
   }
