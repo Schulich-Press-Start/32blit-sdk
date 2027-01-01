@@ -32,7 +32,7 @@ namespace sdk {
     /// per-frame cost is bounded by max_skinned_vertices instead, because cost follows vertices.
     uint16_t max_animators = 64;
     /// @brief Most skinned vertices one scene may prepare across every Animator3D. This is the
-    /// skinning budget: 2,048 vertices cost 1,583 us per fixed step on a 1 GHz Miyoo Mini Plus, and
+    /// skinning budget: 2,048 vertices cost 1,583 us per drawn frame on a 1 GHz Miyoo Mini Plus, and
     /// the marginal cost above that is 772 ns a vertex (docs/3DPerformance.md,
     /// tools/three-d-checks/miyoo-skinning.json). A scene that names more is refused at prepare
     /// rather than shipping a frame that cannot hold it.
@@ -59,9 +59,10 @@ namespace sdk {
     uint16_t visible_zones = 0;
     /// @brief Prepared Zone3D components in the active scene; 0 means nothing is zoned.
     uint16_t zone_count = 0;
-    /// @brief Skinned vertices the last update() rewrote for skinned meshes, summed over every
-    /// Animator3D that was enabled. Multiply by the measured per-vertex cost to get the skinning
-    /// time a frame paid; 0 means the scene animates nothing.
+    /// @brief Skinned vertices rewritten for the newest frame, summed over the visible characters
+    /// whose clip moved. update() only moves clips, and drawing rewrites each mesh once, however many
+    /// fixed steps ran in between. Multiply by the measured per-vertex cost to get the skinning time
+    /// the frame paid; 0 after an update() nothing was drawn for, or when nothing moved.
     uint32_t skinned_vertices = 0;
     /// @brief TriggerVolume3D enter/exit events the last update() produced, summed over its fixed
     /// steps. A level whose triggers nothing enters or leaves reports 0, which is the point of the

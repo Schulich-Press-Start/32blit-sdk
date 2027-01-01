@@ -2718,8 +2718,10 @@ namespace {
     CHECK(frame.capture(runtime.scene) == rest);
     animator->enabled = true;
     runtime.step(2);
-    CHECK(runtime.scene.stats().skinned_vertices == 4);
+    // Several steps between two frames cost one skinning pass, paid by the frame that shows them.
+    CHECK(runtime.scene.stats().skinned_vertices == 0);
     CHECK(frame.capture(runtime.scene) != rest);
+    CHECK(runtime.scene.stats().skinned_vertices == 4);
     // Switching clip restarts that clip's clock and moves the other half of the mesh: idle keys
     // bone 1, the left edge, and lifts it, so the outline grows upward while its columns stay put.
     std::strcpy(animator->clip, "idle");
@@ -2784,6 +2786,7 @@ namespace {
     animator->speed = 1;
     animator->loop = true;
     runtime.step(25);
+    CHECK(runtime.scene.render(frame.surface, failure));
     CHECK(runtime.scene.stats().skinned_vertices == 4);
     CHECK(test_support::allocations == allocations);
     CHECK(runtime.assets->stats().read_count == reads);

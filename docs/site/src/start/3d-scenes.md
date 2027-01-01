@@ -275,7 +275,8 @@ simply draws it in its rest pose from there.
 A skinned mesh is one budget per scene: `Scene3DConfig::max_skinned_vertices` (2,048 by default)
 counts vertices across every `Animator3D`, and a scene that names more fails to load with a message
 naming the number rather than quietly clamping the rig. [[sdk::Scene3D::stats]] reports
-`skinned_vertices` for the last fixed step, which is the number the frame just paid for.
+`skinned_vertices` for the newest frame. Clips advance every fixed step, but each character is skinned
+once per drawn frame.
 
 ### CharacterController3D
 

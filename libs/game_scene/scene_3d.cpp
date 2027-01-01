@@ -1575,7 +1575,7 @@ BLIT3D_VARIANT_BEGIN
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
     struct CpuProfile {
       profile_detail::Totals update_total, update_sync_before, update_motion, update_sync_after, update_physics, update_billboards;
-      profile_detail::Totals update_rigs, update_triggers, update_camera_rigs;
+      profile_detail::Totals update_rigs, skin_rigs, update_triggers, update_camera_rigs;
       profile_detail::Totals render_values, render_sync, render_hierarchy;
       uint64_t fixed_steps=0, motion_rows=0, enabled_motions=0;
       ~CpuProfile() {
@@ -1592,6 +1592,7 @@ BLIT3D_VARIANT_BEGIN
         update_camera_rigs.report("Scene3D","update_camera_rigs");
         update_billboards.report("Scene3D","update_billboards");
         update_rigs.report("Scene3D","update_rigs");
+        skin_rigs.report("Scene3D","skin_rigs");
         render_values.report("Scene3D","render_values");
         render_sync.report("Scene3D","render_sync");
         render_hierarchy.report("Scene3D","render_hierarchy");
@@ -1658,6 +1659,9 @@ BLIT3D_VARIANT_BEGIN
     }
     // a shape mid-rewrite.
     void write_rigs(Prepared3D &state, bool only_visible = true) noexcept {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+      profile_detail::Scope skin_profile(cpu_profile.skin_rigs);
+#endif
       state.skinned_vertices = 0;
       for(const auto &holder : state.rigs) {
         auto &rig = *holder;
@@ -3671,11 +3675,8 @@ BLIT3D_VARIANT_BEGIN
       if(!state.renderer->set_point_light(slot, point.position, point.color, slot < frame.point_count ? point.range : 1,
                                           slot < frame.point_count ? point.intensity : 0, error)) return false;
     }
-    // Catch up any rig whose zone just opened or mesh just became visible since the last step.
-    if(!state.rigs.empty()) {
-      bool needs_lock = false;
-      if(Impl::has_pending_rigs(state, true, needs_lock)) impl_->write_rigs(state, true);
-    }
+    bool needs_lock = false;
+    if(Impl::has_pending_rigs(state, true, needs_lock)) impl_->write_rigs(state, true);
     // Submissions follow the zone mask: a whole room is one contiguous run, so a declined
     // room costs nothing rather than costing a test per draw.
     state.selected.clear();
@@ -3791,15 +3792,14 @@ BLIT3D_VARIANT_BEGIN
       packet.points[slot] = {point.position, point.color, slot < frame.point_count ? point.range : 1,
                              slot < frame.point_count ? point.intensity : 0};
     }
-    if(!state.rigs.empty()) {
-      bool needs_lock = false;
-      if(Impl::has_pending_rigs(state, true, needs_lock)) {
-        if(needs_lock) {
-          thread_detail::Lock rig_lock(impl_->session->mutex);
-          impl_->write_rigs(state, true);
-        } else {
-          impl_->write_rigs(state, true);
-        }
+    bool needs_lock = false;
+    if(Impl::has_pending_rigs(state, true, needs_lock)) {
+      // Only skinned vertices live in the renderer; rigid bone poses are read on this thread.
+      if(needs_lock) {
+        thread_detail::Lock rig_lock(impl_->session->mutex);
+        impl_->write_rigs(state, true);
+      } else {
+        impl_->write_rigs(state, true);
       }
     }
     for(auto &draw : state.draws) {
@@ -4064,24 +4064,10 @@ BLIT3D_VARIANT_BEGIN
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
         profile_detail::Scope rig_profile(impl_->cpu_profile.update_rigs);
 #endif
-      // The character clock and the skinning pass, last in the step so a pose is written once from
-      // the transforms the step settled, and never rewritten again in the same update(). Only
-      // dynamic vertex rewrites touch renderer mesh storage that a render thread may be rasterising;
-      // rigid-only scenes write CPU bone poses read on this same thread by record()/render().
+      // Only the clock moves here. render() and record() skin the characters they draw, so several
+      // steps between two frames cost one skinning pass, and a step never waits for a render thread.
       impl_->advance_rigs(state);
-      if(!state.rigs.empty()) {
-        bool needs_lock = false;
-        if(Impl::has_pending_rigs(state, true, needs_lock)) {
-          if(needs_lock) {
-            thread_detail::Lock rig_lock(impl_->session->mutex);
-            impl_->write_rigs(state, true);
-          } else {
-            impl_->write_rigs(state, true);
-          }
-        } else {
-          state.skinned_vertices = 0;
-        }
-      }
+      state.skinned_vertices = 0;
       }
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
       if(profiling) ++impl_->cpu_profile.fixed_steps;
