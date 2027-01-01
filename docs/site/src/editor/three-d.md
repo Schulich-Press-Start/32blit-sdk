@@ -104,6 +104,7 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Camera3D` | `fov` (vertical, in degrees), `near_plane`, `far_plane` and `active`. The scene renders through its one active camera. |
 | `Light3D` | `kind` (**Directional** or **Point**), colour `r`, `g`, `b`, `intensity`, `range` (point lights), `enabled`, ground shadows (`cast_shadows`, `shadow_plane_y`, `shadow_opacity`) and `ambient`, the scene's ambient fill level, read from the directional light. A directional light shines along the entity's -Z axis. |
 | `Motion3D` | Constant velocity (metres per second) and spin (degrees per second), applied while the game runs. |
+| `Ragdoll3D` | **Drop** and **Stand up** buttons, and how the character falls. Needs an `Animator3D` on the same entity. See [Try a ragdoll](#try-a-ragdoll). |
 | `UvScroll3D` | `scroll_u` and `scroll_v` set the [texture scroll speeds](../start/3d-materials.md#scrolling-a-mesh-texture) of a `MeshRenderer3D` while the game runs. |
 | `PostFx3D` | Exposure, tint, vignette and bloom for the [final 3D image](../start/3d-scenes.md#post-processing-the-3d-image). Attach to a camera or a scene root. |
 | `AudioEmitter3D` | A project WAV, placed by `Transform3D`, with distance range, volume, loop, start and spatial options. See [Spatial sound](../start/3d-scenes.md#spatial-sound). |
@@ -113,6 +114,18 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Decal3D` | An image stuck to a surface - a scorch mark, a footprint, a hit spark. The standard field rows: `texture` (any project image), `width`/`height` (metres), `pivot_x`/`pivot_y`, `visible`, `lit`, tint `r`, `g`, `b`, `opacity`, `alpha_cutoff`, `blend` (**Cutout**/**Alpha**), `filter` and `depth_bias` (metres the quad floats in front of the surface it marks). The image's own alpha decides the shape. See [Decal3D](../start/3d-billboards.md#decal3d-sticking-a-picture-to-a-surface). |
 
 ![The MeshRenderer3D inspector: Mesh, Material override and Texture override at the top, and the tint, textured, texture and vertex_colors fields under Advanced / all fields](../images/editor/3d/inspector-mesh-renderer.png)
+
+## Try a ragdoll
+
+`Ragdoll3D` lets a character with an `Animator3D` go limp. Its inspector shows **limp**, then the fields grouped under **Falling**, **Landing** and **Coming to rest**, each with its unit. Point at a name for an explanation. What the fields do in a game is described in [Letting a character go limp](../start/3d-scenes.md#letting-a-character-go-limp-ragdoll3d).
+
+The view does not run the simulation, so the fall is tried in the running game:
+
+1. Save, then choose **Build & Run** or **Preview saved scene**.
+2. Select the character and press **Drop**. It falls in the game window with the values shown in the inspector, saved or not.
+3. Change a value and press **Drop** again. **Stand up** gives the character back to its clip.
+
+Both buttons change only the running game: the scene is not edited and nothing is saved. While they are greyed out, the line under them says what is missing. **Drop** only lets go of the character, so `impulse_radius`, which shapes a hit from code, shows no difference here.
 
 ## Lighting
 
@@ -180,7 +193,7 @@ Add physics with **Add Component** in the inspector. These components use the st
 | `TriggerVolume3D` | A box that reports what enters and leaves it: `half_x`/`half_y`/`half_z` and `collision_mask`. No physics response. |
 | `CameraRig3D` | Holds the scene's camera on a character: `mode` (**First Person** or **Third Person Orbit**), `target`, `yaw`/`pitch`, pitch limits, `eye_height`, `orbit_distance`, `smoothing`, `collide_walls`. |
 
-The `category` and `mask` fields of `Collider3D`, and the `collision_mask` of `CharacterController3D` and `TriggerVolume3D`, use the same named-category picker and checkbox list as `BoxCollider2D`: see [Collision categories](entities.md#collision-categories). These queries and the solver share one category vocabulary across 2D and 3D. `CameraRig3D` `target` uses the entity picker and lists the entities in the scene.
+The `category` and `mask` fields of `Collider3D`, and the `collision_mask` of `CharacterController3D`, `TriggerVolume3D` and `Ragdoll3D`, use the same named-category picker and checkbox list as `BoxCollider2D`: see [Collision categories](entities.md#collision-categories). These queries and the solver share one category vocabulary across 2D and 3D. `CameraRig3D` `target` uses the entity picker and lists the entities in the scene.
 
 The editor view shows the starting state and does not run the simulation. Use **Preview saved scene** or **Build & Run** to watch bodies fall and collide; see [Play, preview and build](play-and-build.md). The `examples/three-d-physics-workshop` project shows every component.
 
