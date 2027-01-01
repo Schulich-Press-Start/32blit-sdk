@@ -124,7 +124,7 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 
 The view does not run the simulation, so the fall is tried in the running game:
 
-1. Save, then choose **Build & Run** or **Preview saved scene**.
+1. Save, then choose **Run** or **Preview**.
 2. Select the character and press **Drop**. It falls in the game window with the values shown in the inspector, saved or not.
 3. Change a value and press **Drop** again. **Stand up** gives the character back to its clip.
 
@@ -212,7 +212,7 @@ Add physics with **Add Component** in the inspector. These components use the st
 
 The `category` and `mask` fields of `Collider3D`, and the `collision_mask` of `CharacterController3D`, `TriggerVolume3D` and `Ragdoll3D`, use the same named-category picker and checkbox list as `BoxCollider2D`: see [Collision categories](entities.md#collision-categories). These queries and the solver share one category vocabulary across 2D and 3D. `CameraRig3D` `target` uses the entity picker and lists the entities in the scene.
 
-The editor view shows the starting state and does not run the simulation. Use **Preview saved scene** or **Build & Run** to watch bodies fall and collide; see [Play, preview and build](play-and-build.md). The `examples/three-d-physics-workshop` project shows every component.
+The editor view shows the starting state and does not run the simulation. Use **Preview** or **Run** to watch bodies fall and collide; see [Play, preview and build](play-and-build.md). The `examples/three-d-physics-workshop` project shows every component.
 
 ## Rooms, doors and distance meshes
 

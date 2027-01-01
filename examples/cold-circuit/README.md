@@ -21,7 +21,7 @@ Step out of sight when the HUD warns that the Warden is charging. Firing heats t
 
 ## Build and run
 
-Open this folder in the SDK editor and choose **Build & Run**, or build it from here:
+Open this folder in the SDK editor and choose **Run**, or build it from here:
 
 ```text
 cmake --preset windows

@@ -1,6 +1,6 @@
 # Scene editor roadmap: from Pong to top-down games
 
-Build small SDK modules that consume what the editor already saves. Do not put movement, scores, story progression, or enemy rules into the editor. Keep `Preview Viewport` an art-and-layout preview; use `Build & Run` to test C++ game rules.
+Build small SDK modules that consume what the editor already saves. Do not put movement, scores, story progression, or enemy rules into the editor. Keep `Preview` an art-and-layout preview; use `Run` to test C++ game rules.
 
 Track general runtime capabilities and the final Godot/Unity reassessment in [EngineCapabilities.md](EngineCapabilities.md).
 
@@ -20,17 +20,17 @@ Walk south from the starting position into `shed_door`, then walk south in the s
 
 Garden Walk samples `OverlapTracker` after movement and travels only on `Enter`. On a successful load it primes the tracker after placing the player at the arrival marker. An arrival inside the return door therefore stays in the destination until the player leaves and re-enters the box.
 
-On Windows, open `examples/garden-walk` with **File → Open Project…**, then choose **Build & Run**. With the compiler and SDL configured, you can also run `cmake --preset windows` and `cmake --build build-windows --config Debug --target game` from the example folder, then launch `build-windows/Debug/game.exe`. Move with arrows or WASD.
+On Windows, open `examples/garden-walk` with **File → Open Project…**, then choose **Run**. With the compiler and SDL configured, you can also run `cmake --preset windows` and `cmake --build build-windows --config Debug --target game` from the example folder, then launch `build-windows/Debug/game.exe`. Move with arrows or WASD.
 
 In the garden, press **Z** to plot a route from the player’s current cell to the fountain. Move and press **Z** again to search from the new position. In a test copy, change which tiles are marked `solid`, save, and relaunch: the same code routes around the edited obstacles.
 
-**Tile overlay check:** In a copy of Garden Walk, choose **2D Viewport → View → Show Tile Property → solid**. Hide **Walls** in **Layers**: the wall art disappears but the amber tint stays. Show **Walls** again and select its name. In **Tilesets**, pick the gray brick tile (tile 3), enable **Paint**, and place two bricks immediately east of the player across the horizontal path. **Save All → Build & Run**: holding Right stops at the new wall. Stop the game, uncheck **solid** for tile 3, and save. The bricks remain but the tint disappears. On the next run, the player walks through the bricks with no C++ change.
+**Tile overlay check:** In a copy of Garden Walk, choose **2D Viewport → View → Show Tile Property → solid**. Hide **Walls** in **Layers**: the wall art disappears but the amber tint stays. Show **Walls** again and select its name. In **Tilesets**, pick the gray brick tile (tile 3), enable **Paint**, and place two bricks immediately east of the player across the horizontal path. **Save All → Run**: holding Right stops at the new wall. Stop the game, uncheck **solid** for tile 3, and save. The bricks remain but the tint disappears. On the next run, the player walks through the bricks with no C++ change.
 
 **Camera check:** Select `camera` in Garden Walk’s **Entities** panel. The garden camera follows `@player`; the shed camera uses its own fixed center. The example calls `draw_from_camera(time, "camera")` explicitly in both scenes.
 
 ## Tower defense
 
-Open [`examples/tower-defense`](../examples/tower-defense/) and choose **Build & Run**. Use the arrows or WASD to move the cursor, **Z** to build, and **X** to reset. Building the first tower starts a five-second countdown. Try the first three blue pads to repel the wave.
+Open [`examples/tower-defense`](../examples/tower-defense/) and choose **Run**. Use the arrows or WASD to move the cursor, **Z** to build, and **X** to reset. Building the first tower starts a five-second countdown. Try the first three blue pads to repel the wave.
 
 To edit a copy, use **View → Show Tile Property** to inspect `path` and `buildable`. The **Lane** layer needs one orthogonally connected, nonbranching route; center `spawn` and `goal` on its endpoints. On **Tower Pads**, erase one pad and paint another on empty ground. Save and relaunch the same executable from the project folder. It reads both changes from the saved scene data. A standalone build with its own `data/` copy needs that copy updated. A spare path tile connected to the middle of the lane produces a branch error rather than silently choosing a direction.
 

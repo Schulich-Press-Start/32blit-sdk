@@ -286,7 +286,7 @@ nothing to author: the joints come from the skeleton's hierarchy and bone length
 of the limbs from the mesh.
 
 1. Select the character in the editor and choose **Add Component > Ragdoll3D**.
-2. Save, then start the game with **Build & Run** or **Preview saved scene**.
+2. Save, then start the game with **Run** or **Preview**.
 3. Press **Drop** in the component's inspector. The character falls in the running game.
 4. Change a value and press **Drop** again. It uses the values you see, saved or not. **Stand up**
    gives the character back to its clip.

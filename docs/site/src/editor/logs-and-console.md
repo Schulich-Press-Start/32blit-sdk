@@ -10,7 +10,7 @@ The **Tools** panel in the bottom dock has two views, chosen with the dropdown a
 
 ## Build / Game Log
 
-The log shows the output of the current launch: CMake configure and build messages, then everything the game prints. It is cleared each time you start **Preview saved scene**, **Build & Run**, **Dev**, **Play** or **Reconfigure**, and keeps the most recent 32 KB.
+The log shows the output of the current launch: CMake configure and build messages, then everything the game prints. It is cleared each time you start **Preview**, **Run**, **Live Run**, **Play** or **Reconfigure**, and keeps the most recent 32 KB.
 
 ![Build / Game Log with an info, a warning and an error line from blit::log](../images/editor/console/game-log.png)
 
@@ -79,7 +79,7 @@ Entities are found by their `Name`. `spawn` and `load_scene` need a game that ru
 
 ## The debug bridge
 
-The editor talks to a game through the game's debug bridge: a connection on the local computer (`127.0.0.1`) only. **Preview saved scene**, **Build & Run** and **Dev** start the game with a bridge on `127.0.0.1:8765` and connect automatically. **Play** does not use the bridge.
+The editor talks to a game through the game's debug bridge: a connection on the local computer (`127.0.0.1`) only. **Preview**, **Run** and **Live Run** start the game with a bridge on `127.0.0.1:8765` and connect automatically. **Play** does not use the bridge.
 
 The status at the right of the menu bar shows **Connecting...**, then **Connected to** and the game's title, with **(no World)** when the game has no `World` to inspect. **Game > Disconnect** closes the connection and leaves the game running.
 

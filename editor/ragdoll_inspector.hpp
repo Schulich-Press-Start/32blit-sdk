@@ -66,7 +66,7 @@ public:
   /// @param entity Entity name.
   /// @return The reason and what to do about it; empty when the buttons work.
   std::string blocker(std::string_view entity) const {
-    if(!world_) return "Start the game to try the fall: Build & Run or Preview saved scene.";
+    if(!world_) return "Start the game to try the fall: Run or Preview.";
     if(!listed_) return "Connecting to the running game...";
     if(std::find(entities_.begin(), entities_.end(), entity) == entities_.end())
       return "The running game has no \"" + std::string(entity) + "\" with a Ragdoll3D. Save the scene and start the game again.";

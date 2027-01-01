@@ -94,7 +94,7 @@ Look at **Scene Viewport**. If the effects are not moving, open **View options..
 
 ![The particle gallery scene with the new embers beside the smoke](../../images/editor/tut-particle/campfire-viewport.png)
 
-Save the scene with **File > Save All** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>). To see it in the game, click **Build & Run** on the menu bar.
+Save the scene with **File > Save All** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>). To see it in the game, click **Run** on the menu bar.
 
 ## Try next
 

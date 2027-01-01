@@ -138,4 +138,4 @@ Saving writes the `.scene` file in a standard format, so comments and custom spa
 
 ## Connected maps
 
-To join the edges of two maps, add reciprocal connections to their `.map.json` sidecars in **Documents**. The viewport shows one map at a time. Use **Build & Run** to walk across the seam in a game that calls `GameScene::cross_map`.
+To join the edges of two maps, add reciprocal connections to their `.map.json` sidecars in **Documents**. The viewport shows one map at a time. Use **Run** to walk across the seam in a game that calls `GameScene::cross_map`.

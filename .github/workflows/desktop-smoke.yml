@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  # Build & Run in the editor depends on this: nothing may compile again when nothing changed.
+  # The editor's Run button depends on this: nothing may compile again when nothing changed.
   rebuild-guard:
     name: Windows / second build compiles nothing
     runs-on: windows-latest

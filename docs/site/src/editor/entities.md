@@ -176,4 +176,4 @@ Components a game declares with `SDK_COMPONENT` appear in the editor once they a
 2. Copy `<build-dir>/registry.json` over the project's `registry.json` (or point the manifest's `registry` at it).
 3. Reopen the project.
 
-Scenes that use custom components need **Build & Run**. The generic player used by **Preview saved scene** only knows the built-in components.
+Scenes that use custom components need **Run**. The generic player used by **Preview** only knows the built-in components.

@@ -114,12 +114,12 @@ namespace editor {
               choose(profile, label.c_str());
             }
             ImGui::Separator();
-            ImGui::TextDisabled("Game / Preview saved scene resolution and game-frame aspect.");
+            ImGui::TextDisabled("Game and Preview resolution and game-frame aspect.");
             ImGui::TextDisabled("Authoring raster and editor window size stay independent.");
             ImGui::TextDisabled("Resolution is saved immediately · next player launch");
             ImGui::EndMenu();
           }
-          ImGui::SetItemTooltip("The next Build & Run / Dev configures this size.\nPreview saved scene requires its matching generic player.");
+          ImGui::SetItemTooltip("The next Run or Live Run configures this size.\nPreview requires its matching generic player.");
           if(ImGui::BeginMenu("Guard band", selected.selected())) {
             for(const auto columns : sdk::render_guard_bands3d) {
               const auto label = columns ? std::to_string(columns) + " columns" : std::string("Off");
@@ -136,7 +136,7 @@ namespace editor {
             ImGui::EndMenu();
           }
           item_tooltip(selected.selected()
-            ? "Renders a larger frame than the screen so reprojection has real pixels at the edges.\nApplies to desktop and Linux builds only; 32blit and web builds ignore it.\nThe next Build & Run / Dev configures it; the editor's views never use it."
+            ? "Renders a larger frame than the screen so reprojection has real pixels at the edges.\nApplies to desktop and Linux builds only; 32blit and web builds ignore it.\nThe next Run or Live Run configures it; the editor's views never use it."
             : "Choose a 3D Resolution first: the guard band is saved with it.");
           ImGui::Separator();
 #endif
@@ -157,7 +157,7 @@ namespace editor {
           }
           ImGui::EndDisabled();
           if(!valid) ImGui::TextDisabled("Enter an integer from 1 to 240.");
-          ImGui::TextDisabled("Saved to project; next Play / Dev / Preview applies it.");
+          ImGui::TextDisabled("Saved to project; the next start applies it.");
           ImGui::TextDisabled("Restart the player after changing settings.");
           ImGui::EndMenu();
         }
@@ -215,21 +215,26 @@ namespace editor {
         ImGui::EndMenu();
       }
 #ifndef __EMSCRIPTEN__
+      const auto disconnect = [this] {
+        if(!ImGui::MenuItem("Disconnect", nullptr, false, connected_ && !busy_)) return;
+        auto_connect_ = false;
+        submit({Operation::Disconnect});
+      };
       if(ImGui::BeginMenu("Game")) {
         if(ImGui::MenuItem("Refresh entities", "F5", false, has_world_ && !busy_)) submit({Operation::Entities});
         if(ImGui::MenuItem("Pause", nullptr, false, connected_ && !busy_ && !paused_)) submit({Operation::Pause});
         if(ImGui::MenuItem("Step 10 ms", nullptr, false, connected_ && !busy_ && paused_)) submit({Operation::Step});
         if(ImGui::MenuItem("Resume", nullptr, false, connected_ && !busy_ && paused_)) submit({Operation::Resume});
-        if(ImGui::MenuItem("Disconnect", nullptr, false, connected_ && !busy_)) {
-          auto_connect_ = false;
-          submit({Operation::Disconnect});
-        }
+        disconnect();
         ImGui::EndMenu();
       }
       if(project_.has_scene_preview() || project_.has_packaged_game() || project_.build_configured()) {
+        // Only what works now is shown. A short wait, such as a reply or a light bake, greys the items instead, so they
+        // do not flicker.
+        const bool in_game = project_.active() || connected_;
         if(project_.scene_preview_running()) {
-          if(ImGui::MenuItem("Restart Viewport Preview", nullptr, false, !busy_)) {
-            run_command = "Restart Viewport Preview";
+          if(ImGui::MenuItem("Restart Preview", nullptr, false, !busy_)) {
+            run_command = "Restart Preview";
             run = [this] {
               project_.restart_scene_preview();
               if(connected_) submit({Operation::Disconnect});
@@ -238,27 +243,29 @@ namespace editor {
           }
           if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("Play the same scene again from the start.\nSaves your changes first.");
-        } else if(project_.has_scene_preview()) {
+        } else if(!in_game && project_.has_scene_preview()) {
           const auto &scene_path = preview_scene_path();
-          if(ImGui::MenuItem("Preview saved scene...", nullptr, false, can_start)) run_game("Preview saved scene", Project::Launch::ScenePreview);
+          if(ImGui::MenuItem("Preview", nullptr, false, can_start)) run_game("Preview", Project::Launch::ScenePreview);
           if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("Play the scene %s without building. Your own C++ code does not run.\nSaves your changes first.\n%s", scene_path.c_str(),
               project_.scene_preview_prerequisite().empty() ? "Uses the project's selected game/preview 3D profile." : project_.scene_preview_prerequisite().c_str());
         }
-        if(project_.has_packaged_game() && ImGui::MenuItem("Play", nullptr, false, can_start)) start_game(Project::Launch::PackagedGame);
-        if(project_.build_configured()) {
-          if(ImGui::MenuItem("Build & Run", nullptr, false, can_start)) run_game("Build & Run", Project::Launch::Build);
+        if(!in_game && project_.has_packaged_game() && ImGui::MenuItem("Play", nullptr, false, can_start)) start_game(Project::Launch::PackagedGame);
+        if(!in_game && project_.build_configured()) {
+          if(ImGui::MenuItem("Run", nullptr, false, can_start)) run_game("Run", Project::Launch::Build);
           if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("Compile and run your own C++ game.\nSaves your changes first.");
-          if(ImGui::MenuItem("Dev", nullptr, false, can_start)) run_game("Dev", Project::Launch::Dev);
+            ImGui::SetTooltip("Build your game and play it.\nSaves your changes first.");
+          if(ImGui::MenuItem("Live Run", nullptr, false, can_start)) run_game("Live Run", Project::Launch::Dev);
           if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("Run your game and rebuild it each time you save code.\nSaves your changes first.");
+            ImGui::SetTooltip("Play your game and update it each time you save.\nSaves your changes first.");
         }
-        if(ImGui::MenuItem("Stop", nullptr, false, project_.active())) {
-          project_.stop();
-          auto_connect_ = false;
-          if(connected_) submit({Operation::Disconnect});
-        }
+        if(project_.active()) {
+          if(ImGui::MenuItem("Stop")) {
+            project_.stop();
+            auto_connect_ = false;
+            if(connected_) submit({Operation::Disconnect});
+          }
+        } else if(connected_) disconnect();
       }
       if(connected_)
         ImGui::TextDisabled("%s", paused_ ? "Paused" : "Running");

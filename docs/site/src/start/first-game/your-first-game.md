@@ -21,7 +21,7 @@ The game is small on purpose, but it uses the same pieces as a bigger one. On th
 
 ## Before you start
 
-You need the desktop editor on Windows, CMake and a C++ compiler for **Build & Run**. [Getting started](../getting-started.md) and [Building on Windows](../building.md) explain how to set them up. You should know a little C++: functions, `if`, `for` loops, variables and structs. The game is about 300 lines of code, all in `game.cpp`, and each part shows every function you add or change in full.
+You need the desktop editor on Windows, CMake and a C++ compiler for **Run**. [Getting started](../getting-started.md) and [Building on Windows](../building.md) explain how to set them up. You should know a little C++: functions, `if`, `for` loops, variables and structs. The game is about 300 lines of code, all in `game.cpp`, and each part shows every function you add or change in full.
 
 ## The art
 
@@ -40,4 +40,4 @@ Download [slime-dodge-art.zip](../../images/start/first-game/slime-dodge-art.zip
 
 ## The finished project
 
-The finished game is in the SDK at `examples/first-game`. Open its folder with **File > Open Project...** to compare it with yours, or click **Build & Run** to play it.
+The finished game is in the SDK at `examples/first-game`. Open its folder with **File > Open Project...** to compare it with yours, or click **Run** to play it.

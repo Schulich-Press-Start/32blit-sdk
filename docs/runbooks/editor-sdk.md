@@ -10,10 +10,10 @@ Read this before touching `editor/`, `libs/game_scene/`, `libs/world/`, `tools/b
 | 2D scenes, maps, sprites, UI, Audio, VFX | Yes | Yes (shared `MapCompositor`, `NativeMapData`, `ParticleEmitter`) |
 | 3D viewport, gizmos, `BlitScene3D`, model import (OBJ/glTF/FBX) | Yes | **No** — never advertise or wire native 3D/model import in web |
 | Raw Tiled import (`blit_tools.py`) | Yes (invokes host Python CLI) | **No** — convert on host, then Import Project ZIP |
-| `Build & Run`, `Preview saved scene`, `Dev`, Live | Yes | **No** — ZIP import/export only (in-memory working copy) |
+| `Run`, `Live Run`, `Preview`, the Live panel | Yes | **No** — ZIP import/export only (in-memory working copy) |
 
-- **Preview vs Build & Run:** **Preview saved scene** runs the generic player (`tools/scene-player`, built-in 2D/3D components only, saved files only). **Build & Run** compiles and runs the project's C++ (`game.cpp`). Both save every edit first through `DocumentCommandTable::save_then_run`; a file that cannot be saved stops the start.
-- **Partial builds:** `BuildState` (`editor/build_state.hpp`) decides what **Build & Run** can leave out, from the files MSBuild's tracking logs say the last successful build read. It needs `<build_dir>/blit-stage-<target>-Debug.cmake`, which `blit_scene_game()` writes only when every custom target in the project is marked `BLIT_TRACKED_INPUTS`. Mark a new SDK custom target only if it runs solely because of files in its `DEPENDS`; otherwise projects using it must be built in full. `python ci/check_incremental_build.py <project> --preset windows --build-dir build-windows` checks that a second build compiles nothing.
+- **Preview vs Run:** **Preview** runs the generic player (`tools/scene-player`, built-in 2D/3D components only, saved files only). **Run** compiles and runs the project's C++ (`game.cpp`). Both save every edit first through `DocumentCommandTable::save_then_run`; a file that cannot be saved stops the start.
+- **Partial builds:** `BuildState` (`editor/build_state.hpp`) decides what **Run** can leave out, from the files MSBuild's tracking logs say the last successful build read. It needs `<build_dir>/blit-stage-<target>-Debug.cmake`, which `blit_scene_game()` writes only when every custom target in the project is marked `BLIT_TRACKED_INPUTS`. Mark a new SDK custom target only if it runs solely because of files in its `DEPENDS`; otherwise projects using it must be built in full. `python ci/check_incremental_build.py <project> --preset windows --build-dir build-windows` checks that a second build compiles nothing.
 - **Windows GDI captures:** Set `SDL_RENDER_DRIVER=software` when taking GDI window screenshots of the editor or SDL player.
 
 ## 2. Native Tilemaps (BTMP v3) & Tiled 1.12.2 Intake

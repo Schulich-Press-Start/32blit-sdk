@@ -218,7 +218,7 @@ void render(uint32_t time) {
 
 ## Play
 
-Save, click **Build & Run** and play a few rounds. A coin bursts into sparkles and chimes, a slime thuds, and **Best** keeps the highest score. Close the game, click **Build & Run** again: **Best** still shows your record.
+Save, click **Run** and play a few rounds. A coin bursts into sparkles and chimes, a slime thuds, and **Best** keeps the highest score. Close the game, click **Run** again: **Best** still shows your record.
 
 ![After closing and starting the game again, Best still shows 4](../../images/start/first-game/best-after-relaunch.png)
 

@@ -67,7 +67,7 @@ void a_refused_command_stops_the_fall_and_says_why() {
 
 void blocker_names_what_is_missing() {
   editor::RunningRagdolls running;
-  CHECK(running.blocker("guard").find("Build & Run") != std::string::npos);
+  CHECK(running.blocker("guard").find("Run") != std::string::npos);
   running = playing();
   CHECK(running.blocker("guard").empty());
   CHECK(running.blocker("other").find("other") != std::string::npos);

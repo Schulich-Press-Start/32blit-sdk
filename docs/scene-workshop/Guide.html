@@ -63,7 +63,7 @@
         <li>Choose <strong>File → New Project…</strong>, enter <code>My Game</code>, and pick the extracted kit folder as its parent. The editor creates a new child folder, not a copy of Garden Walk.</li>
         <li>In <strong>Sprites → + → Browse for PNG…</strong>, choose the included <code>32blit-sdk\docs\scene-workshop\Import These PNGs\coin.png</code> or a small PNG of your own. Accept the project copy path and click <strong>Import</strong>. For the coin, set the frame grid to <strong>8 × 8</strong>, choose cell <strong>0</strong>, and add a named clip. For a single-image sprite, the default full-image frame is fine.</li>
         <li><strong>Save All</strong>, then drag the saved <code>.sprite.json</code> from <strong>Project Files</strong> onto the game rectangle in the <code>scenes/main.scene</code> viewport.</li>
-        <li><strong>Save All → Preview Viewport</strong>. Your image appears. Stop or save and use <strong>Restart Viewport Preview</strong> to check a new placement.</li>
+        <li><strong>Save All → Preview</strong>. Your image appears. Stop or save and use <strong>Restart Preview</strong> to check a new placement.</li>
       </ol>
       <p class="callout"><strong>What was created?</strong> <code>blit-project.json</code> names the startup scene, <code>registry.json</code> describes available components, <code>scenes/</code> and <code>assets/</code> hold your content, <code>Runtime/</code> holds the generic preview, and <code>game.cpp</code> and the CMake files are the source project. A blank starter scene gives a blank preview until you place art.</p>
     </section>
@@ -131,14 +131,14 @@
       <dl>
         <dt>Play: run the packaged game</dt>
         <dd>Starts the EXE named in <code>windows.play_exe</code>, with no compiler and no build. Garden Walk’s packaged EXE includes its existing C++ rules. In the editor it runs from the project folder and reads saved project data; changing <code>game.cpp</code> does not change that binary. Relaunch after saving data changes.</dd>
-        <dt>Preview Viewport: check authored art without compiling</dt>
-        <dd>Starts the generic player at <code>windows.preview_exe</code>. It loads built-in components, maps, and animations, not your <code>game.cpp</code> or custom components. While it runs, <strong>Restart Viewport Preview</strong> reloads the saved scene by restarting the preview process.</dd>
-        <dt>Build &amp; Run: compile and run your game’s C++</dt>
+        <dt>Preview: check authored art without compiling</dt>
+        <dd>Starts the generic player at <code>windows.preview_exe</code>. It loads built-in components, maps, and animations, not your <code>game.cpp</code> or custom components. While it runs, <strong>Restart Preview</strong> reloads the saved scene by restarting the preview process.</dd>
+        <dt>Run: compile and run your game’s C++</dt>
         <dd>Uses CMake to configure the project preset, build the <code>game</code> target in Debug, and launch the manifest’s build output. Use this for new game rules and components even if a prebuilt option is visible. A failed build does not fall back to a different executable.</dd>
-        <dt>Dev: watch a Debug build while you edit</dt>
+        <dt>Live Run: watch a Debug build while you edit</dt>
         <dd>Starts <code>blit dev</code> with build-on-save and the local Debug bridge. It can reload the startup scene and associated map; list additional project-relative dependencies in the manifest’s <code>scene_watch</code> when needed. Initial loading and game rules still live in your code. Stop the watcher before building in its folder from a separate terminal.</dd>
       </dl>
-      <p><strong>Save All</strong> before launching or restarting. Check <strong>Tools → Build / Game Log</strong> for configure, build, and game output. With a bridge-enabled Debug game, the editor can connect <strong>Live</strong> for inspection and temporary edits. Prebuilt Play and Preview Viewport do not request a bridge.</p>
+      <p><strong>Save All</strong> before launching or restarting. Check <strong>Tools → Build / Game Log</strong> for configure, build, and game output. With a bridge-enabled Debug game, the editor can connect <strong>Live</strong> for inspection and temporary edits. Prebuilt Play and Preview do not request a bridge.</p>
     </section>
 
     <section id="code">
@@ -146,7 +146,7 @@
       <p>A scene supplies data, not behavior. The starter uses <code>blit_scene_game(game SOURCES game.cpp)</code> to link the desktop scene runtime. The SDK calls <code>init()</code> once, <code>update(time)</code> for simulation, and <code>render(time)</code> for drawing; the timestamp is in milliseconds. Open the project in <code>init()</code>, change runtime state in <code>update()</code>, and draw the world before HUD, UI, or dialogue in <code>render()</code>.</p>
       <p>Before continuing, <a href="#compiler">set up a compiler</a> and make sure you can build the starter project.</p>
       <h3>Move an authored sprite</h3>
-      <p>In your starter scene, select the dropped sprite and read its name in <strong>Entities</strong>. In <code>game.cpp</code>, replace the empty <code>update</code> with this function, using that name in place of <code>coin</code>. Save and use <strong>Build &amp; Run</strong>. With the game window focused, hold <kbd>→</kbd>, <kbd>D</kbd>, or D-pad right to move the sprite. This example deliberately has no collision.</p>
+      <p>In your starter scene, select the dropped sprite and read its name in <strong>Entities</strong>. In <code>game.cpp</code>, replace the empty <code>update</code> with this function, using that name in place of <code>coin</code>. Save and use <strong>Run</strong>. With the game window focused, hold <kbd>→</kbd>, <kbd>D</kbd>, or D-pad right to move the sprite. This example deliberately has no collision.</p>
       <pre><code>void update(uint32_t) {
   sdk::Transform2D *p = game.position("coin");
   if (p &amp;&amp; blit::button_held(blit::Button::DPAD_RIGHT)) p-&gt;x += 1.0f;
@@ -185,11 +185,11 @@ cmake --preset windows-mingw "-D32BLIT_DIR=$sdk" "-DCMAKE_PREFIX_PATH=$(cygpath 
 cmake --build build-mingw --target game
 ./build-mingw/Debug/game.exe</code></pre>
       <p>To use UCRT64 from the editor, set <code>windows.preset</code> to <code>windows-mingw</code>, <code>windows.build_dir</code> to <code>build-mingw</code>, and <code>windows.exe</code> to <code>build-mingw/Debug/game.exe</code> in <code>blit-project.json</code>. Then launch <code>"$kit/Editor/32blit-editor.exe"</code> from that shell and reopen the project. Do not change <code>play_exe</code> or <code>preview_exe</code> to select a compiler.</p>
-      <h3>Optional: install the Dev CLI</h3>
-      <p>Dev additionally needs Python 3.9+ and the SDK’s <code>blit</code> CLI (not the older <code>32blit</code> asset packer). In Developer PowerShell, with <code>$sdk</code> defined above:</p>
+      <h3>Optional: install the command line tool for Live Run</h3>
+      <p>Live Run additionally needs Python 3.9+ and the SDK’s <code>blit</code> CLI (not the older <code>32blit</code> asset packer). In Developer PowerShell, with <code>$sdk</code> defined above:</p>
       <pre><code>py -m pip install -e "$sdk\tools\blit-tools"
 blit --help</code></pre>
-      <p>If installed into a virtual environment, activate it before launching the editor. Otherwise ensure the Python Scripts directory that contains <code>blit.exe</code> is on <code>PATH</code>. Open the editor from the same environment and choose <strong>Dev</strong> instead of <strong>Build &amp; Run</strong>.</p>
+      <p>If installed into a virtual environment, activate it before launching the editor. Otherwise ensure the Python Scripts directory that contains <code>blit.exe</code> is on <code>PATH</code>. Open the editor from the same environment and choose <strong>Live Run</strong> instead of <strong>Run</strong>.</p>
       <h3>Make a shareable Release build</h3>
       <p>Close the running game, then build and install from the project. With MSVC:</p>
       <pre><code>cmake --build build-windows --config Release --target game
@@ -204,20 +204,20 @@ cmake --install build-mingw-release --prefix dist</code></pre>
     <section id="help">
       <h2>How to troubleshoot a project</h2>
       <dl>
-        <dt>The editor cannot create a project, or Preview Viewport is missing.</dt>
+        <dt>The editor cannot create a project, or Preview is missing.</dt>
         <dd>Extract all files, including <code>Editor/SceneStarter</code>. A generated project needs its copied <code>Runtime/</code> and DLLs for compiler-free preview. Garden Walk uses packaged <strong>Play</strong>; not every project offers both prebuilt modes.</dd>
-        <dt>Play, Preview Viewport, Restart Viewport Preview, or Open Project is unavailable.</dt>
-        <dd>Save or discard pending edits. Stop a running game or Dev watcher and disconnect Live before switching projects. Select the directory containing <code>blit-project.json</code>, not the outer kit or <code>scenes/</code> folder.</dd>
+        <dt>Play, Preview, Restart Preview, or Open Project is unavailable.</dt>
+        <dd>Save or discard pending edits. Stop a running game or Live Run and disconnect Live before switching projects. Select the directory containing <code>blit-project.json</code>, not the outer kit or <code>scenes/</code> folder.</dd>
         <dt>The preview is blank or the sprite does not appear.</dt>
-        <dd>Check that the entity is in the manifest’s startup scene, has both <code>Transform2D</code> and <code>Sprite</code>, and is inside the game rectangle. Check the saved descriptor stem, PNG path, and clip name. Use the build/game log or on-screen diagnostic for a file or scene error. Use <strong>Build &amp; Run</strong> for scenes that need custom components.</dd>
+        <dd>Check that the entity is in the manifest’s startup scene, has both <code>Transform2D</code> and <code>Sprite</code>, and is inside the game rectangle. Check the saved descriptor stem, PNG path, and clip name. Use the build/game log or on-screen diagnostic for a file or scene error. Use <strong>Run</strong> for scenes that need custom components.</dd>
         <dt>A wall draws but does not block, or an empty-looking cell blocks.</dt>
         <dd>Inspect the <code>solid</code> overlay, the tile’s base property, and any cell override. Hiding a render layer does not remove its collision. In your own code, make sure movement actually checks solidity; adding a collider or setting a tile flag does not attach movement or physics.</dd>
         <dt>My C++ change is absent from the running game.</dt>
-        <dd>Use <strong>Build &amp; Run</strong> or run your newly built EXE. Packaged Play and Preview Viewport never compile. After asset changes, save and restart Play, or build the <code>game</code> target again to refresh the standalone build’s staged <code>data/</code>.</dd>
+        <dd>Use <strong>Run</strong> or run your newly built EXE. Packaged Play and Preview never compile. After asset changes, save and restart Play, or build the <code>game</code> target again to refresh the standalone build’s staged <code>data/</code>.</dd>
         <dt>CMake cannot find the compiler, SDK, or SDL.</dt>
         <dd>Read the first configure error in <strong>Tools → Build / Game Log</strong>. Verify the developer shell and <code>cmake --version</code>, confirm <code>32BLIT_DIR</code> points to the kit’s SDK folder containing <code>32blit-config.cmake</code>, and use the SDL path for your compiler, not the other toolchain’s binaries. If a build directory was configured with another generator or copied from another PC, stop the game, move that generated directory aside, and configure again.</dd>
         <dt>Windows cannot replace the executable, or the exported game is missing a DLL or data.</dt>
-        <dd>Close all running copies and stop Dev before rebuilding. For distribution, use the whole installed <code>dist/bin/</code> directory; copying only the EXE breaks runtime discovery. Keep an x64 build with its matching runtime DLLs.</dd>
+        <dd>Close all running copies and stop Live Run before rebuilding. For distribution, use the whole installed <code>dist/bin/</code> directory; copying only the EXE breaks runtime discovery. Keep an x64 build with its matching runtime DLLs.</dd>
         <dt>The font imported, but some characters appear in the wrong place.</dt>
         <dd>Check the <a href="#fonts">sheet grid and ASCII slot order</a>, including blank space at 32, and compare the preview glyphs before assigning the font. Check the cell size and gaps if glyphs are clipped or shifted.</dd>
       </dl>

@@ -26,9 +26,9 @@ The new project contains:
 | `registry.json` | The list of built-in components and their fields, so scenes can use them before the first build. |
 | `game.cpp`, `CMakeLists.txt`, `CMakePresets.json` | The source of a generic scene game. You can run the project without editing them. |
 | `.gitignore` | Ignores build folders, `CMakeUserPresets.json` and the editor layout file. |
-| `Runtime/` | Only in the packaged editor kit: a prebuilt generic player, so **Preview saved scene** works without a compiler. |
+| `Runtime/` | Only in the packaged editor kit: a prebuilt generic player, so **Preview** works without a compiler. |
 
-The source files come from `Editor/SceneStarter/` in the packaged editor kit. A development build of the editor without `SceneStarter` uses `templates/scene-game` from the SDK instead, and the new project has no `Runtime/` folder. In that case use **Build & Run** to try the project.
+The source files come from `Editor/SceneStarter/` in the packaged editor kit. A development build of the editor without `SceneStarter` uses `templates/scene-game` from the SDK instead, and the new project has no `Runtime/` folder. In that case use **Run** to try the project.
 
 ## Open a project
 
@@ -38,7 +38,7 @@ Choose **File > Open Project...** and select the folder that contains `blit-proj
 32blit-editor.exe --project C:\Games\garden-walk
 ```
 
-**New Project...** and **Open Project...** are disabled while you have unsaved changes or a running or connected game. Save or discard your edits, stop the game and disconnect first. Only open projects you trust: **Build & Run** and **Dev** run the project's own build scripts.
+**New Project...** and **Open Project...** are disabled while you have unsaved changes or a running or connected game. Save or discard your edits, stop the game and disconnect first. Only open projects you trust: **Run** and **Live Run** run the project's own build scripts.
 
 Command line options:
 
@@ -76,12 +76,12 @@ The manifest is a JSON object. Only `scene` is required. Paths are project-relat
 | Field | Meaning |
 | --- | --- |
 | `name` | The project name written by **New Project**. The editor itself shows the folder name. |
-| `scene` | The startup scene that **Play**, **Build & Run** and the generic player load first. |
+| `scene` | The startup scene that **Play**, **Run** and the generic player load first. |
 | `registry` | The component registry the editor uses to list components and fields. Without it, the editor looks for `registry.json` in the platform's `build_dir`. |
-| `target` | The CMake target that **Build & Run** and **Dev** build. |
+| `target` | The CMake target that **Run** and **Live Run** build. |
 | `windows`, `linux` | Settings for each host platform (see the next table). The editor reads the one for the platform it runs on. |
 | `collision_categories` | Up to 32 names for the `BoxCollider2D.category` numbers, in number order. Written by **File > Collision Categories...**. See [Entities](entities.md#boxcollider2d-categories). |
-| `scene_watch` | Extra paths that **Dev** watches for changes, such as sprite descriptors the game loads itself. |
+| `scene_watch` | Extra paths that **Live Run** watches for changes, such as sprite descriptors the game loads itself. |
 | `sprite_preloads` | An object that maps a `.scene` path to an array of sprite stems. The player loads these sprites with the scene, for sprites that game code assigns at runtime. |
 | `render3d` | The 3D resolution as `{"width": 320, "height": 240}`, with an optional `"guard_band": 16` or `32`. Written by **Project Rendering > 3D Resolution** and **Guard band**. |
 | `render_fps` | Render target from 1 to 240 frames per second. Default 60. |
@@ -91,11 +91,11 @@ Platform fields:
 
 | Field | Meaning |
 | --- | --- |
-| `preset` | CMake configure preset used by **Build & Run**, **Dev** and **Reconfigure**. |
+| `preset` | CMake configure preset used by **Run**, **Live Run** and **Reconfigure**. |
 | `build_dir` | Build folder for that preset. |
-| `exe` | The executable that **Build & Run** starts after building. |
+| `exe` | The executable that **Run** starts after building. |
 | `play_exe` | A packaged game that **Play** starts without building. |
-| `preview_exe` | The generic player that **Preview saved scene** starts. |
+| `preview_exe` | The generic player that **Preview** starts. |
 | `preview_profiles` | Generic players for each 3D resolution, for example `{"320x240": "Runtime/profiles/320x240/game.exe"}`. Used when `render3d` is set. |
 
 Edit the manifest in **Documents** (open it from **Project Files**). Reopen the project after changing paths so the editor reads them again.
@@ -106,11 +106,11 @@ Edit the manifest in **Documents** (open it from **Project Files**). Reopen the 
 
 ![The Project Rendering menu with the 3D Resolution submenu open](../images/editor/menu-project-rendering.png)
 
-- **3D Resolution** chooses **Build default**, 160x120, 320x240, 480x272 or 640x480. The choice is saved immediately as `render3d`. The next **Build & Run** or **Dev** reconfigures the game at that size, and **Preview saved scene** starts the matching generic player from `preview_profiles`. The 3D views in the editor also render at this size unless you override it with **View > Viewport resolution**. Changing the size keeps the guard band; **Build default** removes it with `render3d`.
-- **Guard band** chooses **Off**, **16 columns** or **32 columns**, available once a 3D resolution is chosen. The choice is saved immediately as `render3d.guard_band`, and the next **Build & Run** or **Dev** renders that many extra columns on each side of the game screen (and three quarters as many rows), for [3D reprojection](../start/3d-reprojection.md#the-guard-band). It applies to desktop and Linux builds only: the project's 32blit and web builds ignore it with a CMake warning. The screen, **Preview saved scene** and the editor's own 3D views keep the chosen resolution. See [Guard band](../start/resolution.md#guard-band) for the sizes.
+- **3D Resolution** chooses **Build default**, 160x120, 320x240, 480x272 or 640x480. The choice is saved immediately as `render3d`. The next **Run** or **Live Run** reconfigures the game at that size, and **Preview** starts the matching generic player from `preview_profiles`. The 3D views in the editor also render at this size unless you override it with **View > Viewport resolution**. Changing the size keeps the guard band; **Build default** removes it with `render3d`.
+- **Guard band** chooses **Off**, **16 columns** or **32 columns**, available once a 3D resolution is chosen. The choice is saved immediately as `render3d.guard_band`, and the next **Run** or **Live Run** renders that many extra columns on each side of the game screen (and three quarters as many rows), for [3D reprojection](../start/3d-reprojection.md#the-guard-band). It applies to desktop and Linux builds only: the project's 32blit and web builds ignore it with a CMake warning. The screen, **Preview** and the editor's own 3D views keep the chosen resolution. See [Guard band](../start/resolution.md#guard-band) for the sizes.
 - **Render target (FPS)** takes a whole number from 1 to 240. **Motion interpolation** turns on interpolation between fixed updates. Click **Save Rendering** to write both. The simulation always runs at 100 Hz, and the target is a limit, not a guarantee of device speed.
 
-Restart **Play**, **Dev** or **Preview saved scene** to apply new settings. They do not change a game that is already running.
+Restart **Play**, **Live Run** or **Preview** to apply new settings. They do not change a game that is already running.
 
 ## Viewport resolution
 

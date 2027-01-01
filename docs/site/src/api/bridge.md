@@ -84,13 +84,13 @@ blit dev --build-dir build --target my-game --exe build/my-game --build-on-save 
 - `--scene PATH` reloads that scene in the running game when you save it, without rebuilding. An invalid scene file reports `file:line` and keeps the current scene. `--scene-watch PATH` adds files the scene includes.
 - A failed build leaves the running game alone.
 
-The editor's **Dev** button runs `blit dev` for the open project.
+The editor's **Live Run** button runs `blit dev` for the open project.
 
 ## In the editor
 
 [Logs, console and live editing](../editor/logs-and-console.md) describes these panels in full.
 
-**Build & Run** and **Dev** connect the editor to the game automatically. To connect to a game you started yourself, choose **File > Attach to Running Game...** and enter its bridge address. Then:
+**Run** and **Live Run** connect the editor to the game automatically. To connect to a game you started yourself, choose **File > Attach to Running Game...** and enter its bridge address. Then:
 
 - The **Live** panel lists the game's named entities. Select one, pick a component, change a field and click **Apply**. Live edits change only the running game, not the project files.
 - The **Game** menu has **Refresh entities** (<kbd>F5</kbd>), **Pause**, **Step 10 ms**, **Resume** and **Disconnect**.

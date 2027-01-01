@@ -218,7 +218,7 @@ void render(uint32_t time) {
 
 ## Play
 
-Save `game.cpp`, choose **File > Save All** in the editor and click **Build & Run**. The first build configures CMake and compiles the SDK, which takes a few minutes; later builds take seconds. To watch progress or read compiler errors, open **Tools** (dock **+** > **Tools**) and choose **Build / Game Log**.
+Save `game.cpp`, choose **File > Save All** in the editor and click **Run**. The first build configures CMake and compiles the SDK, which takes a few minutes; later builds take seconds. To watch progress or read compiler errors, open **Tools** (dock **+** > **Tools**) and choose **Build / Game Log**.
 
 Walk around with the arrow keys or <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>. The character plays its walk clip while moving, breathes while standing, turns to face left and right, and stops at the walls. Close the game window when you are done.
 
@@ -226,7 +226,7 @@ Walk around with the arrow keys or <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D
 
 | Problem | Fix |
 | --- | --- |
-| **Build & Run** is greyed out. | A game is still running or connected. Click **Stop**. |
+| **Run** is not on the menu bar. | A game is still running or connected. Click **Stop**. |
 | The player does not move. | The action names in `assets/input.bindings` must match the code exactly, for example `move_left`. Check the **Build / Game Log** for a message about the bindings file. |
 | The player walks through the wall. | The wall tile needs `solid` ticked in the tileset, and the tileset must be saved. |
 | The player is drawn down and to the right of where you placed it. | Set the `Sprite` offsets to `-8`. |

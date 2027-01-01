@@ -22,7 +22,7 @@ namespace editor {
   namespace {
     constexpr std::string_view record_header = "blit-build-state 1";
     constexpr const char *record_name = ".blit-build-state";
-    // The configuration Build & Run builds.
+    // The configuration Run builds.
     constexpr const char *configuration = "Debug";
 
     // FNV-1a. The result is only compared with one written by the same function.

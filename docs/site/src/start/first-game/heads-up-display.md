@@ -152,7 +152,7 @@ void render(uint32_t time) {
 
 ## Play
 
-Save, click **Build & Run**, and press <kbd>Z</kbd> or click **Play**. Collect a few coins, let a slime catch you, read the GAME OVER message and press **Play** again: the score goes back to 0 and a new round starts.
+Save, click **Run**, and press <kbd>Z</kbd> or click **Play**. Collect a few coins, let a slime catch you, read the GAME OVER message and press **Play** again: the score goes back to 0 and a new round starts.
 
 ![The menu at the start, a round, GAME OVER, and a new round after pressing Play](../../images/start/first-game/game-over-restart.gif)
 

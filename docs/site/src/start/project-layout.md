@@ -21,7 +21,7 @@ My Game/
   .gitignore            ignores build folders and the editor layout file
 ```
 
-The packaged editor kit also copies a `Runtime/` folder with a prebuilt generic player for **Preview saved scene**.
+The packaged editor kit also copies a `Runtime/` folder with a prebuilt generic player for **Preview**.
 
 ## A project with content
 
@@ -77,7 +77,7 @@ Building the `game` target copies `blit-project.json`, `registry.json`, the whol
 
 At startup the game picks its data folder like this:
 
-1. If the working folder contains `blit-project.json` and the executable lives somewhere inside that folder, it reads the project itself. This is how the editor runs **Build & Run**, **Dev** and **Play**, and how `.\build-windows\Debug\game.exe` behaves when you start it from the project folder.
+1. If the working folder contains `blit-project.json` and the executable lives somewhere inside that folder, it reads the project itself. This is how the editor starts your game with **Run**, **Live Run** and **Play**, and how `.\build-windows\Debug\game.exe` behaves when you start it from the project folder.
 2. Otherwise it reads `data/` next to the executable. A shared game uses this copy, so rebuild after changing a scene or an asset before you share it.
 
 Build folders (`build-windows`, `build-mingw`, `build-linux` and any folder starting with `build-`) are never copied. Keep your own scratch files out of `assets/` and `scenes/`, because everything in those folders ships with the game.

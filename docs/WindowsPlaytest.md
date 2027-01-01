@@ -18,7 +18,7 @@ Going beyond Pong? Read [SDK coding conventions](SDKConventions.md) for game cod
 
 The launchers and editor **Play** run the bundled Windows games from the correct project folders. Restart the game to see saved scene, map, and sprite edits. The prebuilt games do not compile C++ or repack PNGs. To rebuild, use the source-build workflow in the tutorial.
 
-## Optional: build and live-reload with Dev
+## Optional: build and live-reload with Live Run
 
 For the tested Windows source build, install **Visual Studio or Build Tools with Desktop development with C++**, **CMake**, and **Python**. Use the SDK revision listed in `revisions.txt`. MSYS2 is not required to run the kit, and MSYS2-only source builds are not verified for this handoff.
 
@@ -30,7 +30,7 @@ py -m pip install '32blit==0.7.4' 'bitstring<5' -e "$sdk\tools\blit-tools"
 & '.\Configure Dev.cmd' team-pong $sdk
 ```
 
-Make sure `cmake` and `blit` are on `PATH`. Use `32blit-platformer` instead of `team-pong` to configure Platformer. Once configuration succeeds, click **Dev** in that project's editor. The script passes `32BLIT_DIR` and uses the build folder expected by the project. If CMake reports an incompatible cache, use a fresh extraction instead of copying generated build files between machines. **Play** is unchanged and requires none of this.
+Make sure `cmake` and `blit` are on `PATH`. Use `32blit-platformer` instead of `team-pong` to configure Platformer. Once configuration succeeds, click **Live Run** in that project's editor. The script passes `32BLIT_DIR` and uses the build folder expected by the project. If CMake reports an incompatible cache, use a fresh extraction instead of copying generated build files between machines. **Play** is unchanged and requires none of this.
 
 ## Editing and feedback
 

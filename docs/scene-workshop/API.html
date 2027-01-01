@@ -460,10 +460,10 @@ bool restore_checkpoint(sdk::GameScene &amp;game, std::string &amp;error) {
         </table>
         <p>The bridge defaults to enabled for native SDL Debug builds; configure <code>BLIT_DEV_BRIDGE=OFF</code> to omit it. It is not linked in Release, handheld, or browser builds. Start a bridge-enabled executable with <code>--bridge 127.0.0.1:6132</code>, or use the editor's <strong>Dev</strong> mode. Connections are IPv4 loopback only.</p>
         <h3>Inspect a live game from a terminal</h3>
-        <p>After <a href="Guide.html#compiler">building Garden Walk in Debug and installing the Dev CLI</a>, run the first command in the project folder. Run the second in another developer shell. Each <code>step</code> advances one 10 ms simulation update while paused.</p>
+        <p>After <a href="Guide.html#compiler">building Garden Walk in Debug and installing the <code>blit</code> tool</a>, run the first command in the project folder. Run the second in another developer shell. Each <code>step</code> advances one 10 ms simulation update while paused.</p>
         <pre><code>.\build-windows\Debug\game.exe --bridge 127.0.0.1:6132
 blit console --exec "pause" --exec "get player.Transform2D" --exec "step" --exec "resume"</code></pre>
-        <p>Live edits change the running world, not authored files. Dev can watch authored scenes and rebuild C++; its restart snapshot restores registered World data only, not other game globals, audio, or timers. See <a href="../../32blit-sdk/docs/Tools.md">development tools</a> for watch paths, console actions, and process behavior.</p>
+        <p>Live edits change the running world, not authored files. Live Run can watch authored scenes and rebuild C++; its restart snapshot restores registered World data only, not other game globals, audio, or timers. See <a href="../../32blit-sdk/docs/Tools.md">development tools</a> for watch paths, console actions, and process behavior.</p>
       </section>
       <footer><a href="#top">Back to top</a> · <a href="Guide.html">Windows guide</a> · <a href="CoreAPI.html">Core SDK reference</a></footer>
     </main>

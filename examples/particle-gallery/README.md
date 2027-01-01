@@ -23,4 +23,4 @@ Like the original, which draws with `screen.circle` and `screen.pixel`, every ef
 
 The ground and block positions are measured from where each particle was born, so they move with the emitter's entity. If you move an emitter, move the floor sprites to match. The VFX tab draws the ground and blocks under its preview.
 
-Use **Build & Run** to try the buttons, or **Preview saved scene** to watch the saved assets without compiling. See `docs/Particles.md` for every recipe field and its limits.
+Use **Run** to try the buttons, or **Preview** to watch the saved assets without compiling. See `docs/Particles.md` for every recipe field and its limits.

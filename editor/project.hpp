@@ -36,13 +36,13 @@ namespace editor {
     /// @brief Reports whether the manifest names a build target for this platform.
     /// @return True when Build and Dev are available.
     bool build_configured() const { return !target_.empty(); }
-    /// @brief Reports whether Preview saved scene can be offered.
+    /// @brief Reports whether Preview can be offered.
     /// @return True when a runtime profile or a generic player is configured.
     bool has_scene_preview() const { return render_profile_.selected() || !preview_exe_.empty(); }
-    /// @brief Project-relative path of the generic player used by Preview saved scene.
+    /// @brief Project-relative path of the generic player used by Preview.
     /// @return The path; empty when none is configured.
     const std::string &scene_preview_executable() const { return preview_exe_; }
-    /// @brief What is missing before Preview saved scene can run, such as an uninstalled runtime profile.
+    /// @brief What is missing before Preview can run, such as an uninstalled runtime profile.
     /// @return A message for the user; empty when nothing is missing.
     const std::string &scene_preview_prerequisite() const { return preview_error_; }
     /// @brief Reports whether the manifest names a packaged game executable.
@@ -54,7 +54,7 @@ namespace editor {
     /// @brief Reports whether a game is running: playing, or Dev once its bridge reported "Connected:".
     /// @return True while the game can be inspected.
     bool running() const;
-    /// @brief Reports whether the running process is Preview saved scene.
+    /// @brief Reports whether the running process is Preview.
     /// @return True while the generic player runs a saved scene.
     bool scene_preview_running() const;
     /// @brief What start() runs.
@@ -73,9 +73,9 @@ namespace editor {
     /// @param address Bridge address passed to the game.
     /// @param scene Saved scene for ScenePreview; empty means the startup scene.
     void start(Launch mode, const std::string &address, std::string_view scene = {});
-    /// @brief Restarts a running Preview saved scene on the same scene, so it picks up saved changes.
+    /// @brief Restarts a running Preview on the same scene, so it picks up saved changes.
     void restart_scene_preview();
-    /// @brief Scene of the current or last Preview saved scene.
+    /// @brief Scene of the current or last Preview.
     /// @return Project-relative path; empty for other launches.
     const std::string &preview_scene() const { return preview_scene_; }
     /// @brief Runs CMake configure again, when a build is configured and nothing is running.

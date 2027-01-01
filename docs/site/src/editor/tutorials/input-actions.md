@@ -9,7 +9,7 @@ Games built with `sdk::InputActions` read named **actions** such as `move_left` 
 
 You will need:
 
-- The desktop editor, with a C++ build toolchain for **Build & Run** (see [Building](../../start/building.md)).
+- The desktop editor, with a C++ build toolchain for **Run** (see [Building](../../start/building.md)).
 - A copy of `examples/garden-walk` from the SDK. Work on a copy so the original example stays unchanged.
 
 ## 1. Open the bindings
@@ -64,7 +64,7 @@ Click **x** beside the new `Return` in the `route` row. The list goes back to th
 ## 6. Save and try it
 
 1. Choose **File > Save All** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>).
-2. Click **Build & Run** on the menu bar. The first build takes a few minutes; progress appears in **Tools > Build / Game Log**.
+2. Click **Run** on the menu bar. The first build takes a few minutes; progress appears in **Tools > Build / Game Log**.
 3. In the game window, press <kbd>P</kbd>: the pause menu opens. Press <kbd>Space</kbd> to choose the highlighted item, **Resume**. <kbd>2</kbd> and <kbd>Escape</kbd> no longer open the menu.
 
 ![Garden Walk with the pause menu opened by the P key](../../images/editor/tut-input/game-paused.png)

@@ -6,7 +6,7 @@ summary: Create a project, paint a map, add a walking player sprite with collisi
 
 This tutorial makes a small top-down game: a character that walks around a meadow and cannot walk through bushes, fences or rocks. It uses the editor for all the data and about 40 lines of C++ for the movement.
 
-You need the desktop editor on Windows, CMake and a C++ compiler for **Build & Run** (see [Building](../../start/building.md)), and two PNGs: [meadow.png](../../images/editor/tut-tilemap/meadow.png) (tiles) and [walker.png](../../images/editor/tut-topdown/walker.png) (four 16 x 16 walking frames).
+You need the desktop editor on Windows, CMake and a C++ compiler for **Run** (see [Building](../../start/building.md)), and two PNGs: [meadow.png](../../images/editor/tut-tilemap/meadow.png) (tiles) and [walker.png](../../images/editor/tut-topdown/walker.png) (four 16 x 16 walking frames).
 
 ## 1. Create the project
 
@@ -72,7 +72,7 @@ Steps 11 to 16 (terrain) are optional for this game; the pond and the path are d
 
 ## 6. Save
 
-Choose **File > Save All**. **Build & Run** also saves everything before it starts.
+Choose **File > Save All**. **Run** also saves everything before it starts.
 
 ![The scene with the player on the map, saved](../../images/editor/tut-topdown/scene-ready.png)
 
@@ -143,19 +143,19 @@ How collision works: `move_against_tiles` asks the map whether a cell is solid w
 
 ## 8. Play
 
-Click **Build & Run** in the menu bar. The first build configures CMake and compiles the SDK, which takes a few minutes; later builds are quicker. To see progress and errors, open **Tools** (dock **+** > **Tools**) and choose **Build / Game Log**.
+Click **Run** in the menu bar. The first build configures CMake and compiles the SDK, which takes a few minutes; later builds are quicker. To see progress and errors, open **Tools** (dock **+** > **Tools**) and choose **Build / Game Log**.
 
 When the game window opens, walk with the arrow keys. The player stops at bushes, the fence, rocks and the map edges, and the camera follows.
 
 ![The running game: the player has walked into a bush and stopped, and the camera has scrolled with it](../../images/editor/tut-topdown/game-running.png)
 
-To change the level, close the game, edit the map or scene, **Save All**, and click **Build & Run** again.
+To change the level, close the game, edit the map or scene, **Save All**, and click **Run** again.
 
 ## If something goes wrong
 
 | Problem | Fix |
 | --- | --- |
-| **Build & Run** is greyed out. | A game is still running or connected. Click **Stop**. |
+| **Run** is not on the menu bar. | A game is still running or connected. Click **Stop**. |
 | The player walks through rocks. | The rock tile is not marked `solid` in the tileset, or a **Walkable** override is painted on it. Check with **View options... > Show Tile Property > solid**. |
 | The player does not move. | Check that the entity key is exactly `player` and that it has both `Transform2D` and `BoxCollider2D`. |
 | The view does not follow. | Set **follow** on the camera's `Camera2D` to `player`, and check the entity is called `camera`. |

@@ -87,6 +87,6 @@ Choose **File > Save All** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>). The 
 
 - Import the same model again with a different **Name**, and compare a model with one colour per face: the importer turns those into separate materials instead of per-vertex colours.
 - Use **Rotate** on the toolbar and drag a ring of the gizmo to turn the cube.
-- Click **Preview saved scene** on the menu bar to see the scene in the game player.
+- Click **Preview** on the menu bar to see the scene in the game player.
 
 Every import option is described in [Meshes and model import](../meshes-import.md), and the lighting modes and materials in [3D scenes](../three-d.md#lighting).

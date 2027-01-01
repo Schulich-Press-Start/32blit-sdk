@@ -9,11 +9,11 @@ Each entry starts with what you see, then explains the cause and the fix. Many p
 
 ## Launching and building
 
-**Preview saved scene, Build & Run or Dev is greyed out.**
-They are disabled while a game, build or Dev session is running or the editor is connected: click **Stop** or **Game > Disconnect** first.
+**Preview, Run and Live Run are gone from the menu bar.**
+They are hidden while a game or build is running or the editor is connected: click **Stop** or **Disconnect** first.
 
 **A launch command is missing from the menu bar.**
-The commands depend on `blit-project.json`. **Build & Run** and **Dev** need `target` and the platform's `preset`, `build_dir` and `exe`. **Preview saved scene** needs `preview_exe` (or `render3d` with `preview_profiles`). **Play** needs `play_exe`. Edit the manifest and reopen the project. See [Projects](projects.md#blit-projectjson).
+The commands depend on `blit-project.json`. **Run** and **Live Run** need `target` and the platform's `preset`, `build_dir` and `exe`. **Preview** needs `preview_exe` (or `render3d` with `preview_profiles`). **Play** needs `play_exe`. Edit the manifest and reopen the project. See [Projects](projects.md#blit-projectjson).
 
 **The status says "CMake setup failed", "Build failed" or "The game stopped with an error".**
 The log opens at the first error; click the status, or **Show first error** in **Tools > Build / Game Log**, to return to it. Fix the first error first: later ones are often caused by it.
@@ -24,17 +24,17 @@ A copied project cannot find the SDK by its relative path. Set the environment v
 **"Game executable not found" after a successful build.**
 The manifest's `exe` does not match where the build writes the game. For the Visual Studio generator it is usually `build-windows/Debug/game.exe`. Fix the path in `blit-project.json` and reopen the project.
 
-**"Preview saved scene requires the 320x240 generic player at platform preview_profiles..."** (or another size).
+**"Preview requires the 320x240 generic player at platform preview_profiles..."** (or another size).
 The project has a 3D resolution in `render3d`, and the preview needs the generic player built for that size. Install the matching runtime profile and add its path under the platform's `preview_profiles`, or set **File > Project Rendering > 3D Resolution** back to **Build default**.
 
-**Dev never reaches "Dev running".**
-**Dev** runs the `blit` command from the SDK's tools. Check that `blit` is installed and on the `PATH` of the editor's environment, and read the log for its error.
+**Live Run never reaches "Live Run is on".**
+**Live Run** runs the `blit` command from the SDK's tools. Check that `blit` is installed and on the `PATH` of the editor's environment, and read the log for its error.
 
 **The preview does not show my latest change.**
-The preview reads the saved scene once at start. Save, then click **Restart Viewport Preview**.
+The preview reads the saved scene once at start. Click **Restart Preview**, which saves your changes first.
 
-**My custom component does nothing in Preview saved scene.**
-The generic player runs only the SDK's built-in components. Use **Build & Run** to run your own C++ code.
+**My custom component does nothing in Preview.**
+The generic player runs only the SDK's built-in components. Use **Run** to run your own C++ code.
 
 **The game window is black.**
 Some graphics drivers fail with SDL's accelerated presenter. Set the environment variable `SDL_RENDER_DRIVER=software` for the game only. Do not start the editor with that setting: its interface becomes much slower.

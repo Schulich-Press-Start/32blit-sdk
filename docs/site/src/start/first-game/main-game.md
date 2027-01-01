@@ -262,7 +262,7 @@ The order matters: everything moves first, then `check_touches` looks at where t
 
 ## Play
 
-Save, click **Build & Run** and play. Slimes slide in from all four sides, a coin spins in the arena, and walking into the coin moves it somewhere else and logs the new score. When a slime touches you, everything stops and the log says how many coins you got. To play again, close the game and click **Build & Run** again: the next part adds a menu for that.
+Save, click **Run** and play. Slimes slide in from all four sides, a coin spins in the arena, and walking into the coin moves it somewhere else and logs the new score. When a slime touches you, everything stops and the log says how many coins you got. To play again, close the game and click **Run** again: the next part adds a menu for that.
 
 ![Slimes spawn at the edges and slide across the arena while the player collects coins](../../images/start/first-game/main-running.gif)
 

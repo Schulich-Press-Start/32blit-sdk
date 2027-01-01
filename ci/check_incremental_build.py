@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that building a project again compiles nothing, and that editing one source compiles only that source.
 
-Build & Run in the editor is only quick while this holds. A CMake script that rewrites a source or header on every
+The editor's Run button is only quick while this holds. A CMake script that rewrites a source or header on every
 configure, or a custom command with a missing output, breaks it without any error.
 """
 

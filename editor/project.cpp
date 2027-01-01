@@ -113,7 +113,7 @@ namespace editor {
       play_exe_ = get_path(*platform, "play_exe");
     if(render_profile_.selected()) {
       const auto key = sdk::render_profile3d_key(render_profile_);
-      const auto prerequisite = "Preview saved scene requires the " + key + " generic player at platform preview_profiles[\"" + key + "\"].";
+      const auto prerequisite = "Preview requires the " + key + " generic player at platform preview_profiles[\"" + key + "\"].";
       try {
         if(platform == config.end() || !platform->contains("preview_profiles") ||
            !platform->at("preview_profiles").is_object() || !platform->at("preview_profiles").contains(key))
@@ -157,7 +157,7 @@ namespace editor {
 
   void Project::set_render_settings(sdk::RenderSettings settings) {
     save_configuration(nullptr, &settings, nullptr);
-    status_ = "Project rendering saved; restart Play / Dev / Preview saved scene to apply.";
+    status_ = "Project rendering saved; restart the game or Preview to apply it.";
   }
 
   void Project::set_collision_categories(const std::vector<std::string> &names) {
@@ -171,7 +171,7 @@ namespace editor {
     if(!loaded()) throw std::runtime_error("Open a project before changing its settings.");
     const bool rendering = profile || settings;
 #ifndef __EMSCRIPTEN__
-    if(rendering && active()) throw std::runtime_error("Stop the game or Preview saved scene before changing project rendering.");
+    if(rendering && active()) throw std::runtime_error("Stop the game or Preview before changing project rendering.");
 #endif
     const auto path = root_ / "blit-project.json";
     const auto original = read_manifest(path);
@@ -244,12 +244,12 @@ namespace editor {
     try {
       preview_scene_ = mode == Launch::ScenePreview ? std::string(scene.empty() ? std::string_view(scene_) : scene) : std::string();
       if(mode == Launch::ScenePreview && !sdk::valid_project_relative_path(preview_scene_))
-        throw std::runtime_error("Preview saved scene requires a saved project-relative scene.");
+        throw std::runtime_error("Preview requires a saved project-relative scene.");
       switch(mode) {
         case Launch::ScenePreview:
           if(!preview_error_.empty()) throw std::runtime_error(preview_error_);
-          if(preview_exe_.empty()) throw std::runtime_error("Preview saved scene requires a generic player configured in the project manifest.");
-          launch_play(preview_exe_, "Preview saved scene: saved scene (no custom C++)"); break;
+          if(preview_exe_.empty()) throw std::runtime_error("Preview requires a generic player configured in the project manifest.");
+          launch_play(preview_exe_, "Playing the saved scene (no custom C++)"); break;
         case Launch::PackagedGame: launch_play(play_exe_, "Playing (packaged game)"); break;
         case Launch::Build:
         case Launch::Dev:
@@ -281,7 +281,7 @@ namespace editor {
     const auto selected_scene = preview_scene_;
     stop();
     start(Launch::ScenePreview, address_, selected_scene);
-    if(scene_preview_running()) status_ = "Preview saved scene restarted from saved scene";
+    if(scene_preview_running()) status_ = "Preview restarted";
   }
 
   void Project::plan_build() {
@@ -355,16 +355,16 @@ namespace editor {
     for(const auto &path : scene_watch_) args.insert(args.end(), {"--scene-watch", path});
     process_.start(root_, args);
     phase_ = Phase::Dev;
-    status_ = "Starting Dev...";
+    status_ = "Starting Live Run...";
   }
 
   void Project::launch_play(const std::string &exe, const char *status) {
     const auto path = root_ / fs::u8path(exe);
     if(!fs::is_regular_file(path)) {
       if(mode_ == Launch::ScenePreview)
-        throw std::runtime_error("Preview saved scene executable not found: " + path.u8string() +
+        throw std::runtime_error("Preview executable not found: " + path.u8string() +
           (render_profile_.selected() ? ". Install the matching " + sdk::render_profile3d_key(render_profile_) + " runtime profile bundle at preview_profiles; no legacy player is used."
-                                      : ". Install the generic player at the manifest's preview_exe path or use Build & Run."));
+                                      : ". Install the generic player at the manifest's preview_exe path or use Run."));
       throw std::runtime_error("Game executable not found: " + path.u8string());
     }
     std::vector<std::string> args{path.u8string()};
@@ -387,7 +387,7 @@ namespace editor {
     if(phase_ == Phase::Build && progress_.feed(text)) status_ = progress_.status();
     if(phase_ == Phase::Dev && !ready_ && log_.find("Connected:") != log_.npos) {
       ready_ = true;
-      status_ = "Dev running";
+      status_ = "Live Run is on";
     }
     // Drain queued output before releasing the process and its pipe.
     if(text.size() == 8192) return;
@@ -397,7 +397,7 @@ namespace editor {
     phase_ = Phase::Idle;
     if(*result != 0) {
       const char *what = previous == Phase::Configure ? "CMake setup failed" : previous == Phase::Stage ? "Copying project data failed" : previous == Phase::Build ? "Build failed" :
-        previous == Phase::Dev ? "Dev stopped" : mode_ == Launch::ScenePreview ? "Preview stopped with an error" : "The game stopped with an error";
+        previous == Phase::Dev ? "Live Run stopped" : mode_ == Launch::ScenePreview ? "Preview stopped with an error" : "The game stopped with an error";
       fail(std::string(what) + " (code " + std::to_string(*result) + ')');
       return;
     }
@@ -414,14 +414,14 @@ namespace editor {
         launch_play(exe_, "Playing (fresh game)");
         // After the launch, so the game does not wait for it.
         build_state_->built(plan_.build);
-      } else status_ = mode_ == Launch::ScenePreview ? "Preview saved scene exited" : "Game exited";
+      } else status_ = mode_ == Launch::ScenePreview ? "Preview exited" : "Game exited";
     } catch(const std::exception &error) { fail(error.what()); }
   }
 
   void Project::stop() {
     process_.stop();
     phase_ = Phase::Idle;
-    status_ = mode_ == Launch::ScenePreview ? "Preview saved scene stopped" : "Stopped";
+    status_ = mode_ == Launch::ScenePreview ? "Preview stopped" : "Stopped";
   }
 
   namespace {

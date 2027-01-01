@@ -50,7 +50,7 @@ The layout is not project data. New projects list `.editor-layout.json` in `.git
 | **View** | **Dark Mode**, **Right panel**, **Bottom panel** and **Viewport resolution** (3D views). |
 | **Shortcuts** | **Frame Selection** chooses the letter key that frames the selection. **Pan + left drag** chooses the modifier (Shift, Space or Alt) that turns a left drag into a pan. These choices last for the current session. |
 | **Game** | **Refresh entities**, **Pause**, **Step 10 ms**, **Resume** and **Disconnect** for a connected game. See Running and debugging. |
-| Launch items | **Preview saved scene...**, **Play**, **Build & Run**, **Dev** and **Stop**. Only the items the project supports are shown. See Running and debugging. |
+| Launch items | **Preview**, **Play**, **Run**, **Live Run** and **Stop**. Only the items that the project supports and that you can use right now are shown. See Running and debugging. |
 
 The right end of the menu bar shows the connection state (**Disconnected**, **Connecting...**, **Connected to** a game, **Running** or **Paused**) and the project status while a build or launch is in progress.
 

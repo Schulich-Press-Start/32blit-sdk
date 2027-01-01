@@ -72,7 +72,7 @@ namespace editor {
     void run() {
       ImGui::NewFrame();
       ImGui::Begin("host");
-      editor->save_then_run("Preview saved scene", [this] { editor->start_game(Project::Launch::ScenePreview); });
+      editor->save_then_run("Preview", [this] { editor->start_game(Project::Launch::ScenePreview); });
       ImGui::End();
       ImGui::EndFrame();
     }

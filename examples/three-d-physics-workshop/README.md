@@ -5,7 +5,7 @@ An original, editable 3D physics playground: a walled workbench, five falling co
 ## Open and author
 
 1. Open this folder as a project in the SDK editor. The manifest selects `scenes/playground.scene` and the committed `registry.json` makes the 3D/physics fields available before a native build.
-2. **Save All**, then **Build & Run**. The source project has no bundled generic preview by default. Gravity, collision, constraints, and the rope come from saved scene data; the compiled game adds only the HUD and A/reset controls. A current generic scene player also runs the simulation without those C++ controls: copy its executable and DLLs into a project-local folder and set the platform's `preview_exe` to that executable to enable **Preview Viewport** and Pause/Step.
+2. **Save All**, then **Run**. The source project has no bundled generic preview by default. Gravity, collision, constraints, and the rope come from saved scene data; the compiled game adds only the HUD and A/reset controls. A current generic scene player also runs the simulation without those C++ controls: copy its executable and DLLs into a project-local folder and set the platform's `preview_exe` to that executable to enable **Preview** and Pause/Step.
 3. Inspect `drop_box`, `jump_ball`, `drop_capsule`, `drop_cylinder`, and `drop_tetra`. Edit their `RigidBody3D`, `Collider3D`, and `Velocity3D` values. Stop preview before changing authored starting poses; save and reopen to preserve those starting values rather than treating a falling body's published pose as a new design.
 4. Inspect `distance_joint` and `point_joint`: `a`/`b` are entity references, written as `@entity_key` in the scene text. Their anchors are body-local coordinates. The distance bob begins 1.5 units from its pin; the beam's upper anchor meets a point 0.25 units below its pin, with the pin collider separated from the beam.
 5. Inspect `decor_root` and its three children. Each child has `Parent3D parent=@decor_root` and a **static** rigid body. Moving/rotating the root moves the colored decorative arch as a hierarchy. The root's scale is uniform, and the children have ordinary local box scales.
@@ -13,9 +13,9 @@ An original, editable 3D physics playground: a walled workbench, five falling co
 
 The dark floor and low walls contain the dropped shapes. The cyan ball is the jump-control target; the gold sphere on the right is the distance-joint bob. The orange beam near the front-left pin demonstrates the native Point constraint. The back-left bridge sits just below the fixed rope endpoints, so gravity and finite-iteration rope solving can produce visible sag and node contact with the bridge.
 
-## Build & Run controls
+## Controls
 
-Use the editor's **Build & Run** for the custom HUD and input:
+Use the editor's **Run** for the custom HUD and input:
 
 | Action | SDK button | Default desktop keyboard / controller |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ Use the editor's **Build & Run** for the custom HUD and input:
 | Reset the authored scene | B | X or I / controller B |
 | Reset the authored scene | MENU | Esc or 2 / controller Start |
 
-A adds **6.5 world units/second** to `Velocity3D.y` on the press edge. Existing horizontal and angular velocity are preserved; repeated presses can add speed while airborne, subject to the native velocity limit. This is a real physics velocity edit, not a second movement system or animation. Preview Viewport does not run this game's A/reset controls.
+A adds **6.5 world units/second** to `Velocity3D.y` on the press edge. Existing horizontal and angular velocity are preserved; repeated presses can add speed while airborne, subject to the native velocity limit. This is a real physics velocity edit, not a second movement system or animation. Preview does not run this game's A/reset controls.
 
 Reset calls `game.open(bind_scene)`. It rereads the saved project and rebinds the named ball only after a successful transaction, because entity generations change on reload. A failed reset retains the active scene and shows `RELOAD FAILED / ACTIVE SCENE KEPT`; the SDK also writes the load diagnostic to the game log. Startup load failure uses the SDK's scene diagnostic display. Resource loading occurs at open/reload, not in Update or Render. Update calls `game.update(time)`, which advances `GameScene3D`; Render only draws current published poses and a fixed HUD.
 

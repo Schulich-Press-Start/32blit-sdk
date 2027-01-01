@@ -17,7 +17,7 @@ A hit interrupts the Sentinel's windup. The third strike does double damage.
 
 ## Build and run
 
-Open this folder in the SDK editor and choose **Build & Run**, or build it from here:
+Open this folder in the SDK editor and choose **Run**, or build it from here:
 
 ```text
 cmake --preset windows

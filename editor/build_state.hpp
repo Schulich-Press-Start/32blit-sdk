@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace editor {
-  /// @brief What Build & Run still has to do before it can start the game.
+  /// @brief What Run still has to do before it can start the game.
   struct BuildPlan {
     /// @brief How much of the build tree to hand to CMake.
     enum class Build {
@@ -27,7 +27,7 @@ namespace editor {
     Build build = Build::All;
   };
 
-  /// @brief Decides how little a repeated Build & Run can do, by remembering what the last successful build read.
+  /// @brief Decides how little a repeated Run can do, by remembering what the last successful build read.
   ///
   /// MSBuild needs several seconds to find out that nothing changed, and a configure needs several more. Its tracking
   /// logs list every file each target read, so after a successful build the editor records their sizes and times and

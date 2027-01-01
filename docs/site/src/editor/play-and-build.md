@@ -2,7 +2,7 @@
 title: Play, preview and build
 order: 150
 group: Running games
-summary: Run a project from the editor with Preview saved scene, Build & Run, Dev or Play, and pause, step and stop the running game.
+summary: Run a project from the editor with Preview, Run, Live Run or Play, and pause, step and stop the running game.
 ---
 
 The editor runs games as separate programs in their own window. The launch commands sit on the menu bar, to the right of the **Game** menu. Which ones appear depends on the project's `blit-project.json` (see [Projects](projects.md#blit-projectjson)).
@@ -11,17 +11,17 @@ The editor runs games as separate programs in their own window. The launch comma
 
 | Command | Appears when | What it does |
 | --- | --- | --- |
-| **Preview saved scene...** | The platform has `preview_exe`, or `render3d` is set | Starts the generic scene player on the selected saved scene. Nothing is compiled. |
-| **Build & Run** | The manifest has `target` and the platform has `preset`, `build_dir` and `exe` | Builds what changed in your C++ game, then runs it. |
-| **Dev** | Same as **Build & Run** | Builds and runs your game, then rebuilds and reloads it while you work. |
+| **Preview** | The platform has `preview_exe`, or `render3d` is set | Starts the generic scene player on the selected saved scene. Nothing is compiled. |
+| **Run** | The manifest has `target` and the platform has `preset`, `build_dir` and `exe` | Builds what changed in your C++ game, then runs it. |
+| **Live Run** | Same as **Run** | Builds and runs your game, then rebuilds and reloads it while you work. |
 | **Play** | The platform has `play_exe` | Runs an already packaged game without building. |
-| **Stop** | Any of the commands above appears | Ends the running game, build or Dev session and disconnects. Enabled while one is running. |
+| **Stop** | Any of the commands above appears | Ends the running game, build or Live Run and disconnects. Shown while one is running. |
 
-Only one game, build or Dev session runs at a time. The launch commands are disabled while one is running or the editor is connected to a game.
+Only one game, build or Live Run runs at a time. The menu bar shows only what you can use: while something runs, **Stop** (and **Restart Preview** during a preview) replaces the start commands. When the editor is attached to a game you started yourself, **Disconnect** is shown instead.
 
 ## Saving before a start
 
-**Preview saved scene**, **Restart Viewport Preview**, **Build & Run** and **Dev** save all your changes first, like **File > Save All**, and then start. You can still undo afterwards.
+**Preview**, **Restart Preview**, **Run** and **Live Run** save all your changes first, like **File > Save All**, and then start. You can still undo afterwards.
 
 If a file cannot be saved, nothing starts. A window lists each such file with the reason, and **Show** opens it. The other files are saved, and no edits are lost. The usual reasons are:
 
@@ -33,25 +33,25 @@ If a file cannot be saved, nothing starts. A window lists each such file with th
 
 ## Status
 
-The text at the right of the menu bar shows what is happening: **Configuring...**, **Compiling 3 of 12: game.cpp**, **Linking...**, **Copying project data...**, **Playing (fresh game)**, **Starting Dev...**, **Dev running**, **Connected to** the game's title, **Paused** or **Running**, or a failure such as **Build failed (code 1)**. A failure is shown in orange and opens the log at the first error; click the text to open the log again. Hover it for the project name and the full status.
+The text at the right of the menu bar shows what is happening: **Configuring...**, **Compiling 3 of 12: game.cpp**, **Linking...**, **Copying project data...**, **Playing (fresh game)**, **Starting Live Run...**, **Live Run is on**, **Connected to** the game's title, **Paused** or **Running**, or a failure such as **Build failed (code 1)**. A failure is shown in orange and opens the log at the first error; click the text to open the log again. Hover it for the project name and the full status.
 
 Build output and everything the game prints appear in **Tools > Build / Game Log**; see [Logs and console](logs-and-console.md).
 
-## Preview saved scene
+## Preview
 
-**Preview saved scene...** starts the project's generic scene player and opens the selected scene: the scene in the active viewport tab, or the project's startup scene when a map or nothing is selected. Hover the command to see which scene it will open.
+**Preview** starts the project's generic scene player and opens the selected scene: the scene in the active viewport tab, or the project's startup scene when a map or nothing is selected. Hover the command to see which scene it will open.
 
-The generic player is a prebuilt program that plays scenes using only the SDK's built-in components (sprites, maps, effects, UI, 3D meshes, lights and physics). It does not run your game's own C++, so custom components and game rules do nothing in the preview. Use **Build & Run** for those.
+The generic player is a prebuilt program that plays scenes using only the SDK's built-in components (sprites, maps, effects, UI, 3D meshes, lights and physics). It does not run your game's own C++, so custom components and game rules do nothing in the preview. Use **Run** for those.
 
-While the preview runs, the command becomes **Restart Viewport Preview**. Click it to save your changes and restart the player on the same scene.
+While the preview runs, the command becomes **Restart Preview**. Click it to save your changes and restart the player on the same scene.
 
 When `render3d` is set, the preview needs the generic player built for that resolution, listed under the platform's `preview_profiles`. If it is missing, the command's tooltip and the status explain what to install.
 
 The editor connects to the preview automatically, so **Game > Pause**, **Step 10 ms** and the **Live** panel work.
 
-## Build & Run
+## Run
 
-**Build & Run** runs these steps, showing their output in the log:
+**Run** runs these steps, showing their output in the log:
 
 1. `cmake --preset <preset> -B <build_dir>`
 2. `cmake --build <build_dir> --config Debug --target <target>`, compiling several files at a time.
@@ -77,14 +77,14 @@ To configure anyway, choose **File > Reconfigure**. To build everything from scr
 
 When `render3d` is set, the game window's emulated panel matches the 3D resolution.
 
-## Dev
+## Live Run
 
-**Dev** configures the project if needed and starts the SDK's `blit dev` command, which builds and runs the game and then keeps watching:
+**Live Run** configures the project if needed and starts the SDK's `blit dev` command, which builds and runs the game and then keeps watching:
 
 - When you save a C++ source file, it rebuilds the game and restarts it. The registered World state is saved before the restart and restored after `init()`, so the game continues from where it was. A failed build leaves the running game alone.
 - When you save the startup scene, its map, the map's `.map.json` or its tileset, it reloads the scene in the running game without rebuilding. Add other files to watch with `scene_watch` in `blit-project.json`.
 
-The status shows **Starting Dev...** until the game connects, then **Dev running**. **Stop** ends both the watcher and the game. Dev needs the `blit` command from the SDK's tools to be installed and on the `PATH`.
+The status shows **Starting Live Run...** until the game connects, then **Live Run is on**. **Stop** ends both the watcher and the game. Live Run needs the `blit` command from the SDK's tools to be installed and on the `PATH`.
 
 ## Play
 

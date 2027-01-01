@@ -132,7 +132,7 @@ blit_component_metadata(game_registry "${CMAKE_CURRENT_SOURCE_DIR}/registry.json
 add_dependencies(game game_registry)
 ```
 
-Scenes that use your components only run in a game you build yourself (**Build & Run**), not in the generic player.
+Scenes that use your components only run in a game you build yourself (**Run**), not in the generic player.
 
 ## The scene format
 
