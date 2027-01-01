@@ -457,6 +457,49 @@ BLIT3D_VARIANT_BEGIN
       Light3DValue value{};
       uint16_t object = 0;
     };
+    // Every per-object component runtime_values() copies, except Transform3D and Parent3D, with the
+    // flag that says the object was prepared with it. ParticleEmitter3D, Ragdoll3D and the
+    // surroundings are polled from lists of their own.
+    template<class Visit> void each_component(Object3D &object, Visit &&visit) {
+      visit(object.has_mesh, object.mesh);
+      visit(object.has_collider, object.collider);
+      visit(object.has_camera, object.camera);
+      visit(object.has_light, object.light);
+      visit(object.has_motion, object.motion);
+      visit(object.has_rigid_body, object.rigid_body);
+      visit(object.has_velocity, object.velocity);
+      visit(object.has_joint, object.joint);
+      visit(object.has_rope, object.rope);
+      visit(object.has_zone, object.zone);
+      visit(object.has_sprite, object.sprite);
+      visit(object.has_ui, object.ui);
+      visit(object.has_visibility_zone, object.visibility_zone);
+      visit(object.has_portal, object.portal);
+      visit(object.has_membership, object.membership);
+      visit(object.has_lod, object.lod);
+      visit(object.has_animator, object.animator);
+      visit(object.has_controller, object.controller);
+      visit(object.has_trigger, object.trigger);
+      visit(object.has_rig_view, object.rig_view);
+      visit(object.has_decal, object.decal);
+      visit(object.has_uv_scroll, object.uv_scroll);
+      visit(object.has_post_fx, object.post_fx);
+      visit(object.has_emitter, object.emitter);
+      visit(object.has_audio_zone, object.audio_zone);
+    }
+    // A component in the World and the object's copy of it. Both stay where they are while
+    // World::structure_version() does.
+    struct PolledComponent {
+      const void *live = nullptr, *cached = nullptr;
+      size_t size = 0;
+    };
+    // One object's run of Prepared3D::polled.
+    struct ObjectPoll {
+      const Transform3D *transform = nullptr;
+      uint32_t first = 0, count = 0;
+      // The last full check of this object passed, so equal bytes need no second one.
+      bool settled = false;
+    };
     struct Prepared3D {
       Renderer3D *renderer = nullptr;
       const SceneRuntime *runtime = nullptr;
@@ -475,6 +518,14 @@ BLIT3D_VARIANT_BEGIN
       std::vector<uint32_t> document_objects;
       std::vector<size_t> hierarchy, hierarchy_path;
       std::vector<uint8_t> hierarchy_marks;
+      // The parent of each entry of `hierarchy`, so a refresh passes over a still object without
+      // reading it.
+      std::vector<uint32_t> hierarchy_parents;
+      // Per object: its world pose must be rebuilt. Cleared only by a refresh that succeeds.
+      std::vector<uint8_t> stale_poses;
+      std::vector<ObjectPoll> polls;
+      std::vector<PolledComponent> polled;
+      std::vector<uint32_t> motion_objects;
       std::vector<PhysicsBuoyancyZone3D> zones;
       // Zone graph: zone_slot -> object index, the per-zone draw buckets, and the portal
       // adjacency the BFS walks. Reserved once with the scene; the pass allocates nothing.
@@ -493,7 +544,13 @@ BLIT3D_VARIANT_BEGIN
       // What the last frame's pass decided; zone_visible() and the draw loops read it. All
       // ones before a pass has run, which is also the state of a scene with no zones.
       uint64_t visible_zones = ~0ull;
+      // transforms_dirty: some entry of stale_poses is set.
       bool hierarchy_dirty = true, transforms_dirty = true;
+      // Call after writing an object's transform, world pose, parent or alive flag.
+      void pose_changed(const Object3D &object) noexcept {
+        stale_poses[size_t(&object - objects.data())] = 1;
+        transforms_dirty = true;
+      }
       uint64_t structure_version = 0;
       std::vector<Instance3D> selected;
       std::vector<detail::SceneBillboard3D> billboards;
@@ -780,22 +837,28 @@ BLIT3D_VARIANT_BEGIN
       return a.x==b.x && a.y==b.y && a.z==b.z && a.rotation_x==b.rotation_x && a.rotation_y==b.rotation_y &&
         a.rotation_z==b.rotation_z && a.rotation_w==b.rotation_w && a.scale_x==b.scale_x && a.scale_y==b.scale_y && a.scale_z==b.scale_z;
     }
+    // Every poll compares whole components that are almost always equal, and small C libraries'
+    // memcmp goes one byte at a time.
+    inline bool same_bytes(const void *live, const void *cached, size_t size) noexcept {
+      const auto *a = static_cast<const unsigned char *>(live), *b = static_cast<const unsigned char *>(cached);
+      const auto difference = [&](size_t offset) {
+        uint32_t x, y;
+        std::memcpy(&x, a + offset, sizeof(x));
+        std::memcpy(&y, b + offset, sizeof(y));
+        return x ^ y;
+      };
+      size_t at = 0;
+      for(; at + 16 <= size; at += 16)
+        if(difference(at) | difference(at + 4) | difference(at + 8) | difference(at + 12)) return false;
+      for(; at + 4 <= size; at += 4) if(difference(at)) return false;
+      for(; at < size; ++at) if(a[at] != b[at]) return false;
+      return true;
+    }
     // Cached component copies were validated when stored, so byte-identical live values skip
     // revalidation. Padding or bytes after a string terminator only ever cause a harmless recheck.
     template<class T> bool changed(const T &live, const T &cached) noexcept {
       static_assert(std::is_trivially_copyable_v<T>, "cached component copies are compared bytewise");
-      // Every poll compares whole components that are almost always equal, and small C libraries'
-      // memcmp goes one byte at a time.
-      const auto *a = reinterpret_cast<const unsigned char *>(&live), *b = reinterpret_cast<const unsigned char *>(&cached);
-      size_t at = 0;
-      for(; at + 16 <= sizeof(T); at += 16) {
-        uint32_t x[4], y[4];
-        std::memcpy(x, a + at, sizeof(x));
-        std::memcpy(y, b + at, sizeof(y));
-        if((x[0] ^ y[0]) | (x[1] ^ y[1]) | (x[2] ^ y[2]) | (x[3] ^ y[3])) return true;
-      }
-      for(; at < sizeof(T); ++at) if(a[at] != b[at]) return true;
-      return false;
+      return !same_bytes(&live, &cached, sizeof(T));
     }
     bool same_velocity(const Velocity3D &a, const Velocity3D &b) noexcept {
       return a.x==b.x && a.y==b.y && a.z==b.z && a.angular_x==b.angular_x && a.angular_y==b.angular_y && a.angular_z==b.angular_z;
@@ -842,6 +905,7 @@ BLIT3D_VARIANT_BEGIN
     bool hierarchy_values(Prepared3D &state) noexcept {
       if(state.hierarchy_dirty) {
         state.hierarchy.clear();
+        state.hierarchy_parents.clear();
         std::fill(state.hierarchy_marks.begin(),state.hierarchy_marks.end(),0);
         for(size_t start=0;start<state.objects.size();++start) {
           if(state.hierarchy_marks[start]) continue;
@@ -856,26 +920,34 @@ BLIT3D_VARIANT_BEGIN
           while(!state.hierarchy_path.empty()) {
             const auto index=state.hierarchy_path.back();state.hierarchy_path.pop_back();
             state.hierarchy_marks[index]=2;state.hierarchy.push_back(index);
+            state.hierarchy_parents.push_back(state.objects[index].parent_object);
           }
         }
-        state.hierarchy_dirty=false;state.transforms_dirty=true;
+        state.hierarchy_dirty=false;
       }
       if(!state.transforms_dirty) return true;
-      // Every world pose is about to be rebuilt, whether the cause was a live Transform3D edit, a
+      // World poses are about to be rebuilt, whether the cause was a live Transform3D edit, a
       // Motion3D step, a simulated body published back, or a re-aimed parent. Query volumes are
       // measured from those poses, so they are stale with them.
       state.collider_bounds_dirty=true;
-      for(const auto index:state.hierarchy) {
+      // Parents come first, so a mark set here reaches every descendant. A failure leaves the marks,
+      // and the next refresh rebuilds all of these objects again.
+      auto *stale=state.stale_poses.data();
+      for(size_t at=0;at<state.hierarchy.size();++at) {
+        const auto index=state.hierarchy[at];
+        const auto parent=state.hierarchy_parents[at];
+        if(!stale[index] && (parent==scene_end || !stale[parent])) continue;
+        stale[index]=1;
         auto &object=state.objects[index];
         if(!object.alive) continue;
         Transform3DValue local;
         if(object.has_transform && to_transform3d_value(object.transform,local)) return false;
-        const auto parent=object.parent_object;
         if(parent!=scene_end && !state.objects[parent].alive) return false;
         object.world=parent==scene_end?affine3d(local):affine3d_multiply(state.objects[parent].world,affine3d(local));
         Affine3D inverse;
         if(!affine3d_inverse(object.world,inverse)) return false;
       }
+      std::fill(state.stale_poses.begin(),state.stale_poses.end(),0);
       state.transforms_dirty=false;
       return true;
     }
@@ -1174,7 +1246,7 @@ BLIT3D_VARIANT_BEGIN
         if(state.runtime) {
           if(auto *transform=state.runtime->world().get<Transform3D>(camera_object.entity)) *transform=next;
         }
-        state.transforms_dirty=true;
+        state.pose_changed(camera_object);
       }
     }
 
@@ -1448,8 +1520,11 @@ BLIT3D_VARIANT_BEGIN
             converted.rotation_z,converted.rotation_w,converted.scale.x,converted.scale.y,converted.scale.z};
           if(const auto *reason=validate_transform3d(next)) return fail(reason);
           if(auto *transform=world.get<Transform3D>(object.entity)) *transform=next;
-          object.transform=next;state.transforms_dirty=true;
-          object.world=affine3d(pose);
+          // A body at rest publishes the same pose again, and its world pose already follows from it.
+          if(changed(next,object.transform)) {
+            object.transform=next;object.world=affine3d(pose);
+            state.pose_changed(object);
+          }
         }
         object.published_transform=object.transform;
         object.published_parent=object.parent_object==scene_end?Affine3D{}:state.objects[object.parent_object].world;
@@ -1964,10 +2039,62 @@ BLIT3D_VARIANT_BEGIN
       }
     }
 
+    bool invalid_scene(const char *message,Error3D code,Error3D &output) {
+      statistics.refresh_required=code==Error3D::InvalidHandle;
+      detail::scene_error(error,{},0,message);output=code;return false;
+    }
+    // Copy a validated live pose that differs from the object's.
+    static void follow_transform(Prepared3D &state,Object3D &object,const Transform3D &live) noexcept {
+      object.transform=live;state.pose_changed(object);
+      // A moved room moves its box, so the rooms' boxes and the props inside them are
+      // recomputed. A prop that merely walks between rooms keeps its bucket: an author
+      // who wants it to travel with a room pins it with ZoneMember3D, because placement
+      // is measured once at load and re-measured only when the graph or a box changes.
+      if(object.has_visibility_zone) state.zone_buckets_dirty=true;
+    }
+    // Whether an object's components, other than its Transform3D, still hold what its last full
+    // check accepted. Only valid while the World's structure is the one `polled` was gathered from.
+    static bool components_settled(const Prepared3D &state,const ObjectPoll &poll) noexcept {
+      if(!poll.settled) return false;
+      const auto *component=state.polled.data()+poll.first;
+      for(const auto *end=component+poll.count;component!=end;++component)
+        if(!same_bytes(component->live,component->cached,component->size)) return false;
+      return true;
+    }
+    // Find every component the next polls compare. prepare() reserved the room.
+    static void gather_polled(Prepared3D &state,const World &world) noexcept {
+      state.polled.clear();
+      for(size_t index=0;index<state.objects.size();++index) {
+        auto &object=state.objects[index];
+        auto &poll=state.polls[index];
+        poll.transform=nullptr;poll.first=uint32_t(state.polled.size());poll.count=0;
+        if(!object.alive) continue;
+        if(object.has_transform) poll.transform=world.component_pool<Transform3D>()->get(object.entity);
+        static_assert(sizeof(Parent3D)==sizeof(Entity),"Parent3D is compared with Object3D::parent_entity");
+        if(object.has_parent)
+          state.polled.push_back({world.component_pool<Parent3D>()->get(object.entity),&object.parent_entity,sizeof(Entity)});
+        each_component(object,[&](bool prepared,const auto &cached) {
+          using Component=std::decay_t<decltype(cached)>;
+          if(prepared) state.polled.push_back({world.component_pool<Component>()->get(object.entity),&cached,sizeof(Component)});
+        });
+        poll.count=uint32_t(state.polled.size())-poll.first;
+      }
+    }
+    // Follow the poses the Motion3D loop wrote. Nothing else can have changed since the full poll
+    // that the same step began with.
+    bool motion_values(Prepared3D &state,Error3D &render_error) {
+      const auto &world=state.runtime->world();
+      for(const auto index:state.motion_objects) {
+        auto &object=state.objects[index];
+        const auto *live=object.alive?world.get<Transform3D>(object.entity):nullptr;
+        if(live && !same_transform(*live,object.transform)) follow_transform(state,object,*live);
+      }
+      return hierarchy_values(state) ||
+        invalid_scene("Parent3D hierarchy has a cycle, dead parent or unrepresentable transform",Error3D::InvalidTransform,render_error);
+    }
     bool runtime_values(Prepared3D &state, Error3D &render_error) {
       const auto invalid=[&](const char *message,Error3D code=Error3D::InvalidHandle) {
-        statistics.refresh_required=code==Error3D::InvalidHandle;
-        detail::scene_error(error,{},0,message);render_error=code;return false;
+        return invalid_scene(message,code,render_error);
       };
       if(!state.runtime) {
         if(!hierarchy_values(state)) return invalid("Parent3D hierarchy has a cycle or unrepresentable transform",Error3D::InvalidTransform);
@@ -2012,11 +2139,21 @@ BLIT3D_VARIANT_BEGIN
           if(state.objects[index].entity.index()==entity.index() && state.objects[index].entity.generation()==entity.generation() && world.alive(entity)) return index;
         return scene_end;
       };
+      auto *next_poll=state.polls.data();
       for(auto &object:state.objects) {
+        auto &poll=*next_poll++;
+        // Games write component memory directly, so every poll reads all of it. An object whose
+        // components did not change passes here; any difference goes through the full check below.
+        if(same_structure && components_settled(state,poll)) {
+          if(!poll.transform || same_transform(*poll.transform,object.transform)) continue;
+          if(const char *reason=validate_transform3d(*poll.transform)) return invalid(reason,Error3D::InvalidTransform);
+          follow_transform(state,object,*poll.transform);
+          continue;
+        }
+        poll.settled=false;
         if(!same_structure) {
           const bool alive=world.alive(object.entity);
-          if(alive!=object.alive) state.transforms_dirty=true;
-          object.alive=alive;
+          if(alive!=object.alive) {object.alive=alive;state.pose_changed(object);}
         }
         if(!object.alive) {
           if(!same_structure && (object.body_handle || object.joint_handle || object.rope_handle))
@@ -2074,12 +2211,7 @@ BLIT3D_VARIANT_BEGIN
         // Validate before caching: a cached value is trusted on every later poll.
         if(transform && !same_transform(*transform,object.transform)) {
           if(const char *reason=validate_transform3d(*transform)) return invalid(reason,Error3D::InvalidTransform);
-          object.transform=*transform;state.transforms_dirty=true;
-          // A moved room moves its box, so the rooms' boxes and the props inside them are
-          // recomputed. A prop that merely walks between rooms keeps its bucket: an author
-          // who wants it to travel with a room pins it with ZoneMember3D, because placement
-          // is measured once at load and re-measured only when the graph or a box changes.
-          if(object.has_visibility_zone) state.zone_buckets_dirty=true;
+          follow_transform(state,object,*transform);
         }
         if(parent && (parent->parent.index()!=object.parent_entity.index() || parent->parent.generation()!=object.parent_entity.generation() ||
                       (parent->parent && !world.alive(parent->parent)))) {
@@ -2087,6 +2219,7 @@ BLIT3D_VARIANT_BEGIN
           if(parent->parent && (index==scene_end || !state.objects[index].has_transform))
             return invalid("Parent3D needs a live prepared Transform3D target",Error3D::InvalidTransform);
           object.parent_object=index;object.parent_entity=parent->parent;state.hierarchy_dirty=true;
+          state.pose_changed(object);
         }
         if(mesh && changed(*mesh,object.mesh)) {
           if(std::strncmp(mesh->mesh,object.mesh.mesh,path_field_size) || std::strncmp(mesh->material,object.mesh.material,path_field_size))
@@ -2310,6 +2443,15 @@ BLIT3D_VARIANT_BEGIN
         }
         if(motion && motion->enabled && collider && (!body || body->mode!=PhysicsMode3D::Kinematic))
           return invalid("Motion3D collider motion requires a kinematic RigidBody3D",Error3D::InvalidTransform);
+        // These copies were kept because every field agrees. Take the padding and the bytes after a
+        // terminator too, or the quick check above would never see this object as unchanged.
+        const auto take_bytes=[](void *cached,const void *live,size_t size) { std::memcpy(cached,live,size); };
+        if(parent) take_bytes(&object.parent_entity,parent,sizeof(*parent));
+        if(visibility_zone) take_bytes(&object.visibility_zone,visibility_zone,sizeof(*visibility_zone));
+        if(portal) take_bytes(&object.portal,portal,sizeof(*portal));
+        if(membership) take_bytes(&object.membership,membership,sizeof(*membership));
+        if(animator) take_bytes(&object.animator,animator,sizeof(*animator));
+        poll.settled=true;
       }
       // ParticleEmitter3D is polled from its own short list, so objects without one cost nothing here.
       if(!state.particles.empty()) {
@@ -2392,6 +2534,7 @@ BLIT3D_VARIANT_BEGIN
         if(effects && effects->size()!=prepared_effects) membership.unknown=true;
         if(membership.unknown)
           return invalid("New 3D entity needs explicit reload/restore to prepare its resources");
+        gather_polled(state,world);
         state.structure_version=world.structure_version();
       }
       if(!hierarchy_values(state)) return invalid("Parent3D hierarchy has a cycle, dead parent or unrepresentable transform",Error3D::InvalidTransform);
@@ -3217,7 +3360,8 @@ BLIT3D_VARIANT_BEGIN
       state->rope_draws.reserve(config().max_draws);
       state->document_objects.resize(doc.objects().size(),scene_end);
       state->hierarchy.reserve(config().max_objects);state->hierarchy_path.reserve(config().max_objects);
-      state->hierarchy_marks.reserve(config().max_objects);state->zones.reserve(8);
+      state->hierarchy_marks.reserve(config().max_objects);state->hierarchy_parents.reserve(config().max_objects);
+      state->zones.reserve(8);
       state->billboards.reserve(config().max_draws);state->selected_billboards.reserve(config().max_draws);
       uint32_t cameras = 0, directionals = 0, visibility_zones = 0, portals = 0, trigger_count = 0;
       Error3D resource_error = Error3D::None;
@@ -3654,6 +3798,16 @@ BLIT3D_VARIANT_BEGIN
           return fail_scene(error,doc,&source,"Portal3D needs two different zones");
       }
       state->hierarchy_marks.resize(state->objects.size(),0);
+      state->stale_poses.assign(state->objects.size(),1);
+      state->polls.resize(state->objects.size());
+      size_t polled_count=0;
+      for(size_t index=0;index<state->objects.size();++index) {
+        auto &object=state->objects[index];
+        polled_count+=object.has_parent;
+        each_component(object,[&](bool prepared,const auto &) { polled_count+=prepared; });
+        if(object.has_motion) state->motion_objects.push_back(uint32_t(index));
+      }
+      state->polled.reserve(polled_count);
       if(!hierarchy_values(*state)) return fail_scene(error,doc,nullptr,"Parent3D hierarchy has a cycle or unrepresentable affine transform");
       // The collider and trigger tables spatial queries and the overlap pass walk, plus the storage
       // their state lives in, all sized here so a frame allocates nothing. A hull Collider3D's
@@ -3867,9 +4021,9 @@ BLIT3D_VARIANT_BEGIN
     auto &state=*impl_->active;
     for(auto &object:state.objects) {
       if(object.document_index!=document_index || !object.has_transform || !object.alive) continue;
-      const auto before=object.transform;object.transform=transform;state.transforms_dirty=true;
+      const auto before=object.transform;object.transform=transform;state.pose_changed(object);
       if(!hierarchy_values(state)) {
-        object.transform=before;state.transforms_dirty=true;hierarchy_values(state);
+        object.transform=before;hierarchy_values(state);
         error=Error3D::InvalidTransform;return false;
       }
       return true;
@@ -4095,7 +4249,7 @@ BLIT3D_VARIANT_BEGIN
       if(auto *live=state->runtime->world().get<Transform3D>(entity)) *live=next;
     }
     object->transform=next;
-    state->transforms_dirty=true;
+    state->pose_changed(*object);
     // The mover may carry a Collider3D that other queries and triggers test, so the measured volumes
     // are stale the moment it moves.
     state->collider_bounds_dirty=true;
@@ -4747,13 +4901,13 @@ BLIT3D_VARIANT_BEGIN
         }
       });
       }
-      // The motion loop only writes transforms. Keep the first full poll on
-      // every step for direct component edits, but repeat it only after a change.
+      // The motion loop only writes transforms, and no game code runs in between, so the full poll
+      // every step begins with is not repeated.
       if(motion_changed) {
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
         profile_detail::Scope sync_profile(impl_->cpu_profile.update_sync_after);
 #endif
-        if(!impl_->runtime_values(state,validation_error)) return;
+        if(!impl_->motion_values(state,validation_error)) return;
       }
       {
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE

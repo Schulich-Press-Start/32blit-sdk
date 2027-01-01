@@ -427,6 +427,60 @@ namespace {
     CHECK(!runtime.scene.render(frame.surface, render_error));
     CHECK(render_error == sdk::Error3D::InvalidTransform);
   }
+  // Entities are authored child first, so document order is not parent order.
+  const std::string family_scene =
+    "scene 1 Family\nentity hero\n Transform3D x=1\n Parent3D parent=@branch\n Collider3D size_x=.5 size_y=.5 size_z=.5\n"
+    "entity branch\n Transform3D x=1\n Parent3D parent=@root\nentity root\n Transform3D x=1\n"
+    "entity second\n Transform3D y=2\n Parent3D parent=@root\nentity other\n Transform3D x=-4\n" + camera_light;
+  float world_x(Runtime &runtime, const char *name) {
+    sdk::Affine3D pose;
+    CHECK(runtime.scene.world_transform(runtime.document_index(runtime.world.find(name)), pose));
+    return pose.m[3];
+  }
+  void moved_ancestors_carry_their_unmoved_descendants() {
+    Runtime runtime;
+    runtime.project.put("family.scene", family_scene);
+    CHECK(runtime.scenes.load("family.scene", runtime.error));
+    const auto hero = runtime.world.find("hero"), branch = runtime.world.find("branch");
+    auto &root_pose = *runtime.world.get<sdk::Transform3D>(runtime.world.find("root"));
+    auto &branch_pose = *runtime.world.get<sdk::Transform3D>(branch);
+    CHECK(near(world_x(runtime, "hero"), 3));
+    root_pose.x = 5;
+    sdk::SceneQueryHit3D hit;
+    CHECK(runtime.scene.raycast_3d({7, 3, 0}, {0, -1, 0}, 5, UINT32_MAX, hit));
+    CHECK(hit.entity.index() == hero.index());
+    CHECK(near(world_x(runtime, "hero"), 7) && near(world_x(runtime, "branch"), 6) && near(world_x(runtime, "second"), 5));
+    branch_pose.x = 2;
+    CHECK(near(world_x(runtime, "hero"), 8) && near(world_x(runtime, "second"), 5));
+    // Only the link of the middle entity changes; its child still has to follow.
+    runtime.world.get<sdk::Parent3D>(branch)->parent = runtime.world.find("other");
+    CHECK(near(world_x(runtime, "hero"), -1) && near(world_x(runtime, "branch"), -2));
+    root_pose.x = 0;
+    runtime.world.get<sdk::Transform3D>(runtime.world.find("other"))->x = 0;
+    CHECK(near(world_x(runtime, "hero"), 3) && near(world_x(runtime, "second"), 0));
+  }
+  void poses_recover_in_full_after_a_failed_refresh() {
+    Runtime runtime;
+    runtime.project.put("family.scene", family_scene);
+    CHECK(runtime.scenes.load("family.scene", runtime.error));
+    auto &root_pose = *runtime.world.get<sdk::Transform3D>(runtime.world.find("root"));
+    auto &branch_pose = *runtime.world.get<sdk::Transform3D>(runtime.world.find("branch"));
+    CHECK(near(world_x(runtime, "hero"), 3));
+    // Each scale is legal; together they leave the child no inverse. The refresh fails after the
+    // parents were rebuilt and before the root's other child was.
+    const auto shrink = [](sdk::Transform3D &pose, float scale) { pose.scale_x = pose.scale_y = pose.scale_z = scale; };
+    root_pose.x = 5;
+    shrink(branch_pose, 1e-30f);
+    shrink(runtime.hero(), 1e-30f);
+    sdk::Affine3D pose;
+    for(unsigned attempt = 0; attempt < 2; ++attempt)
+      CHECK(!runtime.scene.world_transform(runtime.document_index(runtime.world.find("second")), pose));
+    // Only the child is put right, so the others must still be known as out of date.
+    shrink(runtime.hero(), 1);
+    CHECK(near(world_x(runtime, "second"), 5) && near(world_x(runtime, "branch"), 6) && near(world_x(runtime, "hero"), 6));
+    shrink(branch_pose, 1);
+    CHECK(near(world_x(runtime, "hero"), 7));
+  }
   const std::string falling_scene =
     "scene 1 Falling\nentity hero\n Transform3D y=3\n"
     " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
@@ -4429,6 +4483,8 @@ int main() {
   stationary_physics_updates_observe_live_targets_and_geometry();
   hierarchy_preserves_shear_in_queries_and_actual_render();
   invalid_hierarchies_are_transactional_and_runtime_cycles_recover();
+  moved_ancestors_carry_their_unmoved_descendants();
+  poses_recover_in_full_after_a_failed_refresh();
   physics_falls_rests_and_publishes_without_render_advancing();
   physics_impulses_publish_local_poses_and_velocity();
   kinematic_motion_reaches_physics_targets_in_parent_space();
