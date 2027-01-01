@@ -23,7 +23,7 @@ Only one game, build or Dev session runs at a time. The launch commands are disa
 
 ## Status
 
-The text at the right of the menu bar shows what is happening: **Configuring...**, **Building...**, **Playing (fresh game)**, **Starting Dev...**, **Dev running**, **Connected to** the game's title, **Paused** or **Running**, or a failure such as **Process exited (1); see build / game log.** Hover it for the project name and the full status.
+The text at the right of the menu bar shows what is happening: **Configuring...**, **Building...**, **Playing (fresh game)**, **Starting Dev...**, **Dev running**, **Connected to** the game's title, **Paused** or **Running**, or a failure such as **Build failed (code 1)**. A failure is shown in orange and opens the log at the first error; click the text to open the log again. Hover it for the project name and the full status.
 
 Build output and everything the game prints appear in **Tools > Build / Game Log**; see [Logs and console](logs-and-console.md).
 

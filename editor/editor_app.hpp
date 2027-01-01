@@ -197,6 +197,7 @@ namespace editor {
     void connect() { connect(address_); }
     void connect(const std::string &address);
     void clear_selection();
+    void show_log();
     void disconnected();
     void get_component();
     void update_entities(const nlohmann::json &list);

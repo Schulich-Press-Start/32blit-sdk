@@ -254,10 +254,16 @@ namespace editor {
         ImGui::TextDisabled("%s", paused_ ? "Paused" : "Running");
       if(connected_)
         ImGui::TextDisabled("Connected%s%s%s", title_.empty() ? "" : " to ", title_.c_str(),
+      else if(project_.failed()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, warning_text_color());
+        if(ImGui::MenuItem(project_.status().c_str())) show_log();
+        ImGui::PopStyleColor();
+      }
                             has_world_ ? "" : " (no World)");
       else if(busy_) ImGui::TextDisabled("Connecting...");
       else if(project_.loaded() && project_.status() != "Ready") ImGui::TextDisabled("%s", project_.status().c_str());
       else ImGui::TextDisabled("Disconnected");
+        if(project_.failed() && !connected_ && !busy_) ImGui::TextUnformatted("Click to show the Build / Game Log.");
       if((project_.loaded() || !feedback_.empty()) && ImGui::BeginItemTooltip()) {
         if(project_.loaded()) ImGui::Text("%s: %s", project_.name().c_str(), project_.status().c_str());
         if(!feedback_.empty()) ImGui::TextUnformatted(feedback_.c_str());

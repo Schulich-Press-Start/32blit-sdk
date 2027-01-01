@@ -49,6 +49,7 @@ namespace editor {
   void Editor::tick() {
     if(auto reply = client_.take_reply()) receive(*reply);
     project_.tick();
+    if(project_.take_failure()) show_log();
     tiled_import_.tick();
     if(const auto scene=tiled_import_.take_scene()) {documents_.refresh_files();invalidate_maps();open_scene(*scene);}
     if(project_.running() && !connected_ && !busy_ && auto_connect_ && SDL_GetTicks64() >= next_connect_) {

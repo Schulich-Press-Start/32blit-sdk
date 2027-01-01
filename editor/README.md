@@ -53,7 +53,7 @@ Open a trusted project with **File → Open Project...** on Windows, or pass `--
 | **Dev** | Configures the project, then starts the installed `blit dev` CLI with build-on-save. It watches the startup scene and its associated map for reload; optional `scene_watch` paths add dependencies. |
 | **Stop** | Ends the editor-managed game or watcher. Close independent watchers before sharing a Dev build folder. |
 
-**File → Save All** before **Preview saved scene**, **Restart Viewport Preview**, or **Build & Run**. These actions do not save for you. For configuration, build, and game output, open **Tools → Build / Game Log**. **File → Reconfigure** configures without launching.
+**File → Save All** before **Preview saved scene**, **Restart Viewport Preview**, or **Build & Run**. These actions do not save for you. For configuration, build, and game output, open **Tools → Build / Game Log**; a failed build or game opens it at the first error. **File → Reconfigure** configures without launching.
 
 The log follows running command output while scrolled to the bottom. Scroll up to read earlier output without jumping; scroll to the bottom to resume following.
 

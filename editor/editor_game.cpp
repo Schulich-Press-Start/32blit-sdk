@@ -52,6 +52,12 @@ namespace editor {
     else project_.draw_log();
   }
 
+  // The log is the second choice in Tools.
+  void Editor::show_log() {
+    tool_ = 1;
+    workspace_.show(Workspace::ToolsPanel);
+  }
+
   void Editor::draw_attach_dialog(bool show_attach) {
     constexpr const char *attach = "Attach to Running Game";
     if(show_attach) {
