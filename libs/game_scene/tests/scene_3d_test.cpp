@@ -2797,6 +2797,200 @@ namespace {
     CHECK(std::strstr(runtime.scene.last_error().message, "prepared rig"));
   }
 
+  // A small person for ragdolls: a motion root, hips, a twist bone of no length, chest, head, two
+  // arms and two legs. Each bone carries a slim box around the line to its end, so what is drawn
+  // is where the bones are.
+  struct PersonBone { int parent; float x, y, z, end_x, end_y, end_z; };
+  constexpr PersonBone person[] = {
+    {-1, 0, 0, 0, 0, 0, 0}, {0, 0, .5f, 0, 0, .12f, 0}, {1, 0, 0, 0, 0, 0, 0}, {2, 0, .25f, 0, 0, .05f, 0},
+    {3, 0, .06f, 0, 0, .15f, 0}, {3, .1f, 0, 0, .14f, 0, 0}, {5, .14f, 0, .01f, .14f, 0, 0},
+    {3, -.1f, 0, 0, -.14f, 0, 0}, {7, -.14f, 0, .01f, -.14f, 0, 0}, {1, .06f, -.03f, 0, 0, -.2f, .02f},
+    {9, 0, -.2f, .02f, 0, -.2f, 0}, {1, -.06f, -.03f, 0, 0, -.2f, .02f}, {11, 0, -.2f, .02f, 0, -.2f, 0}};
+  void put_person(TemporaryProject &project) {
+    std::string vertices, skin, indices, bones;
+    float at[std::size(person)][3] = {};
+    unsigned count = 0;
+    for(size_t bone = 0; bone < std::size(person); ++bone) {
+      const auto &part = person[bone];
+      const float place[3] = {part.x, part.y, part.z}, end[3] = {part.end_x, part.end_y, part.end_z};
+      for(int axis = 0; axis < 3; ++axis) at[bone][axis] = place[axis] + (part.parent < 0 ? 0 : at[part.parent][axis]);
+      bones += (bone ? "," : "") + std::string("{\"parent\":") + std::to_string(part.parent) + ",\"rest\":[" +
+               std::to_string(part.x) + "," + std::to_string(part.y) + "," + std::to_string(part.z) + ",0,0,0,1,1,1,1]}";
+      if(!part.end_x && !part.end_y) continue;
+      for(unsigned corner = 0; corner < 8; ++corner) {
+        std::string position;
+        for(int axis = 0; axis < 3; ++axis) {
+          const float low = std::min(0.0f, end[axis]) - .02f, high = std::max(0.0f, end[axis]) + .02f;
+          position += std::to_string(at[bone][axis] + (corner & (1u << axis) ? high : low)) + ",";
+        }
+        vertices += (count ? ",[" : "[") + position + "0,0,1,0,0]";
+        skin += (count ? ",[" : "[") + std::to_string(bone) + ",255," + std::to_string(bone) + ",0]";
+        ++count;
+      }
+      for(const unsigned corner : {0u,1u,3u,0u,3u,2u, 4u,5u,7u,4u,7u,6u, 0u,1u,5u,0u,5u,4u, 2u,3u,7u,2u,7u,6u, 0u,2u,6u,0u,6u,4u, 1u,3u,7u,1u,7u,5u})
+        indices += (indices.empty() ? "" : ",") + std::to_string(count - 8 + corner);
+    }
+    project.put("assets/person.mesh.json", "{\"version\":1,\"vertices\":[" + vertices + "],\"skin\":[" + skin +
+                "],\"primitives\":[{\"indices\":[" + indices + "]}]}");
+    project.put("assets/person.skel.json", "{\"version\":1,\"bones\":[" + bones + "]}");
+    // The clip swings one arm, so a resumed animation is visible and a stopped one is too.
+    project.put("assets/person.anim3d.json",
+      "{\"version\":1,\"clips\":[{\"name\":\"wave\",\"duration\":1,\"tracks\":[{\"bone\":5,\"keys\":["
+      "[0,0.1,0,0,0,0,0,1,1,1,1],[1,0.1,0,0,0,0,0.7071068,0.7071068,1,1,1]]}]}]}");
+  }
+  std::string person_scene(const char *extra = "") {
+    const std::string draw =
+      " MeshRenderer3D mesh=assets/person.mesh.json material=assets/red.material.json lighting=2\n"
+      " Animator3D skeleton=assets/person.skel.json animations=assets/person.anim3d.json clip=wave";
+    return "scene 1 Person\n"
+           // Level with the floor and looking along it: the floor is the middle row of the screen,
+           // and the wall's face at x = 1 is straight ahead of the second camera position.
+           "entity camera\n Transform3D x=1 y=0 z=5\n Camera3D far_plane=30\n"
+           "entity floor\n Transform3D y=-0.5\n Collider3D size_x=20 size_y=1 size_z=20\n"
+           "entity wall\n Transform3D x=1.5\n Collider3D size_x=1 size_y=4 size_z=20\n"
+           // Turned, scaled and off the origin, so a mix-up of body and world space cannot pass.
+           "entity hero\n Transform3D x=0.3 y=0.14 z=0.5 rotation_y=0.3826834 rotation_w=0.9238795 scale_x=1.5 scale_y=1.5 scale_z=1.5\n" +
+           draw + "\n"
+           "entity other\n Transform3D x=-2 y=0.2\n" + draw + " speed=0\n" + extra;
+  }
+  sdk::Ragdoll3DSettings shove(float x, float z) {
+    sdk::Ragdoll3DSettings settings;
+    settings.impulse = {x, 1, z};
+    settings.impulse_point = {.3f, 1.2f, .5f};
+    settings.impulse_radius = 1.5f;
+    return settings;
+  }
+  struct LitBox { unsigned left, right, top, bottom; };
+  LitBox lit_box(const std::vector<uint16_t> &pixels, unsigned first_column = 0) {
+    const unsigned width = sdk::Renderer3D::render_width(), height = sdk::Renderer3D::render_height();
+    LitBox box{width, 0, height, 0};
+    for(unsigned row = 0; row < height; ++row)
+      for(unsigned column = first_column; column < width; ++column)
+        if(pixels[size_t(row) * width + column]) {
+          box.left = std::min(box.left, column); box.right = std::max(box.right, column);
+          box.top = std::min(box.top, row); box.bottom = std::max(box.bottom, row);
+        }
+    return box;
+  }
+
+  void ragdoll_falls_onto_the_scene_colliders_and_rests() {
+    Runtime runtime;
+    put_person(runtime.project);
+    runtime.project.put("person.scene", person_scene());
+    if(!runtime.scenes.load("person.scene", runtime.error)) std::fprintf(stderr, "person: %s\n", runtime.error.message);
+    CHECK(runtime.scene.active());
+    Frame frame;
+    const auto hero = runtime.world.find("hero"), other = runtime.world.find("other");
+    const unsigned width = sdk::Renderer3D::render_width(), height = sdk::Renderer3D::render_height();
+    // The standing bystander is everything left of this column.
+    const unsigned split = width * 3 / 10;
+    runtime.step(20);
+    const auto standing = frame.capture(runtime.scene);
+    CHECK(runtime.scene.ragdoll_state(hero) == sdk::RagdollState3D::None);
+    CHECK(runtime.scene.start_ragdoll(hero, shove(4, 0)));
+    CHECK(!runtime.scene.start_ragdoll(hero));
+    CHECK(runtime.scene.ragdoll_state(hero) == sdk::RagdollState3D::Moving);
+    // Letting go changes nothing by itself.
+    CHECK(frame.capture(runtime.scene) == standing);
+    sdk::Error3D error;
+    const auto allocations = test_support::allocations;
+    unsigned steps = 0;
+    for(; runtime.scene.ragdoll_state(hero) == sdk::RagdollState3D::Moving; ++steps) {
+      CHECK(steps < 800);
+      runtime.step();
+      CHECK(runtime.scene.stats().moving_ragdolls == 1);
+      if(steps % 20 == 0) CHECK(runtime.scene.render(frame.surface, error));
+    }
+    CHECK(test_support::allocations == allocations);
+    CHECK(steps < 700);
+    const auto fallen = frame.capture(runtime.scene);
+    const auto before = lit_box(standing, split), after = lit_box(fallen, split);
+    CHECK(after.right > after.left && after.bottom > after.top);
+    // It is lying down, on the floor and not in it, and on this side of the wall. The skin is a
+    // little thicker than the spheres inside it, which is worth a few pixels at this distance.
+    CHECK(height / 2 - after.top < (height / 2 - before.top) / 2);
+    CHECK(after.bottom < height / 2 + height / 40);
+    CHECK(after.bottom > height / 2 - height / 15);
+    CHECK(after.right < width / 2 + width / 40);
+    // The other rig of the same character kept its own pose.
+    for(unsigned row = 0; row < height; ++row)
+      for(unsigned column = 0; column < split; ++column)
+        CHECK(fallen[size_t(row) * width + column] == standing[size_t(row) * width + column]);
+    CHECK(runtime.scene.ragdoll_state(other) == sdk::RagdollState3D::None);
+    // At rest it is free: nothing is stepped and no vertex is written.
+    runtime.step(3);
+    CHECK(runtime.scene.stats().moving_ragdolls == 0 && runtime.scene.stats().skinned_vertices == 0);
+    CHECK(frame.capture(runtime.scene) == fallen);
+  }
+
+  // The body lives in the world, the mesh in the entity. Moving the entity under a resting body has
+  // to rewrite the mesh and leave the picture alone, which also proves the mesh's bounds follow the
+  // body: here it lies 40 units from the entity that draws it.
+  void ragdoll_stays_put_when_its_entity_is_moved() {
+    Runtime runtime;
+    put_person(runtime.project);
+    runtime.project.put("person.scene", person_scene());
+    CHECK(runtime.scenes.load("person.scene", runtime.error));
+    Frame frame;
+    const auto hero = runtime.world.find("hero");
+    CHECK(runtime.scene.start_ragdoll(hero, shove(0, -2)));
+    while(runtime.scene.ragdoll_state(hero) != sdk::RagdollState3D::Resting) runtime.step();
+    const auto fallen = lit_box(frame.capture(runtime.scene), sdk::Renderer3D::render_width() * 3 / 10);
+    runtime.hero().x += 40;
+    runtime.step();
+    const auto moved = lit_box(frame.capture(runtime.scene), sdk::Renderer3D::render_width() * 3 / 10);
+    CHECK(moved.right > moved.left);
+    for(const auto &[a, b] : {std::pair{fallen.left, moved.left}, std::pair{fallen.right, moved.right},
+                              std::pair{fallen.top, moved.top}, std::pair{fallen.bottom, moved.bottom}})
+      CHECK(std::abs(int(a) - int(b)) <= 1);
+  }
+
+  void stopping_a_ragdoll_resumes_the_clip_where_it_stood() {
+    Runtime runtime;
+    put_person(runtime.project);
+    runtime.project.put("person.scene", person_scene());
+    CHECK(runtime.scenes.load("person.scene", runtime.error));
+    Frame frame;
+    const auto hero = runtime.world.find("hero");
+    runtime.step(30);
+    const auto posed = frame.capture(runtime.scene);
+    runtime.step(10);
+    const auto later = frame.capture(runtime.scene);
+    CHECK(posed != later);
+    CHECK(!runtime.scene.stop_ragdoll(hero));
+    CHECK(runtime.scene.start_ragdoll(hero, shove(0, 3)));
+    runtime.step(50);
+    CHECK(frame.capture(runtime.scene) != later);
+    CHECK(runtime.scene.stop_ragdoll(hero));
+    CHECK(runtime.scene.ragdoll_state(hero) == sdk::RagdollState3D::None);
+    CHECK(frame.capture(runtime.scene) == later);
+    runtime.step(10);
+    CHECK(frame.capture(runtime.scene) != later);
+    // A load gives the character back to its animation too.
+    CHECK(runtime.scene.start_ragdoll(hero));
+    runtime.step(20);
+    CHECK(runtime.scenes.load("person.scene", runtime.error));
+    CHECK(runtime.scene.ragdoll_state(runtime.world.find("hero")) == sdk::RagdollState3D::None);
+    runtime.step(30);
+    CHECK(frame.capture(runtime.scene) == posed);
+  }
+
+  void ragdolls_are_refused_beyond_their_budget_and_without_a_rig() {
+    auto limits = config();
+    limits.max_ragdolls = 1;
+    Runtime runtime(limits);
+    put_person(runtime.project);
+    runtime.project.put("person.scene", person_scene());
+    CHECK(runtime.scenes.load("person.scene", runtime.error));
+    const auto hero = runtime.world.find("hero"), other = runtime.world.find("other");
+    CHECK(!runtime.scene.start_ragdoll(runtime.world.find("floor")));
+    CHECK(!runtime.scene.start_ragdoll({}));
+    CHECK(runtime.scene.start_ragdoll(hero));
+    CHECK(!runtime.scene.start_ragdoll(other));
+    CHECK(runtime.scene.stop_ragdoll(hero));
+    CHECK(runtime.scene.start_ragdoll(other));
+  }
+
   void animator3d_rigid_primitives_share_geometry_and_record_independent_poses() {
     const std::string mesh = " MeshRenderer3D mesh=assets/rigid.mesh.json material=assets/red.material.json\n";
     const std::string animator =
@@ -3428,6 +3622,10 @@ int main() {
   scenes_without_zones_are_unchanged_by_the_pass();
   lod3d_levels_are_prepared_at_load_and_swap_without_reading_or_allocating();
   animator3d_skinned_mesh_poses_off_the_simulation_clock_without_allocating();
+  ragdoll_falls_onto_the_scene_colliders_and_rests();
+  ragdoll_stays_put_when_its_entity_is_moved();
+  stopping_a_ragdoll_resumes_the_clip_where_it_stood();
+  ragdolls_are_refused_beyond_their_budget_and_without_a_rig();
   animator3d_rigid_primitives_share_geometry_and_record_independent_poses();
   animator3d_skips_skinning_when_hidden_and_catches_up_when_shown();
   animator3d_refuses_rigs_it_cannot_afford_or_resolve();

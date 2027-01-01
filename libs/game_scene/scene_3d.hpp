@@ -5,6 +5,7 @@
 #include "../three_d/three_d.hpp"
 #include "../three_d/affine_3d.hpp"
 #include "../three_d/physics_3d.hpp"
+#include "../three_d/ragdoll_3d.hpp"
 #include "../three_d/vec3d_math.hpp"
 
 #include <memory>
@@ -41,6 +42,9 @@ namespace sdk {
     uint16_t max_catch_up_steps = 25;
     /// @brief Physics world settings.
     PhysicsConfig3D physics{};
+    /// @brief Most characters that may be ragdolls at once. Their storage, about 11 KB each, is
+    /// reserved with the scene and never exceeds one per Animator3D; 0 reserves nothing.
+    uint16_t max_ragdolls = 4;
   };
 
   /// @brief Resource and timing counters, for HUDs and budget tuning.
@@ -72,6 +76,9 @@ namespace sdk {
     uint32_t colliders = 0;
     /// @brief Prepared TriggerVolume3D components in the active scene.
     uint32_t triggers = 0;
+    /// @brief Ragdolls the last update() still had to move. One that has come to rest is not counted
+    /// and costs nothing.
+    uint32_t moving_ragdolls = 0;
     /// @brief Simulation time skipped because updates exceeded max_catch_up_steps, in milliseconds.
     uint64_t dropped_simulation_ms = 0;
     /// @brief The renderer lost resources and the scene must be prepared again.
@@ -164,6 +171,15 @@ namespace sdk {
     /// @brief true when the overlap began, false when it ended. A volume that keeps overlapping
     /// an entity reports nothing until it changes, which is what makes the pass free.
     bool entered=true;
+  };
+  /// @brief What Scene3D::ragdoll_state reports about a character.
+  enum class RagdollState3D : uint8_t {
+    /// @brief Animator3D's clip poses the character.
+    None,
+    /// @brief The body is falling or settling.
+    Moving,
+    /// @brief The body lies still. It keeps its pose and costs nothing.
+    Resting
   };
   /// @brief What a world-space UI panel did with pointer or navigation input.
   struct Ui3DAction {
@@ -436,6 +452,26 @@ namespace sdk {
     /// not a positive finite number.
     bool move_and_slide(Entity entity, const CharacterMove3D &move, float step_seconds,
                         CharacterStep3D &output) noexcept;
+    /// @brief Let an animated character go limp: its body falls from the pose it is in, carries on
+    /// with the movement of its clip, and lands on the scene's colliders.
+    /// It takes over from Animator3D::clip until stop_ragdoll() or the next load. The body is
+    /// simulated by update() in world space, so moving the entity afterwards does not drag the body
+    /// along; `enabled` false freezes it. Call this before changing the clip. Colliders on the
+    /// entity itself are ignored, and a body at rest does not wake when a collider moves away.
+    /// Nothing is allocated.
+    /// @param entity A live entity with Animator3D in the active scene.
+    /// @param settings Push, gravity, friction, collision mask and resting rules.
+    /// @return false when the entity has no animated skeleton or is already limp, the settings or
+    /// skeleton are unusable, or Scene3DConfig::max_ragdolls bodies are in use.
+    bool start_ragdoll(Entity entity, const Ragdoll3DSettings &settings = {}) noexcept;
+    /// @brief Give a character back to its Animator3D. The clip carries on from where it stood.
+    /// @param entity An entity start_ragdoll() succeeded for.
+    /// @return false when the entity is not a ragdoll.
+    bool stop_ragdoll(Entity entity) noexcept;
+    /// @brief Whether a character is limp, and whether it has stopped moving.
+    /// @param entity The entity to ask about.
+    /// @return None for an entity that is not a ragdoll.
+    RagdollState3D ragdoll_state(Entity entity) const noexcept;
     /// @brief TriggerVolume3D overlaps that changed during the fixed steps of the last update().
     /// Events are produced inside the step, so they are in the same order as the motion that caused
     /// them, and the storage is reserved when the scene is prepared: reporting an overlap costs no
