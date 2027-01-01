@@ -98,7 +98,7 @@ class LightBakeTest(unittest.TestCase):
         base = self.texture()
         self.floor()
         self.scene('entity floor\n  Transform3D\n  MeshRenderer3D mesh=assets/floor.mesh.json lighting=1\n' + LAMP)
-        result, (page,) = self.bake()
+        result, (page,) = self.bake(edge_fade=0)
         # One quad at the base texture's own density, with no texels spent on guards.
         self.assertEqual(page.shape, (256, 256, 3))
         self.assertEqual(result['texture_bytes'], 256 * 256 * 2)
@@ -120,11 +120,11 @@ class LightBakeTest(unittest.TestCase):
         self.assertEqual(green, sorted(green, reverse=True))
         self.assertEqual(green[len(inside):], [ambient] * (len(green) - len(inside)))
 
-    def test_light_falls_smoothly_and_edge_fade_removes_the_range_step(self):
+    def test_default_fades_smoothly_to_ambient_at_the_range_and_zero_keeps_the_step(self):
         self.texture(plain=True)
         self.floor(repeats=8)
         self.scene('entity floor\n  Transform3D\n  MeshRenderer3D mesh=assets/floor.mesh.json\n' + LAMP)
-        cut, faded = (self.bake(edge_fade=fade)[1][0][56, :, 1].astype(int) for fade in (0, 0.5))
+        cut, faded = (self.bake(**options)[1][0][56, :, 1].astype(int) for options in ({'edge_fade': 0}, {}))
         distance = np.hypot((np.arange(128) + 0.5) / 8 - 9, 1.5)
         inside = np.flatnonzero(distance < 4)
         self.assertLessEqual(np.abs(np.diff(cut[inside])).max(), 12)
@@ -134,6 +134,7 @@ class LightBakeTest(unittest.TestCase):
         near = distance < 2
         np.testing.assert_array_equal(cut[near], faded[near])
         self.assertTrue((faded[distance > 4] == cut[0]).all())
+        self.assertLessEqual(faded[inside[-1]] - cut[0], 4)
 
     def test_every_patch_is_surrounded_by_its_own_colour(self):
         colors = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 0, 255), (0, 255, 255)]
@@ -265,7 +266,7 @@ class LightBakeTest(unittest.TestCase):
         entity = 'entity floor\n  Transform3D\n  MeshRenderer3D mesh=assets/{}.mesh.json lighting=1\n'
         self.scene(entity.format('fine') + LAMP + CAMERA, 'scenes/fine.scene')
         self.scene(entity.format('floor') + LAMP + CAMERA)
-        self.bake()
+        self.bake(edge_fade=0)
         frames = {}
         for name in ('fine', 'level', 'level_baked'):
             image = self.project / f'{name}.ppm'

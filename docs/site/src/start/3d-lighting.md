@@ -67,7 +67,7 @@ void set_dusk(sdk::GameScene &game, bool dusk) {
 
 ## Bake light into textures
 
-`Flat` lights a whole face with one value and `Gouraud` only its corners, so a lamp over a large floor tile brightens all of it or none of it. For geometry and lights that never change, bake instead: `blit bake-lights` evaluates the renderer's `Flat` light formula at every texel, multiplies it into the texture and writes a copy of the scene that draws those meshes `Unlit`. The result is ordinary meshes, materials and PNG files, and lighting costs nothing while the game runs.
+`Flat` lights a whole face with one value and `Gouraud` only its corners, so a lamp over a large floor tile brightens all of it or none of it. For geometry and lights that never change, bake instead: `blit bake-lights` evaluates the renderer's `Flat` light formula at every texel, softens the edge of each point light, multiplies it into the texture and writes a copy of the scene that draws those meshes `Unlit`. The result is ordinary meshes, materials and PNG files, and lighting costs nothing while the game runs.
 
 Run it from the project folder after installing the host tools (`python -m pip install -e tools/blit-tools` in the SDK folder), naming the scene and the entities to bake:
 
@@ -83,8 +83,10 @@ This writes `scenes/dungeon_baked.scene` and its files in `assets/baked/`, print
 | `--min-density 8` | Fewest texels per metre, so light stays smooth on stretched textures. Untextured surfaces use exactly this. |
 | `--budget-kib 1024` | Refuses to write more texture memory than this, and suggests a density that fits. |
 | `--shadows` | Hard shadows between the baked entities. It turns `cast_shadows` off on them, so they do not darken the ground twice. |
-| `--edge-fade 0.5` | Fades point lights to nothing over this last part of their `range`. The default, 0, matches the renderer, which shows a visible edge at `range`. |
+| `--edge-fade 0.5` | Fades point lights to nothing over this last part of their `range`. The default is 0.5; 0 matches the renderer exactly. |
 | `--exclude-light torch` | Leaves out a light that moves, flickers or is switched. Repeat it for more lights. |
+
+**Matching unbaked surfaces.** The renderer stops a point light at half strength when it reaches `range`, which on a baked surface shows as a hard-edged disc. The default `--edge-fade 0.5` softens that edge, so a baked surface does not match unbaked neighbours in the outer half of a point light's `range`. For an exact match, edge included, use `--edge-fade 0`.
 
 **Memory.** A repeating texture is stored once per repeat, because each repeat has its own light: a 32x32 tile repeated 8 by 8 times becomes 256x256, which is 128 KiB at two bytes per texel (three for cutout textures). Sizes round up to powers of two. Lower `--density` first when a level does not fit. A large baked texture also uses the CPU cache less well than a small repeating one.
 

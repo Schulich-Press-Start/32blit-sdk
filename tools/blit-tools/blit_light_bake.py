@@ -37,6 +37,8 @@ DIFFUSE_STRENGTH, DIFFUSE_WRAP, DIFFUSE_SMOOTH = 1.10, 0.20, 0.10
 HEMI_SCALE, AMBIENT_BASE, HEMI_SMOOTH = 0.22, 0.04, 0.05
 EXPOSURE, TONE_KNEE, SATURATION = 1.05, 0.30, 1.18
 DEFAULT_AMBIENT = 0.65
+# The renderer cuts a point light off at half strength, which a bake would show as a hard-edged disc.
+DEFAULT_EDGE_FADE = 0.5
 
 UNLIT, FLAT, GOURAUD = 0, 1, 2
 PIXEL_ART = 1
@@ -803,7 +805,7 @@ def _asset_path(directory, name):
 
 
 def bake(project, scene_path, entities, output=None, assets_dir='assets/baked', density=1.0, min_density=8.0,
-         budget_kib=1024, shadows=False, edge_fade=0.0, exclude_lights=()):
+         budget_kib=1024, shadows=False, edge_fade=DEFAULT_EDGE_FADE, exclude_lights=()):
     """Bake the named entities and publish the assets, then the scene. Returns what was written."""
     for value, name, high in ((density, '--density', 16), (min_density, '--min-density', 1024), (budget_kib, '--budget-kib', 1 << 20)):
         _require(0 < value <= high, f'{name} must be above 0 and at most {high}')
@@ -872,9 +874,9 @@ def add_arguments(parser):
                         help='fewest baked texels per metre, and the density of untextured surfaces (default: 8)')
     parser.add_argument('--budget-kib', type=float, default=1024, help='refuse to write more texture memory than this (default: 1024)')
     parser.add_argument('--shadows', action='store_true', help='cast shadows between the baked entities')
-    parser.add_argument('--edge-fade', type=float, default=0, metavar='FRACTION',
+    parser.add_argument('--edge-fade', type=float, default=DEFAULT_EDGE_FADE, metavar='FRACTION',
                         help='fade point lights to nothing over this last part of their range; '
-                             '0 matches the renderer, which cuts them off (default: 0)')
+                             '0 matches the renderer exactly, with a hard edge at the range (default: 0.5)')
     parser.add_argument('--exclude-light', action='append', default=[], metavar='ENTITY',
                         help='leave out a light that moves, flickers or switches (repeatable)')
 
