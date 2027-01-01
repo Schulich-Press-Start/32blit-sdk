@@ -2380,6 +2380,15 @@ blit_upscale_3d_bench [320x240 picture.ppm]
 
 It prints the median and 95th percentile in microseconds and a checksum. The checksums of the scalar and NEON `Edges` rows must match.
 
+In a whole game, `examples/cold-circuit` on the same device at 1 GHz with a 60 FPS cap and scripted input, presentations per second over three runs each. Scale 2 includes its larger HUD and font. These runs include the faster billboards, so do not compare them with the older `cold-circuit` rows above:
+
+| Scene | Off, scale 1 | Off, scale 2 | Overlap, scale 1 | Overlap, scale 2 |
+| --- | ---: | ---: | ---: | ---: |
+| Walking and shooting | 59.1 | 56.1 | 59.3 | 57.7 |
+| Turning | 59.7 | 58.8 | 59.7 | 59.4 |
+
+Audio did not underrun in any run. Resident memory at scale 2 was 8.9 MB.
+
 The port pays too: `32blit-linux` converts each screen pixel to the panel's format, which takes 8.0 million instructions for a 640x480 screen against 4.1 million for a 320x240 screen shown at 2x, counted under qemu-arm. That is not a time.
 
 ### Reusing unchanged bands

@@ -145,6 +145,8 @@ void toggle_smooth_edges(sdk::GameScene3D &view) {
 - **The HUD** covers four times the pixels: filled boxes, images and text at double size cost about four times as much to draw.
 - **Presenting** can cost more as well. `32blit-linux` converts every screen pixel to the panel's format, and now has four times as many of them instead of repeating each one.
 
+In a whole game the cost is small but not free. `examples/cold-circuit`, which ships with an output scale of 2, presented 57.7 frames per second instead of 59.3 while walking and shooting on that device, and 59.4 instead of 59.7 while turning (`Overlap`, 60 FPS cap, measured with the faster billboard drawing). In `Off` mode it was 56.1 instead of 59.1, and 58.8 instead of 59.7.
+
 Nothing is allocated per frame. Measure the enlargement alone on a device with `blit_upscale_3d_bench` (see `docs/3DPerformance.md`).
 
 ## Fitting the frame to the display
