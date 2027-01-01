@@ -43,6 +43,16 @@ namespace {
     CHECK(!need(document, "full", "Animator3D"));
   }
 
+  void an_upper_body_clip_asks_for_its_bone() {
+    sdk::SceneDocument document({});
+    const std::string rig = "\n  Transform3D\n  MeshRenderer3D mesh=a.mesh.json\n  Animator3D skeleton=a.skel.json animations=a.anim3d.json";
+    load(document, "entity plain" + rig + " upper_bone=spine\nentity half" + rig + " upper_clip=aim\n"
+      "entity full" + rig + " upper_clip=aim upper_bone=spine\n");
+    CHECK(!need(document, "plain", "Animator3D"));
+    CHECK(asks(need(document, "half", "Animator3D"), "upper_bone"));
+    CHECK(!need(document, "full", "Animator3D"));
+  }
+
   void null_entity_references_count_as_missing() {
     sdk::SceneDocument document({});
     load(document, "entity one\nentity two\nentity link\n  Joint3D a=@one b=null\nentity done\n  Joint3D a=@one b=@two\n");
@@ -72,6 +82,7 @@ namespace {
 int main() {
   missing_companions_come_before_missing_values();
   required_files_are_asked_for_one_at_a_time();
+  an_upper_body_clip_asks_for_its_bone();
   null_entity_references_count_as_missing();
   only_convex_colliders_need_a_mesh();
   prefabs_supply_components_and_values();

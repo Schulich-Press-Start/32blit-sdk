@@ -2275,6 +2275,10 @@ Images were compared with the previous path on ARM: 120 frames of the scenes abo
 
 `Blit3D.GroundShadow` compares half the faces with all faces, requires identical coverage, and checks both against a double-precision reference.
 
+### Fades and the upper-body layer
+
+`SkeletonPlayer3D` blends bones, never vertices, so the cost per skinned vertex does not change. A fade samples two clips and blends each bone once more; the upper body does the same for its own bones. Not measured on a device yet. `blit_skin_bench --player 8 --player-mode plain|fade|upper|both` times only this work for eight characters of 24 bones.
+
 ### Small-triangle setup
 
 Program-counter samples from two private games put about 10% and 25% of all samples in work done before a triangle's first pixel. `TriangleSetup498ceee4.cmake` removes the parts that were waste, with identical images:

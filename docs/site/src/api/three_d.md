@@ -185,6 +185,47 @@ sdk::Mesh3D actor = renderer->create_dynamic_mesh(rest_view, error);
 renderer->update_dynamic_mesh(actor, pose_positions, pose_normals, vertex_count, error);
 ```
 
+### Playing skeletal animation without a scene
+
+[[sdk::SkeletonPlayer3D]] in `skeleton_3d.hpp` plays clips on a skeleton and gives you the matrices that move a dynamic mesh. It is what [Animator3D](../start/3d-scenes.md#animating-a-mesh-animator3d) uses, so fades and the upper body work the same. It allocates nothing after its clips are loaded; keep the bones and clips in place while they play.
+
+```cpp
+#include "skeleton_3d.hpp"
+
+// Filled once while loading: bones with their inverse_bind, and the clips.
+sdk::SkeletonBone3D bones[bone_count];
+sdk::AnimationClip3D idle, run, aim;
+sdk::SkeletonPlayer3D player;
+
+void load_character() {
+  player.set_skeleton(bones, bone_count);
+  player.set_upper_body(spine);
+  player.play(sdk::AnimationPart3D::Body, &idle);
+}
+
+void start_running() {
+  sdk::ClipPlayback3D playback;
+  playback.fade_seconds = 0.2f;
+  player.play(sdk::AnimationPart3D::Body, &run, playback);
+}
+
+void update_character() {
+  player.begin_update();
+  player.advance(0.01f);
+  if(player.state(sdk::AnimationPart3D::Body).passed(0.15f)) play_footstep();
+}
+
+void draw_character(sdk::Error3D &error) {
+  sdk::Affine3D palette[bone_count];
+  if(!player.palette(sdk::Affine3D{}, palette)) return;
+  for(size_t i = 0; i < vertex_count; ++i)
+    sdk::skin_vertex3d(palette, bone_a[i], bone_b[i], weight_a[i], rest_position[i], rest_normal[i], position[i], normal[i]);
+  renderer->update_dynamic_mesh(actor, position, normal, vertex_count, error);
+}
+```
+
+Play a clip on `AnimationPart3D::UpperBody` to lay it over the body, and play `nullptr` there, with a fade, to drop it again. `version()` stays the same while the pose does, so a character that stands still needs no new vertices.
+
 ## Textures and materials
 
 [[sdk::Texture3DView]] describes a texture for [[sdk::Renderer3D::create_texture]], which copies it.

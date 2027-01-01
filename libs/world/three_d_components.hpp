@@ -456,6 +456,19 @@ namespace sdk {
     /// @brief Animate at all. False stops the clock and leaves the mesh as it stands, which is
     /// cheaper than a frozen animation because the vertices are not rewritten.
     bool enabled = true;
+    /// @brief Seconds over which a changed clip, or upper_clip, takes over from the pose on show. 0 cuts
+    /// to it at once. The old clip keeps running while it fades. Set it before or with the new clip.
+    float fade_seconds = 0;
+    /// @brief Clip for the upper body only, so a character can aim while `clip` makes it run. It plays
+    /// over `clip` on upper_bone and the bones below it; empty lets the whole body follow `clip`.
+    char upper_clip[string_field_size] = {};
+    /// @brief The bone where the upper body starts, named in the skeleton file: usually the first spine
+    /// bone above the hips. Changing it while the game runs takes effect at once, without a fade.
+    char upper_bone[string_field_size] = {};
+    /// @brief Playback speed of upper_clip, like `speed`.
+    float upper_speed = 1;
+    /// @brief Start upper_clip again at its end; false plays it once and holds the last pose.
+    bool upper_loop = true;
   };
 
   /// @brief Lets this entity's Animator3D character go limp, and says how its body falls.

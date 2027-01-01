@@ -830,12 +830,13 @@ namespace editor {
     return prepared || !was_ready || unfinished;
   }
 
-  std::vector<std::string> ScenePreview::animation_clips(std::string_view path) const {
+  std::vector<std::string> ScenePreview::rig_names(std::string_view path, const char *list) const {
     std::vector<std::string> names;
     if(path.empty()) return names;
     try {
       const auto file=three_d_context_->impl_->assets->json(path);
-      for(const auto &clip:file->at("clips")) names.push_back(clip.at("name").get<std::string>());
+      // A bone may be left without a name, and then nothing can refer to it.
+      for(const auto &entry:file->at(list)) if(auto name=entry.value("name",std::string());!name.empty()) names.push_back(std::move(name));
     } catch(const std::exception &) {
       // The viewport reports a file that cannot be read; here it only means there is nothing to list.
       names.clear();

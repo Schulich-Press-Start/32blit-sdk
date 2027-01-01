@@ -81,6 +81,8 @@ namespace editor {
     };
     for(const auto &entry : required)
       if(component == entry.component && unset(entry.field)) return ComponentNeed{entry.message};
+    if(component == "Animator3D" && !unset("upper_clip") && unset("upper_bone"))
+      return ComponentNeed{"Choose the upper_bone, the bone where the upper body starts."};
     if(component == "Collider3D") {
       const auto *shape = component_value(scene, entity, component, "shape");
       // PhysicsShape3D::Convex; this file builds without the physics headers.

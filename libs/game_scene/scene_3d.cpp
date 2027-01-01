@@ -89,15 +89,6 @@ BLIT3D_VARIANT_BEGIN
                 colors.empty() ? nullptr : colors.data(), scrollable};
       }
     };
-    // A clip's key times flattened for the sampler: sample_bone_keys3d() walks a flat float array,
-    // while the asset stores a {time,pose} pair per key, so the times alone are not contiguous.
-    // Track t owns the half-open range [track_first[t], track_first[t+1]) of `times`; the poses are
-    // read from the asset. Flattening happens once per clip per prepare, and the result is shared by
-    // every rig in the scene that plays that clip - twenty identical guards cost one copy.
-    struct ClipKeys3D {
-      std::vector<float> times;
-      std::vector<uint32_t> track_first;
-    };
     // One limp character's storage, taken from a pool the scene reserves at prepare.
     struct RagdollSlot3D {
       RagdollBody3D body;
@@ -120,7 +111,7 @@ BLIT3D_VARIANT_BEGIN
       // This body cannot fall at all: wait for an edit instead of trying on every step.
       bool failed = false;
     };
-    // One Animator3D's prepared rig: the skeleton, clip and a target per primitive. A target
+    // One Animator3D's prepared rig: the skeleton, its player and a target per primitive. A target
     // either rewrites a private mesh or places a shared static mesh through a single bone pose.
     // Draw3D instances are destroyed before either kind of mesh by ~Prepared3D.
     struct SkinnedRig3D {
@@ -154,42 +145,21 @@ BLIT3D_VARIANT_BEGIN
       std::vector<SkeletonBone3D> bones;
       // palette[bone] = this step's bone world pose * inverse bind; recomputed in place.
       std::vector<Affine3D> palette;
-      // One entry per bone: the pose to use instead of rest, or null to hold rest. It points into
-      // `poses`, so this table is written when a clip is chosen and never again.
-      std::vector<const Transform3DValue*> animated;
-      // The animated poses, one per bone the clip keys, blended in place each step.
-      std::vector<Transform3DValue> poses;
-      // Three parallel arrays, one entry per bone the current clip keys: its slot, its track in that
-      // clip, and the sampler's scan hint from the previous step. A 40-bone rig driven by a 3-bone
-      // clip therefore costs three blends, not forty.
-      std::vector<uint8_t> keyed;
-      std::vector<uint8_t> keyed_track;
-      std::vector<int16_t> keyed_hint;
-      // Flattened key times of every clip in `animations`, keyed by clip. Built at prepare, which is
-      // what lets a live Animator3D::clip edit switch animation without allocating.
-      std::map<const AnimationClip3D *, std::shared_ptr<ClipKeys3D>> keys;
-      // The clip playing, into `animations`; null holds the rest pose and costs nothing per frame.
-      const AnimationClip3D *clip = nullptr;
-      // The key times of `clip`, borrowed from `keys`; null when nothing is playing.
-      const ClipKeys3D *keys_for_clip = nullptr;
-      // The clip name `keys_for_clip` and `keyed_hint` belong to, so a live clip edit can tell
-      // whether they still describe what is being played.
-      char clip_name[string_field_size] = {};
+      // Clocks, fades and the upper-body layer. It borrows `bones` and the clips in `animations`.
+      SkeletonPlayer3D player;
       // The entity this rig belongs to, so the per-step pass can read its Animator3D flags.
       uint32_t object = scene_end;
-      // Seconds since the clip started, advanced by update().
-      float time = 0;
       // Vertices blended and rewritten on the last animated step, summed over the primitives; 0
       // means this rig cost nothing.
       uint32_t vertices = 0;
       // A palette or mesh update the renderer refused: the rig stops animating instead of failing
       // the same way every step, and its meshes keep the last pose that was accepted.
       bool broken = false;
-      // The clip time whose pose is currently written into the meshes, and whether anything has been
-      // written at all. A paused clip (speed 0, or a non-looping clip past its end) advances no time,
-      // so the guard lets a frame skip the palette, the blend and the rewrite entirely: a frozen
+      // The player version whose pose is currently written into the meshes, and whether anything has
+      // been written at all. A paused clip (speed 0, or a non-looping clip past its end) changes
+      // nothing, so the guard lets a frame skip the palette, the blend and the rewrite entirely: a frozen
       // character then costs nothing instead of paying its full skinning bill to stand still.
-      float written_time = 0;
+      uint32_t written_version = 0;
       bool written = false;
       // Set while the character is limp: the body then owns the palette and the clip clock stands.
       RagdollSlot3D *ragdoll = nullptr;
@@ -798,7 +768,9 @@ BLIT3D_VARIANT_BEGIN
     // arrays past their terminator and struct padding would report changes that are not changes.
     bool same_animator(const Animator3D &a, const Animator3D &b) noexcept {
       return !std::strncmp(a.skeleton,b.skeleton,path_field_size) && !std::strncmp(a.animations,b.animations,path_field_size) &&
-        !std::strncmp(a.clip,b.clip,string_field_size) && a.speed==b.speed && a.loop==b.loop && a.enabled==b.enabled;
+        !std::strncmp(a.clip,b.clip,string_field_size) && a.speed==b.speed && a.loop==b.loop && a.enabled==b.enabled &&
+        a.fade_seconds==b.fade_seconds && !std::strncmp(a.upper_clip,b.upper_clip,string_field_size) &&
+        !std::strncmp(a.upper_bone,b.upper_bone,string_field_size) && a.upper_speed==b.upper_speed && a.upper_loop==b.upper_loop;
     }
     bool same_body(const RigidBody3D &a, const RigidBody3D &b) noexcept {
       return a.mode==b.mode && a.mass==b.mass && a.friction==b.friction && a.restitution==b.restitution &&
@@ -1493,89 +1465,42 @@ BLIT3D_VARIANT_BEGIN
       for(const auto &target : rig.targets)
         result += target.gather.capacity() * sizeof(uint32_t) + target.weight.capacity() * sizeof(float) +
                   target.position.capacity() * sizeof(Vec3D) + target.normal.capacity() * sizeof(Vec3D);
-      result += rig.bones.capacity() * sizeof(SkeletonBone3D) + rig.palette.capacity() * sizeof(Affine3D) +
-                rig.animated.capacity() * sizeof(const Transform3DValue *) +
-                rig.poses.capacity() * sizeof(Transform3DValue) + rig.keyed.capacity() +
-                rig.keyed_track.capacity() + rig.keyed_hint.capacity() * sizeof(int16_t);
-      // The flattened key times, charged once per clip however many rigs share it. The 5 pointers
-      // approximate one map node, matching how the asset name tables are costed.
-      for(const auto &[clip, keys] : rig.keys)
-        result += sizeof(ClipKeys3D) + keys->times.capacity() * sizeof(float) +
-                  keys->track_first.capacity() * sizeof(uint32_t) + 5 * sizeof(void *);
-      return result;
+      return result + rig.bones.capacity() * sizeof(SkeletonBone3D) + rig.palette.capacity() * sizeof(Affine3D);
     }
 
-    // Key times of one clip, concatenated per track, so the sampler walks one float array per track
-    // instead of a {time,pose} pair per key. The poses stay in the asset; only the times are not
-    // already contiguous, so a 256-key track costs 1 KB. Flattened at prepare for every clip in a
-    // file a rig names, which is what lets a game switch Animator3D::clip without allocating.
-    std::shared_ptr<ClipKeys3D> flatten_clip_keys(const AnimationClip3D &clip) {
-      auto keys = std::make_shared<ClipKeys3D>();
-      size_t total = 0;
-      for(const auto &track : clip.tracks) total += track.keys.size();
-      keys->times.reserve(total);
-      keys->track_first.reserve(clip.tracks.size() + 1);
-      for(const auto &track : clip.tracks) {
-        keys->track_first.push_back(uint32_t(keys->times.size()));
-        for(const auto &key : track.keys) keys->times.push_back(key.time);
+    // Bring a rig's player in line with its Animator3D: start the clips whose name changed and follow
+    // speed and looping. `playing` is the component the player runs now, or null when the scene loads.
+    // Nothing is disturbed when a name is wrong, so a character the game misnamed keeps playing what it
+    // was. Returns what is wrong, or null.
+    const char *follow_animator(SkinnedRig3D &rig, const Animator3D &wanted, const Animator3D *playing) noexcept {
+      const auto renamed = [&](const char (Animator3D::*field)[string_field_size]) {
+        return playing ? std::strncmp(wanted.*field, playing->*field, string_field_size) != 0 : *(wanted.*field) != 0;
+      };
+      const auto find = [&](const char *name, const AnimationClip3D *&clip) {
+        clip = *name ? find_clip3d(*rig.animations, name) : nullptr;
+        if(!clip) return !*name;
+        // A track that drives a bone this skeleton does not have would index past the palette.
+        for(const auto &track : clip->tracks) if(track.bone >= rig.bones.size()) return false;
+        return true;
+      };
+      const bool new_body = renamed(&Animator3D::clip), new_upper = renamed(&Animator3D::upper_clip), new_bone = renamed(&Animator3D::upper_bone);
+      const AnimationClip3D *body = nullptr, *upper = nullptr;
+      if(new_body && !find(wanted.clip, body)) return "Animator3D clip is not one of the clips in the named .anim3d.json";
+      if(new_upper && !find(wanted.upper_clip, upper)) return "Animator3D upper_clip is not one of the clips in the named .anim3d.json";
+      int bone = -1;
+      if(new_bone && *wanted.upper_bone) {
+        const auto &names = rig.skeleton->bones;
+        while(++bone < int(names.size()) && names[size_t(bone)].name != wanted.upper_bone) {}
+        if(bone == int(names.size())) return "Animator3D upper_bone is not one of the bones in the named .skel.json";
       }
-      keys->track_first.push_back(uint32_t(keys->times.size()));
-      return keys;
-    }
-
-    // Aim a rig at one of its clips: record which bone each track drives, point that bone's animated
-    // slot at where its blended pose will be written, and reset the sampler's scan hints. An empty
-    // name means "hold the rest pose", which costs nothing after the first write. Called when the
-    // clip is chosen - at prepare, and on a live Animator3D::clip edit - never per frame, so the
-    // frame path only ever writes into arrays whose layout it already knows.
-    bool choose_clip(SkinnedRig3D &rig, const char *name) {
-      // Nothing is disturbed until the new clip is known to exist, because a live clip edit can be
-      // refused: a rig the game misnamed keeps playing the clip it was, rather than going quiet on
-      // the way to reporting the mistake.
-      const AnimationClip3D *chosen = nullptr;
-      const ClipKeys3D *chosen_keys = nullptr;
-      if(name && *name) {
-        for(const auto &clip : rig.animations->clips) {
-          if(clip.name != name) continue;
-          // prepare filled `keys` for every clip in this file, so a name a component can reach always
-          // has its times flattened already; a miss means the file changed under the scene.
-          const auto found = rig.keys.find(&clip);
-          if(found == rig.keys.end()) return false;
-          // A track that drives a bone this skeleton does not have would index past the palette.
-          for(const auto &track : clip.tracks) if(track.bone >= rig.bones.size()) return false;
-          chosen = &clip;
-          chosen_keys = found->second.get();
-          break;
-        }
-        if(!chosen) return false;
-      }
-      rig.clip = chosen;
-      rig.keys_for_clip = chosen_keys;
-      rig.clip_name[0] = '\0';
-      if(chosen) {
-        std::strncpy(rig.clip_name, name, sizeof(rig.clip_name) - 1);
-        rig.clip_name[sizeof(rig.clip_name) - 1] = '\0';
-      }
-      rig.keyed.clear();
-      rig.keyed_track.clear();
-      rig.keyed_hint.clear();
-      rig.poses.clear();
-      for(auto *&slot : rig.animated) slot = nullptr;
-      rig.time = 0;
-      rig.written = false;
-      rig.written_time = 0;
-      // `poses`, `keyed`, `keyed_track` and `keyed_hint` were reserved at prepare to the widest clip
-      // in this file, so appending here never reallocates: `animated` can hold pointers into `poses`
-      // for the life of the rig, and a clip switched to at runtime costs no allocation.
-      if(!chosen) return true;
-      for(size_t track = 0; track < chosen->tracks.size(); ++track) {
-        const auto bone = chosen->tracks[track].bone;
-        rig.keyed.push_back(uint8_t(bone));
-        rig.keyed_track.push_back(uint8_t(track));
-        rig.keyed_hint.push_back(int16_t(skeleton3d_no_key));
-        rig.animated[bone] = &rig.poses.emplace_back();
-      }
-      return true;
+      // A limp body hides its clip, so there is nothing to fade from.
+      const float fade = playing && !rig.ragdoll ? wanted.fade_seconds : 0;
+      if(new_bone) rig.player.set_upper_body(bone);
+      if(new_body) rig.player.play(AnimationPart3D::Body, body, {wanted.speed, wanted.loop, fade});
+      if(new_upper) rig.player.play(AnimationPart3D::UpperBody, upper, {wanted.upper_speed, wanted.upper_loop, fade});
+      rig.player.set_playback(AnimationPart3D::Body, wanted.speed, wanted.loop);
+      rig.player.set_playback(AnimationPart3D::UpperBody, wanted.upper_speed, wanted.upper_loop);
+      return nullptr;
     }
   }
 
@@ -1743,48 +1668,17 @@ BLIT3D_VARIANT_BEGIN
     } cpu_profile;
 #endif
 
-    // Move every rig's clip clock on by one fixed step, wrapping or holding it as Animator3D asks.
-    // Cheap, and deliberately separate from the blend: a rig with nothing to move never reaches the
-    // expensive half, which is what makes a frozen character free rather than merely small.
+    // Move every rig's clips and fades on by one fixed step. Cheap, and deliberately separate from the
+    // blend: a rig with nothing to move never reaches the expensive half, which is what makes a frozen
+    // character free rather than merely small.
     void advance_rigs(Prepared3D &state) noexcept {
       for(const auto &holder : state.rigs) {
         auto &rig = *holder;
-        if(rig.broken || !rig.clip || rig.ragdoll) continue;
+        if(rig.broken || rig.ragdoll) continue;
         const auto &object = state.objects[rig.object];
-        if(!object.alive || !object.has_animator || !object.animator.enabled || object.animator.speed == 0) continue;
-        const float duration = rig.clip->duration;
-        if(!(duration > 0)) continue;
-        float next = rig.time + object.animator.speed * step_seconds;
-        if(object.animator.loop) {
-          next = std::fmod(next, duration);
-          if(next < 0) next += duration;
-        }
-        else if(next > duration) next = duration;
-        else if(next < 0) next = 0;
-        // Wrapping, or being stepped backwards, puts the scan hints ahead of the clock; the sampler
-        // walks back on its own, but only from the hint it was given, so a wrap resets them to a
-        // full scan rather than a stale index.
-        if(next <= rig.time) for(auto &hint : rig.keyed_hint) hint = int16_t(skeleton3d_no_key);
-        rig.time = next;
+        if(!object.alive || !object.has_animator || !object.animator.enabled) continue;
+        rig.player.advance(step_seconds);
       }
-    }
-    // Resolve the animated pose of each keyed bone at a clip time. A bone the clip does not key keeps
-    // its entry null, which makes the palette pass hold its rest offset while still carrying whatever
-    // its animated parent did. False when a key holds no rotation at all.
-    static bool sample_clip(SkinnedRig3D &rig, float time) noexcept {
-      if(!rig.clip) return true;
-      for(size_t entry = 0; entry < rig.keyed.size(); ++entry) {
-        const auto track = rig.keyed_track[entry];
-        const auto &source_track = rig.clip->tracks[track];
-        const float *times = rig.keys_for_clip->times.data() + rig.keys_for_clip->track_first[track];
-        const size_t key_count = rig.keys_for_clip->track_first[track + 1] - rig.keys_for_clip->track_first[track];
-        const auto sample = sample_bone_keys3d(times, key_count, time, rig.keyed_hint[entry]);
-        if(sample.key < 0) continue;
-        if(!blend_bone_pose3d(source_track.keys[size_t(sample.key)].pose, source_track.keys[size_t(sample.next_key)].pose,
-                              sample.factor, rig.poses[entry])) return false;
-        rig.keyed_hint[entry] = int16_t(sample.key);
-      }
-      return true;
     }
     // Turn a limp body back into the palette the skinning pass reads. The mesh is drawn through the
     // entity's own transform, so the body's world motion is taken back into the entity's space here.
@@ -1813,17 +1707,10 @@ BLIT3D_VARIANT_BEGIN
       const size_t count = rig.bones.size();
       Affine3D world[skeleton3d_max_bones], previous[skeleton3d_max_bones], unused[skeleton3d_max_bones];
       // The body leaves with the speed of its limbs, which is the difference to the pose one step ago.
-      // A clip that stands still, has just started or has just wrapped has no such pose.
-      const float clip_step = object.animator.enabled ? object.animator.speed * step_seconds : 0;
-      const float before = rig.time - clip_step;
-      const bool held = rig.clip && !object.animator.loop && (rig.time <= 0 || rig.time >= rig.clip->duration);
-      const bool moving = rig.clip && clip_step != 0 && !held && before >= 0 && before <= rig.clip->duration;
-      const auto place = [&](float time, Affine3D *palette, Affine3D *bones) {
-        return sample_clip(rig, time) &&
-               build_bone_palette3d(rig.bones.data(), count, rig.animated.data(), object.world, palette, bones);
-      };
-      if(moving && !place(before, unused, previous)) return LetGo::Unusable;
-      if(!place(rig.time, slot->start, world)) return LetGo::Unusable;
+      // In the middle of a fade both poses are the blended ones.
+      const bool moving = object.animator.enabled && rig.player.moved_in(step_seconds);
+      if(moving && !rig.player.palette(object.world, unused, previous, step_seconds)) return LetGo::Unusable;
+      if(!rig.player.palette(object.world, slot->start, world)) return LetGo::Unusable;
       Vec3D tips[skeleton3d_max_bones];
       float girths[skeleton3d_max_bones];
       measure_bones(rig, slot->start, world, tips, girths);
@@ -1932,7 +1819,7 @@ BLIT3D_VARIANT_BEGIN
     }
     static bool pose_pending(const SkinnedRig3D &rig, const Object3D &object) noexcept {
       if(rig.ragdoll) return rig.ragdoll->dirty || !same_affine(rig.ragdoll->written_world, object.world);
-      return !rig.written || rig.time != rig.written_time;
+      return !rig.written || rig.player.version() != rig.written_version;
     }
     // The skinning pass: for each rig whose pose has actually moved, resolve its keyed bones, rebuild
     // the bone palette, publish the pose of rigid targets and rewrite only the dynamic meshes.
@@ -1983,9 +1870,7 @@ BLIT3D_VARIANT_BEGIN
         // instance whose transform already places the character, so folding the entity's pose in
         // here too would transform every vertex twice.
         const Affine3D root;
-        if(rig.ragdoll ? !ragdoll_palette(rig, object.world)
-                       : !sample_clip(rig, rig.time) ||
-                         !build_bone_palette3d(rig.bones.data(), rig.bones.size(), rig.animated.data(), root, rig.palette.data())) {
+        if(rig.ragdoll ? !ragdoll_palette(rig, object.world) : !rig.player.palette(root, rig.palette.data())) {
           rig.broken = true;
           continue;
         }
@@ -2016,7 +1901,7 @@ BLIT3D_VARIANT_BEGIN
         if(rig.broken) continue;
         rig.vertices = blended;
         rig.written = true;
-        rig.written_time = rig.time;
+        rig.written_version = rig.player.version();
         state.skinned_vertices += blended;
       }
     }
@@ -2293,24 +2178,17 @@ BLIT3D_VARIANT_BEGIN
         }
         // A rig's files are loaded with the scene, so naming different ones is a reload like
         // MeshRenderer3D::mesh is. Everything else about a rig is live, because a character changes
-        // animation constantly and the whole point is that doing so costs nothing: clip, speed, loop
-        // and enabled are read by the skinning pass each step, and switching clip only repoints the
-        // rig at key times that prepare already flattened.
+        // animation constantly and the whole point is that doing so costs nothing: its clips were all
+        // loaded with the scene, so switching only points the player at another one.
         if(animator && (std::strncmp(animator->skeleton,object.animator.skeleton,path_field_size) ||
                         std::strncmp(animator->animations,object.animator.animations,path_field_size)))
           return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
         if(animator && !same_animator(*animator,object.animator)) {
           if(const char *reason=validate_animator3d(*animator)) return invalid(reason,Error3D::InvalidTransform);
-          if(object.rig && std::strncmp(animator->clip,object.animator.clip,string_field_size)) {
-            // Re-aim the rig at the new clip. Every clip in the file already has flattened key
-            // times, so this reallocates nothing; a name the file does not have is refused and the
-            // rig keeps playing what it was, rather than going quiet.
-            if(!choose_clip(*object.rig,animator->clip))
-              return invalid("Animator3D clip is not one of the clips in the named .anim3d.json",Error3D::InvalidTransform);
-          }
-          // A changed speed or loop flag does not need the rig touched: advance() reads the
-          // component. Flipping enabled off leaves the mesh holding the last pose it was given,
-          // which is what a frozen character should look like.
+          if(object.rig) if(const char *reason=follow_animator(*object.rig,*animator,&object.animator))
+            return invalid(reason,Error3D::InvalidTransform);
+          // Flipping enabled off leaves the mesh holding the last pose it was given, which is what a
+          // frozen character should look like.
           object.animator=*animator;
         }
         if(membership && (!same_entity(membership->zone,object.membership_entity) ||
@@ -3042,7 +2920,7 @@ BLIT3D_VARIANT_BEGIN
           rig->bones.push_back(entry);
         }
         rig->palette.resize(rig->bones.size());
-        rig->animated.resize(rig->bones.size(), nullptr);
+        rig->player.set_skeleton(rig->bones.data(), rig->bones.size());
         uint32_t skinned_vertices = 0;
         CompactPrimitive3D packed;
         rig->targets.reserve(asset->primitives.size());
@@ -3068,26 +2946,10 @@ BLIT3D_VARIANT_BEGIN
           if(!target.mesh) return fail_scene(error, doc, &source, error_text(resource_error));
           skinned_vertices += uint32_t(target.gather.size());
         }
-        // Flatten every clip's key times now, so a live Animator3D::clip edit costs a pointer swap
-        // and a hint reset rather than any allocation.
-        size_t widest_clip = 0;
-        for(const auto &clip : animations->clips) {
-          rig->keys.emplace(&clip, flatten_clip_keys(clip));
-          widest_clip = std::max(widest_clip, clip.tracks.size());
-        }
-        // Sized for the widest clip in the file, not the one being played: `animated` holds pointers
-        // into `poses`, and a clip switched to later must not grow it. Bones are capped at 32 and
-        // tracks at 32 per clip, so this is a fixed few hundred bytes per rig.
-        rig->keyed.reserve(widest_clip);
-        rig->keyed_track.reserve(widest_clip);
-        rig->keyed_hint.reserve(widest_clip);
-        rig->poses.reserve(widest_clip);
         // The rig is pushed before the checks below can fail, because it owns renderer handles and
         // ~Prepared3D is what releases them; a failed prepare throws the whole staged scene away.
         state->rigs.push_back(rig);
-        if(!choose_clip(*rig, staged.animator.clip))
-          return fail_scene(error, doc, &source,
-                            "Animator3D clip is not one of the clips in the named .anim3d.json");
+        if(const char *reason = follow_animator(*rig, staged.animator, nullptr)) return fail_scene(error, doc, &source, reason);
         if(state->rigs.size() > config().max_animators)
           return fail_scene(error, doc, &source, "Animator3D components exceed the configured rig budget");
         if(state->skinned_total + skinned_vertices > config().max_skinned_vertices) {
@@ -3797,6 +3659,27 @@ BLIT3D_VARIANT_BEGIN
     Impl::take_back(*rig);
     return true;
   }
+  bool Scene3D::animation_state(Entity entity,AnimationState3D &output) const noexcept {
+    const auto *state=impl_->active.get();
+    const auto *rig=state&&entity?Impl::find_rig(*state,entity):nullptr;
+    if(!rig) return false;
+    output.body=rig->player.state(AnimationPart3D::Body);
+    output.upper=rig->player.state(AnimationPart3D::UpperBody);
+    return true;
+  }
+  bool Scene3D::restart_animation(Entity entity,AnimationPart3D part) noexcept {
+    auto *state=impl_->active.get();
+    Error3D ignored;
+    // A clip named just now has to start before it can start again.
+    if(!state||!entity||!impl_->query_ready(*state,ignored)) return false;
+    auto *rig=Impl::find_rig(*state,entity);
+    if(!rig) return false;
+    const auto &animator=state->objects[rig->object].animator;
+    const bool upper=part==AnimationPart3D::UpperBody;
+    const auto *clip=find_clip3d(*rig->animations,upper?animator.upper_clip:animator.clip);
+    return clip&&rig->player.play(part,clip,{upper?animator.upper_speed:animator.speed,upper?animator.upper_loop:animator.loop,
+                                             rig->ragdoll?0:animator.fade_seconds});
+  }
   RagdollState3D Scene3D::ragdoll_state(Entity entity) const noexcept {
     const auto *state=impl_->active.get();
     const auto *rig=state&&entity?Impl::find_rig(*state,entity):nullptr;
@@ -4295,7 +4178,10 @@ BLIT3D_VARIANT_BEGIN
     // Cleared here rather than only inside the pass, so a caller that reads trigger_events() after an
     // update() which refused to step (a restructure needing a reload) sees no events at all instead of
     // the previous update's. The buffer keeps its capacity, so this is free.
-    if(impl_->active) impl_->active->trigger_events.clear();
+    if(impl_->active) {
+      impl_->active->trigger_events.clear();
+      for(const auto &rig : impl_->active->rigs) rig->player.begin_update();
+    }
     if(!impl_->clock_seeded) { reset_clock(simulation_time); return; }
     const uint32_t elapsed = simulation_time - impl_->clock;
     impl_->clock = simulation_time;

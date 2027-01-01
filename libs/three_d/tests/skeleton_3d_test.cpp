@@ -1,4 +1,5 @@
 #include "skeleton_3d.hpp"
+#include "../../tests/support/allocation_guard.hpp"
 #include "../../tests/support/check.hpp"
 
 #include <cmath>
@@ -267,6 +268,265 @@ void a_broken_rig_is_refused_not_drawn_wrong() {
     CHECK(sdk::build_bone_palette3d(chain, sdk::skeleton3d_max_bones, nullptr, Affine3D{}, palette));
 }
 
+// The player below is checked on four bones: hips, with a spine and a leg below it, and an arm on
+// the spine. Clips move a bone along x only, so a pose is one number per bone.
+struct Puppet {
+    enum Bone { Hips, Spine, Arm, Leg, Count };
+    SkeletonBone3D bones[Count];
+    sdk::AnimationClip3D idle, run, aim, jump;
+    sdk::SkeletonPlayer3D player;
+
+    // A track from one x to another over the clip's length.
+    static void slide(sdk::AnimationClip3D &clip, Bone bone, float from, float to) {
+        sdk::BoneTrack3D track;
+        track.bone = uint8_t(bone);
+        track.keys.push_back({0, translation(from, 0, 0)});
+        track.keys.push_back({clip.duration, translation(to, 0, 0)});
+        clip.tracks.push_back(track);
+    }
+    Puppet() {
+        bones[Spine].parent = bones[Leg].parent = Hips;
+        bones[Arm].parent = Spine;
+        bones[Arm].rest = translation(0.5f, 0, 0);
+        idle.duration = 1;
+        slide(idle, Leg, 0, 0);
+        run.duration = 0.5f;
+        slide(run, Leg, 10, 20);
+        slide(run, Arm, 2, 3);
+        // Another length, and no track for the leg.
+        aim.duration = 2;
+        slide(aim, Arm, 7, 7);
+        jump.duration = 0.1f;
+        slide(jump, Leg, 30, 40);
+        CHECK(player.set_skeleton(bones, Count));
+    }
+    float x(Bone bone) {
+        const auto *pose = player.pose();
+        CHECK(pose);
+        return pose[bone] ? pose[bone]->position.x : bones[bone].rest.position.x;
+    }
+    void steps(unsigned count) { while(count--) player.advance(0.01f); }
+    bool play(const sdk::AnimationClip3D *clip, float fade = 0, bool loop = true) {
+        return player.play(sdk::AnimationPart3D::Body, clip, {1, loop, fade});
+    }
+    sdk::ClipState3D body() const { return player.state(sdk::AnimationPart3D::Body); }
+};
+
+void a_clip_without_a_fade_cuts_at_once() {
+    Puppet puppet;
+    CHECK(puppet.x(Puppet::Arm) == 0.5f && !puppet.body().playing);
+    CHECK(puppet.play(&puppet.run));
+    CHECK(puppet.x(Puppet::Leg) == 10 && puppet.x(Puppet::Arm) == 2 && puppet.x(Puppet::Spine) == 0);
+    puppet.steps(25);
+    CHECK(near(puppet.x(Puppet::Leg), 15, 1e-3f));
+    CHECK(puppet.play(&puppet.idle));
+    CHECK(puppet.x(Puppet::Leg) == 0 && puppet.x(Puppet::Arm) == 0.5f && !puppet.body().fading);
+    CHECK(puppet.play(nullptr) && !puppet.body().playing && puppet.x(Puppet::Leg) == 0);
+    // A clip for another skeleton and a fade that is no number change nothing.
+    CHECK(puppet.play(&puppet.run));
+    sdk::AnimationClip3D foreign = puppet.run;
+    foreign.tracks[0].bone = Puppet::Count;
+    CHECK(!puppet.play(&foreign) && !puppet.play(&puppet.idle, std::numeric_limits<float>::quiet_NaN()));
+    CHECK(puppet.x(Puppet::Leg) == 10);
+}
+
+void a_fade_blends_while_both_clips_keep_running() {
+    Puppet puppet;
+    puppet.play(&puppet.run);
+    puppet.steps(10);
+    const float before = puppet.x(Puppet::Leg);
+    CHECK(puppet.play(&puppet.idle, 0.2f));
+    // The first frame of a fade is the pose that was on show.
+    CHECK(near(puppet.x(Puppet::Leg), before, 1e-4f) && puppet.body().fading && puppet.body().time == 0);
+    puppet.steps(10);
+    // Halfway: run has gone on from 12 to 14, and idle holds 0. The arm goes back to rest.
+    CHECK(near(puppet.x(Puppet::Leg), 7, 1e-2f));
+    CHECK(near(puppet.x(Puppet::Arm), (2.4f + 0.5f) / 2, 1e-2f));
+    puppet.steps(11);
+    CHECK(!puppet.body().fading && puppet.x(Puppet::Leg) == 0 && puppet.x(Puppet::Arm) == 0.5f);
+    // Fading to no clip ends at rest.
+    puppet.play(&puppet.run);
+    puppet.play(nullptr, 0.1f);
+    CHECK(puppet.x(Puppet::Leg) == 10 && puppet.body().fading && !puppet.body().playing);
+    puppet.steps(11);
+    CHECK(puppet.x(Puppet::Leg) == 0 && !puppet.body().fading);
+}
+
+// Every step of a fade that is interrupted over and over moves a bone by little: neither the cut
+// nor the second fade may show.
+void an_interrupted_fade_never_jumps() {
+    Puppet puppet;
+    puppet.play(&puppet.idle);
+    float last = puppet.x(Puppet::Leg);
+    const sdk::AnimationClip3D *const order[] = {&puppet.jump, &puppet.idle, &puppet.jump, nullptr, &puppet.idle, &puppet.jump};
+    for(const auto *clip : order) {
+        CHECK(puppet.play(clip, 0.3f, false));
+        CHECK(near(puppet.x(Puppet::Leg), last, 1e-4f));
+        // Less than the fade, so the next one interrupts it.
+        for(unsigned step = 0; step < 14; ++step) {
+            puppet.steps(1);
+            const float now = puppet.x(Puppet::Leg);
+            CHECK(std::fabs(now - last) < 3.5f);
+            last = now;
+        }
+    }
+    puppet.steps(20);
+    CHECK(!puppet.body().fading && puppet.x(Puppet::Leg) == 40);
+    // Two changes before any time has gone by start from the same pose.
+    puppet.play(&puppet.idle, 0.2f);
+    puppet.play(&puppet.run, 0.2f);
+    CHECK(near(puppet.x(Puppet::Leg), 40, 1e-4f));
+}
+
+void one_shot_and_looping_clips_keep_their_rules_in_a_fade() {
+    Puppet puppet;
+    puppet.play(&puppet.jump, 0, false);
+    puppet.steps(5);
+    // The one-shot clip is over long before the fade is: it holds its last pose and never wraps.
+    puppet.play(&puppet.idle, 0.4f);
+    puppet.steps(20);
+    CHECK(near(puppet.x(Puppet::Leg), 20, 1e-2f));
+    // A one-shot clip shorter than its own fade in ends held as well.
+    puppet.play(&puppet.idle);
+    puppet.play(&puppet.jump, 0.4f, false);
+    puppet.steps(20);
+    CHECK(puppet.body().finished && puppet.body().fading && near(puppet.x(Puppet::Leg), 20, 1e-2f));
+    puppet.steps(21);
+    CHECK(puppet.x(Puppet::Leg) == 40);
+    // A looping clip wraps while it fades out: 0.45 s of run plus 0.1 s is 0.05 s of the next round.
+    puppet.play(&puppet.run);
+    puppet.steps(45);
+    puppet.play(&puppet.idle, 0.2f);
+    puppet.steps(10);
+    CHECK(near(puppet.x(Puppet::Leg), 11 / 2.0f, 1e-2f));
+    // A frozen clip still fades in.
+    puppet.play(&puppet.run);
+    puppet.player.play(sdk::AnimationPart3D::Body, &puppet.jump, {0, false, 0.1f});
+    puppet.steps(11);
+    CHECK(puppet.x(Puppet::Leg) == 30 && puppet.body().time == 0);
+}
+
+void the_upper_body_plays_over_the_body() {
+    Puppet puppet;
+    const auto upper = sdk::AnimationPart3D::UpperBody;
+    puppet.play(&puppet.run);
+    // Without a bone to start from there is no upper body to show.
+    CHECK(puppet.player.play(upper, &puppet.aim));
+    CHECK(puppet.x(Puppet::Arm) == 2);
+    CHECK(!puppet.player.set_upper_body(Puppet::Count) && puppet.player.set_upper_body(Puppet::Spine));
+    CHECK(puppet.x(Puppet::Arm) == 7 && puppet.x(Puppet::Leg) == 10);
+    puppet.steps(25);
+    CHECK(puppet.x(Puppet::Arm) == 7 && near(puppet.x(Puppet::Leg), 15, 1e-3f));
+    // Its clip has a track for the leg, which is not part of the upper body.
+    puppet.player.play(upper, &puppet.jump);
+    CHECK(near(puppet.x(Puppet::Leg), 15, 1e-3f) && near(puppet.x(Puppet::Arm), 2.5f, 1e-3f));
+    // Fading the layer in and out blends with the running body.
+    puppet.player.play(upper, nullptr);
+    puppet.player.play(upper, &puppet.aim, {1, true, 0.2f});
+    puppet.steps(10);
+    CHECK(near(puppet.x(Puppet::Arm), (7 + 2.7f) / 2, 1e-2f) && puppet.player.state(upper).fading);
+    // The body may change clip under it, and the layer's own fade may be interrupted.
+    puppet.play(&puppet.idle, 0.1f);
+    const float arm = puppet.x(Puppet::Arm);
+    puppet.player.play(upper, nullptr, {1, true, 0.2f});
+    CHECK(near(puppet.x(Puppet::Arm), arm, 1e-4f));
+    puppet.steps(21);
+    CHECK(puppet.x(Puppet::Arm) == 0.5f && !puppet.player.state(upper).fading);
+}
+
+// A footstep belongs to one update: a fade away from its clip silences it, and a clip that has
+// already played it does not play it again.
+void passed_moments_are_reported_once() {
+    Puppet puppet;
+    const auto count = [&](float moment, unsigned steps) {
+        unsigned hits = 0;
+        for(unsigned step = 0; step < steps; ++step) {
+            puppet.player.begin_update();
+            puppet.player.advance(0.01f);
+            hits += puppet.body().passed(moment);
+        }
+        return hits;
+    };
+    puppet.play(&puppet.run);
+    CHECK(!puppet.body().passed(0));
+    CHECK(count(0.255f, 200) == 4);
+    for(const float moment : {0.0f, 0.1f, 0.5f}) {
+        puppet.play(&puppet.run);
+        const unsigned hits = count(moment, 200);
+        CHECK(hits == 4 || (moment == 0 && hits == 5) || (moment == 0.5f && hits == 5));
+    }
+    // Fired at 0.1 s, then the clip is faded out past its next 0.1 s: not once more.
+    puppet.play(&puppet.run);
+    CHECK(count(0.105f, 20) == 1);
+    puppet.play(&puppet.idle, 0.6f);
+    CHECK(count(0.105f, 5) == 0 && count(0.105f, 50) == 1);
+    CHECK(!puppet.body().passed(2));
+    // Several steps in one update report together, and a whole round reports everything.
+    puppet.play(&puppet.run);
+    puppet.player.begin_update();
+    puppet.steps(7);
+    CHECK(puppet.body().passed(0) && puppet.body().passed(0.065f) && !puppet.body().passed(0.075f));
+    puppet.player.begin_update();
+    CHECK(!puppet.body().passed(0.065f));
+    puppet.steps(50);
+    CHECK(puppet.body().passed(0.065f) && puppet.body().passed(0.3f));
+    // A one-shot clip reports its end once, although it stays there.
+    puppet.play(&puppet.jump, 0, false);
+    CHECK(count(0.1f, 30) == 1 && puppet.body().finished);
+    // Backwards, the same moments come by from the other side.
+    puppet.player.set_playback(sdk::AnimationPart3D::Body, -1, false);
+    CHECK(count(0.055f, 30) == 1 && puppet.body().finished);
+}
+
+// What a ragdoll reads to leave with the speed of the limbs.
+void the_pose_one_step_ago_follows_a_fade() {
+    Puppet puppet;
+    const auto leg = [&](float ago) {
+        Affine3D palette[Puppet::Count], world[Puppet::Count];
+        CHECK(puppet.player.palette(Affine3D{}, palette, world, ago));
+        return world[Puppet::Leg].m[3];
+    };
+    CHECK(!puppet.player.moved_in(0.01f));
+    puppet.play(&puppet.run);
+    CHECK(!puppet.player.moved_in(0.01f));
+    puppet.steps(3);
+    CHECK(puppet.player.moved_in(0.01f) && near(leg(0) - leg(0.01f), 0.2f, 1e-3f));
+    puppet.play(&puppet.jump, 0.2f, false);
+    // Nothing of the new clip has been shown, so the limb still moves as it ran.
+    CHECK(puppet.player.moved_in(0.01f) && near(leg(0) - leg(0.01f), 0.2f, 1e-3f));
+    float last = leg(0);
+    for(unsigned step = 0; step < 19; ++step) {
+        puppet.steps(1);
+        CHECK(near(leg(0.01f), last, 2e-2f));
+        last = leg(0);
+    }
+}
+
+void playing_never_allocates_and_a_still_pose_keeps_its_version() {
+    Puppet puppet;
+    puppet.player.set_upper_body(Puppet::Spine);
+    Affine3D palette[Puppet::Count];
+    const auto allocations = test_support::allocations;
+    for(unsigned round = 0; round < 20; ++round) {
+        puppet.play(round & 1 ? &puppet.run : &puppet.idle, 0.05f * float(round % 4), round % 3 != 0);
+        puppet.player.play(sdk::AnimationPart3D::UpperBody, round & 2 ? &puppet.aim : nullptr, {1, true, 0.1f});
+        for(unsigned step = 0; step < 7; ++step) {
+            puppet.player.begin_update();
+            puppet.player.advance(0.01f);
+            CHECK(puppet.player.palette(Affine3D{}, palette));
+        }
+    }
+    CHECK(test_support::allocations == allocations);
+    puppet.player.play(sdk::AnimationPart3D::UpperBody, nullptr);
+    puppet.play(&puppet.jump, 0, false);
+    puppet.steps(20);
+    const auto version = puppet.player.version();
+    puppet.steps(20);
+    CHECK(puppet.player.version() == version);
+    puppet.play(&puppet.idle);
+    CHECK(puppet.player.version() != version);
+}
+
 int main() {
     rest_pose_reproduces_the_mesh_exactly();
     animated_parent_carries_untouched_children();
@@ -275,6 +535,14 @@ int main() {
     key_lookup_clamps_and_resumes_from_a_hint();
     key_poses_blend_with_the_right_interpolation();
     a_broken_rig_is_refused_not_drawn_wrong();
-    std::puts("Blit3D skeleton maths: rest chain, hierarchy carry, key blend and two-bone skinning passed");
+    a_clip_without_a_fade_cuts_at_once();
+    a_fade_blends_while_both_clips_keep_running();
+    an_interrupted_fade_never_jumps();
+    one_shot_and_looping_clips_keep_their_rules_in_a_fade();
+    the_upper_body_plays_over_the_body();
+    passed_moments_are_reported_once();
+    the_pose_one_step_ago_follows_a_fade();
+    playing_never_allocates_and_a_still_pose_keeps_its_version();
+    std::puts("Blit3D skeleton maths: rest chain, hierarchy carry, key blend, two-bone skinning, fades and the upper body passed");
     return EXIT_SUCCESS;
 }

@@ -260,6 +260,11 @@ vertex. The rig files and their rules are in [3D animation assets](3d-animation-
 | `speed` | 1 | Clip time per second of game time. 0 pauses, negative plays backwards. |
 | `loop` | true | Wrap at the end of the clip, or hold its last pose. |
 | `enabled` | true | Off stops the pass outright, leaving the mesh in the last pose it was given. |
+| `fade_seconds` | 0 | Seconds a change of clip takes. 0 switches at once. See [Smooth changes](#smooth-changes-between-clips). |
+| `upper_clip` | empty | A second clip for the upper body only. See [Aim while running](#aim-while-running). |
+| `upper_bone` | empty | The bone where the upper body starts. |
+| `upper_speed` | 1 | `speed` for `upper_clip`. |
+| `upper_loop` | true | `loop` for `upper_clip`. |
 
 A skinned primitive is drawn through a dynamic mesh the scene creates at load, so the deformation
 happens in place with no allocation and no destroy/recreate, and the entity keeps its ordinary
@@ -277,6 +282,74 @@ counts vertices across every `Animator3D`, and a scene that names more fails to 
 naming the number rather than quietly clamping the rig. [[sdk::Scene3D::stats]] reports
 `skinned_vertices` for the newest frame. Clips advance every fixed step, but each character is skinned
 once per drawn frame.
+
+#### Smooth changes between clips
+
+Without a fade, a character snaps from standing to running. Set `fade_seconds` to about 0.2 in the
+inspector, and every change of `clip` blends from the pose on show to the new clip. The game code
+stays the same:
+
+```cpp
+void set_running(sdk::Entity player, bool running) {
+  if(auto *animator = game.world.get<sdk::Animator3D>(player)) sdk::set_text(animator->clip, running ? "run" : "idle");
+}
+```
+
+- The old clip keeps playing while it fades out, so the feet do not freeze.
+- You can change clip again during a fade. The new fade starts from the pose on show, so nothing jumps.
+- A new clip always starts at its beginning. Clips may have different lengths, and a clip that does
+  not loop holds its last pose, also during a fade.
+- Use a short fade, or 0, for a hit or an attack that has to show at once. You can change
+  `fade_seconds` just before you change `clip`.
+- When a [Ragdoll3D](#letting-a-character-go-limp-ragdoll3d) starts during a fade, the body falls from
+  the blended pose.
+
+#### Aim while running
+
+A character can play one clip with its legs and another with its arms:
+
+1. Set `clip` to the run.
+2. Choose the `upper_bone`: usually the first spine bone above the hips. The list shows the bones of
+   the skeleton file. That bone and everything below it in the skeleton is the upper body, so the
+   arms and the head come with the spine.
+3. Choose the `upper_clip`, for example `aim`. The 3D view shows the first pose of both together.
+4. Press **Preview** to see it move.
+
+A bone that `upper_clip` does not move keeps following `clip`. `upper_clip` uses `fade_seconds` too, so
+the arms rise and drop smoothly. Clear it to give the arms back to the run.
+
+For an attack, turn off `upper_loop` and clear the clip once it has finished:
+
+```cpp
+void attack(sdk::Entity player) {
+  if(auto *animator = game.world.get<sdk::Animator3D>(player)) sdk::set_text(animator->upper_clip, "attack");
+}
+
+// Call this every update.
+void end_attack(sdk::Entity player) {
+  sdk::AnimationState3D state;
+  auto *animator = game.world.get<sdk::Animator3D>(player);
+  if(animator && view->scene().animation_state(player, state) && state.upper.finished) sdk::set_text(animator->upper_clip, "");
+}
+```
+
+To start the same clip again before it has ended, call [[sdk::Scene3D::restart_animation]].
+
+#### Footsteps and hits at the right moment
+
+[[sdk::Scene3D::animation_state]] also tells when a clip passes a moment, in seconds from its start:
+
+```cpp
+void footsteps(sdk::Entity player) {
+  sdk::AnimationState3D state;
+  if(!view->scene().animation_state(player, state)) return;
+  if(state.body.passed(0.15f) || state.body.passed(0.5f)) step_sound.play();
+}
+```
+
+Ask once per update, after `game.update`. Each moment is reported in one update only, every time the
+clip goes round. A clip that is fading out reports nothing more, so the last footstep of a run cannot
+sound after the character has stopped.
 
 ### Letting a character go limp: Ragdoll3D
 
@@ -512,7 +585,7 @@ Game code can write 3D components in `game.world` at any time. The scene reads t
 | `Rope3D`: `visible`, `cast_shadows`, `double_sided`, `lighting` and its `r`, `g`, `b` tint - a rope styles itself, so a `MeshRenderer3D` on the same entity does not style it | |
 | `RigidBody3D` material values, `Velocity3D`, `Joint3D` settings, `BuoyancyZone3D` | Enabling a `Joint3D` that was disabled when the scene loaded; destroying an entity that has a physics body, joint or rope |
 | `Zone3D` half-extents and `always_visible`, `Portal3D` `zone_a`/`zone_b`/`width`/`height`/`open`, `ZoneMember3D` `zone`, `Lod3D` `dist_1`/`dist_2`, and the `Transform3D` of any of them | `Lod3D` `mesh_1`/`mesh_2`; adding `Zone3D` to a scene that had none, or giving a scene more than 64 of them |
-| `Animator3D` `clip` (a name in the named `.anim3d.json`), `speed`, `loop` and `enabled` | `Animator3D` `skeleton` and `animations` paths |
+| `Animator3D` `clip` and `upper_clip` (names in the named `.anim3d.json`), `upper_bone`, `fade_seconds`, the speeds, the loop switches and `enabled` | `Animator3D` `skeleton` and `animations` paths |
 | `Ragdoll3D` `limp`; its other fields at the next fall | Adding or removing `Ragdoll3D` |
 | `UvScroll3D` `scroll_u` and `scroll_v` ([scrolling a mesh texture](3d-materials.md#scrolling-a-mesh-texture)) | Adding or removing `UvScroll3D` |
 | `CharacterController3D` every field, `Collider3D` `category` and `mask`, `TriggerVolume3D` every field (half extents, mask and `enabled`), `CameraRig3D` every field including its `target` | Adding or removing any of them (the general rule above), and a `Collider3D` shape or size, which the row above already covers |

@@ -42,7 +42,7 @@ namespace sdk {
   SDK_COMPONENT(PostFx3D, enabled, bloom_enabled, bloom_threshold, bloom_intensity, exposure, vignette, tint_r, tint_g, tint_b);
   SDK_COMPONENT(AudioEmitter3D, clip, min_distance, max_distance, volume, loop, play_on_start, spatial);
   SDK_COMPONENT(AudioZone3D, occlusion_damp);
-  SDK_COMPONENT(Animator3D, skeleton, animations, clip, speed, loop, enabled);
+  SDK_COMPONENT(Animator3D, skeleton, animations, clip, speed, loop, enabled, fade_seconds, upper_clip, upper_bone, upper_speed, upper_loop);
   SDK_COMPONENT(Ragdoll3D, limp, gravity, damping, friction, radius, rest_speed, max_seconds, collision_mask, impulse_radius);
   SDK_COMPONENT(CameraRig3D, mode, target, yaw, pitch, min_pitch, max_pitch, eye_height, orbit_distance,
                 smoothing, collide_walls, enabled);
@@ -277,6 +277,11 @@ namespace sdk {
       return "Animator3D clip must be a clip name or empty to hold the rest pose.";
     if(!bounded(value.speed))
       return "Animator3D speed must be a finite multiplier.";
+    if(!(value.fade_seconds >= 0 && value.fade_seconds <= 60)) return "Animator3D fade_seconds must be between 0 and 60.";
+    if(!std::memchr(value.upper_clip, 0, sizeof(value.upper_clip)) || !std::memchr(value.upper_bone, 0, sizeof(value.upper_bone)))
+      return "Animator3D upper_clip and upper_bone must be names from the animations and skeleton files, or empty.";
+    if(*value.upper_clip && !*value.upper_bone) return "Animator3D upper_clip needs an upper_bone, the bone where the upper body starts.";
+    if(!bounded(value.upper_speed)) return "Animator3D upper_speed must be a finite multiplier.";
     return nullptr;
   }
 

@@ -320,7 +320,8 @@ namespace editor {
     bool refresh_three_d();
     bool accept_three_d_edit(uint32_t object,std::string_view component,bool was_ready,bool &prepared,sdk::SceneError &error);
     void adopt_prepared_three_d();
-    std::vector<std::string> animation_clips(std::string_view path) const;
+    // The names in a list of a .anim3d.json ("clips") or .skel.json ("bones") file.
+    std::vector<std::string> rig_names(std::string_view path, const char *list) const;
     bool prepared_world_transform(uint32_t object,sdk::Affine3D &output);
     bool reparent_entity(uint32_t object,uint32_t parent,bool reset_parent=false);
 #endif
