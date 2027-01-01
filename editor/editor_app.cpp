@@ -7,6 +7,8 @@
 namespace editor {
   namespace {
     namespace fs = std::filesystem;
+    // How often to look for the bridge of a game that is starting.
+    constexpr Uint64 connect_interval_ms = 100;
   }
 
   // viewport_size: the editor session's 3D viewport resolution, 0x0 for Auto (see ThreeDPreviewContext).
@@ -52,7 +54,7 @@ namespace editor {
     tiled_import_.tick();
     if(const auto scene=tiled_import_.take_scene()) {documents_.refresh_files();invalidate_maps();open_scene(*scene);}
     if(project_.running() && !connected_ && !busy_ && auto_connect_ && SDL_GetTicks64() >= next_connect_) {
-      next_connect_ = SDL_GetTicks64() + 750;
+      next_connect_ = SDL_GetTicks64() + connect_interval_ms;
       connect();
     }
   }

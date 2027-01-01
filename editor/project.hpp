@@ -1,11 +1,13 @@
 #pragma once
 #ifndef __EMSCRIPTEN__
+#include "build_state.hpp"
 #include "process.hpp"
 #endif
 #include "../libs/world/render_profile.hpp"
 #include "../libs/world/render_settings.hpp"
 #include <filesystem>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -60,7 +62,7 @@ namespace editor {
       ScenePreview,
       /// The configured packaged game executable.
       PackagedGame,
-      /// Configure if needed, then build the project's target.
+      /// Configure and build what changed since the last successful build, then play.
       Build,
       /// `blit dev`: build, run and rebuild on save, connected to the bridge.
       Dev
@@ -79,7 +81,7 @@ namespace editor {
     void reconfigure();
     /// @brief Stops the current process and everything it started.
     void stop();
-    /// @brief Collects process output and advances configure -> build -> play. Call once per frame.
+    /// @brief Collects process output and advances configure -> copy data -> build -> play. Call once per frame.
     void tick();
     /// @brief Draws the Build / Game Log, coloured by log_level().
     void draw_log();
@@ -134,13 +136,19 @@ namespace editor {
     sdk::RenderProfile3D render_profile_;
     sdk::RenderSettings render_settings_;
 #ifndef __EMSCRIPTEN__
-    enum class Phase { Idle, Configure, Build, Play, Dev };
+    enum class Phase { Idle, Configure, Stage, Build, Play, Dev };
+    void plan_build();
     void configure();
     void build_or_watch();
+    void watch();
+    void build();
     void launch_play(const std::string &exe, const char *status);
     Process process_;
     Phase phase_ = Phase::Idle;
     Launch mode_ = Launch::Build;
+    std::optional<BuildState> build_state_;
+    BuildPlan plan_;
+    BuildProgress progress_;
     std::string preset_, build_, exe_, play_exe_, preview_exe_, target_, address_, log_, preview_scene_;
     std::string preview_error_;
     std::vector<std::string> scene_watch_;

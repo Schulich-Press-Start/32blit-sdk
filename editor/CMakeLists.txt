@@ -159,7 +159,7 @@ else()
   endif()
   target_compile_definitions(${editor_target} PRIVATE "BLIT_EDITOR_SOURCE_SDK=\"${editor_source_sdk}\"")
   target_link_libraries(${editor_target} PRIVATE BlitUiScreen)
-  target_sources(${editor_target} PRIVATE bridge_client.cpp process.cpp scene_rename.cpp three_d_zone_overlay.cpp)
+  target_sources(${editor_target} PRIVATE bridge_client.cpp build_state.cpp process.cpp scene_rename.cpp three_d_zone_overlay.cpp)
   target_sources(${editor_target} PRIVATE editor_game.cpp editor_layout.cpp editor_project_dialogs.cpp editor_project_rename.cpp)
   target_sources(${editor_target} PRIVATE sdk_api.cpp three_d_preview.cpp three_d_documents.cpp project_references.cpp three_d_grid.cpp three_d_rotation.cpp three_d_game_frame.cpp)
   target_sources(${editor_target} PRIVATE three_d_transform.cpp)
@@ -185,8 +185,9 @@ else()
         ../libs/world/three_d_components.cpp ${editor_imgui_sources}
       LIBS BlitWorld)
     editor_test(ProjectResolution
-      SOURCES tests/project_resolution_test.cpp project.cpp process.cpp sdk_api.cpp ${editor_imgui_sources}
+      SOURCES tests/project_resolution_test.cpp project.cpp build_state.cpp process.cpp sdk_api.cpp ${editor_imgui_sources}
       LIBS BlitWorld BlitProjectAssets nlohmann_json::nlohmann_json Threads::Threads)
+    editor_test(BuildState SOURCES tests/build_state_test.cpp build_state.cpp)
     editor_test(SceneMetadata SOURCES tests/scene_metadata_test.cpp ../libs/world/three_d_components.cpp
       LIBS BlitWorld nlohmann_json::nlohmann_json)
     editor_test(SceneRename SOURCES tests/scene_rename_test.cpp scene_rename.cpp LIBS BlitWorld nlohmann_json::nlohmann_json)

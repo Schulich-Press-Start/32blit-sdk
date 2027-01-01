@@ -17,6 +17,8 @@
 
 #include "log_level.hpp"
 #include <algorithm>
+#include <cstdlib>
+#include <thread>
 
 namespace editor {
   namespace fs = std::filesystem;
@@ -249,7 +251,11 @@ namespace editor {
           launch_play(preview_exe_, "Preview saved scene: saved scene (no custom C++)"); break;
         case Launch::PackagedGame: launch_play(play_exe_, "Playing (packaged game)"); break;
         case Launch::Build:
-        case Launch::Dev: configure(); break;
+        case Launch::Dev:
+          plan_build();
+          if(plan_.configure) configure();
+          else build_or_watch();
+          break;
       }
     } catch(const std::exception &error) { status_ = error.what(); }
   }
@@ -264,6 +270,11 @@ namespace editor {
     if(scene_preview_running()) status_ = "Preview saved scene restarted from saved scene";
   }
 
+  void Project::plan_build() {
+    build_state_.emplace(root_, build_, target_, exe_, preset_);
+    plan_ = build_state_->plan();
+  }
+
   void Project::configure() {
     process_.start(root_, {"cmake", "--preset", preset_, "-B", build_});
     phase_ = Phase::Configure;
@@ -275,37 +286,62 @@ namespace editor {
     configure_only_ = true;
     log_.clear();
     ++log_revision_;
-    try { configure(); }
-    catch(const std::exception &error) { status_ = error.what(); }
+    try {
+      plan_build();
+      configure();
+    } catch(const std::exception &error) { status_ = error.what(); }
   }
 
   void Project::build_or_watch() {
-    if(mode_ == Launch::Dev) {
-      std::vector<std::string> args{"blit", "dev", "--build-dir", build_, "--target", target_, "--exe", exe_,
-                                    "--connect", address_, "--build-on-save", "--scene", scene_};
-      auto map = fs::u8path(scene_);
-      map.replace_extension(".map");
-      if(fs::is_regular_file(root_ / map)) {
+    if(mode_ == Launch::Dev) watch();
+    else if(plan_.stage) {
+      process_.start(root_, {"cmake", "-P", build_state_->stage_script().u8string()});
+      phase_ = Phase::Stage;
+      status_ = "Copying project data...";
+    } else if(plan_.build == BuildPlan::Build::None) launch_play(exe_, "Playing (already built)");
+    else build();
+  }
+
+  void Project::build() {
+    std::vector<std::string> args{"cmake", "--build", build_, "--config", "Debug", "--target", target_};
+    // MSBuild otherwise compiles one file at a time. CMAKE_BUILD_PARALLEL_LEVEL is CMake's own way to choose.
+    const char *chosen = std::getenv("CMAKE_BUILD_PARALLEL_LEVEL");
+    const auto jobs = chosen && *chosen ? std::string(chosen) : std::to_string(std::max(1u, std::thread::hardware_concurrency()));
+    args.insert(args.end(), {"--parallel", jobs});
+#ifdef _WIN32
+    if(fs::is_regular_file(root_ / fs::u8path(build_) / fs::u8path(target_ + ".vcxproj"))) {
+      // With --parallel, CMake limits each target to one compiler.
+      args.insert(args.end(), {"--", "/p:CL_MPCount=" + jobs});
+      if(plan_.build == BuildPlan::Build::GameOnly) args.push_back("/p:BuildProjectReferences=false");
+    }
+#endif
+    progress_.begin(build_state_->sources_to_compile(plan_.build));
+    process_.start(root_, args);
+    phase_ = Phase::Build;
+    status_ = progress_.status();
+  }
+
+  void Project::watch() {
+    std::vector<std::string> args{"blit", "dev", "--build-dir", build_, "--target", target_, "--exe", exe_,
+                                  "--connect", address_, "--build-on-save", "--scene", scene_};
+    auto map = fs::u8path(scene_);
+    map.replace_extension(".map");
+    if(fs::is_regular_file(root_ / map)) {
+      args.insert(args.end(), {"--scene-watch", map.generic_u8string()});
+      map += ".json";
+      if(std::ifstream association(root_ / map); association) {
         args.insert(args.end(), {"--scene-watch", map.generic_u8string()});
-        map += ".json";
-        if(std::ifstream association(root_ / map); association) {
-          args.insert(args.end(), {"--scene-watch", map.generic_u8string()});
-          const auto metadata = Json::parse(association, nullptr, false);
-          if(metadata.is_object() && metadata.contains("tileset") && metadata["tileset"].is_string()) {
-            const auto tileset = get_path(metadata, "tileset");
-            args.insert(args.end(), {"--scene-watch", tileset});
-          }
+        const auto metadata = Json::parse(association, nullptr, false);
+        if(metadata.is_object() && metadata.contains("tileset") && metadata["tileset"].is_string()) {
+          const auto tileset = get_path(metadata, "tileset");
+          args.insert(args.end(), {"--scene-watch", tileset});
         }
       }
-      for(const auto &path : scene_watch_) args.insert(args.end(), {"--scene-watch", path});
-      process_.start(root_, args);
-      phase_ = Phase::Dev;
-      status_ = "Starting Dev...";
-    } else {
-      process_.start(root_, {"cmake", "--build", build_, "--config", "Debug", "--target", target_});
-      phase_ = Phase::Build;
-      status_ = "Building...";
     }
+    for(const auto &path : scene_watch_) args.insert(args.end(), {"--scene-watch", path});
+    process_.start(root_, args);
+    phase_ = Phase::Dev;
+    status_ = "Starting Dev...";
   }
 
   void Project::launch_play(const std::string &exe, const char *status) {
@@ -334,6 +370,7 @@ namespace editor {
     log_ += text;
     if(log_.size() > 32768) log_.erase(0, log_.size() - 32768);
     if(!text.empty()) ++log_revision_;
+    if(phase_ == Phase::Build && progress_.feed(text)) status_ = progress_.status();
     if(phase_ == Phase::Dev && !ready_ && log_.find("Connected:") != log_.npos) {
       ready_ = true;
       status_ = "Dev running";
@@ -347,10 +384,17 @@ namespace editor {
     if(*result != 0) { status_ = std::string(mode_ == Launch::ScenePreview ? "Preview saved scene exited (" : "Process exited (") + std::to_string(*result) + "); see build / game log."; return; }
     try {
       if(previous == Phase::Configure) {
+        build_state_->configured();
         if(configure_only_) status_ = "Configured";
         else build_or_watch();
+      } else if(previous == Phase::Stage) {
+        plan_.stage = false;
+        if(plan_.build == BuildPlan::Build::None) build_state_->built(plan_.build);
+        build_or_watch();
       } else if(previous == Phase::Build) {
         launch_play(exe_, "Playing (fresh game)");
+        // After the launch, so the game does not wait for it.
+        build_state_->built(plan_.build);
       } else status_ = mode_ == Launch::ScenePreview ? "Preview saved scene exited" : "Game exited";
     } catch(const std::exception &error) { status_ = error.what(); }
   }

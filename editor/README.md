@@ -48,9 +48,9 @@ Open a trusted project with **File → Open Project...** on Windows, or pass `--
 | --- | --- |
 | **Preview saved scene** | The generic player at the platform's `preview_exe`, with the project as its working directory and the selected saved scene passed through `--launch_path`. It supports native built-in 2D/3D components, not game-specific C++. The preview build exposes local Pause/Step controls. |
 | **Restart Viewport Preview** | Stops the editor-managed generic player and launches the same saved selection again. Save All first; authoring state and history remain separate. |
-| **Build & Run** | CMake configures the project's platform preset, builds its `target` in Debug, then runs the manifest's `exe` from the project folder. Choose this for rules written in C++ **even when Preview saved scene is available**. A failed build does not fall back to the preview. |
+| **Build & Run** | CMake configures the project's platform preset and builds its `target` in Debug, then the editor runs the manifest's `exe` from the project folder. Steps with nothing to do are left out, so an unchanged game starts at once (see [Play, preview and build](../docs/site/src/editor/play-and-build.md#build--run)). Choose this for rules written in C++ **even when Preview saved scene is available**. A failed build does not fall back to the preview. |
 | **Play** | For an existing project with `windows.play_exe`, runs that project's packaged game without rebuilding it. |
-| **Dev** | Configures the project, then starts the installed `blit dev` CLI with build-on-save. It watches the startup scene and its associated map for reload; optional `scene_watch` paths add dependencies. |
+| **Dev** | Configures the project if needed, then starts the installed `blit dev` CLI with build-on-save. It watches the startup scene and its associated map for reload; optional `scene_watch` paths add dependencies. |
 | **Stop** | Ends the editor-managed game or watcher. Close independent watchers before sharing a Dev build folder. |
 
 **File → Save All** before **Preview saved scene**, **Restart Viewport Preview**, or **Build & Run**. These actions do not save for you. For configuration, build, and game output, open **Tools → Build / Game Log**. **File → Reconfigure** configures without launching.

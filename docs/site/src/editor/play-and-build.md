@@ -12,7 +12,7 @@ The editor runs games as separate programs in their own window. The launch comma
 | Command | Appears when | What it does |
 | --- | --- | --- |
 | **Preview saved scene...** | The platform has `preview_exe`, or `render3d` is set | Starts the generic scene player on the selected saved scene. Nothing is compiled. |
-| **Build & Run** | The manifest has `target` and the platform has `preset`, `build_dir` and `exe` | Configures and builds your C++ game, then runs it. |
+| **Build & Run** | The manifest has `target` and the platform has `preset`, `build_dir` and `exe` | Builds what changed in your C++ game, then runs it. |
 | **Dev** | Same as **Build & Run** | Builds and runs your game, then rebuilds and reloads it while you work. |
 | **Play** | The platform has `play_exe` | Runs an already packaged game without building. |
 | **Stop** | Any of the commands above appears | Ends the running game, build or Dev session and disconnects. Enabled while one is running. |
@@ -23,7 +23,7 @@ Only one game, build or Dev session runs at a time. The launch commands are disa
 
 ## Status
 
-The text at the right of the menu bar shows what is happening: **Configuring...**, **Building...**, **Playing (fresh game)**, **Starting Dev...**, **Dev running**, **Connected to** the game's title, **Paused** or **Running**, or a failure such as **Process exited (1); see build / game log.** Hover it for the project name and the full status.
+The text at the right of the menu bar shows what is happening: **Configuring...**, **Compiling 3 of 12: game.cpp**, **Linking...**, **Copying project data...**, **Playing (fresh game)**, **Starting Dev...**, **Dev running**, **Connected to** the game's title, **Paused** or **Running**, or a failure such as **Process exited (1); see build / game log.** Hover it for the project name and the full status.
 
 Build output and everything the game prints appear in **Tools > Build / Game Log**; see [Logs and console](logs-and-console.md).
 
@@ -44,18 +44,30 @@ The editor connects to the preview automatically, so **Game > Pause**, **Step 10
 **Build & Run** runs these steps, showing their output in the log:
 
 1. `cmake --preset <preset> -B <build_dir>`
-2. `cmake --build <build_dir> --config Debug --target <target>`
+2. `cmake --build <build_dir> --config Debug --target <target>`, compiling several files at a time.
 3. Runs `exe` from the project folder, with a debug bridge so the editor can connect.
 
 The game starts as its code decides; a scene game opens the manifest's startup scene. If any step fails, the status names the exit code and the log shows the compiler or CMake errors. A failed build does not start an older executable.
 
-**File > Reconfigure** runs only the first step, for example after editing `CMakePresets.json`.
+The first build compiles the SDK as well as your game and takes a minute or more. After that, the editor leaves out the steps that have nothing to do:
+
+| You changed | What runs |
+| --- | --- |
+| Nothing | The game starts at once. |
+| Scenes, maps, images, sounds or other data | The data is copied beside the game. Nothing is compiled. |
+| `game.cpp` or another source or header of your game | The files that use it are compiled and the game is linked. |
+| `CMakeLists.txt`, the SDK or a build output | CMake and the compiler check everything and build what is out of date. |
+| A preset, or which C++ files the project has | The project is configured first, then built. |
+
+With a preset that uses Ninja or Makefiles, and in projects that add their own custom targets with `add_custom_target`, step 2 always runs; only the configure step is left out.
+
+To configure anyway, choose **File > Reconfigure**. To build everything from scratch, stop the game and delete the build folder. To change how many files are compiled at once, set the `CMAKE_BUILD_PARALLEL_LEVEL` environment variable before you start the editor; the default is the number of processors.
 
 When `render3d` is set, the game window's emulated panel matches the 3D resolution.
 
 ## Dev
 
-**Dev** configures the project and starts the SDK's `blit dev` command, which builds and runs the game and then keeps watching:
+**Dev** configures the project if needed and starts the SDK's `blit dev` command, which builds and runs the game and then keeps watching:
 
 - When you save a C++ source file, it rebuilds the game and restarts it. The registered World state is saved before the restart and restored after `init()`, so the game continues from where it was. A failed build leaves the running game alone.
 - When you save the startup scene, its map, the map's `.map.json` or its tileset, it reloads the scene in the running game without rebuilding. Add other files to watch with `scene_watch` in `blit-project.json`.
