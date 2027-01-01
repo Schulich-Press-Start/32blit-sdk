@@ -2446,11 +2446,40 @@ BLIT3D_VARIANT_BEGIN
       low[1] = centre.y - ey; high[1] = centre.y + ey;
       low[2] = centre.z - ez; high[2] = centre.z + ez;
     }
-    // The portal flood. Zones the camera's own room reaches through open doors, with a door
-    // only usable when the camera's view volume actually intersects it - the same arithmetic
-    // the priced pass used (tools/three-d-checks/miyoo-portals.json), including the point
-    // that the result must stay conservative: an object the renderer would have drawn is
-    // never dropped by an untested shortcut.
+    // The part of the view a room is seen through, as x/z and y/z slopes from the eye.
+    struct ViewWindow {
+      float left, right, bottom, top;
+      bool empty() const noexcept { return !(left < right && bottom < top); }
+      bool contains(const ViewWindow &other) const noexcept {
+        return left <= other.left && right >= other.right && bottom <= other.bottom && top >= other.top;
+      }
+      ViewWindow clipped(const ViewWindow &other) const noexcept {
+        return {std::max(left, other.left), std::min(right, other.right), std::max(bottom, other.bottom), std::min(top, other.top)};
+      }
+      ViewWindow joined(const ViewWindow &other) const noexcept {
+        return {std::min(left, other.left), std::max(right, other.right), std::min(bottom, other.bottom), std::max(top, other.top)};
+      }
+    };
+    struct ViewBasis { Vec3D eye, forward, right, up; float near_plane; };
+    // Slopes a box covers, slightly widened. A box reaching the near plane can cover anything.
+    static ViewWindow box_window(const ViewBasis &view, const float *low, const float *high) noexcept {
+      constexpr float everything = 1e30f, margin = 1e-3f;
+      ViewWindow window{everything, -everything, everything, -everything};
+      for(unsigned corner = 0; corner < 8; ++corner) {
+        const Vec3D p{(corner & 1 ? high : low)[0] - view.eye.x, (corner & 2 ? high : low)[1] - view.eye.y,
+                      (corner & 4 ? high : low)[2] - view.eye.z};
+        const auto along = [&p](const Vec3D &axis) { return p.x * axis.x + p.y * axis.y + p.z * axis.z; };
+        const float depth = along(view.forward);
+        if(depth <= view.near_plane) return {-everything, everything, -everything, everything};
+        const float x = along(view.right) / depth, y = along(view.up) / depth;
+        window = window.joined({x - margin, x + margin, y - margin, y + margin});
+      }
+      return window;
+    }
+    // The portal flood. Zones the camera's own room reaches through open doors. Each door narrows
+    // the window the next room is seen through, so a door that is in view but not through the doors
+    // before it leads nowhere. The result stays conservative: windows are bounding rectangles, and a
+    // room reached by several routes keeps their union.
     uint64_t visible_zone_mask(Prepared3D &state, const Camera3DValue &camera) noexcept {
       if(state.zone_links_dirty) { build_zone_graph(state); state.zone_links_dirty = false; }
       if(state.zone_buckets_dirty) bucket_zones(state);
@@ -2458,14 +2487,21 @@ BLIT3D_VARIANT_BEGIN
       // No camera basis means no evidence: draw everything and let set_camera report it.
       if(!frustum.valid()) return ~0ull;
       const Vec3D eye{camera.position.x, camera.position.y, camera.position.z};
-      uint64_t mask = 0;
+      // Each room waits in the ring at most once; it is queued again only when its window grew.
+      uint64_t mask = 0, waiting = 0;
       unsigned queue[max_visibility_zones];
-      unsigned head = 0, tail = 0;
-      const auto seed=[&](uint16_t slot) {
-        if(mask & (1ull << slot)) return;
-        mask |= 1ull << slot;
-        queue[tail++] = slot;
+      unsigned head = 0, queued = 0;
+      ViewWindow windows[max_visibility_zones];
+      constexpr ViewWindow whole_view{-1e30f, 1e30f, -1e30f, 1e30f};
+      const auto reach=[&](unsigned slot, const ViewWindow &window) {
+        const uint64_t bit = 1ull << slot;
+        windows[slot] = mask & bit ? windows[slot].joined(window) : window;
+        mask |= bit;
+        if(waiting & bit) return;
+        waiting |= bit;
+        queue[(head + queued++) % max_visibility_zones] = slot;
       };
+      const auto seed=[&](uint16_t slot) { if(!(mask & (1ull << slot))) reach(slot, whole_view); };
       // An outdoor region marked always_visible is a seed whatever the camera reaches.
       for(uint16_t slot = 0; slot < state.zone_count; ++slot)
         if(state.objects[state.zone_object[slot]].visibility_zone.always_visible) seed(slot);
@@ -2493,11 +2529,18 @@ BLIT3D_VARIANT_BEGIN
         }
         return mask;
       }
-      while(head < tail) {
-        const auto slot = queue[head++];
+      ViewBasis view{eye, {}, {}, {}, camera.near_plane};
+      camera_basis3d(camera, view.forward, view.right, view.up);
+      // Loops of rooms can widen a window many times. Past this many visits stop narrowing, which
+      // finishes at once and only keeps more rooms.
+      for(unsigned visits = 0; queued; ++visits) {
+        const auto slot = queue[head];
+        head = (head + 1) % max_visibility_zones;
+        --queued;
+        waiting &= ~(1ull << slot);
         for(auto link = state.link_head[slot]; link != no_link; link = state.links[link].next) {
           const auto &edge = state.links[link];
-          if(mask & (1ull << edge.other)) continue;
+          if((mask & (1ull << edge.other)) && windows[edge.other].contains(windows[slot])) continue;
           const auto &portal = state.objects[edge.portal];
           if(!portal.portal.open) continue;
           const auto &room = state.objects[state.zone_object[edge.other]];
@@ -2507,8 +2550,10 @@ BLIT3D_VARIANT_BEGIN
           portal_bounds(portal, portal.render_world, door_low, door_high);
           if(!frustum.intersects_box({door_low[0], door_low[1], door_low[2]},
                                      {door_high[0], door_high[1], door_high[2]})) continue;
-          mask |= 1ull << edge.other;
-          queue[tail++] = edge.other;
+          const ViewWindow window = visits < 4 * max_visibility_zones
+            ? windows[slot].clipped(box_window(view, door_low, door_high)) : whole_view;
+          if(window.empty() || ((mask & (1ull << edge.other)) && windows[edge.other].contains(window))) continue;
+          reach(edge.other, window);
         }
       }
       return mask;

@@ -1660,6 +1660,42 @@ namespace {
     }
   }
 
+  // Both doors are inside the camera's view, but the second is not visible through the first.
+  void zone_pass_narrows_the_view_through_each_door() {
+    Runtime runtime;
+    runtime.project.put("chain.scene",
+      "scene 1 Chain\nentity camera\n Transform3D z=8\n Camera3D far_plane=60\n"
+      "entity room_a\n Transform3D z=6\n Zone3D half_x=12 half_y=3 half_z=3\n"
+      "entity room_b\n Transform3D z=-2\n Zone3D half_x=12 half_y=3 half_z=3\n"
+      "entity room_c\n Transform3D x=6 z=-9\n Zone3D half_x=4 half_y=3 half_z=3\n"
+      "entity prop\n Transform3D x=-1 z=4 scale_x=.25 scale_y=.25\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+      "entity near_door\n Transform3D z=1.5\n Portal3D zone_a=@room_a zone_b=@room_b width=1 height=2\n"
+      "entity far_door\n Transform3D x=6 z=-5.5\n Portal3D zone_a=@room_b zone_b=@room_c width=2 height=2\n"
+      "entity side_door\n Transform3D x=5 z=0\n Portal3D zone_a=@room_a zone_b=@room_c width=1 height=2 open=false\n");
+    CHECK(runtime.scenes.load("chain.scene",runtime.error));
+    const auto room_b=runtime.world.find("room_b"),room_c=runtime.world.find("room_c");
+    Frame frame;
+    frame.capture(runtime.scene);
+    CHECK(runtime.scene.zone_visible(room_b) && !runtime.scene.zone_visible(room_c));
+    // A wider first door exposes the second.
+    auto *near_door=runtime.world.get<sdk::Portal3D>(runtime.world.find("near_door"));
+    near_door->width=7;
+    frame.capture(runtime.scene);
+    CHECK(runtime.scene.zone_visible(room_c));
+    near_door->width=1;
+    frame.capture(runtime.scene);
+    CHECK(!runtime.scene.zone_visible(room_c));
+    // Any route is enough, and the loop of three rooms settles without allocating.
+    runtime.world.get<sdk::Portal3D>(runtime.world.find("side_door"))->open=true;
+    frame.capture(runtime.scene);
+    const auto allocations=test_support::allocations;
+    sdk::Error3D failure;
+    CHECK(runtime.scene.render(frame.surface,failure));
+    CHECK(test_support::allocations==allocations);
+    CHECK(runtime.scene.zone_visible(room_b) && runtime.scene.zone_visible(room_c));
+  }
+
   // A closed boundary is a decision the player can see: the room behind it stops being
   // submitted. Frames differ here on purpose - that is what the pass is for.
   void zone_pass_declines_a_sealed_room_and_restores_it() {
@@ -3386,6 +3422,7 @@ int main() {
   rope_segments_follow_rope3d_options_not_the_mesh_renderer();
   zone_graph_decodes_and_edits_live_without_changing_a_frame();
   zone_graph_rejects_bad_authored_links();
+  zone_pass_narrows_the_view_through_each_door();
   zone_pass_declines_a_sealed_room_and_restores_it();
   point_light_slots_take_more_than_four_and_choose_the_strongest();
   scenes_without_zones_are_unchanged_by_the_pass();
