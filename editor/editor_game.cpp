@@ -50,7 +50,11 @@ namespace editor {
     ImGui::Combo("##bottom tool", &tool_, tools, IM_ARRAYSIZE(tools));
     ImGui::Separator();
     if(tool_ == 0) draw_console();
-    else project_.draw_log();
+    else {
+      project_.draw_log();
+      log_frame_ = ImGui::GetFrameCount();
+      log_drawn_ms_ = frame_clock_ms();
+    }
   }
 
   // The log is the second choice in Tools.

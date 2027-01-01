@@ -133,7 +133,7 @@ In **UI**, use **+** or **File → New → UI layout…** to create a layout, th
 
 Under **Style**, edit **Fill color**, **Border color**, and (for labels and buttons) **Text color**. Each has its own alpha (**A**): `0` is transparent and `255` is opaque. Use **Reset** to restore that color's default. A focused button keeps its focus outline so a transparent border doesn't hide controller focus.
 
-Use **Font** to choose a packed `.font` file inside the project, or **Built-in (minimal_font)** to clear the selection. Labels and buttons preview the actual bitmap glyphs. **Fonts** imports update the picker automatically. After adding or replacing a font outside the editor, click **Refresh files** in **Project Files**. The editor reports missing or malformed fonts; a failed picker choice leaves the layout unchanged.
+Use **Font** to choose a packed `.font` file inside the project, or **Built-in (minimal_font)** to clear the selection. Labels and buttons preview the actual bitmap glyphs. **Fonts** imports update the picker automatically. On Windows, **Project Files** and the pickers list files added outside the editor by themselves. After replacing a font outside the editor, or adding one on another system, click **Refresh files** in **Project Files**. The editor reports missing or malformed fonts; a failed picker choice leaves the layout unchanged.
 
 Enable **Wrap text** on a label or button to fit words to its inner width. The preview uses the same font and line breaks as the game. If the text still clips, increase the widget’s size; the inspector warns rather than resizing it automatically.
 

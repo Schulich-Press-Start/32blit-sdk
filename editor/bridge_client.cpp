@@ -258,7 +258,7 @@ namespace editor {
     return port;
   }
 
-  BridgeClient::BridgeClient() : worker_(&BridgeClient::run, this) {}
+  BridgeClient::BridgeClient(void (*wake)()) : wake_(wake), worker_(&BridgeClient::run, this) {}
 
   BridgeClient::~BridgeClient() {
     {
@@ -298,12 +298,13 @@ namespace editor {
       if(!request_) {
         if(!connection.open() || reply_) {
           changed_.wait(lock);
-        } else if(!changed_.wait_for(lock, 250ms, [&] { return request_.has_value() || stopping_.load(); })) {
+        } else if(!changed_.wait_for(lock, 100ms, [&] { return request_.has_value() || stopping_.load(); })) {
           try {
             connection.check_idle();
           } catch(const std::runtime_error &error) {
             connection.close();
             reply_.emplace(Reply{Operation::Disconnect, {}, error.what()});
+            wake_();
           }
         }
         continue;
@@ -337,6 +338,7 @@ namespace editor {
       lock.lock();
       request_.reset();
       reply_.emplace(std::move(reply));
+      wake_();
     }
   }
 }

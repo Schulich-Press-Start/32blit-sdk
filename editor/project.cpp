@@ -1,4 +1,5 @@
 #include "project.hpp"
+#include "frame_pacing.hpp"
 #include "project_file_publication.hpp"
 #include "project_paths.hpp"
 #include "../libs/game_scene/sprite_preloads.hpp"
@@ -417,6 +418,8 @@ namespace editor {
         if(log_level(std::string_view(log_).substr(begin, end - begin)) != LogLevel::Error) continue;
         if(!error_count_++) first_error_ = line;
       }
+      // Following the log, or showing its first error, scrolls one frame after the text changed.
+      request_frame(50);
     }
     if(error_count_) {
       if(compact_button("Show first error")) scroll_to_error_ = true;

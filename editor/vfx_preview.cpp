@@ -1,5 +1,6 @@
 #include "vfx_preview.hpp"
 #include "edit_history.hpp"
+#include "frame_pacing.hpp"
 #include "preview_image.hpp"
 #include "project_file_publication.hpp"
 #include "project_paths.hpp"
@@ -685,7 +686,6 @@ namespace editor {
   void VfxPreview::finish_frame() {
     if(state_->draw_frame != ImGui::GetFrameCount()) state_->timeline.stop();
   }
-  bool VfxPreview::playing() const { return state_->timeline.playing(); }
   bool VfxPreview::pending() const {return !state_->needs_parse && (state_->visual_pending || !state_->authoring_error.empty() || state_->name_input!=state_->effect.name);}
   bool VfxPreview::can_history(bool redo) const {return !pending() && !(redo?state_->redo:state_->undo).empty();}
   bool VfxPreview::history(std::string &source,bool redo) {
@@ -784,6 +784,7 @@ namespace editor {
         if(!error.empty()) s.playback_error = "Cue '" + id + "': " + error;
       });
       s.scrub = s.timeline.elapsed();
+      request_frame();
     }
     int scrub = static_cast<int>(s.scrub);
     ImGui::SetNextItemWidth(labelled_item_width("Timeline (ms)"));

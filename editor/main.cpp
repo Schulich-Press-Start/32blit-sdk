@@ -6,6 +6,7 @@
 #endif
 #include "appearance.hpp"
 #include "editor_app.hpp"
+#include "frame_pacing.hpp"
 
 #include <SDL.h>
 #ifdef _WIN32
@@ -260,6 +261,28 @@ namespace editor {
       return 0;
     }
 #else
+    /// @brief Reports whether the user is holding or dragging something, so every frame counts.
+    /// @return True while a mouse button or key is down, a control other than a text box is active, or ImGui still has
+    ///   events that it spreads over several frames.
+    bool interacting() {
+      const auto &g = *GImGui;
+      if(g.InputEventsQueue.Size || (g.ActiveId && g.ActiveId != g.InputTextState.ID)) return true;
+      // Named keys include the mouse buttons.
+      for(int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_NamedKey_END; ++key)
+        if(ImGui::IsKeyDown(ImGuiKey(key))) return true;
+      return false;
+    }
+
+    /// @brief Requests the frame that next shows or hides the text cursor; a focused text box needs no other frames.
+    void request_cursor_blink() {
+      const auto &g = *GImGui;
+      if(!g.ActiveId || g.ActiveId != g.InputTextState.ID || !g.IO.ConfigInputTextCursorBlink) return;
+      // ImGui shows the cursor for the first 0.8 s of every 1.2 s, counting up from a negative time after typing.
+      constexpr float visible = 0.8f, period = 1.2f;
+      const float time = g.InputTextState.CursorAnim, phase = time > 0 ? std::fmod(time, period) : time;
+      request_frame(1000.0 * ((phase <= visible ? visible : period) - phase));
+    }
+
     int event_loop(SDL_Window *window, SDL_Renderer *renderer, const char *address, const char *project,
                    sdk::RenderProfile3D viewport_size) {
       Appearance appearance;
@@ -283,25 +306,17 @@ namespace editor {
           SetEnvironmentVariableW(L"32BLIT_DIR", sdk_dir.c_str());
       }
 #endif
-      // Keep drawing every frame for one second after input, so ImGui's hover fades, tooltips and inertial scrolling
-      // finish without needing further events. The second starts when the frame that handled the input ends, so an
-      // action that takes long (saving, importing, opening a large scene) still gets its follow-up frames.
-      Uint64 redraw_until = SDL_GetTicks64() + 1000;
-      // ImGui shows a change one or two frames after it happens: new popups and auto-sized windows are measured hidden
-      // on their first frame, and new tabs are selected on the next. Every frame drawn for a reason other than this
-      // count is followed by this many more, or the window would show a half-updated frame until the next event.
-      constexpr int settle_frames = 2;
-      int settling = settle_frames;
-      SDL_RendererInfo renderer_info{};
-      SDL_GetRendererInfo(renderer, &renderer_info);
+      // The loop sleeps until an event, a wake_editor() call or a requested frame; see FramePacer.
+      FramePacer pacer;
+      bool focused = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
       for(;;) {
         const auto frame_start = SDL_GetTicks64();
-        const bool visible = !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN));
-        const bool pending_input = GImGui->InputEventsQueue.Size != 0 || ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive();
-        // Idle waits: 0 ms polls while redrawing; 16 ms (about one 60 Hz frame) while a process or bridge needs its
-        // output read; otherwise 100 ms, which keeps the idle editor near 0% CPU and still reacts quickly to input.
-        const int wait = visible && (frame_start < redraw_until || settling > 0 || editor->animate_preview() || pending_input)
-          ? 0 : editor->needs_poll() ? 16 : 100;
+        FramePacer::State state;
+        state.visible = !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN));
+        state.focused = focused;
+        state.interacting = interacting();
+        state.polling = editor->needs_poll();
+        const int wait = pacer.wait_ms(frame_clock_ms(), state);
         SDL_Event event;
         bool repaint = false, user_input = false;
         for(bool pending = wait ? SDL_WaitEventTimeout(&event, wait) : SDL_PollEvent(&event);
@@ -314,19 +329,20 @@ namespace editor {
 #endif
           repaint |= input || event.type == SDL_RENDER_TARGETS_RESET || event.type == SDL_RENDER_DEVICE_RESET;
           user_input |= input && (event.type != SDL_WINDOWEVENT || event.window.event != SDL_WINDOWEVENT_EXPOSED);
+          if(event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) focused = true;
+          if(event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) focused = false;
         }
-        const bool polling = editor->needs_poll();
-        editor->tick();
+        // A wake_editor() call only ends the wait; tick() finds what arrived and whether it shows.
+        repaint |= editor->tick();
         if(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) continue;
-        if(!repaint && wait && !polling && !pending_input) continue;
+        if(!repaint && !pacer.frame_due(frame_clock_ms(), state)) continue;
 #ifdef _WIN32
         dpi.refresh();
 #endif
+        pacer.begin_frame();
         if(!render_frame(renderer, *editor, appearance)) return 0;
-        if(user_input) redraw_until = SDL_GetTicks64() + 1000;
-        // A background change (a game reply, a finished build or import) draws one frame while polling; settle after
-        // the last one too. While polling continues, its own 16 ms frames keep the window current.
-        settling = repaint || (polling && !editor->needs_poll()) ? settle_frames : std::max(0, settling - 1);
+        request_cursor_blink();
+        pacer.end_frame(frame_clock_ms(), user_input, repaint);
 #ifdef _WIN32
         dpi.release_build_data();
 #endif
@@ -343,15 +359,18 @@ namespace editor {
           } catch(const std::exception &error) {
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, creation ? "Could not create project" : "Could not open project", error.what(), window);
           }
-          redraw_until = SDL_GetTicks64() + 1000;
+          pacer.end_frame(frame_clock_ms(), true, true);
         }
 #endif
-        // Without vsync, Present returns at once; an 8 ms floor caps the editor near 120 frames a second instead of
-        // spinning a CPU core.
-        if(!(renderer_info.flags & SDL_RENDERER_PRESENTVSYNC)) {
-          const auto elapsed = SDL_GetTicks64() - frame_start;
-          if(elapsed < 8) SDL_Delay(static_cast<Uint32>(8 - elapsed));
-        }
+        // Present returns at once, so the loop keeps the display's rate itself. (SDL's software renderer claims vsync but
+        // does not wait either.) While the user holds or drags something, an 8 ms floor, about 120 frames a second,
+        // shows the newest input sooner.
+        constexpr Uint64 shortest = 8;
+        SDL_DisplayMode mode{};
+        const bool known = SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(window), &mode) == 0 && mode.refresh_rate > 0;
+        const Uint64 interval = interacting() ? shortest : std::max<Uint64>(shortest, 1000 / (known ? mode.refresh_rate : 60));
+        const auto elapsed = SDL_GetTicks64() - frame_start;
+        if(elapsed < interval) SDL_Delay(static_cast<Uint32>(interval - elapsed));
       }
     }
 #endif

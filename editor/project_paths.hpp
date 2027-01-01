@@ -29,6 +29,14 @@ namespace editor {
     return true;
   }
 
+  /// @brief Reports whether a folder holds build output, which the editor neither lists nor watches.
+  /// @param name Folder name.
+  /// @return True for a build or cache folder.
+  inline bool skip_directory(std::string_view name) {
+    return name == "build" || name.substr(0, 6) == "build-" || name.substr(0, 12) == "cmake-build-" ||
+           name == "CMakeFiles" || name == "_deps" || name == "__pycache__";
+  }
+
   /// @brief Converts user or file input to a checked project-relative path.
   /// @param path Path written with `/` separators.
   /// @return The path, ready to append to the project root.

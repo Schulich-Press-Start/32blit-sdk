@@ -1,5 +1,6 @@
 #include "scene_preview_internal.hpp"
 #include "project.hpp"
+#include "frame_pacing.hpp"
 #ifndef __EMSCRIPTEN__
 #include "three_d_preview.hpp"
 #endif
@@ -92,9 +93,6 @@ namespace editor {
   TilePreview &ScenePreview::tiles() { return map_->tiles; }
   const TilePreview &ScenePreview::tiles() const { return map_->tiles; }
   bool ScenePreview::paint_mode() const { return !three_d() && tiles().map() && map_->paint; }
-  bool ScenePreview::animating() const {
-    return !three_d() && ((tiles().map() && !tiles().animations().empty()) || effects_frame_ >= ImGui::GetFrameCount() - 1);
-  }
   bool ScenePreview::dirty(bool map) const {
     return map ? map_->native.dirty() || map_->sidecar.dirty() : revision_ != saved_revision_ || pending_drafts();
   }
@@ -223,7 +221,10 @@ namespace editor {
   }
 
   std::string_view ScenePreview::saved_notice() const {
-    return ImGui::GetTime() < saved_notice_until_ && !dirty(false) ? "Scene saved." : std::string_view();
+    const double remaining = saved_notice_until_ - ImGui::GetTime();
+    if(remaining <= 0 || dirty(false)) return {};
+    request_frame(remaining * 1000);
+    return "Scene saved.";
   }
 
 #ifndef __EMSCRIPTEN__

@@ -13,6 +13,7 @@
 #include "../bridge_client.hpp"
 #include "check.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <thread>
@@ -55,6 +56,9 @@ struct Game {
   }
 };
 
+std::atomic<int> wakes{0};
+void wake() { ++wakes; }
+
 editor::Reply reply_to(editor::BridgeClient &client) {
   for(int attempt = 0; attempt < 500; ++attempt) {
     if(auto reply = client.take_reply()) return *reply;
@@ -67,7 +71,7 @@ editor::Reply reply_to(editor::BridgeClient &client) {
 // A game logs whenever it likes, and every line is sent to the editor. That must not read as a broken connection.
 void game_logs_do_not_break_the_connection() {
   Game game;
-  editor::BridgeClient client;
+  editor::BridgeClient client(wake);
   CHECK(client.submit({editor::Operation::Connect, {}, game.port}));
   game.accept_client();
   game.read_line();
@@ -77,6 +81,8 @@ void game_logs_do_not_break_the_connection() {
   // Longer than the client's idle check.
   std::this_thread::sleep_for(std::chrono::milliseconds(700));
   CHECK(!client.take_reply());
+  // Only the reply woke the editor: a game that logs constantly must not keep it drawing.
+  CHECK(wakes == 1);
   CHECK(client.submit({editor::Operation::Pause}));
   CHECK(game.read_line().find("\"pause\"") != std::string::npos);
   game.write("{\"log\":\"again\"}\n{\"id\":2,\"ok\":true,\"paused\":true}\n");
@@ -86,6 +92,7 @@ void game_logs_do_not_break_the_connection() {
   game.write("{\"id\":9,\"ok\":true}\n");
   const auto lost = reply_to(client);
   CHECK(lost.operation == editor::Operation::Disconnect && !lost.transport_error.empty());
+  CHECK(wakes == 3);
 }
 }
 

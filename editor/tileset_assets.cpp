@@ -2,6 +2,7 @@
 #include "asset_path_ui.hpp"
 #include "atlas_zoom.hpp"
 #include "edit_history.hpp"
+#include "frame_pacing.hpp"
 #include "frame_timing_controls.hpp"
 #include "windows_png_picker.hpp"
 
@@ -1036,7 +1037,9 @@ namespace editor {
 
     const int size = tab.descriptor.tile_size;
     const int count = tile_count(tab.preview, size), columns = tab.preview.width / size;
-    const int tile = sdk::tile_animation_cell(*clip, uint64_t(ImGui::GetTime() * 1000)) - 1;
+    const auto time = uint64_t(ImGui::GetTime() * 1000);
+    request_frame(next_timed_frame_ms(clip->frames, time));
+    const int tile = sdk::tile_animation_cell(*clip, time) - 1;
     const int x = tile % columns * size, y = tile / columns * size;
     const ImVec2 uv0(float(x) / tab.preview.width, float(y) / tab.preview.height);
     const ImVec2 uv1(float(x + size) / tab.preview.width, float(y + size) / tab.preview.height);

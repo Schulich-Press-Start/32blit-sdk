@@ -2,6 +2,7 @@
 
 #ifndef __EMSCRIPTEN__
 #include "bridge_client.hpp"
+#include "file_watcher.hpp"
 #include "ragdoll_inspector.hpp"
 #include "three_d_preview.hpp"
 #include "light_bake.hpp"
@@ -12,6 +13,7 @@
 #include "collision_categories_dialog.hpp"
 #include "document_commands.hpp"
 #include "documents.hpp"
+#include "frame_pacing.hpp"
 #include "project.hpp"
 #include "scene_preview.hpp"
 #include "sprite_assets.hpp"
@@ -54,7 +56,7 @@ namespace editor {
     nlohmann::json layout_json() const;
     /// @brief Reopens the saved layout; keeps the default layout when the file is missing or invalid.
     void restore_layout();
-    /// @brief Saves the layout when it changed; checks at most once a second.
+    /// @brief Saves the layout when it changed; checks at most once a second, and only after a frame was drawn.
     void persist_layout();
 #endif
 
@@ -72,19 +74,9 @@ namespace editor {
     /// @return Folder in the browser file system; empty without a project.
     const std::filesystem::path &project_root() const { return project_.root(); }
 #else
-    /// @brief Redraw continuously only while something on screen moves on its own; input redraws for a second anyway.
-    /// @return True while the window must redraw without input.
-    bool animate_preview() const {
-      const auto *scene = scene_context();
-      return (scene && scene->animating()) ||
-             (workspace_.is_open(Workspace::SpritesPanel) && sprites_.playing()) ||
-             (workspace_.is_open(Workspace::VfxPanel) && documents_.vfx_playing());
-    }
-    /// @brief Reports whether a process, bridge request or import needs its output read.
+    /// @brief Reports whether a process or import needs its output read. Bridge replies wake the loop themselves.
     /// @return True while the frame loop must poll.
-    bool needs_poll() const {
-      return busy_ || project_.active() || tiled_import_.active() || light_bake_.active();
-    }
+    bool needs_poll() const { return project_.active() || tiled_import_.active() || light_bake_.active(); }
 #endif
 #ifdef _WIN32
     /// @brief Takes, once, a File > Open Project request.
@@ -101,7 +93,8 @@ namespace editor {
 
 #ifndef __EMSCRIPTEN__
     /// @brief Reads bridge replies, project processes and Tiled imports, and reconnects a launched game.
-    void tick();
+    /// @return True when something on screen changed, so the loop must draw.
+    bool tick();
     /// @brief Time the 3D previews spent in the last frame.
     /// @return Raster and upload times.
     ThreeDFrameTiming frame_timing() const noexcept { return three_d_.frame_timing(); }
@@ -191,7 +184,7 @@ namespace editor {
 
     // Bake Light window (editor_light_bake.cpp).
     void prepare_host_tools();
-    void tick_light_bake();
+    bool tick_light_bake();
     void start_light_bake(bool dry_run);
     void draw_light_bake();
 
@@ -278,7 +271,14 @@ namespace editor {
     ImGuiKey frame_key_ = ImGuiKey_F, pan_key_ = ImGuiMod_Shift;
 #ifndef __EMSCRIPTEN__
     Uint64 layout_checked_ = 0;
+    // A frame was drawn since the last check, so the layout may have changed.
+    bool layout_pending_ = false;
     std::string layout_saved_;
+    std::unique_ptr<FileWatcher> file_watcher_;
+    // project_files_changed at the last tick().
+    uint64_t files_seen_ = 0;
+    // project_files_listed at the last tick().
+    uint64_t files_listed_ = project_files_listed.load();
 #endif
 #ifdef _WIN32
     bool open_project_requested_ = false;
@@ -289,7 +289,12 @@ namespace editor {
     int tool_ = 0;
     bool auto_connect_ = false;
     Uint64 next_connect_ = 0;
-    BridgeClient client_;
+    // busy_ when the last frame was drawn.
+    bool busy_drawn_ = false;
+    BridgeClient client_{wake_editor};
+    // Last frame that drew the build log and its time, so new output redraws only while the log shows.
+    int log_frame_ = -1;
+    double log_drawn_ms_ = 0;
     bool busy_ = false, connected_ = false, has_world_ = false, loaded_ = false, paused_ = false;
     std::string address_ = "127.0.0.1:8765";
     std::string attach_address_;

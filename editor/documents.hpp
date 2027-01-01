@@ -51,9 +51,6 @@ namespace editor {
     /// @brief Reports whether any tab has unsaved edits.
     /// @return True when Save All would write something.
     bool dirty() const;
-    /// @brief Reports whether a VFX preview is playing, so the editor keeps redrawing.
-    /// @return True while any open effect plays.
-    bool vfx_playing() const;
     /// @brief Reports whether a panel's selected tab has unsaved edits.
     /// @param panel Panel to check.
     /// @return True when save_active() would write something.
@@ -124,8 +121,9 @@ namespace editor {
     /// @param cell Atlas cell used when `clip` is empty.
     /// @return An error message, or an empty string on success.
     std::string bind_vfx_layer(const std::string &effect, const std::string &sprite, std::string_view clip, unsigned cell);
-    /// @brief Rescans the project folder for the file tree and the asset lists below.
-    void refresh_files();
+    /// @brief Rescans the project folder for the file tree and the asset lists below. Open documents and their edits are kept.
+    /// @param keep_message Keep the panel's last message, for a rescan the user did not ask for.
+    void refresh_files(bool keep_message = false);
     /// @brief Project tilesets from the last scan.
     /// @return Project-relative .tileset.json paths.
     std::vector<std::string> tilesets() const;
@@ -270,7 +268,7 @@ namespace editor {
     struct PanelState { std::string active; bool select = false; };
     std::array<PanelState, PanelCount> panels_;
     std::optional<Panel> panel_request_;
-    std::string pending_close_, path_, error_, browser_error_;
+    std::string pending_close_, path_, error_, browser_error_, scan_error_;
     std::string asset_request_, vfx_sprite_request_;
     enum class FileAction { None, Paste, ConfirmDelete };
     FileAction file_action_ = FileAction::None;

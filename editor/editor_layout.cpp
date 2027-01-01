@@ -66,17 +66,21 @@ namespace editor {
 
   // Layout changes are not dirty documents, so Save All cannot carry them. The file is checked at most once a second.
   void Editor::persist_layout() {
-    if(!project_.loaded()) return;
+    if(!project_.loaded() || !layout_pending_) return;
     const Uint64 now = SDL_GetTicks64();
     if(now < layout_checked_ + 1000) return;
     layout_checked_ = now;
     const std::string text = layout_json().dump(2) + '\n';
-    if(text == layout_saved_) return;
+    if(text == layout_saved_) {
+      layout_pending_ = false;
+      return;
+    }
     // Staged beside the layout and renamed over it, so a crash mid-write cannot leave half a file. A failed write is
     // retried on the next check, because layout_saved_ still holds the previous text.
     try {
       publish_file(project_.root() / ".editor-layout.json", text, [] { return true; }, {});
       layout_saved_ = text;
+      layout_pending_ = false;
     } catch(const std::exception &) {}
   }
 }

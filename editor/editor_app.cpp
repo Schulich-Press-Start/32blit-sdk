@@ -26,7 +26,10 @@ namespace editor {
     if(project_.loaded()) documents_.set_registry(project_.registry());
 #ifndef __EMSCRIPTEN__
     three_d_.set_viewport_size(viewport_size);
-    if(project_.loaded()) restore_layout();
+    if(project_.loaded()) {
+      file_watcher_ = std::make_unique<FileWatcher>(project_.root(), wake_editor);
+      restore_layout();
+    }
 #else
     if(project_.loaded()) open_scene(project_.scene());
 #endif
@@ -46,29 +49,57 @@ namespace editor {
   }
 
 #ifndef __EMSCRIPTEN__
-  void Editor::tick() {
-    if(auto reply = client_.take_reply()) receive(*reply);
+  bool Editor::tick() {
+    bool changed = false;
+    if(const auto files = project_files_changed.load(); files != files_seen_) {
+      files_seen_ = files;
+      // One frame shows it; a file that is written all the time must not add the settling frames each time.
+      request_frame();
+    }
+    if(const auto listed = project_files_listed.load(); listed != files_listed_) {
+      files_listed_ = listed;
+      documents_.refresh_files(true);
+      changed = true;
+    }
+    if(auto reply = client_.take_reply()) {
+      // A failed attempt shows only as the end of "Connecting...", which the check below covers.
+      changed |= reply->operation != Operation::Connect || reply->transport_error.empty();
+      receive(*reply);
+    }
+    // After the reply, so the next queued command leaves at once: nothing else wakes an idle editor for it.
     auto &ragdolls = three_d_.running_ragdolls();
     ragdolls.set_game(has_world_, paused_);
     if(const auto *command = ragdolls.command()) submit({Operation::Ragdoll, *command});
-    project_.tick();
-    if(project_.take_failure()) show_log();
-    tick_light_bake();
-    tiled_import_.tick();
+    if(project_.active()) {
+      const auto status = project_.status();
+      const auto log = project_.log_revision();
+      project_.tick();
+      changed |= !project_.active() || status != project_.status();
+      // Output arrives far faster than it can be read, so a stream of it draws at most 20 times a second.
+      if(log != project_.log_revision() && log_frame_ == ImGui::GetFrameCount()) request_frame(log_drawn_ms_ + 50 - frame_clock_ms());
+    }
+    if(project_.take_failure()) {
+      show_log();
+      changed = true;
+    }
+    changed |= tick_light_bake();
+    changed |= tiled_import_.tick();
     if(const auto scene=tiled_import_.take_scene()) {documents_.refresh_files();invalidate_maps();open_scene(*scene);}
+    persist_layout();
     if(project_.running() && !connected_ && !busy_ && auto_connect_ && SDL_GetTicks64() >= next_connect_) {
       next_connect_ = SDL_GetTicks64() + 750;
       connect();
     }
+    // An automatic attempt that starts unseen stays unseen; one that follows another keeps "Connecting..." on screen.
+    return changed || (busy_drawn_ && !busy_);
   }
 #endif
 
   bool Editor::draw(Appearance &appearance) {
     maps_.finish_frame();
 #ifndef __EMSCRIPTEN__
-    persist_layout();
-#endif
-#ifndef __EMSCRIPTEN__
+    layout_pending_ = true;
+    busy_drawn_ = busy_;
     three_d_.finish_frame();
 #endif
 

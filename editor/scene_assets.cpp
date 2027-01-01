@@ -1,4 +1,5 @@
 #include "scene_preview_internal.hpp"
+#include "file_watcher.hpp"
 
 #include <imgui.h>
 #include <algorithm>
@@ -52,8 +53,10 @@ namespace editor {
     const auto found = effect_assets_.find(path);
     const bool first = found == effect_assets_.end();
     auto &asset = first ? effect_assets_[std::string(path)] : found->second;
-    if(!first && now < asset.next_check) return asset;
+    const auto changes = project_files_changed.load();
+    if(!first && now < asset.next_check && changes == asset.files_seen) return asset;
     asset.next_check = now + 1.0;
+    asset.files_seen = changes;
     const auto stamp = [&](std::string_view name) {
       DoorSourceStamp source;
       try { source.file = scene_path(root, name); }
@@ -122,8 +125,10 @@ namespace editor {
     const auto found = door_destinations_.find(path);
     const bool first = found == door_destinations_.end();
     auto &destination = first ? door_destinations_[std::string(path)] : found->second;
-    if(!first && !refresh && now < destination.next_check) return destination;
+    const auto changes = project_files_changed.load();
+    if(!first && !refresh && now < destination.next_check && changes == destination.files_seen) return destination;
     destination.next_check = now + 1.0;
+    destination.files_seen = changes;
 
     const auto stamp = [&](std::string_view name) {
       DoorSourceStamp source;

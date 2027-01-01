@@ -43,17 +43,18 @@ namespace editor {
     host_sdk_ = sdk && *sdk ? sdk : BLIT_EDITOR_SOURCE_SDK;
   }
 
-  void Editor::tick_light_bake() {
+  bool Editor::tick_light_bake() {
     auto result = light_bake_.tick();
-    if(!result) return;
+    if(!result) return false;
     auto &dialog = bake_dialog_;
     dialog.result = std::move(*result);
-    if(!dialog.result->ok || dialog.result->dry_run) return;
+    if(!dialog.result->ok || dialog.result->dry_run) return true;
     documents_.refresh_files();
     invalidate_maps();
     // A tab showing the previous bake still holds the old scene.
     const auto baked = baked_scene_path(dialog.options.scene);
     for(const auto &view : scenes_) if(view->path() == baked) view->revert_file(project_, false);
+    return true;
   }
 
   void Editor::start_light_bake(bool dry_run) {
