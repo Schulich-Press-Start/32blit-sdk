@@ -85,6 +85,40 @@ namespace {
     }
   }
 
+  // Every size has its own render frame, but all of them share the effect kernels. The view's shape is the
+  // dock panel's, not the picture's.
+  void every_size_draws_the_sky_its_flare_and_rain() {
+    Project project;
+    for(const auto size : sdk::render_profiles3d) {
+      const auto session = editor::create_preview_session3d(size);
+      CHECK(session);
+      const auto scene = session->create_scene();
+      const auto draw = [&](const char *around) {
+        const std::string text = std::string("scene 1 Around\nentity camera\n  Transform3D z=5\n  Camera3D far_plane=20\nentity around\n") + around;
+        sdk::SceneDocument document{sdk::SceneLimits{}};
+        sdk::SceneError error;
+        CHECK(sdk::read_scene(document, text, "around.scene", {}, error));
+        CHECK(scene->prepare(document, project.assets, error));
+        scene->finish(true);
+        sdk::Camera3DValue camera;
+        camera.position = {0, 0, 5};
+        camera.aspect_ratio = 2.5f;
+        Image image(size);
+        sdk::Error3D render_error;
+        CHECK(scene->render(image.surface, render_error, &camera));
+        return image.pixels;
+      };
+      const auto sky = draw("  Sky3D time=17.2 clouds=0\n"), flare = draw("  Sky3D time=17.2 clouds=0 lens_flare=1\n");
+      const auto rain = draw("  Sky3D time=17.2 clouds=0\n  Weather3D amount=1\n");
+      size_t lit = 0, wet = 0;
+      for(size_t i = 0; i < sky.size(); ++i) {
+        lit += flare[i] != sky[i];
+        wet += rain[i] != sky[i];
+      }
+      CHECK(lit > sky.size() / 50 && wet > sky.size() / 400);
+    }
+  }
+
   // Swapping sizes, as the editor does, ends one session before starting the next; views sharing a session keep
   // working, project assets loaded once serve every size, and returning to an earlier size works again.
   void sessions_swap_through_sizes_and_back() {
@@ -288,6 +322,7 @@ int main() {
   int width = 0, height = 0;
   io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
   every_supported_size_renders_at_its_compiled_size();
+  every_size_draws_the_sky_its_flare_and_rain();
   zone_debug_reports_rooms_doors_and_the_pass_verdict();
   zone_overlay_stays_inside_the_image_and_says_nothing_when_there_is_nothing_to_show();
   sessions_swap_through_sizes_and_back();

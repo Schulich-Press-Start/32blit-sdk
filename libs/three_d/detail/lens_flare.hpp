@@ -45,6 +45,44 @@ inline float flare_visibility(uint16_t seen) noexcept {
   return float(count) / float(flare_points);
 }
 
+// The sun on the part of a frame that is shown. A guard band around it does not count, so a cropped and a
+// warped frame agree; neither does the disc's part below the horizon, which the sky does not draw.
+struct ShownSun {
+  // In pixels of the shown picture.
+  FlareSun sun;
+  // The picture's columns, and its rows above the horizon.
+  int width = 0, rows = 0;
+
+  bool on_screen() const noexcept {
+    return sun.ahead && sun.x + sun.radius > 0 && sun.y + sun.radius > 0 && sun.x - sun.radius < float(width) && sun.y - sun.radius < float(rows);
+  }
+};
+// `frame` is the rendered view with its guard band, `radius` the disc's, as sun_radius() gives it.
+inline ShownSun shown_sun(const View &frame, Vec3D sun, float radius, int guard_x, int guard_y) noexcept {
+  ShownSun result;
+  result.sun = flare_sun(frame, sun, radius);
+  result.sun.x -= float(guard_x);
+  result.sun.y -= float(guard_y);
+  result.width = frame.width - 2 * guard_x;
+  const int shown = frame.height - 2 * guard_y;
+  // The lowest row whose middle still looks upward.
+  float horizon = frame.forward.y > 0 ? float(shown) : 0;
+  if(frame.up.y > 0.001f) horizon = std::floor(frame.center_y - 0.5f + frame.focal_y * frame.forward.y / frame.up.y) + 1.0f - float(guard_y);
+  result.rows = int(std::clamp(horizon, 0.0f, float(shown)));
+  return result;
+}
+// How many of the sun's points these rows leave free. `depth` is at the shown picture's first column;
+// `first_row` counts from its first row and is negative in the guard band.
+inline uint8_t free_sun_points(const uint16_t *depth, size_t stride, int first_row, int rows, const ShownSun &shown,
+                               uint16_t background = 0) noexcept {
+  const int top = std::max(first_row, 0), bottom = std::min(first_row + rows, shown.rows);
+  if(top >= bottom) return 0;
+  uint8_t count = 0;
+  for(uint16_t seen = flare_visible(depth + size_t(top - first_row) * stride, stride, shown.width, top, bottom - top, shown.sun, background); seen;
+      seen &= uint16_t(seen - 1)) ++count;
+  return count;
+}
+
 struct PreparedFlare {
   static constexpr int ghost_count = 7;
   RadialGlow glow[ghost_count + 1];

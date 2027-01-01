@@ -3,6 +3,7 @@
 // Billboard poses are Affine3D, which three_d.hpp only forward declares; the helper that
 // builds one from a Transform3DValue lives with the type. Public header, same library.
 #include "affine_3d.hpp"
+#include "environment_3d.hpp"
 // The zone pass prices the SDK's own culling primitive rather than a stand-in, so the number
 // recorded is the cost of what libs/game_scene would actually call.
 #include "vec3d_math.hpp"
@@ -125,6 +126,9 @@ struct Arguments {
     // copies every band's depth (2 bytes per pixel)". That per-render charge is what every
     // reprojection mode pays before its own warp, and it had never been measured.
     bool depth_capture = false;
+    // Full-strength rain or snow that falls 1/60 s per frame, drawn in the bands as in Off and Overlap.
+    // The warp modes draw the same drops once, on the presenting thread; effects_bench prices that.
+    const char* weather = nullptr;
     // Renderer3D::set_band_reuse(): copy bands that match the previous frame. Without
     // --moving-camera the run is a still scene, so the warmups are enough to reach full reuse;
     // with it, the pair prices what the feature costs when it can never help.
@@ -259,7 +263,7 @@ struct Arguments {
                          "[--single-sided] [--pixel-art] [--affine] [--sun] [--shadows] "
                          "[--texture-size 8..256 power of two] [--meshes 1..cubes] "
                          "[--capacity live..4096] [--render-list] [--draw 1..instances] "
-                         "[--animate-texture] [--depth-capture] [--band-reuse] [--sky 0|1|2] [--fog START,END] [--moving-object] [--shift-z -2000..2000] "
+                         "[--animate-texture] [--depth-capture] [--weather rain|snow] [--band-reuse] [--sky 0|1|2] [--fog START,END] [--moving-object] [--shift-z -2000..2000] "
                          "[--shift-from 0..instances] [--occluder 4..8] "
                          "[--billboards 1..512] [--billboard-mode fixed|axial|camera] "
                          "[--billboard-blend cutout|alpha] [--billboard-lit] "
@@ -344,6 +348,9 @@ Arguments arguments(int argc, char** argv) {
             result.animate_texture = true;
         } else if (!std::strcmp(argv[i], "--depth-capture")) {
             result.depth_capture = true;
+        } else if (!std::strcmp(argv[i], "--weather")) {
+            if (++i == argc || (std::strcmp(argv[i], "rain") && std::strcmp(argv[i], "snow"))) usage();
+            result.weather = argv[i];
         } else if (!std::strcmp(argv[i], "--band-reuse")) {
             result.band_reuse = true;
         } else if (!std::strcmp(argv[i], "--sky")) {
@@ -1380,17 +1387,22 @@ int main(int argc, char** argv) {
     // when it first leaves Off. The charge measured is the per-render copy.
     if (args.depth_capture)
         require(renderer->set_depth_capture(true, error), error);
-    if (args.sky || args.fog_end) {
-        sdk::Environment3DValue around;
-        around.sky.enabled = args.sky > 0;
-        around.sky.sun = {.3f, .4f, .866f};
-        around.sky.clouds = args.sky == 2 ? .5f : 0;
-        around.fog.enabled = args.fog_end > 0;
-        around.fog.start = float(args.fog_start);
-        around.fog.end = float(args.fog_end);
-        around.fog.color = around.sky.enabled ? around.sky.horizon : around.fog.color;
+    sdk::Environment3DValue surroundings;
+    if (args.sky || args.fog_end || args.weather) {
+        surroundings.sky.enabled = args.sky > 0;
+        surroundings.sky.sun = {.3f, .4f, .866f};
+        surroundings.sky.clouds = args.sky == 2 ? .5f : 0;
+        surroundings.fog.enabled = args.fog_end > 0;
+        surroundings.fog.start = float(args.fog_start);
+        surroundings.fog.end = float(args.fog_end);
+        surroundings.fog.color = surroundings.sky.enabled ? surroundings.sky.horizon : surroundings.fog.color;
+        if (args.weather) {
+            surroundings.weather.enabled = true;
+            surroundings.weather.kind = std::strcmp(args.weather, "snow") ? sdk::WeatherKind3D::Rain : sdk::WeatherKind3D::Snow;
+            surroundings.weather.amount = 1;
+        }
         require(renderer->prepare_environment(error), error);
-        require(renderer->set_environment(around, error), error);
+        require(renderer->set_environment(surroundings, error), error);
     }
     if (args.band_reuse)
         require(renderer->set_band_reuse(true, error), error);
@@ -1502,6 +1514,10 @@ int main(int argc, char** argv) {
     for (unsigned i = 0; i < args.frames; ++i) {
         const bool positioned = renderer->set_camera(cameras[i], error);
         require(positioned, error);
+        if (args.weather) {
+            surroundings.weather.time = double(i) / 60.0;
+            require(renderer->set_environment(surroundings, error), error);
+        }
         if (args.moving_object) {
             sdk::Transform3DValue pose;
             pose.position.x = std::sin(float(i + 1) * .075f) * .5f;
@@ -1569,7 +1585,7 @@ int main(int argc, char** argv) {
                 " instance_capacity=%u"
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
                 " lighting=%s mapping=%s double_sided=%u filter=%s textured=%u vertex_colors=%u"
-                " lights=%u light=%s shadows=%u render_call=%s depth_capture=%u depth_copy_bytes=%u"
+                " lights=%u light=%s shadows=%u render_call=%s depth_capture=%u depth_copy_bytes=%u weather=%s"
                 " band_reuse=%u moving_object=%u reused_bands=%llu"
                 " billboards=%u billboard_mode=%s billboard_blend=%s billboard_lit=%u"
                 " billboard_hidden=%u billboard_size=%u billboard_triangles=%u"
@@ -1591,7 +1607,7 @@ int main(int argc, char** argv) {
                 unsigned(args.textured), unsigned(colors_in), args.lights,
                 args.sun ? "downward" : "forward", unsigned(args.shadows),
                 list_form ? "render_scene" : "render",
-                args.depth_capture ? 1u : 0u, unsigned(depth_bytes),
+                args.depth_capture ? 1u : 0u, unsigned(depth_bytes), args.weather ? args.weather : "off",
                 unsigned(args.band_reuse), unsigned(args.moving_object), reused_bands,
                 args.billboards,
                 args.billboard_mode == 0 ? "Fixed" : args.billboard_mode == 1 ? "AxialY" : "Camera",

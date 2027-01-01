@@ -1,4 +1,5 @@
 #include "post_fx_3d.hpp"
+#include "screen_layers_3d.hpp"
 #include "graphics/surface.hpp"
 
 #include <algorithm>
@@ -18,8 +19,15 @@ int main() {
   sdk::detail::PostFx3DPass pass;
   pass.prepare(width,height);
   sdk::PostFx3D fx;
-  for(int mode=0;mode<3;++mode) {
-    fx.enabled=mode!=0;
+  // The sun near a corner, so every ghost is on the picture.
+  sdk::detail::ScreenLayers3D layers;
+  layers.camera.position={0,0,5};
+  layers.sky.enabled=true;layers.sky.lens_flare=1;layers.sky.sun={-.45f,.3f,-1};
+  layers.sun_visible=1;
+  // The flare is placed on the compiled render frame, so its row needs a 320x240 build.
+  const int modes=sdk::Renderer3D::render_width()==width && sdk::Renderer3D::render_height()==height ? 4 : 3;
+  for(int mode=0;mode<modes;++mode) {
+    fx.enabled=mode==1 || mode==2;
     fx.exposure=.85f;fx.tint_b=220;
     fx.bloom_enabled=mode==2;
     // Take CPU time across a batch on Linux, where the handheld's wall clock can be coarse.
@@ -32,6 +40,7 @@ int main() {
       for(int i=0;i<frames_per_batch;++i) {
         std::copy(source.begin(),source.end(),frame.begin());
         if(!pass.apply(surface,fx)) return 1;
+        if(mode==3) sdk::detail::draw_lens_flare3d(surface,layers);
       }
       const auto end=std::clock();
       if(begin==std::clock_t(-1) || end==std::clock_t(-1)) return 1;
@@ -39,7 +48,7 @@ int main() {
       for(const auto pixel:frame) checksum=checksum*31u+pixel;
     }
     std::sort(samples.begin(),samples.end());
-    const char *names[]={"off","grading","bloom+grading"};
+    const char *names[]={"off","grading","bloom+grading","lens flare"};
 #ifdef _MSC_VER
     constexpr const char *clock_name="wall";
 #else

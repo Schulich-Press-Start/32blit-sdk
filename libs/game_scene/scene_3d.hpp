@@ -333,6 +333,12 @@ namespace sdk {
     /// @brief true for an entity whose sprite is an overlay; null makes none dynamic.
     bool (*dynamic)(const void *context, Entity entity) noexcept = nullptr;
   };
+  namespace effects { struct Band; }
+  namespace detail {
+    BLIT3D_VARIANT_BEGIN
+    struct ScreenLayers3D;
+    BLIT3D_VARIANT_END
+  }
   BLIT3D_VARIANT_BEGIN
   /// @brief No-HAL scene renderer. Shared sessions retain one renderer, while each view
   /// owns its selected instances and published scene independently.
@@ -660,12 +666,16 @@ namespace sdk {
 
   private:
     friend class Reprojection3D;
-    // With `raw_fx` the surface must have the render size; it then receives the effects instead of applying them.
-    bool render_frame(blit::Surface &, Error3D &, const Camera3DValue *, PostFx3D *raw_fx);
-    bool execute_frame(const ScenePacket3D &, blit::Surface &, uint16_t *, Error3D &, bool raw);
-    bool present_effects(blit::Surface &, const PostFx3D &, Error3D &);
-    // Applies the effects to the 3D picture in place, then enlarges it to the screen.
-    bool present_view(blit::Surface &view, blit::Surface &screen, const PostFx3D &, Error3D &);
+    // With `raw` the surface must have the render size. `raw` then receives the layers, weather included,
+    // instead of the picture.
+    bool render_frame(blit::Surface &, Error3D &, const Camera3DValue *, detail::ScreenLayers3D *raw);
+    // With `raw` it receives the layers instead of the picture; weather stays in the picture.
+    bool execute_frame(const ScenePacket3D &, blit::Surface &, uint16_t *, Error3D &, detail::ScreenLayers3D *raw);
+    bool present_layers(blit::Surface &, const detail::ScreenLayers3D &, Error3D &);
+    // Draws the layers on the 3D picture in place, then enlarges it to the screen.
+    bool present_view(blit::Surface &view, blit::Surface &screen, const detail::ScreenLayers3D &, Error3D &);
+    // Rain or snow over a whole picture, tested against its depth plus `key_offset`. Presenting thread only.
+    void present_weather(const Weather3DValue &, const Camera3DValue &, const effects::Band &, uint16_t key_offset) noexcept;
     struct Impl;
     std::unique_ptr<Impl> impl_;
   };
