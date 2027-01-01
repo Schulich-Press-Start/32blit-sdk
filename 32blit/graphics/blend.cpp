@@ -3,6 +3,10 @@
 
 #include "surface.hpp"
 
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+
 #ifdef WIN32
 #define __attribute__(A)
 #endif
@@ -377,12 +381,64 @@ namespace blit {
     } while (--cnt);
   }
 
+  namespace {
+    // One row of RGBA pixels in order onto RGB565, with no mask and full surface alpha. Gives the
+    // same pixels as the general loop below; overlays are mostly empty, so empty runs go four at a time.
+    void rgba_row_rgb565(const uint8_t *s, uint16_t *d, uint32_t cnt) {
+      while(cnt) {
+        while(cnt >= 4) {
+          uint32_t p[4];
+          memcpy(p, s, sizeof(p));
+          if((p[0] | p[1] | p[2] | p[3]) >> 24) break;
+          s += 16; d += 4; cnt -= 4;
+        }
+#if defined(__ARM_NEON)
+        if(cnt >= 8) {
+          const uint8x8x4_t p = vld4_u8(s);
+          const uint16x8_t under = vld1q_u16(d);
+          const uint8x8_t r = vshl_n_u8(vmovn_u16(under), 3);
+          const uint8x8_t g = vand_u8(vshrn_n_u16(under, 3), vdup_n_u8(0xfc));
+          const uint8x8_t b = vand_u8(vshrn_n_u16(under, 8), vdup_n_u8(0xf8));
+          // d + ((a * (s - d) + 127) >> 8) with a = alpha + 1, rearranged to stay unsigned.
+          const uint8x8_t a = vadd_u8(p.val[3], vdup_n_u8(1)), rest = vmvn_u8(p.val[3]);
+          const uint16x8_t half = vdupq_n_u16(127);
+          const uint16x8_t rs = vmlal_u8(vmlal_u8(half, r, rest), p.val[0], a);
+          const uint16x8_t gs = vmlal_u8(vmlal_u8(half, g, rest), p.val[1], a);
+          const uint16x8_t bs = vmlal_u8(vmlal_u8(half, b, rest), p.val[2], a);
+          const uint16x8_t mixed = vsriq_n_u16(vsriq_n_u16(bs, gs, 5), rs, 11);
+          const uint16x8_t solid = vsriq_n_u16(vsriq_n_u16(vshll_n_u8(p.val[2], 8), vshll_n_u8(p.val[1], 8), 5), vshll_n_u8(p.val[0], 8), 11);
+          const uint8x8_t copy8 = vcge_u8(p.val[3], vdup_n_u8(254)), keep8 = vceq_u8(p.val[3], vdup_n_u8(0));
+          const uint16x8_t copy = vreinterpretq_u16_s16(vmovl_s8(vreinterpret_s8_u8(copy8)));
+          const uint16x8_t keep = vreinterpretq_u16_s16(vmovl_s8(vreinterpret_s8_u8(keep8)));
+          vst1q_u16(d, vbslq_u16(keep, under, vbslq_u16(copy, solid, mixed)));
+          s += 32; d += 8; cnt -= 8;
+          continue;
+        }
+#endif
+        for(uint32_t n = cnt < 4 ? cnt : 4; n; --n, --cnt, s += 4, ++d) {
+          const uint32_t a = s[3] + 1u;
+          if(a >= 255) *d = pack_rgb565(s[0], s[1], s[2]);
+          else if(a > 1) {
+            uint8_t r, g, b;
+            unpack_rgb565(*d, r, g, b);
+            *d = pack_rgb565(blend(s[0], r, a), blend(s[1], g, a), blend(s[2], b, a));
+          }
+        }
+      }
+    }
+  }
+
   void RGBA_RGB565(const Surface* src, uint32_t soff, const Surface* dest, uint32_t doff, uint32_t cnt, int32_t src_step) {
     uint8_t* s = src->palette ? src->data + soff : src->data + (soff * src->pixel_stride);
     uint8_t* d = dest->data + (doff * 2);
     uint8_t* m = dest->mask ? dest->mask->data + doff : nullptr;
 
     auto d16 = (uint16_t *)d;
+
+    if(src->format == PixelFormat::RGBA && !src->palette && !m && dest->alpha == 255 && src_step == 1) {
+      rgba_row_rgb565(s, d16, cnt);
+      return;
+    }
 
     do {
       Pen *pen = src->palette ? &src->palette[*s] : (Pen *)s;

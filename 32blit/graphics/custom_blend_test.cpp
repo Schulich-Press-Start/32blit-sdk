@@ -27,6 +27,45 @@ namespace {
   }
 }
 
+TEST(SurfaceBlit, RGBARowsOntoRGB565MatchThePixelFormula) {
+  // Every alpha, mixed with empty and solid runs, at every start and length around the group sizes.
+  constexpr int w = 67, h = 256;
+  static std::array<uint8_t, w * h * 4> source_pixels;
+  static std::array<uint16_t, w * h> before, pixels;
+  uint32_t seed = 1;
+  const auto next = [&] { return seed = seed * 1664525u + 1013904223u, seed >> 16; };
+  for(int y = 0; y < h; ++y)
+    for(int x = 0; x < w; ++x) {
+      uint8_t *p = &source_pixels[size_t(y * w + x) * 4];
+      for(int c = 0; c < 3; ++c) p[c] = uint8_t(next());
+      const int run = (x / 9 + y) % 4;
+      p[3] = run == 0 ? 0 : run == 1 ? uint8_t(255 - (next() & 1)) : run == 2 ? uint8_t(y) : uint8_t(next());
+      before[size_t(y * w + x)] = uint16_t(next());
+    }
+  blit::Surface source(source_pixels.data(), blit::PixelFormat::RGBA, {w, h});
+  blit::Surface dest(reinterpret_cast<uint8_t *>(pixels.data()), blit::PixelFormat::RGB565, {w, h});
+  const auto mix = [](int s, int d, int a) { return d + ((a * (s - d) + 127) >> 8); };
+  for(int left = 0; left < 9; ++left)
+    for(int count : {1, 3, 4, 7, 8, 9, 15, 16, 17, 31, w - left}) {
+      pixels = before;
+      dest.blit(&source, blit::Rect(left, 0, count, h), blit::Point(left, 0));
+      int wrong = 0;
+      for(int y = 0; y < h; ++y)
+        for(int x = 0; x < w; ++x) {
+          const size_t k = size_t(y * w + x);
+          const uint8_t *p = &source_pixels[k * 4];
+          const int under = before[k], r = (under & 31) << 3, g = (under >> 5 & 63) << 2, b = (under >> 11) << 3, a = p[3] + 1;
+          int expected = under;
+          if(x >= left && x < left + count && p[3]) {
+            const bool solid = a >= 255;
+            expected = (solid ? p[0] : mix(p[0], r, a)) >> 3 | ((solid ? p[1] : mix(p[1], g, a)) >> 2) << 5 | ((solid ? p[2] : mix(p[2], b, a)) >> 3) << 11;
+          }
+          wrong += pixels[k] != expected;
+        }
+      EXPECT_EQ(wrong, 0) << "left " << left << " count " << count;
+    }
+}
+
 TEST(SurfaceCustom, ModifyStepsWholeRowsOnRGBSurfaces) {
   std::array<uint8_t, 6 * 4 * 3> pixels{};
   blit::Surface surface(pixels.data(), blit::PixelFormat::RGB, {6, 4});
