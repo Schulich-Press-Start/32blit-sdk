@@ -119,6 +119,14 @@ foreach(span IN ITEMS shadow textured)
         CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 endforeach()
 
+# Ground shadows against a double-precision reference, without the renderer.
+add_executable(blit_ground_shadow_tests ground_shadow_test.cpp)
+target_include_directories(blit_ground_shadow_tests PRIVATE ..)
+set_target_properties(blit_ground_shadow_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME Blit3D.GroundShadow COMMAND blit_ground_shadow_tests)
+set_tests_properties(Blit3D.GroundShadow PROPERTIES TIMEOUT 120)
+
 add_executable(blit_mapped_span_tests mapped_span_test.cpp)
 target_include_directories(blit_mapped_span_tests PRIVATE ..)
 set_target_properties(blit_mapped_span_tests PROPERTIES
