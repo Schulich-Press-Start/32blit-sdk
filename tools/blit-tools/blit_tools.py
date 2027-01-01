@@ -9,8 +9,6 @@ import sys
 import tempfile
 import time
 
-import blit_tiled
-
 
 MAX_FRAME = 1024 * 1024
 TIMEOUT = 5.0
@@ -350,9 +348,11 @@ class TiledWatch(FileWatch):
         self.schema, self.registry = schema, registry
         self.rasterizer, self.acknowledge_fonts = rasterizer, acknowledge_fonts
         self.host_dependencies = set()
+        import blit_tiled
         super().__init__(sorted(blit_tiled.dependencies(project, source) | {path.resolve() for path in (schema, registry) if path is not None}))
 
     def convert(self):
+        import blit_tiled
         files = sorted(blit_tiled.dependencies(self.project, self.source) | self.host_dependencies |
                        {path.resolve() for path in (self.schema, self.registry) if path is not None})
         if files != self.files:
@@ -449,6 +449,7 @@ def dev(args):
 
 
 def import_tiled(args):
+    import blit_tiled
     if args.result_json is not None:
         result_path = args.result_json.resolve()
         project = args.project_dir.resolve()
@@ -516,7 +517,7 @@ def main(argv=None):
     supervisor.add_argument('--tiled-registry', type=Path)
     supervisor.add_argument('--tiled-rasterizer', type=Path, help='Tiled rasterizer used by --tiled imports')
     supervisor.add_argument('--tiled-acknowledge-local-fonts', action='store_true', help='acknowledge local Qt font resolution for watched text baking')
-    # numpy is only needed here, so the other commands start without it.
+    # Each command imports only what it needs, so `dev` and `console` run on a plain Python.
     if (sys.argv[1:] if argv is None else argv)[:1] == ['bake-lights']:
         import blit_light_bake
         blit_light_bake.add_arguments(lights)
@@ -533,6 +534,7 @@ def main(argv=None):
         if args.command == 'import':
             return import_tiled(args)
         if args.command == 'tile-flags':
+            import blit_tiled
             blit_tiled.export_tile_flags(args.schema, args.output)
             return 0
         if args.command == 'tiled-project':

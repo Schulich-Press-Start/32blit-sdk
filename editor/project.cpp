@@ -336,7 +336,11 @@ namespace editor {
   }
 
   void Project::watch() {
-    std::vector<std::string> args{"blit", "dev", "--build-dir", build_, "--target", target_, "--exe", exe_,
+    // The SDK's own copy, as for map import and light baking, so an installed `blit` can neither be missing nor out of date.
+    const auto script = host_sdk_ / "tools/blit-tools/blit_tools.py";
+    if(!fs::is_regular_file(script))
+      throw std::runtime_error("Live Run needs the 32blit SDK folder, with tools/blit-tools/blit_tools.py in it. Set 32BLIT_DIR to that folder and restart the editor.");
+    std::vector<std::string> args{host_python_, script.u8string(), "dev", "--build-dir", build_, "--target", target_, "--exe", exe_,
                                   "--connect", address_, "--build-on-save", "--scene", scene_};
     auto map = fs::u8path(scene_);
     map.replace_extension(".map");

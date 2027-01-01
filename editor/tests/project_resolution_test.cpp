@@ -403,8 +403,10 @@ namespace {
     fs::create_directories(files.root / "scenes");
     fs::create_directories(files.root / "build");
     std::ofstream(files.root / "scenes/main.scene") << "scene 1 Main\n";
-    for(const char *name : {"preview.exe", "packaged.exe", "game.exe", "blit.exe", "cmake.exe", "blit", "cmake"})
+    for(const char *name : {"preview.exe", "packaged.exe", "game.exe", "python.exe", "cmake.exe", "python", "cmake"})
       fs::copy_file(fs::u8path(self), files.root / name);
+    fs::create_directories(files.root / "sdk/tools/blit-tools");
+    std::ofstream(files.root / "sdk/tools/blit-tools/blit_tools.py") << "# stand-in\n";
 #ifdef _WIN32
     _putenv_s("PATH", files.root.string().c_str());
 #else
@@ -416,7 +418,7 @@ namespace {
                               {"preset", "test"}, {"build_dir", "build"}, {"exe", "game.exe"}};
     using Launch = editor::Project::Launch;
     const std::pair<Launch, const char *> launches[] = {{Launch::ScenePreview, "preview"}, {Launch::PackagedGame, "packaged"},
-                                                        {Launch::Build, "game"}, {Launch::Dev, "blit"}};
+                                                        {Launch::Build, "game"}, {Launch::Dev, "python"}};
     for(const int scale : {1, 2})
       for(const auto &[mode, program] : launches) {
         config["render3d"] = {{"width", 320}, {"height", 240}, {"output_scale", scale}};
@@ -424,6 +426,7 @@ namespace {
         const auto arguments = files.root / (std::string(program) + ".arguments");
         fs::remove(arguments);
         editor::Project project(files.root.u8string().c_str());
+        project.set_host_tools(files.root / "sdk", "python");
         project.start(mode, "127.0.0.1:8765");
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while(project.active() && std::chrono::steady_clock::now() < deadline) {
@@ -434,6 +437,16 @@ namespace {
         CHECK(!project.active() && !project.failed());
         CHECK(panel_of(arguments) == (scale == 2 ? "640x480" : "320x240"));
       }
+
+    // Without the SDK's tools, Live Run says what is missing instead of looking for an installed `blit`.
+    editor::Project without_tools(files.root.u8string().c_str());
+    without_tools.start(Launch::Dev, "127.0.0.1:8765");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while(without_tools.active() && std::chrono::steady_clock::now() < deadline) {
+      without_tools.tick();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(without_tools.failed() && without_tools.status().find("32BLIT_DIR") != std::string::npos);
   }
 }
 

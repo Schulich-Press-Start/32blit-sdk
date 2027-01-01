@@ -65,9 +65,16 @@ namespace editor {
       PackagedGame,
       /// Configure and build what changed since the last successful build, then play.
       Build,
-      /// `blit dev`: build, run and rebuild on save, connected to the bridge.
+      /// The SDK's `blit dev`: build, run and rebuild on save, connected to the bridge.
       Dev
     };
+    /// @brief Chooses what Launch::Dev runs. Set it before start().
+    /// @param sdk_root SDK folder holding tools/blit-tools/blit_tools.py.
+    /// @param python Python program to run it with, such as `python`.
+    void set_host_tools(std::filesystem::path sdk_root, std::string python) {
+      host_sdk_ = std::move(sdk_root);
+      host_python_ = std::move(python);
+    }
     /// @brief Starts a process unless one is already active. Failures are reported through status(), not thrown.
     /// @param mode What to run.
     /// @param address Bridge address passed to the game.
@@ -161,7 +168,8 @@ namespace editor {
     BuildPlan plan_;
     BuildProgress progress_;
     std::string preset_, build_, exe_, play_exe_, preview_exe_, target_, address_, log_, preview_scene_;
-    std::string preview_error_;
+    std::string preview_error_, host_python_;
+    std::filesystem::path host_sdk_;
     std::vector<std::string> scene_watch_;
     bool ready_ = false;
     bool configure_only_ = false;

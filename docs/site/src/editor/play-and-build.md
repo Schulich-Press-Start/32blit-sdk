@@ -84,7 +84,7 @@ When `render3d` is set, the game window's emulated panel matches the 3D resoluti
 - When you save a C++ source file, it rebuilds the game and restarts it. The registered World state is saved before the restart and restored after `init()`, so the game continues from where it was. A failed build leaves the running game alone.
 - When you save the startup scene, its map, the map's `.map.json` or its tileset, it reloads the scene in the running game without rebuilding. Add other files to watch with `scene_watch` in `blit-project.json`.
 
-The status shows **Starting Live Run...** until the game connects, then **Live Run is on**. **Stop** ends both the watcher and the game. Live Run needs the `blit` command from the SDK's tools to be installed and on the `PATH`.
+The status shows **Starting Live Run...** until the game connects, then **Live Run is on**. **Stop** ends both the watcher and the game. Live Run needs Python 3.9 or newer on the `PATH`. It runs the SDK's own tools, so there is nothing else to install.
 
 ## Play
 

@@ -28,7 +28,7 @@ The manifest's `exe` does not match where the build writes the game. For the Vis
 The project has a 3D resolution in `render3d`, and the preview needs the generic player built for that size. Install the matching runtime profile and add its path under the platform's `preview_profiles`, or set **File > Project Rendering > 3D Resolution** back to **Build default**.
 
 **Live Run never reaches "Live Run is on".**
-**Live Run** runs the `blit` command from the SDK's tools. Check that `blit` is installed and on the `PATH` of the editor's environment, and read the log for its error.
+**Live Run** runs `tools/blit-tools/blit_tools.py` from the SDK folder with Python. Check that `python` 3.9 or newer works in a new terminal, and read the log for its error.
 
 **The preview does not show my latest change.**
 The preview reads the saved scene once at start. Click **Restart Preview**, which saves your changes first.

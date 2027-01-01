@@ -97,6 +97,10 @@ namespace editor {
 
   void Editor::start_game(Project::Launch mode) {
     auto_connect_ = mode != Project::Launch::PackagedGame;
+    if(mode == Project::Launch::Dev) {
+      prepare_host_tools();
+      project_.set_host_tools(std::filesystem::u8path(host_sdk_), host_python_);
+    }
     project_.start(mode, address_, preview_scene_path());
   }
 

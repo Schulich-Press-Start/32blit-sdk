@@ -12,7 +12,7 @@ This page takes you from nothing to a running game on a Windows desktop. It uses
 | --- | --- |
 | The editor kit, or a checkout of this SDK | The SDK source, the editor and (in the kit) a prebuilt generic player |
 | A C++ compiler and CMake 3.21 or later | Building your own game code. See [Building on Windows](building.md). |
-| Python 3 with the SDK's `blit-tools` package | Only for the editor's **Live Run** button, which rebuilds and restarts the game when you save |
+| Python 3.9 or newer, on the `PATH` | Only for the editor's **Live Run** button, which rebuilds and restarts the game when you save |
 
 The packaged editor kit has `Editor/32blit-editor.exe` and a sibling `32blit-sdk` folder. Extract the whole kit to a writable folder and keep that layout: the editor finds the SDK next to it. In an SDK checkout, build the editor yourself as described in `editor/README.md`, or set the `32BLIT_DIR` environment variable to the SDK folder before you start an editor from elsewhere.
 
@@ -32,7 +32,7 @@ The menu bar shows the launch items the project supports:
 
 - **Preview** runs the kit's generic player on the saved scene. It needs no compiler but runs no game-specific C++.
 - **Run** configures the project with CMake, builds its `game` target in Debug and starts it. Use this once you write code.
-- **Live Run** builds, starts the game and rebuilds it each time you save. It needs the `blit` command from the SDK's `tools/blit-tools` package (`py -m pip install -e <sdk>/tools/blit-tools`).
+- **Live Run** builds, starts the game and rebuilds it each time you save. It needs Python 3.9 or newer on the `PATH`.
 
 **Preview**, **Run** and **Live Run** save your changes first. The output of CMake, the compiler and the running game appears in **Tools > Build / Game Log**.
 

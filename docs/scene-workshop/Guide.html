@@ -185,11 +185,8 @@ cmake --preset windows-mingw "-D32BLIT_DIR=$sdk" "-DCMAKE_PREFIX_PATH=$(cygpath 
 cmake --build build-mingw --target game
 ./build-mingw/Debug/game.exe</code></pre>
       <p>To use UCRT64 from the editor, set <code>windows.preset</code> to <code>windows-mingw</code>, <code>windows.build_dir</code> to <code>build-mingw</code>, and <code>windows.exe</code> to <code>build-mingw/Debug/game.exe</code> in <code>blit-project.json</code>. Then launch <code>"$kit/Editor/32blit-editor.exe"</code> from that shell and reopen the project. Do not change <code>play_exe</code> or <code>preview_exe</code> to select a compiler.</p>
-      <h3>Optional: install the command line tool for Live Run</h3>
-      <p>Live Run additionally needs Python 3.9+ and the SDK’s <code>blit</code> CLI (not the older <code>32blit</code> asset packer). In Developer PowerShell, with <code>$sdk</code> defined above:</p>
-      <pre><code>py -m pip install -e "$sdk\tools\blit-tools"
-blit --help</code></pre>
-      <p>If installed into a virtual environment, activate it before launching the editor. Otherwise ensure the Python Scripts directory that contains <code>blit.exe</code> is on <code>PATH</code>. Open the editor from the same environment and choose <strong>Live Run</strong> instead of <strong>Run</strong>.</p>
+      <h3>Optional: update the game while you edit</h3>
+      <p>Choose <strong>Live Run</strong> instead of <strong>Run</strong>. It needs Python 3.9 or newer on <code>PATH</code> and runs the SDK’s own tools, so there is nothing else to install.</p>
       <h3>Make a shareable Release build</h3>
       <p>Close the running game, then build and install from the project. With MSVC:</p>
       <pre><code>cmake --build build-windows --config Release --target game
