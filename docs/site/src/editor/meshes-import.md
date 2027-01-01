@@ -142,7 +142,7 @@ Opening a `.mesh.json` from **Project Files** opens it in **Meshes**, one tab pe
 
 Navigate the preview as in a 3D scene: right drag or <kbd>Alt</kbd>+left drag to orbit, middle drag or <kbd>Shift</kbd>+left drag to pan, and the wheel to dolly. The orientation gizmo works as well.
 
-To use the mesh, drag it from **Project Files** onto a 3D scene, or use **Scene tools... > Place mesh** in the 3D viewport. See [Place objects](three-d.md#place-objects).
+To use the mesh, drag it from **Project Files** onto a 3D scene, or use **Scene tools... > Add mesh...** in the 3D viewport. See [Place objects](three-d.md#place-objects).
 
 ## Reimport after editing
 

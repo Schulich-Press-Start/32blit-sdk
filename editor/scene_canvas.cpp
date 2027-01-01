@@ -1,4 +1,5 @@
 #include "scene_preview.hpp"
+#include "entity_placement.hpp"
 #include "frame_pacing.hpp"
 
 #include <imgui.h>
@@ -194,17 +195,8 @@ namespace editor {
       notice_ = "Placing a sprite requires the built-in Transform2D and Sprite components.";
       return;
     }
-    std::string base(stem.substr(stem.find_last_of('/') + 1));
-    for(char &c : base) if(!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) c = '_';
-    std::string name = base.substr(0, sdk::string_field_size - 1);
-    const auto &objects = scene_.objects();
-    for(unsigned n = 2; std::any_of(objects.begin(), objects.end(), [&](const auto &object) {
-      return !object.prefab && (name == object.key || name == object.name);
-    }); ++n) {
-      const auto suffix = std::to_string(n);
-      name = base.substr(0, sdk::string_field_size - 1 - suffix.size()) + suffix;
-    }
-    const auto index = static_cast<uint32_t>(objects.size());
+    const auto name = unique_entity_key(scene_, stem.substr(stem.find_last_of('/') + 1));
+    const auto index = static_cast<uint32_t>(scene_.objects().size());
     if(edit([&](sdk::SceneError &error) {
       if(!scene_.add_object(name, {}, false, error) || !scene_.edit_component(index, transform_, true, error) ||
          !scene_.edit_component(index, sprite->id, true, error)) return false;
@@ -218,6 +210,15 @@ namespace editor {
       return coordinate(x_field_, x) && coordinate(y_field_, y) &&
         scene_.edit_field(index, sprite->id, static_cast<uint8_t>(asset - sprite->fields), &stem, error);
     })) selected_ = index;
+  }
+
+  void ScenePreview::place_sprite_in_view(std::string_view stem) {
+    if(markers_dirty_) refresh_markers();
+    double x = view_.fitted() ? view_.x : screen_size_[0] * .5, y = view_.fitted() ? view_.y : screen_size_[1] * .5;
+    if(const auto *map = tiles().map()) { const auto logical = map->world_to_logical_precise({x, y}); x = logical.x; y = logical.y; }
+    const double step = snap_ ? grid_size_ : 1;
+    place_sprite(stem, float(std::round(x / step) * step), float(std::round(y / step) * step));
+    show_entities_ = true;
   }
 
   void ScenePreview::draw_canvas(const std::filesystem::path &root, bool frame_selection, bool frame_screen,

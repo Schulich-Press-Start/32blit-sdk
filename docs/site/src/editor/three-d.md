@@ -71,16 +71,18 @@ Only entities defined in this scene can be moved. Entities from an included scen
 
 ## Place objects
 
-**Scene tools...** adds entities at the view target, the point at the centre of the view:
+**Scene tools...** adds entities where you are looking. Open a list, such as **Add mesh...**, and click a file: the entity appears in the scene, named after the file and selected. The same lists are in **Entities > Add entity...**.
+
+Files are placed on the ground at the centre of the view. If the view does not look down at the ground, they are placed at the view target, the point you orbit around. If the new entity would be out of sight, the view frames it. One **Edit > Undo** removes it.
 
 ![The Scene tools popup](../images/editor/3d/scene-tools.png)
 
 | Tool | Creates |
 | --- | --- |
-| **Place mesh**, then **Add mesh at view target** | An entity with `Transform3D` and `MeshRenderer3D` for the chosen `.mesh.json`. |
-| **Place sprite**, then **Add sprite at view target** | An entity with a `Sprite3D` billboard for the chosen sprite. |
-| **UI layout**, then **Add world UI at view target** | An entity with a `Ui3D` panel showing the chosen `.ui.json` layout in the world. |
-| **UI layout**, then **Add screen UI** | An entity with a `ScreenUi` component: a full-screen menu over the game, visible, modal and dimming the world. Turn off `visible` to open it from code, or set `menu_toggles` to open it with MENU. |
+| **Add mesh...** | An entity with `Transform3D` and `MeshRenderer3D` for the chosen `.mesh.json`, standing on its lowest point. If the project has no meshes, the list offers **Import a model...**. |
+| **Add sprite...** | An entity with a `Sprite3D` billboard for the chosen sprite. |
+| **Add UI in the world...** | An entity with a `Ui3D` panel showing the chosen `.ui.json` layout in the world. If the project has no layouts, the list offers **Create a UI layout...**. |
+| **Add full-screen UI...** | An entity with a `ScreenUi` component: a menu that covers the game screen. While it is open, the game is dimmed and paused. Turn off `visible` to open it from code, or set `menu_toggles` to open it with MENU. |
 | **Add camera from view (make active)** | A saved camera matching the current view. It becomes the active camera, and the previous active camera is turned off. |
 | **Add directional light from view** | A directional light shining in the view direction. |
 | **Add point light at view target** | A point light. |

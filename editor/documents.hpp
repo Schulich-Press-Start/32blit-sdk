@@ -64,6 +64,19 @@ namespace editor {
     void save_active(Panel panel);
     /// @brief Saves every edited tab. Errors show in each tab.
     void save_all();
+    /// @brief Visits every tab with unsaved edits.
+    /// @param visit Called with the panel, the project-relative path and the tab's last save error.
+    void each_unsaved(const std::function<void(Panel, const std::string &, const std::string &)> &visit) const {
+      for(const auto &tab : tabs_) if(tab.unsaved()) visit(tab.panel, tab.path, tab.save_error);
+    }
+    /// @brief Selects an open tab and asks for its panel, in the view the user left it in.
+    /// @param panel Panel of the tab.
+    /// @param path Project-relative path.
+    void show_tab(Panel panel, const std::string &path) {
+      panels_[panel].active = path;
+      panels_[panel].select = true;
+      panel_request_ = panel;
+    }
     /// @brief Reports whether a panel's selected tab can undo or redo.
     /// @param panel Panel to check.
     /// @param redo True to ask about Redo.

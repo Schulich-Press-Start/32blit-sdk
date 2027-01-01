@@ -70,6 +70,11 @@ namespace editor {
     /// @brief Reports whether any tab has unsaved edits.
     /// @return True when Save All would write something.
     bool dirty() const;
+    /// @brief Visits every tab with unsaved edits.
+    /// @param visit Called with the project-relative path and the tab's last error.
+    void each_unsaved(const std::function<void(const std::string &, const std::string &)> &visit) const {
+      for(const auto &[path, tab] : tabs_) if(tab.dirty || tab.timing_pending()) visit(path, tab.error);
+    }
     /// @brief Reports whether the selected tab can undo or redo.
     /// @param redo True to ask about Redo.
     /// @return True when history() would change something.

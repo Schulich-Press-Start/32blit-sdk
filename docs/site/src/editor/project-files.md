@@ -29,7 +29,7 @@ Click **Refresh files** after adding or removing files outside the editor.
 You can drag some files from the tree into a view:
 
 - Drag a `.sprite.json` onto a 2D scene in **Scene Viewport** to place an entity with `Transform2D` and `Sprite`. See [Place a sprite](entities.md#place-a-sprite-by-dragging).
-- Drag a `.mesh.json` onto a 3D scene to place the mesh at the view target. See 3D scenes.
+- Drag a `.mesh.json` onto a 3D scene to place the mesh on the ground at the centre of the view. See [Place objects](three-d.md#place-objects).
 
 ### Copy, paste and delete
 

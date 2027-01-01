@@ -16,6 +16,8 @@
 #include <cstring>
 #include "component_draft.hpp"
 #include "component_help.hpp"
+#include "documents.hpp"
+#include "entity_placement.hpp"
 #include "component_setup.hpp"
 #include "ragdoll_inspector.hpp"
 #include "scene_field_widgets.hpp"
@@ -219,6 +221,17 @@ namespace editor {
         if(has_ui) f(ui);
       }
     };
+    // Calls visit(object, type) for each component on a placed entity that still misses something.
+    template<class Visit> void each_unfinished(const sdk::SceneDocument &scene,const Visit &visit) {
+      for(uint32_t i=0;i<scene.objects().size();++i) {
+        const auto &object=scene.objects()[i];
+        if(object.prefab) continue;
+        for(auto c=object.first_component;c!=sdk::scene_end;c=scene.component(c).next) {
+          const auto *type=scene.type(scene.component(c).type);
+          if(type && component_need(scene,i,type->name)) visit(i,*type);
+        }
+      }
+    }
     struct PreviewView {
       std::unique_ptr<PreviewScene3D> scene;
       PreviewImage image;
@@ -228,13 +241,13 @@ namespace editor {
       Bounds bounds;
       ImVec2 left_start{};
       bool left_dragged=false;
-      std::string selected_mesh;
-      std::string selected_sprite, selected_ui;
       std::set<fs::path> dependencies;
       uint64_t revision=UINT64_MAX,epoch=UINT64_MAX,generation=UINT64_MAX;
       uint64_t queued_frame=UINT64_MAX;
       bool attempted=false, image_dirty=true,framed=false;
       std::string error;
+      // The part of error that names unfinished components.
+      std::string unfinished;
       std::string render_error;
       std::map<uint32_t,Inspector> inspectors;
       Grid3D grid{};
@@ -781,20 +794,19 @@ namespace editor {
       if(!context.prepare(view,scene_,registry_)) {
         // The renderer names one problem, sometimes in its own terms. List what is unfinished, so it can be found.
         std::string names;unsigned more=0;
-        for(uint32_t i=0;i<scene_.objects().size();++i) {
-          const auto &object=scene_.objects()[i];
-          if(object.prefab) continue;
-          for(auto c=object.first_component;c!=sdk::scene_end;c=scene_.component(c).next) {
-            const auto *type=scene_.type(scene_.component(c).type);
-            if(!type || !component_need(scene_,i,type->name)) continue;
-            if(names.size()>120) {++more;continue;}
-            names+=(names.empty()?"":", ")+std::string(object.key)+" ("+type->name+")";
-          }
-        }
-        if(!names.empty()) view.error="Unfinished: "+names+(more?" and "+std::to_string(more)+" more":std::string())+".\n"+view.error;
-      }
+        each_unfinished(scene_,[&](uint32_t i,const sdk::ComponentInfo &type) {
+          if(names.size()>120) ++more;
+          else names+=(names.empty()?"":", ")+std::string(scene_.objects()[i].key)+" ("+type.name+")";
+        });
+        view.unfinished=names.empty()?names:"Unfinished: "+names+(more?" and "+std::to_string(more)+" more":std::string())+".";
+        if(!names.empty()) view.error=view.unfinished+"\n"+view.error;
+      } else view.unfinished.clear();
     }
     return view.error.empty();
+  }
+
+  std::string ScenePreview::unfinished() {
+    return !three_d_context_ || refresh_three_d()?std::string():three_d_context_->impl_->scenes[this].unfinished;
   }
 
   bool ScenePreview::prepared_world_transform(uint32_t object,sdk::Affine3D &output) {
@@ -835,7 +847,7 @@ namespace editor {
   void ScenePreview::adopt_prepared_three_d() {
     auto &context=*three_d_context_->impl_;auto &view=context.scenes[this];
     view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;view.attempted=true;
-    try {context.describe(view,scene_,registry_,context.scene(view));view.error.clear();} catch(const std::exception &e) {view.error=e.what();}
+    try {context.describe(view,scene_,registry_,context.scene(view));view.error.clear();view.unfinished.clear();} catch(const std::exception &e) {view.error=e.what();}
   }
 
   bool ScenePreview::validate_three_d_edit(uint32_t index,std::string_view name,sdk::SceneError &error) {
@@ -926,59 +938,82 @@ namespace editor {
     return ok;
   }
 
-  void ScenePreview::place_three_d(const Project &project,std::string_view asset,int kind) {
+  void ScenePreview::place_three_d(const Project &project,Placement3D kind,std::string_view asset) {
     if(!three_d_context_ || !writable_) return;
     auto &context=*three_d_context_->impl_;context.project(project.root());auto &view=context.scenes[this];
-    const bool has_asset=kind==0||kind==4||kind==5||kind==6;
-    if(has_asset && (!sdk::valid_project_relative_path(asset)||asset.size()>=sdk::path_field_size)) {notice_="Choose a project-relative asset path with at most 63 UTF-8 bytes.";return;}
-    const auto *transform=type_named(scene_,"Transform3D");
-    const auto *type=type_named(scene_,kind==0?"MeshRenderer3D":kind==1?"Camera3D":kind==4?"Sprite3D":kind==5?"Ui3D":kind==6?"ScreenUi":
-      kind==7?"Zone3D":kind==8?"Portal3D":"Light3D");
+    // The component each kind adds, and the key of an entity that is not named after a file.
+    struct Kind {const char *component,*key;};
+    const auto info=[&]()->Kind {
+      switch(kind) {
+        case Placement3D::Mesh: return {"MeshRenderer3D",nullptr};
+        case Placement3D::Sprite: return {"Sprite3D",nullptr};
+        case Placement3D::WorldUi: return {"Ui3D",nullptr};
+        case Placement3D::ScreenUi: return {"ScreenUi",nullptr};
+        case Placement3D::Camera: return {"Camera3D","camera"};
+        case Placement3D::DirectionalLight: return {"Light3D","directional"};
+        case Placement3D::PointLight: return {"Light3D","point"};
+        case Placement3D::Room: return {"Zone3D","room"};
+        case Placement3D::Door: return {"Portal3D","door"};
+      }
+      return {};
+    }();
+    if(!info.key && (!sdk::valid_project_relative_path(asset)||asset.size()>=sdk::path_field_size)) {notice_="Choose a project-relative asset path with at most 63 UTF-8 bytes.";return;}
+    const auto *transform=type_named(scene_,"Transform3D"),*type=type_named(scene_,info.component);
     if(!transform || !type) {notice_="Missing native 3D component metadata.";return;}
-      std::string base=has_asset?fs::u8path(asset).stem().stem().u8string():kind==1?"camera":kind==2?"directional":
-        kind==7?"room":kind==8?"door":"point";
-    for(char &c:base) if(!((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='_')) c='_';
-    if(base.empty()) base="mesh";
-    std::string key=base.substr(0,sdk::string_field_size-1);
-    for(unsigned n=2;std::any_of(scene_.objects().begin(),scene_.objects().end(),[&](const auto &o){return !o.prefab && (key==o.key || key==o.name);});++n) {const auto s=std::to_string(n);key=base.substr(0,sdk::string_field_size-1-s.size())+s;}
+    const auto key=unique_entity_key(scene_,info.key?info.key:fs::u8path(asset).stem().stem().u8string());
     const auto index=static_cast<uint32_t>(scene_.objects().size());
     const bool was_ready=refresh_three_d();
     bool prepared=false;
     const bool ok=edit([&](sdk::SceneError &error) {
       try {
-      if(!scene_.add_object(key,{},false,error) || (kind!=6 && !scene_.edit_component(index,transform->id,true,error)) ||
-         !scene_.edit_component(index,type->id,true,error)) return false;
-      const auto apply=[&](const sdk::ComponentInfo &info,const auto &values) {
-        for(const auto &v:values) {const auto *field=sdk::find_field(info,v.first.c_str());if(!field) return false;const std::string_view text=v.second;if(!scene_.edit_field(index,info.id,static_cast<uint8_t>(field-info.fields),&text,error)) return false;}return true;
+      if(!scene_.add_object(key,{},false,error)) return false;
+      const auto add=[&](const sdk::ComponentInfo &component,const auto &value) {
+        if(!scene_.edit_component(index,component.id,true,error)) return false;
+        for(const auto &v:fields_of(value)) {const auto *field=sdk::find_field(component,v.first.c_str());if(!field) return false;const std::string_view text=v.second;if(!scene_.edit_field(index,component.id,static_cast<uint8_t>(field-component.fields),&text,error)) return false;}
+        return true;
       };
-      sdk::Transform3D t;
-      if(kind==1 || kind==2) t=camera_transform(view.navigation.camera());
-      else {t.x=view.navigation.target.x;t.y=view.navigation.target.y;t.z=view.navigation.target.z;}
-      if(kind!=6 && !apply(*transform,fields_of(t))) return false;
-      if(kind==6) {
-        sdk::ScreenUi menu;std::copy(asset.begin(),asset.end(),menu.asset);menu.asset[asset.size()]=0;
-        menu.modal=true;menu.dim=128;
-        if(!apply(*type,fields_of(menu))) return false;
-      } else if(kind==0) {sdk::MeshRenderer3D m;std::copy(asset.begin(),asset.end(),m.mesh);m.mesh[asset.size()]=0;if(!apply(*type,fields_of(m))) return false;}
-      else if(kind==4) {sdk::Sprite3D sprite;std::copy(asset.begin(),asset.end(),sprite.asset);sprite.asset[asset.size()]=0;if(!apply(*type,fields_of(sprite))) return false;}
-      else if(kind==5) {sdk::Ui3D panel;std::copy(asset.begin(),asset.end(),panel.asset);panel.asset[asset.size()]=0;if(!apply(*type,fields_of(panel))) return false;}
-      else if(kind==7) {
-        // A room or a door is placed where the view is aimed, at the defaults: the author sizes
-        // it in the inspector, and the debug overlay shows the box that results.
-        if(!apply(*type,fields_of(sdk::Zone3D{}))) return false;
-      } else if(kind==8) {
-        if(!apply(*type,fields_of(sdk::Portal3D{}))) return false;
-      } else if(kind==1) {
-        // New saved camera takes ownership of the single active-camera slot.
-        sdk::Camera3D c;
-        for(uint32_t i=0;i<index;++i) if(!scene_.objects()[i].prefab && effective(scene_,i,registry_,c) && c.active) {
-          if(scene_.objects()[i].source!=0) {std::snprintf(error.message,sizeof(error.message),"Active camera belongs to an include; edit its source first.");return false;}
-          const auto *active=sdk::find_field(*type,"active");const std::string_view off="false";
-          if(!scene_.edit_field(i,type->id,static_cast<uint8_t>(active-type->fields),&off,error)) return false;
+      const auto camera=view.navigation.camera();
+      const auto place=[&](const auto &value,const sdk::Transform3D &at) {return add(*transform,at) && add(*type,value);};
+      const auto at=[](V point) {sdk::Transform3D t;t.x=point.x;t.y=point.y;t.z=point.z;return t;};
+      bool added=false;
+      switch(kind) {
+        case Placement3D::Mesh: {
+          sdk::MeshRenderer3D mesh;std::copy(asset.begin(),asset.end(),mesh.mesh);
+          added=place(mesh,at(standing_point(camera,mesh_base_height(context.assets->mesh3d(asset)->vertices))));break;
         }
-        c=sdk::Camera3D{};if(!apply(*type,fields_of(c))) return false;
-      } else {sdk::Light3D light;light.kind=kind==2?sdk::LightKind3D::Directional:sdk::LightKind3D::Point;if(!apply(*type,fields_of(light))) return false;}
-      return accept_three_d_edit(index,type->name,was_ready,prepared,error);
+        case Placement3D::Sprite: {
+          sdk::Sprite3D sprite;std::copy(asset.begin(),asset.end(),sprite.asset);
+          added=place(sprite,at(standing_point(camera,sprite.height*sprite.pivot_y)));break;
+        }
+        case Placement3D::WorldUi: {
+          sdk::Ui3D panel;std::copy(asset.begin(),asset.end(),panel.asset);
+          added=place(panel,at(standing_point(camera,panel.height*panel.pivot_y)));break;
+        }
+        case Placement3D::ScreenUi: {
+          sdk::ScreenUi menu;std::copy(asset.begin(),asset.end(),menu.asset);menu.modal=true;menu.dim=128;
+          added=add(*type,menu);break;
+        }
+        case Placement3D::Camera: {
+          // New saved camera takes ownership of the single active-camera slot.
+          sdk::Camera3D c;
+          for(uint32_t i=0;i<index;++i) if(!scene_.objects()[i].prefab && effective(scene_,i,registry_,c) && c.active) {
+            if(scene_.objects()[i].source!=0) {std::snprintf(error.message,sizeof(error.message),"Active camera belongs to an include; edit its source first.");return false;}
+            const auto *active=sdk::find_field(*type,"active");const std::string_view off="false";
+            if(!scene_.edit_field(i,type->id,static_cast<uint8_t>(active-type->fields),&off,error)) return false;
+          }
+          added=place(sdk::Camera3D{},camera_transform(camera));break;
+        }
+        case Placement3D::DirectionalLight: added=place(sdk::Light3D{},camera_transform(camera));break;
+        case Placement3D::PointLight: {
+          sdk::Light3D light;light.kind=sdk::LightKind3D::Point;
+          added=place(light,at(camera.target));break;
+        }
+        // A room or a door is placed where the view is aimed, at the defaults: the author sizes it in the inspector,
+        // and the debug overlay shows the box that results.
+        case Placement3D::Room: added=place(sdk::Zone3D{},at(camera.target));break;
+        case Placement3D::Door: added=place(sdk::Portal3D{},at(camera.target));break;
+      }
+      return added && accept_three_d_edit(index,type->name,was_ready,prepared,error);
       } catch(const std::exception &exception) {
         std::snprintf(error.message,sizeof(error.message),"%s",exception.what());
         return false;
@@ -987,6 +1022,8 @@ namespace editor {
     if(ok) {
       selected_=index;
       if(prepared) adopt_prepared_three_d();
+      const auto bounds=context.object_bounds(view,index);
+      if(bounds.valid && !seen_whole(view.navigation.camera(),view.view_aspect,bounds.center(),bounds.radius())) frame_requested_=true;
     }
     view.inspectors[index].revision=UINT64_MAX;
   }
@@ -999,6 +1036,19 @@ namespace editor {
     for(const auto &[index,inspector]:found->second.inspectors)
       inspector.each([&](const auto &draft) { if(draft.pending()) ++count; });
     return count;
+  }
+
+  void ScenePreview::select_problem() {
+    uint32_t found=sdk::scene_end;
+    for(const auto &[id,field]:inline_fields_) if(field.pending()) {found=std::get<0>(id);break;}
+    if(three_d_context_) {
+      const auto &inspectors=three_d_context_->impl_->scenes[this].inspectors;
+      for(auto at=inspectors.begin();at!=inspectors.end()&&found==sdk::scene_end;++at)
+        at->second.each([&](const auto &draft) {if(draft.pending()) found=at->first;});
+    }
+    if(found==sdk::scene_end && !unfinished().empty())
+      each_unfinished(scene_,[&](uint32_t i,const sdk::ComponentInfo &) {if(found==sdk::scene_end) found=i;});
+    if(found<scene_.objects().size() && !scene_.objects()[found].prefab) selected_=found;
   }
 
   bool ScenePreview::component_pending(uint32_t index,std::string_view name) const {
@@ -1238,7 +1288,7 @@ namespace editor {
     return attempted;
   }
 
-  void ScenePreview::draw_three_d(const Project &project,ImGuiKey frame_key,ImGuiKey pan_key) {
+  void ScenePreview::draw_three_d(const Project &project,ImGuiKey frame_key,ImGuiKey pan_key,Documents &documents) {
     auto &context=*three_d_context_->impl_;context.use(project);context.choices();auto &view=context.scenes[this];
     refresh_three_d();
     // The game-frame guide and screen UI show the size the viewport renders at.
@@ -1259,7 +1309,7 @@ namespace editor {
       view.navigation.frame(b);view.image_dirty=true;
     }
     toolbar_next("Frame Scene");if(compact_button("Frame Scene")) {view.navigation.frame(view.bounds);view.image_dirty=true;}
-    toolbar_next("Scene tools...");if(compact_button("Scene tools...")) ImGui::OpenPopup("Scene tools");
+    toolbar_next("Scene tools...");if(compact_button("Scene tools...")) {documents.refresh_files();ImGui::OpenPopup("Scene tools");}
     toolbar_next("View options...");if(compact_button("View options...")) ImGui::OpenPopup("3D view options");
     const char *const gizmo_names[]{"Move","Rotate","Scale"};
     const char *const gizmo_keys[]{"W","E","R"};
@@ -1287,33 +1337,15 @@ namespace editor {
       ImGui::BeginChild("Bounded scene tools",ImVec2(0,0));
       ImGui::TextWrapped("Right-drag / Alt-left: orbit; middle / Shift-drag: pan; wheel: dolly. Navigation is separate from the saved camera.");
       ImGui::BeginDisabled(!writable_);
-      if(ImGui::BeginCombo("Place mesh",view.selected_mesh.empty()?"Choose imported mesh":view.selected_mesh.c_str())) {
-        for(const auto &mesh:context.mesh_choices) if(ImGui::Selectable(mesh.c_str(),view.selected_mesh==mesh)) view.selected_mesh=mesh;
-        ImGui::EndCombo();
-      }
-      ImGui::BeginDisabled(!project_file_has_suffix(view.selected_mesh,".mesh.json"));
-      if(ImGui::Button("Add mesh at view target")) place_three_d(project,view.selected_mesh,0);
-      ImGui::EndDisabled();
-      if(ImGui::BeginCombo("Place sprite",view.selected_sprite.empty()?"Choose sprite asset":view.selected_sprite.c_str())) {
-        for(const auto &asset:context.sprite_choices) if(ImGui::Selectable(asset.c_str(),view.selected_sprite==asset)) view.selected_sprite=asset;
-        ImGui::EndCombo();
-      }
-      ImGui::BeginDisabled(view.selected_sprite.empty());if(ImGui::Button("Add sprite at view target")) place_three_d(project,view.selected_sprite,4);ImGui::EndDisabled();
-      if(ImGui::BeginCombo("UI layout",view.selected_ui.empty()?"Choose UI layout":view.selected_ui.c_str())) {
-        for(const auto &asset:context.ui_choices) if(ImGui::Selectable(asset.c_str(),view.selected_ui==asset)) view.selected_ui=asset;
-        ImGui::EndCombo();
-      }
-      ImGui::BeginDisabled(view.selected_ui.empty());if(ImGui::Button("Add world UI at view target")) place_three_d(project,view.selected_ui,5);
-      if(ImGui::Button("Add screen UI")) place_three_d(project,view.selected_ui,6);ImGui::EndDisabled();
-      item_tooltip("Full-screen menu over the game: visible, modal and dimming the world. Uncheck visible to open it from code or MENU.");
-      if(ImGui::Button("Add camera from view (make active)")) place_three_d(project,{},1);
+      if(draw_add_asset(project,documents)) ImGui::CloseCurrentPopup();
+      if(ImGui::Button("Add camera from view (make active)")) place_three_d(project,Placement3D::Camera);
       item_tooltip("Creates a saved camera and deactivates the previous editable active camera. One Undo step.");
-      if(ImGui::Button("Add directional light from view")) place_three_d(project,{},2);
-      if(ImGui::Button("Add point light at view target")) place_three_d(project,{},3);
-      if(ImGui::Button("Add room (Zone3D) at view target")) place_three_d(project,{},7);
+      if(ImGui::Button("Add directional light from view")) place_three_d(project,Placement3D::DirectionalLight);
+      if(ImGui::Button("Add point light at view target")) place_three_d(project,Placement3D::PointLight);
+      if(ImGui::Button("Add room (Zone3D) at view target")) place_three_d(project,Placement3D::Room);
       item_tooltip("An axis-aligned room box. Its contents are submitted only when this view's camera can "
                             "reach it, so switch on Rooms and doors to see what that hides.");
-      if(ImGui::Button("Add door (Portal3D) at view target")) place_three_d(project,{},8);
+      if(ImGui::Button("Add door (Portal3D) at view target")) place_three_d(project,Placement3D::Door);
       item_tooltip("An opening between two Zone3D entities; name them in the inspector. Until you do, the "
                             "door connects nothing and the pass treats the level as open ground.");
       ImGui::EndDisabled();
@@ -1366,7 +1398,7 @@ namespace editor {
         if(writable_ && payload->DataSize>0) {
           const auto *data=static_cast<const char *>(payload->Data);size_t size=static_cast<size_t>(payload->DataSize);
           if(data[size-1]==0) --size;
-          place_three_d(project,std::string_view(data,size),0);
+          place_three_d(project,Placement3D::Mesh,std::string_view(data,size));
         }
       }
       ImGui::EndDragDropTarget();

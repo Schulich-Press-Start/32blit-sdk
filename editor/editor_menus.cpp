@@ -34,6 +34,13 @@ namespace editor {
     bool save = false, save_all = false, revert = false, undo = false, redo = false;
 #ifndef __EMSCRIPTEN__
     bool undo_rename = false, redo_rename = false;
+    // A start command saves first, so it runs after the menus, like Save All.
+    const char *run_command = nullptr;
+    std::function<void()> run;
+    const auto run_game = [&](const char *command, Project::Launch mode) {
+      run_command = command;
+      run = [this, mode] { start_game(mode); };
+    };
 #endif
     bool render_settings_error = false;
     if(ImGui::BeginMenuBar()) {
@@ -221,26 +228,31 @@ namespace editor {
       }
       if(project_.has_scene_preview() || project_.has_packaged_game() || project_.build_configured()) {
         if(project_.scene_preview_running()) {
-          if(ImGui::MenuItem("Restart Viewport Preview", nullptr, false, !can_save_all && !busy_)) {
-            project_.restart_scene_preview();
-            if(connected_) submit({Operation::Disconnect});
-            auto_connect_ = true;
+          if(ImGui::MenuItem("Restart Viewport Preview", nullptr, false, !busy_)) {
+            run_command = "Restart Viewport Preview";
+            run = [this] {
+              project_.restart_scene_preview();
+              if(connected_) submit({Operation::Disconnect});
+              auto_connect_ = true;
+            };
           }
           if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("Restart Preview saved scene in the external generic player using the same saved scene.\nSave All first if you have unsaved changes.");
+            ImGui::SetTooltip("Play the same scene again from the start.\nSaves your changes first.");
         } else if(project_.has_scene_preview()) {
           const auto &scene_path = preview_scene_path();
-          if(ImGui::MenuItem("Preview saved scene...", nullptr, false, can_start && !can_save_all)) start_game(Project::Launch::ScenePreview);
+          if(ImGui::MenuItem("Preview saved scene...", nullptr, false, can_start)) run_game("Preview saved scene", Project::Launch::ScenePreview);
           if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("Preview the selected saved scene %s in the external generic player.\nSave All first; no game-specific compilation or unsaved viewport changes.\n%s", scene_path.c_str(),
+            ImGui::SetTooltip("Play the scene %s without building. Your own C++ code does not run.\nSaves your changes first.\n%s", scene_path.c_str(),
               project_.scene_preview_prerequisite().empty() ? "Uses the project's selected game/preview 3D profile." : project_.scene_preview_prerequisite().c_str());
         }
         if(project_.has_packaged_game() && ImGui::MenuItem("Play", nullptr, false, can_start)) start_game(Project::Launch::PackagedGame);
         if(project_.build_configured()) {
-          if(ImGui::MenuItem("Build & Run", nullptr, false, can_start && !can_save_all)) start_game(Project::Launch::Build);
+          if(ImGui::MenuItem("Build & Run", nullptr, false, can_start)) run_game("Build & Run", Project::Launch::Build);
           if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("Compile and run your own C++ game with the saved scene.\nSave All first if you have unsaved changes.");
-          if(ImGui::MenuItem("Dev", nullptr, false, can_start && !can_save_all)) start_game(Project::Launch::Dev);
+            ImGui::SetTooltip("Compile and run your own C++ game.\nSaves your changes first.");
+          if(ImGui::MenuItem("Dev", nullptr, false, can_start)) run_game("Dev", Project::Launch::Dev);
+          if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Run your game and rebuild it each time you save code.\nSaves your changes first.");
         }
         if(ImGui::MenuItem("Stop", nullptr, false, project_.active())) {
           project_.stop();
@@ -273,7 +285,7 @@ namespace editor {
 #ifndef __EMSCRIPTEN__
     if(project_.has_scene_preview()) {
       const auto &path=preview_scene_path();
-      ImGui::TextDisabled("%s",can_save_all?"Save / resolve inspector edits first · external generic player":"Saved scene -> external generic player");
+      ImGui::TextDisabled("%s",can_save_all?"Preview saves your changes first · external generic player":"Saved scene -> external generic player");
       ImGui::SetItemTooltip("%s · Authoring preview does not run game-specific C++.",path.c_str());
     }
 #endif
@@ -296,6 +308,10 @@ namespace editor {
     }
     if(save_all) save_all_files();
     else if(save) edited.save();
+#ifndef __EMSCRIPTEN__
+    if(run) save_then_run(run_command, run);
+    draw_save_problems();
+#endif
     if(undo || redo) edited.history(redo);
 #ifndef __EMSCRIPTEN__
     if(undo_rename || redo_rename) {

@@ -19,7 +19,17 @@ The editor runs games as separate programs in their own window. The launch comma
 
 Only one game, build or Dev session runs at a time. The launch commands are disabled while one is running or the editor is connected to a game.
 
-> Warning: **Preview saved scene**, **Build & Run** and **Dev** use the saved files on disk. They are disabled while any file has unsaved changes: use **File > Save All** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>) first. Their tooltips say so.
+## Saving before a start
+
+**Preview saved scene**, **Restart Viewport Preview**, **Build & Run** and **Dev** save all your changes first, like **File > Save All**, and then start. You can still undo afterwards.
+
+If a file cannot be saved, nothing starts. A window lists each such file with the reason, and **Show** opens it. The other files are saved, and no edits are lost. The usual reasons are:
+
+- **The file changed on disk** since you opened it. The editor never overwrites it. Keep a copy of your edits, then use **File > Revert**, or close and reopen a document tab.
+- **A value was rejected.** Correct it or click **Discard edits** in the inspector.
+- **A 3D component is unfinished**, so the scene would not load. Give it what it needs or remove it. To run the scene as it is, use **File > Save Scene** first.
+
+**Play** runs a finished package, so it does not save.
 
 ## Status
 
@@ -33,7 +43,7 @@ Build output and everything the game prints appear in **Tools > Build / Game Log
 
 The generic player is a prebuilt program that plays scenes using only the SDK's built-in components (sprites, maps, effects, UI, 3D meshes, lights and physics). It does not run your game's own C++, so custom components and game rules do nothing in the preview. Use **Build & Run** for those.
 
-While the preview runs, the command becomes **Restart Viewport Preview**. Save your changes, then click it to restart the player on the same scene with the saved changes.
+While the preview runs, the command becomes **Restart Viewport Preview**. Click it to save your changes and restart the player on the same scene.
 
 When `render3d` is set, the preview needs the generic player built for that resolution, listed under the platform's `preview_profiles`. If it is missing, the command's tooltip and the status explain what to install.
 

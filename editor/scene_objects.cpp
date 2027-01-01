@@ -1,4 +1,5 @@
 #include "scene_preview_internal.hpp"
+#include "documents.hpp"
 #include "project.hpp"
 #include "toolbar.hpp"
 #ifndef __EMSCRIPTEN__
@@ -132,9 +133,48 @@ namespace editor {
   }
 #endif
 
-  void ScenePreview::draw_add_object(bool prefab) {
+  // One list per kind of file that can be placed: choosing a file adds the entity. Returns true when the popup is done.
+  bool ScenePreview::draw_add_asset([[maybe_unused]] const Project &project, Documents &documents) {
+    bool done=false;
+    const auto list=[&](const char *label,const std::vector<std::string> &files,const char *none,const auto &help,const auto &place) {
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      if(!ImGui::BeginCombo((std::string("##")+label).c_str(),label,ImGuiComboFlags_HeightLarge)) return;
+      for(const auto &file:files) {
+        const bool fits=file.size()<static_cast<size_t>(sdk::path_field_size);
+        ImGui::PushID(file.c_str());
+        ImGui::BeginDisabled(!fits);
+        if(ImGui::Selectable("##file",false,0,{ImGui::CalcTextSize(file.c_str()).x,0})) {place(file);done=true;}
+        ImGui::EndDisabled();
+        ImGui::GetWindowDrawList()->AddText(ImGui::GetItemRectMin(),ImGui::GetColorU32(fits?ImGuiCol_Text:ImGuiCol_TextDisabled),file.c_str());
+        if(!fits && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("This path is too long for a scene. Shorten the file or folder names.");
+        ImGui::PopID();
+      }
+      if(files.empty()) {ImGui::TextDisabled("%s",none);help();}
+      ImGui::EndCombo();
+    };
+    const auto new_sprite=[] {ImGui::TextUnformatted("In the Sprites panel, click + to make one from a PNG.");};
+    if(!three_d()) {
+      list("Add sprite...",documents.sprite_stems(),"No sprites in this project.",new_sprite,[&](const std::string &file) {place_sprite_in_view(file);});
+      return done;
+    }
+#ifndef __EMSCRIPTEN__
+    const auto new_ui=[&] {if(ImGui::Selectable("Create a UI layout...")) {documents.request_new_ui_layout();done=true;}};
+    const auto layouts=documents.files_ending({".ui.json"});
+    list("Add mesh...",documents.files_ending({".mesh.json"}),"No meshes in this project.",
+         [&] {if(ImGui::Selectable("Import a model...")) {documents.request_import_model();done=true;}},
+         [&](const std::string &file) {place_three_d(project,Placement3D::Mesh,file);});
+    list("Add sprite...",documents.sprite_stems(),"No sprites in this project.",new_sprite,[&](const std::string &file) {place_three_d(project,Placement3D::Sprite,file);});
+    list("Add UI in the world...",layouts,"No UI layouts in this project.",new_ui,[&](const std::string &file) {place_three_d(project,Placement3D::WorldUi,file);});
+    list("Add full-screen UI...",layouts,"No UI layouts in this project.",new_ui,[&](const std::string &file) {place_three_d(project,Placement3D::ScreenUi,file);});
+    item_tooltip("A menu that covers the game screen. While it is open, the game is dimmed and paused.\nUncheck visible to keep it closed until your code opens it.");
+#endif
+    return done;
+  }
+
+  void ScenePreview::draw_add_object(const Project &project, Documents &documents, bool prefab) {
     if(compact_button(prefab ? "Add prefab..." : "Add entity...")) {
       object_key_.clear();base_key_.clear();action_error_.clear();
+      if(!prefab) documents.refresh_files();
       ImGui::OpenPopup("New scene object");
     }
     if(!ImGui::BeginPopup("New scene object")) return;
@@ -157,6 +197,10 @@ namespace editor {
     ImGui::EndDisabled();ImGui::SameLine();
     if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
     if(!action_error_.empty()) ImGui::TextWrapped("%s", action_error_.c_str());
+    if(!prefab) {
+      ImGui::SeparatorText("Or add a file to the view");
+      if(draw_add_asset(project,documents)) ImGui::CloseCurrentPopup();
+    }
     ImGui::EndPopup();
   }
 
@@ -195,7 +239,7 @@ namespace editor {
     if(applied) return;
     if(writable_) {
       toolbar_next(prefabs?"Add prefab...":"Add entity...");
-      draw_add_object(prefabs);
+      draw_add_object(project,documents,prefabs);
     }
     auto &filter=prefabs?prefab_filter_:entity_filter_;auto &selection=prefabs?selected_prefab_:selected_;
     const sdk::ComponentInfo *parent_type=nullptr;

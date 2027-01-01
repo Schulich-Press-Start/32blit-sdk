@@ -109,6 +109,7 @@ namespace editor {
     bool draw(Appearance &appearance);
 
   private:
+    friend struct EditorTestAccess;
     using PanelId = Workspace::PanelId;
 
     ScenePreview *scene_context() const {
@@ -195,6 +196,9 @@ namespace editor {
     void draw_attach_dialog(bool show_attach);
     const std::string &preview_scene_path() const;
     void start_game(Project::Launch mode);
+    // Saves every edit, then runs start. When a file cannot be saved, nothing starts and a dialog lists it.
+    void save_then_run(const char *command, const std::function<void()> &start);
+    void draw_save_problems();
     void submit(Request request);
     void connect() { connect(address_); }
     void connect(const std::string &address);
@@ -250,6 +254,11 @@ namespace editor {
     std::string rename_replacement_, rename_error_, rename_history_error_;
 #endif
     std::string render_settings_error_;
+#ifndef __EMSCRIPTEN__
+    // The files that stopped the last start, and the command that wanted to start.
+    std::vector<SaveProblem> save_problems_;
+    const char *stopped_command_ = "";
+#endif
     CollisionCategoriesDialog collision_categories_dialog_;
     int render_fps_draft_ = 60;
     bool motion_interpolation_draft_ = false;

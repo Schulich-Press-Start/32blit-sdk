@@ -11,6 +11,7 @@
 #include "split_pane.hpp"
 #include "../libs/world/grid_route.hpp"
 #ifndef __EMSCRIPTEN__
+#include "entity_placement_3d.hpp"
 #include "scene_rename.hpp"
 #endif
 #include <array>
@@ -152,6 +153,9 @@ namespace editor {
     /// @brief The scene as edited, including unsaved changes.
     /// @return The document; valid until the next edit.
     const sdk::SceneDocument &document() const { return scene_; }
+    /// @brief Names the components that stop a 3D scene from loading because something they need is missing.
+    /// @return Text such as "Unfinished: bot (Animator3D).", or empty when the scene loads or fails for another reason.
+    std::string unfinished();
     /// @brief Counts inspector fields with typed but unapplied values.
     /// @return Number of pending drafts.
     size_t pending_drafts() const;
@@ -165,6 +169,8 @@ namespace editor {
     bool apply_drafts() { return apply_fields(); }
     void discard_drafts() { inline_fields_.clear(); }
 #endif
+    /// @brief Selects the entity whose rejected edit or unfinished component stopped a save; keeps the selection when none did.
+    void select_problem();
     /// @brief The last load or save problem of one document.
     /// @param map True for the map, false for the scene.
     /// @return A message, or an empty string.
@@ -203,7 +209,8 @@ namespace editor {
     /// @param project Open project.
     /// @param frame_key Key that frames the selection.
     /// @param pan_key Key that pans while held.
-    void draw_viewport(const Project &project, ImGuiKey frame_key, ImGuiKey pan_key);
+    /// @param documents Lists project assets and opens the import dialogs.
+    void draw_viewport(const Project &project, ImGuiKey frame_key, ImGuiKey pan_key, Documents &documents);
     /// @brief Draws the Entities or Prefabs panel: the object list and the inspector.
     /// @param project Open project.
     /// @param prefabs True for prefabs, false for entities.
@@ -263,6 +270,7 @@ namespace editor {
 #endif
 
   private:
+    friend struct EditorTestAccess;
     void reload(const Project &project);
     size_t pending_fields() const;
     bool apply_fields();
@@ -286,7 +294,8 @@ namespace editor {
     std::string_view saved_notice() const;
     bool ready(const Project &project);
     void refresh_layers(const Project &project);
-    void draw_add_object(bool prefab);
+    void draw_add_object(const Project &project, Documents &documents, bool prefab);
+    bool draw_add_asset(const Project &project, Documents &documents);
     bool draw_add_component(const std::filesystem::path &root, Documents &documents, uint32_t index,
                             const sdk::ComponentInfo *chosen);
     void draw_object(const std::filesystem::path &root, Documents &documents, uint32_t index);
@@ -298,7 +307,7 @@ namespace editor {
 #endif
     const sdk::SceneObject *prefab_for(const sdk::SceneObject &object) const;
     void draw_canvas(const std::filesystem::path &root, bool frame_selection, bool frame_screen, ImGuiKey frame_key, ImGuiKey pan_key);
-    void draw_three_d(const Project &project, ImGuiKey frame_key, ImGuiKey pan_key);
+    void draw_three_d(const Project &project, ImGuiKey frame_key, ImGuiKey pan_key, Documents &documents);
     bool draw_three_d_inspector(const std::filesystem::path &root, uint32_t index, uint16_t component = UINT16_MAX);
     bool component_pending(uint32_t index, std::string_view component) const;
     bool commit_three_d(uint32_t index, std::string_view component,
@@ -315,7 +324,9 @@ namespace editor {
     bool prepared_world_transform(uint32_t object,sdk::Affine3D &output);
     bool reparent_entity(uint32_t object,uint32_t parent,bool reset_parent=false);
 #endif
-    void place_three_d(const Project &project, std::string_view asset, int kind);
+#ifndef __EMSCRIPTEN__
+    void place_three_d(const Project &project, Placement3D kind, std::string_view asset = {});
+#endif
     const sdk::TilesetDescriptor::Assignments *shown_tile_property() const;
     bool show_solid_overlay() const;
     bool can_validate_route() const;
@@ -323,6 +334,7 @@ namespace editor {
     void refresh_markers();
     void move_marker(uint32_t object, double x, double y);
     void place_sprite(std::string_view stem, float x, float y);
+    void place_sprite_in_view(std::string_view stem);
     void changed(bool ok, const sdk::SceneError &error);
     const char *paint_problem() const;
     const char *solid_brush_status(double x, double y) const;

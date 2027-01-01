@@ -34,7 +34,7 @@ The menu bar shows the launch items the project supports:
 - **Build & Run** configures the project with CMake, builds its `game` target in Debug and starts it. Use this once you write code.
 - **Dev** builds, starts the game and rebuilds it each time you save. It needs the `blit` command from the SDK's `tools/blit-tools` package (`py -m pip install -e <sdk>/tools/blit-tools`).
 
-Save first with **File > Save All**: none of these items save for you. The output of CMake, the compiler and the running game appears in **Tools > Build / Game Log**.
+**Preview saved scene**, **Build & Run** and **Dev** save your changes first. The output of CMake, the compiler and the running game appears in **Tools > Build / Game Log**.
 
 ## Change the code
 

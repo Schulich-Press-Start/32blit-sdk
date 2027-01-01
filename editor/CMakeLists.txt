@@ -203,6 +203,7 @@ else()
     editor_test(LightBake SOURCES tests/light_bake_test.cpp light_bake.cpp component_setup.cpp process.cpp
         ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
       LIBS BlitWorld nlohmann_json::nlohmann_json Threads::Threads)
+    editor_test(EntityPlacement SOURCES tests/entity_placement_test.cpp LIBS BlitWorld)
     editor_test(TextHistory SOURCES tests/text_history_test.cpp)
     editor_test(TileTools SOURCES tests/tile_tools_test.cpp LIBS BlitWorld)
     editor_test(ProjectFiles SOURCES tests/project_files_test.cpp LIBS BlitWorld)
@@ -260,4 +261,18 @@ if(WIN32)
       VERBATIM
     )
   endif()
+endif()
+
+# The whole editor without its main(), for flows that cross modules. It links the editor's own objects, so nothing is
+# compiled twice.
+if(BLIT_EDITOR_TESTS AND NOT EMSCRIPTEN)
+  get_target_property(editor_libraries 32blit-editor LINK_LIBRARIES)
+  get_target_property(editor_includes 32blit-editor INCLUDE_DIRECTORIES)
+  editor_test(EditorFlows
+    SOURCES tests/editor_flows_test.cpp "$<FILTER:$<TARGET_OBJECTS:32blit-editor>,EXCLUDE,[/\\\\]main\\.(cpp\\.)?ob?j?$>"
+    LIBS ${editor_libraries})
+  add_dependencies(editor_test_EditorFlows 32blit-editor)
+  target_include_directories(editor_test_EditorFlows PRIVATE ${editor_includes})
+  target_compile_definitions(editor_test_EditorFlows PRIVATE SDL_MAIN_HANDLED
+    "BLIT_EDITOR_TEST_REGISTRY=\"${CMAKE_CURRENT_SOURCE_DIR}/../examples/three-d-workshop/registry.json\"")
 endif()

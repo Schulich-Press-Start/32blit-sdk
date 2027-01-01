@@ -10,7 +10,7 @@ Each entry starts with what you see, then explains the cause and the fix. Many p
 ## Launching and building
 
 **Preview saved scene, Build & Run or Dev is greyed out.**
-These commands use the saved files. Save everything with **File > Save All** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>), including inspector edits that are still pending. They are also disabled while a game, build or Dev session is running or the editor is connected: click **Stop** or **Game > Disconnect** first.
+They are disabled while a game, build or Dev session is running or the editor is connected: click **Stop** or **Game > Disconnect** first.
 
 **A launch command is missing from the menu bar.**
 The commands depend on `blit-project.json`. **Build & Run** and **Dev** need `target` and the platform's `preset`, `build_dir` and `exe`. **Preview saved scene** needs `preview_exe` (or `render3d` with `preview_profiles`). **Play** needs `play_exe`. Edit the manifest and reopen the project. See [Projects](projects.md#blit-projectjson).

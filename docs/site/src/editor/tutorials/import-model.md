@@ -38,8 +38,8 @@ The scene opens with one entity, `camera`. The grid shows the ground plane.
 ## 3. Place the model and a light
 
 1. Click **Scene tools...** on the viewport toolbar.
-2. Open the **Place mesh** dropdown and choose `assets/mesh/gradient_cube.mesh.json`.
-3. Click **Add mesh at view target**. The cube appears at the centre of the view.
+2. Open **Add mesh...** and choose `assets/mesh/gradient_cube.mesh.json`. The cube appears on the ground at the centre of the view.
+3. Click **Scene tools...** again.
 4. Click **Add directional light from view**. Without a light the scene is dark, and the lighting modes look alike.
 
 ![Scene tools with the imported mesh chosen](../../images/editor/tut-model/place-mesh.png)

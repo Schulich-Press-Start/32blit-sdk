@@ -67,7 +67,8 @@ namespace editor {
     if(route_issue_.cell.x>=0 && route_issue_.cell.y>=0) {route_issue_.cell.x+=map.bounds.x;route_issue_.cell.y+=map.bounds.y;}
   }
 
-  void ScenePreview::draw_viewport(const Project &project, ImGuiKey frame_key, ImGuiKey pan_key) {
+  void ScenePreview::draw_viewport(const Project &project, ImGuiKey frame_key, ImGuiKey pan_key,
+                                   [[maybe_unused]] Documents &documents) {
     for(auto &[path, document] : maps_.documents_)
       if(document->stroke_owner && document->stroke_owner != this) document->finish_stroke();
     const auto reload_view = [&] {
@@ -81,7 +82,7 @@ namespace editor {
     if(!ready(project)) return;
     if(three_d()) {
 #ifndef __EMSCRIPTEN__
-      if(three_d_context_) draw_three_d(project, frame_key, pan_key);
+      if(three_d_context_) draw_three_d(project, frame_key, pan_key, documents);
       else ImGui::TextWrapped("Native 3D rendering requires the editor's shared 3D preview context.");
 #else
       frame_requested_ = false;

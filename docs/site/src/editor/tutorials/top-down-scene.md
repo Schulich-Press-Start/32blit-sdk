@@ -72,7 +72,7 @@ Steps 11 to 16 (terrain) are optional for this game; the pond and the path are d
 
 ## 6. Save
 
-Choose **File > Save All**. **Build & Run** stays disabled while anything is unsaved.
+Choose **File > Save All**. **Build & Run** also saves everything before it starts.
 
 ![The scene with the player on the map, saved](../../images/editor/tut-topdown/scene-ready.png)
 
@@ -155,7 +155,7 @@ To change the level, close the game, edit the map or scene, **Save All**, and cl
 
 | Problem | Fix |
 | --- | --- |
-| **Build & Run** is greyed out. | Save everything with **File > Save All**. |
+| **Build & Run** is greyed out. | A game is still running or connected. Click **Stop**. |
 | The player walks through rocks. | The rock tile is not marked `solid` in the tileset, or a **Walkable** override is painted on it. Check with **View options... > Show Tile Property > solid**. |
 | The player does not move. | Check that the entity key is exactly `player` and that it has both `Transform2D` and `BoxCollider2D`. |
 | The view does not follow. | Set **follow** on the camera's `Camera2D` to `player`, and check the entity is called `camera`. |
