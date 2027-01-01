@@ -112,7 +112,7 @@ void render(uint32_t time) {
 
 [[sdk::Reprojection3D::render]] is [[sdk::Reprojection3D::begin_frame]] followed by [[sdk::Reprojection3D::frame]] (warp) or [[sdk::Reprojection3D::render_direct]] (native). Call the three yourself when you cull by hand: cull after `begin_frame()`, against [[sdk::Reprojection3D::render_camera]], because the render thread may render from slightly ahead of the screen camera.
 
-The example `examples/three-d-sprite-workshop` wires it up this way: press JOYSTICK (key 3 in the desktop simulator) to cycle Off, Adaptive and Always, and HOME (key 1) to start a camera walk. The top-right corner shows the mode and the world renders per second.
+The example `examples/three-d-sprite-workshop` wires it up this way: press JOYSTICK (key 3 in the desktop simulator) to cycle Off, Adaptive and Always, and HOME (key 1) to start a camera walk. The top-right corner shows the mode and the world renders per second. `examples/cold-circuit` is a complete first-person game that keeps it on Always, with a guard band.
 
 ## Characters are overlays
 

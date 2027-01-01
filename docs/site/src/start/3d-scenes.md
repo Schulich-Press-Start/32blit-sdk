@@ -309,6 +309,10 @@ back to its clip, and so does loading a scene.
 the oldest body first. While a character is limp, `Lod3D` draws its nearest mesh at every distance:
 the cheaper ones would show it standing.
 
+Two example games use it. `collapse()` in `examples/amberwell-courtyard` drops two-legged fighters
+away from the hit that beat them, and `drop_warden()` in `examples/cold-circuit` does the same to a
+hovering machine, then removes it after five seconds.
+
 ### CharacterController3D
 
 A character that walks, climbs a step, lands on a floor and jumps is the same plumbing every 3D game writes again: sweep a capsule, slide along what it hits, step up what is short enough, refuse what is too steep, keep the fall between frames. `CharacterController3D` carries the shape of that character and the rules it obeys; the movement is one call. It is kinematic and needs no `RigidBody3D` - the scene owns gravity for it, and it composes with the entity's `Collider3D` for its queries rather than with the solver.

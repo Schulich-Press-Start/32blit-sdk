@@ -56,7 +56,7 @@ Before you add a helper to a game, an example or the SDK, look here. Every entry
 | I need… | Use | Header |
 |---|---|---|
 | The renderer | `sdk::Renderer3D` (one session per process, capacities fixed at creation) | `three_d.hpp` |
-| A limp body outside a scene | `sdk::Ragdoll3D` (`start`, `step`, `motion`); in a scene use `Scene3D::start_ragdoll` | `ragdoll_3d.hpp` |
+| A limp body outside a scene | `sdk::Ragdoll3D` (`start`, `step`, `motion`); in a scene use `Scene3D::start_ragdoll` (see `collapse()` in `examples/amberwell-courtyard`) | `ragdoll_3d.hpp` |
 | Vector maths and culling | `vec3d_dot`, `vec3d_cross`, `vec3d_subtract`, `vec3d_normalize`, `camera_basis3d`, `Frustum3D` | `vec3d_math.hpp` |
 
 Read [three-d.md](three-d.md) before touching anything private (Pip3D, PipCore or the hash-pinned overlays).
