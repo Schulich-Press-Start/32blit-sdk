@@ -148,15 +148,14 @@ entity relay
   Light3D kind=1 r=200 g=156 b=255 range=6.4 intensity=0.8 enabled=true
   AudioEmitter3D clip=assets/hum_vault.wav volume=0.5 max_distance=14 loop=true play_on_start=true spatial=true
 
-entity relay_shaft
-  Transform3D x=0 y=1.62 z=-8.13
-  Decal3D texture=assets/shaft.png width=1.25 height=2.94 blend=1 opacity=145 depth_bias=0
+entity relay_beam
+  Transform3D x=0 y=3.1 z=-8.13
   ZoneMember3D zone=@vault
+  LightBeam3D length=3 start_width=0.6 end_width=2.3 r=222 g=206 b=255 strength=1
 
-entity relay_shaft_cross
-  Transform3D x=0 y=1.62 z=-8.13 rotation_y=0.707107 rotation_w=0.707107
-  Decal3D texture=assets/shaft.png width=1.25 height=2.94 blend=1 opacity=145 depth_bias=0
-  ZoneMember3D zone=@vault
+entity haze
+  Transform3D x=0 y=0 z=0
+  Fog3D start=6 end=30 r=104 g=92 b=168 use_sky_color=false
 
 entity vent
   Transform3D x=-3.6 y=1.1 z=3.1

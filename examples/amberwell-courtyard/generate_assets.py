@@ -279,16 +279,6 @@ def courtyard():
     fountain.profile((0,0,0), [(1.40,.17),(1.69,.13),(1.81,.035)], 6, (255,202,111), closed=False)
     fountain.save('fountain')
 
-    water = Mesh()
-    outer, feather, deep = (209,251,238), (104,207,189), (54,130,163)
-    rings = [(1.47,outer), (1.31,feather), (.70,deep), (.28,feather)]
-    for (r, c), (s, d) in zip(rings, rings[1:]):
-        for i in range(12):
-            a, b = (i+.5)*TAU/12, (i+1.5)*TAU/12
-            pts = [(R*math.cos(t),.553,R*math.sin(t)) for R,t in [(r,a),(r,b),(s,b),(s,a)]]
-            water.face(pts, [(x*.85,z*.85) for x,_,z in pts], c, (0,1,0), colors=[c,c,d,d])
-    water.save('water')
-
     stream = Mesh()
     for i in range(6):
         a = i * TAU / 6
@@ -316,20 +306,6 @@ def courtyard():
     # Lamp faces extend beyond the iron core, leaving the corner silhouettes dark.
     lantern.profile((0,0,0), [(.20,.196),(.52,.196)], 6, (255,222,141), closed=False)
     lantern.save('lantern')
-
-    sky = Mesh()
-    bands = [(-12,(235,165,124)),(-2,(245,175,131)),(4,(229,139,112)),
-             (10,(177,110,125)),(19,(112,107,146)),(28,(88,99,137))]
-    for (y,c), (h,d) in zip(bands,bands[1:]):
-        for i in range(16):
-            a,b = i*TAU/16, (i+1)*TAU/16
-            pts = [(27*math.cos(t), height, 27*math.sin(t)) for t,height in [(a,y),(b,y),(b,h),(a,h)]]
-            sky.face(pts, [(0,0)]*4, c, colors=[c,c,d,d])
-    sky.save('sunset')
-    disc = Mesh()
-    disc.face([(2*math.cos(t*TAU/20),2*math.sin(t*TAU/20),0) for t in range(20)],
-              [(0,0)]*20, (255,237,172), (0,0,1))
-    disc.save('sun_disc')
 
 
 def quaternion(x=0, y=0, z=0):

@@ -98,7 +98,7 @@ namespace sdk {
     bool enabled = true;
     /// @brief A directional light casts ground shadows.
     bool cast_shadows = false;
-    /// @brief Ground plane height in world units and shadow opacity from 0 to 1.
+    /// @brief Exact height of the floor that receives shadows, in world units, and shadow opacity from 0 to 1.
     float shadow_plane_y = 0, shadow_opacity = .3f;
     /// @brief Scene-wide ambient (sky and ground fill) level from 0 to 2, read from the enabled directional light.
     float ambient = default_ambient3d;

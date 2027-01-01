@@ -189,7 +189,7 @@ A rig with no `Camera3D` on the same entity has no view to hold, and a `target` 
 | `range` | 10 | A point light's reach in metres. |
 | `enabled` | true | Contribute light at all. |
 | `cast_shadows` | false | A directional light casts ground shadows; see [Lighting and shadows](3d-lighting.md#ground-shadows). |
-| `shadow_plane_y`, `shadow_opacity` | 0, 0.3 | Height of the shadow ground plane, and shadow opacity from 0 to 1. |
+| `shadow_plane_y`, `shadow_opacity` | 0, 0.3 | Height of the floor that receives shadows, and shadow opacity from 0 to 1. Use the floor's exact height: even 2 cm above it, rows of the shadow go missing when the camera is low. |
 | `ambient` | 0.65 | Ambient fill level for the whole scene, 0 to 2, read from the enabled directional light; see [Ambient light](3d-lighting.md#ambient-light). |
 
 A scene may have at most one enabled directional light. Author as many point lights as the level needs: the scene picks the four that reach the renderer each frame, strongest first, and a lamp in a room the player cannot see is not a candidate ([Lighting and shadows](3d-lighting.md#lights)). A disabled light never competes, so a game that wants to choose the four itself can still switch them on and off.
