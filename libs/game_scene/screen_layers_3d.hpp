@@ -2,6 +2,7 @@
 // Private to BlitScene3D: what the presenter draws over a finished 3D picture, before it is enlarged
 // and before the game draws its HUD.
 
+#include "three_d.hpp"
 #include "three_d_components.hpp"
 #include "environment_3d.hpp"
 
@@ -40,6 +41,8 @@ BLIT3D_VARIANT_BEGIN
   /// @brief Add the glare of the sun to a finished picture.
   /// @param picture The shown picture or the whole rendered frame, RGB565.
   /// @param layers What belongs to this picture.
-  void draw_lens_flare3d(blit::Surface &picture, const ScreenLayers3D &layers) noexcept;
+  /// @param lanes The renderer when its second core is free to draw half of the rows, or null. The
+  /// result is the same either way.
+  void draw_lens_flare3d(blit::Surface &picture, const ScreenLayers3D &layers, Renderer3D *lanes = nullptr) noexcept;
 BLIT3D_VARIANT_END
 }

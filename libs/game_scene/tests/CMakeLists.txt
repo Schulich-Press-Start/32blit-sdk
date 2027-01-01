@@ -75,6 +75,12 @@ add_executable(effects_bench EXCLUDE_FROM_ALL ../../../tools/three-d-checks/effe
 target_link_libraries(effects_bench PRIVATE Blit3D)
 target_include_directories(effects_bench PRIVATE ..)
 set_target_properties(effects_bench PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_executable(post_fx_3d_test post_fx_3d_test.cpp "${surface_api}")
+target_link_libraries(post_fx_3d_test PRIVATE BlitScene3D BlitEngine)
+target_compile_definitions(post_fx_3d_test PRIVATE BLIT3D_TEST_LANES=${BLIT3D_RENDER_THREADS})
+set_target_properties(post_fx_3d_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME Scene3D.PostFx COMMAND post_fx_3d_test)
+set_tests_properties(Scene3D.PostFx PROPERTIES TIMEOUT 60)
 
 add_test(NAME Scene3D.Assets COMMAND scene_3d_assets_test)
 add_test(NAME Scene3D.Runtime COMMAND scene_3d_test)

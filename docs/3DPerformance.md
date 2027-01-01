@@ -2665,6 +2665,65 @@ an 8x8 ordered pattern. At 1 GHz, 320x240, one core, two sessions: vignette alon
 1,750-1,780 to 1,831-1,862 us. Pixels the vignette does not darken keep their colour, and NEON and scalar give the same
 picture.
 
+### Screen effects on both cores
+
+In frame mode `Off`, a build with two render threads draws `PostFx3D` and the lens flare with both. The second core has
+nothing else to do once the frame is drawn. `Overlap`, `Always` and `Adaptive` keep them on one thread, because the second
+core may already be drawing the next frame. One-thread builds draw them as before. The pixels are the same in every case.
+
+- **`PostFx3D`** is cut in half. The blur reads one row of glow across the middle, so those two rows are made first. After
+  that, neither half waits for the other.
+- **The lens flare** is cut into strips of eight rows, and the threads take every other one. Most of its light is in the
+  halo around the sun, so two halves would not be equal work.
+
+`post_fx_3d_bench` on a Miyoo Mini Plus at 1 GHz, 320x240, medians in ms. "Both threads" is the mean of six runs, with the
+fastest and slowest run:
+
+| Effects | One thread | Both threads | CPU of both cores, one thread | CPU of both cores, both threads |
+| --- | ---: | ---: | ---: | ---: |
+| Bloom and vignette | 2.00 | 1.25 (1.22-1.37) | 1.98 | 2.06 |
+| Bloom and grading | 1.67 | 1.11 (1.06-1.23) | 1.65 | 1.73 |
+| Grading | 0.86 | 0.80 (0.59-0.92) | 0.85 | 0.90 |
+| Lens flare | 0.65 | 0.55 (0.46-0.72) | 0.65 | 0.73 |
+
+**The short passes have two speeds.** Grading took about 0.6 ms in two runs and 0.9 ms in four. The flare took about 0.47 ms
+in four runs and 0.71 ms in two. In the slow runs the elapsed time equals the CPU time, so the two shares ran one after the
+other. The code allows that: the worker sleeps between tasks, and nothing makes the first thread wait for it to wake, so a
+short share can be finished before the worker starts. The likely reason, not proven, is that the worker woke on the same
+core. A slow run costs at most about 0.07 ms more than one thread, and the mean is still better, so both stay shared.
+
+Three remedies were considered and not tried. Keeping grading on one thread would give up its better mean. Letting the first
+thread take over a share that has not started would not make a slow run faster than one thread. Drawing the flare in the same
+task as the bloom would save one wake-up, but its strips cross the middle, so the threads would have to wait for each other.
+
+Amberwell Courtyard, mode `Off`, page flips and frame caps off, eight
+runs each:
+
+| | One thread | Both threads |
+| --- | ---: | ---: |
+| Turning | 64.3 fps, 15.56 ms | 68.2 fps, 14.66 ms |
+| Scripted fight | 61.0 fps, 16.40 ms | 64.1 fps, 15.59 ms |
+
+The game runs are from before the lens flare was shared.
+
+`Scene3D.PostFx` compares both threads with one.
+
+### Rejected: affine texturing where nobody can see it
+
+A triangle can be textured without perspective when that moves no texel by a quarter pixel. For a longest edge of `L` pixels
+and corner distances from `near` to `far`, the shift is at most `L * (far - near) / (4 * near)`. The test was safe: 0.247
+pixels at worst among 200,000 random triangles. But it paid nothing. In a private first-person level where 29% of the
+perspective pixels qualified, the mesh code ran 2.9% fewer ARM instructions. At 1 GHz, eight runs each, `Off` went from 49.6
+to 49.7 fps and `Overlap` from 52.9 to 53.4, within or close to run-to-run variation. In three other game scenes the mesh
+code ran at most 0.2% fewer instructions, because large floors and walls at an angle need exact perspective.
+
+### Rejected: skipping the light of empty triangles
+
+A triangle whose box lies between two rows or two columns of pixel centres draws nothing, so its light need not be worked
+out. In four game scenes only 2 to 11% of the lit triangles were like that, 5 to 40 a frame. Testing every triangle cost more
+than it saved: the mesh code ran 0.1 to 0.4% more ARM instructions. Only a generated scene with many tiny, distant cubes
+gained, 11% of the whole frame. These are instruction counts from qemu; it was not timed on the handheld.
+
 ### Sky, fog, weather, water and lens flare: one pass at a time
 
 `effects_bench` from commit `ce0e0ef0` on the handheld at 1 GHz: 320x240, NEON, one thread, 300 repeats, median us. "Band"
@@ -2685,7 +2744,7 @@ These are kernels alone, not game frames.
 | Lens flare | 525 | 547 |
 
 Setup once per view: sky 67, rain 188, snow 211, water 74 us. A light beam's image takes 144 us once, at load. Band passes
-are shared between two render lanes; the lens flare is not. Sky, clouds, sun, flare and setup together take about 1.74 ms of
+are shared between two render lanes, and so is the lens flare in mode `Off`. Sky, clouds, sun, flare and setup together take about 1.74 ms of
 CPU time, above the 1.2 ms aimed for, and rain with its setup 0.64 ms against 0.5 ms. Whole frames decided that both stay.
 
 Whole frames on the same device at 1 GHz, 320x240, two lanes, four bands. `blit_renderer_bench --cubes 64 --frames 120`, mean
@@ -2699,7 +2758,7 @@ of five medians, added to 5.19 ms without effects:
 | `--sky 2`, clouds | +0.63 | +1.18 |
 | `--fog 5,30` | +0.54 | +0.95 |
 
-`post_fx_3d_bench` puts the lens flare at 0.57 ms over an untouched picture.
+`post_fx_3d_bench` puts the lens flare at 0.57 ms over an untouched picture, on one thread.
 
 Amberwell Courtyard, scripted fight, mode Off, 60 Hz cap, three runs each: 58.6 fps and 9.52 ms of drawing with its old painted
 sky; 59.6 to 59.8 fps and 7.52 to 7.83 ms at sunset, at night, in snow and in rain. The new sky is cheaper than the painted one.

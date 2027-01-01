@@ -1853,6 +1853,21 @@ bool Renderer3D::set_particles(const Particle3DValue* values,size_t count,Error3
  impl_->particles->count=count;
  return true;
 }
+int Renderer3D::lanes() noexcept { return BLIT3D_RENDER_THREADS; }
+void Renderer3D::run_on_lanes(void (*task)(void* context,int lane),void* context) noexcept {
+#if BLIT3D_RENDER_THREADS == 2
+ struct Call {void (*task)(void*,int);void* context;} call{task,context};
+ impl_->worker.submit([](void* data) {
+  const auto& other=*static_cast<const Call*>(data);
+  other.task(other.context,1);
+ },&call);
+ task(context,0);
+ impl_->worker.wait();
+#else
+ task(context,0);
+ task(context,1);
+#endif
+}
 bool Renderer3D::set_depth_capture(bool enabled,Error3D& error) {
  error=Error3D::None;
  if(!enabled) {impl_->depth_capture.reset();return true;}

@@ -718,6 +718,16 @@ public:
   /// @param error OutOfMemory when the pixels cannot be allocated.
   /// @return false on failure, leaving reuse off.
   bool set_band_reuse(bool enabled, Error3D& error);
+  /// @brief How many threads draw a frame: BLIT3D_RENDER_THREADS of this build.
+  /// @return 1 or 2.
+  static int lanes() noexcept;
+  /// @brief Run one task twice at the same time, on this thread and on the second render thread, and
+  /// wait for both. Scene3D uses it for screen effects over a finished frame. With one lane the two runs
+  /// follow each other. Call it between renders, from the thread that renders, never from a task.
+  /// @param task Called with `context` and the lane: 0 on this thread, 1 on the other. It must not
+  /// throw, and neither run may write anything the other one uses.
+  /// @param context Passed to both runs.
+  void run_on_lanes(void (*task)(void* context, int lane), void* context) noexcept;
   /// @brief Current counters.
   /// @return A copy of the stats.
   Stats3D stats() const noexcept;

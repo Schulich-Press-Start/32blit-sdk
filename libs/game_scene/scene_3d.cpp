@@ -2554,13 +2554,15 @@ BLIT3D_VARIANT_BEGIN
       return !state.draws.empty() || !state.rope_draws.empty() || !state.billboards.empty() ||
              !state.particles.empty() || state.surroundings.drawn();
     }
-    static bool draw_layers(Prepared3D *state, blit::Surface &surface, const detail::ScreenLayers3D &layers, Error3D &error) noexcept {
+    // `lanes` lends the effects the renderer's second core; only for a caller that owns an idle renderer.
+    static bool draw_layers(Prepared3D *state, blit::Surface &surface, const detail::ScreenLayers3D &layers, Error3D &error,
+                            Renderer3D *lanes) noexcept {
       if(!state) return true;
       if(!state->post_fx_objects.empty() && layers.fx.enabled) {
         thread_detail::Lock lock(state->post_fx_mutex);
-        if(!state->post_fx.apply(surface,layers.fx)) { error=Error3D::InvalidSurface;return false; }
+        if(!state->post_fx.apply(surface,layers.fx,lanes)) { error=Error3D::InvalidSurface;return false; }
       }
-      detail::draw_lens_flare3d(surface,layers);
+      detail::draw_lens_flare3d(surface,layers,lanes);
       return true;
     }
     // What belongs to the frame `renderer` has just drawn.
@@ -4452,9 +4454,12 @@ BLIT3D_VARIANT_BEGIN
     blit::Surface &target = separate ? *session.frame_surface : surface;
     const auto finish_frame=[&](const detail::ScreenLayers3D &layers) {
       if(raw) { *raw=layers;return true; }
-      if(separate && enlarge) return present_view(*session.view_surface,surface,layers,error);
+      // This frame is drawn and the session is locked, so the second core is free. The other frame modes
+      // may be drawing the next frame while they present, and keep their effects on one thread.
+      auto *const lanes=Renderer3D::lanes()>1?session.renderer.get():nullptr;
+      if(separate && enlarge) return present_view(*session.view_surface,surface,layers,error,lanes);
       if(separate) Impl::crop(*session.view_surface,surface);
-      return present_layers(surface,layers,error);
+      return present_layers(surface,layers,error,lanes);
     };
     if(!has_geometry()) {
       if(impl_->active && !impl_->active->post_fx_objects.empty() && !impl_->runtime_values(*impl_->active,error)) return false;
@@ -4677,8 +4682,8 @@ BLIT3D_VARIANT_BEGIN
     return execute_frame(packet,surface,depth,error,nullptr);
   }
 
-  bool Scene3D::present_layers(blit::Surface &surface, const detail::ScreenLayers3D &layers, Error3D &error) {
-    return Impl::draw_layers(impl_->active.get(),surface,layers,error);
+  bool Scene3D::present_layers(blit::Surface &surface, const detail::ScreenLayers3D &layers, Error3D &error, Renderer3D *lanes) {
+    return Impl::draw_layers(impl_->active.get(),surface,layers,error,lanes);
   }
 
   void Scene3D::present_weather(const Weather3DValue &weather, const Camera3DValue &camera, const effects::Band &picture, uint16_t key_offset) noexcept {
@@ -4689,8 +4694,9 @@ BLIT3D_VARIANT_BEGIN
     effects::draw_weather(picture, *drops, key_offset);
   }
 
-  bool Scene3D::present_view(blit::Surface &view, blit::Surface &screen, const detail::ScreenLayers3D &layers, Error3D &error) {
-    if(!present_layers(view,layers,error)) return false;
+  bool Scene3D::present_view(blit::Surface &view, blit::Surface &screen, const detail::ScreenLayers3D &layers, Error3D &error,
+                             Renderer3D *lanes) {
+    if(!present_layers(view,layers,error,lanes)) return false;
     upscale3d(reinterpret_cast<const uint16_t *>(view.data), view.row_stride / 2, view.bounds.w, view.bounds.h,
               reinterpret_cast<uint16_t *>(screen.data), screen.row_stride / 2, impl_->upscale_filter);
     return true;

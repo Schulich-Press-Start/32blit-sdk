@@ -564,6 +564,8 @@ Add `PostFx3D` to the active camera or to one root entity for scene-wide default
 - `bloom_enabled` turns on a small glow around highlights. `bloom_threshold` selects bright texels from 0 to 1, and `bloom_intensity` scales the glow from 0 to 4. Bloom is off by default.
 - `enabled=false` bypasses all effects. The settings can change while the scene runs; the workspace is reserved at load.
 
+A build with two render threads shares this work between both cores while [reprojection](3d-reprojection.md) is off. Bloom with vignette then takes about 1.3 ms instead of 2.0 ms on a Miyoo Mini Plus at 1 GHz.
+
 Measured on the Miyoo Mini Plus pinned at 1 GHz, at 320×240:
 
 | Mode | Median CPU time (µs) | 95th percentile (µs) |
