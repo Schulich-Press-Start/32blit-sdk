@@ -2393,21 +2393,31 @@ The panorama's own weak places are straight up and down, where all its columns m
 - **Mapping.** A triangle whose corners differ by less than 5% in eye distance uses affine spans. Others use exact perspective.
 - **Large flat faces.** On a wall close to the camera the corners mirror directions far apart, and straight steps between their places leave the true path. Mirror directions on a flat face are linear in the surface point, so a triangle larger than 40 pixels and wider than about 25 degrees finds its place again every 16 pixels.
 - **Own colour and texture.** At strength 1 an untextured surface is one ordinary textured triangle. Otherwise `LayerPass` keeps a copy of the depth under the triangle, the ordinary rasterizer draws the first part, and the pass adds the second part wherever the depth changed. That works the same for cutouts, `PixelArt`, mipmaps and both mappings. The copy has room for one band per lane and is allocated with the first picture.
-- **The ordinary code does not know about reflections.** The first version made the second part a template argument of the textured triangle and asked for a reflection inside the loop over a mesh's chunks. That doubled every textured variant, added about 136 KB to the 32blit example, and GCC laid out the ordinary loops differently. Now the rasterizer and that loop are the ones without reflections, and compile to the same instructions as before. Mirroring meshes have a small copy of the loop, chosen once per instance in `drawBandInstances`. All of it lives in a section of its own, `.text_reflection`, behind the other code, and adds about 28 KB to the 32blit example.
+- **The ordinary code does not know about reflections.** The first version made the second part a template argument of the textured triangle and asked for a reflection inside the loop over a mesh's chunks. That doubled every textured variant, added about 136 KB to the 32blit example, and GCC laid out the ordinary loops differently. Now the rasterizer and that loop are the ones without reflections, and compile to the same instructions as before. Mirroring meshes have a small copy of the loop, chosen once per instance in `drawBandInstances`. The drawing code for them lives in a section of its own, `.text_reflection`, behind the other code.
 - **Skinned and scaled meshes** need nothing special: the normals of the pose are already there.
 
 `Blit3D.Reflection` compares every pixel of a turning, unevenly scaled ball and of walls with the exact mirror direction. Ten scenes of `blit_renderer_bench` without reflections gave the checksums of the build before this change.
 
-Measured on a Miyoo Mini Plus at 1 GHz with two lanes, **first version**, before the second part became a pass of its own. Frame time in ms, median of three passes:
+Measured on a Miyoo Mini Plus at 1 GHz with two lanes, `blit_reflection_bench 120 3`. Frame time in ms, median of three passes:
 
 | Shape | Colour, smooth light | Texture, smooth light | Gold, full | Gold over colour, half | Gold over texture, half |
 |---|---:|---:|---:|---:|---:|
-| Smooth ball, small | 1.57 | 1.40 | 1.48 | 1.73 | 2.01 |
-| Smooth ball, 45,000 pixels | 2.94 | 5.11 | 5.92 | 7.34 | 8.04 |
-| Coarse ball, 41,000 pixels | 1.64 | 3.45 | 4.95 | 5.46 | 5.74 |
-| Sword held close, 7,000 pixels | 1.25 | 1.37 | 1.69 | 1.84 | 2.06 |
+| Smooth ball, small | 1.47 | 1.39 | 1.50 | 1.78 | 2.06 |
+| Smooth ball, 45,000 pixels | 2.74 | 4.59 | 5.57 | 7.09 | 7.89 |
+| Coarse ball, 41,000 pixels | 1.61 | 2.97 | 4.48 | 5.07 | 5.58 |
+| Sword held close, 7,000 pixels | 1.21 | 1.34 | 1.61 | 1.85 | 2.10 |
 
-With reflections unused, the first version changed `blit_renderer_bench --cubes 64 --moving-camera` by +0.16 ms (+1.7%) of CPU time on both cores together, by -0.19 ms (-2.4%) with `--flat` and by -0.48 ms (-5.1%) with `--untextured`, with the same pictures. The slower textured path is why the code was separated. **The current version has not been measured on the device yet.**
+With reflections unused, `blit_renderer_bench --cubes 64 --frames 120 --moving-camera` changed by this much against the build without them, over eight runs each, with the same pictures:
+
+| Scene | Frame time | CPU time, both cores |
+|---|---:|---:|
+| Textured | -0.01 ms | -0.01 ms (-0.1%) |
+| `--flat` | +0.07 ms, within noise | +0.11 ms (+1.4%) |
+| `--untextured` | -0.18 ms | -0.32 ms (-3.4%) |
+
+The mesh code has the same instructions in both builds, so the last two rows are most likely its new place in the program.
+
+Two costs do not show in these times. The first picture also allocates working memory for the second part, outside the resource budget: about 76 KiB at 320x240 with four bands and two lanes, about 5 KiB at 160x120 with eight bands and one lane. The code adds about 28 KB to the 32blit example, whether or not a game uses reflections.
 
 To measure it, configure with `-DBLIT3D_WIDTH=320 -DBLIT3D_HEIGHT=240 -DBLIT3D_BANDS=4`, build `blit_reflection_bench` and run it on the handheld. It draws the same meshes with their normal material and with reflections, small and large on the screen.
 
