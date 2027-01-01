@@ -1,6 +1,8 @@
 #include "reprojection_3d.hpp"
 #include "reproject_3d.hpp"
 #include "../three_d/vec3d_math.hpp"
+#include "../three_d/detail/fog.hpp"
+#include "../three_d/detail/sky.hpp"
 #include "scene_threads.hpp"
 #include "engine/engine.hpp"
 
@@ -169,6 +171,8 @@ struct Reprojection3D::Impl {
   // `direct` holds a render frame that cannot go straight to the screen: a native one Adaptive keeps, or
   // with an output scale the warped view before it is enlarged.
   std::unique_ptr<uint16_t[]> keys, direct;
+  // The sky's colour in each row of the view, for holes past the ground.
+  std::unique_ptr<effects::SkyRow[]> sky_rows;
   ScenePacket3D packet;
   std::vector<ScenePacket3D::Overlay> overlays;
   std::vector<ReprojectionTraceRow3D> trace;
@@ -237,7 +241,8 @@ struct Reprojection3D::Impl {
 #endif
     overlays.reserve(draws);
     keys.reset(new(std::nothrow) uint16_t[size_t(view_width) * size_t(view_height)]());
-    return keys || fail_allocation();
+    sky_rows.reset(new(std::nothrow) effects::SkyRow[size_t(view_height)]);
+    return (keys && sky_rows) || fail_allocation();
   }
 
   // Called once: allocation_failed keeps every later frame from trying again.
@@ -246,6 +251,7 @@ struct Reprojection3D::Impl {
     for(auto &slot : slots) { slot.color.reset(); slot.depth.reset(); }
     direct.reset();
     keys.reset();
+    sky_rows.reset();
     blit::log(blit::LogLevel::Error, "Reprojection3D: out of memory for the frames; rendering directly");
     return false;
   }
@@ -886,6 +892,13 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
                                    self.ground.max_z, 0};
     const bool background = self.settings.fill && self.has_ground &&
                             reproject_detail::find_background(image, self.background_hint, ground.background);
+    if(background && self.packet.environment.sky.enabled) {
+      effects::View view;
+      if(view.set(screen_camera, sw, sh)) {
+        effects::prepare_sky_rows(self.packet.environment.sky, view, effects::RedBits::Low, self.sky_rows.get());
+        ground.sky = self.sky_rows.get();
+      }
+    }
     const reproject_detail::Edge edge{&screen_view, background ? &ground : nullptr};
     const bool vertical = reproject_detail::vertical_motion(image, map, ox, oy);
     if(quality_enabled) quality = reproject_detail::inspect_warp_quality(target, vertical, edge);
@@ -923,7 +936,11 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
     }
   }
   const uint64_t warped_ns = monotonic_ns();
-  for(const auto &overlay : self.overlays) reproject_detail::draw_overlay(overlay, screen_camera, screen_view, target);
+  const Fog3DValue &fog_value = self.packet.environment.fog;
+  const bool foggy = fog_value.enabled && !self.overlays.empty();
+  const effects::Fog fog = foggy ? effects::make_fog(fog_value, screen_camera.near_plane, effects::RedBits::Low) : effects::Fog{};
+  for(const auto &overlay : self.overlays)
+    reproject_detail::draw_overlay(overlay, screen_camera, screen_view, target, foggy ? &fog : nullptr);
   // Grade once after the warp and overlays; the worker's source must remain ungraded.
   if(self.scale > 1 ? !self.enlarge(target.color, sw, screen, self.packet.post_fx, error)
                     : !self.scene.present_effects(screen,self.packet.post_fx,error)) return false;

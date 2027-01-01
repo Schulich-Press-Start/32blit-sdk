@@ -1,6 +1,8 @@
 #include "reproject_3d.hpp"
 
 #include "../three_d/billboard_math.hpp"
+#include "../three_d/detail/fog.hpp"
+#include "../three_d/detail/sky.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -70,7 +72,8 @@ namespace {
   // Gives an edge-run pixel the background when it looks past the ground; true when it did.
   inline bool fill_background(const Edge *edge, Target &t, int x, int y, size_t k) {
     if(!edge || !beyond_ground(*edge, t, x, y)) return false;
-    t.color[k] = edge->ground->background;
+    const Ground &ground = *edge->ground;
+    t.color[k] = ground.sky ? ground.sky[y].pixels[x & 7] : ground.background;
     t.key[k] = 1;
     return true;
   }
@@ -607,7 +610,8 @@ bool warp_needs_refresh(WarpQuality quality, uint32_t pixel_count, uint16_t max_
   return !fraction_enabled || float(quality.missing_pixels) > float(pixel_count) * max_missing_fraction;
 }
 
-void draw_overlay(const ScenePacket3D::Overlay &overlay, const Camera3DValue &camera, const View &v, Target &t) {
+void draw_overlay(const ScenePacket3D::Overlay &overlay, const Camera3DValue &camera, const View &v, Target &t,
+                  const effects::Fog *fog) {
   const auto &value = overlay.value;
   if(!overlay.pixels || !overlay.width || !overlay.height || !value.visible || !value.opacity || value.clip_bottom >= 1)
     return;
@@ -643,6 +647,7 @@ void draw_overlay(const ScenePacket3D::Overlay &overlay, const Camera3DValue &ca
   const int source_h = value.source_height ? value.source_height : overlay.height;
   const float rows = float(source_h) * (1.0f - value.clip_bottom);
   const uint16_t key = depth_key(depth_numerator * v.near_plane / depth);
+  const uint32_t haze = fog ? effects::fog_amount_at(*fog, v.near_plane, depth) : 0;
   for(int py = y0; py < y1; ++py) {
     const float qy = float(py) + center - sy[3];
     uint16_t *key_row = t.key + size_t(py) * size_t(t.width);
@@ -658,7 +663,8 @@ void draw_overlay(const ScenePacket3D::Overlay &overlay, const Camera3DValue &ca
       if(overlay.alpha && overlay.alpha[texel] < value.alpha_cutoff) continue;
       if(key <= key_row[px]) continue;
       key_row[px] = key;
-      color_row[px] = overlay.pixels[texel];
+      const uint16_t color = overlay.pixels[texel];
+      color_row[px] = haze ? effects::fogged(color, haze, effects::bayer[py & 7][px & 7], *fog) : color;
     }
   }
 }

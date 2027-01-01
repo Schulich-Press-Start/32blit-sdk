@@ -493,6 +493,23 @@ Measured on the Miyoo Mini Plus pinned at 1 GHz, at 320×240:
 
 These isolate the post-effect pass and include the same framebuffer reset in every mode. Grading uses exposure and tint; bloom adds the quarter-resolution bright pass, two blur directions and composite. This is not a complete game frame or a sustained thermal test. The settings and matching desktop/ARM checksums are recorded in `tools/three-d-checks/miyoo-post-fx.json`.
 
+## Sky and time of day
+
+Add `Sky3D` to the camera or to one root entity. It draws a sky with sun, moon, stars and clouds instead of the background colour. A scene can have one, and it needs no `Transform3D`.
+
+- `time` is the hour of the day, from 0 to 24. `day_seconds` is how long a whole day takes; 0 stops the clock. Game code can write `time` whenever it likes.
+- `sunset_yaw` turns the whole sky. At 0 the sun sets towards -z.
+- `clouds` sets how cloudy it is, from 0 to 1, and `cloud_speed` how fast they move. No clouds is the fastest.
+- `drive_light` lets the sky set the direction and colour of the scene's directional light. Its `intensity`, `ambient` and `shadow_opacity` stay yours: the sky multiplies them by what suits the hour. Turn it off to keep a fixed light.
+
+The sky shows wherever no mesh covers the screen, so remove a painted backdrop first. Moving clouds or a running clock change the picture on every frame, so [[sdk::Renderer3D::set_band_reuse]] cannot save work then. Baked light keeps one time of day.
+
+## Distance fog
+
+Add `Fog3D` to the camera or to one root entity. Fog begins `start` metres from the camera and hides everything from `end` on. With `use_sky_color` it matches the sky at the horizon; otherwise, or without a `Sky3D`, it uses `r`, `g` and `b`, and the background takes that colour too.
+
+`skip_hidden` leaves out meshes that are completely past `end`. That is faster in a large level, but tall meshes then disappear against a sky instead of showing as a silhouette.
+
 ## Spatial sound
 
 Attach `AudioEmitter3D` to an entity with `Transform3D` and set `clip` to a project-relative PCM WAV. `play_on_start` starts it on a successful load; `loop` repeats it. To play or stop an authored emitter from game code, call [[sdk::Scene3D::play_audio]] or [[sdk::Scene3D::stop_audio]] with its entity. A clip change needs a reload; position, distance range, volume and loop settings are live.

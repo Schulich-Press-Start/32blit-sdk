@@ -71,16 +71,21 @@ inline float sun_radius(const View &view) noexcept {
   return view.focal_y * slope;
 }
 
-// `rows` has one entry per row of the view.
-inline void prepare_sky(const Sky3DValue &sky, const View &view, RedBits red, SkyRow *rows, PreparedSky &out) noexcept {
-  out.view = view;
-  out.horizon = 0;
+// The gradient alone. `rows` has one entry per row of the view. Returns the first row below the horizon.
+inline int prepare_sky_rows(const Sky3DValue &sky, const View &view, RedBits red, SkyRow *rows) noexcept {
+  int horizon = 0;
   for(int y = 0; y < view.height; ++y) {
     const Vec3D ray = view.ray(view.center_x - 0.5f, float(y));
     const float elevation = ray.y / length(ray);
     rows[y] = dithered_row(sky_color(sky, elevation, red), y);
-    if(elevation >= 0) out.horizon = y + 1;
+    if(elevation >= 0) horizon = y + 1;
   }
+  return horizon;
+}
+
+inline void prepare_sky(const Sky3DValue &sky, const View &view, RedBits red, SkyRow *rows, PreparedSky &out) noexcept {
+  out.view = view;
+  out.horizon = prepare_sky_rows(sky, view, red, rows);
 
   const float disc = sun_radius(view);
   out.halo = out.sun = out.moon_halo = out.moon = {};

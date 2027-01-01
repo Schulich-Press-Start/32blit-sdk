@@ -146,6 +146,10 @@ BLIT3D_CPU_PROFILE=0 build/three-d-release/renderer-tests/blit_renderer_bench \
 # as depth_capture and depth_copy_bytes (render width x height x 2 per render). It cannot change
 # the image - the copy reads the z-buffer after each band is drawn - so capture rows share their
 # fixture's reference checksums, which is the check that the flag did not perturb the pipeline.
+# --sky 0|1|2 draws nothing, the gradient with sun and halo, or the same with half-cloudy clouds.
+# --fog START,END (whole metres) adds distance fog; with --sky it takes the horizon's colour. Both are
+# set once before the timed loop, so a moving camera prices the per-view setup and a still one does not.
+# Pair --sky with --cubes 1 for a screen full of sky. Reported as sky and fog when either is used.
 # --shift-z -2000..2000 translates procedural instances along the view axis, and --shift-from
 # picks the first instance to translate, so a chosen number of chunks can sit beyond the far
 # plane while the rest stay in view. It prices the renderer's own view rejection: nothing is

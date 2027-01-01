@@ -2472,6 +2472,30 @@ an 8x8 ordered pattern. At 1 GHz, 320x240, one core, two sessions: vignette alon
 1,750-1,780 to 1,831-1,862 us. Pixels the vignette does not darken keep their colour, and NEON and scalar give the same
 picture.
 
+### Sky, fog, weather, water and lens flare: one pass at a time
+
+`effects_bench` from commit `ce0e0ef0` on the handheld at 1 GHz: 320x240, NEON, one thread, 300 repeats, median us. "Band"
+draws into a small cached buffer, as the renderer does; "frame" writes a whole picture, as a pass after the renderer does.
+These are kernels alone, not game frames.
+
+| Pass | Band | Frame |
+| --- | ---: | ---: |
+| Sky gradient | 132 | 99 |
+| Clouds above a courtyard | 571 | 617 |
+| Clouds, screen full of sky | 1,513 | 1,778 |
+| Sun and halo | 423 | 498 |
+| Fog | 771 | 934 |
+| Rain, full amount | 456 | 769 |
+| Snow, full amount | 108 | 131 |
+| Water, far away | 86 | 81 |
+| Water, 3 m away | 862 | 908 |
+| Lens flare | 525 | 547 |
+
+Setup once per view: sky 67, rain 188, snow 211, water 74 us. A light beam's image takes 144 us once, at load. Band passes
+are shared between two render lanes; the lens flare is not. Sky, clouds, sun, flare and setup together take about 1.74 ms of
+CPU time, above the 1.2 ms aimed for, and rain with its setup 0.64 ms against 0.5 ms. Both were accepted until a whole game
+is measured.
+
 ### Rejected: skipping warps that will be refused
 
 While walking with reprojection, a warp is often drawn and then replaced, because it misses too much of the picture. A cheap test of the best possible coverage found some of those beforehand. In a private first-person level it cut warp and fill time from 8.55 to 8.11 ms a frame while walking and from 4.42 to 4.31 ms while turning, but presentations did not rise (38.9 to 38.6 and 48.4 to 48.0 per second, three runs each), so it was not kept.

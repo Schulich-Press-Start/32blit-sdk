@@ -116,6 +116,7 @@ namespace editor {
     ImGui::TextUnformatted("Lights to bake");
     item_tooltip("A light you leave out no longer lights the baked meshes, but still lights everything else.");
     changed |= choose_items("lights", dialog.plan.lights, dialog.lights, row * 3.5f);
+    if(!dialog.plan.warning.empty()) wrapped_hint("%s", dialog.plan.warning.c_str());
 
     auto &options = dialog.options;
     const auto label = [&](const char *text, const char *help) {

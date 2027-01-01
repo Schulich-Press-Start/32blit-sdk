@@ -56,6 +56,14 @@ namespace {
     CHECK(offered(plan.lights, "sun") && !item(plan.lights, "off"));
   }
 
+  void a_running_day_is_warned_about() {
+    for(const bool runs : {false, true}) {
+      sdk::SceneDocument scene({});
+      load(scene, std::string("entity sky\n  Sky3D day_seconds=") + (runs ? "120" : "0") + "\n");
+      CHECK(editor::plan_light_bake(scene).warning.empty() != runs);
+    }
+  }
+
   void a_bake_that_is_too_large_offers_the_detail_that_fits() {
     const auto result = editor::light_bake_result(
       "blit: the baked textures need 2048 KiB, above the 1024 KiB budget; --density 0.5 --min-density 4 needs 512 KiB\r\n", 1, true);
@@ -77,6 +85,7 @@ namespace {
 
 int main() {
   only_lit_still_meshes_are_offered();
+  a_running_day_is_warned_about();
   a_moving_parent_moves_meshes_and_lights();
   a_bake_that_is_too_large_offers_the_detail_that_fits();
   success_reports_the_texture_memory();

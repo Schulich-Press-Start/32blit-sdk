@@ -43,15 +43,19 @@ inline uint32_t fog_amount_at(const Fog &fog, float near_plane, float view_depth
   return fog_amount(fog, uint16_t(std::min(depth_numerator * near_plane / std::max(view_depth, near_plane), depth_numerator)));
 }
 
+// One pixel under 1 to 256 of fog; `dither` is its entry in `bayer`.
+inline uint16_t fogged(uint32_t pixel, uint32_t amount, uint32_t dither, const Fog &fog) noexcept {
+  const uint32_t keep = 256 - amount, round = dither * 4u + 2u;
+  const uint32_t high = (pixel >> 11) * keep + fog.high * amount + round;
+  const uint32_t middle = (pixel >> 5 & 63) * keep + fog.middle * amount + round;
+  const uint32_t low = (pixel & 31) * keep + fog.low * amount + round;
+  return uint16_t((high >> 8) << 11 | (middle >> 8) << 5 | low >> 8);
+}
+
 inline void fog_pixels(uint16_t *pixels, const uint16_t *depth, int begin, int end, const uint16_t *dither, const Fog &fog) noexcept {
   for(int x = begin; x < end; ++x) {
     const uint32_t amount = depth[x] ? fog_amount(fog, depth[x]) : 0;
-    if(!amount) continue;
-    const uint32_t pixel = pixels[x], keep = 256 - amount, round = dither[x & 7] * 4u + 2u;
-    const uint32_t high = (pixel >> 11) * keep + fog.high * amount + round;
-    const uint32_t middle = (pixel >> 5 & 63) * keep + fog.middle * amount + round;
-    const uint32_t low = (pixel & 31) * keep + fog.low * amount + round;
-    pixels[x] = uint16_t((high >> 8) << 11 | (middle >> 8) << 5 | low >> 8);
+    if(amount) pixels[x] = fogged(pixels[x], amount, dither[x & 7], fog);
   }
 }
 

@@ -24,6 +24,8 @@ namespace editor {
     std::vector<LightBakeItem> meshes;
     /// Every enabled light, in scene order. One with a reason moves and has to stay a live light.
     std::vector<LightBakeItem> lights;
+    /// What will look wrong after a bake, in words for the user; empty when nothing will.
+    std::string warning;
   };
 
   /// @brief Lists the meshes and lights of a scene and says which can be baked.
