@@ -39,7 +39,7 @@ struct Pulse {
 };
 
 struct Run {
-  Entity player, camera, intake, vault, warden, relay, shaft, cross_shaft, shot, impact, clear;
+  Entity player, camera, intake, vault, warden, relay, beam, shot, impact, clear;
   std::array<Entity, 6> scorch{};
   std::array<Pulse, 3> pulses{};
   Pulse hostile{};
@@ -91,8 +91,7 @@ void setup_scene() {
   run.vault = game.world.find("vault");
   run.warden = game.world.find("warden");
   run.relay = game.world.find("relay");
-  run.shaft = game.world.find("relay_shaft");
-  run.cross_shaft = game.world.find("relay_shaft_cross");
+  run.beam = game.world.find("relay_beam");
   run.shot = game.world.find("shot");
   run.impact = game.world.find("impact");
   run.clear = game.world.find("clear");
@@ -205,8 +204,7 @@ void impact(const sdk::SceneQueryHit3D &hit, Vec3D shot, bool hostile) {
         auto &shell = component<sdk::MeshRenderer3D>(run.relay);
         shell.r = 65; shell.g = 75; shell.b = 93;
         component<sdk::Light3D>(run.relay).enabled = false;
-        component<sdk::Decal3D>(run.shaft).visible = false;
-        component<sdk::Decal3D>(run.cross_shaft).visible = false;
+        component<sdk::LightBeam3D>(run.beam).visible = false;
         scene().stop_audio(run.relay);
         scene().play_audio(run.clear);
       } else {

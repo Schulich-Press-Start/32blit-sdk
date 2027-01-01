@@ -34,6 +34,22 @@ constexpr int last_strike = int(sizeof(combo) / sizeof(*combo)) - 1;
 constexpr int pounce_hit = 59, pounce_end = 108;
 constexpr std::array<Vec3D, 3> patrol{{{1.85f, 0, -1.60f}, {4.50f, 0, -2.40f}, {3.98f, 0, .38f}}};
 
+// The times of day MENU steps through. The sky sets the light's colour and direction from the time.
+struct Look {
+  const char *name;
+  float time, clouds, lens_flare;
+  float ambient, sunlight, exposure, bloom_threshold;
+  float falling;
+  WeatherKind3D kind;
+};
+constexpr Look looks[] = {
+  {"SUNSET", 17.5f, .35f, .6f, 1.15f, .95f, 1.12f, .93f, 0, WeatherKind3D::Rain},
+  {"NIGHT", 22, .25f, 0, .76f, .74f, 1.03f, .97f, 0, WeatherKind3D::Rain},
+  {"SNOWY DAWN", 7, .55f, 0, .76f, .74f, 1.03f, .95f, .6f, WeatherKind3D::Snow},
+  {"RAINY NOON", 12, .85f, 0, .76f, .74f, 1.03f, .90f, .7f, WeatherKind3D::Rain},
+};
+constexpr unsigned look_count = sizeof(looks) / sizeof(*looks);
+
 enum class SentinelPhase { Patrol, Approach, Pounce, Stagger, Down };
 struct Actor {
   Entity entity;
@@ -60,6 +76,7 @@ Transform3D *camera_pose = nullptr, *spark_pose = nullptr;
 CameraRig3D *orbit = nullptr;
 Decal3D *spark = nullptr;
 Encounter encounter;
+unsigned look = 0;
 bool ready = false, bound = false, reset_failed = false;
 bool clock_started = false, attack_edge = false;
 uint32_t previous = 0, carry = 0;
@@ -93,6 +110,26 @@ Actor find_actor(const char *name) {
   return {id, game.world.get<Transform3D>(id), game.world.get<Animator3D>(id)};
 }
 
+void show_look() {
+  const auto &chosen = looks[look];
+  const auto camera = game.world.find("camera");
+  auto *sky = game.world.get<Sky3D>(game.world.find("sky"));
+  auto *weather = game.world.get<Weather3D>(game.world.find("weather"));
+  auto *light = game.world.get<Light3D>(game.world.find("golden_hour"));
+  auto *effects = game.world.get<PostFx3D>(camera);
+  if (!sky || !weather || !light || !effects) return;
+  sky->time = chosen.time;
+  sky->clouds = chosen.clouds;
+  sky->lens_flare = chosen.lens_flare;
+  light->ambient = chosen.ambient;
+  light->intensity = chosen.sunlight;
+  effects->exposure = chosen.exposure;
+  effects->bloom_threshold = chosen.bloom_threshold;
+  weather->enabled = chosen.falling > 0;
+  weather->kind = chosen.kind;
+  weather->amount = chosen.falling;
+}
+
 // Runs after every load. Loading also hands fallen characters back to their clips.
 void bind_scene() {
   keeper = find_actor("keeper");
@@ -108,6 +145,7 @@ void bind_scene() {
   encounter = {};
   reset_failed = clock_started = attack_edge = false;
   carry = 0;
+  show_look();
 }
 
 bool clear_between(const Transform3D &from, Vec3D delta, float distance) {
@@ -367,6 +405,10 @@ void update(uint32_t time) {
     return;
   }
   if (!ready || !bound) return;
+  if (button_just_pressed(Button::MENU)) {
+    look = (look + 1) % look_count;
+    show_look();
+  }
   if (!clock_started) {
     previous = time;
     clock_started = true;
@@ -408,6 +450,8 @@ void render(uint32_t time) {
   screen.pen = Pen(249,218,165);
   screen.text("AMBERWELL COURTYARD", minimal_font, Point(8,5));
   screen.text("SENTINEL", minimal_font, Point(width-76,5));
+  screen.text("MENU", minimal_font, Point(122,5));
+  screen.text(looks[look].name, minimal_font, Point(150,5));
   meter(8,16,encounter.keeper_hp,keeper_max,Pen(110,204,182));
   meter(width-76,16,encounter.sentinel_hp,sentinel_max,Pen(233,135,90));
   screen.pen = Pen(249,218,165);

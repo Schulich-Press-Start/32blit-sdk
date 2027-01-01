@@ -1,14 +1,14 @@
 scene 1 AmberwellCourtyard
 
-entity dusk_sky
+entity sky
   Transform3D
-  MeshRenderer3D mesh=assets/mesh/sunset.mesh.json material=assets/material/vertex.material.json lighting=2 textured=false double_sided=false
-entity setting_sun
-  Transform3D x=-11 y=5.1 z=-22
-  MeshRenderer3D mesh=assets/mesh/sun_disc.mesh.json material=assets/material/vertex.material.json lighting=0 textured=false double_sided=false
+  Sky3D time=17.5 sunset_yaw=26 clouds=0.35 lens_flare=0.6
+entity weather
+  Transform3D
+  Weather3D enabled=false wind_x=0.6
 entity golden_hour
   Transform3D rotation_x=-0.26 rotation_y=0.31 rotation_z=0.092 rotation_w=0.91
-  Light3D intensity=0.74 ambient=0.76 r=255 g=220 b=172 cast_shadows=true shadow_plane_y=0.017 shadow_opacity=0.37
+  Light3D intensity=0.95 ambient=1.15 r=255 g=220 b=172 cast_shadows=true shadow_plane_y=0 shadow_opacity=0.37
 
 entity cobblestone
   Transform3D
@@ -54,9 +54,8 @@ entity amberwell_fountain
   Collider3D shape=3 radius=1.78 half_height=0.33 offset_y=0.33
   AudioEmitter3D clip=assets/audio/fountain.wav min_distance=1.8 max_distance=12 volume=0.70 loop=true play_on_start=true
 entity water_surface
-  Transform3D x=-2.65 z=-2.40
-  MeshRenderer3D mesh=assets/mesh/water.mesh.json material=assets/material/ripples.material.json lighting=2 double_sided=true vertex_colors=true
-  UvScroll3D scroll_u=0.10 scroll_v=-0.14
+  Transform3D x=-2.65 y=0.56 z=-2.40
+  Water3D round=true size_x=3.1 size_z=3.1 reflection=0.6 ripples=0.45
 entity fountain_jets
   Transform3D x=-2.65 z=-2.40
   MeshRenderer3D mesh=assets/mesh/stream.mesh.json material=assets/material/ripples.material.json lighting=0 double_sided=true
@@ -76,10 +75,10 @@ entity sentinel
   Animator3D skeleton=assets/rig/sentinel.skel.json animations=assets/rig/sentinel.anim3d.json clip=idle speed=0.92 loop=true
   Ragdoll3D collision_mask=1 impulse_radius=1.6
 entity camera
-  Transform3D x=1.753 y=2.551 z=6.031 rotation_x=-0.19034 rotation_y=0.06847 rotation_z=0.01331 rotation_w=0.97924
+  Transform3D x=1.781 y=1.901 z=6.228 rotation_x=-0.10427 rotation_y=0.06937 rotation_z=0.00729 rotation_w=0.99210
   Camera3D fov=56 near_plane=0.10 far_plane=45
-  CameraRig3D mode=1 target=@keeper yaw=8 pitch=-22 min_pitch=-42 max_pitch=-10 eye_height=1.09 orbit_distance=3.9 smoothing=9 collide_walls=true
-  PostFx3D bloom_enabled=true bloom_threshold=0.87 bloom_intensity=0.52 exposure=1.03 vignette=0.16 tint_r=255 tint_g=237 tint_b=216
+  CameraRig3D mode=1 target=@keeper yaw=8 pitch=-12 min_pitch=-42 max_pitch=-10 eye_height=1.09 orbit_distance=3.9 smoothing=9 collide_walls=true
+  PostFx3D bloom_enabled=true bloom_threshold=0.93 bloom_intensity=0.35 exposure=1.12 vignette=0.16 tint_r=255 tint_g=237 tint_b=216
 entity impact
   Transform3D
   Decal3D texture=assets/texture/spark.png width=0.65 height=0.65 visible=false

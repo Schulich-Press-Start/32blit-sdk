@@ -258,10 +258,9 @@ def actors():
     gem.write('relay')
     entity('relay', transform(y=1.62, z=-8.13), mesh('relay', 0), box_collider((1.25, 1.51, 1.17), 3),
            member('vault'), point_light((200, 156, 255), 6.4, .8), emitter('hum_vault', .50, loop=True, auto=True))
-    entity('relay_shaft', transform(y=1.62, z=-8.13),
-           decal('shaft', 1.25, 2.94, opacity=145, depth_bias=0), member('vault'))
-    entity('relay_shaft_cross', transform(y=1.62, z=-8.13, rotation_y=.7071068, rotation_w=.7071068),
-           decal('shaft', 1.25, 2.94, opacity=145, depth_bias=0), member('vault'))
+    entity('relay_beam', transform(y=3.10, z=-8.13), member('vault'),
+           fields('LightBeam3D', length=3.0, start_width=.6, end_width=2.3, r=222, g=206, b=255, strength=1))
+    entity('haze', transform(), fields('Fog3D', start=6, end=30, r=104, g=92, b=168, use_sky_color=False))
     entity('vent', transform(x=-3.6, y=1.1, z=3.1), member('intake'), emitter('hum_intake', .38, loop=True, auto=True))
     entity('shot', transform(), emitter('shot', .65, spatial=False))
     entity('impact', transform(), emitter('impact', .62))
@@ -354,13 +353,6 @@ def scorch(x, y):
     return (28 + int(118 * rim), 20 + int(35 * rim), 30 + int(9 * rim), round(255 * alpha))
 
 
-def shaft(x, y):
-    t = y / 31
-    u = abs(x - 15.5) / (5 + t * 9)
-    alpha = exp(-4.3 * u * u) * sin(t * pi) ** .8 * (.78 + .22 * cos(x * 1.4))
-    return (187, 169, 255, round(102 * alpha))
-
-
 def write_wav(name, duration, signal):
     output = io.BytesIO()
     rate = 22050
@@ -401,7 +393,6 @@ def generate():
                   exposure=1.10, vignette=.23, tint_r=232, tint_g=247, tint_b=255))
     actors()
     png('assets/scorch.png', 32, scorch)
-    png('assets/shaft.png', 32, shaft)
     font('assets/hud.font')
     original_audio()
     text('scenes/main.scene', '\n'.join(SCENE) + '\n')
