@@ -50,9 +50,12 @@ namespace editor {
 
 #ifndef __EMSCRIPTEN__
   bool Editor::tick() {
-    const auto files = project_files_changed.load();
-    bool changed = files != files_seen_;
-    files_seen_ = files;
+    bool changed = false;
+    if(const auto files = project_files_changed.load(); files != files_seen_) {
+      files_seen_ = files;
+      // One frame shows it; a file that is written all the time must not add the settling frames each time.
+      request_frame();
+    }
     if(auto reply = client_.take_reply()) {
       // A failed attempt shows only as the end of "Connecting...", which the check below covers.
       changed |= reply->operation != Operation::Connect || reply->transport_error.empty();

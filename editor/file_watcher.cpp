@@ -35,6 +35,8 @@ namespace editor {
 
   struct FileWatcher::State {
     HANDLE folder = INVALID_HANDLE_VALUE, stop = nullptr, ready = nullptr;
+    OVERLAPPED overlapped{};
+    alignas(DWORD) BYTE buffer[16 * 1024];
     std::thread thread;
 
     ~State() {
@@ -47,15 +49,19 @@ namespace editor {
       if(ready) CloseHandle(ready);
     }
 
-    void run(void (*wake)()) {
-      // A burst (a save, a checkout) is collected by Windows between reads and reported once per interval.
-      constexpr DWORD burst_ms = 50;
+    // Asks for the next changes. Windows records changes from the first call on, also between calls.
+    bool read() {
       constexpr DWORD changes = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
-      alignas(DWORD) BYTE buffer[16 * 1024];
+      overlapped = {};
+      overlapped.hEvent = ready;
+      return ReadDirectoryChangesW(folder, buffer, sizeof(buffer), TRUE, changes, nullptr, &overlapped, nullptr) != 0;
+    }
+
+    void run(void (*wake)()) {
+      // A burst (a save, a checkout) is collected by Windows between reads and reported once per interval, so a file
+      // that a running game keeps writing wakes the editor at most 20 times a second.
+      constexpr DWORD burst_ms = 50;
       do {
-        OVERLAPPED overlapped{};
-        overlapped.hEvent = ready;
-        if(!ReadDirectoryChangesW(folder, buffer, sizeof(buffer), TRUE, changes, nullptr, &overlapped, nullptr)) return;
         const HANDLE events[] = {stop, ready};
         DWORD size = 0;
         if(WaitForMultipleObjects(2, events, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) {
@@ -69,7 +75,7 @@ namespace editor {
           ++project_files_changed;
           wake();
         }
-      } while(WaitForSingleObject(stop, burst_ms) == WAIT_TIMEOUT);
+      } while(WaitForSingleObject(stop, burst_ms) == WAIT_TIMEOUT && read());
     }
   };
 
@@ -79,7 +85,8 @@ namespace editor {
                            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
     s.stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     s.ready = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if(s.folder != INVALID_HANDLE_VALUE && s.stop && s.ready) s.thread = std::thread([&s, wake] { s.run(wake); });
+    // The first read starts here rather than on the thread, so no change after construction is missed.
+    if(s.folder != INVALID_HANDLE_VALUE && s.stop && s.ready && s.read()) s.thread = std::thread([&s, wake] { s.run(wake); });
   }
 #else
   struct FileWatcher::State {};

@@ -66,6 +66,9 @@ namespace editor {
     /// Time after input that is drawn every `hover_step_ms`, for tooltips, whose delays are 150 and 400 ms.
     static constexpr double hover_ms = 600;
     static constexpr double hover_step_ms = 50;
+    /// Fewest frames drawn after input, however slow they are: a tooltip needs one to notice the delay has passed and
+    /// one more to be measured.
+    static constexpr int hover_frames = 6;
     /// Shortest time between requested frames while another window has the focus.
     static constexpr double unfocused_ms = 100;
     /// Longest sleep while a child process runs; its pipe holds little, and a full pipe stalls the child.
@@ -93,7 +96,11 @@ namespace editor {
     /// @param changed The frame showed an event or a background result.
     void end_frame(double now, bool input, bool changed) {
       drawn_ = now;
-      if(input) input_ = now;
+      ++frames_;
+      if(input) {
+        input_ = now;
+        frames_ = 0;
+      }
       settling_ = input || changed ? settle_frames : std::max(0, settling_ - 1);
     }
 
@@ -102,10 +109,12 @@ namespace editor {
       if(!state.visible) return std::numeric_limits<double>::infinity();
       if(settling_ > 0 || state.interacting || now < input_ + animate_ms) return now;
       const double requested = state.focused ? requested_frame_ms : std::max(requested_frame_ms, drawn_ + unfocused_ms);
-      return now < input_ + hover_ms ? std::min(requested, drawn_ + hover_step_ms) : requested;
+      return now < input_ + hover_ms || frames_ < hover_frames ? std::min(requested, drawn_ + hover_step_ms) : requested;
     }
 
     int settling_ = settle_frames;
+    // Frames since the last input.
+    int frames_ = 0;
     double drawn_ = 0, input_ = frame_clock_ms();
   };
 }

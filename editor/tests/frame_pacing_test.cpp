@@ -104,12 +104,27 @@ namespace {
     become_idle(pacer);
     const double now = editor::frame_clock_ms();
     pacer.end_frame(now, true, true);
-    for(int i = 0; i < FramePacer::settle_frames; ++i) pacer.end_frame(now, false, false);
+    for(int i = 0; i < FramePacer::hover_frames; ++i) pacer.end_frame(now, false, false);
     CHECK(pacer.frame_due(now + FramePacer::animate_ms - 1, {}));
     pacer.end_frame(now + 500, false, false);
     CHECK(!pacer.frame_due(now + 501, {}));
     CHECK(pacer.frame_due(now + 500 + FramePacer::hover_step_ms, {}));
     CHECK(!pacer.frame_due(now + FramePacer::hover_ms, {}));
+  }
+
+  void slow_frames_do_not_cut_the_tooltip_short() {
+    FramePacer pacer;
+    become_idle(pacer);
+    double now = editor::frame_clock_ms();
+    pacer.end_frame(now, true, true);
+    int frames = 0;
+    for(const double end = now + 10000; now < end; now += 50) {
+      if(!pacer.frame_due(now, {})) continue;
+      now += 300;
+      pacer.end_frame(now, false, false);
+      ++frames;
+    }
+    CHECK(frames == FramePacer::hover_frames);
   }
 
   void looping_frames_report_the_time_to_the_next_one() {
@@ -156,6 +171,7 @@ int main() {
   hidden_window_sleeps_but_still_reads_a_running_process();
   unfocused_window_slows_animation_but_not_changes();
   frames_follow_input_until_tooltips_have_shown();
+  slow_frames_do_not_cut_the_tooltip_short();
   looping_frames_report_the_time_to_the_next_one();
   bridge_reply_wakes_the_editor();
 #ifdef _WIN32
