@@ -2525,14 +2525,27 @@ core may already be drawing the next frame. One-thread builds draw them as befor
 - **The lens flare** is cut into strips of eight rows, and the threads take every other one. Most of its light is in the
   halo around the sun, so two halves would not be equal work.
 
-`post_fx_3d_bench` on a Miyoo Mini Plus at 1 GHz, 320x240, median elapsed time:
+`post_fx_3d_bench` on a Miyoo Mini Plus at 1 GHz, 320x240, medians in ms. "Both threads" is the mean of six runs, with the
+fastest and slowest run:
 
-| Effects | One thread | Both threads |
-| --- | ---: | ---: |
-| Grading | 0.85-0.87 ms | 0.57-0.59 ms |
-| Bloom and vignette | 1.96-1.97 ms | 1.23-1.34 ms |
+| Effects | One thread | Both threads | CPU of both cores, one thread | CPU of both cores, both threads |
+| --- | ---: | ---: | ---: | ---: |
+| Bloom and vignette | 2.00 | 1.25 (1.22-1.37) | 1.98 | 2.06 |
+| Bloom and grading | 1.67 | 1.11 (1.06-1.23) | 1.65 | 1.73 |
+| Grading | 0.86 | 0.80 (0.59-0.92) | 0.85 | 0.90 |
+| Lens flare | 0.65 | 0.55 (0.46-0.72) | 0.65 | 0.73 |
 
-CPU time of both cores together rises by about 0.1 ms. Amberwell Courtyard, mode `Off`, page flips and frame caps off, eight
+**The short passes have two speeds.** Grading took about 0.6 ms in two runs and 0.9 ms in four. The flare took about 0.47 ms
+in four runs and 0.71 ms in two. In the slow runs the elapsed time equals the CPU time, so the two shares ran one after the
+other. The code allows that: the worker sleeps between tasks, and nothing makes the first thread wait for it to wake, so a
+short share can be finished before the worker starts. The likely reason, not proven, is that the worker woke on the same
+core. A slow run costs at most about 0.07 ms more than one thread, and the mean is still better, so both stay shared.
+
+Three remedies were considered and not tried. Keeping grading on one thread would give up its better mean. Letting the first
+thread take over a share that has not started would not make a slow run faster than one thread. Drawing the flare in the same
+task as the bloom would save one wake-up, but its strips cross the middle, so the threads would have to wait for each other.
+
+Amberwell Courtyard, mode `Off`, page flips and frame caps off, eight
 runs each:
 
 | | One thread | Both threads |
@@ -2540,7 +2553,7 @@ runs each:
 | Turning | 64.3 fps, 15.56 ms | 68.2 fps, 14.66 ms |
 | Scripted fight | 61.0 fps, 16.40 ms | 64.1 fps, 15.59 ms |
 
-These runs are from before the lens flare was shared. The shared flare has not been timed on the handheld.
+The game runs are from before the lens flare was shared.
 
 `Scene3D.PostFx` compares both threads with one.
 
