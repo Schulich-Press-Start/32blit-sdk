@@ -352,6 +352,16 @@ struct Stage {
 // Strength 0 is the normal material to the last bit, and no strength may move an edge, a hole or depth.
 void keeps_the_normal_material() {
   each_variant([](const Variant &variant) {
+    // Untextured metal comes from the textured rasterizer, whose edges differ a little from the smooth
+    // untextured one's.
+    Frame textured;
+    if(!variant.texture) {
+      Variant other = variant;
+      other.texture = 1;
+      Stage stage(other);
+      stage.apply(other, {});
+      textured = stage.world.draw();
+    }
     Stage stage(variant);
     auto &world = stage.world;
     stage.apply(variant, {});
@@ -371,12 +381,7 @@ void keeps_the_normal_material() {
         const bool rounds = variant.texture == 2 && variant.mapping == sdk::TextureMapping3D::Affine && variant.lighting == sdk::LightingMode3D::Gouraud;
         CHECK(moved <= (rounds ? 5u : 0u));
       }
-      else {
-        // Untextured triangles use another rasterizer, which may round an edge or a depth differently.
-        size_t moved = 0;
-        for(size_t i = 0; i < shiny.depth.size(); ++i) moved += std::abs(int(shiny.depth[i]) - int(plain.depth[i])) > 2;
-        CHECK(moved * 150 < shiny.depth.size());
-      }
+      else CHECK(shiny.depth == textured.depth);
     }
     stage.apply(variant, {});
     CHECK(world.draw() == plain);
