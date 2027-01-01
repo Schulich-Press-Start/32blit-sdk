@@ -103,16 +103,24 @@ namespace sdk {
     return true;
   }
 
+  namespace {
+    // Leaves the normalized rotation in x, y, z and w when the transform is valid.
+    const char *normalize_transform3d(const Transform3D &value, float &x, float &y, float &z, float &w) noexcept {
+      if(!bounded(value.x) || !bounded(value.y) || !bounded(value.z))
+        return "Transform3D position must be finite and within +/-1000000 metres.";
+      if(!bounded(value.scale_x) || !bounded(value.scale_y) || !bounded(value.scale_z) ||
+         value.scale_x <= 0 || value.scale_y <= 0 || value.scale_z <= 0)
+        return "Transform3D scale must be finite, positive and at most 1000000.";
+      x = value.rotation_x; y = value.rotation_y; z = value.rotation_z; w = value.rotation_w;
+      if(!normalize_quaternion3d(x, y, z, w))
+        return "Transform3D rotation must be a finite, nonzero XYZW quaternion.";
+      return nullptr;
+    }
+  }
+
   const char *validate_transform3d(const Transform3D &value) noexcept {
-    if(!bounded(value.x) || !bounded(value.y) || !bounded(value.z))
-      return "Transform3D position must be finite and within +/-1000000 metres.";
-    if(!bounded(value.scale_x) || !bounded(value.scale_y) || !bounded(value.scale_z) ||
-       value.scale_x <= 0 || value.scale_y <= 0 || value.scale_z <= 0)
-      return "Transform3D scale must be finite, positive and at most 1000000.";
-    float x = value.rotation_x, y = value.rotation_y, z = value.rotation_z, w = value.rotation_w;
-    if(!normalize_quaternion3d(x, y, z, w))
-      return "Transform3D rotation must be a finite, nonzero XYZW quaternion.";
-    return nullptr;
+    float x, y, z, w;
+    return normalize_transform3d(value, x, y, z, w);
   }
 
   const char *validate_mesh_renderer3d(const MeshRenderer3D &value) noexcept {
@@ -423,15 +431,11 @@ namespace sdk {
   }
 
   const char *to_transform3d_value(const Transform3D &source, Transform3DValue &output) noexcept {
-    if(const char *error = validate_transform3d(source)) return error;
     Transform3DValue converted;
+    if(const char *error = normalize_transform3d(source, converted.rotation_x, converted.rotation_y,
+                                                 converted.rotation_z, converted.rotation_w)) return error;
     converted.position = {source.x, source.y, source.z};
     converted.scale = {source.scale_x, source.scale_y, source.scale_z};
-    converted.rotation_x = source.rotation_x;
-    converted.rotation_y = source.rotation_y;
-    converted.rotation_z = source.rotation_z;
-    converted.rotation_w = source.rotation_w;
-    normalize_quaternion3d(converted.rotation_x, converted.rotation_y, converted.rotation_z, converted.rotation_w);
     output = converted;
     return nullptr;
   }
