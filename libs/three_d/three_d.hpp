@@ -261,6 +261,9 @@ struct Stats3D {
   uint32_t submitted_triangles=0;
   /// @brief Live billboards.
   uint16_t billboards=0;
+  /// @brief Horizontal bands the last completed render copied from the previous frame instead of drawing;
+  /// always 0 unless Renderer3D::set_band_reuse() is on. The frame has BLIT3D_BANDS bands.
+  uint16_t reused_bands=0;
 };
 
 BLIT3D_VARIANT_BEGIN
@@ -486,6 +489,19 @@ public:
   /// ground shadows leave it unchanged. All zero before the first render; unspecified after a failed one.
   /// @return Null while capture is disabled.
   const uint16_t* depth_capture() const noexcept;
+  /// @brief Opt-in reuse of unchanged horizontal bands, for fixed cameras, menus, dialogue and paused
+  /// scenes. The image and the captured depth are identical with it on or off. Enabling allocates
+  /// render_width()*render_height() uint16_t values outside Config3D::resource_budget_bytes; render()
+  /// itself never allocates. Disabling frees them. Call it while preparing a scene, not every frame.
+  ///
+  /// A band is drawn as usual after a change, kept on its second identical frame and copied from then
+  /// on. A camera, light, ambient or shadow-setting change redraws every band and needs one more frame
+  /// before reuse starts again. update_texture() and update_dynamic_mesh() count as changes even when
+  /// the new data is equal, so skip those calls for content that did not change.
+  /// @param enabled true to reuse bands.
+  /// @param error OutOfMemory when the pixels cannot be allocated.
+  /// @return false on failure, leaving reuse off.
+  bool set_band_reuse(bool enabled, Error3D& error);
   /// @brief Current counters.
   /// @return A copy of the stats.
   Stats3D stats() const noexcept;

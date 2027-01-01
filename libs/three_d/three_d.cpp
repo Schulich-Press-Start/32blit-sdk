@@ -105,6 +105,22 @@ pip3D::Color color(sdk::Color3D c) { return pip3D::Color::rgb(c.r,c.g,c.b); }
 bool fail(sdk::Error3D& error,sdk::Error3D code) { error=code;return false; }
 bool same(sdk::Vec3D a,sdk::Vec3D b) { return a.x==b.x&&a.y==b.y&&a.z==b.z; }
 bool same(sdk::Color3D a,sdk::Color3D b) { return a.r==b.r&&a.g==b.g&&a.b==b.b; }
+bool same(const sdk::MeshRenderOptions3D& a,const sdk::MeshRenderOptions3D& b) {
+ return a.lighting==b.lighting&&a.texture_mapping==b.texture_mapping&&a.double_sided==b.double_sided&&a.filter==b.filter&&a.vertex_colors==b.vertex_colors;
+}
+bool same(const sdk::Billboard3DValue& a,const sdk::Billboard3DValue& b) {
+ return a.mode==b.mode&&a.width==b.width&&a.height==b.height&&a.pivot_x==b.pivot_x&&a.pivot_y==b.pivot_y&&
+  a.source_x==b.source_x&&a.source_y==b.source_y&&a.source_width==b.source_width&&a.source_height==b.source_height&&
+  same(a.color,b.color)&&a.opacity==b.opacity&&a.alpha_cutoff==b.alpha_cutoff&&a.blend==b.blend&&a.lit==b.lit&&
+  a.visible==b.visible&&a.flip_x==b.flip_x&&a.filter==b.filter&&a.clip_bottom==b.clip_bottom;
+}
+// Order-sensitive 64-bit mixing step: submission order decides equal-depth pixels and alpha blending.
+// Start from signature_seed, never from a revision: two small revisions would only be XORed together.
+constexpr uint64_t signature_seed=1;
+uint64_t mix(uint64_t signature,uint64_t value) {
+ signature=(signature^value)*UINT64_C(0x9e3779b97f4a7c15);
+ return signature^(signature>>32);
+}
 bool same(const sdk::Transform3DValue& a,const sdk::Transform3DValue& b) {
  return same(a.position,b.position)&&same(a.scale,b.scale)&&a.rotation_x==b.rotation_x&&a.rotation_y==b.rotation_y&&a.rotation_z==b.rotation_z&&a.rotation_w==b.rotation_w;
 }
@@ -139,6 +155,7 @@ public:
  }
  std::array<float,4> uv_origin{};
  float uv_u=0,uv_v=0;
+ uint64_t revision=0;
  bool rewrite_dynamic(const sdk::Vec3D* positions,const sdk::Vec3D* normals) noexcept {
   if(!dynamic_vertex_count||!positions||!normals) return false;
   // The vertex pass already knows the axis-aligned box the new pose occupies, so the bounding
@@ -219,11 +236,13 @@ struct TextureResource {
  std::unique_ptr<uint8_t[]> alpha;
  pip3D::Texture texture;
  uint16_t width=0,height=0;
+ uint64_t revision=0;
 };
 struct BillboardResource {
  sdk::Texture3D texture;
  sdk::Affine3D affine{};
  sdk::Billboard3DValue value{};
+ uint64_t revision=0;
 };
 struct BillboardVertex { double x=0,y=0,w=0,u=0,v=0; };
 struct PreparedBillboard {
@@ -353,7 +372,10 @@ struct InstanceResource {
  }
  sdk::Transform3DValue transform{};bool transform_set=false;
  sdk::Affine3D affine{};bool affine_set=false;
+ // The defaults are what create_instance() applies to the native instances.
+ sdk::MeshRenderOptions3D options{};
  bool cast_shadows=false;
+ uint64_t revision=0;
  std::unique_ptr<pip3D::Vector3[]> shadow_world,shadow_projected;
  std::unique_ptr<pip3D::ShadowRenderer::GroundShadowVertex[]> shadow_screen;
  std::unique_ptr<pip3D::ShadowRenderer::GroundShadowTriangle[]> shadow_triangles;
@@ -407,7 +429,20 @@ struct Renderer3D::Impl {
  // Visible instances nearest first, shared by both lanes; `item` indexes their band arrays.
  struct DrawOrder { float near_z;uint16_t item; };
  std::unique_ptr<DrawOrder[]> draw_order;
+ // Owners of the instances in `bands`, by the same index.
+ std::unique_ptr<InstanceResource*[]> visible;
  std::unique_ptr<uint16_t[]> depth_capture;
+ // Every change that can alter a pixel takes the next number, so a number names one resource in one
+ // state: a slot reused by another resource, or a value changed and restored, never looks unchanged.
+ uint64_t last_revision=0;
+ // Camera, lights, ambient and shadow settings: these reach every band.
+ uint64_t view_revision=next_revision();
+ struct BandHistory { uint64_t signature=0;bool saved=false; } band_history[pip3D::SCREEN_BAND_COUNT];
+ // View that band_history describes; zero forgets it.
+ uint64_t history_view=0;
+ // Finished SDK pixels of the bands marked saved. Null while reuse is off.
+ std::unique_ptr<uint16_t[]> band_pixels;
+ uint16_t last_reused_bands=0;
  size_t resource_bytes=0;
  Camera3DValue camera{};bool camera_set=false;
  Vec3D directional{};Color3D directional_color{};float directional_intensity=0;bool directional_set=false;
@@ -420,6 +455,8 @@ struct Renderer3D::Impl {
  struct Frame {
   blit::Surface* destination=nullptr;
   size_t visible_count=0,caster_count=0,billboard_count=0,alpha_count=0;
+  // One bit per band. Written before the worker starts, so both lanes only read them.
+  uint32_t reused_bands=0,saved_bands=0;
  } frame;
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
  struct Profile {
@@ -498,6 +535,72 @@ struct Renderer3D::Impl {
   if(raster_active) for(unsigned lane=0;lane<BLIT3D_RENDER_THREADS;++lane) raster_counts[lane].report(lane);
 #endif
  }
+ uint64_t next_revision() noexcept { return ++last_revision; }
+ uint64_t texture_revision(Texture3D texture) const { return texture?textures[texture.value.slot].object->revision:0; }
+ uint64_t signature(const InstanceResource& resource) const {
+  return mix(mix(mix(signature_seed,resource.revision),meshes[resource.mesh.value.slot].object->revision),
+   texture_revision(resource.texture));
+ }
+ // Decides, per band, whether this frame copies, draws, or draws and keeps the pixels. Uses the same
+ // overlap tests as draw_band(), in the same order, so a signature covers exactly what it would draw.
+ // Shadow flags and the texture in use therefore need no revision of their own: they are signed here.
+ void plan_bands() {
+  last_reused_bands=0;
+  if(!band_pixels) return;
+  // A moved camera or changed light invalidates every band, so skip signing them: this is the whole
+  // cost of the feature while the view keeps changing.
+  if(history_view!=view_revision) {
+   history_view=view_revision;
+   for(auto& history:band_history) history={};
+   return;
+  }
+  uint64_t signatures[pip3D::SCREEN_BAND_COUNT];
+  std::fill_n(signatures,pip3D::SCREEN_BAND_COUNT,signature_seed);
+  const auto sign=[&](int first,int last,uint64_t value) {
+   last=std::min(last,pip3D::SCREEN_BAND_COUNT-1);
+   for(int band=first;band<=last;++band) signatures[band]=mix(signatures[band],value);
+  };
+  for(size_t i=0;i<frame.visible_count;++i) {
+   const auto index=draw_order[i].item;const auto& item=bands[index];
+   sign(item.minY/pip3D::SCREEN_BAND_HEIGHT,item.maxY/pip3D::SCREEN_BAND_HEIGHT,signature(*visible[index]));
+  }
+  for(size_t i=0;i<frame.caster_count;++i) {
+   // Zero is no revision, so the extra step separates a shadow from its caster's mesh.
+   const uint64_t value=mix(signature(*casters[i]),0);
+   for(int band=0;band<pip3D::SCREEN_BAND_COUNT;++band)
+    if(casters[i]->shadow_bands&(uint32_t(1)<<band)) signatures[band]=mix(signatures[band],value);
+  }
+  const auto sign_billboard=[&](const PreparedBillboard& prepared) {
+   double top=prepared.vertices[0].y,bottom=top;
+   for(unsigned i=1;i<prepared.count;++i) {
+    top=std::min(top,prepared.vertices[i].y);bottom=std::max(bottom,prepared.vertices[i].y);
+   }
+   sign(int(top)/pip3D::SCREEN_BAND_HEIGHT,int(bottom)/pip3D::SCREEN_BAND_HEIGHT,
+    mix(mix(signature_seed,prepared.resource->revision),prepared.texture->revision));
+  };
+  for(size_t i=0;i<frame.billboard_count;++i)
+   if(prepared_billboards[i].resource->value.blend==BillboardBlend3D::Cutout) sign_billboard(prepared_billboards[i]);
+  for(size_t i=0;i<frame.alpha_count;++i) sign_billboard(*alpha_order[i]);
+  for(int band=0;band<pip3D::SCREEN_BAND_COUNT;++band) {
+   auto& history=band_history[band];const uint32_t bit=uint32_t(1)<<band;
+   if(history.signature!=signatures[band]) history={signatures[band],false};
+   else if(history.saved) {frame.reused_bands|=bit;++last_reused_bands;}
+   else {history.saved=true;frame.saved_bands|=bit;}
+  }
+ }
+ // The caller's surface holds this band's finished pixels only until render() returns; afterwards a
+ // HUD may draw over them, so they are kept here instead of being read back next frame.
+ void copy_band(int band,bool save) {
+  constexpr size_t row_bytes=size_t(pip3D::SCREEN_WIDTH)*sizeof(uint16_t);
+  const size_t stride=frame.destination->row_stride;
+  const int top=band*pip3D::SCREEN_BAND_HEIGHT;
+  auto* surface=frame.destination->data+size_t(top)*stride;
+  auto* saved=band_pixels.get()+size_t(top)*pip3D::SCREEN_WIDTH;
+  for(int row=0;row<pip3D::SCREEN_BAND_HEIGHT;++row,surface+=stride,saved+=pip3D::SCREEN_WIDTH) {
+   if(save) std::memcpy(saved,surface,row_bytes);
+   else std::memcpy(surface,saved,row_bytes);
+  }
+ }
  template<class F> void for_each_renderer(F&& f) {
   f(renderer);
 #if BLIT3D_RENDER_THREADS == 2
@@ -518,6 +621,12 @@ struct Renderer3D::Impl {
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    Profile::Scope band_profile(profile.active,profile.bands[band]);
 #endif
+   const uint32_t band_bit=uint32_t(1)<<band;
+   if(frame.reused_bands&band_bit) {
+    // depth_capture already holds this band's depth: only drawing a band changes it.
+    copy_band(band,false);
+    return;
+   }
    if(band) target.beginFrameBand(band);
    target.fillSkyGradient();
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
@@ -558,6 +667,7 @@ struct Renderer3D::Impl {
     for(uint32_t i=0;i<pip3D::ZBuffer::kPixelCount;++i) destination[i]=source[i]&pip3D::Z_DEPTH_MASK;
    }
    target.endFrameBand(band);
+   if(frame.saved_bands&band_bit) copy_band(band,true);
  }
  bool draw_bands(pip3D::Renderer& target,const pip3D::BandCullItem* items,int first_band) {
   const pip3D::DisplayConfig shadow_config(pip3D::SCREEN_WIDTH,pip3D::SCREEN_BAND_HEIGHT);
@@ -606,11 +716,12 @@ struct Renderer3D::Impl {
   instances.reset(new(std::nothrow) Slot<InstanceResource>[config.max_instances]);
   bands.reset(new(std::nothrow) pip3D::BandCullItem[config.max_instances]);
   draw_order.reset(new(std::nothrow) DrawOrder[config.max_instances]);
+  visible.reset(new(std::nothrow) InstanceResource*[config.max_instances]);
   billboards.reset(new(std::nothrow) Slot<BillboardResource>[config.max_billboards]);
   prepared_billboards.reset(new(std::nothrow) PreparedBillboard[config.max_billboards]);
   alpha_order.reset(new(std::nothrow) PreparedBillboard*[config.max_billboards]);
   casters.reset(new(std::nothrow) InstanceResource*[config.max_instances]);
-  if(!meshes||!textures||!instances||!bands||!draw_order||!billboards||!prepared_billboards||!alpha_order||!casters) return false;
+  if(!meshes||!textures||!instances||!bands||!draw_order||!visible||!billboards||!prepared_billboards||!alpha_order||!casters) return false;
   if(!initialize_renderer(renderer)) return false;
 #if BLIT3D_RENDER_THREADS == 2
   worker_bands.reset(new(std::nothrow) pip3D::BandCullItem[config.max_instances]);
@@ -700,6 +811,7 @@ Mesh3D Renderer3D::create_mesh(const Mesh3DView& view,Error3D& error) {
     mesh->corner_colors[i*3]=c.r;mesh->corner_colors[i*3+1]=c.g;mesh->corner_colors[i*3+2]=c.b;
    }
   }
+  mesh->revision=impl_->next_revision();
   auto& slot=impl_->meshes[index];slot.bytes=bytes;slot.object=std::move(mesh);impl_->resource_bytes+=bytes;
   return {impl_->handle(uint16_t(index),slot.generation)};
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
@@ -809,6 +921,7 @@ Mesh3D Renderer3D::create_dynamic_mesh(const Mesh3DView& view,Error3D& error) {
     mesh->corner_colors[i*3]=c.r;mesh->corner_colors[i*3+1]=c.g;mesh->corner_colors[i*3+2]=c.b;
    }
   }
+  mesh->revision=impl_->next_revision();
   auto& slot=impl_->meshes[index];slot.bytes=bytes;slot.object=std::move(mesh);impl_->resource_bytes+=bytes;
   return {impl_->handle(uint16_t(index),slot.generation)};
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
@@ -821,6 +934,7 @@ bool Renderer3D::update_dynamic_mesh(Mesh3D mesh,const Vec3D* positions,const Ve
  auto* owned=impl_->meshes[mesh.value.slot].object.get();
  if(!owned->dynamic_vertex_count||!positions||!normals||vertex_count!=owned->dynamic_vertex_count) return fail(error,Error3D::InvalidMesh);
  if(!owned->rewrite_dynamic(positions,normals)) return fail(error,Error3D::InvalidMesh);
+ owned->revision=impl_->next_revision();
  for(uint16_t i=0;i<impl_->config.max_instances;++i) {
   auto& inst=impl_->instances[i];
   if(!inst.object||inst.object->mesh.value.slot!=mesh.value.slot||inst.object->mesh.value.generation!=mesh.value.generation) continue;
@@ -834,7 +948,10 @@ bool Renderer3D::set_mesh_uv_offset(Mesh3D mesh,float u,float v,Error3D& error) 
  error=Error3D::None;
  if(!impl_->valid(mesh.value,impl_->meshes.get(),impl_->config.max_meshes)) return fail(error,Error3D::InvalidHandle);
  if(!(u>=0 && u<=1 && v>=0 && v<=1)) return fail(error,Error3D::InvalidRenderOptions);
- if(!impl_->meshes[mesh.value.slot].object->shift_uv(u,v)) return fail(error,Error3D::InvalidMesh);
+ auto& owned=*impl_->meshes[mesh.value.slot].object;
+ const bool moved=owned.uv_u!=u||owned.uv_v!=v;
+ if(!owned.shift_uv(u,v)) return fail(error,Error3D::InvalidMesh);
+ if(moved) owned.revision=impl_->next_revision();
  return true;
 }
 Texture3D Renderer3D::create_texture(const Texture3DView& view,Error3D& error) {
@@ -858,6 +975,7 @@ Texture3D Renderer3D::create_texture(const Texture3DView& view,Error3D& error) {
  texture->texture.coverage=texture->alpha.get();
  while((1u<<texture->texture.shiftU)<view.width) ++texture->texture.shiftU;
  while((1u<<texture->texture.shiftV)<view.height) ++texture->texture.shiftV;
+ texture->revision=impl_->next_revision();
  auto& slot=impl_->textures[index];slot.bytes=bytes;slot.object=std::move(texture);impl_->resource_bytes+=bytes;
  return {impl_->handle(uint16_t(index),slot.generation)};
 }
@@ -869,6 +987,7 @@ bool Renderer3D::update_texture(Texture3D handle,const Texture3DView& view,Error
  const size_t count=size_t(view.width)*view.height;
  for(size_t i=0;i<count;++i) texture.pixels[i]=swap_channels(view.pixels[i]);
  if(view.alpha) std::copy_n(view.alpha,count,texture.alpha.get());
+ texture.revision=impl_->next_revision();
  return true;
 }
 Billboard3D Renderer3D::create_billboard(Texture3D texture,Error3D& error) {
@@ -878,7 +997,7 @@ Billboard3D Renderer3D::create_billboard(Texture3D texture,Error3D& error) {
  if(index<0) {error=Error3D::CapacityExceeded;return {};}
  std::unique_ptr<BillboardResource> resource(new(std::nothrow) BillboardResource);
  if(!resource) {error=Error3D::OutOfMemory;return {};}
- resource->texture=texture;++impl_->textures[texture.value.slot].references;
+ resource->texture=texture;resource->revision=impl_->next_revision();++impl_->textures[texture.value.slot].references;
  auto& slot=impl_->billboards[index];slot.object=std::move(resource);
  return {impl_->handle(uint16_t(index),slot.generation)};
 }
@@ -889,6 +1008,7 @@ bool Renderer3D::set_billboard(Billboard3D handle,const Affine3D& pose,const Bil
  Vec3D corners[4];
  if(!billboard_corners3d(pose,value,impl_->camera,corners)) return fail(error,Error3D::InvalidTransform);
  if(!valid_rect(value,*impl_->textures[resource.texture.value.slot].object)) return fail(error,Error3D::InvalidTexture);
+ if(resource.affine.m!=pose.m||!same(resource.value,value)) resource.revision=impl_->next_revision();
  resource.affine=pose;resource.value=value;return true;
 }
 bool Renderer3D::set_billboard_texture(Billboard3D handle,Texture3D texture,Error3D& error) {
@@ -907,7 +1027,7 @@ Instance3D Renderer3D::create_instance(Mesh3D mesh,Texture3D texture,Error3D& er
  if(!impl_->valid(mesh.value,impl_->meshes.get(),impl_->config.max_meshes)||(!empty_texture && !impl_->valid(texture.value,impl_->textures.get(),impl_->config.max_textures))) {error=Error3D::InvalidHandle;return {};}
  const int index=impl_->empty(impl_->instances.get(),impl_->config.max_instances);if(index<0) {error=Error3D::CapacityExceeded;return {};}
  std::unique_ptr<InstanceResource> instance(new(std::nothrow) InstanceResource);if(!instance) {error=Error3D::OutOfMemory;return {};}
- instance->mesh=mesh;instance->texture=texture;auto* geometry=impl_->meshes[mesh.value.slot].object.get();
+ instance->mesh=mesh;instance->texture=texture;instance->revision=impl_->next_revision();auto* geometry=impl_->meshes[mesh.value.slot].object.get();
  const auto* material=texture?&impl_->textures[texture.value.slot].object->texture:nullptr;
  const bool full_window=geometry->numVertices()>0 && geometry->numVertices()<=UINT16_MAX && geometry->numAttrs()<=UINT16_MAX;
  bool cache_ready=true;
@@ -939,7 +1059,7 @@ bool Renderer3D::set_material(Instance3D handle,Texture3D texture,Color3D tint,E
  if(instance.texture.value.owner==texture.value.owner&&instance.texture.value.generation==texture.value.generation&&instance.texture.value.slot==texture.value.slot&&instance.instance.color().rgb565==color(tint).rgb565) return true;
  if(instance.texture) --impl_->textures[instance.texture.value.slot].references;
  if(texture) ++impl_->textures[texture.value.slot].references;
- instance.texture=texture;
+ instance.texture=texture;instance.revision=impl_->next_revision();
  const auto* material=texture?&impl_->textures[texture.value.slot].object->texture:nullptr;
  instance.for_each_instance([&](pip3D::MeshInstance& target) { target.setColor(color(tint));target.setTextureOverride(material); });return true;
 }
@@ -952,6 +1072,8 @@ bool Renderer3D::set_render_options(Instance3D handle,const MeshRenderOptions3D&
  const auto shading=options.lighting==LightingMode3D::Unlit?pip3D::SHADING_UNLIT:
                     options.lighting==LightingMode3D::Flat?pip3D::SHADING_FLAT:pip3D::SHADING_GOURAUD;
  auto& instance=*impl_->instances[handle.value.slot].object;
+ if(same(instance.options,options)) return true;
+ instance.options=options;instance.revision=impl_->next_revision();
  // A null colour array selects Pip3D's uncoloured face path, which is exactly an all-white colour stream.
  const uint8_t* corners=options.vertex_colors?impl_->meshes[instance.mesh.value.slot].object->corner_colors.get():nullptr;
  instance.for_each_instance([&](pip3D::MeshInstance& target) {
@@ -972,7 +1094,7 @@ bool Renderer3D::set_transform(Instance3D handle,const Transform3DValue& t,Error
  const float x=t.rotation_x/magnitude,y=t.rotation_y/magnitude,z=t.rotation_z/magnitude,w=t.rotation_w/magnitude;
  const float inv=1.0f/std::sqrt(x*x+y*y+z*z+w*w);
  instance.for_each_instance([&](pip3D::MeshInstance& target) { target.setTransform(vector(t.position),{x*inv,y*inv,z*inv,w*inv},vector(t.scale)); });
- instance.transform=t;instance.transform_set=true;instance.affine_set=false;return true;
+ instance.transform=t;instance.transform_set=true;instance.affine_set=false;instance.revision=impl_->next_revision();return true;
 }
 bool Renderer3D::set_affine_transform(Instance3D handle,const Affine3D& transform,Error3D& error) {
  error=Error3D::None;
@@ -989,7 +1111,7 @@ bool Renderer3D::set_affine_transform(Instance3D handle,const Affine3D& transfor
  for(unsigned row=0;row<3;++row) for(unsigned column=0;column<4;++column) matrix.m[column*4+row]=m[row*4+column];
  matrix.m[3]=matrix.m[7]=matrix.m[11]=0;matrix.m[15]=1;
  instance.for_each_instance([&](pip3D::MeshInstance& target) { target.setWorldMatrix(matrix); });
- instance.affine=transform;instance.affine_set=true;instance.transform_set=false;
+ instance.affine=transform;instance.affine_set=true;instance.transform_set=false;instance.revision=impl_->next_revision();
  return true;
 }
 bool Renderer3D::set_cast_shadows(Instance3D handle,bool enabled,Error3D& error) {
@@ -1017,7 +1139,7 @@ bool Renderer3D::set_camera(const Camera3DValue& c,Error3D& error) {
   auto& camera=target.getCamera();camera.position=vector(c.position);camera.setPerspective(c.fov_degrees,c.near_plane,c.far_plane);camera.lookAt(vector(c.target),vector(c.up));
   target.setProjectionAspectRatio(c.aspect_ratio);
  });
- impl_->camera=c;impl_->camera_set=true;return true;
+ impl_->camera=c;impl_->camera_set=true;impl_->view_revision=impl_->next_revision();return true;
 }
 bool Renderer3D::set_directional_light(Vec3D dir,Color3D tint,float intensity,Error3D& error) {
  error=Error3D::None;if(!bounded(dir)||vector(dir).lengthSquared()<1e-12f||!std::isfinite(intensity)||intensity<0||intensity>1000) return fail(error,Error3D::InvalidLight);
@@ -1026,7 +1148,8 @@ bool Renderer3D::set_directional_light(Vec3D dir,Color3D tint,float intensity,Er
  impl_->shadow_light.direction=vector(dir);impl_->shadow_light.direction.normalize();
  impl_->shadow_light.type=pip3D::LIGHT_DIRECTIONAL;impl_->shadow_light.intensity=intensity;
  if(!impl_->directional_set||!same(impl_->directional,dir)) ++impl_->shadow_generation;
- impl_->directional=dir;impl_->directional_color=tint;impl_->directional_intensity=intensity;impl_->directional_set=true;return true;
+ impl_->directional=dir;impl_->directional_color=tint;impl_->directional_intensity=intensity;impl_->directional_set=true;
+ impl_->view_revision=impl_->next_revision();return true;
 }
 bool Renderer3D::set_directional_shadows(const DirectionalShadow3DValue& value,Error3D& error) {
  error=Error3D::None;
@@ -1035,7 +1158,7 @@ bool Renderer3D::set_directional_shadows(const DirectionalShadow3DValue& value,E
  const auto& previous=impl_->shadows;
  if(previous.enabled==value.enabled&&previous.plane_y==value.plane_y&&previous.opacity==value.opacity&&same(previous.color,value.color)) return true;
  if(previous.plane_y!=value.plane_y) ++impl_->shadow_generation;
- impl_->shadows=value;
+ impl_->shadows=value;impl_->view_revision=impl_->next_revision();
  impl_->shadow_settings.enabled=value.enabled;impl_->shadow_settings.plane.normal={0,1,0};impl_->shadow_settings.plane.d=-value.plane_y;
  impl_->shadow_settings.shadowOpacity=value.opacity;impl_->shadow_settings.shadowColor=color(value.color);
  return true;
@@ -1047,6 +1170,7 @@ bool Renderer3D::set_point_light(uint8_t index,Vec3D pos,Color3D tint,float rang
  const bool had_active=previous.set&&previous.intensity>0;
  previous={pos,tint,range,intensity,true};
  if(!had_active&&intensity<=0) return true;
+ impl_->view_revision=impl_->next_revision();
  impl_->for_each_renderer([&](pip3D::Renderer& target) {
   target.clearPointLights();
   for(const auto& slot:impl_->points)
@@ -1060,7 +1184,7 @@ bool Renderer3D::set_ambient(float level,Error3D& error) {
  if(!std::isfinite(level)||level<0||level>2) return fail(error,Error3D::InvalidLight);
  if(impl_->ambient==level) return true;
  impl_->for_each_renderer([&](pip3D::Renderer& target) { target.setAmbientScale(level); });
- impl_->ambient=level;return true;
+ impl_->ambient=level;impl_->view_revision=impl_->next_revision();return true;
 }
 bool Renderer3D::destroy(Instance3D h,Error3D& error) {
  error=Error3D::None;if(!impl_->valid(h.value,impl_->instances.get(),impl_->config.max_instances)) return fail(error,Error3D::InvalidHandle);
@@ -1141,6 +1265,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
   }
   if(impl_->renderer.buildPreparedBandCullList(&instance,1,impl_->bands.get()+count)) {
    impl_->draw_order[count]={impl_->bands[count].zEye-instance->radius(),uint16_t(count)};
+   impl_->visible[count]=resource;
 #if BLIT3D_RENDER_THREADS == 2
    const auto& item=impl_->bands[count];
    impl_->worker_bands[count]={&resource->worker_instance,item.minY,item.maxY,item.zEye,item.radiusPixels};
@@ -1184,6 +1309,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
   return a->resource->texture.value.slot<b->resource->texture.value.slot;
  });
  impl_->frame={&destination,count,caster_count,billboard_count,alpha_count};
+ impl_->plan_bands();
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
  billboards_profile.finish();
  if(profile.active) {
@@ -1219,7 +1345,11 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
 #endif
  rendered=rendered&&!impl_->worker_output_error;
 #endif
- if(!rendered) return fail(error,Error3D::InvalidSurface);
+ if(!rendered) {
+  // Some bands never reached the surface, so nothing kept from this frame can be trusted.
+  impl_->history_view=0;
+  return fail(error,Error3D::InvalidSurface);
+ }
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
  if(profile.active) ++profile.frames;
 #endif
@@ -1230,11 +1360,21 @@ bool Renderer3D::set_depth_capture(bool enabled,Error3D& error) {
  if(!enabled) {impl_->depth_capture.reset();return true;}
  if(impl_->depth_capture) return true;
  impl_->depth_capture.reset(new(std::nothrow) uint16_t[size_t(pip3D::SCREEN_WIDTH)*pip3D::SCREEN_HEIGHT]());
+ // The new buffer has no depth for bands that were drawn before it existed.
+ impl_->history_view=0;
  return impl_->depth_capture||fail(error,Error3D::OutOfMemory);
+}
+bool Renderer3D::set_band_reuse(bool enabled,Error3D& error) {
+ error=Error3D::None;
+ if(enabled==bool(impl_->band_pixels)) return true;
+ impl_->history_view=0;
+ if(!enabled) {impl_->band_pixels.reset();return true;}
+ impl_->band_pixels.reset(new(std::nothrow) uint16_t[size_t(pip3D::SCREEN_WIDTH)*pip3D::SCREEN_HEIGHT]);
+ return impl_->band_pixels||fail(error,Error3D::OutOfMemory);
 }
 const uint16_t* Renderer3D::depth_capture() const noexcept { return impl_->depth_capture.get(); }
 Stats3D Renderer3D::stats() const noexcept {
- Stats3D result;result.resource_bytes=impl_->resource_bytes;
+ Stats3D result;result.resource_bytes=impl_->resource_bytes;result.reused_bands=impl_->last_reused_bands;
  for(uint16_t i=0;i<impl_->config.max_meshes;++i) if(impl_->meshes[i].object) ++result.meshes;
  for(uint16_t i=0;i<impl_->config.max_textures;++i) if(impl_->textures[i].object) ++result.textures;
  for(uint16_t i=0;i<impl_->config.max_instances;++i) if(impl_->instances[i].object) {++result.instances;result.submitted_triangles+=impl_->meshes[impl_->instances[i].object->mesh.value.slot].object->numFaces();}

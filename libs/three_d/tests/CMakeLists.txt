@@ -22,6 +22,14 @@ set_target_properties(blit_render_modes_tests PROPERTIES
 add_test(NAME Blit3D.RenderModes COMMAND blit_render_modes_tests)
 set_tests_properties(Blit3D.RenderModes PROPERTIES RUN_SERIAL TRUE TIMEOUT 30)
 
+add_executable(blit_band_reuse_tests band_reuse_test.cpp surface_api.cpp)
+target_link_libraries(blit_band_reuse_tests PRIVATE Blit3D BlitEngine)
+set_target_properties(blit_band_reuse_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+target_compile_definitions(blit_band_reuse_tests PRIVATE BLIT3D_TEST_BANDS=${BLIT3D_BANDS})
+add_test(NAME Blit3D.BandReuse COMMAND blit_band_reuse_tests)
+set_tests_properties(Blit3D.BandReuse PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
+
 # tools/three-d-checks adds this directory through find_package, as a sibling of
 # libs/three_d, so the parent scope's guard-banded sizes are not visible there.
 # Recompute them from the cached screen options, which are the renderer's source.
