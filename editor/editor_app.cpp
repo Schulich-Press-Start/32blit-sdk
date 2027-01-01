@@ -54,8 +54,8 @@ namespace editor {
     bool changed = files != files_seen_;
     files_seen_ = files;
     if(auto reply = client_.take_reply()) {
-      // A failed automatic attempt leaves the screen as it was, unless a frame meanwhile showed "Connecting...".
-      changed |= reply->operation != Operation::Connect || reply->transport_error.empty() || reconnect_frame_ != ImGui::GetFrameCount();
+      // A failed attempt shows only as the end of "Connecting...", which the check below covers.
+      changed |= reply->operation != Operation::Connect || reply->transport_error.empty();
       receive(*reply);
     }
     if(project_.active()) {
@@ -71,10 +71,10 @@ namespace editor {
     persist_layout();
     if(project_.running() && !connected_ && !busy_ && auto_connect_ && SDL_GetTicks64() >= next_connect_) {
       next_connect_ = SDL_GetTicks64() + 750;
-      reconnect_frame_ = ImGui::GetFrameCount();
       connect();
     }
-    return changed;
+    // An automatic attempt that starts unseen stays unseen; one that follows another keeps "Connecting..." on screen.
+    return changed || (busy_drawn_ && !busy_);
   }
 #endif
 
@@ -82,6 +82,7 @@ namespace editor {
     maps_.finish_frame();
 #ifndef __EMSCRIPTEN__
     layout_pending_ = true;
+    busy_drawn_ = busy_;
     three_d_.finish_frame();
 #endif
 

@@ -269,8 +269,8 @@ namespace editor {
     int tool_ = 0;
     bool auto_connect_ = false;
     Uint64 next_connect_ = 0;
-    // Last frame drawn when tick() last tried to reconnect.
-    int reconnect_frame_ = -1;
+    // busy_ when the last frame was drawn.
+    bool busy_drawn_ = false;
     BridgeClient client_{wake_editor};
     // Last frame that drew the build log and its time, so new output redraws only while the log shows.
     int log_frame_ = -1;
