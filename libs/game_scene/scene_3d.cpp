@@ -8,11 +8,13 @@
 #include "scene_text.hpp"
 #include "scene_billboards.hpp"
 #include "post_fx_3d.hpp"
+#include "screen_layers_3d.hpp"
 #include "day_cycle_3d.hpp"
 #include "spatial_audio_3d.hpp"
 #include "../three_d/billboard_math.hpp"
 #include "../three_d/detail/cpu_profile.hpp"
 #include "../three_d/detail/water.hpp"
+#include "../three_d/detail/weather.hpp"
 #include "../three_d/ragdoll_3d.hpp"
 #include "../three_d/skeleton_3d.hpp"
 #include "../three_d/vec3d_math.hpp"
@@ -526,6 +528,8 @@ BLIT3D_VARIANT_BEGIN
       uint32_t root_post_fx=scene_end;
       detail::PostFx3DPass post_fx;
       thread_detail::Mutex post_fx_mutex;
+      // Rain and snow that Reprojection3D draws itself. Null without Weather3D or threads.
+      std::unique_ptr<effects::PreparedWeather> screen_weather;
       std::vector<uint32_t> audio_objects;
       detail::SpatialAudio3D audio;
       bool has_audio_zones=false;
@@ -2544,12 +2548,18 @@ BLIT3D_VARIANT_BEGIN
     static bool draws_anything(const Prepared3D &state) noexcept {
       return !state.draws.empty() || !state.rope_draws.empty() || !state.billboards.empty() || state.surroundings.drawn();
     }
-    static bool apply_effects(Prepared3D *state, blit::Surface &surface, const PostFx3D &fx, Error3D &error) noexcept {
-      if(!state || state->post_fx_objects.empty() || !fx.enabled) return true;
-      thread_detail::Lock lock(state->post_fx_mutex);
-      if(state->post_fx.apply(surface,fx)) return true;
-      error=Error3D::InvalidSurface;
-      return false;
+    static bool draw_layers(Prepared3D *state, blit::Surface &surface, const detail::ScreenLayers3D &layers, Error3D &error) noexcept {
+      if(!state) return true;
+      if(!state->post_fx_objects.empty() && layers.fx.enabled) {
+        thread_detail::Lock lock(state->post_fx_mutex);
+        if(!state->post_fx.apply(surface,layers.fx)) { error=Error3D::InvalidSurface;return false; }
+      }
+      detail::draw_lens_flare3d(surface,layers);
+      return true;
+    }
+    // What belongs to the frame `renderer` has just drawn.
+    static detail::ScreenLayers3D screen_layers(const Renderer3D &renderer, const SceneView3D &view, const PostFx3D &fx) noexcept {
+      return {fx, view.camera, view.environment.sky, renderer.sun_visibility(), {}};
     }
 
     // The camera and lights of one frame, shared by render() and record().
@@ -3661,6 +3671,7 @@ BLIT3D_VARIANT_BEGIN
           return fail_scene(error,doc,nullptr,error_text(resource_error));
         state->renderer=session.renderer.get();
       }
+      if(thread_detail::available && !state->surroundings.weathers.empty()) state->screen_weather=std::make_unique<effects::PreparedWeather>();
       if(!audio_clips.empty()) state->audio.prepare(std::move(audio_clips));
       impl_->prepare_zones(*state);
       if(!prepare_physics(*state,doc,config(),error)) return false;
@@ -4149,7 +4160,7 @@ BLIT3D_VARIANT_BEGIN
     return render_frame(surface,error,navigation_camera,nullptr);
   }
 
-  bool Scene3D::render_frame(blit::Surface &surface, Error3D &error, const Camera3DValue *navigation_camera, PostFx3D *raw_fx) {
+  bool Scene3D::render_frame(blit::Surface &surface, Error3D &error, const Camera3DValue *navigation_camera, detail::ScreenLayers3D *raw) {
     error = Error3D::None;
     thread_detail::Lock renderer_lock(impl_->session->mutex);
     // A guard-band build renders a frame larger than the screen and a screen-sized target gets its
@@ -4164,19 +4175,19 @@ BLIT3D_VARIANT_BEGIN
       return false;
     }
     blit::Surface &target = separate ? *session.frame_surface : surface;
-    const auto finish_frame=[&] {
-      auto *state=impl_->active.get();
-      const auto fx=state?Impl::screen_effects(*state):PostFx3D{};
-      if(raw_fx) { *raw_fx=fx;return true; }
-      if(separate && enlarge) return present_view(*session.view_surface,surface,fx,error);
+    const auto finish_frame=[&](const detail::ScreenLayers3D &layers) {
+      if(raw) { *raw=layers;return true; }
+      if(separate && enlarge) return present_view(*session.view_surface,surface,layers,error);
       if(separate) Impl::crop(*session.view_surface,surface);
-      return Impl::apply_effects(state,surface,fx,error);
+      return present_layers(surface,layers,error);
     };
     if(!has_geometry()) {
       if(impl_->active && !impl_->active->post_fx_objects.empty() && !impl_->runtime_values(*impl_->active,error)) return false;
+      detail::ScreenLayers3D layers;
+      if(impl_->active) layers.fx=Impl::screen_effects(*impl_->active);
       if(impl_->session->renderer) {
         if(!Impl::clear_view(*impl_->session->renderer,target,error)) return false;
-        return finish_frame();
+        return finish_frame(layers);
       }
       if(!surface.data || surface.format != blit::PixelFormat::RGB565 || surface.pixel_stride != 2 ||
          ((surface.bounds.w != Renderer3D::render_width() || surface.bounds.h != Renderer3D::render_height()) &&
@@ -4193,7 +4204,7 @@ BLIT3D_VARIANT_BEGIN
       target.clear();
       target.pen = pen;
       target.clip = clip;
-      return finish_frame();
+      return finish_frame(layers);
     }
     auto &state = *impl_->active;
     Impl::FrameValues frame;
@@ -4209,7 +4220,10 @@ BLIT3D_VARIANT_BEGIN
       frame.point_count = 0;
       impl_->select_frame_lights(state, frame.camera, state.lamps, frame.points, frame.point_count);
     }
-    if(!Impl::apply_view(*state.renderer, impl_->scene_view(state, frame), error)) return false;
+    auto view = impl_->scene_view(state, frame);
+    Weather3DValue weather;
+    if(raw) std::swap(weather, view.environment.weather);
+    if(!Impl::apply_view(*state.renderer, view, error)) return false;
     bool needs_lock = false;
     if(Impl::has_pending_rigs(state, true, needs_lock)) impl_->write_rigs(state, true);
     // Submissions follow the zone mask: a whole room is one contiguous run, so a declined
@@ -4291,7 +4305,9 @@ BLIT3D_VARIANT_BEGIN
     }
     if(!state.renderer->render_scene(target,state.selected.data(),state.selected.size(),state.selected_billboards.data(),state.selected_billboards.size(),error))
       return false;
-    return finish_frame();
+    auto layers = Impl::screen_layers(*state.renderer, view, Impl::screen_effects(state));
+    layers.weather = weather;
+    return finish_frame(layers);
   }
 
   bool Scene3D::record(ScenePacket3D &packet, Error3D &error, const Camera3DValue *navigation_camera,
@@ -4305,6 +4321,7 @@ BLIT3D_VARIANT_BEGIN
     packet.post_fx={};
     if(packet.empty) {
       // The frame is only background, but a warp still compares its camera with the next one.
+      static_cast<SceneView3D &>(packet) = {};
       if(navigation_camera) packet.camera = *navigation_camera;
       if(impl_->active && !impl_->active->post_fx_objects.empty()) {
         if(!impl_->runtime_values(*impl_->active,error)) return false;
@@ -4385,21 +4402,29 @@ BLIT3D_VARIANT_BEGIN
   }
 
   bool Scene3D::execute(const ScenePacket3D &packet, blit::Surface &surface, uint16_t *depth, Error3D &error) {
-    return execute_frame(packet,surface,depth,error,false);
+    return execute_frame(packet,surface,depth,error,nullptr);
   }
 
-  bool Scene3D::present_effects(blit::Surface &surface, const PostFx3D &fx, Error3D &error) {
-    return Impl::apply_effects(impl_->active.get(),surface,fx,error);
+  bool Scene3D::present_layers(blit::Surface &surface, const detail::ScreenLayers3D &layers, Error3D &error) {
+    return Impl::draw_layers(impl_->active.get(),surface,layers,error);
   }
 
-  bool Scene3D::present_view(blit::Surface &view, blit::Surface &screen, const PostFx3D &fx, Error3D &error) {
-    if(!Impl::apply_effects(impl_->active.get(),view,fx,error)) return false;
+  void Scene3D::present_weather(const Weather3DValue &weather, const Camera3DValue &camera, const effects::Band &picture, uint16_t key_offset) noexcept {
+    auto *drops = impl_->active ? impl_->active->screen_weather.get() : nullptr;
+    effects::View view;
+    if(!drops || !weather.enabled || !view.set(camera, picture.width, picture.rows)) return;
+    effects::prepare_weather(weather, view, effects::RedBits::Low, *drops);
+    effects::draw_weather(picture, *drops, key_offset);
+  }
+
+  bool Scene3D::present_view(blit::Surface &view, blit::Surface &screen, const detail::ScreenLayers3D &layers, Error3D &error) {
+    if(!present_layers(view,layers,error)) return false;
     upscale3d(reinterpret_cast<const uint16_t *>(view.data), view.row_stride / 2, view.bounds.w, view.bounds.h,
               reinterpret_cast<uint16_t *>(screen.data), screen.row_stride / 2, impl_->upscale_filter);
     return true;
   }
 
-  bool Scene3D::execute_frame(const ScenePacket3D &packet, blit::Surface &surface, uint16_t *depth, Error3D &error, bool raw) {
+  bool Scene3D::execute_frame(const ScenePacket3D &packet, blit::Surface &surface, uint16_t *depth, Error3D &error, detail::ScreenLayers3D *raw) {
     thread_detail::Lock renderer_lock(impl_->session->mutex);
     error = Error3D::None;
     auto *renderer = impl_->session->renderer.get();
@@ -4432,7 +4457,9 @@ BLIT3D_VARIANT_BEGIN
       if(!captured) { error = Error3D::InvalidConfig; return false; }
       std::memcpy(depth, captured, size_t(Renderer3D::render_width()) * Renderer3D::render_height() * sizeof(uint16_t));
     }
-    return raw || Impl::apply_effects(impl_->active.get(),surface,packet.post_fx,error);
+    const auto layers = Impl::screen_layers(*renderer, packet, packet.post_fx);
+    if(raw) { *raw = layers; return true; }
+    return present_layers(surface,layers,error);
   }
 
   bool Scene3D::set_depth_capture(bool enabled, Error3D &error) {

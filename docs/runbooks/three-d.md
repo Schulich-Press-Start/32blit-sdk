@@ -66,6 +66,8 @@ Use this before touching `libs/three_d/`, `libs/game_scene/scene_3d*`, `tools/th
 - **Scene update & hierarchy:** Keep the first per-step component poll/validation/sync; skip only redundant post-motion sync when `Motion3D` changes nothing. Sampled ancestor poses must still propagate to descendants.
 - **STM32 `-Wdouble-promotion`:** Widen `float` explicitly and keep double constants in named `constexpr double` values.
 
+- **What the presenter draws (`screen_layers_3d.hpp`):** `ScreenLayers3D` carries one finished picture's screen effects, camera, sky and sun visibility, and travels with that picture, so an overlapped frame never shows the next frame's. The order is weather (only when warping), `PostFx3D`, lens flare, enlarging, then the game's HUD. `Off` and `Overlap` draw weather in the bands; `Adaptive` and `Always` leave it out of the source picture and draw it against the slot's depth or the warp's keys (depth + 1). Each band counts the sun's free points in its own byte (`Renderer3D::sun_visibility`). Check every mode with `Scene3D.OutputScale`, also with a guard band and an output scale.
+
 ## 5. Scoped Verification Commands
 
 Start with `python tools/agent_check.py <files you changed>`. It catches hygiene leaks, trailing comments, lost content and missing doc comments, and prints the Blit3D tests that cover your files.

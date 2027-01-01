@@ -1,5 +1,7 @@
 #include "reprojection_3d.hpp"
 #include "reproject_3d.hpp"
+#include "screen_layers_3d.hpp"
+#include "../three_d/detail/effect_view.hpp"
 #include "../three_d/vec3d_math.hpp"
 #include "scene_threads.hpp"
 #include "engine/engine.hpp"
@@ -142,8 +144,11 @@ struct Reprojection3D::Impl {
     std::unique_ptr<uint16_t[]> color, depth;
     Camera3DValue camera{};
     uint64_t epoch = 0, seq = 0, record_ns = 0, start_ns = 0, done_ns = 0;
-    // `graded`: show() applied the screen effects in place, so the colours are no longer a warp source.
-    bool valid = false, has_depth = false, graded = false;
+    // What is drawn over this picture when it is shown, and the sky a warp of it still has.
+    detail::ScreenLayers3D layers{};
+    // `finished`: show() drew the layers in place. `weather`: rain or snow is in the picture. Either way
+    // the colours are no longer a warp source.
+    bool valid = false, has_depth = false, finished = false, weather = false;
   };
 
   Impl(Scene3D &view, const ReprojectionSettings3D &values)
@@ -171,6 +176,8 @@ struct Reprojection3D::Impl {
   std::unique_ptr<uint16_t[]> keys, direct;
   ScenePacket3D packet;
   std::vector<ScenePacket3D::Overlay> overlays;
+  // Rain or snow of the frame being drawn, which the packet's own picture leaves out.
+  Weather3DValue weather{};
   std::vector<ReprojectionTraceRow3D> trace;
   float rate = 0;
   uint64_t rate_window_ns = 0, rate_window_renders = 0, direct_renders = 0;
@@ -191,9 +198,8 @@ struct Reprojection3D::Impl {
   reproject_detail::SeamHold hold;
   Error3D reported_failure = Error3D::None;
   int shown_slot = 2;
-  // Overlap: the render the next frame shows, 0 for none, and the screen effects recorded with it.
+  // Overlap: the render the next frame shows, 0 for none.
   uint64_t overlap_seq = 0;
-  PostFx3D overlap_fx{};
 #if BLIT_SCENE_HAS_THREADS
   std::thread thread;
   std::mutex mutex;
@@ -255,6 +261,7 @@ struct Reprojection3D::Impl {
     static_cast<SceneView3D &>(to) = from;
     to.epoch = from.epoch;
     to.empty = from.empty;
+    to.post_fx = from.post_fx;
   }
 
   // The renderer copies depth only while the render thread or adaptive mode may use it.
@@ -304,20 +311,20 @@ struct Reprojection3D::Impl {
     return size_t(render_height - view_height) / 2 * size_t(render_width) + size_t(render_width - view_width) / 2;
   }
 
-  // Grades a view-sized picture in place and enlarges it to the screen.
-  bool enlarge(uint16_t *pixels, int stride, blit::Surface &screen, const PostFx3D &fx, Error3D &error) {
+  // Draws the layers on a view-sized picture in place and enlarges it to the screen.
+  bool enlarge(uint16_t *pixels, int stride, blit::Surface &screen, const detail::ScreenLayers3D &layers, Error3D &error) {
     picture.data = reinterpret_cast<uint8_t *>(pixels);
     picture.row_stride = uint16_t(stride * 2);
-    return scene.present_view(picture, screen, fx, error);
+    return scene.present_view(picture, screen, layers, error);
   }
 
-  // Shows the centre of a render frame. An output scale grades the frame itself, which saves a copy.
-  bool show(uint16_t *frame, blit::Surface &screen, const PostFx3D &fx, Error3D &error) {
+  // Shows the centre of a render frame. An output scale finishes the frame itself, which saves a copy.
+  bool show(uint16_t *frame, blit::Surface &screen, const detail::ScreenLayers3D &layers, Error3D &error) {
     frame += view_origin();
-    if(scale > 1) return enlarge(frame, render_width, screen, fx, error);
+    if(scale > 1) return enlarge(frame, render_width, screen, layers, error);
     for(int y = 0; y < view_height; ++y)
       std::memcpy(screen.data + size_t(y) * screen.row_stride, frame + size_t(y) * size_t(render_width), size_t(view_width) * 2);
-    return scene.present_effects(screen, fx, error);
+    return scene.present_layers(screen, layers, error);
   }
 
   // The screen camera's turn as axis * radians per second, and the usual age of a warped render.
@@ -358,14 +365,21 @@ struct Reprojection3D::Impl {
     return camera;
   }
 
+  // Records the picture a warp starts from. Falling drops would be stretched with the wall behind them,
+  // so they stay out of it and are drawn after the warp.
+  bool record_source(const Camera3DValue &camera, SceneDynamicFilter3D dynamic, Error3D &error) {
+    if(!scene.record(packet, error, &camera, settings.overlays ? dynamic : SceneDynamicFilter3D{})) return false;
+    overlays.swap(packet.overlays);
+    weather = packet.environment.weather;
+    packet.environment.weather = {};
+    return true;
+  }
+
   // A fresh frame is a current-camera crop, never a predicted view with new holes.
   bool remove_prediction(const Camera3DValue &recorded_camera, const Camera3DValue &screen_camera,
                          SceneDynamicFilter3D dynamic, Error3D &error) {
     const auto camera = render_camera(screen_camera, false);
-    if(same_camera(recorded_camera, camera)) return true;
-    if(!scene.record(packet, error, &camera, settings.overlays ? dynamic : SceneDynamicFilter3D{})) return false;
-    overlays.swap(packet.overlays);
-    return true;
+    return same_camera(recorded_camera, camera) || record_source(camera, dynamic, error);
   }
 
   void crop(const Slot &source, reproject_detail::Target target) const {
@@ -441,7 +455,8 @@ struct Reprojection3D::Impl {
   }
 
   // The newest native frame becomes the warp source, so switching to warping needs no render.
-  void keep_warm(const uint16_t *color, size_t stride, const Camera3DValue &camera, uint64_t draw_ns, uint64_t done_ns) {
+  void keep_warm(const uint16_t *color, size_t stride, const Camera3DValue &camera, const detail::ScreenLayers3D &layers,
+                 uint64_t draw_ns, uint64_t done_ns) {
     const uint16_t *depth = scene.depth_capture();
     if(!depth || !keys) return;
     Slot &slot = slots[shown_slot];
@@ -453,8 +468,16 @@ struct Reprojection3D::Impl {
     slot.seq = 0;
     slot.record_ns = slot.start_ns = draw_ns;
     slot.done_ns = done_ns;
+    slot.layers = layers;
     slot.valid = slot.has_depth = true;
-    slot.graded = false;
+    slot.finished = slot.weather = false;
+  }
+
+  // The weather keep_warm() left out of the picture it copied.
+  void draw_warm_weather(uint16_t *color, size_t stride, const Camera3DValue &camera) {
+    const Slot &slot = slots[shown_slot];
+    if(slot.layers.weather.enabled)
+      scene.present_weather(slot.layers.weather, camera, {color, stride, slot.depth.get(), size_t(render_width), render_width, 0, render_height}, 0);
   }
 
 #if BLIT_SCENE_HAS_THREADS
@@ -509,12 +532,12 @@ struct Reprojection3D::Impl {
       uint64_t lane_before[4] = {};
       for(size_t i = 0; i < lanes; ++i) lane_before[i] = task_cpu_ns(lane_tids[i]);
       const uint64_t owner_before = thread_cpu_ns();
-      const bool ok = scene.execute_frame(working, target, depth, error, true);
+      const bool ok = scene.execute_frame(working, target, depth, error, &slot.layers);
       uint64_t native = thread_cpu_ns() - owner_before;
       for(size_t i = 0; i < lanes; ++i) native = std::max(native, task_cpu_ns(lane_tids[i]) - lane_before[i]);
 #else
       (void)lanes;
-      const bool ok = scene.execute_frame(working, target, depth, error, true);
+      const bool ok = scene.execute_frame(working, target, depth, error, &slot.layers);
       const uint64_t native = monotonic_ns() - start_ns;
 #endif
       const uint64_t done_ns = monotonic_ns();
@@ -527,7 +550,8 @@ struct Reprojection3D::Impl {
         slot.done_ns = done_ns;
         slot.valid = true;
         slot.has_depth = with_depth;
-        slot.graded = false;
+        slot.finished = false;
+        slot.weather = working.environment.weather.enabled;
       }
       lock.lock();
       executing = false;
@@ -605,8 +629,6 @@ struct Reprojection3D::Impl {
     const auto camera = render_camera(screen_camera, false);
     if(!scene.record(packet, error, &camera, {})) return false;
     const uint64_t recorded_ns = monotonic_ns();
-    PostFx3D fx = ready ? overlap_fx : packet.post_fx;
-    overlap_fx = packet.post_fx;
     {
       std::unique_lock<std::mutex> lock(mutex);
       submit_locked(draw_ns);
@@ -616,12 +638,13 @@ struct Reprojection3D::Impl {
     }
     const uint64_t shown_ns = monotonic_ns();
     Slot &shown = slots[shown_slot];
-    if(scale > 1 && fx.enabled) {
-      // The first image is shown twice and must not be graded twice.
-      if(shown.graded) fx.enabled = false;
-      shown.graded = true;
+    if(!show(shown.color.get(), screen, shown.layers, error)) return false;
+    if(scale > 1 && !shown.finished) {
+      // show() finished the slot itself. The first image is shown twice and must not get its layers twice.
+      shown.finished = true;
+      shown.layers = {};
+      shown.layers.fx.enabled = false;
     }
-    if(!show(shown.color.get(), screen, fx, error)) return false;
     track_camera(screen_camera, draw_ns);
     update_rate(draw_ns);
     if(trace.size() < trace.capacity()) {
@@ -767,9 +790,7 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   if(!self.ensure_started(error)) return false;
   if(self.settings.mode == ReprojectionMode3D::Overlap) return self.overlap_frame(screen, screen_camera, error);
   const auto camera = self.render_camera(screen_camera, true);
-  if(!self.scene.record(self.packet, error, &camera, self.settings.overlays ? dynamic : SceneDynamicFilter3D{}))
-    return false;
-  self.overlays.swap(self.packet.overlays);
+  if(!self.record_source(camera, dynamic, error)) return false;
   const uint64_t recorded_ns = monotonic_ns();
 
   // The newest completed render; a missing, stale-scene or far-away one is replaced synchronously.
@@ -809,7 +830,7 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
                 dz = source_camera.position.z - camera.position.z;
     const float jump = self.settings.jump_distance;
     // Field-of-view changes (zooms) need a fresh frame; 0.01 degrees ignores float noise.
-    const bool usable = shown.valid && shown.has_depth && !shown.graded && (shown.epoch == self.packet.epoch || self.bridging) &&
+    const bool usable = shown.valid && shown.has_depth && !shown.finished && !shown.weather && (shown.epoch == self.packet.epoch || self.bridging) &&
                         std::fabs(source_camera.fov_degrees - camera.fov_degrees) < 0.01f &&
                         dx * dx + dy * dy + dz * dz < jump * jump;
     if(!usable) {
@@ -841,8 +862,12 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
     const float age = std::min(float(draw_ns - source.record_ns) * seconds_per_ns, 0.1f);
     self.render_age_s = self.render_age_s > 0 ? self.render_age_s * 0.75f + age * 0.25f : age;
   }
+  const auto shown_camera = self.render_camera(screen_camera, false);
+  // A turn only needs depth for what is drawn behind something later on.
+  const bool needs_depth = !self.overlays.empty() || self.weather.enabled ||
+                           detail::warped_sun_visibility3d(source.layers.sky, shown_camera, nullptr) > 0;
   // A camera that has not moved since the render (standing still) needs a crop, not a warp.
-  if(same_camera(source_camera, self.render_camera(screen_camera, false))) {
+  if(same_camera(source_camera, shown_camera)) {
     self.crop(source, target);
     splatted_ns = monotonic_ns();
   } else {
@@ -893,9 +918,9 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
                          reproject_detail::warp_needs_refresh(quality, uint32_t(sw) * uint32_t(sh), self.settings.max_fill_span_px,
                                                               self.settings.max_missing_fraction);
     if(turned && quality_enabled && !refresh) {
-      // Only overlays test depth, and a turn's holes all reach the frame's border, where fill has one side.
-      if(self.overlays.empty()) reproject_detail::rotate_color(image, inverse, target);
-      else reproject_detail::rotate_view(image, inverse, target);
+      // A turn's holes all reach the frame's border, where fill has one side and no use for depth.
+      if(needs_depth) reproject_detail::rotate_view(image, inverse, target);
+      else reproject_detail::rotate_color(image, inverse, target);
     }
     if(refresh) {
       const uint64_t prepare_ns = monotonic_ns();
@@ -924,9 +949,14 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   }
   const uint64_t warped_ns = monotonic_ns();
   for(const auto &overlay : self.overlays) reproject_detail::draw_overlay(overlay, screen_camera, screen_view, target);
-  // Grade once after the warp and overlays; the worker's source must remain ungraded.
-  if(self.scale > 1 ? !self.enlarge(target.color, sw, screen, self.packet.post_fx, error)
-                    : !self.scene.present_effects(screen,self.packet.post_fx,error)) return false;
+  if(self.weather.enabled)
+    self.scene.present_weather(self.weather, screen_camera, {target.color, size_t(sw), target.key, size_t(sw), sw, 0, sh}, 1);
+  // The layers go on once, after the warp; the worker's source must stay without them. The sun is the
+  // source's own, but where it shows and what hides it follow the warped picture.
+  const auto &sky = self.slots[self.shown_slot].layers.sky;
+  const detail::ScreenLayers3D layers{self.packet.post_fx, shown_camera, sky, detail::warped_sun_visibility3d(sky, shown_camera, target.key), {}};
+  if(self.scale > 1 ? !self.enlarge(target.color, sw, screen, layers, error)
+                    : !self.scene.present_layers(screen, layers, error)) return false;
   const uint64_t overlaid_ns = monotonic_ns();
   // While held, only the one look-ahead render is submitted.
   if(!submitted && !self.draining && (!self.hold.held() || self.hold.lead_ms() > 0)) {
@@ -980,17 +1010,19 @@ bool Reprojection3D::render_direct(blit::Surface &screen, const Camera3DValue &s
   if(self.settings.mode == ReprojectionMode3D::Off) self.release_capture();
   const int rw = self.render_width, rh = self.render_height;
   const auto camera = self.render_camera(screen_camera, false);
-  PostFx3D post_fx;
+  detail::ScreenLayers3D layers;
   uint64_t rendered_ns;
   if(!adaptive) {
     // Scene3D crops or enlarges to a screen-sized surface, and grades the picture, itself.
     if(!self.scene.render_frame(screen, error, &screen_camera, nullptr)) return false;
     rendered_ns = monotonic_ns();
   } else if(self.scale == 1 && rw == screen.bounds.w && rh == screen.bounds.h) {
-    if(!self.scene.render_frame(screen, error, &screen_camera, &post_fx)) return false;
+    if(!self.scene.render_frame(screen, error, &screen_camera, &layers)) return false;
     rendered_ns = monotonic_ns();
-    self.keep_warm(reinterpret_cast<const uint16_t *>(screen.data), screen.row_stride / 2, camera, draw_ns, rendered_ns);
-    if(!self.scene.present_effects(screen,post_fx,error)) return false;
+    auto *const pixels = reinterpret_cast<uint16_t *>(screen.data);
+    self.keep_warm(pixels, screen.row_stride / 2, camera, layers, draw_ns, rendered_ns);
+    self.draw_warm_weather(pixels, screen.row_stride / 2, camera);
+    if(!self.scene.present_layers(screen, layers, error)) return false;
   } else {
     // Adaptive keeps the whole frame, guard band included, warm for the warp.
     if(!self.screen_fits(screen) || !self.direct) {
@@ -998,11 +1030,12 @@ bool Reprojection3D::render_direct(blit::Surface &screen, const Camera3DValue &s
       return false;
     }
     blit::Surface target(reinterpret_cast<uint8_t *>(self.direct.get()), blit::PixelFormat::RGB565, blit::Size(rw, rh));
-    if(!self.scene.render_frame(target, error, &camera, &post_fx)) return false;
+    if(!self.scene.render_frame(target, error, &camera, &layers)) return false;
     rendered_ns = monotonic_ns();
-    // Before show(), which may grade the frame in place.
-    self.keep_warm(self.direct.get(), size_t(rw), camera, draw_ns, rendered_ns);
-    if(!self.show(self.direct.get(), screen, post_fx, error)) return false;
+    // Before show(), which may finish the frame in place.
+    self.keep_warm(self.direct.get(), size_t(rw), camera, layers, draw_ns, rendered_ns);
+    self.draw_warm_weather(self.direct.get(), size_t(rw), camera);
+    if(!self.show(self.direct.get(), screen, layers, error)) return false;
   }
   ++self.direct_renders;
   if(adaptive) self.times.add(float(rendered_ns - draw_ns) * ms_per_ns);

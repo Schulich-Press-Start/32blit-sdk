@@ -18,6 +18,7 @@
 #include <Platform.hpp>
 #include "detail/ground_shadow.hpp"
 #include "detail/fog.hpp"
+#include "detail/lens_flare.hpp"
 #include "detail/water.hpp"
 #include "detail/weather.hpp"
 #include <algorithm>
@@ -187,6 +188,11 @@ struct Atmosphere {
  sdk::effects::PreparedWeather weather;
  sdk::effects::PreparedWater water[sdk::max_water3d];
  sdk::effects::WaterSpan spans[sdk::max_water3d][pip3D::SCREEN_HEIGHT];
+ static constexpr int guard_x=(pip3D::SCREEN_WIDTH-BLIT3D_SCREEN_WIDTH/BLIT3D_OUTPUT_SCALE)/2;
+ static constexpr int guard_y=(pip3D::SCREEN_HEIGHT-BLIT3D_SCREEN_HEIGHT/BLIT3D_OUTPUT_SCALE)/2;
+ sdk::effects::ShownSun sun;
+ // Free points of the sun per band. A lane writes only the bands it draws; a reused band keeps its count.
+ uint8_t sun_points[pip3D::SCREEN_BAND_COUNT]={};
  Atmosphere() {
   static_assert(float(pip3D::Z_DEPTH_MAX)==sdk::effects::depth_numerator);
   sdk::effects::build_noise_tile(clouds,4);sdk::effects::build_noise_tile(ripples,2);
@@ -198,7 +204,10 @@ struct Atmosphere {
   View view;
   // set_camera() accepted this camera, so its view exists.
   view.set(camera,pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT);
-  if(value.sky.enabled) prepare_sky(value.sky,view,RedBits::High,rows,sky);
+  if(value.sky.enabled) {
+   prepare_sky(value.sky,view,RedBits::High,rows,sky);
+   sun=shown_sun(view,value.sky.sun,sun_radius(view),guard_x,guard_y);
+  }
   if(value.fog.enabled) {
    fog=make_fog(value.fog,camera.near_plane,RedBits::High);
    background=uint16_t(fog.high<<11|fog.middle<<5|fog.low);
@@ -774,6 +783,8 @@ struct Renderer3D::Impl {
    }
    for(size_t i=0;i<frame.alpha_count;++i) draw_billboard(*alpha_order[i],target,band,camera.near_plane);
    if(surrounded&&atmosphere->value.weather.enabled) sdk::effects::draw_weather(pixels,atmosphere->weather);
+   if(surrounded&&atmosphere->value.sky.enabled) atmosphere->sun_points[band]=sdk::effects::free_sun_points(
+    pixels.depth+Atmosphere::guard_x,pixels.depth_stride,pixels.first_row-Atmosphere::guard_y,pixels.rows,atmosphere->sun);
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    billboard_profile.finish();
    Profile::Scope flush_profile(profile.active,profile.flush_bands[band]);
@@ -1320,6 +1331,13 @@ bool Renderer3D::set_environment(const Environment3DValue& value,Error3D& error)
  if(on==impl_->surrounded&&same(impl_->atmosphere->value,value)) return true;
  impl_->atmosphere->value=value;impl_->surrounded=on;
  impl_->view_revision=impl_->next_revision();return true;
+}
+float Renderer3D::sun_visibility() const noexcept {
+ // The bands belong to an older view until the next render.
+ if(!impl_->surrounded||!impl_->atmosphere->value.sky.enabled||impl_->atmosphere->revision!=impl_->view_revision) return 0;
+ unsigned points=0;
+ for(const uint8_t band:impl_->atmosphere->sun_points) points+=band;
+ return float(points)/float(effects::flare_points);
 }
 bool Renderer3D::destroy(Instance3D h,Error3D& error) {
  error=Error3D::None;if(!impl_->valid(h.value,impl_->instances.get(),impl_->config.max_instances)) return fail(error,Error3D::InvalidHandle);

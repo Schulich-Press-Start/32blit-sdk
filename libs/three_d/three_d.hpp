@@ -449,6 +449,11 @@ public:
   /// something is switched on before prepare_environment().
   /// @return false on failure, leaving the environment unchanged.
   bool set_environment(const Environment3DValue& environment, Error3D& error);
+  /// @brief How much of the sun's disc the last render left free: meshes, cutout billboards, water, the
+  /// horizon and the edge of the screen hide it, clouds and alpha billboards do not. Multiply the
+  /// strength of a lens flare by it.
+  /// @return From 0 to 1; 0 without a sky and after a change to the view that was not rendered yet.
+  float sun_visibility() const noexcept;
   /// @brief Remove an instance; its handle becomes stale.
   /// @param instance A live instance.
   /// @param error Receives the reason on failure.
