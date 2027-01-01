@@ -60,6 +60,17 @@ add_executable(post_fx_3d_bench EXCLUDE_FROM_ALL post_fx_3d_bench.cpp "${surface
 target_link_libraries(post_fx_3d_bench PRIVATE BlitScene3D BlitEngine)
 set_target_properties(post_fx_3d_bench PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 
+add_executable(day_cycle_3d_test day_cycle_3d_test.cpp ../day_cycle_3d.cpp)
+target_link_libraries(day_cycle_3d_test PRIVATE Blit3D)
+target_include_directories(day_cycle_3d_test PRIVATE ..)
+set_target_properties(day_cycle_3d_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME Scene3D.DayCycle COMMAND day_cycle_3d_test)
+# Atmosphere kernel cost at 320x240, for the handheld; no pass or fail.
+add_executable(effects_bench EXCLUDE_FROM_ALL ../../../tools/three-d-checks/effects_bench.cpp ../day_cycle_3d.cpp)
+target_link_libraries(effects_bench PRIVATE Blit3D)
+target_include_directories(effects_bench PRIVATE ..)
+set_target_properties(effects_bench PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+
 add_test(NAME Scene3D.Assets COMMAND scene_3d_assets_test)
 add_test(NAME Scene3D.Runtime COMMAND scene_3d_test)
 add_test(NAME UiScreen.Behavior COMMAND ui_screen_test)
