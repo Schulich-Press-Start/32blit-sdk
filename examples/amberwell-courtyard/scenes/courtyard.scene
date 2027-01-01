@@ -67,12 +67,14 @@ entity keeper
   MeshRenderer3D mesh=assets/mesh/keeper.mesh.json material=assets/material/cloth.material.json lighting=1 double_sided=false filter=1 cast_shadows=true
   CharacterController3D radius=0.34 height=1.73 step_height=0.14 collision_mask=1
   Animator3D skeleton=assets/rig/keeper.skel.json animations=assets/rig/keeper.anim3d.json clip=idle speed=1 loop=true
+  Ragdoll3D collision_mask=1 impulse_radius=1.6
   AudioEmitter3D clip=assets/audio/swing.wav min_distance=1 max_distance=9 volume=0.44
 entity sentinel
   Transform3D x=1.85 z=-1.60 rotation_y=1 rotation_w=0
   MeshRenderer3D mesh=assets/mesh/sentinel.mesh.json material=assets/material/cloth.material.json lighting=1 double_sided=false filter=1 cast_shadows=true
   CharacterController3D radius=0.38 height=1.64 step_height=0.14 collision_mask=1
   Animator3D skeleton=assets/rig/sentinel.skel.json animations=assets/rig/sentinel.anim3d.json clip=idle speed=0.92 loop=true
+  Ragdoll3D collision_mask=1 impulse_radius=1.6
 entity camera
   Transform3D x=1.753 y=2.551 z=6.031 rotation_x=-0.19034 rotation_y=0.06847 rotation_z=0.01331 rotation_w=0.97924
   Camera3D fov=56 near_plane=0.10 far_plane=45

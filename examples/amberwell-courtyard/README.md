@@ -30,7 +30,7 @@ Then start `build-windows/Release/game.exe`. On Linux use the `linux` preset and
 
 | SDK feature | Where |
 | --- | --- |
-| Ragdolls: `Scene3D::start_ragdoll` | `collapse()` in `game.cpp` |
+| Ragdolls: `Ragdoll3D` for how they fall, `Scene3D::start_ragdoll` for the hit | the `keeper` and `sentinel` entities, and `collapse()` in `game.cpp` |
 | Skinned characters: `Animator3D` | `animate()`, and the `keeper` and `sentinel` entities |
 | Walking and sliding along walls: `move_and_slide` | `move_actor()` |
 | Line of sight: `raycast_3d` | `clear_between()` |

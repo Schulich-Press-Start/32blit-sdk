@@ -150,17 +150,14 @@ void launch(Pulse &pulse, Vec3D p, Vec3D direction) {
   component<sdk::Light3D>(pulse.entity).enabled = true;
 }
 
-// The warden's engines stop: it falls the way the last shot pushed it.
+// The warden's engines stop: it falls the way the last shot pushed it. How it falls is tuned in the
+// scene, on the warden's Ragdoll3D.
 void drop_warden(const sdk::SceneQueryHit3D &hit, Vec3D shot) {
-  sdk::Ragdoll3DSettings fall;
-  fall.impulse = {shot.x * 2.6f, .8f, shot.z * 2.6f};
+  sdk::Ragdoll3DHit push;
+  push.impulse = {shot.x * 2.6f, .8f, shot.z * 2.6f};
   // Hit one side harder than the other, so it also spins.
-  fall.impulse_point = hit.point;
-  fall.impulse_radius = 1.4f;
-  // The hull is much thicker than its few bones suggest.
-  fall.radius = .11f;
-  fall.collision_mask = (1u << architecture) | (1u << relay_category);
-  scene().start_ragdoll(run.warden, fall);
+  push.impulse_point = hit.point;
+  scene().start_ragdoll(run.warden, push);
   run.wreck = wreck_seconds;
   run.charge_timer = 0;
   // Its power is gone too, whatever colour it was charging in.
