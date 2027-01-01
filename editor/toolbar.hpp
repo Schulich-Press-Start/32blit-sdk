@@ -81,12 +81,15 @@ inline void item_tooltip(const char *format, ...) {
     {measured.x + style.WindowPadding.x * 2.0f, measured.y + style.WindowPadding.y * 2.0f},
     {view->WorkPos.x, view->WorkPos.y, view->WorkPos.x + view->WorkSize.x, view->WorkPos.y + view->WorkSize.y},
     style.ItemSpacing.y);
+  // The tooltip's own text must not use up a width already set for the next widget, as field_label() does.
+  const ImGuiNextItemData next_item = GImGui->NextItemData;
   ImGui::SetNextWindowPos({at.x, at.y});
   if(!ImGui::BeginTooltip()) return;
   ImGui::PushTextWrapPos(style.WindowPadding.x + wrap);
   ImGui::TextUnformatted(text.data(), text.data() + text.size());
   ImGui::PopTextWrapPos();
   ImGui::EndTooltip();
+  GImGui->NextItemData = next_item;
 }
 /// @brief Text that fits a width: the text itself, or a copy shortened in the middle.
 /// @param text Text to show.
@@ -122,6 +125,24 @@ inline float labelled_item_width(const char *label, float trailing = 0.0f) {
   const float available = ImGui::GetContentRegionAvail().x;
   const float reserve = ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().ItemInnerSpacing.x + trailing;
   return std::max(ImGui::GetFontSize() * 4, std::min(available * .65f, available - reserve));
+}
+/// @brief Label of an inspector field: to the left of its value in a wide pane, above it in a narrow one.
+///
+/// Leaves the cursor where the value goes and sets the next widget's width to the rest of the row. The label stays the
+/// last item, so an item_tooltip() right after this call describes it.
+/// @param label Text of the label.
+/// @param trailing_width Width to leave free after the value, such as for a reset button.
+inline void field_label(const char *label, float trailing_width = 0.0f) {
+  const float column = label_column_width(ImGui::GetContentRegionAvail().x,
+    ImGui::CalcTextSize(label).x + ImGui::GetStyle().ItemSpacing.x, ImGui::GetFontSize());
+  const float start = ImGui::GetCursorPosX();
+  if(column > 0.0f) ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(label);
+  if(column > 0.0f) {
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(start + column);
+  }
+  ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - trailing_width));
 }
 /// @brief Places a group of compact buttons against the right edge of the current toolbar row.
 ///

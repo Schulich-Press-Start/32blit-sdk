@@ -97,6 +97,18 @@ namespace editor {
     return std::clamp(std::max(fits, readable), 1, max_zoom);
   }
 
+  /// @brief Width of the label column when a field's label and value share one row.
+  ///
+  /// @param available Width of the whole row, in pixels.
+  /// @param label_width Label width plus the space after it, in pixels.
+  /// @param font_size Current font size, in pixels.
+  /// @return Distance from the row's start to the value, the same for every label that fits, or 0 when the value goes
+  ///   under the label because the pane is narrow or the label is long.
+  inline float label_column_width(float available, float label_width, float font_size) {
+    const float column = std::min(std::floor(available * 0.42f), font_size * 12.0f);
+    return available >= font_size * 20.0f && label_width <= column ? column : 0.0f;
+  }
+
   /// @brief A point on screen, in pixels.
   struct ScreenPoint { float x, y; };
 

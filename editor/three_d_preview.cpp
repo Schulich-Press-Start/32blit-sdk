@@ -51,7 +51,7 @@ namespace editor {
       return nullptr;
     }
     bool input_xyz(const char *label, float values[3]) {
-      ImGui::TextUnformatted(label);
+      field_label(label);
       ImGui::PushID(label);
       const auto &style=ImGui::GetStyle();
       const float width=std::max(0.0f,(ImGui::GetContentRegionAvail().x-2.0f*style.ItemInnerSpacing.x)/3.0f);
@@ -275,9 +275,8 @@ namespace editor {
       int screen_ui_width=0,screen_ui_height=0;
     };
     void property_label(const char *label,float trailing_width=0.0f,const char *help=nullptr) {
-      ImGui::TextUnformatted(label);
+      field_label(label,trailing_width);
       if(help) item_tooltip("%s",help);
-      ImGui::SetNextItemWidth(trailing_width>0.0f?-trailing_width:-std::numeric_limits<float>::min());
     }
     bool asset_combo(const char *label,const std::vector<std::string> &choices,char *value,size_t capacity,bool allow_empty,
                      const char *empty_label="None",const char *help=nullptr) {
@@ -328,8 +327,8 @@ namespace editor {
     // One swatch for a component's r, g and b channels, so a colour is one choice and one Undo step.
     template<class T> bool tint_swatch(T &value) {
       float rgb[]{float(std::min(value.r,255u))/255.f,float(std::min(value.g,255u))/255.f,float(std::min(value.b,255u))/255.f};
+      field_label("Color");
       const bool applied=color_edit_button("##color",rgb);
-      ImGui::SameLine();ImGui::TextUnformatted("Color");
       if(!applied) return false;
       const auto byte=[](float channel) {return uint32_t(std::lround(std::clamp(channel,0.f,1.f)*255.f));};
       value.r=byte(rgb[0]);value.g=byte(rgb[1]);value.b=byte(rgb[2]);
@@ -1239,7 +1238,9 @@ namespace editor {
           const float reset_width=ImGui::GetFrameHeight();
           const float action_width=here?reset_width+style.ItemSpacing.x:0.0f;
           const bool mask=is_collision_mask(*authored_type,*authored);
-          if(hint && *hint->unit) property_label((std::string(field.name)+" ("+hint->unit+")").c_str(),action_width);
+          // Checkboxes for a mask fill several rows, so they start under the label.
+          if(mask) ImGui::TextUnformatted(field.name);
+          else if(hint && *hint->unit) property_label((std::string(field.name)+" ("+hint->unit+")").c_str(),action_width);
           else property_label(field.name,action_width);
           field_tooltip(*type,field);
           bool changed=false;

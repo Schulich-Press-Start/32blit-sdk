@@ -159,8 +159,9 @@ namespace editor {
             else if(target.default_value) scene = target.default_value->c_str();
           }
           if(const auto value = draw_door_field(root, documents, &field == door.scene, draft.value.c_str(),
-                                               scene, door.scene_capacity(), true))
+                                               scene, door.scene_capacity()))
             draft.value.assign(*value);
+          describe_door_field(root, &field == door.scene, draft.value.c_str(), scene, door.scene_capacity());
         } else if(is_collision_category(*type, field)) {
           if(const auto choice = pick_collision_category(collision_categories_, draft.value.c_str()))
             draft.value = std::to_string(*choice);
@@ -422,9 +423,8 @@ namespace editor {
             if(text) sdk::parse_value(sdk::FieldType::UInt32,text,&number);
             rgb[channel]=float(std::min(number,255u))/255.0f;
           }
+          field_label("Color");
           const bool applied=color_edit_button("##color",rgb);
-          ImGui::SameLine();
-          ImGui::TextUnformatted("Color");
           if(applied) {
             std::vector<std::pair<std::string,std::string>> edits;
             for(size_t channel=0;channel<3;++channel)
@@ -439,7 +439,7 @@ namespace editor {
           const auto *y_field=sdk::find_field(*type,"y");
           if(y_field && y_field->type==sdk::FieldType::Float) {
             const auto y_index=static_cast<uint8_t>(y_field-type->fields);
-            ImGui::TextUnformatted("Position XY");
+            field_label("Position XY");
             if(ImGui::BeginTable("##position_xy",2,ImGuiTableFlags_SizingStretchSame)) {
               const auto draw_axis=[&](uint8_t axis_index,const char *axis_name) {
                 const auto &axis=type->fields[axis_index];
@@ -515,23 +515,22 @@ namespace editor {
            (type_name=="ZoneMember3D" && std::string_view(field.name)=="zone"));
         const bool direct_text_field=editable && picker==SpriteField::Other && !door_picker && !category && !field.choice_count && !asset && !clip_field &&
           (field.type==sdk::FieldType::String || field.type==sdk::FieldType::Path);
-        const bool inline_control=!door_picker && (picker!=SpriteField::Other || category || mask_field || field.choice_count || field.type==sdk::FieldType::Bool || numeric_field || direct_text_field || asset || clip_field || entity_field);
-        const float trailing_width=inline_control?action_width:0.0f;
+        const float trailing_width=action_width;
         const char *origin=local[i]?"Local":values[i]?"Prefab: ":value?"Component default":"Default unavailable";
         if(editable) {
-          ImGui::TextUnformatted(field.name);field_tooltip(*type,field);ImGui::SameLine();
-          ImGui::TextDisabled("%s%s",origin,!local[i]&&values[i]?entity.base:"");
+          // Checkboxes for a mask fill several rows, so they start under the label.
+          if(mask_field) ImGui::TextUnformatted(field.name);
+          else field_label(field.name,trailing_width);
+          field_tooltip(*type,field);
         } else {
           ImGui::TextWrapped("%s: %s",field.name,value?(*value?value:"\"\""):"Default unavailable");field_tooltip(*type,field);
           ImGui::TextDisabled("%s%s",origin,!local[i]&&values[i]?entity.base:"");
         }
-        if(picker == SpriteField::Clip) describe_clip(text, descriptor);
-        else if(picker == SpriteField::Asset && sprite && sprite->descriptor_error)
-          ImGui::TextWrapped("%s", sprite->descriptor_error);
         ImGui::PushID(i);
+        const float value_x=ImGui::GetCursorPosX();
         std::optional<std::string_view> selection;
-        if(door_picker) selection = draw_door_field(root, documents, &field == door.scene, text,
-                                                   target ? target : "", door.scene_capacity(), editable);
+        if(editable && door_picker) selection = draw_door_field(root, documents, &field == door.scene, text,
+                                                               target ? target : "", door.scene_capacity(), trailing_width);
         else if(editable && picker!=SpriteField::Other) selection=pick_sprite(documents,picker,text,descriptor,trailing_width);
         std::string category_value;
         if(editable && asset) {
@@ -576,6 +575,8 @@ namespace editor {
         if(editable && !field.choice_count && (numeric_field || direct_text_field)) {
           auto &inline_field=inline_fields_[{index,id,i}];
           if(inline_field.key!=entity.key || !inline_field.pending()) {inline_field.key=entity.key;inline_field.value=inline_field.original=text;inline_field.error.clear();}
+          // A named category also has its number in a box, under the list of names.
+          if(category) ImGui::SetCursorPosX(value_x);
           const float input_width=std::max(0.0f,ImGui::GetContentRegionAvail().x-trailing_width);
           if(numeric_field) {
             std::string normalized;
@@ -605,12 +606,17 @@ namespace editor {
         if(editable && entity_field) {
           const auto *room=sdk::component_info<sdk::Zone3D>();
           const uint16_t room_id=zone_field&&room?scene_.type_id(room->name):UINT16_MAX;
-          const char *label=parent_field?"Parent entity":zone_field?"Room entity":"##entity reference";
-          if(auto chosen=pick_entity_reference(scene_,label,text,parent_field?index:sdk::scene_end,trailing_width,room_id)) {
+          if(auto chosen=pick_entity_reference(scene_,"##entity reference",text,parent_field?index:sdk::scene_end,trailing_width,room_id)) {
             category_value=std::move(*chosen);selection=category_value;
           }
         }
-        if(!editable) { ImGui::PopID(); continue; }
+        // What is wrong with the value, or what a blank one does. Drawn under the whole row.
+        const auto describe_value=[&] {
+          if(picker==SpriteField::Clip) describe_clip(text,descriptor);
+          else if(picker==SpriteField::Asset && sprite && sprite->descriptor_error) ImGui::TextWrapped("%s",sprite->descriptor_error);
+          else if(door_picker) describe_door_field(root,&field==door.scene,text,target?target:"",door.scene_capacity());
+        };
+        if(!editable) { describe_value(); ImGui::PopID(); continue; }
         if(selection && (!local[i] || *selection != local[i])) {
           remember_inspector_scroll(ImGui::GetScrollY());
           edit_scene_field(index,id,i,&*selection);
@@ -619,7 +625,7 @@ namespace editor {
           return;
         }
         if(local[i]) {
-          if(inline_control) ImGui::SameLine();
+          ImGui::SameLine();
           if(reset_icon_button("##reset_default")) {
             if(numeric_field) {
               if(!defer_field_edit(id,i,nullptr,true)) notice_="Finish the current inspector edit first.";
@@ -633,6 +639,7 @@ namespace editor {
           const auto *destination=values[i]?values[i]:field_default(registry_,*type,field,reset_buffer);
           item_tooltip("Remove this local override. Destination: %s",destination?(*destination?destination:"\"\""):"Default unavailable");
         }
+        describe_value();
         if(entity_field) {
           const auto target=resolve_entity_reference(scene_,text);
           if(target.state==EntityReference::State::Missing)
@@ -647,12 +654,14 @@ namespace editor {
     }
   }
 
-  std::optional<std::string_view> ScenePreview::draw_door_field(const fs::path &root, Documents &documents,
-                                                               bool scene_field, const char *value, const char *scene,
-                                                               int scene_capacity, bool editable) {
-    const auto *destination = *scene && std::string_view(scene).size() < static_cast<size_t>(scene_capacity) &&
-      sdk::valid_project_relative_path(scene)
+  const ScenePreview::DoorDestination *ScenePreview::chosen_door_destination(const fs::path &root, const char *scene, int scene_capacity) {
+    return *scene && std::string_view(scene).size() < static_cast<size_t>(scene_capacity) && sdk::valid_project_relative_path(scene)
       ? &door_destination(root, scene) : nullptr;
+  }
+
+  void ScenePreview::describe_door_field(const fs::path &root, bool scene_field, const char *value, const char *scene,
+                                         int scene_capacity) {
+    const auto *destination = chosen_door_destination(root, scene, scene_capacity);
     const bool valid_scene = destination && destination->error.empty();
     const auto capacity = scene_field ? scene_capacity : sdk::string_field_size;
     if(std::string_view(value).size() >= static_cast<size_t>(capacity))
@@ -666,7 +675,13 @@ namespace editor {
       else if(!std::binary_search(destination->arrivals.begin(), destination->arrivals.end(), value))
         ImGui::TextWrapped("No entity with this name and Transform2D in the saved destination scene.");
     }
-    if(!editable) return std::nullopt;
+  }
+
+  std::optional<std::string_view> ScenePreview::draw_door_field(const fs::path &root, Documents &documents,
+                                                               bool scene_field, const char *value, const char *scene,
+                                                               int scene_capacity, float trailing_width) {
+    const auto *destination = chosen_door_destination(root, scene, scene_capacity);
+    const auto capacity = scene_field ? scene_capacity : sdk::string_field_size;
     const char *blank = scene_field ? "No destination scene (blank)" : "No arrival name (blank)";
     return pick_string(blank, value, [&](const auto &option) {
       if(scene_field) {
@@ -682,6 +697,6 @@ namespace editor {
           if(destination->arrivals.empty()) ImGui::TextDisabled("No named entities with Transform2D in the saved scene.");
         }
       }
-    }, capacity);
+    }, capacity, trailing_width);
   }
 }

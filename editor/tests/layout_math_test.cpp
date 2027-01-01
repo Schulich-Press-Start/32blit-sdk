@@ -61,6 +61,16 @@ namespace {
     CHECK(editor::fitted_atlas_zoom(100, 1024, 256, 24, 8) == 1);
   }
 
+  void labels_share_a_row_only_where_both_parts_fit() {
+    // Labels of different lengths put their values in one column.
+    CHECK(near(editor::label_column_width(400, 30, 16), 168) && near(editor::label_column_width(400, 160, 16), 168));
+    // Wide panes keep the value near its label.
+    CHECK(near(editor::label_column_width(1000, 30, 16), 192));
+    // A narrow pane, or a label longer than the column, stacks them. The same pane at 150% is narrow.
+    CHECK(near(editor::label_column_width(300, 30, 16), 0) && near(editor::label_column_width(400, 200, 16), 0));
+    CHECK(near(editor::label_column_width(400, 30, 24), 0));
+  }
+
   void tooltips_stay_clear_of_the_item_and_its_neighbours() {
     const editor::ScreenRect screen{0, 0, 1000, 700};
     // Right-hand pane: beside it, level with the item.
@@ -94,6 +104,7 @@ int main() {
   drags_clamp_to_the_range_and_round_integers_only();
   spans_sit_in_the_middle_of_odd_and_even_ranges();
   atlas_zoom_fits_the_width_but_keeps_cells_readable();
+  labels_share_a_row_only_where_both_parts_fit();
   tooltips_stay_clear_of_the_item_and_its_neighbours();
   long_text_keeps_its_start_and_its_file_name();
   std::puts("Layout math tests passed");
