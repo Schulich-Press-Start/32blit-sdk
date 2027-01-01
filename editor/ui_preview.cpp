@@ -160,7 +160,7 @@ namespace editor {
   }
 
   bool UiPreview::draw_canvas() {
-    if(ImGui::Button("Fit View")) view_.reset();
+    if(compact_button("Fit View")) view_.reset();
     item_tooltip("Reset pan and fit the layout to this pane. Wheel: zoom at the cursor. Middle drag: pan. Left click: select. Left drag: move widget.");
     ImGui::SameLine();
     ImGui::TextDisabled("%d x %d px", layout_.width, layout_.height);
@@ -317,7 +317,7 @@ namespace editor {
     ImGui::PushItemWidth(-FLT_MIN);
     bool changed = edit_pair("Canvas size (w / h)", "##canvas size w", "##canvas size h", layout_.width, layout_.height, 1);
     changed |= draw_font_picker(root, font_paths);
-    if(ImGui::Button("Add Widget")) ImGui::OpenPopup("Add UI widget");
+    if(compact_button("Add Widget")) ImGui::OpenPopup("Add UI widget");
     if(ImGui::BeginPopup("Add UI widget")) {
       if(ImGui::MenuItem("Panel")) { add_widget(ui::Kind::Panel); changed = true; }
       if(ImGui::MenuItem("Label")) { add_widget(ui::Kind::Label); changed = true; }

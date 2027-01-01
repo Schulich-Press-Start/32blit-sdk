@@ -1045,7 +1045,7 @@ namespace editor {
 
   void Documents::draw_files(const std::function<bool(const std::filesystem::path &)> &is_asset_open) {
     if(root_.empty()) { ImGui::TextDisabled("Open the editor with --project to browse files."); return; }
-    if(ImGui::Button("Refresh files")) refresh_files();
+    if(compact_button("Refresh files")) refresh_files();
     if(!copied_path_.empty()) ImGui::TextWrapped("Copied: %s", copied_path_.c_str());
     if(files_.empty()) ImGui::TextDisabled("No project files found.");
     if(!browser_error_.empty()) ImGui::TextWrapped("%s", browser_error_.c_str());

@@ -779,7 +779,7 @@ namespace editor {
         if(!impl_->prepare(view,doc,nlohmann::json::object(),false)) throw std::runtime_error(view.error);
       } catch(const std::exception &error) {view.error=error.what();}
     }
-    if(ImGui::Button("Frame Mesh")) {view.navigation.frame(view.bounds);view.image_dirty=true;}
+    if(compact_button("Frame Mesh")) {view.navigation.frame(view.bounds);view.image_dirty=true;}
     item_tooltip("Right-drag or Alt-left: orbit. Middle/Shift-drag: pan. Wheel: dolly.");
     ImGui::SameLine();
     if(!view.error.empty()) ImGui::TextWrapped("%s",view.error.c_str());
