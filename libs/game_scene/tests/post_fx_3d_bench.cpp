@@ -52,7 +52,7 @@ int main() {
       for(int i=0;i<frames_per_batch;++i) {
         std::copy(source.begin(),source.end(),frame.begin());
         if(!pass.apply(surface,fx,lanes)) return 1;
-        if(mode==4) sdk::detail::draw_lens_flare3d(surface,layers);
+        if(mode==4) sdk::detail::draw_lens_flare3d(surface,layers,lanes);
       }
       const auto end=std::clock();
       if(begin==std::clock_t(-1) || end==std::clock_t(-1)) return 1;

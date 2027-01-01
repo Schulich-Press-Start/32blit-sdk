@@ -2564,7 +2564,7 @@ BLIT3D_VARIANT_BEGIN
         thread_detail::Lock lock(state->post_fx_mutex);
         if(!state->post_fx.apply(surface,layers.fx,lanes)) { error=Error3D::InvalidSurface;return false; }
       }
-      detail::draw_lens_flare3d(surface,layers);
+      detail::draw_lens_flare3d(surface,layers,lanes);
       return true;
     }
     // What belongs to the frame `renderer` has just drawn.

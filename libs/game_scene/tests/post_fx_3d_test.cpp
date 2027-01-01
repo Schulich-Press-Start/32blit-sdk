@@ -1,5 +1,6 @@
 // The second core must not change a graded picture: every size, effect and lane count gives the same pixels.
 #include "post_fx_3d.hpp"
+#include "screen_layers_3d.hpp"
 #include "graphics/surface.hpp"
 #include "../../tests/support/allocation_guard.hpp"
 #include "../../tests/support/check.hpp"
@@ -71,6 +72,39 @@ namespace {
       }
     }
   }
+
+  void both_lanes_draw_the_same_lens_flare(sdk::Renderer3D &renderer) {
+    const blit::Size sizes[] = {{sdk::Renderer3D::render_width(), sdk::Renderer3D::render_height()},
+                                {sdk::Renderer3D::screen_width() / sdk::Renderer3D::output_scale(),
+                                 sdk::Renderer3D::screen_height() / sdk::Renderer3D::output_scale()}};
+    std::mt19937 random(9);
+    sdk::detail::ScreenLayers3D layers;
+    layers.camera.position = {0, 0, 5};
+    layers.sky.enabled = true;
+    layers.sky.lens_flare = 1;
+    // The sun in the middle, in two corners, at an edge, and partly hidden.
+    for(const sdk::Vec3D sun : {sdk::Vec3D{0, .01f, -1}, {-.45f, .3f, -1}, {.5f, .38f, -1}, {.1f, -.35f, -1}}) for(const float free : {1.f, .3f}) {
+      layers.sky.sun = sun;
+      layers.sun_visible = free;
+      for(const auto size : sizes) {
+        const int stride = size.w + 5;
+        std::vector<uint16_t> source(size_t(stride) * size.h);
+        for(auto &pixel : source) pixel = uint16_t(random() & 0x7bef);
+        auto one = source, two = source;
+        const auto draw = [&](std::vector<uint16_t> &pixels, sdk::Renderer3D *lanes) {
+          blit::Surface surface(reinterpret_cast<uint8_t *>(pixels.data()), blit::PixelFormat::RGB565, size);
+          surface.row_stride = uint16_t(stride * 2);
+          const size_t before = test_support::allocations;
+          sdk::detail::draw_lens_flare3d(surface, layers, lanes);
+          CHECK(test_support::allocations == before);
+        };
+        draw(one, nullptr);
+        draw(two, &renderer);
+        CHECK(one != source);
+        CHECK(one == two);
+      }
+    }
+  }
 }
 
 int main() {
@@ -81,4 +115,5 @@ int main() {
   CHECK(renderer);
   a_task_runs_once_on_each_lane(*renderer);
   both_lanes_give_the_pixels_of_one(*renderer);
+  both_lanes_draw_the_same_lens_flare(*renderer);
 }
