@@ -238,6 +238,8 @@ namespace editor {
       Navigation navigation;
       std::vector<PickMesh> meshes;
       std::vector<PickBillboard> billboards;
+      // Spot lights by object, for the cone of the selected one.
+      std::map<uint32_t,sdk::Light3D> spots;
       Bounds bounds;
       ImVec2 left_start{};
       bool left_dragged=false;
@@ -429,12 +431,13 @@ namespace editor {
           material_dependencies(v,material->get_ref<const std::string &>());
     }
     void describe(PreviewView &v,const sdk::SceneDocument &doc,const nlohmann::json &registry,PreviewScene3D &prepared,bool include_sources=true) {
-      v.meshes.clear();v.billboards.clear();v.bounds={};v.dependencies.clear();
+      v.meshes.clear();v.billboards.clear();v.spots.clear();v.bounds={};v.dependencies.clear();
       if(include_sources) for(const auto &source:doc.sources()) dependency(v,source.path);
       for(uint32_t i=0;i<doc.objects().size();++i) {
         if(doc.objects()[i].prefab) continue;
         sdk::Collider3D collider;
         if(effective(doc,i,registry,collider)&&*collider.convex_mesh) mesh_dependencies(v,collider.convex_mesh);
+        if(sdk::Light3D light;effective(doc,i,registry,light)&&light.kind==sdk::LightKind3D::Spot) v.spots[i]=light;
         sdk::Sprite3D sprite;sdk::Ui3D panel;sdk::Decal3D decal;
         const bool sprite_present=effective(doc,i,registry,sprite)&&*sprite.asset;
         const bool ui_present=effective(doc,i,registry,panel)&&*panel.asset;
@@ -688,6 +691,14 @@ namespace editor {
         if(v.zone_boxes.size()<128) v.zone_boxes.resize(128);
         const auto written=v.scene->zone_debug(&zones_camera,v.zone_boxes.data(),v.zone_boxes.size());
         draw_zone_overlay3d(draw,projection,v.zone_boxes.data(),written,selected);
+      }
+      if(const auto spot=v.spots.find(selected);spot!=v.spots.end() && v.scene) {
+        // The live pose, so the cone follows the gizmo while it is dragged.
+        sdk::Affine3D pose;
+        const auto &light=spot->second;
+        if(v.scene->world_transform(selected,pose))
+          draw_spot_cone3d(draw,projection,{{pose.m[3],pose.m[7],pose.m[11]},{-pose.m[2],-pose.m[6],-pose.m[10]},
+                                            {},light.range,light.intensity,light.angle,light.softness});
       }
       ImVec2 game_start,game_end;
       if(v.show_screen_ui && v.screen_ui.texture && game_frame_rect3d({v.navigation.camera(),top,size},v.game_width,v.game_height,game_start,game_end))
@@ -952,6 +963,7 @@ namespace editor {
         case Placement3D::Camera: return {"Camera3D","camera"};
         case Placement3D::DirectionalLight: return {"Light3D","directional"};
         case Placement3D::PointLight: return {"Light3D","point"};
+        case Placement3D::SpotLight: return {"Light3D","spot"};
         case Placement3D::Room: return {"Zone3D","room"};
         case Placement3D::Door: return {"Portal3D","door"};
       }
@@ -1007,6 +1019,10 @@ namespace editor {
         case Placement3D::PointLight: {
           sdk::Light3D light;light.kind=sdk::LightKind3D::Point;
           added=place(light,at(camera.target));break;
+        }
+        case Placement3D::SpotLight: {
+          sdk::Light3D light;light.kind=sdk::LightKind3D::Spot;
+          added=place(light,camera_transform(camera));break;
         }
         // A room or a door is placed where the view is aimed, at the defaults: the author sizes it in the inspector,
         // and the debug overlay shows the box that results.
@@ -1347,6 +1363,9 @@ namespace editor {
       item_tooltip("Creates a saved camera and deactivates the previous editable active camera. One Undo step.");
       if(ImGui::Button("Add directional light from view")) place_three_d(project,Placement3D::DirectionalLight);
       if(ImGui::Button("Add point light at view target")) place_three_d(project,Placement3D::PointLight);
+      if(ImGui::Button("Add spot light from view")) place_three_d(project,Placement3D::SpotLight);
+      item_tooltip("A cone of light that shines where this view looks, such as a flashlight or a lamp. Make it a child "
+                            "of the camera to carry it along.");
       if(ImGui::Button("Add room (Zone3D) at view target")) place_three_d(project,Placement3D::Room);
       item_tooltip("An axis-aligned room box. Its contents are submitted only when this view's camera can "
                             "reach it, so switch on Rooms and doors to see what that hides.");

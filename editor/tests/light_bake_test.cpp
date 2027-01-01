@@ -50,10 +50,11 @@ namespace {
       "entity crate\n  Transform3D\n  Parent3D parent=@lift\n  MeshRenderer3D mesh=a.mesh.json\n"
       "entity lamp\n  Transform3D\n  Parent3D parent=@lift\n  Light3D kind=1\n"
       "entity sun\n  Transform3D\n  Light3D\n"
-      "entity off\n  Transform3D\n  Light3D enabled=false\n");
+      "entity off\n  Transform3D\n  Light3D enabled=false\n"
+      "entity torch\n  Transform3D\n  Light3D kind=2\n");
     const auto plan = editor::plan_light_bake(scene);
     CHECK(refused(plan.meshes, "crate", "lift") && refused(plan.lights, "lamp", "lift"));
-    CHECK(offered(plan.lights, "sun") && !item(plan.lights, "off"));
+    CHECK(offered(plan.lights, "sun") && !item(plan.lights, "off") && !item(plan.lights, "torch"));
   }
 
   void a_bake_that_is_too_large_offers_the_detail_that_fits() {

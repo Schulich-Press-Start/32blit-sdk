@@ -66,7 +66,8 @@ namespace editor {
       if(object.prefab) continue;
       if(has(scene, i, "MeshRenderer3D") && !value(scene, i, "MeshRenderer3D", "mesh", "").empty())
         plan.meshes.push_back({object.key, mesh_reason(scene, i)});
-      if(has(scene, i, "Light3D") && enabled(scene, i, "Light3D")) plan.lights.push_back({object.key, movement(scene, i)});
+      // Spot lights also shine on baked meshes while the game runs, so baking one would light them twice.
+      if(has(scene, i, "Light3D") && value(scene, i, "Light3D", "kind", "0") != "2" && enabled(scene, i, "Light3D")) plan.lights.push_back({object.key, movement(scene, i)});
     }
     return plan;
   }
