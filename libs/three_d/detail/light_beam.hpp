@@ -51,7 +51,7 @@ inline void build_beam_image(float start_width, float end_width, uint8_t *alpha)
     // Never thinner than about one texel, or a narrow lamp would break into dots.
     const float half = std::max(start + (end - start) * down, 2.2f / float(beam_image_width));
     // The same light spread over a wider beam is weaker, and dust swallows the rest of it.
-    const float along = smooth(0, 0.05f, down) * (1.0f - smooth(0.3f, 1.0f, down)) * (0.45f + 0.55f * std::min(start / half, 1.0f));
+    const float along = smooth(0, 0.15f, down) * (1.0f - smooth(0.3f, 1.0f, down)) * (0.45f + 0.55f * std::min(start / half, 1.0f));
     for(int x = 0; x < beam_image_width; ++x) {
       const float side = (float(x) + 0.5f - float(beam_image_width) * 0.5f) / (float(beam_image_width) * 0.5f) / half;
       const float across = unit(1.0f - side * side);

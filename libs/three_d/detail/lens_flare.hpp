@@ -71,7 +71,7 @@ inline PreparedFlare prepare_flare(const FlareSun &sun, int width, int height, C
   const float apart = 0.35f + 0.65f * smooth(0, 0.3f * size, std::sqrt(away_x * away_x + away_y * away_y));
   const float power = unit(strength);
   const Channels light = channels(sun_color, red);
-  flare.glow[0] = make_glow(GlowShape::Halo, sun.x, sun.y, size * 0.45f, size * 0.45f, light, power * 0.55f, width, height);
+  flare.glow[0] = make_glow(GlowShape::Halo, sun.x, sun.y, size * 0.3f, size * 0.3f, light, power * 0.55f, width, height);
   for(int i = 0; i < PreparedFlare::ghost_count; ++i) {
     const Ghost &ghost = ghosts[i];
     flare.glow[i + 1] = make_glow(ghost.shape, sun.x + away_x * ghost.along, sun.y + away_y * ghost.along, ghost.radius * size,
