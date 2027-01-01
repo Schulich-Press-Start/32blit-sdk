@@ -108,10 +108,52 @@ private:
         const uint32_t alpha = level.coverage ? level.coverage[at] : 255u, weight = alpha >= 128 ? 4096u : 16u;
         return {r * r * weight, g * g * weight, b * b * weight, weight, alpha << 12};
     }
+    // The rounded root of a quarter of `squares`, which add up four values whose sum is `sum`. The
+    // plain average is never above it and seldom far below.
+    static uint32_t root_of_four(uint32_t squares, uint32_t sum) noexcept {
+        uint32_t root = (sum + 2) >> 2;
+        while (squares >= (2 * root + 1) * (2 * root + 1)) ++root;
+        return root;
+    }
+    // The same result as reading four texels one by one, for the blocks that make up nearly all of a
+    // texture: all solid or all hidden. Animated textures pay for this on every update.
+    bool reduce_block(uint32_t x, uint32_t y, Mean &mean) noexcept {
+        const Level &level = levels_[1], &base = levels_[0];
+        const size_t above = (size_t(y) << (base.shift + 1)) | (x << 1), below = above + (size_t(1) << base.shift);
+        const size_t at = (size_t(y) << level.shift) | x;
+        uint32_t weight = 4096, alpha = 4 * 255;
+        if (const uint8_t *coverage = base.coverage) {
+            const uint32_t a = coverage[above], b = coverage[above + 1], c = coverage[below], d = coverage[below + 1];
+            if (((a & b & c & d) ^ (a | b | c | d)) & 128u) return false;
+            if (a < 128) weight = 16;
+            alpha = a + b + c + d;
+            const_cast<uint8_t *>(level.coverage)[at] = uint8_t((alpha + 2) >> 2);
+        }
+        const uint32_t a = base.texels[above], b = base.texels[above + 1], c = base.texels[below], d = base.texels[below + 1];
+        uint32_t color = a, red, green, blue;
+        if (a == b && a == c && a == d) {
+            const uint32_t r = a >> 11, g = (a >> 5) & 63u, v = a & 31u;
+            red = 4 * r * r; green = 4 * g * g; blue = 4 * v * v;
+        } else {
+            const auto channel = [&](int shift, uint32_t mask, uint32_t &squares) {
+                const uint32_t p = (a >> shift) & mask, q = (b >> shift) & mask, r = (c >> shift) & mask, s = (d >> shift) & mask;
+                squares = p * p + q * q + r * r + s * s;
+                return root_of_four(squares, p + q + r + s);
+            };
+            color = channel(11, 31, red) << 11;
+            color |= channel(5, 63, green) << 5;
+            color |= channel(0, 31, blue);
+        }
+        const_cast<uint16_t *>(level.texels)[at] = uint16_t(color);
+        const uint32_t quarter = weight / 4;
+        mean = {red * quarter, green * quarter, blue * quarter, weight, alpha << 10};
+        return true;
+    }
     Mean reduce(int index, uint32_t x, uint32_t y) noexcept {
         const Level &level = levels_[index], &finer = levels_[index - 1];
         const uint32_t wide = finer.mask_u > level.mask_u, tall = finer.mask_v > level.mask_v;
         Mean mean;
+        if (index == 1 && wide && tall && reduce_block(x, y, mean)) return mean;
         for (uint32_t row = 0; row <= tall; ++row)
             for (uint32_t column = 0; column <= wide; ++column) {
                 const uint32_t fx = (x << wide) + column, fy = (y << tall) + row;
