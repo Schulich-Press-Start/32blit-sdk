@@ -766,7 +766,7 @@ namespace editor {
             names+=(names.empty()?"":", ")+std::string(object.key)+" ("+type->name+")";
           }
         }
-        if(!names.empty()) view.error+="\nUnfinished: "+names+(more?" and "+std::to_string(more)+" more":std::string())+".";
+        if(!names.empty()) view.error="Unfinished: "+names+(more?" and "+std::to_string(more)+" more":std::string())+".\n"+view.error;
       }
     }
     return view.error.empty();

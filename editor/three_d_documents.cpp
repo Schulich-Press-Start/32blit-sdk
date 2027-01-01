@@ -97,7 +97,7 @@ void Documents::draw_material(Tab &tab) {
             if(ImGui::Selectable(path.c_str(), path == draft.texture)) { texture = path; changed = true; }
         ImGui::EndCombo();
     }
-    wrapped_hint("PNG or JPEG without transparency. Each side must be a power of two, such as 64 or 128, and at most 2048.");
+    wrapped_hint("PNG or JPEG. Each side must be a power of two, such as 64 or 128, and at most 2048. See-through PNG pixels cut holes.");
     if(changed) {
         try {
             auto color = Json::array();
