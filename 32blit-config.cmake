@@ -29,12 +29,15 @@ if (NOT DEFINED BLIT_ONCE)
 	set(CMAKE_CXX_STANDARD 17)
 	set(CMAKE_CXX_EXTENSIONS OFF)
 
-	# Visual Studio otherwise compiles the files of a target one at a time. These settings start one compiler per file,
-	# up to CL_MPCount (by default, the number of processors) across all targets, and leave the compiler options alone.
-	list(APPEND CMAKE_VS_GLOBALS UseMultiToolTask=true EnforceProcessCountAcrossBuilds=true)
-	# Let libraries compile at the same time instead of after the libraries they use; only the game's link waits.
-	if(NOT DEFINED CMAKE_OPTIMIZE_DEPENDENCIES)
-		set(CMAKE_OPTIMIZE_DEPENDENCIES ON)
+	if(CMAKE_GENERATOR MATCHES "^Visual Studio")
+		# Visual Studio otherwise compiles the files of a target one at a time. These settings start one compiler per
+		# file, up to CL_MPCount (by default, the number of processors) across all targets, and leave the compiler
+		# options alone.
+		list(APPEND CMAKE_VS_GLOBALS UseMultiToolTask=true EnforceProcessCountAcrossBuilds=true)
+		# Let libraries compile at the same time instead of after the libraries they use; only the game's link waits.
+		if(NOT DEFINED CMAKE_OPTIMIZE_DEPENDENCIES)
+			set(CMAKE_OPTIMIZE_DEPENDENCIES ON)
+		endif()
 	endif()
 	# Scene projects read authored files directly. Keep the legacy package's
 	# tool discovery for existing callers, and for any packer used explicitly.
