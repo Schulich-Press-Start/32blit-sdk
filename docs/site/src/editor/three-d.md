@@ -103,7 +103,7 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | Component | Controls |
 | --- | --- |
 | `Transform3D` | **Position XYZ (metres)**, **Scale XYZ** and **Rotation XYZ (degrees)**. The line above them says whether the position is in world space or local to a parent (`Parent3D`). The file stores the rotation as a quaternion. On a camera entity, **Align this saved camera to view** copies the current view into the camera's transform. |
-| `MeshRenderer3D` | **Mesh**, **Material override** (**Mesh materials** uses the mesh's own materials) and **Texture override** (an image drawn instead of the material's texture; **Material texture** keeps it), and **Color**, a tint. Under **Advanced / all fields**: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter`, the tint `r`, `g`, `b`, `textured`, `texture` and `vertex_colors`. |
+| `MeshRenderer3D` | **Mesh**, **Material override** (**Mesh materials** uses the mesh's own materials) and **Texture override** (an image drawn instead of the material's texture; **Material texture** keeps it), **Color**, a tint, and **Reflection** for [shiny metal](../start/3d-materials.md#shiny-metal) with its strength, tint and picture. The viewport shows each change at once. Under **Advanced / all fields**: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter`, the tint `r`, `g`, `b`, `textured`, `texture`, `vertex_colors` and the `reflection` fields. |
 | `Camera3D` | `fov` (vertical, in degrees), `near_plane`, `far_plane` and `active`. The scene renders through its one active camera. |
 | `Light3D` | `kind` (**Directional** or **Point**), colour `r`, `g`, `b`, `intensity`, `range` (point lights), `enabled`, ground shadows (`cast_shadows`, `shadow_plane_y`, `shadow_opacity`) and `ambient`, the scene's ambient fill level, read from the directional light. A directional light shines along the entity's -Z axis. |
 | `Motion3D` | Constant velocity (metres per second) and spin (degrees per second), applied while the game runs. |
@@ -216,6 +216,7 @@ Open a `.material.json` from **Project Files** to edit it in **Documents**:
 
 - **Diffuse RGB**: the base colour. Click the swatch to pick it.
 - **Texture**: a PNG or JPEG with power-of-two sizes up to 2048 pixels, or **Untextured**. Textures are converted to RGB565; PNG alpha cuts holes without treating black as a key.
+- **Reflection**: makes it shiny, with a built-in metal, the scene's sky or your own picture. **Reflection strength** and **Reflection tint** appear once it is on. See [Shiny metal](../start/3d-materials.md#shiny-metal).
 - Each choice is one undo step. Save the file to see it in the 3D views. **Show Text** shows the JSON.
 
 The material colour multiplies the texture. To use a different material on one object, set **Material override** on its `MeshRenderer3D`; to tint it, show it untextured, swap its texture or turn its vertex colours off, use the `r`, `g`, `b`, `textured`, **Texture override** and `vertex_colors` fields. A running game can change all of those on any frame; only the mesh and material files need a reload. See [Changing materials at runtime](../start/3d-materials.md#changing-materials-at-runtime). Texture formats, filters and mapping are explained in [Materials, textures and vertex colours](../start/3d-materials.md).

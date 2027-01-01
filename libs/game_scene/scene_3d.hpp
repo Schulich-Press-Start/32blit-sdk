@@ -260,6 +260,8 @@ namespace sdk {
     Point points[4];
     /// @brief Sky, fog, weather and water.
     Environment3DValue environment{};
+    /// @brief The reflection picture to repaint with environment.sky, or empty when nothing mirrors the sky.
+    Texture3D sky_reflection{};
   };
 
   /// @brief One Scene3D frame split into plain values: Scene3D::record() fills it on the thread
@@ -279,7 +281,7 @@ namespace sdk {
       Affine3D world{};
       /// @brief Whether the instance casts the planar ground shadow.
       bool cast_shadows = false;
-      /// @brief Lighting, mapping, sidedness and filter.
+      /// @brief Lighting, mapping, sidedness, filter and reflection.
       MeshRenderOptions3D options{};
       /// @brief Unique mesh to shift, or empty when the instance does not scroll.
       Mesh3D scroll_mesh{};
@@ -614,6 +616,15 @@ namespace sdk {
     /// @param error Receives the reason on failure.
     /// @return false without an active scene, or when the image cannot be loaded or exceeds the session budgets.
     bool preload_texture(std::string_view texture, SceneError &error);
+    /// @brief Load a reflection into the active scene, so MeshRenderer3D::reflection can switch to it while
+    /// the game runs, for example when a sword turns to gold. Call it after a load, outside update(); looks
+    /// that a MeshRenderer3D or a material in the scene (or a prefab) uses are loaded already.
+    /// The reflection stays loaded until the next load or restore.
+    /// @param look The look; Material and None need nothing.
+    /// @param picture Project-relative panorama for ReflectionLook3D::Picture, as MeshRenderer3D::reflection_picture would name it.
+    /// @param error Receives the reason on failure.
+    /// @return false without an active scene, or when the picture cannot be loaded or exceeds the session budgets.
+    bool preload_reflection(ReflectionLook3D look, std::string_view picture, SceneError &error);
     /// @brief Replace a loaded texture's pixels in place: same size, no allocation, no file access.
     /// Every mesh and material showing it, in every view sharing the session, draws the new
     /// pixels from the next render. A later load uploads the image file's pixels again.

@@ -1415,6 +1415,92 @@ namespace {
   }
   bool same(Rgb565 a, Rgb565 b) { return a.r == b.r && a.g == b.g && a.b == b.b; }
 
+  void reflections_come_from_components_and_materials_and_switch_live() {
+    // Room for the old scene's pictures next to the new one's.
+    auto roomy = config();
+    roomy.renderer.resource_budget_bytes = 256 * 1024;
+    Runtime runtime(roomy);
+    auto &project = runtime.project;
+    project.put("assets/room.png", solid_png(4, 0, 0, 255));
+    project.put("assets/hall.png", solid_png(4, 0, 255, 0));
+    project.put("assets/steel.material.json", "{\"version\":1,\"color\":[255,0,0],\"reflection\":\"Picture\",\"reflection_picture\":\"assets/room.png\","
+      "\"reflection_strength\":0.5,\"reflection_tint\":[255,255,255]}");
+    project.put("assets/paint.material.json", "{\"version\":1,\"color\":[255,0,0]}");
+    const std::string hero = "scene 1 Shiny\nentity hero\n Transform3D\n MeshRenderer3D mesh=assets/quad.mesh.json lighting=0 material=assets/";
+    Frame frame;
+    sdk::Error3D error;
+    const auto draw = [&] {
+      CHECK(runtime.scene.render(frame.surface, error));
+      return centre(frame);
+    };
+    const auto load = [&](const std::string &text) {
+      project.put("shiny.scene", text);
+      CHECK(runtime.scenes.load("shiny.scene", runtime.error));
+      return runtime.world.get<sdk::MeshRenderer3D>(runtime.world.find("hero"));
+    };
+    // The same look from a material and from the component gives the same pixels, and the component's
+    // strength and tint apply to a material's look.
+    auto *mesh = load(hero + "steel.material.json\n" + camera_light);
+    const auto half = draw();
+    CHECK(half.r >= 14 && half.r <= 16 && half.g <= 1 && half.b >= 14 && half.b <= 16);
+    const auto allocations = test_support::allocations;
+    mesh->reflection_strength = 0;
+    const auto paint = draw();
+    CHECK(paint.r == 31 && paint.g == 0 && paint.b == 0);
+    mesh->reflection_strength = 1;
+    mesh->reflection_b = 0;
+    CHECK(draw().b == 0);
+    mesh->reflection = sdk::ReflectionLook3D::None;
+    CHECK(same(draw(), paint));
+    CHECK(test_support::allocations == allocations);
+
+    mesh = load(hero + "paint.material.json reflection=7 reflection_picture=assets/room.png reflection_strength=.5\n"
+      "prefab spare\n Transform3D\n MeshRenderer3D mesh=assets/quad.mesh.json reflection=3\n" + camera_light);
+    CHECK(same(draw(), half));
+    // A prefab's look is loaded with the scene; any other one needs a preload.
+    mesh->reflection = sdk::ReflectionLook3D::Gold;
+    mesh->reflection_strength = 1;
+    runtime.step();
+    const auto gold = draw();
+    CHECK(gold.r > gold.b);
+    sdk::ScenePacket3D packet;
+    packet.instances.reserve(8); packet.billboards.reserve(8); packet.overlays.reserve(8);
+    CHECK(runtime.scene.record(packet, error) && runtime.scene.execute(packet, frame.surface, nullptr, error));
+    CHECK(same(centre(frame), gold));
+    mesh->reflection = sdk::ReflectionLook3D::Picture;
+    std::strcpy(mesh->reflection_picture, "assets/hall.png");
+    CHECK(!runtime.scene.render(frame.surface, error) && error == sdk::Error3D::InvalidTexture);
+    CHECK(std::strstr(runtime.scene.last_error().message, "preload_reflection"));
+    CHECK(runtime.scene.preload_reflection(sdk::ReflectionLook3D::Picture, "assets/hall.png", runtime.error));
+    const auto hall = draw();
+    CHECK(hall.r == 0 && hall.g == 63 && hall.b == 0);
+    CHECK(!runtime.scene.preload_reflection(sdk::ReflectionLook3D::Picture, "assets/missing.png", runtime.error));
+    mesh->reflection_strength = 2;
+    CHECK(!runtime.scene.render(frame.surface, error) && error == sdk::Error3D::InvalidRenderOptions);
+
+    // Sky follows the scene's Sky3D through the day, and shows a plain day without one.
+    const std::string mirror = hero + "paint.material.json reflection=6\n" + camera_light;
+    mesh = load(mirror);
+    const auto day = draw();
+    mesh = load(mirror + "entity sky\n Sky3D time=12\n");
+    const auto noon = draw();
+    CHECK(day.b > day.r && noon.b > noon.r);
+    auto *sky = runtime.world.get<sdk::Sky3D>(runtime.world.find("sky"));
+    sky->time = 0;
+    const auto sky_allocations = test_support::allocations;
+    runtime.step();
+    const auto night = draw();
+    CHECK(test_support::allocations == sky_allocations);
+    CHECK(night.r + night.g + night.b < (noon.r + noon.g + noon.b) / 2);
+
+    // A Picture look without its picture, and a material with an unknown look, are load errors.
+    project.put("shiny.scene", hero + "paint.material.json reflection=7\n" + camera_light);
+    CHECK(!runtime.scenes.load("shiny.scene", runtime.error) && std::strstr(runtime.error.message, "reflection_picture"));
+    project.put("assets/odd.material.json", "{\"version\":1,\"reflection\":\"Silver\"}");
+    project.put("shiny.scene", hero + "odd.material.json\n" + camera_light);
+    CHECK(!runtime.scenes.load("shiny.scene", runtime.error) && std::strstr(runtime.error.message, "DarkSteel"));
+  }
+
   void mesh_tint_texture_and_vertex_colours_switch_live_without_allocating() {
     Runtime runtime;
     auto &project = runtime.project;
@@ -4089,6 +4175,7 @@ namespace {
 int main() {
   saved_mesh_options_reach_rendering_preview_and_picking();
   mesh_tint_texture_and_vertex_colours_switch_live_without_allocating();
+  reflections_come_from_components_and_materials_and_switch_live();
   ambient_level_scales_lit_brightness();
   new_runtime_components_require_prepared_entities();
   scene_directional_shadows_reflect_parented_runtime_changes_and_restore();

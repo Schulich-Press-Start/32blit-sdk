@@ -325,15 +325,34 @@ namespace editor {
       int cutoff=int(value.alpha_cutoff);property_label("Alpha cutoff",0,help("alpha_cutoff"),set_here("alpha_cutoff"));if(slider_field("##cutoff",cutoff,0,255)) {value.alpha_cutoff=uint32_t(cutoff);changed=true;}
       changed|=ImGui::Checkbox("Visible",&value.visible);changed|=ImGui::Checkbox("Lit",&value.lit);item_tooltip("%s",help("lit"));return changed;
     }
-    // One swatch for a component's r, g and b channels, so a colour is one choice and one Undo step.
-    template<class T,class SetHere> bool tint_swatch(T &value,const SetHere &set_here) {
-      float rgb[]{float(std::min(value.r,255u))/255.f,float(std::min(value.g,255u))/255.f,float(std::min(value.b,255u))/255.f};
-      field_label("Color",0.0f,set_here("r")||set_here("g")||set_here("b"));
-      const bool applied=color_edit_button("##color",rgb);
-      if(!applied) return false;
+    // One swatch for three channels of a component, so a colour is one choice and one Undo step.
+    bool color_swatch(const char *label,const char *id,uint32_t &r,uint32_t &g,uint32_t &b,bool set_here) {
+      float rgb[]{float(std::min(r,255u))/255.f,float(std::min(g,255u))/255.f,float(std::min(b,255u))/255.f};
+      field_label(label,0.0f,set_here);
+      if(!color_edit_button(id,rgb)) return false;
       const auto byte=[](float channel) {return uint32_t(std::lround(std::clamp(channel,0.f,1.f)*255.f));};
-      value.r=byte(rgb[0]);value.g=byte(rgb[1]);value.b=byte(rgb[2]);
+      r=byte(rgb[0]);g=byte(rgb[1]);b=byte(rgb[2]);
       return true;
+    }
+    template<class T,class SetHere> bool tint_swatch(T &value,const SetHere &set_here) {
+      return color_swatch("Color","##color",value.r,value.g,value.b,set_here("r")||set_here("g")||set_here("b"));
+    }
+    // What a mesh mirrors, next to its other appearance. Everything but the look only shows once it does something.
+    template<class SetHere> bool reflection_controls(const std::vector<std::string> &images,sdk::MeshRenderer3D &value,const SetHere &set_here) {
+      const auto help=[](const char *field) {return field_help("MeshRenderer3D",field);};
+      const auto &look=*sdk::find_field(*sdk::component_info<sdk::MeshRenderer3D>(),"reflection");
+      bool changed=false;
+      property_label("Reflection",0,help("reflection"),set_here("reflection"));
+      if(const auto choice=pick_field_choice(look,std::to_string(uint32_t(value.reflection)).c_str(),"##reflection")) {value.reflection=sdk::ReflectionLook3D(*choice);changed=true;}
+      if(value.reflection==sdk::ReflectionLook3D::None) return changed;
+      if(value.reflection==sdk::ReflectionLook3D::Picture)
+        changed|=asset_combo("Reflected picture",images,value.reflection_picture,sizeof(value.reflection_picture),false,set_here("reflection_picture"),"",help("reflection_picture"));
+      float strength=value.reflection_strength;
+      property_label("Reflection strength",0,help("reflection_strength"),set_here("reflection_strength"));
+      if(numeric_edit<float>("##reflection strength",sdk::FieldType::Float,value.reflection_strength,strength,-1.0f,.01f,0,1)) {value.reflection_strength=strength;changed=true;}
+      changed|=color_swatch("Reflection tint","##reflection tint",value.reflection_r,value.reflection_g,value.reflection_b,
+        set_here("reflection_r")||set_here("reflection_g")||set_here("reflection_b"));
+      return changed;
     }
   }
 
@@ -419,7 +438,8 @@ namespace editor {
       if(name.empty()) return;
       dependency(v,name);
       const auto json=assets->json(name);
-      if(const auto texture=json->find("texture");texture!=json->end() && texture->is_string()) dependency(v,texture->get_ref<const std::string &>());
+      for(const char *field:{"texture","reflection_picture"})
+        if(const auto image=json->find(field);image!=json->end() && image->is_string()) dependency(v,image->get_ref<const std::string &>());
     }
     void mesh_dependencies(PreviewView &v,std::string_view name) {
       dependency(v,name);
@@ -462,7 +482,7 @@ namespace editor {
         sdk::Transform3D transform; sdk::MeshRenderer3D renderer;
         if(!effective(doc,i,registry,transform) || !effective(doc,i,registry,renderer) || !*renderer.mesh) continue;
         if(const auto *error=sdk::validate_transform3d(transform)) throw std::runtime_error(error);
-        mesh_dependencies(v,renderer.mesh);material_dependencies(v,renderer.material);dependency(v,renderer.texture);
+        mesh_dependencies(v,renderer.mesh);material_dependencies(v,renderer.material);dependency(v,renderer.texture);dependency(v,renderer.reflection_picture);
         if(!renderer.visible) continue;
         sdk::Affine3D affine;
         if(!prepared.world_transform(i,affine)) throw std::runtime_error("Cannot resolve prepared world transform.");
@@ -855,6 +875,7 @@ namespace editor {
     try {
       const auto validate=[&](auto value,auto validator) {if(effective(scene_,index,registry_,value)) failure=validator(value);};
       if(name=="Transform3D") validate(sdk::Transform3D{},sdk::validate_transform3d);
+      else if(name=="MeshRenderer3D") validate(sdk::MeshRenderer3D{},sdk::validate_mesh_renderer3d);
       else if(name=="Camera3D") validate(sdk::Camera3D{},sdk::validate_camera3d);
       else if(name=="Light3D") validate(sdk::Light3D{},sdk::validate_light3d);
       else if(name=="Motion3D") validate(sdk::Motion3D{},sdk::validate_motion3d);
@@ -1199,6 +1220,7 @@ namespace editor {
         if(asset_combo("Material override",context.material_choices,value.material,sizeof(value.material),true,set_here("material"),"Mesh materials",help("material"))) draft.error.clear();
         if(asset_combo("Texture override",context.texture_choices,value.texture,sizeof(value.texture),true,set_here("texture"),"Material texture",help("texture"))) draft.error.clear();
         if(tint_swatch(value,set_here)) draft.error.clear();
+        if(reflection_controls(context.texture_choices,value,set_here)) draft.error.clear();
       } else if constexpr(std::is_same_v<T,sdk::Sprite3D>) {
         if(asset_combo("Sprite asset",context.sprite_choices,value.asset,sizeof(value.asset),false,set_here("asset"))) {inspector.sprite_asset.reset();inspector.sprite_attempted=false;draft.error.clear();}
         if(inspector.sprite_asset_path!=value.asset && !ImGui::IsAnyItemActive()) {inspector.sprite_asset_path=value.asset;inspector.sprite_asset.reset();inspector.sprite_attempted=false;}

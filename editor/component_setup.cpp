@@ -88,6 +88,12 @@ namespace editor {
       if(shape && std::string_view(shape) == "4" && unset("convex_mesh"))
         return ComponentNeed{"Choose the convex mesh, a mesh with 4 to 32 vertices."};
     }
+    if(component == "MeshRenderer3D") {
+      const auto *look = component_value(scene, entity, component, "reflection");
+      // ReflectionLook3D::Picture.
+      if(look && std::string_view(look) == "7" && unset("reflection_picture"))
+        return ComponentNeed{"Choose the picture to reflect."};
+    }
     return std::nullopt;
   }
 }

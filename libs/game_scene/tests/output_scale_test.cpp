@@ -318,6 +318,44 @@ namespace {
     CHECK(screen.pixels == noon);
   }
 
+  // Shiny metal depends on the camera, so every mode must use the shown frame's own: a mirror and a
+  // textured-size floor that reflect a built-in look and the sky, still and after the camera moved.
+  void reflections_are_the_same_in_every_mode(const Project &project) {
+    const std::string text = "scene 1 Shiny\nentity floor\n Transform3D y=-1 rotation_x=-.70711 rotation_w=.70711 scale_x=9 scale_y=9\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json reflection=6 reflection_strength=.6\n"
+      "entity card\n Transform3D x=.3 z=1 rotation_y=.25882 rotation_w=.96593\n MeshRenderer3D mesh=assets/quad.mesh.json reflection=3 reflection_g=200\n"
+      "entity sun\n Transform3D rotation_x=-.38268 rotation_w=.92388\n Light3D\nentity sky\n Sky3D time=17.2\n"
+      "entity camera\n Transform3D z=5\n Camera3D fov=60 near_plane=.1 far_plane=40\n";
+    View view(project, text);
+    const auto direct = [&](float x) {
+      Image screen;
+      sdk::Error3D error;
+      const auto camera = camera_at(x);
+      if(!view.scene.render(screen.surface, error, &camera)) test_support::fail(__FILE__, __LINE__, sdk::error_text(error));
+      return screen.pixels;
+    };
+    const auto first = direct(0), second = direct(.8f);
+    CHECK(first != second);
+    for(const auto mode : {Mode::Off, Mode::Overlap, Mode::Always, Mode::Adaptive}) {
+      if(mode != Mode::Off && !sdk::Reprojection3D::available()) continue;
+      auto values = mode == Mode::Adaptive ? eager_adaptive() : settings(mode);
+      // Any warp of the first picture to the second camera misses too much, so a fresh one is drawn.
+      values.max_fill_span_px = 1;
+      values.max_missing_fraction = .0001f;
+      sdk::Reprojection3D frames(view.scene, values);
+      Image screen;
+      const size_t before = test_support::allocations;
+      for(int i = 0; i < 6; ++i) {
+        show(frames, screen, 0);
+        CHECK(screen.pixels == first);
+      }
+      // Overlap shows a picture one frame after it was asked for.
+      for(int i = 0; i < 3; ++i) show(frames, screen, .8f);
+      CHECK(screen.pixels == second);
+      if(mode == Mode::Off) CHECK(test_support::allocations == before);
+    }
+  }
+
   // A red card a quarter of a metre from the eye, nearer than any drop, in front of a sky at sunset.
   std::string card_text(float x, bool rain, bool flare) {
     return "scene 1 Card\nentity card\n Transform3D x=" + std::to_string(x) + " y=.046 z=4.75 scale_x=.05 scale_y=.05\n"
@@ -567,6 +605,7 @@ int main() {
   a_warped_picture_is_enlarged_whole(project);
   an_empty_scene_is_cleared_graded_and_enlarged(project);
   the_surroundings_are_the_same_in_every_mode(project);
+  reflections_are_the_same_in_every_mode(project);
   weather_and_flare_belong_to_the_shown_picture(project);
   reused_bands_keep_the_flare(project);
   a_hud_stays_untouched(project);

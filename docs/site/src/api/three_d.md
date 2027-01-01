@@ -225,6 +225,7 @@ Each instance has its own [[sdk::MeshRenderOptions3D]], set with [[sdk::Renderer
 | `filter` | `Nearest` (default), `PixelArt` | PixelArt keeps each texel a solid block but blends the screen pixels that fall on a texel edge, so magnified pixel art keeps even proportions as it moves. |
 | `double_sided` | `true` (default), `false` | `false` skips triangles facing away from the camera, which is a large saving on closed models. It changes the image wherever an inside face was visible, and it removes faces outright on genuinely two-sided or open geometry (flat planes seen from behind, ribbons, cards, leaves) and on inconsistently wound assets, so check the picture after switching it. |
 | `vertex_colors` | `true` (default), `false` | `false` draws the mesh's vertex colours as white, at the cost of an uncoloured mesh. On a real imported model the colour stream itself measured no measurable cost (-0.4% renderer process CPU under `Flat`, -0.1% under `Unlit`), so leave this on unless you want the colours off. |
+| `reflection` | A [[sdk::Reflection3DValue]]; empty by default | Shiny metal. `picture` comes from [[sdk::Renderer3D::create_reflection]], `strength` mixes it with the instance's own colour and texture, and `tint` colours it. See [Shiny metal](../start/3d-materials.md#shiny-metal). |
 
 Mesh textures repeat at their edges. If you pack several images into one texture atlas, leave padding around each image, because filtering near a UV edge can read the neighbouring image.
 

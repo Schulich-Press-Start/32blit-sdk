@@ -1,9 +1,11 @@
 #include "documents.hpp"
+#include "component_help.hpp"
 #include "toolbar.hpp"
 #include "windows_png_picker.hpp"
 #include "numeric_field.hpp"
 #include "../libs/game_scene/model_import.hpp"
 #include "../libs/game_scene/project_assets.hpp"
+#include "../libs/world/component_choices_3d.hpp"
 #include "../libs/world/registry.hpp"
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
@@ -74,8 +76,56 @@ void Documents::MaterialEditor::parse(const std::string &source) {
         texture = descriptor.value("texture", std::string());
         if(!texture.empty() && (texture.size() >= sdk::path_field_size || !sdk::valid_project_relative_path(texture)))
             throw std::runtime_error("Choose a project-relative texture path of at most 63 UTF-8 bytes.");
+        reflection = sdk::ProjectAssets::material_reflection3d(descriptor, "material");
         valid = true;
     } catch(const std::exception &exception) { error = exception.what(); }
+}
+
+namespace {
+// What a material mirrors. Returns true when a value changed. `refresh` lists `images` again.
+template<class Refresh> bool reflection_controls(sdk::MaterialReflection3D &value, const std::vector<std::string> &images, const Refresh &refresh) {
+    using sdk::ReflectionLook3D;
+    const auto help = [](const char *field) { item_tooltip("%s", field_help("MeshRenderer3D", field)); };
+    bool changed = false;
+    const auto &looks = sdk::detail::field_choices_of<ReflectionLook3D>::values;
+    ImGui::SetNextItemWidth(labelled_item_width("Reflection"));
+    if(begin_value_combo("Reflection", looks[uint32_t(value.look)].name)) {
+        for(const auto &look : looks) {
+            // A material has no other material to follow.
+            if(ReflectionLook3D(look.value) == ReflectionLook3D::Material) continue;
+            if(ImGui::Selectable(look.name, look.value == uint32_t(value.look))) { value.look = ReflectionLook3D(look.value); changed = true; }
+        }
+        ImGui::EndCombo();
+    } else item_tooltip("Shiny metal. Sky mirrors the scene's sky and Picture an image of yours. Other objects never appear in it.");
+    if(value.look == ReflectionLook3D::None) return changed;
+    if(value.look == ReflectionLook3D::Picture) {
+        ImGui::SetNextItemWidth(labelled_item_width("Reflected picture"));
+        if(begin_value_combo("Reflected picture", value.picture.empty() ? "Choose a picture" : value.picture.c_str())) {
+            if(ImGui::IsWindowAppearing()) refresh();
+            for(const auto &path : images)
+                if(ImGui::Selectable(path.c_str(), path == value.picture)) { value.picture = path; changed = true; }
+            ImGui::EndCombo();
+        } else help("reflection_picture");
+    }
+    float strength = value.strength;
+    if(numeric_edit<float>("##Reflection strength", sdk::FieldType::Float, value.strength, strength, labelled_item_width("Reflection strength"), .01f, 0, 1)) {
+        value.strength = strength;
+        changed = true;
+    }
+    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Reflection strength");
+    help("reflection_strength");
+    float tint[] = {value.tint.r / 255.f, value.tint.g / 255.f, value.tint.b / 255.f};
+    if(color_edit_button("##Reflection tint", tint)) {
+        const auto byte = [](float channel) { return uint8_t(std::lround(std::clamp(channel, 0.f, 1.f) * 255.f)); };
+        value.tint = {byte(tint[0]), byte(tint[1]), byte(tint[2])};
+        changed = true;
+    }
+    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+    ImGui::TextUnformatted("Reflection tint");
+    return changed;
+}
 }
 
 void Documents::draw_material(Tab &tab) {
@@ -98,6 +148,14 @@ void Documents::draw_material(Tab &tab) {
         ImGui::EndCombo();
     }
     wrapped_hint("PNG or JPEG. Each side must be a power of two, such as 64 or 128, and at most 2048. See-through PNG pixels cut holes.");
+    auto reflection = draft.reflection;
+    const bool reflection_edited = reflection_controls(reflection, image_paths_, [this] { refresh_files(); });
+    // Picture waits here until an image is chosen, so the text never names a look it cannot show.
+    const bool picture_missing = reflection.look == sdk::ReflectionLook3D::Picture && reflection.picture.empty();
+    if(reflection_edited) {
+        if(picture_missing) draft.reflection = reflection;
+        else changed = true;
+    }
     if(changed) {
         try {
             auto color = Json::array();
@@ -111,6 +169,13 @@ void Documents::draw_material(Tab &tab) {
             auto candidate = draft.descriptor;
             candidate["color"] = std::move(color);
             candidate["texture"] = texture;
+            if(!picture_missing) {
+                sdk::ProjectAssets::set_material_reflection3d(candidate, reflection);
+                if(reflection.look == sdk::ReflectionLook3D::Picture) {
+                    if(!material_assets_) material_assets_ = std::make_shared<sdk::ProjectAssets>(root_);
+                    material_assets_->texture3d(reflection.picture);
+                }
+            }
             tab.content = candidate.dump(2) + '\n';
             tab.content_changed();
             tab.update_cursor(tab.cursor);

@@ -1,5 +1,6 @@
 #include "scene_3d_assets.hpp"
 #include "project_assets.hpp"
+#include "../world/component_choices_3d.hpp"
 #include "../world/registry.hpp"
 
 #include <algorithm>
@@ -104,6 +105,12 @@ namespace sdk {
       if(!name.empty() && (name.size() >= path_field_size || !valid_project_relative_path(name)))
         invalid(path, std::string(field) + " must use project-relative / syntax and fit 63 UTF-8 bytes.");
       return name;
+    }
+
+    Color3D rgb(const Json &value, std::string_view path, const std::string &field) {
+      if(!value.is_array() || value.size() != 3) invalid(path, field + " must contain exactly three integer RGB channels.");
+      return {uint8_t(integer(value[0], path, field + "[0]", 255)), uint8_t(integer(value[1], path, field + "[1]", 255)),
+              uint8_t(integer(value[2], path, field + "[2]", 255))};
     }
 
     void resource_name(std::string_view name) {
@@ -269,18 +276,51 @@ namespace sdk {
     convert_material3d(parsed_descriptor(name, contents), name);
   }
 
+  MaterialReflection3D ProjectAssets::material_reflection3d(const Json &descriptor, std::string_view name) {
+    MaterialReflection3D reflection;
+    if(const auto look = descriptor.find("reflection"); look != descriptor.end()) {
+      bool known = false;
+      // The component's own names, without "Material": a material has nothing else to follow.
+      for(const auto &choice : detail::field_choices_of<ReflectionLook3D>::values) {
+        if(!choice.value || !look->is_string() || look->get_ref<const std::string &>() != choice.name) continue;
+        reflection.look = ReflectionLook3D(choice.value);
+        known = true;
+      }
+      if(!known) invalid(name, "reflection must be None, Chrome, Gold, Copper, DarkSteel, Sky or Picture.");
+    }
+    reflection.picture = dependency(descriptor, "reflection_picture", name);
+    if(reflection.look == ReflectionLook3D::Picture && reflection.picture.empty())
+      invalid(name, "reflection is Picture, so reflection_picture must name an image.");
+    if(const auto strength = descriptor.find("reflection_strength"); strength != descriptor.end()) {
+      reflection.strength = number(*strength, name, "reflection_strength", false);
+      if(reflection.strength < 0 || reflection.strength > 1) invalid(name, "reflection_strength must be between 0 and 1.");
+    }
+    if(const auto tint = descriptor.find("reflection_tint"); tint != descriptor.end())
+      reflection.tint = rgb(*tint, name, "reflection_tint");
+    return reflection;
+  }
+
+  void ProjectAssets::set_material_reflection3d(Json &descriptor, const MaterialReflection3D &reflection) {
+    for(const char *field : {"reflection", "reflection_picture", "reflection_strength", "reflection_tint"}) descriptor.erase(field);
+    if(reflection.look <= ReflectionLook3D::None) return;
+    descriptor["reflection"] = detail::field_choices_of<ReflectionLook3D>::values[uint32_t(reflection.look)].name;
+    if(reflection.look == ReflectionLook3D::Picture) descriptor["reflection_picture"] = reflection.picture;
+    // The float's own short decimal, not the long one of the same value as a double.
+    char strength[max_value_text];
+    format_value(FieldType::Float, &reflection.strength, strength, sizeof(strength));
+    descriptor["reflection_strength"] = Json::parse(strength);
+    descriptor["reflection_tint"] = {reflection.tint.r, reflection.tint.g, reflection.tint.b};
+  }
+
   MaterialAsset3D ProjectAssets::convert_material3d(const Json &descriptor, std::string_view name) {
     version(descriptor, name);
     MaterialAsset3D converted;
-    if(const auto color = descriptor.find("color"); color != descriptor.end()) {
-      if(!color->is_array() || color->size() != 3) invalid(name, "color must contain exactly three integer RGB channels.");
-      converted.color = {uint8_t(integer((*color)[0], name, "color[0]", 255)),
-                         uint8_t(integer((*color)[1], name, "color[1]", 255)),
-                         uint8_t(integer((*color)[2], name, "color[2]", 255))};
-    }
+    if(const auto color = descriptor.find("color"); color != descriptor.end()) converted.color = rgb(*color, name, "color");
     const auto texture = dependency(descriptor, "texture", name);
     if(!texture.empty()) converted.texture = texture3d(texture);
-    converted.byte_cost = sizeof(MaterialAsset3D) + ownership_cost;
+    converted.reflection = material_reflection3d(descriptor, name);
+    if(converted.reflection.look == ReflectionLook3D::Picture) converted.reflection_picture = texture3d(converted.reflection.picture);
+    converted.byte_cost = sizeof(MaterialAsset3D) + ownership_cost + string_allocation(converted.reflection.picture);
     return converted;
   }
 

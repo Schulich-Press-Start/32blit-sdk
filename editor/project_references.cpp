@@ -34,8 +34,10 @@ std::set<std::filesystem::path> scene_3d_references(const std::filesystem::path 
         references.insert(path);
         if(!visited_materials.insert(path).second) return;
         const auto descriptor = assets.json(name);
-        if(const auto texture = descriptor->find("texture"); texture != descriptor->end() && texture->is_string()) {
-            const auto &value = texture->get_ref<const std::string &>();
+        for(const char *field : {"texture", "reflection_picture"}) {
+            const auto image = descriptor->find(field);
+            if(image == descriptor->end() || !image->is_string()) continue;
+            const auto &value = image->get_ref<const std::string &>();
             if(!value.empty()) references.insert(assets.path(value));
         }
     };
@@ -68,7 +70,7 @@ std::set<std::filesystem::path> scene_3d_references(const std::filesystem::path 
                     const std::string_view key = type->fields[value.field].name;
                     if(type_name=="MeshRenderer3D"&&key=="mesh") mesh(value.value);
                     else if(type_name=="MeshRenderer3D"&&key=="material") material(value.value);
-                    else if(type_name=="MeshRenderer3D"&&key=="texture"&&*value.value) references.insert(assets.path(value.value));
+                    else if(type_name=="MeshRenderer3D"&&(key=="texture"||key=="reflection_picture")&&*value.value) references.insert(assets.path(value.value));
                     // A Decal3D image is loaded with the scene, so deleting the file breaks the scene.
                     else if(type_name=="Decal3D"&&key=="texture"&&*value.value) references.insert(assets.path(value.value));
                     else if(type_name=="AudioEmitter3D"&&key=="clip"&&*value.value) references.insert(assets.path(value.value));

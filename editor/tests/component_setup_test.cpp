@@ -59,6 +59,16 @@ namespace {
     CHECK(!need(document, "rock", "Collider3D"));
   }
 
+  void only_a_picture_reflection_needs_a_picture() {
+    sdk::SceneDocument document({});
+    load(document, "entity coin\n  Transform3D\n  MeshRenderer3D mesh=a.mesh.json reflection=3\n"
+      "entity mirror\n  Transform3D\n  MeshRenderer3D mesh=a.mesh.json reflection=7\n"
+      "entity hall\n  Transform3D\n  MeshRenderer3D mesh=a.mesh.json reflection=7 reflection_picture=hall.png\n");
+    CHECK(!need(document, "coin", "MeshRenderer3D"));
+    CHECK(asks(need(document, "mirror", "MeshRenderer3D"), "picture"));
+    CHECK(!need(document, "hall", "MeshRenderer3D"));
+  }
+
   void prefabs_supply_components_and_values() {
     sdk::SceneDocument document({});
     load(document, "prefab crate\n  Transform3D\n  MeshRenderer3D mesh=a.mesh.json\nentity one : crate\n  MeshRenderer3D visible=false\n"
@@ -74,6 +84,7 @@ int main() {
   required_files_are_asked_for_one_at_a_time();
   null_entity_references_count_as_missing();
   only_convex_colliders_need_a_mesh();
+  only_a_picture_reflection_needs_a_picture();
   prefabs_supply_components_and_values();
   std::puts("Component setup tests passed");
   return EXIT_SUCCESS;

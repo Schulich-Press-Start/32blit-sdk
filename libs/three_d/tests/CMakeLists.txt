@@ -176,6 +176,19 @@ set_target_properties(blit_mipmap_tests PROPERTIES
 add_test(NAME Blit3D.Mipmaps COMMAND blit_mipmap_tests)
 set_tests_properties(Blit3D.Mipmaps PROPERTIES RUN_SERIAL TRUE TIMEOUT 60)
 
+# Shiny metal against the exact mirror direction of every pixel. --pictures PREFIX writes the built-in
+# looks; --checksum prints a number that builds with one and two render lanes must share.
+add_executable(blit_reflection_tests reflection_test.cpp surface_api.cpp)
+target_include_directories(blit_reflection_tests PRIVATE ..)
+target_link_libraries(blit_reflection_tests PRIVATE Blit3D BlitEngine)
+add_test(NAME Blit3D.Reflection COMMAND blit_reflection_tests)
+set_tests_properties(Blit3D.Reflection PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
+# The same mesh with its normal material and with reflections, small and large on the screen.
+add_executable(blit_reflection_bench EXCLUDE_FROM_ALL reflection_bench.cpp surface_api.cpp)
+target_link_libraries(blit_reflection_bench PRIVATE Blit3D BlitEngine)
+set_target_properties(blit_reflection_tests blit_reflection_bench PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+
 # Atmosphere kernels against their scalar definitions, without the renderer.
 add_executable(blit_fog_effect_tests fog_effect_test.cpp)
 add_test(NAME Blit3D.FogEffect COMMAND blit_fog_effect_tests)

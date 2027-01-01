@@ -214,6 +214,10 @@ Constant movement applied on the fixed 10 ms update: `velocity_x`, `velocity_y`,
 | `textured` | true | Draw the texture; `false` shows only the colours. | Next frame |
 | `texture` | empty | Project-relative image drawn instead of the material's texture. | Next frame, when the scene has loaded that image |
 | `vertex_colors` | true | Multiply the mesh's vertex colours in; `false` draws them as white. | Next frame |
+| `reflection` | `Material` | [Shiny metal](3d-materials.md#shiny-metal): `Material`, `None`, `Chrome`, `Gold`, `Copper`, `DarkSteel`, `Sky` or `Picture`. | Next frame, when the scene has loaded that look |
+| `reflection_picture` | empty | Project-relative panorama for `Picture`. | Next frame, when the scene has loaded it |
+| `reflection_strength` | 1 | How much of the surface is mirror, from 0 to 1. | Next frame |
+| `reflection_r`, `reflection_g`, `reflection_b` | 255 | Tint of the reflection, 0 to 255 per channel. | Next frame |
 
 The material file gives the base colour and texture; the tint, texture switch and vertex-colour fields change them per entity. [Changing materials at runtime](3d-materials.md#changing-materials-at-runtime) explains each one.
 
@@ -524,7 +528,7 @@ Game code can write 3D components in `game.world` at any time. The scene reads t
 | Takes effect on the next frame | Needs the scene to be loaded or restored |
 | --- | --- |
 | `Transform3D` and `Parent3D` | Adding or removing a 3D component; creating a 3D entity (including `spawn` of a 3D prefab) |
-| `MeshRenderer3D`: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter`, `r`, `g`, `b`, `textured`, `vertex_colors`, and `texture` when the scene has loaded that image | `MeshRenderer3D`: `mesh` and `material` paths |
+| `MeshRenderer3D`: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter`, `r`, `g`, `b`, `textured`, `vertex_colors`, the `reflection` fields and `texture` when the scene has loaded that look or image | `MeshRenderer3D`: `mesh` and `material` paths |
 | `Camera3D`, `Light3D`, `Motion3D` | `Sprite3D`, `Ui3D` and `Decal3D`: the `asset`/`texture` path |
 | `Sprite3D`: size, pivot, facing, tint, opacity, flip, filter, clip and visibility; `Ui3D`: size, facing, opacity and visibility; `Decal3D`: size, pivot, tint, opacity, cutoff, blend, filter, visibility and `depth_bias` | `Collider3D` shape and size, `Rope3D` segment count, switching `enabled` on a `RigidBody3D` or `Rope3D` |
 | `Rope3D`: `visible`, `cast_shadows`, `double_sided`, `lighting` and its `r`, `g`, `b` tint - a rope styles itself, so a `MeshRenderer3D` on the same entity does not style it | |
