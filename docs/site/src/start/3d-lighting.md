@@ -2,7 +2,7 @@
 title: Lighting and shadows
 order: 130
 group: 3D games
-summary: The Gouraud, Flat and Unlit lighting modes, directional and point lights, lit billboards, ground shadows, and what each costs.
+summary: The Gouraud, Flat and Unlit lighting modes, directional and point lights, baked light for static geometry, lit billboards, ground shadows, and what each costs.
 ---
 
 ## Lighting modes
@@ -26,9 +26,9 @@ Lit faces that point away from every light are not black: the renderer adds an a
 A scene has at most one enabled directional light. Point lights are unlimited to author: the scene keeps every enabled `Light3D` (see [Light3D](3d-scenes.md#light3d)) and chooses the four that matter for the frame it is about to draw, because the renderer has exactly four point slots. With [[sdk::Renderer3D]], these are [[sdk::Renderer3D::set_directional_light]] and the four slots of [[sdk::Renderer3D::set_point_light]].
 
 - A directional light shines along -Z of its entity's pose, like the sun. Rotate the entity to aim it.
-- A point light shines from its position and fades to nothing at `range` metres.
+- A point light shines from its position and dims with distance, to half strength at `range` metres. Past `range` it stops.
 - `intensity` scales brightness, from 0 to 1000. Colour channels tint the light.
-- Lighting is evaluated per vertex (`Gouraud`) or per face (`Flat`), never per pixel. A point light close to a large face with few vertices lights it unevenly; split large faces if a point light must light them well.
+- Lighting is evaluated per vertex (`Gouraud`) or per face (`Flat`), never per pixel. A point light close to a large face with few vertices lights it unevenly; split large faces, or [bake the light](#bake-light-into-textures) if neither the surface nor the light moves.
 - **`Gouraud` and `Flat` both respond to point lights; `Unlit` ignores them.** A scene with more than four lamps shades only the four selected for that frame, so the prices below are for four lights reaching the rasterizer, whatever the level authored. A `Flat` face takes one light value from the light sampled at its centre, so a nearby lamp lights the whole face at once; where a lamp has to fade smoothly across a surface, that surface needs `Gouraud`, or smaller faces. Leaving unused point-light slots enabled still costs a little each frame, because the renderer collects them before using or discarding them; set `intensity` to 0 to switch a slot off. On the Miyoo Mini Plus at 1 GHz, four point lights cost **+20.8%** more process CPU than none under `Gouraud` and **+9.3%** under `Flat` (one light alone **+3.1%**, and it changes 10.5% of the frame's pixels); `Unlit` leaves the image byte-identical either way.
 
 To flicker or move a light, write its `Light3D` or `Transform3D` from `update()`. Authoring more than four point lights needs nothing from you: each frame the scene ranks every enabled lamp by the renderer's own falloff, `intensity / (1 + d^2 / range^2)` measured from the closest point of a lamp's `range` sphere to the eye, and sends the four strongest to the renderer. A lamp in a room the player cannot see, or one whose sphere the view volume cannot reach, is not in the running. So a long corridor of torches costs the same as four torches, and `range` competes with `intensity` exactly as it does when the surface is shaded - a wide, dim lamp outranks a bright one whose reach is short.
@@ -64,6 +64,37 @@ void set_dusk(sdk::GameScene &game, bool dusk) {
   }
 }
 ```
+
+## Bake light into textures
+
+`Flat` lights a whole face with one value and `Gouraud` only its corners, so a lamp over a large floor tile brightens all of it or none of it. For geometry and lights that never change, bake instead: `blit bake-lights` evaluates the renderer's `Flat` light formula at every texel, multiplies it into the texture and writes a copy of the scene that draws those meshes `Unlit`. The result is ordinary meshes, materials and PNG files, and lighting costs nothing while the game runs.
+
+Run it from the project folder after installing the host tools (`python -m pip install -e tools/blit-tools` in the SDK folder), naming the scene and the entities to bake:
+
+```sh
+blit bake-lights scenes/dungeon.scene floor north_wall pillar --shadows
+```
+
+This writes `scenes/dungeon_baked.scene` and its files in `assets/baked/`, prints the texture memory used, and leaves the original scene alone. Keep editing the original, and run the command again after moving a light or a wall. Load the baked scene in the game.
+
+| Option | Effect |
+| --- | --- |
+| `--density 0.5` | Baked texels per texel of the original texture. The default, 1, keeps the original sharpness; 0.5 uses about a quarter of the memory. |
+| `--min-density 8` | Fewest texels per metre, so light stays smooth on stretched textures. Untextured surfaces use exactly this. |
+| `--budget-kib 1024` | Refuses to write more texture memory than this, and suggests a density that fits. |
+| `--shadows` | Hard shadows between the baked entities. It turns `cast_shadows` off on them, so they do not darken the ground twice. |
+| `--edge-fade 0.5` | Fades point lights to nothing over this last part of their `range`. The default, 0, matches the renderer, which shows a visible edge at `range`. |
+| `--exclude-light torch` | Leaves out a light that moves, flickers or is switched. Repeat it for more lights. |
+
+**Memory.** A repeating texture is stored once per repeat, because each repeat has its own light: a 32x32 tile repeated 8 by 8 times becomes 256x256, which is 128 KiB at two bytes per texel (three for cutout textures). Sizes round up to powers of two. Lower `--density` first when a level does not fit. A large baked texture also uses the CPU cache less well than a small repeating one.
+
+**Limits.**
+
+- Static geometry only. Entities with `Motion3D`, a moving `RigidBody3D`, `Animator3D`, `UvScroll3D` or `Lod3D`, or with a moving parent, are refused.
+- The pixels hold the light: changing a `Light3D`, or carrying a torch past, does not change a baked surface. Lit characters still respond to every light in the scene.
+- No specular highlights or rim light, which depend on the camera. `Gouraud` has both, so a surface that used it looks slightly flatter.
+- The material colour, tint and vertex colours are baked in too, and every light counts, not only the strongest four.
+- Entities defined in an included scene must be baked from that scene.
 
 ## Lit billboards
 

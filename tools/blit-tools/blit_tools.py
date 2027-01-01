@@ -482,6 +482,7 @@ def main(argv=None):
     tiled_project.add_argument('file', type=Path, help='path to the .tiled-project workspace')
     tiled_project.add_argument('--schema', type=Path, required=True)
     tiled_project.add_argument('--registry', type=Path, required=True)
+    lights = commands.add_parser('bake-lights', help='bake lights into the textures of static 3D scene entities')
     terminal = commands.add_parser('console', help='send game commands over localhost',
                                    epilog='Commands: hello, get ENTITY.COMPONENT[.FIELD], list, components, '
                                           'snapshot, pause, step, resume, stats, exit. Other input goes '
@@ -512,6 +513,10 @@ def main(argv=None):
     supervisor.add_argument('--tiled-registry', type=Path)
     supervisor.add_argument('--tiled-rasterizer', type=Path, help='Tiled rasterizer used by --tiled imports')
     supervisor.add_argument('--tiled-acknowledge-local-fonts', action='store_true', help='acknowledge local Qt font resolution for watched text baking')
+    # numpy is only needed here, so the other commands start without it.
+    if (sys.argv[1:] if argv is None else argv)[:1] == ['bake-lights']:
+        import blit_light_bake
+        blit_light_bake.add_arguments(lights)
     args = parser.parse_args(argv)
     if args.command == 'dev' and args.watch and not args.build_on_save:
         supervisor.error('--watch requires --build-on-save')
@@ -531,6 +536,8 @@ def main(argv=None):
             from blit_tiled_project import export_project
             export_project(args.file, args.schema, args.registry)
             return 0
+        if args.command == 'bake-lights':
+            return blit_light_bake.run(args)
         return console(args) if args.command == 'console' else dev(args)
     except (OSError, ProtocolError, ValueError) as exc:
         print(f'blit: {exc}', file=sys.stderr)

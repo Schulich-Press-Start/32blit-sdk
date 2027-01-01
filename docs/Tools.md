@@ -16,6 +16,7 @@ Head on over to https://github.com/32blit/32blit-tools for further documentation
   - [Imported terrains and native editing](#imported-terrains-and-native-editing)
   - [Tile properties](#tile-properties)
   - [Tiled project classes](#tiled-project-classes)
+  - [Baked 3D lighting](#baked-3d-lighting)
 - [Asset Pipeline](#asset-pipeline)
   - [Additional Options](#additional-options)
 - [Visual Studio](#visual-studio)
@@ -173,6 +174,10 @@ Select a generated class such as `PlayerSpawn` on a map object, or `TileFlags` o
 Reflected SDK `path` fields use Tiled **string** properties. Enter paths relative to the SDK project root, with `/` between folders. They may be blank or hold up to 63 UTF-8 bytes.
 
 Refresh after schema or component changes. It preserves unrelated classes, IDs, folders and extension settings. Keep the project's `32blit.sdk.generatedClasses` property: it identifies the generated entries that the tool may replace. The workspace is not an input to the SDK runtime.
+
+## Baked 3D lighting
+
+`blit bake-lights SCENE ENTITY...` bakes a 3D scene's lights into textures for static meshes and writes a scene copy that draws them `Unlit`. Options, memory cost and limits are in [Lighting and shadows](site/src/start/3d-lighting.md#bake-light-into-textures).
 
 # Asset Pipeline
 

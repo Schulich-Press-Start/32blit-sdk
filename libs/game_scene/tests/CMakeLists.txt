@@ -40,6 +40,21 @@ target_link_libraries(screen_ui_test PRIVATE BlitScene3D)
 foreach(target IN ITEMS scene_3d_assets_test scene_3d_test ui_screen_test screen_ui_test)
     set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 endforeach()
+# Renders a project's scene to an image; the light-baking test compares runtime and baked frames.
+add_executable(scene_3d_capture scene_3d_capture.cpp ${components} "${surface_api}")
+target_link_libraries(scene_3d_capture PRIVATE BlitScene3D)
+set_target_properties(scene_3d_capture PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import numpy, PIL, zstandard, defusedxml"
+        RESULT_VARIABLE blit_bake_modules OUTPUT_QUIET ERROR_QUIET)
+    if(blit_bake_modules EQUAL 0)
+        add_test(NAME Scene3D.LightBake COMMAND "${CMAKE_COMMAND}" -E env
+            "BLIT_SCENE_CAPTURE=$<TARGET_FILE:scene_3d_capture>"
+            "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/blit-tools/tests/test_light_bake.py")
+        set_tests_properties(Scene3D.LightBake PROPERTIES TIMEOUT 120)
+    endif()
+endif()
 # The isolated 320x240 pass cost is measured on hardware, not asserted in CTest.
 add_executable(post_fx_3d_bench EXCLUDE_FROM_ALL post_fx_3d_bench.cpp "${surface_api}")
 target_link_libraries(post_fx_3d_bench PRIVATE BlitScene3D BlitEngine)
