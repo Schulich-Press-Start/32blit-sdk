@@ -86,6 +86,8 @@ namespace {
       sdk::write_render_profile3d(manifest, profile);
       EXPECT_EQ(sdk::read_render_profile3d(Json::parse(manifest.dump())).output_scale, 2);
     }
+    EXPECT_EQ(sdk::render_profile3d_panel({320, 240, 16}), "320x240");
+    EXPECT_EQ(sdk::render_profile3d_panel({320, 240, 16, 2}), "640x480");
     for(const auto &scale : Json::array({0, 3, -2, "2", 2.0, nullptr}))
       EXPECT_THROW(sdk::read_render_profile3d(Json{{"render3d", {{"width", 320}, {"height", 240}, {"output_scale", scale}}}}),
                    std::runtime_error) << scale;

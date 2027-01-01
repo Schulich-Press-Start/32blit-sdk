@@ -102,11 +102,9 @@ namespace editor {
             } catch(const std::exception &error) { render_settings_error_ = error.what(); render_settings_error = true; }
           };
           if(ImGui::BeginMenu("3D Resolution")) {
-            const auto choose = [&](sdk::RenderProfile3D profile, const char *label) {
-              const bool checked = selected.width == profile.width && selected.height == profile.height;
-              // A new size keeps the guard band; Build default drops render3d and so the band with it.
-              profile.guard_band = profile.selected() ? selected.guard_band : 0;
-              if(ImGui::MenuItem(label, nullptr, checked) && !checked) save_profile(profile);
+            const auto choose = [&](sdk::RenderProfile3D size, const char *label) {
+              const bool checked = selected.width == size.width && selected.height == size.height;
+              if(ImGui::MenuItem(label, nullptr, checked) && !checked) save_profile(sdk::resize_render_profile3d(selected, size));
             };
             choose({}, "Build default");
             for(const auto profile : sdk::render_profiles3d) {
@@ -138,6 +136,15 @@ namespace editor {
           item_tooltip(selected.selected()
             ? "Renders a larger frame than the screen so reprojection has real pixels at the edges.\nApplies to desktop and Linux builds only; 32blit and web builds ignore it.\nThe next Run or Live Run configures it; the editor's views never use it."
             : "Choose a 3D Resolution first: the guard band is saved with it.");
+          const bool sharp = selected.output_scale == 2, can_sharpen = sdk::supported_render_output_scale3d(selected, 2);
+          if(ImGui::MenuItem("Sharp text and HUD (2x)", nullptr, sharp, can_sharpen)) {
+            auto profile = selected;
+            profile.output_scale = sharp ? 1 : 2;
+            save_profile(profile);
+          }
+          item_tooltip(can_sharpen
+            ? "Draws text and HUD at twice the 3D resolution. The 3D picture keeps its size and is enlarged.\nFonts and HUD art need a larger version to look sharper; positions must use the screen size.\nCosts over 1 ms per frame on a handheld, plus drawing the larger HUD. The next Run builds it."
+            : "Choose a 3D Resolution of 160x120 or 320x240 first.");
           ImGui::Separator();
 #endif
           ImGui::TextUnformatted("Render target (FPS)");ImGui::SameLine();

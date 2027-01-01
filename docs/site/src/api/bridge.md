@@ -82,6 +82,7 @@ blit dev --build-dir build --target my-game --exe build/my-game --build-on-save 
 
 - `--build-on-save` rebuilds when project files change. Without it, `blit dev` waits for the executable to change, so you can build from your IDE.
 - `--scene PATH` reloads that scene in the running game when you save it, without rebuilding. An invalid scene file reports `file:line` and keeps the current scene. `--scene-watch PATH` adds files the scene includes.
+- `--panel WxH` starts the game with that emulated panel, for a screen larger than the default 480x272.
 - A failed build leaves the running game alone.
 
 The editor's **Live Run** button runs `blit dev` for the open project.

@@ -238,7 +238,7 @@ def build(build_dir, target, config):
 
 
 class Game:
-    def __init__(self, exe, project, address, snapshot=None):
+    def __init__(self, exe, project, address, snapshot=None, panel=None):
         self.image = None
         self.process = None
         image = tempfile.NamedTemporaryFile(prefix=exe.stem + '.blit-dev-', suffix=exe.suffix,
@@ -248,6 +248,8 @@ class Game:
         try:
             shutil.copy2(exe, self.image)
             self.command = [str(self.image), '--bridge', f'{address[0]}:{address[1]}']
+            if panel is not None:
+                self.command.extend(['--panel', panel])
             if snapshot is not None:
                 self.command.extend(['--restore', str(snapshot)])
             self.project = project
@@ -390,7 +392,7 @@ def dev(args):
     changed = time.monotonic()
     with tempfile.TemporaryDirectory(prefix='blit-dev-') as tmp:
         snapshot_file = Path(tmp) / 'snapshot.txt'
-        game = Game(exe, project, args.connect)
+        game = Game(exe, project, args.connect, panel=args.panel)
         try:
             game.start()
             while game.process.poll() is None:
@@ -430,7 +432,7 @@ def dev(args):
                     continue
                 try:
                     snapshot = save_snapshot(args.connect, snapshot_file)
-                    replacement = Game(exe, project, args.connect, snapshot)
+                    replacement = Game(exe, project, args.connect, snapshot, args.panel)
                 except (OSError, ProtocolError) as exc:
                     print(f'Restart skipped; keeping the running game: {exc}', file=sys.stderr)
                     continue
@@ -502,6 +504,7 @@ def main(argv=None):
     supervisor.add_argument('--connect', type=endpoint, default=DEFAULT_CONNECT, metavar='127.0.0.1:PORT',
                             help='debug endpoint (default: 127.0.0.1:6132)')
     supervisor.add_argument('--project-dir', type=Path, default=Path.cwd(), help='game working directory and default watch root')
+    supervisor.add_argument('--panel', metavar='WxH', help="emulated panel size passed to the game (default: the game's own)")
     supervisor.add_argument('--build-on-save', action='store_true', help='watch project files instead of executable changes')
     supervisor.add_argument('--watch', type=Path, action='append', metavar='PATH',
                             help='with --build-on-save, replace default watch root (repeatable)')

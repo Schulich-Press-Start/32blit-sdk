@@ -61,12 +61,30 @@ namespace sdk {
     return scale == 1 || (scale == 2 && supported_render_profile3d(profile.width * 2u, profile.height * 2u));
   }
 
-  /// @brief The "WxH" key of a 3D size, used for preview_profiles, such as "320x240". The `--panel`
-  /// option of a desktop run needs the screen: this size times output_scale.
+  /// @brief Change only the size of a profile. The guard band stays, and the output scale stays where
+  /// the new size supports it; the build default has neither.
+  /// @param current The profile to change.
+  /// @param size The new size; its other fields are ignored.
+  /// @return The new profile.
+  inline RenderProfile3D resize_render_profile3d(RenderProfile3D current, RenderProfile3D size) noexcept {
+    if(!size.selected()) return {};
+    size.guard_band = current.guard_band;
+    size.output_scale = supported_render_output_scale3d(size, current.output_scale) ? current.output_scale : uint16_t(1);
+    return size;
+  }
+
+  /// @brief The "WxH" key of a 3D size, used for preview_profiles, such as "320x240".
   /// @param profile The size.
   /// @return The key text.
   inline std::string render_profile3d_key(RenderProfile3D profile) {
     return std::to_string(profile.width) + "x" + std::to_string(profile.height);
+  }
+
+  /// @brief The `--panel` value that shows a profile's whole screen: its size times its output scale.
+  /// @param profile The profile.
+  /// @return The "WxH" text, such as "640x480" for 320x240 at an output scale of 2.
+  inline std::string render_profile3d_panel(RenderProfile3D profile) {
+    return std::to_string(profile.width * profile.output_scale) + "x" + std::to_string(profile.height * profile.output_scale);
   }
 
   /// @brief Read render3d from a parsed blit-project.json.

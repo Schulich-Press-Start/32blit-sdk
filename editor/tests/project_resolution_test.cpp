@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <thread>
+#include <utility>
 
 namespace {
   using Json = nlohmann::json;
@@ -355,9 +357,88 @@ namespace {
     CHECK(rejects([&] { stale.set_render_profile3d({320, 240, 32}); }, "changed on disk"));
     CHECK(files.text() == external);
   }
+
+  // Project Rendering > Sharp text and HUD (2x): saved like the guard band, and kept only by sizes that support it.
+  void output_scale_saves_with_the_resolution() {
+    TemporaryProject files;
+    auto config = manifest();
+    config["render3d"] = {{"width", 320}, {"height", 240}, {"guard_band", 16}};
+    files.put(config);
+    editor::Project project(files.root.u8string().c_str());
+    editor::Project stale(files.root.u8string().c_str());
+    CHECK(project.render_profile3d().output_scale == 1);
+    project.set_render_profile3d({320, 240, 16, 2});
+    CHECK(files.read()["render3d"]["output_scale"] == 2);
+    const auto external = files.text();
+    CHECK(rejects([&] { stale.set_render_profile3d({320, 240, 32}); }, "changed on disk"));
+    CHECK(files.text() == external);
+
+    project.set_render_profile3d(sdk::resize_render_profile3d(project.render_profile3d(), {160, 120}));
+    CHECK(files.read()["render3d"] == Json({{"width", 160}, {"height", 120}, {"guard_band", 16}, {"output_scale", 2}}));
+    editor::Project reopened(files.root.u8string().c_str());
+    CHECK(reopened.render_profile3d().output_scale == 2);
+    project.set_render_profile3d(sdk::resize_render_profile3d(project.render_profile3d(), {480, 272}));
+    CHECK(files.read()["render3d"] == Json({{"width", 480}, {"height", 272}, {"guard_band", 16}}));
+    project.set_render_profile3d(sdk::resize_render_profile3d(project.render_profile3d(), {}));
+    CHECK(!files.read().contains("render3d"));
+  }
+
+  // This program stands in for everything a start command runs: it writes the arguments it got.
+  int record_arguments(int argc, char **argv) {
+    std::ofstream out(fs::u8path(argv[0]).stem().u8string() + ".arguments");
+    for(int i = 1; i < argc; ++i) out << argv[i] << '\n';
+    return out ? EXIT_SUCCESS : EXIT_FAILURE;
+  }
+
+  std::string panel_of(const fs::path &arguments) {
+    std::ifstream input(arguments);
+    for(std::string line; std::getline(input, line);)
+      if(line == "--panel") { std::getline(input, line); return line; }
+    return "none";
+  }
+
+  // Preview, the packaged game, Run and Live Run all open a panel that fits the doubled screen.
+  void every_start_command_fits_the_panel_to_the_screen(const char *self) {
+    TemporaryProject files;
+    fs::create_directories(files.root / "scenes");
+    fs::create_directories(files.root / "build");
+    std::ofstream(files.root / "scenes/main.scene") << "scene 1 Main\n";
+    for(const char *name : {"preview.exe", "packaged.exe", "game.exe", "blit.exe", "cmake.exe", "blit", "cmake"})
+      fs::copy_file(fs::u8path(self), files.root / name);
+#ifdef _WIN32
+    _putenv_s("PATH", files.root.string().c_str());
+#else
+    setenv("PATH", files.root.c_str(), 1);
+#endif
+    auto config = manifest();
+    config["target"] = "game";
+    config[platform_key()] = {{"preview_profiles", {{"320x240", "preview.exe"}}}, {"play_exe", "packaged.exe"},
+                              {"preset", "test"}, {"build_dir", "build"}, {"exe", "game.exe"}};
+    using Launch = editor::Project::Launch;
+    const std::pair<Launch, const char *> launches[] = {{Launch::ScenePreview, "preview"}, {Launch::PackagedGame, "packaged"},
+                                                        {Launch::Build, "game"}, {Launch::Dev, "blit"}};
+    for(const int scale : {1, 2})
+      for(const auto &[mode, program] : launches) {
+        config["render3d"] = {{"width", 320}, {"height", 240}, {"output_scale", scale}};
+        files.put(config);
+        const auto arguments = files.root / (std::string(program) + ".arguments");
+        fs::remove(arguments);
+        editor::Project project(files.root.u8string().c_str());
+        project.start(mode, "127.0.0.1:8765");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while(project.active() && std::chrono::steady_clock::now() < deadline) {
+          project.tick();
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        if(project.failed()) std::fprintf(stderr, "%s: %s\n", program, project.status().c_str());
+        CHECK(!project.active() && !project.failed());
+        CHECK(panel_of(arguments) == (scale == 2 ? "640x480" : "320x240"));
+      }
+  }
 }
 
-int main() {
+int main(int argc, char **argv) {
+  if(argc > 1) return record_arguments(argc, argv);
   saving_and_launch_selection();
   missing_and_malformed_profile_never_use_legacy_player();
   conflicts_and_rejected_mutations_preserve_saved_json();
@@ -368,6 +449,8 @@ int main() {
   render_settings_save_preserves_manifest_encoding();
   collision_categories_save_preserves_other_settings();
   guard_band_saves_with_the_resolution();
+  output_scale_saves_with_the_resolution();
+  every_start_command_fits_the_panel_to_the_screen(argv[0]);
   std::puts("Project rendering persistence and exact preview selection tests passed");
   return EXIT_SUCCESS;
 }

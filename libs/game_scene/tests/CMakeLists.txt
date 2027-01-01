@@ -55,6 +55,9 @@ if(Python3_Interpreter_FOUND)
             "BLIT_SCENE_CAPTURE=$<TARGET_FILE:scene_3d_capture>"
             "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/blit-tools/tests/test_light_bake.py")
         set_tests_properties(Scene3D.LightBake PROPERTIES TIMEOUT 120)
+        add_test(NAME Tools.BlitDev COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/blit-tools/tests/test_blit_dev.py")
+        set_tests_properties(Tools.BlitDev PROPERTIES TIMEOUT 30)
     endif()
 endif()
 # The isolated 320x240 pass cost is measured on hardware, not asserted in CTest.

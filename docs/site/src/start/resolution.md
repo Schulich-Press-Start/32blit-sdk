@@ -104,7 +104,7 @@ A handheld with a 640x480 panel shows a 320x240 game doubled, text and HUD inclu
 | 1 (default) | 160x120 screen | 320x240 screen | the same size |
 | 2 | 320x240 screen | 640x480 screen | not available |
 
-Save it in `blit-project.json` next to the size, `"render3d": {"width": 320, "height": 240, "output_scale": 2}`, or pass `-DBLIT3D_OUTPUT_SCALE=2` to CMake in a project without `render3d`. The 32blit handheld and the web page have no 640x480 screen: their builds of a 320x240 project ignore the saved setting with a CMake warning. On the desktop, start a 640x480 screen with `--panel 640x480`.
+Turn it on in the editor with **File > Project Rendering > Sharp text and HUD (2x)**, which saves it in `blit-project.json` next to the size, `"render3d": {"width": 320, "height": 240, "output_scale": 2}`, or pass `-DBLIT3D_OUTPUT_SCALE=2` to CMake in a project without `render3d`. The 32blit handheld and the web page have no 640x480 screen: their builds of a 320x240 project ignore the saved setting with a CMake warning. On the desktop, start a 640x480 screen with `--panel 640x480`.
 
 **Use it when** the game has text or a detailed HUD and the panel is at least twice the 3D size. Leave it at 1 when the HUD is pixel art at the 3D resolution, or when the frame time has no room: see the cost below.
 
@@ -141,7 +141,7 @@ void toggle_smooth_edges(sdk::GameScene3D &view) {
 #### Memory and cost
 
 - **Memory** at 320x240: one more 150 KiB frame, and a second one when the game uses reprojection. A build with a guard band already has both and needs no more. The screen itself takes 600 KiB instead of 150 KiB; the desktop simulator and `32blit-linux` reserve it for their panel either way.
-- **Enlarging** happens once per presented frame, on the thread that draws. It replaces the copy that a guard band or `Overlap` makes anyway.
+- **Enlarging** happens once per presented frame, on the thread that draws. On a Miyoo Mini Plus at 1 GHz, 320x240 to 640x480 takes about 1.2 ms with `Nearest` and 1.9 to 2.5 ms with `Edges`. It replaces the copy that a guard band or `Overlap` makes anyway.
 - **The HUD** covers four times the pixels: filled boxes, images and text at double size cost about four times as much to draw.
 - **Presenting** can cost more as well. `32blit-linux` converts every screen pixel to the panel's format, and now has four times as many of them instead of repeating each one.
 

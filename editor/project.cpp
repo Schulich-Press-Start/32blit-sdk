@@ -180,7 +180,7 @@ namespace editor {
       const auto current = sdk::read_render_profile3d(config);
       const auto current_settings = sdk::read_render_settings(config);
       if(current.width != render_profile_.width || current.height != render_profile_.height ||
-         current.guard_band != render_profile_.guard_band ||
+         current.guard_band != render_profile_.guard_band || current.output_scale != render_profile_.output_scale ||
          current_settings.render_fps != render_settings_.render_fps ||
          current_settings.motion_interpolation != render_settings_.motion_interpolation)
         throw std::runtime_error("Project rendering changed on disk. Reopen the project before saving; saved settings were not overwritten.");
@@ -353,9 +353,15 @@ namespace editor {
       }
     }
     for(const auto &path : scene_watch_) args.insert(args.end(), {"--scene-watch", path});
+    add_panel(args);
     process_.start(root_, args);
     phase_ = Phase::Dev;
     status_ = "Starting Live Run...";
+  }
+
+  // The desktop runtime rejects framebuffers larger than its emulated panel (480x272 by default).
+  void Project::add_panel(std::vector<std::string> &args) const {
+    if(render_profile_.selected()) args.insert(args.end(), {"--panel", sdk::render_profile3d_panel(render_profile_)});
   }
 
   void Project::launch_play(const std::string &exe, const char *status) {
@@ -370,9 +376,7 @@ namespace editor {
     std::vector<std::string> args{path.u8string()};
     if(mode_ == Launch::Build || mode_ == Launch::ScenePreview) args.insert(args.end(), {"--bridge", address_});
     if(mode_ == Launch::ScenePreview) args.insert(args.end(), {"--launch_path", preview_scene_});
-    // The desktop runtime rejects framebuffers larger than its emulated panel (480x272 by default).
-    if((mode_ == Launch::Build || mode_ == Launch::ScenePreview) && render_profile_.selected())
-      args.insert(args.end(), {"--panel", sdk::render_profile3d_key(render_profile_)});
+    add_panel(args);
     process_.start(root_, args);
     phase_ = Phase::Play;
     status_ = status;

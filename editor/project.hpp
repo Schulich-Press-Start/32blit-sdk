@@ -153,6 +153,7 @@ namespace editor {
     void watch();
     void build();
     void launch_play(const std::string &exe, const char *status);
+    void add_panel(std::vector<std::string> &args) const;
     Process process_;
     Phase phase_ = Phase::Idle;
     Launch mode_ = Launch::Build;
