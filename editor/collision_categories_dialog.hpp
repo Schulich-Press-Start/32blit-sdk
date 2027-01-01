@@ -15,7 +15,7 @@
 #include <vector>
 
 namespace editor {
-  /// @brief File > Collision Categories: names the project's 32 BoxCollider2D categories in blit-project.json.
+  /// @brief File > Collision Categories: names the project's 32 collision categories in blit-project.json.
   ///
   /// Rows can be added, renamed, removed and reordered. Colliders store category numbers, so the dialog warns
   /// when a remove or reorder makes existing numbers show other names.
@@ -38,7 +38,7 @@ namespace editor {
       if(std::exchange(opening_, false)) ImGui::OpenPopup(title);
       ImGui::SetNextWindowSizeConstraints(ImVec2(ImGui::GetFontSize() * 30, 0), ImVec2(FLT_MAX, FLT_MAX));
       if(!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return false;
-      ImGui::TextUnformatted("Each BoxCollider2D stores a category number from 0 to 31.");
+      ImGui::TextUnformatted("Each BoxCollider2D or Collider3D stores a category number from 0 to 31.");
       ImGui::TextDisabled("Names appear in the inspector's category and mask fields.");
       const float row_height = ImGui::GetFrameHeightWithSpacing();
       const float rows = static_cast<float>(std::clamp<size_t>(names_.size(), 1, 12));
