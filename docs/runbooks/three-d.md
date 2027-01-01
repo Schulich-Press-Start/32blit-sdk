@@ -32,7 +32,8 @@ Use this before touching `libs/three_d/`, `libs/game_scene/scene_3d*`, `tools/th
 15. `TexturePerspective498ceee4.cmake` (must run after `RasterSpans`; validates both ordinary and Lightmap paths)
 16. `MeshCutout498ceee4.cmake`
 17. `Occlusion498ceee4.cmake`
-18. `TriangleSetup498ceee4.cmake` (last; edits the textured rasterizer and `Pipeline.cpp` as the others left them)
+18. `TriangleSetup498ceee4.cmake` (edits the textured rasterizer and `Pipeline.cpp` as the others left them)
+19. `TextureLevels498ceee4.cmake` (last; mipmaps: chooses the texture copy before the triangle setup reads the texture)
 
 **Rules:**
 - **Never** delete a hash check, accept arbitrary hashes, or update an expected hash just to unblock a build.
