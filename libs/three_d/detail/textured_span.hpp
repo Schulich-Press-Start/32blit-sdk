@@ -175,6 +175,23 @@ struct FixedAddresses {
   void advance(unsigned) noexcept {}
 #if (defined(__ARM_NEON) || defined(__ARM_NEON__)) && !defined(BLIT3D_SCALAR_SPANS)
   uint32x4_t four() const noexcept { return addresses4(state, steps, texture); }
+  // Linear steps stay in the integer registers, where the loads need the addresses: computing them
+  // in NEON makes every texel wait for a transfer back.
+  uint16x4_t texels() const noexcept {
+    const uint32_t down = 16 - texture.shift, rows = texture.mask_v << texture.shift, columns = texture.mask_u;
+    const uint32_t du = static_cast<uint32_t>(steps.u), dv = static_cast<uint32_t>(steps.v);
+    uint32_t u = static_cast<uint32_t>(state.u), v = static_cast<uint32_t>(state.v);
+    const auto next = [&] {
+      const uint16_t *from = texture.data + (((v >> down) & rows) | ((u >> 16) & columns));
+      u += du;
+      v += dv;
+      return from;
+    };
+    uint16x4_t colors = vld1_dup_u16(next());
+    colors = vld1_lane_u16(next(), colors, 1);
+    colors = vld1_lane_u16(next(), colors, 2);
+    return vld1_lane_u16(next(), colors, 3);
+  }
 #endif
 };
 
@@ -241,7 +258,9 @@ inline void draw_with_addresses(uint16_t *&depth, uint16_t *&frame, int count,
     const uint64_t mask = vget_lane_u64(vreinterpret_u64_u16(pass), 0);
     if(mask == UINT64_MAX) {
       vst1_u16(depth, values);
-      const uint16x4_t colors = gather4(addresses.four(), texture.data);
+      uint16x4_t colors;
+      if constexpr (Addresses::fixed) colors = addresses.texels();
+      else colors = gather4(addresses.four(), texture.data);
       if constexpr (Flat) vst1_u16(frame, light_flat4(colors, weights));
       else vst1_u16(frame, light_gradient4(colors, state, steps));
     } else if(mask != 0) {

@@ -2211,6 +2211,8 @@ Measured on a Miyoo Mini Plus (Cortex-A7, two render lanes, four bands, 320x240)
 
 - **Float comparisons in NEON code.** GCC turns `vcltq_f32` and its relatives into four scalar comparisons each unless fast-math is on. The perspective kernel had five of them per four pixels. It now compares the float bits as integers, which orders magnitudes the same way. Images did not change. CPU time fell 2-3% in the cube scenes, and by 11% in a private level made of large walls (two lanes together, 22.7 to 20.2 ms). Do not add float comparison intrinsics to pixel loops.
 
+- **Rows of constant depth.** Floors seen by a level camera and walls that face it squarely step their texture coordinates linearly. The four addresses are now computed in integer registers, because every texel load waited for them to come back from NEON, and repeated textures wrap without `fmodf`, `floorf` and `truncf`. Polling also compares components a word at a time instead of calling `memcmp`, which is bytewise in small C libraries. Images did not change. Together, over three runs each with reprojection off and no frame cap, presentations per second rose from 42.3 to 44.5 in a private plaza, 35.3 to 36.9 on a private tile-map route, and 45.8 to 46.4 in the private first-person level.
+
 Of 39 fixed comparison frames, 33 were byte-identical. Six frames of closed, double-sided cubes differed by 4-27 pixels. Equal depths at shared edges are the likely cause; this was not proven.
 
 Two full-screen passes outside the mesh renderer were also rewritten with identical output:

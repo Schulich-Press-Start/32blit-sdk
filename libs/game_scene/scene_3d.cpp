@@ -730,7 +730,18 @@ BLIT3D_VARIANT_BEGIN
     // revalidation. Padding or bytes after a string terminator only ever cause a harmless recheck.
     template<class T> bool changed(const T &live, const T &cached) noexcept {
       static_assert(std::is_trivially_copyable_v<T>, "cached component copies are compared bytewise");
-      return std::memcmp(&live, &cached, sizeof(T)) != 0;
+      // Every poll compares whole components that are almost always equal, and small C libraries'
+      // memcmp goes one byte at a time.
+      const auto *a = reinterpret_cast<const unsigned char *>(&live), *b = reinterpret_cast<const unsigned char *>(&cached);
+      size_t at = 0;
+      for(; at + 16 <= sizeof(T); at += 16) {
+        uint32_t x[4], y[4];
+        std::memcpy(x, a + at, sizeof(x));
+        std::memcpy(y, b + at, sizeof(y));
+        if((x[0] ^ y[0]) | (x[1] ^ y[1]) | (x[2] ^ y[2]) | (x[3] ^ y[3])) return true;
+      }
+      for(; at < sizeof(T); ++at) if(a[at] != b[at]) return true;
+      return false;
     }
     bool same_velocity(const Velocity3D &a, const Velocity3D &b) noexcept {
       return a.x==b.x && a.y==b.y && a.z==b.z && a.angular_x==b.angular_x && a.angular_y==b.angular_y && a.angular_z==b.angular_z;

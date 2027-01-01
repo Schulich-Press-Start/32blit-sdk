@@ -48,6 +48,16 @@ namespace sdk::perspective_span_detail {
 inline int32_t fixed_coordinate(float coordinate, float period) noexcept {
     if (coordinate >= 0.0f && coordinate < period)
         return static_cast<int32_t>(coordinate * 65536.0f);
+    // Periods are texture sizes, so powers of two. Integer steps give the same result as the library
+    // calls below, which cost more than the chunk of pixels this runs for.
+    if (coordinate >= -2147483648.0f && coordinate < 2147483648.0f) {
+        const int32_t whole = static_cast<int32_t>(coordinate);
+        const float fraction = (coordinate - static_cast<float>(whole)) * 65536.0f;
+        int32_t part = static_cast<int32_t>(fraction);
+        part -= static_cast<float>(part) > fraction;
+        const int32_t texel = static_cast<int32_t>(static_cast<uint32_t>(whole) & (static_cast<uint32_t>(period) - 1u));
+        return texel * 65536 + part;
+    }
     const float integral = std::trunc(coordinate);
     float wrapped = std::fmod(integral, period);
     if (wrapped < 0.0f) wrapped += period;

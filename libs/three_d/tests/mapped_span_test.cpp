@@ -86,6 +86,14 @@ void perspective_edges() {
       const auto expected = static_cast<uint32_t>(wrapped);
       require(nearest_texel(value, size - 1) == expected);
       require((static_cast<uint32_t>(fixed_coordinate(value, static_cast<float>(size)) >> 16) & (size - 1)) == expected);
+      // The integer wrap must equal the library one bit for bit.
+      if(!(value >= 0.0f && value < static_cast<float>(size))) {
+        const float integral = std::trunc(value);
+        float wrapped = std::fmod(integral, static_cast<float>(size));
+        if(wrapped < 0.0f) wrapped += static_cast<float>(size);
+        require(fixed_coordinate(value, static_cast<float>(size)) == static_cast<int32_t>(wrapped * 65536.0f) +
+          static_cast<int32_t>(std::floor((value - integral) * 65536.0f)));
+      }
       require(std::abs(static_cast<double>(fixed_step(value, static_cast<float>(size)))) <= size * 32768.0);
     }
   }
