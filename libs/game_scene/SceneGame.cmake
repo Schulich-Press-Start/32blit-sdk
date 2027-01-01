@@ -78,7 +78,7 @@ function(blit_scene_game target)
     endif()
     set_target_properties(${target} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${project_root}")
     if(game_THREE_D)
-        # The desktop panel is 480x272 by default, which the screen of a 3D game may not fit.
+        # The desktop panel is 320x240 by default, which the screen of a 3D game may not fit.
         math(EXPR panel_width "${BLIT3D_WIDTH} * ${BLIT3D_OUTPUT_SCALE}")
         math(EXPR panel_height "${BLIT3D_HEIGHT} * ${BLIT3D_OUTPUT_SCALE}")
         set_target_properties(${target} PROPERTIES VS_DEBUGGER_COMMAND_ARGUMENTS "--panel ${panel_width}x${panel_height}")

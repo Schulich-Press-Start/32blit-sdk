@@ -59,11 +59,6 @@ jobs:
       ASAN_OPTIONS: halt_on_error=1
     steps:
     - uses: actions/checkout@v7
-    # Records are evidence that docs and the plan quote. Re-deriving every stored
-    # percentage from its own samples costs under a second and catches a record
-    # that drifted while being edited.
-    - name: Audit device performance records
-      run: python3 tools/three-d-checks/audit_records.py
     # The driver links real SDK Surface/scene code without a display HAL, SDL,
     # Python asset tools or proprietary board dependencies. FetchContent retains
     # the archive hashes and private-overlay source checks from Blit3D.

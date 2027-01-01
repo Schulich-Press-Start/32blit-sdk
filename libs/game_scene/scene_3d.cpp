@@ -37,7 +37,7 @@ BLIT3D_VARIANT_BEGIN
     constexpr float step_seconds = step_ms / 1000.0f;
     // One uint64_t mask covers the zone graph, which is what the measured pass scales
     // with: 14.9 us a frame at four zones against 29.7 us at sixty-four, so about 0.25 us
-    // per extra zone (tools/three-d-checks/miyoo-portals.json).
+    // per extra zone (miyoo-portals.json).
     constexpr uint16_t max_visibility_zones = 64;
     // Slot value meaning "this object belongs to no zone", which is also the index of the
     // unzoned slice in the bucket tables.
@@ -1941,7 +1941,7 @@ BLIT3D_VARIANT_BEGIN
     //
     // The measured cost is 772 ns per skinned vertex at 1 GHz, so the number of skinned vertices is
     // the budget and max_skinned_vertices is what holds a scene to it (docs/3DPerformance.md,
-    // tools/three-d-checks/miyoo-skinning.json).
+    // miyoo-skinning.json).
     //
     // The caller holds the session mutex: this writes renderer mesh storage, and a Reprojection3D
     // render thread rasterising the same mesh on the other side of that mutex would otherwise read
@@ -2592,7 +2592,7 @@ BLIT3D_VARIANT_BEGIN
     // The per-frame decision: which zones to submit, cached for zone_visible() and for the
     // point-light selection. The pass is O(zones + reached portals), allocates nothing, and
     // costs about 0.25 us per zone on a 1 GHz Miyoo Mini Plus (docs/3DPerformance.md,
-    // tools/three-d-checks/miyoo-portals.json) - the ladder that justified writing it.
+    // miyoo-portals.json) - the ladder that justified writing it.
     void apply_zone_pass(Prepared3D &state, const Camera3DValue &camera) noexcept {
       if(state.zone_count == 0) { state.visible_zones = ~0ull; return; }
       state.visible_zones = visible_zone_mask(state, camera);

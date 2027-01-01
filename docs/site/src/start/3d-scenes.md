@@ -491,7 +491,7 @@ Measured on the Miyoo Mini Plus pinned at 1 GHz, at 320×240:
 | Grading | 1753.65 | 1827.94 |
 | Bloom + grading | 6938.32 | 6988.80 |
 
-These isolate the post-effect pass and include the same framebuffer reset in every mode. Grading uses exposure and tint; bloom adds the quarter-resolution bright pass, two blur directions and composite. This is not a complete game frame or a sustained thermal test. The settings and matching desktop/ARM checksums are recorded in `tools/three-d-checks/miyoo-post-fx.json`.
+These isolate the post-effect pass and include the same framebuffer reset in every mode. Grading uses exposure and tint; bloom adds the quarter-resolution bright pass, two blur directions and composite. This is not a complete game frame or a sustained thermal test. The settings and matching desktop/ARM checksums are recorded in `miyoo-post-fx.json`.
 
 ## Spatial sound
 

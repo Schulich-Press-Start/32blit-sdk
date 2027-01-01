@@ -210,7 +210,7 @@ struct Arguments {
     //   2  re-apply, but toggling vertex_colors and the shadow flag so a per-instance
     //      options cache in the renderer would miss and take the full setter walk
     // Arm 2 is inert on the shipped tree: Renderer3D holds no options cache, so 1 and 2 cost
-    // the same. tools/three-d-checks/miyoo-render-sync.json records both arms measured on the
+    // the same. miyoo-render-sync.json records both arms measured on the
     // build that did hold such a cache (it was reverted at 0.0%), which is the only build
     // whose sync=2 rows reproduce; sync=0 and sync=1 rows reproduce on any build with this
     // flag. Every arm draws byte-identical pixels: arm 2's vertex_colors toggle selects a

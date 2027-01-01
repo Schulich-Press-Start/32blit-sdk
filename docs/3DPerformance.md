@@ -212,7 +212,7 @@ Raw interval sums match the logged elapsed nanoseconds for every included row; p
 
 The normal-versus-diagnostic Town comparison exposes pacing/wakeup losses; the coarse-sleep probes above support investigating OS timer behaviour. It does not isolate a particular kernel change or justify busy-spinning. Raising the CPU clock alone did not recover 60 Hz under normal pacing. Diagnostic GFX exceeds 60/s on average but misses the budget in 26 intervals: neither stable 60 FPS nor 64 unique LCD frames/s is established. Route remains over budget without intentional pacing, so a timer-only change cannot solve that workload. RAM versus GFX measures different completion boundaries, not an isolated presenter-stage subtraction.
 
-Town and Route use fixed starting positions and the same scripted movement rule, but differ in scene content and geometry. Their comparison is an integration stress case, not a controlled triangle-count scaling test. Use the public procedural benchmark's 1/64/512 cube workloads for that controlled comparison. The first attempted Town sample ran concurrently with an installed interactive demo and was excluded; the demo was stopped before the included runs. Private raw logs/CSV remain local; sanitized numerical records are retained in [miyoo-capacity.json](../tools/three-d-checks/miyoo-capacity.json). None of these short samples establishes sustained thermal performance or T113 performance.
+Town and Route use fixed starting positions and the same scripted movement rule, but differ in scene content and geometry. Their comparison is an integration stress case, not a controlled triangle-count scaling test. Use the public procedural benchmark's 1/64/512 cube workloads for that controlled comparison. The first attempted Town sample ran concurrently with an installed interactive demo and was excluded; the demo was stopped before the included runs. Private raw logs/CSV remain local; sanitized numerical records are retained in `miyoo-capacity.json`. None of these short samples establishes sustained thermal performance or T113 performance.
 
 The public benchmark was also run directly on the Miyoo at 1.2 GHz with Release GCC 15.3.0, profiling off, two lanes, worker CPU 1, **eight bands**, 320x240 output, four warmups and eight measured frames. These are offscreen `render()` timings with a moving camera, Gouraud lighting, perspective mapping, nearest filtering, double-sided triangles and no shadow pass. One combined mesh/instance is used in each case; the intended changing dimension is the number of generated cubes, which also changes coverage. Submitted triangles are not a measured visible-triangle count.
 
@@ -248,7 +248,7 @@ Final executable comparisons below use identical quality, scripted movement, 320
 
 This improves normal Town throughput and its median interval; tail latency does **not** improve uniformly, and stable 60 FPS is not established. The 1 GHz gain in this short final comparison is small. The heavier Route remains rendering-bound. A separate final capacity sample completed 65.442 intervals/s at 1.2 GHz; it is not the normal mode or measured unique LCD FPS. The actual native CPU fbdev path also completed a 24-interval smoke at 44.995/s, separately from GFX; that is compatibility evidence, not a paired speed comparison.
 
-Raw intervals, exact totals and settings are retained in [miyoo-pacing.json](../tools/three-d-checks/miyoo-pacing.json). These are short local measurements, not sustained thermal results or T113 performance evidence. Focused deterministic waiter tests cover precise timers, coarse wake selection, late-frame fallback, unsupported/non-progressing drivers, interruption, runtime failure/reopen and zero/closed-display waits. Existing cadence tests retain 30/60 Hz rendering with 100 Hz updates.
+Raw intervals, exact totals and settings are retained in `miyoo-pacing.json`. These are short local measurements, not sustained thermal results or T113 performance evidence. Focused deterministic waiter tests cover precise timers, coarse wake selection, late-frame fallback, unsupported/non-progressing drivers, interruption, runtime failure/reopen and zero/closed-display waits. Existing cadence tests retain 30/60 Hz rendering with 100 Hz updates.
 
 ### Coarse timer phase calibration at 1 GHz
 
@@ -295,7 +295,7 @@ and 11 render-cadence tests passed in both Release and ASan+UBSan, including the
 existing 30/60 Hz rendering with real 100 Hz updates. New cases cover phase-based
 selection, timeout rounding, interrupted sleep and clearing calibration on reset.
 Normal and traced results, settings, source/binary identities and raw intervals
-are retained in [miyoo-timer-phase.json](../tools/three-d-checks/miyoo-timer-phase.json).
+are retained in `miyoo-timer-phase.json`.
 These short samples do not establish thermal stability, unique LCD scanout or
 T113 performance; timer and vblank predictions are not real-time guarantees.
 
@@ -317,11 +317,11 @@ Each normal comparison below measures 120 completed intervals after six warmup f
 
 Static source **and actual framebuffer** captures for both scenes are byte-identical to their pre-change counterparts with the retained four-band configuration. Dynamic hierarchy/interpolation and per-band completion remain separate correctness-test obligations. Eight bands were rejected for this deployment: they were slower in the short comparison and changed some Town raster rounding; Route happened to match. Do not silently substitute that band profile into a same-image speed claim.
 
-Diagnostic 1.2 GHz runs reached 59.170 Town and 44.131 Route completed intervals/s. They are not acceptance results. Stable moving 60 FPS is **not established at 1 GHz**, and Route still exceeds the frame budget substantially. The existing coarse-kernel caveats, shared-host noise and absence of thermal validation still apply. Sanitized exact totals, raw intervals, binary/source identities, intermediate/rejected cases and profiling summaries are retained in [miyoo-oneghz.json](../tools/three-d-checks/miyoo-oneghz.json); private images and game sources remain local.
+Diagnostic 1.2 GHz runs reached 59.170 Town and 44.131 Route completed intervals/s. They are not acceptance results. Stable moving 60 FPS is **not established at 1 GHz**, and Route still exceeds the frame budget substantially. The existing coarse-kernel caveats, shared-host noise and absence of thermal validation still apply. Sanitized exact totals, raw intervals, binary/source identities, intermediate/rejected cases and profiling summaries are retained in `miyoo-oneghz.json`; private images and game sources remain local.
 
 ### Bounded one-gigahertz frame-budget assessment
 
-This pass adds diagnostics and a decision record, **not another production fast path**. It keeps the retained four bands, two lanes, 320x240 render to 640x480 GFX, interpolation, nearest filtering, shadows and fixed 100 Hz simulation. Every device case below used 1 GHz. The private workload and reference images remain private; sanitized totals, intervals, hashes and measurement modes are in [miyoo-budget.json](../tools/three-d-checks/miyoo-budget.json).
+This pass adds diagnostics and a decision record, **not another production fast path**. It keeps the retained four bands, two lanes, 320x240 render to 640x480 GFX, interpolation, nearest filtering, shadows and fixed 100 Hz simulation. Every device case below used 1 GHz. The private workload and reference images remain private; sanitized totals, intervals, hashes and measurement modes are in `miyoo-budget.json`.
 
 The low-overhead pass measures process CPU and nonoverlapping top-level phases over the same 96 completed intervals after six warmup frames. Per-band CPU clocks and raster counters are compiled out. Times below are wall milliseconds per completed interval, not summed owner/worker CPU. Small unclassified loop overhead accounts for the remaining total.
 
@@ -403,7 +403,7 @@ for both scenes. **Rejected and removed:** no cache, extra counters, test target
 or runtime toggle remain in the SDK. Production renderer source snapshots were
 restored; the private prototype and raw evidence were archived outside the
 temporary build folder. Sanitized measurements and source/binary identities are
-in [miyoo-shadow-cache.json](../tools/three-d-checks/miyoo-shadow-cache.json).
+in `miyoo-shadow-cache.json`.
 The rebuilt ARM executable was byte-identical to the frozen baseline. A fresh
 1 GHz device smoke matched its source and actual framebuffer images, and all
 seven selected Release renderer/caller regressions passed after removal.
@@ -516,7 +516,7 @@ build/raster-setup/renderer-tests/blit_raster_setup_bench 64
 The private game and its sampled executable are not distributed. Sanitized
 sample locations, fixture measurements, all normal comparison windows, hashes
 and the exact held transform are in
-[miyoo-mesh-setup.json](../tools/three-d-checks/miyoo-mesh-setup.json).
+`miyoo-mesh-setup.json`.
 
 ### Perspective texture motion: correction versus optimization
 
@@ -689,7 +689,7 @@ visibility/preparation or an explicit workload/quality tradeoff, not a promise
 that another unproven special case or OS change will establish stable 60 FPS.
 
 Sanitized numerical evidence, raw intervals and source/binary identities are in
-[miyoo-perspective.json](../tools/three-d-checks/miyoo-perspective.json). Private
+`miyoo-perspective.json`. Private
 game assets, images, logs and vendor binaries are not distributed. Interactive
 launchers were preserved rather than replaced by diagnostics.
 
@@ -750,7 +750,7 @@ or 60-FPS claim and does not close the corrected Route rendering budget.
 
 Exact source/binary identities, compiler commands, restoring clock commands,
 raw samples and sanitized environment metadata are in
-[mesh-reject.json](../tools/three-d-checks/mesh-reject.json). Only the original
+`mesh-reject.json`. Only the original
 procedural source and sanitized numerical record are public; temporary device
 uploads were removed and launchable applications were not replaced.
 
@@ -800,7 +800,7 @@ cases still pay the wide fallback. These are isolated CPU-work measurements,
 Pinned normalized upstream/final Smooth identities, the frozen five-file
 source manifest, exact scoped commands, all verification scopes, raw control
 samples and limits are in
-[smooth-fixed.json](../tools/three-d-checks/smooth-fixed.json). Vendor files and
+`smooth-fixed.json`. Vendor files and
 source/output hash guards remain intact. New MSVC/Clang compilation, other
 resolution profiles, ARM sanitizers and full-game performance were not checked.
 The separate C++17 mesh-reject benchmark is excluded from the default build,
@@ -876,7 +876,7 @@ This pass measured the private Pokémon slice's deployed configuration: 320x240 
 
 **Async flip and loop pacing phase-lock.** If the async helper keeps the loop's 60 Hz cap and vblank waiter, frames shorter than 16.7 ms lock to two refreshes. The game finishes early, the next present waits for the pending pan, and then the loop waits for another vblank. Town Flat untextured fell to 30.06 fps (p50 33.52 ms), and Town Flat textured had a p95 of 37.20 ms. Turning off only the loop's vblank waiter left 10 ms timer quantization: 49.98 fps for Flat untextured. Only uncapped, pan-paced output delivered 59.4–59.7 fps for sub-budget frames. Do not combine a blocking flip with another per-frame vblank wait.
 
-The unflipped path blits to the visible page during scanout. It is structurally prone to the shear described in the [hardware runbook](runbooks/hardware.md#3-hardware--os-nuances-checklist); scanout was not measured here. The async flip keeps double buffering with the same throughput.
+The unflipped path blits to the visible page during scanout. It is structurally prone to tearing, where one refresh shows parts of two frames; scanout was not measured here. The async flip keeps double buffering with the same throughput.
 
 A pipelined helper variant was rejected. It replied after the CPU copy and deferred the fence wait as well as the pan. Route improved by 3.8% (31.7 to 32.9 fps), but Town tails worsened: p95 rose from 20.0–20.2 to 22.3–23.0 ms and the maximum from 24 to 40–44 ms. A present that arrives while the previous fence and pan are still pending waits up to a refresh.
 
@@ -908,7 +908,7 @@ Gradient colours cost about 2.5% (Town) and 5.6% (Route) frame rate under Gourau
 
 A phase sample of the two-lane game, async helper, attributed 24.6 ms of Route's 31.6 ms interval to the render callback (19.9 ms owner CPU), 2.6 ms to fixed updates and 3.9 ms to presentation (0.33 ms CPU, the rest waiting for the GFX fence). Town took 12.5, 1.7 and 4.0 ms. Textured fill and planar shadows are the large single costs, and earlier passes already optimized or rejected changes there (perspective correction, shadow-depth cache, shadow pair NEON, span variants). Banded drawing exceeds 10% only under Gouraud, where Flat lighting is the existing remedy. The scene-side group spans several functions, none above 4.2% on its own. No new renderer change was justified, and none was made.
 
-These are short samples. They do not establish sustained thermal behaviour, unique LCD scanout or T113 performance. Sanitized numbers are in [miyoo-lighting-presenter.json](../tools/three-d-checks/miyoo-lighting-presenter.json).
+These are short samples. They do not establish sustained thermal behaviour, unique LCD scanout or T113 performance. Sanitized numbers are in `miyoo-lighting-presenter.json`.
 
 ### Forward point-light cost at one gigahertz
 
@@ -957,7 +957,7 @@ pinned `498ceee4`. Revisit only if a real scene shows lighting dominating
 `cpu_profile.hpp` samples with lights enabled.
 
 Sanitized numbers are in
-[miyoo-point-lights.json](../tools/three-d-checks/miyoo-point-lights.json). This is
+`miyoo-point-lights.json`. This is
 renderer-only capacity at a pinned clock on Miyoo hardware; it is not displayed FPS,
 not a game frame time, and not T113-S3 evidence.
 
@@ -1008,7 +1008,7 @@ NEON/scalar pixel parity first. MSVC's default `/fp:precise` does not contract, 
 MSVC branch needs no option.
 
 Sanitized numbers, the falsified hypotheses and the parity matrix are in
-[miyoo-fp-contract.json](../tools/three-d-checks/miyoo-fp-contract.json). This is
+`miyoo-fp-contract.json`. This is
 renderer-only capacity at a pinned clock on Miyoo hardware; it is not displayed FPS,
 not a game frame time, and not T113-S3 evidence.
 
@@ -1131,7 +1131,7 @@ Twenty-five configurations were timed on the device across shading, texturing,
 lights, back-face culling and texture filter; the record lists each with its checksum,
 pass count and process CPU per submitted triangle, plus the excluded measurement
 above. Numbers are in
-[miyoo-imported-model.json](../tools/three-d-checks/miyoo-imported-model.json). This
+`miyoo-imported-model.json`. This
 is renderer-only capacity at a pinned clock on Miyoo hardware; it is not displayed
 FPS, not a game frame time, and not T113-S3 evidence.
 
@@ -1254,7 +1254,7 @@ the same fixture in five passes; every number below is the ten-pass battery):
   the claim is anchored to; the shipped asset gives the same answer, 6,694.3 → 6,131.8 us),
   which is smaller than the
   14.1% and 16.4% Flat-to-Unlit steps recorded in
-  [miyoo-imported-model.json](../tools/three-d-checks/miyoo-imported-model.json) at
+  `miyoo-imported-model.json` at
   2,560 and 20,480 double-sided triangles. Both sets are correct for their own contracts;
   reach for the smaller number when the scene is already disciplined.
   A `colors` array is inert unless vertex colour is enabled: the colour-carrying probe
@@ -1301,7 +1301,7 @@ the same fixture in five passes; every number below is the ten-pass battery):
   not a lever. The cost of Flat point lights is the lighting term itself, which the guard does
   not touch: four lights measured **+3.9%** at 1,500 triangles (10,807 → 11,233 us) and **+3.2%**
   at 6,144 (32,116 → 33,147 us). Samples and pairs are in
-  [miyoo-lambert-guard.json](../tools/three-d-checks/miyoo-lambert-guard.json); the overlay's
+  `miyoo-lambert-guard.json`; the overlay's
   `Shading.hpp` output pin moves with it (chain: ThreadState → RenderModes → MeshFilter →
   VertexColor).
 - **PixelArt at the budget is expensive too:** +29.7% process CPU on the model
@@ -1316,22 +1316,19 @@ the same fixture in five passes; every number below is the ten-pass battery):
   `4eae12660f9e4b91` at `--frames 16` and `e3affe509182dfc9` at `--frames 8`. An earlier
   revision of this section blamed such a mismatch on `BLIT3D_BANDS` and
   `BLIT3D_RENDER_THREADS`; that attribution was wrong and is corrected below and in
-  `tools/three-d-checks/miyoo-bands.json`. `BLIT3D_RENDER_THREADS` never changes the
+  `miyoo-bands.json`. `BLIT3D_RENDER_THREADS` never changes the
   framebuffer at all. A guard-banded t113
   cross-build (`-DBLIT3D_GUARD_BAND=16`, render size 352x264) also configures, builds
   `--mesh` and renders; its checksum differs by render size, not by pixel path.
 
 Thirty-two configurations, each with checksum, pass count and process CPU per triangle,
-are in [miyoo-nds-budget.json](../tools/three-d-checks/miyoo-nds-budget.json); every
-record in that directory is validated by `python3 tools/three-d-checks/audit_records.py`,
-which re-derives each stored percentage from its own samples and rejects comparisons whose
-recorded options do not select exactly one row. That is a hard requirement now: a pair must
-carry `base_config` and `compared_config` naming every option axis, because a checksum can
+are in `miyoo-nds-budget.json`; a comparison
+pair must carry `base_config` and `compared_config` naming every option axis, because a checksum can
 legitimately be shared by two configurations that were proved pixel-identical and can then
 no longer say which row a comparison meant. All 197 comparisons across the seventeen
 sample-schema records (246 samples) are anchored that way; the twelve older records use a
-different schema and the auditor reports them as skipped rather than silently passing them.
-The axis list the auditor resolves pairs against now includes `texture`, `meshes`,
+different schema.
+The option axes a pair can name include `texture`, `meshes`,
 `instances`, `instance_capacity`, `render_call`, `drawn`, `texture_uploads`,
 `texture_upload_bytes`, `shift_z`, `shift_from`, `shifted_instances`, `occluder_z`, `billboards`,
 `billboard_mode`, `billboard_blend`, `billboard_lit`, `billboard_hidden`, `billboard_size`,
@@ -1394,7 +1391,7 @@ moving camera, ten passes of sixteen frames, single-sided Flat already applied, 
   every timing pair held bands, lanes and frames fixed at 4 / 2 / 16.
 
 Samples, derived pairs and commands are in
-[miyoo-bands.json](../tools/three-d-checks/miyoo-bands.json). Renderer-only cost at a
+`miyoo-bands.json`. Renderer-only cost at a
 pinned clock on Miyoo hardware; not displayed FPS, not a game frame time, not T113-S3
 evidence.
 
@@ -1442,7 +1439,7 @@ against the one-mesh configuration every earlier record uses:
   differences above stay at 0.2%.
 
 Samples, derived pairs and commands are in
-[miyoo-mesh-submissions.json](../tools/three-d-checks/miyoo-mesh-submissions.json).
+`miyoo-mesh-submissions.json`.
 Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
 frame time, not T113-S3 evidence.
 
@@ -1493,7 +1490,7 @@ passes of sixteen frames:
   in the next section, at 46.0 us an instance.
 
 Samples, derived pairs and commands are in
-[miyoo-offscreen-culling.json](../tools/three-d-checks/miyoo-offscreen-culling.json).
+`miyoo-offscreen-culling.json`.
 Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
 frame time, not T113-S3 evidence.
 
@@ -1550,7 +1547,7 @@ process CPU, 6,069.6 us wall.
   render unchanged; an author who wants the cheaper look asks for it on the rope.
 
 Samples, derived pairs and commands are in
-[miyoo-rope-segments.json](../tools/three-d-checks/miyoo-rope-segments.json). Rope physics - solver
+`miyoo-rope-segments.json`. Rope physics - solver
 steps, `rope_node` reads and the scene's per-frame transform work, which reads two node positions
 per segment per frame (`scene_3d.cpp:1560-1562`) - is outside the fixture, so real rope cost is
 above these figures. Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not
@@ -1599,7 +1596,7 @@ lists the checksum that proves it for every rung. Device medians, Miyoo Mini Plu
   `set_affine_transform` already short-circuit on an unchanged value.
 
 Samples, derived pairs and commands are in
-[miyoo-render-sync.json](../tools/three-d-checks/miyoo-render-sync.json). Renderer-only cost at a
+`miyoo-render-sync.json`. Renderer-only cost at a
 pinned clock; the scene's own component polling is not in the fixture, so the shipped gate costs a
 comparison this ladder does not pay. Not displayed FPS, not a game frame time, not T113-S3 evidence.
 
@@ -1646,8 +1643,8 @@ ten passes of sixteen frames, every row through `render_scene()`. Base frame (no
   A full-screen UI panel is that case.
 
 Samples, derived pairs and commands are in
-[miyoo-billboards.json](../tools/three-d-checks/miyoo-billboards.json). The no-sprite base
-reproduces `c94df2c1becd3680` from [miyoo-nds-budget.json](../tools/three-d-checks/miyoo-nds-budget.json)
+`miyoo-billboards.json`. The no-sprite base
+reproduces `c94df2c1becd3680` from `miyoo-nds-budget.json`
 and the plate rows reproduce `af2a18c9f3a3fb25` from the occlusion record below. Renderer-only
 cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time, not
 T113-S3 evidence.
@@ -1695,7 +1692,7 @@ sixteen frames. Every row is the byte-identical picture `af2a18c9f3a3fb25`:
 - **Depth capture on an occluded frame is near free (+1.1% CPU, +2.1% wall).** The z-buffer
   already holds the hidden geometry, so a reprojection-ready scene adds only the copy. It
   costs +3.5% on a visible frame
-  ([miyoo-depth-capture.json](../tools/three-d-checks/miyoo-depth-capture.json)), which confirms
+  (`miyoo-depth-capture.json`), which confirms
   the capture charge scales with pixels actually shaded.
 - **Read this as an upper bound.** One plate hiding everything, priced as two triangles, is
   the cheapest conceivably cheap occluder and the maximum payoff. A real level hides
@@ -1703,7 +1700,7 @@ sixteen frames. Every row is the byte-identical picture `af2a18c9f3a3fb25`:
   smaller — but 46 us per hidden instance is the price to size a portal system against.
 
 Samples, derived pairs and commands are in
-[miyoo-occlusion.json](../tools/three-d-checks/miyoo-occlusion.json). Renderer-only cost at
+`miyoo-occlusion.json`. Renderer-only cost at
 a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time, not T113-S3
 evidence.
 
@@ -1755,7 +1752,7 @@ whole chain so the far rooms are inside the frustum.
   pass. A real level whose far rooms are beyond the far plane needs no portal pass to hide them.
 
 Samples, derived pairs and commands are in
-[miyoo-portals.json](../tools/three-d-checks/miyoo-portals.json). The sweep was run twice: once with
+`miyoo-portals.json`. The sweep was run twice: once with
 a locally written frustum, then re-run on device after substituting the shipped `sdk::Frustum3D`,
 with all 28 checksum sets identical between runs, so the recorded mechanism is the one
 `libs/game_scene` would call. Renderer-only cost at a pinned clock on Miyoo hardware; not displayed
@@ -1816,7 +1813,7 @@ a prefix can end part-way through a copy:
   because the first omissions are the deepest, largest-on-screen layers.
 - **This is the other half of the mesh-count result, and the two are an order of magnitude
   apart.** Adding a submission that draws the same pixels costs about 3.4 us
-  ([miyoo-mesh-submissions.json](../tools/three-d-checks/miyoo-mesh-submissions.json));
+  (`miyoo-mesh-submissions.json`);
   removing one that owned its own screen area saves 21 to 48 us. The per-draw cost is
   dominated by the pixels that draw owns, not the bookkeeping. Guides that put "set
   `visible` to false" and "merge small meshes" in one sentence rank them as comparable;
@@ -1831,7 +1828,7 @@ a prefix can end part-way through a copy:
   to take the −50%. Split by what can be culled, not only by material.
 
 Samples, derived pairs and commands are in
-[miyoo-omitted-draws.json](../tools/three-d-checks/miyoo-omitted-draws.json). Every ladder
+`miyoo-omitted-draws.json`. Every ladder
 row is byte-identical across the device, `qemu-arm -cpu cortex-a7` and x86-64 at matched
 size, bands and lanes; each step changes pixels by construction, since geometry is removed.
 Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
@@ -1866,7 +1863,7 @@ and Flat, moving camera, **one live instance**, ten passes of sixteen frames:
   byte-identical frames. So there is no reason to restructure a scene around call style.
 - **Keep the two numbers apart.** This is capacity, not draw count. Live draw count *is*
   expensive and is measured separately in
-  [miyoo-mesh-submissions.json](../tools/three-d-checks/miyoo-mesh-submissions.json);
+  `miyoo-mesh-submissions.json`;
   `max_instances` is not.
 
 All ten configurations render the same checksum as the tight-capacity baseline
@@ -1877,7 +1874,7 @@ at `max_cubes`, so `--capacity 1000` was rejected as a usage error instead of me
 The parser now only guards against overflow and each flag keeps its own bound.
 
 Samples, derived pairs and commands are in
-[miyoo-instance-capacity.json](../tools/three-d-checks/miyoo-instance-capacity.json).
+`miyoo-instance-capacity.json`.
 Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
 frame time, not T113-S3 evidence.
 
@@ -1926,7 +1923,7 @@ uses (which reproduces its checksum `fe1af4bb65bfa755`):
   and on x86-64; 256x256 gives `87fc03a33e5a9224` on device and x86-64.
 
 Samples, derived pairs and commands are in
-[miyoo-texture-size.json](../tools/three-d-checks/miyoo-texture-size.json). Renderer-only
+`miyoo-texture-size.json`. Renderer-only
 cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time, not
 T113-S3 evidence.
 
@@ -1985,7 +1982,7 @@ passes of sixteen frames:
   texture perturbs nothing.
 
 Samples, derived pairs and commands are in
-[miyoo-texture-uploads.json](../tools/three-d-checks/miyoo-texture-uploads.json).
+`miyoo-texture-uploads.json`.
 Renderer-only cost at a pinned clock on Miyoo hardware; not displayed FPS, not a game
 frame time, not T113-S3 evidence. It also excludes generating the new pixels, pricing only
 the hand-off to the renderer.
@@ -2033,7 +2030,7 @@ single-sided and Flat, moving camera, ten passes of sixteen frames:
   (2.4%), which is why its CPU and wall agreeing at +5.3% is the meaningful check.
 
 Samples, derived pairs and commands are in
-[miyoo-depth-capture.json](../tools/three-d-checks/miyoo-depth-capture.json). This prices
+`miyoo-depth-capture.json`. This prices
 the renderer half only: warp, hole fill and overlays are separate main-thread time, and
 the quality gate can still force a fresh render. Renderer-only cost at a pinned clock on
 Miyoo hardware; not displayed FPS, not a game frame time, not T113-S3 evidence.
@@ -2074,7 +2071,7 @@ process CPU:
   same-session and cross-checked against an earlier run.
 
 Samples, derived pairs, configure and run commands are in
-[miyoo-guard-band.json](../tools/three-d-checks/miyoo-guard-band.json). Renderer-only
+`miyoo-guard-band.json`. Renderer-only
 capacity at a pinned clock on Miyoo hardware; not displayed FPS, not a game frame time,
 not T113-S3 evidence.
 
@@ -2128,7 +2125,7 @@ has room for more than one skinned actor only if the budget is deliberately spen
   not by the palette, so a 32-bone character costs the same as an 8-bone one.
 
 Samples, derived pairs and the exact device commands are in
-[miyoo-skinning.json](../tools/three-d-checks/miyoo-skinning.json). The CPU-only rows carry
+`miyoo-skinning.json`. The CPU-only rows carry
 checksum `not-drawn` on purpose: those arms never call `render()`, and a hash of a surface
 nothing was drawn into is not a pixel identity proof. Renderer-only CPU work at a pinned
 clock on Miyoo hardware; not displayed FPS, not a game frame time, not T113-S3 evidence.
@@ -2185,7 +2182,7 @@ Per-step totals and each pass's own median, five passes per configuration, the m
   walls as boxes.
 
 Samples, derived pairs and the exact cross-compile, clock-pinning and run commands are in
-[miyoo-spatial-query.json](../tools/three-d-checks/miyoo-spatial-query.json). Every row carries
+`miyoo-spatial-query.json`. Every row carries
 checksum `not-drawn`: nothing is rendered, so the identity claimed is numerical, not pixel. CPU work
 only at a pinned clock on Miyoo hardware, from the same ARMv7/NEON code the scene compiles for T113;
 not displayed FPS, not a full game frame time, not physical T113-S3 evidence.

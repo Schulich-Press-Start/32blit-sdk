@@ -202,7 +202,7 @@ namespace sdk {
   /// screen adds its own component to the same entity and asks the scene, so the zone
   /// itself never grows lighting, audio or gameplay fields. Nothing reads these
   /// components yet; the renderer cost of acting on them is measured in
-  /// tools/three-d-checks/miyoo-portals.json (-41.5% at four sealed rooms, 15-30 us a
+  /// miyoo-portals.json (-41.5% at four sealed rooms, 15-30 us a
   /// frame for the pass) and docs/3DPerformance.md.
   struct Zone3D {
     /// @brief Half-extents in world units, so the box is 2x half_x wide, tall and deep.
@@ -439,7 +439,7 @@ namespace sdk {
   /// that needs two rigs needs two entities.
   /// The cost is per skinned vertex, not per bone - about 0.77 us a vertex at 1 GHz, so a character
   /// budgeted at 1,000 vertices costs 0.8 ms a frame (docs/3DPerformance.md,
-  /// tools/three-d-checks/miyoo-skinning.json). Scene3DStats::skinned_vertices reports what a frame
+  /// miyoo-skinning.json). Scene3DStats::skinned_vertices reports what a frame
   /// actually paid for.
   struct Animator3D {
     /// @brief Project-relative .skel.json holding the bones the mesh's skin rows name.

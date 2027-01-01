@@ -23,7 +23,7 @@ Which sizes each port accepts:
 | Port | Sizes |
 | --- | --- |
 | 32blit handheld | 160x120 and 320x240 only. |
-| Desktop simulator (SDL) | Any size from 96x96 up to the emulated panel (480x272 unless the game is started with `--panel WxH`). |
+| Desktop simulator (SDL) | Any size from 96x96 up to the emulated panel (320x240 unless the game is started with `--panel WxH`). |
 | `32blit-linux` (Linux handhelds) | Any size from 96x96 up to the display's native size. |
 | Browser (Emscripten) | 160x120 and 320x240. |
 
@@ -155,8 +155,8 @@ Each port scales the finished framebuffer to its window or panel. None of them c
 
 ### Desktop simulator (SDL)
 
-- The emulated panel is 480x272 by default. `--panel WxH` changes it, for example `game.exe --panel 640x480` for a 640x480 3D build. The game's screen must fit inside the panel.
-- The screen is drawn on the panel at the largest whole-number scale that fits, centred with black borders. A 320x240 screen on the default 480x272 panel shows at 1x with borders; on a 640x480 panel it shows at 2x.
+- The emulated panel is 320x240 by default. `--panel WxH` changes it, for example `game.exe --panel 640x480` for a 640x480 3D build. The game's screen must fit inside the panel.
+- The screen is drawn on the panel at the largest whole-number scale that fits, centred with black borders. A 320x240 screen fills the default 320x240 panel; on a 480x272 panel it shows at 1x with borders, and on a 640x480 panel at 2x.
 - The window opens at about twice the panel size (adjusted for the display's scaling on Windows) and can be resized or made full screen with `--fullscreen`. The panel is scaled into the window by whole numbers too, so pixels stay square and sharp.
 
 ### Linux handhelds (`32blit-linux`)
