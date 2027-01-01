@@ -237,12 +237,12 @@ namespace editor {
             };
           }
           if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("Restart Preview saved scene in the external generic player on the same scene.\nSaves your changes first.");
+            ImGui::SetTooltip("Play the same scene again from the start.\nSaves your changes first.");
         } else if(project_.has_scene_preview()) {
           const auto &scene_path = preview_scene_path();
           if(ImGui::MenuItem("Preview saved scene...", nullptr, false, can_start)) run_game("Preview saved scene", Project::Launch::ScenePreview);
           if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("Play the selected scene %s in the external generic player, without your own C++.\nSaves your changes first.\n%s", scene_path.c_str(),
+            ImGui::SetTooltip("Play the scene %s without building. Your own C++ code does not run.\nSaves your changes first.\n%s", scene_path.c_str(),
               project_.scene_preview_prerequisite().empty() ? "Uses the project's selected game/preview 3D profile." : project_.scene_preview_prerequisite().c_str());
         }
         if(project_.has_packaged_game() && ImGui::MenuItem("Play", nullptr, false, can_start)) start_game(Project::Launch::PackagedGame);
