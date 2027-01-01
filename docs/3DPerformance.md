@@ -2322,6 +2322,51 @@ In the level itself, walking and shooting with a cap of 60, three runs each: 51.
 
 `Blit3D.BillboardSpans` compares random spans and triangles with a plain loop. To repeat the table, configure `tools/three-d-checks` with `-DBLIT3D_WIDTH=320 -DBLIT3D_HEIGHT=240 -DBLIT3D_BANDS=4`, build `blit_billboard_bench` and run it on the device.
 
+### Mipmaps
+
+`TextureLevels498ceee4.cmake` and `BlitTextureLevels.hpp` let a mesh sample smaller copies of its texture. `Config3D::mipmaps` builds them and is off by default, because choosing a copy costs time for every textured triangle. Upstream's own `mipData` path is not used.
+
+**Choosing a level.** A triangle under 64 pixels takes one level from its texture area over its screen area. On a larger one, texels per pixel equal a constant of the triangle divided by the cube of the depth value, so depth alone decides, without a divide or a UV derivative. Float bits serve as the logarithm. Affine triangles always have one level.
+
+**Triangles that span levels** are drawn once per level by the same code, each row cut to that level's pixels. Neighbouring levels compute their shared limit alike, so parts neither overlap nor leave a gap. The limit moves by up to a quarter of a level between rows, which hides the change.
+
+**Building levels.** Each level averages the one before it in squared values, because light adds up and pixel values do not. Opaque rows use NEON and equal the scalar form exactly: about 6 ARM instructions per texel, and 63 to 67 for cutouts. Cutouts keep the original's solid share. Levels end at a side of one texel, or eight for cutouts.
+
+**Budget.** Levels only use spare budget and are dropped, largest first, when a new resource needs it. Content that fits without them still loads.
+
+`Blit3D.Mipmaps` renders a gravel and brick corridor against a reference with 64 samples per pixel. *Error* is the distance from the reference, *crawl* how much it changes per frame at one point of the surface, both RMS of 255, on the walking path:
+
+| Region | Error, off to on | Crawl, off to on |
+|---|---:|---:|
+| Ground nearer than 3 m | 13.5 to 13.4 | 16.1 to 17.1 |
+| Ground from 3 to 10 m | 21.1 to 11.9 | 29.7 to 13.9 |
+| Ground beyond 10 m | 28.3 to 7.0 | 34.5 to 6.4 |
+| Walls | 18.7 to 12.3 | 18.9 to 11.2 |
+
+Modelled cost in six generated scenes, which are mostly minified and so a harsh case. These are counts, not times:
+
+- **Off:** the whole frame executes 0.2% to 0.7% more ARM instructions than before the overlay, and every pixel is the same.
+- **On:** the textured rasterizer executes 5% to 15% more instructions. With twelve 256x256 textures in view, misses of a 128 KB second-level cache fall by about 70%; in the other scenes they change by 6% or less.
+
+Known flaw: thin lines of strong contrast, such as mortar, fade where the level changes, and the place shows on a long wall.
+
+Rejected:
+
+- **A second expansion of every span for triangles that change level inside.** It executed about as many instructions as before mipmaps, but hot code grew from 41 to 55 KB and from 23 to 31 KB in two generated scenes. Three private games ran 2.4% slower, 0.8% faster and 1.0% slower with mipmaps off, where single runs vary by 1% to 2%. MSVC also compiled the second expansion wrongly.
+- **Reading the scaled planes through a pointer.** More instructions than copying them to locals.
+- **Averaging the original for every level.** At most one channel step better for opaque textures, and ten times the work.
+- **Stronger row dithering.** It hides the change better, but near ground crawls more.
+
+On the handheld at 1 GHz, reprojection off, six runs each in one session:
+
+| Game | Before | Mipmaps off | Mipmaps on |
+|---|---:|---:|---:|
+| First-person level, turning | 47.8 | 48.0 | 47.2 |
+| Plaza | 54.0 | 54.4 | 52.0 |
+| Tile-map route | 48.9 | 48.9 | 47.4 |
+
+Off is within run-to-run variation. On costs 1 to 4%, so a game should turn it on only for fine textures seen far away.
+
 ### Sharing bands between two cores
 
 Both lanes claim bands from one counter. The order used to be fixed, so a long band could be claimed last while the other lane had nothing left: in the private plaza one lane drew three of four bands and the other waited 3.5 ms a frame. `BandWork` now keeps each band's time from the last frame and hands out the longest first. Which lane draws a band never changes the image.
@@ -2520,7 +2565,7 @@ The null values describe genuinely unavailable fields in that historical summary
 The current dependency contract is in `libs/three_d/Dependencies.cmake`: Pip3D `498ceee4b8a5f0384d6d6cf3e2508d288dc47393` and PipCore `9759d18f6f24c32711ca8d9f63d507a782a3ba09`, downloaded with archive SHA256 verification. Local FetchContent overrides must point to repository roots and remain subject to source checks. Ordinary 2D package consumers should not fetch either dependency.
 
 1. Review the upstream source changes and the exact source list compiled by Blit3D; do not start using upstream ESP-IDF component registration, asset prebuilds or PipCore drivers. Only selected PipCore configuration/display/platform contracts are needed.
-2. Inventory every composed adaptation: lighting shader in `Dependencies.cmake`; `ProjectionAspect`, `MeshProjection`, `AffineTransform`, `Physics`, `Billboard`, `TexturedSpan`, `RasterSafety`, `ThreadState`, `RenderModes`, `MeshFilter`, `VertexColor`, `RasterSpans`, `TexturePerspective`, `Occlusion` and `TriangleSetup`, currently suffixed `498ceee4`. Preserve their composition order and private staging/final include roots. Quoted includes can require copied adjacent `.cpp` files; include-path order alone does not override them. The perspective correction composes after the span integration and stages shared address/depth/light helpers; an upstream update must revalidate both ordinary and Lightmap sampling, not just one generated shader hash.
+2. Inventory every composed adaptation: lighting shader in `Dependencies.cmake`; `ProjectionAspect`, `MeshProjection`, `AffineTransform`, `Physics`, `Billboard`, `TexturedSpan`, `RasterSafety`, `ThreadState`, `RenderModes`, `MeshFilter`, `VertexColor`, `RasterSpans`, `TexturePerspective`, `Occlusion`, `TriangleSetup` and `TextureLevels`, currently suffixed `498ceee4`. Preserve their composition order and private staging/final include roots. Quoted includes can require copied adjacent `.cpp` files; include-path order alone does not override them. The perspective correction composes after the span integration and stages shared address/depth/light helpers; an upstream update must revalidate both ordinary and Lightmap sampling, not just one generated shader hash.
 3. For each changed upstream input, review semantics and regenerate the intended private output. Source and output identities are normalized LF hashes; CRLF normalization is not permission to accept other content. An unexpected source must fail configure. Never delete a hash assertion, accept arbitrary hashes or update the expected hash merely to get a build through. Version/review genuinely new adaptations against the new vendor revision; vendor checkouts remain untouched.
 4. Check private mutable render globals/caches and all per-instance scratch for lane isolation, and retain read-only sharing only where actually immutable. Recheck prepare-time memory bounds, stale handle/session ownership, multi-chunk meshes, moving camera invalidation, shared geometry, shallow raster edges, sprite alpha/depth/order, shadow receiver tests and all render options.
 5. Run both focused headless configurations above. Preserve worker stop/restart/publication tests; physics queued-force timing, trigger/contact bounds, synchronous steps, zone replacement, timestep-correct buoyancy drag and quantitative restitution/bounce/rest coverage; scene mutation/validation and motion/interpolation timing. Exercise changed band/profile edge cases with a small targeted run, not timing thresholds.

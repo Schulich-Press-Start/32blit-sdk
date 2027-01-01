@@ -11,6 +11,13 @@
 #define BLIT3D_TEXTURED_NEON 0
 #endif
 
+// The rasterizer expands these once per kind of triangle. Called, they would spill every live float.
+#if defined(__GNUC__)
+#define BLIT3D_SPAN_INLINE inline __attribute__((always_inline))
+#else
+#define BLIT3D_SPAN_INLINE inline
+#endif
+
 namespace sdk::textured_span_detail {
 
 // One already perspective-subdivided chunk. The renderer still computes the
@@ -196,7 +203,7 @@ struct FixedAddresses {
 };
 
 template<bool Flat, class Addresses>
-inline void draw_scalar_with_addresses(uint16_t *&depth, uint16_t *&frame, int count,
+BLIT3D_SPAN_INLINE void draw_scalar_with_addresses(uint16_t *&depth, uint16_t *&frame, int count,
     State &state, const Steps &steps, const Texture &texture,
     const Weights &weights, Addresses &addresses) noexcept {
   if constexpr (Addresses::fixed) {
@@ -247,7 +254,7 @@ inline void draw_cutout(uint16_t *&depth, uint16_t *&frame, int count,
 // Address generation is independent of depth, RGB565 lighting and span tails.
 // A fully rejected group never computes UVs or reads texture storage.
 template<bool Flat, class Addresses>
-inline void draw_with_addresses(uint16_t *&depth, uint16_t *&frame, int count,
+BLIT3D_SPAN_INLINE void draw_with_addresses(uint16_t *&depth, uint16_t *&frame, int count,
     State &state, const Steps &steps, const Texture &texture,
     const Weights &weights, Addresses &addresses) noexcept {
 #if (defined(__ARM_NEON) || defined(__ARM_NEON__)) && !defined(BLIT3D_SCALAR_SPANS)
@@ -279,7 +286,7 @@ inline void draw_with_addresses(uint16_t *&depth, uint16_t *&frame, int count,
 
 namespace sdk::textured_span_detail {
 template<bool Flat>
-inline void draw_selected(uint16_t*& depth, uint16_t*& frame, int count,
+BLIT3D_SPAN_INLINE void draw_selected(uint16_t*& depth, uint16_t*& frame, int count,
     State& state, const Steps& steps, const Texture& texture,
     const Weights& weights) noexcept {
     sdk::mapped_span_detail::FixedAddresses addresses{state,steps,texture};
@@ -291,3 +298,4 @@ inline constexpr bool selected_neon = BLIT3D_TEXTURED_NEON != 0;
 }
 
 #undef BLIT3D_TEXTURED_NEON
+#undef BLIT3D_SPAN_INLINE
