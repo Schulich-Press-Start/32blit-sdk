@@ -149,6 +149,12 @@ namespace editor {
     /// @return True after Reveal viewport or Frame in viewport.
     bool take_reveal_request() {return std::exchange(reveal_requested_,false);}
 #ifndef __EMSCRIPTEN__
+    /// @brief Takes, once, a request from Scene tools to bake the scene's light.
+    /// @return True after Bake light.
+    bool take_bake_request() { return std::exchange(bake_requested_, false); }
+    /// @brief The scene as edited, including unsaved changes.
+    /// @return The document; valid until the next edit.
+    const sdk::SceneDocument &document() const { return scene_; }
     /// @brief Counts inspector fields with typed but unapplied values.
     /// @return Number of pending drafts.
     size_t pending_drafts() const;
@@ -531,6 +537,9 @@ namespace editor {
     int component_disclosure_=0;
     std::string inspector_scroll_key_;
     float inspector_scroll_y_ = 0.0f;
+#ifndef __EMSCRIPTEN__
+    bool bake_requested_=false;
+#endif
     bool inspector_scroll_prefab_ = false, inspector_scroll_pending_ = false;
     std::array<uint32_t,2> listed_selection_{{sdk::scene_end,sdk::scene_end}};
     std::array<SplitState,2> object_split_{SplitState{.32f,.32f},SplitState{.32f,.32f}};

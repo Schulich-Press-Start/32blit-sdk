@@ -50,6 +50,7 @@ namespace editor {
     if(auto reply = client_.take_reply()) receive(*reply);
     project_.tick();
     if(project_.take_failure()) show_log();
+    tick_light_bake();
     tiled_import_.tick();
     if(const auto scene=tiled_import_.take_scene()) {documents_.refresh_files();invalidate_maps();open_scene(*scene);}
     if(project_.running() && !connected_ && !busy_ && auto_connect_ && SDL_GetTicks64() >= next_connect_) {
@@ -85,6 +86,7 @@ namespace editor {
 #ifndef __EMSCRIPTEN__
     draw_project_rename();
     draw_import_tiled();
+    draw_light_bake();
 #endif
     documents_.draw_dialogs();
     route_file_request();

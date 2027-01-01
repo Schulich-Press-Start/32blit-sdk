@@ -86,6 +86,7 @@ Only entities defined in this scene can be moved. Entities from an included scen
 | **Add point light at view target** | A point light. |
 | **Add room (Zone3D) at view target** | An axis-aligned room box for whole-room culling; see [Rooms, doors and distance meshes](rooms-portals.md). |
 | **Add door (Portal3D) at view target** | An opening between two rooms, whose two ends you name in the inspector. |
+| **Bake light...** | A copy of the scene with its light painted into the textures; see [Bake light](#bake-light). |
 
 The **Entity** dropdown at the bottom selects an entity by key.
 
@@ -129,6 +130,20 @@ Each `MeshRenderer3D` chooses how its faces are lit with the `lighting` dropdown
 The change applies live: pick a mode and the viewport redraws with it, with no reload. Add lights with **Scene tools...** or by adding a `Light3D` component. The tutorial [Import a model and set its lighting](tutorials/import-model.md) tries each mode on a vertex-coloured model.
 
 `Sprite3D` and `Ui3D` are unlit by default. Tick their `lit` box to apply scene lighting.
+
+### Bake light
+
+Runtime lighting is worked out once per face or per corner, so a lamp over a large floor tile looks flat. **Scene tools... > Bake light...** paints the light into the textures of meshes that never move. The lamp then shows a smooth pool of light and the meshes draw faster.
+
+1. Save the scene, then open **Scene tools... > Bake light...**.
+2. Tick the **Meshes** to bake. Every mesh that can be baked starts ticked; the others say why they cannot be, for example because they move.
+3. Untick any light that the game switches or moves from code. Lights with a moving component are left out already.
+4. Check **Texture memory**, which follows your choices. Lower **Detail** to use less, or click **Use detail** when the window suggests a value that fits.
+5. Click **Bake**, then **Open baked scene**.
+
+The bake writes `NAME_baked.scene` beside the scene and its files in `assets/baked/`. The original scene is not changed: keep editing that one and bake again after you move a light or a wall. Load the baked scene in the game.
+
+Baking needs Python with the SDK's tools installed (`python -m pip install -e tools/blit-tools` in the SDK folder). Choose another Python or SDK folder under **Python tools**. What baking can and cannot do is in [Bake light into textures](../start/3d-lighting.md#bake-light-into-textures).
 
 ## Materials
 

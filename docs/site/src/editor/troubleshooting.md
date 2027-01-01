@@ -90,7 +90,10 @@ The panel reads them from `registry.json`. Build the game (or its registry targe
 ## 3D views and models
 
 **The 3D view shows an error in its corner.**
-The scene could not be prepared, for example because a mesh, material or texture is missing or invalid. Fix the file, then click **View options... > Reload 3D assets**.
+The scene could not be prepared, for example because a mesh, material or texture is missing or invalid. Fix the file, then click **View options... > Reload 3D assets**. **Unfinished:** lists components that still need a value; select the entity to see which.
+
+**Bake Light says the SDK's Python tools are needed.**
+Install them once with `python -m pip install -e tools/blit-tools` in the SDK folder. If you use another Python, enter it under **Python tools** in the window.
 
 **Files changed outside the editor do not appear in the 3D view.**
 Click **Reload 3D assets** in the 3D view's **View options...**, or **Reload 3D Assets** in **Meshes**.

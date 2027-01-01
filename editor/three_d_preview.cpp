@@ -1275,6 +1275,10 @@ namespace editor {
         if(writable_ && payload->DataSize>0) {
           const auto *data=static_cast<const char *>(payload->Data);size_t size=static_cast<size_t>(payload->DataSize);
           if(data[size-1]==0) --size;
+      ImGui::BeginDisabled(dirty(false));
+      if(ImGui::Button("Bake light...")) {bake_requested_=true;ImGui::CloseCurrentPopup();}
+      ImGui::EndDisabled();
+      item_tooltip("%s",dirty(false)?"Save the scene first: baking reads the saved file.":"Paint the light on still meshes into their textures, in a copy of this scene.");
           place_three_d(project,std::string_view(data,size),0);
         }
       }

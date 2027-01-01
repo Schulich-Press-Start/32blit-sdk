@@ -131,24 +131,20 @@ namespace editor {
 
   void Editor::draw_import_tiled() {
     if(std::exchange(show_tiled_import_, false)) {
-      // Default to the SDK main() discovered and exported: beside the editor, 32BLIT_DIR, or this checkout.
-      if(tiled_sdk_.empty()) {
-        const char *sdk = SDL_getenv("32BLIT_DIR");
-        tiled_sdk_ = sdk && *sdk ? sdk : BLIT_EDITOR_SOURCE_SDK;
-      }
+      prepare_host_tools();
       tiled_dialog_.request(project_.root());
     }
     tiled_dialog_.busy = tiled_import_.active();
     tiled_dialog_.draw(project_.root(), [this] {
       ImGui::TextWrapped("One-way host conversion to SDK-native assets. Copy the Tiled source and all external dependencies into this project first. Existing authored or modified outputs are never overwritten.");
-      ImGui::InputText("SDK folder",&tiled_sdk_);
-      ImGui::InputText("Python executable",&tiled_python_);
+      ImGui::InputText("SDK folder",&host_sdk_);
+      ImGui::InputText("Python executable",&host_python_);
       ImGui::InputTextWithHint("Tiled renderer (optional)","Discover tmxrasterizer from installed Tiled",&tiled_rasterizer_);
       ImGui::TextWrapped("Only text/SVG assets require the host Tiled/Qt rasterizer. Text uses this host's installed fonts; substitution cannot be verified automatically. Original metadata is retained; the SDK / browser consume PNGs, not vector graphics.");
       ImGui::Checkbox("I acknowledge local font resolution; I will inspect baked text",&tiled_fonts_);
       return true;
     }, [this](const fs::path &, const std::string &source) {
-      tiled_import_.start(project_.root(),fs::u8path(tiled_sdk_),source,tiled_python_,tiled_rasterizer_,tiled_fonts_);
+      tiled_import_.start(project_.root(),fs::u8path(host_sdk_),source,host_python_,tiled_rasterizer_,tiled_fonts_);
     }, [this] {
       if(tiled_import_.active()) ImGui::TextDisabled("Converting... keep this editor open.");
       if(!tiled_import_.message().empty()) {ImGui::BeginChild("Converter diagnostics",ImVec2(0,ImGui::GetFontSize()*10),ImGuiChildFlags_Borders);ImGui::TextWrapped("%s",tiled_import_.message().c_str());ImGui::EndChild();}

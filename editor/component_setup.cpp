@@ -41,28 +41,27 @@ namespace editor {
       {"Door", "scene", "Choose the scene this door leads to."},
       {"Door", "arrival", "Choose where the player arrives."},
     };
+  }
 
-    // The object's own value, then its prefab's; null when neither sets the field.
-    const char *value_of(const sdk::SceneDocument &scene, const sdk::SceneObject &object, std::string_view component,
-                         const char *field) {
-      const auto id = scene.type_id(component);
-      const auto *type = id == UINT16_MAX ? nullptr : scene.type(id);
-      const auto *info = type ? sdk::find_field(*type, field) : nullptr;
-      if(!info) return nullptr;
-      const auto member = static_cast<uint8_t>(info - type->fields);
-      const auto local = [&](const sdk::SceneObject &owner) -> const char * {
-        for(auto c = owner.first_component; c != sdk::scene_end; c = scene.component(c).next) {
-          if(scene.component(c).type != id) continue;
-          for(auto f = scene.component(c).first_field; f != sdk::scene_end; f = scene.field(f).next)
-            if(scene.field(f).field == member) return scene.field(f).value;
-        }
-        return nullptr;
-      };
-      if(const auto *value = local(object)) return value;
-      if(!*object.base) return nullptr;
-      const auto base = scene.find_object(object.base, true);
-      return base == sdk::scene_end ? nullptr : local(scene.objects()[base]);
-    }
+  const char *component_value(const sdk::SceneDocument &scene, const sdk::SceneObject &object, std::string_view component,
+                              const char *field) {
+    const auto id = scene.type_id(component);
+    const auto *type = id == UINT16_MAX ? nullptr : scene.type(id);
+    const auto *info = type ? sdk::find_field(*type, field) : nullptr;
+    if(!info) return nullptr;
+    const auto member = static_cast<uint8_t>(info - type->fields);
+    const auto local = [&](const sdk::SceneObject &owner) -> const char * {
+      for(auto c = owner.first_component; c != sdk::scene_end; c = scene.component(c).next) {
+        if(scene.component(c).type != id) continue;
+        for(auto f = scene.component(c).first_field; f != sdk::scene_end; f = scene.field(f).next)
+          if(scene.field(f).field == member) return scene.field(f).value;
+      }
+      return nullptr;
+    };
+    if(const auto *value = local(object)) return value;
+    if(!*object.base) return nullptr;
+    const auto base = scene.find_object(object.base, true);
+    return base == sdk::scene_end ? nullptr : local(scene.objects()[base]);
   }
 
   std::optional<ComponentNeed> component_need(const sdk::SceneDocument &scene, uint32_t object, std::string_view component) {
@@ -76,13 +75,13 @@ namespace editor {
         return ComponentNeed{std::string("Needs a ") + entry.needs + " on the same entity.", entry.needs};
     }
     const auto unset = [&](const char *field) {
-      const auto *value = value_of(scene, entity, component, field);
+      const auto *value = component_value(scene, entity, component, field);
       return !value || !*value || value == null_entity_reference;
     };
     for(const auto &entry : required)
       if(component == entry.component && unset(entry.field)) return ComponentNeed{entry.message};
     if(component == "Collider3D") {
-      const auto *shape = value_of(scene, entity, component, "shape");
+      const auto *shape = component_value(scene, entity, component, "shape");
       // PhysicsShape3D::Convex; this file builds without the physics headers.
       if(shape && std::string_view(shape) == "4" && unset("convex_mesh"))
         return ComponentNeed{"Choose the convex mesh, a mesh with 4 to 32 vertices."};

@@ -13,7 +13,7 @@ namespace editor {
 
   bool Editor::draw_header(Appearance &appearance) {
 #ifndef __EMSCRIPTEN__
-    const bool can_start = !project_.active() && !connected_ && !busy_ && !tiled_import_.active();
+    const bool can_start = !project_.active() && !connected_ && !busy_ && !tiled_import_.active() && !light_bake_.active();
     bool show_attach = false;
 #endif
     bool exit = false;

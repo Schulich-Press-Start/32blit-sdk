@@ -16,6 +16,15 @@ namespace editor {
     const char *component = nullptr;
   };
 
+  /// @brief A field's value as the scene sets it: the object's own, else its prefab's.
+  /// @param scene Scene being edited.
+  /// @param object Entity or prefab in that scene.
+  /// @param component Component name.
+  /// @param field Field name.
+  /// @return The value text, or null when neither sets it and the component's default applies.
+  const char *component_value(const sdk::SceneDocument &scene, const sdk::SceneObject &object, std::string_view component,
+                              const char *field);
+
   /// @brief Finds the first thing a component is missing: another component beside it, or a required field.
   ///
   /// A component is often added before the values it needs, so the editor accepts an unfinished one and shows this
