@@ -1,6 +1,7 @@
 #include "three_d_preview.hpp"
 #ifndef __EMSCRIPTEN__
 #include "scene_preview.hpp"
+#include "scene_field_widgets.hpp"
 #include "project.hpp"
 #include "preview_image.hpp"
 #include "three_d_grid.hpp"
@@ -14,6 +15,7 @@
 #include "numeric_field.hpp"
 #include <cstring>
 #include "component_draft.hpp"
+#include "component_help.hpp"
 #include "component_setup.hpp"
 #include <misc/cpp/imgui_stdlib.h>
 #include "builtin_defaults.hpp"
@@ -253,13 +255,14 @@ namespace editor {
       uint32_t screen_ui_selected=sdk::scene_end;
       int screen_ui_width=0,screen_ui_height=0;
     };
-    void property_label(const char *label,float trailing_width=0.0f) {
+    void property_label(const char *label,float trailing_width=0.0f,const char *help=nullptr) {
       ImGui::TextUnformatted(label);
+      if(help) item_tooltip("%s",help);
       ImGui::SetNextItemWidth(trailing_width>0.0f?-trailing_width:-std::numeric_limits<float>::min());
     }
     bool asset_combo(const char *label,const std::vector<std::string> &choices,char *value,size_t capacity,bool allow_empty,
-                     const char *empty_label="Primitive materials") {
-      bool changed=false;ImGui::PushID(label);property_label(label);
+                     const char *empty_label="None",const char *help=nullptr) {
+      bool changed=false;ImGui::PushID(label);property_label(label,0,help);
       if(ImGui::BeginCombo("##asset",*value?value:allow_empty?empty_label:"Choose asset")) {
         if(allow_empty && ImGui::Selectable(empty_label,!*value)) {value[0]=0;changed=true;}
         for(const auto &choice:choices) {
@@ -275,15 +278,26 @@ namespace editor {
       return changed;
     }
     template<class T> bool billboard_controls(T &value) {
+      const auto help=[](const char *field) {return field_help(sdk::component_info<T>()->name,field);};
       bool changed=false;float dimensions[]{value.width,value.height};property_label("Size (metres)");
       if(numeric_pair<float>("##size width","##size height",sdk::FieldType::Float,dimensions,.02f,0)) {value.width=dimensions[0];value.height=dimensions[1];changed=true;}
-      float pivot[]{value.pivot_x,value.pivot_y};property_label("Pivot XY");
+      float pivot[]{value.pivot_x,value.pivot_y};property_label("Pivot XY",0,"The point held at the entity's position. 0, 0 is the bottom left and 1, 1 the top right.");
       if(numeric_pair<float>("##pivot x","##pivot y",sdk::FieldType::Float,pivot,.01f,0,1)) {value.pivot_x=pivot[0];value.pivot_y=pivot[1];changed=true;}
-      int mode=int(value.billboard);property_label("Facing");if(ImGui::Combo("##facing",&mode,"Fixed\0Upright billboard\0Camera billboard\0")) {value.billboard=decltype(value.billboard)(mode);changed=true;}
-      int blend=int(value.blend);property_label("Transparency");if(ImGui::Combo("##blend",&blend,"Cutout\0Alpha blend\0")) {value.blend=decltype(value.blend)(blend);changed=true;}
-      uint32_t opacity=value.opacity;property_label("Opacity");if(numeric_edit<uint32_t>("##opacity",sdk::FieldType::UInt32,value.opacity,opacity,-1.0f,1.0f,0,255)) {value.opacity=opacity;changed=true;}
-      int cutoff=int(value.alpha_cutoff);property_label("Alpha cutoff");if(slider_field("##cutoff",cutoff,0,255)) {value.alpha_cutoff=uint32_t(cutoff);changed=true;}
-      changed|=ImGui::Checkbox("Visible",&value.visible);changed|=ImGui::Checkbox("Lit",&value.lit);return changed;
+      int mode=int(value.billboard);property_label("Facing",0,help("billboard"));if(ImGui::Combo("##facing",&mode,"Fixed\0Upright billboard\0Camera billboard\0")) {value.billboard=decltype(value.billboard)(mode);changed=true;}
+      int blend=int(value.blend);property_label("Transparency",0,help("blend"));if(ImGui::Combo("##blend",&blend,"Cutout\0Alpha blend\0")) {value.blend=decltype(value.blend)(blend);changed=true;}
+      uint32_t opacity=value.opacity;property_label("Opacity",0,help("opacity"));if(numeric_edit<uint32_t>("##opacity",sdk::FieldType::UInt32,value.opacity,opacity,-1.0f,1.0f,0,255)) {value.opacity=opacity;changed=true;}
+      int cutoff=int(value.alpha_cutoff);property_label("Alpha cutoff",0,help("alpha_cutoff"));if(slider_field("##cutoff",cutoff,0,255)) {value.alpha_cutoff=uint32_t(cutoff);changed=true;}
+      changed|=ImGui::Checkbox("Visible",&value.visible);changed|=ImGui::Checkbox("Lit",&value.lit);item_tooltip("%s",help("lit"));return changed;
+    }
+    // One swatch for a component's r, g and b channels, so a colour is one choice and one Undo step.
+    template<class T> bool tint_swatch(T &value) {
+      float rgb[]{float(std::min(value.r,255u))/255.f,float(std::min(value.g,255u))/255.f,float(std::min(value.b,255u))/255.f};
+      const bool applied=color_edit_button("##color",rgb);
+      ImGui::SameLine();ImGui::TextUnformatted("Color");
+      if(!applied) return false;
+      const auto byte=[](float channel) {return uint32_t(std::lround(std::clamp(channel,0.f,1.f)*255.f));};
+      value.r=byte(rgb[0]);value.g=byte(rgb[1]);value.b=byte(rgb[2]);
+      return true;
     }
   }
 
@@ -739,7 +753,21 @@ namespace editor {
     auto &context=*three_d_context_->impl_;context.project(maps_.root_);auto &view=context.scenes[this];
     if(!view.attempted || view.revision!=revision_ || view.epoch!=three_d_epoch_ || view.generation!=context.generation) {
       view.attempted=true;view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;
-      context.prepare(view,scene_,registry_);
+      if(!context.prepare(view,scene_,registry_)) {
+        // The renderer names one problem, sometimes in its own terms. List what is unfinished, so it can be found.
+        std::string names;unsigned more=0;
+        for(uint32_t i=0;i<scene_.objects().size();++i) {
+          const auto &object=scene_.objects()[i];
+          if(object.prefab) continue;
+          for(auto c=object.first_component;c!=sdk::scene_end;c=scene_.component(c).next) {
+            const auto *type=scene_.type(scene_.component(c).type);
+            if(!type || !component_need(scene_,i,type->name)) continue;
+            if(names.size()>120) {++more;continue;}
+            names+=(names.empty()?"":", ")+std::string(object.key)+" ("+type->name+")";
+          }
+        }
+        if(!names.empty()) view.error+="\nUnfinished: "+names+(more?" and "+std::to_string(more)+" more":std::string())+".";
+      }
     }
     return view.error.empty();
   }
@@ -763,6 +791,19 @@ namespace editor {
       prepared=target.prepare(scene_,context.assets,error);target.finish(prepared);
     } catch(const std::exception &failure) {prepared=false;std::snprintf(error.message,sizeof(error.message),"%s",failure.what());}
     return prepared || !was_ready || unfinished;
+  }
+
+  std::vector<std::string> ScenePreview::animation_clips(std::string_view path) const {
+    std::vector<std::string> names;
+    if(path.empty()) return names;
+    try {
+      const auto file=three_d_context_->impl_->assets->json(path);
+      for(const auto &clip:file->at("clips")) names.push_back(clip.at("name").get<std::string>());
+    } catch(const std::exception &) {
+      // The viewport reports a file that cannot be read; here it only means there is nothing to list.
+      names.clear();
+    }
+    return names;
   }
 
   // Describes the scene a successful prepare just built, so the next draw does not prepare it again.
@@ -1057,12 +1098,14 @@ namespace editor {
         if(input_xyz("Rotation XYZ (degrees)",degrees)) {xyz_degrees_to_quaternion(degrees,value);draft.error.clear();}
         if(inspector.has_camera) {
           if(ImGui::Button("Align this saved camera to view")) {value=camera_transform(view.navigation.camera());draft.error.clear();}
-          ImGui::SetItemTooltip("Saves this entity's transform from the view. Navigation alone never changes the saved camera.");
+          item_tooltip("Saves this entity's transform from the view. Navigation alone never changes the saved camera.");
         }
       } else if constexpr(std::is_same_v<T,sdk::MeshRenderer3D>) {
-        if(asset_combo("Mesh",context.mesh_choices,value.mesh,sizeof(value.mesh),false)) draft.error.clear();
-        if(asset_combo("Material override",context.material_choices,value.material,sizeof(value.material),true)) draft.error.clear();
-        if(asset_combo("Texture override",context.texture_choices,value.texture,sizeof(value.texture),true,"Material texture")) draft.error.clear();
+        const auto help=[](const char *field) {return field_help("MeshRenderer3D",field);};
+        if(asset_combo("Mesh",context.mesh_choices,value.mesh,sizeof(value.mesh),false,"",help("mesh"))) draft.error.clear();
+        if(asset_combo("Material override",context.material_choices,value.material,sizeof(value.material),true,"Mesh materials",help("material"))) draft.error.clear();
+        if(asset_combo("Texture override",context.texture_choices,value.texture,sizeof(value.texture),true,"Material texture",help("texture"))) draft.error.clear();
+        if(tint_swatch(value)) draft.error.clear();
       } else if constexpr(std::is_same_v<T,sdk::Sprite3D>) {
         if(asset_combo("Sprite asset",context.sprite_choices,value.asset,sizeof(value.asset),false)) {inspector.sprite_asset.reset();inspector.sprite_attempted=false;draft.error.clear();}
         if(inspector.sprite_asset_path!=value.asset && !ImGui::IsAnyItemActive()) {inspector.sprite_asset_path=value.asset;inspector.sprite_asset.reset();inspector.sprite_attempted=false;}
@@ -1083,6 +1126,7 @@ namespace editor {
           ImGui::EndCombo();
         }
         if(billboard_controls(value)) draft.error.clear();
+        if(tint_swatch(value)) draft.error.clear();
       } else if constexpr(std::is_same_v<T,sdk::Ui3D>) {
         if(asset_combo("UI layout",context.ui_choices,value.asset,sizeof(value.asset),false)) draft.error.clear();
         if(billboard_controls(value)) draft.error.clear();
@@ -1102,11 +1146,12 @@ namespace editor {
           const auto *here=field_value(scene_,local,member);const auto *from_base=field_value(scene_,inherited,member);
           char *bytes=reinterpret_cast<char *>(&value)+field.offset;
           ImGui::PushID(field.name);
+          if constexpr(std::is_same_v<T,sdk::Light3D>) if(std::string_view(field.name)=="r" && tint_swatch(value)) draft.error.clear();
           const auto &style=ImGui::GetStyle();
           const float reset_width=ImGui::GetFrameHeight();
           const float action_width=here?reset_width+style.ItemSpacing.x:0.0f;
           property_label(field.name,action_width);
-          ImGui::SetItemTooltip("%s · %s",field.name,sdk::field_type_name(field.type));
+          field_tooltip(*type,field);
           bool changed=false;
           char formatted[sdk::max_value_text]{};
           if(sdk::format_value(field.type,bytes,formatted,sizeof(formatted))<0) std::snprintf(formatted,sizeof(formatted),"Invalid value");
@@ -1187,12 +1232,12 @@ namespace editor {
       ImGui::Checkbox("Game frame guide (view only)",&view.game_frame);
       ImGui::Checkbox("Screen UI",&view.show_screen_ui);
       ImGui::Checkbox("Rooms and doors (view only)",&view.show_zones);
-      ImGui::SetItemTooltip("Wireframe Zone3D rooms and Portal3D openings, coloured by what this view's camera submits.");
+      item_tooltip("Wireframe Zone3D rooms and Portal3D openings, coloured by what this view's camera submits.");
       ImGui::TextUnformatted("Grid metres");ImGui::SameLine();
       float grid_metres=view.grid.spacing;
       if(numeric_edit<float>("##Grid metres",sdk::FieldType::Float,view.grid.spacing,grid_metres,ImGui::GetFontSize()*7,.1f,.01f,1000.0)) view.grid.spacing=grid_metres;
       if(compact_button("Reload 3D assets")) three_d_context_->invalidate();
-      ImGui::SetItemTooltip("Refresh assets. Inspector drafts are preserved; saved scene values are not changed.");
+      item_tooltip("Refresh assets. Inspector drafts are preserved; saved scene values are not changed.");
       ImGui::EndPopup();
     }
     ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize()*28,ImGui::GetFontSize()*27),ImGuiCond_Appearing);
@@ -1218,18 +1263,22 @@ namespace editor {
       }
       ImGui::BeginDisabled(view.selected_ui.empty());if(ImGui::Button("Add world UI at view target")) place_three_d(project,view.selected_ui,5);
       if(ImGui::Button("Add screen UI")) place_three_d(project,view.selected_ui,6);ImGui::EndDisabled();
-      ImGui::SetItemTooltip("Full-screen menu over the game: visible, modal and dimming the world. Uncheck visible to open it from code or MENU.");
+      item_tooltip("Full-screen menu over the game: visible, modal and dimming the world. Uncheck visible to open it from code or MENU.");
       if(ImGui::Button("Add camera from view (make active)")) place_three_d(project,{},1);
-      ImGui::SetItemTooltip("Creates a saved camera and deactivates the previous editable active camera. One Undo step.");
+      item_tooltip("Creates a saved camera and deactivates the previous editable active camera. One Undo step.");
       if(ImGui::Button("Add directional light from view")) place_three_d(project,{},2);
       if(ImGui::Button("Add point light at view target")) place_three_d(project,{},3);
       if(ImGui::Button("Add room (Zone3D) at view target")) place_three_d(project,{},7);
-      ImGui::SetItemTooltip("An axis-aligned room box. Its contents are submitted only when this view's camera can "
+      item_tooltip("An axis-aligned room box. Its contents are submitted only when this view's camera can "
                             "reach it, so switch on Rooms and doors to see what that hides.");
       if(ImGui::Button("Add door (Portal3D) at view target")) place_three_d(project,{},8);
-      ImGui::SetItemTooltip("An opening between two Zone3D entities; name them in the inspector. Until you do, the "
+      item_tooltip("An opening between two Zone3D entities; name them in the inspector. Until you do, the "
                             "door connects nothing and the pass treats the level as open ground.");
       ImGui::EndDisabled();
+      ImGui::BeginDisabled(dirty(false));
+      if(ImGui::Button("Bake light...")) {bake_requested_=true;ImGui::CloseCurrentPopup();}
+      ImGui::EndDisabled();
+      item_tooltip("%s",dirty(false)?"Save the scene first: baking reads the saved file.":"Paint the light on still meshes into their textures, in a copy of this scene.");
       if(ImGui::BeginCombo("Entity",selected_<scene_.objects().size()?scene_.objects()[selected_].key:"Select entity")) {
         for(uint32_t i=0;i<scene_.objects().size();++i) if(!scene_.objects()[i].prefab && ImGui::Selectable(scene_.objects()[i].key,selected_==i)) selected_=i;
         ImGui::EndCombo();
@@ -1275,10 +1324,6 @@ namespace editor {
         if(writable_ && payload->DataSize>0) {
           const auto *data=static_cast<const char *>(payload->Data);size_t size=static_cast<size_t>(payload->DataSize);
           if(data[size-1]==0) --size;
-      ImGui::BeginDisabled(dirty(false));
-      if(ImGui::Button("Bake light...")) {bake_requested_=true;ImGui::CloseCurrentPopup();}
-      ImGui::EndDisabled();
-      item_tooltip("%s",dirty(false)?"Save the scene first: baking reads the saved file.":"Paint the light on still meshes into their textures, in a copy of this scene.");
           place_three_d(project,std::string_view(data,size),0);
         }
       }

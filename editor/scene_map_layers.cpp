@@ -60,7 +60,7 @@ namespace editor {
         for(const auto &message:tiles().data().diagnostics) ImGui::TextWrapped("%s",message.c_str());ImGui::TreePop();
       }
     }
-    if(*map_->path.begin()=="generated") {ImGui::TextWrapped("Generated native · edits block reimport");ImGui::SetItemTooltip("Intentional native edits are protected: reimport refuses modified outputs. Keep the Tiled source, or use Project Files Copy / Paste for a deliberate native fork and its dependencies. No Tiled roundtrip.");}
+    if(*map_->path.begin()=="generated") {ImGui::TextWrapped("Generated native · edits block reimport");item_tooltip("Intentional native edits are protected: reimport refuses modified outputs. Keep the Tiled source, or use Project Files Copy / Paste for a deliberate native fork and its dependencies. No Tiled roundtrip.");}
     if(!map_->layer_error.empty()) ImGui::TextWrapped("%s",map_->layer_error.c_str());
     const auto previous=map_->layer;
     const auto &style=ImGui::GetStyle();

@@ -264,7 +264,7 @@ namespace editor {
 
     void draw_canvas() {
       if(ImGui::Button("Fit View")) view.reset();
-      ImGui::SetItemTooltip("Reset pan and frame the effect. Wheel: zoom at the cursor. Middle or left drag: pan.");
+      item_tooltip("Reset pan and frame the effect. Wheel: zoom at the cursor. Middle or left drag: pan.");
       const auto top_left = ImGui::GetCursorScreenPos();
       const ImVec2 size{std::max(1.0f, ImGui::GetContentRegionAvail().x), 9 * ImGui::GetFontSize()};
       ImGui::InvisibleButton("##vfx_canvas", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
@@ -366,7 +366,7 @@ namespace editor {
           selected_layer = list.size() - 1;
           changed = true;
         }
-        ImGui::SetItemTooltip("Particles drawn as flat filled circles or single pixels, the cheapest particle draw on handhelds.");
+        item_tooltip("Particles drawn as flat filled circles or single pixels, the cheapest particle draw on handhelds.");
         if(available.empty()) ImGui::TextDisabled("Save a sprite or use New layer from PNG.");
         if(list.size() < vfx_layer_limit) for(const auto &stem : available) {
           if(!vfx_relative_path(stem) || vfx_has_suffix(stem, ".sprite.json")) continue;
@@ -493,7 +493,7 @@ namespace editor {
       ImGui::BeginDisabled(layer.disc_count != 0);
       if(ImGui::Checkbox("Particle emitter",&particles)) {if(particles) layer.particles=blit::ParticleConfig{};else layer.particles.reset();changed=true;}
       ImGui::EndDisabled();
-      ImGui::SetItemTooltip(layer.disc_count ? "A disc layer is always a particle emitter; choose a sprite to make an ordinary sprite layer."
+      item_tooltip(layer.disc_count ? "A disc layer is always a particle emitter; choose a sprite to make an ordinary sprite layer."
                                              : "One reusable sprite/clip asset emits many independently simulated particles. Audio remains on the shared effect timeline.");
       if(layer.particles) {
         auto &p=*layer.particles;
@@ -511,7 +511,7 @@ namespace editor {
           changed|=bounded_input("Burst count",p.burst,0,UINT32_MAX);
           changed|=float_input("Rate (particles / second)",p.rate,.5f,0);
           changed|=bounded_input("Emission duration (ms)",p.duration_ms,0,UINT32_MAX);
-          ImGui::SetItemTooltip("0 emits continuously until the effect ends or emission is stopped. Capacity is explicit; a full pool drops births.");
+          item_tooltip("0 emits continuously until the effect ends or emission is stopped. Capacity is explicit; a full pool drops births.");
           int shape=int(p.shape);
           if(ImGui::Combo("Shape",&shape,"Point\0Circle\0Rectangle\0")) {p.shape=blit::ParticleShape(shape);changed=true;}
           if(p.shape==blit::ParticleShape::Circle) changed|=float_input("Radius (px)",p.radius,.5f,0);
@@ -541,10 +541,10 @@ namespace editor {
           float wind[]{p.wind.amplitude.x,p.wind.amplitude.y};
           if(numeric_pair<float>("##Wind X","##Wind Y",sdk::FieldType::Float,wind,.1f)) {p.wind.amplitude=blit::Vec2(wind[0],wind[1]);changed=true;}
           changed|=bounded_input("Wind period (ms, 0 = off)",p.wind.period_ms,0,60000);
-          ImGui::SetItemTooltip("Wind pushes with amplitude x sin(2 pi (time + phase) / period), on the emitter's own clock.");
+          item_tooltip("Wind pushes with amplitude x sin(2 pi (time + phase) / period), on the emitter's own clock.");
           changed|=bounded_input("Wind phase (ms)",p.wind.phase_ms,0,p.wind.period_ms);
           if(ImGui::Checkbox("Ground (bounce)",&p.ground.enabled)) changed=true;
-          ImGui::SetItemTooltip("A floor below each particle's birth point. Contacts reverse vertical speed by restitution and set horizontal speed to slide x speed + splash.");
+          item_tooltip("A floor below each particle's birth point. Contacts reverse vertical speed by restitution and set horizontal speed to slide x speed + splash.");
           if(p.ground.enabled) {
             auto &ground=p.ground;
             changed|=float_input("Ground Y below origin (px)",ground.y,.5f);
@@ -606,7 +606,7 @@ namespace editor {
             if(streak.ms && !streak.max_length) streak.max_length=3;
             changed=true;
           }
-          ImGui::SetItemTooltip("Draws fading copies behind each particle along its velocity: one per pixel of speed x time, up to the maximum length.");
+          item_tooltip("Draws fading copies behind each particle along its velocity: one per pixel of speed x time, up to the maximum length.");
           if(streak.ms) {
             changed|=bounded_input("Streak max length (px)",streak.max_length,1,64);
             changed|=bounded_input("Streak tail alpha (0-255)",streak.tail_alpha,0,255);

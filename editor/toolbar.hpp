@@ -57,6 +57,19 @@ inline void wrapped_hint(const char *format, ...) {
   va_end(args);
   ImGui::PopStyleColor();
 }
+/// @brief Tooltip of the previous item, like ImGui::SetItemTooltip(), wrapped so a sentence never runs off the window.
+/// @param format printf-style format.
+inline void item_tooltip(const char *format, ...) IM_FMTARGS(1);
+inline void item_tooltip(const char *format, ...) {
+  if(!ImGui::BeginItemTooltip()) return;
+  ImGui::PushTextWrapPos(std::min(ImGui::GetFontSize() * 32.0f, ImGui::GetMainViewport()->WorkSize.x * 0.8f));
+  va_list args;
+  va_start(args, format);
+  ImGui::TextV(format, args);
+  va_end(args);
+  ImGui::PopTextWrapPos();
+  ImGui::EndTooltip();
+}
 /// @brief Width for the next labelled widget so its right-hand label stays inside narrow panels.
 ///
 /// Wide panels keep ImGui's usual 65% of the row; narrow ones shrink the widget instead of clipping the label.
@@ -166,6 +179,15 @@ inline bool mode_button(const char *label, bool active) {
   const bool clicked = compact_button(label);
   if(active) ImGui::PopStyleColor();
   return clicked;
+}
+/// @brief Matches list text against a filter box, ignoring the case of ASCII letters.
+/// @param text Text of the list entry.
+/// @param filter Text typed in the filter box.
+/// @return True when the filter is empty or occurs in the text.
+inline bool matches_filter(std::string_view text, std::string_view filter) {
+  const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; };
+  return std::search(text.begin(), text.end(), filter.begin(), filter.end(),
+                     [&](char a, char b) { return lower(a) == lower(b); }) != text.end() || filter.empty();
 }
 /// @brief Filter box sized to its text, growing as the user types and never wider than the remaining row.
 ///

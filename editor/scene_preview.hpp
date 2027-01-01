@@ -294,6 +294,8 @@ namespace editor {
                             const sdk::ComponentInfo *chosen);
     void draw_object(const std::filesystem::path &root, Documents &documents, uint32_t index);
     bool draw_component_need(uint32_t index, const char *component);
+    using ObjectComponents = std::array<const sdk::SceneComponent *, sdk::max_components>;
+    const sdk::ComponentInfo *pick_new_component(const ObjectComponents &inherited, const ObjectComponents &authored);
 #ifndef __EMSCRIPTEN__
     void draw_rename(uint32_t index);
 #endif
@@ -312,6 +314,7 @@ namespace editor {
     bool refresh_three_d();
     bool accept_three_d_edit(uint32_t object,std::string_view component,bool was_ready,bool &prepared,sdk::SceneError &error);
     void adopt_prepared_three_d();
+    std::vector<std::string> animation_clips(std::string_view path) const;
     bool prepared_world_transform(uint32_t object,sdk::Affine3D &output);
     bool reparent_entity(uint32_t object,uint32_t parent,bool reset_parent=false);
 #endif
@@ -400,6 +403,7 @@ namespace editor {
     };
     std::array<InitialField, sdk::max_component_fields> initial_fields_;
     uint16_t add_component_type_ = UINT16_MAX;
+    std::string component_filter_;
     bool writable_ = false;
     bool loaded_ = false;
     SDL_Renderer *renderer_;
@@ -533,13 +537,13 @@ namespace editor {
     EntityHierarchy entity_hierarchy_;
     uint32_t expand_parent_once_=sdk::scene_end;
     bool reveal_requested_=false;
+#ifndef __EMSCRIPTEN__
+    bool bake_requested_=false;
+#endif
     bool frame_requested_=false;
     int component_disclosure_=0;
     std::string inspector_scroll_key_;
     float inspector_scroll_y_ = 0.0f;
-#ifndef __EMSCRIPTEN__
-    bool bake_requested_=false;
-#endif
     bool inspector_scroll_prefab_ = false, inspector_scroll_pending_ = false;
     std::array<uint32_t,2> listed_selection_{{sdk::scene_end,sdk::scene_end}};
     std::array<SplitState,2> object_split_{SplitState{.32f,.32f},SplitState{.32f,.32f}};

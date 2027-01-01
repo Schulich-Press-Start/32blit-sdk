@@ -63,7 +63,7 @@ namespace editor {
         if(ImGui::BeginMenu("Import", project_.loaded())) {
 #ifndef __EMSCRIPTEN__
           if(ImGui::MenuItem("Model...")) documents_.request_import_model();
-          if(ImGui::IsItemHovered()) ImGui::SetTooltip("OBJ, glTF, GLB or FBX static mesh");
+          if(ImGui::IsItemHovered()) ImGui::SetTooltip("OBJ, glTF, GLB or FBX. glTF and GLB also bring skeletons and animations.");
           if(ImGui::MenuItem("Tiled Map...",nullptr,false,!can_save_all&&!tiled_import_.active())) show_tiled_import_=true;
 #endif
           if(ImGui::MenuItem("Font...")) documents_.request_import_font();
@@ -128,7 +128,7 @@ namespace editor {
             ImGui::TextDisabled("Guard band is saved immediately · next build");
             ImGui::EndMenu();
           }
-          ImGui::SetItemTooltip(selected.selected()
+          item_tooltip(selected.selected()
             ? "Renders a larger frame than the screen so reprojection has real pixels at the edges.\nApplies to desktop and Linux builds only; 32blit and web builds ignore it.\nThe next Build & Run / Dev configures it; the editor's views never use it."
             : "Choose a 3D Resolution first: the guard band is saved with it.");
           ImGui::Separator();
@@ -155,7 +155,7 @@ namespace editor {
           ImGui::EndMenu();
         }
         if(ImGui::MenuItem("Collision Categories...", nullptr, false, project_.loaded())) collision_categories_dialog_.open(project_);
-        ImGui::SetItemTooltip("Name the BoxCollider2D categories used by category and mask fields.");
+        item_tooltip("Name the kinds of thing that 2D and 3D colliders detect, for their category and mask fields.");
 #ifndef __EMSCRIPTEN__
         ImGui::Separator();
         show_attach = ImGui::MenuItem("Attach to Running Game...", nullptr, false, can_start);
@@ -175,11 +175,9 @@ namespace editor {
 #ifndef __EMSCRIPTEN__
         ImGui::Separator();
         undo_rename = ImGui::MenuItem("Undo Project Rename", nullptr, false, can_project_history(false));
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-          ImGui::SetTooltip("Restore saved keys/references and earlier scene history. Undo later affected scene edits, then Save All if unsaved; external changes are never overwritten.");
+        item_tooltip("Restore saved keys/references and earlier scene history. Undo later affected scene edits, then Save All if unsaved; external changes are never overwritten.");
         redo_rename = ImGui::MenuItem("Redo Project Rename", nullptr, false, can_project_history(true));
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-          ImGui::SetTooltip("Restore the saved renamed branch and its scene history. Undo later affected scene edits, then Save All if unsaved; external changes are never overwritten.");
+        item_tooltip("Restore the saved renamed branch and its scene history. Undo later affected scene edits, then Save All if unsaved; external changes are never overwritten.");
 #endif
         ImGui::EndMenu();
       }
@@ -254,18 +252,18 @@ namespace editor {
         ImGui::TextDisabled("%s", paused_ ? "Paused" : "Running");
       if(connected_)
         ImGui::TextDisabled("Connected%s%s%s", title_.empty() ? "" : " to ", title_.c_str(),
+                            has_world_ ? "" : " (no World)");
+      else if(busy_) ImGui::TextDisabled("Connecting...");
       else if(project_.failed()) {
         ImGui::PushStyleColor(ImGuiCol_Text, warning_text_color());
         if(ImGui::MenuItem(project_.status().c_str())) show_log();
         ImGui::PopStyleColor();
       }
-                            has_world_ ? "" : " (no World)");
-      else if(busy_) ImGui::TextDisabled("Connecting...");
       else if(project_.loaded() && project_.status() != "Ready") ImGui::TextDisabled("%s", project_.status().c_str());
       else ImGui::TextDisabled("Disconnected");
-        if(project_.failed() && !connected_ && !busy_) ImGui::TextUnformatted("Click to show the Build / Game Log.");
       if((project_.loaded() || !feedback_.empty()) && ImGui::BeginItemTooltip()) {
         if(project_.loaded()) ImGui::Text("%s: %s", project_.name().c_str(), project_.status().c_str());
+        if(project_.failed() && !connected_ && !busy_) ImGui::TextUnformatted("Click to show the Build / Game Log.");
         if(!feedback_.empty()) ImGui::TextUnformatted(feedback_.c_str());
         ImGui::EndTooltip();
       }

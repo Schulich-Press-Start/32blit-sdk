@@ -70,10 +70,10 @@ Use **Gouraud** for smooth gradients and **Flat** for a faceted, low-poly look. 
 
 The vertex colours multiply the material's colour and texture. Give the cube the warm, textured material of the workshop's pavilion:
 
-1. Scroll the inspector up to **Material override**. It shows **Primitive materials**, which means the mesh's own materials.
+1. Scroll the inspector up to **Material override**. It shows **Mesh materials**, which means the mesh's own materials.
 2. Open the dropdown and choose `assets/obj/i62078cb49dd142a7/m3.material.json`.
 
-The cube now takes the material's warm colour and texture, still blended with its vertex colours. Choose **Primitive materials** to go back to the imported material.
+The cube now takes the material's warm colour and texture, still blended with its vertex colours. Choose **Mesh materials** to go back to the imported material.
 
 To make your own material instead, choose **File > New > Material...**, set its colour and save it with **File > Save Document** (<kbd>Ctrl</kbd>+<kbd>S</kbd>). It then appears in the **Material override** list.
 

@@ -323,7 +323,7 @@ namespace editor {
       const std::string_view name=*entity.name?entity.name:entity.key;
       const std::string_view group=scene_.entity_group(i);
       const auto parent=filter.empty()?std::string_view{}:parent_key_for(i);
-      if(!filter.empty() && name.find(filter)==name.npos && std::string_view(entity.key).find(filter)==std::string_view(entity.key).npos && group.find(filter)==group.npos && parent.find(filter)==parent.npos) continue;
+      if(!matches_filter(name,filter) && !matches_filter(entity.key,filter) && !matches_filter(group,filter) && !matches_filter(parent,filter)) continue;
       rows.push_back(i);
     }
     if(sort_by_name) std::stable_sort(rows.begin(),rows.end(),by_entity_name);

@@ -96,12 +96,12 @@ You can also drag a `.mesh.json` file from **Project Files** onto the view to pl
 
 Select an entity to edit it in the inspector under **Entities**. 3D components have their own controls at the top of their section. Every field is also listed under **Advanced / all fields**, with the same override and reset rules as 2D components; see [the inspector](entities.md#the-inspector).
 
-An edit is applied as soon as you finish it: a number when you press <kbd>Enter</kbd> or leave the box, and a choice when you click it. The view updates at once. If the renderer rejects a value, the section shows the error and **Discard edits**.
+An edit is applied as soon as you finish it: a number when you press <kbd>Enter</kbd> or leave the box, and a choice when you click it. The view updates at once. If the renderer rejects a value, the section shows the error and **Discard edits**. While a component is unfinished, or the view already shows an error, edits are kept so that you can finish the repair; the view's error lists what is **Unfinished**.
 
 | Component | Controls |
 | --- | --- |
 | `Transform3D` | **Position XYZ (metres)**, **Scale XYZ** and **Rotation XYZ (degrees)**. The line above them says whether the position is in world space or local to a parent (`Parent3D`). The file stores the rotation as a quaternion. On a camera entity, **Align this saved camera to view** copies the current view into the camera's transform. |
-| `MeshRenderer3D` | **Mesh**, **Material override** (**Primitive materials** uses the mesh's own materials) and **Texture override** (an image drawn instead of the material's texture; **Material texture** keeps it). Under **Advanced / all fields**: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter`, the tint `r`, `g`, `b`, `textured`, `texture` and `vertex_colors`. |
+| `MeshRenderer3D` | **Mesh**, **Material override** (**Mesh materials** uses the mesh's own materials) and **Texture override** (an image drawn instead of the material's texture; **Material texture** keeps it), and **Color**, a tint. Under **Advanced / all fields**: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter`, the tint `r`, `g`, `b`, `textured`, `texture` and `vertex_colors`. |
 | `Camera3D` | `fov` (vertical, in degrees), `near_plane`, `far_plane` and `active`. The scene renders through its one active camera. |
 | `Light3D` | `kind` (**Directional** or **Point**), colour `r`, `g`, `b`, `intensity`, `range` (point lights), `enabled`, ground shadows (`cast_shadows`, `shadow_plane_y`, `shadow_opacity`) and `ambient`, the scene's ambient fill level, read from the directional light. A directional light shines along the entity's -Z axis. |
 | `Motion3D` | Constant velocity (metres per second) and spin (degrees per second), applied while the game runs. |
@@ -201,7 +201,7 @@ The editor view shows the starting state and does not run the simulation. Use **
 
 ## Rooms, doors and distance meshes
 
-`Zone3D`, `Portal3D`, `ZoneMember3D` and `Lod3D` also use the standard field rows, with two differences: the entity pickers for `Portal3D` `zone_a`/`zone_b` and `ZoneMember3D` `zone` list only entities that have a `Zone3D`, and the `Lod3D` `mesh_1`/`mesh_2` boxes name `.mesh.json` files that the scene then depends on. **View options... > Rooms and doors (view only)** draws the room boxes and doorways the renderer tested, coloured by what this view submits. See [Rooms, doors and distance meshes](rooms-portals.md).
+`Zone3D`, `Portal3D`, `ZoneMember3D` and `Lod3D` also use the standard field rows, with two differences: the entity pickers for `Portal3D` `zone_a`/`zone_b` and `ZoneMember3D` `zone` list only entities that have a `Zone3D`, and `Lod3D` `mesh_1`/`mesh_2` list the project's meshes. **View options... > Rooms and doors (view only)** draws the room boxes and doorways the renderer tested, coloured by what this view submits. See [Rooms, doors and distance meshes](rooms-portals.md).
 
 ## Viewport resolution
 

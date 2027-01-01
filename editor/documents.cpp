@@ -1002,7 +1002,6 @@ namespace editor {
     }
     browser_error_.clear();
     audio_paths_.clear();
-    effect_paths_.clear();
 #ifndef __EMSCRIPTEN__
     model_paths_.clear();
     image_paths_.clear();
@@ -1044,7 +1043,6 @@ namespace editor {
       if(is_relative_wav(path) && is_utf8_text(path)) wav_paths_.emplace_back(path);
       if(sdk::is_project_font_path(path) && is_utf8_text(path)) font_paths_.emplace_back(path);
       if(is_audio_descriptor(path) && is_utf8_text(path)) audio_paths_.emplace_back(path);
-      if(is_vfx_project_path(path) && is_utf8_text(path)) effect_paths_.emplace_back(path);
       #ifndef __EMSCRIPTEN__
       const auto extension = fs::u8path(path).extension();
       if(sdk::is_model_import_source(fs::u8path(path))) model_paths_.emplace_back(path);
@@ -1266,6 +1264,14 @@ namespace editor {
   std::vector<std::string> Documents::tilesets() const {
     std::vector<std::string> paths;
     for(const auto &file : files_) if(is_tileset(file.path)) paths.push_back(file.path);
+    return paths;
+  }
+
+  std::vector<std::string> Documents::files_ending(const std::vector<std::string_view> &suffixes) const {
+    std::vector<std::string> paths;
+    for(const auto &file : files_)
+      if(std::any_of(suffixes.begin(), suffixes.end(), [&](auto suffix) { return project_file_has_suffix(file.path, suffix); }))
+        paths.push_back(file.path);
     return paths;
   }
 

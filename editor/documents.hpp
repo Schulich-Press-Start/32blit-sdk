@@ -145,9 +145,10 @@ namespace editor {
     /// @brief Scenes from the last scan.
     /// @return Project-relative .scene paths.
     const std::vector<std::string> &scene_paths() const { return scene_paths_; }
-    /// @brief VFX descriptors from the last scan.
-    /// @return Project-relative .vfx.json paths.
-    const std::vector<std::string> &effect_paths() const {return effect_paths_;}
+    /// @brief Project files of some types from the last scan, for asset pickers.
+    /// @param suffixes File name endings, such as ".mesh.json".
+    /// @return Project-relative paths in name order.
+    std::vector<std::string> files_ending(const std::vector<std::string_view> &suffixes) const;
 #ifndef __EMSCRIPTEN__
     /// @brief Checks that open text tabs can follow a scene rename.
     /// @param files A rename from prepare_scene_rename().
@@ -191,10 +192,10 @@ namespace editor {
       std::string path, label;
       PreviewImage image;
       std::string content, original, save_error;
-      std::string_view line_ending = "\n";
       // Undo for every kind of document except effects and input bindings, whose editors keep their own.
       TextHistory history;
       bool history_pending = false;
+      std::string_view line_ending = "\n";
       std::optional<UiPreview> ui;
       std::optional<AudioEditor> audio;
       std::optional<VfxPreview> vfx;
@@ -216,8 +217,8 @@ namespace editor {
       void update_cursor(int offset);
       void load_text();
       void content_changed();
-      bool unsaved() const { return modified || (vfx && vfx->pending()); }
       bool own_history() const { return vfx || input; }
+      bool unsaved() const { return modified || (vfx && vfx->pending()); }
     };
     bool save(Tab &tab);
     void draw_document(Tab &tab);
@@ -264,7 +265,7 @@ namespace editor {
     struct ProjectFile { std::string path; bool previewable; };
     std::vector<ProjectFile> files_;
     std::vector<std::string> sprite_stems_, scene_paths_, wav_paths_, font_paths_;
-    std::vector<std::string> audio_paths_,effect_paths_;
+    std::vector<std::string> audio_paths_;
     std::vector<Tab> tabs_;
     struct PanelState { std::string active; bool select = false; };
     std::array<PanelState, PanelCount> panels_;

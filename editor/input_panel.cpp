@@ -34,12 +34,6 @@ namespace editor {
       return device == sdk::InputDevice::Keyboard ? keyboard : gamepad;
     }
 
-    bool matches_filter(std::string_view name, std::string_view filter) {
-      return std::search(name.begin(), name.end(), filter.begin(), filter.end(), [](char a, char b) {
-        return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
-      }) != name.end();
-    }
-
     std::size_t device_index(sdk::InputDevice device) { return device == sdk::InputDevice::Keyboard ? 0 : 1; }
 
     float button_width(const char *label) { return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2; }
@@ -75,13 +69,13 @@ namespace editor {
       if(unknown) ImGui::PushStyleColor(ImGuiCol_Text, error_color);
       const bool open = ImGui::BeginCombo(id, preview.c_str(), ImGuiComboFlags_HeightLarge);
       if(unknown) ImGui::PopStyleColor();
-      if(tooltip) ImGui::SetItemTooltip("%s", tooltip);
+      if(tooltip) item_tooltip("%s", tooltip);
       if(!open) return std::nullopt;
       std::optional<FallbackChoice> chosen;
       if(code) {
         const std::string label = "Code fallback (" + (code->empty() ? std::string(sdk::binding_fallback_none) : *code) + ")";
         if(ImGui::Selectable(label.c_str(), selected.empty()) && !selected.empty()) chosen = FallbackChoice{true, {}};
-        ImGui::SetItemTooltip("Remove this file's fallback row, so the game reads the fallback its code declares.");
+        item_tooltip("Remove this file's fallback row, so the game reads the fallback its code declares.");
         ImGui::Separator();
       }
       const auto item = [&](const char *name) {
@@ -205,7 +199,7 @@ namespace editor {
     }
     captured_.reset();
     if(compact_button("+ Add action")) name_dialog_ = NameDialog{{}, {}, std::string(sdk::binding_fallback_none)};
-    ImGui::SetItemTooltip("Add an action to this file with its fallback button, then bind keys and controller buttons to it.");
+    item_tooltip("Add an action to this file with its fallback button, then bind keys and controller buttons to it.");
     if(!registry_note_.empty()) {
       if(registry_error_) ImGui::PushStyleColor(ImGuiCol_Text, warning_color);
       else ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
@@ -263,7 +257,7 @@ namespace editor {
     for(int column = 0; column < 4; ++column) {
       ImGui::TableSetColumnIndex(column);
       ImGui::TableHeader(headers[column]);
-      ImGui::SetItemTooltip("%s", header_tips[column]);
+      item_tooltip("%s", header_tips[column]);
     }
     const auto &lines = document_.lines();
     for(std::size_t i = 0; i < rows_.size(); ++i) {
@@ -276,7 +270,7 @@ namespace editor {
       ImGui::AlignTextToFramePadding();
       ImGui::TextUnformatted(row.name.c_str());
       const bool in_file = row.fallback_line || !row.bindings[0].empty() || !row.bindings[1].empty();
-      ImGui::SetItemTooltip("%s", !row.declared ? "Declared by this file."
+      item_tooltip("%s", !row.declared ? "Declared by this file."
                                   : in_file      ? "Declared in the game's code and bound in this file."
                                                  : "Declared in the game's code; this file does not name it yet.");
       ImGui::SameLine();
@@ -286,7 +280,7 @@ namespace editor {
       if(ImGui::BeginPopup("action menu")) {
         if(ImGui::MenuItem("Rename...")) name_dialog_ = NameDialog{row.name, row.name, {}};
         if(ImGui::MenuItem(row.declared ? "Remove from file" : "Delete action", nullptr, false, in_file)) removed_action = row.name;
-        if(row.declared) ImGui::SetItemTooltip("Deletes this action's rows from the file; the game's code still declares it.");
+        if(row.declared) item_tooltip("Deletes this action's rows from the file; the game's code still declares it.");
         ImGui::EndPopup();
       }
 

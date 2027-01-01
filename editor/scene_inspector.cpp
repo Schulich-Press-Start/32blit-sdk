@@ -2,6 +2,7 @@
 #include "scene_field_widgets.hpp"
 #include "asset_path_ui.hpp"
 #include "builtin_defaults.hpp"
+#include "component_help.hpp"
 #include "component_setup.hpp"
 #include "documents.hpp"
 #include "entity_reference.hpp"
@@ -11,7 +12,9 @@
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <tuple>
 
 namespace editor {
   bool ScenePreview::edit_scene_field(uint32_t object,uint16_t component,uint8_t member,const std::string_view *value) {
@@ -112,16 +115,19 @@ namespace editor {
       return false;
     }
     ImGui::Text("Add %s", type->name);
+    if(const char *help = component_help(type->name)) wrapped_hint("%s", help);
     if(type->field_count) ImGui::TextDisabled("Check a field to set an initial override.");
-    const auto *asset_field = std::string_view(type->name) == "Sprite" ? typed_field(*type, "asset", sdk::FieldType::Path) : nullptr;
+    const auto *sprite_asset = std::string_view(type->name) == "Sprite" ? typed_field(*type, "asset", sdk::FieldType::Path) : nullptr;
     const DoorFields door(*type);
+    const auto order = field_order(*type);
     begin_popup_list("Initial fields", max_size, notice_.empty() ? 0 : 3);
     for(uint8_t position = 0; position < type->field_count; ++position) {
-      const auto i = door.display_index(*type, position);
+      const auto i = order[position];
       const auto &field = type->fields[i];
       auto &draft = initial_fields_[i];
       ImGui::PushID(i);
       ImGui::Checkbox(field.name, &draft.enabled);
+      field_tooltip(*type, field);
       ImGui::SameLine();
       if(draft.default_value) {
         const auto &value = *draft.default_value;
@@ -130,11 +136,14 @@ namespace editor {
       if(draft.enabled) {
         ImGui::Indent();
         const auto picker = sprite_field(*type, field);
-        if(picker != SpriteField::Other) {
+        const auto *asset = asset_field(*type, field);
+        if(asset) {
+          if(auto value = pick_asset(documents, *asset, draft.value.c_str())) draft.value = std::move(*value);
+        } else if(picker != SpriteField::Other) {
           const SpritePreview *sprite = nullptr;
-          if(asset_field) {
-            const auto &asset = initial_fields_[asset_field - type->fields];
-            const auto *stem = asset.enabled ? &asset.value : asset.default_value ? &*asset.default_value : nullptr;
+          if(sprite_asset) {
+            const auto &chosen_asset = initial_fields_[sprite_asset - type->fields];
+            const auto *stem = chosen_asset.enabled ? &chosen_asset.value : chosen_asset.default_value ? &*chosen_asset.default_value : nullptr;
             if(stem && stem->size() < sdk::path_field_size && sdk::valid_project_relative_path(*stem))
               sprite = &sprite_descriptor(root, *stem, true);
           }
@@ -166,7 +175,7 @@ namespace editor {
           if(draft.value.empty()) draft.value = "false";
           sdk::parse_value(field.type, draft.value.c_str(), &checked);
           if(ImGui::Checkbox("##initial value", &checked)) draft.value = checked ? "true" : "false";
-        } else if(!is_collision_mask(*type, field)) {
+        } else if(!asset && picker == SpriteField::Other && !door.has(field) && !is_collision_mask(*type, field)) {
           ImGui::SetNextItemWidth(ImGui::GetFontSize() * 15);
           ImGui::InputText("##initial value", &draft.value);
         }
@@ -223,6 +232,51 @@ namespace editor {
     return true;
   }
 
+  // The Add Component list: the game's own components, then the ones for this kind of scene, then the other kind.
+  const sdk::ComponentInfo *ScenePreview::pick_new_component(const ObjectComponents &inherited, const ObjectComponents &authored) {
+    if(!ImGui::BeginCombo("##add component", "Add Component", ImGuiComboFlags_HeightLarge)) return nullptr;
+    if(ImGui::IsWindowAppearing()) {
+      component_filter_.clear();
+      ImGui::SetKeyboardFocusHere();
+    }
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    const bool enter = ImGui::InputTextWithHint("##component filter", "Filter, such as light or sound", &component_filter_,
+                                                ImGuiInputTextFlags_EnterReturnsTrue);
+    struct Entry { int group; size_t rank; const sdk::ComponentInfo *type; };
+    std::vector<Entry> entries;
+    for(uint16_t id = 0; id < type_count_; ++id) {
+      const auto *type = scene_.type(id);
+      const std::string_view name = type->name;
+      if(inherited[id] || authored[id] || name == "Name") continue;
+      const char *help = component_help(name);
+      if(!matches_filter(name, component_filter_) && !(help && matches_filter(help, component_filter_))) continue;
+      const bool for_3d = name == "ScreenUi" ? three_d() : name.size() > 2 && name.substr(name.size() - 2) == "3D";
+      entries.push_back({!help ? 0 : for_3d == three_d() ? 1 : 2, component_rank(name), type});
+    }
+    std::sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
+      return std::tie(a.group, a.rank, a.type->id) < std::tie(b.group, b.rank, b.type->id);
+    });
+    const sdk::ComponentInfo *chosen = nullptr;
+    int group = -1;
+    for(const auto &entry : entries) {
+      if(group != entry.group) {
+        group = entry.group;
+        ImGui::SeparatorText(group == 0 ? "This game" : (group == 1) == three_d() ? "3D" : "2D");
+      }
+      if(ImGui::Selectable(entry.type->name)) chosen = entry.type;
+      if(const char *help = component_help(entry.type->name)) item_tooltip("%s", help);
+    }
+    if(entries.empty()) ImGui::TextDisabled("No component matches.");
+    if(enter && !component_filter_.empty() && !entries.empty()) {
+      // A name match beats one found only in a description.
+      const auto named = std::find_if(entries.begin(), entries.end(), [&](const Entry &entry) { return matches_filter(entry.type->name, component_filter_); });
+      chosen = (named == entries.end() ? entries.front() : *named).type;
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndCombo();
+    return chosen;
+  }
+
   void ScenePreview::draw_object(const fs::path &root, Documents &documents, uint32_t index) {
     const auto &entity = scene_.objects()[index];
     const auto remember_inspector_scroll=[&](float y) {
@@ -235,7 +289,7 @@ namespace editor {
       return true;
     };
     const bool editable = writable_ && entity.source == 0;
-    std::array<const sdk::SceneComponent *, sdk::max_components> inherited{}, authored{};
+    ObjectComponents inherited{}, authored{};
     const auto collect = [&](const sdk::SceneObject &object, auto &components) {
       for(auto i = object.first_component; i != sdk::scene_end; i = scene_.component(i).next) {
         const auto &component = scene_.component(i);
@@ -247,16 +301,7 @@ namespace editor {
       ImGui::TextDisabled("Prefab: %s", entity.base);
     }
     collect(entity, authored);
-    const sdk::ComponentInfo *chosen = nullptr;
-    if(editable && ImGui::BeginCombo("##add component", "Add Component")) {
-      for(uint16_t id = 0; id < types_.size(); ++id) {
-        const auto *type = scene_.type(id);
-        if(!type) break;
-        if(inherited[id] || authored[id] || std::string_view(type->name) == "Name") continue;
-        if(ImGui::Selectable(type->name)) chosen = type;
-      }
-      ImGui::EndCombo();
-    }
+    const sdk::ComponentInfo *chosen = editable ? pick_new_component(inherited, authored) : nullptr;
     if(editable && entity.prefab) {
       if(draw_add_component(root, documents, index, chosen)) {
         if(reveal_component_object_!=index) remember_inspector_scroll(ImGui::GetScrollY());
@@ -268,10 +313,13 @@ namespace editor {
       else remember_inspector_scroll(ImGui::GetScrollY());
       return;
     }
-    for(uint16_t id = 0; id < types_.size(); ++id) {
+    // Transforms first, then related components together, whatever order the registry lists them in.
+    std::vector<std::pair<size_t,uint16_t>> shown;
+    for(uint16_t id=0;id<type_count_;++id) if(inherited[id] || authored[id]) shown.emplace_back(component_rank(scene_.type(id)->name),id);
+    std::sort(shown.begin(),shown.end());
+    for(const auto &entry:shown) {
+      const uint16_t id=entry.second;
       const auto *type = scene_.type(id);
-      if(!type) break;
-      if(!inherited[id] && !authored[id]) continue;
       const std::string_view type_name=type->name;
 #ifndef __EMSCRIPTEN__
       const bool native_editor=three_d_context_&&
@@ -306,7 +354,8 @@ namespace editor {
         const float radius=std::max(1.5f,ImGui::GetFontSize()*.16f);
         ImGui::GetWindowDrawList()->AddCircleFilled({max.x-ImGui::GetStyle().FramePadding.x-radius,(min.y+max.y)*.5f},radius,ImGui::GetColorU32(ImGuiCol_PlotHistogram),8);
       }
-      ImGui::SetItemTooltip("%s · %zu local field overrides%s%s",type->name,local_count,inherited[id]?" · Prefab inheritance":"",pending?" · Unapplied / error":"");
+      const char *help=component_help(type_name);
+      item_tooltip("%s%s%zu local field overrides%s%s",help?help:type->name,help?"\n":" · ",local_count,inherited[id]?" · Prefab inheritance":"",pending?" · Unapplied / error":"");
       if(reveal_component) {ImGui::SetScrollHereY(.2f);reveal_component_object_=sdk::scene_end;reveal_component_=UINT16_MAX;}
       if(!expanded) {ImGui::PopID();continue;}
       if(editable && authored[id] && compact_button(inherited[id] ? "Remove local component overrides" : "Remove component")) {
@@ -356,9 +405,36 @@ namespace editor {
         return value ? value->c_str() : nullptr;
       };
       const auto *target = effective_door_value(door.scene);
+      const auto order = field_order(*type);
       for(uint8_t position = 0; position < type->field_count; ++position) {
-        const auto i = door.display_index(*type, position);
+        const auto i = order[position];
         const auto &field = type->fields[i];
+#ifndef __EMSCRIPTEN__
+        // One swatch edits an SDK component's three colour channels as one step; the numbers stay below it.
+        if(const std::string_view red=field.name;editable && type->field_count-position>2 && (red=="r" || red=="tint_r") && help) {
+          std::array<const sdk::FieldInfo *,3> channels{&field,type->fields+order[position+1],type->fields+order[position+2]};
+          float rgb[3];
+          for(size_t channel=0;channel<3;++channel) {
+            const auto member=channels[channel]-type->fields;
+            char buffer[sdk::max_value_text];
+            const char *text=local[member]?local[member]:values[member]?values[member]:field_default(registry_,*type,*channels[channel],buffer);
+            uint32_t number=255;
+            if(text) sdk::parse_value(sdk::FieldType::UInt32,text,&number);
+            rgb[channel]=float(std::min(number,255u))/255.0f;
+          }
+          const bool applied=color_edit_button("##color",rgb);
+          ImGui::SameLine();
+          ImGui::TextUnformatted("Color");
+          if(applied) {
+            std::vector<std::pair<std::string,std::string>> edits;
+            for(size_t channel=0;channel<3;++channel)
+              edits.emplace_back(channels[channel]->name,std::to_string(unsigned(std::lround(std::clamp(rgb[channel],0.0f,1.0f)*255.0f))));
+            remember_inspector_scroll(ImGui::GetScrollY());
+            commit_three_d(index,type->name,edits);
+            ImGui::TreePop();ImGui::PopID();return;
+          }
+        }
+#endif
         if(type_name=="Transform2D" && std::string_view(field.name)=="x") {
           const auto *y_field=sdk::find_field(*type,"y");
           if(y_field && y_field->type==sdk::FieldType::Float) {
@@ -373,6 +449,7 @@ namespace editor {
                 const char *axis_origin=local[axis_index]?"Local":values[axis_index]?"Prefab: ":axis_value?"Component default":"Default unavailable";
                 ImGui::TableNextColumn();
                 ImGui::TextDisabled("%s · %s%s",axis_name,axis_origin,!local[axis_index]&&values[axis_index]?entity.base:"");
+                field_tooltip(*type,axis);
                 ImGui::PushID(axis_index);
                 auto &draft=inline_fields_[{index,id,axis_index}];
                 const char *text_value=axis_value?axis_value:"";
@@ -423,7 +500,12 @@ namespace editor {
         const float action_width=reset_action_width+action_style.ItemSpacing.x;
         const auto picker=sprite_field(*type,field);
         const bool numeric_field=!field.choice_count && !mask_field && (field.type==sdk::FieldType::Float || field.type==sdk::FieldType::Int32 || field.type==sdk::FieldType::UInt32);
-        const bool vfx_asset=(std::string_view(type->name)=="ParticleEmitter2D" || std::string_view(type->name)=="Vfx2D") && std::string_view(field.name)=="asset";
+        const auto *asset=asset_field(*type,field);
+#ifndef __EMSCRIPTEN__
+        const bool clip_field=type_name=="Animator3D" && std::string_view(field.name)=="clip";
+#else
+        constexpr bool clip_field=false;
+#endif
         const bool parent_field=type_name=="Parent3D" && std::string_view(field.name)=="parent";
         const bool entity_field=field.type==sdk::FieldType::Entity;
         // A portal's two ends and a member's room must name a Zone3D entity: the scene refuses
@@ -431,16 +513,16 @@ namespace editor {
         const bool zone_field=entity_field &&
           ((type_name=="Portal3D" && (std::string_view(field.name)=="zone_a"||std::string_view(field.name)=="zone_b"))||
            (type_name=="ZoneMember3D" && std::string_view(field.name)=="zone"));
-        const bool direct_text_field=editable && picker==SpriteField::Other && !door_picker && !category && !field.choice_count && !vfx_asset &&
+        const bool direct_text_field=editable && picker==SpriteField::Other && !door_picker && !category && !field.choice_count && !asset && !clip_field &&
           (field.type==sdk::FieldType::String || field.type==sdk::FieldType::Path);
-        const bool inline_control=!door_picker && (picker!=SpriteField::Other || category || mask_field || field.choice_count || field.type==sdk::FieldType::Bool || numeric_field || direct_text_field || vfx_asset || entity_field);
+        const bool inline_control=!door_picker && (picker!=SpriteField::Other || category || mask_field || field.choice_count || field.type==sdk::FieldType::Bool || numeric_field || direct_text_field || asset || clip_field || entity_field);
         const float trailing_width=inline_control?action_width:0.0f;
         const char *origin=local[i]?"Local":values[i]?"Prefab: ":value?"Component default":"Default unavailable";
         if(editable) {
-          ImGui::TextUnformatted(field.name);ImGui::SameLine();
+          ImGui::TextUnformatted(field.name);field_tooltip(*type,field);ImGui::SameLine();
           ImGui::TextDisabled("%s%s",origin,!local[i]&&values[i]?entity.base:"");
         } else {
-          ImGui::TextWrapped("%s: %s",field.name,value?(*value?value:"\"\""):"Default unavailable");
+          ImGui::TextWrapped("%s: %s",field.name,value?(*value?value:"\"\""):"Default unavailable");field_tooltip(*type,field);
           ImGui::TextDisabled("%s%s",origin,!local[i]&&values[i]?entity.base:"");
         }
         if(picker == SpriteField::Clip) describe_clip(text, descriptor);
@@ -451,11 +533,23 @@ namespace editor {
         if(door_picker) selection = draw_door_field(root, documents, &field == door.scene, text,
                                                    target ? target : "", door.scene_capacity(), editable);
         else if(editable && picker!=SpriteField::Other) selection=pick_sprite(documents,picker,text,descriptor,trailing_width);
-        if(editable && (std::string_view(type->name)=="ParticleEmitter2D" || std::string_view(type->name)=="Vfx2D") && std::string_view(field.name)=="asset") {
-          if(const auto chosen=pick_string("No effect",text,[&](const auto &option) {for(const auto &effect:documents.effect_paths()) option(effect);},0,trailing_width)) selection=*chosen;
-          ImGui::SetItemTooltip("Reusable .vfx.json composition: author emitters, sprites / clips and audio in VFX. Playing / emitting is game state, not embedded game simulation.");
-        }
         std::string category_value;
+        if(editable && asset) {
+          if(auto chosen=pick_asset(documents,*asset,text,trailing_width)) {category_value=std::move(*chosen);selection=category_value;}
+        }
+#ifndef __EMSCRIPTEN__
+        if(editable && clip_field) {
+          std::vector<std::string> clips;
+          if(const auto chosen=pick_string("Rest pose (blank)",text,[&](const auto &option) {
+            const auto *animations=typed_field(*type,"animations",sdk::FieldType::Path);
+            const auto member=animations-type->fields;
+            const char *path=local[member]?local[member]:values[member]?values[member]:"";
+            clips=animation_clips(path);
+            for(const auto &clip:clips) option(clip);
+            if(clips.empty()) ImGui::TextDisabled("Choose an animations file to list its clips.");
+          },sdk::string_field_size,trailing_width)) {category_value.assign(*chosen);selection=category_value;}
+        }
+#endif
         if(editable && category) {
           if(const auto choice = pick_collision_category(collision_categories_,text,trailing_width)) {
             category_value = std::to_string(*choice);

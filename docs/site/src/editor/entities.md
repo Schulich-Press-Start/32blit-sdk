@@ -29,7 +29,7 @@ The list of components and their fields comes from the project's component regis
 | **Scene actions...** | **Reveal viewport** switches the main dock back to this scene. **Expand components** and **Collapse components** open or close every component section in the inspector. When there are pending inspector edits, **Apply all inspector edits** and **Discard all inspector edits** also appear. |
 | **Add entity...** | Creates an entity. Enter a **Key**, choose a **Prefab** or **None**, and click **Create**. |
 | **Sort: Scene order** / **Sort: Name** | Changes only how the list is sorted, not the scene. |
-| **Filter** | Shows only entities whose name, key or folder contains the text. |
+| **Filter** | Shows only entities whose name, key or folder contains the text. Capital letters do not matter. |
 
 ![The Scene actions menu](../images/editor/scene-actions-menu.png)
 
@@ -52,16 +52,18 @@ The inspector header shows the key, the source file and line, and a **...** butt
 Below the header:
 
 - **Prefab:** the prefab of an instance.
-- **Add Component** lists every component in the registry that the entity does not have yet.
-- One collapsible section per component. A section inherited from a prefab is titled, for example, **Sprite (Prefab)**.
+- **Add Component** lists every component in the registry that the entity does not have yet: the game's own first, then the ones for this kind of scene. Type in the filter to search names and descriptions, such as `sound`, and press <kbd>Enter</kbd> to add the first match. Hover a component to read what it does.
+- One collapsible section per component, with the transform first. A section inherited from a prefab is titled, for example, **Sprite (Prefab)**.
 
 ![The Add Component list](../images/editor/add-component-list.png)
 
 Each component section has **Remove component** and one row per field. A component that comes from a prefab can only be removed on the prefab. Removing a local copy of a prefab component brings back the prefab's values.
 
+A component that is not finished says what it still needs, such as **Choose the skeleton file.** When that is another component, a button adds it. You can set the values in any order.
+
 ### Field rows
 
-Each field row shows the field name and where its current value comes from:
+Each field row shows the field name and where its current value comes from. Hover the name to read what the field does, with its unit and range.
 
 | Label | Meaning |
 | --- | --- |
@@ -79,7 +81,8 @@ Fields are edited according to their type:
 
 - Numbers use [numeric boxes](#numeric-boxes).
 - Booleans are checkboxes. Named choices (enums) are dropdowns. Both apply on click.
-- Asset fields, such as `Sprite.asset`, are dropdowns that list matching project files. Dependent fields, such as `Sprite.clip`, list the clips of the chosen asset.
+- Asset fields, such as `Sprite.asset` or `Lod3D.mesh_1`, are dropdowns that list matching project files. Dependent fields, such as `Sprite.clip` or `Animator3D.clip`, list the clips of the chosen asset.
+- A colour stored as `r`, `g` and `b` has a **Color** swatch above its numbers. Pick a colour and click **Apply**; it is one undo step.
 - Text fields apply when you press <kbd>Enter</kbd> or leave the box.
 
 Every applied change is one step in the scene's undo history. Nothing is written to disk until you save the scene.

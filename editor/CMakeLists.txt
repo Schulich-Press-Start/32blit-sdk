@@ -104,6 +104,7 @@ add_executable(${editor_target}
   ui_preview.cpp
   scene_canvas.cpp
   scene_preview.cpp
+  component_help.cpp
   component_setup.cpp
   scene_assets.cpp
   scene_field_widgets.cpp
@@ -193,18 +194,20 @@ else()
     editor_test(SceneRename SOURCES tests/scene_rename_test.cpp scene_rename.cpp LIBS BlitWorld nlohmann_json::nlohmann_json)
     editor_test(EntityReference SOURCES tests/entity_reference_test.cpp ../libs/world/three_d_components.cpp
       LIBS BlitWorld nlohmann_json::nlohmann_json)
+    editor_test(ComponentHelp SOURCES tests/component_help_test.cpp component_help.cpp
+        ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
+      LIBS BlitWorld)
     editor_test(ComponentSetup SOURCES tests/component_setup_test.cpp component_setup.cpp
         ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
       LIBS BlitWorld nlohmann_json::nlohmann_json)
-    editor_test(TileTools SOURCES tests/tile_tools_test.cpp LIBS BlitWorld)
-    editor_test(ProjectFiles SOURCES tests/project_files_test.cpp LIBS BlitWorld)
-    editor_test(TextFile SOURCES tests/text_file_test.cpp)
-    editor_test(Workspace SOURCES tests/workspace_test.cpp workspace.cpp ${editor_imgui_sources}
     editor_test(LightBake SOURCES tests/light_bake_test.cpp light_bake.cpp component_setup.cpp process.cpp
         ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
       LIBS BlitWorld nlohmann_json::nlohmann_json Threads::Threads)
     editor_test(TextHistory SOURCES tests/text_history_test.cpp)
-    editor_test(TextHistory SOURCES tests/text_history_test.cpp)
+    editor_test(TileTools SOURCES tests/tile_tools_test.cpp LIBS BlitWorld)
+    editor_test(ProjectFiles SOURCES tests/project_files_test.cpp LIBS BlitWorld)
+    editor_test(TextFile SOURCES tests/text_file_test.cpp)
+    editor_test(Workspace SOURCES tests/workspace_test.cpp workspace.cpp ${editor_imgui_sources}
       LIBS nlohmann_json::nlohmann_json)
     editor_test(NumericField SOURCES tests/numeric_field_test.cpp ${editor_imgui_sources} LIBS BlitWorld)
     editor_test(PopupList SOURCES tests/popup_list_test.cpp ${editor_imgui_sources} LIBS BlitWorld)

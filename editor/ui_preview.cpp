@@ -161,7 +161,7 @@ namespace editor {
 
   bool UiPreview::draw_canvas() {
     if(ImGui::Button("Fit View")) view_.reset();
-    ImGui::SetItemTooltip("Reset pan and fit the layout to this pane. Wheel: zoom at the cursor. Middle drag: pan. Left click: select. Left drag: move widget.");
+    item_tooltip("Reset pan and fit the layout to this pane. Wheel: zoom at the cursor. Middle drag: pan. Left click: select. Left drag: move widget.");
     ImGui::SameLine();
     ImGui::TextDisabled("%d x %d px", layout_.width, layout_.height);
     const auto area = ImGui::GetContentRegionAvail();
@@ -388,7 +388,7 @@ namespace editor {
           changed = true;
         }
         ImGui::EndDisabled();
-        ImGui::SetItemTooltip("If unset or unavailable, the first enabled Button on the canvas receives focus.");
+        item_tooltip("If unset or unavailable, the first enabled Button on the canvas receives focus.");
       }
       ImGui::SeparatorText("Style");
       changed |= edit_style(widget);
