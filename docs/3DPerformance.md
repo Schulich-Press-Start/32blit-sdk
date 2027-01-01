@@ -2209,6 +2209,8 @@ Measured on a Miyoo Mini Plus (Cortex-A7, two render lanes, four bands, 320x240)
 - **Coarse depth.** `detail/occlusion.hpp` keeps the farthest depth of each 16x8 cell of a band and rescans a cell only when a query needs it. `Occlusion498ceee4.cmake` rejects whole chunks by their exact box. It tests single triangles only in chunks that cover at least 64x48 pixels of the band, because testing every triangle cost 7-10% on small open objects. A brute-force test checks that nothing visible is rejected.
 - **Compiler.** 32-bit ARM builds of the renderer use `-fno-tree-vectorize`. GCC's automatic vectorization moved values between the NEON and integer registers inside short pixel loops; the hand-written NEON paths are unaffected. This alone gave 4.5-20% in every scene, with the same images.
 
+- **Float comparisons in NEON code.** GCC turns `vcltq_f32` and its relatives into four scalar comparisons each unless fast-math is on. The perspective kernel had five of them per four pixels. It now compares the float bits as integers, which orders magnitudes the same way. Images did not change. CPU time fell 2-3% in the cube scenes, and by 11% in a private level made of large walls (two lanes together, 22.7 to 20.2 ms). Do not add float comparison intrinsics to pixel loops.
+
 Of 39 fixed comparison frames, 33 were byte-identical. Six frames of closed, double-sided cubes differed by 4-27 pixels. Equal depths at shared edges are the likely cause; this was not proven.
 
 Two full-screen passes outside the mesh renderer were also rewritten with identical output:
@@ -2230,7 +2232,12 @@ The image path covers unmasked RGBA rows drawn left to right at full surface alp
 
 - Sorting triangles into bands once per frame needed either a second copy of the face loop, up to 26% slower (probably instruction-cache misses), or one shared copy, within 2% of not having it.
 - Masked NEON writes for partly visible groups of four pixels: from 1.4% faster to 7.3% slower, and slower in most scenes.
-- A separate kernel for surfaces at exactly full light: 0.2% on a fully unlit scene.
+- A separate kernel for surfaces at exactly full light: 0.2% on a fully unlit scene. A single branch in the shared kernel also changed nothing in the private level (10.64 against 10.65 ms) and cost up to 2.5% CPU time elsewhere.
+- Evaluating four texture addresses for span tails and partly hidden groups: no change in the private level, 1-4% slower in cube scenes.
+- Eight pixels per step: 3% faster in the private level, 2-7% slower in several cube scenes.
+- 8-bit textures with precomputed lit palettes: about 0.2 ms less per full screen of pixels in a separate loop, for a new asset format, one light colour and 16 KB of tables per texture.
+- A precomputed visibility set: an object hidden behind a wall costs about 3.5 microseconds, so hiding 100 more saves about 0.35 ms.
+- Prefetching the next object while polling components: within noise. Grouping each object's component flags together did make a poll 7-14% cheaper and was kept.
 
 ### Turning with reprojection at one gigahertz
 
