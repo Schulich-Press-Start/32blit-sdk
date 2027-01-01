@@ -119,6 +119,22 @@ namespace {
     files.expect(BuildPlan::Build::GameOnly);
   }
 
+  // blit_component_metadata() writes registry.json into the project, and another target reads it.
+  void file_written_by_the_build_is_not_a_change() {
+    BuiltProject files;
+    const auto registry = files.project / "registry.json";
+    files.write(files.sdk / "engine.cpp", "changed source");
+    files.expect(BuildPlan::Build::All);
+    files.write(registry, "generated");
+    fs::last_write_time(registry, fs::file_time_type::clock::now() + std::chrono::seconds(1));
+    const auto logs = files.build / "x64/Debug/registry/registry.tlog";
+    files.log(logs / "CustomBuild.write.1.tlog", {"^" + files.text(files.build / "registry.rule"), files.text(registry)});
+    files.log(logs / "CustomBuild.read.1.tlog", {"^" + files.text(files.build / "target.rule"), files.text(registry)});
+    files.state.built(BuildPlan::Build::All);
+    // The new file is data to copy, but nothing to build.
+    files.expect(BuildPlan::Build::None, true);
+  }
+
   void new_sources_and_presets_configure_again() {
     BuiltProject files;
     files.write(files.project / "enemy.cpp", "new");
@@ -189,6 +205,7 @@ int main() {
   changed_sdk_builds_everything();
   missing_outputs_are_built_again();
   file_saved_during_the_build_is_built_next_time();
+  file_written_by_the_build_is_not_a_change();
   new_sources_and_presets_configure_again();
   projects_without_a_stage_script_are_built_in_full();
   first_build_counts_the_sources_of_referenced_projects();

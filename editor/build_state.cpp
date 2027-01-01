@@ -103,7 +103,8 @@ namespace editor {
 
     // Visits the tracking logs of every target built in this configuration:
     // <dir>/<target>.dir/Debug/<name>.tlog/*.tlog, or x64/Debug/<target>/<name>.tlog/*.tlog for custom targets.
-    template<class Visit> void visit_read_logs(const fs::path &build, const std::string &target, const Visit &visit) {
+    // kind is ".read." for the files a tool read, or ".write." for those it wrote.
+    template<class Visit> void visit_logs(const fs::path &build, const std::string &target, std::string_view kind, const Visit &visit) {
       std::error_code error;
       for(fs::recursive_directory_iterator entry(build, fs::directory_options::skip_permission_denied, error), end;
           !error && entry != end; entry.increment(error)) {
@@ -118,7 +119,7 @@ namespace editor {
           if(name == "CMakeFiles" || ends_with("-src") || ends_with("-subbuild")) entry.disable_recursion_pending();
           continue;
         }
-        if(name.find(".read.") == name.npos || path.extension() != ".tlog") continue;
+        if(name.find(kind) == name.npos || path.extension() != ".tlog") continue;
         const auto owner = path.parent_path().parent_path();
         if(owner.filename() != configuration && owner.parent_path().filename() != configuration) continue;
         visit(path, name, owner.parent_path().filename().u8string() == target + ".dir");
@@ -273,6 +274,12 @@ namespace editor {
     const auto separator = static_cast<char>(fs::path::preferred_separator);
     const auto build = input_key(build_) + separator, objects = input_key(build_ / fs::u8path(target_ + ".dir")) + separator;
     const auto under = [](const std::string &key, const std::string &folder) { return key.compare(0, folder.size(), folder) == 0; };
+    // Custom commands may write into the project, as blit_component_metadata() does with registry.json.
+    std::unordered_set<std::string> written;
+    visit_logs(build_, target_, ".write.", [&](const fs::path &log, const std::string &name, bool) {
+      if(name.substr(0, 12) != "CustomBuild.") return;
+      visit_log_lines(log, [&](std::string_view path, bool root) { if(!root) written.insert(input_key(fs::u8path(path))); });
+    });
     const auto add = [&](const std::string &key, bool game_only) {
       const auto [found, added] = inputs_.try_emplace(key);
       auto &input = found->second;
@@ -284,9 +291,9 @@ namespace editor {
       // Tools also look for files that do not exist, and delete temporary ones.
       if(!stamp(fs::u8path(key), input.time, input.size)) input.time = -1;
       // The build writes its own outputs after it starts. Anything else that new was saved meanwhile: build it again.
-      else if(!output && input.time >= started_) input.time = 0;
+      else if(!output && input.time >= started_ && !written.count(key)) input.time = 0;
     };
-    visit_read_logs(build_, target_, [&](const fs::path &log, const std::string &, bool game) {
+    visit_logs(build_, target_, ".read.", [&](const fs::path &log, const std::string &, bool game) {
       visit_log_lines(log, [&](std::string_view path, bool) { add(input_key(fs::u8path(path)), game); });
     });
     for(auto input = inputs_.begin(); input != inputs_.end();) input = input->second.time < 0 ? inputs_.erase(input) : std::next(input);
@@ -303,7 +310,7 @@ namespace editor {
     if(changed_.empty()) {
       // A first build compiles everything; after that only MSBuild knows.
       bool built_before = false;
-      visit_read_logs(build_, target_, [&](const fs::path &, const std::string &, bool) { built_before = true; });
+      visit_logs(build_, target_, ".read.", [&](const fs::path &, const std::string &, bool) { built_before = true; });
       if(built_before) return 0;
       std::unordered_set<std::string> seen;
       return project_sources(build_ / fs::u8path(target_ + ".vcxproj"), seen);
@@ -311,7 +318,7 @@ namespace editor {
     const std::unordered_set<std::string> changed(changed_.begin(), changed_.end());
     // A set, because a target built both with and without UseMultiToolTask has two logs for the same sources.
     std::unordered_set<std::string> sources;
-    visit_read_logs(build_, target_, [&](const fs::path &log, const std::string &name, bool game) {
+    visit_logs(build_, target_, ".read.", [&](const fs::path &log, const std::string &name, bool game) {
       if(name.find("CL.read.") == name.npos || (build == BuildPlan::Build::GameOnly && !game)) return;
       std::string source;
       visit_log_lines(log, [&](std::string_view path, bool root) {
