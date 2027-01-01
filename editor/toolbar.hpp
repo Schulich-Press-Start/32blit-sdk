@@ -84,6 +84,12 @@ inline void toolbar_right(std::initializer_list<const char *> labels) {
   const ImVec2 cursor=ImGui::GetCursorScreenPos();
   ImGui::SetCursorScreenPos({std::max(cursor.x,right-width),cursor.y});
 }
+/// @brief Text colour for a warning, readable on the current theme's panels.
+/// @return Orange on dark themes and a darker amber on light ones.
+inline ImU32 warning_text_color() {
+  const ImVec4 panel=ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+  return panel.x+panel.y+panel.z>1.5f?IM_COL32(150,85,0,255):IM_COL32(255,180,100,255);
+}
 /// @brief One message for viewport_notices().
 struct ViewportNotice {
   /// @brief Message; empty messages are skipped.
@@ -113,7 +119,7 @@ inline void viewport_notices(ImVec2 min,ImVec2 max,std::initializer_list<Viewpor
     const ImVec2 size=ImGui::CalcTextSize(begin,end,false,wrap);
     const ImVec2 at(max.x-inset-pad_x-size.x,bottom-pad_y-size.y);
     draw.AddRectFilled({at.x-pad_x,at.y-pad_y},{at.x+size.x+pad_x,at.y+size.y+pad_y},ImGui::GetColorU32(plate),3.0f);
-    const ImU32 ink=notice->error?IM_COL32(255,180,100,255):ImGui::GetColorU32(ImGuiCol_Text);
+    const ImU32 ink=notice->error?warning_text_color():ImGui::GetColorU32(ImGuiCol_Text);
     draw.AddText(ImGui::GetFont(),ImGui::GetFontSize(),at,ink,begin,end,wrap);
     bottom=at.y-pad_y-ImGui::GetStyle().ItemSpacing.y;
   }

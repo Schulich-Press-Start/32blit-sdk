@@ -2,6 +2,7 @@
 #include "scene_field_widgets.hpp"
 #include "asset_path_ui.hpp"
 #include "builtin_defaults.hpp"
+#include "component_setup.hpp"
 #include "documents.hpp"
 #include "entity_reference.hpp"
 #include "numeric_field.hpp"
@@ -204,6 +205,24 @@ namespace editor {
     return attempted;
   }
 
+  // Says what an unfinished component still needs, with a button when that is another component. Returns true after an
+  // edit, which invalidates the inspector's scene references.
+  bool ScenePreview::draw_component_need(uint32_t index, const char *component) {
+    const auto need = component_need(scene_, index, component);
+    if(!need) return false;
+    ImGui::PushStyleColor(ImGuiCol_Text, warning_text_color());
+    ImGui::TextWrapped("%s", need->message.c_str());
+    ImGui::PopStyleColor();
+    if(!need->component || !writable_ || scene_.objects()[index].source != 0) return false;
+    if(!compact_button((std::string("Add ") + need->component).c_str())) return false;
+    const auto id = scene_.type_id(need->component);
+    if(edit([&](auto &error) { return scene_.edit_component(index, id, true, error); })) {
+      reveal_component_object_ = index;
+      reveal_component_ = id;
+    }
+    return true;
+  }
+
   void ScenePreview::draw_object(const fs::path &root, Documents &documents, uint32_t index) {
     const auto &entity = scene_.objects()[index];
     const auto remember_inspector_scroll=[&](float y) {
@@ -297,6 +316,7 @@ namespace editor {
         remember_inspector_scroll(scroll_y);
         ImGui::TreePop();ImGui::PopID();return;
       }
+      if(draw_component_need(index,type->name)) {ImGui::TreePop();ImGui::PopID();return;}
 #ifndef __EMSCRIPTEN__
       if(native_editor) {
         const float scroll_y=ImGui::GetScrollY();

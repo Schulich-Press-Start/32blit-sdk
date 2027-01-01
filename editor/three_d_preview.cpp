@@ -14,6 +14,7 @@
 #include "numeric_field.hpp"
 #include <cstring>
 #include "component_draft.hpp"
+#include "component_setup.hpp"
 #include <misc/cpp/imgui_stdlib.h>
 #include "builtin_defaults.hpp"
 #include "three_d_variant.hpp"
@@ -113,6 +114,8 @@ namespace editor {
             }
           }
         }
+        // Registries export a blank string default as "", which parse_value refuses and scene loading accepts.
+        if(text && !*text && f.type==sdk::FieldType::String) {reinterpret_cast<char *>(&value)[f.offset]=0;continue;}
         if(text && !sdk::parse_value(f.type,text,reinterpret_cast<uint8_t *>(&value)+f.offset))
           throw std::runtime_error(std::string(native->name)+"."+f.name+" is invalid.");
       }
@@ -732,22 +735,44 @@ namespace editor {
     impl_->canvas(view,sdk::scene_end,ImGuiKey_F,ImGuiKey_Space,false);
   }
 
+  bool ScenePreview::refresh_three_d() {
+    auto &context=*three_d_context_->impl_;context.project(maps_.root_);auto &view=context.scenes[this];
+    if(!view.attempted || view.revision!=revision_ || view.epoch!=three_d_epoch_ || view.generation!=context.generation) {
+      view.attempted=true;view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;
+      context.prepare(view,scene_,registry_);
+    }
+    return view.error.empty();
+  }
+
   bool ScenePreview::prepared_world_transform(uint32_t object,sdk::Affine3D &output) {
     if(!three_d_context_ || !three_d()) return false;
     try {
-      auto &context=*three_d_context_->impl_;
-      context.project(maps_.root_);
-      auto &view=context.scenes[this];
-      if(!view.scene || !view.attempted || view.revision!=revision_ || view.epoch!=three_d_epoch_ || view.generation!=context.generation) {
-        if(!context.prepare(view,scene_,registry_)) return false;
-        view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;view.attempted=true;
-      }
-      return view.scene->world_transform(object,output);
+      return refresh_three_d() && three_d_context_->impl_->scenes[this].scene->world_transform(object,output);
     } catch(const std::exception &) { return false; }
   }
 
-  bool ScenePreview::validate_three_d_edit(uint32_t index,std::string_view name,sdk::SceneError &error,bool prepare_scene) {
-    auto &context=*three_d_context_->impl_;context.project(maps_.root_);auto &view=context.scenes[this];
+  // Prepares the edited scene. Refuses an edit that breaks a working scene, but lets one through when the scene did
+  // not prepare before it or the component is still missing something: otherwise a component that needs two files, or
+  // one broken entity, would refuse the very edits that repair it. The viewport then shows what is still wrong.
+  bool ScenePreview::accept_three_d_edit(uint32_t index,std::string_view name,bool was_ready,bool &prepared,sdk::SceneError &error) {
+    const bool unfinished=component_need(scene_,index,name).has_value();
+    prepared=validate_three_d_edit(index,name,error);
+    if(!prepared) return unfinished;
+    try {
+      auto &context=*three_d_context_->impl_;auto &target=context.scene(context.scenes[this]);
+      prepared=target.prepare(scene_,context.assets,error);target.finish(prepared);
+    } catch(const std::exception &failure) {prepared=false;std::snprintf(error.message,sizeof(error.message),"%s",failure.what());}
+    return prepared || !was_ready || unfinished;
+  }
+
+  // Describes the scene a successful prepare just built, so the next draw does not prepare it again.
+  void ScenePreview::adopt_prepared_three_d() {
+    auto &context=*three_d_context_->impl_;auto &view=context.scenes[this];
+    view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;view.attempted=true;
+    try {context.describe(view,scene_,registry_,context.scene(view));view.error.clear();} catch(const std::exception &e) {view.error=e.what();}
+  }
+
+  bool ScenePreview::validate_three_d_edit(uint32_t index,std::string_view name,sdk::SceneError &error) {
     const char *failure=nullptr;
     try {
       const auto validate=[&](auto value,auto validator) {if(effective(scene_,index,registry_,value)) failure=validator(value);};
@@ -782,14 +807,23 @@ namespace editor {
       // CameraRig3D is all numbers and one entity reference, so the SDK's validator catches a crossed
       // pitch window or a wild orbit distance as the field is typed.
       else if(name=="CameraRig3D") validate(sdk::CameraRig3D{},sdk::validate_camerarig3d);
+      else if(name=="RigidBody3D") validate(sdk::RigidBody3D{},sdk::validate_rigidbody3d);
+      else if(name=="Collider3D") validate(sdk::Collider3D{},sdk::validate_collider3d);
+      else if(name=="Velocity3D") validate(sdk::Velocity3D{},sdk::validate_velocity3d);
+      else if(name=="Joint3D") validate(sdk::Joint3D{},sdk::validate_joint3d);
+      else if(name=="Rope3D") validate(sdk::Rope3D{},sdk::validate_rope3d);
+      else if(name=="BuoyancyZone3D") validate(sdk::BuoyancyZone3D{},sdk::validate_buoyancyzone3d);
       if(failure) {std::snprintf(error.message,sizeof(error.message),"%s",failure);return false;}
-      if(!prepare_scene) return true;
-      const bool prepared=context.scene(view).prepare(scene_,context.assets,error);context.scene(view).finish(prepared);return prepared;
+      return true;
     } catch(const std::exception &failure) {std::snprintf(error.message,sizeof(error.message),"%s",failure.what());return false;}
   }
   bool ScenePreview::reset_three_d(uint32_t index,uint16_t component_id,uint8_t field) {
     const auto *type=scene_.type(component_id);if(!type) return false;
-    return edit([&](auto &error) {return scene_.edit_field(index,component_id,field,nullptr,error) && validate_three_d_edit(index,type->name,error,true);});
+    const bool was_ready=refresh_three_d();
+    bool prepared=false;
+    return edit([&](auto &error) {
+      return scene_.edit_field(index,component_id,field,nullptr,error) && accept_three_d_edit(index,type->name,was_ready,prepared,error);
+    });
   }
 
   bool ScenePreview::write_three_d_fields(uint32_t index,std::string_view name,const std::vector<std::pair<std::string,std::string>> &values,sdk::SceneError &error) {
@@ -815,14 +849,12 @@ namespace editor {
 
   bool ScenePreview::commit_three_d(uint32_t index,std::string_view name,const std::vector<std::pair<std::string,std::string>> &values) {
     if(!three_d_context_ || index>=scene_.objects().size() || !writable_ || scene_.objects()[index].source!=0) return false;
-    auto &context=*three_d_context_->impl_;auto &view=context.scenes[this];
+    const bool was_ready=refresh_three_d();
+    bool prepared=false;
     const bool ok=edit([&](sdk::SceneError &error) {
-      return write_three_d_fields(index,name,values,error) && validate_three_d_edit(index,name,error,true);
+      return write_three_d_fields(index,name,values,error) && accept_three_d_edit(index,name,was_ready,prepared,error);
     });
-    if(ok) {
-      view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;view.attempted=true;
-      try {context.describe(view,scene_,registry_,context.scene(view));view.error.clear();} catch(const std::exception &e) {view.error=e.what();}
-    }
+    if(ok && prepared) adopt_prepared_three_d();
     // Applying one component must not invalidate another component's draft.
     return ok;
   }
@@ -843,6 +875,8 @@ namespace editor {
     std::string key=base.substr(0,sdk::string_field_size-1);
     for(unsigned n=2;std::any_of(scene_.objects().begin(),scene_.objects().end(),[&](const auto &o){return !o.prefab && (key==o.key || key==o.name);});++n) {const auto s=std::to_string(n);key=base.substr(0,sdk::string_field_size-1-s.size())+s;}
     const auto index=static_cast<uint32_t>(scene_.objects().size());
+    const bool was_ready=refresh_three_d();
+    bool prepared=false;
     const bool ok=edit([&](sdk::SceneError &error) {
       try {
       if(!scene_.add_object(key,{},false,error) || (kind!=6 && !scene_.edit_component(index,transform->id,true,error)) ||
@@ -877,15 +911,15 @@ namespace editor {
         }
         c=sdk::Camera3D{};if(!apply(*type,fields_of(c))) return false;
       } else {sdk::Light3D light;light.kind=kind==2?sdk::LightKind3D::Directional:sdk::LightKind3D::Point;if(!apply(*type,fields_of(light))) return false;}
-      const bool prepared=context.scene(view).prepare(scene_,context.assets,error);context.scene(view).finish(prepared);return prepared;
+      return accept_three_d_edit(index,type->name,was_ready,prepared,error);
       } catch(const std::exception &exception) {
         std::snprintf(error.message,sizeof(error.message),"%s",exception.what());
         return false;
       }
     });
     if(ok) {
-      selected_=index;view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;view.attempted=true;
-      try {context.describe(view,scene_,registry_,context.scene(view));view.error.clear();} catch(const std::exception &e) {view.error=e.what();}
+      selected_=index;
+      if(prepared) adopt_prepared_three_d();
     }
     view.inspectors[index].revision=UINT64_MAX;
   }
@@ -926,7 +960,8 @@ namespace editor {
     auto &context=*three_d_context_->impl_;auto &view=context.scenes[this];
     struct ComponentChanges {uint32_t object;std::string name;std::vector<std::pair<std::string,std::string>> fields;};
     std::vector<ComponentChanges> components;
-    bool have_changes=false,have_native=false;
+    bool have_changes=false,have_native=false,prepared=false;
+    const bool was_ready=refresh_three_d();
     try {
       for(auto &[index,inspector]:view.inspectors) {
         draw_three_d_inspector(maps_.root_,index);
@@ -960,19 +995,16 @@ namespace editor {
         if(!ok) {field.error=error.message;return false;}have_native|=native;
       }
       for(const auto &component:components) if(!write_three_d_fields(component.object,component.name,component.fields,error)) return false;
-      for(const auto &component:components) if(!validate_three_d_edit(component.object,component.name,error,false)) return false;
+      for(const auto &component:components)
+        if(!validate_three_d_edit(component.object,component.name,error) && !component_need(scene_,component.object,component.name)) return false;
       if(!have_native) return true;
       try {
-        context.project(maps_.root_);
-        const bool prepared=context.scene(view).prepare(scene_,context.assets,error);context.scene(view).finish(prepared);return prepared;
+        prepared=context.scene(view).prepare(scene_,context.assets,error);context.scene(view).finish(prepared);return prepared || !was_ready;
       } catch(const std::exception &failure) {std::snprintf(error.message,sizeof(error.message),"%s",failure.what());return false;}
     })) return false;
     for(auto &[id,field]:inline_fields_) {field.original=field.value;field.error.clear();}
     for(auto &[index,inspector]:view.inspectors) inspector.each([](auto &draft) {if(draft.pending()) draft.applied();});
-    if(have_changes && have_native) {
-      view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;view.attempted=true;
-      try {context.describe(view,scene_,registry_,context.scene(view));view.error.clear();} catch(const std::exception &error) {view.error=error.what();}
-    }
+    if(prepared) adopt_prepared_three_d();
     notice_.clear();return true;
   }
 
@@ -1121,10 +1153,7 @@ namespace editor {
 
   void ScenePreview::draw_three_d(const Project &project,ImGuiKey frame_key,ImGuiKey pan_key) {
     auto &context=*three_d_context_->impl_;context.use(project);context.choices();auto &view=context.scenes[this];
-    if(!view.attempted || view.revision!=revision_ || view.epoch!=three_d_epoch_ || view.generation!=context.generation) {
-      view.attempted=true;view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;
-      context.prepare(view,scene_,registry_);
-    }
+    refresh_three_d();
     // The game-frame guide and screen UI show the size the viewport renders at.
     const auto size=context.active_size();
     view.game_width=size.width;view.game_height=size.height;

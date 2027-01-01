@@ -76,9 +76,11 @@ namespace editor {
     if(parent!=sdk::scene_end && parent==object) {notice_="An entity cannot parent itself.";return false;}
     if(parent==current_parent) {
       if(!reset_parent) return complete_reparent(true);
+      const bool was_ready=refresh_three_d();
+      bool prepared=false;
       return complete_reparent(edit([&](auto &error) {
         return scene_.edit_field(object,parent_type->id,parent_field,nullptr,error) &&
-               validate_three_d_edit(object,"Parent3D",error,true);
+               accept_three_d_edit(object,"Parent3D",was_ready,prepared,error);
       }));
     }
 
@@ -115,6 +117,8 @@ namespace editor {
       values.emplace_back(name,text);
     }
     const std::string parent_value=parent==sdk::scene_end?"null":std::string("@")+scene_.objects()[parent].key;
+    bool prepared=false;
+    // prepared_world_transform() above already needed a scene that prepares.
     return complete_reparent(edit([&](sdk::SceneError &error) {
       if(!write_three_d_fields(object,"Transform3D",values,error)) return false;
       if(reset_parent) {
@@ -123,7 +127,7 @@ namespace editor {
         const std::string_view reference=parent_value;
         if(!scene_.edit_field(object,parent_type->id,parent_field,&reference,error)) return false;
       }
-      return validate_three_d_edit(object,"Parent3D",error,true);
+      return accept_three_d_edit(object,"Parent3D",true,prepared,error);
     }));
   }
 #endif

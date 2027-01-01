@@ -104,6 +104,7 @@ add_executable(${editor_target}
   ui_preview.cpp
   scene_canvas.cpp
   scene_preview.cpp
+  component_setup.cpp
   scene_assets.cpp
   scene_field_widgets.cpp
   scene_inspector.cpp
@@ -191,6 +192,9 @@ else()
       LIBS BlitWorld nlohmann_json::nlohmann_json)
     editor_test(SceneRename SOURCES tests/scene_rename_test.cpp scene_rename.cpp LIBS BlitWorld nlohmann_json::nlohmann_json)
     editor_test(EntityReference SOURCES tests/entity_reference_test.cpp ../libs/world/three_d_components.cpp
+      LIBS BlitWorld nlohmann_json::nlohmann_json)
+    editor_test(ComponentSetup SOURCES tests/component_setup_test.cpp component_setup.cpp
+        ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
       LIBS BlitWorld nlohmann_json::nlohmann_json)
     editor_test(TileTools SOURCES tests/tile_tools_test.cpp LIBS BlitWorld)
     editor_test(ProjectFiles SOURCES tests/project_files_test.cpp LIBS BlitWorld)

@@ -287,6 +287,7 @@ namespace editor {
     bool draw_add_component(const std::filesystem::path &root, Documents &documents, uint32_t index,
                             const sdk::ComponentInfo *chosen);
     void draw_object(const std::filesystem::path &root, Documents &documents, uint32_t index);
+    bool draw_component_need(uint32_t index, const char *component);
 #ifndef __EMSCRIPTEN__
     void draw_rename(uint32_t index);
 #endif
@@ -300,8 +301,11 @@ namespace editor {
     bool write_three_d_fields(uint32_t object,std::string_view component,
                               const std::vector<std::pair<std::string,std::string>> &values,sdk::SceneError &error);
     bool reset_three_d(uint32_t object,uint16_t component,uint8_t field);
-    bool validate_three_d_edit(uint32_t object,std::string_view component,sdk::SceneError &error,bool prepare_scene);
+    bool validate_three_d_edit(uint32_t object,std::string_view component,sdk::SceneError &error);
 #ifndef __EMSCRIPTEN__
+    bool refresh_three_d();
+    bool accept_three_d_edit(uint32_t object,std::string_view component,bool was_ready,bool &prepared,sdk::SceneError &error);
+    void adopt_prepared_three_d();
     bool prepared_world_transform(uint32_t object,sdk::Affine3D &output);
     bool reparent_entity(uint32_t object,uint32_t parent,bool reset_parent=false);
 #endif
