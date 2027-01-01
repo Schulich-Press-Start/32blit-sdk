@@ -27,8 +27,8 @@ namespace sdk {
   /// @brief Most surfaces one joint can rest against at once: a floor and a corner.
   inline constexpr unsigned ragdoll3d_max_contacts = 3;
 
-  /// @brief How a body starts to fall and how it behaves on the ground.
-  struct Ragdoll3DSettings {
+  /// @brief What pushes a body as it starts to fall. The default only lets go.
+  struct Ragdoll3DHit {
     /// @brief Velocity added to the whole body, in world units per second. The movement of the clip
     /// that was playing is already included; pass a walking character's own velocity here.
     Vec3D velocity{};
@@ -36,6 +36,10 @@ namespace sdk {
     Vec3D impulse{};
     /// @brief World position of the hit. Only read when `impulse_radius` is above 0.
     Vec3D impulse_point{};
+  };
+
+  /// @brief A hit, and how the body falls and behaves on the ground.
+  struct Ragdoll3DSettings : Ragdoll3DHit {
     /// @brief Distance over which the hit fades to nothing, in world units. 0 pushes every joint
     /// alike, which slides the body; a radius around the chest topples it instead.
     float impulse_radius = 0;
@@ -172,7 +176,7 @@ namespace sdk {
   /// start() picks the joints and the rules that hold them together, step() moves them, and
   /// motion() turns them back into one rigid motion per bone. The object owns all of its storage
   /// (about 10 KB), so it can live in a pool.
-  class Ragdoll3D {
+  class RagdollBody3D {
   public:
     /// @brief Let a body go from a pose.
     /// Bones shorter than a few percent of the body share their parent's joint, so helper bones of

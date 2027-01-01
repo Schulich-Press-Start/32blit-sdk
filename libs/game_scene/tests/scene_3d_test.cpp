@@ -100,6 +100,7 @@ namespace {
     sdk::ComponentPool<sdk::ZoneMember3D> memberships{world, 16};
     sdk::ComponentPool<sdk::Lod3D> lods{world, 16};
     sdk::ComponentPool<sdk::Animator3D> animators{world, 16};
+    sdk::ComponentPool<sdk::Ragdoll3D> ragdolls{world, 16};
     sdk::ComponentPool<sdk::CameraRig3D> camera_rigs{world, 16};
     sdk::ComponentPool<sdk::Decal3D> decals{world, 16};
     sdk::ComponentPool<sdk::UvScroll3D> uv_scrolls{world, 16};
@@ -2838,7 +2839,7 @@ namespace {
       "{\"version\":1,\"clips\":[{\"name\":\"wave\",\"duration\":1,\"tracks\":[{\"bone\":5,\"keys\":["
       "[0,0.1,0,0,0,0,0,1,1,1,1],[1,0.1,0,0,0,0,0.7071068,0.7071068,1,1,1]]}]}]}");
   }
-  std::string person_scene(const char *extra = "") {
+  std::string person_scene(const char *extra = "", const char *hero_extra = "") {
     const std::string draw =
       " MeshRenderer3D mesh=assets/person.mesh.json material=assets/red.material.json lighting=2\n"
       " Animator3D skeleton=assets/person.skel.json animations=assets/person.anim3d.json clip=wave";
@@ -2850,7 +2851,7 @@ namespace {
            "entity wall\n Transform3D x=1.5\n Collider3D size_x=1 size_y=4 size_z=20\n"
            // Turned, scaled and off the origin, so a mix-up of body and world space cannot pass.
            "entity hero\n Transform3D x=0.3 y=0.14 z=0.5 rotation_y=0.3826834 rotation_w=0.9238795 scale_x=1.5 scale_y=1.5 scale_z=1.5\n" +
-           draw + "\n"
+           draw + "\n" + hero_extra +
            "entity other\n Transform3D x=-2 y=0.2\n" + draw + " speed=0\n" + extra;
   }
   sdk::Ragdoll3DSettings shove(float x, float z) {
@@ -2989,6 +2990,208 @@ namespace {
     CHECK(!runtime.scene.start_ragdoll(other));
     CHECK(runtime.scene.stop_ragdoll(hero));
     CHECK(runtime.scene.start_ragdoll(other));
+  }
+
+  constexpr const char *tuned_ragdoll = " Ragdoll3D gravity=6 damping=0.3 friction=0.4 radius=0.03 impulse_radius=1.5\n";
+  sdk::Ragdoll3DSettings tuned_settings() {
+    sdk::Ragdoll3DSettings settings;
+    settings.gravity = 6;
+    settings.damping = .3f;
+    settings.friction = .4f;
+    settings.radius = .03f;
+    settings.impulse_radius = 1.5f;
+    return settings;
+  }
+  void open_person(Runtime &runtime, const std::string &scene) {
+    put_person(runtime.project);
+    runtime.project.put("person.scene", scene);
+    if(!runtime.scenes.load("person.scene", runtime.error)) std::fprintf(stderr, "person: %s\n", runtime.error.message);
+    CHECK(runtime.scene.active());
+  }
+  sdk::Ragdoll3D &ragdoll_of(Runtime &runtime, const char *name) {
+    auto *value = runtime.world.get<sdk::Ragdoll3D>(runtime.world.find(name));
+    CHECK(value);
+    return *value;
+  }
+
+  // What a fall with settings written out in code looks like after 0.6 seconds. Only one renderer can
+  // be alive, so this runs before the scene it is compared with.
+  std::vector<uint16_t> code_fall(const sdk::Ragdoll3DSettings &settings) {
+    Runtime runtime;
+    open_person(runtime, person_scene());
+    runtime.step(20);
+    CHECK(runtime.scene.start_ragdoll(runtime.world.find("hero"), settings));
+    runtime.step(60);
+    Frame frame;
+    return frame.capture(runtime.scene);
+  }
+
+  // The field alone has to give the same fall as code that spells out the same numbers, and give the
+  // character back to the exact pose its clip stood in.
+  void limp_field_drops_with_the_authored_tuning_and_stands_up_again() {
+    const auto expected = code_fall(tuned_settings());
+    CHECK(expected != code_fall({}));
+    Runtime field;
+    open_person(field, person_scene("", tuned_ragdoll));
+    Frame field_frame;
+    field.step(20);
+    const auto standing = field_frame.capture(field.scene);
+    const auto hero = field.world.find("hero");
+    const auto allocations = test_support::allocations;
+    ragdoll_of(field, "hero").limp = true;
+    field.step(60);
+    CHECK(test_support::allocations == allocations);
+    CHECK(field.scene.ragdoll_state(hero) == sdk::RagdollState3D::Moving);
+    CHECK(field_frame.capture(field.scene) == expected);
+    ragdoll_of(field, "hero").limp = false;
+    // Hold the clip so the step that stands the character up does not also move its arm on.
+    field.world.get<sdk::Animator3D>(hero)->speed = 0;
+    field.step();
+    CHECK(field.scene.ragdoll_state(hero) == sdk::RagdollState3D::None);
+    CHECK(field_frame.capture(field.scene) == standing);
+    CHECK(field.scene.ragdoll_problem() == nullptr);
+  }
+
+  void code_started_ragdolls_agree_with_the_limp_field() {
+    auto settings = tuned_settings();
+    const sdk::Ragdoll3DHit hit = shove(4, 0);
+    settings.impulse = hit.impulse;
+    settings.impulse_point = hit.impulse_point;
+    const auto expected = code_fall(settings);
+    Runtime tuned;
+    open_person(tuned, person_scene("", tuned_ragdoll));
+    Frame tuned_frame;
+    const auto hero = tuned.world.find("hero");
+    tuned.step(20);
+    CHECK(tuned.scene.start_ragdoll(hero, hit));
+    CHECK(ragdoll_of(tuned, "hero").limp);
+    tuned.step(60);
+    CHECK(tuned.scene.ragdoll_state(hero) == sdk::RagdollState3D::Moving);
+    CHECK(tuned_frame.capture(tuned.scene) == expected);
+    // Stopped by code, it must not drop again because the field still says limp.
+    CHECK(tuned.scene.stop_ragdoll(hero));
+    CHECK(!ragdoll_of(tuned, "hero").limp);
+    tuned.step(5);
+    CHECK(tuned.scene.ragdoll_state(hero) == sdk::RagdollState3D::None);
+    // Settings written out in code win over the component, and the field still follows.
+    CHECK(tuned.scene.start_ragdoll(hero, sdk::Ragdoll3DSettings{}));
+    CHECK(ragdoll_of(tuned, "hero").limp);
+    ragdoll_of(tuned, "hero").limp = false;
+    tuned.step();
+    CHECK(tuned.scene.ragdoll_state(hero) == sdk::RagdollState3D::None);
+  }
+
+  void limp_in_a_loaded_scene_falls_on_the_first_step() {
+    Runtime runtime;
+    open_person(runtime, person_scene("", " Ragdoll3D limp=true\n"));
+    CHECK(runtime.scene.ragdoll_state(runtime.world.find("hero")) == sdk::RagdollState3D::None);
+    runtime.step();
+    CHECK(runtime.scene.ragdoll_state(runtime.world.find("hero")) == sdk::RagdollState3D::Moving);
+    ragdoll_of(runtime, "hero").gravity = 3;
+    char snapshot[16384];
+    const auto length = runtime.scenes.save(snapshot, sizeof(snapshot));
+    CHECK(length > 0);
+    CHECK(runtime.scenes.restore({snapshot, size_t(length)}, runtime.error));
+    CHECK(ragdoll_of(runtime, "hero").limp && ragdoll_of(runtime, "hero").gravity == 3);
+    runtime.step();
+    CHECK(runtime.scene.ragdoll_state(runtime.world.find("hero")) == sdk::RagdollState3D::Moving);
+  }
+
+  void limp_waits_for_a_free_body_while_the_clip_plays_on() {
+    auto limits = config();
+    limits.max_ragdolls = 1;
+    Runtime runtime(limits);
+    open_person(runtime, person_scene(" Ragdoll3D limp=true\n", " Ragdoll3D\n"));
+    Frame frame;
+    const auto hero = runtime.world.find("hero"), other = runtime.world.find("other");
+    runtime.step();
+    CHECK(runtime.scene.ragdoll_state(other) == sdk::RagdollState3D::Moving);
+    CHECK(runtime.scene.ragdoll_problem() == nullptr);
+    ragdoll_of(runtime, "hero").limp = true;
+    runtime.step();
+    const char *problem = runtime.scene.ragdoll_problem();
+    CHECK(problem && std::strstr(problem, "max_ragdolls"));
+    while(runtime.scene.ragdoll_state(other) != sdk::RagdollState3D::Resting) runtime.step();
+    // A resting body still holds its place. The hero keeps waving, and the report does not change.
+    const auto waiting = frame.capture(runtime.scene);
+    runtime.step(10);
+    CHECK(frame.capture(runtime.scene) != waiting);
+    CHECK(runtime.scene.ragdoll_state(hero) == sdk::RagdollState3D::None);
+    CHECK(runtime.scene.ragdoll_problem() == problem && ragdoll_of(runtime, "hero").limp);
+    // stop_ragdoll also withdraws a request that is still waiting.
+    CHECK(!runtime.scene.stop_ragdoll(hero));
+    runtime.step();
+    CHECK(runtime.scene.ragdoll_problem() == nullptr);
+    ragdoll_of(runtime, "hero").limp = true;
+    ragdoll_of(runtime, "other").limp = false;
+    // Hero is earlier in the scene than the character that frees the body, so it falls a step later.
+    runtime.step(2);
+    CHECK(runtime.scene.ragdoll_state(hero) == sdk::RagdollState3D::Moving);
+    CHECK(runtime.scene.ragdoll_state(other) == sdk::RagdollState3D::None);
+    CHECK(runtime.scene.ragdoll_problem() == nullptr);
+  }
+
+  void ragdoll3d_is_checked_at_load_and_while_playing() {
+    CHECK(!sdk::validate_ragdoll3d({}));
+    const struct { float sdk::Ragdoll3D::*field; float value; const char *name; } bad[] = {
+      {&sdk::Ragdoll3D::gravity, std::numeric_limits<float>::infinity(), "gravity"},
+      {&sdk::Ragdoll3D::damping, -1, "damping"}, {&sdk::Ragdoll3D::friction, -.1f, "friction"},
+      {&sdk::Ragdoll3D::radius, std::numeric_limits<float>::quiet_NaN(), "radius"},
+      {&sdk::Ragdoll3D::rest_speed, -1, "rest_speed"}, {&sdk::Ragdoll3D::max_seconds, 0, "max_seconds"},
+      {&sdk::Ragdoll3D::impulse_radius, -1, "impulse_radius"}};
+    for(const auto &entry : bad) {
+      sdk::Ragdoll3D value;
+      value.*entry.field = entry.value;
+      const char *message = sdk::validate_ragdoll3d(value);
+      CHECK(message && std::strstr(message, entry.name));
+    }
+    Runtime runtime;
+    open_person(runtime, person_scene("", " Ragdoll3D\n"));
+    for(const auto &[line, message] : {std::pair{" Ragdoll3D max_seconds=0\n", "max_seconds"}}) {
+      runtime.project.put("bad.scene", person_scene("", line));
+      CHECK(!runtime.scenes.load("bad.scene", runtime.error));
+      CHECK(std::strstr(runtime.error.message, message));
+    }
+    runtime.project.put("bad.scene", person_scene("entity rock\n Transform3D\n Ragdoll3D\n"));
+    CHECK(!runtime.scenes.load("bad.scene", runtime.error));
+    CHECK(std::strstr(runtime.error.message, "Animator3D"));
+    Frame frame;
+    sdk::Error3D error;
+    ragdoll_of(runtime, "hero").friction = -1;
+    CHECK(!runtime.scene.render(frame.surface, error));
+    CHECK(std::strstr(runtime.scene.last_error().message, "friction"));
+    ragdoll_of(runtime, "hero").friction = 1;
+    CHECK(runtime.scene.render(frame.surface, error));
+    // The scene prepared no Ragdoll3D for this character, and has to say so instead of ignoring it.
+    CHECK(runtime.world.add<sdk::Ragdoll3D>(runtime.world.find("other")));
+    CHECK(!runtime.scene.render(frame.surface, error));
+    CHECK(runtime.world.remove<sdk::Ragdoll3D>(runtime.world.find("other")));
+    CHECK(runtime.scene.render(frame.surface, error));
+    CHECK(runtime.world.remove<sdk::Ragdoll3D>(runtime.world.find("hero")));
+    CHECK(!runtime.scene.render(frame.surface, error));
+  }
+
+  // A scene stores only what was authored, and what it leaves out falls like code without settings.
+  void ragdoll3d_round_trips_and_defaults_to_the_code_settings() {
+    sdk::SceneDocument document(sdk::SceneLimits{});
+    sdk::SceneError error;
+    CHECK(sdk::read_scene(document, "scene 1 Limp\nentity tuned\n Ragdoll3D limp=true friction=0.25 collision_mask=9\n"
+                                    "entity plain\n Ragdoll3D\n", "limp.scene", {}, error));
+    char text[1024];
+    const int length = sdk::write_scene(document, text, sizeof(text));
+    CHECK(length > 0);
+    sdk::SceneDocument again(sdk::SceneLimits{});
+    CHECK(sdk::read_scene(again, {text, size_t(length)}, "limp.scene", {}, error));
+    sdk::Ragdoll3D tuned, plain;
+    bool present = false;
+    CHECK(again.decode(again.objects()[0], tuned, present, error) && present);
+    CHECK(tuned.limp && tuned.friction == .25f && tuned.collision_mask == 9 && tuned.max_seconds == plain.max_seconds);
+    CHECK(again.decode(again.objects()[1], plain, present, error) && present && !plain.limp);
+    const auto authored = sdk::ragdoll_settings(plain);
+    const sdk::Ragdoll3DSettings code;
+    CHECK(authored.gravity == code.gravity && authored.damping == code.damping && authored.friction == code.friction);
+    CHECK(authored.radius == code.radius && authored.rest_speed == code.rest_speed && authored.max_seconds == code.max_seconds);
+    CHECK(authored.collision_mask == code.collision_mask && authored.impulse_radius == code.impulse_radius);
   }
 
   void animator3d_rigid_primitives_share_geometry_and_record_independent_poses() {
@@ -3626,6 +3829,12 @@ int main() {
   ragdoll_stays_put_when_its_entity_is_moved();
   stopping_a_ragdoll_resumes_the_clip_where_it_stood();
   ragdolls_are_refused_beyond_their_budget_and_without_a_rig();
+  limp_field_drops_with_the_authored_tuning_and_stands_up_again();
+  code_started_ragdolls_agree_with_the_limp_field();
+  limp_in_a_loaded_scene_falls_on_the_first_step();
+  limp_waits_for_a_free_body_while_the_clip_plays_on();
+  ragdoll3d_is_checked_at_load_and_while_playing();
+  ragdoll3d_round_trips_and_defaults_to_the_code_settings();
   animator3d_rigid_primitives_share_geometry_and_record_independent_poses();
   animator3d_skips_skinning_when_hidden_and_catches_up_when_shown();
   animator3d_refuses_rigs_it_cannot_afford_or_resolve();

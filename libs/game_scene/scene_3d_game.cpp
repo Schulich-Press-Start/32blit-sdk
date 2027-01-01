@@ -18,7 +18,7 @@ namespace sdk {
       ropes_(game.world, game.world.capacity()), buoyancy_zones_(game.world, game.world.capacity()),
       controllers_(game.world, game.world.capacity()), triggers_(game.world, game.world.capacity()),
       camera_rigs_(game.world, game.world.capacity()), animators_(game.world, game.world.capacity()),
-      lods_(game.world, game.world.capacity()), scene_(std::move(session)) {
+      ragdolls_(game.world, game.world.capacity()), lods_(game.world, game.world.capacity()), scene_(std::move(session)) {
     game_.set_load_hooks({this, prepare, finish, preload, retain, prepare_restore, true, update_hook, pause_hook});
     scene_.set_render_transform_sampler({&game_, render_time, sample_transform, interpolation_enabled});
   }
@@ -49,6 +49,10 @@ namespace sdk {
   void GameScene3D::update(uint32_t interval_start) {
     (void)interval_start;
     scene_.update(blit::now());
+    const char *problem = scene_.ragdoll_problem();
+    if(problem == reported_ragdoll_problem_) return;
+    reported_ragdoll_problem_ = problem;
+    if(problem) blit::log(blit::LogLevel::Warning, "%s", problem);
   }
 
   void GameScene3D::update_hook(void *context, uint32_t time) { static_cast<GameScene3D *>(context)->update(time); }

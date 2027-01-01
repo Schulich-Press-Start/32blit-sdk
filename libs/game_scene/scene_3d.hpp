@@ -181,6 +181,23 @@ namespace sdk {
     /// @brief The body lies still. It keeps its pose and costs nothing.
     Resting
   };
+  /// @brief Combine authored tuning with a hit from code, to change a value for one fall.
+  /// @param tuning How the body falls, normally an entity's own component.
+  /// @param hit What pushes it.
+  /// @return Settings for Scene3D::start_ragdoll.
+  inline Ragdoll3DSettings ragdoll_settings(const Ragdoll3D &tuning, const Ragdoll3DHit &hit = {}) noexcept {
+    Ragdoll3DSettings settings;
+    static_cast<Ragdoll3DHit &>(settings) = hit;
+    settings.impulse_radius = tuning.impulse_radius;
+    settings.gravity = tuning.gravity;
+    settings.damping = tuning.damping;
+    settings.friction = tuning.friction;
+    settings.radius = tuning.radius;
+    settings.rest_speed = tuning.rest_speed;
+    settings.max_seconds = tuning.max_seconds;
+    settings.collision_mask = tuning.collision_mask;
+    return settings;
+  }
   /// @brief What a world-space UI panel did with pointer or navigation input.
   struct Ui3DAction {
     /// @brief The panel's entity, or invalid when no panel was involved.
@@ -454,17 +471,26 @@ namespace sdk {
                         CharacterStep3D &output) noexcept;
     /// @brief Let an animated character go limp: its body falls from the pose it is in, carries on
     /// with the movement of its clip, and lands on the scene's colliders.
+    /// A character that only has to drop needs no call: turn on the `limp` field of its Ragdoll3D.
     /// It takes over from Animator3D::clip until stop_ragdoll() or the next load. The body is
     /// simulated by update() in world space, so moving the entity afterwards does not drag the body
     /// along; `enabled` false freezes it. Call this before changing the clip. Colliders on the
     /// entity itself are ignored, and a body at rest does not wake when a collider moves away.
-    /// Nothing is allocated.
+    /// Nothing is allocated. The entity's Ragdoll3D says how it falls, and the defaults do without
+    /// one; only the hit comes from code. A Ragdoll3D's `limp` is turned on with it.
+    /// @param entity A live entity with Animator3D in the active scene.
+    /// @param hit What pushes the body; the default only lets go.
+    /// @return false when the entity has no animated skeleton or is already limp, the hit, tuning or
+    /// skeleton is unusable, or Scene3DConfig::max_ragdolls bodies are in use.
+    bool start_ragdoll(Entity entity, const Ragdoll3DHit &hit = {}) noexcept;
+    /// @brief The same fall with every setting chosen by code; the tuning in a Ragdoll3D is not read.
+    /// Use ragdoll_settings() to start from that tuning and change a part of it.
     /// @param entity A live entity with Animator3D in the active scene.
     /// @param settings Push, gravity, friction, collision mask and resting rules.
-    /// @return false when the entity has no animated skeleton or is already limp, the settings or
-    /// skeleton are unusable, or Scene3DConfig::max_ragdolls bodies are in use.
-    bool start_ragdoll(Entity entity, const Ragdoll3DSettings &settings = {}) noexcept;
+    /// @return false as for the other form.
+    bool start_ragdoll(Entity entity, const Ragdoll3DSettings &settings) noexcept;
     /// @brief Give a character back to its Animator3D. The clip carries on from where it stood.
+    /// A Ragdoll3D's `limp` is turned off with it, also while the character still waits to fall.
     /// @param entity An entity start_ragdoll() succeeded for.
     /// @return false when the entity is not a ragdoll.
     bool stop_ragdoll(Entity entity) noexcept;
@@ -472,6 +498,11 @@ namespace sdk {
     /// @param entity The entity to ask about.
     /// @return None for an entity that is not a ragdoll.
     RagdollState3D ragdoll_state(Entity entity) const noexcept;
+    /// @brief Why a character whose Ragdoll3D::limp is on is still standing after the last update().
+    /// One that only lacks a free body keeps animating and falls once another character stands up.
+    /// GameScene3D logs each new problem once.
+    /// @return A static message, or nullptr when no character is waiting to fall.
+    const char *ragdoll_problem() const noexcept;
     /// @brief TriggerVolume3D overlaps that changed during the fixed steps of the last update().
     /// Events are produced inside the step, so they are in the same order as the motion that caused
     /// them, and the storage is reserved when the scene is prepared: reporting an overlap costs no

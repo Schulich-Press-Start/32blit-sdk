@@ -44,6 +44,7 @@ namespace sdk {
     static constexpr AudioEmitter3D audio_emitter3d{};
     static constexpr AudioZone3D audio_zone3d{};
     static constexpr Animator3D animator3d{};
+    static constexpr Ragdoll3D ragdoll3d{};
     static constexpr CameraRig3D camera_rig3d{};
     static constexpr CharacterController3D character3d{};
     static constexpr TriggerVolume3D trigger3d{};
@@ -80,6 +81,7 @@ namespace sdk {
     if(&info == component_info<AudioEmitter3D>()) return &audio_emitter3d;
     if(&info == component_info<AudioZone3D>()) return &audio_zone3d;
     if(&info == component_info<Animator3D>()) return &animator3d;
+    if(&info == component_info<Ragdoll3D>()) return &ragdoll3d;
     if(&info == component_info<CameraRig3D>()) return &camera_rig3d;
     if(&info == component_info<CharacterController3D>()) return &character3d;
     if(&info == component_info<TriggerVolume3D>()) return &trigger3d;
