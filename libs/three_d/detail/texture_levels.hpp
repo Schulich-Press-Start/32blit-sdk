@@ -235,7 +235,7 @@ constexpr float level_offset = 0.6f, level_dither = 0.25f;
 // `first_smaller` that is level 0.
 constexpr int32_t first_smaller = (127 << 23) + (1 << 24) - int32_t(level_offset * 16777216.0f);
 inline int whole_level(int32_t size, int levels) noexcept {
-    return std::min((size - first_smaller + (1 << 24)) >> 24, levels - 1);
+    return std::min(int((size - first_smaller + (1 << 24)) >> 24), levels - 1);
 }
 // Rows alternate between both levels near a change, so that no line shows where it happens.
 inline uint32_t row_dither(int row) noexcept {
