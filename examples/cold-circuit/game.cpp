@@ -436,7 +436,8 @@ void init() {
   static sdk::GameScene3D native(game);
   view = &native;
   sdk::ReprojectionSettings3D settings;
-  settings.mode = sdk::ReprojectionMode3D::Always;
+  // Every frame is a real render, shown one frame later.
+  settings.mode = sdk::ReprojectionMode3D::Overlap;
   static sdk::Reprojection3D compositor(native.scene(), settings);
   frames = &compositor;
   native.attach(frames);
@@ -453,7 +454,7 @@ void update(uint32_t time) {
   if (!loaded) return;
   if (blit::button_just_pressed(blit::Button::JOYSTICK)) {
     frames->set_mode(frames->mode() == sdk::ReprojectionMode3D::Off
-                     ? sdk::ReprojectionMode3D::Always : sdk::ReprojectionMode3D::Off);
+                     ? sdk::ReprojectionMode3D::Overlap : sdk::ReprojectionMode3D::Off);
   }
   const float dt = run.previous_time ? std::min<uint32_t>(time - run.previous_time, 40) * .001f : .01f;
   run.previous_time = time;
