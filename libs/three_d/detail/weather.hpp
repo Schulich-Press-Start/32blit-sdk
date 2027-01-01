@@ -143,12 +143,12 @@ inline void prepare_weather(const Weather3DValue &weather, const View &view, Red
 // Draws the drops in front of what is there. The band's depth may also be the keys of a warped frame,
 // which are depth + 1: pass key_offset 1 for those.
 inline void draw_weather(const Band &band, const PreparedWeather &weather, uint16_t key_offset = 0) noexcept {
-  const auto put = [&](int x, int row, uint32_t key, uint32_t weight) {
-    if(band.depth[size_t(row) * band.depth_stride + size_t(x)] >= key) return;
-    uint16_t &target = band.pixels[size_t(row) * band.pixel_stride + size_t(x)];
+  // Red and blue are far enough apart to be blended together.
+  const uint32_t outer = uint32_t(weather.high) << 11 | weather.low, middle = uint32_t(weather.middle) << 5;
+  const auto blend = [&](uint16_t &target, uint32_t weight) {
     const uint32_t pixel = target, keep = 64 - weight;
-    target = pack64((pixel >> 11) * keep + weather.high * weight + 32, (pixel >> 5 & 63) * keep + weather.middle * weight + 32,
-                    (pixel & 31) * keep + weather.low * weight + 32);
+    target = uint16_t((((pixel & 0xf81fu) * keep + outer * weight + 0x10020u) >> 6 & 0xf81fu) |
+                      (((pixel & 0x07e0u) * keep + middle * weight + 0x400u) >> 6 & 0x07e0u));
   };
   for(int i = 0; i < weather.count; ++i) {
     const Drop &drop = weather.drops[i];
@@ -159,8 +159,9 @@ inline void draw_weather(const Band &band, const PreparedWeather &weather, uint1
       for(int y = std::max(top, band.first_row); y <= std::min(top + size - 1, last_row); ++y) {
         // Big flakes have no corners.
         const int inset = size > 2 && (y == top || y == top + size - 1) ? 1 : 0;
+        const size_t row = size_t(y - band.first_row);
         for(int x = std::max(left + inset, 0); x < std::min(left + size - inset, band.width); ++x)
-          put(x, y - band.first_row, key, drop.weight);
+          if(band.depth[row * band.depth_stride + size_t(x)] < key) blend(band.pixels[row * band.pixel_stride + size_t(x)], drop.weight);
       }
       continue;
     }
@@ -175,10 +176,13 @@ inline void draw_weather(const Band &band, const PreparedWeather &weather, uint1
       continue;
     }
     const int32_t step_x = dx * 65536 / steps, step_y = dy * 65536 / steps;
-    for(int step = first; step <= last; ++step) {
-      const int column = drop.x0 + ((step_x * step + 32768) >> 16), row = drop.y0 + ((step_y * step + 32768) >> 16) - band.first_row;
-      if(row < 0 || row >= band.rows || column < 0 || column >= band.width) continue;
-      put(column, row, key, uint32_t(drop.weight) * uint32_t(step + 1) / uint32_t(steps + 1));
+    const uint32_t brighter = uint32_t(drop.weight) * 65536u / uint32_t(steps + 1);
+    int32_t x = step_x * first + 32768, y = step_y * first + 32768;
+    uint32_t weight = brighter * uint32_t(first + 1);
+    for(int step = first; step <= last; ++step, x += step_x, y += step_y, weight += brighter) {
+      const unsigned column = unsigned(drop.x0 + (x >> 16)), row = unsigned(drop.y0 + (y >> 16) - band.first_row);
+      if(column >= unsigned(band.width) || row >= unsigned(band.rows) || band.depth[row * band.depth_stride + column] >= key) continue;
+      blend(band.pixels[row * band.pixel_stride + column], weight >> 16);
     }
   }
 }
