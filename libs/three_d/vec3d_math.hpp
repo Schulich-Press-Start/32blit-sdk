@@ -135,8 +135,8 @@ namespace sdk {
     // inverting those two gives the pixel that samples the same ray.
     const double ndc_x = vec3d_dot(from, right) / (depth * horizontal);
     const double ndc_y = vec3d_dot(from, up) / (depth * tangent);
-    const double x = (ndc_x + 1) * 0.5 * width;
-    const double y = (1 - ndc_y) * 0.5 * height;
+    const double x = (ndc_x + 1) * width / 2;
+    const double y = (1 - ndc_y) * height / 2;
     if(!std::isfinite(x) || !std::isfinite(y)) return false;
     ProjectPoint3D result;
     result.x = float(x);
