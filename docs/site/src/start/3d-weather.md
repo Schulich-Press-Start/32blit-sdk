@@ -67,13 +67,13 @@ The flare follows what the player sees:
 
 ## What they cost
 
-These are estimates for a 320x240 picture on a handheld at 1 GHz, not measurements. Measured numbers are added to `docs/3DPerformance.md` in the SDK repository.
+Measured on a Miyoo Mini Plus at 1 GHz with a 320x240 picture and two render threads, in small test scenes:
 
-| Effect | Estimated CPU time per frame |
+| Effect | Extra time per frame |
 | --- | --- |
-| Rain, `amount` 1 | 0.15 to 0.3 ms |
-| Snow, `amount` 1 | 0.05 to 0.15 ms |
-| Lens flare while the sun is visible | 0.1 to 0.2 ms |
+| Rain, `amount` 1 | about 0.6 ms |
+| Snow, `amount` 1 | about 0.4 ms |
+| Lens flare while the sun is visible | about 0.6 ms |
 | Lens flare while the sun is hidden or off the screen | almost nothing |
 | A scene without them | nothing |
 

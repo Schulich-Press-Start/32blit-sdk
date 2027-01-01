@@ -315,7 +315,7 @@ const Step steps[] = {
     {"snow", [](World& w) { w.around.weather.kind = sdk::WeatherKind3D::Snow; w.set_around(); }},
     {"water", [](World& w) { w.around.water[0].position = {0,-1.5f,0}; w.around.water_count = 1; w.set_around(); }},
     {"ripples moved", [](World& w) { w.around.water[0].phase = .3f; w.set_around(); }},
-    {"surroundings off", [](World& w) { w.around = {}; w.set_around(); }},
+    {"surroundings off", [](World& w) { w.around = sdk::Environment3DValue{}; w.set_around(); }},
     {"everything removed", [](World& w) { w.instances.clear(); w.billboards.clear(); }},
 };
 constexpr size_t step_count = sizeof(steps) / sizeof(steps[0]);
@@ -374,7 +374,7 @@ void default_surroundings_draw_nothing() {
     plain.around.fog.end = .5f;
     CHECK(!plain.renderer->set_environment(plain.around, plain.error));
     CHECK(plain.error == sdk::Error3D::InvalidEnvironment);
-    plain.around = {};
+    plain.around = sdk::Environment3DValue{};
     plain.set_around();
     CHECK(plain.render() == expected);
 }

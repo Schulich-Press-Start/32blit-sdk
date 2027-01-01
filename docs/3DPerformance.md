@@ -2569,8 +2569,28 @@ These are kernels alone, not game frames.
 
 Setup once per view: sky 67, rain 188, snow 211, water 74 us. A light beam's image takes 144 us once, at load. Band passes
 are shared between two render lanes; the lens flare is not. Sky, clouds, sun, flare and setup together take about 1.74 ms of
-CPU time, above the 1.2 ms aimed for, and rain with its setup 0.64 ms against 0.5 ms. Both were accepted until a whole game
-is measured.
+CPU time, above the 1.2 ms aimed for, and rain with its setup 0.64 ms against 0.5 ms. Whole frames decided that both stay.
+
+Whole frames on the same device at 1 GHz, 320x240, two lanes, four bands. `blit_renderer_bench --cubes 64 --frames 120`, mean
+of five medians, added to 5.19 ms without effects:
+
+| Option | Wall, ms | CPU of both cores, ms |
+| --- | ---: | ---: |
+| `--weather rain` | +0.62 | +0.84 |
+| `--weather snow` | +0.39 | +0.43 |
+| `--sky 1`, no clouds | +0.16 | +0.24 |
+| `--sky 2`, clouds | +0.63 | +1.18 |
+| `--fog 5,30` | +0.54 | +0.95 |
+
+`post_fx_3d_bench` puts the lens flare at 0.57 ms over an untouched picture.
+
+Amberwell Courtyard, scripted fight, mode Off, 60 Hz cap, three runs each: 58.6 fps and 9.52 ms of drawing with its old painted
+sky; 59.6 to 59.8 fps and 7.52 to 7.83 ms at sunset, at night, in snow and in rain. The new sky is cheaper than the painted one.
+Cold Circuit, mode Overlap, output scale 2, four runs each: 59.5 fps with and without fog and beam while walking, and 59.8
+against 59.5 fps (5.27 against 6.46 ms of drawing) facing the beam up close.
+
+Three private games that use none of these effects ran at the same speed before and after they were added, in Off and in Overlap,
+within about 1 fps.
 
 ### Rejected: skipping warps that will be refused
 
