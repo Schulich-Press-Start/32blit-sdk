@@ -128,6 +128,8 @@ inline void prepare_weather(const Weather3DValue &weather, const View &view, Red
   constexpr float rain_length = 0.5f, flake = 0.046f;
   const Vec3D center{view.eye.x + view.forward.x * ahead, view.eye.y + std::max(view.forward.y * ahead, -1.0f), view.eye.z + view.forward.z * ahead};
   const float limit_x = view.center_x / view.focal_x, limit_y = view.center_y / view.focal_y;
+  // A streak's low end can lie this far outside a side of the view while its high end is still inside.
+  const float margin_x = rain_length * std::sqrt(1.0f + limit_x * limit_x), margin_y = rain_length * std::sqrt(1.0f + limit_y * limit_y);
   const float depth_scale = depth_numerator * view.near_plane;
   Vec3D streak[WeatherMotion::speeds];
   for(int i = 0; i < WeatherMotion::speeds; ++i) {
@@ -147,7 +149,7 @@ inline void prepare_weather(const Weather3DValue &weather, const View &view, Red
     if(low.z < nearest_drop || low.z > farthest) continue;
     low.x = view.right.x * offset.x + view.right.y * offset.y + view.right.z * offset.z;
     low.y = view.up.x * offset.x + view.up.y * offset.y + view.up.z * offset.z;
-    if(std::fabs(low.x) > low.z * limit_x + 0.4f || std::fabs(low.y) > low.z * limit_y + 0.4f) continue;
+    if(std::fabs(low.x) > low.z * limit_x + margin_x || std::fabs(low.y) > low.z * limit_y + margin_y) continue;
     const float inverse = 1.0f / low.z;
     // Fades in from the camera and out toward the far side of the box, where drops enter and leave it.
     const float strength = ease((low.z - nearest_drop) * fade_in) * (1.0f - ease((low.z - fading) * fade_out));
