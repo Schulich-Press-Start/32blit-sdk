@@ -2,6 +2,7 @@
 #include "asset_path_ui.hpp"
 #include "atlas_zoom.hpp"
 #include "edit_history.hpp"
+#include "frame_pacing.hpp"
 #include "tabs.hpp"
 #include "toolbar.hpp"
 #include "numeric_field.hpp"
@@ -220,11 +221,6 @@ namespace editor {
   bool SpriteAssets::active_dirty() const {
     const auto tab = tabs_.find(active_tab_);
     return tab!=tabs_.end() && (tab->second.dirty || tab->second.timing_pending());
-  }
-
-  bool SpriteAssets::playing() const {
-    const auto tab = tabs_.find(active_tab_);
-    return tab != tabs_.end() && tab->second.playing;
   }
 
   bool SpriteAssets::dirty() const {
@@ -620,6 +616,7 @@ namespace editor {
     }
     ImGui::SameLine();
     if(ImGui::Button("Restart")) { tab.elapsed = elapsed = 0; tab.started = now; }
+    if(tab.playing) request_frame(next_timed_frame_ms(clip.frames, elapsed));
     const unsigned shown = sdk::sprite_cell_at(clip, elapsed);
     if(shown < count) {
       ImVec2 uv0, uv1;

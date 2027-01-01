@@ -52,9 +52,6 @@ namespace editor {
     /// @brief Reports whether the selected tab has unsaved edits.
     /// @return True when Save would write the active tab.
     bool active_dirty() const;
-    /// @brief Reports whether the selected tab is playing its clip, so the editor keeps redrawing.
-    /// @return True while an animation plays.
-    bool playing() const;
     /// @brief Reports whether any tab has unsaved edits, including committed-but-unsaved frame durations.
     /// @return True when Save All would write something.
     bool dirty() const;

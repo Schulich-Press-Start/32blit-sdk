@@ -1,4 +1,5 @@
 #include "scene_preview.hpp"
+#include "frame_pacing.hpp"
 
 #include <imgui.h>
 #include <algorithm>
@@ -471,8 +472,8 @@ namespace editor {
       }
       if(released || !active) dragging_ = sdk::scene_end;
     }
-    // Effects in view keep the editor redrawing (animating()); otherwise it stays event-driven.
-    if(effects_shown) effects_frame_ = ImGui::GetFrameCount();
+    // Effects in view keep the editor redrawing; otherwise it stays event-driven.
+    if(effects_shown) request_frame();
     // Draw back to front, preserving authored order within tiles and sprites on ties; an entity's sprite,
     // particle emitter and Vfx2D keep the runtime's order.
     std::sort(world_draw_.begin(), world_draw_.end(), [](const auto &a, const auto &b) {
@@ -482,6 +483,7 @@ namespace editor {
       return a.part < b.part;
     });
     const auto time=uint32_t(uint64_t(ImGui::GetTime()*1000));
+    if(map) for(const auto &animation:tiles().animations()) request_frame(next_timed_frame_ms(animation.frames,time));
     uint64_t signature=revision_^map_revision();
     const auto hash=[&](uint64_t value) {signature^=value+0x9e3779b97f4a7c15ull+(signature<<6)+(signature>>2);};
     bool effects_drawn = false;

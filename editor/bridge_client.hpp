@@ -48,7 +48,8 @@ namespace editor {
   class BridgeClient {
   public:
     /// @brief Starts the worker thread.
-    BridgeClient();
+    /// @param wake Called on the worker thread when a reply, or a lost connection, is ready for take_reply().
+    explicit BridgeClient(void (*wake)());
     /// @brief Stops and joins the worker, closing any connection.
     ~BridgeClient();
 
@@ -64,6 +65,7 @@ namespace editor {
   private:
     void run();
 
+    void (*const wake_)();
     std::mutex mutex_;
     std::condition_variable changed_;
     std::optional<Request> request_;

@@ -56,11 +56,13 @@ public:
   /// @brief Collects converter output and, once it exits, reads its result manifest. Call once per frame.
   ///
   /// Failures are appended to message(); on success take_scene() returns the converted scene.
-  void tick() {
-    if(!active()) return;
-    message_+=process_.read_log();
+  /// @return True when message() or active() changed.
+  bool tick() {
+    if(!active()) return false;
+    const auto output=process_.read_log();
+    message_+=output;
     if(message_.size()>128*1024) message_.erase(0,message_.size()-128*1024);
-    const auto result=process_.poll();if(!result) return;
+    const auto result=process_.poll();if(!result) return !output.empty();
     message_+=process_.read_log();
     try {
       if(*result) {
@@ -82,6 +84,7 @@ public:
       message_+="\nImported native scene: "+*scene_+"\nGenerated files remain converter-owned. Author a scene that includes them to add editable content.";
     } catch(const std::exception &error) {message_+='\n'+std::string(error.what());}
     cleanup();
+    return true;
   }
 private:
   void cleanup() {if(!staging_.empty()) {std::error_code error;std::filesystem::remove_all(staging_,error);staging_.clear();}}

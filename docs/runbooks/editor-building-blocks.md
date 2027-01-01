@@ -80,6 +80,9 @@ Every editor document follows one contract. Don't invent a staged "Apply" flow: 
 |---|---|---|---|
 | A 2D canvas with wheel zoom at the cursor and middle-drag pan | `CanvasView` + `CanvasZoom`: `place`, `fit`, `wheel`, `start_pan_on_click`, `follow_pan`, `to_screen`, `content_x/y`, `claim_wheel` | `canvas_view.hpp` | `Editor.CanvasView` |
 | A PNG preview with nearest scaling | `PreviewImage::load_png`, `PngPixels` | `preview_image.hpp` | `Editor.TilePreviewPixels` |
+| To keep drawing something that moves on its own (playback, a clock, a fading notice) | `request_frame(ms)` each time it is drawn; `next_timed_frame_ms` for frame lists. The idle editor draws nothing, so without it the animation stops about half a second after the last input | `frame_pacing.hpp` | `Editor.FramePacing` |
+| To show a result from another thread | `wake_editor()` on that thread, then read the result in `Editor::tick()` and return true | `frame_pacing.hpp` | `Editor.FramePacing` |
+| To notice that a project file changed on disk | `project_files_changed` (compare with the last value seen) | `file_watcher.hpp` | `Editor.FramePacing` |
 | VFX playback in a panel | `VfxPlayback` (`reserve`, `bind`, `seek`, `visit`) | `vfx_playback.hpp` | none |
 | 3D camera projection, rays and vector maths | `view3d::Projection`, `camera_basis`, `add/sub/mul/dot/cross/unit/rotate`; SDK-side `vec3d_math.hpp` | `three_d_view_math.hpp` | `Editor.Transform3DInteraction` |
 | Map painting (stamps, rectangles, flood) | `visit_map_stamp`, `visit_map_rectangle`, `map_stamp`, `map_flood`, `LayerProperties` | `map_edit.hpp`, `tile_tools.hpp` | `Editor.MapEditing`, `Editor.TileTools` |

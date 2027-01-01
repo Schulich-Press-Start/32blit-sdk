@@ -26,7 +26,10 @@ namespace editor {
     if(project_.loaded()) documents_.set_registry(project_.registry());
 #ifndef __EMSCRIPTEN__
     three_d_.set_viewport_size(viewport_size);
-    if(project_.loaded()) restore_layout();
+    if(project_.loaded()) {
+      file_watcher_ = std::make_unique<FileWatcher>(project_.root(), wake_editor);
+      restore_layout();
+    }
 #else
     if(project_.loaded()) open_scene(project_.scene());
 #endif
@@ -46,24 +49,39 @@ namespace editor {
   }
 
 #ifndef __EMSCRIPTEN__
-  void Editor::tick() {
-    if(auto reply = client_.take_reply()) receive(*reply);
-    project_.tick();
-    tiled_import_.tick();
+  bool Editor::tick() {
+    const auto files = project_files_changed.load();
+    bool changed = files != files_seen_;
+    files_seen_ = files;
+    if(auto reply = client_.take_reply()) {
+      // A failed automatic attempt leaves the screen as it was, unless a frame meanwhile showed "Connecting...".
+      changed |= reply->operation != Operation::Connect || reply->transport_error.empty() || reconnect_frame_ != ImGui::GetFrameCount();
+      receive(*reply);
+    }
+    if(project_.active()) {
+      const auto status = project_.status();
+      const auto log = project_.log_revision();
+      project_.tick();
+      changed |= !project_.active() || status != project_.status();
+      // Output arrives far faster than it can be read, so a stream of it draws at most 20 times a second.
+      if(log != project_.log_revision() && log_frame_ == ImGui::GetFrameCount()) request_frame(log_drawn_ms_ + 50 - frame_clock_ms());
+    }
+    changed |= tiled_import_.tick();
     if(const auto scene=tiled_import_.take_scene()) {documents_.refresh_files();invalidate_maps();open_scene(*scene);}
+    persist_layout();
     if(project_.running() && !connected_ && !busy_ && auto_connect_ && SDL_GetTicks64() >= next_connect_) {
       next_connect_ = SDL_GetTicks64() + 750;
+      reconnect_frame_ = ImGui::GetFrameCount();
       connect();
     }
+    return changed;
   }
 #endif
 
   bool Editor::draw(Appearance &appearance) {
     maps_.finish_frame();
 #ifndef __EMSCRIPTEN__
-    persist_layout();
-#endif
-#ifndef __EMSCRIPTEN__
+    layout_pending_ = true;
     three_d_.finish_frame();
 #endif
 

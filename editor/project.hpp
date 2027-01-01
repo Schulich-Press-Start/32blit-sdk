@@ -83,6 +83,9 @@ namespace editor {
     void tick();
     /// @brief Draws the Build / Game Log, coloured by log_level().
     void draw_log();
+    /// @brief Counts changes to the log, so new output can be noticed without comparing text.
+    /// @return A number that changes whenever the log does.
+    std::uint64_t log_revision() const { return log_revision_; }
 #endif
     /// @brief One-line state for the status bar, including the last error.
     /// @return The status text.

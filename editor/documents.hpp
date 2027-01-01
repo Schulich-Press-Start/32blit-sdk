@@ -50,9 +50,6 @@ namespace editor {
     /// @brief Reports whether any tab has unsaved edits.
     /// @return True when Save All would write something.
     bool dirty() const;
-    /// @brief Reports whether a VFX preview is playing, so the editor keeps redrawing.
-    /// @return True while any open effect plays.
-    bool vfx_playing() const;
     /// @brief Reports whether a panel's selected tab has unsaved edits.
     /// @param panel Panel to check.
     /// @return True when save_active() would write something.

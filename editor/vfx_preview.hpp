@@ -51,12 +51,9 @@ namespace editor {
     std::string add_sprite_layer(std::string &source, std::string_view sprite_path, std::string_view clip, unsigned cell);
     /// @brief Reparses the source on the next draw, after it was edited as text; stops playback.
     void invalidate();
-    /// @brief Stops playback when the preview was not drawn this frame, so a hidden tab does not keep the editor
-    /// redrawing. Call once per frame after drawing.
+    /// @brief Stops playback when the preview was not drawn this frame, so a hidden effect does not play on,
+    /// with sound. Call once per frame after drawing.
     void finish_frame();
-    /// @brief Reports whether the preview is playing, so the editor keeps redrawing.
-    /// @return True while the timeline runs.
-    bool playing() const;
     /// @brief Reports whether the visual editor holds an edit not yet written to the source, or an error.
     /// @return True while saving or Undo would lose or skip that edit.
     bool pending() const;

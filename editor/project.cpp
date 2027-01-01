@@ -1,4 +1,5 @@
 #include "project.hpp"
+#include "frame_pacing.hpp"
 #include "project_file_publication.hpp"
 #include "project_paths.hpp"
 #include "../libs/game_scene/sprite_preloads.hpp"
@@ -394,6 +395,8 @@ namespace editor {
       indexed_revision_ = log_revision_;
       log_lines_.assign(1, 0);
       for(size_t i = 0; i < log_.size(); ++i) if(log_[i] == '\n') log_lines_.push_back(std::uint32_t(i + 1));
+      // Following the log scrolls to the new end one frame after the text changed.
+      request_frame(50);
     }
     auto *parent = ImGui::GetCurrentWindow();
     const int child_index = parent->DC.ChildWindows.Size;

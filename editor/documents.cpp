@@ -112,11 +112,6 @@ namespace editor {
       return FileKind::Hidden;
     }
 
-    bool skip_directory(std::string_view name) {
-      return name == "build" || name.substr(0, 6) == "build-" || name.substr(0, 12) == "cmake-build-" ||
-             name == "CMakeFiles" || name == "_deps" || name == "__pycache__";
-    }
-
     bool plain_entry(const fs::path &path, fs::file_status status) {
       if(!fs::is_directory(status) && !fs::is_regular_file(status)) return false;
 #ifdef _WIN32
@@ -260,10 +255,6 @@ namespace editor {
 
   bool Documents::dirty() const {
     return std::any_of(tabs_.begin(), tabs_.end(), [](const Tab &tab) { return tab.unsaved(); });
-  }
-
-  bool Documents::vfx_playing() const {
-    return std::any_of(tabs_.begin(), tabs_.end(), [](const Tab &tab) { return tab.open && tab.vfx && tab.vfx->playing(); });
   }
 
   bool Documents::active_dirty(Panel panel) const {

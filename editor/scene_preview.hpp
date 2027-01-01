@@ -80,9 +80,6 @@ namespace editor {
     /// @brief Reports whether the scene is a 3D scene.
     /// @return True when the 3D viewport and inspector are used.
     bool three_d() const { return !map_only_ && three_d_; }
-    /// @brief Reports whether the 2D view shows animated tiles, which change without input.
-    /// @return True while the drawn map has tile animations.
-    bool animating() const;
     /// @brief Reports whether the view uses a file, so the file is not deleted under it.
     /// @param file Absolute path.
     /// @return True for a scene source, the map's tileset or a tileset image.
@@ -427,6 +424,8 @@ namespace editor {
       std::vector<std::string> arrivals;
       std::string error;
       double next_check = 0;
+      // project_files_changed at the last check.
+      uint64_t files_seen = 0;
     };
     const DoorDestination &door_destination(const std::filesystem::path &root, std::string_view path, bool refresh = false);
     std::optional<std::string_view> draw_door_field(const std::filesystem::path &root, Documents &documents,
@@ -452,6 +451,8 @@ namespace editor {
       std::vector<std::pair<std::string, DoorSourceStamp>> sources;
       std::string error;
       double next_check = 0;
+      // project_files_changed at the last check.
+      uint64_t files_seen = 0;
       uint64_t generation = 0;
     };
     const EffectAsset &effect_asset(const std::filesystem::path &root, std::string_view path);
@@ -481,8 +482,6 @@ namespace editor {
     std::vector<EffectPlayer> effect_players_;
     // Viewport clock in ms, and the ImGui time it last advanced.
     double effect_clock_ = 0, effect_wall_ = -1;
-    // Last frame that showed a playing effect, for animating().
-    int effects_frame_ = -2;
     bool play_effects_ = true;
     struct Marker {
       uint32_t object; float x, y; sdk::Sprite sprite{}; ImVec2 canvas_pos{}; bool sprite_drawn = false;
