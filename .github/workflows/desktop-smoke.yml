@@ -11,6 +11,16 @@ permissions:
   contents: read
 
 jobs:
+  # Build & Run in the editor depends on this: nothing may compile again when nothing changed.
+  rebuild-guard:
+    name: Windows / second build compiles nothing
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Build a 3D scene game twice
+      run: >-
+        python ci/check_incremental_build.py examples/amberwell-courtyard
+        --preset windows --build-dir build-windows --parallel 4
   linux-debug:
     name: Linux Debug / installed authoring tools
     runs-on: ubuntu-24.04
