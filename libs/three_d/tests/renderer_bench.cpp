@@ -124,6 +124,13 @@ struct Arguments {
     // copies every band's depth (2 bytes per pixel)". That per-render charge is what every
     // reprojection mode pays before its own warp, and it had never been measured.
     bool depth_capture = false;
+    // Renderer3D::set_band_reuse(): copy bands that match the previous frame. Without
+    // --moving-camera the run is a still scene, so the warmups are enough to reach full reuse;
+    // with it, the pair prices what the feature costs when it can never help.
+    bool band_reuse = false;
+    // Slides the first placed instance sideways before every timed frame, under a fixed camera:
+    // only the bands that instance touches change. Use --meshes N so it is not the whole level.
+    bool moving_object = false;
     // The performance guide tells authors "the renderer skips triangles outside the view, but
     // every visible mesh still costs scene work and setup each frame". The second half is what
     // --draw measures; the first half has never been measured, and it decides whether an
@@ -249,7 +256,7 @@ struct Arguments {
                          "[--single-sided] [--pixel-art] [--affine] [--sun] [--shadows] "
                          "[--texture-size 8..256 power of two] [--meshes 1..cubes] "
                          "[--capacity live..4096] [--render-list] [--draw 1..instances] "
-                         "[--animate-texture] [--depth-capture] [--shift-z -2000..2000] "
+                         "[--animate-texture] [--depth-capture] [--band-reuse] [--moving-object] [--shift-z -2000..2000] "
                          "[--shift-from 0..instances] [--occluder 4..8] "
                          "[--billboards 1..512] [--billboard-mode fixed|axial|camera] "
                          "[--billboard-blend cutout|alpha] [--billboard-lit] "
@@ -334,6 +341,10 @@ Arguments arguments(int argc, char** argv) {
             result.animate_texture = true;
         } else if (!std::strcmp(argv[i], "--depth-capture")) {
             result.depth_capture = true;
+        } else if (!std::strcmp(argv[i], "--band-reuse")) {
+            result.band_reuse = true;
+        } else if (!std::strcmp(argv[i], "--moving-object")) {
+            result.moving_object = true;
         } else if (!std::strcmp(argv[i], "--shift-z")) {
             if (++i == argc) usage();
             // signed: the two directions are different code paths (beyond the far plane and
@@ -452,6 +463,11 @@ Arguments arguments(int argc, char** argv) {
     // The imported fixture places its copies through transforms that already carry
     // per-copy scale and centring, so a whole-level shift would fight that placement.
     if (result.shift_z && (result.mesh_root || result.mesh_name))
+        usage();
+    // The moved instance has to be one of the level's own: these fixtures either place their first
+    // instance through a transform of its own or put something else in that place.
+    if (result.moving_object && (result.mesh_root || result.shift_z || result.occluder_z ||
+                                 result.ropes || result.rooms))
         usage();
     // --shift-from only selects where the shift starts, so without a shift it changes
     // nothing; accepting it would let a run look like a culling row and not be one.
@@ -1349,6 +1365,8 @@ int main(int argc, char** argv) {
     // when it first leaves Off. The charge measured is the per-render copy.
     if (args.depth_capture)
         require(renderer->set_depth_capture(true, error), error);
+    if (args.band_reuse)
+        require(renderer->set_band_reuse(true, error), error);
     const size_t depth_bytes = args.depth_capture ? size_t(width) * height * 2u : 0u;
     // Billboards reach the renderer only through the explicit list entry point, so a run that
     // places any uses the list form rather than silently drawing none. This is what
@@ -1453,9 +1471,15 @@ int main(int argc, char** argv) {
         require(rendered, error);
     }
     Samples wall, cpu, pass;
+    unsigned long long reused_bands = 0;
     for (unsigned i = 0; i < args.frames; ++i) {
         const bool positioned = renderer->set_camera(cameras[i], error);
         require(positioned, error);
+        if (args.moving_object) {
+            sdk::Transform3DValue pose;
+            pose.position.x = std::sin(float(i + 1) * .075f) * .5f;
+            require(renderer->set_transform(placed_instances[0], pose, error), error);
+        }
         // CPU surrounds the wall interval and includes every process thread.
         // Its clock-call overhead is not subtracted. These are not additive times.
         // The upload sits inside the interval on purpose: an author's frame pays for it,
@@ -1473,6 +1497,7 @@ int main(int argc, char** argv) {
         const auto wall_end = WallClock::now();
         const auto cpu_end = process_cpu_ns();
         require(rendered, error);
+        reused_bands += renderer->stats().reused_bands;
         wall.values[i] = std::chrono::duration<double, std::micro>(wall_end - wall_start).count();
         cpu.values[i] = double(cpu_end - cpu_start) / 1000.0;
         pass.values[i] = std::chrono::duration<double, std::micro>(pass_end - pass_start).count();
@@ -1518,6 +1543,7 @@ int main(int argc, char** argv) {
                 " frames=%u warmups=%u moving_camera=%u width=%u height=%u bands=%d lanes=%d worker_cpu=%d"
                 " lighting=%s mapping=%s double_sided=%u filter=%s textured=%u vertex_colors=%u"
                 " lights=%u light=%s shadows=%u render_call=%s depth_capture=%u depth_copy_bytes=%u"
+                " band_reuse=%u moving_object=%u reused_bands=%llu"
                 " billboards=%u billboard_mode=%s billboard_blend=%s billboard_lit=%u"
                 " billboard_hidden=%u billboard_size=%u billboard_triangles=%u"
                 " ropes=%u rope_radius=%u rope_single=%u rope_match=%u rope_triangles=%u sync=%u"
@@ -1539,6 +1565,7 @@ int main(int argc, char** argv) {
                 args.sun ? "downward" : "forward", unsigned(args.shadows),
                 list_form ? "render_scene" : "render",
                 args.depth_capture ? 1u : 0u, unsigned(depth_bytes),
+                unsigned(args.band_reuse), unsigned(args.moving_object), reused_bands,
                 args.billboards,
                 args.billboard_mode == 0 ? "Fixed" : args.billboard_mode == 1 ? "AxialY" : "Camera",
                 args.billboard_blend == 0 ? "Cutout" : "Alpha",

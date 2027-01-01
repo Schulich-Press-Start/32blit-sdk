@@ -2324,6 +2324,42 @@ A camera that turns outruns the guard band sooner than one that walks. Three cha
 
 In a private first-person level turning at 145 degrees per second, prediction and the lookup took quality refreshes from 123 to 62 of 128 frames, and presentations from 24.6 to 30.0 per second. These are single short runs of one level. Walking while turning still moves the eye, so it uses the ordinary warp and gained little from these three changes.
 
+### Reusing unchanged bands
+
+`Renderer3D::set_band_reuse(true, error)` copies a horizontal band from the previous frame when nothing that affects it has changed. It suits fixed cameras, menus over 3D, dialogue and paused scenes. It is off by default because it keeps one more frame of RGB565 pixels: 150 KB at 320x240 and 600 KB at 640x480, more with a guard band. Call it while preparing a scene; `render()` does not allocate. In a scene, set `Scene3DConfig::reuse_unchanged_bands`.
+
+- **When it helps.** After an object changes, its bands are drawn, kept on the second identical frame and copied from the third. Other bands keep being copied. A change to the camera, a light, the ambient level or the shadow settings redraws every band and needs one more frame.
+- **When it does not.** While the view changes every frame, no band is signed, so the added work is a comparison per frame and one pointer per visible instance. An object that changes on every second render makes its bands pay for a copy that is never used.
+- **What counts as a change.** Setters that repeat the current value do not. `update_texture()` and `update_dynamic_mesh()` always do, because comparing their data would cost every caller; skip them when the content is the same.
+- **What still runs.** Culling, sorting, shadow projection and billboard preparation run every frame, because they decide which bands an object touches.
+- **Depth capture.** Captured depth stays correct: a copied band's depth is already in the capture buffer.
+- **Adding a renderer input.** Give any new setter that can change a pixel a new revision: `view_revision` if it reaches every band, otherwise the resource's own `revision`. Then add a step to `band_reuse_test.cpp`. A missed input shows a stale image.
+
+`Stats3D::reused_bands` reports how many bands the last render copied. To price it, run each pair with and without `--band-reuse`; the checksums of a pair must match:
+
+```sh
+# Still scene
+blit_renderer_bench --cubes 64 --frames 60 [--band-reuse]
+# One moving object under a fixed camera
+blit_renderer_bench --cubes 64 --meshes 64 --moving-object --frames 60 [--band-reuse]
+# Moving camera: what the feature costs when it cannot help
+blit_renderer_bench --cubes 64 --meshes 64 --moving-camera --frames 60 [--band-reuse]
+```
+
+The `reused_bands` field is the total over the timed frames.
+
+Medians of four alternating runs on a Miyoo Mini Plus at 1 GHz, 160x120, two lanes, with identical checksums in every pair:
+
+| Case | Render time | Process CPU |
+|---|---:|---:|
+| Still scene | 2,398 to 34 us | 4,740 to 60 us |
+| One moving object, fixed camera | 2,864 to 2,491 us | 5,380 to 2,817 us |
+| Moving camera | 2,889 to 2,761 us (within noise) | 5,386 to 5,328 us |
+
+### Rejected: skipping warps that will be refused
+
+While walking with reprojection, a warp is often drawn and then replaced, because it misses too much of the picture. A cheap test of the best possible coverage found some of those beforehand. In a private first-person level it cut warp and fill time from 8.55 to 8.11 ms a frame while walking and from 4.42 to 4.31 ms while turning, but presentations did not rise (38.9 to 38.6 and 48.4 to 48.0 per second, three runs each), so it was not kept.
+
 ## Reproducible before/after records
 
 Keep machine-readable records alongside the experiment's public procedural source or in an approved results artifact, with this structure:

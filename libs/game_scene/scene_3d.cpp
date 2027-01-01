@@ -1604,6 +1604,7 @@ BLIT3D_VARIANT_BEGIN
       if(renderer) { error = Error3D::None; return true; }
       renderer = Renderer3D::create(config.renderer, error);
       if(!renderer) return false;
+      if(config.reuse_unchanged_bands && !renderer->set_band_reuse(true, error)) { renderer.reset(); return false; }
       if(Renderer3D::render_width() != Renderer3D::screen_width() || Renderer3D::render_height() != Renderer3D::screen_height()) {
         guard_frame.reset(new(std::nothrow) uint16_t[size_t(Renderer3D::render_width()) * Renderer3D::render_height()]());
         if(!guard_frame) { renderer.reset(); error = Error3D::OutOfMemory; return false; }

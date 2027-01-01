@@ -45,6 +45,11 @@ namespace sdk {
     /// @brief Most characters that may be ragdolls at once. Their storage, about 11 KB each, is
     /// reserved with the scene and never exceeds one per Animator3D; 0 reserves nothing.
     uint16_t max_ragdolls = 4;
+    /// @brief Copy horizontal bands of the picture that did not change since the last frame instead
+    /// of drawing them again. For scenes with a still camera: menus over 3D, dialogue, fixed views
+    /// and pauses. It keeps one more frame of pixels (150 KB at 320x240) and never changes the image;
+    /// while the camera moves it saves nothing.
+    bool reuse_unchanged_bands = false;
   };
 
   /// @brief Resource and timing counters, for HUDs and budget tuning.
