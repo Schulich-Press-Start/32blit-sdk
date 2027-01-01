@@ -8,8 +8,9 @@ namespace sdk::effects {
 // eighth pixel and blended between, then turned into 16 steps of colour and opacity.
 
 struct NoiseTile {
-  static constexpr int size = 64;
-  uint8_t value[size * size];
+  // The first column and row come again at the end, so a sample never has to wrap.
+  static constexpr int size = 64, stride = size + 1;
+  uint8_t value[stride * stride];
 };
 
 // Smooth noise that repeats in both directions. Each octave, 1 to 4, adds detail of half the size: clouds
@@ -39,20 +40,20 @@ inline void build_noise_tile(NoiseTile &tile, int octaves) noexcept {
           lowest = std::min(lowest, sum);
           highest = std::max(highest, sum);
         } else {
-          tile.value[y * NoiseTile::size + x] = uint8_t((sum - lowest) * 255 / (highest - lowest));
+          tile.value[y * NoiseTile::stride + x] = uint8_t((sum - lowest) * 255 / (highest - lowest));
         }
       }
+  for(int y = 0; y < NoiseTile::size; ++y) tile.value[y * NoiseTile::stride + NoiseTile::size] = tile.value[y * NoiseTile::stride];
+  std::memcpy(tile.value + NoiseTile::size * NoiseTile::stride, tile.value, size_t(NoiseTile::stride));
 }
 
 // Positions are turns of the tile as 32-bit fractions. Returns 0 to 65280.
 inline uint32_t sample_noise(const NoiseTile &tile, uint32_t u, uint32_t v) noexcept {
-  const uint32_t column = u >> 26, row = (v >> 26) * NoiseTile::size;
-  const uint32_t next_column = (column + 1) & 63, next_row = (row + NoiseTile::size) & (NoiseTile::size * NoiseTile::size - 1);
-  const uint32_t right = u >> 18 & 255, down = v >> 18 & 255;
-  const uint8_t *value = tile.value;
-  const uint32_t top = value[row + column] * (256 - right) + value[row + next_column] * right;
-  const uint32_t bottom = value[next_row + column] * (256 - right) + value[next_row + next_column] * right;
-  return (top * (256 - down) + bottom * down) >> 8;
+  const int32_t right = int32_t(u >> 18 & 255), down = int32_t(v >> 18 & 255);
+  const uint8_t *value = tile.value + (v >> 26) * NoiseTile::stride + (u >> 26);
+  const int32_t top = value[0] * 256 + (value[1] - value[0]) * right;
+  const int32_t bottom = value[NoiseTile::stride] * 256 + (value[NoiseTile::stride + 1] - value[NoiseTile::stride]) * right;
+  return uint32_t(top * 256 + (bottom - top) * down) >> 8;
 }
 
 // One screen row through the field.

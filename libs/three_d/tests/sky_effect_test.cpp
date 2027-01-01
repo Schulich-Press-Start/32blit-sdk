@@ -106,9 +106,9 @@ void glow_shapes_match_scalar() {
     Frame expected = drawn, without_depth = drawn;
     drawn.draw(1 + round % 9, [&](const Band &band) { draw_glow(band, glow); });
     for(int y = glow.top; y < glow.bottom; ++y) {
-      const int32_t down = std::clamp(int32_t((int64_t(glow.y) + int64_t(y - glow.top) * glow.step_y) >> 16), -32767, 32767);
-      glow_pixels(&expected.pixel(0, y), &expected.deep(0, y), glow.left, glow.right, bayer[y & 7], high_product(down, down), glow);
-      glow_pixels(&without_depth.pixel(0, y), nullptr, glow.left, glow.right, bayer[y & 7], high_product(down, down), glow);
+      const int32_t down = glow_row(glow, y);
+      glow_pixels(&expected.pixel(0, y), &expected.deep(0, y), glow.left, glow.right, bayer[y & 7], down, glow);
+      glow_pixels(&without_depth.pixel(0, y), nullptr, glow.left, glow.right, bayer[y & 7], down, glow);
     }
     CHECK(drawn == expected);
     Frame bare = drawn;

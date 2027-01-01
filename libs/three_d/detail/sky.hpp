@@ -171,44 +171,62 @@ inline void cloud_pixels(uint16_t *pixels, const uint16_t *depth, int begin, int
 }
 
 #if BLIT3D_EFFECTS_NEON
-inline void cloud_groups(uint16_t *pixels, const uint16_t *depth, int end, const uint16_t *dither, const NoiseTile &tile,
-                         const FieldRow &field, const PreparedSky &sky, uint32_t fade) noexcept {
+// One or two rows that share the field; `row` counts from the band's first.
+template<int Rows>
+inline void cloud_groups(const Band &band, int row, int end, const NoiseTile &tile, const FieldRow &field, const PreparedSky &sky, uint32_t fade) noexcept {
   const FieldStepsNeon scale(sky.cloud_steps);
   const uint8x8x2_t colors_high = load_steps(sky.cloud_high), colors_middle = load_steps(sky.cloud_middle), colors_low = load_steps(sky.cloud_low);
   const int16x8_t ramp = field_lanes();
-  const uint16x8_t round = vshlq_n_u16(vld1q_u16(dither), 2), whole = vdupq_n_u16(256);
-  const uint8x8_t step_round = vshrn_n_u16(round, 4), faded = vdup_n_u8(uint8_t(fade));
+  const uint8x8_t faded = vdup_n_u8(uint8_t(fade));
+  uint16_t *pixels[Rows];
+  const uint16_t *depth[Rows];
+  uint8x8_t rounds[Rows];
+  for(int i = 0; i < Rows; ++i) {
+    pixels[i] = band.pixels + size_t(row + i) * band.pixel_stride;
+    depth[i] = band.depth + size_t(row + i) * band.depth_stride;
+    rounds[i] = vshl_n_u8(vmovn_u16(vld1q_u16(bayer[(band.first_row + row + i) & 7])), 2);
+  }
   int known = -1;
   int32_t right = 0;
   for(int x = 0; x < end; x += lanes) {
-    const uint16x8_t open = vceqq_u16(vld1q_u16(depth + x), vdupq_n_u16(0));
-    if(none(open)) continue;
+    uint16x8_t open[Rows];
+    open[0] = vceqq_u16(vld1q_u16(depth[0] + x), vdupq_n_u16(0));
+    uint16x8_t any = open[0];
+    if constexpr(Rows == 2) {
+      open[1] = vceqq_u16(vld1q_u16(depth[1] + x), vdupq_n_u16(0));
+      any = vorrq_u16(any, open[1]);
+    }
+    if(none(any)) continue;
     const int group = x >> 3;
     const int32_t left = known == group ? right : field.at(tile, group);
     right = field.at(tile, group + 1);
     known = group + 1;
     if(std::max(left, right) <= sky.cloud_steps.offset) continue;
-    const uint8x8_t thick = scale.level(between(left, right, ramp)), step = FieldStepsNeon::step(thick, step_round);
+    const uint8x8_t thick = scale.level(between(left, right, ramp));
     const uint8x8_t thin = vsub_u8(vdup_n_u8(240), thick), dense = vsub_u8(vdup_n_u8(225), vshrn_n_u16(vmull_u8(thin, thin), 8));
-    const uint8x8_t cover = vand_u8(vshrn_n_u16(vmull_u8(vsra_n_u8(dense, dense, 4), faded), 8), vmovn_u16(open));
-    const uint16x8_t pixel = vld1q_u16(pixels + x), keep = vsubw_u8(whole, cover);
-    const uint16x8_t old_high = vmlaq_u16(round, vshrq_n_u16(pixel, 11), keep);
-    const uint16x8_t old_middle = vmlaq_u16(round, vandq_u16(vshrq_n_u16(pixel, 5), vdupq_n_u16(63)), keep);
-    const uint16x8_t old_low = vmlaq_u16(round, vandq_u16(pixel, vdupq_n_u16(31)), keep);
-    const uint16x8_t high = vmlal_u8(old_high, vtbl2_u8(colors_high, step), cover);
-    const uint16x8_t middle = vmlal_u8(old_middle, vtbl2_u8(colors_middle, step), cover);
-    const uint16x8_t low = vmlal_u8(old_low, vtbl2_u8(colors_low, step), cover);
-    vst1q_u16(pixels + x, vsriq_n_u16(vsriq_n_u16(vshlq_n_u16(high, 3), vshlq_n_u16(middle, 2), 5), vshlq_n_u16(low, 3), 11));
+    const uint8x8_t covered = vshrn_n_u16(vmull_u8(vsra_n_u8(dense, dense, 4), faded), 8);
+    for(int i = 0; i < Rows; ++i) {
+      const PixelBytes old = split(vld1q_u16(pixels[i] + x));
+      const uint8x8_t step = FieldStepsNeon::step(thick, vshr_n_u8(rounds[i], 4)), cover = vand_u8(covered, vmovn_u16(open[i]));
+      // 256 times the old channel plus the rounding, then a share of it swapped for the cloud's.
+      const auto blend = [&](uint8x8_t from, uint8x8_t to) {
+        return vshrn_n_u16(vmlsl_u8(vmlal_u8(interleave(rounds[i], from), to, cover), from, cover), 8);
+      };
+      vst1q_u16(pixels[i] + x, join(blend(old.high, vtbl2_u8(colors_high, step)), blend(old.middle, vtbl2_u8(colors_middle, step)),
+                                    blend(old.low, vtbl2_u8(colors_low, step))));
+    }
   }
 }
 #endif
 
-// Where a screen row crosses the clouds. Returns how clear they are there, 0 to 255; 0 has nothing to draw.
+// Where a screen row crosses the clouds. An even row and the one below it share one place, which nearly halves
+// the cost; each still has its own dither. Returns how clear they are there, 0 to 255; 0 has nothing to draw.
 inline uint32_t set_cloud_row(const PreparedSky &sky, int row, FieldRow &field) noexcept {
   const View &view = sky.view;
   // Bends the cloud layer down toward the horizon, so it does not shrink into noise there.
   constexpr float bend = 0.17f, lowest = 0.03f, clear_above = 0.24f;
-  const Vec3D ray = view.ray(-0.5f, float(row)), middle = view.ray(view.center_x - 0.5f, float(row));
+  const float height = float(row & ~1) + 0.5f;
+  const Vec3D ray = view.ray(-0.5f, height), middle = view.ray(view.center_x - 0.5f, height);
   const float distance = length(middle);
   const uint32_t fade = uint32_t(smooth(lowest, clear_above, middle.y / distance) * 255.0f);
   if(!fade) return 0;
@@ -224,18 +242,21 @@ inline uint32_t set_cloud_row(const PreparedSky &sky, int row, FieldRow &field) 
 
 inline void draw_clouds(const Band &band, const PreparedSky &sky, const NoiseTile &tile) noexcept {
   FieldRow field;
-  for(int y = 0; y < band.rows; ++y) {
+  int shared = 1;
+  for(int y = 0; y < band.rows; y += shared) {
     const int row = band.first_row + y;
+    shared = !(row & 1) && y + 1 < band.rows ? 2 : 1;
     const uint32_t fade = set_cloud_row(sky, row, field);
     if(!fade) continue;
-    uint16_t *pixels = band.pixels + size_t(y) * band.pixel_stride;
-    const uint16_t *depth = band.depth + size_t(y) * band.depth_stride, *dither = bayer[row & 7];
     int x = 0;
 #if BLIT3D_EFFECTS_NEON
     x = band.width & ~7;
-    cloud_groups(pixels, depth, x, dither, tile, field, sky, fade);
+    if(shared == 2) cloud_groups<2>(band, y, x, tile, field, sky, fade);
+    else cloud_groups<1>(band, y, x, tile, field, sky, fade);
 #endif
-    cloud_pixels(pixels, depth, x, band.width, dither, tile, field, sky, fade);
+    for(int i = y; i < y + shared; ++i)
+      cloud_pixels(band.pixels + size_t(i) * band.pixel_stride, band.depth + size_t(i) * band.depth_stride, x, band.width,
+                   bayer[(band.first_row + i) & 7], tile, field, sky, fade);
   }
 }
 

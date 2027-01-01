@@ -28,7 +28,7 @@ void drops_stay_in_the_world() {
     int stayed = 0, wrapped = 0;
     for(int i = 0; i < max_drops; ++i) {
       const Vec3D from{5, 1, -3}, to{6, 1.5f, -3.5f};
-      const Vec3D a = motion.place(i, from), b = motion.place(i, to);
+      const Vec3D a = motion.place(i, weather_detail::Box(from)), b = motion.place(i, weather_detail::Box(to));
       const float moved[3] = {b.x - a.x, b.y - a.y, b.z - a.z}, offset[3] = {b.x - to.x, b.y - to.y, b.z - to.z};
       bool same = true;
       for(int axis = 0; axis < 3; ++axis) {
@@ -49,7 +49,7 @@ void drops_fall_with_the_clock() {
     before.set(weather(WeatherKind3D::Rain, time));
     after.set(weather(WeatherKind3D::Rain, time + 0.01));
     for(int i = 0; i < 64; ++i) {
-      const Vec3D a = before.place(i, {}), b = after.place(i, {});
+      const Vec3D a = before.place(i, weather_detail::Box({})), b = after.place(i, weather_detail::Box({}));
       float fell = a.y - b.y;
       if(fell < 0) fell += weather_box_y;
       CHECK(std::fabs(fell + before.group[i % WeatherMotion::speeds].velocity.y * 0.01f) < 0.001f);

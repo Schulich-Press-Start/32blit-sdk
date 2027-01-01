@@ -1,5 +1,7 @@
 // Prices each atmosphere kernel alone at 320x240, on one thread and without the renderer.
 //   effects_bench [repeats]            one row per kernel: time, pixels changed and a checksum
+// Each row has two times. `band` draws in a small buffer that is still in the cache, as the renderer does;
+// `frame` draws straight into a whole picture, as the presenter does for the lens flare and warped rain.
 //   effects_bench --run NAME TIMES     only runs one kernel, for instruction counters
 // The checksum is of the whole picture and depth, so it must be equal on every machine.
 #include "day_cycle_3d.hpp"
@@ -22,6 +24,8 @@ using namespace sdk::effects;
 
 constexpr int width = 320, height = 240, pixel_count = width * height, band_count = 8;
 
+using Clock = std::chrono::steady_clock;
+
 struct Scene {
   std::vector<uint16_t> pixels, depth, start_pixels, start_depth;
   NoiseTile clouds, ripples;
@@ -42,6 +46,10 @@ struct Scene {
   uint8_t beam[beam_image_width * beam_image_height];
   // Results of kernels that draw nothing, so they cannot be optimised away.
   float sum = 0;
+  // One band of the renderer, and the time spent drawing in it.
+  bool in_band = false;
+  uint16_t band_pixels[pixel_count / band_count], band_depth[pixel_count / band_count];
+  Clock::duration drawing{};
 };
 Scene scene;
 
@@ -75,8 +83,20 @@ void look(float pitch, bool open_sky, float hours) {
 template<class Draw>
 void in_bands(Draw &&draw) {
   constexpr int rows = height / band_count;
-  for(int i = 0; i < band_count; ++i)
-    draw(Band{scene.pixels.data() + i * rows * width, width, scene.depth.data() + i * rows * width, width, width, i * rows, rows});
+  for(int i = 0; i < band_count; ++i) {
+    uint16_t *pixels = scene.pixels.data() + i * rows * width, *depth = scene.depth.data() + i * rows * width;
+    if(!scene.in_band) {
+      draw(Band{pixels, width, depth, width, width, i * rows, rows});
+      continue;
+    }
+    std::memcpy(scene.band_pixels, pixels, sizeof(scene.band_pixels));
+    std::memcpy(scene.band_depth, depth, sizeof(scene.band_depth));
+    const auto begin = Clock::now();
+    draw(Band{scene.band_pixels, width, scene.band_depth, width, width, i * rows, rows});
+    scene.drawing += Clock::now() - begin;
+    std::memcpy(pixels, scene.band_pixels, sizeof(scene.band_pixels));
+    std::memcpy(depth, scene.band_depth, sizeof(scene.band_depth));
+  }
 }
 
 void set_weather(WeatherKind3D kind) {
@@ -195,20 +215,30 @@ uint32_t checksum() {
 }
 
 void measure(const Kernel &kernel, int repeats) {
-  using Clock = std::chrono::steady_clock;
   kernel.set();
   std::vector<double> times;
-  times.reserve(size_t(repeats));
-  for(int i = 0; i < repeats; ++i) {
-    restore();
-    const auto begin = Clock::now();
-    kernel.run();
-    times.push_back(std::chrono::duration<double, std::micro>(Clock::now() - begin).count());
+  double medians[2];
+  uint32_t sums[2];
+  for(const bool in_band : {true, false}) {
+    scene.in_band = in_band;
+    times.clear();
+    for(int i = 0; i < repeats; ++i) {
+      restore();
+      scene.drawing = {};
+      const auto begin = Clock::now();
+      kernel.run();
+      const auto whole = Clock::now() - begin;
+      // Kernels without bands have only the whole time.
+      times.push_back(std::chrono::duration<double, std::micro>(scene.drawing.count() ? scene.drawing : whole).count());
+    }
+    std::nth_element(times.begin(), times.begin() + ptrdiff_t(times.size() / 2), times.end());
+    medians[in_band] = times[times.size() / 2];
+    sums[in_band] = checksum();
   }
   int changed = 0;
   for(int i = 0; i < pixel_count; ++i) changed += scene.pixels[size_t(i)] != scene.start_pixels[size_t(i)];
-  std::sort(times.begin(), times.end());
-  std::printf("%-18s best %8.1f us  median %8.1f us  changed %6d  checksum %08x\n", kernel.name, times.front(), times[times.size() / 2], changed, unsigned(checksum()));
+  std::printf("%-18s band %8.1f us  frame %8.1f us  changed %6d  checksum %08x%s\n", kernel.name, medians[1], medians[0], changed,
+              unsigned(sums[0]), sums[0] == sums[1] ? "" : "  BANDS DIFFER");
   std::fflush(stdout);
 }
 }

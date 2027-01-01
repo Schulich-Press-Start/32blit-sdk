@@ -68,6 +68,21 @@ inline int32_t high_product(int32_t a, int32_t b) noexcept { return (a * b) >> 1
 inline uint16x8_t pack64(uint16x8_t high, uint16x8_t middle, uint16x8_t low) noexcept {
   return vsriq_n_u16(vsriq_n_u16(vshlq_n_u16(high, 5), vshlq_n_u16(middle, 4), 5), vshlq_n_u16(low, 5), 11);
 }
+// A pixel's channels as bytes, and back; `high` and `low` stay below 32 and `middle` below 64. Half-width
+// registers take half the cycles of full ones on a Cortex-A7.
+struct PixelBytes {
+  uint8x8_t high, middle, low;
+};
+inline PixelBytes split(uint16x8_t pixel) noexcept {
+  return {vshr_n_u8(vshrn_n_u16(pixel, 8), 3), vand_u8(vshrn_n_u16(pixel, 5), vdup_n_u8(63)), vand_u8(vmovn_u16(pixel), vdup_n_u8(31))};
+}
+inline uint16x8_t interleave(uint8x8_t even, uint8x8_t odd) noexcept {
+  const uint8x8x2_t both = vzip_u8(even, odd);
+  return vreinterpretq_u16_u8(vcombine_u8(both.val[0], both.val[1]));
+}
+inline uint16x8_t join(uint8x8_t high, uint8x8_t middle, uint8x8_t low) noexcept {
+  return interleave(vsli_n_u8(low, middle, 5), vsra_n_u8(vshl_n_u8(high, 3), middle, 3));
+}
 inline bool none(uint16x8_t mask) noexcept { return !vget_lane_u64(vreinterpret_u64_u8(vmovn_u16(mask)), 0); }
 #endif
 
