@@ -4,6 +4,7 @@
 #include "bridge_client.hpp"
 #include "ragdoll_inspector.hpp"
 #include "three_d_preview.hpp"
+#include "light_bake.hpp"
 #include "tiled_import.hpp"
 #endif
 #include "appearance.hpp"
@@ -82,7 +83,7 @@ namespace editor {
     /// @brief Reports whether a process, bridge request or import needs its output read.
     /// @return True while the frame loop must poll.
     bool needs_poll() const {
-      return busy_ || project_.active() || tiled_import_.active();
+      return busy_ || project_.active() || tiled_import_.active() || light_bake_.active();
     }
 #endif
 #ifdef _WIN32
@@ -188,9 +189,16 @@ namespace editor {
     // Import Tiled map dialog (editor_project_dialogs.cpp).
     void draw_import_tiled();
 
+    // Bake Light window (editor_light_bake.cpp).
+    void prepare_host_tools();
+    void tick_light_bake();
+    void start_light_bake(bool dry_run);
+    void draw_light_bake();
+
     // Launching and attaching to the game, the Live and Tools panels and the console (editor_game.cpp).
     void draw_live();
     void draw_tools();
+    void show_log();
     void draw_attach_dialog(bool show_attach);
     const std::string &preview_scene_path() const;
     void start_game(Project::Launch mode);
@@ -220,8 +228,17 @@ namespace editor {
     ThreeDPreviewContext three_d_;
     TiledImport tiled_import_;
     bool show_tiled_import_=false;
-    // Filled when the Tiled import dialog first opens, from the SDK the editor discovered (32BLIT_DIR).
-    std::string tiled_sdk_,tiled_python_="python";
+    // SDK and Python that run its host tools, filled by prepare_host_tools() when a dialog that needs them opens.
+    std::string host_sdk_,host_python_="python";
+    LightBake light_bake_;
+    struct {
+      LightBakePlan plan;
+      LightBakeOptions options;
+      // Chosen entries of plan.meshes and plan.lights.
+      std::vector<char> meshes, lights;
+      std::optional<LightBake::Result> result;
+      bool estimate_due = false, baking = false;
+    } bake_dialog_;
     std::string tiled_rasterizer_;
     bool tiled_fonts_=false;
     NewFileDialog tiled_dialog_{"Import Tiled map", "maps", "level", ".tmj", "Convert and open native scene",

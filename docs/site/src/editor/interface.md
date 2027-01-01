@@ -95,6 +95,6 @@ The single letter keys only act while the pointer is over the view and no text b
 
 ## Undo and redo
 
-Each panel family has its own history: scenes and maps, sprites, tilesets, effects and text documents. **Edit > Undo** and <kbd>Ctrl</kbd>+<kbd>Z</kbd> act on the panel that has focus. You do not need to save before undoing, and saving does not clear the history.
+Each panel family has its own history: scenes and maps, sprites, tilesets, effects, input bindings, UI layouts, audio cues, materials and text documents. **Edit > Undo** and <kbd>Ctrl</kbd>+<kbd>Z</kbd> act on the panel that has focus. You do not need to save before undoing, and saving does not clear the history.
 
 When an inspector or layer edit is still pending (typed but not applied), the first <kbd>Ctrl</kbd>+<kbd>Z</kbd> discards that pending edit. A second press undoes the last applied change.

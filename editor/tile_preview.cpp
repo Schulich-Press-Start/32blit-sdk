@@ -259,7 +259,7 @@ namespace editor {
         ImGui::SetItemTooltip("Native tile %u · %d × %d\n%s",ref,size.w,size.h,asset_->pages[art->second.page].image.c_str());
       } else {
         char label[48];std::snprintf(label,sizeof(label),"%u\nNo pixels",ref);ImGui::GetWindowDrawList()->AddText(position,ImGui::GetColorU32(ImGuiCol_TextDisabled),label);
-        ImGui::SetItemTooltip("Native tile %u · metadata only · no pixels. This is a legitimate nonvisual cell, not a missing-image placeholder.",ref);
+        item_tooltip("Native tile %u · metadata only · no pixels. This is a legitimate nonvisual cell, not a missing-image placeholder.",ref);
       }
       ImGui::PopID();
     }

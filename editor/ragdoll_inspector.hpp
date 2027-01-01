@@ -19,8 +19,6 @@ struct FieldHint {
   const char *section;
   /// Unit shown after the name; empty for none.
   const char *unit;
-  /// Tooltip.
-  const char *help;
   /// Value change per pixel while dragging.
   float speed = 1;
   /// Accepted range.
@@ -29,19 +27,15 @@ struct FieldHint {
 
 /// @brief The Ragdoll3D inspector, in display order. Ranges match sdk::validate_ragdoll3d.
 inline constexpr FieldHint ragdoll_hints[] = {
-  {"limp", nullptr, "", "The character is limp: it falls, and stands up again when this is turned off.\n"
-                        "Leave it off and let a trigger or other game code turn it on.\n"
-                        "On in the saved scene, the character falls as soon as the scene starts."},
-  {"gravity", "Falling", "m/s\xc2\xb2", "Downward acceleration. Lower it for a slow, floating fall.", .05f, -1000, 1000},
-  {"damping", nullptr, "per s", "Share of the speed lost to the air per second. Higher falls more softly.", .01f, 0, 50},
-  {"impulse_radius", nullptr, "m", "How far a hit from code spreads over the body. Around 1.5 topples a person hit in the\n"
-                                   "chest; 0 pushes the whole body alike, so it slides. Drop has no hit, so it does not use this.",
-   .01f, 0, 1000},
-  {"friction", "Landing", "", "Grip on the floor and walls: 0 slides like ice, 1 hardly slides.", .01f, 0, 10},
-  {"radius", nullptr, "m, 0 = automatic", "Collision radius of every joint. 0 measures each limb from the mesh.", .002f, 0, 10},
-  {"collision_mask", nullptr, "", "The collision categories the body lands on."},
-  {"rest_speed", "Coming to rest", "m/s", "The body comes to rest once every joint is slower than this.", .002f, 0, 100},
-  {"max_seconds", nullptr, "s", "The body rests after this long wherever it is, even if it is still moving.", .05f, .1, 600},
+  {"limp", nullptr, ""},
+  {"gravity", "Falling", "m/s\xc2\xb2", .05f, -1000, 1000},
+  {"damping", nullptr, "per s", .01f, 0, 50},
+  {"impulse_radius", nullptr, "m", .01f, 0, 1000},
+  {"friction", "Landing", "", .01f, 0, 10},
+  {"radius", nullptr, "m, 0 = automatic", .002f, 0, 10},
+  {"collision_mask", nullptr, ""},
+  {"rest_speed", "Coming to rest", "m/s", .002f, 0, 100},
+  {"max_seconds", nullptr, "s", .05f, .1, 600},
 };
 
 /// @brief The inspector's Drop and Stand up buttons: what they send to the running game, and why they cannot.

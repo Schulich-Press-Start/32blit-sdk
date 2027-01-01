@@ -114,10 +114,10 @@ namespace editor {
           ImGui::SetTooltip("Trace from 'spawn' to 'goal' using the saved 'path' tile property on all layers.\nUses the current scene and tile edits without saving.");
         ImGui::Checkbox("Snap", &snap_);
         ImGui::Checkbox("Play effects", &play_effects_);
-        ImGui::SetItemTooltip("Play the scene's particle emitters and VFX in the viewport, looping finite effects. View only.");
+        item_tooltip("Play the scene's particle emitters and VFX in the viewport, looping finite effects. View only.");
         ImGui::TextUnformatted("Grid px");ImGui::SameLine();
         numeric_edit<int>("##Grid px",sdk::FieldType::Int32,grid_size_,grid_size_,ImGui::GetFontSize()*5,1.0f,1,512);
-        ImGui::SetItemTooltip("Entity grid and snapping in world pixels. In Paint mode the grid follows the tileset.");
+        item_tooltip("Entity grid and snapping in world pixels. In Paint mode the grid follows the tileset.");
         ImGui::TextUnformatted("Guide size (pixels)");
         numeric_pair<int>("##Guide width","##Guide height",sdk::FieldType::Int32,screen_size_,1.0f,96,4096);
         ImGui::TextWrapped("View only · not saved to game. Game rendering settings are separate in File -> Project Rendering.");
@@ -157,7 +157,7 @@ namespace editor {
         dragging_ = sdk::scene_end;
       }
       if(!map_->paint) {
-        ImGui::SetItemTooltip("%s", map_only_ ? "Turn on to paint tiles instead of panning." :
+        item_tooltip("%s", map_only_ ? "Turn on to paint tiles instead of panning." :
                                                "Turn on to paint tiles instead of moving entities.");
       } else {
         if(!map_->solid_brush && !paint_problem()) {
@@ -199,7 +199,7 @@ namespace editor {
           }
           ImGui::EndCombo();
         }
-        ImGui::SetItemTooltip("Choose tile/solidity mode or a saved terrain set and color. Author terrain tags in Tilesets.");
+        item_tooltip("Choose tile/solidity mode or a saved terrain set and color. Author terrain tags in Tilesets.");
         if(map_->terrain_brush) {
           const auto &set = *map_->terrain_brush;
           toolbar_next(set.name.c_str());

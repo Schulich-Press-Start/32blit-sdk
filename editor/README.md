@@ -53,7 +53,7 @@ Open a trusted project with **File → Open Project...** on Windows, or pass `--
 | **Dev** | Configures the project, then starts the installed `blit dev` CLI with build-on-save. It watches the startup scene and its associated map for reload; optional `scene_watch` paths add dependencies. |
 | **Stop** | Ends the editor-managed game or watcher. Close independent watchers before sharing a Dev build folder. |
 
-**File → Save All** before **Preview saved scene**, **Restart Viewport Preview**, or **Build & Run**. These actions do not save for you. For configuration, build, and game output, open **Tools → Build / Game Log**. **File → Reconfigure** configures without launching.
+**File → Save All** before **Preview saved scene**, **Restart Viewport Preview**, or **Build & Run**. These actions do not save for you. For configuration, build, and game output, open **Tools → Build / Game Log**; a failed build or game opens it at the first error. **File → Reconfigure** configures without launching.
 
 The log follows running command output while scrolled to the bottom. Scroll up to read earlier output without jumping; scroll to the bottom to resume following.
 
@@ -150,7 +150,7 @@ Open a `.font` in **Project Files**, such as Garden Walk's `assets/font/garden.f
 
 ## Author audio cues
 
-Use **Audio → +** to create `assets/audio/cues.audio.json` (or choose another project-relative `.audio.json` path). Put WAV sources in `assets/audio/`; the editor stores their project-relative paths in the cue descriptor. Select a cue or choose **New Cue**, then pick a project WAV. **Play Preview** auditions the selection in the desktop editor before you commit it. Choose **Apply Changes** or **Add Cue**, save with **Ctrl+S**, and relaunch the game. The game plays cues by ID, so changing a cue's WAV needs no C++ changes. Existing cue files and WAV references remain valid where they are.
+Use **Audio → +** to create `assets/audio/cues.audio.json` (or choose another project-relative `.audio.json` path). Put WAV sources in `assets/audio/`; the editor stores their project-relative paths in the cue descriptor. Select a cue or choose **New Cue**, then pick a project WAV. **Play Preview** auditions the selection in the desktop editor before you commit it. A change to an existing cue applies at once; a new cue needs **Add Cue**. Save with **Ctrl+S**, and relaunch the game. The game plays cues by ID, so changing a cue's WAV needs no C++ changes. Existing cue files and WAV references remain valid where they are.
 
 Garden Walk plays sounds when pause-menu focus moves or an item is activated. Try **Save checkpoint** in the shed, then relaunch and choose **Restore checkpoint** to return to its authored arrival marker.
 
@@ -166,7 +166,7 @@ In **Entities**, **Sort: Scene order / Name** changes only the list presentation
 
 For 3D scenes, reparent an entity by setting the `parent` field of its `Parent3D` component in the inspector. The editor keeps the entity's current world pose by recomputing its local `Transform3D` values, and rejects the edit without changing the scene if shear, reflection, a singular transform, a cycle, or a physics constraint makes that pose unrepresentable. This is different from a group folder: `Parent3D` changes inherited transforms in the game.
 
-Native 3D component edits apply as soon as you finish them: numbers on Enter or when you leave the box, choices and checkboxes on click. Each applied edit writes only the changed fields and is one Undo step. If the scene rejects a value, the component keeps it with a local error until you change it again or press **Discard edits** (which discards that rejected draft, not authored overrides); Save, Save All, Undo and launch never silently drop such a draft.
+Native 3D component edits apply as soon as you finish them: numbers on Enter or when you leave the box, choices and checkboxes on click. Each applied edit writes only the changed fields and is one Undo step. An edit to an unfinished component, or to a scene that already fails to prepare, is kept so that it can be repaired. If a working scene rejects a value, the component keeps it with a local error until you change it again or press **Discard edits** (which discards that rejected draft, not authored overrides); Save, Save All, Undo and launch never silently drop such a draft.
 
 Reflected numeric and text fields outside native 3D drafts are edited directly and commit once on Enter or when focus leaves the box. Named choices, booleans, asset pickers and entity pickers are immediate transactions. Values show **Local**, **Prefab: key**, or **Component default**; unknown defaults say so. The **↺** reset icon (tooltip: **Remove this local override. Destination: …**, followed by the value the field returns to) removes only that field's local override. Editing an inherited value creates a local override only when its value changes. An explicit empty string is different from removing an override.
 

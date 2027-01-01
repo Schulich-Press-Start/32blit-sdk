@@ -149,6 +149,12 @@ namespace editor {
     /// @return True after Reveal viewport or Frame in viewport.
     bool take_reveal_request() {return std::exchange(reveal_requested_,false);}
 #ifndef __EMSCRIPTEN__
+    /// @brief Takes, once, a request from Scene tools to bake the scene's light.
+    /// @return True after Bake light.
+    bool take_bake_request() { return std::exchange(bake_requested_, false); }
+    /// @brief The scene as edited, including unsaved changes.
+    /// @return The document; valid until the next edit.
+    const sdk::SceneDocument &document() const { return scene_; }
     /// @brief Counts inspector fields with typed but unapplied values.
     /// @return Number of pending drafts.
     size_t pending_drafts() const;
@@ -287,6 +293,9 @@ namespace editor {
     bool draw_add_component(const std::filesystem::path &root, Documents &documents, uint32_t index,
                             const sdk::ComponentInfo *chosen);
     void draw_object(const std::filesystem::path &root, Documents &documents, uint32_t index);
+    bool draw_component_need(uint32_t index, const char *component);
+    using ObjectComponents = std::array<const sdk::SceneComponent *, sdk::max_components>;
+    const sdk::ComponentInfo *pick_new_component(const ObjectComponents &inherited, const ObjectComponents &authored);
 #ifndef __EMSCRIPTEN__
     void draw_rename(uint32_t index);
 #endif
@@ -300,8 +309,12 @@ namespace editor {
     bool write_three_d_fields(uint32_t object,std::string_view component,
                               const std::vector<std::pair<std::string,std::string>> &values,sdk::SceneError &error);
     bool reset_three_d(uint32_t object,uint16_t component,uint8_t field);
-    bool validate_three_d_edit(uint32_t object,std::string_view component,sdk::SceneError &error,bool prepare_scene);
+    bool validate_three_d_edit(uint32_t object,std::string_view component,sdk::SceneError &error);
 #ifndef __EMSCRIPTEN__
+    bool refresh_three_d();
+    bool accept_three_d_edit(uint32_t object,std::string_view component,bool was_ready,bool &prepared,sdk::SceneError &error);
+    void adopt_prepared_three_d();
+    std::vector<std::string> animation_clips(std::string_view path) const;
     bool prepared_world_transform(uint32_t object,sdk::Affine3D &output);
     bool reparent_entity(uint32_t object,uint32_t parent,bool reset_parent=false);
 #endif
@@ -390,6 +403,7 @@ namespace editor {
     };
     std::array<InitialField, sdk::max_component_fields> initial_fields_;
     uint16_t add_component_type_ = UINT16_MAX;
+    std::string component_filter_;
     bool writable_ = false;
     bool loaded_ = false;
     SDL_Renderer *renderer_;
@@ -523,6 +537,9 @@ namespace editor {
     EntityHierarchy entity_hierarchy_;
     uint32_t expand_parent_once_=sdk::scene_end;
     bool reveal_requested_=false;
+#ifndef __EMSCRIPTEN__
+    bool bake_requested_=false;
+#endif
     bool frame_requested_=false;
     int component_disclosure_=0;
     std::string inspector_scroll_key_;

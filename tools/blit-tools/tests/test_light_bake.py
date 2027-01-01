@@ -204,6 +204,20 @@ class LightBakeTest(unittest.TestCase):
             self.assertEqual(blit_tools.main(arguments + suggestion), 0)
         self.assertIn('texture memory: 32 KiB of 40 KiB', output.getvalue())
 
+    def test_dry_run_reports_the_memory_of_the_bake_and_writes_nothing(self):
+        self.texture()
+        self.floor()
+        self.scene('entity floor\n  Transform3D\n  MeshRenderer3D mesh=assets/floor.mesh.json\n' + LAMP)
+        arguments = ['bake-lights', 'scenes/level.scene', 'floor', '--project-dir', str(self.project)]
+        memory = []
+        for extra in (['--dry-run'], []):
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(blit_tools.main(arguments + extra), 0)
+            memory.append(output.getvalue().splitlines()[-1])
+            self.assertEqual((self.project / 'assets/baked').exists(), not extra)
+            self.assertEqual((self.project / 'scenes/level_baked.scene').exists(), not extra)
+        self.assertEqual(memory[0], memory[1])
+
     def test_shadows_darken_only_what_the_wall_hides(self):
         self.texture(plain=True)
         self.floor(repeats=8)

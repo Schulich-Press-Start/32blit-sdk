@@ -102,12 +102,16 @@ namespace editor {
       needs_parse_ = false;
       reload_font_ = true;
       drag_ = Drag::None;
+      // Undo and text edits replace the layout; keep the same widget selected when it is still there.
+      const auto kept = selected_ < layout_.widgets.size() ? layout_.widgets[selected_].id : std::string();
       select(std::string::npos);
       const auto json = nlohmann::json::parse(source, nullptr, false);
       error_ = json.is_discarded() ? "Invalid JSON." : ui::read_layout(json, layout_);
       if(error_) paint_order_.clear();
       else paint_order_ = ui::paint_order(layout_);
       wrapped_.clear();
+      if(!error_ && !kept.empty())
+        for(std::size_t i = 0; i < layout_.widgets.size(); ++i) if(layout_.widgets[i].id == kept) { select(i); break; }
     }
     if(error_) {
       ImGui::TextWrapped("Cannot preview this UI layout: %s", error_);
@@ -157,7 +161,7 @@ namespace editor {
 
   bool UiPreview::draw_canvas() {
     if(ImGui::Button("Fit View")) view_.reset();
-    ImGui::SetItemTooltip("Reset pan and fit the layout to this pane. Wheel: zoom at the cursor. Middle drag: pan. Left click: select. Left drag: move widget.");
+    item_tooltip("Reset pan and fit the layout to this pane. Wheel: zoom at the cursor. Middle drag: pan. Left click: select. Left drag: move widget.");
     ImGui::SameLine();
     ImGui::TextDisabled("%d x %d px", layout_.width, layout_.height);
     const auto area = ImGui::GetContentRegionAvail();
@@ -384,7 +388,7 @@ namespace editor {
           changed = true;
         }
         ImGui::EndDisabled();
-        ImGui::SetItemTooltip("If unset or unavailable, the first enabled Button on the canvas receives focus.");
+        item_tooltip("If unset or unavailable, the first enabled Button on the canvas receives focus.");
       }
       ImGui::SeparatorText("Style");
       changed |= edit_style(widget);

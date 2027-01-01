@@ -433,7 +433,7 @@ namespace editor {
     if(has_terrain) {
       toolbar_next("Tag terrain");
       ImGui::Checkbox("Tag terrain", &tab.tag_terrain);
-      ImGui::SetItemTooltip("Click or drag over a tile's corners/edges to paint the Tag color; right click clears.");
+      item_tooltip("Click or drag over a tile's corners/edges to paint the Tag color; right click clears.");
     }
     const bool tagging = has_terrain && tab.tag_terrain;
     if(tagging) {
@@ -629,7 +629,7 @@ namespace editor {
         tab.dirty = true;
         tab.error.clear();
       }
-      ImGui::SetItemTooltip("Square cell edge length. The atlas and associated maps update after saving.");
+      item_tooltip("Square cell edge length. The atlas and associated maps update after saving.");
       ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
       if(ImGui::InputText("Transparent RGB (optional)", tab.transparent.data(), tab.transparent.size(), ImGuiInputTextFlags_CharsHexadecimal)) {
         tab.dirty = true;
@@ -770,7 +770,7 @@ namespace editor {
           if(!sdk::terrain_slot_active(set.kind, slot)) tile.colors[slot] = 0;
       changed();
     }
-    ImGui::SetItemTooltip("Corner: shared vertices. Edge: shared edges (roads). Mixed: both. Changing kind clears inactive tags.");
+    item_tooltip("Corner: shared vertices. Edge: shared edges (roads). Mixed: both. Changing kind clears inactive tags.");
     tab.terrain_color = std::clamp(tab.terrain_color, 0, int(set.colors.size()));
     const auto color_name = [&](int id) { return id ? set.colors[id - 1].name.c_str() : "0: No terrain"; };
     ImGui::TextUnformatted("Tag color");
@@ -784,7 +784,7 @@ namespace editor {
       }
       ImGui::EndCombo();
     }
-    ImGui::SetItemTooltip("Selects the tag ID used by atlas clicks; it changes the active brush immediately. ID 0 means no terrain. Save the tileset to persist painted tags.");
+    item_tooltip("Selects the tag ID used by atlas clicks; it changes the active brush immediately. ID 0 means no terrain. Save the tileset to persist painted tags.");
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##terrain color name", "New terrain name (Dirt, Grass, Road...)",
       tab.terrain_color_name.data(), tab.terrain_color_name.size());
@@ -842,7 +842,7 @@ namespace editor {
         color.cell = static_cast<blit::TileRef>(representative);
         changed();
       }
-      ImGui::SetItemTooltip("One-based atlas tile ID; 0 means no representative image. This does not assign transition tags.");
+      item_tooltip("One-based atlas tile ID; 0 means no representative image. This does not assign transition tags.");
       if(ImGui::Button("Use Selected Tile")) { edit(); color.cell = static_cast<blit::TileRef>(tab.selected_tile); changed(); }
       ImGui::SetItemTooltip("Make tile %d this terrain's representative image.", tab.selected_tile);
       toolbar_next("Remove Color");
@@ -859,7 +859,7 @@ namespace editor {
     }
     if(matches_map && map.select_terrain) {
       if(ImGui::Button("Paint Map With This Terrain")) map.select_terrain(set, static_cast<uint8_t>(tab.terrain_color));
-      ImGui::SetItemTooltip("Use this set and Tag color as the map brush. Tag edits apply to the brush immediately; save the tileset to keep them.");
+      item_tooltip("Use this set and Tag color as the map brush. Tag edits apply to the brush immediately; save the tileset to keep them.");
     }
 
     ImGui::SeparatorText("Coverage");
@@ -875,7 +875,7 @@ namespace editor {
       ImGui::BeginDisabled(single);
       if(ImGui::Checkbox("Count edges against unpainted cells", &include_empty)) tab.coverage_empty = include_empty;
       ImGui::EndDisabled();
-      ImGui::SetItemTooltip("Also require transitions to empty cells, e.g. water painted onto a blank map.");
+      item_tooltip("Also require transitions to empty cells, e.g. water painted onto a blank map.");
       const auto coverage = terrain_coverage(set, include_empty, 48);
       if(!coverage.counted)
         ImGui::TextWrapped("Too many combinations to list (more than %u); %zu tiles tagged.", terrain_coverage_limit, set.tiles.size());
@@ -917,7 +917,7 @@ namespace editor {
                        "With Tag terrain off, drag across the atlas to select a block. Selected: %d tile%s.",
                        selected_tiles, selected_tiles == 1 ? "" : "s");
     if(ImGui::Button("Detect Tags From Art") && detect_terrain(tab)) edited = true;
-    ImGui::SetItemTooltip("Replaces the selected tiles' tags in this set. Check the result on the atlas.");
+    item_tooltip("Replaces the selected tiles' tags in this set. Check the result on the atlas.");
     toolbar_next("Undo Detection");
     ImGui::BeginDisabled(!tab.detect_undo || tab.detect_undo_set != tab.terrain_set);
     if(ImGui::Button("Undo Detection")) {
@@ -928,7 +928,7 @@ namespace editor {
       changed();
     }
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Restore this set's tags as they were before the last detection, discarding later tag edits.");
+    item_tooltip("Restore this set's tags as they were before the last detection, discarding later tag edits.");
     if(!tab.detect_status.empty()) ImGui::TextWrapped("%s", tab.detect_status.c_str());
 
     ImGui::SeparatorText("Selected tile");

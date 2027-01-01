@@ -1,4 +1,5 @@
 #pragma once
+#include "toolbar.hpp"
 
 #include "asset_folders.hpp"
 #include "project_file_publication.hpp"
@@ -67,7 +68,7 @@ inline bool input_asset_path(const char *label, std::string &value, bool focus_n
   ImGui::SetNextItemWidth(width);
   if(focus_name) ImGui::SetKeyboardFocusHere();
   const bool submitted = ImGui::InputText("Name", &name, flags | ImGuiInputTextFlags_AutoSelectAll);
-  ImGui::SetItemTooltip("The file type adds its extension automatically. Enter a full relative path here to override Path.");
+  item_tooltip("The file type adds its extension automatically. Enter a full relative path here to override Path.");
   ImGui::SetNextItemWidth(width);
   ImGui::InputText("Path", &folder);
 

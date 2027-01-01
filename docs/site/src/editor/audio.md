@@ -21,10 +21,10 @@ Put WAV files anywhere in the project; `assets/audio/` is the usual place.
 | **Cue ID** | The name game code uses. It must be unique in the file. |
 | **WAV** | Choose a project WAV. **Refresh WAV Files** rescans the project. |
 | **Play Preview**, **Stop** | Listen to the chosen WAV (desktop editor only). |
-| **Add Cue** / **Apply Changes** | Add the new cue, or store the changes to the chosen one. |
+| **Add Cue** | Add the new cue. |
 | **Remove Cue** | Delete the chosen cue. |
 
-Changes are not part of the file until you click **Add Cue** or **Apply Changes**. Then choose **File > Save Audio Cues** (or **Save** at the top of the tab). **Show Text** shows the file as JSON; **Show Cues** returns.
+A change to an existing cue applies when you choose a WAV, or when you press <kbd>Enter</kbd> or leave **Cue ID**. Each change, including **Remove Cue**, is one undo step. Choose **File > Save Audio Cues** (or **Save** at the top of the tab) to write the file. **Show Text** shows the file as JSON; **Show Cues** returns.
 
 ## Use cues in a game
 

@@ -15,8 +15,8 @@ These commands use the saved files. Save everything with **File > Save All** (<k
 **A launch command is missing from the menu bar.**
 The commands depend on `blit-project.json`. **Build & Run** and **Dev** need `target` and the platform's `preset`, `build_dir` and `exe`. **Preview saved scene** needs `preview_exe` (or `render3d` with `preview_profiles`). **Play** needs `play_exe`. Edit the manifest and reopen the project. See [Projects](projects.md#blit-projectjson).
 
-**The status says "Process exited (1); see build / game log."**
-A step failed. Open **Tools > Build / Game Log** and read the first error. CMake errors appear during **Configuring...**, compiler errors during **Building...**, and anything else came from the game itself.
+**The status says "CMake setup failed", "Build failed" or "The game stopped with an error".**
+The log opens at the first error; click the status, or **Show first error** in **Tools > Build / Game Log**, to return to it. Fix the first error first: later ones are often caused by it.
 
 **CMake cannot find the 32blit SDK.**
 A copied project cannot find the SDK by its relative path. Set the environment variable `32BLIT_DIR` to the SDK folder before starting the editor, then use **File > Reconfigure**.
@@ -48,7 +48,7 @@ A running game keeps the settings it started with. **Stop** it and launch again.
 Make sure the game was launched by the editor (not attached). Desktop games print as they run; if an old game executable only prints when it exits, rebuild it with the current SDK.
 
 **Warnings are not coloured.**
-Only lines that start with exactly `WARNING: ` or `ERROR: ` are coloured. Use `blit::log(blit::LogLevel::Warning, ...)` to get the prefix. See [Logs and console](logs-and-console.md#log-levels-and-colours).
+From your game, only lines that start with exactly `WARNING: ` or `ERROR: ` are coloured. Use `blit::log(blit::LogLevel::Warning, ...)` to get the prefix. See [Logs and console](logs-and-console.md#log-levels-and-colours).
 
 **Live and the console are unavailable.**
 They need a connection to a game with a `World`. **Play** does not connect. The status shows **(no World)** when the game has no `World`. For a game you started yourself, use **File > Attach to Running Game...** and start the game with `--bridge 127.0.0.1:<port>`.
@@ -90,7 +90,10 @@ The panel reads them from `registry.json`. Build the game (or its registry targe
 ## 3D views and models
 
 **The 3D view shows an error in its corner.**
-The scene could not be prepared, for example because a mesh, material or texture is missing or invalid. Fix the file, then click **View options... > Reload 3D assets**.
+The scene could not be prepared, for example because a mesh, material or texture is missing or invalid. Fix the file, then click **View options... > Reload 3D assets**. **Unfinished:** lists components that still need a value; select the entity to see which.
+
+**Bake Light says the SDK's Python tools are needed.**
+Install them once with `python -m pip install -e tools/blit-tools` in the SDK folder. If you use another Python, enter it under **Python tools** in the window.
 
 **Files changed outside the editor do not appear in the 3D view.**
 Click **Reload 3D assets** in the 3D view's **View options...**, or **Reload 3D Assets** in **Meshes**.
