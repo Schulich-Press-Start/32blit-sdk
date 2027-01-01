@@ -13,7 +13,9 @@ if(NOT blit3d_billboard_hash STREQUAL "acd8c46eee32496cc2d0e3a5dc42434e19764d105
 endif()
 configure_file("${CMAKE_CURRENT_LIST_DIR}/pixel_art_sampling.hpp"
     "${blit3d_patched_include}/BlitPixelArtSampling.hpp" COPYONLY)
-string(REPLACE "#include <cstdint>" "#include <cstdint>\n#include \"BlitPixelArtSampling.hpp\""
+configure_file("${CMAKE_CURRENT_LIST_DIR}/detail/billboard_span.hpp"
+    "${blit3d_patched_include}/BlitBillboardSpan.hpp" COPYONLY)
+string(REPLACE "#include <cstdint>" "#include <cstdint>\n#include \"BlitBillboardSpan.hpp\""
     blit3d_billboard "${blit3d_billboard}")
 string(REPLACE "            const DisplayConfig &cfg)" [=[            const DisplayConfig &cfg,
             const uint8_t *alphaPlane = nullptr,
@@ -26,14 +28,57 @@ string(REPLACE "            const DisplayConfig &cfg)" [=[            const Disp
 # clipped triangle. Calculate bounded depth at each covered pixel instead.
 string(REPLACE "            const int32_t z_step = static_cast<int32_t>(dz_dx_scaled * 16384.0f);" "" blit3d_billboard "${blit3d_billboard}")
 string(REPLACE "                int32_t z_val = static_cast<int32_t>(z_scaled_start * 16384.0f);" "" blit3d_billboard "${blit3d_billboard}")
+# The span helper draws every triangle the SDK submits in practice. The loop below handles the rest:
+# fog, light that varies over the triangle, blending that writes depth, and perspective outside the
+# helper's limits. Both give the same pixels.
+set(blit3d_span_setup [=[            namespace spans = ::sdk::billboard_span_detail;
+            const bool blends = blendMode == BB_BLEND_ALPHA;
+            spans::Surface surface{};
+            spans::Draw drawPlainSpan = nullptr;
+            if (flatLight && !fogEnabled && (blends ? !writeZ : blendMode == BB_BLEND_CUTOUT))
+            {
+                surface.q_dx = dq_dx, surface.u_dx = duoz_dx, surface.v_dx = dvoz_dx;
+                surface.q_dy = dq_dy, surface.u_dy = duoz_dy, surface.v_dy = dvoz_dy;
+                surface.depth_dx = dz_dx_scaled, surface.x_origin = x2;
+                surface.pixels = texData, surface.alpha = alphaPlane, surface.shift = texShiftU;
+                surface.min_u = sourceX, surface.min_v = sourceY;
+                surface.max_u = sourceWidth ? sourceX + sourceWidth - 1 : int(texMaskU);
+                surface.max_v = sourceHeight ? sourceY + sourceHeight - 1 : int(texMaskV);
+                surface.red = uint8_t(flatR5), surface.green = uint8_t(flatG6), surface.blue = uint8_t(flatB5);
+                surface.opacity = alphaByte, surface.cutoff = alphaCutoff;
+                const float left = std::max(std::min({x0, x1, x2}), 0.0f), right = std::min(std::max({x0, x1, x2}), float(width));
+                const float top = std::max(y0, 0.0f), bottom = std::min(y2, float(height));
+                const float px = (left + right) * 0.5f - x2, py = (top + bottom) * 0.5f - y2;
+                if (spans::prepare(surface, blends, q2 + py * dq_dy + px * dq_dx, uoz2 + py * duoz_dy + px * duoz_dx,
+                                   voz2 + py * dvoz_dy + px * dvoz_dx, (right - left) * 0.5f, (bottom - top) * 0.5f))
+                {
+                    if (surface.lowest_alpha > 255)
+                        return true;
+                    drawPlainSpan = spans::select(blends, pixelArtSampling);
+                }
+            }
+
+]=])
+string(REPLACE "            auto drawSpan = [&]" "${blit3d_span_setup}            auto drawSpan = [&]"
+    blit3d_billboard "${blit3d_billboard}")
 string(FIND "${blit3d_billboard}" "                for (int16_t x = x_start; x <= x_end; ++x)" blit3d_pixel_start)
 string(FIND "${blit3d_billboard}" "            };" blit3d_pixel_end)
-if(blit3d_pixel_start LESS 0 OR blit3d_pixel_end LESS blit3d_pixel_start)
+if(blit3d_pixel_start LESS 0 OR blit3d_pixel_end LESS blit3d_pixel_start OR
+   NOT blit3d_billboard MATCHES "spans::prepare")
     message(FATAL_ERROR "Pinned billboard pixel-loop anchors missing")
 endif()
 string(SUBSTRING "${blit3d_billboard}" 0 ${blit3d_pixel_start} blit3d_billboard_prefix)
 string(SUBSTRING "${blit3d_billboard}" ${blit3d_pixel_end} -1 blit3d_billboard_suffix)
-set(blit3d_pixel_loop [=[                const int minU = sourceX, minV = sourceY;
+set(blit3d_pixel_loop [=[                if (drawPlainSpan)
+                {
+                    const spans::Span span{q, uoz, voz, z_dy_term, x_start, x_end - x_start + 1, zb, fb, width - x_start};
+                    if (surface.regular || spans::regular_span(surface, span))
+                    {
+                        drawPlainSpan(surface, span);
+                        return;
+                    }
+                }
+                const int minU = sourceX, minV = sourceY;
                 const int maxU = sourceWidth ? sourceX + sourceWidth - 1 : int(texMaskU);
                 const int maxV = sourceHeight ? sourceY + sourceHeight - 1 : int(texMaskV);
                 for (int16_t x = x_start; x <= x_end; ++x)

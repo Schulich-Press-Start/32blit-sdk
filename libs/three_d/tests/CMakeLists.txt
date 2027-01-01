@@ -164,6 +164,26 @@ endforeach()
 add_test(NAME Blit3D.TextureMapping COMMAND blit_texture_mapping_tests)
 set_tests_properties(Blit3D.TextureMapping PROPERTIES TIMEOUT 30)
 
+# Real private billboard rasterizer against a plain per-pixel loop, and the cost of both.
+add_executable(blit_billboard_span_tests billboard_span_test.cpp)
+add_executable(blit_billboard_bench EXCLUDE_FROM_ALL billboard_bench.cpp)
+foreach(target IN ITEMS blit_billboard_span_tests blit_billboard_bench)
+    set_target_properties(${target} PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+    foreach(property IN ITEMS INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS)
+        get_target_property(value Blit3DPip3D ${property})
+        if(value)
+            if(property STREQUAL "COMPILE_OPTIONS" AND
+               (MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"))
+                list(REMOVE_ITEM value /O2)
+            endif()
+            set_property(TARGET ${target} PROPERTY ${property} "${value}")
+        endif()
+    endforeach()
+endforeach()
+add_test(NAME Blit3D.BillboardSpans COMMAND blit_billboard_span_tests)
+set_tests_properties(Blit3D.BillboardSpans PROPERTIES TIMEOUT 60)
+
 add_executable(blit_smooth_raster_tests smooth_raster_test.cpp)
 set_target_properties(blit_smooth_raster_tests PROPERTIES
     CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
