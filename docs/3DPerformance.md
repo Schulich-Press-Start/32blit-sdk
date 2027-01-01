@@ -2309,6 +2309,11 @@ A 384-frame procedural set (flat, smooth and unlit light, both mappings, both fi
 | Ground beyond 10 m | 28.3 to 7.0 | 34.5 to 6.4 |
 | Walls | 18.7 to 12.3 | 18.9 to 11.2 |
 
+Modelled cost in six generated scenes, which are mostly minified and so a harsh case. These are counts, not times:
+
+- **Off:** the whole frame executes 0.2% to 0.7% more ARM instructions than before the overlay, and every pixel is the same.
+- **On:** the textured rasterizer executes 5% to 15% more instructions. With twelve 256x256 textures in view, misses of a 128 KB second-level cache fall by about 70%; in the other scenes they change by 6% or less.
+
 Known flaw: thin lines of strong contrast, such as mortar, fade where the level changes, and the place shows on a long wall.
 
 Rejected:
