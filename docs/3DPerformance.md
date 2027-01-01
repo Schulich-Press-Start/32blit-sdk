@@ -2279,7 +2279,12 @@ Images were compared with the previous path on ARM: 120 frames of the scenes abo
 
 `detail/round_shadow.hpp` draws soft discs for `set_round_shadows()`. A position on the disc divided by view depth is linear on the screen, and so is stored depth, so the three planes come from one 3x3 inverse per shadow and frame. A row solves one quadratic for the columns inside the disc, and each pixel there needs one reciprocal, the receiver test of the mask above and one blend. NEON handles eight pixels at a time. Part of a disc behind the camera skips the quadratic and relies on the pixel test.
 
-Not measured on a device yet. To measure, compare the same command with and without `--round-shadows`:
+Cost of 16 shadows on a Miyoo Mini Plus at 1 GHz with two render lanes, as the difference between each pair of commands below:
+
+| Scene | Wall time | CPU time |
+| --- | ---: | ---: |
+| Radius 1, `--cubes 64` | +0.40 ms | +0.68 ms |
+| Radius 10 over a close wall, `--occluder 6` | +2.02 ms | +3.69 ms |
 
 ```sh
 blit_renderer_bench --cubes 64 --frames 60
@@ -2289,11 +2294,20 @@ blit_renderer_bench --cubes 64 --frames 60 --occluder 6
 blit_renderer_bench --cubes 64 --frames 60 --occluder 6 --round-shadows 16 --round-shadow-radius 10
 ```
 
-In a scene each visible `RoundShadow3D` adds one ray per drawn frame.
+These times are for drawing only. They do not include the scene's ground search: one ray per visible `RoundShadow3D` in each drawn frame.
 
 ### Fades and the upper-body layer
 
-`SkeletonPlayer3D` blends bones, never vertices, so the cost per skinned vertex does not change. A fade samples two clips and blends each bone once more; the upper body does the same for its own bones. Not measured on a device yet. `blit_skin_bench --player 8 --player-mode plain|fade|upper|both` times only this work for eight characters of 24 bones.
+`SkeletonPlayer3D` blends bones, never vertices, so the cost per skinned vertex does not change. A fade samples two clips and blends each bone once more; the upper body does the same for its own bones. `blit_skin_bench --player 8 --player-mode plain|fade|upper|both` times only this work for eight characters of 24 bones. Medians on a Miyoo Mini Plus at 1 GHz:
+
+| Mode | Eight characters |
+| --- | ---: |
+| `plain` | 0.60 ms |
+| `fade` | 0.90 ms |
+| `upper` | 0.72 ms |
+| `both` | 1.06 ms |
+
+So a fade adds about 0.04 ms per character, and an upper body about 0.015 ms.
 
 ### Small-triangle setup
 
