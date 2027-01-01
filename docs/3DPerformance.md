@@ -11,6 +11,7 @@ This reference covers the public SDK software renderer, scene update path and th
 | Vertex colours | `VertexColor498ceee4.cmake` reads an optional renderer-owned RGB8 array per face corner (source face order) once per face; uncoloured instances select the original face body once per chunk. See [Vertex colours](#vertex-colours). | Meshes without colours add no storage and no per-face or per-pixel work, and render byte-identically. White corners multiply by exactly 1.0. Smooth (Gouraud) feeds per-corner colours into the existing per-corner lighting; Flat/Unlit/Phong/lightmap use the rounded corner average once per face. No per-frame allocation. |
 | Ground shadows | `detail/ground_shadow.hpp` projects each caster once per pose and light, picks the faces to draw once per view, and marks covered pixels in a one-bit mask per band. The mask is shaded after all casters. See [Ground shadows: fewer faces, one mask](#ground-shadows-fewer-faces-one-mask). | Horizontal ground receivers only, explicit directional light and independent instance caches. Do not reject a visible projected shadow merely because its caster is outside the source frustum. A ground pixel darkens at most once per frame. Respect opaque/cutout foreground depth; no new point-light or arbitrary-receiver semantics. |
 | Textured spans | `TexturedSpan498ceee4.cmake` specializes the simple base-texture path; `RasterSpans498ceee4.cmake` connects its real inner loop to the scalar/NEON helper. Triangles with no covered rows skip reciprocal/UV setup after the original degeneracy check. Perspective texture coordinates are corrected separately from same-image optimizations below. | Preserve coverage, depth/light/mip subdivision boundaries (at most 16 pixels), RGB565 channel rounding, wrapping, depth comparisons and return semantics. Varying perspective UV must follow the pixel-centre projective planes, not a linear chord between chunk endpoints. Preserve affine and PixelArt behavior and the general mip/fog path. |
+| Billboard spans | `detail/billboard_span.hpp` draws sprites and decals eight pixels at a time; `Billboard498ceee4.cmake` chooses it once per triangle and keeps the per-pixel loop for fog, light that varies over the triangle and perspective outside the helper's limits. See [Billboard spans](#billboard-spans-eight-pixels-at-a-time). | Pixels and depth equal the per-pixel loop's, including the rounding of its running sums and divisions. Alpha billboards read depth and never write it. |
 | Shadow shading | `detail/shadow_mask.hpp` tests and blends the covered pixels of a band in groups of eight, scalar or NEON. | Receiver depth must match the ground within `ground / 256 + 4` in both directions, and cleared pixels never match. Keep the packed-channel blend rounding. Depth is read, never written. Each lane owns its mask, reserved with the renderer and empty between bands. |
 | Raster bounds | `RasterSafety498ceee4.cmake` uses floating edge accumulation and clips before narrowing. A shallow screen-bounded edge can overflow the upstream signed 16.16 slope. | This is correctness, not a removable safety tax. Exercise shallow/near-horizontal edges and all supported profiles; leave shading and depth semantics intact. |
 | Two rendering lanes | The existing persistent worker and owner claim remaining disjoint bands from a bounded atomic counter. Band zero stays with the owner to preserve frame-epoch setup; immutable geometry/textures are shared and mutable renderer/instance scratch remains private. | `render()` completes all writes before return. Worker stop drains work before join. Public API/session ownership remains one calling thread. Single-lane production builds do not gain a renderer thread dependency. No new threads, per-frame allocations or per-band barriers. |
@@ -1604,6 +1605,8 @@ comparison this ladder does not pay. Not displayed FPS, not a game frame time, n
 
 ### What billboards cost at one gigahertz
 
+These records predate [the eight-pixel spans](#billboard-spans-eight-pixels-at-a-time), which make visible `Nearest` billboards about 2.7 to 6.6 times cheaper to fill and hidden ones about 20 times. The comparisons between settings still show what the cost depends on; the absolute times are too high.
+
 Three guide pages describe sprites and world UI and none of them had a number. `--billboards N`
 adds N textured quads to the disciplined NDS-budget fixture (125 cubes split into 125 meshes,
 1,500 triangles), one per cube cell in cube order, each 2x2 world units standing on its cell
@@ -2287,6 +2290,37 @@ Program-counter samples from two private games put about 10% and 25% of all samp
 - **Rejected: a table of shared corners.** Keeping each chunk's prepared corners (light, texture coordinates, eye distance) cut mesh instructions by a third in one generated scene. On the device at 1 GHz it changed three private games by -1.4%, -0.6% and +0.3%, so it was removed.
 
 A 384-frame procedural set (flat, smooth and unlit light, both mappings, both filters, cutouts, vertex colours, a point light, near clipping and triangles from subpixel to full screen) and the renderer benchmark scenes were byte-identical on ARM, with one and two lanes.
+
+### Billboard spans: eight pixels at a time
+
+A private first-person level whose scorch decals overlap and fill the screen dropped from 59.7 to about 30 frames per second at worst. Every pixel of every decal layer paid for a division, two `floor` calls, several range checks and its depth, even when it was hidden or its texel was clear, and a visible one for six more integer divisions. `detail/billboard_span.hpp` now draws these spans, with identical pixels and depth:
+
+- **Early exits.** A group of eight is tested for depth first, then for alpha. Hidden and clear groups stop there. After a hidden group, the next ones are first compared with the span's nearest depth, which needs no arithmetic. Hidden groups also skip their perspective steps until a visible one needs them.
+- **Checks at the ends.** A span adds its steps one pixel at a time, so its values move one way only, and the two ends bound everything between them. One test for the whole triangle usually covers all of its spans.
+- **Exact running sums.** Those repeated additions round each time, and the texel depends on the result. While a sum keeps its sign and exponent, every addition rounds to the same multiple of the float spacing, so the bits of the sums are evenly spaced integers and eight come from one integer addition. Groups that cross an exponent add one pixel at a time.
+- **Exact division.** Two fused multiply-add steps after the NEON estimate give the same 1/q as a division for every mantissa except one with all bits set, which takes the one-at-a-time path. The estimate the mesh spans use is not exact and would change texels. A span that sees one distance divides once.
+- **Integer division.** Dividing by 31, 63 and 255 uses shifts that are exact over the whole range of products.
+
+Microseconds per 320x240 frame on a Miyoo Mini Plus at 1 GHz, one core, medians of 60 frames from `blit_billboard_bench`, and instructions per frame counted in qemu. Checksums match in every pair:
+
+| Case | Before | After | Instructions before | After |
+|---|---:|---:|---:|---:|
+| Six overlapping full-screen decals at an angle | 111,011 | 30,994 | 83.7 M | 16.8 M |
+| One full-screen sprite facing the camera | 17,949 | 2,716 | 13.7 M | 1.83 M |
+| 40 small cutout sprites | 6,844 | 2,567 | 5.03 M | 1.75 M |
+| Six decals hidden behind a wall | 94,544 | 4,810 | 68.5 M | 3.25 M |
+| Six angled decals, `PixelArt` | 165,231 | 146,719 | | |
+| One facing sprite, `PixelArt` | 27,280 | 22,552 | | |
+| 40 small cutouts, `PixelArt` | 14,332 | 13,405 | | |
+| Six hidden decals, `PixelArt` | 149,656 | 5,316 | | |
+
+`PixelArt` gains from the early exits, but visible pixels still go through the scalar sampler.
+
+In the level itself, walking and shooting with a cap of 60, three runs each: 51.0 to 58.8 frames per second with reprojection off and 51.1 to 59.4 with `Overlap`. Billboard CPU time fell from 9.41 to 3.22 ms a frame, without audio underruns.
+
+**Rejected:** four versions with cheaper divisions that fall back to exact ones near texel edges, one in the same loop and three as short loops over strips of 64 or 128 pixels. Angled decals took 31.0-31.4 ms before and 31.4-32.5 ms with them. Small cutouts became 5-13% slower. Hidden decals gained up to 14% in the strip versions, which did not justify the extra code.
+
+`Blit3D.BillboardSpans` compares random spans and triangles with a plain loop. To repeat the table, configure `tools/three-d-checks` with `-DBLIT3D_WIDTH=320 -DBLIT3D_HEIGHT=240 -DBLIT3D_BANDS=4`, build `blit_billboard_bench` and run it on the device.
 
 ### Sharing bands between two cores
 
