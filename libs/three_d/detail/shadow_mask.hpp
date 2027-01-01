@@ -187,7 +187,7 @@ private:
   }
 
   static bool on_ground(uint16_t stored, uint32_t fixed) noexcept {
-    const int ground = std::max(int32_t(fixed) >> 15, 0), tolerance = (ground >> 8) + 4;
+    const int ground = std::max(int(int32_t(fixed) >> 15), 0), tolerance = (ground >> 8) + 4;
     // Zero is a cleared pixel. Each subtraction wraps to a large number below the range it tests.
     return uint32_t(stored) - 1u < 0x7fffu && uint32_t(int(stored) - ground + tolerance) <= uint32_t(2 * tolerance);
   }
