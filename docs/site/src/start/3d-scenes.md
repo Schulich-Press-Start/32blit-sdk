@@ -514,6 +514,7 @@ Game code can write 3D components in `game.world` at any time. The scene reads t
 | `Zone3D` half-extents and `always_visible`, `Portal3D` `zone_a`/`zone_b`/`width`/`height`/`open`, `ZoneMember3D` `zone`, `Lod3D` `dist_1`/`dist_2`, and the `Transform3D` of any of them | `Lod3D` `mesh_1`/`mesh_2`; adding `Zone3D` to a scene that had none, or giving a scene more than 64 of them |
 | `Animator3D` `clip` (a name in the named `.anim3d.json`), `speed`, `loop` and `enabled` | `Animator3D` `skeleton` and `animations` paths |
 | `Ragdoll3D` `limp`; its other fields at the next fall | Adding or removing `Ragdoll3D` |
+| `LightBeam3D` and `Water3D` every field ([light beams](../editor/three-d.md#light-beams), [water](../editor/three-d.md#water)) | Adding or removing them |
 | `UvScroll3D` `scroll_u` and `scroll_v` ([scrolling a mesh texture](3d-materials.md#scrolling-a-mesh-texture)) | Adding or removing `UvScroll3D` |
 | `CharacterController3D` every field, `Collider3D` `category` and `mask`, `TriggerVolume3D` every field (half extents, mask and `enabled`), `CameraRig3D` every field including its `target` | Adding or removing any of them (the general rule above), and a `Collider3D` shape or size, which the row above already covers |
 

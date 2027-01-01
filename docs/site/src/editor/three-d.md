@@ -110,6 +110,8 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Ragdoll3D` | **Drop** and **Stand up** buttons, and how the character falls. Needs an `Animator3D` on the same entity. See [Try a ragdoll](#try-a-ragdoll). |
 | `UvScroll3D` | `scroll_u` and `scroll_v` set the [texture scroll speeds](../start/3d-materials.md#scrolling-a-mesh-texture) of a `MeshRenderer3D` while the game runs. |
 | `PostFx3D` | Exposure, tint, vignette and bloom for the [final 3D image](../start/3d-scenes.md#post-processing-the-3d-image). Attach to a camera or a scene root. |
+| `LightBeam3D` | A shaft of light in the air. See [Light beams](#light-beams). |
+| `Water3D` | A level water surface that mirrors the sky. See [Water](#water). |
 | `AudioEmitter3D` | A project WAV, placed by `Transform3D`, with distance range, volume, loop, start and spatial options. See [Spatial sound](../start/3d-scenes.md#spatial-sound). |
 | `AudioZone3D` | `occlusion_damp` for voices in a hidden room. Attach to the same entity as `Zone3D`. |
 | `Sprite3D` | See [Billboards](#billboards-sprite3d-and-ui3d). |
@@ -129,6 +131,49 @@ The view does not run the simulation, so the fall is tried in the running game:
 3. Change a value and press **Drop** again. **Stand up** gives the character back to its clip.
 
 Both buttons change only the running game: the scene is not edited and nothing is saved. While they are greyed out, the line under them says what is missing. **Drop** only lets go of the character, so `impulse_radius`, which shapes a hit from code, shows no difference here.
+
+## Light beams
+
+`LightBeam3D` shows light in dusty air: under a ceiling lamp, through a hole in a roof or around something important.
+
+1. Choose **Entities > Add entity...**, enter a key such as `beam` and click **Create**.
+2. In the inspector, choose **Add Component > LightBeam3D**. If the section says that it needs a `Transform3D`, click **Add Transform3D**.
+3. Move the entity to the lamp. The beam starts there and shines down. Use the **Rotate** gizmo to aim it.
+4. Set `length` so that it ends at the floor, and `start_width` and `end_width` to the width at the lamp and at the far end. `r`, `g`, `b` and `strength` set its colour and brightness.
+
+**A beam does not light anything.** The floor under it stays as dark as before. To light the floor, add a point `Light3D` near the spot the beam falls on, in the same colour.
+
+- The beam always turns its broad side to the camera. It fades out when the camera comes close to it or looks along it, so a beam straight above the camera cannot be seen.
+- Walls and objects in front hide it. Where it passes through an object, you can see the edge, so let it end at the floor or just above it.
+- It gets weaker in `Fog3D`, and it disappears with its room when it is in a `Zone3D`.
+- It costs as much as an `Alpha` sprite of the same size, so a beam that fills the screen is expensive. Each beam uses one of the scene's draws and one texture.
+
+Code can change every field while the game runs, for example `visible` when a lamp goes out.
+
+## Water
+
+`Water3D` is a flat, level surface for a pool, a fountain or a lake.
+
+1. Choose **Entities > Add entity...**, enter a key such as `pond` and click **Create**.
+2. In the inspector, choose **Add Component > Water3D**. If the section says that it needs a `Transform3D`, click **Add Transform3D**.
+3. Move the entity to the height of the water. Put it a little below the rim of a basin, and make the water slightly wider than the opening so that no gap shows.
+4. Set `size_x` and `size_z`. Turn on `round` for a round pool.
+
+| Field | What it does |
+| --- | --- |
+| `r`, `g`, `b` | The colour of the water. |
+| `clarity` | How much you see through it, from 0 to 1. |
+| `reflection` | How much it mirrors the sky, from 0 to 1. |
+| `ripples` | How rough it is, from 0 to 1. |
+| `speed` | How fast the ripples move. The editor view shows them still; choose **Run** or **Preview** to see them move. |
+
+**Water mirrors the sky and the sun, not objects.** A column or a character next to the pool does not appear in it. Add a `Sky3D` to give it something to mirror; without one, it mirrors the fog colour or the background colour.
+
+- A scene can have four `Water3D`. Water is always level. You can turn it about the Y axis, but tilting the entity does nothing.
+- It can only be seen from above. From below the surface it is invisible.
+- Water has no physics. Add a `BuoyancyZone3D` for things that float.
+
+To select a beam or water, click it in the view. **Frame Selection** moves the view to it.
 
 ## Lighting
 
