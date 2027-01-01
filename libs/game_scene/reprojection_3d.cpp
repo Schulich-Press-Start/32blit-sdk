@@ -261,6 +261,7 @@ struct Reprojection3D::Impl {
     to.shadows = from.shadows;
     to.ambient = from.ambient;
     std::copy(std::begin(from.points), std::end(from.points), std::begin(to.points));
+    std::copy(std::begin(from.spots), std::end(from.spots), std::begin(to.spots));
   }
 
   // The renderer copies depth only while the render thread or adaptive mode may use it.

@@ -257,6 +257,40 @@ namespace {
     }
   }
 
+  // A lamp over a dim scene, and a flashlight the camera carries.
+  const char *const lamp = "entity lamp\n Transform3D x=-1 y=1 z=3\n Light3D kind=2 angle=50 range=9 intensity=.8 r=200\n";
+  const char *const torch = "entity torch\n Transform3D x=.2\n Parent3D parent=@camera\n Light3D kind=2 softness=1 intensity=.5\n";
+  void spot_lights_are_the_same_in_every_mode(const Project &project) {
+    const auto draw = [](View &view) {
+      Image screen;
+      sdk::Error3D error;
+      const auto camera = camera_at(0);
+      if(!view.scene.render(screen.surface, error, &camera)) test_support::fail(__FILE__, __LINE__, sdk::error_text(error));
+      return screen.pixels;
+    };
+    View view(project, scene_text(true, false));
+    const auto bare = draw(view);
+    std::vector<uint16_t> previous = bare;
+    for(const auto &lights : {std::string(lamp), std::string(lamp) + torch}) {
+      view.load(scene_text(true, false) + lights);
+      const auto direct = draw(view);
+      CHECK(direct != previous);
+      previous = direct;
+      if(!sdk::Reprojection3D::available()) continue;
+      for(const auto mode : {Mode::Off, Mode::Overlap, Mode::Adaptive, Mode::Always}) {
+        sdk::Reprojection3D frames(view.scene, settings(mode));
+        Image screen;
+        for(int i = 0; i < 3; ++i) {
+          show(frames, screen, 0);
+          CHECK(screen.pixels == direct);
+        }
+      }
+    }
+    // The renderer outlives the scene, and its lights must not.
+    view.load(scene_text(true, false));
+    CHECK(draw(view) == bare);
+  }
+
   void the_filter_applies_to_every_path(const Project &project) {
     const Image smooth = expected(project, 0, true, sdk::UpscaleFilter3D::Edges);
     const Image plain = expected(project, 0);
@@ -336,7 +370,7 @@ namespace {
   }
 
   void frames_do_not_allocate(const Project &project) {
-    View view(project, scene_text(true, true));
+    View view(project, scene_text(true, true) + lamp + torch);
     Image screen;
     for(const auto filter : {sdk::UpscaleFilter3D::Nearest, sdk::UpscaleFilter3D::Edges}) {
       view.scene.set_upscale_filter(filter);
@@ -365,6 +399,7 @@ int main() {
   every_render_shows_the_picture_graded_and_enlarged_once(project);
   a_warped_picture_is_enlarged_whole(project);
   an_empty_scene_is_cleared_graded_and_enlarged(project);
+  spot_lights_are_the_same_in_every_mode(project);
   the_filter_applies_to_every_path(project);
   text_over_the_scene_has_the_screens_resolution(project);
   screen_coordinates_round_trip(project);

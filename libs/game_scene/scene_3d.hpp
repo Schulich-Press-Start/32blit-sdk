@@ -312,6 +312,8 @@ namespace sdk {
     PostFx3D post_fx{};
     /// @brief The four point light slots.
     Point points[4];
+    /// @brief The spot light slots; an unused one has an intensity of 0.
+    SpotLight3DValue spots[max_spot_lights3d];
     /// @brief Mesh instances to draw.
     std::vector<Instance> instances;
     /// @brief Billboards to draw.

@@ -11,8 +11,8 @@ namespace sdk::detail {
   // LightKind3D is declared by this header, so only Light3D can carry it and this is
   // the only translation unit that needs the labels.
   template<> struct field_choices_of<LightKind3D> {
-    static constexpr FieldChoice values[] = {{0, "Directional"}, {1, "Point"}};
-    static constexpr uint8_t count = 2;
+    static constexpr FieldChoice values[] = {{0, "Directional"}, {1, "Point"}, {2, "Spot"}};
+    static constexpr uint8_t count = 3;
   };
   // CameraRigMode3D is declared here too, so its labels sit beside the component's own.
   template<> struct field_choices_of<CameraRigMode3D> {
@@ -27,7 +27,8 @@ namespace sdk {
   SDK_COMPONENT(MeshRenderer3D, mesh, material, visible, cast_shadows, lighting, texture_mapping, double_sided, filter,
                 r, g, b, textured, texture, vertex_colors);
   SDK_COMPONENT(Camera3D, fov, near_plane, far_plane, active);
-  SDK_COMPONENT(Light3D, kind, r, g, b, intensity, range, enabled, cast_shadows, shadow_plane_y, shadow_opacity, ambient);
+  SDK_COMPONENT(Light3D, kind, r, g, b, intensity, range, enabled, cast_shadows, shadow_plane_y, shadow_opacity, ambient,
+                angle, softness);
   SDK_COMPONENT(Motion3D, velocity_x, velocity_y, velocity_z, angular_x, angular_y, angular_z, enabled);
   SDK_COMPONENT(Sprite3D, asset, clip, width, height, pivot_x, pivot_y, billboard, visible, flip_x, lit,
                 r, g, b, opacity, blend, alpha_cutoff, filter, clip_bottom);
@@ -126,7 +127,7 @@ namespace sdk {
   }
 
   const char *validate_light3d(const Light3D &value) noexcept {
-    if(value.kind > LightKind3D::Point) return "Light3D kind must be 0 (directional) or 1 (point).";
+    if(value.kind > LightKind3D::Spot) return "Light3D kind must be 0 (directional), 1 (point) or 2 (spot).";
     if(value.r > 255 || value.g > 255 || value.b > 255)
       return "Light3D RGB channels must be integers between 0 and 255.";
     if(!std::isfinite(value.intensity) || value.intensity < 0 || value.intensity > 1000)
@@ -134,13 +135,17 @@ namespace sdk {
     if(!std::isfinite(value.range) || value.range <= 0 || value.range > 1000000)
       return "Light3D range must be finite, positive and at most 1000000 metres.";
     if(value.cast_shadows && value.kind != LightKind3D::Directional)
-      return "Light3D point-light shadows are unsupported; only directional kind 0 can cast onto a ground plane.";
+      return "Light3D point-light shadows are unsupported, and spot-light shadows too; only directional kind 0 can cast onto a ground plane.";
     if(!bounded(value.shadow_plane_y))
       return "Light3D shadow_plane_y must be finite and within +/-1000000 metres.";
     if(!std::isfinite(value.shadow_opacity) || value.shadow_opacity < 0 || value.shadow_opacity > 1)
       return "Light3D shadow_opacity must be finite and within [0,1].";
     if(!std::isfinite(value.ambient) || value.ambient < 0 || value.ambient > 2)
       return "Light3D ambient must be finite and within [0,2].";
+    if(!(value.angle >= min_spot_angle3d && value.angle <= max_spot_angle3d))
+      return "Light3D angle must be between 1 and 160 degrees.";
+    if(!(value.softness >= 0 && value.softness <= 1))
+      return "Light3D softness must be between 0 and 1.";
     return nullptr;
   }
 
@@ -362,6 +367,8 @@ namespace sdk {
     converted.shadows.plane_y = source.shadow_plane_y;
     converted.shadows.opacity = source.shadow_opacity;
     converted.ambient = source.ambient;
+    converted.angle = source.angle;
+    converted.softness = source.softness;
     output = converted;
     return nullptr;
   }

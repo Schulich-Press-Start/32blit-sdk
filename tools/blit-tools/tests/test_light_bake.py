@@ -261,6 +261,16 @@ class LightBakeTest(unittest.TestCase):
         self.assertGreater(page[..., 0].max(), 100)
         self.assertEqual(page[..., 1:].max(), 0)
 
+    def test_spot_lights_stay_out_of_the_bake(self):
+        self.floor(material='')
+        floor = 'entity floor\n  Transform3D\n  MeshRenderer3D mesh=assets/floor.mesh.json\n'
+        self.scene(floor + LAMP)
+        _, (without,) = self.bake()
+        # Moving is fine too, because a spot light shines while the game runs.
+        self.scene(floor + LAMP + 'entity torch\n  Transform3D y=2\n  Light3D kind=2 intensity=5\n  Motion3D angular_y=9\n')
+        _, (page,) = self.bake()
+        np.testing.assert_array_equal(page, without)
+
     def test_moving_or_already_unlit_entities_are_refused(self):
         self.floor(material='')
         for extra, message in (('\n  Motion3D', 'Motion3D'), ('\n  RigidBody3D', 'RigidBody3D'), ('\n  UvScroll3D scroll_u=1', 'UvScroll3D'),
