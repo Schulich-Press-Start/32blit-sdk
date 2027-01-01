@@ -24,7 +24,7 @@ inline Fog make_fog(const Fog3DValue &value, float near_plane, RedBits red) noex
   fog.range = int16_t(range);
   while((range << fog.shift) < 16384) ++fog.shift;
   constexpr int32_t full = 16384 << 15;
-  fog.scale = int16_t(std::min((full + (range << fog.shift) - 1) / (range << fog.shift), 32767));
+  fog.scale = int16_t(std::min<int32_t>((full + (range << fog.shift) - 1) / (range << fog.shift), 32767));
   const uint16_t color = plain_color(channels(value.color, red));
   fog.high = color >> 11;
   fog.middle = color >> 5 & 63;
@@ -35,7 +35,7 @@ inline Fog make_fog(const Fog3DValue &value, float near_plane, RedBits red) noex
 // How much fog covers a stored depth, 0 to 256. Sprites drawn after the fog multiply their opacity
 // by (256 - amount) / 256.
 inline uint32_t fog_amount(const Fog &fog, uint16_t depth) noexcept {
-  const int32_t behind = std::clamp(int32_t(fog.start) - int32_t(depth), 0, int32_t(fog.range));
+  const int32_t behind = std::clamp<int32_t>(int32_t(fog.start) - int32_t(depth), 0, int32_t(fog.range));
   const int32_t t = high_product(behind << fog.shift, fog.scale);
   return uint32_t(high_product(t, t) + 16) >> 5;
 }

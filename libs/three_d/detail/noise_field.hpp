@@ -80,12 +80,12 @@ struct FieldSteps {
 
   // Values up to `first` are step 0 and values from `last` on are step 15.
   void set(int32_t first, int32_t last) noexcept {
-    offset = int16_t(std::clamp(first, 0, 32000));
-    range = int16_t(std::clamp(last - int32_t(offset), 256, 32640));
+    offset = int16_t(std::clamp<int32_t>(first, 0, 32000));
+    range = int16_t(std::clamp<int32_t>(last - int32_t(offset), 256, 32640));
     scale = int16_t(240 * 32768 / range);
   }
   // 0 to 240.
-  uint32_t level(int32_t value) const noexcept { return uint32_t(high_product(std::clamp(value - offset, 0, int32_t(range)), scale)); }
+  uint32_t level(int32_t value) const noexcept { return uint32_t(high_product(std::clamp<int32_t>(value - offset, 0, range), scale)); }
   static uint32_t step(uint32_t level, uint32_t dither) noexcept { return (level + (dither >> 2)) >> 4; }
 };
 

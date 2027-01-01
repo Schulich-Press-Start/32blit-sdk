@@ -75,13 +75,13 @@ inline RadialGlow make_glow(GlowShape shape, float x, float y, float radius_x, f
 inline int32_t glow_level(const RadialGlow &glow, int32_t inside) noexcept {
   const auto square = [](int32_t v) { return high_product(v * 2, v * 2); };
   switch(glow.shape) {
-  case GlowShape::Disc: return std::min(inside * glow.edge, 8192);
+  case GlowShape::Disc: return std::min<int32_t>(inside * glow.edge, 8192);
   case GlowShape::Halo: {
     const int32_t two = square(inside), four = square(two);
     return (two >> 2) + square(four) - (square(four) >> 2);
   }
   case GlowShape::Ghost: {
-    const int32_t body = std::min(inside * 4, 8192);
+    const int32_t body = std::min<int32_t>(inside * 4, 8192);
     return body - (high_product(body * 2, inside * 2) >> 1) - (body >> 2);
   }
   default: {
@@ -104,9 +104,9 @@ inline void glow_pixels(uint16_t *pixels, const uint16_t *depth, int begin, int 
     if(depth && depth[x]) continue;
     const int lane = (x - glow.left) & 7;
     const int32_t base = int32_t((glow.x + int64_t(x - glow.left - lane) * glow.step_x) >> 16);
-    const int32_t across = std::clamp(base + int32_t((int64_t(lane) * glow.step_x) >> 16), -32767, 32767);
-    const int32_t inside = std::max(8192 - std::min(high_product(across, across) + y_squared, 32767), 0);
-    const uint32_t share = std::min(uint32_t(high_product(glow_level(glow, inside), glow.strength)), 255u), round = dither[x & 7] * 4u;
+    const int32_t across = std::clamp<int32_t>(base + int32_t((int64_t(lane) * glow.step_x) >> 16), -32767, 32767);
+    const int32_t inside = std::max<int32_t>(8192 - std::min<int32_t>(high_product(across, across) + y_squared, 32767), 0);
+    const uint32_t share = std::min<uint32_t>(uint32_t(high_product(glow_level(glow, inside), glow.strength)), 255), round = dither[x & 7] * 4u;
     const uint32_t pixel = pixels[x];
     const auto lit = [&](uint32_t old, uint32_t light) { return light > old ? old + (((light - old) * share + round) >> 8) : old; };
     pixels[x] = uint16_t(lit(pixel >> 11, glow.high) << 11 | lit(pixel >> 5 & 63, glow.middle) << 5 | lit(pixel & 31, glow.low));

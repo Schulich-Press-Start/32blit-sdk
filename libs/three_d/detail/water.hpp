@@ -215,7 +215,7 @@ inline void water_pixels(uint16_t *pixels, uint16_t *depth, int begin, int end, 
       left = row.field.at(tile, x >> 3);
       right = row.field.at(tile, (x >> 3) + 1);
     }
-    const uint16_t surface = uint16_t(std::clamp(int32_t(row.depth + row.depth_x * uint32_t(x)) >> 15, 0, 32766));
+    const uint16_t surface = uint16_t(std::clamp<int32_t>(int32_t(row.depth + row.depth_x * uint32_t(x)) >> 15, 0, 32766));
     if(surface <= depth[x]) continue;
     depth[x] = surface;
     const int32_t value = between(left, right, x & 7);
@@ -225,10 +225,10 @@ inline void water_pixels(uint16_t *pixels, uint16_t *depth, int begin, int end, 
     uint32_t low = (pixel & 31) * keep + row.colors.low[step] * 16u + round;
     const int away = std::abs(x - row.sun_column);
     if(row.glitter && away < row.reach) {
-      const int32_t spark = std::clamp((value - row.sparkle - away * row.narrow) * 4, 0, 32767);
-      high = std::min(high + uint32_t(high_product(spark, row.sun_high) >> 2), 31u * 64 + 63);
-      middle = std::min(middle + uint32_t(high_product(spark, row.sun_middle) >> 2), 63u * 64 + 63);
-      low = std::min(low + uint32_t(high_product(spark, row.sun_low) >> 2), 31u * 64 + 63);
+      const int32_t spark = std::clamp<int32_t>((value - row.sparkle - away * row.narrow) * 4, 0, 32767);
+      high = std::min<uint32_t>(high + uint32_t(high_product(spark, row.sun_high) >> 2), 31u * 64 + 63);
+      middle = std::min<uint32_t>(middle + uint32_t(high_product(spark, row.sun_middle) >> 2), 63u * 64 + 63);
+      low = std::min<uint32_t>(low + uint32_t(high_product(spark, row.sun_low) >> 2), 31u * 64 + 63);
     }
     pixels[x] = pack64(high, middle, low);
   }
