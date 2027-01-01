@@ -33,7 +33,7 @@ This page is the reference for the renderer and physics. The **3D games** guides
 - A mesh or texture that an instance or billboard still uses cannot be destroyed (`ResourceInUse`). Destroy the users first.
 - [[sdk::Renderer3D::clear]] removes everything and keeps the session. Destroying the renderer ends the session, so another one can be created.
 
-Call [[sdk::set_screen_mode_3d]] in `init()` to switch the screen to RGB565 at the renderer's size. It returns `false` (and logs why) if the device cannot provide that screen.
+Call [[sdk::set_screen_mode_3d]] in `init()` to switch the screen to RGB565 at the compiled 3D screen size. It returns `false` (and logs why) if the device cannot provide that screen.
 
 ## A first scene
 
@@ -147,9 +147,9 @@ void render(uint32_t time) {
 
 ## Render size
 
-The render size is fixed when the game is compiled, and a running game cannot change it. The supported sizes are 160x120, 320x240, 480x272 and 640x480, chosen with the CMake variables `BLIT3D_WIDTH` and `BLIT3D_HEIGHT`. [[sdk::Renderer3D::render_width]] and [[sdk::Renderer3D::render_height]] return the compiled render size. In a build with a [guard band](../start/resolution.md#guard-band) for reprojection (`BLIT3D_GUARD_BAND`) that is larger than the screen, 352x264 for a 320x240 screen at 16 columns, and [[sdk::Renderer3D::screen_width]] and [[sdk::Renderer3D::screen_height]] give the screen size. [Resolution and scaling](../start/resolution.md) covers choosing a size and how each port fits it to the display.
+The render size is fixed when the game is compiled, and a running game cannot change it. The supported sizes are 160x120, 320x240, 480x272 and 640x480, chosen with the CMake variables `BLIT3D_WIDTH` and `BLIT3D_HEIGHT`. [[sdk::Renderer3D::render_width]] and [[sdk::Renderer3D::render_height]] return the compiled render size. In a build with a [guard band](../start/resolution.md#guard-band) for reprojection (`BLIT3D_GUARD_BAND`) that is larger than the screen, 352x264 for a 320x240 screen at 16 columns, and [[sdk::Renderer3D::screen_width]] and [[sdk::Renderer3D::screen_height]] give the screen size. With an [output scale](../start/resolution.md#output-scale) of 2 (`BLIT3D_OUTPUT_SCALE`) the screen is twice the 3D size in each direction; [[sdk::Renderer3D::output_scale]] returns the factor. [Resolution and scaling](../start/resolution.md) covers choosing a size and how each port fits it to the display.
 
-[[sdk::Renderer3D::render]] needs an RGB565 surface of exactly the render size. It clears the surface to `Config3D::clear_color`, draws, and ignores the surface's clip rectangle. Larger sizes cost more renderer memory outside the resource budget, and more time per frame. The 32blit handheld supports only 160x120 and 320x240.
+[[sdk::Renderer3D::render]] needs an RGB565 surface of exactly the render size. In a build with an output scale, render to a surface of your own and enlarge it to the screen with [[sdk::upscale3d]]; scenes do this for you. It clears the surface to `Config3D::clear_color`, draws, and ignores the surface's clip rectangle. Larger sizes cost more renderer memory outside the resource budget, and more time per frame. The 32blit handheld supports only 160x120 and 320x240.
 
 An editor project stores its size in `blit-project.json` as `"render3d": {"width": 480, "height": 272}`, set from **File > Project Rendering > 3D Resolution** ([Projects](../editor/projects.md#project-rendering)). The saved choice overrides the CMake values when the project is built. A game build larger than the desktop simulator's default 480x272 panel needs `--panel`, for example `game.exe --panel 640x480`.
 

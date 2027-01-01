@@ -61,7 +61,7 @@ The 3D renderer draws at one size, chosen when the game is built: 160x120, 320x2
 
 Only the editor contains the renderer at all four sizes, built with `BLIT3D_RENDER_VARIANTS`, so that **View > Viewport resolution** can switch its views; see [Viewport resolution](../editor/projects.md#viewport-resolution). Games never set that option.
 
-[[sdk::set_screen_mode_3d]] sets the screen to an RGB565 framebuffer of exactly the compiled screen size ([[sdk::Renderer3D::screen_width]] by [[sdk::Renderer3D::screen_height]]), which is the render size unless the build has a guard band. Call it in `init()`. It returns `false`, and logs the size it wanted, when the port cannot show that size, for example 480x272 on the 32blit handheld or on a desktop simulator started with a smaller `--panel`. Lay out a 3D game's HUD from the screen size, not the render size.
+[[sdk::set_screen_mode_3d]] sets the screen to an RGB565 framebuffer of exactly the compiled screen size ([[sdk::Renderer3D::screen_width]] by [[sdk::Renderer3D::screen_height]]), which is the render size unless the build has a [guard band](#guard-band) or an [output scale](#output-scale). Call it in `init()`. It returns `false`, and logs the size it wanted, when the port cannot show that size, for example 480x272 on the 32blit handheld or on a desktop simulator started with a smaller `--panel`. Lay out a 3D game's HUD from the screen size, not the render size.
 
 A 3D game can still switch to another 2D screen mode for a menu or a cutscene, and back with `set_screen_mode_3d()` before it renders 3D again.
 
@@ -94,6 +94,58 @@ A game that uses [3D reprojection](3d-reprojection.md) can render a frame slight
 Choose it in the editor with **File > Project Rendering > Guard band** (see [Project Rendering](../editor/projects.md#project-rendering)), which saves `"guard_band": 16` inside `render3d` in `blit-project.json`, next to `width` and `height`. A project without `render3d` can pass `-DBLIT3D_GUARD_BAND=16` to CMake instead. A guard band needs the reprojection render thread, which the 32blit handheld and web (Emscripten) builds do not have: their builds of the same project ignore `render3d.guard_band` with a CMake warning and render exactly the screen, and passing `-DBLIT3D_GUARD_BAND` to them is an error. The editor's own views never have one.
 
 With a guard band, [[sdk::Renderer3D::render_width]] and [[sdk::Renderer3D::render_height]] give the larger frame and the screen keeps the profile's size. [[sdk::Scene3D::render]] (and so `GameScene3D::render_or_report`) accepts a screen-sized surface: it renders the wider frame at the same pixels per world unit and copies its centre to the screen, so the screen shows the same view as a build without the band. The cost is the larger render, 21% more pixels at 16 columns for 320x240, plus one more render-sized frame of memory. Measured on a 1,480-triangle scene on a Miyoo Mini Plus at 1 GHz, that is **+11.3%** renderer process CPU at 16 columns and **+21.3%** at 32; it is charged on every rendered frame, even in `Off` mode, so a project that turns reprojection on later pays it whether or not a warp runs. The Miyoo measurements of reprojection's `Always` mode used 352x264 for a 320x240 screen.
+
+### Output scale
+
+A handheld with a 640x480 panel shows a 320x240 game doubled, text and HUD included. With an *output scale* of 2 the game's screen is 640x480 while the 3D picture is still rendered at 320x240: the SDK enlarges the finished picture into the screen once, and everything the game draws afterwards has the panel's full resolution.
+
+| `output_scale` | 160x120 3D | 320x240 3D | 480x272 or 640x480 3D |
+| --- | --- | --- | --- |
+| 1 (default) | 160x120 screen | 320x240 screen | the same size |
+| 2 | 320x240 screen | 640x480 screen | not available |
+
+Save it in `blit-project.json` next to the size, `"render3d": {"width": 320, "height": 240, "output_scale": 2}`, or pass `-DBLIT3D_OUTPUT_SCALE=2` to CMake in a project without `render3d`. The 32blit handheld and the web page have no 640x480 screen: their builds of a 320x240 project ignore the saved setting with a CMake warning. On the desktop, start a 640x480 screen with `--panel 640x480`.
+
+**Use it when** the game has text or a detailed HUD and the panel is at least twice the 3D size. Leave it at 1 when the HUD is pixel art at the 3D resolution, or when the frame time has no room: see the cost below.
+
+What changes in the game:
+
+- [[sdk::Renderer3D::screen_width]] and [[sdk::Renderer3D::screen_height]] give the screen, 640x480. [[sdk::Renderer3D::render_width]] and [[sdk::Renderer3D::render_height]] stay the 3D size. [[sdk::Renderer3D::output_scale]] is the factor between them.
+- Draw the scene first and the HUD after it. Fixed positions written for 320x240 end up in the top-left quarter; compute them from the screen size, or multiply them by `output_scale()`.
+- **HUD art and fonts need double-size versions to gain anything.** An 8-pixel font drawn as before is sharp but half as tall on the panel; an image drawn at twice its size looks the same as without the setting.
+- Screen coordinates are screen pixels everywhere: `blit::pointer`, [[sdk::Scene3D::world_to_screen]], [[sdk::Scene3D::pick]] and [[sdk::Scene3D::pointer]]. A speed in pixels, such as mouse look, needs dividing by the scale.
+- Post effects and the sprites [3D reprojection](3d-reprojection.md) draws over a warp belong to the 3D picture, so they are drawn at the 3D size and enlarged with it.
+- A game that calls [[sdk::Renderer3D::render]] itself, without a scene, renders to a surface of the render size and enlarges it with [[sdk::upscale3d]].
+
+#### Smoothing edges
+
+[[sdk::Scene3D::set_upscale_filter]] chooses how the picture is enlarged, at any time:
+
+| Filter | Result |
+| --- | --- |
+| `Nearest` (default) | Every 3D pixel becomes an exact 2x2 block, the same picture the panel's own doubling gives. |
+| `Edges` | The corners of stair steps along strong edges are blended. Flat areas, dithered gradients, single pixels and one-pixel lines stay exact. |
+
+`Edges` softens silhouettes; it adds no detail and is not a replacement for rendering at a higher size. Offer it as an option:
+
+```cpp
+#include "scene_3d_game.hpp"
+
+// Called from an options menu.
+void toggle_smooth_edges(sdk::GameScene3D &view) {
+  const bool smooth = view.scene().upscale_filter() == sdk::UpscaleFilter3D::Edges;
+  view.scene().set_upscale_filter(smooth ? sdk::UpscaleFilter3D::Nearest : sdk::UpscaleFilter3D::Edges);
+}
+```
+
+#### Memory and cost
+
+- **Memory** at 320x240: one more 150 KiB frame, and a second one when the game uses reprojection. A build with a guard band already has both and needs no more. The screen itself takes 600 KiB instead of 150 KiB; the desktop simulator and `32blit-linux` reserve it for their panel either way.
+- **Enlarging** happens once per presented frame, on the thread that draws. It replaces the copy that a guard band or `Overlap` makes anyway.
+- **The HUD** covers four times the pixels: filled boxes, images and text at double size cost about four times as much to draw.
+- **Presenting** can cost more as well. `32blit-linux` converts every screen pixel to the panel's format, and now has four times as many of them instead of repeating each one.
+
+Nothing is allocated per frame. Measure the enlargement alone on a device with `blit_upscale_3d_bench` (see `docs/3DPerformance.md`).
 
 ## Fitting the frame to the display
 
