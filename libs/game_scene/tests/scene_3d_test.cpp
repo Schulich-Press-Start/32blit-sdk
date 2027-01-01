@@ -2701,21 +2701,22 @@ namespace {
     runtime.step(120);
     const auto held = frame.capture(runtime.scene);
     CHECK(held == rest);
-    CHECK(runtime.scene.stats().skinned_vertices == 0);
     runtime.step(100);
     CHECK(frame.capture(runtime.scene) == held);
+    CHECK(runtime.scene.stats().skinned_vertices == 0);
     // Pause, live and free: speed 0 advances nothing, so a frozen character stops paying its
     // skinning bill rather than paying its full price to stand still, and it keeps drawing the
     // pose it was given. enabled=false stops the pass outright the same way.
     animator->loop = true;
     animator->speed = 0;
     runtime.step(30);
+    CHECK(frame.capture(runtime.scene) == rest);
     CHECK(runtime.scene.stats().skinned_vertices == 0);
     animator->speed = 1;
     animator->enabled = false;
     runtime.step(40);
-    CHECK(runtime.scene.stats().skinned_vertices == 0);
     CHECK(frame.capture(runtime.scene) == rest);
+    CHECK(runtime.scene.stats().skinned_vertices == 0);
     animator->enabled = true;
     runtime.step(2);
     // Several steps between two frames cost one skinning pass, paid by the frame that shows them.

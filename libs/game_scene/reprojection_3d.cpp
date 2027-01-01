@@ -142,7 +142,7 @@ struct Reprojection3D::Impl {
     std::unique_ptr<uint16_t[]> color, depth;
     Camera3DValue camera{};
     uint64_t epoch = 0, seq = 0, record_ns = 0, start_ns = 0, done_ns = 0;
-    bool valid = false;
+    bool valid = false, has_depth = false;
   };
 
   Impl(Scene3D &view, const ReprojectionSettings3D &values)
@@ -182,12 +182,15 @@ struct Reprojection3D::Impl {
   reproject_detail::SeamHold hold;
   Error3D reported_failure = Error3D::None;
   int shown_slot = 2;
+  // Overlap: the render the next frame shows, 0 for none, and the screen effects recorded with it.
+  uint64_t overlap_seq = 0;
+  PostFx3D overlap_fx{};
 #if BLIT_SCENE_HAS_THREADS
   std::thread thread;
   std::mutex mutex;
   std::condition_variable work_cv, done_cv;
   // Guarded by mutex.
-  bool stopping = false, completed_fresh = false, executing = false;
+  bool stopping = false, completed_fresh = false, executing = false, pending_depth = false;
   ScenePacket3D pending;
   uint64_t pending_seq = 0, pending_record_ns = 0, taken_seq = 0, completed_seq = 0, failed_seq = 0;
   int render_slot = 0, completed_slot = 1;
@@ -316,6 +319,8 @@ struct Reprojection3D::Impl {
 
   Camera3DValue render_camera(const Camera3DValue &screen_camera, bool lead) const {
     auto camera = guard_band_camera3d(screen_camera, screen_width, screen_height, render_width, render_height);
+    // An overlapped frame is shown as it is, so it must be drawn from the camera it was asked for.
+    lead = lead && settings.mode != ReprojectionMode3D::Overlap;
     const float lead_ms = settings.lead_ms + hold.lead_ms();
     if(lead && lead_ms > 0) {
       const float t = lead_ms * 0.001f;
@@ -423,14 +428,14 @@ struct Reprojection3D::Impl {
     slot.seq = 0;
     slot.record_ns = slot.start_ns = draw_ns;
     slot.done_ns = done_ns;
-    slot.valid = true;
+    slot.valid = slot.has_depth = true;
   }
 
 #if BLIT_SCENE_HAS_THREADS
   bool ensure_started(Error3D &error) {
     if(stopped) { error = Error3D::InvalidHandle; return false; }
     if(!ensure_buffers()) { error = Error3D::OutOfMemory; return false; }
-    if(!ensure_capture(error)) return false;
+    if(settings.mode != ReprojectionMode3D::Overlap && !ensure_capture(error)) return false;
     if(started) return true;
 #if defined(__linux__)
     pin_current_thread(settings.main_cpu);
@@ -462,9 +467,11 @@ struct Reprojection3D::Impl {
       pending.billboards.swap(working.billboards);
       copy_values(pending, working);
       const uint64_t seq = pending_seq, record_ns = pending_record_ns;
+      const bool with_depth = pending_depth;
       taken_seq = seq;
       executing = true;
       Slot &slot = slots[render_slot];
+      uint16_t *const depth = with_depth ? slot.depth.get() : nullptr;
       lock.unlock();
       const uint64_t start_ns = monotonic_ns();
       Error3D error = Error3D::None;
@@ -476,12 +483,12 @@ struct Reprojection3D::Impl {
       uint64_t lane_before[4] = {};
       for(size_t i = 0; i < lanes; ++i) lane_before[i] = task_cpu_ns(lane_tids[i]);
       const uint64_t owner_before = thread_cpu_ns();
-      const bool ok = scene.execute_frame(working, target, slot.depth.get(), error, true);
+      const bool ok = scene.execute_frame(working, target, depth, error, true);
       uint64_t native = thread_cpu_ns() - owner_before;
       for(size_t i = 0; i < lanes; ++i) native = std::max(native, task_cpu_ns(lane_tids[i]) - lane_before[i]);
 #else
       (void)lanes;
-      const bool ok = scene.execute_frame(working, target, slot.depth.get(), error, true);
+      const bool ok = scene.execute_frame(working, target, depth, error, true);
       const uint64_t native = monotonic_ns() - start_ns;
 #endif
       const uint64_t done_ns = monotonic_ns();
@@ -493,6 +500,7 @@ struct Reprojection3D::Impl {
         slot.start_ns = start_ns;
         slot.done_ns = done_ns;
         slot.valid = true;
+        slot.has_depth = with_depth;
       }
       lock.lock();
       executing = false;
@@ -517,6 +525,7 @@ struct Reprojection3D::Impl {
     pending.billboards.swap(packet.billboards);
     copy_values(packet, pending);
     pending_record_ns = record_ns;
+    pending_depth = capturing;
     ++pending_seq;
     work_cv.notify_all();
   }
@@ -524,7 +533,11 @@ struct Reprojection3D::Impl {
   // Packet storage swaps with pending; the caller records it once before submission.
   bool fresh_locked(std::unique_lock<std::mutex> &lock, uint64_t record_ns, Error3D &error) {
     submit_locked(record_ns);
-    const uint64_t wanted = pending_seq;
+    return show_locked(lock, pending_seq, error);
+  }
+
+  // Waits for a submitted render and makes it the shown one.
+  bool show_locked(std::unique_lock<std::mutex> &lock, uint64_t wanted, Error3D &error) {
     while(completed_seq < wanted && failed_seq < wanted) {
       if(!settings.wait_service.service) done_cv.wait(lock);
       else {
@@ -541,8 +554,62 @@ struct Reprojection3D::Impl {
       failure = Error3D::None;
       return false;
     }
-    std::swap(shown_slot, completed_slot);
+    if(completed_fresh) std::swap(shown_slot, completed_slot);
     completed_fresh = false;
+    return true;
+  }
+
+  // The last frame's render finishes first, so recording this frame finds the renderer idle. This
+  // frame then renders while the caller draws its HUD, presents, and updates the game.
+  bool overlap_frame(blit::Surface &screen, const Camera3DValue &screen_camera, Error3D &error) {
+    const uint64_t draw_ns = monotonic_ns();
+    bool ready = false;
+    if(overlap_seq) {
+      std::unique_lock<std::mutex> lock(mutex);
+      Error3D failed = Error3D::None;
+      // A render recorded before a load is stale; this frame's own render replaces it below.
+      ready = show_locked(lock, overlap_seq, failed) && slots[shown_slot].epoch == scene.epoch();
+      if(failed != Error3D::InvalidHandle) report_failure(failed);
+    }
+    overlap_seq = 0;
+    bridge_requested = bridging = false;
+    const uint64_t waited_ns = monotonic_ns();
+    release_capture();
+    const auto camera = render_camera(screen_camera, false);
+    if(!scene.record(packet, error, &camera, {})) return false;
+    const uint64_t recorded_ns = monotonic_ns();
+    const PostFx3D fx = ready ? overlap_fx : packet.post_fx;
+    overlap_fx = packet.post_fx;
+    {
+      std::unique_lock<std::mutex> lock(mutex);
+      submit_locked(draw_ns);
+      // Without an image to show, as on the first frame, this one waits. The next call shows it again.
+      if(!ready && !show_locked(lock, pending_seq, error)) return false;
+      overlap_seq = pending_seq;
+    }
+    const uint64_t shown_ns = monotonic_ns();
+    const Slot &shown = slots[shown_slot];
+    const size_t left = size_t(render_width - screen_width) / 2, top = size_t(render_height - screen_height) / 2;
+    for(size_t y = 0; y < size_t(screen_height); ++y)
+      std::memcpy(screen.data + y * screen.row_stride, shown.color.get() + (y + top) * size_t(render_width) + left,
+                  size_t(screen_width) * 2);
+    if(!scene.present_effects(screen, fx, error)) return false;
+    track_camera(screen_camera, draw_ns);
+    update_rate(draw_ns);
+    if(trace.size() < trace.capacity()) {
+      ReprojectionTraceRow3D row;
+      row.draw_ns = draw_ns;
+      row.source_record_ns = shown.record_ns;
+      row.source_done_ns = shown.done_ns;
+      row.record_us = elapsed_us(waited_ns, recorded_ns);
+      row.wait_us = elapsed_us(draw_ns, waited_ns) + elapsed_us(recorded_ns, shown_ns);
+      row.overlay_us = elapsed_us(shown_ns, monotonic_ns());
+      row.source_seq = uint32_t(shown.seq);
+      row.renders = uint32_t(completed_renders());
+      row.kind = ReprojectionFrameKind3D::Overlapped;
+      row.native_ms = times.p75();
+      add_trace(row);
+    }
     return true;
   }
 #endif
@@ -573,12 +640,13 @@ Camera3DValue Reprojection3D::render_camera(const Camera3DValue &screen_camera, 
 void Reprojection3D::set_mode(ReprojectionMode3D mode) {
   auto &self = *impl_;
   self.settings.mode = mode;
+  self.overlap_seq = 0;
   if(mode == ReprojectionMode3D::Always) {
     self.draining = false;
     if(self.started) self.set_main_fifo(true);
     return;
   }
-  if(mode == ReprojectionMode3D::Off) {
+  if(mode == ReprojectionMode3D::Off || mode == ReprojectionMode3D::Overlap) {
     self.warping = self.draining = false;
     self.set_main_fifo(false);
     // Scene3D serialises the one render still running, if any, with the next direct render.
@@ -594,6 +662,8 @@ void Reprojection3D::set_mode(ReprojectionMode3D mode) {
 
 void Reprojection3D::scene_change_in(uint32_t ms) noexcept {
   auto &self = *impl_;
+  // Overlap has at most one render under way, and the next frame shows it.
+  if(self.settings.mode == ReprojectionMode3D::Overlap) return;
   if(self.hold.request(ms, self.times.p75(), monotonic_ns(), self.packet.epoch)) self.drop_pending();
 }
 
@@ -619,6 +689,7 @@ bool Reprojection3D::begin_frame() {
     self.warping = true;
     return true;
   }
+  if(self.settings.mode == ReprojectionMode3D::Overlap) return true;
   const uint64_t now = monotonic_ns();
   if(self.draining) {
     // Back to native rendering only at a render boundary, so this thread never waits for the render thread.
@@ -666,6 +737,7 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   if(!self.screen_fits(screen)) { error = Error3D::InvalidSurface; return false; }
   if(self.stopped) return render_direct(screen, screen_camera, error);
   if(!self.ensure_started(error)) return false;
+  if(self.settings.mode == ReprojectionMode3D::Overlap) return self.overlap_frame(screen, screen_camera, error);
   const auto camera = self.render_camera(screen_camera, true);
   if(!self.scene.record(self.packet, error, &camera, self.settings.overlays ? dynamic : SceneDynamicFilter3D{}))
     return false;
@@ -709,7 +781,7 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
                 dz = source_camera.position.z - camera.position.z;
     const float jump = self.settings.jump_distance;
     // Field-of-view changes (zooms) need a fresh frame; 0.01 degrees ignores float noise.
-    const bool usable = shown.valid && (shown.epoch == self.packet.epoch || self.bridging) &&
+    const bool usable = shown.valid && shown.has_depth && (shown.epoch == self.packet.epoch || self.bridging) &&
                         std::fabs(source_camera.fov_degrees - camera.fov_degrees) < 0.01f &&
                         dx * dx + dy * dy + dz * dz < jump * jump;
     if(!usable) {

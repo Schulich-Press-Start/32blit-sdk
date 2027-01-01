@@ -7,7 +7,7 @@ namespace sdk {
   /// @brief Override fields of `settings` from the SPS_REPROJ* environment variables, for device
   /// ports tuned from launch scripts. Games normally set ReprojectionSettings3D in code instead.
   ///
-  /// SPS_REPROJ (off, adaptive, always; or 0, 1), SPS_REPROJ_ON_MS, SPS_REPROJ_OFF_MS,
+  /// SPS_REPROJ (off, adaptive, always, overlap; or 0, 1), SPS_REPROJ_ON_MS, SPS_REPROJ_OFF_MS,
   /// SPS_REPROJ_DWELL_MS, SPS_REPROJ_EST_SCALE, SPS_REPROJ_LEAD_MS, SPS_REPROJ_OVERLAY,
   /// SPS_REPROJ_FILL, SPS_REPROJ_BLOCK, SPS_REPROJ_VERBOSE (0 or 1), SPS_REPROJ_MAIN_CPU,
   /// SPS_REPROJ_RENDER_CPU, SPS_REPROJ_MAIN_FIFO, SPS_REPROJ_RENDER_NICE, and SPS_REPROJ_TRACE (a

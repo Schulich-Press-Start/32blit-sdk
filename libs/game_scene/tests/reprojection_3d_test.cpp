@@ -702,6 +702,71 @@ TEST(Reprojection3DScene, ASceneChangeRendersFreshUnlessBridgedAcrossASeam) {
   EXPECT_EQ(reprojection.trace()[3].kind, sdk::ReprojectionFrameKind3D::WarpAcrossSeam);
 }
 
+TEST(Reprojection3DScene, OverlapShowsEveryFrameUnchangedOneFrameLater) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  Runtime runtime;
+  std::string source = scene_text;
+  source.insert(source.find("entity sun"), " PostFx3D\n");
+  runtime.project.put("graded.scene", source);
+  ASSERT_TRUE(runtime.load("graded.scene"));
+  auto *fx = runtime.world.get<sdk::PostFx3D>(runtime.world.find("camera"));
+  ASSERT_NE(fx, nullptr);
+  // The camera jumps and the effects change with it: each image keeps its own of both.
+  const float places[] = {0, 1, 2, 30, 3};
+  const auto exposure = [](size_t i) { return i % 2 ? 0.5f : 1.0f; };
+  Screen truth[5], shown;
+  sdk::Error3D error = sdk::Error3D::None;
+  for(size_t i = 0; i < 5; ++i) {
+    fx->exposure = exposure(i);
+    const auto camera = camera_at(places[i]);
+    ASSERT_TRUE(runtime.scene.render(truth[i].surface, error, &camera)) << sdk::error_text(error);
+  }
+  ASSERT_GT(differing(truth[0], truth[1]), 0u);
+  sdk::Reprojection3D reprojection(runtime.scene, traced(sdk::ReprojectionMode3D::Overlap));
+  for(size_t i = 0; i < 5; ++i) {
+    fx->exposure = exposure(i);
+    ASSERT_TRUE(reprojection.render(shown.surface, camera_at(places[i]), {}, error)) << sdk::error_text(error);
+    EXPECT_EQ(differing(shown, truth[i ? i - 1 : 0]), 0u) << i;
+    EXPECT_FALSE(reprojection.warping());
+  }
+  reprojection.stop();
+  EXPECT_EQ(reprojection.trace()[4].kind, sdk::ReprojectionFrameKind3D::Overlapped);
+}
+
+TEST(Reprojection3DScene, OverlapNeverShowsTheOldSceneAndCanChangeMode) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load());
+  sdk::Reprojection3D reprojection(runtime.scene, traced(sdk::ReprojectionMode3D::Overlap));
+  Screen truth, shown;
+  sdk::Error3D error = sdk::Error3D::None;
+  const auto show = [&](float x) {
+    ASSERT_TRUE(reprojection.render(shown.surface, camera_at(x), {}, error)) << sdk::error_text(error);
+  };
+  const auto expect_current = [&](float x) {
+    show(x);
+    const auto camera = camera_at(x);
+    ASSERT_TRUE(runtime.scene.render(truth.surface, error, &camera));
+    EXPECT_EQ(differing(shown, truth), 0u) << x;
+  };
+  show(0);
+  show(0.5f);
+  // A seam announced in advance must not drop the render the next frame waits for.
+  reprojection.scene_change_in(1);
+  show(0.6f);
+  ASSERT_TRUE(runtime.load());
+  expect_current(1);
+  // Overlapped renders keep no depth, so warping starts from a fresh one, and back again.
+  show(1.1f);
+  reprojection.set_mode(sdk::ReprojectionMode3D::Always);
+  expect_current(1.2f);
+  reprojection.set_mode(sdk::ReprojectionMode3D::Overlap);
+  expect_current(2);
+  show(2.1f);
+  reprojection.set_mode(sdk::ReprojectionMode3D::Off);
+  expect_current(3);
+}
+
 TEST(Reprojection3DScene, ACameraJumpWaitsForAFreshRender) {
   if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
   Runtime runtime;

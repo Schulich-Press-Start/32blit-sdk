@@ -14,14 +14,21 @@ namespace sdk {
     /// Native rendering while it keeps up; warped frames while the native render time is too long.
     Adaptive,
     /// Warp whenever usable; refresh natively when the quality gate rejects a warped frame.
-    Always
+    Always,
+    /// Never warp: one frame is rendered while the game prepares the next, and shown one frame later.
+    Overlap
   };
 
   /// @brief The mode's lower-case name, for logs and HUDs.
   /// @param mode A mode.
-  /// @return "off", "adaptive" or "always".
+  /// @return "off", "adaptive", "always" or "overlap".
   inline const char *reprojection_mode_name(ReprojectionMode3D mode) noexcept {
-    return mode == ReprojectionMode3D::Always ? "always" : mode == ReprojectionMode3D::Adaptive ? "adaptive" : "off";
+    switch(mode) {
+      case ReprojectionMode3D::Adaptive: return "adaptive";
+      case ReprojectionMode3D::Always: return "always";
+      case ReprojectionMode3D::Overlap: return "overlap";
+      default: return "off";
+    }
   }
 
   /// @brief The flat ground of the current scene, in world units. Past it the renderer shows only
@@ -122,7 +129,9 @@ namespace sdk {
     /// Warped from the old scene's frame across a map seam, shifted by the seam.
     WarpAcrossSeam,
     /// A warped candidate exceeded the quality limits; replaced by a fresh current-camera render.
-    QualityRefresh
+    QualityRefresh,
+    /// Shown exactly as the render thread drew it (Overlap).
+    Overlapped
   };
 
   /// @brief One frame of the trace. Times are steady-clock nanoseconds or microsecond durations.

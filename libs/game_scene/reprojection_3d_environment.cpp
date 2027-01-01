@@ -65,7 +65,8 @@ namespace {
     if(!std::strcmp(text, "0") || !std::strcmp(text, "off")) mode = ReprojectionMode3D::Off;
     else if(!std::strcmp(text, "1") || !std::strcmp(text, "always")) mode = ReprojectionMode3D::Always;
     else if(!std::strcmp(text, "adaptive")) mode = ReprojectionMode3D::Adaptive;
-    else return invalid("SPS_REPROJ", "off, adaptive or always (0 or 1)");
+    else if(!std::strcmp(text, "overlap")) mode = ReprojectionMode3D::Overlap;
+    else return invalid("SPS_REPROJ", "off, adaptive, always or overlap (0 or 1)");
     return true;
   }
 }

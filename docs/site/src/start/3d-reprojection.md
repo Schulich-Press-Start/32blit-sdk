@@ -184,6 +184,17 @@ In a guard-band build [[sdk::set_screen_mode_3d]] selects the screen size, [[sdk
 
 The band is not free: it is extra pixels the renderer draws on every rendered frame, and it is charged whether or not a warp ever happens. At a 1,480-triangle scene on a Miyoo Mini Plus at 1 GHz, 16 columns (352x264 for a 320x240 screen, 21% more pixels) costs **+11.3%** renderer process CPU and 32 columns (384x288, 44% more pixels) costs **+21.3%**; the procedural fixture gives +13.2% and +27.8%. Widening a band you already have, 16 to 32, is a further **+9.0%**. So turning reprojection on for a project that was built without a band pays that much before the warp costs anything, and the warp itself costs about 5 to 6 ms of the main thread. Reprojection still won its measurements - about 28 to 47 frames per second native against 60 presented - which is why it shipped. `tools/three-d-checks/miyoo-guard-band.json` holds the numbers.
 
+## Overlapping frames instead
+
+`ReprojectionMode3D::Overlap` uses the render thread without warping anything. While the game draws its HUD, presents and updates, the render thread already draws the 3D image recorded for this frame; the next frame shows it. On a dual-core handheld that uses the core that otherwise idles during the game's own work.
+
+- **Every image is a real render**, pixel for pixel what `Off` would have drawn. Characters, moving meshes and alpha-blended sprites need no special handling, and the dynamic filter is ignored.
+- **It is shown one frame later**, so controls respond one frame later than with `Off`. Anything you draw over the scene with [[sdk::Scene3D::world_to_screen]], such as a marker on an enemy, is one frame ahead of the image.
+- **It helps when the game's own work takes long next to the render.** A game that already holds its frame rate gains only the delay.
+- The first frame, and the first after a load, wait for their own render. No depth is captured.
+
+Try it on the device with `SPS_REPROJ=overlap` before choosing it, and judge the controls by feel.
+
 ## Linux tuning
 
 On Linux the settings `main_cpu`, `render_cpu`, `main_fifo_priority` and `render_nice` pin the threads to cores and raise the main thread to `SCHED_FIFO` while it warps, so the warp keeps its cadence against the render lanes. `render_nice` applies only to the render thread and the renderer's worker lanes, never to the game's audio or input threads. All are best effort and off by default. A device port tuned from a launch script can read them, and every other setting, from `SPS_REPROJ*` environment variables with [[sdk::reprojection_settings_from_environment]] (`reprojection_3d_environment.hpp`).
@@ -192,7 +203,7 @@ On Linux the settings `main_cpu`, `render_cpu`, `main_fifo_priority` and `render
 
 Set [[sdk::ReprojectionSettings3D::trace_frames]] to keep a record of that many frames (reserved up front), and write it as CSV with [[sdk::Reprojection3D::write_trace]] when the game exits. Each [[sdk::ReprojectionTraceRow3D]] holds:
 
-- `kind`: `Direct` (0), `Warp` (1), `WarpAfterRender` (2), `WarpDraining` (3), `WarpAcrossSeam` (4) or `QualityRefresh` (5). Runs of 2 are loads, cuts or camera jumps; 5 means the warped candidate exceeded its quality limits.
+- `kind`: `Direct` (0), `Warp` (1), `WarpAfterRender` (2), `WarpDraining` (3), `WarpAcrossSeam` (4), `QualityRefresh` (5) or `Overlapped` (6). Runs of 2 are loads, cuts or camera jumps; 5 means the warped candidate exceeded its quality limits.
 - `record_us`, `wait_us`, `warp_us`, `fill_us`, `overlay_us`: where the main thread's time went.
 - `draw_ns - source_record_ns`: how old the warped image was. Old images show more fill.
 - `edge_px`: the widest gap at a screen edge before the fill. A large value means the camera outran the renders; a guard band or `lead_ms` helps.
