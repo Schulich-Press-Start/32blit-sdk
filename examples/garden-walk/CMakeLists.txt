@@ -6,7 +6,7 @@ find_package(32BLIT CONFIG REQUIRED COMPONENTS Scene
     PATHS "${CMAKE_CURRENT_SOURCE_DIR}/../32blit-sdk"
           "${CMAKE_CURRENT_SOURCE_DIR}/../.."
           "${CMAKE_CURRENT_SOURCE_DIR}/../../32blit-sdk")
-blit_scene_game(game SOURCES game.cpp)
+blit_scene_game(game PRECOMPILED_HEADERS SOURCES game.cpp)
 
 if(NOT CMAKE_CROSSCOMPILING)
     blit_component_metadata(garden_registry registry.json)

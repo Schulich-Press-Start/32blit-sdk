@@ -33,7 +33,11 @@ include([==[${CMAKE_CURRENT_FUNCTION_LIST_DIR}/StageScene.cmake]==])
     endif()
 endfunction()
 
-# blit_scene_game(game [THREE_D] SOURCES game.cpp [more.cpp ...])
+# blit_scene_game(game [THREE_D] [PRECOMPILED_HEADERS] SOURCES game.cpp [more.cpp ...])
+#
+# PRECOMPILED_HEADERS compiles the SDK's headers once per project, which halves the time to rebuild an edited source in
+# Visual Studio Debug builds. It includes game_scene.hpp (and scene_3d_game.hpp with THREE_D) before every C++ source,
+# so a project opts in: a source that defines a macro for a standard header must not depend on coming first.
 function(blit_scene_game target)
     if(CMAKE_MINIMUM_REQUIRED_VERSION VERSION_LESS 3.21)
         message(FATAL_ERROR "blit_scene_game requires cmake_minimum_required(VERSION 3.21) or later")
@@ -41,9 +45,9 @@ function(blit_scene_game target)
     if((NOT TARGET BlitHalSDL AND NOT TARGET BlitHalLinux) OR EMSCRIPTEN OR ANDROID)
         message(FATAL_ERROR "blit_scene_game requires a desktop SDL or native Linux filesystem build")
     endif()
-    cmake_parse_arguments(PARSE_ARGV 1 game "THREE_D" "" "SOURCES")
+    cmake_parse_arguments(PARSE_ARGV 1 game "THREE_D;PRECOMPILED_HEADERS" "" "SOURCES")
     if(NOT game_SOURCES OR game_UNPARSED_ARGUMENTS)
-        message(FATAL_ERROR "Usage: blit_scene_game(target [THREE_D] SOURCES game.cpp [more.cpp ...])")
+        message(FATAL_ERROR "Usage: blit_scene_game(target [THREE_D] [PRECOMPILED_HEADERS] SOURCES game.cpp [more.cpp ...])")
     endif()
 
     set(scene_sdk "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
@@ -64,6 +68,13 @@ function(blit_scene_game target)
     if(game_THREE_D)
         include("${scene_sdk}/Scene3D.cmake")
         blit_enable_scene_3d(${target})
+    endif()
+    # Only where students rebuild: release and cross builds keep their compiler command lines.
+    if(game_PRECOMPILED_HEADERS AND MSVC)
+        target_precompile_headers(${target} PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:<game_scene.hpp$<ANGLE-R>>")
+        if(game_THREE_D)
+            target_precompile_headers(${target} PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:<scene_3d_game.hpp$<ANGLE-R>>")
+        endif()
     endif()
     set_target_properties(${target} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${project_root}")
     if(WIN32)

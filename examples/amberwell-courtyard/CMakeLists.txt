@@ -13,7 +13,7 @@ find_package(32BLIT CONFIG REQUIRED COMPONENTS Scene
           "${CMAKE_CURRENT_SOURCE_DIR}/../.."
           "${CMAKE_CURRENT_SOURCE_DIR}/../../32blit-sdk")
 
-blit_scene_game(game THREE_D SOURCES game.cpp)
+blit_scene_game(game THREE_D PRECOMPILED_HEADERS SOURCES game.cpp)
 
 # Use the actual SDK registrars, not a second handwritten native registration.
 # The committed catalogue enables editor authoring before the first native build.

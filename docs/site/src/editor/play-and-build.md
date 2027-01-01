@@ -61,6 +61,8 @@ The first build compiles the SDK as well as your game and takes a minute or more
 
 With a preset that uses Ninja or Makefiles, and in projects that add their own custom targets with `add_custom_target`, step 2 always runs; only the configure step is left out.
 
+To make the third row faster in an older project, add `PRECOMPILED_HEADERS` to its `blit_scene_game` line; see [Building](../start/building.md).
+
 To configure anyway, choose **File > Reconfigure**. To build everything from scratch, stop the game and delete the build folder. To change how many files are compiled at once, set the `CMAKE_BUILD_PARALLEL_LEVEL` environment variable before you start the editor; the default is the number of processors.
 
 When `render3d` is set, the game window's emulated panel matches the 3D resolution.
