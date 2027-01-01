@@ -498,13 +498,13 @@ struct InstanceResource {
  sdk::Affine3D affine{};bool affine_set=false;
  // The defaults are what create_instance() applies to the native instances.
  sdk::MeshRenderOptions3D options{};
- // What both native instances read while they mirror something.
- pip3D::SurfaceReflection reflection;
  bool cast_shadows=false;
  uint64_t revision=0;
  ShadowCaster shadow;
  uint32_t shadow_pose_version=0;
  uint64_t shadow_light_version=0;
+ // What the native instance of each lane reads while it mirrors something.
+ pip3D::SurfaceReflection reflection[BLIT3D_RENDER_THREADS];
 };
 template<class T> void retire(Slot<T>& slot) {
  slot.object.reset();slot.references=0;slot.bytes=0;
@@ -558,6 +558,9 @@ struct Renderer3D::Impl {
  // Owners of the instances in `bands`, by the same index.
  std::unique_ptr<InstanceResource*[]> visible;
  std::unique_ptr<uint16_t[]> depth_capture;
+ // One reflection_detail::LayerPass per lane; only there once a reflection was created.
+ static constexpr size_t kept_depth_size=reflection_detail::LayerPass::kept_size(pip3D::SCREEN_WIDTH,pip3D::SCREEN_BAND_HEIGHT);
+ std::unique_ptr<uint16_t[]> kept_depth;
  // Null until prepare_environment(); `surrounded` is false while nothing in it is switched on.
  std::unique_ptr<Atmosphere> atmosphere;
  bool surrounded=false;
@@ -689,7 +692,8 @@ struct Renderer3D::Impl {
   const int index=empty(textures.get(),config.max_textures);if(index<0) {error=Error3D::CapacityExceeded;return {};}
   std::unique_ptr<TextureResource> texture(new(std::nothrow) TextureResource);
   if(texture) texture->pixels.reset(new(std::nothrow) uint16_t[pixels]);
-  if(!texture||!texture->pixels) {error=Error3D::OutOfMemory;return {};}
+  if(!kept_depth) kept_depth.reset(new(std::nothrow) uint16_t[kept_depth_size*BLIT3D_RENDER_THREADS]);
+  if(!texture||!texture->pixels||!kept_depth) {error=Error3D::OutOfMemory;return {};}
   texture->width=picture_width;texture->height=picture_height;texture->reflection=true;
   auto& native=texture->texture;
   native.explicitHeight=true;native.data=texture->pixels.get();native.shiftU=picture_shift;
@@ -1319,12 +1323,17 @@ bool Renderer3D::set_render_options(Instance3D handle,const MeshRenderOptions3D&
  if(!no_picture) ++impl_->textures[mirror.picture.value.slot].references;
  if(instance.options.reflection.picture) --impl_->textures[instance.options.reflection.picture.value.slot].references;
  instance.options=options;instance.revision=impl_->next_revision();
- const pip3D::SurfaceReflection* reflection=nullptr;
- if(!no_picture&&mirror.strength>0) {
+ const bool shiny=!no_picture&&mirror.strength>0;
+ if(shiny) {
   const float share=mirror.strength/255.0f;
-  instance.reflection={&impl_->textures[mirror.picture.value.slot].object->texture,1.0f-mirror.strength,mirror.tint.r*share,mirror.tint.g*share,mirror.tint.b*share};
-  reflection=&instance.reflection;
+  const auto* picture=&impl_->textures[mirror.picture.value.slot].object->texture;
+  uint16_t* kept=impl_->kept_depth.get();
+  for(auto& reflection:instance.reflection) {
+   reflection={picture,1.0f-mirror.strength,mirror.tint.r*share,mirror.tint.g*share,mirror.tint.b*share,kept};
+   kept+=Impl::kept_depth_size;
+  }
  }
+ const pip3D::SurfaceReflection* reflection=instance.reflection;
  // A null colour array selects Pip3D's uncoloured face path, which is exactly an all-white colour stream.
  const uint8_t* corners=options.vertex_colors?impl_->meshes[instance.mesh.value.slot].object->corner_colors.get():nullptr;
  const auto* material=impl_->material(instance.texture,options);
@@ -1334,7 +1343,7 @@ bool Renderer3D::set_render_options(Instance3D handle,const MeshRenderOptions3D&
   target.setTextureOverride(material);
   target.setPixelArtSampling(options.filter==TextureFilter3D::PixelArt);
   target.setCornerColors(corners);
-  target.setReflection(reflection);
+  target.setReflection(shiny?reflection++:nullptr);
  });
  return true;
 }

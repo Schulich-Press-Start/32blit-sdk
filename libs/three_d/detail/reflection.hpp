@@ -6,11 +6,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 // Shiny metal. Each corner of a triangle finds the place in a small picture of the surroundings that
-// it mirrors, and the textured rasterizer draws that picture. A `Layer` adds a second part to the same
-// pixels when a surface also shows its own colour or texture.
+// it mirrors, and the textured rasterizer draws that picture. When a surface also shows its own colour
+// or texture, a `LayerPass` adds the second part to the pixels that the rasterizer drew, so the
+// rasterizer itself knows nothing of reflections.
 namespace sdk::reflection_detail {
 
 // The picture unrolls the directions around an object: columns go once around the horizon and rows go
@@ -88,8 +91,6 @@ struct Layer {
   const uint16_t *picture = nullptr;
   // Follow `to` along each row instead of stepping straight between the corners' places.
   bool follow = false;
-  // The corners of the first part, in the same order, before the rasterizer sorts them.
-  const ::sdk::triangle_setup_detail::Corner *first = nullptr;
   Corner corner[3]{};
 };
 
@@ -104,7 +105,7 @@ inline uint16_t add_color(uint16_t a, uint16_t b) noexcept {
 // Adds lit texels, or plain light, where the first part changed the depth. Drawing always makes depth
 // larger, so this finds its pixels exactly, whatever filter or cutout it used.
 template<bool Textured>
-inline void add_span(const uint16_t *before, const uint16_t *after, uint16_t *frame, int count,
+BLIT3D_ALWAYS_INLINE void add_span(const uint16_t *before, const uint16_t *after, uint16_t *frame, int count,
                      textured_span_detail::State &state, const textured_span_detail::Steps &steps,
                      const textured_span_detail::Texture &texture) noexcept {
   using namespace textured_span_detail;
@@ -135,81 +136,45 @@ inline void add_span(const uint16_t *before, const uint16_t *after, uint16_t *fr
   }
 }
 
-// A layer's planes over one triangle, set up like the rasterizer's own.
-template<bool Affine>
-class LayerSpans {
+// Draws a second part over one triangle: keep the depth below it, draw the first part, then add.
+class LayerPass {
 public:
-  // Differences between the sorted corners and their third one, as the rasterizer has them.
-  struct Setup {
-    int order[3];
-    float x2, dx02, dy02, dx12, dy12, inverse, q0, q1, q2;
-  };
-  LayerSpans(const Layer &layer, const Setup &setup) noexcept : picture(layer.picture), follow(layer.follow), x2(setup.x2) {
-    const Layer::Corner &a = layer.corner[setup.order[0]], &b = layer.corner[setup.order[1]], &c = layer.corner[setup.order[2]];
-    const auto plane = [&setup](float p, float q, float r) {
-      const float pr = p - r, qr = q - r;
-      return Plane{r, (pr * setup.dy12 - setup.dy02 * qr) * setup.inverse, (setup.dx02 * qr - pr * setup.dx12) * setup.inverse};
-    };
-    red = plane(a.r, b.r, c.r);
-    green = plane(a.g, b.g, c.g);
-    blue = plane(a.b, b.b, c.b);
-    steps.r = static_cast<int32_t>(red.dx * (31.0f * 65536.0f));
-    steps.g = static_cast<int32_t>(green.dx * (63.0f * 65536.0f));
-    steps.b = static_cast<int32_t>(blue.dx * (31.0f * 65536.0f));
-    if (!picture) return;
-    if (follow) {
-      // Over the eye distance, directions are linear on the screen, and their length does not matter.
-      const float qa = 1.0f / layer.first[setup.order[0]].w, qb = 1.0f / layer.first[setup.order[1]].w, qc = 1.0f / layer.first[setup.order[2]].w;
-      u = plane(a.to.x * qa, b.to.x * qb, c.to.x * qc);
-      v = plane(a.to.y * qa, b.to.y * qb, c.to.y * qc);
-      q = plane(a.to.z * qa, b.to.z * qb, c.to.z * qc);
-      return;
-    }
-    constexpr float width = float(picture_width), height = float(picture_height);
-    u = plane(a.place.u * width * setup.q0, b.place.u * width * setup.q1, c.place.u * width * setup.q2);
-    v = plane(a.place.v * height * setup.q0, b.place.v * height * setup.q1, c.place.v * height * setup.q2);
-    q = plane(setup.q0, setup.q1, setup.q2);
-  }
+  using Corner = ::sdk::triangle_setup_detail::Corner;
+  // What `kept` must hold for a band: every pixel, and three numbers for each row.
+  static constexpr size_t kept_size(int width, int height) noexcept { return size_t(width + 3) * size_t(height); }
 
-  // One row that starts at pixel `x`; `down` is its centre below the third corner.
-  void row(const uint16_t *before, const uint16_t *after, uint16_t *frame, int x, float down, int count) const noexcept {
-    using namespace textured_span_detail;
-    const float across = static_cast<float>(x) + 0.5f - x2;
-    State state{};
-    Steps step = steps;
-    const Texture texture{picture, picture_shift, uint32_t(picture_width - 1), uint32_t(picture_height - 1)};
-    perspective_span_detail::gradient_origin(state.r, state.g, state.b, red.at, green.at, blue.at,
-        red.dx, green.dx, blue.dx, red.dy, green.dy, blue.dy, across, down);
-    if (!picture) return add_span<false>(before, after, frame, count, state, step, texture);
-    if (Affine && !follow) {
-      state.u = fixed(u.value(across, down));
-      state.v = fixed(v.value(across, down));
-      step.u = static_cast<int32_t>(u.dx * 65536.0f);
-      step.v = static_cast<int32_t>(v.dx * 65536.0f);
-      return add_span<true>(before, after, frame, count, state, step, texture);
-    }
-    // The picture is soft, so unlike a texture it can take straight steps between exact places. The last
-    // one ends on the row's last pixel: beyond a grazing edge the plane may already have left the eye.
-    const float last = across + static_cast<float>(count - 1);
-    float from = across;
-    Place place = at(from, down);
-    while (count > 0) {
-      const int run = std::min(count, 16);
-      const float span = count > 16 ? 16.0f : std::max(last - from, 1.0f);
-      from = count > 16 ? from + 16.0f : last;
-      Place next = at(from, down);
-      if (follow) approach(next, place, float(picture_width));
-      const float share = span == 16.0f ? 65536.0f / 16.0f : 65536.0f / span;
-      state.u = fixed(place.u);
-      state.v = fixed(place.v);
-      step.u = static_cast<int32_t>((next.u - place.u) * share);
-      step.v = static_cast<int32_t>((next.v - place.v) * share);
-      add_span<true>(before, after, frame, run, state, step, texture);
-      place = next;
-      before += run;
-      after += run;
-      frame += run;
-      count -= run;
+  // Copies the depth of the triangle's rows. `corners` are the first part's. False for a triangle too
+  // thin to draw, which the rasterizer rejects as well.
+  BLIT3D_ALWAYS_INLINE bool keep(const Corner (&corners)[3], const uint16_t *depth, int width, int height, uint16_t *kept) noexcept {
+    namespace setup = ::sdk::triangle_setup_detail;
+    first = corners;
+    c0 = &corners[0], c1 = &corners[1], c2 = &corners[2];
+    begin = end = kept;
+    stride = width;
+    setup::sort_by_y(c0, c1, c2);
+    const setup::Rows rows = setup::covered_rows(*c0, *c1, *c2, height);
+    if (rows.top == rows.bottom) return true;
+    determinant = (c0->x - c2->x) * (c1->y - c2->y) - (c0->y - c2->y) * (c1->x - c2->x);
+    if (std::fabs(determinant) < 1e-6f) return false;
+    ::sdk::raster_detail::rasterize_rows(rows.top < rows.middle, rows.top, rows.middle,
+        rows.middle < rows.bottom, rows.middle, rows.bottom, c0->x, c0->y, c1->x, c1->y, c2->x, c2->y, width,
+        [&](int y, int16_t left, int16_t right) {
+          const int count = right - left + 1;
+          end[0] = static_cast<uint16_t>(y);
+          end[1] = static_cast<uint16_t>(left);
+          end[2] = static_cast<uint16_t>(count);
+          std::memcpy(end + 3, depth + size_t(y) * size_t(width) + left, size_t(count) * sizeof(uint16_t));
+          end += 3 + count;
+        });
+    return true;
+  }
+  bool empty() const noexcept { return begin == end; }
+
+  BLIT3D_ALWAYS_INLINE void add(const Layer &layer, bool straight, const uint16_t *depth, uint16_t *frame) noexcept {
+    prepare(layer, straight);
+    for (const uint16_t *at = begin; at != end; at += 3 + at[2]) {
+      const size_t index = size_t(at[0]) * size_t(stride) + at[1];
+      row(at + 3, depth + index, frame + index, at[1], static_cast<float>(at[0]) + 0.5f - c2->y, at[2]);
     }
   }
 
@@ -218,6 +183,83 @@ private:
     float at = 0, dx = 0, dy = 0;
     float value(float across, float down) const noexcept { return at + across * dx + down * dy; }
   };
+
+  // Planes over the triangle, set up like the rasterizer's own.
+  BLIT3D_ALWAYS_INLINE void prepare(const Layer &layer, bool straight) noexcept {
+    picture = layer.picture;
+    follow = layer.follow;
+    affine = straight;
+    const Layer::Corner &a = layer.corner[c0 - first], &b = layer.corner[c1 - first], &c = layer.corner[c2 - first];
+    const float dx02 = c0->x - c2->x, dy02 = c0->y - c2->y, dx12 = c1->x - c2->x, dy12 = c1->y - c2->y;
+    const float inverse = 1.0f / determinant;
+    const auto plane = [&](float p, float q, float r) {
+      const float pr = p - r, qr = q - r;
+      return Plane{r, (pr * dy12 - dy02 * qr) * inverse, (dx02 * qr - pr * dx12) * inverse};
+    };
+    red = plane(a.r, b.r, c.r);
+    green = plane(a.g, b.g, c.g);
+    blue = plane(a.b, b.b, c.b);
+    steps.r = static_cast<int32_t>(red.dx * (31.0f * 65536.0f));
+    steps.g = static_cast<int32_t>(green.dx * (63.0f * 65536.0f));
+    steps.b = static_cast<int32_t>(blue.dx * (31.0f * 65536.0f));
+    if (!picture) return;
+    const bool flat = affine && !follow;
+    const float qa = flat ? 1.0f : 1.0f / c0->w, qb = flat ? 1.0f : 1.0f / c1->w, qc = flat ? 1.0f : 1.0f / c2->w;
+    if (follow) {
+      // Over the eye distance, directions are linear on the screen, and their length does not matter.
+      u = plane(a.to.x * qa, b.to.x * qb, c.to.x * qc);
+      v = plane(a.to.y * qa, b.to.y * qb, c.to.y * qc);
+      q = plane(a.to.z * qa, b.to.z * qb, c.to.z * qc);
+      return;
+    }
+    constexpr float width = float(picture_width), height = float(picture_height);
+    u = plane(a.place.u * width * qa, b.place.u * width * qb, c.place.u * width * qc);
+    v = plane(a.place.v * height * qa, b.place.v * height * qb, c.place.v * height * qc);
+    q = plane(qa, qb, qc);
+  }
+
+  // One row that starts at pixel `x`; `down` is its centre below the third corner.
+  BLIT3D_ALWAYS_INLINE void row(const uint16_t *before, const uint16_t *after, uint16_t *frame, int x, float down, int count) const noexcept {
+    using namespace textured_span_detail;
+    const float across = static_cast<float>(x) + 0.5f - c2->x;
+    State state{};
+    Steps step = steps;
+    const Texture texture{picture, picture_shift, uint32_t(picture_width - 1), uint32_t(picture_height - 1)};
+    perspective_span_detail::gradient_origin(state.r, state.g, state.b, red.at, green.at, blue.at,
+        red.dx, green.dx, blue.dx, red.dy, green.dy, blue.dy, across, down);
+    if (!picture) return add_span<false>(before, after, frame, count, state, step, texture);
+    const bool straight = affine && !follow;
+    // The picture is soft, so unlike a texture it can take straight steps between exact places. The last
+    // one ends on the row's last pixel: beyond a grazing edge the plane may already have left the eye.
+    const float last = across + static_cast<float>(count - 1);
+    float from = across;
+    Place place = at(from, down);
+    while (count > 0) {
+      int run = count;
+      state.u = fixed(place.u);
+      state.v = fixed(place.v);
+      if (straight) {
+        step.u = static_cast<int32_t>(u.dx * 65536.0f);
+        step.v = static_cast<int32_t>(v.dx * 65536.0f);
+      } else {
+        run = std::min(count, 16);
+        const float span = count > 16 ? 16.0f : std::max(last - from, 1.0f);
+        from = count > 16 ? from + 16.0f : last;
+        Place next = at(from, down);
+        if (follow) approach(next, place, float(picture_width));
+        const float share = span == 16.0f ? 65536.0f / 16.0f : 65536.0f / span;
+        step.u = static_cast<int32_t>((next.u - place.u) * share);
+        step.v = static_cast<int32_t>((next.v - place.v) * share);
+        place = next;
+      }
+      add_span<true>(before, after, frame, run, state, step, texture);
+      before += run;
+      after += run;
+      frame += run;
+      count -= run;
+    }
+  }
+
   // A place in texels.
   Place at(float across, float down) const noexcept {
     if (follow) {
@@ -229,9 +271,13 @@ private:
   }
   // Places stay within a few pictures, so they fit easily.
   static int32_t fixed(float texels) noexcept { return perspective_span_detail::fixed_coordinate(texels, float(picture_width)); }
-  const uint16_t *picture;
-  bool follow;
-  float x2;
+  const Corner *first = nullptr, *c0 = nullptr, *c1 = nullptr, *c2 = nullptr;
+  // Each row's number, first pixel and pixel count, then its depths.
+  uint16_t *begin = nullptr, *end = nullptr;
+  int stride = 0;
+  float determinant = 0;
+  const uint16_t *picture = nullptr;
+  bool follow = false, affine = false;
   // `u`, `v` and `q` hold the direction's x, y and z while following it.
   Plane red, green, blue, u, v, q;
   textured_span_detail::Steps steps{};

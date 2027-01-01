@@ -194,7 +194,7 @@ bool make_gold(sdk::Renderer3D &renderer, sdk::Instance3D coin, sdk::Error3D &er
 
 ### What it costs
 
-- **Memory:** 16 KiB and one texture for each look in use, however many meshes share it.
+- **Memory:** 16 KiB and one texture for each look in use, however many meshes share it. The first look also needs a little working memory outside the resource budget: about 80 KiB at 320x240 with four bands and two render threads, less on smaller screens.
 - **Time:** an untextured mesh at strength 1 is drawn like an ordinary textured mesh, plus a little work for each corner of each triangle. Below strength 1, and on large flat faces close to the camera, its pixels are visited twice. The cheapest shiny material is therefore untextured, at strength 1, with `double_sided` off. Meshes without a reflection cost the same as before.
 
 ## Scrolling a mesh texture
