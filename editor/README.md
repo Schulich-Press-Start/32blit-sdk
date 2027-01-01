@@ -150,7 +150,7 @@ Open a `.font` in **Project Files**, such as Garden Walk's `assets/font/garden.f
 
 ## Author audio cues
 
-Use **Audio → +** to create `assets/audio/cues.audio.json` (or choose another project-relative `.audio.json` path). Put WAV sources in `assets/audio/`; the editor stores their project-relative paths in the cue descriptor. Select a cue or choose **New Cue**, then pick a project WAV. **Play Preview** auditions the selection in the desktop editor before you commit it. Choose **Apply Changes** or **Add Cue**, save with **Ctrl+S**, and relaunch the game. The game plays cues by ID, so changing a cue's WAV needs no C++ changes. Existing cue files and WAV references remain valid where they are.
+Use **Audio → +** to create `assets/audio/cues.audio.json` (or choose another project-relative `.audio.json` path). Put WAV sources in `assets/audio/`; the editor stores their project-relative paths in the cue descriptor. Select a cue or choose **New Cue**, then pick a project WAV. **Play Preview** auditions the selection in the desktop editor before you commit it. A change to an existing cue applies at once; a new cue needs **Add Cue**. Save with **Ctrl+S**, and relaunch the game. The game plays cues by ID, so changing a cue's WAV needs no C++ changes. Existing cue files and WAV references remain valid where they are.
 
 Garden Walk plays sounds when pause-menu focus moves or an item is activated. Try **Save checkpoint** in the shed, then relaunch and choose **Restore checkpoint** to return to its authored arrival marker.
 

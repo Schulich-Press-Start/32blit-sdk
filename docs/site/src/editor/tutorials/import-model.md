@@ -75,7 +75,7 @@ The vertex colours multiply the material's colour and texture. Give the cube the
 
 The cube now takes the material's warm colour and texture, still blended with its vertex colours. Choose **Primitive materials** to go back to the imported material.
 
-To make your own material instead, choose **File > New > Material...**, set its colour, click **Apply Material** and save it with **File > Save Document** (<kbd>Ctrl</kbd>+<kbd>S</kbd>). It then appears in the **Material override** list.
+To make your own material instead, choose **File > New > Material...**, set its colour and save it with **File > Save Document** (<kbd>Ctrl</kbd>+<kbd>S</kbd>). It then appears in the **Material override** list.
 
 ![The cube with the pavilion material as its material override](../../images/editor/tut-model/material-applied.png)
 

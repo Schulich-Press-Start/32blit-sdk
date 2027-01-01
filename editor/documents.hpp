@@ -3,6 +3,7 @@
 #include "font_workspace.hpp"
 #include "input_panel.hpp"
 #include "preview_image.hpp"
+#include "text_history.hpp"
 #include "ui_preview.hpp"
 #include "vfx_preview.hpp"
 #include <array>
@@ -182,7 +183,7 @@ namespace editor {
       nlohmann::json descriptor;
       float color[3] = {1, 1, 1};
       std::string texture, error;
-      bool needs_parse = true, changed = false, valid = false;
+      bool needs_parse = true, valid = false;
       void parse(const std::string &source);
     };
 #endif
@@ -191,6 +192,9 @@ namespace editor {
       PreviewImage image;
       std::string content, original, save_error;
       std::string_view line_ending = "\n";
+      // Undo for every kind of document except effects and input bindings, whose editors keep their own.
+      TextHistory history;
+      bool history_pending = false;
       std::optional<UiPreview> ui;
       std::optional<AudioEditor> audio;
       std::optional<VfxPreview> vfx;
@@ -213,6 +217,7 @@ namespace editor {
       void load_text();
       void content_changed();
       bool unsaved() const { return modified || (vfx && vfx->pending()); }
+      bool own_history() const { return vfx || input; }
     };
     bool save(Tab &tab);
     void draw_document(Tab &tab);

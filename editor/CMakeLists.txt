@@ -200,6 +200,7 @@ else()
     editor_test(ProjectFiles SOURCES tests/project_files_test.cpp LIBS BlitWorld)
     editor_test(TextFile SOURCES tests/text_file_test.cpp)
     editor_test(Workspace SOURCES tests/workspace_test.cpp workspace.cpp ${editor_imgui_sources}
+    editor_test(TextHistory SOURCES tests/text_history_test.cpp)
       LIBS nlohmann_json::nlohmann_json)
     editor_test(NumericField SOURCES tests/numeric_field_test.cpp ${editor_imgui_sources} LIBS BlitWorld)
     editor_test(PopupList SOURCES tests/popup_list_test.cpp ${editor_imgui_sources} LIBS BlitWorld)

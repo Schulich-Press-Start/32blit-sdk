@@ -137,8 +137,8 @@ A material (`.material.json`) has a diffuse colour and an optional texture. Mode
 Open a `.material.json` from **Project Files** to edit it in **Documents**:
 
 - **Diffuse RGB**: the base colour. Click the swatch to pick it.
-- **Texture path** or **Project texture**: a PNG or JPEG with power-of-two sizes up to 2048 pixels, or **Untextured**. Textures are converted to RGB565; PNG alpha cuts holes without treating black as a key.
-- Click **Apply Material**, then save. **Show Text** shows the JSON.
+- **Texture**: a PNG or JPEG with power-of-two sizes up to 2048 pixels, or **Untextured**. Textures are converted to RGB565; PNG alpha cuts holes without treating black as a key.
+- Each choice is one undo step. Save the file to see it in the 3D views. **Show Text** shows the JSON.
 
 The material colour multiplies the texture. To use a different material on one object, set **Material override** on its `MeshRenderer3D`; to tint it, show it untextured, swap its texture or turn its vertex colours off, use the `r`, `g`, `b`, `textured`, **Texture override** and `vertex_colors` fields. A running game can change all of those on any frame; only the mesh and material files need a reload. See [Changing materials at runtime](../start/3d-materials.md#changing-materials-at-runtime). Texture formats, filters and mapping are explained in [Materials, textures and vertex colours](../start/3d-materials.md).
 

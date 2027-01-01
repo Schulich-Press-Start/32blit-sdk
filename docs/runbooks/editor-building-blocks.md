@@ -74,6 +74,7 @@ Every editor document follows one contract. Don't invent a staged "Apply" flow: 
 - **Save/Revert/Undo/Redo act on `Workspace::edit_panel()`** through `commands_.active(panel)`. Register a new document type once, in `Editor::add_document_commands` (`editor_commands.cpp`, called from the `Editor` constructor): `commands_.add({panels...}, std::make_unique<...>(...))`. Save All and `has_unsaved_files()` then include it, in registration order.
 - **Inspector component edits use `ComponentDraft<T>` and `component_fields`** (`component_draft.hpp`), test `Editor.ComponentDraft`. They apply immediately as one undo step (`998a9c81`).
 
+- **A document kept as text uses `TextHistory`** (`text_history.hpp`, test `Editor.TextHistory`), as `Documents` does for UI layouts, audio cues, materials and plain text: change the text freely, and `settle()` records one step once no widget is active.
 ## Canvases and previews
 
 | I need… | Use | File | Test |

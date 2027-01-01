@@ -41,7 +41,7 @@ The size of the layout is shown next to **Fit View**. The selected widget has a 
 | **Style** | **Fill color**, **Border color** and (labels and buttons) **Text color**, each with alpha. **Reset** returns a colour to its default. |
 | **Remove Widget** | Delete the selected widget. |
 
-**Show Text** shows the layout as JSON; **Show Preview** returns. **File > Save UI Layout** saves it.
+**Show Text** shows the layout as JSON; **Show Preview** returns. **File > Save UI Layout** saves it. **Edit > Undo** (<kbd>Ctrl</kbd>+<kbd>Z</kbd> outside text boxes) reverses each change, including **Remove Widget**; a whole drag is one step.
 
 ## Use a layout in a game
 
