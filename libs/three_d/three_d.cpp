@@ -397,6 +397,9 @@ struct Renderer3D::Impl {
  bool worker_output_error=false;
  render_detail::BandWork remaining_bands;
 #endif
+ // Instances remember the frame their projection was made for. Pip3D counts frames per thread, so a
+ // render from another thread could reach the same number and reuse a projection for the wrong camera.
+ uint32_t frame_number=0;
  Config3D config;
  uint64_t owner;
  std::unique_ptr<Slot<OwnedMesh>[]> meshes;
@@ -603,6 +606,7 @@ struct Renderer3D::Impl {
   }
 #endif
   display_configured=true;
+  pip3D::g_frameStamp=self.frame_number;
   self.worker_renderer.beginFrameBand(0);
   self.worker_output_error=!self.draw_bands(self.worker_renderer,self.worker_bands.get(),1,self.worker_shadow_mask);
  }
@@ -1139,6 +1143,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  validation_profile.finish();
  Impl::Profile::Scope setup_profile(profile.active,profile.setup);
 #endif
+ pip3D::g_frameStamp=++impl_->frame_number;
  size_t count=0,caster_count=0;impl_->renderer.beginFrameBand(0);
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
  setup_profile.finish();

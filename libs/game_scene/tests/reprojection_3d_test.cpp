@@ -767,6 +767,27 @@ TEST(Reprojection3DScene, OverlapNeverShowsTheOldSceneAndCanChangeMode) {
   expect_current(3);
 }
 
+// A frame's cached projection must not be taken for another thread's frame. The render thread draws
+// two frames for each direct one, so with a frame count per thread the two counts would meet here.
+TEST(Reprojection3DScene, DirectRendersLeaveNothingStaleForTheRenderThread) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load());
+  Screen truth, other, shown;
+  sdk::Error3D error = sdk::Error3D::None;
+  const auto here = camera_at(0), aside = camera_at(1.5f);
+  // A head start for the direct renders, so the render thread's count has to overtake theirs.
+  for(int i = 0; i < 6; ++i) ASSERT_TRUE(runtime.scene.render(truth.surface, error, &here));
+  sdk::Reprojection3D reprojection(runtime.scene, traced(sdk::ReprojectionMode3D::Overlap));
+  for(int i = 0; i < 12; ++i) {
+    for(int j = 0; j < 2; ++j) {
+      ASSERT_TRUE(reprojection.render(shown.surface, here, {}, error)) << sdk::error_text(error);
+      EXPECT_EQ(differing(shown, truth), 0u) << i << ' ' << j;
+    }
+    ASSERT_TRUE(runtime.scene.render(other.surface, error, &aside));
+  }
+}
+
 TEST(Reprojection3DScene, ACameraJumpWaitsForAFreshRender) {
   if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
   Runtime runtime;
