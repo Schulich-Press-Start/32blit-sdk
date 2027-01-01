@@ -2239,6 +2239,30 @@ The image path covers unmasked RGBA rows drawn left to right at full surface alp
 - A precomputed visibility set: an object hidden behind a wall costs about 3.5 microseconds, so hiding 100 more saves about 0.35 ms.
 - Prefetching the next object while polling components: within noise. Grouping each object's component flags together did make a poll 7-14% cheaper and was kept.
 
+### Small-triangle setup
+
+Program-counter samples from two private games put about 10% and 25% of all samples in work done before a triangle's first pixel. `TriangleSetup498ceee4.cmake` removes the parts that were waste, with identical images:
+
+- **Edges.** Both edges of a row go through one NEON register and one transfer (`raster_detail::RowEdges`). The scalar form needed seven VFP comparisons per row.
+- **Corners in memory.** The rasterizer takes three corner structs and sorts pointers to them. Captured by reference, its 24 floats each cost a pointer load on every use.
+- **Row constants.** The span body is expanded inside the row loop, so a row does not reload its constants or spill floats around a call. There is one call site per specialization; keep it that way, or the code doubles.
+- **Repeated textures.** Coordinates of rows with constant depth convert to fixed point directly. Wrapping is left to the texel mask, which was already applied.
+- **Rejection.** A chunk's screen box decides which tests its triangles need: nothing for a chunk inside one band and the screen, the near plane only for a chunk close to it. The remaining tests compare float bits as integers and run before the facing test. This differs from the rejected reorder above, which paid the full projected test on every triangle.
+- **Shared corners.** Each lane keeps the prepared corners of the current chunk and band: position, eye distance, texture coordinates and light. Its key is the position, attribute and vertex colour, and it is cleared for each chunk, band and submesh colour, because light also depends on those. Anything new that changes a corner's light within a chunk must join the key.
+
+Executed ARM instructions for one generated frame, one lane, 320x240, counted under QEMU. This is not a time: it ignores stalls, which the removed comparisons, divides and flag transfers mostly consist of.
+
+| Generated scene | Mesh and corner work | Textured rasterizer with pixels | Maths library | VFP flag transfers |
+|---|---:|---:|---:|---:|
+| Textured ground, boxes and spheres, Gouraud | 4.38M to 2.72M | 11.23M to 9.63M | 0.43M to 0 | 575K to 280K |
+| Inside a large textured room, unlit | 1.90M to 1.52M | 15.30M to 13.26M | 0.88M to 0 | 578K to 308K |
+| Bumpy terrain, unlit | 6.64M to 5.13M | 15.73M to 12.03M | 0.34M to 0 | 842K to 212K |
+| Random triangles sharing no corners, Gouraud | 4.54M to 4.27M | 26.57M to 25.03M | 0.03M to 0 | 1224K to 1019K |
+
+The last scene is the worst case for the corner table: on its own it added 4% to the mesh work there, and saved 32% in the first scene.
+
+A 384-frame procedural set (flat, smooth and unlit light, both mappings, both filters, cutouts, vertex colours, a point light, near clipping and triangles from subpixel to full screen) and the renderer benchmark scenes were byte-identical on ARM, with one and two lanes.
+
 ### Turning with reprojection at one gigahertz
 
 A camera that turns outruns the guard band sooner than one that walks. Three changes reduce that cost without changing the quality limits:
@@ -2293,7 +2317,7 @@ The null values describe genuinely unavailable fields in that historical summary
 The current dependency contract is in `libs/three_d/Dependencies.cmake`: Pip3D `498ceee4b8a5f0384d6d6cf3e2508d288dc47393` and PipCore `9759d18f6f24c32711ca8d9f63d507a782a3ba09`, downloaded with archive SHA256 verification. Local FetchContent overrides must point to repository roots and remain subject to source checks. Ordinary 2D package consumers should not fetch either dependency.
 
 1. Review the upstream source changes and the exact source list compiled by Blit3D; do not start using upstream ESP-IDF component registration, asset prebuilds or PipCore drivers. Only selected PipCore configuration/display/platform contracts are needed.
-2. Inventory every composed adaptation: lighting shader in `Dependencies.cmake`; `ProjectionAspect`, `MeshProjection`, `AffineTransform`, `Physics`, `Billboard`, `TexturedSpan`, `RasterSafety`, `DirectionalShadow`, `ThreadState`, `RenderModes`, `MeshFilter`, `VertexColor`, `RasterSpans`, `TexturePerspective` and `Occlusion`, currently suffixed `498ceee4`. Preserve their composition order and private staging/final include roots. Quoted includes can require copied adjacent `.cpp` files; include-path order alone does not override them. The perspective correction composes after the span integration and stages shared address/depth/light helpers; an upstream update must revalidate both ordinary and Lightmap sampling, not just one generated shader hash.
+2. Inventory every composed adaptation: lighting shader in `Dependencies.cmake`; `ProjectionAspect`, `MeshProjection`, `AffineTransform`, `Physics`, `Billboard`, `TexturedSpan`, `RasterSafety`, `DirectionalShadow`, `ThreadState`, `RenderModes`, `MeshFilter`, `VertexColor`, `RasterSpans`, `TexturePerspective`, `Occlusion` and `TriangleSetup`, currently suffixed `498ceee4`. Preserve their composition order and private staging/final include roots. Quoted includes can require copied adjacent `.cpp` files; include-path order alone does not override them. The perspective correction composes after the span integration and stages shared address/depth/light helpers; an upstream update must revalidate both ordinary and Lightmap sampling, not just one generated shader hash.
 3. For each changed upstream input, review semantics and regenerate the intended private output. Source and output identities are normalized LF hashes; CRLF normalization is not permission to accept other content. An unexpected source must fail configure. Never delete a hash assertion, accept arbitrary hashes or update the expected hash merely to get a build through. Version/review genuinely new adaptations against the new vendor revision; vendor checkouts remain untouched.
 4. Check private mutable render globals/caches and all per-instance scratch for lane isolation, and retain read-only sharing only where actually immutable. Recheck prepare-time memory bounds, stale handle/session ownership, multi-chunk meshes, moving camera invalidation, shared geometry, shallow raster edges, sprite alpha/depth/order, shadow receiver tests and all render options.
 5. Run both focused headless configurations above. Preserve worker stop/restart/publication tests; physics queued-force timing, trigger/contact bounds, synchronous steps, zone replacement, timestep-correct buoyancy drag and quantitative restitution/bounce/rest coverage; scene mutation/validation and motion/interpolation timing. Exercise changed band/profile edge cases with a small targeted run, not timing thresholds.

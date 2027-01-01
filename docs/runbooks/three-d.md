@@ -31,6 +31,9 @@ Use this before touching `libs/three_d/`, `libs/game_scene/scene_3d*`, `tools/th
 14. `RasterSpans498ceee4.cmake`
 15. `RasterProfile498ceee4.cmake`
 16. `TexturePerspective498ceee4.cmake` (must run after `RasterSpans`; validates both ordinary and Lightmap paths)
+17. `MeshCutout498ceee4.cmake`
+18. `Occlusion498ceee4.cmake`
+19. `TriangleSetup498ceee4.cmake` (last; edits the textured rasterizer and `Pipeline.cpp` as the others left them)
 
 **Rules:**
 - **Never** delete a hash check, accept arbitrary hashes, or update an expected hash just to unblock a build.
@@ -287,7 +290,7 @@ When pulling a newer Pip3D/PipCore revision (e.g., skeletal animation, new light
 
 1. **Stage locally first:** Clone the candidate upstream commit outside the SDK and pass `-DFETCHCONTENT_SOURCE_DIR_PIP3D=...` (and `PIPCORE` if updated) to a fresh build dir. Never edit vendor files in place.
 2. **Audit the explicit source list (`libs/three_d/CMakeLists.txt`):** Diff upstream's new `.cpp` files and add only what `Blit3DPip3D` needs. Keep `SOURCE_SUBDIR _blit3d_no_upstream_cmake`—never pull in ESP-IDF component registration, FreeRTOS/DMA drivers, or upstream asset prebuilds.
-3. **Walk the 15 overlays in order (`libs/three_d/Dependencies.cmake`):**
+3. **Walk the overlays in order (`libs/three_d/Dependencies.cmake`):**
    - For each overlay whose upstream file changed, **diff the upstream file first**.
    - **Drop** an overlay only if upstream genuinely fixed the same bug/invariant (verify with the existing regression test—never assume).
    - **Re-port** still-needed overlays under the new commit suffix (e.g., `*<new8hex>.cmake`), updating both normalized-LF input and output SHA-256 pins after reviewing the generated diff.
