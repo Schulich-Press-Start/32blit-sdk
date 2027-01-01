@@ -87,6 +87,34 @@ struct DirectionalShadow3DValue {
   /// @brief Shadow colour.
   Color3D color{0,0,0};
 };
+/// @brief Most spot lights a renderer shines at once.
+constexpr uint8_t max_spot_lights3d=4;
+/// @brief Narrowest and widest spot light cone in degrees, from one edge to the other.
+constexpr float min_spot_angle3d=1,max_spot_angle3d=160;
+/** @var max_spot_angle3d
+    @brief Widest spot light cone in degrees. */
+/// @brief A cone of light for Renderer3D::set_spot_light: a flashlight, a headlight or a lamp over a floor.
+///
+/// The light is added to the finished picture of meshes, ground shadows and cutout billboards, so its edge is
+/// smooth on any surface, even a wall of two triangles. It casts no shadows: it shines through walls and lights
+/// surfaces that face away from it. It scales the colours it falls on, so it cannot bring back detail from a
+/// surface that is completely black without it.
+struct SpotLight3DValue {
+  /// @brief Where the lamp is, in world units.
+  Vec3D position{};
+  /// @brief Direction the light shines along; need not be normalised.
+  Vec3D direction{0,0,-1};
+  /// @brief Light colour.
+  Color3D color{};
+  /// @brief Distance at which the light fades to nothing, in world units.
+  float range=10;
+  /// @brief Brightness multiplier, 0 to 1000; 0 switches the light off.
+  float intensity=1;
+  /// @brief Width of the cone in degrees, from one edge to the other: min_spot_angle3d to max_spot_angle3d.
+  float angle=40;
+  /// @brief How much of the cone fades toward its edge, from 0 (a sharp edge) to 1 (from the middle).
+  float softness=.5f;
+};
 /// @brief One mesh vertex.
 struct Vertex3D {
   /// @brief Position in model units.
@@ -437,6 +465,13 @@ public:
   /// @param error InvalidLight for a bad slot or value.
   /// @return false on failure.
   bool set_point_light(uint8_t slot, Vec3D position, Color3D color, float range, float intensity, Error3D& error);
+  /// @brief Choose what one of the max_spot_lights3d spot lights does in the next frames; no allocation.
+  /// A renderer starts with every slot switched off, and then draws exactly what it drew without them.
+  /// @param slot 0 to max_spot_lights3d - 1.
+  /// @param light The light; an intensity of 0 switches the slot off.
+  /// @param error InvalidLight for a bad slot or value.
+  /// @return false on failure.
+  bool set_spot_light(uint8_t slot, const SpotLight3DValue& light, Error3D& error);
   /// @brief Scale the ambient (sky and ground fill) light on every lit mesh and billboard; no allocation.
   /// @param level 0 (no fill, unlit sides go black) to 2; a renderer starts at default_ambient3d.
   /// @param error InvalidLight for a value outside 0 to 2 or not finite.

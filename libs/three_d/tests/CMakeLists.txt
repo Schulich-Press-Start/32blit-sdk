@@ -154,6 +154,22 @@ set_target_properties(blit_ground_shadow_tests PROPERTIES
 add_test(NAME Blit3D.GroundShadow COMMAND blit_ground_shadow_tests)
 set_tests_properties(Blit3D.GroundShadow PROPERTIES TIMEOUT 120)
 
+# The spot light pass against a double-precision cone, NEON against scalar code, and the renderer that uses it.
+# --pictures PREFIX writes its scenes; --checksum prints numbers that must not change with lanes or bands.
+add_executable(blit_spot_light_tests spot_light_test.cpp surface_api.cpp)
+target_include_directories(blit_spot_light_tests PRIVATE ..)
+target_link_libraries(blit_spot_light_tests PRIVATE Blit3D BlitEngine)
+target_compile_definitions(blit_spot_light_tests PRIVATE
+    BLIT3D_TEST_WIDTH=${blit3d_render_width} BLIT3D_TEST_HEIGHT=${blit3d_render_height})
+set_target_properties(blit_spot_light_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+if(NOT MSVC)
+    # The renderer's own policy: NEON and scalar code then round alike.
+    target_compile_options(blit_spot_light_tests PRIVATE -ffp-contract=${BLIT3D_FP_CONTRACT})
+endif()
+add_test(NAME Blit3D.SpotLight COMMAND blit_spot_light_tests)
+set_tests_properties(Blit3D.SpotLight PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
+
 # Checks the smaller texture copies and measures how much a moving camera makes textures crawl,
 # against a reference that averages 64 samples per pixel. --pictures PREFIX writes the frames.
 add_executable(blit_mipmap_tests mipmap_test.cpp surface_api.cpp)

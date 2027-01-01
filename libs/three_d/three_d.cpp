@@ -17,6 +17,7 @@
 #include "Math/Quant.hpp"
 #include <Platform.hpp>
 #include "detail/ground_shadow.hpp"
+#include "detail/spot_light.hpp"
 #include "BlitTextureLevels.hpp"
 #include <algorithm>
 #include <atomic>
@@ -130,6 +131,19 @@ bool same(const sdk::Transform3DValue& a,const sdk::Transform3DValue& b) {
 bool same(const sdk::Camera3DValue& a,const sdk::Camera3DValue& b) {
  return same(a.position,b.position)&&same(a.target,b.target)&&same(a.up,b.up)&&a.fov_degrees==b.fov_degrees&&a.near_plane==b.near_plane&&a.far_plane==b.far_plane&&a.aspect_ratio==b.aspect_ratio;
 }
+bool same(const sdk::SpotLight3DValue& a,const sdk::SpotLight3DValue& b) {
+ return same(a.position,b.position)&&same(a.direction,b.direction)&&same(a.color,b.color)&&a.range==b.range&&a.intensity==b.intensity&&
+  a.angle==b.angle&&a.softness==b.softness;
+}
+// The spot light slots as the game set them; an intensity of 0 marks a free one.
+struct SpotSlots {
+ sdk::SpotLight3DValue value[sdk::max_spot_lights3d];
+ uint64_t revision[sdk::max_spot_lights3d]={};
+ // The latest of the revisions above, and how many slots shine.
+ uint64_t latest=0;
+ uint8_t active=0;
+ SpotSlots() { for(auto& light:value) light.intensity=0; }
+};
 using ShadowCaster=sdk::shadow_detail::Caster<pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT,pip3D::SCREEN_BAND_COUNT>;
 class OwnedMesh final : public pip3D::Mesh {
 public:
@@ -288,7 +302,7 @@ bool valid_rect(const sdk::Billboard3DValue& v,const TextureResource& t) {
 // Convex homogeneous clipping: a quad clipped by six planes has at most ten
 // vertices. Preparation and alpha ordering reuse session-owned bounded storage.
 bool prepare_billboard(BillboardResource& resource,TextureResource& texture,
-                       const sdk::Camera3DValue& camera,pip3D::Renderer& renderer,PreparedBillboard& result) {
+                       const sdk::Camera3DValue& camera,pip3D::Renderer& renderer,const SpotSlots& spots,PreparedBillboard& result) {
  result.count=0;result.resource=&resource;result.texture=&texture;
  const auto& value=resource.value;
  if(!value.visible||!value.opacity||value.clip_bottom==1) return true;
@@ -365,6 +379,15 @@ bool prepare_billboard(BillboardResource& resource,TextureResource& texture,
   if(sdk::vec3d_dot(normal,view)<0) normal={-normal.x,-normal.y,-normal.z};
   pip3D::Shading::calculateLighting(vector(center),vector(normal),vector(view),renderer.getLights(),renderer.getActiveLightCount(),
     result.light_r,result.light_g,result.light_b,result.light_r,result.light_g,result.light_b);
+  // See-through billboards are drawn after the spot lights, so they take the light at their centre.
+  if(spots.active&&value.blend==sdk::BillboardBlend3D::Alpha) for(const auto& light:spots.value) {
+   const float level=light.intensity>0?light.intensity*sdk::spot_detail::brightness_at(light,center):0;
+   if(!(level>0)) continue;
+   const auto add=[&](float& channel,uint8_t tint,uint8_t shade) {
+    channel=std::min(channel+level*(float(tint)/255.0f)*(float(shade)/255.0f),1.0f);
+   };
+   add(result.light_r,value.color.r,light.color.r);add(result.light_g,value.color.g,light.color.g);add(result.light_b,value.color.b,light.color.b);
+  }
  }
  return true;
 }
@@ -485,6 +508,10 @@ struct Renderer3D::Impl {
 #if BLIT3D_RENDER_THREADS == 2
  ShadowCaster::BandMask worker_shadow_mask;
 #endif
+ SpotSlots spots;
+ // What each lane reads while drawing: the lights that reach this frame, and the slots they came from.
+ spot_detail::Lights<pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT> spot_lights;
+ uint8_t spot_slots[max_spot_lights3d]={};
  struct PointCache { Vec3D position{};Color3D color{};float range=0,intensity=0;bool set=false; } points[4];
  struct Frame {
   blit::Surface* destination=nullptr;
@@ -499,6 +526,7 @@ struct Renderer3D::Impl {
   profile_detail::Totals owner_lane,worker_lane,worker_submit,worker_start_latency,owner_wait;
   profile_detail::Totals bands[pip3D::SCREEN_BAND_COUNT];
   profile_detail::Totals mesh_bands[pip3D::SCREEN_BAND_COUNT],shadow_bands[pip3D::SCREEN_BAND_COUNT];
+  profile_detail::Totals spot_bands[pip3D::SCREEN_BAND_COUNT];
   profile_detail::Totals billboard_bands[pip3D::SCREEN_BAND_COUNT],flush_bands[pip3D::SCREEN_BAND_COUNT];
   uint64_t frames=0,visible_instances=0,shadow_casters=0,visible_billboards=0,submit_wall=0;
   struct Scope {
@@ -544,6 +572,7 @@ struct Renderer3D::Impl {
     bands[band].report("renderer",stage);
     std::snprintf(stage,sizeof(stage),"mesh_band_%d",band);mesh_bands[band].report("renderer",stage);
     std::snprintf(stage,sizeof(stage),"shadow_band_%d",band);shadow_bands[band].report("renderer",stage);
+    std::snprintf(stage,sizeof(stage),"spot_band_%d",band);spot_bands[band].report("renderer",stage);
     std::snprintf(stage,sizeof(stage),"billboard_band_%d",band);billboard_bands[band].report("renderer",stage);
     std::snprintf(stage,sizeof(stage),"flush_band_%d",band);flush_bands[band].report("renderer",stage);
    }
@@ -597,6 +626,16 @@ struct Renderer3D::Impl {
   return mix(mix(mix(signature_seed,resource.revision),meshes[resource.mesh.value.slot].object->revision),
    texture_revision(resource.texture));
  }
+ void prepare_spot_lights() {
+  spot_lights.count=0;
+  if(!spots.active) return;
+  const float gain=spot_detail::gain_for(ambient,directional_intensity);
+  const spot_detail::View view(renderer.getViewProjMatrix().m,camera.near_plane,pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT);
+  for(uint8_t slot=0;slot<max_spot_lights3d;++slot) {
+   const uint8_t at=spot_lights.count;
+   if(spot_detail::prepare(spots.value[slot],view,gain,spot_lights)) spot_slots[at]=slot;
+  }
+ }
  // Decides, per band, whether this frame copies, draws, or draws and keeps the pixels. Uses the same
  // overlap tests as draw_band(), in the same order, so a signature covers exactly what it would draw.
  // Shadow flags and the texture in use therefore need no revision of their own: they are signed here.
@@ -631,9 +670,14 @@ struct Renderer3D::Impl {
    for(unsigned i=1;i<prepared.count;++i) {
     top=std::min(top,prepared.vertices[i].y);bottom=std::max(bottom,prepared.vertices[i].y);
    }
+   const auto& value=prepared.resource->value;
+   const bool spotlit=value.lit&&value.blend==BillboardBlend3D::Alpha;
    sign(int(top)/pip3D::SCREEN_BAND_HEIGHT,int(bottom)/pip3D::SCREEN_BAND_HEIGHT,
-    mix(mix(signature_seed,prepared.resource->revision),prepared.texture->revision));
+    mix(mix(mix(signature_seed,prepared.resource->revision),prepared.texture->revision),spotlit?spots.latest:0));
   };
+  for(uint8_t i=0;i<spot_lights.count;++i)
+   sign(spot_lights.lights[i].first_row/pip3D::SCREEN_BAND_HEIGHT,spot_lights.lights[i].last_row/pip3D::SCREEN_BAND_HEIGHT,
+    mix(signature_seed,spots.revision[spot_slots[i]]));
   for(size_t i=0;i<frame.billboard_count;++i)
    if(prepared_billboards[i].resource->value.blend==BillboardBlend3D::Cutout) sign_billboard(prepared_billboards[i]);
   for(size_t i=0;i<frame.alpha_count;++i) sign_billboard(*alpha_order[i]);
@@ -719,6 +763,13 @@ struct Renderer3D::Impl {
    for(size_t i=0;i<frame.billboard_count;++i)
     if(prepared_billboards[i].resource->value.blend==BillboardBlend3D::Cutout)
      draw_billboard(prepared_billboards[i],target,band,camera.near_plane);
+   if(spot_lights.count) {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+    Profile::Scope spot_profile(profile.active,profile.spot_bands[band]);
+#endif
+    // Everything that wrote depth is lit; see-through billboards come later and keep their own light.
+    spot_detail::light_band(target.getFrameBuffer(),reinterpret_cast<const uint16_t*>(target.getZBuffer().data()),band_top,pip3D::SCREEN_BAND_HEIGHT,spot_lights);
+   }
    for(size_t i=0;i<frame.alpha_count;++i) draw_billboard(*alpha_order[i],target,band,camera.near_plane);
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    billboard_profile.finish();
@@ -1257,6 +1308,23 @@ bool Renderer3D::set_point_light(uint8_t index,Vec3D pos,Color3D tint,float rang
  });
  return true;
 }
+bool Renderer3D::set_spot_light(uint8_t slot,const SpotLight3DValue& light,Error3D& error) {
+ error=Error3D::None;
+ if(slot>=max_spot_lights3d) return fail(error,Error3D::InvalidLight);
+ auto& previous=impl_->spots.value[slot];
+ if(same(previous,light)) return true;
+ Vec3D direction=light.direction;
+ if(!bounded(light.position)||!vec3d_normalize(direction)||!std::isfinite(light.range)||light.range<=0||light.range>1000000||
+    !std::isfinite(light.intensity)||light.intensity<0||light.intensity>1000||!(light.angle>=min_spot_angle3d&&light.angle<=max_spot_angle3d)||
+    !(light.softness>=0&&light.softness<=1)) return fail(error,Error3D::InvalidLight);
+ const bool lit=light.intensity>0,was_lit=previous.intensity>0;
+ if(!lit&&!was_lit) return true;
+ previous=light;
+ // Only the bands a light reaches change, so this is not a new view.
+ impl_->spots.revision[slot]=impl_->spots.latest=impl_->next_revision();
+ impl_->spots.active=uint8_t(impl_->spots.active+lit-was_lit);
+ return true;
+}
 bool Renderer3D::set_ambient(float level,Error3D& error) {
  error=Error3D::None;
  if(!std::isfinite(level)||level<0||level>2) return fail(error,Error3D::InvalidLight);
@@ -1373,7 +1441,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  size_t billboard_count=0,alpha_count=0;
  const auto prepare_sprite=[&](BillboardResource* resource) {
   auto& prepared=impl_->prepared_billboards[billboard_count];
-  if(!prepare_billboard(*resource,*impl_->textures[resource->texture.value.slot].object,impl_->camera,impl_->renderer,prepared)) return false;
+  if(!prepare_billboard(*resource,*impl_->textures[resource->texture.value.slot].object,impl_->camera,impl_->renderer,impl_->spots,prepared)) return false;
   if(prepared.count) {
    ++billboard_count;
    if(resource->value.blend==BillboardBlend3D::Alpha) impl_->alpha_order[alpha_count++]=&prepared;
@@ -1392,6 +1460,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
   return a->resource->texture.value.slot<b->resource->texture.value.slot;
  });
  impl_->frame={&destination,count,caster_count,billboard_count,alpha_count};
+ impl_->prepare_spot_lights();
  impl_->plan_bands();
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
  billboards_profile.finish();
