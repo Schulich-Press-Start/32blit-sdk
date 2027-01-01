@@ -187,11 +187,13 @@ namespace sdk {
   /// transform already places the character, and folding the entity's pose in here too would
   /// transform every vertex twice.
   /// @param palette Receives `bone_count` row-major 3x4 matrices, ready for skin_vertex3d().
+  /// @param bone_world Optional: receives each bone's own pose, before its inverse bind is applied.
+  /// The translation of one is where that joint is.
   /// @return false, leaving the palette untouched, for a bad bone count or parent chain, a pose
   /// the renderer would refuse, or a bind matrix with no inverse.
   inline bool build_bone_palette3d(const SkeletonBone3D *bones, size_t bone_count,
                                    const Transform3DValue *const *animated, const Affine3D &root_pose,
-                                   Affine3D *palette) noexcept {
+                                   Affine3D *palette, Affine3D *bone_world = nullptr) noexcept {
     if(bone_count == 0 || bone_count > skeleton3d_max_bones || !bones || !palette) return false;
     if(!affine3d_finite(root_pose)) return false;
     // A bone with no authored bind matrix is bound where its rest chain put it, and that chain
@@ -234,6 +236,7 @@ namespace sdk {
       }
       palette[index] = affine3d_multiply(world[index], bind);
       if(!affine3d_finite(palette[index])) return false;
+      if(bone_world) bone_world[index] = world[index];
     }
     return true;
   }

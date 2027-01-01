@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "bones": [
+    {"name": "base", "rest": [0, 0.69, 0, 0, 0, 0, 1, 1, 1, 1]},
+    {"name": "chest", "rest": [0, 0, 0, 0, 0, 0, 1, 1, 1, 1], "parent": 0},
+    {"name": "ribs", "rest": [0, 0.3, 0, 0, 0, 0, 1, 1, 1, 1], "parent": 1},
+    {"name": "right_arm", "rest": [0.33, 0.21, 0, 0, 0, 0, 1, 1, 1, 1], "parent": 2},
+    {"name": "left_arm", "rest": [-0.33, 0.21, 0, 0, 0, 0, 1, 1, 1, 1], "parent": 2},
+    {"name": "right_forearm", "rest": [0, -0.275, 0.03, 0, 0, 0, 1, 1, 1, 1], "parent": 3},
+    {"name": "left_forearm", "rest": [0, -0.275, 0.03, 0, 0, 0, 1, 1, 1, 1], "parent": 4},
+    {"name": "right_leg", "rest": [0.15, 0, 0, 0, 0, 0, 1, 1, 1, 1], "parent": 0},
+    {"name": "left_leg", "rest": [-0.15, 0, 0, 0, 0, 0, 1, 1, 1, 1], "parent": 0},
+    {"name": "right_shin", "rest": [0, -0.345, 0, 0, 0, 0, 1, 1, 1, 1], "parent": 7},
+    {"name": "left_shin", "rest": [0, -0.345, 0, 0, 0, 0, 1, 1, 1, 1], "parent": 8},
+    {"name": "right_foot", "rest": [0, -0.199, 0, 0, 0, 0, 1, 1, 1, 1], "parent": 9},
+    {"name": "left_foot", "rest": [0, -0.199, 0, 0, 0, 0, 1, 1, 1, 1], "parent": 10},
+    {"name": "head", "rest": [0, 0.32, -0.01, 0, 0, 0, 1, 1, 1, 1], "parent": 2},
+    {"name": "mantle", "rest": [0, 0.21, 0.15, 0, 0, 0, 1, 1, 1, 1], "parent": 2}
+  ]
+}

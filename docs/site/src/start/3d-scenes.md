@@ -277,6 +277,42 @@ counts vertices across every `Animator3D`, and a scene that names more fails to 
 naming the number rather than quietly clamping the rig. [[sdk::Scene3D::stats]] reports
 `skinned_vertices` for the last fixed step, which is the number the frame just paid for.
 
+### Letting a character go limp: ragdolls
+
+[[sdk::Scene3D::start_ragdoll]] turns any character with an `Animator3D` into a falling body. It starts
+from the pose the clip is in, keeps the speed the limbs had, and lands on the scene's `Collider3D`
+shapes. There is nothing to author: the joints come from the skeleton's hierarchy and bone lengths,
+and the thickness of the limbs from the mesh.
+
+```cpp
+void knock_out(Entity enemy, const sdk::Transform3D &pose, sdk::Vec3D push) {
+  sdk::Ragdoll3DSettings fall;
+  // World units per second, strongest at the chest: the body topples instead of sliding.
+  fall.impulse = push;
+  fall.impulse_point = {pose.x, pose.y + 1, pose.z};
+  fall.impulse_radius = 1.5f;
+  view->scene().start_ragdoll(enemy, fall);
+}
+```
+
+Call it before you change `Animator3D::clip`, because it takes over the pose of the clip that is
+playing. Pass a running character's own speed in `velocity`. The body belongs to the world from then
+on: moving the entity does not drag it along, and its `Zone3D` room stays the entity's.
+`collision_mask` picks the colliders it lands on; characters do not collide with each other.
+
+[[sdk::Scene3D::ragdoll_state]] tells you when it lies still. A resting body costs nothing, and it
+does not wake up when the floor under it moves. [[sdk::Scene3D::stop_ragdoll]] hands the character
+back to its clip, and so does loading a scene.
+
+`Scene3DConfig::max_ragdolls` (4 by default) bodies can be limp at once, including resting ones.
+`start_ragdoll` returns false when they are all in use, so keep a fallen clip for that case or stop
+the oldest body first. While a character is limp, `Lod3D` draws its nearest mesh at every distance:
+the cheaper ones would show it standing.
+
+Two example games use it. `collapse()` in `examples/amberwell-courtyard` drops two-legged fighters
+away from the hit that beat them, and `drop_warden()` in `examples/cold-circuit` does the same to a
+hovering machine, then removes it after five seconds.
+
 ### CharacterController3D
 
 A character that walks, climbs a step, lands on a floor and jumps is the same plumbing every 3D game writes again: sweep a capsule, slide along what it hits, step up what is short enough, refuse what is too steep, keep the fall between frames. `CharacterController3D` carries the shape of that character and the rules it obeys; the movement is one call. It is kinematic and needs no `RigidBody3D` - the scene owns gravity for it, and it composes with the entity's `Collider3D` for its queries rather than with the solver.

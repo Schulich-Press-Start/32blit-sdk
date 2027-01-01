@@ -11,6 +11,7 @@
 #include "spatial_audio_3d.hpp"
 #include "../three_d/billboard_math.hpp"
 #include "../three_d/detail/cpu_profile.hpp"
+#include "../three_d/ragdoll_3d.hpp"
 #include "../three_d/skeleton_3d.hpp"
 #include "../three_d/vec3d_math.hpp"
 #include "scene_threads.hpp"
@@ -97,6 +98,19 @@ BLIT3D_VARIANT_BEGIN
       std::vector<float> times;
       std::vector<uint32_t> track_first;
     };
+    // One limp character's storage, taken from a pool the scene reserves at prepare.
+    struct RagdollSlot3D {
+      Ragdoll3D body;
+      // Each bone's palette matrix in world space at the moment the body was let go. The bone's
+      // motion since then goes in front of it, so bind poses and entity scale are already in here.
+      Affine3D start[skeleton3d_max_bones];
+      uint32_t collision_mask = UINT32_MAX;
+      // The entity's world pose the last written mesh was relative to, and whether the body moved
+      // since. Both are needed: the body stays put in the world while its entity may be moved.
+      Affine3D written_world{};
+      bool dirty = false;
+      bool used = false;
+    };
     // One Animator3D's prepared rig: the skeleton, clip and a target per primitive. A target
     // either rewrites a private mesh or places a shared static mesh through a single bone pose.
     // Draw3D instances are destroyed before either kind of mesh by ~Prepared3D.
@@ -168,6 +182,8 @@ BLIT3D_VARIANT_BEGIN
       // character then costs nothing instead of paying its full skinning bill to stand still.
       float written_time = 0;
       bool written = false;
+      // Set while the character is limp: the body then owns the palette and the clip clock stands.
+      RagdollSlot3D *ragdoll = nullptr;
       ~SkinnedRig3D() {
         if(!renderer) return;
         Error3D error;
@@ -419,6 +435,8 @@ BLIT3D_VARIANT_BEGIN
       const float distance2 = dx * dx + dy * dy + dz * dz;
       uint8_t level = 0;
       while(level < object.lod_count && distance2 >= object.lod_dist2[level]) ++level;
+      // The cheaper levels draw their mesh as authored, which would stand a dead body up again.
+      if(level && object.rig && object.rig->ragdoll) return 0;
       return level;
     }
     // A point light's world value plus the object that carries it, for the four-slot choice.
@@ -521,6 +539,8 @@ BLIT3D_VARIANT_BEGIN
       // destruction releases the rig's dynamic meshes only once ~Prepared3D's body has destroyed
       // every instance of them, which is the order the renderer's handle table needs.
       std::vector<std::shared_ptr<SkinnedRig3D>> rigs;
+      // Storage for characters that go limp, sized at prepare so rigs can point into it.
+      std::vector<RagdollSlot3D> ragdolls;
       // Vertices rewritten by the last update(); the sum over every rig that was enabled.
       uint32_t skinned_vertices = 0;
       ~Prepared3D() {
@@ -976,6 +996,99 @@ BLIT3D_VARIANT_BEGIN
       }
     };
 
+    // What a falling body asks the level. A body is small and has twenty-odd joints, so the collider
+    // table is walked once per step for the box around all of them, and each joint then tests only
+    // the few colliders that box reaches.
+    struct RagdollSurfaces3D {
+      const Prepared3D &state;
+      uint32_t mask;
+      size_t ignore;
+      static constexpr unsigned max_near = 48;
+      uint32_t near[max_near] = {};
+      unsigned near_count = 0;
+      // More colliders around the body than the shortlist holds: every joint walks the whole table.
+      bool crowded = false;
+
+      bool reaches(size_t slot, Vec3D low, Vec3D high) const noexcept {
+        const auto *bounds = &state.collider_aabbs[slot * 6];
+        return !(bounds[0] > high.x || bounds[3] < low.x || bounds[1] > high.y || bounds[4] < low.y ||
+                 bounds[2] > high.z || bounds[5] < low.z);
+      }
+      void begin(Vec3D low, Vec3D high) noexcept {
+        near_count = 0;
+        crowded = false;
+        for(size_t slot = 0; slot < state.colliders.size(); ++slot) {
+          if(!reaches(slot, low, high) || !usable(slot)) continue;
+          if(near_count == max_near) { crowded = true; return; }
+          near[near_count++] = uint32_t(slot);
+        }
+      }
+      bool usable(size_t slot) const noexcept {
+        const auto &volume = state.collider_volumes[slot];
+        return volume.valid && (mask & category_bit(volume.category)) && state.colliders[slot] != ignore;
+      }
+      size_t count() const noexcept { return crowded ? state.colliders.size() : near_count; }
+      size_t slot_at(size_t entry) const noexcept { return crowded ? entry : near[entry]; }
+
+      unsigned touching(Vec3D centre, float radius, Ragdoll3DContact *contacts, unsigned capacity) const noexcept {
+        const Vec3D low{centre.x - radius, centre.y - radius, centre.z - radius};
+        const Vec3D high{centre.x + radius, centre.y + radius, centre.z + radius};
+        unsigned found = 0;
+        for(size_t entry = 0; entry < count(); ++entry) {
+          const auto slot = slot_at(entry);
+          if(!reaches(slot, low, high) || (crowded && !usable(slot))) continue;
+          ShapeContact3D hit;
+          if(!ray_collider3d(state.collider_volumes[slot], centre, {}, 0, radius, hit)) continue;
+          const float offset = hit.normal.x * centre.x + hit.normal.y * centre.y + hit.normal.z * centre.z + hit.depth;
+          // Tiles of one floor are one surface.
+          bool known = false;
+          for(unsigned index = 0; index < found && !known; ++index) {
+            auto &other = contacts[index];
+            if(other.normal.x * hit.normal.x + other.normal.y * hit.normal.y + other.normal.z * hit.normal.z < .999f) continue;
+            other.offset = std::max(other.offset, offset);
+            known = true;
+          }
+          if(!known && found < capacity) contacts[found++] = {hit.normal, offset};
+        }
+        return found;
+      }
+      bool sweep(Vec3D centre, Vec3D move, float radius, Ragdoll3DContact &contact) const noexcept {
+        const float distance = std::sqrt(move.x * move.x + move.y * move.y + move.z * move.z);
+        const Vec3D low{centre.x + std::min(move.x, 0.0f) - radius, centre.y + std::min(move.y, 0.0f) - radius,
+                        centre.z + std::min(move.z, 0.0f) - radius};
+        const Vec3D high{centre.x + std::max(move.x, 0.0f) + radius, centre.y + std::max(move.y, 0.0f) + radius,
+                         centre.z + std::max(move.z, 0.0f) + radius};
+        float best = -1;
+        for(size_t entry = 0; entry < count(); ++entry) {
+          const auto slot = slot_at(entry);
+          if(!reaches(slot, low, high) || (crowded && !usable(slot))) continue;
+          ShapeContact3D hit;
+          // A collider the sphere already overlaps was reported by touching().
+          if(!ray_collider3d(state.collider_volumes[slot], centre, move, distance, radius, hit) || hit.depth > 0 ||
+             (best >= 0 && hit.distance >= best)) continue;
+          best = hit.distance;
+          const float along = distance > 0 ? hit.distance / distance : 0;
+          contact = {hit.normal, hit.normal.x * (centre.x + move.x * along) + hit.normal.y * (centre.y + move.y * along) +
+                                 hit.normal.z * (centre.z + move.z * along)};
+        }
+        return best >= 0;
+      }
+    };
+    // Move every limp body by one fixed step. Runs after the step settled the colliders' poses.
+    uint32_t step_ragdolls(Prepared3D &state) noexcept {
+      uint32_t moving = 0;
+      for(const auto &holder : state.rigs) {
+        auto *slot = holder->ragdoll;
+        if(!slot || slot->body.resting()) continue;
+        const auto &object = state.objects[holder->object];
+        if(!object.alive || !object.animator.enabled) continue;
+        if(state.collider_bounds_dirty) refresh_collider_bounds(state);
+        slot->body.step(step_seconds, RagdollSurfaces3D{state, slot->collision_mask, holder->object});
+        slot->dirty = true;
+        ++moving;
+      }
+      return moving;
+    }
     // Aim the scene's camera rigs for one fixed step. Each one reads where its target ended up (after
     // motion and the solver, so a character driven by either is followed accurately), asks the query
     // side what is between the focus and the orbit point, and writes the camera's Transform3D - the
@@ -1575,7 +1688,7 @@ BLIT3D_VARIANT_BEGIN
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
     struct CpuProfile {
       profile_detail::Totals update_total, update_sync_before, update_motion, update_sync_after, update_physics, update_billboards;
-      profile_detail::Totals update_rigs, update_triggers, update_camera_rigs;
+      profile_detail::Totals update_rigs, update_triggers, update_camera_rigs, update_ragdolls;
       profile_detail::Totals render_values, render_sync, render_hierarchy;
       uint64_t fixed_steps=0, motion_rows=0, enabled_motions=0;
       ~CpuProfile() {
@@ -1592,6 +1705,7 @@ BLIT3D_VARIANT_BEGIN
         update_camera_rigs.report("Scene3D","update_camera_rigs");
         update_billboards.report("Scene3D","update_billboards");
         update_rigs.report("Scene3D","update_rigs");
+        update_ragdolls.report("Scene3D","update_ragdolls");
         render_values.report("Scene3D","render_values");
         render_sync.report("Scene3D","render_sync");
         render_hierarchy.report("Scene3D","render_hierarchy");
@@ -1605,7 +1719,7 @@ BLIT3D_VARIANT_BEGIN
     void advance_rigs(Prepared3D &state) noexcept {
       for(const auto &holder : state.rigs) {
         auto &rig = *holder;
-        if(rig.broken || !rig.clip) continue;
+        if(rig.broken || !rig.clip || rig.ragdoll) continue;
         const auto &object = state.objects[rig.object];
         if(!object.alive || !object.has_animator || !object.animator.enabled || object.animator.speed == 0) continue;
         const float duration = rig.clip->duration;
@@ -1624,6 +1738,83 @@ BLIT3D_VARIANT_BEGIN
         rig.time = next;
       }
     }
+    // Resolve the animated pose of each keyed bone at a clip time. A bone the clip does not key keeps
+    // its entry null, which makes the palette pass hold its rest offset while still carrying whatever
+    // its animated parent did. False when a key holds no rotation at all.
+    static bool sample_clip(SkinnedRig3D &rig, float time) noexcept {
+      if(!rig.clip) return true;
+      for(size_t entry = 0; entry < rig.keyed.size(); ++entry) {
+        const auto track = rig.keyed_track[entry];
+        const auto &source_track = rig.clip->tracks[track];
+        const float *times = rig.keys_for_clip->times.data() + rig.keys_for_clip->track_first[track];
+        const size_t key_count = rig.keys_for_clip->track_first[track + 1] - rig.keys_for_clip->track_first[track];
+        const auto sample = sample_bone_keys3d(times, key_count, time, rig.keyed_hint[entry]);
+        if(sample.key < 0) continue;
+        if(!blend_bone_pose3d(source_track.keys[size_t(sample.key)].pose, source_track.keys[size_t(sample.next_key)].pose,
+                              sample.factor, rig.poses[entry])) return false;
+        rig.keyed_hint[entry] = int16_t(sample.key);
+      }
+      return true;
+    }
+    // Turn a limp body back into the palette the skinning pass reads. The mesh is drawn through the
+    // entity's own transform, so the body's world motion is taken back into the entity's space here.
+    static bool ragdoll_palette(SkinnedRig3D &rig, const Affine3D &object_world) noexcept {
+      Affine3D motion[skeleton3d_max_bones], inverse;
+      if(!affine3d_inverse(object_world, inverse) || !rig.ragdoll->body.motion(motion)) return false;
+      for(size_t bone = 0; bone < rig.bones.size(); ++bone) {
+        const auto placed = affine3d_multiply(inverse, affine3d_multiply(motion[bone], rig.ragdoll->start[bone]));
+        if(!affine3d_finite(placed)) return false;
+        rig.palette[bone] = placed;
+      }
+      rig.ragdoll->written_world = object_world;
+      rig.ragdoll->dirty = false;
+      return true;
+    }
+    static SkinnedRig3D *find_rig(const Prepared3D &state, Entity entity) noexcept {
+      for(const auto &rig : state.rigs) {
+        const auto &object = state.objects[rig->object];
+        if(object.alive && same_entity(object.entity, entity)) return rig.get();
+      }
+      return nullptr;
+    }
+    // How far the skin reaches along each bone and how thick it is there, from the vertices that
+    // follow that bone most. Measured when a body is let go rather than at prepare: most characters
+    // never fall, and one pass over a few hundred vertices is shorter than a frame's skinning.
+    static void measure_bones(const SkinnedRig3D &rig, const Affine3D *palette, const Affine3D *world,
+                              Vec3D *tips, float *girths) noexcept {
+      Vec3D sum[skeleton3d_max_bones] = {};
+      float reach[skeleton3d_max_bones] = {}, width[skeleton3d_max_bones] = {};
+      uint32_t count[skeleton3d_max_bones] = {};
+      const auto offset = [&](size_t vertex, unsigned bone) {
+        const auto at = affine3d_point(palette[bone], rig.asset->vertices[vertex].position);
+        return Vec3D{at.x - world[bone].m[3], at.y - world[bone].m[7], at.z - world[bone].m[11]};
+      };
+      for(size_t vertex = 0; vertex < rig.asset->skin.size(); ++vertex) {
+        const unsigned bone = rig.asset->skin[vertex].bones[0];
+        const auto at = offset(vertex, bone);
+        sum[bone] = {sum[bone].x + at.x, sum[bone].y + at.y, sum[bone].z + at.z};
+        ++count[bone];
+      }
+      for(size_t bone = 0; bone < rig.bones.size(); ++bone) if(!vec3d_normalize(sum[bone])) sum[bone] = {};
+      for(size_t vertex = 0; vertex < rig.asset->skin.size(); ++vertex) {
+        const unsigned bone = rig.asset->skin[vertex].bones[0];
+        const auto at = offset(vertex, bone);
+        const float along = at.x * sum[bone].x + at.y * sum[bone].y + at.z * sum[bone].z;
+        reach[bone] = std::max(reach[bone], along);
+        width[bone] += std::sqrt(std::max(at.x * at.x + at.y * at.y + at.z * at.z - along * along, 0.0f));
+      }
+      for(size_t bone = 0; bone < rig.bones.size(); ++bone) {
+        girths[bone] = count[bone] ? width[bone] / float(count[bone]) : 0;
+        // The collision sphere sits inside the far end of the skin rather than on it.
+        const float length = reach[bone] * .85f;
+        tips[bone] = {world[bone].m[3] + sum[bone].x * length, world[bone].m[7] + sum[bone].y * length,
+                      world[bone].m[11] + sum[bone].z * length};
+      }
+    }
+    static bool pose_pending(const SkinnedRig3D &rig, const Object3D &object) noexcept {
+      if(rig.ragdoll) return rig.ragdoll->dirty || !same_affine(rig.ragdoll->written_world, object.world);
+      return !rig.written || rig.time != rig.written_time;
+    }
     // The skinning pass: for each rig whose pose has actually moved, resolve its keyed bones, rebuild
     // the bone palette, publish the pose of rigid targets and rewrite only the dynamic meshes.
     // Buffers were sized at prepare, and a step that moves nothing (a paused clip, a non-looping
@@ -1640,7 +1831,7 @@ BLIT3D_VARIANT_BEGIN
       const auto &object = state.objects[rig.object];
       if(!object.alive || !object.has_animator || !object.animator.enabled) return false;
       if(only_visible && (!object.mesh.visible || !submitted(state, rig.object))) return false;
-      return !rig.written || rig.time != rig.written_time;
+      return pose_pending(rig, object);
     }
     static bool has_pending_rigs(const Prepared3D &state, bool only_visible, bool &needs_skin_lock) noexcept {
       bool any = false;
@@ -1665,32 +1856,14 @@ BLIT3D_VARIANT_BEGIN
         const auto &object = state.objects[rig.object];
         if(!object.alive || !object.has_animator || !object.animator.enabled) { rig.vertices = 0; continue; }
         if(only_visible && (!object.mesh.visible || !submitted(state, rig.object))) { rig.vertices = 0; continue; }
-        if(rig.written && rig.time == rig.written_time) { rig.vertices = 0; continue; }
-        // Resolve the animated pose of each keyed bone. A bone the clip does not key keeps its entry
-        // null, which makes the palette pass hold its rest offset while still carrying whatever its
-        // animated parent did.
-        if(rig.clip) {
-          for(size_t entry = 0; entry < rig.keyed.size(); ++entry) {
-            const auto track = rig.keyed_track[entry];
-            const auto &source_track = rig.clip->tracks[track];
-            const float *times = rig.keys_for_clip->times.data() + rig.keys_for_clip->track_first[track];
-            const size_t key_count = rig.keys_for_clip->track_first[track + 1] - rig.keys_for_clip->track_first[track];
-            const auto sample = sample_bone_keys3d(times, key_count, rig.time, rig.keyed_hint[entry]);
-            if(sample.key < 0) continue;
-            if(!blend_bone_pose3d(source_track.keys[size_t(sample.key)].pose, source_track.keys[size_t(sample.next_key)].pose,
-                                  sample.factor, rig.poses[entry])) {
-              rig.broken = true;
-              break;
-            }
-            rig.keyed_hint[entry] = int16_t(sample.key);
-          }
-          if(rig.broken) continue;
-        }
+        if(!pose_pending(rig, object)) { rig.vertices = 0; continue; }
         // The root pose is the identity on purpose: each primitive is drawn through a renderer
         // instance whose transform already places the character, so folding the entity's pose in
         // here too would transform every vertex twice.
         const Affine3D root;
-        if(!build_bone_palette3d(rig.bones.data(), rig.bones.size(), rig.animated.data(), root, rig.palette.data())) {
+        if(rig.ragdoll ? !ragdoll_palette(rig, object.world)
+                       : !sample_clip(rig, rig.time) ||
+                         !build_bone_palette3d(rig.bones.data(), rig.bones.size(), rig.animated.data(), root, rig.palette.data())) {
           rig.broken = true;
           continue;
         }
@@ -3121,6 +3294,10 @@ BLIT3D_VARIANT_BEGIN
                             "CameraRig3D target needs a Transform3D entity in the same scene");
         object.rig_target_object=state->document_objects[object.rig_target_document];
       }
+      if(!state->rigs.empty()) {
+        state->ragdolls.resize(std::min<size_t>(config().max_ragdolls,state->rigs.size()));
+        state->cpu->rig_bytes+=state->ragdolls.capacity()*sizeof(RagdollSlot3D);
+      }
       state->contact_words=(state->objects.size()+63)/64;
       state->trigger_contacts.assign(state->trigger_objects.size()*state->contact_words,0);
       // Steady state allocates nothing: the reserve covers a step reporting two overlap changes per
@@ -3456,6 +3633,63 @@ BLIT3D_VARIANT_BEGIN
     // are stale the moment it moves.
     state->collider_bounds_dirty=true;
     return true;
+  }
+  bool Scene3D::start_ragdoll(Entity entity,const Ragdoll3DSettings &settings) noexcept {
+    auto *state=impl_->active.get();
+    Error3D error;
+    if(!state||!entity||!impl_->query_ready(*state,error)) return false;
+    auto *rig=Impl::find_rig(*state,entity);
+    if(!rig||rig->broken||rig->ragdoll) return false;
+    RagdollSlot3D *slot=nullptr;
+    for(auto &candidate:state->ragdolls) if(!candidate.used) {slot=&candidate;break;}
+    if(!slot) return false;
+    const auto &object=state->objects[rig->object];
+    const size_t count=rig->bones.size();
+    Affine3D world[skeleton3d_max_bones],previous[skeleton3d_max_bones],unused[skeleton3d_max_bones];
+    // The body leaves with the speed of its limbs, which is the difference to the pose one step ago.
+    // A clip that stands still, has just started or has just wrapped has no such pose.
+    const float clip_step=object.animator.enabled?object.animator.speed*step_seconds:0;
+    const float before=rig->time-clip_step;
+    const bool held=rig->clip&&!object.animator.loop&&(rig->time<=0||rig->time>=rig->clip->duration);
+    const bool moving=rig->clip&&clip_step!=0&&!held&&before>=0&&before<=rig->clip->duration;
+    const auto place=[&](float time,Affine3D *palette,Affine3D *bones) {
+      return Impl::sample_clip(*rig,time)&&
+             build_bone_palette3d(rig->bones.data(),count,rig->animated.data(),object.world,palette,bones);
+    };
+    if(moving&&!place(before,unused,previous)) return false;
+    if(!place(rig->time,slot->start,world)) return false;
+    Vec3D tips[skeleton3d_max_bones];
+    float girths[skeleton3d_max_bones];
+    Impl::measure_bones(*rig,slot->start,world,tips,girths);
+    Ragdoll3DPose pose;
+    pose.bones=rig->bones.data();
+    pose.bone_count=count;
+    pose.world=world;
+    pose.previous=moving?previous:nullptr;
+    pose.seconds=step_seconds;
+    pose.tips=tips;
+    pose.girths=girths;
+    if(!slot->body.start(pose,settings)) return false;
+    slot->collision_mask=settings.collision_mask;
+    slot->dirty=slot->used=true;
+    rig->ragdoll=slot;
+    return true;
+  }
+  bool Scene3D::stop_ragdoll(Entity entity) noexcept {
+    auto *state=impl_->active.get();
+    auto *rig=state&&entity?Impl::find_rig(*state,entity):nullptr;
+    if(!rig||!rig->ragdoll) return false;
+    rig->ragdoll->used=false;
+    rig->ragdoll=nullptr;
+    // The clip may stand exactly where it did, and the mesh still holds the body's pose.
+    rig->written=false;
+    return true;
+  }
+  RagdollState3D Scene3D::ragdoll_state(Entity entity) const noexcept {
+    const auto *state=impl_->active.get();
+    const auto *rig=state&&entity?Impl::find_rig(*state,entity):nullptr;
+    if(!rig||!rig->ragdoll) return RagdollState3D::None;
+    return rig->ragdoll->body.resting()?RagdollState3D::Resting:RagdollState3D::Moving;
   }
   const std::vector<TriggerEvent3D> &Scene3D::trigger_events() const noexcept {
     static const std::vector<TriggerEvent3D> none;
@@ -3936,6 +4170,7 @@ BLIT3D_VARIANT_BEGIN
     // Reported per update(), like last_update_steps: what this call's fixed steps produced, not what
     // the scene has reported since it loaded.
     impl_->statistics.trigger_events = 0;
+    impl_->statistics.moving_ragdolls = 0;
     // Cleared here rather than only inside the pass, so a caller that reads trigger_events() after an
     // update() which refused to step (a restructure needing a reload) sees no events at all instead of
     // the previous update's. The buffer keeps its capacity, so this is free.
@@ -4037,6 +4272,13 @@ BLIT3D_VARIANT_BEGIN
         profile_detail::Scope rig_view_profile(impl_->cpu_profile.update_camera_rigs);
 #endif
       run_camera_rigs(state);
+      }
+      // Bodies fall against the same settled collider poses. Resting ones are skipped.
+      if(!state.ragdolls.empty()) {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+        profile_detail::Scope ragdoll_profile(impl_->cpu_profile.update_ragdolls);
+#endif
+        impl_->statistics.moving_ragdolls=step_ragdolls(state);
       }
       impl_->sync_audio(state);
       const auto advance_uv=[](double &phase,float speed) {

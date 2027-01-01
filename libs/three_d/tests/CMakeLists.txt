@@ -87,6 +87,14 @@ set_target_properties(blit_skeleton_3d_tests PROPERTIES
 add_test(NAME Blit3D.SkeletonMaths COMMAND blit_skeleton_3d_tests)
 set_tests_properties(Blit3D.SkeletonMaths PROPERTIES TIMEOUT 10)
 
+# Counts every allocation, so it stays a program of its own. `--bench` prints the cost of a step.
+add_executable(blit_ragdoll_3d_tests ragdoll_3d_test.cpp)
+target_link_libraries(blit_ragdoll_3d_tests PRIVATE Blit3D)
+set_target_properties(blit_ragdoll_3d_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME Blit3D.RagdollMaths COMMAND blit_ragdoll_3d_tests)
+set_tests_properties(Blit3D.RagdollMaths PROPERTIES TIMEOUT 30)
+
 add_executable(blit_pixel_art_sampling_tests pixel_art_sampling_test.cpp)
 target_include_directories(blit_pixel_art_sampling_tests PRIVATE ..)
 set_target_properties(blit_pixel_art_sampling_tests PROPERTIES
