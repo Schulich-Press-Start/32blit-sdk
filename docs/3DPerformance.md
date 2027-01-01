@@ -2507,6 +2507,35 @@ level, which draws three, turns at 49.5 instead of 48.2 frames a second with rep
 with Overlap. The plaza (54.0 to 54.2) and the tile-map route (49.6 to 49.1) draw no such overlays and stayed within
 run-to-run variation. Scalar builds keep the previous loop.
 
+### Spot lights
+
+`Renderer3D::set_spot_light` lights finished pixels from their depth (`detail/spot_light.hpp`). Three ways were compared before it was written:
+
+| Where the light is added | Two-triangle wall | Cost when used | Cost when not used | Verdict |
+|---|---|---|---|---|
+| At the vertices, like point lights | Wrong: a pool between the corners is missing, and one on a corner stretches over the face | Cheapest | None | Cannot meet the goal |
+| In the mesh spans | Correct, and with the true surface colour | The cone for every drawn pixel, plus a second set of perspective, affine, flat, smooth and pixel-art kernels without the present shortcuts for even light | Larger hot loops; earlier extra variants slowed most scenes | Too much code for the gain |
+| A pass over each band after its opaque geometry | Correct | Only the pixels in the cone's outline | One test per band | Chosen |
+
+Recovering the exact surface colour by drawing the lit meshes a second time was also considered. It would roughly double their cost, so the pass scales the pixel it finds instead.
+
+- **Order.** The pass runs in the band, after meshes, ground shadows and cutout billboards and before alpha billboards. It reads the lane's depth and writes the lane's pixels, so lanes and bands need no meeting point. In warping modes it is part of the warped picture.
+- **Work.** The cone's volume is enclosed by 17 points. Their outline on the screen gives the pixels of each row, in steps of eight. Groups whose depth is out of the light's reach are skipped. Two reciprocals per pixel replace square roots and angles.
+- **Brightness.** A pixel holds surface colour times scene light. The pass divides by an estimate of that light from the ambient level and the sun, so an intensity of 1 looks alike by day and by night. Dark pixels have few shades left. Each channel is scaled from the middle of its shade and first moved toward grey by up to half a red step, because rounding errors would otherwise light up as colours.
+- **Several lights.** Their light is summed per pixel and added once.
+- **Reuse.** With `set_band_reuse`, a light that changes redraws only the bands it reaches.
+- **Identical results.** The scalar code repeats the NEON steps, including the reciprocal estimate, so both give the same picture. Every row is computed from the screen's centre, so neither bands nor a guard band move the light or its rounding pattern.
+
+Not measured on the device yet. To price it, use a flat wall that fills the screen, and the same frame without the lights:
+
+```sh
+blit_renderer_bench --cubes 64 --occluder 6 --frames 60
+blit_renderer_bench --cubes 64 --occluder 6 --frames 60 --spot-lights 1|2|4 --spot-size small
+blit_renderer_bench --cubes 64 --occluder 6 --frames 60 --spot-lights 1|2|4 --spot-size large
+```
+
+`spot_pixels` reports how many pixels the lights changed. At 320x240 one small pool changes about 4,600 and one large pool about 42,000, more than half of the screen. Large pools overlap, so 2 and 4 of them show the cost per light at the same place.
+
 ### A vignette without rings
 
 The vignette used to round every pixel alike, so on a plain surface each RGB565 step showed as a ring. It now rounds with

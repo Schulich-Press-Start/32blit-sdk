@@ -2,7 +2,7 @@
 title: Lighting and shadows
 order: 130
 group: 3D games
-summary: The Gouraud, Flat and Unlit lighting modes, directional and point lights, baked light for static geometry, lit billboards, ground shadows, and what each costs.
+summary: The Gouraud, Flat and Unlit lighting modes, directional, point and spot lights, baked light for static geometry, lit billboards, ground shadows, and what each costs.
 ---
 
 ## Lighting modes
@@ -34,6 +34,63 @@ A scene has at most one enabled directional light. Point lights are unlimited to
 To flicker or move a light, write its `Light3D` or `Transform3D` from `update()`. Authoring more than four point lights needs nothing from you: each frame the scene ranks every enabled lamp by the renderer's own falloff, `intensity / (1 + d^2 / range^2)` measured from the closest point of a lamp's `range` sphere to the eye, and sends the four strongest to the renderer. A lamp in a room the player cannot see, or one whose sphere the view volume cannot reach, is not in the running. So a long corridor of torches costs the same as four torches, and `range` competes with `intensity` exactly as it does when the surface is shaded - a wide, dim lamp outranks a bright one whose reach is short.
 
 The four chosen can change between frames, which means a lamp entering or leaving them is a visible change to the shading of a shared wall. Space lamps so a surface is lit by at most four at once if that flicker would read as a bug; a game that needs a fixed set can enable and disable lamps itself, since a disabled lamp never competes.
+
+## Spot lights
+
+A spot light is a cone: a flashlight, a headlight, or a lamp that leaves a pool of light on the floor. The pool is computed for every pixel it touches, so it is round and smooth on any surface, even a wall of two triangles.
+
+![A lamp lights a round pool on a brick floor, and a flashlight shines down the same room](../images/start/3d/spot-lights.png)
+
+In a scene, add a `Light3D` and set `kind` to **Spot**. It shines from its entity along -Z, the way a camera looks. To carry a flashlight, give it a `Parent3D` that names the camera.
+
+| Field | Meaning |
+| --- | --- |
+| `angle` | Width of the cone in degrees, from 1 to 160. 20 is a narrow beam, 60 a wide lamp. |
+| `softness` | How much of the pool fades toward its edge: 0 is a sharp edge, 1 fades from the middle. |
+| `range` | Reach in metres. The light fades to nothing there. |
+| `intensity`, `r`, `g`, `b`, `enabled` | Brightness, colour and on/off, as for other lights. |
+
+```cpp
+#include "game_scene.hpp"
+#include "three_d_components.hpp"
+
+// "flashlight" is a spot Light3D whose parent is the camera.
+void toggle_flashlight(sdk::GameScene &game) {
+  sdk::Light3D *flashlight = game.world.get<sdk::Light3D>(game.world.find("flashlight"));
+  if(flashlight != nullptr) {
+    flashlight->enabled = !flashlight->enabled;
+  }
+}
+```
+
+Without a scene, describe the light with [[sdk::SpotLight3DValue]] and give it to one of the slots of [[sdk::Renderer3D::set_spot_light]] whenever it moves:
+
+```cpp
+#include "three_d.hpp"
+
+// Point a flashlight where the camera looks. Call it after moving the camera.
+bool hold_flashlight(sdk::Renderer3D &renderer, const sdk::Camera3DValue &camera, sdk::Error3D &error) {
+  sdk::SpotLight3DValue light;
+  light.position = camera.position;
+  light.direction.x = camera.target.x - camera.position.x;
+  light.direction.y = camera.target.y - camera.position.y;
+  light.direction.z = camera.target.z - camera.position.z;
+  light.range = 12;
+  light.angle = 35;
+  return renderer.set_spot_light(0, light, error);
+}
+```
+
+What to expect:
+
+- **No shadows.** A spot light shines through walls, and it also lights surfaces that face away from it. Keep `range` short near thin walls. In a level with rooms, a light in a room the player cannot see is not drawn.
+- **Four at a time.** Author as many as you like; each frame the four strongest that can reach the view are drawn. They are counted apart from the four point lights.
+- **It brightens what is already there.** A surface that is almost black without the light shows little of its texture with it. For a night scene, keep `ambient` at 0.65 or more, or leave a weak directional light on.
+- It lights meshes of every lighting mode, `Unlit` and baked ones too, and cutout sprites. A see-through (`Alpha`) sprite or decal takes the light only with `lit` on, and then one value for the whole sprite.
+- `Bake light` leaves spot lights out, because they shine on baked surfaces while the game runs.
+- With [reprojection](3d-reprojection.md) set to `Always`, a carried flashlight moves only when a new picture is rendered, so it can trail a fast turn for a moment.
+
+The cost grows with the part of the screen the cone covers, not with the number of triangles. A small pool is cheap; a wide flashlight close to a wall is the expensive case, and lights that overlap each pay for the pixels they share. A scene without spot lights pays nothing.
 
 ## Ambient light
 
