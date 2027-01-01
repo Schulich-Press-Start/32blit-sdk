@@ -2301,6 +2301,18 @@ Presentations per second at 1 GHz, reprojection off, no frame cap, three runs ea
 | Small-triangle setup | 46.3 to 47.7 | 44.5 to 46.7 | 36.8 to 38.9 |
 | Ground shadows | 47.5 to 47.3 | 46.9 to 47.7 | 39.0 to 48.8 |
 | Longest band first | 47.6 to 47.8 | 47.8 to 52.1 | 49.0 to 49.5 |
+| Characters skinned once per drawn frame | 47.2 to 47.7 | 52.0 to 55.5 | no characters skinned |
+
+The route measured 1.7% slower in the last build of this table than in the one before it, over seven runs, although nothing it draws had changed.
+
+`ReprojectionMode3D::Overlap` renders one frame while the game updates, draws its HUD and presents. Against the same build without it, in one session:
+
+| Mode | First-person level, turning | Plaza |
+|---|---:|---:|
+| Off | 48.5 | 54.6 |
+| Overlap | 52.3 | 59.7, the panel's limit |
+
+Each image is shown one frame later, so it stays off unless a game selects it.
 
 ### Turning with reprojection at one gigahertz
 
