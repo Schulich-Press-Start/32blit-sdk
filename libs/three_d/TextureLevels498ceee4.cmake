@@ -86,6 +86,7 @@ blit3d_replace_once(content "                    int16_t cur_x = x_start;
 blit3d_replace_once(content "                        int32_t r = 0, g = 0, b = 0;
                         if constexpr (!Flat)
 " "                        if constexpr (Varies)
+                        if (levelVaries)
                         {
                             const levels::Level &wanted = allLevels[levelAt(z_scaled_start + static_cast<float>(step) * 0.5f * dz_dx)];
                             if (wanted.texels != sampled.texels)
@@ -126,6 +127,7 @@ blit3d_replace_once(content "                float w_start = Affine ? 1.0f : Fas
                 float u = constantU ? tu0 : u_over_z * w_start;
                 float v = constantV ? tv0 : v_over_z * w_start;
 " "                if constexpr (Varies && Simple && !PixelArt)
+                if (levelVaries)
                 {
                     const levels::Level &wanted = allLevels[levelAt(z_dy_term + (static_cast<float>(x_start) + 0.5f - x2) * dz_dx)];
                     take(wanted);
@@ -153,6 +155,7 @@ blit3d_replace_once(content "                    const float z_scaled_start = z_
                     const uint8_t *chunkCoverage = sampled.coverage;
                     // Texels fetched one by one scale their own coordinates.
                     if constexpr (Varies && (!Simple || PixelArt))
+                    if (levelVaries)
                     {
                         const int wanted = levelAt(z_scaled_start + static_cast<float>(step) * 0.5f * dz_dx);
                         const levels::Level &smaller = allLevels[wanted];
@@ -172,18 +175,40 @@ blit3d_replace_once(content "                                texture,{flatRw,fla
     "                                texture,{flatRw,flatGw,flatBw},mapping,sampled.coverage);" "linear cutout coverage")
 blit3d_replace_once(content "                                {texData, texShiftU, texMaskU, texMaskV}, {flatRw, flatGw, flatBw});"
     "                                {sampled.texels, sampled.shift, sampled.mask_u, sampled.mask_v}, {flatRw, flatGw, flatBw});" "linear span")
-blit3d_replace_once(content "                ::sdk::raster_detail::rasterize_rows(" [=[                const auto drawVariant = [&]<bool Varies>() BLIT3D_INLINE_LAMBDA
-                {
-                ::sdk::raster_detail::rasterize_rows(]=] "row variants")
-blit3d_replace_once(content "                                                  drawSpanSubdivided.template operator()<Simple, Flat, Cutout>(y, x_start, x_end);
+# MSVC compiles the span right only once per rasterizer: with a second expansion it took the
+# unfiltered branch for PixelArt triangles and drew them in one colour. There the varying expansion
+# serves every perspective triangle, which is why it tests levelVaries again.
+blit3d_replace_once(content "            auto drawRows = [&]<bool Simple, bool Flat, bool Cutout = false>() BLIT3D_INLINE_LAMBDA
+            {
+                ::sdk::raster_detail::rasterize_rows(" "            const auto eachRow = [&](auto &&span) BLIT3D_INLINE_LAMBDA
+            {
+                ::sdk::raster_detail::rasterize_rows(" "row walk")
+blit3d_replace_once(content "                                              [&](int y, int16_t x_start, int16_t x_end) BLIT3D_INLINE_LAMBDA
+                                              {
+                                                  drawSpanSubdivided.template operator()<Simple, Flat, Cutout>(y, x_start, x_end);
                                               });
-" "                                                  drawSpanSubdivided.template operator()<Simple, Flat, Cutout, Varies>(y, x_start, x_end);
-                                              });
-                };
+            };
+" "                                              span);
+            };
+            auto drawRows = [&]<bool Simple, bool Flat, bool Cutout = false>() BLIT3D_INLINE_LAMBDA
+            {
                 // Affine coordinates are linear on screen, so one level fits the whole triangle.
+#if defined(_MSC_VER)
+                eachRow([&](int y, int16_t x_start, int16_t x_end)
+                        { drawSpanSubdivided.template operator()<Simple, Flat, Cutout, !Affine>(y, x_start, x_end); });
+#else
                 if constexpr (!Affine)
+                {
                     if (levelVaries)
-                        return drawVariant.template operator()<true>();
-                drawVariant.template operator()<false>();
+                    {
+                        eachRow([&](int y, int16_t x_start, int16_t x_end) BLIT3D_INLINE_LAMBDA
+                                { drawSpanSubdivided.template operator()<Simple, Flat, Cutout, true>(y, x_start, x_end); });
+                        return;
+                    }
+                }
+                eachRow([&](int y, int16_t x_start, int16_t x_end) BLIT3D_INLINE_LAMBDA
+                        { drawSpanSubdivided.template operator()<Simple, Flat, Cutout, false>(y, x_start, x_end); });
+#endif
+            };
 " "row variant choice")
 file(WRITE "${blit3d_textured_raster}" "${content}")
