@@ -23,6 +23,7 @@
 #include "detail/fog.hpp"
 #include "detail/lens_flare.hpp"
 #include "detail/particle_draw.hpp"
+#include "detail/reflection_picture.hpp"
 #include "detail/water.hpp"
 #include "detail/weather.hpp"
 #include <algorithm>
@@ -115,8 +116,11 @@ pip3D::Color color(sdk::Color3D c) { return pip3D::Color::rgb(c.r,c.g,c.b); }
 bool fail(sdk::Error3D& error,sdk::Error3D code) { error=code;return false; }
 bool same(sdk::Vec3D a,sdk::Vec3D b) { return a.x==b.x&&a.y==b.y&&a.z==b.z; }
 bool same(sdk::Color3D a,sdk::Color3D b) { return a.r==b.r&&a.g==b.g&&a.b==b.b; }
+bool same(sdk::Texture3D a,sdk::Texture3D b) { return a.value.owner==b.value.owner&&a.value.generation==b.value.generation&&a.value.slot==b.value.slot; }
+bool same(const sdk::Reflection3DValue& a,const sdk::Reflection3DValue& b) { return same(a.picture,b.picture)&&a.strength==b.strength&&same(a.tint,b.tint); }
 bool same(const sdk::MeshRenderOptions3D& a,const sdk::MeshRenderOptions3D& b) {
- return a.lighting==b.lighting&&a.texture_mapping==b.texture_mapping&&a.double_sided==b.double_sided&&a.filter==b.filter&&a.vertex_colors==b.vertex_colors&&a.mipmaps==b.mipmaps;
+ return a.lighting==b.lighting&&a.texture_mapping==b.texture_mapping&&a.double_sided==b.double_sided&&a.filter==b.filter&&a.vertex_colors==b.vertex_colors&&a.mipmaps==b.mipmaps&&
+  same(a.reflection,b.reflection);
 }
 bool same(const sdk::Billboard3DValue& a,const sdk::Billboard3DValue& b) {
  return a.mode==b.mode&&a.width==b.width&&a.height==b.height&&a.pivot_x==b.pivot_x&&a.pivot_y==b.pivot_y&&
@@ -379,6 +383,9 @@ struct TextureResource {
  void drop_levels() noexcept { levelled.levelCount=1;level_pixels.reset();level_alpha.reset();level_bytes=0; }
  uint16_t width=0,height=0;
  uint64_t revision=0;
+ // A picture for Reflection3DValue, in its own layout. `sky` is what it shows once it shows a sky.
+ bool reflection=false,shows_sky=false;
+ sdk::Sky3DValue sky{};
 };
 struct BillboardResource {
  sdk::Texture3D texture;
@@ -531,6 +538,8 @@ struct InstanceResource {
  ShadowCaster shadow;
  uint32_t shadow_pose_version=0;
  uint64_t shadow_light_version=0;
+ // What the native instance of each lane reads while it mirrors something.
+ pip3D::SurfaceReflection reflection[BLIT3D_RENDER_THREADS];
 };
 template<class T> void retire(Slot<T>& slot) {
  slot.object.reset();slot.references=0;slot.bytes=0;
@@ -596,6 +605,9 @@ struct Renderer3D::Impl {
  // Owners of the instances in `bands`, by the same index.
  std::unique_ptr<InstanceResource*[]> visible;
  std::unique_ptr<uint16_t[]> depth_capture;
+ // One reflection_detail::LayerPass per lane; only there once a reflection was created.
+ static constexpr size_t kept_depth_size=reflection_detail::LayerPass::kept_size(pip3D::SCREEN_WIDTH,pip3D::SCREEN_BAND_HEIGHT);
+ std::unique_ptr<uint16_t[]> kept_depth;
  // Null until prepare_environment(); `surrounded` is false while nothing in it is switched on.
  std::unique_ptr<Atmosphere> atmosphere;
  bool surrounded=false;
@@ -725,6 +737,27 @@ struct Renderer3D::Impl {
   const auto& resource=*textures[texture.value.slot].object;
   return options.mipmaps?&resource.levelled:&resource.texture;
  }
+ // A texture in the reflection layout with nothing painted on it yet.
+ Texture3D blank_reflection(Error3D& error) {
+  using namespace reflection_detail;
+  error=Error3D::None;
+  constexpr size_t pixels=size_t(picture_width)*picture_height,bytes=pixels*sizeof(uint16_t);
+  if(!make_room(bytes)) {error=Error3D::ResourceBudgetExceeded;return {};}
+  const int index=empty(textures.get(),config.max_textures);if(index<0) {error=Error3D::CapacityExceeded;return {};}
+  std::unique_ptr<TextureResource> texture(new(std::nothrow) TextureResource);
+  if(texture) texture->pixels.reset(new(std::nothrow) uint16_t[pixels]);
+  if(!kept_depth) kept_depth.reset(new(std::nothrow) uint16_t[kept_depth_size*BLIT3D_RENDER_THREADS]);
+  if(!texture||!texture->pixels||!kept_depth) {error=Error3D::OutOfMemory;return {};}
+  texture->width=picture_width;texture->height=picture_height;texture->reflection=true;
+  auto& native=texture->texture;
+  native.explicitHeight=true;native.data=texture->pixels.get();native.shiftU=picture_shift;
+  while((1<<native.shiftV)<picture_height) ++native.shiftV;
+  texture->levelled=native;
+  texture->revision=next_revision();
+  auto& slot=textures[index];slot.bytes=bytes;slot.object=std::move(texture);resource_bytes+=bytes;
+  return {handle(uint16_t(index),slot.generation)};
+ }
+ uint16_t* reflection_pixels(Texture3D texture) { return textures[texture.value.slot].object->pixels.get(); }
  // Smaller texture copies only use what the budget leaves over, so they never make a load fail that
  // fitted without them. They are given back here, largest first, and never while drawing.
  bool make_room(size_t bytes) {
@@ -743,8 +776,9 @@ struct Renderer3D::Impl {
  }
  uint64_t texture_revision(Texture3D texture) const { return texture?textures[texture.value.slot].object->revision:0; }
  uint64_t signature(const InstanceResource& resource) const {
-  return mix(mix(mix(signature_seed,resource.revision),meshes[resource.mesh.value.slot].object->revision),
+  const uint64_t result=mix(mix(mix(signature_seed,resource.revision),meshes[resource.mesh.value.slot].object->revision),
    texture_revision(resource.texture));
+  return resource.options.reflection.picture?mix(result,texture_revision(resource.options.reflection.picture)):result;
  }
  void prepare_spot_lights() {
   spot_lights.count=0;
@@ -1271,11 +1305,38 @@ Texture3D Renderer3D::create_texture(const Texture3DView& view,Error3D& error) {
  auto& slot=impl_->textures[index];slot.bytes=bytes;slot.object=std::move(texture);impl_->resource_bytes+=bytes;
  return {impl_->handle(uint16_t(index),slot.generation)};
 }
+Texture3D Renderer3D::create_reflection(ReflectionLook3D look,Error3D& error) {
+ if(look<ReflectionLook3D::Chrome||look>ReflectionLook3D::DarkSteel) {error=Error3D::InvalidRenderOptions;return {};}
+ const auto result=impl_->blank_reflection(error);
+ if(result) reflection_detail::fill_look(look,impl_->reflection_pixels(result));
+ return result;
+}
+Texture3D Renderer3D::create_reflection(const Texture3DView& view,Error3D& error) {
+ if(!view.pixels||!view.width||!view.height||view.width>2048||view.height>2048) {error=Error3D::InvalidTexture;return {};}
+ const auto result=impl_->blank_reflection(error);
+ if(result) reflection_detail::fill_panorama(view,impl_->reflection_pixels(result));
+ return result;
+}
+Texture3D Renderer3D::create_reflection(const Sky3DValue& sky,Error3D& error) {
+ const auto result=impl_->blank_reflection(error);
+ if(result) update_reflection(result,sky,error);
+ return result;
+}
+bool Renderer3D::update_reflection(Texture3D handle,const Sky3DValue& sky,Error3D& error) {
+ error=Error3D::None;
+ if(!impl_->valid(handle.value,impl_->textures.get(),impl_->config.max_textures)) return fail(error,Error3D::InvalidHandle);
+ auto& texture=*impl_->textures[handle.value.slot].object;
+ if(!texture.reflection) return fail(error,Error3D::InvalidHandle);
+ if(texture.shows_sky&&reflection_detail::same_sky_picture(texture.sky,sky)) return true;
+ reflection_detail::fill_sky_picture(sky,texture.pixels.get());
+ texture.sky=sky;texture.shows_sky=true;texture.revision=impl_->next_revision();
+ return true;
+}
 bool Renderer3D::update_texture(Texture3D handle,const Texture3DView& view,Error3D& error) {
  error=Error3D::None;
  if(!impl_->valid(handle.value,impl_->textures.get(),impl_->config.max_textures)) return fail(error,Error3D::InvalidHandle);
  auto& texture=*impl_->textures[handle.value.slot].object;
- if(!view.pixels||view.width!=texture.width||view.height!=texture.height||bool(view.alpha)!=bool(texture.alpha)) return fail(error,Error3D::InvalidTexture);
+ if(!view.pixels||view.width!=texture.width||view.height!=texture.height||bool(view.alpha)!=bool(texture.alpha)||texture.reflection) return fail(error,Error3D::InvalidTexture);
  const size_t count=size_t(view.width)*view.height;
  for(size_t i=0;i<count;++i) texture.pixels[i]=swap_channels(view.pixels[i]);
  if(view.alpha) std::copy_n(view.alpha,count,texture.alpha.get());
@@ -1355,11 +1416,29 @@ bool Renderer3D::set_render_options(Instance3D handle,const MeshRenderOptions3D&
  if(uint32_t(options.lighting)>uint32_t(LightingMode3D::Gouraud)||uint32_t(options.texture_mapping)>uint32_t(TextureMapping3D::Affine)||
     uint32_t(options.filter)>uint32_t(TextureFilter3D::PixelArt))
   return fail(error,Error3D::InvalidRenderOptions);
+ const auto& mirror=options.reflection;
+ const bool no_picture=same(mirror.picture,Texture3D{});
+ if(!(mirror.strength>=0&&mirror.strength<=1)) return fail(error,Error3D::InvalidRenderOptions);
+ if(!no_picture&&(!impl_->valid(mirror.picture.value,impl_->textures.get(),impl_->config.max_textures)||
+    !impl_->textures[mirror.picture.value.slot].object->reflection)) return fail(error,Error3D::InvalidHandle);
  const auto shading=options.lighting==LightingMode3D::Unlit?pip3D::SHADING_UNLIT:
                     options.lighting==LightingMode3D::Flat?pip3D::SHADING_FLAT:pip3D::SHADING_GOURAUD;
  auto& instance=*impl_->instances[handle.value.slot].object;
  if(same(instance.options,options)) return true;
+ if(!no_picture) ++impl_->textures[mirror.picture.value.slot].references;
+ if(instance.options.reflection.picture) --impl_->textures[instance.options.reflection.picture.value.slot].references;
  instance.options=options;instance.revision=impl_->next_revision();
+ const bool shiny=!no_picture&&mirror.strength>0;
+ if(shiny) {
+  const float share=mirror.strength/255.0f;
+  const auto* picture=&impl_->textures[mirror.picture.value.slot].object->texture;
+  uint16_t* kept=impl_->kept_depth.get();
+  for(auto& reflection:instance.reflection) {
+   reflection={picture,1.0f-mirror.strength,mirror.tint.r*share,mirror.tint.g*share,mirror.tint.b*share,kept};
+   kept+=Impl::kept_depth_size;
+  }
+ }
+ const pip3D::SurfaceReflection* reflection=instance.reflection;
  // A null colour array selects Pip3D's uncoloured face path, which is exactly an all-white colour stream.
  const uint8_t* corners=options.vertex_colors?impl_->meshes[instance.mesh.value.slot].object->corner_colors.get():nullptr;
  const auto* material=impl_->material(instance.texture,options);
@@ -1369,6 +1448,7 @@ bool Renderer3D::set_render_options(Instance3D handle,const MeshRenderOptions3D&
   target.setTextureOverride(material);
   target.setPixelArtSampling(options.filter==TextureFilter3D::PixelArt);
   target.setCornerColors(corners);
+  target.setReflection(shiny?reflection++:nullptr);
  });
  return true;
 }
@@ -1537,6 +1617,7 @@ bool Renderer3D::destroy(Instance3D h,Error3D& error) {
  error=Error3D::None;if(!impl_->valid(h.value,impl_->instances.get(),impl_->config.max_instances)) return fail(error,Error3D::InvalidHandle);
  auto& s=impl_->instances[h.value.slot];--impl_->meshes[s.object->mesh.value.slot].references;
  if(s.object->texture) --impl_->textures[s.object->texture.value.slot].references;
+ if(s.object->options.reflection.picture) --impl_->textures[s.object->options.reflection.picture.value.slot].references;
  retire(s);return true;
 }
 bool Renderer3D::destroy(Billboard3D h,Error3D& error) {

@@ -356,7 +356,7 @@ namespace {
     CHECK(red->byte_cost == blue->byte_cost);
     CHECK(mesh->byte_cost >= sizeof(sdk::MeshAsset3D) + mesh->vertices.capacity() * sizeof(sdk::Vertex3D)
                             + mesh->primitives.capacity() * sizeof(sdk::MeshPrimitive3D) + 9 * sizeof(uint32_t));
-    CHECK(red->byte_cost < red->texture->byte_cost);
+    CHECK(red->byte_cost < sizeof(sdk::MaterialAsset3D) + red->texture->byte_cost);
     bytes.reset(); dom.reset(); rgba.reset();
     CHECK(weak_bytes.expired() && weak_dom.expired() && weak_rgba.expired());
 
@@ -420,6 +420,26 @@ namespace {
     rejects([&] { assets.material3d("assets/bad.material.json"); }, "assets/bad.material.json", "integer");
     project.json("assets/bad.material.json", Json{{"version",1},{"color",{256,0,0}}});
     rejects([&] { assets.material3d("assets/bad.material.json"); }, "assets/bad.material.json", "255");
+    project.json("assets/bad.material.json", Json{{"version",1},{"reflection","Silver"}});
+    rejects([&] { assets.material3d("assets/bad.material.json"); }, "assets/bad.material.json", "Chrome");
+    project.json("assets/bad.material.json", Json{{"version",1},{"reflection","Picture"}});
+    rejects([&] { assets.material3d("assets/bad.material.json"); }, "assets/bad.material.json", "reflection_picture");
+    project.json("assets/bad.material.json", Json{{"version",1},{"reflection","Gold"},{"reflection_strength",1.5}});
+    rejects([&] { assets.material3d("assets/bad.material.json"); }, "assets/bad.material.json", "between 0 and 1");
+    // What the editor writes reads back the same, with a short decimal; None leaves nothing behind.
+    Json shiny{{"version",1},{"texture",""}};
+    const Json matt = shiny;
+    sdk::MaterialReflection3D reflection;
+    reflection.look = sdk::ReflectionLook3D::Picture;reflection.picture = "assets/checker.png";
+    reflection.strength = .7f;reflection.tint = {10,20,30};
+    sdk::ProjectAssets::set_material_reflection3d(shiny, reflection);
+    CHECK(shiny.dump().find("0.7,") != std::string::npos);
+    project.json("assets/shiny.material.json", shiny);
+    const auto read_back = assets.material3d("assets/shiny.material.json");
+    CHECK(read_back->reflection.look == reflection.look && read_back->reflection.strength == .7f && read_back->reflection.tint.g == 20);
+    CHECK(read_back->reflection_picture == assets.texture3d("assets/checker.png"));
+    sdk::ProjectAssets::set_material_reflection3d(shiny, {});
+    CHECK(shiny == matt);
     project.json("assets/cutout.material.json", Json{{"version",1},{"texture","assets/alpha.png"}});
     const auto cutout = assets.material3d("assets/cutout.material.json");
     CHECK(cutout->texture->alpha.size() == 1 && cutout->texture->alpha[0] < 255);

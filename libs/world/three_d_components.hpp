@@ -65,11 +65,26 @@ namespace sdk {
     char texture[path_field_size] = {};
     /// @brief Multiply the mesh's vertex colours in; false draws the mesh as if every vertex were white.
     bool vertex_colors = true;
+    /// @brief Shiny metal: what the surface mirrors. Material keeps each material's own setting. The
+    /// picture is prepared in advance, so other objects never appear in it. A runtime change must name
+    /// a look the scene already loaded (see Scene3D::preload_reflection).
+    ReflectionLook3D reflection = ReflectionLook3D::Material;
+    /// @brief Project-relative panorama that the Picture look mirrors; the other looks ignore it.
+    char reflection_picture[path_field_size] = {};
+    /// @brief How much of the surface is mirror, from 0 to 1; multiplies the material's strength. The
+    /// rest shows the surface's own colour and texture.
+    float reflection_strength = 1;
+    /// @brief Tint multiplied with what the surface mirrors, 0 to 255 per channel.
+    uint32_t reflection_r = 255, reflection_g = 255, reflection_b = 255;
   };
   /** @var MeshRenderer3D::g
       @brief Green tint, 0 to 255. */
   /** @var MeshRenderer3D::b
       @brief Blue tint, 0 to 255. */
+  /** @var MeshRenderer3D::reflection_g
+      @brief Green tint of the reflection, 0 to 255. */
+  /** @var MeshRenderer3D::reflection_b
+      @brief Blue tint of the reflection, 0 to 255. */
 
   /// @brief A perspective camera looking along -Z of the entity's pose.
   struct Camera3D {

@@ -150,6 +150,16 @@ namespace sdk {
     /// @param contents JSON text of the descriptor.
     /// @throws ProjectAssetError for the same path and content problems material3d() reports.
     void check_material3d(std::string_view descriptor_path, std::string_view contents);
+    /// @brief Read the optional reflection fields of a parsed .material.json, without loading the picture.
+    /// @param descriptor The whole descriptor.
+    /// @param descriptor_path Named in the error.
+    /// @return The settings; the defaults mirror nothing.
+    /// @throws ProjectAssetError for an unknown look or a value out of range.
+    static MaterialReflection3D material_reflection3d(const nlohmann::json &descriptor, std::string_view descriptor_path);
+    /// @brief Write reflection fields that material_reflection3d() reads back. A look of None removes them all.
+    /// @param descriptor The descriptor to change; its other fields stay as they are.
+    /// @param reflection The settings; a Picture look needs its picture.
+    static void set_material_reflection3d(nlohmann::json &descriptor, const MaterialReflection3D &reflection);
     /// @brief Check new .mesh.json contents as if they were saved at @p descriptor_path; same rules as check_material3d().
     /// Referenced materials and their textures load from the project as usual.
     void check_mesh3d(std::string_view descriptor_path, std::string_view contents);

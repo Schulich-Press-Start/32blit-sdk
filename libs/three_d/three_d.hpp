@@ -10,6 +10,7 @@ namespace sdk {
 
 struct Affine3D;
 struct Environment3DValue;
+struct Sky3DValue;
 /// @brief Recoverable validation/resource errors. With exceptions disabled, exhaustion
 /// of the platform's underlying STL heap remains a fatal runtime condition.
 enum class Error3D : uint8_t {
@@ -216,6 +217,37 @@ enum class LightingMode3D : uint32_t { Unlit=0, Flat=1, Gouraud=2 };
 enum class TextureMapping3D : uint32_t { Perspective=0, Affine=1 };
 /// @brief Plain nearest-texel sampling, or pixel-art sampling that keeps texel edges crisp when magnified.
 enum class TextureFilter3D : uint32_t { Nearest=0, PixelArt=1 };
+/// @brief What a shiny surface mirrors. Chrome to DarkSteel are ready-made pictures of a bright studio.
+/// uint32_t storage so components can register it.
+enum class ReflectionLook3D : uint32_t {
+  /// @brief Use the material's own setting. Only MeshRenderer3D::reflection can say this.
+  Material=0,
+  /// @brief Mirror nothing.
+  None=1,
+  /// @brief Bright silver with strong contrast.
+  Chrome=2,
+  /// @brief Warm yellow with pale highlights.
+  Gold=3,
+  /// @brief Reddish brown with soft pink highlights.
+  Copper=4,
+  /// @brief Nearly black with cold highlights.
+  DarkSteel=5,
+  /// @brief The colours of the scene's sky, and its sun.
+  Sky=6,
+  /// @brief A picture of the project.
+  Picture=7
+};
+/// @brief How a mesh instance mirrors its surroundings. The mirrored picture is prepared in advance:
+/// it follows the camera and the object as they turn, but other objects never appear in it.
+struct Reflection3DValue {
+  /// @brief A picture from Renderer3D::create_reflection(), or an empty handle for a surface that mirrors nothing.
+  Texture3D picture{};
+  /// @brief How much of the surface is mirror, from 0 to 1. The rest shows the instance's own colour
+  /// and texture; 0 draws exactly what an empty picture draws.
+  float strength=1;
+  /// @brief Colour multiplied with the mirrored picture.
+  Color3D tint{};
+};
 /// @brief Per-instance mesh drawing options.
 struct MeshRenderOptions3D {
   /// @brief How faces are lit.
@@ -231,6 +263,10 @@ struct MeshRenderOptions3D {
   /// @brief Use the smaller copies of the texture that Config3D::mipmaps builds; without them this
   /// has no effect. false always samples the full-size texture.
   bool mipmaps=true;
+  /// @brief Shiny metal. Flat lighting mirrors with each face's own direction, Gouraud and Unlit with the
+  /// vertex normals, so smooth normals give smooth metal. Lights, shadows and vertex colours still
+  /// darken it. Costs nothing while the picture is empty.
+  Reflection3DValue reflection{};
 };
 /// @brief Ambient level a renderer starts with, and the default of set_ambient().
 constexpr float default_ambient3d=.65f;
@@ -437,6 +473,31 @@ public:
   /// @param error Receives the reason on failure.
   /// @return The texture, or an empty handle on failure.
   Texture3D create_texture(const Texture3DView& texture, Error3D& error);
+  /// @brief Create one of the built-in pictures for Reflection3DValue::picture. Any number of instances
+  /// can share it. It counts as one texture of 16 KB; destroy() frees it.
+  /// @param look Chrome, Gold, Copper or DarkSteel.
+  /// @param error InvalidRenderOptions for another look, or the reason create_texture() would give.
+  /// @return The picture, or an empty handle on failure.
+  Texture3D create_reflection(ReflectionLook3D look, Error3D& error);
+  /// @brief Create a reflection picture from a panorama: an image that shows everything around one
+  /// place. Its middle looks along -Z and its left and right edges meet behind, at +Z. The top row is
+  /// straight up and the bottom row straight down. It is stored at 128x64, so small images are enough.
+  /// @param panorama Pixels of any size up to 2048x2048; twice as wide as high looks right. Alpha is ignored.
+  /// @param error InvalidTexture for missing pixels or a bad size, or the reason create_texture() would give.
+  /// @return The picture, or an empty handle on failure.
+  Texture3D create_reflection(const Texture3DView& panorama, Error3D& error);
+  /// @brief Create a reflection picture with the colours and the sun of a sky. Clouds and stars are left out.
+  /// @param sky The sky; `enabled` is ignored.
+  /// @param error The reason create_texture() would give.
+  /// @return The picture, or an empty handle on failure.
+  Texture3D create_reflection(const Sky3DValue& sky, Error3D& error);
+  /// @brief Repaint a reflection picture after the sky changed; no allocation. An equal sky costs
+  /// nothing, so it can be called every frame.
+  /// @param reflection A live picture from any create_reflection().
+  /// @param sky The sky; `enabled` is ignored.
+  /// @param error InvalidHandle for a texture that is not a reflection picture.
+  /// @return false on failure.
+  bool update_reflection(Texture3D reflection, const Sky3DValue& sky, Error3D& error);
   /// @brief Place a mesh in the scene; set its pose with set_transform.
   /// @param mesh A live mesh.
   /// @param texture A live texture, or an empty handle for untextured geometry.
@@ -462,6 +523,7 @@ public:
   /// @return false on failure.
   bool set_billboard_texture(Billboard3D billboard, Texture3D texture, Error3D& error);
   /// @brief Same-size RGB565/alpha replacement; alpha-plane presence must match creation.
+  /// Reflection pictures have their own update_reflection().
   /// Null alpha costs two bytes per pixel; nonnull costs three. No update allocation.
   /// @param texture A live texture.
   /// @param view New pixels of the same size.
@@ -475,7 +537,7 @@ public:
   /// @param error Receives the reason on failure.
   /// @return false on failure.
   bool set_material(Instance3D instance, Texture3D texture, Color3D color, Error3D& error);
-  /// @brief Independent per-instance lighting, texture mapping and face culling; no allocation.
+  /// @brief Independent per-instance lighting, texture mapping, face culling and reflection; no allocation.
   /// Invalid handles/options leave all prior state intact. Billboards are unaffected.
   /// @param instance A live instance.
   /// @param options The new options.
@@ -584,7 +646,7 @@ public:
   bool destroy(Mesh3D mesh, Error3D& error);
   /// @brief Free a texture. Referenced resources cannot be destroyed.
   /// @param texture A live texture.
-  /// @param error ResourceInUse while an instance or billboard uses it.
+  /// @param error ResourceInUse while an instance or billboard uses it, also as a reflection.
   /// @return false on failure.
   bool destroy(Texture3D texture, Error3D& error);
   /// @brief Clears owned instances, billboards and resources, invalidating their handles.

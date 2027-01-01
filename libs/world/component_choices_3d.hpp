@@ -26,6 +26,11 @@ namespace sdk::detail {
     static constexpr FieldChoice values[] = {{0, "Nearest"}, {1, "PixelArt"}};
     static constexpr uint8_t count = 2;
   };
+  template<> struct field_choices_of<ReflectionLook3D> {
+    static constexpr FieldChoice values[] = {{0, "Material"}, {1, "None"}, {2, "Chrome"}, {3, "Gold"},
+                                             {4, "Copper"}, {5, "DarkSteel"}, {6, "Sky"}, {7, "Picture"}};
+    static constexpr uint8_t count = 8;
+  };
   template<> struct field_choices_of<BillboardMode3D> {
     static constexpr FieldChoice values[] = {{0, "Fixed"}, {1, "AxialY"}, {2, "Camera"}};
     static constexpr uint8_t count = 3;

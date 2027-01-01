@@ -318,6 +318,89 @@ namespace {
     CHECK(screen.pixels == noon);
   }
 
+  // Shiny metal depends on the camera, so every mode must use the shown frame's own, still and after the
+  // camera moved.
+  void check_every_mode(View &view) {
+    const auto direct = [&](float x) {
+      Image screen;
+      sdk::Error3D error;
+      const auto camera = camera_at(x);
+      if(!view.scene.render(screen.surface, error, &camera)) test_support::fail(__FILE__, __LINE__, sdk::error_text(error));
+      return screen.pixels;
+    };
+    const auto first = direct(0), second = direct(.8f);
+    CHECK(first != second);
+    for(const auto mode : {Mode::Off, Mode::Overlap, Mode::Always, Mode::Adaptive}) {
+      if(mode != Mode::Off && !sdk::Reprojection3D::available()) continue;
+      auto values = mode == Mode::Adaptive ? eager_adaptive() : settings(mode);
+      // Any warp of the first picture to the second camera misses too much, so a fresh one is drawn.
+      values.max_fill_span_px = 1;
+      values.max_missing_fraction = .0001f;
+      sdk::Reprojection3D frames(view.scene, values);
+      Image screen;
+      const size_t before = test_support::allocations;
+      for(int i = 0; i < 6; ++i) {
+        show(frames, screen, 0);
+        CHECK(screen.pixels == first);
+      }
+      // Overlap shows a picture one frame after it was asked for.
+      for(int i = 0; i < 3; ++i) show(frames, screen, .8f);
+      CHECK(screen.pixels == second);
+      if(mode == Mode::Off) CHECK(test_support::allocations == before);
+    }
+  }
+
+  // A mirror and a large floor that reflect a built-in look and the sky.
+  void reflections_are_the_same_in_every_mode(const Project &project) {
+    const std::string text = "scene 1 Shiny\nentity floor\n Transform3D y=-1 rotation_x=-.70711 rotation_w=.70711 scale_x=9 scale_y=9\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json reflection=6 reflection_strength=.6\n"
+      "entity card\n Transform3D x=.3 z=1 rotation_y=.25882 rotation_w=.96593\n MeshRenderer3D mesh=assets/quad.mesh.json reflection=3 reflection_g=200\n"
+      "entity sun\n Transform3D rotation_x=-.38268 rotation_w=.92388\n Light3D\nentity sky\n Sky3D time=17.2\n"
+      "entity camera\n Transform3D z=5\n Camera3D fov=60 near_plane=.1 far_plane=40\n";
+    View view(project, text);
+    check_every_mode(view);
+  }
+
+  // Everything that is drawn over finished pixels treats metal like any other surface: a spot light makes what
+  // it mirrors brighter, fog covers it, and its round shadow falls on the ground.
+  void metal_shares_the_scene_with_light_fog_and_shadow(const Project &project) {
+    enum Part { Gold = 1, Lamp = 2, Fog = 4, Shadow = 8, All = 15 };
+    const auto text = [](int parts) {
+      return std::string("scene 1 Gold\nentity floor\n Transform3D y=-1 rotation_x=-.70711 rotation_w=.70711 scale_x=9 scale_y=9\n"
+        " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json\n"
+        "entity ground\n Transform3D y=-1.1\n Collider3D size_x=18 size_y=.2 size_z=18\n"
+        "entity card\n Transform3D x=.3 rotation_y=.25882 rotation_w=.96593\n MeshRenderer3D mesh=assets/quad.mesh.json") +
+        (parts & Gold ? " reflection=3\n" : "\n") + (parts & Shadow ? " RoundShadow3D radius=1.5 opacity=.9 max_height=3 feet_y=-1\n" : "") +
+        "entity sun\n Transform3D rotation_x=-.38268 rotation_w=.92388\n Light3D intensity=.4\n" +
+        (parts & Lamp ? "entity lamp\n Transform3D x=.3 z=4\n Light3D kind=2 angle=60 range=12\n" : "") +
+        (parts & Fog ? "entity fog\n Fog3D start=2 end=12 use_sky_color=false r=255 g=0 b=255\n" : "") +
+        "entity camera\n Transform3D z=5\n Camera3D fov=60 near_plane=.1 far_plane=40\n";
+    };
+    View view(project, text(All));
+    const auto draw = [&](int parts) {
+      view.load(text(parts));
+      Image screen;
+      sdk::Error3D error;
+      const auto camera = camera_at(0);
+      if(!view.scene.render(screen.surface, error, &camera)) test_support::fail(__FILE__, __LINE__, sdk::error_text(error));
+      return screen.pixels;
+    };
+    const auto all = draw(All), matt = draw(All - Gold), dark = draw(All - Lamp), clear = draw(All - Fog), bare = draw(All - Shadow);
+    size_t metal = 0, brighter = 0, purple = 0, shaded = 0;
+    for(size_t i = 0; i < all.size(); ++i) {
+      shaded += all[i] != bare[i];
+      if(all[i] == matt[i]) continue;
+      ++metal;
+      brighter += (all[i] >> 5 & 63) > (dark[i] >> 5 & 63);
+      purple += (all[i] >> 5 & 63) < (clear[i] >> 5 & 63);
+    }
+    CHECK(metal > all.size() / 50);
+    CHECK(brighter > metal * 9 / 10 && purple > metal * 9 / 10);
+    CHECK(shaded > all.size() / 400);
+    view.load(text(All));
+    check_every_mode(view);
+  }
+
   // A red card a quarter of a metre from the eye, nearer than any drop, in front of a sky at sunset.
   std::string card_text(float x, bool rain, bool flare) {
     return "scene 1 Card\nentity card\n Transform3D x=" + std::to_string(x) + " y=.046 z=4.75 scale_x=.05 scale_y=.05\n"
@@ -643,6 +726,8 @@ int main() {
   a_warped_picture_is_enlarged_whole(project);
   an_empty_scene_is_cleared_graded_and_enlarged(project);
   the_surroundings_are_the_same_in_every_mode(project);
+  reflections_are_the_same_in_every_mode(project);
+  metal_shares_the_scene_with_light_fog_and_shadow(project);
   weather_and_flare_belong_to_the_shown_picture(project);
   reused_bands_keep_the_flare(project);
   a_hud_stays_untouched(project);

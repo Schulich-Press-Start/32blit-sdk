@@ -29,7 +29,8 @@ namespace sdk {
   SDK_COMPONENT(Transform3D, x, y, z, rotation_x, rotation_y, rotation_z, rotation_w, scale_x, scale_y, scale_z);
   SDK_COMPONENT(Parent3D, parent);
   SDK_COMPONENT(MeshRenderer3D, mesh, material, visible, cast_shadows, lighting, texture_mapping, double_sided, filter,
-                r, g, b, textured, texture, vertex_colors);
+                r, g, b, textured, texture, vertex_colors,
+                reflection, reflection_picture, reflection_strength, reflection_r, reflection_g, reflection_b);
   SDK_COMPONENT(Camera3D, fov, near_plane, far_plane, active);
   SDK_COMPONENT(Light3D, kind, r, g, b, intensity, range, enabled, cast_shadows, shadow_plane_y, shadow_opacity, ambient,
                 angle, softness);
@@ -123,6 +124,17 @@ namespace sdk {
       return "MeshRenderer3D filter must be 0 (Nearest) or 1 (PixelArt).";
     if(value.r > 255 || value.g > 255 || value.b > 255)
       return "MeshRenderer3D tint channels r, g and b must be integers between 0 and 255.";
+    if(uint32_t(value.reflection) > uint32_t(ReflectionLook3D::Picture))
+      return "MeshRenderer3D reflection must be 0 (Material) to 7 (Picture).";
+    if(!std::memchr(value.reflection_picture, 0, sizeof(value.reflection_picture)) ||
+       (*value.reflection_picture && !valid_project_relative_path(value.reflection_picture)))
+      return "MeshRenderer3D reflection_picture must be an empty or project-relative image path.";
+    if(value.reflection == ReflectionLook3D::Picture && !*value.reflection_picture)
+      return "MeshRenderer3D reflection is Picture, so choose a reflection_picture.";
+    if(!(value.reflection_strength >= 0 && value.reflection_strength <= 1))
+      return "MeshRenderer3D reflection_strength must be between zero and one.";
+    if(value.reflection_r > 255 || value.reflection_g > 255 || value.reflection_b > 255)
+      return "MeshRenderer3D reflection tint channels must be integers between 0 and 255.";
     return nullptr;
   }
 

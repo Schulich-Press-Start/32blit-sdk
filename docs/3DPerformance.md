@@ -9,6 +9,7 @@ This reference covers the public SDK software renderer, scene update path and th
 | Preparation and ownership | Prepare meshes, textures, per-instance caches, queues and sprite timings before publication. Share immutable decoded assets and prepared clip timings; retain validated scene assets within the cache budget. | No asset decoding, uploads or new scratch allocation in rendering/playback. Failed preparation/reload leaves the previous world and resources usable. Reload creates a new asset generation; cache reuse must not bypass validation of new data. Payload budget is not total RAM. |
 | Mesh projection | `MeshProjection498ceee4.cmake` retains chunk-granular vertex caches, including meshes spanning several chunks. Prepare each visible chunk once instead of thrashing one window across bands. | World positions/normals follow the instance pose; screen projections follow every camera frame. Shared geometry does not mean shared mutable instance scratch. Preserve clipping, lighting, depth, sampling and draw order. |
 | Vertex colours | `VertexColor498ceee4.cmake` reads an optional renderer-owned RGB8 array per face corner (source face order) once per face; uncoloured instances select the original face body once per chunk. See [Vertex colours](#vertex-colours). | Meshes without colours add no storage and no per-face or per-pixel work, and render byte-identically. White corners multiply by exactly 1.0. Smooth (Gouraud) feeds per-corner colours into the existing per-corner lighting; Flat/Unlit/Phong/lightmap use the rounded corner average once per face. No per-frame allocation. |
+| Shiny metal | `MetalReflection498ceee4.cmake` and `detail/reflection.hpp` turn each corner's mirror direction into a place in a small picture and draw it with the ordinary textured spans. See [Shiny metal: one picture, looked up at the corners](#shiny-metal-one-picture-looked-up-at-the-corners). | Instances without a reflection take the code they took before, chosen once per instance. Compare the machine code of `drawMeshInstanceBanded` and `fillTexturedCorners` with the old build after any change here. Strength 0 is the normal material to the last bit. Pictures are filled at load or when the sky changes, never per frame, and both lanes only read them. |
 | Ground shadows | `detail/ground_shadow.hpp` projects each caster once per pose and light, picks the faces to draw once per view, and marks covered pixels in a one-bit mask per band. The mask is shaded after all casters. See [Ground shadows: fewer faces, one mask](#ground-shadows-fewer-faces-one-mask). | Horizontal ground receivers only, explicit directional light and independent instance caches. Do not reject a visible projected shadow merely because its caster is outside the source frustum. A ground pixel darkens at most once per frame. Respect opaque/cutout foreground depth; no new point-light or arbitrary-receiver semantics. |
 | Textured spans | `TexturedSpan498ceee4.cmake` specializes the simple base-texture path; `RasterSpans498ceee4.cmake` connects its real inner loop to the scalar/NEON helper. Triangles with no covered rows skip reciprocal/UV setup after the original degeneracy check. Perspective texture coordinates are corrected separately from same-image optimizations below. | Preserve coverage, depth/light/mip subdivision boundaries (at most 16 pixels), RGB565 channel rounding, wrapping, depth comparisons and return semantics. Varying perspective UV must follow the pixel-centre projective planes, not a linear chord between chunk endpoints. Preserve affine and PixelArt behavior and the general mip/fog path. |
 | Billboard spans | `detail/billboard_span.hpp` draws sprites and decals eight pixels at a time; `Billboard498ceee4.cmake` chooses it once per triangle and keeps the per-pixel loop for fog, light that varies over the triangle and perspective outside the helper's limits. See [Billboard spans](#billboard-spans-eight-pixels-at-a-time). | Pixels and depth equal the per-pixel loop's, including the rounding of its running sums and divisions. Alpha billboards read depth and never write it. |
@@ -2398,6 +2399,62 @@ On the handheld at 1 GHz, reprojection off, six runs each in one session:
 
 Off is within run-to-run variation. On costs 1 to 4%, so a game should turn it on only for fine textures seen far away.
 
+### Shiny metal: one picture, looked up at the corners
+
+Each corner mirrors the view direction about its normal, finds that direction in a 128x64 picture of the surroundings, and the triangle is textured with the picture. The corner already has its world position, normal and light, so the extra work is one square root and one division per corner.
+
+Four ways were considered. The first two were rejected on paper, the last two were compared with the calculation below:
+
+| Way | Result |
+|---|---|
+| Along every row in a cube map, as later upstream versions do for large triangles | Nearly exact, but it needs a span loop of its own, which also splits where two faces of the cube meet |
+| A picture fixed to the view ("matcap") | Simple, but the reflection turns with the camera, so looking around looks wrong |
+| Two round pictures, seen from above and from below | Triangles at the horizon bend it and switch pictures there |
+| One unrolled panorama (**kept**) | Level lines stay level between corners, and the two edges of the picture meet without a seam |
+
+Average angle between the looked-up and the exact direction on a ball four radii away, with corners as the only exact points. "Horizon" is the height error within 20 degrees of the horizon, where the picture has its strongest edge, and "jump" the largest difference between two triangles at the middle of their shared edge:
+
+| Ball | Panorama: average, horizon, jump | Two round pictures: average, horizon, jump |
+|---|---:|---:|
+| 8 x 6 | 11.8, 3.0, 100 | 13.9, 19.1, 75 |
+| 12 x 8 | 7.4, 1.8, 0 | 6.7, 9.7, 38 |
+| 16 x 12 | 4.0, 0.9, 0 | 3.8, 5.6, 22 |
+| 24 x 16 | 2.1, 0.4, 0 | 1.8, 2.7, 10 |
+
+The panorama's own weak places are straight up and down, where all its columns meet. The pictures fade to one colour there, which hides the jump of very coarse meshes.
+
+- **Columns without an angle.** The column comes from `x / (|x| + |z|)` instead of an arctangent, and the picture is stored to match.
+- **Mapping.** A triangle whose corners differ by less than 5% in eye distance uses affine spans. Others use exact perspective.
+- **Large flat faces.** On a wall close to the camera the corners mirror directions far apart, and straight steps between their places leave the true path. Mirror directions on a flat face are linear in the surface point, so a triangle larger than 40 pixels and wider than about 25 degrees finds its place again every 16 pixels.
+- **Own colour and texture.** At strength 1 an untextured surface is one ordinary textured triangle. Otherwise `LayerPass` keeps a copy of the depth under the triangle, the ordinary rasterizer draws the first part, and the pass adds the second part wherever the depth changed. That works the same for cutouts, `PixelArt`, mipmaps and both mappings. The copy has room for one band per lane and is allocated with the first picture.
+- **The ordinary code does not know about reflections.** The first version made the second part a template argument of the textured triangle and asked for a reflection inside the loop over a mesh's chunks. That doubled every textured variant, added about 136 KB to the 32blit example, and GCC laid out the ordinary loops differently. Now the rasterizer and that loop are the ones without reflections, and compile to the same instructions as before. Mirroring meshes have a small copy of the loop, chosen once per instance in `drawBandInstances`. The drawing code for them lives in a section of its own, `.text_reflection`, behind the other code.
+- **Skinned and scaled meshes** need nothing special: the normals of the pose are already there.
+
+`Blit3D.Reflection` compares every pixel of a turning, unevenly scaled ball and of walls with the exact mirror direction. Ten scenes of `blit_renderer_bench` without reflections gave the checksums of the build before this change.
+
+Measured on a Miyoo Mini Plus at 1 GHz with two lanes, `blit_reflection_bench 120 3`. Frame time in ms, median of three passes:
+
+| Shape | Colour, smooth light | Texture, smooth light | Gold, full | Gold over colour, half | Gold over texture, half |
+|---|---:|---:|---:|---:|---:|
+| Smooth ball, small | 1.47 | 1.39 | 1.50 | 1.78 | 2.06 |
+| Smooth ball, 45,000 pixels | 2.74 | 4.59 | 5.57 | 7.09 | 7.89 |
+| Coarse ball, 41,000 pixels | 1.61 | 2.97 | 4.48 | 5.07 | 5.58 |
+| Sword held close, 7,000 pixels | 1.21 | 1.34 | 1.61 | 1.85 | 2.10 |
+
+With reflections unused, `blit_renderer_bench --cubes 64 --frames 120 --moving-camera` changed by this much against the build without them, over eight runs each, with the same pictures:
+
+| Scene | Frame time | CPU time, both cores |
+|---|---:|---:|
+| Textured | -0.01 ms | -0.01 ms (-0.1%) |
+| `--flat` | +0.07 ms, within noise | +0.11 ms (+1.4%) |
+| `--untextured` | -0.18 ms | -0.32 ms (-3.4%) |
+
+The mesh code has the same instructions in both builds, so the last two rows are most likely its new place in the program.
+
+Two costs do not show in these times. The first picture also allocates working memory for the second part, outside the resource budget: about 76 KiB at 320x240 with four bands and two lanes, about 5 KiB at 160x120 with eight bands and one lane. The code adds about 28 KB to the 32blit example, whether or not a game uses reflections.
+
+To measure it, configure with `-DBLIT3D_WIDTH=320 -DBLIT3D_HEIGHT=240 -DBLIT3D_BANDS=4`, build `blit_reflection_bench` and run it on the handheld. It draws the same meshes with their normal material and with reflections, small and large on the screen.
+
 ### Sharing bands between two cores
 
 Both lanes claim bands from one counter. The order used to be fixed, so a long band could be claimed last while the other lane had nothing left: in the private plaza one lane drew three of four bands and the other waited 3.5 ms a frame. `BandWork` now keeps each band's time from the last frame and hands out the longest first. Which lane draws a band never changes the image.
@@ -2721,7 +2778,7 @@ The null values describe genuinely unavailable fields in that historical summary
 The current dependency contract is in `libs/three_d/Dependencies.cmake`: Pip3D `498ceee4b8a5f0384d6d6cf3e2508d288dc47393` and PipCore `9759d18f6f24c32711ca8d9f63d507a782a3ba09`, downloaded with archive SHA256 verification. Local FetchContent overrides must point to repository roots and remain subject to source checks. Ordinary 2D package consumers should not fetch either dependency.
 
 1. Review the upstream source changes and the exact source list compiled by Blit3D; do not start using upstream ESP-IDF component registration, asset prebuilds or PipCore drivers. Only selected PipCore configuration/display/platform contracts are needed.
-2. Inventory every composed adaptation: lighting shader in `Dependencies.cmake`; `ProjectionAspect`, `MeshProjection`, `AffineTransform`, `Physics`, `Billboard`, `TexturedSpan`, `RasterSafety`, `ThreadState`, `RenderModes`, `MeshFilter`, `VertexColor`, `RasterSpans`, `TexturePerspective`, `Occlusion`, `TriangleSetup` and `TextureLevels`, currently suffixed `498ceee4`. Preserve their composition order and private staging/final include roots. Quoted includes can require copied adjacent `.cpp` files; include-path order alone does not override them. The perspective correction composes after the span integration and stages shared address/depth/light helpers; an upstream update must revalidate both ordinary and Lightmap sampling, not just one generated shader hash.
+2. Inventory every composed adaptation: lighting shader in `Dependencies.cmake`; `ProjectionAspect`, `MeshProjection`, `AffineTransform`, `Physics`, `Billboard`, `TexturedSpan`, `RasterSafety`, `ThreadState`, `RenderModes`, `MeshFilter`, `VertexColor`, `RasterSpans`, `TexturePerspective`, `Occlusion`, `TriangleSetup`, `TextureLevels` and `MetalReflection`, currently suffixed `498ceee4`. Preserve their composition order and private staging/final include roots. Quoted includes can require copied adjacent `.cpp` files; include-path order alone does not override them. The perspective correction composes after the span integration and stages shared address/depth/light helpers; an upstream update must revalidate both ordinary and Lightmap sampling, not just one generated shader hash.
 3. For each changed upstream input, review semantics and regenerate the intended private output. Source and output identities are normalized LF hashes; CRLF normalization is not permission to accept other content. An unexpected source must fail configure. Never delete a hash assertion, accept arbitrary hashes or update the expected hash merely to get a build through. Version/review genuinely new adaptations against the new vendor revision; vendor checkouts remain untouched.
 4. Check private mutable render globals/caches and all per-instance scratch for lane isolation, and retain read-only sharing only where actually immutable. Recheck prepare-time memory bounds, stale handle/session ownership, multi-chunk meshes, moving camera invalidation, shared geometry, shallow raster edges, sprite alpha/depth/order, shadow receiver tests and all render options.
 5. Run both focused headless configurations above. Preserve worker stop/restart/publication tests; physics queued-force timing, trigger/contact bounds, synchronous steps, zone replacement, timestep-correct buoyancy drag and quantitative restitution/bounce/rest coverage; scene mutation/validation and motion/interpolation timing. Exercise changed band/profile edge cases with a small targeted run, not timing thresholds.

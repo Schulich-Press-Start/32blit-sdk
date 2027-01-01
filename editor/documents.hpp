@@ -17,6 +17,9 @@
 #include <memory>
 #include <vector>
 #include <nlohmann/json.hpp>
+#ifndef __EMSCRIPTEN__
+#include "../libs/game_scene/scene_3d_assets.hpp"
+#endif
 
 namespace sdk { class ProjectAssets; struct ModelImportResult; }
 namespace editor {
@@ -195,6 +198,7 @@ namespace editor {
       nlohmann::json descriptor;
       float color[3] = {1, 1, 1};
       std::string texture, error;
+      sdk::MaterialReflection3D reflection;
       bool needs_parse = true, valid = false;
       void parse(const std::string &source);
     };

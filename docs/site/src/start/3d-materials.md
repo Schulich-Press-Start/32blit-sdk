@@ -3,7 +3,7 @@ title: Materials, textures and vertex colours
 nav_title: Materials and textures
 order: 110
 group: 3D games
-summary: Material files, texture formats and limits, cutout, texture filters, perspective and affine mapping, vertex colours, and which material settings a game can change while it runs.
+summary: Material files, shiny metal, texture formats and limits, cutout, texture filters, perspective and affine mapping, vertex colours, and which material settings a game can change while it runs.
 ---
 
 A mesh's colour comes from three sources multiplied together: its material (a colour and an optional texture), its optional vertex colours, and the light falling on it. This page covers each one and how a game can change them while it runs.
@@ -23,6 +23,7 @@ A material is a `.material.json` file (version 1):
 - `color` is the diffuse colour, `[r, g, b]` with 0 to 255 per channel. Without it the colour is white.
 - `texture` is an optional project-relative PNG or JPEG. Without it the material is untextured and shows its colour.
 - The colour multiplies the texture: white leaves the texture unchanged, `[255, 128, 128]` tints it red.
+- Four more optional fields make it [shiny](#shiny-metal).
 
 Each primitive (submesh) of a `.mesh.json` names its own material. `MeshRenderer3D.material`, when set, replaces the material of every primitive of that mesh. Model import writes one material per source material; see [Meshes and model import](../editor/meshes-import.md). The editor edits materials in **Documents**; see [Materials](../editor/three-d.md#materials).
 
@@ -95,6 +96,107 @@ Use an RGBA PNG for mesh leaves, fences, grass and other shapes with holes. Cuto
 Use `Perspective` for floors, walls, roads and any large face the camera gets near or sees at a low angle. `Affine` is fine for small or distant objects, faces that stay roughly parallel to the screen, and a deliberate retro look. The documented measurements do not include an affine timing, so measure the gain in your own scene before trading the look for it.
 
 Splitting a large face into several smaller triangles reduces affine bending, at the cost of more vertices.
+
+## Shiny metal
+
+Gold coins, chrome trim and polished swords look like metal because they mirror what is around them. Choose what a mesh mirrors with **Reflection** in the inspector, or `MeshRenderer3D.reflection` in code:
+
+![Chrome, gold, copper and dark steel, each on a smooth ball and on a sword](../images/start/3d/shiny-metal.png)
+
+| Look | What it mirrors |
+| --- | --- |
+| `Material` | What the material file says. This is the default. |
+| `None` | Nothing, even if the material is shiny. |
+| `Chrome`, `Gold`, `Copper`, `DarkSteel` | A built-in picture of a bright studio, in the colours of that metal. |
+| `Sky` | The colours and the sun of the scene's `Sky3D`, at every time of day. Without a `Sky3D` it is a plain bright day. Clouds and stars are left out. |
+| `Picture` | Your own image, named in `reflection_picture`. |
+
+- `reflection_strength`, from 0 to 1, is how much of the surface is mirror. At 1 you see only metal. Lower it to let the mesh's own colour and texture show, for car paint or a worn blade. At 0 the mesh looks exactly as it does without a reflection.
+- `reflection_r`, `reflection_g` and `reflection_b` tint what it mirrors.
+
+**Other objects never appear in the reflection.** The picture is prepared in advance. It does move correctly when the camera or the object turns, and that movement is what makes it look real. A flat mirror on a wall is not possible this way.
+
+### Getting a good look
+
+- **Smooth shapes need smooth normals.** With `Gouraud` or `Unlit` lighting the reflection follows the mesh's normals, so a ball with smooth normals looks round. With `Flat`, and on hard edges, each face mirrors one direction, like a cut gem. Both look good; choose what fits the model.
+- **Curved surfaces look best.** A perfectly flat face mirrors almost one colour. Give a blade a ridge and a crate rounded corners.
+- **Light still counts.** Metal in a dark room is dark. Use `Unlit` for metal that is always bright.
+- **Spot lights, fog and water treat metal like any other surface.** A [spot light](3d-lighting.md#spot-lights) brightens what the metal mirrors, in the light's colour; the lamp itself does not appear in it. With [[sdk::Reprojection3D]], a warped frame moves the reflection along with the surface, and the next rendered frame puts it right.
+- About 12 sides around a smooth shape are enough. With fewer, the reflection can jump between triangles near the top and bottom.
+
+### Your own picture
+
+A `Picture` is a panorama: one image that shows everything around a place. Draw it twice as wide as high, for example 128x64 or 256x128, with the sky at the top, the horizon in the middle and the ground at the bottom. The middle of the image is what lies toward -Z, the right half is +X, and the left and right edges meet at +Z. Like every texture it is a PNG or JPEG with power-of-two sides. It is stored at 128x64, so a larger image does not look sharper. Strong light and dark areas near the horizon look more like metal than a detailed photo.
+
+### Shiny parts of a model
+
+A component setting covers the whole mesh. To make only the blade of a sword shiny, set it in the blade's material:
+
+```json
+{
+  "version": 1,
+  "color": [200, 205, 215],
+  "reflection": "Chrome",
+  "reflection_strength": 0.8,
+  "reflection_tint": [220, 230, 255]
+}
+```
+
+`reflection_picture` names the image when `reflection` is `"Picture"`. The entity's `reflection_strength` and tint are multiplied with the material's, so you can dim every shiny part of one object at once.
+
+### Changing it while the game runs
+
+All these fields change on the next frame. As with `texture`, switching never loads anything, so the scene must already have the look: another mesh, material or prefab in the scene uses it, or the game preloads it.
+
+```cpp
+#include "game_scene.hpp"
+#include "scene_3d_game.hpp"
+#include "three_d_components.hpp"
+
+// Call after the level loads, outside update().
+bool preload_gold(sdk::GameScene3D &game3d) {
+  sdk::SceneError error;
+  if(!game3d.scene().preload_reflection(sdk::ReflectionLook3D::Gold, "", error)) {
+    blit::log("gold failed: %s", error.message);
+    return false;
+  }
+  return true;
+}
+
+void turn_to_gold(sdk::GameScene &game) {
+  sdk::MeshRenderer3D *sword = game.world.get<sdk::MeshRenderer3D>(game.world.find("sword"));
+  if(sword != nullptr) {
+    sword->reflection = sdk::ReflectionLook3D::Gold;
+  }
+}
+```
+
+### Shiny metal with Renderer3D
+
+Without a scene, create a picture once with [[sdk::Renderer3D::create_reflection]] and name it in the render options. Any number of instances can share it.
+
+```cpp
+#include "three_d.hpp"
+
+// Call while loading.
+bool make_gold(sdk::Renderer3D &renderer, sdk::Instance3D coin, sdk::Error3D &error) {
+  const sdk::Texture3D gold = renderer.create_reflection(sdk::ReflectionLook3D::Gold, error);
+  if(!gold) {
+    return false;
+  }
+  sdk::MeshRenderOptions3D options;
+  options.double_sided = false;
+  options.reflection.picture = gold;
+  return renderer.set_render_options(coin, options, error);
+}
+```
+
+`create_reflection` also takes a panorama or a [[sdk::Sky3DValue]], and [[sdk::Renderer3D::update_reflection]] repaints a picture when the sky changes, without allocating.
+
+### What it costs
+
+- **Memory:** 16 KiB and one texture for each look in use, however many meshes share it. The first look also needs a little working memory outside the resource budget: about 80 KiB at 320x240 with four bands and two render threads, less on smaller screens.
+- **Time:** an untextured mesh at strength 1 is drawn like an ordinary textured mesh, plus a little work for each corner of each triangle. Below strength 1, and on large flat faces close to the camera, its pixels are visited twice. The cheapest shiny material is therefore untextured, at strength 1, with `double_sided` off. Meshes without a reflection cost the same as before. Measured on a Miyoo Mini Plus at 1 GHz, a gold sword held close takes about 0.3 ms more per frame than a textured one, and a gold ball that fills half the screen about 1 to 1.5 ms more.
 
 ## Scrolling a mesh texture
 
@@ -201,6 +303,7 @@ What a game can change depends on whether it draws a saved scene (`MeshRenderer3
 | Swap to another texture | `texture`, next frame, when the scene has loaded that texture | `set_material` |
 | New pixels in the same texture (animation) | [[sdk::Scene3D::update_texture]] | [[sdk::Renderer3D::update_texture]] |
 | Vertex colours on or off | `vertex_colors`, next frame | `MeshRenderOptions3D::vertex_colors` with `set_render_options` |
+| [Shiny metal](#shiny-metal) | `reflection` and its strength and tint, next frame, when the scene has loaded that look | `MeshRenderOptions3D::reflection` with `set_render_options` |
 | Ambient light level | `Light3D.ambient`, next frame; see [Ambient light](3d-lighting.md#ambient-light) | [[sdk::Renderer3D::set_ambient]] |
 | Another mesh or material file | `mesh` and `material` paths: save and restore | Create the mesh or texture, then a new instance or `set_material` |
 | Different vertex colour values | Mesh swap and restore | Create another mesh |

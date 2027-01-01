@@ -209,6 +209,8 @@ BLIT3D_VARIANT_BEGIN
       std::shared_ptr<const TextureAsset3D> asset;
       std::shared_ptr<const SpriteAsset3D> sprite;
       std::shared_ptr<const DecalAsset3D> decal;
+      // None for a texture to draw with; otherwise a picture to mirror, made from `asset` for Picture.
+      ReflectionLook3D look = ReflectionLook3D::None;
       // Scene3D::update_texture changed the pixels, so a later prepare must upload the file's pixels again.
       bool modified = false;
       ~GpuTexture() { if(handle) { Error3D error; renderer->destroy(handle, error); } }
@@ -248,6 +250,7 @@ BLIT3D_VARIANT_BEGIN
       void retain(std::shared_ptr<const MaterialAsset3D> value) {
         if(!value) return;
         retain_unique(textures, value->texture);
+        retain_unique(textures, value->reflection_picture);
         retain_unique(materials, std::move(value));
       }
       size_t bytes() const noexcept {
@@ -299,6 +302,8 @@ BLIT3D_VARIANT_BEGIN
       Motion3D motion{};
       // The texture MeshRenderer3D::texture names, and a count that changes with each tint/texture change.
       Texture3D named_texture{};
+      // What MeshRenderer3D::reflection mirrors; empty for Material and None.
+      Texture3D reflection{};
       uint32_t material_version = 0;
       // Bumped when a component changes anything the renderer's per-instance options or
       // shadow flag depend on, so those two calls stop running for every draw every frame.
@@ -400,6 +405,8 @@ BLIT3D_VARIANT_BEGIN
       // The primitive's material before the MeshRenderer3D tint and texture switches.
       Texture3D texture{};
       Color3D color{};
+      // What the primitive's material mirrors, before MeshRenderer3D's own settings.
+      Reflection3DValue reflection{};
       // Bit per Object3D::lod_level value this instance is the mesh to draw. Bit 0 is
       // MeshRenderer3D::mesh, so an entity without Lod3D holds bit 0 only and a scene with no
       // Lod3D submits exactly what it did before; testing a level is one AND.
@@ -469,6 +476,12 @@ BLIT3D_VARIANT_BEGIN
       std::vector<std::shared_ptr<GpuTexture>> textures;
       // Textures MeshRenderer3D::texture may switch to at runtime, by authored name.
       std::map<std::string, std::shared_ptr<GpuTexture>, std::less<>> texture_names;
+      // Pictures MeshRenderer3D::reflection may switch to at runtime, at most one per look and image.
+      std::vector<std::shared_ptr<GpuTexture>> reflections;
+      const GpuTexture *reflection(ReflectionLook3D look, const TextureAsset3D *picture = nullptr) const noexcept {
+        for(const auto &value : reflections) if(value->look == look && value->asset.get() == picture) return value.get();
+        return nullptr;
+      }
       std::vector<Draw3D> draws;
       std::unique_ptr<Physics3D> physics;
       std::vector<RopeDraw3D> rope_draws;
@@ -722,8 +735,24 @@ BLIT3D_VARIANT_BEGIN
         return fail_scene(error, doc, &source, "visible MeshRenderer3D requires a .mesh.json asset");
       return true;
     }
-    MeshRenderOptions3D render_options(const MeshRenderer3D &mesh) noexcept {
-      return {mesh.lighting, mesh.texture_mapping, mesh.double_sided, mesh.filter, mesh.vertex_colors};
+    Color3D tinted(Color3D base, uint32_t r, uint32_t g, uint32_t b) noexcept {
+      const auto channel = [](uint8_t value, uint32_t tint) { return uint8_t((value * tint + 127) / 255); };
+      return {channel(base.r, r), channel(base.g, g), channel(base.b, b)};
+    }
+    // What a primitive mirrors: MeshRenderer3D's choice, or its material's under the component's strength and tint.
+    Reflection3DValue draw_reflection(const Object3D &object, const Draw3D &draw) noexcept {
+      const auto &mesh = object.mesh;
+      auto value = mesh.reflection == ReflectionLook3D::Material ? draw.reflection : Reflection3DValue{object.reflection};
+      if(!value.picture) return {};
+      value.strength *= mesh.reflection_strength;
+      value.tint = tinted(value.tint, mesh.reflection_r, mesh.reflection_g, mesh.reflection_b);
+      return value;
+    }
+    MeshRenderOptions3D render_options(const Object3D &object, const Draw3D &draw) noexcept {
+      const auto &mesh = object.mesh;
+      MeshRenderOptions3D options{mesh.lighting, mesh.texture_mapping, mesh.double_sided, mesh.filter, mesh.vertex_colors};
+      options.reflection = draw_reflection(object, draw);
+      return options;
     }
     // A rope's drawn segments use the options Rope3D carries, not any MeshRenderer3D
     // on the entity: segments are never textured, so mapping and filter keep the
@@ -741,8 +770,7 @@ BLIT3D_VARIANT_BEGIN
     }
     // A primitive's material colour times the MeshRenderer3D tint, rounded per channel.
     Color3D draw_color(const Object3D &object, const Draw3D &draw) noexcept {
-      const auto channel = [](uint8_t base, uint32_t tint) { return uint8_t((base * tint + 127) / 255); };
-      return {channel(draw.color.r, object.mesh.r), channel(draw.color.g, object.mesh.g), channel(draw.color.b, object.mesh.b)};
+      return tinted(draw.color, object.mesh.r, object.mesh.g, object.mesh.b);
     }
     bool world_camera(const Object3D &object,Camera3DValue &value,bool rendering=false) noexcept {
       const auto &pose=rendering?object.render_transform:object.transform;
@@ -1636,7 +1664,7 @@ BLIT3D_VARIANT_BEGIN
     }
     std::shared_ptr<GpuTexture> texture(std::shared_ptr<const TextureAsset3D> asset, Error3D &error) {
       if(!asset) return {};
-      for(const auto &weak : textures) if(auto value = weak.lock()) if(value->asset == asset && !value->modified) return value;
+      for(const auto &weak : textures) if(auto value = weak.lock()) if(value->asset == asset && !value->modified && value->look == ReflectionLook3D::None) return value;
       if(textures.size() >= config.renderer.max_textures) { error = Error3D::CapacityExceeded; return {}; }
       auto value = std::make_shared<GpuTexture>();
       value->renderer = renderer.get(); value->asset = std::move(asset);
@@ -1661,17 +1689,41 @@ BLIT3D_VARIANT_BEGIN
       if(!value->handle) return {};
       textures.push_back(value);return value;
     }
-    // Loads a texture MeshRenderer3D::texture may name, once per scene; a retained snapshot's asset skips the file.
+    // An image a component names, once per scene; a retained snapshot's asset skips the file.
     // Throws ProjectAssetError for a missing or unusable image.
-    std::shared_ptr<GpuTexture> named_texture(Prepared3D &state, const CpuResources *previous, std::string_view name, Error3D &error) {
-      if(const auto found = state.texture_names.find(name); found != state.texture_names.end()) return found->second;
+    static std::shared_ptr<const TextureAsset3D> named_image(Prepared3D &state, const CpuResources *previous, std::string_view name) {
       std::shared_ptr<const TextureAsset3D> asset;
       if(const auto found = state.cpu->texture_names.find(name); found != state.cpu->texture_names.end()) asset = found->second;
       else if(previous && previous->texture_names.count(name)) asset = previous->texture_names.find(name)->second;
       else asset = state.cpu->assets->texture3d(name);
       state.cpu->texture_names.emplace(std::string(name), asset);
       retain_unique(state.cpu->textures, asset);
-      auto value = texture(std::move(asset), error);
+      return asset;
+    }
+    // A picture to mirror. Built-in looks and images are shared by every view; each scene paints its own sky.
+    std::shared_ptr<GpuTexture> reflection(Prepared3D &state, ReflectionLook3D look, std::shared_ptr<const TextureAsset3D> image, Error3D &error) {
+      if(look != ReflectionLook3D::Picture) image.reset();
+      for(const auto &value : state.reflections) if(value->look == look && value->asset == image) return value;
+      std::shared_ptr<GpuTexture> result;
+      if(look != ReflectionLook3D::Sky) for(const auto &weak : textures)
+        if(auto value = weak.lock(); value && value->look == look && value->asset == image) result = value;
+      if(!result) {
+        if(textures.size() >= config.renderer.max_textures) { error = Error3D::CapacityExceeded; return {}; }
+        result = std::make_shared<GpuTexture>();
+        result->renderer = renderer.get(); result->asset = image; result->look = look;
+        result->handle = look == ReflectionLook3D::Sky ? renderer->create_reflection(Sky3DValue{}, error) :
+          image ? renderer->create_reflection(Texture3DView{image->pixels.data(), image->width, image->height}, error) :
+          renderer->create_reflection(look, error);
+        if(!result->handle) return {};
+        textures.push_back(result);
+      }
+      state.reflections.push_back(result);
+      return result;
+    }
+    // Loads a texture MeshRenderer3D::texture may name, once per scene.
+    std::shared_ptr<GpuTexture> named_texture(Prepared3D &state, const CpuResources *previous, std::string_view name, Error3D &error) {
+      if(const auto found = state.texture_names.find(name); found != state.texture_names.end()) return found->second;
+      auto value = texture(named_image(state, previous, name), error);
       if(!value) return {};
       retain_unique(state.textures, value);
       state.texture_names.emplace(std::string(name), value);
@@ -2109,6 +2161,14 @@ BLIT3D_VARIANT_BEGIN
               named=found->second->handle;
             }
             object.named_texture=named;++object.material_version;
+          }
+          if(mesh->reflection!=object.mesh.reflection || mesh->reflection_strength!=object.mesh.reflection_strength ||
+             mesh->reflection_r!=object.mesh.reflection_r || mesh->reflection_g!=object.mesh.reflection_g || mesh->reflection_b!=object.mesh.reflection_b ||
+             std::strncmp(mesh->reflection_picture,object.mesh.reflection_picture,path_field_size)) {
+            const auto *loaded=Impl::loaded_reflection(state,*mesh);
+            if(!loaded && mesh->reflection>ReflectionLook3D::None)
+              return invalid("MeshRenderer3D reflection is not loaded; call Scene3D::preload_reflection first",Error3D::InvalidTexture);
+            object.reflection=loaded?loaded->handle:Texture3D{};++object.options_version;
           }
           std::memcpy(&object.mesh,mesh,sizeof(*mesh));
         }
@@ -2700,6 +2760,13 @@ BLIT3D_VARIANT_BEGIN
         value.phase = float(part.clock);
       }
     }
+    // The picture a live MeshRenderer3D asks for, or null when it needs none or was never loaded.
+    static const GpuTexture *loaded_reflection(const Prepared3D &state, const MeshRenderer3D &mesh) noexcept {
+      if(mesh.reflection <= ReflectionLook3D::None) return nullptr;
+      if(mesh.reflection != ReflectionLook3D::Picture) return state.reflection(mesh.reflection);
+      const auto image = state.cpu->texture_names.find(path_text(mesh.reflection_picture));
+      return image == state.cpu->texture_names.end() ? nullptr : state.reflection(mesh.reflection, image->second.get());
+    }
     // The one place where a frame's values become a SceneView3D, and the one where a SceneView3D reaches
     // the renderer, so direct and recorded frames cannot differ. Call it once the camera and zones are final.
     SceneView3D scene_view(const Prepared3D &state, const FrameValues &frame) const noexcept {
@@ -2717,6 +2784,7 @@ BLIT3D_VARIANT_BEGIN
       }
       std::copy(std::begin(frame.spots), std::end(frame.spots), view.spots);
       if(state.surroundings.drawn()) surround(state, view);
+      if(const auto *sky = state.reflection(ReflectionLook3D::Sky)) view.sky_reflection = sky->handle;
       return view;
     }
     static bool apply_view(Renderer3D &renderer, const SceneView3D &view, const std::vector<RoundShadow3DValue> &shadows, Error3D &error) {
@@ -2724,6 +2792,9 @@ BLIT3D_VARIANT_BEGIN
          !renderer.set_directional_light(view.light_direction, view.light_color, view.light_intensity, error) ||
          !renderer.set_directional_shadows(view.shadows, error) || !renderer.set_ambient(view.ambient, error) ||
          !renderer.set_round_shadows(shadows.data(), shadows.size(), error) || !renderer.set_environment(view.environment, error)) return false;
+      // A scene without a sky mirrors a plain bright day.
+      if(view.sky_reflection &&
+         !renderer.update_reflection(view.sky_reflection, view.environment.sky.enabled ? view.environment.sky : Sky3DValue{}, error)) return false;
       for(uint8_t slot = 0; slot < 4; ++slot) {
         const auto &point = view.points[slot];
         if(!renderer.set_point_light(slot, point.position, point.color, point.range, point.intensity, error)) return false;
@@ -3525,6 +3596,29 @@ BLIT3D_VARIANT_BEGIN
           if(!named_texture) return fail_scene(error, source_doc, &source, error_text(resource_error));
           if(!source.prefab) state->objects.back().named_texture = named_texture->handle;
         }
+        if(object.mesh.reflection > ReflectionLook3D::None) {
+          const auto image = object.mesh.reflection == ReflectionLook3D::Picture ?
+            session.named_image(*state, previous, path_text(object.mesh.reflection_picture)) : nullptr;
+          const auto reflection = session.reflection(*state, object.mesh.reflection, image, resource_error);
+          if(!reflection) return fail_scene(error, source_doc, &source, error_text(resource_error));
+          if(!source.prefab) state->objects.back().reflection = reflection->handle;
+        }
+        // A primitive's own appearance: its material's texture, colour and reflection.
+        const auto dress = [&](Draw3D &draw, const MaterialAsset3D &material) {
+          draw.color = material.color;
+          if(material.texture) {
+            const auto texture = session.texture(material.texture, resource_error);
+            if(!texture) return false;
+            retain_unique(state->textures, texture);
+            draw.texture = texture->handle;
+          }
+          if(material.reflection.look != ReflectionLook3D::None) {
+            const auto reflection = session.reflection(*state, material.reflection.look, material.reflection_picture, resource_error);
+            if(!reflection) return false;
+            draw.reflection = {reflection->handle, material.reflection.strength, material.reflection.tint};
+          }
+          return true;
+        };
         Transform3DValue transform;
         if(const auto *reason = to_transform3d_value(object.transform, transform)) return fail_scene(error, source_doc, &source, reason);
         // An Animator3D deforms the nearest mesh of this entity only. A Lod3D level keeps drawing
@@ -3550,12 +3644,10 @@ BLIT3D_VARIANT_BEGIN
           }
           const auto material = override_material ? override_material : mesh_asset->primitives[primitive].material;
           state->cpu->retain(mesh_asset->primitives[primitive].material);
-          auto gpu_texture = material && material->texture ? session.texture(material->texture, resource_error) : nullptr;
-          if(material && material->texture && !gpu_texture) return fail_scene(error, source_doc, &source, error_text(resource_error));
-          if(gpu_texture && std::find(state->textures.begin(), state->textures.end(), gpu_texture) == state->textures.end()) state->textures.push_back(gpu_texture);
+          Draw3D draw{state->objects.size() - 1};
+          if(material && !dress(draw, *material)) return fail_scene(error, source_doc, &source, error_text(resource_error));
           if(source.prefab) continue;
           if(state->draws.size()+state->billboards.size()>=config().max_draws) return fail_scene(error, source_doc, &source, "3D scene exceeds the configured primitive draw budget");
-          Draw3D draw{state->objects.size() - 1, {}, gpu_texture ? gpu_texture->handle : Texture3D{}, material ? material->color : Color3D{}};
           const auto &staged = state->objects.back();
           const auto mesh_handle = dynamic_mesh ? dynamic_mesh : gpu_mesh->handle;
           if(rigid) draw.bone_pose = &target->rigid_pose;
@@ -3570,7 +3662,7 @@ BLIT3D_VARIANT_BEGIN
           if((!rigid && !state->renderer->set_transform(draw.instance, transform, resource_error)) ||
              !state->renderer->set_material(draw.instance, draw_texture(staged, draw), draw_color(staged, draw), resource_error) ||
              !state->renderer->set_cast_shadows(draw.instance, object.mesh.cast_shadows, resource_error) ||
-             !state->renderer->set_render_options(draw.instance, render_options(object.mesh), resource_error))
+             !state->renderer->set_render_options(draw.instance, render_options(staged, draw), resource_error))
             return fail_scene(error, source_doc, &source, error_text(resource_error));
           // A level mesh with fewer primitives than the nearest mesh leaves those primitives to
           // the nearest mesh at that distance rather than dropping part of the object: the base
@@ -3589,11 +3681,8 @@ BLIT3D_VARIANT_BEGIN
             // so a cheaper mesh may carry a cheaper material.
             const auto level_material = override_material ? override_material : level_asset->primitives[primitive].material;
             state->cpu->retain(level_asset->primitives[primitive].material);
-            auto level_texture = level_material && level_material->texture ? session.texture(level_material->texture, resource_error) : nullptr;
-            if(level_material && level_material->texture && !level_texture) return fail_scene(error, source_doc, &source, error_text(resource_error));
-            if(level_texture && std::find(state->textures.begin(), state->textures.end(), level_texture) == state->textures.end()) state->textures.push_back(level_texture);
-            Draw3D level_draw{state->objects.size() - 1, {}, level_texture ? level_texture->handle : Texture3D{},
-                              level_material ? level_material->color : Color3D{}};
+            Draw3D level_draw{state->objects.size() - 1};
+            if(level_material && !dress(level_draw, *level_material)) return fail_scene(error, source_doc, &source, error_text(resource_error));
             level_draw.instance = state->renderer->create_instance(level_mesh->handle, draw_texture(staged, level_draw), resource_error);
             if(object.has_uv_scroll) level_draw.scroll_mesh=level_mesh->handle;
             if(!level_draw.instance) return fail_scene(error, source_doc, &source, error_text(resource_error));
@@ -3603,7 +3692,7 @@ BLIT3D_VARIANT_BEGIN
             if(!state->renderer->set_transform(level_draw.instance, transform, resource_error) ||
                !state->renderer->set_material(level_draw.instance, draw_texture(staged, level_draw), draw_color(staged, level_draw), resource_error) ||
                !state->renderer->set_cast_shadows(level_draw.instance, object.mesh.cast_shadows, resource_error) ||
-               !state->renderer->set_render_options(level_draw.instance, render_options(object.mesh), resource_error))
+               !state->renderer->set_render_options(level_draw.instance, render_options(staged, level_draw), resource_error))
               return fail_scene(error, source_doc, &source, error_text(resource_error));
           }
           // push_back may have reallocated, so the base draw is addressed by index again.
@@ -4435,7 +4524,7 @@ BLIT3D_VARIANT_BEGIN
       // 125-draw frame on device (measured - the calls, not the Pip3D setters).
       if(draw.options_version!=object.options_version) {
         if(!state.renderer->set_cast_shadows(draw.instance,object.mesh.cast_shadows,error) ||
-           !state.renderer->set_render_options(draw.instance,render_options(object.mesh),error)) return false;
+           !state.renderer->set_render_options(draw.instance,render_options(object,draw),error)) return false;
         draw.options_version=object.options_version;
       }
       if(draw.scroll_mesh && !state.renderer->set_mesh_uv_offset(draw.scroll_mesh,float(object.uv_u),float(object.uv_v),error)) return false;
@@ -4550,7 +4639,7 @@ BLIT3D_VARIANT_BEGIN
         error=Error3D::InvalidTransform;return false;
       }
       item.cast_shadows = object.mesh.cast_shadows;
-      item.options = render_options(object.mesh);
+      item.options = render_options(object, draw);
       if(draw.scroll_mesh) {
         item.scroll_mesh=draw.scroll_mesh;
         item.uv_u=float(object.uv_u);item.uv_v=float(object.uv_v);
@@ -4847,6 +4936,24 @@ BLIT3D_VARIANT_BEGIN
       return detail::scene_error(error, texture, 0, "3D texture preload ran out of memory");
     }
     error = {};
+    return true;
+  }
+  bool Scene3D::preload_reflection(ReflectionLook3D look, std::string_view picture, SceneError &error) {
+    thread_detail::Lock renderer_lock(impl_->session->mutex);
+    if(!impl_->active) return detail::scene_error(error, picture, 0, "preload_reflection needs a loaded 3D scene");
+    error = {};
+    if(look <= ReflectionLook3D::None) return true;
+    try {
+      auto &session = *impl_->session;
+      Error3D resource_error = Error3D::None;
+      const auto image = look == ReflectionLook3D::Picture ? session.named_image(*impl_->active, nullptr, picture) : nullptr;
+      if(!session.ensure(resource_error) || !session.reflection(*impl_->active, look, image, resource_error))
+        return detail::scene_error(error, picture, 0, error_text(resource_error));
+    } catch(const ProjectAssetError &exception) {
+      return detail::scene_error(error, exception.path, 0, exception.what());
+    } catch(const std::bad_alloc &) {
+      return detail::scene_error(error, picture, 0, "3D reflection preload ran out of memory");
+    }
     return true;
   }
   bool Scene3D::update_texture(std::string_view texture, const Texture3DView &pixels, Error3D &error) {

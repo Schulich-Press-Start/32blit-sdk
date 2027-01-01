@@ -56,13 +56,29 @@ namespace sdk {
   /** @var TextureAsset3D::height
       @brief Height in pixels: a power of two from 1 to 2048. */
 
+  /// @brief The shiny part of a .material.json: what the surface mirrors.
+  struct MaterialReflection3D {
+    /// @brief The look; never ReflectionLook3D::Material.
+    ReflectionLook3D look = ReflectionLook3D::None;
+    /// @brief Project-relative panorama of the Picture look; empty for the others.
+    std::string picture;
+    /// @brief How much of the surface is mirror, from 0 to 1.
+    float strength = 1;
+    /// @brief Colour multiplied with the mirrored picture.
+    Color3D tint{};
+  };
+
   /// @brief Surface material loaded by ProjectAssets::material3d().
   struct MaterialAsset3D {
     /// @brief Base RGB color, each channel 0 to 255.
     Color3D color{};
     /// @brief Optional texture; empty for an untextured material.
     std::shared_ptr<const TextureAsset3D> texture;
-    /// @brief Exclusive bytes; the texture is accounted separately.
+    /// @brief What the surface mirrors.
+    MaterialReflection3D reflection{};
+    /// @brief The panorama that reflection.picture names.
+    std::shared_ptr<const TextureAsset3D> reflection_picture;
+    /// @brief Exclusive bytes; both textures are accounted separately.
     size_t byte_cost = 0;
   };
 

@@ -66,7 +66,7 @@ struct World {
     sdk::Billboard3DValue cutout{}, glass{};
     sdk::Transform3DValue cutout_pose{}, glass_pose{};
     sdk::Mesh3D ground, wall, painted_mesh, soft, scrolling;
-    sdk::Texture3D opaque, holes, other, temporary;
+    sdk::Texture3D opaque, holes, other, temporary, mirrored;
     sdk::Instance3D floor, mover, painted, dynamic, scroll, caster, twin_a, twin_b;
     sdk::Billboard3D cutout_sprite, glass_sprite;
     std::vector<sdk::Instance3D> instances;
@@ -315,6 +315,23 @@ const Step steps[] = {
         CHECK(second && second.value.slot == first.value.slot);
         w.mover = w.place(second, w.temporary, {-2.7f,2.2f,0}, .3f);
     }},
+    {"metal", [](World& w) {
+        auto& error = w.error;
+        w.mirrored = w.renderer->create_reflection(sdk::Sky3DValue{}, error);
+        CHECK(w.mirrored);
+        sdk::MeshRenderOptions3D options;
+        options.reflection.picture = w.mirrored;
+        OK(w.renderer->set_render_options(w.twin_b, options, error));
+        OK(w.renderer->set_render_options(w.twin_a, options, error));
+    }},
+    {"metal under another sky", [](World& w) {
+        sdk::Sky3DValue evening;
+        evening.top = {60,20,90};
+        evening.middle = evening.horizon = {250,110,40};
+        auto& error = w.error;
+        OK(w.renderer->update_reflection(w.mirrored, evening, error));
+    }},
+    {"metal seen from the side", [](World& w) { w.camera.position.x = .6f; w.set_camera(); }},
     {"sky", [](World& w) { w.around.sky.enabled = true; w.around.sky.clouds = .6f; w.set_around(); }},
     {"clouds moved", [](World& w) { w.around.sky.cloud_phase = .1f; w.set_around(); }},
     {"fog", [](World& w) { w.around.fog.enabled = true; w.around.fog.start = 3; w.around.fog.end = 12; w.set_around(); }},
