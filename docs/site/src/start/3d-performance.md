@@ -268,8 +268,9 @@ make the bill smaller than a count of characters suggests. Only the nearest mesh
 deforms, so a `Lod3D` level stops paying the moment the camera gets far enough away. And a rig with
 nothing to animate rewrites nothing: a clip paused with `speed` 0, a non-looping clip at its end, or
 `enabled` false skips the palette, the blend and the rewrite, so an idle guard in a corridor costs
-zero rather than a share of the frame. [[sdk::Scene3D::stats]] reports `skinned_vertices` for the
-last fixed step - read it on a debug HUD to see what your cast actually costs.
+zero rather than a share of the frame. Characters are skinned when a frame is
+drawn, once however many fixed steps ran since the last one. [[sdk::Scene3D::stats]] reports
+`skinned_vertices` for the newest frame - read it on a debug HUD to see what your cast actually costs.
 
 ## Characters, triggers and cameras
 

@@ -100,7 +100,7 @@ BLIT3D_VARIANT_BEGIN
     };
     // One limp character's storage, taken from a pool the scene reserves at prepare.
     struct RagdollSlot3D {
-      Ragdoll3D body;
+      RagdollBody3D body;
       // Each bone's palette matrix in world space at the moment the body was let go. The bone's
       // motion since then goes in front of it, so bind poses and entity scale are already in here.
       Affine3D start[skeleton3d_max_bones];
@@ -110,6 +110,15 @@ BLIT3D_VARIANT_BEGIN
       Affine3D written_world{};
       bool dirty = false;
       bool used = false;
+    };
+    // One Ragdoll3D component. These live in their own list, not in Object3D, so a scene without the
+    // component polls nothing for it.
+    struct LimpControl3D {
+      uint32_t object = scene_end;
+      // The live component as last read and validated.
+      Ragdoll3D value{};
+      // This body cannot fall at all: wait for an edit instead of trying on every step.
+      bool failed = false;
     };
     // One Animator3D's prepared rig: the skeleton, clip and a target per primitive. A target
     // either rewrites a private mesh or places a shared static mesh through a single bone pose.
@@ -276,7 +285,7 @@ BLIT3D_VARIANT_BEGIN
            has_rigid_body = false, has_collider = false, has_velocity = false, has_joint = false,
            has_rope = false, has_zone = false, has_visibility_zone = false, has_portal = false,
            has_membership = false, has_lod = false, has_animator = false, has_controller = false,
-           has_trigger = false, has_rig_view = false;
+           has_trigger = false, has_rig_view = false, has_ragdoll = false;
       bool alive = true, render_sampled = false;
       Transform3D transform{};
       Transform3D render_transform{};
@@ -541,6 +550,8 @@ BLIT3D_VARIANT_BEGIN
       std::vector<std::shared_ptr<SkinnedRig3D>> rigs;
       // Storage for characters that go limp, sized at prepare so rigs can point into it.
       std::vector<RagdollSlot3D> ragdolls;
+      // The scene's Ragdoll3D components, in object order.
+      std::vector<LimpControl3D> limp_controls;
       // Vertices rewritten by the last update(); the sum over every rig that was enabled.
       uint32_t skinned_vertices = 0;
       ~Prepared3D() {
@@ -581,7 +592,9 @@ BLIT3D_VARIANT_BEGIN
 
     bool read_object(const SceneDocument &doc, const SceneObject &source, Object3D &object, SceneError &error) {
       Parent3D parent;
+      Ragdoll3D ragdoll;
       if(!doc.decode(source, object.transform, object.has_transform, error) ||
+         !doc.decode(source, ragdoll, object.has_ragdoll, error) ||
          !doc.decode(source, parent, object.has_parent, error) ||
          !doc.decode(source, object.mesh, object.has_mesh, error) ||
          !doc.decode(source, object.camera, object.has_camera, error) ||
@@ -626,6 +639,8 @@ BLIT3D_VARIANT_BEGIN
       // mesh rather than a second way to draw one.
       if(object.has_animator && !(object.has_mesh && *object.mesh.mesh))
         return fail_scene(error, doc, &source, "Animator3D requires a MeshRenderer3D with a mesh on the same entity");
+      if(object.has_ragdoll && !object.has_animator)
+        return fail_scene(error, doc, &source, "Ragdoll3D needs an Animator3D on the same entity: it drops that character's skeleton");
       // A camera rig is only meaningful on the entity whose view it drives: with no Camera3D there is
       // no view to hold, and the scene would write a Transform3D nothing draws through. The target is
       // checked with the other entity references, after the whole document has been staged.
@@ -680,6 +695,7 @@ BLIT3D_VARIANT_BEGIN
       if(!reason && object.has_portal) reason = validate_portal3d(object.portal);
       if(!reason && object.has_lod) reason = validate_lod3d(object.lod);
       if(!reason && object.has_animator) reason = validate_animator3d(object.animator);
+      if(!reason && object.has_ragdoll) reason = validate_ragdoll3d(ragdoll);
       if(!reason && object.has_controller) reason = validate_character_controller3d(object.controller);
       if(!reason && object.has_trigger) reason = validate_trigger_volume3d(object.trigger);
       if(!reason && object.has_rig_view) reason = validate_camerarig3d(object.rig_view);
@@ -1688,7 +1704,7 @@ BLIT3D_VARIANT_BEGIN
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
     struct CpuProfile {
       profile_detail::Totals update_total, update_sync_before, update_motion, update_sync_after, update_physics, update_billboards;
-      profile_detail::Totals update_rigs, update_triggers, update_camera_rigs, update_ragdolls;
+      profile_detail::Totals update_rigs, skin_rigs, update_triggers, update_camera_rigs, update_ragdolls;
       profile_detail::Totals render_values, render_sync, render_hierarchy;
       uint64_t fixed_steps=0, motion_rows=0, enabled_motions=0;
       ~CpuProfile() {
@@ -1705,6 +1721,7 @@ BLIT3D_VARIANT_BEGIN
         update_camera_rigs.report("Scene3D","update_camera_rigs");
         update_billboards.report("Scene3D","update_billboards");
         update_rigs.report("Scene3D","update_rigs");
+        skin_rigs.report("Scene3D","skin_rigs");
         update_ragdolls.report("Scene3D","update_ragdolls");
         render_values.report("Scene3D","render_values");
         render_sync.report("Scene3D","render_sync");
@@ -1768,6 +1785,95 @@ BLIT3D_VARIANT_BEGIN
       }
       rig.ragdoll->written_world = object_world;
       rig.ragdoll->dirty = false;
+      return true;
+    }
+    // Why a character asked to go limp is still standing; see Scene3D::ragdoll_problem().
+    const char *ragdoll_problem = nullptr;
+    enum class LetGo : uint8_t { Falling, NoFreeBody, Unusable };
+    // Hand a rig that is not limp yet to a free body, in the pose its clip is in.
+    static LetGo let_go(Prepared3D &state, SkinnedRig3D &rig, const Ragdoll3DSettings &settings) noexcept {
+      if(rig.broken) return LetGo::Unusable;
+      RagdollSlot3D *slot = nullptr;
+      for(auto &candidate : state.ragdolls) if(!candidate.used) { slot = &candidate; break; }
+      if(!slot) return LetGo::NoFreeBody;
+      const auto &object = state.objects[rig.object];
+      const size_t count = rig.bones.size();
+      Affine3D world[skeleton3d_max_bones], previous[skeleton3d_max_bones], unused[skeleton3d_max_bones];
+      // The body leaves with the speed of its limbs, which is the difference to the pose one step ago.
+      // A clip that stands still, has just started or has just wrapped has no such pose.
+      const float clip_step = object.animator.enabled ? object.animator.speed * step_seconds : 0;
+      const float before = rig.time - clip_step;
+      const bool held = rig.clip && !object.animator.loop && (rig.time <= 0 || rig.time >= rig.clip->duration);
+      const bool moving = rig.clip && clip_step != 0 && !held && before >= 0 && before <= rig.clip->duration;
+      const auto place = [&](float time, Affine3D *palette, Affine3D *bones) {
+        return sample_clip(rig, time) &&
+               build_bone_palette3d(rig.bones.data(), count, rig.animated.data(), object.world, palette, bones);
+      };
+      if(moving && !place(before, unused, previous)) return LetGo::Unusable;
+      if(!place(rig.time, slot->start, world)) return LetGo::Unusable;
+      Vec3D tips[skeleton3d_max_bones];
+      float girths[skeleton3d_max_bones];
+      measure_bones(rig, slot->start, world, tips, girths);
+      Ragdoll3DPose pose;
+      pose.bones = rig.bones.data();
+      pose.bone_count = count;
+      pose.world = world;
+      pose.previous = moving ? previous : nullptr;
+      pose.seconds = step_seconds;
+      pose.tips = tips;
+      pose.girths = girths;
+      if(!slot->body.start(pose, settings)) return LetGo::Unusable;
+      slot->collision_mask = settings.collision_mask;
+      slot->dirty = slot->used = true;
+      rig.ragdoll = slot;
+      return LetGo::Falling;
+    }
+    static void take_back(SkinnedRig3D &rig) noexcept {
+      rig.ragdoll->used = false;
+      rig.ragdoll = nullptr;
+      // The clip may stand exactly where it did, and the mesh still holds the body's pose.
+      rig.written = false;
+    }
+    static LimpControl3D *find_limp_control(Prepared3D &state, uint32_t object) noexcept {
+      for(auto &control : state.limp_controls) if(control.object == object) return &control;
+      return nullptr;
+    }
+    // Code started or stopped the ragdoll: the component says so too, so the next step agrees with it.
+    static void write_limp(Prepared3D &state, uint32_t object, bool limp) noexcept {
+      auto *control = find_limp_control(state, object);
+      if(!control) return;
+      control->value.limp = limp;
+      if(auto *live = state.runtime->world().get<Ragdoll3D>(state.objects[object].entity)) live->limp = limp;
+    }
+    // Drop and stand up the characters whose Ragdoll3D::limp disagrees with what they are doing.
+    void follow_limp(Prepared3D &state) noexcept {
+      ragdoll_problem = nullptr;
+      for(auto &control : state.limp_controls) {
+        const auto &object = state.objects[control.object];
+        if(!object.alive || control.value.limp == (object.rig->ragdoll != nullptr)) continue;
+        if(!control.value.limp) { take_back(*object.rig); continue; }
+        const auto result = control.failed ? LetGo::Unusable : let_go(state, *object.rig, ragdoll_settings(control.value));
+        if(result == LetGo::Falling) continue;
+        control.failed = result == LetGo::Unusable;
+        ragdoll_problem = control.failed
+          ? "A Ragdoll3D is limp, but its skeleton cannot fall; the character keeps animating"
+          : "A Ragdoll3D is limp, but every ragdoll body is in use (Scene3DConfig::max_ragdolls); "
+            "the character keeps animating and falls when one is free";
+      }
+    }
+    // Start a ragdoll from code. `tuned` takes the fall from the entity's Ragdoll3D and only the hit
+    // from `settings`.
+    bool start_ragdoll(Entity entity, Ragdoll3DSettings settings, bool tuned) noexcept {
+      Error3D ignored;
+      if(!active || !entity || !query_ready(*active, ignored)) return false;
+      auto *rig = find_rig(*active, entity);
+      if(!rig || rig->ragdoll) return false;
+      if(tuned) {
+        const auto *control = find_limp_control(*active, rig->object);
+        settings = ragdoll_settings(control ? control->value : Ragdoll3D{}, settings);
+      }
+      if(let_go(*active, *rig, settings) != LetGo::Falling) return false;
+      write_limp(*active, rig->object, true);
       return true;
     }
     static SkinnedRig3D *find_rig(const Prepared3D &state, Entity entity) noexcept {
@@ -1849,6 +1955,9 @@ BLIT3D_VARIANT_BEGIN
     }
     // a shape mid-rewrite.
     void write_rigs(Prepared3D &state, bool only_visible = true) noexcept {
+#if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
+      profile_detail::Scope skin_profile(cpu_profile.skin_rigs);
+#endif
       state.skinned_vertices = 0;
       for(const auto &holder : state.rigs) {
         auto &rig = *holder;
@@ -2252,6 +2361,19 @@ BLIT3D_VARIANT_BEGIN
         if(motion && motion->enabled && collider && (!body || body->mode!=PhysicsMode3D::Kinematic))
           return invalid("Motion3D collider motion requires a kinematic RigidBody3D",Error3D::InvalidTransform);
       }
+      // Ragdoll3D is polled from its own short list, so objects without one cost nothing here.
+      if(!state.limp_controls.empty()) {
+        const auto *ragdolls=world.component_pool<Ragdoll3D>();
+        for(auto &control:state.limp_controls) {
+          const auto &object=state.objects[control.object];
+          if(!object.alive) continue;
+          const auto *live=ragdolls?ragdolls->get(object.entity):nullptr;
+          if(!live) return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
+          if(!changed(*live,control.value)) continue;
+          if(const char *reason=validate_ragdoll3d(*live)) return invalid(reason,Error3D::InvalidTransform);
+          control.value=*live;control.failed=false;
+        }
+      }
       if(!same_structure) {
         PreparedEntityCheck membership{state.entities};
         world.each<Transform3D>(membership);
@@ -2276,6 +2398,11 @@ BLIT3D_VARIANT_BEGIN
         world.each<Portal3D>(membership);
         world.each<ZoneMember3D>(membership);
         world.each<Animator3D>(membership);
+        // Every prepared Ragdoll3D was found above, so one more in the pool was added since the load.
+        const auto *ragdolls=world.component_pool<Ragdoll3D>();
+        size_t prepared_ragdolls=0;
+        for(const auto &control:state.limp_controls) if(state.objects[control.object].alive) ++prepared_ragdolls;
+        if(ragdolls && ragdolls->size()!=prepared_ragdolls) membership.unknown=true;
         if(membership.unknown)
           return invalid("New 3D entity needs explicit reload/restore to prepare its resources");
         state.structure_version=world.structure_version();
@@ -2983,6 +3110,7 @@ BLIT3D_VARIANT_BEGIN
           state->objects.push_back(object);
           state->document_objects[index]=static_cast<uint32_t>(state->objects.size()-1);
           if(object.has_uv_scroll) state->uv_objects.push_back(state->document_objects[index]);
+          if(object.has_ragdoll) state->limp_controls.push_back({state->document_objects[index]});
           if(object.has_audio_zone) state->has_audio_zones=true;
           if(object.has_post_fx) {
             const auto slot=state->document_objects[index];
@@ -3391,6 +3519,7 @@ BLIT3D_VARIANT_BEGIN
                   [](Entity a, Entity b) { return a.index() < b.index(); });
       }
       impl_->active.swap(impl_->staged);
+      impl_->ragdoll_problem = nullptr;
       if(runtime && !impl_->active->audio_objects.empty()) {
         auto &state=*impl_->active;
         impl_->sync_audio(state);
@@ -3634,55 +3763,19 @@ BLIT3D_VARIANT_BEGIN
     state->collider_bounds_dirty=true;
     return true;
   }
+  bool Scene3D::start_ragdoll(Entity entity,const Ragdoll3DHit &hit) noexcept {
+    return impl_->start_ragdoll(entity,Ragdoll3DSettings{hit},true);
+  }
   bool Scene3D::start_ragdoll(Entity entity,const Ragdoll3DSettings &settings) noexcept {
-    auto *state=impl_->active.get();
-    Error3D error;
-    if(!state||!entity||!impl_->query_ready(*state,error)) return false;
-    auto *rig=Impl::find_rig(*state,entity);
-    if(!rig||rig->broken||rig->ragdoll) return false;
-    RagdollSlot3D *slot=nullptr;
-    for(auto &candidate:state->ragdolls) if(!candidate.used) {slot=&candidate;break;}
-    if(!slot) return false;
-    const auto &object=state->objects[rig->object];
-    const size_t count=rig->bones.size();
-    Affine3D world[skeleton3d_max_bones],previous[skeleton3d_max_bones],unused[skeleton3d_max_bones];
-    // The body leaves with the speed of its limbs, which is the difference to the pose one step ago.
-    // A clip that stands still, has just started or has just wrapped has no such pose.
-    const float clip_step=object.animator.enabled?object.animator.speed*step_seconds:0;
-    const float before=rig->time-clip_step;
-    const bool held=rig->clip&&!object.animator.loop&&(rig->time<=0||rig->time>=rig->clip->duration);
-    const bool moving=rig->clip&&clip_step!=0&&!held&&before>=0&&before<=rig->clip->duration;
-    const auto place=[&](float time,Affine3D *palette,Affine3D *bones) {
-      return Impl::sample_clip(*rig,time)&&
-             build_bone_palette3d(rig->bones.data(),count,rig->animated.data(),object.world,palette,bones);
-    };
-    if(moving&&!place(before,unused,previous)) return false;
-    if(!place(rig->time,slot->start,world)) return false;
-    Vec3D tips[skeleton3d_max_bones];
-    float girths[skeleton3d_max_bones];
-    Impl::measure_bones(*rig,slot->start,world,tips,girths);
-    Ragdoll3DPose pose;
-    pose.bones=rig->bones.data();
-    pose.bone_count=count;
-    pose.world=world;
-    pose.previous=moving?previous:nullptr;
-    pose.seconds=step_seconds;
-    pose.tips=tips;
-    pose.girths=girths;
-    if(!slot->body.start(pose,settings)) return false;
-    slot->collision_mask=settings.collision_mask;
-    slot->dirty=slot->used=true;
-    rig->ragdoll=slot;
-    return true;
+    return impl_->start_ragdoll(entity,settings,false);
   }
   bool Scene3D::stop_ragdoll(Entity entity) noexcept {
     auto *state=impl_->active.get();
     auto *rig=state&&entity?Impl::find_rig(*state,entity):nullptr;
-    if(!rig||!rig->ragdoll) return false;
-    rig->ragdoll->used=false;
-    rig->ragdoll=nullptr;
-    // The clip may stand exactly where it did, and the mesh still holds the body's pose.
-    rig->written=false;
+    if(!rig) return false;
+    Impl::write_limp(*state,rig->object,false);
+    if(!rig->ragdoll) return false;
+    Impl::take_back(*rig);
     return true;
   }
   RagdollState3D Scene3D::ragdoll_state(Entity entity) const noexcept {
@@ -3691,6 +3784,7 @@ BLIT3D_VARIANT_BEGIN
     if(!rig||!rig->ragdoll) return RagdollState3D::None;
     return rig->ragdoll->body.resting()?RagdollState3D::Resting:RagdollState3D::Moving;
   }
+  const char *Scene3D::ragdoll_problem() const noexcept { return impl_->ragdoll_problem; }
   const std::vector<TriggerEvent3D> &Scene3D::trigger_events() const noexcept {
     static const std::vector<TriggerEvent3D> none;
     return impl_->active?impl_->active->trigger_events:none;
@@ -3905,11 +3999,8 @@ BLIT3D_VARIANT_BEGIN
       if(!state.renderer->set_point_light(slot, point.position, point.color, slot < frame.point_count ? point.range : 1,
                                           slot < frame.point_count ? point.intensity : 0, error)) return false;
     }
-    // Catch up any rig whose zone just opened or mesh just became visible since the last step.
-    if(!state.rigs.empty()) {
-      bool needs_lock = false;
-      if(Impl::has_pending_rigs(state, true, needs_lock)) impl_->write_rigs(state, true);
-    }
+    bool needs_lock = false;
+    if(Impl::has_pending_rigs(state, true, needs_lock)) impl_->write_rigs(state, true);
     // Submissions follow the zone mask: a whole room is one contiguous run, so a declined
     // room costs nothing rather than costing a test per draw.
     state.selected.clear();
@@ -4025,15 +4116,14 @@ BLIT3D_VARIANT_BEGIN
       packet.points[slot] = {point.position, point.color, slot < frame.point_count ? point.range : 1,
                              slot < frame.point_count ? point.intensity : 0};
     }
-    if(!state.rigs.empty()) {
-      bool needs_lock = false;
-      if(Impl::has_pending_rigs(state, true, needs_lock)) {
-        if(needs_lock) {
-          thread_detail::Lock rig_lock(impl_->session->mutex);
-          impl_->write_rigs(state, true);
-        } else {
-          impl_->write_rigs(state, true);
-        }
+    bool needs_lock = false;
+    if(Impl::has_pending_rigs(state, true, needs_lock)) {
+      // Only skinned vertices live in the renderer; rigid bone poses are read on this thread.
+      if(needs_lock) {
+        thread_detail::Lock rig_lock(impl_->session->mutex);
+        impl_->write_rigs(state, true);
+      } else {
+        impl_->write_rigs(state, true);
       }
     }
     for(auto &draw : state.draws) {
@@ -4273,6 +4363,7 @@ BLIT3D_VARIANT_BEGIN
 #endif
       run_camera_rigs(state);
       }
+      if(!state.limp_controls.empty()) impl_->follow_limp(state);
       // Bodies fall against the same settled collider poses. Resting ones are skipped.
       if(!state.ragdolls.empty()) {
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
@@ -4306,24 +4397,10 @@ BLIT3D_VARIANT_BEGIN
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
         profile_detail::Scope rig_profile(impl_->cpu_profile.update_rigs);
 #endif
-      // The character clock and the skinning pass, last in the step so a pose is written once from
-      // the transforms the step settled, and never rewritten again in the same update(). Only
-      // dynamic vertex rewrites touch renderer mesh storage that a render thread may be rasterising;
-      // rigid-only scenes write CPU bone poses read on this same thread by record()/render().
+      // Only the clock moves here. render() and record() skin the characters they draw, so several
+      // steps between two frames cost one skinning pass, and a step never waits for a render thread.
       impl_->advance_rigs(state);
-      if(!state.rigs.empty()) {
-        bool needs_lock = false;
-        if(Impl::has_pending_rigs(state, true, needs_lock)) {
-          if(needs_lock) {
-            thread_detail::Lock rig_lock(impl_->session->mutex);
-            impl_->write_rigs(state, true);
-          } else {
-            impl_->write_rigs(state, true);
-          }
-        } else {
-          state.skinned_vertices = 0;
-        }
-      }
+      state.skinned_vertices = 0;
       }
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
       if(profiling) ++impl_->cpu_profile.fixed_steps;

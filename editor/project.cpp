@@ -17,6 +17,7 @@
 
 
 #include "log_level.hpp"
+#include "toolbar.hpp"
 #include <algorithm>
 
 namespace editor {
@@ -237,8 +238,7 @@ namespace editor {
     configure_only_ = false;
     ready_ = false;
     address_ = address;
-    log_.clear();
-    ++log_revision_;
+    begin_log();
     try {
       preview_scene_ = mode == Launch::ScenePreview ? std::string(scene.empty() ? std::string_view(scene_) : scene) : std::string();
       if(mode == Launch::ScenePreview && !sdk::valid_project_relative_path(preview_scene_))
@@ -252,7 +252,20 @@ namespace editor {
         case Launch::Build:
         case Launch::Dev: configure(); break;
       }
-    } catch(const std::exception &error) { status_ = error.what(); }
+    } catch(const std::exception &error) { fail(error.what()); }
+  }
+
+  void Project::begin_log() {
+    log_.clear();
+    ++log_revision_;
+    failed_ = failure_pending_ = scroll_to_error_ = false;
+  }
+
+  void Project::fail(std::string message) {
+    log_ += (log_.empty() || log_.back() == '\n' ? "ERROR: " : "\nERROR: ") + message + '\n';
+    ++log_revision_;
+    status_ = std::move(message);
+    failed_ = failure_pending_ = scroll_to_error_ = true;
   }
 
   void Project::restart_scene_preview() {
@@ -274,10 +287,9 @@ namespace editor {
   void Project::reconfigure() {
     if(!build_configured() || active()) return;
     configure_only_ = true;
-    log_.clear();
-    ++log_revision_;
+    begin_log();
     try { configure(); }
-    catch(const std::exception &error) { status_ = error.what(); }
+    catch(const std::exception &error) { fail(error.what()); }
   }
 
   void Project::build_or_watch() {
@@ -345,7 +357,12 @@ namespace editor {
     if(!result) return;
     const auto previous = phase_;
     phase_ = Phase::Idle;
-    if(*result != 0) { status_ = std::string(mode_ == Launch::ScenePreview ? "Preview saved scene exited (" : "Process exited (") + std::to_string(*result) + "); see build / game log."; return; }
+    if(*result != 0) {
+      const char *what = previous == Phase::Configure ? "CMake setup failed" : previous == Phase::Build ? "Build failed" :
+        previous == Phase::Dev ? "Dev stopped" : mode_ == Launch::ScenePreview ? "Preview stopped with an error" : "The game stopped with an error";
+      fail(std::string(what) + " (code " + std::to_string(*result) + ')');
+      return;
+    }
     try {
       if(previous == Phase::Configure) {
         if(configure_only_) status_ = "Configured";
@@ -353,7 +370,7 @@ namespace editor {
       } else if(previous == Phase::Build) {
         launch_play(exe_, "Playing (fresh game)");
       } else status_ = mode_ == Launch::ScenePreview ? "Preview saved scene exited" : "Game exited";
-    } catch(const std::exception &error) { status_ = error.what(); }
+    } catch(const std::exception &error) { fail(error.what()); }
   }
 
   void Project::stop() {
@@ -395,8 +412,19 @@ namespace editor {
       indexed_revision_ = log_revision_;
       log_lines_.assign(1, 0);
       for(size_t i = 0; i < log_.size(); ++i) if(log_[i] == '\n') log_lines_.push_back(std::uint32_t(i + 1));
-      // Following the log scrolls to the new end one frame after the text changed.
+      error_count_ = 0;
+      for(size_t line = 0; line < log_lines_.size(); ++line) {
+        const size_t begin = log_lines_[line], end = line + 1 < log_lines_.size() ? log_lines_[line + 1] : log_.size();
+        if(log_level(std::string_view(log_).substr(begin, end - begin)) != LogLevel::Error) continue;
+        if(!error_count_++) first_error_ = line;
+      }
+      // Following the log, or showing its first error, scrolls one frame after the text changed.
       request_frame(50);
+    }
+    if(error_count_) {
+      if(compact_button("Show first error")) scroll_to_error_ = true;
+      ImGui::SameLine();
+      ImGui::TextDisabled("%zu %s", error_count_, error_count_ == 1 ? "error line" : "error lines");
     }
     auto *parent = ImGui::GetCurrentWindow();
     const int child_index = parent->DC.ChildWindows.Size;
@@ -413,7 +441,9 @@ namespace editor {
     draw_log_colours(log_, log_lines_, *child, id);
     // ScrollMax is from the previously laid out text. Pin to the new end on the next frame
     // only if the reader is still at that end; wheel/scrollbar changes take precedence.
-    if(child->ScrollTarget.y == FLT_MAX && child->Scroll.y >= child->ScrollMax.y - 1.0f)
+    if(std::exchange(scroll_to_error_, false) && error_count_)
+      ImGui::SetScrollY(child, std::max(0.0f, (float(first_error_) - 1.0f) * ImGui::GetTextLineHeight()));
+    else if(child->ScrollTarget.y == FLT_MAX && child->Scroll.y >= child->ScrollMax.y - 1.0f)
       ImGui::SetScrollY(child, float(log_.size()) * ImGui::GetTextLineHeight() + child->Size.y);
   }
 #endif

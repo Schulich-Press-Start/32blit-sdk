@@ -115,17 +115,23 @@ add_test(NAME Blit3D.Physics COMMAND blit_physics_3d_tests)
 set_tests_properties(Blit3D.Physics PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
 
 # Span checks use independent pixel/depth references and need no display HAL.
-foreach(span IN ITEMS shadow textured)
-    add_executable(blit_${span}_span_tests ${span}_span_test.cpp)
-    target_include_directories(blit_${span}_span_tests PRIVATE ..)
-    set_target_properties(blit_${span}_span_tests PROPERTIES
-        CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
-    add_test(NAME Blit3D.${span}Span COMMAND blit_${span}_span_tests)
-    add_executable(blit_${span}_span_bench EXCLUDE_FROM_ALL ${span}_span_bench.cpp)
-    target_include_directories(blit_${span}_span_bench PRIVATE ..)
-    set_target_properties(blit_${span}_span_bench PROPERTIES
-        CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
-endforeach()
+add_executable(blit_textured_span_tests textured_span_test.cpp)
+target_include_directories(blit_textured_span_tests PRIVATE ..)
+set_target_properties(blit_textured_span_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME Blit3D.texturedSpan COMMAND blit_textured_span_tests)
+add_executable(blit_textured_span_bench EXCLUDE_FROM_ALL textured_span_bench.cpp)
+target_include_directories(blit_textured_span_bench PRIVATE ..)
+set_target_properties(blit_textured_span_bench PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+
+# Ground shadows against a double-precision reference, without the renderer.
+add_executable(blit_ground_shadow_tests ground_shadow_test.cpp)
+target_include_directories(blit_ground_shadow_tests PRIVATE ..)
+set_target_properties(blit_ground_shadow_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME Blit3D.GroundShadow COMMAND blit_ground_shadow_tests)
+set_tests_properties(Blit3D.GroundShadow PROPERTIES TIMEOUT 120)
 
 add_executable(blit_mapped_span_tests mapped_span_test.cpp)
 target_include_directories(blit_mapped_span_tests PRIVATE ..)

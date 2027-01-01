@@ -171,7 +171,7 @@ namespace editor {
       line(draw,value,z_start,add(z_start,z_span),z,x,value.index_x-value.half_lines+i,false);
     }
     char legend[144];
-    std::snprintf(legend,sizeof(legend),"Grid %.6g m | XZ y=%.6g m | overlay (no depth)",
+    std::snprintf(legend,sizeof(legend),"Grid %.6g m | ground at y = %.6g m",
                   value.spacing,double(grid.plane_y));
     const ImVec2 text_pos{frame.top.x+8,frame.top.y+frame.size.y-ImGui::GetFontSize()-8};
     const ImVec2 text_size=ImGui::CalcTextSize(legend);

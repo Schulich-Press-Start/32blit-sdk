@@ -336,7 +336,7 @@ namespace editor {
     const auto &object = scene_.objects()[index];
     const auto source = fs::u8path(scene_.sources()[object.source].path).lexically_normal().generic_u8string();
     if(compact_button("Rename key...")) rename_request_ = SceneRenameTarget{source, object.key, object.prefab};
-    ImGui::SetItemTooltip("Rename %s key '%s' in %s and saved scene references, including closed scenes.",
+    item_tooltip("Rename %s key '%s' in %s and saved scene references, including closed scenes.",
                           object.prefab ? "prefab" : "entity", object.key, source.c_str());
   }
 #endif

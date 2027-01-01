@@ -58,6 +58,10 @@ namespace editor {
       changed |= reply->operation != Operation::Connect || reply->transport_error.empty();
       receive(*reply);
     }
+    // After the reply, so the next queued command leaves at once: nothing else wakes an idle editor for it.
+    auto &ragdolls = three_d_.running_ragdolls();
+    ragdolls.set_game(has_world_, paused_);
+    if(const auto *command = ragdolls.command()) submit({Operation::Ragdoll, *command});
     if(project_.active()) {
       const auto status = project_.status();
       const auto log = project_.log_revision();
@@ -66,6 +70,11 @@ namespace editor {
       // Output arrives far faster than it can be read, so a stream of it draws at most 20 times a second.
       if(log != project_.log_revision() && log_frame_ == ImGui::GetFrameCount()) request_frame(log_drawn_ms_ + 50 - frame_clock_ms());
     }
+    if(project_.take_failure()) {
+      show_log();
+      changed = true;
+    }
+    changed |= tick_light_bake();
     changed |= tiled_import_.tick();
     if(const auto scene=tiled_import_.take_scene()) {documents_.refresh_files();invalidate_maps();open_scene(*scene);}
     persist_layout();
@@ -103,6 +112,7 @@ namespace editor {
 #ifndef __EMSCRIPTEN__
     draw_project_rename();
     draw_import_tiled();
+    draw_light_bake();
 #endif
     documents_.draw_dialogs();
     route_file_request();

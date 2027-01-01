@@ -34,7 +34,7 @@ Then start `build-windows/Release/game.exe`. On Linux use the `linux` preset and
 
 | SDK feature | Where |
 | --- | --- |
-| Ragdolls: `Scene3D::start_ragdoll` | `drop_warden()` and `remove_wreck()` in `game.cpp` |
+| Ragdolls: `Ragdoll3D` for how it falls, `Scene3D::start_ragdoll` for the shot | the `warden` entity, and `drop_warden()` and `remove_wreck()` in `game.cpp` |
 | Smooth turning on slow devices: `Reprojection3D` | `init()` and `render()`, and `guard_band` in `blit-project.json` |
 | Two rooms and a doorway: `Zone3D`, `Portal3D`, `ZoneMember3D` | `intake`, `vault` and `transit_portal` in the scene |
 | Shots and line of sight: `raycast_3d` with collision categories | `travel_pulse()` and `advance_warden()` |

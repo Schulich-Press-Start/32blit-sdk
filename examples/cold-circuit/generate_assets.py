@@ -249,6 +249,9 @@ def actors():
              tracks=[dict(bone=1, keys=keys)])]))
     entity('warden', transform(y=1.46, z=-4.9), mesh('warden', cast_shadows=True), member('vault'),
            fields('Animator3D', skeleton='assets/warden.skel.json', animations='assets/warden.anim3d.json', clip='stabilize'),
+           # It lands on the architecture (category 0) and the relay (3). The hull is much thicker than
+           # its few bones suggest, and a spread smaller than the hull lets a hit on one side spin it.
+           fields('Ragdoll3D', radius=.11, collision_mask=(1 << 0) | (1 << 3), impulse_radius=1.4),
            box_collider((1.28, .77, .98), 2), emitter('warn', .49, reach=15))
     gem.gem((0, 0, 0), .64, 1.50, (216, 205, 255))
     gem.gem((0, 0, 0), .69, .34, (250, 239, 255))

@@ -529,8 +529,11 @@ def make_patches(source, density, min_density):
     return patches
 
 
-def _place(sizes, width, height):
-    """Skyline packing in the given order: {index: (x, y, pad_x, pad_y)} for the rectangles that fit."""
+def _place(sizes, width, height, complete=False):
+    """Skyline packing in the given order: {index: (x, y, pad_x, pad_y)} for the rectangles that fit.
+
+    complete gives up at the first rectangle that does not fit, for callers that need all of them on one page.
+    """
     skyline = [(0, 0, width)]
     placed = {}
     for index, (w, h) in sizes:
@@ -541,10 +544,22 @@ def _place(sizes, width, height):
         for start, (x, _, _) in enumerate(skyline):
             if x + w > width:
                 break
-            y = max(top for left, top, span in skyline[start:] if left < x + w)
+            y = 0
+            # A spot no better than the best so far cannot win, so stop as soon as the skyline is that high.
+            limit = height - h if best is None else min(height - h, best[0] - h - 1)
+            for position in range(start, len(skyline)):
+                left, top, _ = skyline[position]
+                if left >= x + w:
+                    break
+                if top > y:
+                    y = top
+                    if y > limit:
+                        break
             if y + h <= height and (best is None or (y + h, x) < best[:2]):
                 best = y + h, x, y
         if best is None:
+            if complete:
+                break
             continue
         top, x, y = best
         placed[index] = x + pad_x, y + pad_y, pad_x, pad_y
@@ -566,7 +581,7 @@ def _smallest_page(sizes):
     sides = [1 << bit for bit in range(MAX_TEXTURE.bit_length())]
     pages = sorted(((w, h) for w in sides for h in sides if w * h >= area), key=lambda p: (p[0] * p[1], max(p), p[1]))
     for page in pages:
-        placed = _place(sizes, *page)
+        placed = _place(sizes, *page, complete=True)
         if len(placed) == len(sizes):
             return page, placed
     return None
@@ -805,8 +820,11 @@ def _asset_path(directory, name):
 
 
 def bake(project, scene_path, entities, output=None, assets_dir='assets/baked', density=1.0, min_density=8.0,
-         budget_kib=1024, shadows=False, edge_fade=DEFAULT_EDGE_FADE, exclude_lights=()):
-    """Bake the named entities and publish the assets, then the scene. Returns what was written."""
+         budget_kib=1024, shadows=False, edge_fade=DEFAULT_EDGE_FADE, exclude_lights=(), dry_run=False):
+    """Bake the named entities and publish the assets, then the scene. Returns what was written.
+
+    dry_run makes every check and lays out the textures, then stops before baking or writing them.
+    """
     for value, name, high in ((density, '--density', 16), (min_density, '--min-density', 1024), (budget_kib, '--budget-kib', 1 << 20)):
         _require(0 < value <= high, f'{name} must be above 0 and at most {high}')
     _require(0 <= edge_fade <= 1, '--edge-fade must be from 0 to 1')
@@ -826,6 +844,9 @@ def bake(project, scene_path, entities, output=None, assets_dir='assets/baked', 
     sources = [loader.source(entity) for entity in chosen]
     lights, ambient = loader.lights(exclude_lights)
     patches, pages = plan_atlas(sources, density, min_density, budget_kib * 1024)
+    summary = {'scene': output, 'texture_bytes': texture_bytes(pages), 'patches': len(patches), 'lights': len(lights)}
+    if dry_run:
+        return {**summary, 'meshes': {source.entity.key: None for source in sources}, 'textures': []}
     occluders = Occluders(np.concatenate([s.positions[s.triangles] for s in sources])) if shadows else None
 
     images = [np.zeros((height, width, 3), np.uint8) for width, height, _ in pages]
@@ -856,10 +877,9 @@ def bake(project, scene_path, entities, output=None, assets_dir='assets/baked', 
         _replace(_inside(project, project / path), content)
     # The scene goes last, so an interrupted bake never leaves one that names missing files.
     _replace(target, _baked_scene(scene, meshes, shadows).encode('utf-8'))
-    return {'scene': output, 'meshes': meshes, 'textures': [
+    return {**summary, 'meshes': meshes, 'textures': [
         {'path': path, 'width': width, 'height': height, 'bytes': texture_bytes([(width, height, cutout)])}
-        for path, (width, height, cutout) in zip(textures, pages)],
-        'texture_bytes': texture_bytes(pages), 'patches': len(patches), 'lights': len(lights)}
+        for path, (width, height, cutout) in zip(textures, pages)]}
 
 
 def add_arguments(parser):
@@ -879,11 +899,12 @@ def add_arguments(parser):
                              '0 matches the renderer exactly, with a hard edge at the range (default: 0.5)')
     parser.add_argument('--exclude-light', action='append', default=[], metavar='ENTITY',
                         help='leave out a light that moves, flickers or switches (repeatable)')
+    parser.add_argument('--dry-run', action='store_true', help='check the scene and print the texture memory without writing anything')
 
 
 def run(args):
     result = bake(args.project_dir, args.scene, args.entities, args.output, args.assets_dir, args.density, args.min_density,
-                  args.budget_kib, args.shadows, args.edge_fade, args.exclude_light)
+                  args.budget_kib, args.shadows, args.edge_fade, args.exclude_light, args.dry_run)
     for texture in result['textures']:
         print(f'{texture["path"]}: {texture["width"]}x{texture["height"]}, {texture["bytes"] / 1024:g} KiB')
     print(f'{result["scene"]}: {len(result["meshes"])} entities, {result["lights"]} lights, {result["patches"]} patches')

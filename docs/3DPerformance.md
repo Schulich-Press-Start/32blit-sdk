@@ -9,9 +9,9 @@ This reference covers the public SDK software renderer, scene update path and th
 | Preparation and ownership | Prepare meshes, textures, per-instance caches, queues and sprite timings before publication. Share immutable decoded assets and prepared clip timings; retain validated scene assets within the cache budget. | No asset decoding, uploads or new scratch allocation in rendering/playback. Failed preparation/reload leaves the previous world and resources usable. Reload creates a new asset generation; cache reuse must not bypass validation of new data. Payload budget is not total RAM. |
 | Mesh projection | `MeshProjection498ceee4.cmake` retains chunk-granular vertex caches, including meshes spanning several chunks. Prepare each visible chunk once instead of thrashing one window across bands. | World positions/normals follow the instance pose; screen projections follow every camera frame. Shared geometry does not mean shared mutable instance scratch. Preserve clipping, lighting, depth, sampling and draw order. |
 | Vertex colours | `VertexColor498ceee4.cmake` reads an optional renderer-owned RGB8 array per face corner (source face order) once per face; uncoloured instances select the original face body once per chunk. See [Vertex colours](#vertex-colours). | Meshes without colours add no storage and no per-face or per-pixel work, and render byte-identically. White corners multiply by exactly 1.0. Smooth (Gouraud) feeds per-corner colours into the existing per-corner lighting; Flat/Unlit/Phong/lightmap use the rounded corner average once per face. No per-frame allocation. |
-| Ground shadows | `DirectionalShadow498ceee4.cmake` prepares instance/settings-dependent projection and clipped footprints outside the repeated band work. Reuse the renderer's planar projection/blend path. | Horizontal ground receivers only, explicit directional light and independent instance caches. Do not reject a visible projected shadow merely because its caster is outside the source frustum. Respect opaque/cutout foreground depth; no new point-light or arbitrary-receiver semantics. |
+| Ground shadows | `detail/ground_shadow.hpp` projects each caster once per pose and light, picks the faces to draw once per view, and marks covered pixels in a one-bit mask per band. The mask is shaded after all casters. See [Ground shadows: fewer faces, one mask](#ground-shadows-fewer-faces-one-mask). | Horizontal ground receivers only, explicit directional light and independent instance caches. Do not reject a visible projected shadow merely because its caster is outside the source frustum. A ground pixel darkens at most once per frame. Respect opaque/cutout foreground depth; no new point-light or arbitrary-receiver semantics. |
 | Textured spans | `TexturedSpan498ceee4.cmake` specializes the simple base-texture path; `RasterSpans498ceee4.cmake` connects its real inner loop to the scalar/NEON helper. Triangles with no covered rows skip reciprocal/UV setup after the original degeneracy check. Perspective texture coordinates are corrected separately from same-image optimizations below. | Preserve coverage, depth/light/mip subdivision boundaries (at most 16 pixels), RGB565 channel rounding, wrapping, depth comparisons and return semantics. Varying perspective UV must follow the pixel-centre projective planes, not a linear chord between chunk endpoints. Preserve affine and PixelArt behavior and the general mip/fog path. |
-| Shadow spans | `RasterSpans498ceee4.cmake` connects the real planar rasterizer to the shared scalar/NEON depth/blend span, replacing unsafe packed-pointer punning. | Preserve receiver eligibility, depth tolerance, one-shadow marking and packed-channel blend rounding. Halfword-aligned output is sufficient; do not require four-byte alignment or read past span tails. Keep floating pair-base progression equivalent to the scalar reference. |
+| Shadow shading | `detail/shadow_mask.hpp` tests and blends the covered pixels of a band in groups of eight, scalar or NEON. | Receiver depth must match the ground within `ground / 256 + 4` in both directions, and cleared pixels never match. Keep the packed-channel blend rounding. Depth is read, never written. Each lane owns its mask, reserved with the renderer and empty between bands. |
 | Raster bounds | `RasterSafety498ceee4.cmake` uses floating edge accumulation and clips before narrowing. A shallow screen-bounded edge can overflow the upstream signed 16.16 slope. | This is correctness, not a removable safety tax. Exercise shallow/near-horizontal edges and all supported profiles; leave shading and depth semantics intact. |
 | Two rendering lanes | The existing persistent worker and owner claim remaining disjoint bands from a bounded atomic counter. Band zero stays with the owner to preserve frame-epoch setup; immutable geometry/textures are shared and mutable renderer/instance scratch remains private. | `render()` completes all writes before return. Worker stop drains work before join. Public API/session ownership remains one calling thread. Single-lane production builds do not gain a renderer thread dependency. No new threads, per-frame allocations or per-band barriers. |
 | Scene update | Retain the first complete per-step component poll/validation/synchronization. Skip only the duplicate post-motion synchronization when SDK `Motion3D` changes no transform. | External component edits, hierarchy changes, invalid data and removals must still be observed. Actual SDK motion still requires synchronization before physics/animation consumers. Never infer an unchanged world merely from an empty motion pool. Physics, sprite animation and fixed-step counts stay intact. |
@@ -2019,8 +2019,8 @@ single-sided and Flat, moving camera, ten passes of sixteen frames:
   and about 3.8 ms with the recommended band and capture both on.
 - **Mechanism:** ~4.3 ns per pixel is roughly four cycles per texel on a Cortex-A7, which
   reads as cache-bandwidth-bound — source plus destination are 300 KiB at 320x240 and
-  432 KiB at 384x288, far beyond the 32 KiB L1 — and the mask that strips the
-  shadow-receiver flag is why it cannot be a plain memcpy.
+  432 KiB at 384x288, far beyond the 32 KiB L1 — and when this was measured
+  the copy also stripped a shadow-receiver flag. Shadows no longer write depth, so it is now a plain memcpy.
 - **It never changes the image.** All four fixtures keep their exact reference checksums
   with capture on (`fe1af4bb65bfa755`, `a81ecf3d323620aa`, `78cd61331c79ce31`,
   `fa89637517e48451`), because the copy reads the z-buffer after each band is drawn. So
@@ -2241,6 +2241,79 @@ The image path covers unmasked RGBA rows drawn left to right at full surface alp
 - A precomputed visibility set: an object hidden behind a wall costs about 3.5 microseconds, so hiding 100 more saves about 0.35 ms.
 - Prefetching the next object while polling components: within noise. Grouping each object's component flags together did make a poll 7-14% cheaper and was kept.
 
+### Ground shadows: fewer faces, one mask
+
+Profiles of three games showed many small shadow triangles whose setup cost more than their pixels. The shadow path was rebuilt around that.
+
+**Half the faces.** When a mesh is created, `detail/shadow_geometry.hpp` welds its vertices by position and groups connected faces into parts. Seen along the light, each face winds one way or the other. The number of faces winding one way, minus the number winding the other way, is fixed at every ground point by the part's open edges alone:
+
+- A closed part has no open edges, so the two counts are equal everywhere, and the faces of either winding cast the whole shadow.
+- An open part gets a fan of triangles over each loop of open edges. If all of those triangles wind the same way on the screen, the faces of that winding cast the whole shadow. A box without a bottom passes.
+- Otherwise every face is drawn. That covers loops that disagree, triangles too thin to have a certain winding, and parts that cross the ground, the near plane or the edge-coordinate range. Parts with as many open-edge triangles as faces skip the test.
+
+Inconsistent winding, edges shared by three faces and mirrored transforms need no special case. Skinning can pull welded vertices apart. Each pose compares the vertices that were welded, and a pose that separates any of them draws the whole unwelded mesh.
+
+The argument needs neighbouring triangles to meet exactly. An edge is therefore the same integer function of its two vertices in every triangle and band. Do not clip triangles to the band or the screen: a clipped edge is a different function, and gaps appear that the other half of the faces used to hide.
+
+Share of shadow triangles removed on real assets, for triangles that cover at least one pixel, over 40 camera positions:
+
+| Scene | Faces of all casters | Faces in parts that can be halved | Triangles removed |
+|---|---:|---:|---:|
+| Private tile-map route | 17,978 | 98.9% | 50.0% |
+| Private tile-map town | 17,978 | 98.9% | 45.1% |
+| Private plaza characters, bind pose | 382 | 79.1% | 18.0% |
+
+Buildings split into one mesh per material are loose walls and keep every face. Exporting a model as one closed mesh makes its shadow cheaper.
+
+**One mask.** Triangles only set bits. Each covered pixel is then depth-tested and blended once, however many triangles and casters overlap there.
+
+**One depth plane.** All shadows lie in one plane, and its depth is linear on the screen. One plane per frame replaces a depth gradient per triangle.
+
+**Less setup.** A caster whose shadow is outside the view is rejected by its bounds. Triangles that contain no pixel centre are dropped before the bands. Vertices are checked against the clip limits once, so triangles need no finiteness tests.
+
+Images were compared with the previous path on ARM: 120 frames of the scenes above, 255,525 shadow pixels. Three pixels differ: two more are shaded and one fewer. The pixels differ for two reasons: a pixel centre within a few thousandths of a pixel of a shadow's edge, and a surface whose depth is right at the receiver tolerance. Frames without shadows were identical.
+
+`Blit3D.GroundShadow` compares half the faces with all faces, requires identical coverage, and checks both against a double-precision reference.
+
+### Small-triangle setup
+
+Program-counter samples from two private games put about 10% and 25% of all samples in work done before a triangle's first pixel. `TriangleSetup498ceee4.cmake` removes the parts that were waste, with identical images:
+
+- **Edges.** Both edges of a row go through one NEON register and one transfer (`raster_detail::RowEdges`). The scalar form needed seven VFP comparisons per row.
+- **Corners in memory.** The rasterizer takes three corner structs and sorts pointers to them. Captured by reference, its 24 floats each cost a pointer load on every use.
+- **Row constants.** The span body is expanded inside the row loop, so a row does not reload its constants or spill floats around a call. There is one call site per specialization; keep it that way, or the code doubles.
+- **Repeated textures.** Coordinates of rows with constant depth convert to fixed point directly. Wrapping is left to the texel mask, which was already applied.
+- **Rejection.** A chunk's screen box decides which tests its triangles need: nothing for a chunk inside one band and the screen, the near plane only for a chunk close to it. The remaining tests compare float bits as integers and run before the facing test. This differs from the rejected reorder above, which paid the full projected test on every triangle.
+- **Rejected: a table of shared corners.** Keeping each chunk's prepared corners (light, texture coordinates, eye distance) cut mesh instructions by a third in one generated scene. On the device at 1 GHz it changed three private games by -1.4%, -0.6% and +0.3%, so it was removed.
+
+A 384-frame procedural set (flat, smooth and unlit light, both mappings, both filters, cutouts, vertex colours, a point light, near clipping and triangles from subpixel to full screen) and the renderer benchmark scenes were byte-identical on ARM, with one and two lanes.
+
+### Sharing bands between two cores
+
+Both lanes claim bands from one counter. The order used to be fixed, so a long band could be claimed last while the other lane had nothing left: in the private plaza one lane drew three of four bands and the other waited 3.5 ms a frame. `BandWork` now keeps each band's time from the last frame and hands out the longest first. Which lane draws a band never changes the image.
+
+### Measured on three private games
+
+Presentations per second at 1 GHz, reprojection off, no frame cap, three runs each. Each row is measured against the version before it:
+
+| Change | First-person level, turning | Plaza | Tile-map route |
+|---|---:|---:|---:|
+| Small-triangle setup | 46.3 to 47.7 | 44.5 to 46.7 | 36.8 to 38.9 |
+| Ground shadows | 47.5 to 47.3 | 46.9 to 47.7 | 39.0 to 48.8 |
+| Longest band first | 47.6 to 47.8 | 47.8 to 52.1 | 49.0 to 49.5 |
+| Characters skinned once per drawn frame | 47.2 to 47.7 | 52.0 to 55.5 | no characters skinned |
+
+The route measured 1.7% slower in the last build of this table than in the one before it, over seven runs, although nothing it draws had changed.
+
+`ReprojectionMode3D::Overlap` renders one frame while the game updates, draws its HUD and presents. Against the same build without it, in one session:
+
+| Mode | First-person level, turning | Plaza |
+|---|---:|---:|
+| Off | 48.5 | 54.6 |
+| Overlap | 52.3 | 59.7, the panel's limit |
+
+Each image is shown one frame later, so it stays off unless a game selects it.
+
 ### Turning with reprojection at one gigahertz
 
 A camera that turns outruns the guard band sooner than one that walks. Three changes reduce that cost without changing the quality limits:
@@ -2295,7 +2368,7 @@ The null values describe genuinely unavailable fields in that historical summary
 The current dependency contract is in `libs/three_d/Dependencies.cmake`: Pip3D `498ceee4b8a5f0384d6d6cf3e2508d288dc47393` and PipCore `9759d18f6f24c32711ca8d9f63d507a782a3ba09`, downloaded with archive SHA256 verification. Local FetchContent overrides must point to repository roots and remain subject to source checks. Ordinary 2D package consumers should not fetch either dependency.
 
 1. Review the upstream source changes and the exact source list compiled by Blit3D; do not start using upstream ESP-IDF component registration, asset prebuilds or PipCore drivers. Only selected PipCore configuration/display/platform contracts are needed.
-2. Inventory every composed adaptation: lighting shader in `Dependencies.cmake`; `ProjectionAspect`, `MeshProjection`, `AffineTransform`, `Physics`, `Billboard`, `TexturedSpan`, `RasterSafety`, `DirectionalShadow`, `ThreadState`, `RenderModes`, `MeshFilter`, `VertexColor`, `RasterSpans`, `TexturePerspective` and `Occlusion`, currently suffixed `498ceee4`. Preserve their composition order and private staging/final include roots. Quoted includes can require copied adjacent `.cpp` files; include-path order alone does not override them. The perspective correction composes after the span integration and stages shared address/depth/light helpers; an upstream update must revalidate both ordinary and Lightmap sampling, not just one generated shader hash.
+2. Inventory every composed adaptation: lighting shader in `Dependencies.cmake`; `ProjectionAspect`, `MeshProjection`, `AffineTransform`, `Physics`, `Billboard`, `TexturedSpan`, `RasterSafety`, `ThreadState`, `RenderModes`, `MeshFilter`, `VertexColor`, `RasterSpans`, `TexturePerspective`, `Occlusion` and `TriangleSetup`, currently suffixed `498ceee4`. Preserve their composition order and private staging/final include roots. Quoted includes can require copied adjacent `.cpp` files; include-path order alone does not override them. The perspective correction composes after the span integration and stages shared address/depth/light helpers; an upstream update must revalidate both ordinary and Lightmap sampling, not just one generated shader hash.
 3. For each changed upstream input, review semantics and regenerate the intended private output. Source and output identities are normalized LF hashes; CRLF normalization is not permission to accept other content. An unexpected source must fail configure. Never delete a hash assertion, accept arbitrary hashes or update the expected hash merely to get a build through. Version/review genuinely new adaptations against the new vendor revision; vendor checkouts remain untouched.
 4. Check private mutable render globals/caches and all per-instance scratch for lane isolation, and retain read-only sharing only where actually immutable. Recheck prepare-time memory bounds, stale handle/session ownership, multi-chunk meshes, moving camera invalidation, shared geometry, shallow raster edges, sprite alpha/depth/order, shadow receiver tests and all render options.
 5. Run both focused headless configurations above. Preserve worker stop/restart/publication tests; physics queued-force timing, trigger/contact bounds, synchronous steps, zone replacement, timestep-correct buoyancy drag and quantitative restitution/bounce/rest coverage; scene mutation/validation and motion/interpolation timing. Exercise changed band/profile edge cases with a small targeted run, not timing thresholds.

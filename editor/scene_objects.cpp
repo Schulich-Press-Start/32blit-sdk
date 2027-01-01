@@ -76,9 +76,11 @@ namespace editor {
     if(parent!=sdk::scene_end && parent==object) {notice_="An entity cannot parent itself.";return false;}
     if(parent==current_parent) {
       if(!reset_parent) return complete_reparent(true);
+      const bool was_ready=refresh_three_d();
+      bool prepared=false;
       return complete_reparent(edit([&](auto &error) {
         return scene_.edit_field(object,parent_type->id,parent_field,nullptr,error) &&
-               validate_three_d_edit(object,"Parent3D",error,true);
+               accept_three_d_edit(object,"Parent3D",was_ready,prepared,error);
       }));
     }
 
@@ -115,6 +117,8 @@ namespace editor {
       values.emplace_back(name,text);
     }
     const std::string parent_value=parent==sdk::scene_end?"null":std::string("@")+scene_.objects()[parent].key;
+    bool prepared=false;
+    // prepared_world_transform() above already needed a scene that prepares.
     return complete_reparent(edit([&](sdk::SceneError &error) {
       if(!write_three_d_fields(object,"Transform3D",values,error)) return false;
       if(reset_parent) {
@@ -123,7 +127,7 @@ namespace editor {
         const std::string_view reference=parent_value;
         if(!scene_.edit_field(object,parent_type->id,parent_field,&reference,error)) return false;
       }
-      return validate_three_d_edit(object,"Parent3D",error,true);
+      return accept_three_d_edit(object,"Parent3D",true,prepared,error);
     }));
   }
 #endif
@@ -319,7 +323,7 @@ namespace editor {
       const std::string_view name=*entity.name?entity.name:entity.key;
       const std::string_view group=scene_.entity_group(i);
       const auto parent=filter.empty()?std::string_view{}:parent_key_for(i);
-      if(!filter.empty() && name.find(filter)==name.npos && std::string_view(entity.key).find(filter)==std::string_view(entity.key).npos && group.find(filter)==group.npos && parent.find(filter)==parent.npos) continue;
+      if(!matches_filter(name,filter) && !matches_filter(entity.key,filter) && !matches_filter(group,filter) && !matches_filter(parent,filter)) continue;
       rows.push_back(i);
     }
     if(sort_by_name) std::stable_sort(rows.begin(),rows.end(),by_entity_name);
@@ -498,7 +502,7 @@ namespace editor {
     const auto draw_inspector=[&] {
     if(selection>=scene_.objects().size() || scene_.objects()[selection].prefab!=prefabs) {
       ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-      ImGui::TextWrapped("Select an object to inspect its properties.");
+      ImGui::TextWrapped("%s",prefabs?"Click a prefab above to edit it, or add a new one.":"Click an entity to edit it, or add a new one.");
       ImGui::PopStyleColor();
       return;
     }

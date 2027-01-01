@@ -23,14 +23,16 @@ Use this before touching `libs/three_d/`, `libs/game_scene/scene_3d*`, `tools/th
 6. `Billboard498ceee4.cmake`
 7. `TexturedSpan498ceee4.cmake`
 8. `RasterSafety498ceee4.cmake`
-9. `DirectionalShadow498ceee4.cmake`
-10. `ThreadState498ceee4.cmake`
-11. `RenderModes498ceee4.cmake`
-12. `MeshFilter498ceee4.cmake`
-13. `VertexColor498ceee4.cmake` (optional per-face-corner vertex colours; last `Instance.hpp`/`Pipeline.cpp` overlay)
-14. `RasterSpans498ceee4.cmake`
-15. `RasterProfile498ceee4.cmake`
-16. `TexturePerspective498ceee4.cmake` (must run after `RasterSpans`; validates both ordinary and Lightmap paths)
+9. `ThreadState498ceee4.cmake`
+10. `RenderModes498ceee4.cmake`
+11. `MeshFilter498ceee4.cmake`
+12. `VertexColor498ceee4.cmake` (optional per-face-corner vertex colours; last `Instance.hpp`/`Pipeline.cpp` overlay)
+13. `RasterSpans498ceee4.cmake`
+14. `RasterProfile498ceee4.cmake`
+15. `TexturePerspective498ceee4.cmake` (must run after `RasterSpans`; validates both ordinary and Lightmap paths)
+16. `MeshCutout498ceee4.cmake`
+17. `Occlusion498ceee4.cmake`
+18. `TriangleSetup498ceee4.cmake` (last; edits the textured rasterizer and `Pipeline.cpp` as the others left them)
 
 **Rules:**
 - **Never** delete a hash check, accept arbitrary hashes, or update an expected hash just to unblock a build.
@@ -59,7 +61,7 @@ Use this before touching `libs/three_d/`, `libs/game_scene/scene_3d*`, `tools/th
 - **Perspective UV (`TexturePerspective498ceee4.cmake`):** Perspective nearest mesh sampling reconstructs UVs at each pixel center (including near-clipped triangles and lightmaps). Constant-depth rows keep linear fixed-point stepping; affine stays screen-linear; PixelArt clamps footprints to 1 texel/axis.
 - **Smooth/Phong fixed-point safety (`RasterSafety498ceee4.cmake`):** Floating edge accumulation + wide plane prep + conservative 4-corner range proof (covering one-past advances, unrolled gradient multiples, and 960 units of Bayer headroom) before entering the 32-bit kernel. Unproven halves take the wide fallback—never add saturation, modulo assumptions, or epsilon hacks.
 - **RGB565 red-low:** SDK RGB565 puts red in the low 5 bits. Verify actual channel output on any pixel/span change.
-- **Preparation & ownership:** Meshes, textures, per-instance caches, and planar shadow footprints prepare outside `render()`. Shared geometry must keep per-instance mutable scratch isolated per lane.
+- **Preparation & ownership:** Meshes, textures, per-instance caches, and the welded shadow geometry prepare outside `render()`. Shared geometry must keep per-instance mutable scratch isolated per lane.
 - **Scene update & hierarchy:** Keep the first per-step component poll/validation/sync; skip only redundant post-motion sync when `Motion3D` changes nothing. Sampled ancestor poses must still propagate to descendants.
 - **STM32 `-Wdouble-promotion`:** Widen `float` explicitly and keep double constants in named `constexpr double` values.
 
@@ -92,7 +94,7 @@ BLIT3D_CPU_PROFILE=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 ```
 
 Useful CTest filters (`-R`):
-- Renderer/raster: `Blit3D\.(PublicAPI|RenderModes|SmoothRaster|TextureMapping|RasterEdges|shadowSpan|texturedSpan|MappedSpan|PixelArtSampling|RenderWorker|RasterProfile|RenderProfile)`
+- Renderer/raster: `Blit3D\.(PublicAPI|RenderModes|SmoothRaster|TextureMapping|RasterEdges|GroundShadow|texturedSpan|MappedSpan|PixelArtSampling|RenderWorker|RasterProfile|RenderProfile)`
 - Physics: `Blit3D\.Physics`
 - Scene3D & motion: `Scene3D\.(Assets|Runtime)|GameScene\.(MotionPoses|MotionRuntime)`
 
@@ -287,7 +289,7 @@ When pulling a newer Pip3D/PipCore revision (e.g., skeletal animation, new light
 
 1. **Stage locally first:** Clone the candidate upstream commit outside the SDK and pass `-DFETCHCONTENT_SOURCE_DIR_PIP3D=...` (and `PIPCORE` if updated) to a fresh build dir. Never edit vendor files in place.
 2. **Audit the explicit source list (`libs/three_d/CMakeLists.txt`):** Diff upstream's new `.cpp` files and add only what `Blit3DPip3D` needs. Keep `SOURCE_SUBDIR _blit3d_no_upstream_cmake`—never pull in ESP-IDF component registration, FreeRTOS/DMA drivers, or upstream asset prebuilds.
-3. **Walk the 15 overlays in order (`libs/three_d/Dependencies.cmake`):**
+3. **Walk the overlays in order (`libs/three_d/Dependencies.cmake`):**
    - For each overlay whose upstream file changed, **diff the upstream file first**.
    - **Drop** an overlay only if upstream genuinely fixed the same bug/invariant (verify with the existing regression test—never assume).
    - **Re-port** still-needed overlays under the new commit suffix (e.g., `*<new8hex>.cmake`), updating both normalized-LF input and output SHA-256 pins after reviewing the generated diff.

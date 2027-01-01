@@ -116,7 +116,7 @@ namespace editor {
       for(const auto &tile:map_->terrain_brush->tiles) if(!tiles().has_tile(tile.cell)) return "A terrain variant has no art in this map. Select a matching tileset.";
       return nullptr;
     }
-    if(map_->brush<0 || std::any_of(map_->stamp.tiles.begin(),map_->stamp.tiles.end(),[&](blit::TileRef tile) {return !tiles().has_tile(tile);})) return "Pick a native tile / Eraser, or right-click the map to sample.";
+    if(map_->brush<0 || std::any_of(map_->stamp.tiles.begin(),map_->stamp.tiles.end(),[&](blit::TileRef tile) {return !tiles().has_tile(tile);})) return "Pick a tile in Tilesets or View options, or right-click the map to copy one.";
     return nullptr;
   }
 

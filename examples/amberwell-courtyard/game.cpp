@@ -154,17 +154,16 @@ void flash(const Transform3D &target, bool heavy) {
   view->scene().play_audio(impact);
 }
 
-// Let a beaten character fall away from the hit. The push is strongest at the chest, so the body
-// topples instead of sliding. A scene with no room for another ragdoll plays the fallen clip.
+// Let a beaten character fall away from the hit, which lands on the chest. How the body falls is
+// tuned in the scene, on each fighter's Ragdoll3D. A scene with no room for another ragdoll plays
+// the fallen clip.
 void collapse(Actor &actor, Vec3D away, float strength) {
   const auto &pose = *actor.pose;
   const auto length = std::max(horizontal_length(away), .001f);
-  Ragdoll3DSettings fall;
-  fall.impulse = {away.x/length*strength, .3f*strength, away.z/length*strength};
-  fall.impulse_point = {pose.x, pose.y + 1, pose.z};
-  fall.impulse_radius = 1.6f;
-  fall.collision_mask = terrain_mask;
-  if (!view->scene().start_ragdoll(actor.entity, fall)) animate(actor, "down", false);
+  Ragdoll3DHit hit;
+  hit.impulse = {away.x/length*strength, .3f*strength, away.z/length*strength};
+  hit.impulse_point = {pose.x, pose.y + 1, pose.z};
+  if (!view->scene().start_ragdoll(actor.entity, hit)) animate(actor, "down", false);
 }
 
 void start_swing(int index) {

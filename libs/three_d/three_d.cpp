@@ -16,8 +16,10 @@
 #include "Geometry/Mesh.hpp"
 #include "Math/Quant.hpp"
 #include <Platform.hpp>
+#include "detail/ground_shadow.hpp"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -111,6 +113,7 @@ bool same(const sdk::Transform3DValue& a,const sdk::Transform3DValue& b) {
 bool same(const sdk::Camera3DValue& a,const sdk::Camera3DValue& b) {
  return same(a.position,b.position)&&same(a.target,b.target)&&same(a.up,b.up)&&a.fov_degrees==b.fov_degrees&&a.near_plane==b.near_plane&&a.far_plane==b.far_plane&&a.aspect_ratio==b.aspect_ratio;
 }
+using ShadowCaster=sdk::shadow_detail::Caster<pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT,pip3D::SCREEN_BAND_COUNT>;
 class OwnedMesh final : public pip3D::Mesh {
 public:
  struct DynamicTag {};
@@ -190,12 +193,16 @@ public:
    }
    slot_offset+=ch.posCount;
   }
+  shadow.repose(dynamic_quantised.get());
   autoScale(extent*2);
   const pip3D::Vector3 center((min_x+max_x)*.5f,(min_y+max_y)*.5f,(min_z+max_z)*.5f);
   const float half_x=(max_x-min_x)*.5f,half_y=(max_y-min_y)*.5f,half_z=(max_z-min_z)*.5f;
   finalizeBounds(center,std::sqrt(half_x*half_x+half_y*half_y+half_z*half_z));
   return true;
  }
+ // Kept with every mesh, because any instance can start casting shadows at runtime. Like the
+ // instance caches, it is not part of the geometry and texture budget.
+ sdk::shadow_detail::Geometry shadow;
  // Optional RGB8 per face corner in source face order (Pip3D keeps that order), so colours need no
  // change to its chunked UV/normal attribute dedup. Null for uncoloured meshes, which pay nothing.
  std::unique_ptr<uint8_t[]> corner_colors;
@@ -354,13 +361,9 @@ struct InstanceResource {
  sdk::Transform3DValue transform{};bool transform_set=false;
  sdk::Affine3D affine{};bool affine_set=false;
  bool cast_shadows=false;
- std::unique_ptr<pip3D::Vector3[]> shadow_world,shadow_projected;
- std::unique_ptr<pip3D::ShadowRenderer::GroundShadowVertex[]> shadow_screen;
- std::unique_ptr<pip3D::ShadowRenderer::GroundShadowTriangle[]> shadow_triangles;
- uint32_t shadow_triangle_count=0;
- uint32_t shadow_world_version=0;
- uint32_t shadow_bands=0;
- uint64_t shadow_projection_version=0;
+ ShadowCaster shadow;
+ uint32_t shadow_pose_version=0;
+ uint64_t shadow_light_version=0;
 };
 template<class T> void retire(Slot<T>& slot) {
  slot.object.reset();slot.references=0;slot.bytes=0;
@@ -394,6 +397,9 @@ struct Renderer3D::Impl {
  bool worker_output_error=false;
  render_detail::BandWork remaining_bands;
 #endif
+ // Instances remember the frame their projection was made for. Pip3D counts frames per thread, so a
+ // render from another thread could reach the same number and reuse a projection for the wrong camera.
+ uint32_t frame_number=0;
  Config3D config;
  uint64_t owner;
  std::unique_ptr<Slot<OwnedMesh>[]> meshes;
@@ -414,8 +420,15 @@ struct Renderer3D::Impl {
  float ambient=default_ambient3d;
  DirectionalShadow3DValue shadows{};
  uint64_t shadow_generation=1;
- pip3D::Light shadow_light{};
- pip3D::ShadowSettings shadow_settings{};
+ shadow_detail::Light shadow_light{};
+ bool light_reaches_ground=false;
+ shadow_detail::View shadow_view{};
+ shadow_detail::Blend shadow_blend{};
+ // One per lane, and empty between bands.
+ ShadowCaster::BandMask shadow_mask;
+#if BLIT3D_RENDER_THREADS == 2
+ ShadowCaster::BandMask worker_shadow_mask;
+#endif
  struct PointCache { Vec3D position{};Color3D color{};float range=0,intensity=0;bool set=false; } points[4];
  struct Frame {
   blit::Surface* destination=nullptr;
@@ -514,7 +527,7 @@ struct Renderer3D::Impl {
   target.clearPointLights();for(int i=0;i<4;++i) target.addPointLight({0,0,0},pip3D::Color::WHITE,1,0);
   target.clearPointLights();target.syncPointLightsForward();return true;
  }
- void draw_band(pip3D::Renderer& target,const pip3D::BandCullItem* items,int band,const pip3D::DisplayConfig& shadow_config) {
+ void draw_band(pip3D::Renderer& target,const pip3D::BandCullItem* items,int band,ShadowCaster::BandMask& mask) {
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    Profile::Scope band_profile(profile.active,profile.bands[band]);
 #endif
@@ -533,11 +546,19 @@ struct Renderer3D::Impl {
    mesh_profile.finish();
    Profile::Scope shadow_profile(profile.active,profile.shadow_bands[band]);
 #endif
+   bool shadowed=false;
    for(size_t i=0;i<frame.caster_count;++i) {
-    const auto* resource=casters[i];
-    if(!(resource->shadow_bands&(uint32_t(1)<<band))) continue;
-    pip3D::ShadowRenderer::drawGroundMeshShadow(resource->shadow_triangles.get(),resource->shadow_triangle_count,
-      shadow_settings,target.getViewport(),target.getFrameBuffer(),target.getZBuffer(),shadow_config);
+    const auto& caster=casters[i]->shadow;
+    if(!(caster.bands()&(uint32_t(1)<<band))) continue;
+    caster.draw(mask,band,shadow_view);
+    shadowed=true;
+   }
+   if(shadowed) {
+#if defined(BLIT3D_RASTER_PROFILE) && BLIT3D_RASTER_PROFILE
+    if(auto* counts=raster_profile_detail::current)
+     mask.observe(target.getZBuffer().data(),band_top,shadow_view.depth,[counts](uint16_t stored,bool on_ground) { counts->shadow_pixel(stored,on_ground); });
+#endif
+    mask.shade(target.getZBuffer().data(),target.getFrameBuffer(),band_top,shadow_view.depth,shadow_blend);
    }
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    shadow_profile.finish();
@@ -551,29 +572,28 @@ struct Renderer3D::Impl {
    billboard_profile.finish();
    Profile::Scope flush_profile(profile.active,profile.flush_bands[band]);
 #endif
-   if(depth_capture) {
-    // Bands share one ZBuffer per lane; strip the ground-shadow receiver flag while copying.
-    const uint16_t* source=target.getZBuffer().data();
-    uint16_t* destination=depth_capture.get()+size_t(band)*pip3D::ZBuffer::kPixelCount;
-    for(uint32_t i=0;i<pip3D::ZBuffer::kPixelCount;++i) destination[i]=source[i]&pip3D::Z_DEPTH_MASK;
-   }
+   // Bands share one ZBuffer per lane, and the next one overwrites it.
+   if(depth_capture) std::memcpy(depth_capture.get()+size_t(band)*pip3D::ZBuffer::kPixelCount,target.getZBuffer().data(),pip3D::ZBuffer::kByteSize);
    target.endFrameBand(band);
  }
- bool draw_bands(pip3D::Renderer& target,const pip3D::BandCullItem* items,int first_band) {
-  const pip3D::DisplayConfig shadow_config(pip3D::SCREEN_WIDTH,pip3D::SCREEN_BAND_HEIGHT);
+ bool draw_bands(pip3D::Renderer& target,const pip3D::BandCullItem* items,int first_band,ShadowCaster::BandMask& mask) {
   output=frame.destination;output_error=false;
 #if defined(BLIT3D_RASTER_PROFILE) && BLIT3D_RASTER_PROFILE
   raster_profile_detail::Counters *counts=nullptr;
   if(raster_active) counts=&raster_counts[first_band];
   raster_profile_detail::Scope raster_scope(counts);
 #endif
-  if(first_band==0) draw_band(target,items,0,shadow_config);
+  if(first_band==0) draw_band(target,items,0,mask);
 #if BLIT3D_RENDER_THREADS == 2
-  for(int band=remaining_bands.take();band>0;band=remaining_bands.take())
-   draw_band(target,items,band,shadow_config);
+  using Clock=std::chrono::steady_clock;
+  for(int band=remaining_bands.take();band>0;band=remaining_bands.take()) {
+   const auto begin=Clock::now();
+   draw_band(target,items,band,mask);
+   remaining_bands.record(band,uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-begin).count()));
+  }
 #else
   for(int band=1;band<pip3D::SCREEN_BAND_COUNT;++band)
-   draw_band(target,items,band,shadow_config);
+   draw_band(target,items,band,mask);
 #endif
   output=nullptr;return !output_error;
  }
@@ -588,8 +608,9 @@ struct Renderer3D::Impl {
   }
 #endif
   display_configured=true;
+  pip3D::g_frameStamp=self.frame_number;
   self.worker_renderer.beginFrameBand(0);
-  self.worker_output_error=!self.draw_bands(self.worker_renderer,self.worker_bands.get(),1);
+  self.worker_output_error=!self.draw_bands(self.worker_renderer,self.worker_bands.get(),1,self.worker_shadow_mask);
  }
 #endif
  template<class T> bool valid(const Handle3D& h,const Slot<T>* slots,uint16_t count) const {
@@ -678,6 +699,8 @@ Mesh3D Renderer3D::create_mesh(const Mesh3DView& view,Error3D& error) {
   const auto before=aligned_live.load(std::memory_order_relaxed);
   std::unique_ptr<OwnedMesh> mesh(new(std::nothrow) OwnedMesh(vertices.get(),uint32_t(view.vertex_count),faces.get(),uint32_t(view.index_count/3),extent));
   if(!mesh||!mesh->numChunks()||!mesh->numVertices()) {error=Error3D::OutOfMemory;return {};}
+  const auto quantised=[&](uint32_t i) { return std::array<int16_t,3>{vertices[i].px,vertices[i].py,vertices[i].pz}; };
+  if(!mesh->shadow.build(quantised,uint32_t(view.vertex_count),view.indices,uint32_t(view.index_count),false)) {error=Error3D::OutOfMemory;return {};}
   if(view.scrollable_uv) {
    // Match the static packer's range over referenced vertices, not all asset vertices.
    float min_u=view.vertices[view.indices[0]].u,max_u=min_u;
@@ -801,6 +824,10 @@ Mesh3D Renderer3D::create_dynamic_mesh(const Mesh3DView& view,Error3D& error) {
   mesh->finalizeUVRange(min_u,span_u,min_v,span_v);
   if(view.scrollable_uv) mesh->remember_uv(min_u,span_u,min_v,span_v);
   if(!mesh->rewrite_dynamic(init_pos.get(),init_nrm.get())) {error=Error3D::InvalidMesh;return {};}
+  const auto quantised_position=[&](uint32_t i) {
+   const int16_t* p=mesh->dynamic_quantised.get()+size_t(i)*3;return std::array<int16_t,3>{p[0],p[1],p[2]};
+  };
+  if(!mesh->shadow.build(quantised_position,uint32_t(view.vertex_count),view.indices,uint32_t(view.index_count),true)) {error=Error3D::OutOfMemory;return {};}
   if(view.colors) {
    mesh->corner_colors.reset(new(std::nothrow) uint8_t[corner_bytes]);
    if(!mesh->corner_colors) {error=Error3D::OutOfMemory;return {};}
@@ -825,8 +852,7 @@ bool Renderer3D::update_dynamic_mesh(Mesh3D mesh,const Vec3D* positions,const Ve
   auto& inst=impl_->instances[i];
   if(!inst.object||inst.object->mesh.value.slot!=mesh.value.slot||inst.object->mesh.value.generation!=mesh.value.generation) continue;
   inst.object->for_each_instance([owned](pip3D::MeshInstance& target) { target.setMesh(owned); });
-  inst.object->shadow_world_version=0;
-  inst.object->shadow_projection_version=0;
+  inst.object->shadow_light_version=0;
  }
  return true;
 }
@@ -919,15 +945,8 @@ Instance3D Renderer3D::create_instance(Mesh3D mesh,Texture3D texture,Error3D& er
   if(full_window && !target.drawCache().ensureMeshLayout(*geometry)) cache_ready=false;
  });
  if(!cache_ready) {error=Error3D::OutOfMemory;return {};}
- // Reserve full native chunk-position sums, not the 16-bit source vertex count.
- // A face can produce four triangles after receiver and near clipping. These
- // instance-owned caches are allocated once, outside the geometry/texture budget.
- // They remain staged while casting/settings are toggled at runtime.
- instance->shadow_world.reset(new(std::nothrow) pip3D::Vector3[geometry->numVertices()]);
- instance->shadow_projected.reset(new(std::nothrow) pip3D::Vector3[geometry->numVertices()]);
- instance->shadow_screen.reset(new(std::nothrow) pip3D::ShadowRenderer::GroundShadowVertex[geometry->numVertices()]);
- instance->shadow_triangles.reset(new(std::nothrow) pip3D::ShadowRenderer::GroundShadowTriangle[size_t(geometry->numFaces())*4]);
- if(!instance->shadow_world||!instance->shadow_projected||!instance->shadow_screen||!instance->shadow_triangles) {error=Error3D::OutOfMemory;return {};}
+ // Reserved once, outside the geometry/texture budget, and kept while casting is toggled at runtime.
+ if(!instance->shadow.reserve(geometry->shadow)) {error=Error3D::OutOfMemory;return {};}
  ++impl_->meshes[mesh.value.slot].references;if(texture) ++impl_->textures[texture.value.slot].references;
  auto& slot=impl_->instances[index];slot.object=std::move(instance);return {impl_->handle(uint16_t(index),slot.generation)};
 }
@@ -1023,8 +1042,11 @@ bool Renderer3D::set_directional_light(Vec3D dir,Color3D tint,float intensity,Er
  error=Error3D::None;if(!bounded(dir)||vector(dir).lengthSquared()<1e-12f||!std::isfinite(intensity)||intensity<0||intensity>1000) return fail(error,Error3D::InvalidLight);
  if(impl_->directional_set&&same(impl_->directional,dir)&&same(impl_->directional_color,tint)&&impl_->directional_intensity==intensity) return true;
  impl_->for_each_renderer([&](pip3D::Renderer& target) { target.setMainDirectionalLight(vector(dir),color(tint),intensity);target.syncPointLightsForward(); });
- impl_->shadow_light.direction=vector(dir);impl_->shadow_light.direction.normalize();
- impl_->shadow_light.type=pip3D::LIGHT_DIRECTIONAL;impl_->shadow_light.intensity=intensity;
+ auto shadow_direction=vector(dir);shadow_direction.normalize();
+ impl_->light_reaches_ground=shadow_direction.y<-0.000001f;
+ if(impl_->light_reaches_ground) {
+  impl_->shadow_light.slope_x=shadow_direction.x/shadow_direction.y;impl_->shadow_light.slope_z=shadow_direction.z/shadow_direction.y;
+ }
  if(!impl_->directional_set||!same(impl_->directional,dir)) ++impl_->shadow_generation;
  impl_->directional=dir;impl_->directional_color=tint;impl_->directional_intensity=intensity;impl_->directional_set=true;return true;
 }
@@ -1036,8 +1058,8 @@ bool Renderer3D::set_directional_shadows(const DirectionalShadow3DValue& value,E
  if(previous.enabled==value.enabled&&previous.plane_y==value.plane_y&&previous.opacity==value.opacity&&same(previous.color,value.color)) return true;
  if(previous.plane_y!=value.plane_y) ++impl_->shadow_generation;
  impl_->shadows=value;
- impl_->shadow_settings.enabled=value.enabled;impl_->shadow_settings.plane.normal={0,1,0};impl_->shadow_settings.plane.d=-value.plane_y;
- impl_->shadow_settings.shadowOpacity=value.opacity;impl_->shadow_settings.shadowColor=color(value.color);
+ impl_->shadow_light.plane_y=value.plane_y;
+ impl_->shadow_blend={color(value.color).rgb565,uint16_t(uint8_t(value.opacity*255.0f)>>2)};
  return true;
 }
 bool Renderer3D::set_point_light(uint8_t index,Vec3D pos,Color3D tint,float range,float intensity,Error3D& error) {
@@ -1123,21 +1145,26 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  validation_profile.finish();
  Impl::Profile::Scope setup_profile(profile.active,profile.setup);
 #endif
+ pip3D::g_frameStamp=++impl_->frame_number;
  size_t count=0,caster_count=0;impl_->renderer.beginFrameBand(0);
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
  setup_profile.finish();
  Impl::Profile::Scope instances_profile(profile.active,profile.instance_cull_prepare);
 #endif
+ const auto& shadows=impl_->shadows;
+ const bool casting=shadows.enabled&&shadows.opacity>0&&impl_->directional_intensity>0&&impl_->light_reaches_ground&&
+  impl_->shadow_view.set(impl_->renderer.getViewProjMatrix().m,shadows.plane_y,render_width(),render_height(),
+   impl_->camera.near_plane,float(pip3D::Z_DEPTH_MAX)*impl_->camera.near_plane);
  const auto prepare_instance=[&](InstanceResource* resource) {
   auto* instance=&resource->instance;
   // Source culling cannot reject a caster whose ground projection is visible.
-  if(resource->cast_shadows&&impl_->shadows.enabled) {
-   resource->shadow_bands=pip3D::ShadowRenderer::groundMeshShadowBands(resource->instance,impl_->shadow_light,
-    impl_->shadow_settings,impl_->renderer.getCamera(),impl_->renderer.getViewProjMatrix(),impl_->renderer.getViewport(),
-    resource->shadow_world.get(),resource->shadow_projected.get(),resource->shadow_world_version,
-    resource->shadow_projection_version,impl_->shadow_generation,resource->shadow_screen.get(),
-    resource->shadow_triangles.get(),resource->shadow_triangle_count);
-   if(resource->shadow_bands) impl_->casters[caster_count++]=resource;
+  if(casting&&resource->cast_shadows) {
+   if(resource->shadow_pose_version!=instance->version()||resource->shadow_light_version!=impl_->shadow_generation) {
+    const auto& mesh=*impl_->meshes[resource->mesh.value.slot].object;
+    resource->shadow.project(mesh.shadow.surface(),instance->transform().m,mesh.getQScale(),impl_->shadow_light);
+    resource->shadow_pose_version=instance->version();resource->shadow_light_version=impl_->shadow_generation;
+   }
+   if(resource->shadow.prepare(impl_->shadow_view)) impl_->casters[caster_count++]=resource;
   }
   if(impl_->renderer.buildPreparedBandCullList(&instance,1,impl_->bands.get()+count)) {
    impl_->draw_order[count]={impl_->bands[count].zEye-instance->radius(),uint16_t(count)};
@@ -1205,7 +1232,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  Impl::Profile::Scope owner_profile(profile.active,profile.owner_lane);
  if(profile.active) profile.owner_placement.sample();
 #endif
- bool rendered=impl_->draw_bands(impl_->renderer,impl_->bands.get(),0);
+ bool rendered=impl_->draw_bands(impl_->renderer,impl_->bands.get(),0,impl_->shadow_mask);
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
  owner_profile.finish();
 #endif

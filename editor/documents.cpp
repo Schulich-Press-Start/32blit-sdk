@@ -227,6 +227,8 @@ namespace editor {
 
   void Documents::Tab::load_text() {
     content = decode_text(original, bom, line_ending);
+    history.reset(content);
+    history_pending = false;
     index_lines();
   }
 
@@ -246,6 +248,7 @@ namespace editor {
 
   void Documents::Tab::content_changed() {
     index_lines();
+    history_pending = true;
 #ifndef __EMSCRIPTEN__
     if(material) material->needs_parse = true;
 #endif
@@ -274,13 +277,22 @@ namespace editor {
       if(tab.path!=panels_[panel].active) continue;
       if(tab.vfx) return tab.vfx->can_history(redo);
       if(tab.input) return tab.input->can_history(redo);
+      return tab.history.can(redo, tab.content);
     }
     return false;
   }
   void Documents::history(Panel panel,bool redo) {
     for(auto &tab:tabs_) {
       if(tab.path!=panels_[panel].active) continue;
-      if((tab.vfx && tab.vfx->history(tab.content,redo)) || (tab.input && tab.input->history(tab.content,redo))) {tab.content_changed();tab.update_cursor(tab.cursor);}
+      const bool changed = tab.vfx ? tab.vfx->history(tab.content,redo) : tab.input ? tab.input->history(tab.content,redo)
+                                                                        : tab.history.apply(redo, tab.content);
+      if(!changed) continue;
+      tab.content_changed();
+      tab.update_cursor(tab.cursor);
+      if(tab.own_history()) continue;
+      if(tab.ui) tab.ui->invalidate();
+      if(tab.audio) tab.audio->needs_parse = true;
+      tab.reload_text = true;
     }
   }
 
@@ -468,6 +480,11 @@ namespace editor {
     else if(tab.material && !tab.show_source) draw_material(tab);
 #endif
     else draw_text(tab);
+    // A drag, or typing in one box, is one Undo step, recorded when it ends.
+    if(tab.history_pending && !tab.own_history() && !ImGui::IsAnyItemActive()) {
+      tab.history.settle(tab.content);
+      tab.history_pending = false;
+    }
   }
 
   void Documents::draw_vfx(Tab &tab) {
@@ -526,7 +543,10 @@ namespace editor {
     if(ImGui::Button("New Cue")) audio.select(std::string::npos);
     ImGui::EndDisabled();
 
-    ImGui::InputText("Cue ID", &audio.id);
+    const bool existing = audio.selected < audio.cues.size();
+    // Changes to an existing cue apply on Enter or when the box loses focus, and on choosing a WAV file.
+    bool commit = ImGui::InputText("Cue ID", &audio.id, ImGuiInputTextFlags_EnterReturnsTrue) || ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::SetItemTooltip("The name the game's code plays this sound by.");
     ImGui::BeginDisabled(wav_paths_.empty());
     if(ImGui::BeginCombo("WAV", audio.wav.empty() ? "Select a project WAV" : audio.wav.c_str(), ImGuiComboFlags_HeightLarge)) {
       for(std::size_t i = 0; i < wav_paths_.size(); ++i) {
@@ -536,6 +556,7 @@ namespace editor {
         if(ImGui::Selectable(path.c_str(), selected)) {
           audio.wav = path;
           audio.playback_error.clear();
+          commit = true;
         }
         if(selected) ImGui::SetItemDefaultFocus();
         ImGui::PopID();
@@ -547,7 +568,6 @@ namespace editor {
     if(!browser_error_.empty()) ImGui::TextWrapped("%s", browser_error_.c_str());
     if(wav_paths_.empty()) ImGui::TextDisabled("No WAV files found in the project.");
 
-    const bool existing = audio.selected < audio.cues.size();
     const bool valid_wav = is_relative_wav(audio.wav);
     const bool id_changed = !existing || audio.id != audio.cues[audio.selected].first;
     const bool id_in_use = id_changed && std::any_of(audio.cues.begin(), audio.cues.end(), [&](const auto &cue) {
@@ -570,11 +590,14 @@ namespace editor {
 #endif
 
     const bool changed = id_changed || audio.wav != audio.cues[audio.selected].second;
-    ImGui::BeginDisabled(!changed || audio.id.empty() || id_in_use || !valid_wav);
-    const bool apply = ImGui::Button(existing ? "Apply Changes" : "Add Cue");
-    ImGui::EndDisabled();
-    if(existing) ImGui::SameLine();
-    const bool remove = existing && ImGui::Button("Remove Cue");
+    const bool usable = changed && !audio.id.empty() && !id_in_use && valid_wav;
+    bool apply = existing && commit && usable, remove = false;
+    if(existing) remove = ImGui::Button("Remove Cue");
+    else {
+      ImGui::BeginDisabled(!usable);
+      apply = ImGui::Button("Add Cue");
+      ImGui::EndDisabled();
+    }
     if(apply) {
       if(existing) {
         auto &cue = audio.cues[audio.selected];
@@ -970,7 +993,6 @@ namespace editor {
     }
     browser_error_.clear();
     audio_paths_.clear();
-    effect_paths_.clear();
 #ifndef __EMSCRIPTEN__
     model_paths_.clear();
     image_paths_.clear();
@@ -1012,7 +1034,6 @@ namespace editor {
       if(is_relative_wav(path) && is_utf8_text(path)) wav_paths_.emplace_back(path);
       if(sdk::is_project_font_path(path) && is_utf8_text(path)) font_paths_.emplace_back(path);
       if(is_audio_descriptor(path) && is_utf8_text(path)) audio_paths_.emplace_back(path);
-      if(is_vfx_project_path(path) && is_utf8_text(path)) effect_paths_.emplace_back(path);
       #ifndef __EMSCRIPTEN__
       const auto extension = fs::u8path(path).extension();
       if(sdk::is_model_import_source(fs::u8path(path))) model_paths_.emplace_back(path);
@@ -1234,6 +1255,14 @@ namespace editor {
   std::vector<std::string> Documents::tilesets() const {
     std::vector<std::string> paths;
     for(const auto &file : files_) if(is_tileset(file.path)) paths.push_back(file.path);
+    return paths;
+  }
+
+  std::vector<std::string> Documents::files_ending(const std::vector<std::string_view> &suffixes) const {
+    std::vector<std::string> paths;
+    for(const auto &file : files_)
+      if(std::any_of(suffixes.begin(), suffixes.end(), [&](auto suffix) { return project_file_has_suffix(file.path, suffix); }))
+        paths.push_back(file.path);
     return paths;
   }
 

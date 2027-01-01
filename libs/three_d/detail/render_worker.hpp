@@ -1,7 +1,9 @@
 #pragma once
 #include <cassert>
+#include <array>
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <mutex>
 #include <system_error>
 #include <thread>
@@ -12,12 +14,40 @@
 
 namespace sdk::render_detail {
 // Band zero stays with the owner: it starts each renderer's frame epoch.
-// The two existing lanes claim the remaining disjoint bands without a barrier.
+// The two existing lanes claim the remaining disjoint bands without a barrier. The bands that took
+// longest in the last frame go first: a long band claimed last leaves the other lane waiting.
 class BandWork {
 public:
-  void reset(int count) noexcept { next_.store(count - 1, std::memory_order_relaxed); }
-  int take() noexcept { return next_.fetch_sub(1, std::memory_order_relaxed); }
+  static constexpr int most_bands = 32;
+
+  // Call while no lane is drawing.
+  void reset(int count) noexcept {
+    assert(count > 0 && count <= most_bands);
+    if(count - 1 != claimable_) {
+      claimable_ = count - 1;
+      for(int i = 0; i < claimable_; ++i) order_[i] = uint8_t(claimable_ - i);
+      cost_.fill(0);
+    }
+    for(int i = 1; i < claimable_; ++i) {
+      const uint8_t band = order_[i];
+      int place = i;
+      for(; place > 0 && cost_[order_[place - 1]] < cost_[band]; --place) order_[place] = order_[place - 1];
+      order_[place] = band;
+    }
+    next_.store(0, std::memory_order_relaxed);
+  }
+  // The next band to draw, or 0 when none is left.
+  int take() noexcept {
+    const int i = next_.fetch_add(1, std::memory_order_relaxed);
+    return i < claimable_ ? order_[i] : 0;
+  }
+  // Only the lane that claimed the band may record its time, in any unit, before the frame ends.
+  void record(int band, uint32_t cost) noexcept { cost_[band] = cost; }
+
 private:
+  std::array<uint32_t, most_bands> cost_{};
+  std::array<uint8_t, most_bands> order_{};
+  int claimable_ = 0;
   std::atomic<int> next_{0};
 };
 

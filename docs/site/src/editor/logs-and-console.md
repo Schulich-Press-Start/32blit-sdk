@@ -15,6 +15,7 @@ The log shows the output of the current launch: CMake configure and build messag
 ![Build / Game Log with an info, a warning and an error line from blit::log](../images/editor/console/game-log.png)
 
 - While you are scrolled to the bottom, the log follows new output. Scroll up to read earlier lines without the view jumping; scroll back to the bottom to follow again.
+- When a build or the game fails, **Tools** opens the log at the first error. **Show first error** jumps there again.
 - Select text with the mouse and copy it with <kbd>Ctrl</kbd>+<kbd>C</kbd>. The log is read-only.
 - Desktop games print as they run; you do not need to flush output.
 
@@ -43,7 +44,7 @@ The level adds a prefix, and the log colours each line by its prefix:
 | `blit::log(blit::LogLevel::Warning, ...)` | `WARNING: ` | Yellow (dark brown in the light theme) |
 | `blit::log(blit::LogLevel::Error, ...)` | `ERROR: ` | Red |
 
-Any line that starts with exactly `WARNING: ` or `ERROR: ` (capital letters and a space) is coloured, including lines from `printf`. A log line keeps at most 254 characters including the prefix; longer messages are cut short. See [Logging](../start/logging.md) for more about logging in games.
+Any line that starts with exactly `WARNING: ` or `ERROR: ` (capital letters and a space) is coloured, including lines from `printf`. Compiler, linker and CMake errors and warnings are coloured too. A log line keeps at most 254 characters including the prefix; longer messages are cut short. See [Logging](../start/logging.md) for more about logging in games.
 
 ## Live
 

@@ -57,6 +57,19 @@ inline void wrapped_hint(const char *format, ...) {
   va_end(args);
   ImGui::PopStyleColor();
 }
+/// @brief Tooltip of the previous item, like ImGui::SetItemTooltip(), wrapped so a sentence never runs off the window.
+/// @param format printf-style format.
+inline void item_tooltip(const char *format, ...) IM_FMTARGS(1);
+inline void item_tooltip(const char *format, ...) {
+  if(!ImGui::BeginItemTooltip()) return;
+  ImGui::PushTextWrapPos(std::min(ImGui::GetFontSize() * 32.0f, ImGui::GetMainViewport()->WorkSize.x * 0.8f));
+  va_list args;
+  va_start(args, format);
+  ImGui::TextV(format, args);
+  va_end(args);
+  ImGui::PopTextWrapPos();
+  ImGui::EndTooltip();
+}
 /// @brief Width for the next labelled widget so its right-hand label stays inside narrow panels.
 ///
 /// Wide panels keep ImGui's usual 65% of the row; narrow ones shrink the widget instead of clipping the label.
@@ -83,6 +96,12 @@ inline void toolbar_right(std::initializer_list<const char *> labels) {
   if(ImGui::GetItemRectMax().x+style.ItemSpacing.x+width<=right) ImGui::SameLine();
   const ImVec2 cursor=ImGui::GetCursorScreenPos();
   ImGui::SetCursorScreenPos({std::max(cursor.x,right-width),cursor.y});
+}
+/// @brief Text colour for a warning, readable on the current theme's panels.
+/// @return Orange on dark themes and a darker amber on light ones.
+inline ImU32 warning_text_color() {
+  const ImVec4 panel=ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+  return panel.x+panel.y+panel.z>1.5f?IM_COL32(150,85,0,255):IM_COL32(255,180,100,255);
 }
 /// @brief One message for viewport_notices().
 struct ViewportNotice {
@@ -113,7 +132,7 @@ inline void viewport_notices(ImVec2 min,ImVec2 max,std::initializer_list<Viewpor
     const ImVec2 size=ImGui::CalcTextSize(begin,end,false,wrap);
     const ImVec2 at(max.x-inset-pad_x-size.x,bottom-pad_y-size.y);
     draw.AddRectFilled({at.x-pad_x,at.y-pad_y},{at.x+size.x+pad_x,at.y+size.y+pad_y},ImGui::GetColorU32(plate),3.0f);
-    const ImU32 ink=notice->error?IM_COL32(255,180,100,255):ImGui::GetColorU32(ImGuiCol_Text);
+    const ImU32 ink=notice->error?warning_text_color():ImGui::GetColorU32(ImGuiCol_Text);
     draw.AddText(ImGui::GetFont(),ImGui::GetFontSize(),at,ink,begin,end,wrap);
     bottom=at.y-pad_y-ImGui::GetStyle().ItemSpacing.y;
   }
@@ -161,6 +180,15 @@ inline bool mode_button(const char *label, bool active) {
   if(active) ImGui::PopStyleColor();
   return clicked;
 }
+/// @brief Matches list text against a filter box, ignoring the case of ASCII letters.
+/// @param text Text of the list entry.
+/// @param filter Text typed in the filter box.
+/// @return True when the filter is empty or occurs in the text.
+inline bool matches_filter(std::string_view text, std::string_view filter) {
+  const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; };
+  return std::search(text.begin(), text.end(), filter.begin(), filter.end(),
+                     [&](char a, char b) { return lower(a) == lower(b); }) != text.end() || filter.empty();
+}
 /// @brief Filter box sized to its text, growing as the user types and never wider than the remaining row.
 ///
 /// The placeholder is "Filter", so an empty box stays small. Every list filter uses this so they share one size rule.
@@ -174,7 +202,11 @@ inline bool filter_input(const char *id, std::string &text) {
   const float content = ImGui::CalcTextSize(shown.data(), shown.data() + shown.size()).x;
   const float width = filter_box_width(content, style.FramePadding.x, ImGui::GetFontSize(), ImGui::GetContentRegionAvail().x);
   ImGui::SetNextItemWidth(width);
-  return ImGui::InputTextWithHint(id, hint, &text);
+  // As tall as compact_button(), so the box lines up with the Sort button beside it.
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x, style.FramePadding.y * 0.5f));
+  const bool changed = ImGui::InputTextWithHint(id, hint, &text);
+  ImGui::PopStyleVar();
+  return changed;
 }
 /// @brief Draft colours for color_edit_button, keyed by the button's ImGui ID.
 ///

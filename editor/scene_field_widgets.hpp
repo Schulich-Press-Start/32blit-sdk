@@ -8,6 +8,7 @@
 #include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -41,6 +42,41 @@ namespace editor {
   const char *field_default(const nlohmann::json &registry, const sdk::ComponentInfo &type,
                             const sdk::FieldInfo &field, char (&buffer)[sdk::max_value_text]);
 
+  /// @brief The order the inspector shows a component's fields in: as the SDK declares them, so related fields such as
+  /// r, g and b stay together, then any others in the registry's order.
+  /// @param type Component.
+  /// @return Field indexes; only the first field_count entries are used.
+  std::array<uint8_t, sdk::max_component_fields> field_order(const sdk::ComponentInfo &type);
+
+  /// @brief Tooltip of a field's name: what it does, then its name and type.
+  /// @param type Component.
+  /// @param field Field of the component.
+  void field_tooltip(const sdk::ComponentInfo &type, const sdk::FieldInfo &field);
+
+  /// @brief A field that names a project file, chosen from the files of the right type.
+  struct AssetField {
+    /// @brief Component and field the picker belongs to.
+    const char *component, *field;
+    /// @brief Label of the blank choice.
+    const char *blank;
+    /// @brief File name endings to list; null for unused entries.
+    std::array<const char *, 3> suffixes;
+  };
+
+  /// @brief Finds the file picker of a field.
+  /// @param type Component.
+  /// @param field Field of the component.
+  /// @return The picker's description, or null when the field does not name a file with a picker here.
+  const AssetField *asset_field(const sdk::ComponentInfo &type, const sdk::FieldInfo &field);
+
+  /// @brief Combo box of the project files an asset field can name.
+  /// @param documents Lists the project's files.
+  /// @param asset Picker description.
+  /// @param value Field value text.
+  /// @param trailing_width Width to leave free after the box.
+  /// @return The chosen path on the frame the user picks one; empty for the blank entry.
+  std::optional<std::string> pick_asset(Documents &documents, const AssetField &asset, const char *value, float trailing_width = 0.0f);
+
   /// @brief The scene and arrival fields of a Door component, which use pickers instead of text boxes.
   struct DoorFields {
     /// @param type Component; any type other than Door has no door fields.
@@ -57,17 +93,6 @@ namespace editor {
     /// @brief Capacity of Door.scene.
     /// @return Bytes including the terminator; 0 without a scene field.
     int scene_capacity() const { return scene ? sdk::text_field_size(scene->type) : 0; }
-    /// @brief Maps a display position to a field index, so the scene field always shows before the arrival.
-    /// @param type Component.
-    /// @param index Display position.
-    /// @return Field index.
-    uint8_t display_index(const sdk::ComponentInfo &type, uint8_t index) const {
-      if(!scene || !arrival || scene < arrival) return index;
-      const auto *field = type.fields + index;
-      if(field == scene) return static_cast<uint8_t>(arrival - type.fields);
-      if(field == arrival) return static_cast<uint8_t>(scene - type.fields);
-      return index;
-    }
     /// @brief The scene and arrival fields; null when missing.
     const sdk::FieldInfo *scene = nullptr, *arrival = nullptr;
   };
@@ -91,7 +116,7 @@ namespace editor {
   /// @return The chosen category on the frame the user picks one; nothing when no category is named.
   std::optional<uint32_t> pick_collision_category(const std::vector<std::string> &labels,const char *value,float trailing_width=0.0f);
 
-  /// @brief Reports whether a field is BoxCollider2D.mask.
+  /// @brief Reports whether a field holds one bit per collision category, such as BoxCollider2D.mask.
   /// @param type Component.
   /// @param field Field of the component.
   /// @return True for the mask field.
@@ -129,7 +154,7 @@ namespace editor {
       bool too_long = false;
       const auto option = [&](const std::string &name) {
         if(capacity && name.size() >= static_cast<size_t>(capacity)) { too_long = true; return; }
-        ImGui::PushID(&name);
+        ImGui::PushID(name.data(), name.data() + name.size());
         const bool selected = name == value;
         if(literal_selectable("##option", name.c_str(), selected)) selection = name;
         ImGui::SetItemTooltip("%s", name.c_str());

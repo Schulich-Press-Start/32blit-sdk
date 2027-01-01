@@ -18,6 +18,11 @@ If nothing fits, extend the shared helper: add an option, then update all its ca
 | A colour with Apply/Cancel | `color_edit_button(id, float (&)[N], title)` | `toolbar.hpp` | `Editor.ColorPicker` |
 | A named colour in a list or menu | `color_chip_selectable`, `rgb_color` | `toolbar.hpp` | none |
 | A filter/search box that grows with its text | `filter_input(id, text)`; reserve the Sort button width beside it | `toolbar.hpp`, `layout_math.hpp` (`filter_box_width`) | `Editor.LayoutMath` |
+| To test list text against a filter box | `matches_filter(text, filter)` (ignores case) | `toolbar.hpp` | none |
+| A tooltip longer than a few words | `item_tooltip(format, ...)` (wraps; `ImGui::SetItemTooltip` does not) | `toolbar.hpp` | none |
+| What a component or field means | `component_help`, `field_help`, `field_tooltip`. Describe every new built-in component and field in `component_help.cpp`; the test fails until you do | `component_help.hpp`, `scene_field_widgets.hpp` | `Editor.ComponentHelp` |
+| A picker for a component field that names a file | Add a row to `asset_field()`; the inspector and the prefab dialog then use `pick_asset` | `scene_field_widgets.hpp` | none |
+| To say what an unfinished component still needs | Add a row to `companions` or `required` in `component_setup.cpp`; `component_need` reads them | `component_setup.hpp` | `Editor.ComponentSetup` |
 | An Entity field picker | `resolve_entity_reference`, `entity_reference_value` | `entity_reference.hpp` | `Editor.EntityReference` |
 
 **Numeric box vs slider.** The numeric box is the default for every document value: it's centred, accepts expressions, commits on Enter, focus loss or drag release, and keeps invalid input with an error instead of clamping it. Use `slider_field` only when live scrubbing is the point (zoom, timeline position, a cutoff). The user picks between them per field. Never convert one kind into the other everywhere; commits `33f11563` → `d230f65e` → `82b6c589` show the cost.
@@ -69,10 +74,11 @@ Every editor document follows one contract. Don't invent a staged "Apply" flow: 
 - **One commit, one undo step.** A value commits on Enter, focus loss, drag release or click. Typing inside a box is native text undo; Ctrl+Z is suppressed while `io.WantTextInput`.
 - **Push history through `push_history(stack, entry)`** (`edit_history.hpp`, `history_limit` = 20), and clear the redo stack on a new edit.
 - **A document with more than one kind of edit keeps them in one ordered history**, as `TilesetHistory` (`tileset_history.hpp`, test `Editor.TilesetHistory`) does for tile animation durations and terrain edits. Record the state before each change; a drag or a typing session in one box is one step.
+- **A document kept as text uses `TextHistory`** (`text_history.hpp`, test `Editor.TextHistory`), as `Documents` does for UI layouts, audio cues, materials and plain text: change the text freely, and `settle()` records one step once no widget is active.
 - **Scene edits go through `ScenePreview::edit(operation)`** (`scene_preview.hpp`). It snapshots, runs the operation, pushes undo on success, and restores the snapshot on failure. Map paint uses `map_history`.
 - **Every document type implements `DocumentCommands`** (`document_commands.hpp`): `dirty()`, `save()`, `can_history(redo)`, `history(redo)`, `can_revert()`/`revert()`, and `unsaved()`/`save_all()` for Save All. A panel of one-file tabs with the `SpriteAssets` API uses `TabbedAssetCommands<T>`; `editor_commands.cpp` has `DocumentPanelCommands` and `SceneCommands`. Test: `Editor.DocumentCommands`.
 - **Save/Revert/Undo/Redo act on `Workspace::edit_panel()`** through `commands_.active(panel)`. Register a new document type once, in `Editor::add_document_commands` (`editor_commands.cpp`, called from the `Editor` constructor): `commands_.add({panels...}, std::make_unique<...>(...))`. Save All and `has_unsaved_files()` then include it, in registration order.
-- **Inspector component edits use `ComponentDraft<T>` and `component_fields`** (`component_draft.hpp`), test `Editor.ComponentDraft`. They apply immediately as one undo step (`998a9c81`).
+- **Inspector component edits use `ComponentDraft<T>` and `component_fields`** (`component_draft.hpp`), test `Editor.ComponentDraft`. They apply immediately as one undo step (`998a9c81`). A 3D edit is refused only when it breaks a scene that worked and its component is complete (`accept_three_d_edit`).
 
 ## Canvases and previews
 
@@ -89,6 +95,8 @@ Every editor document follows one contract. Don't invent a staged "Apply" flow: 
 | Frame-duration lists | `draw_frame_timing_list` + `numeric_edit` | `frame_timing_controls.hpp` | none |
 | Log line colouring | `log_level(line)` | `log_level.hpp` | `Editor.LogLevel` |
 | Collision category names | `CollisionCategoriesDialog` | `collision_categories_dialog.hpp` | `Editor.ProjectResolution` |
+| Units, tooltips, ranges, order and headings for a 3D component's fields | a `FieldHint` table, used by `draw_three_d_inspector` (see `ragdoll_hints`) | `ragdoll_inspector.hpp` | `Editor.RagdollInspector` |
+| A button that tries something in the running game without touching the document | `RunningRagdolls`: queued console commands the editor sends over the bridge, with a reason while they cannot be sent | `ragdoll_inspector.hpp` | `Editor.RagdollInspector` |
 
 ## Known gaps (don't copy these patterns)
 

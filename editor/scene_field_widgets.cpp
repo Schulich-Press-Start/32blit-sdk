@@ -1,5 +1,6 @@
 #include "scene_field_widgets.hpp"
 #include "builtin_defaults.hpp"
+#include "component_help.hpp"
 #include "documents.hpp"
 #include "entity_reference.hpp"
 #include "scene_metadata.hpp"
@@ -56,6 +57,55 @@ namespace editor {
     return field.type == sdk::FieldType::Entity ? null_entity_reference.data() : nullptr;
   }
 
+  std::array<uint8_t, sdk::max_component_fields> field_order(const sdk::ComponentInfo &type) {
+    std::array<uint8_t, sdk::max_component_fields> order{};
+    std::array<bool, sdk::max_component_fields> placed{};
+    uint8_t count = 0;
+    const auto place = [&](uint8_t field) { order[count++] = field; placed[field] = true; };
+    if(const auto *native = sdk::find_component(type.name))
+      for(uint8_t i = 0; i < native->field_count; ++i)
+        if(const auto *field = sdk::find_field(type, native->fields[i].name)) place(static_cast<uint8_t>(field - type.fields));
+    for(uint8_t i = 0; i < type.field_count; ++i) if(!placed[i]) place(i);
+    return order;
+  }
+
+  void field_tooltip(const sdk::ComponentInfo &type, const sdk::FieldInfo &field) {
+    const char *help = field_help(type.name, field.name);
+    item_tooltip("%s%s%s · %s", help ? help : "", help ? "\n" : "", field.name, sdk::field_type_name(field.type));
+  }
+
+  const AssetField *asset_field(const sdk::ComponentInfo &type, const sdk::FieldInfo &field) {
+    static constexpr AssetField assets[] = {
+      {"ScreenUi", "asset", "No UI layout", {".ui.json"}},
+      {"ParticleEmitter2D", "asset", "No effect", {".vfx.json"}},
+      {"Vfx2D", "asset", "No effect", {".vfx.json"}},
+      {"Lod3D", "mesh_1", "Keep the full mesh", {".mesh.json"}},
+      {"Lod3D", "mesh_2", "Keep mesh_1", {".mesh.json"}},
+      {"Decal3D", "texture", "No image", {".png", ".jpg", ".jpeg"}},
+      {"AudioEmitter3D", "clip", "No sound", {".wav"}},
+      {"Animator3D", "skeleton", "No skeleton", {".skel.json"}},
+      {"Animator3D", "animations", "No animations", {".anim3d.json"}},
+      {"Collider3D", "convex_mesh", "No convex mesh", {".mesh.json"}},
+    };
+    for(const auto &asset : assets)
+      if(std::string_view(type.name) == asset.component && std::string_view(field.name) == asset.field) return &asset;
+    return nullptr;
+  }
+
+  std::optional<std::string> pick_asset(Documents &documents, const AssetField &asset, const char *value, float trailing_width) {
+    std::vector<std::string> paths;
+    const auto chosen = pick_string(asset.blank, value, [&](const auto &option) {
+      if(ImGui::IsWindowAppearing()) documents.refresh_files();
+      std::vector<std::string_view> suffixes;
+      for(const char *suffix : asset.suffixes) if(suffix) suffixes.emplace_back(suffix);
+      paths = documents.files_ending(suffixes);
+      for(const auto &path : paths) option(path);
+      if(paths.empty()) ImGui::TextDisabled("No %s files in this project.", asset.suffixes[0]);
+    }, sdk::path_field_size, trailing_width);
+    if(!chosen) return std::nullopt;
+    return std::string(*chosen);
+  }
+
   bool is_collision_category(const sdk::ComponentInfo &type, const sdk::FieldInfo &field) {
     // One category vocabulary for 2D and 3D: BoxCollider2D and Collider3D both name a project
     // category 0..31, so both get the named-category picker from the project's collision_categories.
@@ -90,15 +140,15 @@ namespace editor {
 
   bool is_collision_mask(const sdk::ComponentInfo &type, const sdk::FieldInfo &field) {
     // The bit-per-category mask, for every component that carries one: BoxCollider2D::mask and
-    // Collider3D::mask, plus the masks that steer the 3D queries - a character's collision_mask and
-    // a trigger volume's collision_mask.
+    // Collider3D::mask, plus the masks that steer the 3D queries - the collision_mask of a character,
+    // a trigger volume and a ragdoll.
     const auto name=std::string_view(type.name);
     const auto field_name=std::string_view(field.name);
     if(field.type!=sdk::FieldType::UInt32) return false;
     if(name=="BoxCollider2D"&&field_name=="mask") return true;
     if(name=="Collider3D"&&field_name=="mask") return true;
     if(name=="CharacterController3D"&&field_name=="collision_mask") return true;
-    return name=="TriggerVolume3D"&&field_name=="collision_mask";
+    return (name=="TriggerVolume3D"||name=="Ragdoll3D")&&field_name=="collision_mask";
   }
 
   // One checkbox per category bit: named categories first (their number when unnamed), the remaining bits
@@ -119,7 +169,7 @@ namespace editor {
         ImGui::PushID(static_cast<int>(i));
         bool detected = mask & (uint32_t{1} << i);
         if(ImGui::Checkbox(label, &detected)) chosen = detected ? mask | (uint32_t{1} << i) : mask & ~(uint32_t{1} << i);
-        ImGui::SetItemTooltip("Detect boxes in category %u.", i);
+        ImGui::SetItemTooltip("Detect category %u.", i);
         ImGui::PopID();
       }
     };

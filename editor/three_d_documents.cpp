@@ -56,7 +56,7 @@ const char *model_format(const std::string &source) {
 
 void Documents::MaterialEditor::parse(const std::string &source) {
     needs_parse = false;
-    changed = valid = false;
+    valid = false;
     error.clear();
     descriptor = Json::parse(source, nullptr, false);
     try {
@@ -85,42 +85,37 @@ void Documents::draw_material(Tab &tab) {
         ImGui::TextWrapped("%s Select Show Text to fix the material.", draft.error.c_str());
         return;
     }
-    draft.changed |= color_edit_button("##Diffuse RGB", draft.color);
+    bool changed = color_edit_button("##Diffuse RGB", draft.color);
     ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
     ImGui::TextUnformatted("Diffuse RGB");
-    draft.changed |= ImGui::InputText("Texture path", &draft.texture);
-    if(ImGui::BeginCombo("Project texture", draft.texture.empty() ? "Untextured" : draft.texture.c_str())) {
-        if(ImGui::Selectable("Untextured", draft.texture.empty())) { draft.texture.clear(); draft.changed = true; }
-        for(const auto &path : image_paths_) {
-            if(ImGui::Selectable(path.c_str(), path == draft.texture)) { draft.texture = path; draft.changed = true; }
-        }
+    auto texture = draft.texture;
+    ImGui::SetNextItemWidth(labelled_item_width("Texture"));
+    if(ImGui::BeginCombo("Texture", texture.empty() ? "Untextured" : texture.c_str())) {
+        if(ImGui::IsWindowAppearing()) refresh_files();
+        if(ImGui::Selectable("Untextured", texture.empty())) { texture.clear(); changed = true; }
+        for(const auto &path : image_paths_)
+            if(ImGui::Selectable(path.c_str(), path == draft.texture)) { texture = path; changed = true; }
         ImGui::EndCombo();
     }
-    ImGui::TextDisabled("Opaque PNG/JPEG; power-of-two dimensions, at most 2048. RGB565 output.");
-    ImGui::BeginDisabled(!draft.changed);
-    if(ImGui::Button("Apply Material")) {
+    wrapped_hint("PNG or JPEG. Each side must be a power of two, such as 64 or 128, and at most 2048. See-through PNG pixels cut holes.");
+    if(changed) {
         try {
-            auto candidate = draft.descriptor;
             auto color = Json::array();
-            for(float channel : draft.color) {
-                if(!std::isfinite(channel)) throw std::runtime_error("Material colors must be finite.");
-                color.push_back(static_cast<unsigned>(std::lround(std::clamp(channel, 0.f, 1.f) * 255.f)));
-            }
-            if(!draft.texture.empty()) {
-                if(draft.texture.size() >= sdk::path_field_size || !sdk::valid_project_relative_path(draft.texture))
+            for(float channel : draft.color) color.push_back(static_cast<unsigned>(std::lround(std::clamp(channel, 0.f, 1.f) * 255.f)));
+            if(!texture.empty()) {
+                if(texture.size() >= sdk::path_field_size || !sdk::valid_project_relative_path(texture))
                     throw std::runtime_error("Choose a project-relative texture path of at most 63 UTF-8 bytes.");
                 if(!material_assets_) material_assets_ = std::make_shared<sdk::ProjectAssets>(root_);
-                material_assets_->texture3d(draft.texture);
+                material_assets_->texture3d(texture);
             }
+            auto candidate = draft.descriptor;
             candidate["color"] = std::move(color);
-            candidate["texture"] = draft.texture;
+            candidate["texture"] = texture;
             tab.content = candidate.dump(2) + '\n';
             tab.content_changed();
             tab.update_cursor(tab.cursor);
-            draft.error.clear();
         } catch(const std::exception &exception) { draft.error = exception.what(); }
     }
-    ImGui::EndDisabled();
     if(!draft.error.empty()) ImGui::TextWrapped("%s", draft.error.c_str());
 }
 
@@ -182,9 +177,9 @@ void Documents::draw_import_model() {
         }
         ImGui::SetItemTooltip("Multiplies every position. Use 0.01 for a model made in centimetres.");
         model_axis_combo("Source up axis", model_up_);
-        ImGui::SetItemTooltip("The source axis that points up. Blender OBJ/FBX exports without axis conversion use +Z.");
+        item_tooltip("The source axis that points up. Blender OBJ/FBX exports without axis conversion use +Z.");
         model_axis_combo("Source forward axis", model_forward_);
-        ImGui::SetItemTooltip("The source axis the model faces, which becomes +Z. Blender models face -Y.");
+        item_tooltip("The source axis the model faces, which becomes +Z. Blender models face -Y.");
         const bool axes_valid = model_up_ / 2 != model_forward_ / 2;
         if(!axes_valid) ImGui::TextWrapped("Choose two different source axes for up and forward.");
         ImGui::TextDisabled("First import never replaces existing files. Edit the recorded source, then Reimport; it repeats this scale and these axes.");

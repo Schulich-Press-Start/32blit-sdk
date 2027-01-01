@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace editor {
@@ -90,6 +91,12 @@ namespace editor {
     /// @brief One-line state for the status bar, including the last error.
     /// @return The status text.
     const std::string &status() const { return status_; }
+    /// @brief Reports whether the last start ended in an error, such as a failed build or a crashed game.
+    /// @return True until the next start() or reconfigure().
+    bool failed() const { return failed_; }
+    /// @brief Takes, once, that a start just failed, so the editor can show the log.
+    /// @return True on the first call after a failure.
+    bool take_failure() { return std::exchange(failure_pending_, false); }
     /// @brief Project name: the root folder's name.
     /// @return The name.
     const std::string &name() const { return name_; }
@@ -151,6 +158,11 @@ namespace editor {
     bool configure_only_ = false;
     // Start offset of each log line, rebuilt only when log_ changes, so drawing touches visible lines only.
     std::vector<std::uint32_t> log_lines_;
+    // First error line and number of errors, from the same index; the log scrolls to the first one after a failure.
+    std::size_t first_error_ = 0, error_count_ = 0;
+    bool scroll_to_error_ = false, failed_ = false, failure_pending_ = false;
+    void begin_log();
+    void fail(std::string message);
     std::uint64_t log_revision_ = 0, indexed_revision_ = ~std::uint64_t(0);
 #endif
   };

@@ -275,43 +275,92 @@ simply draws it in its rest pose from there.
 A skinned mesh is one budget per scene: `Scene3DConfig::max_skinned_vertices` (2,048 by default)
 counts vertices across every `Animator3D`, and a scene that names more fails to load with a message
 naming the number rather than quietly clamping the rig. [[sdk::Scene3D::stats]] reports
-`skinned_vertices` for the last fixed step, which is the number the frame just paid for.
+`skinned_vertices` for the newest frame. Clips advance every fixed step, but each character is skinned
+once per drawn frame.
 
-### Letting a character go limp: ragdolls
+### Letting a character go limp: Ragdoll3D
 
-[[sdk::Scene3D::start_ragdoll]] turns any character with an `Animator3D` into a falling body. It starts
-from the pose the clip is in, keeps the speed the limbs had, and lands on the scene's `Collider3D`
-shapes. There is nothing to author: the joints come from the skeleton's hierarchy and bone lengths,
-and the thickness of the limbs from the mesh.
+`Ragdoll3D` turns any character with an `Animator3D` into a falling body. It starts from the pose the
+clip is in, keeps the speed the limbs had, and lands on the scene's `Collider3D` shapes. There is
+nothing to author: the joints come from the skeleton's hierarchy and bone lengths, and the thickness
+of the limbs from the mesh.
+
+1. Select the character in the editor and choose **Add Component > Ragdoll3D**.
+2. Save, then start the game with **Build & Run** or **Preview saved scene**.
+3. Press **Drop** in the component's inspector. The character falls in the running game.
+4. Change a value and press **Drop** again. It uses the values you see, saved or not. **Stand up**
+   gives the character back to its clip.
+5. Save the scene when the fall looks right.
+
+In the game, turning on the `limp` field drops the character and turning it off stands it up:
 
 ```cpp
-void knock_out(Entity enemy, const sdk::Transform3D &pose, sdk::Vec3D push) {
-  sdk::Ragdoll3DSettings fall;
-  // World units per second, strongest at the chest: the body topples instead of sliding.
-  fall.impulse = push;
-  fall.impulse_point = {pose.x, pose.y + 1, pose.z};
-  fall.impulse_radius = 1.5f;
-  view->scene().start_ragdoll(enemy, fall);
+void knock_out(sdk::Entity enemy) {
+  if(auto *ragdoll = game.world.get<sdk::Ragdoll3D>(enemy)) ragdoll->limp = true;
 }
 ```
 
-Call it before you change `Animator3D::clip`, because it takes over the pose of the clip that is
-playing. Pass a running character's own speed in `velocity`. The body belongs to the world from then
-on: moving the entity does not drag it along, and its `Zone3D` room stays the entity's.
-`collision_mask` picks the colliders it lands on; characters do not collide with each other.
+Call that from a [TriggerVolume3D](#triggervolume3d) event to make a trap. A scene saved with `limp`
+on starts with the character falling.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `limp` | false | The character is limp. Read on every fixed step. |
+| `gravity` | 9.81 | Downward acceleration in metres per second squared. |
+| `damping` | 0.6 | Share of the speed lost to the air per second. Higher falls more softly. |
+| `friction` | 0.7 | Grip on the floor and walls; 0 slides like ice. |
+| `radius` | 0 | Collision radius of every joint in metres. 0 measures each limb from the mesh. |
+| `rest_speed` | 0.06 | The body comes to rest once every joint is slower than this, in metres per second. |
+| `max_seconds` | 8 | The body rests after this many seconds wherever it is. |
+| `collision_mask` | all | The collision categories the body lands on. |
+| `impulse_radius` | 0 | How far a hit from code spreads over the body, in metres. 0 pushes the whole body alike. |
+
+Every field except `limp` is read when the character drops, so a change shows at the next fall.
+
+#### Adding a push
+
+A hit is different every time, so it comes from code. [[sdk::Scene3D::start_ragdoll]] takes the hit
+and uses the component's tuning for everything else:
+
+```cpp
+void knock_back(sdk::Entity enemy, const sdk::Transform3D &pose, sdk::Vec3D push) {
+  sdk::Ragdoll3DHit hit;
+  // World units per second, strongest at the chest.
+  hit.impulse = push;
+  hit.impulse_point = {pose.x, pose.y + 1, pose.z};
+  view->scene().start_ragdoll(enemy, hit);
+}
+```
+
+Set `impulse_radius` on the component to about 1.5 for this: the push fades with the distance from
+the chest, so the body topples instead of sliding. Without a `Ragdoll3D` the same call works with the
+default tuning. To choose every setting in code, pass a [[sdk::Ragdoll3DSettings]] instead;
+[[sdk::ragdoll_settings]] fills one from a component.
+
+`limp` always says what the character is doing. Starting a ragdoll from code turns it on, and
+[[sdk::Scene3D::stop_ragdoll]] turns it off.
+
+#### While a character is limp
+
+Drop it before you change `Animator3D::clip`, because the body takes over the pose of the clip that is
+playing. Pass a running character's own speed in the hit's `velocity`. The body belongs to the world
+from then on: moving the entity does not drag it along, and its `Zone3D` room stays the entity's.
+Limp characters do not collide with each other.
 
 [[sdk::Scene3D::ragdoll_state]] tells you when it lies still. A resting body costs nothing, and it
 does not wake up when the floor under it moves. [[sdk::Scene3D::stop_ragdoll]] hands the character
 back to its clip, and so does loading a scene.
 
 `Scene3DConfig::max_ragdolls` (4 by default) bodies can be limp at once, including resting ones.
-`start_ragdoll` returns false when they are all in use, so keep a fallen clip for that case or stop
-the oldest body first. While a character is limp, `Lod3D` draws its nearest mesh at every distance:
-the cheaper ones would show it standing.
+When they are all in use, a character whose `limp` is turned on keeps animating, the game log says so
+once, and it falls as soon as another one stands up. `start_ragdoll` returns false instead and does
+not wait, so keep a fallen clip for that case or stop the oldest body first. While a character is
+limp, `Lod3D` draws its nearest mesh at every distance: the cheaper ones would show it standing.
 
-Two example games use it. `collapse()` in `examples/amberwell-courtyard` drops two-legged fighters
-away from the hit that beat them, and `drop_warden()` in `examples/cold-circuit` does the same to a
-hovering machine, then removes it after five seconds.
+Two example games keep the tuning in their scenes and only the hit in code. `collapse()` in
+`examples/amberwell-courtyard` drops two-legged fighters away from the hit that beat them, and
+`drop_warden()` in `examples/cold-circuit` does the same to a hovering machine, then removes it after
+five seconds.
 
 ### CharacterController3D
 
@@ -464,6 +513,7 @@ Game code can write 3D components in `game.world` at any time. The scene reads t
 | `RigidBody3D` material values, `Velocity3D`, `Joint3D` settings, `BuoyancyZone3D` | Enabling a `Joint3D` that was disabled when the scene loaded; destroying an entity that has a physics body, joint or rope |
 | `Zone3D` half-extents and `always_visible`, `Portal3D` `zone_a`/`zone_b`/`width`/`height`/`open`, `ZoneMember3D` `zone`, `Lod3D` `dist_1`/`dist_2`, and the `Transform3D` of any of them | `Lod3D` `mesh_1`/`mesh_2`; adding `Zone3D` to a scene that had none, or giving a scene more than 64 of them |
 | `Animator3D` `clip` (a name in the named `.anim3d.json`), `speed`, `loop` and `enabled` | `Animator3D` `skeleton` and `animations` paths |
+| `Ragdoll3D` `limp`; its other fields at the next fall | Adding or removing `Ragdoll3D` |
 | `UvScroll3D` `scroll_u` and `scroll_v` ([scrolling a mesh texture](3d-materials.md#scrolling-a-mesh-texture)) | Adding or removing `UvScroll3D` |
 | `CharacterController3D` every field, `Collider3D` `category` and `mask`, `TriggerVolume3D` every field (half extents, mask and `enabled`), `CameraRig3D` every field including its `target` | Adding or removing any of them (the general rule above), and a `Collider3D` shape or size, which the row above already covers |
 

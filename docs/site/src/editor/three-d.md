@@ -86,6 +86,7 @@ Only entities defined in this scene can be moved. Entities from an included scen
 | **Add point light at view target** | A point light. |
 | **Add room (Zone3D) at view target** | An axis-aligned room box for whole-room culling; see [Rooms, doors and distance meshes](rooms-portals.md). |
 | **Add door (Portal3D) at view target** | An opening between two rooms, whose two ends you name in the inspector. |
+| **Bake light...** | A copy of the scene with its light painted into the textures; see [Bake light](#bake-light). |
 
 The **Entity** dropdown at the bottom selects an entity by key.
 
@@ -95,15 +96,16 @@ You can also drag a `.mesh.json` file from **Project Files** onto the view to pl
 
 Select an entity to edit it in the inspector under **Entities**. 3D components have their own controls at the top of their section. Every field is also listed under **Advanced / all fields**, with the same override and reset rules as 2D components; see [the inspector](entities.md#the-inspector).
 
-An edit is applied as soon as you finish it: a number when you press <kbd>Enter</kbd> or leave the box, and a choice when you click it. The view updates at once. If the renderer rejects a value, the section shows the error and **Discard edits**.
+An edit is applied as soon as you finish it: a number when you press <kbd>Enter</kbd> or leave the box, and a choice when you click it. The view updates at once. If the renderer rejects a value, the section shows the error and **Discard edits**. While a component is unfinished, or the view already shows an error, edits are kept so that you can finish the repair; the view's error lists what is **Unfinished**.
 
 | Component | Controls |
 | --- | --- |
 | `Transform3D` | **Position XYZ (metres)**, **Scale XYZ** and **Rotation XYZ (degrees)**. The line above them says whether the position is in world space or local to a parent (`Parent3D`). The file stores the rotation as a quaternion. On a camera entity, **Align this saved camera to view** copies the current view into the camera's transform. |
-| `MeshRenderer3D` | **Mesh**, **Material override** (**Primitive materials** uses the mesh's own materials) and **Texture override** (an image drawn instead of the material's texture; **Material texture** keeps it). Under **Advanced / all fields**: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter`, the tint `r`, `g`, `b`, `textured`, `texture` and `vertex_colors`. |
+| `MeshRenderer3D` | **Mesh**, **Material override** (**Mesh materials** uses the mesh's own materials) and **Texture override** (an image drawn instead of the material's texture; **Material texture** keeps it), and **Color**, a tint. Under **Advanced / all fields**: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter`, the tint `r`, `g`, `b`, `textured`, `texture` and `vertex_colors`. |
 | `Camera3D` | `fov` (vertical, in degrees), `near_plane`, `far_plane` and `active`. The scene renders through its one active camera. |
 | `Light3D` | `kind` (**Directional** or **Point**), colour `r`, `g`, `b`, `intensity`, `range` (point lights), `enabled`, ground shadows (`cast_shadows`, `shadow_plane_y`, `shadow_opacity`) and `ambient`, the scene's ambient fill level, read from the directional light. A directional light shines along the entity's -Z axis. |
 | `Motion3D` | Constant velocity (metres per second) and spin (degrees per second), applied while the game runs. |
+| `Ragdoll3D` | **Drop** and **Stand up** buttons, and how the character falls. Needs an `Animator3D` on the same entity. See [Try a ragdoll](#try-a-ragdoll). |
 | `UvScroll3D` | `scroll_u` and `scroll_v` set the [texture scroll speeds](../start/3d-materials.md#scrolling-a-mesh-texture) of a `MeshRenderer3D` while the game runs. |
 | `PostFx3D` | Exposure, tint, vignette and bloom for the [final 3D image](../start/3d-scenes.md#post-processing-the-3d-image). Attach to a camera or a scene root. |
 | `AudioEmitter3D` | A project WAV, placed by `Transform3D`, with distance range, volume, loop, start and spatial options. See [Spatial sound](../start/3d-scenes.md#spatial-sound). |
@@ -113,6 +115,18 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Decal3D` | An image stuck to a surface - a scorch mark, a footprint, a hit spark. The standard field rows: `texture` (any project image), `width`/`height` (metres), `pivot_x`/`pivot_y`, `visible`, `lit`, tint `r`, `g`, `b`, `opacity`, `alpha_cutoff`, `blend` (**Cutout**/**Alpha**), `filter` and `depth_bias` (metres the quad floats in front of the surface it marks). The image's own alpha decides the shape. See [Decal3D](../start/3d-billboards.md#decal3d-sticking-a-picture-to-a-surface). |
 
 ![The MeshRenderer3D inspector: Mesh, Material override and Texture override at the top, and the tint, textured, texture and vertex_colors fields under Advanced / all fields](../images/editor/3d/inspector-mesh-renderer.png)
+
+## Try a ragdoll
+
+`Ragdoll3D` lets a character with an `Animator3D` go limp. Its inspector shows **limp**, then the fields grouped under **Falling**, **Landing** and **Coming to rest**, each with its unit. Point at a name for an explanation. What the fields do in a game is described in [Letting a character go limp](../start/3d-scenes.md#letting-a-character-go-limp-ragdoll3d).
+
+The view does not run the simulation, so the fall is tried in the running game:
+
+1. Save, then choose **Build & Run** or **Preview saved scene**.
+2. Select the character and press **Drop**. It falls in the game window with the values shown in the inspector, saved or not.
+3. Change a value and press **Drop** again. **Stand up** gives the character back to its clip.
+
+Both buttons change only the running game: the scene is not edited and nothing is saved. While they are greyed out, the line under them says what is missing. **Drop** only lets go of the character, so `impulse_radius`, which shapes a hit from code, shows no difference here.
 
 ## Lighting
 
@@ -130,6 +144,20 @@ The change applies live: pick a mode and the viewport redraws with it, with no r
 
 `Sprite3D` and `Ui3D` are unlit by default. Tick their `lit` box to apply scene lighting.
 
+### Bake light
+
+Runtime lighting is worked out once per face or per corner, so a lamp over a large floor tile looks flat. **Scene tools... > Bake light...** paints the light into the textures of meshes that never move. The lamp then shows a smooth pool of light and the meshes draw faster.
+
+1. Save the scene, then open **Scene tools... > Bake light...**.
+2. Tick the **Meshes** to bake. Every mesh that can be baked starts ticked; the others say why they cannot be, for example because they move.
+3. Untick any light that the game switches or moves from code. Lights with a moving component are left out already.
+4. Check **Texture memory**, which follows your choices. Lower **Detail** to use less, or click **Use detail** when the window suggests a value that fits.
+5. Click **Bake**, then **Open baked scene**.
+
+The bake writes `NAME_baked.scene` beside the scene and its files in `assets/baked/`. The original scene is not changed: keep editing that one and bake again after you move a light or a wall. Load the baked scene in the game.
+
+Baking needs Python with the SDK's tools installed (`python -m pip install -e tools/blit-tools` in the SDK folder). Choose another Python or SDK folder under **Python tools**. What baking can and cannot do is in [Bake light into textures](../start/3d-lighting.md#bake-light-into-textures).
+
 ## Materials
 
 A material (`.material.json`) has a diffuse colour and an optional texture. Model import creates materials for you; you can also create one with **File > New > Material...**.
@@ -137,8 +165,8 @@ A material (`.material.json`) has a diffuse colour and an optional texture. Mode
 Open a `.material.json` from **Project Files** to edit it in **Documents**:
 
 - **Diffuse RGB**: the base colour. Click the swatch to pick it.
-- **Texture path** or **Project texture**: a PNG or JPEG with power-of-two sizes up to 2048 pixels, or **Untextured**. Textures are converted to RGB565; PNG alpha cuts holes without treating black as a key.
-- Click **Apply Material**, then save. **Show Text** shows the JSON.
+- **Texture**: a PNG or JPEG with power-of-two sizes up to 2048 pixels, or **Untextured**. Textures are converted to RGB565; PNG alpha cuts holes without treating black as a key.
+- Each choice is one undo step. Save the file to see it in the 3D views. **Show Text** shows the JSON.
 
 The material colour multiplies the texture. To use a different material on one object, set **Material override** on its `MeshRenderer3D`; to tint it, show it untextured, swap its texture or turn its vertex colours off, use the `r`, `g`, `b`, `textured`, **Texture override** and `vertex_colors` fields. A running game can change all of those on any frame; only the mesh and material files need a reload. See [Changing materials at runtime](../start/3d-materials.md#changing-materials-at-runtime). Texture formats, filters and mapping are explained in [Materials, textures and vertex colours](../start/3d-materials.md).
 
@@ -180,13 +208,13 @@ Add physics with **Add Component** in the inspector. These components use the st
 | `TriggerVolume3D` | A box that reports what enters and leaves it: `half_x`/`half_y`/`half_z` and `collision_mask`. No physics response. |
 | `CameraRig3D` | Holds the scene's camera on a character: `mode` (**First Person** or **Third Person Orbit**), `target`, `yaw`/`pitch`, pitch limits, `eye_height`, `orbit_distance`, `smoothing`, `collide_walls`. |
 
-The `category` and `mask` fields of `Collider3D`, and the `collision_mask` of `CharacterController3D` and `TriggerVolume3D`, use the same named-category picker and checkbox list as `BoxCollider2D`: see [Collision categories](entities.md#collision-categories). These queries and the solver share one category vocabulary across 2D and 3D. `CameraRig3D` `target` uses the entity picker and lists the entities in the scene.
+The `category` and `mask` fields of `Collider3D`, and the `collision_mask` of `CharacterController3D`, `TriggerVolume3D` and `Ragdoll3D`, use the same named-category picker and checkbox list as `BoxCollider2D`: see [Collision categories](entities.md#collision-categories). These queries and the solver share one category vocabulary across 2D and 3D. `CameraRig3D` `target` uses the entity picker and lists the entities in the scene.
 
 The editor view shows the starting state and does not run the simulation. Use **Preview saved scene** or **Build & Run** to watch bodies fall and collide; see [Play, preview and build](play-and-build.md). The `examples/three-d-physics-workshop` project shows every component.
 
 ## Rooms, doors and distance meshes
 
-`Zone3D`, `Portal3D`, `ZoneMember3D` and `Lod3D` also use the standard field rows, with two differences: the entity pickers for `Portal3D` `zone_a`/`zone_b` and `ZoneMember3D` `zone` list only entities that have a `Zone3D`, and the `Lod3D` `mesh_1`/`mesh_2` boxes name `.mesh.json` files that the scene then depends on. **View options... > Rooms and doors (view only)** draws the room boxes and doorways the renderer tested, coloured by what this view submits. See [Rooms, doors and distance meshes](rooms-portals.md).
+`Zone3D`, `Portal3D`, `ZoneMember3D` and `Lod3D` also use the standard field rows, with two differences: the entity pickers for `Portal3D` `zone_a`/`zone_b` and `ZoneMember3D` `zone` list only entities that have a `Zone3D`, and `Lod3D` `mesh_1`/`mesh_2` list the project's meshes. **View options... > Rooms and doors (view only)** draws the room boxes and doorways the renderer tested, coloured by what this view submits. See [Rooms, doors and distance meshes](rooms-portals.md).
 
 ## Viewport resolution
 

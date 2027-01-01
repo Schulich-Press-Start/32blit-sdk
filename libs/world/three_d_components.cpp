@@ -43,6 +43,7 @@ namespace sdk {
   SDK_COMPONENT(AudioEmitter3D, clip, min_distance, max_distance, volume, loop, play_on_start, spatial);
   SDK_COMPONENT(AudioZone3D, occlusion_damp);
   SDK_COMPONENT(Animator3D, skeleton, animations, clip, speed, loop, enabled);
+  SDK_COMPONENT(Ragdoll3D, limp, gravity, damping, friction, radius, rest_speed, max_seconds, collision_mask, impulse_radius);
   SDK_COMPONENT(CameraRig3D, mode, target, yaw, pitch, min_pitch, max_pitch, eye_height, orbit_distance,
                 smoothing, collide_walls, enabled);
 
@@ -276,6 +277,22 @@ namespace sdk {
       return "Animator3D clip must be a clip name or empty to hold the rest pose.";
     if(!bounded(value.speed))
       return "Animator3D speed must be a finite multiplier.";
+    return nullptr;
+  }
+
+  const char *validate_ragdoll3d(const Ragdoll3D &value) noexcept {
+    if(!(std::fabs(value.gravity) <= 1000))
+      return "Ragdoll3D gravity must be between -1000 and 1000 metres per second squared.";
+    if(!(value.damping >= 0 && value.damping <= 50)) return "Ragdoll3D damping must be between 0 and 50.";
+    if(!(value.friction >= 0 && value.friction <= 10)) return "Ragdoll3D friction must be between 0 and 10.";
+    if(!(value.radius >= 0 && value.radius <= 10))
+      return "Ragdoll3D radius must be between 0 (automatic) and 10 metres.";
+    if(!(value.rest_speed >= 0 && value.rest_speed <= 100))
+      return "Ragdoll3D rest_speed must be between 0 and 100 metres per second.";
+    if(!(value.max_seconds >= .1f && value.max_seconds <= 600))
+      return "Ragdoll3D max_seconds must be between 0.1 and 600 seconds.";
+    if(!(value.impulse_radius >= 0 && value.impulse_radius <= 1000))
+      return "Ragdoll3D impulse_radius must be between 0 (whole body) and 1000 metres.";
     return nullptr;
   }
 

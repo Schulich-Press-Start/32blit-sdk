@@ -16,8 +16,8 @@ namespace editor {
 
   /// @brief One request to a running game's debug bridge.
   ///
-  /// Set is a UI action; both Set and Console use the bridge's console operation.
-  enum class Operation { Connect, Disconnect, Entities, Components, Get, Set, Console, Pause, Step, Resume };
+  /// Set and Ragdoll are UI actions; they and Console use the bridge's console operation.
+  enum class Operation { Connect, Disconnect, Entities, Components, Get, Set, Ragdoll, Console, Pause, Step, Resume };
 
   /// @brief A bridge request handed to BridgeClient::submit().
   struct Request {

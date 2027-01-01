@@ -100,6 +100,7 @@ namespace editor {
         case Operation::Components: return "components";
         case Operation::Get: return "get";
         case Operation::Set:
+        case Operation::Ragdoll:
         case Operation::Console: return "console";
         case Operation::Pause: return "pause";
         case Operation::Step: return "step";
@@ -117,6 +118,7 @@ namespace editor {
       void close() {
         if(open()) close_socket(socket_);
         socket_ = invalid_socket;
+        received_.clear();
       }
 
       void connect(uint16_t port, Clock::time_point deadline) {
@@ -151,7 +153,7 @@ namespace editor {
         if(!open()) throw std::runtime_error("Bridge is disconnected");
         const auto id = ++id_;
         const auto operation = request.operation;
-        auto payload = operation == Operation::Get || operation == Operation::Set || operation == Operation::Console
+        auto payload = operation == Operation::Get || operation == Operation::Set || operation == Operation::Ragdoll || operation == Operation::Console
           ? Json(request.text) : Json(1);
         wire_ = Json{{"id", id}, {wire_operation(operation), std::move(payload)}}.dump();
         wire_.push_back('\n');
@@ -173,32 +175,15 @@ namespace editor {
           }
         }
 
-        wire_.clear();
-        std::array<char, 8192> chunk;
         for(;;) {
+          if(auto reply = next_message()) {
+            if(!reply->at("id").is_number_integer() || reply->at("id") != id || !reply->at("ok").is_boolean())
+              throw std::runtime_error("Invalid bridge reply envelope");
+            return std::move(*reply);
+          }
           wait(Interest::Read, deadline);
-          const auto count = recv(socket_, chunk.data(), static_cast<int>(chunk.size()), 0);
-          if(count == 0) throw std::runtime_error("Bridge closed the connection");
-          if(count < 0) {
-            const auto error = last_socket_error();
-            if(!would_block(error) && !interrupted(error)) fail_socket("Could not receive reply", error);
-            continue;
-          }
-          if(wire_.size() + static_cast<size_t>(count) > frame_limit)
-            throw std::runtime_error("Reply exceeds bridge frame limit");
-          const auto end = chunk.data() + count;
-          const auto lf = std::find(chunk.data(), end, '\n');
-          wire_.append(chunk.data(), lf);
-          if(lf != end) {
-            if(lf + 1 != end) throw std::runtime_error("Unexpected data after bridge reply");
-            break;
-          }
-          if(wire_.size() == frame_limit) throw std::runtime_error("Unterminated bridge reply");
+          receive();
         }
-        auto reply = Json::parse(wire_);
-        if(!reply.at("id").is_number_integer() || reply.at("id") != id || !reply.at("ok").is_boolean())
-          throw std::runtime_error("Invalid bridge reply envelope");
-        return reply;
       }
 
       void check_idle() {
@@ -209,15 +194,36 @@ namespace editor {
           if(interrupted(error)) return;
           fail_socket("Could not check connection", error);
         }
-        char byte;
-        const auto count = recv(socket_, &byte, 1, 0);
-        if(count == 0) throw std::runtime_error("Bridge closed the connection");
-        if(count > 0) throw std::runtime_error("Unexpected data from idle bridge");
-        const auto error = last_socket_error();
-        if(!would_block(error) && !interrupted(error)) fail_socket("Bridge connection failed", error);
+        receive();
+        if(next_message()) throw std::runtime_error("Unexpected data from idle bridge");
       }
 
     private:
+      void receive() {
+        std::array<char, 8192> chunk;
+        const auto count = recv(socket_, chunk.data(), static_cast<int>(chunk.size()), 0);
+        if(count == 0) throw std::runtime_error("Bridge closed the connection");
+        if(count < 0) {
+          const auto error = last_socket_error();
+          if(!would_block(error) && !interrupted(error)) fail_socket("Could not receive from the bridge", error);
+          return;
+        }
+        received_.append(chunk.data(), static_cast<size_t>(count));
+      }
+
+      // The next complete message, skipping the log lines a game broadcasts whenever it writes one: between replies,
+      // in front of one, or while nothing was asked.
+      std::optional<Json> next_message() {
+        for(;;) {
+          const auto lf = received_.find('\n');
+          if((lf == received_.npos ? received_.size() : lf + 1) > frame_limit)
+            throw std::runtime_error("Reply exceeds bridge frame limit");
+          if(lf == received_.npos) return {};
+          auto message = Json::parse(received_.begin(), received_.begin() + static_cast<std::ptrdiff_t>(lf));
+          received_.erase(0, lf + 1);
+          if(!message.is_object() || !message.contains("log")) return message;
+        }
+      }
       void wait(Interest interest, Clock::time_point deadline) {
         while(!stopping_.load()) {
           const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now());
@@ -236,6 +242,8 @@ namespace editor {
       Socket socket_ = invalid_socket;
       uint32_t id_ = 0;
       std::string wire_;
+      // Bytes read but not yet taken as messages.
+      std::string received_;
     };
   }
 

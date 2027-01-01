@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 #ifndef __EMSCRIPTEN__
 namespace editor {
@@ -81,7 +82,8 @@ namespace editor {
     }
     void legend(ImDrawList *draw, const view3d::Frame &frame, const char *text) {
       const ImVec2 size = ImGui::CalcTextSize(text);
-      const ImVec2 start{frame.top.x + frame.size.x - size.x - 8.f, frame.top.y + 8.f};
+      // The second line at the left, under the game-screen label: the orientation gizmo owns the right corner.
+      const ImVec2 start{frame.top.x + 8.f, frame.top.y + 12.f + ImGui::GetTextLineHeightWithSpacing()};
       ImVec4 background = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
       background.w = .80f;
       draw->AddRectFilled({start.x - 4.f, start.y - 2.f}, {start.x + size.x + 4.f, start.y + size.y + 2.f},

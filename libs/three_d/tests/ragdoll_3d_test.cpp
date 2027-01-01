@@ -14,7 +14,7 @@
 // Run with --bench to print the cost of a step instead.
 namespace {
 using sdk::Affine3D;
-using sdk::Ragdoll3D;
+using sdk::RagdollBody3D;
 using sdk::Ragdoll3DContact;
 using sdk::Ragdoll3DPose;
 using sdk::Ragdoll3DSettings;
@@ -88,7 +88,7 @@ void a_falling_body_keeps_its_shape_and_comes_to_rest_inside_the_room() {
     const Body body;
     const Vec3D pushes[] = {{0, 0, -3}, {0, 0, 3}, {3, 0, 0}, {5, 0, 1}, {0, 0, 0}};
     for(const auto &push : pushes) {
-        static Ragdoll3D ragdoll;
+        static RagdollBody3D ragdoll;
         Room room;
         room.wall = .9f;
         CHECK(ragdoll.start(body.pose(), hit(push.x, push.z)));
@@ -132,7 +132,7 @@ void a_falling_body_keeps_its_shape_and_comes_to_rest_inside_the_room() {
 
 void a_resting_body_asks_nothing_and_stays_where_it_is() {
     const Body body;
-    static Ragdoll3D ragdoll;
+    static RagdollBody3D ragdoll;
     Room room;
     CHECK(ragdoll.start(body.pose(), hit(0, -3)));
     while(!ragdoll.resting()) ragdoll.step(step_seconds, room);
@@ -147,7 +147,7 @@ void a_resting_body_asks_nothing_and_stays_where_it_is() {
 void knees_do_not_fold_forwards() {
     const Body body;
     for(const float push : {-4.0f, -2.0f, 2.0f, 4.0f}) {
-        static Ragdoll3D ragdoll;
+        static RagdollBody3D ragdoll;
         Room room;
         CHECK(ragdoll.start(body.pose(), hit(.5f, push)));
         while(!ragdoll.resting()) {
@@ -169,7 +169,7 @@ void letting_go_does_not_move_the_pose_and_carries_on_with_the_clip() {
     auto pose = body.pose();
     pose.previous = body.previous;
     pose.seconds = step_seconds;
-    static Ragdoll3D ragdoll;
+    static RagdollBody3D ragdoll;
     Room air;
     air.floor = false;
     Ragdoll3DSettings settings;
@@ -192,7 +192,7 @@ void letting_go_does_not_move_the_pose_and_carries_on_with_the_clip() {
 void unusable_input_is_refused() {
     const float nan = std::numeric_limits<float>::quiet_NaN();
     Body body;
-    static Ragdoll3D ragdoll;
+    static RagdollBody3D ragdoll;
     Affine3D motion[bone_count];
     auto settings = hit(0, 1);
     settings.impulse.x = nan;
@@ -226,7 +226,7 @@ void a_chain_falls_without_hips_or_shoulders() {
     pose.bones = bones;
     pose.bone_count = 6;
     pose.world = world;
-    static Ragdoll3D ragdoll;
+    static RagdollBody3D ragdoll;
     CHECK(ragdoll.start(pose, hit(2, 0)));
     Room room;
     Affine3D motion[6];
@@ -241,7 +241,7 @@ void a_chain_falls_without_hips_or_shoulders() {
 
 void nothing_is_allocated() {
     const Body body;
-    static Ragdoll3D ragdoll;
+    static RagdollBody3D ragdoll;
     Room room;
     Affine3D motion[bone_count];
     const auto before = test_support::allocations;
@@ -259,7 +259,7 @@ void bench() {
         return std::chrono::duration<double, std::micro>(to - from).count();
     };
     const Body body;
-    static Ragdoll3D ragdoll;
+    static RagdollBody3D ragdoll;
     Room room;
     Affine3D motion[bone_count];
     double best_start = 1e9, best_step = 1e9, best_motion = 1e9, sink = 0;
@@ -276,7 +276,7 @@ void bench() {
         best_motion = std::min(best_motion, micros(from, Clock::now()) / 100);
     }
     std::printf("ragdoll bones=%zu particles=%u bytes=%zu start_us=%.2f step_us=%.3f motion_us=%.3f sink=%g\n",
-                bone_count, ragdoll.particle_count(), sizeof(Ragdoll3D), best_start, best_step, best_motion, sink);
+                bone_count, ragdoll.particle_count(), sizeof(RagdollBody3D), best_start, best_step, best_motion, sink);
 }
 }
 

@@ -1,6 +1,7 @@
 #include "three_d_preview.hpp"
 #ifndef __EMSCRIPTEN__
 #include "scene_preview.hpp"
+#include "scene_field_widgets.hpp"
 #include "project.hpp"
 #include "preview_image.hpp"
 #include "three_d_grid.hpp"
@@ -14,6 +15,10 @@
 #include "numeric_field.hpp"
 #include <cstring>
 #include "component_draft.hpp"
+#include "component_help.hpp"
+#include "component_setup.hpp"
+#include "ragdoll_inspector.hpp"
+#include "scene_field_widgets.hpp"
 #include <misc/cpp/imgui_stdlib.h>
 #include "builtin_defaults.hpp"
 #include "three_d_variant.hpp"
@@ -61,11 +66,12 @@ namespace editor {
     }
     // Edits one numeric value stored in an inspector field's byte buffer. Commits write back with memcpy, so the
     // buffer does not have to be aligned for T.
-    template <class T> bool numeric_bytes(const char *id, char *bytes, sdk::FieldType type, float width) {
+    // A hint supplies the drag speed and range.
+    template <class T> bool numeric_bytes(const char *id, char *bytes, sdk::FieldType type, float width, const FieldHint *hint) {
       T value{};
       std::memcpy(&value,bytes,sizeof(T));
       T next=value;
-      if(!numeric_edit<T>(id,type,value,next,width)) return false;
+      if(!(hint?numeric_edit<T>(id,type,value,next,width,hint->speed,hint->minimum,hint->maximum):numeric_edit<T>(id,type,value,next,width))) return false;
       std::memcpy(bytes,&next,sizeof(T));
       return true;
     }
@@ -113,6 +119,8 @@ namespace editor {
             }
           }
         }
+        // Registries export a blank string default as "", which parse_value refuses and scene loading accepts.
+        if(text && !*text && f.type==sdk::FieldType::String) {reinterpret_cast<char *>(&value)[f.offset]=0;continue;}
         if(text && !sdk::parse_value(f.type,text,reinterpret_cast<uint8_t *>(&value)+f.offset))
           throw std::runtime_error(std::string(native->name)+"."+f.name+" is invalid.");
       }
@@ -183,9 +191,10 @@ namespace editor {
       ComponentDraft<sdk::Camera3D> camera;
       ComponentDraft<sdk::Light3D> light;
       ComponentDraft<sdk::Motion3D> motion;
+      ComponentDraft<sdk::Ragdoll3D> ragdoll;
       ComponentDraft<sdk::Sprite3D> sprite;
       ComponentDraft<sdk::Ui3D> ui;
-      bool has_transform=false,has_mesh=false,has_camera=false,has_light=false,has_motion=false,has_sprite=false,has_ui=false;
+      bool has_transform=false,has_mesh=false,has_camera=false,has_light=false,has_motion=false,has_ragdoll=false,has_sprite=false,has_ui=false;
       std::shared_ptr<const sdk::SpriteAsset3D> sprite_asset;
       std::string sprite_asset_path,sprite_error;
       bool sprite_attempted=false;
@@ -195,6 +204,7 @@ namespace editor {
         if(has_camera) f(camera);
         if(has_light) f(light);
         if(has_motion) f(motion);
+        if(has_ragdoll) f(ragdoll);
         if(has_sprite) f(sprite);
         if(has_ui) f(ui);
       }
@@ -204,6 +214,7 @@ namespace editor {
         if(has_camera) f(camera);
         if(has_light) f(light);
         if(has_motion) f(motion);
+        if(has_ragdoll) f(ragdoll);
         if(has_sprite) f(sprite);
         if(has_ui) f(ui);
       }
@@ -250,13 +261,14 @@ namespace editor {
       uint32_t screen_ui_selected=sdk::scene_end;
       int screen_ui_width=0,screen_ui_height=0;
     };
-    void property_label(const char *label,float trailing_width=0.0f) {
+    void property_label(const char *label,float trailing_width=0.0f,const char *help=nullptr) {
       ImGui::TextUnformatted(label);
+      if(help) item_tooltip("%s",help);
       ImGui::SetNextItemWidth(trailing_width>0.0f?-trailing_width:-std::numeric_limits<float>::min());
     }
     bool asset_combo(const char *label,const std::vector<std::string> &choices,char *value,size_t capacity,bool allow_empty,
-                     const char *empty_label="Primitive materials") {
-      bool changed=false;ImGui::PushID(label);property_label(label);
+                     const char *empty_label="None",const char *help=nullptr) {
+      bool changed=false;ImGui::PushID(label);property_label(label,0,help);
       if(ImGui::BeginCombo("##asset",*value?value:allow_empty?empty_label:"Choose asset")) {
         if(allow_empty && ImGui::Selectable(empty_label,!*value)) {value[0]=0;changed=true;}
         for(const auto &choice:choices) {
@@ -271,16 +283,44 @@ namespace editor {
       ImGui::PopID();
       return changed;
     }
+    // The Drop and Stand up buttons. They act on the running game's live component, so they work with unsaved tuning
+    // and never touch the document.
+    void ragdoll_buttons(RunningRagdolls &running,const sdk::SceneObject &object,const sdk::Ragdoll3D &tuning,bool has_animator) {
+      const std::string name=*object.name?object.name:object.key;
+      const std::string blocker=!has_animator?"Add an Animator3D first."
+        :object.prefab?"Place this prefab in the scene, then drop the placed entity.":running.blocker(name);
+      ImGui::BeginDisabled(!blocker.empty());
+      if(ImGui::Button("Drop")) running.drop(name,tuning);
+      if(blocker.empty()) ImGui::SetItemTooltip("Let this character fall in the running game, with the values shown here.\nNothing is saved.");
+      ImGui::SameLine();
+      if(ImGui::Button("Stand up")) running.stand_up(name);
+      if(blocker.empty()) ImGui::SetItemTooltip("Give this character back to its clip in the running game.");
+      ImGui::EndDisabled();
+      const auto status=running.status(name);
+      const std::string_view message=blocker.empty()?status.empty()?std::string_view("Drop tries these values in the running game, saved or not."):status:blocker;
+      if(has_animator) wrapped_hint("%.*s",int(message.size()),message.data());
+    }
     template<class T> bool billboard_controls(T &value) {
+      const auto help=[](const char *field) {return field_help(sdk::component_info<T>()->name,field);};
       bool changed=false;float dimensions[]{value.width,value.height};property_label("Size (metres)");
       if(numeric_pair<float>("##size width","##size height",sdk::FieldType::Float,dimensions,.02f,0)) {value.width=dimensions[0];value.height=dimensions[1];changed=true;}
-      float pivot[]{value.pivot_x,value.pivot_y};property_label("Pivot XY");
+      float pivot[]{value.pivot_x,value.pivot_y};property_label("Pivot XY",0,"The point held at the entity's position. 0, 0 is the bottom left and 1, 1 the top right.");
       if(numeric_pair<float>("##pivot x","##pivot y",sdk::FieldType::Float,pivot,.01f,0,1)) {value.pivot_x=pivot[0];value.pivot_y=pivot[1];changed=true;}
-      int mode=int(value.billboard);property_label("Facing");if(ImGui::Combo("##facing",&mode,"Fixed\0Upright billboard\0Camera billboard\0")) {value.billboard=decltype(value.billboard)(mode);changed=true;}
-      int blend=int(value.blend);property_label("Transparency");if(ImGui::Combo("##blend",&blend,"Cutout\0Alpha blend\0")) {value.blend=decltype(value.blend)(blend);changed=true;}
-      uint32_t opacity=value.opacity;property_label("Opacity");if(numeric_edit<uint32_t>("##opacity",sdk::FieldType::UInt32,value.opacity,opacity,-1.0f,1.0f,0,255)) {value.opacity=opacity;changed=true;}
-      int cutoff=int(value.alpha_cutoff);property_label("Alpha cutoff");if(slider_field("##cutoff",cutoff,0,255)) {value.alpha_cutoff=uint32_t(cutoff);changed=true;}
-      changed|=ImGui::Checkbox("Visible",&value.visible);changed|=ImGui::Checkbox("Lit",&value.lit);return changed;
+      int mode=int(value.billboard);property_label("Facing",0,help("billboard"));if(ImGui::Combo("##facing",&mode,"Fixed\0Upright billboard\0Camera billboard\0")) {value.billboard=decltype(value.billboard)(mode);changed=true;}
+      int blend=int(value.blend);property_label("Transparency",0,help("blend"));if(ImGui::Combo("##blend",&blend,"Cutout\0Alpha blend\0")) {value.blend=decltype(value.blend)(blend);changed=true;}
+      uint32_t opacity=value.opacity;property_label("Opacity",0,help("opacity"));if(numeric_edit<uint32_t>("##opacity",sdk::FieldType::UInt32,value.opacity,opacity,-1.0f,1.0f,0,255)) {value.opacity=opacity;changed=true;}
+      int cutoff=int(value.alpha_cutoff);property_label("Alpha cutoff",0,help("alpha_cutoff"));if(slider_field("##cutoff",cutoff,0,255)) {value.alpha_cutoff=uint32_t(cutoff);changed=true;}
+      changed|=ImGui::Checkbox("Visible",&value.visible);changed|=ImGui::Checkbox("Lit",&value.lit);item_tooltip("%s",help("lit"));return changed;
+    }
+    // One swatch for a component's r, g and b channels, so a colour is one choice and one Undo step.
+    template<class T> bool tint_swatch(T &value) {
+      float rgb[]{float(std::min(value.r,255u))/255.f,float(std::min(value.g,255u))/255.f,float(std::min(value.b,255u))/255.f};
+      const bool applied=color_edit_button("##color",rgb);
+      ImGui::SameLine();ImGui::TextUnformatted("Color");
+      if(!applied) return false;
+      const auto byte=[](float channel) {return uint32_t(std::lround(std::clamp(channel,0.f,1.f)*255.f));};
+      value.r=byte(rgb[0]);value.g=byte(rgb[1]);value.b=byte(rgb[2]);
+      return true;
     }
   }
 
@@ -297,6 +337,7 @@ namespace editor {
     uint64_t generation=0;
     uint64_t frame=0;
     std::map<const ScenePreview *,PreviewView> scenes;
+    RunningRagdolls ragdolls;
     std::map<std::string,PreviewView,std::less<>> meshes;
     std::vector<PreviewImage> retired;
     std::vector<uint32_t> surface_pixels;
@@ -657,6 +698,7 @@ namespace editor {
   ThreeDPreviewContext::~ThreeDPreviewContext()=default;
   void ThreeDPreviewContext::finish_frame() {impl_->retired.clear();impl_->timing={};++impl_->frame;}
   ThreeDFrameTiming ThreeDPreviewContext::frame_timing() const noexcept {return impl_->timing;}
+  RunningRagdolls &ThreeDPreviewContext::running_ragdolls() {return impl_->ragdolls;}
   void ThreeDPreviewContext::set_viewport_size(sdk::RenderProfile3D size) {impl_->requested=size;impl_->follow_size();}
   sdk::RenderProfile3D ThreeDPreviewContext::viewport_size() const noexcept {return impl_->requested;}
   void ThreeDPreviewContext::draw_viewport_size_menu(const Project &project) {
@@ -732,22 +774,71 @@ namespace editor {
     impl_->canvas(view,sdk::scene_end,ImGuiKey_F,ImGuiKey_Space,false);
   }
 
+  bool ScenePreview::refresh_three_d() {
+    auto &context=*three_d_context_->impl_;context.project(maps_.root_);auto &view=context.scenes[this];
+    if(!view.attempted || view.revision!=revision_ || view.epoch!=three_d_epoch_ || view.generation!=context.generation) {
+      view.attempted=true;view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;
+      if(!context.prepare(view,scene_,registry_)) {
+        // The renderer names one problem, sometimes in its own terms. List what is unfinished, so it can be found.
+        std::string names;unsigned more=0;
+        for(uint32_t i=0;i<scene_.objects().size();++i) {
+          const auto &object=scene_.objects()[i];
+          if(object.prefab) continue;
+          for(auto c=object.first_component;c!=sdk::scene_end;c=scene_.component(c).next) {
+            const auto *type=scene_.type(scene_.component(c).type);
+            if(!type || !component_need(scene_,i,type->name)) continue;
+            if(names.size()>120) {++more;continue;}
+            names+=(names.empty()?"":", ")+std::string(object.key)+" ("+type->name+")";
+          }
+        }
+        if(!names.empty()) view.error="Unfinished: "+names+(more?" and "+std::to_string(more)+" more":std::string())+".\n"+view.error;
+      }
+    }
+    return view.error.empty();
+  }
+
   bool ScenePreview::prepared_world_transform(uint32_t object,sdk::Affine3D &output) {
     if(!three_d_context_ || !three_d()) return false;
     try {
-      auto &context=*three_d_context_->impl_;
-      context.project(maps_.root_);
-      auto &view=context.scenes[this];
-      if(!view.scene || !view.attempted || view.revision!=revision_ || view.epoch!=three_d_epoch_ || view.generation!=context.generation) {
-        if(!context.prepare(view,scene_,registry_)) return false;
-        view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;view.attempted=true;
-      }
-      return view.scene->world_transform(object,output);
+      return refresh_three_d() && three_d_context_->impl_->scenes[this].scene->world_transform(object,output);
     } catch(const std::exception &) { return false; }
   }
 
-  bool ScenePreview::validate_three_d_edit(uint32_t index,std::string_view name,sdk::SceneError &error,bool prepare_scene) {
-    auto &context=*three_d_context_->impl_;context.project(maps_.root_);auto &view=context.scenes[this];
+  // Prepares the edited scene. Refuses an edit that breaks a working scene, but lets one through when the scene did
+  // not prepare before it or the component is still missing something: otherwise a component that needs two files, or
+  // one broken entity, would refuse the very edits that repair it. The viewport then shows what is still wrong.
+  bool ScenePreview::accept_three_d_edit(uint32_t index,std::string_view name,bool was_ready,bool &prepared,sdk::SceneError &error) {
+    const bool unfinished=component_need(scene_,index,name).has_value();
+    prepared=validate_three_d_edit(index,name,error);
+    if(!prepared) return unfinished;
+    try {
+      auto &context=*three_d_context_->impl_;auto &target=context.scene(context.scenes[this]);
+      prepared=target.prepare(scene_,context.assets,error);target.finish(prepared);
+    } catch(const std::exception &failure) {prepared=false;std::snprintf(error.message,sizeof(error.message),"%s",failure.what());}
+    return prepared || !was_ready || unfinished;
+  }
+
+  std::vector<std::string> ScenePreview::animation_clips(std::string_view path) const {
+    std::vector<std::string> names;
+    if(path.empty()) return names;
+    try {
+      const auto file=three_d_context_->impl_->assets->json(path);
+      for(const auto &clip:file->at("clips")) names.push_back(clip.at("name").get<std::string>());
+    } catch(const std::exception &) {
+      // The viewport reports a file that cannot be read; here it only means there is nothing to list.
+      names.clear();
+    }
+    return names;
+  }
+
+  // Describes the scene a successful prepare just built, so the next draw does not prepare it again.
+  void ScenePreview::adopt_prepared_three_d() {
+    auto &context=*three_d_context_->impl_;auto &view=context.scenes[this];
+    view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;view.attempted=true;
+    try {context.describe(view,scene_,registry_,context.scene(view));view.error.clear();} catch(const std::exception &e) {view.error=e.what();}
+  }
+
+  bool ScenePreview::validate_three_d_edit(uint32_t index,std::string_view name,sdk::SceneError &error) {
     const char *failure=nullptr;
     try {
       const auto validate=[&](auto value,auto validator) {if(effective(scene_,index,registry_,value)) failure=validator(value);};
@@ -775,6 +866,7 @@ namespace editor {
       // judge; whether the named clips and bones line up is caught by the prepare below, which
       // reports it with file and line.
       else if(name=="Animator3D") validate(sdk::Animator3D{},sdk::validate_animator3d);
+      else if(name=="Ragdoll3D") validate(sdk::Ragdoll3D{},sdk::validate_ragdoll3d);
       // CharacterController3D and TriggerVolume3D hold only numbers, so the SDK's own validator
       // catches a bad capsule or volume as the field is typed, rather than at the prepare below.
       else if(name=="CharacterController3D") validate(sdk::CharacterController3D{},sdk::validate_character_controller3d);
@@ -782,14 +874,23 @@ namespace editor {
       // CameraRig3D is all numbers and one entity reference, so the SDK's validator catches a crossed
       // pitch window or a wild orbit distance as the field is typed.
       else if(name=="CameraRig3D") validate(sdk::CameraRig3D{},sdk::validate_camerarig3d);
+      else if(name=="RigidBody3D") validate(sdk::RigidBody3D{},sdk::validate_rigidbody3d);
+      else if(name=="Collider3D") validate(sdk::Collider3D{},sdk::validate_collider3d);
+      else if(name=="Velocity3D") validate(sdk::Velocity3D{},sdk::validate_velocity3d);
+      else if(name=="Joint3D") validate(sdk::Joint3D{},sdk::validate_joint3d);
+      else if(name=="Rope3D") validate(sdk::Rope3D{},sdk::validate_rope3d);
+      else if(name=="BuoyancyZone3D") validate(sdk::BuoyancyZone3D{},sdk::validate_buoyancyzone3d);
       if(failure) {std::snprintf(error.message,sizeof(error.message),"%s",failure);return false;}
-      if(!prepare_scene) return true;
-      const bool prepared=context.scene(view).prepare(scene_,context.assets,error);context.scene(view).finish(prepared);return prepared;
+      return true;
     } catch(const std::exception &failure) {std::snprintf(error.message,sizeof(error.message),"%s",failure.what());return false;}
   }
   bool ScenePreview::reset_three_d(uint32_t index,uint16_t component_id,uint8_t field) {
     const auto *type=scene_.type(component_id);if(!type) return false;
-    return edit([&](auto &error) {return scene_.edit_field(index,component_id,field,nullptr,error) && validate_three_d_edit(index,type->name,error,true);});
+    const bool was_ready=refresh_three_d();
+    bool prepared=false;
+    return edit([&](auto &error) {
+      return scene_.edit_field(index,component_id,field,nullptr,error) && accept_three_d_edit(index,type->name,was_ready,prepared,error);
+    });
   }
 
   bool ScenePreview::write_three_d_fields(uint32_t index,std::string_view name,const std::vector<std::pair<std::string,std::string>> &values,sdk::SceneError &error) {
@@ -815,14 +916,12 @@ namespace editor {
 
   bool ScenePreview::commit_three_d(uint32_t index,std::string_view name,const std::vector<std::pair<std::string,std::string>> &values) {
     if(!three_d_context_ || index>=scene_.objects().size() || !writable_ || scene_.objects()[index].source!=0) return false;
-    auto &context=*three_d_context_->impl_;auto &view=context.scenes[this];
+    const bool was_ready=refresh_three_d();
+    bool prepared=false;
     const bool ok=edit([&](sdk::SceneError &error) {
-      return write_three_d_fields(index,name,values,error) && validate_three_d_edit(index,name,error,true);
+      return write_three_d_fields(index,name,values,error) && accept_three_d_edit(index,name,was_ready,prepared,error);
     });
-    if(ok) {
-      view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;view.attempted=true;
-      try {context.describe(view,scene_,registry_,context.scene(view));view.error.clear();} catch(const std::exception &e) {view.error=e.what();}
-    }
+    if(ok && prepared) adopt_prepared_three_d();
     // Applying one component must not invalidate another component's draft.
     return ok;
   }
@@ -843,6 +942,8 @@ namespace editor {
     std::string key=base.substr(0,sdk::string_field_size-1);
     for(unsigned n=2;std::any_of(scene_.objects().begin(),scene_.objects().end(),[&](const auto &o){return !o.prefab && (key==o.key || key==o.name);});++n) {const auto s=std::to_string(n);key=base.substr(0,sdk::string_field_size-1-s.size())+s;}
     const auto index=static_cast<uint32_t>(scene_.objects().size());
+    const bool was_ready=refresh_three_d();
+    bool prepared=false;
     const bool ok=edit([&](sdk::SceneError &error) {
       try {
       if(!scene_.add_object(key,{},false,error) || (kind!=6 && !scene_.edit_component(index,transform->id,true,error)) ||
@@ -877,15 +978,15 @@ namespace editor {
         }
         c=sdk::Camera3D{};if(!apply(*type,fields_of(c))) return false;
       } else {sdk::Light3D light;light.kind=kind==2?sdk::LightKind3D::Directional:sdk::LightKind3D::Point;if(!apply(*type,fields_of(light))) return false;}
-      const bool prepared=context.scene(view).prepare(scene_,context.assets,error);context.scene(view).finish(prepared);return prepared;
+      return accept_three_d_edit(index,type->name,was_ready,prepared,error);
       } catch(const std::exception &exception) {
         std::snprintf(error.message,sizeof(error.message),"%s",exception.what());
         return false;
       }
     });
     if(ok) {
-      selected_=index;view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;view.attempted=true;
-      try {context.describe(view,scene_,registry_,context.scene(view));view.error.clear();} catch(const std::exception &e) {view.error=e.what();}
+      selected_=index;
+      if(prepared) adopt_prepared_three_d();
     }
     view.inspectors[index].revision=UINT64_MAX;
   }
@@ -926,7 +1027,8 @@ namespace editor {
     auto &context=*three_d_context_->impl_;auto &view=context.scenes[this];
     struct ComponentChanges {uint32_t object;std::string name;std::vector<std::pair<std::string,std::string>> fields;};
     std::vector<ComponentChanges> components;
-    bool have_changes=false,have_native=false;
+    bool have_changes=false,have_native=false,prepared=false;
+    const bool was_ready=refresh_three_d();
     try {
       for(auto &[index,inspector]:view.inspectors) {
         draw_three_d_inspector(maps_.root_,index);
@@ -960,19 +1062,16 @@ namespace editor {
         if(!ok) {field.error=error.message;return false;}have_native|=native;
       }
       for(const auto &component:components) if(!write_three_d_fields(component.object,component.name,component.fields,error)) return false;
-      for(const auto &component:components) if(!validate_three_d_edit(component.object,component.name,error,false)) return false;
+      for(const auto &component:components)
+        if(!validate_three_d_edit(component.object,component.name,error) && !component_need(scene_,component.object,component.name)) return false;
       if(!have_native) return true;
       try {
-        context.project(maps_.root_);
-        const bool prepared=context.scene(view).prepare(scene_,context.assets,error);context.scene(view).finish(prepared);return prepared;
+        prepared=context.scene(view).prepare(scene_,context.assets,error);context.scene(view).finish(prepared);return prepared || !was_ready;
       } catch(const std::exception &failure) {std::snprintf(error.message,sizeof(error.message),"%s",failure.what());return false;}
     })) return false;
     for(auto &[id,field]:inline_fields_) {field.original=field.value;field.error.clear();}
     for(auto &[index,inspector]:view.inspectors) inspector.each([](auto &draft) {if(draft.pending()) draft.applied();});
-    if(have_changes && have_native) {
-      view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;view.attempted=true;
-      try {context.describe(view,scene_,registry_,context.scene(view));view.error.clear();} catch(const std::exception &error) {view.error=error.what();}
-    }
+    if(prepared) adopt_prepared_three_d();
     notice_.clear();return true;
   }
 
@@ -990,7 +1089,7 @@ namespace editor {
       try {
         refresh(inspector.transform,inspector.has_transform);refresh(inspector.mesh,inspector.has_mesh);
         refresh(inspector.camera,inspector.has_camera);refresh(inspector.light,inspector.has_light);
-        refresh(inspector.motion,inspector.has_motion);refresh(inspector.sprite,inspector.has_sprite);refresh(inspector.ui,inspector.has_ui);
+        refresh(inspector.motion,inspector.has_motion);refresh(inspector.ragdoll,inspector.has_ragdoll);refresh(inspector.sprite,inspector.has_sprite);refresh(inspector.ui,inspector.has_ui);
         inspector.revision=revision_;inspector.epoch=three_d_epoch_;
       } catch(const std::exception &error) {notice_=error.what();return false;}
     }
@@ -1005,6 +1104,13 @@ namespace editor {
       const auto *type=sdk::component_info<T>();
       if(std::string_view(type->name)!=authored_type->name) return;
       auto &value=draft.value;
+      if constexpr(std::is_same_v<T,sdk::Ragdoll3D>) {
+        sdk::Animator3D animator;
+        bool has_animator=false;
+        try {has_animator=effective(scene_,index,registry_,animator);}
+        catch(const std::exception &error) {notice_=error.what();}
+        ragdoll_buttons(context.ragdolls,object,value,has_animator);
+      }
       ImGui::BeginDisabled(!editable);
       if constexpr(std::is_same_v<T,sdk::Transform3D>) {
         const auto *parent=type_named(scene_,"Parent3D");
@@ -1025,12 +1131,14 @@ namespace editor {
         if(input_xyz("Rotation XYZ (degrees)",degrees)) {xyz_degrees_to_quaternion(degrees,value);draft.error.clear();}
         if(inspector.has_camera) {
           if(ImGui::Button("Align this saved camera to view")) {value=camera_transform(view.navigation.camera());draft.error.clear();}
-          ImGui::SetItemTooltip("Saves this entity's transform from the view. Navigation alone never changes the saved camera.");
+          item_tooltip("Saves this entity's transform from the view. Navigation alone never changes the saved camera.");
         }
       } else if constexpr(std::is_same_v<T,sdk::MeshRenderer3D>) {
-        if(asset_combo("Mesh",context.mesh_choices,value.mesh,sizeof(value.mesh),false)) draft.error.clear();
-        if(asset_combo("Material override",context.material_choices,value.material,sizeof(value.material),true)) draft.error.clear();
-        if(asset_combo("Texture override",context.texture_choices,value.texture,sizeof(value.texture),true,"Material texture")) draft.error.clear();
+        const auto help=[](const char *field) {return field_help("MeshRenderer3D",field);};
+        if(asset_combo("Mesh",context.mesh_choices,value.mesh,sizeof(value.mesh),false,"",help("mesh"))) draft.error.clear();
+        if(asset_combo("Material override",context.material_choices,value.material,sizeof(value.material),true,"Mesh materials",help("material"))) draft.error.clear();
+        if(asset_combo("Texture override",context.texture_choices,value.texture,sizeof(value.texture),true,"Material texture",help("texture"))) draft.error.clear();
+        if(tint_swatch(value)) draft.error.clear();
       } else if constexpr(std::is_same_v<T,sdk::Sprite3D>) {
         if(asset_combo("Sprite asset",context.sprite_choices,value.asset,sizeof(value.asset),false)) {inspector.sprite_asset.reset();inspector.sprite_attempted=false;draft.error.clear();}
         if(inspector.sprite_asset_path!=value.asset && !ImGui::IsAnyItemActive()) {inspector.sprite_asset_path=value.asset;inspector.sprite_asset.reset();inspector.sprite_attempted=false;}
@@ -1051,6 +1159,7 @@ namespace editor {
           ImGui::EndCombo();
         }
         if(billboard_controls(value)) draft.error.clear();
+        if(tint_swatch(value)) draft.error.clear();
       } else if constexpr(std::is_same_v<T,sdk::Ui3D>) {
         if(asset_combo("UI layout",context.ui_choices,value.asset,sizeof(value.asset),false)) draft.error.clear();
         if(billboard_controls(value)) draft.error.clear();
@@ -1064,26 +1173,36 @@ namespace editor {
         const auto *base=base_for(scene_,object);
         const auto *inherited=base?component(scene_,*base,component_id):nullptr;
         for(uint8_t f=0;f<type->field_count;++f) {
-          const auto &field=type->fields[f];const auto *authored=sdk::find_field(*authored_type,field.name);
+          // A component with hints shows its fields in their order, under their headings.
+          const FieldHint *hint=nullptr;
+          if constexpr(std::is_same_v<T,sdk::Ragdoll3D>) hint=&ragdoll_hints[f];
+          const auto &field=hint?*sdk::find_field(*type,hint->field):type->fields[f];
+          const auto *authored=sdk::find_field(*authored_type,field.name);
           if(!authored) continue;
+          if(hint && hint->section) ImGui::SeparatorText(hint->section);
           const auto member=uint8_t(authored-authored_type->fields);
           const auto *here=field_value(scene_,local,member);const auto *from_base=field_value(scene_,inherited,member);
           char *bytes=reinterpret_cast<char *>(&value)+field.offset;
           ImGui::PushID(field.name);
+          if constexpr(std::is_same_v<T,sdk::Light3D>) if(std::string_view(field.name)=="r" && tint_swatch(value)) draft.error.clear();
           const auto &style=ImGui::GetStyle();
           const float reset_width=ImGui::GetFrameHeight();
           const float action_width=here?reset_width+style.ItemSpacing.x:0.0f;
-          property_label(field.name,action_width);
-          ImGui::SetItemTooltip("%s · %s",field.name,sdk::field_type_name(field.type));
+          const bool mask=is_collision_mask(*authored_type,*authored);
+          if(hint && *hint->unit) property_label((std::string(field.name)+" ("+hint->unit+")").c_str(),action_width);
+          else property_label(field.name,action_width);
+          field_tooltip(*type,field);
           bool changed=false;
           char formatted[sdk::max_value_text]{};
           if(sdk::format_value(field.type,bytes,formatted,sizeof(formatted))<0) std::snprintf(formatted,sizeof(formatted),"Invalid value");
           if(authored->choice_count) {
             if(const auto choice=pick_field_choice(*authored,formatted)) {const auto text=std::to_string(*choice);changed=sdk::parse_value(field.type,text.c_str(),bytes);}
+          } else if(mask) {
+            if(const auto chosen=pick_collision_mask(collision_categories_,formatted)) {std::memcpy(bytes,&*chosen,sizeof(*chosen));changed=true;}
           } else if(field.type==sdk::FieldType::Bool) changed=ImGui::Checkbox("##value",reinterpret_cast<bool *>(bytes));
-          else if(field.type==sdk::FieldType::Float) changed=numeric_bytes<float>("##value",bytes,sdk::FieldType::Float,std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width));
-          else if(field.type==sdk::FieldType::Int32) changed=numeric_bytes<int32_t>("##value",bytes,sdk::FieldType::Int32,std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width));
-          else if(field.type==sdk::FieldType::UInt32) changed=numeric_bytes<uint32_t>("##value",bytes,sdk::FieldType::UInt32,std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width));
+          else if(field.type==sdk::FieldType::Float) changed=numeric_bytes<float>("##value",bytes,sdk::FieldType::Float,std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width),hint);
+          else if(field.type==sdk::FieldType::Int32) changed=numeric_bytes<int32_t>("##value",bytes,sdk::FieldType::Int32,std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width),hint);
+          else if(field.type==sdk::FieldType::UInt32) changed=numeric_bytes<uint32_t>("##value",bytes,sdk::FieldType::UInt32,std::max(0.0f,ImGui::GetContentRegionAvail().x-action_width),hint);
           else {
             const auto capacity=sdk::text_field_size(field.type);
             if(capacity) changed=ImGui::InputText("##value",bytes,static_cast<size_t>(capacity));
@@ -1121,10 +1240,7 @@ namespace editor {
 
   void ScenePreview::draw_three_d(const Project &project,ImGuiKey frame_key,ImGuiKey pan_key) {
     auto &context=*three_d_context_->impl_;context.use(project);context.choices();auto &view=context.scenes[this];
-    if(!view.attempted || view.revision!=revision_ || view.epoch!=three_d_epoch_ || view.generation!=context.generation) {
-      view.attempted=true;view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;
-      context.prepare(view,scene_,registry_);
-    }
+    refresh_three_d();
     // The game-frame guide and screen UI show the size the viewport renders at.
     const auto size=context.active_size();
     view.game_width=size.width;view.game_height=size.height;
@@ -1158,12 +1274,12 @@ namespace editor {
       ImGui::Checkbox("Game frame guide (view only)",&view.game_frame);
       ImGui::Checkbox("Screen UI",&view.show_screen_ui);
       ImGui::Checkbox("Rooms and doors (view only)",&view.show_zones);
-      ImGui::SetItemTooltip("Wireframe Zone3D rooms and Portal3D openings, coloured by what this view's camera submits.");
+      item_tooltip("Wireframe Zone3D rooms and Portal3D openings, coloured by what this view's camera submits.");
       ImGui::TextUnformatted("Grid metres");ImGui::SameLine();
       float grid_metres=view.grid.spacing;
       if(numeric_edit<float>("##Grid metres",sdk::FieldType::Float,view.grid.spacing,grid_metres,ImGui::GetFontSize()*7,.1f,.01f,1000.0)) view.grid.spacing=grid_metres;
       if(compact_button("Reload 3D assets")) three_d_context_->invalidate();
-      ImGui::SetItemTooltip("Refresh assets. Inspector drafts are preserved; saved scene values are not changed.");
+      item_tooltip("Refresh assets. Inspector drafts are preserved; saved scene values are not changed.");
       ImGui::EndPopup();
     }
     ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize()*28,ImGui::GetFontSize()*27),ImGuiCond_Appearing);
@@ -1189,18 +1305,22 @@ namespace editor {
       }
       ImGui::BeginDisabled(view.selected_ui.empty());if(ImGui::Button("Add world UI at view target")) place_three_d(project,view.selected_ui,5);
       if(ImGui::Button("Add screen UI")) place_three_d(project,view.selected_ui,6);ImGui::EndDisabled();
-      ImGui::SetItemTooltip("Full-screen menu over the game: visible, modal and dimming the world. Uncheck visible to open it from code or MENU.");
+      item_tooltip("Full-screen menu over the game: visible, modal and dimming the world. Uncheck visible to open it from code or MENU.");
       if(ImGui::Button("Add camera from view (make active)")) place_three_d(project,{},1);
-      ImGui::SetItemTooltip("Creates a saved camera and deactivates the previous editable active camera. One Undo step.");
+      item_tooltip("Creates a saved camera and deactivates the previous editable active camera. One Undo step.");
       if(ImGui::Button("Add directional light from view")) place_three_d(project,{},2);
       if(ImGui::Button("Add point light at view target")) place_three_d(project,{},3);
       if(ImGui::Button("Add room (Zone3D) at view target")) place_three_d(project,{},7);
-      ImGui::SetItemTooltip("An axis-aligned room box. Its contents are submitted only when this view's camera can "
+      item_tooltip("An axis-aligned room box. Its contents are submitted only when this view's camera can "
                             "reach it, so switch on Rooms and doors to see what that hides.");
       if(ImGui::Button("Add door (Portal3D) at view target")) place_three_d(project,{},8);
-      ImGui::SetItemTooltip("An opening between two Zone3D entities; name them in the inspector. Until you do, the "
+      item_tooltip("An opening between two Zone3D entities; name them in the inspector. Until you do, the "
                             "door connects nothing and the pass treats the level as open ground.");
       ImGui::EndDisabled();
+      ImGui::BeginDisabled(dirty(false));
+      if(ImGui::Button("Bake light...")) {bake_requested_=true;ImGui::CloseCurrentPopup();}
+      ImGui::EndDisabled();
+      item_tooltip("%s",dirty(false)?"Save the scene first: baking reads the saved file.":"Paint the light on still meshes into their textures, in a copy of this scene.");
       if(ImGui::BeginCombo("Entity",selected_<scene_.objects().size()?scene_.objects()[selected_].key:"Select entity")) {
         for(uint32_t i=0;i<scene_.objects().size();++i) if(!scene_.objects()[i].prefab && ImGui::Selectable(scene_.objects()[i].key,selected_==i)) selected_=i;
         ImGui::EndCombo();
