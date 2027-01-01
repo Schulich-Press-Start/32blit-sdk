@@ -81,6 +81,39 @@ void bands_agree_and_stay_inside() {
       }
 }
 
+// A guard band draws a larger picture of the same view. Its middle must have every drop the small one has,
+// also streaks that reach in from outside.
+void a_wider_view_shows_the_same_drops() {
+  PreparedWeather prepared;
+  constexpr int border = 16;
+  for(const WeatherKind3D kind : {WeatherKind3D::Rain, WeatherKind3D::Snow})
+    for(const float pitch : {0.0f, -70.0f, 50.0f})
+      for(const float wind : {0.0f, 8.0f}) {
+        int wrong = 0;
+        for(int step = 0; step < 50; ++step) {
+          Weather3DValue value = weather(kind, step * 0.37);
+          value.wind_x = wind;
+          const View view = effects_test::view(effects_test::camera({2, 1, 2}, 30, pitch), width, height);
+          View wider = view;
+          wider.width += 2 * border;
+          wider.height += 2 * border;
+          wider.center_x += border;
+          wider.center_y += border;
+          Frame small(width, height), large(wider.width, wider.height);
+          for(Frame *frame : {&small, &large}) frame->fill([](int, int) { return 0; }, [](int, int) { return 0; });
+          prepare_weather(value, view, RedBits::High, prepared);
+          small.draw(1, [&](const Band &band) { draw_weather(band, prepared); });
+          prepare_weather(value, wider, RedBits::High, prepared);
+          large.draw(1, [&](const Band &band) { draw_weather(band, prepared); });
+          for(int y = 0; y < height; ++y)
+            for(int x = 0; x < width; ++x) wrong += small.pixel(x, y) != large.pixel(x + border, y + border);
+        }
+        // The larger numbers can round a drop on the edge between two pixels to the other one. That is one
+        // streak in many pictures; a streak missing at a side of the view is hundreds of pixels.
+        CHECK(wrong <= 16);
+      }
+}
+
 void walls_hide_drops() {
   PreparedWeather prepared;
   const View view = effects_test::view(effects_test::camera({}, 0, 0), width, height);
@@ -115,6 +148,7 @@ int main() {
   drops_stay_in_the_world();
   drops_fall_with_the_clock();
   bands_agree_and_stay_inside();
+  a_wider_view_shows_the_same_drops();
   walls_hide_drops();
   nothing_without_weather();
   std::puts("weather effect tests passed");

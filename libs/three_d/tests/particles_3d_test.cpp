@@ -468,7 +468,8 @@ void particles_and_alpha_billboards_are_sorted_together() {
   CHECK(view.picture() == glass);
   particle.position.z = .5f;
   CHECK(view.renderer->set_particles(&particle, 1, view.error));
-  CHECK(differing(view.picture(), glass) > 50);
+  // Its disc is about 1/400 of the picture, at any render size.
+  CHECK(differing(view.picture(), glass) > size_t(view.width) * size_t(view.height) / 1000);
 }
 
 void a_close_effect_keeps_within_its_pixels() {
