@@ -1400,6 +1400,69 @@ void directional_shadows_clip_bands_and_respect_foreground_and_billboard_depth()
     shadowed=scene.capture(true);OK(renderer.destroy(billboard,error));CHECK(scene.capture(true)==shadowed);
     scene.frame.check_guards();
 }
+void directional_shadows_darken_ground_once_and_leave_depth_alone() {
+    GroundShadowScene scene;auto &renderer=*scene.renderer;auto &error=scene.error;
+    OK(renderer.set_depth_capture(true,error));
+    OK(renderer.set_cast_shadows(scene.caster,true,error));
+    const auto depth_of=[&] { return std::vector<uint16_t>(renderer.depth_capture(),renderer.depth_capture()+scene.frame.width*scene.frame.height); };
+    const auto single=scene.capture(true);
+    // The same shadow from three more casters, and a partly overlapping one.
+    for(int i=0;i<3;++i) {
+        const auto copy=renderer.create_instance(scene.mesh,{},error);CHECK(copy);
+        OK(renderer.set_material(copy,{}, {255,0,0},error));OK(renderer.set_cast_shadows(copy,true,error));
+    }
+    CHECK(scene.capture(true)==single);
+    const auto shifted=renderer.create_instance(scene.mesh,{},error);CHECK(shifted);
+    sdk::Transform3DValue pose;pose.position={.5f,0,.5f};
+    OK(renderer.set_transform(shifted,pose,error));OK(renderer.set_cast_shadows(shifted,true,error));
+    const auto both=scene.capture(true);
+    const auto dark=both[scene.pixel({2,0,0})];
+    CHECK(dark==single[scene.pixel({2,0,0})]);
+    for(const sdk::Vec3D overlap:{sdk::Vec3D{2.25f,0,.25f},{2.4f,0,.4f},{2.75f,0,.75f}}) CHECK(both[scene.pixel(overlap)]==dark);
+
+    const auto shadowed_depth=depth_of(),shadowed=scene.capture(true);
+    const auto plain=scene.capture(false),plain_again=scene.capture(false);
+    CHECK(plain!=shadowed);CHECK(plain==plain_again);
+    CHECK(depth_of()==shadowed_depth);
+    scene.frame.check_guards();
+}
+void directional_shadows_stay_off_props_walls_and_cutouts() {
+    GroundShadowScene scene;auto &renderer=*scene.renderer;auto &error=scene.error;
+    OK(renderer.set_cast_shadows(scene.caster,true,error));
+    scene.shadow_at({2,0,0});
+    // A low slab inside the shadow: its top is a quarter unit above the ground.
+    const auto prop=renderer.create_instance(scene.mesh,{},error);CHECK(prop);
+    sdk::Transform3DValue pose;pose.position={2,-.75f,0};pose.scale={.4f,1,.4f};
+    OK(renderer.set_transform(prop,pose,error));OK(renderer.set_material(prop,{}, {0,255,0},error));
+    auto plain=scene.capture(false),shadowed=scene.capture(true);
+    CHECK(shadowed[scene.pixel({2,.25f,0})]==plain[scene.pixel({2,.25f,0})]);
+    CHECK(shadowed[scene.pixel({2.35f,0,.35f})]!=plain[scene.pixel({2.35f,0,.35f})]);
+    // A wall that stands in the shadow.
+    pose={};pose.position={1,.3f,0};pose.scale={.8f,1,.5f};pose.rotation_z=std::sqrt(.5f);pose.rotation_w=std::sqrt(.5f);
+    OK(renderer.set_transform(prop,pose,error));
+    sdk::Camera3DValue side=scene.camera;side.position={6,4,0};side.target={1,0,0};side.up={0,1,0};
+    OK(renderer.set_camera(side,error));
+    plain=scene.capture(false);shadowed=scene.capture(true);
+    unsigned walls=0,grounds=0;
+    for(size_t i=0;i<plain.size();++i) {
+        // Only the wall is green alone; the floor is white.
+        const bool wall=((plain[i]>>5)&63u)>8&&!(plain[i]&31u)&&!(plain[i]>>11);
+        if(wall) {++walls;CHECK(shadowed[i]==plain[i]);}
+        else if(shadowed[i]!=plain[i]) ++grounds;
+    }
+    CHECK(walls>20);CHECK(grounds>20);
+    OK(renderer.set_camera(scene.camera,error));
+
+    // A cutout prop: ground seen through the holes is shaded, its opaque half is not.
+    const std::array<uint16_t,2> pixels{0xffff,0xffff};const std::array<uint8_t,2> alpha{255,0};
+    const auto texture=renderer.create_texture({pixels.data(),2,1,alpha.data()},error);CHECK(texture);
+    pose={};pose.position={2,-.5f,0};pose.scale={.6f,1,.6f};OK(renderer.set_transform(prop,pose,error));
+    OK(renderer.set_material(prop,texture,{0,255,0},error));
+    plain=scene.capture(false);shadowed=scene.capture(true);
+    const auto opaque=scene.pixel({1.85f,.5f,0}),hole=scene.pixel({2.15f,.5f,0});
+    CHECK(plain[opaque]!=plain[hole]);
+    CHECK(shadowed[opaque]==plain[opaque]);CHECK(shadowed[hole]!=plain[hole]);
+}
 void directional_shadows_keep_chunked_source_and_shadow_caches_independent() {
     auto configuration=small_config();configuration.resource_budget_bytes=128*1024;
     GroundShadowScene scene(configuration);auto &renderer=*scene.renderer;auto &error=scene.error;
@@ -1604,6 +1667,8 @@ int main() {
     directional_ground_shadows_are_opt_in_and_transactional();
     directional_shadows_preserve_shared_instance_and_affine_state();
     directional_shadows_clip_bands_and_respect_foreground_and_billboard_depth();
+    directional_shadows_darken_ground_once_and_leave_depth_alone();
+    directional_shadows_stay_off_props_walls_and_cutouts();
     directional_shadows_keep_chunked_source_and_shadow_caches_independent();
     input_copy_and_reference_lifetimes();
     actual_texture_light_transform_and_camera_pixels();

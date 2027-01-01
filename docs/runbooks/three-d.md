@@ -59,7 +59,7 @@ Use this before touching `libs/three_d/`, `libs/game_scene/scene_3d*`, `tools/th
 - **Perspective UV (`TexturePerspective498ceee4.cmake`):** Perspective nearest mesh sampling reconstructs UVs at each pixel center (including near-clipped triangles and lightmaps). Constant-depth rows keep linear fixed-point stepping; affine stays screen-linear; PixelArt clamps footprints to 1 texel/axis.
 - **Smooth/Phong fixed-point safety (`RasterSafety498ceee4.cmake`):** Floating edge accumulation + wide plane prep + conservative 4-corner range proof (covering one-past advances, unrolled gradient multiples, and 960 units of Bayer headroom) before entering the 32-bit kernel. Unproven halves take the wide fallback—never add saturation, modulo assumptions, or epsilon hacks.
 - **RGB565 red-low:** SDK RGB565 puts red in the low 5 bits. Verify actual channel output on any pixel/span change.
-- **Preparation & ownership:** Meshes, textures, per-instance caches, and planar shadow footprints prepare outside `render()`. Shared geometry must keep per-instance mutable scratch isolated per lane.
+- **Preparation & ownership:** Meshes, textures, per-instance caches, and the welded shadow geometry prepare outside `render()`. Shared geometry must keep per-instance mutable scratch isolated per lane.
 - **Scene update & hierarchy:** Keep the first per-step component poll/validation/sync; skip only redundant post-motion sync when `Motion3D` changes nothing. Sampled ancestor poses must still propagate to descendants.
 - **STM32 `-Wdouble-promotion`:** Widen `float` explicitly and keep double constants in named `constexpr double` values.
 
@@ -92,7 +92,7 @@ BLIT3D_CPU_PROFILE=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 ```
 
 Useful CTest filters (`-R`):
-- Renderer/raster: `Blit3D\.(PublicAPI|RenderModes|SmoothRaster|TextureMapping|RasterEdges|shadowSpan|texturedSpan|MappedSpan|PixelArtSampling|RenderWorker|RasterProfile|RenderProfile)`
+- Renderer/raster: `Blit3D\.(PublicAPI|RenderModes|SmoothRaster|TextureMapping|RasterEdges|GroundShadow|shadowSpan|texturedSpan|MappedSpan|PixelArtSampling|RenderWorker|RasterProfile|RenderProfile)`
 - Physics: `Blit3D\.Physics`
 - Scene3D & motion: `Scene3D\.(Assets|Runtime)|GameScene\.(MotionPoses|MotionRuntime)`
 
