@@ -129,6 +129,17 @@ public:
     }
   }
 
+  // Calls visit(stored depth, whether shade() would darken it) for every covered pixel. For work counters.
+  template<class Visit>
+  void observe(const uint16_t *depth, int top, const GroundDepth &plane, Visit &&visit) const {
+    for(int y = 0; y < Rows; ++y)
+      for(int x = 0; x < Width; ++x)
+        if(covers(x, y)) {
+          const uint16_t stored = depth[y * Width + x];
+          visit(stored, on_ground(stored, plane.origin + uint32_t(top + y) * plane.dy + uint32_t(x) * plane.dx));
+        }
+  }
+
   bool covers(int x, int row) const noexcept { return bits_[row * words + x / 32] >> (x % 32) & 1u; }
 
 private:
