@@ -20,6 +20,10 @@ int32_t floor_fixed(int32_t value, int32_t scale) {
     const int32_t quotient = value / scale;
     return quotient - (value % scale < 0 ? 1 : 0);
 }
+// Depth has 15 bits; rounding past either end stays at that end.
+uint16_t expected_depth_value(int32_t z) {
+    return static_cast<uint16_t>(std::clamp(floor_fixed(z, 16384), 0, 32767));
+}
 uint32_t wrap(int32_t value, uint32_t size) {
     const int64_t remainder = static_cast<int64_t>(value) % size;
     return static_cast<uint32_t>(remainder < 0 ? remainder + size : remainder);
@@ -43,7 +47,7 @@ template<bool Flat>
 void oracle(uint16_t* depth, uint16_t* frame, int count, span::State& s,
             const span::Steps& step, const span::Texture& tex, const span::Weights& flat) {
     for (int i = 0; i < count; ++i) {
-        const uint16_t d = static_cast<uint16_t>(floor_fixed(s.z, 16384));
+        const uint16_t d = expected_depth_value(s.z);
         if (d > depth[i] % 32768) {
             depth[i] = d;
             const uint32_t u = wrap(floor_fixed(s.u, 65536), tex.mask_u + 1);
@@ -85,7 +89,9 @@ void independent_uv_and_depth_results() {
     CHECK(span::texture_address(64 * 65536, 64 * 65536, tex) == 0);
     CHECK(span::texture_address(-64 * 65536, -65 * 65536, tex) == 4032);
     CHECK(span::texture_address(63 * 65536 + 65535, 65536 - 1, tex) == 63);
-    CHECK(span::depth_value(-1) == 65535);
+    // Rounding past the far plane must not wrap round to the nearest depth.
+    CHECK(span::depth_value(-1) == 0);
+    CHECK(span::depth_value(0x7fffffff) == 0x7fff);
     CHECK(span::depth_value(16 * 16384 + 16383) == 16);
     CHECK(!span::depth_pass(16, 0x8010));
     CHECK(span::depth_pass(17, 0x8010));
@@ -100,10 +106,10 @@ void compare_chunk(int count, int offset, const span::State& start,
     initial_depth.fill(guard);
     initial_frame.fill(guard);
     for (int i = 0; i < count; ++i) {
-        const uint16_t d = static_cast<uint16_t>(floor_fixed(start.z + steps.z * i, 16384));
+        const uint16_t d = expected_depth_value(start.z + steps.z * i);
         // Exercise all-pass, all-fail, equal-depth, and interleaved flags.
         const unsigned pattern = (seed / 3 == 0 ? seed : (seed + static_cast<unsigned>(i)) % 3);
-        uint16_t stored = pattern == 0 ? 0 : pattern == 1 ? 0x7fff : static_cast<uint16_t>(d & 0x7fff);
+        uint16_t stored = pattern == 0 ? 0 : pattern == 1 ? 0x7fff : d;
         if ((i + seed) & 1) stored |= 0x8000;
         initial_depth[offset + i] = stored;
         initial_frame[offset + i] = static_cast<uint16_t>(0x1234 + i);

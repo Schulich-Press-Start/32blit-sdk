@@ -17,7 +17,7 @@
 
 // Count ordinary STL/object allocations without vendor headers or HAL linkage.
 // Native caches use the SDK platform allocator and are prepared at creation.
-static size_t &heap_allocations = test_support::allocations;
+static volatile size_t &heap_allocations = test_support::allocations;
 namespace {
 #define OK(expression) do { CHECK(expression); CHECK(error == sdk::Error3D::None); } while(false)
 

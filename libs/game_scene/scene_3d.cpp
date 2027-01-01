@@ -800,6 +800,12 @@ BLIT3D_VARIANT_BEGIN
       return !std::strncmp(a.skeleton,b.skeleton,path_field_size) && !std::strncmp(a.animations,b.animations,path_field_size) &&
         !std::strncmp(a.clip,b.clip,string_field_size) && a.speed==b.speed && a.loop==b.loop && a.enabled==b.enabled;
     }
+    // A change drops the overlaps the volume has recorded, so padding must never look like one: that
+    // would report everything inside it as entering again.
+    bool same_trigger(const TriggerVolume3D &a, const TriggerVolume3D &b) noexcept {
+      return a.half_x==b.half_x && a.half_y==b.half_y && a.half_z==b.half_z &&
+        a.collision_mask==b.collision_mask && a.enabled==b.enabled;
+    }
     bool same_body(const RigidBody3D &a, const RigidBody3D &b) noexcept {
       return a.mode==b.mode && a.mass==b.mass && a.friction==b.friction && a.restitution==b.restitution &&
         a.linear_damping==b.linear_damping && a.angular_damping==b.angular_damping && a.gravity_scale==b.gravity_scale &&
@@ -2185,7 +2191,7 @@ BLIT3D_VARIANT_BEGIN
         if(trigger) {
           if(const char *reason=validate_trigger_volume3d(*trigger))
             return invalid(reason,Error3D::InvalidTransform);
-          if(changed(*trigger,object.trigger) && object.trigger_slot!=no_trigger) {
+          if(!same_trigger(*trigger,object.trigger) && object.trigger_slot!=no_trigger) {
             // Resizing, moving, re-masking or disabling a volume can change what it overlaps, so that
             // volume's own baseline is dropped and the next pass reads it again: an entity that was
             // inside a volume which has since moved away gets its Exit instead of staying stuck in the

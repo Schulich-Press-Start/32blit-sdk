@@ -15,7 +15,8 @@
 namespace test_support {
   /// @brief Allocations made through operator new while `counting_allocations` is true.
   /// Tests compare it before and after the calls under test; the absolute value is meaningless.
-  inline size_t allocations = 0;
+  // Volatile because compilers may assume operator new changes no global, and then read this too early.
+  inline volatile size_t allocations = 0;
   /// @brief Lets a test exclude its harness (for example GoogleTest) from the count.
   inline bool counting_allocations = true;
 
@@ -23,7 +24,7 @@ namespace test_support {
   /// @param size Bytes requested.
   /// @return The block, or null when the system is out of memory.
   inline void *counted_malloc(size_t size) noexcept {
-    if(counting_allocations) ++allocations;
+    if(counting_allocations) allocations = allocations + 1;
     return std::malloc(size ? size : 1);
   }
 
