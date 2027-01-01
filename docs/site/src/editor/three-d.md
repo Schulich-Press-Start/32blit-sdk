@@ -108,9 +108,9 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Light3D` | `kind` (**Directional** or **Point**), colour `r`, `g`, `b`, `intensity`, `range` (point lights), `enabled`, ground shadows (`cast_shadows`, `shadow_plane_y`, `shadow_opacity`) and `ambient`, the scene's ambient fill level, read from the directional light. A directional light shines along the entity's -Z axis. |
 | `Motion3D` | Constant velocity (metres per second) and spin (degrees per second), applied while the game runs. |
 | `Ragdoll3D` | **Drop** and **Stand up** buttons, and how the character falls. Needs an `Animator3D` on the same entity. See [Try a ragdoll](#try-a-ragdoll). |
+| `ParticleEmitter3D` | Fire, smoke, sparks, steam or an explosion: `preset`, `loop`, `amount`, `size`, `speed`, `life` and colours. It plays in the view. See [3D particles](../start/3d-particles.md). |
 | `UvScroll3D` | `scroll_u` and `scroll_v` set the [texture scroll speeds](../start/3d-materials.md#scrolling-a-mesh-texture) of a `MeshRenderer3D` while the game runs. |
 | `PostFx3D` | Exposure, tint, vignette and bloom for the [final 3D image](../start/3d-scenes.md#post-processing-the-3d-image). Attach to a camera or a scene root. |
-| `ParticleEmitter3D` | Fire, smoke, sparks, steam or an explosion: `preset`, `loop`, `amount`, `size`, `speed`, `life` and colours. It plays in the view. See [3D particles](../start/3d-particles.md). |
 | `AudioEmitter3D` | A project WAV, placed by `Transform3D`, with distance range, volume, loop, start and spatial options. See [Spatial sound](../start/3d-scenes.md#spatial-sound). |
 | `AudioZone3D` | `occlusion_damp` for voices in a hidden room. Attach to the same entity as `Zone3D`. |
 | `Sprite3D` | See [Billboards](#billboards-sprite3d-and-ui3d). |

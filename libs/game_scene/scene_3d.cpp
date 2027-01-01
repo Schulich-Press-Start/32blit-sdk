@@ -5,10 +5,10 @@
 #include "camera_rig_3d.hpp"
 #include "capsule_move_3d.hpp"
 #include "collider_query_3d.hpp"
+#include "scene_particles_3d.hpp"
 #include "scene_text.hpp"
 #include "scene_billboards.hpp"
 #include "post_fx_3d.hpp"
-#include "scene_particles_3d.hpp"
 #include "spatial_audio_3d.hpp"
 #include "../three_d/billboard_math.hpp"
 #include "../three_d/detail/cpu_profile.hpp"
@@ -549,11 +549,11 @@ BLIT3D_VARIANT_BEGIN
       // destruction releases the rig's dynamic meshes only once ~Prepared3D's body has destroyed
       // every instance of them, which is the order the renderer's handle table needs.
       std::vector<std::shared_ptr<SkinnedRig3D>> rigs;
+      detail::SceneParticles3D particles;
       // Storage for characters that go limp, sized at prepare so rigs can point into it.
       std::vector<RagdollSlot3D> ragdolls;
       // The scene's Ragdoll3D components, in object order.
       std::vector<LimpControl3D> limp_controls;
-      detail::SceneParticles3D particles;
       // Vertices rewritten by the last update(); the sum over every rig that was enabled.
       uint32_t skinned_vertices = 0;
       ~Prepared3D() {
@@ -2384,6 +2384,19 @@ BLIT3D_VARIANT_BEGIN
         if(motion && motion->enabled && collider && (!body || body->mode!=PhysicsMode3D::Kinematic))
           return invalid("Motion3D collider motion requires a kinematic RigidBody3D",Error3D::InvalidTransform);
       }
+      // ParticleEmitter3D is polled from its own short list, so objects without one cost nothing here.
+      if(!state.particles.empty()) {
+        const auto *effects=world.component_pool<ParticleEmitter3D>();
+        for(auto &emitter:state.particles.emitters) {
+          const auto &object=state.objects[emitter.object];
+          if(!object.alive) continue;
+          const auto *live=effects?effects->get(object.entity):nullptr;
+          if(!live) return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
+          if(!changed(*live,emitter.value)) continue;
+          if(const char *reason=validate_particle_emitter3d(*live)) return invalid(reason,Error3D::InvalidTransform);
+          changed_emitters=true;
+        }
+      }
       // Ragdoll3D is polled from its own short list, so objects without one cost nothing here.
       if(!state.limp_controls.empty()) {
         const auto *ragdolls=world.component_pool<Ragdoll3D>();
@@ -2395,19 +2408,6 @@ BLIT3D_VARIANT_BEGIN
           if(!changed(*live,control.value)) continue;
           if(const char *reason=validate_ragdoll3d(*live)) return invalid(reason,Error3D::InvalidTransform);
           control.value=*live;control.failed=false;
-        }
-      }
-      // ParticleEmitter3D has its own short list too.
-      if(!state.particles.empty()) {
-        const auto *effects=world.component_pool<ParticleEmitter3D>();
-        for(auto &emitter:state.particles.emitters) {
-          const auto &object=state.objects[emitter.object];
-          if(!object.alive) continue;
-          const auto *live=effects?effects->get(object.entity):nullptr;
-          if(!live) return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
-          if(!changed(*live,emitter.value)) continue;
-          if(const char *reason=validate_particle_emitter3d(*live)) return invalid(reason,Error3D::InvalidTransform);
-          changed_emitters=true;
         }
       }
       if(!same_structure) {

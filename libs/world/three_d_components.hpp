@@ -605,6 +605,14 @@ namespace sdk {
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.
   const char *validate_lod3d(const Lod3D &value) noexcept;
+  /// @brief Check a ParticleEmitter3D for values that cannot be played.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_particle_emitter3d(const ParticleEmitter3D &value) noexcept;
+  /// @brief The effect settings (particle_settings_3d.hpp) of a valid ParticleEmitter3D.
+  /// @param value The component.
+  /// @return The settings.
+  ParticleSettings3D to_particle_settings3d(const ParticleEmitter3D &value) noexcept;
   /// @brief Check a Decal3D for values the renderer cannot draw.
   /// The size and coverage rules are the billboard rules every other quad surface uses.
   /// @param value The component.
@@ -618,14 +626,6 @@ namespace sdk {
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.
   const char *validate_post_fx3d(const PostFx3D &value) noexcept;
-  /// @brief Check a ParticleEmitter3D for values that cannot be played.
-  /// @param value The component.
-  /// @return nullptr when valid, else a static message naming the problem.
-  const char *validate_particle_emitter3d(const ParticleEmitter3D &value) noexcept;
-  /// @brief The effect settings (particle_settings_3d.hpp) of a valid ParticleEmitter3D.
-  /// @param value The component.
-  /// @return The settings.
-  ParticleSettings3D to_particle_settings3d(const ParticleEmitter3D &value) noexcept;
   /// @brief Validate an emitter's project path, range and gain.
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.

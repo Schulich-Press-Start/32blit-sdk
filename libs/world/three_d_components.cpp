@@ -36,11 +36,11 @@ namespace sdk {
   SDK_COMPONENT(Portal3D, zone_a, zone_b, width, height, open);
   SDK_COMPONENT(ZoneMember3D, zone);
   SDK_COMPONENT(Lod3D, dist_1, dist_2, mesh_1, mesh_2);
+  SDK_COMPONENT(ParticleEmitter3D, enabled, preset, loop, amount, size, speed, life, opacity, own_colors, r, g, b, end_r, end_g, end_b, seed);
   SDK_COMPONENT(Decal3D, texture, width, height, pivot_x, pivot_y, visible, lit, r, g, b, opacity,
                 alpha_cutoff, blend, filter, depth_bias);
   SDK_COMPONENT(UvScroll3D, scroll_u, scroll_v);
   SDK_COMPONENT(PostFx3D, enabled, bloom_enabled, bloom_threshold, bloom_intensity, exposure, vignette, tint_r, tint_g, tint_b);
-  SDK_COMPONENT(ParticleEmitter3D, enabled, preset, loop, amount, size, speed, life, opacity, own_colors, r, g, b, end_r, end_g, end_b, seed);
   SDK_COMPONENT(AudioEmitter3D, clip, min_distance, max_distance, volume, loop, play_on_start, spatial);
   SDK_COMPONENT(AudioZone3D, occlusion_damp);
   SDK_COMPONENT(Animator3D, skeleton, animations, clip, speed, loop, enabled);

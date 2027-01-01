@@ -62,10 +62,10 @@ namespace sdk {
     ComponentPool<Parent3D> parents_;
     ComponentPool<Sprite3D> sprites_;
     ComponentPool<Ui3D> ui_panels_;
+    ComponentPool<ParticleEmitter3D> particle_emitters_;
     ComponentPool<Decal3D> decals_;
     ComponentPool<UvScroll3D> uv_scrolls_;
     ComponentPool<PostFx3D> post_effects_;
-    ComponentPool<ParticleEmitter3D> particle_emitters_;
     ComponentPool<AudioEmitter3D> audio_emitters_;
     ComponentPool<AudioZone3D> audio_zones_;
     ComponentPool<Zone3D> zones_;

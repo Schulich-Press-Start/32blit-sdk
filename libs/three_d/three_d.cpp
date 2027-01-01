@@ -17,8 +17,8 @@
 #include "Math/Quant.hpp"
 #include <Platform.hpp>
 #include "detail/ground_shadow.hpp"
-#include "detail/particle_draw.hpp"
 #include "BlitTextureLevels.hpp"
+#include "detail/particle_draw.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -454,12 +454,6 @@ struct Renderer3D::Impl {
  std::unique_ptr<PreparedBillboard[]> prepared_billboards;
  std::unique_ptr<PreparedBillboard*[]> alpha_order;
  std::unique_ptr<pip3D::BandCullItem[]> bands;
- // Visible instances nearest first, shared by both lanes; `item` indexes their band arrays.
- struct DrawOrder { float near_z;uint16_t item; };
- std::unique_ptr<DrawOrder[]> draw_order;
- // Owners of the instances in `bands`, by the same index.
- std::unique_ptr<InstanceResource*[]> visible;
- std::unique_ptr<uint16_t[]> depth_capture;
  // Null until prepare_particles().
  struct Particles {
   particle_detail::Painter painter;
@@ -468,6 +462,12 @@ struct Renderer3D::Impl {
   uint32_t pixel_limit=0;
  };
  std::unique_ptr<Particles> particles;
+ // Visible instances nearest first, shared by both lanes; `item` indexes their band arrays.
+ struct DrawOrder { float near_z;uint16_t item; };
+ std::unique_ptr<DrawOrder[]> draw_order;
+ // Owners of the instances in `bands`, by the same index.
+ std::unique_ptr<InstanceResource*[]> visible;
+ std::unique_ptr<uint16_t[]> depth_capture;
  // Every change that can alter a pixel takes the next number, so a number names one resource in one
  // state: a slot reused by another resource, or a value changed and restored, never looks unchanged.
  uint64_t last_revision=0;
@@ -1290,40 +1290,6 @@ bool Renderer3D::set_ambient(float level,Error3D& error) {
  impl_->for_each_renderer([&](pip3D::Renderer& target) { target.setAmbientScale(level); });
  impl_->ambient=level;impl_->view_revision=impl_->next_revision();return true;
 }
-bool Renderer3D::prepare_particles(const ParticleLimits3D& limits,Error3D& error) {
- error=Error3D::None;
- if(limits.particles>particle_detail::most_particles) return fail(error,Error3D::InvalidConfig);
- if(!impl_->particles) {
-  impl_->particles.reset(new(std::nothrow) Impl::Particles);
-  if(!impl_->particles) return fail(error,Error3D::OutOfMemory);
- }
- auto& particles=*impl_->particles;
- if(!particles.values||limits.particles>particles.painter.capacity()) {
-  std::unique_ptr<Particle3DValue[]> values(new(std::nothrow) Particle3DValue[std::max<size_t>(limits.particles,1)]);
-  if(!values||!particles.painter.reserve(limits.particles)) return fail(error,Error3D::OutOfMemory);
-  std::copy_n(particles.values.get(),particles.count,values.get());
-  particles.values=std::move(values);
- }
- particles.pixel_limit=limits.pixels;
- return true;
-}
-bool Renderer3D::set_particles(const Particle3DValue* values,size_t count,Error3D& error) {
- error=Error3D::None;
- if(!count) {
-  if(impl_->particles) impl_->particles->count=0;
-  return true;
- }
- if(!values) return fail(error,Error3D::InvalidHandle);
- if(!impl_->particles||count>impl_->particles->painter.capacity()) return fail(error,Error3D::CapacityExceeded);
- for(size_t i=0;i<count;++i) {
-  const auto& value=values[i];
-  if(!bounded(value.position)||!vec3d_finite(value.streak)||!(value.radius>=0&&value.radius<=1000000)||value.shape>ParticleShape3D::Spark)
-   return fail(error,Error3D::InvalidTransform);
- }
- std::copy_n(values,count,impl_->particles->values.get());
- impl_->particles->count=count;
- return true;
-}
 bool Renderer3D::destroy(Instance3D h,Error3D& error) {
  error=Error3D::None;if(!impl_->valid(h.value,impl_->instances.get(),impl_->config.max_instances)) return fail(error,Error3D::InvalidHandle);
  auto& s=impl_->instances[h.value.slot];--impl_->meshes[s.object->mesh.value.slot].references;
@@ -1503,6 +1469,40 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
  if(profile.active) ++profile.frames;
 #endif
+ return true;
+}
+bool Renderer3D::prepare_particles(const ParticleLimits3D& limits,Error3D& error) {
+ error=Error3D::None;
+ if(limits.particles>particle_detail::most_particles) return fail(error,Error3D::InvalidConfig);
+ if(!impl_->particles) {
+  impl_->particles.reset(new(std::nothrow) Impl::Particles);
+  if(!impl_->particles) return fail(error,Error3D::OutOfMemory);
+ }
+ auto& particles=*impl_->particles;
+ if(!particles.values||limits.particles>particles.painter.capacity()) {
+  std::unique_ptr<Particle3DValue[]> values(new(std::nothrow) Particle3DValue[std::max<size_t>(limits.particles,1)]);
+  if(!values||!particles.painter.reserve(limits.particles)) return fail(error,Error3D::OutOfMemory);
+  std::copy_n(particles.values.get(),particles.count,values.get());
+  particles.values=std::move(values);
+ }
+ particles.pixel_limit=limits.pixels;
+ return true;
+}
+bool Renderer3D::set_particles(const Particle3DValue* values,size_t count,Error3D& error) {
+ error=Error3D::None;
+ if(!count) {
+  if(impl_->particles) impl_->particles->count=0;
+  return true;
+ }
+ if(!values) return fail(error,Error3D::InvalidHandle);
+ if(!impl_->particles||count>impl_->particles->painter.capacity()) return fail(error,Error3D::CapacityExceeded);
+ for(size_t i=0;i<count;++i) {
+  const auto& value=values[i];
+  if(!bounded(value.position)||!vec3d_finite(value.streak)||!(value.radius>=0&&value.radius<=1000000)||value.shape>ParticleShape3D::Spark)
+   return fail(error,Error3D::InvalidTransform);
+ }
+ std::copy_n(values,count,impl_->particles->values.get());
+ impl_->particles->count=count;
  return true;
 }
 bool Renderer3D::set_depth_capture(bool enabled,Error3D& error) {

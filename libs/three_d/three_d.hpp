@@ -485,22 +485,6 @@ public:
   /// @param error InvalidLight for a value outside 0 to 2 or not finite.
   /// @return false on failure.
   bool set_ambient(float level, Error3D& error);
-  /// @brief Reserve what drawing particles needs: about 13 KB plus 130 bytes for each particle. Call it
-  /// while loading. Another call can raise the number of particles and replaces the pixel limit.
-  /// @param limits How many particles and pixels one frame may have.
-  /// @param error InvalidConfig for more than 4096 particles, OutOfMemory when it cannot be allocated.
-  /// @return false on failure.
-  bool prepare_particles(const ParticleLimits3D& limits, Error3D& error);
-  /// @brief Choose the particles of the next frames; they are copied and nothing is allocated. Every
-  /// render draws them until the next call. They are hidden by meshes and cutout billboards, sorted
-  /// together with alpha billboards by distance, fade where they meet a surface, and neither cast
-  /// shadows nor receive light.
-  /// @param particles The particles in any order; null with a count of 0.
-  /// @param count How many.
-  /// @param error CapacityExceeded for more than prepare_particles() reserved, InvalidTransform for a
-  /// value that is not finite or a negative radius.
-  /// @return false on failure, leaving the particles unchanged.
-  bool set_particles(const Particle3DValue* particles, size_t count, Error3D& error);
   /// @brief Remove an instance; its handle becomes stale.
   /// @param instance A live instance.
   /// @param error Receives the reason on failure.
@@ -548,6 +532,22 @@ public:
   /// @return false on failure.
   bool render_scene(blit::Surface& destination, const Instance3D* instances, size_t count,
                     const Billboard3D* billboards, size_t billboard_count, Error3D& error);
+  /// @brief Reserve what drawing particles needs: about 13 KB plus 130 bytes for each particle. Call it
+  /// while loading. Another call can raise the number of particles and replaces the pixel limit.
+  /// @param limits How many particles and pixels one frame may have.
+  /// @param error InvalidConfig for more than 4096 particles, OutOfMemory when it cannot be allocated.
+  /// @return false on failure.
+  bool prepare_particles(const ParticleLimits3D& limits, Error3D& error);
+  /// @brief Choose the particles of the next frames; they are copied and nothing is allocated. Every
+  /// render draws them until the next call. They are hidden by meshes and cutout billboards, sorted
+  /// together with alpha billboards by distance, fade where they meet a surface, and neither cast
+  /// shadows nor receive light.
+  /// @param particles The particles in any order; null with a count of 0.
+  /// @param count How many.
+  /// @param error CapacityExceeded for more than prepare_particles() reserved, InvalidTransform for a
+  /// value that is not finite or a negative radius.
+  /// @return false on failure, leaving the particles unchanged.
+  bool set_particles(const Particle3DValue* particles, size_t count, Error3D& error);
   /// @brief Opt-in full-frame depth copy, e.g. for image-based reprojection. Enabling allocates
   /// render_width()*render_height() uint16_t values; each render then also copies every band's
   /// depth (2 bytes per pixel). Disabling frees the buffer.

@@ -325,6 +325,30 @@ TEST(SceneParticles3D, EveryFrameModeShowsTheSameParticles) {
   }
 }
 
+// Overlap draws particles into its pictures. None of those may be warped after a change of mode.
+TEST(SceneParticles3D, APictureWithParticlesIsNeverWarped) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load(fire));
+  sdk::ReprojectionSettings3D settings;
+  settings.mode = sdk::ReprojectionMode3D::Always;
+  settings.log_switches = false;
+  settings.trace_frames = 8;
+  sdk::Reprojection3D reprojection(runtime.scene, settings);
+  Screen shown;
+  sdk::Error3D error = sdk::Error3D::None;
+  ASSERT_TRUE(reprojection.render(shown.surface, camera_at(0), {}, error));
+  reprojection.set_mode(sdk::ReprojectionMode3D::Overlap);
+  for(int i = 0; i < 3; ++i) ASSERT_TRUE(reprojection.render(shown.surface, camera_at(0), {}, error));
+  reprojection.set_mode(sdk::ReprojectionMode3D::Always);
+  const auto moved = camera_at(.15f);
+  ASSERT_TRUE(reprojection.render(shown.surface, moved, {}, error));
+  ASSERT_EQ(reprojection.trace_size(), 5u);
+  EXPECT_EQ(reprojection.trace()[4].kind, sdk::ReprojectionFrameKind3D::WarpAfterRender);
+  reprojection.stop();
+  EXPECT_EQ(differing(picture(runtime, &moved), shown.pixels), 0u);
+}
+
 // While the camera moves, particles keep their place and shape instead of sticking to the wall behind them.
 TEST(SceneParticles3D, AWarpedFrameDrawsParticlesWhereTheyAre) {
   if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";

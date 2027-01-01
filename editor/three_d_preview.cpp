@@ -882,9 +882,9 @@ namespace editor {
       // Decal3D is one path and plain numbers, so the SDK's validator judges a bad size,
       // cutoff or bias as the field is typed; the prepare below reports a missing image.
       else if(name=="Decal3D") validate(sdk::Decal3D{},sdk::validate_decal3d);
+      else if(name=="ParticleEmitter3D") validate(sdk::ParticleEmitter3D{},sdk::validate_particle_emitter3d);
       else if(name=="UvScroll3D") validate(sdk::UvScroll3D{},sdk::validate_uvscroll3d);
       else if(name=="PostFx3D") validate(sdk::PostFx3D{},sdk::validate_post_fx3d);
-      else if(name=="ParticleEmitter3D") validate(sdk::ParticleEmitter3D{},sdk::validate_particle_emitter3d);
       else if(name=="AudioEmitter3D") validate(sdk::AudioEmitter3D{},sdk::validate_audio_emitter3d);
       else if(name=="AudioZone3D") validate(sdk::AudioZone3D{},sdk::validate_audio_zone3d);
       // Animator3D names two rig files and a clip name, all of which the SDK's own validator can

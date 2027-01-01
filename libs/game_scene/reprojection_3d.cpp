@@ -1,8 +1,8 @@
 #include "reprojection_3d.hpp"
 #include "reproject_3d.hpp"
-#include "../three_d/particles_3d.hpp"
 #include "../three_d/vec3d_math.hpp"
 #include "scene_threads.hpp"
+#include "../three_d/particles_3d.hpp"
 #include "engine/engine.hpp"
 
 #include <algorithm>
@@ -144,8 +144,7 @@ struct Reprojection3D::Impl {
     Camera3DValue camera{};
     uint64_t epoch = 0, seq = 0, record_ns = 0, start_ns = 0, done_ns = 0;
     // `graded`: show() applied the screen effects in place, so the colours are no longer a warp source.
-    // `particles`: the picture shows particles, which a warp would stretch with the wall behind them.
-    bool valid = false, has_depth = false, graded = false, particles = false;
+    bool valid = false, has_depth = false, graded = false;
   };
 
   Impl(Scene3D &view, const ReprojectionSettings3D &values)
@@ -171,10 +170,10 @@ struct Reprojection3D::Impl {
   // `direct` holds a render frame that cannot go straight to the screen: a native one Adaptive keeps, or
   // with an output scale the warped view before it is enlarged.
   std::unique_ptr<uint16_t[]> keys, direct;
-  ScenePacket3D packet;
-  std::vector<ScenePacket3D::Overlay> overlays;
   // Particles of the frame being drawn, which the packet's own picture leaves out.
   std::vector<Particle3DValue> particles;
+  ScenePacket3D packet;
+  std::vector<ScenePacket3D::Overlay> overlays;
   std::vector<ReprojectionTraceRow3D> trace;
   float rate = 0;
   uint64_t rate_window_ns = 0, rate_window_renders = 0, direct_renders = 0;
@@ -379,6 +378,13 @@ struct Reprojection3D::Impl {
     return true;
   }
 
+  // A fresh frame is a current-camera crop, never a predicted view with new holes.
+  bool remove_prediction(const Camera3DValue &recorded_camera, const Camera3DValue &screen_camera,
+                         SceneDynamicFilter3D dynamic, Error3D &error) {
+    const auto camera = render_camera(screen_camera, false);
+    return same_camera(recorded_camera, camera) || record_source(camera, dynamic, error);
+  }
+
   // Particles over a whole picture that was drawn without them.
   void draw_particles(const std::vector<Particle3DValue> &values, const Camera3DValue &camera, uint16_t *color, size_t stride,
                       const uint16_t *depth, size_t depth_stride, uint16_t depth_offset, int width, int height) {
@@ -396,11 +402,9 @@ struct Reprojection3D::Impl {
     scene.present_particles(values, camera, target);
   }
 
-  // A fresh frame is a current-camera crop, never a predicted view with new holes.
-  bool remove_prediction(const Camera3DValue &recorded_camera, const Camera3DValue &screen_camera,
-                         SceneDynamicFilter3D dynamic, Error3D &error) {
-    const auto camera = render_camera(screen_camera, false);
-    return same_camera(recorded_camera, camera) || record_source(camera, dynamic, error);
+  // The particles a raw Scene3D::render_frame() left out of the picture that keep_warm() copied.
+  void draw_warm_particles(uint16_t *color, size_t stride, const Camera3DValue &camera) {
+    draw_particles(scene.frame_particles(), camera, color, stride, scene.depth_capture(), size_t(render_width), 0, render_width, render_height);
   }
 
   void crop(const Slot &source, reproject_detail::Target target) const {
@@ -489,12 +493,7 @@ struct Reprojection3D::Impl {
     slot.record_ns = slot.start_ns = draw_ns;
     slot.done_ns = done_ns;
     slot.valid = slot.has_depth = true;
-    slot.graded = slot.particles = false;
-  }
-
-  // The particles a raw Scene3D::render_frame() left out of the picture that keep_warm() copied.
-  void draw_warm_particles(uint16_t *color, size_t stride, const Camera3DValue &camera) {
-    draw_particles(scene.frame_particles(), camera, color, stride, scene.depth_capture(), size_t(render_width), 0, render_width, render_height);
+    slot.graded = false;
   }
 
 #if BLIT_SCENE_HAS_THREADS
@@ -569,7 +568,6 @@ struct Reprojection3D::Impl {
         slot.valid = true;
         slot.has_depth = with_depth;
         slot.graded = false;
-        slot.particles = !working.particles.empty();
       }
       lock.lock();
       executing = false;
@@ -595,7 +593,8 @@ struct Reprojection3D::Impl {
     pending.particles.swap(packet.particles);
     copy_values(packet, pending);
     pending_record_ns = record_ns;
-    pending_depth = capturing;
+    // A picture with particles in it is never warped: that would stretch them with the wall behind them.
+    pending_depth = capturing && pending.particles.empty();
     ++pending_seq;
     work_cv.notify_all();
   }
@@ -850,7 +849,7 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
                 dz = source_camera.position.z - camera.position.z;
     const float jump = self.settings.jump_distance;
     // Field-of-view changes (zooms) need a fresh frame; 0.01 degrees ignores float noise.
-    const bool usable = shown.valid && shown.has_depth && !shown.graded && !shown.particles && (shown.epoch == self.packet.epoch || self.bridging) &&
+    const bool usable = shown.valid && shown.has_depth && !shown.graded && (shown.epoch == self.packet.epoch || self.bridging) &&
                         std::fabs(source_camera.fov_degrees - camera.fov_degrees) < 0.01f &&
                         dx * dx + dy * dy + dz * dz < jump * jump;
     if(!usable) {
