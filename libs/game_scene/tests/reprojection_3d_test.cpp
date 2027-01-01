@@ -526,6 +526,11 @@ namespace {
     sdk::ComponentPool<sdk::Sprite3D> sprites{world, 16};
     sdk::ComponentPool<sdk::Ui3D> panels{world, 16};
     sdk::ComponentPool<sdk::PostFx3D> post_effects{world, 16};
+    sdk::ComponentPool<sdk::Sky3D> skies{world, 16};
+    sdk::ComponentPool<sdk::Fog3D> fogs{world, 16};
+    sdk::ComponentPool<sdk::Weather3D> weathers{world, 16};
+    sdk::ComponentPool<sdk::Water3D> waters{world, 16};
+    sdk::ComponentPool<sdk::LightBeam3D> light_beams{world, 16};
     sdk::ComponentPool<sdk::RigidBody3D> rigid_bodies{world, 16};
     sdk::ComponentPool<sdk::Collider3D> colliders{world, 16};
     sdk::ComponentPool<sdk::Velocity3D> velocities{world, 16};

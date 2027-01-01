@@ -8,9 +8,11 @@
 #include "scene_text.hpp"
 #include "scene_billboards.hpp"
 #include "post_fx_3d.hpp"
+#include "day_cycle_3d.hpp"
 #include "spatial_audio_3d.hpp"
 #include "../three_d/billboard_math.hpp"
 #include "../three_d/detail/cpu_profile.hpp"
+#include "../three_d/detail/water.hpp"
 #include "../three_d/ragdoll_3d.hpp"
 #include "../three_d/skeleton_3d.hpp"
 #include "../three_d/vec3d_math.hpp"
@@ -119,6 +121,31 @@ BLIT3D_VARIANT_BEGIN
       Ragdoll3D value{};
       // This body cannot fall at all: wait for an edit instead of trying on every step.
       bool failed = false;
+    };
+    // One component of the scene's surroundings. Like Ragdoll3D they live in their own lists, so scenes
+    // without them poll nothing and Object3D stays small.
+    template<class T> struct Surrounding3D {
+      uint32_t object = scene_end;
+      // The live component as last read and validated.
+      T value{};
+      // How far its clouds, drops or ripples have moved: turns, or seconds for Weather3D.
+      double clock = 0;
+      // Sky3D::time with the small steps of a slow day that its float would lose.
+      double hours = 0;
+    };
+    struct Surroundings3D {
+      std::vector<Surrounding3D<Sky3D>> skies;
+      std::vector<Surrounding3D<Fog3D>> fogs;
+      std::vector<Surrounding3D<Weather3D>> weathers;
+      std::vector<Surrounding3D<Water3D>> waters;
+      std::vector<Surrounding3D<LightBeam3D>> beams;
+      // Whether the renderer draws an Environment3DValue for this scene; beams are billboards.
+      bool drawn() const noexcept { return !skies.empty() || !fogs.empty() || !weathers.empty() || !waters.empty(); }
+      // Calls f(list, validator) for every kind and stops at the first false.
+      template<class F> bool each(F &&f) {
+        return f(skies, validate_sky3d) && f(fogs, validate_fog3d) && f(weathers, validate_weather3d) &&
+               f(waters, validate_water3d) && f(beams, validate_light_beam3d);
+      }
     };
     // One Animator3D's prepared rig: the skeleton, clip and a target per primitive. A target
     // either rewrites a private mesh or places a shared static mesh through a single bone pose.
@@ -552,6 +579,7 @@ BLIT3D_VARIANT_BEGIN
       std::vector<RagdollSlot3D> ragdolls;
       // The scene's Ragdoll3D components, in object order.
       std::vector<LimpControl3D> limp_controls;
+      Surroundings3D surroundings;
       // Vertices rewritten by the last update(); the sum over every rig that was enabled.
       uint32_t skinned_vertices = 0;
       ~Prepared3D() {
@@ -2387,6 +2415,26 @@ BLIT3D_VARIANT_BEGIN
           control.value=*live;control.failed=false;
         }
       }
+      const bool surroundings_known=state.surroundings.each([&](auto &parts,auto validate) {
+        using Component=std::decay_t<decltype(parts.front().value)>;
+        if(same_structure && parts.empty()) return true;
+        const auto *pool=world.component_pool<Component>();
+        size_t found=0;
+        for(auto &part:parts) {
+          const auto &object=state.objects[part.object];
+          if(!object.alive) continue;
+          const auto *live=pool?pool->get(object.entity):nullptr;
+          if(!live) return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
+          ++found;
+          if(!changed(*live,part.value)) continue;
+          if(const char *reason=validate(*live)) return invalid(reason,Error3D::InvalidRenderOptions);
+          part.value=*live;
+        }
+        // One more in the pool was added since the load.
+        return same_structure || !pool || pool->size()==found ||
+          invalid("New 3D entity needs explicit reload/restore to prepare its resources");
+      });
+      if(!surroundings_known) return false;
       if(!same_structure) {
         PreparedEntityCheck membership{state.entities};
         world.each<Transform3D>(membership);
@@ -2493,6 +2541,9 @@ BLIT3D_VARIANT_BEGIN
       }
       return {};
     }
+    static bool draws_anything(const Prepared3D &state) noexcept {
+      return !state.draws.empty() || !state.rope_draws.empty() || !state.billboards.empty() || state.surroundings.drawn();
+    }
     static bool apply_effects(Prepared3D *state, blit::Surface &surface, const PostFx3D &fx, Error3D &error) noexcept {
       if(!state || state->post_fx_objects.empty() || !fx.enabled) return true;
       thread_detail::Lock lock(state->post_fx_mutex);
@@ -2555,6 +2606,126 @@ BLIT3D_VARIANT_BEGIN
       frame.point_count = 0;
       if(!state.lamps.empty()) select_frame_lights(state, frame.camera, state.lamps, frame.points, frame.point_count);
       return true;
+    }
+    // Weather stops in a room, which is a Zone3D that is not always drawn.
+    static bool indoors(const Prepared3D &state, Vec3D eye) noexcept {
+      for(uint16_t slot = 0; slot < state.zone_count; ++slot) {
+        const auto &object = state.objects[state.zone_object[slot]];
+        if(!object.alive || object.visibility_zone.always_visible) continue;
+        const float *low = object.zone_low, *high = object.zone_high;
+        if(eye.x >= low[0] && eye.x <= high[0] && eye.y >= low[1] && eye.y <= high[1] && eye.z >= low[2] && eye.z <= high[2]) return true;
+      }
+      return false;
+    }
+    // One fixed step of every clock in the surroundings.
+    static void advance_surroundings(Prepared3D &state, World &world) noexcept {
+      auto &parts = state.surroundings;
+      constexpr double seconds = double(step_ms) / 1000.0;
+      const auto turn = [](double &clock, double turns) { clock += turns; clock -= std::floor(clock); };
+      for(auto &part : parts.skies) {
+        turn(part.clock, seconds * double(part.value.cloud_speed) * double(effects::cloud_turns_per_second));
+        if(!(part.value.day_seconds > 0) || !part.value.enabled) continue;
+        auto *live = world.get<Sky3D>(state.objects[part.object].entity);
+        if(!live) continue;
+        // Anything else is a time the game or author has set.
+        if(float(part.hours) != live->time) part.hours = double(live->time);
+        constexpr double day = 24;
+        part.hours += seconds * day / double(part.value.day_seconds);
+        part.hours -= day * std::floor(part.hours / day);
+        live->time = part.value.time = float(part.hours);
+      }
+      for(auto &part : parts.weathers) part.clock += seconds;
+      for(auto &part : parts.waters) turn(part.clock, seconds * double(part.value.speed) * double(effects::water_turns_per_second));
+    }
+    // Turns the surroundings into what one frame draws, and lets the time of day set the light.
+    void surround(const Prepared3D &state, SceneView3D &view) const noexcept {
+      const auto &parts = state.surroundings;
+      const auto color = [](uint32_t r, uint32_t g, uint32_t b) { return Color3D{uint8_t(r), uint8_t(g), uint8_t(b)}; };
+      const auto alive = [&](const auto &list) { return !list.empty() && state.objects[list.front().object].alive; };
+      auto &around = view.environment;
+      // Without a sky everything looks as in full daylight.
+      DayState3D day;
+      const bool sky = alive(parts.skies) && parts.skies.front().value.enabled;
+      if(sky) {
+        const auto &part = parts.skies.front();
+        day = day_state3d(part.value.time, part.value.sunset_yaw);
+        set_clouds3d(day, part.value.clouds);
+        around.sky = day.sky;
+        around.sky.cloud_phase = float(part.clock);
+        around.sky.lens_flare = part.value.lens_flare;
+        if(part.value.drive_light) {
+          view.light_direction = day.light_direction;
+          view.light_color = day.light_color;
+          view.light_intensity *= day.light_strength;
+          view.ambient *= day.ambient;
+          view.shadows.opacity *= day.shadow_strength;
+        }
+      }
+      if(alive(parts.fogs)) {
+        const auto &fog = parts.fogs.front().value;
+        around.fog = {fog.enabled, fog.start, fog.end, sky && fog.use_sky_color ? day.fog : color(fog.r, fog.g, fog.b), fog.skip_hidden};
+      }
+      // Water without a sky mirrors what is drawn behind it instead.
+      if(!sky) around.sky.top = around.sky.middle = around.sky.horizon = around.sky.ground =
+        around.fog.enabled ? around.fog.color : session->config.renderer.clear_color;
+      if(alive(parts.weathers)) {
+        const auto &part = parts.weathers.front();
+        const auto &weather = part.value;
+        constexpr Color3D rain{206, 220, 236}, snow{244, 248, 255};
+        around.weather = {weather.enabled && !indoors(state, view.camera.position), weather.kind, weather.amount, weather.wind_x, weather.wind_z,
+                          part.clock, tinted3d(weather.kind == WeatherKind3D::Snow ? snow : rain, day.tint)};
+      }
+      for(const auto &part : parts.waters) {
+        const auto &object = state.objects[part.object];
+        const auto &water = part.value;
+        if(!object.alive || !water.visible || !submitted(state, part.object)) continue;
+        const auto &m = object.render_world.m;
+        auto &value = around.water[around.water_count++];
+        value.position = {m[3], m[7], m[11]};
+        value.yaw = std::atan2(-m[8], m[0]);
+        value.size_x = water.size_x * std::hypot(m[0], m[4], m[8]);
+        value.size_z = water.size_z * std::hypot(m[2], m[6], m[10]);
+        value.round = water.round;
+        value.color = tinted3d(color(water.r, water.g, water.b), day.tint);
+        value.clarity = water.clarity;
+        value.reflection = water.reflection;
+        value.ripples = water.ripples;
+        value.phase = float(part.clock);
+      }
+    }
+    // The one place where a frame's values become a SceneView3D, and the one where a SceneView3D reaches
+    // the renderer, so direct and recorded frames cannot differ. Call it once the camera and zones are final.
+    SceneView3D scene_view(const Prepared3D &state, const FrameValues &frame) const noexcept {
+      SceneView3D view;
+      view.camera = frame.camera;
+      view.light_direction = frame.directional.direction;
+      view.light_color = frame.directional.color;
+      view.light_intensity = frame.directional.intensity;
+      view.shadows = frame.directional.shadows;
+      view.ambient = frame.directional.ambient;
+      for(size_t slot = 0; slot < 4; ++slot) {
+        const auto &point = frame.points[slot];
+        const bool lit = slot < frame.point_count;
+        view.points[slot] = {point.position, point.color, lit ? point.range : 1, lit ? point.intensity : 0};
+      }
+      if(state.surroundings.drawn()) surround(state, view);
+      return view;
+    }
+    static bool apply_view(Renderer3D &renderer, const SceneView3D &view, Error3D &error) {
+      if(!renderer.set_camera(view.camera, error) ||
+         !renderer.set_directional_light(view.light_direction, view.light_color, view.light_intensity, error) ||
+         !renderer.set_directional_shadows(view.shadows, error) || !renderer.set_ambient(view.ambient, error) ||
+         !renderer.set_environment(view.environment, error)) return false;
+      for(uint8_t slot = 0; slot < 4; ++slot) {
+        const auto &point = view.points[slot];
+        if(!renderer.set_point_light(slot, point.position, point.color, point.range, point.intensity, error)) return false;
+      }
+      return true;
+    }
+    // A frame with only the background.
+    static bool clear_view(Renderer3D &renderer, blit::Surface &surface, Error3D &error) {
+      return renderer.set_directional_shadows({}, error) && renderer.set_environment({}, error) &&
+             renderer.render_instances(surface, nullptr, 0, error);
     }
     // The world box of a Zone3D: authored half-extents taken through the entity's world pose.
     // An unrotated pose gives exactly to_zone3d_bounds(); a rotated or parented pose gives the
@@ -3108,7 +3279,30 @@ BLIT3D_VARIANT_BEGIN
         Object3D object;
         object.document_index = static_cast<uint32_t>(index);
         if(!read_object(source_doc, source, object, error)) return false;
-        const bool relevant = object.has_transform || object.has_mesh || object.has_camera || object.has_light || object.has_motion ||
+        bool surrounding=false;
+        const auto stage_part=[&](auto &parts,auto validate) {
+          typename std::decay_t<decltype(parts)>::value_type part;
+          bool present=false;
+          if(!source_doc.decode(source,part.value,present,error)) return false;
+          if(!present) return true;
+          if(const char *reason=validate(part.value)) return fail_scene(error,source_doc,&source,reason);
+          surrounding=true;
+          if(source.prefab) return true;
+          part.object=static_cast<uint32_t>(state->objects.size());
+          parts.push_back(part);
+          using Component=std::decay_t<decltype(part.value)>;
+          if constexpr(std::is_same_v<Component,Water3D> || std::is_same_v<Component,LightBeam3D>) {
+            if(!object.has_transform) return fail_scene(error,source_doc,&source,"Water3D and LightBeam3D require Transform3D on the same entity");
+            return !std::is_same_v<Component,Water3D> || parts.size()<=max_water3d ||
+              fail_scene(error,source_doc,&source,"At most 4 Water3D components are supported");
+          } else {
+            if(!object.has_camera && object.parent_document!=scene_end)
+              return fail_scene(error,source_doc,&source,"Sky3D, Fog3D and Weather3D need a camera or a root entity");
+            return parts.size()==1 || fail_scene(error,source_doc,&source,"Only one Sky3D, one Fog3D and one Weather3D are allowed in a scene");
+          }
+        };
+        if(!state->surroundings.each(stage_part)) return false;
+        const bool relevant = surrounding || object.has_transform || object.has_mesh || object.has_camera || object.has_light || object.has_motion ||
           object.has_parent || object.has_rigid_body || object.has_collider || object.has_velocity || object.has_joint || object.has_rope || object.has_zone || object.has_sprite || object.has_ui ||
           object.has_visibility_zone || object.has_portal || object.has_membership || object.has_lod ||
           object.has_controller || object.has_trigger || object.has_decal || object.has_post_fx;
@@ -3462,6 +3656,11 @@ BLIT3D_VARIANT_BEGIN
         if(Renderer3D::output_scale()>1 && !session.ensure_frame(resource_error))
           return fail_scene(error,doc,nullptr,error_text(resource_error));
       }
+      if(state->surroundings.drawn()) {
+        if(!session.ensure(resource_error) || !session.renderer->prepare_environment(resource_error))
+          return fail_scene(error,doc,nullptr,error_text(resource_error));
+        state->renderer=session.renderer.get();
+      }
       if(!audio_clips.empty()) state->audio.prepare(std::move(audio_clips));
       impl_->prepare_zones(*state);
       if(!prepare_physics(*state,doc,config(),error)) return false;
@@ -3497,7 +3696,7 @@ BLIT3D_VARIANT_BEGIN
             return fail_scene(error,doc,nullptr,error_text(resource_error));
         }
       }
-      if(require_camera && (!state->draws.empty() || !state->rope_draws.empty() || !state->billboards.empty()) && cameras!=1)
+      if(require_camera && Impl::draws_anything(*state) && cameras!=1)
         return fail_scene(error,doc,nullptr,"3D geometry requires exactly one active Camera3D");
       // Draw the pose the scene starts in. Time 0 of a clip is a real pose, and a scene that is
       // never stepped - an editor preview, a paused menu - still has to show something, so the first
@@ -3973,11 +4172,10 @@ BLIT3D_VARIANT_BEGIN
       if(separate) Impl::crop(*session.view_surface,surface);
       return Impl::apply_effects(state,surface,fx,error);
     };
-    if(!impl_->active || (impl_->active->draws.empty() && impl_->active->rope_draws.empty() && impl_->active->billboards.empty())) {
+    if(!has_geometry()) {
       if(impl_->active && !impl_->active->post_fx_objects.empty() && !impl_->runtime_values(*impl_->active,error)) return false;
       if(impl_->session->renderer) {
-        if(!impl_->session->renderer->set_directional_shadows({},error) ||
-           !impl_->session->renderer->render_instances(target, nullptr, 0, error)) return false;
+        if(!Impl::clear_view(*impl_->session->renderer,target,error)) return false;
         return finish_frame();
       }
       if(!surface.data || surface.format != blit::PixelFormat::RGB565 || surface.pixel_stride != 2 ||
@@ -4011,16 +4209,7 @@ BLIT3D_VARIANT_BEGIN
       frame.point_count = 0;
       impl_->select_frame_lights(state, frame.camera, state.lamps, frame.points, frame.point_count);
     }
-    const auto &directional = frame.directional;
-    if(!state.renderer->set_camera(frame.camera, error) ||
-       !state.renderer->set_directional_light(directional.direction, directional.color, directional.intensity, error) ||
-       !state.renderer->set_directional_shadows(directional.shadows,error) ||
-       !state.renderer->set_ambient(directional.ambient,error)) return false;
-    for(uint8_t slot = 0; slot < 4; ++slot) {
-      const auto &point = frame.points[slot];
-      if(!state.renderer->set_point_light(slot, point.position, point.color, slot < frame.point_count ? point.range : 1,
-                                          slot < frame.point_count ? point.intensity : 0, error)) return false;
-    }
+    if(!Impl::apply_view(*state.renderer, impl_->scene_view(state, frame), error)) return false;
     bool needs_lock = false;
     if(Impl::has_pending_rigs(state, true, needs_lock)) impl_->write_rigs(state, true);
     // Submissions follow the zone mask: a whole room is one contiguous run, so a declined
@@ -4128,18 +4317,8 @@ BLIT3D_VARIANT_BEGIN
     if(!state.rope_draws.empty()) { error = Error3D::InvalidHandle; return false; }
     Impl::FrameValues frame;
     if(!impl_->frame_values(state, navigation_camera, frame, error)) return false;
-    packet.camera = frame.camera;
-    packet.light_direction = frame.directional.direction;
-    packet.light_color = frame.directional.color;
-    packet.light_intensity = frame.directional.intensity;
-    packet.shadows = frame.directional.shadows;
-    packet.ambient = frame.directional.ambient;
+    static_cast<SceneView3D &>(packet) = impl_->scene_view(state, frame);
     packet.post_fx = Impl::screen_effects(state);
-    for(uint8_t slot = 0; slot < 4; ++slot) {
-      const auto &point = frame.points[slot];
-      packet.points[slot] = {point.position, point.color, slot < frame.point_count ? point.range : 1,
-                             slot < frame.point_count ? point.intensity : 0};
-    }
     bool needs_lock = false;
     if(Impl::has_pending_rigs(state, true, needs_lock)) {
       // Only skinned vertices live in the renderer; rigid bone poses are read on this thread.
@@ -4226,16 +4405,9 @@ BLIT3D_VARIANT_BEGIN
     auto *renderer = impl_->session->renderer.get();
     if(packet.epoch != impl_->session->epoch || !renderer) { error = Error3D::InvalidHandle; return false; }
     if(packet.empty || !impl_->active) {
-      if(!renderer->set_directional_shadows({},error) || !renderer->render_instances(surface, nullptr, 0, error)) return false;
+      if(!Impl::clear_view(*renderer,surface,error)) return false;
     } else {
-      if(!renderer->set_camera(packet.camera, error) ||
-         !renderer->set_directional_light(packet.light_direction, packet.light_color, packet.light_intensity, error) ||
-         !renderer->set_directional_shadows(packet.shadows, error) ||
-         !renderer->set_ambient(packet.ambient, error)) return false;
-      for(uint8_t slot = 0; slot < 4; ++slot) {
-        const auto &point = packet.points[slot];
-        if(!renderer->set_point_light(slot, point.position, point.color, point.range, point.intensity, error)) return false;
-      }
+      if(!Impl::apply_view(*renderer, packet, error)) return false;
       auto &instances = impl_->executed_instances;
       auto &billboards = impl_->executed_billboards;
       instances.clear();
@@ -4409,6 +4581,7 @@ BLIT3D_VARIANT_BEGIN
         phase+=seconds*speed;
         phase-=std::floor(phase);
       };
+      Impl::advance_surroundings(state,world);
       for(const auto index:state.uv_objects) {
         auto &object=state.objects[index];
         if(!object.alive) continue;
@@ -4440,7 +4613,7 @@ BLIT3D_VARIANT_BEGIN
     }
   }
   bool Scene3D::active() const noexcept { return bool(impl_->active); }
-  bool Scene3D::has_geometry() const noexcept { return impl_->active && (!impl_->active->draws.empty() || !impl_->active->rope_draws.empty() || !impl_->active->billboards.empty()); }
+  bool Scene3D::has_geometry() const noexcept { return impl_->active && Impl::draws_anything(*impl_->active); }
   bool Scene3D::preload_texture(std::string_view texture, SceneError &error) {
     thread_detail::Lock renderer_lock(impl_->session->mutex);
     if(!impl_->active) return detail::scene_error(error, texture, 0, "preload_texture needs a loaded 3D scene");

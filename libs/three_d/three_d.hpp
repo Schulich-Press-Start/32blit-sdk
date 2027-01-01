@@ -9,13 +9,14 @@ namespace blit { struct Surface; }
 namespace sdk {
 
 struct Affine3D;
+struct Environment3DValue;
 /// @brief Recoverable validation/resource errors. With exceptions disabled, exhaustion
 /// of the platform's underlying STL heap remains a fatal runtime condition.
 enum class Error3D : uint8_t {
   None, SessionActive, InvalidConfig, InvalidMesh, InvalidTexture,
   InvalidHandle, ResourceInUse, CapacityExceeded, ResourceBudgetExceeded,
   InvalidTransform, InvalidCamera, InvalidLight, InvalidSurface, OutOfMemory,
-  InvalidRenderOptions
+  InvalidRenderOptions, InvalidEnvironment
 };
 BLIT3D_VARIANT_BEGIN
 /// @brief Describe an error for logs and on-screen diagnostics.
@@ -434,6 +435,20 @@ public:
   /// @param error InvalidLight for a value outside 0 to 2 or not finite.
   /// @return false on failure.
   bool set_ambient(float level, Error3D& error);
+  /// @brief Reserve the memory sky, fog, weather and water need, about 60 KB. Call it while loading a
+  /// scene that uses any of them; other scenes pay nothing. Calling it again changes nothing.
+  /// @param error OutOfMemory when the memory cannot be allocated.
+  /// @return false on failure.
+  bool prepare_environment(Error3D& error);
+  /// @brief Choose the sky, fog, weather and water (environment_3d.hpp) of the next frames; no allocation.
+  /// Meshes and cutout billboards are drawn first, then water, clouds and sun, fog, alpha billboards
+  /// (which fade into the fog) and weather. A default value turns everything off. Every changed value,
+  /// so also a moving cloud or a falling drop, makes set_band_reuse() draw all bands again.
+  /// @param environment What surrounds the scene.
+  /// @param error InvalidEnvironment for a value that is not finite or out of range, InvalidConfig when
+  /// something is switched on before prepare_environment().
+  /// @return false on failure, leaving the environment unchanged.
+  bool set_environment(const Environment3DValue& environment, Error3D& error);
   /// @brief Remove an instance; its handle becomes stale.
   /// @param instance A live instance.
   /// @param error Receives the reason on failure.

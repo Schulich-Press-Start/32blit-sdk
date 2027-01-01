@@ -257,6 +257,55 @@ namespace {
     }
   }
 
+  // A floor and a far wall under each part of the surroundings, on its own and all together.
+  void the_surroundings_are_the_same_in_every_mode(const Project &project) {
+    const std::string base = "scene 1 Around\nentity floor\n Transform3D y=-1 z=-6 rotation_x=-.70711 rotation_w=.70711 scale_x=9 scale_y=9\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json\n"
+      "entity card\n Transform3D x=.3 z=1\n MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json cast_shadows=true\n"
+      "entity sun\n Transform3D rotation_x=-.38268 rotation_w=.92388\n Light3D cast_shadows=true shadow_plane_y=-1\n"
+      "entity camera\n Transform3D z=5\n Camera3D fov=60 near_plane=.1 far_plane=40\n";
+    const std::string sky = "entity sky\n Sky3D time=17.2 clouds=.5\n", fog = "entity fog\n Fog3D start=4 end=14 use_sky_color=false r=200\n",
+      rain = "entity rain\n Weather3D amount=1\n", snow = "entity snow\n Weather3D kind=1 amount=1\n",
+      water = "entity water\n Transform3D y=-.9 z=1\n Water3D size_x=8 size_z=5\n";
+    const auto draw = [](View &view) {
+      Image screen;
+      sdk::Error3D error;
+      const auto camera = camera_at(0);
+      if(!view.scene.render(screen.surface, error, &camera)) test_support::fail(__FILE__, __LINE__, sdk::error_text(error));
+      return screen.pixels;
+    };
+    View view(project, base);
+    const auto bare = draw(view);
+    for(const auto &part : {sky, fog, rain, snow, water, sky + fog + rain + water}) {
+      view.load(base + part);
+      const auto direct = draw(view);
+      CHECK(direct != bare);
+      for(const auto mode : {Mode::Off, Mode::Overlap, Mode::Always}) {
+        if(mode != Mode::Off && !sdk::Reprojection3D::available()) continue;
+        sdk::Reprojection3D frames(view.scene, settings(mode));
+        Image screen;
+        for(int i = 0; i < 3; ++i) {
+          show(frames, screen, 0);
+          CHECK(screen.pixels == direct);
+        }
+      }
+    }
+    // The renderer outlives the scene, so its surroundings must not.
+    view.load(base);
+    CHECK(draw(view) == bare);
+    // Surroundings alone are something to draw.
+    const std::string alone = "scene 1 Alone\nentity camera\n Transform3D z=5\n Camera3D fov=60 near_plane=.1 far_plane=40\n Sky3D time=12\n";
+    view.load(alone);
+    CHECK(view.scene.has_geometry());
+    const auto noon = draw(view);
+    CHECK(std::adjacent_find(noon.begin(), noon.end(), std::not_equal_to<>()) != noon.end());
+    if(!sdk::Reprojection3D::available()) return;
+    sdk::Reprojection3D overlap(view.scene, settings(Mode::Overlap));
+    Image screen;
+    show(overlap, screen, 0);
+    CHECK(screen.pixels == noon);
+  }
+
   void the_filter_applies_to_every_path(const Project &project) {
     const Image smooth = expected(project, 0, true, sdk::UpscaleFilter3D::Edges);
     const Image plain = expected(project, 0);
@@ -336,7 +385,7 @@ namespace {
   }
 
   void frames_do_not_allocate(const Project &project) {
-    View view(project, scene_text(true, true));
+    View view(project, scene_text(true, true) + "entity around\n Transform3D y=-1\n Sky3D time=17.5\n Fog3D\n Weather3D\n Water3D\n");
     Image screen;
     for(const auto filter : {sdk::UpscaleFilter3D::Nearest, sdk::UpscaleFilter3D::Edges}) {
       view.scene.set_upscale_filter(filter);
@@ -365,6 +414,7 @@ int main() {
   every_render_shows_the_picture_graded_and_enlarged_once(project);
   a_warped_picture_is_enlarged_whole(project);
   an_empty_scene_is_cleared_graded_and_enlarged(project);
+  the_surroundings_are_the_same_in_every_mode(project);
   the_filter_applies_to_every_path(project);
   text_over_the_scene_has_the_screens_resolution(project);
   screen_coordinates_round_trip(project);

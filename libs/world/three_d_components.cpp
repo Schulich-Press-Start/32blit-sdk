@@ -14,6 +14,10 @@ namespace sdk::detail {
     static constexpr FieldChoice values[] = {{0, "Directional"}, {1, "Point"}};
     static constexpr uint8_t count = 2;
   };
+  template<> struct field_choices_of<WeatherKind3D> {
+    static constexpr FieldChoice values[] = {{0, "Rain"}, {1, "Snow"}};
+    static constexpr uint8_t count = 2;
+  };
   // CameraRigMode3D is declared here too, so its labels sit beside the component's own.
   template<> struct field_choices_of<CameraRigMode3D> {
     static constexpr FieldChoice values[] = {{0, "FirstPerson"}, {1, "ThirdPersonOrbit"}};
@@ -40,6 +44,11 @@ namespace sdk {
                 alpha_cutoff, blend, filter, depth_bias);
   SDK_COMPONENT(UvScroll3D, scroll_u, scroll_v);
   SDK_COMPONENT(PostFx3D, enabled, bloom_enabled, bloom_threshold, bloom_intensity, exposure, vignette, tint_r, tint_g, tint_b);
+  SDK_COMPONENT(Sky3D, enabled, time, day_seconds, sunset_yaw, clouds, cloud_speed, drive_light, lens_flare);
+  SDK_COMPONENT(Fog3D, enabled, start, end, r, g, b, use_sky_color, skip_hidden);
+  SDK_COMPONENT(Weather3D, enabled, kind, amount, wind_x, wind_z);
+  SDK_COMPONENT(LightBeam3D, visible, length, start_width, end_width, r, g, b, strength);
+  SDK_COMPONENT(Water3D, visible, round, size_x, size_z, r, g, b, clarity, reflection, ripples, speed);
   SDK_COMPONENT(AudioEmitter3D, clip, min_distance, max_distance, volume, loop, play_on_start, spatial);
   SDK_COMPONENT(AudioZone3D, occlusion_damp);
   SDK_COMPONENT(Animator3D, skeleton, animations, clip, speed, loop, enabled);
@@ -263,6 +272,52 @@ namespace sdk {
     if(!(value.exposure >= 0 && value.exposure <= 8)) return "PostFx3D exposure must be between zero and eight.";
     if(!(value.vignette >= 0 && value.vignette <= 1)) return "PostFx3D vignette must be between zero and one.";
     if(value.tint_r > 255 || value.tint_g > 255 || value.tint_b > 255) return "PostFx3D tint channels must be between 0 and 255.";
+    return nullptr;
+  }
+
+  namespace {
+    bool share(float value) noexcept { return value >= 0 && value <= 1; }
+    bool size(float value) noexcept { return value > 0 && value <= 1000000; }
+  }
+
+  const char *validate_sky3d(const Sky3D &value) noexcept {
+    if(!(value.time >= 0 && value.time <= 24)) return "Sky3D time must be between 0 and 24 hours.";
+    if(!(value.day_seconds >= 0 && value.day_seconds <= 1000000)) return "Sky3D day_seconds must be between 0 (stopped) and 1000000.";
+    if(!bounded(value.sunset_yaw)) return "Sky3D sunset_yaw must be a finite angle in degrees.";
+    if(!share(value.clouds)) return "Sky3D clouds must be between zero and one.";
+    if(!(std::fabs(value.cloud_speed) <= 1000)) return "Sky3D cloud_speed must be between -1000 and 1000.";
+    if(!share(value.lens_flare)) return "Sky3D lens_flare must be between zero and one.";
+    return nullptr;
+  }
+
+  const char *validate_fog3d(const Fog3D &value) noexcept {
+    if(!(value.start >= 0 && value.end > value.start && value.end <= 1000000)) return "Fog3D needs distances with 0 <= start < end.";
+    if(value.r > 255 || value.g > 255 || value.b > 255) return "Fog3D colour channels must be between 0 and 255.";
+    return nullptr;
+  }
+
+  const char *validate_weather3d(const Weather3D &value) noexcept {
+    if(value.kind > WeatherKind3D::Snow) return "Weather3D kind must be 0 (rain) or 1 (snow).";
+    if(!share(value.amount)) return "Weather3D amount must be between zero and one.";
+    if(!(std::fabs(value.wind_x) <= 100 && std::fabs(value.wind_z) <= 100)) return "Weather3D wind must be between -100 and 100 metres per second.";
+    return nullptr;
+  }
+
+  const char *validate_light_beam3d(const LightBeam3D &value) noexcept {
+    if(!size(value.length)) return "LightBeam3D length must be positive and at most 1000000 metres.";
+    if(!(value.start_width >= 0 && bounded(value.start_width) && value.end_width >= 0 && bounded(value.end_width) &&
+         value.start_width + value.end_width > 0)) return "LightBeam3D needs a width of more than 0 at one end.";
+    if(value.r > 255 || value.g > 255 || value.b > 255) return "LightBeam3D colour channels must be between 0 and 255.";
+    if(!share(value.strength)) return "LightBeam3D strength must be between zero and one.";
+    return nullptr;
+  }
+
+  const char *validate_water3d(const Water3D &value) noexcept {
+    if(!size(value.size_x) || !size(value.size_z)) return "Water3D sizes must be positive and at most 1000000 metres.";
+    if(value.r > 255 || value.g > 255 || value.b > 255) return "Water3D colour channels must be between 0 and 255.";
+    if(!share(value.clarity) || !share(value.reflection) || !share(value.ripples))
+      return "Water3D clarity, reflection and ripples must be between zero and one.";
+    if(!(std::fabs(value.speed) <= 1000)) return "Water3D speed must be between -1000 and 1000.";
     return nullptr;
   }
 

@@ -3,6 +3,7 @@
 #include "scene.hpp"
 #include "three_d_components.hpp"
 #include "../three_d/three_d.hpp"
+#include "../three_d/environment_3d.hpp"
 #include "../three_d/affine_3d.hpp"
 #include "../three_d/physics_3d.hpp"
 #include "../three_d/ragdoll_3d.hpp"
@@ -230,11 +231,42 @@ namespace sdk {
     bool (*enabled)(const void *) noexcept = nullptr;
   };
 
+  /// @brief Camera, lights and environment of one frame: everything the renderer needs besides what it draws.
+  struct SceneView3D {
+    /// @brief One point light slot.
+    struct Point {
+      /// @brief World position.
+      Vec3D position{};
+      /// @brief Light colour.
+      Color3D color{};
+      /// @brief Reach in world units.
+      float range = 1;
+      /// @brief Strength; 0 for an unused slot.
+      float intensity = 0;
+    };
+    /// @brief The camera the frame is rendered from.
+    Camera3DValue camera{};
+    /// @brief Direction of the directional light.
+    Vec3D light_direction{0, -1, 0};
+    /// @brief Colour of the directional light.
+    Color3D light_color{};
+    /// @brief Strength of the directional light; 0 without one.
+    float light_intensity = 0;
+    /// @brief Planar ground shadow settings.
+    DirectionalShadow3DValue shadows{};
+    /// @brief Ambient level from the directional light (Renderer3D::set_ambient).
+    float ambient = default_ambient3d;
+    /// @brief The four point light slots.
+    Point points[4];
+    /// @brief Sky, fog, weather and water.
+    Environment3DValue environment{};
+  };
+
   /// @brief One Scene3D frame split into plain values: Scene3D::record() fills it on the thread
   /// that runs the simulation and Scene3D::execute() renders it, possibly on another thread.
   /// Renderer handles in it stay valid while Scene3D::epoch() equals `epoch`. The vectors keep
   /// their capacity between records, so reserve them once and recording does not allocate.
-  struct ScenePacket3D {
+  struct ScenePacket3D : SceneView3D {
     /// @brief A mesh instance and the values render() would give it.
     struct Instance {
       /// @brief The renderer instance.
@@ -281,37 +313,12 @@ namespace sdk {
       /// @brief Texture height in texels.
       uint16_t height = 0;
     };
-    /// @brief One point light slot.
-    struct Point {
-      /// @brief World position.
-      Vec3D position{};
-      /// @brief Light colour.
-      Color3D color{};
-      /// @brief Reach in world units.
-      float range = 1;
-      /// @brief Strength; 0 for an unused slot.
-      float intensity = 0;
-    };
     /// @brief Scene3D::epoch() when recorded.
     uint64_t epoch = 0;
     /// @brief No active scene or nothing to draw: execute() clears to the background.
     bool empty = true;
-    /// @brief The camera the frame is rendered from.
-    Camera3DValue camera{};
-    /// @brief Direction of the directional light.
-    Vec3D light_direction{0, -1, 0};
-    /// @brief Colour of the directional light.
-    Color3D light_color{};
-    /// @brief Strength of the directional light; 0 without one.
-    float light_intensity = 0;
-    /// @brief Planar ground shadow settings.
-    DirectionalShadow3DValue shadows{};
-    /// @brief Ambient level from the directional light (Renderer3D::set_ambient).
-    float ambient = default_ambient3d;
     /// @brief Settings to apply to the presented frame, not the reprojection source.
     PostFx3D post_fx{};
-    /// @brief The four point light slots.
-    Point points[4];
     /// @brief Mesh instances to draw.
     std::vector<Instance> instances;
     /// @brief Billboards to draw.
@@ -590,7 +597,7 @@ namespace sdk {
     /// @return true after a successful finish().
     bool active() const noexcept;
     /// @brief Test whether the active scene draws anything.
-    /// @return true when it has meshes, ropes or billboards.
+    /// @return true when it has meshes, ropes, billboards, a Sky3D, Fog3D, Weather3D or Water3D.
     bool has_geometry() const noexcept;
     /// @brief Load a texture image into the active scene, so MeshRenderer3D::texture can switch to it
     /// and update_texture() can change it without reading a file. Call it after a load, outside

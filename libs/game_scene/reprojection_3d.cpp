@@ -252,15 +252,9 @@ struct Reprojection3D::Impl {
 
   // Every value of a packet but its lists.
   static void copy_values(const ScenePacket3D &from, ScenePacket3D &to) {
+    static_cast<SceneView3D &>(to) = from;
     to.epoch = from.epoch;
     to.empty = from.empty;
-    to.camera = from.camera;
-    to.light_direction = from.light_direction;
-    to.light_color = from.light_color;
-    to.light_intensity = from.light_intensity;
-    to.shadows = from.shadows;
-    to.ambient = from.ambient;
-    std::copy(std::begin(from.points), std::end(from.points), std::begin(to.points));
   }
 
   // The renderer copies depth only while the render thread or adaptive mode may use it.

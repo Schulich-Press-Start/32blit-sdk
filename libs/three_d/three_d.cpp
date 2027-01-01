@@ -17,6 +17,9 @@
 #include "Math/Quant.hpp"
 #include <Platform.hpp>
 #include "detail/ground_shadow.hpp"
+#include "detail/fog.hpp"
+#include "detail/water.hpp"
+#include "detail/weather.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -129,6 +132,82 @@ bool same(const sdk::Transform3DValue& a,const sdk::Transform3DValue& b) {
 bool same(const sdk::Camera3DValue& a,const sdk::Camera3DValue& b) {
  return same(a.position,b.position)&&same(a.target,b.target)&&same(a.up,b.up)&&a.fov_degrees==b.fov_degrees&&a.near_plane==b.near_plane&&a.far_plane==b.far_plane&&a.aspect_ratio==b.aspect_ratio;
 }
+bool same(const sdk::Sky3DValue& a,const sdk::Sky3DValue& b) {
+ return a.enabled==b.enabled&&same(a.top,b.top)&&same(a.middle,b.middle)&&same(a.horizon,b.horizon)&&same(a.ground,b.ground)&&
+  same(a.sun,b.sun)&&same(a.sun_color,b.sun_color)&&a.sun_strength==b.sun_strength&&a.halo_degrees==b.halo_degrees&&
+  same(a.moon,b.moon)&&a.moon_strength==b.moon_strength&&a.stars==b.stars&&same(a.cloud_light,b.cloud_light)&&
+  same(a.cloud_shadow,b.cloud_shadow)&&a.clouds==b.clouds&&a.cloud_phase==b.cloud_phase;
+}
+bool same(const sdk::Fog3DValue& a,const sdk::Fog3DValue& b) {
+ return a.enabled==b.enabled&&a.start==b.start&&a.end==b.end&&same(a.color,b.color)&&a.skip_hidden==b.skip_hidden;
+}
+bool same(const sdk::Weather3DValue& a,const sdk::Weather3DValue& b) {
+ return a.enabled==b.enabled&&a.kind==b.kind&&a.amount==b.amount&&a.wind_x==b.wind_x&&a.wind_z==b.wind_z&&a.time==b.time&&same(a.color,b.color);
+}
+bool same(const sdk::Water3DValue& a,const sdk::Water3DValue& b) {
+ return same(a.position,b.position)&&a.yaw==b.yaw&&a.size_x==b.size_x&&a.size_z==b.size_z&&a.round==b.round&&same(a.color,b.color)&&
+  a.clarity==b.clarity&&a.reflection==b.reflection&&a.ripples==b.ripples&&a.phase==b.phase;
+}
+bool same(const sdk::Environment3DValue& a,const sdk::Environment3DValue& b) {
+ if(a.water_count!=b.water_count) return false;
+ for(unsigned i=0;i<a.water_count;++i) if(!same(a.water[i],b.water[i])) return false;
+ return same(a.sky,b.sky)&&same(a.fog,b.fog)&&same(a.weather,b.weather);
+}
+bool used(const sdk::Environment3DValue& value) { return value.sky.enabled||value.fog.enabled||value.weather.enabled||value.water_count; }
+bool valid(const sdk::Environment3DValue& value) {
+ const auto share=[](float v) { return v>=0&&v<=1; };
+ const auto& sky=value.sky;
+ if(sky.enabled&&!(bounded(sky.sun)&&bounded(sky.moon)&&share(sky.sun_strength)&&share(sky.moon_strength)&&share(sky.stars)&&
+   share(sky.clouds)&&share(sky.cloud_phase)&&sky.halo_degrees>=0&&sky.halo_degrees<=90)) return false;
+ const auto& fog=value.fog;
+ if(fog.enabled&&!(fog.start>=0&&fog.end>=fog.start&&fog.end<=1000000)) return false;
+ const auto& weather=value.weather;
+ if(weather.enabled&&!(weather.kind<=sdk::WeatherKind3D::Snow&&share(weather.amount)&&std::fabs(weather.wind_x)<=1000&&
+   std::fabs(weather.wind_z)<=1000&&std::isfinite(weather.time))) return false;
+ if(value.water_count>sdk::max_water3d) return false;
+ for(unsigned i=0;i<value.water_count;++i) {
+  const auto& water=value.water[i];
+  if(!(bounded(water.position)&&std::fabs(water.yaw)<=1000&&water.size_x>0&&water.size_x<=1000000&&water.size_z>0&&water.size_z<=1000000&&
+    share(water.clarity)&&share(water.reflection)&&share(water.ripples)&&share(water.phase))) return false;
+ }
+ return true;
+}
+// Sky, fog, weather and water of one view. The owner thread prepares it before the bands are drawn;
+// both lanes then only read it.
+struct Atmosphere {
+ sdk::Environment3DValue value{};
+ // The view revision everything below belongs to.
+ uint64_t revision=0;
+ uint16_t background=0;
+ uint8_t water_count=0;
+ sdk::effects::NoiseTile clouds,ripples;
+ sdk::effects::PreparedSky sky;
+ sdk::effects::SkyRow rows[pip3D::SCREEN_HEIGHT];
+ sdk::effects::Fog fog;
+ sdk::effects::PreparedWeather weather;
+ sdk::effects::PreparedWater water[sdk::max_water3d];
+ sdk::effects::WaterSpan spans[sdk::max_water3d][pip3D::SCREEN_HEIGHT];
+ Atmosphere() {
+  static_assert(float(pip3D::Z_DEPTH_MAX)==sdk::effects::depth_numerator);
+  sdk::effects::build_noise_tile(clouds,4);sdk::effects::build_noise_tile(ripples,2);
+ }
+ void prepare(const sdk::Camera3DValue& camera,uint64_t view_revision) {
+  using namespace sdk::effects;
+  if(revision==view_revision) return;
+  revision=view_revision;water_count=0;
+  View view;
+  // set_camera() accepted this camera, so its view exists.
+  view.set(camera,pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT);
+  if(value.sky.enabled) prepare_sky(value.sky,view,RedBits::High,rows,sky);
+  if(value.fog.enabled) {
+   fog=make_fog(value.fog,camera.near_plane,RedBits::High);
+   background=uint16_t(fog.high<<11|fog.middle<<5|fog.low);
+  }
+  if(value.weather.enabled) prepare_weather(value.weather,view,RedBits::High,weather);
+  for(unsigned i=0;i<value.water_count;++i)
+   if(prepare_water(value.water[i],value.sky,view,RedBits::High,spans[water_count],water[water_count])) ++water_count;
+ }
+};
 using ShadowCaster=sdk::shadow_detail::Caster<pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT,pip3D::SCREEN_BAND_COUNT>;
 class OwnedMesh final : public pip3D::Mesh {
 public:
@@ -259,6 +338,7 @@ struct PreparedBillboard {
  float light_r=1,light_g=1,light_b=1;
  double center_depth=0;
  uint8_t count=0;
+ uint8_t opacity=255;
 };
 bool valid_rect(const sdk::Billboard3DValue& v,const TextureResource& t) {
  const unsigned w=v.source_width?v.source_width:t.width,h=v.source_height?v.source_height:t.height;
@@ -269,7 +349,7 @@ bool valid_rect(const sdk::Billboard3DValue& v,const TextureResource& t) {
 bool prepare_billboard(BillboardResource& resource,TextureResource& texture,
                        const sdk::Camera3DValue& camera,pip3D::Renderer& renderer,PreparedBillboard& result) {
  result.count=0;result.resource=&resource;result.texture=&texture;
- const auto& value=resource.value;
+ const auto& value=resource.value;result.opacity=value.opacity;
  if(!value.visible||!value.opacity||value.clip_bottom==1) return true;
  sdk::Vec3D corners[4];if(!sdk::billboard_corners3d(resource.affine,value,camera,corners)) return false;
  const float* m=renderer.getViewProjMatrix().m;
@@ -360,7 +440,7 @@ void draw_billboard(const PreparedBillboard& prepared,pip3D::Renderer& renderer,
    float(c.x),float(c.y)-band_top,depth_scale/float(c.w),float(a.u),float(a.v),float(b.u),float(b.v),float(c.u),float(c.v),
    float(a.w),float(b.w),float(c.w),prepared.light_r,prepared.light_g,prepared.light_b,
    prepared.light_r,prepared.light_g,prepared.light_b,prepared.light_r,prepared.light_g,prepared.light_b,
-   texture.texture,mode,0,value.opacity,false,renderer.getFrameBuffer(),&renderer.getZBuffer(),config,
+   texture.texture,mode,0,prepared.opacity,false,renderer.getFrameBuffer(),&renderer.getZBuffer(),config,
    texture.alpha.get(),value.alpha_cutoff,value.source_x,value.source_y,
    value.source_width?value.source_width:texture.width,value.source_height?value.source_height:texture.height,
    value.filter==sdk::TextureFilter3D::PixelArt);
@@ -407,6 +487,7 @@ const char* error_text(Error3D e) noexcept {
   case Error3D::InvalidSurface:return "destination must be an aligned SDK RGB565 Surface matching the compiled profile";
   case Error3D::OutOfMemory:return "3D allocation failed";
   case Error3D::InvalidRenderOptions:return "invalid mesh render options";
+  case Error3D::InvalidEnvironment:return "invalid sky, fog, weather or water";
  }
  return "unknown 3D error";
 }
@@ -438,10 +519,13 @@ struct Renderer3D::Impl {
  // Owners of the instances in `bands`, by the same index.
  std::unique_ptr<InstanceResource*[]> visible;
  std::unique_ptr<uint16_t[]> depth_capture;
+ // Null until prepare_environment(); `surrounded` is false while nothing in it is switched on.
+ std::unique_ptr<Atmosphere> atmosphere;
+ bool surrounded=false;
  // Every change that can alter a pixel takes the next number, so a number names one resource in one
  // state: a slot reused by another resource, or a value changed and restored, never looks unchanged.
  uint64_t last_revision=0;
- // Camera, lights, ambient and shadow settings: these reach every band.
+ // Camera, lights, ambient, shadow settings and environment: these reach every band.
  uint64_t view_revision=next_revision();
  struct BandHistory { uint64_t signature=0;bool saved=false; } band_history[pip3D::SCREEN_BAND_COUNT];
  // View that band_history describes; zero forgets it.
@@ -470,6 +554,8 @@ struct Renderer3D::Impl {
   size_t visible_count=0,caster_count=0,billboard_count=0,alpha_count=0;
   // One bit per band. Written before the worker starts, so both lanes only read them.
   uint32_t reused_bands=0,saved_bands=0;
+  // Something visible reaches into the fog.
+  bool foggy=false;
  } frame;
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
  struct Profile {
@@ -641,7 +727,12 @@ struct Renderer3D::Impl {
     return;
    }
    if(band) target.beginFrameBand(band);
-   target.fillSkyGradient();
+   sdk::effects::Band pixels;
+   if(surrounded) pixels={target.getFrameBuffer(),pip3D::SCREEN_WIDTH,reinterpret_cast<uint16_t*>(target.getZBuffer().data()),pip3D::SCREEN_WIDTH,
+    pip3D::SCREEN_WIDTH,band*pip3D::SCREEN_BAND_HEIGHT,pip3D::SCREEN_BAND_HEIGHT};
+   if(surrounded&&atmosphere->value.sky.enabled) sdk::effects::fill_sky(pixels,atmosphere->rows);
+   else if(surrounded&&atmosphere->value.fog.enabled) std::fill_n(pixels.pixels,size_t(pip3D::SCREEN_WIDTH)*pip3D::SCREEN_BAND_HEIGHT,atmosphere->background);
+   else target.fillSkyGradient();
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    Profile::Scope mesh_profile(profile.active,profile.mesh_bands[band]);
 #endif
@@ -676,7 +767,13 @@ struct Renderer3D::Impl {
    for(size_t i=0;i<frame.billboard_count;++i)
     if(prepared_billboards[i].resource->value.blend==BillboardBlend3D::Cutout)
      draw_billboard(prepared_billboards[i],target,band,camera.near_plane);
+   if(surrounded) {
+    for(unsigned i=0;i<atmosphere->water_count;++i) sdk::effects::draw_water(pixels,atmosphere->water[i],atmosphere->spans[i],atmosphere->ripples);
+    if(atmosphere->value.sky.enabled) sdk::effects::draw_sky(pixels,atmosphere->sky,atmosphere->clouds);
+    if(frame.foggy) sdk::effects::draw_fog(pixels,atmosphere->fog);
+   }
    for(size_t i=0;i<frame.alpha_count;++i) draw_billboard(*alpha_order[i],target,band,camera.near_plane);
+   if(surrounded&&atmosphere->value.weather.enabled) sdk::effects::draw_weather(pixels,atmosphere->weather);
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    billboard_profile.finish();
    Profile::Scope flush_profile(profile.active,profile.flush_bands[band]);
@@ -1209,6 +1306,21 @@ bool Renderer3D::set_ambient(float level,Error3D& error) {
  impl_->for_each_renderer([&](pip3D::Renderer& target) { target.setAmbientScale(level); });
  impl_->ambient=level;impl_->view_revision=impl_->next_revision();return true;
 }
+bool Renderer3D::prepare_environment(Error3D& error) {
+ error=Error3D::None;
+ if(!impl_->atmosphere) impl_->atmosphere.reset(new(std::nothrow) Atmosphere);
+ return impl_->atmosphere||fail(error,Error3D::OutOfMemory);
+}
+bool Renderer3D::set_environment(const Environment3DValue& value,Error3D& error) {
+ error=Error3D::None;
+ const bool on=used(value);
+ if(!on&&!impl_->surrounded) return true;
+ if(!valid(value)) return fail(error,Error3D::InvalidEnvironment);
+ if(!impl_->atmosphere) return fail(error,Error3D::InvalidConfig);
+ if(on==impl_->surrounded&&same(impl_->atmosphere->value,value)) return true;
+ impl_->atmosphere->value=value;impl_->surrounded=on;
+ impl_->view_revision=impl_->next_revision();return true;
+}
 bool Renderer3D::destroy(Instance3D h,Error3D& error) {
  error=Error3D::None;if(!impl_->valid(h.value,impl_->instances.get(),impl_->config.max_instances)) return fail(error,Error3D::InvalidHandle);
  auto& s=impl_->instances[h.value.slot];--impl_->meshes[s.object->mesh.value.slot].references;
@@ -1280,6 +1392,9 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  const bool casting=shadows.enabled&&shadows.opacity>0&&impl_->directional_intensity>0&&impl_->light_reaches_ground&&
   impl_->shadow_view.set(impl_->renderer.getViewProjMatrix().m,shadows.plane_y,render_width(),render_height(),
    impl_->camera.near_plane,float(pip3D::Z_DEPTH_MAX)*impl_->camera.near_plane);
+ if(impl_->surrounded) impl_->atmosphere->prepare(impl_->camera,impl_->view_revision);
+ const Fog3DValue* fog=impl_->surrounded&&impl_->atmosphere->value.fog.enabled?&impl_->atmosphere->value.fog:nullptr;
+ bool foggy=fog&&impl_->atmosphere->water_count;
  const auto prepare_instance=[&](InstanceResource* resource) {
   auto* instance=&resource->instance;
   // Source culling cannot reject a caster whose ground projection is visible.
@@ -1292,7 +1407,12 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
    if(resource->shadow.prepare(impl_->shadow_view)) impl_->casters[caster_count++]=resource;
   }
   if(impl_->renderer.buildPreparedBandCullList(&instance,1,impl_->bands.get()+count)) {
-   impl_->draw_order[count]={impl_->bands[count].zEye-instance->radius(),uint16_t(count)};
+   const float eye=impl_->bands[count].zEye,radius=instance->radius();
+   if(fog) {
+    if(fog->skip_hidden&&eye-radius>=fog->end) return;
+    foggy|=eye+radius>fog->start;
+   }
+   impl_->draw_order[count]={eye-radius,uint16_t(count)};
    impl_->visible[count]=resource;
 #if BLIT3D_RENDER_THREADS == 2
    const auto& item=impl_->bands[count];
@@ -1319,10 +1439,16 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  const auto prepare_sprite=[&](BillboardResource* resource) {
   auto& prepared=impl_->prepared_billboards[billboard_count];
   if(!prepare_billboard(*resource,*impl_->textures[resource->texture.value.slot].object,impl_->camera,impl_->renderer,prepared)) return false;
-  if(prepared.count) {
-   ++billboard_count;
-   if(resource->value.blend==BillboardBlend3D::Alpha) impl_->alpha_order[alpha_count++]=&prepared;
+  if(!prepared.count) return true;
+  const bool alpha=resource->value.blend==BillboardBlend3D::Alpha;
+  if(fog) {
+   // What lies behind a see-through billboard is at least as foggy, so fading it is enough.
+   if(alpha) prepared.opacity=uint8_t(prepared.opacity*(256-effects::fog_amount_at(impl_->atmosphere->fog,impl_->camera.near_plane,float(prepared.center_depth)))>>8);
+   else for(unsigned i=0;i<prepared.count;++i) foggy|=prepared.vertices[i].w>double(fog->start);
+   if(!prepared.opacity) return true;
   }
+  ++billboard_count;
+  if(alpha) impl_->alpha_order[alpha_count++]=&prepared;
   return true;
  };
  if(all) {
@@ -1337,6 +1463,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
   return a->resource->texture.value.slot<b->resource->texture.value.slot;
  });
  impl_->frame={&destination,count,caster_count,billboard_count,alpha_count};
+ impl_->frame.foggy=foggy;
  impl_->plan_bands();
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
  billboards_profile.finish();
