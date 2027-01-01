@@ -150,10 +150,16 @@ namespace {
     files.expect(BuildPlan::Build::All, false, true);
   }
 
-  void projects_without_a_stage_script_are_built_in_full() {
+  void projects_with_unknown_steps_are_built_in_full() {
     BuiltProject files;
-    fs::remove(files.build / "blit-stage-game-Debug.cmake");
+    files.write(files.build / "game.vcxproj", "<PreBuildEvent><Command>generate</Command></PreBuildEvent>");
+    files.expect(BuildPlan::Build::None);
+    files.state.built(BuildPlan::Build::All);
     files.expect(BuildPlan::Build::All);
+    // blit_scene_game() leaves the script out when the project has custom targets of its own.
+    BuiltProject custom;
+    fs::remove(custom.build / "blit-stage-game-Debug.cmake");
+    custom.expect(BuildPlan::Build::All);
   }
 
   void first_build_counts_the_sources_of_referenced_projects() {
@@ -207,7 +213,7 @@ int main() {
   file_saved_during_the_build_is_built_next_time();
   file_written_by_the_build_is_not_a_change();
   new_sources_and_presets_configure_again();
-  projects_without_a_stage_script_are_built_in_full();
+  projects_with_unknown_steps_are_built_in_full();
   first_build_counts_the_sources_of_referenced_projects();
   progress_names_the_file_being_compiled();
   progress_reads_ninja_and_makefiles();

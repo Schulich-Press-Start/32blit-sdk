@@ -297,7 +297,9 @@ namespace editor {
       visit_log_lines(log, [&](std::string_view path, bool) { add(input_key(fs::u8path(path)), game); });
     });
     for(auto input = inputs_.begin(); input != inputs_.end();) input = input->second.time < 0 ? inputs_.erase(input) : std::next(input);
-    // No tracking logs: Ninja and Makefiles check a build quickly themselves.
+    // A PRE_BUILD command runs on every build and its inputs are unknown, so such a project is never skipped.
+    if(read_bytes(build_ / fs::u8path(target_ + ".vcxproj")).find("<PreBuildEvent>") != std::string::npos) inputs_.clear();
+    // No tracking logs either: Ninja and Makefiles check a build quickly themselves.
     if(!inputs_.empty()) {
       Input game;
       if(stamp(exe_, game.time, game.size)) inputs_[input_key(exe_)] = game;
