@@ -111,6 +111,26 @@ namespace sdk {
   /** @var Light3D::shadow_opacity
       @brief Shadow opacity from 0 to 1. */
 
+  /// @brief A soft round shadow on the ground below this entity, for characters and pickups. It finds
+  /// the highest Collider3D below, lies flat against stairs and slopes, and fades with height. Over a
+  /// gap it drops to whatever lies below, and with nothing within max_height there is none. It needs no
+  /// light. The entity's own collider is ignored, and a limp Ragdoll3D carries its shadow along.
+  struct RoundShadow3D {
+    /// @brief Draw the shadow. An entity whose MeshRenderer3D is not visible has none either.
+    bool visible = true;
+    /// @brief Distance from the middle to where the shadow has faded out, in metres. Scales with the entity.
+    float radius = .5f;
+    /// @brief Darkness in the middle while the entity stands on the ground, 0 to 1.
+    float opacity = .5f;
+    /// @brief Height above the ground at which the shadow is gone, in metres. It fades on the way up.
+    float max_height = 4;
+    /// @brief Height of the lowest point of the model above the entity's position, in its own units. 0 for a
+    /// character that stands on its position; -0.5 for a ball 1 metre wide around it.
+    float feet_y = 0;
+    /// @brief The collider categories the shadow falls on, one bit per category. The default is all of them.
+    uint32_t collision_mask = UINT32_MAX;
+  };
+
   /// @brief Constant motion applied from Update, never from Render.
   struct Motion3D {
     /// @brief Translation in metres per second.
@@ -589,6 +609,10 @@ namespace sdk {
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.
   const char *validate_post_fx3d(const PostFx3D &value) noexcept;
+  /// @brief Check a RoundShadow3D for values that cannot be drawn.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_round_shadow3d(const RoundShadow3D &value) noexcept;
   /// @brief Validate an emitter's project path, range and gain.
   /// @param value The component.
   /// @return nullptr when valid, else a static message naming the problem.

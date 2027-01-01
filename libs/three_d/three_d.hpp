@@ -87,6 +87,21 @@ struct DirectionalShadow3DValue {
   /// @brief Shadow colour.
   Color3D color{0,0,0};
 };
+/// @brief A soft round shadow lying on a surface under an object, for Renderer3D::set_round_shadows().
+/// It needs no light and no shadow mesh. find_round_shadow3d() in round_shadow_3d.hpp works one out
+/// from the ground below an object.
+struct RoundShadow3DValue {
+  /// @brief Centre on the surface, in world units.
+  Vec3D position{};
+  /// @brief The direction the surface faces; need not be normalised. The shadow lies flat against it.
+  Vec3D normal{0,1,0};
+  /// @brief Distance from the centre to where the shadow has faded out, in world units.
+  float radius=.5f;
+  /// @brief Darkness in the middle, 0 to 1.
+  float opacity=.5f;
+  /// @brief Shadow colour.
+  Color3D color{0,0,0};
+};
 /// @brief One mesh vertex.
 struct Vertex3D {
   /// @brief Position in model units.
@@ -252,6 +267,8 @@ struct Config3D {
   /// copies only use what the budget has left: creating a resource that would not fit drops them
   /// again, largest first.
   bool mipmaps=false;
+  /// @brief Most round shadows set_round_shadows() takes, about 150 bytes each.
+  uint16_t max_round_shadows=32;
 };
 /// @brief Renderer counters.
 struct Stats3D {
@@ -428,6 +445,16 @@ public:
   /// @param error Receives the reason on failure.
   /// @return false on failure.
   bool set_directional_shadows(const DirectionalShadow3DValue& shadows, Error3D& error);
+  /// @brief Choose the round shadows of the next frames; they stay until the next call. No allocation.
+  /// Each one darkens only the surface it lies on: where a step or ledge ends, or something else is in
+  /// front, its pixels are left alone. They are drawn after the directional shadows and before cutout
+  /// billboards, and like those they change no depth. Shadows that overlap add up.
+  /// @param shadows Copied; may be null when count is 0.
+  /// @param count At most Config3D::max_round_shadows; 0 draws none.
+  /// @param error CapacityExceeded for too many, InvalidLight for a value that is not finite, a zero
+  /// normal, a radius of 0 or less, or an opacity outside 0 to 1.
+  /// @return false on failure, leaving the shadows unchanged.
+  bool set_round_shadows(const RoundShadow3DValue* shadows, size_t count, Error3D& error);
   /// @brief Four bounded point-light slots. Intensity zero removes that slot.
   /// @param slot 0 to 3.
   /// @param position World position.

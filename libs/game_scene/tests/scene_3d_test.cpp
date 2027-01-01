@@ -101,6 +101,7 @@ namespace {
     sdk::ComponentPool<sdk::Lod3D> lods{world, 16};
     sdk::ComponentPool<sdk::Animator3D> animators{world, 16};
     sdk::ComponentPool<sdk::Ragdoll3D> ragdolls{world, 16};
+    sdk::ComponentPool<sdk::RoundShadow3D> round_shadows{world, 16};
     sdk::ComponentPool<sdk::CameraRig3D> camera_rigs{world, 16};
     sdk::ComponentPool<sdk::Decal3D> decals{world, 16};
     sdk::ComponentPool<sdk::UvScroll3D> uv_scrolls{world, 16};
@@ -2949,6 +2950,110 @@ namespace {
     }
   }
 
+  // The floor is 4 wide and stops at x = 2, with a step 1 high on its left half. Everything looks down
+  // at it from the front.
+  std::string shadow_scene(const std::string &hero, const std::string &extra = "") {
+    const std::string plate = " MeshRenderer3D mesh=assets/plate.mesh.json lighting=0\n";
+    return "scene 1 Shadow\nentity camera\n Transform3D y=5 z=5 rotation_x=-0.3826834 rotation_w=0.9238795\n Camera3D far_plane=30\n"
+           "entity floor\n Transform3D x=1 scale_z=2\n Collider3D size_x=2 size_y=0.2 size_z=2 offset_y=-0.1\n" + plate +
+           "entity step\n Transform3D x=-1 y=1 scale_z=2\n Collider3D size_x=2 size_y=0.2 size_z=2 offset_y=-0.1\n" + plate +
+           "entity hero\n Transform3D " + hero + extra;
+  }
+  void open_shadow(Runtime &runtime, const std::string &hero, const std::string &extra = "") {
+    runtime.project.put("assets/plate.mesh.json",
+      "{\"version\":1,\"vertices\":[[-1,0,-1,0,1,0,0,0],[1,0,-1,0,1,0,1,0],[1,0,1,0,1,0,1,1],[-1,0,1,0,1,0,0,1]],"
+      "\"primitives\":[{\"indices\":[0,2,1,0,3,2]}]}");
+    runtime.project.put("shadow.scene", shadow_scene(hero, extra));
+    runtime.scenes.load("shadow.scene", runtime.error);
+  }
+  unsigned changed_pixels(const std::vector<uint16_t> &a, const std::vector<uint16_t> &b) {
+    unsigned count = 0;
+    for(size_t index = 0; index < a.size(); ++index) count += a[index] != b[index];
+    return count;
+  }
+
+  void round_shadow_finds_the_ground_below_its_entity() {
+    std::vector<uint16_t> bare;
+    {
+      Runtime plain;
+      open_shadow(plain, "x=1\n");
+      CHECK(plain.scene.active());
+      Frame frame;
+      bare = frame.capture(plain.scene);
+    }
+    Runtime runtime;
+    // A collider of its own and a hit box around it must not catch the shadow.
+    open_shadow(runtime, "x=1\n Collider3D size_x=0.5 size_y=1 size_z=0.5 offset_y=0.5\n RoundShadow3D radius=0.6 opacity=0.9 max_height=3\n",
+      "entity hitbox\n Transform3D\n Parent3D parent=@hero\n Collider3D size_x=1 size_y=2 size_z=1\n");
+    if(!runtime.scene.active()) std::fprintf(stderr, "shadow: %s\n", runtime.error.message);
+    CHECK(runtime.scene.active());
+    Frame frame;
+    auto *shadow = runtime.world.get<sdk::RoundShadow3D>(runtime.world.find("hero"));
+    const auto place = [&](float x, float y) {
+      runtime.hero().x = x;
+      runtime.hero().y = y;
+      const auto pixels = frame.capture(runtime.scene);
+      CHECK(recorded_frame(runtime, frame) == pixels);
+      return pixels;
+    };
+    const auto darkness = [&](const std::vector<uint16_t> &pixels) {
+      unsigned sum = 0;
+      for(size_t index = 0; index < bare.size(); ++index) sum += (bare[index] & 31) - (pixels[index] & 31);
+      return sum;
+    };
+    const auto standing = place(1, 0), jumping = place(1, 1.5f), on_step = place(-1, 1);
+    CHECK(changed_pixels(standing, bare) > 30 && changed_pixels(on_step, bare) > 30);
+    // Half as dark halfway up, in the same place. The step carries its own.
+    CHECK(std::fabs(float(darkness(jumping)) / float(darkness(standing)) - .5f) < .1f);
+    CHECK(place(1, 3) == bare);
+    // At the edge of the step it is cut off; past it, it lies on the floor below and is paler.
+    const unsigned edge = changed_pixels(place(-.1f, 1), bare);
+    CHECK(edge > changed_pixels(on_step, bare) / 3 && edge < changed_pixels(on_step, bare) * 3 / 4);
+    CHECK(place(.9f, 1) != bare && darkness(place(.9f, 1)) < darkness(standing));
+    // Beyond the floor there is nothing to lie on.
+    CHECK(place(2.5f, 0) == bare);
+    place(1, 0);
+    shadow->visible = false;
+    CHECK(frame.capture(runtime.scene) == bare);
+    shadow->visible = true;
+    shadow->collision_mask = 2;
+    CHECK(frame.capture(runtime.scene) == bare);
+    shadow->collision_mask = UINT32_MAX;
+    // An entity around its own middle: the feet are half a metre lower.
+    shadow->feet_y = -.5f;
+    CHECK(place(1, .5f) == standing);
+    shadow->feet_y = 0;
+    sdk::Error3D error;
+    runtime.hero().y = 0;
+    CHECK(runtime.scene.render(frame.surface, error));
+    const auto allocations = test_support::allocations;
+    for(unsigned step = 0; step < 20; ++step) {
+      runtime.hero().x -= .1f;
+      runtime.step();
+      CHECK(runtime.scene.render(frame.surface, error));
+    }
+    CHECK(test_support::allocations == allocations);
+    shadow->radius = 0;
+    CHECK(!runtime.scene.render(frame.surface, error) && std::strstr(runtime.scene.last_error().message, "radius"));
+    shadow->radius = .6f;
+    CHECK(runtime.world.add<sdk::RoundShadow3D>(runtime.world.find("floor")));
+    CHECK(!runtime.scene.render(frame.surface, error) && error == sdk::Error3D::InvalidHandle);
+  }
+
+  void round_shadow_is_checked_at_load() {
+    auto limits = config();
+    limits.renderer.max_round_shadows = 1;
+    Runtime runtime(limits);
+    for(const char *bad : {"x=1\n RoundShadow3D opacity=2\n", "x=1\n RoundShadow3D max_height=0\n",
+                           "x=1\n RoundShadow3D\nentity ghost\n RoundShadow3D\n",
+                           "x=1\n RoundShadow3D\nentity two\n Transform3D\n RoundShadow3D\n"}) {
+      open_shadow(runtime, bad);
+      CHECK(!runtime.scene.active() && std::strstr(runtime.error.message, "RoundShadow3D"));
+    }
+    open_shadow(runtime, "x=1\n RoundShadow3D\n");
+    CHECK(runtime.scene.active());
+  }
+
   // A small person for ragdolls: a motion root, hips, a twist bone of no length, chest, head, two
   // arms and two legs. Each bone carries a slim box around the line to its end, so what is drawn
   // is where the bones are.
@@ -3150,7 +3255,7 @@ namespace {
   // is that of the blended limbs, so an arm that swings up keeps going instead of stopping dead.
   void ragdoll_starts_from_the_middle_of_a_fade() {
     Runtime runtime;
-    open_person(runtime, person_scene());
+    open_person(runtime, person_scene("", " RoundShadow3D\n"));
     Frame frame;
     const auto hero = runtime.world.find("hero");
     auto *animator = runtime.world.get<sdk::Animator3D>(hero);
@@ -4029,6 +4134,8 @@ int main() {
   animator3d_fades_between_clips_without_a_jump_or_an_allocation();
   animator3d_plays_an_upper_body_clip_over_the_body();
   ragdoll_starts_from_the_middle_of_a_fade();
+  round_shadow_finds_the_ground_below_its_entity();
+  round_shadow_is_checked_at_load();
   ragdoll_falls_onto_the_scene_colliders_and_rests();
   ragdoll_stays_put_when_its_entity_is_moved();
   stopping_a_ragdoll_resumes_the_clip_where_it_stood();

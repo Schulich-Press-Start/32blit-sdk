@@ -127,7 +127,7 @@ void set_shadows(sdk::GameScene &game, bool enabled) {
 
 Limits of these shadows:
 
-- They fall only on the one horizontal plane at `shadow_plane_y`. Raised floors, stairs, walls and other objects do not receive them, and an object does not shadow itself.
+- They fall only on the one horizontal plane at `shadow_plane_y`. Raised floors, stairs, walls and other objects do not receive them, and an object does not shadow itself. For a character on stairs and platforms, use a [round shadow](#round-shadows).
 - Only the directional light casts, and it must point downwards. Point lights and billboards cast no shadows.
 - Shadows are dark (black with the given opacity). [[sdk::DirectionalShadow3DValue]] has a `color` for games that use [[sdk::Renderer3D]] directly.
 - Meshes and cutout sprites in front still hide the shadow, so a shadow does not draw over a character standing on it.
@@ -135,6 +135,42 @@ Limits of these shadows:
 Shadows have a real cost, and it is larger than it looks. Profiling a private test game's Town and Route scenes on the Miyoo Mini Plus at 1 GHz put planar shadow drawing at 14.8% (Town) to 21.4% (Route) of sampled render time (`docs/3DPerformance.md`, "Lighting, texturing and presentation on the Miyoo at 1 GHz"). The renderer benchmark measures the other side of the same switch: at 1,480 imported triangles, turning `cast_shadows` on for **every** instance costs **+70.9%** renderer process CPU, and a level where everything casts recovers **41.5%** by stopping. So a level that casts everywhere is the expensive case, not a rounding error.
 
 Cost does not track visibility either. In that benchmark the projected shadows were hidden behind the objects casting them - turning them on changed 2 pixels of 76,800 - and the +70.9% was still charged. So set `cast_shadows` only on meshes whose shadow the player actually notices, such as characters, trees and buildings, not on ground tiles or small props, and check that the shadow is visible where you enabled it.
+
+## Round shadows
+
+A round shadow is a soft dark spot under a character or a pickup. It shows where a jump will land, and it
+works on stairs, platforms and slopes.
+
+1. Give the floor a `Collider3D`. The shadow falls on colliders, so a floor without one gets no shadow.
+2. Select the character and choose **Add Component > RoundShadow3D**.
+3. Move the character around in the 3D view. The shadow follows at once.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `visible` | true | Draw the shadow. |
+| `radius` | 0.5 | Size from the middle to the edge, in metres. It grows with the entity's scale. |
+| `opacity` | 0.5 | How dark the middle is, from 0 to 1. |
+| `max_height` | 4 | Height above the floor where the shadow is gone, in metres. |
+| `feet_y` | 0 | Height of the model's lowest point above the entity's position. Use -0.5 for a ball 1 metre wide. |
+| `collision_mask` | all | The [collision categories](../editor/entities.md#collision-categories) the shadow falls on. |
+
+What to expect:
+
+- **On a slope** the shadow lies flat against the surface.
+- **In the air** it fades with height and is gone at `max_height`.
+- **At a ledge** the part that would hang in the air is not drawn. Once the middle has passed the edge, the
+  shadow drops to the floor below and is paler there.
+- **Over a gap** deeper than `max_height`, or with no collider below, there is no shadow.
+- The character's own collider is ignored, and so is any collider its feet are inside, such as a hit box.
+- A character that goes limp with `Ragdoll3D` takes its shadow along.
+- It needs no light, does not follow the sun, and ignores the shape of the model. For a real outline on a
+  flat floor, use ground shadows. Using both for one character makes the floor twice as dark.
+
+A scene can have 32 of them. Each shadow in view asks the level once per frame what is below it.
+
+Without a scene, [[sdk::Renderer3D::set_round_shadows]] takes the shadows to draw, and
+[[sdk::find_round_shadow3d]] works one out from your own answer to "what is below this point":
+[Round shadows in code](../api/three_d.md#round-shadows).
 
 ## What lighting costs
 

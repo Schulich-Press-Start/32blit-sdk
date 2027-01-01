@@ -532,6 +532,7 @@ namespace {
     sdk::ComponentPool<sdk::Joint3D> joints{world, 16};
     sdk::ComponentPool<sdk::Rope3D> ropes{world, 16};
     sdk::ComponentPool<sdk::BuoyancyZone3D> buoyancy_zones{world, 16};
+    sdk::ComponentPool<sdk::RoundShadow3D> round_shadows{world, 16};
     sdk::Scene3D scene{small_config()};
     sdk::SceneRuntime scenes;
     std::vector<std::shared_ptr<const std::string>> sources;
@@ -731,6 +732,50 @@ TEST(Reprojection3DScene, OverlapShowsEveryFrameUnchangedOneFrameLater) {
   }
   reprojection.stop();
   EXPECT_EQ(reprojection.trace()[4].kind, sdk::ReprojectionFrameKind3D::Overlapped);
+}
+
+// A round shadow is placed when a frame is recorded, so each mode has to carry it to its own render.
+TEST(Reprojection3DScene, RoundShadowsAreDrawnInEveryMode) {
+  Runtime runtime;
+  runtime.project.put("shadow.scene",
+    "scene 1 Shadow\n"
+    "entity floor\n Transform3D rotation_x=-0.7071068 rotation_w=0.7071068 scale_x=4 scale_y=4\n"
+    " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json lighting=0\n"
+    "entity ground\n Transform3D y=-0.5\n Collider3D size_x=8 size_y=1 size_z=8\n"
+    "entity hero\n Transform3D y=0.5\n RoundShadow3D radius=1 opacity=0.9\n"
+    "entity camera\n Transform3D z=5\n Camera3D far_plane=20\n");
+  ASSERT_TRUE(runtime.load("shadow.scene")) << runtime.error.message;
+  sdk::Camera3DValue camera;
+  camera.position = {0, 4, 5};
+  camera.target = {0, 0, 0};
+  camera.far_plane = 20;
+  auto *hero = runtime.world.get<sdk::Transform3D>(runtime.world.find("hero"));
+  auto *shadow = runtime.world.get<sdk::RoundShadow3D>(runtime.world.find("hero"));
+  Screen bare, truth[4], shown;
+  sdk::Error3D error = sdk::Error3D::None;
+  shadow->visible = false;
+  ASSERT_TRUE(runtime.scene.render(bare.surface, error, &camera));
+  shadow->visible = true;
+  for(size_t i = 0; i < 4; ++i) {
+    hero->x = float(i) * 0.4f;
+    ASSERT_TRUE(runtime.scene.render(truth[i].surface, error, &camera));
+    EXPECT_GT(differing(truth[i], bare), 100u);
+  }
+  for(const auto mode : {sdk::ReprojectionMode3D::Off, sdk::ReprojectionMode3D::Overlap, sdk::ReprojectionMode3D::Adaptive,
+                         sdk::ReprojectionMode3D::Always}) {
+    if(mode != sdk::ReprojectionMode3D::Off && !sdk::Reprojection3D::available()) continue;
+    sdk::Reprojection3D reprojection(runtime.scene, traced(mode));
+    hero->x = 0;
+    for(int i = 0; i < 3; ++i) ASSERT_TRUE(reprojection.render(shown.surface, camera, {}, error)) << sdk::error_text(error);
+    EXPECT_EQ(differing(shown, truth[0]), 0u) << int(mode);
+    if(mode == sdk::ReprojectionMode3D::Overlap)
+      for(size_t i = 1; i < 4; ++i) {
+        hero->x = float(i) * 0.4f;
+        ASSERT_TRUE(reprojection.render(shown.surface, camera, {}, error));
+        EXPECT_EQ(differing(shown, truth[i - 1]), 0u) << i;
+      }
+    reprojection.stop();
+  }
 }
 
 TEST(Reprojection3DScene, OverlapNeverShowsTheOldSceneAndCanChangeMode) {

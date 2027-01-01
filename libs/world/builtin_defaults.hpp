@@ -43,6 +43,7 @@ namespace sdk {
     static constexpr PostFx3D post_fx3d{};
     static constexpr AudioEmitter3D audio_emitter3d{};
     static constexpr AudioZone3D audio_zone3d{};
+    static constexpr RoundShadow3D round_shadow3d{};
     static constexpr Animator3D animator3d{};
     static constexpr Ragdoll3D ragdoll3d{};
     static constexpr CameraRig3D camera_rig3d{};
@@ -80,6 +81,7 @@ namespace sdk {
     if(&info == component_info<PostFx3D>()) return &post_fx3d;
     if(&info == component_info<AudioEmitter3D>()) return &audio_emitter3d;
     if(&info == component_info<AudioZone3D>()) return &audio_zone3d;
+    if(&info == component_info<RoundShadow3D>()) return &round_shadow3d;
     if(&info == component_info<Animator3D>()) return &animator3d;
     if(&info == component_info<Ragdoll3D>()) return &ragdoll3d;
     if(&info == component_info<CameraRig3D>()) return &camera_rig3d;

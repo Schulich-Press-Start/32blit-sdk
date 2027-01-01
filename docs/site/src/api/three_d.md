@@ -255,6 +255,33 @@ The renderer can project instances onto one horizontal ground plane. Turn it on 
 
 Casting is expensive and the price is not proportional to what you can see. With every instance casting, ground shadows cost **+70.9%** renderer process CPU at 1,480 imported triangles on a Miyoo Mini Plus at 1 GHz, and in that measurement the projected shadows were hidden behind the casting geometry (2 pixels of 76,800 changed) while the cost was still charged. `Stats3D::submitted_triangles` does not count shadow triangles, so a per-triangle figure will not show them either: compare total render time. Enable `cast_shadows` per mesh and confirm the shadow is visible.
 
+### Round shadows
+
+[[sdk::Renderer3D::set_round_shadows]] draws soft round spots on surfaces: one [[sdk::RoundShadow3DValue]] each, with a centre, the direction the surface faces, a radius and a darkness. They stay until the next call. A shadow darkens only pixels that lie on its own surface, so it stops at the edge of a step and never covers the character standing in it. `Config3D::max_round_shadows` is the limit, 32 by default.
+
+[[sdk::find_round_shadow3d]] in `round_shadow_3d.hpp` places one under an object. You answer one question: what is straight below this point?
+
+```cpp
+#include "round_shadow_3d.hpp"
+
+// The level of this game is a grid of blocks with flat tops.
+bool block_below(sdk::Vec3D origin, float distance, sdk::RoundShadowGround3D &ground) {
+  const float top = block_height(origin.x, origin.z);
+  if(top > origin.y || origin.y - top > distance) return false;
+  ground.point = {origin.x, top, origin.z};
+  return true;
+}
+
+void place_shadow(sdk::Vec3D feet, sdk::Error3D &error) {
+  sdk::RoundShadowStyle3D style;
+  sdk::RoundShadow3DValue shadow;
+  const bool found = sdk::find_round_shadow3d(feet, style, block_below, shadow);
+  renderer->set_round_shadows(&shadow, found ? 1 : 0, error);
+}
+```
+
+It returns false over a gap deeper than `style.max_height` and with nothing below. Saved scenes use the [RoundShadow3D component](../start/3d-lighting.md#round-shadows), which asks the scene's colliders.
+
 ## Lighting, texture mapping and filtering
 
 Each instance has its own [[sdk::MeshRenderOptions3D]], set with [[sdk::Renderer3D::set_render_options]]. Instances that share a mesh can use different options.

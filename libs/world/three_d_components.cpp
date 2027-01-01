@@ -28,6 +28,7 @@ namespace sdk {
                 r, g, b, textured, texture, vertex_colors);
   SDK_COMPONENT(Camera3D, fov, near_plane, far_plane, active);
   SDK_COMPONENT(Light3D, kind, r, g, b, intensity, range, enabled, cast_shadows, shadow_plane_y, shadow_opacity, ambient);
+  SDK_COMPONENT(RoundShadow3D, visible, radius, opacity, max_height, feet_y, collision_mask);
   SDK_COMPONENT(Motion3D, velocity_x, velocity_y, velocity_z, angular_x, angular_y, angular_z, enabled);
   SDK_COMPONENT(Sprite3D, asset, clip, width, height, pivot_x, pivot_y, billboard, visible, flip_x, lit,
                 r, g, b, opacity, blend, alpha_cutoff, filter, clip_bottom);
@@ -238,6 +239,14 @@ namespace sdk {
     if(value.filter > TextureFilter3D::PixelArt) return "Decal3D filter must be 0 (nearest) or 1 (pixel-art).";
     return billboard_parameters(value.width, value.height, value.pivot_x, value.pivot_y,
                                 BillboardMode3D::Fixed, value.opacity, value.blend, value.alpha_cutoff);
+  }
+
+  const char *validate_round_shadow3d(const RoundShadow3D &value) noexcept {
+    if(!(value.radius > 0 && value.radius <= 1000)) return "RoundShadow3D radius must be more than 0 and at most 1000 metres.";
+    if(!(value.opacity >= 0 && value.opacity <= 1)) return "RoundShadow3D opacity must be between 0 and 1.";
+    if(!(value.max_height > 0 && value.max_height <= 1000)) return "RoundShadow3D max_height must be more than 0 and at most 1000 metres.";
+    if(!(std::fabs(value.feet_y) <= 1000)) return "RoundShadow3D feet_y must be between -1000 and 1000 metres.";
+    return nullptr;
   }
 
   const char *validate_uvscroll3d(const UvScroll3D &value) noexcept {

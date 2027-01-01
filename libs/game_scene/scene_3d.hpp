@@ -326,6 +326,8 @@ namespace sdk {
     std::vector<Billboard> billboards;
     /// @brief Dynamic billboards the caller draws itself.
     std::vector<Overlay> overlays;
+    /// @brief Round shadows, already placed on the ground.
+    std::vector<RoundShadow3DValue> round_shadows;
   };
   /// @brief Chooses the sprite billboards Scene3D::record() returns as overlays instead of drawing.
   struct SceneDynamicFilter3D {

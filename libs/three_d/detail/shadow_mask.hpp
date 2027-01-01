@@ -38,6 +38,24 @@ struct Blend {
   uint16_t color = 0, weight = 0;
 };
 
+// Whether the stored depth of a pixel is the receiving surface, whose depth there is `surface`.
+inline bool on_surface(uint16_t stored, int surface) noexcept {
+  const int tolerance = (surface >> 8) + 4;
+  // Zero is a cleared pixel. Each subtraction wraps to a large number below the range it tests.
+  return uint32_t(stored) - 1u < 0x7fffu && uint32_t(int(stored) - surface + tolerance) <= uint32_t(2 * tolerance);
+}
+#if BLIT3D_SHADOW_NEON
+inline uint16x8_t on_surface(int16x8_t stored, int16x8_t surface) noexcept {
+  const int16x8_t tolerance = vaddq_s16(vshrq_n_s16(surface, 8), vdupq_n_s16(4));
+  const uint16x8_t near = vcleq_u16(vreinterpretq_u16_s16(vabdq_s16(stored, surface)), vreinterpretq_u16_s16(tolerance));
+  return vandq_u16(near, vcgtq_s16(stored, vdupq_n_s16(0)));
+}
+// Channels times 64 to RGB565, keeping the whole part of each.
+inline uint16x8_t pack_64ths(uint16x8_t r, uint16x8_t g, uint16x8_t b) noexcept {
+  return vsriq_n_u16(vsriq_n_u16(vshlq_n_u16(r, 5), vshlq_n_u16(g, 4), 5), vshlq_n_u16(b, 5), 11);
+}
+#endif
+
 // One bit per pixel of a band. Triangles of every caster set bits; shade() then visits each covered
 // pixel once, so overlapping triangles and casters cost no depth reads and cannot darken twice.
 // shade() leaves the mask empty for the next band.
@@ -102,10 +120,7 @@ public:
           const int32x4_t start4 = vdupq_n_s32(int32_t(start));
           const int16x8_t ground = vmaxq_s16(vcombine_s16(vqshrn_n_s32(vaddq_s32(start4, ramp0), 15),
                                                           vqshrn_n_s32(vaddq_s32(start4, ramp1), 15)), vdupq_n_s16(0));
-          const int16x8_t stored = vreinterpretq_s16_u16(vld1q_u16(depth + x));
-          const int16x8_t tolerance = vaddq_s16(vshrq_n_s16(ground, 8), vdupq_n_s16(4));
-          uint16x8_t write = vcleq_u16(vreinterpretq_u16_s16(vabdq_s16(stored, ground)), vreinterpretq_u16_s16(tolerance));
-          write = vandq_u16(write, vcgtq_s16(stored, vdupq_n_s16(0)));
+          uint16x8_t write = on_surface(vreinterpretq_s16_u16(vld1q_u16(depth + x)), ground);
           write = vandq_u16(write, vtstq_u16(vdupq_n_u16(uint16_t(group)), lanes));
           const uint8x8_t any = vmovn_u16(write);
           if(!vget_lane_u64(vreinterpret_u64_u8(any), 0)) continue;
@@ -113,9 +128,7 @@ public:
           const uint16x8_t r = vmlaq_u16(red, vshrq_n_u16(pixel, 11), keep);
           const uint16x8_t g = vmlaq_u16(green, vandq_u16(vshrq_n_u16(pixel, 5), vdupq_n_u16(63)), keep);
           const uint16x8_t b = vmlaq_u16(blue, vandq_u16(pixel, vdupq_n_u16(31)), keep);
-          // Each sum is channel * 64; keep the whole part of each channel in its RGB565 place.
-          const uint16x8_t mixed = vsriq_n_u16(vsriq_n_u16(vshlq_n_u16(r, 5), vshlq_n_u16(g, 4), 5), vshlq_n_u16(b, 5), 11);
-          vst1q_u16(pixels + x, vbslq_u16(write, mixed, pixel));
+          vst1q_u16(pixels + x, vbslq_u16(write, pack_64ths(r, g, b), pixel));
 #else
           uint32_t fixed = start;
           for(int lane = 0; lane < 8; ++lane, fixed += plane.dx) {
@@ -187,9 +200,7 @@ private:
   }
 
   static bool on_ground(uint16_t stored, uint32_t fixed) noexcept {
-    const int ground = std::max(int32_t(fixed) >> 15, 0), tolerance = (ground >> 8) + 4;
-    // Zero is a cleared pixel. Each subtraction wraps to a large number below the range it tests.
-    return uint32_t(stored) - 1u < 0x7fffu && uint32_t(int(stored) - ground + tolerance) <= uint32_t(2 * tolerance);
+    return on_surface(stored, std::max(int32_t(fixed) >> 15, 0));
   }
 
   uint32_t bits_[words * Rows]{};

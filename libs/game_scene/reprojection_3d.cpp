@@ -230,10 +230,11 @@ struct Reprojection3D::Impl {
       if(!direct) return fail_allocation();
     }
     const size_t draws = scene.config().max_draws;
-    reserve(packet, draws);
+    const size_t shadows = scene.config().renderer.max_round_shadows;
+    reserve(packet, draws, shadows);
 #if BLIT_SCENE_HAS_THREADS
-    reserve(pending, draws);
-    reserve(working, draws);
+    reserve(pending, draws, shadows);
+    reserve(working, draws, shadows);
 #endif
     overlays.reserve(draws);
     keys.reset(new(std::nothrow) uint16_t[size_t(view_width) * size_t(view_height)]());
@@ -289,10 +290,11 @@ struct Reprojection3D::Impl {
     disable_capture();
   }
 
-  static void reserve(ScenePacket3D &each, size_t draws) {
+  static void reserve(ScenePacket3D &each, size_t draws, size_t shadows) {
     each.instances.reserve(draws);
     each.billboards.reserve(draws);
     each.overlays.reserve(draws);
+    each.round_shadows.reserve(shadows);
   }
 
   bool screen_fits(const blit::Surface &screen) const {
@@ -497,6 +499,7 @@ struct Reprojection3D::Impl {
       if(stopping) break;
       pending.instances.swap(working.instances);
       pending.billboards.swap(working.billboards);
+      pending.round_shadows.swap(working.round_shadows);
       copy_values(pending, working);
       const uint64_t seq = pending_seq, record_ns = pending_record_ns;
       const bool with_depth = pending_depth;
@@ -556,6 +559,7 @@ struct Reprojection3D::Impl {
   void submit_locked(uint64_t record_ns) {
     pending.instances.swap(packet.instances);
     pending.billboards.swap(packet.billboards);
+    pending.round_shadows.swap(packet.round_shadows);
     copy_values(packet, pending);
     pending_record_ns = record_ns;
     pending_depth = capturing;

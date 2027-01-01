@@ -2275,6 +2275,22 @@ Images were compared with the previous path on ARM: 120 frames of the scenes abo
 
 `Blit3D.GroundShadow` compares half the faces with all faces, requires identical coverage, and checks both against a double-precision reference.
 
+### Round shadows
+
+`detail/round_shadow.hpp` draws soft discs for `set_round_shadows()`. A position on the disc divided by view depth is linear on the screen, and so is stored depth, so the three planes come from one 3x3 inverse per shadow and frame. A row solves one quadratic for the columns inside the disc, and each pixel there needs one reciprocal, the receiver test of the mask above and one blend. NEON handles eight pixels at a time. Part of a disc behind the camera skips the quadratic and relies on the pixel test.
+
+Not measured on a device yet. To measure, compare the same command with and without `--round-shadows`:
+
+```sh
+blit_renderer_bench --cubes 64 --frames 60
+blit_renderer_bench --cubes 64 --frames 60 --round-shadows 16
+# No pixel of these is rejected by depth. The plate alone is the base.
+blit_renderer_bench --cubes 64 --frames 60 --occluder 6
+blit_renderer_bench --cubes 64 --frames 60 --occluder 6 --round-shadows 16 --round-shadow-radius 10
+```
+
+In a scene each visible `RoundShadow3D` adds one ray per drawn frame.
+
 ### Fades and the upper-body layer
 
 `SkeletonPlayer3D` blends bones, never vertices, so the cost per skinned vertex does not change. A fade samples two clips and blends each bone once more; the upper body does the same for its own bones. Not measured on a device yet. `blit_skin_bench --player 8 --player-mode plain|fade|upper|both` times only this work for eight characters of 24 bones.

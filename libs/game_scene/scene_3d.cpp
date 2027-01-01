@@ -12,6 +12,7 @@
 #include "../three_d/billboard_math.hpp"
 #include "../three_d/detail/cpu_profile.hpp"
 #include "../three_d/ragdoll_3d.hpp"
+#include "../three_d/round_shadow_3d.hpp"
 #include "../three_d/skeleton_3d.hpp"
 #include "../three_d/vec3d_math.hpp"
 #include "scene_threads.hpp"
@@ -110,6 +111,12 @@ BLIT3D_VARIANT_BEGIN
       Ragdoll3D value{};
       // This body cannot fall at all: wait for an edit instead of trying on every step.
       bool failed = false;
+    };
+    // One RoundShadow3D component, in a list of its own for the same reason.
+    struct RoundShadowSource3D {
+      uint32_t object = scene_end;
+      // The live component as last read and validated.
+      RoundShadow3D value{};
     };
     // One Animator3D's prepared rig: the skeleton, its player and a target per primitive. A target
     // either rewrites a private mesh or places a shared static mesh through a single bone pose.
@@ -522,6 +529,9 @@ BLIT3D_VARIANT_BEGIN
       std::vector<RagdollSlot3D> ragdolls;
       // The scene's Ragdoll3D components, in object order.
       std::vector<LimpControl3D> limp_controls;
+      // The scene's RoundShadow3D components, and the shadows of the last frame render() drew.
+      std::vector<RoundShadowSource3D> round_shadow_sources;
+      std::vector<RoundShadow3DValue> round_shadows;
       // Vertices rewritten by the last update(); the sum over every rig that was enabled.
       uint32_t skinned_vertices = 0;
       ~Prepared3D() {
@@ -952,6 +962,8 @@ BLIT3D_VARIANT_BEGIN
       // A second entity to skip. A camera rig needs both: the view is not stopped by its own collider,
       // and it is not stopped by the character it is meant to look at.
       size_t ignore2=SIZE_MAX;
+      // Pass through colliders the query starts inside, such as a hit box around the one who asks.
+      bool skip_surrounding=false;
       // Which object the nearest touch came from, so a caller can name the entity it hit. Mutable
       // because answering a query is a const operation on the level; the index is an out-parameter.
       mutable size_t hit_object=SIZE_MAX;
@@ -976,6 +988,7 @@ BLIT3D_VARIANT_BEGIN
           if(!volume.valid||!(mask&category_bit(volume.category))) continue;
           ShapeContact3D hit;
           if(!ray_collider3d(volume,centre,direction,distance,radius,hit)) continue;
+          if(skip_surrounding&&hit.depth>0) continue;
           if(best<0||hit.distance<best) {best=hit.distance;found=hit;hit_object=index;}
         }
         if(best<0) return false;
@@ -2265,6 +2278,18 @@ BLIT3D_VARIANT_BEGIN
           control.value=*live;control.failed=false;
         }
       }
+      if(!state.round_shadow_sources.empty()) {
+        const auto *shadows=world.component_pool<RoundShadow3D>();
+        for(auto &source:state.round_shadow_sources) {
+          const auto &object=state.objects[source.object];
+          if(!object.alive) continue;
+          const auto *live=shadows?shadows->get(object.entity):nullptr;
+          if(!live) return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
+          if(!changed(*live,source.value)) continue;
+          if(const char *reason=validate_round_shadow3d(*live)) return invalid(reason,Error3D::InvalidRenderOptions);
+          source.value=*live;
+        }
+      }
       if(!same_structure) {
         PreparedEntityCheck membership{state.entities};
         world.each<Transform3D>(membership);
@@ -2294,6 +2319,10 @@ BLIT3D_VARIANT_BEGIN
         size_t prepared_ragdolls=0;
         for(const auto &control:state.limp_controls) if(state.objects[control.object].alive) ++prepared_ragdolls;
         if(ragdolls && ragdolls->size()!=prepared_ragdolls) membership.unknown=true;
+        const auto *shadows=world.component_pool<RoundShadow3D>();
+        size_t prepared_shadows=0;
+        for(const auto &source:state.round_shadow_sources) if(state.objects[source.object].alive) ++prepared_shadows;
+        if(shadows && shadows->size()!=prepared_shadows) membership.unknown=true;
         if(membership.unknown)
           return invalid("New 3D entity needs explicit reload/restore to prepare its resources");
         state.structure_version=world.structure_version();
@@ -2433,6 +2462,50 @@ BLIT3D_VARIANT_BEGIN
       frame.point_count = 0;
       if(!state.lamps.empty()) select_frame_lights(state, frame.camera, state.lamps, frame.points, frame.point_count);
       return true;
+    }
+    // Round shadows of one frame: one ray down per shadow the camera could see. Call it once the camera
+    // and zones are final.
+    static void find_round_shadows(Prepared3D &state, const Camera3DValue &camera, std::vector<RoundShadow3DValue> &shadows) noexcept {
+      shadows.clear();
+      if(state.round_shadow_sources.empty()) return;
+      if(state.collider_bounds_dirty) refresh_collider_bounds(state);
+      const Frustum3D view(camera);
+      for(const auto &source : state.round_shadow_sources) {
+        const auto &object = state.objects[source.object];
+        const auto &value = source.value;
+        if(!object.alive || !value.visible || (object.has_mesh && !object.mesh.visible) || !submitted(state, source.object)) continue;
+        const auto &m = object.render_world.m;
+        RoundShadowStyle3D style;
+        style.radius = value.radius * std::max(std::hypot(m[0], m[4], m[8]), std::hypot(m[2], m[6], m[10]));
+        style.opacity = value.opacity;
+        style.max_height = value.max_height;
+        Vec3D feet{m[3] + m[1] * value.feet_y, m[7] + m[5] * value.feet_y, m[11] + m[9] * value.feet_y};
+        if(object.rig && object.rig->ragdoll) {
+          // A limp body leaves its entity behind: use the middle of its joints and the lowest of them.
+          const auto &body = object.rig->ragdoll->body;
+          const unsigned count = body.particle_count();
+          feet = {0, INFINITY, 0};
+          for(unsigned index = 0; index < count; ++index) {
+            const auto joint = body.particle(index);
+            feet.x += joint.x / float(count);
+            feet.y = std::min(feet.y, joint.y - body.particle_radius(index));
+            feet.z += joint.z / float(count);
+          }
+        }
+        const float reach = style.radius;
+        if(!view.intersects_box({feet.x - reach, feet.y - style.max_height - reach, feet.z - reach}, {feet.x + reach, feet.y + reach, feet.z + reach})) continue;
+        LevelQuery3D query{state, value.collision_mask};
+        query.ignore = source.object;
+        query.skip_surrounding = true;
+        const auto below = [&query](Vec3D origin, float distance, RoundShadowGround3D &ground) {
+          ShapeContact3D contact;
+          if(!query(origin, {0, -1, 0}, distance, 0, contact)) return false;
+          ground = {contact.point, contact.normal};
+          return true;
+        };
+        RoundShadow3DValue shadow;
+        if(find_round_shadow3d(feet, style, below, shadow)) shadows.push_back(shadow);
+      }
     }
     // The world box of a Zone3D: authored half-extents taken through the entity's world pose.
     // An unrotated pose gives exactly to_zone3d_bounds(); a rotated or parented pose gives the
@@ -2970,6 +3043,13 @@ BLIT3D_VARIANT_BEGIN
         Object3D object;
         object.document_index = static_cast<uint32_t>(index);
         if(!read_object(source_doc, source, object, error)) return false;
+        RoundShadow3D round_shadow;
+        bool has_round_shadow = false;
+        if(!source_doc.decode(source, round_shadow, has_round_shadow, error)) return false;
+        if(has_round_shadow) {
+          if(!object.has_transform) return fail_scene(error, source_doc, &source, "RoundShadow3D requires Transform3D on the same entity");
+          if(const char *reason = validate_round_shadow3d(round_shadow)) return fail_scene(error, source_doc, &source, reason);
+        }
         const bool relevant = object.has_transform || object.has_mesh || object.has_camera || object.has_light || object.has_motion ||
           object.has_parent || object.has_rigid_body || object.has_collider || object.has_velocity || object.has_joint || object.has_rope || object.has_zone || object.has_sprite || object.has_ui ||
           object.has_visibility_zone || object.has_portal || object.has_membership || object.has_lod ||
@@ -2987,6 +3067,11 @@ BLIT3D_VARIANT_BEGIN
           state->document_objects[index]=static_cast<uint32_t>(state->objects.size()-1);
           if(object.has_uv_scroll) state->uv_objects.push_back(state->document_objects[index]);
           if(object.has_ragdoll) state->limp_controls.push_back({state->document_objects[index]});
+          if(has_round_shadow) {
+            state->round_shadow_sources.push_back({state->document_objects[index], round_shadow});
+            if(state->round_shadow_sources.size() > config().renderer.max_round_shadows)
+              return fail_scene(error, source_doc, &source, "RoundShadow3D components exceed the renderer's max_round_shadows");
+          }
           if(object.has_audio_zone) state->has_audio_zones=true;
           if(object.has_post_fx) {
             const auto slot=state->document_objects[index];
@@ -3318,6 +3403,7 @@ BLIT3D_VARIANT_BEGIN
       // time: adding or removing a component needs a reload.
       state->links.reserve(size_t(portals) * 2);
       state->lamps.reserve(state->objects.size());
+      state->round_shadows.reserve(state->round_shadow_sources.size());
       if(!state->post_fx_objects.empty()) {
         state->post_fx.prepare(Renderer3D::render_width(),Renderer3D::render_height());
         // Effects are applied before the enlargement, also in a scene with nothing to render.
@@ -3860,6 +3946,7 @@ BLIT3D_VARIANT_BEGIN
       if(impl_->active && !impl_->active->post_fx_objects.empty() && !impl_->runtime_values(*impl_->active,error)) return false;
       if(impl_->session->renderer) {
         if(!impl_->session->renderer->set_directional_shadows({},error) ||
+           !impl_->session->renderer->set_round_shadows(nullptr,0,error) ||
            !impl_->session->renderer->render_instances(target, nullptr, 0, error)) return false;
         return finish_frame();
       }
@@ -3899,6 +3986,8 @@ BLIT3D_VARIANT_BEGIN
        !state.renderer->set_directional_light(directional.direction, directional.color, directional.intensity, error) ||
        !state.renderer->set_directional_shadows(directional.shadows,error) ||
        !state.renderer->set_ambient(directional.ambient,error)) return false;
+    Impl::find_round_shadows(state, frame.camera, state.round_shadows);
+    if(!state.renderer->set_round_shadows(state.round_shadows.data(), state.round_shadows.size(), error)) return false;
     for(uint8_t slot = 0; slot < 4; ++slot) {
       const auto &point = frame.points[slot];
       if(!state.renderer->set_point_light(slot, point.position, point.color, slot < frame.point_count ? point.range : 1,
@@ -3995,6 +4084,7 @@ BLIT3D_VARIANT_BEGIN
     packet.instances.clear();
     packet.billboards.clear();
     packet.overlays.clear();
+    packet.round_shadows.clear();
     packet.empty = !has_geometry();
     packet.post_fx={};
     if(packet.empty) {
@@ -4017,6 +4107,7 @@ BLIT3D_VARIANT_BEGIN
     packet.light_intensity = frame.directional.intensity;
     packet.shadows = frame.directional.shadows;
     packet.ambient = frame.directional.ambient;
+    Impl::find_round_shadows(state, frame.camera, packet.round_shadows);
     packet.post_fx = Impl::screen_effects(state);
     for(uint8_t slot = 0; slot < 4; ++slot) {
       const auto &point = frame.points[slot];
@@ -4109,11 +4200,13 @@ BLIT3D_VARIANT_BEGIN
     auto *renderer = impl_->session->renderer.get();
     if(packet.epoch != impl_->session->epoch || !renderer) { error = Error3D::InvalidHandle; return false; }
     if(packet.empty || !impl_->active) {
-      if(!renderer->set_directional_shadows({},error) || !renderer->render_instances(surface, nullptr, 0, error)) return false;
+      if(!renderer->set_directional_shadows({},error) || !renderer->set_round_shadows(nullptr,0,error) ||
+         !renderer->render_instances(surface, nullptr, 0, error)) return false;
     } else {
       if(!renderer->set_camera(packet.camera, error) ||
          !renderer->set_directional_light(packet.light_direction, packet.light_color, packet.light_intensity, error) ||
          !renderer->set_directional_shadows(packet.shadows, error) ||
+         !renderer->set_round_shadows(packet.round_shadows.data(), packet.round_shadows.size(), error) ||
          !renderer->set_ambient(packet.ambient, error)) return false;
       for(uint8_t slot = 0; slot < 4; ++slot) {
         const auto &point = packet.points[slot];

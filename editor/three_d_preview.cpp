@@ -880,6 +880,7 @@ namespace editor {
       // reports it with file and line.
       else if(name=="Animator3D") validate(sdk::Animator3D{},sdk::validate_animator3d);
       else if(name=="Ragdoll3D") validate(sdk::Ragdoll3D{},sdk::validate_ragdoll3d);
+      else if(name=="RoundShadow3D") validate(sdk::RoundShadow3D{},sdk::validate_round_shadow3d);
       // CharacterController3D and TriggerVolume3D hold only numbers, so the SDK's own validator
       // catches a bad capsule or volume as the field is typed, rather than at the prepare below.
       else if(name=="CharacterController3D") validate(sdk::CharacterController3D{},sdk::validate_character_controller3d);
