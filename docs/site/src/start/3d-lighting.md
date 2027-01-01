@@ -90,7 +90,14 @@ What to expect:
 - `Bake light` leaves spot lights out, because they shine on baked surfaces while the game runs.
 - With [reprojection](3d-reprojection.md) set to `Always`, a carried flashlight moves only when a new picture is rendered, so it can trail a fast turn for a moment.
 
-The cost grows with the part of the screen the cone covers, not with the number of triangles. A small pool is cheap; a wide flashlight close to a wall is the expensive case, and lights that overlap each pay for the pixels they share. A scene without spot lights pays nothing.
+The cost grows with the part of the screen the cones cover, not with the number of triangles. On a Miyoo Mini Plus at 1 GHz and 320x240, over one flat wall, spot lights added this much to a frame:
+
+| Lights | Time added |
+| --- | --- |
+| 1, 2 or 4 small pools, each about 6% of the screen | 0.3, 0.6 or 1.1 ms |
+| 1, 2 or 4 large pools over the same place, each more than half of the screen | 1.4, 2.4 or 4.0 ms |
+
+So plan for **one flashlight, or up to four small lamps**, and keep all pools together under about 40% of the screen. For a flashlight held by a camera with a 60 degree view, an `angle` of 50 or less stays under that; the default is 40. Scenes with many edges cost more than a flat wall. A scene without spot lights pays nothing.
 
 ## Ambient light
 

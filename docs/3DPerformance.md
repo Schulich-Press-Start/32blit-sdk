@@ -2528,14 +2528,16 @@ Recovering the exact surface colour by drawing the lit meshes a second time was 
 - **Reuse.** With `set_band_reuse`, a light that changes redraws only the bands it reaches.
 - **Identical results.** The pass is written once over the small set of operations in `detail/spot_lanes.hpp`, which has a NEON and a plain version, including the reciprocal estimate. Both give the same picture. Every row is computed from the screen's centre, so neither bands nor a guard band move the light or its rounding pattern.
 
-The first version measured every pixel in floating point. Added time on a Miyoo Mini Plus at 1 GHz, 320x240, two lanes, four bands, over the same frame without lights:
+The first version measured every pixel in floating point; the present one works in cells. Added time on a Miyoo Mini Plus at 1 GHz, 320x240, two lanes, four bands, over the same frame without lights:
 
-| Lights | Changed pixels | Wall ms | CPU ms, both lanes |
-|---|---:|---:|---:|
-| 1 / 2 / 4 small | 4,622 / 9,232 / 18,457 | 0.43 / 0.88 / 1.20 | 0.54 / 1.09 / 2.12 |
-| 1 / 2 / 4 large | 41,837 / 47,947 / 53,172 | 2.39 / 4.00 / 7.39 | 3.99 / 7.14 / 13.35 |
+| Lights | Wall ms, first version | Wall ms, cells | CPU ms, first version | CPU ms, cells |
+|---|---:|---:|---:|---:|
+| 1 / 2 / 4 small | 0.43 / 0.88 / 1.20 | 0.34 / 0.61 / 1.08 | 0.54 / 1.09 / 2.12 | 0.48 / 0.83 / 1.65 |
+| 1 / 2 / 4 large | 2.39 / 4.00 / 7.39 | 1.38 / 2.41 / 3.99 | 3.99 / 7.14 / 13.35 | 2.55 / 4.16 / 6.94 |
 
-One large light cost about 95 cycles per changed pixel, 81 per visited one: it visits 49,384 pixels and changes 85% of them. Skipping pixels could therefore not help much, and the work per pixel had to go down. The version above with cells replaced it and has not been measured on the device yet. To price it, use a flat wall that fills the screen, and the same frame without the lights:
+The timed build with cells also prefetched memory and skipped the edge work inside the inner cone. It draws the same pictures as the code kept here, which does neither and has not been timed on its own.
+
+One large light visits 49,384 pixels and changes 85% of them, so skipping pixels could not help much and the work per pixel had to go down: from 81 to 52 cycles of CPU time per visited pixel. That still misses the goal of 1 ms for one light over more than half of the screen. Between the small and the large pool, 1 ms is reached at about 33,000 visited pixels, or 40% of a 320x240 screen. This is an interpolation on one flat wall; depth edges cost more. To price it, use a flat wall that fills the screen, and the same frame without the lights:
 
 ```sh
 blit_renderer_bench --cubes 64 --occluder 6 --frames 60
