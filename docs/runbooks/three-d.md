@@ -46,6 +46,7 @@ Use this before touching `libs/three_d/`, `libs/game_scene/scene_3d*`, `tools/th
 | `BLIT3D_WIDTH` / `BLIT3D_HEIGHT` | `160/120`, `320/240`, `480/272`, `640/480` | One profile per executable. STM32 supports only `160x120` and `320x240`. Saved `render3d` in `blit-project.json` overrides stale `-D`/cache values. |
 | `BLIT3D_RENDER_VARIANTS` | empty (default) or a list of `WIDTHxHEIGHT` sizes | Editor only. Replaces the single `Blit3DPip3D`/`Blit3D` build with `Blit3DPip3D_<size>`/`Blit3D_<size>` per listed size; each copy's symbols live in their own namespace (`BLIT3D_VARIANT`, see `render_variant.hpp`; Pip3D's `pip3D`/`pipcore` renamed by macro, sources and overlay patches unchanged) so all link into one program. Games never set it. |
 | `BLIT3D_GUARD_BAND` | `0` (default), `16`, `32` | Games with threads only: an explicit value is an error with `BLIT3D_RENDER_VARIANTS`, on the 32blit (`Generic`) and on Emscripten; a project's `render3d.guard_band` is ignored with a warning on the 32blit and Emscripten. Renders `BLIT3D_WIDTH + 2*G` x `BLIT3D_HEIGHT + 3*G/2` while the screen stays `BLIT3D_WIDTH` x `BLIT3D_HEIGHT` (`Renderer3D::screen_width/height`); `Scene3D::render` crops a screen-sized target, `Reprojection3D` warps from the wider frame. `render3d.guard_band` in `blit-project.json` overrides it. Check with `-DBLIT3D_WIDTH=320 -DBLIT3D_HEIGHT=240 -DBLIT3D_GUARD_BAND=16`, filter `Reprojection3DGuardBand`. |
+| `BLIT3D_OUTPUT_SCALE` | `1` (default), `2` | `2` needs a 160x120 or 320x240 size, and 160x120 on the 32blit (`Generic`) and Emscripten, where a project's `render3d.output_scale` is ignored with a warning instead; not with `BLIT3D_RENDER_VARIANTS`. `Renderer3D::screen_width/height` become twice the 3D size and `render_width/height` do not change. `Scene3D` and `Reprojection3D` render, warp and grade at the 3D size and call `upscale3d()` (`upscale_3d.hpp`, kernels in `detail/upscale_kernels.hpp`) exactly once per presented frame; `Overlap` enlarges straight from the finished frame and grades it in place, so such a slot is never a warp source. Check with `-DBLIT3D_WIDTH=320 -DBLIT3D_HEIGHT=240 -DBLIT3D_OUTPUT_SCALE=2`, with and without `-DBLIT3D_GUARD_BAND=16`, filter `OutputScale\|Upscale`. |
 | `BLIT3D_BANDS` | `1..32` (default `8`) | Must divide the render height (with any guard band) exactly with `>= 9` rows/band (exposure sampling reaches `floor(3*band_height/4)+2`). |
 | `BLIT3D_RENDER_THREADS` | `1` (default) or `2` | `2` adds a persistent worker claiming disjoint bands; band 0 stays on owner; `render()` finishes all writes before return. Public API remains single-owner-thread. |
 | `BLIT3D_RENDER_WORKER_CPU` | `-1` (default) or `0..1023` | Linux + `BLIT3D_RENDER_THREADS=2` only. Pins worker once at startup; fails if CPU offline. Never pin the owner thread. |
@@ -94,9 +95,9 @@ BLIT3D_CPU_PROFILE=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 ```
 
 Useful CTest filters (`-R`):
-- Renderer/raster: `Blit3D\.(PublicAPI|RenderModes|SmoothRaster|TextureMapping|RasterEdges|GroundShadow|texturedSpan|MappedSpan|PixelArtSampling|RenderWorker|RasterProfile|RenderProfile)`
+- Renderer/raster: `Blit3D\.(PublicAPI|RenderModes|SmoothRaster|TextureMapping|RasterEdges|GroundShadow|texturedSpan|MappedSpan|PixelArtSampling|Upscale|RenderWorker|RasterProfile|RenderProfile)`
 - Physics: `Blit3D\.Physics`
-- Scene3D & motion: `Scene3D\.(Assets|Runtime)|GameScene\.(MotionPoses|MotionRuntime)`
+- Scene3D & motion: `Scene3D\.(Assets|Runtime|OutputScale)|GameScene\.(MotionPoses|MotionRuntime)`
 
 Procedural offscreen benchmark (excluded from default build and CTest):
 ```sh

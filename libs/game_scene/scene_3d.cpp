@@ -1594,23 +1594,34 @@ BLIT3D_VARIANT_BEGIN
     thread_detail::Mutex mutex;
     // Counts published scenes, so a packet recorded before a load is never executed after it.
     uint64_t epoch = 1;
-    // A guard-band build's render frame, which render() crops to a screen-sized target.
-    // The matching blit::Surface wraps it once per session so render() never constructs
+    // The render frame of a build whose screen has another size: render() crops (guard band) or
+    // enlarges (output scale) it to a screen-sized target. `view_surface` is its centre, the part
+    // that is shown. The surfaces wrap it once per session so render() never constructs
     // one per frame (its mipmaps vector alone costs an allocation on Debug STL builds).
-    std::unique_ptr<uint16_t[]> guard_frame;
-    std::unique_ptr<blit::Surface> guard_surface;
+    std::unique_ptr<uint16_t[]> frame;
+    std::unique_ptr<blit::Surface> frame_surface, view_surface;
+
+    bool ensure_frame(Error3D &error) {
+      const int width = Renderer3D::render_width(), height = Renderer3D::render_height();
+      if(frame || (width == Renderer3D::screen_width() && height == Renderer3D::screen_height())) return true;
+      frame.reset(new(std::nothrow) uint16_t[size_t(width) * height]());
+      if(!frame) { error = Error3D::OutOfMemory; return false; }
+      const blit::Size view(Renderer3D::screen_width() / Renderer3D::output_scale(),
+                            Renderer3D::screen_height() / Renderer3D::output_scale());
+      uint16_t *const centre = frame.get() + size_t((height - view.h) / 2) * width + (width - view.w) / 2;
+      frame_surface = std::make_unique<blit::Surface>(reinterpret_cast<uint8_t *>(frame.get()), blit::PixelFormat::RGB565,
+                                                      blit::Size(width, height));
+      view_surface = std::make_unique<blit::Surface>(reinterpret_cast<uint8_t *>(centre), blit::PixelFormat::RGB565, view);
+      view_surface->row_stride = frame_surface->row_stride;
+      return true;
+    }
 
     bool ensure(Error3D &error) {
       if(renderer) { error = Error3D::None; return true; }
       renderer = Renderer3D::create(config.renderer, error);
       if(!renderer) return false;
       if(config.reuse_unchanged_bands && !renderer->set_band_reuse(true, error)) { renderer.reset(); return false; }
-      if(Renderer3D::render_width() != Renderer3D::screen_width() || Renderer3D::render_height() != Renderer3D::screen_height()) {
-        guard_frame.reset(new(std::nothrow) uint16_t[size_t(Renderer3D::render_width()) * Renderer3D::render_height()]());
-        if(!guard_frame) { renderer.reset(); error = Error3D::OutOfMemory; return false; }
-        guard_surface = std::make_unique<blit::Surface>(reinterpret_cast<uint8_t *>(guard_frame.get()), blit::PixelFormat::RGB565,
-                                                       blit::Size(Renderer3D::render_width(), Renderer3D::render_height()));
-      }
+      if(!ensure_frame(error)) { renderer.reset(); return false; }
       return true;
     }
     void prune() {
@@ -1699,6 +1710,7 @@ BLIT3D_VARIANT_BEGIN
     uint32_t clock = 0, remainder = 0;
     bool clock_seeded = false;
     SceneTransformSampler3D render_sampler{};
+    UpscaleFilter3D upscale_filter = UpscaleFilter3D::Nearest;
     // Handles execute() submits; used only under the session mutex.
     std::vector<Instance3D> executed_instances;
     std::vector<Billboard3D> executed_billboards;
@@ -2916,12 +2928,11 @@ BLIT3D_VARIANT_BEGIN
       count = kept;
       for(size_t slot = 0; slot < kept; ++slot) points[slot] = lamps[best[slot].lamp].value;
     }
-    // Copies the centre of a guard-band render frame to a screen-sized surface.
-    static void crop(const blit::Surface &frame, blit::Surface &screen) noexcept {
-      const int x = (frame.bounds.w - screen.bounds.w) / 2, y = (frame.bounds.h - screen.bounds.h) / 2;
+    // Copies the shown part of a guard-band render frame to a screen-sized surface.
+    static void crop(const blit::Surface &view, blit::Surface &screen) noexcept {
       for(int row = 0; row < screen.bounds.h; ++row)
-        std::memcpy(screen.data + size_t(row) * screen.row_stride,
-                    frame.data + size_t(row + y) * frame.row_stride + size_t(x) * 2, size_t(screen.bounds.w) * 2);
+        std::memcpy(screen.data + size_t(row) * screen.row_stride, view.data + size_t(row) * view.row_stride,
+                    size_t(screen.bounds.w) * 2);
     }
   };
 
@@ -2938,6 +2949,8 @@ BLIT3D_VARIANT_BEGIN
   std::shared_ptr<Scene3DSession> Scene3D::session() const noexcept { return impl_->session; }
   const Scene3DConfig &Scene3D::config() const noexcept { return impl_->session->config; }
   void Scene3D::set_render_transform_sampler(SceneTransformSampler3D sampler) noexcept {impl_->render_sampler=sampler;}
+  void Scene3D::set_upscale_filter(UpscaleFilter3D filter) noexcept { impl_->upscale_filter = filter; }
+  UpscaleFilter3D Scene3D::upscale_filter() const noexcept { return impl_->upscale_filter; }
 
   bool Scene3D::prepare(const SceneDocument &doc, std::shared_ptr<ProjectAssets> assets, SceneError &error,
                         bool require_camera, const SceneDocument *catalogue, std::shared_ptr<const void> retained) {
@@ -3443,7 +3456,12 @@ BLIT3D_VARIANT_BEGIN
       // time: adding or removing a component needs a reload.
       state->links.reserve(size_t(portals) * 2);
       state->lamps.reserve(state->objects.size());
-      if(!state->post_fx_objects.empty()) state->post_fx.prepare(Renderer3D::render_width(),Renderer3D::render_height());
+      if(!state->post_fx_objects.empty()) {
+        state->post_fx.prepare(Renderer3D::render_width(),Renderer3D::render_height());
+        // Effects are applied before the enlargement, also in a scene with nothing to render.
+        if(Renderer3D::output_scale()>1 && !session.ensure_frame(resource_error))
+          return fail_scene(error,doc,nullptr,error_text(resource_error));
+      }
       if(!audio_clips.empty()) state->audio.prepare(std::move(audio_clips));
       impl_->prepare_zones(*state);
       if(!prepare_physics(*state,doc,config(),error)) return false;
@@ -3935,21 +3953,24 @@ BLIT3D_VARIANT_BEGIN
   bool Scene3D::render_frame(blit::Surface &surface, Error3D &error, const Camera3DValue *navigation_camera, PostFx3D *raw_fx) {
     error = Error3D::None;
     thread_detail::Lock renderer_lock(impl_->session->mutex);
-    // A guard-band build renders a frame larger than the screen; a screen-sized target gets its centre,
-    // drawn at the screen's pixel scale.
-    const auto &guard_frame = impl_->session->guard_frame;
-    const bool crop = guard_frame && surface.bounds.w == Renderer3D::screen_width() && surface.bounds.h == Renderer3D::screen_height();
-    if(crop && (!surface.data || surface.format != blit::PixelFormat::RGB565 || surface.pixel_stride != 2 ||
-                surface.row_stride < size_t(surface.bounds.w) * 2)) {
+    // A guard-band build renders a frame larger than the screen and a screen-sized target gets its
+    // centre, drawn at the same pixel scale. An output scale enlarges that centre to the screen.
+    const auto &session = *impl_->session;
+    const bool enlarge = Renderer3D::output_scale() > 1;
+    const bool separate = session.frame && surface.bounds.w == Renderer3D::screen_width() && surface.bounds.h == Renderer3D::screen_height();
+    if(separate && (!surface.data || surface.format != blit::PixelFormat::RGB565 || surface.pixel_stride != 2 ||
+                    surface.row_stride < size_t(surface.bounds.w) * 2 ||
+                    (enlarge && ((reinterpret_cast<uintptr_t>(surface.data) | surface.row_stride) & 1)))) {
       error = Error3D::InvalidSurface;
       return false;
     }
-    blit::Surface &target = crop ? *impl_->session->guard_surface : surface;
+    blit::Surface &target = separate ? *session.frame_surface : surface;
     const auto finish_frame=[&] {
-      if(crop) impl_->crop(*impl_->session->guard_surface,surface);
       auto *state=impl_->active.get();
       const auto fx=state?Impl::screen_effects(*state):PostFx3D{};
       if(raw_fx) { *raw_fx=fx;return true; }
+      if(separate && enlarge) return present_view(*session.view_surface,surface,fx,error);
+      if(separate) Impl::crop(*session.view_surface,surface);
       return Impl::apply_effects(state,surface,fx,error);
     };
     if(!impl_->active || (impl_->active->draws.empty() && impl_->active->rope_draws.empty() && impl_->active->billboards.empty())) {
@@ -3966,24 +3987,24 @@ BLIT3D_VARIANT_BEGIN
         error = Error3D::InvalidSurface;
         return false;
       }
-      const auto pen = surface.pen;
-      const auto clip = surface.clip;
-      surface.clip = blit::Rect(0, 0, surface.bounds.w, surface.bounds.h);
-      surface.pen = blit::Pen(config().renderer.clear_color.r, config().renderer.clear_color.g,
-                              config().renderer.clear_color.b);
-      surface.clear();
-      surface.pen = pen;
-      surface.clip = clip;
+      const auto pen = target.pen;
+      const auto clip = target.clip;
+      target.clip = blit::Rect(0, 0, target.bounds.w, target.bounds.h);
+      target.pen = blit::Pen(config().renderer.clear_color.r, config().renderer.clear_color.g,
+                             config().renderer.clear_color.b);
+      target.clear();
+      target.pen = pen;
+      target.clip = clip;
       return finish_frame();
     }
     auto &state = *impl_->active;
     Impl::FrameValues frame;
     if(!impl_->frame_values(state, navigation_camera, frame, error)) return false;
-    if(crop) frame.camera = guard_band_camera3d(frame.camera, Renderer3D::screen_width(), Renderer3D::screen_height(),
-                                                Renderer3D::render_width(), Renderer3D::render_height());
     // A guard-band render widens the camera after the pass ran, so both decisions are taken
     // again on the camera that is actually drawn with. Once per frame, no allocation.
-    if(crop) {
+    if(separate && session.view_surface->bounds != session.frame_surface->bounds) {
+      frame.camera = guard_band_camera3d(frame.camera, session.view_surface->bounds.w, session.view_surface->bounds.h,
+                                         Renderer3D::render_width(), Renderer3D::render_height());
       const Vec3D eye{frame.camera.position.x, frame.camera.position.y, frame.camera.position.z};
       for(auto &object:state.objects) object.lod_level = lod_level_for(object, eye);
       impl_->apply_zone_pass(state, frame.camera);
@@ -4188,6 +4209,13 @@ BLIT3D_VARIANT_BEGIN
 
   bool Scene3D::present_effects(blit::Surface &surface, const PostFx3D &fx, Error3D &error) {
     return Impl::apply_effects(impl_->active.get(),surface,fx,error);
+  }
+
+  bool Scene3D::present_view(blit::Surface &view, blit::Surface &screen, const PostFx3D &fx, Error3D &error) {
+    if(!Impl::apply_effects(impl_->active.get(),view,fx,error)) return false;
+    upscale3d(reinterpret_cast<const uint16_t *>(view.data), view.row_stride / 2, view.bounds.w, view.bounds.h,
+              reinterpret_cast<uint16_t *>(screen.data), screen.row_stride / 2, impl_->upscale_filter);
+    return true;
   }
 
   bool Scene3D::execute_frame(const ScenePacket3D &packet, blit::Surface &surface, uint16_t *depth, Error3D &error, bool raw) {

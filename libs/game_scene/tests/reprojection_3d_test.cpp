@@ -861,7 +861,8 @@ TEST(Reprojection3DScene, OffAndStopTurnDepthCaptureOff) {
 
 // Configure the checks with -DBLIT3D_GUARD_BAND=16 (352x264 for a 320x240 screen) to run these two.
 TEST(Reprojection3DGuardBand, AScreenSizedRenderIsTheCentreOfTheWiderFrame) {
-  const int sw = sdk::Renderer3D::screen_width(), sh = sdk::Renderer3D::screen_height();
+  const int scale = sdk::Renderer3D::output_scale();
+  const int sw = sdk::Renderer3D::screen_width() / scale, sh = sdk::Renderer3D::screen_height() / scale;
   const int rw = sdk::Renderer3D::render_width(), rh = sdk::Renderer3D::render_height();
   if(rw == sw && rh == sh) GTEST_SKIP() << "built without a guard band";
   Runtime runtime;
@@ -876,12 +877,13 @@ TEST(Reprojection3DGuardBand, AScreenSizedRenderIsTheCentreOfTheWiderFrame) {
   size_t different = 0;
   for(int y = 0; y < sh; ++y)
     for(int x = 0; x < sw; ++x)
-      different += screen.pixels[size_t(y) * sw + x] != frame.pixels[size_t(y + oy) * rw + x + ox];
+      different += screen.pixels[size_t(y * scale) * size_t(sw * scale) + x * scale] != frame.pixels[size_t(y + oy) * rw + x + ox];
   EXPECT_EQ(different, 0u);
 }
 
 TEST(Reprojection3DGuardBand, ASmallMoveWarpsWithoutEdgeHoles) {
-  const int sw = sdk::Renderer3D::screen_width(), sh = sdk::Renderer3D::screen_height();
+  const int scale = sdk::Renderer3D::output_scale();
+  const int sw = sdk::Renderer3D::screen_width() / scale, sh = sdk::Renderer3D::screen_height() / scale;
   if(sdk::Renderer3D::render_width() == sw && sdk::Renderer3D::render_height() == sh) GTEST_SKIP() << "built without a guard band";
   if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
   Runtime runtime;

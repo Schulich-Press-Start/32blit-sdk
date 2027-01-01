@@ -18,6 +18,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/RenderProfile.cmake")
 set(BLIT3D_WIDTH 160 CACHE STRING "Blit3D screen width (160, 320, 480 or 640)")
 set(BLIT3D_HEIGHT 120 CACHE STRING "Blit3D screen height (120, 240, 272 or 480)")
 set(BLIT3D_GUARD_BAND 0 CACHE STRING "Blit3D guard band: extra columns rendered on each side of the screen (0, 16 or 32)")
+set(BLIT3D_OUTPUT_SCALE 1 CACHE STRING "Blit3D output scale: the screen is this many times the 3D size (1 or 2)")
 set(BLIT3D_BANDS 8 CACHE STRING "Blit3D rendering bands (1..32, dividing height, band height >=9)")
 set(BLIT3D_RENDER_THREADS 1 CACHE STRING "Blit3D native rendering threads (1 or 2)")
 set(BLIT3D_RENDER_WORKER_CPU -1 CACHE STRING "Linux worker CPU index; -1 inherits scheduler placement")
@@ -30,6 +31,7 @@ endif()
 set_property(CACHE BLIT3D_WIDTH PROPERTY STRINGS 160 320 480 640)
 set_property(CACHE BLIT3D_HEIGHT PROPERTY STRINGS 120 240 272 480)
 set_property(CACHE BLIT3D_GUARD_BAND PROPERTY STRINGS 0 16 32)
+set_property(CACHE BLIT3D_OUTPUT_SCALE PROPERTY STRINGS 1 2)
 set_property(CACHE BLIT3D_RENDER_THREADS PROPERTY STRINGS 1 2)
 if(NOT BLIT3D_RENDER_THREADS STREQUAL "1" AND NOT BLIT3D_RENDER_THREADS STREQUAL "2")
     message(FATAL_ERROR "BLIT3D_RENDER_THREADS must be 1 or 2")
@@ -85,6 +87,22 @@ endif()
 if(NOT BLIT3D_GUARD_BAND STREQUAL "0" AND blit3d_variants)
     message(FATAL_ERROR "BLIT3D_GUARD_BAND is for game builds, not with BLIT3D_RENDER_VARIANTS")
 endif()
+# An output scale of 2 doubles the screen around the same 3D picture, which Scene3D then enlarges
+# once; 2D drawing over it gets the full resolution. The doubled size must be a screen the SDK supports.
+if(NOT BLIT3D_OUTPUT_SCALE MATCHES "^[12]$")
+    message(FATAL_ERROR "BLIT3D_OUTPUT_SCALE must be 1 or 2")
+endif()
+if(BLIT3D_OUTPUT_SCALE EQUAL 2)
+    if(blit3d_variants)
+        message(FATAL_ERROR "BLIT3D_OUTPUT_SCALE is for game builds, not with BLIT3D_RENDER_VARIANTS")
+    endif()
+    if(NOT BLIT3D_WIDTH MATCHES "^(160|320)$")
+        message(FATAL_ERROR "BLIT3D_OUTPUT_SCALE=2 needs a 160x120 or 320x240 3D size; got ${BLIT3D_WIDTH}x${BLIT3D_HEIGHT}")
+    endif()
+    if(NOT BLIT3D_WIDTH EQUAL 160 AND (CMAKE_SYSTEM_NAME STREQUAL "Generic" OR EMSCRIPTEN))
+        message(FATAL_ERROR "BLIT3D_OUTPUT_SCALE=2 needs a 640x480 screen here, which 32blit and Emscripten builds do not have; use 160x120 or a scale of 1")
+    endif()
+endif()
 math(EXPR blit3d_render_width "${BLIT3D_WIDTH} + 2 * ${BLIT3D_GUARD_BAND}")
 math(EXPR blit3d_render_height "${BLIT3D_HEIGHT} + 3 * ${BLIT3D_GUARD_BAND} / 2")
 if(NOT blit3d_variants)
@@ -104,11 +122,11 @@ if(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     endforeach()
 endif()
 
-# Creates the Pip3D build and the Blit3D wrapper for one render size and the screen it is cropped to
-# (the same size without a guard band). A nonempty `variant` names the namespace its symbols live in:
+# Creates the Pip3D build and the Blit3D wrapper for one render size and the screen it is shown on
+# (the same size without a guard band or output scale). A nonempty `variant` names the namespace its symbols live in:
 # Blit3D's public sdk declarations through BLIT3D_VARIANT, which consumers inherit, and Pip3D's own
 # pip3D/pipcore namespaces through macro renames, so the vendor sources stay unpatched.
-function(blit3d_add_targets pip_target target width height screen_width screen_height variant)
+function(blit3d_add_targets pip_target target width height screen_width screen_height output_scale variant)
     # The source list is the proven single-threaded evaluation's actual Pip3D list.
     # Neither upstream component registration nor asset prebuilds are invoked.
     add_library(${pip_target} STATIC
@@ -125,7 +143,7 @@ function(blit3d_add_targets pip_target target width height screen_width screen_h
         "${blit3d_mesh_pipeline_source}"
         "${blit3d_pip_root}/Rendering/Pipeline/Telemetry.cpp"
         "${blit3d_patched_include}/Rendering/Renderer.cpp")
-    add_library(${target} STATIC three_d.cpp physics_3d.cpp)
+    add_library(${target} STATIC three_d.cpp physics_3d.cpp upscale_3d.cpp)
     target_compile_features(${target} PUBLIC cxx_std_17)
     target_include_directories(${target} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(${target} PRIVATE BlitEngine ${pip_target})
@@ -152,6 +170,7 @@ function(blit3d_add_targets pip_target target width height screen_width screen_h
         target_compile_definitions(${library} PRIVATE
             BLIT3D_WIDTH=${width} BLIT3D_HEIGHT=${height} BLIT3D_BANDS=${BLIT3D_BANDS}
             BLIT3D_SCREEN_WIDTH=${screen_width} BLIT3D_SCREEN_HEIGHT=${screen_height}
+            BLIT3D_OUTPUT_SCALE=${output_scale}
             BLIT3D_RENDER_THREADS=${BLIT3D_RENDER_THREADS}
             BLIT3D_RASTER_PROFILE=$<BOOL:${BLIT3D_RASTER_PROFILE}>
             PIP3D_SCREEN_WIDTH=${width} PIP3D_SCREEN_HEIGHT=${height}
@@ -192,11 +211,13 @@ if(blit3d_variants)
         string(REPLACE "x" ";" dimensions ${size})
         list(GET dimensions 0 width)
         list(GET dimensions 1 height)
-        blit3d_add_targets(Blit3DPip3D_${size} Blit3D_${size} ${width} ${height} ${width} ${height} v${size})
+        blit3d_add_targets(Blit3DPip3D_${size} Blit3D_${size} ${width} ${height} ${width} ${height} 1 v${size})
     endforeach()
 else()
+    math(EXPR blit3d_screen_width "${BLIT3D_WIDTH} * ${BLIT3D_OUTPUT_SCALE}")
+    math(EXPR blit3d_screen_height "${BLIT3D_HEIGHT} * ${BLIT3D_OUTPUT_SCALE}")
     blit3d_add_targets(Blit3DPip3D Blit3D ${blit3d_render_width} ${blit3d_render_height}
-        ${BLIT3D_WIDTH} ${BLIT3D_HEIGHT} "")
+        ${blit3d_screen_width} ${blit3d_screen_height} ${BLIT3D_OUTPUT_SCALE} "")
 endif()
 
 option(BLIT3D_TESTS "Build the Blit3D public API and real SDK Surface tests" OFF)

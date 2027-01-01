@@ -8,6 +8,9 @@ if(BLIT3D_PROFILE_TEST_CHILD)
     if(DEFINED EXPECTED_GUARD AND NOT BLIT3D_GUARD_BAND STREQUAL EXPECTED_GUARD)
         message(FATAL_ERROR "Unexpected guard band: ${BLIT3D_GUARD_BAND}; expected ${EXPECTED_GUARD}")
     endif()
+    if(DEFINED EXPECTED_SCALE AND NOT BLIT3D_OUTPUT_SCALE STREQUAL EXPECTED_SCALE)
+        message(FATAL_ERROR "Unexpected output scale: ${BLIT3D_OUTPUT_SCALE}; expected ${EXPECTED_SCALE}")
+    endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/blit-project.json")
         get_property(dependencies DIRECTORY PROPERTY CMAKE_CONFIGURE_DEPENDS)
         if(NOT "${CMAKE_SOURCE_DIR}/blit-project.json" IN_LIST dependencies)
@@ -88,6 +91,20 @@ check_guard(guard-32 "{\"render3d\":{\"width\":320,\"height\":240,\"guard_band\"
 check_guard(guard-absent-resets "{\"render3d\":{\"width\":320,\"height\":240}}" 16 0 TRUE)
 check_guard(guard-odd "{\"render3d\":{\"width\":320,\"height\":240,\"guard_band\":8}}" 0 0 FALSE)
 check_guard(guard-string "{\"render3d\":{\"width\":320,\"height\":240,\"guard_band\":\"16\"}}" 0 0 FALSE)
+# render3d.output_scale: optional, 1, or 2 with a size whose double is a supported screen.
+check_guard(scale-2 "{\"render3d\":{\"width\":320,\"height\":240,\"output_scale\":2}}" 0 0 TRUE -DEXPECTED_SCALE=2)
+check_guard(scale-2-guard "{\"render3d\":{\"width\":320,\"height\":240,\"guard_band\":16,\"output_scale\":2}}" 0 16 TRUE
+    -DEXPECTED_SCALE=2)
+check_guard(scale-absent-resets "{\"render3d\":{\"width\":320,\"height\":240}}" 0 0 TRUE
+    -DBLIT3D_OUTPUT_SCALE=2 -DEXPECTED_SCALE=1)
+check_guard(scale-3 "{\"render3d\":{\"width\":320,\"height\":240,\"output_scale\":3}}" 0 0 FALSE)
+check_guard(scale-string "{\"render3d\":{\"width\":320,\"height\":240,\"output_scale\":\"2\"}}" 0 0 FALSE)
+check_profile(scale-2-too-large "{\"render3d\":{\"width\":480,\"height\":272,\"output_scale\":2}}" 160 120 480 272 FALSE)
+# The 32blit and the web page have no 640x480 screen, so their builds of the same project ignore it.
+check_guard(scale-ignored-on-32blit "{\"render3d\":{\"width\":320,\"height\":240,\"output_scale\":2}}" 0 0 TRUE
+    -DCMAKE_SYSTEM_NAME=Generic -DEXPECTED_SCALE=1)
+check_guard(scale-ignored-on-web "{\"render3d\":{\"width\":320,\"height\":240,\"output_scale\":2}}" 0 0 TRUE
+    -DEMSCRIPTEN=1 -DEXPECTED_SCALE=1)
 # A project's guard band does not stop its 32blit or web build: those targets have no render thread.
 check_guard(guard-ignored-on-32blit "{\"render3d\":{\"width\":320,\"height\":240,\"guard_band\":16}}" 0 0 TRUE
     -DCMAKE_SYSTEM_NAME=Generic)

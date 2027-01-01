@@ -142,23 +142,32 @@ struct Reprojection3D::Impl {
     std::unique_ptr<uint16_t[]> color, depth;
     Camera3DValue camera{};
     uint64_t epoch = 0, seq = 0, record_ns = 0, start_ns = 0, done_ns = 0;
-    bool valid = false, has_depth = false;
+    // `graded`: show() applied the screen effects in place, so the colours are no longer a warp source.
+    bool valid = false, has_depth = false, graded = false;
   };
 
   Impl(Scene3D &view, const ReprojectionSettings3D &values)
     : scene(view), settings(values),
       screen_width(values.screen_width ? values.screen_width : Renderer3D::screen_width()),
       screen_height(values.screen_height ? values.screen_height : Renderer3D::screen_height()),
-      render_width(Renderer3D::render_width()), render_height(Renderer3D::render_height()) {
+      view_width(screen_width / scale), view_height(screen_height / scale),
+      render_width(Renderer3D::render_width()), render_height(Renderer3D::render_height()),
+      picture(nullptr, blit::PixelFormat::RGB565, blit::Size(view_width, view_height)) {
     trace.reserve(settings.trace_frames);
   }
 
   Scene3D &scene;
   ReprojectionSettings3D settings;
-  const int screen_width, screen_height, render_width, render_height;
+  // The screen is `scale` times the view, the part of a render frame that is shown.
+  const int scale = Renderer3D::output_scale();
+  const int screen_width, screen_height, view_width, view_height, render_width, render_height;
+  // A view-sized picture to enlarge, pointed at its pixels before each use.
+  blit::Surface picture;
   // Main thread only.
   bool started = false, stopped = false, allocation_failed = false, capturing = false;
   Slot slots[3];
+  // `direct` holds a render frame that cannot go straight to the screen: a native one Adaptive keeps, or
+  // with an output scale the warped view before it is enlarged.
   std::unique_ptr<uint16_t[]> keys, direct;
   ScenePacket3D packet;
   std::vector<ScenePacket3D::Overlay> overlays;
@@ -216,7 +225,7 @@ struct Reprojection3D::Impl {
       slot.depth.reset(new(std::nothrow) uint16_t[render_pixels]());
       if(!slot.color || !slot.depth) return fail_allocation();
     }
-    if(render_width != screen_width || render_height != screen_height) {
+    if(scale > 1 || render_width != screen_width || render_height != screen_height) {
       direct.reset(new(std::nothrow) uint16_t[render_pixels]());
       if(!direct) return fail_allocation();
     }
@@ -227,7 +236,7 @@ struct Reprojection3D::Impl {
     reserve(working, draws);
 #endif
     overlays.reserve(draws);
-    keys.reset(new(std::nothrow) uint16_t[size_t(screen_width) * size_t(screen_height)]());
+    keys.reset(new(std::nothrow) uint16_t[size_t(view_width) * size_t(view_height)]());
     return keys || fail_allocation();
   }
 
@@ -289,9 +298,32 @@ struct Reprojection3D::Impl {
   bool screen_fits(const blit::Surface &screen) const {
     return screen.data && screen.format == blit::PixelFormat::RGB565 && screen.bounds.w == screen_width &&
            screen.bounds.h == screen_height && screen.row_stride == size_t(screen_width) * 2 &&
-           render_width >= screen_width && render_height >= screen_height &&
-           (render_width - screen_width) % 2 == 0 && (render_height - screen_height) % 2 == 0 &&
-           screen_width <= reproject_detail::max_fill_width;
+           view_width * scale == screen_width && view_height * scale == screen_height &&
+           (scale == 1 || !(reinterpret_cast<uintptr_t>(screen.data) & 1)) &&
+           render_width >= view_width && render_height >= view_height &&
+           (render_width - view_width) % 2 == 0 && (render_height - view_height) % 2 == 0 &&
+           view_width <= reproject_detail::max_fill_width;
+  }
+
+  // The first pixel of a render frame's centred view.
+  size_t view_origin() const {
+    return size_t(render_height - view_height) / 2 * size_t(render_width) + size_t(render_width - view_width) / 2;
+  }
+
+  // Grades a view-sized picture in place and enlarges it to the screen.
+  bool enlarge(uint16_t *pixels, int stride, blit::Surface &screen, const PostFx3D &fx, Error3D &error) {
+    picture.data = reinterpret_cast<uint8_t *>(pixels);
+    picture.row_stride = uint16_t(stride * 2);
+    return scene.present_view(picture, screen, fx, error);
+  }
+
+  // Shows the centre of a render frame. An output scale grades the frame itself, which saves a copy.
+  bool show(uint16_t *frame, blit::Surface &screen, const PostFx3D &fx, Error3D &error) {
+    frame += view_origin();
+    if(scale > 1) return enlarge(frame, render_width, screen, fx, error);
+    for(int y = 0; y < view_height; ++y)
+      std::memcpy(screen.data + size_t(y) * screen.row_stride, frame + size_t(y) * size_t(render_width), size_t(view_width) * 2);
+    return scene.present_effects(screen, fx, error);
   }
 
   // The screen camera's turn as axis * radians per second, and the usual age of a warped render.
@@ -318,7 +350,7 @@ struct Reprojection3D::Impl {
   }
 
   Camera3DValue render_camera(const Camera3DValue &screen_camera, bool lead) const {
-    auto camera = guard_band_camera3d(screen_camera, screen_width, screen_height, render_width, render_height);
+    auto camera = guard_band_camera3d(screen_camera, view_width, view_height, render_width, render_height);
     // An overlapped frame is shown as it is, so it must be drawn from the camera it was asked for.
     lead = lead && settings.mode != ReprojectionMode3D::Overlap;
     const float lead_ms = settings.lead_ms + hold.lead_ms();
@@ -343,12 +375,11 @@ struct Reprojection3D::Impl {
   }
 
   void crop(const Slot &source, reproject_detail::Target target) const {
-    const int ox = (render_width - screen_width) / 2, oy = (render_height - screen_height) / 2;
-    for(int y = 0; y < screen_height; ++y) {
-      const size_t from = size_t(y + oy) * size_t(render_width) + size_t(ox);
-      const size_t to = size_t(y) * size_t(screen_width);
-      std::memcpy(target.color + to, source.color.get() + from, size_t(screen_width) * 2);
-      for(int x = 0; x < screen_width; ++x) target.key[to + size_t(x)] = uint16_t(source.depth[from + size_t(x)] + 1);
+    for(int y = 0; y < view_height; ++y) {
+      const size_t from = view_origin() + size_t(y) * size_t(render_width);
+      const size_t to = size_t(y) * size_t(view_width);
+      std::memcpy(target.color + to, source.color.get() + from, size_t(view_width) * 2);
+      for(int x = 0; x < view_width; ++x) target.key[to + size_t(x)] = uint16_t(source.depth[from + size_t(x)] + 1);
     }
   }
 
@@ -429,6 +460,7 @@ struct Reprojection3D::Impl {
     slot.record_ns = slot.start_ns = draw_ns;
     slot.done_ns = done_ns;
     slot.valid = slot.has_depth = true;
+    slot.graded = false;
   }
 
 #if BLIT_SCENE_HAS_THREADS
@@ -501,6 +533,7 @@ struct Reprojection3D::Impl {
         slot.done_ns = done_ns;
         slot.valid = true;
         slot.has_depth = with_depth;
+        slot.graded = false;
       }
       lock.lock();
       executing = false;
@@ -578,7 +611,7 @@ struct Reprojection3D::Impl {
     const auto camera = render_camera(screen_camera, false);
     if(!scene.record(packet, error, &camera, {})) return false;
     const uint64_t recorded_ns = monotonic_ns();
-    const PostFx3D fx = ready ? overlap_fx : packet.post_fx;
+    PostFx3D fx = ready ? overlap_fx : packet.post_fx;
     overlap_fx = packet.post_fx;
     {
       std::unique_lock<std::mutex> lock(mutex);
@@ -588,12 +621,13 @@ struct Reprojection3D::Impl {
       overlap_seq = pending_seq;
     }
     const uint64_t shown_ns = monotonic_ns();
-    const Slot &shown = slots[shown_slot];
-    const size_t left = size_t(render_width - screen_width) / 2, top = size_t(render_height - screen_height) / 2;
-    for(size_t y = 0; y < size_t(screen_height); ++y)
-      std::memcpy(screen.data + y * screen.row_stride, shown.color.get() + (y + top) * size_t(render_width) + left,
-                  size_t(screen_width) * 2);
-    if(!scene.present_effects(screen, fx, error)) return false;
+    Slot &shown = slots[shown_slot];
+    if(scale > 1 && fx.enabled) {
+      // The first image is shown twice and must not be graded twice.
+      if(shown.graded) fx.enabled = false;
+      shown.graded = true;
+    }
+    if(!show(shown.color.get(), screen, fx, error)) return false;
     track_camera(screen_camera, draw_ns);
     update_rate(draw_ns);
     if(trace.size() < trace.capacity()) {
@@ -781,7 +815,7 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
                 dz = source_camera.position.z - camera.position.z;
     const float jump = self.settings.jump_distance;
     // Field-of-view changes (zooms) need a fresh frame; 0.01 degrees ignores float noise.
-    const bool usable = shown.valid && shown.has_depth && (shown.epoch == self.packet.epoch || self.bridging) &&
+    const bool usable = shown.valid && shown.has_depth && !shown.graded && (shown.epoch == self.packet.epoch || self.bridging) &&
                         std::fabs(source_camera.fov_degrees - camera.fov_degrees) < 0.01f &&
                         dx * dx + dy * dy + dz * dz < jump * jump;
     if(!usable) {
@@ -797,9 +831,11 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   }
   const uint64_t acquired_ns = monotonic_ns();
   const Impl::Slot &source = self.slots[self.shown_slot];
-  const int rw = self.render_width, rh = self.render_height, sw = self.screen_width, sh = self.screen_height;
+  const int rw = self.render_width, rh = self.render_height, sw = self.view_width, sh = self.view_height;
   const reproject_detail::View screen_view = reproject_detail::make_view(screen_camera, sw, sh);
-  reproject_detail::Target target{reinterpret_cast<uint16_t *>(screen.data), self.keys.get(), sw, sh};
+  // With an output scale the warp, its fill and the overlays work on the 3D picture, which is enlarged once at the end.
+  reproject_detail::Target target{self.scale > 1 ? self.direct.get() : reinterpret_cast<uint16_t *>(screen.data),
+                                  self.keys.get(), sw, sh};
   const reproject_detail::Source image{source.color.get(), source.depth.get(), rw, rh};
   const int ox = (rw - sw) / 2, oy = (rh - sh) / 2;
   uint16_t edge_px = 0;
@@ -895,7 +931,8 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   const uint64_t warped_ns = monotonic_ns();
   for(const auto &overlay : self.overlays) reproject_detail::draw_overlay(overlay, screen_camera, screen_view, target);
   // Grade once after the warp and overlays; the worker's source must remain ungraded.
-  if(!self.scene.present_effects(screen,self.packet.post_fx,error)) return false;
+  if(self.scale > 1 ? !self.enlarge(target.color, sw, screen, self.packet.post_fx, error)
+                    : !self.scene.present_effects(screen,self.packet.post_fx,error)) return false;
   const uint64_t overlaid_ns = monotonic_ns();
   // While held, only the one look-ahead render is submitted.
   if(!submitted && !self.draining && (!self.hold.held() || self.hold.lead_ms() > 0)) {
@@ -949,14 +986,17 @@ bool Reprojection3D::render_direct(blit::Surface &screen, const Camera3DValue &s
   if(self.settings.mode == ReprojectionMode3D::Off) self.release_capture();
   const int rw = self.render_width, rh = self.render_height;
   const auto camera = self.render_camera(screen_camera, false);
-  const uint16_t *frame = nullptr;
-  size_t frame_stride = 0;
   PostFx3D post_fx;
-  if(!adaptive || (rw == screen.bounds.w && rh == screen.bounds.h)) {
-    // Scene3D crops a guard-band frame to a screen-sized surface itself.
+  uint64_t rendered_ns;
+  if(!adaptive) {
+    // Scene3D crops or enlarges to a screen-sized surface, and grades the picture, itself.
+    if(!self.scene.render_frame(screen, error, &screen_camera, nullptr)) return false;
+    rendered_ns = monotonic_ns();
+  } else if(self.scale == 1 && rw == screen.bounds.w && rh == screen.bounds.h) {
     if(!self.scene.render_frame(screen, error, &screen_camera, &post_fx)) return false;
-    frame = reinterpret_cast<const uint16_t *>(screen.data);
-    frame_stride = screen.row_stride / 2;
+    rendered_ns = monotonic_ns();
+    self.keep_warm(reinterpret_cast<const uint16_t *>(screen.data), screen.row_stride / 2, camera, draw_ns, rendered_ns);
+    if(!self.scene.present_effects(screen,post_fx,error)) return false;
   } else {
     // Adaptive keeps the whole frame, guard band included, warm for the warp.
     if(!self.screen_fits(screen) || !self.direct) {
@@ -965,20 +1005,13 @@ bool Reprojection3D::render_direct(blit::Surface &screen, const Camera3DValue &s
     }
     blit::Surface target(reinterpret_cast<uint8_t *>(self.direct.get()), blit::PixelFormat::RGB565, blit::Size(rw, rh));
     if(!self.scene.render_frame(target, error, &camera, &post_fx)) return false;
-    frame = self.direct.get();
-    frame_stride = size_t(rw);
-    const int ox = (rw - screen.bounds.w) / 2, oy = (rh - screen.bounds.h) / 2;
-    for(int y = 0; y < screen.bounds.h; ++y)
-      std::memcpy(screen.data + size_t(y) * screen.row_stride, self.direct.get() + size_t(y + oy) * size_t(rw) + size_t(ox),
-                  size_t(screen.bounds.w) * 2);
+    rendered_ns = monotonic_ns();
+    // Before show(), which may grade the frame in place.
+    self.keep_warm(self.direct.get(), size_t(rw), camera, draw_ns, rendered_ns);
+    if(!self.show(self.direct.get(), screen, post_fx, error)) return false;
   }
-  const uint64_t rendered_ns = monotonic_ns();
   ++self.direct_renders;
-  if(adaptive) {
-    self.times.add(float(rendered_ns - draw_ns) * ms_per_ns);
-    self.keep_warm(frame, frame_stride, camera, draw_ns, rendered_ns);
-  }
-  if(!self.scene.present_effects(screen,post_fx,error)) return false;
+  if(adaptive) self.times.add(float(rendered_ns - draw_ns) * ms_per_ns);
   self.track_camera(screen_camera, draw_ns);
   self.update_rate(rendered_ns);
   if(self.trace.size() < self.trace.capacity()) {
