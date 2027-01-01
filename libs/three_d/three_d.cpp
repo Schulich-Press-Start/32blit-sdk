@@ -17,6 +17,7 @@
 #include "Math/Quant.hpp"
 #include <Platform.hpp>
 #include "detail/ground_shadow.hpp"
+#include "BlitTextureLevels.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -108,7 +109,7 @@ bool fail(sdk::Error3D& error,sdk::Error3D code) { error=code;return false; }
 bool same(sdk::Vec3D a,sdk::Vec3D b) { return a.x==b.x&&a.y==b.y&&a.z==b.z; }
 bool same(sdk::Color3D a,sdk::Color3D b) { return a.r==b.r&&a.g==b.g&&a.b==b.b; }
 bool same(const sdk::MeshRenderOptions3D& a,const sdk::MeshRenderOptions3D& b) {
- return a.lighting==b.lighting&&a.texture_mapping==b.texture_mapping&&a.double_sided==b.double_sided&&a.filter==b.filter&&a.vertex_colors==b.vertex_colors;
+ return a.lighting==b.lighting&&a.texture_mapping==b.texture_mapping&&a.double_sided==b.double_sided&&a.filter==b.filter&&a.vertex_colors==b.vertex_colors&&a.mipmaps==b.mipmaps;
 }
 bool same(const sdk::Billboard3DValue& a,const sdk::Billboard3DValue& b) {
  return a.mode==b.mode&&a.width==b.width&&a.height==b.height&&a.pivot_x==b.pivot_x&&a.pivot_y==b.pivot_y&&
@@ -241,7 +242,27 @@ template<class T> struct Slot {
 struct TextureResource {
  std::unique_ptr<uint16_t[]> pixels;
  std::unique_ptr<uint8_t[]> alpha;
- pip3D::Texture texture;
+ // Meshes that want the raw look, and billboards, sample `texture`; other meshes `levelled`, which
+ // equals it while the texture has no smaller copies.
+ pip3D::Texture texture,levelled;
+ std::unique_ptr<uint16_t[]> level_pixels;
+ std::unique_ptr<uint8_t[]> level_alpha;
+ sdk::texture_level_detail::Level levels[sdk::texture_level_detail::max_levels];
+ // Part of the slot's bytes that can be given back.
+ size_t level_bytes=0;
+ // Allocates the smaller copies; false leaves the texture as it was. Fill them with build_levels().
+ bool reserve_levels(int count) {
+  const size_t texels=sdk::texture_level_detail::extra_texels(width,height,count);
+  std::unique_ptr<uint16_t[]> colors(new(std::nothrow) uint16_t[texels]);
+  std::unique_ptr<uint8_t[]> coverage(alpha?new(std::nothrow) uint8_t[texels]:nullptr);
+  if(!colors||(alpha&&!coverage)) return false;
+  level_pixels=std::move(colors);level_alpha=std::move(coverage);
+  sdk::texture_level_detail::describe(levels,count,pixels.get(),alpha.get(),level_pixels.get(),level_alpha.get(),width,height);
+  levelled.levelCount=uint8_t(count);
+  return true;
+ }
+ void build_levels() noexcept { sdk::texture_level_detail::Builder(levels,levelled.levelCount).build(); }
+ void drop_levels() noexcept { levelled.levelCount=1;level_pixels.reset();level_alpha.reset();level_bytes=0; }
  uint16_t width=0,height=0;
  uint64_t revision=0;
 };
@@ -549,6 +570,28 @@ struct Renderer3D::Impl {
 #endif
  }
  uint64_t next_revision() noexcept { return ++last_revision; }
+ // The native texture a mesh samples, with or without its smaller copies.
+ const pip3D::Texture* material(Texture3D texture,const MeshRenderOptions3D& options) const {
+  if(!texture) return nullptr;
+  const auto& resource=*textures[texture.value.slot].object;
+  return options.mipmaps?&resource.levelled:&resource.texture;
+ }
+ // Smaller texture copies only use what the budget leaves over, so they never make a load fail that
+ // fitted without them. They are given back here, largest first, and never while drawing.
+ bool make_room(size_t bytes) {
+  const auto available=[&] { return config.resource_budget_bytes-resource_bytes; };
+  size_t spare=available();
+  for(uint16_t i=0;i<config.max_textures;++i) if(textures[i].object) spare+=textures[i].object->level_bytes;
+  if(bytes>spare) return false;
+  while(bytes>available()) {
+   Slot<TextureResource>* largest=nullptr;
+   for(uint16_t i=0;i<config.max_textures;++i)
+    if(textures[i].object&&textures[i].object->level_bytes>(largest?largest->object->level_bytes:0)) largest=&textures[i];
+   resource_bytes-=largest->object->level_bytes;largest->bytes-=largest->object->level_bytes;
+   largest->object->drop_levels();largest->object->revision=next_revision();
+  }
+  return true;
+ }
  uint64_t texture_revision(Texture3D texture) const { return texture?textures[texture.value.slot].object->revision:0; }
  uint64_t signature(const InstanceResource& resource) const {
   return mix(mix(mix(signature_seed,resource.revision),meshes[resource.mesh.value.slot].object->revision),
@@ -825,7 +868,7 @@ Mesh3D Renderer3D::create_mesh(const Mesh3DView& view,Error3D& error) {
   }
   const size_t corner_bytes=view.colors?view.index_count*3:0;
   const auto bytes=aligned_live.load(std::memory_order_relaxed)-before+corner_bytes;
-  if(bytes>impl_->config.resource_budget_bytes-impl_->resource_bytes) {error=Error3D::ResourceBudgetExceeded;return {};}
+  if(!impl_->make_room(bytes)) {error=Error3D::ResourceBudgetExceeded;return {};}
   if(view.colors) {
    mesh->corner_colors.reset(new(std::nothrow) uint8_t[corner_bytes]);
    if(!mesh->corner_colors) {error=Error3D::OutOfMemory;return {};}
@@ -894,7 +937,7 @@ Mesh3D Renderer3D::create_dynamic_mesh(const Mesh3DView& view,Error3D& error) {
   const size_t corner_bytes=view.colors?view.index_count*3:0;
   const size_t bytes=size_t(chunk_count)*sizeof(pip3D::MeshChunk)+stream_bytes+size_t(face_count)*sizeof(pip3D::Face)
                     +size_t(total_slots)*sizeof(uint16_t)+view.vertex_count*3*sizeof(int16_t)+corner_bytes;
-  if(bytes>impl_->config.resource_budget_bytes-impl_->resource_bytes) {error=Error3D::ResourceBudgetExceeded;return {};}
+  if(!impl_->make_room(bytes)) {error=Error3D::ResourceBudgetExceeded;return {};}
   std::unique_ptr<uint8_t[]> stream(new(std::nothrow) uint8_t[stream_bytes]);
   std::unique_ptr<uint16_t[]> slots(new(std::nothrow) uint16_t[total_slots]);
   std::unique_ptr<int16_t[]> quantised(new(std::nothrow) int16_t[view.vertex_count*3]);
@@ -984,8 +1027,8 @@ Texture3D Renderer3D::create_texture(const Texture3DView& view,Error3D& error) {
  error=Error3D::None;
  if(!view.pixels||!view.width||!view.height||view.width>2048||view.height>2048||(view.width&(view.width-1))||(view.height&(view.height-1))) {error=Error3D::InvalidTexture;return {};}
  const auto pixels=size_t(view.width)*view.height;
- const auto bytes=pixels*(view.alpha?3:2);
- if(bytes>impl_->config.resource_budget_bytes-impl_->resource_bytes) {error=Error3D::ResourceBudgetExceeded;return {};}
+ auto bytes=pixels*(view.alpha?3:2);
+ if(!impl_->make_room(bytes)) {error=Error3D::ResourceBudgetExceeded;return {};}
  const int index=impl_->empty(impl_->textures.get(),impl_->config.max_textures);if(index<0) {error=Error3D::CapacityExceeded;return {};}
  std::unique_ptr<TextureResource> texture(new(std::nothrow) TextureResource);
  if(!texture) {error=Error3D::OutOfMemory;return {};}
@@ -1001,6 +1044,15 @@ Texture3D Renderer3D::create_texture(const Texture3DView& view,Error3D& error) {
  texture->texture.coverage=texture->alpha.get();
  while((1u<<texture->texture.shiftU)<view.width) ++texture->texture.shiftU;
  while((1u<<texture->texture.shiftV)<view.height) ++texture->texture.shiftV;
+ texture_level_detail::describe(texture->levels,1,texture->pixels.get(),texture->alpha.get(),nullptr,nullptr,view.width,view.height);
+ texture->texture.levels=texture->levels;texture->texture.levelCount=1;
+ texture->levelled=texture->texture;
+ const int levels=impl_->config.mipmaps?texture_level_detail::level_count(view.width,view.height,view.alpha!=nullptr):1;
+ const size_t level_bytes=texture_level_detail::extra_texels(view.width,view.height,levels)*(view.alpha?3:2);
+ if(levels>1&&level_bytes<=impl_->config.resource_budget_bytes-impl_->resource_bytes-bytes&&texture->reserve_levels(levels)) {
+  texture->level_bytes=level_bytes;bytes+=level_bytes;
+  texture->build_levels();
+ }
  texture->revision=impl_->next_revision();
  auto& slot=impl_->textures[index];slot.bytes=bytes;slot.object=std::move(texture);impl_->resource_bytes+=bytes;
  return {impl_->handle(uint16_t(index),slot.generation)};
@@ -1013,6 +1065,7 @@ bool Renderer3D::update_texture(Texture3D handle,const Texture3DView& view,Error
  const size_t count=size_t(view.width)*view.height;
  for(size_t i=0;i<count;++i) texture.pixels[i]=swap_channels(view.pixels[i]);
  if(view.alpha) std::copy_n(view.alpha,count,texture.alpha.get());
+ texture.build_levels();
  texture.revision=impl_->next_revision();
  return true;
 }
@@ -1054,7 +1107,7 @@ Instance3D Renderer3D::create_instance(Mesh3D mesh,Texture3D texture,Error3D& er
  const int index=impl_->empty(impl_->instances.get(),impl_->config.max_instances);if(index<0) {error=Error3D::CapacityExceeded;return {};}
  std::unique_ptr<InstanceResource> instance(new(std::nothrow) InstanceResource);if(!instance) {error=Error3D::OutOfMemory;return {};}
  instance->mesh=mesh;instance->texture=texture;instance->revision=impl_->next_revision();auto* geometry=impl_->meshes[mesh.value.slot].object.get();
- const auto* material=texture?&impl_->textures[texture.value.slot].object->texture:nullptr;
+ const auto* material=impl_->material(texture,instance->options);
  const bool full_window=geometry->numVertices()>0 && geometry->numVertices()<=UINT16_MAX && geometry->numAttrs()<=UINT16_MAX;
  bool cache_ready=true;
  instance->for_each_instance([&](pip3D::MeshInstance& target) {
@@ -1079,7 +1132,7 @@ bool Renderer3D::set_material(Instance3D handle,Texture3D texture,Color3D tint,E
  if(instance.texture) --impl_->textures[instance.texture.value.slot].references;
  if(texture) ++impl_->textures[texture.value.slot].references;
  instance.texture=texture;instance.revision=impl_->next_revision();
- const auto* material=texture?&impl_->textures[texture.value.slot].object->texture:nullptr;
+ const auto* material=impl_->material(texture,instance.options);
  instance.for_each_instance([&](pip3D::MeshInstance& target) { target.setColor(color(tint));target.setTextureOverride(material); });return true;
 }
 bool Renderer3D::set_render_options(Instance3D handle,const MeshRenderOptions3D& options,Error3D& error) {
@@ -1095,9 +1148,11 @@ bool Renderer3D::set_render_options(Instance3D handle,const MeshRenderOptions3D&
  instance.options=options;instance.revision=impl_->next_revision();
  // A null colour array selects Pip3D's uncoloured face path, which is exactly an all-white colour stream.
  const uint8_t* corners=options.vertex_colors?impl_->meshes[instance.mesh.value.slot].object->corner_colors.get():nullptr;
+ const auto* material=impl_->material(instance.texture,options);
  instance.for_each_instance([&](pip3D::MeshInstance& target) {
   target.setShadingOverride(shading);target.setDoubleSided(options.double_sided);
   target.setAffineTextureMapping(options.texture_mapping==TextureMapping3D::Affine);
+  target.setTextureOverride(material);
   target.setPixelArtSampling(options.filter==TextureFilter3D::PixelArt);
   target.setCornerColors(corners);
  });
