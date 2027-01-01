@@ -2284,20 +2284,23 @@ Program-counter samples from two private games put about 10% and 25% of all samp
 - **Row constants.** The span body is expanded inside the row loop, so a row does not reload its constants or spill floats around a call. There is one call site per specialization; keep it that way, or the code doubles.
 - **Repeated textures.** Coordinates of rows with constant depth convert to fixed point directly. Wrapping is left to the texel mask, which was already applied.
 - **Rejection.** A chunk's screen box decides which tests its triangles need: nothing for a chunk inside one band and the screen, the near plane only for a chunk close to it. The remaining tests compare float bits as integers and run before the facing test. This differs from the rejected reorder above, which paid the full projected test on every triangle.
-- **Shared corners.** Each lane keeps the prepared corners of the current chunk and band: position, eye distance, texture coordinates and light. Its key is the position, attribute and vertex colour, and it is cleared for each chunk, band and submesh colour, because light also depends on those. Anything new that changes a corner's light within a chunk must join the key.
-
-Executed ARM instructions for one generated frame, one lane, 320x240, counted under QEMU. This is not a time: it ignores stalls, which the removed comparisons, divides and flag transfers mostly consist of.
-
-| Generated scene | Mesh and corner work | Textured rasterizer with pixels | Maths library | VFP flag transfers |
-|---|---:|---:|---:|---:|
-| Textured ground, boxes and spheres, Gouraud | 4.38M to 2.72M | 11.23M to 9.63M | 0.43M to 0 | 575K to 280K |
-| Inside a large textured room, unlit | 1.90M to 1.52M | 15.30M to 13.26M | 0.88M to 0 | 578K to 308K |
-| Bumpy terrain, unlit | 6.64M to 5.13M | 15.73M to 12.03M | 0.34M to 0 | 842K to 212K |
-| Random triangles sharing no corners, Gouraud | 4.54M to 4.27M | 26.57M to 25.03M | 0.03M to 0 | 1224K to 1019K |
-
-The last scene is the worst case for the corner table: on its own it added 4% to the mesh work there, and saved 32% in the first scene.
+- **Rejected: a table of shared corners.** Keeping each chunk's prepared corners (light, texture coordinates, eye distance) cut mesh instructions by a third in one generated scene. On the device at 1 GHz it changed three private games by -1.4%, -0.6% and +0.3%, so it was removed.
 
 A 384-frame procedural set (flat, smooth and unlit light, both mappings, both filters, cutouts, vertex colours, a point light, near clipping and triangles from subpixel to full screen) and the renderer benchmark scenes were byte-identical on ARM, with one and two lanes.
+
+### Sharing bands between two cores
+
+Both lanes claim bands from one counter. The order used to be fixed, so a long band could be claimed last while the other lane had nothing left: in the private plaza one lane drew three of four bands and the other waited 3.5 ms a frame. `BandWork` now keeps each band's time from the last frame and hands out the longest first. Which lane draws a band never changes the image.
+
+### Measured on three private games
+
+Presentations per second at 1 GHz, reprojection off, no frame cap, three runs each. Each row is measured against the version before it:
+
+| Change | First-person level, turning | Plaza | Tile-map route |
+|---|---:|---:|---:|
+| Small-triangle setup | 46.3 to 47.7 | 44.5 to 46.7 | 36.8 to 38.9 |
+| Ground shadows | 47.5 to 47.3 | 46.9 to 47.7 | 39.0 to 48.8 |
+| Longest band first | 47.6 to 47.8 | 47.8 to 52.1 | 49.0 to 49.5 |
 
 ### Turning with reprojection at one gigahertz
 
