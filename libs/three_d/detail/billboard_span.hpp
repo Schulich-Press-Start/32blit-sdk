@@ -91,7 +91,7 @@ inline bool prepare(Surface &surface, bool blend, float q, float u, float v,
   // round(alpha * opacity / 255) >= minimum, solved for alpha.
   const uint32_t minimum = blend ? 1u : std::max<uint32_t>(surface.cutoff, 1u);
   const uint32_t lowest = surface.opacity ? (minimum * 255u - 127u + surface.opacity - 1u) / surface.opacity : 256u;
-  surface.lowest_alpha = static_cast<uint16_t>(std::min(lowest, 256u));
+  surface.lowest_alpha = static_cast<uint16_t>(std::min<uint32_t>(lowest, 256u));
   return true;
 }
 
