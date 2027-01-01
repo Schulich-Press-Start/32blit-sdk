@@ -133,7 +133,7 @@ def triangle_normal(a, b, c):
     return [round(n / length, 6) for n in normal]
 
 
-def room(name, center, depth, outer, steel, accent, light):
+def room(name, center, depth, outer, steel, floor, seam, accent, light, glow):
     shell, lamps = Model(), Model()
     wall = (steel[0] + 8, steel[1] + 8, steel[2] + 10)
     pale = tuple(min(255, c + 48) for c in accent)
@@ -150,7 +150,8 @@ def room(name, center, depth, outer, steel, accent, light):
     def trim(p, size, color):
         shell.box(p, size, color, ao=True)
 
-    trim((0, -.16, 0), (8.5, .32, depth), steel)
+    # The slab shows between the floor plates as their seams.
+    trim((0, -.16, 0), (8.5, .32, depth), seam)
     solid('ceiling', (0, 3.65, center), (8.5, .3, depth), steel)
     solid('left', (-4.12, 1.75, center), (.24, 3.5, depth + .25), wall)
     solid('right', (4.12, 1.75, center), (.24, 3.5, depth + .25), wall)
@@ -169,7 +170,7 @@ def room(name, center, depth, outer, steel, accent, light):
                     lamps.box((side * 3.72, 1.85, z - .29 + column * .29), (.05, .24, .12), pale)
         for x in (-2.85, 2.85):
             trim((x, .008, z), (.07, .016, 1.46), accent)
-        trim((0, .005, z), (3.85, .01, 1.89), tuple(c - 7 if i % 2 else c + 8 for c in steel))
+        trim((0, .005, z), (3.85, .01, 1.89), tuple(c - 7 if i % 2 else c + 8 for c in floor))
         for lane in (-1, 1):
             trim((lane * 2.25, 3.42, z), (.52, .16, 1.46), dim)
             if i % 2 == 0:
@@ -187,7 +188,7 @@ def room(name, center, depth, outer, steel, accent, light):
     lamps.write(name + '_panels')
     entity(name + '_shell', transform(z=center), mesh(name), member(name))
     entity(name + '_panels', transform(z=center), mesh(name + '_panels', 0), member(name))
-    entity(name + '_lamp', transform(y=2.55, z=center + 1.1), point_light(light, 5.2, 1.25), member(name))
+    entity(name + '_lamp', transform(y=2.55, z=center + 1.1), point_light(light, 5.2, glow), member(name))
 
 
 def doorway():
@@ -253,7 +254,7 @@ def actors():
     gem.gem((0, 0, 0), .69, .34, (250, 239, 255))
     gem.write('relay')
     entity('relay', transform(y=1.62, z=-8.13), mesh('relay', 0), box_collider((1.25, 1.51, 1.17), 3),
-           member('vault'), point_light((200, 156, 255), 6.4, 1.8), emitter('hum_vault', .50, loop=True, auto=True))
+           member('vault'), point_light((200, 156, 255), 6.4, .8), emitter('hum_vault', .50, loop=True, auto=True))
     entity('relay_shaft', transform(y=1.62, z=-8.13),
            decal('shaft', 1.25, 2.94, opacity=145, depth_bias=0), member('vault'))
     entity('relay_shaft_cross', transform(y=1.62, z=-8.13, rotation_y=.7071068, rotation_w=.7071068),
@@ -323,8 +324,10 @@ def original_audio():
 
 
 def generate():
-    room('intake', 4, 8, 8.125, (59, 83, 106), (65, 185, 218), (130, 219, 255))
-    room('vault', -5, 10, -10.125, (84, 67, 103), (186, 128, 222), (205, 149, 255))
+    room('intake', 4, 8, 8.125, (59, 83, 106), (59, 83, 106), (59, 83, 106), (65, 185, 218), (130, 219, 255), 1.25)
+    # The relay lights the vault as well, and bloom spreads whatever passes its threshold. Dark floor
+    # plates and low lights keep the surfaces under it, so only the lamps and the relay glow.
+    room('vault', -5, 10, -10.125, (84, 67, 103), (46, 35, 60), (20, 14, 29), (186, 128, 222), (205, 149, 255), .55)
     doorway()
     entity('key', transform(rotation_x=-.60, rotation_y=.09, rotation_w=.795),
            fields('Light3D', kind=0, ambient=.75, intensity=.50, r=194, g=214, b=246,

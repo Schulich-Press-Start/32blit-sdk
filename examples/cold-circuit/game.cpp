@@ -208,7 +208,7 @@ void impact(const sdk::SceneQueryHit3D &hit, Vec3D shot, bool hostile) {
         scene().stop_audio(run.relay);
         scene().play_audio(run.clear);
       } else {
-        component<sdk::Light3D>(run.relay).intensity = .7f + .3f * run.charge;
+        component<sdk::Light3D>(run.relay).intensity = .2f + .2f * run.charge;
       }
     }
     break;

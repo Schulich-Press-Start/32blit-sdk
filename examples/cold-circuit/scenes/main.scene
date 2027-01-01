@@ -73,7 +73,7 @@ entity vault_panels
 
 entity vault_lamp
   Transform3D x=0 y=2.55 z=-3.9
-  Light3D kind=1 r=205 g=149 b=255 range=5.2 intensity=1.25 enabled=true
+  Light3D kind=1 r=205 g=149 b=255 range=5.2 intensity=0.55 enabled=true
   ZoneMember3D zone=@vault
 
 entity frame_solid_0
@@ -144,7 +144,7 @@ entity relay
   MeshRenderer3D mesh=assets/relay.mesh.json lighting=0 texture_mapping=1 textured=false double_sided=false
   Collider3D size_x=1.25 size_y=1.51 size_z=1.17 category=3 offset_y=0
   ZoneMember3D zone=@vault
-  Light3D kind=1 r=200 g=156 b=255 range=6.4 intensity=1.8 enabled=true
+  Light3D kind=1 r=200 g=156 b=255 range=6.4 intensity=0.8 enabled=true
   AudioEmitter3D clip=assets/hum_vault.wav volume=0.5 max_distance=14 loop=true play_on_start=true spatial=true
 
 entity relay_shaft
