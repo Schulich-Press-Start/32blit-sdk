@@ -2188,6 +2188,21 @@ checksum `not-drawn`: nothing is rendered, so the identity claimed is numerical,
 only at a pinned clock on Miyoo hardware, from the same ARMv7/NEON code the scene compiles for T113;
 not displayed FPS, not a full game frame time, not physical T113-S3 evidence.
 
+### Refreshing a scene at one gigahertz
+
+Every step and every draw first brings the scene up to date with its components. This used to rebuild the world pose of every object as soon as one of them moved. Now only what moved is rebuilt, with everything below it. About 200 objects, median of 400 refreshes, middle of three runs, both versions with the same poses:
+
+| What moves | Every pose | Only what moved |
+|---|---:|---:|
+| Nothing | 0.28 ms | 0.12 ms |
+| 1 object | 0.71 ms | 0.13 ms |
+| 10 objects | 0.72 ms | 0.14 ms |
+| A parent with 50 children | 0.72 ms | 0.22 ms |
+| Every object | 0.78 ms | 0.55 ms |
+| One step with 10 `Motion3D` | 1.01 ms | 0.15 ms |
+
+Together with the other changes of that version, three private games became 3% to 9% faster in `Off` mode and 0% to 3% in `Overlap`, which the display's refresh rate limits in one of them.
+
 ### Draw order, coarse occlusion and screen passes at one gigahertz
 
 Measured on a Miyoo Mini Plus (Cortex-A7, two render lanes, four bands, 320x240) with the CPU fixed at 1 GHz. Scene times are wall milliseconds per `render()` of the procedural bench scenes, before (`f02f4eb5`) and after all three renderer changes below. Repeated runs differ by about 3%.
