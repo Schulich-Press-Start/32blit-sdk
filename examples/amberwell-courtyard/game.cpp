@@ -39,6 +39,8 @@ constexpr std::array<Vec3D, 3> patrol{{{1.85f, 0, -1.60f}, {4.50f, 0, -2.40f}, {
 // The times of day MENU steps through. The sky sets the light's colour and direction from the time.
 struct Look {
   const char *name;
+  // Show the painted evening that the scene's Sky3D describes, or the sky the SDK works out for the time.
+  bool painted;
   float time, clouds, lens_flare;
   float ambient, sunlight, exposure, bloom_threshold;
   float falling;
@@ -49,10 +51,10 @@ struct Look {
   bool lamp;
 };
 constexpr Look looks[] = {
-  {"SUNSET", 17.5f, .35f, .6f, 1.15f, .95f, 1.12f, .93f, 0, WeatherKind3D::Rain, .5f, false},
-  {"NIGHT", 22, .25f, 0, .76f, .74f, 1.03f, .97f, 0, WeatherKind3D::Rain, .5f, true},
-  {"SNOWY DAWN", 7, .55f, 0, .76f, .74f, 1.03f, .95f, .6f, WeatherKind3D::Snow, .4f, false},
-  {"RAINY NOON", 12, .85f, 0, .76f, .74f, 1.03f, .90f, .7f, WeatherKind3D::Rain, .25f, false},
+  {"SUNSET", true, 17.5f, .6f, .45f, 1.15f, .95f, 1.12f, .93f, 0, WeatherKind3D::Rain, .5f, false},
+  {"NIGHT", false, 22, .25f, 0, .76f, .74f, 1.03f, .97f, 0, WeatherKind3D::Rain, .5f, true},
+  {"SNOWY DAWN", false, 7, .55f, 0, .76f, .74f, 1.03f, .95f, .6f, WeatherKind3D::Snow, .4f, false},
+  {"RAINY NOON", false, 12, .85f, 0, .76f, .74f, 1.03f, .90f, .7f, WeatherKind3D::Rain, .25f, false},
 };
 constexpr unsigned look_count = sizeof(looks) / sizeof(*looks);
 
@@ -84,6 +86,8 @@ Transform3D *camera_pose = nullptr, *spark_pose = nullptr;
 CameraRig3D *orbit = nullptr;
 Decal3D *spark = nullptr;
 Encounter encounter;
+// The scene's Sky3D as it was loaded.
+Sky3D evening;
 unsigned look = 0;
 bool ready = false, bound = false, reset_failed = false;
 bool clock_started = false, attack_edge = false;
@@ -130,6 +134,9 @@ void show_look() {
   auto *light = game.world.get<Light3D>(game.world.find("golden_hour"));
   auto *effects = game.world.get<PostFx3D>(camera);
   if (!sky || !weather || !light || !effects) return;
+  // The painted sky stays loaded while another look is on.
+  *sky = chosen.painted ? evening : Sky3D{};
+  sky->sunset_yaw = evening.sunset_yaw;
   sky->time = chosen.time;
   sky->clouds = chosen.clouds;
   sky->lens_flare = chosen.lens_flare;
@@ -140,7 +147,7 @@ void show_look() {
   weather->enabled = chosen.falling > 0;
   weather->kind = chosen.kind;
   weather->amount = chosen.falling;
-  // The lanterns have roofs: rain and snow make the flames smaller, but do not put them out.
+  // The lanterns have roofs: in rain and snow they burn with fewer flames, but do not go out.
   for (const char *name : {"west_flame", "east_flame", "arch_flame"}) {
     if (auto *flame = game.world.get<ParticleEmitter3D>(game.world.find(name))) flame->amount = chosen.flames;
   }
@@ -163,6 +170,7 @@ void bind_scene() {
   bound = keeper && sentinel && orbit && camera_pose && spark_pose && spark;
   encounter = {};
   reset_failed = clock_started = attack_edge = false;
+  if (const auto *sky = game.world.get<Sky3D>(game.world.find("sky"))) evening = *sky;
   carry = 0;
   show_look();
 }

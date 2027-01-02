@@ -473,7 +473,9 @@ def verify_references():
     entities = {}
     links = []
     current = None
-    path_keys = {'mesh','material','texture','clip','skeleton','animations'}
+    # Painted by paint_sky.py.
+    painted = {asset('texture', 'evening', 'png'), asset('texture', 'cloud_puffs', 'png')}
+    path_keys = {'picture','cloud_picture','mesh','material','texture','clip','skeleton','animations'}
     scene = (ROOT/manifest['scene']).read_text(encoding='utf-8').splitlines()
     need(scene[0].startswith('scene 1 '), 'Scene requires its format header')
     for line in scene[1:]:
@@ -497,7 +499,7 @@ def verify_references():
                 need(value.startswith('@'), f'Bad entity reference: {value}')
                 links.append(value[1:])
             elif typ == 'path' and field in path_keys:
-                need(value in FILES, f'Missing generated asset: {value}')
+                need(value in FILES or value in painted and (ROOT/value).is_file(), f'Missing asset: {value}')
             elif typ == 'float':
                 need(math.isfinite(float(value)), f'Invalid float: {value}')
             elif typ == 'uint32':
