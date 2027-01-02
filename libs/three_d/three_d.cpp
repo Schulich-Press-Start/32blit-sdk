@@ -230,7 +230,7 @@ struct Atmosphere {
    sun=shown_sun(view,value.sky.sun,sun_radius(view),guard_x,guard_y);
   }
   if(value.fog.enabled) {
-   fog=flat?make_fog_between(value.fog.color,int(flat->stored(double(value.fog.start))),int(std::max(flat->stored_beyond(double(value.fog.end)),-1e9)),RedBits::High):
+   fog=flat?make_fog_between(value.fog.color,int(flat->stored(double(value.fog.start))),int(std::max(flat->stored_beyond(double(value.fog.end)),double(-1e9f))),RedBits::High):
     make_fog(value.fog,camera.near_plane,RedBits::High);
    background=uint16_t(fog.high<<11|fog.middle<<5|fog.low);
   }
