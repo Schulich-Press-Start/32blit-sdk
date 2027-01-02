@@ -277,6 +277,11 @@ def actors():
     for index in range(6):
         entity(f'scorch_{index}', transform(), member('intake'),
                decal('scorch', .58, .58, visible=False, opacity=210, depth_bias=.014))
+    # Sparks that wait for a hit: they play once each time the game asks for a burst.
+    for index in range(3):
+        entity(f'sparks_{index}', transform(), member('intake'),
+               fields('ParticleEmitter3D', preset=2, enabled=False, loop=False, size=1.1,
+                      own_colors=True, r=255, g=176, b=72, end_r=255, end_g=70, end_b=16, seed=index + 1))
 
 
 def png(path, size, pixel):

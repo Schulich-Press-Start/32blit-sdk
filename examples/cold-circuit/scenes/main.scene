@@ -227,3 +227,18 @@ entity scorch_5
   Transform3D x=0 y=0 z=0
   ZoneMember3D zone=@intake
   Decal3D texture=assets/scorch.png width=0.58 height=0.58 blend=1 visible=false opacity=210 depth_bias=0.014
+
+entity sparks_0
+  Transform3D x=0 y=0 z=0
+  ZoneMember3D zone=@intake
+  ParticleEmitter3D preset=2 enabled=false loop=false size=1.1 own_colors=true r=255 g=176 b=72 end_r=255 end_g=70 end_b=16 seed=1
+
+entity sparks_1
+  Transform3D x=0 y=0 z=0
+  ZoneMember3D zone=@intake
+  ParticleEmitter3D preset=2 enabled=false loop=false size=1.1 own_colors=true r=255 g=176 b=72 end_r=255 end_g=70 end_b=16 seed=2
+
+entity sparks_2
+  Transform3D x=0 y=0 z=0
+  ZoneMember3D zone=@intake
+  ParticleEmitter3D preset=2 enabled=false loop=false size=1.1 own_colors=true r=255 g=176 b=72 end_r=255 end_g=70 end_b=16 seed=3

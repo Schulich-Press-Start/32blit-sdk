@@ -46,6 +46,7 @@ On Linux use the `linux` preset and run `build-linux/game --panel 640x480`. The 
 | Two rooms and a doorway: `Zone3D`, `Portal3D`, `ZoneMember3D` | `intake`, `vault` and `transit_portal` in the scene |
 | Shots and line of sight: `raycast_3d` with collision categories | `travel_pulse()` and `advance_warden()` |
 | Scorch marks: `Decal3D` | `mark_surface()` |
+| Sparks where a shot hits: `ParticleEmitter3D` and `Scene3D::burst_particles` | the `sparks_0` to `sparks_2` entities, and `throw_sparks()` |
 | Haze in the distance and the light over the relay: `Fog3D`, `LightBeam3D` | the `haze` and `relay_beam` entities |
 | First-person camera and walking: `CameraRig3D`, `move_and_slide` | `gameplay()` |
 | Glow and sound muffled between rooms: `PostFx3D`, `AudioZone3D` | the `visor`, `intake` and `vault` entities |
