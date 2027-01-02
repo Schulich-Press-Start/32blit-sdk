@@ -45,7 +45,7 @@ The layout is not project data. New projects list `.editor-layout.json` in `.git
 
 | Menu | Contents |
 | --- | --- |
-| **File** | **New Project...** and **Open Project...** (Windows), **New** (2D Scene, 3D Scene, Tilemap, UI layout, Audio cue file, Input bindings, VFX / particles, Material), **Import** (Model, Tiled Map, Font), **Open File...**, Save for the active file, **Save All**, Revert for the active file, **Project Rendering**, **Collision Categories...**, **Attach to Running Game...**, **Reconfigure** (once the project has a build folder) and **Exit**. |
+| **File** | **New Project...** and **Open Project...** (Windows), **New** (2D Scene, 3D Scene, Tilemap, UI layout, Audio cue file, Input bindings, VFX / particles, Material), **Import** (Model, Tiled Map, Font), **Open File...**, Save for the active file, **Save All**, Revert for the active file, **Safety Copies**, **Project Rendering**, **Collision Categories...**, **Attach to Running Game...**, **Reconfigure** (once the project has a build folder) and **Exit**. |
 | **Edit** | Undo and redo for the panel you last worked in. The label names what will be undone and the file, for example **Undo Map Edit (main.map)** or **Undo Sprite Edit**. **Undo Project Rename** and **Redo Project Rename** step across project-wide key renames. |
 | **View** | **Dark Mode**, **Right panel**, **Bottom panel** and **Viewport resolution** (3D views). |
 | **Shortcuts** | **Frame Selection** chooses the letter key that frames the selection. **Pan + left drag** chooses the modifier (Shift, Space or Alt) that turns a left drag into a pan. These choices last for the current session. |
@@ -79,6 +79,34 @@ When you close the window, choose **File > Exit**, or create or open another pro
 - **Save All and Close** saves every file. If one cannot be saved, the editor stays open and shows why. **Show** opens that file.
 - **Close Without Saving** gives up the changes.
 - **Cancel** goes back to the editor.
+
+## Safety copies
+
+While you have unsaved files, the desktop editor keeps copies of them for the case that it crashes, the computer loses power or Windows ends it. It copies a file about 3 seconds after your last change, and about once a minute while you keep working. The menu bar shows the time of the last copy, for example **Safety copy 14:32**, when there is room.
+
+The copies never replace saving. They do not change your project files, the unsaved marks or Undo.
+
+When you open a project after a crash, **Restore unsaved work?** lists every file that has a copy:
+
+<!-- shot: restore-unsaved-work -->
+
+- **Restore** opens the file with the copied work as an unsaved change. One Undo goes back to the file on disk. Save to keep the work.
+- **Discard** deletes the copy.
+- **Restore All** and **Discard All...** do the same for the whole list.
+- **Decide Later** closes the list. **File > Safety Copies > Restore Unsaved Work...** opens it again, and so does the next start.
+
+The list says when the file on disk is newer than the copy or not the version you were editing, for example after a Git pull. Compare the two before you save: saving the restored work replaces the newer file. If the file no longer exists, **Restore** creates it again.
+
+**File > Safety Copies** chooses the longest time between copies, or **Off**. The choice applies to every project.
+
+A copy is deleted when you save or revert the file, undo back to the saved version, or choose **Close Without Saving**. Copies that you never decide about are deleted after 30 days, or earlier when all copies together need more than 256 MB.
+
+The copies are in your user folder, not in the project: `%APPDATA%\32blit\Editor\safety-copies` on Windows and `~/.local/share/32blit/Editor/safety-copies` on Linux. Git, builds, running games and **Project Files** do not see them. A project that you moved or renamed after the crash does not find its copies; move it back to restore them.
+
+These are not in a copy:
+
+- Text in a number box or name box that you have not confirmed with <kbd>Enter</kbd> or by leaving the box. If the file has other changes, the dialog lists the values that the editor did not accept, so you can type them again.
+- Choices in open dialogs, such as **Collision Categories...**, and a new audio cue before **Add Cue**.
 
 ## Keyboard shortcuts
 

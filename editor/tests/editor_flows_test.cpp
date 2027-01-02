@@ -52,6 +52,7 @@ namespace editor {
       write(root / "scenes/a.scene", "scene 1 A\n");
       write(root / "scenes/b.scene", "scene 1 B\n");
       write(root / "scenes/room.scene", "scene 1 Room\nentity camera\n  Transform3D z=6\n  Camera3D\n");
+      SDL_setenv("BLIT_EDITOR_USER_DIR", (folder.root / "user").u8string().c_str(), 1);
       editor = std::make_unique<Editor>(nullptr, root.u8string().c_str(), renderer);
       CHECK(editor->project_.loaded());
     }

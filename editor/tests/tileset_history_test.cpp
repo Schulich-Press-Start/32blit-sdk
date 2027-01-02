@@ -10,23 +10,16 @@ namespace {
   using editor::FrameDurationChange;
   using editor::TilesetHistory;
 
-  struct Frame {
-    uint32_t cell = 0, duration_ms = 0;
-  };
-  struct Animation {
-    std::string name;
-    std::vector<Frame> frames;
-  };
-  struct Descriptor {
-    std::vector<Animation> animations;
-    std::vector<sdk::TerrainSet> terrains;
-  };
   // The fields of the Tilesets tab that Undo and Redo touch.
   struct Tab {
-    Descriptor descriptor;
+    sdk::TilesetDescriptor descriptor;
     int selected_tile = 1;
     size_t animation_frame = 0;
     int terrain_set = -1, terrain_color = 0;
+    int tile_size_draft = 8;
+    std::array<char, 7> transparent{};
+    std::string native_source, original = "saved";
+    bool dirty = false;
   };
 
   sdk::TerrainSet grass_set() {
@@ -78,7 +71,7 @@ namespace {
 
   void duration_and_terrain_steps_undo_in_the_order_they_were_made() {
     Tab tab;
-    tab.descriptor.animations.push_back({"water", {{3, 100}, {4, 100}}});
+    tab.descriptor.animations.push_back({"water", 3, {{3, 100}, {4, 100}}});
     tab.descriptor.terrains.push_back(grass_set());
     tab.terrain_set = 0;
     TilesetHistory history;
@@ -96,9 +89,28 @@ namespace {
     CHECK(!history.can(false));
   }
 
+  void undoing_a_restored_copy_is_clean_only_while_the_file_is_the_same() {
+    Tab tab;
+    TilesetHistory history;
+    TilesetHistory::RestoreChange step{tab.descriptor, tab.tile_size_draft, tab.transparent, {}, tab.original};
+    history.record(step);
+    tab.descriptor.terrains.push_back(grass_set());
+    tab.tile_size_draft = 16;
+    history.apply(false, tab);
+    CHECK(tab.descriptor.terrains.empty() && tab.tile_size_draft == 8 && !tab.dirty);
+    history.apply(true, tab);
+    CHECK(tab.descriptor.terrains.size() == 1 && tab.tile_size_draft == 16 && tab.dirty);
+    // Saving the restored work makes the older state an edit.
+    history = {};
+    history.record(step);
+    tab.original = "restored";
+    history.apply(false, tab);
+    CHECK(tab.dirty);
+  }
+
   void a_frame_change_drops_duration_steps_but_keeps_terrain_steps() {
     Tab tab;
-    tab.descriptor.animations.push_back({"water", {{3, 100}}});
+    tab.descriptor.animations.push_back({"water", 3, {{3, 100}}});
     tab.descriptor.terrains.push_back(grass_set());
     tab.terrain_set = 0;
     TilesetHistory history;
@@ -107,7 +119,7 @@ namespace {
     history.record(FrameDurationChange{"water", 0, 3, 100});
     tab.descriptor.animations[0].frames[0].duration_ms = 300;
     // A frame added in front of frame 0 makes the duration step point at the wrong frame.
-    tab.descriptor.animations[0].frames.insert(tab.descriptor.animations[0].frames.begin(), Frame{9, 50});
+    tab.descriptor.animations[0].frames.insert(tab.descriptor.animations[0].frames.begin(), sdk::TileFrame{9, 50});
     history.drop_durations();
 
     CHECK(history.apply(false, tab));
@@ -133,6 +145,7 @@ int main() {
   undo_and_redo_restore_terrain_tags_and_selection();
   undo_restores_a_deleted_set_and_its_colour();
   duration_and_terrain_steps_undo_in_the_order_they_were_made();
+  undoing_a_restored_copy_is_clean_only_while_the_file_is_the_same();
   a_frame_change_drops_duration_steps_but_keeps_terrain_steps();
   a_new_edit_clears_redo();
   std::puts("Tileset history tests passed");

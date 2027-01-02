@@ -164,7 +164,7 @@ else()
   target_link_libraries(${editor_target} PRIVATE BlitUiScreen)
   target_sources(${editor_target} PRIVATE frame_pacing.cpp file_watcher.cpp bridge_client.cpp build_state.cpp process.cpp scene_rename.cpp three_d_zone_overlay.cpp)
   target_sources(${editor_target} PRIVATE editor_game.cpp editor_layout.cpp editor_leave.cpp editor_light_bake.cpp light_bake.cpp ../libs/game_scene/day_cycle_3d.cpp
-    editor_project_dialogs.cpp editor_project_rename.cpp)
+    editor_project_dialogs.cpp editor_project_rename.cpp editor_safety_copies.cpp safety_copies.cpp safety_copy_documents.cpp)
   target_include_directories(${editor_target} PRIVATE ../libs/three_d)
   target_sources(${editor_target} PRIVATE sdk_api.cpp three_d_preview.cpp three_d_documents.cpp project_references.cpp three_d_grid.cpp three_d_rotation.cpp three_d_game_frame.cpp)
   target_sources(${editor_target} PRIVATE three_d_transform.cpp)
@@ -240,8 +240,10 @@ else()
       target_link_libraries(editor_test_FramePacing PRIVATE ws2_32)
     endif()
     editor_test(DocumentCommands SOURCES tests/document_commands_test.cpp)
+    editor_test(SafetyCopies SOURCES tests/safety_copies_test.cpp safety_copies.cpp
+      LIBS BlitWorld nlohmann_json::nlohmann_json Threads::Threads)
     editor_test(UnsavedClosePrompt SOURCES tests/unsaved_close_prompt_test.cpp ${editor_imgui_sources})
-    editor_test(TilesetHistory SOURCES tests/tileset_history_test.cpp LIBS BlitWorld)
+    editor_test(TilesetHistory SOURCES tests/tileset_history_test.cpp LIBS BlitWorld nlohmann_json::nlohmann_json)
     editor_test(InputBindings
       SOURCES tests/bindings_document_test.cpp bindings_document.cpp ../libs/world/input_bindings.cpp ../libs/world/input_names_sdl.cpp
       LIBS ${editor_sdl} nlohmann_json::nlohmann_json)

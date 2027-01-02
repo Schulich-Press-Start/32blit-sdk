@@ -13,6 +13,7 @@ namespace editor {
   bool Editor::take_leave() {
     if(leave_ != Leave::Now) return false;
     leave_ = Leave::No;
+    if(safety_copies_) safety_copies_->remove_on_close(true);
     return true;
   }
 

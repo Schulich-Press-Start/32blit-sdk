@@ -40,6 +40,10 @@ namespace editor {
     /// @param redo True for Redo.
     /// @return True when `source` changed.
     bool history(std::string &source, bool redo);
+    /// @brief Replaces the file text as one Undo step.
+    /// @param source File text.
+    /// @param text New text.
+    void replace(std::string &source, std::string text);
     /// @brief Offers an SDL event to a running capture.
     /// @param event Event from the editor's event loop, before ImGui sees it.
     /// @return True when the capture used the event and ImGui must not see it.

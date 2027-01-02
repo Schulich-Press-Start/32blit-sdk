@@ -6,6 +6,7 @@
 #include "ragdoll_inspector.hpp"
 #include "three_d_preview.hpp"
 #include "light_bake.hpp"
+#include "safety_copies.hpp"
 #include "tiled_import.hpp"
 #endif
 #include "appearance.hpp"
@@ -236,6 +237,15 @@ namespace editor {
     static bool draw_problem_list(const std::vector<SaveProblem> &problems);
     // The question before closing with unsaved files (editor_leave.cpp).
     void draw_leave_prompt();
+
+    // Copies of unsaved work, and what a crashed editor left (editor_safety_copies.cpp).
+    void start_safety_copies();
+    // Returns true when the window must show something new.
+    bool tick_safety_copies();
+    void restore_leftover(const SafetyCopies::Leftover &copy);
+    void draw_safety_menu();
+    void draw_safety_status();
+    void draw_leftovers();
     void submit(Request request);
     void connect() { connect(address_); }
     void connect(const std::string &address);
@@ -309,6 +319,18 @@ namespace editor {
     enum class Leave { No, Ask, Now } leave_ = Leave::No;
     // Save All and Close could not save every file.
     bool leave_failed_ = false;
+    // Null when this user has no folder for them.
+    std::unique_ptr<SafetyCopies> safety_copies_;
+    // Seconds between copies; 0 for none.
+    int safety_interval_ = 60;
+    double safety_checked_ = 0;
+    struct LeftoverRow {
+      SafetyCopies::Leftover copy;
+      // Why restoring it failed.
+      std::string error;
+    };
+    std::vector<LeftoverRow> leftovers_;
+    bool show_leftovers_ = false, discard_leftovers_ = false;
 #endif
     CollisionCategoriesDialog collision_categories_dialog_;
     int render_fps_draft_ = 60;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "safety_copy.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -98,6 +100,18 @@ namespace editor {
       save_all();
       save_problems(problems);
     }
+#ifndef __EMSCRIPTEN__
+    /// @brief Lists every document of this kind with unsaved edits, for the safety copies.
+    /// @param files Receives one entry per document.
+    virtual void unsaved_files(std::vector<UnsavedFile> &files) const = 0;
+    /// @brief Opens a document with the content of a safety copy, as one unsaved Undo step on top of the file on disk.
+    /// @param kind UnsavedFile::kind of the copied document.
+    /// @param path UnsavedFile::path of the copied document.
+    /// @param content Content to restore.
+    /// @return False when the copy belongs to another kind of document.
+    /// @throws std::exception When the document cannot be opened or does not accept the content.
+    virtual bool restore_copy(const std::string &kind, const std::string &path, const SafetyContent &content) = 0;
+#endif
   };
 
   /// @brief The commands shown while the edited panel has no document: every command is disabled.
@@ -115,6 +129,10 @@ namespace editor {
     bool unsaved() const override { return false; }
     void save_all() override {}
     void save_problems(std::vector<SaveProblem> &) const override {}
+#ifndef __EMSCRIPTEN__
+    void unsaved_files(std::vector<UnsavedFile> &) const override {}
+    bool restore_copy(const std::string &, const std::string &, const SafetyContent &) override { return false; }
+#endif
 
   private:
     const char *kind_;
@@ -124,6 +142,7 @@ namespace editor {
   ///
   /// `Assets` provides `active_path()`, `active_dirty()`, `dirty()`, `can_history(redo)`, `history(redo)`,
   /// `save(all)`, `revert(path)`, `open(path)` and `each_unsaved(visit)`, which calls `visit(path, error)` per edited tab.
+  /// On desktop it also provides `unsaved_files(kind, files)` and `restore_copy(path, bytes)`.
   /// @tparam Assets The panel type.
   template<class Assets> class TabbedAssetCommands final : public DocumentCommands {
   public:
@@ -160,6 +179,15 @@ namespace editor {
         }});
       });
     }
+#ifndef __EMSCRIPTEN__
+    void unsaved_files(std::vector<UnsavedFile> &files) const override { assets_.unsaved_files(kind_, files); }
+    bool restore_copy(const std::string &kind, const std::string &path, const SafetyContent &content) override {
+      if(kind != kind_) return false;
+      assets_.restore_copy(path, content.files.at(0).bytes);
+      show_();
+      return true;
+    }
+#endif
 
   private:
     Assets &assets_;
@@ -210,6 +238,18 @@ namespace editor {
       for(const auto &commands : owned_) if(commands->unsaved()) commands->save_problems(problems);
       return problems;
     }
+#ifndef __EMSCRIPTEN__
+    /// @brief Lists every document with unsaved edits, for the safety copies.
+    /// @param files Receives one entry per document.
+    void unsaved_files(std::vector<UnsavedFile> &files) const {
+      for(const auto &commands : owned_) commands->unsaved_files(files);
+    }
+    /// @brief Restores a safety copy; see DocumentCommands::restore_copy().
+    /// @return False when no registered document has that kind.
+    bool restore_copy(const std::string &kind, const std::string &path, const SafetyContent &content) {
+      return std::any_of(owned_.begin(), owned_.end(), [&](const auto &commands) { return commands->restore_copy(kind, path, content); });
+    }
+#endif
     /// @brief Saves every unsaved document, then starts the game only when all of them were saved.
     /// @param start Starts the game.
     /// @return The files that could not be saved; empty when `start` ran.

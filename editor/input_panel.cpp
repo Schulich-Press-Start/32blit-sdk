@@ -140,6 +140,13 @@ namespace editor {
     issues_ = validate_bindings(document_, declared_);
   }
 
+  void InputBindingsEditor::replace(std::string &source, std::string text) {
+    cancel_capture();
+    push_history(undo_, std::exchange(source, std::move(text)));
+    redo_.clear();
+    invalidate();
+  }
+
   bool InputBindingsEditor::history(std::string &source, bool redo) {
     if(!can_history(redo)) return false;
     auto &from = redo ? redo_ : undo_;

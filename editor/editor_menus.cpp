@@ -87,6 +87,7 @@ namespace editor {
           revert = ImGui::MenuItem((file_label(std::string("Revert ") + edit_kind, edit_path) + "...").c_str(), nullptr, false, edited.can_revert());
         bool can_change_rendering = project_.loaded() && !can_save_all;
 #ifndef __EMSCRIPTEN__
+        draw_safety_menu();
         can_change_rendering = can_change_rendering && can_start;
 #endif
         if(ImGui::BeginMenu("Project Rendering", can_change_rendering)) {
@@ -299,6 +300,7 @@ namespace editor {
         if(!feedback_.empty()) ImGui::TextUnformatted(feedback_.c_str());
         ImGui::EndTooltip();
       }
+      draw_safety_status();
 #endif
       ImGui::EndMenuBar();
     }
