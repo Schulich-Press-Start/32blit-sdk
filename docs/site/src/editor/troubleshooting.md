@@ -34,7 +34,7 @@ A copy of the game is still running. Close every game window, or click **Stop**,
 Share the whole folder with the game: the executable, the DLL files beside it and the `data` folder. See [Sharing your game](../start/sharing.md).
 
 **A 3D scene works in the editor but not with Run.**
-The project is built without the 3D library. Turn on `BLIT_SCENE_3D` in its `CMakeLists.txt`. See [Run a 3D scene](three-d.md#run-a-3d-scene).
+The project builds a 2D game. Choose **File > 3D Game** and click **Run**. See [Run a 3D scene](three-d.md#run-a-3d-scene).
 
 **"Live Run needs the 32blit SDK folder."**
 The editor cannot find the SDK. Set the environment variable `32BLIT_DIR` to the SDK folder and start the editor again.

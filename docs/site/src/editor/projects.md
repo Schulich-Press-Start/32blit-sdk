@@ -30,7 +30,7 @@ The new project contains:
 | `.gitignore` | Ignores build folders, `CMakeUserPresets.json` and the editor layout file. |
 | `Runtime/` | Only in the packaged editor kit: a prebuilt generic player, so **Preview** works without a compiler. |
 
-The project is ready for 2D scenes. To run a 3D scene from it, change one line of `CMakeLists.txt` first; see [Run a 3D scene](three-d.md#run-a-3d-scene).
+Both kinds build and run as they are. A 3D project can have 2D scenes too. To use 3D scenes in a 2D project, see [Turn 3D on or off](#turn-3d-on-or-off).
 
 The source files come from `Editor/SceneStarter/` in the packaged editor kit. A development build of the editor without `SceneStarter` uses `templates/scene-game` from the SDK instead, and the new project has no `Runtime/` folder. In that case use **Run** to try the project.
 

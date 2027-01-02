@@ -17,7 +17,7 @@ My Game/
   registry.json         the components the editor offers
   scenes/
     main.scene          the startup scene (empty in a 2D project)
-  assets/               art, sound and data files
+  assets/               art, sound and data files (a 3D project starts with a floor)
   .gitignore            ignores build folders and the editor layout file
 ```
 
@@ -48,7 +48,7 @@ scenes/
 
 | File | Holds | Read by |
 | --- | --- | --- |
-| `blit-project.json` | Startup scene, registry path, collision category names, sprite preloads, platform build settings, `render_fps`, `motion_interpolation`, `render3d` | `GameScene::open()`, the editor |
+| `blit-project.json` | Startup scene, registry path, collision category names, sprite preloads, platform build settings, `render_fps`, `motion_interpolation`, `scene3d`, `render3d`, `frame_mode` | `GameScene::open()`, the editor |
 | `.scene` | Entities, prefabs and their component values, as text | `GameScene` |
 | `.map` and `.map.json` | Tile layers (binary BTMP), and a sidecar with the tileset, solidity overrides and edge connections | `GameScene` |
 | `.tileset.json` | Tile image, tile size, property names and the tiles that have them, animations | `GameScene` |
