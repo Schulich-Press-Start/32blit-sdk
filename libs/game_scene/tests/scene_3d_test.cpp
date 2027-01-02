@@ -2191,6 +2191,72 @@ namespace {
     for(unsigned index=0;index<32;++index) CHECK(runtime.scene.raycast_3d({0,0,0},{1,0,0},50,UINT32_MAX,hit));
     CHECK(test_support::allocations==allocations);
   }
+  // The far end of a shape along world z, from the points that span it (and the radius of a capsule's caps).
+  sdk::Vec3D furthest_z(const sdk::Affine3D &world, const std::vector<sdk::Vec3D> &points, float radius) {
+    sdk::Vec3D furthest = sdk::affine3d_point(world, points[0]);
+    for(const auto &point : points) if(const auto at = sdk::affine3d_point(world, point); at.z > furthest.z) furthest = at;
+    furthest.z += radius;
+    return furthest;
+  }
+  // A long shape lies down and points along world z. A ray, a character and a trigger touch only its end, which lies
+  // outside the box the shape has when it stands, and another of each just misses it.
+  void turned_shapes_are_found_at_their_far_end() {
+    std::vector<sdk::Vec3D> ring, spear{{-.4f,-2,-.3f},{.5f,-2,-.3f},{0,-2,.6f},{0,2,.1f}};
+    for(int i = 0; i < 720; ++i) for(const float side : {-2.f, 2.f})
+      ring.push_back({.5f*std::cos(float(i)*.0087266463f), side, .5f*std::sin(float(i)*.0087266463f)});
+    struct Case { const char *shape; std::vector<sdk::Vec3D> points; float radius; sdk::Transform3DValue turn; };
+    sdk::Transform3DValue cyclic, slanted, lying;
+    cyclic.rotation_x=cyclic.rotation_y=cyclic.rotation_z=cyclic.rotation_w=.5f;
+    slanted.rotation_x=.5470208f;slanted.rotation_y=.4102656f;slanted.rotation_z=.5014357f;slanted.rotation_w=.5298263f;
+    lying.rotation_x=lying.rotation_w=.70710678f;
+    const Case cases[] = {
+      {"shape=2 radius=0.5 half_height=2", {{0,-2,0},{0,2,0}}, .5f, cyclic},
+      {"shape=2 radius=0.5 half_height=2", {{0,-2,0},{0,2,0}}, .5f, slanted},
+      {"shape=3 radius=0.5 half_height=2", ring, 0, lying},
+      {"shape=3 radius=0.5 half_height=2", ring, 0, slanted},
+      {"shape=4 convex_mesh=assets/spear.mesh.json", spear, 0, lying},
+      {"shape=4 convex_mesh=assets/spear.mesh.json", spear, 0, slanted},
+    };
+    for(const auto &entry : cases) {
+      const auto &turn = entry.turn;
+      auto end = furthest_z(sdk::affine3d(turn), entry.points, entry.radius);
+      // Cylinders and hulls are found by the box around them; stay off its very edge.
+      if(entry.radius == 0) { end.x *= .98f; end.y *= .98f; }
+      CHECK(end.z > 1.7f);
+      const auto number = [](float value) { char text[32]; std::snprintf(text, sizeof(text), "%.9g", double(value)); return std::string(text); };
+      const auto at = [&](float x, float y, float z) { return "\n Transform3D x=" + number(x) + " y=" + number(y) + " z=" + number(z); };
+      const std::string trigger = "\n TriggerVolume3D half_x=0.01 half_y=0.01 half_z=0.01\n";
+      Runtime runtime;
+      runtime.project.put("assets/spear.mesh.json", "{\"version\":1,\"vertices\":[[-0.4,-2,-0.3,0,-1,0,0,0],[0.5,-2,-0.3,0,-1,0,1,0],"
+        "[0,-2,0.6,0,-1,0,0,1],[0,2,0.1,0,1,0,1,1]],\"primitives\":[{\"indices\":[0,1,2,0,3,1,1,3,2,2,3,0]}]}");
+      // The character's middle is level with the far end, so that its side meets it first.
+      runtime.project.put("turned.scene", "scene 1 Turned\n" + camera_light + "entity shape\n Transform3D rotation_x=" + number(turn.rotation_x) +
+        " rotation_y=" + number(turn.rotation_y) + " rotation_z=" + number(turn.rotation_z) + " rotation_w=" + number(turn.rotation_w) + "\n Collider3D " + entry.shape +
+        "\nentity walker" + at(end.x, end.y - .8f, end.z + .6f) + "\n CharacterController3D radius=0.3 height=1.6 step_height=0\n" +
+        "entity passer" + at(end.x - 4, end.y - .8f, end.z + .32f) + "\n CharacterController3D radius=0.3 height=1.6 step_height=0\n" +
+        "entity touched" + at(end.x, end.y, end.z - .005f) + trigger + "entity missed" + at(end.x, end.y, end.z + .03f) + trigger);
+      if(!runtime.scenes.load("turned.scene", runtime.error)) std::fprintf(stderr, "%s\n", runtime.error.message);
+      CHECK(!runtime.error.message[0]);
+      sdk::SceneQueryHit3D hit;
+      CHECK(runtime.scene.raycast_3d({end.x,end.y,end.z+.3f},{0,0,-1},.4f,UINT32_MAX,hit));
+      CHECK(near(hit.distance,.3f,.0005f));
+      CHECK(!runtime.scene.raycast_3d({end.x,end.y,end.z+.3f},{0,0,-1},.28f,UINT32_MAX,hit));
+      sdk::CharacterMove3D move;
+      move.apply_gravity = false;
+      sdk::CharacterStep3D step;
+      const auto walk = [&](const char *name, sdk::Vec3D velocity, int steps) {
+        move.velocity = velocity;
+        for(int i = 0; i < steps; ++i) CHECK(runtime.scene.move_and_slide(runtime.world.find(name), move, .01f, step));
+        return step.position;
+      };
+      // Just long enough to arrive: pushing on would slide the character off a round end.
+      CHECK(near(walk("walker", {0,0,-2}, 16).z, end.z+.3f, .002f));
+      CHECK(near(walk("passer", {8,0,0}, 100).x, end.x+4, .002f));
+      runtime.step();
+      CHECK(runtime.scene.trigger_events().size()==1);
+      CHECK(entity_equal(runtime.scene.trigger_events()[0].trigger,runtime.world.find("touched")));
+    }
+  }
   void category_and_pose_edits_change_query_answers_without_a_reload() {
     Runtime runtime;
     runtime.project.put("queries.scene", query_scene);
@@ -4653,6 +4719,7 @@ int main() {
   lod3d_levels_share_the_scene_draw_budget();
   lod3d_rejects_authored_values_it_cannot_swap_between();
   spatial_queries_answer_from_shapes_and_filter_by_category();
+  turned_shapes_are_found_at_their_far_end();
   category_and_pose_edits_change_query_answers_without_a_reload();
   character_controller_walks_climbs_falls_and_jumps_through_the_level();
   trigger_volumes_report_each_change_once_and_cost_nothing_to_stay_in();
