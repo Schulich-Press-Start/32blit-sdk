@@ -24,7 +24,7 @@ summary: Browse the project tree, open files in the right panel, copy, paste and
 
 Files the editor cannot open, such as JPEG, WAV, glTF and FBX sources, are listed in grey. Hidden files and folders (names starting with `.`) and build folders (`build`, `build-*`, `cmake-build-*`, `CMakeFiles`, `_deps`, `__pycache__`) are not listed. **File > Open File...** opens a file by path with the same routing.
 
-On Windows the tree updates by itself when another program adds, renames or removes files in the project. Click **Refresh files** if it does not, or on Linux.
+On Windows the tree updates by itself when another program adds, renames or removes files in the project. Click **Refresh files** if it does not, or on Linux. Click it also after another program changed a mesh, material or texture: the 3D views then read their files again. Your selection and unsaved work stay.
 
 You can drag some files from the tree into a view:
 

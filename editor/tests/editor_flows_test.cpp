@@ -774,6 +774,92 @@ namespace editor {
       const auto off = choose(false), on = choose(true);
       CHECK(off != on && choose(false) == off && !view.dirty(false));
     }
+    // One frame of the inspector of one component.
+    void inspect(ScenePreview &view, const char *component) {
+      ImGui::NewFrame();
+      ImGui::SetNextWindowSize({500, 600});
+      ImGui::Begin("inspector");
+      view.draw_three_d_inspector(root, view.selected_, view.scene_.type_id(component));
+      ImGui::End();
+      ImGui::Render();
+    }
+
+    // Opens the list of an asset field, clicks a file in it and returns whether that became the saved value.
+    bool choose(ScenePreview &view, const char *component, const char *label, const char *field, const char *file) {
+      const auto panel = ImHashStr("inspector");
+      for(int i = 0; i < 2; ++i) inspect(view, component);
+      ImGui::ActivateItemByID(ImHashStr("##asset", 0, ImHashStr(label, 0, panel)));
+      for(int i = 0; i < 3; ++i) inspect(view, component);
+      CHECK(!GImGui->OpenPopupStack.empty());
+      ImGui::ActivateItemByID(GImGui->OpenPopupStack.back().Window->GetID(file));
+      for(int i = 0; i < 3; ++i) inspect(view, component);
+      const bool chosen = value(view, view.scene_.objects()[view.selected_].key, component, field) == file;
+      ImGui::ClosePopupsOverWindow(nullptr, false);
+      inspect(view, component);
+      return chosen;
+    }
+
+    // Clicks a button of the whole editor, wherever its panel is.
+    void press(const char *label) {
+      for(int i = 0; i < 3; ++i) frame();
+      std::vector<ImGuiID> buttons;
+      for(auto *window : GImGui->Windows) if(window->WasActive) buttons.push_back(window->GetID(label));
+      for(const auto button : buttons) {
+        ImGui::ActivateItemByID(button);
+        for(int i = 0; i < 2; ++i) frame();
+      }
+    }
+
+    static void copied_files_are_in_every_3d_list_after_a_refresh() {
+      const char *slab = R"({"version":1,"vertices":[[-2,0,-2,0,1,0,0,0],[-2,0,2,0,1,0,0,0],[2,0,2,0,1,0,0,0],[2,0,-2,0,1,0,0,0]],)"
+        R"("primitives":[{"indices":[0,1,2,0,2,3]}]})";
+      enum Way { RefreshFiles, Reload, ReloadAssets, OtherProgram };
+      for(const auto way : {RefreshFiles, Reload, ReloadAssets, OtherProgram}) {
+        EditorTestAccess test;
+        write(test.root / "assets/old.mesh.json", slab);
+        write(test.root / "scenes/yard.scene", "scene 1 Yard\nentity camera\n  Transform3D z=6\n  Camera3D\nentity floor\n  Transform3D\n"
+          "  MeshRenderer3D mesh=assets/old.mesh.json\n  Sprite3D\n  Ui3D\n");
+        auto &view = test.open("scenes/yard.scene");
+        view.selected_ = view.scene_.find_object("floor", false);
+        // The lists are filled before the files come.
+        CHECK(!test.choose(view, "MeshRenderer3D", "Mesh", "mesh", "assets/new.mesh.json"));
+        const auto before = test.image(view);
+        // The Reload button is off while the scene has unsaved work.
+        const bool unsaved = way != Reload;
+        if(unsaved) CHECK(view.commit_three_d(view.selected_, "Transform3D", {{"z", "0.5"}}));
+        const auto edited = test.image(view);
+
+        write(test.root / "assets/new.mesh.json", slab);
+        write(test.root / "assets/new.material.json", R"({"version":1,"color":[255,0,0]})");
+        write_asset_files(test.root);
+        fs::copy_file(test.root / "assets/tiles.png", test.root / "assets/new.png");
+        fs::copy_file(test.root / "assets/tiles.sprite.json", test.root / "assets/new.sprite.json");
+        fs::copy_file(test.root / "assets/menu.ui.json", test.root / "assets/new.ui.json");
+        // The mesh in use changes too: it is half as large.
+        write(test.root / "assets/old.mesh.json", R"({"version":1,"vertices":[[-1,0,-1,0,1,0,0,0],[-1,0,1,0,1,0,0,0],[1,0,1,0,1,0,0,0],[1,0,-1,0,1,0,0,0]],)"
+          R"("primitives":[{"indices":[0,1,2,0,2,3]}]})");
+        if(way == RefreshFiles) test.press("Refresh files");
+        else if(way == Reload) {
+          test.point(view, {-50, -50}, false);
+          ImGui::ActivateItemByID(ImHashStr("Reload", 0, ImHashStr("viewport")));
+          for(int i = 0; i < 2; ++i) test.point(view, {-50, -50}, false);
+          test.frame();
+        } else if(way == ReloadAssets) test.editor->three_d_.invalidate();
+        else {
+          test.editor->documents_.refresh_files(true);
+          test.frame();
+        }
+        CHECK(view.selected_ == view.scene_.find_object("floor", false) && view.dirty(false) == unsaved);
+        if(way != OtherProgram) CHECK(test.image(view) != (unsaved ? edited : before));
+        CHECK(test.choose(view, "MeshRenderer3D", "Mesh", "mesh", "assets/new.mesh.json"));
+        CHECK(test.choose(view, "MeshRenderer3D", "Material override", "material", "assets/new.material.json"));
+        CHECK(test.choose(view, "MeshRenderer3D", "Texture override", "texture", "assets/new.png"));
+        CHECK(test.choose(view, "Ui3D", "UI layout", "asset", "assets/new.ui.json"));
+        CHECK(test.choose(view, "Sprite3D", "Sprite asset", "asset", "assets/new"));
+        while(view.can_history(false, false)) view.history(false, false);
+        CHECK(!view.dirty(false));
+      }
+    }
 #endif
 
     static void dragging_a_2d_box_is_one_undo_step_and_leaves_the_entity() {
@@ -935,6 +1021,7 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
   Test::a_new_3d_project_starts_with_something_to_see();
   Test::the_view_follows_the_mipmaps_setting_at_once();
+  Test::copied_files_are_in_every_3d_list_after_a_refresh();
   Test::a_3d_project_has_2d_scenes_too();
   Test::the_first_3d_component_offers_3d_and_run_asks_again();
 #endif

@@ -1,4 +1,5 @@
 #include "scene_preview_internal.hpp"
+#include "documents.hpp"
 #include "scene_field_widgets.hpp"
 #include "project.hpp"
 #include "numeric_field.hpp"
@@ -68,12 +69,17 @@ namespace editor {
   }
 
   void ScenePreview::draw_viewport(const Project &project, ImGuiKey frame_key, ImGuiKey pan_key,
-                                   [[maybe_unused]] Documents &documents) {
+                                   Documents &documents) {
     for(auto &[path, document] : maps_.documents_)
       if(document->stroke_owner && document->stroke_owner != this) document->finish_stroke();
     const auto reload_view = [&] {
       if(map_only_ || !dirty(true)) discard_map(project);
-      if(!map_only_) reload(project);
+      if(!map_only_) {
+        const std::string selected = selected_ < scene_.objects().size() ? scene_.objects()[selected_].key : "";
+        reload(project);
+        if(!selected.empty()) selected_ = scene_.find_object(selected, false);
+      }
+      documents.reload_files();
     };
     ImGui::BeginDisabled(dirty(map_only_));
     if(compact_button("Reload")) reload_view();

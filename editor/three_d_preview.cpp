@@ -972,6 +972,7 @@ namespace editor {
     }
     ImGui::EndMenu();
   }
+  void ThreeDPreviewContext::refresh_file_lists() {impl_->choices_ready=false;}
   void ThreeDPreviewContext::invalidate(bool textures) {
     auto assets=impl_->assets;
     if(!impl_->root.empty()) assets=std::make_shared<sdk::ProjectAssets>(impl_->root);

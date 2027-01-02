@@ -53,7 +53,10 @@ namespace editor {
     /// @brief Draws the View menu's "Viewport resolution" submenu: Auto and every compiled size, applied live.
     /// @param project Open project, whose saved 3D resolution Auto follows.
     void draw_viewport_size_menu(const Project &project);
-    /// @brief Reloads assets on next use, after files changed.
+    /// @brief Lists the project's meshes, materials, images, sprites and layouts again on next use, after files were added,
+    /// renamed or removed. Loaded assets stay.
+    void refresh_file_lists();
+    /// @brief Reloads assets and file lists on next use, after files changed.
     /// @param textures Also recreate every texture, after an SDL render device reset.
     void invalidate(bool textures = false);
     /// @brief Draws a mesh descriptor preview with orbit, pan, dolly and frame controls, and its diagnostics.
