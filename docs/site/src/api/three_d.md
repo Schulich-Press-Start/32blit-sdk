@@ -180,23 +180,48 @@ A normal mesh is frozen when it is created: only the instance transform moves it
 - Each chunk keeps a bounding box that follows the pose, so the renderer still culls chunks outside the view. What a dynamic mesh does not get is the vendor's per-chunk back-facing cone cull, which is built once from a fixed surface set and would be wrong for a deforming one.
 - Positions must stay finite; a deformed mesh whose bounds grow re-quantises against the box its new vertices actually occupy, so precision follows the shape rather than a guess made at load. The bounding volume for culling is finished from that same box: the update never walks the mesh a second time.
 
-```cpp nocompile
-sdk::Mesh3D actor = renderer->create_dynamic_mesh(rest_view, error);
-// Each frame, after blending the pose on the CPU:
-renderer->update_dynamic_mesh(actor, pose_positions, pose_normals, vertex_count, error);
+```cpp
+#include "three_d.hpp"
+
+// Call this once, with the vertices in their rest pose.
+sdk::Mesh3D create_actor(sdk::Renderer3D &renderer, const sdk::Mesh3DView &rest_view, sdk::Error3D &error) {
+  return renderer.create_dynamic_mesh(rest_view, error);
+}
+
+// Call this each frame, after blending the pose on the CPU.
+bool update_actor(sdk::Renderer3D &renderer, sdk::Mesh3D actor, const sdk::Vec3D *pose_positions,
+                  const sdk::Vec3D *pose_normals, size_t vertex_count, sdk::Error3D &error) {
+  return renderer.update_dynamic_mesh(actor, pose_positions, pose_normals, vertex_count, error);
+}
 ```
 
 ### Playing skeletal animation without a scene
 
 [[sdk::SkeletonPlayer3D]] in `skeleton_3d.hpp` plays clips on a skeleton and gives you the matrices that move a dynamic mesh. It is what [Animator3D](../start/3d-scenes.md#animating-a-mesh-animator3d) uses, so fades and the upper body work the same. It allocates nothing after its clips are loaded; keep the bones and clips in place while they play.
 
-```cpp nocompile
+```cpp
 #include "skeleton_3d.hpp"
+#include "three_d.hpp"
 
-// Filled once while loading: bones with their inverse_bind, and the clips.
+const size_t bone_count = 20;
+const size_t vertex_count = 600;
+const int spine = 1; // the bone where the upper body starts
+
+// Filled once while loading: bones with inverse_bind and has_inverse_bind set, and the clips.
 sdk::SkeletonBone3D bones[bone_count];
-sdk::AnimationClip3D idle, run, aim;
+sdk::AnimationClip3D idle, run;
 sdk::SkeletonPlayer3D player;
+
+// The mesh in its rest pose, also filled while loading: two bones for each vertex, and the share of the first.
+sdk::Vec3D rest_position[vertex_count], rest_normal[vertex_count];
+unsigned bone_a[vertex_count], bone_b[vertex_count];
+float weight_a[vertex_count];
+
+// The mesh in the pose on show. actor comes from create_dynamic_mesh.
+sdk::Vec3D position[vertex_count], normal[vertex_count];
+sdk::Mesh3D actor;
+
+void play_footstep(); // your own function
 
 void load_character() {
   player.set_skeleton(bones, bone_count);
@@ -216,12 +241,12 @@ void update_character() {
   if(player.state(sdk::AnimationPart3D::Body).passed(0.15f)) play_footstep();
 }
 
-void draw_character(sdk::Error3D &error) {
+void draw_character(sdk::Renderer3D &renderer, sdk::Error3D &error) {
   sdk::Affine3D palette[bone_count];
   if(!player.palette(sdk::Affine3D{}, palette)) return;
   for(size_t i = 0; i < vertex_count; ++i)
     sdk::skin_vertex3d(palette, bone_a[i], bone_b[i], weight_a[i], rest_position[i], rest_normal[i], position[i], normal[i]);
-  renderer->update_dynamic_mesh(actor, position, normal, vertex_count, error);
+  renderer.update_dynamic_mesh(actor, position, normal, vertex_count, error);
 }
 ```
 
@@ -264,10 +289,12 @@ Casting is expensive and the price is not proportional to what you can see. With
 
 [[sdk::find_round_shadow3d]] in `round_shadow_3d.hpp` places one under an object. You answer one question: what is straight below this point?
 
-```cpp nocompile
+```cpp
 #include "round_shadow_3d.hpp"
 
-// The level of this game is a grid of blocks with flat tops.
+// Your own function: the level of this game is a grid of blocks with flat tops.
+float block_height(float x, float z);
+
 bool block_below(sdk::Vec3D origin, float distance, sdk::RoundShadowGround3D &ground) {
   const float top = block_height(origin.x, origin.z);
   if(top > origin.y || origin.y - top > distance) return false;
@@ -275,11 +302,11 @@ bool block_below(sdk::Vec3D origin, float distance, sdk::RoundShadowGround3D &gr
   return true;
 }
 
-void place_shadow(sdk::Vec3D feet, sdk::Error3D &error) {
+void place_shadow(sdk::Renderer3D &renderer, sdk::Vec3D feet, sdk::Error3D &error) {
   sdk::RoundShadowStyle3D style;
   sdk::RoundShadow3DValue shadow;
   const bool found = sdk::find_round_shadow3d(feet, style, block_below, shadow);
-  renderer->set_round_shadows(&shadow, found ? 1 : 0, error);
+  renderer.set_round_shadows(&shadow, found ? 1 : 0, error);
 }
 ```
 

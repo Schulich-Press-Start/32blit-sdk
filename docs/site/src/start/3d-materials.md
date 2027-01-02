@@ -48,10 +48,17 @@ If you pack several images into one atlas texture, leave padding around each ima
 
 Mipmaps are smaller copies of a texture. With them, a mesh samples the copy that fits its size on screen, so distant ground stops shimmering. They are off by default:
 
-```cpp nocompile
-sdk::Scene3DConfig config;
-config.renderer.mipmaps = true;
+```cpp
+#include "scene_3d.hpp"
+
+sdk::Scene3DConfig make_config() {
+  sdk::Scene3DConfig config;
+  config.renderer.mipmaps = true;
+  return config;
+}
 ```
+
+[Budgets](3d-scenes.md#budgets) shows how to create the scene with your own settings.
 
 Turn them on when fine textures, such as gravel, grass or bricks, are seen far away or at a low angle while the camera moves. Leave them off when most surfaces are close: a texture that is enlarged on screen looks the same with and without them. They do not stop the uneven texel edges of `Nearest` up close; that is what the `PixelArt` filter is for.
 

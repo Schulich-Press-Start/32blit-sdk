@@ -368,8 +368,11 @@ Without a fade, a character snaps from standing to running. Set `fade_seconds` t
 inspector, and every change of `clip` blends from the pose on show to the new clip. The game code
 stays the same:
 
-```cpp nocompile
-void set_running(sdk::Entity player, bool running) {
+```cpp
+#include "game_scene.hpp"
+#include "three_d_components.hpp"
+
+void set_running(sdk::GameScene &game, sdk::Entity player, bool running) {
   if(auto *animator = game.world.get<sdk::Animator3D>(player)) sdk::set_text(animator->clip, running ? "run" : "idle");
 }
 ```
@@ -399,16 +402,18 @@ the arms rise and drop smoothly. Clear it to give the arms back to the run.
 
 For an attack, turn off `upper_loop` and clear the clip once it has finished:
 
-```cpp nocompile
-void attack(sdk::Entity player) {
+```cpp
+#include "scene_3d_game.hpp"
+
+void attack(sdk::GameScene &game, sdk::Entity player) {
   if(auto *animator = game.world.get<sdk::Animator3D>(player)) sdk::set_text(animator->upper_clip, "attack");
 }
 
 // Call this every update.
-void end_attack(sdk::Entity player) {
+void end_attack(sdk::GameScene &game, sdk::GameScene3D &game3d, sdk::Entity player) {
   sdk::AnimationState3D state;
   auto *animator = game.world.get<sdk::Animator3D>(player);
-  if(animator && game3d->scene().animation_state(player, state) && state.upper.finished) sdk::set_text(animator->upper_clip, "");
+  if(animator && game3d.scene().animation_state(player, state) && state.upper.finished) sdk::set_text(animator->upper_clip, "");
 }
 ```
 
@@ -418,13 +423,19 @@ To start the same clip again before it has ended, call [[sdk::Scene3D::restart_a
 
 [[sdk::Scene3D::animation_state]] also tells when a clip passes a moment, in seconds from its start:
 
-```cpp nocompile
-void footsteps(sdk::Entity player) {
+```cpp
+#include "audio_cues.hpp"
+#include "scene_3d_game.hpp"
+
+// "step" is a cue in the file that sounds has loaded.
+void footsteps(sdk::GameScene3D &game3d, sdk::AudioCues &sounds, sdk::Entity player) {
   sdk::AnimationState3D state;
-  if(!game3d->scene().animation_state(player, state)) return;
-  if(state.body.passed(0.15f) || state.body.passed(0.5f)) step_sound.play();
+  if(!game3d.scene().animation_state(player, state)) return;
+  if(state.body.passed(0.15f) || state.body.passed(0.5f)) sounds.play("step");
 }
 ```
+
+[Audio cues](../editor/audio.md#use-cues-in-a-game) shows how to load the sounds.
 
 Ask once per update, after `game.update`. Each moment is reported in one update only, every time the
 clip goes round. A clip that is fading out reports nothing more, so the last footstep of a run cannot
@@ -446,8 +457,11 @@ of the limbs from the mesh.
 
 In the game, turning on the `limp` field drops the character and turning it off stands it up:
 
-```cpp nocompile
-void knock_out(sdk::Entity enemy) {
+```cpp
+#include "game_scene.hpp"
+#include "three_d_components.hpp"
+
+void knock_out(sdk::GameScene &game, sdk::Entity enemy) {
   if(auto *ragdoll = game.world.get<sdk::Ragdoll3D>(enemy)) ragdoll->limp = true;
 }
 ```
@@ -474,13 +488,15 @@ Every field except `limp` is read when the character drops, so a change shows at
 A hit is different every time, so it comes from code. [[sdk::Scene3D::start_ragdoll]] takes the hit
 and uses the component's tuning for everything else:
 
-```cpp nocompile
-void knock_back(sdk::Entity enemy, const sdk::Transform3D &pose, sdk::Vec3D push) {
+```cpp
+#include "scene_3d_game.hpp"
+
+void knock_back(sdk::GameScene3D &game3d, sdk::Entity enemy, const sdk::Transform3D &pose, sdk::Vec3D push) {
   sdk::Ragdoll3DHit hit;
   // World units per second, strongest at the chest.
   hit.impulse = push;
   hit.impulse_point = {pose.x, pose.y + 1, pose.z};
-  game3d->scene().start_ragdoll(enemy, hit);
+  game3d.scene().start_ragdoll(enemy, hit);
 }
 ```
 

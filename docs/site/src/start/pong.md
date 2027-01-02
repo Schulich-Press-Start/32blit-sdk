@@ -224,7 +224,7 @@ void update(uint32_t time) {
 
 In the code above, the speeds 170 and 92 are fixed. The example keeps them in a component of its own, so they can be changed in the inspector. `paddle.hpp` has the data and `paddle.cpp` tells the SDK about it:
 
-```cpp nocompile
+```cpp chain=pong
 // paddle.hpp
 struct PaddleDrive {
   // Pixels per second.
@@ -232,7 +232,9 @@ struct PaddleDrive {
   bool computer = false;
 };
 
-// paddle.cpp
+// paddle.cpp, which also includes paddle.hpp
+#include "registry.hpp"
+
 SDK_COMPONENT(PaddleDrive, speed, computer);
 ```
 
@@ -246,7 +248,7 @@ add_dependencies(team_pong team_pong_registry)
 
 The game also needs storage for the component, made in `init()` before `game.open()`:
 
-```cpp nocompile
+```cpp chain=pong
 static sdk::ComponentPool<PaddleDrive> drives(game.world, game.world.capacity());
 ```
 
