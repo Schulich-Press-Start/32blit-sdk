@@ -165,8 +165,8 @@ namespace editor {
             ImGui::TextDisabled("Saved at once, for the next start.");
             ImGui::TextDisabled("Scenes with a Rope3D always use Off.");
             ImGui::EndMenu();
-          }
-          item_tooltip("%s", project_.scenes_3d() == Scenes3D::Off ? "Turn on File > 3D Game first."
+          // The tooltip would cover the choices of the open menu.
+          } else item_tooltip("%s", project_.scenes_3d() == Scenes3D::Off ? "Turn on File > 3D Game first."
             : "How the game makes 3D frames. It changes speed and smoothness, not your scenes.\n"
               "A game whose code uses its own Reprojection3D ignores it.");
           const bool sharp = selected.output_scale == 2, can_sharpen = sdk::supported_render_output_scale3d(selected, 2);

@@ -108,6 +108,7 @@ You can lay out a level before you have any models. Open **Scene tools... > Add 
 | **Capsule** | 1 metre high and half a metre across. |
 
 - Each shape stands on its origin, so `y` = 0 puts it on the ground. Scaling it keeps it there.
+- A new 3D project already has a floor at height 0. A **Plane** at the same height is hidden in it: raise the plane, for example to `y` = 0.3, or delete the floor.
 - **Add a Collider3D**, at the bottom of the list, is on at first. Characters and physics objects then stop at the shape. Turn it off for decoration.
 - Set the colour with **Color** under `MeshRenderer3D`. A `texture` or a material works too.
 - Scale a cube or a plane as you like, for example into a wall or a floor. Scale a sphere, cylinder or capsule by the same amount on every axis, because its collider cannot be stretched.

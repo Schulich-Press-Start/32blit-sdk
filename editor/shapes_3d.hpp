@@ -24,7 +24,7 @@ namespace editor {
   inline constexpr std::array<ShapeChoice3D, 5> shape_choices_3d{{
     {Shape3D::Cube, "Cube", "assets/shapes/cube.mesh.json", "1 m on each side. Scale it into walls, steps and crates."},
     {Shape3D::Sphere, "Sphere", "assets/shapes/sphere.mesh.json", "1 m across."},
-    {Shape3D::Plane, "Plane", "assets/shapes/plane.mesh.json", "A flat 1 m square. Scale x and z to make a floor."},
+    {Shape3D::Plane, "Plane", "assets/shapes/plane.mesh.json", "A flat 1 m square. Scale x and z to make a floor.\nOn top of another floor, raise it a little or it cannot be seen."},
     {Shape3D::Cylinder, "Cylinder", "assets/shapes/cylinder.mesh.json", "1 m high and 1 m across."},
     {Shape3D::Capsule, "Capsule", "assets/shapes/capsule.mesh.json", "1 m high and 0.5 m across, for a simple character."},
   }};
