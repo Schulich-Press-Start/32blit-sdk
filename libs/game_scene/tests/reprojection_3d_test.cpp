@@ -858,6 +858,44 @@ TEST(Reprojection3DScene, RoundShadowsAreDrawnInEveryMode) {
   }
 }
 
+TEST(Reprojection3DScene, AFlatCameraIsDrawnDirectlyInsteadOfWarped) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load());
+  Screen truth, shown;
+  sdk::Error3D error = sdk::Error3D::None;
+  const auto flat_at = [](float x) {
+    auto camera = camera_at(x);
+    camera.projection = sdk::Projection3D::Flat;
+    camera.view_height = 6;
+    return camera;
+  };
+  for(const auto mode : {sdk::ReprojectionMode3D::Always, sdk::ReprojectionMode3D::Adaptive}) {
+    sdk::Reprojection3D reprojection(runtime.scene, traced(mode));
+    ASSERT_TRUE(reprojection.render(shown.surface, camera_at(0), {}, error)) << sdk::error_text(error);
+    for(int i = 1; i < 4; ++i) {
+      const auto camera = flat_at(float(i) * 0.1f);
+      ASSERT_TRUE(reprojection.render(shown.surface, camera, {}, error)) << sdk::error_text(error);
+      ASSERT_TRUE(runtime.scene.render(truth.surface, error, &camera));
+      EXPECT_EQ(differing(shown, truth), 0u) << int(mode) << " " << i;
+      EXPECT_EQ(reprojection.trace()[size_t(i)].kind, sdk::ReprojectionFrameKind3D::Direct);
+    }
+    const auto perspective = camera_at(3);
+    for(int i = 0; i < 2; ++i) ASSERT_TRUE(reprojection.render(shown.surface, perspective, {}, error)) << sdk::error_text(error);
+    reprojection.stop();
+    ASSERT_TRUE(runtime.scene.render(truth.surface, error, &perspective));
+    EXPECT_EQ(differing(shown, truth), 0u) << int(mode);
+  }
+  sdk::Reprojection3D overlap(runtime.scene, traced(sdk::ReprojectionMode3D::Overlap));
+  for(int i = 0; i < 4; ++i) {
+    ASSERT_TRUE(overlap.render(shown.surface, flat_at(float(i) * 0.1f), {}, error)) << sdk::error_text(error);
+    if(!i) continue;
+    const auto before = flat_at(float(i - 1) * 0.1f);
+    ASSERT_TRUE(runtime.scene.render(truth.surface, error, &before));
+    EXPECT_EQ(differing(shown, truth), 0u) << i;
+  }
+}
+
 TEST(Reprojection3DScene, OverlapNeverShowsTheOldSceneAndCanChangeMode) {
   if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
   Runtime runtime;

@@ -164,6 +164,7 @@ namespace editor {
             ImGui::Separator();
             ImGui::TextDisabled("Saved at once, for the next start.");
             ImGui::TextDisabled("Scenes with a Rope3D always use Off.");
+            ImGui::TextDisabled("Scenes with a Flat camera use Off instead of Always and Adaptive.");
             ImGui::EndMenu();
           // The tooltip would cover the choices of the open menu.
           } else item_tooltip("%s", project_.scenes_3d() == Scenes3D::Off ? "Turn on File > 3D Game first."

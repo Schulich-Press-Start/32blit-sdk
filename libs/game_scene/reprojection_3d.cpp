@@ -56,7 +56,8 @@ namespace {
     return a.position.x == b.position.x && a.position.y == b.position.y && a.position.z == b.position.z &&
            a.target.x == b.target.x && a.target.y == b.target.y && a.target.z == b.target.z &&
            a.up.x == b.up.x && a.up.y == b.up.y && a.up.z == b.up.z && a.fov_degrees == b.fov_degrees &&
-           a.aspect_ratio == b.aspect_ratio && a.near_plane == b.near_plane;
+           a.aspect_ratio == b.aspect_ratio && a.near_plane == b.near_plane &&
+           a.projection == b.projection && a.view_height == b.view_height;
   }
 
 #if BLIT_SCENE_HAS_THREADS && defined(__linux__)
@@ -205,6 +206,7 @@ struct Reprojection3D::Impl {
   size_t background_hint = 0;
   reproject_detail::SeamHold hold;
   Error3D reported_failure = Error3D::None;
+  bool reported_flat = false;
   int shown_slot = 2;
   // Overlap: the render the next frame shows, 0 for none.
   uint64_t overlap_seq = 0;
@@ -486,6 +488,15 @@ struct Reprojection3D::Impl {
     std::lock_guard<std::mutex> lock(mutex);
     taken_seq = pending_seq;
 #endif
+  }
+
+  // A warp moves pixels by their distance from a lens, which a flat camera does not have.
+  bool cannot_warp(const Camera3DValue &camera) {
+    if(camera.projection != Projection3D::Flat ||
+       (settings.mode != ReprojectionMode3D::Always && settings.mode != ReprojectionMode3D::Adaptive)) return false;
+    if(!reported_flat) blit::log("Reprojection3D: a flat camera is drawn directly in Always and Adaptive");
+    reported_flat = true;
+    return true;
   }
 
   void report_failure(Error3D error) {
@@ -821,7 +832,7 @@ bool Reprojection3D::begin_frame() {
 
 bool Reprojection3D::render(blit::Surface &screen, const Camera3DValue &screen_camera, SceneDynamicFilter3D dynamic,
                             Error3D &error) {
-  return begin_frame() ? frame(screen, screen_camera, dynamic, error) : render_direct(screen, screen_camera, error);
+  return !impl_->cannot_warp(screen_camera) && begin_frame() ? frame(screen, screen_camera, dynamic, error) : render_direct(screen, screen_camera, error);
 }
 
 bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_camera, SceneDynamicFilter3D dynamic,
@@ -831,7 +842,7 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   error = Error3D::None;
   const uint64_t draw_ns = monotonic_ns();
   if(!self.screen_fits(screen)) { error = Error3D::InvalidSurface; return false; }
-  if(self.stopped) return render_direct(screen, screen_camera, error);
+  if(self.stopped || self.cannot_warp(screen_camera)) return render_direct(screen, screen_camera, error);
   if(!self.ensure_started(error)) return false;
   if(self.settings.mode == ReprojectionMode3D::Overlap) return self.overlap_frame(screen, screen_camera, error);
   const auto camera = self.render_camera(screen_camera, true);
@@ -1058,7 +1069,7 @@ bool Reprojection3D::render_direct(blit::Surface &screen, const Camera3DValue &s
   error = Error3D::None;
   const uint64_t draw_ns = monotonic_ns();
   bool adaptive = self.settings.mode == ReprojectionMode3D::Adaptive && !self.stopped && available() &&
-                  !self.allocation_failed;
+                  !self.allocation_failed && !self.cannot_warp(screen_camera);
 #if BLIT_SCENE_HAS_THREADS
   // Adaptive needs the render thread ready to take over without a hitch; without its memory it
   // renders directly, like Off.

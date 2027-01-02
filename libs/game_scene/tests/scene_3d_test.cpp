@@ -2526,6 +2526,106 @@ namespace {
     CHECK(runtime.scene.stats().last_update_steps==0);
     CHECK(view->x==held.x&&view->y==held.y&&view->z==held.z);
   }
+  void a_flat_camera_sees_the_same_from_any_distance() {
+    Runtime runtime;
+    runtime.project.put("flat.scene",
+      "scene 1 Flat\nentity camera\n Transform3D z=6\n Camera3D far_plane=60 projection=1 view_height=8\n"
+      "entity hero\n Transform3D x=-1\n"
+      " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n"
+      " Lod3D dist_1=20 dist_2=30 mesh_1=assets/tetra.mesh.json\n"
+      "entity lamp\n Transform3D x=2 y=1 z=1\n Light3D kind=1 range=3\n LightBeam3D\n" + sun_light);
+    CHECK(runtime.scenes.load("flat.scene",runtime.error));
+    Frame frame;
+    auto *view=runtime.world.get<sdk::Transform3D>(runtime.world.find("camera"));
+    auto *lens=runtime.world.get<sdk::Camera3D>(runtime.world.find("camera"));
+    const auto close=frame.capture(runtime.scene);
+    CHECK(channels(close).red>0);
+    view->z=40;
+    CHECK(frame.capture(runtime.scene)==close);
+    // A wider view shows everything smaller, and that is what chooses a simpler mesh.
+    lens->view_height=40;
+    const auto wide=frame.capture(runtime.scene);
+    CHECK(wide!=close);
+    runtime.world.get<sdk::Lod3D>(runtime.world.find("hero"))->dist_1=29;
+    runtime.world.get<sdk::Lod3D>(runtime.world.find("hero"))->dist_2=50;
+    lens->view_height=32;
+    const auto before=frame.capture(runtime.scene);
+    lens->view_height=40;
+    CHECK(before!=wide && frame.capture(runtime.scene)==wide);
+    sdk::Error3D error;
+    lens->view_height=0;
+    CHECK(!runtime.scene.render(frame.surface,error) && error!=sdk::Error3D::None);
+    lens->view_height=8;
+    CHECK(frame.capture(runtime.scene)!=wide);
+  }
+
+  // No single place to look through a door from, so every room in view is drawn.
+  void a_flat_camera_sees_into_every_room_in_view() {
+    Runtime runtime;
+    runtime.project.put("rooms.scene",
+      "scene 1 Rooms\nentity camera\n Transform3D z=8\n Camera3D far_plane=60 projection=1 view_height=10\n"
+      "entity room_a\n Transform3D z=6\n Zone3D half_x=4 half_y=3 half_z=3\n"
+      "entity room_b\n Transform3D z=-2\n Zone3D half_x=4 half_y=3 half_z=3\n"
+      "entity room_c\n Transform3D x=40 z=-2\n Zone3D half_x=4 half_y=3 half_z=3\n"
+      "entity door\n Transform3D z=1.5\n Portal3D zone_a=@room_a zone_b=@room_b width=2 height=2 open=false\n"
+      "entity wall\n Transform3D z=3\n MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json\n");
+    CHECK(runtime.scenes.load("rooms.scene",runtime.error));
+    Frame frame;
+    frame.capture(runtime.scene);
+    CHECK(runtime.scene.zone_visible(runtime.world.find("room_a")) && runtime.scene.zone_visible(runtime.world.find("room_b")));
+    CHECK(!runtime.scene.zone_visible(runtime.world.find("room_c")));
+  }
+
+  // The level moves by whole pixels and keeps its shape; the character it follows does not move at all.
+  void a_flat_camera_moves_in_whole_pixels_and_keeps_the_character_steady() {
+    const std::string quad=" MeshRenderer3D mesh=assets/quad.mesh.json lighting=0 material=assets/";
+    const std::string hero="entity hero\n Transform3D scale_x=.25 scale_y=.25\n"+quad+"red.material.json\n"
+      "entity post\n Transform3D x=1.5 y=1 z=-1 scale_x=.25 scale_y=.25\n"+quad+"green.material.json\n"+sun_light;
+    const std::string lens=" Camera3D far_plane=50 projection=1 view_height=7.5\n";
+    const std::string scenes[]={
+      "scene 1 Rig\nentity camera\n Transform3D\n"+lens+" CameraRig3D target=@hero smoothing=0 eye_height=0 mode=1 orbit_distance=5\n"+hero,
+      "scene 1 Carried\n"+hero+"entity pivot\n Transform3D\n Parent3D parent=@hero\n"
+        "entity camera\n Transform3D z=20\n Parent3D parent=@pivot\n"+lens};
+    const int width=sdk::Renderer3D::render_width();
+    for(const auto &source:scenes) {
+      Runtime runtime;
+      runtime.project.put("steady.scene",source);
+      CHECK(runtime.scenes.load("steady.scene",runtime.error));
+      Frame frame;
+      runtime.step();
+      std::vector<size_t> hero_at,post_at;
+      size_t moved=0;
+      for(unsigned index=0;index<60;++index) {
+        const auto pixels=frame.capture(runtime.scene);
+        std::vector<size_t> red,green;
+        for(size_t i=0;i<pixels.size();++i) {
+          if(pixels[i]&31) red.push_back(i);
+          else if(pixels[i]>>5&63) green.push_back(i);
+        }
+        CHECK(!red.empty() && !green.empty());
+        if(index) {
+          CHECK(red==hero_at && green.size()==post_at.size());
+          const size_t left=post_at[0]-green[0];
+          CHECK(left%size_t(width)<=1 && left<=size_t(width)+1);
+          for(size_t i=0;i<green.size();++i) CHECK(post_at[i]-green[i]==left);
+          moved+=left!=0;
+        }
+        hero_at=red;
+        post_at=green;
+        runtime.hero().x+=.0071f;
+        runtime.step();
+      }
+      // 60 steps of 0.0071 m at 32 pixels per metre.
+      CHECK(moved>=12 && moved<=14);
+      sdk::ProjectPoint3D corner;
+      CHECK(runtime.scene.world_to_screen({1.75f,1.25f,-1},corner));
+      CHECK(near(corner.x,std::round(corner.x),.01f) && near(corner.y,std::round(corner.y),.01f));
+      const auto allocations=test_support::allocations;
+      sdk::Error3D error;
+      CHECK(runtime.scene.render(frame.surface,error) && test_support::allocations==allocations);
+    }
+  }
+
   void third_person_camera_rig_pulls_in_to_a_wall_and_refuses_bad_authoring() {
     const std::string orbit =
       "scene 1 Orbit\nentity camera\n Transform3D\n Camera3D far_plane=50\n"
@@ -2549,6 +2649,12 @@ namespace {
     wall_pose->z=3.0f;
     third.step();
     CHECK(near(orbit_view->z,2.3f,.0005f));
+    // A flat camera sees the same from its full distance, and a wall would only cut more of it away.
+    auto *lens=third.world.get<sdk::Camera3D>(third.world.find("camera"));
+    lens->projection=sdk::Projection3D::Flat;
+    third.step();
+    CHECK(near(orbit_view->z,5.5f,.0005f));
+    lens->projection=sdk::Projection3D::Perspective;
     // The character it follows is not a wall to its own camera, and neither is the camera's entity.
     wall_pose->z=-8;
     third.step();
@@ -4716,6 +4822,9 @@ namespace {
   }
 
 int main() {
+  a_flat_camera_sees_the_same_from_any_distance();
+  a_flat_camera_sees_into_every_room_in_view();
+  a_flat_camera_moves_in_whole_pixels_and_keeps_the_character_steady();
   saved_mesh_options_reach_rendering_preview_and_picking();
   mesh_tint_texture_and_vertex_colours_switch_live_without_allocating();
   reflections_come_from_components_and_materials_and_switch_live();

@@ -140,8 +140,22 @@ void face_angle(sdk::GameScene &game, const char *name, float radians) {
 | `near_plane` | 0.1 | Near clip distance in metres, at least 0.001. |
 | `far_plane` | 100 | Far clip distance, at least `near_plane` + 0.1. |
 | `active` | true | The scene renders through its one active camera. |
+| `projection` | Perspective | `Flat` is an orthographic view: everything keeps its size whatever its distance. |
+| `view_height` | 10 | Metres between the top and bottom of the picture of a `Flat` camera. |
+| `pixel_snap` | true | Moves a `Flat` camera in whole pixels, so that still things do not shimmer. |
 
 The camera looks along -Z of its entity's world pose. Exactly one camera may be active: a scene that loads with two fails, and switching a second one on at runtime makes the frame fail with `InvalidCamera` until one is switched off. To cut between cameras, turn the old one off and the new one on in the same update.
+
+With a `Flat` camera:
+
+- Moving the camera back changes nothing but what lies between `near_plane` and `far_plane`. Put it where nothing is cut off.
+- `fov` only sets how much of the sky shows.
+- A `Lod3D` uses one level for everything, the one it would use at 0.87 times `view_height` metres.
+- Rooms are hidden only while they are outside the view. Closed doors hide nothing.
+- A `CameraRig3D` in third person keeps its full distance and is not pulled in by walls.
+- Particles and water are not drawn yet.
+
+`pixel_snap` keeps the character steady that a `CameraRig3D` follows, or the object that carries the camera with `Parent3D`. If your own code moves the camera after a character, that character can shake by up to a pixel. Use `CameraRig3D` then, or switch `pixel_snap` off.
 
 Keep `near_plane` as large as the scene allows. Depth precision is spread between the near and far planes, so a very small near plane makes distant faces fight.
 
