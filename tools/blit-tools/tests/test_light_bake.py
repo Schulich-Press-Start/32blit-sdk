@@ -291,7 +291,7 @@ class LightBakeTest(unittest.TestCase):
     def test_moving_or_already_unlit_entities_are_refused(self):
         self.floor(material='')
         for extra, message in (('\n  Motion3D', 'Motion3D'), ('\n  RigidBody3D', 'RigidBody3D'), ('\n  UvScroll3D scroll_u=1', 'UvScroll3D'),
-                               (' lighting=0', 'already Unlit'), ('\n  Parent3D parent=@lift', 'lift has Motion3D')):
+                               (' lighting=0', 'already Unlit'), (' held_in_front=true', 'held in front'), ('\n  Parent3D parent=@lift', 'lift has Motion3D')):
             self.scene(f'entity floor\n  Transform3D\n  MeshRenderer3D mesh=assets/floor.mesh.json{extra}\n'
                        'entity lift\n  Transform3D\n  Motion3D velocity_y=1\n')
             with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, message):

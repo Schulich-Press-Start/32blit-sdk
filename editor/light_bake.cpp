@@ -50,6 +50,7 @@ namespace editor {
       if(value(scene, object, "MeshRenderer3D", "lighting", "2") == "0") return "It is already Unlit, so no light falls on it.";
       if(has(scene, object, "Animator3D")) return "Its mesh is animated.";
       if(has(scene, object, "UvScroll3D")) return "Its texture scrolls.";
+      if(value(scene, object, "MeshRenderer3D", "held_in_front", "false") == "true") return "It is held in front of the camera and moves with it.";
       if(has(scene, object, "Lod3D")) return "It has Lod3D, whose other meshes would stay lit.";
       return movement(scene, object);
     }
