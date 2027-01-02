@@ -3,6 +3,7 @@
 #include "../three_d/billboard_math.hpp"
 #include "../three_d/detail/fog.hpp"
 #include "../three_d/detail/sky.hpp"
+#include "../three_d/detail/sky_picture.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -73,7 +74,10 @@ namespace {
   inline bool fill_background(const Edge *edge, Target &t, int x, int y, size_t k) {
     if(!edge || !beyond_ground(*edge, t, x, y)) return false;
     const Ground &ground = *edge->ground;
-    t.color[k] = ground.sky ? ground.sky[y].pixels[x & 7] : ground.background;
+    if(ground.picture) {
+      const uint32_t pixel = effects::sky_picture_pixel(*ground.picture, x, y);
+      t.color[k] = uint16_t(pixel >> 11 | (pixel & 0x7e0u) | pixel << 11);
+    } else t.color[k] = ground.sky ? ground.sky[y].pixels[x & 7] : ground.background;
     t.key[k] = 1;
     return true;
   }

@@ -13,6 +13,12 @@ struct NoiseTile {
   uint8_t value[stride * stride];
 };
 
+// Copies the first column and row to the end.
+inline void close_tile(NoiseTile &tile) noexcept {
+  for(int y = 0; y < NoiseTile::size; ++y) tile.value[y * NoiseTile::stride + NoiseTile::size] = tile.value[y * NoiseTile::stride];
+  std::memcpy(tile.value + NoiseTile::size * NoiseTile::stride, tile.value, size_t(NoiseTile::stride));
+}
+
 // Smooth noise that repeats in both directions. Each octave, 1 to 4, adds detail of half the size: clouds
 // want all of them, ripples only the smoothest two. Call once while loading.
 inline void build_noise_tile(NoiseTile &tile, int octaves) noexcept {
@@ -43,8 +49,33 @@ inline void build_noise_tile(NoiseTile &tile, int octaves) noexcept {
           tile.value[y * NoiseTile::stride + x] = uint8_t((sum - lowest) * 255 / (highest - lowest));
         }
       }
-  for(int y = 0; y < NoiseTile::size; ++y) tile.value[y * NoiseTile::stride + NoiseTile::size] = tile.value[y * NoiseTile::stride];
-  std::memcpy(tile.value + NoiseTile::size * NoiseTile::stride, tile.value, size_t(NoiseTile::stride));
+  close_tile(tile);
+}
+
+// Scales an SDK image to a tile by its brightness. It repeats, so its edges blend into each other.
+inline void build_cloud_shape(NoiseTile &tile, const uint16_t *pixels, int width, int height) noexcept {
+  const auto texel = [&](int x, int y) {
+    const uint32_t pixel = pixels[size_t((y + height) % height) * size_t(width) + size_t((x + width) % width)];
+    return float(pixel & 31) * (0.299f / 31.0f) + float(pixel >> 5 & 63) * (0.587f / 63.0f) + float(pixel >> 11) * (0.114f / 31.0f);
+  };
+  // Every source pixel counts when the image is larger, and smaller images are smoothed.
+  const int across = std::max(width / NoiseTile::size, 1), down = std::max(height / NoiseTile::size, 1);
+  const auto place = [](int cell, int part, int parts, int size) {
+    return (float(cell) + (float(part) + 0.5f) / float(parts)) * float(size) / float(NoiseTile::size) - 0.5f;
+  };
+  for(int y = 0; y < NoiseTile::size; ++y)
+    for(int x = 0; x < NoiseTile::size; ++x) {
+      float sum = 0;
+      for(int i = 0; i < across * down; ++i) {
+        const float u = place(x, i % across, across, width), v = place(y, i / across, down, height);
+        const int left = int(std::floor(u)), top = int(std::floor(v));
+        const float right = u - float(left), below = v - float(top);
+        sum += (texel(left, top) * (1 - right) + texel(left + 1, top) * right) * (1 - below) +
+               (texel(left, top + 1) * (1 - right) + texel(left + 1, top + 1) * right) * below;
+      }
+      tile.value[y * NoiseTile::stride + x] = uint8_t(std::min(sum / float(across * down) * 255.0f + 0.5f, 255.0f));
+    }
+  close_tile(tile);
 }
 
 // Positions are turns of the tile as 32-bit fractions. Returns 0 to 65280.
@@ -65,10 +96,11 @@ struct FieldRow {
   // Share of the second layer, out of 256.
   uint32_t fine_weight = 64;
 
-  // 0 to 32640, at column group * 8.
-  int32_t at(const NoiseTile &tile, int group) const noexcept {
+  // 0 to 32640, at column group * 8. Both layers can have their own tile.
+  int32_t at(const NoiseTile &tile, int group) const noexcept { return at(tile, tile, group); }
+  int32_t at(const NoiseTile &tile, const NoiseTile &fine_tile, int group) const noexcept {
     const uint32_t a = u + step_u * uint32_t(group), b = v + step_v * uint32_t(group);
-    const uint32_t coarse = sample_noise(tile, a, b), detail = sample_noise(tile, a * fine + fine_u, b * fine + fine_v);
+    const uint32_t coarse = sample_noise(tile, a, b), detail = sample_noise(fine_tile, a * fine + fine_u, b * fine + fine_v);
     return int32_t((coarse * (256 - fine_weight) + detail * fine_weight) >> 9);
   }
 };

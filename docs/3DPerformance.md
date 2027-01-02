@@ -2783,6 +2783,20 @@ against 59.5 fps (5.27 against 6.46 ms of drawing) facing the beam up close.
 Three private games that use none of these effects ran at the same speed before and after they were added, in Off and in Overlap,
 within about 1 fps.
 
+### Painted sky
+
+Not timed on a device yet. `blit_sky_bench` (built by `tools/three-d-checks`, not a test) draws a screen full of each kind of
+sky through the whole renderer, with the lanes of its build, and prints a checksum that must not depend on them:
+
+```sh
+blit_sky_bench 300                                    # every sky, looking slightly up and almost straight up
+```
+
+A picture (`detail/sky_picture.hpp`) is drawn after the meshes, where depth is still 0, so a pixel costs nothing when something
+covers it. The direction is exact at the corners of tiles of 16 by 8 pixels and steps evenly between them. Near the zenith and
+the nadir, where the picture bends, tiles are 4 by 4 pixels, and around the pole itself every pixel is exact. The bands of both
+lanes start from the same tile corners, so they need no shared preparation. `picture_smooth` blends four texels for each pixel.
+
 ### Rejected: skipping warps that will be refused
 
 While walking with reprojection, a warp is often drawn and then replaced, because it misses too much of the picture. A cheap test of the best possible coverage found some of those beforehand. In a private first-person level it cut warp and fill time from 8.55 to 8.11 ms a frame while walking and from 4.42 to 4.31 ms while turning, but presentations did not rise (38.9 to 38.6 and 48.4 to 48.0 per second, three runs each), so it was not kept.

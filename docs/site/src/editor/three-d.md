@@ -113,7 +113,7 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `RoundShadow3D` | A soft shadow on the floor below the entity. The view shows it at once: move the entity over a step or a slope to check it. See [Round shadows](../start/3d-lighting.md#round-shadows). |
 | `UvScroll3D` | `scroll_u` and `scroll_v` set the [texture scroll speeds](../start/3d-materials.md#scrolling-a-mesh-texture) of a `MeshRenderer3D` while the game runs. |
 | `PostFx3D` | Exposure, tint, vignette and bloom for the [final 3D image](../start/3d-scenes.md#post-processing-the-3d-image). Attach to a camera or a scene root. |
-| `Sky3D` | A [sky with a day cycle](../start/3d-scenes.md#sky-and-time-of-day): `time`, `day_seconds`, `clouds` and more. Attach to a camera or a root entity. |
+| `Sky3D` | A [sky with a day cycle](../start/3d-scenes.md#sky-and-time-of-day): `time`, `day_seconds`, `clouds`, your own colours or a [painted picture](../start/3d-scenes.md#a-painted-sky). Attach to a camera or a root entity. |
 | `Fog3D` | [Distance fog](../start/3d-scenes.md#distance-fog): `start`, `end` and a colour, or the sky's colour. Attach to a camera or a root entity. |
 | `Weather3D` | Rain or snow around the camera: `kind`, `amount` and wind. Attach to a camera or a scene root. See [Rain, snow and lens flare](../start/3d-weather.md). |
 | `LightBeam3D` | A shaft of light in the air. See [Light beams](#light-beams). |

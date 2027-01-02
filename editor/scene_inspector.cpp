@@ -17,6 +17,20 @@
 #include <tuple>
 
 namespace editor {
+#ifndef __EMSCRIPTEN__
+  namespace {
+    // What to call the swatch for the colour whose red channel this field is; null for any other field.
+    const char *color_field(std::string_view component,std::string_view red) {
+      static constexpr struct { std::string_view component,red; const char *label; } colors[]={
+        {"","r","Color"},{"","tint_r","Color"},{"","end_r","End color"},
+        {"Sky3D","sky_r","Sky tint"},{"Sky3D","horizon_r","Horizon tint"},{"Sky3D","cloud_r","Cloud tint"},{"Sky3D","cloud_shade_r","Cloud shade"},{"Sky3D","ground_r","Ground tint"},
+      };
+      for(const auto &color:colors)
+        if(red==color.red && (color.component.empty() || component==color.component)) return color.label;
+      return nullptr;
+    }
+  }
+#endif
   bool ScenePreview::edit_scene_field(uint32_t object,uint16_t component,uint8_t member,const std::string_view *value) {
     // A caller may be pinning a value borrowed from the document being edited.
     const std::string owned=value?std::string(*value):std::string{};
@@ -411,7 +425,7 @@ namespace editor {
         const auto &field = type->fields[i];
 #ifndef __EMSCRIPTEN__
         // One swatch edits an SDK component's three colour channels as one step; the numbers stay below it.
-        if(const std::string_view red=field.name;editable && type->field_count-position>2 && (red=="r" || red=="tint_r" || red=="end_r") && help) {
+        if(const std::string_view red=field.name;editable && type->field_count-position>2 && help && color_field(type_name,red)) {
           std::array<const sdk::FieldInfo *,3> channels{&field,type->fields+order[position+1],type->fields+order[position+2]};
           float rgb[3];
           bool changed=false;
@@ -424,9 +438,9 @@ namespace editor {
             if(text) sdk::parse_value(sdk::FieldType::UInt32,text,&number);
             rgb[channel]=float(std::min(number,255u))/255.0f;
           }
-          const bool end_color=red=="end_r";
-          field_label(end_color?"End color":"Color",0.0f,changed);
-          const bool applied=color_edit_button(end_color?"##end_color":"##color",rgb);
+          field_label(color_field(type_name,red),0.0f,changed);
+          const std::string swatch="##color "+std::string(red);
+          const bool applied=color_edit_button(swatch.c_str(),rgb);
           if(applied) {
             std::vector<std::pair<std::string,std::string>> edits;
             for(size_t channel=0;channel<3;++channel)
