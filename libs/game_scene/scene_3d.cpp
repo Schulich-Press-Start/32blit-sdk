@@ -2012,8 +2012,7 @@ BLIT3D_VARIANT_BEGIN
     // clip past its end, an enabled=false component, or a frame with no fixed steps) writes nothing.
     //
     // The measured cost is 772 ns per skinned vertex at 1 GHz, so the number of skinned vertices is
-    // the budget and max_skinned_vertices is what holds a scene to it (docs/3DPerformance.md,
-    // miyoo-skinning.json).
+    // the budget and max_skinned_vertices is what holds a scene to it (docs/3DPerformance.md).
     //
     // The caller holds the session mutex: this writes renderer mesh storage, and a Reprojection3D
     // render thread rasterising the same mesh on the other side of that mutex would otherwise read

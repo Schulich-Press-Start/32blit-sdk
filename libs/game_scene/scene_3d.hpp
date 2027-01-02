@@ -37,8 +37,7 @@ namespace sdk {
     uint16_t max_animators = 64;
     /// @brief Most skinned vertices one scene may prepare across every Animator3D. This is the
     /// skinning budget: 2,048 vertices cost 1,583 us per drawn frame on a 1 GHz Miyoo Mini Plus, and
-    /// the marginal cost above that is 772 ns a vertex (docs/3DPerformance.md,
-    /// miyoo-skinning.json). A scene that names more is refused at prepare
+    /// the marginal cost above that is 772 ns a vertex (docs/3DPerformance.md). A scene that names more is refused at prepare
     /// rather than shipping a frame that cannot hold it.
     uint16_t max_skinned_vertices = 2048;
     /// @brief Most fixed physics steps one update may run; 25 is 250 ms. Whole excess steps are dropped.
