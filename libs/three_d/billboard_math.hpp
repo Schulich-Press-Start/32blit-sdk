@@ -69,9 +69,16 @@ inline bool camera_ray3d(const Camera3DValue& camera,float x,float y,int width,i
   Vec3D forward,right,up;if(!camera_basis3d(camera,forward,right,up)) return false;
   const double aspect=camera.aspect_ratio>0?double(camera.aspect_ratio):double(width)/height;
   const double pi=std::acos(double(-1));
-  const double tangent=std::tan(double(camera.fov_degrees)*pi/360);
+  const bool flat=camera.projection==Projection3D::Flat;
+  const double tangent=flat?double(camera.view_height)/2:std::tan(double(camera.fov_degrees)*pi/360);
   const double dx=(2*double(x)/width-1)*aspect*tangent,dy=(1-2*double(y)/height)*tangent;
   const auto axis=[&](float f,float r,float u) { return float(double(f)+double(r)*dx+double(u)*dy); };
+  if(flat) {
+    // Every ray runs along the view and starts beside the camera.
+    const auto start=[&](float p,float r,float u) { return float(double(p)+double(r)*dx+double(u)*dy); };
+    origin={start(camera.position.x,right.x,up.x),start(camera.position.y,right.y,up.y),start(camera.position.z,right.z,up.z)};
+    direction=forward;return true;
+  }
   Vec3D ray{axis(forward.x,right.x,up.x),axis(forward.y,right.y,up.y),axis(forward.z,right.z,up.z)};
   if(!vec3d_normalize(ray)) return false;
   origin=camera.position;direction=ray;return true;

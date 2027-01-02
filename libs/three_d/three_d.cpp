@@ -139,7 +139,8 @@ bool same(const sdk::Transform3DValue& a,const sdk::Transform3DValue& b) {
  return same(a.position,b.position)&&same(a.scale,b.scale)&&a.rotation_x==b.rotation_x&&a.rotation_y==b.rotation_y&&a.rotation_z==b.rotation_z&&a.rotation_w==b.rotation_w;
 }
 bool same(const sdk::Camera3DValue& a,const sdk::Camera3DValue& b) {
- return same(a.position,b.position)&&same(a.target,b.target)&&same(a.up,b.up)&&a.fov_degrees==b.fov_degrees&&a.near_plane==b.near_plane&&a.far_plane==b.far_plane&&a.aspect_ratio==b.aspect_ratio;
+ return same(a.position,b.position)&&same(a.target,b.target)&&same(a.up,b.up)&&a.fov_degrees==b.fov_degrees&&a.near_plane==b.near_plane&&a.far_plane==b.far_plane&&a.aspect_ratio==b.aspect_ratio&&
+  a.projection==b.projection&&a.view_height==b.view_height;
 }
 bool same(const sdk::Sky3DValue& a,const sdk::Sky3DValue& b) {
  return a.enabled==b.enabled&&same(a.top,b.top)&&same(a.middle,b.middle)&&same(a.horizon,b.horizon)&&same(a.ground,b.ground)&&
@@ -393,6 +394,30 @@ struct BillboardResource {
  sdk::Billboard3DValue value{};
  uint64_t revision=0;
 };
+using flat_view=sdk::flat_detail::View;
+// `camera` is one that set_camera() accepted.
+flat_view make_flat_view(const sdk::Camera3DValue& camera) noexcept {
+ using namespace sdk::flat_detail;
+ flat_view view;
+ sdk::Vec3D forward,right,up;
+ sdk::camera_basis3d(camera,forward,right,up);
+ view.forward[0]=forward.x;view.forward[1]=forward.y;view.forward[2]=forward.z;
+ view.near_plane=camera.near_plane;view.far_plane=camera.far_plane;
+ view.eye_distance=std::max(4096.0f,camera.view_height*410);
+ view.pixels_per_metre=float(pip3D::SCREEN_HEIGHT)/camera.view_height;
+ const double aspect=camera.aspect_ratio>0?double(camera.aspect_ratio):double(pip3D::SCREEN_WIDTH)/pip3D::SCREEN_HEIGHT;
+ const double tall=2/double(camera.view_height),near_plane=double(camera.near_plane),range=double(camera.far_plane)-near_plane;
+ const auto row=[&](int index,sdk::Vec3D axis,double scale,double constant) {
+  view.matrix[index]=float(double(axis.x)*scale);view.matrix[4+index]=float(double(axis.y)*scale);
+  view.matrix[8+index]=float(double(axis.z)*scale);
+  view.matrix[12+index]=float(constant-sdk::vec3d_dot(axis,camera.position)*scale);
+ };
+ row(0,right,tall/aspect,0);row(1,up,tall,0);row(2,forward,2/range,-1-2*near_plane/range);row(3,{0,0,0},0,1);
+ const double scale=(double(farthest)-double(nearest))/range;
+ view.depth={float(double(forward.x)*scale),float(double(forward.y)*scale),float(double(forward.z)*scale),
+  float(double(nearest)-(sdk::vec3d_dot(forward,camera.position)+near_plane)*scale),true};
+ return view;
+}
 struct BillboardVertex { double x=0,y=0,w=0,u=0,v=0; };
 struct PreparedBillboard {
  BillboardVertex vertices[10];
@@ -407,10 +432,10 @@ bool valid_rect(const sdk::Billboard3DValue& v,const TextureResource& t) {
  const unsigned w=v.source_width?v.source_width:t.width,h=v.source_height?v.source_height:t.height;
  return v.source_x<t.width&&v.source_y<t.height&&unsigned(v.source_x)+w<=t.width&&unsigned(v.source_y)+h<=t.height;
 }
-// Convex homogeneous clipping: a quad clipped by six planes has at most ten
+// Convex homogeneous clipping, w being the distance along the view: a quad clipped by six planes has at most ten
 // vertices. Preparation and alpha ordering reuse session-owned bounded storage.
 bool prepare_billboard(BillboardResource& resource,TextureResource& texture,
-                       const sdk::Camera3DValue& camera,pip3D::Renderer& renderer,const SpotSlots& spots,PreparedBillboard& result) {
+                       const sdk::Camera3DValue& camera,pip3D::Renderer& renderer,const SpotSlots& spots,const flat_view* flat,PreparedBillboard& result) {
  result.count=0;result.resource=&resource;result.texture=&texture;
  const auto& value=resource.value;result.opacity=value.opacity;
  if(!value.visible||!value.opacity||value.clip_bottom==1) return true;
@@ -431,14 +456,16 @@ bool prepare_billboard(BillboardResource& resource,TextureResource& texture,
   };
   auto& v=polygon[i];
   v={row(0,4,8,12),row(1,5,9,13),row(3,7,11,15),uv_u[i],uv_v[i]};
+  if(flat) v.w=sdk::vec3d_dot(sdk::vec3d_subtract(corners[i],camera.position),{flat->forward[0],flat->forward[1],flat->forward[2]});
   if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.w)) return false;
   result.center_depth+=v.w/4;
  }
  for(unsigned plane=0;plane<6&&count;++plane) {
   const auto distance=[&](const BillboardVertex& v) {
+   const double edge=flat?1:v.w;
    switch(plane) {
     case 0:return v.w-double(camera.near_plane);case 1:return double(camera.far_plane)-v.w;
-    case 2:return v.x+v.w;case 3:return v.w-v.x;case 4:return v.y+v.w;default:return v.w-v.y;
+    case 2:return v.x+edge;case 3:return edge-v.x;case 4:return v.y+edge;default:return edge-v.y;
    }
   };
   unsigned n=0;auto previous=polygon[count-1];double previous_distance=distance(previous);
@@ -461,8 +488,9 @@ bool prepare_billboard(BillboardResource& resource,TextureResource& texture,
  for(unsigned i=0;i<count;++i) {
   auto v=polygon[i];
   if(v.w<double(camera.near_plane)*near_slack||!std::isfinite(v.w)) return false;
-  v.x=std::clamp((v.x/v.w+1)*pip3D::SCREEN_WIDTH/2,double(0),double(pip3D::SCREEN_WIDTH));
-  v.y=std::clamp((1-v.y/v.w)*pip3D::SCREEN_HEIGHT/2,double(0),double(pip3D::SCREEN_HEIGHT));
+  const double divisor=flat?1:v.w;
+  v.x=std::clamp((v.x/divisor+1)*pip3D::SCREEN_WIDTH/2,double(0),double(pip3D::SCREEN_WIDTH));
+  v.y=std::clamp((1-v.y/divisor)*pip3D::SCREEN_HEIGHT/2,double(0),double(pip3D::SCREEN_HEIGHT));
   result.vertices[i]=v;
  }
  result.count=uint8_t(count);
@@ -479,7 +507,7 @@ bool prepare_billboard(BillboardResource& resource,TextureResource& texture,
   if(!sdk::vec3d_normalize(normal)) return false;
   const auto mid=[](float a,float b) { return float((double(a)+double(b))/2); };
   const sdk::Vec3D center{mid(lighting_corners[0].x,lighting_corners[2].x),mid(lighting_corners[0].y,lighting_corners[2].y),mid(lighting_corners[0].z,lighting_corners[2].z)};
-  auto view=sdk::vec3d_subtract(camera.position,center);
+  auto view=sdk::vec3d_subtract(camera.position,flat?camera.target:center);
   if(!sdk::vec3d_normalize(view)) {
    view=sdk::vec3d_subtract(camera.position,camera.target);
    if(!sdk::vec3d_normalize(view)) return false;
@@ -499,18 +527,20 @@ bool prepare_billboard(BillboardResource& resource,TextureResource& texture,
  }
  return true;
 }
-void draw_billboard(const PreparedBillboard& prepared,pip3D::Renderer& renderer,int band,float near_plane) {
+void draw_billboard(const PreparedBillboard& prepared,pip3D::Renderer& renderer,int band,float near_plane,const flat_view* flat) {
  const auto& value=prepared.resource->value;const auto& texture=*prepared.texture;
  const pip3D::DisplayConfig config(pip3D::SCREEN_WIDTH,pip3D::SCREEN_BAND_HEIGHT);
  const float band_top=float(band*pip3D::SCREEN_BAND_HEIGHT),depth_scale=float(pip3D::Z_DEPTH_MAX)*near_plane;
  const auto mode=value.blend==sdk::BillboardBlend3D::Alpha?pip3D::BB_BLEND_ALPHA:pip3D::BB_BLEND_CUTOUT;
+ const auto stored=[&](const BillboardVertex& v) { return flat?flat->stored(v.w):depth_scale/float(v.w); };
+ const auto distance=[&](const BillboardVertex& v) { return flat?1.0f:float(v.w); };
  for(unsigned i=1;i+1<prepared.count;++i) {
   const auto& a=prepared.vertices[0];const auto& b=prepared.vertices[i];const auto& c=prepared.vertices[i+1];
   if(std::max({a.y,b.y,c.y})<double(band_top)||std::min({a.y,b.y,c.y})>=double(band_top)+pip3D::SCREEN_BAND_HEIGHT) continue;
   pip3D::Rasterizer::fillTriangleBillboard(
-   float(a.x),float(a.y)-band_top,depth_scale/float(a.w),float(b.x),float(b.y)-band_top,depth_scale/float(b.w),
-   float(c.x),float(c.y)-band_top,depth_scale/float(c.w),float(a.u),float(a.v),float(b.u),float(b.v),float(c.u),float(c.v),
-   float(a.w),float(b.w),float(c.w),prepared.light_r,prepared.light_g,prepared.light_b,
+   float(a.x),float(a.y)-band_top,stored(a),float(b.x),float(b.y)-band_top,stored(b),
+   float(c.x),float(c.y)-band_top,stored(c),float(a.u),float(a.v),float(b.u),float(b.v),float(c.u),float(c.v),
+   distance(a),distance(b),distance(c),prepared.light_r,prepared.light_g,prepared.light_b,
    prepared.light_r,prepared.light_g,prepared.light_b,prepared.light_r,prepared.light_g,prepared.light_b,
    texture.texture,mode,0,prepared.opacity,false,renderer.getFrameBuffer(),&renderer.getZBuffer(),config,
    texture.alpha.get(),value.alpha_cutoff,value.source_x,value.source_y,
@@ -557,7 +587,7 @@ const char* error_text(Error3D e) noexcept {
   case Error3D::InvalidTexture:return "invalid RGB565 texture";case Error3D::InvalidHandle:return "stale or foreign 3D handle";
   case Error3D::ResourceInUse:return "resource is referenced by an instance or billboard";case Error3D::CapacityExceeded:return "3D resource capacity exhausted";
   case Error3D::ResourceBudgetExceeded:return "geometry/texture resource budget exceeded";case Error3D::InvalidTransform:return "invalid 3D transform";
-  case Error3D::InvalidCamera:return "invalid perspective camera";case Error3D::InvalidLight:return "invalid light";
+  case Error3D::InvalidCamera:return "invalid camera";case Error3D::InvalidLight:return "invalid light";
   case Error3D::InvalidSurface:return "destination must be an aligned SDK RGB565 Surface matching the compiled profile";
   case Error3D::OutOfMemory:return "3D allocation failed";
   case Error3D::InvalidRenderOptions:return "invalid mesh render options";
@@ -600,7 +630,8 @@ struct Renderer3D::Impl {
  };
  std::unique_ptr<Particles> particles;
  // Visible instances nearest first, shared by both lanes; `item` indexes their band arrays.
- // near_z is 0 for every instance whose bounding sphere reaches the camera.
+ // near_z is 0 for every instance whose bounding sphere reaches the camera. A flat camera stands outside of what
+ // it shows, and there only floors and backdrops reach its near plane: those count from their middle instead.
  struct DrawOrder { float near_z,radius;uint16_t item; };
  std::unique_ptr<DrawOrder[]> draw_order;
  // Owners of the instances in `bands`, by the same index.
@@ -609,9 +640,10 @@ struct Renderer3D::Impl {
  // One reflection_detail::LayerPass per lane; only there once a reflection was created.
  static constexpr size_t kept_depth_size=reflection_detail::LayerPass::kept_size(pip3D::SCREEN_WIDTH,pip3D::SCREEN_BAND_HEIGHT);
  std::unique_ptr<uint16_t[]> kept_depth;
- // Null until prepare_environment(); `surrounded` is false while nothing in it is switched on.
+ // Null until prepare_environment(). `surrounded` is false while nothing in it is switched on, and for a flat
+ // camera, which does not draw it yet.
  std::unique_ptr<Atmosphere> atmosphere;
- bool surrounded=false;
+ bool environment_used=false,surrounded=false;
  // Every change that can alter a pixel takes the next number, so a number names one resource in one
  // state: a slot reused by another resource, or a value changed and restored, never looks unchanged.
  uint64_t last_revision=0;
@@ -625,6 +657,11 @@ struct Renderer3D::Impl {
  uint16_t last_reused_bands=0;
  size_t resource_bytes=0;
  Camera3DValue camera{};bool camera_set=false;
+ // The camera once more while it is a flat one.
+ flat_detail::View flat_view;
+ const flat_detail::View* flat() const noexcept { return camera.projection==Projection3D::Flat?&flat_view:nullptr; }
+ // Without perspective, affine mapping is exact.
+ bool affine_mapping(const MeshRenderOptions3D& options) const noexcept { return flat()||options.texture_mapping==TextureMapping3D::Affine; }
  Vec3D directional{};Color3D directional_color{};float directional_intensity=0;bool directional_set=false;
  float ambient=default_ambient3d;
  DirectionalShadow3DValue shadows{};
@@ -783,7 +820,7 @@ struct Renderer3D::Impl {
  }
  void prepare_spot_lights() {
   spot_lights.count=0;
-  if(!spots.active) return;
+  if(!spots.active||flat()) return;
   const float gain=spot_detail::gain_for(ambient,directional_intensity);
   const spot_detail::View view(renderer.getViewProjMatrix().m,camera.near_plane,pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT);
   for(uint8_t slot=0;slot<max_spot_lights3d;++slot) {
@@ -889,7 +926,7 @@ struct Renderer3D::Impl {
   for(size_t i=0;i<frame.alpha_count;++i) {
    for(;particle<particle_count&&double(particles->painter.distance(particle))>=alpha_order[i]->center_depth;++particle)
     particles->painter.draw(particle,rows);
-   draw_billboard(*alpha_order[i],target,band,camera.near_plane);
+   draw_billboard(*alpha_order[i],target,band,camera.near_plane,flat());
   }
   for(;particle<particle_count;++particle) particles->painter.draw(particle,rows);
  }
@@ -917,7 +954,9 @@ struct Renderer3D::Impl {
    const int band_top=band*pip3D::SCREEN_BAND_HEIGHT,band_bottom=band_top+pip3D::SCREEN_BAND_HEIGHT;
    for(size_t i=0;i<frame.visible_count;++i) {
     const auto& item=items[draw_order[i].item];
-    if(item.maxY>=band_top&&item.minY<band_bottom) target.drawBandInstances(band,&item,1);
+    if(item.maxY<band_top||item.minY>=band_bottom) continue;
+    if(flat()) target.drawFlatInstance(band,item);
+    else target.drawBandInstances(band,&item,1);
    }
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    mesh_profile.finish();
@@ -949,7 +988,7 @@ struct Renderer3D::Impl {
 #endif
    for(size_t i=0;i<frame.billboard_count;++i)
     if(prepared_billboards[i].resource->value.blend==BillboardBlend3D::Cutout)
-     draw_billboard(prepared_billboards[i],target,band,camera.near_plane);
+     draw_billboard(prepared_billboards[i],target,band,camera.near_plane,flat());
    if(spot_lights.count) {
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
     Profile::Scope spot_profile(profile.active,profile.spot_bands[band]);
@@ -1389,6 +1428,7 @@ Instance3D Renderer3D::create_instance(Mesh3D mesh,Texture3D texture,Error3D& er
  instance->for_each_instance([&](pip3D::MeshInstance& target) {
   target.setMesh(geometry);target.setTextureOverride(material);target.setCornerColors(geometry->corner_colors.get());
   target.setShadingOverride(pip3D::SHADING_GOURAUD);target.setDoubleSided(true);
+  target.setAffineTextureMapping(impl_->affine_mapping(instance->options));
   if(!target.drawCache().ensureCapacity(uint16_t(full_window?geometry->numVertices():geometry->maxChunkPosCount()),uint16_t(full_window?geometry->numAttrs():geometry->maxChunkAttrCount()),true)||!target.chunkBandCache().ensure(uint16_t(geometry->numChunks()))) cache_ready=false;
   // Reserve the chunk-prefix layout with the vertex storage during creation.
   if(full_window && !target.drawCache().ensureMeshLayout(*geometry)) cache_ready=false;
@@ -1445,7 +1485,7 @@ bool Renderer3D::set_render_options(Instance3D handle,const MeshRenderOptions3D&
  const auto* material=impl_->material(instance.texture,options);
  instance.for_each_instance([&](pip3D::MeshInstance& target) {
   target.setShadingOverride(shading);target.setDoubleSided(options.double_sided);
-  target.setAffineTextureMapping(options.texture_mapping==TextureMapping3D::Affine);
+  target.setAffineTextureMapping(impl_->affine_mapping(options));
   target.setTextureOverride(material);
   target.setPixelArtSampling(options.filter==TextureFilter3D::PixelArt);
   target.setCornerColors(corners);
@@ -1494,7 +1534,8 @@ bool Renderer3D::set_camera(const Camera3DValue& c,Error3D& error) {
  if(impl_->camera_set&&same(impl_->camera,c)) return true;
  auto direction=vector(c.target)-vector(c.position);auto up=vector(c.up);
  const Vec3D cross{direction.y*up.z-direction.z*up.y,direction.z*up.x-direction.x*up.z,direction.x*up.y-direction.y*up.x};
- if(!bounded(c.position)||!bounded(c.target)||!bounded(c.up)||direction.lengthSquared()<1e-12f||up.lengthSquared()<1e-12f||vector(cross).lengthSquared()<1e-12f||!std::isfinite(c.fov_degrees)||c.fov_degrees<1||c.fov_degrees>179||!std::isfinite(c.near_plane)||c.near_plane<0.001f||!std::isfinite(c.far_plane)||c.far_plane<c.near_plane+0.1f||c.far_plane>1000000||!std::isfinite(c.aspect_ratio)||c.aspect_ratio<0) return fail(error,Error3D::InvalidCamera);
+ if(!bounded(c.position)||!bounded(c.target)||!bounded(c.up)||direction.lengthSquared()<1e-12f||up.lengthSquared()<1e-12f||vector(cross).lengthSquared()<1e-12f||!std::isfinite(c.fov_degrees)||c.fov_degrees<1||c.fov_degrees>179||!std::isfinite(c.near_plane)||c.near_plane<0.001f||!std::isfinite(c.far_plane)||c.far_plane<c.near_plane+0.1f||c.far_plane>1000000||!std::isfinite(c.aspect_ratio)||c.aspect_ratio<0||
+    c.projection>Projection3D::Flat||(c.projection==Projection3D::Flat&&!(c.view_height>=.001f&&c.view_height<=1000000))) return fail(error,Error3D::InvalidCamera);
  if(c.aspect_ratio>0) {
   // Match Pip3D's projection arithmetic and reject degenerate side-plane
   // normalization before changing any camera/cache state, including tiny aspects.
@@ -1504,11 +1545,20 @@ bool Renderer3D::set_camera(const Camera3DValue& c,Error3D& error) {
   const float horizontal_scale=(half_cos*(1.0f/half_sin))*inverse_aspect;
   if(!std::isfinite(inverse_aspect)||!(horizontal_scale>0)||!std::isfinite(horizontal_scale*horizontal_scale+1.0f)) return fail(error,Error3D::InvalidCamera);
  }
+ const bool was_flat=impl_->flat();
+ impl_->camera=c;impl_->camera_set=true;impl_->view_revision=impl_->next_revision();
+ const auto* flat=impl_->flat();
+ if(flat) impl_->flat_view=make_flat_view(c);
+ impl_->surrounded=impl_->environment_used&&!flat;
+ if(was_flat!=bool(flat)) for(uint16_t i=0;i<impl_->config.max_instances;++i) if(auto* instance=impl_->instances[i].object.get())
+  instance->for_each_instance([&](pip3D::MeshInstance& target) { target.setAffineTextureMapping(impl_->affine_mapping(instance->options)); });
  impl_->for_each_renderer([&](pip3D::Renderer& target) {
-  auto& camera=target.getCamera();camera.position=vector(c.position);camera.setPerspective(c.fov_degrees,c.near_plane,c.far_plane);camera.lookAt(vector(c.target),vector(c.up));
+  auto& camera=target.getCamera();
+  if(flat) {camera.setFlat(*flat,vector(c.position),vector(c.up));return;}
+  camera.position=vector(c.position);camera.setPerspective(c.fov_degrees,c.near_plane,c.far_plane);camera.lookAt(vector(c.target),vector(c.up));
   target.setProjectionAspectRatio(c.aspect_ratio);
  });
- impl_->camera=c;impl_->camera_set=true;impl_->view_revision=impl_->next_revision();return true;
+ return true;
 }
 bool Renderer3D::set_directional_light(Vec3D dir,Color3D tint,float intensity,Error3D& error) {
  error=Error3D::None;if(!bounded(dir)||vector(dir).lengthSquared()<1e-12f||!std::isfinite(intensity)||intensity<0||intensity>1000) return fail(error,Error3D::InvalidLight);
@@ -1600,11 +1650,11 @@ bool Renderer3D::prepare_environment(Error3D& error) {
 bool Renderer3D::set_environment(const Environment3DValue& value,Error3D& error) {
  error=Error3D::None;
  const bool on=used(value);
- if(!on&&!impl_->surrounded) return true;
+ if(!on&&!impl_->environment_used) return true;
  if(!valid(value)) return fail(error,Error3D::InvalidEnvironment);
  if(!impl_->atmosphere) return fail(error,Error3D::InvalidConfig);
- if(on==impl_->surrounded&&same(impl_->atmosphere->value,value)) return true;
- impl_->atmosphere->value=value;impl_->surrounded=on;
+ if(on==impl_->environment_used&&same(impl_->atmosphere->value,value)) return true;
+ impl_->atmosphere->value=value;impl_->environment_used=on;impl_->surrounded=on&&!impl_->flat();
  impl_->view_revision=impl_->next_revision();return true;
 }
 float Renderer3D::sun_visibility() const noexcept {
@@ -1684,7 +1734,8 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  Impl::Profile::Scope instances_profile(profile.active,profile.instance_cull_prepare);
 #endif
  const auto& shadows=impl_->shadows;
- const bool casting=shadows.enabled&&shadows.opacity>0&&impl_->directional_intensity>0&&impl_->light_reaches_ground&&
+ const auto* flat=impl_->flat();
+ const bool casting=!flat&&shadows.enabled&&shadows.opacity>0&&impl_->directional_intensity>0&&impl_->light_reaches_ground&&
   impl_->shadow_view.set(impl_->renderer.getViewProjMatrix().m,shadows.plane_y,render_width(),render_height(),
    impl_->camera.near_plane,float(pip3D::Z_DEPTH_MAX)*impl_->camera.near_plane);
  if(impl_->surrounded) impl_->atmosphere->prepare(impl_->camera,impl_->view_revision);
@@ -1702,12 +1753,14 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
    if(resource->shadow.prepare(impl_->shadow_view)) impl_->casters[caster_count++]=resource;
   }
   if(impl_->renderer.buildPreparedBandCullList(&instance,1,impl_->bands.get()+count)) {
-   const float eye=impl_->bands[count].zEye,radius=instance->radius();
+   // A flat view's bands count from its far eye.
+   const float eye=impl_->bands[count].zEye-(flat?flat->eye_distance:0),radius=instance->radius();
    if(fog) {
     if(fog->skip_hidden&&eye-radius>=fog->end) return;
     foggy|=eye+radius>fog->start;
    }
-   impl_->draw_order[count]={std::max(eye-radius,0.0f),radius,uint16_t(count)};
+   const float front=eye-radius;
+   impl_->draw_order[count]={flat?(front>flat->near_plane?front:eye):std::max(front,0.0f),radius,uint16_t(count)};
    impl_->visible[count]=resource;
 #if BLIT3D_RENDER_THREADS == 2
    const auto& item=impl_->bands[count];
@@ -1733,7 +1786,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  Impl::Profile::Scope billboards_profile(profile.active,profile.billboard_prepare);
 #endif
  size_t round_count=0;
- for(size_t i=0;i<impl_->round_shadow_count;++i) {
+ for(size_t i=0;i<(flat?0:impl_->round_shadow_count);++i) {
   auto& shadow=impl_->round_shadows[i];
   if(shadow.value.opacity>0&&shadow.seen.set(impl_->renderer.getViewProjMatrix().m,impl_->camera.position,shadow.value,render_width(),render_height(),
      impl_->camera.near_plane,float(pip3D::Z_DEPTH_MAX)*impl_->camera.near_plane)) impl_->visible_round_shadows[round_count++]=&shadow;
@@ -1741,7 +1794,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  size_t billboard_count=0,alpha_count=0;
  const auto prepare_sprite=[&](BillboardResource* resource) {
   auto& prepared=impl_->prepared_billboards[billboard_count];
-  if(!prepare_billboard(*resource,*impl_->textures[resource->texture.value.slot].object,impl_->camera,impl_->renderer,impl_->spots,prepared)) return false;
+  if(!prepare_billboard(*resource,*impl_->textures[resource->texture.value.slot].object,impl_->camera,impl_->renderer,impl_->spots,flat,prepared)) return false;
   if(!prepared.count) return true;
   const bool alpha=resource->value.blend==BillboardBlend3D::Alpha;
   if(fog) {
@@ -1768,7 +1821,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  if(auto* particles=impl_->particles.get()) {
   const int scale=output_scale();
   // set_camera() accepted this camera, so it can be used.
-  particles->painter.prepare(particles->values.get(),particles->count,impl_->camera,
+  particles->painter.prepare(particles->values.get(),flat?0:particles->count,impl_->camera,
    {render_width(),render_height(),screen_width()/scale,screen_height()/scale},particle_detail::RedEnd::High,particles->pixel_limit,
    fog?&impl_->atmosphere->fog:nullptr);
  }

@@ -81,6 +81,9 @@ struct Arguments {
     // Affine texture mapping is documented as cheaper than perspective correction,
     // and is the classic low-budget look, but its cost was never measured here.
     bool affine = false;
+    // Height in metres of a flat camera's picture; 0 keeps the perspective one. The same cubes fill about the
+    // same part of the picture at 10, but what is seen of each differs, so compare pixels as well as time.
+    unsigned flat_camera = 0;
     // Ground shadows need a directional light with a downward component: the fixture's
     // {0,0,1} light runs parallel to the shadow plane and would draw no shadow at all.
     // --sun asks for that downward light on its own, and --shadows implies it, so
@@ -269,7 +272,7 @@ struct Arguments {
     std::fprintf(stderr, "usage: blit_renderer_bench [--cubes 1..512] [--frames 1..120] [--lights 0..4] "
                          "[--spot-lights 0..4] [--spot-size small|large] "
                          "[--moving-camera] [--untextured] [--flat | --unlit] [--vertex-colors] "
-                         "[--single-sided] [--pixel-art] [--affine] [--sun] [--shadows] "
+                         "[--single-sided] [--pixel-art] [--affine] [--flat-camera 1..1000] [--sun] [--shadows] "
                          "[--texture-size 8..256 power of two] [--meshes 1..cubes] "
                          "[--capacity live..4096] [--render-list] [--draw 1..instances] "
                          "[--animate-texture] [--depth-capture] [--weather rain|snow] [--band-reuse] [--sky 0|1|2] [--fog START,END] [--moving-object] [--shift-z -2000..2000] "
@@ -320,6 +323,10 @@ Arguments arguments(int argc, char** argv) {
             result.pixel_art = true;
         } else if (!std::strcmp(argv[i], "--affine")) {
             result.affine = true;
+        } else if (!std::strcmp(argv[i], "--flat-camera")) {
+            if (++i == argc) usage();
+            result.flat_camera = number(argv[i]);
+            if (!result.flat_camera || result.flat_camera > 1000) usage();
         } else if (!std::strcmp(argv[i], "--sun")) {
             result.sun = true;
         } else if (!std::strcmp(argv[i], "--shadows")) {
@@ -1405,6 +1412,10 @@ int main(int argc, char** argv) {
         camera.position = {0,0,0};
         camera.target = {0,0,1};
         camera.far_plane = room_far;
+        if (args.flat_camera) {
+            camera.projection = sdk::Projection3D::Flat;
+            camera.view_height = float(args.flat_camera);
+        }
         if (args.moving_camera) {
             // Fixed frame-index path, independent of measured speed or frame count.
             const float phase = float(i) * .075f;
@@ -1696,6 +1707,7 @@ int main(int argc, char** argv) {
                 args.animate_texture ? unsigned(upload_bytes) : 0u,
                 BLIT3D_BENCH_COMPILER_ID, BLIT3D_BENCH_COMPILER_VERSION, BLIT3D_BENCH_BUILD_CONFIG,
                 BLIT3D_BENCH_FP_CONTRACT, process_cpu_clock);
+    if (args.flat_camera) std::printf(" flat_camera=%u", args.flat_camera);
     if (procedural_fixture)
         std::printf(" texture=%u", args.texture_size);
     if (args.sky || args.fog_end)

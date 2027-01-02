@@ -47,12 +47,14 @@ namespace sdk {
   /// @param forward Receives the unit view direction.
   /// @param right Receives the unit screen-right direction.
   /// @param up Receives the unit screen-up direction.
-  /// @return False for an invalid camera (non-finite, degenerate up, or out-of-range planes and field of view).
+  /// @return False for an invalid camera (non-finite, degenerate up, or out-of-range planes, field of view or view height).
   inline bool camera_basis3d(const Camera3DValue &camera, Vec3D &forward, Vec3D &right, Vec3D &up) noexcept {
     if(!vec3d_finite(camera.position) || !vec3d_finite(camera.target) || !vec3d_finite(camera.up) ||
        !std::isfinite(camera.fov_degrees) || camera.fov_degrees < 1 || camera.fov_degrees > 179 ||
        !std::isfinite(camera.near_plane) || camera.near_plane < .001f || !std::isfinite(camera.far_plane) ||
-       camera.far_plane < camera.near_plane + .1f || !std::isfinite(camera.aspect_ratio) || camera.aspect_ratio < 0)
+       camera.far_plane < camera.near_plane + .1f || !std::isfinite(camera.aspect_ratio) || camera.aspect_ratio < 0 ||
+       camera.projection > Projection3D::Flat ||
+       (camera.projection == Projection3D::Flat && !(camera.view_height >= .001f && camera.view_height <= 1000000)))
       return false;
     forward = vec3d_subtract(camera.target, camera.position);
     if(!vec3d_normalize(forward)) return false;
@@ -63,8 +65,8 @@ namespace sdk {
   }
 
   /// @brief The camera that renders a frame larger than the screen (a guard band) at the screen's
-  /// pixel scale, so the screen is that frame's centre: the field of view widens by the extra rows
-  /// and the aspect by the extra columns. Position and orientation are unchanged.
+  /// pixel scale, so the screen is that frame's centre: the field of view or view height widens by the
+  /// extra rows and the aspect by the extra columns. Position and orientation are unchanged.
   /// @param screen_camera The camera of the presented screen; an aspect_ratio of 0 means screen_width / screen_height.
   /// @param screen_width Screen width in pixels.
   /// @param screen_height Screen height in pixels.
@@ -80,7 +82,8 @@ namespace sdk {
                        float(screen_height);
     const float screen_aspect = screen_camera.aspect_ratio > 0 ? screen_camera.aspect_ratio
                                                                : float(screen_width) / float(screen_height);
-    camera.fov_degrees = 2.0f * std::atan(half) * degrees_per_radian;
+    if(camera.projection == Projection3D::Flat) camera.view_height *= float(render_height) / float(screen_height);
+    else camera.fov_degrees = 2.0f * std::atan(half) * degrees_per_radian;
     camera.aspect_ratio = screen_aspect * float(render_width) * float(screen_height) /
                           (float(screen_width) * float(render_height));
     return camera;
@@ -115,7 +118,7 @@ namespace sdk {
   /// @param width Image width in pixels, positive.
   /// @param height Image height in pixels, positive.
   /// @param output Receives the projection; untouched when nothing could be computed.
-  /// @return false for an unusable camera or size, or a point at or behind the eye. A point far
+  /// @return false for an unusable camera or size, or a point at or behind the camera. A point far
   /// off screen still projects, so a marker can be kept while it slides out of frame.
   inline bool project_point3d(Vec3D world, const Camera3DValue &camera, int width, int height,
                               ProjectPoint3D &output) noexcept {
@@ -124,17 +127,19 @@ namespace sdk {
     if(!camera_basis3d(camera, forward, right, up)) return false;
     const double aspect = camera.aspect_ratio > 0 ? double(camera.aspect_ratio) : double(width) / double(height);
     const double pi = std::acos(double(-1));
-    const double tangent = std::tan(double(camera.fov_degrees) * pi / 360);
+    // Half the height of the picture, per unit of distance or for every distance.
+    const bool flat = camera.projection == Projection3D::Flat;
+    const double tangent = flat ? double(camera.view_height) / 2 : std::tan(double(camera.fov_degrees) * pi / 360);
     if(!(tangent > 0) || !std::isfinite(aspect) || aspect <= 0) return false;
     const Vec3D from{world.x - camera.position.x, world.y - camera.position.y, world.z - camera.position.z};
     const double depth = vec3d_dot(from, forward);
     // A point on the eye plane has no image position; behind it the projection would mirror.
     if(!(depth > 0)) return false;
-    const double horizontal = tangent * aspect;
+    const double horizontal = tangent * aspect, divisor = flat ? 1 : depth;
     // camera_ray3d maps ndc x to (2x/width - 1) * horizontal and ndc y to (1 - 2y/height) * tangent;
     // inverting those two gives the pixel that samples the same ray.
-    const double ndc_x = vec3d_dot(from, right) / (depth * horizontal);
-    const double ndc_y = vec3d_dot(from, up) / (depth * tangent);
+    const double ndc_x = vec3d_dot(from, right) / (divisor * horizontal);
+    const double ndc_y = vec3d_dot(from, up) / (divisor * tangent);
     const double x = (ndc_x + 1) * width / 2;
     const double y = (1 - ndc_y) * height / 2;
     if(!std::isfinite(x) || !std::isfinite(y)) return false;
@@ -167,6 +172,15 @@ namespace sdk {
       // Inward normals: a point p is inside a plane when dot(normal, p) + offset >= 0.
       set(0, forward, camera.position, -camera.near_plane);
       set(1, scaled(forward, -1), camera.position, camera.far_plane);
+      if(camera.projection == Projection3D::Flat) {
+        const float half_height = camera.view_height * .5f, half_width = half_height * aspect;
+        set(2, right, camera.position, half_width);
+        set(3, scaled(right, -1), camera.position, half_width);
+        set(4, up, camera.position, half_height);
+        set(5, scaled(up, -1), camera.position, half_height);
+        valid_ = true;
+        return;
+      }
       set(2, add(scaled(forward, horizontal), right), camera.position, 0);
       set(3, add(scaled(forward, horizontal), scaled(right, -1)), camera.position, 0);
       set(4, add(scaled(forward, vertical), up), camera.position, 0);
