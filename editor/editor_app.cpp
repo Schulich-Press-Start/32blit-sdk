@@ -26,8 +26,19 @@ namespace editor {
     tiled_dialog_.close_on_create = false;
 #endif
     if(project_.loaded()) documents_.set_registry(project_.registry());
+    // A tilemap counts as 2D. Without any scene the project decides.
+    documents_.set_scene_kind([this] {
+      if(active_scene_) return active_scene_->three_d();
+#ifndef __EMSCRIPTEN__
+      return project_.scenes_3d() == Scenes3D::On;
+#else
+      return false;
+#endif
+    });
 #ifndef __EMSCRIPTEN__
     three_d_.set_viewport_size(viewport_size);
+    documents_.set_effect_view_3d([this](const EffectView3D &view) { return three_d_.draw_effect(project_, view); },
+                                  [this](const std::string &path) { three_d_.forget_effect(path); });
     if(project_.loaded()) {
       file_watcher_ = std::make_unique<FileWatcher>(project_.root(), wake_editor);
       restore_layout();

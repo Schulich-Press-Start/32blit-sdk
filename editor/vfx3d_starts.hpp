@@ -1,11 +1,14 @@
 #pragma once
 
 #include "../libs/game_scene/vfx3d_descriptor.hpp"
+#include "../libs/game_scene/vfx_descriptor.hpp"
 #include "../libs/world/three_d_components.hpp"
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace editor {
@@ -28,6 +31,13 @@ namespace editor {
   /// @param name Name of the effect.
   /// @return The effect.
   sdk::detail::Vfx3DDescriptor make_emitter_effect3d(const sdk::ParticleEmitter3D &emitter, std::string name);
+  /// @brief Build a 3D effect that looks like a 2D one seen from the front.
+  /// @param flat The 2D effect; only its first eight layers fit.
+  /// @param pixels_per_metre How many of its pixels are one metre.
+  /// @param frame_size Returns the width and height of a sprite's pictures in pixels, or throws.
+  /// @return The effect.
+  sdk::detail::Vfx3DDescriptor make_effect_from_2d(const sdk::detail::VfxDescriptor &flat, float pixels_per_metre,
+                                                   const std::function<std::pair<float, float>(const std::string &)> &frame_size);
 
   /// @brief A file that belongs to a starting point.
   struct EffectStartFile {

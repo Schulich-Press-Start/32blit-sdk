@@ -337,14 +337,15 @@ namespace editor {
       EditorTestAccess test;
       auto &view = test.open("scenes/room.scene");
       const auto before = uint32_t(view.scene_.objects().size());
-      view.place_three_d(test.editor->project_, Placement3D::Particles, {});
-      CHECK(view.notice_.empty() && view.selected_ == before && has(view, "effect"));
+      write(test.root / "assets/vfx/smoke.vfx3d.json", R"({"name":"Smoke","duration_ms":1000,"loop":true,"layers":[{"look":"puff","particles":{"rate":5}}]})");
+      view.place_three_d(test.editor->project_, Placement3D::Effect, "assets/vfx/smoke.vfx3d.json");
+      CHECK(view.notice_.empty() && view.selected_ == before && has(view, "smoke"));
       // The view has prepared the scene with its effect.
       CHECK(view.refresh_three_d());
-      CHECK(!view.commit_three_d(before, "ParticleEmitter3D", {{"amount", "9"}}));
+      CHECK(!view.commit_three_d(before, "Vfx3D", {{"amount", "9"}}));
       CHECK(contains(view.notice_, "amount"));
-      CHECK(view.commit_three_d(before, "ParticleEmitter3D", {{"preset", "4"}}));
-      CHECK(value(view, "effect", "ParticleEmitter3D", "preset") == "4");
+      CHECK(view.commit_three_d(before, "Vfx3D", {{"size", "2"}}));
+      CHECK(value(view, "smoke", "Vfx3D", "size") == "2");
       view.history(false, false);
       view.history(false, false);
       CHECK(view.scene_.objects().size() == before && !view.dirty(false));

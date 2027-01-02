@@ -25,6 +25,8 @@
 #include <misc/cpp/imgui_stdlib.h>
 #include "builtin_defaults.hpp"
 #include "three_d_variant.hpp"
+#include "asset_folders.hpp"
+#include "vfx3d_starts.hpp"
 #include "../libs/game_scene/project_assets.hpp"
 #include "../libs/game_scene/scene_3d_assets.hpp"
 #include "../libs/game_scene/screen_ui.hpp"
@@ -270,6 +272,11 @@ namespace editor {
       bool show_zones=true;
       // Particle effects move while this view is shown.
       bool play_particles=true;
+      // An effect being edited is shown at this moment instead; below 0 in every other view.
+      int64_t effect_time=-1;
+      const sdk::Light3DValue *effect_spot=nullptr;
+      std::string effect_name;
+      bool effect_floor=true,effect_light=false;
       uint64_t particles_ms=0;
       std::vector<sdk::ZoneDebug3D> zone_boxes;
       // Game-sized screen-UI overlay, rebuilt only when this key changes.
@@ -376,7 +383,9 @@ namespace editor {
     uint64_t frame=0;
     std::map<const ScenePreview *,PreviewView> scenes;
     RunningRagdolls ragdolls;
-    std::map<std::string,PreviewView,std::less<>> meshes;
+    std::map<std::string,PreviewView,std::less<>> meshes,effects;
+    // Each edit of an effect gets a name of its own, because loaded assets are kept by name.
+    uint64_t effect_names=0;
     std::vector<PreviewImage> retired;
     std::vector<uint32_t> surface_pixels;
     std::vector<uint8_t> rgba;
@@ -408,6 +417,7 @@ namespace editor {
       };
       for(auto &entry:scenes) release(entry.second);
       for(auto &entry:meshes) release(entry.second);
+      for(auto &entry:effects) release(entry.second);
       session.reset();surface.reset();++generation;
     }
     void use(const Project &value) {
@@ -454,11 +464,25 @@ namespace editor {
         if(const auto material=primitive.find("material");material!=primitive.end() && material->is_string())
           material_dependencies(v,material->get_ref<const std::string &>());
     }
+    void effect_dependencies(PreviewView &v,const nlohmann::json &effect) {
+      if(const auto audio=effect.find("audio");audio!=effect.end() && audio->is_string()) dependency(v,audio->get_ref<const std::string &>());
+      for(const auto &layer:effect.value("layers",nlohmann::json::array())) {
+        if(const auto name=layer.find("texture");name!=layer.end()) dependency(v,name->get<std::string>());
+        if(const auto name=layer.find("mesh");name!=layer.end()) mesh_dependencies(v,name->get<std::string>());
+        if(const auto name=layer.find("sprite");name!=layer.end()) {
+          const auto stem=name->get<std::string>();
+          dependency(v,stem+".sprite.json");dependency(v,assets->sprite(stem)->clips.image);
+        }
+      }
+    }
     void describe(PreviewView &v,const sdk::SceneDocument &doc,const nlohmann::json &registry,PreviewScene3D &prepared,bool include_sources=true) {
       v.meshes.clear();v.billboards.clear();v.spots.clear();v.bounds={};v.dependencies.clear();
       if(include_sources) for(const auto &source:doc.sources()) dependency(v,source.path);
       for(uint32_t i=0;i<doc.objects().size();++i) {
         if(doc.objects()[i].prefab) continue;
+        if(sdk::Vfx3D effect;effective(doc,i,registry,effect)&&*effect.asset) {
+          dependency(v,effect.asset);effect_dependencies(v,*assets->json(effect.asset));
+        }
         sdk::Collider3D collider;
         if(effective(doc,i,registry,collider)&&*collider.convex_mesh) mesh_dependencies(v,collider.convex_mesh);
         if(sdk::Light3D light;effective(doc,i,registry,light)&&light.kind==sdk::LightKind3D::Spot) v.spots[i]=light;
@@ -700,7 +724,7 @@ namespace editor {
         if(error!=sdk::Error3D::None) v.error=session->error_text(error);
       }
       if(v.image_dirty&&!v.billboards.empty()) refresh_bounds(v);
-      if(v.play_particles && v.scene) {
+      if(v.play_particles && v.scene && v.effect_time<0) {
         // A view that was hidden for a while carries on instead of catching up.
         constexpr uint64_t longest_step_ms=100;
         constexpr double frame_ms=1000.0/30;
@@ -713,6 +737,10 @@ namespace editor {
       if(v.image.texture) {
         draw->AddImage(reinterpret_cast<ImTextureID>(v.image.texture.get()),top,{top.x+size.x,top.y+size.y});
         v.queued_frame=frame;
+      }
+      if(v.effect_spot) {
+        const auto &l=*v.effect_spot;
+        draw_spot_cone3d(draw,projection,{l.position,l.direction,{},l.range,l.intensity,l.angle,l.softness});
       }
       draw_grid3d(draw,{v.navigation.camera(),top,size},v.grid);
       // Rooms and doors, drawn as the exact boxes the visibility pass tested so the overlay
@@ -784,6 +812,7 @@ namespace editor {
     };
     for(auto &entry:impl_->scenes) reset(entry.second);
     for(auto &entry:impl_->meshes) reset(entry.second);
+    for(auto &entry:impl_->effects) reset(entry.second);
   }
   void ThreeDPreviewContext::forget_scene(const ScenePreview *scene) {
     const auto it=impl_->scenes.find(scene);if(it==impl_->scenes.end()) return;
@@ -799,6 +828,7 @@ namespace editor {
     std::error_code error;const auto canonical=fs::weakly_canonical(file,error);if(error) return false;
     for(const auto &entry:impl_->scenes) if(entry.second.dependencies.count(canonical)) return true;
     for(const auto &entry:impl_->meshes) if(entry.second.dependencies.count(canonical)) return true;
+    for(const auto &entry:impl_->effects) if(entry.second.dependencies.count(canonical)) return true;
     return false;
   }
 
@@ -829,6 +859,94 @@ namespace editor {
     if(!view.error.empty()) ImGui::TextWrapped("%s",view.error.c_str());
     if(ImGui::TreeNode("Dependencies")) {for(const auto &file:view.dependencies) ImGui::TextWrapped("%s",file.lexically_relative(project.root()).generic_u8string().c_str());ImGui::TreePop();}
     impl_->canvas(view,sdk::scene_end,ImGuiKey_F,ImGuiKey_Space,false);
+  }
+
+  void ThreeDPreviewContext::forget_effect(std::string_view path) {
+    const auto it=impl_->effects.find(path);if(it==impl_->effects.end()) return;
+    if(impl_->assets && !it->second.effect_name.empty()) impl_->assets->substitute(it->second.effect_name,{});
+    if(it->second.image.texture) impl_->retired.push_back(std::move(it->second.image));
+    impl_->effects.erase(it);
+  }
+
+  namespace {
+    constexpr const char *effect_floor_mesh="effect-preview-floor.mesh.json",*effect_floor_dark="effect-preview-dark.material.json",
+                         *effect_floor_light="effect-preview-light.material.json";
+    // Small squares, because a point light gives each one a single brightness.
+    std::string effect_floor() {
+      constexpr int cells=32;
+      auto vertices=nlohmann::json::array(),indices=nlohmann::json::array();
+      for(int z=0;z<=cells;++z) for(int x=0;x<=cells;++x) vertices.push_back({(x-cells/2)*.25,0,(z-cells/2)*.25,0,1,0,0,0});
+      for(int z=0;z<cells;++z) for(int x=0;x<cells;++x) {
+        const int a=z*(cells+1)+x,b=a+cells+1;
+        for(const int corner:{a,b,a+1,a+1,b,b+1}) indices.push_back(corner);
+      }
+      return nlohmann::json{{"version",1},{"vertices",vertices},{"primitives",{{{"indices",indices}}}}}.dump();
+    }
+  }
+
+  EffectResult3D ThreeDPreviewContext::draw_effect(const Project &project,const EffectView3D &effect) {
+    auto &context=*impl_;context.use(project);
+    if(effect.reload) invalidate();
+    auto found=context.effects.find(effect.path);
+    if(found==context.effects.end()) {
+      found=context.effects.try_emplace(std::string(effect.path)).first;
+      found->second.grid.enabled=false;
+      found->second.navigation.pitch=.3f;
+      found->second.framed=true;
+    }
+    auto &view=found->second;
+    const auto size=context.active_size();
+    view.game_frame=false;view.show_zones=false;view.gizmo_enabled=false;
+    const float reach=std::clamp(effect.reach,.2f,200.0f);
+    view.bounds={};view.bounds.include({-reach*.35f,0,-reach*.35f});view.bounds.include({reach*.35f,reach*.6f,reach*.35f});
+    if(effect.fit || !view.attempted) {view.navigation.frame(view.bounds);view.image_dirty=true;}
+    if(!view.attempted || view.generation!=context.generation || view.revision!=effect.revision || view.effect_floor!=effect.floor || view.effect_light!=effect.bright) {
+      view.attempted=true;view.generation=context.generation;view.revision=effect.revision;view.effect_floor=effect.floor;view.effect_light=effect.bright;
+      try {
+        if(!view.effect_name.empty()) context.assets->substitute(view.effect_name,{});
+        view.effect_name="effect-preview-"+std::to_string(++context.effect_names)+".vfx3d.json";
+        context.assets->substitute(view.effect_name,*effect.text);
+        if(effect.floor) {
+          context.assets->substitute(effect_floor_mesh,effect_floor());
+          context.assets->substitute(effect_floor_dark,"{\"version\":1,\"color\":[70,74,82]}");
+          context.assets->substitute(effect_floor_light,"{\"version\":1,\"color\":[200,205,212]}");
+        }
+        std::string text="scene 1 EffectPreview\nentity effect\n  Transform3D\n  Vfx3D asset="+view.effect_name+
+          "\nentity light\n  Transform3D rotation_x=-0.45 rotation_y=0.25 rotation_w=0.857\n  Light3D intensity="+(effect.bright?"0.9":"0.35")+" ambient=0.35\n";
+        if(effect.floor) text+=std::string("entity floor\n  Transform3D\n  MeshRenderer3D lighting=1 mesh=")+effect_floor_mesh+" material="+(effect.bright?effect_floor_light:effect_floor_dark)+"\n";
+        sdk::SceneDocument doc(sdk::SceneLimits{});sdk::SceneError error;
+        if(!sdk::read_scene(doc,text,"preview.scene",{},error)) throw std::runtime_error(error.message);
+        auto &scene=context.scene(view);
+        if(!scene.prepare(doc,context.assets,error)) {
+          scene.finish(false);
+          // The name in the message is the temporary one.
+          throw std::runtime_error((*error.file && view.effect_name!=error.file?std::string(error.file)+": ":std::string())+error.message);
+        }
+        scene.finish(true);
+        view.error.clear();view.dependencies.clear();
+        context.dependency(view,effect.path);context.effect_dependencies(view,nlohmann::json::parse(*effect.text));
+      } catch(const std::exception &error) {view.error=error.what();}
+      view.image_dirty=true;view.effect_time=-1;
+    }
+    if(view.scene && view.effect_time!=int64_t(effect.time_ms)) {
+      view.effect_time=effect.time_ms;
+      view.scene->preview_effect(0,effect.time_ms);
+      view.image_dirty=true;
+    }
+    view.effect_time=effect.time_ms;
+    view.effect_spot=effect.spot;
+    context.canvas(view,sdk::scene_end,ImGuiKey_F,ImGuiKey_Space,false);
+    view.effect_spot=nullptr;
+    EffectResult3D result;
+    result.error=view.error;
+    if(view.scene && view.error.empty()) {
+      const auto counts=view.scene->effect_counts();
+      result.particles=counts.particles;
+      const auto in_320x240=[&](uint32_t pixels) {return uint32_t(uint64_t(pixels)*(320*240)/(uint64_t(size.width)*size.height));};
+      result.pixels=in_320x240(counts.pixels);result.image_pixels=in_320x240(counts.image_pixels);
+      result.triangles=counts.triangles;
+    }
+    return result;
   }
 
   bool ScenePreview::refresh_three_d() {
@@ -1009,7 +1127,7 @@ namespace editor {
         case Placement3D::SpotLight: return {"Light3D","spot"};
         case Placement3D::Room: return {"Zone3D","room"};
         case Placement3D::Door: return {"Portal3D","door"};
-        case Placement3D::Particles: return {"ParticleEmitter3D","effect"};
+        case Placement3D::Effect: return {"Vfx3D",nullptr};
       }
       return {};
     }();
@@ -1072,7 +1190,10 @@ namespace editor {
         // and the debug overlay shows the box that results.
         case Placement3D::Room: added=place(sdk::Zone3D{},at(camera.target));break;
         case Placement3D::Door: added=place(sdk::Portal3D{},at(camera.target));break;
-        case Placement3D::Particles: added=place(sdk::ParticleEmitter3D{},at(standing_point(camera,0)));break;
+        case Placement3D::Effect: {
+          sdk::Vfx3D effect;std::copy(asset.begin(),asset.end(),effect.asset);
+          added=place(effect,at(standing_point(camera,0)));break;
+        }
       }
       return added && accept_three_d_edit(index,type->name,was_ready,prepared,error);
       } catch(const std::exception &exception) {
@@ -1087,6 +1208,37 @@ namespace editor {
       if(bounds.valid && !seen_whole(view.navigation.camera(),view.view_aspect,bounds.center(),bounds.radius())) frame_requested_=true;
     }
     view.inspectors[index].revision=UINT64_MAX;
+  }
+
+  // Writes what a ParticleEmitter3D shows into an effect file and plays that file instead. One Undo step brings the
+  // component back; the file stays.
+  void ScenePreview::make_effect_file(const fs::path &root,Documents &documents,uint32_t index) {
+    sdk::ParticleEmitter3D emitter;
+    fs::path created;
+    try {
+      const auto *from=type_named(scene_,"ParticleEmitter3D"),*to=type_named(scene_,"Vfx3D");
+      if(!from || !to) throw std::runtime_error("This game does not know effect files yet. Build it once with this SDK.");
+      if(!effective(scene_,index,registry_,emitter)) return;
+      const std::string key=scene_.objects()[index].key;
+      ensure_asset_folder(root,"assets/vfx");
+      const auto relative=suggested_project_file_path(root,"assets/vfx",key,".vfx3d.json");
+      const auto path=relative.generic_u8string();
+      if(path.size()>=sdk::path_field_size) throw std::runtime_error("The name of this entity is too long for a file name.");
+      const auto text=sdk::detail::write_vfx3d_descriptor(make_emitter_effect3d(emitter,*scene_.objects()[index].name?scene_.objects()[index].name:key)).dump(2)+'\n';
+      created=new_project_file(root,relative);
+      write_new_file(created,text.data(),text.size());
+      const bool was_ready=refresh_three_d();
+      bool prepared=false;
+      const bool ok=edit([&](sdk::SceneError &error) {
+        return scene_.edit_component(index,from->id,false,error) && scene_.edit_component(index,to->id,true,error) &&
+          write_three_d_fields(index,"Vfx3D",{{"asset",path},{"playing",emitter.enabled?"true":"false"}},error) &&
+          accept_three_d_edit(index,"Vfx3D",was_ready,prepared,error);
+      });
+      if(!ok) {std::error_code ignored;fs::remove(created,ignored);return;}
+      if(prepared) adopt_prepared_three_d();
+      documents.refresh_files();
+      documents.open(path);
+    } catch(const std::exception &error) {notice_=error.what();}
   }
 
   size_t ScenePreview::pending_drafts() const {
@@ -1438,8 +1590,6 @@ namespace editor {
       if(ImGui::Button("Add spot light from view")) place_three_d(project,Placement3D::SpotLight);
       item_tooltip("A cone of light that shines where this view looks, such as a flashlight or a lamp. Make it a child "
                             "of the camera to carry it along.");
-      if(ImGui::Button("Add particle effect")) place_three_d(project,Placement3D::Particles);
-      item_tooltip("Adds a fire on the ground in front of the view. Choose smoke, sparks, steam or an explosion in the inspector.");
       if(ImGui::Button("Add room (Zone3D) at view target")) place_three_d(project,Placement3D::Room);
       item_tooltip("An axis-aligned room box. Its contents are submitted only when this view's camera can "
                             "reach it, so switch on Rooms and doors to see what that hides.");

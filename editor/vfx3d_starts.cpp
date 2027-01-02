@@ -54,7 +54,7 @@ namespace editor {
          "show":{"duration_ms":333,"size":0.3,"end_size":2.8,"move":[0,1.5,0],"ease":"smooth","glow":1,"color":[190,235,255,255],"end_color":[50,120,255,0]}},
         {"name":"Flash","start_ms":0,"offset":[0,0.5,0],"light":{"duration_ms":400,"range":4,"strength":2,"color":[120,200,255,255],"end_color":[60,130,255,0]}}]})", {}, false},
       {"Shockwave", "A ring that races over the ground, with dust. Plays once.", R"({
-        "name":"Shockwave","duration_ms":700,"layers":[
+        "name":"Shockwave","duration_ms":800,"layers":[
         {"name":"Wave","texture":"assets/vfx/ring.png","facing":"flat","start_ms":0,"offset":[0,0.05,0],
          "show":{"duration_ms":450,"size":0.3,"end_size":10,"glow":0.8,"color":[255,240,210,255],"end_color":[255,170,90,0]}},
         {"name":"Dust","look":"puff","start_ms":0,"offset":[0,0.1,0],
@@ -92,7 +92,7 @@ namespace editor {
           "color":[220,245,255,255],"end_color":[90,180,255,0]}},
         {"name":"Glow","start_ms":0,"light":{"duration_ms":1200,"range":1,"end_size":3,"strength":1.5,"color":[90,190,255,120],"end_color":[160,230,255,255]}}]})", {}, false},
       {"Bullet Hit", "Sparks and dust that fly off a wall along the y axis. Plays once.", R"({
-        "name":"Bullet Hit","duration_ms":300,"layers":[
+        "name":"Bullet Hit","duration_ms":500,"layers":[
         {"name":"Flash","texture":"assets/vfx/star.png","start_ms":0,"offset":[0,0.04,0],
          "show":{"duration_ms":70,"size":0.12,"end_size":0.5,"glow":1,"color":[255,240,190,255],"end_color":[255,150,60,0]}},
         {"name":"Sparks","look":"spark","facing":"stretch","stretch_ms":35,"start_ms":0,
@@ -102,7 +102,7 @@ namespace editor {
          "particles":{"burst":4,"spread":30,"lifetime_ms":[250,500],"speed":[0.3,0.9],"drag":3,"size":[0.04,0.07],"end_size":2.5,
           "color":[170,165,155,170],"end_color":[150,145,140,0]}}]})", {}, false},
       {"Debris", "Solid chunks that fall and come to rest, with dust. Plays once.", R"({
-        "name":"Debris","duration_ms":400,"layers":[
+        "name":"Debris","duration_ms":2000,"layers":[
         {"name":"Chunks","mesh":"assets/vfx/chunk.mesh.json","start_ms":0,
          "particles":{"shape":"sphere","radius":0.15,"burst":12,"spread":50,"lifetime_ms":[1400,2000],"speed":[2,4],"gravity":[0,-9.8,0],"floor":"rest",
           "size":[0.04,0.1],"end_size":0.6,"rotation":[0,360],"angular_velocity":[-500,500],"color":[150,140,130,255]}},
@@ -220,6 +220,8 @@ namespace editor {
     Vfx3DDescriptor from_recipe(const sdk::ParticleRecipe3D &recipe, std::string name, uint32_t seed) {
       constexpr const char *looks[] = {"Glow", "Puffs", "Sparks"};
       Vfx3DDescriptor effect;
+      bool timed = false;
+      float longest = 1;
       effect.name = std::move(name);
       effect.loop = effect.warm = recipe.loop;
       effect.duration_ms = recipe.loop ? 1000 : std::max(recipe.duration_ms, 1u);
@@ -231,12 +233,16 @@ namespace editor {
         // The numbers ParticleEffect3D gives the layers of one recipe.
         layer.seed = seed + i * 0x9e3779b9u;
         layer.particles = from;
+        timed = timed || from.rate > 0;
+        longest = std::max(longest, from.life_ms.max);
         layer.burst_once = recipe.loop && from.burst && !from.burst_every_ms;
         if(from.streak_ms > 0) {
           layer.facing = sdk::ParticleFacing3D::Stretch;
           layer.stretch_ms = from.streak_ms;
         }
       }
+      // Without a stream of births only the timeline cares how long the effect is, so let it show all of it.
+      if(!recipe.loop && !timed) effect.duration_ms = uint32_t(longest);
       return effect;
     }
   }
@@ -261,6 +267,107 @@ namespace editor {
 
   Vfx3DDescriptor make_emitter_effect3d(const sdk::ParticleEmitter3D &emitter, std::string name) {
     return from_recipe(sdk::particle_recipe3d(sdk::to_particle_settings3d(emitter)), std::move(name), emitter.seed);
+  }
+
+  Vfx3DDescriptor make_effect_from_2d(const VfxDescriptor &flat, float pixels_per_metre,
+                                      const std::function<std::pair<float, float>(const std::string &)> &frame_size) {
+    Vfx3DDescriptor effect;
+    effect.name = flat.name;
+    effect.duration_ms = flat.duration_ms;
+    effect.audio = flat.audio;
+    effect.cues = flat.cues;
+    const float metre = 1 / std::max(pixels_per_metre, .001f);
+    const auto scaled = [](blit::ParticleRange range, float by) { return blit::ParticleRange{range.min * by, range.max * by}; };
+    for(const auto &from : flat.layers) {
+      if(effect.layers.size() == vfx3d_layer_limit) break;
+      auto &layer = effect.layers.emplace_back();
+      layer.start_ms = from.start_ms;
+      layer.seed = from.seed;
+      layer.offset = {float(from.x) * metre, float(-from.y) * metre, 0};
+      // Half of the picture, whose longer side counts as its size.
+      float half = .5f;
+      if(!from.disc_count) {
+        const auto [width, height] = frame_size(from.sprite);
+        half = std::max(width, height) * .5f;
+        layer.picture = Vfx3DPicture::Sprite;
+        layer.asset = from.sprite;
+        layer.clip = from.clip;
+        layer.cell = from.cell;
+        layer.clip_offset_ms = from.clip_offset_ms;
+        if(!from.particles) {
+          // A 2D layer starts at its top left corner; a particle is centred.
+          layer.kind = Vfx3DKind::Show;
+          layer.offset.x += width * .5f * metre;
+          layer.offset.y -= height * .5f * metre;
+          layer.show.life.duration_ms = flat.duration_ms - from.start_ms;
+          layer.show.life.size = half * metre;
+          layer.show.life.color = layer.show.life.end_color = {255, 255, 255, 255};
+          continue;
+        }
+      } else for(unsigned i = 0; i < from.disc_count; ++i) half = i ? std::max(half, from.discs[i].scale) : std::max(from.discs[i].scale, .5f);
+
+      const auto &p = *from.particles;
+      auto &to = layer.particles;
+      to.shape = from.streak.ms ? sdk::ParticleShape3D::Spark : sdk::ParticleShape3D::Soft;
+      if(from.disc_count && from.streak.ms) {
+        layer.facing = sdk::ParticleFacing3D::Stretch;
+        layer.stretch_ms = float(from.streak.ms);
+      }
+      to.burst = std::min(p.burst, sdk::max_particles3d);
+      to.rate = std::min(p.rate, 1000.0f);
+      layer.emit_ms = p.duration_ms >= flat.duration_ms - from.start_ms ? 0 : p.duration_ms;
+      to.life_ms = {std::clamp(p.lifetime_ms.min, 1.0f, 60000.0f), std::clamp(p.lifetime_ms.max, 1.0f, 60000.0f)};
+      if(p.shape == blit::ParticleShape::Circle) {
+        to.spawn = sdk::ParticleSpawn3D::Sphere;
+        to.radius = p.radius * metre;
+      } else if(p.shape == blit::ParticleShape::Rectangle) {
+        to.spawn = sdk::ParticleSpawn3D::Box;
+        to.box = {p.half_extents.x * metre, p.half_extents.y * metre, 0};
+      }
+      // 2D adds a speed along an angle and a separate speed along x and y; 3D has one direction with a spread.
+      const auto middle = [](blit::ParticleRange range) { return (range.min + range.max) * .5f; };
+      const float turn = std::min(p.direction.max - p.direction.min, 2 * pi) * .5f, angle = middle(p.direction);
+      const float share = turn > 1e-3f ? std::sin(turn) / turn : 1, along = middle(p.speed) * share;
+      const float x = std::cos(angle) * along + middle(p.velocity_x), y = std::sin(angle) * along + middle(p.velocity_y);
+      const float way = std::sqrt(x * x + y * y), width = std::max(p.velocity_x.max - p.velocity_x.min, p.velocity_y.max - p.velocity_y.min) * .5f;
+      const bool own = way > middle(p.speed) * .05f;
+      to.direction = own ? sdk::Vec3D{x / way, -y / way, 0} : sdk::Vec3D{0, 1, 0};
+      const float sideways = way > 0 ? std::atan2(width, way) : 0;
+      to.spread = std::clamp(std::max(own || turn >= pi * .99f ? turn : pi, sideways) * 180 / pi, 0.0f, 180.0f);
+      const float extra = own ? std::max(way - along, 0.0f) : 0;
+      to.speed = {std::max(p.speed.min + extra, 0.0f) * metre, std::max(p.speed.max + extra, 0.0f) * metre};
+      to.push_x = p.gravity.x * metre;
+      to.lift = -p.gravity.y * metre;
+      to.drag = std::clamp(p.drag, 0.0f, 100.0f);
+      to.size = scaled(p.size, half * metre);
+      to.end_size = std::min(p.end_size, 100.0f);
+      if(!from.disc_count) {
+        to.rotation = {-p.rotation.max * 180 / pi, -p.rotation.min * 180 / pi};
+        to.spin = {-p.angular_velocity.max * 180 / pi, -p.angular_velocity.min * 180 / pi};
+      }
+      if(p.wind.period_ms) {
+        // How far a push that swings with this period moves something.
+        const float swing = float(p.wind.period_ms) * .001f / (2 * pi);
+        to.sway = std::min(std::max(std::fabs(p.wind.amplitude.x), std::fabs(p.wind.amplitude.y)) * swing * swing * metre, 100.0f);
+        to.sway_ms = float(std::min(p.wind.period_ms, 60000u));
+      }
+      if(p.ground.enabled) {
+        to.land = true;
+        layer.offset.y += std::max(p.ground.y, 0.0f) * metre;
+      }
+      to.color = p.color;
+      to.end_color = p.end_color;
+      to.stop_count = std::min(p.color_stop_count, 3u);
+      std::copy_n(p.color_stops, to.stop_count, to.stops);
+      if(from.disc_count) {
+        const auto fade = [&](blit::ParticleColor &color) { color.a = uint8_t(color.a * from.discs[0].alpha / 255); };
+        fade(to.color);
+        fade(to.end_color);
+        for(uint32_t stop = 0; stop < to.stop_count; ++stop) fade(to.stops[stop].color);
+      }
+      while(vfx3d_capacity(effect, layer) > sdk::max_particles3d) to.rate *= .5f, to.burst /= 2;
+    }
+    return effect;
   }
 
   std::vector<EffectStartFile> effect_start_files3d(const Vfx3DDescriptor &effect) {

@@ -7,6 +7,7 @@
 #include "text_history.hpp"
 #include "ui_preview.hpp"
 #include "vfx_preview.hpp"
+#include "vfx3d_preview.hpp"
 #include <array>
 #include <filesystem>
 #include <cstddef>
@@ -98,7 +99,18 @@ namespace editor {
     /// @brief Shows the Open File dialog on the next draw_dialogs().
     void request_open() { open_requested_ = true; }
     /// @brief Shows the New VFX dialog.
-    void request_new_vfx() { new_vfx_.request(root_); }
+    /// @param three_d Kind to preselect; without it, the kind of scene the user works in.
+    void request_new_vfx(std::optional<bool> three_d = {});
+    /// @brief Tells what kind of scene the user works in, for new effects.
+    /// @param is_3d Returns true for 3D.
+    void set_scene_kind(std::function<bool()> is_3d) { scene_is_3d_ = std::move(is_3d); }
+    /// @brief Connects the 3D view of effect tabs. Without it they show a hint instead.
+    /// @param draw Draws an effect.
+    /// @param close Called with the path of an effect whose tab closed.
+    void set_effect_view_3d(DrawEffect3D draw, std::function<void(const std::string &)> close) {
+      draw_effect_3d_ = std::move(draw);
+      close_effect_3d_ = std::move(close);
+    }
     /// @brief Shows the New Audio Cue File dialog.
     void request_new_audio() { new_audio_.request(root_); }
     /// @brief Shows the New UI Layout dialog.
@@ -152,6 +164,13 @@ namespace editor {
     std::vector<std::string> open_paths() const {
       std::vector<std::string> paths;
       for(const auto &tab : tabs_) paths.push_back(tab.path);
+      return paths;
+    }
+    /// @brief The selected tab of each panel, for the saved layout.
+    /// @return Project-relative paths.
+    std::vector<std::string> active_paths() const {
+      std::vector<std::string> paths;
+      for(const auto &panel : panels_) if(!panel.active.empty()) paths.push_back(panel.active);
       return paths;
     }
     /// @brief Sprite descriptors from the last scan, without the ".sprite.json" suffix.
@@ -223,7 +242,7 @@ namespace editor {
       std::string_view line_ending = "\n";
       std::optional<UiPreview> ui;
       std::optional<AudioEditor> audio;
-      std::optional<VfxPreview> vfx;
+      std::unique_ptr<EffectEditor> vfx;
       std::optional<FontPreview> font;
       std::optional<InputBindingsEditor> input;
 #ifndef __EMSCRIPTEN__
@@ -253,6 +272,8 @@ namespace editor {
     void draw_audio(Tab &tab);
     void draw_vfx(Tab &tab);
     void draw_image(Tab &tab);
+    void suggest_new_vfx();
+    bool draw_new_vfx_choices();
     void draw_new_vfx();
     void draw_new_audio();
     void draw_new_ui_layout();
@@ -305,6 +326,14 @@ namespace editor {
     bool delete_directory_ = false;
     bool open_requested_ = false;
     NewFileDialog new_vfx_{"New VFX", "assets/vfx", "effect", ".vfx.json"};
+    bool new_vfx_3d_ = false;
+    size_t new_vfx_start_ = 0;
+    // The 2D effect to start from instead, its scale, and the name suggested last.
+    std::string new_vfx_source_, new_vfx_suggested_;
+    float new_vfx_pixels_ = 32;
+    std::function<bool()> scene_is_3d_;
+    DrawEffect3D draw_effect_3d_;
+    std::function<void(const std::string &)> close_effect_3d_;
     NewFileDialog new_audio_{"New Audio Cue File", "assets/audio", "cues", ".audio.json"};
     NewFileDialog new_ui_{"New UI Layout", "assets/ui", "menu", ".ui.json"};
     NewFileDialog new_input_{"New Input Bindings", "assets", "input", ".bindings"};

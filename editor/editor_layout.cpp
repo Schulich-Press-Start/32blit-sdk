@@ -15,7 +15,7 @@ namespace editor {
     Json scenes = Json::array();
     for(const auto &scene : scenes_) scenes.push_back(scene->path());
     return Json{{"workspace", workspace_.to_json()}, {"scenes", scenes}, {"meshes", mesh_tabs_}, {"active_mesh", active_mesh_},
-                {"documents", documents_.open_paths()}, {"tilesets", tilesets_.open_paths()}, {"sprites", sprites_.open_paths()},
+                {"documents", documents_.open_paths()}, {"active_documents", documents_.active_paths()}, {"tilesets", tilesets_.open_paths()}, {"sprites", sprites_.open_paths()},
                 {"tool", tool_}};
   }
 
@@ -37,7 +37,7 @@ namespace editor {
     };
     // Every value is read before anything is applied, so a hand-edited value of the wrong type keeps the default
     // layout and opens no saved tabs.
-    std::vector<std::string> scenes, meshes, documents, tilesets, sprites;
+    std::vector<std::string> scenes, meshes, documents, active_documents, tilesets, sprites;
     std::string active_mesh;
     int tool = tool_;
     Workspace workspace = workspace_;
@@ -45,6 +45,7 @@ namespace editor {
       scenes = existing("scenes");
       meshes = existing("meshes");
       documents = existing("documents");
+      active_documents = existing("active_documents");
       tilesets = existing("tilesets");
       sprites = existing("sprites");
       active_mesh = layout.value("active_mesh", std::string());
@@ -59,6 +60,9 @@ namespace editor {
     if(std::find(mesh_tabs_.begin(), mesh_tabs_.end(), active_mesh_) == mesh_tabs_.end()) active_mesh_ = mesh_tabs_.empty() ? std::string() : mesh_tabs_.front();
     select_mesh_ = active_mesh_;
     for(const auto &path : documents) documents_.open(path);
+    // Opening a tab again selects it.
+    for(const auto &path : active_documents)
+      if(std::find(documents.begin(), documents.end(), path) != documents.end()) documents_.open(path);
     // Reopening documents queues their panels; the restored workspace keeps its own active Main tab instead.
     documents_.take_panel_request();
     for(const auto &path : tilesets) tilesets_.open(path);

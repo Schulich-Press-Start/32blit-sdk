@@ -118,7 +118,10 @@ add_executable(${editor_target}
   tile_preview.cpp
   tileset_assets.cpp
   sprite_assets.cpp
+  effect_editor.cpp
   vfx_preview.cpp
+  vfx3d_preview.cpp
+  vfx3d_starts.cpp
   bindings_document.cpp
   input_panel.cpp
   ../libs/world/input_bindings.cpp
@@ -136,7 +139,7 @@ target_link_libraries(${editor_target} PRIVATE BlitWorld nlohmann_json::nlohmann
 
 if(EMSCRIPTEN)
   target_sources(${editor_target} PRIVATE ../libs/game_scene/font_asset.cpp ../libs/game_scene/project_path.cpp ../32blit/graphics/font.cpp ../32blit/types/map.cpp)
-  target_sources(${editor_target} PRIVATE ../32blit/engine/particle.cpp)
+  target_sources(${editor_target} PRIVATE ../32blit/engine/particle.cpp ../libs/three_d/particle_presets_3d.cpp)
   target_sources(${editor_target} PRIVATE ../libs/game_scene/map_compositor.cpp
     ../32blit/graphics/surface.cpp ../32blit/graphics/primitive.cpp ../32blit/graphics/sprite.cpp
     ../32blit/graphics/blend.cpp ../32blit/graphics/color.cpp ../32blit/types/vec2.cpp ../32blit/types/mat3.cpp)
@@ -209,6 +212,10 @@ else()
       LIBS BlitWorld nlohmann_json::nlohmann_json Threads::Threads)
     target_include_directories(editor_test_LightBake PRIVATE ../libs/three_d)
     editor_test(EntityPlacement SOURCES tests/entity_placement_test.cpp LIBS BlitWorld)
+    editor_test(EffectStarts SOURCES tests/effect_starts_test.cpp vfx3d_starts.cpp sdk_api.cpp ../libs/three_d/particle_presets_3d.cpp
+        ../libs/world/three_d_components.cpp
+      LIBS BlitWorld BlitProjectAssets nlohmann_json::nlohmann_json)
+    target_include_directories(editor_test_EffectStarts PRIVATE ../libs/game_scene ../32blit)
     editor_test(TextHistory SOURCES tests/text_history_test.cpp)
     editor_test(TileTools SOURCES tests/tile_tools_test.cpp LIBS BlitWorld)
     editor_test(ProjectFiles SOURCES tests/project_files_test.cpp LIBS BlitWorld)
@@ -286,4 +293,5 @@ if(BLIT_EDITOR_TESTS AND NOT EMSCRIPTEN)
   endfunction()
   whole_editor_test(EditorFlows tests/editor_flows_test.cpp)
   whole_editor_test(UnsavedWork tests/unsaved_work_test.cpp)
+  whole_editor_test(EffectEditor tests/effect_editor_test.cpp)
 endif()

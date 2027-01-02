@@ -16,6 +16,15 @@
 #include <string_view>
 
 namespace editor {
+  /// @brief What the effects of a view show; see PreviewScene3D::effect_counts().
+  struct EffectCounts3D {
+    /// Live particles of all effects, and what was drawn of them.
+    uint32_t particles = 0, pixels = 0;
+    /// The part of `pixels` that images and meshes cover.
+    uint32_t image_pixels = 0;
+    size_t triangles = 0;
+  };
+
   /// @brief One authoring view of a 3D scene, drawn by one compiled render size.
   ///
   /// Each operation forwards to the same-named sdk::Scene3D operation; see it for the full contract.
@@ -49,6 +58,14 @@ namespace editor {
     /// @param elapsed_ms Time since the last call in milliseconds.
     /// @return True when the scene has an effect, so it must be drawn again.
     virtual bool preview_particles(uint32_t elapsed_ms) noexcept = 0;
+    /// @brief Show an entity's effect file at a moment; see sdk::Scene3D::preview_effect().
+    /// @param document_index Object index in the document.
+    /// @param time_ms Time since the effect started.
+    /// @return False when the object has no effect.
+    virtual bool preview_effect(uint32_t document_index, uint32_t time_ms) noexcept = 0;
+    /// @brief What the scene's effects had in the last rendered frame.
+    /// @return Live particles, covered pixels and see-through triangles.
+    virtual EffectCounts3D effect_counts() const noexcept = 0;
     /// @brief An object's world transform.
     /// @param document_index Object index in the document.
     /// @param output Receives the transform; unchanged on failure.
