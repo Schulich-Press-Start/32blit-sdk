@@ -1,6 +1,7 @@
 // Flows that need the whole editor: saving before a start, and adding an entity from a file.
 #include "../editor_app.hpp"
 #include "../component_setup.hpp"
+#include "../shapes_3d.hpp"
 #include "../toolbar.hpp"
 #include "check.hpp"
 
@@ -185,6 +186,29 @@ namespace editor {
       CHECK(view.notice_.empty() && has(view, "pavement") && value(view, "pavement", "Transform3D", "y") == "0");
       view.history(false, false);
       CHECK(!has(view, "pavement") && !view.dirty(false));
+    }
+
+    static void an_added_shape_is_solid_and_shares_one_file() {
+      EditorTestAccess test;
+      auto &view = test.open("scenes/room.scene");
+      for(const auto &choice : shape_choices_3d) {
+        view.add_shape(test.editor->project_, choice, true);
+        const auto key = fs::u8path(choice.path).stem().stem().u8string();
+        CHECK(view.notice_.empty() && has(view, key.c_str()) && value(view, key.c_str(), "Transform3D", "y") == "0");
+        CHECK(value(view, key.c_str(), "MeshRenderer3D", "mesh") == choice.path);
+        CHECK(!value(view, key.c_str(), "Collider3D", "offset_y").empty());
+      }
+      CHECK(view.refresh_three_d());
+      const auto &cube = shape_choices_3d[0];
+      const auto saved = read(test.root / cube.path);
+      const auto count = view.scene_.objects().size();
+      view.add_shape(test.editor->project_, cube, false);
+      CHECK(has(view, "cube2") && value(view, "cube2", "Collider3D", "offset_y").empty());
+      CHECK(read(test.root / cube.path) == saved);
+      // One step removes the entity with its collider. The file stays, as an imported mesh does.
+      view.history(false, false);
+      view.history(false, false);
+      CHECK(view.scene_.objects().size() == count - 1 && !has(view, "capsule") && has(view, "cylinder"));
     }
 
     // Draws one frame of the whole editor.
@@ -402,6 +426,7 @@ int main(int argc, char **argv) {
   Test::an_unfinished_component_stops_the_start();
   Test::an_added_mesh_stands_on_the_ground_and_one_undo_removes_it();
   Test::an_added_floor_stays_level_with_the_ground();
+  Test::an_added_shape_is_solid_and_shares_one_file();
   Test::a_selected_spot_light_shows_its_cone_right_after_opening();
   Test::every_colour_has_a_swatch();
   Test::the_startup_scene_changes_without_reopening();

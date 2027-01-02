@@ -29,7 +29,8 @@ namespace editor {
       "  Light3D\n"
       "entity floor\n"
       "  Transform3D\n"
-      "  MeshRenderer3D mesh=assets/floor.mesh.json texture=assets/floor.png\n";
+      "  MeshRenderer3D mesh=assets/floor.mesh.json texture=assets/floor.png\n"
+      "  Collider3D size_x=12 size_y=0.2 size_z=12 offset_y=-0.1\n";
     constexpr std::string_view starter_floor =
       "{\"version\": 1, \"vertices\": [\n"
       "  [-6, 0, -6, 0, 1, 0, 0, 0],\n"

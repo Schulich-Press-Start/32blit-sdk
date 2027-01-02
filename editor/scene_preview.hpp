@@ -26,13 +26,14 @@
 #include <vector>
 
 #ifndef __EMSCRIPTEN__
-namespace sdk { struct Affine3D; }
+namespace sdk { struct Affine3D; struct Collider3D; }
 #endif
 
 namespace editor {
   class Documents;
   class Project;
   class ThreeDPreviewContext;
+  struct ShapeChoice3D;
   /// @brief Combo box for a field with named choices.
   ///
   /// Keeps wire values numeric and draws labels literally, including "##" and "###".
@@ -326,7 +327,8 @@ namespace editor {
     bool reparent_entity(uint32_t object,uint32_t parent,bool reset_parent=false);
 #endif
 #ifndef __EMSCRIPTEN__
-    void place_three_d(const Project &project, Placement3D kind, std::string_view asset = {});
+    void place_three_d(const Project &project, Placement3D kind, std::string_view asset = {}, const sdk::Collider3D *collider = nullptr);
+    void add_shape(const Project &project, const ShapeChoice3D &choice, bool collider);
 #endif
     const sdk::TilesetDescriptor::Assignments *shown_tile_property() const;
     bool show_solid_overlay() const;
@@ -555,6 +557,8 @@ namespace editor {
     bool reveal_requested_=false;
 #ifndef __EMSCRIPTEN__
     bool bake_requested_=false;
+    // Whether Add shape also adds a collider.
+    bool shape_collider_=true;
 #endif
     bool frame_requested_=false;
     int component_disclosure_=0;

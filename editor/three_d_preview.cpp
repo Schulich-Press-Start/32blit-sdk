@@ -21,6 +21,7 @@
 #include "entity_placement.hpp"
 #include "component_setup.hpp"
 #include "ragdoll_inspector.hpp"
+#include "shapes_3d.hpp"
 #include "scene_field_widgets.hpp"
 #include <misc/cpp/imgui_stdlib.h>
 #include "builtin_defaults.hpp"
@@ -991,7 +992,22 @@ namespace editor {
     return ok;
   }
 
-  void ScenePreview::place_three_d(const Project &project,Placement3D kind,std::string_view asset) {
+  // A shape is an ordinary mesh file of the project, so a game needs nothing new to draw it and users can replace it.
+  void ScenePreview::add_shape(const Project &project,const ShapeChoice3D &choice,bool collider) {
+    if(!three_d_context_ || !writable_) return;
+    const auto file=project.root()/fs::u8path(choice.path);
+    try {
+      if(!fs::exists(file)) {
+        const auto mesh=shape_mesh_json(choice.shape);
+        fs::create_directories(file.parent_path());
+        write_new_file(file,mesh.data(),mesh.size());
+      }
+    } catch(const std::exception &error) {notice_=error.what();return;}
+    const auto fitting=shape_collider(choice.shape);
+    place_three_d(project,Placement3D::Mesh,choice.path,collider?&fitting:nullptr);
+  }
+
+  void ScenePreview::place_three_d(const Project &project,Placement3D kind,std::string_view asset,const sdk::Collider3D *collider) {
     if(!three_d_context_ || !writable_) return;
     auto &context=*three_d_context_->impl_;context.project(project.root());auto &view=context.scenes[this];
     // The component each kind adds, and the key of an entity that is not named after a file.
@@ -1014,7 +1030,8 @@ namespace editor {
     }();
     if(!info.key && (!sdk::valid_project_relative_path(asset)||asset.size()>=sdk::path_field_size)) {notice_="Choose a project-relative asset path with at most 63 UTF-8 bytes.";return;}
     const auto *transform=type_named(scene_,"Transform3D"),*type=type_named(scene_,info.component);
-    if(!transform || !type) {notice_="Missing native 3D component metadata.";return;}
+    const auto *collider_type=collider?type_named(scene_,"Collider3D"):nullptr;
+    if(!transform || !type || (collider && !collider_type)) {notice_="Missing native 3D component metadata.";return;}
     const auto key=unique_entity_key(scene_,info.key?info.key:fs::u8path(asset).stem().stem().u8string());
     const auto index=static_cast<uint32_t>(scene_.objects().size());
     const bool was_ready=refresh_three_d();
@@ -1073,6 +1090,7 @@ namespace editor {
         case Placement3D::Door: added=place(sdk::Portal3D{},at(camera.target));break;
         case Placement3D::Particles: added=place(sdk::ParticleEmitter3D{},at(standing_point(camera,0)));break;
       }
+      if(added && collider) added=add(*collider_type,*collider);
       return added && accept_three_d_edit(index,type->name,was_ready,prepared,error);
       } catch(const std::exception &exception) {
         std::snprintf(error.message,sizeof(error.message),"%s",exception.what());
