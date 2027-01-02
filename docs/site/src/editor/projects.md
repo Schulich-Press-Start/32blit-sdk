@@ -11,9 +11,10 @@ A project is a folder with a `blit-project.json` file at its root. The editor op
 On Windows:
 
 1. Choose **File > New Project...**.
-2. Choose **3D** or **2D**. Nothing is chosen for you, and **Create...** stays grey until you choose. You can change it later with **File > 3D Game**, and a 3D game can have [2D scenes too](../start/mixed-scenes.md).
-3. Enter a **Project name**. Use 1 to 80 letters, digits, spaces, hyphens or underscores. The name becomes the folder name and the CMake project name.
-4. Click **Create...** and pick a writable parent folder. The editor creates a new child folder with the project name and opens it. It refuses to use a folder that already exists, so it never overwrites a project.
+2. Choose **3D** or **2D**. Nothing is chosen for you, and **Create** stays grey until you choose. You can change it later with **File > 3D Game**, and a 3D game can have [2D scenes too](../start/mixed-scenes.md).
+3. Enter a **Name**. Use 1 to 80 letters, digits, spaces, hyphens or underscores. The name becomes the folder name and the CMake project name.
+4. **Path** is the folder that the project folder goes into. Type another one, or click **Browse for folder...**. It must exist, and you must be able to write in it.
+5. Click **Create**. The editor creates a new child folder with the project name and opens it. It refuses to use a folder that already exists, so it never overwrites a project.
 
 ![The New Project dialog](../images/editor/new-project-dialog.png)
 
