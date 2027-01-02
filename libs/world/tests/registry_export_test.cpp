@@ -8,15 +8,40 @@
 #include <fstream>
 #include <string>
 
+namespace {
+  int run(std::string command) {
+#ifdef _WIN32
+    // cmd.exe strips one outer pair of quotes from a command that starts with one.
+    command = '"' + command + '"';
+#endif
+    return std::system(command.c_str());
+  }
+}
+
+// A build without 3D must not take away components that the project's scenes use.
+TEST(RegistryExport, AGameWithout3DKeepsThe3DComponentsItsRegistryLists) {
+  const auto folder = std::filesystem::temp_directory_path();
+  const auto output = folder / "blit-registry-export-2d.json", previous = folder / "blit-registry-export-previous.json";
+  const auto exported = [&](const char *before) {
+    std::ofstream(previous) << before;
+    EXPECT_EQ(run("\"" BLIT_REGISTRY_EXPORTER_2D "\" \"" + output.string() + "\" \"" + previous.string() + "\""), 0);
+    std::ifstream input(output);
+    return nlohmann::json::parse(input);
+  };
+  const auto kept = exported(R"({"version": 1, "components": {"Camera3D": {"fov": "float"}, "Removed": {}}})");
+  EXPECT_TRUE(kept.at("components").contains("Camera3D") && kept.at("components").contains("Sprite"));
+  EXPECT_EQ(kept.at("defaults").at("Camera3D").at("fov"), "60");
+  EXPECT_FALSE(kept.at("components").contains("Light3D") || kept.at("components").contains("Removed"));
+  const auto plain = exported("{}");
+  EXPECT_FALSE(plain.at("components").contains("Camera3D") || plain.at("choices").contains("Light3D"));
+  std::filesystem::remove(output);
+  std::filesystem::remove(previous);
+}
+
 TEST(RegistryExport, ListsDeclaredActionsWithFallbackButtonNamesInDeclarationOrder) {
   const auto output = std::filesystem::temp_directory_path() / "blit-registry-export-test.json";
   std::filesystem::remove(output);
-  std::string command = "\"" BLIT_REGISTRY_EXPORTER "\" \"" + output.string() + "\"";
-#ifdef _WIN32
-  // cmd.exe strips one outer pair of quotes from a command that starts with one.
-  command = '"' + command + '"';
-#endif
-  ASSERT_EQ(std::system(command.c_str()), 0);
+  ASSERT_EQ(run("\"" BLIT_REGISTRY_EXPORTER "\" \"" + output.string() + "\""), 0);
   std::ifstream input(output);
   const auto registry = nlohmann::json::parse(input);
   input.close();

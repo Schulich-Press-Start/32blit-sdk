@@ -147,6 +147,9 @@ add_test(NAME GameScene.GeneratedData COMMAND "${CMAKE_COMMAND}"
     "-DCONSUMER=$<TARGET_FILE:native_assets_test>" "-DBINARY_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
     "-DSCENE_SDK=${CMAKE_CURRENT_SOURCE_DIR}/.." -P "${CMAKE_CURRENT_SOURCE_DIR}/stage_scene_test.cmake")
 set_tests_properties(GameScene.GeneratedData PROPERTIES TIMEOUT 20)
+add_test(NAME GameScene.ProjectScene3D COMMAND "${CMAKE_COMMAND}"
+    "-DSCENE_3D_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/project-scene-3d" -P "${CMAKE_CURRENT_SOURCE_DIR}/project_scene_3d_test.cmake")
+set_tests_properties(GameScene.ProjectScene3D PROPERTIES RUN_SERIAL TRUE TIMEOUT 20)
 
 # Exercise the native PCM path independently of a display or device HAL.
 add_executable(native_audio_cues_test native_audio_cues_test.cpp ../audio_cues.cpp)
