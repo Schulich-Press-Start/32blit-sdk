@@ -301,10 +301,14 @@ def courtyard():
     planter.save('planter')
 
     lantern = Mesh()
-    lantern.profile((0,0,0), [(0,.20),(.08,.26),(.17,.18),(.55,.17),(.61,.27),(.77,.03)],
-                     6, dark, closed=False)
-    # Lamp faces extend beyond the iron core, leaving the corner silhouettes dark.
-    lantern.profile((0,0,0), [(.20,.196),(.52,.196)], 6, (255,222,141), closed=False)
+    # A cage with a roof and a dark back, so that the flame shows against a bright sky. The flame is a
+    # ParticleEmitter3D that burns on the glowing coals.
+    lantern.profile((0,0,0), [(0,.20),(.08,.26),(.17,.18)], 6, dark, closed=False)
+    lantern.profile((0,0,0), [(.17,.13),(.20,.09)], 6, (255,196,104), closed=False)
+    lantern.profile((0,0,0), [(.57,.20),(.61,.27),(.77,.03)], 6, dark, closed=False)
+    for x in (-.14, .14):
+        lantern.profile((x,0,.12), [(.15,.022),(.59,.022)], 3, dark, closed=False)
+    lantern.box((0,.37,-.13), (.32,.44,.03), shade(dark,.55))
     lantern.save('lantern')
 
 

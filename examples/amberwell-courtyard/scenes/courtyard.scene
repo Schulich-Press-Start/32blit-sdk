@@ -48,6 +48,13 @@ entity east_oil_lamp
   Transform3D x=3.9 y=1.4 z=-5.83
   MeshRenderer3D mesh=assets/mesh/lantern.mesh.json material=assets/material/cloth.material.json lighting=1 double_sided=false filter=1
 
+entity west_flame
+  Transform3D x=-3.9 y=1.58 z=-5.83
+  ParticleEmitter3D preset=0 amount=0.5 size=0.34 speed=0.75 seed=1
+entity east_flame
+  Transform3D x=3.9 y=1.58 z=-5.83
+  ParticleEmitter3D preset=0 amount=0.5 size=0.34 speed=0.75 seed=2
+
 entity amberwell_fountain
   Transform3D x=-2.65 z=-2.40
   MeshRenderer3D mesh=assets/mesh/fountain.mesh.json material=assets/material/vertex.material.json lighting=1 double_sided=false textured=false cast_shadows=true
