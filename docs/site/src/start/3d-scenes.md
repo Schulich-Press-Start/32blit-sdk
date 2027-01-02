@@ -546,7 +546,7 @@ bool shoot_forward(sdk::GameScene &game, const sdk::Vec3D &origin, const sdk::Ve
 }
 ```
 
-Every query takes a category mask: pass `0xffffffffu` to hit everything, or one bit per category (`1u << category`) to hit only what you mean. A shot should not hit the shooter, so a query can name one entity to skip. Distances are always metres, since the direction is normalised for you.
+Every query takes a category mask, or an entity whose `Collider3D` mask it uses, as in `raycast_3d(guard, origin, forward, 40.0f, hit)`: pass `0xffffffffu` to hit everything, or one bit per category (`1u << category`) to hit only what you mean. A shot should not hit the shooter, so a query can name one entity to skip. Distances are always metres, since the direction is normalised for you.
 
 A swept sphere is a ray against the level grown by the query's radius, which makes one entry point answer a hitscan (radius 0), a swept sphere and a ground probe. That is exact for spheres and capsules, and for a box the grown boundary is a box - so off a face edge the stop is at or beyond the true swept-sphere boundary, never inside it, which is the safe direction for a character. Cylinders and convex hulls are queried as their world-aligned bounds, the same way the solver treats a sheared box and a hull. **This is why level walls should be authored as boxes**: a wall built from a convex hull gets the bounds answer, not the shape's own face.
 

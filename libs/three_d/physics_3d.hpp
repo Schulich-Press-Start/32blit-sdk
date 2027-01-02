@@ -103,6 +103,11 @@ struct PhysicsBodyDesc3D {
   bool can_sleep=true;
   /// @brief Report contacts without a collision response.
   bool trigger=false;
+  /// @brief What kind of thing the body is, from 0 to 31.
+  uint32_t category=0;
+  /// @brief The categories it collides with, one bit per category. Two bodies touch only when each
+  /// one's mask has the other one's category. The default accepts every category.
+  uint32_t mask=UINT32_MAX;
   /// Initial dynamic centre-of-mass velocities; static/kinematic ignore these.
   Vec3D velocity{};
   /// @brief Initial angular velocity in world radians per second (Dynamic only).
@@ -262,6 +267,10 @@ public:
   bool set_properties(PhysicsBody3D, PhysicsMode3D, float mass, float friction,
     float restitution, float linear_damping, float angular_damping,
     float gravity_scale, bool can_sleep, bool trigger, PhysicsError3D&);
+  /// @brief Change which bodies a body collides with. Wakes every body, because one may have rested on this one.
+  /// @param category What kind of thing the body is, from 0 to 31; InvalidBody otherwise.
+  /// @param mask The categories it accepts, one bit per category. Both bodies must accept each other.
+  bool set_filter(PhysicsBody3D, uint32_t category, uint32_t mask, PhysicsError3D&);
   /// @brief Read a body's pose, velocities and sleep state into the state argument.
   bool body_state(PhysicsBody3D, PhysicsBodyState3D&, PhysicsError3D&) const;
   /// @brief Apply a linear impulse at the centre of mass (Dynamic only).

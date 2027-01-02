@@ -393,6 +393,7 @@ BLIT3D_VARIANT_BEGIN
       Vec3D physics_scale{1, 1, 1};
       Transform3D published_transform{};
       RigidBody3D applied_body{};
+      uint32_t applied_category=0, applied_mask=UINT32_MAX;
       Rope3D applied_rope{};
       PhysicsConstraintDesc3D applied_joint{};
       PhysicsBody3D body_handle{};
@@ -1299,7 +1300,7 @@ BLIT3D_VARIANT_BEGIN
                               std::array<Vec3D,32> &points,const char *&reason,bool snapshot) {
       const auto &shape=object.collider;
       body.mode=object.has_rigid_body?object.rigid_body.mode:PhysicsMode3D::Static;
-      body.shape=shape.shape;
+      body.shape=shape.shape;body.category=shape.category;body.mask=shape.mask;
       Transform3DValue pose;
       const bool trs=affine3d_to_trs(object.world,pose);
       if(compound_parent(state,object)) {reason="Physics bodies under dynamic bodies need Joint3D; compound body parenting is not supported";return false;}
@@ -1370,7 +1371,7 @@ BLIT3D_VARIANT_BEGIN
           if(!object.body_handle) return fail_scene(error,doc,&source,error_text(failure));
           object.published_transform=object.transform;object.published_velocity=object.velocity;
           object.physics_matrix=object.world;
-          object.applied_body=object.rigid_body;
+          object.applied_body=object.rigid_body;object.applied_category=body.category;object.applied_mask=body.mask;
           object.published_parent=object.parent_object==scene_end?Affine3D{}:state.objects[object.parent_object].world;
         }
         if(object.has_rope && object.rope.enabled) {
@@ -1446,6 +1447,10 @@ BLIT3D_VARIANT_BEGIN
           if(!state.physics->set_properties(object.body_handle,mode,rb.mass,rb.friction,rb.restitution,rb.linear_damping,
               rb.angular_damping,rb.gravity_scale,rb.can_sleep,rb.trigger,failure)) return failed();
           object.applied_body=rb;
+        }
+        if(object.collider.category!=object.applied_category || object.collider.mask!=object.applied_mask) {
+          if(!state.physics->set_filter(object.body_handle,object.collider.category,object.collider.mask,failure)) return failed();
+          object.applied_category=object.collider.category;object.applied_mask=object.collider.mask;
         }
         const auto parent=object.parent_object==scene_end?Affine3D{}:state.objects[object.parent_object].world;
         if(!same_transform(object.transform,object.published_transform) || parent.m!=object.published_parent.m) {
@@ -2351,8 +2356,8 @@ BLIT3D_VARIANT_BEGIN
           }
           object.rig_view=*rig_view;
         }
-        // Category and mask steer queries only, so they are copied live; the reload refusal above
-        // already covers the geometry fields same_collider compares.
+        // Category and mask are copied live: queries read them at once and the physics body takes them
+        // with the next step. The reload refusal above already covers the geometry fields same_collider compares.
         if(collider && (collider->category!=object.collider.category||collider->mask!=object.collider.mask)) {
           object.collider.category=collider->category;
           object.collider.mask=collider->mask;
@@ -4275,6 +4280,19 @@ BLIT3D_VARIANT_BEGIN
     // A hitscan is a sphere cast of radius 0: one entry point answers a ray, a swept sphere and a
     // ground probe, because a swept sphere is a ray against the collider grown by that radius.
     return sphere_cast_3d(origin,direction,max_distance,0,mask,hit,ignore);
+  }
+  bool Scene3D::sphere_cast_3d(Entity caster,Vec3D origin,Vec3D direction,float max_distance,float radius,
+                               SceneQueryHit3D &hit) const noexcept {
+    auto *state=impl_->active.get();
+    Error3D error;
+    // Reads the live component first, so that a mask written this frame already counts.
+    if(!state||!caster||!impl_->query_ready(*state,error)) return false;
+    for(const auto index:state->colliders) if(const auto &object=state->objects[index];object.alive&&same_entity(object.entity,caster))
+      return sphere_cast_3d(origin,direction,max_distance,radius,object.collider.mask,hit,caster);
+    return false;
+  }
+  bool Scene3D::raycast_3d(Entity caster,Vec3D origin,Vec3D direction,float max_distance,SceneQueryHit3D &hit) const noexcept {
+    return sphere_cast_3d(caster,origin,direction,max_distance,0,hit);
   }
   bool Scene3D::move_and_slide(Entity entity,const CharacterMove3D &move,float seconds,
                                CharacterStep3D &output) noexcept {

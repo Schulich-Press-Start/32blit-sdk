@@ -43,8 +43,10 @@ struct Collider3D {
   /// @brief Collision category from 0 to 31, matched by CollisionMask queries; names come from the
   /// project's collision_categories, the same list BoxCollider2D::category uses.
   uint32_t category=0;
-  /// @brief The categories this collider detects, one bit per category. Spatial queries
-  /// (raycast_3d, sphere_cast_3d, TriggerVolume3D) that take an explicit mask ignore it.
+  /// @brief The categories this collider accepts, one bit per category. Two physics bodies collide
+  /// only when each one's mask has the other one's category. raycast_3d(entity, ...) and
+  /// sphere_cast_3d(entity, ...) test the same categories. Queries with an explicit mask,
+  /// TriggerVolume3D and CharacterController3D use their own mask instead.
   uint32_t mask=UINT32_MAX;
 };
 /** @var Collider3D::shape
@@ -70,7 +72,7 @@ struct Collider3D {
   /** @var Collider3D::category
       @brief Collision category, matched by CollisionMask queries. */
   /** @var Collider3D::mask
-      @brief The categories this collider detects; the default detects every category. */
+      @brief The categories this collider collides with and its own queries find; the default is every category. */
 /// @brief World linear metres/sec and angular radians/sec; not Motion3D degrees/sec.
 struct Velocity3D { float x=0, y=0, z=0, angular_x=0, angular_y=0, angular_z=0; };
 /** @var Velocity3D::x

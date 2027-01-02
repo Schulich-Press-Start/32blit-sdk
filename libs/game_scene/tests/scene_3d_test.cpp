@@ -2257,6 +2257,45 @@ namespace {
       CHECK(entity_equal(runtime.scene.trigger_events()[0].trigger,runtime.world.find("touched")));
     }
   }
+  // A collider's own mask: which bodies it meets, and what a query made for its entity finds.
+  void collider_masks_filter_bodies_and_the_entity_queries() {
+    Runtime runtime;
+    runtime.project.put("masks.scene", "scene 1 Masks\n" + camera_light +
+      "entity floor\n Transform3D y=-0.5\n Collider3D size_x=20 size_z=20 category=1\n"
+      "entity debris\n Transform3D y=2\n RigidBody3D\n Collider3D category=2 mask=2\n"
+      "entity pillar\n Transform3D x=6 y=1\n Collider3D size_y=2 category=3\n"
+      "entity ghost\n Transform3D x=6 y=4\n RigidBody3D\n Collider3D category=2 mask=2\n");
+    CHECK(runtime.scenes.load("masks.scene", runtime.error));
+    const auto debris=runtime.world.find("debris"),ghost=runtime.world.find("ghost"),pillar=runtime.world.find("pillar");
+    runtime.step(300);
+    const auto height=[&](sdk::Entity entity) { return runtime.world.get<sdk::Transform3D>(entity)->y; };
+    CHECK(near(height(debris),.5f,.05f));
+    // The pillar accepts the ghost, but the ghost accepts only the floor below it.
+    CHECK(near(height(ghost),.5f,.05f));
+    sdk::SceneQueryHit3D hit;
+    const sdk::Vec3D origin{0,.5f,0},right{1,0,0},down{0,-1,0};
+    CHECK(!runtime.scene.raycast_3d(debris,origin,right,20,hit));
+    CHECK(!runtime.scene.sphere_cast_3d(debris,origin,right,20,.2f,hit));
+    CHECK(runtime.scene.raycast_3d(debris,origin,down,20,hit)&&entity_equal(hit.entity,runtime.world.find("floor")));
+    // An explicit mask ignores the field.
+    CHECK(runtime.scene.raycast_3d(origin,right,20,1u<<3,hit)&&entity_equal(hit.entity,pillar));
+    CHECK(!runtime.scene.raycast_3d(runtime.world.find("camera"),origin,down,20,hit));
+    auto &mask=runtime.world.get<sdk::Collider3D>(debris)->mask;
+    const auto allocations=test_support::allocations;
+    mask=1u<<3;
+    CHECK(runtime.scene.raycast_3d(debris,origin,right,20,hit)&&entity_equal(hit.entity,pillar));
+    CHECK(runtime.scene.sphere_cast_3d(debris,origin,right,20,.2f,hit)&&near(hit.distance,5.3f));
+    // Live in the physics too: it lay on the floor and now falls through it.
+    runtime.step(40);
+    CHECK(test_support::allocations==allocations);
+    CHECK(height(debris)<.2f);
+    mask=UINT32_MAX;
+    auto &pose=*runtime.world.get<sdk::Transform3D>(debris);
+    pose.y=2;
+    *runtime.world.get<sdk::Transform3D>(debris)=pose;
+    runtime.step(300);
+    CHECK(near(height(debris),.5f,.05f));
+  }
   void category_and_pose_edits_change_query_answers_without_a_reload() {
     Runtime runtime;
     runtime.project.put("queries.scene", query_scene);
@@ -4720,6 +4759,7 @@ int main() {
   lod3d_rejects_authored_values_it_cannot_swap_between();
   spatial_queries_answer_from_shapes_and_filter_by_category();
   turned_shapes_are_found_at_their_far_end();
+  collider_masks_filter_bodies_and_the_entity_queries();
   category_and_pose_edits_change_query_answers_without_a_reload();
   character_controller_walks_climbs_falls_and_jumps_through_the_level();
   trigger_volumes_report_each_change_once_and_cost_nothing_to_stay_in();

@@ -75,7 +75,7 @@ struct Physics3D::Impl {
     RigidBody body{};
     Vector3 offset{0,0,0}, force{0,0,0}, torque{0,0,0};
     Vector3 point_force{0,0,0}, point_moment{0,0,0}, point_origin{0,0,0};
-    uint32_t generation=1; bool live=false, point_forces=false;
+    uint32_t generation=1, category=0, mask=UINT32_MAX; bool live=false, point_forces=false;
     void clear_forces() noexcept {
       force=Vector3(0,0,0); torque=Vector3(0,0,0);
       point_force=Vector3(0,0,0); point_moment=Vector3(0,0,0); point_forces=false;
@@ -109,6 +109,20 @@ struct Physics3D::Impl {
   PhysicsBody3D body_handle(const RigidBody *b) const noexcept {
     for(uint16_t i=0;i<config.max_bodies;++i) if(bodies[i].live&&&bodies[i].body==b) return {handle(i,bodies[i].generation)};
     return {};
+  }
+  // Both bodies must accept each other. Registered bodies always lie in a slot of this world.
+  static bool accepts(const void *context,const RigidBody *a,const RigidBody *b) noexcept {
+    const auto *slots=static_cast<const Impl*>(context)->bodies;
+    const auto slot=[&](const RigidBody *body) -> const BodySlot& {
+      return slots[size_t(reinterpret_cast<const char*>(body)-reinterpret_cast<const char*>(slots))/sizeof(BodySlot)];
+    };
+    const auto &first=slot(a),&second=slot(b);
+    return (first.mask>>second.category&1)&&(second.mask>>first.category&1);
+  }
+  // A world whose masks all accept everything never asks.
+  void filter(BodySlot& s,uint32_t category,uint32_t mask) noexcept {
+    s.category=category; s.mask=mask;
+    if(mask!=UINT32_MAX) world.sdkSetPairFilter(&Impl::accepts,this);
   }
   static void apply_forces(void *context) noexcept {
     auto& self=*static_cast<Impl*>(context);
@@ -160,7 +174,7 @@ std::unique_ptr<Physics3D> Physics3D::create(const PhysicsConfig3D& c,PhysicsErr
 PhysicsBody3D Physics3D::create_body(const PhysicsBodyDesc3D& d,PhysicsError3D& e) {
   e=PhysicsError3D::None; Quaternion q;
   if(!pose(d.pose,q)) { e=PhysicsError3D::InvalidPose; return {}; }
-  if(!properties(d)||unsigned(d.shape)>4||!valid(d.offset)||!positive(d.size.x)||!positive(d.size.y)||!positive(d.size.z)||!positive(d.radius)||!nonnegative(d.half_height)||(d.shape==PhysicsShape3D::Cylinder&&d.half_height<.05f)) { e=PhysicsError3D::InvalidBody; return {}; }
+  if(!properties(d)||unsigned(d.shape)>4||!valid(d.offset)||!positive(d.size.x)||!positive(d.size.y)||!positive(d.size.z)||!positive(d.radius)||!nonnegative(d.half_height)||(d.shape==PhysicsShape3D::Cylinder&&d.half_height<.05f)||d.category>31) { e=PhysicsError3D::InvalidBody; return {}; }
   if(!valid(d.velocity)||!valid(d.angular_velocity)) { e=PhysicsError3D::InvalidVelocity; return {}; }
   uint16_t slot=0; while(slot<impl_->config.max_bodies&&(impl_->bodies[slot].live||!impl_->bodies[slot].generation)) ++slot;
   if(slot==impl_->config.max_bodies) { e=PhysicsError3D::CapacityExceeded; return {}; }
@@ -193,7 +207,7 @@ PhysicsBody3D Physics3D::create_body(const PhysicsBodyDesc3D& d,PhysicsError3D& 
   candidate.setOrientation(q); candidate.setPosition(centre); set_properties_native(candidate,d);
   candidate.kinematicTargetPos=centre; candidate.kinematicTargetRot=q;
   if(d.mode==PhysicsMode3D::Dynamic) { candidate.velocity=native(d.velocity); candidate.angularVelocity=native(d.angular_velocity); }
-  s.offset=offset; s.clear_forces();
+  s.offset=offset; s.clear_forces(); impl_->filter(s,d.category,d.mask);
   if(!impl_->world.addBody(&s.body)) { e=PhysicsError3D::CapacityExceeded; return {}; }
   s.live=true; impl_->world.sdkClearContacts(); return {impl_->handle(slot,s.generation)};
 }
@@ -226,6 +240,13 @@ bool Physics3D::set_properties(PhysicsBody3D h,PhysicsMode3D mode,float mass,flo
   PhysicsBodyDesc3D d; d.mode=mode; d.mass=mass; d.friction=friction; d.restitution=restitution; d.linear_damping=linear; d.angular_damping=angular; d.gravity_scale=gravity_scale; d.can_sleep=sleep; d.trigger=trigger;
   if(!properties(d)) { e=PhysicsError3D::InvalidBody; return false; }
   set_properties_native(s->body,d); if(mode!=PhysicsMode3D::Dynamic) s->clear_forces();
+  impl_->world.sdkClearContacts(); return true;
+}
+bool Physics3D::set_filter(PhysicsBody3D h,uint32_t category,uint32_t mask,PhysicsError3D& e) {
+  e=PhysicsError3D::None; auto *s=impl_->body(h); if(!s) { e=PhysicsError3D::InvalidHandle; return false; }
+  if(category>31) { e=PhysicsError3D::InvalidBody; return false; }
+  impl_->filter(*s,category,mask);
+  for(auto &slot:impl_->bodies) if(slot.live) slot.body.wakeUp();
   impl_->world.sdkClearContacts(); return true;
 }
 bool Physics3D::body_state(PhysicsBody3D h,PhysicsBodyState3D& out,PhysicsError3D& e) const {

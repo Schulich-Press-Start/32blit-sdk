@@ -21,6 +21,8 @@ function(blit3d_adapt_physics_source relative upstream_hash output_hash)
             [=[                void stepInternal(float deltaTime);]=]
             [=[                void (*externalForces_)(void *) = nullptr;
                 void *externalForcesContext_ = nullptr;
+                bool (*pairFilter_)(const void *, const RigidBody *, const RigidBody *) = nullptr;
+                const void *pairFilterContext_ = nullptr;
                 void stepInternal(float deltaTime);]=]
             content "${content}")
         string(REPLACE
@@ -36,6 +38,9 @@ function(blit3d_adapt_physics_source relative upstream_hash output_hash)
                 }
                 void sdkSetExternalForces(void (*apply)(void *), void *context)
                 { externalForces_ = apply; externalForcesContext_ = context; }
+                // Null accepts every pair, without a call for each.
+                void sdkSetPairFilter(bool (*accepts)(const void *, const RigidBody *, const RigidBody *), const void *context)
+                { pairFilter_ = accepts; pairFilterContext_ = context; }
                 void sdkClearContacts() { contactCount_ = 0; manifoldPool_.clear(); }
                 void sdkReplaceZones(const BuoyancyZone *zones, int count)
                 {
@@ -84,6 +89,13 @@ function(blit3d_adapt_physics_source relative upstream_hash output_hash)
         string(REPLACE
             [=[if (a->isKinematic && b->isKinematic)]=]
             [=[if (a->isKinematic && b->isKinematic && !a->isTrigger && !b->isTrigger)]=]
+            content "${content}")
+        string(REPLACE
+            [=[                ContactManifold fresh = pip3D::detectCollision(a, b, deltaTime);]=]
+            [=[                if (pairFilter_ && !pairFilter_(pairFilterContext_, a, b))
+                    continue;
+
+                ContactManifold fresh = pip3D::detectCollision(a, b, deltaTime);]=]
             content "${content}")
         string(REPLACE
             [=[if (maxPen > kDeepThreshold &&]=]
@@ -154,7 +166,7 @@ endfunction()
 
 blit3d_adapt_physics_source("Physics/World.hpp"
     999e3e3b673866fbf68a63f63ce987179fdeeabd7d2ef82c1983325a50bf4e6a
-    7c9956c64c5e99bd228649c6a7454edbfed8381023b017a5913aa97858b79dda)
+    3ae51eee61de62f29b7e77a0be4020c692f862342c5cffe913ceac214363d22b)
 
 blit3d_adapt_physics_source("Physics/Manifold.hpp"
     cc8ee01c434a6c67ef49eb3aa8300e8914d30307cc18550d6074cba5308604e9
@@ -162,7 +174,7 @@ blit3d_adapt_physics_source("Physics/Manifold.hpp"
 
 blit3d_adapt_physics_source("Physics/World.cpp"
     279d9104b10e798db11d74c4f5d50843caffe31b900be2991c2dac66a33ffb98
-    90ed1389dc8877aa3df79ef1d8649ddba9693c77babee7b98ebe39095843bb06)
+    8786ee6d9bb574e47380931eeb28f6a55f7392f01b1253113fb2ced7df51cf6e)
 
 blit3d_adapt_physics_source("Physics/RigidBody/Resolver.hpp"
     9b7f58f9261a2b78812523beb691de9b9ddf7ac14f01a2ab5f986767ba5df2e5
