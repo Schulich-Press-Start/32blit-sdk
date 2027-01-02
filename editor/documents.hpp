@@ -153,6 +153,8 @@ namespace editor {
     /// @brief Rescans the project folder for the file tree and the asset lists below. Open documents and their edits are kept.
     /// @param keep_message Keep the panel's last message, for a rescan the user did not ask for.
     void refresh_files(bool keep_message = false);
+    /// @brief Like refresh_files(), and the 3D views also read the files they use again.
+    void reload_files();
     /// @brief Project tilesets from the last scan.
     /// @return Project-relative .tileset.json paths.
     std::vector<std::string> tilesets() const;
@@ -206,9 +208,12 @@ namespace editor {
     void request_import_model() { model_import_requested_ = true; }
     /// @brief Shows the New Material dialog.
     void request_new_material() { new_material_.request(root_); }
-    /// @brief Takes, once, whether a saved mesh or material changed, so 3D previews reload.
-    /// @return True after such a save.
+    /// @brief Takes, once, whether the 3D previews must read their files again.
+    /// @return True after a mesh or material was saved, or after reload_files().
     bool take_3d_refresh() { return std::exchange(three_d_refresh_, false); }
+    /// @brief Takes, once, whether the project folder was scanned again, so lists built elsewhere follow.
+    /// @return True after refresh_files().
+    bool take_file_scan() { return std::exchange(files_scanned_, false); }
 #endif
   private:
     friend struct EditorTestAccess;
@@ -283,7 +288,7 @@ namespace editor {
     void draw_material(Tab &tab);
     void draw_import_model();
     void draw_new_material();
-    bool model_import_requested_ = false, three_d_refresh_ = false;
+    bool model_import_requested_ = false, three_d_refresh_ = false, files_scanned_ = false;
     std::string model_source_;
     // Import scale and sdk::ModelImportAxis values for up (+Y) and forward (+Z); the defaults change nothing.
     double model_scale_ = 1;

@@ -7,10 +7,12 @@
 #include "../toolbar.hpp"
 #include "../component_draft.hpp"
 #include "../sky_inspector.hpp"
+#include "../scene_field_widgets.hpp"
 #include "../frame_pacing.hpp"
 #include "check.hpp"
 
 #include <imgui_internal.h>
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -40,6 +42,28 @@ namespace {
   }
 
   bool contains(std::string_view text, std::string_view part) { return text.find(part) != text.npos; }
+
+  // One small valid file of each kind that a 3D component can name.
+  void write_asset_files(const fs::path &root) {
+    constexpr unsigned char tiles[] = {
+      0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0x00,0x00,0x00,0x0d,0x49,0x48,0x44,0x52,0x00,0x00,0x00,0x10,0x00,0x00,0x00,0x10,
+      0x01,0x03,0x00,0x00,0x00,0x25,0x3d,0x6d,0x22,0x00,0x00,0x00,0x06,0x50,0x4c,0x54,0x45,0xce,0xc6,0xb4,0xa6,0xac,0xa0,0x73,
+      0x51,0x73,0x62,0x00,0x00,0x00,0x15,0x49,0x44,0x41,0x54,0x78,0xda,0x63,0x60,0xf8,0xcf,0xc4,0xc0,0x80,0x89,0x18,0xfe,0x33,
+      0x60,0x15,0x07,0x00,0x47,0x8b,0x02,0x1b,0x0d,0x96,0x7e,0xa3,0x00,0x00,0x00,0x00,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82};
+    write(root / "assets/tiles.png", {reinterpret_cast<const char *>(tiles), sizeof(tiles)});
+    write(root / "assets/tiles.sprite.json", R"({"image":"assets/tiles.png","frame_width":8,"frame_height":8,"clips":{"walk":{"loop":true,"frames":[{"cell":0,"duration_ms":100}]}}})");
+    write(root / "assets/menu.ui.json", R"({"width":64,"height":32,"widgets":[{"id":"box","kind":"panel","x":0,"y":0,"w":64,"h":32}]})");
+    write(root / "assets/smoke.vfx3d.json", R"({"name":"Smoke","duration_ms":1000,"loop":true,"layers":[{"look":"puff","particles":{"rate":5}}]})");
+    write(root / "assets/man.mesh.json", R"({"version":1,"vertices":[[0,0,0,0,0,1,0,0],[1,0,0,0,0,1,0,0],[0,1,0,0,0,1,0,0]],)"
+      R"("skin":[[0,255,0,0],[0,255,0,0],[0,255,0,0]],"primitives":[{"indices":[0,1,2]}]})");
+    write(root / "assets/man.skel.json", R"({"version":1,"bones":[{"name":"hips"}]})");
+    write(root / "assets/man.anim3d.json", R"({"version":1,"clips":[{"name":"walk","tracks":[{"bone":0,"keys":)"
+      R"([[0,0,0,0,0,0,0,1,1,1,1],[1,1,0,0,0,0,0,1,1,1,1]]}]}]})");
+    write(root / "assets/box.mesh.json", editor::shape_mesh_json(editor::shape_choices_3d[0].shape));
+    // 16-bit mono silence.
+    std::string tone("RIFF\x2c\0\0\0WAVEfmt \x10\0\0\0\1\0\1\0\x22\x56\0\0\x44\xac\0\0\2\0\x10\0data\x8\0\0\0", 44);
+    write(root / "assets/tone.wav", tone + std::string(8, '\0'));
+  }
 
   fs::path self;
   SDL_Renderer *renderer;
@@ -134,6 +158,22 @@ namespace editor {
       problems[0].show();
       CHECK(test.editor->active_scene_ == &kept);
     }
+
+#ifdef _WIN32
+    static void a_read_only_scene_says_so_and_keeps_the_edit() {
+      EditorTestAccess test;
+      auto &view = test.open("scenes/a.scene");
+      place_door(view);
+      editor::test::set_read_only(test.root / "scenes/a.scene", true);
+      test.run();
+      const auto &problems = test.editor->save_problems_;
+      CHECK(!test.editor->project_.active() && problems.size() == 1 && contains(problems[0].message, "a.scene is read-only, so it was not saved."));
+      CHECK(!contains(problems[0].message, test.root.filename().u8string()) && has(view, "door") && view.dirty(false));
+      editor::test::set_read_only(test.root / "scenes/a.scene", false);
+      view.save(test.editor->project_);
+      CHECK(!view.dirty(false) && view.notice_.empty());
+    }
+#endif
 
     static void an_unfinished_component_stops_the_start() {
       EditorTestAccess test;
@@ -501,6 +541,87 @@ namespace editor {
       ImGui::EndFrame();
     }
 
+    static void every_field_of_every_3d_component_can_be_edited() {
+      EditorTestAccess test;
+      write_asset_files(test.root);
+      // What a component needs beside it and in its own fields before it is complete. References are set by the test.
+      struct Setup { std::string_view component, beside, fields; };
+      constexpr Setup setups[] = {
+        {"MeshRenderer3D", "", "mesh=assets/man.mesh.json reflection_picture=assets/tiles.png"},
+        {"Sprite3D", "", "asset=assets/tiles clip=walk"}, {"Ui3D", "", "asset=assets/menu.ui.json"},
+        {"Decal3D", "", "texture=assets/tiles.png"}, {"AudioEmitter3D", "", "clip=assets/tone.wav"},
+        {"Vfx3D", "", "asset=assets/smoke.vfx3d.json"}, {"Collider3D", "", "convex_mesh=assets/box.mesh.json"},
+        {"Lod3D", "MeshRenderer3D", "mesh_1=assets/man.mesh.json"}, {"UvScroll3D", "MeshRenderer3D", ""},
+        {"Animator3D", "MeshRenderer3D", "skeleton=assets/man.skel.json animations=assets/man.anim3d.json clip=walk upper_bone=hips"},
+        {"Ragdoll3D", "Animator3D", ""}, {"RigidBody3D", "Collider3D", ""}, {"Velocity3D", "RigidBody3D", ""},
+        {"CameraRig3D", "Camera3D", ""}, {"AudioZone3D", "Zone3D", ""}, {"BuoyancyZone3D", "", "surface=0"},
+      };
+      const auto setup_of = [&](std::string_view component) {
+        for(const auto &setup : setups) if(setup.component == component) return setup;
+        return Setup{component, "", ""};
+      };
+      std::string refused;
+      unsigned components = 0, references = 0;
+      for(uint16_t id = 0; id < sdk::component_count(); ++id) {
+        const auto &native = *sdk::component_by_id(id);
+        const std::string_view name = native.name;
+        if(!native.builtin || name.size() < 2 || name.substr(name.size() - 2) != "3D") continue;
+        ++components;
+        std::string text = "scene 1 Fields\nentity left\n  Transform3D x=-3\n  Collider3D\n  RigidBody3D\n"
+          "entity right\n  Transform3D x=3\n  Collider3D\n  RigidBody3D\nentity room_a\n  Transform3D x=-3\n  Zone3D half_x=3 half_y=2 half_z=2\n"
+          "entity room_b\n  Transform3D x=3\n  Zone3D half_x=3 half_y=2 half_z=2\nentity subject\n";
+        if(name != "Transform3D") text += "  Transform3D\n";
+        for(auto setup = setup_of(name); ; setup = setup_of(setup.beside)) {
+          text += "  " + std::string(setup.component) + " " + std::string(setup.fields) + "\n";
+          if(setup.beside.empty()) break;
+        }
+        const std::string path = "scenes/" + std::string(name) + ".scene";
+        write(test.root / path, text);
+        auto &view = test.open(path.c_str());
+        const auto subject = view.scene_.find_object("subject", false);
+        const auto type_id = view.scene_.type_id(name);
+        const auto *type = type_id == UINT16_MAX ? nullptr : view.scene_.type(type_id);
+        if(!type) { refused += std::string(name) + ": not in the registry\n"; continue; }
+        const auto put = [&](uint8_t field, const std::string &value) {
+          const std::string_view written = value;
+          view.notice_.clear();
+          const bool ok = view.edit_scene_field(subject, type_id, field, &written);
+          if(!ok) refused += std::string(name) + "." + type->fields[field].name + "=" + value + ": " + view.notice_ + "\n";
+          return ok;
+        };
+        bool second = false;
+        for(uint8_t i = 0; i < type->field_count; ++i) {
+          const auto &field = type->fields[i];
+          if(field.type != sdk::FieldType::Entity) continue;
+          ++references;
+          const bool room = std::string_view(field.name).substr(0, 4) == "zone";
+          put(i, second ? room ? "@room_b" : "@right" : room ? "@room_a" : "@left");
+          second = true;
+        }
+        // The references stay set. Each other value is written alone and taken back.
+        if(!view.refresh_three_d()) refused += std::string(name) + " cannot be drawn\n";
+        for(uint8_t i = 0; i < type->field_count; ++i) {
+          const auto &field = type->fields[i];
+          if(field.type == sdk::FieldType::Entity) continue;
+          char buffer[sdk::max_value_text];
+          const auto *set = component_value(view.scene_, view.scene_.objects()[subject], name, field.name);
+          const auto *usual = set ? set : field_default(view.registry_, *type, field, buffer);
+          const std::string current = usual ? usual : "";
+          std::vector<std::string> values{current};
+          if(field.choice_count) for(uint8_t c = 0; c < field.choice_count; ++c) values.push_back(std::to_string(field.choices[c].value));
+          else if(field.type == sdk::FieldType::Bool) values = {"true", "false"};
+          else if(field.type == sdk::FieldType::Float) values.push_back(std::to_string(std::strtof(current.c_str(), nullptr) * .99f));
+          for(const auto &value : values) {
+            const auto revision = view.revision_;
+            if(put(i, value) && view.revision_ != revision) view.history(false, false);
+          }
+        }
+        while(view.can_history(false, false)) view.history(false, false);
+      }
+      if(!refused.empty()) std::fprintf(stderr, "Refused:\n%s", refused.c_str());
+      CHECK(refused.empty() && components > 30 && references >= 7);
+    }
+
     static void a_camera_added_from_a_flat_view_is_flat() {
       EditorTestAccess test;
       auto &view = test.open("scenes/room.scene");
@@ -654,6 +775,145 @@ namespace editor {
       const auto off = choose(false), on = choose(true);
       CHECK(off != on && choose(false) == off && !view.dirty(false));
     }
+    // One frame of the inspector of one component.
+    void inspect(ScenePreview &view, const char *component) {
+      ImGui::NewFrame();
+      ImGui::SetNextWindowSize({500, 600});
+      ImGui::Begin("inspector");
+      view.draw_three_d_inspector(root, view.selected_, view.scene_.type_id(component));
+      ImGui::End();
+      ImGui::Render();
+    }
+
+    // Opens the list of an asset field, clicks a file in it and returns whether that became the saved value.
+    bool choose(ScenePreview &view, const char *component, const char *label, const char *field, const char *file) {
+      const auto panel = ImHashStr("inspector");
+      for(int i = 0; i < 2; ++i) inspect(view, component);
+      ImGui::ActivateItemByID(ImHashStr("##asset", 0, ImHashStr(label, 0, panel)));
+      for(int i = 0; i < 3; ++i) inspect(view, component);
+      CHECK(!GImGui->OpenPopupStack.empty());
+      ImGui::ActivateItemByID(GImGui->OpenPopupStack.back().Window->GetID(file));
+      for(int i = 0; i < 3; ++i) inspect(view, component);
+      const bool chosen = value(view, view.scene_.objects()[view.selected_].key, component, field) == file;
+      ImGui::ClosePopupsOverWindow(nullptr, false);
+      inspect(view, component);
+      return chosen;
+    }
+
+    // Clicks a button of the whole editor, wherever its panel is.
+    void press(const char *label) {
+      for(int i = 0; i < 3; ++i) frame();
+      std::vector<ImGuiID> buttons;
+      for(auto *window : GImGui->Windows) if(window->WasActive) buttons.push_back(window->GetID(label));
+      for(const auto button : buttons) {
+        ImGui::ActivateItemByID(button);
+        for(int i = 0; i < 2; ++i) frame();
+      }
+    }
+
+    static void copied_files_are_in_every_3d_list_after_a_refresh() {
+      const char *slab = R"({"version":1,"vertices":[[-2,0,-2,0,1,0,0,0],[-2,0,2,0,1,0,0,0],[2,0,2,0,1,0,0,0],[2,0,-2,0,1,0,0,0]],)"
+        R"("primitives":[{"indices":[0,1,2,0,2,3]}]})";
+      enum Way { RefreshFiles, Reload, ReloadAssets, OtherProgram };
+      for(const auto way : {RefreshFiles, Reload, ReloadAssets, OtherProgram}) {
+        EditorTestAccess test;
+        write(test.root / "assets/old.mesh.json", slab);
+        write(test.root / "scenes/yard.scene", "scene 1 Yard\nentity camera\n  Transform3D z=6\n  Camera3D\nentity floor\n  Transform3D\n"
+          "  MeshRenderer3D mesh=assets/old.mesh.json\n  Sprite3D\n  Ui3D\n");
+        auto &view = test.open("scenes/yard.scene");
+        view.selected_ = view.scene_.find_object("floor", false);
+        // The lists are filled before the files come.
+        CHECK(!test.choose(view, "MeshRenderer3D", "Mesh", "mesh", "assets/new.mesh.json"));
+        const auto before = test.image(view);
+        // The Reload button is off while the scene has unsaved work.
+        const bool unsaved = way != Reload;
+        if(unsaved) CHECK(view.commit_three_d(view.selected_, "Transform3D", {{"z", "0.5"}}));
+        const auto edited = test.image(view);
+
+        write(test.root / "assets/new.mesh.json", slab);
+        write(test.root / "assets/new.material.json", R"({"version":1,"color":[255,0,0]})");
+        write_asset_files(test.root);
+        fs::copy_file(test.root / "assets/tiles.png", test.root / "assets/new.png");
+        fs::copy_file(test.root / "assets/tiles.sprite.json", test.root / "assets/new.sprite.json");
+        fs::copy_file(test.root / "assets/menu.ui.json", test.root / "assets/new.ui.json");
+        // A build copies the assets next to the game. Those copies are not the project's files.
+        for(const char *build : {"build-windows/Debug/data/assets", "cmake-build-debug/data/assets"})
+          for(const char *name : {"new.mesh.json", "new.material.json", "new.png"}) {
+            fs::create_directories(test.root / build);
+            fs::copy_file(test.root / "assets" / name, test.root / build / name);
+          }
+        // The mesh in use changes too: it is half as large.
+        write(test.root / "assets/old.mesh.json", R"({"version":1,"vertices":[[-1,0,-1,0,1,0,0,0],[-1,0,1,0,1,0,0,0],[1,0,1,0,1,0,0,0],[1,0,-1,0,1,0,0,0]],)"
+          R"("primitives":[{"indices":[0,1,2,0,2,3]}]})");
+        if(way == RefreshFiles) test.press("Refresh files");
+        else if(way == Reload) {
+          test.point(view, {-50, -50}, false);
+          ImGui::ActivateItemByID(ImHashStr("Reload", 0, ImHashStr("viewport")));
+          for(int i = 0; i < 2; ++i) test.point(view, {-50, -50}, false);
+          test.frame();
+        } else if(way == ReloadAssets) test.editor->three_d_.invalidate();
+        else {
+          test.editor->documents_.refresh_files(true);
+          test.frame();
+        }
+        CHECK(view.selected_ == view.scene_.find_object("floor", false) && view.dirty(false) == unsaved);
+        if(way != OtherProgram) CHECK(test.image(view) != (unsaved ? edited : before));
+        CHECK(!test.choose(view, "MeshRenderer3D", "Mesh", "mesh", "build-windows/Debug/data/assets/new.mesh.json"));
+        CHECK(!test.choose(view, "MeshRenderer3D", "Mesh", "mesh", "cmake-build-debug/data/assets/new.mesh.json"));
+        CHECK(!test.choose(view, "MeshRenderer3D", "Material override", "material", "build-windows/Debug/data/assets/new.material.json"));
+        CHECK(!test.choose(view, "MeshRenderer3D", "Texture override", "texture", "build-windows/Debug/data/assets/new.png"));
+        CHECK(test.choose(view, "MeshRenderer3D", "Mesh", "mesh", "assets/new.mesh.json"));
+        CHECK(test.choose(view, "MeshRenderer3D", "Material override", "material", "assets/new.material.json"));
+        CHECK(test.choose(view, "MeshRenderer3D", "Texture override", "texture", "assets/new.png"));
+        CHECK(test.choose(view, "Ui3D", "UI layout", "asset", "assets/new.ui.json"));
+        CHECK(test.choose(view, "Sprite3D", "Sprite asset", "asset", "assets/new"));
+        while(view.can_history(false, false)) view.history(false, false);
+        CHECK(!view.dirty(false));
+      }
+    }
+
+    static void a_thin_floor_hides_its_underside_and_near_things_stay_whole() {
+      EditorTestAccess test;
+      // One piece, as an imported model: red all around, and with a white top drawn last.
+      const auto box = [](float x, float y, float z, bool white_top) {
+        auto vertices = nlohmann::json::array(), colors = nlohmann::json::array();
+        for(int i = 0; i < 12; ++i) {
+          const int corner = i < 8 ? i : i - 8 < 2 ? i - 6 : i - 4;
+          vertices.push_back({corner & 1 ? x : -x, corner & 2 ? y : -y, corner & 4 ? z : -z, 0, 1, 0, 0, 0});
+          colors.push_back({255, i < 8 || !white_top ? 0 : 255, i < 8 || !white_top ? 0 : 255});
+        }
+        return nlohmann::json{{"version", 1}, {"vertices", vertices}, {"colors", colors}, {"primitives", {{{"indices",
+          {0, 1, 5, 0, 5, 4, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5, 4, 5, 7, 4, 7, 6, 0, 2, 3, 0, 3, 1, 8, 10, 11, 8, 11, 9}}}}}}.dump();
+      };
+      write(test.root / "assets/floor.mesh.json", box(12, .11f, 12, true));
+      write(test.root / "assets/card.mesh.json", box(.05f, .05f, .05f, false));
+      write(test.root / "scenes/yard.scene", "scene 1 Yard\nentity camera\n  Transform3D z=6\n  Camera3D\n"
+        "entity floor\n  Transform3D\n  MeshRenderer3D mesh=assets/floor.mesh.json lighting=0\n"
+        "entity card\n  Transform3D\n  MeshRenderer3D mesh=assets/card.mesh.json lighting=0\n");
+      auto &view = test.open("scenes/yard.scene");
+      const auto red = [](uint32_t pixel) { return (pixel & 255) > 200 && (pixel >> 8 & 255) < 60; };
+      const auto white = [](uint32_t pixel) { return (pixel & 255) > 200 && (pixel >> 8 & 255) > 200; };
+      // From the start distance only the edge of the floor is red: a few rows, not bands across it.
+      auto pixels = test.image(view);
+      const auto top = std::count_if(pixels.begin(), pixels.end(), white), rest = std::count_if(pixels.begin(), pixels.end(), red);
+      CHECK(top > 1000 && rest < top / 10);
+
+      // A small thing close to the eye, while the view still aims at the floor far behind it.
+      const auto middle = pixels.size() / 2 + 80;
+      ImVec2 over{(test.canvas_min.x + test.canvas_max.x) * .5f, (test.canvas_min.y + test.canvas_max.y) * .5f};
+      test.point(view, over, false);
+      ImGui::GetIO().AddMouseWheelEvent(0, 10);
+      test.point(view, over, false);
+      pixels = test.image(view);
+      CHECK(white(pixels[middle]));
+      const float distance = std::sqrt(24 * 24 * 2 + .22f * .22f) * .5f * 2.5f * std::exp(-1.5f) - .2f;
+      const auto at = [&](float part) { return std::to_string(part * distance); };
+      CHECK(view.commit_three_d(view.scene_.find_object("card", false), "Transform3D",
+        {{"x", at(std::sin(.6f) * std::cos(.35f))}, {"y", at(std::sin(.35f))}, {"z", at(std::cos(.6f) * std::cos(.35f))}}));
+      pixels = test.image(view);
+      CHECK(red(pixels[middle]));
+      view.history(false, false);
+    }
 #endif
 
     static void dragging_a_2d_box_is_one_undo_step_and_leaves_the_entity() {
@@ -802,6 +1062,9 @@ int main(int argc, char **argv) {
   using Test = editor::EditorTestAccess;
   Test::a_start_saves_every_edit_first();
   Test::a_file_changed_on_disk_stops_the_start();
+#ifdef _WIN32
+  Test::a_read_only_scene_says_so_and_keeps_the_edit();
+#endif
   Test::an_unfinished_component_stops_the_start();
   Test::an_added_mesh_stands_on_the_ground_and_one_undo_removes_it();
   Test::an_added_floor_stays_level_with_the_ground();
@@ -812,6 +1075,8 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
   Test::a_new_3d_project_starts_with_something_to_see();
   Test::the_view_follows_the_mipmaps_setting_at_once();
+  Test::copied_files_are_in_every_3d_list_after_a_refresh();
+  Test::a_thin_floor_hides_its_underside_and_near_things_stay_whole();
   Test::a_3d_project_has_2d_scenes_too();
   Test::the_first_3d_component_offers_3d_and_run_asks_again();
 #endif
@@ -819,6 +1084,7 @@ int main(int argc, char **argv) {
   Test::an_added_spot_light_is_ready_and_one_undo_removes_it();
   Test::holding_a_mesh_is_one_undo_step_and_an_instance_can_differ();
   Test::a_sky_preset_is_one_undo_step();
+  Test::every_field_of_every_3d_component_can_be_edited();
   Test::a_camera_added_from_a_flat_view_is_flat();
   Test::playing_a_clip_leaves_the_scene_alone_and_ends_with_the_selection();
   Test::an_added_sprite_is_in_the_middle_of_the_2d_view();

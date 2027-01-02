@@ -1,4 +1,5 @@
 #include "../three_d_transform.hpp"
+#include "../three_d_near_plane.hpp"
 #include "check.hpp"
 #include <algorithm>
 #include <cmath>
@@ -474,9 +475,35 @@ namespace {
     degenerate.camera.target = degenerate.camera.position;
     CHECK(!Projection(degenerate).valid);
   }
+
+  void the_near_plane_stays_in_front_of_what_is_seen() {
+    sdk::Camera3DValue camera;
+    camera.position = {0, 0, 0};
+    camera.target = {0, 0, -10};
+    const auto depth = [&](const Vec (&triangle)[3]) {
+      NearestSurface surface(camera, 1.5f, .5f);
+      surface.include(triangle);
+      return surface.depth();
+    };
+    const auto near_to = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+    // A wall right in front, one that passes the eye on its way back, and one that goes through the eye.
+    CHECK(near_to(depth({{-5, -5, -.2f}, {5, -5, -.2f}, {0, 5, -.2f}}), .2f));
+    CHECK(depth({{-5, -1, 5}, {5, -1, 5}, {0, -1, -50}}) == .5f);
+    CHECK(depth({{-5, -.1f, 5}, {5, -.1f, 5}, {0, -.1f, -50}}) < .2f && depth({{-5, -.1f, 5}, {5, -.1f, 5}, {0, -.1f, -50}}) > .1f);
+    CHECK(near_to(depth({{-5, 0, 5}, {5, 0, 5}, {0, 0, -50}}), 0));
+    // Behind the eye, beside the picture and beyond the limit nothing counts.
+    CHECK(depth({{-5, -5, .1f}, {5, -5, .1f}, {0, 5, .1f}}) == .5f);
+    CHECK(depth({{3, -1, -.1f}, {5, -1, -.1f}, {4, 1, -.1f}}) == .5f);
+    CHECK(depth({{-5, -5, -2}, {5, -5, -2}, {0, 5, -2}}) == .5f);
+    NearestSurface surface(camera, 1.5f, .5f);
+    CHECK(surface.could_hide({-1, -1, -1}, {1, 1, -.3f}) && !surface.could_hide({-1, -1, -3}, {1, 1, -2}));
+    surface.include_box({-1, -1, -1}, {1, 1, -.3f});
+    CHECK(surface.depth() > 0 && surface.depth() < .3f);
+  }
 }
 
 int main() {
+  the_near_plane_stays_in_front_of_what_is_seen();
   zero_vector_has_no_direction();
   move_parent_and_preservation();
   scale_axes_and_uniform();

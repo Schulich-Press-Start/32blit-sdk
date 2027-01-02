@@ -1110,6 +1110,7 @@ namespace editor {
     model_paths_.clear();
     image_paths_.clear();
     material_assets_.reset();
+    files_scanned_ = true;
 #endif
     if(root_.empty()) return;
     std::error_code error;
@@ -1156,9 +1157,16 @@ namespace editor {
     if(error) scan_error_ = "Could not finish scanning project files: " + error.message();
   }
 
+  void Documents::reload_files() {
+    refresh_files();
+#ifndef __EMSCRIPTEN__
+    three_d_refresh_ = true;
+#endif
+  }
+
   void Documents::draw_files(const std::function<bool(const std::filesystem::path &)> &is_asset_open) {
     if(root_.empty()) { ImGui::TextDisabled("Open the editor with --project to browse files."); return; }
-    if(compact_button("Refresh files")) refresh_files();
+    if(compact_button("Refresh files")) reload_files();
     if(!copied_path_.empty()) ImGui::TextWrapped("Copied: %s", copied_path_.c_str());
     if(files_.empty()) ImGui::TextDisabled("No project files found.");
     if(!browser_error_.empty()) ImGui::TextWrapped("%s", browser_error_.c_str());

@@ -27,7 +27,7 @@ A tab with unsaved changes shows a dot. Closing it asks whether to **Save and Cl
 
 | Control | Action |
 | --- | --- |
-| **Reload** | Reads the scene and map from disk again. Disabled while there are unsaved changes: save, or use **File > Revert**, first. |
+| **Reload** | Reads the scene, its map and its 3D files from disk again. The selected entity stays selected; the scene's Undo steps are gone. Disabled while there are unsaved changes: save, or use **File > Revert**, first. |
 | **Frame** | Centres the view on the selected entity without changing the zoom. The shortcut is <kbd>F</kbd>; change it in **Shortcuts > Frame Selection**. |
 | **Fit Screen** (**Fit Map** in a map tab) | Fits the game screen guide (or the whole map) into the view. |
 | **View options...** | Grid, snapping, effect playback, the screen guide, the native tile palette and tile property overlays. See below. |

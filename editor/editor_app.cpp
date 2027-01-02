@@ -255,6 +255,7 @@ namespace editor {
 
   void Editor::route_file_request() {
 #ifndef __EMSCRIPTEN__
+    if(documents_.take_file_scan()) three_d_.refresh_file_lists();
     if(documents_.take_3d_refresh()) three_d_.invalidate();
 #endif
     if(const auto panel = documents_.take_panel_request()) {

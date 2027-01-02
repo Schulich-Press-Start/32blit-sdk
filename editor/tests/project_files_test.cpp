@@ -44,6 +44,29 @@ namespace {
     CHECK(read(file) == "loaded");
   }
 
+#ifdef _WIN32
+  void a_refused_save_says_what_to_do() {
+    TemporaryFolder folder;
+    const auto file = folder.root / "level.scene";
+    write(file, "loaded");
+    const auto message = [&] {
+      try { editor::publish_file(file, "editor", [] { return true; }, "changed"); }
+      catch(const std::runtime_error &error) { return std::string(error.what()); }
+      return std::string();
+    };
+    editor::test::set_read_only(file, true);
+    CHECK(message() == "level.scene is read-only, so it was not saved. Allow changes to the file in its properties, then save again.");
+    editor::test::set_read_only(file, false);
+    {
+      // Another program has the file open.
+      std::ifstream other(file);
+      CHECK(other && message() == "level.scene was not saved. Close it in other programs, check that you may change files in its folder, then save again.");
+    }
+    CHECK(read(file) == "loaded" && !fs::exists(folder.root / "level.scene.editor-save"));
+    CHECK(message().empty() && read(file) == "editor");
+  }
+#endif
+
   void new_files_never_replace_existing_ones() {
     TemporaryFolder folder;
     const auto file = folder.root / "cues.audio.json";
@@ -79,6 +102,9 @@ namespace {
 int main() {
   publish_refuses_a_file_changed_on_disk();
   publish_keeps_a_leftover_staging_folder_and_the_file();
+#ifdef _WIN32
+  a_refused_save_says_what_to_do();
+#endif
   new_files_never_replace_existing_ones();
   path_rule_rejects_escapes_and_ambiguous_names();
   resolver_stays_inside_the_project();

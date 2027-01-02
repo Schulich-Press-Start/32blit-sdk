@@ -32,6 +32,15 @@ namespace editor::test {
     return false;
   }
 
+  /// @brief Makes a file read-only or writable again. Windows ignores a change to only some of the write permissions.
+  /// @param file The file.
+  /// @param read_only Whether to refuse changes.
+  inline void set_read_only(const std::filesystem::path &file, bool read_only) {
+    using std::filesystem::perms;
+    std::filesystem::permissions(file, perms::owner_write | perms::group_write | perms::others_write,
+      read_only ? std::filesystem::perm_options::remove : std::filesystem::perm_options::add);
+  }
+
   /// @brief An empty folder in the system temp directory, removed with everything in it on destruction.
   ///
   /// The name mixes a random number, the clock and a per-process counter, so tests running in parallel under ctest

@@ -6,6 +6,7 @@
 #include "project.hpp"
 #include "preview_image.hpp"
 #include "three_d_grid.hpp"
+#include "three_d_near_plane.hpp"
 #include "three_d_zone_overlay.hpp"
 #include "collision_tools_3d.hpp"
 #include "prefab_scene.hpp"
@@ -14,6 +15,7 @@
 #include "three_d_game_frame.hpp"
 #include "three_d_orientation.hpp"
 #include "project_file_publication.hpp"
+#include "project_paths.hpp"
 #include "toolbar.hpp"
 #include "frame_pacing.hpp"
 #include "numeric_field.hpp"
@@ -116,6 +118,8 @@ namespace editor {
         const auto &f=native->fields[i];
         const auto *authored=sdk::find_field(*type,f.name);
         if(!authored || authored->type!=f.type) throw std::runtime_error(std::string(native->name)+" registry field mismatch: "+f.name);
+        // A reference stays text in the document. As in SceneDocument::decode, its handle is left invalid.
+        if(f.type==sdk::FieldType::Entity) continue;
         const auto id=static_cast<uint8_t>(authored-type->fields);
         const char *text=field_value(doc,local,id);
         if(!text) text=field_value(doc,inherited,id);
@@ -155,12 +159,14 @@ namespace editor {
       float radius() const {return std::max(.25f,length(sub(hi,lo))*.5f);}
     };
     struct PickMesh { uint32_t object; sdk::Affine3D transform; std::shared_ptr<const sdk::MeshAsset3D> mesh; Bounds bounds; };
-    struct PickBillboard { uint32_t object; sdk::SceneBillboardKind3D kind; Bounds bounds; };
+    struct PickBillboard { uint32_t object; sdk::SceneBillboardKind3D kind; Bounds bounds; sdk::Vec3D corners[4]{}; };
     struct Navigation {
       V target{}; float yaw=.6f,pitch=.35f,distance=8;
       bool flat=false;
       // The scene that a flat view must hold between its clip planes.
       V middle{}; float radius=0;
+      // The near plane may not lie beyond this depth, so that it cuts nothing off.
+      float clear=std::numeric_limits<float>::max();
       void surround(const Bounds &b) {middle=b.valid?b.center():V{};radius=b.valid?b.radius():0;}
       sdk::Camera3DValue camera() const {return flat?view3d::flat_view(eye(),middle,radius):eye();}
       // Where the view looks from, also while it is flat.
@@ -169,9 +175,12 @@ namespace editor {
         c.target=target;
         c.position=add(target,mul({std::sin(yaw)*std::cos(pitch),std::sin(pitch),std::cos(yaw)*std::cos(pitch)},distance));
         if(std::fabs(std::sin(pitch))>.99f) c.up={0,0,pitch>0?-1.f:1.f};
-        c.far_plane=1000000; c.near_plane=.01f;
+        c.far_plane=1000000; c.near_plane=std::max(.01f,std::min(distance*near_share,clear));
         return c;
       }
+      // With the near plane at this share of the distance, a surface that is looked at and one a few centimetres behind
+      // it keep different depths, also far beyond.
+      static constexpr float near_share=.05f;
       void frame(const Bounds &b) {
         target=b.valid?b.center():V{};
         distance=b.valid?std::clamp(b.radius()*2.5f,.1f,400000.f):8;
@@ -597,7 +606,7 @@ namespace editor {
         if(it->is_symlink(error)) {if(it->is_directory(error)) it.disable_recursion_pending();continue;}
         if(it->is_directory(error)) {
           const auto name=it->path().filename().u8string();
-          if(!name.empty() && (name[0]=='.' || name=="build" || name=="generated" || name=="Runtime")) it.disable_recursion_pending();
+          if(!name.empty() && (name[0]=='.' || skip_directory(name) || name=="generated" || name=="Runtime")) it.disable_recursion_pending();
           continue;
         }
         if(!it->is_regular_file(error)) continue;
@@ -668,7 +677,7 @@ namespace editor {
         const auto include=[&](sdk::SceneBillboardKind3D kind) {
           sdk::Vec3D corners[4];
           if(!prepared.billboard_corners(i,kind,v.navigation.camera(),corners)) throw std::runtime_error("Cannot resolve billboard bounds.");
-          PickBillboard pick{i,kind,{}};for(const auto corner:corners) {pick.bounds.include(corner);v.bounds.include(corner);}
+          PickBillboard pick{i,kind,{}};std::copy(std::begin(corners),std::end(corners),pick.corners);for(const auto corner:corners) {pick.bounds.include(corner);v.bounds.include(corner);}
           v.billboards.push_back(pick);
         };
         if(sprite_present&&sprite.visible) include(sdk::SceneBillboardKind3D::Sprite);
@@ -707,6 +716,7 @@ namespace editor {
       for(auto &billboard:v.billboards) {
         sdk::Vec3D corners[4];billboard.bounds={};
         if(!scene(v).billboard_corners(billboard.object,billboard.kind,v.navigation.camera(),corners)) {v.error="Cannot resolve billboard bounds.";return;}
+        std::copy(std::begin(corners),std::end(corners),billboard.corners);
         for(const auto corner:corners) {billboard.bounds.include(corner);v.bounds.include(corner);}
       }
       v.navigation.surround(v.bounds);
@@ -738,6 +748,34 @@ namespace editor {
       v.image_dirty=true;
       v.error.clear();return true;
     }
+    // Moves the near plane as far out as the surfaces in the picture allow. Particles and ropes do not count.
+    void place_near_plane(PreviewView &v) const {
+      auto &navigation=v.navigation;
+      navigation.clear=std::numeric_limits<float>::max();
+      if(navigation.flat) return;
+      const auto eye=navigation.eye();
+      view3d::NearestSurface surface(eye,v.view_aspect>0?v.view_aspect:1,eye.near_plane);
+      for(const auto &pick:v.meshes) {
+        if(!pick.bounds.valid) continue;
+        if(!pick.mesh->skin.empty()) {
+          // An animated mesh leaves the pose its bounds were measured in.
+          const float room=pick.bounds.radius();
+          surface.include_box(sub(pick.bounds.lo,{room,room,room}),add(pick.bounds.hi,{room,room,room}));
+          continue;
+        }
+        if(!surface.could_hide(pick.bounds.lo,pick.bounds.hi)) continue;
+        for(const auto &primitive:pick.mesh->primitives)
+          for(size_t i=0;i+2<primitive.indices.size();i+=3) {
+            V corners[3];
+            for(size_t k=0;k<3;++k) corners[k]=world(pick.mesh->vertices[primitive.indices[i+k]].position,pick.transform);
+            surface.include(corners);
+          }
+      }
+      for(const auto &pick:v.billboards) surface.include(pick.corners);
+      // The effect view draws its floor without listing it.
+      if(!v.effect_name.empty() && v.effect_floor) surface.include<4>({{-4,0,-4},{-4,0,4},{4,0,4},{4,0,-4}});
+      navigation.clear=surface.depth()*.9f;
+    }
     void render(PreviewView &v) {
       if(!v.image_dirty || !v.scene) return;
       const auto size=session->size();
@@ -748,6 +786,7 @@ namespace editor {
         surface=std::make_unique<blit::Surface>(reinterpret_cast<uint8_t *>(surface_pixels.data()),blit::PixelFormat::RGB565,blit::Size(width,height));
       }
       sdk::Error3D error;
+      place_near_plane(v);
       auto camera=v.navigation.camera();
       camera.aspect_ratio=v.view_aspect;
       const auto started=profiling?SDL_GetPerformanceCounter():0;
@@ -970,6 +1009,7 @@ namespace editor {
     }
     ImGui::EndMenu();
   }
+  void ThreeDPreviewContext::refresh_file_lists() {impl_->choices_ready=false;}
   void ThreeDPreviewContext::invalidate(bool textures) {
     auto assets=impl_->assets;
     if(!impl_->root.empty()) assets=std::make_shared<sdk::ProjectAssets>(impl_->root);
