@@ -741,7 +741,7 @@ struct Renderer3D::Impl {
   // The first instances of draw_order are held, and the alpha billboards from first_held_alpha on.
   size_t held_count=0,first_held_alpha=0;
   // What writes depth, and what is blended over it.
-  Rows held,held_blended;
+  Rows held{},held_blended{};
  } frame;
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
  struct Profile {
