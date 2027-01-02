@@ -26,6 +26,11 @@ namespace editor {
       bool preview_rig(uint32_t document_index, sdk::PreviewRig3D &output) noexcept override {
         return scene_.preview_rig(document_index, output);
       }
+      bool preview_effect(uint32_t document_index, uint32_t time_ms) noexcept override { return scene_.preview_effect(document_index, time_ms); }
+      EffectCounts3D effect_counts() const noexcept override {
+        const auto stats = scene_.stats();
+        return {stats.particles, stats.session.particle_pixels, stats.session.particle_image_pixels, stats.effect_triangles};
+      }
       bool world_transform(uint32_t document_index, sdk::Affine3D &output) const noexcept override {
         return scene_.world_transform(document_index, output);
       }
@@ -50,6 +55,11 @@ namespace editor {
 
     class Session final : public PreviewSession3D {
     public:
+      explicit Session(bool mipmaps) {
+        sdk::Scene3DConfig config;
+        config.renderer.mipmaps = mipmaps;
+        session_ = sdk::Scene3D(config).session();
+      }
       sdk::RenderProfile3D size() const noexcept override {
         return {sdk::Renderer3D::render_width(), sdk::Renderer3D::render_height()};
       }
@@ -58,11 +68,11 @@ namespace editor {
 
     private:
       // A Scene3D creates the session; its renderer starts on the first prepare.
-      std::shared_ptr<sdk::Scene3DSession> session_ = sdk::Scene3D().session();
+      std::shared_ptr<sdk::Scene3DSession> session_;
     };
   }
 
   namespace BLIT3D_VARIANT {
-    std::unique_ptr<PreviewSession3D> create_preview_session3d() { return std::make_unique<Session>(); }
+    std::unique_ptr<PreviewSession3D> create_preview_session3d(bool mipmaps) { return std::make_unique<Session>(mipmaps); }
   }
 }

@@ -678,6 +678,38 @@ namespace sdk {
     uint32_t seed = 1;
   };
 
+  /// @brief Plays a 3D effect file at the entity's Transform3D: particles, pictures, meshes, lights and sound made
+  /// in the editor's VFX panel. Only `size` makes an effect larger; the scale of the entity and its parents does
+  /// not. Call Scene3D::play_effect() to play it from code. Change any field but `asset` and `copies` while the
+  /// game runs.
+  struct Vfx3D {
+    /// @brief Project-relative .vfx3d.json effect.
+    char asset[path_field_size] = {};
+    /// @brief The effect plays while this is on, and starts again each time it is turned on. Turned off, flying
+    /// particles finish.
+    bool playing = true;
+    /// @brief How many of it may play at the same time, 1 to 8, for effects that code starts again and again.
+    /// Room for them is reserved when the scene loads.
+    uint32_t copies = 1;
+    /// @brief Size of the whole effect, 0.01 to 100.
+    float size = 1;
+    /// @brief How many particles, 0 to 4. Room for them is reserved when the scene loads, for this amount or 1,
+    /// whichever is larger.
+    float amount = 1;
+    /// @brief How fast it plays, 0 to 10. 0 holds it still.
+    float speed = 1;
+    /// @brief How solid it is, 0 to 1. It also dims the effect's lights.
+    float opacity = 1;
+    /// @brief Red part of a colour multiplied with the effect's own, 0 to 255.
+    uint32_t r = 255;
+    /// @brief Green part of that colour, 0 to 255.
+    uint32_t g = 255;
+    /// @brief Blue part of that colour, 0 to 255.
+    uint32_t b = 255;
+    /// @brief Start of the random numbers. The same seed always gives the same particles.
+    uint32_t seed = 1;
+  };
+
   /// @brief Scroll the textures of this entity's MeshRenderer3D on the simulation clock.
   struct UvScroll3D {
     /// @brief Horizontal scroll speed, in texture repeats per second; negative reverses direction.
@@ -842,6 +874,10 @@ namespace sdk {
   /// @param value The component.
   /// @return The settings.
   ParticleSettings3D to_particle_settings3d(const ParticleEmitter3D &value) noexcept;
+  /// @brief Check a Vfx3D for values that cannot be played.
+  /// @param value The component.
+  /// @return nullptr when valid, else a static message naming the problem.
+  const char *validate_vfx3d(const Vfx3D &value) noexcept;
   /// @brief Check a Decal3D for values the renderer cannot draw.
   /// The size and coverage rules are the billboard rules every other quad surface uses.
   /// @param value The component.

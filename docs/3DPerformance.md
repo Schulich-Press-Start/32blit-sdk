@@ -2740,6 +2740,23 @@ out. In four game scenes only 2 to 11% of the lit triangles were like that, 5 to
 than it saved: the mesh code ran 0.1 to 0.4% more ARM instructions. Only a generated scene with many tiny, distant cubes
 gained, 11% of the whole frame. These are instruction counts from qemu; it was not timed on the handheld.
 
+### Rejected: flat spans where smooth light keeps one level
+
+Smooth light is rounded down to RGB565 levels before it is multiplied in. Where all three channels keep one level from the
+first to the last pixel of a run of up to 16, the flat span gives the same pixels. In a private first-person level 22 to 60%
+of the painted pixels lay in such runs. Taking the flat span for runs of 8 or more changed no pixel in eight benchmark
+scenes, but it paid nothing: at 1 GHz, four runs each, three rooms went from 23.15 to 23.24, 26.00 to 26.32 and 25.08 to
+25.30 ms. Counted in qemu with a simulated 32 KB instruction cache, the mesh code ran 1 to 4% fewer instructions, but the
+second copy of the span loop inside the first raised its instruction cache misses by 64 to 97%. Shorter NEON arithmetic for
+the light weights, tried on its own, changed the same rooms by -0.04, +0.11 and -0.10 ms.
+
+Treating corners as equal when their light differs by at most 4 of 255 was not built: it covered 15 to 18% more
+pixels in one room, but only 4 to 7% in the other two.
+
+One shared function for the light of a triangle's three corners, instead of three inlined copies, made the mesh function a
+fifth smaller (115 to 92 KB) with the same pictures in 11 benchmark scenes. At 1 GHz, six runs each, the same rooms went from
+23.21 to 23.01, 26.00 to 25.97 and 25.12 to 24.96 ms: too little for a change in code that every mesh runs through.
+
 ### Sky, fog, weather, water and lens flare: one pass at a time
 
 `effects_bench` from commit `ce0e0ef0` on the handheld at 1 GHz: 320x240, NEON, one thread, 300 repeats, median us. "Band"
@@ -2842,10 +2859,11 @@ While walking with reprojection, a warp is often drawn and then replaced, becaus
 
 ### 3D particles
 
-Not measured on a device yet. `blit_particles_bench` (built by `tools/three-d-checks`, not a test) prices every preset:
+`blit_particles_bench` (built by `tools/three-d-checks`, not a test) prices every preset, and every kind of see-through picture and mesh from the worst place to stand: inside a launch pad, under a passing shockwave, in the middle of a shield.
 
 ```sh
-blit_particles_bench                                  # all presets, near (1.5 m) and far (8 m)
+blit_particles_bench                                  # everything, at the worst place and from afar
+blit_particles_bench --preset pictures                # only see-through pictures and meshes
 blit_particles_bench --preset smoke --distance near   # one row
 blit_particles_bench --distance near --limit 38400    # half the pixel limit
 blit_particles_bench --sheet sheet.ppm                # the picture of every preset, near and far
@@ -2853,12 +2871,36 @@ blit_particles_bench --sheet sheet.ppm                # the picture of every pre
 
 Each frame is drawn without and with the particles in turns, so `added` and `cpu` are what the effect costs. The checksum covers every picture with particles. It does not depend on bands or lanes, so compare it only to prove that two builds of one compiler draw the same.
 
+Miyoo Mini Plus at 1 GHz, 320x240, two lanes, 120 frames, mean of two runs. `added` is wall time, `CPU` the time of both cores. Pictures: near is the worst place to stand, 1.5 m or inside the effect, and far is 4 m. Presets: 1.5 m and 8 m.
+
+| Case | Near: added (CPU), pixels | Far: added (CPU), pixels |
+| --- | --- | --- |
+| rings | 1.66 (3.84) ms, 74,254 | 0.41 (0.48) ms, 5,146 |
+| bands | 2.07 (3.58) ms, 42,092 | 0.71 (1.84) ms, 17,339 |
+| column | 3.44 (4.54) ms, 76,800 | 0.37 (0.58) ms, 7,114 |
+| launch-pad | 4.70 (8.66) ms, 129,060 | 1.33 (2.67) ms, 27,800 |
+| shockwave | 0.79 (2.01) ms, 50,755 | 0.92 (1.36) ms, 28,146 |
+| circle | 2.83 (4.68) ms, 85,174 | 0.44 (0.65) ms, 8,437 |
+| flash | 2.94 (4.44) ms, 76,744 | 0.13 (0.41) ms, 3,201 |
+| puffs | 3.49 (5.42) ms, 76,538 | 0.75 (1.52) ms, 14,738 |
+| streaks | 1.62 (2.12) ms, about 21,600 | 0.37 (0.48) ms, about 660 |
+| shield | 3.85 (7.16) ms, 76,800 | 2.43 (4.52) ms, 25,568 |
+| fire | 0.88 (1.05) ms, 42,691 | 0.17 (0.19) ms, 1,707 |
+| smoke | 0.88 (1.77) ms, 76,483 | 0.60 (0.60) ms, 23,464 |
+| sparks | 0.41 (0.40) ms, 1,895 | 0.28 (0.13) ms, 244 |
+| steam | 0.74 (1.71) ms, 76,730 | 0.20 (0.20) ms, 4,137 |
+| explosion | 0.72 (0.90) ms, 46,769 | 0.14 (0.34) ms, 14,240 |
+
+A pixel of a see-through picture takes 15 to 75 ns of wall time. A mesh adds about 5 us per triangle, because its rows are only a few pixels long: the far shield has 224 triangles in view and 3,760 rows of about 7 pixels. A pixel of a soft dot or puff takes about 12 ns. The editor's fill hint (`effect_cost_ms`) uses `dot pixels / 87,000 + picture pixels / 22,000 + triangles * 0.005` ms.
+
 What the design rests on:
 
 - A particle faces the camera exactly, so it is an upright square with one depth and one colour. `detail/particle_draw.hpp` therefore needs no triangle setup, perspective divide or texture colour: it stretches one row of a 64x64 coverage map, reuses it for every screen row that shows the same texels, and blends with the arithmetic of the alpha billboard loop. `Blit3D.ParticlePixels` compares the two.
 - The owner thread places and sorts the particles once per frame. The bands then only read them, merged with the alpha billboards by distance. Nothing writes depth.
 - One pixel limit for the whole frame bounds fill. When it is exceeded, one largest radius is searched for all particles, so small ones never change, none disappears, and the picture changes gradually while an effect comes closer. Dropping particles would make them flicker.
 - A particle fades over one radius in front of a surface, by the difference of two stored depths. It makes hidden pixels keep their value without a compare, and removes the hard line where smoke meets the floor.
+- Pictures and see-through meshes are the faces of `detail/effect_face.hpp`. One face is a whole quad, set up once per frame from its plane: depth and texture coordinates are linear over it, so it needs no second triangle and only its outline is cut at the near plane. Rows go through the alpha billboard loop, which an `Effect` version extends with glow, repeating pictures and warp depths. Faces that share an edge neither overlap nor leave a gap, so a see-through mesh has no seams.
+- Flat pictures and meshes never shrink. They use the pixel limit first and leave at least a quarter of it to everything else, so they can exceed it.
 - `Reprojection3D` leaves particles out of the picture it warps and draws them over the result on the presenting thread, like its overlays. They then cost one core, and `Alpha` billboards are always behind them.
 
 ## Reproducible before/after records

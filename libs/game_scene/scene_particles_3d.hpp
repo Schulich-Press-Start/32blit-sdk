@@ -25,8 +25,6 @@ BLIT3D_VARIANT_BEGIN
   class SceneParticles3D {
   public:
     std::vector<SceneEmitter3D> emitters;
-    // What the last rendered frame draws, reserved by reserve().
-    std::vector<Particle3DValue> frame;
     // Draws over warped frames. Without threads nothing is warped and it stays empty.
     ParticlePainter3D painter;
 

@@ -144,7 +144,7 @@ function(blit3d_add_targets pip_target target width height screen_width screen_h
         "${blit3d_pip_root}/Rendering/Pipeline/Telemetry.cpp"
         "${blit3d_patched_include}/Rendering/Renderer.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/flat_camera.cpp")
-    add_library(${target} STATIC three_d.cpp physics_3d.cpp upscale_3d.cpp particles_3d.cpp)
+    add_library(${target} STATIC three_d.cpp physics_3d.cpp upscale_3d.cpp particles_3d.cpp particle_presets_3d.cpp)
     target_compile_features(${target} PUBLIC cxx_std_17)
     target_include_directories(${target} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(${target} PRIVATE BlitEngine ${pip_target})

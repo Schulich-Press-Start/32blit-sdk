@@ -336,6 +336,7 @@ namespace editor {
     const sdk::SceneObject *prefab_for(const sdk::SceneObject &object) const;
     void draw_canvas(const std::filesystem::path &root, bool frame_selection, bool frame_screen, ImGuiKey frame_key, ImGuiKey pan_key);
     void draw_three_d(const Project &project, ImGuiKey frame_key, ImGuiKey pan_key, Documents &documents);
+    void make_effect_file(const std::filesystem::path &root, Documents &documents, uint32_t index);
     bool draw_three_d_inspector(const std::filesystem::path &root, uint32_t index, uint16_t component = UINT16_MAX);
     bool component_pending(uint32_t index, std::string_view component) const;
     bool commit_three_d(uint32_t index, std::string_view component,

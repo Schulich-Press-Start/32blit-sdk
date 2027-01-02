@@ -8,8 +8,8 @@
 #include <optional>
 
 namespace editor {
-  /// @brief What the 3D view can add to a scene. Mesh, Sprite, WorldUi and ScreenUi show a project file.
-  enum class Placement3D { Mesh, Sprite, WorldUi, ScreenUi, Camera, DirectionalLight, PointLight, SpotLight, Room, Door, Particles };
+  /// @brief What the 3D view can add to a scene. Mesh, Sprite, WorldUi, ScreenUi and Effect show a project file.
+  enum class Placement3D { Mesh, Sprite, WorldUi, ScreenUi, Camera, DirectionalLight, PointLight, SpotLight, Room, Door, Effect };
 
   /// @brief The point of the ground (y = 0) at the centre of a 3D view.
   /// @param camera The view's camera.

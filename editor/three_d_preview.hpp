@@ -1,11 +1,13 @@
 #pragma once
 
 #ifndef __EMSCRIPTEN__
+#include "vfx3d_preview.hpp"
 #include "../libs/world/render_profile.hpp"
 
 #include <filesystem>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <string_view>
 
 struct SDL_Renderer;
@@ -58,6 +60,14 @@ namespace editor {
     /// @param project Open project.
     /// @param descriptor Project-relative .mesh.json.
     void draw_mesh(const Project &project, std::string_view descriptor);
+    /// @brief Draws an effect file with the game's renderer in the rest of the window, with orbit, pan and dolly.
+    /// @param project Open project.
+    /// @param effect What to show.
+    /// @return Its cost and problem.
+    EffectResult3D draw_effect(const Project &project, const EffectView3D &effect);
+    /// @brief Drops an effect's view, after its tab closed.
+    /// @param path Project-relative .vfx3d.json.
+    void forget_effect(std::string_view path);
     /// @brief Reports whether any retained view uses a file, so the file is not deleted under it.
     ///
     /// Includes retained scene sources and mesh -> material -> texture dependencies.

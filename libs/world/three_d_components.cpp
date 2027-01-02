@@ -44,6 +44,7 @@ namespace sdk {
   SDK_COMPONENT(ZoneMember3D, zone);
   SDK_COMPONENT(Lod3D, dist_1, dist_2, mesh_1, mesh_2);
   SDK_COMPONENT(ParticleEmitter3D, enabled, preset, loop, amount, size, speed, life, opacity, own_colors, r, g, b, end_r, end_g, end_b, seed);
+  SDK_COMPONENT(Vfx3D, asset, playing, copies, size, amount, speed, opacity, r, g, b, seed);
   SDK_COMPONENT(Decal3D, texture, width, height, pivot_x, pivot_y, visible, lit, r, g, b, opacity,
                 alpha_cutoff, blend, filter, depth_bias);
   SDK_COMPONENT(UvScroll3D, scroll_u, scroll_v);
@@ -314,6 +315,18 @@ namespace sdk {
     if(value.r > 255 || value.g > 255 || value.b > 255 || value.end_r > 255 || value.end_g > 255 || value.end_b > 255)
       return "Particle colours must be between 0 and 255.";
     return validate_particle_settings3d(to_particle_settings3d(value));
+  }
+
+  const char *validate_vfx3d(const Vfx3D &value) noexcept {
+    if(!std::memchr(value.asset,0,sizeof(value.asset)) || (*value.asset && !valid_project_relative_path(value.asset)))
+      return "Vfx3D asset must be empty or a project-relative .vfx3d.json path.";
+    if(value.copies < 1 || value.copies > 8) return "Vfx3D copies must be between 1 and 8.";
+    if(!(value.size >= .01f && value.size <= 100)) return "Vfx3D size must be between 0.01 and 100.";
+    if(!(value.amount >= 0 && value.amount <= 4)) return "Vfx3D amount must be between 0 and 4.";
+    if(!(value.speed >= 0 && value.speed <= 10)) return "Vfx3D speed must be between 0 and 10.";
+    if(!(value.opacity >= 0 && value.opacity <= 1)) return "Vfx3D opacity must be between 0 and 1.";
+    if(value.r > 255 || value.g > 255 || value.b > 255) return "Vfx3D colours must be between 0 and 255.";
+    return nullptr;
   }
 
   const char *validate_audio_emitter3d(const AudioEmitter3D &value) noexcept {

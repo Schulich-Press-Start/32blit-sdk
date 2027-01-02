@@ -9,6 +9,7 @@
 #include <cstring>
 #endif
 
+#include <cstdio>
 #include <utility>
 
 namespace sdk {
@@ -17,7 +18,7 @@ namespace sdk {
       cameras_(game.world, game.world.capacity()), lights_(game.world, game.world.capacity()),
       motions_(game.world, game.world.capacity()), parents_(game.world, game.world.capacity()),
       sprites_(game.world, game.world.capacity()), ui_panels_(game.world, game.world.capacity()),
-      particle_emitters_(game.world, game.world.capacity()),
+      particle_emitters_(game.world, game.world.capacity()), effects_(game.world, game.world.capacity()),
       decals_(game.world, game.world.capacity()), uv_scrolls_(game.world, game.world.capacity()),
       post_effects_(game.world, game.world.capacity()), skies_(game.world, game.world.capacity()),
       fogs_(game.world, game.world.capacity()), weathers_(game.world, game.world.capacity()),
@@ -30,7 +31,7 @@ namespace sdk {
       controllers_(game.world, game.world.capacity()), triggers_(game.world, game.world.capacity()),
       camera_rigs_(game.world, game.world.capacity()), animators_(game.world, game.world.capacity()),
       ragdolls_(game.world, game.world.capacity()), round_shadows_(game.world, game.world.capacity()), lods_(game.world, game.world.capacity()), scene_(std::move(session)) {
-    game_.set_load_hooks({this, prepare, finish, preload, retain, prepare_restore, true, update_hook, pause_hook, opened});
+    game_.set_load_hooks({this, prepare, finish, preload, retain, prepare_restore, true, update_hook, pause_hook, opened, opening});
     scene_.set_render_transform_sampler({&game_, render_time, sample_transform, interpolation_enabled});
 #ifdef BLIT_DEV_BRIDGE
     bridge_console(this, console);
@@ -121,6 +122,11 @@ namespace sdk {
   void GameScene3D::update(uint32_t interval_start) {
     (void)interval_start;
     scene_.update(blit::now());
+    if(!effect_sounds_.empty()) scene_.take_effect_sounds(this, [](void *context, const std::string &audio, const std::string &cue) {
+      const auto &sounds = static_cast<GameScene3D *>(context)->effect_sounds_;
+      const auto found = sounds.find(audio);
+      if(found != sounds.end()) found->second->play(cue);
+    });
     const char *problem = scene_.ragdoll_problem();
     if(problem == reported_ragdoll_problem_) return;
     reported_ragdoll_problem_ = problem;
@@ -133,6 +139,12 @@ namespace sdk {
 
   void GameScene3D::opened(void *context, const RenderSettings &settings) noexcept {
     static_cast<GameScene3D *>(context)->set_frame_mode(settings.frame_mode);
+  }
+
+  // The renderer starts with the first scene and keeps its mipmaps, so a later open changes nothing.
+  void GameScene3D::opening(void *context, const RenderSettings &settings) noexcept {
+    auto &self = *static_cast<GameScene3D *>(context);
+    self.scene_.set_mipmaps(settings.mipmaps.value_or(self.code_mipmaps_));
   }
 
   // Sprites drawn after a warp are unlit cutouts without a tint, so only those keep their look there.
@@ -191,19 +203,36 @@ namespace sdk {
     return action;
   }
 
+  bool GameScene3D::prepare_effect_sounds(const std::shared_ptr<ProjectAssets> &assets, SceneError &error) {
+    staged_effect_sounds_.clear();
+    for(auto &path : scene_.effect_audio()) {
+      auto sounds = std::make_shared<AudioCues>();
+      if(!sounds->load(path, assets)) {
+        error = {};
+        std::snprintf(error.file, sizeof(error.file), "%s", path.c_str());
+        std::snprintf(error.message, sizeof(error.message), "%s", sounds->last_error().c_str());
+        return false;
+      }
+      staged_effect_sounds_.emplace(std::move(path), std::move(sounds));
+    }
+    return true;
+  }
   bool GameScene3D::prepare(void *context, const SceneDocument &document,
                             std::shared_ptr<ProjectAssets> assets, SceneError &error,
                             std::shared_ptr<const void> retained) {
-    return static_cast<GameScene3D *>(context)->scene_.prepare(document, std::move(assets), error, true, nullptr,
-                                                               std::move(retained));
+    auto &game = *static_cast<GameScene3D *>(context);
+    return game.scene_.prepare(document, assets, error, true, nullptr, std::move(retained)) && game.prepare_effect_sounds(assets, error);
   }
   bool GameScene3D::prepare_restore(void *context, const SceneDocument &snapshot, const SceneDocument &catalogue,
                                     std::shared_ptr<ProjectAssets> assets, SceneError &error) {
-    return static_cast<GameScene3D *>(context)->scene_.prepare(snapshot, std::move(assets), error, true, &catalogue);
+    auto &game = *static_cast<GameScene3D *>(context);
+    return game.scene_.prepare(snapshot, assets, error, true, &catalogue) && game.prepare_effect_sounds(assets, error);
   }
   void GameScene3D::finish(void *context, bool success, const SceneRuntime *runtime) noexcept {
     auto &game = *static_cast<GameScene3D *>(context);
     game.scene_.finish(success, runtime);
+    if(success) game.effect_sounds_.swap(game.staged_effect_sounds_);
+    game.staged_effect_sounds_.clear();
     if(!success) return;
     game.scene_.reset_clock(blit::now());
     game.reported_render_error_ = Error3D::None;

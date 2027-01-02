@@ -172,6 +172,10 @@ namespace sdk {
     void check_skeleton3d(std::string_view descriptor_path, std::string_view contents);
     /// @brief Check new .anim3d.json contents as if they were saved at @p descriptor_path; same rules as check_mesh3d().
     void check_animation3d(std::string_view descriptor_path, std::string_view contents);
+    /// @brief Authoring-only: use a text instead of a file's contents. The file need not exist.
+    /// @param name Project-relative path of a text asset. Assets that were loaded from it before keep what they had.
+    /// @param contents The text; empty goes back to the file.
+    void substitute(std::string_view name, std::string contents);
     /// @brief Current counters.
     Stats stats() const { return {read_count_, decode_count_, paths_.size()}; }
 
@@ -196,6 +200,7 @@ namespace sdk {
 
     const std::filesystem::path root_;
     std::map<std::string, std::filesystem::path, std::less<>> paths_;
+    std::map<std::string, std::string, std::less<>> substitutes_;
     std::map<std::filesystem::path, Entry<const std::string>> texts_;
     std::map<std::filesystem::path, Entry<const nlohmann::json>> jsons_;
     std::map<std::pair<std::filesystem::path, int>, std::weak_ptr<ImageAsset>> images_;

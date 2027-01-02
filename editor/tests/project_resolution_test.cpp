@@ -202,6 +202,16 @@ namespace {
     CHECK(editor::Project(files.root.u8string().c_str()).render_settings().frame_mode == sdk::ReprojectionMode3D::Overlap);
     project.set_render_settings({60, false});
     CHECK(!files.read().contains("frame_mode"));
+    // A project that never chose keeps what its code says, whatever else is saved.
+    CHECK(!files.read().contains("mipmaps"));
+    for(const bool enabled : {true, false}) {
+      auto settings = project.render_settings();
+      settings.mipmaps = enabled;
+      project.set_render_settings(settings);
+      project.set_render_profile3d({320, 240});
+      CHECK(files.read()["mipmaps"] == enabled);
+      CHECK(editor::Project(files.root.u8string().c_str()).render_settings().mipmaps == enabled);
+    }
   }
 
   void render_settings_conflicts_are_transactional() {

@@ -26,7 +26,7 @@ namespace {
     {"name":"still","tracks":[{"bone":3,"keys":[[0,0.25,-1,0,0,0,0,1,1,1,1]]}]},
     {"name":"stranger","duration":1,"tracks":[{"bone":9,"keys":[[0,0,0,0,0,0,0,1,1,1,1]]}]}]})";
 
-  void put(const std::filesystem::path &path, const char *text) {
+  void put(const std::filesystem::path &path, std::string_view text) {
     std::ofstream stream(path, std::ios::binary);
     stream << text;
     stream.close();
@@ -92,6 +92,41 @@ namespace {
       return pixels;
     }
   };
+
+  void distant_textures_look_as_the_project_chose() {
+    editor::test::TemporaryFolder folder{"blit-preview-mipmaps"};
+    std::filesystem::create_directory(folder.root / "assets");
+    // The floor tiles of a new 3D project.
+    constexpr unsigned char tiles[] = {
+      0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0x00,0x00,0x00,0x0d,0x49,0x48,0x44,0x52,0x00,0x00,0x00,0x10,0x00,0x00,0x00,0x10,
+      0x01,0x03,0x00,0x00,0x00,0x25,0x3d,0x6d,0x22,0x00,0x00,0x00,0x06,0x50,0x4c,0x54,0x45,0xce,0xc6,0xb4,0xa6,0xac,0xa0,0x73,
+      0x51,0x73,0x62,0x00,0x00,0x00,0x15,0x49,0x44,0x41,0x54,0x78,0xda,0x63,0x60,0xf8,0xcf,0xc4,0xc0,0x80,0x89,0x18,0xfe,0x33,
+      0x60,0x15,0x07,0x00,0x47,0x8b,0x02,0x1b,0x0d,0x96,0x7e,0xa3,0x00,0x00,0x00,0x00,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82};
+    put(folder.root / "assets/tiles.png", std::string_view(reinterpret_cast<const char *>(tiles), sizeof(tiles)));
+    put(folder.root / "assets/floor.mesh.json", R"({"version":1,"vertices":[[-40,0,-40,0,1,0,0,0],[-40,0,40,0,1,0,0,80],)"
+      R"([40,0,40,0,1,0,80,80],[40,0,-40,0,1,0,80,0]],"primitives":[{"indices":[0,1,2,0,2,3]}]})");
+    const auto picture = [&](bool mipmaps) {
+      const auto session = editor::create_preview_session3d(sdk::render_profiles3d.front(), mipmaps);
+      const auto scene = session->create_scene();
+      sdk::SceneDocument document{sdk::SceneLimits{}};
+      sdk::SceneError problem;
+      CHECK(sdk::read_scene(document, "scene 1 Floor\nentity floor\n  Transform3D\n  MeshRenderer3D mesh=assets/floor.mesh.json "
+        "texture=assets/tiles.png lighting=0\n", "floor.scene", {}, problem));
+      CHECK(scene->prepare(document, std::make_shared<sdk::ProjectAssets>(folder.root), problem));
+      scene->finish(true);
+      const auto size = session->size();
+      std::vector<uint16_t> pixels(size_t(size.width) * size.height);
+      blit::Surface surface(reinterpret_cast<uint8_t *>(pixels.data()), blit::PixelFormat::RGB565, blit::Size(size.width, size.height));
+      sdk::Camera3DValue camera;
+      camera.position = {0, 2, 0};
+      camera.target = {0, 1, -6};
+      sdk::Error3D error;
+      CHECK(scene->render(surface, error, &camera));
+      return pixels;
+    };
+    const auto raw = picture(false);
+    CHECK(raw == picture(false) && raw != picture(true));
+  }
 
   void a_clip_plays_loops_and_stops_like_in_the_game() {
     View view;
@@ -330,6 +365,7 @@ int main() {
   io.DisplaySize = {800, 600};
   io.Fonts->Build();
   ImGui::NewFrame();
+  distant_textures_look_as_the_project_chose();
   a_clip_plays_loops_and_stops_like_in_the_game();
   the_slider_and_single_frames_move_the_pose();
   clips_without_a_length_hold_their_pose();
