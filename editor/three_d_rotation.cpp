@@ -46,7 +46,7 @@ namespace editor {
       const Vec area = cross(ring.u,ring.v);
       if(dot(area,area) < 1e-4f) return;
       ring.normal = unit(area);
-      const Vec sight = unit(sub(pivot, projection.position));
+      const Vec sight = projection.sight(pivot);
       if(std::fabs(dot(sight, ring.normal)) < plane_threshold) return;
       ring.enabled = true;
       // A fixed angular step uses a recurrence, not per-vertex trigonometry.
@@ -79,7 +79,7 @@ namespace editor {
       if(!std::isfinite(denominator) || std::fabs(denominator) < plane_threshold) return false;
       // Intersect in double precision, avoiding a large world-space addition then
       // subtraction when the pivot is far from the world's origin.
-      const auto &position = projection.position;
+      const auto position = projection.origin(mouse);
       const double px = double(pivot.x) - position.x;
       const double py = double(pivot.y) - position.y;
       const double pz = double(pivot.z) - position.z;
@@ -220,7 +220,7 @@ namespace editor {
     const float depth = dot(sub(pivot,frame.camera.position), projection.forward);
     const float pixel_radius = std::min(44.f, std::min(frame.size.x,frame.size.y) * .17f);
     const float label_size = std::min(12.f, ImGui::GetFontSize());
-    const float radius = pixel_radius * depth / projection.focal;
+    const float radius = pixel_radius * projection.pixel_size(depth);
     if(!std::isfinite(radius) || radius <= 0) return result;
     Ring rings[3];
     for(int axis = 0; axis < 3; ++axis) make_ring(projection, pose, parent_world, pivot, radius, axis, rings[axis]);

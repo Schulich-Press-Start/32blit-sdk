@@ -23,15 +23,16 @@ namespace editor {
     // and grazing rays are disabled, not replaced with a discontinuous fallback.
     bool coordinate(const LinearGizmo3D &gizmo, ImVec2 mouse, double &out) noexcept {
       if(!std::isfinite(mouse.x) || !std::isfinite(mouse.y)) return false;
-      const Vec ray = unit(add(gizmo.forward,add(
-        mul(gizmo.right,(mouse.x-gizmo.projection_center.x)/gizmo.focal),
-        mul(gizmo.up,(gizmo.projection_center.y-mouse.y)/gizmo.focal))));
+      const Vec across = add(mul(gizmo.right,(mouse.x-gizmo.projection_center.x)/gizmo.focal),
+                             mul(gizmo.up,(gizmo.projection_center.y-mouse.y)/gizmo.focal));
+      const Vec ray = gizmo.flat ? gizmo.forward : unit(add(gizmo.forward,across));
+      const Vec origin = gizmo.flat ? add(gizmo.camera_position,across) : gizmo.camera_position;
       const double denominator = double(ray.x)*gizmo.plane_normal.x +
         double(ray.y)*gizmo.plane_normal.y + double(ray.z)*gizmo.plane_normal.z;
       if(!std::isfinite(denominator) || std::fabs(denominator) < .08) return false;
-      const double x = double(gizmo.pivot.x)-gizmo.camera_position.x;
-      const double y = double(gizmo.pivot.y)-gizmo.camera_position.y;
-      const double z = double(gizmo.pivot.z)-gizmo.camera_position.z;
+      const double x = double(gizmo.pivot.x)-origin.x;
+      const double y = double(gizmo.pivot.y)-origin.y;
+      const double z = double(gizmo.pivot.z)-origin.z;
       const double distance = (x*gizmo.plane_normal.x+y*gizmo.plane_normal.y+z*gizmo.plane_normal.z)/denominator;
       const double depth = distance * dot(ray,gizmo.forward);
       if(!std::isfinite(distance) || distance <= 0 || depth < gizmo.near_plane || depth > gizmo.far_plane) return false;
@@ -180,7 +181,7 @@ namespace editor {
     }
     if(!projection.project(pivot,gizmo.center)) return result;
     const float depth = dot(sub(pivot,projection.position),projection.forward);
-    const float radius = handle_pixels*depth/projection.focal;
+    const float radius = handle_pixels*projection.pixel_size(depth);
     if(!std::isfinite(radius) || radius <= 0) return result;
     Vec directions[3]{};
     for(int axis = 0; axis < 3; ++axis) {
@@ -212,7 +213,7 @@ namespace editor {
         gizmo.camera_position = projection.position;
         gizmo.forward = projection.forward; gizmo.right = projection.right; gizmo.up = projection.up;
         gizmo.projection_center = projection.center;
-        gizmo.focal = projection.focal; gizmo.near_plane = projection.near_plane; gizmo.far_plane = projection.far_plane;
+        gizmo.flat = projection.flat; gizmo.focal = projection.focal; gizmo.near_plane = projection.near_plane; gizmo.far_plane = projection.far_plane;
         double start = 0;
         if(axis == 3 || coordinate(gizmo,input.mouse,start)) {
           gizmo.axis = axis; gizmo.object = object; gizmo.mode = mode;

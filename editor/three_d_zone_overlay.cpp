@@ -34,6 +34,9 @@ namespace editor {
       Point position{}, right{}, up{}, forward{};
       double near_plane = 0, far_plane = 0, half_x = 0, half_y = 0, focal = 0;
       ImVec2 top{}, size{};
+      bool flat = false;
+      // What sizes on the screen are divided by at a depth.
+      double lens(double depth) const noexcept { return flat ? 1 : depth; }
     };
 
     Point camera_point(const Camera &camera, const sdk::Vec3D &world) noexcept {
@@ -62,10 +65,10 @@ namespace editor {
       double first = 0, last = 1;
       if(!clip_plane(a.z - camera.near_plane, b.z - camera.near_plane, first, last) ||
          !clip_plane(camera.far_plane - a.z, camera.far_plane - b.z, first, last) ||
-         !clip_plane(a.z * camera.half_x + a.x, b.z * camera.half_x + b.x, first, last) ||
-         !clip_plane(a.z * camera.half_x - a.x, b.z * camera.half_x - b.x, first, last) ||
-         !clip_plane(a.z * camera.half_y + a.y, b.z * camera.half_y + b.y, first, last) ||
-         !clip_plane(a.z * camera.half_y - a.y, b.z * camera.half_y - b.y, first, last)) return false;
+         !clip_plane(camera.lens(a.z) * camera.half_x + a.x, camera.lens(b.z) * camera.half_x + b.x, first, last) ||
+         !clip_plane(camera.lens(a.z) * camera.half_x - a.x, camera.lens(b.z) * camera.half_x - b.x, first, last) ||
+         !clip_plane(camera.lens(a.z) * camera.half_y + a.y, camera.lens(b.z) * camera.half_y + b.y, first, last) ||
+         !clip_plane(camera.lens(a.z) * camera.half_y - a.y, camera.lens(b.z) * camera.half_y - b.y, first, last)) return false;
       const Point start = a, delta{b.x - a.x, b.y - a.y, b.z - a.z};
       a = {start.x + delta.x * first, start.y + delta.y * first, start.z + delta.z * first};
       b = {start.x + delta.x * last, start.y + delta.y * last, start.z + delta.z * last};
@@ -74,8 +77,8 @@ namespace editor {
       return true;
     }
     bool pixel(const Camera &camera, Point point, ImVec2 &out) {
-      const double x = camera.top.x + double(camera.size.x) * .5 + point.x * camera.focal / point.z;
-      const double y = camera.top.y + double(camera.size.y) * .5 - point.y * camera.focal / point.z;
+      const double x = camera.top.x + double(camera.size.x) * .5 + point.x * camera.focal / camera.lens(point.z);
+      const double y = camera.top.y + double(camera.size.y) * .5 - point.y * camera.focal / camera.lens(point.z);
       if(!std::isfinite(x) || !std::isfinite(y)) return false;
       out = {static_cast<float>(std::clamp(x, double(camera.top.x), double(camera.top.x) + camera.size.x)),
              static_cast<float>(std::clamp(y, double(camera.top.y), double(camera.top.y) + camera.size.y))};
@@ -88,7 +91,7 @@ namespace editor {
         {double(projection.up.x), double(projection.up.y), double(projection.up.z)},
         {double(projection.forward.x), double(projection.forward.y), double(projection.forward.z)},
         double(projection.near_plane), double(projection.far_plane), 0, 0, double(projection.focal),
-        frame.top, frame.size,
+        frame.top, frame.size, projection.flat,
       };
       camera.half_y = double(frame.size.y) / (2 * camera.focal);
       camera.half_x = camera.half_y * double(frame.size.x) / double(frame.size.y);

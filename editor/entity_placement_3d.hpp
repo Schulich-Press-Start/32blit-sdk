@@ -65,7 +65,10 @@ namespace editor {
   /// @return False when the centre is outside the view, or the camera is too close to show the object whole.
   inline bool seen_whole(const sdk::Camera3DValue &camera, float aspect, view3d::Vec center, float radius) {
     const auto offset = view3d::sub(center, camera.position);
-    if(std::sqrt(view3d::dot(offset, offset)) <= radius * 1.5f) return false;
+    // The distance from which a lens of 60 degrees shows as much as a flat view.
+    constexpr float lens = .8660254f;
+    const float distance = camera.projection == sdk::Projection3D::Flat ? camera.view_height * lens : std::sqrt(view3d::dot(offset, offset));
+    if(distance <= radius * 1.5f) return false;
     const ImVec2 size(1000 * std::max(aspect, .1f), 1000);
     const view3d::Projection projection({camera, {0, 0}, size});
     ImVec2 pixel;

@@ -43,6 +43,8 @@ namespace editor {
     view3d::Vec forward{}, right{}, up{};
     /// Frozen projection centre, and pointer position when the drag began.
     ImVec2 projection_center{}, start_mouse{};
+    /// Frozen kind of view, see view3d::Projection::flat.
+    bool flat = false;
     /// Frozen focal length (pixels), depth range (metres) and handle length (pixels).
     float focal = 0, near_plane = 0, far_plane = 0, radius = 0;
     /// Axis coordinate when the drag began, and the offset or multiplier applied to the preview.

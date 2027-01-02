@@ -194,7 +194,7 @@ void face_angle(sdk::GameScene &game, const char *name, float radians) {
 
 The camera looks along -Z of its entity's world pose. Exactly one camera may be active: a scene that loads with two fails, and switching a second one on at runtime makes the frame fail with `InvalidCamera` until one is switched off. To cut between cameras, turn the old one off and the new one on in the same update.
 
-With a `Flat` camera:
+[Make a 2.5D game](3d-flat-camera.md) shows how to use a `Flat` camera. With one:
 
 - Moving the camera back changes nothing but what lies between `near_plane` and `far_plane`. Put it where nothing is cut off.
 - `fov` only sets how much of the sky shows.

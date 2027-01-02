@@ -14,6 +14,9 @@ namespace editor {
       Vec position, right, up, forward;
       ImVec2 top, size;
       double near_plane, far_plane, half_x, half_y, focal;
+      bool flat;
+      // What sizes on the screen are divided by at a depth.
+      double lens(double depth) const { return flat?1:depth; }
     };
     struct Layout {
       Projection projection;
@@ -47,7 +50,8 @@ namespace editor {
       p.forward=basis.forward;p.right=basis.right;p.up=basis.up;
       p.top=frame.top;p.size=frame.size;
       p.near_plane=camera.near_plane;p.far_plane=camera.far_plane;
-      p.half_y=std::tan(double(camera.fov_degrees)*0.00872664626);
+      p.flat=basis.flat;
+      p.half_y=p.flat?double(camera.view_height)*.5:std::tan(double(camera.fov_degrees)*0.00872664626);
       p.half_x=p.half_y*double(frame.size.x)/frame.size.y;
       p.focal=double(frame.size.y)/(2*p.half_y);
 
@@ -63,7 +67,7 @@ namespace editor {
       }
       const Point focus=camera_point(p,focus_x,grid.plane_y,focus_z);
       const double depth=std::clamp(focus.z,p.near_plane,p.far_plane);
-      const double requested=std::max(double(grid.spacing),depth*16/p.focal);
+      const double requested=std::max(double(grid.spacing),p.lens(depth)*16/p.focal);
       const double ratio=requested/grid.spacing;
       const double decade=std::pow(10.0,std::floor(std::log10(ratio)));
       const double fraction=ratio/decade;
@@ -91,10 +95,10 @@ namespace editor {
       // projected endpoint. Double intermediates avoid overflow/cancellation.
       if(!clip_plane(a.z-p.near_plane,b.z-p.near_plane,first,last)||
          !clip_plane(p.far_plane-a.z,p.far_plane-b.z,first,last)||
-         !clip_plane(a.z*p.half_x+a.x,b.z*p.half_x+b.x,first,last)||
-         !clip_plane(a.z*p.half_x-a.x,b.z*p.half_x-b.x,first,last)||
-         !clip_plane(a.z*p.half_y+a.y,b.z*p.half_y+b.y,first,last)||
-         !clip_plane(a.z*p.half_y-a.y,b.z*p.half_y-b.y,first,last)) return false;
+         !clip_plane(p.lens(a.z)*p.half_x+a.x,p.lens(b.z)*p.half_x+b.x,first,last)||
+         !clip_plane(p.lens(a.z)*p.half_x-a.x,p.lens(b.z)*p.half_x-b.x,first,last)||
+         !clip_plane(p.lens(a.z)*p.half_y+a.y,p.lens(b.z)*p.half_y+b.y,first,last)||
+         !clip_plane(p.lens(a.z)*p.half_y-a.y,p.lens(b.z)*p.half_y-b.y,first,last)) return false;
       const Point start=a,delta{b.x-a.x,b.y-a.y,b.z-a.z};
       a=add(start,mul(delta,first));b=add(start,mul(delta,last));
       a.z=std::clamp(a.z,p.near_plane,p.far_plane);
@@ -104,8 +108,8 @@ namespace editor {
     bool pixel(const Projection &p, Point point, ImVec2 &out) {
       // Same basis/FOV and pixel convention as view3d::Projection, using already
       // clipped camera-space coordinates to avoid repeating its basis work.
-      const double x=p.top.x+double(p.size.x)*.5+point.x*p.focal/point.z;
-      const double y=p.top.y+double(p.size.y)*.5-point.y*p.focal/point.z;
+      const double x=p.top.x+double(p.size.x)*.5+point.x*p.focal/p.lens(point.z);
+      const double y=p.top.y+double(p.size.y)*.5-point.y*p.focal/p.lens(point.z);
       if(!std::isfinite(x)||!std::isfinite(y)) return false;
       out={static_cast<float>(std::clamp(x,double(p.top.x),double(p.top.x)+p.size.x)),
            static_cast<float>(std::clamp(y,double(p.top.y),double(p.top.y)+p.size.y))};
@@ -115,11 +119,12 @@ namespace editor {
     float density(const Projection &p, Point midpoint, Point along, Point across, double spacing) {
       // Perpendicular separation, not just segment length: foreshortened far
       // ground must fade instead of producing a dense horizon stripe.
-      const double scale=p.focal/midpoint.z;
-      const double ax=(along.x-midpoint.x/midpoint.z*along.z)*scale;
-      const double ay=(along.y-midpoint.y/midpoint.z*along.z)*scale;
-      const double bx=(across.x-midpoint.x/midpoint.z*across.z)*scale;
-      const double by=(across.y-midpoint.y/midpoint.z*across.z)*scale;
+      const double scale=p.focal/p.lens(midpoint.z);
+      const double slope_x=p.flat?0:midpoint.x/midpoint.z,slope_y=p.flat?0:midpoint.y/midpoint.z;
+      const double ax=(along.x-slope_x*along.z)*scale;
+      const double ay=(along.y-slope_y*along.z)*scale;
+      const double bx=(across.x-slope_x*across.z)*scale;
+      const double by=(across.y-slope_y*across.z)*scale;
       const double length=std::hypot(ax,ay);
       if(length<=1e-12) return 0;
       const double separation=std::abs(ax*by-ay*bx)/length*spacing;

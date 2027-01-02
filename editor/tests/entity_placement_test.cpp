@@ -65,6 +65,9 @@ namespace {
     CHECK(!editor::seen_whole(camera, 1, {0, 0, 0}, 9));
     // A wide view sees further to the side.
     CHECK(editor::seen_whole(camera, 4, {12, 0, 0}, 1) && !editor::seen_whole(camera, 1, {12, 0, 0}, 1));
+    // A flat view is never too close, but it can be too small.
+    const auto flat = editor::view3d::flat_view(camera, {0, 0, 0}, 5);
+    CHECK(editor::seen_whole(flat, 1, {0, 0, 4}, 1) && !editor::seen_whole(flat, 1, {0, 0, 0}, 9) && !editor::seen_whole(flat, 1, {50, 0, 0}, 1));
   }
 }
 

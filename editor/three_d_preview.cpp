@@ -156,7 +156,13 @@ namespace editor {
     struct PickBillboard { uint32_t object; sdk::SceneBillboardKind3D kind; Bounds bounds; };
     struct Navigation {
       V target{}; float yaw=.6f,pitch=.35f,distance=8;
-      sdk::Camera3DValue camera() const {
+      bool flat=false;
+      // The scene that a flat view must hold between its clip planes.
+      V middle{}; float radius=0;
+      void surround(const Bounds &b) {middle=b.valid?b.center():V{};radius=b.valid?b.radius():0;}
+      sdk::Camera3DValue camera() const {return flat?view3d::flat_view(eye(),middle,radius):eye();}
+      // Where the view looks from, also while it is flat.
+      sdk::Camera3DValue eye() const {
         sdk::Camera3DValue c;
         c.target=target;
         c.position=add(target,mul({std::sin(yaw)*std::cos(pitch),std::sin(pitch),std::cos(yaw)*std::cos(pitch)},distance));
@@ -649,6 +655,7 @@ namespace editor {
         v.meshes.push_back(std::move(pick));
       }
       if(!v.framed) {v.navigation.frame(v.bounds);v.framed=true;}
+      v.navigation.surround(v.bounds);
       v.image_dirty=true;
     }
     void refresh_bounds(PreviewView &v) {
@@ -667,6 +674,7 @@ namespace editor {
         if(!scene(v).billboard_corners(billboard.object,billboard.kind,v.navigation.camera(),corners)) {v.error="Cannot resolve billboard bounds.";return;}
         for(const auto corner:corners) {billboard.bounds.include(corner);v.bounds.include(corner);}
       }
+      v.navigation.surround(v.bounds);
     }
     Bounds object_bounds(const PreviewView &v,uint32_t object) const {
       Bounds result;
@@ -1204,7 +1212,7 @@ namespace editor {
         for(const auto &v:fields_of(value)) {const auto *field=sdk::find_field(component,v.first.c_str());if(!field) return false;const std::string_view text=v.second;if(!scene_.edit_field(index,component.id,static_cast<uint8_t>(field-component.fields),&text,error)) return false;}
         return true;
       };
-      const auto camera=view.navigation.camera();
+      const auto camera=view.navigation.eye();
       const auto place=[&](const auto &value,const sdk::Transform3D &at) {return add(*transform,at) && add(*type,value);};
       const auto at=[](V point) {sdk::Transform3D t;t.x=point.x;t.y=point.y;t.z=point.z;return t;};
       bool added=false;
@@ -1233,7 +1241,15 @@ namespace editor {
             const auto *active=sdk::find_field(*type,"active");const std::string_view off="false";
             if(!scene_.edit_field(i,type->id,static_cast<uint8_t>(active-type->fields),&off,error)) return false;
           }
-          added=place(sdk::Camera3D{},camera_transform(camera));break;
+          sdk::Camera3D placed;
+          if(view.navigation.flat) {
+            // From where this view cuts nothing off.
+            const auto shown=view.navigation.camera();
+            placed.projection=shown.projection;placed.view_height=shown.view_height;
+            placed.far_plane=std::max(placed.far_plane,std::ceil(shown.far_plane));
+            added=place(placed,camera_transform(shown));
+          } else added=place(placed,camera_transform(camera));
+          break;
         }
         case Placement3D::DirectionalLight: added=place(sdk::Light3D{},camera_transform(camera));break;
         case Placement3D::PointLight: {
@@ -1448,7 +1464,7 @@ namespace editor {
         for(float &d:degrees) if(std::abs(d)<.0005f) d=0.f;
         if(input_xyz("Rotation XYZ (degrees)",degrees,set_here("rotation_x")||set_here("rotation_y")||set_here("rotation_z")||set_here("rotation_w"))) {xyz_degrees_to_quaternion(degrees,value);draft.error.clear();}
         if(inspector.has_camera) {
-          if(ImGui::Button("Align this saved camera to view")) {value=camera_transform(view.navigation.camera());draft.error.clear();}
+          if(ImGui::Button("Align this saved camera to view")) {value=camera_transform(view.navigation.eye());draft.error.clear();}
           item_tooltip("Saves this entity's transform from the view. Navigation alone never changes the saved camera.");
         }
       } else if constexpr(std::is_same_v<T,sdk::MeshRenderer3D>) {
@@ -1555,6 +1571,11 @@ namespace editor {
       if(!draft.error.empty() && ImGui::Button("Discard edits")) draft.discard();
       ImGui::EndDisabled();
       if(!draft.error.empty()) ImGui::TextWrapped("%s",draft.error.c_str());
+      if constexpr(std::is_same_v<T,sdk::Camera3D>) if(value.projection==sdk::Projection3D::Flat) {
+        wrapped_hint("A Flat camera does not draw particles and water yet.");
+        // One step of the depth buffer is then a centimetre, about as far as a decal lies above its wall.
+        if(value.far_plane-value.near_plane>300) wrapped_hint("Decals can flicker with a far_plane this large. Use 300 or less.");
+      }
     });
     return attempted;
   }
@@ -1621,6 +1642,9 @@ namespace editor {
       view.navigation.frame(b);view.image_dirty=true;
     }
     toolbar_next("Frame Scene");if(compact_button("Frame Scene")) {view.navigation.frame(view.bounds);view.image_dirty=true;}
+    toolbar_next("Flat view");if(mode_button("Flat view",view.navigation.flat)) {view.navigation.flat=!view.navigation.flat;view.image_dirty=true;}
+    item_tooltip("Look at the scene without perspective. Click an arrow of the corner axes for an exact view from the side or from above.\n"
+      "Only this view changes, not the saved camera. Particles and water are not drawn in it.");
     toolbar_next("Scene tools...");if(compact_button("Scene tools...")) {documents.refresh_files();ImGui::OpenPopup("Scene tools");}
     toolbar_next("View options...");if(compact_button("View options...")) ImGui::OpenPopup("3D view options");
     const char *const gizmo_names[]{"Move","Rotate","Scale"};

@@ -119,9 +119,9 @@ namespace editor {
     const Vec ray = projection.ray(mouse);
     const float facing = dot(ray, normal_);
     if(!(std::fabs(facing) > .05f)) return false;
-    const float distance = dot(sub(pivot_, projection.position), normal_) / facing;
+    const float distance = dot(sub(pivot_, projection.origin(mouse)), normal_) / facing;
     if(!(distance > 0) || distance > projection.far_plane) return false;
-    out = add(projection.position, mul(ray, distance));
+    out = add(projection.origin(mouse), mul(ray, distance));
     if(drag_.handle != collision_centre) out = mul(direction_, dot(sub(out, pivot_), direction_));
     return finite(out);
   }
@@ -133,7 +133,7 @@ namespace editor {
       Spot spot{handles.items[i].id, {}, sdk::affine3d_point(space_, handles.items[i].position), false};
       if(!projection.project(spot.world, spot.at)) continue;
       const Vec direction = unit(sdk::affine3d_vector(space_, unit_axis(spot.id / 2)));
-      const Vec sideways = cross(direction, unit(sub(spot.world, projection.position)));
+      const Vec sideways = cross(direction, projection.sight(spot.world));
       // A side seen head on cannot be pulled out by a pointer that moves across the screen.
       spot.usable = spot.id == collision_centre || dot(sideways, sideways) > .04f;
       spots_[spot_count_++] = spot;
@@ -193,7 +193,7 @@ namespace editor {
       if(distance < closest) { closest = distance; hovered_ = spot.id; pivot_ = spot.world; }
     }
     if(hovered_ < 0 || !input.pressed) return result;
-    const Vec view = unit(sub(pivot_, projection.position));
+    const Vec view = projection.sight(pivot_);
     direction_ = hovered_ == collision_centre ? Vec{} : unit(sdk::affine3d_vector(space_, unit_axis(hovered_ / 2)));
     normal_ = hovered_ == collision_centre ? projection.forward : unit(sub(view, mul(direction_, dot(view, direction_))));
     frame_ = frame;

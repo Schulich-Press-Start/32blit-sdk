@@ -481,6 +481,24 @@ namespace editor {
       ImGui::EndFrame();
     }
 
+    static void a_camera_added_from_a_flat_view_is_flat() {
+      EditorTestAccess test;
+      auto &view = test.open("scenes/room.scene");
+      for(int i = 0; i < 3; ++i) test.draw_view(view);
+      ImGui::ActivateItemByID(ImHashStr("Flat view", 0, ImHashStr("view")));
+      for(int i = 0; i < 3; ++i) test.draw_view(view);
+      CHECK(!view.dirty(false));
+      view.place_three_d(test.editor->project_, Placement3D::Camera, {});
+      const auto key = std::string(view.scene_.objects()[view.selected_].key);
+      CHECK(value(view, key.c_str(), "Camera3D", "projection") == "1");
+      CHECK(std::stof(value(view, key.c_str(), "Camera3D", "view_height")) > 1);
+      // The new camera shows the same, and one Undo brings the old one back.
+      test.draw_view(view);
+      CHECK(view.error_.empty());
+      view.history(false, false);
+      CHECK(!view.dirty(false) && value(view, "camera", "Camera3D", "active").empty());
+    }
+
     static void playing_a_clip_leaves_the_scene_alone_and_ends_with_the_selection() {
       EditorTestAccess test;
       write(test.root / "assets/man.mesh.json", R"({"version":1,"vertices":[[0,0,0,0,0,1,0,0],[1,0,0,0,0,1,0,0],[0,1,0,0,0,1,0,0]],)"
@@ -734,6 +752,7 @@ int main(int argc, char **argv) {
   Test::an_added_particle_effect_plays_in_the_view_and_refuses_bad_values();
   Test::an_added_spot_light_is_ready_and_one_undo_removes_it();
   Test::a_sky_preset_is_one_undo_step();
+  Test::a_camera_added_from_a_flat_view_is_flat();
   Test::playing_a_clip_leaves_the_scene_alone_and_ends_with_the_selection();
   Test::an_added_sprite_is_in_the_middle_of_the_2d_view();
   Test::looking_at_a_prefab_changes_nothing_and_edits_reach_it();
