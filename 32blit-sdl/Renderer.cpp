@@ -17,7 +17,12 @@ Renderer::Renderer(SDL_Window *window, int width, int height) : sys_width(width)
   this->window = window;
 	SDL_SetHintWithPriority(SDL_HINT_RENDER_SCALE_QUALITY, "nearest", SDL_HINT_OVERRIDE);
 #endif
-	//SDL_SetHint(SDL_HINT_RENDER_DRIVER, "openGL");
+#ifdef _WIN32
+	// As in the editor: SDL's first choice, Direct3D 9, showed an empty window on a PC where this one works.
+	// SDL_RENDER_DRIVER overrides the hint, and SDL tries its other drivers when Direct3D 11 fails. The hint also turns
+	// batching off, which one clear and one copy per frame do not need.
+	SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "direct3d11", SDL_HINT_DEFAULT);
+#endif
 	renderer = SDL_CreateRenderer(window, -1, 0);
 #ifdef __EMSCRIPTEN__
 	if (renderer == nullptr) {
@@ -43,6 +48,10 @@ Renderer::Renderer(SDL_Window *window, int width, int height) : sys_width(width)
 	SDL_RenderClear(renderer);
 	SDL_RenderPresent(renderer);
 
+  create_textures();
+}
+
+void Renderer::create_textures() {
   fb_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, sys_width, sys_height);
 #ifndef __EMSCRIPTEN__
   if(!fb_texture)
@@ -85,6 +94,14 @@ void Renderer::resize(int width, int height) {
 #endif
 
 #ifndef __EMSCRIPTEN__
+bool Renderer::restore_textures() {
+  SDL_DestroyTexture(fb_texture);
+  SDL_DestroyTexture(fb_565_texture);
+  fb_texture = fb_565_texture = current = nullptr;
+  create_textures();
+  return ready();
+}
+
 bool Renderer::map_window_pointer(int x, int y, blit::Vec2 &position) const {
   float panel_x, panel_y;
 #if SDL_VERSION_ATLEAST(2, 0, 18)

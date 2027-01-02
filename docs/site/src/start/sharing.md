@@ -14,6 +14,8 @@ A game you share contains work by other people: the SDK, and the libraries it us
 2. Open the `dist/bin` folder. It has the game, its DLL files, the `data` folder and `LICENSES.txt`.
 3. Put the whole folder in a ZIP file and share that.
 
+People start the game with a double-click on its `.exe`. It needs no options: the window fits the game's screen, also in 3D.
+
 Do not share the Debug build: other computers do not have the files it needs.
 
 ## LICENSES.txt

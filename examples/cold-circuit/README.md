@@ -28,13 +28,13 @@ cmake --preset windows
 cmake --build build-windows --config Release --target game
 ```
 
-Then start it with a panel that fits its 640x480 screen; the desktop default is 320x240:
+Then start it:
 
 ```text
-build-windows/Release/game.exe --panel 640x480
+build-windows/Release/game.exe
 ```
 
-On Linux use the `linux` preset and run `build-linux/game --panel 640x480`. The editor chooses the panel itself. The SDK is found two folders up; for a copy of this project elsewhere, set `32BLIT_DIR` to the SDK folder. For a handheld build, see the [Linux port](../../32blit-linux/README.md).
+On Linux use the `linux` preset and run `build-linux/game`. The SDK is found two folders up; for a copy of this project elsewhere, set `32BLIT_DIR` to the SDK folder. For a handheld build, see the [Linux port](../../32blit-linux/README.md).
 
 ## What to look at
 

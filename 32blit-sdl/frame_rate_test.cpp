@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -165,5 +166,47 @@ TEST_P(FrameRateSDL, WorkerCountsGameRendersAndNativeTextureContainsOptionalHud)
   System::height = old_height;
   SDL_Quit();
 }
+
+#ifdef _WIN32
+TEST(RenderDriver, GamesUseDirect3D11UnlessTheEnvironmentChoosesAnother) {
+  const auto *set = std::getenv("SDL_RENDER_DRIVER");
+  const std::string outside = set ? set : "";
+  const auto driver = [](const char *environment) -> std::string {
+    SDL_setenv("SDL_RENDER_DRIVER", environment, 1);
+    auto *window = SDL_CreateWindow("32blit render driver", 0, 0, 320, 240, SDL_WINDOW_HIDDEN);
+    EXPECT_NE(window, nullptr) << SDL_GetError();
+    SDL_RendererInfo info{};
+    {
+      Renderer renderer(window, 320, 240);
+      EXPECT_TRUE(renderer.ready()) << SDL_GetError();
+      EXPECT_TRUE(renderer.restore_textures()) << SDL_GetError();
+      EXPECT_EQ(SDL_GetRendererInfo(SDL_GetRenderer(window), &info), 0);
+    }
+    SDL_DestroyWindow(window);
+    return info.name ? info.name : "";
+  };
+  ASSERT_EQ(SDL_Init(SDL_INIT_VIDEO), 0) << SDL_GetError();
+  // A session without a desktop has no Direct3D.
+  bool available = false;
+  for(int i = 0; i < SDL_GetNumRenderDrivers(); ++i) {
+    SDL_RendererInfo info{};
+    if(SDL_GetRenderDriverInfo(i, &info) != 0 || std::string(info.name) != "direct3d11") continue;
+    auto *window = SDL_CreateWindow("32blit render driver", 0, 0, 320, 240, SDL_WINDOW_HIDDEN);
+    auto *renderer = SDL_CreateRenderer(window, i, 0);
+    available = renderer != nullptr;
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+  }
+  const auto chosen = driver("software"), usual = driver("");
+  // A name SDL does not know stands in for a driver that cannot start.
+  const auto fallback = driver("none of them");
+  SDL_setenv("SDL_RENDER_DRIVER", outside.c_str(), 1);
+  SDL_Quit();
+  EXPECT_EQ(chosen, "software");
+  EXPECT_FALSE(fallback.empty());
+  if(!available) GTEST_SKIP() << "No Direct3D 11 here; games use " << usual;
+  EXPECT_EQ(usual, "direct3d11");
+}
+#endif
 
 INSTANTIATE_TEST_SUITE_P(EnabledAndDisabled, FrameRateSDL, testing::Values(false, true));

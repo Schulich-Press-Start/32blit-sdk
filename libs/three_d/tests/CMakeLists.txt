@@ -22,6 +22,20 @@ set_target_properties(blit_render_modes_tests PROPERTIES
 add_test(NAME Blit3D.RenderModes COMMAND blit_render_modes_tests)
 set_tests_properties(Blit3D.RenderModes PROPERTIES RUN_SERIAL TRUE TIMEOUT 30)
 
+# A game that links Blit3D but not the scene layer opens at the size of its 3D screen, and never below 320x240.
+if(COMMAND blit_panel_test)
+    math(EXPR panel_width "${BLIT3D_WIDTH} * ${BLIT3D_OUTPUT_SCALE}")
+    math(EXPR panel_height "${BLIT3D_HEIGHT} * ${BLIT3D_OUTPUT_SCALE}")
+    if(panel_width LESS 320)
+        set(panel_width 320)
+        set(panel_height 240)
+    endif()
+    blit_executable(blit_panel_game_3d ../../../32blit-sdl/tests/panel_game.cpp)
+    target_link_libraries(blit_panel_game_3d Blit3D)
+    blit_panel_test(Blit3D.DefaultPanel blit_panel_game_3d ${panel_width}x${panel_height})
+    blit_panel_test(Blit3D.ChosenPanel blit_panel_game_3d 400x300 --panel 400x300)
+endif()
+
 add_executable(blit_band_reuse_tests band_reuse_test.cpp surface_api.cpp)
 target_link_libraries(blit_band_reuse_tests PRIVATE Blit3D BlitEngine)
 set_target_properties(blit_band_reuse_tests PROPERTIES

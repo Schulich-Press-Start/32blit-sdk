@@ -19,6 +19,9 @@
 
 #include "Input.hpp"
 #include "Multiplayer.hpp"
+#ifndef __EMSCRIPTEN__
+#include "Panel.hpp"
+#endif
 #include "System.hpp"
 #include "Renderer.hpp"
 #include "Audio.hpp"
@@ -143,6 +146,10 @@ void handle_event(SDL_Event &event) {
 
 		case SDL_RENDER_DEVICE_RESET:
 			std::cout << "Device reset" << std::endl;
+#ifndef __EMSCRIPTEN__
+			if(!blit_renderer->restore_textures())
+				std::cerr << "could not restore the game screen: " << SDL_GetError() << std::endl;
+#endif
 			break;
 
 		default:
@@ -214,6 +221,9 @@ int main(int argc, char *argv[]) {
 #if !defined(__EMSCRIPTEN__)
   // Captured editor stdout is a pipe: newline alone does not flush it.
   std::setvbuf(stdout, nullptr, _IONBF, 0);
+  const auto game_panel = game_panel_size();
+  System::width = std::max<int>(System::width, game_panel.w);
+  System::height = std::max<int>(System::height, game_panel.h);
 #endif
   int x = SDL_WINDOWPOS_UNDEFINED, y = SDL_WINDOWPOS_UNDEFINED;
   bool fullscreen = false;
@@ -315,7 +325,7 @@ int main(int argc, char *argv[]) {
 #ifdef __EMSCRIPTEN__
       std::cout << " --size w,h           -- Set display size. (max 320x240)" << std::endl;
 #else
-			std::cout << " --panel WxH          -- Set the emulated panel size (default 320x240; use 480x272 for the 16:9 panels).\n"
+			std::cout << " --panel WxH          -- Set the emulated panel size (default 320x240, or the screen of a larger 3D game).\n"
 			             " --size w,h           -- Legacy spelling for --panel.\n";
 #endif
 			std::cout << " --launch_path <file> -- Emulates the file associations on the console." << std::endl;

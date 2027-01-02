@@ -12,6 +12,10 @@ add_library(BlitHalSDL STATIC
 	../libs/world/input_names_sdl.cpp
 )
 
+if(NOT EMSCRIPTEN)
+	target_sources(BlitHalSDL PRIVATE DefaultPanel.cpp)
+endif()
+
 if(NOT EMSCRIPTEN AND NOT ANDROID)
 	if(BLIT_WORLD_TESTS)
 		add_executable(blit_input_actions_tests ../libs/world/tests/input_actions_test.cpp ../libs/world/tests/input_bindings_test.cpp
@@ -316,6 +320,18 @@ function(blit_executable NAME)
 		install(SCRIPT ${CMAKE_CURRENT_BINARY_DIR}/fixup.cmake)
 	endif()
 endfunction()
+
+# Real games that print their emulated panel, without a display.
+function(blit_panel_test NAME TARGET EXPECTED)
+	add_test(NAME ${NAME} COMMAND ${TARGET} ${ARGN})
+	set_tests_properties(${NAME} PROPERTIES TIMEOUT 30 PASS_REGULAR_EXPRESSION "panel ${EXPECTED}[\r\n]"
+		ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;SDL_RENDER_DRIVER=software")
+endfunction()
+if(BLIT_WORLD_TESTS AND NOT EMSCRIPTEN AND NOT ANDROID)
+	blit_executable(blit_panel_game tests/panel_game.cpp)
+	blit_panel_test(Simulator.DefaultPanel blit_panel_game 320x240)
+	blit_panel_test(Simulator.ChosenPanel blit_panel_game 480x272 --panel 480x272)
+endif()
 
 function(blit_metadata TARGET FILE)
 	_blit_require_tools()

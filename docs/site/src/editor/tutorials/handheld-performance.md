@@ -71,7 +71,7 @@ Click **Run**. Two lines appear at the top left. 1000 us is 1 ms, so `3D 5200 us
 
   ```text
   cmake --build build-windows --config Release --target game
-  build-windows\Release\game.exe --panel 320x240
+  build-windows\Release\game.exe
   ```
 
 - **Measure on the handheld.** The PC shows you which of two scenes is slower. It does not tell you the speed on the handheld. The SDK's `32blit-linux/README.md` describes that build. There, `--fps` shows the frame rate without any code.
@@ -151,7 +151,6 @@ If 60 is out of reach, a steady 30 looks better than a rate that jumps. Choose *
 | The times on the PC look too high. | You measured a Debug build. Build Release. |
 | The frame rate does not change, whatever you switch off. | It is already at its limit of 60. Watch the 3D time. |
 | A setting helped on the PC but not on the handheld. | The two are different. Trust the handheld. |
-| The Release game starts with an error about the screen size. | Start it with `--panel 320x240`, or the size of your 3D Resolution. |
 | You hid things behind a wall and nothing got faster. | Hidden things still cost time. Turn `visible` off, or use [rooms and doors](../rooms-portals.md). |
 | It is fast at first and slow after a few minutes. | The times here are short tests. Play for longer on the handheld. |
 

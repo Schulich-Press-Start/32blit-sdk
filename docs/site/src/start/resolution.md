@@ -23,7 +23,7 @@ Which sizes each port accepts:
 | Port | Sizes |
 | --- | --- |
 | 32blit handheld | 160x120 and 320x240 only. |
-| Desktop simulator (SDL) | Any size from 96x96 up to the emulated panel (320x240 unless the game is started with `--panel WxH`). |
+| Desktop simulator (SDL) | Any size from 96x96 up to the emulated panel (see [Desktop simulator](#desktop-simulator-sdl)). |
 | `32blit-linux` (Linux handhelds) | Any size from 96x96 up to the display's native size. |
 | Browser (Emscripten) | 160x120 and 320x240. |
 
@@ -104,7 +104,7 @@ A handheld with a 640x480 panel shows a 320x240 game doubled, text and HUD inclu
 | 1 (default) | 160x120 screen | 320x240 screen | the same size |
 | 2 | 320x240 screen | 640x480 screen | not available |
 
-Turn it on in the editor with **File > Project Rendering > Sharp text and HUD (2x)**, which saves it in `blit-project.json` next to the size, `"render3d": {"width": 320, "height": 240, "output_scale": 2}`, or pass `-DBLIT3D_OUTPUT_SCALE=2` to CMake in a project without `render3d`. The 32blit handheld and the web page have no 640x480 screen: their builds of a 320x240 project ignore the saved setting with a CMake warning. On the desktop, start a 640x480 screen with `--panel 640x480`.
+Turn it on in the editor with **File > Project Rendering > Sharp text and HUD (2x)**, which saves it in `blit-project.json` next to the size, `"render3d": {"width": 320, "height": 240, "output_scale": 2}`, or pass `-DBLIT3D_OUTPUT_SCALE=2` to CMake in a project without `render3d`. The 32blit handheld and the web page have no 640x480 screen: their builds of a 320x240 project ignore the saved setting with a CMake warning. On the desktop, the game opens with a 640x480 panel.
 
 **Use it when** the game has text or a detailed HUD and the panel is at least twice the 3D size. Leave it at 1 when the HUD is pixel art at the 3D resolution, or when the frame time has no room: see the cost below.
 
@@ -155,8 +155,8 @@ Each port scales the finished framebuffer to its window or panel. None of them c
 
 ### Desktop simulator (SDL)
 
-- The emulated panel is 320x240 by default. `--panel WxH` changes it, for example `game.exe --panel 640x480` for a 640x480 3D build. The game's screen must fit inside the panel.
-- The screen is drawn on the panel at the largest whole-number scale that fits, centred with black borders. A 320x240 screen fills the default 320x240 panel; on a 480x272 panel it shows at 1x with borders, and on a 640x480 panel at 2x.
+- The emulated panel is 320x240 by default. A 3D game with a larger screen opens with a panel of that size, so you can start it with a double-click. `--panel WxH` chooses another panel, for example `game.exe --panel 480x272` to see a 2D game on a 16:9 handheld. The game's screen must fit inside the panel.
+- The screen is drawn on the panel at the largest whole-number scale that fits, centred with black borders. A 320x240 screen fills a 320x240 panel; on a 480x272 panel it shows at 1x with borders, and on a 640x480 panel at 2x.
 - The window opens at about twice the panel size (adjusted for the display's scaling on Windows) and can be resized or made full screen with `--fullscreen`. The panel is scaled into the window by whole numbers too, so pixels stay square and sharp.
 
 ### Linux handhelds (`32blit-linux`)
