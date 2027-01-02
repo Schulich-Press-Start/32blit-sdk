@@ -17,6 +17,8 @@ constexpr uint32_t terrain_mask = 1;
 constexpr int keeper_max = 5, sentinel_max = 7;
 constexpr float body_spacing = 0.73f;
 constexpr float sight_height = 0.53f;
+// Seconds a swing, a pounce or a hit takes to blend in.
+constexpr float quick_fade = 0.05f;
 
 struct Strike {
   const char *clip;
@@ -59,6 +61,8 @@ struct Actor {
   Entity entity;
   Transform3D *pose = nullptr;
   Animator3D *animator = nullptr;
+  // The fade_seconds set in the scene.
+  float fade = 0;
 
   explicit operator bool() const { return pose && animator; }
 };
@@ -103,7 +107,10 @@ void face(Transform3D &pose, Vec3D heading) {
   pose.rotation_w = std::cos(half);
 }
 
+// Walking and standing blend over the time set in the scene. Clips that play once are attacks and
+// hits: they blend faster, so that they look as quick as they are.
 void animate(Actor &actor, const char *clip, bool loop = true, float speed = 1) {
+  actor.animator->fade_seconds = loop ? actor.fade : std::min(actor.fade, quick_fade);
   set_text(actor.animator->clip, clip);
   actor.animator->loop = loop;
   actor.animator->speed = speed;
@@ -111,7 +118,8 @@ void animate(Actor &actor, const char *clip, bool loop = true, float speed = 1) 
 
 Actor find_actor(const char *name) {
   const auto id = game.world.find(name);
-  return {id, game.world.get<Transform3D>(id), game.world.get<Animator3D>(id)};
+  auto *animator = game.world.get<Animator3D>(id);
+  return {id, game.world.get<Transform3D>(id), animator, animator ? animator->fade_seconds : 0};
 }
 
 void show_look() {
