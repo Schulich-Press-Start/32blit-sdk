@@ -538,6 +538,7 @@ namespace editor {
       scene(v).finish(true);
       v.meshes=std::move(description.meshes);
       v.billboards=std::move(description.billboards);
+      v.spots=std::move(description.spots);
       v.bounds=description.bounds;
       v.dependencies=std::move(description.dependencies);
       v.navigation=description.navigation;
