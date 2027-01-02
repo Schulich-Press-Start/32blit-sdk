@@ -21,8 +21,9 @@ You can look at your scenes without a compiler: the kit's generic player shows e
 ## Make a project
 
 1. Start the editor and choose **File > New Project...**.
-2. Enter a project name (letters, digits, spaces, hyphens or underscores).
-3. Click **Create...** and pick a parent folder. The editor creates a child folder with the project name and opens it.
+2. Choose **3D** or **2D**. For this page, choose **2D**.
+3. Enter a project name (letters, digits, spaces, hyphens or underscores).
+4. Click **Create...** and pick a parent folder. The editor creates a child folder with the project name and opens it.
 
 The new project already builds and runs. It contains a manifest, an empty startup scene, an empty `assets/` folder, a component registry and the source of a generic scene game. [Project layout](project-layout.md) explains each file, and the editor manual's [Projects](../editor/projects.md) page covers the dialog and the manifest fields.
 

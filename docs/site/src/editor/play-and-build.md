@@ -57,6 +57,8 @@ The editor connects to the preview automatically, so **Game > Pause**, **Step 10
 2. `cmake --build <build_dir> --config Debug --target <target>`, compiling several files at a time.
 3. Runs `exe` from the project folder, with a debug bridge so the editor can connect.
 
+**Run** makes a Debug build, so that you can stop at breakpoints in your code and look at variables. With Visual Studio, the SDK's drawing, physics and scene code is optimized in it, so a 3D game keeps its speed. Your own code runs more slowly than in a [Release build](../start/building.md#release-builds).
+
 The game starts as its code decides; a scene game opens the manifest's startup scene. If any step fails, the status names the exit code and the log shows the compiler or CMake errors. A failed build does not start an older executable.
 
 The first build compiles the SDK as well as your game and takes a minute or more. After that, the editor leaves out the steps that have nothing to do:

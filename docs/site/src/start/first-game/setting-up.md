@@ -9,8 +9,9 @@ In this part you create the project, add the art and make the arena: a field of 
 ## Create the project
 
 1. Start the editor and choose **File > New Project...**.
-2. Type `Slime Dodge` as the **Project name** and click **Create...**.
-3. Pick a parent folder in the Windows folder picker and click **Select Folder**. The editor creates a `Slime Dodge` folder inside it and opens the project.
+2. Choose **2D**.
+3. Type `Slime Dodge` as the **Project name** and click **Create...**.
+4. Pick a parent folder in the Windows folder picker and click **Select Folder**. The editor creates a `Slime Dodge` folder inside it and opens the project.
 
 ![The New Project dialog](../../images/start/first-game/new-project.png)
 

@@ -76,12 +76,19 @@ Then start the editor from the UCRT64 shell, so it inherits the compiler's `PATH
 cmake_minimum_required(VERSION 3.21)
 project(scene_game LANGUAGES C CXX)
 
+option(BLIT_SCENE_3D "Enable registered 3D scenes in this game" OFF)
 find_package(32BLIT CONFIG REQUIRED COMPONENTS Scene
     HINTS ENV 32BLIT_DIR
     PATHS "${CMAKE_CURRENT_SOURCE_DIR}/../32blit-sdk" "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
-blit_scene_game(game SOURCES game.cpp)
+if(BLIT_SCENE_3D)
+    blit_scene_game(game THREE_D PRECOMPILED_HEADERS SOURCES game.cpp)
+else()
+    blit_scene_game(game PRECOMPILED_HEADERS SOURCES game.cpp)
+endif()
 ```
+
+- `BLIT_SCENE_3D` follows `scene3d` in `blit-project.json`, which **File > 3D Game** in the editor changes. The value in the `option` line only counts for a project without that setting.
 
 - `blit_scene_game(target SOURCES ...)` builds a desktop game linked with the World and Game scene libraries. Add `THREE_D` to link the 3D renderer as well.
 - `PRECOMPILED_HEADERS`, as in `blit_scene_game(game PRECOMPILED_HEADERS SOURCES game.cpp)`, makes rebuilding an edited source about twice as fast in Visual Studio Debug builds. New projects have it; add it to an older project yourself. It includes `game_scene.hpp` before every C++ source and uses about 80 MB in the build folder. Keep the `#include` lines in your sources: Release, Linux and handheld builds don't precompile. Leave it out if a source must define a macro, such as `_USE_MATH_DEFINES`, before the first standard header.
