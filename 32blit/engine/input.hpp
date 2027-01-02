@@ -7,6 +7,16 @@
 
 namespace blit {
   /// @brief Button bit masks, combined in ButtonState and passed to pressed().
+  ///
+  /// Every device has the D-pad and the face buttons. The shoulder buttons depend on the device:
+  ///
+  /// | Button | Original 32blit, Pico boards | T113 handheld | Miyoo Mini Plus | Desktop and browser |
+  /// | --- | --- | --- | --- | --- |
+  /// | L, R | no | yes | yes (L1, R1) | keys G, H or a controller's shoulder buttons |
+  /// | L2, R2 | no | no | yes | keys B, N or a controller's triggers |
+  ///
+  /// A button the device does not have is never pressed. Use L and R for important actions, treat L2 and R2 as a
+  /// bonus, and give every action another button if the game should run on the original 32blit.
   enum Button : unsigned int {
     DPAD_LEFT = 1,
     DPAD_RIGHT = 2,
@@ -18,7 +28,15 @@ namespace blit {
     Y = 128,
     MENU = 256,
     HOME = 512,
-    JOYSTICK = 1024
+    JOYSTICK = 1024,
+    /// Left shoulder button of the main pair.
+    L = 2048,
+    /// Right shoulder button of the main pair.
+    R = 4096,
+    /// Second right shoulder button, or right trigger: a bonus few devices have.
+    R2 = 8192,
+    /// Second left shoulder button, or left trigger: a bonus few devices have.
+    L2 = 16384
   };
 
   /// @brief A Button and the name tools use for it.
@@ -29,14 +47,15 @@ namespace blit {
     Button button;
   };
 
-  /// @brief Every Button with its name, in enum order.
+  /// @brief Every Button with its name, in the order tools list them.
   ///
   /// The one list of button names: action fallbacks in registry.json, the editor's Input panel and the SDK's
   /// name lookups (sdk::button_name(), sdk::button_from_name()) all read it, so a new Button needs only a new
   /// entry here.
   inline constexpr ButtonName button_names[] = {
     {"DPAD_LEFT", DPAD_LEFT}, {"DPAD_RIGHT", DPAD_RIGHT}, {"DPAD_UP", DPAD_UP}, {"DPAD_DOWN", DPAD_DOWN},
-    {"A", A}, {"B", B}, {"X", X}, {"Y", Y}, {"MENU", MENU}, {"HOME", HOME}, {"JOYSTICK", JOYSTICK}
+    {"A", A}, {"B", B}, {"X", X}, {"Y", Y}, {"MENU", MENU}, {"HOME", HOME}, {"JOYSTICK", JOYSTICK},
+    {"L", L}, {"R", R}, {"L2", L2}, {"R2", R2}
   };
 
   /// @brief Held buttons plus the edges of the last update, as Button bit masks.

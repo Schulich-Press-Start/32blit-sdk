@@ -92,8 +92,33 @@ The shared [`blit::FrameRateCounter` API](../README.md#32blit-sdl) also works in
 | HOME | 1 | `BTN_SELECT` |
 | MENU | 2 or Esc | `BTN_START` |
 | JOYSTICK (press) | 3 | `BTN_THUMBL` |
+| L / R | G H | `BTN_TL` / `BTN_TR` |
+| L2 / R2 | B N | `BTN_TL2` / `BTN_TR2` |
 
-The keyboard layout matches the desktop (SDL) build.
+The keyboard layout matches the desktop (SDL) build. A gamepad that reports its triggers only as analog axes does not press L2 and R2 on this port.
+
+### Buttons of your own device
+
+Describe the buttons as `gpio-keys` in the device tree and give each one a `linux,code` from the gamepad column above. Nothing in the port has to change. For the shoulder buttons the codes are:
+
+| Button | `linux,code` | Value |
+|---|---|---|
+| L | `BTN_TL` | 310 (0x136) |
+| R | `BTN_TR` | 311 (0x137) |
+| L2 | `BTN_TL2` | 312 (0x138) |
+| R2 | `BTN_TR2` | 313 (0x139) |
+
+```dts
+#include <dt-bindings/input/input.h>
+
+button-l {
+	label = "L";
+	linux,code = <BTN_TL>;
+	/* gpios = <...>; the pin your board uses */
+};
+```
+
+A device with one pair of shoulder buttons reports `BTN_TL` and `BTN_TR`, and leaves the other two out. `evtest` shows the codes a device really sends.
 
 ### Quitting
 
@@ -156,7 +181,7 @@ cmake --build build.ss
 
 ## Unit tests
 
-Tests for the screen fit, pixel conversion, DRM output choices and file API live in `tests/` and run on the build machine, no device needed:
+Tests for the screen fit, pixel conversion, DRM output choices, button codes and file API live in `tests/` and run on the build machine, no device needed:
 
 ```sh
 cmake -S . -B build -D32BLIT_LINUX=ON -DBLIT_LINUX_TESTS=ON

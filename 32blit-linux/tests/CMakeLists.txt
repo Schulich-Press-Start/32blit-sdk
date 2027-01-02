@@ -29,6 +29,7 @@ FetchContent_MakeAvailable(googletest)
 add_executable(blit_linux_tests
 	drm_select_test.cpp
 	file_test.cpp
+	input_evdev_test.cpp
 	panel_test.cpp
 	screen_fit_test.cpp
 	../file.cpp

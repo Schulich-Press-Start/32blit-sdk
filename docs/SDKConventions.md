@@ -124,7 +124,7 @@ jump gamepad a
 photo fallback none
 ```
 
-Fallback buttons are `blit::button_names` names (`DPAD_LEFT`, `A`, `MENU`, ...), case-sensitive; key and controller names are not. Each action has at most one fallback row; a second one, an unknown button or an unknown name rejects the whole file. Files without fallback rows load as before.
+Fallback buttons are `blit::button_names` names (`DPAD_LEFT`, `A`, `MENU`, `L`, ...), case-sensitive; key and controller names are not. Each action has at most one fallback row; a second one, an unknown button or an unknown name rejects the whole file. Files without fallback rows load as before.
 
 An action's fallback comes from the file's fallback row, otherwise from code, otherwise there is none. Code fallbacks are optional: `action("jump", blit::Button::A)` sets one, and so does `action(declared)` for an action declared in a `const sdk::InputActionInfo` table registered with `SDK_INPUT_ACTIONS(table)`. Without them, a game whose file cannot load reads no buttons, so keep code fallbacks if it must stay playable then. Compile such a table into the game and pass its source to `blit_component_metadata` too; `registry.json` then lists each declared action and its code fallback under `actions`, and the editor shows them next to the file's actions, marking where each fallback comes from and noting a file fallback that replaces a different code fallback.
 

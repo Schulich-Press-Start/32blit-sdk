@@ -440,7 +440,8 @@ namespace blit_linux {
       printf(" --fps                -- Show completed game renders per second (off by default).\n");
       printf(" --info               -- Print metadata info and exit.\n");
       printf(" --help               -- Show this help.\n\n");
-      printf("Controls: arrows/WASD = D-pad, Z X C V = A B X Y, 1 = HOME (hold to quit), 2/Esc = MENU\n");
+      printf("Controls: arrows/WASD = D-pad, Z X C V = A B X Y, G H = L R, B N = L2 R2,\n");
+      printf("          1 = HOME (hold to quit), 2/Esc = MENU\n");
     }
   }
 }
