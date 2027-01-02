@@ -49,7 +49,7 @@ The **orientation gizmo** in the top right corner shows the X, Y and Z axes. Dra
 | --- | --- |
 | **Frame Selection** | Frames the selected entity, or the whole scene when nothing is selected. |
 | **Frame Scene** | Frames everything in the scene. |
-| **Flat view** | Shows the scene without perspective (orthographic). Together with the corner axes it gives exact side, front and top views. Particles and water are not drawn in it. |
+| **Flat view** | Shows the scene without perspective (orthographic). Together with the corner axes it gives exact side, front and top views. Water is not drawn in it. |
 | **Scene tools...** | Places new objects; see [Place objects](#place-objects). |
 | **View options...** | View settings for this tab; see below. |
 | **Move**, **Rotate**, **Scale** | The gizmo mode, at the right end of the toolbar. Keyboard: <kbd>W</kbd>, <kbd>E</kbd> and <kbd>R</kbd> with the mouse over the view. |

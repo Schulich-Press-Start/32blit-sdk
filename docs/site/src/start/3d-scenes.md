@@ -201,7 +201,7 @@ The camera looks along -Z of its entity's world pose. Exactly one camera may be 
 - A `Lod3D` uses one level for everything, the one it would use at 0.87 times `view_height` metres.
 - Rooms are hidden only while they are outside the view. Closed doors hide nothing.
 - A `CameraRig3D` in third person keeps its full distance and is not pulled in by walls.
-- Particles and water are not drawn yet.
+- Water is not drawn yet.
 
 `pixel_snap` keeps the character steady that a `CameraRig3D` follows, or the object that carries the camera with `Parent3D`. If your own code moves the camera after a character, that character can shake by up to a pixel. Use `CameraRig3D` then, or switch `pixel_snap` off.
 

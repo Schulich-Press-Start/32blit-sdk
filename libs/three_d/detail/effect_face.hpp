@@ -26,6 +26,13 @@
 // gap. Setup runs once per frame in picture coordinates, so bands and lanes cannot change a pixel.
 namespace sdk::particle_detail {
 
+// The stored depth of a flat (orthographic) camera at a distance from it: linear, where that of a perspective one is
+// one over the distance.
+struct FlatDepths {
+  float at_eye, step;
+  float stored(float distance) const noexcept { return at_eye + step * distance; }
+};
+
 // How a camera sees one picture.
 struct FaceView {
   Vec3D eye, forward, right, up;
@@ -33,7 +40,21 @@ struct FaceView {
   int width, height;
   // The part of the picture that the player sees.
   float shown_left, shown_top, shown_right, shown_bottom;
+  // Null for a perspective camera. For a flat one a focal length is the pixels of a metre, and `lens` is the distance
+  // from which a perspective camera would see as much.
+  const FlatDepths *flat = nullptr;
+  float lens = 0;
 
+  // A place beside the middle of the view, before it is multiplied with the focal length.
+  float aside(float metres, float depth) const noexcept { return flat ? metres : metres / depth; }
+  // The distance of something that counts as `closer` times nearer. A flat camera stands at any distance, so there
+  // the share is taken from the lens.
+  float nearer(float distance, float closer) const noexcept {
+    return flat ? distance - lens * (1 - 1 / closer) : distance / closer;
+  }
+  Vec3D toward_eye(Vec3D point) const noexcept {
+    return flat ? Vec3D{-forward.x, -forward.y, -forward.z} : vec3d_subtract(eye, point);
+  }
   Vec3D see(Vec3D point) const noexcept {
     const Vec3D from = vec3d_subtract(point, eye);
     const auto along = [&from](Vec3D axis) { return from.x * axis.x + from.y * axis.y + from.z * axis.z; };
@@ -259,7 +280,7 @@ inline bool build_face(Face &face, const FaceView &view, const FacePaint &paint,
   face.corners = 0;
   float low_x = 1e9f, high_x = -1e9f, low_y = 1e9f, high_y = -1e9f, nearest = 1e30f;
   const auto add = [&](Vec3D at) {
-    const float scale = 1 / at.z, x = view.middle_x + at.x * scale * view.focal_x, y = view.middle_y - at.y * scale * view.focal_y;
+    const float scale = view.flat ? 1 : 1 / at.z, x = view.middle_x + at.x * scale * view.focal_x, y = view.middle_y - at.y * scale * view.focal_y;
     face.x[face.corners] = x;
     face.y[face.corners++] = y;
     low_x = std::min(low_x, x);
@@ -295,11 +316,22 @@ inline bool build_face(Face &face, const FaceView &view, const FacePaint &paint,
     out[2] = double(l.x) * double(r.y) - double(l.y) * double(r.x);
   };
   double rows[3][3];
-  cross(a, b, rows[0]);
-  cross(b, p, rows[1]);
-  cross(p, a, rows[2]);
-  const double volume = double(p.x) * rows[0][0] + double(p.y) * rows[0][1] + double(p.z) * rows[0][2];
-  const double reach = std::sqrt(vec3d_dot(a, a) * vec3d_dot(b, b) * vec3d_dot(p, p));
+  double volume, reach;
+  if(view.flat) {
+    // Every screen point looks along the same line, so q is 1, and s and t follow from x and y alone.
+    volume = double(a.x) * double(b.y) - double(a.y) * double(b.x);
+    reach = std::sqrt(vec3d_dot(a, a) * vec3d_dot(b, b));
+    const double flat_rows[3][3] = {{0, 0, volume},
+                                    {double(b.y), -double(b.x), double(p.y) * double(b.x) - double(p.x) * double(b.y)},
+                                    {-double(a.y), double(a.x), double(p.x) * double(a.y) - double(p.y) * double(a.x)}};
+    std::copy_n(&flat_rows[0][0], 9, &rows[0][0]);
+  } else {
+    cross(a, b, rows[0]);
+    cross(b, p, rows[1]);
+    cross(p, a, rows[2]);
+    volume = double(p.x) * rows[0][0] + double(p.y) * rows[0][1] + double(p.z) * rows[0][2];
+    reach = std::sqrt(vec3d_dot(a, a) * vec3d_dot(b, b) * vec3d_dot(p, p));
+  }
   // Seen from its edge.
   if(!(std::fabs(volume) > reach * double(1e-6f))) return false;
   const float left = std::max(low_x, 0.0f), right = std::min(high_x, float(view.width));
@@ -341,6 +373,12 @@ inline bool build_face(Face &face, const FaceView &view, const FacePaint &paint,
   face.depth = depth * face.q;
   surface.depth_dx = depth * surface.q_dx;
   face.depth_dy = depth * surface.q_dy;
+  if(view.flat) {
+    const auto slope = [&](const double (&value)[3]) { return float(value[1] * double(a.z) + value[2] * double(b.z)) * view.flat->step; };
+    face.depth = view.flat->stored(view.nearer(p.z, paint.closer)) + slope(at);
+    surface.depth_dx = slope(dx);
+    face.depth_dy = slope(dy);
+  }
   surface.x_origin = origin_x;
   face.origin_y = origin_y;
   surface.pixels = paint.picture.pixels;

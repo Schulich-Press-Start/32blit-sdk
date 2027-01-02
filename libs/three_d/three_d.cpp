@@ -1972,10 +1972,15 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  });
  if(auto* particles=impl_->particles.get()) {
   const int scale=output_scale();
+  particle_detail::FlatDepths flat_depths{};
+  if(flat) {
+   const double at_eye=flat->stored_beyond(double(0));
+   flat_depths={float(at_eye),float(flat->stored_beyond(double(1))-at_eye)};
+  }
   // set_camera() accepted this camera, so it can be used.
   particles->painter.prepare(particles->list,impl_->camera,
    {render_width(),render_height(),screen_width()/scale,screen_height()/scale},particle_detail::RedEnd::High,particles->room.pixels,
-   fog?&impl_->atmosphere->fog:nullptr);
+   fog?&impl_->atmosphere->fog:nullptr,flat?&flat_depths:nullptr);
  }
  impl_->frame={&destination,count,caster_count,billboard_count,alpha_count};
  impl_->frame.foggy=foggy;

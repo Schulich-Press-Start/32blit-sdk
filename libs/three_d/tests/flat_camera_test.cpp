@@ -3,6 +3,7 @@
 #include "../../tests/support/check.hpp"
 #include "billboard_math.hpp"
 #include "environment_3d.hpp"
+#include "particle_list_3d.hpp"
 #include "detail/spot_light.hpp"
 #include "vec3d_math.hpp"
 #include "graphics/surface.hpp"
@@ -626,6 +627,101 @@ void surrounds_with_sky_and_fog() {
     std::puts("sky and fog ok");
 }
 
+// Pictures, meshes and dots of an effect in front of, inside and behind a solid box.
+void draws_effects() {
+    sdk::ParticleLimits3D limits;
+    limits.particles = 8; limits.images = 4; limits.meshes = 2; limits.mesh_triangles = 8;
+    // Four quarters of full colour: red, green / blue, white.
+    std::vector<uint16_t> texels(16 * 16);
+    for(int y = 0; y < 16; ++y)
+        for(int x = 0; x < 16; ++x) texels[size_t(y * 16 + x)] = y < 8 ? (x < 8 ? 0x001f : 0x07e0) : (x < 8 ? 0xf800 : 0xffff);
+    const sdk::Texture3DView picture{texels.data(), 16, 16, nullptr};
+    for(const auto& look : looks) {
+        auto world = World();
+        Object crate;
+        crate.model = box({.5f, .5f, .5f});
+        crate.color = {80, 80, 80};
+        crate.double_sided = true;
+        world.add(std::move(crate));
+        OK(world.renderer->prepare_particles(limits, error));
+        const auto camera = flat_camera(back(look.toward, 30), look.toward, 6, .1f, 60);
+        OK(world.renderer->set_camera(camera, error));
+        const Picture bare = frame().draw(*world.renderer);
+
+        // A picture two metres wide through the middle of the box, once as a picture and once as a mesh.
+        const Vec3D right{.8f, 0, .6f}, up{-.36f, .8f, .48f}, axis = sdk::vec3d_cross(right, up);
+        sdk::ParticleImage3DValue image;
+        image.picture = picture; image.half_width = image.half_height = 1;
+        image.facing = sdk::ParticleFacing3D::Flat; image.axis = axis; image.right = right;
+        sdk::Vertex3D corners[4];
+        for(int i = 0; i < 4; ++i) {
+            const float s = i == 1 || i == 2 ? 1.f : -1.f, t = i > 1 ? 1.f : -1.f;
+            corners[i].position = {right.x * s + up.x * t, right.y * s + up.y * t, right.z * s + up.z * t};
+            corners[i].u = s > 0 ? 1.f : 0.f; corners[i].v = t > 0 ? 0.f : 1.f;
+        }
+        const uint32_t indices[6] = {0, 1, 2, 0, 2, 3};
+        sdk::ParticleMesh3DValue mesh;
+        mesh.vertices = corners; mesh.vertex_count = 4; mesh.indices = indices; mesh.index_count = 6; mesh.picture = picture;
+        for(const bool as_mesh : {false, true}) {
+            sdk::ParticleList3D list;
+            if(as_mesh) { list.meshes = &mesh; list.mesh_count = 1; }
+            else { list.images = &image; list.image_count = 1; }
+            OK(world.renderer->set_particles(list, error));
+            const Picture& seen = frame().draw(*world.renderer);
+            size_t shown = 0, hidden = 0;
+            for(int y = 0; y < frame().height; ++y)
+                for(int x = 0; x < frame().width; ++x) {
+                    Vec3D origin, direction;
+                    CHECK(sdk::camera_ray3d(camera, float(x) + .5f, float(y) + .5f, frame().width, frame().height, origin, direction));
+                    const float facing = float(sdk::vec3d_dot(direction, axis));
+                    if(std::fabs(facing) < .05f) continue;
+                    const float distance = -float(sdk::vec3d_dot(origin, axis)) / facing;
+                    const Vec3D at{origin.x + direction.x * distance, origin.y + direction.y * distance, origin.z + direction.z * distance};
+                    const float s = float(sdk::vec3d_dot(at, right)), t = float(sdk::vec3d_dot(at, up));
+                    // A pixel is 2.5 cm. What is that close to an edge may fall on either side.
+                    constexpr float edge = .06f;
+                    const float inside = std::max({std::fabs(at.x), std::fabs(at.y), std::fabs(at.z)}) - .5f;
+                    if(std::fabs(std::fabs(s) - 1) < edge || std::fabs(std::fabs(t) - 1) < edge || std::fabs(s) < edge || std::fabs(t) < edge ||
+                       std::fabs(inside) < edge) continue;
+                    const uint16_t pixel = pixel_at(seen, x, y), behind = pixel_at(bare, x, y);
+                    bool covered = false;
+                    const auto& solid = world.objects[0];
+                    for(size_t i = 0; i < solid.model.indices.size() && !covered; i += 3) {
+                        float near_hit, u, v;
+                        covered = sdk::ray_triangle3d(origin, direction, solid.world[solid.model.indices[i]], solid.world[solid.model.indices[i + 1]],
+                                                      solid.world[solid.model.indices[i + 2]], near_hit, u, v) && near_hit < distance - edge;
+                    }
+                    if(std::fabs(s) > 1 || std::fabs(t) > 1 || covered) {
+                        CHECK(pixel == behind);
+                        hidden += covered && std::fabs(s) < 1 && std::fabs(t) < 1;
+                    } else {
+                        CHECK(pixel == texels[size_t((t > 0 ? 0 : 8) * 16 + (s < 0 ? 0 : 8))]);
+                        ++shown;
+                    }
+                }
+            CHECK(shown > 200 && hidden > 50);
+        }
+
+        // Clouds have one size at any depth, and the box hides what is behind it.
+        size_t sizes[2]{};
+        const Vec3D aside = sdk::vec3d_cross(look.toward, look.toward.y < -.9f ? Vec3D{0, 0, -1} : Vec3D{0, 1, 0});
+        for(int place = 0; place < 3; ++place) {
+            sdk::Particle3DValue cloud;
+            const float depth = place == 0 ? -12.f : 12.f, away = place == 2 ? 0 : 2.f / std::sqrt(float(sdk::vec3d_dot(aside, aside)));
+            cloud.position = {look.toward.x * depth + aside.x * away, look.toward.y * depth + aside.y * away, look.toward.z * depth + aside.z * away};
+            cloud.radius = .4f; cloud.opacity = 255; cloud.color = {255, 255, 255};
+            OK(world.renderer->set_particles(&cloud, 1, error));
+            const Picture& seen = frame().draw(*world.renderer);
+            size_t changed = 0;
+            for(size_t i = 0; i < seen.size(); ++i) changed += seen[i] != bare[i];
+            if(place == 2) CHECK(changed == 0);
+            else sizes[place] = changed;
+        }
+        CHECK(sizes[0] > 200 && sizes[0] == sizes[1]);
+    }
+    std::puts("effects ok");
+}
+
 // Nothing of a flat camera stays behind in a perspective one, and drawing allocates nothing.
 void switches_back() {
     auto world = random_world(19, true);
@@ -709,6 +805,7 @@ int main() {
     lays_round_shadows();
     shines_spot_lights();
     surrounds_with_sky_and_fog();
+    draws_effects();
     scrolls_by_whole_pixels();
     switches_back();
     matches_rays();

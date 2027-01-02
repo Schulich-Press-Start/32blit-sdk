@@ -63,7 +63,7 @@ sdk::Vec3D walk_direction(float right, float up, float yaw_degrees) {
 - **Sky:** it is a backdrop, seen through a lens of `fov` degrees. It does not move when the camera moves. Turn the camera up a little to see more of it, or use a smaller `fov` for larger clouds.
 - **Fog:** it gathers evenly with distance. Halfway between `start` and `end` there is less fog than in a perspective view, so start it nearer.
 - **Rain and snow:** they fall in front of everything.
-- **Particles and water:** they are not drawn with a flat camera yet.
+- **Water:** it is not drawn with a flat camera yet.
 - **Rooms:** a `Zone3D` is hidden only while it is outside the view. Closed doors hide nothing.
 - **Distance meshes:** a `Lod3D` uses one level for the whole scene, the one for a distance of 0.87 times `view_height`.
 - **Lamps:** the four nearest to the middle of the screen win, however far away the camera stands.

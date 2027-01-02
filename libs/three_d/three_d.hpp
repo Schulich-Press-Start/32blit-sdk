@@ -85,8 +85,8 @@ struct Camera3DValue {
   /// projection/culling, never output size; scale the image to that display aspect.
   /// Values with an unrepresentable projection/frustum return InvalidCamera.
   float aspect_ratio=0;
-  /// @brief Perspective, or a flat (orthographic) view. Renderer3D does not draw particles and water for a Flat
-  /// camera yet; it leaves them out.
+  /// @brief Perspective, or a flat (orthographic) view. Renderer3D does not draw water for a Flat camera
+  /// yet; it leaves it out.
   Projection3D projection=Projection3D::Perspective;
   /// @brief World units from the top to the bottom of a Flat camera's picture. Moving such a camera back does
   /// not change the size of anything, only what lies between near_plane and far_plane.

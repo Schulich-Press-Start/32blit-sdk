@@ -1728,7 +1728,7 @@ namespace editor {
       ImGui::EndDisabled();
       if(!draft.error.empty()) ImGui::TextWrapped("%s",draft.error.c_str());
       if constexpr(std::is_same_v<T,sdk::Camera3D>) if(value.projection==sdk::Projection3D::Flat) {
-        wrapped_hint("A Flat camera does not draw particles and water yet.");
+        wrapped_hint("A Flat camera does not draw water yet.");
         // One step of the depth buffer is then a centimetre, about as far as a decal lies above its wall.
         if(value.far_plane-value.near_plane>300) wrapped_hint("Decals can flicker with a far_plane this large. Use 300 or less.");
       }
@@ -1800,7 +1800,7 @@ namespace editor {
     toolbar_next("Frame Scene");if(compact_button("Frame Scene")) {view.navigation.frame(view.bounds);view.image_dirty=true;}
     toolbar_next("Flat view");if(mode_button("Flat view",view.navigation.flat)) {view.navigation.flat=!view.navigation.flat;view.image_dirty=true;}
     item_tooltip("Look at the scene without perspective. Click an arrow of the corner axes for an exact view from the side or from above.\n"
-      "Only this view changes, not the saved camera. Particles and water are not drawn in it.");
+      "Only this view changes, not the saved camera. Water is not drawn in it.");
     toolbar_next("Scene tools...");if(compact_button("Scene tools...")) {documents.refresh_files();ImGui::OpenPopup("Scene tools");}
     toolbar_next("View options...");if(compact_button("View options...")) ImGui::OpenPopup("3D view options");
     const char *const gizmo_names[]{"Move","Rotate","Scale"};

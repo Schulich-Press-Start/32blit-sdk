@@ -5122,7 +5122,7 @@ BLIT3D_VARIANT_BEGIN
     }
     if(state.effects.repaint && !Impl::paint_effects(state,error)) return false;
     bool placed_pieces=true;
-    Impl::collect_effects(state,state.shown_particles,frame.camera.position,[&](const auto &piece,const Affine3D &pose) {
+    Impl::collect_effects(state,state.shown_particles,beam_eye,[&](const auto &piece,const Affine3D &pose) {
       placed_pieces&=state.renderer->set_affine_transform(piece.instance,pose,error);
       state.selected.push_back(piece.instance);
     });
@@ -5229,7 +5229,7 @@ BLIT3D_VARIANT_BEGIN
       thread_detail::Lock renderer_lock(impl_->session->mutex);
       if(!Impl::paint_effects(state,error)) return false;
     }
-    Impl::collect_effects(state,packet,frame.camera.position,[&packet](const auto &piece,const Affine3D &pose) {
+    Impl::collect_effects(state,packet,beam_eye,[&packet](const auto &piece,const Affine3D &pose) {
       ScenePacket3D::Instance item;
       item.handle=piece.instance;
       item.affine=true;

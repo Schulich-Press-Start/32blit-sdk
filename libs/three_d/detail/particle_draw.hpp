@@ -209,17 +209,19 @@ public:
   size_t capacity() const noexcept { return capacity_; }
 
   // Places everything on the picture, farthest first. `fog`, when there is any, makes distant things
-  // fainter. What does not fit the reserved room is left out. False for a camera that cannot be used.
+  // fainter. What does not fit the reserved room is left out. False for a camera that cannot be used. A flat
+  // camera needs `flat`, the depths its renderer stores.
   bool prepare(const ParticleList3D &list, const Camera3DValue &camera, const Picture &picture, RedEnd red, uint32_t pixel_limit,
-               const effects::Fog *fog = nullptr) noexcept {
+               const effects::Fog *fog = nullptr, const FlatDepths *flat = nullptr) noexcept {
     count_ = order_count_ = 0;
     summary_ = {};
     if(list.empty()) return true;
     const Particle3DValue *particles = list.particles;
     Vec3D forward, right, up;
-    if(!camera_basis3d(camera, forward, right, up)) return false;
+    if(!camera_basis3d(camera, forward, right, up) || (camera.projection == Projection3D::Flat) != (flat != nullptr)) return false;
     constexpr float half_degree = 3.14159265f / 360.0f;
-    const float tangent = std::tan(camera.fov_degrees * half_degree), middle_x = float(picture.width) * .5f, middle_y = float(picture.height) * .5f;
+    // Of a flat camera: half its height in metres.
+    const float tangent = flat ? camera.view_height * .5f : std::tan(camera.fov_degrees * half_degree), middle_x = float(picture.width) * .5f, middle_y = float(picture.height) * .5f;
     const float aspect = camera.aspect_ratio > 0 ? camera.aspect_ratio : float(picture.width) / float(picture.height);
     const float focal_y = middle_y / tangent, focal_x = middle_x / (tangent * aspect);
     const auto across = [](Vec3D a, Vec3D b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
@@ -227,13 +229,17 @@ public:
                   picture.height, float(picture.width - picture.shown_width) * .5f, float(picture.height - picture.shown_height) * .5f, 0, 0};
     view.shown_right = view.shown_left + float(picture.shown_width);
     view.shown_bottom = view.shown_top + float(picture.shown_height);
+    // What a lens of 60 degrees sees from there is as tall.
+    constexpr float lens = .8660254f;
+    view.flat = flat;
+    view.lens = camera.view_height * lens;
     for(size_t i = 0; i < std::min(list.particle_count, capacity_); ++i) {
       const auto &particle = particles[i];
       const Vec3D offset = vec3d_subtract(particle.position, camera.position);
       const float distance = across(offset, forward);
       if(distance <= camera.near_plane || distance >= camera.far_plane || !particle.opacity) continue;
       auto &sprite = sprites_[count_];
-      const float scale = 1 / distance;
+      const float scale = flat ? 1 : 1 / distance;
       sprite.distance = distance;
       sprite.x = middle_x + across(offset, right) * scale * focal_x;
       sprite.y = middle_y - across(offset, up) * scale * focal_y;
@@ -243,7 +249,7 @@ public:
       const float fade = std::min((distance - camera.near_plane) / (2 * particle.radius + .001f), 1.0f);
       float opacity = float(particle.opacity) * fade;
       // What lies behind a particle is at least as foggy, so fading it is enough.
-      if(fog) opacity *= float(256 - effects::fog_amount_at(*fog, camera.near_plane, distance)) * (1.0f / 256);
+      if(fog) opacity *= float(256 - fog_at(*fog, view, distance)) * (1.0f / 256);
       sprite.dot = particle.shape == ParticleShape3D::Spark || sprite.radius_y < smallest_image;
       if(sprite.dot) {
         // A dot smaller than a pixel gets dimmer instead of smaller.
@@ -262,12 +268,12 @@ public:
       } else sprite.tail_x = sprite.tail_y = 0;
       sprite.paint.opacity = uint8_t(opacity + .5f);
       if(!sprite.paint.opacity || outside(sprite, picture)) continue;
-      set_paint(sprite.paint, particle, distance, camera.near_plane, red);
+      set_paint(sprite.paint, particle, distance, view, red);
       sprite.hard = particle.shape == ParticleShape3D::Spark;
       sprite.mirror_x = particle.variant & 1 ? image_size - 1 : 0;
       sprite.mirror_y = particle.variant & 2 ? image_size - 1 : 0;
       sprite.image = particle.shape == ParticleShape3D::Puff ? &images_->puff[particle.variant >> 2 & 1] : &images_->soft;
-      order_[count_] = {distance / particle.closer, uint16_t(count_)};
+      order_[count_] = {view.nearer(distance, particle.closer), uint16_t(count_)};
       ++count_;
     }
     order_count_ = count_;
@@ -396,16 +402,23 @@ private:
     return !(high_x > 0 && low_x < float(picture.width) && high_y > 0 && low_y < float(picture.height));
   }
 
-  static void set_paint(Paint &paint, const Particle3DValue &particle, float distance, float near_plane, RedEnd red) noexcept {
+  // 0 to 256.
+  static uint32_t fog_at(const effects::Fog &fog, const FaceView &view, float distance) noexcept {
+    return view.flat ? effects::fog_amount(fog, uint16_t(std::clamp(view.flat->stored(distance), 0.0f, depth_numerator)))
+                     : effects::fog_amount_at(fog, view.near_plane, distance);
+  }
+
+  static void set_paint(Paint &paint, const Particle3DValue &particle, float distance, const FaceView &view, RedEnd red) noexcept {
     const auto level = [](uint8_t value, uint32_t top) { return uint8_t((value * top + 127) / 255); };
     paint.high = level(red == RedEnd::High ? particle.color.r : particle.color.b, 31);
     paint.middle = level(particle.color.g, 63);
     paint.low = level(red == RedEnd::High ? particle.color.b : particle.color.r, 31);
     paint.hide = uint8_t(255 - particle.glow);
-    const float scale = depth_numerator * near_plane * particle.closer, depth = scale / distance;
+    const float scale = depth_numerator * view.near_plane * particle.closer;
+    const float depth = view.flat ? view.flat->stored(view.nearer(distance, particle.closer)) : scale / distance;
     paint.depth = uint16_t(std::clamp(depth, 1.0f, depth_numerator));
     // The fade ends at a surface one radius behind the centre.
-    uint32_t gap = uint32_t(std::clamp(float(paint.depth) - scale / (distance + particle.radius), 1.0f, depth_numerator));
+    uint32_t gap = uint32_t(std::clamp(view.flat ? -view.flat->step * particle.radius : float(paint.depth) - scale / (distance + particle.radius), 1.0f, depth_numerator));
     paint.shift = 0;
     for(; gap > 255; gap >>= 1) ++paint.shift;
     paint.reach = uint16_t(gap);
@@ -501,7 +514,7 @@ private:
         }
         upward = vec3d_cross(axis, across);
       } else {
-        across = vec3d_cross(axis, vec3d_subtract(view.eye, image.position));
+        across = vec3d_cross(axis, view.toward_eye(image.position));
         upward = axis;
         if(!vec3d_normalize(across)) {
           // Flying straight at the eye it is a dot.
@@ -581,7 +594,7 @@ private:
       const FaceCorner corners[3] = {corner(index[0]), corner(index[1]), corner(index[2])};
       const Vec3D out = vec3d_cross(vec3d_subtract(corners[1].at, corners[0].at), vec3d_subtract(corners[2].at, corners[0].at));
       // Camera space is mirrored: its third axis points away from the eye.
-      const bool faces_eye = out.x * corners[0].at.x + out.y * corners[0].at.y + out.z * corners[0].at.z > 0;
+      const bool faces_eye = view.flat ? out.z > 0 : out.x * corners[0].at.x + out.y * corners[0].at.y + out.z * corners[0].at.z > 0;
       auto &face = faces_[faces_eye ? front - 1 : face_count_];
       if(!build_face(face, view, paint, corners, false)) continue;
       pixels += shown_area(face, view);
@@ -601,7 +614,7 @@ private:
     face_count_ = 0;
     float fixed = 0;
     const auto hazy = [&](float opacity, float distance) {
-      return fog ? opacity * float(256 - effects::fog_amount_at(*fog, view.near_plane, std::max(distance, view.near_plane))) * (1.0f / 256) : opacity;
+      return fog ? opacity * float(256 - fog_at(*fog, view, std::max(distance, view.near_plane))) * (1.0f / 256) : opacity;
     };
     for(size_t i = 0; i < list.image_count && group_count < group_capacity_; ++i) {
       const auto &image = list.images[i];
@@ -614,15 +627,15 @@ private:
       if(group.shrinks) {
         const float reach = std::max(image.half_width, image.half_height);
         if(at.z <= view.near_plane || at.z >= view.far_plane || !(reach > 0)) continue;
-        group.x = view.middle_x + at.x / at.z * view.focal_x;
-        group.y = view.middle_y - at.y / at.z * view.focal_y;
-        group.radius_x = (image.facing == ParticleFacing3D::Upright ? image.half_width : reach) / at.z * view.focal_x;
-        group.radius_y = reach / at.z * view.focal_y;
+        group.x = view.middle_x + view.aside(at.x, at.z) * view.focal_x;
+        group.y = view.middle_y - view.aside(at.y, at.z) * view.focal_y;
+        group.radius_x = view.aside(image.facing == ParticleFacing3D::Upright ? image.half_width : reach, at.z) * view.focal_x;
+        group.radius_y = view.aside(reach, at.z) * view.focal_y;
         group.tail = 0;
         if(image.facing == ParticleFacing3D::Stretch) {
           const Vec3D end = view.see(along(image.position, image.axis, -1, {}, 0));
-          const float depth = std::max(end.z, view.near_plane), x = view.middle_x + end.x / depth * view.focal_x - group.x,
-                      y = view.middle_y - end.y / depth * view.focal_y - group.y;
+          const float depth = std::max(end.z, view.near_plane), x = view.middle_x + view.aside(end.x, depth) * view.focal_x - group.x,
+                      y = view.middle_y - view.aside(end.y, depth) * view.focal_y - group.y;
           group.tail = std::sqrt(x * x + y * y);
         }
       } else {
@@ -658,7 +671,7 @@ private:
         summary_.shrunk = uint16_t(summary_.shrunk + (scale < 1));
       }
       if(!group.count) continue;
-      order_[order_count_++] = {group.distance / group.closer, uint16_t(first_group + i)};
+      order_[order_count_++] = {view.nearer(group.distance, group.closer), uint16_t(first_group + i)};
       ++summary_.groups;
     }
   }
