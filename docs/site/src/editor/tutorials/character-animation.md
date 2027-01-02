@@ -20,19 +20,21 @@ The `keeper` model has both, in `assets/rig`. It has no clips called run or aim.
 
 ## 1. Play a clip
 
-1. Open `scenes/world.scene` and select `keeper`.
+1. Open `scenes/main.scene` and select `keeper`.
 2. Choose **Add Component > Animator3D**. It says what is missing.
 3. Set `skeleton` to `assets/rig/keeper.skel.json`.
 4. Set `animations` to `assets/rig/keeper.anim3d.json`.
 5. Open `clip` and choose `idle`.
 
-The arms of the character drop a little: the view shows the first pose of the clip. Choose `stride` to see another pose, then `idle` again. Click **Run** to see it move: the character now breathes.
+The arms of the character drop a little. Below the view there is now a row of controls. Click **Play** there: the character breathes. Open **Clip** in that row, choose `stride` and watch the walk. This only changes the view, not your scene; see [Preview animations](../three-d.md#preview-animations).
 
-<!-- shot: tut-animate/animator.png | keeper selected with Animator3D open, clip list open showing idle, stride and aim; project My World; Scene Viewport and Entities -->
+<!-- shot: tut-animate/animator.png | keeper selected with Animator3D open, clip list open showing idle and stride, the preview row below the view; project My World; Scene Viewport and Entities -->
 
 ## 2. Blend between clips
 
 Set `fade_seconds` to `0.2`. Every change of clip now takes 0.2 seconds. Without it, the character snaps from one pose to the next.
+
+To see the blend, choose `idle` under **Clip** and `stride` under **Change to** in the row below the view, then click **Play**.
 
 ## 3. Add a clip for aiming
 
@@ -57,8 +59,8 @@ Each line that starts with `{"bone"` turns one bone. Bone 1 is the chest, bone 3
 ## 4. Choose the upper body
 
 1. Select `keeper`.
-2. Set `upper_bone` to `chest`. The chest and every bone below it in the skeleton are now the upper body: the arms and the head.
-3. Set `clip` to `stride` and `upper_clip` to `aim`. The view shows both at once: walking legs and raised arms.
+2. Set `upper_bone` to `chest`. The chest and every bone below it in the skeleton are now the upper body: the arms and the head. Turn on **Skeleton** below the view to see them in orange.
+3. Set `clip` to `stride` and `upper_clip` to `aim`. The view shows both at once: walking legs and raised arms. Click **Play** to see them move.
 4. Clear `upper_clip` again and set `clip` back to `idle`. The code chooses them from here.
 
 ## 5. Write the code
@@ -164,7 +166,8 @@ Export a model with one skeleton and its clips as `.glb`, for example from Blend
 | The view says that the animation file is broken. | A comma or a bracket is missing. The lines you paste end with a comma. |
 | The component asks for an `upper_bone`. | `upper_clip` needs one. Choose `chest`. |
 | The whole body aims and the legs stop. | You set `clip` to `aim`. Set `upper_clip` instead. |
-| The character stays in one pose in the view. | That is normal. The view shows the first pose. Click **Run**. |
+| The character stays in one pose in the view. | Click **Play** below the view. |
+| There are no controls below the view. | Select `keeper`. If a file is missing or broken, the view says so instead. |
 | The character walks backwards. | The code expects a model that looks along -Z. An imported model that looks along +Z needs `std::atan2(x, z)` in `face()`. |
 
 ## Where to go next

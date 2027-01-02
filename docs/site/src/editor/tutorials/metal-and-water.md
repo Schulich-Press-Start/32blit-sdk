@@ -12,38 +12,36 @@ You will need:
 
 ## 1. Give them something to mirror
 
-Metal and water show what is around them, so start with a sky. <!-- update after the sky panel -->
+Metal and water show what is around them, so start with a sky.
 
-1. Open `scenes/world.scene`. If there is no `sky` entity, click **Add entity...**, type `sky`, click **Create** and choose **Add Component > Sky3D**.
-2. Set `time` to `9` and `clouds` to `0.35`, and turn `drive_light` on.
-3. If you changed the light for a night scene, set `r`, `g` and `b` of `directional` back to `255`, `intensity` to `1` and `ambient` to `0.65`.
+1. Open `scenes/main.scene`. If there is no `sky` entity, click **Add entity...**, type `sky`, click **Create** and choose **Add Component > Sky3D**.
+2. Open **Preset** and choose **Clear Day**.
 
 ## 2. Make a golden ball
 
-1. Choose **Scene tools... > Add mesh...** and pick `assets/mesh/sphere.mesh.json`.
-2. Set its position to `-2`, `0.55`, `-0.5`.
-3. Set **Material override** to `assets/material/gold.material.json`.
-4. Open **Reflection** and choose **Gold**.
+1. Choose **Scene tools... > Add shape... > Sphere**.
+2. Set its position to `-2`, `0`, `-0.5`.
+3. Under `MeshRenderer3D`, open **Reflection** and choose **Gold**.
 
-The yellow ball turns into metal. Turn the view around it: the bright spots move over the surface. That movement is what makes it look real.
+The white ball turns into metal. Turn the view around it: the bright spots move over the surface. That movement is what makes it look real.
 
 ## 3. Compare the other looks
 
-1. Click **...** at the top of the inspector, choose **Duplicate entity...**, type `chrome_ball` and click **Create copy**. Set its position to `-3.3`, `0.55`, `-0.5` and **Reflection** to **Chrome**.
-2. Duplicate it once more as `sky_ball`. Set its position to `-4.6`, `0.55`, `-0.5` and **Reflection** to **Sky**.
+1. Click **...** at the top of the inspector, choose **Duplicate entity...**, type `chrome_ball` and click **Create copy**. Set its position to `-3.3`, `0`, `-0.5` and **Reflection** to **Chrome**.
+2. Duplicate it once more as `sky_ball`. Set its position to `-4.6`, `0`, `-0.5` and **Reflection** to **Sky**.
 
-**Chrome**, **Gold**, **Copper** and **DarkSteel** mirror a built-in picture of a bright room. They look the same in every scene. **Sky** mirrors the colours and the sun of your `Sky3D`. Change `time` to `17.2` and watch: only `sky_ball` turns orange. Set it back to `9`.
+**Chrome**, **Gold**, **Copper** and **DarkSteel** mirror a built-in picture of a bright room. They look the same in every scene. **Sky** mirrors the colours and the sun of your `Sky3D`. Select `sky`, choose the preset **Sunset** and watch: `sky_ball` takes the colours of the evening sky. Then choose **Clear Day** again.
 
 > Note: Other objects never appear in a reflection. The character does not see itself in the ball.
 
-<!-- shot: tut-metal/three-balls.png | Gold, chrome and sky balls side by side at time 9, sky_ball selected with Reflection open in the inspector; project My World -->
+<!-- shot: tut-metal/three-balls.png | Gold, chrome and sky balls side by side with the preset Clear Day, sky_ball selected with Reflection open in the inspector; project My World -->
 
 ## 4. Mix metal and colour
 
 Pure metal hides the colour of the object. Mix the two for car paint or polished stone.
 
 1. Select `chrome_ball`.
-2. Set **Material override** to `assets/material/violet.material.json`.
+2. Click **Color** and choose violet.
 3. Set **Reflection strength** to `0.5`.
 
 The ball is violet with a shine. Use **Reflection tint** to colour the reflection itself.
@@ -54,7 +52,7 @@ To make only one part of a model shiny, such as the blade of a sword, set **Refl
 
 1. Choose **Scene tools... > Add mesh...** and pick `assets/mesh/fountain.mesh.json`.
 2. Set its position to `0`, `0`, `-3.8` and **Material override** to `assets/material/vertex.material.json`. The model has its own colours, and this white material shows them.
-3. Choose **Add Component > Collider3D**. Set `shape` to **Cylinder**, `radius` to `1.78`, `half_height` to `0.33` and `offset_y` to `0.33`.
+3. Choose **Add Component > Collider3D**. Set `shape` to **Cylinder** and click **Fit to model**.
 
 The fountain is empty.
 

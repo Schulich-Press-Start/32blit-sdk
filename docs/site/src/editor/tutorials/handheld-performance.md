@@ -2,7 +2,7 @@
 title: Make it run well on the handheld
 nav_title: Run well on a handheld
 order: 120
-summary: Measure what a 3D scene costs, learn which effects take the most time, switch off the right things first, and choose a frame mode.
+summary: Measure what a 3D scene costs, learn which effects take the most time, switch off the right things first, and choose a frame mode without code.
 ---
 
 In this tutorial you put numbers on the screen, find out what your scene spends its time on, and make it faster. A PC draws the courtyard without effort. The SDK draws 3D on the processor, and the processor of a Miyoo handheld is much slower, so what you choose matters there.
@@ -67,7 +67,7 @@ Click **Run**. Two lines appear at the top left. 1000 us is 1 ms, so `3D 5200 us
 
 ## 3. Measure the right way
 
-- **Use a Release build.** **Run** makes a Debug build, which is much slower. In the project folder, run:
+- **Use a Release build.** **Run** makes a Debug build. Your own code is slower in it, and so are the times. In the project folder, run:
 
   ```text
   cmake --build build-windows --config Release --target game
@@ -86,6 +86,7 @@ These times were measured on a Miyoo Mini Plus at 1 GHz with a 320x240 picture, 
 | --- | --- |
 | Sky without clouds | 0.2 ms |
 | Sky with clouds | 0.6 ms |
+| A [painted sky](../../start/3d-scenes.md#a-painted-sky) that fills the screen | 0.8 to 1.4 ms |
 | Fog | 0.5 ms |
 | Rain / snow at full `amount` | 0.6 ms / 0.4 ms |
 | Lens flare, while you see the sun | 0.6 ms |
@@ -112,7 +113,7 @@ Go from top to bottom and stop when the game is fast enough. Measure after each 
 4. **Glow.** Turn `bloom_enabled` off in `PostFx3D`.
 5. **Large light pools.** Make the `angle` or the `range` of a spot light smaller. Keep all pools together under about 40% of the screen.
 6. **Particles.** Lower `amount` first, then `size`.
-7. **Clouds.** Set `clouds` to `0`.
+7. **Clouds.** In `Sky3D`, set the **Type** of the clouds to **None**.
 8. **Still lights.** [Bake](lights-and-shadows.md#8-bake-the-light-that-never-moves) lamps that never change. Four point lights cost about 20% with **Gouraud** and 10% with **Flat**. Baked light costs nothing extra.
 
 Two settings do more harm than you may expect:
@@ -122,74 +123,24 @@ Two settings do more harm than you may expect:
 
 ## 6. Use both processor cores
 
-The Miyoo Mini Plus has two cores. Let the renderer use both: add these lines to `CMakeLists.txt`, above `find_package`:
+The Miyoo Mini Plus has two cores. A 3D project made with **File > New Project...** already draws with both, so there is nothing to do. In a test scene this made the picture ready in 43% less time.
 
-```text
-set(BLIT3D_RENDER_THREADS 2 CACHE STRING "Blit3D native rendering threads (1 or 2)")
-set(BLIT3D_BANDS 4 CACHE STRING "Blit3D rendering bands")
-```
-
-Then click **Stop** if the game runs, delete the `build-windows` folder in Windows Explorer and build again. CMake remembers the old values in that folder and would ignore the new ones.
-
-In a test scene the picture was ready in 43% less time.
+An older project, or one with its own build settings, may draw with one. See [Build settings for Linux handhelds](../../start/3d-performance.md#build-settings-for-linux-handhelds).
 
 ## 7. Choose a frame mode
 
-If the picture is still too slow, change when it is drawn. You choose the mode in code. The editor has no setting for it.
+If the picture is still too slow, change how it is made. Stop the game, save everything, and choose **File > Project Rendering > 3D Frame Mode**. The next **Run** uses it. You need no code.
 
 | Mode | What it does | Use it when |
 | --- | --- | --- |
-| `Off` | Draws, then shows. The default. | The game is fast enough. |
-| `Overlap` | Draws the next picture while the game does its other work. Everything appears one frame later. | Game code, HUD and drawing together take too long. |
-| `Adaptive` | Draws normally, and moves the last picture to fit the camera while the scene is too slow. | Only some places are slow. |
-| `Always` | Always does that when the quality is good enough. | The world is too heavy everywhere, and little in it moves. |
+| **Off** | Draws, then shows. The default. | The game is fast enough. |
+| **Overlap** | Draws the next picture while the game does its other work. Everything appears one frame later. | Game code, HUD and drawing together take too long. |
+| **Adaptive** | Works like **Off**, and like **Always** while the scene is too slow. | Only some places are slow. |
+| **Always** | Moves the last picture to follow the camera while the next one is drawn. | The world is too heavy everywhere, and little in it moves. |
 
-`Overlap` is the safe one to try first: every picture is real. In a test game it raised the rate from 55 to 60 frames per second. To use it, add:
+Try **Overlap** first: every picture is exact. In a test game it raised the rate from 55 to 60 frames per second. With it, the 3D time on the screen is only the time your game waits for the picture, so compare the frame rate instead.
 
-```cpp chain=world3d
-std::unique_ptr<sdk::Reprojection3D> frames;
-
-// The game's camera at the time of this picture.
-bool find_camera(uint32_t time, sdk::Camera3DValue &camera) {
-  const sdk::Entity entity = game.world.find("camera");
-  const sdk::Camera3D *lens = game.world.get<sdk::Camera3D>(entity);
-  sdk::Transform3D pose;
-  if(lens == nullptr || !game.sample_render_transform(entity, time, pose)) {
-    return false;
-  }
-  return sdk::to_camera3d_value(pose, *lens, camera) == nullptr;
-}
-
-void draw_world(uint32_t time) {
-  sdk::Camera3DValue camera;
-  sdk::Error3D error = sdk::Error3D::None;
-  if(!find_camera(time, camera) || !frames->render(blit::screen, camera, {}, error)) {
-    view->render_or_report(blit::screen);
-  }
-}
-```
-
-Put `frames` below the line that declares `view`. Create it in `init()`:
-
-```cpp chain=world3d
-void init() {
-  if(!sdk::set_screen_mode_3d()) {
-    return;
-  }
-  view = std::make_unique<sdk::GameScene3D>(game);
-  sdk::ReprojectionSettings3D settings;
-  settings.mode = sdk::ReprojectionMode3D::Overlap;
-  frames = std::make_unique<sdk::Reprojection3D>(view->scene(), settings);
-  view->attach(frames.get());
-  ready = game.open();
-}
-```
-
-In `render()`, replace `view->render_or_report(blit::screen);` with `draw_world(time);`.
-
-With `Overlap`, the 3D time on the screen is only the time your game waits for the picture. Compare the frame rate instead.
-
-`Adaptive` and `Always` can smear the picture, and moving things need extra care. Read [3D reprojection](../../start/3d-reprojection.md) before you use them.
+**Always** and **Adaptive** can smear the edges of the picture, and moving meshes move in steps. [Choose a mode without code](../../start/3d-reprojection.md#choose-a-mode-without-code) explains what each mode costs.
 
 If 60 is out of reach, a steady 30 looks better than a rate that jumps. Choose **File > Project Rendering**, set **Render target (FPS)** to `30`, turn on **Motion interpolation** and click **Save Rendering**.
 
@@ -197,7 +148,7 @@ If 60 is out of reach, a steady 30 looks better than a rate that jumps. Choose *
 
 | Problem | Fix |
 | --- | --- |
-| The game is slow on the PC. | You measured a Debug build. Build Release. |
+| The times on the PC look too high. | You measured a Debug build. Build Release. |
 | The frame rate does not change, whatever you switch off. | It is already at its limit of 60. Watch the 3D time. |
 | A setting helped on the PC but not on the handheld. | The two are different. Trust the handheld. |
 | The Release game starts with an error about the screen size. | Start it with `--panel 320x240`, or the size of your 3D Resolution. |
