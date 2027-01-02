@@ -16,19 +16,19 @@ entity cobblestone
   Collider3D size_x=14 size_y=0.22 size_z=12 offset_y=-0.11
 entity north_wall
   Transform3D x=0 y=0.70 z=-5.85 scale_x=14 scale_y=1.4 scale_z=0.3
-  MeshRenderer3D mesh=assets/mesh/wall_block.mesh.json material=assets/material/brick.material.json lighting=1 texture_mapping=1 double_sided=false
+  MeshRenderer3D mesh=assets/mesh/wall_block.mesh.json material=assets/material/brick.material.json lighting=1 texture_mapping=0 double_sided=false
   Collider3D
 entity south_wall
   Transform3D x=0 y=0.36 z=5.85 scale_x=14 scale_y=0.72 scale_z=0.3
-  MeshRenderer3D mesh=assets/mesh/wall_block.mesh.json material=assets/material/brick.material.json lighting=1 texture_mapping=1 double_sided=false
+  MeshRenderer3D mesh=assets/mesh/wall_block.mesh.json material=assets/material/brick.material.json lighting=1 texture_mapping=0 double_sided=false
   Collider3D
 entity west_wall
   Transform3D x=-6.85 y=0.58 z=0 rotation_y=0.707107 rotation_w=0.707107 scale_x=12 scale_y=1.16 scale_z=0.3
-  MeshRenderer3D mesh=assets/mesh/wall_block.mesh.json material=assets/material/brick.material.json lighting=1 texture_mapping=1 double_sided=false
+  MeshRenderer3D mesh=assets/mesh/wall_block.mesh.json material=assets/material/brick.material.json lighting=1 texture_mapping=0 double_sided=false
   Collider3D
 entity east_wall
   Transform3D x=6.85 y=0.58 z=0 rotation_y=0.707107 rotation_w=0.707107 scale_x=12 scale_y=1.16 scale_z=0.3
-  MeshRenderer3D mesh=assets/mesh/wall_block.mesh.json material=assets/material/brick.material.json lighting=1 texture_mapping=1 double_sided=false
+  MeshRenderer3D mesh=assets/mesh/wall_block.mesh.json material=assets/material/brick.material.json lighting=1 texture_mapping=0 double_sided=false
   Collider3D
 entity sunset_colonnade
   Transform3D z=-5.54

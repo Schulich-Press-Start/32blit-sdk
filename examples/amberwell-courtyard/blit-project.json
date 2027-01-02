@@ -6,6 +6,7 @@
   "render3d": {"width": 320, "height": 240},
   "render_fps": 60,
   "motion_interpolation": true,
+  "mipmaps": true,
   "windows": {
     "preset": "windows",
     "build_dir": "build-windows",
