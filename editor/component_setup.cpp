@@ -3,8 +3,16 @@
 #include "entity_reference.hpp"
 #include "registry.hpp"
 
+#include <algorithm>
+#include <fstream>
+
 namespace editor {
   namespace {
+    bool three_d_component(const std::string &name) {
+      if(name.size() < 2 || name.compare(name.size() - 2, 2, "3D") != 0) return false;
+      const auto *type = sdk::find_component(name.c_str());
+      return type && type->builtin;
+    }
     struct Companion { const char *component, *needs; };
     // In the order to report them. The 3D rows follow the checks Scene3D::prepare makes; the 2D rows name what a
     // component silently does nothing without.
@@ -44,6 +52,26 @@ namespace editor {
       {"Door", "scene", "Choose the scene this door leads to."},
       {"Door", "arrival", "Choose where the player arrives."},
     };
+  }
+
+  bool uses_three_d(const sdk::SceneDocument &scene) {
+    for(const auto &object : scene.objects())
+      for(auto c = object.first_component; c != sdk::scene_end; c = scene.component(c).next)
+        if(three_d_component(scene.type(scene.component(c).type)->name)) return true;
+    return false;
+  }
+
+  bool uses_three_d(const std::filesystem::path &root, const std::vector<std::string> &scenes) {
+    return std::any_of(scenes.begin(), scenes.end(), [&](const std::string &scene) {
+      std::ifstream input(root / std::filesystem::u8path(scene));
+      // A component is the first word of an indented line.
+      for(std::string line; std::getline(input, line);) {
+        const auto start = line.find_first_not_of(" \t");
+        if(start == line.npos || start == 0) continue;
+        if(three_d_component(line.substr(start, line.find_first_of(" \t\r", start) - start))) return true;
+      }
+      return false;
+    });
   }
 
   const char *component_value(const sdk::SceneDocument &scene, const sdk::SceneObject &object, std::string_view component,

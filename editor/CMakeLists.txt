@@ -95,6 +95,7 @@ add_executable(${editor_target}
   editor_app.cpp
   editor_commands.cpp
   editor_menus.cpp
+  editor_project_settings.cpp
   editor_scene_tabs.cpp
   workspace.cpp
   appearance.cpp
