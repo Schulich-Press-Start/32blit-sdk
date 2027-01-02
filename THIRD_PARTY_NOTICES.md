@@ -40,7 +40,8 @@ Not in the table:
 - **Tools that only run on your computer.** CMake, Python, Pillow, NumPy, zstandard, defusedxml, the `32blit` tools, Doxygen, markdown-it-py and Pygments are installed by you and are not copied into a game or into this repository.
 - **The documentation site.** Its style sheet and script are our own, and it uses the fonts of your system.
 - **The editor's text** uses Segoe UI from Windows. The font is read from your computer, not copied.
-- **Example art and sound** were made for the SDK, with exceptions whose origin is not recorded: the two menu sounds `menu-focus.wav` and `menu-confirm.wav` in `examples/garden-walk/assets`. The origin of the logo in `editor/editor.ico` is not recorded either.
+- **Example art and sound** were made for the SDK, including the two menu sounds `menu-focus.wav` and `menu-confirm.wav` in `examples/garden-walk/assets`.
+- **The logo** in `editor/editor.ico` was made by the Schulich Press Start organization and edited for the editor.
 
 The USB libraries of the 32blit firmware are under ST's licence SLA0044, which allows them only on ST's own processors. Its text is at https://www.st.com/SLA0044.
 
