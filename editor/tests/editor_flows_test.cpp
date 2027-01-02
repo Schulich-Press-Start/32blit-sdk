@@ -12,6 +12,7 @@
 #include "check.hpp"
 
 #include <imgui_internal.h>
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -860,6 +861,49 @@ namespace editor {
         CHECK(!view.dirty(false));
       }
     }
+
+    static void a_thin_floor_hides_its_underside_and_near_things_stay_whole() {
+      EditorTestAccess test;
+      // One piece, as an imported model: red all around, and with a white top drawn last.
+      const auto box = [](float x, float y, float z, bool white_top) {
+        auto vertices = nlohmann::json::array(), colors = nlohmann::json::array();
+        for(int i = 0; i < 12; ++i) {
+          const int corner = i < 8 ? i : i - 8 < 2 ? i - 6 : i - 4;
+          vertices.push_back({corner & 1 ? x : -x, corner & 2 ? y : -y, corner & 4 ? z : -z, 0, 1, 0, 0, 0});
+          colors.push_back({255, i < 8 || !white_top ? 0 : 255, i < 8 || !white_top ? 0 : 255});
+        }
+        return nlohmann::json{{"version", 1}, {"vertices", vertices}, {"colors", colors}, {"primitives", {{{"indices",
+          {0, 1, 5, 0, 5, 4, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5, 4, 5, 7, 4, 7, 6, 0, 2, 3, 0, 3, 1, 8, 10, 11, 8, 11, 9}}}}}}.dump();
+      };
+      write(test.root / "assets/floor.mesh.json", box(12, .11f, 12, true));
+      write(test.root / "assets/card.mesh.json", box(.05f, .05f, .05f, false));
+      write(test.root / "scenes/yard.scene", "scene 1 Yard\nentity camera\n  Transform3D z=6\n  Camera3D\n"
+        "entity floor\n  Transform3D\n  MeshRenderer3D mesh=assets/floor.mesh.json lighting=0\n"
+        "entity card\n  Transform3D\n  MeshRenderer3D mesh=assets/card.mesh.json lighting=0\n");
+      auto &view = test.open("scenes/yard.scene");
+      const auto red = [](uint32_t pixel) { return (pixel & 255) > 200 && (pixel >> 8 & 255) < 60; };
+      const auto white = [](uint32_t pixel) { return (pixel & 255) > 200 && (pixel >> 8 & 255) > 200; };
+      // From the start distance only the edge of the floor is red: a few rows, not bands across it.
+      auto pixels = test.image(view);
+      const auto top = std::count_if(pixels.begin(), pixels.end(), white), rest = std::count_if(pixels.begin(), pixels.end(), red);
+      CHECK(top > 1000 && rest < top / 10);
+
+      // A small thing close to the eye, while the view still aims at the floor far behind it.
+      const auto middle = pixels.size() / 2 + 80;
+      ImVec2 over{(test.canvas_min.x + test.canvas_max.x) * .5f, (test.canvas_min.y + test.canvas_max.y) * .5f};
+      test.point(view, over, false);
+      ImGui::GetIO().AddMouseWheelEvent(0, 10);
+      test.point(view, over, false);
+      pixels = test.image(view);
+      CHECK(white(pixels[middle]));
+      const float distance = std::sqrt(24 * 24 * 2 + .22f * .22f) * .5f * 2.5f * std::exp(-1.5f) - .2f;
+      const auto at = [&](float part) { return std::to_string(part * distance); };
+      CHECK(view.commit_three_d(view.scene_.find_object("card", false), "Transform3D",
+        {{"x", at(std::sin(.6f) * std::cos(.35f))}, {"y", at(std::sin(.35f))}, {"z", at(std::cos(.6f) * std::cos(.35f))}}));
+      pixels = test.image(view);
+      CHECK(red(pixels[middle]));
+      view.history(false, false);
+    }
 #endif
 
     static void dragging_a_2d_box_is_one_undo_step_and_leaves_the_entity() {
@@ -1022,6 +1066,7 @@ int main(int argc, char **argv) {
   Test::a_new_3d_project_starts_with_something_to_see();
   Test::the_view_follows_the_mipmaps_setting_at_once();
   Test::copied_files_are_in_every_3d_list_after_a_refresh();
+  Test::a_thin_floor_hides_its_underside_and_near_things_stay_whole();
   Test::a_3d_project_has_2d_scenes_too();
   Test::the_first_3d_component_offers_3d_and_run_asks_again();
 #endif
