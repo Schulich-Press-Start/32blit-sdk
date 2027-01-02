@@ -59,6 +59,10 @@ Open a trusted project with **File → Open Project...** on Windows, or pass `--
 
 **Preview**, **Restart Preview**, **Run** and **Live Run** save every change first. If a file cannot be saved, nothing starts and a window names the file and the reason. For configuration, build, and game output, open **Tools → Build / Game Log**; a failed build or game opens it at the first error. **File → Reconfigure** configures without launching.
 
+**Run** builds in Debug, so you can stop at a breakpoint in your own code and look at every variable. With Visual Studio, the SDK's drawing, physics and scene code is optimized even then, so a 3D game does not slow down while you work on it. Code you write yourself runs at Debug speed; measure it in a Release build: `cmake --build build-windows --config Release --target game`.
+
+**File → Project Rendering → 3D Frame Mode** chooses how a 3D game makes its frames. It is saved as `frame_mode` in `blit-project.json`, and the next start uses it. **Off**, the default, draws each frame and then shows it. **Overlap** uses a second processor core and shows the exact picture one frame later. **Always** and **Adaptive** shift the last picture to follow the camera, which is smoother in a world that stands still, but can smear at edges. Keep **Off** until the game is too slow on the device you build it for.
+
 The log follows running command output while scrolled to the bottom. Scroll up to read earlier output without jumping; scroll to the bottom to resume following.
 
 Native SDL games configure stdout as unbuffered before `init()`, including Release builds, so `printf` and `blit::log` output appear in **Build / Game Log** while the game is running; no `fflush(stdout)` is needed. Rebuild an older executable with the updated SDK to get this behavior.

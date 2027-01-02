@@ -483,6 +483,10 @@ namespace sdk {
     /// @return false when there is no active scene, no single active camera, or the point is at
     /// or behind the camera.
     bool world_to_screen(Vec3D world, ProjectPoint3D &output) const noexcept;
+    /// @brief The camera render() draws with: the scene's one active Camera3D at the current render time.
+    /// @param output Receives the camera.
+    /// @return false when there is no active scene or no single active camera.
+    bool active_camera(Camera3DValue &output) const noexcept;
     /// @brief Where a world-space ray first meets a collider, against the prepared scene.
     /// Hitscan, line-of-sight, camera wall push-in and ground probes all ask this, and the answer
     /// comes from the colliders the level already has rather than from the drawn triangles, so it

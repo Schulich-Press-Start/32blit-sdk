@@ -854,6 +854,7 @@ namespace sdk {
       if(success && p.opening) {
         blit::set_render_rate(p.opening_settings.render_fps);
         p.owner.set_motion_interpolation(p.opening_settings.motion_interpolation);
+        if(p.owner.load_hooks_.opened) p.owner.load_hooks_.opened(p.owner.load_hooks_.context, p.opening_settings);
       }
       if(success && p.on_loaded) p.on_loaded();
       if(success) p.owner.reset_render_interpolation();

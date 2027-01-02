@@ -17,6 +17,7 @@ namespace sdk {
   class ProjectAssets;
   class SceneDocument;
   class SceneRuntime;
+  struct RenderSettings;
   struct SceneError;
   struct Transform3D;
   namespace detail { class MotionInterpolation; }
@@ -90,6 +91,8 @@ namespace sdk {
       void (*update)(void *, uint32_t time) = nullptr;
       /// @brief Hold the attachment's simulation clock while a modal ScreenUi pauses the world.
       void (*pause)(void *, uint32_t now) noexcept = nullptr;
+      /// @brief Apply the project's render settings after a successful open, before on_loaded.
+      void (*opened)(void *, const RenderSettings &) noexcept = nullptr;
     };
     /// @brief Attach before open; the hook context must outlive the attachment.
     /// @param hooks The callbacks.
@@ -128,7 +131,7 @@ namespace sdk {
     /// @brief Attach any game-defined component pools to world before calling open() in init().
     /// Loads startup_scene when supplied, otherwise the manifest scene; on_loaded runs after successful loads.
     /// A failed reload leaves the last playable scene and its assets intact.
-    /// Successful opens apply project render_fps and motion_interpolation settings.
+    /// Successful opens apply project render_fps, motion_interpolation and frame_mode settings.
     /// Failed opens preserve the running rate and interpolation history, and log the error once
     /// as "file:line: message" through blit::log.
     /// @param on_loaded Called after every successful load, travel or restore; may be null.

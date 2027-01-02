@@ -19,6 +19,22 @@ TEST(RenderSettings, DefaultsAndExplicitModesAreIndependentOfResolution) {
   }
 }
 
+TEST(RenderSettings, FrameModeIsSavedByNameAndLeftOutWhenOff) {
+  using Mode = sdk::ReprojectionMode3D;
+  EXPECT_EQ(sdk::read_render_settings(Json::object()).frame_mode, Mode::Off);
+  EXPECT_EQ(sdk::read_render_settings(Json{{"frame_mode", "off"}}).frame_mode, Mode::Off);
+  Json manifest = Json::object();
+  for(const auto &[mode, name] : {std::pair{Mode::Overlap, "overlap"}, {Mode::Always, "always"}, {Mode::Adaptive, "adaptive"}}) {
+    sdk::write_render_settings(manifest, {60, false, mode});
+    EXPECT_EQ(manifest.at("frame_mode"), name);
+    EXPECT_EQ(sdk::read_render_settings(manifest).frame_mode, mode);
+  }
+  sdk::write_render_settings(manifest, {60, false});
+  EXPECT_FALSE(manifest.contains("frame_mode"));
+  for(const auto &invalid : {Json("Overlap"), Json(""), Json(true), Json(1), Json(nullptr)})
+    EXPECT_THROW(sdk::read_render_settings(Json{{"frame_mode", invalid}}), std::runtime_error);
+}
+
 TEST(RenderSettings, InvalidValuesDoNotSilentlyTruncateOrReset) {
   for(const auto &fps : {Json(-1), Json(0), Json(241), Json(UINT64_MAX), Json(60.5), Json("60"), Json(true), Json(nullptr)})
     EXPECT_THROW(sdk::read_render_settings(Json{{"render_fps", fps}}), std::runtime_error);

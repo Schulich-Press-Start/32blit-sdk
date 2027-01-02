@@ -196,6 +196,12 @@ namespace {
     CHECK(files.read()["render_fps"] == 240 && files.read()["motion_interpolation"] == false);
     project.set_render_settings({1, true});
     CHECK(files.read()["render_fps"] == 1);
+    CHECK(!files.read().contains("frame_mode"));
+    project.set_render_settings({60, false, sdk::ReprojectionMode3D::Overlap});
+    CHECK(files.read()["frame_mode"] == "overlap");
+    CHECK(editor::Project(files.root.u8string().c_str()).render_settings().frame_mode == sdk::ReprojectionMode3D::Overlap);
+    project.set_render_settings({60, false});
+    CHECK(!files.read().contains("frame_mode"));
   }
 
   void render_settings_conflicts_are_transactional() {

@@ -4245,13 +4245,14 @@ BLIT3D_VARIANT_BEGIN
     return billboard_corners3d(placed.pose,placed.value,camera,output);
   }
 
-  bool Scene3D::world_to_screen(Vec3D world_point,ProjectPoint3D &output) const noexcept {
+  bool Scene3D::active_camera(Camera3DValue &output) const noexcept {
     auto *state=impl_->active.get();
-    if(!state) return false;
     Error3D error;
-    if(!impl_->render_values(*state,error)) return false;
+    return state && impl_->render_values(*state,error) && impl_->screen_camera(*state,output);
+  }
+  bool Scene3D::world_to_screen(Vec3D world_point,ProjectPoint3D &output) const noexcept {
     Camera3DValue camera;
-    if(!impl_->screen_camera(*state,camera)) return false;
+    if(!active_camera(camera)) return false;
     return project_point3d(world_point,camera,Renderer3D::screen_width(),Renderer3D::screen_height(),output);
   }
   bool Scene3D::sphere_cast_3d(Vec3D origin,Vec3D direction,float max_distance,float radius,uint32_t mask,

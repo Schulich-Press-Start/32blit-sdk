@@ -1,5 +1,6 @@
 #include "scene_3d_game.hpp"
 #include "project_assets.hpp"
+#include "render_settings.hpp"
 
 #include <utility>
 
@@ -22,7 +23,7 @@ namespace sdk {
       controllers_(game.world, game.world.capacity()), triggers_(game.world, game.world.capacity()),
       camera_rigs_(game.world, game.world.capacity()), animators_(game.world, game.world.capacity()),
       ragdolls_(game.world, game.world.capacity()), round_shadows_(game.world, game.world.capacity()), lods_(game.world, game.world.capacity()), scene_(std::move(session)) {
-    game_.set_load_hooks({this, prepare, finish, preload, retain, prepare_restore, true, update_hook, pause_hook});
+    game_.set_load_hooks({this, prepare, finish, preload, retain, prepare_restore, true, update_hook, pause_hook, opened});
     scene_.set_render_transform_sampler({&game_, render_time, sample_transform, interpolation_enabled});
   }
   GameScene3D::~GameScene3D() {
@@ -31,6 +32,10 @@ namespace sdk {
   }
 
   void GameScene3D::attach(Reprojection3D *reprojection) noexcept {
+    attached_ = reprojection != nullptr;
+    set_seams(attached_ ? reprojection : frames_.get());
+  }
+  void GameScene3D::set_seams(Reprojection3D *reprojection) noexcept {
     game_.set_seam_hooks(reprojection ? GameScene::SeamHooks{reprojection, seam_approaching, seam_crossed}
                                       : GameScene::SeamHooks{});
   }
@@ -62,9 +67,34 @@ namespace sdk {
 
   void GameScene3D::pause_hook(void *context, uint32_t now) noexcept { static_cast<GameScene3D *>(context)->reset_clock(now); }
 
+  void GameScene3D::opened(void *context, const RenderSettings &settings) noexcept {
+    static_cast<GameScene3D *>(context)->set_frame_mode(settings.frame_mode);
+  }
+
+  // Sprites drawn after a warp are unlit cutouts without a tint, so only those keep their look there.
+  bool GameScene3D::plain_sprite(const void *context, Entity entity) noexcept {
+    const auto *sprite = static_cast<const GameScene *>(context)->world.get<Sprite3D>(entity);
+    return sprite && !sprite->lit && sprite->blend == BillboardBlend3D::Cutout &&
+           sprite->r == 255 && sprite->g == 255 && sprite->b == 255 && sprite->opacity == 255;
+  }
+
+  bool GameScene3D::render_frame(blit::Surface &surface, Error3D &error) {
+    if(attached_) return scene_.render(surface, error);
+    if(!frames_) {
+      if(frame_mode_ == ReprojectionMode3D::Off || !Reprojection3D::available()) return scene_.render(surface, error);
+      frames_ = std::make_unique<Reprojection3D>(scene_);
+      set_seams(frames_.get());
+    }
+    if(frames_->mode() != frame_mode_) frames_->set_mode(frame_mode_);
+    Camera3DValue camera;
+    if(scene_.active_camera(camera) && frames_->render(surface, camera, {&game_, plain_sprite}, error)) return true;
+    // Ropes cannot be drawn by the render thread. This also reports a missing camera as it always was.
+    return scene_.render(surface, error);
+  }
+
   bool GameScene3D::render_or_report(blit::Surface &surface, blit::Point text_at) {
     Error3D error = Error3D::None;
-    if(scene_.render(surface, error)) {
+    if(render_frame(surface, error)) {
       reported_render_error_ = Error3D::None;
       return true;
     }
