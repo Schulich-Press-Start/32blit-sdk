@@ -2,7 +2,7 @@ scene 1 AmberwellCourtyard
 
 entity sky
   Transform3D
-  Sky3D time=17.5 sunset_yaw=26 clouds=0.35 lens_flare=0.6
+  Sky3D time=17.5 sunset_yaw=26 clouds=0.5 cloud_speed=12 cloud_size=0.6 cloud_softness=0.3 cloud_detail=0.3 cloud_picture=assets/texture/cloud_puffs.png cloud_r=215 cloud_g=130 cloud_b=150 cloud_shade_r=170 cloud_shade_g=105 cloud_shade_b=165 lens_flare=0.45 picture=assets/texture/evening.png picture_clouds=true
 entity weather
   Transform3D
   Weather3D enabled=false wind_x=0.6
@@ -48,6 +48,23 @@ entity east_oil_lamp
   Transform3D x=3.9 y=1.4 z=-5.83
   MeshRenderer3D mesh=assets/mesh/lantern.mesh.json material=assets/material/cloth.material.json lighting=1 double_sided=false filter=1
 
+entity west_flame
+  Transform3D x=-3.9 y=1.58 z=-5.83
+  ParticleEmitter3D preset=0 amount=0.5 size=0.34 speed=0.75 seed=1
+entity east_flame
+  Transform3D x=3.9 y=1.58 z=-5.83
+  ParticleEmitter3D preset=0 amount=0.5 size=0.34 speed=0.75 seed=2
+entity arch_lantern
+  Transform3D x=1.425 y=2.36 z=-5.54
+  MeshRenderer3D mesh=assets/mesh/lantern.mesh.json material=assets/material/cloth.material.json lighting=1 double_sided=false filter=1
+entity arch_flame
+  Transform3D x=1.425 y=2.54 z=-5.54
+  ParticleEmitter3D preset=0 amount=0.5 size=0.34 speed=0.75 seed=3
+entity arch_lamp
+  Transform3D x=1.425 y=2.6 z=-5.35 rotation_x=-0.01485 rotation_y=-0.94761 rotation_z=-0.31597 rotation_w=0.04454
+  Light3D kind=2 enabled=false r=255 g=188 b=104 intensity=1.6 range=7 angle=62 softness=0.7
+  LightBeam3D visible=false forward=true length=4.1 start_width=0.3 end_width=3.9 r=255 g=196 b=120 strength=0.4
+
 entity amberwell_fountain
   Transform3D x=-2.65 z=-2.40
   MeshRenderer3D mesh=assets/mesh/fountain.mesh.json material=assets/material/vertex.material.json lighting=1 double_sided=false textured=false cast_shadows=true
@@ -64,21 +81,23 @@ entity fountain_jets
 entity keeper
   Transform3D x=1.25 z=2.45
   MeshRenderer3D mesh=assets/mesh/keeper.mesh.json material=assets/material/cloth.material.json lighting=1 double_sided=false filter=1 cast_shadows=true
+  RoundShadow3D radius=0.6 opacity=0.38 collision_mask=1
   CharacterController3D radius=0.34 height=1.73 step_height=0.14 collision_mask=1
-  Animator3D skeleton=assets/rig/keeper.skel.json animations=assets/rig/keeper.anim3d.json clip=idle speed=1 loop=true
+  Animator3D skeleton=assets/rig/keeper.skel.json animations=assets/rig/keeper.anim3d.json clip=idle speed=1 loop=true fade_seconds=0.15
   Ragdoll3D collision_mask=1 impulse_radius=1.6
   AudioEmitter3D clip=assets/audio/swing.wav min_distance=1 max_distance=9 volume=0.44
 entity sentinel
   Transform3D x=1.85 z=-1.60 rotation_y=1 rotation_w=0
   MeshRenderer3D mesh=assets/mesh/sentinel.mesh.json material=assets/material/cloth.material.json lighting=1 double_sided=false filter=1 cast_shadows=true
+  RoundShadow3D radius=0.65 opacity=0.38 collision_mask=1
   CharacterController3D radius=0.38 height=1.64 step_height=0.14 collision_mask=1
-  Animator3D skeleton=assets/rig/sentinel.skel.json animations=assets/rig/sentinel.anim3d.json clip=idle speed=0.92 loop=true
+  Animator3D skeleton=assets/rig/sentinel.skel.json animations=assets/rig/sentinel.anim3d.json clip=idle speed=0.92 loop=true fade_seconds=0.15
   Ragdoll3D collision_mask=1 impulse_radius=1.6
 entity camera
   Transform3D x=1.781 y=1.901 z=6.228 rotation_x=-0.10427 rotation_y=0.06937 rotation_z=0.00729 rotation_w=0.99210
   Camera3D fov=56 near_plane=0.10 far_plane=45
   CameraRig3D mode=1 target=@keeper yaw=8 pitch=-12 min_pitch=-42 max_pitch=-10 eye_height=1.09 orbit_distance=3.9 smoothing=9 collide_walls=true
-  PostFx3D bloom_enabled=true bloom_threshold=0.93 bloom_intensity=0.35 exposure=1.12 vignette=0.16 tint_r=255 tint_g=237 tint_b=216
+  PostFx3D bloom_enabled=true bloom_threshold=0.97 bloom_intensity=0.35 exposure=1.12 vignette=0.16 tint_r=255 tint_g=237 tint_b=216
 entity impact
   Transform3D
   Decal3D texture=assets/texture/spark.png width=0.65 height=0.65 visible=false

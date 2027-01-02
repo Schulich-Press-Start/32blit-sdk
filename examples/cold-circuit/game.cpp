@@ -41,9 +41,10 @@ struct Pulse {
 struct Run {
   Entity player, camera, intake, vault, warden, relay, beam, shot, impact, clear;
   std::array<Entity, 6> scorch{};
+  std::array<Entity, 3> sparks{};
   std::array<Pulse, 3> pulses{};
   Pulse hostile{};
-  unsigned next_scorch = 0;
+  unsigned next_scorch = 0, next_sparks = 0;
   int shield = max_shield, hull = warden_hull, charge = relay_charge;
   uint32_t previous_time = 0;
   float shot_timer = 0, heat = 0, charge_timer = 0, enemy_cooldown = 0;
@@ -101,6 +102,11 @@ void setup_scene() {
     std::snprintf(name, sizeof(name), "scorch_%u", i);
     run.scorch[i] = game.world.find(name);
   }
+  for (unsigned i = 0; i < run.sparks.size(); ++i) {
+    char name[16];
+    std::snprintf(name, sizeof(name), "sparks_%u", i);
+    run.sparks[i] = game.world.find(name);
+  }
   for (unsigned i = 0; i < run.pulses.size(); ++i) {
     char name[16];
     std::snprintf(name, sizeof(name), "pulse_%u", i);
@@ -128,6 +134,11 @@ void quaternion_from_cross(sdk::Transform3D &pose, Vec3D cross, float dot) {
   }
 }
 
+// Turn the local +Y axis, the long side of a pulse and the way particles fly, along a unit vector.
+void point_up_along(sdk::Transform3D &pose, Vec3D direction) {
+  quaternion_from_cross(pose, {direction.z, 0, -direction.x}, direction.y);
+}
+
 void mark_surface(const sdk::SceneQueryHit3D &hit) {
   const Entity mark = run.scorch[run.next_scorch];
   run.next_scorch = (run.next_scorch + 1) % run.scorch.size();
@@ -136,6 +147,18 @@ void mark_surface(const sdk::SceneQueryHit3D &hit) {
   assign_room(mark, hit.point.z + n.z * .02f);
   quaternion_from_cross(component<sdk::Transform3D>(mark), {-n.y, n.x, 0}, n.z);
   component<sdk::Decal3D>(mark).visible = true;
+}
+
+// Sparks fly away from what a shot hit. One emitter has room for two bursts at a time, so a few of them
+// take turns.
+void throw_sparks(const sdk::SceneQueryHit3D &hit) {
+  const Entity sparks = run.sparks[run.next_sparks];
+  run.next_sparks = (run.next_sparks + 1) % run.sparks.size();
+  const Vec3D p = add_scaled(hit.point, hit.normal, .03f);
+  place(sparks, p);
+  assign_room(sparks, p.z);
+  point_up_along(component<sdk::Transform3D>(sparks), hit.normal);
+  scene().burst_particles(sparks);
 }
 
 void hide_pulse(Pulse &pulse) {
@@ -149,7 +172,7 @@ void launch(Pulse &pulse, Vec3D p, Vec3D direction) {
   pulse.remaining = 23.f;
   place(pulse.entity, p);
   assign_room(pulse.entity, p.z);
-  quaternion_from_cross(component<sdk::Transform3D>(pulse.entity), {direction.z, 0, -direction.x}, direction.y);
+  point_up_along(component<sdk::Transform3D>(pulse.entity), direction);
   component<sdk::MeshRenderer3D>(pulse.entity).visible = true;
   component<sdk::Light3D>(pulse.entity).enabled = true;
 }
@@ -168,6 +191,7 @@ void drop_warden(const sdk::SceneQueryHit3D &hit, Vec3D shot) {
   auto &hull = component<sdk::MeshRenderer3D>(run.warden);
   hull.r = hull.g = 120;
   hull.b = 135;
+  hull.reflection_strength = .35f;
   // Neither capsule movement nor either weapon queries category 31.
   component<sdk::Collider3D>(run.warden).category = 31;
   scene().stop_audio(run.warden);
@@ -183,6 +207,7 @@ void remove_wreck(float dt) {
 void impact(const sdk::SceneQueryHit3D &hit, Vec3D shot, bool hostile) {
   place(run.impact, hit.point);
   scene().play_audio(run.impact);
+  if (hit.category != player_category) throw_sparks(hit);
   switch (hit.category) {
   case architecture:
     mark_surface(hit);
