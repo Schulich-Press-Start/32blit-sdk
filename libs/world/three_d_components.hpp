@@ -490,8 +490,8 @@ namespace sdk {
     /// @brief Blue part of the tint below the horizon, where no mesh covers it, 0 to 255.
     uint32_t ground_b = 255;
     /// @brief A painted sky, or empty: a panorama twice as wide as high, like MeshRenderer3D::reflection_picture, or
-    /// its upper half, four times as wide as high. It replaces the colours, sun, moon, stars and clouds. The time
-    /// still sets the light and the place of the lens flare. To switch while the game runs, see
+    /// its upper half, four times as wide as high. It replaces the colours, sun, moon, stars and, without
+    /// picture_clouds, the clouds. The time still sets the light and the place of the lens flare. To switch while the game runs, see
     /// Scene3D::preload_sky_picture.
     char picture[path_field_size] = {};
     /// @brief Blend the picture's pixels instead of showing them as squares; slower.
@@ -500,6 +500,9 @@ namespace sdk {
     float picture_yaw = 0;
     /// @brief How fast the picture turns, in degrees per second; positive turns left.
     float picture_speed = 0;
+    /// @brief Draw the moving clouds over the picture too, with clouds, cloud_speed and the clouds' tint. Above
+    /// about half cover they dim the light, but not the picture.
+    bool picture_clouds = false;
   };
 
   /// @brief Fog that thickens with the distance from the camera. One per scene, on the camera or on an

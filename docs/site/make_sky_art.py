@@ -1,6 +1,6 @@
 """Draw sky-teal.png, the painted sky of the "Painted sky" section: teal with orange clouds.
 
-    python docs/site/make_sky_art.py [output.png]
+    python docs/site/make_sky_art.py [output.png] [--no-clouds]
 
 It is a panorama of 1024 x 512 pixels: once around from left to right, straight up at the
 top, the horizon in the middle and straight down at the bottom. Everything repeats at the
@@ -24,7 +24,7 @@ GRADIENT = [(90, (10, 52, 72)), (55, (16, 92, 104)), (28, (42, 148, 142)), (12, 
 SUN = (0.06, 9)
 
 
-def paint():
+def paint(clouds=True):
     random = np.random.default_rng(4)
     around = (np.arange(WIDTH) + 0.5) / WIDTH
     up = 90 - (np.arange(HEIGHT) + 0.5) * 180 / HEIGHT
@@ -47,7 +47,7 @@ def paint():
 
     # Banks of round clouds. Each has a flat base, a lit top and a shadow below; far banks come first.
     for base, size, count, light, shade in [(4, 2.4, 46, (250, 176, 110), (214, 122, 92)), (10, 4.2, 30, (255, 160, 78), (196, 92, 74)),
-                                            (21, 7, 15, (255, 146, 60), (170, 74, 72)), (40, 10, 8, (246, 132, 62), (128, 66, 78))]:
+                                            (21, 7, 15, (255, 146, 60), (170, 74, 72)), (40, 10, 8, (246, 132, 62), (128, 66, 78))] if clouds else []:
         for _ in range(count):
             center, level = random.random(), base + random.normal(0, size * 0.35)
             stretch = 1 / np.cos(np.radians(level))
@@ -75,7 +75,8 @@ def paint():
 
 
 if __name__ == "__main__":
-    target = Path(sys.argv[1]) if len(sys.argv) > 1 else OUT
+    names = [argument for argument in sys.argv[1:] if argument != "--no-clouds"]
+    target = Path(names[0]) if names else OUT
     target.parent.mkdir(parents=True, exist_ok=True)
-    paint().save(target, optimize=True)
+    paint("--no-clouds" not in sys.argv).save(target, optimize=True)
     print(target)

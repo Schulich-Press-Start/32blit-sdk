@@ -2762,13 +2762,13 @@ BLIT3D_VARIANT_BEGIN
         const auto &part = parts.skies.front();
         day = day_state3d(part.value.time, part.value.sunset_yaw);
         const auto &value = part.value;
-        // A painted sky brings its own colours, stars and clouds; the sun and moon stay for the light.
         const auto *painted = *value.picture ? state.sky_picture(value) : nullptr;
-        if(!painted) {
-          tint_sky3d(day, {color(value.sky_r, value.sky_g, value.sky_b), color(value.horizon_r, value.horizon_g, value.horizon_b),
-                           color(value.cloud_r, value.cloud_g, value.cloud_b), color(value.ground_r, value.ground_g, value.ground_b)});
-          set_clouds3d(day, value.clouds);
-        } else {
+        const float clouds = painted && !value.picture_clouds ? 0 : value.clouds;
+        tint_sky3d(day, {color(value.sky_r, value.sky_g, value.sky_b), color(value.horizon_r, value.horizon_g, value.horizon_b),
+                         color(value.cloud_r, value.cloud_g, value.cloud_b), color(value.ground_r, value.ground_g, value.ground_b)});
+        set_clouds3d(day, clouds);
+        // A painted sky brings its own colours and stars; the sun and moon stay for the light.
+        if(painted) {
           auto &sky_value = day.sky;
           sky_value.top = painted->sky.top;
           sky_value.middle = painted->sky.middle;
@@ -2781,7 +2781,8 @@ BLIT3D_VARIANT_BEGIN
           sky_value.picture_smooth = value.picture_smooth;
         }
         around.sky = day.sky;
-        if(!painted) around.sky.cloud_phase = float(part.clock);
+        // Clouds that are not drawn must not make the picture look changed.
+        around.sky.cloud_phase = clouds > 0 || !painted ? float(part.clock) : 0;
         around.sky.lens_flare = part.value.lens_flare;
         if(part.value.drive_light) {
           view.light_direction = day.light_direction;

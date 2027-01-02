@@ -62,6 +62,8 @@ int main(int argc, char **argv) {
   require(bool(renderer->create_sky_picture(view, painted, error)), error);
   Sky3DValue soft = painted;
   soft.picture_smooth = true;
+  Sky3DValue covered = painted;
+  covered.clouds = .5f;
   const auto computed = [](float clouds, bool tinted) {
     DayState3D day = day_state3d(12, 0);
     if(tinted) tint_sky3d(day, {{0, 150, 140}, {255, 170, 90}, {255, 140, 60}, {40, 60, 70}});
@@ -70,7 +72,8 @@ int main(int argc, char **argv) {
   };
   const struct { const char *name; Sky3DValue sky; } rows[] = {
     {"none", {}}, {"computed", computed(0, false)}, {"computed, clouds", computed(.5f, false)}, {"tinted, clouds", computed(.5f, true)},
-    {"picture", painted}, {"picture, smooth", soft}};
+    {"picture", painted}, {"picture, smooth", soft},
+    {"picture, clouds", covered}};
   std::printf("%dx%d, %d lane(s), %d frames, median us\n", width, height, BLIT3D_RENDER_THREADS, frames);
   int number = 0;
   for(const float pitch : {20.0f, 80.0f})

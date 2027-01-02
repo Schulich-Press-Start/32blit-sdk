@@ -4155,6 +4155,37 @@ namespace {
     CHECK(!load("picture=assets/sky.png sky_g=256\n"));
   }
 
+  void clouds_drift_over_a_painted_sky_when_asked() {
+    Runtime runtime;
+    runtime.project.put("assets/sky.png", halves_png(128, 64));
+    const std::string text = "scene 1 Drift\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\nentity sky\n Sky3D picture=assets/sky.png clouds=";
+    runtime.project.put("drift.scene", text + ".6 cloud_speed=40\n");
+    runtime.project.put("still.scene", text + "0\n");
+    const auto up = looking({0, 0, 5}, {0, 1, 0});
+    Frame frame;
+    CHECK(runtime.scenes.load("still.scene", runtime.error));
+    const auto bare = frame.capture(runtime.scene, &up);
+    CHECK(runtime.scenes.load("drift.scene", runtime.error));
+    CHECK(frame.capture(runtime.scene, &up) == bare);
+    runtime.step(20);
+    CHECK(frame.capture(runtime.scene, &up) == bare);
+    auto *sky = runtime.world.get<sdk::Sky3D>(runtime.world.find("sky"));
+    sky->picture_clouds = true;
+    const auto first = frame.capture(runtime.scene, &up);
+    runtime.step(20);
+    const auto second = frame.capture(runtime.scene, &up);
+    CHECK(replayed(runtime, frame, up) == second);
+    const size_t half = bare.size() / 2;
+    size_t covered = 0, moved = 0, below = 0;
+    for(size_t i = 0; i < bare.size(); ++i) {
+      covered += first[i] != bare[i];
+      moved += second[i] != first[i];
+      // The horizon is in the lower half of this view; only the picture is below it.
+      below += bare[i] == 31 << 11 && (i < half || first[i] != bare[i] || second[i] != bare[i]);
+    }
+    CHECK(covered > bare.size() / 8 && moved > bare.size() / 16 && below == 0);
+  }
+
   void fog_and_metal_take_the_skys_colours() {
     auto roomy = config();
     roomy.renderer.resource_budget_bytes = 256 * 1024;
@@ -4678,5 +4709,6 @@ int main() {
   scene_post_effects_grade_the_frame_and_spread_highlights_without_allocating();
   the_day_runs_on_the_simulation_clock_and_follows_live_edits();
   a_painted_sky_surrounds_the_camera();
+  clouds_drift_over_a_painted_sky_when_asked();
   fog_and_metal_take_the_skys_colours();
 }

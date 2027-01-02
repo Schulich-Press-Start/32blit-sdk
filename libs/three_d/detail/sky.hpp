@@ -83,8 +83,27 @@ inline int prepare_sky_rows(const Sky3DValue &sky, const View &view, RedBits red
   return horizon;
 }
 
-inline void prepare_sky(const Sky3DValue &sky, const View &view, RedBits red, SkyRow *rows, PreparedSky &out) noexcept {
+// Nothing to draw when `sky.clouds` is 0.
+inline void prepare_clouds(const Sky3DValue &sky, const View &view, RedBits red, PreparedSky &out) noexcept {
   out.view = view;
+  out.clouds = sky.clouds > 0;
+  if(!out.clouds) return;
+  out.cloud_phase = turns(sky.cloud_phase);
+  // The field gathers around its middle, so the useful thresholds do too.
+  const float cover = unit(sky.clouds);
+  const int32_t first = int32_t(32640.0f * (0.72f - 0.5f * cover));
+  out.cloud_steps.set(first, first + 17000);
+  const Channels light = channels(sky.cloud_light, red), shadow = channels(sky.cloud_shadow, red);
+  for(int i = 0; i < 16; ++i) {
+    const uint16_t color = plain_color(mix(light, shadow, 0.55f * smooth(0.15f, 1.0f, float(i) / 15.0f)));
+    out.cloud_high[i] = uint8_t(color >> 11);
+    out.cloud_middle[i] = color >> 5 & 63;
+    out.cloud_low[i] = color & 31;
+  }
+}
+
+inline void prepare_sky(const Sky3DValue &sky, const View &view, RedBits red, SkyRow *rows, PreparedSky &out) noexcept {
+  prepare_clouds(sky, view, red, out);
   out.horizon = prepare_sky_rows(sky, view, red, rows);
 
   const float disc = sun_radius(view);
@@ -125,21 +144,6 @@ inline void prepare_sky(const Sky3DValue &sky, const View &view, RedBits red, Sk
       const float shown = unit(sky.stars) * (0.3f + 0.7f * bright * bright * bright) * smooth(0.02f, 0.2f, height);
       out.star[out.stars++] = {int16_t(x), int16_t(y), uint8_t(shown * 64.0f)};
     }
-  }
-
-  out.clouds = sky.clouds > 0;
-  if(!out.clouds) return;
-  out.cloud_phase = turns(sky.cloud_phase);
-  // The field gathers around its middle, so the useful thresholds do too.
-  const float cover = unit(sky.clouds);
-  const int32_t first = int32_t(32640.0f * (0.72f - 0.5f * cover));
-  out.cloud_steps.set(first, first + 17000);
-  const Channels light = channels(sky.cloud_light, red), shadow = channels(sky.cloud_shadow, red);
-  for(int i = 0; i < 16; ++i) {
-    const uint16_t color = plain_color(mix(light, shadow, 0.55f * smooth(0.15f, 1.0f, float(i) / 15.0f)));
-    out.cloud_high[i] = uint8_t(color >> 11);
-    out.cloud_middle[i] = color >> 5 & 63;
-    out.cloud_low[i] = color & 31;
   }
 }
 

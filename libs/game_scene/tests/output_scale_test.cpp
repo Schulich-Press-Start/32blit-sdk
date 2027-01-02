@@ -285,7 +285,7 @@ namespace {
       rain = "entity rain\n Weather3D amount=1\n", snow = "entity snow\n Weather3D kind=1 amount=1\n",
       water = "entity water\n Transform3D y=-.9 z=1\n Water3D size_x=8 size_z=5\n",
       painted = "entity sky\n Sky3D time=17.2 lens_flare=.8 picture=assets/sky.png picture_yaw=100\n",
-      soft = "entity sky\n Sky3D time=17.2 picture=assets/upper.png picture_smooth=true picture_yaw=-40\n",
+      soft = "entity sky\n Sky3D time=17.2 picture=assets/upper.png picture_smooth=true picture_yaw=-40 picture_clouds=true clouds=.6\n",
       tinted = "entity sky\n Sky3D time=12 clouds=.5 sky_r=0 horizon_b=40 cloud_g=130 cloud_b=60 ground_g=90\n",
       beam = "entity beam\n Transform3D x=-1 y=1.5 z=1.5\n LightBeam3D strength=1\n";
     const auto draw = [](View &view) {

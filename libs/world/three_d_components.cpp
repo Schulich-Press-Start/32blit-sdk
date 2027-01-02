@@ -50,7 +50,7 @@ namespace sdk {
   SDK_COMPONENT(PostFx3D, enabled, bloom_enabled, bloom_threshold, bloom_intensity, exposure, vignette, tint_r, tint_g, tint_b);
   SDK_COMPONENT(Sky3D, enabled, time, day_seconds, sunset_yaw, clouds, cloud_speed, drive_light, lens_flare,
                 sky_r, sky_g, sky_b, horizon_r, horizon_g, horizon_b, cloud_r, cloud_g, cloud_b, ground_r, ground_g, ground_b,
-                picture, picture_smooth, picture_yaw, picture_speed);
+                picture, picture_smooth, picture_yaw, picture_speed, picture_clouds);
   SDK_COMPONENT(Fog3D, enabled, start, end, r, g, b, use_sky_color, skip_hidden);
   SDK_COMPONENT(Weather3D, enabled, kind, amount, wind_x, wind_z);
   SDK_COMPONENT(LightBeam3D, visible, length, start_width, end_width, r, g, b, strength, forward);

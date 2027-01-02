@@ -623,12 +623,16 @@ Draw a panorama, one image that shows everything around a place:
 | `picture_smooth` | false | Blend the picture's pixels instead of showing them as squares. Slower. |
 | `picture_yaw` | 0 | Turns the picture to the left, in degrees. |
 | `picture_speed` | 0 | Keeps turning it, in degrees per second. Try 0.5 for a slow drift. Every frame is then different, so bands cannot be reused. |
+| `picture_clouds` | false | Draw the moving clouds over the picture. |
 
 What the other fields do with a picture:
 
-- **The picture replaces** the sky colours, the four tints, the sun, moon, stars and clouds. It looks the same at every hour, so `clouds` and `cloud_speed` do nothing.
+- **The picture replaces** the sky colours, the four tints, the sun, moon, stars and clouds. It looks the same at every hour.
+- **Clouds move only if you ask for it.** `picture_speed` turns everything, painted mountains too. To move only the clouds, leave them out of the painting and turn on `picture_clouds`. `clouds`, `cloud_speed` and the cloud tint then work as in the computed sky. They are drawn above the horizon, over anything painted there, so keep painted mountains low.
 - **The light still follows `time`.** With `drive_light` on, set `time` and `sunset_yaw` so the light comes from the painted sun, and leave `day_seconds` at 0. `lens_flare` and the glitter on water use that same place.
 - **Fog, water and metal take the picture's colours.** Fog with `use_sky_color` uses the average colour just above the horizon, water mirrors a smooth blend of the picture's colours, and metal mirrors a small copy of the picture itself.
+
+![Computed orange clouds drifting over a painted sky without clouds](../images/start/3d/sky-picture-clouds.png)
 
 Each picture takes 2 bytes per pixel in the renderer, 1 MB for 1024x512, and as much again for the loaded image.
 

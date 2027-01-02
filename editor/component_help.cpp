@@ -222,6 +222,7 @@ namespace editor {
       {"Sky3D", "ground_g", "Green tint of the area below the horizon, from 0 to 255. White keeps the normal colour."},
       {"Sky3D", "ground_b", "Blue tint of the area below the horizon, from 0 to 255. White keeps the normal colour."},
       {"Sky3D", "picture", "A painted sky: a panorama twice as wide as high, or four times as wide as high for only the part above the horizon. It replaces the colours, sun, moon, stars and clouds. The time still sets the light."},
+      {"Sky3D", "picture_clouds", "Draw the moving clouds over the picture, with clouds, cloud_speed and the cloud tint."},
       {"Sky3D", "picture_smooth", "Blend the picture's pixels instead of showing them as squares. Slower."},
       {"Sky3D", "picture_yaw", "Turns the picture, in degrees. At 0 its middle is at -Z; more turns it to the left."},
       {"Sky3D", "picture_speed", "How fast the picture turns, in degrees per second. 0 holds it still."},

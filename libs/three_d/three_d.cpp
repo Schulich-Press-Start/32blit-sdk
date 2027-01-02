@@ -216,7 +216,10 @@ struct Atmosphere {
   // set_camera() accepted this camera, so its view exists.
   view.set(camera,pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT);
   if(value.sky.enabled) {
-   if(picture.pixels) picture.set(view,value.sky.picture_turn,value.sky.picture_smooth);
+   if(picture.pixels) {
+    picture.set(view,value.sky.picture_turn,value.sky.picture_smooth);
+    prepare_clouds(value.sky,view,RedBits::High,sky);
+   }
    else prepare_sky(value.sky,view,RedBits::High,rows,sky);
    sun=shown_sun(view,value.sky.sun,sun_radius(view),guard_x,guard_y);
   }
@@ -981,6 +984,7 @@ struct Renderer3D::Impl {
     if(painted) sdk::effects::draw_sky_picture(pixels,atmosphere->picture);
     for(unsigned i=0;i<atmosphere->water_count;++i) sdk::effects::draw_water(pixels,atmosphere->water[i],atmosphere->spans[i],atmosphere->ripples);
     if(sky&&!painted) sdk::effects::draw_sky(pixels,atmosphere->sky,atmosphere->clouds);
+    else if(painted&&atmosphere->sky.clouds) sdk::effects::draw_clouds(pixels,atmosphere->sky,atmosphere->clouds);
     if(frame.foggy) sdk::effects::draw_fog(pixels,atmosphere->fog);
    }
    draw_blended(target,band);
