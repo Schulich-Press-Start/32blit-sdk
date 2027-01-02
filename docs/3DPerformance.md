@@ -2782,6 +2782,10 @@ covers it. The direction is exact at the corners of tiles of 16 by 8 pixels and 
 the nadir, where the picture bends, tiles are 4 by 4 pixels, and around the pole itself every pixel is exact. The bands of both
 lanes start from the same tile corners, so they need no shared preparation. `picture_smooth` blends four texels for each pixel.
 
+Cloud size, detail, shape and tints only change what the cloud pass reads, not how much. Softness below 1 adds a few
+instructions per group of eight pixels. Below 0.5 every row also gets a place of its own instead of sharing it with the
+next one, because pairs of rows show as steps in a hard edge, so that part of the work doubles.
+
 ### Rejected: skipping warps that will be refused
 
 While walking with reprojection, a warp is often drawn and then replaced, because it misses too much of the picture. A cheap test of the best possible coverage found some of those beforehand. In a private first-person level it cut warp and fill time from 8.55 to 8.11 ms a frame while walking and from 4.42 to 4.31 ms while turning, but presentations did not rise (38.9 to 38.6 and 48.4 to 48.0 per second, three runs each), so it was not kept.
