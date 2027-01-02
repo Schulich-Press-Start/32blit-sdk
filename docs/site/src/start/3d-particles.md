@@ -177,22 +177,36 @@ For an effect of your own, fill in an [[sdk::ParticleRecipe3D]], or change one t
 Both have a `glow` from 0 (covers what is behind it) to 255 (only adds light). Everything in the list is sorted by distance, hidden by scenery and faded by fog. Nothing is copied except the values, so keep the pixels and vertices as long as they are drawn.
 
 ```cpp
-// While loading: room for 8 pictures.
-sdk::ParticleLimits3D limits;
-limits.images = 8;
-renderer.prepare_particles(limits, error);
+#include "particle_list_3d.hpp"
+#include <vector>
 
-// In render(): a ring on the ground. `ring` holds 128x128 RGB565 pixels and their coverage.
-sdk::ParticleImage3DValue image;
-image.picture = {ring.pixels.data(), 128, 128, ring.alpha.data()};
-image.position = {0, .02f, 0};
-image.half_width = image.half_height = radius;
-image.facing = sdk::ParticleFacing3D::Flat;
-image.glow = 200;
-sdk::ParticleList3D list;
-list.images = &image;
-list.image_count = 1;
-renderer.set_particles(list, error);
+// A 128x128 picture of a ring that you load or draw yourself: RGB565 pixels and their coverage.
+std::vector<uint16_t> ring_pixels(128 * 128);
+std::vector<uint8_t> ring_alpha(128 * 128);
+
+// Call once, after creating the renderer. Makes room for 8 pictures.
+bool prepare_ring(sdk::Renderer3D &renderer) {
+  sdk::ParticleLimits3D limits;
+  limits.images = 8;
+  sdk::Error3D error;
+  return renderer.prepare_particles(limits, error);
+}
+
+// Call in render(), before renderer.render(). Draws the ring on the ground.
+void show_ring(sdk::Renderer3D &renderer, float radius) {
+  sdk::ParticleImage3DValue image;
+  image.picture = {ring_pixels.data(), 128, 128, ring_alpha.data()};
+  image.position = {0, .02f, 0};
+  image.half_width = image.half_height = radius;
+  image.facing = sdk::ParticleFacing3D::Flat;
+  image.glow = 200;
+
+  sdk::ParticleList3D list;
+  list.images = &image;
+  list.image_count = 1;
+  sdk::Error3D error;
+  renderer.set_particles(list, error);
+}
 ```
 
 Pictures that lie flat and meshes keep their size when the camera comes close, because they would look wrong if they shrank. One that fills the screen costs as much as a full-screen sprite, so avoid several of them on top of each other.
