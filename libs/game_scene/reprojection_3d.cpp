@@ -180,7 +180,7 @@ struct Reprojection3D::Impl {
   // The sky's colour in each row of the view, for holes past the ground.
   std::unique_ptr<effects::SkyRow[]> sky_rows;
   // Particles of the frame being drawn, which the packet's own picture leaves out.
-  std::vector<Particle3DValue> particles;
+  ParticleFrame3D particles;
   ScenePacket3D packet;
   std::vector<ScenePacket3D::Overlay> overlays;
   // Rain or snow of the frame being drawn, which the packet's own picture leaves out.
@@ -248,7 +248,7 @@ struct Reprojection3D::Impl {
     reserve(working);
 #endif
     overlays.reserve(scene.config().max_draws);
-    particles.reserve(scene.config().max_particles);
+    particles.particles.reserve(scene.config().max_particles);
     keys.reset(new(std::nothrow) uint16_t[size_t(view_width) * size_t(view_height)]());
     sky_rows.reset(new(std::nothrow) effects::SkyRow[size_t(view_height)]);
     return (keys && sky_rows) || fail_allocation();
@@ -382,8 +382,8 @@ struct Reprojection3D::Impl {
   bool record_source(const Camera3DValue &camera, SceneDynamicFilter3D dynamic, Error3D &error) {
     if(!scene.record(packet, error, &camera, settings.overlays ? dynamic : SceneDynamicFilter3D{})) return false;
     overlays.swap(packet.overlays);
-    particles.swap(packet.particles);
-    packet.particles.clear();
+    particles.swap_particles(packet);
+    packet.clear_particles();
     weather = packet.environment.weather;
     packet.environment.weather = {};
     return true;
@@ -397,7 +397,7 @@ struct Reprojection3D::Impl {
   }
 
   // Particles over a whole picture that was drawn without them.
-  void draw_particles(const std::vector<Particle3DValue> &values, const Camera3DValue &camera, const Fog3DValue &fog, uint16_t *color,
+  void draw_particles(const ParticleList3D &values, const Camera3DValue &camera, const Fog3DValue &fog, uint16_t *color,
                       size_t stride, const uint16_t *depth, size_t depth_stride, uint16_t depth_offset, int width, int height) {
     if(values.empty()) return;
     ParticlePicture3D target;
@@ -553,7 +553,7 @@ struct Reprojection3D::Impl {
       if(stopping) break;
       pending.instances.swap(working.instances);
       pending.billboards.swap(working.billboards);
-      pending.particles.swap(working.particles);
+      pending.swap_particles(working);
       pending.round_shadows.swap(working.round_shadows);
       copy_values(pending, working);
       const uint64_t seq = pending_seq, record_ns = pending_record_ns;
@@ -615,12 +615,12 @@ struct Reprojection3D::Impl {
   void submit_locked(uint64_t record_ns) {
     pending.instances.swap(packet.instances);
     pending.billboards.swap(packet.billboards);
-    pending.particles.swap(packet.particles);
+    pending.swap_particles(packet);
     pending.round_shadows.swap(packet.round_shadows);
     copy_values(packet, pending);
     pending_record_ns = record_ns;
     // A picture with particles in it is never warped: that would stretch them with the wall behind them.
-    pending_depth = capturing && pending.particles.empty();
+    pending_depth = capturing && pending.particle_list().empty();
     ++pending_seq;
     work_cv.notify_all();
   }
@@ -908,7 +908,7 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   }
   const auto shown_camera = self.render_camera(screen_camera, false);
   // A turn only needs depth for what is drawn behind something later on.
-  const bool needs_depth = !self.overlays.empty() || !self.particles.empty() || self.weather.enabled ||
+  const bool needs_depth = !self.overlays.empty() || !self.particles.particle_list().empty() || self.weather.enabled ||
                            detail::warped_sun_visibility3d(source.layers.sky, shown_camera, nullptr) > 0;
   // A camera that has not moved since the render (standing still) needs a crop, not a warp.
   if(same_camera(source_camera, shown_camera)) {
@@ -1005,7 +1005,7 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
   for(const auto &overlay : self.overlays)
     reproject_detail::draw_overlay(overlay, screen_camera, screen_view, target, foggy ? &fog : nullptr);
   // Warp keys are depth + 1.
-  self.draw_particles(self.particles, screen_camera, fog_value, target.color, size_t(sw), target.key, size_t(sw), 1, sw, sh);
+  self.draw_particles(self.particles.particle_list(), screen_camera, fog_value, target.color, size_t(sw), target.key, size_t(sw), 1, sw, sh);
   if(self.weather.enabled)
     self.scene.present_weather(self.weather, screen_camera, {target.color, size_t(sw), target.key, size_t(sw), sw, 0, sh}, 1);
   // The layers go on once, after the warp; the worker's source must stay without them. The sun is the

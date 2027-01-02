@@ -6,6 +6,7 @@
 #include "capsule_move_3d.hpp"
 #include "collider_query_3d.hpp"
 #include "scene_particles_3d.hpp"
+#include "scene_effects_3d.hpp"
 #include "scene_text.hpp"
 #include "scene_billboards.hpp"
 #include "post_fx_3d.hpp"
@@ -247,6 +248,20 @@ BLIT3D_VARIANT_BEGIN
       std::map<std::string, std::shared_ptr<const DecalAsset3D>, std::less<>> decal_names;
       std::map<std::string, std::shared_ptr<const detail::NativeCueClip>, std::less<>> audio_names;
       size_t audio_bytes=0;
+      std::map<std::string, std::shared_ptr<const detail::EffectAsset3D>, std::less<>> effect_names;
+      void retain(const detail::EffectAsset3D &effect) {
+        for(const auto &layer : effect.layers) {
+          retain_unique(decals3d, layer.image);
+          if(layer.sprite) {
+            retain_unique(sprites3d, layer.sprite);
+            retain_unique(sprites, layer.sprite->sprite);
+            retain_unique(images, layer.sprite->sprite->image);
+          }
+          if(!layer.mesh) continue;
+          retain_unique(meshes, layer.mesh);
+          for(const auto &primitive : layer.mesh->primitives) retain(primitive.material);
+        }
+      }
       void retain(std::shared_ptr<const MaterialAsset3D> value) {
         if(!value) return;
         retain_unique(textures, value->texture);
@@ -278,6 +293,8 @@ BLIT3D_VARIANT_BEGIN
         names(mesh_names); names(material_names); names(sprite_names); names(texture_names); names(decal_names);
         names(skeleton_names); names(animation_names);
         names(audio_names); result += audio_bytes;
+        names(effect_names);
+        for(const auto &[name, effect] : effect_names) { (void)name; result += effect->byte_cost; }
         return result;
       }
     };
@@ -292,7 +309,7 @@ BLIT3D_VARIANT_BEGIN
            has_rigid_body = false, has_collider = false, has_velocity = false, has_joint = false,
            has_rope = false, has_zone = false, has_visibility_zone = false, has_portal = false,
            has_membership = false, has_lod = false, has_animator = false, has_controller = false,
-           has_trigger = false, has_rig_view = false, has_ragdoll = false, has_particles = false;
+           has_trigger = false, has_rig_view = false, has_ragdoll = false, has_particles = false, has_effect = false;
       bool alive = true, render_sampled = false;
       Transform3D transform{};
       Transform3D render_transform{};
@@ -462,8 +479,10 @@ BLIT3D_VARIANT_BEGIN
     // A point or spot light's world value plus the object that carries it, for the choice of slots.
     struct LampValue {
       Light3DValue value{};
+      // no_object for an effect's light, whose room was tested before.
       uint16_t object = 0;
     };
+    constexpr uint16_t no_object = UINT16_MAX;
     // Every per-object component runtime_values() copies, except Transform3D and Parent3D, with the
     // flag that says the object was prepared with it. ParticleEmitter3D, Ragdoll3D and the
     // surroundings are polled from lists of their own.
@@ -551,6 +570,8 @@ BLIT3D_VARIANT_BEGIN
       // already converted and validated, collected before the camera is known and winnowed to
       // four afterwards. Reserved with the scene, so collecting allocates nothing.
       std::vector<LampValue> lamps;
+      // The lights of effects that play now. They only take slots the scene's own lights leave free.
+      std::vector<LampValue> effect_lamps;
       // Set when a live edit moved a door's endpoints or re-pinned a member, both of which
       // change the graph or the buckets rather than needing a reload.
       bool zone_links_dirty = true, zone_buckets_dirty = true;
@@ -627,6 +648,10 @@ BLIT3D_VARIANT_BEGIN
       // every instance of them, which is the order the renderer's handle table needs.
       std::vector<std::shared_ptr<SkinnedRig3D>> rigs;
       detail::SceneParticles3D particles;
+      detail::SceneEffects3D effects;
+      // What the last frame render() drew shows over its meshes, reserved with the scene.
+      ParticleFrame3D shown_particles;
+      bool any_effects() const noexcept { return !particles.empty() || !effects.empty(); }
       // Storage for characters that go limp, sized at prepare so rigs can point into it.
       std::vector<RagdollSlot3D> ragdolls;
       // The scene's Ragdoll3D components, in object order.
@@ -638,6 +663,7 @@ BLIT3D_VARIANT_BEGIN
       uint32_t skinned_vertices = 0;
       ~Prepared3D() {
         if(renderer) for(const auto &draw : draws) { Error3D error; renderer->destroy(draw.instance, error); }
+        if(renderer) for(const auto &piece : effects.pieces) { Error3D error; renderer->destroy(piece.instance, error); }
         if(renderer) for(const auto &draw : rope_draws) { Error3D error; renderer->destroy(draw.instance, error); }
         if(renderer) for(const auto &draw : billboards) { Error3D error; renderer->destroy(draw.handle,error); }
       }
@@ -676,9 +702,11 @@ BLIT3D_VARIANT_BEGIN
       Parent3D parent;
       Ragdoll3D ragdoll;
       ParticleEmitter3D particles;
+      Vfx3D effect;
       if(!doc.decode(source, object.transform, object.has_transform, error) ||
          !doc.decode(source, ragdoll, object.has_ragdoll, error) ||
          !doc.decode(source, particles, object.has_particles, error) ||
+         !doc.decode(source, effect, object.has_effect, error) ||
          !doc.decode(source, parent, object.has_parent, error) ||
          !doc.decode(source, object.mesh, object.has_mesh, error) ||
          !doc.decode(source, object.camera, object.has_camera, error) ||
@@ -780,6 +808,10 @@ BLIT3D_VARIANT_BEGIN
       if(!reason && object.has_lod) reason = validate_lod3d(object.lod);
       if(!reason && object.has_animator) reason = validate_animator3d(object.animator);
       if(!reason && object.has_ragdoll) reason = validate_ragdoll3d(ragdoll);
+      if(!reason && object.has_effect) {
+        if(!object.has_transform) return fail_scene(error, doc, &source, "Vfx3D requires Transform3D on the same entity");
+        reason = validate_vfx3d(effect);
+      }
       if(!reason && object.has_particles) {
         if(!object.has_transform) return fail_scene(error, doc, &source, "ParticleEmitter3D requires Transform3D on the same entity");
         reason = validate_particle_emitter3d(particles);
@@ -2154,7 +2186,7 @@ BLIT3D_VARIANT_BEGIN
       }
       auto &world=state.runtime->world();
       const bool same_structure=state.structure_version==world.structure_version();
-      bool changed_emitters=false;
+      bool changed_emitters=false,changed_effects=false;
       const auto *transforms=world.component_pool<Transform3D>();
       const auto *parents=world.component_pool<Parent3D>();
       const auto *meshes=world.component_pool<MeshRenderer3D>();
@@ -2526,6 +2558,21 @@ BLIT3D_VARIANT_BEGIN
           changed_emitters=true;
         }
       }
+      // So is Vfx3D.
+      if(!state.effects.empty()) {
+        const auto *effects=world.component_pool<Vfx3D>();
+        for(auto &source:state.effects.sources) {
+          const auto &object=state.objects[source.object];
+          if(!object.alive) continue;
+          const auto *live=effects?effects->get(object.entity):nullptr;
+          if(!live) return invalid("3D structure/collider geometry/asset path changed; reload or restore to refresh prepared resources");
+          if(!changed(*live,source.value)) continue;
+          if(const char *reason=validate_vfx3d(*live)) return invalid(reason,Error3D::InvalidTransform);
+          if(live->copies!=source.value.copies || std::strncmp(live->asset,source.value.asset,path_field_size))
+            return invalid("Vfx3D asset and copies are prepared when the scene loads; reload to change them");
+          changed_effects=true;
+        }
+      }
       // Ragdoll3D is polled from its own short list, so objects without one cost nothing here.
       if(!state.limp_controls.empty()) {
         const auto *ragdolls=world.component_pool<Ragdoll3D>();
@@ -2592,6 +2639,10 @@ BLIT3D_VARIANT_BEGIN
         size_t prepared_effects=0;
         for(const auto &emitter:state.particles.emitters) if(state.objects[emitter.object].alive) ++prepared_effects;
         if(effects && effects->size()!=prepared_effects) membership.unknown=true;
+        const auto *files=world.component_pool<Vfx3D>();
+        size_t prepared_files=0;
+        for(const auto &source:state.effects.sources) if(state.objects[source.object].alive) ++prepared_files;
+        if(files && files->size()!=prepared_files) membership.unknown=true;
         if(membership.unknown)
           return invalid("New 3D entity needs explicit reload/restore to prepare its resources");
         gather_polled(state,world);
@@ -2607,21 +2658,70 @@ BLIT3D_VARIANT_BEGIN
           if(live && changed(*live,emitter.value)) state.particles.change(emitter,*live,object.world);
         }
       }
+      if(changed_effects) {
+        const auto *effects=world.component_pool<Vfx3D>();
+        for(auto &source:state.effects.sources) {
+          const auto &object=state.objects[source.object];
+          const auto *live=object.alive?effects->get(object.entity):nullptr;
+          if(live && changed(*live,source.value)) state.effects.change(source,*live,object.world);
+        }
+      }
       return true;
     }
-    static void step_particles(Prepared3D &state, uint32_t ms) noexcept {
-      state.particles.step(ms,[&state](uint32_t index) { return state.objects[index].alive?&state.objects[index].world:nullptr; });
+    // Starts a play of the effect on `entity`; play(state, source) returns its id.
+    template<class Play> EffectPlay3D play_effect(Entity entity, Play &&play) noexcept {
+      auto *state=active.get();
+      Error3D ignored;
+      if(!state || !entity || state->effects.empty() || !runtime_values(*state,ignored)) return {};
+      for(auto &source:state->effects.sources) {
+        const auto &object=state->objects[source.object];
+        if(object.alive && same_entity(object.entity,entity)) return {play(*state,source)};
+      }
+      return {};
     }
-    // The particles of one frame. A room that is not drawn hides the effects that stand in it now.
-    static void collect_particles(const Prepared3D &state, std::vector<Particle3DValue> &output) {
-      output.clear();
-      state.particles.collect(output,[&state](uint32_t index) {
-        const auto &object=state.objects[index];
-        if(!object.alive) return false;
-        if(!state.zone_count) return true;
-        const auto slot=object.membership_object!=scene_end?state.objects[object.membership_object].zone_slot:placement_zone(object.render_world,state);
-        return slot==no_zone || (state.visible_zones&(1ull<<slot))!=0;
+    static void step_particles(Prepared3D &state, uint32_t ms) noexcept {
+      const auto pose_of=[&state](uint32_t index) { return live_pose(state,index); };
+      state.particles.step(ms,pose_of);
+      state.effects.step(ms,pose_of);
+    }
+    static const Affine3D *live_pose(const Prepared3D &state, uint32_t index) noexcept {
+      return state.objects[index].alive?&state.objects[index].world:nullptr;
+    }
+    static const Affine3D *drawn_pose(const Prepared3D &state, uint32_t index) noexcept {
+      return state.objects[index].alive?&state.objects[index].render_world:nullptr;
+    }
+    // A room that is not drawn hides the effects that are in it now. `held` ones stay at `pose`.
+    static bool effect_shown(const Prepared3D &state, uint32_t index, const Affine3D &pose, bool held) noexcept {
+      const auto &object=state.objects[index];
+      if(!held && !object.alive) return false;
+      if(!state.zone_count) return true;
+      const auto slot=!held && object.membership_object!=scene_end?state.objects[object.membership_object].zone_slot:placement_zone(pose,state);
+      return slot==no_zone || (state.visible_zones&(1ull<<slot))!=0;
+    }
+    // Everything effects draw in one frame; solid(piece, pose) gets the pieces that are ordinary meshes.
+    template<class Solid>
+    static void collect_effects(const Prepared3D &state, ParticleFrame3D &output, Vec3D eye, Solid &&solid) {
+      output.clear_particles();
+      if(!state.particles.empty()) state.particles.collect(output.particles,[&state](uint32_t index) {
+        return effect_shown(state,index,state.objects[index].render_world,false);
       });
+      if(state.effects.empty()) return;
+      // A packet grows to this once; then it has the room.
+      const auto &room=state.effects.room();
+      output.particles.reserve(state.particles.capacity()+room.particles);
+      output.particle_images.reserve(room.images);
+      output.particle_meshes.reserve(room.meshes);
+      state.effects.collect({output.particles,output.particle_images,output.particle_meshes,eye},
+        [&state](uint32_t index) { return drawn_pose(state,index); },
+        [&state](uint32_t index,const Affine3D &pose,bool held) { return effect_shown(state,index,pose,held); },solid);
+    }
+    // Solid effect pieces take their colour here, when the scene loads and after a tint changed. The caller
+    // holds the session mutex.
+    static bool paint_effects(Prepared3D &state, Error3D &error) noexcept {
+      for(const auto &piece:state.effects.pieces)
+        if(!state.renderer->set_material(piece.instance,piece.texture,state.effects.piece_color(piece),error)) return false;
+      state.effects.repaint=false;
+      return true;
     }
     // Every query entry point asks the same question first: are the colliders placed where the
     // level now is? One refresh covers every ray in the frame, and the flag is only set by a pose
@@ -2695,7 +2795,7 @@ BLIT3D_VARIANT_BEGIN
     }
     static bool draws_anything(const Prepared3D &state) noexcept {
       return !state.draws.empty() || !state.rope_draws.empty() || !state.billboards.empty() ||
-             !state.particles.empty() || state.surroundings.drawn();
+             state.any_effects() || state.surroundings.drawn();
     }
     // `lanes` lends the effects the renderer's second core; only for a caller that owns an idle renderer.
     static bool draw_layers(Prepared3D *state, blit::Surface &surface, const detail::ScreenLayers3D &layers, Error3D &error,
@@ -2771,6 +2871,11 @@ BLIT3D_VARIANT_BEGIN
       const Vec3D eye{frame.camera.position.x, frame.camera.position.y, frame.camera.position.z};
       for(auto &object:state.objects) object.lod_level = lod_level_for(object, eye);
       if(state.zone_count) apply_zone_pass(state, frame.camera);
+      state.effect_lamps.clear();
+      state.effects.lights([&state](uint32_t index) { return drawn_pose(state, index); },
+        [&state](uint32_t index, const Affine3D &pose, bool held, const Light3DValue &light) {
+          if(effect_shown(state, index, pose, held)) state.effect_lamps.push_back({light, no_object});
+        });
       select_frame_lights(state, frame);
       return true;
     }
@@ -3328,11 +3433,16 @@ BLIT3D_VARIANT_BEGIN
     void select_frame_lights(const Prepared3D &state, FrameValues &frame) const noexcept {
       frame.point_count = 0;
       for(auto &spot : frame.spots) spot.intensity = 0;
-      if(state.lamps.empty()) return;
+      if(state.lamps.empty() && state.effect_lamps.empty()) return;
       select_lamps(state, frame.camera, state.lamps, LightKind3D::Point, frame.points, frame.point_count);
       Light3DValue chosen[max_spot_lights3d];
       size_t count = 0;
       select_lamps(state, frame.camera, state.lamps, LightKind3D::Spot, chosen, count);
+      // A flash must not put out a lamp of the level, so effects get what is left.
+      if(!state.effect_lamps.empty()) {
+        select_lamps(state, frame.camera, state.effect_lamps, LightKind3D::Point, frame.points, frame.point_count);
+        select_lamps(state, frame.camera, state.effect_lamps, LightKind3D::Spot, chosen, count);
+      }
       for(size_t slot = 0; slot < count; ++slot) {
         const auto &value = chosen[slot];
         frame.spots[slot] = {value.position, value.direction, value.color, value.range, value.intensity, value.angle, value.softness};
@@ -3353,11 +3463,14 @@ BLIT3D_VARIANT_BEGIN
       const Frustum3D frustum(camera);
       struct Candidate { float score; size_t lamp; };
       Candidate best[4] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}};
+      // Adds to the `count` lights that were chosen before.
+      const size_t room = 4 - count;
       size_t kept = 0;
+      if(!room) return;
       for(size_t entry = 0; entry < lamps.size(); ++entry) {
         const auto &lamp = lamps[entry];
-        const auto &object = state.objects[lamp.object];
-        if(lamp.value.kind != kind || !object.alive || !submitted(state, lamp.object)) continue;
+        if(lamp.value.kind != kind) continue;
+        if(lamp.object != no_object && (!state.objects[lamp.object].alive || !submitted(state, lamp.object))) continue;
         const auto &value = lamp.value;
         if(value.intensity <= 0) continue;
         const float radius = value.range;
@@ -3373,15 +3486,14 @@ BLIT3D_VARIANT_BEGIN
         const float nearest = std::max(distance - radius, 0.0f);
         const float score = value.intensity / (1.0f + (nearest * nearest) / (radius * radius));
         if(score <= 0) continue;
-        if(kept == 4 && score <= best[3].score) continue;
+        if(kept == room && score <= best[room - 1].score) continue;
         // best stays sorted strongest first, so the fourth place is the one that goes.
-        size_t place = kept < 4 ? kept : 3;
+        size_t place = kept < room ? kept : room - 1;
         while(place > 0 && best[place - 1].score < score) { best[place] = best[place - 1]; --place; }
         best[place] = {score, entry};
-        if(kept < 4) ++kept;
+        if(kept < room) ++kept;
       }
-      count = kept;
-      for(size_t slot = 0; slot < kept; ++slot) points[slot] = lamps[best[slot].lamp].value;
+      for(size_t slot = 0; slot < kept; ++slot) points[count++] = lamps[best[slot].lamp].value;
     }
     // Copies the shown part of a guard-band render frame to a screen-sized surface.
     static void crop(const blit::Surface &view, blit::Surface &screen) noexcept {
@@ -3543,6 +3655,19 @@ BLIT3D_VARIANT_BEGIN
         return true;
       };
       std::vector<const detail::NativeCueClip *> audio_clips;
+      const auto enough_particles=[&](const SceneDocument &source_doc,const SceneObject &source) {
+        const auto &room=state->effects.room();
+        const size_t wanted=state->particles.capacity()+room.particles;
+        std::string reason;
+        if(wanted>config().max_particles)
+          reason="The effects of this scene need room for "+std::to_string(wanted)+" particles at once and a scene has room for "+
+            std::to_string(config().max_particles)+". Lower their amount, rate, lifetime or copies, or raise Scene3DConfig::max_particles";
+        else if(room.images>1024 || room.meshes>1024) reason="The effects of this scene show too many pictures or meshes at once. Lower their amount or copies";
+        else if(room.mesh_triangles>4096)
+          reason="The see-through meshes of this scene's effects have "+std::to_string(room.mesh_triangles)+
+            " triangles at once and the limit is 4096. Use simpler meshes or fewer particles, or make them solid: full opacity and no glow";
+        return reason.empty() || fail_scene(error,source_doc,&source,reason.c_str());
+      };
       auto stage_object = [&](const SceneDocument &source_doc, size_t index) {
         const auto &source = source_doc.objects()[index];
         Object3D object;
@@ -3578,7 +3703,7 @@ BLIT3D_VARIANT_BEGIN
         const bool relevant = surrounding || object.has_transform || object.has_mesh || object.has_camera || object.has_light || object.has_motion ||
           object.has_parent || object.has_rigid_body || object.has_collider || object.has_velocity || object.has_joint || object.has_rope || object.has_zone || object.has_sprite || object.has_ui ||
           object.has_visibility_zone || object.has_portal || object.has_membership || object.has_lod ||
-          object.has_controller || object.has_trigger || object.has_decal || object.has_post_fx || object.has_particles;
+          object.has_controller || object.has_trigger || object.has_decal || object.has_post_fx || object.has_particles || object.has_effect;
         if(!source.prefab && relevant) {
         if(object.has_visibility_zone && ++visibility_zones > max_visibility_zones)
           return fail_scene(error, source_doc, &source, "at most 64 Zone3D components are supported");
@@ -3598,12 +3723,7 @@ BLIT3D_VARIANT_BEGIN
             if(!source_doc.decode(source,value,present,error)) return false;
             if(!state->particles.add(state->document_objects[index],value))
               return fail_scene(error,source_doc,&source,"ParticleEmitter3D settings give particles that are too large, fast or long-lived");
-            const size_t wanted=state->particles.capacity();
-            if(wanted>config().max_particles) {
-              const std::string reason="ParticleEmitter3D components need room for "+std::to_string(wanted)+" particles and the scene limit is "+
-                std::to_string(config().max_particles)+"; lower amount or life, or raise Scene3DConfig::max_particles";
-              return fail_scene(error,source_doc,&source,reason.c_str());
-            }
+            if(!enough_particles(source_doc,source)) return false;
           }
           if(object.has_audio_zone) state->has_audio_zones=true;
           if(object.has_post_fx) {
@@ -3614,6 +3734,41 @@ BLIT3D_VARIANT_BEGIN
               state->root_post_fx=slot;
             }
             state->post_fx_objects.push_back(slot);
+          }
+        }
+        if(object.has_effect) {
+          Vfx3D value;
+          bool present=false;
+          if(!source_doc.decode(source,value,present,error)) return false;
+          std::shared_ptr<const detail::EffectAsset3D> effect;
+          if(*value.asset) {
+            effect=named(state->cpu->effect_names,previous?&previous->effect_names:nullptr,value.asset,
+                         [&]{return detail::load_effect3d(*state->cpu->assets,value.asset);});
+            state->cpu->retain(*effect);
+          }
+          if(!source.prefab) {
+            state->effects.add(state->document_objects[index],value,std::move(effect));
+            if(!enough_particles(source_doc,source)) return false;
+            // Solid meshes are ordinary instances, one for every piece that can fly at once.
+            const bool made=state->effects.each_piece([&](auto &piece,const auto &mesh) {
+              if(!session.ensure(resource_error)) return false;
+              state->renderer=session.renderer.get();
+              const auto geometry=session.mesh(mesh,piece.primitive,resource_error);
+              if(!geometry) return false;
+              if(std::find(state->meshes.begin(),state->meshes.end(),geometry)==state->meshes.end()) state->meshes.push_back(geometry);
+              if(const auto &material=mesh->primitives[piece.primitive].material) {
+                piece.color=material->color;
+                if(material->texture) {
+                  const auto texture=session.texture(material->texture,resource_error);
+                  if(!texture) return false;
+                  retain_unique(state->textures,texture);
+                  piece.texture=texture->handle;
+                }
+              }
+              piece.instance=state->renderer->create_instance(geometry->handle,piece.texture,resource_error);
+              return bool(piece.instance);
+            });
+            if(!made) return fail_scene(error,source_doc,&source,error_text(resource_error));
           }
         }
         if(object.has_emitter && *object.emitter.clip) {
@@ -3948,14 +4103,22 @@ BLIT3D_VARIANT_BEGIN
         state->ragdolls.resize(std::min<size_t>(config().max_ragdolls,state->rigs.size()));
         state->cpu->rig_bytes+=state->ragdolls.capacity()*sizeof(RagdollSlot3D);
       }
-      if(!state->particles.empty()) {
-        const ParticleLimits3D limits{uint16_t(state->particles.capacity())};
+      if(state->any_effects()) {
+        const auto &room=state->effects.room();
+        ParticleLimits3D limits{uint16_t(state->particles.capacity()+room.particles)};
+        limits.images=uint16_t(room.images);limits.meshes=uint16_t(room.meshes);limits.mesh_triangles=uint16_t(room.mesh_triangles);
         if(!session.ensure(resource_error) || !session.renderer->prepare_particles(limits,resource_error))
           return fail_scene(error,doc,nullptr,error_text(resource_error));
         state->renderer=session.renderer.get();
-        state->particles.frame.reserve(limits.particles);
+        state->shown_particles.particles.reserve(limits.particles);
+        state->shown_particles.particle_images.reserve(limits.images);
+        state->shown_particles.particle_meshes.reserve(limits.meshes);
+        state->effect_lamps.reserve(room.lights);
         if(thread_detail::available && !state->particles.painter.prepare(limits))
           return fail_scene(error,doc,nullptr,error_text(Error3D::OutOfMemory));
+        if(state->draws.size()+state->rope_draws.size()+state->billboards.size()+state->effects.pieces.size()>config().max_draws)
+          return fail_scene(error,doc,nullptr,"The solid meshes of this scene's effects exceed its draw limit. Lower their amount or copies");
+        if(!Impl::paint_effects(*state,resource_error)) return fail_scene(error,doc,nullptr,error_text(resource_error));
       }
       state->contact_words=(state->objects.size()+63)/64;
       state->trigger_contacts.assign(state->trigger_objects.size()*state->contact_words,0);
@@ -4086,6 +4249,7 @@ BLIT3D_VARIANT_BEGIN
       impl_->ragdoll_problem = nullptr;
       for(auto &emitter:impl_->active->particles.emitters)
         impl_->active->particles.start(emitter,impl_->active->objects[emitter.object].world,true);
+      impl_->active->effects.start([&](uint32_t index) { return Impl::live_pose(*impl_->active,index); });
       if(runtime && !impl_->active->audio_objects.empty()) {
         auto &state=*impl_->active;
         impl_->sync_audio(state);
@@ -4404,18 +4568,51 @@ BLIT3D_VARIANT_BEGIN
   }
   bool Scene3D::preview_particles(uint32_t elapsed_ms) noexcept {
     auto *state=impl_->active.get();
-    if(!state || state->runtime || state->particles.empty()) return false;
+    if(!state || state->runtime || !state->any_effects()) return false;
     Impl::step_particles(*state,elapsed_ms);
     state->particles.replay(elapsed_ms);
+    state->effects.replay(elapsed_ms,[state](uint32_t index) { return Impl::live_pose(*state,index); });
     return true;
   }
-  const std::vector<Particle3DValue> &Scene3D::frame_particles() const noexcept {
-    static const std::vector<Particle3DValue> none;
-    return impl_->active?impl_->active->particles.frame:none;
+  EffectPlay3D Scene3D::play_effect(Entity effect) noexcept { return play_effect_on(effect,effect); }
+  EffectPlay3D Scene3D::play_effect_on(Entity effect, Entity target) noexcept {
+    return impl_->play_effect(effect,[&](Prepared3D &state,auto &source) -> uint32_t {
+      for(size_t index=0;index<state.objects.size();++index) {
+        const auto &object=state.objects[index];
+        if(object.alive && object.has_transform && same_entity(object.entity,target)) return state.effects.play(source,uint32_t(index),object.world,false);
+      }
+      return 0;
+    });
   }
-  void Scene3D::present_particles(const std::vector<Particle3DValue> &particles, const Camera3DValue &camera,
-                                  const ParticlePicture3D &picture) noexcept {
-    if(impl_->active) impl_->active->particles.painter.draw(picture,camera,particles.data(),particles.size());
+  EffectPlay3D Scene3D::play_effect_at(Entity effect, Vec3D position, Vec3D up) noexcept {
+    if(!vec3d_finite(position) || !vec3d_normalize(up)) return {};
+    Vec3D right=vec3d_cross(up,std::fabs(up.z)<.9f?Vec3D{0,0,1}:Vec3D{1,0,0});
+    vec3d_normalize(right);
+    const Vec3D back=vec3d_cross(right,up);
+    Affine3D pose;
+    pose.m={right.x,up.x,back.x,position.x,right.y,up.y,back.y,position.y,right.z,up.z,back.z,position.z};
+    return impl_->play_effect(effect,[&](Prepared3D &state,auto &source) { return state.effects.play(source,source.object,pose,true); });
+  }
+  bool Scene3D::stop_effect(EffectPlay3D play, bool at_once) noexcept { return impl_->active && impl_->active->effects.stop(play.id,at_once); }
+  bool Scene3D::effect_playing(EffectPlay3D play) const noexcept { return impl_->active && impl_->active->effects.playing(play.id); }
+  std::vector<std::string> Scene3D::effect_audio() const {
+    std::vector<std::string> result;
+    if(impl_->staged) for(const auto &source:impl_->staged->effects.sources)
+      if(source.asset && !source.asset->cues.empty() && std::find(result.begin(),result.end(),source.asset->file.audio)==result.end())
+        result.push_back(source.asset->file.audio);
+    return result;
+  }
+  void Scene3D::take_effect_sounds(void *context, void (*play)(void *, const std::string &, const std::string &)) noexcept {
+    if(!impl_->active) return;
+    auto &effects=impl_->active->effects;
+    for(size_t i=0;i<effects.sound_count;++i) play(context,*effects.sounds[i].audio,*effects.sounds[i].cue);
+    effects.sound_count=0;
+  }
+  ParticleList3D Scene3D::frame_particles() const noexcept {
+    return impl_->active?impl_->active->shown_particles.particle_list():ParticleList3D{};
+  }
+  void Scene3D::present_particles(const ParticleList3D &particles, const Camera3DValue &camera, const ParticlePicture3D &picture) noexcept {
+    if(impl_->active) impl_->active->particles.painter.draw(picture,camera,particles);
   }
   const std::vector<TriggerEvent3D> &Scene3D::trigger_events() const noexcept {
     static const std::vector<TriggerEvent3D> none;
@@ -4730,9 +4927,15 @@ BLIT3D_VARIANT_BEGIN
       if(!state.renderer->set_billboard(draw.handle,placed.pose,placed.value,error)) return false;
       state.selected_billboards.push_back(draw.handle);
     }
-    Impl::collect_particles(state,state.particles.frame);
+    if(state.effects.repaint && !Impl::paint_effects(state,error)) return false;
+    bool placed_pieces=true;
+    Impl::collect_effects(state,state.shown_particles,frame.camera.position,[&](const auto &piece,const Affine3D &pose) {
+      placed_pieces&=state.renderer->set_affine_transform(piece.instance,pose,error);
+      state.selected.push_back(piece.instance);
+    });
+    if(!placed_pieces) return false;
     // A raw picture may be warped later, so its particles are drawn over it instead.
-    if(!state.renderer->set_particles(state.particles.frame.data(),raw?0:state.particles.frame.size(),error)) return false;
+    if(!state.renderer->set_particles(raw?ParticleList3D{}:state.shown_particles.particle_list(),error)) return false;
     if(!state.renderer->render_scene(target,state.selected.data(),state.selected.size(),state.selected_billboards.data(),state.selected_billboards.size(),error))
       return false;
     auto layers = Impl::screen_layers(*state.renderer, view, Impl::screen_effects(state));
@@ -4747,7 +4950,7 @@ BLIT3D_VARIANT_BEGIN
     packet.instances.clear();
     packet.billboards.clear();
     packet.overlays.clear();
-    packet.particles.clear();
+    packet.clear_particles();
     packet.round_shadows.clear();
     packet.empty = !has_geometry();
     packet.post_fx={};
@@ -4828,7 +5031,17 @@ BLIT3D_VARIANT_BEGIN
       }
       packet.billboards.push_back({draw.handle, placed.pose, placed.value});
     }
-    Impl::collect_particles(state,packet.particles);
+    if(state.effects.repaint) {
+      thread_detail::Lock renderer_lock(impl_->session->mutex);
+      if(!Impl::paint_effects(state,error)) return false;
+    }
+    Impl::collect_effects(state,packet,frame.camera.position,[&packet](const auto &piece,const Affine3D &pose) {
+      ScenePacket3D::Instance item;
+      item.handle=piece.instance;
+      item.affine=true;
+      item.world=pose;
+      packet.instances.push_back(item);
+    });
     return true;
   }
 
@@ -4881,7 +5094,7 @@ BLIT3D_VARIANT_BEGIN
         if(!renderer->set_billboard(item.handle, item.world, item.value, error)) return false;
         billboards.push_back(item.handle);
       }
-      if(!renderer->set_particles(packet.particles.data(), packet.particles.size(), error)) return false;
+      if(!renderer->set_particles(packet.particle_list(), error)) return false;
       if(!renderer->render_scene(surface, instances.data(), instances.size(), billboards.data(), billboards.size(), error))
         return false;
     }
@@ -5037,7 +5250,7 @@ BLIT3D_VARIANT_BEGIN
 #endif
         impl_->statistics.moving_ragdolls=step_ragdolls(state);
       }
-      if(!state.particles.empty()) {
+      if(state.any_effects()) {
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
         profile_detail::Scope particle_profile(impl_->cpu_profile.update_particles);
 #endif
@@ -5144,6 +5357,7 @@ BLIT3D_VARIANT_BEGIN
       result.colliders = uint32_t(impl_->active->colliders.size());
       result.triggers = uint32_t(impl_->active->trigger_objects.size());
       impl_->active->particles.count(result.particles, result.dropped_particles);
+      impl_->active->effects.count(result.particles, result.dropped_particles);
     }
     return result;
   }

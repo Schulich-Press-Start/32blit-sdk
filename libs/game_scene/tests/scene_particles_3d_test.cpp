@@ -1,4 +1,4 @@
-// ParticleEmitter3D in a running Scene3D, and through every frame mode of Reprojection3D.
+// ParticleEmitter3D and Vfx3D in a running Scene3D, and through every frame mode of Reprojection3D.
 #include "reprojection_3d.hpp"
 #include "scene_3d.hpp"
 #include "project_assets.hpp"
@@ -38,6 +38,20 @@ namespace {
           "\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}");
       put("assets/red.material.json", "{\"version\":1,\"color\":[255,0,0]}");
       put("assets/green.material.json", "{\"version\":1,\"color\":[0,90,40]}");
+      // Particles drawn as soft balls, and as a mesh that is see-through at the end; one growing mesh.
+      put("assets/fire.vfx3d.json", R"({"name":"Fire","duration_ms":1000,"loop":true,"layers":[
+        {"look":"soft","particles":{"rate":20,"lifetime_ms":[500,700],"speed":[1,1.5],"size":[0.1,0.2],"glow":1,"color":[255,120,40,255],"end_color":[255,30,0,0]}},
+        {"mesh":"assets/quad.mesh.json","seed":4,"particles":{"rate":6,"lifetime_ms":[500,700],"speed":[0.6,1],"size":[0.05,0.1],"angular_velocity":[90,180],"color":[255,80,0,255],"end_color":[255,0,0,0]}},
+        {"mesh":"assets/quad.mesh.json","show":{"duration_ms":500,"every_ms":500,"size":0.1,"end_size":3,"move":[0,1,0],"angular_velocity":90,"color":[255,80,0,200],"end_color":[255,0,0,0]}}]})");
+      put("assets/hit.vfx3d.json", R"({"name":"Hit","duration_ms":200,"layers":[
+        {"look":"spark","particles":{"burst":10,"lifetime_ms":[300,300],"speed":[1,2],"size":[0.05,0.05],"color":[255,255,255,255]}}]})");
+      put("assets/lamp.vfx3d.json", R"({"name":"Lamp","duration_ms":1000,"loop":true,"layers":[
+        {"light":{"range":6,"strength":2,"color":[255,0,0,255]}}]})");
+      put("assets/shaft.vfx3d.json", R"({"name":"Shaft","duration_ms":1000,"loop":true,"layers":[
+        {"beam":{"length":1.5,"width":0.5,"end_width":0.8,"color":[255,255,255,200]}}]})");
+      // Opaque chunks are ordinary meshes.
+      put("assets/debris.vfx3d.json", R"({"name":"Debris","duration_ms":200,"layers":[
+        {"mesh":"assets/quad.mesh.json","particles":{"burst":6,"lifetime_ms":[600,600],"speed":[0.5,1],"size":[0.15,0.15],"color":[255,0,0,255]}}]})");
     }
     ~Project() { std::error_code ignored; std::filesystem::remove_all(root, ignored); }
     void put(const char *path, const std::string &text) const {
@@ -60,6 +74,7 @@ namespace {
     sdk::ComponentPool<sdk::Zone3D> zones{world, 16};
     sdk::ComponentPool<sdk::PostFx3D> post_effects{world, 16};
     sdk::ComponentPool<sdk::ParticleEmitter3D> emitters{world, 16};
+    sdk::ComponentPool<sdk::Vfx3D> effects{world, 16};
     sdk::ComponentPool<sdk::Fog3D> fogs{world, 16};
     sdk::ComponentPool<sdk::Weather3D> weathers{world, 16};
     sdk::ComponentPool<sdk::Collider3D> colliders{world, 16};
@@ -138,6 +153,7 @@ namespace {
     return camera;
   }
   const std::string fire = "entity effect\n Transform3D\n ParticleEmitter3D\n";
+  const std::string burning = "entity effect\n Transform3D\n Vfx3D asset=assets/fire.vfx3d.json\n";
   const std::string fog_and_rain = "entity air\n Fog3D start=2 end=9 r=60 g=70 b=90\n Weather3D amount=1\n";
 }
 
@@ -252,6 +268,201 @@ TEST(SceneParticles3D, FieldsTakeEffectWhileTheGameRuns) {
   EXPECT_NE(std::string(runtime.scene.last_error().message).find("amount"), std::string::npos);
 }
 
+TEST(SceneEffects3D, AnEffectFilePlaysRepeatsFromItsSeedAndStops) {
+  std::vector<uint16_t> pictures[3], quiet;
+  for(int run = 0; run < 3; ++run) {
+    Runtime runtime;
+    runtime.now = run == 1 ? 123450 : 0;
+    ASSERT_TRUE(runtime.load("entity effect\n Transform3D\n Vfx3D asset=assets/fire.vfx3d.json seed=" + std::to_string(run == 2 ? 9 : 1) + "\n")) << runtime.error.message;
+    runtime.play(1.2f);
+    pictures[run] = picture(runtime);
+    runtime.world.get<sdk::Vfx3D>(runtime.world.find("effect"))->playing = false;
+    runtime.play(1);
+    EXPECT_EQ(runtime.scene.stats().particles, 0u);
+    quiet = picture(runtime);
+    EXPECT_GT(differing(pictures[run], quiet), 200u);
+  }
+  EXPECT_EQ(pictures[0], pictures[1]);
+  EXPECT_NE(pictures[0], pictures[2]);
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load(""));
+  EXPECT_EQ(picture(runtime), quiet);
+}
+
+TEST(SceneEffects3D, CodePlaysCopiesWhereItWantsThem) {
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load("entity hit\n Transform3D x=1\n Vfx3D asset=assets/hit.vfx3d.json playing=false copies=2\n")) << runtime.error.message;
+  auto &scene = runtime.scene;
+  const auto hit = runtime.world.find("hit");
+  const auto quiet = picture(runtime);
+  EXPECT_FALSE(scene.play_effect(runtime.world.find("card")));
+  EXPECT_FALSE(scene.play_effect({}));
+  EXPECT_FALSE(scene.play_effect_at(hit, {0, 0, 0}, {0, 0, 0}));
+  EXPECT_FALSE(scene.play_effect_on(hit, {}));
+  const auto first = scene.play_effect_at(hit, {-1, .5f, 0}, {1, 0, 0});
+  ASSERT_TRUE(first);
+  runtime.play(.05f);
+  const auto left = picture(runtime);
+  const int width = sdk::Renderer3D::screen_width();
+  size_t on_the_right = 0;
+  for(size_t i = 0; i < quiet.size(); ++i) on_the_right += left[i] != quiet[i] && int(i) % width > width / 2;
+  EXPECT_GT(differing(left, quiet), 10u);
+  EXPECT_EQ(on_the_right, 0u);
+  const auto second = scene.play_effect(hit);
+  EXPECT_EQ(scene.stats().particles, 20u);
+  // Both copies play, so the third takes the place of the oldest.
+  const auto third = scene.play_effect_on(hit, runtime.world.find("card"));
+  EXPECT_EQ(scene.stats().particles, 20u);
+  EXPECT_FALSE(scene.effect_playing(first));
+  EXPECT_TRUE(scene.effect_playing(second));
+  EXPECT_TRUE(scene.stop_effect(second, true));
+  EXPECT_FALSE(scene.stop_effect(second));
+  EXPECT_EQ(scene.stats().particles, 10u);
+  runtime.play(1);
+  EXPECT_FALSE(scene.effect_playing(third));
+  EXPECT_EQ(picture(runtime), quiet);
+  // What a play followed is gone.
+  ASSERT_TRUE(scene.play_effect_on(hit, runtime.world.find("card")));
+  runtime.world.destroy(runtime.world.find("card"));
+  runtime.play(.05f);
+  EXPECT_EQ(scene.stats().particles, 0u);
+}
+
+TEST(SceneEffects3D, FieldsTakeEffectWhileTheGameRuns) {
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load(burning)) << runtime.error.message;
+  auto *effect = runtime.world.get<sdk::Vfx3D>(runtime.world.find("effect"));
+  runtime.play(1);
+  const auto normal = runtime.scene.stats().particles;
+  const auto before = picture(runtime);
+  effect->opacity = .3f;
+  runtime.play(.01f);
+  EXPECT_GT(differing(before, picture(runtime)), 100u);
+  effect->amount = .25f;
+  effect->size = 2;
+  runtime.play(1);
+  EXPECT_LT(runtime.scene.stats().particles, normal / 2);
+  EXPECT_GT(runtime.scene.stats().particles, 0u);
+  effect->speed = 0;
+  runtime.play(.02f);
+  const auto still = picture(runtime);
+  runtime.play(.5f);
+  EXPECT_EQ(picture(runtime), still);
+  effect->copies = 2;
+  runtime.play(.02f);
+  EXPECT_NE(std::string(runtime.scene.last_error().message).find("reload"), std::string::npos) << runtime.scene.last_error().message;
+}
+
+TEST(SceneEffects3D, SolidMeshesAreLitMeshesThatComeAndGo) {
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load("entity hit\n Transform3D y=.5\n Vfx3D asset=assets/debris.vfx3d.json playing=false\n")) << runtime.error.message;
+  const auto hit = runtime.world.find("hit");
+  const auto quiet = picture(runtime);
+  ASSERT_TRUE(runtime.scene.play_effect(hit));
+  runtime.play(.1f);
+  const auto red = picture(runtime);
+  EXPECT_GT(differing(red, quiet), 100u);
+  auto *effect = runtime.world.get<sdk::Vfx3D>(hit);
+  effect->r = 0;
+  effect->b = 0;
+  effect->speed = 0;
+  runtime.play(.01f);
+  EXPECT_GT(differing(picture(runtime), red), 100u);
+  effect->speed = 1;
+  runtime.play(1);
+  EXPECT_EQ(picture(runtime), quiet);
+}
+
+TEST(SceneEffects3D, LightsOnlyTakeTheSlotsTheSceneLeavesFree) {
+  const std::string room = "entity lit\n Transform3D\n MeshRenderer3D mesh=assets/quad.mesh.json\n"
+                           "entity effect\n Transform3D z=1.5\n Vfx3D asset=assets/lamp.vfx3d.json\n";
+  std::string lamps;
+  for(int i = 0; i < 4; ++i) lamps += "entity lamp" + std::to_string(i) + "\n Transform3D x=" + std::to_string(i - 1) + " z=2\n Light3D kind=1 range=5 intensity=.2\n";
+  for(const bool full : {false, true}) {
+    Runtime runtime;
+    ASSERT_TRUE(runtime.load(full ? room + lamps : room)) << runtime.error.message;
+    runtime.play(.1f);
+    const auto on = picture(runtime);
+    runtime.world.get<sdk::Vfx3D>(runtime.world.find("effect"))->playing = false;
+    runtime.play(1);
+    if(full) EXPECT_EQ(picture(runtime), on);
+    else EXPECT_GT(differing(picture(runtime), on), 500u);
+  }
+}
+
+TEST(SceneEffects3D, ABeamShinesAlongTheEntitysAxes) {
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load("entity effect\n Transform3D y=.6 rotation_z=-.7071068 rotation_w=.7071068\n Vfx3D asset=assets/shaft.vfx3d.json\n")) << runtime.error.message;
+  runtime.play(.1f);
+  const auto on = picture(runtime);
+  runtime.world.get<sdk::Vfx3D>(runtime.world.find("effect"))->playing = false;
+  runtime.play(1);
+  const auto off = picture(runtime);
+  // A quarter turn about z points its y axis to the right.
+  const int width = sdk::Renderer3D::screen_width();
+  size_t left = 0, right = 0;
+  for(size_t i = 0; i < on.size(); ++i) if(on[i] != off[i]) ++(int(i) % width < width / 2 - 2 ? left : right);
+  EXPECT_GT(right, 200u);
+  EXPECT_EQ(left, 0u);
+}
+
+TEST(SceneEffects3D, ScenesThatCannotPlayAreRefusedWithAReason) {
+  Runtime runtime;
+  const auto refused = [&](const char *more, const char *reason) {
+    EXPECT_FALSE(runtime.load(more)) << more;
+    EXPECT_NE(std::string(runtime.error.message).find(reason), std::string::npos) << runtime.error.message;
+  };
+  refused("entity effect\n Vfx3D asset=assets/fire.vfx3d.json\n", "requires Transform3D");
+  refused("entity effect\n Transform3D\n Vfx3D copies=9\n", "copies");
+  refused("entity effect\n Transform3D\n Vfx3D asset=assets/none.vfx3d.json\n", "missing");
+  refused("entity effect\n Transform3D\n Vfx3D asset=assets/fire.vfx.json\n", ".vfx3d.json");
+  refused("entity effect\n Transform3D\n Vfx3D asset=assets/fire.vfx3d.json copies=8 amount=4\n", "room for 300");
+  EXPECT_TRUE(runtime.load("entity effect\n Transform3D\n Vfx3D\n")) << runtime.error.message;
+}
+
+TEST(SceneEffects3D, ARoomThatIsNotDrawnHidesItsEffects) {
+  Runtime runtime;
+  const char *rooms = "entity here\n Transform3D z=2\n Zone3D half_x=6 half_y=6 half_z=3.5\n"
+                      "entity there\n Transform3D x=40\n Zone3D half_x=6 half_y=6 half_z=6\n";
+  ASSERT_TRUE(runtime.load(rooms + burning)) << runtime.error.message;
+  runtime.play(.3f);
+  const auto seen = picture(runtime);
+  runtime.world.get<sdk::Transform3D>(runtime.world.find("effect"))->x = 40;
+  runtime.play(.1f);
+  const auto away = picture(runtime);
+  EXPECT_EQ(runtime.scene.stats().session.particles, 0u);
+  EXPECT_GT(runtime.scene.stats().particles, 0u);
+  runtime.world.get<sdk::Vfx3D>(runtime.world.find("effect"))->playing = false;
+  runtime.play(2);
+  EXPECT_EQ(picture(runtime), away);
+  EXPECT_GT(differing(seen, away), 100u);
+}
+
+TEST(SceneEffects3D, PlayingAndDrawingNeverAllocates) {
+  Runtime runtime;
+  ASSERT_TRUE(runtime.load(burning + "entity hit\n Transform3D x=1\n Vfx3D asset=assets/hit.vfx3d.json playing=false copies=3\n"
+                                     "entity debris\n Transform3D x=1\n Vfx3D asset=assets/debris.vfx3d.json playing=false\n")) << runtime.error.message;
+  const auto hit = runtime.world.find("hit"), debris = runtime.world.find("debris");
+  auto *effect = runtime.world.get<sdk::Vfx3D>(runtime.world.find("effect"));
+  Screen screen;
+  sdk::Error3D error = sdk::Error3D::None;
+  runtime.play(.1f);
+  ASSERT_TRUE(runtime.scene.render(screen.surface, error));
+  const size_t before = test_support::allocations;
+  bool drawn = true;
+  for(int i = 0; i < 60; ++i) {
+    effect->amount = float(i % 5) * .25f;
+    effect->size = 1 + float(i % 3);
+    effect->opacity = float(i % 4) * .33f;
+    runtime.play(.03f);
+    drawn &= bool(runtime.scene.play_effect(hit)) && bool(runtime.scene.play_effect_at(hit, {0, 1, 0}));
+    if(i % 10 == 5) drawn &= bool(runtime.scene.play_effect(debris));
+    drawn &= runtime.scene.render(screen.surface, error);
+  }
+  EXPECT_EQ(test_support::allocations, before);
+  EXPECT_TRUE(drawn);
+}
+
 TEST(SceneParticles3D, ScenesThatCannotPlayAreRefusedWithAReason) {
   Runtime runtime;
   const auto refused = [&](const char *more, const char *reason) {
@@ -306,13 +517,14 @@ TEST(SceneParticles3D, PlayingAndDrawingNeverAllocates) {
 // Every frame mode shows the picture that Scene3D draws by itself. Overlap shows it one frame later.
 TEST(SceneParticles3D, EveryFrameModeShowsTheSameParticles) {
   using Mode = sdk::ReprojectionMode3D;
+  for(const auto &effect : {fire, burning})
   for(const auto &[mode, air] : {std::pair{Mode::Off, ""}, {Mode::Overlap, ""}, {Mode::Adaptive, ""}, {Mode::Always, ""},
                                  {Mode::Off, fog_and_rain.c_str()}, {Mode::Overlap, fog_and_rain.c_str()},
                                  {Mode::Adaptive, fog_and_rain.c_str()}, {Mode::Always, fog_and_rain.c_str()}}) {
     if(mode != Mode::Off && !sdk::Reprojection3D::available()) continue;
     SCOPED_TRACE(std::to_string(int(mode)) + air);
     Runtime runtime;
-    ASSERT_TRUE(runtime.load(fire + "entity grade\n PostFx3D vignette=.5\n" + air)) << runtime.error.message;
+    ASSERT_TRUE(runtime.load(effect + "entity grade\n PostFx3D vignette=.5\n" + air)) << runtime.error.message;
     sdk::ReprojectionSettings3D settings;
     settings.mode = mode;
     settings.log_switches = false;

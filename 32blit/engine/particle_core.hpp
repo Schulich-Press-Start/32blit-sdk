@@ -135,6 +135,13 @@ namespace blit::particle_core {
     /// @brief Test whether the rate is above zero.
     /// @return true when run() can spawn anything.
     bool active() const { return rate_mhz_ > 0; }
+    /// @brief How far the schedule is on its way to the next birth, to carry on with another rate.
+    /// @param now_us Time since start(), after run() for that time.
+    /// @return From 0 to 1.
+    float progress(uint64_t now_us) const {
+      const uint64_t due = now_us * rate_mhz_ / 1000000u, done = (next_ - 1) * 1000u;
+      return due > done ? std::min(float(due - done) * 0.001f, 1.0f) : 0.0f;
+    }
     /// @brief Run every birth up to a time.
     /// @param now_us Time since start(), included.
     /// @param end_us Time emission ends, excluded.

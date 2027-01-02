@@ -306,6 +306,13 @@ void particles_land_follow_turn_and_grow_as_asked() {
   play(effect, now, .25f);
   CHECK(std::fabs(drawn(effect)[0].radius - 1.75f) < .001f);
 
+  // Twice the size at the same moment: everything is twice as far from the emitter.
+  const auto half = effect.particle(0).value;
+  effect.set_scale(2);
+  const auto whole = effect.particle(0).value;
+  CHECK(std::fabs(whole.position.x - 5 - 2 * (half.position.x - 5)) < .001f && std::fabs(whole.radius - 2 * half.radius) < .001f);
+  effect.set_scale(1);
+
   // A swinging leaf stays within twice its swing of the straight way down.
   recipe = crowd();
   recipe.layers[0].sway = .25f;
@@ -378,6 +385,13 @@ void a_playing_effect_can_change() {
   settings.amount = 1;
   CHECK(effect.set_recipe(sdk::particle_recipe3d(settings)));
   play(effect, now, 2);
+  CHECK(effect.active_count() > normal / 2);
+  // A strength that changes in every step still lets particles be born.
+  for(int i = 0; i < 200; ++i) {
+    settings.amount = .5f + .002f * float(i);
+    CHECK(effect.set_recipe(sdk::particle_recipe3d(settings)));
+    effect.update(now += step_ms);
+  }
   CHECK(effect.active_count() > normal / 2);
   // Smoke has one layer, so the embers go.
   CHECK(effect.set_recipe(sdk::particle_recipe3d(settings_of(ParticlePreset3D::Smoke))));
@@ -916,6 +930,17 @@ void scenery_hides_pictures_and_bad_ones_are_refused() {
   list.image_count = 1;
   CHECK(view.renderer->set_particles(list, view.error));
   CHECK(view.picture() == plain);
+  // One that counts as closer shows in front of the wall, in the same place.
+  image.closer = 4;
+  CHECK(view.renderer->set_particles(list, view.error));
+  const auto closer = view.picture();
+  CHECK(differing(closer, plain) > 50);
+  auto hidden = dot({0, .4f, -1.6f}, .2f);
+  hidden.closer = 4;
+  CHECK(view.renderer->set_particles(&hidden, 1, view.error));
+  CHECK(differing(view.picture(), plain) > 50);
+  image.closer = 1;
+  CHECK(view.renderer->set_particles(list, view.error));
   const auto refused = [&](sdk::Error3D reason) {
     CHECK(!view.renderer->set_particles(list, view.error) && view.error == reason);
     CHECK(view.picture() == plain);

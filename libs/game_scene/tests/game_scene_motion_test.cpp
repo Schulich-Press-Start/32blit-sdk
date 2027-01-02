@@ -485,6 +485,40 @@ namespace {
     CHECK(blit::get_stereo_audio_frame().left==0);
   }
 
+  void an_effects_sound_plays_when_its_clock_reaches_it() {
+    Project project;
+    project.put("assets/tone.wav", test_tone());
+    project.put("assets/hit.audio.json", R"({"hit":"assets/tone.wav"})");
+    project.put("assets/hit.vfx3d.json", R"({"name":"Hit","duration_ms":100,"loop":true,"audio":"assets/hit.audio.json","cues":[{"at_ms":50,"cue":"hit"}]})");
+    project.put("motion.scene", "scene 1 Hit\nentity camera\n Transform3D z=5\n Camera3D\nentity hit\n Transform3D\n Vfx3D asset=assets/hit.vfx3d.json playing=false\n");
+    sdk::AudioCues::set_native_output_available(true);
+    sdk::GameScene game{16};
+    sdk::GameScene3D view{game};
+    CHECK(game.open());
+    // Each sample of the cue that plays; 0 when none does.
+    const auto heard = [&](unsigned ms) {
+      for(unsigned i = 0; i < ms; i += 10) view.update(clock_time += 10);
+      const int first = int(blit::get_audio_frame()) - 32768;
+      for(int i = 0; i < 4; ++i) (void)blit::get_audio_frame();
+      return first;
+    };
+    CHECK(heard(200) == 0);
+    const auto hit = view.scene().play_effect(game.world.find("hit"));
+    CHECK(hit);
+    CHECK(heard(40) == 0);
+    CHECK(heard(20) == 1024);
+    CHECK(heard(80) == 0);
+    CHECK(heard(20) == 1024);
+    CHECK(view.scene().stop_effect(hit));
+    CHECK(heard(300) == 0);
+    // A cue the descriptor does not have is found when the scene loads.
+    project.put("assets/hit.audio.json", R"({"miss":"assets/tone.wav"})");
+    CHECK(!game.open());
+    CHECK(view.scene().play_effect(game.world.find("hit")));
+    CHECK(heard(60) == 1024);
+    sdk::AudioCues::set_native_output_available(false);
+  }
+
   void authored_decal_is_reused_through_the_native_game() {
     Project project;
     project.put("motion.scene", "scene 1 Decal\nentity camera\n Transform3D z=5\n Camera3D\n"
@@ -511,6 +545,7 @@ namespace {
 }
 
 int main() {
+  an_effects_sound_plays_when_its_clock_reaches_it();
   authored_decal_is_reused_through_the_native_game();
   authored_audio_follows_the_listener_and_a_sealed_room();
   rendering_samples_committed_updates_without_touching_simulation();

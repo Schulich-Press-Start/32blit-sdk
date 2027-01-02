@@ -1,10 +1,15 @@
 #pragma once
 
+#include "audio_cues.hpp"
 #include "game_scene.hpp"
 #include "reprojection_3d.hpp"
 #include "scene_3d.hpp"
 #include "three_d_components.hpp"
 #include "physics_3d_components.hpp"
+
+#include <map>
+#include <memory>
+#include <string>
 
 namespace sdk {
   /// @brief Opt-in native component pools and GameScene transaction attachment.
@@ -63,6 +68,7 @@ namespace sdk {
     ComponentPool<Sprite3D> sprites_;
     ComponentPool<Ui3D> ui_panels_;
     ComponentPool<ParticleEmitter3D> particle_emitters_;
+    ComponentPool<Vfx3D> effects_;
     ComponentPool<Decal3D> decals_;
     ComponentPool<UvScroll3D> uv_scrolls_;
     ComponentPool<PostFx3D> post_effects_;
@@ -90,11 +96,15 @@ namespace sdk {
     ComponentPool<RoundShadow3D> round_shadows_;
     ComponentPool<Lod3D> lods_;
     Scene3D scene_;
+    // The sounds of the scene's effects by their .audio.json path. The staged ones wait for finish().
+    using EffectSounds = std::map<std::string, std::shared_ptr<AudioCues>, std::less<>>;
+    EffectSounds effect_sounds_, staged_effect_sounds_;
     // The last error logged by render_or_report() and pointer(), so a repeating error logs once.
     Error3D reported_render_error_ = Error3D::None;
     Error3D reported_pointer_error_ = Error3D::None;
     // The last Scene3D::ragdoll_problem() logged by update(), so a waiting character logs once.
     const char *reported_ragdoll_problem_ = nullptr;
+    bool prepare_effect_sounds(const std::shared_ptr<ProjectAssets> &, SceneError &);
     static bool prepare(void *, const SceneDocument &, std::shared_ptr<ProjectAssets>, SceneError &,
                         std::shared_ptr<const void> retained);
     static bool prepare_restore(void *, const SceneDocument &, const SceneDocument &,

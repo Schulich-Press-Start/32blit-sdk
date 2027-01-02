@@ -915,6 +915,7 @@ namespace editor {
       // Decal3D is one path and plain numbers, so the SDK's validator judges a bad size,
       // cutoff or bias as the field is typed; the prepare below reports a missing image.
       else if(name=="Decal3D") validate(sdk::Decal3D{},sdk::validate_decal3d);
+      else if(name=="Vfx3D") validate(sdk::Vfx3D{},sdk::validate_vfx3d);
       else if(name=="ParticleEmitter3D") validate(sdk::ParticleEmitter3D{},sdk::validate_particle_emitter3d);
       else if(name=="UvScroll3D") validate(sdk::UvScroll3D{},sdk::validate_uvscroll3d);
       else if(name=="PostFx3D") validate(sdk::PostFx3D{},sdk::validate_post_fx3d);

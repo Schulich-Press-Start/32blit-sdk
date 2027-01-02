@@ -216,6 +216,10 @@ public:
   /// @brief Move the emitter. Particles that are already flying stay where they are in the world.
   /// @param pose The new pose.
   void set_pose(const Affine3D &pose) noexcept { pose_ = pose; }
+  /// @brief Make the whole effect larger or smaller without a new recipe. Flying particles keep the size they
+  /// were born with, except in layers that follow the emitter.
+  /// @param scale Multiplies every distance; above 0.
+  void set_scale(float scale) noexcept { scale_ = scale; }
   /// @brief Play the effect once now. A looping effect adds its burst and carries on; one that plays once
   /// starts again and keeps the particles still flying. Needs start() first.
   void burst() noexcept;
@@ -248,13 +252,19 @@ public:
   /// @brief Work out one live particle at the time of the last update().
   /// @param index From 0, the oldest, to active_count() - 1.
   /// @return The particle.
-  ParticleState3D particle(size_t index) const noexcept;
+  ParticleState3D particle(size_t index) const noexcept { return particle(index, pose_); }
+  /// @brief The same with another place for the emitter, for a picture drawn between two updates. Only layers
+  /// that follow the emitter use it.
+  /// @param index As above.
+  /// @param pose Where the emitter is drawn.
+  /// @return The particle.
+  ParticleState3D particle(size_t index, const Affine3D &pose) const noexcept;
 
 private:
   struct State {
     // In the world, or on the emitter's axes when the layer follows it.
     Vec3D origin, velocity;
-    float size = 0, rotation = 0, spin = 0;
+    float size = 0, rotation = 0, spin = 0, scale = 1;
     // Age at which it lies still.
     uint32_t land_us = UINT32_MAX;
     // Random bits for its tumbling axis and where its swing starts.
@@ -277,6 +287,7 @@ private:
   std::vector<State> pool_;
   LayerClock clocks_[max_particle_layers3d];
   Affine3D pose_{};
+  float scale_ = 1;
   size_t count_ = 0;
   uint64_t elapsed_us_ = 0, end_us_ = 0, next_expiry_us_ = UINT64_MAX;
   uint32_t previous_ = 0, dropped_ = 0;

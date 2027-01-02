@@ -329,10 +329,15 @@ bool ParticleEffect3D::set_recipe(const ParticleRecipe3D &recipe) noexcept {
   for(uint32_t i = 0; i < recipe.layer_count; ++i) {
     auto &clock = clocks_[i];
     const auto &layer = recipe.layers[i];
-    const bool same = i < before.layer_count && before.layers[i].rate == layer.rate && before.layers[i].burst_every_ms == layer.burst_every_ms;
-    if(same && recipe.loop == before.loop) continue;
-    clock.births.start(layer.rate);
-    clock.start_us = elapsed_us_;
+    const bool known = i < before.layer_count && recipe.loop == before.loop;
+    if(!known || before.layers[i].rate != layer.rate) {
+      // The next particle is as near as it was, so a rate that changes all the time still gives births.
+      const float progress = known ? clock.births.progress(elapsed_us_ - clock.start_us) : 0;
+      clock.births.start(layer.rate);
+      const uint64_t waited = layer.rate > 0 ? uint64_t(progress * 1e6f / layer.rate) : 0;
+      clock.start_us = elapsed_us_ - std::min(waited, elapsed_us_);
+    }
+    if(known && before.layers[i].burst_every_ms == layer.burst_every_ms) continue;
     clock.next_burst_us = recipe.loop && layer.burst_every_ms ? elapsed_us_ + layer.burst_every_ms * us_per_ms : UINT64_MAX;
   }
   return true;
@@ -456,10 +461,11 @@ void ParticleEffect3D::spawn(uint32_t index, uint64_t born_us) noexcept {
   if(!layer.follow) {
     const Axes axes(pose_);
     offset = axes.place(offset);
-    state.origin = {pose_.m[3] + offset.x, pose_.m[7] + offset.y, pose_.m[11] + offset.z};
+    state.origin = {pose_.m[3] + offset.x * scale_, pose_.m[7] + offset.y * scale_, pose_.m[11] + offset.z * scale_};
     state.velocity = axes.place(state.velocity);
   }
   state.size = random.sample(layer.size);
+  state.scale = scale_;
   state.life.lifetime_us = uint32_t(random.sample(layer.life_ms) * float(us_per_ms) + .5f);
   state.variant = uint8_t(random.next() * 8);
   state.rotation = random.sample(layer.rotation);
@@ -469,12 +475,12 @@ void ParticleEffect3D::spawn(uint32_t index, uint64_t born_us) noexcept {
     random.next();
     state.look = random.bits();
   }
-  state.land_us = layer.land ? landing_us(state.origin.y - pose_.m[7], state.velocity.y, layer.lift, layer.drag, state.life.lifetime_us) : UINT32_MAX;
+  state.land_us = layer.land ? landing_us((state.origin.y - pose_.m[7]) / scale_, state.velocity.y, layer.lift, layer.drag, state.life.lifetime_us) : UINT32_MAX;
   state.life.born_us = born_us;
   next_expiry_us_ = std::min(next_expiry_us_, born_us + state.life.lifetime_us);
 }
 
-ParticleState3D ParticleEffect3D::particle(size_t index) const noexcept {
+ParticleState3D ParticleEffect3D::particle(size_t index, const Affine3D &pose) const noexcept {
   const auto &state = pool_[index];
   const auto &layer = recipe_.layers[state.layer];
   ParticleState3D result;
@@ -486,27 +492,30 @@ ParticleState3D ParticleEffect3D::particle(size_t index) const noexcept {
   const float seconds = float(landed ? state.land_us : age) * 1e-6f;
   const auto travel = blit::particle_core::travel(seconds, layer.drag);
   Vec3D origin = state.origin, velocity = state.velocity;
+  const float size = layer.follow ? scale_ : state.scale;
   if(layer.follow) {
-    const Axes axes(pose_);
+    const Axes axes(pose);
     origin = axes.place(origin);
-    origin = {origin.x + pose_.m[3], origin.y + pose_.m[7], origin.z + pose_.m[11]};
+    origin = {origin.x * size + pose.m[3], origin.y * size + pose.m[7], origin.z * size + pose.m[11]};
     velocity = axes.place(velocity);
   }
-  particle.position = {origin.x + velocity.x * travel.distance + layer.push_x * travel.fall,
-                       origin.y + velocity.y * travel.distance + layer.lift * travel.fall,
-                       origin.z + velocity.z * travel.distance + layer.push_z * travel.fall};
+  velocity = {velocity.x * size, velocity.y * size, velocity.z * size};
+  const float push_x = layer.push_x * size, lift = layer.lift * size, push_z = layer.push_z * size;
+  particle.position = {origin.x + velocity.x * travel.distance + push_x * travel.fall,
+                       origin.y + velocity.y * travel.distance + lift * travel.fall,
+                       origin.z + velocity.z * travel.distance + push_z * travel.fall};
   if(layer.sway > 0) {
     // Starts at the place of birth, in its own direction and at its own point of the swing.
     const float way = float(state.look & 1023) * (2 * pi / 1024), from = float(state.look >> 10 & 1023) * (2 * pi / 1024);
-    const float swing = (std::sin(from + seconds * (2000 * pi) / layer.sway_ms) - std::sin(from)) * layer.sway;
+    const float swing = (std::sin(from + seconds * (2000 * pi) / layer.sway_ms) - std::sin(from)) * layer.sway * size;
     particle.position.x += std::cos(way) * swing;
     particle.position.z += std::sin(way) * swing;
   }
   float scale = 1 + (layer.end_size - 1) * t;
   if(layer.middle_size >= 0) scale = t < .5f ? 1 + (layer.middle_size - 1) * (2 * t) : layer.middle_size + (layer.end_size - layer.middle_size) * (2 * t - 1);
-  particle.radius = state.size * scale;
-  if(!landed) result.velocity = {velocity.x * travel.decay + layer.push_x * travel.distance, velocity.y * travel.decay + layer.lift * travel.distance,
-                                 velocity.z * travel.decay + layer.push_z * travel.distance};
+  particle.radius = state.size * scale * size;
+  if(!landed) result.velocity = {velocity.x * travel.decay + push_x * travel.distance, velocity.y * travel.decay + lift * travel.distance,
+                                 velocity.z * travel.decay + push_z * travel.distance};
   const float back = layer.streak_ms * -.001f;
   particle.streak = {result.velocity.x * back, result.velocity.y * back, result.velocity.z * back};
   const auto color = blit::particle_core::color_at(layer.color, layer.end_color, layer.stops, layer.stop_count, t);
@@ -540,7 +549,7 @@ ParticlePainter3D::ParticlePainter3D() = default;
 ParticlePainter3D::~ParticlePainter3D() = default;
 
 bool ParticlePainter3D::prepare(const ParticleLimits3D &limits) {
-  if(limits.particles > particle_detail::most_particles || limits.images > 1024 || limits.meshes > 256 || limits.mesh_triangles > 4096) return false;
+  if(limits.particles > particle_detail::most_particles || limits.images > 1024 || limits.meshes > 1024 || limits.mesh_triangles > 4096) return false;
   if(!impl_) impl_.reset(new(std::nothrow) Impl);
   if(!impl_ || !impl_->painter.reserve(limits.particles, limits.images, limits.meshes, limits.mesh_triangles)) return false;
   impl_->pixels = limits.pixels;
