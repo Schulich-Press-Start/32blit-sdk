@@ -16,7 +16,7 @@ namespace pip3D
         constexpr float reachesThrough = -1.0f;
 
         // The visible chunks, nearest first, as buildChunkBandCache() leaves them for a perspective camera.
-        bool findFlatChunks(const Renderer &renderer, const Camera &camera, MeshInstance &instance, ChunkBandCache &cache) noexcept
+        bool findFlatChunks(const Renderer &renderer, const ::sdk::flat_detail::Depth &depth, const Camera &camera, MeshInstance &instance, ChunkBandCache &cache) noexcept
         {
             const Mesh &mesh = *instance.getMesh();
             const uint32_t count = mesh.numChunks();
@@ -27,7 +27,6 @@ namespace pip3D
 
             const Matrix4x4 &toWorld = instance.transform(), &toClip = renderer.getViewProjMatrix();
             const float halfWidth = static_cast<float>(SCREEN_WIDTH) * 0.5f, halfHeight = static_cast<float>(SCREEN_HEIGHT) * 0.5f;
-            const auto &depth = camera.flatDepth;
             const Vector3 forward = camera.forward();
             const bool cullBack = instance.backfaceCullEnabled(renderer.getBackfaceCullingEnabled());
             const float scale = mesh.getQScale();
@@ -95,13 +94,12 @@ namespace pip3D
             return true;
         }
 
-        void projectFlat(const Camera &camera, const Matrix4x4 &toClip, const Vector3 *world, Vector3 *screen, uint32_t count) noexcept
+        void projectFlat(const ::sdk::flat_detail::Depth &depth, const Matrix4x4 &toClip, const Vector3 *world, Vector3 *screen, uint32_t count) noexcept
         {
             const float halfWidth = static_cast<float>(SCREEN_WIDTH) * 0.5f, halfHeight = static_cast<float>(SCREEN_HEIGHT) * 0.5f;
             const float *v = toClip.m;
             const float x0 = v[0] * halfWidth, x1 = v[4] * halfWidth, x2 = v[8] * halfWidth, x3 = v[12] * halfWidth + halfWidth;
             const float y0 = v[1] * halfHeight, y1 = v[5] * halfHeight, y2 = v[9] * halfHeight, y3 = halfHeight - v[13] * halfHeight;
-            const auto depth = camera.flatDepth;
             for (uint32_t i = 0; i < count; ++i)
             {
                 const Vector3 p = world[i];
@@ -146,7 +144,7 @@ namespace pip3D
         ChunkBandCache &visible = instance.chunkBandCache();
         const uint32_t version = instance.version();
         if ((visible.frameStamp != g_frameStamp || visible.instanceVersion != version) &&
-            !findFlatChunks(*this, camera, instance, visible))
+            !findFlatChunks(*this, flatView_->depth, camera, instance, visible))
             return;
         if (!visible.visibleCount)
             return;
@@ -175,7 +173,7 @@ namespace pip3D
                 const MeshChunk &chunk = mesh.getChunk(record.chunkIdx);
                 if (!placed)
                     placeChunk(mesh, chunk, toWorld, world + state.positionBase);
-                projectFlat(camera, viewProjMatrix, world + state.positionBase, screen + state.positionBase, chunk.posCount);
+                projectFlat(flatView_->depth, viewProjMatrix, world + state.positionBase, screen + state.positionBase, chunk.posCount);
                 state.transformVersion = version;
                 state.frameStamp = g_frameStamp;
             }
@@ -205,7 +203,7 @@ namespace pip3D
                 continue;
             const MeshChunk &chunk = mesh.getChunk(record.chunkIdx);
             placeChunk(mesh, chunk, toWorld, world);
-            projectFlat(camera, viewProjMatrix, world, screen, chunk.posCount);
+            projectFlat(flatView_->depth, viewProjMatrix, world, screen, chunk.posCount);
             const uint8_t *attributeRecords = mesh.chunkAttrs(chunk);
             const uint32_t size = mesh.attrRecordSize();
             for (uint32_t a = 0; a < chunk.attrCount; ++a)

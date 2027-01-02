@@ -1554,8 +1554,14 @@ bool Renderer3D::set_camera(const Camera3DValue& c,Error3D& error) {
   instance->for_each_instance([&](pip3D::MeshInstance& target) { target.setAffineTextureMapping(impl_->affine_mapping(instance->options)); });
  impl_->for_each_renderer([&](pip3D::Renderer& target) {
   auto& camera=target.getCamera();
-  if(flat) {camera.setFlat(*flat,vector(c.position),vector(c.up));return;}
-  camera.position=vector(c.position);camera.setPerspective(c.fov_degrees,c.near_plane,c.far_plane);camera.lookAt(vector(c.target),vector(c.up));
+  const float back=flat?flat->eye_distance:0;
+  target.setFlatView(flat);
+  camera.position=vector(c.position);auto looked_at=vector(c.target);
+  if(flat) {
+   const pip3D::Vector3 behind(flat->forward[0]*back,flat->forward[1]*back,flat->forward[2]*back);
+   looked_at=camera.position;camera.position=camera.position-behind;
+  }
+  camera.setPerspective(c.fov_degrees,c.near_plane+back,c.far_plane+back);camera.lookAt(looked_at,vector(c.up));
   target.setProjectionAspectRatio(c.aspect_ratio);
  });
  return true;

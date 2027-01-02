@@ -2,80 +2,14 @@
 # When the Pip3D pin changes, re-derive every block below; each must match exactly once.
 # Include last. flat_camera.cpp fills the chunk and vertex caches for a flat camera before the loop over a
 # mesh's chunks reads them, so that loop and the rasterizer stay as they are. What is left for this patch is
-# the camera's own state, and triangles that reach through the near or far plane.
+# the view itself, and triangles that reach through the near or far plane. Camera and its size stay as they
+# are, and new code lives behind the other code: moving the mesh loop alone costs perspective measurable time.
 configure_file("${CMAKE_CURRENT_LIST_DIR}/detail/flat_camera.hpp"
     "${blit3d_patched_include}/BlitFlatCamera.hpp" COPYONLY)
 configure_file("${CMAKE_CURRENT_LIST_DIR}/detail/flat_triangle.hpp"
     "${blit3d_patched_include}/BlitFlatTriangle.hpp" COPYONLY)
 
 function(blit3d_stage_flat_camera)
-    set(camera "${blit3d_patched_include}/Camera/Camera.hpp")
-    file(READ "${camera}" content)
-    blit3d_replace_once(content "#include \"Camera/Shake.hpp\"\n" "#include \"Camera/Shake.hpp\"\n#include \"BlitFlatCamera.hpp\"\n" "flat include")
-    blit3d_replace_once(content [=[  struct Camera
-  {
-]=] [=[  // The current view's depth for what projects single points; off for a perspective camera.
-  inline BLIT3D_RENDER_LOCAL ::sdk::flat_detail::Depth g_flatDepth;
-
-  struct Camera
-  {
-]=] "flat depth")
-    blit3d_replace_once(content [=[    PIP3D_FORCE_INLINE void animateTo(const Vector3 &newPos, const Vector3 &newTgt,
-]=] [=[    // Seen from `view`, whose far eye becomes this camera's position. setPerspective() ends it.
-    void setFlat(const ::sdk::flat_detail::View &view, const Vector3 &eye, const Vector3 &newUp)
-    {
-      const Vector3 ahead(view.forward[0], view.forward[1], view.forward[2]);
-      position = eye - ahead * view.eye_distance;
-      target = position + ahead * view.eye_distance;
-      up = newUp;
-      nearPlane = view.near_plane + view.eye_distance;
-      farPlane = view.far_plane + view.eye_distance;
-      std::copy_n(view.matrix, 16, flatMatrix.m);
-      flatDepth = view.depth;
-      // Divided by the distance of even the farthest sphere, this is not below the true scale.
-      flatScale = view.pixels_per_metre * farPlane;
-      cache.flags = CameraDirty::ALL;
-    }
-
-    PIP3D_FORCE_INLINE void animateTo(const Vector3 &newPos, const Vector3 &newTgt,
-]=] "flat setter")
-    blit3d_replace_once(content [=[      fov = fmaxf(1.0f, fminf(179.0f, fovDegrees));
-]=] [=[      flatDepth.on = false;
-      fov = fmaxf(1.0f, fminf(179.0f, fovDegrees));
-]=] "perspective setter")
-    # Last, so that no other member moves.
-    blit3d_replace_once(content [=[      cache.flags &= ~CameraDirty::VECTORS;
-    }
-  };
-]=] [=[      cache.flags &= ~CameraDirty::VECTORS;
-    }
-
-  public:
-    Matrix4x4 flatMatrix;
-    ::sdk::flat_detail::Depth flatDepth;
-    float flatScale = 0.0f;
-  };
-]=] "flat members")
-    blit3d_replace_once(content [=[      viewProjMatrix = projMatrix * viewMatrix;
-]=] [=[      viewProjMatrix = projMatrix * viewMatrix;
-      if (camera.flatDepth.on)
-        viewProjMatrix = camera.flatMatrix;
-]=] "flat matrix")
-    blit3d_replace_once(content [=[    static void updateViewProjectionIfNeeded(Camera &camera,
-]=] [=[    // For cut triangles: either camera, and out of the way of the code around it.
-    PIP3D_NOINLINE static Vector3 projectCut(const Vector3 &v, const Matrix4x4 &vp, float halfWidth, float halfHeight,
-                                             int16_t viewportX, int16_t viewportY)
-    {
-      Vector3 result = project(v, vp, halfWidth, halfHeight, viewportX, viewportY);
-      if (g_flatDepth.on)
-        result.z = std::clamp(g_flatDepth.at(v), ::sdk::flat_detail::farthest, ::sdk::flat_detail::nearest);
-      return result;
-    }
-
-    static void updateViewProjectionIfNeeded(Camera &camera,
-]=] "cut projection")
-    file(WRITE "${camera}" "${content}")
-
     set(renderer "${blit3d_patched_include}/Rendering/Renderer.hpp")
     file(READ "${renderer}" content)
     blit3d_replace_once(content [=[        // Forget the previous band's coarse depth.]=]
@@ -83,16 +17,38 @@ function(blit3d_stage_flat_camera)
         void drawFlatInstance(int bandIndex, const BandCullItem &item) noexcept;
         void drawThroughFlat(int bandIndex, const BandCullItem &item, const ChunkBandRecord &record, Vector3 *screen) noexcept;
         // Forget the previous band's coarse depth.]=] "flat instance")
+    blit3d_replace_once(content [=[        Camera &getCamera();
+]=] [=[        Camera &getCamera();
+        // What a flat camera sees, or null for a perspective one. Borrowed. The camera then stands at the view's
+        // far eye. Any change also has to mark the camera as changed.
+        void setFlatView(const ::sdk::flat_detail::View *view) noexcept { flatView_ = view; }
+]=] "flat view setter")
+    # Last, so that no other member moves.
+    string(FIND "${content}" "\n    };\n" class_end REVERSE)
+    string(SUBSTRING "${content}" 0 ${class_end} before)
+    string(SUBSTRING "${content}" ${class_end} -1 after)
+    set(content "${before}\n        const ::sdk::flat_detail::View *flatView_ = nullptr;${after}")
     file(WRITE "${renderer}" "${content}")
 
     set(renderer "${blit3d_patched_include}/Rendering/Renderer.cpp")
     file(READ "${renderer}" content)
     blit3d_replace_once(content [=[            g_wBufferScale = wScale;
 ]=] [=[            g_wBufferScale = wScale;
-            g_flatDepth = cam.flatDepth;
+            g_flatDepth = flatView_ ? flatView_->depth : ::sdk::flat_detail::Depth{};
 ]=] "flat frame state")
+    blit3d_replace_once(content [=[        if (vpWasDirty)
+        {
+]=] [=[        if (vpWasDirty)
+        {
+            if (flatView_)
+            {
+                std::copy_n(flatView_->matrix, 16, viewProjMatrix.m);
+                frustum.extractFromViewProjection(viewProjMatrix);
+            }
+]=] "flat matrix")
     blit3d_replace_once(content [=[        const float projScale = Culling::ensureProjScale(cam, viewport);
-]=] [=[        const float projScale = cam.flatDepth.on ? cam.flatScale : Culling::ensureProjScale(cam, viewport);
+]=] [=[        // Divided by the distance of even the farthest sphere, the flat one is not below the true scale.
+        const float projScale = flatView_ ? flatView_->pixels_per_metre * cam.farPlane : Culling::ensureProjScale(cam, viewport);
 ]=] "flat sphere size")
     file(WRITE "${renderer}" "${content}")
 
@@ -106,14 +62,24 @@ function(blit3d_stage_flat_camera)
                                                     framebuffer.getConfig().width, framebuffer.getConfig().height);
             return Rasterizer::fillTriangle(p0.x, p0.y - bandTopF, p0.z,]=] "flat triangle")
     blit3d_replace_once(content [=[        template <typename Pos, typename Lerp>
-        PIP3D_HOT static int clipTriangleNear(]=] [=[        PIP3D_FORCE_INLINE static const Vector3 &clipPosition(const Vector3 &v) noexcept { return v; }
+        PIP3D_HOT static int clipTriangleNear(]=] [=[        // The place of a cut triangle's corner, for either camera.
+        BLIT3D_FLAT_CODE static Vector3 projectCut(const Vector3 &v, const Matrix4x4 &vp, float halfWidth, float halfHeight,
+                                                   int16_t viewportX, int16_t viewportY)
+        {
+            Vector3 result = CameraController::project(v, vp, halfWidth, halfHeight, viewportX, viewportY);
+            if (g_flatDepth.on)
+                result.z = std::clamp(g_flatDepth.at(v), ::sdk::flat_detail::farthest, ::sdk::flat_detail::nearest);
+            return result;
+        }
+
+        PIP3D_FORCE_INLINE static const Vector3 &clipPosition(const Vector3 &v) noexcept { return v; }
         template <typename Vertex>
         PIP3D_FORCE_INLINE static const Vector3 &clipPosition(const Vertex &v) noexcept { return v.pos; }
 
         // A flat camera's depth is linear beyond both planes as well, and would leave the range that can be
         // stored, so its triangles are cut at the far plane too. That leaves up to five corners.
         template <typename Pos, typename Lerp>
-        PIP3D_NOINLINE static int clipTriangleFlat(const Pos &v0, const Pos &v1, const Pos &v2, Pos *PIP3D_RESTRICT out, Lerp lerpFn) noexcept
+        BLIT3D_FLAT_CODE static int clipTriangleFlat(const Pos &v0, const Pos &v1, const Pos &v2, Pos *PIP3D_RESTRICT out, Lerp lerpFn) noexcept
         {
             Pos from[4];
             int count = 3;
@@ -180,7 +146,7 @@ function(blit3d_stage_flat_camera)
 ]=] "flat colour fan")
     string(REGEX REPLACE "(Clip[A-Za-z]+|Vector3) clipped\\[4\\];" "\\1 clipped[5];" content "${content}")
     string(REPLACE "Vector3 proj[4];" "Vector3 proj[5];" content "${content}")
-    string(REPLACE "proj[i] = CameraController::project(" "proj[i] = CameraController::projectCut(" content "${content}")
+    string(REPLACE "proj[i] = CameraController::project(" "proj[i] = projectCut(" content "${content}")
     file(WRITE "${draw}" "${content}")
 endfunction()
 blit3d_stage_flat_camera()

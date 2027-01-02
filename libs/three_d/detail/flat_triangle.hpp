@@ -8,13 +8,25 @@
 #include <cstdint>
 #include <utility>
 
+#if defined(__ELF__)
+#define BLIT3D_FLAT_CODE __attribute__((noinline, section(".text_flat")))
+#else
+#define BLIT3D_FLAT_CODE PIP3D_NOINLINE
+#endif
+
+namespace pip3D
+{
+    // The current view's depth for what places single points; off for a perspective camera.
+    inline BLIT3D_RENDER_LOCAL ::sdk::flat_detail::Depth g_flatDepth;
+}
+
 namespace pip3D::Rasterizer
 {
     // Rasterizer::fillTriangle() for a flat camera: the same pixels, but it starts every row at its own depth.
     // Counting from the left side of the screen overflows on walls seen almost from their edge, whose depth is
     // steeper here than near a lens, and corners of a large floor can lie further away than 16.16 reaches.
-    PIP3D_NOINLINE inline bool fillTriangleFlat(const Vector3 &p0, const Vector3 &p1, const Vector3 &p2, float bandTop,
-                                                uint16_t color, uint16_t *pixels, uint16_t *depth, int width, int height) noexcept
+    BLIT3D_FLAT_CODE static bool fillTriangleFlat(const Vector3 &p0, const Vector3 &p1, const Vector3 &p2, float bandTop,
+                                                  uint16_t color, uint16_t *pixels, uint16_t *depth, int width, int height) noexcept
     {
         const Vector3 *a = &p0, *b = &p1, *c = &p2;
         if (a->y > b->y) std::swap(a, b);
