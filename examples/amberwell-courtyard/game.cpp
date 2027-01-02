@@ -51,7 +51,7 @@ struct Look {
   bool lamp;
 };
 constexpr Look looks[] = {
-  {"SUNSET", true, 17.5f, .6f, .45f, 1.15f, .95f, 1.12f, .93f, 0, WeatherKind3D::Rain, .5f, false},
+  {"SUNSET", true, 17.5f, .5f, .45f, 1.15f, .95f, 1.12f, .93f, 0, WeatherKind3D::Rain, .5f, false},
   {"NIGHT", false, 22, .25f, 0, .76f, .74f, 1.03f, .97f, 0, WeatherKind3D::Rain, .5f, true},
   {"SNOWY DAWN", false, 7, .55f, 0, .76f, .74f, 1.03f, .95f, .6f, WeatherKind3D::Snow, .4f, false},
   {"RAINY NOON", false, 12, .85f, 0, .76f, .74f, 1.03f, .90f, .7f, WeatherKind3D::Rain, .25f, false},

@@ -135,7 +135,7 @@ def panorama():
             if distance < 7.2:
                 for size, paint, strength in ((7.2, (255, 212, 134), .35), (4.6, (255, 222, 150), .5), (2.7, (255, 244, 206), 1)):
                     color = mix(color, paint, strength * min(1, max(0, (size - distance) * 3)))
-            for line, ground, (_, _, _, hill, _), haze in zip(lines, grounds, HILLS, (.5, .5, .55, .45)):
+            for line, ground, (_, _, _, hill, _), haze in zip(lines, grounds, HILLS, (.4, .36, .32, .28)):
                 cover = min(1, (line[x] - up) / ROW + .5)
                 if cover > 0:
                     # Haze gathers at the foot of each hill, and the sun warms its edge.
@@ -144,7 +144,7 @@ def panorama():
                     if 0 < depth < 2 * ROW:
                         land = mix(land, (255, 214, 150), .42 * near + .08)
                     color = mix(color, land, cover)
-            color = mix(color, MIST, 1.2 - up / 2.2)
+            color = mix(color, MIST, .75 - up / 1.6)
             # Brush strokes: long, flat and faint.
             dice = (dice * 1664525 + 1013904223) & 0xffffffff
             grain = (strokes[x] + 1.5 * (dice / 2 ** 32 - .5)) * min(1, up / 1.5)
@@ -171,7 +171,7 @@ def meadows():
             # The crest of a meadow catches the light; its foot lies in the shade.
             crest = 1 - min(1, at - number)
             color = mix(paints[number], (236, 164, 128), .34 * crest * crest)
-            color = mix(color, MIST, math.exp(-down / 3.2))
+            color = mix(color, MIST, .75 * math.exp(-down / 1.6))
             color = mix(color, (255, 196, 126), .4 * math.exp(-math.hypot(away / 1.6, down) / 11))
             row.append(tuple(round(c) for c in color))
         rows.append(row)

@@ -2,7 +2,7 @@ scene 1 AmberwellCourtyard
 
 entity sky
   Transform3D
-  Sky3D time=17.5 sunset_yaw=26 clouds=0.6 cloud_speed=5 cloud_size=0.6 cloud_detail=0.6 cloud_picture=assets/texture/cloud_puffs.png cloud_r=225 cloud_g=150 cloud_b=150 cloud_shade_r=225 cloud_shade_g=165 cloud_shade_b=195 lens_flare=0.45 picture=assets/texture/evening.png picture_clouds=true
+  Sky3D time=17.5 sunset_yaw=26 clouds=0.5 cloud_speed=12 cloud_size=0.8 cloud_softness=0.8 cloud_detail=0.4 cloud_picture=assets/texture/cloud_puffs.png cloud_r=255 cloud_g=200 cloud_b=165 cloud_shade_r=215 cloud_shade_g=150 cloud_shade_b=175 lens_flare=0.45 picture=assets/texture/evening.png picture_clouds=true
 entity weather
   Transform3D
   Weather3D enabled=false wind_x=0.6
