@@ -349,7 +349,14 @@ struct ParticleLimits3D {
   /// comes so close that it needs more, its largest particles are drawn smaller until it fits. 0 allows
   /// as many as the picture has.
   uint32_t pixels=0;
+  /// @brief Most see-through pictures in one frame (ParticleImage3DValue), up to 1024.
+  uint16_t images=0;
+  /// @brief Most see-through meshes in one frame (ParticleMesh3DValue), up to 256.
+  uint16_t meshes=0;
+  /// @brief Most triangles of all those meshes together, up to 4096.
+  uint16_t mesh_triangles=0;
 };
+struct ParticleList3D;
 /// @brief Fixed renderer limits, reserved at creation.
 struct Config3D {
   /// @brief Most live meshes.
@@ -398,6 +405,8 @@ struct Stats3D {
   uint16_t shrunk_particles=0;
   /// @brief Pixels they covered, counting overlaps and what scenery hid.
   uint32_t particle_pixels=0;
+  /// @brief See-through pictures and meshes the last render drew with its particles.
+  uint16_t particle_images=0;
 };
 
 BLIT3D_VARIANT_BEGIN
@@ -676,10 +685,11 @@ public:
   /// @return false on failure.
   bool render_scene(blit::Surface& destination, const Instance3D* instances, size_t count,
                     const Billboard3D* billboards, size_t billboard_count, Error3D& error);
-  /// @brief Reserve what drawing particles needs: about 13 KB plus 130 bytes for each particle. Call it
-  /// while loading. Another call can raise the number of particles and replaces the pixel limit.
-  /// @param limits How many particles and pixels one frame may have.
-  /// @param error InvalidConfig for more than 4096 particles, OutOfMemory when it cannot be allocated.
+  /// @brief Reserve what drawing particles needs: about 13 KB plus 130 bytes for each particle, 350 for each
+  /// picture and 170 for each triangle. Call it while loading. Another call can raise the numbers and
+  /// replaces the pixel limit.
+  /// @param limits How many particles, pictures, meshes and pixels one frame may have.
+  /// @param error InvalidConfig for more than the limits allow, OutOfMemory when it cannot be allocated.
   /// @return false on failure.
   bool prepare_particles(const ParticleLimits3D& limits, Error3D& error);
   /// @brief Choose the particles of the next frames; they are copied and nothing is allocated. Every
@@ -692,6 +702,15 @@ public:
   /// value that is not finite or a negative radius.
   /// @return false on failure, leaving the particles unchanged.
   bool set_particles(const Particle3DValue* particles, size_t count, Error3D& error);
+  /// @brief Choose the particles, see-through pictures and see-through meshes (particle_list_3d.hpp) of the
+  /// next frames, as above. The values are copied. The pixels, vertices and indices they point to are not:
+  /// keep those unchanged until the next call. Flat pictures and meshes are never drawn smaller to stay
+  /// within the pixel limit; they only leave less of it to the others.
+  /// @param list What to draw.
+  /// @param error As above, and InvalidTexture for a picture whose size is not a power of two or whose part
+  /// lies outside it, InvalidMesh for indices that do not form triangles.
+  /// @return false on failure, leaving everything unchanged.
+  bool set_particles(const ParticleList3D& list, Error3D& error);
   /// @brief Opt-in full-frame depth copy, e.g. for image-based reprojection. Enabling allocates
   /// render_width()*render_height() uint16_t values; each render then also copies every band's
   /// depth (2 bytes per pixel). Disabling frees the buffer.

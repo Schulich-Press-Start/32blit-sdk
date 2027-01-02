@@ -471,6 +471,90 @@ sdk::Particle3DValue dot(sdk::Vec3D position, float radius) {
   return particle;
 }
 
+// A 32x32 picture: a soft ring with a red and a blue half.
+struct Ring {
+  std::vector<uint16_t> pixels = std::vector<uint16_t>(32 * 32);
+  std::vector<uint8_t> alpha = std::vector<uint8_t>(32 * 32);
+  Ring() {
+    for(int y = 0; y < 32; ++y)
+      for(int x = 0; x < 32; ++x) {
+        const float away = std::fabs(std::hypot(float(x) - 15.5f, float(y) - 15.5f) - 11);
+        pixels[size_t(y * 32 + x)] = x < 16 ? 31 | 12 << 5 : 31 << 11 | 40 << 5;
+        alpha[size_t(y * 32 + x)] = uint8_t(255 * std::max(0.0f, 1 - away / 5));
+      }
+  }
+  sdk::Texture3DView view() const { return {pixels.data(), 32, 32, alpha.data()}; }
+};
+// A band of five sides, open at both ends and wider at the top.
+struct Band {
+  std::vector<sdk::Vertex3D> vertices;
+  std::vector<uint32_t> indices;
+  Band() {
+    for(uint32_t i = 0; i <= 5; ++i) {
+      const float turn = float(i) * 6.2831853f / 5;
+      for(const float high : {0.0f, 1.0f}) {
+        const float radius = .5f + high * .1f;
+        vertices.push_back({{std::cos(turn) * radius, high * .4f, std::sin(turn) * radius}, {0, 1, 0}, float(i), 1 - high});
+      }
+      if(i < 5) for(const uint32_t corner : {0u, 1u, 2u, 2u, 1u, 3u}) indices.push_back(i * 2 + corner);
+    }
+  }
+};
+// One of every kind: facing, upright, flat and stretched pictures, a part of a picture, and two meshes.
+struct Show {
+  Ring ring;
+  Band band;
+  Particles dots = burning(ParticlePreset3D::Fire, .6f);
+  std::vector<sdk::ParticleImage3DValue> images;
+  std::vector<sdk::ParticleMesh3DValue> meshes;
+  explicit Show(float scroll = 0) {
+    for(int i = 0; i < 6; ++i) {
+      sdk::ParticleImage3DValue image;
+      image.picture = ring.view();
+      image.position = {float(i) * .35f - 1, .35f, .1f * float(i)};
+      image.half_width = .3f;
+      image.half_height = .2f + .05f * float(i);
+      image.facing = sdk::ParticleFacing3D(i % 4);
+      image.turn = 25.0f * float(i);
+      image.opacity = uint8_t(255 - i * 20);
+      image.glow = uint8_t(i * 50);
+      image.color = {255, uint8_t(255 - i * 30), 200};
+      if(i == 3) image.axis = {.3f, .2f, .5f};
+      if(i == 4) {
+        image.source_x = 8;
+        image.source_width = 16;
+        image.source_height = 24;
+      }
+      images.push_back(image);
+    }
+    // Large, flat and under the camera.
+    images[2].half_width = images[2].half_height = 3;
+    images[2].position = {0, .02f, 1};
+    images[2].scroll_u = scroll;
+    for(int i = 0; i < 2; ++i) {
+      sdk::ParticleMesh3DValue mesh;
+      mesh.vertices = band.vertices.data();
+      mesh.vertex_count = band.vertices.size();
+      mesh.indices = band.indices.data();
+      mesh.index_count = band.indices.size();
+      if(!i) mesh.picture = ring.view();
+      mesh.pose.m = {1.5f, 0, 0, float(i) * .5f, 0, 1, 0, .1f, 0, 0, 1.5f, 0};
+      mesh.opacity = 150;
+      mesh.glow = uint8_t(i * 255);
+      mesh.scroll_v = scroll;
+      meshes.push_back(mesh);
+    }
+  }
+  sdk::ParticleList3D list() const { return {dots.data(), dots.size(), images.data(), images.size(), meshes.data(), meshes.size()}; }
+  static sdk::ParticleLimits3D room() {
+    sdk::ParticleLimits3D limits;
+    limits.images = 8;
+    limits.meshes = 2;
+    limits.mesh_triangles = 20;
+    return limits;
+  }
+};
+
 void nothing_changes_without_particles() {
   Pixels plain;
   {
@@ -647,7 +731,8 @@ void reused_bands_show_the_right_particles() {
   uint32_t reused = 0;
   for(const bool reuse : {false, true}) {
     View view(reuse);
-    CHECK(view.renderer->prepare_particles({256}, view.error));
+    Show show;
+    CHECK(view.renderer->prepare_particles(Show::room(), view.error));
     sdk::ParticleEffect3D sparks;
     CHECK(sparks.prepare(sdk::particle_recipe3d(settings_of(ParticlePreset3D::Sparks))));
     uint32_t now = 0;
@@ -657,7 +742,12 @@ void reused_bands_show_the_right_particles() {
       // The effect stands still on every other frame.
       if(i % 4 < 2) sparks.update(now += step_ms);
       const size_t count = sparks.write(particles.data(), particles.size());
-      CHECK(view.renderer->set_particles(particles.data(), count, view.error));
+      auto list = show.list();
+      list.particles = particles.data();
+      list.particle_count = count;
+      // The picture on the ground changes now and then too.
+      show.images[2].turn = float(i / 8);
+      CHECK(view.renderer->set_particles(list, view.error));
       pictures[reuse].push_back(view.picture());
       reused += view.renderer->stats().reused_bands;
     }
@@ -694,11 +784,205 @@ void a_wider_frame_shows_the_same_particles() {
   CHECK(wrong * 500 < drawn_pixels);
 }
 
+void pictures_and_meshes_draw_the_same_in_bands_and_in_one_pass() {
+  const Show show(.3f);
+  View view;
+  sdk::ParticlePainter3D painter;
+  CHECK(view.renderer->prepare_particles(Show::room(), view.error));
+  CHECK(painter.prepare(Show::room()));
+  // From afar, close by, and from inside the bands.
+  for(const auto from : {sdk::Vec3D{0, .9f, 3.2f}, sdk::Vec3D{.9f, .6f, 1.2f}, sdk::Vec3D{.1f, .3f, .2f}, sdk::Vec3D{-3, 4, 9}}) {
+    view.look(from);
+    CHECK(view.renderer->set_particles(sdk::ParticleList3D{}, view.error));
+    const auto plain = view.picture();
+    const auto depth = view.depth();
+    painter.draw(view.target(), view.camera, show.list());
+    const auto painted = view.pixels;
+    CHECK(view.renderer->set_particles(show.list(), view.error));
+    const auto rendered = view.picture();
+    CHECK(rendered == painted);
+    CHECK(view.renderer->stats().particle_images >= 2);
+    CHECK(differing(rendered, plain) > 200);
+    CHECK(view.depth() == depth);
+    auto keys = depth;
+    for(auto &key : keys) ++key;
+    view.pixels = plain;
+    auto target = view.target();
+    target.depth = keys.data();
+    target.depth_offset = 1;
+    painter.draw(target, view.camera, show.list());
+    CHECK(view.pixels == rendered);
+  }
+}
+
+// A flat picture against the billboard with the same four corners.
+void a_flat_picture_lies_where_a_billboard_does() {
+  const Ring ring;
+  View view;
+  CHECK(view.renderer->prepare_particles(Show::room(), view.error));
+  const auto plain = view.picture();
+  sdk::ParticleImage3DValue image;
+  image.picture = ring.view();
+  image.position = {0, .3f, .5f};
+  image.half_width = .8f;
+  image.half_height = .5f;
+  image.facing = sdk::ParticleFacing3D::Flat;
+  image.axis = {0, 0, 1};
+  sdk::ParticleList3D list;
+  list.images = &image;
+  list.image_count = 1;
+  CHECK(view.renderer->set_particles(list, view.error));
+  const auto pictured = view.picture();
+  CHECK(view.renderer->set_particles(sdk::ParticleList3D{}, view.error));
+  const auto texture = view.renderer->create_texture(ring.view(), view.error);
+  const auto pane = view.renderer->create_billboard(texture, view.error);
+  sdk::Billboard3DValue value;
+  value.blend = sdk::BillboardBlend3D::Alpha;
+  value.mode = sdk::BillboardMode3D::Fixed;
+  value.width = 1.6f;
+  value.height = 1;
+  value.pivot_y = .5f;
+  sdk::Transform3DValue pose;
+  pose.position = image.position;
+  CHECK(view.renderer->set_billboard(pane, sdk::affine3d(pose), value, view.error));
+  view.glass.push_back(pane);
+  const auto billboard = view.picture();
+  const size_t shown = differing(billboard, plain);
+  // Rounding moves a texel now and then.
+  CHECK(shown > 500 && differing(billboard, pictured) * 20 < shown);
+}
+
+void triangles_of_a_mesh_leave_no_gap_and_never_overlap() {
+  View view;
+  CHECK(view.renderer->prepare_particles(Show::room(), view.error));
+  const auto plain = view.picture();
+  sdk::ParticleImage3DValue image;
+  const uint16_t white = 0xffff;
+  image.picture = {&white, 1, 1, nullptr};
+  image.facing = sdk::ParticleFacing3D::Flat;
+  image.axis = {.2f, .9f, .3f};
+  image.right = {1, 0, .2f};
+  image.half_width = image.half_height = 2;
+  image.position = {0, .6f, 1};
+  image.opacity = 90;
+  sdk::ParticleList3D list;
+  list.images = &image;
+  list.image_count = 1;
+  CHECK(view.renderer->set_particles(list, view.error));
+  const auto whole = view.picture();
+  CHECK(differing(whole, plain) > 1000);
+  // The same square as eight triangles around its middle.
+  sdk::Vec3D axis = image.axis, across = image.right;
+  CHECK(sdk::vec3d_normalize(axis));
+  const float lean = float(sdk::vec3d_dot(across, axis));
+  across = {across.x - axis.x * lean, across.y - axis.y * lean, across.z - axis.z * lean};
+  CHECK(sdk::vec3d_normalize(across));
+  const sdk::Vec3D up = sdk::vec3d_cross(axis, across);
+  std::vector<sdk::Vertex3D> vertices{{}};
+  std::vector<uint32_t> indices;
+  constexpr float corners[8][2] = {{-2, -2}, {0, -2}, {2, -2}, {2, 0}, {2, 2}, {0, 2}, {-2, 2}, {-2, 0}};
+  for(uint32_t i = 0; i < 8; ++i) {
+    const float a = corners[i][0], b = corners[i][1];
+    vertices.push_back({{across.x * a + up.x * b, across.y * a + up.y * b, across.z * a + up.z * b}, {0, 1, 0}, 0, 0});
+    for(const uint32_t corner : {0u, i + 1, i == 7 ? 1u : i + 2}) indices.push_back(corner);
+  }
+  sdk::ParticleMesh3DValue mesh;
+  mesh.vertices = vertices.data();
+  mesh.vertex_count = vertices.size();
+  mesh.indices = indices.data();
+  mesh.index_count = indices.size();
+  mesh.pose.m[3] = image.position.x;
+  mesh.pose.m[7] = image.position.y;
+  mesh.pose.m[11] = image.position.z;
+  mesh.opacity = image.opacity;
+  sdk::ParticleList3D meshes;
+  meshes.meshes = &mesh;
+  meshes.mesh_count = 1;
+  CHECK(view.renderer->set_particles(meshes, view.error));
+  // Only rounding along the outline may differ; a gap or a second coat would show along every inner edge.
+  CHECK(differing(view.picture(), whole) < 12);
+}
+
+void scenery_hides_pictures_and_bad_ones_are_refused() {
+  const Show show;
+  View view;
+  const auto plain = view.picture();
+  CHECK(view.renderer->prepare_particles(Show::room(), view.error));
+  auto image = show.images[0];
+  // Behind the wall.
+  image.position = {0, .4f, -1.6f};
+  sdk::ParticleList3D list;
+  list.images = &image;
+  list.image_count = 1;
+  CHECK(view.renderer->set_particles(list, view.error));
+  CHECK(view.picture() == plain);
+  const auto refused = [&](sdk::Error3D reason) {
+    CHECK(!view.renderer->set_particles(list, view.error) && view.error == reason);
+    CHECK(view.picture() == plain);
+  };
+  image.picture.width = 24;
+  refused(sdk::Error3D::InvalidTexture);
+  image = show.images[4];
+  image.source_x = 20;
+  refused(sdk::Error3D::InvalidTexture);
+  image = show.images[0];
+  image.position.y = std::nanf("");
+  refused(sdk::Error3D::InvalidTransform);
+  list = show.list();
+  list.image_count = 9;
+  list.images = show.images.data();
+  refused(sdk::Error3D::CapacityExceeded);
+  auto mesh = show.meshes[0];
+  list = {};
+  list.meshes = &mesh;
+  list.mesh_count = 1;
+  mesh.vertex_count = 4;
+  refused(sdk::Error3D::InvalidMesh);
+  // A whole turn of the picture changes nothing, half of one does.
+  const Show still, turned(1), half(.5f);
+  CHECK(view.renderer->set_particles(still.list(), view.error));
+  const auto first = view.picture();
+  CHECK(view.renderer->set_particles(half.list(), view.error));
+  CHECK(differing(view.picture(), first) > 200);
+  CHECK(view.renderer->set_particles(turned.list(), view.error));
+  CHECK(differing(view.picture(), first) < 200);
+}
+
+// Close pictures that face the camera shrink, and one on the ground does not.
+void only_facing_pictures_shrink() {
+  const Ring ring;
+  View view;
+  auto limits = Show::room();
+  limits.pixels = uint32_t(view.width * view.height / 4);
+  CHECK(view.renderer->prepare_particles(limits, view.error));
+  std::vector<sdk::ParticleImage3DValue> images(6);
+  for(size_t i = 0; i < images.size(); ++i) {
+    images[i].picture = ring.view();
+    images[i].position = {0, .5f, float(i) * .1f};
+    images[i].half_width = images[i].half_height = 1;
+  }
+  sdk::ParticleList3D list;
+  list.images = images.data();
+  list.image_count = images.size();
+  CHECK(view.renderer->set_particles(list, view.error));
+  view.draw();
+  auto stats = view.renderer->stats();
+  CHECK(stats.shrunk_particles == 6 && stats.particle_pixels <= limits.pixels && stats.particle_pixels > limits.pixels * 9 / 10);
+  for(auto &image : images) image.facing = sdk::ParticleFacing3D::Flat;
+  CHECK(view.renderer->set_particles(list, view.error));
+  view.draw();
+  stats = view.renderer->stats();
+  CHECK(stats.shrunk_particles == 0 && stats.particle_images == 6);
+}
+
 void nothing_allocates_while_playing() {
   View view;
-  CHECK(view.renderer->prepare_particles({512}, view.error));
+  const Show show(.2f);
+  auto limits = Show::room();
+  limits.particles = 512;
+  CHECK(view.renderer->prepare_particles(limits, view.error));
   sdk::ParticlePainter3D painter;
-  CHECK(painter.prepare({512}));
+  CHECK(painter.prepare(limits));
   sdk::ParticleEffect3D effect;
   auto settings = settings_of(ParticlePreset3D::Explosion);
   settings.amount = 4;
@@ -717,6 +1001,9 @@ void nothing_allocates_while_playing() {
     CHECK(view.renderer->set_particles(particles.data(), count, view.error));
     view.draw();
     painter.draw(view.target(), view.camera, particles.data(), count);
+    CHECK(view.renderer->set_particles(show.list(), view.error));
+    view.draw();
+    painter.draw(view.target(), view.camera, show.list());
   }
   CHECK(test_support::allocations == before);
 }
@@ -741,6 +1028,11 @@ int main() {
   a_close_effect_keeps_within_its_pixels();
   reused_bands_show_the_right_particles();
   a_wider_frame_shows_the_same_particles();
+  pictures_and_meshes_draw_the_same_in_bands_and_in_one_pass();
+  a_flat_picture_lies_where_a_billboard_does();
+  triangles_of_a_mesh_leave_no_gap_and_never_overlap();
+  scenery_hides_pictures_and_bad_ones_are_refused();
+  only_facing_pictures_shrink();
   nothing_allocates_while_playing();
   std::puts("particles passed");
 }

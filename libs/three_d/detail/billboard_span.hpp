@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 
 #if (defined(__ARM_NEON) || defined(__ARM_NEON__)) && !defined(BLIT3D_SCALAR_SPANS)
 #include <arm_neon.h>
@@ -41,6 +42,16 @@ struct Surface {
   bool tinted;
   // Every span of the triangle passes regular_span().
   bool regular;
+  // Only the Effect loops read the rest.
+  // Share of what is behind that a covered pixel hides; 255 is ordinary blending, 0 only adds light.
+  uint8_t hide;
+  // The picture has red and blue the other way round than the frame.
+  bool swapped;
+  // The picture repeats: min_u and min_v are 0, max_u and max_v one less than a power of two, and no
+  // coordinate is negative.
+  bool wrap;
+  // How much larger the stored depths are than the surface's.
+  uint16_t depth_offset;
 };
 
 // The pixels [x, x + count) of one row. q, u and v belong to the centre of the first pixel,
@@ -109,12 +120,13 @@ inline pixel_art_detail::Sample sample_pixel_art(const Surface &surface, float i
       surface.min_u, surface.min_v, surface.max_u, surface.max_v, u, v, width, height);
 }
 
-template<bool Blend, bool PixelArt>
+template<bool Blend, bool PixelArt, bool Effect = false>
 inline void draw_scalar(const Surface &surface, Span span) noexcept {
   const bool constant_q = span.q + surface.q_dx == span.q;
   float inverse = constant_q ? 1.0f / span.q : 0.0f;
   for(int i = 0; i < span.count; ++i, span.q += surface.q_dx, span.u += surface.u_dx, span.v += surface.v_dx) {
-    const uint16_t depth = depth_at(surface, span, span.x + i);
+    uint16_t depth = depth_at(surface, span, span.x + i);
+    if constexpr(Effect) depth = static_cast<uint16_t>(depth + surface.depth_offset);
     if(depth <= (span.depth[i] & depth_mask)) continue;
     if(!constant_q) inverse = 1.0f / span.q;
     const float u = span.u * inverse, v = span.v * inverse;
@@ -125,8 +137,14 @@ inline void draw_scalar(const Surface &surface, Span span) noexcept {
       alpha = sample.alpha;
     } else {
       // The clamped coordinate is not negative, so truncating it rounds down.
-      const int column = static_cast<int>(std::clamp(u, float(surface.min_u), float(surface.max_u)));
-      const int row = static_cast<int>(std::clamp(v, float(surface.min_v), float(surface.max_v)));
+      int column, row;
+      if(Effect && surface.wrap) {
+        column = static_cast<int>(u) & surface.max_u;
+        row = static_cast<int>(v) & surface.max_v;
+      } else {
+        column = static_cast<int>(std::clamp(u, float(surface.min_u), float(surface.max_u)));
+        row = static_cast<int>(std::clamp(v, float(surface.min_v), float(surface.max_v)));
+      }
       const size_t index = (static_cast<size_t>(row) << surface.shift) | static_cast<size_t>(column);
       if(surface.alpha) alpha = surface.alpha[index];
       if(alpha < surface.lowest_alpha) continue;
@@ -134,16 +152,23 @@ inline void draw_scalar(const Surface &surface, Span span) noexcept {
     }
     if(alpha < surface.lowest_alpha) continue;
     uint32_t red = texel >> 11, green = (texel >> 5) & 63u, blue = texel & 31u;
+    if(Effect && surface.swapped) std::swap(red, blue);
     if(surface.tinted) {
       red = divide<5>(red * surface.red);
       green = divide<6>(green * surface.green);
       blue = divide<5>(blue * surface.blue);
     }
     if constexpr(Blend) {
-      const uint32_t cover = divide<8>(alpha * surface.opacity), keep = 255u - cover, old = span.frame[i];
+      const uint32_t cover = divide<8>(alpha * surface.opacity), old = span.frame[i];
+      const uint32_t keep = 255u - (Effect ? divide<8>(cover * surface.hide) : cover);
       red = divide<8>((old >> 11) * keep + red * cover);
       green = divide<8>(((old >> 5) & 63u) * keep + green * cover);
       blue = divide<8>((old & 31u) * keep + blue * cover);
+      if constexpr(Effect) {
+        red = std::min<uint32_t>(red, 31u);
+        green = std::min<uint32_t>(green, 63u);
+        blue = std::min<uint32_t>(blue, 31u);
+      }
     } else {
       span.depth[i] = depth;
     }
@@ -278,6 +303,12 @@ inline uint16x8_t texels(const Floats8 &values, int16x8_t low, int16x8_t high) n
   const int16x8_t whole = vcombine_s16(vqmovn_s32(vcvtq_s32_f32(values.low)), vqmovn_s32(vcvtq_s32_f32(values.high)));
   return vreinterpretq_u16_s16(vminq_s16(vmaxq_s16(whole, low), high));
 }
+// Whole texels of a picture that repeats.
+inline uint16x8_t wrapped_texels(const Floats8 &values, int32_t mask) noexcept {
+  const int32x4_t bits = vdupq_n_s32(mask);
+  return vreinterpretq_u16_s16(vcombine_s16(vmovn_s32(vandq_s32(vcvtq_s32_f32(values.low), bits)),
+      vmovn_s32(vandq_s32(vcvtq_s32_f32(values.high), bits))));
+}
 inline uint16x8_t depths(float32x4_t centres, const Surface &surface, const Span &span) noexcept {
   const float32x4_t origin = vdupq_n_f32(surface.x_origin), row = vdupq_n_f32(span.depth_row);
   const auto four = [&](float32x4_t x) {
@@ -339,7 +370,7 @@ inline uint16x4_t gather(const uint16_t *from, const Word2 &at) noexcept {
 
 // Eight pixels at a time: depth first, then alpha, then colour, leaving as soon as none is left.
 // Texel addresses pass through integer registers once, where each load can use them directly.
-template<bool Blend, bool PixelArt>
+template<bool Blend, bool PixelArt, bool Effect = false>
 inline void draw_neon(const Surface &surface, const Span &span) noexcept {
   static constexpr uint8_t lanes[8] = {0, 1, 2, 3, 4, 5, 6, 7};
   static constexpr float centre[4] = {0.5f, 1.5f, 2.5f, 3.5f};
@@ -347,8 +378,9 @@ inline void draw_neon(const Surface &surface, const Span &span) noexcept {
   int count = span.count;
 
   // Depth rises or falls along the whole span, so equal ends mean one value.
-  const uint16_t first_depth = depth_at(surface, span, span.x);
-  const uint16_t last_depth = count > 1 ? depth_at(surface, span, span.x + count - 1) : first_depth;
+  const uint16_t depth_offset = Effect ? surface.depth_offset : 0;
+  const auto first_depth = static_cast<uint16_t>(depth_at(surface, span, span.x) + depth_offset);
+  const auto last_depth = count > 1 ? static_cast<uint16_t>(depth_at(surface, span, span.x + count - 1) + depth_offset) : first_depth;
   const bool level = first_depth == last_depth;
   const uint16x8_t nearest = vdupq_n_u16(std::max(first_depth, last_depth));
   float32x4_t centres = vaddq_f32(vdupq_n_f32(static_cast<float>(span.x)), vld1q_f32(centre));
@@ -362,7 +394,8 @@ inline void draw_neon(const Surface &surface, const Span &span) noexcept {
     const float value = 1.0f / span.q;
     inverse.low = inverse.high = vdupq_n_f32(value);
     if(constant_row)
-      first_row = static_cast<int>(std::clamp(span.v * value, float(surface.min_v), float(surface.max_v)));
+      first_row = Effect && surface.wrap ? static_cast<int>(span.v * value) & surface.max_v
+          : static_cast<int>(std::clamp(span.v * value, float(surface.min_v), float(surface.max_v)));
   }
   const uint16_t *pixels = surface.pixels + static_cast<size_t>(first_row) * stride;
   const uint8_t *alpha = surface.alpha ? surface.alpha + static_cast<size_t>(first_row) * stride : nullptr;
@@ -401,7 +434,8 @@ inline void draw_neon(const Surface &surface, const Span &span) noexcept {
         continue;
       }
     }
-    const uint16x8_t values = level ? nearest : depths(centres, surface, span);
+    uint16x8_t values = level ? nearest : depths(centres, surface, span);
+    if constexpr(Effect) if(!level) values = vaddq_u16(values, vdupq_n_u16(depth_offset));
     visible = words(vand_u8(vmovn_u16(vcgtq_u16(values, stored)), inside));
     hidden = !(visible.low | visible.high);
     if(hidden) {
@@ -451,9 +485,12 @@ inline void draw_neon(const Surface &surface, const Span &span) noexcept {
       if(!(cover.low | cover.high)) continue;
       colors = vld1q_u16(sampled);
     } else {
-      uint16x8_t address = texels(sample_u, low_u, high_u);
+      const bool wrap = Effect && surface.wrap;
+      uint16x8_t address = wrap ? wrapped_texels(sample_u, surface.max_u) : texels(sample_u, low_u, high_u);
       if(!constant_row) {
-        const uint16x8_t row = vsubq_u16(texels(scale(v.take(more), inverse), low_v, high_v), vreinterpretq_u16_s16(low_v));
+        const Floats8 sample_v = scale(v.take(more), inverse);
+        const uint16x8_t row = wrap ? wrapped_texels(sample_v, surface.max_v)
+            : vsubq_u16(texels(sample_v, low_v, high_v), vreinterpretq_u16_s16(low_v));
         address = vorrq_u16(address, vshlq_u16(row, vdupq_n_s16(static_cast<int16_t>(surface.shift))));
       }
       const Word2 low = words(vreinterpret_u8_u16(vget_low_u16(address)));
@@ -472,11 +509,15 @@ inline void draw_neon(const Surface &surface, const Span &span) noexcept {
       // Hidden pixels have no cover, which mixes them to exactly what they were.
       if(surface.opacity != 255) covers = divide8<8>(vmull_u8(covers, opacity));
       Channels color = split(colors);
+      if(Effect && surface.swapped) std::swap(color.red, color.blue);
       if(surface.tinted) color = tint(color, surface);
       const Channels under = split(old);
-      const uint8x8_t keep = vmvn_u8(covers);
-      vst1q_u16(frame_group, join({mix(under.red, keep, color.red, covers),
-          mix(under.green, keep, color.green, covers), mix(under.blue, keep, color.blue, covers)}));
+      const uint8x8_t keep = vmvn_u8(Effect ? divide8<8>(vmull_u8(covers, vdup_n_u8(surface.hide))) : covers);
+      Channels mixed{mix(under.red, keep, color.red, covers),
+          mix(under.green, keep, color.green, covers), mix(under.blue, keep, color.blue, covers)};
+      if constexpr(Effect)
+        mixed = {vmin_u8(mixed.red, vdup_n_u8(31)), vmin_u8(mixed.green, vdup_n_u8(63)), vmin_u8(mixed.blue, vdup_n_u8(31))};
+      vst1q_u16(frame_group, join(mixed));
     } else {
       const uint8x8_t draw = vcge_u8(covers, vdup_n_u8(static_cast<uint8_t>(surface.lowest_alpha)));
       const uint16x8_t write = vreinterpretq_u16_s16(vmovl_s8(vreinterpret_s8_u8(draw)));
@@ -492,14 +533,14 @@ inline void draw_neon(const Surface &surface, const Span &span) noexcept {
 }
 #endif
 
-template<bool Blend, bool PixelArt>
+template<bool Blend, bool PixelArt, bool Effect = false>
 inline void draw(const Surface &surface, const Span &span) noexcept {
 #if BLIT3D_BILLBOARD_NEON
   // Addresses are 16 bits from the rectangle's first row.
   if((static_cast<uint32_t>(surface.max_v - surface.min_v) << surface.shift | static_cast<uint32_t>(surface.max_u)) <= 0xffffu)
-    return draw_neon<Blend, PixelArt>(surface, span);
+    return draw_neon<Blend, PixelArt, Effect>(surface, span);
 #endif
-  draw_scalar<Blend, PixelArt>(surface, span);
+  draw_scalar<Blend, PixelArt, Effect>(surface, span);
 }
 
 using Draw = void (*)(const Surface &, const Span &) noexcept;

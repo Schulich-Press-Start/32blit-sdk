@@ -540,19 +540,25 @@ ParticlePainter3D::ParticlePainter3D() = default;
 ParticlePainter3D::~ParticlePainter3D() = default;
 
 bool ParticlePainter3D::prepare(const ParticleLimits3D &limits) {
-  if(limits.particles > particle_detail::most_particles) return false;
+  if(limits.particles > particle_detail::most_particles || limits.images > 1024 || limits.meshes > 256 || limits.mesh_triangles > 4096) return false;
   if(!impl_) impl_.reset(new(std::nothrow) Impl);
-  if(!impl_ || !impl_->painter.reserve(limits.particles)) return false;
+  if(!impl_ || !impl_->painter.reserve(limits.particles, limits.images, limits.meshes, limits.mesh_triangles)) return false;
   impl_->pixels = limits.pixels;
   return true;
 }
 
 void ParticlePainter3D::draw(const ParticlePicture3D &picture, const Camera3DValue &camera, const Particle3DValue *particles,
                              size_t count) noexcept {
+  ParticleList3D list;
+  list.particles = particles;
+  list.particle_count = count;
+  draw(picture, camera, list);
+}
+void ParticlePainter3D::draw(const ParticlePicture3D &picture, const Camera3DValue &camera, const ParticleList3D &list) noexcept {
   using namespace particle_detail;
-  if(!impl_ || !count || !picture.pixels || !picture.depth) return;
+  if(!impl_ || list.empty() || !picture.pixels || !picture.depth) return;
   const auto fog = picture.fog.enabled ? effects::make_fog(picture.fog, camera.near_plane, effects::RedBits::Low) : effects::Fog{};
-  if(!impl_->painter.prepare(particles, count, camera, {picture.width, picture.height, picture.shown_width, picture.shown_height},
+  if(!impl_->painter.prepare(list, camera, {picture.width, picture.height, picture.shown_width, picture.shown_height},
                              RedEnd::Low, impl_->pixels, picture.fog.enabled ? &fog : nullptr)) return;
   impl_->painter.draw_all({picture.pixels, picture.stride, picture.depth, picture.depth_stride, 0, picture.height, picture.depth_offset});
 }

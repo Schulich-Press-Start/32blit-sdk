@@ -2789,10 +2789,11 @@ While walking with reprojection, a warp is often drawn and then replaced, becaus
 
 ### 3D particles
 
-Not measured on a device yet. `blit_particles_bench` (built by `tools/three-d-checks`, not a test) prices every preset:
+Not measured on a device yet. `blit_particles_bench` (built by `tools/three-d-checks`, not a test) prices every preset, and every kind of see-through picture and mesh from the worst place to stand: inside a launch pad, under a passing shockwave, in the middle of a shield.
 
 ```sh
-blit_particles_bench                                  # all presets, near (1.5 m) and far (8 m)
+blit_particles_bench                                  # everything, at the worst place and from afar
+blit_particles_bench --preset pictures                # only see-through pictures and meshes
 blit_particles_bench --preset smoke --distance near   # one row
 blit_particles_bench --distance near --limit 38400    # half the pixel limit
 blit_particles_bench --sheet sheet.ppm                # the picture of every preset, near and far
@@ -2806,6 +2807,8 @@ What the design rests on:
 - The owner thread places and sorts the particles once per frame. The bands then only read them, merged with the alpha billboards by distance. Nothing writes depth.
 - One pixel limit for the whole frame bounds fill. When it is exceeded, one largest radius is searched for all particles, so small ones never change, none disappears, and the picture changes gradually while an effect comes closer. Dropping particles would make them flicker.
 - A particle fades over one radius in front of a surface, by the difference of two stored depths. It makes hidden pixels keep their value without a compare, and removes the hard line where smoke meets the floor.
+- Pictures and see-through meshes are the faces of `detail/effect_face.hpp`. One face is a whole quad, set up once per frame from its plane: depth and texture coordinates are linear over it, so it needs no second triangle and only its outline is cut at the near plane. Rows go through the alpha billboard loop, which an `Effect` version extends with glow, repeating pictures and warp depths. Faces that share an edge neither overlap nor leave a gap, so a see-through mesh has no seams.
+- Flat pictures and meshes never shrink. They use the pixel limit first and leave at least a quarter of it to everything else, so they can exceed it.
 - `Reprojection3D` leaves particles out of the picture it warps and draws them over the result on the presenting thread, like its overlays. They then cost one core, and `Alpha` billboards are always behind them.
 
 ## Reproducible before/after records

@@ -90,6 +90,57 @@ void covering_particles_blend_like_alpha_billboards() {
   }
 }
 
+// The loop for effect pictures against the plain one: shining, repeating, with red and blue swapped and with
+// depths that have something added.
+void the_fast_picture_loop_equals_the_plain_one() {
+  namespace spans = sdk::billboard_span_detail;
+  std::mt19937 random(3);
+  const auto pick = [&random](float low, float high) { return low + (high - low) * float(random() >> 8) / 16777216.0f; };
+  constexpr int width = 64, size = 32;
+  std::vector<uint16_t> texels(size * size);
+  std::vector<uint8_t> alpha(size * size);
+  size_t drawn = 0;
+  for(int i = 0; i < 20000; ++i) {
+    for(auto &texel : texels) texel = uint16_t(random());
+    for(auto &value : alpha) value = uint8_t(random() % 3 ? random() : 0);
+    const int count = int(1 + random() % width), first = int(random() % unsigned(width - count + 1));
+    Row row = random_row(random, width);
+    spans::Surface surface{};
+    const float q = pick(.1f, 3);
+    surface.q_dx = i % 4 ? pick(-.5f, .5f) * q / width : 0;
+    surface.u_dx = pick(-2, 2) * q;
+    surface.v_dx = i % 3 ? pick(-2, 2) * q : 0;
+    surface.depth_dx = pick(-4, 4);
+    surface.pixels = texels.data();
+    surface.alpha = i % 5 ? alpha.data() : nullptr;
+    surface.shift = 5;
+    surface.max_u = surface.max_v = size - 1;
+    surface.red = uint8_t(random() % 2 ? 31 : random() & 31);
+    surface.green = uint8_t(random() % 2 ? 63 : random() & 63);
+    surface.blue = uint8_t(random() & 31);
+    surface.opacity = uint8_t(random() % 2 ? 255 : random());
+    surface.hide = uint8_t(random() % 3 == 0 ? 255 : random() % 2 ? 0 : random());
+    surface.swapped = random() & 1;
+    surface.wrap = random() & 1;
+    surface.depth_offset = random() & 1;
+    // A picture that repeats has no coordinate below zero.
+    const float u = surface.wrap ? 200 * q : pick(-20, 50) * q, v = surface.wrap ? 200 * q : pick(-20, 50) * q;
+    if(!spans::prepare(surface, true, q, u, v, width / 2, .5f) || surface.lowest_alpha > 255) continue;
+    for(auto &depth : row.depth) depth = uint16_t(depth & 0x7ffe);
+    auto fast = row.pixels, plain = row.pixels;
+    auto depth = row.depth;
+    spans::Span span{q, u, v, pick(0, 2000), first, count, depth.data() + first, fast.data() + first, width - first};
+    if(!spans::regular_span(surface, span)) continue;
+    spans::draw<true, false, true>(surface, span);
+    span.frame = plain.data() + first;
+    spans::draw_scalar<true, false, true>(surface, span);
+    CHECK(fast == plain);
+    CHECK(depth == row.depth);
+    drawn += fast != row.pixels;
+  }
+  CHECK(drawn > 10000);
+}
+
 void images_have_no_edges() {
   Image soft, puff;
   build_soft(soft);
@@ -107,6 +158,7 @@ void images_have_no_edges() {
 int main() {
   the_fast_loop_equals_the_plain_one();
   covering_particles_blend_like_alpha_billboards();
+  the_fast_picture_loop_equals_the_plain_one();
   images_have_no_edges();
   std::puts("particle pixels passed");
 }

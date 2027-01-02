@@ -1,6 +1,7 @@
 #pragma once
 #include "affine_3d.hpp"
 #include "environment_3d.hpp"
+#include "particle_list_3d.hpp"
 #include "particle_settings_3d.hpp"
 #include <engine/particle_core.hpp>
 
@@ -301,6 +302,11 @@ public:
   /// @param particles The particles.
   /// @param count How many; those beyond the reserved number are left out.
   void draw(const ParticlePicture3D &picture, const Camera3DValue &camera, const Particle3DValue *particles, size_t count) noexcept;
+  /// @brief Draw particles, see-through pictures and meshes in the same way.
+  /// @param picture The picture and its depth.
+  /// @param camera The camera of the whole picture.
+  /// @param list What to draw: values Renderer3D::set_particles() accepts.
+  void draw(const ParticlePicture3D &picture, const Camera3DValue &camera, const ParticleList3D &list) noexcept;
 
 private:
   struct Impl;

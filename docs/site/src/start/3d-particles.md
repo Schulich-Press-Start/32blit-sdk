@@ -157,3 +157,33 @@ void show_fire(sdk::Renderer3D &renderer) {
 `burst()` plays the effect once more, `stop()` lets it run out, and `set_pose()` moves it. For more than one effect, write them all into one list, one after the other, and give the whole list to `set_particles()`.
 
 For an effect of your own, fill in an [[sdk::ParticleRecipe3D]], or change one that [[sdk::particle_recipe3d]] returns. It has up to two layers, such as flames and embers. Each layer has its own shape, number, speed, size, colours and weight. Particles can start in a disc, a ring, a box or a ball, fly in any direction or away from the middle, swing like leaves, come to rest on the ground and move along with the emitter.
+
+### See-through pictures and meshes
+
+`set_particles()` also takes an [[sdk::ParticleList3D]] from `particle_list_3d.hpp`. Next to particles it holds:
+
+- **Pictures** ([[sdk::ParticleImage3DValue]]) that face the camera, stand upright, lie flat or stretch along a direction: a flash, a magic circle, a shockwave.
+- **Meshes** ([[sdk::ParticleMesh3DValue]]) that you can see through: a shield, a band of light. They are not lit.
+
+Both have a `glow` from 0 (covers what is behind it) to 255 (only adds light). Everything in the list is sorted by distance, hidden by scenery and faded by fog. Nothing is copied except the values, so keep the pixels and vertices as long as they are drawn.
+
+```cpp
+// While loading: room for 8 pictures.
+sdk::ParticleLimits3D limits;
+limits.images = 8;
+renderer.prepare_particles(limits, error);
+
+// In render(): a ring on the ground. `ring` holds 128x128 RGB565 pixels and their coverage.
+sdk::ParticleImage3DValue image;
+image.picture = {ring.pixels.data(), 128, 128, ring.alpha.data()};
+image.position = {0, .02f, 0};
+image.half_width = image.half_height = radius;
+image.facing = sdk::ParticleFacing3D::Flat;
+image.glow = 200;
+sdk::ParticleList3D list;
+list.images = &image;
+list.image_count = 1;
+renderer.set_particles(list, error);
+```
+
+Pictures that lie flat and meshes keep their size when the camera comes close, because they would look wrong if they shrank. One that fills the screen costs as much as a full-screen sprite, so avoid several of them on top of each other.
