@@ -21,6 +21,8 @@ namespace sdk {
   class Scene3DSession;
   BLIT3D_VARIANT_END
   struct ParticlePicture3D;
+  struct SkeletonAsset3D;
+  struct AnimationAsset3D;
 
   /// @brief Budgets for a Scene3D and the renderer session it creates.
   struct Scene3DConfig {
@@ -196,6 +198,22 @@ namespace sdk {
     ClipState3D body{};
     /// @brief Animator3D::upper_clip.
     ClipState3D upper{};
+  };
+  /// @brief An Animator3D character of a scene that is not running, from Scene3D::preview_rig(). Everything
+  /// belongs to the scene and is valid until its next finish().
+  struct PreviewRig3D {
+    /// @brief Poses the character. The next render() shows what it plays.
+    SkeletonPlayer3D *player = nullptr;
+    /// @brief The bones the player uses, in skeleton slot order.
+    const SkeletonBone3D *bones = nullptr;
+    /// @brief Entries in `bones`.
+    size_t bone_count = 0;
+    /// @brief The same bones with their names.
+    const SkeletonAsset3D *skeleton = nullptr;
+    /// @brief The clips the character can play.
+    const AnimationAsset3D *animations = nullptr;
+    /// @brief The component as the scene has it.
+    const Animator3D *animator = nullptr;
   };
   /// @brief What Scene3D::ragdoll_state reports about a character.
   enum class RagdollState3D : uint8_t {
@@ -436,6 +454,11 @@ namespace sdk {
     /// @param error Receives the reason on failure.
     /// @return false when the object cannot be previewed.
     bool preview_transform(uint32_t document_index, const Transform3DValue &value, Error3D &error) noexcept;
+    /// @brief Authoring-only: reach the animation player of a character, to show it in any pose.
+    /// @param document_index Object index in the document.
+    /// @param output Receives the character; unchanged on failure.
+    /// @return false for an object without a working Animator3D, and in a running game.
+    bool preview_rig(uint32_t document_index, PreviewRig3D &output) noexcept;
     /// @brief Resolve prepared/runtime local hierarchy poses without allocation. Output stays unchanged on failure.
     /// Runtime render samplers also apply here; simulation components and physics are never changed.
     /// @param document_index Object index in the document.

@@ -150,9 +150,9 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Camera3D` | `fov` (vertical, in degrees), `near_plane`, `far_plane` and `active`. The scene renders through its one active camera. |
 | `Light3D` | `kind` (**Directional**, **Point** or **Spot**), colour `r`, `g`, `b`, `intensity`, `range` (point and spot lights), `angle` and `softness` (spot lights), `enabled`, ground shadows (`cast_shadows`, `shadow_plane_y`, `shadow_opacity`) and `ambient`, the scene's ambient fill level, read from the directional light. Directional and spot lights shine along the entity's -Z axis. Select a spot light to see its cone: the outer ring is its edge at full range, and the faint ring is the part with the full light. **Scene tools... > Add spot light from view** adds one that shines where you are looking. |
 | `Motion3D` | Constant velocity (metres per second) and spin (degrees per second), applied while the game runs. |
-| `Ragdoll3D` | **Drop** and **Stand up** buttons, and how the character falls. Needs an `Animator3D` on the same entity. See [Try a ragdoll](#try-a-ragdoll). |
+| `Ragdoll3D` | **Drop**, **Hit** and **Stand up** buttons, and how the character falls. Needs an `Animator3D` on the same entity. See [Try a ragdoll](#try-a-ragdoll). |
 | `ParticleEmitter3D` | Fire, smoke, sparks, steam or an explosion: `preset`, `loop`, `amount`, `size`, `speed`, `life` and colours. It plays in the view. See [3D particles](../start/3d-particles.md). |
-| `Animator3D` | `skeleton` and `animations` files, and lists of the clips and bones in them for `clip`, `upper_clip` and `upper_bone`. The view shows the first pose. See [Animating a mesh](../start/3d-scenes.md#animating-a-mesh-animator3d). |
+| `Animator3D` | `skeleton` and `animations` files, and lists of the clips and bones in them for `clip`, `upper_clip` and `upper_bone`. The view shows the first pose; the row below it [plays the clips](#preview-animations). See [Animating a mesh](../start/3d-scenes.md#animating-a-mesh-animator3d). |
 | `RoundShadow3D` | A soft shadow on the floor below the entity. The view shows it at once: move the entity over a step or a slope to check it. See [Round shadows](../start/3d-lighting.md#round-shadows). |
 | `UvScroll3D` | `scroll_u` and `scroll_v` set the [texture scroll speeds](../start/3d-materials.md#scrolling-a-mesh-texture) of a `MeshRenderer3D` while the game runs. |
 | `PostFx3D` | Exposure, tint, vignette and bloom for the [final 3D image](../start/3d-scenes.md#post-processing-the-3d-image). Attach to a camera or a scene root. |
@@ -171,6 +171,34 @@ Every 3D component, with a link to its fields and default values, is in [All 3D 
 
 <!-- shot: editor/3d/inspector-mesh-renderer.png | the MeshRenderer3D section with Mesh, Material override, Texture override, Color and Reflection set to Gold with its strength and tint, and Advanced / all fields open below; examples/three-d-workshop, a mesh entity selected -->
 
+## Preview animations
+
+Select an entity with an `Animator3D`, and the view shows a row of controls below it. You can play its clips, look at the skeleton and judge a blend without starting the game.
+
+<!-- shot: editor/3d/animation-preview.png | keeper selected, clip stride in the middle, Skeleton on with the upper body in orange, the two control rows below the view; examples/amberwell-courtyard, scenes/courtyard.scene -->
+
+| Control | What it does |
+| --- | --- |
+| **Clip** | The clip to play. The list starts with the one saved in the scene, then the **Rest pose** and the other clips in the animations file. |
+| **Play** / **Pause** | Plays the clip. |
+| **<** and **>** | Pause and move by one frame, which is 1/30 second of game time. |
+| **Loop** | Start again at the end, or stop there. It begins as the entity's `loop`. |
+| **Speed** | Slows the preview down or speeds it up. 1 is the speed in the game, with the entity's own `speed` included. |
+| Time slider | Drag it to any moment. The second number is the length of the clip. A clip with one pose has no length, so there is nothing to play. |
+| **Change to** | Shows the change from **Clip** to another one. |
+| **Upper body** | The clip for the upper body. It appears once `upper_bone` is set. |
+| **Skeleton** | Draws the bones over the model. |
+
+While a game runs, only **Skeleton** is left, for choosing where a ragdoll is [hit](#try-a-ragdoll). The bones then show the saved pose, not the one in the game.
+
+These controls only change the view. The scene is not edited, and there is nothing to save or undo. The preview starts over when you select something else, reload the scene or its files, or start the game. To keep a clip, choose it in the `clip` field of the inspector.
+
+**See a blend.** Set `fade_seconds` in the inspector, for example to 0.2, then choose a clip under **Change to**. The orange part of the slider is the change: drag through it slowly, or lower **Speed**. Use **after (s)** to start the change at another moment, such as with the other foot in front. The view blends with the same code as the game.
+
+**See the skeleton.** Turn on **Skeleton** and point at a bone to read its name. Click a bone to light it up together with all bones below it. The upper body is orange. While you choose `upper_bone` in the inspector, the bone you point at in the list lights up in the view with everything that belongs to it, also when **Skeleton** is off.
+
+If the rig is unfinished or a file is broken, the view shows what is wrong instead of the controls. If `enabled` is off, turn it on first.
+
 ## Try a ragdoll
 
 `Ragdoll3D` lets a character with an `Animator3D` go limp. Its inspector shows **limp**, then the fields grouped under **Falling**, **Landing** and **Coming to rest**, each with its unit. Point at a name for an explanation. What the fields do in a game is described in [Letting a character go limp](../start/3d-scenes.md#letting-a-character-go-limp-ragdoll3d).
@@ -179,9 +207,12 @@ The view does not run the simulation, so the fall is tried in the running game:
 
 1. Save, then choose **Run** or **Preview**.
 2. Select the character and press **Drop**. It falls in the game window with the values shown in the inspector, saved or not.
-3. Change a value and press **Drop** again. **Stand up** gives the character back to its clip.
+3. Press **Hit** to push it over instead. The push goes the way the view looks, so turn the view to choose the side. Set its **Strength** with the slider.
+4. Change a value and press **Drop** or **Hit** again. **Stand up** gives the character back to its clip.
 
-Both buttons change only the running game: the scene is not edited and nothing is saved. While they are greyed out, the line under them says what is missing. **Drop** only lets go of the character, so `impulse_radius`, which shapes a hit from code, shows no difference here.
+**Hit** lands on the bone where the upper body starts, or near the middle of the body without one. To hit another place, turn on **Skeleton** below the view and click a bone. Use it to set `impulse_radius`: at 0 the whole body slides away, and a radius around the chest topples it. **Drop** has no push, so `impulse_radius` makes no difference there. In your game the hit comes from code; use the strength you found as the length of its `impulse`.
+
+The buttons change only the running game: the scene is not edited, and nothing is saved, the strength included. While they are greyed out, the line under them says what is missing. A game that you built with an older SDK does not know **Hit**: build it again.
 
 ## Light beams
 

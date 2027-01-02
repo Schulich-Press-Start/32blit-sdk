@@ -331,7 +331,8 @@ Distance is measured from the frame's camera to the entity, so the component wor
 
 `Animator3D` deforms the mesh the entity already draws. It sits on the entity that has the
 `MeshRenderer3D` and names the two rig files; the mesh itself has to carry `skin`, one entry per
-vertex. The rig files and their rules are in [3D animation assets](3d-animation-assets.md).
+vertex. The rig files and their rules are in [3D animation assets](3d-animation-assets.md). To play
+the clips and see the bones in the editor, see [Preview animations](../editor/three-d.md#preview-animations).
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -379,6 +380,9 @@ void set_running(sdk::GameScene &game, sdk::Entity player, bool running) {
 }
 ```
 
+To find a good value, watch the change in the editor: see
+[Preview animations](../editor/three-d.md#preview-animations).
+
 - The old clip keeps playing while it fades out, so the feet do not freeze.
 - You can change clip again during a fade. The new fade starts from the pose on show, so nothing jumps.
 - A new clip always starts at its beginning. Clips may have different lengths, and a clip that does
@@ -397,7 +401,7 @@ A character can play one clip with its legs and another with its arms:
    the skeleton file. That bone and everything below it in the skeleton is the upper body, so the
    arms and the head come with the spine.
 3. Choose the `upper_clip`, for example `aim`. The 3D view shows the first pose of both together.
-4. Press **Preview** to see it move.
+4. Press **Play** below the view to see it move. See [Preview animations](../editor/three-d.md#preview-animations).
 
 A bone that `upper_clip` does not move keeps following `clip`. `upper_clip` uses `fade_seconds` too, so
 the arms rise and drop smoothly. Clear it to give the arms back to the run.

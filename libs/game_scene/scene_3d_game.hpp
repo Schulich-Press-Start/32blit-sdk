@@ -9,6 +9,9 @@
 #include <memory>
 
 namespace sdk {
+#ifdef BLIT_DEV_BRIDGE
+  struct Result;
+#endif
   /// @brief Opt-in native component pools and GameScene transaction attachment.
   /// Construct during init after registrars, before open; GameScene must outlive this object.
   class GameScene3D {
@@ -134,5 +137,8 @@ namespace sdk {
     static bool interpolation_enabled(const void *) noexcept;
     static void seam_approaching(void *context, uint32_t ms) noexcept;
     static void seam_crossed(void *context) noexcept;
+#ifdef BLIT_DEV_BRIDGE
+    static bool console(void *context, const char *line, Result &result);
+#endif
   };
 }

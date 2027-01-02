@@ -23,6 +23,9 @@ namespace editor {
         return scene_.preview_transform(document_index, value, error);
       }
       bool preview_particles(uint32_t elapsed_ms) noexcept override { return scene_.preview_particles(elapsed_ms); }
+      bool preview_rig(uint32_t document_index, sdk::PreviewRig3D &output) noexcept override {
+        return scene_.preview_rig(document_index, output);
+      }
       bool world_transform(uint32_t document_index, sdk::Affine3D &output) const noexcept override {
         return scene_.world_transform(document_index, output);
       }

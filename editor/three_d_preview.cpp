@@ -1,5 +1,6 @@
 #include "three_d_preview.hpp"
 #ifndef __EMSCRIPTEN__
+#include "animation_preview.hpp"
 #include "scene_preview.hpp"
 #include "scene_field_widgets.hpp"
 #include "project.hpp"
@@ -277,6 +278,7 @@ namespace editor {
       // Particle effects move while this view is shown.
       bool play_particles=true;
       uint64_t particles_ms=0;
+      AnimationPreview animation;
       std::vector<sdk::ZoneDebug3D> zone_boxes;
       // Game-sized screen-UI overlay, rebuilt only when this key changes.
       bool show_screen_ui=true;
@@ -307,9 +309,10 @@ namespace editor {
       ImGui::PopID();
       return changed;
     }
-    // The Drop and Stand up buttons. They act on the running game's live component, so they work with unsaved tuning
-    // and never touch the document.
-    void ragdoll_buttons(RunningRagdolls &running,const sdk::SceneObject &object,const sdk::Ragdoll3D &tuning,bool has_animator) {
+    // The Drop, Hit and Stand up buttons. They act on the running game's live component, so they work with unsaved
+    // tuning and never touch the document.
+    void ragdoll_buttons(RunningRagdolls &running,const sdk::SceneObject &object,const sdk::Ragdoll3D &tuning,bool has_animator,
+                         const std::optional<RagdollHit> &hit,float &strength) {
       const std::string name=*object.name?object.name:object.key;
       const std::string blocker=!has_animator?"Add an Animator3D first."
         :object.prefab?"Place this prefab in the scene, then drop the placed entity.":running.blocker(name);
@@ -319,9 +322,18 @@ namespace editor {
       ImGui::SameLine();
       if(ImGui::Button("Stand up")) running.stand_up(name);
       if(blocker.empty()) item_tooltip("Give this character back to its clip in the running game.");
+      ImGui::BeginDisabled(!hit);
+      if(ImGui::Button("Hit") && hit) running.hit(name,tuning,*hit,strength);
+      if(blocker.empty() && hit) item_tooltip("Push this character at %s in the running game, the way this view looks.\n"
+        "To hit another bone, turn on Skeleton below the view and click it.",hit->bone.c_str());
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(-1);
+      slider_field("##strength",strength,0,20,"Strength %.1f m/s");
+      if(blocker.empty()) item_tooltip("Speed the hit adds where it lands. Only for trying: it is not saved, and your code sets its own.");
+      ImGui::EndDisabled();
       ImGui::EndDisabled();
       const auto status=running.status(name);
-      const std::string_view message=blocker.empty()?status.empty()?std::string_view("Drop tries these values in the running game, saved or not."):status:blocker;
+      const std::string_view message=blocker.empty()?status.empty()?std::string_view("Drop and Hit try these values in the running game, saved or not."):status:blocker;
       if(has_animator) wrapped_hint("%.*s",int(message.size()),message.data());
     }
     // `set_here` tells whether the entity itself sets a named field.
@@ -483,7 +495,11 @@ namespace editor {
     uint64_t generation=0;
     uint64_t frame=0;
     std::map<const ScenePreview *,PreviewView> scenes;
+    // The scene drawn last; another one starts its animation preview over.
+    const ScenePreview *shown_scene=nullptr;
     RunningRagdolls ragdolls;
+    // Strength of the inspector's Hit, in metres per second. Never saved.
+    float hit_strength=4;
     std::map<std::string,PreviewView,std::less<>> meshes;
     std::vector<PreviewImage> retired;
     // Small pictures of image files for the inspector.
@@ -748,6 +764,7 @@ namespace editor {
     }
     uint32_t canvas(PreviewView &v,uint32_t selected,ImGuiKey frame_key,ImGuiKey pan_key,bool selection_enabled,const sdk::Transform3D *transform=nullptr,const sdk::Affine3D *parent=nullptr) {
       ImVec2 available=ImGui::GetContentRegionAvail();
+      available.y-=v.animation.controls_height();
       v.transform_result={};
       if(available.x<32 || available.y<32) {
         const view3d::Frame hidden{v.navigation.camera(),{}, {}};
@@ -802,6 +819,7 @@ namespace editor {
       }
       draw->ChannelsSetCurrent(0);
       const bool captured=orientation.captured||v.transform_result.captured;
+      v.animation.hover(projection,io.MousePos,hovered&&!captured);
       if(hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {v.left_start=io.MousePos;v.left_dragged=false;}
       if(active && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         const float dx=io.MousePos.x-v.left_start.x,dy=io.MousePos.y-v.left_start.y;
@@ -824,7 +842,7 @@ namespace editor {
           v.navigation.yaw-=io.MouseDelta.x*.008f;v.navigation.pitch=std::clamp(v.navigation.pitch+io.MouseDelta.y*.008f,-1.55f,1.55f);v.image_dirty=true;
         }
       }
-      if(!captured && selection_enabled && hovered && ImGui::IsMouseHoveringRect(top,{top.x+size.x,top.y+size.y}) && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !io.KeyAlt && !io.KeyShift && !ImGui::IsKeyDown(pan_key) && !v.left_dragged) {
+      if(!captured && selection_enabled && hovered && ImGui::IsMouseHoveringRect(top,{top.x+size.x,top.y+size.y}) && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !io.KeyAlt && !io.KeyShift && !ImGui::IsKeyDown(pan_key) && !v.left_dragged && !v.animation.click()) {
         auto camera=v.navigation.camera();camera.aspect_ratio=aspect;
         sdk::ScenePick3D hit;sdk::Error3D error;
         selected=scene(v).pick(camera,io.MousePos.x-top.x,io.MousePos.y-top.y,uint16_t(size.x),uint16_t(size.y),hit,error)?hit.document_index:sdk::scene_end;
@@ -846,6 +864,7 @@ namespace editor {
         v.queued_frame=frame;
       }
       draw_grid3d(draw,{v.navigation.camera(),top,size},v.grid);
+      v.animation.draw_skeleton(draw,{v.navigation.camera(),top,size});
       // Rooms and doors, drawn as the exact boxes the visibility pass tested so the overlay
       // cannot disagree with the renderer. The view's own camera is the question being asked,
       // which is what an author orbiting around a level wants answered.
@@ -1017,6 +1036,10 @@ namespace editor {
       names.clear();
     }
     return names;
+  }
+
+  void ScenePreview::point_at_bone(uint32_t object,std::string_view name) {
+    if(three_d_context_) three_d_context_->impl_->scenes[this].animation.point_at_bone(object,name);
   }
 
   // Describes the scene a successful prepare just built, so the next draw does not prepare it again.
@@ -1396,7 +1419,8 @@ namespace editor {
         bool has_animator=false;
         try {has_animator=effective(scene_,index,registry_,animator);}
         catch(const std::exception &error) {notice_=error.what();}
-        ragdoll_buttons(context.ragdolls,object,value,has_animator);
+        ragdoll_buttons(context.ragdolls,object,value,has_animator,
+          view.scene?view.animation.hit(*view.scene,index,view3d::camera_basis(view.navigation.camera()).forward):std::nullopt,context.hit_strength);
       }
       ImGui::BeginDisabled(!editable);
       if constexpr(std::is_same_v<T,sdk::Transform3D>) {
@@ -1613,7 +1637,15 @@ namespace editor {
       try {if(effective(scene_,selected_,registry_,selected_transform)&&!sdk::validate_transform3d(selected_transform)&&view.scene&&view.scene->parent_transform(selected_,selected_parent)) editable_transform=&selected_transform;}
       catch(const std::exception &exception) {notice_=exception.what();}
     }
-    const ImVec2 canvas_min=ImGui::GetCursorScreenPos(),canvas_available=ImGui::GetContentRegionAvail();
+    if(std::exchange(context.shown_scene,this)!=this) view.animation.reset();
+    const bool selected=selected_<scene_.objects().size();
+    if(view.animation.update(view.error.empty()?view.scene.get():nullptr,selected?selected_:sdk::scene_end,selected?scene_.objects()[selected_].key:"",
+                             context.generation+three_d_epoch_,context.ragdolls.game_running(),ImGui::GetIO().DeltaTime)) view.image_dirty=true;
+    if(view.animation.playing()) request_frame(1000.0/30);
+    const float controls=view.animation.controls_height();
+    const ImVec2 canvas_min=ImGui::GetCursorScreenPos();
+    ImVec2 canvas_available=ImGui::GetContentRegionAvail();
+    canvas_available.y-=controls;
     selected_=context.canvas(view,selected_,frame_key,pan_key,true,editable_transform,&selected_parent);
     // The grid legend sits on the canvas's bottom row; keep notices above it.
     const float legend=view.grid.enabled?ImGui::GetFontSize()+12.0f:0.0f;
@@ -1650,6 +1682,7 @@ namespace editor {
       }
       ImGui::EndDragDropTarget();
     }
+    view.animation.draw_controls(view.scene.get());
   }
 }
 #endif

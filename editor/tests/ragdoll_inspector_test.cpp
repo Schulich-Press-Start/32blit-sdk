@@ -54,6 +54,27 @@ void drop_sends_unsaved_tuning_between_standing_up_and_falling() {
   CHECK(!running.status("guard").empty() && running.status("other").empty());
 }
 
+void a_hit_sends_the_tuning_and_then_the_push_instead_of_a_fall() {
+  auto running = playing();
+  sdk::Ragdoll3D tuning;
+  tuning.impulse_radius = 1.5f;
+  running.hit("guard", tuning, {"chest", {0, .5f, -.25f}, {1, 0, 0}}, 4);
+  std::vector<std::string> sent;
+  while(const auto *command = running.command()) {
+    sent.push_back(*command);
+    running.replied({});
+  }
+  CHECK(sent.size() == 10 && sent.front() == "set guard.Ragdoll3D.limp false");
+  CHECK(std::count(sent.begin(), sent.end(), "set guard.Ragdoll3D.impulse_radius 1.5") == 1);
+  CHECK(sent.back() == "hit guard 0 0.5 -0.25 1 0 0 4");
+  CHECK(running.status("guard").find("Hit") != std::string_view::npos);
+  // A game from before the command lists the ones it knows.
+  running.hit("guard", tuning, {"chest", {}, {1, 0, 0}}, 4);
+  while(running.command()->compare(0, 4, "hit ")) running.replied({});
+  running.replied("expected set, destroy, add, remove, spawn or load_scene");
+  CHECK(running.status("guard").find("Build it again") != std::string_view::npos);
+}
+
 void a_refused_command_stops_the_fall_and_says_why() {
   auto running = playing();
   running.drop("guard", {});
@@ -87,6 +108,7 @@ void blocker_names_what_is_missing() {
 int main() {
   every_ragdoll_field_is_shown_once_with_a_range_the_sdk_accepts();
   drop_sends_unsaved_tuning_between_standing_up_and_falling();
+  a_hit_sends_the_tuning_and_then_the_push_instead_of_a_fall();
   a_refused_command_stops_the_fall_and_says_why();
   blocker_names_what_is_missing();
   std::puts("Ragdoll inspector tests passed");

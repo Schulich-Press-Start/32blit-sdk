@@ -184,6 +184,8 @@ namespace sdk::dev_bridge {
     std::optional<uint32_t> held_buttons;
     World *world = nullptr;
     SceneRuntime *scenes = nullptr;
+    void *console_context = nullptr;
+    bool (*console_run)(void *, const char *, Result &) = nullptr;
     std::unique_ptr<Workspace> workspace;
     std::unique_ptr<char[]> snapshot_buffer;
     std::string startup_restore;
@@ -432,7 +434,8 @@ namespace sdk::dev_bridge {
             else error.message = "buttons require an unsigned 32-bit integer or null";
           } else if(op == "console") {
             Action action;
-            if(parse_console(payload.text.data(), action, action_result)) action_result = apply(*world, action, scenes);
+            if(!console_run || !console_run(console_context, payload.text.data(), action_result))
+              if(parse_console(payload.text.data(), action, action_result)) action_result = apply(*world, action, scenes);
             if(!action_result.ok) error = {action_result.message, action_result.file, action_result.line};
           } else if(op == "get") {
             error.message = write_get(out, payload.text);
@@ -712,6 +715,12 @@ namespace sdk::dev_bridge {
 }
 
 namespace sdk {
+  void bridge_console(void *context, bool (*run)(void *context, const char *line, Result &result)) {
+    if(!run && context != dev_bridge::console_context) return;
+    dev_bridge::console_context = run ? context : nullptr;
+    dev_bridge::console_run = run;
+  }
+
   void bridge_attach(World &world, SceneRuntime *scenes) {
     using namespace dev_bridge;
     if(!enabled()) return;

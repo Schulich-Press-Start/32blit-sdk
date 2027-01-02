@@ -344,6 +344,8 @@ namespace editor {
     void adopt_prepared_three_d();
     // The names in a list of a .anim3d.json ("clips") or .skel.json ("bones") file.
     std::vector<std::string> rig_names(std::string_view path, const char *list) const;
+    // Lights up a bone of the selected character in the 3D view for one frame.
+    void point_at_bone(uint32_t object,std::string_view name);
     bool prepared_world_transform(uint32_t object,sdk::Affine3D &output);
     bool reparent_entity(uint32_t object,uint32_t parent,bool reset_parent=false);
 #endif
