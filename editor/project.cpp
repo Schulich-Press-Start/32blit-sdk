@@ -434,7 +434,8 @@ namespace editor {
     status_ = "Starting Live Run...";
   }
 
-  // The desktop runtime rejects framebuffers larger than its emulated panel (320x240 by default).
+  // The desktop runtime rejects framebuffers larger than its emulated panel. Games and players built with an older SDK
+  // start with 320x240, whatever their 3D screen is.
   void Project::add_panel(std::vector<std::string> &args) const {
     if(render_profile_.selected()) args.insert(args.end(), {"--panel", sdk::render_profile3d_panel(render_profile_)});
   }

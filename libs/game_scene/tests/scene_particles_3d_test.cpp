@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -361,13 +362,24 @@ TEST(SceneEffects3D, SolidMeshesAreLitMeshesThatComeAndGo) {
   ASSERT_TRUE(runtime.scene.play_effect(hit));
   runtime.play(.1f);
   const auto red = picture(runtime);
-  EXPECT_GT(differing(red, quiet), 100u);
+  // The chunks still overlap. Together they cover at least half of what one of them, .3 m wide and 4 m away, does.
+  const float side = .3f / 4 * float(sdk::Renderer3D::screen_height()) * .5f / std::tan(sdk::Camera3DValue{}.fov_degrees * 3.14159265f / 360);
+  const size_t covered = differing(red, quiet);
+  EXPECT_GT(float(covered), side * side * .5f);
   auto *effect = runtime.world.get<sdk::Vfx3D>(hit);
+  auto *sun = runtime.world.get<sdk::Light3D>(runtime.world.find("sun"));
+  effect->speed = 0;
+  // Light and tint each change every pixel of a chunk, and nothing else.
+  sun->intensity = .2f;
+  runtime.play(.01f);
+  EXPECT_EQ(differing(picture(runtime), red), covered);
+  sun->intensity = 1;
+  runtime.play(.01f);
+  EXPECT_EQ(picture(runtime), red);
   effect->r = 0;
   effect->b = 0;
-  effect->speed = 0;
   runtime.play(.01f);
-  EXPECT_GT(differing(picture(runtime), red), 100u);
+  EXPECT_EQ(differing(picture(runtime), red), covered);
   effect->speed = 1;
   runtime.play(1);
   EXPECT_EQ(picture(runtime), quiet);

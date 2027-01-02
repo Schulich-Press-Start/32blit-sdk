@@ -483,11 +483,10 @@ void init() {
   if (hud_scale > 1) hud_font.load("assets/hud.font", game);
 }
 
-// The screen did not fit: on a desktop, the panel is smaller unless the game is started with a larger one.
+// The screen did not fit: the handheld's panel, or the one chosen with --panel, is smaller.
 void report_small_panel() {
-  char message[96];
-  std::snprintf(message, sizeof(message), "This game needs\na %dx%d screen.\n\nOn a desktop, add\n--panel %dx%d",
-                width * hud_scale, height * hud_scale, width * hud_scale, height * hud_scale);
+  char message[48];
+  std::snprintf(message, sizeof(message), "This game needs\na %dx%d screen.", width * hud_scale, height * hud_scale);
   blit::screen.pen = Pen(0, 0, 0);
   blit::screen.clear();
   blit::screen.pen = Pen(255, 255, 255);

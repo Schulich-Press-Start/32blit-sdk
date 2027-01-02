@@ -196,6 +196,33 @@ namespace editor {
       }
     }
 
+    // The longest duration means "no end": the slider covers the start, and playing goes on past it.
+    static void an_endless_effect_has_a_usable_slider() {
+      const std::string rain = "assets/vfx/rain.vfx.json", flat = R"("particles":{"capacity":32,"burst":4)";
+      for(const auto &[layer, seconds] : {std::pair<std::string, float>{flat, 5.0f},
+                                          {flat + R"(,"lifetime_ms":[1000,8000])", 8.1f},
+                                          {flat + R"(,"duration_ms":6000,"lifetime_ms":[1000,2000])", 8.1f}}) {
+        EditorTestAccess test;
+        auto text = read(test.root / rain);
+        text.replace(text.find(flat), flat.size(), layer);
+        text.replace(text.find("\"duration_ms\":800"), 17, "\"duration_ms\":3600000");
+        write(test.root / rain, text);
+        test.documents().open(rain);
+        test.frame(3);
+        auto &vfx = *test.tab(rain).vfx;
+        CHECK(std::abs(vfx.timeline_.length - seconds) < .001f);
+        vfx.time_ms_ = 20000;
+        vfx.timeline_.playing = true;
+        test.frame(2);
+        CHECK(vfx.timeline_.playing && vfx.time_ms_ >= 20000 && vfx.timeline_.time == vfx.timeline_.length);
+        CHECK(test.tab(rain).content == text && !test.tab(rain).unsaved());
+      }
+      EditorTestAccess test;
+      test.documents().open(rain);
+      test.frame(3);
+      CHECK(test.tab(rain).vfx->timeline_.length == .8f);
+    }
+
     // The panel also works where it has little room.
     static void small_windows_keep_every_part() {
       EditorTestAccess test;
@@ -239,6 +266,7 @@ int main() {
   Test::tabs_come_back_after_a_restart();
   Test::an_emitter_becomes_an_effect_file_and_back();
   Test::the_cost_hint_follows_the_measurements();
+  Test::an_endless_effect_has_a_usable_slider();
   Test::small_windows_keep_every_part();
 
   ImGui::DestroyContext();

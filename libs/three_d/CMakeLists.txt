@@ -219,6 +219,16 @@ else()
     math(EXPR blit3d_screen_height "${BLIT3D_HEIGHT} * ${BLIT3D_OUTPUT_SCALE}")
     blit3d_add_targets(Blit3DPip3D Blit3D ${blit3d_render_width} ${blit3d_render_height}
         ${blit3d_screen_width} ${blit3d_screen_height} ${BLIT3D_OUTPUT_SCALE} "")
+    if(TARGET BlitHalSDL AND NOT EMSCRIPTEN)
+        # Compiled into every game that links Blit3D, so that its window fits the 3D screen without --panel. It is not
+        # in Blit3D itself: a game's own object wins over the SDL runtime's default, a second library may not.
+        file(CONFIGURE OUTPUT blit3d_panel.cpp CONTENT
+"#include \"@CMAKE_CURRENT_SOURCE_DIR@/../../32blit-sdl/Panel.hpp\"
+blit::Size game_panel_size() { return {@blit3d_screen_width@, @blit3d_screen_height@}; }
+" @ONLY)
+        target_sources(Blit3D INTERFACE
+            "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:${CMAKE_CURRENT_BINARY_DIR}/blit3d_panel.cpp>")
+    endif()
 endif()
 
 option(BLIT3D_TESTS "Build the Blit3D public API and real SDK Surface tests" OFF)

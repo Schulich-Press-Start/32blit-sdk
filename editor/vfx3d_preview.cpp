@@ -111,7 +111,8 @@ namespace editor {
       if(const auto *life = layer.life()) return {layer_name(layer), layer.start_ms, std::min(life->duration_ms, rest), life->every_ms};
       // From the first birth until the last particle is gone.
       const unsigned born = layer.particles.rate > 0 ? layer.emit_ms ? layer.emit_ms : rest : 0;
-      return {layer_name(layer), layer.start_ms, std::min(born + unsigned(layer.particles.life_ms.max), rest), 0};
+      const auto life = unsigned(layer.particles.life_ms.max);
+      return {layer_name(layer), layer.start_ms, std::min(born + life, rest), 0, life};
     }
     unsigned &layer_start(size_t index) noexcept override { return effect.layers[index].start_ms; }
     void copy_layer(size_t index) override {
