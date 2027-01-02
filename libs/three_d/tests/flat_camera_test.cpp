@@ -431,6 +431,8 @@ Vec3D floor_at(const sdk::Camera3DValue& camera, int x, int y, float& distance) 
     distance = -origin.y / direction.y;
     return {origin.x + direction.x * distance, 0, origin.z + direction.z * distance};
 }
+// A count of pixels in a picture of 320x240, for the size this build draws.
+size_t at_320(size_t count) { return count * size_t(frame().width) * size_t(frame().height) / (320 * 240); }
 uint16_t pixel_at(const Picture& picture, int x, int y) { return picture[size_t(y) * size_t(frame().width) + size_t(x)]; }
 int green(uint16_t pixel) { return pixel >> 5 & 63; }
 
@@ -480,7 +482,7 @@ void casts_ground_shadows() {
                 wrong += !found;
             }
         if(wrong) std::fprintf(stderr, "ground shadow %s: %zu wrong pixels\n", look.name, wrong);
-        CHECK(dark > 300 && wrong == 0);
+        CHECK(dark > at_320(300) && wrong == 0);
     }
     std::puts("ground shadows ok");
 }
@@ -516,7 +518,7 @@ void lays_round_shadows() {
                 CHECK(std::fabs(float(green(pixel)) - expected) < 2.5f);
                 dark += expected < 50;
             }
-        CHECK(dark > 1000);
+        CHECK(dark > at_320(1000));
     }
     // From below the floor hides it.
     OK(world.renderer->set_camera(flat_camera({0, -30, 0}, {0, 1, 0}, 4, .1f, 60), error));
@@ -552,7 +554,7 @@ void shines_spot_lights() {
                     bright += level > .2f;
                 }
             if(worst > 2.5f) std::fprintf(stderr, "spot light %s, far %g: %g off\n", look.name, double(far_plane), double(worst));
-            CHECK(bright > 1000 && worst <= 2.5f);
+            CHECK(bright > at_320(1000) && worst <= 2.5f);
         }
     }
     std::puts("spot lights ok");
@@ -623,7 +625,7 @@ void surrounds_with_sky_and_fog() {
     const Picture& wet = frame().draw(*world.renderer);
     size_t drops = 0;
     for(size_t i = 0; i < wet.size(); ++i) drops += wet[i] != dry[i];
-    CHECK(drops > 200);
+    CHECK(drops > at_320(200));
     std::puts("sky and fog ok");
 }
 
@@ -678,8 +680,8 @@ void draws_effects() {
                     const float distance = -float(sdk::vec3d_dot(origin, axis)) / facing;
                     const Vec3D at{origin.x + direction.x * distance, origin.y + direction.y * distance, origin.z + direction.z * distance};
                     const float s = float(sdk::vec3d_dot(at, right)), t = float(sdk::vec3d_dot(at, up));
-                    // A pixel is 2.5 cm. What is that close to an edge may fall on either side.
-                    constexpr float edge = .06f;
+                    // What is within two pixels of an edge may fall on either side.
+                    const float edge = 2.4f * camera.view_height / float(frame().height);
                     const float inside = std::max({std::fabs(at.x), std::fabs(at.y), std::fabs(at.z)}) - .5f;
                     if(std::fabs(std::fabs(s) - 1) < edge || std::fabs(std::fabs(t) - 1) < edge || std::fabs(s) < edge || std::fabs(t) < edge ||
                        std::fabs(inside) < edge) continue;
@@ -689,7 +691,7 @@ void draws_effects() {
                     for(size_t i = 0; i < solid.model.indices.size() && !covered; i += 3) {
                         float near_hit, u, v;
                         covered = sdk::ray_triangle3d(origin, direction, solid.world[solid.model.indices[i]], solid.world[solid.model.indices[i + 1]],
-                                                      solid.world[solid.model.indices[i + 2]], near_hit, u, v) && near_hit < distance - edge;
+                                                      solid.world[solid.model.indices[i + 2]], near_hit, u, v) && near_hit < distance - edge * .5f;
                     }
                     if(std::fabs(s) > 1 || std::fabs(t) > 1 || covered) {
                         CHECK(pixel == behind);
@@ -699,7 +701,7 @@ void draws_effects() {
                         ++shown;
                     }
                 }
-            CHECK(shown > 200 && hidden > 50);
+            CHECK(shown > at_320(200) && hidden > at_320(50));
         }
 
         // Clouds have one size at any depth, and the box hides what is behind it.
@@ -717,7 +719,7 @@ void draws_effects() {
             if(place == 2) CHECK(changed == 0);
             else sizes[place] = changed;
         }
-        CHECK(sizes[0] > 200 && sizes[0] == sizes[1]);
+        CHECK(sizes[0] > at_320(200) && sizes[0] == sizes[1]);
     }
     std::puts("effects ok");
 }

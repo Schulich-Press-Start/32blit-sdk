@@ -2758,8 +2758,7 @@ namespace {
         runtime.hero().x+=.0071f;
         runtime.step();
       }
-      // 60 steps of 0.0071 m at 32 pixels per metre.
-      CHECK(moved>=12 && moved<=14);
+      CHECK(near(float(moved),60*.0071f*float(sdk::Renderer3D::render_height())/7.5f,1.01f));
       sdk::ProjectPoint3D corner;
       CHECK(runtime.scene.world_to_screen({1.75f,1.25f,-1},corner));
       CHECK(near(corner.x,std::round(corner.x),.01f) && near(corner.y,std::round(corner.y),.01f));
