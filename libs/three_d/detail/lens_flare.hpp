@@ -98,6 +98,7 @@ inline PreparedFlare prepare_flare(const FlareSun &sun, int width, int height, C
     GlowShape shape;
     Color3D color;
   };
+  // Layout and some values after Pip3D's LensFlare.cpp (MIT, Copyright (c) 2026 Pisppus).
   static constexpr Ghost ghosts[PreparedFlare::ghost_count] = {
     {0.46f, 0.030f, 0.80f, GlowShape::Ghost, {255, 214, 150}}, {0.72f, 0.062f, 0.45f, GlowShape::Ghost, {150, 210, 255}},
     {1.24f, 0.022f, 0.90f, GlowShape::Ghost, {190, 255, 214}}, {1.42f, 0.092f, 0.38f, GlowShape::Ghost, {255, 170, 120}},

@@ -98,7 +98,7 @@ A billboard is the most expensive object per object in the renderer: on a 1,500-
 
 - **Facing mode and `lit` are free** (+0.5%, -1.3% and +0.1% - inside measurement noise). Choose `Fixed`, `AxialY` or `Camera` for behaviour, never for speed. `Alpha` over `Cutout` is about **+6%**, so the real reason to prefer `Cutout` is sorting, not frame time.
 - **Set `visible` to false on anything off screen.** A hidden sprite is nearly free (hiding all 64: **-74.2%**). A sprite that is simply behind something is not: the depth test stops its pixels landing, but its corner math, frustum clipping and span setup still run, and 64 sprites hidden behind a wall still cost **+387.2%**.
-- **Keep world UI small.** A `Ui3D` panel that covers much of the screen is the four-times-area case; give panels the smallest area that still reads. The full ladder is in `miyoo-billboards.json`, and [3D performance and pitfalls](3d-performance.md#sprites-and-world-ui) has the same numbers with their scope.
+- **Keep world UI small.** A `Ui3D` panel that covers much of the screen is the four-times-area case; give panels the smallest area that still reads. [3D performance and pitfalls](3d-performance.md#sprites-and-world-ui) has the numbers.
 
 ### Limits
 

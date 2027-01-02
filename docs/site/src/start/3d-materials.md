@@ -40,7 +40,7 @@ Each primitive (submesh) of a `.mesh.json` names its own material. `MeshRenderer
 
 A large texture on a small or distant face is sampled sparsely and shimmers as the camera moves. Size textures for how big they appear on screen, not larger. Where one surface is both close and far away, as the ground is, turn on [mipmaps](#mipmaps).
 
-Oversizing costs memory outright and frame time mildly. Measured on a Miyoo Mini Plus at 1 GHz with 1,500 textured triangles, a texture 4x larger than it appears is **+0.6%** renderer process CPU, 16x larger **+2.1%**, and 64x larger **+7.2%**; the penalty is the same under affine mapping and under the `PixelArt` filter. The capacity cost is harsher and immediate: 2 bytes per texel against `Config3D::resource_budget_bytes`, so a 4 MiB budget holds 2,048 textures at 32x32 and only 32 at 256x256. Size down for capacity and for the shimmer; the frame time is a smaller part of the reason than it looks. `miyoo-texture-size.json` holds the numbers.
+Oversizing costs memory outright and frame time mildly. Measured on a Miyoo Mini Plus at 1 GHz with 1,500 textured triangles, a texture 4x larger than it appears is **+0.6%** renderer process CPU, 16x larger **+2.1%**, and 64x larger **+7.2%**; the penalty is the same under affine mapping and under the `PixelArt` filter. The capacity cost is harsher and immediate: 2 bytes per texel against `Config3D::resource_budget_bytes`, so a 4 MiB budget holds 2,048 textures at 32x32 and only 32 at 256x256. Size down for capacity and for the shimmer; the frame time is a smaller part of the reason than it looks.
 
 If you pack several images into one atlas texture, leave padding around each image, or inset the UVs by half a texel. Filtering near a UV edge reads the neighbouring texels, and the texture repeats across its own edges.
 
@@ -49,9 +49,16 @@ If you pack several images into one atlas texture, leave padding around each ima
 Mipmaps are smaller copies of a texture. With them, a mesh samples the copy that fits its size on screen, so distant ground stops shimmering. They are off by default:
 
 ```cpp
-sdk::Scene3DConfig config;
-config.renderer.mipmaps = true;
+#include "scene_3d.hpp"
+
+sdk::Scene3DConfig make_config() {
+  sdk::Scene3DConfig config;
+  config.renderer.mipmaps = true;
+  return config;
+}
 ```
+
+[Budgets](3d-scenes.md#budgets) shows how to create the scene with your own settings.
 
 Turn them on when fine textures, such as gravel, grass or bricks, are seen far away or at a low angle while the camera moves. Leave them off when most surfaces are close: a texture that is enlarged on screen looks the same with and without them. They do not stop the uneven texel edges of `Nearest` up close; that is what the `PixelArt` filter is for.
 
@@ -80,7 +87,7 @@ Use an RGBA PNG for mesh leaves, fences, grass and other shapes with holes. Cuto
 | `Nearest` (default) | Each screen pixel takes the nearest texel. When a texture is magnified by a non-whole factor, some texel rows and columns are repeated and others are not, and which ones changes as the camera moves. | Photographic and noisy textures, distant surfaces, the lowest cost. |
 | `PixelArt` | Each texel stays a solid block, and only the screen pixels that straddle a texel edge are blended. Texels keep even proportions as the object moves. | Pixel-art textures seen close up, where `Nearest` makes texels wobble in size. |
 
-`PixelArt` reads up to four texels for a pixel on a texel edge, where `Nearest` reads one, and it is expensive: measured on a Miyoo Mini Plus at 1 GHz it costs **+67.6%** renderer process CPU on a fill-heavy scene that is already single-sided and `Flat`, and **+29.7%** on a 1,480-triangle imported model at the same options. Its share grows as the rest of the frame gets cheaper and as textured area grows, so price it on your own scene rather than assuming the smaller number. `miyoo-texture-size.json` and `miyoo-nds-budget.json` hold the measurements. It is not a minification filter: a texture shrunk far below its size still shimmers unless [mipmaps](#mipmaps) are on.
+`PixelArt` reads up to four texels for a pixel on a texel edge, where `Nearest` reads one, and it is expensive: measured on a Miyoo Mini Plus at 1 GHz it costs **+67.6%** renderer process CPU on a fill-heavy scene that is already single-sided and `Flat`, and **+29.7%** on a 1,480-triangle imported model at the same options. Its share grows as the rest of the frame gets cheaper and as textured area grows, so price it on your own scene rather than assuming the smaller number. It is not a minification filter: a texture shrunk far below its size still shimmers unless [mipmaps](#mipmaps) are on.
 
 ![Two copies of a 16x16 pixel-art texture seen at an angle: Nearest on the left with uneven texel sizes, PixelArt on the right with even ones](../images/start/3d/filter-nearest-pixelart.png)
 
@@ -200,7 +207,7 @@ bool make_gold(sdk::Renderer3D &renderer, sdk::Instance3D coin, sdk::Error3D &er
 
 ## Scrolling a mesh texture
 
-Attach `UvScroll3D` to the same entity as `Transform3D` and `MeshRenderer3D`. Set `scroll_u` and `scroll_v` in texture repeats per second; a negative speed reverses that axis. Both are live fields. Setting a speed to zero holds the current offset, and pausing the simulation stops the scroll. The texture must tile: its UVs wrap at the edges.
+Attach `UvScroll3D` to the same entity as `Transform3D` and `MeshRenderer3D`. Set `scroll_u` and `scroll_v` (both 0 by default) in texture repeats per second; a negative speed reverses that axis. Both are live fields. Setting a speed to zero holds the current offset, and pausing the simulation stops the scroll. The texture must tile: its UVs wrap at the edges.
 
 For water, use a repeating ripple texture and paint foam or depth tint into the mesh's vertex colours. Only the texture moves; the vertex tint, mesh shape, and collider stay in place. Each scrolling entity reserves its own renderer mesh for each drawn primitive so it can share the image with other entities without moving their textures.
 
@@ -436,7 +443,7 @@ bool animate_water(sdk::GameScene3D &game3d, uint32_t time) {
 
 An update copies two bytes per pixel, so a 16x16 texture is 512 bytes a frame. It fails with `InvalidTexture` for another size and `InvalidHandle` for an image the scene has not loaded.
 
-The every-frame claim is now measured, and the limit is bytes per frame rather than the call. Re-uploading before every frame on a Miyoo Mini Plus at 1 GHz is inside the noise of a 10.6 ms frame up to 32 KiB a frame: 8x8, 16x16, 32x32, 64x64 and 128x128 all land between -0.1% and +0.2% renderer process CPU, against a measured pass-to-pass floor of about 0.5%. A 256x256 screen repainted every frame is the one case that costs anything: **+2.4%** process CPU and **+4.9%** wall, 270 us a frame, about 2.1 us per KiB or 4.1 ns per texel. Animating several textures adds their bytes up. These numbers are without mipmaps. Nothing about an update changes the image, so it is safe on screens that must not shimmer. `miyoo-texture-uploads.json` holds the ladder.
+The every-frame claim is now measured, and the limit is bytes per frame rather than the call. Re-uploading before every frame on a Miyoo Mini Plus at 1 GHz is inside the noise of a 10.6 ms frame up to 32 KiB a frame: 8x8, 16x16, 32x32, 64x64 and 128x128 all land between -0.1% and +0.2% renderer process CPU, against a measured pass-to-pass floor of about 0.5%. A 256x256 screen repainted every frame is the one case that costs anything: **+2.4%** process CPU and **+4.9%** wall, 270 us a frame, about 2.1 us per KiB or 4.1 ns per texel. Animating several textures adds their bytes up. These numbers are without mipmaps. Nothing about an update changes the image, so it is safe on screens that must not shimmer.
 
 ### Switching between two meshes instantly
 

@@ -26,6 +26,8 @@ You can look at your scenes without a compiler: the kit's generic player shows e
 
 The new project already builds and runs. It contains a manifest, an empty startup scene, an empty `assets/` folder, a component registry and the source of a generic scene game. [Project layout](project-layout.md) explains each file, and the editor manual's [Projects](../editor/projects.md) page covers the dialog and the manifest fields.
 
+To make a 3D game with the project, turn on 3D before the first **Run**. It is one word in `CMakeLists.txt`; see [Run a 3D scene](../editor/three-d.md#run-a-3d-scene).
+
 ## Run it
 
 The menu bar shows the launch items the project supports:
@@ -99,7 +101,10 @@ Give an entity the name `player` and a `Transform2D` in the editor, save, and cl
 ## Where to go next
 
 - [Your first game](first-game/your-first-game.md): build a small, complete game step by step, from an empty project to a finished game with a menu, sound and a saved high score.
-- [Building on Windows](building.md): compilers, presets and release builds.
+- [Example projects](examples.md): open and play the games in the SDK. [Pong, step by step](pong.md) explains the code of one.
+- [3D scenes in code](3d-scenes.md) and the editor's [3D scenes](../editor/three-d.md): everything for a 3D game.
+- [Building on Windows](building.md): compilers, presets, VS Code and release builds.
+- [Sharing your game](sharing.md): what to give to other people, licences and credits.
 - [Game loop and units](game-loop.md): when each function runs and which units the SDK uses.
 - [World and scenes](../api/world.md) and [Game scene](../api/game_scene.md): entities, components and everything `GameScene` does.
 - [SDK conventions](conventions.md): the rules every SDK API follows.

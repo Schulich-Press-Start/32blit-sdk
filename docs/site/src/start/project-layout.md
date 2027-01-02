@@ -58,6 +58,7 @@ scenes/
 | `.ui.json` | A screen layout: canvas size, widgets, text, focus order | `UiScreen`, `ScreenUi` |
 | `.bindings` | Named actions with fallback buttons, keys and controller buttons | `InputActions` |
 | `.font` | A packed 32blit font | `FontAsset`, `.ui.json` layouts |
+| `CREDITS.txt` | Optional: your credits for art and sound made by others. See [Sharing your game](sharing.md#credit-your-art-and-sounds) | The build, which adds it to `LICENSES.txt` |
 | `registry.json` | Component names and field types | The editor only |
 
 A scene uses the map with its own base name (`main.scene` uses `main.map`). A scene can name another map instead with a second line `# blit-map scenes/other.map`.

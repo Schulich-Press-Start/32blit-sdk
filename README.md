@@ -73,9 +73,13 @@ Before configuring or building an official examples checkout with this SDK, run 
 
 To get started writing your own game, you should use the 32blit boilerplate - https://github.com/32blit/32blit-boilerplate/
 
-For an editor-first game, follow the [scene workshop](docs/PongStart.md): animate two coins and paint a tilemap without C++, build the same scene as a standalone executable, then program Pong. Scene games use `sdk::GameScene` and `blit_scene_game`; low-level games can continue to use `blit_executable` and draw directly.
+For a game made with the editor, read [Getting started](docs/site/src/start/getting-started.md) and then build [Your first game](docs/site/src/start/first-game/your-first-game.md). The whole documentation is a website: build it with `python docs/site/build_site.py` and open `docs/site/html/index.html`. Scene games use `sdk::GameScene` and `blit_scene_game`; low-level games can continue to use `blit_executable` and draw directly.
 
-See the [scene editor roadmap](docs/EditorRoadmap.md) and [Garden Walk](examples/garden-walk/) for a top-down example with a scrolling camera and editor-authored collision tiles. For 3D, play [Amberwell Courtyard](examples/amberwell-courtyard/), a third-person duel, and [Cold Circuit](examples/cold-circuit/), a first-person raid.
+The games in `examples/` are described in [Example projects](docs/site/src/start/examples.md). See the [scene editor roadmap](docs/EditorRoadmap.md) and [Garden Walk](examples/garden-walk/) for a top-down example with a scrolling camera and editor-authored collision tiles. For 3D, play [Amberwell Courtyard](examples/amberwell-courtyard/), a third-person duel, and [Cold Circuit](examples/cold-circuit/), a first-person raid.
+
+## Licence
+
+The SDK is under the [MIT licence](LICENSE). Work by others that it contains or downloads is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). A game build writes the notices it needs into `LICENSES.txt` next to the game; see [Sharing your game](docs/site/src/start/sharing.md).
 
 ## Help & Support
 

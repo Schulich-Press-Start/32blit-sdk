@@ -184,6 +184,7 @@ private:
     target.reset(new(std::nothrow) T[count]{});
     return bool(target);
   }
+  // From Pip3D's Mesh.cpp (MIT, Copyright (c) 2026 Pisppus).
   static uint32_t hash(const std::array<int16_t, 3> &value) noexcept {
     uint32_t h = uint32_t(uint16_t(value[0])) * 0x9e3779b1u;
     h ^= uint32_t(uint16_t(value[1])) * 0x85ebca77u;
