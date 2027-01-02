@@ -22,17 +22,16 @@ The list of components and their fields comes from the project's component regis
 
 **Entities** lists the entities of the scene that was last active in **Scene Viewport**. The header shows the scene file and its state (**Authoring · Saved** or **Authoring · Unsaved**).
 
-<!-- shot: editor/inspector-player.png | the Entities panel: list with player selected, inspector below with Transform2D and Sprite open, labels beside the values; examples/garden-walk, scenes/main.scene -->
+![The Entities panel with player selected: the list above, the inspector with Transform2D and Sprite below](../images/editor/inspector-player.png)
 
 | Control | Action |
 | --- | --- |
 | **Scene actions...** | **Reveal viewport** switches the main dock back to this scene. **Expand components** and **Collapse components** open or close every component section in the inspector. When there are pending inspector edits, **Apply all inspector edits** and **Discard all inspector edits** also appear. |
-| **Add entity...** | Creates an entity. Enter a **Key**, choose a **Prefab** or **None**, and click **Create**. Or pick a file under **Or add a file to the view**: **Add sprite...** in a 2D scene, and also meshes and UI layouts in a 3D scene. The entity appears in the middle of the view with the components it needs, named after the file. |
+| **Add entity...** | Creates an entity. Enter a **Key**, choose a **Prefab** or **None**, and click **Create**. Or choose something under **Or add to the view**: **Add sprite...** in a 2D scene, and also shapes, meshes, effects and UI layouts in a 3D scene. The entity appears in the middle of the view with the components it needs, named after the file. |
 | **Sort: Scene order** / **Sort: Name** | Changes only how the list is sorted, not the scene. |
 | **Filter** | Shows only entities whose name, key or folder contains the text. In a 3D scene it also finds entities by the name of their parent. Capital letters do not matter. |
 
 ![The Scene actions menu](../images/editor/scene-actions-menu.png)
-<!-- shot: editor/scene-actions-menu.png | retake with the current inspector behind it: the Scene actions... menu open; examples/garden-walk, Entities panel -->
 
 Click a row to select the entity. The viewport selects it too, and selecting a marker in the viewport selects its row. Hover a row to see its key, prefab and source file. Prefab instances are marked `[prefab]`. Entities that come from an included scene are read-only and are labelled as such: open their source scene to edit them.
 
@@ -46,7 +45,7 @@ In a 3D scene an entity can be the child of another one. It then moves, turns an
 - The child appears under its parent. Click the arrow to open or close the branch.
 - Right-click a child and choose **Move to root** to take it out again.
 
-<!-- shot: editor/entities-tree.png | the Entities list of a 3D scene with decor_root open and its three children indented below it; examples/three-d-physics-workshop, scenes/playground.scene -->
+![The Entities list of a 3D scene with decor_root open and its three children below it](../images/editor/entities-tree.png)
 
 The object stays where it is in the world: the editor works out the new local position, rotation and scale. It refuses a parent when that is not possible, for example because the parent is stretched and turned. The parent is saved in the `Parent3D` component; see [Parent3D](../start/3d-scenes.md#parent3d).
 
@@ -60,7 +59,7 @@ The lower half of **Entities** (and of **Prefabs**) is the inspector for the sel
 
 The inspector header shows the key, the source file and line, and a **...** button with the object actions: **Rename key...**, **Duplicate entity...** and **Delete entity**.
 
-<!-- shot: editor/entity-object-actions.png | the inspector header with the "..." menu open: Rename key..., Duplicate entity..., Delete entity; examples/garden-walk, player selected -->
+![The ... menu of an entity: Rename key, Duplicate entity and Delete entity](../images/editor/entity-object-actions.png)
 
 Below the header:
 
@@ -68,7 +67,7 @@ Below the header:
 - **Add Component** lists every component in the registry that the entity does not have yet: the game's own first, then the ones for this kind of scene. Type in the filter to search names and descriptions, such as `sound`, and press <kbd>Enter</kbd> to add the first match. Hover a component to read what it does.
 - One collapsible section per component, with the transform first. A section inherited from a prefab is titled, for example, **Sprite (Prefab)**.
 
-<!-- shot: editor/add-component-list.png | the Add Component list open with its filter box and the "2D" heading, a tooltip on BoxCollider2D; examples/garden-walk, level_exit selected -->
+![The Add Component list with its filter box and the tooltip of BoxCollider2D](../images/editor/add-component-list.png)
 
 An open component section has one row per field, and a cross at the right end of its header that removes the component. Removing is one undo step. A component that comes from a prefab can only be removed on the prefab. Removing a local copy of a prefab component brings back the prefab's values. A coloured dot in the header marks an edit that is not applied yet.
 
@@ -86,7 +85,7 @@ A field's name is beside its value, or above it when the panel is narrow. Hover 
 
 A value set here has a reset button (the circular arrow) at the end of the row. Hover it to see the value you will get back, for example "Remove this local override. Destination: 0". Clicking it removes only that field's override. An empty text value is a real override and is different from no override.
 
-<!-- shot: editor/inspector-local-override.png | Transform2D in the inspector: Position XY with the reset arrows beside x and y, the tooltip of the reset button, and a dim default field; examples/garden-walk, player selected -->
+![Transform2D with reset buttons beside x and y, and a dim default field below](../images/editor/inspector-local-override.png)
 
 Changing an inherited value creates a local override only when the value really changes.
 
@@ -110,7 +109,7 @@ All numeric values in the editor use the same box:
 - Press <kbd>Enter</kbd> or click elsewhere to apply. Typing alone applies nothing.
 - If the text is not valid, or the result is out of range for the field, the box keeps your text and shows the reason under it. The value is never clamped or dropped silently. Fix the text, or discard it with <kbd>Ctrl</kbd>+<kbd>Z</kbd> outside the box. Save refuses to run while a box holds invalid text.
 
-<!-- shot: editor/numeric-expression.png | typing 16*12+8 into the x box of Position XY, with the dot in the Transform2D header; examples/garden-walk, player selected -->
+![Typing 16*12+8 into the x box of Position XY](../images/editor/numeric-expression.png)
 
 ### Sliders
 
@@ -125,13 +124,12 @@ Bounded values with a fixed range, such as palette zoom, image zoom, a material'
 3. Select the prefab to edit its values in the inspector. **Scene Viewport** shows it on its own, with its model or sprite and its collision, until you click **Back to scene**. See [Set up a prefab](collision.md#set-up-a-prefab).
 
 ![The Add Sprite dialog for a prefab, with field checkboxes and defaults](../images/editor/prefab-add-component-dialog.png)
-<!-- shot: editor/prefab-add-component-dialog.png | retake: the Add Sprite dialog of a prefab with its current field order; a copy of examples/garden-walk with a crate prefab, Prefabs panel -->
 
 To place an instance, choose the prefab in **Add entity... > Prefab**. Each instance is a separate entity. Its inspector shows inherited values dim, with **From the prefab crate** in the tooltip of the name, until you override them.
 
-<!-- shot: editor/prefab-inspector.png | the Prefabs panel with a prefab "crate" selected and its Sprite section open; a copy of examples/garden-walk with a crate prefab added -->
+![The Prefabs panel with the prefab crate selected and its Sprite section open](../images/editor/prefab-inspector.png)
 
-<!-- shot: editor/prefab-instance-inspector.png | the Entities panel with an instance "crate_1 [prefab]" selected: "Prefab: crate", the section "Sprite (Prefab)", dim labels, the tooltip "From the prefab crate"; the same copy of garden-walk -->
+![The instance crate_1 selected: inherited labels are dim, and the tooltip says From the prefab crate](../images/editor/prefab-instance-inspector.png)
 
 > Note: When a component has many fields, the Add dialog's field list scrolls inside the dialog; **Add** and **Cancel** stay visible at the bottom.
 

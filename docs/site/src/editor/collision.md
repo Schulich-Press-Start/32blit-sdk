@@ -52,7 +52,7 @@ In 2D, one thing detects another when its mask has the other one's category tick
 - `Collider3D` has `category` and `mask`. Two physics bodies collide only when **both** accept each other. For example, give debris the category `Debris` and a mask with only `World`: it lands on the floor, but falls through characters and other debris. The floor accepts everything already.
 - `CharacterController3D` and `TriggerVolume3D` have only `collision_mask`. Queries in code take a mask, or an entity whose own mask they use.
 
-See [BoxCollider2D categories](entities.md#boxcollider2d-categories) for the dialog and the checkboxes.
+See [Collision categories](entities.md#collision-categories) for the dialog and the checkboxes.
 
 ## See it
 
