@@ -46,13 +46,13 @@ namespace editor {
     if(ImGui::BeginMenuBar()) {
       if(ImGui::BeginMenu("File")) {
 #ifdef _WIN32
-        if(ImGui::MenuItem("New Project...", nullptr, false, can_start && !can_save_all)) {
+        if(ImGui::MenuItem("New Project...", nullptr, false, can_start)) {
           new_project_3d_ = -1;
           new_project_.request(project_.loaded() ? project_.root().parent_path() : documents_folder());
         }
-        if(ImGui::MenuItem("Open Project...", nullptr, false, can_start && !can_save_all)) open_project_requested_ = true;
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && (!can_start || can_save_all))
-          ImGui::SetTooltip("Save or discard your edits and stop or disconnect the game before switching projects.");
+        if(ImGui::MenuItem("Open Project...", nullptr, false, can_start)) open_project_requested_ = true;
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !can_start)
+          ImGui::SetTooltip("Stop or disconnect the game before switching projects.");
 #endif
         if(ImGui::BeginMenu("New",project_.loaded())) {
           if(ImGui::MenuItem("2D Scene...")) {new_viewport_kind_=0;workspace_.show(Workspace::SceneViewportPanel,true);}

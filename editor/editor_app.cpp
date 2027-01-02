@@ -126,6 +126,7 @@ namespace editor {
     draw_project_rename();
     draw_import_tiled();
     draw_light_bake();
+    draw_leave_prompt();
 #endif
     documents_.draw_dialogs();
     route_file_request();

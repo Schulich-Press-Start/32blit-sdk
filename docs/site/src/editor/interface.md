@@ -68,9 +68,17 @@ The editor reports problems where they happen rather than in a separate window:
 
 - A panel shows a short message when its file cannot be loaded or a value cannot be resolved, for example a sprite clip that is missing from its descriptor.
 - Invalid values in number boxes stay in the box with a message under it. They are never clamped or silently dropped, and they block saving until you fix or discard them. See [numeric boxes](entities.md#numeric-boxes).
-- Menu items that cannot run right now are greyed out. Hover them to see why, for example "Save or discard your edits and stop or disconnect the game before switching projects."
+- Menu items that cannot run right now are greyed out. Hover them to see why, for example "Stop or disconnect the game before switching projects."
 - Build and game output goes to **Tools > Build / Game Log**. See Running and debugging.
 - A few operations that need a decision, such as deleting a file or closing a tab with unsaved changes, open a small dialog.
+
+## Close the editor
+
+When you close the window, choose **File > Exit**, or create or open another project with unsaved files, the editor lists them and asks:
+
+- **Save All and Close** saves every file. If one cannot be saved, the editor stays open and shows why. **Show** opens that file.
+- **Close Without Saving** gives up the changes.
+- **Cancel** goes back to the editor.
 
 ## Keyboard shortcuts
 

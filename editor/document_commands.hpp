@@ -203,6 +203,13 @@ namespace editor {
     void save_all() {
       for(const auto &commands : owned_) commands->save_all();
     }
+    /// @brief Lists every file with unsaved edits.
+    /// @return One entry per file, with the reason when its last save failed.
+    std::vector<SaveProblem> save_problems() const {
+      std::vector<SaveProblem> problems;
+      for(const auto &commands : owned_) if(commands->unsaved()) commands->save_problems(problems);
+      return problems;
+    }
     /// @brief Saves every unsaved document, then starts the game only when all of them were saved.
     /// @param start Starts the game.
     /// @return The files that could not be saved; empty when `start` ran.
