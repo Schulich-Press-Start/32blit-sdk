@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -16,6 +17,8 @@ namespace sdk {
     bool motion_interpolation = false;
     /// @brief How GameScene3D::render_or_report() produces 3D frames (GameScene3D::set_frame_mode).
     ReprojectionMode3D frame_mode = ReprojectionMode3D::Off;
+    /// @brief Whether a GameScene3D's renderer builds mipmaps. Empty keeps Config3D::mipmaps as the game's code set it.
+    std::optional<bool> mipmaps{};
   };
 
   namespace detail {
@@ -24,10 +27,10 @@ namespace sdk {
     }
   }
 
-  /// @brief Read render_fps, motion_interpolation and frame_mode from a parsed blit-project.json.
+  /// @brief Read render_fps, motion_interpolation, frame_mode and mipmaps from a parsed blit-project.json.
   /// Project settings shared by runtime and authoring; no renderer dependency.
   /// @param manifest The manifest object.
-  /// @return The settings; missing keys keep their defaults (60, false and Off).
+  /// @return The settings; missing keys keep their defaults (60, false, Off and empty).
   /// @throws std::runtime_error for a value of the wrong type or out of range.
   template<typename Json>
   RenderSettings read_render_settings(const Json &manifest) {
@@ -51,10 +54,15 @@ namespace sdk {
         if(name == reprojection_mode_name(mode)) settings.frame_mode = mode, known = true;
       if(!known) throw std::runtime_error("frame_mode must be off, overlap, always or adaptive.");
     }
+    if(const auto mipmaps = manifest.find("mipmaps"); mipmaps != manifest.end()) {
+      if(!mipmaps->is_boolean()) throw std::runtime_error("mipmaps must be true or false.");
+      settings.mipmaps = mipmaps->template get<bool>();
+    }
     return settings;
   }
 
-  /// @brief Write render_fps, motion_interpolation and frame_mode into a manifest. Off, the default, is left out.
+  /// @brief Write render_fps, motion_interpolation, frame_mode and mipmaps into a manifest. A frame_mode of Off and
+  /// empty mipmaps, the defaults, are left out.
   /// @param manifest The manifest object to change.
   /// @param settings The values to store.
   /// @throws std::runtime_error when render_fps is out of range.
@@ -66,5 +74,7 @@ namespace sdk {
     manifest["motion_interpolation"] = settings.motion_interpolation;
     if(settings.frame_mode == ReprojectionMode3D::Off) manifest.erase("frame_mode");
     else manifest["frame_mode"] = reprojection_mode_name(settings.frame_mode);
+    if(settings.mipmaps) manifest["mipmaps"] = *settings.mipmaps;
+    else manifest.erase("mipmaps");
   }
 }

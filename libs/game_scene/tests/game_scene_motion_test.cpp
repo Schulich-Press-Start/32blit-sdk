@@ -530,6 +530,39 @@ namespace {
     CHECK(view.render_or_report(shown.surface) && shown.pixels == before.pixels);
   }
 
+  void the_projects_mipmaps_win_over_the_games_code() {
+    Project project;
+    project.put("motion.scene", "scene 1 Textures\nentity camera\n Transform3D z=5\n Camera3D\n"
+      "entity wall\n Transform3D\n MeshRenderer3D mesh=assets/quad.mesh.json texture=assets/actor.png lighting=0\n");
+    const auto open = [&](const char *setting, bool code) {
+      project.put("blit-project.json", std::string("{\"scene\":\"motion.scene\"") + setting + "}");
+      sdk::Scene3DConfig config;
+      config.renderer.mipmaps = code;
+      sdk::GameScene game{16};
+      sdk::GameScene3D view{game, sdk::Scene3D(config).session()};
+      CHECK(game.open());
+      const bool used = view.scene().config().renderer.mipmaps;
+      // The renderer keeps what it started with: another value waits for the next start of the game.
+      CHECK(view.scene().set_mipmaps(used) && !view.scene().set_mipmaps(!used));
+      project.put("blit-project.json", std::string("{\"scene\":\"motion.scene\",\"mipmaps\":") + (used ? "false" : "true") + "}");
+      CHECK(game.open() && view.scene().config().renderer.mipmaps == used);
+      return used;
+    };
+    CHECK(!open("", false) && open("", true));
+    CHECK(open(",\"mipmaps\":true", false) && open(",\"mipmaps\":true", true));
+    CHECK(!open(",\"mipmaps\":false", false) && !open(",\"mipmaps\":false", true));
+
+    // A failed first open leaves the choice to the code again.
+    sdk::Scene3DConfig config;
+    config.renderer.mipmaps = true;
+    sdk::GameScene game{16};
+    sdk::GameScene3D view{game, sdk::Scene3D(config).session()};
+    project.put("blit-project.json", "{\"scene\":\"missing.scene\",\"mipmaps\":false}");
+    CHECK(!game.open());
+    project.put("blit-project.json", "{\"scene\":\"motion.scene\"}");
+    CHECK(game.open() && view.scene().config().renderer.mipmaps);
+  }
+
   void authored_decal_is_reused_through_the_native_game() {
     Project project;
     project.put("motion.scene", "scene 1 Decal\nentity camera\n Transform3D z=5\n Camera3D\n"
@@ -558,6 +591,7 @@ namespace {
 int main() {
   authored_decal_is_reused_through_the_native_game();
   the_project_chooses_how_3d_frames_are_made();
+  the_projects_mipmaps_win_over_the_games_code();
   authored_audio_follows_the_listener_and_a_sealed_room();
   rendering_samples_committed_updates_without_touching_simulation();
   reset_render_interpolation_snaps_to_the_current_pose();

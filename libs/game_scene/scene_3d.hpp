@@ -409,6 +409,10 @@ namespace sdk {
     /// @brief The session's budgets.
     /// @return The config the session was created with.
     const Scene3DConfig &config() const noexcept;
+    /// @brief Change Config3D::mipmaps of the session before its renderer starts, which the first prepare() does.
+    /// @param enabled true to build smaller copies of every texture.
+    /// @return false, without a change, when the running renderer was made with the other value.
+    bool set_mipmaps(bool enabled) noexcept;
     /// @brief `retained` may be an earlier retained_resources() from the same ProjectAssets
     /// generation: asset names it already resolved are reused without resolving
     /// their paths again, so travel to a preloaded scene is not filesystem-bound.

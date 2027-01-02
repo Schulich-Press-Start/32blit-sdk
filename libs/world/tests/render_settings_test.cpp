@@ -35,6 +35,20 @@ TEST(RenderSettings, FrameModeIsSavedByNameAndLeftOutWhenOff) {
     EXPECT_THROW(sdk::read_render_settings(Json{{"frame_mode", invalid}}), std::runtime_error);
 }
 
+TEST(RenderSettings, MipmapsAreTheGamesChoiceUntilTheProjectSavesOne) {
+  EXPECT_FALSE(sdk::read_render_settings(Json::object()).mipmaps.has_value());
+  Json manifest = Json::object();
+  for(const bool enabled : {true, false}) {
+    sdk::write_render_settings(manifest, {60, false, sdk::ReprojectionMode3D::Off, enabled});
+    EXPECT_EQ(manifest.at("mipmaps"), enabled);
+    EXPECT_EQ(sdk::read_render_settings(manifest).mipmaps, enabled);
+  }
+  sdk::write_render_settings(manifest, {60, false});
+  EXPECT_FALSE(manifest.contains("mipmaps"));
+  for(const auto &invalid : {Json("true"), Json(1), Json(nullptr)})
+    EXPECT_THROW(sdk::read_render_settings(Json{{"mipmaps", invalid}}), std::runtime_error);
+}
+
 TEST(RenderSettings, InvalidValuesDoNotSilentlyTruncateOrReset) {
   for(const auto &fps : {Json(-1), Json(0), Json(241), Json(UINT64_MAX), Json(60.5), Json("60"), Json(true), Json(nullptr)})
     EXPECT_THROW(sdk::read_render_settings(Json{{"render_fps", fps}}), std::runtime_error);

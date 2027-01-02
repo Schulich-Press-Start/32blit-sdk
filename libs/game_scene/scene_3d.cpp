@@ -3476,6 +3476,12 @@ BLIT3D_VARIANT_BEGIN
   }
   std::shared_ptr<Scene3DSession> Scene3D::session() const noexcept { return impl_->session; }
   const Scene3DConfig &Scene3D::config() const noexcept { return impl_->session->config; }
+  bool Scene3D::set_mipmaps(bool enabled) noexcept {
+    auto &session = *impl_->session;
+    thread_detail::Lock renderer_lock(session.mutex);
+    if(!session.renderer) session.config.renderer.mipmaps = enabled;
+    return session.config.renderer.mipmaps == enabled;
+  }
   void Scene3D::set_render_transform_sampler(SceneTransformSampler3D sampler) noexcept {impl_->render_sampler=sampler;}
   void Scene3D::set_upscale_filter(UpscaleFilter3D filter) noexcept { impl_->upscale_filter = filter; }
   UpscaleFilter3D Scene3D::upscale_filter() const noexcept { return impl_->upscale_filter; }
