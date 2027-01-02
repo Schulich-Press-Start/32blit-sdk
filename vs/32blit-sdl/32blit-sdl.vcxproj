@@ -205,6 +205,7 @@
     <ClInclude Include="..\..\32blit-sdl\File.hpp" />
     <ClInclude Include="..\..\32blit-sdl\Input.hpp" />
     <ClInclude Include="..\..\32blit-sdl\Multiplayer.hpp" />
+    <ClInclude Include="..\..\32blit-sdl\Panel.hpp" />
     <ClInclude Include="..\..\32blit-sdl\Renderer.hpp" />
     <ClInclude Include="..\..\32blit-sdl\System.hpp" />
     <ClInclude Include="..\..\32blit-sdl\UserCode.hpp" />
@@ -212,6 +213,7 @@
   <ItemGroup>
     <ClCompile Include="..\..\32blit-sdl\Audio.cpp" />
     <ClCompile Include="..\..\32blit-sdl\DefaultMetadata.cpp" />
+    <ClCompile Include="..\..\32blit-sdl\DefaultPanel.cpp" />
     <ClCompile Include="..\..\32blit-sdl\File.cpp" />
     <ClCompile Include="..\..\32blit-sdl\Input.cpp" />
     <ClCompile Include="..\..\32blit-sdl\InputBindings.cpp" />
