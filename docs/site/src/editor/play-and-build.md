@@ -26,7 +26,7 @@ Only one game, build or Live Run runs at a time. The menu bar shows only what yo
 If a file cannot be saved, nothing starts. A window lists each such file with the reason, and **Show** opens it. The other files are saved, and no edits are lost. The usual reasons are:
 
 - **The file changed on disk** since you opened it. The editor never overwrites it. Keep a copy of your edits, then use **File > Revert**, or close and reopen a document tab.
-- **The file is read-only.** The reason then says "Access is denied". Turn off **Read-only** in the file's properties in Windows, then start again.
+- **The file is read-only.** The message names the file. Turn off **Read-only** in the file's properties in Windows, then start again.
 - **A value was rejected.** Correct it or click **Discard edits** in the inspector.
 - **A 3D component is unfinished**, so the scene would not load. Give it what it needs or remove it. To run the scene as it is, use **File > Save Scene** first.
 
