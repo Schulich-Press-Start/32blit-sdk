@@ -33,6 +33,7 @@ Then start `build-windows/Release/game.exe`. On Linux use the `linux` preset and
 | --- | --- |
 | Ragdolls: `Ragdoll3D` for how they fall, `Scene3D::start_ragdoll` for the hit | the `keeper` and `sentinel` entities, and `collapse()` in `game.cpp` |
 | Skinned characters that blend from one move to the next: `Animator3D` with `fade_seconds` | `animate()`, and the `keeper` and `sentinel` entities |
+| A soft shadow under the feet, also when the sun is weak: `RoundShadow3D` | the `keeper` and `sentinel` entities |
 | Walking and sliding along walls: `move_and_slide` | `move_actor()` |
 | Line of sight: `raycast_3d` | `clear_between()` |
 | Orbit camera that avoids walls: `CameraRig3D` | the `camera` entity |

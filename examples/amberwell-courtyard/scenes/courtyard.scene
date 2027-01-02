@@ -81,6 +81,7 @@ entity fountain_jets
 entity keeper
   Transform3D x=1.25 z=2.45
   MeshRenderer3D mesh=assets/mesh/keeper.mesh.json material=assets/material/cloth.material.json lighting=1 double_sided=false filter=1 cast_shadows=true
+  RoundShadow3D radius=0.6 opacity=0.38 collision_mask=1
   CharacterController3D radius=0.34 height=1.73 step_height=0.14 collision_mask=1
   Animator3D skeleton=assets/rig/keeper.skel.json animations=assets/rig/keeper.anim3d.json clip=idle speed=1 loop=true fade_seconds=0.15
   Ragdoll3D collision_mask=1 impulse_radius=1.6
@@ -88,6 +89,7 @@ entity keeper
 entity sentinel
   Transform3D x=1.85 z=-1.60 rotation_y=1 rotation_w=0
   MeshRenderer3D mesh=assets/mesh/sentinel.mesh.json material=assets/material/cloth.material.json lighting=1 double_sided=false filter=1 cast_shadows=true
+  RoundShadow3D radius=0.65 opacity=0.38 collision_mask=1
   CharacterController3D radius=0.38 height=1.64 step_height=0.14 collision_mask=1
   Animator3D skeleton=assets/rig/sentinel.skel.json animations=assets/rig/sentinel.anim3d.json clip=idle speed=0.92 loop=true fade_seconds=0.15
   Ragdoll3D collision_mask=1 impulse_radius=1.6
