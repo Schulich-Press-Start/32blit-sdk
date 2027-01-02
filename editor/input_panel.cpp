@@ -84,7 +84,14 @@ namespace editor {
         if(current && ImGui::IsWindowAppearing()) ImGui::SetScrollHereY();
       };
       item(sdk::binding_fallback_none.data());
-      for(const auto &entry : blit::button_names) item(entry.name);
+      const float devices_x = ImGui::GetCursorPosX() + ImGui::CalcTextSize("L2").x + ImGui::GetStyle().ItemSpacing.x * 2;
+      for(const auto &entry : blit::button_names) {
+        item(entry.name);
+        if(!entry.devices) continue;
+        item_tooltip("Only on these handhelds: %s. Give the action another button for the original 32blit.", entry.devices);
+        ImGui::SameLine(devices_x);
+        ImGui::TextDisabled("%s", entry.devices);
+      }
       ImGui::EndCombo();
       return chosen;
     }

@@ -198,7 +198,11 @@ namespace blit {
     COMPAT_PAD(uintptr_t, pad5, 7);
   };
 
+  // Firmware and .blit games are built separately, so the button masks keep their size and place.
+  static_assert(sizeof(ButtonState) == 3 * sizeof(uint32_t));
+  static_assert(sizeof(Button) == sizeof(uint32_t));
 #ifdef BLIT_API_SPLIT_COMPAT
+  static_assert(offsetof(APIData, buttons) == 4 && offsetof(APIData, hack_left) == 16);
   // STM32 shares storage for the legacy const/data prefix. New const slots follow it.
   static_assert(offsetof(APIConst, get_wall_clock) == sizeof(APIData));
 #else

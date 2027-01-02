@@ -8,6 +8,35 @@ An input action is a name such as `jump` or `menu` that your code reads instead 
 
 Include `input_actions.hpp`. It works on every port.
 
+## The buttons
+
+These are the 32blit buttons, which devices have them, and the keys and controller buttons that press them on the desktop and in the browser:
+
+| Button | Devices | Keyboard | Controller |
+| --- | --- | --- | --- |
+| `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT`, `DPAD_RIGHT` | All | Arrow keys or <kbd>W</kbd> <kbd>S</kbd> <kbd>A</kbd> <kbd>D</kbd> | D-pad |
+| `A`, `B`, `X`, `Y` | All | <kbd>Z</kbd> <kbd>X</kbd> <kbd>C</kbd> <kbd>V</kbd> or <kbd>U</kbd> <kbd>I</kbd> <kbd>O</kbd> <kbd>P</kbd> | A, B, X, Y |
+| `HOME` | Most; the system may use it | <kbd>1</kbd> | Back |
+| `MENU` | Most; the system may use it | <kbd>2</kbd> or <kbd>Esc</kbd> | Start |
+| `JOYSTICK` | Devices with a stick you can press | <kbd>3</kbd> | Left stick press |
+| `L`, `R` | T113 handheld, Miyoo Mini Plus (its L1 and R1) | <kbd>G</kbd> <kbd>H</kbd> | Left and right shoulder buttons |
+| `L2`, `R2` | Miyoo Mini Plus only | <kbd>B</kbd> <kbd>N</kbd> | Left and right triggers |
+
+The original 32blit and the Pico boards have no shoulder buttons. Your code still builds there, but `L`, `R`, `L2` and `R2` are never pressed.
+
+Use `L` and `R` for important actions, treat `L2` and `R2` as a bonus, and give every action another button if the game should run on the original 32blit. An action has one fallback button, so read a second action for the other button:
+
+```cpp
+#include "input_actions.hpp"
+
+// In the bindings file: "aim fallback L" and "aim_alt fallback X".
+bool aiming(const sdk::InputActions &input, sdk::InputActions::Handle aim, sdk::InputActions::Handle aim_alt) {
+  return input.down(aim) || input.down(aim_alt);
+}
+```
+
+A controller's trigger goes down when you pull it halfway and comes up when you let it back to a quarter, so it does not flicker in between.
+
 ## The bindings file
 
 By convention the file is `assets/input.bindings`. Each line is one row; a line starting with `#` is a comment, and blank lines are ignored.
@@ -35,7 +64,8 @@ photo keyboard P
 Rules:
 
 - Action names are case-sensitive.
-- Fallback buttons are case-sensitive and must be one of `DPAD_LEFT`, `DPAD_RIGHT`, `DPAD_UP`, `DPAD_DOWN`, `A`, `B`, `X`, `Y`, `MENU`, `HOME` or `JOYSTICK`.
+- Fallback buttons are case-sensitive and must be one of `DPAD_LEFT`, `DPAD_RIGHT`, `DPAD_UP`, `DPAD_DOWN`, `A`, `B`, `X`, `Y`, `MENU`, `HOME`, `JOYSTICK`, `L`, `R`, `L2` or `R2`.
+- A gamepad row can name the shoulder buttons (`leftshoulder`, `rightshoulder`) but not the triggers. For a trigger, use the fallback button `L2` or `R2` and give that action no keyboard or gamepad rows.
 - Key and controller names are not case-sensitive. Key names are physical key positions, so `Z` is the key in that place on any keyboard layout.
 - Each action has at most one fallback row. A second fallback row, an unknown button or an unknown key or controller name makes the whole file invalid.
 
@@ -56,7 +86,7 @@ Where an action's fallback comes from, in order:
 Open the bindings file from **Project Files**, or create one with **File > New > Input bindings...**. The **Input** panel shows a table with one row per action and the columns **Action**, **Fallback button**, **Keyboard** and **Gamepad**:
 
 - **+ Add action** adds an action. The **...** button next to an action name offers **Rename...** and **Delete action**.
-- The **Fallback button** dropdown sets the action's fallback row. The word beside it says whether the value comes from the **file** or from the game's **code**.
+- The **Fallback button** dropdown sets the action's fallback row. The word beside it says whether the value comes from the **file** or from the game's **code**. In the open list, `L`, `R`, `L2` and `R2` show which handhelds have them.
 - **+ Key** and **+ Button** wait for you to press a key or a controller button and add it. **Press** replaces an existing binding the same way, and the dropdown lets you pick a name from the list instead.
 
 The panel also lists any problems in the file. Save the file, then restart the game to apply it.

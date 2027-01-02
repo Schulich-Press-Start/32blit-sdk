@@ -76,6 +76,12 @@ namespace blit_linux {
       {KEY_3,   blit::Button::JOYSTICK},
       {KEY_ESC, blit::Button::MENU},
 
+      // keyboard: shoulder buttons, between the two hands
+      {KEY_G, blit::Button::L},
+      {KEY_H, blit::Button::R},
+      {KEY_B, blit::Button::L2},
+      {KEY_N, blit::Button::R2},
+
       // gamepad buttons
       {BTN_DPAD_UP,    blit::Button::DPAD_UP},
       {BTN_DPAD_DOWN,  blit::Button::DPAD_DOWN},
@@ -88,6 +94,10 @@ namespace blit_linux {
       {BTN_SELECT,     blit::Button::HOME},
       {BTN_START,      blit::Button::MENU},
       {BTN_THUMBL,     blit::Button::JOYSTICK},
+      {BTN_TL,         blit::Button::L},
+      {BTN_TR,         blit::Button::R},
+      {BTN_TL2,        blit::Button::L2},
+      {BTN_TR2,        blit::Button::R2},
     };
 
     /** \brief An open input device. */

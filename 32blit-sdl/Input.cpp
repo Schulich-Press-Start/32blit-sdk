@@ -31,6 +31,12 @@ std::map<int, int> Input::keys = {
 	{SDLK_o,       blit::Button::X},
 	{SDLK_p,       blit::Button::Y},
 
+	// shoulder buttons, between the two hands
+	{SDLK_g,       blit::Button::L},
+	{SDLK_h,       blit::Button::R},
+	{SDLK_b,       blit::Button::L2},
+	{SDLK_n,       blit::Button::R2},
+
 	// system buttons
 	{SDLK_1,       blit::Button::HOME},
 	{SDLK_2,       blit::Button::MENU},
@@ -51,6 +57,10 @@ std::map<int, int> Input::buttons = {
 	{SDL_CONTROLLER_BUTTON_B,           blit::Button::B},
 	{SDL_CONTROLLER_BUTTON_X,           blit::Button::X},
 	{SDL_CONTROLLER_BUTTON_Y,           blit::Button::Y},
+
+	// shoulder buttons; L2 and R2 are the triggers, which SDL reports as axes
+	{SDL_CONTROLLER_BUTTON_LEFTSHOULDER,  blit::Button::L},
+	{SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, blit::Button::R},
 
 	// system buttons
 	{SDL_CONTROLLER_BUTTON_BACK,        blit::Button::HOME},
@@ -200,7 +210,28 @@ void Input::handle_controller_button(SDL_JoystickID instance_id, int button, boo
   target->set_controller_buttons(held_controller_buttons(), blit_button, state);
 }
 
-bool Input::handle_controller_motion(int axis, int value) {
+void Input::handle_controller_trigger(SDL_JoystickID instance_id, uint32_t button, int value) {
+  // A trigger runs from 0 to 32767. It goes down at half travel and comes up below a quarter, so a finger
+  // resting near either point cannot make the button flicker.
+  constexpr int press_at = 16384, release_below = 8192;
+
+  std::lock_guard<ControllerMutex> lock(controllers_mutex);
+  const auto controller = find_controller(instance_id);
+  if (controller == game_controllers.end()) {
+    return;
+  }
+
+  const bool was_down = (controller->held_triggers & button) != 0;
+  const bool down = value >= (was_down ? release_below : press_at);
+  if (down == was_down) {
+    return;
+  }
+
+  controller->held_triggers ^= button;
+  target->set_controller_buttons(held_controller_buttons(), button, (held_blit_buttons() & button) != 0);
+}
+
+bool Input::handle_controller_motion(SDL_JoystickID instance_id, int axis, int value) {
 	float fvalue = value / 32768.0f;
 	switch(axis) {
 		case SDL_CONTROLLER_AXIS_LEFTX:
@@ -214,6 +245,12 @@ bool Input::handle_controller_motion(int axis, int value) {
 			return true;
 		case SDL_CONTROLLER_AXIS_RIGHTY:
 			target->set_tilt(1, fvalue);
+			return true;
+		case SDL_CONTROLLER_AXIS_TRIGGERLEFT:
+			handle_controller_trigger(instance_id, blit::Button::L2, value);
+			return true;
+		case SDL_CONTROLLER_AXIS_TRIGGERRIGHT:
+			handle_controller_trigger(instance_id, blit::Button::R2, value);
 			return true;
 		default:
 			break;
@@ -269,9 +306,11 @@ void Input::handle_controller_removed(SDL_JoystickID instance_id) {
     return;
   }
 
+  // No release events follow, so let go of everything that only this controller held.
   auto *handle = controller->handle;
+  const uint32_t held_before = held_blit_buttons();
   game_controllers.erase(controller);
-  target->set_controller_buttons(held_controller_buttons());
+  target->set_controller_buttons(held_controller_buttons(), held_before & ~held_blit_buttons(), false);
   SDL_GameControllerClose(handle);
 }
 
@@ -309,6 +348,20 @@ std::vector<Input::GameController>::iterator Input::find_controller(SDL_Joystick
   return std::find_if(game_controllers.begin(), game_controllers.end(), [instance_id](const GameController &controller) {
     return controller.instance_id == instance_id;
   });
+}
+
+uint32_t Input::held_blit_buttons() const {
+  uint32_t held = 0;
+  for (const auto &controller : game_controllers) {
+    held |= controller.held_triggers;
+  }
+  const uint32_t pad = held_controller_buttons();
+  for (const auto &mapping : buttons) {
+    if (pad & (uint32_t{1} << mapping.first)) {
+      held |= mapping.second;
+    }
+  }
+  return held;
 }
 
 uint32_t Input::held_controller_buttons() const {

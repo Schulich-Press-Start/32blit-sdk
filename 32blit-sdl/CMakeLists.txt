@@ -71,6 +71,10 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
 		target_link_libraries(blit_frame_rate_sdl_tests PRIVATE BlitHalSDL GTest::gtest_main)
 		add_test(NAME Simulator.FrameRateHUD COMMAND blit_frame_rate_sdl_tests)
 		set_tests_properties(Simulator.FrameRateHUD PROPERTIES TIMEOUT 10)
+
+		add_executable(blit_shoulder_buttons_tests tests/shoulder_buttons_test.cpp)
+		target_link_libraries(blit_shoulder_buttons_tests PRIVATE BlitHalSDL GTest::gtest_main)
+		add_test(NAME Simulator.ShoulderButtons COMMAND blit_shoulder_buttons_tests)
 	endif()
 endif()
 
@@ -202,7 +206,7 @@ if(SDL2_NET_DLL)
 	list(APPEND DLLS_TO_COPY ${SDL2_NET_DLL})
 endif()
 
-foreach(TEST_TARGET blit_input_actions_tests blit_frame_rate_sdl_tests)
+foreach(TEST_TARGET blit_input_actions_tests blit_frame_rate_sdl_tests blit_shoulder_buttons_tests)
 	if(TARGET ${TEST_TARGET})
 		foreach(DLL IN LISTS DLLS_TO_COPY)
 			add_custom_command(TARGET ${TEST_TARGET} POST_BUILD
