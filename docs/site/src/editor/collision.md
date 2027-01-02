@@ -101,7 +101,7 @@ On an instance of a prefab, both the buttons and the handles set values on that 
 
 ## Set up a prefab
 
-Click a prefab in **Prefabs**. **Scene Viewport** then shows that prefab alone, with its model or sprite and its collision. It is not placed in the scene, and looking at it changes nothing. The same buttons and handles work here and write to the prefab.
+Click a prefab in **Prefabs**. **Scene Viewport** then shows that prefab alone, with its model or sprite and its collision. It is not placed in the scene, and looking at it changes nothing. The same buttons and handles work here and write to the prefab. A prefab marked `[read-only]` comes from an included scene: you can look at it here, but to change it, open that scene.
 
 - In 3D, orbit, pan and zoom as in a scene. In 2D, drag to pan and scroll to zoom.
 - Click **Back to scene**, or an entity in **Entities**, to return.
