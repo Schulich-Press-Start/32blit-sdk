@@ -170,22 +170,67 @@ namespace {
   bool within(blit::ParticleRange range, float low, float high) noexcept {
     return within(range.min, low, high) && within(range.max, range.min, high);
   }
+  float length(Vec3D v) noexcept { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); }
   bool valid_layer(const ParticleLayer3D &layer) noexcept {
-    if(layer.shape > ParticleShape3D::Spark || layer.burst > max_particles3d || layer.burst_every_ms > 3600000 || layer.stop_count > 3) return false;
+    if(layer.shape > ParticleShape3D::Spark || layer.spawn > ParticleSpawn3D::Sphere || (layer.land && layer.follow) || layer.burst > max_particles3d || layer.burst_every_ms > 3600000 || layer.stop_count > 3) return false;
     float at = 0;
     for(uint32_t i = 0; i < layer.stop_count; ++i) {
       if(!(layer.stops[i].at > at && layer.stops[i].at < 1)) return false;
       at = layer.stops[i].at;
     }
+    const auto &way = layer.direction;
+    if(!within(way.x, -1000, 1000) || !within(way.y, -1000, 1000) || !within(way.z, -1000, 1000) || !(length(way) > 1e-3f)) return false;
+    if(!within(layer.box.x, 0, 1000) || !within(layer.box.y, 0, 1000) || !within(layer.box.z, 0, 1000)) return false;
+    if(!within(layer.push_x, -1000, 1000) || !within(layer.push_z, -1000, 1000) || !(layer.middle_size <= 100) ||
+       !within(layer.rotation, -36000, 36000) || !within(layer.spin, -36000, 36000) || !within(layer.sway, 0, 100) ||
+       !within(layer.sway_ms, 1, 60000)) return false;
     return within(layer.rate, 0, 1000) && within(layer.radius, 0, 1000) && within(layer.spread, 0, 180) && within(layer.life_ms, 1, 60000) &&
            within(layer.speed, 0, 1000) && within(layer.size, 0, 1000) && within(layer.end_size, 0, 100) && within(layer.lift, -1000, 1000) &&
            within(layer.drag, 0, 100) && within(layer.streak_ms, 0, 1000) && within(layer.glow, 0, 1) && within(layer.end_glow, 0, 1);
   }
   Vec3D axis(const Affine3D &pose, int column, Vec3D fallback) noexcept {
     Vec3D result{pose.m[size_t(column)], pose.m[size_t(column + 4)], pose.m[size_t(column + 8)]};
-    const float length = std::sqrt(result.x * result.x + result.y * result.y + result.z * result.z);
-    if(!(length > 1e-6f)) return fallback;
-    return {result.x / length, result.y / length, result.z / length};
+    const float size = length(result);
+    if(!(size > 1e-6f)) return fallback;
+    return {result.x / size, result.y / size, result.z / size};
+  }
+  // The emitter's axes without its scale.
+  struct Axes {
+    explicit Axes(const Affine3D &pose) noexcept : x(axis(pose, 0, {1, 0, 0})), y(axis(pose, 1, {0, 1, 0})), z(axis(pose, 2, {0, 0, 1})) {}
+    Vec3D x, y, z;
+    Vec3D place(Vec3D v) const noexcept {
+      return {x.x * v.x + y.x * v.y + z.x * v.z, x.y * v.x + y.y * v.y + z.y * v.z, x.z * v.x + y.z * v.y + z.z * v.z};
+    }
+  };
+  // Turns a direction around the y axis into one around `way`, which has length 1.
+  Vec3D aim(Vec3D v, Vec3D way) noexcept {
+    if(way.x == 0 && way.z == 0 && way.y > 0) return v;
+    Vec3D right = std::fabs(way.y) < .9f ? Vec3D{-way.z, 0, way.x} : Vec3D{0, way.z, -way.y};
+    const float size = length(right);
+    right = {right.x / size, right.y / size, right.z / size};
+    const Vec3D ahead{right.y * way.z - right.z * way.y, right.z * way.x - right.x * way.z, right.x * way.y - right.y * way.x};
+    return {right.x * v.x + way.x * v.y + ahead.x * v.z, right.y * v.x + way.y * v.y + ahead.y * v.z, right.z * v.x + way.z * v.y + ahead.z * v.z};
+  }
+  // Age at which a particle `height` above the ground reaches it, or UINT32_MAX if it lives no longer than that.
+  uint32_t landing_us(float height, float rise, float lift, float drag, uint32_t lifetime_us) noexcept {
+    const auto above = [&](float seconds) {
+      const auto travel = blit::particle_core::travel(seconds, drag);
+      return height + rise * travel.distance + lift * travel.fall;
+    };
+    float low = 0, high = float(lifetime_us) * 1e-6f, over = above(high);
+    if(over >= 0) return UINT32_MAX;
+    // Newton's steps from the late side, kept inside the part that still holds the landing.
+    float at = high;
+    for(int i = 0; i < 12 && high - low > 1e-4f; ++i) {
+      const auto travel = blit::particle_core::travel(at, drag);
+      const float speed = rise * travel.decay + lift * travel.distance;
+      const float next = speed < 0 ? at - over / speed : low;
+      at = next > low && next < high ? next : (low + high) * .5f;
+      over = above(at);
+      if(std::fabs(over) < 5e-4f) break;
+      (over >= 0 ? low : high) = at;
+    }
+    return uint32_t(at * 1e6f);
   }
 }
 
@@ -374,49 +419,116 @@ void ParticleEffect3D::spawn(uint32_t index, uint64_t born_us) noexcept {
   }
   const auto &layer = recipe_.layers[index];
   auto &random = clocks_[index].random;
-  const Vec3D x = axis(pose_, 0, {1, 0, 0}), y = axis(pose_, 1, {0, 1, 0}), z = axis(pose_, 2, {0, 0, 1});
-  const auto place = [&](float a, float b, float c) {
-    return Vec3D{x.x * a + y.x * b + z.x * c, x.y * a + y.y * b + z.y * c, x.z * a + y.z * b + z.z * c};
-  };
   auto &state = pool_[count_++];
   state.layer = uint8_t(index);
-  // Evenly spread over the disc.
-  const float turn = random.next() * (2 * pi), reach = std::sqrt(random.next()) * layer.radius;
-  const Vec3D offset = place(std::cos(turn) * reach, 0, std::sin(turn) * reach);
-  state.origin = {pose_.m[3] + offset.x, pose_.m[7] + offset.y, pose_.m[11] + offset.z};
+  Vec3D offset;
+  if(layer.spawn == ParticleSpawn3D::Box) {
+    const auto side = [&random](float half) { return (random.next() * 2 - 1) * half; };
+    offset.x = side(layer.box.x);
+    offset.y = side(layer.box.y);
+    offset.z = side(layer.box.z);
+  } else {
+    const float turn = random.next() * (2 * pi);
+    if(layer.spawn == ParticleSpawn3D::Sphere) {
+      const float height = random.next() * 2 - 1, reach = std::cbrt(random.next()) * layer.radius, across = std::sqrt(1 - height * height) * reach;
+      offset = {std::cos(turn) * across, height * reach, std::sin(turn) * across};
+    } else {
+      // Evenly spread over the disc.
+      const float reach = layer.spawn == ParticleSpawn3D::Ring ? layer.radius : std::sqrt(random.next()) * layer.radius;
+      offset = {std::cos(turn) * reach, 0, std::sin(turn) * reach};
+    }
+  }
+  Vec3D way = layer.direction;
+  float size = length(way);
+  if(layer.outward) {
+    const float reach = length(offset);
+    if(reach > 1e-6f) {
+      way = offset;
+      size = reach;
+    }
+  }
+  way = {way.x / size, way.y / size, way.z / size};
   // Evenly spread over the cap of a sphere.
   const float around = random.next() * (2 * pi), along = 1 - random.next() * (1 - std::cos(layer.spread * (pi / 180)));
   const float speed = random.sample(layer.speed), across = std::sqrt(std::max(1 - along * along, 0.0f)) * speed;
-  state.velocity = place(std::cos(around) * across, along * speed, std::sin(around) * across);
+  state.velocity = aim({std::cos(around) * across, along * speed, std::sin(around) * across}, way);
+  state.origin = offset;
+  if(!layer.follow) {
+    const Axes axes(pose_);
+    offset = axes.place(offset);
+    state.origin = {pose_.m[3] + offset.x, pose_.m[7] + offset.y, pose_.m[11] + offset.z};
+    state.velocity = axes.place(state.velocity);
+  }
   state.size = random.sample(layer.size);
   state.life.lifetime_us = uint32_t(random.sample(layer.life_ms) * float(us_per_ms) + .5f);
   state.variant = uint8_t(random.next() * 8);
+  state.rotation = random.sample(layer.rotation);
+  state.spin = random.sample(layer.spin);
+  state.look = 0;
+  if(state.spin != 0 || state.rotation != 0 || layer.sway > 0) {
+    random.next();
+    state.look = random.bits();
+  }
+  state.land_us = layer.land ? landing_us(state.origin.y - pose_.m[7], state.velocity.y, layer.lift, layer.drag, state.life.lifetime_us) : UINT32_MAX;
   state.life.born_us = born_us;
   next_expiry_us_ = std::min(next_expiry_us_, born_us + state.life.lifetime_us);
 }
 
+ParticleState3D ParticleEffect3D::particle(size_t index) const noexcept {
+  const auto &state = pool_[index];
+  const auto &layer = recipe_.layers[state.layer];
+  ParticleState3D result;
+  auto &particle = result.value;
+  const auto age = uint32_t(elapsed_us_ - state.life.born_us);
+  const float t = float(age) / float(state.life.lifetime_us);
+  // A particle that landed keeps the place and angle it had then.
+  const bool landed = age >= state.land_us;
+  const float seconds = float(landed ? state.land_us : age) * 1e-6f;
+  const auto travel = blit::particle_core::travel(seconds, layer.drag);
+  Vec3D origin = state.origin, velocity = state.velocity;
+  if(layer.follow) {
+    const Axes axes(pose_);
+    origin = axes.place(origin);
+    origin = {origin.x + pose_.m[3], origin.y + pose_.m[7], origin.z + pose_.m[11]};
+    velocity = axes.place(velocity);
+  }
+  particle.position = {origin.x + velocity.x * travel.distance + layer.push_x * travel.fall,
+                       origin.y + velocity.y * travel.distance + layer.lift * travel.fall,
+                       origin.z + velocity.z * travel.distance + layer.push_z * travel.fall};
+  if(layer.sway > 0) {
+    // Starts at the place of birth, in its own direction and at its own point of the swing.
+    const float way = float(state.look & 1023) * (2 * pi / 1024), from = float(state.look >> 10 & 1023) * (2 * pi / 1024);
+    const float swing = (std::sin(from + seconds * (2000 * pi) / layer.sway_ms) - std::sin(from)) * layer.sway;
+    particle.position.x += std::cos(way) * swing;
+    particle.position.z += std::sin(way) * swing;
+  }
+  float scale = 1 + (layer.end_size - 1) * t;
+  if(layer.middle_size >= 0) scale = t < .5f ? 1 + (layer.middle_size - 1) * (2 * t) : layer.middle_size + (layer.end_size - layer.middle_size) * (2 * t - 1);
+  particle.radius = state.size * scale;
+  if(!landed) result.velocity = {velocity.x * travel.decay + layer.push_x * travel.distance, velocity.y * travel.decay + layer.lift * travel.distance,
+                                 velocity.z * travel.decay + layer.push_z * travel.distance};
+  const float back = layer.streak_ms * -.001f;
+  particle.streak = {result.velocity.x * back, result.velocity.y * back, result.velocity.z * back};
+  const auto color = blit::particle_core::color_at(layer.color, layer.end_color, layer.stops, layer.stop_count, t);
+  particle.color = {color.r, color.g, color.b};
+  particle.opacity = color.a;
+  particle.glow = uint8_t((layer.glow + (layer.end_glow - layer.glow) * t) * 255 + .5f);
+  particle.shape = layer.shape;
+  particle.variant = state.variant;
+  result.turn = state.rotation + state.spin * seconds;
+  if(state.look) {
+    const float height = float(state.look >> 20 & 1023) * (2.0f / 1023) - 1, around = float(state.look & 1023) * (2 * pi / 1024);
+    const float across = std::sqrt(std::max(1 - height * height, 0.0f));
+    result.tumble = {std::cos(around) * across, height, std::sin(around) * across};
+  }
+  result.age_ms = age / uint32_t(us_per_ms);
+  result.layer = state.layer;
+  return result;
+}
+
 size_t ParticleEffect3D::write(Particle3DValue *output, size_t capacity) const noexcept {
   const size_t count = std::min(count_, capacity);
-  for(size_t i = 0; i < count; ++i) {
-    const auto &state = pool_[i];
-    const auto &layer = recipe_.layers[state.layer];
-    auto &particle = output[i];
-    const float age_us = float(uint32_t(elapsed_us_ - state.life.born_us)), t = age_us / float(state.life.lifetime_us);
-    const auto travel = blit::particle_core::travel(age_us * 1e-6f, layer.drag);
-    particle.position = {state.origin.x + state.velocity.x * travel.distance,
-                         state.origin.y + state.velocity.y * travel.distance + layer.lift * travel.fall,
-                         state.origin.z + state.velocity.z * travel.distance};
-    particle.radius = state.size * (1 + (layer.end_size - 1) * t);
-    const float back = layer.streak_ms * -.001f;
-    particle.streak = {state.velocity.x * travel.decay * back, (state.velocity.y * travel.decay + layer.lift * travel.distance) * back,
-                       state.velocity.z * travel.decay * back};
-    const auto color = blit::particle_core::color_at(layer.color, layer.end_color, layer.stops, layer.stop_count, t);
-    particle.color = {color.r, color.g, color.b};
-    particle.opacity = color.a;
-    particle.glow = uint8_t((layer.glow + (layer.end_glow - layer.glow) * t) * 255 + .5f);
-    particle.shape = layer.shape;
-    particle.variant = state.variant;
-  }
+  for(size_t i = 0; i < count; ++i) output[i] = particle(i).value;
   return count;
 }
 

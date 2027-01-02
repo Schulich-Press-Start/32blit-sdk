@@ -188,6 +188,149 @@ void particles_follow_the_pose_they_were_born_with() {
   CHECK(both.size() == 20 && both.back().position.x == 0);
 }
 
+float length(sdk::Vec3D v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); }
+// Born all at once, one second of life, no spread.
+sdk::ParticleRecipe3D crowd(uint32_t count = 200) {
+  sdk::ParticleRecipe3D recipe;
+  recipe.loop = false;
+  recipe.duration_ms = 1;
+  auto &layer = recipe.layers[0];
+  layer.burst = count;
+  layer.spread = 0;
+  layer.speed = {1, 1};
+  layer.life_ms = {1000, 1000};
+  return recipe;
+}
+
+void particles_start_in_their_shape_and_fly_their_way() {
+  using sdk::ParticleSpawn3D;
+  for(const auto spawn : {ParticleSpawn3D::Disc, ParticleSpawn3D::Ring, ParticleSpawn3D::Box, ParticleSpawn3D::Sphere}) {
+    auto recipe = crowd();
+    auto &layer = recipe.layers[0];
+    layer.spawn = spawn;
+    layer.radius = 2;
+    layer.box = {1, .5f, 3};
+    layer.outward = true;
+    sdk::ParticleEffect3D effect;
+    CHECK(effect.prepare(recipe));
+    uint32_t now = 0;
+    effect.start(now, {});
+    const auto born = drawn(effect);
+    play(effect, now, .5f);
+    const auto later = drawn(effect);
+    float widest = 0, narrowest = 100, highest = 0;
+    for(size_t i = 0; i < born.size(); ++i) {
+      const auto at = born[i].position;
+      const float reach = length(at);
+      widest = std::max(widest, reach);
+      narrowest = std::min(narrowest, reach);
+      highest = std::max(highest, std::fabs(at.y));
+      if(spawn == ParticleSpawn3D::Box) CHECK(std::fabs(at.x) <= 1 && std::fabs(at.y) <= .5f && std::fabs(at.z) <= 3);
+      else CHECK(reach <= 2.001f);
+      // Half a unit further from the middle, along the same line.
+      CHECK(std::fabs(length(later[i].position) - reach - .5f) < .001f);
+    }
+    if(spawn == ParticleSpawn3D::Ring) CHECK(narrowest > 1.999f);
+    else CHECK(narrowest < 1.2f && widest > 1.6f);
+    CHECK((highest > .3f) == (spawn == ParticleSpawn3D::Box || spawn == ParticleSpawn3D::Sphere));
+  }
+  // Any direction keeps its spread.
+  for(const auto way : {sdk::Vec3D{0, 0, -2}, sdk::Vec3D{0, -1, 0}, sdk::Vec3D{1, 5, -1}, sdk::Vec3D{-3, 1, 2}}) {
+    auto recipe = crowd();
+    recipe.layers[0].direction = way;
+    recipe.layers[0].spread = 30;
+    sdk::ParticleEffect3D effect;
+    CHECK(effect.prepare(recipe));
+    effect.start(0, {});
+    float least = 1;
+    for(size_t i = 0; i < effect.active_count(); ++i) {
+      const auto fly = effect.particle(i).velocity;
+      CHECK(std::fabs(length(fly) - 1) < .001f);
+      least = std::min(least, (fly.x * way.x + fly.y * way.y + fly.z * way.z) / length(way));
+    }
+    CHECK(least > .8659f && least < .89f);
+  }
+}
+
+void particles_land_follow_turn_and_grow_as_asked() {
+  for(const float drag : {0.0f, .8f}) {
+    auto recipe = crowd();
+    auto &layer = recipe.layers[0];
+    layer.life_ms = {3000, 3000};
+    layer.speed = {1, 6};
+    layer.spread = 70;
+    layer.lift = -9;
+    layer.drag = drag;
+    layer.spin = {-360, 360};
+    layer.land = true;
+    sdk::Affine3D pose;
+    pose.m[7] = 2;
+    sdk::ParticleEffect3D effect;
+    CHECK(effect.prepare(recipe));
+    uint32_t now = 0;
+    effect.start(now, pose);
+    for(int i = 0; i < 20; ++i) {
+      play(effect, now, .1f);
+      for(const auto &particle : drawn(effect)) CHECK(particle.position.y > 1.99f);
+    }
+    std::vector<float> turns;
+    for(size_t i = 0; i < effect.active_count(); ++i) turns.push_back(effect.particle(i).turn);
+    const auto resting = drawn(effect);
+    play(effect, now, .5f);
+    const auto later = drawn(effect);
+    for(size_t i = 0; i < resting.size(); ++i) {
+      CHECK(std::fabs(resting[i].position.y - 2) < .01f);
+      CHECK(later[i].position.x == resting[i].position.x && later[i].position.y == resting[i].position.y);
+      CHECK(effect.particle(i).turn == turns[i] && length(effect.particle(i).velocity) == 0);
+      CHECK(std::fabs(length(effect.particle(i).tumble) - 1) < .001f);
+    }
+  }
+  auto recipe = crowd(1);
+  auto &layer = recipe.layers[0];
+  layer.follow = true;
+  layer.middle_size = 3;
+  layer.end_size = .5f;
+  layer.size = {1, 1};
+  sdk::ParticleEffect3D effect;
+  CHECK(effect.prepare(recipe));
+  uint32_t now = 0;
+  effect.start(now, {});
+  play(effect, now, .5f);
+  CHECK(std::fabs(drawn(effect)[0].radius - 3) < .001f);
+  // The emitter turns its y axis to +x and moves.
+  sdk::Affine3D pose;
+  pose.m = {0, 1, 0, 5, -1, 0, 0, 6, 0, 0, 1, 7};
+  effect.set_pose(pose);
+  const auto at = drawn(effect)[0].position;
+  CHECK(std::fabs(at.x - 5.5f) < .001f && std::fabs(at.y - 6) < .001f && std::fabs(at.z - 7) < .001f);
+  play(effect, now, .25f);
+  CHECK(std::fabs(drawn(effect)[0].radius - 1.75f) < .001f);
+
+  // A swinging leaf stays within twice its swing of the straight way down.
+  recipe = crowd();
+  recipe.layers[0].sway = .25f;
+  recipe.layers[0].direction = {0, -1, 0};
+  CHECK(effect.prepare(recipe));
+  effect.start(now = 0, {});
+  float furthest = 0;
+  for(int i = 0; i < 9; ++i) {
+    for(const auto &particle : drawn(effect)) furthest = std::max(furthest, std::hypot(particle.position.x, particle.position.z));
+    play(effect, now, .1f);
+  }
+  CHECK(furthest > .3f && furthest <= .501f);
+
+  for(int wrong = 0; wrong < 5; ++wrong) {
+    recipe = crowd();
+    auto &broken = recipe.layers[0];
+    if(wrong == 0) broken.direction = {};
+    if(wrong == 1) broken.land = broken.follow = true;
+    if(wrong == 2) broken.box.x = -1;
+    if(wrong == 3) broken.sway_ms = 0;
+    if(wrong == 4) broken.middle_size = std::nanf("");
+    CHECK(!sdk::valid_particle_recipe3d(recipe));
+  }
+}
+
 void settings_shape_the_effect() {
   auto settings = settings_of(ParticlePreset3D::Fire);
   settings.own_colors = true;
@@ -586,6 +729,8 @@ int main() {
   one_play_ends_and_a_burst_plays_it_again();
   a_loop_goes_on_until_it_is_stopped();
   particles_follow_the_pose_they_were_born_with();
+  particles_start_in_their_shape_and_fly_their_way();
+  particles_land_follow_turn_and_grow_as_asked();
   settings_shape_the_effect();
   a_playing_effect_can_change();
   nothing_changes_without_particles();

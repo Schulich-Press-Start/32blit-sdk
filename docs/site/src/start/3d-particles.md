@@ -156,4 +156,4 @@ void show_fire(sdk::Renderer3D &renderer) {
 
 `burst()` plays the effect once more, `stop()` lets it run out, and `set_pose()` moves it. For more than one effect, write them all into one list, one after the other, and give the whole list to `set_particles()`.
 
-For an effect of your own, fill in an [[sdk::ParticleRecipe3D]], or change one that [[sdk::particle_recipe3d]] returns. It has up to two layers, such as flames and embers. Each layer has its own shape, number, speed, size, colours and weight.
+For an effect of your own, fill in an [[sdk::ParticleRecipe3D]], or change one that [[sdk::particle_recipe3d]] returns. It has up to two layers, such as flames and embers. Each layer has its own shape, number, speed, size, colours and weight. Particles can start in a disc, a ring, a box or a ball, fly in any direction or away from the middle, swing like leaves, come to rest on the ground and move along with the emitter.
