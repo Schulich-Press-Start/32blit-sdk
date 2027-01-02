@@ -63,6 +63,8 @@ Open a trusted project with **File → Open Project...** on Windows, or pass `--
 
 **File → Project Rendering → 3D Frame Mode** chooses how a 3D game makes its frames. It is saved as `frame_mode` in `blit-project.json`, and the next start uses it. **Off**, the default, draws each frame and then shows it. **Overlap** uses a second processor core and shows the exact picture one frame later. **Always** and **Adaptive** shift the last picture to follow the camera, which is smoother in a world that stands still, but can smear at edges. Keep **Off** until the game is too slow on the device you build it for.
 
+**File → Project Rendering → Smooth distant textures (mipmaps)** stops fine textures from flickering far away and makes a 3D game a little slower. It is saved as `mipmaps`; the 3D views show it at once, and the game uses it the next time it starts.
+
 The log follows running command output while scrolled to the bottom. Scroll up to read earlier output without jumping; scroll to the bottom to resume following.
 
 Native SDL games configure stdout as unbuffered before `init()`, including Release builds, so `printf` and `blit::log` output appear in **Build / Game Log** while the game is running; no `fflush(stdout)` is needed. Rebuild an older executable with the updated SDK to get this behavior.
