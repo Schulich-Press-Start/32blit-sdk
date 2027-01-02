@@ -203,7 +203,7 @@ public:
     capacity_ = particles;
     group_capacity_ = groups;
     face_capacity_ = faces;
-    count_ = order_count_ = 0;
+    count_ = order_count_ = first_held_ = 0;
     return true;
   }
   size_t capacity() const noexcept { return capacity_; }
@@ -213,7 +213,8 @@ public:
   // camera needs `flat`, the depths its renderer stores.
   bool prepare(const ParticleList3D &list, const Camera3DValue &camera, const Picture &picture, RedEnd red, uint32_t pixel_limit,
                const effects::Fog *fog = nullptr, const FlatDepths *flat = nullptr) noexcept {
-    count_ = order_count_ = 0;
+    count_ = order_count_ = first_held_ = 0;
+    held_top_ = held_bottom_ = 0;
     summary_ = {};
     if(list.empty()) return true;
     const Particle3DValue *particles = list.particles;
@@ -273,27 +274,33 @@ public:
       sprite.mirror_x = particle.variant & 1 ? image_size - 1 : 0;
       sprite.mirror_y = particle.variant & 2 ? image_size - 1 : 0;
       sprite.image = particle.shape == ParticleShape3D::Puff ? &images_->puff[particle.variant >> 2 & 1] : &images_->soft;
-      order_[count_] = {view.nearer(distance, particle.closer), uint16_t(count_)};
+      order_[count_] = {view.nearer(distance, particle.closer), uint16_t(count_), particle.held_in_front && !flat};
       ++count_;
     }
     order_count_ = count_;
     place_groups(list, view, picture, red, pixel_limit ? pixel_limit : uint32_t(picture.shown_width) * uint32_t(picture.shown_height), fog);
     for(size_t i = 0; i < count_; ++i) place(sprites_[i], picture);
     std::sort(order_.get(), order_.get() + order_count_, [](const Order &a, const Order &b) {
+      if(a.held != b.held) return b.held;
       return a.distance != b.distance ? a.distance > b.distance : a.sprite < b.sprite;
     });
+    find_held();
     summary_.drawn = uint16_t(count_);
     return true;
   }
 
   size_t size() const noexcept { return order_count_; }
+  // Things held in front of the camera come after all others, farthest first again, and lie in these rows.
+  size_t first_held() const noexcept { return first_held_; }
+  int held_top() const noexcept { return held_top_; }
+  int held_bottom() const noexcept { return held_bottom_; }
   const Summary &summary() const noexcept { return summary_; }
   // View distance of the n-th thing from the back.
   float distance(size_t index) const noexcept { return order_[index].distance; }
   // Calls sign(first_row, last_row, value) for each of them from the back. Equal values draw equal pixels.
   template<class Sign> void sign(Sign &&sign) const noexcept {
     for(size_t i = 0; i < order_count_; ++i) {
-      uint64_t value = 1;
+      uint64_t value = order_[i].held ? 3 : 1;
       const auto add = [&value](uint64_t part) {
         value = (value ^ part) * UINT64_C(0x9e3779b97f4a7c15);
         value ^= value >> 32;
@@ -308,7 +315,7 @@ public:
         for(uint32_t n = group.first; n < group.first + group.count; ++n) {
           const auto &face = faces_[n];
           const auto &surface = face.surface;
-          value = 1;
+          value = order_[i].held ? 3 : 1;
           add_float(group.distance);
           for(const float part : {face.q, face.u, face.v, face.depth, face.depth_dy, face.origin_y, surface.x_origin, surface.q_dx, surface.q_dy,
                                   surface.u_dx, surface.u_dy, surface.v_dx, surface.v_dy, surface.depth_dx}) add_float(part);
@@ -352,8 +359,8 @@ public:
     if(sprite.dot) draw_dot(sprite, paint, target, top, bottom, coverage);
     else draw_image(sprite, paint, target, top, bottom, coverage);
   }
-  void draw_all(const Target &target) const noexcept {
-    for(size_t i = 0; i < order_count_; ++i) draw(i, target);
+  void draw_all(const Target &target, size_t first, size_t end) const noexcept {
+    for(size_t i = first; i < end; ++i) draw(i, target);
   }
 
 private:
@@ -376,6 +383,7 @@ private:
     float distance;
     // An index into sprites_, or first_group and up for groups_.
     uint16_t sprite;
+    bool held;
   };
   // One picture or mesh.
   struct Group {
@@ -386,13 +394,30 @@ private:
     // How much longer a stretched picture is.
     float tail;
     uint16_t image;
-    bool shrinks;
+    bool shrinks, held;
     float closer;
   };
   static constexpr uint16_t first_group = most_particles;
   // The widest render frame, rounded up.
   static constexpr int row_pixels = 1024;
 
+  void find_held() noexcept {
+    first_held_ = order_count_;
+    held_top_ = held_bottom_ = 0;
+    const auto add = [this](int top, int bottom) {
+      if(top >= bottom) return;
+      held_top_ = held_top_ < held_bottom_ ? std::min(held_top_, top) : top;
+      held_bottom_ = std::max(held_bottom_, bottom);
+    };
+    while(first_held_ && order_[first_held_ - 1].held) {
+      const auto &at = order_[--first_held_];
+      if(at.sprite < first_group) add(sprites_[at.sprite].top, sprites_[at.sprite].bottom);
+      else {
+        const auto &group = groups_[at.sprite - first_group];
+        for(uint32_t i = group.first; i < group.first + group.count; ++i) add(faces_[i].top, faces_[i].bottom);
+      }
+    }
+  }
   int image_index(const Sprite &sprite) const noexcept { return sprite.image == &images_->soft ? 0 : sprite.image == &images_->puff[0] ? 1 : 2; }
 
   static bool outside(const Sprite &sprite, const Picture &picture) noexcept {
@@ -623,6 +648,7 @@ private:
       group.distance = at.z;
       group.image = uint16_t(i);
       group.closer = image.closer;
+      group.held = image.held_in_front && !view.flat;
       group.shrinks = image.facing != ParticleFacing3D::Flat;
       if(group.shrinks) {
         const float reach = std::max(image.half_width, image.half_height);
@@ -652,6 +678,7 @@ private:
       group.distance = view.see({mesh.pose.m[3], mesh.pose.m[7], mesh.pose.m[11]}).z;
       group.shrinks = false;
       group.closer = mesh.closer;
+      group.held = mesh.held_in_front && !view.flat;
       const float opacity = hazy(float(mesh.opacity), group.distance);
       if(opacity < .5f) continue;
       fixed += add_mesh(group, mesh, view, red, opacity);
@@ -671,7 +698,7 @@ private:
         summary_.shrunk = uint16_t(summary_.shrunk + (scale < 1));
       }
       if(!group.count) continue;
-      order_[order_count_++] = {view.nearer(group.distance, group.closer), uint16_t(first_group + i)};
+      order_[order_count_++] = {view.nearer(group.distance, group.closer), uint16_t(first_group + i), group.held};
       ++summary_.groups;
     }
   }
@@ -770,8 +797,8 @@ private:
   std::unique_ptr<Order[]> order_;
   std::unique_ptr<Group[]> groups_;
   std::unique_ptr<Face[]> faces_;
-  size_t capacity_ = 0, count_ = 0, order_count_ = 0, group_capacity_ = 0, face_capacity_ = 0, face_count_ = 0;
-  int picture_width_ = 0;
+  size_t capacity_ = 0, count_ = 0, order_count_ = 0, first_held_ = 0, group_capacity_ = 0, face_capacity_ = 0, face_count_ = 0;
+  int picture_width_ = 0, held_top_ = 0, held_bottom_ = 0;
   Summary summary_;
 };
 

@@ -45,6 +45,18 @@ namespace sdk {
     /// The warp target: colour plus key = raw depth + 1 (0 marks a hole, 1 background); stride `width`.
     struct Target { uint16_t *color; uint16_t *key; int width, height; };
 
+    /// Something held in front of the camera moves with it, so a warp leaves it where it was on the screen. Its
+    /// pixels are those whose captured depth has the highest bit set (see Renderer3D::depth_capture()).
+    /// Moves the held pixels of rows [first, end) out of a frame into a layer of the same stride: their colour, and
+    /// their captured depth, which is 0 for every other pixel. In the frame they become the nearest depth there is.
+    void split_held(const uint16_t *color, uint16_t *depth, int width, int first, int end, uint16_t *held_color, uint16_t *held_depth);
+    /// Gives the pixels split_held() took away the mirrored surroundings of their row, so the strip that comes out
+    /// beside a held thing after a turn looks like the world next to it.
+    void fill_behind_held(uint16_t *color, uint16_t *depth, int width, int first, int end);
+    /// Puts the layer back on a warped picture and in front of all that is drawn later. `first` and `end` are rows of
+    /// the layer, and the target's first pixel is the layer's (x, y).
+    void paste_held(const uint16_t *held_color, const uint16_t *held_depth, int width, int first, int end, int x, int y, Target &target);
+
     /// Marks every target pixel a hole.
     void clear_keys(Target &target);
     /// Forward splat to the nearest destination pixel; the nearer depth wins.

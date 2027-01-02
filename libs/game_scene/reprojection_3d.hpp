@@ -153,11 +153,12 @@ namespace sdk {
   /// or waits for a fresh current-camera render when too much information is missing, then draws
   /// dynamic sprites at their current pose. Reprojection can follow the display refresh while the
   /// world renders more slowly. It assumes a static world: anything else that moves must be an overlay.
+  /// What MeshRenderer3D::held_in_front holds is not warped: it stays where it was on the screen.
   ///
   /// Call begin_frame() each render and then frame() when it returns true, render_direct() when it
   /// returns false (or call render() for both). Create it after the Scene3D and destroy it first.
-  /// It allocates when it first leaves Off: three render-sized colour and depth frames, one
-  /// key buffer of the 3D picture's size, the renderer's depth capture and, in a build with a guard band
+  /// It allocates when it first leaves Off: three render-sized colour and depth frames, one more for what the
+  /// player holds, one key buffer of the 3D picture's size, the renderer's depth capture and, in a build with a guard band
   /// or an output scale, one more render-sized frame; nothing per frame after that, on either thread. If that
   /// fails it logs once and renders directly from then on. Where the build has no threads
   /// (available() is false) it always renders directly.

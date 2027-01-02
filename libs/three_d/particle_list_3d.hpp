@@ -57,6 +57,8 @@ struct ParticleImage3DValue {
   float scroll_v = 0;
   /// @brief As Particle3DValue::closer.
   float closer = 1;
+  /// @brief As Particle3DValue::held_in_front.
+  bool held_in_front = false;
 };
 
 /// @brief One see-through mesh to draw, for example a shield. It is not lit and shows both sides.
@@ -85,6 +87,8 @@ struct ParticleMesh3DValue {
   float scroll_v = 0;
   /// @brief As Particle3DValue::closer.
   float closer = 1;
+  /// @brief As Particle3DValue::held_in_front.
+  bool held_in_front = false;
 };
 
 /// @brief What one frame draws. They are sorted together by distance.

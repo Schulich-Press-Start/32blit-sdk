@@ -51,6 +51,14 @@ set_target_properties(blit_flat_camera_tests PROPERTIES
 add_test(NAME Blit3D.FlatCamera COMMAND blit_flat_camera_tests)
 set_tests_properties(Blit3D.FlatCamera PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
 
+# Counts every allocation, so it stays a program of its own.
+add_executable(blit_held_in_front_tests held_in_front_test.cpp surface_api.cpp)
+target_link_libraries(blit_held_in_front_tests PRIVATE Blit3D BlitEngine)
+set_target_properties(blit_held_in_front_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME Blit3D.HeldInFront COMMAND blit_held_in_front_tests)
+set_tests_properties(Blit3D.HeldInFront PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
+
 # Water in finished frames, against a mesh and against one band as high as the frame.
 add_executable(blit_water_render_tests water_render_test.cpp surface_api.cpp)
 target_link_libraries(blit_water_render_tests PRIVATE Blit3D BlitEngine)

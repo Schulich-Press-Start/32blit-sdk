@@ -471,7 +471,8 @@ namespace sdk {
     /// and in a build with an output scale the finished picture is enlarged into it once, so draw the
     /// HUD afterwards. A surface of render_width() x render_height() gets the whole render frame as it is.
     /// @param error Receives the reason on failure.
-    /// @param navigation_camera An editor camera to use instead of the scene's, or null.
+    /// @param navigation_camera An editor camera to use instead of the scene's, or null. It looks at held things
+    /// (MeshRenderer3D::held_in_front) from outside, so walls hide them like anything else.
     /// @return false when nothing could be drawn.
     bool render(blit::Surface &surface, Error3D &error, const Camera3DValue *navigation_camera = nullptr);
     /// @brief Use interpolated poses when rendering and picking.
@@ -871,8 +872,8 @@ namespace sdk {
     bool pick_surface(const Camera3DValue &, float x, float y, uint16_t width, uint16_t height, bool beams, ScenePick3D &,
                       Error3D &) const noexcept;
     // With `raw` the surface must have the render size. `raw` then receives the layers, weather included,
-    // instead of the picture.
-    bool render_frame(blit::Surface &, Error3D &, const Camera3DValue *, detail::ScreenLayers3D *raw);
+    // instead of the picture. `held` draws held things in front of the world.
+    bool render_frame(blit::Surface &, Error3D &, const Camera3DValue *, detail::ScreenLayers3D *raw, bool held = true);
     // With `raw` it receives the layers instead of the picture; weather and particles stay in the picture.
     bool execute_frame(const ScenePacket3D &, blit::Surface &, uint16_t *, Error3D &, detail::ScreenLayers3D *raw);
     // `lanes` is the renderer when its second core is free to help, or null.
@@ -881,8 +882,10 @@ namespace sdk {
     bool present_view(blit::Surface &view, blit::Surface &screen, const detail::ScreenLayers3D &, Error3D &, Renderer3D *lanes = nullptr);
     // The particles a raw render_frame() left out of its picture.
     ParticleList3D frame_particles() const noexcept;
-    // Draws particles over a picture. Presenting thread only.
+    // Draws particles over a picture. Presenting thread only. Those the player holds wait for the second call, which
+    // comes after the weather.
     void present_particles(const ParticleList3D &, const Camera3DValue &, const ParticlePicture3D &) noexcept;
+    void present_held_particles(const ParticlePicture3D &) noexcept;
     // Rain or snow over a whole picture, tested against its depth plus `key_offset`. Presenting thread only.
     void present_weather(const Weather3DValue &, const Camera3DValue &, const effects::Band &, uint16_t key_offset) noexcept;
     bool preload_sky_image(std::string_view picture, bool clouds, SceneError &error);

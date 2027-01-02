@@ -49,6 +49,7 @@ function(blit3d_stage_occlusion)
     static BLIT3D_RENDER_LOCAL CoarseDepth g_coarseDepth;
 
     void Renderer::beginBandOcclusion() noexcept { g_coarseDepth.reset(); }
+    void Renderer::raisedBandDepth(int top, int bottom) noexcept { g_coarseDepth.drew(0, top, SCREEN_WIDTH - 1, bottom - 1); }
 
     PIP3D_HOT IRAM_ATTR static bool buildChunkBandCache(]=] "coarse depth state")
     blit3d_replace_once(content [=[        const int32_t bandCountInt = static_cast<int32_t>(SCREEN_BAND_COUNT);
@@ -167,7 +168,9 @@ function(blit3d_stage_occlusion)
     blit3d_replace_once(content [=[        void drawBandInstances(int bandIndex, const BandCullItem *items, size_t count);]=]
         [=[        void drawBandInstances(int bandIndex, const BandCullItem *items, size_t count);
         // Forget the previous band's coarse depth. Call once per band, after its depth is cleared.
-        void beginBandOcclusion() noexcept;]=] "band occlusion declaration")
+        void beginBandOcclusion() noexcept;
+        // The depth of these rows of the band was made nearer from outside.
+        void raisedBandDepth(int top, int bottom) noexcept;]=] "band occlusion declaration")
     file(WRITE "${renderer}" "${content}")
 endfunction()
 blit3d_stage_occlusion()

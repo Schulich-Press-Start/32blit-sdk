@@ -317,6 +317,8 @@ BLIT3D_VARIANT_BEGIN
            has_membership = false, has_lod = false, has_animator = false, has_controller = false,
            has_trigger = false, has_rig_view = false, has_ragdoll = false, has_particles = false, has_effect = false;
       bool alive = true, render_sampled = false, render_shifted = false;
+      // The player holds it: its MeshRenderer3D or one above it says so; see refresh_carried().
+      bool carried = false;
       Transform3D transform{};
       Transform3D render_transform{};
       MeshRenderer3D mesh{};
@@ -623,6 +625,8 @@ BLIT3D_VARIANT_BEGIN
       uint64_t visible_zones = ~0ull;
       // transforms_dirty: some entry of stale_poses is set.
       bool hierarchy_dirty = true, transforms_dirty = true;
+      // Object3D::carried must be worked out again. An editor's own camera shows nothing as held.
+      bool carried_dirty = true, shows_held = true;
       // Call after writing an object's transform, world pose, parent or alive flag.
       void pose_changed(const Object3D &object) noexcept {
         stale_poses[size_t(&object - objects.data())] = 1;
@@ -884,6 +888,7 @@ BLIT3D_VARIANT_BEGIN
       const auto &mesh = object.mesh;
       MeshRenderOptions3D options{mesh.lighting, mesh.texture_mapping, mesh.double_sided, mesh.filter, mesh.vertex_colors};
       options.reflection = draw_reflection(object, draw);
+      options.held_in_front = object.carried;
       return options;
     }
     // A rope's drawn segments use the options Rope3D carries, not any MeshRenderer3D
@@ -2370,7 +2375,7 @@ BLIT3D_VARIANT_BEGIN
           const auto index=locate(parent->parent);
           if(parent->parent && (index==scene_end || !state.objects[index].has_transform))
             return invalid("Parent3D needs a live prepared Transform3D target",Error3D::InvalidTransform);
-          object.parent_object=index;object.parent_entity=parent->parent;state.hierarchy_dirty=true;
+          object.parent_object=index;object.parent_entity=parent->parent;state.hierarchy_dirty=state.carried_dirty=true;
           state.pose_changed(object);
         }
         if(mesh && changed(*mesh,object.mesh)) {
@@ -2383,6 +2388,7 @@ BLIT3D_VARIANT_BEGIN
              mesh->double_sided!=object.mesh.double_sided || mesh->filter!=object.mesh.filter ||
              mesh->vertex_colors!=object.mesh.vertex_colors || mesh->cast_shadows!=object.mesh.cast_shadows)
             ++object.options_version;
+          if(mesh->held_in_front!=object.mesh.held_in_front) state.carried_dirty=true;
           if(mesh->r!=object.mesh.r || mesh->g!=object.mesh.g || mesh->b!=object.mesh.b || mesh->textured!=object.mesh.textured ||
              std::strncmp(mesh->texture,object.mesh.texture,path_field_size)) {
             // Switching only finds a texture the scene already loaded; it never reads or decodes a file here.
@@ -2770,13 +2776,14 @@ BLIT3D_VARIANT_BEGIN
       const auto slot=!held && object.membership_object!=scene_end?state.objects[object.membership_object].zone_slot:placement_zone(pose,state);
       return slot==no_zone || (state.visible_zones&(1ull<<slot))!=0;
     }
-    // Everything effects draw in one frame; solid(piece, pose) gets the pieces that are ordinary meshes.
+    // Everything effects draw in one frame; solid(piece, pose, held) gets the pieces that are ordinary meshes.
     template<class Solid>
     static void collect_effects(const Prepared3D &state, ParticleFrame3D &output, Vec3D eye, Solid &&solid) {
       output.clear_particles();
+      const auto carried=[&state](uint32_t index) { return state.objects[index].carried; };
       if(!state.particles.empty()) state.particles.collect(output.particles,[&state](uint32_t index) {
         return effect_shown(state,index,state.objects[index].render_world,false);
-      });
+      },carried);
       if(state.effects.empty()) return;
       // A packet grows to this once; then it has the room.
       const auto &room=state.effects.room();
@@ -2785,7 +2792,7 @@ BLIT3D_VARIANT_BEGIN
       output.particle_meshes.reserve(room.meshes);
       state.effects.collect({output.particles,output.particle_images,output.particle_meshes,eye},
         [&state](uint32_t index) { return drawn_pose(state,index); },
-        [&state](uint32_t index,const Affine3D &pose,bool held) { return effect_shown(state,index,pose,held); },solid);
+        [&state](uint32_t index,const Affine3D &pose,bool held) { return effect_shown(state,index,pose,held); },carried,solid);
     }
     // Solid effect pieces take their colour here, when the scene loads and after a tint changed. The caller
     // holds the session mutex.
@@ -2818,6 +2825,24 @@ BLIT3D_VARIANT_BEGIN
       return found;
     }
 
+    // What is below a held object in the hierarchy is held too. Parents come first.
+    static void refresh_carried(Prepared3D &state) noexcept {
+      for(size_t at=0;at<state.hierarchy.size();++at) {
+        auto &object=state.objects[state.hierarchy[at]];
+        const auto parent=state.hierarchy_parents[at];
+        const bool carried=state.shows_held && ((object.has_mesh && object.mesh.held_in_front) || (parent!=scene_end && state.objects[parent].carried));
+        if(carried==object.carried) continue;
+        object.carried=carried;
+        ++object.options_version;
+      }
+      state.carried_dirty=false;
+    }
+    static void show_held(Prepared3D &state, bool shown) noexcept {
+      if(state.shows_held==shown) return;
+      state.shows_held=shown;
+      state.carried_dirty=true;
+    }
+
     bool render_values(Prepared3D &state,Error3D &render_error) {
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
       profile_detail::Scope values_profile(cpu_profile.render_values);
@@ -2828,6 +2853,7 @@ BLIT3D_VARIANT_BEGIN
 #endif
       if(!runtime_values(state,render_error)) return false;
       }
+      if(state.carried_dirty) refresh_carried(state);
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
       profile_detail::Scope hierarchy_profile(cpu_profile.render_hierarchy);
 #endif
@@ -2924,7 +2950,9 @@ BLIT3D_VARIANT_BEGIN
     }
     // What belongs to the frame `renderer` has just drawn.
     static detail::ScreenLayers3D screen_layers(const Renderer3D &renderer, const SceneView3D &view, const PostFx3D &fx) noexcept {
-      return {fx, view.camera, view.environment.sky, renderer.sun_visibility(), {}, view.environment.fog};
+      detail::ScreenLayers3D layers{fx, view.camera, view.environment.sky, renderer.sun_visibility(), {}, view.environment.fog};
+      renderer.held_rows(layers.held_first, layers.held_end);
+      return layers;
     }
 
     // The camera and lights of one frame, shared by render() and record().
@@ -3052,7 +3080,9 @@ BLIT3D_VARIANT_BEGIN
       const auto &object = state.objects[draw.object];
       // A decal's quad sits in front of the surface it was stuck to, so its pose carries the
       // depth_bias; placed and camera-facing billboards use the entity's pose unchanged.
-      return {draw.decal ? detail::decal_pose(world, object.decal.depth_bias) : world, detail::billboard_value(object, draw)};
+      PlacedBillboard placed{draw.decal ? detail::decal_pose(world, object.decal.depth_bias) : world, detail::billboard_value(object, draw)};
+      placed.value.held_in_front = object.carried;
+      return placed;
     }
     static bool texture_outdated(const Prepared3D &state, const detail::SceneBillboard3D &draw) noexcept {
       if(draw.beam == draw.no_beam) return draw.texture_dirty;
@@ -4808,6 +4838,9 @@ BLIT3D_VARIANT_BEGIN
   void Scene3D::present_particles(const ParticleList3D &particles, const Camera3DValue &camera, const ParticlePicture3D &picture) noexcept {
     if(impl_->active) impl_->active->particles.painter.draw(picture,camera,particles);
   }
+  void Scene3D::present_held_particles(const ParticlePicture3D &picture) noexcept {
+    if(impl_->active) impl_->active->particles.painter.draw_held(picture);
+  }
   const std::vector<TriggerEvent3D> &Scene3D::trigger_events() const noexcept {
     static const std::vector<TriggerEvent3D> none;
     return impl_->active?impl_->active->trigger_events:none;
@@ -4979,10 +5012,11 @@ BLIT3D_VARIANT_BEGIN
   }
 
   bool Scene3D::render(blit::Surface &surface, Error3D &error, const Camera3DValue *navigation_camera) {
-    return render_frame(surface,error,navigation_camera,nullptr);
+    return render_frame(surface,error,navigation_camera,nullptr,!navigation_camera);
   }
 
-  bool Scene3D::render_frame(blit::Surface &surface, Error3D &error, const Camera3DValue *navigation_camera, detail::ScreenLayers3D *raw) {
+  bool Scene3D::render_frame(blit::Surface &surface, Error3D &error, const Camera3DValue *navigation_camera, detail::ScreenLayers3D *raw,
+                             bool held) {
     error = Error3D::None;
     thread_detail::Lock renderer_lock(impl_->session->mutex);
     // A guard-band build renders a frame larger than the screen and a screen-sized target gets its
@@ -5032,6 +5066,7 @@ BLIT3D_VARIANT_BEGIN
       return finish_frame(layers);
     }
     auto &state = *impl_->active;
+    Impl::show_held(state, held);
     Impl::FrameValues frame;
     if(!impl_->frame_values(state, navigation_camera, frame, error)) return false;
     // A guard-band render widens the camera after the pass ran, so rooms and lights are chosen
@@ -5122,8 +5157,10 @@ BLIT3D_VARIANT_BEGIN
     }
     if(state.effects.repaint && !Impl::paint_effects(state,error)) return false;
     bool placed_pieces=true;
-    Impl::collect_effects(state,state.shown_particles,beam_eye,[&](const auto &piece,const Affine3D &pose) {
-      placed_pieces&=state.renderer->set_affine_transform(piece.instance,pose,error);
+    Impl::collect_effects(state,state.shown_particles,beam_eye,[&](const auto &piece,const Affine3D &pose,bool carried) {
+      MeshRenderOptions3D options;
+      options.held_in_front=carried;
+      placed_pieces&=state.renderer->set_affine_transform(piece.instance,pose,error) && state.renderer->set_render_options(piece.instance,options,error);
       state.selected.push_back(piece.instance);
     });
     if(!placed_pieces) return false;
@@ -5160,6 +5197,7 @@ BLIT3D_VARIANT_BEGIN
     auto &state = *impl_->active;
     // Rope segments read physics nodes while rendering, which a packet cannot carry.
     if(!state.rope_draws.empty()) { error = Error3D::InvalidHandle; return false; }
+    Impl::show_held(state, true);
     Impl::FrameValues frame;
     if(!impl_->frame_values(state, navigation_camera, frame, error)) return false;
     const Vec3D beam_eye = billboard_eye(frame.camera);
@@ -5211,7 +5249,8 @@ BLIT3D_VARIANT_BEGIN
         thread_detail::Lock renderer_lock(impl_->session->mutex);
         if(!Impl::upload_billboard(state,draw,error)) return false;
       }
-      if(draw.sprite && dynamic.dynamic && dynamic.dynamic(dynamic.context, object.entity)) {
+      // A held sprite stays in the picture, where held meshes can hide it.
+      if(draw.sprite && !object.carried && dynamic.dynamic && dynamic.dynamic(dynamic.context, object.entity)) {
         const auto &texture = draw.sprite->texture;
         ScenePacket3D::Overlay overlay;
         overlay.world = object.render_world;
@@ -5229,11 +5268,12 @@ BLIT3D_VARIANT_BEGIN
       thread_detail::Lock renderer_lock(impl_->session->mutex);
       if(!Impl::paint_effects(state,error)) return false;
     }
-    Impl::collect_effects(state,packet,beam_eye,[&packet](const auto &piece,const Affine3D &pose) {
+    Impl::collect_effects(state,packet,beam_eye,[&packet](const auto &piece,const Affine3D &pose,bool carried) {
       ScenePacket3D::Instance item;
       item.handle=piece.instance;
       item.affine=true;
       item.world=pose;
+      item.options.held_in_front=carried;
       packet.instances.push_back(item);
     });
     return true;

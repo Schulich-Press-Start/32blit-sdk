@@ -95,14 +95,16 @@ BLIT3D_VARIANT_BEGIN
         if(emitter.rested_ms >= pause_ms) emitter.effect.burst();
       }
     }
-    // Appends the particles of every emitter `shown(object)` accepts. Never grows a reserved list.
-    template<class Shown> void collect(std::vector<Particle3DValue> &output, Shown &&shown) const {
+    // Appends the particles of every emitter `shown(object)` accepts; carried(object) says whether the player holds
+    // it. Never grows a reserved list.
+    template<class Shown, class Carried> void collect(std::vector<Particle3DValue> &output, Shown &&shown, Carried &&carried) const {
       for(const auto &emitter : emitters) {
         const size_t count = emitter.effect.active_count();
         if(!count || !shown(emitter.object)) continue;
         const size_t at = output.size();
         output.resize(at + count);
         emitter.effect.write(output.data() + at, count);
+        if(carried(emitter.object)) for(size_t i = at; i < at + count; ++i) output[i].held_in_front = true;
       }
     }
     void count(uint32_t &alive, uint32_t &dropped) const noexcept {
