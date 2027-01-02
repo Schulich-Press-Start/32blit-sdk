@@ -1,4 +1,5 @@
 #include "scene_preview_internal.hpp"
+#include "component_setup.hpp"
 #include "project.hpp"
 #include "frame_pacing.hpp"
 #ifndef __EMSCRIPTEN__
@@ -182,15 +183,7 @@ namespace editor {
       scene_.restore_from(candidate);
       original_ = std::move(files.contents.front());
       source_originals_ = std::move(files.originals);
-      three_d_ = false;
-      for(const auto &object : scene_.objects()) {
-        for(auto i = object.first_component; i != sdk::scene_end; i = scene_.component(i).next) {
-          const auto *type = scene_.type(scene_.component(i).type);
-          if(type && (std::string_view(type->name) == "Transform3D" || std::string_view(type->name) == "MeshRenderer3D" ||
-                      std::string_view(type->name) == "Camera3D" || std::string_view(type->name) == "Light3D" ||
-                      std::string_view(type->name) == "Sprite3D" || std::string_view(type->name) == "Ui3D")) three_d_ = true;
-        }
-      }
+      three_d_ = uses_three_d(scene_);
       const auto relative = fs::u8path(path_);
       // Edit only a real, authored root file; never follow aliases for writes.
       writable_ = *relative.begin() != "generated" && scene_path(project.root(), path_) == project.root() / relative;
@@ -363,10 +356,21 @@ namespace editor {
     if(ok) {
       markers_dirty_ = true;
       notice_.clear();
+      // A scene file does not name its kind: an empty scene is 2D until it gets its first 3D component.
+      if(!three_d_) three_d_ = uses_three_d(scene_);
     } else notice_ = error.message;
   }
 
   void ScenePreview::prepare_scene(const Project &project) {
+    // A 2D scene of a 3D game has the 3D game's screen. A size typed in View options stays until the project's changes.
+    std::array<int, 2> screen{320, 240};
+    if(const auto profile = project.render_profile3d(); project.scenes_3d() != Scenes3D::Off && profile.selected())
+      screen = {profile.width * profile.output_scale, profile.height * profile.output_scale};
+    if(screen != project_screen_) {
+      project_screen_ = screen;
+      screen_size_[0] = screen[0];
+      screen_size_[1] = screen[1];
+    }
     if(!map_only_ && !loaded_) reload(project);
   }
 

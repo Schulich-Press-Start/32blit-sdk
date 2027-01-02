@@ -576,5 +576,7 @@ namespace editor {
     CanvasView view_;
     std::string shown_tile_property_;
     int screen_size_[2] = {320, 240};
+    // The project's screen when screen_size_ last followed it.
+    std::array<int, 2> project_screen_{320, 240};
   };
 }

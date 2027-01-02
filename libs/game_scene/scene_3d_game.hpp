@@ -45,7 +45,7 @@ namespace sdk {
     /// @return The mode.
     ReprojectionMode3D frame_mode() const noexcept { return frame_mode_; }
     /// @brief Draw the scene in the current frame_mode(); on failure log the error once per change and draw its
-    /// text instead.
+    /// text instead. In a loaded 2D scene it draws nothing, so what the game cleared the screen with stays.
     /// @param surface Target, normally blit::screen after set_screen_mode_3d().
     /// @param text_at Top-left of the error text.
     /// @return True if the scene was drawn.

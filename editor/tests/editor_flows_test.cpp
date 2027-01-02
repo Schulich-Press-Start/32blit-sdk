@@ -316,6 +316,38 @@ namespace editor {
       CHECK(test.open("scenes/main.scene").scene_.objects().empty());
     }
 
+    static void a_3d_project_has_2d_scenes_too() {
+      EditorTestAccess test;
+      test.create("Mixed World", true);
+      test.editor->new_map_ = test.editor->new_scene_3d_ = false;
+      test.editor->create_viewport_asset(test.root / "scenes/minigame.scene");
+      test.frame();
+      test.frame();
+      CHECK(!popup("Use 3D in this project?"));
+      auto &view = test.open("scenes/minigame.scene");
+      const auto add = [&](const char *key, const char *component) {
+        CHECK(view.edit([&](sdk::SceneError &error) {
+          return view.scene_.add_object(key, {}, false, error) &&
+                 view.scene_.edit_component(uint32_t(view.scene_.objects().size() - 1), view.scene_.type_id(component), true, error);
+        }));
+        test.frame();
+        test.frame();
+      };
+      add("ship", "Transform2D");
+      CHECK(!view.three_d() && !popup("Use 3D in this project?"));
+      // The frame shows what the game's screen shows, also when the text and HUD are doubled.
+      CHECK(view.screen_size_[0] == 320 && view.screen_size_[1] == 240);
+      test.editor->project_.set_render_profile3d({160, 120});
+      view.prepare_scene(test.editor->project_);
+      CHECK(view.screen_size_[0] == 160 && view.screen_size_[1] == 120);
+      test.editor->project_.set_render_profile3d({320, 240, 0, 2});
+      view.prepare_scene(test.editor->project_);
+      CHECK(view.screen_size_[0] == 640 && view.screen_size_[1] == 480);
+      // The first 3D component shows the scene in 3D at once.
+      add("crate", "Transform3D");
+      CHECK(view.three_d());
+    }
+
     static void the_first_3d_component_offers_3d_and_run_asks_again() {
       EditorTestAccess test;
       test.create("Flat World", false);
@@ -432,6 +464,7 @@ int main(int argc, char **argv) {
   Test::the_startup_scene_changes_without_reopening();
 #ifdef _WIN32
   Test::a_new_3d_project_starts_with_something_to_see();
+  Test::a_3d_project_has_2d_scenes_too();
   Test::the_first_3d_component_offers_3d_and_run_asks_again();
 #endif
   Test::an_added_particle_effect_plays_in_the_view_and_refuses_bad_values();

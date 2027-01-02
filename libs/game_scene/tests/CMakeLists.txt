@@ -131,6 +131,11 @@ set_target_properties(game_scene_motion_test PROPERTIES CXX_STANDARD 17 CXX_STAN
 add_test(NAME GameScene.MotionRuntime COMMAND game_scene_motion_test)
 set_tests_properties(GameScene.MotionPoses GameScene.MotionRuntime PROPERTIES TIMEOUT 30)
 
+add_executable(mixed_scenes_test mixed_scenes_test.cpp ${components})
+target_link_libraries(mixed_scenes_test PRIVATE BlitGameScene3D GTest::gtest_main)
+set_target_properties(mixed_scenes_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+gtest_discover_tests(mixed_scenes_test DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
 include("${CMAKE_CURRENT_SOURCE_DIR}/ParticleTests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/ModuleTests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/ReprojectionTests.cmake")

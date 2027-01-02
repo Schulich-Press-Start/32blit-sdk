@@ -487,6 +487,9 @@ namespace sdk {
     /// @param output Receives the camera.
     /// @return false when there is no active scene or no single active camera.
     bool active_camera(Camera3DValue &output) const noexcept;
+    /// @brief Whether the active scene places an entity with a 3D component.
+    /// @return false for a 2D scene, or without an active scene.
+    bool has_3d_entities() const noexcept;
     /// @brief Where a world-space ray first meets a collider, against the prepared scene.
     /// Hitscan, line-of-sight, camera wall push-in and ground probes all ask this, and the answer
     /// comes from the colliders the level already has rather than from the drawn triangles, so it

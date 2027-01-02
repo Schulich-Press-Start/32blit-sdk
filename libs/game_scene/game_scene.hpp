@@ -171,6 +171,19 @@ namespace sdk {
     /// @return true when the destination loaded.
     bool travel(std::string_view scene, std::string_view actor, std::string_view arrival);
 
+    /// @brief Load another project-relative .scene without moving an actor, for example from a 3D scene to a 2D
+    /// minigame and back. It works between 2D and 3D scenes; 3D scenes need a GameScene3D.
+    ///
+    /// The new scene starts as it was authored, also when it is the current scene or was visited before: keep what must
+    /// survive, such as the player's position, in the game's own variables and put it back in on_loaded, which runs
+    /// before this returns. Call it where travel() may be called, normally from update(), and return from update()
+    /// afterwards: every entity handle and component pointer of the old scene is invalid, and this update's button
+    /// presses are still set. They are cleared before the next update. Preloaded scenes and the render settings stay.
+    /// Failure leaves the current scene running and logs the error once.
+    /// @param scene Project-relative scene path.
+    /// @return true when the scene loaded.
+    bool change_scene(std::string_view scene);
+
     /// @brief Probe an actor's proposed step outside the active map without changing scenes.
     /// @param actor Name of the moving entity.
     /// @param world_point The proposed position, in the current map's world pixels.

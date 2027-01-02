@@ -361,7 +361,8 @@ namespace sdk {
 
   struct GameScene::Player {
     struct Travel {
-      char actor[string_field_size], arrival[string_field_size];
+      // An empty actor changes the scene and places nobody.
+      char actor[string_field_size] = {}, arrival[string_field_size] = {};
       std::optional<blit::Point> position;
 
       static bool name(char (&out)[string_field_size], std::string_view value) {
@@ -382,6 +383,7 @@ namespace sdk {
       }
 
       bool prepare(const SceneDocument &doc, SceneError &error) const {
+        if(!*actor) return true;
         const SceneObject *mover = nullptr, *marker = nullptr;
         for(const auto &object : doc.objects()) {
           if(object.prefab) continue;
@@ -394,6 +396,7 @@ namespace sdk {
       }
 
       void apply(World &world) const {
+        if(!*actor) return;
         // prepare() checked both placements before SceneRuntime committed the load.
         auto &mover = *world.get<Transform2D>(world.find(actor));
         if(position) {
@@ -745,6 +748,25 @@ namespace sdk {
       return scenes.load(scene, error);
     }
 
+    bool start_travel(std::string_view scene, const Travel &request) {
+      SceneError error;
+      const auto fail = [&](std::string_view message) {
+        detail::scene_error(error, scene, 0, message);
+        return log_scene_error(error);
+      };
+      if(pending_travel) return fail("Cannot change the scene during another scene load.");
+      // The view can point into a Door or Name in the world being replaced.
+      constexpr std::string_view suffix = ".scene";
+      char path[scene_path_size];
+      if(scene.size() <= suffix.size() || scene.substr(scene.size() - suffix.size()) != suffix ||
+         !set_text(path, sizeof(path), scene))
+        return fail("Expected a project-relative .scene path.");
+      diagnostic = {};
+      pending_travel = &request;
+      if(load_cached({path, scene.size()}, error)) return true;
+      return log_scene_error(*diagnostic.message ? diagnostic : error);
+    }
+
     static bool read(void *context, std::string_view path, std::string_view &text) {
       auto &p = *static_cast<Player *>(context);
       try {
@@ -1030,23 +1052,17 @@ namespace sdk {
       return log_scene_error(error);
     };
     if(!player_ || !player_->active) return fail("Call GameScene::open() successfully before travelling.");
-    auto &p = *player_;
-    if(p.pending_travel) return fail("Cannot travel during another travel load.");
-
-    // The views can point into a Door or Name in the world being replaced.
-    constexpr std::string_view suffix = ".scene";
-    char path[scene_path_size];
-    if(scene.size() <= suffix.size() || scene.substr(scene.size() - suffix.size()) != suffix ||
-       !set_text(path, sizeof(path), scene))
-      return fail("Expected a project-relative .scene path.");
     Player::Travel request;
     if(!Player::Travel::name(request.actor, actor)) return fail("Expected a nonempty actor Name that fits a string field.");
     if(!Player::Travel::name(request.arrival, arrival)) return fail("Expected a nonempty arrival Name that fits a string field.");
+    return player_->start_travel(scene, request);
+  }
 
-    p.diagnostic = {};
-    p.pending_travel = &request;
-    if(p.load_cached({path, scene.size()}, error)) return true;
-    return log_scene_error(*p.diagnostic.message ? p.diagnostic : error);
+  bool GameScene::change_scene(std::string_view scene) {
+    if(player_ && player_->active) return player_->start_travel(scene, {});
+    SceneError error;
+    detail::scene_error(error, scene, 0, "Call GameScene::open() successfully before changing the scene.");
+    return log_scene_error(error);
   }
 
   namespace {

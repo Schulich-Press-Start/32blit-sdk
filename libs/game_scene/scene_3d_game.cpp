@@ -93,6 +93,8 @@ namespace sdk {
   }
 
   bool GameScene3D::render_or_report(blit::Surface &surface, blit::Point text_at) {
+    // A 2D scene of a 3D game looks as it does in a 2D game, without the 3D background colour.
+    if(game_.project_assets() && !scene_.has_3d_entities()) return true;
     Error3D error = Error3D::None;
     if(render_frame(surface, error)) {
       reported_render_error_ = Error3D::None;

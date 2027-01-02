@@ -5082,6 +5082,7 @@ BLIT3D_VARIANT_BEGIN
     }
   }
   bool Scene3D::active() const noexcept { return bool(impl_->active); }
+  bool Scene3D::has_3d_entities() const noexcept { return impl_->active && !impl_->active->objects.empty(); }
   bool Scene3D::has_geometry() const noexcept { return impl_->active && Impl::draws_anything(*impl_->active); }
   bool Scene3D::preload_texture(std::string_view texture, SceneError &error) {
     thread_detail::Lock renderer_lock(impl_->session->mutex);
