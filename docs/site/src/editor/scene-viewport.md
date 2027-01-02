@@ -62,7 +62,7 @@ Uncheck **Entities** at the top of the **Layers** panel to hide the entity overl
 | **Snap** | Snaps dragged and dropped entities to the grid. |
 | **Play effects** | Plays the scene's particle emitters and effects in the viewport, looping finite effects. See [Effects in the viewport](#effects-in-the-viewport). |
 | **Grid px** | Grid and snap size in world pixels for entities. |
-| **Guide size (pixels)** | Size of the game screen guide in this tab, initially 320 x 240. It is a view setting only and is not saved. The game's resolution is set elsewhere ([Project Rendering](projects.md#project-rendering)). |
+| **Guide size (pixels)** | Size of the game screen guide in this tab. It starts at the size of the game's screen: 320 x 240 in a 2D project, and the 3D resolution (doubled with **Sharp text and HUD (2x)**) in a 3D project. It is a view setting only and is not saved. The game's resolution is set elsewhere ([Project Rendering](projects.md#project-rendering)). |
 | **Native tiles / image collections** | The map's tile palette, with a **Tileset** picker for maps that use several tilesets, and an **Eraser**. Use it as a brush source like the Tilesets panel. |
 | **Show Tile Property** | Highlights in amber every cell where a layer's tile has the chosen property, including hidden layers. **solid** also shows solidity overrides. **Off** removes the overlay. |
 

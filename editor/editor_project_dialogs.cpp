@@ -16,6 +16,37 @@ namespace editor {
   namespace {
     namespace fs = std::filesystem;
     using Json = nlohmann::json;
+
+#ifdef _WIN32
+    // What a new 3D project starts with: a 12 m floor of 1 m tiles, seen from eye height, in sunlight.
+    constexpr std::string_view starter_scene =
+      "scene 1 main\n"
+      "entity camera\n"
+      "  Transform3D y=2.2 z=6 rotation_x=-0.1305262 rotation_w=0.9914449\n"
+      "  Camera3D\n"
+      "entity sun\n"
+      "  Transform3D y=4 rotation_x=-0.4 rotation_y=0.3 rotation_w=0.8660254\n"
+      "  Light3D\n"
+      "entity floor\n"
+      "  Transform3D\n"
+      "  MeshRenderer3D mesh=assets/floor.mesh.json texture=assets/floor.png\n"
+      "  Collider3D size_x=12 size_y=0.2 size_z=12 offset_y=-0.1\n";
+    constexpr std::string_view starter_floor =
+      "{\"version\": 1, \"vertices\": [\n"
+      "  [-6, 0, -6, 0, 1, 0, 0, 0],\n"
+      "  [-6, 0, 6, 0, 1, 0, 0, 6],\n"
+      "  [6, 0, 6, 0, 1, 0, 6, 6],\n"
+      "  [6, 0, -6, 0, 1, 0, 6, 0]],\n"
+      " \"primitives\": [{\"indices\": [0, 1, 2, 0, 2, 3]}]}\n";
+    // A 16x16 PNG with two tiles in each direction.
+    constexpr unsigned char starter_tiles[] = {
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x10, 0x01, 0x03, 0x00, 0x00, 0x00, 0x25, 0x3d, 0x6d,
+      0x22, 0x00, 0x00, 0x00, 0x06, 0x50, 0x4c, 0x54, 0x45, 0xce, 0xc6, 0xb4, 0xa6, 0xac, 0xa0, 0x73,
+      0x51, 0x73, 0x62, 0x00, 0x00, 0x00, 0x15, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x60, 0xf8,
+      0xcf, 0xc4, 0xc0, 0x80, 0x89, 0x18, 0xfe, 0x33, 0x60, 0x15, 0x07, 0x00, 0x47, 0x8b, 0x02, 0x1b,
+      0x0d, 0x96, 0x7e, 0xa3, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
+#endif
   }
 
 #ifdef _WIN32
@@ -65,7 +96,7 @@ namespace editor {
   }
 
   fs::path create_native_project(const fs::path &parent, const std::string &name,
-                                 const fs::path &editor_dir, const fs::path &sdk_dir) {
+                                 const fs::path &editor_dir, const fs::path &sdk_dir, bool three_d) {
     check_project_name(name);
     const auto packaged_seed = editor_dir / "SceneStarter";
     const bool packaged = !editor_dir.empty() && fs::is_directory(packaged_seed);
@@ -100,9 +131,10 @@ namespace editor {
       fs::create_directory(root / "scenes");
       fs::create_directory(root / "assets");
       for(const auto file : sources) fs::copy_file(seed / file, root / file);
-      Json manifest{{"name", name}, {"scene", scene}, {"registry", "registry.json"}, {"target", "game"},
+      Json manifest{{"name", name}, {"scene", scene}, {"scene3d", three_d}, {"registry", "registry.json"}, {"target", "game"},
                     {"windows", {{"preset", "windows"}, {"build_dir", "build-windows"}, {"exe", "build-windows/Debug/game.exe"}}},
                     {"linux", {{"preset", "linux"}, {"build_dir", "build-linux"}, {"exe", "build-linux/game"}}}};
+      if(three_d) sdk::write_render_profile3d(manifest, {320, 240});
       if(runtime) {
         fs::copy(seed / "Runtime", root / "Runtime", fs::copy_options::recursive);
         if(preview) manifest["windows"]["preview_exe"] = "Runtime/game.exe";
@@ -117,7 +149,11 @@ namespace editor {
         components[type.name] = std::move(fields);
       }
       write_text("registry.json", Json{{"version", 1}, {"components", std::move(components)}}.dump(2) + '\n');
-      write_text(scene, "scene 1 main\n");
+      write_text(scene, three_d ? starter_scene : "scene 1 main\n");
+      if(three_d) {
+        write_text("assets/floor.mesh.json", starter_floor);
+        write_new_file(root / "assets/floor.png", starter_tiles, sizeof(starter_tiles));
+      }
       write_text("blit-project.json", manifest.dump(2) + '\n');
       write_text(".gitignore", "/build-*/\n/CMakeUserPresets.json\n/.editor-layout.json\n/.editor-layout.json.editor-save/\n");
     } catch(...) {

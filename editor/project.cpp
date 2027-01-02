@@ -61,6 +61,32 @@ namespace editor {
     return config;
   }
 
+#ifndef __EMSCRIPTEN__
+  // Whether a project without a saved "scene3d" builds 3D scenes. Its CMakeLists.txt then has the BLIT_SCENE_3D option of
+  // the scene starter, whose value a configured build folder remembers, or decides in its own way.
+  static Scenes3D built_scenes_3d(const fs::path &root, const fs::path &build) {
+    constexpr std::string_view option = "BLIT_SCENE_3D";
+    const auto read = [&](const fs::path &name) {
+      std::ifstream input(root / name, std::ios::binary);
+      return std::string{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    };
+    const auto on = [](std::string_view value) { return value == "ON" || value == "TRUE" || value == "YES" || value == "1"; };
+    const auto lists = read("CMakeLists.txt");
+    if(lists.find(option) == lists.npos) return Scenes3D::Fixed;
+    for(const auto *presets : {"CMakePresets.json", "CMakeUserPresets.json"})
+      if(read(presets).find(option) != std::string::npos) return Scenes3D::Fixed;
+    const auto cache = read(build / "CMakeCache.txt");
+    if(const auto at = cache.find("\nBLIT_SCENE_3D:"); at != cache.npos) {
+      const auto value = cache.find('=', at) + 1;
+      return on(std::string_view(cache).substr(value, cache.find_first_of("\r\n", value) - value)) ? Scenes3D::On : Scenes3D::Off;
+    }
+    const auto declared = lists.find("option(BLIT_SCENE_3D");
+    if(declared == lists.npos) return Scenes3D::Fixed;
+    const auto text = std::string_view(lists).substr(declared, lists.find(')', declared) - declared);
+    return on(text.substr(text.find_last_of(" \t\r\n") + 1)) ? Scenes3D::On : Scenes3D::Off;
+  }
+#endif
+
   Project::Project(const char *directory) {
     if(!directory) return;
     root_ = fs::canonical(fs::u8path(directory));
@@ -74,6 +100,11 @@ namespace editor {
     render_profile_ = sdk::read_render_profile3d(config);
     render_settings_ = sdk::read_render_settings(config);
     scene_ = get_path(config, "scene");
+    const auto scene3d = config.find("scene3d");
+    if(scene3d != config.end()) {
+      if(!scene3d->is_boolean()) throw std::runtime_error("scene3d must be true or false.");
+      scenes_3d_ = scene3d->get<bool>() ? Scenes3D::On : Scenes3D::Off;
+    }
     sdk::detail::visit_sprite_preloads(config, root, [](const auto &, const auto &) {});
     if(const auto categories = config.find("collision_categories"); categories != config.end()) {
       if(!categories->is_array() || categories->size() > 32)
@@ -122,7 +153,9 @@ namespace editor {
       } catch(const std::exception &error) { preview_error_ = prerequisite + " " + error.what(); }
     } else if(platform != config.end() && platform->contains("preview_exe"))
       preview_exe_ = get_path(*platform, "preview_exe");
-    if(platform != config.end() && ((!has_packaged_game() && !has_scene_preview()) || platform->contains("preset") ||
+    preview_configured_ = platform != config.end() && (platform->contains("preview_exe") || platform->contains("preview_profiles"));
+    const bool plays = has_packaged_game() || render_profile_.selected() || !preview_exe_.empty();
+    if(platform != config.end() && (!plays || platform->contains("preset") ||
                                     platform->contains("build_dir") || platform->contains("exe"))) {
       preset_ = get_text(*platform, "preset");
       build_ = get_path(*platform, "build_dir");
@@ -132,6 +165,7 @@ namespace editor {
         if(!watch->is_array()) throw std::runtime_error("Expected a scene_watch path array.");
         for(const auto &entry : *watch) scene_watch_.push_back(get_path(Json{{"scene_watch", entry}}, "scene_watch"));
       }
+      if(scene3d == config.end()) scenes_3d_ = built_scenes_3d(root, fs::u8path(build_));
     }
     registry_ = config.contains("registry") ? get_path(config, "registry")
       : (fs::u8path(build_) / "registry.json").generic_u8string();
@@ -150,25 +184,50 @@ namespace editor {
     return {};
   }
 
+  void Project::set_startup_scene(const std::string &scene) {
+    if(!valid_relative_path(scene) || fs::u8path(scene).extension() != ".scene" ||
+       resolve_project_file(root_, fs::u8path(scene), true).empty())
+      throw std::runtime_error("Choose a scene file inside the project: " + scene);
+    Changes changes;
+    changes.scene = &scene;
+    save_configuration(changes);
+    status_ = "Startup scene: " + scene;
+  }
+
+#ifndef __EMSCRIPTEN__
+  void Project::set_scenes_3d(bool enabled) {
+    Changes changes;
+    changes.scenes_3d = &enabled;
+    save_configuration(changes);
+    status_ = enabled ? "3D is on; the next Run builds it." : "3D is off; the next Run builds a 2D game.";
+  }
+#endif
+
   void Project::set_render_profile3d(sdk::RenderProfile3D profile) {
-    save_configuration(&profile, nullptr, nullptr);
+    Changes changes;
+    changes.profile = &profile;
+    save_configuration(changes);
     status_ = "Project game/preview 3D resolution saved; next build reconfigures.";
   }
 
   void Project::set_render_settings(sdk::RenderSettings settings) {
-    save_configuration(nullptr, &settings, nullptr);
+    Changes changes;
+    changes.settings = &settings;
+    save_configuration(changes);
     status_ = "Project rendering saved; restart the game or Preview to apply it.";
   }
 
   void Project::set_collision_categories(const std::vector<std::string> &names) {
     if(const auto error = collision_categories_error(names); !error.empty()) throw std::runtime_error(error);
-    save_configuration(nullptr, nullptr, &names);
+    Changes changes;
+    changes.categories = &names;
+    save_configuration(changes);
     status_ = "Collision categories saved.";
   }
 
-  void Project::save_configuration(const sdk::RenderProfile3D *profile, const sdk::RenderSettings *settings,
-                                   const std::vector<std::string> *categories) {
+  void Project::save_configuration(const Changes &changes) {
     if(!loaded()) throw std::runtime_error("Open a project before changing its settings.");
+    const auto [profile, settings, categories, scene, scenes_3d] = changes;
     const bool rendering = profile || settings;
 #ifndef __EMSCRIPTEN__
     if(rendering && active()) throw std::runtime_error("Stop the game or Preview before changing project rendering.");
@@ -181,7 +240,7 @@ namespace editor {
       const auto current_settings = sdk::read_render_settings(config);
       if(current.width != render_profile_.width || current.height != render_profile_.height ||
          current.guard_band != render_profile_.guard_band || current.output_scale != render_profile_.output_scale ||
-         current_settings.render_fps != render_settings_.render_fps ||
+         current_settings.render_fps != render_settings_.render_fps || current_settings.frame_mode != render_settings_.frame_mode ||
          current_settings.motion_interpolation != render_settings_.motion_interpolation)
         throw std::runtime_error("Project rendering changed on disk. Reopen the project before saving; saved settings were not overwritten.");
     }
@@ -191,6 +250,16 @@ namespace editor {
         throw std::runtime_error("Collision categories changed on disk. Reopen the project before saving; saved categories were not overwritten.");
       if(categories->empty()) config.erase("collision_categories");
       else config["collision_categories"] = *categories;
+    }
+    if(scene) {
+      if(get_path(config, "scene") != scene_)
+        throw std::runtime_error("The startup scene changed on disk. Reopen the project before saving; the saved scene was not overwritten.");
+      config["scene"] = *scene;
+    }
+    if(scenes_3d) {
+      config["scene3d"] = *scenes_3d;
+      // The screen keeps the size a 2D game has. The SDK's own 3D default is smaller.
+      if(*scenes_3d && !config.contains("render3d")) sdk::write_render_profile3d(config, {320, 240});
     }
     if(profile) sdk::write_render_profile3d(config, *profile);
     if(settings) sdk::write_render_settings(config, *settings);
@@ -213,6 +282,7 @@ namespace editor {
     render_profile_ = candidate.render_profile_;
     render_settings_ = candidate.render_settings_;
     scene_.swap(candidate.scene_);
+    scenes_3d_ = candidate.scenes_3d_;
     registry_.swap(candidate.registry_);
     collision_categories_.swap(candidate.collision_categories_);
 #ifndef __EMSCRIPTEN__
@@ -222,6 +292,7 @@ namespace editor {
     play_exe_.swap(candidate.play_exe_);
     preview_exe_.swap(candidate.preview_exe_);
     preview_error_.swap(candidate.preview_error_);
+    preview_configured_ = candidate.preview_configured_;
     target_.swap(candidate.target_);
     scene_watch_.swap(candidate.scene_watch_);
 #endif

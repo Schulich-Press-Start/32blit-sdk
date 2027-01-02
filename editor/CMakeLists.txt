@@ -95,6 +95,7 @@ add_executable(${editor_target}
   editor_app.cpp
   editor_commands.cpp
   editor_menus.cpp
+  editor_project_settings.cpp
   editor_scene_tabs.cpp
   workspace.cpp
   appearance.cpp
@@ -164,9 +165,11 @@ else()
   target_compile_definitions(${editor_target} PRIVATE "BLIT_EDITOR_SOURCE_SDK=\"${editor_source_sdk}\"")
   target_link_libraries(${editor_target} PRIVATE BlitUiScreen)
   target_sources(${editor_target} PRIVATE frame_pacing.cpp file_watcher.cpp bridge_client.cpp build_state.cpp process.cpp scene_rename.cpp three_d_zone_overlay.cpp)
-  target_sources(${editor_target} PRIVATE editor_game.cpp editor_layout.cpp editor_light_bake.cpp light_bake.cpp editor_project_dialogs.cpp editor_project_rename.cpp)
+  target_sources(${editor_target} PRIVATE editor_game.cpp editor_layout.cpp editor_light_bake.cpp light_bake.cpp ../libs/game_scene/day_cycle_3d.cpp
+    editor_project_dialogs.cpp editor_project_rename.cpp)
+  target_include_directories(${editor_target} PRIVATE ../libs/three_d)
   target_sources(${editor_target} PRIVATE sdk_api.cpp three_d_preview.cpp three_d_documents.cpp project_references.cpp three_d_grid.cpp three_d_rotation.cpp three_d_game_frame.cpp)
-  target_sources(${editor_target} PRIVATE three_d_transform.cpp)
+  target_sources(${editor_target} PRIVATE three_d_transform.cpp shapes_3d.cpp)
   target_link_libraries(${editor_target} PRIVATE EditorPreview3D BlitModelImport)
   target_link_libraries(${editor_target} PRIVATE ${editor_sdl} Threads::Threads)
   option(BLIT_EDITOR_TESTS "Build native 3D editor interaction tests" OFF)
@@ -203,10 +206,13 @@ else()
     editor_test(ComponentSetup SOURCES tests/component_setup_test.cpp component_setup.cpp
         ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
       LIBS BlitWorld nlohmann_json::nlohmann_json)
-    editor_test(LightBake SOURCES tests/light_bake_test.cpp light_bake.cpp component_setup.cpp process.cpp
+    editor_test(LightBake SOURCES tests/light_bake_test.cpp light_bake.cpp ../libs/game_scene/day_cycle_3d.cpp component_setup.cpp process.cpp
         ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
       LIBS BlitWorld nlohmann_json::nlohmann_json Threads::Threads)
+    target_include_directories(editor_test_LightBake PRIVATE ../libs/three_d)
     editor_test(EntityPlacement SOURCES tests/entity_placement_test.cpp LIBS BlitWorld)
+    editor_test(Shapes3D SOURCES tests/shapes_3d_test.cpp shapes_3d.cpp ../libs/world/physics_3d_components.cpp
+      LIBS BlitWorld nlohmann_json::nlohmann_json)
     editor_test(TextHistory SOURCES tests/text_history_test.cpp)
     editor_test(TileTools SOURCES tests/tile_tools_test.cpp LIBS BlitWorld)
     editor_test(ProjectFiles SOURCES tests/project_files_test.cpp LIBS BlitWorld)

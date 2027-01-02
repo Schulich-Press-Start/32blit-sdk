@@ -96,6 +96,7 @@ namespace editor {
   }
 
   void Editor::start_game(Project::Launch mode) {
+    if(ask_for_3d(mode)) return;
     auto_connect_ = mode != Project::Launch::PackagedGame;
     if(mode == Project::Launch::Dev) {
       prepare_host_tools();

@@ -152,6 +152,7 @@ This writes `scenes/dungeon_baked.scene` and its files in `assets/baked/`, print
 | `--density 0.5` | Baked texels per texel of the original texture. The default, 1, keeps the original sharpness; 0.5 uses about a quarter of the memory. |
 | `--min-density 8` | Fewest texels per metre, so light stays smooth on stretched textures. Untextured surfaces use exactly this. |
 | `--budget-kib 1024` | Refuses to write more texture memory than this, and suggests a density that fits. |
+| `--sky-light X Y Z R G B STRENGTH AMBIENT` | The sun that a `Sky3D` makes: its direction, colour, strength and ambient light. The editor fills this in for you. Without it, a scene with a `Sky3D` is baked with the light as it is saved, and the command prints a warning. |
 | `--shadows` | Hard shadows between the baked entities. It turns `cast_shadows` off on them, so they do not darken the ground twice. |
 | `--edge-fade 0.5` | Fades point lights to nothing over this last part of their `range`. The default is 0.5; 0 matches the renderer exactly. |
 | `--exclude-light torch` | Leaves out a light that moves, flickers or is switched. Repeat it for more lights. |

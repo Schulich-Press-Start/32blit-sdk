@@ -119,7 +119,10 @@ namespace editor {
       submit({Operation::Entities});
 #endif
     workspace_.draw([this](Workspace::PanelId panel) { draw_panel(panel); });
+    draw_project_settings_error();
 #ifndef __EMSCRIPTEN__
+    watch_scenes_3d();
+    draw_scenes_3d_prompt();
     draw_project_rename();
     draw_import_tiled();
     draw_light_bake();

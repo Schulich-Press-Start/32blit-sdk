@@ -100,8 +100,8 @@ else()
 endif()
 ```
 
-- `blit_scene_game(target SOURCES ...)` builds a desktop game linked with the World and Game scene libraries. `THREE_D` links the 3D renderer as well.
-- `BLIT_SCENE_3D` turns 3D on. Change `OFF` to `ON` for a game with 3D scenes, or pass `-DBLIT_SCENE_3D=ON` when you configure.
+- `BLIT_SCENE_3D` follows `scene3d` in `blit-project.json`, which **File > 3D Game** in the editor changes. The value in the `option` line only counts for a project without that setting.
+- `blit_scene_game(target SOURCES ...)` builds a desktop game linked with the World and Game scene libraries. Add `THREE_D` to link the 3D renderer as well.
 - `PRECOMPILED_HEADERS`, as in `blit_scene_game(game PRECOMPILED_HEADERS SOURCES game.cpp)`, makes rebuilding an edited source about twice as fast in Visual Studio Debug builds. New projects have it; add it to an older project yourself. It includes `game_scene.hpp` before every C++ source and uses about 80 MB in the build folder. Keep the `#include` lines in your sources: Release, Linux and handheld builds don't precompile. Leave it out if a source must define a macro, such as `_USE_MATH_DEFINES`, before the first standard header.
 - Before each build it copies the project's manifest, scenes and assets into a `data` folder next to the executable. You never list image files in CMake.
 - `blit_component_metadata(target registry.json sources...)` builds a small tool that writes `registry.json`, the list of components the editor offers. Add every source file that registers a component with `SDK_COMPONENT` to both the game and this list. See [World and scenes](../api/world.md#your-own-components).

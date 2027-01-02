@@ -16,7 +16,7 @@ The editor is a single window. A menu bar runs along the top, and the space belo
 | Right | Right side | Entities, Prefabs, Layers, Live |
 | Bottom | Below the main dock | Project Files, Tilesets, Tools |
 
-A project opened for the first time shows **Scene Viewport** in the main dock, **Entities** in the right dock and **Project Files** in the bottom dock. The other panels start closed.
+A project opened for the first time shows **Scene Viewport** in the main dock, **Entities** in the right dock and **Project Files** in the bottom dock. The other panels start closed. **Scene Viewport** shows the startup scene.
 
 Any panel can live in any dock:
 
@@ -45,7 +45,7 @@ The layout is not project data. New projects list `.editor-layout.json` in `.git
 
 | Menu | Contents |
 | --- | --- |
-| **File** | **New Project...** and **Open Project...** (Windows), **New** (2D Scene, 3D Scene, Tilemap, UI layout, Audio cue file, Input bindings, VFX / particles, Material), **Import** (Model, Tiled Map, Font), **Open File...**, Save for the active file, **Save All**, Revert for the active file, **Project Rendering**, **Collision Categories...**, **Attach to Running Game...**, **Reconfigure** (once the project has a build folder) and **Exit**. |
+| **File** | **New Project...** and **Open Project...** (Windows), **New** (2D Scene, 3D Scene, Tilemap, UI layout, Audio cue file, Input bindings, VFX / particles, Material), **Import** (Model, Tiled Map, Font), **Open File...**, Save for the active file, **Save All**, Revert for the active file, **Project Rendering**, **3D Game**, **Startup Scene**, **Collision Categories...**, **Attach to Running Game...**, **Reconfigure** (once the project has a build folder) and **Exit**. |
 | **Edit** | Undo and redo for the panel you last worked in. The label names what will be undone and the file, for example **Undo Map Edit (main.map)** or **Undo Sprite Edit**. **Undo Project Rename** and **Redo Project Rename** step across project-wide key renames. |
 | **View** | **Dark Mode**, **Right panel**, **Bottom panel** and **Viewport resolution** (3D views). |
 | **Shortcuts** | **Frame Selection** chooses the letter key that frames the selection. **Pan + left drag** chooses the modifier (Shift, Space or Alt) that turns a left drag into a pan. These choices last for the current session. |

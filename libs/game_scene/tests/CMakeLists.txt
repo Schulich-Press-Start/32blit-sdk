@@ -131,6 +131,11 @@ set_target_properties(game_scene_motion_test PROPERTIES CXX_STANDARD 17 CXX_STAN
 add_test(NAME GameScene.MotionRuntime COMMAND game_scene_motion_test)
 set_tests_properties(GameScene.MotionPoses GameScene.MotionRuntime PROPERTIES TIMEOUT 30)
 
+add_executable(mixed_scenes_test mixed_scenes_test.cpp ${components})
+target_link_libraries(mixed_scenes_test PRIVATE BlitGameScene3D GTest::gtest_main)
+set_target_properties(mixed_scenes_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+gtest_discover_tests(mixed_scenes_test DISCOVERY_MODE PRE_TEST NO_PRETTY_VALUES)
+
 include("${CMAKE_CURRENT_SOURCE_DIR}/ParticleTests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/ModuleTests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/ReprojectionTests.cmake")
@@ -147,6 +152,10 @@ add_test(NAME GameScene.GeneratedData COMMAND "${CMAKE_COMMAND}"
     "-DCONSUMER=$<TARGET_FILE:native_assets_test>" "-DBINARY_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
     "-DSCENE_SDK=${CMAKE_CURRENT_SOURCE_DIR}/.." -P "${CMAKE_CURRENT_SOURCE_DIR}/stage_scene_test.cmake")
 set_tests_properties(GameScene.GeneratedData PROPERTIES TIMEOUT 20)
+add_test(NAME GameScene.ProjectScene3D COMMAND "${CMAKE_COMMAND}"
+    "-DSCENE_3D_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/project-scene-3d" -P "${CMAKE_CURRENT_SOURCE_DIR}/project_scene_3d_test.cmake")
+set_tests_properties(GameScene.ProjectScene3D PROPERTIES RUN_SERIAL TRUE TIMEOUT 20)
+add_test(NAME GameScene.OptimizedDebug COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/../../world/tests/optimized_debug_test.cmake")
 
 # Exercise the native PCM path independently of a display or device HAL.
 add_executable(native_audio_cues_test native_audio_cues_test.cpp ../audio_cues.cpp)

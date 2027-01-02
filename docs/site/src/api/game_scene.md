@@ -62,6 +62,7 @@ void render(uint32_t time) {
 - `on_loaded` runs after every successful load: the first open, `travel()`, `cross_map()` and a restore. Look up entities and reset trackers there, because loading replaces every entity handle.
 - Attach pools for your own components before `open()`. The constructor's argument sets the entity capacity (256 by default).
 - `travel(scene, actor, arrival)` loads another scene and puts the entity named `actor` at the position of the entity named `arrival`. A failed travel keeps the current scene.
+- `change_scene(scene)` loads another scene and moves nobody. Use it between 2D and 3D scenes, or to start the current scene again. A failed change keeps the current scene. See [Mix 2D and 3D scenes](../start/mixed-scenes.md).
 - `preload_scene(scene)` reads and checks a scene and its art in advance, so a later `travel()` to it is fast. Retained scenes share a budget set with `set_scene_cache_budget()` (2 MiB by default).
 - `last_error()` returns the most recent load, travel or effect error.
 

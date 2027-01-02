@@ -1,4 +1,5 @@
 #include "../light_bake.hpp"
+#include "../../libs/game_scene/day_cycle_3d.hpp"
 #include "check.hpp"
 
 #include <algorithm>
@@ -57,6 +58,37 @@ namespace {
     CHECK(offered(plan.lights, "sun") && !item(plan.lights, "off") && !item(plan.lights, "torch"));
   }
 
+  void the_sky_sets_the_light_that_is_baked() {
+    const auto planned = [](const char *sky) {
+      sdk::SceneDocument scene({});
+      load(scene, std::string("entity sun\n  Transform3D\n  Light3D intensity=2\nentity sky\n  Sky3D ") + sky + "\n");
+      return editor::plan_light_bake(scene).sky;
+    };
+    CHECK(!planned("drive_light=false") && !planned("enabled=false"));
+    const auto night = planned("time=23 clouds=0.9 sunset_yaw=40"), noon = planned("time=12 clouds=0");
+    CHECK(night && noon);
+    auto day = sdk::day_state3d(23, 40);
+    sdk::set_clouds3d(day, .9f);
+    CHECK(night->strength == day.light_strength && night->ambient == day.ambient);
+    CHECK(night->direction[0] == day.light_direction.x && night->direction[1] == day.light_direction.y && night->direction[2] == day.light_direction.z);
+    CHECK(night->color[0] == day.light_color.r && night->color[2] == day.light_color.b);
+    CHECK(night->strength < noon->strength * .5f && night->ambient < noon->ambient);
+    // A sky without values of its own has the component's.
+    auto usual = sdk::day_state3d(10, 0);
+    sdk::set_clouds3d(usual, .35f);
+    CHECK(planned("")->strength == usual.light_strength);
+
+    editor::LightBakeOptions options;
+    options.scene = "scenes/a.scene";
+    options.entities = {"floor"};
+    CHECK(editor::light_bake_arguments(options, "root", true).back() == "--dry-run");
+    options.sky = editor::LightBakeSky{{0, -1, -.00001f}, {80, 120, 200}, .5f, .25f};
+    const auto arguments = editor::light_bake_arguments(options, "root", false);
+    const auto at = std::find(arguments.begin(), arguments.end(), "--sky-light");
+    const std::vector<std::string> wanted{"0.000000", "-1.000000", "-0.000010", "80", "120", "200", "0.500000", "0.250000"};
+    CHECK(at != arguments.end() && std::vector<std::string>(at + 1, arguments.end()) == wanted);
+  }
+
   void a_running_day_is_warned_about() {
     for(const bool runs : {false, true}) {
       sdk::SceneDocument scene({});
@@ -87,6 +119,7 @@ namespace {
 int main() {
   only_lit_still_meshes_are_offered();
   a_running_day_is_warned_about();
+  the_sky_sets_the_light_that_is_baked();
   a_moving_parent_moves_meshes_and_lights();
   a_bake_that_is_too_large_offers_the_detail_that_fits();
   success_reports_the_texture_memory();

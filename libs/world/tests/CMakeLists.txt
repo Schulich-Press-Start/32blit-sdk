@@ -57,6 +57,13 @@ target_include_directories(blit_world_registry_export PRIVATE "${CMAKE_CURRENT_L
 target_link_libraries(blit_world_registry_export PRIVATE BlitWorld)
 add_dependencies(blit_world_tests blit_world_registry_export)
 target_compile_definitions(blit_world_tests PRIVATE "BLIT_REGISTRY_EXPORTER=\"$<TARGET_FILE:blit_world_registry_export>\"")
+# The exporter of a game without 3D.
+add_executable(blit_world_registry_export_2d ../../../tools/blit-tools/export_registry.cpp ../three_d_components.cpp ../physics_3d_components.cpp)
+target_include_directories(blit_world_registry_export_2d PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../../32blit")
+target_compile_definitions(blit_world_registry_export_2d PRIVATE BLIT_REGISTRY_KEEP_3D)
+target_link_libraries(blit_world_registry_export_2d PRIVATE BlitWorld)
+add_dependencies(blit_world_tests blit_world_registry_export_2d)
+target_compile_definitions(blit_world_tests PRIVATE "BLIT_REGISTRY_EXPORTER_2D=\"$<TARGET_FILE:blit_world_registry_export_2d>\"")
 if(WIN32)
 	target_compile_definitions(blit_world_tests PRIVATE WIN32)
 endif()

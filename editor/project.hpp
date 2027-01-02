@@ -22,6 +22,16 @@ namespace editor {
   /// @return A message describing the first problem (too many, empty or duplicate names); empty when they can be saved.
   std::string collision_categories_error(const std::vector<std::string> &names);
 
+  /// @brief Whether a project builds a game with 3D scenes.
+  enum class Scenes3D {
+    /// The project's own CMakeLists.txt decides, or the project builds no game, so the editor cannot change it.
+    Fixed,
+    /// A 2D game: it cannot load scenes with 3D components.
+    Off,
+    /// A 3D game.
+    On
+  };
+
   /// @brief The open project: its blit-project.json settings, and the one build or game process it runs at a time.
   class Project {
   public:
@@ -38,7 +48,7 @@ namespace editor {
     bool build_configured() const { return !target_.empty(); }
     /// @brief Reports whether Preview can be offered.
     /// @return True when a runtime profile or a generic player is configured.
-    bool has_scene_preview() const { return render_profile_.selected() || !preview_exe_.empty(); }
+    bool has_scene_preview() const { return preview_configured_ && (render_profile_.selected() || !preview_exe_.empty()); }
     /// @brief Project-relative path of the generic player used by Preview.
     /// @return The path; empty when none is configured.
     const std::string &scene_preview_executable() const { return preview_exe_; }
@@ -127,6 +137,22 @@ namespace editor {
     /// @param names Names in category order, valid for collision_categories_error().
     /// @throws std::runtime_error When no project is open, a name is invalid, or the manifest's categories changed on disk.
     void set_collision_categories(const std::vector<std::string> &names);
+    /// @brief Saves another startup scene into the manifest. The next start uses it.
+    /// @param scene Project-relative .scene file.
+    /// @throws std::runtime_error When no project is open, the scene is not a file of the project, or the manifest
+    /// changed on disk.
+    void set_startup_scene(const std::string &scene);
+#ifndef __EMSCRIPTEN__
+    /// @brief Whether Run builds the game with 3D scenes: the manifest's scene3d, else what CMake chose for a project
+    /// made before that setting existed.
+    /// @return The current choice.
+    Scenes3D scenes_3d() const { return scenes_3d_; }
+    /// @brief Saves whether the game has 3D scenes as the manifest's scene3d. The next Run configures it. Turning 3D on
+    /// also selects a 320x240 3D resolution when the project has none, the size a 2D game has.
+    /// @param enabled True for a 3D game.
+    /// @throws std::runtime_error When no project is open or the manifest changed on disk.
+    void set_scenes_3d(bool enabled);
+#endif
     /// @brief The 3D resolution profile for game and preview builds.
     /// @return The saved profile.
     sdk::RenderProfile3D render_profile3d() const { return render_profile_; }
@@ -145,13 +171,23 @@ namespace editor {
     void set_render_settings(sdk::RenderSettings settings);
   private:
     void load_configuration(const nlohmann::json &config);
-    void save_configuration(const sdk::RenderProfile3D *profile, const sdk::RenderSettings *settings,
-                            const std::vector<std::string> *categories);
+    // The settings to save; null for the ones that stay as they are.
+    struct Changes {
+      const sdk::RenderProfile3D *profile = nullptr;
+      const sdk::RenderSettings *settings = nullptr;
+      const std::vector<std::string> *categories = nullptr;
+      const std::string *scene = nullptr;
+      const bool *scenes_3d = nullptr;
+    };
+    void save_configuration(const Changes &changes);
     std::filesystem::path root_;
     std::string name_, scene_, registry_, status_;
     std::vector<std::string> collision_categories_;
     sdk::RenderProfile3D render_profile_;
     sdk::RenderSettings render_settings_;
+    Scenes3D scenes_3d_ = Scenes3D::Fixed;
+    // The platform settings name a generic player, even one that is not usable.
+    bool preview_configured_ = false;
 #ifndef __EMSCRIPTEN__
     enum class Phase { Idle, Configure, Stage, Build, Play, Dev };
     void plan_build();

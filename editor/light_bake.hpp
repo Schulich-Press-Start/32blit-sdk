@@ -3,6 +3,7 @@
 #include "process.hpp"
 #include "scene.hpp"
 
+#include <array>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -18,12 +19,26 @@ namespace editor {
     std::string reason;
   };
 
+  /// @brief What a scene's sky makes of its directional light at the sky's time of day.
+  struct LightBakeSky {
+    /// Unit direction the light shines.
+    std::array<float, 3> direction;
+    /// Red, green and blue of the light, 0 to 255.
+    std::array<int, 3> color;
+    /// Multiplies the light's intensity.
+    float strength;
+    /// Multiplies the light's ambient level.
+    float ambient;
+  };
+
   /// @brief What of a scene can be baked into textures.
   struct LightBakePlan {
     /// Every entity with a mesh, in scene order.
     std::vector<LightBakeItem> meshes;
     /// Every enabled light, in scene order. One with a reason moves and has to stay a live light.
     std::vector<LightBakeItem> lights;
+    /// Set when a Sky3D with drive_light replaces the directional light's own values, as it does while the game runs.
+    std::optional<LightBakeSky> sky;
     /// What will look wrong after a bake, in words for the user; empty when nothing will.
     std::string warning;
   };
@@ -44,6 +59,8 @@ namespace editor {
     std::vector<std::string> entities;
     /// Keys of the lights to leave out.
     std::vector<std::string> excluded_lights;
+    /// The plan's sky.
+    std::optional<LightBakeSky> sky;
     /// Baked texels per texel of the mesh's own texture, above 0.
     float detail = 1;
     /// Most texture memory the bake may use, in KiB.

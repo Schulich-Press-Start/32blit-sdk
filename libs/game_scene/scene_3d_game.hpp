@@ -6,6 +6,8 @@
 #include "three_d_components.hpp"
 #include "physics_3d_components.hpp"
 
+#include <memory>
+
 namespace sdk {
   /// @brief Opt-in native component pools and GameScene transaction attachment.
   /// Construct during init after registrars, before open; GameScene must outlive this object.
@@ -30,7 +32,20 @@ namespace sdk {
     /// @param error Receives the reason on failure.
     /// @return True if the scene was drawn.
     bool render(blit::Surface &surface, Error3D &error) { return scene_.render(surface, error); }
-    /// @brief Draw the scene; on failure log the error once per change and draw its text instead.
+    /// @brief Choose how render_or_report() produces frames, at any time. A successful GameScene::open() sets the
+    /// project's frame_mode first, so call this from on_loaded or later to override it.
+    ///
+    /// Always and Adaptive draw each Sprite3D that is unlit, untinted and Cutout (the defaults) at its current pose in
+    /// every frame; everything else moves at the render rate. A scene that a render thread cannot draw, such as one
+    /// with Rope3D, and a build without threads draw directly in every mode. A game that attached its own
+    /// Reprojection3D chooses the mode there instead.
+    /// @param mode The new mode; Off uses no thread and no extra memory.
+    void set_frame_mode(ReprojectionMode3D mode) noexcept { frame_mode_ = mode; }
+    /// @brief The mode render_or_report() was asked to use.
+    /// @return The mode.
+    ReprojectionMode3D frame_mode() const noexcept { return frame_mode_; }
+    /// @brief Draw the scene in the current frame_mode(); on failure log the error once per change and draw its
+    /// text instead. In a loaded 2D scene it draws nothing, so what the game cleared the screen with stays.
     /// @param surface Target, normally blit::screen after set_screen_mode_3d().
     /// @param text_at Top-left of the error text.
     /// @return True if the scene was drawn.
@@ -90,11 +105,20 @@ namespace sdk {
     ComponentPool<RoundShadow3D> round_shadows_;
     ComponentPool<Lod3D> lods_;
     Scene3D scene_;
+    ReprojectionMode3D frame_mode_ = ReprojectionMode3D::Off;
+    // Created by the first frame that needs it; after scene_, so that it is destroyed first.
+    std::unique_ptr<Reprojection3D> frames_;
+    // The game draws through its own Reprojection3D.
+    bool attached_ = false;
     // The last error logged by render_or_report() and pointer(), so a repeating error logs once.
     Error3D reported_render_error_ = Error3D::None;
     Error3D reported_pointer_error_ = Error3D::None;
     // The last Scene3D::ragdoll_problem() logged by update(), so a waiting character logs once.
     const char *reported_ragdoll_problem_ = nullptr;
+    bool render_frame(blit::Surface &surface, Error3D &error);
+    void set_seams(Reprojection3D *reprojection) noexcept;
+    static void opened(void *context, const RenderSettings &settings) noexcept;
+    static bool plain_sprite(const void *context, Entity entity) noexcept;
     static bool prepare(void *, const SceneDocument &, std::shared_ptr<ProjectAssets>, SceneError &,
                         std::shared_ptr<const void> retained);
     static bool prepare_restore(void *, const SceneDocument &, const SceneDocument &,

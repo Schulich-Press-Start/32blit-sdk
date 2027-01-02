@@ -39,6 +39,16 @@
 #include <vector>
 
 namespace editor {
+#ifdef _WIN32
+  /// @brief A project to create, as File > New Project asks for it.
+  struct NewProject {
+    /// The new project folder.
+    std::filesystem::path folder;
+    /// True for a 3D game, false for a 2D game.
+    bool three_d = false;
+  };
+#endif
+
   /// @brief The editor window's contents: the open project, its documents and panels, and the connection to a
   /// running game. main.cpp owns the window and the frame loop; the member functions are split by area across
   /// the editor_*.cpp files.
@@ -54,7 +64,8 @@ namespace editor {
     /// @brief The layout saved in the project's .editor-layout.json: panels and open tabs.
     /// @return The layout document.
     nlohmann::json layout_json() const;
-    /// @brief Reopens the saved layout; keeps the default layout when the file is missing or invalid.
+    /// @brief Reopens the saved layout. Keeps the default layout when the file is missing or invalid, and then shows the
+    /// startup scene.
     void restore_layout();
     /// @brief Saves the layout when it changed; checks at most once a second, and only after a frame was drawn.
     void persist_layout();
@@ -83,8 +94,8 @@ namespace editor {
     /// @return True when the user asked to open a project.
     bool take_open_project_request() { return std::exchange(open_project_requested_, false); }
     /// @brief Takes, once, a File > New Project request.
-    /// @return The new project folder to create.
-    std::optional<std::filesystem::path> take_new_project_request() { return std::exchange(new_project_request_, std::nullopt); }
+    /// @return The new project to create.
+    std::optional<NewProject> take_new_project_request() { return std::exchange(new_project_request_, std::nullopt); }
 #endif
 
     /// @brief Reloads every scene view's map and the 3D previews on next use, after files or the renderer changed.
@@ -157,6 +168,18 @@ namespace editor {
 
     // Menu bar, shortcuts and their dialogs (editor_menus.cpp).
     bool draw_header(Appearance &appearance);
+
+    // The startup scene and whether the game has 3D scenes (editor_project_settings.cpp).
+    void change_project(const std::function<void()> &change);
+    void draw_startup_scene_menu();
+    void draw_scene_tab_menu(const ScenePreview &scene);
+    void draw_project_settings_error();
+#ifndef __EMSCRIPTEN__
+    void draw_scenes_3d_item();
+    void watch_scenes_3d();
+    bool ask_for_3d(Project::Launch mode);
+    void draw_scenes_3d_prompt();
+#endif
 
 #ifndef __EMSCRIPTEN__
     // Project-wide key rename and its history (editor_project_rename.cpp).
@@ -253,8 +276,19 @@ namespace editor {
     SceneRenameTarget rename_target_;
     std::string rename_replacement_, rename_error_, rename_history_error_;
 #endif
-    std::string render_settings_error_;
+    std::string render_settings_error_, project_settings_error_;
 #ifndef __EMSCRIPTEN__
+    // The "Use 3D in this project?" question. It asks at the first 3D component, and again before a start.
+    struct {
+      bool open = false;
+      // The start that waits for the answer.
+      std::optional<Project::Launch> start;
+      // Answers that hold until the project is opened again.
+      bool declined = false, run_without = false;
+      // The scene and its state when it was last looked at, so that only an edit asks.
+      const ScenePreview *view = nullptr;
+      std::pair<uint64_t, uint64_t> state;
+    } scenes_3d_prompt_;
     // The files that stopped the last start, and the command that wanted to start.
     std::vector<SaveProblem> save_problems_;
     const char *stopped_command_ = "";
@@ -292,7 +326,9 @@ namespace editor {
 #ifdef _WIN32
     bool open_project_requested_ = false;
     NewFileDialog new_project_{"New Project", "", "my-game", "", "Create", NewFileDialog::Target::NewFolder};
-    std::optional<std::filesystem::path> new_project_request_;
+    std::optional<NewProject> new_project_request_;
+    // 1 for 3D, 0 for 2D, -1 until the user chose.
+    int new_project_3d_ = -1;
 #endif
 #ifndef __EMSCRIPTEN__
     int tool_ = 0;
@@ -331,14 +367,16 @@ namespace editor {
   /// @return The chosen folder; empty when the user cancelled.
   /// @throws std::runtime_error When the picker fails.
   std::filesystem::path pick_project_folder(HWND owner, bool creating);
-  /// @brief Creates a project folder from the scene starter.
+  /// @brief Creates a project folder from the scene starter. A 3D project starts with a floor, a camera and a light.
   /// @param parent Folder to create the project in.
   /// @param name Project name; see check_project_name().
   /// @param editor_dir Folder of the editor executable, which holds a packaged SceneStarter.
   /// @param sdk_dir SDK checkout, whose templates/scene-game is used without a packaged starter.
+  /// @param three_d True for a 3D game.
   /// @return The new project folder.
   /// @throws std::runtime_error When the name is invalid, the starter is missing or the folder exists.
   std::filesystem::path create_native_project(const std::filesystem::path &parent, const std::string &name,
-                                             const std::filesystem::path &editor_dir, const std::filesystem::path &sdk_dir);
+                                             const std::filesystem::path &editor_dir, const std::filesystem::path &sdk_dir,
+                                             bool three_d);
 #endif
 }

@@ -1,3 +1,5 @@
+include(../world/OptimizedDebug.cmake)
+blit_optimize_debug_libraries()
 include(UiScreen.cmake)
 blit_ui_screen_target()
 add_library(BlitGameScene STATIC game_scene.cpp audio_cues.cpp progress_store.cpp dialogue_box.cpp vfx.cpp

@@ -10,7 +10,7 @@ namespace editor {
   }
 
   // Each project keeps its layout in .editor-layout.json at the project root. A project without one opens with the
-  // default panels and no tabs.
+  // default panels and its startup scene.
   Json Editor::layout_json() const {
     Json scenes = Json::array();
     for(const auto &scene : scenes_) scenes.push_back(scene->path());
@@ -21,7 +21,10 @@ namespace editor {
 
   void Editor::restore_layout() {
     const auto loaded = read_layout_file(project_.root() / ".editor-layout.json");
-    if(!loaded) return;
+    if(!loaded) {
+      open_scene(project_.scene());
+      return;
+    }
     const Json &layout = *loaded;
     const auto existing = [&](const char *key) {
       std::vector<std::string> out;

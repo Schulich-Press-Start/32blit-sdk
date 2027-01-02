@@ -37,8 +37,7 @@ namespace sdk {
     uint16_t max_animators = 64;
     /// @brief Most skinned vertices one scene may prepare across every Animator3D. This is the
     /// skinning budget: 2,048 vertices cost 1,583 us per drawn frame on a 1 GHz Miyoo Mini Plus, and
-    /// the marginal cost above that is 772 ns a vertex (docs/3DPerformance.md,
-    /// miyoo-skinning.json). A scene that names more is refused at prepare
+    /// the marginal cost above that is 772 ns a vertex (docs/3DPerformance.md). A scene that names more is refused at prepare
     /// rather than shipping a frame that cannot hold it.
     uint16_t max_skinned_vertices = 2048;
     /// @brief Most fixed physics steps one update may run; 25 is 250 ms. Whole excess steps are dropped.
@@ -484,6 +483,13 @@ namespace sdk {
     /// @return false when there is no active scene, no single active camera, or the point is at
     /// or behind the camera.
     bool world_to_screen(Vec3D world, ProjectPoint3D &output) const noexcept;
+    /// @brief The camera render() draws with: the scene's one active Camera3D at the current render time.
+    /// @param output Receives the camera.
+    /// @return false when there is no active scene or no single active camera.
+    bool active_camera(Camera3DValue &output) const noexcept;
+    /// @brief Whether the active scene places an entity with a 3D component.
+    /// @return false for a 2D scene, or without an active scene.
+    bool has_3d_entities() const noexcept;
     /// @brief Where a world-space ray first meets a collider, against the prepared scene.
     /// Hitscan, line-of-sight, camera wall push-in and ground probes all ask this, and the answer
     /// comes from the colliders the level already has rather than from the drawn triangles, so it

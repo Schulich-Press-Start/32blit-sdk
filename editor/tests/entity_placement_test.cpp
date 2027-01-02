@@ -47,6 +47,16 @@ namespace {
     CHECK(editor::mesh_base_height(std::vector<Vertex>{{{0, 1, 0}}}) == -1);
   }
 
+  void a_floor_keeps_its_walking_surface_on_the_ground() {
+    struct Vertex { sdk::Vec3D position; };
+    const auto box = [](sdk::Vec3D low, sdk::Vec3D high) { return std::vector<Vertex>{{low}, {high}}; };
+    CHECK(editor::mesh_base_height(box({-7, -.22f, -6}, {7, 0, 6})) == 0);
+    // A lamp that hangs from its origin is not a floor, and neither is a slab modelled from its underside.
+    CHECK(editor::mesh_base_height(box({-.2f, -1, -.2f}, {.2f, 0, .2f})) == 1);
+    CHECK(editor::mesh_base_height(box({-7, 0, -6}, {7, .22f, 6})) == 0);
+    CHECK(editor::mesh_base_height(box({-7, -.11f, -6}, {7, .11f, 6})) == .11f);
+  }
+
   void an_object_outside_or_too_close_is_not_seen_whole() {
     const auto camera = looking({0, 0, 10}, {0, 0, 0});
     CHECK(editor::seen_whole(camera, 1, {0, 0, 0}, 1));
@@ -62,6 +72,7 @@ int main() {
   keys_are_valid_and_unique();
   files_stand_on_the_ground_the_view_looks_at();
   a_mesh_rests_on_its_lowest_vertex();
+  a_floor_keeps_its_walking_surface_on_the_ground();
   an_object_outside_or_too_close_is_not_seen_whole();
   std::puts("Entity placement tests passed");
   return EXIT_SUCCESS;

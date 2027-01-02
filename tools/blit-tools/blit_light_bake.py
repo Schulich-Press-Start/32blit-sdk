@@ -10,6 +10,7 @@ import json
 import math
 from pathlib import Path
 import re
+import sys
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -214,6 +215,23 @@ class Light:
     position: Optional[np.ndarray] = None
     range: float = 10.0
     to_light: Optional[np.ndarray] = None
+
+
+@dataclass
+class SkyLight:
+    """What a Sky3D with drive_light makes of the directional light: sdk::day_state3d() and set_clouds3d() at its time."""
+    direction: np.ndarray
+    color: np.ndarray
+    strength: float
+    ambient: float
+
+    @classmethod
+    def parse(cls, values):
+        """From the eight numbers of --sky-light."""
+        direction = np.array(values[:3], dtype=float)
+        _require(np.isfinite(values).all() and np.linalg.norm(direction) > 0 and min(values[3:]) >= 0 and max(values[3:6]) <= 255,
+                 '--sky-light needs a direction, a colour from 0 to 255, a strength and an ambient level')
+        return cls(direction / np.linalg.norm(direction), _rgb565([round(value) for value in values[3:6]]), values[6], values[7])
 
 
 def _smooth_positive(value, width):
@@ -423,7 +441,7 @@ class Loader:
         return Source(entity, rows, triangles, positions, normals, faces / lengths[:, None], vertices[:, 6:8], colors,
                       surfaces, lighting == GOURAUD, int(renderer.get('filter', 0)) == PIXEL_ART)
 
-    def lights(self, excluded):
+    def lights(self, excluded, sky=None):
         skipped = {self.scene.find(name).key for name in excluded}
         lights, ambient, sun = [], DEFAULT_AMBIENT, None
         for entity in self.scene.entities.values():
@@ -443,13 +461,20 @@ class Loader:
             world = self.scene.world(entity)
             color = _rgb565([int(values.get(channel, 255)) for channel in 'rgb'])
             light = Light(color, float(values.get('intensity', 1)))
-            if values.get('kind', '0') == '0':
+            if values.get('kind', '0') == '0' and sky:
+                light.color, light.to_light = sky.color, -sky.direction
+                light.intensity *= sky.strength
+            elif values.get('kind', '0') == '0':
                 light.to_light = world[:, 2] / np.linalg.norm(world[:, 2])
             else:
                 light.position, light.range = world[:, 3], float(values.get('range', 10))
             if light.intensity > 0:
                 lights.append(light)
-        return lights, ambient
+        return lights, ambient * sky.ambient if sky else ambient
+
+    def sky_drives_light(self):
+        skies = (self.scene.component(entity, 'Sky3D') for entity in self.scene.entities.values())
+        return any(sky is not None and _flag(sky, 'enabled', True) and _flag(sky, 'drive_light', True) for sky in skies)
 
 
 def _neighbours(source):
@@ -823,7 +848,7 @@ def _asset_path(directory, name):
 
 
 def bake(project, scene_path, entities, output=None, assets_dir='assets/baked', density=1.0, min_density=8.0,
-         budget_kib=1024, shadows=False, edge_fade=DEFAULT_EDGE_FADE, exclude_lights=(), dry_run=False):
+         budget_kib=1024, shadows=False, edge_fade=DEFAULT_EDGE_FADE, exclude_lights=(), dry_run=False, sky_light=None):
     """Bake the named entities and publish the assets, then the scene. Returns what was written.
 
     dry_run makes every check and lays out the textures, then stops before baking or writing them.
@@ -845,7 +870,11 @@ def bake(project, scene_path, entities, output=None, assets_dir='assets/baked', 
     loader = Loader(project, scene)
     chosen = list({entity.key: entity for entity in map(scene.find, entities)}.values())
     sources = [loader.source(entity) for entity in chosen]
-    lights, ambient = loader.lights(exclude_lights)
+    sky = SkyLight.parse(sky_light) if sky_light else None
+    if not sky and loader.sky_drives_light():
+        print("warning: this scene's Sky3D sets the directional light, but the bake uses the light's own values. "
+              'Bake in the editor, which works out the light for the time of day, or pass --sky-light.', file=sys.stderr)
+    lights, ambient = loader.lights(exclude_lights, sky)
     patches, pages = plan_atlas(sources, density, min_density, budget_kib * 1024)
     summary = {'scene': output, 'texture_bytes': texture_bytes(pages), 'patches': len(patches), 'lights': len(lights)}
     if dry_run:
@@ -902,12 +931,15 @@ def add_arguments(parser):
                              '0 matches the renderer exactly, with a hard edge at the range (default: 0.5)')
     parser.add_argument('--exclude-light', action='append', default=[], metavar='ENTITY',
                         help='leave out a light that moves, flickers or switches (repeatable)')
+    parser.add_argument('--sky-light', type=float, nargs=8, metavar=('X', 'Y', 'Z', 'R', 'G', 'B', 'STRENGTH', 'AMBIENT'),
+                        help="what the scene's Sky3D makes of the directional light: the direction it shines, its colour, "
+                             'and what to multiply its intensity and ambient by (the editor passes this)')
     parser.add_argument('--dry-run', action='store_true', help='check the scene and print the texture memory without writing anything')
 
 
 def run(args):
     result = bake(args.project_dir, args.scene, args.entities, args.output, args.assets_dir, args.density, args.min_density,
-                  args.budget_kib, args.shadows, args.edge_fade, args.exclude_light, args.dry_run)
+                  args.budget_kib, args.shadows, args.edge_fade, args.exclude_light, args.dry_run, args.sky_light)
     for texture in result['textures']:
         print(f'{texture["path"]}: {texture["width"]}x{texture["height"]}, {texture["bytes"] / 1024:g} KiB')
     print(f'{result["scene"]}: {len(result["meshes"])} entities, {result["lights"]} lights, {result["patches"]} patches')

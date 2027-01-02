@@ -24,6 +24,21 @@ Pick a mode with [[sdk::ReprojectionSettings3D::mode]] or [[sdk::Reprojection3D:
 
 On platforms without threads (the 32blit itself, web builds) [[sdk::Reprojection3D::available]] is `false` and every mode renders directly; those builds also ignore the project's guard band.
 
+### Choose a mode without code
+
+A game that draws with [[sdk::GameScene3D::render_or_report]], as every new 3D project does, needs no code for this. Choose **File > Project Rendering > 3D Frame Mode** in the editor. The next start of the game uses it.
+
+| Mode | What you gain | What it costs |
+| --- | --- | --- |
+| **Off** | Controls respond at once. This is the default, also for new 3D projects. | The game waits while each picture is drawn. |
+| **Overlap** | A second processor core draws the next picture while your game does its other work. The picture is exact. | Controls respond one frame later. On a device with one core you gain nothing. |
+| **Always** | Turning and walking look smooth, even when drawing is slow. | Edges can smear, moving meshes move in steps, and it takes about 1 to 2 MB of memory and a part of every frame. |
+| **Adaptive** | Like **Off** while the game is fast enough, and like **Always** while it is not. | The same as **Always** while it is active. |
+
+Start with **Off**: it is the simplest to judge, and a PC rarely needs more. Try **Overlap** first when the game is too slow on a handheld with two cores. Use **Always** or **Adaptive** for a world that mostly stands still, together with a [guard band](#the-guard-band).
+
+With **Always** and **Adaptive**, sprites keep moving in every frame if they are unlit, have no tint and use `Cutout`, which are the defaults of `Sprite3D`. Scenes with a `Rope3D` are always drawn directly. Code can change the mode while the game runs with [[sdk::GameScene3D::set_frame_mode]]. For a ground edge, your own choice of sprites or other settings, make your own [[sdk::Reprojection3D]] as shown in [Setting it up](#setting-it-up); the project's setting is then ignored.
+
 ## What it achieved
 
 Measured with the 3D port of a tile-based monster-collecting game on a Miyoo Mini Plus at 1 GHz (two Cortex-A7 cores, two render lanes), on its Town and Route maps, rendering 352x264 for a 320x240 screen (a 16-column [guard band](#the-guard-band)):

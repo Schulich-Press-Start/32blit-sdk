@@ -1,8 +1,11 @@
 // Flows that need the whole editor: saving before a start, and adding an entity from a file.
 #include "../editor_app.hpp"
 #include "../component_setup.hpp"
+#include "../shapes_3d.hpp"
+#include "../toolbar.hpp"
 #include "check.hpp"
 
+#include <imgui_internal.h>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -173,6 +176,218 @@ namespace editor {
       CHECK(view.scene_.objects().size() == before && !view.dirty(false));
     }
 
+    static void an_added_floor_stays_level_with_the_ground() {
+      EditorTestAccess test;
+      write(test.root / "assets/pavement.mesh.json", R"({"version":1,"vertices":[[-7,0,-6,0,1,0,0,0],[-7,0,6,0,1,0,0,1],)"
+        R"([7,0,6,0,1,0,1,1],[7,-0.22,6,0,0,1,0,0]],"primitives":[{"indices":[0,1,2,1,3,2]}]})");
+      auto &view = test.open("scenes/room.scene");
+      view.place_three_d(test.editor->project_, Placement3D::Mesh, "assets/pavement.mesh.json");
+      // Characters stand at height 0, so that is where the top of a floor belongs.
+      CHECK(view.notice_.empty() && has(view, "pavement") && value(view, "pavement", "Transform3D", "y") == "0");
+      view.history(false, false);
+      CHECK(!has(view, "pavement") && !view.dirty(false));
+    }
+
+    static void an_added_shape_is_solid_and_shares_one_file() {
+      EditorTestAccess test;
+      auto &view = test.open("scenes/room.scene");
+      for(const auto &choice : shape_choices_3d) {
+        view.add_shape(test.editor->project_, choice, true);
+        const auto key = fs::u8path(choice.path).stem().stem().u8string();
+        CHECK(view.notice_.empty() && has(view, key.c_str()) && value(view, key.c_str(), "Transform3D", "y") == "0");
+        CHECK(value(view, key.c_str(), "MeshRenderer3D", "mesh") == choice.path);
+        CHECK(!value(view, key.c_str(), "Collider3D", "offset_y").empty());
+      }
+      CHECK(view.refresh_three_d());
+      const auto &cube = shape_choices_3d[0];
+      const auto saved = read(test.root / cube.path);
+      const auto count = view.scene_.objects().size();
+      view.add_shape(test.editor->project_, cube, false);
+      CHECK(has(view, "cube2") && value(view, "cube2", "Collider3D", "offset_y").empty());
+      CHECK(read(test.root / cube.path) == saved);
+      // One step removes the entity with its collider. The file stays, as an imported mesh does.
+      view.history(false, false);
+      view.history(false, false);
+      CHECK(view.scene_.objects().size() == count - 1 && !has(view, "capsule") && has(view, "cylinder"));
+    }
+
+    // Draws one frame of the whole editor.
+    void frame() {
+      static Appearance appearance;
+      ImGui::NewFrame();
+      CHECK(editor->draw(appearance));
+      ImGui::Render();
+    }
+
+    static bool popup(const char *title) {
+      for(const auto &open : GImGui->OpenPopupStack) if(open.Window && std::string_view(open.Window->Name) == title) return true;
+      return false;
+    }
+
+    // Lines and shapes the 3D view draws over its picture with an entity selected.
+    size_t overlay(ScenePreview &view, const char *key) {
+      view.selected_ = view.scene_.find_object(key, false);
+      size_t vertices = 0;
+      // The first frames lay the window out.
+      for(int i = 0; i < 3; ++i) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize({800, 600});
+        ImGui::Begin("viewport");
+        view.draw_viewport(editor->project_, ImGuiKey_F, ImGuiKey_Space, editor->documents_);
+        vertices = size_t(ImGui::GetWindowDrawList()->VtxBuffer.Size);
+        ImGui::End();
+        ImGui::Render();
+      }
+      return vertices;
+    }
+
+    static void a_selected_spot_light_shows_its_cone_right_after_opening() {
+      EditorTestAccess test;
+      write(test.root / "scenes/torch.scene", "scene 1 Torch\nentity camera\n  Transform3D z=6\n  Camera3D\n"
+        "entity spot\n  Transform3D y=2\n  Light3D kind=2\n");
+      auto &view = test.open("scenes/torch.scene");
+      const auto opened = test.overlay(view, "spot");
+      CHECK(view.commit_three_d(view.selected_, "Light3D", {{"intensity", "3"}}));
+      const auto edited = test.overlay(view, "spot");
+      CHECK(opened == edited);
+      view.history(false, false);
+      CHECK(test.overlay(view, "spot") == edited);
+      CHECK(view.commit_three_d(view.selected_, "Light3D", {{"kind", "1"}}));
+      CHECK(test.overlay(view, "spot") < edited);
+    }
+
+    static void every_colour_has_a_swatch() {
+      EditorTestAccess test;
+      write(test.root / "scenes/colours.scene", "scene 1 Colours\nentity camera\n  Transform3D z=6\n  Camera3D\n"
+        "  Fog3D\n  PostFx3D\nentity beam\n  Transform3D\n  LightBeam3D\nentity lake\n  Transform3D\n  Water3D\n"
+        "entity fire\n  Transform3D\n  ParticleEmitter3D\nentity rope\n  Rope3D\n");
+      auto &view = test.open("scenes/colours.scene");
+      const auto swatches = [&](const char *key) {
+        view.component_disclosure_ = 1;
+        color_drafts().clear();
+        ImGui::NewFrame();
+        ImGui::Begin("inspector");
+        view.draw_object(test.root, test.editor->documents_, view.scene_.find_object(key, false));
+        ImGui::End();
+        ImGui::Render();
+        return color_drafts().size();
+      };
+      CHECK(swatches("camera") == 2);
+      CHECK(swatches("beam") == 1);
+      CHECK(swatches("lake") == 1);
+      CHECK(swatches("fire") == 2);
+      CHECK(swatches("rope") == 1);
+    }
+
+    static void the_startup_scene_changes_without_reopening() {
+      EditorTestAccess test;
+      test.open("scenes/b.scene");
+      auto &project = test.editor->project_;
+      CHECK(project.scene() == "scenes/a.scene");
+      test.editor->change_project([&] { project.set_startup_scene("scenes/b.scene"); });
+      CHECK(test.editor->project_settings_error_.empty() && project.scene() == "scenes/b.scene");
+      CHECK(contains(read(test.root / "blit-project.json"), "\"scene\": \"scenes/b.scene\""));
+      CHECK(contains(project.status(), "scenes/b.scene"));
+      test.editor->change_project([&] { project.set_startup_scene("scenes/missing.scene"); });
+      CHECK(contains(test.editor->project_settings_error_, "scenes/missing.scene") && project.scene() == "scenes/b.scene");
+      test.frame();
+      CHECK(popup("Project settings not saved"));
+      ImGui::ClosePopupsOverWindow(nullptr, false);
+    }
+
+#ifdef _WIN32
+    // Opens a project made the way File > New Project makes one.
+    void create(const char *name, bool three_d) {
+      const auto sdk = fs::u8path(BLIT_EDITOR_TEST_REGISTRY).parent_path().parent_path().parent_path();
+      root = create_native_project(folder.root, name, {}, sdk, three_d);
+      editor = std::make_unique<Editor>(nullptr, root.u8string().c_str(), renderer);
+    }
+
+    static void a_new_3d_project_starts_with_something_to_see() {
+      EditorTestAccess test;
+      test.create("New World", true);
+      CHECK(test.editor->project_.scenes_3d() == Scenes3D::On && test.editor->project_.render_profile3d().width == 320);
+      CHECK(test.editor->active_scene_ && test.editor->active_scene_->path() == "scenes/main.scene");
+      auto &view = test.open("scenes/main.scene");
+      CHECK(view.three_d() && view.refresh_three_d());
+      CHECK(has(view, "camera") && has(view, "sun") && has(view, "floor"));
+      test.create("Flat World", false);
+      CHECK(test.editor->project_.scenes_3d() == Scenes3D::Off && !test.editor->project_.render_profile3d().selected());
+      CHECK(test.open("scenes/main.scene").scene_.objects().empty());
+    }
+
+    static void a_3d_project_has_2d_scenes_too() {
+      EditorTestAccess test;
+      test.create("Mixed World", true);
+      test.editor->new_map_ = test.editor->new_scene_3d_ = false;
+      test.editor->create_viewport_asset(test.root / "scenes/minigame.scene");
+      test.frame();
+      test.frame();
+      CHECK(!popup("Use 3D in this project?"));
+      auto &view = test.open("scenes/minigame.scene");
+      const auto add = [&](const char *key, const char *component) {
+        CHECK(view.edit([&](sdk::SceneError &error) {
+          return view.scene_.add_object(key, {}, false, error) &&
+                 view.scene_.edit_component(uint32_t(view.scene_.objects().size() - 1), view.scene_.type_id(component), true, error);
+        }));
+        test.frame();
+        test.frame();
+      };
+      add("ship", "Transform2D");
+      CHECK(!view.three_d() && !popup("Use 3D in this project?"));
+      // The frame shows what the game's screen shows, also when the text and HUD are doubled.
+      CHECK(view.screen_size_[0] == 320 && view.screen_size_[1] == 240);
+      test.editor->project_.set_render_profile3d({160, 120});
+      view.prepare_scene(test.editor->project_);
+      CHECK(view.screen_size_[0] == 160 && view.screen_size_[1] == 120);
+      test.editor->project_.set_render_profile3d({320, 240, 0, 2});
+      view.prepare_scene(test.editor->project_);
+      CHECK(view.screen_size_[0] == 640 && view.screen_size_[1] == 480);
+      // The first 3D component shows the scene in 3D at once.
+      add("crate", "Transform3D");
+      CHECK(view.three_d());
+    }
+
+    static void the_first_3d_component_offers_3d_and_run_asks_again() {
+      EditorTestAccess test;
+      test.create("Flat World", false);
+      constexpr const char *question = "Use 3D in this project?";
+      auto &view = test.open("scenes/main.scene");
+      auto &prompt = test.editor->scenes_3d_prompt_;
+      const auto add = [&](const char *key, const char *component) {
+        CHECK(view.edit([&](sdk::SceneError &error) {
+          return view.scene_.add_object(key, {}, false, error) &&
+                 view.scene_.edit_component(uint32_t(view.scene_.objects().size() - 1), view.scene_.type_id(component), true, error);
+        }));
+        // One frame notices the edit; the next one shows the question.
+        test.frame();
+        test.frame();
+      };
+      test.frame();
+      add("hero", "Transform2D");
+      CHECK(!popup(question));
+      add("crate", "Transform3D");
+      CHECK(popup(question));
+      // Not Now.
+      prompt.declined = true;
+      ImGui::ClosePopupsOverWindow(nullptr, false);
+      add("barrel", "Transform3D");
+      CHECK(!popup(question));
+      // A start would build a game that cannot load the scene, so it asks instead of starting.
+      test.editor->save_all_files();
+      test.editor->start_game(Project::Launch::Build);
+      CHECK(!test.editor->project_.active() && prompt.start == Project::Launch::Build);
+      test.frame();
+      test.frame();
+      CHECK(popup(question));
+      ImGui::ClosePopupsOverWindow(nullptr, false);
+      prompt.start.reset();
+      test.editor->change_project([&] { test.editor->project_.set_scenes_3d(true); });
+      CHECK(contains(read(test.root / "blit-project.json"), "\"scene3d\": true"));
+      CHECK(!test.editor->ask_for_3d(Project::Launch::Build));
+    }
+#endif
+
     static void an_added_particle_effect_plays_in_the_view_and_refuses_bad_values() {
       EditorTestAccess test;
       auto &view = test.open("scenes/room.scene");
@@ -242,6 +457,16 @@ int main(int argc, char **argv) {
   Test::a_file_changed_on_disk_stops_the_start();
   Test::an_unfinished_component_stops_the_start();
   Test::an_added_mesh_stands_on_the_ground_and_one_undo_removes_it();
+  Test::an_added_floor_stays_level_with_the_ground();
+  Test::an_added_shape_is_solid_and_shares_one_file();
+  Test::a_selected_spot_light_shows_its_cone_right_after_opening();
+  Test::every_colour_has_a_swatch();
+  Test::the_startup_scene_changes_without_reopening();
+#ifdef _WIN32
+  Test::a_new_3d_project_starts_with_something_to_see();
+  Test::a_3d_project_has_2d_scenes_too();
+  Test::the_first_3d_component_offers_3d_and_run_asks_again();
+#endif
   Test::an_added_particle_effect_plays_in_the_view_and_refuses_bad_values();
   Test::an_added_spot_light_is_ready_and_one_undo_removes_it();
   Test::an_added_sprite_is_in_the_middle_of_the_2d_view();

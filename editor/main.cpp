@@ -353,7 +353,8 @@ namespace editor {
           SDL_VERSION(&info.version);
           const auto owner = SDL_GetWindowWMInfo(window, &info) ? info.info.win.window : nullptr;
           try {
-            const auto folder = creation ? create_native_project(creation->parent_path(), creation->filename().u8string(), executable_dir, sdk_dir)
+            const auto folder = creation ? create_native_project(creation->folder.parent_path(), creation->folder.filename().u8string(),
+                                                                 executable_dir, sdk_dir, creation->three_d)
                                          : pick_project_folder(owner, false);
             if(!folder.empty()) editor = std::make_unique<Editor>(address, folder.u8string().c_str(), renderer, editor->viewport_size());
           } catch(const std::exception &error) {

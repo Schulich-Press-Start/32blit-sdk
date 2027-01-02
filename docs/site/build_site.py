@@ -1243,7 +1243,11 @@ def compile_snippets(files: dict) -> None:
                              capture_output=True, text=True).stdout.strip()
     vcvars = Path(install) / "VC/Auxiliary/Build/vcvars64.bat"
     json_include = next(REPO.glob("examples/*/build-windows/_deps/nlohmann_json-src/include"), None)
-    includes = [REPO / path for path in SNIPPET_INCLUDES] + ([json_include] if json_include else [])
+    if json_include is None:
+        warn("--check-snippets: the nlohmann/json headers were not found, because no example has been built in this checkout; "
+             "snippets written but not compiled. Configure one first, for example: cd examples/garden-walk && cmake --preset windows")
+        return
+    includes = [REPO / path for path in SNIPPET_INCLUDES] + [json_include]
     flags = "/nologo /Zs /std:c++17 /EHsc /permissive- /W3 /DWIN32 /DBLIT_SCENE_3D=1 " + " ".join(
         f'/I"{path}"' for path in includes)
     for unit, (path, count) in sorted(files.items()):
@@ -1251,7 +1255,7 @@ def compile_snippets(files: dict) -> None:
         result = subprocess.run(f'cmd /d /s /c "{command}"', capture_output=True, text=True, cwd=REPO)
         # Errors count wherever they are; warnings only in the documentation's own code.
         errors = [line for line in result.stdout.splitlines()
-                  if ": error" in line or (": warning" in line and line.startswith("docs/site/src"))]
+                  if ": error" in line or ": fatal error" in line or (": warning" in line and line.startswith("docs/site/src"))]
         status = "ok" if result.returncode == 0 and not errors else "FAILED"
         print(f"  {unit:<12} {count:>3} snippets  {status}")
         for line in errors:

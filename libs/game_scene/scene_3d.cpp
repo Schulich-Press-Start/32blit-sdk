@@ -2012,8 +2012,7 @@ BLIT3D_VARIANT_BEGIN
     // clip past its end, an enabled=false component, or a frame with no fixed steps) writes nothing.
     //
     // The measured cost is 772 ns per skinned vertex at 1 GHz, so the number of skinned vertices is
-    // the budget and max_skinned_vertices is what holds a scene to it (docs/3DPerformance.md,
-    // miyoo-skinning.json).
+    // the budget and max_skinned_vertices is what holds a scene to it (docs/3DPerformance.md).
     //
     // The caller holds the session mutex: this writes renderer mesh storage, and a Reprojection3D
     // render thread rasterising the same mesh on the other side of that mutex would otherwise read
@@ -4246,13 +4245,14 @@ BLIT3D_VARIANT_BEGIN
     return billboard_corners3d(placed.pose,placed.value,camera,output);
   }
 
-  bool Scene3D::world_to_screen(Vec3D world_point,ProjectPoint3D &output) const noexcept {
+  bool Scene3D::active_camera(Camera3DValue &output) const noexcept {
     auto *state=impl_->active.get();
-    if(!state) return false;
     Error3D error;
-    if(!impl_->render_values(*state,error)) return false;
+    return state && impl_->render_values(*state,error) && impl_->screen_camera(*state,output);
+  }
+  bool Scene3D::world_to_screen(Vec3D world_point,ProjectPoint3D &output) const noexcept {
     Camera3DValue camera;
-    if(!impl_->screen_camera(*state,camera)) return false;
+    if(!active_camera(camera)) return false;
     return project_point3d(world_point,camera,Renderer3D::screen_width(),Renderer3D::screen_height(),output);
   }
   bool Scene3D::sphere_cast_3d(Vec3D origin,Vec3D direction,float max_distance,float radius,uint32_t mask,
@@ -5082,6 +5082,7 @@ BLIT3D_VARIANT_BEGIN
     }
   }
   bool Scene3D::active() const noexcept { return bool(impl_->active); }
+  bool Scene3D::has_3d_entities() const noexcept { return impl_->active && !impl_->active->objects.empty(); }
   bool Scene3D::has_geometry() const noexcept { return impl_->active && Impl::draws_anything(*impl_->active); }
   bool Scene3D::preload_texture(std::string_view texture, SceneError &error) {
     thread_detail::Lock renderer_lock(impl_->session->mutex);

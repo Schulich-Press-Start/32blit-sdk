@@ -112,6 +112,9 @@ The tile size or the order of the letters does not match the picture. See [Fonts
 
 ## 3D views and models
 
+**The game does not load a 3D scene, or the log names an unknown component such as `Transform3D`.**
+The project builds a 2D game. Choose **File > 3D Game** and click **Run**. You do not need to delete the build folder.
+
 **The 3D view shows an error in its corner.**
 The scene could not be prepared, for example because a mesh, material or texture is missing or invalid. Fix the file, then click **View options... > Reload 3D assets**. **Unfinished:** lists components that still need a value; select the entity to see which.
 

@@ -485,6 +485,51 @@ namespace {
     CHECK(blit::get_stereo_audio_frame().left==0);
   }
 
+  void the_project_chooses_how_3d_frames_are_made() {
+    Project project;
+    const std::string camera = "scene 1 Modes\nentity camera\n Transform3D z=5\n Camera3D\n";
+    project.put("motion.scene", camera + "entity box\n Transform3D\n MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json lighting=0\n");
+    sdk::GameScene game{16};
+    sdk::GameScene3D view{game};
+    const blit::Size size{sdk::Renderer3D::screen_width(), sdk::Renderer3D::screen_height()};
+    sdk::Error3D error;
+    Frame shown(size), before(size), after(size);
+    const auto mode = [&](const char *name) {
+      project.put("blit-project.json", std::string("{\"scene\":\"motion.scene\",\"frame_mode\":\"") + name + "\"}");
+      return game.open();
+    };
+    const auto move = [&] {
+      game.world.get<sdk::Transform3D>(game.world.find("box"))->x = 1;
+      CHECK(view.render(after.surface, error) && after.pixels != before.pixels);
+    };
+
+    // A project without the setting draws directly: each frame shows the world as it is.
+    CHECK(game.open() && view.frame_mode() == sdk::ReprojectionMode3D::Off);
+    CHECK(view.render(before.surface, error));
+    move();
+    CHECK(view.render_or_report(shown.surface) && shown.pixels == after.pixels);
+
+    // Overlap shows each picture one frame later, unchanged.
+    CHECK(mode("overlap") && view.frame_mode() == sdk::ReprojectionMode3D::Overlap);
+    CHECK(view.render_or_report(shown.surface) && shown.pixels == before.pixels);
+    move();
+    CHECK(view.render_or_report(shown.surface));
+    CHECK(shown.pixels == (sdk::Reprojection3D::available() ? before.pixels : after.pixels));
+    CHECK(view.render_or_report(shown.surface) && shown.pixels == after.pixels);
+    // The game can change it while it runs.
+    view.set_frame_mode(sdk::ReprojectionMode3D::Off);
+    game.world.get<sdk::Transform3D>(game.world.find("box"))->x = 0;
+    CHECK(view.render_or_report(shown.surface) && shown.pixels == before.pixels);
+
+    // A wrong value keeps the running game and its mode.
+    CHECK(!mode("fast") && view.frame_mode() == sdk::ReprojectionMode3D::Off);
+
+    // A render thread cannot draw a rope, so the scene is drawn directly instead of failing.
+    project.put("motion.scene", camera + "entity rope\n Rope3D start_y=1 end_y=-1\n");
+    CHECK(mode("always") && view.render(before.surface, error));
+    CHECK(view.render_or_report(shown.surface) && shown.pixels == before.pixels);
+  }
+
   void authored_decal_is_reused_through_the_native_game() {
     Project project;
     project.put("motion.scene", "scene 1 Decal\nentity camera\n Transform3D z=5\n Camera3D\n"
@@ -512,6 +557,7 @@ namespace {
 
 int main() {
   authored_decal_is_reused_through_the_native_game();
+  the_project_chooses_how_3d_frames_are_made();
   authored_audio_follows_the_listener_and_a_sealed_room();
   rendering_samples_committed_updates_without_touching_simulation();
   reset_render_interpolation_snaps_to_the_current_pose();

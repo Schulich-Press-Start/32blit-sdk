@@ -208,3 +208,9 @@ if("ThreeD" IN_LIST 32BLIT_FIND_COMPONENTS)
 	endif()
 	set(32BLIT_ThreeD_FOUND TRUE)
 endif()
+
+# Last, and on every load: it sets BLIT_SCENE_3D in the calling project.
+if("Scene" IN_LIST 32BLIT_FIND_COMPONENTS)
+	include("${CMAKE_CURRENT_LIST_DIR}/libs/game_scene/ProjectScene3D.cmake")
+	blit_select_project_scene_3d()
+endif()

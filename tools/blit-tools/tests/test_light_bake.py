@@ -271,6 +271,23 @@ class LightBakeTest(unittest.TestCase):
         _, (page,) = self.bake()
         np.testing.assert_array_equal(page, without)
 
+    def test_the_sky_sets_the_sun_that_is_baked(self):
+        self.floor(material='')
+        floor = 'entity floor\n  Transform3D\n  MeshRenderer3D mesh=assets/floor.mesh.json\n'
+        up = 'rotation_x=-0.70710678 rotation_w=0.70710678'
+        self.scene(floor + f'entity sun\n  Transform3D {up}\n  Light3D r=80 g=120 b=200 intensity=1 ambient=0.4\n')
+        _, (wanted,) = self.bake()
+        # Authored from the side, bright and white; the sky turns it overhead, blue and half as strong.
+        self.scene(floor + 'entity sun\n  Transform3D\n  Light3D intensity=2 ambient=0.8\nentity sky\n  Sky3D time=23\n')
+        arguments = ['bake-lights', 'scenes/level.scene', 'floor', '--project-dir', str(self.project)]
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(blit_tools.main(arguments + '--sky-light 0.000000 -1.000000 0.000000 80 120 200 0.5 0.5'.split()), 0)
+            self.assertEqual(errors.getvalue(), '')
+            page = np.array(Image.open(self.project / 'assets/baked/level_baked_0.png'))
+            np.testing.assert_array_equal(page, wanted)
+            self.assertEqual(blit_tools.main(arguments), 0)
+        self.assertIn('Sky3D sets the directional light', errors.getvalue())
+
     def test_moving_or_already_unlit_entities_are_refused(self):
         self.floor(material='')
         for extra, message in (('\n  Motion3D', 'Motion3D'), ('\n  RigidBody3D', 'RigidBody3D'), ('\n  UvScroll3D scroll_u=1', 'UvScroll3D'),

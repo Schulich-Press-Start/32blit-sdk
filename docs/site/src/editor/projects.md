@@ -11,8 +11,10 @@ A project is a folder with a `blit-project.json` file at its root. The editor op
 On Windows:
 
 1. Choose **File > New Project...**.
-2. Enter a **Project name**. Use 1 to 80 letters, digits, spaces, hyphens or underscores. The name becomes the folder name and the CMake project name.
-3. Click **Create...** and pick a writable parent folder. The editor creates a new child folder with the project name and opens it. It refuses to use a folder that already exists, so it never overwrites a project.
+2. Choose **3D** or **2D**. Nothing is chosen for you, and **Create** stays grey until you choose. You can change it later with **File > 3D Game**, and a 3D game can have [2D scenes too](../start/mixed-scenes.md).
+3. Enter a **Name**. Use 1 to 80 letters, digits, spaces, hyphens or underscores. The name becomes the folder name and the CMake project name.
+4. **Path** is the folder that the project folder goes into. Type another one, or click **Browse for folder...**. It must exist, and you must be able to write in it.
+5. Click **Create**. The editor creates a new child folder with the project name and opens it. It refuses to use a folder that already exists, so it never overwrites a project.
 
 ![The New Project dialog](../images/editor/new-project-dialog.png)
 
@@ -21,8 +23,8 @@ The new project contains:
 | Path | Purpose |
 | --- | --- |
 | `blit-project.json` | The project manifest (see below). |
-| `scenes/main.scene` | An empty startup scene. |
-| `assets/` | An empty folder for your art, sound and data. |
+| `scenes/main.scene` | The startup scene. It is empty in a 2D project. In a 3D project it has a floor, a camera and a sun, so **Run** shows something at once. |
+| `assets/` | A folder for your art, sound and data. A 3D project starts with the floor's mesh and texture in it. |
 | `registry.json` | The list of built-in components and their fields, so scenes can use them before the first build. |
 | `game.cpp`, `CMakeLists.txt`, `CMakePresets.json` | The source of a generic scene game. You can run the project without editing them. |
 | `.gitignore` | Ignores build folders, `CMakeUserPresets.json` and the editor layout file. |
@@ -31,6 +33,16 @@ The new project contains:
 The project is ready for 2D scenes. To run a 3D scene from it, change one line of `CMakeLists.txt` first; see [Run a 3D scene](three-d.md#run-a-3d-scene).
 
 The source files come from `Editor/SceneStarter/` in the packaged editor kit. A development build of the editor without `SceneStarter` uses `templates/scene-game` from the SDK instead, and the new project has no `Runtime/` folder. In that case use **Run** to try the project.
+
+## Change the startup scene
+
+The startup scene is the one the game opens first. Choose it in **File > Startup Scene**, or right-click a scene's tab and choose **Use as startup scene**. The choice is saved at once, and the next **Run** uses it. When the project has more than one scene, the tab of the startup scene says **(startup)**.
+
+## Turn 3D on or off
+
+**File > 3D Game** has a check mark when the game is built with 3D scenes. Choose it to change that. The next **Run** sets the build up again; you do not need to delete the build folder or edit `CMakeLists.txt`.
+
+The editor also offers to turn 3D on when you add the first 3D component to a scene of a 2D project, and when **Run** would build a game that cannot load its 3D scenes. The item is grey when the project's own `CMakeLists.txt` decides.
 
 ## Open a project
 
@@ -78,7 +90,8 @@ The manifest is a JSON object. Only `scene` is required. Paths are project-relat
 | Field | Meaning |
 | --- | --- |
 | `name` | The project name written by **New Project**. The editor itself shows the folder name. |
-| `scene` | The startup scene that **Play**, **Run** and the generic player load first. |
+| `scene` | The startup scene that **Play**, **Run** and the generic player load first. Written by **File > Startup Scene**. |
+| `scene3d` | `true` to build the game with 3D scenes, `false` for a 2D game. Written by **New Project** and **File > 3D Game**. Without it, the `BLIT_SCENE_3D` option of the project's CMake decides. |
 | `registry` | The component registry the editor uses to list components and fields. Without it, the editor looks for `registry.json` in the platform's `build_dir`. |
 | `target` | The CMake target that **Run** and **Live Run** build. |
 | `windows`, `linux` | Settings for each host platform (see the next table). The editor reads the one for the platform it runs on. |
@@ -88,6 +101,7 @@ The manifest is a JSON object. Only `scene` is required. Paths are project-relat
 | `render3d` | The 3D resolution as `{"width": 320, "height": 240}`, with an optional `"guard_band": 16` or `32`, written by **Project Rendering > 3D Resolution** and **Guard band**, and an optional `"output_scale": 2` for a 160x120 or 320x240 size, written by **Sharp text and HUD (2x)**, which [doubles the game's screen](../start/resolution.md#output-scale) around the 3D picture. |
 | `render_fps` | Render target from 1 to 240 frames per second. Default 60. |
 | `motion_interpolation` | `true` to interpolate drawing between fixed updates. Default `false`. |
+| `frame_mode` | How a 3D game makes its frames: `"overlap"`, `"always"` or `"adaptive"`. Without it every frame is drawn directly. Written by **Project Rendering > 3D Frame Mode**. |
 
 Platform fields:
 
@@ -110,6 +124,7 @@ Edit the manifest in **Documents** (open it from **Project Files**). Reopen the 
 
 - **3D Resolution** chooses **Build default**, 160x120, 320x240, 480x272 or 640x480. The choice is saved immediately as `render3d`. The next **Run** or **Live Run** reconfigures the game at that size, and **Preview** starts the matching generic player from `preview_profiles`. The 3D views in the editor also render at this size unless you override it with **View > Viewport resolution**. Changing the size keeps the guard band; **Build default** removes it with `render3d`.
 - **Guard band** chooses **Off**, **16 columns** or **32 columns**, available once a 3D resolution is chosen. The choice is saved immediately as `render3d.guard_band`, and the next **Run** or **Live Run** renders that many extra columns on each side of the game screen (and three quarters as many rows), for [3D reprojection](../start/3d-reprojection.md#the-guard-band). It applies to desktop and Linux builds only: the project's 32blit and web builds ignore it with a CMake warning. The screen, **Preview** and the editor's own 3D views keep the chosen resolution. See [Guard band](../start/resolution.md#guard-band) for the sizes.
+- **3D Frame Mode** chooses how a 3D game makes its frames: **Off** (the default), **Overlap**, **Always** or **Adaptive**. The choice is saved immediately as `frame_mode`, and the next start uses it. Keep **Off** until the game is too slow on the device you build it for. [Choose a mode](../start/3d-reprojection.md#choose-a-mode-without-code) explains what each one costs.
 - **Sharp text and HUD (2x)** draws the game's text and HUD at twice the 3D resolution, available at 160x120 and 320x240. The choice is saved immediately as `render3d.output_scale`, and the next **Run** or **Live Run** builds it and opens a panel of the doubled size. Fonts and HUD art need a larger version to look sharper, and the HUD must be laid out from the screen size. Changing to a resolution that supports it keeps the choice. **Preview** still draws at the 3D resolution, enlarged. See [Output scale](../start/resolution.md#output-scale) for what it costs.
 - **Render target (FPS)** takes a whole number from 1 to 240. **Motion interpolation** turns on interpolation between fixed updates. Click **Save Rendering** to write both. The simulation always runs at 100 Hz, and the target is a limit, not a guarantee of device speed.
 
