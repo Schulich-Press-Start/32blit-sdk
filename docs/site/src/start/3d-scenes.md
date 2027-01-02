@@ -582,10 +582,130 @@ Add `Sky3D` to the camera or to one root entity. It draws a sky with sun, moon, 
 
 - `time` is the hour of the day, from 0 to 24. `day_seconds` is how long a whole day takes; 0 stops the clock. Game code can write `time` whenever it likes.
 - `sunset_yaw` turns the whole sky. At 0 the sun sets towards -z.
-- `clouds` sets how cloudy it is, from 0 to 1, and `cloud_speed` how fast they move. No clouds is the fastest.
+- `clouds` sets how cloudy it is, from 0 to 1, and `cloud_speed` how fast they move. No clouds is the fastest. They can also have [a style of their own](#clouds).
 - `drive_light` lets the sky set the direction and colour of the scene's directional light. Its `intensity`, `ambient` and `shadow_opacity` stay yours: the sky multiplies them by what suits the hour. Turn it off to keep a fixed light.
 
 The sky shows wherever no mesh covers the screen, so remove a painted backdrop first. Moving clouds or a running clock change the picture on every frame, so [[sdk::Renderer3D::set_band_reuse]] cannot save work then. Baked light keeps one time of day.
+
+### Your own sky colours
+
+![A teal sky with orange clouds over a courtyard; the pool and a metal ball have taken its colours](../images/start/3d/sky-tinted.png)
+
+`Sky3D` has five tints, each with a swatch in the editor:
+
+| Fields | What they colour |
+| --- | --- |
+| `sky_r`, `sky_g`, `sky_b` | The upper sky. |
+| `horizon_r`, `horizon_g`, `horizon_b` | The horizon, and fog with `use_sky_color`. |
+| `cloud_r`, `cloud_g`, `cloud_b` | The clouds. |
+| `cloud_shade_r`, `cloud_shade_g`, `cloud_shade_b` | The thick, shaded parts of the clouds, on top of the clouds' tint. |
+| `ground_r`, `ground_g`, `ground_b` | Below the horizon, where no mesh covers it. |
+
+White keeps the normal colour. A strong colour replaces it, a pale one only shifts it, and a dark one darkens it. The time of day still decides how bright the sky is, so a teal sky gets dark at night. Water and [shiny metal](3d-materials.md#shiny-metal) that mirror the sky follow the tints. The sun, moon, stars and the light keep their own colours.
+
+### Clouds
+
+![Two skies: on the left orange cartoon clouds with hard edges and a red shaded side, on the right thin white streaks](../images/start/3d/sky-cloud-styles.png)
+
+These fields change how the moving clouds look. The defaults give soft, natural clouds.
+
+| Field | Default | What it does |
+| --- | --- | --- |
+| `cloud_softness` | 1 | How soft the edges are. At 0 the clouds are a cartoon with two flat tones, lit and shaded. |
+| `cloud_detail` | 0.5 | How much small detail they have, from 0 to 1. |
+| `cloud_size` | 1 | Smaller or larger clouds, from 0.1 to 4. |
+| `cloud_picture` | none | An image with your own cloud shape. |
+
+The left sky above uses `cloud_softness=0`, `cloud_detail=0.2`, an orange cloud tint and a red shade. The right one uses an image of streaks with `cloud_softness=0.6` and `cloud_detail=0.1`.
+
+#### Your own cloud shape
+
+![Round puffs on black that get brighter toward their middle](../images/start/3d/cloud-puffs.png) ![Thin, soft white streaks on black](../images/start/3d/cloud-streaks.png)
+
+Draw a small greyscale image that repeats in both directions, as a floor texture does. It is scaled to 64x64, so a small image is enough; the two above are shown at 256x256. Both sides must be powers of two.
+
+- **Black is clear sky, light grey a cloud's lit rim and white its thick, shaded middle.** The grey levels give the cloud its shape: one that is white all over has a single flat tone.
+- `clouds` still sets the amount. A higher value turns darker greys into cloud too.
+- Set `cloud_detail` to 0 to see only your shape. A little brings small irregular edges back.
+- The image lies flat above you, like a ceiling. Straight up it is large, and toward the horizon it is squeezed into thin bands. So a shape that should be seen from the side, such as a round puff with a flat base, does not look as you drew it.
+- One copy of the image is large. Lower `cloud_size` to about 0.5 for shapes you can recognize. Below about 0.3 the repeating pattern is easy to see.
+
+The clouds are worked out for every eighth pixel of a row and blended between, which makes them fast. **Soft shapes look best.** Hard edges become slightly angular, and details smaller than about 8 pixels on the screen disappear. If you want crisp outlines, flat bases or one special cloud, paint the clouds into [the sky picture](#a-painted-sky) instead. They then turn only with the whole picture.
+
+To switch shapes while the game runs, load the image first with [[sdk::Scene3D::preload_cloud_picture]].
+
+### A painted sky
+
+![A painted teal sky with flat orange clouds behind the same courtyard](../images/start/3d/sky-painted.png)
+
+Set `picture` to an image, and it surrounds the scene instead of the computed sky. It is infinitely far away: it turns with the view, but you never come closer to it, and the camera's `far_plane` and fog do not hide it.
+
+![The picture of this sky: clouds in the upper half, the horizon in the middle and dark ground below](../images/start/3d/sky-teal.png)
+
+Draw a panorama, one image that shows everything around a place:
+
+- **Twice as wide as high**, for example 1024x512. The top edge is straight up, the middle row is the horizon and the bottom edge is straight down. The middle of the image lies toward -Z, its right half toward +X, and the left and right edges meet at +Z, so they must fit together.
+- **Or four times as wide as high**, for example 1024x256, for only the part above the horizon. Below the horizon the last row fades softly into its average colour, so there is no hard line. Use this when the ground always covers the lower half.
+- Both sides are powers of two, as for every texture, and the width is 16 to 2048. Any other shape is an error when the scene loads.
+- At 320x240 with a `fov` of 60, a width of 1024 gives pixels a little larger than the screen's. Clouds near the top are squeezed together on the screen, so keep the top rows simple.
+
+| Field | Default | What it does |
+| --- | --- | --- |
+| `picture` | none | The image. |
+| `picture_smooth` | false | Blend the picture's pixels instead of showing them as squares. Slower. |
+| `picture_yaw` | 0 | Turns the picture to the left, in degrees. |
+| `picture_speed` | 0 | Keeps turning it, in degrees per second. Try 0.5 for a slow drift. Every frame is then different, so bands cannot be reused. |
+| `picture_clouds` | false | Draw the moving clouds over the picture. |
+
+What the other fields do with a picture:
+
+- **The picture replaces** the sky colours, all tints, the sun, moon, stars and clouds. It looks the same at every hour.
+- **Clouds move only if you ask for it.** `picture_speed` turns everything, painted mountains too. To move only the clouds, leave them out of the painting and turn on `picture_clouds`. All cloud fields then work as in the computed sky. They are drawn above the horizon, over anything painted there, so keep painted mountains low.
+- **The light still follows `time`.** With `drive_light` on, set `time` and `sunset_yaw` so the light comes from the painted sun, and leave `day_seconds` at 0. `lens_flare` and the glitter on water use that same place.
+- **Fog, water and metal take the picture's colours.** Fog with `use_sky_color` uses the average colour just above the horizon, water mirrors a smooth blend of the picture's colours, and metal mirrors a small copy of the picture itself.
+
+![Computed orange clouds drifting over a painted sky without clouds](../images/start/3d/sky-picture-clouds.png)
+
+Each picture takes 2 bytes per pixel in the renderer, 1 MB for 1024x512, and as much again for the loaded image.
+
+The scene loads the picture a `Sky3D` names. To switch to another one while the game runs, load it first with [[sdk::Scene3D::preload_sky_picture]]:
+
+```cpp
+#include "game_scene.hpp"
+#include "scene_3d_game.hpp"
+#include "three_d_components.hpp"
+
+// Call after the level loads, outside update().
+bool preload_storm(sdk::GameScene3D &game3d) {
+  sdk::SceneError error;
+  return game3d.scene().preload_sky_picture("assets/storm.png", error);
+}
+
+void start_storm(sdk::GameScene &game) {
+  sdk::Sky3D *sky = game.world.get<sdk::Sky3D>(game.world.find("sky"));
+  if(sky != nullptr) {
+    sdk::set_text(sky->picture, "assets/storm.png");
+  }
+}
+```
+
+### What a sky costs
+
+Extra time per frame on a Miyoo Mini Plus at 1 GHz, at 320x240 with two render threads and nothing but sky on the screen:
+
+| Sky | Looking slightly up | Looking almost straight up |
+| --- | ---: | ---: |
+| Computed, with clouds | about 1.0 ms | about 0.8 ms |
+| Computed, with cartoon clouds | about 1.5 ms | about 1.1 ms |
+| Picture | about 0.8 ms | about 1.4 ms |
+| Picture with `picture_smooth` | about 2.3 ms | about 3.2 ms |
+| Picture with `picture_clouds` | about 1.7 ms | about 1.9 ms |
+
+Parts of a picture that meshes cover cost almost nothing, so a level with walls pays less. [Shiny metal](3d-materials.md#shiny-metal) that mirrors the sky adds about 0.5 ms per frame while `picture_speed` turns a picture. A sudden jump of 3 degrees or more, for example from writing `picture_yaw`, takes about 2.8 ms once.
+
+### When to use a sky mesh instead
+
+Use a mesh only when the sky has depth: mountains or clouds that should move against each other as the camera moves, or parts that are animated on their own. A mesh has to fit inside `far_plane`, stays where you placed it, costs triangles and disappears in fog. You can combine both: a picture for the sky, and a few meshes for what is nearer.
 
 ## Distance fog
 

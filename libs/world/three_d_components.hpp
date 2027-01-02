@@ -464,6 +464,60 @@ namespace sdk {
     bool drive_light = true;
     /// @brief Strength of the glare from looking at the sun, 0 to 1.
     float lens_flare = 0;
+    /// @brief Red part of the upper sky's tint, 0 to 255. White keeps every colour below as it is, and a
+    /// strong colour replaces it; the time of day still sets the brightness.
+    uint32_t sky_r = 255;
+    /// @brief Green part of the upper sky's tint, 0 to 255.
+    uint32_t sky_g = 255;
+    /// @brief Blue part of the upper sky's tint, 0 to 255.
+    uint32_t sky_b = 255;
+    /// @brief Red part of the horizon's tint, 0 to 255. Fog with use_sky_color follows it.
+    uint32_t horizon_r = 255;
+    /// @brief Green part of the horizon's tint, 0 to 255.
+    uint32_t horizon_g = 255;
+    /// @brief Blue part of the horizon's tint, 0 to 255.
+    uint32_t horizon_b = 255;
+    /// @brief Red part of the clouds' tint, 0 to 255.
+    uint32_t cloud_r = 255;
+    /// @brief Green part of the clouds' tint, 0 to 255.
+    uint32_t cloud_g = 255;
+    /// @brief Blue part of the clouds' tint, 0 to 255.
+    uint32_t cloud_b = 255;
+    /// @brief Red part of the tint of the clouds' thick, shaded parts, 0 to 255. It comes on top of the clouds' tint.
+    uint32_t cloud_shade_r = 255;
+    /// @brief Green part of the shaded parts' tint, 0 to 255.
+    uint32_t cloud_shade_g = 255;
+    /// @brief Blue part of the shaded parts' tint, 0 to 255.
+    uint32_t cloud_shade_b = 255;
+    /// @brief Size of the clouds, 0.1 to 4; 1 is normal. Small clouds repeat in a visible pattern.
+    float cloud_size = 1;
+    /// @brief How soft the clouds' edges are: 1 is normal, and 0 is a cartoon with one lit and one shaded tone.
+    float cloud_softness = 1;
+    /// @brief How much small detail the clouds have, 0 to 1; 0.5 is normal.
+    float cloud_detail = .5f;
+    /// @brief The clouds' own shape, or empty for the built-in one: a small image that repeats in both directions.
+    /// Black is clear sky, light grey the lit rim of a cloud and white its thick, shaded part.
+    char cloud_picture[path_field_size] = {};
+    /// @brief Red part of the tint below the horizon, where no mesh covers it, 0 to 255.
+    uint32_t ground_r = 255;
+    /// @brief Green part of the tint below the horizon, where no mesh covers it, 0 to 255.
+    uint32_t ground_g = 255;
+    /// @brief Blue part of the tint below the horizon, where no mesh covers it, 0 to 255.
+    uint32_t ground_b = 255;
+    /// @brief A painted sky, or empty: a panorama twice as wide as high, like MeshRenderer3D::reflection_picture, or
+    /// its upper half, four times as wide as high. It replaces the colours, sun, moon, stars and, without
+    /// picture_clouds, the clouds. The time still sets the light and the place of the lens flare. To switch while the game runs, see
+    /// Scene3D::preload_sky_picture.
+    char picture[path_field_size] = {};
+    /// @brief Blend the picture's pixels instead of showing them as squares; slower.
+    bool picture_smooth = false;
+    /// @brief Turns the picture about y, in degrees: at 0 its middle is at -z, positive turns left.
+    float picture_yaw = 0;
+    /// @brief How fast the picture turns, in degrees per second; positive turns left.
+    float picture_speed = 0;
+    /// @brief Draw the moving clouds over the picture too, with everything that is set for clouds. Above
+    /// about half cover they dim the light, but not the picture.
+    bool picture_clouds = false;
   };
 
   /// @brief Fog that thickens with the distance from the camera. One per scene, on the camera or on an

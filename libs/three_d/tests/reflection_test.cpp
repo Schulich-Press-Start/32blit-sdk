@@ -465,6 +465,47 @@ void follows_the_sky() {
   CHECK(channels(evening.pixels[centre])[0] > 2 * channels(evening.pixels[centre])[2]);
 }
 
+// Metal follows a slowly turning picture over a few calls and then shows exactly what a new picture shows.
+void follows_a_turning_picture() {
+  World world;
+  auto &renderer = *world.renderer;
+  std::vector<uint16_t> pixels(128 * 64);
+  for(size_t i = 0; i < pixels.size(); ++i) pixels[i] = uint16_t((i % 128) * 512 + i / 128);
+  sdk::Sky3DValue sky;
+  OK(renderer.create_sky_picture({pixels.data(), 128, 64}, sky, world.error));
+  const auto picture = renderer.create_reflection(sky, world.error);
+  OK(picture);
+  const auto ball = world.place(reflection_shapes::ball(24, 16));
+  world.look(reflection_shapes::orbit(0, 0, 3));
+  const auto shown = [&](sdk::Texture3D texture) {
+    world.options(ball, unlit(texture));
+    return world.draw();
+  };
+  const auto fresh = [&] {
+    const auto texture = renderer.create_reflection(sky, world.error);
+    OK(texture);
+    const Frame frame = shown(texture);
+    world.options(ball, unlit({}));
+    OK(renderer.destroy(texture, world.error));
+    return frame;
+  };
+  const Frame start = shown(picture);
+  // Less than a texel: not worth a repaint.
+  sky.picture_turn = 0.003f;
+  for(int i = 0; i < 20; ++i) OK(renderer.update_reflection(picture, sky, world.error));
+  CHECK(shown(picture) == start);
+  // Across the end of a turn.
+  sky.picture_turn = 0.995f;
+  for(int i = 0; i < 20; ++i) OK(renderer.update_reflection(picture, sky, world.error));
+  CHECK(shown(picture) == fresh() && !(shown(picture) == start));
+  // A jump shows at once, also in the middle of a repaint.
+  sky.picture_turn = 0.986f;
+  OK(renderer.update_reflection(picture, sky, world.error));
+  sky.picture_turn = 0.4f;
+  OK(renderer.update_reflection(picture, sky, world.error));
+  CHECK(shown(picture) == fresh());
+}
+
 void refuses_wrong_values() {
   World world;
   auto &renderer = *world.renderer;
@@ -586,6 +627,7 @@ int main(int argc, char **argv) {
   mixes_by_strength();
   follows_the_light();
   follows_the_sky();
+  follows_a_turning_picture();
   refuses_wrong_values();
   std::puts("reflection tests passed");
 }

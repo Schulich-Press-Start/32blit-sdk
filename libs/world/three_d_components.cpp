@@ -48,7 +48,11 @@ namespace sdk {
                 alpha_cutoff, blend, filter, depth_bias);
   SDK_COMPONENT(UvScroll3D, scroll_u, scroll_v);
   SDK_COMPONENT(PostFx3D, enabled, bloom_enabled, bloom_threshold, bloom_intensity, exposure, vignette, tint_r, tint_g, tint_b);
-  SDK_COMPONENT(Sky3D, enabled, time, day_seconds, sunset_yaw, clouds, cloud_speed, drive_light, lens_flare);
+  SDK_COMPONENT(Sky3D, enabled, time, day_seconds, sunset_yaw, drive_light, lens_flare,
+                sky_r, sky_g, sky_b, horizon_r, horizon_g, horizon_b, ground_r, ground_g, ground_b,
+                clouds, cloud_speed, cloud_r, cloud_g, cloud_b, cloud_shade_r, cloud_shade_g, cloud_shade_b,
+                cloud_size, cloud_softness, cloud_detail, cloud_picture,
+                picture, picture_smooth, picture_yaw, picture_speed, picture_clouds);
   SDK_COMPONENT(Fog3D, enabled, start, end, r, g, b, use_sky_color, skip_hidden);
   SDK_COMPONENT(Weather3D, enabled, kind, amount, wind_x, wind_z);
   SDK_COMPONENT(LightBeam3D, visible, length, start_width, end_width, r, g, b, strength, forward);
@@ -343,6 +347,18 @@ namespace sdk {
     if(!share(value.clouds)) return "Sky3D clouds must be between zero and one.";
     if(!(std::fabs(value.cloud_speed) <= 1000)) return "Sky3D cloud_speed must be between -1000 and 1000.";
     if(!share(value.lens_flare)) return "Sky3D lens_flare must be between zero and one.";
+    for(const uint32_t channel : {value.sky_r, value.sky_g, value.sky_b, value.horizon_r, value.horizon_g, value.horizon_b,
+                                  value.cloud_r, value.cloud_g, value.cloud_b, value.cloud_shade_r, value.cloud_shade_g, value.cloud_shade_b, value.ground_r, value.ground_g, value.ground_b})
+      if(channel > 255) return "Sky3D colour channels must be between 0 and 255.";
+    if(!(value.cloud_size >= .1f && value.cloud_size <= 4)) return "Sky3D cloud_size must be between 0.1 and 4.";
+    if(!share(value.cloud_softness)) return "Sky3D cloud_softness must be between zero and one.";
+    if(!share(value.cloud_detail)) return "Sky3D cloud_detail must be between zero and one.";
+    if(!std::memchr(value.cloud_picture, 0, sizeof(value.cloud_picture)) || (*value.cloud_picture && !valid_project_relative_path(value.cloud_picture)))
+      return "Sky3D cloud_picture must be an empty or project-relative image path.";
+    if(!std::memchr(value.picture, 0, sizeof(value.picture)) || (*value.picture && !valid_project_relative_path(value.picture)))
+      return "Sky3D picture must be an empty or project-relative image path.";
+    if(!bounded(value.picture_yaw)) return "Sky3D picture_yaw must be a finite angle in degrees.";
+    if(!(std::fabs(value.picture_speed) <= 360)) return "Sky3D picture_speed must be between -360 and 360 degrees per second.";
     return nullptr;
   }
 

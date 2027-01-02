@@ -63,6 +63,7 @@ The flare follows what the player sees:
 
 - It fades when a mesh, a cutout sprite, water or the edge of the screen covers part of the sun, and is gone when all of the sun is covered. No collider is needed.
 - It fades when the sun sets, and under a grey sky (`clouds` above about 0.5). A single cloud in front of the sun does not hide it, and neither does a sprite with `blend` set to **Alpha**.
+- With a [painted sky](3d-scenes.md#a-painted-sky) the flare is at the place `time` and `sunset_yaw` give, so match them to the painted sun.
 - It is drawn over the finished 3D picture, after `PostFx3D`, so `exposure` and `tint` do not change it. Your HUD stays on top.
 
 ## What they cost

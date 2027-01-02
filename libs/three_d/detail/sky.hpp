@@ -61,6 +61,14 @@ struct PreparedSky {
   bool clouds = false;
   uint32_t cloud_phase = 0;
   FieldSteps cloud_steps;
+  // The author's own shape, or null for the renderer's tile.
+  const NoiseTile *cloud_shape = nullptr;
+  uint32_t cloud_detail = 88;
+  float cloud_heights = cloud_tile_heights;
+  // Clouds with harder edges than usual turn opaque `edge_gain` / 16 times as fast, from this thickness on. The
+  // hardest also get every row of their own, because pairs of rows would show as steps.
+  bool sharp = false, own_rows = false;
+  uint8_t edge_start = 0, edge_gain = 16;
   // Cloud colours from thin to thick, in channel levels.
   uint8_t cloud_high[16], cloud_middle[16], cloud_low[16];
 };
@@ -83,8 +91,41 @@ inline int prepare_sky_rows(const Sky3DValue &sky, const View &view, RedBits red
   return horizon;
 }
 
-inline void prepare_sky(const Sky3DValue &sky, const View &view, RedBits red, SkyRow *rows, PreparedSky &out) noexcept {
+// Nothing to draw when `sky.clouds` is 0.
+inline void prepare_clouds(const Sky3DValue &sky, const View &view, RedBits red, PreparedSky &out) noexcept {
   out.view = view;
+  out.clouds = sky.clouds > 0;
+  if(!out.clouds) return;
+  out.cloud_phase = turns(sky.cloud_phase);
+  // The field gathers around its middle, so the useful thresholds do too.
+  const float cover = unit(sky.clouds);
+  const int32_t first = int32_t(32640.0f * (0.72f - 0.5f * cover));
+  out.cloud_steps.set(first, first + 17000);
+  const Channels light = channels(sky.cloud_light, red), shadow = channels(sky.cloud_shadow, red);
+  // Hard clouds have two flat tones, and soft ones only hint at their shadow.
+  const float hard = 1.0f - unit(sky.cloud_softness);
+  const float shade = 0.55f + 0.45f * hard, lit = 0.15f + 0.4f * hard, shaded = 1.0f - 0.35f * hard;
+  out.sharp = hard > 0;
+  out.own_rows = hard > 0.5f;
+  if(out.sharp) {
+    // Narrows the soft edge around the place where it is half opaque.
+    constexpr float most = 240.0f, half = 70.0f;
+    const float wide = most - 224.0f * hard;
+    out.edge_start = uint8_t(half * (1.0f - wide / most) + 0.5f);
+    out.edge_gain = uint8_t(most * 16.0f / wide);
+  }
+  out.cloud_detail = uint32_t(unit(sky.cloud_detail) * 176.0f + 0.5f);
+  out.cloud_heights = cloud_tile_heights * sky.cloud_size;
+  for(int i = 0; i < 16; ++i) {
+    const uint16_t color = plain_color(mix(light, shadow, shade * smooth(lit, shaded, float(i) / 15.0f)));
+    out.cloud_high[i] = uint8_t(color >> 11);
+    out.cloud_middle[i] = color >> 5 & 63;
+    out.cloud_low[i] = color & 31;
+  }
+}
+
+inline void prepare_sky(const Sky3DValue &sky, const View &view, RedBits red, SkyRow *rows, PreparedSky &out) noexcept {
+  prepare_clouds(sky, view, red, out);
   out.horizon = prepare_sky_rows(sky, view, red, rows);
 
   const float disc = sun_radius(view);
@@ -126,21 +167,6 @@ inline void prepare_sky(const Sky3DValue &sky, const View &view, RedBits red, Sk
       out.star[out.stars++] = {int16_t(x), int16_t(y), uint8_t(shown * 64.0f)};
     }
   }
-
-  out.clouds = sky.clouds > 0;
-  if(!out.clouds) return;
-  out.cloud_phase = turns(sky.cloud_phase);
-  // The field gathers around its middle, so the useful thresholds do too.
-  const float cover = unit(sky.clouds);
-  const int32_t first = int32_t(32640.0f * (0.72f - 0.5f * cover));
-  out.cloud_steps.set(first, first + 17000);
-  const Channels light = channels(sky.cloud_light, red), shadow = channels(sky.cloud_shadow, red);
-  for(int i = 0; i < 16; ++i) {
-    const uint16_t color = plain_color(mix(light, shadow, 0.55f * smooth(0.15f, 1.0f, float(i) / 15.0f)));
-    out.cloud_high[i] = uint8_t(color >> 11);
-    out.cloud_middle[i] = color >> 5 & 63;
-    out.cloud_low[i] = color & 31;
-  }
 }
 
 // The background, before any mesh.
@@ -156,16 +182,21 @@ inline void fill_sky(const Band &band, const SkyRow *rows) noexcept {
 
 // Opacity rises quickly with the thickness and levels off without a visible edge. `fade` out of 255
 // clears the clouds toward the horizon.
+template<bool Sharp = false>
 inline void cloud_pixels(uint16_t *pixels, const uint16_t *depth, int begin, int end, const uint16_t *dither, const NoiseTile &tile,
                          const FieldRow &field, const PreparedSky &sky, uint32_t fade) noexcept {
+  const NoiseTile &shape = sky.cloud_shape ? *sky.cloud_shape : tile;
   int32_t left = 0, right = 0;
   for(int x = begin; x < end; ++x) {
     if(x == begin || !(x & 7)) {
-      left = field.at(tile, x >> 3);
-      right = field.at(tile, (x >> 3) + 1);
+      left = field.at(shape, tile, x >> 3);
+      right = field.at(shape, tile, (x >> 3) + 1);
     }
     if(depth[x]) continue;
-    const uint32_t thick = sky.cloud_steps.level(between(left, right, x & 7)), thin = 240 - thick, dense = 225 - (thin * thin >> 8);
+    const uint32_t thick = sky.cloud_steps.level(between(left, right, x & 7));
+    uint32_t solid = thick;
+    if constexpr(Sharp) solid = std::min<uint32_t>((std::max<uint32_t>(thick, sky.edge_start) - sky.edge_start) * sky.edge_gain >> 4, 240);
+    const uint32_t thin = 240 - solid, dense = 225 - (thin * thin >> 8);
     const uint32_t cover = ((dense + (dense >> 4)) * fade) >> 8;
     const uint32_t step = FieldSteps::step(thick, dither[x & 7]), pixel = pixels[x], keep = 256 - cover, round = dither[x & 7] * 4u;
     const uint32_t high = (pixel >> 11) * keep + sky.cloud_high[step] * cover + round;
@@ -177,8 +208,9 @@ inline void cloud_pixels(uint16_t *pixels, const uint16_t *depth, int begin, int
 
 #if BLIT3D_EFFECTS_NEON
 // One or two rows that share the field; `row` counts from the band's first.
-template<int Rows>
+template<int Rows, bool Sharp>
 inline void cloud_groups(const Band &band, int row, int end, const NoiseTile &tile, const FieldRow &field, const PreparedSky &sky, uint32_t fade) noexcept {
+  const NoiseTile &shape = sky.cloud_shape ? *sky.cloud_shape : tile;
   const FieldStepsNeon scale(sky.cloud_steps);
   const uint8x8x2_t colors_high = load_steps(sky.cloud_high), colors_middle = load_steps(sky.cloud_middle), colors_low = load_steps(sky.cloud_low);
   const int16x8_t ramp = field_lanes();
@@ -203,12 +235,15 @@ inline void cloud_groups(const Band &band, int row, int end, const NoiseTile &ti
     }
     if(none(any)) continue;
     const int group = x >> 3;
-    const int32_t left = known == group ? right : field.at(tile, group);
-    right = field.at(tile, group + 1);
+    const int32_t left = known == group ? right : field.at(shape, tile, group);
+    right = field.at(shape, tile, group + 1);
     known = group + 1;
     if(std::max(left, right) <= sky.cloud_steps.offset) continue;
     const uint8x8_t thick = scale.level(between(left, right, ramp));
-    const uint8x8_t thin = vsub_u8(vdup_n_u8(240), thick), dense = vsub_u8(vdup_n_u8(225), vshrn_n_u16(vmull_u8(thin, thin), 8));
+    uint8x8_t solid = thick;
+    if constexpr(Sharp)
+      solid = vmin_u8(vqshrn_n_u16(vmull_u8(vqsub_u8(thick, vdup_n_u8(sky.edge_start)), vdup_n_u8(sky.edge_gain)), 4), vdup_n_u8(240));
+    const uint8x8_t thin = vsub_u8(vdup_n_u8(240), solid), dense = vsub_u8(vdup_n_u8(225), vshrn_n_u16(vmull_u8(thin, thin), 8));
     const uint8x8_t covered = vshrn_n_u16(vmull_u8(vsra_n_u8(dense, dense, 4), faded), 8);
     for(int i = 0; i < Rows; ++i) {
       const PixelBytes old = split(vld1q_u16(pixels[i] + x));
@@ -230,39 +265,45 @@ inline uint32_t set_cloud_row(const PreparedSky &sky, int row, FieldRow &field) 
   const View &view = sky.view;
   // Bends the cloud layer down toward the horizon, so it does not shrink into noise there.
   constexpr float bend = 0.17f, lowest = 0.03f, clear_above = 0.24f;
-  const float height = float(row & ~1) + 0.5f;
+  const float height = sky.own_rows ? float(row) : float(row & ~1) + 0.5f;
   const Vec3D ray = view.ray(-0.5f, height), middle = view.ray(view.center_x - 0.5f, height);
   const float distance = length(middle);
   const uint32_t fade = uint32_t(smooth(lowest, clear_above, middle.y / distance) * 255.0f);
   if(!fade) return 0;
-  const float scale = 1.0f / ((middle.y + bend * distance) * cloud_tile_heights), across = scale / view.focal_x;
+  const float scale = 1.0f / ((middle.y + bend * distance) * sky.cloud_heights), across = scale / view.focal_x;
   field.u = turns(ray.x * scale) + sky.cloud_phase;
   field.v = turns(ray.z * scale);
   field.step_u = turns(view.right.x * across * 8);
   field.step_v = turns(view.right.z * across * 8);
   field.fine_v = sky.cloud_phase;
-  field.fine_weight = 88;
+  field.fine_weight = sky.cloud_detail;
   return fade;
 }
 
-inline void draw_clouds(const Band &band, const PreparedSky &sky, const NoiseTile &tile) noexcept {
+template<bool Sharp>
+inline void draw_cloud_rows(const Band &band, const PreparedSky &sky, const NoiseTile &tile) noexcept {
   FieldRow field;
   int shared = 1;
   for(int y = 0; y < band.rows; y += shared) {
     const int row = band.first_row + y;
-    shared = !(row & 1) && y + 1 < band.rows ? 2 : 1;
+    shared = !sky.own_rows && !(row & 1) && y + 1 < band.rows ? 2 : 1;
     const uint32_t fade = set_cloud_row(sky, row, field);
     if(!fade) continue;
     int x = 0;
 #if BLIT3D_EFFECTS_NEON
     x = band.width & ~7;
-    if(shared == 2) cloud_groups<2>(band, y, x, tile, field, sky, fade);
-    else cloud_groups<1>(band, y, x, tile, field, sky, fade);
+    if(shared == 2) cloud_groups<2, Sharp>(band, y, x, tile, field, sky, fade);
+    else cloud_groups<1, Sharp>(band, y, x, tile, field, sky, fade);
 #endif
     for(int i = y; i < y + shared; ++i)
-      cloud_pixels(band.pixels + size_t(i) * band.pixel_stride, band.depth + size_t(i) * band.depth_stride, x, band.width,
+      cloud_pixels<Sharp>(band.pixels + size_t(i) * band.pixel_stride, band.depth + size_t(i) * band.depth_stride, x, band.width,
                    bayer[(band.first_row + i) & 7], tile, field, sky, fade);
   }
+}
+
+inline void draw_clouds(const Band &band, const PreparedSky &sky, const NoiseTile &tile) noexcept {
+  if(sky.sharp) draw_cloud_rows<true>(band, sky, tile);
+  else draw_cloud_rows<false>(band, sky, tile);
 }
 
 // Stars, sun, moon and clouds, after every mesh and only where depth is 0. Needs the band's depth.

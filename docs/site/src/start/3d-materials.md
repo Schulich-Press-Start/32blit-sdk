@@ -108,7 +108,7 @@ Gold coins, chrome trim and polished swords look like metal because they mirror 
 | `Material` | What the material file says. This is the default. |
 | `None` | Nothing, even if the material is shiny. |
 | `Chrome`, `Gold`, `Copper`, `DarkSteel` | A built-in picture of a bright studio, in the colours of that metal. |
-| `Sky` | The colours and the sun of the scene's `Sky3D`, at every time of day. Without a `Sky3D` it is a plain bright day. Clouds and stars are left out. |
+| `Sky` | The colours and the sun of the scene's `Sky3D`, at every time of day. Without a `Sky3D` it is a plain bright day. Clouds and stars are left out. With a [painted sky](3d-scenes.md#a-painted-sky) it is that picture. |
 | `Picture` | Your own image, named in `reflection_picture`. |
 
 - `reflection_strength`, from 0 to 1, is how much of the surface is mirror. At 1 you see only metal. Lower it to let the mesh's own colour and texture show, for car paint or a worn blade. At 0 the mesh looks exactly as it does without a reflection.

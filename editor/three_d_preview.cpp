@@ -21,6 +21,7 @@
 #include "entity_placement.hpp"
 #include "component_setup.hpp"
 #include "ragdoll_inspector.hpp"
+#include "sky_inspector.hpp"
 #include "scene_field_widgets.hpp"
 #include <misc/cpp/imgui_stdlib.h>
 #include "builtin_defaults.hpp"
@@ -195,9 +196,11 @@ namespace editor {
       ComponentDraft<sdk::Light3D> light;
       ComponentDraft<sdk::Motion3D> motion;
       ComponentDraft<sdk::Ragdoll3D> ragdoll;
+      ComponentDraft<sdk::Sky3D> sky;
+      SkyChoices sky_choices;
       ComponentDraft<sdk::Sprite3D> sprite;
       ComponentDraft<sdk::Ui3D> ui;
-      bool has_transform=false,has_mesh=false,has_camera=false,has_light=false,has_motion=false,has_ragdoll=false,has_sprite=false,has_ui=false;
+      bool has_transform=false,has_mesh=false,has_camera=false,has_light=false,has_motion=false,has_ragdoll=false,has_sky=false,has_sprite=false,has_ui=false;
       std::shared_ptr<const sdk::SpriteAsset3D> sprite_asset;
       std::string sprite_asset_path,sprite_error;
       bool sprite_attempted=false;
@@ -208,6 +211,7 @@ namespace editor {
         if(has_light) f(light);
         if(has_motion) f(motion);
         if(has_ragdoll) f(ragdoll);
+        if(has_sky) f(sky);
         if(has_sprite) f(sprite);
         if(has_ui) f(ui);
       }
@@ -218,6 +222,7 @@ namespace editor {
         if(has_light) f(light);
         if(has_motion) f(motion);
         if(has_ragdoll) f(ragdoll);
+        if(has_sky) f(sky);
         if(has_sprite) f(sprite);
         if(has_ui) f(ui);
       }
@@ -362,6 +367,108 @@ namespace editor {
     }
   }
 
+  namespace {
+    // A list whose entries each explain themselves. Returns the chosen one, or -1.
+    template<size_t N> int choice_combo(const char *id,const char *shown,int current,const char *const (&names)[N],const char *const (&helps)[N]) {
+      int chosen=-1;
+      if(!begin_value_combo(id,shown)) return chosen;
+      for(int i=0;i<int(N);++i) {
+        if(ImGui::Selectable(names[i],i==current)) chosen=i;
+        item_tooltip("%s",helps[i]);
+        if(i==current) ImGui::SetItemDefaultFocus();
+      }
+      ImGui::EndCombo();
+      return chosen;
+    }
+    // Sky3D by what the author wants to see. Only fields that change something now are shown; `show_image` draws a
+    // small picture of an image file.
+    template<class SetHere,class ShowImage> bool sky_controls(const std::vector<std::string> &images,sdk::Sky3D &value,SkyChoices &choices,
+                                                              const SetHere &set_here,const ShowImage &show_image) {
+      const auto help=[](const char *field) {return field_help("Sky3D",field);};
+      bool changed=false;
+      const auto check=[&](const char *label,const char *field,bool &target) {
+        changed|=ImGui::Checkbox(label,&target);item_tooltip("%s",help(field));
+      };
+      const auto number=[&](const char *label,const char *field,float &target,float speed,double low,double high) {
+        property_label(label,0,help(field),set_here(field));ImGui::PushID(field);
+        float next=target;
+        if(numeric_edit<float>("##value",sdk::FieldType::Float,target,next,-1.0f,speed,low,high)) {target=next;changed=true;}
+        ImGui::PopID();
+      };
+      const auto swatch=[&](const char *label,const char *id,const char *red,uint32_t &r,uint32_t &g,uint32_t &b) {
+        changed|=color_swatch(label,id,r,g,b,set_here(red));item_tooltip("White keeps the normal colour. A strong colour replaces it.");
+      };
+      const auto time=[&] {
+        number("Time of day (hours)","time",value.time,.02f,0,24);
+        number("Day length (seconds)","day_seconds",value.day_seconds,1,0,1000000);
+        number("Sunset direction (degrees)","sunset_yaw",value.sunset_yaw,1,-1000000,1000000);
+      };
+      choices.settle(value);
+      check("Draw the sky","enabled",value.enabled);
+      if(!value.enabled) return changed;
+
+      const char *names[sky_preset_count],*helps[sky_preset_count];
+      for(int i=0;i<sky_preset_count;++i) {names[i]=sky_presets[i].name;helps[i]=sky_presets[i].help;}
+      const int preset=choices.choosing_picture||choices.choosing_shape?-1:matching_sky_preset(value);
+      property_label("Preset",0,"Sets the time, colours and clouds in one step. A picture is switched off; Undo brings it back.");
+      if(const int chosen=choice_combo("##preset",preset<0?"Custom":names[preset],preset,names,helps);chosen>=0) {choices.apply(value,sky_presets[chosen]);changed=true;}
+
+      ImGui::SeparatorText("Background");
+      static constexpr const char *backgrounds[]={"Built-in","Picture"};
+      static constexpr const char *background_helps[]={"A sky for the time of day, in your colours.","Your own painted picture, all around the scene."};
+      const auto background=choices.background(value);
+      property_label("Type",0,"What fills the sky. Switching keeps the other one's values.",set_here("picture"));
+      if(const int chosen=choice_combo("##background",backgrounds[int(background)],int(background),backgrounds,background_helps);chosen>=0) {
+        choices.set_background(value,SkyBackground(chosen));changed=true;
+      }
+      const bool painted=choices.background(value)==SkyBackground::Picture;
+      if(painted) {
+        changed|=asset_combo("Sky picture",images,value.picture,sizeof(value.picture),false,set_here("picture"),"",help("picture"));
+        if(*value.picture) show_image(value.picture);
+        number("Starting angle (degrees)","picture_yaw",value.picture_yaw,1,-1000000,1000000);
+        number("Turning speed (degrees/s)","picture_speed",value.picture_speed,.05f,-360,360);
+        check("Smooth","picture_smooth",value.picture_smooth);
+      } else {
+        time();
+        swatch("Sky tint","##sky tint","sky_r",value.sky_r,value.sky_g,value.sky_b);
+        swatch("Horizon tint","##horizon tint","horizon_r",value.horizon_r,value.horizon_g,value.horizon_b);
+        swatch("Ground tint","##ground tint","ground_r",value.ground_r,value.ground_g,value.ground_b);
+      }
+
+      // Clouds over a picture need the picture first.
+      if(!painted || *value.picture) {
+        ImGui::SeparatorText("Clouds");
+        static constexpr const char *kinds[]={"None","Built-in","My shape"};
+        static constexpr const char *kind_helps[]={"No moving clouds; the fastest.","Clouds the SDK makes.","Clouds in the shape of a small image of yours that repeats."};
+        const auto kind=choices.clouds_shown(value);
+        property_label("Type",0,"Clouds that drift across the sky, also over a picture.",set_here("clouds")||set_here("cloud_picture")||set_here("picture_clouds"));
+        if(const int chosen=choice_combo("##clouds",kinds[int(kind)],int(kind),kinds,kind_helps);chosen>=0) {choices.set_clouds(value,SkyClouds(chosen));changed=true;}
+        const auto shown=choices.clouds_shown(value);
+        if(shown==SkyClouds::Shape) {
+          changed|=asset_combo("Cloud shape",images,value.cloud_picture,sizeof(value.cloud_picture),false,set_here("cloud_picture"),"",help("cloud_picture"));
+          if(*value.cloud_picture) show_image(value.cloud_picture);
+        }
+        if(shown!=SkyClouds::None) {
+          // 0 is None, which the list above chooses.
+          number("Amount","clouds",value.clouds,.005f,.01,1);
+          number("Speed","cloud_speed",value.cloud_speed,.02f,-1000,1000);
+          number("Size","cloud_size",value.cloud_size,.01f,.1,4);
+          swatch("Cloud tint","##cloud tint","cloud_r",value.cloud_r,value.cloud_g,value.cloud_b);
+          swatch("Shaded parts","##cloud shade","cloud_shade_r",value.cloud_shade_r,value.cloud_shade_g,value.cloud_shade_b);
+          number("Edge softness","cloud_softness",value.cloud_softness,.005f,0,1);
+          number("Detail","cloud_detail",value.cloud_detail,.005f,0,1);
+        }
+      }
+
+      ImGui::SeparatorText("Light");
+      // A picture looks the same at every hour, but the light still comes from the sun.
+      if(painted) time();
+      check("Sun lights the scene","drive_light",value.drive_light);
+      number("Lens flare","lens_flare",value.lens_flare,.005f,0,1);
+      return changed;
+    }
+  }
+
   struct ThreeDPreviewContext::Impl {
     explicit Impl(SDL_Renderer *r):renderer(r) {}
     SDL_Renderer *renderer;
@@ -378,6 +485,28 @@ namespace editor {
     RunningRagdolls ragdolls;
     std::map<std::string,PreviewView,std::less<>> meshes;
     std::vector<PreviewImage> retired;
+    // Small pictures of image files for the inspector.
+    struct Thumbnail {uint64_t generation=UINT64_MAX;PreviewImage image;std::string error;};
+    std::map<std::string,Thumbnail,std::less<>> thumbnails;
+    void show_thumbnail(const char *path) {
+      auto &entry=thumbnails[path];
+      if(entry.generation!=generation) {
+        entry.generation=generation;
+        if(entry.image.texture) retired.push_back(std::move(entry.image));
+        try {
+          const auto source=assets->image(path);
+          const auto size=source->surface.bounds;
+          entry.error=entry.image.load_rgba(renderer,source->pixels.get(),size.w,size.h);
+        } catch(const std::exception &error) {entry.error=error.what();}
+      }
+      if(!entry.image.texture) {wrapped_hint("%s",entry.error.c_str());return;}
+      // Under the list it belongs to.
+      ImGui::SetCursorScreenPos({std::max(ImGui::GetItemRectMin().x,ImGui::GetCursorScreenPos().x),ImGui::GetCursorScreenPos().y});
+      const float scale=std::min(ImGui::GetContentRegionAvail().x/float(entry.image.width),ImGui::GetFontSize()*5/float(entry.image.height));
+      const ImVec2 size(float(entry.image.width)*scale,float(entry.image.height)*scale);
+      ImGui::Image(reinterpret_cast<ImTextureID>(entry.image.texture.get()),size);
+      item_tooltip("%s, %d x %d pixels",path,entry.image.width,entry.image.height);
+    }
     std::vector<uint32_t> surface_pixels;
     std::vector<uint8_t> rgba;
     std::unique_ptr<blit::Surface> surface;
@@ -463,6 +592,7 @@ namespace editor {
         if(effective(doc,i,registry,collider)&&*collider.convex_mesh) mesh_dependencies(v,collider.convex_mesh);
         if(sdk::Light3D light;effective(doc,i,registry,light)&&light.kind==sdk::LightKind3D::Spot) v.spots[i]=light;
         sdk::Sprite3D sprite;sdk::Ui3D panel;sdk::Decal3D decal;sdk::LightBeam3D beam;sdk::Water3D water;
+        if(sdk::Sky3D sky;effective(doc,i,registry,sky)) {dependency(v,sky.picture);dependency(v,sky.cloud_picture);}
         const bool sprite_present=effective(doc,i,registry,sprite)&&*sprite.asset;
         const bool ui_present=effective(doc,i,registry,panel)&&*panel.asset;
         const bool decal_present=effective(doc,i,registry,decal)&&*decal.texture;
@@ -1198,7 +1328,7 @@ namespace editor {
       try {
         refresh(inspector.transform,inspector.has_transform);refresh(inspector.mesh,inspector.has_mesh);
         refresh(inspector.camera,inspector.has_camera);refresh(inspector.light,inspector.has_light);
-        refresh(inspector.motion,inspector.has_motion);refresh(inspector.ragdoll,inspector.has_ragdoll);refresh(inspector.sprite,inspector.has_sprite);refresh(inspector.ui,inspector.has_ui);
+        refresh(inspector.motion,inspector.has_motion);refresh(inspector.ragdoll,inspector.has_ragdoll);refresh(inspector.sky,inspector.has_sky);refresh(inspector.sprite,inspector.has_sprite);refresh(inspector.ui,inspector.has_ui);
         inspector.revision=revision_;inspector.epoch=three_d_epoch_;
       } catch(const std::exception &error) {notice_=error.what();return false;}
     }
@@ -1275,13 +1405,15 @@ namespace editor {
         }
         if(billboard_controls(value,set_here)) draft.error.clear();
         if(tint_swatch(value,set_here)) draft.error.clear();
+      } else if constexpr(std::is_same_v<T,sdk::Sky3D>) {
+        if(sky_controls(context.texture_choices,value,inspector.sky_choices,set_here,[&](const char *path) {context.show_thumbnail(path);})) draft.error.clear();
       } else if constexpr(std::is_same_v<T,sdk::Ui3D>) {
         if(asset_combo("UI layout",context.ui_choices,value.asset,sizeof(value.asset),false,set_here("asset"))) draft.error.clear();
         if(billboard_controls(value,set_here)) draft.error.clear();
       }
       // The same reflected rows own every remaining native field, including
       // custom registry additions and Sprite3D.clip_bottom; no second inspector.
-      const bool common=std::is_same_v<T,sdk::Transform3D> || std::is_same_v<T,sdk::MeshRenderer3D> || std::is_same_v<T,sdk::Sprite3D> || std::is_same_v<T,sdk::Ui3D>;
+      const bool common=std::is_same_v<T,sdk::Transform3D> || std::is_same_v<T,sdk::MeshRenderer3D> || std::is_same_v<T,sdk::Sky3D> || std::is_same_v<T,sdk::Sprite3D> || std::is_same_v<T,sdk::Ui3D>;
       const bool expanded=!common || ImGui::TreeNode("Advanced / all fields");
       if(expanded) {
         const auto *base=base_for(scene_,object);

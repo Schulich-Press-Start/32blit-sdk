@@ -1,6 +1,8 @@
 // Flows that need the whole editor: saving before a start, and adding an entity from a file.
 #include "../editor_app.hpp"
 #include "../component_setup.hpp"
+#include "../component_draft.hpp"
+#include "../sky_inspector.hpp"
 #include "check.hpp"
 
 #include <cstdio>
@@ -201,6 +203,51 @@ namespace editor {
       CHECK(view.scene_.objects().size() == before && !view.dirty(false));
     }
 
+    // The registry of a game built against this SDK: every Sky3D field there is.
+    void refresh_sky_metadata() {
+      const auto path = root / "registry.json";
+      auto registry = nlohmann::json::parse(read(path));
+      const auto *sky = sdk::component_info<sdk::Sky3D>();
+      auto &fields = registry["components"]["Sky3D"], &defaults = registry["defaults"]["Sky3D"];
+      fields = nlohmann::json::object();
+      defaults = nlohmann::json::object();
+      const sdk::Sky3D usual;
+      for(uint8_t i = 0; i < sky->field_count; ++i) {
+        char text[sdk::max_value_text];
+        CHECK(sdk::format_value(sky->fields[i].type, reinterpret_cast<const char *>(&usual) + sky->fields[i].offset, text, sizeof(text)) >= 0);
+        fields[sky->fields[i].name] = sdk::field_type_name(sky->fields[i].type);
+        defaults[sky->fields[i].name] = text;
+      }
+      write(path, registry.dump());
+    }
+
+    static void a_sky_preset_is_one_undo_step() {
+      EditorTestAccess test;
+      test.refresh_sky_metadata();
+      write(test.root / "scenes/sky.scene", "scene 1 Sky\nentity camera\n  Transform3D z=6\n  Camera3D\nentity sky\n  Sky3D time=9 sunset_yaw=40 picture_yaw=15\n");
+      test.editor = std::make_unique<Editor>(nullptr, test.root.u8string().c_str(), renderer);
+      auto &view = test.open("scenes/sky.scene");
+      const auto sky = view.scene_.find_object("sky", false);
+      const auto value = [&](const char *field) {
+        const auto *text = component_value(view.scene_, view.scene_.objects()[sky], "Sky3D", field);
+        return std::string(text ? text : "");
+      };
+      for(const auto &preset : sky_presets) {
+        ComponentDraft<sdk::Sky3D> draft;
+        sdk::Sky3D before;
+        before.time = 9;
+        before.sunset_yaw = 40;
+        before.picture_yaw = 15;
+        draft.refresh(before);
+        SkyChoices().apply(draft.value, preset);
+        CHECK(view.commit_three_d(sky, "Sky3D", draft.changes()));
+        CHECK(value("time") != "9" && value("sunset_yaw") == "40" && value("picture_yaw") == "15" && value("enabled").empty());
+        CHECK(value("picture").empty() && value("lens_flare").empty());
+        view.history(false, false);
+        CHECK(value("time") == "9" && value("clouds").empty() && value("sky_r").empty() && !view.dirty(false));
+      }
+    }
+
     static void an_added_sprite_is_in_the_middle_of_the_2d_view() {
       EditorTestAccess test;
       auto &view = test.open("scenes/a.scene");
@@ -244,6 +291,7 @@ int main(int argc, char **argv) {
   Test::an_added_mesh_stands_on_the_ground_and_one_undo_removes_it();
   Test::an_added_particle_effect_plays_in_the_view_and_refuses_bad_values();
   Test::an_added_spot_light_is_ready_and_one_undo_removes_it();
+  Test::a_sky_preset_is_one_undo_step();
   Test::an_added_sprite_is_in_the_middle_of_the_2d_view();
 
   ImGui::DestroyContext();

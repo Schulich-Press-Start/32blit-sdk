@@ -1,4 +1,5 @@
 #include "../../tests/support/allocation_guard.hpp"
+#include "../../tests/support/png.hpp"
 #include "scene_3d.hpp"
 #include "project_assets.hpp"
 #include "three_d_components.hpp"
@@ -1425,42 +1426,8 @@ namespace {
     CHECK(frame.capture(runtime.scene)==filtered_perspective);
   }
 
-  // A solid-colour RGBA PNG with an uncompressed zlib stream, decoded by the production loader.
-  void be32(std::string &out, uint32_t value) {
-    for(int shift = 24; shift >= 0; shift -= 8) out += char(value >> shift);
-  }
-  void png_chunk(std::string &png, const std::string &type, const std::string &bytes) {
-    be32(png, uint32_t(bytes.size()));
-    uint32_t crc = 0xffffffff;
-    for(unsigned char byte : type + bytes) {
-      crc ^= byte;
-      for(int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
-    }
-    png += type; png += bytes; be32(png, ~crc);
-  }
-  template<class Pixel>
-  std::string rgba_png(unsigned size, Pixel pixel) {
-    std::string result = "\x89PNG\r\n\x1a\n", header, pixels;
-    be32(header, size); be32(header, size);
-    header += char(8); header += char(6); header.append(3, '\0');
-    png_chunk(result, "IHDR", header);
-    for(unsigned y = 0; y < size; ++y) {
-      pixels += '\0';
-      for(unsigned x = 0; x < size; ++x) for(const auto channel : pixel(x, y)) pixels += char(channel);
-    }
-    std::string deflate = "\x78\x01";
-    deflate += char(1);
-    const uint16_t length = uint16_t(pixels.size()), inverse = uint16_t(~length);
-    deflate += char(length); deflate += char(length >> 8); deflate += char(inverse); deflate += char(inverse >> 8);
-    deflate += pixels;
-    uint32_t a = 1, c = 0;
-    for(unsigned char byte : pixels) { a = (a + byte) % 65521; c = (c + a) % 65521; }
-    be32(deflate, (c << 16) | a);
-    png_chunk(result, "IDAT", deflate); png_chunk(result, "IEND", {});
-    return result;
-  }
   std::string solid_png(unsigned size, unsigned char r, unsigned char g, unsigned char b) {
-    return rgba_png(size, [=](unsigned, unsigned) { return std::array<unsigned char, 4>{r, g, b, 255}; });
+    return test_support::rgba_png(size, size, [=](unsigned, unsigned) { return std::array<unsigned char, 4>{r, g, b, 255}; });
   }
   // RGB565 channels of the pixel at the centre of the last render: red 0-31, green 0-63, blue 0-31.
   struct Rgb565 { unsigned r = 0, g = 0, b = 0; };
@@ -4018,7 +3985,7 @@ namespace {
   // the right half transparent. That split is what proves coverage reaches the quad - a decal drawn
   // as opaque white would fill the whole square instead of half of it.
   std::string split_alpha_png(unsigned size) {
-    return rgba_png(size, [=](unsigned x, unsigned) { return std::array<int, 4>{255, 255, 255, x < size / 2 ? 255 : 0}; });
+    return test_support::rgba_png(size, size, [=](unsigned x, unsigned) { return std::array<int, 4>{255, 255, 255, x < size / 2 ? 255 : 0}; });
   }
 
   void scene_post_effects_grade_the_frame_and_spread_highlights_without_allocating() {
@@ -4062,7 +4029,7 @@ namespace {
 
   void uv_scroll_wraps_on_the_simulation_clock_without_touching_shared_art() {
     Runtime runtime;
-    runtime.project.put("assets/tiles.png", rgba_png(4, [](unsigned x, unsigned y) {
+    runtime.project.put("assets/tiles.png", test_support::rgba_png(4, 4, [](unsigned x, unsigned y) {
       return std::array<int, 4>{x < 2 ? 255 : 0, y < 2 ? 255 : 0, 0, 255};
     }));
     runtime.project.put("scroll.scene", "scene 1 Scroll\nentity water\n Transform3D x=-1.25\n"
@@ -4168,6 +4135,172 @@ namespace {
     CHECK(runtime.scene.execute(packet, frame.surface, nullptr, error));
     return {frame.storage.begin() + Frame::guards, frame.storage.end() - Frame::guards};
   }
+  // Left of its middle the picture is red and right of it green, and its lower half is blue.
+  std::string halves_png(unsigned width, unsigned height, bool ground = true) {
+    return test_support::rgba_png(width, height, [=](unsigned x, unsigned y) {
+      if(ground && y >= height / 2) return std::array<int, 4>{0, 0, 255, 255};
+      return x < width / 2 ? std::array<int, 4>{255, 0, 0, 255} : std::array<int, 4>{0, 255, 0, 255};
+    });
+  }
+  void a_painted_sky_surrounds_the_camera() {
+    auto roomy = config();
+    roomy.renderer.resource_budget_bytes = 256 * 1024;
+    Runtime runtime(roomy);
+    auto &project = runtime.project;
+    project.put("assets/sky.png", halves_png(128, 64));
+    project.put("assets/upper.png", halves_png(128, 32, false));
+    project.put("assets/square.png", solid_png(64, 0, 0, 255));
+    const std::string camera = "scene 1 Painted\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\nentity sky\n Sky3D ";
+    const auto load = [&](const std::string &text) {
+      project.put("painted.scene", camera + text);
+      return runtime.scenes.load("painted.scene", runtime.error);
+    };
+    const auto live = [&] { return runtime.world.get<sdk::Sky3D>(runtime.world.find("sky")); };
+    Frame frame;
+    const int width = sdk::Renderer3D::render_width(), height = sdk::Renderer3D::render_height();
+    const auto at = [&](const std::vector<uint16_t> &pixels, int x, int y) { return pixels[size_t(y) * size_t(width) + size_t(x)]; };
+    constexpr uint16_t red = 31, green = 63 << 5, blue = 31 << 11;
+    const auto ahead = looking({0, 0, 5}, {0, 0, 0});
+
+    CHECK(load("picture=assets/sky.png\n"));
+    const auto picture = frame.capture(runtime.scene, &ahead);
+    CHECK(at(picture, 2, 2) == red && at(picture, width - 3, 2) == green && at(picture, 2, height - 3) == blue);
+    CHECK(replayed(runtime, frame, ahead) == picture);
+    // It never comes nearer, and the far plane does not cut it.
+    auto away = looking({900, 250, 5}, {900, 250, 0});
+    away.far_plane = 1;
+    CHECK(frame.capture(runtime.scene, &away) == picture);
+    // A quarter turn to the left brings what was on the right to the middle.
+    sdk::Error3D error;
+    const auto allocations = test_support::allocations;
+    live()->picture_yaw = 90;
+    CHECK(runtime.scene.render(frame.surface, error, &ahead));
+    CHECK(frame.storage[Frame::guards + size_t(height / 4) * size_t(width) + 2] == green);
+    live()->picture_yaw = 0;
+    live()->picture_speed = 90;
+    runtime.step(100);
+    CHECK(runtime.scene.render(frame.surface, error, &ahead));
+    CHECK(frame.storage[Frame::guards + size_t(height / 4) * size_t(width) + 2] == green);
+    live()->picture_smooth = true;
+    CHECK(runtime.scene.render(frame.surface, error, &ahead));
+    CHECK(test_support::allocations == allocations);
+
+    // Only the upper half: below the horizon its colours fade into their average.
+    CHECK(load("picture=assets/upper.png\n"));
+    const auto upper = frame.capture(runtime.scene, &ahead);
+    // No line at the horizon: just below it the colour has hardly changed.
+    CHECK(at(upper, 2, 2) == red && (at(upper, 2, height / 2 + 1) & 31) >= 28);
+    const auto down = looking({0, 0, 5}, {0, -4, 4});
+    const auto ground = frame.capture(runtime.scene, &down);
+    const auto middle = at(ground, width / 2, height / 2);
+    CHECK((middle & 31) >= 15 && (middle & 31) <= 16 && (middle >> 5 & 63) >= 31 && (middle >> 5 & 63) <= 32 && middle >> 11 == 0);
+
+    // Another picture has to be loaded first.
+    std::strcpy(live()->picture, "assets/sky.png");
+    CHECK(!runtime.scene.render(frame.surface, error, &ahead) && error == sdk::Error3D::InvalidTexture);
+    CHECK(std::strstr(runtime.scene.last_error().message, "preload_sky_picture"));
+    CHECK(runtime.scene.preload_sky_picture("assets/sky.png", runtime.error));
+    CHECK(frame.capture(runtime.scene, &ahead) == picture);
+    *live()->picture = 0;
+    CHECK(frame.capture(runtime.scene, &ahead) != picture);
+
+    CHECK(!load("picture=assets/gone.png\n") && std::strstr(runtime.error.file, "gone.png"));
+    CHECK(!load("picture=assets/square.png\n") && std::strstr(runtime.error.message, "twice as wide as high"));
+    CHECK(!load("picture=assets/sky.png sky_g=256\n"));
+  }
+
+  void clouds_drift_over_a_painted_sky_when_asked() {
+    Runtime runtime;
+    runtime.project.put("assets/sky.png", halves_png(128, 64));
+    const std::string text = "scene 1 Drift\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\nentity sky\n Sky3D picture=assets/sky.png clouds=";
+    runtime.project.put("drift.scene", text + ".6 cloud_speed=40\n");
+    runtime.project.put("still.scene", text + "0\n");
+    const auto up = looking({0, 0, 5}, {0, 1, 0});
+    Frame frame;
+    CHECK(runtime.scenes.load("still.scene", runtime.error));
+    const auto bare = frame.capture(runtime.scene, &up);
+    CHECK(runtime.scenes.load("drift.scene", runtime.error));
+    CHECK(frame.capture(runtime.scene, &up) == bare);
+    runtime.step(20);
+    CHECK(frame.capture(runtime.scene, &up) == bare);
+    auto *sky = runtime.world.get<sdk::Sky3D>(runtime.world.find("sky"));
+    sky->picture_clouds = true;
+    const auto first = frame.capture(runtime.scene, &up);
+    runtime.step(20);
+    const auto second = frame.capture(runtime.scene, &up);
+    CHECK(replayed(runtime, frame, up) == second);
+    const size_t half = bare.size() / 2;
+    size_t covered = 0, moved = 0, below = 0;
+    for(size_t i = 0; i < bare.size(); ++i) {
+      covered += first[i] != bare[i];
+      moved += second[i] != first[i];
+      // The horizon is in the lower half of this view; only the picture is below it.
+      below += bare[i] == 31 << 11 && (i < half || first[i] != bare[i] || second[i] != bare[i]);
+    }
+    CHECK(covered > bare.size() / 8 && moved > bare.size() / 16 && below == 0);
+  }
+
+  void clouds_take_a_style_and_a_shape() {
+    auto roomy = config();
+    roomy.renderer.resource_budget_bytes = 256 * 1024;
+    Runtime runtime(roomy);
+    runtime.project.put("assets/dots.png", test_support::rgba_png(32, 32, [](unsigned x, unsigned y) {
+      const int dx = int(x) - 16, dy = int(y) - 16, grey = dx * dx + dy * dy < 90 ? 255 : 0;
+      return std::array<int, 4>{grey, grey, grey, 255};
+    }));
+    runtime.project.put("assets/odd.png", test_support::rgba_png(3, 3, [](unsigned, unsigned) { return std::array<int, 4>{255, 255, 255, 255}; }));
+    const auto up = looking({0, 0, 5}, {0, 2, 0});
+    Frame frame;
+    const auto picture = [&](const std::string &style) {
+      runtime.project.put("style.scene", "scene 1 Style\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\nentity sky\n Sky3D time=12 clouds=.5" + style + "\n");
+      CHECK(runtime.scenes.load("style.scene", runtime.error));
+      return frame.capture(runtime.scene, &up);
+    };
+    const auto usual = picture("");
+    CHECK(picture(" cloud_softness=1 cloud_detail=.5 cloud_size=1 cloud_shade_r=255 cloud_shade_g=255 cloud_shade_b=255") == usual);
+    for(const char *style : {" cloud_softness=0", " cloud_detail=0", " cloud_size=.5", " cloud_shade_g=0", " cloud_picture=assets/dots.png"})
+      CHECK(picture(style) != usual);
+    auto *sky = runtime.world.get<sdk::Sky3D>(runtime.world.find("sky"));
+    sdk::Error3D error;
+    std::strcpy(sky->cloud_picture, "assets/new.png");
+    CHECK(!runtime.scene.render(frame.surface, error, &up) && error == sdk::Error3D::InvalidTexture);
+    runtime.project.put("assets/new.png", solid_png(8, 0, 0, 0));
+    CHECK(runtime.scene.preload_cloud_picture("assets/new.png", runtime.error));
+    CHECK(runtime.scene.render(frame.surface, error, &up));
+    sky->cloud_size = 0;
+    CHECK(!runtime.scene.render(frame.surface, error, &up) && error == sdk::Error3D::InvalidRenderOptions);
+    for(const char *image : {"gone", "odd"}) {
+      runtime.project.put("bad.scene", std::string("scene 1 Bad\nentity sky\n Sky3D cloud_picture=assets/") + image + ".png\n" + camera_light);
+      CHECK(!runtime.scenes.load("bad.scene", runtime.error) && std::strstr(runtime.error.file, image));
+    }
+  }
+
+  void fog_and_metal_take_the_skys_colours() {
+    auto roomy = config();
+    roomy.renderer.resource_budget_bytes = 256 * 1024;
+    Runtime runtime(roomy);
+    runtime.project.put("assets/blue.png", test_support::rgba_png(64, 32, [](unsigned, unsigned) { return std::array<int, 4>{0, 0, 255, 255}; }));
+    runtime.project.put("assets/white.material.json", "{\"version\":1,\"color\":[255,255,255]}");
+    Frame frame;
+    const auto colour = [&](const std::string &card, const std::string &sky) {
+      runtime.project.put("taken.scene", "scene 1 Taken\nentity hero\n Transform3D\n MeshRenderer3D mesh=assets/quad.mesh.json lighting=0 "
+        "material=assets/white.material.json" + card + "entity sky\n Sky3D time=12 clouds=0" + sky + "\n" + camera_light);
+      CHECK(runtime.scenes.load("taken.scene", runtime.error));
+      sdk::Error3D error;
+      CHECK(runtime.scene.render(frame.surface, error));
+      return centre(frame);
+    };
+    const std::string fog = "\nentity fog\n Fog3D start=.1 end=.2\n", metal = " reflection=6\n";
+    for(const auto &card : {fog, metal}) {
+      const auto plain = colour(card, ""), white = colour(card, " horizon_r=255 sky_g=255 cloud_b=255 ground_r=255");
+      CHECK(same(plain, white) && plain.b > plain.r && plain.r > 15);
+      const auto red = colour(card, " horizon_r=255 horizon_g=0 horizon_b=0 ground_g=0 ground_b=0 sky_g=0 sky_b=0");
+      CHECK(red.r > 24 && red.g <= 1 && red.b <= 1);
+      const auto painted = colour(card, " picture=assets/blue.png");
+      CHECK(painted.r <= 1 && painted.g <= 1 && painted.b >= 30);
+    }
+  }
+
   void light_beam3d_turns_about_its_axis_and_fades_along_it() {
     Runtime runtime;
     // One hangs down, the other leans to the side by 60 degrees.
@@ -4666,4 +4799,8 @@ int main() {
   uv_scroll_wraps_on_the_simulation_clock_without_touching_shared_art();
   scene_post_effects_grade_the_frame_and_spread_highlights_without_allocating();
   the_day_runs_on_the_simulation_clock_and_follows_live_edits();
+  a_painted_sky_surrounds_the_camera();
+  clouds_drift_over_a_painted_sky_when_asked();
+  clouds_take_a_style_and_a_shape();
+  fog_and_metal_take_the_skys_colours();
 }

@@ -11,6 +11,7 @@ namespace sdk {
 struct Affine3D;
 struct Environment3DValue;
 struct Sky3DValue;
+namespace effects { struct SkyPicture; }
 /// @brief Recoverable validation/resource errors. With exceptions disabled, exhaustion
 /// of the platform's underlying STL heap remains a fatal runtime condition.
 enum class Error3D : uint8_t {
@@ -500,18 +501,43 @@ public:
   /// @param error InvalidTexture for missing pixels or a bad size, or the reason create_texture() would give.
   /// @return The picture, or an empty handle on failure.
   Texture3D create_reflection(const Texture3DView& panorama, Error3D& error);
-  /// @brief Create a reflection picture with the colours and the sun of a sky. Clouds and stars are left out.
+  /// @brief Create a reflection picture with the colours and the sun of a sky, or its painted picture. Clouds
+  /// and stars are left out.
   /// @param sky The sky; `enabled` is ignored.
   /// @param error The reason create_texture() would give.
   /// @return The picture, or an empty handle on failure.
   Texture3D create_reflection(const Sky3DValue& sky, Error3D& error);
   /// @brief Repaint a reflection picture after the sky changed; no allocation. An equal sky costs
-  /// nothing, so it can be called every frame.
+  /// nothing, so it can be called every frame. While a painted sky turns slowly, every call repaints a part,
+  /// so the picture follows a few calls later.
   /// @param reflection A live picture from any create_reflection().
   /// @param sky The sky; `enabled` is ignored.
-  /// @param error InvalidHandle for a texture that is not a reflection picture.
+  /// @param error InvalidHandle for a texture that is not a reflection picture, or a sky picture that is gone.
   /// @return false on failure.
   bool update_reflection(Texture3D reflection, const Sky3DValue& sky, Error3D& error);
+  /// @brief Create a painted sky from a panorama: its middle looks along -Z, its left and right edges meet
+  /// at +Z, the top row is straight up and the bottom row straight down. A picture four times as wide as high
+  /// holds only the half above the horizon; below it, its last row fades into one colour.
+  /// @param panorama A width that is a power of two from 16 to 2048, and a height of half or a quarter of it. Alpha is ignored.
+  /// @param sky Receives the picture, and its average colours as top, middle, horizon and ground.
+  /// @param error InvalidTexture for missing pixels or another size, or the reason create_texture() would give.
+  /// @return The picture, or an empty handle on failure. Destroying it also takes it out of the environment.
+  Texture3D create_sky_picture(const Texture3DView& panorama, Sky3DValue& sky, Error3D& error);
+  /// @brief Create a shape for the clouds from a small image that repeats in both directions: black is clear sky,
+  /// light grey the lit rim of a cloud and white its thick, shaded part. It is scaled to 64x64.
+  /// @param image Pixels of any size up to 2048x2048; its brightness counts. Alpha is ignored.
+  /// @param error InvalidTexture for missing pixels or a bad size, or the reason create_texture() would give.
+  /// @return The shape for Sky3DValue::cloud_shape, or an empty handle on failure. Destroying it also takes it out
+  /// of the environment.
+  Texture3D create_cloud_shape(const Texture3DView& image, Error3D& error);
+  /// @brief How a camera sees a sky's picture, for drawing outside render(). Used by Reprojection3D.
+  /// @param sky A sky with a live picture.
+  /// @param camera The camera.
+  /// @param width Width of the frame in pixels.
+  /// @param height Height of the frame in pixels.
+  /// @param picture Receives the view; it is valid until the picture is destroyed.
+  /// @return false without a live picture.
+  bool view_sky_picture(const Sky3DValue& sky, const Camera3DValue& camera, int width, int height, effects::SkyPicture& picture) const noexcept;
   /// @brief Place a mesh in the scene; set its pose with set_transform.
   /// @param mesh A live mesh.
   /// @param texture A live texture, or an empty handle for untextured geometry.
@@ -634,7 +660,8 @@ public:
   /// particles (which fade into the fog) and weather. A default value turns everything off. Every changed
   /// value, so also a moving cloud or a falling drop, makes set_band_reuse() draw all bands again.
   /// @param environment What surrounds the scene.
-  /// @param error InvalidEnvironment for a value that is not finite or out of range, InvalidConfig when
+  /// @param error InvalidEnvironment for a value that is not finite or out of range, InvalidHandle for a sky
+  /// picture or cloud shape from elsewhere, InvalidConfig when
   /// something is switched on before prepare_environment().
   /// @return false on failure, leaving the environment unchanged.
   bool set_environment(const Environment3DValue& environment, Error3D& error);

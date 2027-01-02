@@ -10,7 +10,7 @@
 #include <cstdint>
 
 namespace sdk {
-  namespace effects { struct Fog; struct SkyRow; }
+  namespace effects { struct Fog; struct SkyRow; struct SkyPicture; }
   BLIT3D_VARIANT_BEGIN
   namespace reproject_detail {
     /// Renderer3D::depth_capture() stores depth_numerator * near_plane / view_depth; 0 is background.
@@ -77,8 +77,10 @@ namespace sdk {
     bool vertical_motion(const Source &source, const Map &map, int ox, int oy);
 
     /// The flat ground's mapped area in world units (`y` is its height) and what the renderer shows
-    /// past it: one colour, or with a sky one entry of `sky` per target row.
-    struct Ground { float y, min_x, max_x, min_z, max_z; uint16_t background; const effects::SkyRow *sky = nullptr; };
+    /// past it: one colour, or with a sky one entry of `sky` per target row or a
+    /// painted `picture` seen from the target.
+    struct Ground { float y, min_x, max_x, min_z, max_z; uint16_t background; const effects::SkyRow *sky = nullptr;
+                    const effects::SkyPicture *picture = nullptr; };
     /// Finds a background pixel (depth 0) on the border of `source`, trying index `hint` first and
     /// updating it, and stores its colour. False when the frame shows no background.
     bool find_background(const Source &source, size_t &hint, uint16_t &colour);
