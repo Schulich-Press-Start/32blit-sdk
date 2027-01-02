@@ -165,6 +165,39 @@ namespace {
     CHECK(view.preview.message().empty() && view.leg() == -1);
   }
 
+  // The same change, stepped the way the game steps it: 100 times a second.
+  void a_change_between_clips_looks_as_in_the_game() {
+    View view("clip=walk fade_seconds=0.2");
+    view.update();
+    view.preview.blend_to("idle");
+    view.update();
+    sdk::PreviewRig3D rig;
+    CHECK(view.scene->preview_rig(Twin, rig));
+    auto game = *rig.player;
+    CHECK(game.play(sdk::AnimationPart3D::Body, sdk::find_clip3d(*rig.animations, "walk")));
+    for(int i = 0; i < 50; ++i) game.advance(.01f);
+    CHECK(game.play(sdk::AnimationPart3D::Body, sdk::find_clip3d(*rig.animations, "idle"), {1, true, .2f}));
+    sdk::Affine3D palette[sdk::skeleton3d_max_bones], world[sdk::skeleton3d_max_bones];
+    for(int i = 1; i < 20; ++i) {
+      game.advance(.01f);
+      view.preview.seek(.5f + float(i) * .01f);
+      view.update();
+      CHECK(game.palette({}, palette, world) && near(view.leg(), world[Leg].m[3], 1e-3f));
+      if(i == 10) CHECK(near(view.leg(), (.6f - 1) / 2, 1e-3f));
+    }
+    view.preview.seek(.4f);
+    view.update();
+    CHECK(near(view.leg(), .4f));
+    view.preview.seek(.8f);
+    view.update();
+    CHECK(view.leg() == -1);
+    // Played to the end, it starts again with the first clip.
+    view.preview.seek(view.preview.length());
+    view.preview.play(true);
+    view.update(.05f);
+    CHECK(near(view.leg(), .05f, 1e-3f));
+  }
+
   void the_upper_body_plays_its_own_clip_over_the_body() {
     View view("clip=walk upper_clip=aim upper_bone=spine");
     view.update();
@@ -176,8 +209,12 @@ namespace {
     view.preview.seek(.3f);
     view.update();
     CHECK(near(view.leg(), .3f) && near(view.joint(Hero, Spine).y, 1.6f, 1e-3f));
+    view.preview.choose_upper_clip(std::string());
+    view.update();
+    CHECK(near(view.leg(), .3f) && view.joint(Hero, Spine).y == 1);
     // With the body at rest, the slider follows the upper body.
     view.preview.choose_clip(std::string());
+    view.preview.choose_upper_clip("aim");
     view.update();
     CHECK(view.preview.length() == .5f);
     view.preview.seek(.25f);
@@ -267,6 +304,7 @@ int main() {
   the_slider_and_single_frames_move_the_pose();
   clips_without_a_length_hold_their_pose();
   a_clip_for_another_skeleton_is_refused_and_the_rest_still_works();
+  a_change_between_clips_looks_as_in_the_game();
   the_upper_body_plays_its_own_clip_over_the_body();
   another_selection_a_new_file_and_a_running_game_start_over();
   the_bone_under_the_mouse_is_found_on_any_character();

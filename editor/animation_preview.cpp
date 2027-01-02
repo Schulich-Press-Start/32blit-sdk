@@ -13,6 +13,7 @@
 namespace editor {
   namespace {
     using sdk::AnimationPart3D;
+    constexpr float shortest_ending = .5f;
 
     // A speed of 0 freezes the clip in the game. Played at authored speed here, it can still be judged.
     float playable(float speed) { return speed == 0 ? 1 : speed; }
@@ -38,7 +39,7 @@ namespace editor {
 
   std::string_view AnimationPreview::clip_name() const noexcept { return state_.clip ? std::string_view(*state_.clip) : rig_.animator->clip; }
   std::string_view AnimationPreview::upper_clip_name() const noexcept {
-    return rig_.animator->upper_clip;
+    return state_.upper_clip ? std::string_view(*state_.upper_clip) : rig_.animator->upper_clip;
   }
   bool AnimationPreview::loops() const noexcept { return state_.loop.value_or(rig_.animator->loop); }
 
@@ -48,18 +49,34 @@ namespace editor {
     auto &player = *rig_.player;
     const auto &animator = *rig_.animator;
     const auto *body = find(rig_, state.clip ? std::string_view(*state.clip) : animator.clip);
-    const auto *upper = upper_bone_ < 0 ? nullptr : find(rig_, animator.upper_clip);
+    const auto *upper = upper_bone_ < 0 ? nullptr : find(rig_, state.upper_clip ? std::string_view(*state.upper_clip) : animator.upper_clip);
     player.set_upper_body(upper_bone_);
-    // A clip that runs for one second at the speed T stands at T.
-    if(!player.play(AnimationPart3D::Body, body, {state.time, false}) ||
-       !player.play(AnimationPart3D::UpperBody, upper, {state.upper_time, false})) return false;
-    player.advance(1);
+    if(!state.blend_to) {
+      // A clip that runs for one second at the speed T stands at T.
+      if(!player.play(AnimationPart3D::Body, body, {state.time, false}) ||
+         !player.play(AnimationPart3D::UpperBody, upper, {state.upper_time, false})) return false;
+      player.advance(1);
+      return true;
+    }
+    const float speed = playable(animator.speed);
+    if(!player.play(AnimationPart3D::Body, body, {speed, animator.loop}) ||
+       !player.play(AnimationPart3D::UpperBody, upper, {animator.upper_speed, animator.upper_loop})) return false;
+    player.advance(std::min(state.time, state.change_at));
+    if(state.time < state.change_at) return true;
+    if(!player.play(AnimationPart3D::Body, find(rig_, *state.blend_to), {speed, animator.loop, animator.fade_seconds})) return false;
+    player.advance(state.time - state.change_at);
     return true;
   }
 
   void AnimationPreview::measure() {
     const auto *body = find(rig_, clip_name()), *upper = upper_bone_ < 0 ? nullptr : find(rig_, upper_clip_name());
     upper_leads_ = false;
+    if(state_.blend_to) {
+      const auto *next = find(rig_, *state_.blend_to);
+      const float once = next ? next->duration / std::fabs(playable(rig_.animator->speed)) : 0;
+      length_ = state_.change_at + std::max(rig_.animator->fade_seconds + shortest_ending, once);
+      return;
+    }
     length_ = body ? body->duration : 0;
     if(!(length_ > 0) && upper && upper->duration > 0) {
       upper_leads_ = true;
@@ -70,6 +87,14 @@ namespace editor {
   // Moves every clock on with the runtime's own player, so clips wrap and stop here as they do in the game.
   void AnimationPreview::advance(float seconds) {
     const bool loop = loops();
+    if(state_.blend_to) {
+      const float next = state_.time + seconds;
+      const bool past = next < 0 || next >= length_;
+      if(past && loop) state_.time = next - std::floor(next / length_) * length_;
+      else state_.time = std::clamp(next, 0.0f, length_);
+      if(past && !loop) state_.playing = false;
+      return;
+    }
     if(!pose(state_)) { state_.playing = false; return; }
     auto &player = *rig_.player;
     player.set_playback(AnimationPart3D::Body, playable(rig_.animator->speed), loop);
@@ -84,6 +109,7 @@ namespace editor {
   }
 
   void AnimationPreview::move_to(float seconds) {
+    if(state_.blend_to) { state_.time = std::clamp(seconds, 0.0f, length_); return; }
     auto &leader = upper_leads_ ? state_.upper_time : state_.time;
     // The other clip moves by the same game time.
     advance((seconds - leader) / playable(upper_leads_ ? rig_.animator->upper_speed : rig_.animator->speed));
@@ -126,7 +152,7 @@ namespace editor {
       return redraw;
     }
     // Another animations file may not have the chosen clips.
-    if(!known(rig_, state_.clip)) {
+    if(!known(rig_, state_.clip) || !known(rig_, state_.upper_clip) || !known(rig_, state_.blend_to)) {
       state_ = {};
       changed_ = true;
     }
@@ -181,6 +207,16 @@ namespace editor {
     state_.time = state_.upper_time = 0;
     changed_ = true;
   }
+  void AnimationPreview::choose_upper_clip(std::optional<std::string> name) {
+    state_.upper_clip = std::move(name);
+    state_.upper_time = 0;
+    changed_ = true;
+  }
+  void AnimationPreview::blend_to(std::optional<std::string> name) {
+    state_.blend_to = std::move(name);
+    state_.time = state_.upper_time = 0;
+    changed_ = true;
+  }
   void AnimationPreview::step(int frames) {
     state_.playing = false;
     steps_ += frames;
@@ -189,7 +225,7 @@ namespace editor {
     state_.playing = on;
     if(!on || !rig_.player || loops()) return;
     const float now = upper_leads_ ? state_.upper_time : state_.time;
-    const bool backwards = (upper_leads_ ? rig_.animator->upper_speed : rig_.animator->speed) < 0;
+    const bool backwards = !state_.blend_to && (upper_leads_ ? rig_.animator->upper_speed : rig_.animator->speed) < 0;
     if(backwards ? now > 0 : now < length_) return;
     state_.time = state_.upper_time = 0;
     if(backwards) (upper_leads_ ? state_.upper_time : state_.time) = length_;
@@ -301,11 +337,25 @@ namespace editor {
     };
     const auto own_label = [](std::string_view name, const char *empty) { return name.empty() ? std::string(empty) : std::string(name) + " (saved)"; };
     const auto &animator = *rig_.animator;
-    constexpr const char *rest = "Rest pose";
+    constexpr const char *rest = "Rest pose", *follow = "Follow the body";
     const float wide = font * 9;
     label("Clip", wide, true);
     clip_list("##clip", state_.clip, own_label(animator.clip, rest), rest, animator.clip, [&](auto name) { choose_clip(std::move(name)); });
     item_tooltip("The clip to play here. The scene keeps its own.");
+    label("Change to", wide);
+    clip_list("##change to", state_.blend_to, "No change", rest, {}, [&](auto name) { blend_to(std::move(name)); });
+    item_tooltip("Show how the clip changes into another one, with this entity's fade_seconds.");
+    if(state_.blend_to) {
+      label("after (s)", font * 3.5f);
+      if(numeric_edit<float>("##change at", sdk::FieldType::Float, state_.change_at, state_.change_at, font * 3.5f, .01f, 0, 60)) changed_ = true;
+      item_tooltip("How long the first clip plays before the change.");
+    }
+    if(upper_bone_ >= 0) {
+      label("Upper body", wide);
+      clip_list("##upper", state_.upper_clip, own_label(animator.upper_clip, follow), follow, animator.upper_clip,
+                [&](auto name) { choose_upper_clip(std::move(name)); });
+      item_tooltip("The clip for upper_bone and the bones below it, played over the other one.");
+    }
     toolbar_next("Skeleton", ImGui::GetFrameHeight());
     ImGui::Checkbox("Skeleton", &skeleton_);
     item_tooltip("Show the bones through the model. Point at a bone for its name, and click it to light it up with the bones below it.");
@@ -323,6 +373,10 @@ namespace editor {
     timeline.speed = state_.speed;
     timeline.playing = state_.playing;
     timeline.loop = loops();
+    if(state_.blend_to) {
+      timeline.mark_start = state_.change_at;
+      timeline.mark_end = state_.change_at + animator.fade_seconds;
+    }
     const bool looped = timeline.loop;
     const auto result = draw_preview_timeline("timeline", timeline);
     state_.speed = timeline.speed;
@@ -332,6 +386,7 @@ namespace editor {
     else if(timeline.playing != state_.playing) play(timeline.playing);
 
     if(!message_.empty()) wrapped_hint("%.*s", int(message_.size()), message_.data());
+    else if(state_.blend_to && !(animator.fade_seconds > 0)) wrapped_hint("fade_seconds is 0, so the clip changes at once. Try 0.2.");
     else if(animator.speed == 0) wrapped_hint("speed is 0, so the clip stands still in the game. It plays at normal speed here.");
     ImGui::PopID();
     height_ = ImGui::GetCursorPosY() - top;

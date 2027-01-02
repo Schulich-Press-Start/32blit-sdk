@@ -304,6 +304,9 @@ void set_running(sdk::Entity player, bool running) {
 }
 ```
 
+To find a good value, watch the change in the editor: see
+[Preview animations](../editor/three-d.md#preview-animations).
+
 - The old clip keeps playing while it fades out, so the feet do not freeze.
 - You can change clip again during a fade. The new fade starts from the pose on show, so nothing jumps.
 - A new clip always starts at its beginning. Clips may have different lengths, and a clip that does

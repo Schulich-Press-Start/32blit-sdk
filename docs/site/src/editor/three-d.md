@@ -128,7 +128,7 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 
 ## Preview animations
 
-Select an entity with an `Animator3D`, and the view shows a row of controls below it. You can play its clips and look at the skeleton without starting the game.
+Select an entity with an `Animator3D`, and the view shows a row of controls below it. You can play its clips, look at the skeleton and judge a blend without starting the game.
 
 <!-- shot: editor/3d/animation-preview.png | keeper selected, clip stride in the middle, Skeleton on with the upper body in orange, the two control rows below the view; examples/amberwell-courtyard, scenes/courtyard.scene -->
 
@@ -140,9 +140,13 @@ Select an entity with an `Animator3D`, and the view shows a row of controls belo
 | **Loop** | Start again at the end, or stop there. It begins as the entity's `loop`. |
 | **Speed** | Slows the preview down or speeds it up. 1 is the speed in the game, with the entity's own `speed` included. |
 | Time slider | Drag it to any moment. The second number is the length of the clip. A clip with one pose has no length, so there is nothing to play. |
+| **Change to** | Shows the change from **Clip** to another one. |
+| **Upper body** | The clip for the upper body. It appears once `upper_bone` is set. |
 | **Skeleton** | Draws the bones over the model. |
 
 These controls only change the view. The scene is not edited, and there is nothing to save or undo. The preview starts over when you select something else, reload the scene or its files, or start the game. To keep a clip, choose it in the `clip` field of the inspector.
+
+**See a blend.** Set `fade_seconds` in the inspector, for example to 0.2, then choose a clip under **Change to**. The orange part of the slider is the change: drag through it slowly, or lower **Speed**. Use **after (s)** to start the change at another moment, such as with the other foot in front. The view blends with the same code as the game.
 
 **See the skeleton.** Turn on **Skeleton** and point at a bone to read its name. Click a bone to light it up together with all bones below it. The upper body is orange. While you choose `upper_bone` in the inspector, the bone you point at in the list lights up in the view with everything that belongs to it, also when **Skeleton** is off.
 

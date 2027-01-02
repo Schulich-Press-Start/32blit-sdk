@@ -25,9 +25,13 @@ namespace editor {
 
     /// @brief The user's choices. The defaults show the scene as it is saved.
     struct State {
-      /// Clip; empty text is the rest pose. Without a value, the entity's own.
-      std::optional<std::string> clip;
-      /// Seconds into the clip. The upper body's clip has its own clock.
+      /// Clip and upper-body clip; empty text is the rest pose or "follow the body". Without a value, the entity's own.
+      std::optional<std::string> clip, upper_clip;
+      /// Clip to change to, with the entity's fade_seconds; empty text is the rest pose. Without a value, no change.
+      std::optional<std::string> blend_to;
+      /// Seconds the first clip plays before the change.
+      float change_at = .5f;
+      /// Seconds into the clip, or from the start of the change. The upper body's clip has its own clock.
       float time = 0, upper_time = 0;
       /// Starts again at the end. Without a value, as the entity's `loop` says.
       std::optional<bool> loop;
@@ -58,11 +62,17 @@ namespace editor {
     /// @brief Choose the clip and go to its start.
     /// @param name Clip name, empty for the rest pose, or no value for the entity's own.
     void choose_clip(std::optional<std::string> name);
+    /// @brief Choose the clip of the upper body.
+    /// @param name Clip name, empty to follow the body, or no value for the entity's own.
+    void choose_upper_clip(std::optional<std::string> name);
+    /// @brief Choose the clip to change to, and go to the start.
+    /// @param name Clip name, empty for the rest pose, or no value for no change.
+    void blend_to(std::optional<std::string> name);
     /// @brief Play or pause. Playing from the end starts again.
     void play(bool on);
     /// @brief Start again at the end, or stop there.
     void set_loop(bool on) { state_.loop = on; }
-    /// @brief Show a moment of the clip. Takes effect at the next update().
+    /// @brief Show a moment of the clip or the change. Takes effect at the next update().
     /// @param seconds From 0 to length().
     void seek(float seconds) { seek_ = seconds; }
     /// @brief Pause and move by single frames. Takes effect at the next update().
