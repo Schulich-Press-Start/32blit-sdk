@@ -168,7 +168,7 @@ else()
     editor_project_dialogs.cpp editor_project_rename.cpp)
   target_include_directories(${editor_target} PRIVATE ../libs/three_d)
   target_sources(${editor_target} PRIVATE sdk_api.cpp three_d_preview.cpp three_d_documents.cpp project_references.cpp three_d_grid.cpp three_d_rotation.cpp three_d_game_frame.cpp)
-  target_sources(${editor_target} PRIVATE three_d_transform.cpp collision_shape_3d.cpp collision_tools_3d.cpp)
+  target_sources(${editor_target} PRIVATE three_d_transform.cpp collision_shape_3d.cpp collision_fit_3d.cpp collision_tools_3d.cpp)
   target_link_libraries(${editor_target} PRIVATE EditorPreview3D BlitModelImport)
   target_link_libraries(${editor_target} PRIVATE ${editor_sdl} Threads::Threads)
   option(BLIT_EDITOR_TESTS "Build native 3D editor interaction tests" OFF)
@@ -255,6 +255,9 @@ else()
     editor_test(CollisionShape
       SOURCES tests/collision_shape_test.cpp collision_shape_3d.cpp sdk_api.cpp ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
       LIBS BlitScene3D_160x120 BlitEngine)
+    editor_test(CollisionFit
+      SOURCES tests/collision_fit_test.cpp collision_fit_3d.cpp sdk_api.cpp ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
+      LIBS BlitProjectAssets)
     editor_test(ThreeDDescriptorSave SOURCES tests/three_d_descriptor_test.cpp sdk_api.cpp LIBS BlitProjectAssets)
   endif()
 endif()

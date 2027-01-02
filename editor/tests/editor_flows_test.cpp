@@ -387,6 +387,24 @@ namespace editor {
       CHECK(test.overlay(flat, "spot") > plain && !flat.dirty(false));
     }
 
+    static void a_fit_on_an_instance_is_an_override_and_one_undo_step() {
+      EditorTestAccess test;
+      test.write_mesh();
+      write(test.root / "scenes/yard.scene", "scene 1 Yard\nprefab crate\n  Transform3D\n  MeshRenderer3D mesh=assets/stone-wall.mesh.json\n"
+        "  Collider3D category=4\nentity camera\n  Transform3D z=6\n  Camera3D\nentity one : crate\n  Transform3D x=1\nentity bare\n  Transform3D\n  Collider3D\n");
+      auto &view = test.open("scenes/yard.scene");
+      const auto one = view.scene_.find_object("one", false), crate = view.scene_.find_object("crate", true);
+      CHECK(view.fit_collision_3d(test.root, one, "Collider3D", false).empty() && !view.dirty(false));
+      CHECK(contains(view.fit_collision_3d(test.root, view.scene_.find_object("bare", false), "Collider3D", false), "MeshRenderer3D"));
+      CHECK(view.fit_collision_3d(test.root, one, "Collider3D", true).empty());
+      CHECK(value(view, "one", "Collider3D", "offset_y") == "-2" && value(view, "one", "Collider3D", "category") == "4");
+      CHECK(!component_value(view.scene_, view.scene_.objects()[crate], "Collider3D", "offset_y"));
+      view.history(false, false);
+      CHECK(!view.dirty(false) && value(view, "one", "Collider3D", "offset_y").empty());
+      CHECK(view.fit_collision_3d(test.root, crate, "Collider3D", true).empty());
+      CHECK(value(view, "one", "Collider3D", "offset_y") == "-2");
+    }
+
     static void an_added_sprite_is_in_the_middle_of_the_2d_view() {
       EditorTestAccess test;
       auto &view = test.open("scenes/a.scene");
@@ -439,6 +457,7 @@ int main(int argc, char **argv) {
   Test::an_added_particle_effect_plays_in_the_view_and_refuses_bad_values();
   Test::an_added_spot_light_is_ready_and_one_undo_removes_it();
   Test::an_added_sprite_is_in_the_middle_of_the_2d_view();
+  Test::a_fit_on_an_instance_is_an_override_and_one_undo_step();
   Test::collision_outlines_show_for_every_entity_only_when_asked();
 
   ImGui::DestroyContext();

@@ -1,6 +1,10 @@
 #include "collision_tools_3d.hpp"
+#include "scene_preview.hpp"
 
 #ifndef __EMSCRIPTEN__
+#include "collision_fit_3d.hpp"
+#include "component_draft.hpp"
+#include "component_setup.hpp"
 #include "three_d_variant.hpp"
 #include "three_d_zone_overlay.hpp"
 #include "../libs/game_scene/project_assets.hpp"
@@ -101,6 +105,51 @@ namespace editor {
       if(entry.trigger) { trigger_outline3d(*entry.trigger, world, outline_); show(2); }
     }
     legend(draw, frame, notes_);
+  }
+
+  std::string ScenePreview::fit_collision_3d(const std::filesystem::path &root, uint32_t object, std::string_view name, bool apply) {
+    const auto entity = scene_.objects()[object];
+    const auto *path = component_value(scene_, entity, "MeshRenderer3D", "mesh");
+    if(!path || !*path) return "Add a MeshRenderer3D with a mesh to this entity to fit to it.";
+    const std::string mesh_path = path;
+    auto collider = component<sdk::Collider3D>(scene_, entity);
+    auto character = component<sdk::CharacterController3D>(scene_, entity);
+    try {
+      const auto assets = assets_3d(root);
+      const auto mesh = assets->mesh3d(mesh_path);
+      if(!apply) {
+        // Only the vertex count can stop a fit before the mesh is measured.
+        if(name != "Collider3D" || !collider || collider->shape != sdk::PhysicsShape3D::Convex) return {};
+        return fit_collider3d(std::vector<view3d::Vec>(mesh->vertices.size()), mesh_path, *collider);
+      }
+      const auto *skeleton_path = component_value(scene_, entity, "Animator3D", "skeleton");
+      const auto skeleton = skeleton_path && *skeleton_path ? assets->skeleton3d(skeleton_path) : nullptr;
+      const auto points = resting_points3d(*mesh, skeleton.get());
+      std::string problem;
+      const auto commit = [&](const auto &before, const auto &after) {
+        ComponentDraft<std::decay_t<decltype(before)>> draft;
+        draft.refresh(before);
+        draft.value = after;
+        if(draft.changed_count() && !commit_three_d(object, name, draft.changes())) problem = notice_;
+      };
+      if(name == "Collider3D" && collider) {
+        const auto before = *collider;
+        problem = fit_collider3d(points, mesh_path, *collider);
+        if(problem.empty()) commit(before, *collider);
+      } else if(name == "CharacterController3D" && character) {
+        sdk::Affine3D world;
+        // A prefab is not placed, so only its own scale and turn count.
+        if(entity.prefab || !prepared_world_transform(object, world)) {
+          sdk::Transform3DValue value;
+          if(const auto transform = component<sdk::Transform3D>(scene_, entity); transform && !sdk::to_transform3d_value(*transform, value)) world = sdk::affine3d(value);
+        }
+        const auto before = *character;
+        problem = fit_character3d(points, world, *character);
+        if(problem.empty()) commit(before, *character);
+      }
+      if(!problem.empty()) notice_ = problem;
+      return problem;
+    } catch(const std::exception &error) { return std::string("The mesh cannot be measured: ") + error.what(); }
   }
 }
 #endif

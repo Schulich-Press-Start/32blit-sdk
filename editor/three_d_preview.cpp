@@ -875,6 +875,11 @@ namespace editor {
     return prepared || !was_ready || unfinished;
   }
 
+  std::shared_ptr<sdk::ProjectAssets> ScenePreview::assets_3d(const fs::path &root) {
+    auto &context=*three_d_context_->impl_;context.project(root);
+    return context.assets;
+  }
+
   std::vector<std::string> ScenePreview::rig_names(std::string_view path, const char *list) const {
     std::vector<std::string> names;
     if(path.empty()) return names;

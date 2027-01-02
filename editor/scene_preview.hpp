@@ -1,6 +1,7 @@
 #pragma once
 
 #include "canvas_view.hpp"
+#include "collision_box_2d.hpp"
 #include "edit_history.hpp"
 #include "scene.hpp"
 #include "scene_metadata.hpp"
@@ -32,6 +33,7 @@ namespace sdk { struct Affine3D; }
 
 #ifndef __EMSCRIPTEN__
 namespace editor { class CollisionTools3D; }
+namespace sdk { class ProjectAssets; }
 #endif
 
 namespace editor {
@@ -344,8 +346,19 @@ namespace editor {
     // The object's BoxCollider2D as the game reads it; empty when it has none or the box is off.
     std::optional<sdk::BoxCollider2D> box_collider(uint32_t object) const;
     void draw_box_collider(ImDrawList &draw, uint32_t object, double x, double y, const CanvasProjection &project, float stroke) const;
+    // The collision controls under a component's header. Returns true after an edit, which invalidates the
+    // inspector's scene references.
+    bool draw_collision_tools(const std::filesystem::path &root, uint32_t object, const sdk::ComponentInfo &type);
     // Says what the game ignores or replaces in a collision component.
     void draw_collision_notes(uint32_t object, std::string_view component);
+    bool write_box_collider(uint32_t object, const sdk::BoxCollider2D &before, const sdk::BoxCollider2D &after);
+    // Measures the sprite's visible pixels, or its whole frame. Returns why it cannot; empty on success.
+    std::string fit_box_collider(const std::filesystem::path &root, uint32_t object, bool whole_frame, sdk::BoxCollider2D &box);
+#ifndef __EMSCRIPTEN__
+    std::shared_ptr<sdk::ProjectAssets> assets_3d(const std::filesystem::path &root);
+    // Fits a collider or character to the entity's mesh as one Undo step, or only says why it cannot. Empty on success.
+    std::string fit_collision_3d(const std::filesystem::path &root, uint32_t object, std::string_view component, bool apply);
+#endif
     void place_sprite(std::string_view stem, float x, float y);
     void place_sprite_in_view(std::string_view stem);
     void changed(bool ok, const sdk::SceneError &error);
@@ -454,6 +467,9 @@ namespace editor {
     };
     SpritePreview &sprite_descriptor(const std::filesystem::path &root, std::string_view asset, bool inspect);
     const SpritePreview &sprite_preview(const std::filesystem::path &root, std::string_view asset);
+    // The sheet cell a still sprite shows, without the part clip_bottom hides.
+    struct SpriteCell { const SpritePreview *preview; PixelBox region; };
+    std::optional<SpriteCell> sprite_cell(const std::filesystem::path &root, const sdk::Sprite &sprite);
     std::map<std::string, SpritePreview, std::less<>> sprite_previews_;
     struct DoorSourceStamp {
       std::filesystem::path file;

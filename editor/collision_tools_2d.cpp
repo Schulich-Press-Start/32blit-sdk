@@ -1,10 +1,12 @@
-#include "scene_preview.hpp"
+#include "scene_preview_internal.hpp"
+#include "component_draft.hpp"
 #include "toolbar.hpp"
 #ifndef __EMSCRIPTEN__
 #include "collision_tools_3d.hpp"
 #endif
 
 #include <imgui.h>
+#include <cmath>
 
 namespace editor {
   std::optional<sdk::BoxCollider2D> ScenePreview::box_collider(uint32_t object) const {
@@ -24,6 +26,104 @@ namespace editor {
     const bool selected = object == selected_;
     draw.AddPolyline(points, 4, IM_COL32(0, 0, 0, selected ? 255 : 110), ImDrawFlags_Closed, (selected ? 4 : 3) * stroke);
     draw.AddPolyline(points, 4, IM_COL32(233, 151, 55, selected ? 255 : 190), ImDrawFlags_Closed, (selected ? 2 : 1) * stroke);
+  }
+
+  std::optional<ScenePreview::SpriteCell> ScenePreview::sprite_cell(const fs::path &root, const sdk::Sprite &sprite) {
+    if(!*sprite.asset || !(sprite.clip_bottom >= 0 && sprite.clip_bottom < 1)) return std::nullopt;
+    const auto &preview = sprite_preview(root, sprite.asset);
+    const auto &descriptor = preview.descriptor;
+    const auto clip = *sprite.clip ? descriptor.clips.find(sprite.clip) : descriptor.clips.begin();
+    if(preview.descriptor_error || !preview.pixels.pixels || (*sprite.clip && clip == descriptor.clips.end())) return std::nullopt;
+    const int width = int(descriptor.frame_width), height = int(descriptor.frame_height);
+    const int columns = preview.pixels.width / width, rows = preview.pixels.height / height;
+    const unsigned cell = clip == descriptor.clips.end() || clip->second.frames.empty() ? 0 : clip->second.frames.front().cell;
+    if(columns <= 0 || cell >= unsigned(columns) * unsigned(rows)) return std::nullopt;
+    const int shown = height - int(std::floor(double(height) * double(sprite.clip_bottom)));
+    return SpriteCell{&preview, {int(cell) % columns * width, int(cell) / columns * height, width, shown}};
+  }
+
+  std::string ScenePreview::fit_box_collider(const fs::path &root, uint32_t object, bool whole_frame, sdk::BoxCollider2D &box) {
+    sdk::Sprite sprite;
+    bool present = false;
+    sdk::SceneError error;
+    if(!scene_.decode(scene_.objects()[object], sprite, present, error) || !present || !*sprite.asset) return "Add a Sprite to this entity to fit the box to it.";
+    if(const auto *map = tiles().map(); map && map->projection.kind != blit::MapProjectionKind::Orthogonal)
+      return "Fitting needs a map with square or rectangular tiles.";
+    const auto cell = sprite_cell(root, sprite);
+    if(!cell) return "The picture of this sprite cannot be read.";
+    const auto pixels = whole_frame ? PixelBox{0, 0, cell->region.width, cell->region.height}
+                                    : visible_pixels(cell->preview->pixels.pixels.get(), cell->preview->pixels.width, cell->region);
+    if(!pixels) return "The first frame of this sprite is empty.";
+    fit_box(sprite, cell->region.width, *pixels, box);
+    return {};
+  }
+
+  bool ScenePreview::write_box_collider(uint32_t object, const sdk::BoxCollider2D &before, const sdk::BoxCollider2D &after) {
+    ComponentDraft<sdk::BoxCollider2D> draft;
+    draft.refresh(before);
+    draft.value = after;
+    const auto changes = draft.changes();
+    const auto id = scene_.type_id("BoxCollider2D");
+    if(changes.empty() || id == UINT16_MAX) return false;
+    return edit([&](auto &error) {
+      const auto &type = *scene_.type(id);
+      for(const auto &[name, value] : changes) {
+        const auto *field = sdk::find_field(type, name.c_str());
+        const std::string_view text = value;
+        if(!field || !scene_.edit_field(object, id, uint8_t(field - type.fields), &text, error)) return false;
+      }
+      return true;
+    });
+  }
+
+  bool ScenePreview::draw_collision_tools(const fs::path &root, uint32_t object, const sdk::ComponentInfo &type) {
+    const std::string_view name = type.name;
+    const bool flat = name == "BoxCollider2D", fits_mesh = name == "Collider3D" || name == "CharacterController3D";
+    if(!flat && !fits_mesh && name != "TriggerVolume3D") return false;
+#ifdef __EMSCRIPTEN__
+    if(!flat) return false;
+#else
+    if(!flat && !three_d_context_) return false;
+#endif
+    bool edited = false;
+    if(writable_ && scene_.objects()[object].source == 0) {
+      std::string problem;
+      if(flat) {
+        sdk::BoxCollider2D before;
+        bool present = false;
+        sdk::SceneError error;
+        if(!scene_.decode(scene_.objects()[object], before, present, error)) return false;
+        auto pixels = before, frame = before;
+        problem = fit_box_collider(root, object, false, pixels);
+        const auto frame_problem = fit_box_collider(root, object, true, frame);
+        ImGui::BeginDisabled(!problem.empty());
+        if(compact_button("Fit to sprite")) edited = write_box_collider(object, before, pixels);
+        item_tooltip("Put the box around the visible pixels of the sprite's first frame. One Undo step.");
+        ImGui::EndDisabled();
+        toolbar_next("Fit to frame");
+        ImGui::BeginDisabled(!frame_problem.empty());
+        if(compact_button("Fit to frame")) edited |= write_box_collider(object, before, frame);
+        item_tooltip("Put the box around the whole sprite frame, with its transparent border. One Undo step.");
+        ImGui::EndDisabled();
+      }
+#ifndef __EMSCRIPTEN__
+      else if(fits_mesh) {
+        problem = fit_collision_3d(root, object, name, false);
+        ImGui::BeginDisabled(!problem.empty());
+        if(compact_button("Fit to model")) {
+          problem = fit_collision_3d(root, object, name, true);
+          edited = true;
+        }
+        item_tooltip("%s", name == "Collider3D" ? "Set the size and offset from the entity's mesh, for the chosen shape. One Undo step."
+                                                : "Set the radius and height from the entity's mesh. One Undo step.");
+        ImGui::EndDisabled();
+      }
+#endif
+      if(edited) return true;
+      if(!problem.empty()) wrapped_hint("%s", problem.c_str());
+    }
+    draw_collision_notes(object, name);
+    return false;
   }
 
   void ScenePreview::draw_collision_notes(uint32_t object, std::string_view component) {
