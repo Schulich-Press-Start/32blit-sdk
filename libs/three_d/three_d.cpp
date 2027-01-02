@@ -600,7 +600,8 @@ struct Renderer3D::Impl {
  };
  std::unique_ptr<Particles> particles;
  // Visible instances nearest first, shared by both lanes; `item` indexes their band arrays.
- struct DrawOrder { float near_z;uint16_t item; };
+ // near_z is 0 for every instance whose bounding sphere reaches the camera.
+ struct DrawOrder { float near_z,radius;uint16_t item; };
  std::unique_ptr<DrawOrder[]> draw_order;
  // Owners of the instances in `bands`, by the same index.
  std::unique_ptr<InstanceResource*[]> visible;
@@ -1706,7 +1707,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
     if(fog->skip_hidden&&eye-radius>=fog->end) return;
     foggy|=eye+radius>fog->start;
    }
-   impl_->draw_order[count]={eye-radius,uint16_t(count)};
+   impl_->draw_order[count]={std::max(eye-radius,0.0f),radius,uint16_t(count)};
    impl_->visible[count]=resource;
 #if BLIT3D_RENDER_THREADS == 2
    const auto& item=impl_->bands[count];
@@ -1721,9 +1722,11 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  } else {
   for(size_t i=0;i<size;++i) prepare_instance(impl_->instances[instances[i].value.slot].object.get());
  }
- // Nearest first, so later instances meet a filled depth buffer; equal ones keep submission order.
+ // Nearest first, so later instances meet a filled depth buffer. Around the camera the smaller one goes first:
+ // a sky or a whole room reaches the camera too, but most of it lies behind everything else.
  std::sort(impl_->draw_order.get(),impl_->draw_order.get()+count,[](const Impl::DrawOrder& a,const Impl::DrawOrder& b) {
-  return a.near_z!=b.near_z?a.near_z<b.near_z:a.item<b.item;
+  if(a.near_z!=b.near_z) return a.near_z<b.near_z;
+  return a.radius!=b.radius?a.radius<b.radius:a.item<b.item;
  });
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
  instances_profile.finish();
