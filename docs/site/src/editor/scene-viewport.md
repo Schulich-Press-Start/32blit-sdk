@@ -59,6 +59,7 @@ Uncheck **Entities** at the top of the **Layers** panel to hide the entity overl
 | --- | --- |
 | **Grid** | Shows a grid. With Paint on, it follows the map's cells and projection. |
 | **Validate Route** | Traces a single lane from an entity named `spawn` to one named `goal` along tiles with the `path` property. Arrows show the route; an error marks the first bad cell. It uses unsaved edits and checks hidden layers too. Available when the map's tileset defines `path`. |
+| **Collision shapes** | Shows the `BoxCollider2D` of every entity, not only the selected one. See [Set up collision](collision.md). |
 | **Snap** | Snaps dragged and dropped entities to the grid. |
 | **Play effects** | Plays the scene's particle emitters and effects in the viewport, looping finite effects. See [Effects in the viewport](#effects-in-the-viewport). |
 | **Grid px** | Grid and snap size in world pixels for entities. |

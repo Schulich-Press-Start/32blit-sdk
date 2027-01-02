@@ -50,6 +50,7 @@ The **orientation gizmo** in the top right corner shows the X, Y and Z axes. Dra
 | **Game frame guide (view only)** | Outlines the part of the view that the game screen shows at the current resolution. |
 | **Screen UI** | Draws visible `ScreenUi` layouts inside the game frame, as the game draws them. The selected one is drawn even when it is hidden. |
 | **Rooms and doors (view only)** | Wireframe `Zone3D` room boxes and `Portal3D` openings, coloured by what this view's camera submits. See [Rooms, doors and distance meshes](rooms-portals.md#watch-what-the-pass-can-see). |
+| **Collision shapes (view only)** | The colliders, characters and triggers of every entity, as the game uses them. The selected entity always shows its own. See [Set up collision](collision.md). |
 | **Grid metres** | Grid spacing. |
 | **Reload 3D assets** | Reads meshes, materials, textures and sprites from disk again. Unapplied inspector edits are kept. |
 
@@ -254,7 +255,7 @@ Both have these controls:
 
 ## Physics components
 
-Add physics with **Add Component** in the inspector. These components use the standard field rows:
+Add physics with **Add Component** in the inspector. [Set up collision](collision.md) explains which component to use when, and how to fit and drag its shape in the view. These components use the standard field rows:
 
 | Component | Purpose |
 | --- | --- |

@@ -108,7 +108,7 @@ Bounded values with a fixed range, such as palette zoom, image zoom, a material'
 
 1. Click **Add prefab...**, enter a key such as `crate` and click **Create**.
 2. Use **Add Component** to add components. The dialog lists each field with its C++ default. Check a field to give the prefab its own value; unchecked fields keep the default. Click **Add**.
-3. Select the prefab to edit its values in the inspector.
+3. Select the prefab to edit its values in the inspector. **Scene Viewport** shows it on its own, with its model or sprite and its collision, until you click **Back to scene**. See [Set up a prefab](collision.md#set-up-a-prefab).
 
 ![The Add Sprite dialog for a prefab, with field checkboxes and defaults](../images/editor/prefab-add-component-dialog.png)
 
@@ -140,7 +140,7 @@ Drag a `.sprite.json` from **Project Files** onto a writable 2D scene in **Scene
 | --- | --- |
 | `Transform2D` | `x`, `y` in world pixels. Dragging an entity's marker in the viewport sets these. |
 | `Sprite` | `asset` is the descriptor path without `.sprite.json` (for example `assets/gardener`). `clip` names an animation, or blank for the first. `offset_x`, `offset_y` place the top left corner relative to the entity. `flip_x` mirrors the frame. |
-| `BoxCollider2D` | `width`, `height` and `offset_x`, `offset_y` describe a rectangle relative to the entity. The selected entity shows it as an orange outline. `category` says what kind of thing the box is; `mask` says which categories it detects. |
+| `BoxCollider2D` | `width`, `height` and `offset_x`, `offset_y` describe a rectangle relative to the entity. The selected entity shows it as an orange outline. `category` says what kind of thing the box is; `mask` says which categories it detects. See [Set up collision](collision.md). |
 | `Camera2D` | A fixed view centred on the entity, or set `follow` to an entity reference such as `@player`. `clamp_to_map` defaults to true. Selecting a camera shows its frame in the viewport. |
 | `Vfx2D`, `ParticleEmitter2D` | Choose a `.vfx.json` asset. See Effects and particles. |
 
