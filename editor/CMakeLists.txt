@@ -225,6 +225,7 @@ else()
       LIBS BlitWorld nlohmann_json::nlohmann_json)
     editor_test(RagdollInspector SOURCES tests/ragdoll_inspector_test.cpp ../libs/world/three_d_components.cpp
       LIBS BlitWorld nlohmann_json::nlohmann_json)
+    editor_test(SkyInspector SOURCES tests/sky_inspector_test.cpp ../libs/world/three_d_components.cpp LIBS BlitWorld)
     editor_test(BridgeClient SOURCES tests/bridge_client_test.cpp bridge_client.cpp
       LIBS nlohmann_json::nlohmann_json Threads::Threads $<$<PLATFORM_ID:Windows>:ws2_32>)
     editor_test(MapEditing SOURCES tests/map_edit_test.cpp sdk_api.cpp LIBS BlitWorld BlitEngine nlohmann_json::nlohmann_json)

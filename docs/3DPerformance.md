@@ -9,7 +9,7 @@ This reference covers the public SDK software renderer, scene update path and th
 | Preparation and ownership | Prepare meshes, textures, per-instance caches, queues and sprite timings before publication. Share immutable decoded assets and prepared clip timings; retain validated scene assets within the cache budget. | No asset decoding, uploads or new scratch allocation in rendering/playback. Failed preparation/reload leaves the previous world and resources usable. Reload creates a new asset generation; cache reuse must not bypass validation of new data. Payload budget is not total RAM. |
 | Mesh projection | `MeshProjection498ceee4.cmake` retains chunk-granular vertex caches, including meshes spanning several chunks. Prepare each visible chunk once instead of thrashing one window across bands. | World positions/normals follow the instance pose; screen projections follow every camera frame. Shared geometry does not mean shared mutable instance scratch. Preserve clipping, lighting, depth, sampling and draw order. |
 | Vertex colours | `VertexColor498ceee4.cmake` reads an optional renderer-owned RGB8 array per face corner (source face order) once per face; uncoloured instances select the original face body once per chunk. See [Vertex colours](#vertex-colours). | Meshes without colours add no storage and no per-face or per-pixel work, and render byte-identically. White corners multiply by exactly 1.0. Smooth (Gouraud) feeds per-corner colours into the existing per-corner lighting; Flat/Unlit/Phong/lightmap use the rounded corner average once per face. No per-frame allocation. |
-| Shiny metal | `MetalReflection498ceee4.cmake` and `detail/reflection.hpp` turn each corner's mirror direction into a place in a small picture and draw it with the ordinary textured spans. See [Shiny metal: one picture, looked up at the corners](#shiny-metal-one-picture-looked-up-at-the-corners). | Instances without a reflection take the code they took before, chosen once per instance. Compare the machine code of `drawMeshInstanceBanded` and `fillTexturedCorners` with the old build after any change here. Strength 0 is the normal material to the last bit. Pictures are filled at load or when the sky changes, never per frame, and both lanes only read them. |
+| Shiny metal | `MetalReflection498ceee4.cmake` and `detail/reflection.hpp` turn each corner's mirror direction into a place in a small picture and draw it with the ordinary textured spans. See [Shiny metal: one picture, looked up at the corners](#shiny-metal-one-picture-looked-up-at-the-corners). | Instances without a reflection take the code they took before, chosen once per instance. Compare the machine code of `drawMeshInstanceBanded` and `fillTexturedCorners` with the old build after any change here. Strength 0 is the normal material to the last bit. Pictures are filled at load or when the sky changes, and a few rows per frame while a painted sky turns; both lanes only read them. |
 | Ground shadows | `detail/ground_shadow.hpp` projects each caster once per pose and light, picks the faces to draw once per view, and marks covered pixels in a one-bit mask per band. The mask is shaded after all casters. See [Ground shadows: fewer faces, one mask](#ground-shadows-fewer-faces-one-mask). | Horizontal ground receivers only, explicit directional light and independent instance caches. Do not reject a visible projected shadow merely because its caster is outside the source frustum. A ground pixel darkens at most once per frame. Respect opaque/cutout foreground depth; no new point-light or arbitrary-receiver semantics. |
 | Textured spans | `TexturedSpan498ceee4.cmake` specializes the simple base-texture path; `RasterSpans498ceee4.cmake` connects its real inner loop to the scalar/NEON helper. Triangles with no covered rows skip reciprocal/UV setup after the original degeneracy check. Perspective texture coordinates are corrected separately from same-image optimizations below. | Preserve coverage, depth/light/mip subdivision boundaries (at most 16 pixels), RGB565 channel rounding, wrapping, depth comparisons and return semantics. Varying perspective UV must follow the pixel-centre projective planes, not a linear chord between chunk endpoints. Preserve affine and PixelArt behavior and the general mip/fog path. |
 | Billboard spans | `detail/billboard_span.hpp` draws sprites and decals eight pixels at a time; `Billboard498ceee4.cmake` chooses it once per triangle and keeps the per-pixel loop for fog, light that varies over the triangle and perspective outside the helper's limits. See [Billboard spans](#billboard-spans-eight-pixels-at-a-time). | Pixels and depth equal the per-pixel loop's, including the rounding of its running sums and divisions. Alpha billboards read depth and never write it. |
@@ -2783,6 +2783,58 @@ against 59.5 fps (5.27 against 6.46 ms of drawing) facing the beam up close.
 
 Three private games that use none of these effects ran at the same speed before and after they were added, in Off and in Overlap,
 within about 1 fps.
+
+### Painted sky
+
+`blit_sky_bench` (built by `tools/three-d-checks`, not a test) draws a screen full of each kind of
+sky through the whole renderer, with the lanes of its build, and prints a checksum that must not depend on them:
+
+```sh
+blit_sky_bench 300                                    # every sky, looking slightly up and almost straight up
+```
+
+A picture (`detail/sky_picture.hpp`) is drawn after the meshes, where depth is still 0, so a pixel costs nothing when something
+covers it. The direction is exact at the corners of tiles of 16 by 8 pixels and steps evenly between them. Within 64 pixels of
+the zenith and the nadir, where the picture bends, tiles are 8 by 8, within 20 pixels 4 by 4, and around the pole itself every
+pixel is exact. The bands of both lanes start from the same tile corners, so they need no shared preparation. `picture_smooth`
+blends four texels for each pixel.
+
+Miyoo at 1 GHz, 320x240, whole frames in us with the first version, before the kernel below:
+
+| Sky | 1 lane, up 20 | 1 lane, up 80 | 2 lanes, up 20 | 2 lanes, up 80 |
+| --- | ---: | ---: | ---: | ---: |
+| None | 644 | 672 | 431 to 740 | 436 to 726 |
+| Computed | 741 | 969 | 535 | 718 to 1,101 |
+| Computed, clouds | 2,243 | 1,979 | 1,455 | 1,263 |
+| Cartoon clouds | 2,937 | 2,535 | 1,899 | 1,533 |
+| Picture | 3,762 | 5,573 | 2,058 | 3,225 |
+| Picture, smooth | 5,594 | 8,077 | 3,071 | 4,670 |
+| Picture, clouds | 5,234 | 6,502 | 2,990 | 3,783 |
+
+Looking up cost more for two reasons: small tiles around the pole took a third more instructions, and the whole turn of the
+upper rows is on the screen, which is 4,300 more cache lines from memory in a frame. Storing the picture in blocks would not
+change that number, because as many texels are on the screen. Over the clear colour, the first version took 2.15 and 2.88 million
+instructions a frame looking ahead and up, and the current one takes 0.93 and 1.15 million. It turns a place into a byte offset with one
+shift and one mask for the column and the row each, steps from row to row with additions, checks the depth of a whole tile at
+once and keeps the corners for the tiles below.
+
+The same device and sizes, in ms above a frame of the clear colour, first version to current kernel. Two lanes are the median of
+300 frames in two runs. The clear colour itself moves between 0.43 and 0.73 ms from run to run with two lanes; 0.43 is subtracted.
+
+| Sky | Up 20 | Up 80 |
+| --- | ---: | ---: |
+| Picture, 2 lanes | 1.63 to 0.79 | 2.66 to 1.35 |
+| Picture, smooth, 2 lanes | 2.63 to 2.33 | 4.27 to 3.23 |
+| Picture, clouds, 2 lanes | 2.56 to 1.72 | 3.32 to 1.92 |
+| Picture, 1 lane | 3.21 to 1.43 | 4.92 to 2.27 |
+
+Metal with the look `Sky` shows a small copy of the picture. While the picture turns, each frame repaints 8 of its 64 rows,
+so no single frame pays for all of it: about 0.5 ms a frame instead of 2.8 ms in one. A sudden turn of 3 degrees or more repaints
+everything at once and still takes 2.8 ms.
+
+Cloud size, detail, shape and tints only change what the cloud pass reads, not how much. Softness below 1 adds a few
+instructions per group of eight pixels. Below 0.5 every row also gets a place of its own instead of sharing it with the
+next one, because pairs of rows show as steps in a hard edge, so that part of the work doubles.
 
 ### Rejected: skipping warps that will be refused
 

@@ -1,6 +1,7 @@
 #include "day_cycle_3d.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -74,6 +75,30 @@ void hours_wrap_and_round() {
   CHECK(same(9, 9.005f) && !same(9, 9.02f));
 }
 
+void tints_colour_the_sky_gradually() {
+  const DayState3D noon = day_state3d(12, 0), night = day_state3d(0, 0);
+  const auto tinted = [](DayState3D state, Color3D tint) {
+    tint_sky3d(state, {tint, tint, tint, tint, tint});
+    return state;
+  };
+  for(const DayState3D &day : {noon, night}) {
+    const DayState3D white = tinted(day, {255, 255, 255}), almost = tinted(day, {253, 255, 254}), red = tinted(day, {255, 0, 0});
+    const auto colors = [](const DayState3D &state) {
+      const auto &sky = state.sky;
+      return std::array<Color3D, 7>{sky.top, sky.middle, sky.horizon, sky.ground, sky.cloud_light, sky.cloud_shadow, state.fog};
+    };
+    for(size_t i = 0; i < 7; ++i) {
+      CHECK(close(colors(white)[i], colors(day)[i], 0) && close(colors(almost)[i], colors(day)[i], 6));
+      // A pure colour replaces the sky's own, as bright as that was.
+      const Color3D own = colors(day)[i], now = colors(red)[i];
+      CHECK(now.g == 0 && now.b == 0 && std::abs(int(now.r) - std::max({int(own.r), int(own.g), int(own.b)})) <= 1);
+    }
+    CHECK(close(red.light_color, day.light_color, 0) && close(red.tint, day.tint, 0));
+  }
+  CHECK(close(tinted(noon, {0, 0, 0}).sky.top, {0, 0, 0}, 0));
+  CHECK(tinted(noon, {128, 128, 128}).sky.top.b < noon.sky.top.b);
+}
+
 void heavy_clouds_dim_the_sun() {
   const DayState3D clear = day_state3d(12, 0);
   DayState3D light = clear, heavy = clear;
@@ -90,6 +115,7 @@ int main() {
   light_is_never_low();
   sun_sets_where_asked();
   hours_wrap_and_round();
+  tints_colour_the_sky_gradually();
   heavy_clouds_dim_the_sun();
   std::puts("day cycle tests passed");
 }

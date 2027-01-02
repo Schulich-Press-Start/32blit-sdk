@@ -153,6 +153,13 @@ struct World {
     }
     void set_options() { OK(renderer->set_render_options(painted, options, error)); }
     void set_camera() { OK(renderer->set_camera(camera, error)); }
+    // A striped sky in two colours; the lower half is there or not.
+    void paint_sky(uint16_t a, uint16_t b, bool whole) {
+        Pixels pixels(64 * (whole ? 32 : 16));
+        for(size_t i = 0; i < pixels.size(); ++i) pixels[i] = (i / 4 + i / 256) % 2 ? a : b;
+        CHECK(renderer->create_sky_picture({pixels.data(), 64, uint16_t(whole ? 32 : 16)}, around.sky, error));
+        set_around();
+    }
     void set_around() { OK(renderer->prepare_environment(error)); OK(renderer->set_environment(around, error)); }
     void set_spot(sdk::Vec3D direction, float intensity) {
         sdk::SpotLight3DValue light;
@@ -334,6 +341,20 @@ const Step steps[] = {
     {"metal seen from the side", [](World& w) { w.camera.position.x = .6f; w.set_camera(); }},
     {"sky", [](World& w) { w.around.sky.enabled = true; w.around.sky.clouds = .6f; w.set_around(); }},
     {"clouds moved", [](World& w) { w.around.sky.cloud_phase = .1f; w.set_around(); }},
+    {"cartoon clouds", [](World& w) { w.around.sky.cloud_softness = 0; w.set_around(); }},
+    {"clouds without detail", [](World& w) { w.around.sky.cloud_detail = 0; w.set_around(); }},
+    {"smaller clouds", [](World& w) { w.around.sky.cloud_size = .4f; w.set_around(); }},
+    {"cloud shape", [](World& w) {
+        const auto stripes = checker(0, white);
+        w.around.sky.cloud_shape = w.renderer->create_cloud_shape({stripes.data(), 8, 8}, w.error);
+        CHECK(w.around.sky.cloud_shape);
+        w.set_around();
+    }},
+    {"cloud shape destroyed", [](World& w) {
+        auto& error = w.error;
+        OK(w.renderer->destroy(w.around.sky.cloud_shape, error));
+        w.around.sky.cloud_shape = {};
+    }},
     {"fog", [](World& w) { w.around.fog.enabled = true; w.around.fog.start = 3; w.around.fog.end = 12; w.set_around(); }},
     {"fog colour", [](World& w) { w.around.fog.color = {200,90,90}; w.set_around(); }},
     {"rain", [](World& w) { w.around.weather.enabled = true; w.around.weather.amount = 1; w.set_around(); }},
@@ -344,6 +365,14 @@ const Step steps[] = {
     {"spot light", [](World& w) { w.set_spot({0,-.2f,1}, 1); }},
     {"spot light turned", [](World& w) { w.set_spot({.1f,-.2f,1}, 1); }},
     {"spot light dimmed", [](World& w) { w.set_spot({.1f,-.2f,1}, .5f); }},
+    {"painted sky", [](World& w) { w.around.weather = {}; w.around.sky.clouds = 0; w.paint_sky(red, green, true); }},
+    {"painted sky turned", [](World& w) { w.around.sky.picture_turn = .05f; w.set_around(); }},
+    {"painted sky smooth", [](World& w) { w.around.sky.picture_smooth = true; w.set_around(); }},
+    {"camera turned under it", [](World& w) { w.camera.target.x += .5f; w.set_camera(); }},
+    {"clouds over it", [](World& w) { w.around.sky.clouds = .6f; w.set_around(); }},
+    {"clouds over it moved", [](World& w) { w.around.sky.cloud_phase = .3f; w.set_around(); }},
+    {"another painted sky", [](World& w) { w.paint_sky(blue, white, false); }},
+    {"painted sky destroyed", [](World& w) { auto& error = w.error; OK(w.renderer->destroy(w.around.sky.picture, error)); }},
     {"surroundings off", [](World& w) { w.around = {}; w.set_around(); }},
     {"spot light off", [](World& w) { w.set_spot({.1f,-.2f,1}, 0); }},
     {"everything removed", [](World& w) { w.instances.clear(); w.billboards.clear(); }},
@@ -392,6 +421,21 @@ void every_change_matches_a_fresh_renderer() {
     }
 }
 
+void sky_pictures_have_one_use() {
+    World world(false);
+    auto& error = world.error;
+    const Pixels pixels(64 * 64, red);
+    sdk::Sky3DValue sky;
+    for(const auto size : {std::array<uint16_t, 2>{64, 64}, {48, 24}, {8, 4}, {64, 8}})
+        CHECK(!world.renderer->create_sky_picture({pixels.data(), size[0], size[1]}, sky, error) && error == sdk::Error3D::InvalidTexture);
+    const auto picture = world.renderer->create_sky_picture({pixels.data(), 64, 32}, sky, error);
+    CHECK(picture && sky.horizon.r == 255 && sky.horizon.g == 0 && sky.top.r == 255 && sky.ground.r == 255);
+    CHECK(!world.renderer->update_texture(picture, {pixels.data(), 64, 32}, error));
+    world.around.sky.enabled = true;
+    world.around.sky.picture = world.opaque;
+    OK(world.renderer->prepare_environment(error));
+    CHECK(!world.renderer->set_environment(world.around, error) && error == sdk::Error3D::InvalidHandle);
+}
 void default_surroundings_draw_nothing() {
     World plain(false);
     const auto expected = plain.render();
@@ -560,6 +604,7 @@ int main() {
     reused_bands_reach_another_surface_with_padded_rows();
     every_change_matches_a_fresh_renderer();
     default_surroundings_draw_nothing();
+    sky_pictures_have_one_use();
     random_changes_match_full_redraws();
     std::puts("Blit3D band reuse: unchanged bands are copied and no change leaves a stale pixel");
     return EXIT_SUCCESS;
