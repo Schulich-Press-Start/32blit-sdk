@@ -38,7 +38,8 @@ Then start `build-windows/Release/game.exe`. On Linux use the `linux` preset and
 | Orbit camera that avoids walls: `CameraRig3D` | the `camera` entity |
 | Time of day, clouds and lens flare: `Sky3D` | the `sky` entity, and `show_look()` in `game.cpp` |
 | Rain and snow: `Weather3D` | the `weather` entity, and `show_look()` |
-| Flames in the lanterns: `ParticleEmitter3D` | the `west_flame` and `east_flame` entities; `show_look()` makes them smaller in rain and snow |
+| Flames in the lanterns: `ParticleEmitter3D` | the `west_flame`, `east_flame` and `arch_flame` entities; `show_look()` makes them smaller in rain and snow |
+| A lamp that lights the paving at night: a spot `Light3D` with a `LightBeam3D` | the `arch_lamp` entity; `show_look()` switches both on and off |
 | A pool that mirrors the sky: `Water3D` | the `water_surface` entity |
 | Falling water, bloom, positional sound: `UvScroll3D`, `PostFx3D`, `AudioEmitter3D` | `scenes/courtyard.scene` |
 

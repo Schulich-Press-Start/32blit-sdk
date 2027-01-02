@@ -54,6 +54,16 @@ entity west_flame
 entity east_flame
   Transform3D x=3.9 y=1.58 z=-5.83
   ParticleEmitter3D preset=0 amount=0.5 size=0.34 speed=0.75 seed=2
+entity arch_lantern
+  Transform3D x=1.425 y=2.36 z=-5.54
+  MeshRenderer3D mesh=assets/mesh/lantern.mesh.json material=assets/material/cloth.material.json lighting=1 double_sided=false filter=1
+entity arch_flame
+  Transform3D x=1.425 y=2.54 z=-5.54
+  ParticleEmitter3D preset=0 amount=0.5 size=0.34 speed=0.75 seed=3
+entity arch_lamp
+  Transform3D x=1.425 y=2.6 z=-5.35 rotation_x=-0.01485 rotation_y=-0.94761 rotation_z=-0.31597 rotation_w=0.04454
+  Light3D kind=2 enabled=false r=255 g=188 b=104 intensity=1.6 range=7 angle=62 softness=0.7
+  LightBeam3D visible=false forward=true length=4.1 start_width=0.3 end_width=3.9 r=255 g=196 b=120 strength=0.4
 
 entity amberwell_fountain
   Transform3D x=-2.65 z=-2.40

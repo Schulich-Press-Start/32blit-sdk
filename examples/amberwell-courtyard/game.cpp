@@ -43,12 +43,14 @@ struct Look {
   WeatherKind3D kind;
   // How many flame particles each lantern has; 1 is a full fire.
   float flames;
+  // The lamp in the arch shines.
+  bool lamp;
 };
 constexpr Look looks[] = {
-  {"SUNSET", 17.5f, .35f, .6f, 1.15f, .95f, 1.12f, .93f, 0, WeatherKind3D::Rain, .5f},
-  {"NIGHT", 22, .25f, 0, .76f, .74f, 1.03f, .97f, 0, WeatherKind3D::Rain, .5f},
-  {"SNOWY DAWN", 7, .55f, 0, .76f, .74f, 1.03f, .95f, .6f, WeatherKind3D::Snow, .4f},
-  {"RAINY NOON", 12, .85f, 0, .76f, .74f, 1.03f, .90f, .7f, WeatherKind3D::Rain, .25f},
+  {"SUNSET", 17.5f, .35f, .6f, 1.15f, .95f, 1.12f, .93f, 0, WeatherKind3D::Rain, .5f, false},
+  {"NIGHT", 22, .25f, 0, .76f, .74f, 1.03f, .97f, 0, WeatherKind3D::Rain, .5f, true},
+  {"SNOWY DAWN", 7, .55f, 0, .76f, .74f, 1.03f, .95f, .6f, WeatherKind3D::Snow, .4f, false},
+  {"RAINY NOON", 12, .85f, 0, .76f, .74f, 1.03f, .90f, .7f, WeatherKind3D::Rain, .25f, false},
 };
 constexpr unsigned look_count = sizeof(looks) / sizeof(*looks);
 
@@ -131,9 +133,12 @@ void show_look() {
   weather->kind = chosen.kind;
   weather->amount = chosen.falling;
   // The lanterns have roofs: rain and snow make the flames smaller, but do not put them out.
-  for (const char *name : {"west_flame", "east_flame"}) {
+  for (const char *name : {"west_flame", "east_flame", "arch_flame"}) {
     if (auto *flame = game.world.get<ParticleEmitter3D>(game.world.find(name))) flame->amount = chosen.flames;
   }
+  const auto lamp = game.world.find("arch_lamp");
+  if (auto *pool = game.world.get<Light3D>(lamp)) pool->enabled = chosen.lamp;
+  if (auto *beam = game.world.get<LightBeam3D>(lamp)) beam->visible = chosen.lamp;
 }
 
 // Runs after every load. Loading also hands fallen characters back to their clips.
