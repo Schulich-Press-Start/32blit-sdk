@@ -30,11 +30,15 @@ namespace editor {
     draw.AddPolyline(points, 4, IM_COL32(0, 0, 0, selected ? 255 : 110), ImDrawFlags_Closed, (selected ? 4 : 3) * stroke);
     draw.AddPolyline(points, 4, IM_COL32(233, 151, 55, selected ? 255 : 190), ImDrawFlags_Closed, (selected ? 2 : 1) * stroke);
     if(!editing) return;
+    // Handles of a small box shrink, so that they do not cover it.
+    const float shortest = std::min(std::hypot(points[1].x - points[0].x, points[1].y - points[0].y),
+                                    std::hypot(points[3].x - points[0].x, points[3].y - points[0].y));
+    const float largest = std::max(1.f, shortest * .1f);
     for(const auto handle : BoxGizmo2D::handles) {
       const ImVec2 at = project(left + box->width * (handle.x + 1) * .5, top + box->height * (handle.y + 1) * .5);
       const auto held = box_gizmo_.handle();
       const bool lit = (box_gizmo_.hovered() || box_gizmo_.dragging()) && handle.x == held.x && handle.y == held.y;
-      const float size = (lit ? 3.5f : 2.5f) * stroke + 1;
+      const float size = std::min((lit ? 3.5f : 2.5f) * stroke + 1, lit ? largest + 1 : largest);
       draw.AddRectFilled({at.x - size - stroke, at.y - size - stroke}, {at.x + size + stroke, at.y + size + stroke}, IM_COL32(20, 20, 20, 255));
       draw.AddRectFilled({at.x - size, at.y - size}, {at.x + size, at.y + size}, lit ? IM_COL32(255, 225, 90, 255) : IM_COL32(255, 255, 255, 255));
     }
