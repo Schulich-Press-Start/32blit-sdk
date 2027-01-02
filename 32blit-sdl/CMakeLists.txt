@@ -253,6 +253,7 @@ function(blit_executable NAME)
 	else()
 		add_executable(${NAME} MACOSX_BUNDLE ${SOURCES})
 	endif()
+	blit_licenses(${NAME})
 
 	install(TARGETS ${NAME}
 		LIBRARY DESTINATION lib

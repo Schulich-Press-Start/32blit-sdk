@@ -112,6 +112,9 @@ if (NOT DEFINED BLIT_ONCE)
 		target_include_directories(${TARGET} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 	endfunction()
 
+	# LICENSES.txt next to each game; every port's blit_executable calls it.
+	include("${CMAKE_CURRENT_LIST_DIR}/libs/licenses/Licenses.cmake")
+
 	# common helpers
 	function(blit_executable_args)
 		set(SOURCES)

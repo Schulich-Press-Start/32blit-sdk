@@ -132,6 +132,8 @@ target_compile_features(${editor_target} PRIVATE cxx_std_17)
 target_compile_definitions(${editor_target} PRIVATE SDL_MAIN_HANDLED)
 target_include_directories(${editor_target} PRIVATE ${imgui_SOURCE_DIR} ${stb_SOURCE_DIR} ../libs/game_scene ../32blit)
 target_link_libraries(${editor_target} PRIVATE BlitWorld nlohmann_json::nlohmann_json)
+include(../libs/licenses/Licenses.cmake)
+blit_licenses(${editor_target} NO_INSTALL NOTICES imgui stb)
 
 if(EMSCRIPTEN)
   target_sources(${editor_target} PRIVATE ../libs/game_scene/font_asset.cpp ../libs/game_scene/project_path.cpp ../32blit/graphics/font.cpp ../32blit/types/map.cpp)

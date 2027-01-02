@@ -44,6 +44,7 @@ function(blit_executable NAME)
     blit_executable_args(${ARGN})
 
     add_executable(${NAME} ${SOURCES})
+    blit_licenses(${NAME})
     target_link_libraries(${NAME} BlitEngine pico_platform_headers)
 
     if(PICO_STANDALONE_UF2)
