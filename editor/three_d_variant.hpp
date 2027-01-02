@@ -130,8 +130,9 @@ namespace editor {
 
   /// @brief Start a session at one of sdk::render_profiles3d.
   /// @param size Width and height in pixels.
+  /// @param mipmaps Whether meshes use smaller copies of their textures far away; fixed for the session.
   /// @return The session, or null for any other size.
-  std::unique_ptr<PreviewSession3D> create_preview_session3d(sdk::RenderProfile3D size);
+  std::unique_ptr<PreviewSession3D> create_preview_session3d(sdk::RenderProfile3D size, bool mipmaps = false);
 
   /// @brief The size Auto previews a project without a saved 3D resolution at: the SDK's configured build size.
   /// @return One of sdk::render_profiles3d.

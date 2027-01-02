@@ -499,6 +499,8 @@ namespace editor {
     // The editor session's chosen size; 0x0 (Auto) follows the open project's saved 3D resolution.
     sdk::RenderProfile3D requested{};
     sdk::RenderProfile3D project_size{};
+    // The project's mipmaps setting, and the one the session was created with.
+    bool project_mipmaps=false,session_mipmaps=false;
     std::shared_ptr<sdk::ProjectAssets> assets;
     fs::path root;
     uint64_t generation=0;
@@ -550,15 +552,15 @@ namespace editor {
     sdk::RenderProfile3D target_size() const noexcept {return requested.selected()?requested:automatic_size();}
     sdk::RenderProfile3D active_size() const noexcept {return session?session->size():target_size();}
     PreviewScene3D &scene(PreviewView &v) {
-      if(!session) session=create_preview_session3d(target_size());
+      if(!session) {session=create_preview_session3d(target_size(),project_mipmaps);session_mipmaps=project_mipmaps;}
       if(!v.scene) v.scene=session->create_scene();
       return *v.scene;
     }
-    // A new target size swaps the session: every view drops its scene and image, the old renderer is destroyed
-    // before any view creates the new one, and the views prepare again from the same loaded project assets.
-    void follow_size() {
+    // A new target size or mipmaps setting swaps the session: every view drops its scene and image, the old renderer is
+    // destroyed before any view creates the new one, and the views prepare again from the same loaded project assets.
+    void follow_project() {
       const auto target=target_size(),current=active_size();
-      if(target.width==current.width && target.height==current.height) return;
+      if(target.width==current.width && target.height==current.height && (!session || session_mipmaps==project_mipmaps)) return;
       const auto release=[&](PreviewView &v) {
         v.scene.reset();v.image_dirty=true;
         if(v.image.texture) retired.push_back(std::move(v.image));
@@ -569,7 +571,8 @@ namespace editor {
       session.reset();surface.reset();++generation;
     }
     void use(const Project &value) {
-      project(value.root());project_size=value.render_profile3d();follow_size();
+      project(value.root());project_size=value.render_profile3d();
+      project_mipmaps=value.render_settings().mipmaps.value_or(false);follow_project();
     }
     void choices() {
       if(choices_ready) return;
@@ -936,7 +939,7 @@ namespace editor {
   void ThreeDPreviewContext::finish_frame() {impl_->retired.clear();impl_->timing={};++impl_->frame;}
   ThreeDFrameTiming ThreeDPreviewContext::frame_timing() const noexcept {return impl_->timing;}
   RunningRagdolls &ThreeDPreviewContext::running_ragdolls() {return impl_->ragdolls;}
-  void ThreeDPreviewContext::set_viewport_size(sdk::RenderProfile3D size) {impl_->requested=size;impl_->follow_size();}
+  void ThreeDPreviewContext::set_viewport_size(sdk::RenderProfile3D size) {impl_->requested=size;impl_->follow_project();}
   sdk::RenderProfile3D ThreeDPreviewContext::viewport_size() const noexcept {return impl_->requested;}
   void ThreeDPreviewContext::draw_viewport_size_menu(const Project &project) {
     if(!ImGui::BeginMenu("Viewport resolution")) return;

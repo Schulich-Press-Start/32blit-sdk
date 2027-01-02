@@ -31,7 +31,7 @@ namespace sdk {
       controllers_(game.world, game.world.capacity()), triggers_(game.world, game.world.capacity()),
       camera_rigs_(game.world, game.world.capacity()), animators_(game.world, game.world.capacity()),
       ragdolls_(game.world, game.world.capacity()), round_shadows_(game.world, game.world.capacity()), lods_(game.world, game.world.capacity()), scene_(std::move(session)) {
-    game_.set_load_hooks({this, prepare, finish, preload, retain, prepare_restore, true, update_hook, pause_hook, opened});
+    game_.set_load_hooks({this, prepare, finish, preload, retain, prepare_restore, true, update_hook, pause_hook, opened, opening});
     scene_.set_render_transform_sampler({&game_, render_time, sample_transform, interpolation_enabled});
 #ifdef BLIT_DEV_BRIDGE
     bridge_console(this, console);
@@ -139,6 +139,12 @@ namespace sdk {
 
   void GameScene3D::opened(void *context, const RenderSettings &settings) noexcept {
     static_cast<GameScene3D *>(context)->set_frame_mode(settings.frame_mode);
+  }
+
+  // The renderer starts with the first scene and keeps its mipmaps, so a later open changes nothing.
+  void GameScene3D::opening(void *context, const RenderSettings &settings) noexcept {
+    auto &self = *static_cast<GameScene3D *>(context);
+    self.scene_.set_mipmaps(settings.mipmaps.value_or(self.code_mipmaps_));
   }
 
   // Sprites drawn after a warp are unlit cutouts without a tint, so only those keep their look there.

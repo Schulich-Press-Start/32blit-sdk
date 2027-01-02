@@ -241,7 +241,7 @@ namespace editor {
       if(current.width != render_profile_.width || current.height != render_profile_.height ||
          current.guard_band != render_profile_.guard_band || current.output_scale != render_profile_.output_scale ||
          current_settings.render_fps != render_settings_.render_fps || current_settings.frame_mode != render_settings_.frame_mode ||
-         current_settings.motion_interpolation != render_settings_.motion_interpolation)
+         current_settings.motion_interpolation != render_settings_.motion_interpolation || current_settings.mipmaps != render_settings_.mipmaps)
         throw std::runtime_error("Project rendering changed on disk. Reopen the project before saving; saved settings were not overwritten.");
     }
     if(categories) {

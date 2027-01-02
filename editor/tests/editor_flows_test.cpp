@@ -19,6 +19,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -581,6 +582,44 @@ namespace editor {
     }
     ImVec2 canvas_min{}, canvas_max{};
 
+#ifdef _WIN32
+    // The rendered image a scene view shows, without the lines drawn over it.
+    std::vector<uint32_t> image(ScenePreview &view) {
+      for(int i = 0; i < 3; ++i) point(view, {-50, -50}, false);
+      SDL_Texture *shown = nullptr;
+      for(const auto *list : ImGui::GetDrawData()->CmdLists)
+        for(const auto &command : list->CmdBuffer)
+          if(!shown && command.GetTexID() != ImGui::GetIO().Fonts->TexID) shown = reinterpret_cast<SDL_Texture *>(command.GetTexID());
+      int width = 0, height = 0;
+      CHECK(shown && SDL_QueryTexture(shown, nullptr, nullptr, &width, &height) == 0);
+      std::vector<uint32_t> pixels(size_t(width) * height);
+      auto *target = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, width, height);
+      CHECK(target && SDL_SetRenderTarget(renderer, target) == 0 && SDL_RenderCopy(renderer, shown, nullptr, nullptr) == 0);
+      CHECK(SDL_RenderReadPixels(renderer, nullptr, SDL_PIXELFORMAT_RGBA32, pixels.data(), width * 4) == 0);
+      SDL_SetRenderTarget(renderer, nullptr);
+      SDL_DestroyTexture(target);
+      return pixels;
+    }
+
+    static void the_view_follows_the_mipmaps_setting_at_once() {
+      EditorTestAccess test;
+      test.create("Far Tiles", true);
+      const auto root = test.editor->project_.root();
+      // The starter floor with its tiles ten times as small, so that they are far away from any camera.
+      write(root / "assets/floor.mesh.json", R"({"version":1,"vertices":[[-6,0,-6,0,1,0,0,0],[-6,0,6,0,1,0,0,60],)"
+        R"([6,0,6,0,1,0,60,60],[6,0,-6,0,1,0,60,0]],"primitives":[{"indices":[0,1,2,0,2,3]}]})");
+      auto &view = test.open("scenes/main.scene");
+      const auto choose = [&](bool mipmaps) {
+        auto settings = test.editor->project_.render_settings();
+        settings.mipmaps = mipmaps;
+        test.editor->project_.set_render_settings(settings);
+        return test.image(view);
+      };
+      const auto off = choose(false), on = choose(true);
+      CHECK(off != on && choose(false) == off && !view.dirty(false));
+    }
+#endif
+
     static void dragging_a_2d_box_is_one_undo_step_and_leaves_the_entity() {
       EditorTestAccess test;
       write(test.root / "scenes/flat.scene", "scene 1 Flat\nprefab slime\n  BoxCollider2D width=20 height=20\n"
@@ -729,6 +768,7 @@ int main(int argc, char **argv) {
   Test::the_startup_scene_changes_without_reopening();
 #ifdef _WIN32
   Test::a_new_3d_project_starts_with_something_to_see();
+  Test::the_view_follows_the_mipmaps_setting_at_once();
   Test::a_3d_project_has_2d_scenes_too();
   Test::the_first_3d_component_offers_3d_and_run_asks_again();
 #endif

@@ -170,6 +170,14 @@ namespace editor {
           } else item_tooltip("%s", project_.scenes_3d() == Scenes3D::Off ? "Turn on File > 3D Game first."
             : "How the game makes 3D frames. It changes speed and smoothness, not your scenes.\n"
               "A game whose code uses its own Reprojection3D ignores it.");
+          const bool mipmaps = settings.mipmaps.value_or(false);
+          if(ImGui::MenuItem("Smooth distant textures (mipmaps)", nullptr, mipmaps, project_.scenes_3d() != Scenes3D::Off)) {
+            auto changed = settings;
+            changed.mipmaps = !mipmaps;
+            change_project([&] { project_.set_render_settings(changed); });
+          }
+          item_tooltip("%s", project_.scenes_3d() == Scenes3D::Off ? "Turn on File > 3D Game first."
+            : "Stops distant bricks and tiles from flickering, and makes the game a little slower.");
           const bool sharp = selected.output_scale == 2, can_sharpen = sdk::supported_render_output_scale3d(selected, 2);
           if(ImGui::MenuItem("Sharp text and HUD (2x)", nullptr, sharp, can_sharpen)) {
             auto profile = selected;
@@ -192,7 +200,10 @@ namespace editor {
           ImGui::BeginDisabled(!valid || !changed);
           if(ImGui::Button("Save Rendering")) {
             try {
-              project_.set_render_settings({static_cast<uint16_t>(render_fps_draft_), motion_interpolation_draft_, settings.frame_mode});
+              auto edited_settings = settings;
+              edited_settings.render_fps = static_cast<uint16_t>(render_fps_draft_);
+              edited_settings.motion_interpolation = motion_interpolation_draft_;
+              project_.set_render_settings(edited_settings);
               documents_.reload_saved_file("blit-project.json");
             } catch(const std::exception &error) { render_settings_error_ = error.what(); render_settings_error = true; }
           }

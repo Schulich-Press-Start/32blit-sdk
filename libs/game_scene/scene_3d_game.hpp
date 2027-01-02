@@ -21,7 +21,8 @@ namespace sdk {
   public:
     /// @brief Attach the 3D pools and load hooks to a GameScene.
     /// @param game The scene to extend; must outlive this object.
-    /// @param session Renderer shared with other views, or empty for a private one.
+    /// @param session Renderer shared with other views, or empty for a private one. A mipmaps setting in
+    /// blit-project.json wins over the session's Config3D::mipmaps; without one the session's value stays.
     explicit GameScene3D(GameScene &game, std::shared_ptr<Scene3DSession> session = {});
     /// @brief Detach the load hooks from the GameScene and release the 3D pools and view.
     ~GameScene3D();
@@ -113,6 +114,8 @@ namespace sdk {
     ComponentPool<Lod3D> lods_;
     Scene3D scene_;
     ReprojectionMode3D frame_mode_ = ReprojectionMode3D::Off;
+    // What the game's code chose, for a project without the setting.
+    const bool code_mipmaps_ = scene_.config().renderer.mipmaps;
     // Created by the first frame that needs it; after scene_, so that it is destroyed first.
     std::unique_ptr<Reprojection3D> frames_;
     // The game draws through its own Reprojection3D.
@@ -128,6 +131,7 @@ namespace sdk {
     bool render_frame(blit::Surface &surface, Error3D &error);
     void set_seams(Reprojection3D *reprojection) noexcept;
     static void opened(void *context, const RenderSettings &settings) noexcept;
+    static void opening(void *context, const RenderSettings &settings) noexcept;
     static bool plain_sprite(const void *context, Entity entity) noexcept;
     bool prepare_effect_sounds(const std::shared_ptr<ProjectAssets> &, SceneError &);
     static bool prepare(void *, const SceneDocument &, std::shared_ptr<ProjectAssets>, SceneError &,

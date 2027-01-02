@@ -954,6 +954,7 @@ namespace sdk {
       p.root = project_root();
       p.reset_resources();
       p.opening_settings = read_render_settings(*p.manifest_data);
+      if(load_hooks_.opening) load_hooks_.opening(load_hooks_.context, p.opening_settings);
       // Reserve fallible history/observer state before committing the new World.
       if(p.opening_settings.motion_interpolation && !set_motion_interpolation(true))
         throw FileError(manifest, "Could not prepare motion interpolation history or update observer.");

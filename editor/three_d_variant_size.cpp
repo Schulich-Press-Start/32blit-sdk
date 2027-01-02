@@ -55,6 +55,11 @@ namespace editor {
 
     class Session final : public PreviewSession3D {
     public:
+      explicit Session(bool mipmaps) {
+        sdk::Scene3DConfig config;
+        config.renderer.mipmaps = mipmaps;
+        session_ = sdk::Scene3D(config).session();
+      }
       sdk::RenderProfile3D size() const noexcept override {
         return {sdk::Renderer3D::render_width(), sdk::Renderer3D::render_height()};
       }
@@ -63,11 +68,11 @@ namespace editor {
 
     private:
       // A Scene3D creates the session; its renderer starts on the first prepare.
-      std::shared_ptr<sdk::Scene3DSession> session_ = sdk::Scene3D().session();
+      std::shared_ptr<sdk::Scene3DSession> session_;
     };
   }
 
   namespace BLIT3D_VARIANT {
-    std::unique_ptr<PreviewSession3D> create_preview_session3d() { return std::make_unique<Session>(); }
+    std::unique_ptr<PreviewSession3D> create_preview_session3d(bool mipmaps) { return std::make_unique<Session>(mipmaps); }
   }
 }
