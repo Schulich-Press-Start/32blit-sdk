@@ -587,6 +587,76 @@ Add `Sky3D` to the camera or to one root entity. It draws a sky with sun, moon, 
 
 The sky shows wherever no mesh covers the screen, so remove a painted backdrop first. Moving clouds or a running clock change the picture on every frame, so [[sdk::Renderer3D::set_band_reuse]] cannot save work then. Baked light keeps one time of day.
 
+### Your own sky colours
+
+![A teal sky with orange clouds over a courtyard; the pool and a metal ball have taken its colours](../images/start/3d/sky-tinted.png)
+
+`Sky3D` has four tints, each with a swatch in the editor:
+
+| Fields | What they colour |
+| --- | --- |
+| `sky_r`, `sky_g`, `sky_b` | The upper sky. |
+| `horizon_r`, `horizon_g`, `horizon_b` | The horizon, and fog with `use_sky_color`. |
+| `cloud_r`, `cloud_g`, `cloud_b` | The clouds. |
+| `ground_r`, `ground_g`, `ground_b` | Below the horizon, where no mesh covers it. |
+
+White keeps the normal colour. A strong colour replaces it, a pale one only shifts it, and a dark one darkens it. The time of day still decides how bright the sky is, so a teal sky gets dark at night. Water and [shiny metal](3d-materials.md#shiny-metal) that mirror the sky follow the tints. The sun, moon, stars and the light keep their own colours.
+
+### A painted sky
+
+![A painted teal sky with flat orange clouds behind the same courtyard](../images/start/3d/sky-painted.png)
+
+Set `picture` to an image, and it surrounds the scene instead of the computed sky. It is infinitely far away: it turns with the view, but you never come closer to it, and the camera's `far_plane` and fog do not hide it.
+
+![The picture of this sky: clouds in the upper half, the horizon in the middle and dark ground below](../images/start/3d/sky-teal.png)
+
+Draw a panorama, one image that shows everything around a place:
+
+- **Twice as wide as high**, for example 1024x512. The top edge is straight up, the middle row is the horizon and the bottom edge is straight down. The middle of the image lies toward -Z, its right half toward +X, and the left and right edges meet at +Z, so they must fit together.
+- **Or four times as wide as high**, for example 1024x256, for only the part above the horizon. Below the horizon the last row fades softly into its average colour, so there is no hard line. Use this when the ground always covers the lower half.
+- Both sides are powers of two, as for every texture, and the width is 16 to 2048. Any other shape is an error when the scene loads.
+- At 320x240 with a `fov` of 60, a width of 1024 gives pixels a little larger than the screen's. Clouds near the top are squeezed together on the screen, so keep the top rows simple.
+
+| Field | Default | What it does |
+| --- | --- | --- |
+| `picture` | none | The image. |
+| `picture_smooth` | false | Blend the picture's pixels instead of showing them as squares. Slower. |
+| `picture_yaw` | 0 | Turns the picture to the left, in degrees. |
+| `picture_speed` | 0 | Keeps turning it, in degrees per second. Try 0.5 for a slow drift. Every frame is then different, so bands cannot be reused. |
+
+What the other fields do with a picture:
+
+- **The picture replaces** the sky colours, the four tints, the sun, moon, stars and clouds. It looks the same at every hour, so `clouds` and `cloud_speed` do nothing.
+- **The light still follows `time`.** With `drive_light` on, set `time` and `sunset_yaw` so the light comes from the painted sun, and leave `day_seconds` at 0. `lens_flare` and the glitter on water use that same place.
+- **Fog, water and metal take the picture's colours.** Fog with `use_sky_color` uses the average colour just above the horizon, water mirrors a smooth blend of the picture's colours, and metal mirrors a small copy of the picture itself.
+
+Each picture takes 2 bytes per pixel in the renderer, 1 MB for 1024x512, and as much again for the loaded image.
+
+The scene loads the picture a `Sky3D` names. To switch to another one while the game runs, load it first with [[sdk::Scene3D::preload_sky_picture]]:
+
+```cpp
+#include "game_scene.hpp"
+#include "scene_3d_game.hpp"
+#include "three_d_components.hpp"
+
+// Call after the level loads, outside update().
+bool preload_storm(sdk::GameScene3D &game3d) {
+  sdk::SceneError error;
+  return game3d.scene().preload_sky_picture("assets/storm.png", error);
+}
+
+void start_storm(sdk::GameScene &game) {
+  sdk::Sky3D *sky = game.world.get<sdk::Sky3D>(game.world.find("sky"));
+  if(sky != nullptr) {
+    sdk::set_text(sky->picture, "assets/storm.png");
+  }
+}
+```
+
+### When to use a sky mesh instead
+
+Use a mesh only when the sky has depth: mountains or clouds that should move against each other as the camera moves, or parts that are animated on their own. A mesh has to fit inside `far_plane`, stays where you placed it, costs triangles and disappears in fog. You can combine both: a picture for the sky, and a few meshes for what is nearer.
+
 ## Distance fog
 
 Add `Fog3D` to the camera or to one root entity. Fog begins `start` metres from the camera and hides everything from `end` on. With `use_sky_color` it matches the sky at the horizon; otherwise, or without a `Sky3D`, it uses `r`, `g` and `b`, and the background takes that colour too. Sprites and [particles](3d-particles.md) fade into it as well.

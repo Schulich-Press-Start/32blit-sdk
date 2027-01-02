@@ -14,8 +14,10 @@
 #include "graphics/surface.hpp"
 #include "../../tests/support/allocation_guard.hpp"
 #include "../../tests/support/check.hpp"
+#include "../../tests/support/png.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -52,6 +54,10 @@ namespace {
            "\"primitives\":[{\"indices\":[0,1,2,0,2,3]}]}";
       std::ofstream(root / "assets/red.material.json", std::ios::binary) << "{\"version\":1,\"color\":[255,0,0]}";
       std::ofstream(root / "assets/green.material.json", std::ios::binary) << "{\"version\":1,\"color\":[0,255,0]}";
+      // Every texel has its own colour, so a place that is off by one shows.
+      const auto texel = [](unsigned x, unsigned y) { return std::array<unsigned, 4>{x * 2, y * 8 & 255, (x * 8 ^ y * 16) & 255, 255}; };
+      std::ofstream(root / "assets/sky.png", std::ios::binary) << test_support::rgba_png(128, 64, texel);
+      std::ofstream(root / "assets/upper.png", std::ios::binary) << test_support::rgba_png(128, 32, texel);
     }
     ~Project() { std::error_code ignored; std::filesystem::remove_all(root, ignored); }
   };
@@ -86,7 +92,7 @@ namespace {
     static sdk::Scene3DConfig config(bool reuse_bands) {
       sdk::Scene3DConfig result;
       result.reuse_unchanged_bands = reuse_bands;
-      result.renderer = {8, 8, 8, 64 * 1024, {40, 90, 160}};
+      result.renderer = {8, 8, 8, 256 * 1024, {40, 90, 160}};
       result.max_objects = 16;
       result.max_draws = 8;
       return result;
@@ -278,6 +284,9 @@ namespace {
     const std::string sky = "entity sky\n Sky3D time=17.2 clouds=.5 lens_flare=.8\n", fog = "entity fog\n Fog3D start=4 end=14 use_sky_color=false r=200\n",
       rain = "entity rain\n Weather3D amount=1\n", snow = "entity snow\n Weather3D kind=1 amount=1\n",
       water = "entity water\n Transform3D y=-.9 z=1\n Water3D size_x=8 size_z=5\n",
+      painted = "entity sky\n Sky3D time=17.2 lens_flare=.8 picture=assets/sky.png picture_yaw=100\n",
+      soft = "entity sky\n Sky3D time=17.2 picture=assets/upper.png picture_smooth=true picture_yaw=-40\n",
+      tinted = "entity sky\n Sky3D time=12 clouds=.5 sky_r=0 horizon_b=40 cloud_g=130 cloud_b=60 ground_g=90\n",
       beam = "entity beam\n Transform3D x=-1 y=1.5 z=1.5\n LightBeam3D strength=1\n";
     const auto draw = [](View &view) {
       Image screen;
@@ -288,7 +297,8 @@ namespace {
     };
     View view(project, base);
     const auto bare = draw(view);
-    for(const auto &part : {sky, fog, rain, snow, water, beam, sky + fog + rain + water + beam}) {
+    for(const auto &part : {sky, fog, rain, snow, water, beam, painted, soft, tinted, sky + fog + rain + water + beam,
+                            painted + "entity haze\n Fog3D start=4 end=14\n" + rain + water + beam}) {
       view.load(base + part);
       const auto direct = draw(view);
       CHECK(direct != bare);
@@ -355,9 +365,11 @@ namespace {
     const std::string text = "scene 1 Shiny\nentity floor\n Transform3D y=-1 rotation_x=-.70711 rotation_w=.70711 scale_x=9 scale_y=9\n"
       " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json reflection=6 reflection_strength=.6\n"
       "entity card\n Transform3D x=.3 z=1 rotation_y=.25882 rotation_w=.96593\n MeshRenderer3D mesh=assets/quad.mesh.json reflection=3 reflection_g=200\n"
-      "entity sun\n Transform3D rotation_x=-.38268 rotation_w=.92388\n Light3D\nentity sky\n Sky3D time=17.2\n"
-      "entity camera\n Transform3D z=5\n Camera3D fov=60 near_plane=.1 far_plane=40\n";
-    View view(project, text);
+      "entity sun\n Transform3D rotation_x=-.38268 rotation_w=.92388\n Light3D\n"
+      "entity camera\n Transform3D z=5\n Camera3D fov=60 near_plane=.1 far_plane=40\nentity sky\n Sky3D time=17.2";
+    View view(project, text + "\n");
+    check_every_mode(view);
+    view.load(text + " picture=assets/sky.png\n");
     check_every_mode(view);
   }
 

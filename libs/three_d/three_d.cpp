@@ -145,7 +145,8 @@ bool same(const sdk::Sky3DValue& a,const sdk::Sky3DValue& b) {
  return a.enabled==b.enabled&&same(a.top,b.top)&&same(a.middle,b.middle)&&same(a.horizon,b.horizon)&&same(a.ground,b.ground)&&
   same(a.sun,b.sun)&&same(a.sun_color,b.sun_color)&&a.sun_strength==b.sun_strength&&a.halo_degrees==b.halo_degrees&&
   same(a.moon,b.moon)&&a.moon_strength==b.moon_strength&&a.stars==b.stars&&same(a.cloud_light,b.cloud_light)&&
-  same(a.cloud_shadow,b.cloud_shadow)&&a.clouds==b.clouds&&a.cloud_phase==b.cloud_phase;
+  same(a.cloud_shadow,b.cloud_shadow)&&a.clouds==b.clouds&&a.cloud_phase==b.cloud_phase&&
+  same(a.picture,b.picture)&&a.picture_turn==b.picture_turn&&a.picture_smooth==b.picture_smooth;
 }
 bool same(const sdk::Fog3DValue& a,const sdk::Fog3DValue& b) {
  return a.enabled==b.enabled&&a.start==b.start&&a.end==b.end&&same(a.color,b.color)&&a.skip_hidden==b.skip_hidden;
@@ -167,7 +168,7 @@ bool valid(const sdk::Environment3DValue& value) {
  const auto share=[](float v) { return v>=0&&v<=1; };
  const auto& sky=value.sky;
  if(sky.enabled&&!(bounded(sky.sun)&&bounded(sky.moon)&&share(sky.sun_strength)&&share(sky.moon_strength)&&share(sky.stars)&&
-   share(sky.clouds)&&share(sky.cloud_phase)&&sky.halo_degrees>=0&&sky.halo_degrees<=90)) return false;
+   share(sky.clouds)&&share(sky.cloud_phase)&&share(sky.picture_turn)&&sky.halo_degrees>=0&&sky.halo_degrees<=90)) return false;
  const auto& fog=value.fog;
  if(fog.enabled&&!(fog.start>=0&&fog.end>=fog.start&&fog.end<=1000000)) return false;
  const auto& weather=value.weather;
@@ -191,6 +192,8 @@ struct Atmosphere {
  uint8_t water_count=0;
  sdk::effects::NoiseTile clouds,ripples;
  sdk::effects::PreparedSky sky;
+ // Drawn instead of `sky` while it has pixels; the renderer fills in which.
+ sdk::effects::SkyPicture picture;
  sdk::effects::SkyRow rows[pip3D::SCREEN_HEIGHT];
  sdk::effects::Fog fog;
  sdk::effects::PreparedWeather weather;
@@ -213,7 +216,8 @@ struct Atmosphere {
   // set_camera() accepted this camera, so its view exists.
   view.set(camera,pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT);
   if(value.sky.enabled) {
-   prepare_sky(value.sky,view,RedBits::High,rows,sky);
+   if(picture.pixels) picture.set(view,value.sky.picture_turn,value.sky.picture_smooth);
+   else prepare_sky(value.sky,view,RedBits::High,rows,sky);
    sun=shown_sun(view,value.sky.sun,sun_radius(view),guard_x,guard_y);
   }
   if(value.fog.enabled) {
@@ -386,6 +390,8 @@ struct TextureResource {
  // A picture for Reflection3DValue, in its own layout. `sky` is what it shows once it shows a sky.
  bool reflection=false,shows_sky=false;
  sdk::Sky3DValue sky{};
+ // A painted sky has this many rows, which can be more than `height`; 0 for every other texture.
+ int sky_rows=0;
 };
 struct BillboardResource {
  sdk::Texture3D texture;
@@ -757,6 +763,19 @@ struct Renderer3D::Impl {
   auto& slot=textures[index];slot.bytes=bytes;slot.object=std::move(texture);resource_bytes+=bytes;
   return {handle(uint16_t(index),slot.generation)};
  }
+ // A live painted sky, or null.
+ const TextureResource* sky_picture(Texture3D handle) const {
+  if(!valid(handle.value,textures.get(),config.max_textures)) return nullptr;
+  const auto* texture=textures[handle.value.slot].object.get();
+  return texture->sky_rows?texture:nullptr;
+ }
+ static void point_at(const TextureResource& texture,effects::SkyPicture& picture) noexcept {
+  picture.pixels=texture.pixels.get();picture.shift=texture.texture.shiftU;picture.rows=texture.sky_rows;
+ }
+ // The environment does not keep its picture alive; without one it shows the picture's colours.
+ void forget_sky_picture() noexcept {
+  atmosphere->value.sky.picture={};atmosphere->picture.pixels=nullptr;view_revision=next_revision();
+ }
  uint16_t* reflection_pixels(Texture3D texture) { return textures[texture.value.slot].object->pixels.get(); }
  // Smaller texture copies only use what the budget leaves over, so they never make a load fail that
  // fitted without them. They are given back here, largest first, and never while drawing.
@@ -906,9 +925,11 @@ struct Renderer3D::Impl {
    sdk::effects::Band pixels;
    if(surrounded) pixels={target.getFrameBuffer(),pip3D::SCREEN_WIDTH,reinterpret_cast<uint16_t*>(target.getZBuffer().data()),pip3D::SCREEN_WIDTH,
     pip3D::SCREEN_WIDTH,band*pip3D::SCREEN_BAND_HEIGHT,pip3D::SCREEN_BAND_HEIGHT};
-   if(surrounded&&atmosphere->value.sky.enabled) sdk::effects::fill_sky(pixels,atmosphere->rows);
-   else if(surrounded&&atmosphere->value.fog.enabled) std::fill_n(pixels.pixels,size_t(pip3D::SCREEN_WIDTH)*pip3D::SCREEN_BAND_HEIGHT,atmosphere->background);
-   else target.fillSkyGradient();
+   const bool sky=surrounded&&atmosphere->value.sky.enabled,painted=sky&&atmosphere->picture.pixels;
+   // A picture fills what is left open once the meshes are drawn, so nothing needs a background before.
+   if(sky&&!painted) sdk::effects::fill_sky(pixels,atmosphere->rows);
+   else if(!painted&&surrounded&&atmosphere->value.fog.enabled) std::fill_n(pixels.pixels,size_t(pip3D::SCREEN_WIDTH)*pip3D::SCREEN_BAND_HEIGHT,atmosphere->background);
+   else if(!painted) target.fillSkyGradient();
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    Profile::Scope mesh_profile(profile.active,profile.mesh_bands[band]);
 #endif
@@ -957,13 +978,14 @@ struct Renderer3D::Impl {
     spot_detail::light_band(target.getFrameBuffer(),reinterpret_cast<const uint16_t*>(target.getZBuffer().data()),band_top,pip3D::SCREEN_BAND_HEIGHT,spot_lights);
    }
    if(surrounded) {
+    if(painted) sdk::effects::draw_sky_picture(pixels,atmosphere->picture);
     for(unsigned i=0;i<atmosphere->water_count;++i) sdk::effects::draw_water(pixels,atmosphere->water[i],atmosphere->spans[i],atmosphere->ripples);
-    if(atmosphere->value.sky.enabled) sdk::effects::draw_sky(pixels,atmosphere->sky,atmosphere->clouds);
+    if(sky&&!painted) sdk::effects::draw_sky(pixels,atmosphere->sky,atmosphere->clouds);
     if(frame.foggy) sdk::effects::draw_fog(pixels,atmosphere->fog);
    }
    draw_blended(target,band);
    if(surrounded&&atmosphere->value.weather.enabled) sdk::effects::draw_weather(pixels,atmosphere->weather);
-   if(surrounded&&atmosphere->value.sky.enabled) atmosphere->sun_points[band]=sdk::effects::free_sun_points(
+   if(sky) atmosphere->sun_points[band]=sdk::effects::free_sun_points(
     pixels.depth+Atmosphere::guard_x,pixels.depth_stride,pixels.first_row-Atmosphere::guard_y,pixels.rows,atmosphere->sun);
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    billboard_profile.finish();
@@ -1322,13 +1344,50 @@ Texture3D Renderer3D::create_reflection(const Sky3DValue& sky,Error3D& error) {
  if(result) update_reflection(result,sky,error);
  return result;
 }
+Texture3D Renderer3D::create_sky_picture(const Texture3DView& view,Sky3DValue& sky,Error3D& error) {
+ error=Error3D::None;
+ if(!view.pixels||!effects::sky_picture_size(view.width,view.height)) {error=Error3D::InvalidTexture;return {};}
+ const int rows=effects::sky_picture_rows(view.width,view.height);
+ const size_t given=size_t(view.width)*view.height,pixels=size_t(view.width)*size_t(rows),bytes=pixels*sizeof(uint16_t);
+ if(!impl_->make_room(bytes)) {error=Error3D::ResourceBudgetExceeded;return {};}
+ const int index=impl_->empty(impl_->textures.get(),impl_->config.max_textures);if(index<0) {error=Error3D::CapacityExceeded;return {};}
+ std::unique_ptr<TextureResource> texture(new(std::nothrow) TextureResource);
+ if(texture) texture->pixels.reset(new(std::nothrow) uint16_t[pixels]);
+ if(!texture||!texture->pixels) {error=Error3D::OutOfMemory;return {};}
+ for(size_t i=0;i<given;++i) texture->pixels[i]=swap_channels(view.pixels[i]);
+ effects::continue_sky_picture(texture->pixels.get(),view.width,view.height,rows);
+ texture->width=view.width;texture->height=view.height;texture->sky_rows=rows;
+ auto& native=texture->texture;
+ native.explicitHeight=true;native.data=texture->pixels.get();
+ while((1u<<native.shiftU)<view.width) ++native.shiftU;
+ while((1u<<native.shiftV)<view.height) ++native.shiftV;
+ texture->levelled=native;
+ texture->revision=impl_->next_revision();
+ effects::set_picture_colors(texture->pixels.get(),view.width,rows,sky);
+ auto& slot=impl_->textures[index];slot.bytes=bytes;slot.object=std::move(texture);impl_->resource_bytes+=bytes;
+ return sky.picture={impl_->handle(uint16_t(index),slot.generation)};
+}
+bool Renderer3D::view_sky_picture(const Sky3DValue& sky,const Camera3DValue& camera,int width,int height,effects::SkyPicture& picture) const noexcept {
+ const auto* texture=impl_->sky_picture(sky.picture);
+ effects::View view;
+ if(!texture||!view.set(camera,width,height)) return false;
+ Impl::point_at(*texture,picture);
+ picture.set(view,sky.picture_turn,sky.picture_smooth);
+ return true;
+}
 bool Renderer3D::update_reflection(Texture3D handle,const Sky3DValue& sky,Error3D& error) {
  error=Error3D::None;
  if(!impl_->valid(handle.value,impl_->textures.get(),impl_->config.max_textures)) return fail(error,Error3D::InvalidHandle);
  auto& texture=*impl_->textures[handle.value.slot].object;
  if(!texture.reflection) return fail(error,Error3D::InvalidHandle);
  if(texture.shows_sky&&reflection_detail::same_sky_picture(texture.sky,sky)) return true;
- reflection_detail::fill_sky_picture(sky,texture.pixels.get());
+ if(sky.picture) {
+  const auto* painted=impl_->sky_picture(sky.picture);
+  if(!painted) return fail(error,Error3D::InvalidHandle);
+  effects::SkyPicture picture;
+  Impl::point_at(*painted,picture);picture.turn=effects::turns(sky.picture_turn);
+  reflection_detail::fill_painted_sky(picture,texture.pixels.get());
+ } else reflection_detail::fill_sky_picture(sky,texture.pixels.get());
  texture.sky=sky;texture.shows_sky=true;texture.revision=impl_->next_revision();
  return true;
 }
@@ -1336,7 +1395,7 @@ bool Renderer3D::update_texture(Texture3D handle,const Texture3DView& view,Error
  error=Error3D::None;
  if(!impl_->valid(handle.value,impl_->textures.get(),impl_->config.max_textures)) return fail(error,Error3D::InvalidHandle);
  auto& texture=*impl_->textures[handle.value.slot].object;
- if(!view.pixels||view.width!=texture.width||view.height!=texture.height||bool(view.alpha)!=bool(texture.alpha)||texture.reflection) return fail(error,Error3D::InvalidTexture);
+ if(!view.pixels||view.width!=texture.width||view.height!=texture.height||bool(view.alpha)!=bool(texture.alpha)||texture.reflection||texture.sky_rows) return fail(error,Error3D::InvalidTexture);
  const size_t count=size_t(view.width)*view.height;
  for(size_t i=0;i<count;++i) texture.pixels[i]=swap_channels(view.pixels[i]);
  if(view.alpha) std::copy_n(view.alpha,count,texture.alpha.get());
@@ -1602,7 +1661,11 @@ bool Renderer3D::set_environment(const Environment3DValue& value,Error3D& error)
  if(!on&&!impl_->surrounded) return true;
  if(!valid(value)) return fail(error,Error3D::InvalidEnvironment);
  if(!impl_->atmosphere) return fail(error,Error3D::InvalidConfig);
+ const TextureResource* picture=nullptr;
+ if(value.sky.enabled&&value.sky.picture&&!(picture=impl_->sky_picture(value.sky.picture))) return fail(error,Error3D::InvalidHandle);
  if(on==impl_->surrounded&&same(impl_->atmosphere->value,value)) return true;
+ if(picture) Impl::point_at(*picture,impl_->atmosphere->picture);
+ else impl_->atmosphere->picture.pixels=nullptr;
  impl_->atmosphere->value=value;impl_->surrounded=on;
  impl_->view_revision=impl_->next_revision();return true;
 }
@@ -1632,7 +1695,9 @@ bool Renderer3D::destroy(Mesh3D h,Error3D& error) {
 }
 bool Renderer3D::destroy(Texture3D h,Error3D& error) {
  error=Error3D::None;if(!impl_->valid(h.value,impl_->textures.get(),impl_->config.max_textures)) return fail(error,Error3D::InvalidHandle);
- auto& s=impl_->textures[h.value.slot];if(s.references) return fail(error,Error3D::ResourceInUse);impl_->resource_bytes-=s.bytes;retire(s);return true;
+ auto& s=impl_->textures[h.value.slot];if(s.references) return fail(error,Error3D::ResourceInUse);
+ if(impl_->atmosphere&&same(impl_->atmosphere->value.sky.picture,h)) impl_->forget_sky_picture();
+ impl_->resource_bytes-=s.bytes;retire(s);return true;
 }
 void Renderer3D::clear() noexcept {
  if(!impl_) return;
@@ -1643,6 +1708,7 @@ void Renderer3D::clear() noexcept {
  if(impl_->billboards) for(uint16_t i=0;i<impl_->config.max_billboards;++i) if(impl_->billboards[i].object) retire(impl_->billboards[i]);
  if(impl_->meshes) for(uint16_t i=0;i<impl_->config.max_meshes;++i) if(impl_->meshes[i].object) retire(impl_->meshes[i]);
  if(impl_->textures) for(uint16_t i=0;i<impl_->config.max_textures;++i) if(impl_->textures[i].object) retire(impl_->textures[i]);
+ if(impl_->atmosphere) impl_->forget_sky_picture();
  if(impl_->particles) impl_->particles->count=0;
  impl_->resource_bytes=0;
 }

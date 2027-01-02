@@ -678,6 +678,13 @@ namespace sdk {
     /// @param error Receives the reason on failure.
     /// @return false without an active scene, or when the picture cannot be loaded or exceeds the session budgets.
     bool preload_reflection(ReflectionLook3D look, std::string_view picture, SceneError &error);
+    /// @brief Load a painted sky into the active scene, so Sky3D::picture can switch to it while the game runs. Call
+    /// it after a load, outside update(); the picture a Sky3D in the scene (or a prefab) names is loaded already.
+    /// It stays loaded until the next load or restore.
+    /// @param picture Project-relative image path, as Sky3D::picture would name it.
+    /// @param error Receives the reason on failure.
+    /// @return false without an active scene, or when the picture cannot be loaded or exceeds the session budgets.
+    bool preload_sky_picture(std::string_view picture, SceneError &error);
     /// @brief Replace a loaded texture's pixels in place: same size, no allocation, no file access.
     /// Every mesh and material showing it, in every view sharing the session, draws the new
     /// pixels from the next render. A later load uploads the image file's pixels again.
@@ -749,6 +756,8 @@ namespace sdk {
     void present_particles(const std::vector<Particle3DValue> &, const Camera3DValue &, const ParticlePicture3D &) noexcept;
     // Rain or snow over a whole picture, tested against its depth plus `key_offset`. Presenting thread only.
     void present_weather(const Weather3DValue &, const Camera3DValue &, const effects::Band &, uint16_t key_offset) noexcept;
+    // Renderer3D::view_sky_picture of the session's renderer.
+    bool view_sky_picture(const Sky3DValue &, const Camera3DValue &, int width, int height, effects::SkyPicture &) const noexcept;
     struct Impl;
     std::unique_ptr<Impl> impl_;
   };

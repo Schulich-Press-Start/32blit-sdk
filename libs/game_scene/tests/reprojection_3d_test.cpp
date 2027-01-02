@@ -10,9 +10,11 @@
 #include "three_d_components.hpp"
 #include "physics_3d_components.hpp"
 #include "graphics/surface.hpp"
+#include "../../tests/support/png.hpp"
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -721,12 +723,13 @@ TEST(Reprojection3DScene, AlwaysWarpsCloseToANativeRenderOfTheMovedCamera) {
   EXPECT_LT(wrong * 5, stale);
 }
 
-TEST(Reprojection3DScene, LookingUpFillsTheEdgeWithTheSkysGradient) {
-  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+namespace {
+void looking_up_shows_more_sky(const std::string &sky) {
   Runtime runtime;
+  runtime.project.put("assets/sky.png", test_support::rgba_png(64, 32, [](unsigned, unsigned y) { return std::array<unsigned, 4>{y * 8, 128, 255 - y * 8, 255}; }));
   runtime.project.put("sky.scene", "scene 1 Sky\nentity card\n Transform3D z=1\n"
     " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json lighting=0\n"
-    "entity camera\n Transform3D z=5\n Camera3D far_plane=20\n Sky3D time=12 clouds=0\n");
+    "entity camera\n Transform3D z=5\n Camera3D far_plane=20\n Sky3D time=12 clouds=0" + sky + "\n");
   ASSERT_TRUE(runtime.load("sky.scene"));
   auto settings = traced(sdk::ReprojectionMode3D::Always);
   settings.max_fill_span_px = 0;
@@ -749,6 +752,13 @@ TEST(Reprojection3DScene, LookingUpFillsTheEdgeWithTheSkysGradient) {
     wrong += std::abs((p & 31) - (q & 31)) > 1 || std::abs(((p >> 5) & 63) - ((q >> 5) & 63)) > 1 || std::abs((p >> 11) - (q >> 11)) > 1;
   }
   EXPECT_EQ(wrong, 0u);
+}
+}
+
+TEST(Reprojection3DScene, LookingUpFillsTheEdgeWithTheSky) {
+  if(!sdk::Reprojection3D::available()) GTEST_SKIP() << "no threads in this build";
+  looking_up_shows_more_sky("");
+  looking_up_shows_more_sky(" picture=assets/sky.png picture_smooth=true");
 }
 
 TEST(Reprojection3DScene, ASceneChangeRendersFreshUnlessBridgedAcrossASeam) {

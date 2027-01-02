@@ -85,6 +85,7 @@ namespace editor {
       {"Lod3D", "mesh_2", "Keep mesh_1", {".mesh.json"}},
       {"Decal3D", "texture", "No image", {".png", ".jpg", ".jpeg"}},
       {"MeshRenderer3D", "reflection_picture", "No picture", {".png", ".jpg", ".jpeg"}},
+      {"Sky3D", "picture", "No picture", {".png", ".jpg", ".jpeg"}},
       {"AudioEmitter3D", "clip", "No sound", {".wav"}},
       {"Animator3D", "skeleton", "No skeleton", {".skel.json"}},
       {"Animator3D", "animations", "No animations", {".anim3d.json"}},

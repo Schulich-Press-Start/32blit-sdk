@@ -38,6 +38,24 @@ struct DayState3D {
 /// @return The state; a minute changes every value only a little, also across midnight.
 DayState3D day_state3d(float hours, float sunset_yaw) noexcept;
 
+/// @brief The author's own colours for the sky. White changes nothing.
+struct SkyTints3D {
+  /// @brief Upper sky.
+  Color3D sky{};
+  /// @brief Horizon, and the fog that matches it.
+  Color3D horizon{};
+  /// @brief Clouds.
+  Color3D clouds{};
+  /// @brief Below the horizon.
+  Color3D ground{};
+};
+
+/// @brief Colour the sky. A strong tint replaces the sky's own colour, a pale one only shifts it, and a dark one
+/// darkens it; the time of day still decides how bright it is. The light keeps its colour.
+/// @param state A state from day_state3d(), before set_clouds3d().
+/// @param tints The colours.
+void tint_sky3d(DayState3D &state, const SkyTints3D &tints) noexcept;
+
 /// @brief Cover the sky with clouds. Above about half cover the sky turns grey, the sun and its shadows fade and
 /// the fog follows, so heavy rain does not fall from a blue sky.
 /// @param state A state from day_state3d(); call this once per state.

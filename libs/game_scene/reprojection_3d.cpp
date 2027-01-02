@@ -5,6 +5,7 @@
 #include "../three_d/vec3d_math.hpp"
 #include "../three_d/detail/fog.hpp"
 #include "../three_d/detail/sky.hpp"
+#include "../three_d/detail/sky_picture.hpp"
 #include "scene_threads.hpp"
 #include "../three_d/particles_3d.hpp"
 #include "engine/engine.hpp"
@@ -955,9 +956,11 @@ bool Reprojection3D::frame(blit::Surface &screen, const Camera3DValue &screen_ca
                                    self.ground.max_z, 0};
     const bool background = self.settings.fill && self.has_ground &&
                             reproject_detail::find_background(image, self.background_hint, ground.background);
+    effects::SkyPicture picture;
     if(background && self.packet.environment.sky.enabled) {
       effects::View view;
-      if(view.set(screen_camera, sw, sh)) {
+      if(self.scene.view_sky_picture(self.packet.environment.sky, screen_camera, sw, sh, picture)) ground.picture = &picture;
+      else if(view.set(screen_camera, sw, sh)) {
         effects::prepare_sky_rows(self.packet.environment.sky, view, effects::RedBits::Low, self.sky_rows.get());
         ground.sky = self.sky_rows.get();
       }

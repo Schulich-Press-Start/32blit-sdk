@@ -1,5 +1,6 @@
 #include "detail/lens_flare.hpp"
 #include "detail/sky.hpp"
+#include "detail/sky_picture.hpp"
 #include "effects_test.hpp"
 
 namespace {
@@ -172,6 +173,114 @@ void clouds_repeat_after_one_turn() {
   CHECK(!(draw(0) == draw(0.3f)));
 }
 
+// A picture whose texels name their own column and row.
+struct Painted {
+  static constexpr int width = 256, height = 128;
+  std::vector<uint16_t> pixels = std::vector<uint16_t>(size_t(width * height));
+  SkyPicture picture;
+  explicit Painted(const View &view, float turn = 0, bool smooth = false) {
+    for(int i = 0; i < width * height; ++i) pixels[size_t(i)] = uint16_t((i / width) << 8 | i % width);
+    picture.pixels = pixels.data();
+    picture.shift = 8;
+    picture.rows = height;
+    picture.set(view, turn, smooth);
+  }
+};
+
+void painted_sky_is_where_it_belongs() {
+  constexpr double turn = 6.283185307179586;
+  for(const int width : {163, 320})
+    for(const float pitch : {0.0f, 35.0f, 62.0f, 89.0f, -50.0f, -90.0f})
+      for(const float fov : {40.0f, 100.0f}) {
+        constexpr int height = 120;
+        Camera3DValue camera = effects_test::camera({40, 2, -7}, 33, pitch);
+        camera.fov_degrees = fov;
+        // Rolled, and never along the view.
+        camera.up = {0.5f, 0.7f, 0.5f};
+        const View view = effects_test::view(camera, width, height);
+        const Painted sky(view, 0.3f);
+        Frame frame(width, height);
+        frame.fill([](int, int) { return 0; }, [](int, int) { return 0; });
+        frame.draw(3, [&](const Band &band) { draw_sky_picture(band, sky.picture); });
+        // No place may be off by more than a pixel, however steep the picture is there.
+        const double pixel = 1.0 / double(view.focal_y);
+        for(int y = 0; y < height; ++y)
+          for(int x = 0; x < width; ++x) {
+            const Vec3D to = view.ray(float(x), float(y));
+            const int column = frame.pixel(x, y) & 255, row = frame.pixel(x, y) >> 8;
+            const double around = ((column + 0.5) / Painted::width - 0.5 - double(0.3f)) * turn, up = (0.5 - (row + 0.5) / Painted::height) * turn / 2;
+            const double flat = std::cos(up), dx = flat * std::sin(around), dy = std::sin(up), dz = -flat * std::cos(around);
+            const double cosine = (dx * double(to.x) + dy * double(to.y) + dz * double(to.z)) / double(length(to));
+            // Half the diagonal of a texel is how far its middle can be from a place inside it.
+            CHECK(std::acos(std::min(cosine, 1.0)) < 0.71 * turn / Painted::width + 1.2 * pixel);
+          }
+      }
+}
+
+void painted_sky_fills_only_what_is_open() {
+  for(const int width : effects_test::widths)
+    for(const float pitch : {10.0f, 86.0f})
+      for(const bool soft : {false, true}) {
+        const View view = effects_test::view(effects_test::camera({}, 170, pitch), width, 64);
+        const Painted sky(view, 0.02f, soft);
+        Frame start(width, 64);
+        effects_test::scramble(start, uint32_t(width) + 3);
+        Frame whole = start;
+        whole.draw(1, [&](const Band &band) { draw_sky_picture(band, sky.picture); });
+        for(const int bands : {2, 5, 64}) {
+          Frame split = start;
+          split.draw(bands, [&](const Band &band) { draw_sky_picture(band, sky.picture); });
+          CHECK(split == whole);
+        }
+        int painted = 0;
+        for(int y = 0; y < 64; ++y)
+          for(int x = 0; x < width; ++x) {
+            CHECK(whole.deep(x, y) == start.deep(x, y));
+            if(start.deep(x, y)) CHECK(whole.pixel(x, y) == start.pixel(x, y));
+            else painted += whole.pixel(x, y) != start.pixel(x, y);
+          }
+        CHECK(painted > 0);
+      }
+}
+
+void painted_runs_match_single_texels() {
+  std::mt19937 random(11);
+  Painted sky(effects_test::view(effects_test::camera({}, 0, 0), 160, 120));
+  for(uint16_t &pixel : sky.pixels) pixel = uint16_t(random());
+  for(int round = 0; round < 4000; ++round) {
+    sky.picture.smooth = round & 1;
+    const int count = round % 3 ? 16 : 1 + int(random() % 16), row = round & 7;
+    SkyPlace at{uint32_t(random()), int32_t(random() % (126u << 16)) + 64};
+    const SkyPlace step{uint32_t(int32_t(random() % (1u << 26)) - (1 << 25)), (int32_t(random() % (126u << 16)) + 64 - at.v) / 16};
+    uint16_t drawn[16], expected[16], depth[16];
+    for(int i = 0; i < 16; ++i) {
+      drawn[i] = expected[i] = uint16_t(random());
+      depth[i] = round % 4 < 2 || random() % 3 ? 0 : 77;
+    }
+    sky_picture_run(drawn, depth, 0, count, sky.picture, at, step, bayer[row]);
+    for(int i = 0; i < count; ++i, at.u += step.u, at.v += step.v)
+      if(!depth[i]) expected[i] = sky_texel(sky.picture, at, bayer[row][i & 7]);
+    CHECK(std::equal(drawn, drawn + 16, expected));
+  }
+}
+
+void upper_half_goes_on_below_the_horizon() {
+  constexpr int width = 64, height = 16;
+  const int rows = sky_picture_rows(width, height);
+  CHECK(rows == 20 && sky_picture_rows(64, 32) == 32);
+  std::vector<uint16_t> pixels(size_t(width * rows));
+  for(int i = 0; i < width * height; ++i) pixels[size_t(i)] = i % width < width / 2 ? 0xffff : 0;
+  continue_sky_picture(pixels.data(), width, height, rows);
+  const auto green = [&](int x, int y) { return int(pixels[size_t(y * width + x)] >> 5 & 63); };
+  // Left and right start apart and meet.
+  int apart = 63;
+  for(int y = height; y < rows; ++y) {
+    CHECK(green(0, y) - green(40, y) < apart);
+    apart = green(0, y) - green(40, y);
+  }
+  CHECK(green(0, height) > 45 && std::abs(apart) <= 1 && std::abs(green(0, rows - 1) - 31) <= 1);
+}
+
 void flare_sees_only_the_free_part_of_the_sun() {
   constexpr int width = 160, height = 120;
   const View view = effects_test::view(effects_test::camera({}, 0, 0), width, height);
@@ -219,6 +328,10 @@ int main() {
   cloud_rows_match_scalar();
   no_haze_between_clouds();
   clouds_repeat_after_one_turn();
+  painted_sky_is_where_it_belongs();
+  painted_sky_fills_only_what_is_open();
+  painted_runs_match_single_texels();
+  upper_half_goes_on_below_the_horizon();
   flare_sees_only_the_free_part_of_the_sun();
   std::puts("sky effect tests passed");
 }

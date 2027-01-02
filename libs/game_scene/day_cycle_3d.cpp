@@ -100,6 +100,32 @@ DayState3D day_state3d(float hours, float sunset_yaw) noexcept {
   return state;
 }
 
+void tint_sky3d(DayState3D &state, const SkyTints3D &tints) noexcept {
+  const auto apply = [](Color3D &color, Color3D tint) {
+    const int most = std::max({int(tint.r), int(tint.g), int(tint.b)}), least = std::min({int(tint.r), int(tint.g), int(tint.b)});
+    if(least == 255) return;
+    if(!most) {
+      color = {0, 0, 0};
+      return;
+    }
+    // A pale tint already shows clearly, and the change from white stays gradual.
+    const float pale = float(least) / float(most), strength = 1.0f - pale * pale, shade = float(most) / 255.0f;
+    const float bright = float(std::max({int(color.r), int(color.g), int(color.b)})) / float(most);
+    const auto part = [&](uint8_t own, uint8_t wanted) {
+      return uint8_t((float(own) + (float(wanted) * bright - float(own)) * strength) * shade + 0.5f);
+    };
+    color = {part(color.r, tint.r), part(color.g, tint.g), part(color.b, tint.b)};
+  };
+  auto &sky = state.sky;
+  apply(sky.top, tints.sky);
+  apply(sky.middle, tints.sky);
+  apply(sky.horizon, tints.horizon);
+  apply(sky.cloud_light, tints.clouds);
+  apply(sky.cloud_shadow, tints.clouds);
+  apply(sky.ground, tints.ground);
+  state.fog = sky.horizon;
+}
+
 void set_clouds3d(DayState3D &state, float clouds) noexcept {
   auto &sky = state.sky;
   sky.clouds = std::clamp(clouds, 0.0f, 1.0f);

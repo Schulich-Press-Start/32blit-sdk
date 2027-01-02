@@ -47,6 +47,13 @@ struct Sky3DValue {
   float cloud_phase = 0;
   /// @brief Strength of the lens flare drawn by the presenter, from 0 to 1.
   float lens_flare = 0;
+  /// @brief A painted sky from Renderer3D::create_sky_picture(), or empty. It is drawn instead of the gradient,
+  /// sun, moon, stars and clouds; the colours above still reach fog and water, and the sun the lens flare.
+  Texture3D picture{};
+  /// @brief How far the picture is turned, in turns from 0 to 1; more turns it to the left.
+  float picture_turn = 0;
+  /// @brief Blend neighbouring pixels of the picture instead of showing them as squares.
+  bool picture_smooth = false;
 };
 
 /// @brief Fog that thickens with the distance from the camera.
