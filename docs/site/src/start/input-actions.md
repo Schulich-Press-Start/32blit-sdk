@@ -86,7 +86,7 @@ Where an action's fallback comes from, in order:
 Open the bindings file from **Project Files**, or create one with **File > New > Input bindings...**. The **Input** panel shows a table with one row per action and the columns **Action**, **Fallback button**, **Keyboard** and **Gamepad**:
 
 - **+ Add action** adds an action. The **...** button next to an action name offers **Rename...** and **Delete action**.
-- The **Fallback button** dropdown sets the action's fallback row. The word beside it says whether the value comes from the **file** or from the game's **code**. In the open list, `L`, `R`, `L2` and `R2` show which handhelds have them.
+- The **Fallback button** dropdown sets the action's fallback row. The word beside it says whether the value comes from the **file** or from the game's **code**.
 - **+ Key** and **+ Button** wait for you to press a key or a controller button and add it. **Press** replaces an existing binding the same way, and the dropdown lets you pick a name from the list instead.
 
 The panel also lists any problems in the file. Save the file, then restart the game to apply it.

@@ -84,13 +84,12 @@ namespace editor {
         if(current && ImGui::IsWindowAppearing()) ImGui::SetScrollHereY();
       };
       item(sdk::binding_fallback_none.data());
-      const float devices_x = ImGui::GetCursorPosX() + ImGui::CalcTextSize("L2").x + ImGui::GetStyle().ItemSpacing.x * 2;
       for(const auto &entry : blit::button_names) {
         item(entry.name);
-        if(!entry.devices) continue;
-        item_tooltip("Only on these handhelds: %s. Give the action another button for the original 32blit.", entry.devices);
-        ImGui::SameLine(devices_x);
-        ImGui::TextDisabled("%s", entry.devices);
+        if(entry.button & (blit::Button::L | blit::Button::R))
+          item_tooltip("Shoulder button: not every handheld has it.");
+        else if(entry.button & (blit::Button::L2 | blit::Button::R2))
+          item_tooltip("Second shoulder button: few handhelds have it, and the T113 has only L and R.");
       }
       ImGui::EndCombo();
       return chosen;

@@ -45,9 +45,6 @@ namespace blit {
     const char *name;
     /// @brief The single button this name stands for.
     Button button;
-    /// @brief Short list of the handhelds that have the button, for tools to show; nullptr for the original
-    /// 32blit's own buttons.
-    const char *devices = nullptr;
   };
 
   /// @brief Every Button with its name, in the order tools list them.
@@ -58,7 +55,7 @@ namespace blit {
   inline constexpr ButtonName button_names[] = {
     {"DPAD_LEFT", DPAD_LEFT}, {"DPAD_RIGHT", DPAD_RIGHT}, {"DPAD_UP", DPAD_UP}, {"DPAD_DOWN", DPAD_DOWN},
     {"A", A}, {"B", B}, {"X", X}, {"Y", Y}, {"MENU", MENU}, {"HOME", HOME}, {"JOYSTICK", JOYSTICK},
-    {"L", L, "T113, Miyoo"}, {"R", R, "T113, Miyoo"}, {"L2", L2, "Miyoo"}, {"R2", R2, "Miyoo"}
+    {"L", L}, {"R", R}, {"L2", L2}, {"R2", R2}
   };
 
   /// @brief Held buttons plus the edges of the last update, as Button bit masks.
