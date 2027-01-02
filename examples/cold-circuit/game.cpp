@@ -183,6 +183,7 @@ void remove_wreck(float dt) {
 void impact(const sdk::SceneQueryHit3D &hit, Vec3D shot, bool hostile) {
   place(run.impact, hit.point);
   scene().play_audio(run.impact);
+  scene().play_effect_at(run.impact, hit.point, hit.normal);
   switch (hit.category) {
   case architecture:
     mark_surface(hit);

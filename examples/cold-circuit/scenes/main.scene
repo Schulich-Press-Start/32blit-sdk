@@ -169,6 +169,7 @@ entity shot
 entity impact
   Transform3D x=0 y=0 z=0
   AudioEmitter3D clip=assets/impact.wav volume=0.62 max_distance=14 loop=false play_on_start=false spatial=true
+  Vfx3D asset=assets/hit.vfx3d.json playing=false copies=4
 
 entity clear
   Transform3D x=0 y=0 z=0

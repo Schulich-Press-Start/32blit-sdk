@@ -1,0 +1,128 @@
+{
+  "name": "Coil hit",
+  "duration_ms": 500,
+  "layers": [
+    {
+      "name": "Glow",
+      "look": "soft",
+      "start_ms": 0,
+      "offset": [
+        0,
+        0.04,
+        0
+      ],
+      "particles": {
+        "burst": 1,
+        "lifetime_ms": [
+          90,
+          90
+        ],
+        "speed": [
+          0,
+          0
+        ],
+        "size": [
+          0.16,
+          0.16
+        ],
+        "end_size": 0.4,
+        "glow": 1,
+        "color": [
+          190,
+          240,
+          255,
+          255
+        ],
+        "end_color": [
+          70,
+          160,
+          255,
+          0
+        ]
+      }
+    },
+    {
+      "name": "Sparks",
+      "look": "spark",
+      "facing": "stretch",
+      "stretch_ms": 35,
+      "start_ms": 0,
+      "seed": 2,
+      "particles": {
+        "burst": 9,
+        "direction": [
+          0,
+          1,
+          0
+        ],
+        "spread": 65,
+        "lifetime_ms": [
+          140,
+          340
+        ],
+        "speed": [
+          2,
+          5.5
+        ],
+        "gravity": [
+          0,
+          -9,
+          0
+        ],
+        "size": [
+          0.008,
+          0.014
+        ],
+        "glow": 1,
+        "color": [
+          215,
+          245,
+          255,
+          255
+        ],
+        "end_color": [
+          60,
+          150,
+          255,
+          0
+        ]
+      }
+    },
+    {
+      "name": "Smoke",
+      "look": "puff",
+      "start_ms": 0,
+      "seed": 3,
+      "particles": {
+        "burst": 3,
+        "spread": 35,
+        "lifetime_ms": [
+          250,
+          500
+        ],
+        "speed": [
+          0.3,
+          0.9
+        ],
+        "drag": 3,
+        "size": [
+          0.05,
+          0.08
+        ],
+        "end_size": 2.4,
+        "color": [
+          120,
+          128,
+          150,
+          150
+        ],
+        "end_color": [
+          95,
+          92,
+          130,
+          0
+        ]
+      }
+    }
+  ]
+}

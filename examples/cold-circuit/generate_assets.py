@@ -263,7 +263,18 @@ def actors():
     entity('haze', transform(), fields('Fog3D', start=6, end=30, r=104, g=92, b=168, use_sky_color=False))
     entity('vent', transform(x=-3.6, y=1.1, z=3.1), member('intake'), emitter('hum_intake', .38, loop=True, auto=True))
     entity('shot', transform(), emitter('shot', .65, spatial=False))
-    entity('impact', transform(), emitter('impact', .62))
+    spark = dict(burst=9, direction=[0, 1, 0], spread=65, lifetime_ms=[140, 340], speed=[2, 5.5], gravity=[0, -9, 0],
+                 size=[.008, .014], glow=1, color=[215, 245, 255, 255], end_color=[60, 150, 255, 0])
+    smoke = dict(burst=3, spread=35, lifetime_ms=[250, 500], speed=[.3, .9], drag=3, size=[.05, .08], end_size=2.4,
+                 color=[120, 128, 150, 150], end_color=[95, 92, 130, 0])
+    glow = dict(burst=1, lifetime_ms=[90, 90], speed=[0, 0], size=[.16, .16], end_size=.4, glow=1,
+                color=[190, 240, 255, 255], end_color=[70, 160, 255, 0])
+    document('assets/hit.vfx3d.json', dict(name='Coil hit', duration_ms=500, layers=[
+        dict(name='Glow', look='soft', start_ms=0, offset=[0, .04, 0], particles=glow),
+        dict(name='Sparks', look='spark', facing='stretch', stretch_ms=35, start_ms=0, seed=2, particles=spark),
+        dict(name='Smoke', look='puff', start_ms=0, seed=3, particles=smoke)]))
+    entity('impact', transform(), emitter('impact', .62),
+           fields('Vfx3D', asset='assets/hit.vfx3d.json', playing=False, copies=4))
     entity('clear', transform(), emitter('clear', .53, spatial=False))
 
     energy.gem((0, 0, 0), .082, .32, (224, 252, 255))
