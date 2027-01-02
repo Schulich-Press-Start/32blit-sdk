@@ -120,3 +120,9 @@ The editor lists components from the project's `registry.json`. Build your proje
 
 **Saving is refused because the file changed on disk.**
 Another program changed the file after the editor opened it. Close the tab without saving, or revert, and reopen the file to see the new version.
+
+**The editor or the computer stopped before I saved.**
+Start the editor and open the same project. **Restore unsaved work?** lists the copies the editor made, usually from a few seconds before it stopped. Choose **Restore**, check the work and save it. See [Safety copies](interface.md#safety-copies).
+
+**The menu bar says "No safety copy".**
+The editor could not write a copy, for example because the disk is full. Hover the text to see the reason. Save your work; the editor tries again by itself.

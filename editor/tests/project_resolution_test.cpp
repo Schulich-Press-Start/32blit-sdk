@@ -383,6 +383,74 @@ namespace {
     CHECK(!files.read().contains("render3d"));
   }
 
+  void startup_scene_saves_without_losing_other_settings() {
+    TemporaryProject files;
+    fs::create_directories(files.root / "scenes");
+    for(const char *name : {"main", "cave"}) std::ofstream(files.root / "scenes" / (std::string(name) + ".scene")) << "scene 1 Scene\n";
+    auto config = manifest();
+    files.put(config);
+    editor::Project project(files.root.u8string().c_str()), stale(files.root.u8string().c_str());
+    project.set_startup_scene("scenes/cave.scene");
+    config["scene"] = "scenes/cave.scene";
+    CHECK(project.scene() == "scenes/cave.scene" && files.read() == config);
+    for(const char *wrong : {"scenes/none.scene", "../main.scene", "blit-project.json"})
+      CHECK(rejects([&] { project.set_startup_scene(wrong); }, "Choose a scene file"));
+    CHECK(rejects([&] { stale.set_startup_scene("scenes/cave.scene"); }, "changed on disk"));
+    CHECK(files.read() == config && stale.scene() == "scenes/main.scene");
+  }
+
+  // The saved scene3d decides; a project made before it existed builds what its CMake files say.
+  void a_project_knows_whether_it_builds_3d() {
+    using editor::Scenes3D;
+    TemporaryProject files;
+    auto config = manifest();
+    config["target"] = "game";
+    config[platform_key()]["preset"] = "test";
+    config[platform_key()]["build_dir"] = "build";
+    config[platform_key()]["exe"] = "game.exe";
+    const auto write = [&](const char *name, const char *text) { std::ofstream(files.root / name) << text; };
+    const auto setting = [&] {
+      files.put(config);
+      return editor::Project(files.root.u8string().c_str()).scenes_3d();
+    };
+    fs::create_directories(files.root / "build");
+    CHECK(setting() == Scenes3D::Fixed);
+    write("CMakeLists.txt", "blit_scene_game(game THREE_D SOURCES game.cpp)\n");
+    CHECK(setting() == Scenes3D::Fixed);
+    write("CMakeLists.txt", "option(BLIT_SCENE_3D \"Enable 3D\" OFF)\nif(BLIT_SCENE_3D)\nendif()\n");
+    CHECK(setting() == Scenes3D::Off);
+    write("CMakeLists.txt", "option(BLIT_SCENE_3D \"Enable 3D\" ON)\n");
+    CHECK(setting() == Scenes3D::On);
+    write("build/CMakeCache.txt", "# cache\nBLIT_SCENE_3D:BOOL=OFF\n");
+    CHECK(setting() == Scenes3D::Off);
+
+    files.put(config);
+    editor::Project project(files.root.u8string().c_str());
+    project.set_scenes_3d(true);
+    CHECK(project.scenes_3d() == Scenes3D::On && project.render_profile3d().width == 320);
+    auto saved = files.read();
+    CHECK(saved["scene3d"] == true && saved["custom"] == config["custom"]);
+    project.set_render_profile3d({160, 120});
+    project.set_scenes_3d(false);
+    project.set_scenes_3d(true);
+    CHECK(files.read()["render3d"]["width"] == 160);
+    config["scene3d"] = false;
+    CHECK(setting() == Scenes3D::Off);
+    config["scene3d"] = "yes";
+    CHECK(rejects(setting, "scene3d"));
+  }
+
+  // A project with a 3D resolution but no player to preview with offers Run, not a Preview that cannot start.
+  void preview_needs_a_configured_player() {
+    TemporaryProject files;
+    auto config = manifest();
+    config["render3d"] = {{"width", 320}, {"height", 240}};
+    config[platform_key()].erase("preview_exe");
+    CHECK((files.put(config), editor::Project(files.root.u8string().c_str()).has_scene_preview()));
+    config[platform_key()].erase("preview_profiles");
+    CHECK((files.put(config), !editor::Project(files.root.u8string().c_str()).has_scene_preview()));
+  }
+
   // This program stands in for everything a start command runs: it writes the arguments it got.
   int record_arguments(int argc, char **argv) {
     std::ofstream out(fs::u8path(argv[0]).stem().u8string() + ".arguments");
@@ -463,6 +531,9 @@ int main(int argc, char **argv) {
   collision_categories_save_preserves_other_settings();
   guard_band_saves_with_the_resolution();
   output_scale_saves_with_the_resolution();
+  startup_scene_saves_without_losing_other_settings();
+  a_project_knows_whether_it_builds_3d();
+  preview_needs_a_configured_player();
   every_start_command_fits_the_panel_to_the_screen(argv[0]);
   std::puts("Project rendering persistence and exact preview selection tests passed");
   return EXIT_SUCCESS;

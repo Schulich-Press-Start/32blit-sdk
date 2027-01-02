@@ -37,13 +37,24 @@ namespace editor {
     return {tidy(point->x), base_height, tidy(point->z)};
   }
 
-  /// @brief Height of a mesh's origin above its lowest vertex.
+  /// @brief Height at which a new mesh's origin goes, so that the mesh stands on the ground or is the ground.
+  ///
+  /// A mesh stands on its lowest vertex. A floor does not: a mesh that is wider and deeper than it is tall and has its
+  /// origin in its top surface is modelled to be walked on at the origin's height, so the origin stays on the ground.
+  /// Raising such a slab by its thickness would put it above the feet of everything that stands at height 0.
   /// @param vertices The mesh's vertices; at least one.
   /// @return The height; negative when the whole mesh is above its origin.
   template<class Vertices> float mesh_base_height(const Vertices &vertices) {
-    float lowest = std::numeric_limits<float>::max();
-    for(const auto &vertex : vertices) lowest = std::min(lowest, vertex.position.y);
-    return 0 - lowest;
+    constexpr float limit = std::numeric_limits<float>::max();
+    view3d::Vec low{limit, limit, limit}, high{-limit, -limit, -limit};
+    for(const auto &vertex : vertices) {
+      const auto &p = vertex.position;
+      low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
+      high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
+    }
+    const float height = high.y - low.y;
+    if(std::fabs(high.y) <= .001f && height < high.x - low.x && height < high.z - low.z) return 0;
+    return 0 - low.y;
   }
 
   /// @brief Reports whether the user can see an object without moving the view.

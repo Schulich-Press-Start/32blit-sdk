@@ -3,11 +3,24 @@
 #include "scene.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace editor {
+  /// @brief Reports whether a scene needs a game built with 3D, because one of its entities or prefabs has one of the
+  /// SDK's 3D components.
+  /// @param scene Scene being edited.
+  /// @return True when a 2D game cannot load it.
+  bool uses_three_d(const sdk::SceneDocument &scene);
+
+  /// @brief uses_three_d() for the saved scene files of a project.
+  /// @param root Project root.
+  /// @param scenes Project-relative .scene files.
+  /// @return True when one of them needs 3D.
+  bool uses_three_d(const std::filesystem::path &root, const std::vector<std::string> &scenes);
   /// @brief What a placed component still needs before it does anything.
   struct ComponentNeed {
     /// What to do next, such as "Choose the skeleton file."

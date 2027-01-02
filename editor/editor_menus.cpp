@@ -46,11 +46,13 @@ namespace editor {
     if(ImGui::BeginMenuBar()) {
       if(ImGui::BeginMenu("File")) {
 #ifdef _WIN32
-        if(ImGui::MenuItem("New Project...", nullptr, false, can_start && !can_save_all))
+        if(ImGui::MenuItem("New Project...", nullptr, false, can_start)) {
+          new_project_3d_ = -1;
           new_project_.request(project_.loaded() ? project_.root().parent_path() : documents_folder());
-        if(ImGui::MenuItem("Open Project...", nullptr, false, can_start && !can_save_all)) open_project_requested_ = true;
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && (!can_start || can_save_all))
-          ImGui::SetTooltip("Save or discard your edits and stop or disconnect the game before switching projects.");
+        }
+        if(ImGui::MenuItem("Open Project...", nullptr, false, can_start)) open_project_requested_ = true;
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !can_start)
+          ImGui::SetTooltip("Stop or disconnect the game before switching projects.");
 #endif
         if(ImGui::BeginMenu("New",project_.loaded())) {
           if(ImGui::MenuItem("2D Scene...")) {new_viewport_kind_=0;workspace_.show(Workspace::SceneViewportPanel,true);}
@@ -85,6 +87,7 @@ namespace editor {
           revert = ImGui::MenuItem((file_label(std::string("Revert ") + edit_kind, edit_path) + "...").c_str(), nullptr, false, edited.can_revert());
         bool can_change_rendering = project_.loaded() && !can_save_all;
 #ifndef __EMSCRIPTEN__
+        draw_safety_menu();
         can_change_rendering = can_change_rendering && can_start;
 #endif
         if(ImGui::BeginMenu("Project Rendering", can_change_rendering)) {
@@ -168,6 +171,10 @@ namespace editor {
           ImGui::TextDisabled("Restart the player after changing settings.");
           ImGui::EndMenu();
         }
+#ifndef __EMSCRIPTEN__
+        draw_scenes_3d_item();
+#endif
+        draw_startup_scene_menu();
         if(ImGui::MenuItem("Collision Categories...", nullptr, false, project_.loaded())) collision_categories_dialog_.open(project_);
         item_tooltip("Name the kinds of thing that 2D and 3D colliders detect, for their category and mask fields.");
 #ifndef __EMSCRIPTEN__
@@ -293,6 +300,7 @@ namespace editor {
         if(!feedback_.empty()) ImGui::TextUnformatted(feedback_.c_str());
         ImGui::EndTooltip();
       }
+      draw_safety_status();
 #endif
       ImGui::EndMenuBar();
     }
@@ -350,7 +358,17 @@ namespace editor {
     }
 #ifdef _WIN32
     new_project_.draw(project_.root(), [this] {
-      ImGui::TextDisabled("Create a blank scene and a C++ game in a new folder.");
+      ImGui::TextUnformatted("What kind of game is it?");
+      const auto kind = [&](const char *label, int value, const char *about) {
+        ImGui::RadioButton(label, &new_project_3d_, value);
+        ImGui::SameLine(ImGui::GetFontSize() * 4);
+        ImGui::AlignTextToFramePadding();
+        wrapped_hint("%s", about);
+      };
+      kind("3D", 1, "Starts with a floor, a camera and a light.");
+      kind("2D", 0, "Starts with an empty scene for sprites and tilemaps.");
+      wrapped_hint("You get a C++ game in a new folder. File > 3D Game changes the kind later.");
+      ImGui::Spacing();
       if(ImGui::Button("Browse for folder...")) {
         try {
           const auto owner = static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw);
@@ -358,11 +376,11 @@ namespace editor {
             new_project_.path = (parent / fs::u8path(new_project_.path).filename()).generic_u8string();
         } catch(const std::exception &error) { new_project_.error = error.what(); }
       }
-      return true;
+      return new_project_3d_ >= 0;
     }, [this](const fs::path &folder, const std::string &name) {
       check_project_name(name);
-      new_project_request_ = folder;
-    });
+      new_project_request_ = NewProject{folder, new_project_3d_ == 1};
+    }, [this] { if(new_project_3d_ < 0) ImGui::TextDisabled("Choose 3D or 2D to continue."); });
 #endif
 #ifndef __EMSCRIPTEN__
     draw_attach_dialog(show_attach);

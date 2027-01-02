@@ -31,6 +31,10 @@ namespace {
     void revert(const std::string &path) { log.push_back("revert " + path); }
     void open(const std::string &path) { log.push_back("open " + path); }
     template<class Visit> void each_unsaved(const Visit &visit) const { if(any_unsaved) visit(active, error); }
+    void unsaved_files(const std::string &kind, std::vector<editor::UnsavedFile> &files) const {
+      if(any_unsaved) files.push_back({kind, active, 1, {}});
+    }
+    void restore_copy(const std::string &path, const std::string &bytes) { log.push_back("restore " + path + " " + bytes); }
   };
 
   using Table = DocumentCommandTable<PanelCount>;
@@ -150,6 +154,21 @@ namespace {
     CHECK(shown && sprites.log.back() == "open assets/hero.sprite.json");
   }
 
+  void a_safety_copy_goes_back_to_its_kind_of_document() {
+    FakeAssets sprites, tilesets;
+    tilesets.active = "assets/grass.tileset.json";
+    tilesets.any_unsaved = true;
+    auto table = make_table();
+    table.add({Sprites}, std::make_unique<TabbedAssetCommands<FakeAssets>>(sprites, "Sprite", [] {}));
+    table.add({Tilesets}, std::make_unique<TabbedAssetCommands<FakeAssets>>(tilesets, "Tileset", [] {}));
+    std::vector<editor::UnsavedFile> files;
+    table.unsaved_files(files);
+    CHECK(files.size() == 1 && files[0].kind == "Tileset" && files[0].path == tilesets.active);
+    const editor::SafetyContent content{{editor::SafetyFile{tilesets.active, {}, "work"}}, {}};
+    CHECK(table.restore_copy("Tileset", tilesets.active, content) && !table.restore_copy("Mesh", tilesets.active, content));
+    CHECK(sprites.log.empty() && tilesets.log == std::vector<std::string>{"restore assets/grass.tileset.json work"});
+  }
+
   void menu_labels_name_the_file() {
     CHECK(editor::file_label("Save Sprite", "assets/sprite/hero.sprite.json") == "Save Sprite (hero.sprite.json)");
     CHECK(editor::file_label("Undo Scene Edit", "") == "Undo Scene Edit");
@@ -164,6 +183,7 @@ int main() {
   save_all_saves_only_unsaved_documents_in_registration_order();
   a_start_waits_for_every_save();
   a_failed_save_starts_nothing_and_names_the_file();
+  a_safety_copy_goes_back_to_its_kind_of_document();
   menu_labels_name_the_file();
   std::puts("Document command tests passed");
   return EXIT_SUCCESS;

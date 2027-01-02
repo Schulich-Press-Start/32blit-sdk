@@ -38,7 +38,7 @@ Choose **File > Open Project...** and select the folder that contains `blit-proj
 32blit-editor.exe --project C:\Games\garden-walk
 ```
 
-**New Project...** and **Open Project...** are disabled while you have unsaved changes or a running or connected game. Save or discard your edits, stop the game and disconnect first. Only open projects you trust: **Run** and **Live Run** run the project's own build scripts.
+**New Project...** and **Open Project...** are disabled while a game is running or connected. Stop the game and disconnect first. With unsaved files, the editor asks before it closes the project. See [Close the editor](interface.md#close-the-editor). Only open projects you trust: **Run** and **Live Run** run the project's own build scripts.
 
 Command line options:
 
@@ -130,4 +130,4 @@ The same editor can be built for the browser with Emscripten (see `editor/README
 
 - **New Project** creates a project with `blit-project.json`, a built-in `registry.json` and `scenes/main.scene`, without game source.
 - **Import Project ZIP** opens a project. Put `blit-project.json` at the root of the archive or in one enclosing folder, and include the registry and every asset the scenes use.
-- **File > Save All**, then **Export Project ZIP**, downloads the project. The working copy lives in browser memory: reloading the page loses it, and saving does not change the ZIP you imported.
+- **File > Save All**, then **Export Project ZIP**, downloads the project. The working copy lives in browser memory: reloading the page loses it, and saving does not change the ZIP you imported. The browser asks before you leave the page while a project is open.

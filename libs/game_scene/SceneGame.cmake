@@ -69,7 +69,7 @@ function(blit_scene_game target)
         include("${scene_sdk}/Scene3D.cmake")
         blit_enable_scene_3d(${target})
     endif()
-    # Only where students rebuild: release and cross builds keep their compiler command lines.
+    # Only where users rebuild: release and cross builds keep their compiler command lines.
     if(game_PRECOMPILED_HEADERS AND MSVC)
         target_precompile_headers(${target} PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:<game_scene.hpp$<ANGLE-R>>")
         if(game_THREE_D)

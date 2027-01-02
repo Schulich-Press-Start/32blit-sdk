@@ -2,18 +2,17 @@
 
 #include <imgui.h>
 #ifndef __EMSCRIPTEN__
+#include "user_folder.hpp"
 #include <SDL.h>
 #include <fstream>
-#include <memory>
 #include <string>
 #endif
 
 namespace editor {
   Appearance::Appearance() {
 #ifndef __EMSCRIPTEN__
-    const std::unique_ptr<char, decltype(&SDL_free)> dir(SDL_GetPrefPath("32blit", "Editor"), SDL_free);
-    if(dir) {
-      theme_file_ = std::filesystem::u8path(dir.get()) / "theme.txt";
+    if(const auto folder = user_folder(); !folder.empty()) {
+      theme_file_ = folder / "theme.txt";
       std::ifstream input(theme_file_);
       std::string theme;
       dark_ = (input >> theme) && theme == "dark";

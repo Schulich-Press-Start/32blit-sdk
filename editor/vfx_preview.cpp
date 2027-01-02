@@ -694,6 +694,21 @@ namespace editor {
     to.push_back(source);source=std::move(from.back());from.pop_back();state_->parse(source);return true;
   }
 
+  std::string VfxPreview::draft(std::string &note) const {
+    auto effect=state_->effect;
+    if(vfx_label(state_->name_input)) effect.name=state_->name_input;
+    else note="Effect name: "+state_->name_input;
+    const auto json=write_vfx_descriptor(effect);
+    try {read_vfx_descriptor(json);}
+    catch(const std::exception &error) {note=std::string(error.what())+" Correct it with Show Text.";}
+    return json.dump(2)+'\n';
+  }
+  void VfxPreview::replace(std::string &source,std::string text) {
+    push_history(state_->undo,std::exchange(source,std::move(text)));
+    state_->redo.clear();
+    invalidate();
+  }
+
   std::string VfxPreview::add_sprite_layer(std::string &source, std::string_view sprite_path,
                                            std::string_view clip, unsigned cell) {
     constexpr std::string_view suffix = ".sprite.json";

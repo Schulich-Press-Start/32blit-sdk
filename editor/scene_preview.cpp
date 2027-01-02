@@ -124,6 +124,18 @@ namespace editor {
     prepare_map(project);
   }
 
+  void ScenePreview::find_three_d() {
+    three_d_ = false;
+    for(const auto &object : scene_.objects()) {
+      for(auto i = object.first_component; i != sdk::scene_end; i = scene_.component(i).next) {
+        const auto *type = scene_.type(scene_.component(i).type);
+        if(type && (std::string_view(type->name) == "Transform3D" || std::string_view(type->name) == "MeshRenderer3D" ||
+                    std::string_view(type->name) == "Camera3D" || std::string_view(type->name) == "Light3D" ||
+                    std::string_view(type->name) == "Sprite3D" || std::string_view(type->name) == "Ui3D")) three_d_ = true;
+      }
+    }
+  }
+
   void ScenePreview::reload(const Project &project) {
     discard_drafts();
     entity_group_key_.clear();entity_group_draft_.clear();entity_group_error_.clear();
@@ -182,15 +194,7 @@ namespace editor {
       scene_.restore_from(candidate);
       original_ = std::move(files.contents.front());
       source_originals_ = std::move(files.originals);
-      three_d_ = false;
-      for(const auto &object : scene_.objects()) {
-        for(auto i = object.first_component; i != sdk::scene_end; i = scene_.component(i).next) {
-          const auto *type = scene_.type(scene_.component(i).type);
-          if(type && (std::string_view(type->name) == "Transform3D" || std::string_view(type->name) == "MeshRenderer3D" ||
-                      std::string_view(type->name) == "Camera3D" || std::string_view(type->name) == "Light3D" ||
-                      std::string_view(type->name) == "Sprite3D" || std::string_view(type->name) == "Ui3D")) three_d_ = true;
-        }
-      }
+      find_three_d();
       const auto relative = fs::u8path(path_);
       // Edit only a real, authored root file; never follow aliases for writes.
       writable_ = *relative.begin() != "generated" && scene_path(project.root(), path_) == project.root() / relative;

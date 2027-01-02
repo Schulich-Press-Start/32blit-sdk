@@ -3,6 +3,7 @@
 #include "font_workspace.hpp"
 #include "input_panel.hpp"
 #include "preview_image.hpp"
+#include "safety_copy.hpp"
 #include "text_history.hpp"
 #include "ui_preview.hpp"
 #include "vfx_preview.hpp"
@@ -164,6 +165,14 @@ namespace editor {
     /// @return Project-relative paths in name order.
     std::vector<std::string> files_ending(const std::vector<std::string_view> &suffixes) const;
 #ifndef __EMSCRIPTEN__
+    /// @brief Lists every tab with unsaved edits, including an effect draft that was not accepted, for the safety copies.
+    /// @param files Receives one entry per tab.
+    void unsaved_files(std::vector<UnsavedFile> &files) const;
+    /// @brief Opens a file and replaces its text with a safety copy, as one Undo step.
+    /// @param path Project-relative path.
+    /// @param bytes The copy, as it would be saved.
+    /// @throws std::runtime_error When the file cannot be opened or the copy is not text.
+    void restore_copy(const std::string &path, std::string_view bytes);
     /// @brief Checks that open text tabs can follow a scene rename.
     /// @param files A rename from prepare_scene_rename().
     /// @param undo True when the rename is being undone.
@@ -183,6 +192,7 @@ namespace editor {
     bool take_3d_refresh() { return std::exchange(three_d_refresh_, false); }
 #endif
   private:
+    friend struct EditorTestAccess;
     struct AudioEditor {
       std::vector<std::pair<std::string, std::string>> cues;
       std::size_t selected = std::string::npos;
@@ -228,6 +238,8 @@ namespace editor {
       bool image_fit = true;
 
       Panel panel = Text;
+      // Changes with every edit of any tab.
+      uint64_t revision = 0;
       void index_lines();
       void update_cursor(int offset);
       void load_text();

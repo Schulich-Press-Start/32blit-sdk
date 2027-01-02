@@ -6,6 +6,7 @@
 #include "ragdoll_inspector.hpp"
 #include "three_d_preview.hpp"
 #include "light_bake.hpp"
+#include "safety_copies.hpp"
 #include "tiled_import.hpp"
 #endif
 #include "appearance.hpp"
@@ -39,6 +40,16 @@
 #include <vector>
 
 namespace editor {
+#ifdef _WIN32
+  /// @brief A project to create, as File > New Project asks for it.
+  struct NewProject {
+    /// The new project folder.
+    std::filesystem::path folder;
+    /// True for a 3D game, false for a 2D game.
+    bool three_d = false;
+  };
+#endif
+
   /// @brief The editor window's contents: the open project, its documents and panels, and the connection to a
   /// running game. main.cpp owns the window and the frame loop; the member functions are split by area across
   /// the editor_*.cpp files.
@@ -54,7 +65,8 @@ namespace editor {
     /// @brief The layout saved in the project's .editor-layout.json: panels and open tabs.
     /// @return The layout document.
     nlohmann::json layout_json() const;
-    /// @brief Reopens the saved layout; keeps the default layout when the file is missing or invalid.
+    /// @brief Reopens the saved layout. Keeps the default layout when the file is missing or invalid, and then shows the
+    /// startup scene.
     void restore_layout();
     /// @brief Saves the layout when it changed; checks at most once a second, and only after a frame was drawn.
     void persist_layout();
@@ -74,6 +86,16 @@ namespace editor {
     /// @return Folder in the browser file system; empty without a project.
     const std::filesystem::path &project_root() const { return project_.root(); }
 #else
+    /// @brief Asks before the editor closes or opens another project. Without unsaved files it does not ask.
+    ///
+    /// take_leave() then reports when the editor may go.
+    void request_leave();
+    /// @brief Reports whether the question is open.
+    /// @return True until the user answered.
+    bool asking_to_leave() const { return leave_ == Leave::Ask; }
+    /// @brief Takes, once, the permission to close: nothing was unsaved, or the user saved or gave up the edits.
+    /// @return True when the editor may close now.
+    bool take_leave();
     /// @brief Reports whether a process or import needs its output read. Bridge replies wake the loop themselves.
     /// @return True while the frame loop must poll.
     bool needs_poll() const { return project_.active() || tiled_import_.active() || light_bake_.active(); }
@@ -83,8 +105,8 @@ namespace editor {
     /// @return True when the user asked to open a project.
     bool take_open_project_request() { return std::exchange(open_project_requested_, false); }
     /// @brief Takes, once, a File > New Project request.
-    /// @return The new project folder to create.
-    std::optional<std::filesystem::path> take_new_project_request() { return std::exchange(new_project_request_, std::nullopt); }
+    /// @return The new project to create.
+    std::optional<NewProject> take_new_project_request() { return std::exchange(new_project_request_, std::nullopt); }
 #endif
 
     /// @brief Reloads every scene view's map and the 3D previews on next use, after files or the renderer changed.
@@ -158,6 +180,18 @@ namespace editor {
     // Menu bar, shortcuts and their dialogs (editor_menus.cpp).
     bool draw_header(Appearance &appearance);
 
+    // The startup scene and whether the game has 3D scenes (editor_project_settings.cpp).
+    void change_project(const std::function<void()> &change);
+    void draw_startup_scene_menu();
+    void draw_scene_tab_menu(const ScenePreview &scene);
+    void draw_project_settings_error();
+#ifndef __EMSCRIPTEN__
+    void draw_scenes_3d_item();
+    void watch_scenes_3d();
+    bool ask_for_3d(Project::Launch mode);
+    void draw_scenes_3d_prompt();
+#endif
+
 #ifndef __EMSCRIPTEN__
     // Project-wide key rename and its history (editor_project_rename.cpp).
     struct RenameView {
@@ -199,6 +233,19 @@ namespace editor {
     // Saves every edit, then runs start. When a file cannot be saved, nothing starts and a dialog lists it.
     void save_then_run(const char *command, const std::function<void()> &start);
     void draw_save_problems();
+    // Draws each file with its problem and a Show button. Returns true when a file was shown.
+    static bool draw_problem_list(const std::vector<SaveProblem> &problems);
+    // The question before closing with unsaved files (editor_leave.cpp).
+    void draw_leave_prompt();
+
+    // Copies of unsaved work, and what a crashed editor left (editor_safety_copies.cpp).
+    void start_safety_copies();
+    // Returns true when the window must show something new.
+    bool tick_safety_copies();
+    void restore_leftover(const SafetyCopies::Leftover &copy);
+    void draw_safety_menu();
+    void draw_safety_status();
+    void draw_leftovers();
     void submit(Request request);
     void connect() { connect(address_); }
     void connect(const std::string &address);
@@ -253,11 +300,37 @@ namespace editor {
     SceneRenameTarget rename_target_;
     std::string rename_replacement_, rename_error_, rename_history_error_;
 #endif
-    std::string render_settings_error_;
+    std::string render_settings_error_, project_settings_error_;
 #ifndef __EMSCRIPTEN__
+    // The "Use 3D in this project?" question. It asks at the first 3D component, and again before a start.
+    struct {
+      bool open = false;
+      // The start that waits for the answer.
+      std::optional<Project::Launch> start;
+      // Answers that hold until the project is opened again.
+      bool declined = false, run_without = false;
+      // The scene and its state when it was last looked at, so that only an edit asks.
+      const ScenePreview *view = nullptr;
+      std::pair<uint64_t, uint64_t> state;
+    } scenes_3d_prompt_;
     // The files that stopped the last start, and the command that wanted to start.
     std::vector<SaveProblem> save_problems_;
     const char *stopped_command_ = "";
+    enum class Leave { No, Ask, Now } leave_ = Leave::No;
+    // Save All and Close could not save every file.
+    bool leave_failed_ = false;
+    // Null when this user has no folder for them.
+    std::unique_ptr<SafetyCopies> safety_copies_;
+    // Seconds between copies; 0 for none.
+    int safety_interval_ = 60;
+    double safety_checked_ = 0;
+    struct LeftoverRow {
+      SafetyCopies::Leftover copy;
+      // Why restoring it failed.
+      std::string error;
+    };
+    std::vector<LeftoverRow> leftovers_;
+    bool show_leftovers_ = false, discard_leftovers_ = false;
 #endif
     CollisionCategoriesDialog collision_categories_dialog_;
     int render_fps_draft_ = 60;
@@ -292,7 +365,9 @@ namespace editor {
 #ifdef _WIN32
     bool open_project_requested_ = false;
     NewFileDialog new_project_{"New Project", "", "my-game", "", "Create", NewFileDialog::Target::NewFolder};
-    std::optional<std::filesystem::path> new_project_request_;
+    std::optional<NewProject> new_project_request_;
+    // 1 for 3D, 0 for 2D, -1 until the user chose.
+    int new_project_3d_ = -1;
 #endif
 #ifndef __EMSCRIPTEN__
     int tool_ = 0;
@@ -331,14 +406,16 @@ namespace editor {
   /// @return The chosen folder; empty when the user cancelled.
   /// @throws std::runtime_error When the picker fails.
   std::filesystem::path pick_project_folder(HWND owner, bool creating);
-  /// @brief Creates a project folder from the scene starter.
+  /// @brief Creates a project folder from the scene starter. A 3D project starts with a floor, a camera and a light.
   /// @param parent Folder to create the project in.
   /// @param name Project name; see check_project_name().
   /// @param editor_dir Folder of the editor executable, which holds a packaged SceneStarter.
   /// @param sdk_dir SDK checkout, whose templates/scene-game is used without a packaged starter.
+  /// @param three_d True for a 3D game.
   /// @return The new project folder.
   /// @throws std::runtime_error When the name is invalid, the starter is missing or the folder exists.
   std::filesystem::path create_native_project(const std::filesystem::path &parent, const std::string &name,
-                                             const std::filesystem::path &editor_dir, const std::filesystem::path &sdk_dir);
+                                             const std::filesystem::path &editor_dir, const std::filesystem::path &sdk_dir,
+                                             bool three_d);
 #endif
 }

@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.21)
 project(scene_game LANGUAGES C CXX)
 
+# 3D scenes: "scene3d" in blit-project.json decides (File > 3D Game in the editor).
+# This option only counts for a project without that setting.
 option(BLIT_SCENE_3D "Enable registered 3D scenes in this game" OFF)
 find_package(32BLIT CONFIG REQUIRED COMPONENTS Scene
     HINTS ENV 32BLIT_DIR
@@ -22,4 +24,5 @@ if(NOT CMAKE_CROSSCOMPILING)
     endif()
     blit_component_metadata(scene_game_registry "${CMAKE_CURRENT_SOURCE_DIR}/registry.json" ${registry_sources})
     add_dependencies(game scene_game_registry)
+    add_dependencies(game_scene_data scene_game_registry)
 endif()

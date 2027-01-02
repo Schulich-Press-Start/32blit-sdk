@@ -2,6 +2,7 @@
 
 #include "canvas_view.hpp"
 #include "edit_history.hpp"
+#include "safety_copy.hpp"
 #include "scene.hpp"
 #include "scene_metadata.hpp"
 #include "sprite_clips.hpp"
@@ -205,6 +206,22 @@ namespace editor {
     /// @param project Open project.
     /// @param map True for the map, false for the scene.
     void revert_file(const Project &project, bool map);
+#ifndef __EMSCRIPTEN__
+    /// @brief Lists one document for the safety copies when it has unsaved edits.
+    /// @param map True for the map and its sidecar, false for the scene.
+    /// @param files Receives the document.
+    void unsaved_file(bool map, std::vector<UnsavedFile> &files) const;
+    /// @brief Replaces the scene with a safety copy, as one Undo step.
+    /// @param project Open project.
+    /// @param bytes The copied .scene text.
+    /// @throws std::runtime_error When this scene is not loaded or the copy does not load; the scene is then unchanged.
+    void restore_scene(const Project &project, const std::string &bytes);
+    /// @brief Replaces the map, its solidity overrides or both with a safety copy, as one Undo step.
+    /// @param project Open project.
+    /// @param content The copied files.
+    /// @throws std::exception When the map is not loaded or the copy is not readable; the map is then unchanged.
+    void restore_map(const Project &project, const SafetyContent &content);
+#endif
     /// @brief Draws the viewport: the 2D canvas or 3D view, its toolbar and the map paint tools.
     /// @param project Open project.
     /// @param frame_key Key that frames the selection.
@@ -272,6 +289,12 @@ namespace editor {
   private:
     friend struct EditorTestAccess;
     void reload(const Project &project);
+    // Chooses the 2D or 3D view from the scene's components.
+    void find_three_d();
+#ifndef __EMSCRIPTEN__
+    // The typed inspector values that were not accepted, as "entity: Component field = text" lines.
+    std::string unapplied_edits() const;
+#endif
     size_t pending_fields() const;
     bool apply_fields();
     bool edit_scene_field(uint32_t object,uint16_t component,uint8_t field,const std::string_view *value);

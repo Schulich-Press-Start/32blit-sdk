@@ -95,6 +95,7 @@ add_executable(${editor_target}
   editor_app.cpp
   editor_commands.cpp
   editor_menus.cpp
+  editor_project_settings.cpp
   editor_scene_tabs.cpp
   workspace.cpp
   appearance.cpp
@@ -162,7 +163,9 @@ else()
   target_compile_definitions(${editor_target} PRIVATE "BLIT_EDITOR_SOURCE_SDK=\"${editor_source_sdk}\"")
   target_link_libraries(${editor_target} PRIVATE BlitUiScreen)
   target_sources(${editor_target} PRIVATE frame_pacing.cpp file_watcher.cpp bridge_client.cpp build_state.cpp process.cpp scene_rename.cpp three_d_zone_overlay.cpp)
-  target_sources(${editor_target} PRIVATE editor_game.cpp editor_layout.cpp editor_light_bake.cpp light_bake.cpp editor_project_dialogs.cpp editor_project_rename.cpp)
+  target_sources(${editor_target} PRIVATE editor_game.cpp editor_layout.cpp editor_leave.cpp editor_light_bake.cpp light_bake.cpp ../libs/game_scene/day_cycle_3d.cpp
+    editor_project_dialogs.cpp editor_project_rename.cpp editor_safety_copies.cpp safety_copies.cpp safety_copy_documents.cpp)
+  target_include_directories(${editor_target} PRIVATE ../libs/three_d)
   target_sources(${editor_target} PRIVATE sdk_api.cpp three_d_preview.cpp three_d_documents.cpp project_references.cpp three_d_grid.cpp three_d_rotation.cpp three_d_game_frame.cpp)
   target_sources(${editor_target} PRIVATE three_d_transform.cpp)
   target_link_libraries(${editor_target} PRIVATE EditorPreview3D BlitModelImport)
@@ -201,9 +204,10 @@ else()
     editor_test(ComponentSetup SOURCES tests/component_setup_test.cpp component_setup.cpp
         ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
       LIBS BlitWorld nlohmann_json::nlohmann_json)
-    editor_test(LightBake SOURCES tests/light_bake_test.cpp light_bake.cpp component_setup.cpp process.cpp
+    editor_test(LightBake SOURCES tests/light_bake_test.cpp light_bake.cpp ../libs/game_scene/day_cycle_3d.cpp component_setup.cpp process.cpp
         ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
       LIBS BlitWorld nlohmann_json::nlohmann_json Threads::Threads)
+    target_include_directories(editor_test_LightBake PRIVATE ../libs/three_d)
     editor_test(EntityPlacement SOURCES tests/entity_placement_test.cpp LIBS BlitWorld)
     editor_test(TextHistory SOURCES tests/text_history_test.cpp)
     editor_test(TileTools SOURCES tests/tile_tools_test.cpp LIBS BlitWorld)
@@ -236,8 +240,10 @@ else()
       target_link_libraries(editor_test_FramePacing PRIVATE ws2_32)
     endif()
     editor_test(DocumentCommands SOURCES tests/document_commands_test.cpp)
+    editor_test(SafetyCopies SOURCES tests/safety_copies_test.cpp safety_copies.cpp
+      LIBS BlitWorld nlohmann_json::nlohmann_json Threads::Threads)
     editor_test(UnsavedClosePrompt SOURCES tests/unsaved_close_prompt_test.cpp ${editor_imgui_sources})
-    editor_test(TilesetHistory SOURCES tests/tileset_history_test.cpp LIBS BlitWorld)
+    editor_test(TilesetHistory SOURCES tests/tileset_history_test.cpp LIBS BlitWorld nlohmann_json::nlohmann_json)
     editor_test(InputBindings
       SOURCES tests/bindings_document_test.cpp bindings_document.cpp ../libs/world/input_bindings.cpp ../libs/world/input_names_sdl.cpp
       LIBS ${editor_sdl} nlohmann_json::nlohmann_json)
@@ -264,16 +270,20 @@ if(WIN32)
   endif()
 endif()
 
-# The whole editor without its main(), for flows that cross modules. It links the editor's own objects, so nothing is
-# compiled twice.
+# The whole editor without its main(), for flows that cross modules. The tests link the editor's own objects, so nothing
+# is compiled twice.
 if(BLIT_EDITOR_TESTS AND NOT EMSCRIPTEN)
   get_target_property(editor_libraries 32blit-editor LINK_LIBRARIES)
   get_target_property(editor_includes 32blit-editor INCLUDE_DIRECTORIES)
-  editor_test(EditorFlows
-    SOURCES tests/editor_flows_test.cpp "$<FILTER:$<TARGET_OBJECTS:32blit-editor>,EXCLUDE,[/\\\\]main\\.(cpp\\.)?ob?j?$>"
-    LIBS ${editor_libraries})
-  add_dependencies(editor_test_EditorFlows 32blit-editor)
-  target_include_directories(editor_test_EditorFlows PRIVATE ${editor_includes})
-  target_compile_definitions(editor_test_EditorFlows PRIVATE SDL_MAIN_HANDLED
-    "BLIT_EDITOR_TEST_REGISTRY=\"${CMAKE_CURRENT_SOURCE_DIR}/../examples/three-d-workshop/registry.json\"")
+  function(whole_editor_test name source)
+    editor_test(${name}
+      SOURCES ${source} "$<FILTER:$<TARGET_OBJECTS:32blit-editor>,EXCLUDE,[/\\\\]main\\.(cpp\\.)?ob?j?$>"
+      LIBS ${editor_libraries})
+    add_dependencies(editor_test_${name} 32blit-editor)
+    target_include_directories(editor_test_${name} PRIVATE ${editor_includes})
+    target_compile_definitions(editor_test_${name} PRIVATE SDL_MAIN_HANDLED
+      "BLIT_EDITOR_TEST_REGISTRY=\"${CMAKE_CURRENT_SOURCE_DIR}/../examples/three-d-workshop/registry.json\"")
+  endfunction()
+  whole_editor_test(EditorFlows tests/editor_flows_test.cpp)
+  whole_editor_test(UnsavedWork tests/unsaved_work_test.cpp)
 endif()
