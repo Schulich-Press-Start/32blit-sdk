@@ -27,6 +27,7 @@ EXCLUDE_PATTERNS       = */tests/* \
                          */model_import.cpp \
                          */project_assets.cpp \
                          */font_asset.cpp \
+                         */flat_camera.cpp \
                          */detail/* \
                          */example/* \
                          */api_private.hpp \

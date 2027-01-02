@@ -86,12 +86,22 @@ namespace sdk {
   /** @var MeshRenderer3D::reflection_b
       @brief Blue tint of the reflection, 0 to 255. */
 
-  /// @brief A perspective camera looking along -Z of the entity's pose.
+  /// @brief A camera looking along -Z of the entity's pose, with perspective or flat.
   struct Camera3D {
-    /// @brief Vertical field of view in degrees, and clip distances in world units.
+    /// @brief Vertical field of view in degrees, and clip distances in world units. Of a Flat camera `fov`
+    /// only sets how much of the sky shows.
     float fov = 60, near_plane = .1f, far_plane = 100;
     /// @brief The scene renders through its one active camera.
     bool active = true;
+    /// @brief Perspective, or Flat (orthographic): everything keeps its size whatever its distance.
+    Projection3D projection = Projection3D::Perspective;
+    /// @brief World units between the top and the bottom of the picture of a Flat camera.
+    float view_height = 10;
+    /// @brief Draw a Flat camera's view from the nearest whole pixel, so that what stands still does not shimmer
+    /// while the camera moves. What a CameraRig3D follows, or the object that carries the camera, stays
+    /// steady too. If your own code moves the camera after a character, that character can shake by up to a
+    /// pixel: use CameraRig3D, or switch this off.
+    bool pixel_snap = true;
   };
   /** @var Camera3D::near_plane
       @brief Distance of the near clip plane in world units. */

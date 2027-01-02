@@ -12,12 +12,19 @@ namespace sdk::shadow_detail {
 // One RoundShadow3DValue as the camera sees it. A position on the disc is u and v from -1 to 1 along
 // two directions in its plane, and u / w, v / w and 1 / w are linear on the screen. So is the depth
 // the renderer stores, 1 / w times a constant, which is why all three are kept multiplied by it.
-// Every pixel then tells where it lies on the disc and how deep the plane is there.
+// Every pixel then tells where it lies on the disc and how deep the plane is there. For a flat camera w is 1, and
+// the depth is a fourth number that is linear on the screen.
 class RoundShadow {
 public:
-  // Returns false when nothing of the disc can be seen. Matrices are column-major, as Pip3D stores them.
+  // Returns false when nothing of the disc can be seen. Matrices are column-major, as Pip3D stores them. `flat` is
+  // null for a perspective camera; the last two distances then mean nothing, and `eye` is one far behind the camera.
   bool set(const float *m, Vec3D eye, const RoundShadow3DValue &value, int width, int height, float near_plane,
-           float depth_scale) noexcept {
+           float depth_scale, const FlatDepth *flat = nullptr) noexcept {
+    flat_ = flat;
+    if(flat) {
+      near_plane = 0.5f;
+      depth_scale = 1;
+    }
     const auto wide = [](float number) { return double(number); };
     double normal[3] = {wide(value.normal.x), wide(value.normal.y), wide(value.normal.z)};
     const double length = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
@@ -89,6 +96,12 @@ public:
     depth_ = inverse_row(column[0], column[1]);
     // Far beyond anything a visible disc needs, and false for a plane seen exactly from its edge.
     constexpr double limit = 1e12;
+    if(flat) {
+      const auto along_depth = [&](const double *p) { return wide(flat->x) * p[0] + wide(flat->y) * p[1] + wide(flat->z) * p[2]; };
+      const double by_u = along_depth(across), by_v = along_depth(along), middle = along_depth(center) + wide(flat->constant);
+      ground_ = {middle + u_.origin * by_u + v_.origin * by_v, u_.dx * by_u + v_.dx * by_v, u_.dy * by_u + v_.dy * by_v};
+      if(!ground_.within(limit)) return false;
+    }
     return u_.within(limit) && v_.within(limit) && depth_.within(limit);
   }
 
@@ -98,13 +111,8 @@ public:
   // `color` is in the channel order of `pixels`. `depth` and `pixels` start at screen row `band_top`.
   template<int Width>
   void draw(const uint16_t *depth, uint16_t *pixels, int band_top, int rows, uint16_t color, float opacity) const noexcept {
-    static_assert(Width % 8 == 0);
-    const float strength = opacity * 64;
-    const int first = std::max(top_, band_top), last = std::min(bottom_, band_top + rows);
-    for(int y = first; y < last; ++y) {
-      const size_t row = size_t(y - band_top) * Width;
-      draw_row(depth + row, pixels + row, y, Width, color, strength);
-    }
+    if(flat_) draw_rows<Width, true>(depth, pixels, band_top, rows, color, opacity);
+    else draw_rows<Width, false>(depth, pixels, band_top, rows, color, opacity);
   }
 
   // Darkness of the disc at a squared distance from its centre, 1 in the middle and 0 from the edge on.
@@ -114,12 +122,24 @@ public:
   }
 
 private:
+  template<int Width, bool Flat>
+  void draw_rows(const uint16_t *depth, uint16_t *pixels, int band_top, int rows, uint16_t color, float opacity) const noexcept {
+    static_assert(Width % 8 == 0);
+    const float strength = opacity * 64;
+    const int first = std::max(top_, band_top), last = std::min(bottom_, band_top + rows);
+    for(int y = first; y < last; ++y) {
+      const size_t row = size_t(y - band_top) * Width;
+      draw_row<Flat>(depth + row, pixels + row, y, Width, color, strength);
+    }
+  }
+
   struct Linear {
     double origin = 0, dx = 0, dy = 0;
     double at_row(int y) const noexcept { return origin + dy * y; }
     bool within(double limit) const noexcept { return std::fabs(origin) < limit && std::fabs(dx) < limit && std::fabs(dy) < limit; }
   };
 
+  template<bool Flat>
   void draw_row(const uint16_t *depth, uint16_t *pixels, int y, int width, uint16_t color, float strength) const noexcept {
     const double u = u_.at_row(y), v = v_.at_row(y), d = depth_.at_row(y);
     int begin = left_, end = right_;
@@ -146,6 +166,7 @@ private:
     }
     if(begin >= end) return;
     const float u0 = float(u), v0 = float(v), d0 = float(d);
+    const float ground0 = float(ground_.at_row(y)), ground_x = float(ground_.dx);
     const float ux = float(u_.dx), vx = float(v_.dx), dx = float(depth_.dx);
 #if BLIT3D_SHADOW_NEON
     static constexpr float ramp_values[8] = {0, 1, 2, 3, 4, 5, 6, 7};
@@ -153,12 +174,15 @@ private:
     const float32x4_t one = vdupq_n_f32(1), zero = vdupq_n_f32(0), three = vdupq_n_f32(3), half = vdupq_n_f32(0.5f);
     const uint16x8_t red = vdupq_n_u16(color >> 11), green = vdupq_n_u16(color >> 5 & 63), blue = vdupq_n_u16(color & 31);
     const auto weigh = [&](float32x4_t x, int32x4_t &ground) {
-      const float32x4_t plane = vmlaq_n_f32(vdupq_n_f32(d0), x, dx);
+      const float32x4_t plane = Flat ? vmlaq_n_f32(vdupq_n_f32(ground0), x, ground_x) : vmlaq_n_f32(vdupq_n_f32(d0), x, dx);
       const float32x4_t pu = vmlaq_n_f32(vdupq_n_f32(u0), x, ux), pv = vmlaq_n_f32(vdupq_n_f32(v0), x, vx);
       ground = vcvtq_s32_f32(plane);
-      const float32x4_t square = vmulq_f32(plane, plane);
-      float32x4_t inverse = vrecpeq_f32(square);
-      inverse = vmulq_f32(inverse, vrecpsq_f32(square, inverse));
+      float32x4_t inverse = one;
+      if constexpr(!Flat) {
+        const float32x4_t square = vmulq_f32(plane, plane);
+        inverse = vrecpeq_f32(square);
+        inverse = vmulq_f32(inverse, vrecpsq_f32(square, inverse));
+      }
       const float32x4_t inside = vmaxq_f32(vsubq_f32(one, vmulq_f32(vmlaq_f32(vmulq_f32(pu, pu), pv, pv), inverse)), zero);
       const float32x4_t curve = vmulq_f32(vmulq_f32(inside, inside), vmlsq_n_f32(three, inside, 2));
       return vcvtq_s32_f32(vmlaq_n_f32(half, curve, strength));
@@ -168,7 +192,7 @@ private:
       const float32x4_t start = vdupq_n_f32(float(x));
       int32x4_t ground_low, ground_high;
       const int32x4_t weight_low = weigh(vaddq_f32(start, ramp_low), ground_low), weight_high = weigh(vaddq_f32(start, ramp_high), ground_high);
-      const uint16x8_t write = on_surface(vreinterpretq_s16_u16(vld1q_u16(depth + x)),
+      const uint16x8_t write = on_surface<Flat>(vreinterpretq_s16_u16(vld1q_u16(depth + x)),
                                           vmaxq_s16(vcombine_s16(vqmovn_s32(ground_low), vqmovn_s32(ground_high)), vdupq_n_s16(0)));
       if(!vget_lane_u64(vreinterpret_u64_u8(vmovn_u16(write)), 0)) continue;
       const uint16x8_t weight = vreinterpretq_u16_s16(vcombine_s16(vmovn_s32(weight_low), vmovn_s32(weight_high)));
@@ -181,7 +205,7 @@ private:
 #else
     for(int x = begin; x < end; ++x) {
       const float column = float(x), plane = d0 + column * dx;
-      if(!on_surface(depth[x], std::max(int(plane), 0))) continue;
+      if(!on_surface<Flat>(depth[x], std::max(int(Flat ? ground0 + column * ground_x : plane), 0))) continue;
       const float pu = u0 + column * ux, pv = v0 + column * vx;
       const uint32_t weight = uint32_t(falloff((pu * pu + pv * pv) / (plane * plane)) * strength + 0.5f), keep = 64 - weight;
       const uint32_t pixel = pixels[x];
@@ -191,7 +215,8 @@ private:
 #endif
   }
 
-  Linear u_, v_, depth_;
+  Linear u_, v_, depth_, ground_;
+  bool flat_ = false;
   int left_ = 0, right_ = 0, top_ = 0, bottom_ = 0;
   // Some of the disc is nearer than the near plane, so its outline is not an ellipse.
   bool clipped_ = false;

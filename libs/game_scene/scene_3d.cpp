@@ -316,7 +316,7 @@ BLIT3D_VARIANT_BEGIN
            has_rope = false, has_zone = false, has_visibility_zone = false, has_portal = false,
            has_membership = false, has_lod = false, has_animator = false, has_controller = false,
            has_trigger = false, has_rig_view = false, has_ragdoll = false, has_particles = false, has_effect = false;
-      bool alive = true, render_sampled = false;
+      bool alive = true, render_sampled = false, render_shifted = false;
       Transform3D transform{};
       Transform3D render_transform{};
       MeshRenderer3D mesh{};
@@ -473,10 +473,34 @@ BLIT3D_VARIANT_BEGIN
     // has passed. Squared distances throughout, so a level costs no square root. An object
     // without Lod3D has no swap points and is always level 0, which is why selection cannot
     // change a scene that does not use the component.
-    static uint8_t lod_level_for(const Object3D &object, const Vec3D &eye) noexcept {
-      const float dx = object.render_world.m[3] - eye.x, dy = object.render_world.m[7] - eye.y,
-                  dz = object.render_world.m[11] - eye.z;
-      const float distance2 = dx * dx + dy * dy + dz * dz;
+    static bool is_flat(const Camera3DValue &camera) noexcept { return camera.projection == Projection3D::Flat; }
+    // Where billboards are seen from. A flat camera's rays are parallel, as if it stood very far away.
+    static Vec3D billboard_eye(const Camera3DValue &camera) noexcept {
+      Vec3D forward, right, up;
+      if(!is_flat(camera) || !camera_basis3d(camera, forward, right, up)) return camera.position;
+      constexpr float away = 1e7f;
+      return {camera.position.x - forward.x * away, camera.position.y - forward.y * away, camera.position.z - forward.z * away};
+    }
+    // From the camera to a place. Of a flat camera only what shows on the screen: how far away it stands means nothing.
+    static Vec3D seen_offset(const Camera3DValue &camera, Vec3D place) noexcept {
+      const auto offset = vec3d_subtract(place, camera.position);
+      Vec3D forward, right, up;
+      if(!is_flat(camera) || !camera_basis3d(camera, forward, right, up)) return offset;
+      const float along = float(vec3d_dot(offset, forward));
+      return {offset.x - forward.x * along, offset.y - forward.y * along, offset.z - forward.z * along};
+    }
+    static uint8_t lod_level_for(const Object3D &object, const Camera3DValue &camera) noexcept {
+      float distance2;
+      if(is_flat(camera)) {
+        // Everything has one size on the screen: that of a lens of 60 degrees at this distance.
+        constexpr float lens = .8660254f;
+        const float distance = camera.view_height * lens;
+        distance2 = distance * distance;
+      } else {
+        const float dx = object.render_world.m[3] - camera.position.x, dy = object.render_world.m[7] - camera.position.y,
+                    dz = object.render_world.m[11] - camera.position.z;
+        distance2 = dx * dx + dy * dy + dz * dz;
+      }
       uint8_t level = 0;
       while(level < object.lod_count && distance2 >= object.lod_dist2[level]) ++level;
       // The cheaper levels draw their mesh as authored, which would stand a dead body up again.
@@ -1306,7 +1330,10 @@ BLIT3D_VARIANT_BEGIN
         // wall; the followed character too, so an orbit does not snag on the character it orbits.
         LevelQuery3D query{state,UINT32_MAX,size_t(index),size_t(anchor_index)};
         CameraRigPose3D wanted;
-        if(!camera_rig_pose3d(camera_object.rig_view,feet,query,wanted)) continue;
+        CameraRig3D rig=camera_object.rig_view;
+        // A wall behind a flat camera hides nothing, and coming closer would only cut more away.
+        if(camera_object.camera.projection==Projection3D::Flat) rig.collide_walls=false;
+        if(!camera_rig_pose3d(rig,feet,query,wanted)) continue;
         const Vec3D goal=state.objects[index].rig_seeded
           ?camera_rig_smooth3d(state.objects[index].rig_eye,wanted.eye,camera_object.rig_view.smoothing,step_seconds)
           :wanted.eye;
@@ -2806,9 +2833,11 @@ BLIT3D_VARIANT_BEGIN
 #endif
       const bool sampled=state.runtime && render_sampler.sample && (!render_sampler.enabled || render_sampler.enabled(render_sampler.context));
       const uint32_t time=sampled && render_sampler.time?render_sampler.time(render_sampler.context):0;
+      uint32_t snapped=scene_end;
       for(const auto index:state.hierarchy) {
         auto &object=state.objects[index];
         if(!object.alive) continue;
+        if(object.has_camera && object.camera.active && object.camera.pixel_snap && object.camera.projection==Projection3D::Flat) snapped=index;
         object.render_transform=object.transform;
         if(sampled && object.has_transform && !render_sampler.sample(render_sampler.context,object.entity,time,object.render_transform)) {
           render_error=Error3D::InvalidTransform;return false;
@@ -2825,7 +2854,47 @@ BLIT3D_VARIANT_BEGIN
         Affine3D inverse;
         if(!affine3d_inverse(object.render_world,inverse)) {render_error=Error3D::InvalidTransform;return false;}
       }
+      if(snapped!=scene_end) snap_to_pixels(state,snapped);
       return true;
+    }
+    // What a camera keeps in place on the screen: the target of its rig, or the nearest thing it is carried by.
+    // An empty object above it may hold the whole level.
+    static uint32_t followed(const Prepared3D &state,const Object3D &camera) noexcept {
+      if(camera.has_rig_view && camera.rig_view.enabled && camera.rig_view.target) return camera.rig_target_object;
+      auto index=camera.parent_object;
+      while(index!=scene_end) {
+        const auto &object=state.objects[index];
+        if(object.has_mesh || object.has_sprite || object.has_controller || object.has_rigid_body || object.has_collider) break;
+        index=object.parent_object;
+      }
+      return index;
+    }
+    // Draws a flat camera's view from a whole pixel. What it follows moves along, or it would shake against the
+    // screen by the part of a pixel the camera lost.
+    void snap_to_pixels(Prepared3D &state,uint32_t index) noexcept {
+      Camera3DValue view;
+      Vec3D forward,right,up;
+      if(!world_camera(state.objects[index],view,true) || !camera_basis3d(view,forward,right,up)) return;
+      const double pixel=double(view.view_height)*double(Renderer3D::output_scale())/double(Renderer3D::screen_height());
+      // Places in a level are often exactly half a pixel apart from a whole one. They must not change sides with
+      // every rounding error.
+      constexpr double nearest=0.515625;
+      const auto missing=[&](Vec3D axis) {
+        const double at=vec3d_dot(view.position,axis)/pixel;
+        return float((std::floor(at+nearest)-at)*pixel);
+      };
+      const float across=missing(right),above=missing(up);
+      const Vec3D shift{right.x*across+up.x*above,right.y*across+up.y*above,right.z*across+up.z*above};
+      const auto target=state.runtime?followed(state,state.objects[index]):scene_end;
+      for(const auto slot:state.hierarchy) {
+        auto &object=state.objects[slot];
+        const auto parent=object.parent_object;
+        object.render_shifted=slot==index || slot==target || (parent!=scene_end && state.objects[parent].render_shifted);
+        if(!object.render_shifted || !object.alive) continue;
+        object.render_world.m[3]+=shift.x;object.render_world.m[7]+=shift.y;object.render_world.m[11]+=shift.z;
+        if(parent!=scene_end) continue;
+        object.render_transform.x+=shift.x;object.render_transform.y+=shift.y;object.render_transform.z+=shift.z;
+      }
     }
     static PostFx3D screen_effects(const Prepared3D &state) noexcept {
       for(const auto index:state.post_fx_objects) {
@@ -2913,8 +2982,7 @@ BLIT3D_VARIANT_BEGIN
       // pass declined must not spend a slot on geometry nobody can see.
       // Each entity draws the level its distance from this frame's camera selects, decided
       // once here so the submission loop only compares a bit.
-      const Vec3D eye{frame.camera.position.x, frame.camera.position.y, frame.camera.position.z};
-      for(auto &object:state.objects) object.lod_level = lod_level_for(object, eye);
+      for(auto &object:state.objects) object.lod_level = lod_level_for(object, frame.camera);
       if(state.zone_count) apply_zone_pass(state, frame.camera);
       state.effect_lamps.clear();
       state.effects.lights([&state](uint32_t index) { return drawn_pose(state, index); },
@@ -3348,7 +3416,7 @@ BLIT3D_VARIANT_BEGIN
             if(zone.alive && zone.has_audio_zone) damping=zone.audio_zone.occlusion_damp;
           }
         }
-        state.audio.gain(object.audio_voice,object.emitter,damping,vec3d_subtract(position,listener.position),right);
+        state.audio.gain(object.audio_voice,object.emitter,damping,have_listener?seen_offset(listener,position):position,right);
       }
     }
 
@@ -3462,7 +3530,8 @@ BLIT3D_VARIANT_BEGIN
         inside = true;
         seed(slot);
       }
-      if(open_ground || !inside) {
+      // Nor does a flat camera look through a door from one place.
+      if(open_ground || !inside || is_flat(camera)) {
         for(uint16_t slot = 0; slot < state.zone_count; ++slot) {
           const auto &zone = state.objects[state.zone_object[slot]];
           if(frustum.intersects_box({zone.zone_low[0], zone.zone_low[1], zone.zone_low[2]},
@@ -3547,15 +3616,14 @@ BLIT3D_VARIANT_BEGIN
         const auto &value = lamp.value;
         if(value.intensity <= 0) continue;
         const float radius = value.range;
-        const float dx = value.position.x - camera.position.x, dy = value.position.y - camera.position.y,
-                    dz = value.position.z - camera.position.z;
         // The light's influence is a sphere of radius range; its box against the view volume
         // answers "could this lamp touch anything on screen at all". A sphere wholly behind
         // the near plane cannot, which is exactly what this test rejects.
         if(!frustum.intersects_box({value.position.x - radius, value.position.y - radius, value.position.z - radius},
                                    {value.position.x + radius, value.position.y + radius, value.position.z + radius}))
           continue;
-        const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        const auto offset = seen_offset(camera, value.position);
+        const float distance = std::sqrt(offset.x * offset.x + offset.y * offset.y + offset.z * offset.z);
         const float nearest = std::max(distance - radius, 0.0f);
         const float score = value.intensity / (1.0f + (nearest * nearest) / (radius * radius));
         if(score <= 0) continue;
@@ -4507,7 +4575,7 @@ BLIT3D_VARIANT_BEGIN
       }
     }
     if(draw_index==scene_end) return false;
-    const auto placed=Impl::place_billboard(*state,state->billboards[draw_index],object.render_world,camera.position);
+    const auto placed=Impl::place_billboard(*state,state->billboards[draw_index],object.render_world,billboard_eye(camera));
     return billboard_corners3d(placed.pose,placed.value,camera,output);
   }
 
@@ -4781,16 +4849,16 @@ BLIT3D_VARIANT_BEGIN
     // Picking tests the mesh that is actually drawn, so a distant entity is hit where its
     // cheaper level has geometry rather than where the nearest one did. The level comes from
     // the camera this pick casts from, which need not be the one that drew the last frame.
-    const Vec3D pick_eye{camera.position.x, camera.position.y, camera.position.z};
+    const Vec3D beam_eye = billboard_eye(camera);
     for(const auto &object:state->objects) {
       if(!object.alive || !object.has_mesh || !object.mesh.visible || !object.mesh_asset) continue;
-      if(const auto *asset=object.mesh_levels[lod_level_for(object,pick_eye)]) mesh_hit(*asset,object.render_world,object);
+      if(const auto *asset=object.mesh_levels[lod_level_for(object,camera)]) mesh_hit(*asset,object.render_world,object);
     }
     for(const auto &draw:state->billboards) {
       const auto &object=state->objects[draw.object];if(!object.alive) continue;
       const bool beam=draw.beam!=draw.no_beam;
       if(beam && !beams) continue;
-      const auto placed=Impl::place_billboard(*state,draw,object.render_world,camera.position);
+      const auto placed=Impl::place_billboard(*state,draw,object.render_world,beam_eye);
       const auto &value=placed.value;
       if(!placed.shown() || value.clip_bottom == 1) continue;
       Vec3D corners[4];if(!billboard_corners3d(placed.pose,value,camera,corners)) {error=Error3D::InvalidTransform;return false;}
@@ -4966,16 +5034,15 @@ BLIT3D_VARIANT_BEGIN
     auto &state = *impl_->active;
     Impl::FrameValues frame;
     if(!impl_->frame_values(state, navigation_camera, frame, error)) return false;
-    // A guard-band render widens the camera after the pass ran, so both decisions are taken
-    // again on the camera that is actually drawn with. Once per frame, no allocation.
+    // A guard-band render widens the camera after the pass ran, so rooms and lights are chosen
+    // again for the camera that is actually drawn with. Once per frame, no allocation.
     if(separate && session.view_surface->bounds != session.frame_surface->bounds) {
       frame.camera = guard_band_camera3d(frame.camera, session.view_surface->bounds.w, session.view_surface->bounds.h,
                                          Renderer3D::render_width(), Renderer3D::render_height());
-      const Vec3D eye{frame.camera.position.x, frame.camera.position.y, frame.camera.position.z};
-      for(auto &object:state.objects) object.lod_level = lod_level_for(object, eye);
       impl_->apply_zone_pass(state, frame.camera);
       impl_->select_frame_lights(state, frame);
     }
+    const Vec3D beam_eye = billboard_eye(frame.camera);
     auto view = impl_->scene_view(state, frame);
     Weather3DValue weather;
     if(raw) std::swap(weather, view.environment.weather);
@@ -5047,7 +5114,7 @@ BLIT3D_VARIANT_BEGIN
     for(auto &draw:state.billboards) {
       const auto &object=state.objects[draw.object];
       if(!object.alive || !impl_->submitted(state, draw.object)) continue;
-      const auto placed=Impl::place_billboard(state,draw,object.render_world,frame.camera.position);
+      const auto placed=Impl::place_billboard(state,draw,object.render_world,beam_eye);
       if(!placed.shown()) continue;
       if(Impl::texture_outdated(state,draw) && !Impl::upload_billboard(state,draw,error)) return false;
       if(!state.renderer->set_billboard(draw.handle,placed.pose,placed.value,error)) return false;
@@ -5055,7 +5122,7 @@ BLIT3D_VARIANT_BEGIN
     }
     if(state.effects.repaint && !Impl::paint_effects(state,error)) return false;
     bool placed_pieces=true;
-    Impl::collect_effects(state,state.shown_particles,frame.camera.position,[&](const auto &piece,const Affine3D &pose) {
+    Impl::collect_effects(state,state.shown_particles,beam_eye,[&](const auto &piece,const Affine3D &pose) {
       placed_pieces&=state.renderer->set_affine_transform(piece.instance,pose,error);
       state.selected.push_back(piece.instance);
     });
@@ -5095,6 +5162,7 @@ BLIT3D_VARIANT_BEGIN
     if(!state.rope_draws.empty()) { error = Error3D::InvalidHandle; return false; }
     Impl::FrameValues frame;
     if(!impl_->frame_values(state, navigation_camera, frame, error)) return false;
+    const Vec3D beam_eye = billboard_eye(frame.camera);
     static_cast<SceneView3D &>(packet) = impl_->scene_view(state, frame);
     Impl::find_round_shadows(state, frame.camera, packet.round_shadows);
     packet.post_fx = Impl::screen_effects(state);
@@ -5137,7 +5205,7 @@ BLIT3D_VARIANT_BEGIN
     for(auto &draw:state.billboards) {
       const auto &object=state.objects[draw.object];
       if(!object.alive || !impl_->submitted(state, draw.object)) continue;
-      const auto placed=Impl::place_billboard(state,draw,object.render_world,frame.camera.position);
+      const auto placed=Impl::place_billboard(state,draw,object.render_world,beam_eye);
       if(!placed.shown()) continue;
       if(Impl::texture_outdated(state,draw)) {
         thread_detail::Lock renderer_lock(impl_->session->mutex);
@@ -5161,7 +5229,7 @@ BLIT3D_VARIANT_BEGIN
       thread_detail::Lock renderer_lock(impl_->session->mutex);
       if(!Impl::paint_effects(state,error)) return false;
     }
-    Impl::collect_effects(state,packet,frame.camera.position,[&packet](const auto &piece,const Affine3D &pose) {
+    Impl::collect_effects(state,packet,beam_eye,[&packet](const auto &piece,const Affine3D &pose) {
       ScenePacket3D::Instance item;
       item.handle=piece.instance;
       item.affine=true;

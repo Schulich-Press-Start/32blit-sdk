@@ -31,7 +31,7 @@ namespace sdk {
   SDK_COMPONENT(MeshRenderer3D, mesh, material, visible, cast_shadows, lighting, texture_mapping, double_sided, filter,
                 r, g, b, textured, texture, vertex_colors,
                 reflection, reflection_picture, reflection_strength, reflection_r, reflection_g, reflection_b);
-  SDK_COMPONENT(Camera3D, fov, near_plane, far_plane, active);
+  SDK_COMPONENT(Camera3D, fov, near_plane, far_plane, active, projection, view_height, pixel_snap);
   SDK_COMPONENT(Light3D, kind, r, g, b, intensity, range, enabled, cast_shadows, shadow_plane_y, shadow_opacity, ambient,
                 angle, softness);
   SDK_COMPONENT(RoundShadow3D, visible, radius, opacity, max_height, feet_y, collision_mask);
@@ -159,6 +159,9 @@ namespace sdk {
     if(!std::isfinite(value.far_plane) || value.far_plane <= value.near_plane ||
        value.far_plane < value.near_plane + .1f || value.far_plane > 1000000)
       return "Camera3D far_plane must be at least near_plane + 0.1 and at most 1000000 metres.";
+    if(value.projection > Projection3D::Flat) return "Camera3D projection must be 0 (perspective) or 1 (flat).";
+    if(!(value.view_height >= .001f && value.view_height <= 1000000))
+      return "Camera3D view_height must be between 0.001 and 1000000 metres.";
     return nullptr;
   }
 
@@ -481,6 +484,8 @@ namespace sdk {
     converted.fov_degrees = source.fov;
     converted.near_plane = source.near_plane;
     converted.far_plane = source.far_plane;
+    converted.projection = source.projection;
+    converted.view_height = source.view_height;
     if(!bounded(converted.target.x) || !bounded(converted.target.y) || !bounded(converted.target.z))
       return "Camera3D look target is outside +/-1000000 metres; move the camera away from the boundary.";
     output = converted;

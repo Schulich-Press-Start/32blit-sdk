@@ -59,7 +59,15 @@ struct Transform3DValue {
   /// @brief Scale on each local axis.
   Vec3D scale{1,1,1};
 };
-/// @brief A look-at perspective camera.
+/// @brief How a camera turns the world into a picture. uint32_t storage so components can register it.
+enum class Projection3D : uint32_t {
+  /// @brief Things get smaller with distance, as through a lens.
+  Perspective=0,
+  /// @brief An orthographic view: everything keeps its size whatever its distance, for side views, maps seen
+  /// from above and isometric scenes.
+  Flat=1
+};
+/// @brief A look-at camera.
 struct Camera3DValue {
   /// @brief Eye position in world units.
   Vec3D position{0,0,-5};
@@ -67,7 +75,7 @@ struct Camera3DValue {
   Vec3D target{0,0,0};
   /// @brief Up direction.
   Vec3D up{0,1,0};
-  /// @brief Vertical field of view in degrees.
+  /// @brief Vertical field of view in degrees. Of a Flat camera it only sets how much of the sky shows.
   float fov_degrees=60;
   /// @brief Near clip distance in world units.
   float near_plane=0.1f;
@@ -77,6 +85,12 @@ struct Camera3DValue {
   /// projection/culling, never output size; scale the image to that display aspect.
   /// Values with an unrepresentable projection/frustum return InvalidCamera.
   float aspect_ratio=0;
+  /// @brief Perspective, or a flat (orthographic) view. Renderer3D does not draw water for a Flat camera
+  /// yet; it leaves it out.
+  Projection3D projection=Projection3D::Perspective;
+  /// @brief World units from the top to the bottom of a Flat camera's picture. Moving such a camera back does
+  /// not change the size of anything, only what lies between near_plane and far_plane.
+  float view_height=10;
 };
 /// @brief Opt-in mesh projection onto a horizontal ground receiver. No raised-surface
 /// or self-shadow maps; upward/parallel directional lights produce no shadow.

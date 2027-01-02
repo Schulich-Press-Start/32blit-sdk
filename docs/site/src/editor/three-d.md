@@ -49,6 +49,7 @@ The **orientation gizmo** in the top right corner shows the X, Y and Z axes. Dra
 | --- | --- |
 | **Frame Selection** | Frames the selected entity, or the whole scene when nothing is selected. |
 | **Frame Scene** | Frames everything in the scene. |
+| **Flat view** | Shows the scene without perspective (orthographic). Together with the corner axes it gives exact side, front and top views. Water is not drawn in it. |
 | **Scene tools...** | Places new objects; see [Place objects](#place-objects). |
 | **View options...** | View settings for this tab; see below. |
 | **Move**, **Rotate**, **Scale** | The gizmo mode, at the right end of the toolbar. Keyboard: <kbd>W</kbd>, <kbd>E</kbd> and <kbd>R</kbd> with the mouse over the view. |
@@ -144,7 +145,7 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Transform3D` | **Position XYZ (metres)**, **Scale XYZ** and **Rotation XYZ (degrees)**. The line above them says whether the position is in world space or local to a parent (`Parent3D`). The file stores the rotation as a quaternion. On a camera entity, **Align this saved camera to view** copies the current view into the camera's transform. |
 | `Parent3D` | `parent`, the entity that carries this one. **Select parent** selects it. Choosing another parent keeps the object where it is in the world. See [Parents](entities.md#parents-3d-scenes). |
 | `MeshRenderer3D` | **Mesh**, **Material override** (**Mesh materials** uses the mesh's own materials) and **Texture override** (an image drawn instead of the material's texture; **Material texture** keeps it), **Color**, a tint, and **Reflection** for [shiny metal](../start/3d-materials.md#shiny-metal) with its strength, tint and picture. The viewport shows each change at once. Under **Advanced / all fields**: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter`, the tint `r`, `g`, `b`, `textured`, `texture`, `vertex_colors` and the `reflection` fields. |
-| `Camera3D` | `fov` (vertical, in degrees), `near_plane`, `far_plane` and `active`. The scene renders through its one active camera. |
+| `Camera3D` | `fov` (vertical, in degrees), `near_plane`, `far_plane` and `active`. The scene renders through its one active camera. `projection` chooses between perspective and a flat (orthographic) view, whose size is `view_height` in metres. |
 | `Light3D` | `kind` (**Directional**, **Point** or **Spot**), colour `r`, `g`, `b`, `intensity`, `range` (point and spot lights), `angle` and `softness` (spot lights), `enabled`, ground shadows (`cast_shadows`, `shadow_plane_y`, `shadow_opacity`) and `ambient`, the scene's ambient fill level, read from the directional light. Directional and spot lights shine along the entity's -Z axis. Select a spot light to see its cone: the outer ring is its edge at full range, and the faint ring is the part with the full light. **Scene tools... > Add spot light from view** adds one that shines where you are looking. |
 | `Motion3D` | Constant velocity (metres per second) and spin (degrees per second), applied while the game runs. |
 | `Ragdoll3D` | **Drop**, **Hit** and **Stand up** buttons, and how the character falls. Needs an `Animator3D` on the same entity. See [Try a ragdoll](#try-a-ragdoll). |

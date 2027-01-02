@@ -35,6 +35,7 @@ namespace {
     return result;
   }
   float radius(const Frame &view, Vec pivot, float pixels = 52) {
+    if(view.camera.projection == sdk::Projection3D::Flat) return pixels * view.camera.view_height / view.size.y;
     const float depth = dot(sub(pivot,view.camera.position),unit(sub(view.camera.target,view.camera.position)));
     return pixels * depth * (2*std::tan(view.camera.fov_degrees*float(pi/360))) / view.size.y;
   }
@@ -290,7 +291,7 @@ namespace {
     sdk::Affine3D parent_world{};
     RotationGizmo3D gizmo;
     Frame view;
-    RotationUI(sdk::Affine3D affine = {}) : parent_world(affine) {
+    RotationUI(sdk::Affine3D affine = {}, bool flat = false) : parent_world(affine) {
       ImGui::CreateContext();
       auto &io = ImGui::GetIO();
       io.IniFilename = nullptr; io.LogFilename = nullptr;
@@ -299,6 +300,7 @@ namespace {
       unsigned char *pixels = nullptr; int width = 0, height = 0;
       io.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height);
       view = frame(pivot());
+      if(flat) view.camera = flat_view(view.camera,pivot(),5);
     }
     ~RotationUI() { ImGui::DestroyContext(); }
     Vec pivot() const { return sdk::affine3d_point(parent_world,{start.x,start.y,start.z}); }
@@ -334,8 +336,8 @@ namespace {
   void rotation_parent_and_root() {
     sdk::Affine3D shear;
     shear.m = {2,1,0,5, 0,1,0,-3, 0,0,3,2};
-    for(const auto affine : {sdk::Affine3D{},shear}) {
-      RotationUI edit(affine);
+    for(const bool flat : {false,true}) for(const auto affine : {sdk::Affine3D{},shear}) {
+      RotationUI edit(affine,flat);
       const auto start = edit.ring(0);
       edit.step(start,false);
       CHECK(edit.step(start,true).began);
@@ -423,6 +425,47 @@ namespace {
     exact(unchanged,before);
   }
 
+  void flat_view_projects_and_drags() {
+    const Vec pivot{3,1,-2};
+    const auto lens = frame(pivot,{6,5,7});
+    auto view = lens;
+    view.camera = flat_view(lens.camera,{20,0,-10},30);
+    const Projection seen(view);
+    CHECK(seen.valid && seen.flat);
+    // What the view looks at keeps its place and size, and depth changes neither.
+    const auto center = pixel(view,pivot), beside = pixel(view,add(pivot,seen.right)), behind = pixel(view,add(pivot,add(seen.right,mul(seen.forward,20))));
+    CHECK(close(center.x,320,.01f) && close(center.y,240,.01f));
+    CHECK(close(beside.x,pixel(lens,add(pivot,seen.right)).x,.01f) && close(beside.x,behind.x,.01f) && close(beside.y,behind.y,.01f));
+    // The whole scene is between the clip planes.
+    for(const float side : {-30.f,30.f}) {
+      const float depth = dot(sub(add(Vec{20,0,-10},mul(seen.forward,side)),seen.position),seen.forward);
+      CHECK(depth > view.camera.near_plane && depth < view.camera.far_plane);
+    }
+    const Vec point{5,3,-1};
+    const auto at = pixel(view,point);
+    const auto ray = seen.ray(at);
+    const auto from = seen.origin(at);
+    const auto met = add(from,mul(ray,dot(sub(point,from),ray)));
+    CHECK(close(met.x,point.x,.001f) && close(met.y,point.y,.001f) && close(met.z,point.z,.001f));
+
+    for(const auto mode : {LinearGizmoMode3D::Move,LinearGizmoMode3D::Scale}) for(int axis = 0; axis < 3; ++axis) {
+      Interaction edit({}, {8,6,7});
+      edit.view.camera = flat_view(edit.view.camera,edit.pivot(),12);
+      edit.mode = mode;
+      edit.begin_axis(axis);
+      const float handle = radius(edit.view,edit.pivot());
+      edit.move_axis(mode == LinearGizmoMode3D::Move ? .75f : handle);
+      CHECK(edit.step().changed);
+      const float moved[3]{edit.pose.x-edit.start.x,edit.pose.y-edit.start.y,edit.pose.z-edit.start.z};
+      const float scaled[3]{edit.pose.scale_x/edit.start.scale_x,edit.pose.scale_y/edit.start.scale_y,edit.pose.scale_z/edit.start.scale_z};
+      for(int i = 0; i < 3; ++i) {
+        CHECK(close(moved[i],mode == LinearGizmoMode3D::Move && i == axis ? .75f : 0,.01f));
+        CHECK(close(scaled[i],mode == LinearGizmoMode3D::Scale && i == axis ? 2.f : 1.f,.01f));
+      }
+      CHECK(edit.release().committed);
+    }
+  }
+
   // Every overlay shares one unit(): a degenerate vector stays zero instead of inventing a direction.
   void zero_vector_has_no_direction() {
     const Vec zero = unit(Vec{0,0,0});
@@ -441,6 +484,7 @@ int main() {
   cancellation_and_original_target();
   degenerate_views_and_capture();
   rotation_parent_and_root();
+  flat_view_projects_and_drags();
   keep_world_reparent_transform();
   std::puts("3D transform interaction tests passed");
   return EXIT_SUCCESS;

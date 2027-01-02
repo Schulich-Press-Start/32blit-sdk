@@ -110,8 +110,9 @@ namespace {
     const Collider3D &shown() const { return std::get<Collider3D>(gizmo.value()); }
   };
 
-  void a_drag_follows_the_pointer_and_ends_once() {
+  void a_drag_follows_the_pointer_and_ends_once(bool flat) {
     View view;
+    if(flat) view.frame.camera = view3d::flat_view(view.frame.camera, {}, 3);
     // The right side is one metre from the centre.
     const auto side = view.at({1, .5f, 0});
     CHECK(!view.step({5, 5}, false).captured);
@@ -195,7 +196,7 @@ int main() {
   a_capsule_keeps_its_height_or_its_radius();
   a_character_keeps_its_feet_and_a_trigger_its_centre();
   a_convex_shape_only_moves();
-  a_drag_follows_the_pointer_and_ends_once();
+  for(const bool flat : {false, true}) a_drag_follows_the_pointer_and_ends_once(flat);
   escape_and_a_changed_document_cancel();
   a_2d_box_lands_on_whole_pixels();
   a_2d_drag_starts_on_the_box_and_escape_cancels_it();

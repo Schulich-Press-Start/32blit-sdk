@@ -31,6 +31,10 @@ namespace sdk::detail {
                                              {4, "Copper"}, {5, "DarkSteel"}, {6, "Sky"}, {7, "Picture"}};
     static constexpr uint8_t count = 8;
   };
+  template<> struct field_choices_of<Projection3D> {
+    static constexpr FieldChoice values[] = {{0, "Perspective"}, {1, "Flat"}};
+    static constexpr uint8_t count = 2;
+  };
   template<> struct field_choices_of<BillboardMode3D> {
     static constexpr FieldChoice values[] = {{0, "Fixed"}, {1, "AxialY"}, {2, "Camera"}};
     static constexpr uint8_t count = 3;
