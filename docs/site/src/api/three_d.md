@@ -432,7 +432,7 @@ A `.material.json` file (version 1) has an optional `color` (`[r, g, b]`, 0 to 2
 | `linear_damping`, `angular_damping`, `gravity_scale` | Slowing and gravity per body |
 | `can_sleep`, `trigger` | Sleeping when at rest; a trigger reports contacts without colliding |
 
-Move dynamic bodies with impulses ([[sdk::Physics3D::apply_impulse]], [[sdk::Physics3D::apply_impulse_at]]), forces ([[sdk::Physics3D::apply_force]], which apply during the next step only), or [[sdk::Physics3D::set_velocity]]. Read the result with [[sdk::Physics3D::body_state]]. Shape and offset cannot change after creation; [[sdk::Physics3D::set_properties]] changes the mode and material.
+Move dynamic bodies with impulses ([[sdk::Physics3D::apply_impulse]], [[sdk::Physics3D::apply_impulse_at]]), forces ([[sdk::Physics3D::apply_force]], which apply during the next step only), or [[sdk::Physics3D::set_velocity]]. Read the result with [[sdk::Physics3D::body_state]]. Shape and offset cannot change after creation; [[sdk::Physics3D::set_properties]] changes the mode and material, and [[sdk::Physics3D::set_filter]] the `category` and `mask`. Two bodies collide only when each one's mask has the other one's category.
 
 ```cpp
 #include "physics_3d.hpp"

@@ -1,7 +1,9 @@
 // Flows that need the whole editor: saving before a start, and adding an entity from a file.
 #include "../editor_app.hpp"
+#include "../collision_tools_3d.hpp"
 #include "../component_setup.hpp"
 #include "../shapes_3d.hpp"
+#include "../prefab_scene.hpp"
 #include "../toolbar.hpp"
 #include "../component_draft.hpp"
 #include "../sky_inspector.hpp"
@@ -516,6 +518,168 @@ namespace editor {
       io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
     }
 
+    static void collision_outlines_show_for_every_entity_only_when_asked() {
+      EditorTestAccess test;
+      write(test.root / "scenes/yard.scene", "scene 1 Yard\nentity camera\n  Transform3D z=6\n  Camera3D\n"
+        "entity crate\n  Transform3D\n  Collider3D\nentity hero\n  Transform3D x=1\n  CharacterController3D\n"
+        "entity door\n  Transform3D x=-1 rotation_y=0.3826834 rotation_w=0.9238795\n  TriggerVolume3D half_z=0.2\n");
+      auto &view = test.open("scenes/yard.scene");
+      const auto none = test.overlay(view, "camera");
+      const auto crate = test.overlay(view, "crate");
+      CHECK(crate > none);
+      view.show_collision_ = true;
+      const auto all = test.overlay(view, "camera");
+      CHECK(all > crate);
+      view.show_collision_ = false;
+      // A turned trigger is a larger box in the game, and the view says so.
+      test.overlay(view, "door");
+      CHECK(view.collision_3d_->notes("TriggerVolume3D").size() == 1);
+      CHECK(!view.dirty(false) && !view.can_history(false, false));
+      write(test.root / "scenes/flat.scene", "scene 1 Flat\nentity hero\n  Transform2D x=40 y=40\n  BoxCollider2D\n"
+        "entity wall\n  Transform2D x=80 y=80\n  BoxCollider2D\nentity spot\n  Transform2D x=9 y=9\n");
+      auto &flat = test.open("scenes/flat.scene");
+      const auto plain = test.overlay(flat, "spot");
+      CHECK(test.overlay(flat, "hero") > plain);
+      flat.show_collision_ = true;
+      CHECK(test.overlay(flat, "spot") > plain && !flat.dirty(false));
+    }
+
+    static void a_fit_on_an_instance_is_an_override_and_one_undo_step() {
+      EditorTestAccess test;
+      test.write_mesh();
+      write(test.root / "scenes/yard.scene", "scene 1 Yard\nprefab crate\n  Transform3D\n  MeshRenderer3D mesh=assets/stone-wall.mesh.json\n"
+        "  Collider3D category=4\nentity camera\n  Transform3D z=6\n  Camera3D\nentity one : crate\n  Transform3D x=1\nentity bare\n  Transform3D\n  Collider3D\n");
+      auto &view = test.open("scenes/yard.scene");
+      const auto one = view.scene_.find_object("one", false), crate = view.scene_.find_object("crate", true);
+      CHECK(view.fit_collision_3d(test.root, one, "Collider3D", false).empty() && !view.dirty(false));
+      CHECK(contains(view.fit_collision_3d(test.root, view.scene_.find_object("bare", false), "Collider3D", false), "MeshRenderer3D"));
+      CHECK(view.fit_collision_3d(test.root, one, "Collider3D", true).empty());
+      CHECK(value(view, "one", "Collider3D", "offset_y") == "-2" && value(view, "one", "Collider3D", "category") == "4");
+      CHECK(!component_value(view.scene_, view.scene_.objects()[crate], "Collider3D", "offset_y"));
+      view.history(false, false);
+      CHECK(!view.dirty(false) && value(view, "one", "Collider3D", "offset_y").empty());
+      CHECK(view.fit_collision_3d(test.root, crate, "Collider3D", true).empty());
+      CHECK(value(view, "one", "Collider3D", "offset_y") == "-2");
+    }
+
+    // One frame of a scene view with the mouse at a place, as the window backend reports it.
+    void point(ScenePreview &view, ImVec2 mouse, bool down, bool escape = false) {
+      auto &io = ImGui::GetIO();
+      io.AddMousePosEvent(mouse.x, mouse.y);
+      io.AddMouseButtonEvent(0, down);
+      io.AddKeyEvent(ImGuiKey_Escape, escape);
+      ImGui::NewFrame();
+      ImGui::SetNextWindowPos({0, 0});
+      ImGui::SetNextWindowSize({800, 600});
+      ImGui::Begin("viewport");
+      view.draw_viewport(editor->project_, ImGuiKey_F, ImGuiKey_Space, editor->documents_);
+      canvas_min = ImGui::GetItemRectMin();
+      canvas_max = ImGui::GetItemRectMax();
+      ImGui::End();
+      ImGui::Render();
+    }
+    ImVec2 canvas_min{}, canvas_max{};
+
+    static void dragging_a_2d_box_is_one_undo_step_and_leaves_the_entity() {
+      EditorTestAccess test;
+      write(test.root / "scenes/flat.scene", "scene 1 Flat\nprefab slime\n  BoxCollider2D width=20 height=20\n"
+        "entity one : slime\n  Transform2D x=100 y=100\nentity two : slime\n  Transform2D x=200 y=100\n");
+      auto &view = test.open("scenes/flat.scene");
+      view.selected_ = view.scene_.find_object("one", false);
+      view.collision_edit_ = "BoxCollider2D";
+      for(int i = 0; i < 3; ++i) test.point(view, {-50, -50}, false);
+      const auto edge = [&](double x) { return view.view_.to_screen(x, 110); };
+      for(const bool escape : {true, false}) {
+        test.point(view, edge(120), false);
+        test.point(view, edge(120), true);
+        test.point(view, edge(126), true);
+        CHECK(view.box_gizmo_.dragging() && !view.dirty(false));
+        if(escape) test.point(view, edge(126), true, true);
+        test.point(view, edge(126), false);
+        CHECK(!view.box_gizmo_.dragging() && view.dirty(false) != escape);
+      }
+      CHECK(value(view, "one", "BoxCollider2D", "width") == "26" && value(view, "two", "BoxCollider2D", "width") == "20");
+      CHECK(value(view, "one", "Transform2D", "x") == "100" && view.selected_ == view.scene_.find_object("one", false));
+      view.history(false, false);
+      CHECK(!view.dirty(false) && !view.can_history(false, false));
+      // Without the handles, the same drag on another entity selects and moves as before.
+      view.selected_ = view.scene_.find_object("two", false);
+      view.collision_edit_.clear();
+      test.point(view, view.view_.to_screen(200, 100), false);
+      test.point(view, view.view_.to_screen(200, 100), true);
+      test.point(view, view.view_.to_screen(230, 100), true);
+      test.point(view, view.view_.to_screen(230, 100), false);
+      CHECK(std::lround(std::strtod(value(view, "two", "Transform2D", "x").c_str(), nullptr)) == 230);
+    }
+
+    static void dragging_a_3d_shape_is_one_undo_step() {
+      EditorTestAccess test;
+      write(test.root / "scenes/yard.scene", "scene 1 Yard\nentity camera\n  Transform3D z=6\n  Camera3D\nentity ball\n  Transform3D\n  Collider3D shape=1\n");
+      auto &view = test.open("scenes/yard.scene");
+      view.selected_ = view.scene_.find_object("ball", false);
+      view.collision_edit_ = "Collider3D";
+      view.frame_requested_ = true;
+      for(int i = 0; i < 3; ++i) test.point(view, {-50, -50}, false);
+      // Framed, the round handle of the offset is in the middle of the view.
+      const ImVec2 middle{(test.canvas_min.x + test.canvas_max.x) * .5f, (test.canvas_min.y + test.canvas_max.y) * .5f};
+      const ImVec2 away{middle.x, middle.y - 60};
+      for(const bool escape : {true, false}) {
+        test.point(view, middle, false);
+        test.point(view, middle, true);
+        test.point(view, away, true);
+        CHECK(view.collision_3d_->gizmo().dragging() && !view.dirty(false));
+        if(escape) test.point(view, away, true, true);
+        test.point(view, away, false);
+        CHECK(!view.collision_3d_->gizmo().dragging() && view.dirty(false) != escape);
+      }
+      CHECK(std::strtof(value(view, "ball", "Collider3D", "offset_y").c_str(), nullptr) > .1f);
+      CHECK(view.selected_ == view.scene_.find_object("ball", false));
+      view.history(false, false);
+      CHECK(!view.dirty(false) && !view.can_history(false, false));
+    }
+
+    static void looking_at_a_prefab_changes_nothing_and_edits_reach_it() {
+      EditorTestAccess test;
+      test.write_mesh();
+      const std::string_view text = "scene 1 Yard\nprefab crate\n  MeshRenderer3D mesh=assets/stone-wall.mesh.json\n  Collider3D\n"
+        "prefab idea\n  Velocity3D\nentity camera\n  Transform3D z=6\n  Camera3D\nentity one : crate\n  Transform3D x=1\n  Collider3D size_y=3\n";
+      write(test.root / "scenes/yard.scene", text);
+      auto &view = test.open("scenes/yard.scene");
+      const auto objects = view.scene_.objects().size();
+      view.show_prefab(view.scene_.find_object("crate", true));
+      for(int i = 0; i < 3; ++i) test.point(view, {-50, -50}, false);
+      CHECK(view.prefab_shown() && view.prefab_scene_->reason.empty() && view.prefab_scene_->object != sdk::scene_end);
+      CHECK(!view.dirty(false) && !view.can_history(false, false) && view.scene_.objects().size() == objects);
+      CHECK(view.fit_collision_3d(test.root, view.selected_prefab_, "Collider3D", true).empty());
+      test.point(view, {-50, -50}, false);
+      CHECK(value(view, "one", "Collider3D", "offset_y") == "-2" && value(view, "one", "Collider3D", "size_y") == "3");
+      view.history(false, false);
+      CHECK(!view.dirty(false) && view.prefab_shown());
+      view.show_prefab(view.scene_.find_object("idea", true));
+      test.point(view, {-50, -50}, false);
+      CHECK(contains(view.prefab_scene_->reason, "nothing to show"));
+      view.show_scene();
+      test.point(view, {-50, -50}, false);
+      CHECK(!view.prefab_shown() && !view.dirty(false) && read(test.root / "scenes/yard.scene") == text);
+    }
+
+    static void a_2d_prefab_is_edited_in_its_own_view() {
+      EditorTestAccess test;
+      write(test.root / "scenes/flat.scene", "scene 1 Flat\nprefab slime\n  BoxCollider2D width=20 height=20\nentity one : slime\n  Transform2D x=100 y=100\n");
+      auto &view = test.open("scenes/flat.scene");
+      view.show_prefab(view.scene_.find_object("slime", true));
+      view.collision_edit_ = "BoxCollider2D";
+      for(int i = 0; i < 3; ++i) test.point(view, {-50, -50}, false);
+      const auto at = [&](double x) { return view.prefab_canvas_.to_screen(x, 10); };
+      test.point(view, at(20), false);
+      test.point(view, at(20), true);
+      test.point(view, at(24), true);
+      test.point(view, at(24), false);
+      CHECK(value(view, "one", "BoxCollider2D", "width") == "24" && view.scene_.objects().size() == 2);
+      view.history(false, false);
+      CHECK(!view.dirty(false) && !view.can_history(false, false));
+    }
+
     static void an_added_sprite_is_in_the_middle_of_the_2d_view() {
       EditorTestAccess test;
       auto &view = test.open("scenes/a.scene");
@@ -572,6 +736,12 @@ int main(int argc, char **argv) {
   Test::a_sky_preset_is_one_undo_step();
   Test::playing_a_clip_leaves_the_scene_alone_and_ends_with_the_selection();
   Test::an_added_sprite_is_in_the_middle_of_the_2d_view();
+  Test::looking_at_a_prefab_changes_nothing_and_edits_reach_it();
+  Test::a_2d_prefab_is_edited_in_its_own_view();
+  Test::dragging_a_2d_box_is_one_undo_step_and_leaves_the_entity();
+  Test::dragging_a_3d_shape_is_one_undo_step();
+  Test::a_fit_on_an_instance_is_an_override_and_one_undo_step();
+  Test::collision_outlines_show_for_every_entity_only_when_asked();
 
   ImGui::DestroyContext();
   SDL_DestroyRenderer(renderer);

@@ -4,6 +4,7 @@
 #include "collider_query_3d.hpp"
 #include "physics_3d_components.hpp"
 #include "../../three_d/affine_3d.hpp"
+#include <algorithm>
 #include <cmath>
 #include <gtest/gtest.h>
 #include <vector>
@@ -70,6 +71,53 @@ struct BoxLevel {
     return true;
   }
 };
+}
+
+// Every turn, against the box around the turned surface itself.
+TEST(ColliderQuery3D, BoundsOfTurnedShapesHoldTheWholeShape) {
+  constexpr float radius = .4f, half_height = 1.3f, offset = .25f;
+  const std::vector<Vec3D> hull{{-.4f, -2, -.3f}, {.5f, -2, -.3f}, {0, -2, .6f}, {0, 2, .1f}};
+  std::vector<Vec3D> ring;
+  for (int i = 0; i < 3600; ++i) for (const float side : {-half_height, half_height}) {
+    const float angle = float(i) * .0017453293f;
+    ring.push_back({radius * std::cos(angle), side, radius * std::sin(angle)});
+  }
+  const std::vector<Vec3D> spine{{0, -half_height, 0}, {0, half_height, 0}};
+  std::vector<Transform3DValue> turns(1);
+  turns.push_back({{}, .5f, .5f, .5f, .5f});
+  turns.push_back({{}, 1, 0, 0, 1});
+  for (int i = 1; i < 40; ++i)
+    turns.push_back({{}, std::sin(float(i) * 1.7f), std::cos(float(i) * 2.3f), std::sin(float(i) * .9f + 1), std::cos(float(i) * 1.1f)});
+  for (auto &turn : turns) {
+    turn.position = {3, -2, 1};
+    turn.scale = {1.5f, 1.5f, 1.5f};
+    const auto world = affine3d(turn);
+    for (const auto shape : {PhysicsShape3D::Capsule, PhysicsShape3D::Cylinder, PhysicsShape3D::Convex}) {
+      const auto &points = shape == PhysicsShape3D::Capsule ? spine : shape == PhysicsShape3D::Cylinder ? ring : hull;
+      const float around = shape == PhysicsShape3D::Capsule ? radius * 1.5f : 0;
+      Vec3D low{INFINITY, INFINITY, INFINITY}, high{-INFINITY, -INFINITY, -INFINITY};
+      for (const auto &point : points) {
+        const auto at = affine3d_point(world, {point.x + offset, point.y, point.z});
+        low = {std::min(low.x, at.x - around), std::min(low.y, at.y - around), std::min(low.z, at.z - around)};
+        high = {std::max(high.x, at.x + around), std::max(high.y, at.y + around), std::max(high.z, at.z + around)};
+      }
+      Collider3D collider;
+      collider.shape = shape;
+      collider.radius = radius;
+      collider.half_height = half_height;
+      collider.offset_x = offset;
+      ColliderVolume3D volume;
+      ASSERT_TRUE(prepare_collider3d(collider, world, hull.data(), hull.size(), volume));
+      // A capsule's box only rejects queries early and may be up to a radius too large; the others are what is tested.
+      const float loose = around + .0005f;
+      const float missing[] = {volume.bounds_low.x - low.x, volume.bounds_low.y - low.y, volume.bounds_low.z - low.z,
+                               high.x - volume.bounds_high.x, high.y - volume.bounds_high.y, high.z - volume.bounds_high.z};
+      for (const float side : missing) {
+        ASSERT_LE(side, .0005f);
+        ASSERT_GE(side, -loose);
+      }
+    }
+  }
 }
 
 TEST(ColliderQuery3D, PlacesShapesAndRefusesWhatTheSolverCannotRepresent) {

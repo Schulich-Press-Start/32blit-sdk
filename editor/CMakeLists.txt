@@ -104,6 +104,8 @@ add_executable(${editor_target}
   font_workspace.cpp
   ui_preview.cpp
   scene_canvas.cpp
+  collision_tools_2d.cpp
+  prefab_view.cpp
   scene_preview.cpp
   component_help.cpp
   component_setup.cpp
@@ -169,7 +171,8 @@ else()
     editor_project_dialogs.cpp editor_project_rename.cpp editor_safety_copies.cpp safety_copies.cpp safety_copy_documents.cpp)
   target_include_directories(${editor_target} PRIVATE ../libs/three_d)
   target_sources(${editor_target} PRIVATE sdk_api.cpp three_d_preview.cpp three_d_documents.cpp project_references.cpp three_d_grid.cpp three_d_rotation.cpp three_d_game_frame.cpp)
-  target_sources(${editor_target} PRIVATE three_d_transform.cpp shapes_3d.cpp animation_preview.cpp)
+  target_sources(${editor_target} PRIVATE three_d_transform.cpp shapes_3d.cpp animation_preview.cpp
+    collision_shape_3d.cpp collision_fit_3d.cpp collision_handles_3d.cpp collision_tools_3d.cpp prefab_scene.cpp)
   target_link_libraries(${editor_target} PRIVATE EditorPreview3D BlitModelImport)
   target_link_libraries(${editor_target} PRIVATE ${editor_sdl} Threads::Threads)
   option(BLIT_EDITOR_TESTS "Build native 3D editor interaction tests" OFF)
@@ -261,6 +264,17 @@ else()
       SOURCES tests/animation_preview_test.cpp animation_preview.cpp sdk_api.cpp ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
         ${editor_imgui_sources}
       LIBS EditorPreview3D BlitEngine)
+    # Against the running game, so it links one size of the scene layer itself.
+    editor_test(CollisionShape
+      SOURCES tests/collision_shape_test.cpp collision_shape_3d.cpp sdk_api.cpp ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
+      LIBS BlitScene3D_160x120 BlitEngine)
+    editor_test(CollisionFit
+      SOURCES tests/collision_fit_test.cpp collision_fit_3d.cpp sdk_api.cpp ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
+      LIBS BlitProjectAssets)
+    editor_test(CollisionHandles
+      SOURCES tests/collision_handles_test.cpp collision_handles_3d.cpp ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
+        ${editor_imgui_sources}
+      LIBS BlitWorld)
     editor_test(ThreeDDescriptorSave SOURCES tests/three_d_descriptor_test.cpp sdk_api.cpp LIBS BlitProjectAssets)
   endif()
 endif()

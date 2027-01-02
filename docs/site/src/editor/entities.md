@@ -122,7 +122,7 @@ Bounded values with a fixed range, such as palette zoom, image zoom, a material'
 
 1. Click **Add prefab...**, enter a key such as `crate` and click **Create**.
 2. Use **Add Component** to add components. The dialog lists each field with its C++ default. Check a field to give the prefab its own value; unchecked fields keep the default. Click **Add**.
-3. Select the prefab to edit its values in the inspector.
+3. Select the prefab to edit its values in the inspector. **Scene Viewport** shows it on its own, with its model or sprite and its collision, until you click **Back to scene**. See [Set up a prefab](collision.md#set-up-a-prefab).
 
 ![The Add Sprite dialog for a prefab, with field checkboxes and defaults](../images/editor/prefab-add-component-dialog.png)
 <!-- shot: editor/prefab-add-component-dialog.png | retake: the Add Sprite dialog of a prefab with its current field order; a copy of examples/garden-walk with a crate prefab, Prefabs panel -->
@@ -155,7 +155,7 @@ Drag a `.sprite.json` from **Project Files** onto a writable 2D scene in **Scene
 | --- | --- |
 | `Transform2D` | `x`, `y` in world pixels, shown as **Position XY**, and `rotation` in radians. All start at 0. Dragging an entity's marker in the viewport sets the position. |
 | `Sprite` | `asset` is the descriptor path without `.sprite.json` (for example `assets/gardener`). `clip` names an animation, or blank for the first. `offset_x`, `offset_y` (0) place the top left corner relative to the entity. `layer` (0) is the draw order: smaller is nearer the front. `flip_x` (off) mirrors the frame. `clip_bottom` (0) hides part of the bottom, from 0 to 1. `visible` (on) draws it. |
-| `BoxCollider2D` | `width`, `height` (8) and `offset_x`, `offset_y` (0) describe a rectangle relative to the entity. The selected entity shows it as an orange outline. `category` (0) says what kind of thing the box is; `mask` (all) says which categories it detects. |
+| `BoxCollider2D` | `width`, `height` (8) and `offset_x`, `offset_y` (0) describe a rectangle relative to the entity. The selected entity shows it as an orange outline. `category` (0) says what kind of thing the box is; `mask` (all) says which categories it detects. See [Set up collision](collision.md). |
 | `Camera2D` | A fixed view centred on the entity, or set `follow` to an entity such as `player`. `clamp_to_map` (on) stops the view at the edges of the map. Selecting a camera shows its frame in the viewport. |
 | `ScreenUi` | Shows a [UI layout](ui-layouts.md) over the whole screen. `asset` is the `.ui.json` file. `visible` (on) shows it when the scene starts, `interactive` (on) lets the player use its buttons, and `modal` (off) makes it take the controls and pause the game. `menu_toggles` (off) shows and hides it with the MENU button. `dim` (0) darkens the game behind it, up to 255. `layer` (0) orders several layouts. It works in 2D and 3D scenes. |
 | `Door` | `scene` is the scene it leads to, and `arrival` the entity there where the player appears. See [Door fields](#door-fields). |

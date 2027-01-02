@@ -80,6 +80,10 @@ namespace editor {
     ImGui::EndDisabled();
     if(dirty(map_only_)) item_tooltip("Save or use File > Revert before reloading.");
     if(!ready(project)) return;
+    if(prefab_shown()) {
+      draw_prefab_view(project, frame_key, pan_key);
+      return;
+    }
     if(three_d()) {
 #ifndef __EMSCRIPTEN__
       if(three_d_context_) draw_three_d(project, frame_key, pan_key, documents);
@@ -113,6 +117,8 @@ namespace editor {
         ImGui::EndDisabled();
         if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
           ImGui::SetTooltip("Trace from 'spawn' to 'goal' using the saved 'path' tile property on all layers.\nUses the current scene and tile edits without saving.");
+        ImGui::Checkbox("Collision shapes", &show_collision_);
+        item_tooltip("Show the BoxCollider2D of every entity, not only the selected one. View only.");
         ImGui::Checkbox("Snap", &snap_);
         ImGui::Checkbox("Play effects", &play_effects_);
         item_tooltip("Play the scene's particle emitters and VFX in the viewport, looping finite effects. View only.");

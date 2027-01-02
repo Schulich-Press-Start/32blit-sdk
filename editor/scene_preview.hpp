@@ -1,6 +1,7 @@
 #pragma once
 
 #include "canvas_view.hpp"
+#include "collision_box_2d.hpp"
 #include "edit_history.hpp"
 #include "safety_copy.hpp"
 #include "scene.hpp"
@@ -28,6 +29,11 @@
 
 #ifndef __EMSCRIPTEN__
 namespace sdk { struct Affine3D; struct Collider3D; }
+#endif
+
+#ifndef __EMSCRIPTEN__
+namespace editor { struct PrefabScene; class CollisionTools3D; class PreviewScene3D; struct CollisionSubject3D; namespace view3d { struct Frame; } }
+namespace sdk { class ProjectAssets; }
 #endif
 
 namespace editor {
@@ -359,6 +365,43 @@ namespace editor {
     void refresh_route();
     void refresh_markers();
     void move_marker(uint32_t object, double x, double y);
+    // The object's BoxCollider2D as the game reads it; empty when it has none or the box is off.
+    std::optional<sdk::BoxCollider2D> box_collider(uint32_t object) const;
+    void draw_box_collider(ImDrawList &draw, uint32_t object, double x, double y, const CanvasProjection &project, float stroke,
+                           bool selected) const;
+    // The collision controls under a component's header. Returns true after an edit, which invalidates the
+    // inspector's scene references.
+    bool draw_collision_tools(const std::filesystem::path &root, uint32_t object, const sdk::ComponentInfo &type);
+    // Says what the game ignores or replaces in a collision component.
+    void draw_collision_notes(uint32_t object, std::string_view component) const;
+    // Whether the handles of a collision component are shown for an object.
+    bool edits_collision(uint32_t object, std::string_view component) const;
+    // The object whose collision the view shows brightest and edits: the selected entity, or the prefab shown alone.
+    uint32_t collision_target() const { return prefab_shown() ? selected_prefab_ : selected_; }
+    // The view shows a selected prefab alone until the scene is asked for. Editor state only.
+    bool prefab_shown() const;
+    void show_prefab(uint32_t prefab);
+    void show_scene();
+    void draw_prefab_view(const Project &project, ImGuiKey frame_key, ImGuiKey pan_key);
+    void draw_prefab_canvas(const std::filesystem::path &root, bool frame, ImGuiKey frame_key, ImGuiKey pan_key);
+#ifndef __EMSCRIPTEN__
+    void draw_prefab_3d(const Project &project, bool frame, ImGuiKey frame_key, ImGuiKey pan_key);
+#endif
+    // Runs the handles of an object's box, with the object and the mouse at these world pixels. Returns true while they
+    // own the mouse.
+    bool edit_box_collider(uint32_t object, ImVec2 origin, const CanvasProjection &project, double x, double y, bool hovered);
+    bool write_box_collider(uint32_t object, const sdk::BoxCollider2D &before, const sdk::BoxCollider2D &after);
+    // Measures the sprite's visible pixels, or its whole frame. Returns why it cannot; empty on success.
+    std::string fit_box_collider(const std::filesystem::path &root, uint32_t object, bool whole_frame, sdk::BoxCollider2D &box);
+#ifndef __EMSCRIPTEN__
+    std::shared_ptr<sdk::ProjectAssets> assets_3d(const std::filesystem::path &root);
+    // Runs the handles of the edited component, and writes a finished drag to `target` in this scene as one Undo step.
+    // Returns true while they own the mouse.
+    bool edit_collision_3d(const view3d::Frame &frame, const CollisionSubject3D &subject, uint32_t target,
+                           const PreviewScene3D &scene, sdk::ProjectAssets &assets);
+    // Fits a collider or character to the entity's mesh as one Undo step, or only says why it cannot. Empty on success.
+    std::string fit_collision_3d(const std::filesystem::path &root, uint32_t object, std::string_view component, bool apply);
+#endif
     void place_sprite(std::string_view stem, float x, float y);
     void place_sprite_in_view(std::string_view stem);
     void changed(bool ok, const sdk::SceneError &error);
@@ -448,6 +491,19 @@ namespace editor {
     MapDocuments &maps_;
     std::shared_ptr<MapDocument> map_;
     bool show_entities_ = true;
+    // Collision outlines of every entity, not only the selected one. View only.
+    bool show_collision_ = false;
+    // Collision component whose handles are shown on the selected entity, instead of the transform gizmo. Empty for none.
+    std::string collision_edit_;
+    BoxGizmo2D box_gizmo_;
+    bool show_prefab_ = false;
+    // The prefab the view was last framed on, so that another one is framed anew.
+    std::string framed_prefab_;
+    CanvasView prefab_canvas_;
+#ifndef __EMSCRIPTEN__
+    std::unique_ptr<CollisionTools3D> collision_3d_;
+    std::unique_ptr<PrefabScene> prefab_scene_;
+#endif
 
     struct SpritePreview {
       sdk::SpriteClips descriptor;
@@ -462,6 +518,9 @@ namespace editor {
     };
     SpritePreview &sprite_descriptor(const std::filesystem::path &root, std::string_view asset, bool inspect);
     const SpritePreview &sprite_preview(const std::filesystem::path &root, std::string_view asset);
+    // The sheet cell a still sprite shows, without the part clip_bottom hides.
+    struct SpriteCell { const SpritePreview *preview; PixelBox region; };
+    std::optional<SpriteCell> sprite_cell(const std::filesystem::path &root, const sdk::Sprite &sprite);
     std::map<std::string, SpritePreview, std::less<>> sprite_previews_;
     struct DoorSourceStamp {
       std::filesystem::path file;

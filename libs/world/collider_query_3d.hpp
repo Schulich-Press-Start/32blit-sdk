@@ -204,26 +204,33 @@ namespace spatial_query {
         if(!(volume.radius>0)||volume.half_height<0) return false;
         const float vertical=volume.half_height+volume.radius;
         // A capsule turned away from vertical reaches further along the horizontal axes than its
-        // radius, so the bounds follow its own axes rather than assuming world y.
-        const auto reach=Vec3D{std::fabs(volume.axis_x.y)*vertical+volume.radius,
+        // radius, so the bounds follow its long axis rather than assuming world y. They only reject a
+        // query early, so up to a radius of slack changes no answer.
+        const auto reach=Vec3D{std::fabs(volume.axis_y.x)*vertical+volume.radius,
                                std::fabs(volume.axis_y.y)*vertical+volume.radius,
-                               std::fabs(volume.axis_z.y)*vertical+volume.radius};
+                               std::fabs(volume.axis_y.z)*vertical+volume.radius};
         volume.bounds_low=sub(volume.centre,reach);
         volume.bounds_high=add(volume.centre,reach);
         break;
       }
       case PhysicsShape3D::Cylinder: {
         if(!(volume.radius>0)||volume.half_height<0) return false;
-        volume.bounds_low={volume.centre.x-volume.radius,volume.centre.y-volume.half_height,volume.centre.z-volume.radius};
-        volume.bounds_high={volume.centre.x+volume.radius,volume.centre.y+volume.half_height,volume.centre.z+volume.radius};
+        // The long axis and the edge of the round ends both reach along a world axis: the more one
+        // leans into it, the less the other does.
+        const auto along=[&](float axis) {
+          return std::fabs(axis)*volume.half_height+volume.radius*std::sqrt(std::max(0.0f,1-axis*axis));
+        };
+        const Vec3D reach{along(volume.axis_y.x),along(volume.axis_y.y),along(volume.axis_y.z)};
+        volume.bounds_low=sub(volume.centre,reach);
+        volume.bounds_high=add(volume.centre,reach);
         break;
       }
       default: {
         Vec3D low{infinite,infinite,infinite},high{-infinite,-infinite,-infinite};
         for(size_t index=0;index<convex_count;++index) {
           if(!finite(convex_points[index])) return false;
-          const auto point=rigid?Vec3D{volume.centre.x+pose.scale.x*convex_points[index].x,
-            volume.centre.y+pose.scale.y*convex_points[index].y,volume.centre.z+pose.scale.z*convex_points[index].z}
+          const auto point=rigid?add(volume.centre,to_world(volume,{pose.scale.x*convex_points[index].x,
+            pose.scale.y*convex_points[index].y,pose.scale.z*convex_points[index].z}))
             :affine3d_point(world,convex_points[index]);
           low={std::min(low.x,point.x),std::min(low.y,point.y),std::min(low.z,point.z)};
           high={std::max(high.x,point.x),std::max(high.y,point.y),std::max(high.z,point.z)};

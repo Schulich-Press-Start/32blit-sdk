@@ -19,6 +19,7 @@ This manual describes the Windows desktop editor built from `editor/` in the SDK
 | --- | --- | --- |
 | Scene Viewport | 2D scenes and tile maps | [2D Scene Viewport](scene-viewport.md) |
 | Entities, Prefabs | Objects in the active scene and their components | [Entities, prefabs and the inspector](entities.md) |
+| Scene Viewport, Entities | Collision shapes and categories | [Set up collision](collision.md) |
 | Layers | Map layers of the active scene | [2D Scene Viewport](scene-viewport.md#layers) |
 | Scene Viewport (3D) | 3D scenes, lighting and materials | [3D scenes](three-d.md) and [Rooms, doors and distance meshes](rooms-portals.md) |
 | Meshes | Imported models and their preview | [Meshes and model import](meshes-import.md) |

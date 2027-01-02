@@ -332,7 +332,7 @@ namespace editor {
       {"Collider3D", "offset_z", "Moves the shape along Z from the entity's position, in metres."},
       {"Collider3D", "convex_mesh", "The mesh that gives the Convex shape. It needs 4 to 32 vertices."},
       {"Collider3D", "category", "What kind of thing this is, from 0 to 31. Name the kinds in File > Collision Categories."},
-      {"Collider3D", "mask", "Which kinds of thing this collider detects."},
+      {"Collider3D", "mask", "Which kinds of thing this collides with. Both colliders must accept each other."},
       {"Velocity3D", "x", "Starting speed along X, in metres per second."},
       {"Velocity3D", "y", "Starting speed upward, in metres per second."},
       {"Velocity3D", "z", "Starting speed along Z, in metres per second."},

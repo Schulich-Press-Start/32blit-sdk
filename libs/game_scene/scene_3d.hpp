@@ -526,6 +526,15 @@ namespace sdk {
     /// @return false when nothing was hit within max_distance.
     bool raycast_3d(Vec3D origin, Vec3D direction, float max_distance, uint32_t mask,
                     SceneQueryHit3D &hit, Entity ignore = {}) const noexcept;
+    /// @brief raycast_3d() for an entity: it tests the categories the entity's Collider3D::mask
+    /// selects and skips the entity itself.
+    /// @param caster A live entity with Collider3D.
+    /// @param origin Ray start in world units.
+    /// @param direction Ray direction; any length.
+    /// @param max_distance Reach in world units.
+    /// @param hit Receives the nearest contact; untouched on a miss.
+    /// @return false when nothing was hit or the entity has no collider.
+    bool raycast_3d(Entity caster, Vec3D origin, Vec3D direction, float max_distance, SceneQueryHit3D &hit) const noexcept;
     /// @brief Where a swept sphere first meets a collider. Projectiles, character ground probes
     /// and camera collision all need the radius, because they collide with a volume rather than a
     /// line. Box, sphere and capsule Collider3D shapes are tested exactly for their own geometry;
@@ -541,6 +550,17 @@ namespace sdk {
     /// @return false when nothing was hit.
     bool sphere_cast_3d(Vec3D origin, Vec3D direction, float max_distance, float radius, uint32_t mask,
                         SceneQueryHit3D &hit, Entity ignore = {}) const noexcept;
+    /// @brief sphere_cast_3d() for an entity: it tests the categories the entity's Collider3D::mask
+    /// selects and skips the entity itself.
+    /// @param caster A live entity with Collider3D.
+    /// @param origin Sphere centre at the start of the sweep.
+    /// @param direction Sweep direction; any length.
+    /// @param max_distance Sweep length in world units.
+    /// @param radius Sphere radius in world units.
+    /// @param hit Receives the nearest contact; untouched on a miss.
+    /// @return false when nothing was hit or the entity has no collider.
+    bool sphere_cast_3d(Entity caster, Vec3D origin, Vec3D direction, float max_distance, float radius,
+                        SceneQueryHit3D &hit) const noexcept;
     /// @brief Move a CharacterController3D capsule through the level for one fixed step.
     /// The scene owns the wall resolution so neither slice rolls its own: the capsule is swept
     /// against the colliders its collision_mask selects, steps up to step_height are climbed,

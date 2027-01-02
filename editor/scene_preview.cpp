@@ -4,6 +4,8 @@
 #include "frame_pacing.hpp"
 #ifndef __EMSCRIPTEN__
 #include "three_d_preview.hpp"
+#include "collision_tools_3d.hpp"
+#include "prefab_scene.hpp"
 #endif
 #include "scene_metadata.hpp"
 #include "toolbar.hpp"
@@ -74,7 +76,7 @@ namespace editor {
   ScenePreview::~ScenePreview() {
     if(owns_paint_stroke()) finish_paint_stroke();
 #ifndef __EMSCRIPTEN__
-    if(three_d_context_) three_d_context_->forget_scene(this);
+    if(three_d_context_) {three_d_context_->forget_scene(this);three_d_context_->forget_mesh(prefab_view_name(path_));}
 #endif
   }
 

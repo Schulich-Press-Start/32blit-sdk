@@ -127,6 +127,31 @@ void modes_triggers_and_capacity() {
   PhysicsBodyState3D moving_state;
   CHECK(!dense->body_state(dense_bodies[0],moving_state,error));
 }
+// Debris falls on a floor. Who accepts whom decides whether it lands.
+void filters_need_both_sides_and_change_live() {
+  PhysicsError3D error;
+  const auto lands=[&](uint32_t floor_mask,uint32_t debris_mask) {
+    auto w=world(); auto floor=body({0,-.5f,0}); floor.mode=PhysicsMode3D::Static; floor.size={8,1,8}; floor.category=1; floor.mask=floor_mask;
+    auto debris=body({0,1,0}); debris.category=31; debris.mask=debris_mask; debris.can_sleep=true;
+    CHECK(w->create_body(floor,error)); const auto d=w->create_body(debris,error); CHECK(d); steps(*w,150);
+    const bool landed=near(state(*w,d).pose.position.y,.5f,.05f); CHECK(landed||(state(*w,d).pose.position.y<-3&&w->contact_count()==0)); return landed;
+  };
+  constexpr uint32_t only_floor=1u<<1,only_debris=1u<<31;
+  CHECK(lands(UINT32_MAX,UINT32_MAX)); CHECK(lands(only_debris,only_floor));
+  CHECK(!lands(~only_debris,UINT32_MAX)); CHECK(!lands(UINT32_MAX,~only_floor)); CHECK(!lands(0,0));
+  // A change on either side drops a body that already sleeps, and giving it back lets it land again.
+  for(const bool on_floor:{true,false}) {
+    auto w=world(); auto floor=body({0,-.5f,0}); floor.mode=PhysicsMode3D::Static; floor.size={8,1,8}; floor.category=1;
+    auto debris=body({0,.6f,0}); debris.category=2; debris.can_sleep=true;
+    const auto f=w->create_body(floor,error),d=w->create_body(debris,error); CHECK(f&&d); for(int i=0;i<200&&!state(*w,d).sleeping;++i) steps(*w,1); CHECK(state(*w,d).sleeping);
+    const auto changed=on_floor?f:d; const uint32_t category=on_floor?1:2;
+    const auto before=allocations; OK(w->set_filter(changed,category,0,error)); CHECK(!state(*w,d).sleeping); steps(*w,20); CHECK(allocations==before);
+    CHECK(state(*w,d).pose.position.y<.45f); OK(w->set_filter(changed,category,UINT32_MAX,error));
+    PhysicsPose3D above; above.position={0,1,0}; OK(w->set_pose(d,above,error)); OK(w->set_velocity(d,{},{},error)); steps(*w,150);
+    CHECK(near(state(*w,d).pose.position.y,.5f,.05f));
+    CHECK(!w->set_filter(d,32,0,error)&&error==PhysicsError3D::InvalidBody);
+  }
+}
 void handles_offsets_and_queries() {
   PhysicsError3D error; PhysicsConfig3D c; c.max_bodies=1; c.gravity={}; auto a=world(c),b=world(c);
   auto d=body({2,3,4}); d.offset={1,0,0}; auto h=a->create_body(d,error); CHECK(h); CHECK(near(state(*a,h).pose.position.x,2));
@@ -203,6 +228,6 @@ void replaceable_buoyancy_and_drag_timestep() {
 }
 }
 int main() {
-  restitution_impulse_and_relaxation(); fall_bounce_rest_all_shapes(); force_impulse_substeps_and_clock(); modes_triggers_and_capacity(); handles_offsets_and_queries(); constraints_ropes_and_no_allocations(); replaceable_buoyancy_and_drag_timestep();
+  restitution_impulse_and_relaxation(); fall_bounce_rest_all_shapes(); force_impulse_substeps_and_clock(); modes_triggers_and_capacity(); filters_need_both_sides_and_change_live(); handles_offsets_and_queries(); constraints_ropes_and_no_allocations(); replaceable_buoyancy_and_drag_timestep();
   std::puts("physics_3d_test passed");
 }

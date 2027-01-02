@@ -202,7 +202,9 @@ namespace editor {
     ImGui::BeginDisabled(!valid);
     if((ImGui::Button("Create") || enter) && valid) {
       if(edit([&](auto &error) { return scene_.add_object(object_key_, base_key_, prefab, error); })) {
-        (prefab ? selected_prefab_ : selected_) = static_cast<uint32_t>(scene_.objects().size() - 1);
+        const auto added = static_cast<uint32_t>(scene_.objects().size() - 1);
+        if(prefab) show_prefab(added);
+        else { selected_ = added; show_scene(); }
         ImGui::CloseCurrentPopup();
       } else action_error_=notice_;
     }
@@ -396,6 +398,11 @@ namespace editor {
         if(hierarchy.visible[child]) return true;
       return false;
     };
+    // The view follows the list: a prefab is shown alone, and an entity in its scene.
+    const auto pick=[&](uint32_t i) {
+      if(prefabs) show_prefab(i);
+      else {selection=i;show_scene();}
+    };
     const auto draw_entity_row=[&](uint32_t i,bool expandable)->bool {
       const auto &entity=scene_.objects()[i];
       const std::string_view name=*entity.name?entity.name:entity.key;
@@ -413,11 +420,11 @@ namespace editor {
         if(i==expand_parent_once_) ImGui::SetNextItemOpen(true,ImGuiCond_Always);
         expanded=disclosure_tree_row(entity.key,label,flags);
         if(i==expand_parent_once_) expand_parent_once_=sdk::scene_end;
-        if(ImGui::IsItemClicked()) selection=i;
+        if(ImGui::IsItemClicked()) pick(i);
       } else {
         ImGui::PushID(entity.key);
         const float label_offset=parent_type?ImGui::GetTreeNodeToLabelSpacing():0.0f;
-        if(literal_selectable("##object",label.c_str(),selection==i,label_offset)) selection=i;
+        if(literal_selectable("##object",label.c_str(),selection==i,label_offset)) pick(i);
       }
       row_min=ImGui::GetItemRectMin();row_max=ImGui::GetItemRectMax();
       if(parent.empty()) item_tooltip("%s%s%s%s\n%s",entity.key,entity.source?" · Read-only include":"",*entity.base?" · Prefab: ":"",entity.base,scene_.sources()[entity.source].path);
@@ -428,7 +435,7 @@ namespace editor {
       if(!prefabs) drop_entity(i,row_min,row_max,writable_ && !sort_entities_by_name_ && entity.source==0,writable_ && parent_type!=nullptr);
       if(!prefabs && ImGui::BeginPopupContextItem()) {
         if(ImGui::IsWindowAppearing()) selection=i;
-        if(ImGui::MenuItem("Frame in viewport")) {selection=i;frame_requested_=true;reveal_requested_=true;}
+        if(ImGui::MenuItem("Frame in viewport")) {pick(i);frame_requested_=true;reveal_requested_=true;}
         const uint32_t previous=move_neighbor(i,-1),next=move_neighbor(i,1);
         if(ImGui::MenuItem("Move earlier",nullptr,false,writable_ && entity.source==0 && !sort_entities_by_name_ && previous!=sdk::scene_end)) {move_from=i;move_to=previous;}
         if(ImGui::MenuItem("Move later",nullptr,false,writable_ && entity.source==0 && !sort_entities_by_name_ && next!=sdk::scene_end)) {move_from=i;move_to=next+1;}
