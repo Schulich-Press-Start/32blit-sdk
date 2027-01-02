@@ -23,13 +23,13 @@ An audio cue file gives each WAV a short name, a **cue**, that the code plays.
 
 A visual effect (`.vfx.json`) is a short burst of particles. The sparkle is about 20 small yellow discs that fly out from one point and fade.
 
-1. Choose **File > New > VFX / particles...**, type `sparkle` as the **Name**, keep the path `assets/vfx` and click **Create**. The effect opens in **VFX**.
-2. Type `Sparkle` in **Effect name** and click **Apply name**. Keep **Duration (ms)** at `600`.
-3. Open the **Add layer** dropdown and choose **Discs (no sprite)**. Keep **Disc 1** as it is.
+1. Choose **File > New > VFX / particles...**, type `sparkle` as the **Name**, keep **2D** and the path `assets/vfx` and click **Create**. The effect opens in **VFX**.
+2. Type `Sparkle` in **Name** and press <kbd>Enter</kbd>. Keep **Duration (ms)** at `600`.
+3. Click **Add layer...** and choose **Discs (no sprite)**. Keep **Disc 1** as it is.
 4. In **1. Spawn**, set **Burst count** to `20`, **Lifetime min / max (ms)** to `300` and `600`, **Speed min / max (px/s)** to `40` and `90`, and **Initial scale min / max** to `2` and `3` (set the maximum first). Leave **Rate** at `0`, so all the particles appear at once, and **Direction** at 0 to 6.28 radians, so they fly out in every direction.
 5. In **2. Motion / forces**, set **Drag per second** to `3`, so the particles slow down.
-6. In **3. Over lifetime**, set **End scale multiplier** to `0.3`. Click the **Birth color / alpha** swatch, enter `#FFF08CFF` and click **Apply**; click the **End color / alpha** swatch, enter `#FFA02800` and click **Apply**. The particles start pale yellow and fade to transparent orange.
-7. Click **Play effect** to watch it, then click **Save**.
+6. In **3. Over lifetime**, set **End scale multiplier** to `0.3`. Click the **Start colour and opacity** swatch, enter `#FFF08CFF` and click **Apply**; click the **End colour and opacity** swatch, enter `#FFA02800` and click **Apply**. The particles start pale yellow and fade to transparent orange.
+7. Watch it play in the view, then click **Save**.
 
 ![The Spawn section of the sparkle effect](../../images/start/first-game/sparkle-spawn.png)
 

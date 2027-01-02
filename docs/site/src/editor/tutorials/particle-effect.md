@@ -19,23 +19,28 @@ Start the editor and choose **File > Open Project...**, then select your copy of
 ## 2. Create the effect
 
 1. Choose **File > New > VFX / particles...**.
-2. In **Name**, type `embers`. Leave **Path** as `assets/vfx`.
-3. Click **Create**.
+2. Choose **2D**, because the gallery is a 2D scene.
+3. In **Name**, type `embers`. Leave **Path** as `assets/vfx`.
+4. Click **Create**.
 
-![The New VFX dialog](../../images/editor/tut-particle/new-vfx-dialog.png)
+This is the dialog before you type the name:
+
+![The New VFX dialog with 2D chosen](../../images/editor/tut-particle/new-vfx-dialog.png)
 
 The new effect opens in the **VFX** panel. It is empty and has no layers yet.
 
 ## 3. Name the effect and set its length
 
-1. In **Effect name**, type `Embers` and click **Apply name**.
+Look at **Effect** in the settings at the right:
+
+1. In **Name**, type `Embers` and press <kbd>Enter</kbd>.
 2. Click the **Duration (ms)** box, type `3600000` and press <kbd>Enter</kbd>.
 
 The duration is the length of the effect timeline in milliseconds. One hour keeps the embers rising for as long as the scene runs, like the other effects in this project.
 
 ## 4. Add a disc layer
 
-Open the **Add layer** dropdown and choose **Discs (no sprite)**. The new layer is selected in **Layer** and its controls appear below it.
+Click **Add layer...** above the timeline and choose **Discs (no sprite)**. The new layer gets a row in the timeline, and its settings appear at the right.
 
 A disc layer draws each particle as filled circles. It is the cheapest kind of particle to draw.
 
@@ -46,7 +51,7 @@ Give each ember a soft glow:
 
 ## 5. Set the recipe
 
-The recipe is below the discs, in four sections. Change these fields and leave the others as they are. Press <kbd>Enter</kbd> after typing each value. The preview restarts after every change, so you can watch the effect take shape.
+The recipe is below the discs, in four sections. Change these fields and leave the others as they are. Press <kbd>Enter</kbd> after typing each value. The view shows every change at once, so you can watch the effect take shape.
 
 In **1. Spawn**:
 
@@ -60,21 +65,19 @@ In **1. Spawn**:
 | **Extra velocity Y min / max (px/s)** | `-45` and `-25` | Negative Y is up, so embers rise. |
 | **Initial scale min / max** | `1` and `2` | Some embers are bigger than others. |
 
-![The Spawn section of the embers recipe](../../images/editor/tut-particle/embers-spawn.png)
-
 In **2. Motion / forces**, set **Wind amplitude XY (px/s²)** to `6` and `0`, and **Wind period (ms, 0 = off)** to `2000`. The embers now sway left and right together every two seconds.
 
 In **3. Over lifetime**:
 
 1. Set **End scale multiplier** to `0.5`, so embers shrink as they cool.
-2. Click the **Birth color / alpha** swatch and choose a bright yellow-orange (for example red 255, green 210, blue 90, alpha 255).
-3. Click the **End color / alpha** swatch and choose a dark red with alpha `0` (for example 200, 40, 20, 0), so embers fade out.
+2. Click the **Start colour and opacity** swatch and choose a bright yellow-orange (for example red 255, green 210, blue 90, alpha 255).
+3. Click the **End colour and opacity** swatch and choose a dark red with alpha `0` (for example 200, 40, 20, 0), so embers fade out.
 
 Leave **4. Streak** off.
 
-![The embers effect playing in the VFX preview](../../images/editor/tut-particle/embers-preview.png)
+![The embers effect playing in the VFX panel](../../images/editor/tut-particle/embers-preview.png)
 
-If the panel shows **Invalid emitter**, a value is outside its range: for example, a minimum larger than its maximum. Correct it, or click **Discard visual edits**.
+If the panel shows **Invalid emitter**, a value is outside its range: for example, a minimum larger than its maximum. Correct it, or click **Discard change**.
 
 Click **Save** at the top of the tab (or press <kbd>Ctrl</kbd>+<kbd>S</kbd>).
 

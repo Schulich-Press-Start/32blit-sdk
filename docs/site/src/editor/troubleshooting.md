@@ -64,14 +64,14 @@ Entity references and other complex fields cannot be edited live, and entities w
 **The VFX panel says to select Show Text.**
 The `.vfx.json` file has a JSON or format error. Click **Show Text**, fix the line named in the message, save, and click **Show Preview**.
 
-**Play effect is disabled, or the panel names a layer and a sprite.**
-A sprite, PNG or audio file that the effect uses is missing or invalid. Fix or restore the file, then click **Reload referenced assets**.
+**The panel names a layer and a sprite, and the effect does not play.**
+A sprite, PNG or audio file that the effect uses is missing or invalid. Fix or restore the file, then click **Read the files again**.
 
 **"Invalid emitter" appears.**
-A recipe value is outside its limits. The message lists them. Correct the value, or click **Discard visual edits**. See [Particle recipe](vfx.md#particle-recipe).
+A recipe value is outside its limits. The message lists them. Correct the value, or click **Discard change**. See [2D particles](vfx.md#2d-particles).
 
 **Save is refused for an effect.**
-An edit has not been applied yet. Press <kbd>Enter</kbd>, or click **Apply visual edits** or **Discard visual edits**.
+A value was not accepted, or the name box still has the cursor. Press <kbd>Enter</kbd>, or click **Discard change**.
 
 **Effects do not move in the 2D scene.**
 Turn on **View options... > Play effects** in the Scene Viewport, and check that the entity's `emitting` (or `playing`) box is ticked and its `asset` is set.

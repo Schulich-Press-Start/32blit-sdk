@@ -1,77 +1,81 @@
 ---
-title: 3D particles
-nav_title: 3D particles
+title: 3D effects
+nav_title: 3D effects
 order: 125
 group: 3D games
-summary: Add fire, smoke, sparks, steam and explosions to a 3D scene in the editor, play them from code, use them without a scene, and know what they cost.
+summary: Make fire, explosions, magic circles and launch pads from your own pictures and meshes in the editor, place them in a 3D scene, play them from code, and know what they cost.
 ---
 
-`ParticleEmitter3D` gives an entity a particle effect: fire, smoke, sparks, steam or an explosion. It needs no image and no mesh.
+An effect file (`.vfx3d.json`) holds a whole effect: particles, pictures and meshes that grow and move, light and sound. You make it in the editor's [VFX panel](../editor/vfx.md) without code, from your own images and meshes or from a ready-made start. A `Vfx3D` component plays it.
 
-![Fire, smoke, sparks, steam and an explosion, 1.5 metres away in the top row and 8 metres away in the bottom row](../images/start/3d-particles.png)
+![Fourteen ready-made effects](../images/start/3d-effect-starts.png)
 
-For particles in a 2D game, see [Particles and effects](../editor/vfx.md).
+For effects in a 2D game, see [Effects and particles](../editor/vfx.md#place-an-effect-in-a-2d-scene).
 
-## Add an effect
+## Make a launch pad
 
-1. Open **Scene tools...** above the 3D view and press **Add particle effect**. A fire starts on the ground in front of you.
+1. Open a 3D scene and choose **File > New > VFX / particles...**. **3D** is chosen already.
+2. Choose **Launch Pad**, and **Create**. The effect opens in the VFX panel and plays.
+3. Click **Rising rings** in the timeline. Under **Colour**, change the start and end colours to green. Do the same with the other layers.
+4. Click **Sparks** and raise **Particles per second**. Watch the word after **fill** above the view: sparks hardly change it.
+5. Choose **Add layer... > Image** under **One that grows, moves or turns** and pick `assets/vfx/ring.png`. Set **Faces** to **A direction**, **Radius (m)** to 0.5, **Size at the end** to 4 and the end colour's opacity to 0. Now a wave runs over the ground in each round.
+6. Save with <kbd>Ctrl</kbd>+<kbd>S</kbd>.
+7. In the 3D view, open **Scene tools...** and choose your effect under **Add effect...**. It stands on the ground in front of you.
 
-   To give an effect to an entity you already have, select the entity, open **Add Component** and pick **ParticleEmitter3D**. The entity needs a `Transform3D`.
-2. Choose the effect in `preset`.
-3. Change the other fields. The view keeps playing, so you see each change at once.
+## Place an effect
+
+Add `Vfx3D` to an entity with a `Transform3D`, or use **Scene tools... > Add effect...**.
 
 | Field | Default | What it does |
 | --- | --- | --- |
-| `enabled` | true | Play the effect. With `loop` off, it plays once each time this is turned on. |
-| `preset` | Fire | **Fire**, **Smoke**, **Sparks**, **Steam** or **Explosion**. |
-| `loop` | true | Keep going. Turned off, the effect plays once. |
-| `amount` | 1 | How many particles, from 0 to 4. |
+| `asset` | none | The `.vfx3d.json` file. |
+| `playing` | true | Play the effect. It starts again each time this is turned on. Turned off, flying particles finish. |
+| `copies` | 1 | How many can play at the same time, from 1 to 8, when code starts it again and again. |
 | `size` | 1 | Size of the whole effect. 2 is twice as large. |
-| `speed` | 1 | How fast particles fly, from 0 to 10. |
-| `life` | 1 | How long each particle lives, from 0.1 to 10. |
-| `opacity` | 1 | How solid the particles are, from 0 to 1. |
-| `own_colors` | false | Use your own two colours instead of the effect's. |
-| `r`, `g`, `b` | 255 | The colour of new particles. |
-| `end_r`, `end_g`, `end_b` | 255 | The colour they turn to. |
+| `amount` | 1 | How many particles, from 0 to 4. |
+| `speed` | 1 | How fast it plays, from 0 to 10. |
+| `opacity` | 1 | How solid it is, from 0 to 1. It dims its lights too. |
+| `r`, `g`, `b` | 255 | A colour multiplied with the effect's own. |
 | `seed` | 1 | Start of the random numbers. Give two equal fires different seeds, so they do not move alike. |
 
-Particles fly along the entity's Y axis. Turn the entity to aim a jet of steam sideways. Its scale does not matter; use `size`.
+Turn the entity to aim the effect. Only `size` makes it larger: the scale of the entity and of its parents does not count. An effect on a child of a moving entity follows it.
 
-Particles that are already flying stay where they are when the entity moves. A moving torch therefore leaves a trail.
+To hold the effects in the view still, open **View options...** and turn off **Play particles (view only)**. An effect that plays once is repeated in the view after a short pause. In the game it plays once.
 
-To hold the effects in the view still, open **View options...** and turn off **Play particles (view only)**. An effect that plays once is repeated in the view after a short pause, so you can see it. In the game it plays once.
+### Scenes with `ParticleEmitter3D`
 
-## Play an explosion from code
+`ParticleEmitter3D` is the older component with five presets. It keeps working. Its **Make an effect file** button in the inspector saves what it shows as an effect file and plays that instead, so that you can change everything about it.
 
-1. Add an entity named `boom` with a `ParticleEmitter3D`.
-2. Set `preset` to **Explosion** and turn off both `loop` and `enabled`. Now it waits for your code.
-3. Move the entity and call [[sdk::Scene3D::burst_particles]]:
+## Play effects from code
+
+Give an entity a `Vfx3D` with `playing` turned off. It waits for your code:
 
 ```cpp
 #include "scene_3d_game.hpp"
 
-// Blow something up at a place in the world.
-void explode(sdk::GameScene &game, sdk::GameScene3D &game3d, float x, float y, float z) {
-  const sdk::Entity boom = game.world.find("boom");
-  sdk::Transform3D *at = game.world.get<sdk::Transform3D>(boom);
-  if(at == nullptr) {
-    return;
-  }
-  at->x = x;
-  at->y = y;
-  at->z = z;
-  game3d.scene().burst_particles(boom);
+// Sparks and dust where a shot hits a wall. `away` points out of the wall.
+void show_hit(sdk::GameScene &game, sdk::GameScene3D &game3d, sdk::Vec3D point, sdk::Vec3D away) {
+  const sdk::Entity hit = game.world.find("bullet_hit");
+  game3d.scene().play_effect_at(hit, point, away);
 }
 ```
 
-One entity can play a second explosion somewhere else while the first one still fades. For more at the same time, use more entities.
+| Function | Plays the effect |
+| --- | --- |
+| [[sdk::Scene3D::play_effect]] | at its own entity, and follows it. |
+| [[sdk::Scene3D::play_effect_at]] | at a fixed place. The effect's Y axis points along `up`. |
+| [[sdk::Scene3D::play_effect_on]] | on another entity, and follows that one. |
 
-You can also write the fields of the component while the game runs. The next update uses them:
+Each returns an [[sdk::EffectPlay3D]]. Keep it to end the play with [[sdk::Scene3D::stop_effect]] or to ask [[sdk::Scene3D::effect_playing]]. A looping effect plays until you stop it.
+
+With `copies` at 1 a second call starts the effect again from the beginning. Set `copies` to the number that can be visible at once; when all of them play, the oldest makes room. Nothing is allocated while the game runs.
+
+You can also write the fields while the game runs. Only `asset` and `copies` need the scene to be loaded again:
 
 ```cpp
 // Let a fire burn down. 1 is a full fire and 0 is out.
 void set_fire(sdk::GameScene &game, float strength) {
-  sdk::ParticleEmitter3D *fire = game.world.get<sdk::ParticleEmitter3D>(game.world.find("fire"));
+  sdk::Vfx3D *fire = game.world.get<sdk::Vfx3D>(game.world.find("fire"));
   if(fire != nullptr) {
     fire->amount = strength;
   }
@@ -80,36 +84,41 @@ void set_fire(sdk::GameScene &game, float strength) {
 
 ## Limits
 
-- **Particles in an effect.** Each effect gets room for the particles it needs when the scene loads. If code then asks for more, for example with a higher `amount` or many bursts at once, the extra particles are left out. `dropped_particles` in [[sdk::Scene3DStats]] counts them.
-- **Particles in a scene.** All effects together may need 512. A scene that needs more does not load, and the message tells you how many it wants. Lower `amount` or `life`, or raise `max_particles` in [[sdk::Scene3DConfig]].
-- **Pixels.** An effect close to the camera could cover the picture many times over. Once all particles together cover as many pixels as the picture has, the largest ones are drawn smaller. Small ones, such as sparks, do not change.
+- **Particles in a scene.** All effects of a scene together can have 512 particles at once. Every copy counts. A scene that needs more does not load, and the message tells you how many it wants. Lower the amount, the lifetime or the copies, or raise `max_particles` in [[sdk::Scene3DConfig]].
+- **See-through meshes.** Together they can have 4096 triangles at once. Solid ones count as ordinary meshes of the scene.
+- **Pixels.** An effect close to the camera could cover the picture many times over. Once everything together covers as many pixels as the picture has, the largest particles and the pictures that face the camera are drawn smaller. Flat pictures and meshes keep their size.
 
 ## How they look in a scene
 
-- Meshes and cutout sprites hide the particles behind them. Where a particle touches a wall or the floor, it fades out softly.
-- Particles and sprites with `blend` set to **Alpha** are drawn from back to front.
-- Scene lights, spot lights too, do not change particles, and particles do not light the scene. Put a point `Light3D` next to a fire if it should glow on the walls. For smoke at night, turn on `own_colors` and choose darker colours.
-- Particles fade into `Fog3D` like everything else. Rain and snow fall in front of them.
-- Particles do not bounce. Sparks fall through the floor and vanish there.
+- Meshes and cutout sprites hide the effects behind them. Where a soft dot or a puff touches a wall or the floor, it fades out softly. Your own pictures end with a line there.
+- See-through pictures, meshes, particles and sprites with `blend` set to **Alpha** are drawn from back to front.
+- Scene lights change only solid meshes. For smoke at night, choose darker colours in the effect or a darker `r`, `g`, `b`.
+- Effects fade into `Fog3D` like everything else. Rain and snow fall in front of them.
 - In a room that is not drawn (see [`Zone3D`](3d-scenes.md#zone3d-portal3d-zonemember3d)), effects are not drawn either.
 
 ## What they cost
 
-These are estimates for a 320x240 picture on a handheld at 1 GHz, not measurements. Measured numbers are added to `docs/3DPerformance.md` in the SDK repository.
+Measured on the Miyoo Mini Plus at 1 GHz in a 320x240 picture with two render threads. It is the time one effect adds to a frame.
 
-| | Estimated CPU time per frame |
-| --- | --- |
-| One effect a few metres away | 0.05 to 0.2 ms |
-| Smoke, steam or an explosion right in front of the camera | 0.7 to 1.2 ms |
-| Scenes without an effect | nothing |
+| Effect | Worst place to stand | 4 m away |
+| --- | --- | --- |
+| Shield, a see-through ball around you | 3.9 ms | 2.4 ms |
+| Launch pad, standing in it | 4.7 ms | 1.3 ms |
+| 23 puffs from an image | 3.5 ms | 0.8 ms |
+| Shaft of light | 3.4 ms | 0.4 ms |
+| Magic circle on the ground | 2.8 ms | 0.5 ms |
+| Flash in front of the camera | 2.9 ms | 0.2 ms |
+| Fire, smoke, steam or an explosion | 0.7 to 0.9 ms | less than 0.6 ms |
+| Sparks | 0.4 ms | 0.2 ms |
+| A scene without effects | nothing | nothing |
 
-With two render threads, two cores share the drawing. If a game is too slow, lower `amount` first, then `size`. Moving particles also change the picture on every frame, so `reuse_unchanged_bands` saves less while they are visible.
+Area counts, not the number of particles: a see-through picture that fills the screen costs about 3.5 ms, and a second one behind it costs the same again. Effects are cheapest when they are small, short or far away.
 
-[Reprojection](3d-reprojection.md) needs no change to your game. While frames are warped, particles are drawn after the warp, so they move smoothly and keep their shape. They are then drawn by one core, and always in front of **Alpha** sprites.
+Moving effects also change the picture on every frame, so `reuse_unchanged_bands` saves less while they are visible. [Reprojection](3d-reprojection.md) needs no change to your game. While frames are warped, effects are drawn after the warp, so they move smoothly and keep their shape.
 
 ## Without a scene
 
-A game that uses [[sdk::Renderer3D]] directly can play the same effects with [[sdk::ParticleEffect3D]] from `particles_3d.hpp`. Link `Blit3D`; see [3D renderer](../api/three_d.md).
+A game that uses [[sdk::Renderer3D]] directly has no effect files. It can play five ready-made particle effects and your own recipes with [[sdk::ParticleEffect3D]] from `particles_3d.hpp`. Link `Blit3D`; see [3D renderer](../api/three_d.md).
 
 ```cpp
 #include "particles_3d.hpp"

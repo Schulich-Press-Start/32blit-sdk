@@ -15,7 +15,7 @@ The pages in this group:
 | 3D scenes in code (this page) | Setup, coordinates, `Transform3D`, `Parent3D`, `Camera3D`, `Light3D`, `Motion3D`, `MeshRenderer3D`, and what can change while the game runs |
 | [Materials, textures and vertex colours](3d-materials.md) | Material files, texture formats and limits, filters, texture mapping, vertex colours, and changing materials at runtime |
 | [Sprites, billboards and world UI](3d-billboards.md) | `Sprite3D`, `Ui3D`, `Decal3D`, cutout and alpha, facing, animation, sorting, and 2D UI over or inside the 3D world |
-| [3D particles](3d-particles.md) | `ParticleEmitter3D`: fire, smoke, sparks, steam and explosions, from the editor and from code |
+| [3D effects](3d-particles.md) | `Vfx3D`: fire, explosions, magic circles, launch pads and your own effects, from the editor and from code |
 | [Lighting and shadows](3d-lighting.md) | Gouraud, Flat and Unlit, the light limits, and ground shadows |
 | [Rain, snow and lens flare](3d-weather.md) | `Weather3D`, the `lens_flare` of `Sky3D`, dry rooms, and what they cost |
 | [3D performance and pitfalls](3d-performance.md) | Measured costs on handheld hardware, settings that matter, and common mistakes |
