@@ -188,7 +188,8 @@ namespace editor {
     Row row(size_t index) const override {
       const auto &layer = effect.layers[index];
       const unsigned rest = effect.duration_ms - std::min(layer.start_ms, effect.duration_ms);
-      return {layer_name(layer), layer.start_ms, layer.particles && layer.particles->duration_ms ? std::min(layer.particles->duration_ms, rest) : rest, 0};
+      return {layer_name(layer), layer.start_ms, layer.particles && layer.particles->duration_ms ? std::min(layer.particles->duration_ms, rest) : rest, 0,
+              layer.particles ? unsigned(layer.particles->lifetime_ms.max) : 0};
     }
     unsigned &layer_start(size_t index) noexcept override { return effect.layers[index].start_ms; }
     void copy_layer(size_t index) override { effect.layers.push_back(VfxLayer(effect.layers[index])); }

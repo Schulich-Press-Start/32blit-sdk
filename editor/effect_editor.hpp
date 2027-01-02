@@ -76,10 +76,11 @@ namespace editor {
       std::string &audio;
       std::vector<sdk::detail::VfxCue> &cues;
     };
-    /// A layer's row in the timeline. A `repeat_ms` above 0 draws its bar again that often.
+    /// A layer's row in the timeline. A `repeat_ms` above 0 draws its bar again that often. `life_ms` is how long
+    /// one of its particles can last.
     struct Row {
       std::string name;
-      unsigned start_ms = 0, length_ms = 0, repeat_ms = 0;
+      unsigned start_ms = 0, length_ms = 0, repeat_ms = 0, life_ms = 0;
     };
 
     virtual Common common() noexcept = 0;
@@ -132,10 +133,13 @@ namespace editor {
     /// @}
 
   private:
+    friend struct EditorTestAccess;
+
     void parse(const std::string &source);
     void read_files();
     void play(bool audible);
     void advance(const EffectAssets &assets);
+    unsigned timeline_length();
     bool draw_timeline(float height, const EffectAssets &assets);
     bool draw_cue(size_t cue);
     bool draw_settings(const EffectAssets &assets);
