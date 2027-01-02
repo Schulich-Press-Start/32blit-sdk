@@ -5,6 +5,7 @@
 #include <string>
 
 #include "../../32blit/engine/render_timing.hpp"
+#include "reprojection_mode_3d.hpp"
 
 namespace sdk {
   /// @brief The render settings of blit-project.json, applied by GameScene::open().
@@ -13,6 +14,8 @@ namespace sdk {
     uint16_t render_fps = 60;
     /// @brief Draw positions between the last two fixed updates (GameScene::set_motion_interpolation).
     bool motion_interpolation = false;
+    /// @brief How GameScene3D::render_or_report() produces 3D frames (GameScene3D::set_frame_mode).
+    ReprojectionMode3D frame_mode = ReprojectionMode3D::Off;
   };
 
   namespace detail {
@@ -21,10 +24,10 @@ namespace sdk {
     }
   }
 
-  /// @brief Read render_fps and motion_interpolation from a parsed blit-project.json.
+  /// @brief Read render_fps, motion_interpolation and frame_mode from a parsed blit-project.json.
   /// Project settings shared by runtime and authoring; no renderer dependency.
   /// @param manifest The manifest object.
-  /// @return The settings; missing keys keep their defaults (60 and false).
+  /// @return The settings; missing keys keep their defaults (60, false and Off).
   /// @throws std::runtime_error for a value of the wrong type or out of range.
   template<typename Json>
   RenderSettings read_render_settings(const Json &manifest) {
@@ -41,10 +44,17 @@ namespace sdk {
       if(!interpolation->is_boolean()) throw std::runtime_error("motion_interpolation must be true or false.");
       settings.motion_interpolation = interpolation->template get<bool>();
     }
+    if(const auto saved = manifest.find("frame_mode"); saved != manifest.end()) {
+      const auto name = saved->is_string() ? saved->template get<std::string>() : std::string();
+      bool known = false;
+      for(const auto mode : {ReprojectionMode3D::Off, ReprojectionMode3D::Adaptive, ReprojectionMode3D::Always, ReprojectionMode3D::Overlap})
+        if(name == reprojection_mode_name(mode)) settings.frame_mode = mode, known = true;
+      if(!known) throw std::runtime_error("frame_mode must be off, overlap, always or adaptive.");
+    }
     return settings;
   }
 
-  /// @brief Write render_fps and motion_interpolation into a manifest.
+  /// @brief Write render_fps, motion_interpolation and frame_mode into a manifest. Off, the default, is left out.
   /// @param manifest The manifest object to change.
   /// @param settings The values to store.
   /// @throws std::runtime_error when render_fps is out of range.
@@ -54,5 +64,7 @@ namespace sdk {
       throw detail::render_fps_error();
     manifest["render_fps"] = settings.render_fps;
     manifest["motion_interpolation"] = settings.motion_interpolation;
+    if(settings.frame_mode == ReprojectionMode3D::Off) manifest.erase("frame_mode");
+    else manifest["frame_mode"] = reprojection_mode_name(settings.frame_mode);
   }
 }

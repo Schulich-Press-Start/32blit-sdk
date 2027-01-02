@@ -53,6 +53,9 @@ namespace editor {
     documents_.refresh_files();
     invalidate_maps();
     open_scene(dest.lexically_relative(project_.root()).generic_u8string());
+#ifndef __EMSCRIPTEN__
+    if(!new_map_ && new_scene_3d_ && !scenes_3d_prompt_.declined && project_.scenes_3d() == Scenes3D::Off) scenes_3d_prompt_.open = true;
+#endif
   }
 
   void Editor::request_viewport_asset() {
@@ -115,11 +118,17 @@ namespace editor {
     ScenePreview *closed = nullptr;
     bool add = false;
     if(ImGui::BeginTabBar("viewport files", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
+      // With one scene there is nothing to tell apart.
+      const bool mark_startup = documents_.scene_paths().size() > 1;
       for(const auto &scene : scenes_) {
         ImGuiTabItemFlags flags = scene->dirty() ? ImGuiTabItemFlags_UnsavedDocument : ImGuiTabItemFlags_None;
         if(focus_scene_ && scene.get() == active_scene_) flags |= ImGuiTabItemFlags_SetSelected;
         bool open = true;
-        if(begin_tab(scene->path().c_str(), &open, flags)) {
+        const auto &path = scene->path();
+        const auto label = (mark_startup && path == project_.scene() ? path + " (startup)###" : path + "###") + path;
+        const bool selected = begin_tab(label.c_str(), &open, flags);
+        draw_scene_tab_menu(*scene);
+        if(selected) {
           if(!focus_scene_ || scene.get() == active_scene_) {
             active_scene_ = scene.get();
             focus_scene_ = false;

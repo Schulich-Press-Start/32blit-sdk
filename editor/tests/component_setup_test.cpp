@@ -2,6 +2,7 @@
 #include "check.hpp"
 
 #include <cstdio>
+#include <fstream>
 #include <string_view>
 
 namespace {
@@ -79,6 +80,22 @@ namespace {
     CHECK(!need(document, "hall", "MeshRenderer3D"));
   }
 
+  void a_scene_with_the_sdks_3d_components_needs_3d() {
+    const std::string flat = "entity hero\n  Transform2D\n  Sprite asset=a\n", deep = flat + "prefab crate\n  Transform3D\n";
+    sdk::SceneDocument document({});
+    load(document, flat);
+    CHECK(!editor::uses_three_d(document));
+    load(document, deep);
+    CHECK(editor::uses_three_d(document));
+    const editor::test::TemporaryFolder folder;
+    const auto write = [&](const char *name, const std::string &text) { std::ofstream(folder.root / name) << text; };
+    // A game may name its own component this way.
+    write("flat.scene", "scene 1 Camera3D\n# Camera3D\n" + flat + "  Chess3D\n");
+    write("deep.scene", "scene 1 Deep\n" + deep);
+    CHECK(!editor::uses_three_d(folder.root, {"flat.scene", "missing.scene"}));
+    CHECK(editor::uses_three_d(folder.root, {"flat.scene", "deep.scene"}));
+  }
+
   void prefabs_supply_components_and_values() {
     sdk::SceneDocument document({});
     load(document, "prefab crate\n  Transform3D\n  MeshRenderer3D mesh=a.mesh.json\nentity one : crate\n  MeshRenderer3D visible=false\n"
@@ -97,6 +114,7 @@ int main() {
   only_convex_colliders_need_a_mesh();
   only_a_picture_reflection_needs_a_picture();
   prefabs_supply_components_and_values();
+  a_scene_with_the_sdks_3d_components_needs_3d();
   std::puts("Component setup tests passed");
   return EXIT_SUCCESS;
 }

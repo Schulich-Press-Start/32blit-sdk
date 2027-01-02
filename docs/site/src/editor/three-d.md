@@ -79,7 +79,8 @@ Files are placed on the ground at the centre of the view. If the view does not l
 
 | Tool | Creates |
 | --- | --- |
-| **Add mesh...** | An entity with `Transform3D` and `MeshRenderer3D` for the chosen `.mesh.json`, standing on its lowest point. If the project has no meshes, the list offers **Import a model...**. |
+| **Add shape...** | A cube, sphere, plane, cylinder or capsule; see [Build with shapes](#build-with-shapes). |
+| **Add mesh...** | An entity with `Transform3D` and `MeshRenderer3D` for the chosen `.mesh.json`, standing on its lowest point. A floor that is modelled with its top at its origin stays at height 0, where characters stand. If the project has no meshes, the list offers **Import a model...**. |
 | **Add sprite...** | An entity with a `Sprite3D` billboard for the chosen sprite. |
 | **Add UI in the world...** | An entity with a `Ui3D` panel showing the chosen `.ui.json` layout in the world. If the project has no layouts, the list offers **Create a UI layout...**. |
 | **Add full-screen UI...** | An entity with a `ScreenUi` component: a menu that covers the game screen. While it is open, the game is dimmed and paused. Turn off `visible` to open it from code, or set `menu_toggles` to open it with MENU. |
@@ -93,6 +94,26 @@ Files are placed on the ground at the centre of the view. If the view does not l
 The **Entity** dropdown at the bottom selects an entity by key.
 
 You can also drag a `.mesh.json` file from **Project Files** onto the view to place it.
+
+### Build with shapes
+
+You can lay out a level before you have any models. Open **Scene tools... > Add shape...** and click a shape. It appears on the ground at the centre of the view.
+
+| Shape | Size |
+| --- | --- |
+| **Cube** | 1 metre on each side. |
+| **Sphere** | 1 metre across. |
+| **Plane** | A flat square of 1 metre. It is seen from both sides. |
+| **Cylinder** | 1 metre high and 1 metre across. |
+| **Capsule** | 1 metre high and half a metre across. |
+
+- Each shape stands on its origin, so `y` = 0 puts it on the ground. Scaling it keeps it there.
+- A new 3D project already has a floor at height 0. A **Plane** at the same height is hidden in it: raise the plane, for example to `y` = 0.3, or delete the floor.
+- **Add a Collider3D**, at the bottom of the list, is on at first. Characters and physics objects then stop at the shape. Turn it off for decoration.
+- Set the colour with **Color** under `MeshRenderer3D`. A `texture` or a material works too.
+- Scale a cube or a plane as you like, for example into a wall or a floor. Scale a sphere, cylinder or capsule by the same amount on every axis, because its collider cannot be stretched.
+
+The first use of a shape writes a mesh file to `assets/shapes/`. Every entity with that shape shares it.
 
 ## The 3D inspector
 
@@ -228,7 +249,9 @@ Runtime lighting is worked out once per face or per corner, so a lamp over a lar
 
 The bake writes `NAME_baked.scene` beside the scene and its files in `assets/baked/`. The original scene is not changed: keep editing that one and bake again after you move a light or a wall. Load the baked scene in the game.
 
-Baking needs Python with the SDK's tools installed (`python -m pip install -e tools/blit-tools` in the SDK folder). Choose another Python or SDK folder under **Python tools**. What baking can and cannot do is in [Bake light into textures](../start/3d-lighting.md#bake-light-into-textures).
+Baking needs Python with the SDK's tools installed (`python -m pip install -e tools/blit-tools` in the SDK folder). Choose another Python or SDK folder under **Python tools**. In a scene with a `Sky3D`, the bake uses the sun and the ambient light that the sky makes at its `time`. If `day_seconds` lets the clock run, the baked light stays at that one time of day.
+
+What baking can and cannot do is in [Bake light into textures](../start/3d-lighting.md#bake-light-into-textures).
 
 ## Materials
 

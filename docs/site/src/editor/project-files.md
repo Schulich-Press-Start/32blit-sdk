@@ -65,4 +65,4 @@ The name field starts selected, so you can type a replacement at once. You can a
 - The editor shows line numbers, highlights the active line, and shows the caret's line and column under the text.
 - An unsaved file is marked on its tab. Press <kbd>Ctrl</kbd>+<kbd>S</kbd>, click **Save** or choose **File > Save Document**. **Save All** includes open documents.
 - If the file changed on disk after you opened it, saving refuses to overwrite it, so changes made by another program are never lost.
-- Opening a scene in **Documents** or **Scene Viewport** does not change the startup scene. That is the `scene` field in `blit-project.json`.
+- Opening a scene in **Documents** or **Scene Viewport** does not change the startup scene. Use **File > Startup Scene** for that.

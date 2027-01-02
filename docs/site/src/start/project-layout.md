@@ -16,7 +16,7 @@ My Game/
   CMakePresets.json     the windows, windows-mingw and linux presets
   registry.json         the components the editor offers
   scenes/
-    main.scene          the startup scene (empty)
+    main.scene          the startup scene (empty in a 2D project)
   assets/               art, sound and data files
   .gitignore            ignores build folders and the editor layout file
 ```

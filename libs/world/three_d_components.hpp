@@ -243,10 +243,8 @@ namespace sdk {
   /// @brief A box of the level a camera can be inside, used to decide what may be drawn.
   /// A zone is purely spatial: any other system that wants to know whether a room is on
   /// screen adds its own component to the same entity and asks the scene, so the zone
-  /// itself never grows lighting, audio or gameplay fields. Nothing reads these
-  /// components yet; the renderer cost of acting on them is measured in
-  /// miyoo-portals.json (-41.5% at four sealed rooms, 15-30 us a
-  /// frame for the pass) and docs/3DPerformance.md.
+  /// itself never grows lighting, audio or gameplay fields. Scene3D draws only the zones the
+  /// camera can reach through open portals; docs/3DPerformance.md has the cost and the gain.
   struct Zone3D {
     /// @brief Half-extents in world units, so the box is 2x half_x wide, tall and deep.
     float half_x = 4, half_y = 2, half_z = 4;
@@ -685,9 +683,8 @@ namespace sdk {
   /// file is read and no memory is allocated while the game runs. One rig per entity; an entity
   /// that needs two rigs needs two entities.
   /// The cost is per skinned vertex, not per bone - about 0.77 us a vertex at 1 GHz, so a character
-  /// budgeted at 1,000 vertices costs 0.8 ms a frame (docs/3DPerformance.md,
-  /// miyoo-skinning.json). Scene3DStats::skinned_vertices reports what a frame
-  /// actually paid for.
+  /// budgeted at 1,000 vertices costs 0.8 ms a frame (docs/3DPerformance.md).
+  /// Scene3DStats::skinned_vertices reports what a frame actually paid for.
   struct Animator3D {
     /// @brief Project-relative .skel.json holding the bones the mesh's skin rows name.
     char skeleton[path_field_size] = {};

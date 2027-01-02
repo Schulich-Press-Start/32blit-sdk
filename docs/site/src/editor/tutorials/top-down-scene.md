@@ -11,8 +11,10 @@ You need the desktop editor on Windows, CMake and a C++ compiler for **Run** (se
 ## 1. Create the project
 
 1. Choose **File > New Project...**.
-2. Enter `Meadow Walk` as the **Project name** and click **Create...**.
-3. Pick a parent folder in the Windows folder picker and click **Select Folder**. The editor creates a `Meadow Walk` folder inside it and opens the project.
+2. Choose **2D**.
+3. Enter `Meadow Walk` as the **Name**.
+4. To keep the project somewhere else, click **Browse for folder...**, pick a parent folder and click **Select Folder**.
+5. Click **Create**. The editor creates a `Meadow Walk` folder inside the one shown in **Path** and opens the project.
 
 ![The New Project dialog](../../images/editor/tut-topdown/new-project.png)
 

@@ -46,8 +46,10 @@ namespace editor {
     if(ImGui::BeginMenuBar()) {
       if(ImGui::BeginMenu("File")) {
 #ifdef _WIN32
-        if(ImGui::MenuItem("New Project...", nullptr, false, can_start && !can_save_all))
+        if(ImGui::MenuItem("New Project...", nullptr, false, can_start && !can_save_all)) {
+          new_project_3d_ = -1;
           new_project_.request(project_.loaded() ? project_.root().parent_path() : documents_folder());
+        }
         if(ImGui::MenuItem("Open Project...", nullptr, false, can_start && !can_save_all)) open_project_requested_ = true;
         if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && (!can_start || can_save_all))
           ImGui::SetTooltip("Save or discard your edits and stop or disconnect the game before switching projects.");
@@ -136,6 +138,37 @@ namespace editor {
           item_tooltip(selected.selected()
             ? "Renders a larger frame than the screen so reprojection has real pixels at the edges.\nApplies to desktop and Linux builds only; 32blit and web builds ignore it.\nThe next Run or Live Run configures it; the editor's views never use it."
             : "Choose a 3D Resolution first: the guard band is saved with it.");
+          if(ImGui::BeginMenu("3D Frame Mode", project_.scenes_3d() != Scenes3D::Off)) {
+            const auto choose = [&](sdk::ReprojectionMode3D mode, const char *label, const char *about) {
+              const bool checked = settings.frame_mode == mode;
+              if(ImGui::MenuItem(label, nullptr, checked) && !checked) {
+                auto changed = settings;
+                changed.frame_mode = mode;
+                change_project([&] { project_.set_render_settings(changed); });
+              }
+              item_tooltip("%s", about);
+            };
+            choose(sdk::ReprojectionMode3D::Off, "Off",
+              "Draws each frame, then shows it. Controls respond at once, and it needs no extra memory.\n"
+              "Start here, and change it only if the game is too slow on a handheld.");
+            choose(sdk::ReprojectionMode3D::Overlap, "Overlap",
+              "Draws the next frame on a second processor core while your game does its other work.\n"
+              "The picture stays exact, but controls respond one frame later. It gains nothing on one core.");
+            choose(sdk::ReprojectionMode3D::Always, "Always",
+              "Shifts the last picture to follow the camera while the next one is drawn, so turning and walking look smooth.\n"
+              "Edges can smear, moving meshes move in steps, and it takes about 1 to 2 MB and part of every frame.\n"
+              "For worlds that are mostly still. A guard band makes the edges cleaner.");
+            choose(sdk::ReprojectionMode3D::Adaptive, "Adaptive",
+              "Works like Off while the game is fast enough, and like Always while it is not.\n"
+              "For games where only some places are slow.");
+            ImGui::Separator();
+            ImGui::TextDisabled("Saved at once, for the next start.");
+            ImGui::TextDisabled("Scenes with a Rope3D always use Off.");
+            ImGui::EndMenu();
+          // The tooltip would cover the choices of the open menu.
+          } else item_tooltip("%s", project_.scenes_3d() == Scenes3D::Off ? "Turn on File > 3D Game first."
+            : "How the game makes 3D frames. It changes speed and smoothness, not your scenes.\n"
+              "A game whose code uses its own Reprojection3D ignores it.");
           const bool sharp = selected.output_scale == 2, can_sharpen = sdk::supported_render_output_scale3d(selected, 2);
           if(ImGui::MenuItem("Sharp text and HUD (2x)", nullptr, sharp, can_sharpen)) {
             auto profile = selected;
@@ -158,7 +191,7 @@ namespace editor {
           ImGui::BeginDisabled(!valid || !changed);
           if(ImGui::Button("Save Rendering")) {
             try {
-              project_.set_render_settings({static_cast<uint16_t>(render_fps_draft_), motion_interpolation_draft_});
+              project_.set_render_settings({static_cast<uint16_t>(render_fps_draft_), motion_interpolation_draft_, settings.frame_mode});
               documents_.reload_saved_file("blit-project.json");
             } catch(const std::exception &error) { render_settings_error_ = error.what(); render_settings_error = true; }
           }
@@ -168,6 +201,10 @@ namespace editor {
           ImGui::TextDisabled("Restart the player after changing settings.");
           ImGui::EndMenu();
         }
+#ifndef __EMSCRIPTEN__
+        draw_scenes_3d_item();
+#endif
+        draw_startup_scene_menu();
         if(ImGui::MenuItem("Collision Categories...", nullptr, false, project_.loaded())) collision_categories_dialog_.open(project_);
         item_tooltip("Name the kinds of thing that 2D and 3D colliders detect, for their category and mask fields.");
 #ifndef __EMSCRIPTEN__
@@ -350,7 +387,17 @@ namespace editor {
     }
 #ifdef _WIN32
     new_project_.draw(project_.root(), [this] {
-      ImGui::TextDisabled("Create a blank scene and a C++ game in a new folder.");
+      ImGui::TextUnformatted("What kind of game is it?");
+      const auto kind = [&](const char *label, int value, const char *about) {
+        ImGui::RadioButton(label, &new_project_3d_, value);
+        ImGui::SameLine(ImGui::GetFontSize() * 4);
+        ImGui::AlignTextToFramePadding();
+        wrapped_hint("%s", about);
+      };
+      kind("3D", 1, "Starts with a floor, a camera and a light.");
+      kind("2D", 0, "Starts with an empty scene for sprites and tilemaps.");
+      wrapped_hint("You get a C++ game in a new folder. File > 3D Game changes the kind later.");
+      ImGui::Spacing();
       if(ImGui::Button("Browse for folder...")) {
         try {
           const auto owner = static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw);
@@ -358,11 +405,11 @@ namespace editor {
             new_project_.path = (parent / fs::u8path(new_project_.path).filename()).generic_u8string();
         } catch(const std::exception &error) { new_project_.error = error.what(); }
       }
-      return true;
+      return new_project_3d_ >= 0;
     }, [this](const fs::path &folder, const std::string &name) {
       check_project_name(name);
-      new_project_request_ = folder;
-    });
+      new_project_request_ = NewProject{folder, new_project_3d_ == 1};
+    }, [this] { if(new_project_3d_ < 0) ImGui::TextDisabled("Choose 3D or 2D to continue."); });
 #endif
 #ifndef __EMSCRIPTEN__
     draw_attach_dialog(show_attach);

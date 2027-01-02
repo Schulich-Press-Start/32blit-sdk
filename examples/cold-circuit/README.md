@@ -28,7 +28,7 @@ cmake --preset windows
 cmake --build build-windows --config Release --target game
 ```
 
-Then start it with a panel that fits its 640x480 screen; the desktop default is 480x272:
+Then start it with a panel that fits its 640x480 screen; the desktop default is 320x240:
 
 ```text
 build-windows/Release/game.exe --panel 640x480

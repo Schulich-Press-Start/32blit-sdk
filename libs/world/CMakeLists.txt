@@ -41,3 +41,7 @@ if(BLIT_WORLD_TESTS)
 	enable_testing()
 	add_subdirectory(tests)
 endif()
+
+# After the tests, which keep the normal Debug settings.
+include("${CMAKE_CURRENT_LIST_DIR}/OptimizedDebug.cmake")
+blit_optimize_debug_libraries()

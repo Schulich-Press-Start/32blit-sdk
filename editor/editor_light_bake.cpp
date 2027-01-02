@@ -79,6 +79,7 @@ namespace editor {
       // Keep detail, budget and shadows from the last bake; the lists follow the scene as it is now.
       dialog.options.scene = scene->path();
       dialog.plan = plan_light_bake(scene->document());
+      dialog.options.sky = dialog.plan.sky;
       const auto available = [](const auto &items) {
         std::vector<char> chosen;
         for(const auto &item : items) chosen.push_back(item.reason.empty());
@@ -116,6 +117,7 @@ namespace editor {
     ImGui::TextUnformatted("Lights to bake");
     item_tooltip("A light you leave out no longer lights the baked meshes, but still lights everything else.");
     changed |= choose_items("lights", dialog.plan.lights, dialog.lights, row * 3.5f);
+    if(dialog.plan.sky) wrapped_hint("The sky sets the sunlight, so it is baked for the Sky3D's time of day.");
     if(!dialog.plan.warning.empty()) wrapped_hint("%s", dialog.plan.warning.c_str());
 
     auto &options = dialog.options;

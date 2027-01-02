@@ -3,6 +3,7 @@
 #include "project.hpp"
 #include "toolbar.hpp"
 #ifndef __EMSCRIPTEN__
+#include "shapes_3d.hpp"
 #include "three_d_transform.hpp"
 #endif
 
@@ -160,6 +161,17 @@ namespace editor {
 #ifndef __EMSCRIPTEN__
     const auto new_ui=[&] {if(ImGui::Selectable("Create a UI layout...")) {documents.request_new_ui_layout();done=true;}};
     const auto layouts=documents.files_ending({".ui.json"});
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if(ImGui::BeginCombo("##Add shape...","Add shape...",ImGuiComboFlags_HeightLarge)) {
+      for(const auto &choice:shape_choices_3d) {
+        if(ImGui::Selectable(choice.label)) {add_shape(project,choice,shape_collider_);documents.refresh_files();done=true;}
+        item_tooltip("%s",choice.help);
+      }
+      ImGui::Separator();
+      ImGui::Checkbox("Add a Collider3D",&shape_collider_);
+      item_tooltip("Characters and physics objects stop at the shape.\nTurn this off for shapes that are only decoration.");
+      ImGui::EndCombo();
+    }
     list("Add mesh...",documents.files_ending({".mesh.json"}),"No meshes in this project.",
          [&] {if(ImGui::Selectable("Import a model...")) {documents.request_import_model();done=true;}},
          [&](const std::string &file) {place_three_d(project,Placement3D::Mesh,file);});
@@ -198,7 +210,7 @@ namespace editor {
     if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
     if(!action_error_.empty()) ImGui::TextWrapped("%s", action_error_.c_str());
     if(!prefab) {
-      ImGui::SeparatorText("Or add a file to the view");
+      ImGui::SeparatorText("Or add to the view");
       if(draw_add_asset(project,documents)) ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();

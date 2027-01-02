@@ -8,11 +8,18 @@ function(blit_component_metadata TARGET OUTPUT)
 	get_filename_component(output_dir "${output}" DIRECTORY)
 	add_executable(${TARGET}_export EXCLUDE_FROM_ALL "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/export_registry.cpp" ${ARGN})
 	target_link_libraries(${TARGET}_export PRIVATE BlitWorld)
+	# A game without 3D does not name the 3D components. The exporter still knows them, so that it can keep the ones a
+	# registry already lists: the editor writes them for every new project, and its scenes may use them.
+	if(NOT "${ARGN}" MATCHES "three_d_components\\.cpp|physics_3d_components\\.cpp")
+		set(world "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../libs/world")
+		target_sources(${TARGET}_export PRIVATE "${world}/three_d_components.cpp" "${world}/physics_3d_components.cpp")
+		target_compile_definitions(${TARGET}_export PRIVATE BLIT_REGISTRY_KEEP_3D)
+	endif()
 	# SDK_INPUT_ACTIONS tables name blit::Button values (engine/input.hpp); the exporter needs only the header.
 	target_include_directories(${TARGET}_export PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../32blit")
 	add_custom_command(OUTPUT "${output}"
 		COMMAND ${CMAKE_COMMAND} -E make_directory "${output_dir}"
-		COMMAND ${TARGET}_export "${output}.tmp"
+		COMMAND ${TARGET}_export "${output}.tmp" "${output}"
 		COMMAND ${CMAKE_COMMAND} -E rename "${output}.tmp" "${output}"
 		DEPENDS ${TARGET}_export VERBATIM)
 	add_custom_target(${TARGET} DEPENDS "${output}")
