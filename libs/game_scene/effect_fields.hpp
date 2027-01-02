@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <initializer_list>
 #include <limits>
 #include <numeric>
@@ -80,6 +81,10 @@ namespace sdk::detail {
           throw std::runtime_error("Unknown " + owner_ + " field '" + it.key() + "'.");
     }
     bool has(const char *key) const { return json_.contains(key); }
+    bool is(const char *key, const char *word) const {
+      const auto it = json_.find(key);
+      return it != json_.end() && *it == word;
+    }
     EffectFields object(const char *key) const { return {json_.at(key), name(key)}; }
 
     void integer(const char *key, uint32_t &out) const {
@@ -91,6 +96,41 @@ namespace sdk::detail {
     }
     void number(const char *key, float &out) const {
       if(const auto it = json_.find(key); it != json_.end()) out = scalar(*it, key);
+    }
+    /// The same with limits, which the error names.
+    void integer(const char *key, uint32_t &out, uint32_t min, uint32_t max) const {
+      integer(key, out);
+      if(has(key) && (out < min || out > max))
+        throw std::runtime_error("Expected " + name(key) + " from " + std::to_string(min) + " to " + std::to_string(max) + ".");
+    }
+    void number(const char *key, float &out, float min, float max) const {
+      number(key, out);
+      if(has(key)) limit(key, out, min, max);
+    }
+    void range(const char *key, blit::ParticleRange &out, float min, float max) const {
+      range(key, out);
+      if(!has(key)) return;
+      limit(key, out.min, min, max);
+      limit(key, out.max, min, max);
+      if(out.min > out.max) throw std::runtime_error("Expected the smaller number first in " + name(key) + ".");
+    }
+    void flag(const char *key, bool &out) const {
+      const auto it = json_.find(key);
+      if(it == json_.end()) return;
+      if(!it->is_boolean()) throw std::runtime_error("Expected true or false for " + name(key) + ".");
+      out = it->get<bool>();
+    }
+    /// The position of a word in `words`; `fallback` without the field.
+    uint32_t word(const char *key, std::initializer_list<const char *> words, uint32_t fallback) const {
+      const auto it = json_.find(key);
+      if(it == json_.end()) return fallback;
+      uint32_t i = 0;
+      std::string choices;
+      for(const char *word : words) {
+        if(*it == word) return i;
+        choices += (i++ ? ", " : "") + std::string(word);
+      }
+      throw std::runtime_error("Choose one of these for " + name(key) + ": " + choices + ".");
     }
     /// One number for each of `out`.
     void numbers(const char *key, std::initializer_list<float *> out) const {
@@ -131,6 +171,11 @@ namespace sdk::detail {
 
   private:
     std::string name(const char *key) const { return owner_ + "." + key; }
+    void limit(const char *key, float value, float min, float max) const {
+      if(value >= min && value <= max) return;
+      const auto text = [](float number) { return std::to_string(int(number)); };
+      throw std::runtime_error("Expected " + name(key) + " from " + text(min) + " to " + text(max) + ".");
+    }
     float scalar(const Json &value, const char *key) const {
       if(!value.is_number()) throw std::runtime_error("Expected finite number for " + name(key) + ".");
       const auto number = value.get<double>();
