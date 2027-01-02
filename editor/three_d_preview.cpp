@@ -15,6 +15,7 @@
 #include "three_d_game_frame.hpp"
 #include "three_d_orientation.hpp"
 #include "project_file_publication.hpp"
+#include "project_paths.hpp"
 #include "toolbar.hpp"
 #include "frame_pacing.hpp"
 #include "numeric_field.hpp"
@@ -605,7 +606,7 @@ namespace editor {
         if(it->is_symlink(error)) {if(it->is_directory(error)) it.disable_recursion_pending();continue;}
         if(it->is_directory(error)) {
           const auto name=it->path().filename().u8string();
-          if(!name.empty() && (name[0]=='.' || name=="build" || name=="generated" || name=="Runtime")) it.disable_recursion_pending();
+          if(!name.empty() && (name[0]=='.' || skip_directory(name) || name=="generated" || name=="Runtime")) it.disable_recursion_pending();
           continue;
         }
         if(!it->is_regular_file(error)) continue;

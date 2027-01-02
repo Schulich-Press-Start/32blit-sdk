@@ -836,6 +836,12 @@ namespace editor {
         fs::copy_file(test.root / "assets/tiles.png", test.root / "assets/new.png");
         fs::copy_file(test.root / "assets/tiles.sprite.json", test.root / "assets/new.sprite.json");
         fs::copy_file(test.root / "assets/menu.ui.json", test.root / "assets/new.ui.json");
+        // A build copies the assets next to the game. Those copies are not the project's files.
+        for(const char *build : {"build-windows/Debug/data/assets", "cmake-build-debug/data/assets"})
+          for(const char *name : {"new.mesh.json", "new.material.json", "new.png"}) {
+            fs::create_directories(test.root / build);
+            fs::copy_file(test.root / "assets" / name, test.root / build / name);
+          }
         // The mesh in use changes too: it is half as large.
         write(test.root / "assets/old.mesh.json", R"({"version":1,"vertices":[[-1,0,-1,0,1,0,0,0],[-1,0,1,0,1,0,0,0],[1,0,1,0,1,0,0,0],[1,0,-1,0,1,0,0,0]],)"
           R"("primitives":[{"indices":[0,1,2,0,2,3]}]})");
@@ -852,6 +858,10 @@ namespace editor {
         }
         CHECK(view.selected_ == view.scene_.find_object("floor", false) && view.dirty(false) == unsaved);
         if(way != OtherProgram) CHECK(test.image(view) != (unsaved ? edited : before));
+        CHECK(!test.choose(view, "MeshRenderer3D", "Mesh", "mesh", "build-windows/Debug/data/assets/new.mesh.json"));
+        CHECK(!test.choose(view, "MeshRenderer3D", "Mesh", "mesh", "cmake-build-debug/data/assets/new.mesh.json"));
+        CHECK(!test.choose(view, "MeshRenderer3D", "Material override", "material", "build-windows/Debug/data/assets/new.material.json"));
+        CHECK(!test.choose(view, "MeshRenderer3D", "Texture override", "texture", "build-windows/Debug/data/assets/new.png"));
         CHECK(test.choose(view, "MeshRenderer3D", "Mesh", "mesh", "assets/new.mesh.json"));
         CHECK(test.choose(view, "MeshRenderer3D", "Material override", "material", "assets/new.material.json"));
         CHECK(test.choose(view, "MeshRenderer3D", "Texture override", "texture", "assets/new.png"));
