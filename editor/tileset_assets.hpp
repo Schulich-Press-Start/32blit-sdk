@@ -2,6 +2,7 @@
 
 #include "asset_path_ui.hpp"
 #include "preview_image.hpp"
+#include "safety_copy.hpp"
 #include "tile_tools.hpp"
 #include "split_pane.hpp"
 #include "tileset_descriptor.hpp"
@@ -86,8 +87,20 @@ namespace editor {
     /// @param matches Tests one project-relative path.
     /// @return True when any descriptor or atlas image matches.
     bool uses_file(const std::function<bool(std::string_view)> &matches) const;
+#ifndef __EMSCRIPTEN__
+    /// @brief Lists every tab with unsaved edits, for the safety copies. A typed frame duration is only noted.
+    /// @param kind UnsavedFile::kind of the entries.
+    /// @param files Receives one entry per tab.
+    void unsaved_files(const std::string &kind, std::vector<UnsavedFile> &files) const;
+    /// @brief Opens a tileset with a safety copy as one Undo step.
+    /// @param path Project-relative .tileset.json.
+    /// @param bytes The copied descriptor.
+    /// @throws std::exception When the tileset cannot be opened or the copy does not fit it.
+    void restore_copy(const std::string &path, const std::string &bytes);
+#endif
 
   private:
+    friend struct EditorTestAccess;
     struct Tab {
       sdk::TilesetDescriptor descriptor;
       std::string original,error,delete_property,native_source;
@@ -121,10 +134,13 @@ namespace editor {
       ImGuiID duration_id = 0;
       bool timing_pending() const {return numeric_pending(duration_id);}
       bool loaded=false,dirty=false,native_fields=false;
+      /// Changes with every edit of any tab, for the safety copies.
+      uint64_t edits = 0;
     };
 
     void load(const std::string &path, Tab &tab);
     void save(const std::string &path, Tab &tab);
+    static void edited(Tab &tab);
     void draw_tiles(Tab &tab, bool matches_map, const MapBrush &map);
     void draw_properties(Tab &tab);
     void draw_animation(Tab &tab);

@@ -17,6 +17,8 @@ constexpr uint32_t terrain_mask = 1;
 constexpr int keeper_max = 5, sentinel_max = 7;
 constexpr float body_spacing = 0.73f;
 constexpr float sight_height = 0.53f;
+// Seconds a swing, a pounce or a hit takes to blend in.
+constexpr float quick_fade = 0.05f;
 
 struct Strike {
   const char *clip;
@@ -37,16 +39,22 @@ constexpr std::array<Vec3D, 3> patrol{{{1.85f, 0, -1.60f}, {4.50f, 0, -2.40f}, {
 // The times of day MENU steps through. The sky sets the light's colour and direction from the time.
 struct Look {
   const char *name;
+  // Show the painted evening that the scene's Sky3D describes, or the sky the SDK works out for the time.
+  bool painted;
   float time, clouds, lens_flare;
   float ambient, sunlight, exposure, bloom_threshold;
   float falling;
   WeatherKind3D kind;
+  // How many flame particles each lantern has; 1 is a full fire.
+  float flames;
+  // The lamp in the arch shines.
+  bool lamp;
 };
 constexpr Look looks[] = {
-  {"SUNSET", 17.5f, .35f, .6f, 1.15f, .95f, 1.12f, .93f, 0, WeatherKind3D::Rain},
-  {"NIGHT", 22, .25f, 0, .76f, .74f, 1.03f, .97f, 0, WeatherKind3D::Rain},
-  {"SNOWY DAWN", 7, .55f, 0, .76f, .74f, 1.03f, .95f, .6f, WeatherKind3D::Snow},
-  {"RAINY NOON", 12, .85f, 0, .76f, .74f, 1.03f, .90f, .7f, WeatherKind3D::Rain},
+  {"SUNSET", true, 17.5f, .5f, .45f, 1.15f, .95f, 1.12f, .97f, 0, WeatherKind3D::Rain, .5f, false},
+  {"NIGHT", false, 22, .25f, 0, .76f, .74f, 1.03f, .97f, 0, WeatherKind3D::Rain, .5f, true},
+  {"SNOWY DAWN", false, 7, .55f, 0, .76f, .74f, 1.03f, .95f, .6f, WeatherKind3D::Snow, .4f, false},
+  {"RAINY NOON", false, 12, .85f, 0, .76f, .74f, 1.03f, .90f, .7f, WeatherKind3D::Rain, .25f, false},
 };
 constexpr unsigned look_count = sizeof(looks) / sizeof(*looks);
 
@@ -55,6 +63,8 @@ struct Actor {
   Entity entity;
   Transform3D *pose = nullptr;
   Animator3D *animator = nullptr;
+  // The fade_seconds set in the scene.
+  float fade = 0;
 
   explicit operator bool() const { return pose && animator; }
 };
@@ -76,6 +86,8 @@ Transform3D *camera_pose = nullptr, *spark_pose = nullptr;
 CameraRig3D *orbit = nullptr;
 Decal3D *spark = nullptr;
 Encounter encounter;
+// The scene's Sky3D as it was loaded.
+Sky3D evening;
 unsigned look = 0;
 bool ready = false, bound = false, reset_failed = false;
 bool clock_started = false, attack_edge = false;
@@ -99,7 +111,10 @@ void face(Transform3D &pose, Vec3D heading) {
   pose.rotation_w = std::cos(half);
 }
 
+// Walking and standing blend over the time set in the scene. Clips that play once are attacks and
+// hits: they blend faster, so that they look as quick as they are.
 void animate(Actor &actor, const char *clip, bool loop = true, float speed = 1) {
+  actor.animator->fade_seconds = loop ? actor.fade : std::min(actor.fade, quick_fade);
   set_text(actor.animator->clip, clip);
   actor.animator->loop = loop;
   actor.animator->speed = speed;
@@ -107,7 +122,8 @@ void animate(Actor &actor, const char *clip, bool loop = true, float speed = 1) 
 
 Actor find_actor(const char *name) {
   const auto id = game.world.find(name);
-  return {id, game.world.get<Transform3D>(id), game.world.get<Animator3D>(id)};
+  auto *animator = game.world.get<Animator3D>(id);
+  return {id, game.world.get<Transform3D>(id), animator, animator ? animator->fade_seconds : 0};
 }
 
 void show_look() {
@@ -118,6 +134,9 @@ void show_look() {
   auto *light = game.world.get<Light3D>(game.world.find("golden_hour"));
   auto *effects = game.world.get<PostFx3D>(camera);
   if (!sky || !weather || !light || !effects) return;
+  // The painted sky stays loaded while another look is on.
+  *sky = chosen.painted ? evening : Sky3D{};
+  sky->sunset_yaw = evening.sunset_yaw;
   sky->time = chosen.time;
   sky->clouds = chosen.clouds;
   sky->lens_flare = chosen.lens_flare;
@@ -128,6 +147,13 @@ void show_look() {
   weather->enabled = chosen.falling > 0;
   weather->kind = chosen.kind;
   weather->amount = chosen.falling;
+  // The lanterns have roofs: in rain and snow they burn with fewer flames, but do not go out.
+  for (const char *name : {"west_flame", "east_flame", "arch_flame"}) {
+    if (auto *flame = game.world.get<ParticleEmitter3D>(game.world.find(name))) flame->amount = chosen.flames;
+  }
+  const auto lamp = game.world.find("arch_lamp");
+  if (auto *pool = game.world.get<Light3D>(lamp)) pool->enabled = chosen.lamp;
+  if (auto *beam = game.world.get<LightBeam3D>(lamp)) beam->visible = chosen.lamp;
 }
 
 // Runs after every load. Loading also hands fallen characters back to their clips.
@@ -144,6 +170,7 @@ void bind_scene() {
   bound = keeper && sentinel && orbit && camera_pose && spark_pose && spark;
   encounter = {};
   reset_failed = clock_started = attack_edge = false;
+  if (const auto *sky = game.world.get<Sky3D>(game.world.find("sky"))) evening = *sky;
   carry = 0;
   show_look();
 }

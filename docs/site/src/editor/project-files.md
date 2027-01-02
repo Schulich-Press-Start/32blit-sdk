@@ -24,7 +24,7 @@ summary: Browse the project tree, open files in the right panel, copy, paste and
 
 Files the editor cannot open, such as JPEG, WAV, glTF and FBX sources, are listed in grey. Hidden files and folders (names starting with `.`) and build folders (`build`, `build-*`, `cmake-build-*`, `CMakeFiles`, `_deps`, `__pycache__`) are not listed. **File > Open File...** opens a file by path with the same routing.
 
-Click **Refresh files** after adding or removing files outside the editor.
+On Windows the tree updates by itself when another program adds, renames or removes files in the project. Click **Refresh files** if it does not, or on Linux.
 
 You can drag some files from the tree into a view:
 
@@ -39,7 +39,7 @@ Right-click a file or folder to open its context menu.
 
 - **Copy** remembers the path.
 - **Paste** (folders and **Project root** only) copies the remembered file or folder into this folder. Paste never replaces an existing path. Copying a native `.map` also copies its `.map.json` and `.map.props` companions when they exist, and checks every destination before it copies anything.
-- **Delete...** asks for confirmation, then deletes the file or folder permanently. Deleting a folder includes all of its contents, including files the tree does not show. Close any asset that uses the file before you delete it.
+- **Delete...** asks for confirmation, then deletes the file or folder permanently. Deleting a folder includes all of its contents, including files the tree does not show. Close any asset that uses the file before you delete it. The editor refuses to delete a file that is open or that a saved scene uses.
 
 ## Asset folders
 
@@ -49,6 +49,7 @@ When you create an asset, the editor suggests a conventional folder and an unuse
 | --- | --- |
 | Sprite descriptors | `assets/sprite/` |
 | Tilesets | `assets/tileset/` |
+| Imported meshes | `assets/mesh/` |
 | UI layouts | `assets/ui/` |
 | Audio cue files and WAV sources | `assets/audio/` |
 | Effects | `assets/vfx/` |

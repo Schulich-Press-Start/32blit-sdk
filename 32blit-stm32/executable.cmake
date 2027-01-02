@@ -27,10 +27,12 @@ function(blit_executable NAME)
 		endif()
 
 		blit_executable_int_flash(${NAME} ${SOURCES})
+		blit_licenses(${NAME})
 		return()
 	endif()
 
 	add_executable(${NAME} ${USER_STARTUP} ${SOURCES})
+	blit_licenses(${NAME})
 
 	set(BLIT_FILENAME $<TARGET_FILE_BASE_NAME:${NAME}>.blit)
 

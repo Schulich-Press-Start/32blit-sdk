@@ -3,7 +3,18 @@ title: API reference
 summary: Classes and functions a game can call, grouped by module.
 ---
 
-Coming next: how the modules fit together (core engine, world, game scene, 3D renderer) and which header to include for each.
+The SDK has two layers. The **engine** (namespace `blit`) opens the screen and gives you drawing, input, sound and files. The **libraries** (namespace `sdk`) add what the editor saves: entities, scenes, effects, menus and 3D. Each library builds on the ones before it, and you only link what you use.
+
+| You are making | Include | Link in CMake |
+| --- | --- | --- |
+| A game from scenes made in the editor | `game_scene.hpp` | `blit_scene_game(game SOURCES game.cpp)` |
+| The same with 3D scenes | `game_scene.hpp` and `scene_3d_game.hpp` | `blit_scene_game(game THREE_D SOURCES game.cpp)` |
+| A game that draws everything itself | `32blit.hpp` | `blit_executable(game game.cpp)` |
+| The same with the 3D renderer | `32blit.hpp` and `three_d.hpp` | `target_link_libraries(game Blit3D)` as well |
+
+`game_scene.hpp` includes `32blit.hpp` and the World headers, so most scene games need no other include. Some helpers have a header of their own, such as `door_tracker.hpp`; each page names it.
+
+If you are new to the SDK, read [Getting started](../start/getting-started.md) first and come back here to look things up.
 
 ## Modules
 

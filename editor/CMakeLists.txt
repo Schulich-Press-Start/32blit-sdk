@@ -104,6 +104,8 @@ add_executable(${editor_target}
   font_workspace.cpp
   ui_preview.cpp
   scene_canvas.cpp
+  collision_tools_2d.cpp
+  prefab_view.cpp
   scene_preview.cpp
   component_help.cpp
   component_setup.cpp
@@ -133,6 +135,8 @@ target_compile_features(${editor_target} PRIVATE cxx_std_17)
 target_compile_definitions(${editor_target} PRIVATE SDL_MAIN_HANDLED)
 target_include_directories(${editor_target} PRIVATE ${imgui_SOURCE_DIR} ${stb_SOURCE_DIR} ../libs/game_scene ../32blit)
 target_link_libraries(${editor_target} PRIVATE BlitWorld nlohmann_json::nlohmann_json)
+include(../libs/licenses/Licenses.cmake)
+blit_licenses(${editor_target} NO_INSTALL NOTICES imgui stb)
 
 if(EMSCRIPTEN)
   target_sources(${editor_target} PRIVATE ../libs/game_scene/font_asset.cpp ../libs/game_scene/project_path.cpp ../32blit/graphics/font.cpp ../32blit/types/map.cpp)
@@ -163,11 +167,12 @@ else()
   target_compile_definitions(${editor_target} PRIVATE "BLIT_EDITOR_SOURCE_SDK=\"${editor_source_sdk}\"")
   target_link_libraries(${editor_target} PRIVATE BlitUiScreen)
   target_sources(${editor_target} PRIVATE frame_pacing.cpp file_watcher.cpp bridge_client.cpp build_state.cpp process.cpp scene_rename.cpp three_d_zone_overlay.cpp)
-  target_sources(${editor_target} PRIVATE editor_game.cpp editor_layout.cpp editor_light_bake.cpp light_bake.cpp ../libs/game_scene/day_cycle_3d.cpp
-    editor_project_dialogs.cpp editor_project_rename.cpp)
+  target_sources(${editor_target} PRIVATE editor_game.cpp editor_layout.cpp editor_leave.cpp editor_light_bake.cpp light_bake.cpp ../libs/game_scene/day_cycle_3d.cpp
+    editor_project_dialogs.cpp editor_project_rename.cpp editor_safety_copies.cpp safety_copies.cpp safety_copy_documents.cpp)
   target_include_directories(${editor_target} PRIVATE ../libs/three_d)
   target_sources(${editor_target} PRIVATE sdk_api.cpp three_d_preview.cpp three_d_documents.cpp project_references.cpp three_d_grid.cpp three_d_rotation.cpp three_d_game_frame.cpp)
-  target_sources(${editor_target} PRIVATE three_d_transform.cpp shapes_3d.cpp)
+  target_sources(${editor_target} PRIVATE three_d_transform.cpp shapes_3d.cpp animation_preview.cpp
+    collision_shape_3d.cpp collision_fit_3d.cpp collision_handles_3d.cpp collision_tools_3d.cpp prefab_scene.cpp)
   target_link_libraries(${editor_target} PRIVATE EditorPreview3D BlitModelImport)
   target_link_libraries(${editor_target} PRIVATE ${editor_sdl} Threads::Threads)
   option(BLIT_EDITOR_TESTS "Build native 3D editor interaction tests" OFF)
@@ -243,8 +248,10 @@ else()
       target_link_libraries(editor_test_FramePacing PRIVATE ws2_32)
     endif()
     editor_test(DocumentCommands SOURCES tests/document_commands_test.cpp)
+    editor_test(SafetyCopies SOURCES tests/safety_copies_test.cpp safety_copies.cpp
+      LIBS BlitWorld nlohmann_json::nlohmann_json Threads::Threads)
     editor_test(UnsavedClosePrompt SOURCES tests/unsaved_close_prompt_test.cpp ${editor_imgui_sources})
-    editor_test(TilesetHistory SOURCES tests/tileset_history_test.cpp LIBS BlitWorld)
+    editor_test(TilesetHistory SOURCES tests/tileset_history_test.cpp LIBS BlitWorld nlohmann_json::nlohmann_json)
     editor_test(InputBindings
       SOURCES tests/bindings_document_test.cpp bindings_document.cpp ../libs/world/input_bindings.cpp ../libs/world/input_names_sdl.cpp
       LIBS ${editor_sdl} nlohmann_json::nlohmann_json)
@@ -253,6 +260,21 @@ else()
       SOURCES tests/three_d_variant_test.cpp sdk_api.cpp three_d_zone_overlay.cpp ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
         ${editor_imgui_sources}
       LIBS EditorPreview3D BlitEngine)
+    editor_test(AnimationPreview
+      SOURCES tests/animation_preview_test.cpp animation_preview.cpp sdk_api.cpp ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
+        ${editor_imgui_sources}
+      LIBS EditorPreview3D BlitEngine)
+    # Against the running game, so it links one size of the scene layer itself.
+    editor_test(CollisionShape
+      SOURCES tests/collision_shape_test.cpp collision_shape_3d.cpp sdk_api.cpp ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
+      LIBS BlitScene3D_160x120 BlitEngine)
+    editor_test(CollisionFit
+      SOURCES tests/collision_fit_test.cpp collision_fit_3d.cpp sdk_api.cpp ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
+      LIBS BlitProjectAssets)
+    editor_test(CollisionHandles
+      SOURCES tests/collision_handles_test.cpp collision_handles_3d.cpp ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
+        ${editor_imgui_sources}
+      LIBS BlitWorld)
     editor_test(ThreeDDescriptorSave SOURCES tests/three_d_descriptor_test.cpp sdk_api.cpp LIBS BlitProjectAssets)
   endif()
 endif()
@@ -271,16 +293,20 @@ if(WIN32)
   endif()
 endif()
 
-# The whole editor without its main(), for flows that cross modules. It links the editor's own objects, so nothing is
-# compiled twice.
+# The whole editor without its main(), for flows that cross modules. The tests link the editor's own objects, so nothing
+# is compiled twice.
 if(BLIT_EDITOR_TESTS AND NOT EMSCRIPTEN)
   get_target_property(editor_libraries 32blit-editor LINK_LIBRARIES)
   get_target_property(editor_includes 32blit-editor INCLUDE_DIRECTORIES)
-  editor_test(EditorFlows
-    SOURCES tests/editor_flows_test.cpp "$<FILTER:$<TARGET_OBJECTS:32blit-editor>,EXCLUDE,[/\\\\]main\\.(cpp\\.)?ob?j?$>"
-    LIBS ${editor_libraries})
-  add_dependencies(editor_test_EditorFlows 32blit-editor)
-  target_include_directories(editor_test_EditorFlows PRIVATE ${editor_includes})
-  target_compile_definitions(editor_test_EditorFlows PRIVATE SDL_MAIN_HANDLED
-    "BLIT_EDITOR_TEST_REGISTRY=\"${CMAKE_CURRENT_SOURCE_DIR}/../examples/three-d-workshop/registry.json\"")
+  function(whole_editor_test name source)
+    editor_test(${name}
+      SOURCES ${source} "$<FILTER:$<TARGET_OBJECTS:32blit-editor>,EXCLUDE,[/\\\\]main\\.(cpp\\.)?ob?j?$>"
+      LIBS ${editor_libraries})
+    add_dependencies(editor_test_${name} 32blit-editor)
+    target_include_directories(editor_test_${name} PRIVATE ${editor_includes})
+    target_compile_definitions(editor_test_${name} PRIVATE SDL_MAIN_HANDLED
+      "BLIT_EDITOR_TEST_REGISTRY=\"${CMAKE_CURRENT_SOURCE_DIR}/../examples/three-d-workshop/registry.json\"")
+  endfunction()
+  whole_editor_test(EditorFlows tests/editor_flows_test.cpp)
+  whole_editor_test(UnsavedWork tests/unsaved_work_test.cpp)
 endif()

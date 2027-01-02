@@ -6,6 +6,7 @@
 #include "ragdoll_inspector.hpp"
 #include "three_d_preview.hpp"
 #include "light_bake.hpp"
+#include "safety_copies.hpp"
 #include "tiled_import.hpp"
 #endif
 #include "appearance.hpp"
@@ -85,6 +86,16 @@ namespace editor {
     /// @return Folder in the browser file system; empty without a project.
     const std::filesystem::path &project_root() const { return project_.root(); }
 #else
+    /// @brief Asks before the editor closes or opens another project. Without unsaved files it does not ask.
+    ///
+    /// take_leave() then reports when the editor may go.
+    void request_leave();
+    /// @brief Reports whether the question is open.
+    /// @return True until the user answered.
+    bool asking_to_leave() const { return leave_ == Leave::Ask; }
+    /// @brief Takes, once, the permission to close: nothing was unsaved, or the user saved or gave up the edits.
+    /// @return True when the editor may close now.
+    bool take_leave();
     /// @brief Reports whether a process or import needs its output read. Bridge replies wake the loop themselves.
     /// @return True while the frame loop must poll.
     bool needs_poll() const { return project_.active() || tiled_import_.active() || light_bake_.active(); }
@@ -222,6 +233,19 @@ namespace editor {
     // Saves every edit, then runs start. When a file cannot be saved, nothing starts and a dialog lists it.
     void save_then_run(const char *command, const std::function<void()> &start);
     void draw_save_problems();
+    // Draws each file with its problem and a Show button. Returns true when a file was shown.
+    static bool draw_problem_list(const std::vector<SaveProblem> &problems);
+    // The question before closing with unsaved files (editor_leave.cpp).
+    void draw_leave_prompt();
+
+    // Copies of unsaved work, and what a crashed editor left (editor_safety_copies.cpp).
+    void start_safety_copies();
+    // Returns true when the window must show something new.
+    bool tick_safety_copies();
+    void restore_leftover(const SafetyCopies::Leftover &copy);
+    void draw_safety_menu();
+    void draw_safety_status();
+    void draw_leftovers();
     void submit(Request request);
     void connect() { connect(address_); }
     void connect(const std::string &address);
@@ -292,6 +316,21 @@ namespace editor {
     // The files that stopped the last start, and the command that wanted to start.
     std::vector<SaveProblem> save_problems_;
     const char *stopped_command_ = "";
+    enum class Leave { No, Ask, Now } leave_ = Leave::No;
+    // Save All and Close could not save every file.
+    bool leave_failed_ = false;
+    // Null when this user has no folder for them.
+    std::unique_ptr<SafetyCopies> safety_copies_;
+    // Seconds between copies; 0 for none.
+    int safety_interval_ = 60;
+    double safety_checked_ = 0;
+    struct LeftoverRow {
+      SafetyCopies::Leftover copy;
+      // Why restoring it failed.
+      std::string error;
+    };
+    std::vector<LeftoverRow> leftovers_;
+    bool show_leftovers_ = false, discard_leftovers_ = false;
 #endif
     CollisionCategoriesDialog collision_categories_dialog_;
     int render_fps_draft_ = 60;

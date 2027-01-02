@@ -95,6 +95,23 @@ TEST_F(InputActionsWithoutBindings, FileFallbacksApplyOverCodeFallbacksAndKeyRow
   EXPECT_TRUE(down_with(menu, blit::Button::HOME));
 }
 
+TEST_F(InputActionsWithoutBindings, ShoulderFallbacksWorkTogetherWithTheDpadAndFaceButtons) {
+  const auto aim = input.action("aim", blit::Button::L);
+  ASSERT_NO_FATAL_FAILURE(write("walk fallback DPAD_UP\njump fallback A\nfire fallback R\nmap fallback L2\ndash fallback R2\n"));
+  ASSERT_TRUE(input.load(path));
+  const auto walk = input.action("walk"), jump = input.action("jump"), fire = input.action("fire"),
+             map = input.action("map"), dash = input.action("dash");
+  const uint32_t all = blit::Button::DPAD_UP | blit::Button::A | blit::Button::L | blit::Button::R | blit::Button::L2 | blit::Button::R2;
+  blit::buttons = all;
+  input.update();
+  for(const auto action : {walk, jump, aim, fire, map, dash}) EXPECT_TRUE(input.pressed(action));
+  // Releasing one shoulder button leaves the others and their neighbours held.
+  blit::buttons = all & ~uint32_t(blit::Button::R);
+  input.update();
+  EXPECT_TRUE(input.released(fire));
+  for(const auto action : {walk, jump, aim, map, dash}) EXPECT_TRUE(input.down(action));
+}
+
 TEST_F(InputActionsWithoutBindings, BadFilesChangeNothing) {
   const auto jump = input.action("jump", blit::Button::A);
   ASSERT_NO_FATAL_FAILURE(write("jump fallback B\n"));

@@ -66,6 +66,14 @@ namespace editor {
     /// @param redo True for Redo.
     /// @return True when the source changed.
     bool history(std::string &source,bool redo);
+    /// @brief The source with the edit that is not written to it yet.
+    /// @param note Receives what the effect does not accept; empty when the draft is valid.
+    /// @return Document text. An invalid draft is kept as it is, so it can be corrected as text.
+    std::string draft(std::string &note) const;
+    /// @brief Replaces the source as one Undo step.
+    /// @param source Document text.
+    /// @param text New text, which need not be a valid effect.
+    void replace(std::string &source,std::string text);
 
   private:
     struct State;

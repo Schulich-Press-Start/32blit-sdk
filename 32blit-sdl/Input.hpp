@@ -29,7 +29,7 @@ class Input {
 #endif
 		bool handle_keyboard(const SDL_Keysym &key, bool state);
 		void handle_controller_button(SDL_JoystickID instance_id, int button, bool state);
-		bool handle_controller_motion(int axis, int value);
+		bool handle_controller_motion(SDL_JoystickID instance_id, int axis, int value);
     bool handle_controller_accel(float data[3]);
     void handle_focus_lost();
 
@@ -53,7 +53,10 @@ private:
       SDL_GameController *handle;
       SDL_JoystickID instance_id;
       bool can_rumble;
+      // SDL controller buttons, one bit per SDL_GameControllerButton
       uint32_t held_buttons = 0;
+      // triggers past their threshold, as blit::Button bits
+      uint32_t held_triggers = 0;
     };
 
     // std::mutex is missing from the MinGW win32 thread model, so SDL's own mutex guards the controllers.
@@ -78,7 +81,9 @@ private:
 		void _virtual_tilt(int, int, int, int);
 
     std::vector<GameController>::iterator find_controller(SDL_JoystickID instance_id);
+    void handle_controller_trigger(SDL_JoystickID instance_id, uint32_t button, int value);
     uint32_t held_controller_buttons() const;
+    uint32_t held_blit_buttons() const;
 
 		bool left_ctrl = false;
 };

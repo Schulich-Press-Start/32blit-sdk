@@ -33,6 +33,17 @@ TEST(InputNames, EveryButtonNameRoundTripsAndNamesASingleDistinctButton) {
   EXPECT_EQ(sdk::button_name(static_cast<blit::Button>(blit::Button::A | blit::Button::B)), nullptr);
 }
 
+TEST(InputNames, ButtonBitsNeverChangeBecauseBuiltGamesContainThem) {
+  const struct { const char *name; uint32_t bit; } expected[] = {
+    {"DPAD_LEFT", 1}, {"DPAD_RIGHT", 2}, {"DPAD_UP", 4}, {"DPAD_DOWN", 8}, {"A", 16}, {"B", 32}, {"X", 64}, {"Y", 128},
+    {"MENU", 256}, {"HOME", 512}, {"JOYSTICK", 1024}, {"L", 2048}, {"R", 4096}, {"R2", 8192}, {"L2", 16384}};
+  for(const auto &entry : expected) {
+    blit::Button button{};
+    ASSERT_TRUE(sdk::button_from_name(entry.name, button)) << entry.name;
+    EXPECT_EQ(button, entry.bit) << entry.name;
+  }
+}
+
 TEST(InputNames, ParseAcceptsRowsWithSpacedNamesAndAnyCase) {
   const auto row = sdk::parse_binding_line("  roll\tkeyboard   left shift \r");
   ASSERT_EQ(row.kind, sdk::BindingLineKind::Binding);

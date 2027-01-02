@@ -24,27 +24,6 @@ namespace editor {
       return nullptr;
     }
 
-    bool collider_on(const sdk::SceneDocument &scene, const sdk::SceneObject &object,
-                     const sdk::SceneObject *prefab, sdk::BoxCollider2D &box) {
-      const sdk::ComponentInfo *type = nullptr;
-      for(uint16_t id = 0; (type = scene.type(id)); ++id)
-        if(std::string_view(type->name) == "BoxCollider2D") break;
-      if(!type) return false;
-      const auto *local = component_on(scene, object, type->id);
-      const auto *inherited = prefab ? component_on(scene, *prefab, type->id) : nullptr;
-      if(!local && !inherited) return false;
-      const auto load = [&](const char *name, float &value) {
-        const auto *field = sdk::find_field(*type, name);
-        if(!field || field->type != sdk::FieldType::Float) return false;
-        const auto index = static_cast<uint8_t>(field - type->fields);
-        const auto *text = field_on(scene, local, index);
-        if(!text) text = field_on(scene, inherited, index);
-        return (!text || sdk::parse_value(sdk::FieldType::Float, text, &value)) && std::isfinite(value);
-      };
-      return load("offset_x", box.offset_x) && load("offset_y", box.offset_y) &&
-             load("width", box.width) && load("height", box.height) && box.width > 0 && box.height > 0;
-    }
-
     bool camera_on(const sdk::SceneDocument &scene, const sdk::SceneObject &object,
                    const sdk::SceneObject *prefab, bool &clamp, const char *&follow) {
       const sdk::ComponentInfo *type = nullptr;
@@ -310,8 +289,17 @@ namespace editor {
       return frame.texture && frame.min.x < bottom.x && frame.max.x > top.x &&
              frame.min.y < bottom.y && frame.max.y > top.y;
     };
+    bool box_taken = false;
+    if(entities_visible && !paint) {
+      double x = view_.content_x(mouse.x), y = view_.content_y(mouse.y);
+      if(map) { const auto logical = map->world_to_logical_precise({x, y}); x = logical.x; y = logical.y; }
+      const auto edited = std::find_if(markers_.begin(), markers_.end(), [&](const auto &m) { return m.object == selected_; });
+      const bool placed = edited != markers_.end();
+      box_taken = edit_box_collider(placed ? selected_ : sdk::scene_end, placed ? ImVec2(edited->x, edited->y) : ImVec2(), logical_project,
+                                    x, y, hovered && !pan_modifier && !view_.panning());
+    }
     const Marker *hit = nullptr;
-    if(entities_visible && hovered && !paint && !pan_modifier && dragging_ == sdk::scene_end) {
+    if(entities_visible && !box_taken && hovered && !paint && !pan_modifier && dragging_ == sdk::scene_end) {
       float closest = inset * inset * .55f;
       const Marker *sprite_hit = nullptr;
       for(const auto &m : markers_) {
@@ -333,7 +321,7 @@ namespace editor {
       const float marker_edge = radius + stroke;
       if(sprite_hit && (!hit || (hit->object != selected_ && closest > marker_edge * marker_edge))) hit = sprite_hit;
     }
-    if(active && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !paint && !hit)
+    if(active && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !paint && !hit && !box_taken)
       view_.start_pan(ImGuiMouseButton_Left);
     const bool pan_moves = view_.follow_pan(active);
     const bool panning = view_.panning();
@@ -691,19 +679,13 @@ namespace editor {
         }
       }
     }
+    if(entities_visible) for(const auto &m : markers_) if(show_collision_ || m.object == selected_) {
+      const auto [x, y] = marker_world(m);
+      draw_box_collider(*draw, m.object, x, y, logical_project, stroke, m.object == selected_);
+    }
     if(selected_pos) {
       const auto pos = *selected_pos;
       const auto &object = scene_.objects()[selected_];
-      sdk::BoxCollider2D box;
-      if(collider_on(scene_, object, prefab_for(object), box)) {
-        const auto marker=std::find_if(markers_.begin(),markers_.end(),[&](const auto &m) {return m.object==selected_;});
-        if(marker!=markers_.end()) {
-          const auto [x,y]=marker_world(*marker);
-          const ImVec2 points[]{logical_project(x+box.offset_x,y+box.offset_y),logical_project(x+box.offset_x+box.width,y+box.offset_y),logical_project(x+box.offset_x+box.width,y+box.offset_y+box.height),logical_project(x+box.offset_x,y+box.offset_y+box.height)};
-          draw->AddPolyline(points,4,IM_COL32_BLACK,ImDrawFlags_Closed,4*stroke);
-          draw->AddPolyline(points,4,IM_COL32(233,151,55,255),ImDrawFlags_Closed,2*stroke);
-        }
-      }
       if(visible_marker(pos)) {
         draw->AddCircleFilled(pos, selected_radius, guide, 12);
         draw->AddCircle(pos, radius + 3 * stroke, paper, 12, 3 * stroke);

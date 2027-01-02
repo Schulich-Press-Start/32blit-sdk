@@ -52,7 +52,7 @@ In rough order of effect for a scene that misses its frame time. The percentages
 4. **Render size.** One quarter of the pixels is **not** a quarter of the time: 320x240 to 160x120 measured only **-28.3%** on a real model (-38.1% on cubes), because setup and geometry work does not shrink with the screen. Worth taking, but it is fourth, not first. Choose it in **File > Project Rendering > 3D Resolution**.
 5. **Texture mapping.** `MeshRenderOptions3D::texture_mapping` to `Affine` for flat ground, walls and anything viewed head-on: a further **-11.2%**, at the cost of textures visibly bending on large faces near the camera.
 6. **Textures.** Whether a surface samples a texture at all is the big dial: dropping the texture from a fill-heavy scene measured **-58.3%** renderer process CPU (-60.0% wall) on a Miyoo at 1 GHz, and it is the largest single change measured on that fixture. It changes the look, so it is a trade, not a free win. Keeping textures no larger than they appear is still worth doing, but for capacity and shimmer rather than frame time: a texture 4x oversized costs only **+0.6%** process CPU and 64x oversized **+7.2%**, while costing 2 bytes per texel of the renderer's resource budget (128 KiB at 256x256 against 2 KiB at 32x32). Replacing a texture's pixels every frame with [[sdk::Scene3D::update_texture]] is measured and free up to 32 KiB a frame; a 256x256 screen repainted every frame is **+2.4%** / **+4.9%** wall. See [Animating a texture's pixels](3d-materials.md#animating-a-textures-pixels).
-7. **What is drawn - cull the parts that are on screen but not needed.** Removing half the chunks of a 512-chunk level measured **-49.6%** renderer process CPU (**-49.8%** wall) at 1 GHz, and one saved draw is worth 21-48 us - but only for geometry the renderer is currently drawing. Chunks that are simply off screen the renderer already declines: they cost about **1.6 us** each instead (see [Culling large levels](#culling-large-levels)). So the paid-for win is occlusion and portals - walls, room boundaries, courtyards - not a frustum test on chunks the camera cannot see. That is now measured too: geometry hidden behind a nearer wall still costs **46 us an instance**, and hiding half the chunks of a level behind one measured **-39.6%** renderer process CPU. A room/portal pass over that geometry is priced as well: skipping the rooms the camera cannot reach measured **-41.5%** renderer process CPU for four rooms up to **-81.5%** for sixty-four, each one byte-identical to the frame that drew everything, and the pass itself costs 15-30 us a frame (`miyoo-portals.json`). Both need the level split into chunks either way.
+7. **What is drawn - cull the parts that are on screen but not needed.** Removing half the chunks of a 512-chunk level measured **-49.6%** renderer process CPU (**-49.8%** wall) at 1 GHz, and one saved draw is worth 21-48 us - but only for geometry the renderer is currently drawing. Chunks that are simply off screen the renderer already declines: they cost about **1.6 us** each instead (see [Culling large levels](#culling-large-levels)). So the paid-for win is occlusion and portals - walls, room boundaries, courtyards - not a frustum test on chunks the camera cannot see. That is now measured too: geometry hidden behind a nearer wall still costs **46 us an instance**, and hiding half the chunks of a level behind one measured **-39.6%** renderer process CPU. A room/portal pass over that geometry is priced as well: skipping the rooms the camera cannot reach measured **-41.5%** renderer process CPU for four rooms up to **-81.5%** for sixty-four, each one byte-identical to the frame that drew everything, and the pass itself costs 15-30 us a frame. Both need the level split into chunks either way.
 8. **What is drawn - merge it.** Many small meshes that share a material should become one. This is now priced and it is small: one mesh and one instance per prop instead of one per level measured **+4.0%** renderer process CPU (**+5.8%** wall) at 1,500 triangles and **+3.1%** / **+4.2%** at 6,144 - about 3 to 14 us per extra submission at 1 GHz. Worth taking, and an order of magnitude cheaper than the cull above, so do not let merging delete a chunk you could have culled. Note also that a mesh's vertex precision is set by its own largest coordinate, so re-centre large chunks rather than only splitting them: see [Coordinates and units](3d-scenes.md#coordinates-and-units).
 9. **What is drawn - budget the sprite layer.** These numbers predate faster sprite drawing, so read them as upper limits: a visible `Nearest` sprite or decal now fills about 2.7 to 6.6 times faster, and one hidden behind a wall about 20 times. Billboards were the most expensive object per object: **363-690 us each** at 1 GHz on a 1,500-triangle level, and 64 of them measured **+289.4%** renderer process CPU (**+298.7%** wall). Cost is coverage, not count: the same sprites at a quarter the area are **+77.3%**, at 4x the area **+1088.6%**. A sprite hidden behind geometry still pays for its setup and depth test - `visible=false` is the only full off switch (hiding all 64: **-74.2%**). Facing mode and `lit` are free; `Alpha` over `Cutout` is ~6%. See [Sprites and world UI](#sprites-and-world-ui).
 10. **What is drawn - budget rope segments.** A `Rope3D` is not one object to the renderer: it draws one instance per segment, and each costs **105-131 us** at 1 GHz. One rope at the default `segments=16` measured **+18.8%** renderer process CPU (**+19.2%** wall) on a 1,500-triangle level; eight default ropes are **+124%**. Unlike sprites there is no coverage dial - a segment at a sub-pixel radius still costs the full amount - so use fewer, longer segments (4 is 0.5 ms, 63 is 7 ms). Hidden segments cost exactly what visible ones do. See [Rope segments](#rope-segments).
@@ -63,17 +63,19 @@ Taken together on the same 1,480 triangles, back-face culling + `Flat` + `Affine
 
 ### Build settings for Linux handhelds
 
+A project with `"scene3d": true` in `blit-project.json`, as **File > New Project...** and **File > 3D Game** write it, already uses two threads (where the compiler supports them) and four bands. Set these options by hand only in a project without that setting, or to choose other values:
+
 | CMake option | Effect |
 | --- | --- |
 | `BLIT3D_RENDER_THREADS=2` | Renders with a second thread on a different band of the screen. Use it on dual-core devices. The game still calls the renderer from one thread. Measured at 1,480 triangles on a Miyoo Mini Plus at 1 GHz: it costs **+4% to +9%** renderer process CPU and takes **43% less wall time**. Worth it; it is not free. |
 | `BLIT3D_RENDER_WORKER_CPU=1` | Pins that second thread to one CPU core (Linux only). |
-| `BLIT3D_BANDS` | Number of horizontal bands, default 8. It must divide the render height with at least 9 rows per band. Fewer bands means less per-band overhead: at 320x240, 4 bands cost **-7.1%** process CPU and **-11.8%** wall against the default 8 on a 1,480-triangle scene, and for a `Flat` or `Unlit` scene that change is pixel-identical (`Gouraud` scenes do change pixels with band height, so look at the result). Do not go below 2 bands with `BLIT3D_RENDER_THREADS=2`: the first band always stays on the game's thread, so a single band leaves the second lane idle and wall time rises **+63% to +69%**. |
+| `BLIT3D_BANDS` | Number of horizontal bands, default 8, or 4 in a project with `scene3d`. It must divide the render height with at least 9 rows per band. Fewer bands means less per-band overhead: at 320x240, 4 bands cost **-7.1%** process CPU and **-11.8%** wall against the default 8 on a 1,480-triangle scene, and for a `Flat` or `Unlit` scene that change is pixel-identical (`Gouraud` scenes do change pixels with band height, so look at the result). Do not go below 2 bands with `BLIT3D_RENDER_THREADS=2`: the first band always stays on the game's thread, so a single band leaves the second lane idle and wall time rises **+63% to +69%**. |
 
 Always time Release builds. Debug, sanitizer and profiling builds are not comparable with them.
 
 ## Culling large levels
 
-The renderer skips geometry outside the view, and it is worth saying how much that is worth, because it changes what to write. Measured on a Miyoo Mini Plus at 1 GHz: pushing half the chunks of a 512-chunk level beyond the far plane, while still creating and submitting them, is already **-29.7%** renderer process CPU, and pushing all of them out is **-97.6%** - the 512 live, listed, rejected instances cost 816.7 us together, about **1.6 us each**. A frustum test in your own code therefore adds only the bookkeeping (~1.6 us per chunk) on top of what the renderer already declines; at half the level off screen it buys about 0.3% more. It is still worth writing for scene-work reasons - `max_draws`, and the per-object scene bookkeeping described in [3D scenes](3d-scenes.md) - and it is the mechanism you need for anything the renderer *cannot* see through, but do not expect a 30% saving from hiding chunks the camera already cannot see. The lever that does pay 36-48 us per chunk is hiding geometry that is on screen and not needed: behind a wall, inside the next room, an interior courtyard. The renderer cannot decline that, so it has to be your call - and the size of it is measured. Put one opaque wall across the view so the level behind it is inside the frustum and invisible, and drawing the hidden level costs **46.0 us per instance**, 29 times what an off-screen instance costs. Leave those same hidden chunks out of the list and the picture is byte-identical while the frame falls **-18.4%** (a quarter hidden), **-39.6%** (half hidden), **-94.4%** (all of it hidden, leaving just the wall). The wall itself is not a cost: over a fully drawn level it makes the frame **25.6% cheaper**, because hidden surfaces stop shading even though their setup and rasterisation are still paid for. Where the wall stands makes no difference once it covers the view - 4, 6 and 8 units out render the same frame within 0.4% of each other. `miyoo-occlusion.json` holds that ladder; `miyoo-offscreen-culling.json` holds the frustum one beside it.
+The renderer skips geometry outside the view, and it is worth saying how much that is worth, because it changes what to write. Measured on a Miyoo Mini Plus at 1 GHz: pushing half the chunks of a 512-chunk level beyond the far plane, while still creating and submitting them, is already **-29.7%** renderer process CPU, and pushing all of them out is **-97.6%** - the 512 live, listed, rejected instances cost 816.7 us together, about **1.6 us each**. A frustum test in your own code therefore adds only the bookkeeping (~1.6 us per chunk) on top of what the renderer already declines; at half the level off screen it buys about 0.3% more. It is still worth writing for scene-work reasons - `max_draws`, and the per-object scene bookkeeping described in [3D scenes](3d-scenes.md) - and it is the mechanism you need for anything the renderer *cannot* see through, but do not expect a 30% saving from hiding chunks the camera already cannot see. The lever that does pay 36-48 us per chunk is hiding geometry that is on screen and not needed: behind a wall, inside the next room, an interior courtyard. The renderer cannot decline that, so it has to be your call - and the size of it is measured. Put one opaque wall across the view so the level behind it is inside the frustum and invisible, and drawing the hidden level costs **46.0 us per instance**, 29 times what an off-screen instance costs. Leave those same hidden chunks out of the list and the picture is byte-identical while the frame falls **-18.4%** (a quarter hidden), **-39.6%** (half hidden), **-94.4%** (all of it hidden, leaving just the wall). The wall itself is not a cost: over a fully drawn level it makes the frame **25.6% cheaper**, because hidden surfaces stop shading even though their setup and rasterisation are still paid for. Where the wall stands makes no difference once it covers the view - 4, 6 and 8 units out render the same frame within 0.4% of each other.
 
 For a level split into chunks, testing each chunk against the camera and setting `visible`
 is the mechanism, with [[sdk::Frustum3D]]:
@@ -98,7 +100,7 @@ Writing the test is still the right thing to do for a large level: it is how you
 
 [[sdk::to_camera3d_value]] turns the scene camera's `Transform3D` and `Camera3D` into the `Camera3DValue` the frustum needs. A chunk that casts a shadow into the view must stay visible even when the chunk itself is outside it; widen its box along the light direction.
 
-Culling is the largest lever left after the shading ones, and it is close to linear in the draws you remove - for geometry the renderer is drawing. Measured on a Miyoo Mini Plus at 1 GHz: hiding half the chunks of a 512-chunk level is **-49.6%** renderer process CPU (**-49.8%** wall); on a 185-instance imported model, drawing 37 of 185 is **-64.2%** / **-57.6%**. Price one saved draw at **21 to 48 microseconds** at 1 GHz. That is why splitting a level into chunks pays even though adding a submission that draws the *same* pixels costs only about 3.4 microseconds - the saving comes from the pixels a hidden chunk stops drawing, not from the bookkeeping. So split by what can be culled, not only by material: a level merged into a single mesh cannot be culled in parts at all. A heavily culled scene still keeps a floor - about 39% of the frame at one-eighth coverage is geometry setup, band preparation and clearing, which do not scale down. `miyoo-omitted-draws.json` holds the ladder. Sprites in the same hidden-behind-a-wall condition are worse off than meshes: nearer geometry rejects a mesh's shading through the depth buffer, but a sprite's corner math, clipping and span setup run before any test, so the author has to set `visible=false` instead. See [Sprites and world UI](#sprites-and-world-ui).
+Culling is the largest lever left after the shading ones, and it is close to linear in the draws you remove - for geometry the renderer is drawing. Measured on a Miyoo Mini Plus at 1 GHz: hiding half the chunks of a 512-chunk level is **-49.6%** renderer process CPU (**-49.8%** wall); on a 185-instance imported model, drawing 37 of 185 is **-64.2%** / **-57.6%**. Price one saved draw at **21 to 48 microseconds** at 1 GHz. That is why splitting a level into chunks pays even though adding a submission that draws the *same* pixels costs only about 3.4 microseconds - the saving comes from the pixels a hidden chunk stops drawing, not from the bookkeeping. So split by what can be culled, not only by material: a level merged into a single mesh cannot be culled in parts at all. A heavily culled scene still keeps a floor - about 39% of the frame at one-eighth coverage is geometry setup, band preparation and clearing, which do not scale down. Sprites in the same hidden-behind-a-wall condition are worse off than meshes: nearer geometry rejects a mesh's shading through the depth buffer, but a sprite's corner math, clipping and span setup run before any test, so the author has to set `visible=false` instead. See [Sprites and world UI](#sprites-and-world-ui).
 
 ### Rooms and portals
 
@@ -108,7 +110,7 @@ door or wall on each boundary between two rooms, then each frame work out which 
 in and flood outward through the doors. Submit only the rooms you reach. `Zone3D`, `Portal3D` and
 `ZoneMember3D` do that for you ([Rooms, portals and zones](3d-scenes.md#zone3d-portal3d-zonemember3d));
 the numbers below are what the feature is worth and what it costs, measured on Miyoo hardware at
-1 GHz (`miyoo-portals.json`):
+1 GHz:
 
 | Rooms in the level, all boundaries sealed | Renderer process CPU vs no pass |
 | ---: | ---: |
@@ -163,9 +165,8 @@ row belongs here once one is run.
 
 ## Sprites and world UI
 
-Billboards are priced now (`miyoo-billboards.json`), and they change how the
-sprite page's advice should be read. On a 1,500-triangle level at 1 GHz, with sprites about two
-metres square at 320x240.
+These numbers come from a 1,500-triangle level at 1 GHz, with sprites about two metres square at
+320x240.
 
 Sprite drawing has become faster since. On a Miyoo Mini Plus at 1 GHz, one core needs about 2.7 ms
 for a `Nearest` `Alpha` sprite that fills the screen facing the camera, and about 5.2 ms for a decal
@@ -203,7 +204,7 @@ A rope is the cheapest geometry per triangle the renderer draws (**4.4-5.4 us** 
 the level's 7.4) and still one of the most expensive per feature, because one `Rope3D` buys
 `segments` separate instances - the shipped default of 16, up to a ceiling of 63. Measured on the
 same 1,500-triangle scene at 1 GHz with the shipped hexagonal prism geometry at the shipped default
-shape (`segments=16` over 2 metres, `radius` 0.04), `miyoo-rope-segments.json`:
+shape (`segments=16` over 2 metres, `radius` 0.04):
 
 | Segments drawn | Renderer process CPU | us per segment |
 | ---: | ---: | ---: |
@@ -243,7 +244,7 @@ Miyoo hardware at 1 GHz, forcing the re-apply for every draw costs **+0.8%** of 
 125-submission frame and scales with the *number of submissions*, not the triangles: the same 1,500
 triangles pay **+0.1%** at one submission. Rope segments (24 triangles each) are the worst case at
 **+0.5%** to **+0.7%**. Nothing in a game's own code should repeat this pattern: if you push render
-state per object per frame, compare it first. `miyoo-render-sync.json`.
+state per object per frame, compare it first.
 
 ## Skinned characters
 
@@ -264,8 +265,7 @@ a crowd of skinned actors needs cheap distant versions - use `Lod3D` with lower-
 the ones far away, and leave `visible` false for anyone off screen. The blend maths is only a third
 of the price: adding bones does not make a character slower, because each vertex follows at most
 two of them. A skinned mesh still gets per-chunk view culling, but not the renderer's back-face
-cone cull. `miyoo-skinning.json`; see
-[3D animation assets](3d-animation-assets.md) for the rig files.
+cone cull. See [3D animation assets](3d-animation-assets.md) for the rig files.
 
 In a scene this is what `Animator3D` pays for you, and the same number is the scene's budget:
 `Scene3DConfig::max_skinned_vertices` bounds skinned vertices across every rig in the scene, and a
@@ -310,7 +310,6 @@ The practical limits:
   exact for spheres and capsules, a box for boxes, but cylinders and convex hulls are answered as
   their world-aligned bounds - the same approximation the solver already makes.
 
-`miyoo-spatial-query.json` holds the samples and the exact device commands.
 [[sdk::Scene3D::stats]] reports `colliders` and `triggers` for the loaded scene, and
 `trigger_events` for what the last update reported.
 

@@ -7,7 +7,7 @@ summary: Run a project from the editor with Preview, Run, Live Run or Play, and 
 
 The editor runs games as separate programs in their own window. The launch commands sit on the menu bar, to the right of the **Game** menu. Which ones appear depends on the project's `blit-project.json` (see [Projects](projects.md#blit-projectjson)).
 
-![The menu bar launch commands and status](../images/editor/play/menu-bar-launch.png)
+<!-- shot: editor/play/menu-bar-launch.png | the menu bar with Preview, Run, Live Run and the status "Disconnected" after the Game menu; a project made with File > New Project in the packaged kit (it has a preview player), no game running -->
 
 | Command | Appears when | What it does |
 | --- | --- | --- |
@@ -31,9 +31,11 @@ If a file cannot be saved, nothing starts. A window lists each such file with th
 
 **Play** runs a finished package, so it does not save.
 
+<!-- shot: editor/play/unsaved-files.png | the Unsaved files window naming one file and the reason; a copy of examples/garden-walk with a scene file made read-only and edited, then Run -->
+
 ## Status
 
-The text at the right of the menu bar shows what is happening: **Configuring...**, **Compiling 3 of 12: game.cpp**, **Linking...**, **Copying project data...**, **Playing (fresh game)**, **Starting Live Run...**, **Live Run is on**, **Connected to** the game's title, **Paused** or **Running**, or a failure such as **Build failed (code 1)**. A failure is shown in orange and opens the log at the first error; click the text to open the log again. Hover it for the project name and the full status.
+The text at the right of the menu bar shows what is happening: **Configuring...**, **Compiling 3 of 12: game.cpp**, **Linking...**, **Copying project data...**, **Playing (fresh game)** after a build, **Playing (already built)** when nothing had to be built, **Starting Live Run...**, **Live Run is on**, **Connected to** the game's title, **Paused** or **Running**, or a failure such as **Build failed (code 1)**. A failure is shown in orange and opens the log at the first error; click the text to open the log again. Hover it for the project name and the full status.
 
 Build output and everything the game prints appear in **Tools > Build / Game Log**; see [Logs and console](logs-and-console.md).
 
@@ -61,6 +63,8 @@ The editor connects to the preview automatically, so **Game > Pause**, **Step 10
 
 The game starts as its code decides; a scene game opens the manifest's startup scene. If any step fails, the status names the exit code and the log shows the compiler or CMake errors. A failed build does not start an older executable.
 
+A project with 3D scenes must be a 3D game. If it is not, **Run** offers to turn 3D on first; see [Run a 3D scene](three-d.md#run-a-3d-scene).
+
 The first build compiles the SDK as well as your game and takes a minute or more. After that, the editor leaves out the steps that have nothing to do:
 
 | You changed | What runs |
@@ -86,7 +90,7 @@ When `render3d` is set, the game window's emulated panel matches the 3D resoluti
 - When you save a C++ source file, it rebuilds the game and restarts it. The registered World state is saved before the restart and restored after `init()`, so the game continues from where it was. A failed build leaves the running game alone.
 - When you save the startup scene, its map, the map's `.map.json` or its tileset, it reloads the scene in the running game without rebuilding. Add other files to watch with `scene_watch` in `blit-project.json`.
 
-The status shows **Starting Live Run...** until the game connects, then **Live Run is on**. **Stop** ends both the watcher and the game. Live Run needs Python 3.9 or newer on the `PATH`. It runs the SDK's own tools, so there is nothing else to install.
+The status shows **Starting Live Run...** until the game connects, then **Live Run is on**. **Stop** ends both the watcher and the game. Live Run needs Python 3.9 or newer on the `PATH` and the SDK folder. It runs the SDK's own tools, so there is nothing else to install.
 
 ## Play
 
@@ -104,7 +108,7 @@ While the editor is connected to a game, the **Game** menu controls it:
 | **Resume** | Continues after a pause. |
 | **Disconnect** | Disconnects the editor; the game keeps running. |
 
-![The Game menu while connected and paused](../images/editor/play/game-menu.png)
+<!-- shot: editor/play/game-menu.png | the Game menu open while a game is connected and paused, Stop on the menu bar; examples/garden-walk started with Run, then Game > Pause -->
 
 **Stop** on the menu bar ends the game. Changes made in a running game, including **Live** edits, are never written back to your scene files.
 

@@ -1,6 +1,13 @@
 #include "scene_3d_game.hpp"
 #include "project_assets.hpp"
 #include "render_settings.hpp"
+#ifdef BLIT_DEV_BRIDGE
+#include "actions.hpp"
+#include "bridge.hpp"
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#endif
 
 #include <utility>
 
@@ -25,11 +32,68 @@ namespace sdk {
       ragdolls_(game.world, game.world.capacity()), round_shadows_(game.world, game.world.capacity()), lods_(game.world, game.world.capacity()), scene_(std::move(session)) {
     game_.set_load_hooks({this, prepare, finish, preload, retain, prepare_restore, true, update_hook, pause_hook, opened});
     scene_.set_render_transform_sampler({&game_, render_time, sample_transform, interpolation_enabled});
+#ifdef BLIT_DEV_BRIDGE
+    bridge_console(this, console);
+#endif
   }
   GameScene3D::~GameScene3D() {
+#ifdef BLIT_DEV_BRIDGE
+    bridge_console(this, nullptr);
+#endif
     game_.set_load_hooks({});
     game_.set_seam_hooks({});
   }
+
+#ifdef BLIT_DEV_BRIDGE
+  // hit ENTITY px py pz dx dy dz STRENGTH: drop a character with a push at a point. Point and direction are in
+  // the entity's own space, so the hit lands on the same place however the character stands.
+  bool GameScene3D::console(void *context, const char *line, Result &result) {
+    if(std::strncmp(line, "hit ", 4) != 0) return false;
+    auto &self = *static_cast<GameScene3D *>(context);
+    const auto refuse = [&](const char *format, const char *name = "") {
+      result = {false, {}};
+      std::snprintf(result.message, sizeof(result.message), format, name);
+      return true;
+    };
+    char name[string_field_size];
+    const size_t length = std::strcspn(line += 4, " ");
+    if(length >= sizeof(name)) return refuse("entity name too long");
+    std::memcpy(name, line, length);
+    name[length] = 0;
+    Vec3D point, direction;
+    float strength;
+    char extra;
+    if(std::sscanf(line + length, "%f %f %f %f %f %f %f %c", &point.x, &point.y, &point.z,
+                   &direction.x, &direction.y, &direction.z, &strength, &extra) != 7)
+      return refuse("expected hit entity point direction strength");
+    for(const float value : {point.x, point.y, point.z, direction.x, direction.y, direction.z, strength})
+      if(!std::isfinite(value)) return refuse("expected finite numbers for the hit");
+    if(!vec3d_normalize(direction)) return refuse("the direction of the hit must not be zero");
+    auto &world = self.game_.world;
+    const auto entity = world.find(name);
+    if(!entity) return refuse("no entity '%.40s'", name);
+    if(!world.get<Animator3D>(entity)) return refuse("'%.30s' has no Animator3D", name);
+    const auto *scenes = self.game_.scene_runtime();
+    Affine3D place;
+    bool placed = false;
+    for(size_t i = 0; scenes && !placed && i < scenes->object_binding_count(); ++i) {
+      const auto bound = scenes->object_binding(i);
+      placed = bound && bound.index() == entity.index() && self.scene_.world_transform(uint32_t(i), place);
+    }
+    if(!placed) return refuse("'%.30s' is not placed in this scene", name);
+    Ragdoll3DHit hit;
+    hit.impulse_point = affine3d_point(place, point);
+    hit.impulse = affine3d_vector(place, direction);
+    // Scale must not change the strength. An entity's transform always has an inverse, so this stays a direction.
+    vec3d_normalize(hit.impulse);
+    hit.impulse = {hit.impulse.x * strength, hit.impulse.y * strength, hit.impulse.z * strength};
+    // A second hit starts from the clip again.
+    self.scene_.stop_ragdoll(entity);
+    if(!self.scene_.start_ragdoll(entity, hit)) return refuse("'%.18s' has no free body or a broken skeleton", name);
+    result = {true, {}};
+    return true;
+  }
+#endif
 
   void GameScene3D::attach(Reprojection3D *reprojection) noexcept {
     attached_ = reprojection != nullptr;

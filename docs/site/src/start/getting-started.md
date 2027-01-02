@@ -26,7 +26,9 @@ You can look at your scenes without a compiler: the kit's generic player shows e
 4. Check **Path**, the folder that the project folder goes into. Click **Browse for folder...** to pick another.
 5. Click **Create**. The editor creates a child folder with the project name and opens it.
 
-The new project already builds and runs. It contains a manifest, an empty startup scene, an empty `assets/` folder, a component registry and the source of a generic scene game. [Project layout](project-layout.md) explains each file, and the editor manual's [Projects](../editor/projects.md) page covers the dialog and the manifest fields.
+The new project already builds and runs. It contains a manifest, a startup scene, an `assets/` folder, a component registry and the source of a generic scene game. In a 2D project the scene and the folder are empty. A 3D project starts with a floor, a camera and a sun. [Project layout](project-layout.md) explains each file, and the editor manual's [Projects](../editor/projects.md) page covers the dialog and the manifest fields.
+
+For a 3D game, choose **3D** in step 2 and follow [Your first 3D scene](../editor/tutorials/first-3d-scene.md). To turn a 2D project into a 3D game later, choose **File > 3D Game**.
 
 ## Run it
 
@@ -101,7 +103,10 @@ Give an entity the name `player` and a `Transform2D` in the editor, save, and cl
 ## Where to go next
 
 - [Your first game](first-game/your-first-game.md): build a small, complete game step by step, from an empty project to a finished game with a menu, sound and a saved high score.
-- [Building on Windows](building.md): compilers, presets and release builds.
+- [Example projects](examples.md): open and play the games in the SDK. [Pong, step by step](pong.md) explains the code of one.
+- [3D scenes in code](3d-scenes.md) and the editor's [3D scenes](../editor/three-d.md): everything for a 3D game.
+- [Building on Windows](building.md): compilers, presets, VS Code and release builds.
+- [Sharing your game](sharing.md): what to give to other people, licences and credits.
 - [Game loop and units](game-loop.md): when each function runs and which units the SDK uses.
 - [World and scenes](../api/world.md) and [Game scene](../api/game_scene.md): entities, components and everything `GameScene` does.
 - [SDK conventions](conventions.md): the rules every SDK API follows.

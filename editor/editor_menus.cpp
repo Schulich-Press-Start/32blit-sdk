@@ -46,13 +46,13 @@ namespace editor {
     if(ImGui::BeginMenuBar()) {
       if(ImGui::BeginMenu("File")) {
 #ifdef _WIN32
-        if(ImGui::MenuItem("New Project...", nullptr, false, can_start && !can_save_all)) {
+        if(ImGui::MenuItem("New Project...", nullptr, false, can_start)) {
           new_project_3d_ = -1;
           new_project_.request(project_.loaded() ? project_.root().parent_path() : documents_folder());
         }
-        if(ImGui::MenuItem("Open Project...", nullptr, false, can_start && !can_save_all)) open_project_requested_ = true;
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && (!can_start || can_save_all))
-          ImGui::SetTooltip("Save or discard your edits and stop or disconnect the game before switching projects.");
+        if(ImGui::MenuItem("Open Project...", nullptr, false, can_start)) open_project_requested_ = true;
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !can_start)
+          ImGui::SetTooltip("Stop or disconnect the game before switching projects.");
 #endif
         if(ImGui::BeginMenu("New",project_.loaded())) {
           if(ImGui::MenuItem("2D Scene...")) {new_viewport_kind_=0;workspace_.show(Workspace::SceneViewportPanel,true);}
@@ -87,6 +87,7 @@ namespace editor {
           revert = ImGui::MenuItem((file_label(std::string("Revert ") + edit_kind, edit_path) + "...").c_str(), nullptr, false, edited.can_revert());
         bool can_change_rendering = project_.loaded() && !can_save_all;
 #ifndef __EMSCRIPTEN__
+        draw_safety_menu();
         can_change_rendering = can_change_rendering && can_start;
 #endif
         if(ImGui::BeginMenu("Project Rendering", can_change_rendering)) {
@@ -331,6 +332,7 @@ namespace editor {
         if(!feedback_.empty()) ImGui::TextUnformatted(feedback_.c_str());
         ImGui::EndTooltip();
       }
+      draw_safety_status();
 #endif
       ImGui::EndMenuBar();
     }

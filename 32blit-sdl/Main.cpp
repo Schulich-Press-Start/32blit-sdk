@@ -119,7 +119,7 @@ void handle_event(SDL_Event &event) {
 			break;
 
 		case SDL_CONTROLLERAXISMOTION:
-			blit_input->handle_controller_motion(event.caxis.axis, event.caxis.value);
+			blit_input->handle_controller_motion(event.caxis.which, event.caxis.axis, event.caxis.value);
 			break;
 
 		case SDL_CONTROLLERDEVICEADDED:

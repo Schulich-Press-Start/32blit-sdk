@@ -5,6 +5,7 @@
 #include "project_file_publication.hpp"
 #include "project_paths.hpp"
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -36,6 +37,15 @@ namespace editor {
       /// @brief Whether a chunk stored the cell before the edit.
       bool stored=true;
     };
+    /// @brief The whole map and its solidity before a safety copy was restored.
+    struct Restored {
+      /// @brief The map; null when only the solidity was restored.
+      std::unique_ptr<blit::Map> map;
+      /// @brief Solidity overrides.
+      TilePreview::SolidOverrides solid;
+      /// @brief Revision of the sidecar, when the step changes both files.
+      std::optional<uint64_t> sidecar_revision;
+    };
     /// @brief One map Undo step.
     struct TileEdit {
       size_t layer;uint64_t cell;
@@ -54,6 +64,8 @@ namespace editor {
       std::vector<CellEdit> cells{};
       /// @brief Previous layer properties, for a property edit.
       std::optional<LayerProperties> properties{};
+      /// @brief Previous map, for a restored safety copy.
+      std::optional<Restored> restored{};
     };
 
     /// @brief Saved and current revisions of one file of the document.

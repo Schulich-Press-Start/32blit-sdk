@@ -1,11 +1,14 @@
 #include "three_d_preview.hpp"
 #ifndef __EMSCRIPTEN__
+#include "animation_preview.hpp"
 #include "scene_preview.hpp"
 #include "scene_field_widgets.hpp"
 #include "project.hpp"
 #include "preview_image.hpp"
 #include "three_d_grid.hpp"
 #include "three_d_zone_overlay.hpp"
+#include "collision_tools_3d.hpp"
+#include "prefab_scene.hpp"
 #include "three_d_rotation.hpp"
 #include "three_d_transform.hpp"
 #include "three_d_game_frame.hpp"
@@ -21,8 +24,8 @@
 #include "entity_placement.hpp"
 #include "component_setup.hpp"
 #include "ragdoll_inspector.hpp"
-#include "sky_inspector.hpp"
 #include "shapes_3d.hpp"
+#include "sky_inspector.hpp"
 #include "scene_field_widgets.hpp"
 #include <misc/cpp/imgui_stdlib.h>
 #include "builtin_defaults.hpp"
@@ -277,6 +280,7 @@ namespace editor {
       // Particle effects move while this view is shown.
       bool play_particles=true;
       uint64_t particles_ms=0;
+      AnimationPreview animation;
       std::vector<sdk::ZoneDebug3D> zone_boxes;
       // Game-sized screen-UI overlay, rebuilt only when this key changes.
       bool show_screen_ui=true;
@@ -307,9 +311,10 @@ namespace editor {
       ImGui::PopID();
       return changed;
     }
-    // The Drop and Stand up buttons. They act on the running game's live component, so they work with unsaved tuning
-    // and never touch the document.
-    void ragdoll_buttons(RunningRagdolls &running,const sdk::SceneObject &object,const sdk::Ragdoll3D &tuning,bool has_animator) {
+    // The Drop, Hit and Stand up buttons. They act on the running game's live component, so they work with unsaved
+    // tuning and never touch the document.
+    void ragdoll_buttons(RunningRagdolls &running,const sdk::SceneObject &object,const sdk::Ragdoll3D &tuning,bool has_animator,
+                         const std::optional<RagdollHit> &hit,float &strength) {
       const std::string name=*object.name?object.name:object.key;
       const std::string blocker=!has_animator?"Add an Animator3D first."
         :object.prefab?"Place this prefab in the scene, then drop the placed entity.":running.blocker(name);
@@ -319,9 +324,18 @@ namespace editor {
       ImGui::SameLine();
       if(ImGui::Button("Stand up")) running.stand_up(name);
       if(blocker.empty()) item_tooltip("Give this character back to its clip in the running game.");
+      ImGui::BeginDisabled(!hit);
+      if(ImGui::Button("Hit") && hit) running.hit(name,tuning,*hit,strength);
+      if(blocker.empty() && hit) item_tooltip("Push this character at %s in the running game, the way this view looks.\n"
+        "To hit another bone, turn on Skeleton below the view and click it.",hit->bone.c_str());
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(-1);
+      slider_field("##strength",strength,0,20,"Strength %.1f m/s");
+      if(blocker.empty()) item_tooltip("Speed the hit adds where it lands. Only for trying: it is not saved, and your code sets its own.");
+      ImGui::EndDisabled();
       ImGui::EndDisabled();
       const auto status=running.status(name);
-      const std::string_view message=blocker.empty()?status.empty()?std::string_view("Drop tries these values in the running game, saved or not."):status:blocker;
+      const std::string_view message=blocker.empty()?status.empty()?std::string_view("Drop and Hit try these values in the running game, saved or not."):status:blocker;
       if(has_animator) wrapped_hint("%.*s",int(message.size()),message.data());
     }
     // `set_here` tells whether the entity itself sets a named field.
@@ -483,7 +497,11 @@ namespace editor {
     uint64_t generation=0;
     uint64_t frame=0;
     std::map<const ScenePreview *,PreviewView> scenes;
+    // The scene drawn last; another one starts its animation preview over.
+    const ScenePreview *shown_scene=nullptr;
     RunningRagdolls ragdolls;
+    // Strength of the inspector's Hit, in metres per second. Never saved.
+    float hit_strength=4;
     std::map<std::string,PreviewView,std::less<>> meshes;
     std::vector<PreviewImage> retired;
     // Small pictures of image files for the inspector.
@@ -746,8 +764,9 @@ namespace editor {
       SDL_SetTextureBlendMode(v.screen_ui.texture.get(),SDL_BLENDMODE_BLEND);
       SDL_SetTextureScaleMode(v.screen_ui.texture.get(),SDL_ScaleModeNearest);
     }
-    uint32_t canvas(PreviewView &v,uint32_t selected,ImGuiKey frame_key,ImGuiKey pan_key,bool selection_enabled,const sdk::Transform3D *transform=nullptr,const sdk::Affine3D *parent=nullptr) {
+    uint32_t canvas(PreviewView &v,uint32_t selected,ImGuiKey frame_key,ImGuiKey pan_key,bool selection_enabled,const sdk::Transform3D *transform=nullptr,const sdk::Affine3D *parent=nullptr,bool mouse_taken=false) {
       ImVec2 available=ImGui::GetContentRegionAvail();
+      available.y-=v.animation.controls_height();
       v.transform_result={};
       if(available.x<32 || available.y<32) {
         const view3d::Frame hidden{v.navigation.camera(),{}, {}};
@@ -801,7 +820,8 @@ namespace editor {
         }
       }
       draw->ChannelsSetCurrent(0);
-      const bool captured=orientation.captured||v.transform_result.captured;
+      const bool captured=mouse_taken||orientation.captured||v.transform_result.captured;
+      v.animation.hover(projection,io.MousePos,hovered&&!captured);
       if(hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {v.left_start=io.MousePos;v.left_dragged=false;}
       if(active && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         const float dx=io.MousePos.x-v.left_start.x,dy=io.MousePos.y-v.left_start.y;
@@ -824,7 +844,7 @@ namespace editor {
           v.navigation.yaw-=io.MouseDelta.x*.008f;v.navigation.pitch=std::clamp(v.navigation.pitch+io.MouseDelta.y*.008f,-1.55f,1.55f);v.image_dirty=true;
         }
       }
-      if(!captured && selection_enabled && hovered && ImGui::IsMouseHoveringRect(top,{top.x+size.x,top.y+size.y}) && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !io.KeyAlt && !io.KeyShift && !ImGui::IsKeyDown(pan_key) && !v.left_dragged) {
+      if(!captured && selection_enabled && hovered && ImGui::IsMouseHoveringRect(top,{top.x+size.x,top.y+size.y}) && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !io.KeyAlt && !io.KeyShift && !ImGui::IsKeyDown(pan_key) && !v.left_dragged && !v.animation.click()) {
         auto camera=v.navigation.camera();camera.aspect_ratio=aspect;
         sdk::ScenePick3D hit;sdk::Error3D error;
         selected=scene(v).pick(camera,io.MousePos.x-top.x,io.MousePos.y-top.y,uint16_t(size.x),uint16_t(size.y),hit,error)?hit.document_index:sdk::scene_end;
@@ -846,6 +866,7 @@ namespace editor {
         v.queued_frame=frame;
       }
       draw_grid3d(draw,{v.navigation.camera(),top,size},v.grid);
+      v.animation.draw_skeleton(draw,{v.navigation.camera(),top,size});
       // Rooms and doors, drawn as the exact boxes the visibility pass tested so the overlay
       // cannot disagree with the renderer. The view's own camera is the question being asked,
       // which is what an author orbiting around a level wants answered.
@@ -1005,6 +1026,11 @@ namespace editor {
     return prepared || !was_ready || unfinished;
   }
 
+  std::shared_ptr<sdk::ProjectAssets> ScenePreview::assets_3d(const fs::path &root) {
+    auto &context=*three_d_context_->impl_;context.project(root);
+    return context.assets;
+  }
+
   std::vector<std::string> ScenePreview::rig_names(std::string_view path, const char *list) const {
     std::vector<std::string> names;
     if(path.empty()) return names;
@@ -1017,6 +1043,10 @@ namespace editor {
       names.clear();
     }
     return names;
+  }
+
+  void ScenePreview::point_at_bone(uint32_t object,std::string_view name) {
+    if(three_d_context_) three_d_context_->impl_->scenes[this].animation.point_at_bone(object,name);
   }
 
   // Describes the scene a successful prepare just built, so the next draw does not prepare it again.
@@ -1246,6 +1276,30 @@ namespace editor {
     return count;
   }
 
+  std::string ScenePreview::unapplied_edits() const {
+    std::string text;
+    const auto add=[&](uint32_t object,std::string_view component,std::string_view field,std::string_view value) {
+      if(object>=scene_.objects().size()) return;
+      if(!text.empty()) text+='\n';
+      text.append(scene_.objects()[object].key).append(": ").append(component).append(" ").append(field).append(" = ").append(value);
+    };
+    for(const auto &[id,field]:inline_fields_) if(field.pending()) {
+      const auto *type=scene_.type(std::get<1>(id));const auto member=std::get<2>(id);
+      if(type && member<type->field_count) add(std::get<0>(id),type->name,type->fields[member].name,field.value);
+    }
+    if(!three_d_context_) return text;
+    const auto found=three_d_context_->impl_->scenes.find(this);
+    if(found==three_d_context_->impl_->scenes.end()) return text;
+    for(const auto &[index,inspector]:found->second.inspectors) inspector.each([&,index=index](const auto &draft) {
+      if(!draft.pending()) return;
+      using T=std::decay_t<decltype(draft.value)>;
+      const auto *name=sdk::component_info<T>()->name;
+      try {for(const auto &[field,value]:draft.changes()) add(index,name,field,value);}
+      catch(const std::exception &error) {add(index,name,"value",error.what());}
+    });
+    return text;
+  }
+
   void ScenePreview::select_problem() {
     uint32_t found=sdk::scene_end;
     for(const auto &[id,field]:inline_fields_) if(field.pending()) {found=std::get<0>(id);break;}
@@ -1372,7 +1426,8 @@ namespace editor {
         bool has_animator=false;
         try {has_animator=effective(scene_,index,registry_,animator);}
         catch(const std::exception &error) {notice_=error.what();}
-        ragdoll_buttons(context.ragdolls,object,value,has_animator);
+        ragdoll_buttons(context.ragdolls,object,value,has_animator,
+          view.scene?view.animation.hit(*view.scene,index,view3d::camera_basis(view.navigation.camera()).forward):std::nullopt,context.hit_strength);
       }
       ImGui::BeginDisabled(!editable);
       if constexpr(std::is_same_v<T,sdk::Transform3D>) {
@@ -1504,9 +1559,45 @@ namespace editor {
     return attempted;
   }
 
+  // The prefab gets a small scene of its own in the same renderer, so the edited scene is never touched.
+  void ScenePreview::draw_prefab_3d(const Project &project,bool frame,ImGuiKey frame_key,ImGuiKey pan_key) {
+    auto &context=*three_d_context_->impl_;context.use(project);
+    auto &view=context.meshes[prefab_view_name(path_)];
+    const std::string_view key=scene_.objects()[selected_prefab_].key;
+    const auto revision=(revision_<<20)^(three_d_epoch_<<10)^context.generation;
+    if(!prefab_scene_) prefab_scene_=std::make_unique<PrefabScene>();
+    auto &prefab=*prefab_scene_;
+    if(!collision_3d_) collision_3d_=std::make_unique<CollisionTools3D>();
+    const bool other=framed_prefab_!=key;
+    if(!view.attempted || other || view.revision!=revision_ || view.epoch!=three_d_epoch_ || view.generation!=context.generation) {
+      view.attempted=true;view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;
+      framed_prefab_=key;frame|=other;
+      // No rooms, game frame or full-screen UI around a single object.
+      view.show_zones=view.show_screen_ui=view.game_frame=false;
+      if(!build_prefab_scene(scene_,selected_prefab_,types_.data(),type_count_,prefab)) view.error=prefab.reason;
+      else context.prepare(view,prefab.document,registry_,false);
+    }
+    const bool ready=view.scene && view.error.empty();
+    const CollisionSubject3D shown{prefab.document,prefab.object,revision^(uint64_t(selected_prefab_)<<40)};
+    if(frame && ready) {
+      Bounds bounds=context.object_bounds(view,prefab.object);
+      V low,high;
+      if(collision_3d_->bounds(shown,*view.scene,*context.assets,low,high)) {bounds.include(low);bounds.include(high);}
+      view.navigation.frame(bounds);view.image_dirty=true;
+    }
+    const ImVec2 top=ImGui::GetCursorScreenPos(),size=ImGui::GetContentRegionAvail();
+    const bool taken=ready && edit_collision_3d({view.navigation.camera(),top,size},shown,selected_prefab_,*view.scene,*context.assets);
+    context.canvas(view,ready?prefab.object:sdk::scene_end,frame_key,pan_key,false,nullptr,nullptr,taken);
+    if(ready) collision_3d_->draw(ImGui::GetWindowDrawList(),{view.navigation.camera(),top,size},shown,false,*view.scene,*context.assets);
+    else collision_3d_->clear_notes();
+    const float legend=view.grid.enabled?ImGui::GetFontSize()+12.0f:0.0f;
+    viewport_notices(top,{top.x+size.x,top.y+size.y-legend},{{view.error,true},{prefab.reason,false},{notice_,true}});
+  }
+
   void ScenePreview::draw_three_d(const Project &project,ImGuiKey frame_key,ImGuiKey pan_key,Documents &documents) {
     auto &context=*three_d_context_->impl_;context.use(project);context.choices();auto &view=context.scenes[this];
     refresh_three_d();
+    if(!collision_3d_) collision_3d_=std::make_unique<CollisionTools3D>();
     // The game-frame guide and screen UI show the size the viewport renders at.
     const auto size=context.active_size();
     view.game_width=size.width;view.game_height=size.height;
@@ -1521,6 +1612,11 @@ namespace editor {
       if(!found) b=view.bounds;
       if(!found && selected_<scene_.objects().size()) {
         sdk::Affine3D t;if(view.scene&&view.scene->world_transform(selected_,t)) {b={};b.include({t.m[3],t.m[7],t.m[11]});}
+        // Something without a model, such as a wall made of a collider alone, is as large as its collision.
+        V low,high;
+        if(view.scene && collision_3d_->bounds({scene_,selected_,(revision_<<20)^(three_d_epoch_<<10)^context.generation},*view.scene,*context.assets,low,high)) {
+          b={};b.include(low);b.include(high);
+        }
       }
       view.navigation.frame(b);view.image_dirty=true;
     }
@@ -1532,7 +1628,7 @@ namespace editor {
     toolbar_right({gizmo_names[0],gizmo_names[1],gizmo_names[2]});
     for(int mode=0;mode<3;++mode) {
       if(mode) toolbar_next(gizmo_names[mode]);
-      if(mode_button(gizmo_names[mode],view.gizmo_mode==mode)) view.gizmo_mode=mode;
+      if(mode_button(gizmo_names[mode],collision_edit_.empty() && view.gizmo_mode==mode)) {view.gizmo_mode=mode;collision_edit_.clear();}
       item_tooltip("%s (%s)",gizmo_names[mode],gizmo_keys[mode]);
     }
     if(ImGui::BeginPopup("3D view options")) {
@@ -1541,6 +1637,8 @@ namespace editor {
       ImGui::Checkbox("Screen UI",&view.show_screen_ui);
       ImGui::Checkbox("Rooms and doors (view only)",&view.show_zones);
       item_tooltip("Wireframe Zone3D rooms and Portal3D openings, coloured by what this view's camera submits.");
+      ImGui::Checkbox("Collision shapes (view only)",&show_collision_);
+      item_tooltip("Show the colliders, characters and triggers of every entity, as the game uses them. The selected entity always shows its own.");
       ImGui::Checkbox("Play particles (view only)",&view.play_particles);
       item_tooltip("Turn this off to hold the particle effects still, which also saves battery.");
       ImGui::TextUnformatted("Grid metres");ImGui::SameLine();
@@ -1589,8 +1687,24 @@ namespace editor {
       try {if(effective(scene_,selected_,registry_,selected_transform)&&!sdk::validate_transform3d(selected_transform)&&view.scene&&view.scene->parent_transform(selected_,selected_parent)) editable_transform=&selected_transform;}
       catch(const std::exception &exception) {notice_=exception.what();}
     }
-    const ImVec2 canvas_min=ImGui::GetCursorScreenPos(),canvas_available=ImGui::GetContentRegionAvail();
-    selected_=context.canvas(view,selected_,frame_key,pan_key,true,editable_transform,&selected_parent);
+    if(std::exchange(context.shown_scene,this)!=this) view.animation.reset();
+    const bool selected=selected_<scene_.objects().size();
+    if(view.animation.update(view.error.empty()?view.scene.get():nullptr,selected?selected_:sdk::scene_end,selected?scene_.objects()[selected_].key:"",
+                             context.generation+three_d_epoch_,context.ragdolls.game_running(),ImGui::GetIO().DeltaTime)) view.image_dirty=true;
+    if(view.animation.playing()) request_frame(1000.0/30);
+    const float controls=view.animation.controls_height();
+    const ImVec2 canvas_min=ImGui::GetCursorScreenPos();
+    ImVec2 canvas_available=ImGui::GetContentRegionAvail();
+    canvas_available.y-=controls;
+    const auto collision_revision=(revision_<<20)^(three_d_epoch_<<10)^context.generation;
+    const bool collision_ready=view.scene && view.error.empty();
+    const bool collision_taken=collision_ready && edit_collision_3d({view.navigation.camera(),canvas_min,canvas_available},
+                                                                   {scene_,selected_,collision_revision},selected_,*view.scene,*context.assets);
+    selected_=context.canvas(view,selected_,frame_key,pan_key,true,collision_edit_.empty()?editable_transform:nullptr,&selected_parent,collision_taken);
+    // A finished drag changed the document; the next frame shows it with its own revision.
+    if(collision_ready) collision_3d_->draw(ImGui::GetWindowDrawList(),{view.navigation.camera(),canvas_min,canvas_available},
+                                            {scene_,selected_,(revision_<<20)^(three_d_epoch_<<10)^context.generation},show_collision_,*view.scene,*context.assets);
+    else collision_3d_->clear_notes();
     // The grid legend sits on the canvas's bottom row; keep notices above it.
     const float legend=view.grid.enabled?ImGui::GetFontSize()+12.0f:0.0f;
     viewport_notices(canvas_min,{canvas_min.x+canvas_available.x,canvas_min.y+canvas_available.y-legend},
@@ -1626,6 +1740,7 @@ namespace editor {
       }
       ImGui::EndDragDropTarget();
     }
+    view.animation.draw_controls(view.scene.get());
   }
 }
 #endif

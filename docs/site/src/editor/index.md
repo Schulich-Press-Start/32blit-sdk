@@ -19,16 +19,23 @@ This manual describes the Windows desktop editor built from `editor/` in the SDK
 | --- | --- | --- |
 | Scene Viewport | 2D scenes and tile maps | [2D Scene Viewport](scene-viewport.md) |
 | Entities, Prefabs | Objects in the active scene and their components | [Entities, prefabs and the inspector](entities.md) |
+| Scene Viewport, Entities | Collision shapes and categories | [Set up collision](collision.md) |
 | Layers | Map layers of the active scene | [2D Scene Viewport](scene-viewport.md#layers) |
-| Project Files, Documents | Every file in the project, and plain text files | [Project Files and Documents](project-files.md) |
-| VFX | Particle effects and their layers | [Effects and particles](vfx.md) |
-| Input | Input bindings for named actions | [Input bindings](input.md) |
-| Scene Viewport (3D) | 3D scenes, lighting and materials | [3D scenes](three-d.md) |
+| Scene Viewport (3D) | 3D scenes, lighting and materials | [3D scenes](three-d.md) and [Rooms, doors and distance meshes](rooms-portals.md) |
 | Meshes | Imported models and their preview | [Meshes and model import](meshes-import.md) |
+| Tilesets | Tile properties, tile animations and terrain sets | [Tilesets](tilesets.md) |
+| Sprites | Sprite sheets and their clips | [Sprites and clips](sprites.md) |
+| UI | Menus and screen layouts | [UI layouts](ui-layouts.md) |
+| Audio | Sound cues | [Audio cues](audio.md) |
+| VFX | 2D particle effects and their layers | [Effects and particles](vfx.md) |
+| Input | Input bindings for named actions | [Input bindings](input.md) |
+| Images, Fonts | PNGs and bitmap fonts, for viewing | [Fonts and images](fonts-images.md) |
+| Project Files, Documents | Every file in the project, and plain text files | [Project Files and Documents](project-files.md) |
+| Tools, Live | The log, the console and the values of a running game | [Logs, console and live editing](logs-and-console.md) |
 
 ## Running games
 
-- [Play, preview and build](play-and-build.md): run a scene or the whole game from the editor.
+- [Play, preview and build](play-and-build.md): **Preview**, **Run** and **Live Run**, and what each one does.
 - [Logs, console and live editing](logs-and-console.md): read the game log, send console commands and change live values.
 - [Troubleshooting](troubleshooting.md): common problems and their fixes.
 

@@ -68,9 +68,21 @@ The editor runs the preset named in the project's `blit-project.json`. To build 
 
 Then start the editor from the UCRT64 shell, so it inherits the compiler's `PATH`, and reopen the project.
 
+## Building from VS Code
+
+VS Code works with both compilers.
+
+1. Install the extensions **C/C++** and **CMake Tools**.
+2. Choose **File > Open Folder...** and open the project folder itself, the one with `CMakeLists.txt`.
+3. If the SDK is not found by itself, set the environment variable `32BLIT_DIR` to the SDK folder and restart VS Code. For MSYS2, start VS Code from the UCRT64 shell.
+4. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, run **CMake: Select Configure Preset** and choose `windows` or `windows-mingw`. Then run **CMake: Configure**.
+5. Press <kbd>F7</kbd> to build.
+
+If VS Code underlines `#include "32blit.hpp"`, run **C/C++: Change Configuration Provider** and choose **CMake Tools**.
+
 ## The game target
 
-`CMakeLists.txt` in a new project looks like this:
+The important part of `CMakeLists.txt` in a new project looks like this:
 
 ```cmake
 cmake_minimum_required(VERSION 3.21)
@@ -88,8 +100,7 @@ else()
 endif()
 ```
 
-- `BLIT_SCENE_3D` follows `scene3d` in `blit-project.json`, which **File > 3D Game** in the editor changes. The value in the `option` line only counts for a project without that setting.
-
+- `BLIT_SCENE_3D` follows `scene3d` in `blit-project.json`, which **File > 3D Game** in the editor changes. Without the editor, write `"scene3d": true` there yourself. The value in the `option` line only counts for a project without that setting.
 - `blit_scene_game(target SOURCES ...)` builds a desktop game linked with the World and Game scene libraries. Add `THREE_D` to link the 3D renderer as well.
 - `PRECOMPILED_HEADERS`, as in `blit_scene_game(game PRECOMPILED_HEADERS SOURCES game.cpp)`, makes rebuilding an edited source about twice as fast in Visual Studio Debug builds. New projects have it; add it to an older project yourself. It includes `game_scene.hpp` before every C++ source and uses about 80 MB in the build folder. Keep the `#include` lines in your sources: Release, Linux and handheld builds don't precompile. Leave it out if a source must define a macro, such as `_USE_MATH_DEFINES`, before the first standard header.
 - Before each build it copies the project's manifest, scenes and assets into a `data` folder next to the executable. You never list image files in CMake.
@@ -112,7 +123,7 @@ cmake --build build-mingw-release --target game
 cmake --install build-mingw-release --prefix dist
 ```
 
-Share all of `dist/bin/`: the executable, its DLLs and the `data` folder. The install step adds the redistributable MSVC runtime for MSVC Release builds, and the imported DLLs for MinGW builds.
+Share all of `dist/bin/`: the executable, its DLLs, the `data` folder and `LICENSES.txt`. See [Sharing your game](sharing.md). The install step adds the redistributable MSVC runtime for MSVC Release builds, and the imported DLLs for MinGW builds.
 
 ## Building the editor
 

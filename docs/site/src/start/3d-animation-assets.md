@@ -90,8 +90,18 @@ A key is `[time, x,y,z, rx,ry,rz,rw, sx,sy,sz]`. Time is seconds from the start 
 The loaders sit beside `mesh3d` and behave the same way: cached while anything holds them, counted in `stats()`, and throwing `ProjectAssetError` with the file and field named.
 
 ```cpp
-const auto rig = assets->skeleton3d("assets/rig/actor.skel.json");
-const auto clips = assets->animation3d("assets/rig/actor.anim3d.json");
+#include "game_scene.hpp"
+#include "project_assets.hpp"
+#include <memory>
+
+std::shared_ptr<const sdk::SkeletonAsset3D> rig;
+std::shared_ptr<const sdk::AnimationAsset3D> clips;
+
+void load_actor(sdk::GameScene &game) {
+  std::shared_ptr<sdk::ProjectAssets> assets = game.project_assets();
+  rig = assets->skeleton3d("assets/rig/actor.skel.json");
+  clips = assets->animation3d("assets/rig/actor.anim3d.json");
+}
 ```
 
 `MeshAsset3D::skin`, `SkeletonAsset3D::bones` and `AnimationAsset3D::clips` are decoded, validated arrays. Every rule on this page is enforced at load, with a message naming the file and the field: `skin[12] weights must sum to exactly 255.`, `bones[5].parent must be -1 or an earlier bone (0 to 4).`, `clips[0].duration must be at least the last keyframe time (1.000000s).` The editor runs the same checks before it saves a file, so a mistake surfaces while you are editing rather than at the next load.
@@ -106,6 +116,7 @@ Those three files plus a mesh that carries `skin` are what [[sdk::Animator3D]] p
 
 ## Related
 
+- [Preview animations](../editor/three-d.md#preview-animations) - play the clips and see the bones in the editor.
 - [Meshes and model import](../editor/meshes-import.md) - importing models, and what the importer skips today.
 - [Materials and textures](3d-materials.md) - the other mesh streams.
 - [3D scenes](3d-scenes.md) - components, and how scenes load assets.

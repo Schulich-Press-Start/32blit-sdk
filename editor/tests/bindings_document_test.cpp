@@ -85,6 +85,16 @@ namespace {
     CHECK(unterminated.text() == "menu keyboard Escape\ndash fallback B\n");
   }
 
+  void shoulder_buttons_round_trip_as_fallback_rows() {
+    BindingsDocument document("");
+    for(const char *name : {"L", "R", "L2", "R2"}) document.set_fallback(std::string("act_") + name, name);
+    CHECK(document.text() == "act_L fallback L\nact_R fallback R\nact_L2 fallback L2\nact_R2 fallback R2\n");
+    const BindingsDocument loaded(document.text());
+    CHECK(loaded.text() == document.text());
+    for(std::size_t i = 0; i < 4; ++i) CHECK(loaded.lines()[i].kind == sdk::BindingLineKind::Fallback);
+    CHECK(editor::validate_bindings(loaded, std::nullopt).empty());
+  }
+
   void action_names_are_one_unique_word() {
     const std::vector<editor::ActionRow> rows{{"jump"}, {"menu"}};
     CHECK(editor::action_name_problem("dash", rows).empty());
@@ -147,6 +157,9 @@ namespace {
   void declared_actions_come_from_the_registry_actions_array() {
     CHECK(!editor::read_declared_actions(Json{{"version", 1}, {"components", Json::object()}}));
     CHECK(!editor::read_declared_actions(Json{{"actions", Json::array()}}));
+    const auto shoulders = editor::read_declared_actions(Json::parse(
+      R"({"actions": [{"name": "aim", "fallback": "L"}, {"name": "map", "fallback": "R2"}]})"));
+    CHECK(shoulders && (*shoulders)[0].fallback == "L" && (*shoulders)[1].fallback == "R2");
     const auto actions = editor::read_declared_actions(Json::parse(
       R"({"actions": [{"name": "jump", "fallback": "A"}, {"name": "photo", "fallback": null}]})"));
     CHECK(actions && actions->size() == 2);
@@ -162,6 +175,7 @@ int main() {
   edits_keep_comments_unknown_lines_and_spacing_byte_for_byte();
   adding_to_an_empty_file_ends_it_with_a_line_feed();
   actions_are_added_renamed_and_deleted_through_their_rows();
+  shoulder_buttons_round_trip_as_fallback_rows();
   action_names_are_one_unique_word();
   rows_list_declared_actions_first_with_both_fallback_sources_then_file_only_actions();
   validation_reports_errors_warnings_and_notes_on_their_lines();

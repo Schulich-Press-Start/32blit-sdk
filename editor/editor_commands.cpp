@@ -101,6 +101,22 @@ namespace editor {
       save_views(true);
       list_problems(problems, true);
     }
+#ifndef __EMSCRIPTEN__
+    void unsaved_files(std::vector<UnsavedFile> &files) const override {
+      each_file([&](const ScenePreview &view, bool map) { view.unsaved_file(map, files); });
+    }
+    bool restore_copy(const std::string &kind, const std::string &path, const SafetyContent &content) override {
+      if(kind != "Scene" && kind != "Map") return false;
+      const auto &scenes = editor_.scenes_;
+      // A map can already be open below its scene.
+      const auto shown = std::find_if(scenes.begin(), scenes.end(), [&](const auto &scene) { return kind == "Map" && scene->file_path(true) == path; });
+      editor_.open_scene(shown == scenes.end() ? path : (*shown)->path());
+      auto &view = *editor_.active_scene_;
+      if(kind == "Map") view.restore_map(editor_.project_, content);
+      else view.restore_scene(editor_.project_, content.files.at(0).bytes);
+      return true;
+    }
+#endif
 
   private:
     // Calls visit(view, map) for each scene and map once, although several views can share one map.
@@ -167,6 +183,14 @@ namespace editor {
         problems.push_back({path, error, [&documents, panel, path] { documents.show_tab(panel, path); }});
       });
     }
+#ifndef __EMSCRIPTEN__
+    void unsaved_files(std::vector<UnsavedFile> &files) const override { editor_.documents_.unsaved_files(files); }
+    bool restore_copy(const std::string &kind, const std::string &path, const SafetyContent &content) override {
+      if(kind != "Document") return false;
+      editor_.documents_.restore_copy(path, content.files.at(0).bytes);
+      return true;
+    }
+#endif
 
   private:
     // The Documents panel and the kind of file the menus name, for the edited panel.

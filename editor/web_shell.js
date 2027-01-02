@@ -26,6 +26,11 @@
     return !projectName || window.confirm('Replace the current project? Edits not in a downloaded ZIP will be lost.');
   }
 
+  // The project lives in this page's memory, so leaving the page loses it.
+  window.addEventListener('beforeunload', event => {
+    if (projectName) event.preventDefault();
+  });
+
   Module['canvas'] = canvas;
   Module['editorReady'] = () => {
     ready = true;

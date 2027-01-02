@@ -188,5 +188,6 @@ In the inspector, the `asset` field is a dropdown of the project's `.vfx.json` f
 With **View options... > Play effects** on, the 2D Scene Viewport plays every placed effect whose `playing` or `emitting` field is on, using the SDK's own drawing and the runtime layer order. All effects loop on one shared clock. Playback in the viewport is a preview only and does not change the scene. See [Effects in the viewport](scene-viewport.md#effects-in-the-viewport).
 
 ![The particle gallery scene with Play effects on](../images/editor/vfx/viewport-effects.png)
+<!-- shot: editor/vfx/viewport-effects.png | retake with the current menu bar: all four effects playing in the Scene Viewport; examples/particle-gallery, scenes/main.scene -->
 
 For the step-by-step version, see the tutorial [Make and place a particle effect](tutorials/particle-effect.md). For controlling effects from game code, see [Particles](../api/particles.md).

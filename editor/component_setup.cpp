@@ -100,6 +100,9 @@ namespace editor {
     const auto &entity = scene.objects()[object];
     for(const auto &entry : companions) {
       if(component != entry.component) continue;
+      const std::string_view needs = entry.needs;
+      // A prefab has no place of its own: the entity that uses it, or the game that spawns it, can bring one.
+      if(entity.prefab && (needs == "Transform2D" || needs == "Transform3D")) continue;
       const auto id = scene.type_id(entry.needs);
       // Scene components include the ones inherited from the entity's prefab.
       if(id != UINT16_MAX && !scene.has_component(entity, id))

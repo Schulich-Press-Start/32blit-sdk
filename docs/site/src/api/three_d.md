@@ -16,7 +16,7 @@ The 3D library is a software renderer and a CPU physics world. It draws into an 
 
 In CMake, load the component with `find_package(32BLIT CONFIG REQUIRED COMPONENTS ThreeD)` and link `Blit3D`. A saved-scene game made with `blit_scene_game(game THREE_D SOURCES game.cpp)` gets the 3D library and the scene adapter automatically. Your own code stays C++17.
 
-This page is the reference for the renderer and physics. The **3D games** guides in Getting started explain how to build a game with them: [3D scenes in code](../start/3d-scenes.md), [Materials, textures and vertex colours](../start/3d-materials.md), [Sprites, billboards and world UI](../start/3d-billboards.md), [Lighting and shadows](../start/3d-lighting.md), [3D performance and pitfalls](../start/3d-performance.md) and [3D reprojection](../start/3d-reprojection.md).
+This page is the reference for the renderer and physics. The **3D games** guides in Getting started explain how to build a game with them: [3D scenes in code](../start/3d-scenes.md), [Materials, textures and vertex colours](../start/3d-materials.md), [Sprites, billboards and world UI](../start/3d-billboards.md), [3D physics](../start/3d-physics.md), [Lighting and shadows](../start/3d-lighting.md), [3D performance and pitfalls](../start/3d-performance.md) and [3D reprojection](../start/3d-reprojection.md).
 
 ## Coordinates and units
 
@@ -152,7 +152,7 @@ The render size is fixed when the game is compiled, and a running game cannot ch
 
 [[sdk::Renderer3D::render]] needs an RGB565 surface of exactly the render size. In a build with an output scale, render to a surface of your own and enlarge it to the screen with [[sdk::upscale3d]]; scenes do this for you. It clears the surface to `Config3D::clear_color`, draws, and ignores the surface's clip rectangle. Larger sizes cost more renderer memory outside the resource budget, and more time per frame. The 32blit handheld supports only 160x120 and 320x240.
 
-An editor project stores its size in `blit-project.json` as `"render3d": {"width": 480, "height": 272}`, set from **File > Project Rendering > 3D Resolution** ([Projects](../editor/projects.md#project-rendering)). The saved choice overrides the CMake values when the project is built. A game build larger than the desktop simulator's default 480x272 panel needs `--panel`, for example `game.exe --panel 640x480`.
+An editor project stores its size in `blit-project.json` as `"render3d": {"width": 480, "height": 272}`, set from **File > Project Rendering > 3D Resolution** ([Projects](../editor/projects.md#project-rendering)). The saved choice overrides the CMake values when the project is built. A game screen larger than the desktop simulator's default 320x240 panel needs `--panel`, for example `game.exe --panel 640x480`.
 
 > Note: The editor itself switches between all four sizes while it runs (**View > Viewport resolution**). To do that it compiles the renderer once per size, setting `BLIT3D_RENDER_VARIANTS` in CMake. Each copy places its size-dependent declarations in its own inline namespace through the `BLIT3D_VARIANT_BEGIN` and `BLIT3D_VARIANT_END` macros in `render_variant.hpp`. This is for the editor only. A game builds one size, the macros expand to nothing, and you never write them.
 
@@ -181,9 +181,18 @@ A normal mesh is frozen when it is created: only the instance transform moves it
 - Positions must stay finite; a deformed mesh whose bounds grow re-quantises against the box its new vertices actually occupy, so precision follows the shape rather than a guess made at load. The bounding volume for culling is finished from that same box: the update never walks the mesh a second time.
 
 ```cpp
-sdk::Mesh3D actor = renderer->create_dynamic_mesh(rest_view, error);
-// Each frame, after blending the pose on the CPU:
-renderer->update_dynamic_mesh(actor, pose_positions, pose_normals, vertex_count, error);
+#include "three_d.hpp"
+
+// Call this once, with the vertices in their rest pose.
+sdk::Mesh3D create_actor(sdk::Renderer3D &renderer, const sdk::Mesh3DView &rest_view, sdk::Error3D &error) {
+  return renderer.create_dynamic_mesh(rest_view, error);
+}
+
+// Call this each frame, after blending the pose on the CPU.
+bool update_actor(sdk::Renderer3D &renderer, sdk::Mesh3D actor, const sdk::Vec3D *pose_positions,
+                  const sdk::Vec3D *pose_normals, size_t vertex_count, sdk::Error3D &error) {
+  return renderer.update_dynamic_mesh(actor, pose_positions, pose_normals, vertex_count, error);
+}
 ```
 
 ### Playing skeletal animation without a scene
@@ -192,11 +201,27 @@ renderer->update_dynamic_mesh(actor, pose_positions, pose_normals, vertex_count,
 
 ```cpp
 #include "skeleton_3d.hpp"
+#include "three_d.hpp"
 
-// Filled once while loading: bones with their inverse_bind, and the clips.
+const size_t bone_count = 20;
+const size_t vertex_count = 600;
+const int spine = 1; // the bone where the upper body starts
+
+// Filled once while loading: bones with inverse_bind and has_inverse_bind set, and the clips.
 sdk::SkeletonBone3D bones[bone_count];
-sdk::AnimationClip3D idle, run, aim;
+sdk::AnimationClip3D idle, run;
 sdk::SkeletonPlayer3D player;
+
+// The mesh in its rest pose, also filled while loading: two bones for each vertex, and the share of the first.
+sdk::Vec3D rest_position[vertex_count], rest_normal[vertex_count];
+unsigned bone_a[vertex_count], bone_b[vertex_count];
+float weight_a[vertex_count];
+
+// The mesh in the pose on show. actor comes from create_dynamic_mesh.
+sdk::Vec3D position[vertex_count], normal[vertex_count];
+sdk::Mesh3D actor;
+
+void play_footstep(); // your own function
 
 void load_character() {
   player.set_skeleton(bones, bone_count);
@@ -216,12 +241,12 @@ void update_character() {
   if(player.state(sdk::AnimationPart3D::Body).passed(0.15f)) play_footstep();
 }
 
-void draw_character(sdk::Error3D &error) {
+void draw_character(sdk::Renderer3D &renderer, sdk::Error3D &error) {
   sdk::Affine3D palette[bone_count];
   if(!player.palette(sdk::Affine3D{}, palette)) return;
   for(size_t i = 0; i < vertex_count; ++i)
     sdk::skin_vertex3d(palette, bone_a[i], bone_b[i], weight_a[i], rest_position[i], rest_normal[i], position[i], normal[i]);
-  renderer->update_dynamic_mesh(actor, position, normal, vertex_count, error);
+  renderer.update_dynamic_mesh(actor, position, normal, vertex_count, error);
 }
 ```
 
@@ -269,7 +294,9 @@ Casting is expensive and the price is not proportional to what you can see. With
 ```cpp
 #include "round_shadow_3d.hpp"
 
-// The level of this game is a grid of blocks with flat tops.
+// Your own function: the level of this game is a grid of blocks with flat tops.
+float block_height(float x, float z);
+
 bool block_below(sdk::Vec3D origin, float distance, sdk::RoundShadowGround3D &ground) {
   const float top = block_height(origin.x, origin.z);
   if(top > origin.y || origin.y - top > distance) return false;
@@ -277,11 +304,11 @@ bool block_below(sdk::Vec3D origin, float distance, sdk::RoundShadowGround3D &gr
   return true;
 }
 
-void place_shadow(sdk::Vec3D feet, sdk::Error3D &error) {
+void place_shadow(sdk::Renderer3D &renderer, sdk::Vec3D feet, sdk::Error3D &error) {
   sdk::RoundShadowStyle3D style;
   sdk::RoundShadow3DValue shadow;
   const bool found = sdk::find_round_shadow3d(feet, style, block_below, shadow);
-  renderer->set_round_shadows(&shadow, found ? 1 : 0, error);
+  renderer.set_round_shadows(&shadow, found ? 1 : 0, error);
 }
 ```
 
@@ -407,7 +434,7 @@ A `.material.json` file (version 1) has an optional `color` (`[r, g, b]`, 0 to 2
 | `linear_damping`, `angular_damping`, `gravity_scale` | Slowing and gravity per body |
 | `can_sleep`, `trigger` | Sleeping when at rest; a trigger reports contacts without colliding |
 
-Move dynamic bodies with impulses ([[sdk::Physics3D::apply_impulse]], [[sdk::Physics3D::apply_impulse_at]]), forces ([[sdk::Physics3D::apply_force]], which apply during the next step only), or [[sdk::Physics3D::set_velocity]]. Read the result with [[sdk::Physics3D::body_state]]. Shape and offset cannot change after creation; [[sdk::Physics3D::set_properties]] changes the mode and material.
+Move dynamic bodies with impulses ([[sdk::Physics3D::apply_impulse]], [[sdk::Physics3D::apply_impulse_at]]), forces ([[sdk::Physics3D::apply_force]], which apply during the next step only), or [[sdk::Physics3D::set_velocity]]. Read the result with [[sdk::Physics3D::body_state]]. Shape and offset cannot change after creation; [[sdk::Physics3D::set_properties]] changes the mode and material, and [[sdk::Physics3D::set_filter]] the `category` and `mask`. Two bodies collide only when each one's mask has the other one's category.
 
 ```cpp
 #include "physics_3d.hpp"
@@ -498,7 +525,7 @@ void render(uint32_t time) {
 }
 ```
 
-The 3D components a scene can hold are `Transform3D`, `Parent3D`, `MeshRenderer3D`, `Camera3D`, `Light3D`, `Motion3D`, `Sprite3D`, `Ui3D` and the physics components `RigidBody3D`, `Collider3D`, `Velocity3D`, `Joint3D`, `Rope3D` and `BuoyancyZone3D`. The [World](world.md) page covers components in general.
+Every component a 3D scene can hold is listed in [All 3D components](../start/3d-scenes.md#all-3d-components). The [World](world.md) page covers components in general.
 
 `game3d->scene()` returns the `Scene3D`. Its `physics()` and `physics_body(entity)` give access to the scene's [[sdk::Physics3D]] world for queries, impulses and forces.
 

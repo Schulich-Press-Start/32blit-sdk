@@ -33,6 +33,13 @@ namespace {
     CHECK(adds(need(document, "loose", "RigidBody3D"), "Transform3D"));
   }
 
+  void a_prefab_may_leave_its_position_to_the_entity() {
+    sdk::SceneDocument document({});
+    load(document, "prefab slime\n  RigidBody3D\nentity one : slime\n");
+    CHECK(adds(editor::component_need(document, document.find_object("slime", true), "RigidBody3D"), "Collider3D"));
+    CHECK(adds(need(document, "one", "RigidBody3D"), "Transform3D"));
+  }
+
   void required_files_are_asked_for_one_at_a_time() {
     sdk::SceneDocument document({});
     load(document,
@@ -108,6 +115,7 @@ namespace {
 
 int main() {
   missing_companions_come_before_missing_values();
+  a_prefab_may_leave_its_position_to_the_entity();
   required_files_are_asked_for_one_at_a_time();
   an_upper_body_clip_asks_for_its_bone();
   null_entity_references_count_as_missing();

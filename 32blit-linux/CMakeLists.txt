@@ -45,6 +45,7 @@ function(blit_executable NAME)
 	blit_executable_args(${ARGN})
 
 	add_executable(${NAME} ${SOURCES})
+	blit_licenses(${NAME})
 
 	target_link_libraries(${NAME} -Wl,--whole-archive BlitHalLinux -Wl,--no-whole-archive)
 

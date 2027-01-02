@@ -27,6 +27,18 @@ The manifest's `exe` does not match where the build writes the game. For the Vis
 **"Preview requires the 320x240 generic player at platform preview_profiles..."** (or another size).
 The project has a 3D resolution in `render3d`, and the preview needs the generic player built for that size. Install the matching runtime profile and add its path under the platform's `preview_profiles`, or set **File > Project Rendering > 3D Resolution** back to **Build default**.
 
+**Windows says it cannot replace the game's `.exe`.**
+A copy of the game is still running. Close every game window, or click **Stop**, and build again.
+
+**The game runs on my computer but not on another one.**
+Share the whole folder with the game: the executable, the DLL files beside it and the `data` folder. See [Sharing your game](../start/sharing.md).
+
+**A 3D scene works in the editor but not with Run.**
+The project builds a 2D game. Choose **File > 3D Game** and click **Run**. See [Run a 3D scene](three-d.md#run-a-3d-scene).
+
+**"Live Run needs the 32blit SDK folder."**
+The editor cannot find the SDK. Set the environment variable `32BLIT_DIR` to the SDK folder and start the editor again.
+
 **Live Run never reaches "Live Run is on".**
 **Live Run** runs `tools/blit-tools/blit_tools.py` from the SDK folder with Python. Check that `python` 3.9 or newer works in a new terminal, and read the log for its error.
 
@@ -87,6 +99,17 @@ Keyboard and gamepad rows apply only to the desktop build. On the device each ac
 **Actions declared in my code do not appear.**
 The panel reads them from `registry.json`. Build the game (or its registry target) so the registry includes them, then reopen the file.
 
+## 2D scenes
+
+**My sprite does not appear in the game.**
+Check these in order: the entity has a `Transform2D` and a `Sprite`; `asset` names the sprite without `.sprite.json`; `visible` is ticked; the entity is inside the camera's frame; the scene is saved. Then look at `layer`: a sprite with a smaller number is drawn in front of one with a larger number.
+
+**A wall is drawn, but the player walks through it.**
+A tile that looks like a wall is only a picture. Mark it **Solid** in the **Tilesets** panel, and move the player with code that checks the map, such as `GameScene::sweep`. A `BoxCollider2D` on its own does not stop anything either. See [Tilesets](tilesets.md) and [Collision categories](entities.md#collision-categories).
+
+**The letters of my bitmap font are in the wrong places.**
+The tile size or the order of the letters does not match the picture. See [Fonts and images](fonts-images.md).
+
 ## 3D views and models
 
 **The game does not load a 3D scene, or the log names an unknown component such as `Transform3D`.**
@@ -100,6 +123,12 @@ Install them once with `python -m pip install -e tools/blit-tools` in the SDK fo
 
 **Files changed outside the editor do not appear in the 3D view.**
 Click **Reload 3D assets** in the 3D view's **View options...**, or **Reload 3D Assets** in **Meshes**.
+
+**"Dynamic RigidBody3D needs a rigid/uniform-scale parent", or another physics message.**
+The scene breaks one of the rules for bodies and colliders. They are listed in [Rules for bodies](../start/3d-physics.md#rules-for-bodies).
+
+**Objects do not fall in the editor view.**
+The view shows the start of the scene and does not run the simulation. Use **Preview** or **Run**.
 
 **A texture is rejected.**
 3D textures must be PNG or JPEG images whose width and height are powers of two (such as 64, 128 or 256), at most 2048 pixels. For transparent areas, use a PNG with an alpha channel rather than an RGB image with a black border.
@@ -119,7 +148,13 @@ Gradients from vertex colours blend only with **Gouraud** lighting. Set the `Mes
 ## Components and saving
 
 **My custom component is missing from Add Component.**
-The editor lists components from the project's `registry.json`. Build your project's registry target, copy the generated `registry.json` from the build folder over the project's `registry.json` (or point the manifest's `registry` at it), and reopen the project.
+The editor lists components from the project's `registry.json`. Build the game once and reopen the project. Check that the file with `SDK_COMPONENT` is also in the sources of `blit_component_metadata` in `CMakeLists.txt`. See [Custom components](entities.md#custom-components).
 
 **Saving is refused because the file changed on disk.**
 Another program changed the file after the editor opened it. Close the tab without saving, or revert, and reopen the file to see the new version.
+
+**The editor or the computer stopped before I saved.**
+Start the editor and open the same project. **Restore unsaved work?** lists the copies the editor made, usually from a few seconds before it stopped. Choose **Restore**, check the work and save it. See [Safety copies](interface.md#safety-copies).
+
+**The menu bar says "No safety copy".**
+The editor could not write a copy, for example because the disk is full. Hover the text to see the reason. Save your work; the editor tries again by itself.
