@@ -78,7 +78,7 @@ void hours_wrap_and_round() {
 void tints_colour_the_sky_gradually() {
   const DayState3D noon = day_state3d(12, 0), night = day_state3d(0, 0);
   const auto tinted = [](DayState3D state, Color3D tint) {
-    tint_sky3d(state, {tint, tint, tint, tint});
+    tint_sky3d(state, {tint, tint, tint, tint, tint});
     return state;
   };
   for(const DayState3D &day : {noon, night}) {

@@ -39,12 +39,20 @@ struct Sky3DValue {
   float stars = 0;
   /// @brief Colour of thin, lit cloud.
   Color3D cloud_light{255, 255, 255};
-  /// @brief Colour of thick cloud.
+  /// @brief Colour of thick cloud; soft clouds only go about half the way to it.
   Color3D cloud_shadow{186, 198, 216};
   /// @brief How much of the sky is cloudy, from 0 to 1; 0 skips the whole pass.
   float clouds = 0;
   /// @brief Position of the clouds in turns, from 0 to 1. The sky at 1 equals the sky at 0, so a clock can wrap.
   float cloud_phase = 0;
+  /// @brief How soft the clouds' edges are, from 0, a cartoon with one lit and one shaded tone, to 1.
+  float cloud_softness = 1;
+  /// @brief How much small detail the clouds have, from 0 to 1.
+  float cloud_detail = .5f;
+  /// @brief Size of the clouds, from 0.1 to 4. The pattern repeats sooner when they are small.
+  float cloud_size = 1;
+  /// @brief The clouds' shape from Renderer3D::create_cloud_shape(), or empty for the built-in one.
+  Texture3D cloud_shape{};
   /// @brief Strength of the lens flare drawn by the presenter, from 0 to 1.
   float lens_flare = 0;
   /// @brief A painted sky from Renderer3D::create_sky_picture(), or empty. It is drawn instead of the gradient,

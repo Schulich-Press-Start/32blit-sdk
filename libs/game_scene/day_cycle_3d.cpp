@@ -122,6 +122,7 @@ void tint_sky3d(DayState3D &state, const SkyTints3D &tints) noexcept {
   apply(sky.horizon, tints.horizon);
   apply(sky.cloud_light, tints.clouds);
   apply(sky.cloud_shadow, tints.clouds);
+  apply(sky.cloud_shadow, tints.cloud_shade);
   apply(sky.ground, tints.ground);
   state.fog = sky.horizon;
 }

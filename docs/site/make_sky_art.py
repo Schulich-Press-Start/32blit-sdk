@@ -1,11 +1,16 @@
-"""Draw sky-teal.png, the painted sky of the "Painted sky" section: teal with orange clouds.
+"""Draw the images of the "Sky" sections: sky-teal.png, a painted sky, and the cloud shapes
+cloud-puffs.png and cloud-streaks.png.
 
     python docs/site/make_sky_art.py [output.png] [--no-clouds]
 
 It is a panorama of 1024 x 512 pixels: once around from left to right, straight up at the
 top, the horizon in the middle and straight down at the bottom. Everything repeats at the
-left and right edges, so they meet without a seam. Drawn here from code. Requires Pillow
-and NumPy.
+left and right edges, so they meet without a seam.
+
+The cloud shapes are 256 x 256 pixels, drawn at 64 x 64 and enlarged, and repeat in both directions. Black is clear sky, light
+grey a cloud's lit rim and white its shaded middle. They are written beside the sky.
+
+Everything is drawn here from code. Requires Pillow and NumPy.
 """
 import sys
 from pathlib import Path
@@ -74,9 +79,40 @@ def paint(clouds=True):
     return Image.fromarray(np.clip(picture + 0.5, 0, 255).astype(np.uint8))
 
 
+def repeating(size=64):
+    """Distances along both axes from a point, the short way around the edges."""
+    y, x = np.mgrid[0:size, 0:size] + 0.5
+    return lambda cx, cy: ((x - cx + size / 2) % size - size / 2, (y - cy + size / 2) % size - size / 2)
+
+
+def puffs():
+    """Heaps of round blobs. The level rises from the rim to the middle, which gives two tones."""
+    away = repeating()
+    level = np.zeros((64, 64))
+    for cx, cy, radius in [(14, 16, 9), (23, 19, 7), (6, 20, 6), (30, 22, 4), (44, 44, 10), (54, 48, 7), (35, 48, 6), (46, 52, 7), (50, 10, 4), (55, 12, 3)]:
+        x, y = away(cx, cy)
+        level = np.maximum(level, 1.25 - np.hypot(x, y) / radius)
+    return Image.fromarray((np.clip(level, 0, 1) * 255 + 0.5).astype(np.uint8))
+
+
+def streaks():
+    """Long thin strokes with soft ends, as of high wind."""
+    random = np.random.default_rng(3)
+    away = repeating()
+    level = np.zeros((64, 64))
+    for _ in range(16):
+        x, y = away(random.uniform(0, 64), random.uniform(0, 64))
+        long, thin = random.uniform(10, 24), random.uniform(1, 2.6)
+        bow = y - 1.5 * np.sin(x / 11 + random.uniform(0, TURN))
+        level = np.maximum(level, random.uniform(0.75, 1) * np.exp(-(x / long) ** 4 - (bow / thin) ** 2))
+    return Image.fromarray((np.clip(level, 0, 1) * 255 + 0.5).astype(np.uint8))
+
+
 if __name__ == "__main__":
     names = [argument for argument in sys.argv[1:] if argument != "--no-clouds"]
     target = Path(names[0]) if names else OUT
     target.parent.mkdir(parents=True, exist_ok=True)
     paint("--no-clouds" not in sys.argv).save(target, optimize=True)
+    puffs().resize((256, 256), Image.Resampling.BICUBIC).save(target.with_name("cloud-puffs.png"), optimize=True)
+    streaks().resize((256, 256), Image.Resampling.BICUBIC).save(target.with_name("cloud-streaks.png"), optimize=True)
     print(target)

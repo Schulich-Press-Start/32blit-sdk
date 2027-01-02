@@ -582,7 +582,7 @@ Add `Sky3D` to the camera or to one root entity. It draws a sky with sun, moon, 
 
 - `time` is the hour of the day, from 0 to 24. `day_seconds` is how long a whole day takes; 0 stops the clock. Game code can write `time` whenever it likes.
 - `sunset_yaw` turns the whole sky. At 0 the sun sets towards -z.
-- `clouds` sets how cloudy it is, from 0 to 1, and `cloud_speed` how fast they move. No clouds is the fastest.
+- `clouds` sets how cloudy it is, from 0 to 1, and `cloud_speed` how fast they move. No clouds is the fastest. They can also have [a style of their own](#clouds).
 - `drive_light` lets the sky set the direction and colour of the scene's directional light. Its `intensity`, `ambient` and `shadow_opacity` stay yours: the sky multiplies them by what suits the hour. Turn it off to keep a fixed light.
 
 The sky shows wherever no mesh covers the screen, so remove a painted backdrop first. Moving clouds or a running clock change the picture on every frame, so [[sdk::Renderer3D::set_band_reuse]] cannot save work then. Baked light keeps one time of day.
@@ -591,16 +591,48 @@ The sky shows wherever no mesh covers the screen, so remove a painted backdrop f
 
 ![A teal sky with orange clouds over a courtyard; the pool and a metal ball have taken its colours](../images/start/3d/sky-tinted.png)
 
-`Sky3D` has four tints, each with a swatch in the editor:
+`Sky3D` has five tints, each with a swatch in the editor:
 
 | Fields | What they colour |
 | --- | --- |
 | `sky_r`, `sky_g`, `sky_b` | The upper sky. |
 | `horizon_r`, `horizon_g`, `horizon_b` | The horizon, and fog with `use_sky_color`. |
 | `cloud_r`, `cloud_g`, `cloud_b` | The clouds. |
+| `cloud_shade_r`, `cloud_shade_g`, `cloud_shade_b` | The thick, shaded parts of the clouds, on top of the clouds' tint. |
 | `ground_r`, `ground_g`, `ground_b` | Below the horizon, where no mesh covers it. |
 
 White keeps the normal colour. A strong colour replaces it, a pale one only shifts it, and a dark one darkens it. The time of day still decides how bright the sky is, so a teal sky gets dark at night. Water and [shiny metal](3d-materials.md#shiny-metal) that mirror the sky follow the tints. The sun, moon, stars and the light keep their own colours.
+
+### Clouds
+
+![Two skies: on the left orange cartoon clouds with hard edges and a red shaded side, on the right thin white streaks](../images/start/3d/sky-cloud-styles.png)
+
+These fields change how the moving clouds look. The defaults give soft, natural clouds.
+
+| Field | Default | What it does |
+| --- | --- | --- |
+| `cloud_softness` | 1 | How soft the edges are. At 0 the clouds are a cartoon with two flat tones, lit and shaded. |
+| `cloud_detail` | 0.5 | How much small detail they have, from 0 to 1. |
+| `cloud_size` | 1 | Smaller or larger clouds, from 0.1 to 4. |
+| `cloud_picture` | none | An image with your own cloud shape. |
+
+The left sky above uses `cloud_softness=0`, `cloud_detail=0.2`, an orange cloud tint and a red shade. The right one uses an image of streaks with `cloud_softness=0.6` and `cloud_detail=0.1`.
+
+#### Your own cloud shape
+
+![Round puffs on black that get brighter toward their middle](../images/start/3d/cloud-puffs.png) ![Thin, soft white streaks on black](../images/start/3d/cloud-streaks.png)
+
+Draw a small greyscale image that repeats in both directions, as a floor texture does. It is scaled to 64x64, so a small image is enough; the two above are shown at 256x256. Both sides must be powers of two.
+
+- **Black is clear sky, light grey a cloud's lit rim and white its thick, shaded middle.** The grey levels give the cloud its shape: one that is white all over has a single flat tone.
+- `clouds` still sets the amount. A higher value turns darker greys into cloud too.
+- Set `cloud_detail` to 0 to see only your shape. A little brings small irregular edges back.
+- The image lies flat above you, like a ceiling. Straight up it is large, and toward the horizon it is squeezed into thin bands. So a shape that should be seen from the side, such as a round puff with a flat base, does not look as you drew it.
+- One copy of the image is large. Lower `cloud_size` to about 0.5 for shapes you can recognize. Below about 0.3 the repeating pattern is easy to see.
+
+The clouds are worked out for every eighth pixel of a row and blended between, which makes them fast. **Soft shapes look best.** Hard edges become slightly angular, and details smaller than about 8 pixels on the screen disappear. If you want crisp outlines, flat bases or one special cloud, paint the clouds into [the sky picture](#a-painted-sky) instead. They then turn only with the whole picture.
+
+To switch shapes while the game runs, load the image first with [[sdk::Scene3D::preload_cloud_picture]].
 
 ### A painted sky
 
@@ -627,8 +659,8 @@ Draw a panorama, one image that shows everything around a place:
 
 What the other fields do with a picture:
 
-- **The picture replaces** the sky colours, the four tints, the sun, moon, stars and clouds. It looks the same at every hour.
-- **Clouds move only if you ask for it.** `picture_speed` turns everything, painted mountains too. To move only the clouds, leave them out of the painting and turn on `picture_clouds`. `clouds`, `cloud_speed` and the cloud tint then work as in the computed sky. They are drawn above the horizon, over anything painted there, so keep painted mountains low.
+- **The picture replaces** the sky colours, all tints, the sun, moon, stars and clouds. It looks the same at every hour.
+- **Clouds move only if you ask for it.** `picture_speed` turns everything, painted mountains too. To move only the clouds, leave them out of the painting and turn on `picture_clouds`. All cloud fields then work as in the computed sky. They are drawn above the horizon, over anything painted there, so keep painted mountains low.
 - **The light still follows `time`.** With `drive_light` on, set `time` and `sunset_yaw` so the light comes from the painted sun, and leave `day_seconds` at 0. `lens_flare` and the glitter on water use that same place.
 - **Fog, water and metal take the picture's colours.** Fog with `use_sky_color` uses the average colour just above the horizon, water mirrors a smooth blend of the picture's colours, and metal mirrors a small copy of the picture itself.
 

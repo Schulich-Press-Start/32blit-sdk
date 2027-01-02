@@ -508,6 +508,13 @@ public:
   /// @param error InvalidTexture for missing pixels or another size, or the reason create_texture() would give.
   /// @return The picture, or an empty handle on failure. Destroying it also takes it out of the environment.
   Texture3D create_sky_picture(const Texture3DView& panorama, Sky3DValue& sky, Error3D& error);
+  /// @brief Create a shape for the clouds from a small image that repeats in both directions: black is clear sky,
+  /// light grey the lit rim of a cloud and white its thick, shaded part. It is scaled to 64x64.
+  /// @param image Pixels of any size up to 2048x2048; its brightness counts. Alpha is ignored.
+  /// @param error InvalidTexture for missing pixels or a bad size, or the reason create_texture() would give.
+  /// @return The shape for Sky3DValue::cloud_shape, or an empty handle on failure. Destroying it also takes it out
+  /// of the environment.
+  Texture3D create_cloud_shape(const Texture3DView& image, Error3D& error);
   /// @brief How a camera sees a sky's picture, for drawing outside render(). Used by Reprojection3D.
   /// @param sky A sky with a live picture.
   /// @param camera The camera.
@@ -639,7 +646,7 @@ public:
   /// value, so also a moving cloud or a falling drop, makes set_band_reuse() draw all bands again.
   /// @param environment What surrounds the scene.
   /// @param error InvalidEnvironment for a value that is not finite or out of range, InvalidHandle for a sky
-  /// picture that create_sky_picture() did not make, InvalidConfig when
+  /// picture or cloud shape from elsewhere, InvalidConfig when
   /// something is switched on before prepare_environment().
   /// @return false on failure, leaving the environment unchanged.
   bool set_environment(const Environment3DValue& environment, Error3D& error);

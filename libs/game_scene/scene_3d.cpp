@@ -214,8 +214,8 @@ BLIT3D_VARIANT_BEGIN
       std::shared_ptr<const DecalAsset3D> decal;
       // None for a texture to draw with; otherwise a picture to mirror, made from `asset` for Picture.
       ReflectionLook3D look = ReflectionLook3D::None;
-      // For a painted sky, the picture and its colours.
-      bool painted_sky = false;
+      // What a Sky3D uses it for, and a picture's colours.
+      enum class SkyUse : uint8_t { None, Picture, Clouds } sky_use = SkyUse::None;
       Sky3DValue sky{};
       // Scene3D::update_texture changed the pixels, so a later prepare must upload the file's pixels again.
       bool modified = false;
@@ -491,13 +491,13 @@ BLIT3D_VARIANT_BEGIN
         for(const auto &value : reflections) if(value->look == look && value->asset.get() == picture) return value.get();
         return nullptr;
       }
-      // Pictures Sky3D::picture may switch to at runtime, at most one per image.
-      std::vector<std::shared_ptr<GpuTexture>> sky_pictures;
-      // Null for a picture that was never loaded.
-      const GpuTexture *sky_picture(const Sky3D &sky) const noexcept {
-        const auto image = cpu->texture_names.find(path_text(sky.picture));
+      // Images Sky3D::picture and cloud_picture may switch to at runtime, at most one per image and use.
+      std::vector<std::shared_ptr<GpuTexture>> sky_images;
+      // Null for an image that was never loaded.
+      const GpuTexture *sky_image(const char (&path)[path_field_size], GpuTexture::SkyUse use) const noexcept {
+        const auto image = cpu->texture_names.find(path_text(path));
         if(image != cpu->texture_names.end())
-          for(const auto &value : sky_pictures) if(value->asset == image->second) return value.get();
+          for(const auto &value : sky_images) if(value->sky_use == use && value->asset == image->second) return value.get();
         return nullptr;
       }
       std::vector<Draw3D> draws;
@@ -1679,7 +1679,7 @@ BLIT3D_VARIANT_BEGIN
     }
     std::shared_ptr<GpuTexture> texture(std::shared_ptr<const TextureAsset3D> asset, Error3D &error) {
       if(!asset) return {};
-      for(const auto &weak : textures) if(auto value = weak.lock()) if(value->asset == asset && !value->modified && value->look == ReflectionLook3D::None && !value->painted_sky) return value;
+      for(const auto &weak : textures) if(auto value = weak.lock()) if(value->asset == asset && !value->modified && value->look == ReflectionLook3D::None && value->sky_use == GpuTexture::SkyUse::None) return value;
       if(textures.size() >= config.renderer.max_textures) { error = Error3D::CapacityExceeded; return {}; }
       auto value = std::make_shared<GpuTexture>();
       value->renderer = renderer.get(); value->asset = std::move(asset);
@@ -1735,23 +1735,26 @@ BLIT3D_VARIANT_BEGIN
       state.reflections.push_back(result);
       return result;
     }
-    // A painted sky, shared by every view. Throws ProjectAssetError for an unusable image.
-    std::shared_ptr<GpuTexture> sky_picture(Prepared3D &state, const CpuResources *previous, std::string_view name, Error3D &error) {
+    // A painted sky or a cloud shape, shared by every view. Throws ProjectAssetError for an unusable image.
+    std::shared_ptr<GpuTexture> sky_image(Prepared3D &state, const CpuResources *previous, std::string_view name, GpuTexture::SkyUse use,
+                                          Error3D &error) {
+      const bool picture = use == GpuTexture::SkyUse::Picture;
       const auto image = named_image(state, previous, name);
-      if(!effects::sky_picture_size(image->width, image->height))
+      if(picture && !effects::sky_picture_size(image->width, image->height))
         throw ProjectAssetError(name, "A Sky3D picture must be twice as wide as high, or four times as wide as high for only the part above the horizon, and at least 16 pixels wide.");
       std::shared_ptr<GpuTexture> result;
       for(const auto &weak : textures)
-        if(auto value = weak.lock(); value && value->painted_sky && value->asset == image) result = value;
+        if(auto value = weak.lock(); value && value->sky_use == use && value->asset == image) result = value;
       if(!result) {
         if(textures.size() >= config.renderer.max_textures) { error = Error3D::CapacityExceeded; return {}; }
         result = std::make_shared<GpuTexture>();
-        result->renderer = renderer.get(); result->asset = image; result->painted_sky = true;
-        result->handle = renderer->create_sky_picture({image->pixels.data(), image->width, image->height}, result->sky, error);
+        result->renderer = renderer.get(); result->asset = image; result->sky_use = use;
+        const Texture3DView pixels{image->pixels.data(), image->width, image->height};
+        result->handle = picture ? renderer->create_sky_picture(pixels, result->sky, error) : renderer->create_cloud_shape(pixels, error);
         if(!result->handle) return {};
         textures.push_back(result);
       }
-      retain_unique(state.sky_pictures, result);
+      retain_unique(state.sky_images, result);
       return result;
     }
     // Loads a texture MeshRenderer3D::texture may name, once per scene.
@@ -2445,8 +2448,9 @@ BLIT3D_VARIANT_BEGIN
           if(!changed(*live,part.value)) continue;
           if(const char *reason=validate(*live)) return invalid(reason,Error3D::InvalidRenderOptions);
           if constexpr(std::is_same_v<Component,Sky3D>)
-            if(*live->picture && !state.sky_picture(*live))
-              return invalid("Sky3D picture is not loaded; name it in the scene or call Scene3D::preload_sky_picture first",Error3D::InvalidTexture);
+            if((*live->picture && !state.sky_image(live->picture,GpuTexture::SkyUse::Picture)) ||
+               (*live->cloud_picture && !state.sky_image(live->cloud_picture,GpuTexture::SkyUse::Clouds)))
+              return invalid("Sky3D picture is not loaded; name it in the scene or call Scene3D::preload_sky_picture or preload_cloud_picture first",Error3D::InvalidTexture);
           part.value=*live;
         }
         // One more in the pool was added since the load.
@@ -2684,7 +2688,7 @@ BLIT3D_VARIANT_BEGIN
       constexpr double seconds = double(step_ms) / 1000.0;
       const auto turn = [](double &clock, double turns) { clock += turns; clock -= std::floor(clock); };
       for(auto &part : parts.skies) {
-        turn(part.clock, seconds * double(part.value.cloud_speed) * double(effects::cloud_turns_per_second));
+        turn(part.clock, seconds * double(part.value.cloud_speed) * double(effects::cloud_turns_per_second) / double(part.value.cloud_size));
         turn(part.turned, seconds * double(part.value.picture_speed) / 360.0);
         if(!(part.value.day_seconds > 0) || !part.value.enabled) continue;
         auto *live = world.get<Sky3D>(state.objects[part.object].entity);
@@ -2762,10 +2766,11 @@ BLIT3D_VARIANT_BEGIN
         const auto &part = parts.skies.front();
         day = day_state3d(part.value.time, part.value.sunset_yaw);
         const auto &value = part.value;
-        const auto *painted = *value.picture ? state.sky_picture(value) : nullptr;
+        const auto *painted = *value.picture ? state.sky_image(value.picture, GpuTexture::SkyUse::Picture) : nullptr;
         const float clouds = painted && !value.picture_clouds ? 0 : value.clouds;
         tint_sky3d(day, {color(value.sky_r, value.sky_g, value.sky_b), color(value.horizon_r, value.horizon_g, value.horizon_b),
-                         color(value.cloud_r, value.cloud_g, value.cloud_b), color(value.ground_r, value.ground_g, value.ground_b)});
+                         color(value.cloud_r, value.cloud_g, value.cloud_b), color(value.cloud_shade_r, value.cloud_shade_g, value.cloud_shade_b),
+                         color(value.ground_r, value.ground_g, value.ground_b)});
         set_clouds3d(day, clouds);
         // A painted sky brings its own colours and stars; the sun and moon stay for the light.
         if(painted) {
@@ -2782,6 +2787,13 @@ BLIT3D_VARIANT_BEGIN
         }
         around.sky = day.sky;
         // Clouds that are not drawn must not make the picture look changed.
+        if(clouds > 0) {
+          around.sky.cloud_softness = value.cloud_softness;
+          around.sky.cloud_detail = value.cloud_detail;
+          around.sky.cloud_size = value.cloud_size;
+          const auto *shape = *value.cloud_picture ? state.sky_image(value.cloud_picture, GpuTexture::SkyUse::Clouds) : nullptr;
+          if(shape) around.sky.cloud_shape = shape->handle;
+        }
         around.sky.cloud_phase = clouds > 0 || !painted ? float(part.clock) : 0;
         around.sky.lens_flare = part.value.lens_flare;
         if(part.value.drive_light) {
@@ -3469,10 +3481,15 @@ BLIT3D_VARIANT_BEGIN
           if(!present) return true;
           if(const char *reason=validate(part.value)) return fail_scene(error,source_doc,&source,reason);
           surrounding=true;
-          if constexpr(std::is_same_v<std::decay_t<decltype(part.value)>,Sky3D>) if(*part.value.picture) {
-            if(!session.ensure(resource_error) || !session.sky_picture(*state,previous,path_text(part.value.picture),resource_error))
+          if constexpr(std::is_same_v<std::decay_t<decltype(part.value)>,Sky3D>) {
+            const auto load=[&](const char (&path)[path_field_size],GpuTexture::SkyUse use) {
+              if(!*path) return true;
+              if(!session.ensure(resource_error) || !session.sky_image(*state,previous,path_text(path),use,resource_error)) return false;
+              state->renderer=session.renderer.get();
+              return true;
+            };
+            if(!load(part.value.picture,GpuTexture::SkyUse::Picture) || !load(part.value.cloud_picture,GpuTexture::SkyUse::Clouds))
               return fail_scene(error,source_doc,&source,error_text(resource_error));
-            state->renderer=session.renderer.get();
           }
           if(source.prefab) return true;
           part.object=static_cast<uint32_t>(state->objects.size());
@@ -5024,14 +5041,17 @@ BLIT3D_VARIANT_BEGIN
     }
     return true;
   }
-  bool Scene3D::preload_sky_picture(std::string_view picture, SceneError &error) {
+  bool Scene3D::preload_sky_picture(std::string_view picture, SceneError &error) { return preload_sky_image(picture, false, error); }
+  bool Scene3D::preload_cloud_picture(std::string_view picture, SceneError &error) { return preload_sky_image(picture, true, error); }
+  bool Scene3D::preload_sky_image(std::string_view picture, bool clouds, SceneError &error) {
     thread_detail::Lock renderer_lock(impl_->session->mutex);
-    if(!impl_->active) return detail::scene_error(error, picture, 0, "preload_sky_picture needs a loaded 3D scene");
+    if(!impl_->active) return detail::scene_error(error, picture, 0, "Loading a sky image needs a loaded 3D scene");
     error = {};
     try {
       auto &session = *impl_->session;
       Error3D resource_error = Error3D::None;
-      if(!session.ensure(resource_error) || !session.sky_picture(*impl_->active, nullptr, picture, resource_error))
+      if(!session.ensure(resource_error) || !session.sky_image(*impl_->active, nullptr, picture,
+        clouds ? GpuTexture::SkyUse::Clouds : GpuTexture::SkyUse::Picture, resource_error))
         return detail::scene_error(error, picture, 0, error_text(resource_error));
     } catch(const ProjectAssetError &exception) {
       return detail::scene_error(error, exception.path, 0, exception.what());

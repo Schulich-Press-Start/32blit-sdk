@@ -23,7 +23,7 @@ namespace editor {
     const char *color_field(std::string_view component,std::string_view red) {
       static constexpr struct { std::string_view component,red; const char *label; } colors[]={
         {"","r","Color"},{"","tint_r","Color"},{"","end_r","End color"},
-        {"Sky3D","sky_r","Sky tint"},{"Sky3D","horizon_r","Horizon tint"},{"Sky3D","cloud_r","Cloud tint"},{"Sky3D","ground_r","Ground tint"},
+        {"Sky3D","sky_r","Sky tint"},{"Sky3D","horizon_r","Horizon tint"},{"Sky3D","cloud_r","Cloud tint"},{"Sky3D","cloud_shade_r","Cloud shade"},{"Sky3D","ground_r","Ground tint"},
       };
       for(const auto &color:colors)
         if(red==color.red && (color.component.empty() || component==color.component)) return color.label;

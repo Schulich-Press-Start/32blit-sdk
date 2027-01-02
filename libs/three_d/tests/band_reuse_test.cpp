@@ -341,6 +341,20 @@ const Step steps[] = {
     {"metal seen from the side", [](World& w) { w.camera.position.x = .6f; w.set_camera(); }},
     {"sky", [](World& w) { w.around.sky.enabled = true; w.around.sky.clouds = .6f; w.set_around(); }},
     {"clouds moved", [](World& w) { w.around.sky.cloud_phase = .1f; w.set_around(); }},
+    {"cartoon clouds", [](World& w) { w.around.sky.cloud_softness = 0; w.set_around(); }},
+    {"clouds without detail", [](World& w) { w.around.sky.cloud_detail = 0; w.set_around(); }},
+    {"smaller clouds", [](World& w) { w.around.sky.cloud_size = .4f; w.set_around(); }},
+    {"cloud shape", [](World& w) {
+        const auto stripes = checker(0, white);
+        w.around.sky.cloud_shape = w.renderer->create_cloud_shape({stripes.data(), 8, 8}, w.error);
+        CHECK(w.around.sky.cloud_shape);
+        w.set_around();
+    }},
+    {"cloud shape destroyed", [](World& w) {
+        auto& error = w.error;
+        OK(w.renderer->destroy(w.around.sky.cloud_shape, error));
+        w.around.sky.cloud_shape = {};
+    }},
     {"fog", [](World& w) { w.around.fog.enabled = true; w.around.fog.start = 3; w.around.fog.end = 12; w.set_around(); }},
     {"fog colour", [](World& w) { w.around.fog.color = {200,90,90}; w.set_around(); }},
     {"rain", [](World& w) { w.around.weather.enabled = true; w.around.weather.amount = 1; w.set_around(); }},

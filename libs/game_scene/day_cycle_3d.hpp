@@ -46,6 +46,8 @@ struct SkyTints3D {
   Color3D horizon{};
   /// @brief Clouds.
   Color3D clouds{};
+  /// @brief The thick, shaded parts of clouds, after the clouds' own tint.
+  Color3D cloud_shade{};
   /// @brief Below the horizon.
   Color3D ground{};
 };

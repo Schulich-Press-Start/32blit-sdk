@@ -463,7 +463,7 @@ namespace editor {
         if(effective(doc,i,registry,collider)&&*collider.convex_mesh) mesh_dependencies(v,collider.convex_mesh);
         if(sdk::Light3D light;effective(doc,i,registry,light)&&light.kind==sdk::LightKind3D::Spot) v.spots[i]=light;
         sdk::Sprite3D sprite;sdk::Ui3D panel;sdk::Decal3D decal;sdk::LightBeam3D beam;sdk::Water3D water;
-        if(sdk::Sky3D sky;effective(doc,i,registry,sky)) dependency(v,sky.picture);
+        if(sdk::Sky3D sky;effective(doc,i,registry,sky)) {dependency(v,sky.picture);dependency(v,sky.cloud_picture);}
         const bool sprite_present=effective(doc,i,registry,sprite)&&*sprite.asset;
         const bool ui_present=effective(doc,i,registry,panel)&&*panel.asset;
         const bool decal_present=effective(doc,i,registry,decal)&&*decal.texture;

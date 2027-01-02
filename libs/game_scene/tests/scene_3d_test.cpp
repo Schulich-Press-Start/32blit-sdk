@@ -4186,6 +4186,41 @@ namespace {
     CHECK(covered > bare.size() / 8 && moved > bare.size() / 16 && below == 0);
   }
 
+  void clouds_take_a_style_and_a_shape() {
+    auto roomy = config();
+    roomy.renderer.resource_budget_bytes = 256 * 1024;
+    Runtime runtime(roomy);
+    runtime.project.put("assets/dots.png", test_support::rgba_png(32, 32, [](unsigned x, unsigned y) {
+      const int dx = int(x) - 16, dy = int(y) - 16, grey = dx * dx + dy * dy < 90 ? 255 : 0;
+      return std::array<int, 4>{grey, grey, grey, 255};
+    }));
+    runtime.project.put("assets/odd.png", test_support::rgba_png(3, 3, [](unsigned, unsigned) { return std::array<int, 4>{255, 255, 255, 255}; }));
+    const auto up = looking({0, 0, 5}, {0, 2, 0});
+    Frame frame;
+    const auto picture = [&](const std::string &style) {
+      runtime.project.put("style.scene", "scene 1 Style\nentity camera\n Transform3D z=5\n Camera3D far_plane=20\nentity sky\n Sky3D time=12 clouds=.5" + style + "\n");
+      CHECK(runtime.scenes.load("style.scene", runtime.error));
+      return frame.capture(runtime.scene, &up);
+    };
+    const auto usual = picture("");
+    CHECK(picture(" cloud_softness=1 cloud_detail=.5 cloud_size=1 cloud_shade_r=255 cloud_shade_g=255 cloud_shade_b=255") == usual);
+    for(const char *style : {" cloud_softness=0", " cloud_detail=0", " cloud_size=.5", " cloud_shade_g=0", " cloud_picture=assets/dots.png"})
+      CHECK(picture(style) != usual);
+    auto *sky = runtime.world.get<sdk::Sky3D>(runtime.world.find("sky"));
+    sdk::Error3D error;
+    std::strcpy(sky->cloud_picture, "assets/new.png");
+    CHECK(!runtime.scene.render(frame.surface, error, &up) && error == sdk::Error3D::InvalidTexture);
+    runtime.project.put("assets/new.png", solid_png(8, 0, 0, 0));
+    CHECK(runtime.scene.preload_cloud_picture("assets/new.png", runtime.error));
+    CHECK(runtime.scene.render(frame.surface, error, &up));
+    sky->cloud_size = 0;
+    CHECK(!runtime.scene.render(frame.surface, error, &up) && error == sdk::Error3D::InvalidRenderOptions);
+    for(const char *image : {"gone", "odd"}) {
+      runtime.project.put("bad.scene", std::string("scene 1 Bad\nentity sky\n Sky3D cloud_picture=assets/") + image + ".png\n" + camera_light);
+      CHECK(!runtime.scenes.load("bad.scene", runtime.error) && std::strstr(runtime.error.file, image));
+    }
+  }
+
   void fog_and_metal_take_the_skys_colours() {
     auto roomy = config();
     roomy.renderer.resource_budget_bytes = 256 * 1024;
@@ -4710,5 +4745,6 @@ int main() {
   the_day_runs_on_the_simulation_clock_and_follows_live_edits();
   a_painted_sky_surrounds_the_camera();
   clouds_drift_over_a_painted_sky_when_asked();
+  clouds_take_a_style_and_a_shape();
   fog_and_metal_take_the_skys_colours();
 }

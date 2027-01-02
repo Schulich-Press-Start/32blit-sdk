@@ -483,6 +483,21 @@ namespace sdk {
     uint32_t cloud_g = 255;
     /// @brief Blue part of the clouds' tint, 0 to 255.
     uint32_t cloud_b = 255;
+    /// @brief Red part of the tint of the clouds' thick, shaded parts, 0 to 255. It comes on top of the clouds' tint.
+    uint32_t cloud_shade_r = 255;
+    /// @brief Green part of the shaded parts' tint, 0 to 255.
+    uint32_t cloud_shade_g = 255;
+    /// @brief Blue part of the shaded parts' tint, 0 to 255.
+    uint32_t cloud_shade_b = 255;
+    /// @brief Size of the clouds, 0.1 to 4; 1 is normal. Small clouds repeat in a visible pattern.
+    float cloud_size = 1;
+    /// @brief How soft the clouds' edges are: 1 is normal, and 0 is a cartoon with one lit and one shaded tone.
+    float cloud_softness = 1;
+    /// @brief How much small detail the clouds have, 0 to 1; 0.5 is normal.
+    float cloud_detail = .5f;
+    /// @brief The clouds' own shape, or empty for the built-in one: a small image that repeats in both directions.
+    /// Black is clear sky, light grey the lit rim of a cloud and white its thick, shaded part.
+    char cloud_picture[path_field_size] = {};
     /// @brief Red part of the tint below the horizon, where no mesh covers it, 0 to 255.
     uint32_t ground_r = 255;
     /// @brief Green part of the tint below the horizon, where no mesh covers it, 0 to 255.
@@ -500,7 +515,7 @@ namespace sdk {
     float picture_yaw = 0;
     /// @brief How fast the picture turns, in degrees per second; positive turns left.
     float picture_speed = 0;
-    /// @brief Draw the moving clouds over the picture too, with clouds, cloud_speed and the clouds' tint. Above
+    /// @brief Draw the moving clouds over the picture too, with everything that is set for clouds. Above
     /// about half cover they dim the light, but not the picture.
     bool picture_clouds = false;
   };

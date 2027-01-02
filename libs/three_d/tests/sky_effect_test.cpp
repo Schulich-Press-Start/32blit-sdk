@@ -127,8 +127,12 @@ void cloud_rows_match_scalar() {
   for(const int width : effects_test::widths) {
     const View view = effects_test::view(effects_test::camera({1, 2, 3}, 200, 25), width, 40);
     Sky3DValue value = evening();
-    for(const float cover : {0.05f, 0.5f, 1.0f}) {
+    for(const float cover : {0.05f, 0.5f, 1.0f, 0.55f, 0.65f, 0.75f}) {
       value.clouds = cover;
+      // Harder edges, other sizes and detail, and the author's own shape.
+      value.cloud_softness = cover == 0.55f ? 0.0f : cover == 0.65f ? 0.4f : cover == 0.75f ? 0.8f : 1.0f;
+      value.cloud_detail = cover == 0.55f ? 0.0f : 0.5f;
+      value.cloud_size = cover == 0.65f ? 0.3f : 1.0f;
       const Prepared prepared(value, view);
       Frame drawn(width, 40);
       effects_test::scramble(drawn, 77);
@@ -138,7 +142,8 @@ void cloud_rows_match_scalar() {
       for(int y = 0; y < 40; ++y) {
         FieldRow field;
         if(const uint32_t fade = set_cloud_row(prepared.sky, y, field))
-          cloud_pixels(&expected.pixel(0, y), &expected.deep(0, y), 0, width, bayer[y & 7], tile, field, prepared.sky, fade);
+          (prepared.sky.sharp ? cloud_pixels<true> : cloud_pixels<false>)(&expected.pixel(0, y), &expected.deep(0, y), 0, width, bayer[y & 7], tile,
+                                                                          field, prepared.sky, fade);
       }
       CHECK(drawn == expected);
       if(cover == 1.0f && width >= 45) CHECK(!(drawn == start));
@@ -171,6 +176,38 @@ void clouds_repeat_after_one_turn() {
   };
   CHECK(draw(0) == draw(1));
   CHECK(!(draw(0) == draw(0.3f)));
+}
+
+void cloud_shapes_come_from_brightness() {
+  NoiseTile shape;
+  constexpr int size = NoiseTile::size;
+  std::vector<uint16_t> pixels(size_t(size * size));
+  for(int i = 0; i < size * size; ++i) pixels[size_t(i)] = i % size < size / 2 ? 0xffff : 0;
+  build_cloud_shape(shape, pixels.data(), size, size);
+  const auto at = [&](int x, int y) { return int(shape.value[y * NoiseTile::stride + x]); };
+  CHECK(at(0, 0) == 255 && at(size / 2 - 1, 9) == 255 && at(size / 2, 9) == 0 && at(size, size) == 255);
+  // Larger images are averaged, smaller ones smoothed across their repeating edges.
+  const std::vector<uint16_t> large(256 * 128, 63 << 5);
+  build_cloud_shape(shape, large.data(), 256, 128);
+  CHECK(at(3, 3) == 150 && at(size, 7) == 150);
+  const uint16_t two[2] = {0xffff, 0};
+  build_cloud_shape(shape, two, 2, 1);
+  CHECK(at(15, 0) > 240 && at(47, 5) < 15 && at(0, 0) > 100 && at(0, 0) < 155);
+
+  // White is cloud everywhere and black nowhere, whatever the built-in tile holds.
+  const View view = effects_test::view(effects_test::camera({}, 0, 50), 64, 48);
+  Sky3DValue value = evening();
+  value.clouds = 0.4f;
+  value.cloud_detail = 0;
+  for(const uint16_t fill : {uint16_t(0), uint16_t(0xffff)}) {
+    build_cloud_shape(shape, &fill, 1, 1);
+    Prepared prepared(value, view);
+    prepared.sky.cloud_shape = &shape;
+    Frame frame(64, 48);
+    frame.fill([](int, int) { return 0; }, [](int, int) { return 0; });
+    frame.draw(1, [&](const Band &band) { draw_clouds(band, prepared.sky, tile); });
+    for(int y = 0; y < 48; ++y) for(int x = 0; x < 64; ++x) CHECK((frame.pixel(x, y) != 0) == (fill != 0));
+  }
 }
 
 // A picture whose texels name their own column and row.
@@ -328,6 +365,7 @@ int main() {
   cloud_rows_match_scalar();
   no_haze_between_clouds();
   clouds_repeat_after_one_turn();
+  cloud_shapes_come_from_brightness();
   painted_sky_is_where_it_belongs();
   painted_sky_fills_only_what_is_open();
   painted_runs_match_single_texels();
