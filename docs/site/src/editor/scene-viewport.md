@@ -100,7 +100,6 @@ Image, object and group layers (from imported [Tiled maps](tiled-import.md)) are
 4. Click or drag in the viewport. A translucent preview shows exactly what the next click paints.
 
 ![Painting with a bush tile on the Walls layer: the Tilesets palette, the brush in the toolbar and the preview under the pointer](../images/editor/paint-tiles.png)
-<!-- shot: editor/paint-tiles.png | retake with the current menu bar: painting a bush tile on the Walls layer, Tilesets palette and brush preview visible; examples/garden-walk, scenes/main.map -->
 
 With Paint on, the toolbar adds a mode dropdown (**Tiles**, **Solid**, **Walkable**, **Inherit** and any terrain sets), the tools and the current brush:
 
