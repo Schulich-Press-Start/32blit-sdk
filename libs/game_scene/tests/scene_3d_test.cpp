@@ -2719,7 +2719,8 @@ namespace {
     CHECK(!runtime.scene.zone_visible(runtime.world.find("room_c")));
   }
 
-  // The level moves by whole pixels and keeps its shape; the character it follows does not move at all.
+  // On the screen, which a guard band crops from a larger picture and an output scale enlarges, the level moves by
+  // whole rendered pixels and keeps its shape; the character it follows does not move at all.
   void a_flat_camera_moves_in_whole_pixels_and_keeps_the_character_steady() {
     const std::string quad=" MeshRenderer3D mesh=assets/quad.mesh.json lighting=0 material=assets/";
     const std::string hero="entity hero\n Transform3D scale_x=.25 scale_y=.25\n"+quad+"red.material.json\n"
@@ -2729,27 +2730,40 @@ namespace {
       "scene 1 Rig\nentity camera\n Transform3D\n"+lens+" CameraRig3D target=@hero smoothing=0 eye_height=0 mode=1 orbit_distance=5\n"+hero,
       "scene 1 Carried\n"+hero+"entity pivot\n Transform3D\n Parent3D parent=@hero\n"
         "entity camera\n Transform3D z=20\n Parent3D parent=@pivot\n"+lens};
-    const int width=sdk::Renderer3D::render_width();
+    const int width=sdk::Renderer3D::screen_width(),height=sdk::Renderer3D::screen_height(),scale=sdk::Renderer3D::output_scale();
+    const float metre=float(height)/7.5f;
     for(const auto &source:scenes) {
       Runtime runtime;
       runtime.project.put("steady.scene",source);
       CHECK(runtime.scenes.load("steady.scene",runtime.error));
-      Frame frame;
+      std::vector<uint16_t> pixels(size_t(width)*size_t(height));
+      blit::Surface screen(reinterpret_cast<uint8_t *>(pixels.data()),blit::PixelFormat::RGB565,blit::Size(width,height));
+      sdk::Error3D error;
       runtime.step();
       std::vector<size_t> hero_at,post_at;
       size_t moved=0;
       for(unsigned index=0;index<60;++index) {
-        const auto pixels=frame.capture(runtime.scene);
+        CHECK(runtime.scene.render(screen,error));
         std::vector<size_t> red,green;
         for(size_t i=0;i<pixels.size();++i) {
           if(pixels[i]&31) red.push_back(i);
           else if(pixels[i]>>5&63) green.push_back(i);
         }
-        CHECK(!red.empty() && !green.empty());
+        // Half a metre wide and high, with the character in the middle of the screen.
+        const auto column=[&](size_t at) { return int(at%size_t(width)); };
+        const auto row=[&](size_t at) { return int(at/size_t(width)); };
+        const int side=int(std::lround(metre*.5f));
+        CHECK(red.size()==size_t(side)*size_t(side) && green.size()==red.size());
+        CHECK(column(red.front())==(width-side)/2 && column(red.back())==(width+side)/2-1);
+        CHECK(row(red.front())==(height-side)/2 && row(red.back())==(height+side)/2-1);
+        // The projection that labels are placed with agrees with the picture.
+        sdk::ProjectPoint3D corner;
+        CHECK(runtime.scene.world_to_screen({1.25f,1.25f,-1},corner));
+        CHECK(near(corner.x,float(column(green.front())),.01f) && near(corner.y,float(row(green.front())),.01f));
         if(index) {
           CHECK(red==hero_at && green.size()==post_at.size());
           const size_t left=post_at[0]-green[0];
-          CHECK(left%size_t(width)<=1 && left<=size_t(width)+1);
+          CHECK(left==0 || left==size_t(scale));
           for(size_t i=0;i<green.size();++i) CHECK(post_at[i]-green[i]==left);
           moved+=left!=0;
         }
@@ -2758,13 +2772,9 @@ namespace {
         runtime.hero().x+=.0071f;
         runtime.step();
       }
-      CHECK(near(float(moved),60*.0071f*float(sdk::Renderer3D::render_height())/7.5f,1.01f));
-      sdk::ProjectPoint3D corner;
-      CHECK(runtime.scene.world_to_screen({1.75f,1.25f,-1},corner));
-      CHECK(near(corner.x,std::round(corner.x),.01f) && near(corner.y,std::round(corner.y),.01f));
+      CHECK(near(float(moved),60*.0071f*metre/float(scale),1.01f));
       const auto allocations=test_support::allocations;
-      sdk::Error3D error;
-      CHECK(runtime.scene.render(frame.surface,error) && test_support::allocations==allocations);
+      CHECK(runtime.scene.render(screen,error) && test_support::allocations==allocations);
     }
   }
 

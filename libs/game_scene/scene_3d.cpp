@@ -491,12 +491,13 @@ BLIT3D_VARIANT_BEGIN
       const float along = float(vec3d_dot(offset, forward));
       return {offset.x - forward.x * along, offset.y - forward.y * along, offset.z - forward.z * along};
     }
-    static uint8_t lod_level_for(const Object3D &object, const Camera3DValue &camera) noexcept {
+    // `shown` is the part of the camera's height that reaches the screen; the rest is a guard band.
+    static uint8_t lod_level_for(const Object3D &object, const Camera3DValue &camera, float shown = 1) noexcept {
       float distance2;
       if(is_flat(camera)) {
         // Everything has one size on the screen: that of a lens of 60 degrees at this distance.
         constexpr float lens = .8660254f;
-        const float distance = camera.view_height * lens;
+        const float distance = camera.view_height * shown * lens;
         distance2 = distance * distance;
       } else {
         const float dx = object.render_world.m[3] - camera.position.x, dy = object.render_world.m[7] - camera.position.y,
@@ -2958,6 +2959,8 @@ BLIT3D_VARIANT_BEGIN
     // The camera and lights of one frame, shared by render() and record().
     struct FrameValues {
       Camera3DValue camera;
+      // See lod_level_for().
+      float shown = 1;
       Light3DValue directional;
       Light3DValue points[4];
       size_t point_count = 0;
@@ -3010,7 +3013,7 @@ BLIT3D_VARIANT_BEGIN
       // pass declined must not spend a slot on geometry nobody can see.
       // Each entity draws the level its distance from this frame's camera selects, decided
       // once here so the submission loop only compares a bit.
-      for(auto &object:state.objects) object.lod_level = lod_level_for(object, frame.camera);
+      for(auto &object:state.objects) object.lod_level = lod_level_for(object, frame.camera, frame.shown);
       if(state.zone_count) apply_zone_pass(state, frame.camera);
       state.effect_lamps.clear();
       state.effects.lights([&state](uint32_t index) { return drawn_pose(state, index); },
@@ -5199,6 +5202,8 @@ BLIT3D_VARIANT_BEGIN
     if(!state.rope_draws.empty()) { error = Error3D::InvalidHandle; return false; }
     Impl::show_held(state, true);
     Impl::FrameValues frame;
+    // A packet is drawn as a whole render frame, and its camera is as wide as that.
+    frame.shown = float(Renderer3D::screen_height()) / float(Renderer3D::output_scale() * Renderer3D::render_height());
     if(!impl_->frame_values(state, navigation_camera, frame, error)) return false;
     const Vec3D beam_eye = billboard_eye(frame.camera);
     static_cast<SceneView3D &>(packet) = impl_->scene_view(state, frame);
