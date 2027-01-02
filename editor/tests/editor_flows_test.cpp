@@ -672,13 +672,17 @@ namespace editor {
       CHECK(std::lround(std::strtod(value(view, "two", "Transform2D", "x").c_str(), nullptr)) == 230);
     }
 
-    static void dragging_a_3d_shape_is_one_undo_step() {
+    static void dragging_a_3d_shape_is_one_undo_step(bool flat) {
       EditorTestAccess test;
       write(test.root / "scenes/yard.scene", "scene 1 Yard\nentity camera\n  Transform3D z=6\n  Camera3D\nentity ball\n  Transform3D\n  Collider3D shape=1\n");
       auto &view = test.open("scenes/yard.scene");
       view.selected_ = view.scene_.find_object("ball", false);
       view.collision_edit_ = "Collider3D";
       view.frame_requested_ = true;
+      if(flat) {
+        test.point(view, {-50, -50}, false);
+        ImGui::ActivateItemByID(ImHashStr("Flat view", 0, ImHashStr("viewport")));
+      }
       for(int i = 0; i < 3; ++i) test.point(view, {-50, -50}, false);
       // Framed, the round handle of the offset is in the middle of the view.
       const ImVec2 middle{(test.canvas_min.x + test.canvas_max.x) * .5f, (test.canvas_min.y + test.canvas_max.y) * .5f};
@@ -696,6 +700,9 @@ namespace editor {
       CHECK(view.selected_ == view.scene_.find_object("ball", false));
       view.history(false, false);
       CHECK(!view.dirty(false) && !view.can_history(false, false));
+      // A new camera takes over the kind of view.
+      view.place_three_d(test.editor->project_, Placement3D::Camera);
+      CHECK(value(view, view.scene_.objects()[view.selected_].key, "Camera3D", "projection") == (flat ? "1" : "0"));
     }
 
     static void looking_at_a_prefab_changes_nothing_and_edits_reach_it() {
@@ -801,7 +808,7 @@ int main(int argc, char **argv) {
   Test::looking_at_a_prefab_changes_nothing_and_edits_reach_it();
   Test::a_2d_prefab_is_edited_in_its_own_view();
   Test::dragging_a_2d_box_is_one_undo_step_and_leaves_the_entity();
-  Test::dragging_a_3d_shape_is_one_undo_step();
+  for(const bool flat : {false, true}) Test::dragging_a_3d_shape_is_one_undo_step(flat);
   Test::a_fit_on_an_instance_is_an_override_and_one_undo_step();
   Test::collision_outlines_show_for_every_entity_only_when_asked();
 

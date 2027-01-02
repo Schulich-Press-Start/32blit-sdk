@@ -112,6 +112,7 @@ namespace {
     sdk::ComponentPool<sdk::Weather3D> weathers{world, 16};
     sdk::ComponentPool<sdk::Water3D> waters{world, 16};
     sdk::ComponentPool<sdk::LightBeam3D> light_beams{world, 16};
+    sdk::ComponentPool<sdk::Vfx3D> effects{world, 16};
     sdk::Scene3D scene;
     sdk::SceneRuntime scenes;
     std::vector<std::shared_ptr<const std::string>> sources;
@@ -2664,6 +2665,43 @@ namespace {
     CHECK(frame.capture(runtime.scene)!=wide);
   }
 
+  // Every kind of effect layer shows, and as large from any distance.
+  void a_flat_camera_sees_effects_the_same_from_any_distance() {
+    for(const char *layer : {
+          R"({"look":"soft","particles":{"rate":20,"lifetime_ms":[500,700],"speed":[1,1.5],"size":[0.2,0.3],"glow":1,"color":[255,120,40,255]}})",
+          R"({"mesh":"assets/quad.mesh.json","show":{"color":[255,80,0,150]}})",
+          R"({"mesh":"assets/quad.mesh.json","show":{"color":[255,80,0,255]}})",
+          R"({"beam":{"length":1.5,"width":0.5,"end_width":0.8,"color":[255,255,255,200]}})",
+          R"({"light":{"range":6,"strength":2,"color":[120,255,120,255]}})",
+          R"({"light":{"kind":"spot","range":6,"strength":2,"angle":60,"direction":[0,0,-1],"color":[120,255,120,255]}})"}) {
+      Runtime runtime;
+      runtime.project.put("assets/show.vfx3d.json",std::string(R"({"name":"Show","duration_ms":1000,"loop":true,"layers":[)")+layer+"]}");
+      const std::string bare_scene=
+        "scene 1 Show\nentity camera\n Transform3D z=6\n Camera3D far_plane=60 projection=1 view_height=8\n"
+        "entity wall\n Transform3D z=-2 scale_x=3 scale_y=3\n MeshRenderer3D mesh=assets/quad.mesh.json material=assets/green.material.json\n";
+      runtime.project.put("bare.scene",bare_scene);
+      runtime.project.put("show.scene",bare_scene+"entity show\n Transform3D\n Vfx3D asset=assets/show.vfx3d.json\n");
+      CHECK(runtime.scenes.load("show.scene",runtime.error));
+      Frame frame;
+      runtime.step(30);
+      const auto camera=runtime.world.find("camera");
+      const auto close=frame.capture(runtime.scene);
+      runtime.world.get<sdk::Transform3D>(camera)->z=40;
+      const auto distant=frame.capture(runtime.scene);
+      CHECK(runtime.scenes.load("bare.scene",runtime.error));
+      const auto bare=frame.capture(runtime.scene);
+      size_t shown=0,different=0;
+      for(size_t i=0;i<bare.size();++i) {
+        shown+=close[i]!=bare[i];
+        const auto apart=[&](int shift,int mask) { return std::abs((close[i]>>shift&mask)-(distant[i]>>shift&mask)); };
+        // Where a cloud fades in front of something, the steps of the depth buffer may round the other way.
+        different+=apart(0,31)>1 || apart(5,63)>1 || apart(11,31)>1;
+      }
+      if(shown<=bare.size()/500 || different) std::fprintf(stderr,"%s: %zu shown, %zu different\n",layer,shown,different);
+      CHECK(shown>bare.size()/500 && different==0);
+    }
+  }
+
   // No single place to look through a door from, so every room in view is drawn.
   void a_flat_camera_sees_into_every_room_in_view() {
     Runtime runtime;
@@ -4928,6 +4966,7 @@ namespace {
 
 int main() {
   a_flat_camera_sees_the_same_from_any_distance();
+  a_flat_camera_sees_effects_the_same_from_any_distance();
   a_flat_camera_sees_into_every_room_in_view();
   a_flat_camera_moves_in_whole_pixels_and_keeps_the_character_steady();
   saved_mesh_options_reach_rendering_preview_and_picking();
