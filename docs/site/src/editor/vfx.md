@@ -67,7 +67,7 @@ In a 3D effect drag with the right button to look around, with the middle button
 ### Effect settings
 
 - **Name**: a label stored in the file.
-- **Duration (ms)**: length of one round. It must contain every layer start and every sound.
+- **Duration (ms)**: length of one round. It must contain every layer start and every sound. The longest value, `3600000`, stands for an effect without an end. The timeline then shows only the first five seconds, or more if a layer, a particle or a sound needs it, and the effect plays on after that.
 - **Loop** (3D): play until it is stopped. **Already going when the scene starts** lets a fire look as if it had burned for a while.
 
 > Note: A 2D effect removes everything at its end, also particles that still fly. A 3D effect lets flying particles finish their life, in a loop as well.

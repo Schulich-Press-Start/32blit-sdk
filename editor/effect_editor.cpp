@@ -323,6 +323,21 @@ namespace editor {
     return changed;
   }
 
+  // The milliseconds the timeline shows. The longest duration stands for an effect without an end; of that one it
+  // shows the start: every layer and sound begins, and the first particles live and die.
+  unsigned EffectEditor::timeline_length() {
+    const auto effect = common();
+    if(effect.duration_ms < unsigned(vfx_duration_limit)) return effect.duration_ms;
+    unsigned length = 5000;
+    for(size_t i = 0; i < layer_count(); ++i) {
+      const auto layer = row(i);
+      const unsigned end = layer.start_ms + layer.length_ms;
+      length = std::max(length, (end < effect.duration_ms ? end : layer.start_ms) + layer.life_ms);
+    }
+    for(const auto &cue : effect.cues) length = std::max(length, cue.at_ms);
+    return std::min(length, effect.duration_ms);
+  }
+
   bool EffectEditor::draw_timeline(float height, const EffectAssets &assets) {
     auto effect = common();
     bool changed = false;
@@ -377,18 +392,19 @@ namespace editor {
     }
     ImGui::EndDisabled();
 
-    const double length = effect.duration_ms;
+    const double length = timeline_length(), duration = effect.duration_ms;
     timeline_.milliseconds = true;
     timeline_.length = float(length * .001);
-    timeline_.time = float((repeats() && timeline_.loop ? std::fmod(time_ms_, length) : std::min(time_ms_, length)) * .001);
+    timeline_.time = float(std::min(repeats() && timeline_.loop ? std::fmod(time_ms_, duration) : time_ms_, length) * .001);
     const bool was_playing = timeline_.playing;
     ImGui::BeginDisabled(!problem_.empty() || !authoring_error_.empty());
     const auto bar = draw_preview_timeline("playback", timeline_);
+    if(length < duration) item_tooltip("This effect has no end. The timeline shows its first %.0f ms; it plays on after that.", length);
     ImGui::EndDisabled();
     if(timeline_.playing && !was_playing) play(true);
     if(bar.moved || bar.step) {
       timeline_.playing = false;
-      time_ms_ = bar.moved ? double(timeline_.time) * 1000 : std::clamp(std::min(time_ms_, length) + bar.step * 1000.0 / 60, 0.0, length);
+      time_ms_ = bar.moved ? double(timeline_.time) * 1000 : std::clamp(std::min(time_ms_, duration) + bar.step * 1000.0 / 60, 0.0, duration);
       request_frame();
     }
 
