@@ -2740,6 +2740,19 @@ out. In four game scenes only 2 to 11% of the lit triangles were like that, 5 to
 than it saved: the mesh code ran 0.1 to 0.4% more ARM instructions. Only a generated scene with many tiny, distant cubes
 gained, 11% of the whole frame. These are instruction counts from qemu; it was not timed on the handheld.
 
+### Rejected: flat spans where smooth light keeps one level
+
+Smooth light is rounded down to RGB565 levels before it is multiplied in. Where all three channels keep one level from the
+first to the last pixel of a run of up to 16, the flat span gives the same pixels. In a private first-person level 22 to 60%
+of the painted pixels lay in such runs. Taking the flat span for runs of 8 or more changed no pixel in eight benchmark
+scenes, but it paid nothing: at 1 GHz, four runs each, three rooms went from 23.15 to 23.24, 26.00 to 26.32 and 25.08 to
+25.30 ms. Counted in qemu with a simulated 32 KB instruction cache, the mesh code ran 1 to 4% fewer instructions, but the
+second copy of the span loop inside the first raised its instruction cache misses by 64 to 97%. Shorter NEON arithmetic for
+the light weights, tried on its own, changed the same rooms by -0.04, +0.11 and -0.10 ms.
+
+Treating corners as equal when their light differs by at most 4 of 255 was not built: it covered 15 to 18% more
+pixels in one room, but only 4 to 7% in the other two.
+
 ### Sky, fog, weather, water and lens flare: one pass at a time
 
 `effects_bench` from commit `ce0e0ef0` on the handheld at 1 GHz: 320x240, NEON, one thread, 300 repeats, median us. "Band"
