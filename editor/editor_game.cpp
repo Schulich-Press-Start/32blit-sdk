@@ -117,20 +117,7 @@ namespace editor {
     ImGui::TextWrapped("%s did not start, because %s could not be saved. Your edits are still open in the editor.",
                        stopped_command_, save_problems_.size() == 1 ? "this file" : "these files");
     ImGui::Separator();
-    for(const auto &problem : save_problems_) {
-      ImGui::PushID(&problem);
-      if(compact_button("Show")) {
-        problem.show();
-        ImGui::CloseCurrentPopup();
-      }
-      ImGui::SameLine();
-      ImGui::TextWrapped("%s", problem.path.c_str());
-      ImGui::PushStyleColor(ImGuiCol_Text, warning_text_color());
-      ImGui::TextWrapped("%s", problem.message.empty() ? "The file could not be saved." : problem.message.c_str());
-      ImGui::PopStyleColor();
-      ImGui::Spacing();
-      ImGui::PopID();
-    }
+    if(draw_problem_list(save_problems_)) ImGui::CloseCurrentPopup();
     ImGui::Separator();
     if(ImGui::Button("Close")) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();

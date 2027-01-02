@@ -1246,6 +1246,30 @@ namespace editor {
     return count;
   }
 
+  std::string ScenePreview::unapplied_edits() const {
+    std::string text;
+    const auto add=[&](uint32_t object,std::string_view component,std::string_view field,std::string_view value) {
+      if(object>=scene_.objects().size()) return;
+      if(!text.empty()) text+='\n';
+      text.append(scene_.objects()[object].key).append(": ").append(component).append(" ").append(field).append(" = ").append(value);
+    };
+    for(const auto &[id,field]:inline_fields_) if(field.pending()) {
+      const auto *type=scene_.type(std::get<1>(id));const auto member=std::get<2>(id);
+      if(type && member<type->field_count) add(std::get<0>(id),type->name,type->fields[member].name,field.value);
+    }
+    if(!three_d_context_) return text;
+    const auto found=three_d_context_->impl_->scenes.find(this);
+    if(found==three_d_context_->impl_->scenes.end()) return text;
+    for(const auto &[index,inspector]:found->second.inspectors) inspector.each([&,index=index](const auto &draft) {
+      if(!draft.pending()) return;
+      using T=std::decay_t<decltype(draft.value)>;
+      const auto *name=sdk::component_info<T>()->name;
+      try {for(const auto &[field,value]:draft.changes()) add(index,name,field,value);}
+      catch(const std::exception &error) {add(index,name,"value",error.what());}
+    });
+    return text;
+  }
+
   void ScenePreview::select_problem() {
     uint32_t found=sdk::scene_end;
     for(const auto &[id,field]:inline_fields_) if(field.pending()) {found=std::get<0>(id);break;}

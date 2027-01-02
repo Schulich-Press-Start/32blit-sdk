@@ -31,6 +31,7 @@ namespace editor {
     if(project_.loaded()) {
       file_watcher_ = std::make_unique<FileWatcher>(project_.root(), wake_editor);
       restore_layout();
+      start_safety_copies();
     }
 #else
     if(project_.loaded()) open_scene(project_.scene());
@@ -87,6 +88,7 @@ namespace editor {
     changed |= tick_light_bake();
     changed |= tiled_import_.tick();
     if(const auto scene=tiled_import_.take_scene()) {documents_.refresh_files();invalidate_maps();open_scene(*scene);}
+    changed |= tick_safety_copies();
     persist_layout();
     if(project_.running() && !connected_ && !busy_ && auto_connect_ && SDL_GetTicks64() >= next_connect_) {
       next_connect_ = SDL_GetTicks64() + connect_interval_ms;
@@ -126,6 +128,8 @@ namespace editor {
     draw_project_rename();
     draw_import_tiled();
     draw_light_bake();
+    draw_leave_prompt();
+    draw_leftovers();
 #endif
     documents_.draw_dialogs();
     route_file_request();

@@ -311,7 +311,51 @@ namespace editor {
     tab.revision = ++tab.next_revision;
   }
 
+#ifndef __EMSCRIPTEN__
+  void SpriteAssets::unsaved_files(const std::string &kind, std::vector<UnsavedFile> &files) const {
+    for(const auto &[path, tab] : tabs_) {
+      if(!tab.dirty) continue;
+      files.push_back({kind, path, tab.edits, [&path = path, &tab = tab] {
+        const auto note = tab.timing_pending() ? "Frame duration: " + numeric_drafts().at(tab.duration_id).value : std::string();
+        return [path, base = tab.original, descriptor = tab.descriptor, note] {
+          return SafetyContent{{SafetyFile{path, base, sdk::write_sprite_clips(descriptor).dump(2) + '\n'}}, note};
+        };
+      }});
+    }
+  }
+
+  void SpriteAssets::restore_copy(const std::string &path, const std::string &bytes) {
+    sdk::SpriteClips descriptor;
+    if(const auto error = sdk::read_sprite_clips(nlohmann::json::parse(bytes), descriptor)) throw std::runtime_error(error);
+    const bool saved = fs::exists(project_file(root_, fs::u8path(descriptor_path(path))));
+    if(saved) {
+      open(path);
+      if(!error_.empty()) throw std::runtime_error(error_);
+    }
+    auto &tab = tabs_[path];
+    if(saved && !tab.loaded) throw std::runtime_error(tab.error);
+    if(tab.original == bytes && !tab.dirty) return;
+    const bool new_image = !tab.preview.texture || tab.descriptor.image != descriptor.image;
+    if(tab.loaded) record_edit(tab);
+    tab.loaded = true;
+    tab.descriptor = std::move(descriptor);
+    tab.width = std::min(tab.descriptor.frame_width, unsigned(max_dimension));
+    tab.height = std::min(tab.descriptor.frame_height, unsigned(max_dimension));
+    tab.clip = tab.descriptor.clips.empty() ? std::string() : tab.descriptor.clips.begin()->first;
+    tab.frame = tab.cell = 0;
+    tab.playing = false;
+    changed(tab);
+    try {
+      if(new_image) tab.preview = load_png(renderer_, root_, tab.descriptor.image);
+      check_grid(tab.descriptor, tab.preview, tab.descriptor.frame_width, tab.descriptor.frame_height);
+    } catch(const std::exception &error) { tab.error = error.what(); }
+    pending_tab_ = path;
+  }
+#endif
+
   void SpriteAssets::changed(Tab &tab) {
+    static uint64_t edits = 0;
+    tab.edits = ++edits;
     tab.dirty = true;
     tab.error.clear();
     tab.elapsed = 0;

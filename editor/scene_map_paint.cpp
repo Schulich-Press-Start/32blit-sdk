@@ -64,7 +64,11 @@ namespace editor {
     auto change = std::move(from.back());
     from.pop_back();
     auto &map = *tiles().map();
-    if(change.properties) {
+    if(change.restored) {
+      tiles().exchange_map(change.restored->map, change.restored->solid);
+      if(change.restored->sidecar_revision) std::swap(map_->sidecar.current, *change.restored->sidecar_revision);
+      map_->layer = std::min(map_->layer, tiles().map()->layer_order.size() - 1);
+    } else if(change.properties) {
       auto &layer=map.layers.at(map.layer_order[change.layer]);const auto current=LayerProperties::read(layer);change.properties->write(layer);change.properties=current;
     } else if(!change.cells.empty()) {
       if(change.solidity) {

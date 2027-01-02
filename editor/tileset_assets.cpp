@@ -241,8 +241,69 @@ namespace editor {
       tab.detect_undo.reset();
       tab.terrain_restored=true;
     }
-    tab.dirty=true;tab.error.clear();
+    const bool dirty=tab.dirty;
+    edited(tab);
+    tab.dirty=dirty;
+    tab.error.clear();
   }
+
+  void TilesetAssets::edited(Tab &tab) {
+    static uint64_t edits=0;
+    tab.edits=++edits;
+    tab.dirty=true;
+  }
+
+#ifndef __EMSCRIPTEN__
+  void TilesetAssets::unsaved_files(const std::string &kind, std::vector<UnsavedFile> &files) const {
+    for(const auto &[path,tab]:tabs_) {
+      if(!tab.dirty) continue;
+      files.push_back({kind,path,tab.edits,[&path=path,&tab=tab] {
+        const auto note=tab.timing_pending()?"Frame duration: "+numeric_drafts().at(tab.duration_id).value:std::string();
+        auto descriptor=tab.descriptor;
+        descriptor.tile_size=descriptor.tile_width=descriptor.tile_height=tab.tile_size_draft;
+        descriptor.transparent=tab.transparent.data();
+        return [path,base=tab.original,text=tab.native_fields?tab.native_source:std::string(),native=tab.native_fields,descriptor=std::move(descriptor),note] {
+          if(native) return SafetyContent{{SafetyFile{path,base,text}},note};
+          auto json=Json::parse(base);
+          sdk::write_tileset_descriptor(json,descriptor);
+          return SafetyContent{{SafetyFile{path,base,json.dump(2)+'\n'}},note};
+        };
+      }});
+    }
+  }
+
+  void TilesetAssets::restore_copy(const std::string &path, const std::string &bytes) {
+    open(path);
+    if(!error_.empty()) throw std::runtime_error(error_);
+    auto &tab=tabs_.at(path);
+    if(!tab.loaded) throw std::runtime_error(tab.error);
+    if(tab.original==bytes && !tab.dirty) return;
+    TilesetHistory::RestoreChange before{tab.descriptor,tab.tile_size_draft,tab.transparent,tab.native_source,{}};
+    if(!tab.dirty) before.saved=tab.original;
+    if(tab.native_fields) tab.native_source=bytes;
+    else {
+      sdk::TilesetDescriptor descriptor;
+      if(const auto error=sdk::read_tileset_descriptor(Json::parse(bytes),descriptor)) throw std::runtime_error(error);
+      if(descriptor.image!=tab.descriptor.image || descriptor.transparent.size()>=tab.transparent.size())
+        throw std::runtime_error("The copy belongs to another tileset image.");
+      check_atlas_assignments(descriptor,tile_count(tab.preview,tab.descriptor.tile_size));
+      tab.tile_size_draft=descriptor.tile_size;
+      tab.transparent={};
+      std::copy(descriptor.transparent.begin(),descriptor.transparent.end(),tab.transparent.begin());
+      // The atlas keeps showing the saved tile size and colour until Save, as after any other edit.
+      descriptor.tile_size=before.descriptor.tile_size;
+      descriptor.tile_width=before.descriptor.tile_width;descriptor.tile_height=before.descriptor.tile_height;
+      descriptor.transparent=before.descriptor.transparent;
+      tab.descriptor=std::move(descriptor);
+    }
+    tab.history.record(std::move(before));
+    tab.terrain_set=-1;tab.terrain_color=0;tab.animation_frame=0;
+    tab.detect_undo.reset();
+    tab.terrain_restored=true;
+    edited(tab);
+    tab.error.clear();
+  }
+#endif
 
   void TilesetAssets::record_terrain(Tab &tab) {
     tab.history.record(TilesetHistory::TerrainChange{tab.descriptor.terrains, tab.terrain_set, tab.terrain_color});
@@ -357,7 +418,7 @@ namespace editor {
             for(const auto &page:tab.descriptor.pages) ImGui::BulletText("%s · %d × %d",page.image.c_str(),page.width,page.height);
             if(ImGui::Button("Validate and save native tileset")) save(path,tab);
             if(!tab.error.empty()) ImGui::TextWrapped("%s",tab.error.c_str());
-            if(ImGui::InputTextMultiline("##Native descriptor",&tab.native_source,ImGui::GetContentRegionAvail(),ImGuiInputTextFlags_AllowTabInput)) {tab.dirty=tab.native_source!=tab.original;tab.error.clear();}
+            if(ImGui::InputTextMultiline("##Native descriptor",&tab.native_source,ImGui::GetContentRegionAvail(),ImGuiInputTextFlags_AllowTabInput)) {edited(tab);tab.dirty=tab.native_source!=tab.original;tab.error.clear();}
           } else if(tab.loaded) {
             if(!tab.error.empty()) ImGui::TextWrapped("%s", tab.error.c_str());
             split_pane(tab.split,SplitOptions{"##tileset_splitter","Atlas","Properties",ImGui::GetFrameHeight()*6.0f,ImGui::GetFrameHeight()*6.0f},
@@ -566,7 +627,7 @@ namespace editor {
     }
     entry->colors[slot] = color;
     if(std::all_of(entry->colors.begin(), entry->colors.end(), [](uint8_t id) { return id == 0; })) set.tiles.erase(entry);
-    tab.dirty = true;
+    edited(tab);
     tab.error.clear();
     return true;
   }
@@ -611,7 +672,7 @@ namespace editor {
     set.tiles.insert(set.tiles.end(), found.tiles.begin(), found.tiles.end());
     tab.detect_status = "Tagged " + std::to_string(found.tiles.size()) + " of " + std::to_string(cells.size()) +
                         " selected tiles. Check them on the atlas with Tag terrain on.";
-    tab.dirty = true;
+    edited(tab);
     tab.error.clear();
     return true;
   }
@@ -627,13 +688,13 @@ namespace editor {
     if(ImGui::BeginPopup("Tileset Settings")) {
       ImGui::TextUnformatted("Tile size (px)");ImGui::SameLine();
       if(numeric_edit<int>("##Tile size",sdk::FieldType::Int32,tab.tile_size_draft,tab.tile_size_draft,ImGui::GetFontSize()*6,1.0f,1)) {
-        tab.dirty = true;
+        edited(tab);
         tab.error.clear();
       }
       item_tooltip("Square cell edge length. The atlas and associated maps update after saving.");
       ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
       if(ImGui::InputText("Transparent RGB (optional)", tab.transparent.data(), tab.transparent.size(), ImGuiInputTextFlags_CharsHexadecimal)) {
-        tab.dirty = true;
+        edited(tab);
         tab.error.clear();
       }
       ImGui::SeparatorText("Tileset Properties");
@@ -651,7 +712,7 @@ namespace editor {
       const bool add = ImGui::Button("Add Property");
       if((enter || add) && tab.property_name[0] && tab.descriptor.properties.try_emplace(tab.property_name.data()).second) {
         tab.property_name = {};
-        tab.dirty = true;
+        edited(tab);
       }
       ImGui::EndPopup();
     }
@@ -664,7 +725,7 @@ namespace editor {
       bool assigned = assignments.test(tab.selected_tile);
       if(ImGui::Checkbox("##assigned", &assigned)) {
         assignments.set(tab.selected_tile, assigned);
-        tab.dirty = true;
+        edited(tab);
       }
       ImGui::SameLine();
       ImGui::TextUnformatted(name.c_str());
@@ -678,7 +739,7 @@ namespace editor {
                            count, count == 1 ? "" : "s");
         if(ImGui::Button("Delete Property")) {
           tab.descriptor.properties.erase(property);
-          tab.dirty = true;
+          edited(tab);
           tab.delete_property.clear();
           ImGui::CloseCurrentPopup();
         }
@@ -698,7 +759,7 @@ namespace editor {
        ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding|ImGuiTreeNodeFlags_NoTreePushOnOpen)) return;
     auto &sets = tab.descriptor.terrains;
     bool edited = false;
-    const auto changed = [&] { tab.dirty = true; tab.error.clear(); edited = true; };
+    const auto changed = [&] { TilesetAssets::edited(tab); tab.error.clear(); edited = true; };
     // Every terrain edit records the state before it, so Ctrl+Z restores it.
     const auto edit = [&] { record_terrain(tab); };
     ImGui::SetNextItemWidth(-FLT_MIN);
@@ -1013,7 +1074,7 @@ namespace editor {
     const std::string_view name = tab.animation_name.data();
     const bool valid_name = name.find_first_not_of(" \t\r\n") != name.npos &&
       std::none_of(animations.begin(), animations.end(), [&](const auto &entry) { return entry.name == name; });
-    const auto changed=[&](bool structure=true) {tab.dirty=true;tab.error.clear();if(structure) tab.history.drop_durations();};
+    const auto changed=[&](bool structure=true) {edited(tab);tab.error.clear();if(structure) tab.history.drop_durations();};
     ImGui::BeginDisabled(!valid_name);
     const bool apply = ImGui::Button(existing ? "Rename Animation" : "Add Animation");
     ImGui::EndDisabled();

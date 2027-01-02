@@ -71,7 +71,7 @@ namespace editor {
           throw std::runtime_error("Updated tileset cell size cannot represent the current native map coordinates.");
         candidate->map->art_overhang=overhang;
         candidate->solid_overrides=std::move(asset_->solid_overrides);
-      } else {original_=std::move(original);visible_=std::move(visible);}
+      } else {original_=std::make_shared<const std::vector<uint8_t>>(std::move(original));visible_=std::move(visible);}
       for(size_t i=0;i<layers.size() && i<layers_.size() && i<visible_.size();++i) if(layers[i].visible && !layers_[i].visible) visible_[i]=1;
       rollback.active=false;
       for(auto &page:pages_) retired_.push_back(std::move(page.image));
@@ -114,10 +114,19 @@ namespace editor {
     if(value==sdk::SolidOverride::Inherit) asset_->solid_overrides.erase({cell.x,cell.y});
     else asset_->solid_overrides[{cell.x,cell.y}]=value==sdk::SolidOverride::Solid;
   }
-  void TilePreview::write_solidity(nlohmann::json &sidecar) const {
+  void TilePreview::write_solidity(nlohmann::json &sidecar,const SolidOverrides &overrides) {
     auto values=nlohmann::json::array();
-    for(const auto &[point,solid]:asset_->solid_overrides) values.push_back({{"x",point.first},{"y",point.second},{"solid",solid}});
+    for(const auto &[point,solid]:overrides) values.push_back({{"x",point.first},{"y",point.second},{"solid",solid}});
     if(values.empty()) sidecar.erase("solid_overrides");else sidecar["solid_overrides"]=std::move(values);
+  }
+  void TilePreview::exchange_map(std::unique_ptr<blit::Map> &map,SolidOverrides &overrides) {
+    asset_->solid_overrides.swap(overrides);
+    if(map) {
+      asset_->map.swap(map);
+      const auto layers=asset_->map->layer_order.size();
+      visible_.resize(layers,1);asset_->image_layers.resize(layers);asset_->object_layers.resize(layers);
+    }
+    invalidate();
   }
   void TilePreview::append_layer(const std::string &name) {
     if(name.empty() || name.size()>255 || name.find_first_not_of(" \t")==name.npos || name.find("##")!=name.npos || map()->layers.count(name)) throw std::runtime_error("Choose a unique layer name (1-255 bytes, without ##).");
@@ -152,7 +161,7 @@ namespace editor {
   }
 
   bool TilePreview::unchanged(const std::filesystem::path &path) const {
-    return map() && read_asset(path) == original_;
+    return map() && read_asset(path) == *original_;
   }
 
   bool TilePreview::save(const std::filesystem::path &path, std::string &error) {
@@ -162,7 +171,7 @@ namespace editor {
       auto output = blit::write_map(*map());
       if(output.empty() || output.size()>blit::MapCodecLimits::max_bytes) throw std::runtime_error("Cannot serialize native map within its resource limits.");
       publish_file(path, {reinterpret_cast<const char *>(output.data()), output.size()}, [&] { return unchanged(path); }, changed);
-      original_ = std::move(output);
+      original_ = std::make_shared<const std::vector<uint8_t>>(std::move(output));
       error.clear();
       return true;
     } catch(const std::exception &failure) { error = failure.what(); return false; }

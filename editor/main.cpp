@@ -24,11 +24,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace editor {
   namespace {
@@ -309,6 +311,16 @@ namespace editor {
       // The loop sleeps until an event, a wake_editor() call or a requested frame; see FramePacer.
       FramePacer pacer;
       bool focused = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+      // Chooses the project to open once the current one may close; empty while the editor itself is to close.
+      std::function<fs::path()> next_project;
+      const auto request_leave = [&](std::function<fs::path()> next) {
+        next_project = std::move(next);
+        editor->request_leave();
+        if(!editor->asking_to_leave()) return;
+        // The question must be seen, also when the window was closed from the taskbar.
+        if(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(window);
+        SDL_RaiseWindow(window);
+      };
       for(;;) {
         const auto frame_start = SDL_GetTicks64();
         FramePacer::State state;
@@ -321,8 +333,11 @@ namespace editor {
         bool repaint = false, user_input = false;
         for(bool pending = wait ? SDL_WaitEventTimeout(&event, wait) : SDL_PollEvent(&event);
             pending; pending = SDL_PollEvent(&event)) {
-          if(event.type == SDL_QUIT || (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE))
-            return 0;
+          if(event.type == SDL_QUIT || (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE)) {
+            request_leave({});
+            repaint = true;
+            continue;
+          }
           const bool input = process_editor_event(*editor, event);
 #ifdef _WIN32
           if(event.type == SDL_RENDER_DEVICE_RESET) dpi.reset();
@@ -334,32 +349,41 @@ namespace editor {
         }
         // A wake_editor() call only ends the wait; tick() finds what arrived and whether it shows.
         repaint |= editor->tick();
+        if(!next_project && editor->take_leave()) return 0;
         if(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) continue;
         if(!repaint && !pacer.frame_due(frame_clock_ms(), state)) continue;
 #ifdef _WIN32
         dpi.refresh();
 #endif
         pacer.begin_frame();
-        if(!render_frame(renderer, *editor, appearance)) return 0;
+        if(!render_frame(renderer, *editor, appearance)) request_leave({});
         request_cursor_blink();
         pacer.end_frame(frame_clock_ms(), user_input, repaint);
 #ifdef _WIN32
         dpi.release_build_data();
 #endif
 #ifdef _WIN32
-        auto creation = editor->take_new_project_request();
-        if(creation || editor->take_open_project_request()) {
+        const auto report = [&](const std::exception &error) {
+          SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Could not open project", error.what(), window);
+        };
+        if(auto creation = editor->take_new_project_request()) {
+          request_leave([&, creation = std::move(*creation)] {
+            return create_native_project(creation.folder.parent_path(), creation.folder.filename().u8string(), executable_dir, sdk_dir, creation.three_d);
+          });
+        } else if(editor->take_open_project_request()) {
           SDL_SysWMinfo info{};
           SDL_VERSION(&info.version);
-          const auto owner = SDL_GetWindowWMInfo(window, &info) ? info.info.win.window : nullptr;
           try {
-            const auto folder = creation ? create_native_project(creation->folder.parent_path(), creation->folder.filename().u8string(),
-                                                                 executable_dir, sdk_dir, creation->three_d)
-                                         : pick_project_folder(owner, false);
-            if(!folder.empty()) editor = std::make_unique<Editor>(address, folder.u8string().c_str(), renderer, editor->viewport_size());
-          } catch(const std::exception &error) {
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, creation ? "Could not create project" : "Could not open project", error.what(), window);
-          }
+            auto folder = pick_project_folder(SDL_GetWindowWMInfo(window, &info) ? info.info.win.window : nullptr, false);
+            if(!folder.empty()) request_leave([folder = std::move(folder)] { return folder; });
+          } catch(const std::exception &error) { report(error); }
+          pacer.end_frame(frame_clock_ms(), true, true);
+        }
+        if(next_project && editor->take_leave()) {
+          try {
+            const auto folder = std::exchange(next_project, {})();
+            editor = std::make_unique<Editor>(address, folder.u8string().c_str(), renderer, editor->viewport_size());
+          } catch(const std::exception &error) { report(error); }
           pacer.end_frame(frame_clock_ms(), true, true);
         }
 #endif

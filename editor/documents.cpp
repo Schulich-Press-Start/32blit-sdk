@@ -247,6 +247,8 @@ namespace editor {
   }
 
   void Documents::Tab::content_changed() {
+    static uint64_t edits = 0;
+    revision = ++edits;
     index_lines();
     history_pending = true;
 #ifndef __EMSCRIPTEN__

@@ -5,6 +5,10 @@
 #include "map_solidity.hpp"
 #include "preview_image.hpp"
 #include <filesystem>
+#include <map>
+#include <memory>
+#include <utility>
+#include <vector>
 #include <imgui.h>
 #include <SDL.h>
 
@@ -119,7 +123,20 @@ namespace editor {
     void set_solidity(blit::Point cell,sdk::SolidOverride value);
     /// @brief Writes the solidity overrides into a sidecar JSON object, removing the key when there are none.
     /// @param sidecar Map sidecar object, edited in place.
-    void write_solidity(nlohmann::json &sidecar) const;
+    void write_solidity(nlohmann::json &sidecar) const {write_solidity(sidecar,asset_->solid_overrides);}
+    /// @brief Solidity by cell x and y; true is solid.
+    using SolidOverrides=std::map<std::pair<int,int>,bool>;
+    /// @brief write_solidity() for overrides that are not in a loaded map.
+    /// @param sidecar Map sidecar object, edited in place.
+    /// @param overrides Overrides to write.
+    static void write_solidity(nlohmann::json &sidecar,const SolidOverrides &overrides);
+    /// @brief Swaps the loaded map's content, for restoring a safety copy and its Undo.
+    /// @param map Map with the same tilesets, replaced by the current one; null keeps the current map.
+    /// @param overrides Solidity overrides, replaced by the current ones.
+    void exchange_map(std::unique_ptr<blit::Map> &map,SolidOverrides &overrides);
+    /// @brief The map file's bytes as loaded or last saved.
+    /// @return Bytes of the .map file, which never change, so another thread can read them.
+    const std::shared_ptr<const std::vector<uint8_t>> &original() const {return original_;}
     /// @brief Draws the layer list with visibility toggles and nesting.
     /// @param selected Selected layer index, updated on click.
     void draw_layers(size_t &selected);
@@ -169,7 +186,8 @@ namespace editor {
     float composite_zoom_=0,cached_zoom_=0;
     bool recomposite_=false,composite_locked_=false;
     int composite_frame_=-1;
-    std::vector<uint8_t> visible_,original_;
+    std::vector<uint8_t> visible_;
+    std::shared_ptr<const std::vector<uint8_t>> original_=std::make_shared<const std::vector<uint8_t>>();
     std::vector<blit::TileRef> known_refs_;
     std::string error_;
     blit::MapProjectionRect view_{};

@@ -2,6 +2,7 @@
 
 #include "asset_path_ui.hpp"
 #include "preview_image.hpp"
+#include "safety_copy.hpp"
 #include "sprite_clips.hpp"
 #include "frame_timing_controls.hpp"
 #include "numeric_field.hpp"
@@ -81,8 +82,20 @@ namespace editor {
     /// @brief Reloads a tab from disk, dropping its unsaved edits.
     /// @param path Project-relative path of an open tab; unknown paths are ignored.
     void revert(const std::string &path);
+#ifndef __EMSCRIPTEN__
+    /// @brief Lists every tab with unsaved edits, for the safety copies. A typed frame duration is only noted.
+    /// @param kind UnsavedFile::kind of the entries.
+    /// @param files Receives one entry per tab.
+    void unsaved_files(const std::string &kind, std::vector<UnsavedFile> &files) const;
+    /// @brief Opens a sprite with a safety copy as one Undo step, or a new draft when it was never saved.
+    /// @param path Project-relative .sprite.json.
+    /// @param bytes The copied descriptor.
+    /// @throws std::exception When the sprite cannot be opened or the copy is not a sprite.
+    void restore_copy(const std::string &path, const std::string &bytes);
+#endif
 
   private:
+    friend struct EditorTestAccess;
     struct Revision {
       sdk::SpriteClips descriptor;
       std::string clip;
@@ -103,6 +116,8 @@ namespace editor {
       uint64_t started = 0, elapsed = 0;
       std::vector<Revision> undo, redo;
       uint64_t revision = 0, saved_revision = 0, next_revision = 0;
+      /// Changes with every edit of any tab, for the safety copies.
+      uint64_t edits = 0;
       SplitState split{.48f, .48f};
       ImGuiID duration_id = 0;
       bool timing_pending() const {return numeric_pending(duration_id);}
