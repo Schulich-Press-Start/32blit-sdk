@@ -6,7 +6,7 @@ summary: The editor window, its three docks, the menu bar, per-project layout an
 
 The editor is a single window. A menu bar runs along the top, and the space below it is split into three docks. Each dock holds a row of tabs, and each tab is a panel.
 
-<!-- shot: editor/interface-overview.png | the whole editor window: Scene Viewport with the garden in the main dock, Entities, Prefabs and Layers tabs on the right, Project Files and Tilesets at the bottom, Run and Live Run on the menu bar; examples/garden-walk, scenes/main.scene open, nothing selected -->
+![The editor with Garden Walk open: Scene Viewport in the main dock, Entities on the right and Project Files at the bottom](../images/editor/interface-overview.png)
 
 ## Docks and panels
 
@@ -29,7 +29,7 @@ Any panel can live in any dock:
 
 **View > Right panel** and **View > Bottom panel** hide or show a whole dock. Hiding a dock does not close its panels; showing it again restores them. Showing an empty right dock opens **Entities**, and showing an empty bottom dock opens **Project Files**.
 
-<!-- shot: editor/menu-view.png | the View menu open with Dark Mode, Right panel, Bottom panel and Viewport resolution; examples/garden-walk -->
+![The View menu](../images/editor/menu-view.png)
 
 Several panels follow the active scene rather than the visible tab. **Entities**, **Prefabs** and **Layers** always show the scene or map that was last active in **Scene Viewport**, even while another panel, such as **Sprites**, is showing in the main dock.
 
@@ -41,7 +41,7 @@ The layout is not project data. New projects list `.editor-layout.json` in `.git
 
 ## Menu bar
 
-<!-- shot: editor/menu-file-new.png | the File menu with the New submenu open, Collision Categories... visible; examples/garden-walk -->
+![The File menu with the New submenu open](../images/editor/menu-file-new.png)
 
 | Menu | Contents |
 | --- | --- |
@@ -89,7 +89,7 @@ The copies never replace saving. They do not change your project files, the unsa
 
 When you open a project after a crash, **Restore unsaved work?** lists every file that has a copy:
 
-<!-- shot: restore-unsaved-work -->
+![The Restore unsaved work? window with one file, Restore and Discard](../images/editor/restore-unsaved-work.png)
 
 - **Restore** opens the file with the copied work as an unsaved change. One Undo goes back to the file on disk. Save to keep the work.
 - **Discard** deletes the copy.

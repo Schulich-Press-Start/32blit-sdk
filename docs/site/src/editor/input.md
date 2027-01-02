@@ -82,6 +82,8 @@ An action can have any number of keys and buttons. Any of them triggers it.
 
 Open the **Fallback button** dropdown and choose a button, or `none` for no fallback. Not every handheld has the shoulder buttons `L`, `R`, `L2` and `R2`, and the original 32blit has none, so give the game another button for the same action there (see [The buttons](../start/input-actions.md#the-buttons)). For an action the code declares, the first entry, **Code fallback (BUTTON)**, removes the file's row so the game uses the fallback from its code again.
 
+![The Fallback button list, here open in the Add action dialog, with the shoulder buttons L, R, L2 and R2 at the end](../images/editor/input/fallback-buttons.png)
+
 ### Rename or delete an action
 
 Click **...** beside the action:

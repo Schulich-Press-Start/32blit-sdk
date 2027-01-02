@@ -24,7 +24,7 @@ Choose **File > Import > Tiled Map...** and fill in:
 | **Tiled renderer (optional)** | Path to Tiled's `tmxrasterizer`. Only needed when the map has text or SVG images; leave it empty to look for an installed Tiled. |
 | **I acknowledge local font resolution; I will inspect baked text** | Required when the map has text objects. Text is drawn into PNGs with this computer's fonts, which may differ from the ones you used in Tiled. |
 
-Click **Convert and open native scene**. The dialog shows "Converting... keep this editor open." and then the converter's messages. Click **Close and inspect converted scene** to look at the result in **Scene Viewport**.
+Click **Convert and open native scene**. The dialog shows "Converting... keep this editor open." and then the converter's messages. The converted scene opens in **Scene Viewport** by itself. Click **Close** to look at it.
 
 The converter checks everything before writing, refuses paths outside the project, and never overwrites files you have edited since an earlier import.
 

@@ -7,7 +7,7 @@ summary: Run a project from the editor with Preview, Run, Live Run or Play, and 
 
 The editor runs games as separate programs in their own window. The launch commands sit on the menu bar, to the right of the **Game** menu. Which ones appear depends on the project's `blit-project.json` (see [Projects](projects.md#blit-projectjson)).
 
-<!-- shot: editor/play/menu-bar-launch.png | the menu bar with Preview, Run, Live Run and the status "Disconnected" after the Game menu; a project made with File > New Project in the packaged kit (it has a preview player), no game running -->
+![The menu bar with Preview, Run, Live Run and the status Disconnected](../images/editor/play/menu-bar-launch.png)
 
 | Command | Appears when | What it does |
 | --- | --- | --- |
@@ -26,12 +26,13 @@ Only one game, build or Live Run runs at a time. The menu bar shows only what yo
 If a file cannot be saved, nothing starts. A window lists each such file with the reason, and **Show** opens it. The other files are saved, and no edits are lost. The usual reasons are:
 
 - **The file changed on disk** since you opened it. The editor never overwrites it. Keep a copy of your edits, then use **File > Revert**, or close and reopen a document tab.
+- **The file is read-only.** The reason then says "Access is denied". Turn off **Read-only** in the file's properties in Windows, then start again.
 - **A value was rejected.** Correct it or click **Discard edits** in the inspector.
 - **A 3D component is unfinished**, so the scene would not load. Give it what it needs or remove it. To run the scene as it is, use **File > Save Scene** first.
 
 **Play** runs a finished package, so it does not save.
 
-<!-- shot: editor/play/unsaved-files.png | the Unsaved files window naming one file and the reason; a copy of examples/garden-walk with a scene file made read-only and edited, then Run -->
+![The Unsaved files window naming one file and the reason](../images/editor/play/unsaved-files.png)
 
 ## Status
 
@@ -108,7 +109,7 @@ While the editor is connected to a game, the **Game** menu controls it:
 | **Resume** | Continues after a pause. |
 | **Disconnect** | Disconnects the editor; the game keeps running. |
 
-<!-- shot: editor/play/game-menu.png | the Game menu open while a game is connected and paused, Stop on the menu bar; examples/garden-walk started with Run, then Game > Pause -->
+![The Game menu while a game is paused, with Stop on the menu bar](../images/editor/play/game-menu.png)
 
 **Stop** on the menu bar ends the game. Changes made in a running game, including **Live** edits, are never written back to your scene files.
 

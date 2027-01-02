@@ -27,7 +27,7 @@ The pass then works like this: the camera's own room is always submitted, and an
 
 **View options... > Rooms and doors (view only)** is on when you open a scene. Each room is drawn as a wireframe box, each door as a filled quad, in the exact box the renderer tested:
 
-<!-- shot: editor/3d/rooms-overlay.png | the 3D view standing in one room with the overlay on: a green room, an orange room behind a sealed red door, an open yellow door, and the legend at the top left; a copy of examples/cold-circuit, scenes/main.scene, with a third room and a closed Portal3D added -->
+![The room overlay: the current room in green, a room behind a sealed red door in orange, an open door in yellow](../images/editor/3d/rooms-overlay.png)
 
 | Colour | Meaning |
 | --- | --- |

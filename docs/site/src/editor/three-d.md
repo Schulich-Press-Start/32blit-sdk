@@ -7,7 +7,7 @@ summary: Create and navigate 3D scenes, place meshes, sprites, UI, cameras and l
 
 3D scenes open in **Scene Viewport**, the same panel as 2D scenes, and use the same **Entities** panel and inspector. The viewport renders with the SDK's own 3D renderer, so lighting, materials, vertex colours and billboards look as they do in the game. 3D authoring is available in the Windows desktop editor, not in the browser editor.
 
-<!-- shot: editor/3d/viewport.png | the 3D Scene Viewport with the orientation gizmo and the Move gizmo on a selected object, Entities on the right; examples/amberwell-courtyard, its main scene -->
+![The 3D Scene Viewport with the Move gizmo on the selected object and the orientation gizmo in the corner](../images/editor/3d/viewport.png)
 
 ## Create and open a 3D scene
 
@@ -68,7 +68,7 @@ The **orientation gizmo** in the top right corner shows the X, Y and Z axes. Dra
 | **Grid metres** | Grid spacing. |
 | **Reload 3D assets** | Reads meshes, materials, textures and sprites from disk again. Unapplied inspector edits are kept. |
 
-All the tick boxes start on. These options affect only the view and are not saved in the scene.
+All the tick boxes start on, except **Collision shapes (view only)**. These options affect only the view and are not saved in the scene.
 
 ## Select and transform
 
@@ -90,20 +90,20 @@ Only entities defined in this scene can be moved. Entities from an included scen
 
 Files are placed on the ground at the centre of the view. If the view does not look down at the ground, they are placed at the view target, the point you orbit around. If the new entity would be out of sight, the view frames it. One **Edit > Undo** removes it.
 
-<!-- shot: editor/3d/scene-tools.png | the Scene tools popup with the add lists, camera, three lights, particle effect, room, door, Bake light... and Entity; examples/amberwell-courtyard, its main scene -->
+![The Scene tools popup, at the left its top and at the right scrolled to the end](../images/editor/3d/scene-tools.png)
 
 | Tool | Creates |
 | --- | --- |
 | **Add shape...** | A cube, sphere, plane, cylinder or capsule; see [Build with shapes](#build-with-shapes). |
 | **Add mesh...** | An entity with `Transform3D` and `MeshRenderer3D` for the chosen `.mesh.json`, standing on its lowest point. A floor that is modelled with its top at its origin stays at height 0, where characters stand. If the project has no meshes, the list offers **Import a model...**. |
 | **Add sprite...** | An entity with a `Sprite3D` billboard for the chosen sprite. |
+| **Add effect...** | An entity with a `Vfx3D` that plays the chosen `.vfx3d.json`; see [3D particles](../start/3d-particles.md). If the project has no 3D effects, the list offers **Create a 3D effect...**. |
 | **Add UI in the world...** | An entity with a `Ui3D` panel showing the chosen `.ui.json` layout in the world. If the project has no layouts, the list offers **Create a UI layout...**. |
 | **Add full-screen UI...** | An entity with a `ScreenUi` component: a menu that covers the game screen. While it is open, the game is dimmed and paused. Turn off `visible` to open it from code, or set `menu_toggles` to open it with MENU. |
 | **Add camera from view (make active)** | A saved camera matching the current view. It becomes the active camera, and the previous active camera is turned off. |
 | **Add directional light from view** | A directional light shining in the view direction. |
 | **Add point light at view target** | A point light. |
 | **Add spot light from view** | A spot light that shines where you are looking. |
-| **Add particle effect** | An entity with a `ParticleEmitter3D`; see [3D particles](../start/3d-particles.md). |
 | **Add room (Zone3D) at view target** | An axis-aligned room box for whole-room culling; see [Rooms, doors and distance meshes](rooms-portals.md). |
 | **Add door (Portal3D) at view target** | An opening between two rooms, whose two ends you name in the inspector. |
 | **Bake light...** | A copy of the scene with its light painted into the textures; see [Bake light](#bake-light). |
@@ -145,7 +145,7 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Transform3D` | **Position XYZ (metres)**, **Scale XYZ** and **Rotation XYZ (degrees)**. The line above them says whether the position is in world space or local to a parent (`Parent3D`). The file stores the rotation as a quaternion. On a camera entity, **Align this saved camera to view** copies the current view into the camera's transform. |
 | `Parent3D` | `parent`, the entity that carries this one. **Select parent** selects it. Choosing another parent keeps the object where it is in the world. See [Parents](entities.md#parents-3d-scenes). |
 | `MeshRenderer3D` | **Mesh**, **Material override** (**Mesh materials** uses the mesh's own materials) and **Texture override** (an image drawn instead of the material's texture; **Material texture** keeps it), **Color**, a tint, and **Reflection** for [shiny metal](../start/3d-materials.md#shiny-metal) with its strength, tint and picture. The viewport shows each change at once. Under **Advanced / all fields**: `visible`, `cast_shadows`, `lighting`, `texture_mapping`, `double_sided`, `filter`, the tint `r`, `g`, `b`, `textured`, `texture`, `vertex_colors` and the `reflection` fields. **Held in front of camera** is for what the player carries in a first-person game: nothing in the world covers it. See [Hold something in first person](../start/3d-held-items.md). |
-| `Camera3D` | `fov` (vertical, in degrees), `near_plane`, `far_plane` and `active`. The scene renders through its one active camera. `projection` chooses between perspective and a flat (orthographic) view, whose size is `view_height` in metres. |
+| `Camera3D` | `fov` (vertical, in degrees), `near_plane`, `far_plane` and `active`. The scene renders through its one active camera. `projection` chooses between perspective and a flat (orthographic) view, whose size is `view_height` in metres. A **Flat** camera does not draw water. |
 | `Light3D` | `kind` (**Directional**, **Point** or **Spot**), colour `r`, `g`, `b`, `intensity`, `range` (point and spot lights), `angle` and `softness` (spot lights), `enabled`, ground shadows (`cast_shadows`, `shadow_plane_y`, `shadow_opacity`) and `ambient`, the scene's ambient fill level, read from the directional light. Directional and spot lights shine along the entity's -Z axis. Select a spot light to see its cone: the outer ring is its edge at full range, and the faint ring is the part with the full light. **Scene tools... > Add spot light from view** adds one that shines where you are looking. |
 | `Motion3D` | Constant velocity (metres per second) and spin (degrees per second), applied while the game runs. |
 | `Ragdoll3D` | **Drop**, **Hit** and **Stand up** buttons, and how the character falls. Needs an `Animator3D` on the same entity. See [Try a ragdoll](#try-a-ragdoll). |
@@ -168,13 +168,13 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 
 Every 3D component, with a link to its fields and default values, is in [All 3D components](../start/3d-scenes.md#all-3d-components).
 
-<!-- shot: editor/3d/inspector-mesh-renderer.png | the MeshRenderer3D section with Mesh, Material override, Texture override, Color and Reflection set to Gold with its strength and tint, and Advanced / all fields open below; examples/three-d-workshop, a mesh entity selected -->
+![The MeshRenderer3D section with Reflection set to Gold, and Held in front of camera](../images/editor/3d/inspector-mesh-renderer.png)
 
 ## Preview animations
 
 Select an entity with an `Animator3D`, and the view shows a row of controls below it. You can play its clips, look at the skeleton and judge a blend without starting the game.
 
-<!-- shot: editor/3d/animation-preview.png | keeper selected, clip stride in the middle, Skeleton on with the upper body in orange, the two control rows below the view; examples/amberwell-courtyard, scenes/courtyard.scene -->
+![The animation preview with Skeleton on: the upper body is orange, the controls are below the view](../images/editor/3d/animation-preview.png)
 
 | Control | What it does |
 | --- | --- |
@@ -292,7 +292,7 @@ To select a beam or water, click it in the view. **Frame Selection** moves the v
 
 Each `MeshRenderer3D` chooses how its faces are lit with the `lighting` dropdown. It is under **Advanced / all fields** in the component's inspector section.
 
-<!-- shot: editor/3d/lighting-dropdown.png | the lighting dropdown of a MeshRenderer3D open with Unlit, Flat and Gouraud, under Advanced / all fields; examples/three-d-workshop, a mesh entity selected -->
+![The lighting dropdown with Unlit, Flat and Gouraud](../images/editor/3d/lighting-dropdown.png)
 
 | Mode | Look |
 | --- | --- |
@@ -312,10 +312,10 @@ Runtime lighting is worked out once per face or per corner, so a lamp over a lar
 2. Tick the **Meshes** to bake, or use **All** and **None**. Every mesh that can be baked starts ticked; the others say why they cannot be, for example because they move.
 3. Under **Lights to bake**, untick any light that the game switches or moves from code. Lights with a moving component are left out already. Spot lights are not in the list: they always stay live.
 4. Check **Texture memory**, which follows your choices. Lower **Detail** to use less, or click **Use detail** when the window suggests a value that fits. The bake is refused when it needs more than **Memory limit (KiB)**.
-5. Leave **Shadows between baked meshes** on if baked walls should cast shadows. Baking then takes longer.
+5. Turn on **Shadows between baked meshes** if baked walls and pillars should cast shadows. Baking then takes longer.
 6. Click **Bake**, then **Open baked scene**.
 
-<!-- shot: editor/3d/bake-light.png | the Bake Light window with its mesh list, Lights to bake, Detail, Memory limit (KiB), and a Texture memory line; examples/amberwell-courtyard, its main scene, saved -->
+![The Bake Light window with its meshes, lights and texture memory](../images/editor/3d/bake-light.png)
 
 The bake writes `NAME_baked.scene` beside the scene and its files in `assets/baked/`. The original scene is not changed: keep editing that one and bake again after you move a light or a wall. Load the baked scene in the game.
 
@@ -372,7 +372,7 @@ Add physics with **Add Component** in the inspector. [Set up collision](collisio
 | `BuoyancyZone3D` | A box of water that makes bodies float. |
 | `CharacterController3D` | The shape and rules of a walking character: `radius`, `height`, `step_height`, `max_slope_deg`, `gravity`, `collision_mask`, `snap_to_ground`. It needs no `RigidBody3D`; the game moves it with one SDK call. |
 | `TriggerVolume3D` | A box that reports what enters and leaves it: `half_x`/`half_y`/`half_z` and `collision_mask`. No physics response. |
-| `CameraRig3D` | Holds the scene's camera on a character: `mode` (**First Person** or **Third Person Orbit**), `target`, `yaw`/`pitch`, pitch limits, `eye_height`, `orbit_distance`, `smoothing`, `collide_walls`. |
+| `CameraRig3D` | Holds the scene's camera on a character: `mode` (**FirstPerson** or **ThirdPersonOrbit**), `target`, `yaw`/`pitch`, pitch limits, `eye_height`, `orbit_distance`, `smoothing`, `collide_walls`. |
 
 The `category` and `mask` fields of `Collider3D`, and the `collision_mask` of `CharacterController3D`, `TriggerVolume3D`, `Ragdoll3D` and `RoundShadow3D`, use the same named-category picker and checkbox list as `BoxCollider2D`: see [Collision categories](entities.md#collision-categories). These queries and the solver share one category vocabulary across 2D and 3D. `CameraRig3D` `target` uses the entity picker and lists the entities in the scene.
 
@@ -386,7 +386,7 @@ The editor view shows the starting state and does not run the simulation. Use **
 
 The view renders at the project's 3D resolution (**File > Project Rendering > 3D Resolution**). To render the editor's 3D views at another size for this session only, use **View > Viewport resolution**. See [Viewport resolution](projects.md#viewport-resolution).
 
-<!-- shot: editor/3d/viewport-resolution-menu.png | the View menu with the Viewport resolution submenu open; examples/amberwell-courtyard, a 3D scene open -->
+![The View menu with the Viewport resolution submenu open](../images/editor/3d/viewport-resolution-menu.png)
 
 ## Save and undo
 

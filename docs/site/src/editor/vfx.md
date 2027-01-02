@@ -25,6 +25,8 @@ The panel works the same way for both. The game draws the same file with the sam
 3. For a 3D effect, choose what to **start from**: an empty effect, or one of the ready-made ones such as **Fire**, **Explosion**, **Launch Pad**, **Shockwave**, **Magic Circle**, **Muzzle Flash** or **Falling Leaves**. They are ordinary effects that you can change as you like. The pictures and meshes they need are added to `assets/vfx`; files you already have there stay as they are.
 4. Enter a name and click **Create**.
 
+![The New VFX dialog with 3D chosen and the list of ready-made effects open](../images/editor/vfx/new-vfx-dialog.png)
+
 Click an effect file in **Project Files** to open it. Every effect has its own tab, marked **2D** or **3D**. Another tab keeps its unsaved changes, its undo steps and its view while you work elsewhere, and only the tab you see plays. An effect cannot change its kind, but you can [start a 3D effect from a 2D one](#start-from-a-2d-effect).
 
 **Show Text** opens the same file as JSON; **Show Preview** returns to the visual editor.
@@ -47,7 +49,7 @@ An effect plays as soon as you open it, without sound.
 | **<**, **>** | One frame back or forward. |
 | **Loop** | Plays the effect again and again in this view. It does not change the file. |
 | **Speed** | Speed of this view, for a closer look at something quick. |
-| Slider | Drag to any moment. The same moment always looks the same. |
+| Slider | Drag to any moment. The same moment always looks the same. For an effect without an end, the timeline shows its start: 5 seconds, or longer when a layer or sound needs more. |
 | A layer's name | Chooses the layer. |
 | A layer's bar | Drag it to change when the layer starts. |
 | A sound's mark | Drag it to change when the sound plays. |
@@ -112,7 +114,7 @@ A mesh with full opacity and no glow is **solid**: lamps and the sun light it li
 | --- | --- |
 | **Starts in** | A point, a disc, a ring, a box or a ball. |
 | **Particles per second**, **Particles at once** | A steady stream, and a number born together when the layer starts. |
-| **Born for (ms)** | 0 goes on until the effect ends. |
+| **Born for (ms, 0 = until the end)** | How long new particles are born. |
 | **Lifetime from / to (ms)** | Each particle takes a random value between the two. |
 | **Flies** | **Along a direction** or **Away from the middle**. |
 | **Spread (degrees)** | How far to the side; 180 is every way. |
@@ -129,7 +131,7 @@ A mesh with full opacity and no glow is **solid**: lamps and the sun light it li
 
 ### One image or mesh that moves
 
-**Shows for (ms)** is how long it is there and **Again every (ms)** starts it again within one round. It can grow, **move**, **turn** and let its picture **slide**. **Start and end slowly** makes movement and growth smooth.
+**Shows for (ms)** is how long it is there and **Again every (ms, 0 = once)** starts it again within one round. It can grow, **move**, **turn** and let its picture **slide**. **Start and end slowly** makes movement and growth smooth.
 
 ### Colour and glow
 
@@ -278,6 +280,5 @@ In the inspector, the `asset` field is a dropdown of the project's `.vfx.json` f
 With **View options... > Play effects** on, the 2D Scene Viewport plays every placed effect whose `playing` or `emitting` field is on, using the SDK's own drawing and the runtime layer order. All effects loop on one shared clock. Playback in the viewport is a preview only and does not change the scene. See [Effects in the viewport](scene-viewport.md#effects-in-the-viewport).
 
 ![The particle gallery scene with Play effects on](../images/editor/vfx/viewport-effects.png)
-<!-- shot: editor/vfx/viewport-effects.png | retake with the current menu bar: all four effects playing in the Scene Viewport; examples/particle-gallery, scenes/main.scene -->
 
 For the step-by-step version, see the tutorial [Make and place a particle effect](tutorials/particle-effect.md). For controlling effects from game code, see [Particles](../api/particles.md).

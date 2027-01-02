@@ -90,7 +90,6 @@ Material textures must be PNG or JPEG files with power-of-two sizes up to 2048 p
 6. Click **Import**.
 
 ![The Import Model dialog with an OBJ model, Scale 0.01, Source up axis +Z and Source forward axis -Y](../images/editor/meshes/import-model-dialog.png)
-<!-- shot: editor/meshes/import-model-dialog.png | retake with the current text about skins: an OBJ model, Scale 0.01, Source up axis +Z, Source forward axis -Y; a copy of examples/three-d-workshop, File > Import model dialog open -->
 
 The new mesh opens in **Meshes**. If the import produced messages (for example, a skipped animation), they appear in **Project Files**. If the import fails, the dialog shows the reason with the file and line, and no files are written.
 
@@ -131,7 +130,6 @@ Do not edit the record by hand: an edited record no longer matches its signature
 Opening a `.mesh.json` from **Project Files** opens it in **Meshes**, one tab per mesh. The preview renders the mesh with the SDK's 3D renderer and one directional light.
 
 ![The Meshes panel previewing an imported model with vertex colours](../images/editor/meshes/meshes-panel.png)
-<!-- shot: editor/meshes/meshes-panel.png | retake with the current legend: an imported model with vertex colours; a copy of examples/three-d-workshop, Meshes panel open -->
 
 | Control | Action |
 | --- | --- |
