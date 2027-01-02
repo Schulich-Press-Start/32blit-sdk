@@ -16,7 +16,7 @@ The 3D library is a software renderer and a CPU physics world. It draws into an 
 
 In CMake, load the component with `find_package(32BLIT CONFIG REQUIRED COMPONENTS ThreeD)` and link `Blit3D`. A saved-scene game made with `blit_scene_game(game THREE_D SOURCES game.cpp)` gets the 3D library and the scene adapter automatically. Your own code stays C++17.
 
-This page is the reference for the renderer and physics. The **3D games** guides in Getting started explain how to build a game with them: [3D scenes in code](../start/3d-scenes.md), [Materials, textures and vertex colours](../start/3d-materials.md), [Sprites, billboards and world UI](../start/3d-billboards.md), [Lighting and shadows](../start/3d-lighting.md), [3D performance and pitfalls](../start/3d-performance.md) and [3D reprojection](../start/3d-reprojection.md).
+This page is the reference for the renderer and physics. The **3D games** guides in Getting started explain how to build a game with them: [3D scenes in code](../start/3d-scenes.md), [Materials, textures and vertex colours](../start/3d-materials.md), [Sprites, billboards and world UI](../start/3d-billboards.md), [3D physics](../start/3d-physics.md), [Lighting and shadows](../start/3d-lighting.md), [3D performance and pitfalls](../start/3d-performance.md) and [3D reprojection](../start/3d-reprojection.md).
 
 ## Coordinates and units
 
@@ -152,7 +152,7 @@ The render size is fixed when the game is compiled, and a running game cannot ch
 
 [[sdk::Renderer3D::render]] needs an RGB565 surface of exactly the render size. In a build with an output scale, render to a surface of your own and enlarge it to the screen with [[sdk::upscale3d]]; scenes do this for you. It clears the surface to `Config3D::clear_color`, draws, and ignores the surface's clip rectangle. Larger sizes cost more renderer memory outside the resource budget, and more time per frame. The 32blit handheld supports only 160x120 and 320x240.
 
-An editor project stores its size in `blit-project.json` as `"render3d": {"width": 480, "height": 272}`, set from **File > Project Rendering > 3D Resolution** ([Projects](../editor/projects.md#project-rendering)). The saved choice overrides the CMake values when the project is built. A game build larger than the desktop simulator's default 480x272 panel needs `--panel`, for example `game.exe --panel 640x480`.
+An editor project stores its size in `blit-project.json` as `"render3d": {"width": 480, "height": 272}`, set from **File > Project Rendering > 3D Resolution** ([Projects](../editor/projects.md#project-rendering)). The saved choice overrides the CMake values when the project is built. A game screen larger than the desktop simulator's default 320x240 panel needs `--panel`, for example `game.exe --panel 640x480`.
 
 > Note: The editor itself switches between all four sizes while it runs (**View > Viewport resolution**). To do that it compiles the renderer once per size, setting `BLIT3D_RENDER_VARIANTS` in CMake. Each copy places its size-dependent declarations in its own inline namespace through the `BLIT3D_VARIANT_BEGIN` and `BLIT3D_VARIANT_END` macros in `render_variant.hpp`. This is for the editor only. A game builds one size, the macros expand to nothing, and you never write them.
 
@@ -180,7 +180,7 @@ A normal mesh is frozen when it is created: only the instance transform moves it
 - Each chunk keeps a bounding box that follows the pose, so the renderer still culls chunks outside the view. What a dynamic mesh does not get is the vendor's per-chunk back-facing cone cull, which is built once from a fixed surface set and would be wrong for a deforming one.
 - Positions must stay finite; a deformed mesh whose bounds grow re-quantises against the box its new vertices actually occupy, so precision follows the shape rather than a guess made at load. The bounding volume for culling is finished from that same box: the update never walks the mesh a second time.
 
-```cpp
+```cpp nocompile
 sdk::Mesh3D actor = renderer->create_dynamic_mesh(rest_view, error);
 // Each frame, after blending the pose on the CPU:
 renderer->update_dynamic_mesh(actor, pose_positions, pose_normals, vertex_count, error);
@@ -190,7 +190,7 @@ renderer->update_dynamic_mesh(actor, pose_positions, pose_normals, vertex_count,
 
 [[sdk::SkeletonPlayer3D]] in `skeleton_3d.hpp` plays clips on a skeleton and gives you the matrices that move a dynamic mesh. It is what [Animator3D](../start/3d-scenes.md#animating-a-mesh-animator3d) uses, so fades and the upper body work the same. It allocates nothing after its clips are loaded; keep the bones and clips in place while they play.
 
-```cpp
+```cpp nocompile
 #include "skeleton_3d.hpp"
 
 // Filled once while loading: bones with their inverse_bind, and the clips.
@@ -264,7 +264,7 @@ Casting is expensive and the price is not proportional to what you can see. With
 
 [[sdk::find_round_shadow3d]] in `round_shadow_3d.hpp` places one under an object. You answer one question: what is straight below this point?
 
-```cpp
+```cpp nocompile
 #include "round_shadow_3d.hpp"
 
 // The level of this game is a grid of blocks with flat tops.
@@ -496,7 +496,7 @@ void render(uint32_t time) {
 }
 ```
 
-The 3D components a scene can hold are `Transform3D`, `Parent3D`, `MeshRenderer3D`, `Camera3D`, `Light3D`, `Motion3D`, `Sprite3D`, `Ui3D` and the physics components `RigidBody3D`, `Collider3D`, `Velocity3D`, `Joint3D`, `Rope3D` and `BuoyancyZone3D`. The [World](world.md) page covers components in general.
+Every component a 3D scene can hold is listed in [All 3D components](../start/3d-scenes.md#all-3d-components). The [World](world.md) page covers components in general.
 
 `game3d->scene()` returns the `Scene3D`. Its `physics()` and `physics_body(entity)` give access to the scene's [[sdk::Physics3D]] world for queries, impulses and forces.
 

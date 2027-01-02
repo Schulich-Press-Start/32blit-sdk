@@ -89,7 +89,7 @@ A key is `[time, x,y,z, rx,ry,rz,rw, sx,sy,sz]`. Time is seconds from the start 
 
 The loaders sit beside `mesh3d` and behave the same way: cached while anything holds them, counted in `stats()`, and throwing `ProjectAssetError` with the file and field named.
 
-```cpp
+```cpp nocompile
 const auto rig = assets->skeleton3d("assets/rig/actor.skel.json");
 const auto clips = assets->animation3d("assets/rig/actor.anim3d.json");
 ```

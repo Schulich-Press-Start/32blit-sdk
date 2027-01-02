@@ -9,7 +9,7 @@ This is a pilot exercise, not a new template. Start from **File → New Project*
 3. Add one game-defined `Collectible` component, for example with an integer `points` field. In `update()`, test the player box against collectible boxes with `sdk::overlaps`. Award points and destroy the collected entity **after** the world query ends. Store the score in game code if it should survive travel; `travel` replaces scene entities. Add the registration source to both game and registry targets. Place a second collectible, change its value in the inspector, then save and run the same executable against the edited project. No new C++ should be needed for the second pickup.
 
    `destroy()` removes a pickup only from the current runtime world. Re-entering its room reloads the authored pickup unless the game remembers what was collected. Check the score after collecting once in each room; preventing respawns is a separate game rule.
-4. Build and install Release with CMake. Share the whole installed `bin` folder with its DLLs and `data/`. Run it from an unrelated working directory to prove it uses the exported data. Follow the [standalone build instructions](scene-workshop/Building.md) for MSVC or UCRT64.
+4. Build and install Release with CMake. Share the whole installed `bin` folder with its DLLs and `data/`. Run it from an unrelated working directory to prove it uses the exported data. Follow [Building on Windows](site/src/start/building.md) for MSVC or UCRT64.
 
 **Pass:** The player cannot walk through a painted wall, can enter and return from the second room, can collect both items and see the correct score, and can run the standalone build without the editor. Record whether setup, authoring, component registration, runtime rules, or export required help.
 

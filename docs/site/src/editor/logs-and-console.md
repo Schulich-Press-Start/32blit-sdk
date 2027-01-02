@@ -12,7 +12,7 @@ The **Tools** panel in the bottom dock has two views, chosen with the dropdown a
 
 The log shows the output of the current launch: CMake configure and build messages, then everything the game prints. It is cleared each time you start **Preview**, **Run**, **Live Run**, **Play** or **Reconfigure**, and keeps the most recent 32 KB.
 
-![Build / Game Log with an info, a warning and an error line from blit::log](../images/editor/console/game-log.png)
+<!-- shot: editor/console/game-log.png | Tools > Build / Game Log with a white, a yellow WARNING and a red ERROR line from blit::log, and Show first error; a copy of examples/garden-walk in a folder without a user name in its path, started with Run -->
 
 - While you are scrolled to the bottom, the log follows new output. Scroll up to read earlier lines without the view jumping; scroll back to the bottom to follow again.
 - When a build or the game fails, **Tools** opens the log at the first error. **Show first error** jumps there again.

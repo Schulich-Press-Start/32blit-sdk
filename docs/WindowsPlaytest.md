@@ -1,6 +1,6 @@
 # Legacy 32blit Windows playtest kit
 
-These launchers belong to the earlier multi-game playtest ZIP. For the **Scene Workshop** ZIP, open `START HERE.html` and use [the scene-first tutorial](Pong.md); no `.cmd` launcher is needed.
+These launchers belong to the earlier multi-game playtest ZIP. For a current kit, use [Getting started](site/src/start/getting-started.md); no `.cmd` launcher is needed.
 
 Extract the entire ZIP to a writable folder. Run the `.cmd` launchers from the extracted kit, not from the ZIP viewer. The kit targets Windows x64 and does not need CMake or Python to edit projects or run the supplied games.
 
@@ -12,7 +12,7 @@ Extract the entire ZIP to a writable folder. Run the `.cmd` launchers from the e
 | `Edit Platformer.cmd` | Explore a larger project. Edit solid tiles, the player’s box, or sprite clips. Use **File → Save All** before playtesting. |
 | `Play Platformer.cmd` | Move with arrows or WASD; jump with Z. |
 
-The [current tutorial](Pong.md) creates a generic buildable project, starting with animated coins before adding Pong rules.
+The current tutorial is [Your first game](site/src/start/first-game/your-first-game.md).
 
 Going beyond Pong? Read [SDK coding conventions](SDKConventions.md) for game code patterns and the [Editor Guide](../editor/README.md) for general authoring controls.
 

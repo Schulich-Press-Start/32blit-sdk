@@ -3,22 +3,24 @@ title: 3D scenes in code
 nav_title: 3D scenes
 order: 100
 group: 3D games
-summary: Set up a saved 3D scene, then read and change Transform3D, Parent3D, Camera3D, Light3D, Motion3D and MeshRenderer3D from game code.
+summary: Set up a saved 3D scene, find every 3D component, and read and change components from game code. Cameras, meshes, rooms, characters, ragdolls, triggers, sky, fog and sound.
 ---
 
-A 3D game made with the editor saves its world as a `.scene` file of entities and components, like a 2D game. [[sdk::GameScene3D]] loads the 3D components, prepares the meshes, materials and sprites they name, and draws them with the SDK's software renderer. This page covers the setup and every scene component except billboards, which have their own page.
+A 3D game made with the editor saves its world as a `.scene` file of entities and components, like a 2D game. [[sdk::GameScene3D]] loads the 3D components, prepares the meshes, materials and sprites they name, and draws them with the SDK's software renderer. This page covers the setup and has a list of [all 3D components](#all-3d-components), with a link to the description of each.
 
 The pages in this group:
 
 | Page | Covers |
 | --- | --- |
-| 3D scenes in code (this page) | Setup, coordinates, `Transform3D`, `Parent3D`, `Camera3D`, `Light3D`, `Motion3D`, `MeshRenderer3D`, and what can change while the game runs |
+| 3D scenes in code (this page) | Setup, coordinates, all components, cameras, meshes, rooms, animation, ragdolls, walking characters, triggers, sky, fog, sound, and what can change while the game runs |
 | [Materials, textures and vertex colours](3d-materials.md) | Material files, texture formats and limits, filters, texture mapping, vertex colours, and changing materials at runtime |
 | [Sprites, billboards and world UI](3d-billboards.md) | `Sprite3D`, `Ui3D`, `Decal3D`, cutout and alpha, facing, animation, sorting, and 2D UI over or inside the 3D world |
 | [3D particles](3d-particles.md) | `ParticleEmitter3D`: fire, smoke, sparks, steam and explosions, from the editor and from code |
-| [Lighting and shadows](3d-lighting.md) | Gouraud, Flat and Unlit, the light limits, and ground shadows |
+| [3D physics](3d-physics.md) | Falling and colliding objects, joints, ropes and floating: `RigidBody3D`, `Collider3D`, `Velocity3D`, `Joint3D`, `Rope3D`, `BuoyancyZone3D` |
+| [Lighting and shadows](3d-lighting.md) | Gouraud, Flat and Unlit, spot lights, baked light, ground shadows and round shadows |
 | [Rain, snow and lens flare](3d-weather.md) | `Weather3D`, the `lens_flare` of `Sky3D`, dry rooms, and what they cost |
 | [3D performance and pitfalls](3d-performance.md) | Measured costs on handheld hardware, settings that matter, and common mistakes |
+| [3D animation assets](3d-animation-assets.md) | The skeleton and clip files that `Animator3D` reads |
 | [3D reprojection](3d-reprojection.md) | Holding a steady frame rate by warping the last rendered frame |
 
 The renderer itself, for games that draw without saved scenes, is described in [3D renderer](../api/three_d.md). Model import is in [Meshes and model import](../editor/meshes-import.md), and the editor's 3D tools in [3D scenes](../editor/three-d.md).
@@ -54,7 +56,7 @@ void render(uint32_t time) {
 }
 ```
 
-In CMake, `blit_scene_game(game THREE_D SOURCES game.cpp)` links the 3D library and the scene adapter. The render size (160x120, 320x240, 480x272 or 640x480) is fixed when the game is built; see [Render size](../api/three_d.md#render-size).
+In CMake, `blit_scene_game(game THREE_D SOURCES game.cpp)` links the 3D library and the scene adapter. In a project made by the editor, turn on the option `BLIT_SCENE_3D` in `CMakeLists.txt`, which does this for you; see [Run a 3D scene](../editor/three-d.md#run-a-3d-scene). The render size (160x120, 320x240, 480x272 or 640x480) is fixed when the game is built; see [Render size](../api/three_d.md#render-size).
 
 ### Budgets
 
@@ -93,9 +95,55 @@ void create_3d() {
 
 Keep large levels near the origin, and keep each mesh's own vertices near *their* centre. Vertex positions are stored relative to a per-mesh scale: when a mesh is created, its largest absolute coordinate sets the scale, and all of its positions are quantised against it. The further a mesh's vertices sit from the origin, the coarser they become - a mesh reaching 900 units quantises to about 0.03 units, which is enough to move a silhouette. Measured on a Miyoo Mini Plus at 1 GHz, changing only how one level is split into meshes changed 0.21-0.22% of screen pixels, and every changed pixel was a hard edge rather than a shading shift. So splitting a level for culling is not visually neutral, and one large mesh is coarser than several centred ones. The fix for both is to build or import each mesh around its own centre and place it with `Transform3D`, which is also what a `Parent3D` hierarchy gives you for free.
 
-## Scene components
+## All 3D components
 
-All of these are in `three_d_components.hpp`. Every field can be set in the editor inspector and read or written from code through `game.world`.
+Every field can be set in the editor inspector and read or written from code through `game.world`. The physics components, `CharacterController3D` and `TriggerVolume3D` are in `physics_3d_components.hpp`, the others in `three_d_components.hpp`. The "Needs" column names what must be on the same entity.
+
+| Component | What it does | Needs |
+| --- | --- | --- |
+| [Transform3D](#transform3d) | Position, rotation and scale | |
+| [Parent3D](#parent3d) | Moves the entity with another one | `Transform3D` |
+| [Motion3D](#motion3d) | Constant movement and spin | `Transform3D` |
+| **See** | | |
+| [Camera3D](#camera3d) | The view | `Transform3D` |
+| [CameraRig3D](#camerarig3d) | Holds the camera on a character | `Camera3D` |
+| [MeshRenderer3D](#meshrenderer3d) | Draws a model | `Transform3D` |
+| [Lod3D](#lod3d) | Cheaper models at a distance | `MeshRenderer3D` |
+| [UvScroll3D](3d-materials.md#scrolling-a-mesh-texture) | Scrolls the texture, for water and conveyor belts | `MeshRenderer3D` |
+| [Sprite3D](3d-billboards.md#sprite3d) | An animated sprite in the world | `Transform3D` |
+| [Ui3D](3d-billboards.md#ui3d-ui-panels-in-the-world) | A UI layout on a surface | `Transform3D` |
+| [Decal3D](3d-billboards.md#decal3d-sticking-a-picture-to-a-surface) | A picture stuck to a wall or floor | `Transform3D` |
+| [ParticleEmitter3D](3d-particles.md) | Fire, smoke, sparks, steam, explosions | `Transform3D` |
+| **Light and weather** | | |
+| [Light3D](#light3d) | A directional, point or spot light | `Transform3D` |
+| [RoundShadow3D](3d-lighting.md#round-shadows) | A soft shadow under an object | `Transform3D` |
+| [LightBeam3D](../editor/three-d.md#light-beams) | A shaft of light in the air | `Transform3D` |
+| [Water3D](../editor/three-d.md#water) | Level water that mirrors the sky | `Transform3D` |
+| [Sky3D](#sky-and-time-of-day) | Sky, sun and time of day | |
+| [Fog3D](#distance-fog) | Hides what is far away | |
+| [Weather3D](3d-weather.md) | Rain or snow | |
+| [PostFx3D](#post-processing-the-3d-image) | Brightness, tint, vignette, glow | |
+| **Rooms** | | |
+| [Zone3D](#zone3d-portal3d-zonemember3d) | A room that is skipped when it cannot be seen | `Transform3D` |
+| [Portal3D](#zone3d-portal3d-zonemember3d) | A doorway between two rooms | `Transform3D` |
+| [ZoneMember3D](#zone3d-portal3d-zonemember3d) | Puts an entity in a room | |
+| **Characters and events** | | |
+| [Animator3D](#animating-a-mesh-animator3d) | Plays skeletal animation | `MeshRenderer3D` |
+| [Ragdoll3D](#letting-a-character-go-limp-ragdoll3d) | Lets a character fall limp | `Animator3D` |
+| [CharacterController3D](#charactercontroller3d) | Walking, steps, slopes and jumps | `Transform3D` |
+| [TriggerVolume3D](#triggervolume3d) | Reports what enters and leaves a box | `Transform3D` |
+| **Physics** | | |
+| [Collider3D](3d-physics.md#collider3d) | The shape that others hit | `Transform3D` |
+| [RigidBody3D](3d-physics.md#rigidbody3d) | Falls and is pushed | `Collider3D` |
+| [Velocity3D](3d-physics.md#velocity3d) | The speed of a body | `RigidBody3D` |
+| [Joint3D](3d-physics.md#joint3d) | Ties two bodies together | |
+| [Rope3D](3d-physics.md#rope3d) | A hanging rope | |
+| [BuoyancyZone3D](3d-physics.md#buoyancyzone3d) | Water that things float in | |
+| **Sound** | | |
+| [AudioEmitter3D](#spatial-sound) | A sound with a place | `Transform3D` |
+| [AudioZone3D](#spatial-sound) | Muffles the sound of a hidden room | `Zone3D` |
+
+`ScreenUi` and `Door`, and your own components, work in 3D scenes too; see [World and scenes](../api/world.md). `Sky3D`, `Fog3D`, `Weather3D` and `PostFx3D` belong on the camera or on an entity without a parent.
 
 ### Transform3D
 
@@ -199,7 +247,15 @@ A scene may have at most one enabled directional light. Author as many point lig
 
 ### Motion3D
 
-Constant movement applied on the fixed 10 ms update: `velocity_x`, `velocity_y`, `velocity_z` in metres per second and `angular_x`, `angular_y`, `angular_z` in degrees per second around the local axes, plus `enabled`. Use it for spinning pickups, conveyor objects and simple doors. An entity with a `Collider3D` needs a kinematic `RigidBody3D` to use `Motion3D`.
+Constant movement applied on the fixed 10 ms update. Use it for spinning pickups, conveyor objects and simple doors.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `velocity_x`, `velocity_y`, `velocity_z` | 0 | Speed in metres per second. |
+| `angular_x`, `angular_y`, `angular_z` | 0 | Spin in degrees per second around the entity's own axes. |
+| `enabled` | true | Move at all. |
+
+An entity with a `Collider3D` needs a kinematic [RigidBody3D](3d-physics.md#rigidbody3d) to use `Motion3D`.
 
 ### MeshRenderer3D
 
@@ -228,11 +284,26 @@ The material file gives the base colour and texture; the tint, texture switch an
 
 A frustum test hides what is off screen; it cannot hide what is on screen behind a wall. These three components describe the second test - which room the player is in, and which rooms the view can reach through its doors - so a room the player cannot see is not sent to the rasterizer at all. Measured on a Miyoo Mini Plus at 1 GHz, that is **−41.5%** of renderer CPU in a four-room chain and **−81.5%** at sixty-four rooms, with the frame byte-identical ([3D performance and pitfalls](3d-performance.md#rooms-and-portals)). Nothing is required: a scene with no `Zone3D` draws every draw it always did.
 
-| Component | Fields | Meaning |
+`Zone3D` is a room: a box centred on its entity that does not turn with it. A scene can have 64.
+
+| Field | Default | Meaning |
 | --- | --- | --- |
-| `Zone3D` | `half_x`, `half_y`, `half_z`; `always_visible` | A room: an axis-aligned box, `half_*` in metres, centred on this entity. Up to 64 per scene. `always_visible` keeps the contents drawn whatever the camera reaches - a courtyard, sky, or any outdoor region. |
-| `Portal3D` | `zone_a`, `zone_b`; `width`, `height`; `open` | An opening between two zones, centred and aimed by this entity's `Transform3D`, `width`/`height` metres. `open` false seals it; toggling that is the door switch, and it costs nothing. |
-| `ZoneMember3D` | `zone` | Draw this entity with the named room. Without one, a `MeshRenderer3D`/`Sprite3D`/`Ui3D` whose position is inside a room joins it automatically, and anything outside every room is drawn on every frame. |
+| `half_x`, `half_y`, `half_z` | 4, 2, 4 | Half the size of the room in metres. |
+| `always_visible` | false | Keep the contents drawn wherever the camera is, for a courtyard or any outdoor region. |
+
+`Portal3D` is an opening between two rooms, placed and aimed by its `Transform3D`.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `zone_a`, `zone_b` | none | The two rooms it joins. They must be different. |
+| `width`, `height` | 2 | Size of the opening in metres. |
+| `open` | true | Off seals it. Changing it is the door switch, and it costs nothing. |
+
+`ZoneMember3D` puts an entity in a room by name.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `zone` | none | The room to draw this entity with. Without the component, something whose position is inside a room joins it by itself, and anything outside every room is drawn on every frame. |
 
 Every submission joins exactly one zone: its own `ZoneMember3D` pin first, then a `Zone3D` on the same entity, then which room its position falls inside. Two entities named the same zone by both a pin and containment is fine; a prop that walks from one room to another keeps its first room unless you pin it, because placement is measured when the scene loads and again only when a room's box, a door's endpoints or a pin change.
 
@@ -297,7 +368,7 @@ Without a fade, a character snaps from standing to running. Set `fade_seconds` t
 inspector, and every change of `clip` blends from the pose on show to the new clip. The game code
 stays the same:
 
-```cpp
+```cpp nocompile
 void set_running(sdk::Entity player, bool running) {
   if(auto *animator = game.world.get<sdk::Animator3D>(player)) sdk::set_text(animator->clip, running ? "run" : "idle");
 }
@@ -328,7 +399,7 @@ the arms rise and drop smoothly. Clear it to give the arms back to the run.
 
 For an attack, turn off `upper_loop` and clear the clip once it has finished:
 
-```cpp
+```cpp nocompile
 void attack(sdk::Entity player) {
   if(auto *animator = game.world.get<sdk::Animator3D>(player)) sdk::set_text(animator->upper_clip, "attack");
 }
@@ -337,7 +408,7 @@ void attack(sdk::Entity player) {
 void end_attack(sdk::Entity player) {
   sdk::AnimationState3D state;
   auto *animator = game.world.get<sdk::Animator3D>(player);
-  if(animator && view->scene().animation_state(player, state) && state.upper.finished) sdk::set_text(animator->upper_clip, "");
+  if(animator && game3d->scene().animation_state(player, state) && state.upper.finished) sdk::set_text(animator->upper_clip, "");
 }
 ```
 
@@ -347,10 +418,10 @@ To start the same clip again before it has ended, call [[sdk::Scene3D::restart_a
 
 [[sdk::Scene3D::animation_state]] also tells when a clip passes a moment, in seconds from its start:
 
-```cpp
+```cpp nocompile
 void footsteps(sdk::Entity player) {
   sdk::AnimationState3D state;
-  if(!view->scene().animation_state(player, state)) return;
+  if(!game3d->scene().animation_state(player, state)) return;
   if(state.body.passed(0.15f) || state.body.passed(0.5f)) step_sound.play();
 }
 ```
@@ -375,7 +446,7 @@ of the limbs from the mesh.
 
 In the game, turning on the `limp` field drops the character and turning it off stands it up:
 
-```cpp
+```cpp nocompile
 void knock_out(sdk::Entity enemy) {
   if(auto *ragdoll = game.world.get<sdk::Ragdoll3D>(enemy)) ragdoll->limp = true;
 }
@@ -403,13 +474,13 @@ Every field except `limp` is read when the character drops, so a change shows at
 A hit is different every time, so it comes from code. [[sdk::Scene3D::start_ragdoll]] takes the hit
 and uses the component's tuning for everything else:
 
-```cpp
+```cpp nocompile
 void knock_back(sdk::Entity enemy, const sdk::Transform3D &pose, sdk::Vec3D push) {
   sdk::Ragdoll3DHit hit;
   // World units per second, strongest at the chest.
   hit.impulse = push;
   hit.impulse_point = {pose.x, pose.y + 1, pose.z};
-  view->scene().start_ragdoll(enemy, hit);
+  game3d->scene().start_ragdoll(enemy, hit);
 }
 ```
 
@@ -461,17 +532,16 @@ The capsule stands on the entity's `Transform3D` position, so that position is w
 
 ```cpp
 #include "game_scene.hpp"
-#include "scene_3d.hpp"
-#include "three_d_components.hpp"
+#include "scene_3d_game.hpp"
 
 // Walk the hero with the stick and jump with the button, once per update.
-void move_hero(sdk::GameScene &game, float stick_x, float stick_z, bool pressed_jump, float seconds) {
+void move_hero(sdk::GameScene &game, sdk::GameScene3D &game3d, float stick_x, float stick_z, bool pressed_jump, float seconds) {
   const sdk::Entity hero = game.world.find("hero");
   sdk::CharacterMove3D move;
   move.velocity = {stick_x * 4.0f, 0.0f, stick_z * 4.0f};
   move.jump_speed = pressed_jump ? 6.0f : 0.0f;
   sdk::CharacterStep3D step;
-  if(!game.scene().move_and_slide(hero, move, seconds, step)) {
+  if(!game3d.scene().move_and_slide(hero, move, seconds, step)) {
     return;
   }
   // step.position is where the character now stands; the scene has already written it to the
@@ -502,11 +572,11 @@ The scene samples overlaps on the fixed 10 ms update, after the solver, so an ev
 
 ```cpp
 #include "game_scene.hpp"
-#include "scene_3d.hpp"
+#include "scene_3d_game.hpp"
 
 // React to whatever crossed a trigger volume this update.
-void check_triggers(sdk::GameScene &game) {
-  for(const sdk::TriggerEvent3D &event : game3d->scene().trigger_events()) {
+void check_triggers(sdk::GameScene &game, sdk::GameScene3D &game3d) {
+  for(const sdk::TriggerEvent3D &event : game3d.scene().trigger_events()) {
     if(!game.world.alive(event.other)) {
       // It left by being destroyed; free whatever you keyed to that handle.
       continue;
@@ -532,12 +602,12 @@ The same colliders the character and the trigger volumes use answer the question
 
 ```cpp
 #include "game_scene.hpp"
-#include "scene_3d.hpp"
+#include "scene_3d_game.hpp"
 
 // A hitscan from the camera, 40 metres, ignoring the shooter.
-bool shoot_forward(sdk::GameScene &game, const sdk::Vec3D &origin, const sdk::Vec3D &forward, sdk::Entity shooter) {
+bool shoot_forward(sdk::GameScene3D &game3d, const sdk::Vec3D &origin, const sdk::Vec3D &forward, sdk::Entity shooter) {
   sdk::SceneQueryHit3D hit;
-  if(!game3d->scene().raycast_3d(origin, forward, 40.0f, 0xffffffffu, hit, shooter)) {
+  if(!game3d.scene().raycast_3d(origin, forward, 40.0f, 0xffffffffu, hit, shooter)) {
     return false;
   }
   // hit.distance is always in metres, whatever the direction's length; hit.point and hit.normal are
@@ -559,10 +629,17 @@ What they cost is measured, not guessed. On a Miyoo Mini Plus pinned at 1 GHz, a
 
 Add `PostFx3D` to the active camera or to one root entity for scene-wide defaults. Camera settings override the root, even when the camera's effect is disabled. Effects run once on the final 3D image, after reprojection and world-space billboards, and before the game draws its screen UI.
 
-- `exposure` scales brightness from 0 to 8. `tint_r`, `tint_g`, and `tint_b` scale the colour channels from 0 to 255. The defaults are neutral.
-- `vignette` darkens the edges of the screen, from 0 (off) to 1 (strongest).
-- `bloom_enabled` turns on a small glow around highlights. `bloom_threshold` selects bright texels from 0 to 1, and `bloom_intensity` scales the glow from 0 to 4. Bloom is off by default.
-- `enabled=false` bypasses all effects. The settings can change while the scene runs; the workspace is reserved at load.
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | true | Apply the effects. |
+| `exposure` | 1 | Brightness, from 0 to 8. |
+| `tint_r`, `tint_g`, `tint_b` | 255 | How much of each colour channel stays, from 0 to 255. |
+| `vignette` | 0 | Darkens the edges of the screen, from 0 (off) to 1 (strongest). |
+| `bloom_enabled` | false | A soft glow around bright places. |
+| `bloom_threshold` | 0.78 | How bright a place must be to glow, from 0 to 1. |
+| `bloom_intensity` | 0.5 | Strength of the glow, from 0 to 4. |
+
+The defaults change nothing. Every setting can change while the scene runs.
 
 A build with two render threads shares this work between both cores while [reprojection](3d-reprojection.md) is off. Bloom with vignette then takes about 1.3 ms instead of 2.0 ms on a Miyoo Mini Plus at 1 GHz.
 
@@ -574,16 +651,24 @@ Measured on the Miyoo Mini Plus pinned at 1 GHz, at 320×240:
 | Grading | 1753.65 | 1827.94 |
 | Bloom + grading | 6938.32 | 6988.80 |
 
-These isolate the post-effect pass and include the same framebuffer reset in every mode. Grading uses exposure and tint; bloom adds the quarter-resolution bright pass, two blur directions and composite. This is not a complete game frame or a sustained thermal test. The settings and matching desktop/ARM checksums are recorded in `miyoo-post-fx.json`.
+These isolate the post-effect pass and include the same framebuffer reset in every mode. Grading uses exposure and tint; bloom adds the quarter-resolution bright pass, two blur directions and composite. This is not a complete game frame or a sustained thermal test.
 
 ## Sky and time of day
 
 Add `Sky3D` to the camera or to one root entity. It draws a sky with sun, moon, stars and clouds instead of the background colour. A scene can have one, and it needs no `Transform3D`.
 
-- `time` is the hour of the day, from 0 to 24. `day_seconds` is how long a whole day takes; 0 stops the clock. Game code can write `time` whenever it likes.
-- `sunset_yaw` turns the whole sky. At 0 the sun sets towards -z.
-- `clouds` sets how cloudy it is, from 0 to 1, and `cloud_speed` how fast they move. No clouds is the fastest.
-- `drive_light` lets the sky set the direction and colour of the scene's directional light. Its `intensity`, `ambient` and `shadow_opacity` stay yours: the sky multiplies them by what suits the hour. Turn it off to keep a fixed light.
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | true | Draw the sky. Off shows the background colour and leaves the light alone. |
+| `time` | 10 | Hour of the day, from 0 to 24. Game code can write it at any time. |
+| `day_seconds` | 0 | How long a whole day takes. 0 stops the clock. |
+| `sunset_yaw` | 0 | Turns the whole sky, in degrees. At 0 the sun sets towards -Z. |
+| `clouds` | 0.35 | How cloudy it is, from 0 to 1. 0 is the fastest to draw. |
+| `cloud_speed` | 1 | How fast the clouds move. 0 holds them still, a negative number reverses them. |
+| `drive_light` | true | Let the sky set the direction and colour of the scene's directional light. |
+| `lens_flare` | 0 | Glare when the camera looks at the sun, from 0 to 1. See [Add a lens flare](3d-weather.md#add-a-lens-flare). |
+
+With `drive_light` on, the light's `intensity`, `ambient` and `shadow_opacity` stay yours: the sky multiplies them by what suits the hour. Turn it off to keep a fixed light.
 
 The sky shows wherever no mesh covers the screen, so remove a painted backdrop first. Moving clouds or a running clock change the picture on every frame, so [[sdk::Renderer3D::set_band_reuse]] cannot save work then. Baked light keeps one time of day.
 
@@ -591,11 +676,34 @@ The sky shows wherever no mesh covers the screen, so remove a painted backdrop f
 
 Add `Fog3D` to the camera or to one root entity. Fog begins `start` metres from the camera and hides everything from `end` on. With `use_sky_color` it matches the sky at the horizon; otherwise, or without a `Sky3D`, it uses `r`, `g` and `b`, and the background takes that colour too. Sprites and [particles](3d-particles.md) fade into it as well.
 
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | true | Draw the fog. |
+| `start` | 10 | Distance in metres where the fog begins. |
+| `end` | 40 | Distance where it hides everything. Must be larger than `start`. |
+| `use_sky_color` | true | Take the colour of the sky at the horizon. |
+| `r`, `g`, `b` | 150, 165, 180 | The colour without a sky, 0 to 255 per channel. |
+| `skip_hidden` | false | Do not draw meshes that are completely past `end`. |
+
 `skip_hidden` leaves out meshes that are completely past `end`. That is faster in a large level, but tall meshes then disappear against a sky instead of showing as a silhouette.
 
 ## Spatial sound
 
 Attach `AudioEmitter3D` to an entity with `Transform3D` and set `clip` to a project-relative PCM WAV. `play_on_start` starts it on a successful load; `loop` repeats it. To play or stop an authored emitter from game code, call [[sdk::Scene3D::play_audio]] or [[sdk::Scene3D::stop_audio]] with its entity. A clip change needs a reload; position, distance range, volume and loop settings are live.
+
+| `AudioEmitter3D` field | Default | Meaning |
+| --- | --- | --- |
+| `clip` | empty | The `.wav` file. |
+| `min_distance` | 1.5 | Full volume up to this distance in metres. |
+| `max_distance` | 18 | Silent from this distance on. |
+| `volume` | 1 | From 0 to 1. |
+| `loop` | false | Repeat until stopped. |
+| `play_on_start` | false | Start when the scene has loaded. |
+| `spatial` | true | Use distance, direction and rooms. |
+
+| `AudioZone3D` field | Default | Meaning |
+| --- | --- | --- |
+| `occlusion_damp` | 0.45 | Volume that is left when the room cannot be seen, from 0 to 1. |
 
 A spatial voice stays at full `volume` to `min_distance`, then fades linearly to silence at `max_distance`. Stereo output pans relative to the active camera; mono output preserves distance and room attenuation. Add `AudioZone3D` alongside `Zone3D` to multiply the gain of voices in that room by `occlusion_damp` when the room is hidden. `spatial=false` plays centered without distance or room attenuation.
 

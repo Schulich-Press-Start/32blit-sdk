@@ -122,7 +122,8 @@ void init() {
 
 - Attach a pool for each of your component types in `init()`, before `game.open()`. A scene that uses a component without a pool fails to load.
 - The pool capacity (64 here) is the most entities that can have the component at once, at most the World's capacity. A pool above that capacity, a second pool for the same type, or a pool attached during a query is left empty and `game.world.valid()` turns false; `game.open()` then fails with one logged error.
-- A component may have at most 18 registered fields, and every type must be safe to move without exceptions.
+- A component may have at most 24 registered fields ([[sdk::max_component_fields]]), and every type must be safe to move without exceptions.
+- A game can register at most 64 component types ([[sdk::max_components]]), counting the built-in ones.
 
 The editor learns about your components from `registry.json`. In `CMakeLists.txt`, pass the source file with `SDK_COMPONENT` to `blit_component_metadata` as well as to the game, rebuild, and reopen the project:
 
@@ -185,7 +186,7 @@ Most games load scenes through `GameScene::open()` and `GameScene::travel()`. Lo
 | [[sdk::ParticleEmitter2D]] | `asset`, `layer`, `seed`, `emitting` | Particle emitters from a `.vfx.json` |
 | [[sdk::Vfx2D]] | `asset`, `layer`, `playing` | A one-shot `.vfx.json` composition |
 
-The runtime name of an entity is the `Name` component, which a scene sets with the entity key or `name=`. The 3D components (`Transform3D`, `MeshRenderer3D`, `Camera3D` and others) are described on the [3D renderer](three_d.md) page.
+The runtime name of an entity is the `Name` component, which a scene sets with the entity key or `name=`. The 3D components (`Transform3D`, `MeshRenderer3D`, `Camera3D` and others) are listed in [All 3D components](../start/3d-scenes.md#all-3d-components).
 
 `layer` orders drawing: smaller values draw nearer the front, and sprites, effects and map layers share the same order. Change sprite fields at runtime through `world.get<sdk::Sprite>()`, and use [[sdk::set_text]] for `asset` and `clip`, which refuses text that does not fit.
 

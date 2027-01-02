@@ -28,6 +28,8 @@ The new project contains:
 | `.gitignore` | Ignores build folders, `CMakeUserPresets.json` and the editor layout file. |
 | `Runtime/` | Only in the packaged editor kit: a prebuilt generic player, so **Preview** works without a compiler. |
 
+The project is ready for 2D scenes. To run a 3D scene from it, change one line of `CMakeLists.txt` first; see [Run a 3D scene](three-d.md#run-a-3d-scene).
+
 The source files come from `Editor/SceneStarter/` in the packaged editor kit. A development build of the editor without `SceneStarter` uses `templates/scene-game` from the SDK instead, and the new project has no `Runtime/` folder. In that case use **Run** to try the project.
 
 ## Open a project
@@ -80,7 +82,7 @@ The manifest is a JSON object. Only `scene` is required. Paths are project-relat
 | `registry` | The component registry the editor uses to list components and fields. Without it, the editor looks for `registry.json` in the platform's `build_dir`. |
 | `target` | The CMake target that **Run** and **Live Run** build. |
 | `windows`, `linux` | Settings for each host platform (see the next table). The editor reads the one for the platform it runs on. |
-| `collision_categories` | Up to 32 names for the `BoxCollider2D.category` numbers, in number order. Written by **File > Collision Categories...**. See [Entities](entities.md#boxcollider2d-categories). |
+| `collision_categories` | Up to 32 names for the `category` numbers of `BoxCollider2D` and `Collider3D`, in number order. Written by **File > Collision Categories...**. See [Collision categories](entities.md#collision-categories). |
 | `scene_watch` | Extra paths that **Live Run** watches for changes, such as sprite descriptors the game loads itself. |
 | `sprite_preloads` | An object that maps a `.scene` path to an array of sprite stems. The player loads these sprites with the scene, for sprites that game code assigns at runtime. |
 | `render3d` | The 3D resolution as `{"width": 320, "height": 240}`, with an optional `"guard_band": 16` or `32`, written by **Project Rendering > 3D Resolution** and **Guard band**, and an optional `"output_scale": 2` for a 160x120 or 320x240 size, written by **Sharp text and HUD (2x)**, which [doubles the game's screen](../start/resolution.md#output-scale) around the 3D picture. |
@@ -104,14 +106,14 @@ Edit the manifest in **Documents** (open it from **Project Files**). Reopen the 
 
 **File > Project Rendering** saves rendering settings into `blit-project.json`. The menu is available only when everything is saved and no game is running or connected.
 
-![The Project Rendering menu with the 3D Resolution submenu open](../images/editor/menu-project-rendering.png)
+<!-- shot: editor/menu-project-rendering.png | File > Project Rendering open with the 3D Resolution submenu, Guard band, Sharp text and HUD (2x), the FPS box and Motion interpolation; examples/cold-circuit, everything saved, no game running -->
 
 - **3D Resolution** chooses **Build default**, 160x120, 320x240, 480x272 or 640x480. The choice is saved immediately as `render3d`. The next **Run** or **Live Run** reconfigures the game at that size, and **Preview** starts the matching generic player from `preview_profiles`. The 3D views in the editor also render at this size unless you override it with **View > Viewport resolution**. Changing the size keeps the guard band; **Build default** removes it with `render3d`.
 - **Guard band** chooses **Off**, **16 columns** or **32 columns**, available once a 3D resolution is chosen. The choice is saved immediately as `render3d.guard_band`, and the next **Run** or **Live Run** renders that many extra columns on each side of the game screen (and three quarters as many rows), for [3D reprojection](../start/3d-reprojection.md#the-guard-band). It applies to desktop and Linux builds only: the project's 32blit and web builds ignore it with a CMake warning. The screen, **Preview** and the editor's own 3D views keep the chosen resolution. See [Guard band](../start/resolution.md#guard-band) for the sizes.
 - **Sharp text and HUD (2x)** draws the game's text and HUD at twice the 3D resolution, available at 160x120 and 320x240. The choice is saved immediately as `render3d.output_scale`, and the next **Run** or **Live Run** builds it and opens a panel of the doubled size. Fonts and HUD art need a larger version to look sharper, and the HUD must be laid out from the screen size. Changing to a resolution that supports it keeps the choice. **Preview** still draws at the 3D resolution, enlarged. See [Output scale](../start/resolution.md#output-scale) for what it costs.
 - **Render target (FPS)** takes a whole number from 1 to 240. **Motion interpolation** turns on interpolation between fixed updates. Click **Save Rendering** to write both. The simulation always runs at 100 Hz, and the target is a limit, not a guarantee of device speed.
 
-Restart **Play**, **Live Run** or **Preview** to apply new settings. They do not change a game that is already running.
+Restart the game or the preview to apply new settings. They do not change a game that is already running.
 
 ## Viewport resolution
 
@@ -121,8 +123,6 @@ Restart **Play**, **Live Run** or **Preview** to apply new settings. They do not
 - **160x120**, **320x240**, **480x272** or **640x480** apply at once to every open 3D view, which prepares its scene again at the new size.
 
 The game frame guide and the screen UI overlay show the size being rendered. The setting is not saved in the project and does not change the game's resolution. To choose it at startup, pass `--viewport-res 640x480` (or `--viewport-res auto`) on the command line.
-
-![The View menu, with Viewport resolution below the dock toggles](../images/editor/menu-view.png)
 
 ## Browser editor
 
