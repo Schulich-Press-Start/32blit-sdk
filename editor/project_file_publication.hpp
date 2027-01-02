@@ -141,8 +141,9 @@ public:
     StagedFile(const std::filesystem::path &path, std::string_view bytes)
         : target_(path), directory_(staging_folder(path)), staged_(directory_ / path.filename()) {
         namespace fs = std::filesystem;
-        if(!fs::create_directory(directory_))
-            throw std::runtime_error("A save staging folder already exists: " + directory_.filename().u8string());
+        std::error_code created;
+        if(!fs::create_directory(directory_, created))
+            throw std::runtime_error(created ? not_saved() : "A save staging folder already exists: " + directory_.filename().u8string());
         std::ofstream out(staged_, std::ios::binary);
         out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
         out.close();
@@ -166,10 +167,23 @@ public:
     const std::filesystem::path &path() const { return staged_; }
 
     /// @brief Renames the staged copy over the target.
-    /// @throws std::filesystem::filesystem_error When the rename fails; the target is then untouched.
-    void publish() { std::filesystem::rename(staged_, target_); }
+    /// @throws std::runtime_error When the rename fails, with what to do about it; the target is then untouched.
+    void publish() {
+        std::error_code error;
+        std::filesystem::rename(staged_, target_, error);
+        if(error) throw std::runtime_error(not_saved());
+    }
 
 private:
+    // System messages name the staged copy and two full paths, but not the reason.
+    std::string not_saved() const {
+        const auto name = target_.filename().u8string();
+        std::error_code error;
+        const auto status = std::filesystem::status(target_, error);
+        if(!error && std::filesystem::exists(status) && (status.permissions() & std::filesystem::perms::owner_write) == std::filesystem::perms::none)
+            return name + " is read-only, so it was not saved. Allow changes to the file in its properties, then save again.";
+        return name + " was not saved. Close it in other programs, check that you may change files in its folder, then save again.";
+    }
     static std::filesystem::path staging_folder(std::filesystem::path path) {
         path += ".editor-save";
         return path;

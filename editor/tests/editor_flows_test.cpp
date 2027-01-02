@@ -158,6 +158,22 @@ namespace editor {
       CHECK(test.editor->active_scene_ == &kept);
     }
 
+#ifdef _WIN32
+    static void a_read_only_scene_says_so_and_keeps_the_edit() {
+      EditorTestAccess test;
+      auto &view = test.open("scenes/a.scene");
+      place_door(view);
+      editor::test::set_read_only(test.root / "scenes/a.scene", true);
+      test.run();
+      const auto &problems = test.editor->save_problems_;
+      CHECK(!test.editor->project_.active() && problems.size() == 1 && contains(problems[0].message, "a.scene is read-only, so it was not saved."));
+      CHECK(!contains(problems[0].message, test.root.filename().u8string()) && has(view, "door") && view.dirty(false));
+      editor::test::set_read_only(test.root / "scenes/a.scene", false);
+      view.save(test.editor->project_);
+      CHECK(!view.dirty(false) && view.notice_.empty());
+    }
+#endif
+
     static void an_unfinished_component_stops_the_start() {
       EditorTestAccess test;
       auto &view = test.open("scenes/room.scene");
@@ -906,6 +922,9 @@ int main(int argc, char **argv) {
   using Test = editor::EditorTestAccess;
   Test::a_start_saves_every_edit_first();
   Test::a_file_changed_on_disk_stops_the_start();
+#ifdef _WIN32
+  Test::a_read_only_scene_says_so_and_keeps_the_edit();
+#endif
   Test::an_unfinished_component_stops_the_start();
   Test::an_added_mesh_stands_on_the_ground_and_one_undo_removes_it();
   Test::an_added_floor_stays_level_with_the_ground();
