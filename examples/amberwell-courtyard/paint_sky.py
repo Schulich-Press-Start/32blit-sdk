@@ -180,17 +180,17 @@ def meadows():
 
 def cloud_shape():
     """Rows of grey: black is clear sky, light grey a cloud's lit rim, white its shaded middle. Both directions
-    repeat. The clouds lie overhead like a ceiling, so they are seen from below: heaps of round puffs."""
+    repeat. The clouds lie overhead like a ceiling, so they are seen from below: wide heaps of round puffs."""
     size = CLOUD_SIZE
     puffs = []
-    # Big and small clouds, and two thin streaks made of puffs too small to touch the thick middle.
-    for cloud, (cx, cy, length, fat, turn) in enumerate(((15, 15, 19, 1, .3), (47, 24, 24, .8, -.2), (20, 45, 15, .75, -.5),
-                                                         (53, 53, 12, .6, .5), (36, 5, 20, .3, .1), (37, 39, 18, .28, -.1))):
+    for cloud, (cx, cy, length, fat, turn) in enumerate(((14, 16, 24, 1, .25), (46, 30, 26, .9, -.2), (16, 48, 20, .8, -.1),
+                                                         (48, 58, 16, .65, .3))):
         for i in range(9):
             along = (i / 8 - .5) * length
             side = fat * 9 * (chance(cloud, i, 9) - .5)
-            radius = fat * (2.4 + 5.2 * chance(cloud, i, 12) * math.sin(math.pi * (i + 1) / 10) + 1.6)
+            radius = fat * (4 + 6 * chance(cloud, i, 12) * math.sin(math.pi * (i + 1) / 10))
             puffs.append((cx + along * math.cos(turn) - side * math.sin(turn), cy + along * math.sin(turn) + side, radius))
+
     def near(a, b):
         return (a - b + size / 2) % size - size / 2
     rows = []
@@ -201,9 +201,9 @@ def cloud_shape():
             for px, py, radius in puffs:
                 d = math.hypot(near(x, px), near(y, py)) / radius
                 # Puffs melt into their neighbours.
-                gap *= 1 - .9 * math.exp(-1.9 * d * d)
-            # Only the middle of a big cloud is white, which the sky paints in the shaded colour.
-            row.append(round(235 * (1 - gap) ** 1.5))
+                gap *= 1 - .8 * math.exp(-1.3 * d * d)
+            # With half of the sky cloudy, a cloud begins at a grey of about 120.
+            row.append(round(255 * (1 - gap) ** .9))
         rows.append(row)
     return rows
 

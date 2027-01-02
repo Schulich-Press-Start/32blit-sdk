@@ -2,7 +2,7 @@ scene 1 AmberwellCourtyard
 
 entity sky
   Transform3D
-  Sky3D time=17.5 sunset_yaw=26 clouds=0.5 cloud_speed=12 cloud_size=0.8 cloud_softness=0.8 cloud_detail=0.4 cloud_picture=assets/texture/cloud_puffs.png cloud_r=255 cloud_g=200 cloud_b=165 cloud_shade_r=215 cloud_shade_g=150 cloud_shade_b=175 lens_flare=0.45 picture=assets/texture/evening.png picture_clouds=true
+  Sky3D time=17.5 sunset_yaw=26 clouds=0.5 cloud_speed=12 cloud_size=0.6 cloud_softness=0.3 cloud_detail=0.3 cloud_picture=assets/texture/cloud_puffs.png cloud_r=215 cloud_g=130 cloud_b=150 cloud_shade_r=170 cloud_shade_g=105 cloud_shade_b=165 lens_flare=0.45 picture=assets/texture/evening.png picture_clouds=true
 entity weather
   Transform3D
   Weather3D enabled=false wind_x=0.6
@@ -97,7 +97,7 @@ entity camera
   Transform3D x=1.781 y=1.901 z=6.228 rotation_x=-0.10427 rotation_y=0.06937 rotation_z=0.00729 rotation_w=0.99210
   Camera3D fov=56 near_plane=0.10 far_plane=45
   CameraRig3D mode=1 target=@keeper yaw=8 pitch=-12 min_pitch=-42 max_pitch=-10 eye_height=1.09 orbit_distance=3.9 smoothing=9 collide_walls=true
-  PostFx3D bloom_enabled=true bloom_threshold=0.93 bloom_intensity=0.35 exposure=1.12 vignette=0.16 tint_r=255 tint_g=237 tint_b=216
+  PostFx3D bloom_enabled=true bloom_threshold=0.97 bloom_intensity=0.35 exposure=1.12 vignette=0.16 tint_r=255 tint_g=237 tint_b=216
 entity impact
   Transform3D
   Decal3D texture=assets/texture/spark.png width=0.65 height=0.65 visible=false
