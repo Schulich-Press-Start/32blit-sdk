@@ -84,13 +84,7 @@ namespace editor {
         if(current && ImGui::IsWindowAppearing()) ImGui::SetScrollHereY();
       };
       item(sdk::binding_fallback_none.data());
-      for(const auto &entry : blit::button_names) {
-        item(entry.name);
-        if(entry.button & (blit::Button::L | blit::Button::R))
-          item_tooltip("Shoulder button: not every handheld has it.");
-        else if(entry.button & (blit::Button::L2 | blit::Button::R2))
-          item_tooltip("Second shoulder button: few handhelds have it, and the T113 has only L and R.");
-      }
+      for(const auto &entry : blit::button_names) item(entry.name);
       ImGui::EndCombo();
       return chosen;
     }
