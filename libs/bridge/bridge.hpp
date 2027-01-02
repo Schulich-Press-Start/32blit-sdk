@@ -6,6 +6,7 @@
 namespace sdk {
   class World;
   class SceneRuntime;
+  struct Result;
 
   /// @brief Attach the live World from game init, optionally with its SceneRuntime.
   /// Does nothing unless the native debug bridge was requested. The World and
@@ -15,6 +16,14 @@ namespace sdk {
   /// @param world The live world.
   /// @param scenes Its scene runtime, for scene-aware snapshots; may be null.
   void bridge_attach(World &world, SceneRuntime *scenes = nullptr);
+
+  /// @brief Let one attachment, such as GameScene3D, answer console commands of its own.
+  /// Only builds with BLIT_DEV_BRIDGE have this function.
+  /// @param context Passed unchanged to `run`; must outlive the registration.
+  /// @param run Called with every console line before the built-in commands, and on the simulation thread
+  /// between updates like them. It returns false for a line that is not its own, and otherwise sets
+  /// `result`. Null removes the registration, but only when it is still the one of `context`.
+  void bridge_console(void *context, bool (*run)(void *context, const char *line, Result &result));
 
   namespace dev_bridge {
     /// @brief What a client asked the simulation to do this tick: run normally, hold, or run one update.

@@ -254,6 +254,36 @@ namespace {
     CHECK(!view.preview.update(nullptr, Hero, "hero", view.stamp, false, .1f) && view.preview.message().empty());
   }
 
+  void a_hit_lands_on_the_chosen_bone_in_the_characters_own_space() {
+    View view("clip=walk upper_bone=spine");
+    view.selected = Twin;
+    view.update();
+    // The twin's parent turns its x to the world's -z.
+    auto hit = view.preview.hit(*view.scene, Twin, {0, 0, -3});
+    CHECK(hit && hit->bone == "spine" && hit->point.y == 1 && near(hit->direction.x, 1) && near(hit->direction.z, 0));
+    // A running game keeps the skeleton, in the saved pose, so another bone can be clicked.
+    view.running = true;
+    view.preview.show_skeleton(true);
+    view.update();
+    view.preview.play(true);
+    view.preview.seek(.5f);
+    view.update(.05f);
+    CHECK(view.leg(Twin) == 0 && !view.preview.playing());
+    editor::view3d::Frame frame;
+    frame.camera.position = {18, 5, -2};
+    frame.camera.target = {10, 5, -2};
+    frame.size = {400, 400};
+    view.preview.hover(frame, {200, 200}, true);
+    CHECK(view.preview.click());
+    hit = view.preview.hit(*view.scene, Twin, {0, 0, -3});
+    CHECK(hit && hit->bone == "arm" && hit->point.x == 1 && hit->point.y == 1);
+    // The click belongs to the twin alone. Without an upper body the middle of the hero is hit.
+    CHECK(view.preview.hit(*view.scene, Hero, {0, 0, -3})->bone == "spine");
+    view.load("clip=walk");
+    CHECK(view.preview.hit(*view.scene, Hero, {0, 0, -3})->bone == "hips");
+    CHECK(!view.preview.hit(*view.scene, Box, {0, 0, -3}));
+  }
+
   void the_bone_under_the_mouse_is_found_on_any_character() {
     View view("clip=walk upper_bone=spine");
     const ImVec2 size{400, 400};
@@ -308,6 +338,7 @@ int main() {
   the_upper_body_plays_its_own_clip_over_the_body();
   another_selection_a_new_file_and_a_running_game_start_over();
   the_bone_under_the_mouse_is_found_on_any_character();
+  a_hit_lands_on_the_chosen_bone_in_the_characters_own_space();
   ImGui::EndFrame();
   ImGui::DestroyContext();
   std::puts("Animation preview tests passed");

@@ -303,9 +303,10 @@ namespace editor {
       ImGui::PopID();
       return changed;
     }
-    // The Drop and Stand up buttons. They act on the running game's live component, so they work with unsaved tuning
-    // and never touch the document.
-    void ragdoll_buttons(RunningRagdolls &running,const sdk::SceneObject &object,const sdk::Ragdoll3D &tuning,bool has_animator) {
+    // The Drop, Hit and Stand up buttons. They act on the running game's live component, so they work with unsaved
+    // tuning and never touch the document.
+    void ragdoll_buttons(RunningRagdolls &running,const sdk::SceneObject &object,const sdk::Ragdoll3D &tuning,bool has_animator,
+                         const std::optional<RagdollHit> &hit,float &strength) {
       const std::string name=*object.name?object.name:object.key;
       const std::string blocker=!has_animator?"Add an Animator3D first."
         :object.prefab?"Place this prefab in the scene, then drop the placed entity.":running.blocker(name);
@@ -315,9 +316,18 @@ namespace editor {
       ImGui::SameLine();
       if(ImGui::Button("Stand up")) running.stand_up(name);
       if(blocker.empty()) item_tooltip("Give this character back to its clip in the running game.");
+      ImGui::BeginDisabled(!hit);
+      if(ImGui::Button("Hit") && hit) running.hit(name,tuning,*hit,strength);
+      if(blocker.empty() && hit) item_tooltip("Push this character at %s in the running game, the way this view looks.\n"
+        "To hit another bone, turn on Skeleton below the view and click it.",hit->bone.c_str());
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(-1);
+      slider_field("##strength",strength,0,20,"Strength %.1f m/s");
+      if(blocker.empty()) item_tooltip("Speed the hit adds where it lands. Only for trying: it is not saved, and your code sets its own.");
+      ImGui::EndDisabled();
       ImGui::EndDisabled();
       const auto status=running.status(name);
-      const std::string_view message=blocker.empty()?status.empty()?std::string_view("Drop tries these values in the running game, saved or not."):status:blocker;
+      const std::string_view message=blocker.empty()?status.empty()?std::string_view("Drop and Hit try these values in the running game, saved or not."):status:blocker;
       if(has_animator) wrapped_hint("%.*s",int(message.size()),message.data());
     }
     // `set_here` tells whether the entity itself sets a named field.
@@ -380,6 +390,8 @@ namespace editor {
     // The scene drawn last; another one starts its animation preview over.
     const ScenePreview *shown_scene=nullptr;
     RunningRagdolls ragdolls;
+    // Strength of the inspector's Hit, in metres per second. Never saved.
+    float hit_strength=4;
     std::map<std::string,PreviewView,std::less<>> meshes;
     std::vector<PreviewImage> retired;
     std::vector<uint32_t> surface_pixels;
@@ -1234,7 +1246,8 @@ namespace editor {
         bool has_animator=false;
         try {has_animator=effective(scene_,index,registry_,animator);}
         catch(const std::exception &error) {notice_=error.what();}
-        ragdoll_buttons(context.ragdolls,object,value,has_animator);
+        ragdoll_buttons(context.ragdolls,object,value,has_animator,
+          view.scene?view.animation.hit(*view.scene,index,view3d::camera_basis(view.navigation.camera()).forward):std::nullopt,context.hit_strength);
       }
       ImGui::BeginDisabled(!editable);
       if constexpr(std::is_same_v<T,sdk::Transform3D>) {

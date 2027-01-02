@@ -141,11 +141,6 @@ namespace editor {
       running_ = running;
     }
     if(!scene || object == sdk::scene_end || !scene->preview_rig(object, rig_)) { rig_ = {}; return redraw; }
-    if(running) {
-      message_ = "The game is running. Stop it to play clips here.";
-      rig_ = {};
-      return redraw;
-    }
     if(!rig_.animator->enabled) {
       message_ = "This Animator3D is turned off. Turn on enabled to play its clips here.";
       rig_ = {};
@@ -158,6 +153,13 @@ namespace editor {
     }
     upper_bone_ = find_bone(rig_, rig_.animator->upper_bone);
     measure();
+    if(running) {
+      // The saved pose stays, so bones can still be looked at and chosen for a hit.
+      message_ = "The game is running. Stop it to play clips here. The bones show the saved pose, not the one in the game.";
+      state_ = {};
+      seek_.reset();
+      steps_ = 0;
+    }
     if(!(length_ > 0)) state_.playing = false;
     if(seek_) { move_to(*seek_); seek_.reset(); changed_ = true; }
     if(steps_) { advance(float(std::exchange(steps_, 0)) * frame_seconds); changed_ = true; }
@@ -261,6 +263,33 @@ namespace editor {
     return hovered_ >= 0;
   }
 
+  std::optional<RagdollHit> AnimationPreview::hit(PreviewScene3D &scene, uint32_t object, view3d::Vec direction) const {
+    sdk::PreviewRig3D rig;
+    sdk::Affine3D root, inverse, palette[sdk::skeleton3d_max_bones], world[sdk::skeleton3d_max_bones];
+    if(!scene.preview_rig(object, rig) || !scene.world_transform(object, root) || !sdk::affine3d_inverse(root, inverse) ||
+       !rig.player->palette({}, palette, world)) return {};
+    const auto joint = [&](size_t bone) { return view3d::Vec{world[bone].m[3], world[bone].m[7], world[bone].m[11]}; };
+    int bone = object == object_ && highlighted_ < int(rig.bone_count) ? highlighted_ : -1;
+    if(bone < 0) bone = find_bone(rig, rig.animator->upper_bone);
+    if(bone < 0) {
+      auto low = joint(0), high = low;
+      for(size_t i = 1; i < rig.bone_count; ++i) {
+        const auto at = joint(i);
+        low = {std::min(low.x, at.x), std::min(low.y, at.y), std::min(low.z, at.z)};
+        high = {std::max(high.x, at.x), std::max(high.y, at.y), std::max(high.z, at.z)};
+      }
+      const auto middle = view3d::mul(view3d::add(low, high), .5f);
+      float nearest = INFINITY;
+      for(size_t i = 0; i < rig.bone_count; ++i) {
+        const auto away = view3d::sub(joint(i), middle);
+        if(const float distance = view3d::dot(away, away); distance < nearest) { nearest = distance; bone = int(i); }
+      }
+    }
+    const auto &name = rig.skeleton->bones[size_t(bone)].name;
+    return RagdollHit{name.empty() ? "bone " + std::to_string(bone) : name, joint(size_t(bone)),
+                      view3d::unit(sdk::affine3d_vector(inverse, direction))};
+  }
+
   void AnimationPreview::draw_skeleton(ImDrawList *draw, const view3d::Frame &frame) const {
     if(!joint_count_) return;
     const view3d::Projection projection(frame);
@@ -302,6 +331,17 @@ namespace editor {
     return height_ > 0 ? height_ : ImGui::GetFrameHeightWithSpacing() * 2;
   }
 
+  void AnimationPreview::skeleton_switch() {
+    ImGui::Checkbox("Skeleton", &skeleton_);
+    item_tooltip("Show the bones through the model. Point at a bone for its name, and click it to light it up with the bones below it.");
+    if(!skeleton_ || upper_bone_ < 0) return;
+    const std::string text = std::string("Orange: upper body, from ") + rig_.animator->upper_bone;
+    toolbar_next(text.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, warning_text_color());
+    ImGui::TextUnformatted(text.c_str());
+    ImGui::PopStyleColor();
+  }
+
   void AnimationPreview::draw_controls(PreviewScene3D *scene) {
     if(!rig_.player && message_.empty()) { height_ = 0; return; }
     const float top = ImGui::GetCursorPosY();
@@ -312,6 +352,13 @@ namespace editor {
       return;
     }
     ImGui::PushID("animation preview");
+    if(running_) {
+      skeleton_switch();
+      wrapped_hint("%.*s", int(message_.size()), message_.data());
+      ImGui::PopID();
+      height_ = ImGui::GetCursorPosY() - top;
+      return;
+    }
     const auto &style = ImGui::GetStyle();
     const float font = ImGui::GetFontSize();
     const auto label = [&](const char *text, float width, bool first = false) {
@@ -357,15 +404,7 @@ namespace editor {
       item_tooltip("The clip for upper_bone and the bones below it, played over the other one.");
     }
     toolbar_next("Skeleton", ImGui::GetFrameHeight());
-    ImGui::Checkbox("Skeleton", &skeleton_);
-    item_tooltip("Show the bones through the model. Point at a bone for its name, and click it to light it up with the bones below it.");
-    if(skeleton_ && upper_bone_ >= 0) {
-      const std::string text = std::string("Orange: upper body, from ") + animator.upper_bone;
-      toolbar_next(text.c_str());
-      ImGui::PushStyleColor(ImGuiCol_Text, warning_text_color());
-      ImGui::TextUnformatted(text.c_str());
-      ImGui::PopStyleColor();
-    }
+    skeleton_switch();
 
     PreviewTimeline timeline;
     timeline.time = upper_leads_ ? state_.upper_time : state_.time;

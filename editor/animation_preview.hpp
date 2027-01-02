@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ragdoll_inspector.hpp"
 #include "three_d_variant.hpp"
 #include "three_d_view_math.hpp"
 
@@ -99,6 +100,13 @@ namespace editor {
     uint32_t highlighted_bones() const noexcept;
     /// @brief The bones of the upper body, one bit per bone slot.
     uint32_t upper_bones() const noexcept;
+    /// @brief Where a hit from the view lands: on the highlighted bone, else where the upper body starts, else on the
+    /// bone nearest to the middle of the body.
+    /// @param scene The prepared scene.
+    /// @param object The character.
+    /// @param direction World direction of the push.
+    /// @return The hit, or nothing for an object without a working Animator3D.
+    std::optional<RagdollHit> hit(PreviewScene3D &scene, uint32_t object, view3d::Vec direction) const;
     /// @brief Draw the skeleton over the view, with the name of the bone under the mouse.
     /// @param draw Target.
     /// @param frame Camera and screen rectangle of the view.
@@ -116,6 +124,7 @@ namespace editor {
     void move_to(float seconds);
     void measure();
     void find_joints(const sdk::Affine3D &root);
+    void skeleton_switch();
     template<class Visit> void each_segment(const Visit &visit) const;
     std::string_view clip_name() const noexcept;
     std::string_view upper_clip_name() const noexcept;

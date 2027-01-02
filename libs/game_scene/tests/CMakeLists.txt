@@ -131,6 +131,17 @@ set_target_properties(game_scene_motion_test PROPERTIES CXX_STANDARD 17 CXX_STAN
 add_test(NAME GameScene.MotionRuntime COMMAND game_scene_motion_test)
 set_tests_properties(GameScene.MotionPoses GameScene.MotionRuntime PROPERTIES TIMEOUT 30)
 
+# The debug bridge needs desktop sockets and threads.
+if(WIN32 OR (UNIX AND TARGET Threads::Threads))
+    add_executable(bridge_hit_test bridge_hit_test.cpp ../scene_3d_game.cpp ../../bridge/bridge.cpp ${components})
+    target_include_directories(bridge_hit_test PRIVATE ../../bridge)
+    target_compile_definitions(bridge_hit_test PRIVATE BLIT_DEV_BRIDGE=1)
+    target_link_libraries(bridge_hit_test PRIVATE BlitGameScene3D $<$<BOOL:${WIN32}>:ws2_32>)
+    set_target_properties(bridge_hit_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+    add_test(NAME GameScene.BridgeHit COMMAND bridge_hit_test)
+    set_tests_properties(GameScene.BridgeHit PROPERTIES TIMEOUT 60)
+endif()
+
 include("${CMAKE_CURRENT_SOURCE_DIR}/ParticleTests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/ModuleTests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/ReprojectionTests.cmake")

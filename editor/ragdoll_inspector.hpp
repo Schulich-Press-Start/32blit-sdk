@@ -3,7 +3,10 @@
 #include "component_draft.hpp"
 #include "three_d_components.hpp"
 
+#include "../libs/three_d/vec3d_math.hpp"
+
 #include <algorithm>
+#include <cstdio>
 #include <deque>
 #include <string>
 #include <string_view>
@@ -38,7 +41,15 @@ inline constexpr FieldHint ragdoll_hints[] = {
   {"max_seconds", nullptr, "s", .05f, .1, 600},
 };
 
-/// @brief The inspector's Drop and Stand up buttons: what they send to the running game, and why they cannot.
+/// @brief Where a hit lands on a character, in the character's own space.
+struct RagdollHit {
+  /// Bone that is hit, for the inspector's text.
+  std::string bone;
+  /// Point of the hit, and where it pushes.
+  sdk::Vec3D point, direction;
+};
+
+/// @brief The inspector's Drop, Hit and Stand up buttons: what they send to the running game, and why they cannot.
 ///
 /// The commands change the game's live component only, never the scene document. The editor sends them one at a time
 /// over the debug bridge.
@@ -81,11 +92,27 @@ public:
   /// @throws std::runtime_error When a value cannot be formatted.
   void drop(const std::string &entity, const sdk::Ragdoll3D &tuning) {
     if(busy()) return;
-    const auto fields = component_fields(tuning);
-    queue(entity, "limp", "false");
-    for(const auto &[field, value] : fields) if(field != "limp") queue(entity, field, value);
+    stand_with(entity, tuning);
     queue(entity, "limp", "true");
     begin(entity, "Dropped in the running game. Change a value and press Drop again.");
+  }
+  /// @brief Queues a fall with the given tuning and a push.
+  /// @param entity Entity name.
+  /// @param tuning Tuning as shown in the inspector, saved or not.
+  /// @param hit Where it lands.
+  /// @param strength Speed the hit adds at its point, in metres per second.
+  /// @throws std::runtime_error When a value cannot be formatted.
+  void hit(const std::string &entity, const sdk::Ragdoll3D &tuning, const RagdollHit &hit, float strength) {
+    if(busy()) return;
+    stand_with(entity, tuning);
+    std::string command = "hit " + entity;
+    for(const float value : {hit.point.x, hit.point.y, hit.point.z, hit.direction.x, hit.direction.y, hit.direction.z, strength}) {
+      char text[32];
+      std::snprintf(text, sizeof(text), " %.5g", double(value));
+      command += text;
+    }
+    commands_.push_back(std::move(command));
+    begin(entity, "Hit in the running game. Change a value and press Hit again.");
   }
   /// @brief Queues the return to the clip.
   /// @param entity Entity name.
@@ -103,10 +130,12 @@ public:
   /// @param error The game's message; empty on success.
   void replied(const std::string &error) {
     if(commands_.empty()) return;
+    // A game that does not know the command answers with the ones it has.
+    const bool unknown_hit = commands_.front().compare(0, 4, "hit ") == 0 && error.compare(0, 13, "expected set,") == 0;
     commands_.pop_front();
     if(!error.empty()) {
       commands_.clear();
-      status_ = "The game refused: " + error;
+      status_ = unknown_hit ? "This game was built before Hit existed. Build it again." : "The game refused: " + error;
     } else if(commands_.empty()) status_ = done_;
   }
   /// @brief The outcome of the last button press.
@@ -117,6 +146,11 @@ public:
   }
 
 private:
+  void stand_with(const std::string &entity, const sdk::Ragdoll3D &tuning) {
+    const auto fields = component_fields(tuning);
+    queue(entity, "limp", "false");
+    for(const auto &[field, value] : fields) if(field != "limp") queue(entity, field, value);
+  }
   void queue(const std::string &entity, const std::string &field, const std::string &value) {
     commands_.push_back("set " + entity + ".Ragdoll3D." + field + ' ' + value);
   }
