@@ -143,6 +143,10 @@ void handle_event(SDL_Event &event) {
 
 		case SDL_RENDER_DEVICE_RESET:
 			std::cout << "Device reset" << std::endl;
+#ifndef __EMSCRIPTEN__
+			if(!blit_renderer->restore_textures())
+				std::cerr << "could not restore the game screen: " << SDL_GetError() << std::endl;
+#endif
 			break;
 
 		default:

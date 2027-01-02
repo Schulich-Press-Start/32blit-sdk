@@ -18,6 +18,8 @@ class Renderer {
 		void set_mode(Mode mode);
 #else
 		bool ready() const { return fb_texture && fb_565_texture; }
+		// After SDL_RENDER_DEVICE_RESET: Direct3D 11 drops every texture. The next update fills them again.
+		bool restore_textures();
     bool map_pointer(float x, float y, blit::Vec2 &position) const {
       return map_pointer(active_rect, panel_rect, x, y, position);
     }
@@ -42,6 +44,7 @@ class Renderer {
     }
 
 	private:
+		void create_textures();
 		bool _render(SDL_Texture *target, SDL_Rect *destination);
 
 		int sys_width, sys_height;
