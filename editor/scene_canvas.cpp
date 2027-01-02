@@ -24,27 +24,6 @@ namespace editor {
       return nullptr;
     }
 
-    bool collider_on(const sdk::SceneDocument &scene, const sdk::SceneObject &object,
-                     const sdk::SceneObject *prefab, sdk::BoxCollider2D &box) {
-      const sdk::ComponentInfo *type = nullptr;
-      for(uint16_t id = 0; (type = scene.type(id)); ++id)
-        if(std::string_view(type->name) == "BoxCollider2D") break;
-      if(!type) return false;
-      const auto *local = component_on(scene, object, type->id);
-      const auto *inherited = prefab ? component_on(scene, *prefab, type->id) : nullptr;
-      if(!local && !inherited) return false;
-      const auto load = [&](const char *name, float &value) {
-        const auto *field = sdk::find_field(*type, name);
-        if(!field || field->type != sdk::FieldType::Float) return false;
-        const auto index = static_cast<uint8_t>(field - type->fields);
-        const auto *text = field_on(scene, local, index);
-        if(!text) text = field_on(scene, inherited, index);
-        return (!text || sdk::parse_value(sdk::FieldType::Float, text, &value)) && std::isfinite(value);
-      };
-      return load("offset_x", box.offset_x) && load("offset_y", box.offset_y) &&
-             load("width", box.width) && load("height", box.height) && box.width > 0 && box.height > 0;
-    }
-
     bool camera_on(const sdk::SceneDocument &scene, const sdk::SceneObject &object,
                    const sdk::SceneObject *prefab, bool &clamp, const char *&follow) {
       const sdk::ComponentInfo *type = nullptr;
@@ -691,19 +670,13 @@ namespace editor {
         }
       }
     }
+    if(entities_visible) for(const auto &m : markers_) if(show_collision_ || m.object == selected_) {
+      const auto [x, y] = marker_world(m);
+      draw_box_collider(*draw, m.object, x, y, logical_project, stroke);
+    }
     if(selected_pos) {
       const auto pos = *selected_pos;
       const auto &object = scene_.objects()[selected_];
-      sdk::BoxCollider2D box;
-      if(collider_on(scene_, object, prefab_for(object), box)) {
-        const auto marker=std::find_if(markers_.begin(),markers_.end(),[&](const auto &m) {return m.object==selected_;});
-        if(marker!=markers_.end()) {
-          const auto [x,y]=marker_world(*marker);
-          const ImVec2 points[]{logical_project(x+box.offset_x,y+box.offset_y),logical_project(x+box.offset_x+box.width,y+box.offset_y),logical_project(x+box.offset_x+box.width,y+box.offset_y+box.height),logical_project(x+box.offset_x,y+box.offset_y+box.height)};
-          draw->AddPolyline(points,4,IM_COL32_BLACK,ImDrawFlags_Closed,4*stroke);
-          draw->AddPolyline(points,4,IM_COL32(233,151,55,255),ImDrawFlags_Closed,2*stroke);
-        }
-      }
       if(visible_marker(pos)) {
         draw->AddCircleFilled(pos, selected_radius, guide, 12);
         draw->AddCircle(pos, radius + 3 * stroke, paper, 12, 3 * stroke);

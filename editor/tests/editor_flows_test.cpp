@@ -1,5 +1,6 @@
 // Flows that need the whole editor: saving before a start, and adding an entity from a file.
 #include "../editor_app.hpp"
+#include "../collision_tools_3d.hpp"
 #include "../component_setup.hpp"
 #include "../toolbar.hpp"
 #include "check.hpp"
@@ -360,6 +361,32 @@ namespace editor {
       CHECK(view.scene_.objects().size() == before && !view.dirty(false));
     }
 
+    static void collision_outlines_show_for_every_entity_only_when_asked() {
+      EditorTestAccess test;
+      write(test.root / "scenes/yard.scene", "scene 1 Yard\nentity camera\n  Transform3D z=6\n  Camera3D\n"
+        "entity crate\n  Transform3D\n  Collider3D\nentity hero\n  Transform3D x=1\n  CharacterController3D\n"
+        "entity door\n  Transform3D x=-1 rotation_y=0.3826834 rotation_w=0.9238795\n  TriggerVolume3D half_z=0.2\n");
+      auto &view = test.open("scenes/yard.scene");
+      const auto none = test.overlay(view, "camera");
+      const auto crate = test.overlay(view, "crate");
+      CHECK(crate > none);
+      view.show_collision_ = true;
+      const auto all = test.overlay(view, "camera");
+      CHECK(all > crate);
+      view.show_collision_ = false;
+      // A turned trigger is a larger box in the game, and the view says so.
+      test.overlay(view, "door");
+      CHECK(view.collision_3d_->notes("TriggerVolume3D").size() == 1);
+      CHECK(!view.dirty(false) && !view.can_history(false, false));
+      write(test.root / "scenes/flat.scene", "scene 1 Flat\nentity hero\n  Transform2D x=40 y=40\n  BoxCollider2D\n"
+        "entity wall\n  Transform2D x=80 y=80\n  BoxCollider2D\nentity spot\n  Transform2D x=9 y=9\n");
+      auto &flat = test.open("scenes/flat.scene");
+      const auto plain = test.overlay(flat, "spot");
+      CHECK(test.overlay(flat, "hero") > plain);
+      flat.show_collision_ = true;
+      CHECK(test.overlay(flat, "spot") > plain && !flat.dirty(false));
+    }
+
     static void an_added_sprite_is_in_the_middle_of_the_2d_view() {
       EditorTestAccess test;
       auto &view = test.open("scenes/a.scene");
@@ -412,6 +439,7 @@ int main(int argc, char **argv) {
   Test::an_added_particle_effect_plays_in_the_view_and_refuses_bad_values();
   Test::an_added_spot_light_is_ready_and_one_undo_removes_it();
   Test::an_added_sprite_is_in_the_middle_of_the_2d_view();
+  Test::collision_outlines_show_for_every_entity_only_when_asked();
 
   ImGui::DestroyContext();
   SDL_DestroyRenderer(renderer);

@@ -15,6 +15,7 @@
 #include "scene_rename.hpp"
 #endif
 #include <array>
+#include <functional>
 #include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -27,6 +28,10 @@
 
 #ifndef __EMSCRIPTEN__
 namespace sdk { struct Affine3D; }
+#endif
+
+#ifndef __EMSCRIPTEN__
+namespace editor { class CollisionTools3D; }
 #endif
 
 namespace editor {
@@ -334,6 +339,13 @@ namespace editor {
     void refresh_route();
     void refresh_markers();
     void move_marker(uint32_t object, double x, double y);
+    // Screen position of a point in the scene, in world pixels.
+    using CanvasProjection = std::function<ImVec2(double x, double y)>;
+    // The object's BoxCollider2D as the game reads it; empty when it has none or the box is off.
+    std::optional<sdk::BoxCollider2D> box_collider(uint32_t object) const;
+    void draw_box_collider(ImDrawList &draw, uint32_t object, double x, double y, const CanvasProjection &project, float stroke) const;
+    // Says what the game ignores or replaces in a collision component.
+    void draw_collision_notes(uint32_t object, std::string_view component);
     void place_sprite(std::string_view stem, float x, float y);
     void place_sprite_in_view(std::string_view stem);
     void changed(bool ok, const sdk::SceneError &error);
@@ -423,6 +435,11 @@ namespace editor {
     MapDocuments &maps_;
     std::shared_ptr<MapDocument> map_;
     bool show_entities_ = true;
+    // Collision outlines of every entity, not only the selected one. View only.
+    bool show_collision_ = false;
+#ifndef __EMSCRIPTEN__
+    std::unique_ptr<CollisionTools3D> collision_3d_;
+#endif
 
     struct SpritePreview {
       sdk::SpriteClips descriptor;

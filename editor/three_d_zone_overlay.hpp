@@ -8,6 +8,17 @@
 namespace sdk { struct ZoneDebug3D; }
 
 namespace editor {
+  /// @brief Draws world-space lines over the image, cut off at the edges of the view.
+  ///
+  /// Like the other overlays it is not depth-tested. An unusable camera draws nothing.
+  /// @param draw Target draw list.
+  /// @param frame Camera and screen rectangle the image was drawn with.
+  /// @param points Two points for each line.
+  /// @param count Number of points.
+  /// @param ink Line colour.
+  /// @param thickness Line width in pixels.
+  void draw_lines3d(ImDrawList *draw, const view3d::Frame &frame, const view3d::Vec *points, size_t count, ImU32 ink,
+                    float thickness);
   /// @brief Draws the cone of a spot light as a wireframe over the image: its outer edge up to the light's range, and
   /// a fainter ring around the part that gets the full light.
   ///

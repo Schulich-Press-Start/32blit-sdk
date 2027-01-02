@@ -6,6 +6,7 @@
 #include "preview_image.hpp"
 #include "three_d_grid.hpp"
 #include "three_d_zone_overlay.hpp"
+#include "collision_tools_3d.hpp"
 #include "three_d_rotation.hpp"
 #include "three_d_transform.hpp"
 #include "three_d_game_frame.hpp"
@@ -1391,6 +1392,8 @@ namespace editor {
       ImGui::Checkbox("Screen UI",&view.show_screen_ui);
       ImGui::Checkbox("Rooms and doors (view only)",&view.show_zones);
       item_tooltip("Wireframe Zone3D rooms and Portal3D openings, coloured by what this view's camera submits.");
+      ImGui::Checkbox("Collision shapes (view only)",&show_collision_);
+      item_tooltip("Show the colliders, characters and triggers of every entity, as the game uses them. The selected entity always shows its own.");
       ImGui::Checkbox("Play particles (view only)",&view.play_particles);
       item_tooltip("Turn this off to hold the particle effects still, which also saves battery.");
       ImGui::TextUnformatted("Grid metres");ImGui::SameLine();
@@ -1441,6 +1444,11 @@ namespace editor {
     }
     const ImVec2 canvas_min=ImGui::GetCursorScreenPos(),canvas_available=ImGui::GetContentRegionAvail();
     selected_=context.canvas(view,selected_,frame_key,pan_key,true,editable_transform,&selected_parent);
+    if(!collision_3d_) collision_3d_=std::make_unique<CollisionTools3D>();
+    if(view.scene && view.error.empty())
+      collision_3d_->draw(ImGui::GetWindowDrawList(),{view.navigation.camera(),canvas_min,canvas_available},
+                          {scene_,selected_,(revision_<<20)^(three_d_epoch_<<10)^context.generation},show_collision_,*view.scene,*context.assets);
+    else collision_3d_->clear_notes();
     // The grid legend sits on the canvas's bottom row; keep notices above it.
     const float legend=view.grid.enabled?ImGui::GetFontSize()+12.0f:0.0f;
     viewport_notices(canvas_min,{canvas_min.x+canvas_available.x,canvas_min.y+canvas_available.y-legend},

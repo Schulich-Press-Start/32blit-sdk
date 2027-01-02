@@ -3,6 +3,7 @@
 #include "frame_pacing.hpp"
 #ifndef __EMSCRIPTEN__
 #include "three_d_preview.hpp"
+#include "collision_tools_3d.hpp"
 #endif
 #include "scene_metadata.hpp"
 #include "toolbar.hpp"

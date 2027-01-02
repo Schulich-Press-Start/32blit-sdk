@@ -110,6 +110,17 @@ namespace editor {
     }
   }
 
+  void draw_lines3d(ImDrawList *draw, const view3d::Frame &frame, const view3d::Vec *points, size_t count, ImU32 ink,
+                    float thickness) {
+    const view3d::Projection projection(frame);
+    if(!draw || !count || !projection.valid) return;
+    const Camera camera = overlay_camera(frame, projection);
+    draw->PushClipRect(frame.top, {frame.top.x + frame.size.x, frame.top.y + frame.size.y}, true);
+    for(size_t i = 0; i + 1 < count; i += 2)
+      line(draw, camera, camera_point(camera, points[i]), camera_point(camera, points[i + 1]), ink, thickness);
+    draw->PopClipRect();
+  }
+
   void draw_spot_cone3d(ImDrawList *draw, const view3d::Frame &frame, const sdk::SpotLight3DValue &light) {
     const view3d::Projection projection(frame);
     sdk::Vec3D axis = light.direction;

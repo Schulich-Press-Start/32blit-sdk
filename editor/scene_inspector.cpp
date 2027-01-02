@@ -363,6 +363,7 @@ namespace editor {
         ImGui::TreePop();ImGui::PopID();return;
       }
       if(draw_component_need(index,type->name)) {ImGui::TreePop();ImGui::PopID();return;}
+      draw_collision_notes(index,type_name);
 #ifndef __EMSCRIPTEN__
       if(native_editor) {
         const float scroll_y=ImGui::GetScrollY();
