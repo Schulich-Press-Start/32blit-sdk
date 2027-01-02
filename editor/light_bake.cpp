@@ -2,6 +2,8 @@
 
 #include "component_setup.hpp"
 #include "registry.hpp"
+#include "../libs/game_scene/day_cycle_3d.hpp"
+#include "../libs/world/three_d_components.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -22,8 +24,8 @@ namespace editor {
       return text ? std::string_view(text) : otherwise;
     }
 
-    bool enabled(const sdk::SceneDocument &scene, uint32_t object, const char *component) {
-      const auto text = value(scene, object, component, "enabled", "true");
+    bool enabled(const sdk::SceneDocument &scene, uint32_t object, const char *component, const char *field = "enabled") {
+      const auto text = value(scene, object, component, field, "true");
       return text == "true" || text == "1";
     }
 
@@ -52,6 +54,21 @@ namespace editor {
       return movement(scene, object);
     }
 
+    // The same two calls with which Scene3D turns the sky's settings into light.
+    LightBakeSky sky_light(const sdk::SceneDocument &scene, uint32_t object) {
+      const sdk::Sky3D defaults;
+      const auto number = [&](const char *field, float otherwise) {
+        float result = otherwise;
+        if(const auto *text = component_value(scene, scene.objects()[object], "Sky3D", field)) sdk::parse_value(sdk::FieldType::Float, text, &result);
+        return result;
+      };
+      auto day = sdk::day_state3d(number("time", defaults.time), number("sunset_yaw", defaults.sunset_yaw));
+      sdk::set_clouds3d(day, number("clouds", defaults.clouds));
+      const auto &direction = day.light_direction;
+      const auto &color = day.light_color;
+      return {{direction.x, direction.y, direction.z}, {color.r, color.g, color.b}, day.light_strength, day.ambient};
+    }
+
     // The number after `name` in the baker's output; 0 when it is not there.
     float number_after(std::string_view text, std::string_view name) {
       const auto at = text.find(name);
@@ -66,6 +83,7 @@ namespace editor {
       if(object.prefab) continue;
       if(has(scene, i, "MeshRenderer3D") && !value(scene, i, "MeshRenderer3D", "mesh", "").empty())
         plan.meshes.push_back({object.key, mesh_reason(scene, i)});
+      if(has(scene, i, "Sky3D") && enabled(scene, i, "Sky3D") && enabled(scene, i, "Sky3D", "drive_light")) plan.sky = sky_light(scene, i);
       if(has(scene, i, "Sky3D") && enabled(scene, i, "Sky3D") && number_after(value(scene, i, "Sky3D", "day_seconds", "0"), "") > 0)
         plan.warning = std::string(object.key) + " has a Sky3D whose day_seconds is above 0. Baked light keeps one time of day while the sky changes.";
       // Spot lights also shine on baked meshes while the game runs, so baking one would light them twice.
@@ -91,6 +109,18 @@ namespace editor {
     args.insert(args.end(), {"--project-dir", root.u8string(), "--output", baked_scene_path(options.scene), "--density", number(options.detail),
                              "--min-density", number(options.detail * 8.0), "--budget-kib", std::to_string(options.budget_kib)});
     for(const auto &light : options.excluded_lights) args.insert(args.end(), {"--exclude-light", light});
+    if(const auto &sky = options.sky) {
+      args.push_back("--sky-light");
+      // Fixed notation: Python's argument parser takes -1e-05 for an option.
+      const auto fixed = [](float value) {
+        char text[32];
+        std::snprintf(text, sizeof(text), "%.6f", double(value));
+        return std::string(text);
+      };
+      for(const float axis : sky->direction) args.push_back(fixed(axis));
+      for(const int channel : sky->color) args.push_back(std::to_string(channel));
+      args.insert(args.end(), {fixed(sky->strength), fixed(sky->ambient)});
+    }
     if(options.shadows) args.push_back("--shadows");
     if(dry_run) args.push_back("--dry-run");
     return args;
