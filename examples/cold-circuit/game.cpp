@@ -191,6 +191,7 @@ void drop_warden(const sdk::SceneQueryHit3D &hit, Vec3D shot) {
   auto &hull = component<sdk::MeshRenderer3D>(run.warden);
   hull.r = hull.g = 120;
   hull.b = 135;
+  hull.reflection_strength = .35f;
   // Neither capsule movement nor either weapon queries category 31.
   component<sdk::Collider3D>(run.warden).category = 31;
   scene().stop_audio(run.warden);

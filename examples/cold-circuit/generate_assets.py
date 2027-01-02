@@ -99,7 +99,9 @@ class Model:
             shade = tuple(min(255, round(c * light)) for c in color) if ao else color
             self.face(corners, normal, shade, ao, weight)
 
-    def gem(self, center, radius, height, color, weight=None):
+    def gem(self, center, radius, height, color, weight=None, rounded=False):
+        """Two six-sided points. A rounded one leans its normals outward, so that a reflection runs across
+        each face instead of filling it with one colour."""
         x, y, z = center
         # Rounded because sin and cos differ in their last digit between systems.
         ring = [(x + radius * round(cos(i * pi / 3), 9), y, z + radius * round(sin(i * pi / 3), 9))
@@ -111,15 +113,24 @@ class Model:
                 normal = triangle_normal(*positions)
                 first = len(self.vertices)
                 for point, uv in zip(positions, ((.5, 0), (0, 1), (1, 1))):
-                    self.vertices.append([*map(lambda n: round(n, 5), point), *normal, *uv])
+                    lean = normal
+                    if rounded:
+                        out = [p - c for p, c in zip(point, center)]
+                        lean = [.5 * n + .5 * o / sqrt(sum(v * v for v in out)) for n, o in zip(normal, out)]
+                        lean = [round(v / sqrt(sum(w * w for w in lean)), 6) for v in lean]
+                    self.vertices.append([*map(lambda n: round(n, 5), point), *lean, *uv])
                     self.colors.append(list(color))
                     if weight is not None:
                         self.skin.append(weight)
                 self.indices.extend(range(first, first + 3))
 
-    def write(self, name):
-        data = dict(version=1, vertices=self.vertices, colors=self.colors,
-                    primitives=[dict(name=name, indices=self.indices)])
+    def write(self, name, metal=0):
+        """The first `metal` indices form a part of their own, with the material <name>_armour."""
+        parts = [dict(name=name, indices=self.indices[metal:])]
+        if metal:
+            parts.insert(0, dict(name=name + '_armour', indices=self.indices[:metal],
+                                 material=f'assets/{name}_armour.material.json'))
+        data = dict(version=1, vertices=self.vertices, colors=self.colors, primitives=parts)
         if self.skin:
             data['skin'] = self.skin
         document(f'assets/{name}.mesh.json', data, compact=True)
@@ -235,14 +246,20 @@ def actors():
         warden_bone('left_arm', 1, x=-.29, y=.02), warden_bone('right_arm', 1, x=.29, y=.02),
         warden_bone('left_pod', 4, x=-.22), warden_bone('right_pod', 5, x=.22)]))
     hull = [0, 105, 1, 150]
-    enemy.gem((0, .04, 0), .48, .70, (174, 106, 83), hull)
+    enemy.gem((0, .04, 0), .48, .70, (174, 106, 83), hull, rounded=True)
     enemy.box((0, .05, .315), (.49, .24, .23), (65, 38, 58), ao=True, weight=hull)
-    enemy.box((0, .05, .442), (.36, .088, .048), (255, 163, 98), weight=hull)
+    lamps = [((0, .05, .442), (.36, .088, .048), (255, 163, 98), hull)]
     for side, arm, pod in ((-1, [4, 255, 4, 0], [6, 255, 6, 0]), (1, [5, 255, 5, 0], [7, 255, 7, 0])):
         enemy.box((side * .412, .02, 0), (.28, .18, .46), (155, 108, 94), ao=True, weight=arm)
         enemy.box((side * .555, -.09, 0), (.15, .27, .38), (91, 61, 93), ao=True, weight=pod)
-        enemy.box((side * .57, -.095, .201), (.081, .10, .027), (249, 191, 131), weight=pod)
-    enemy.write('warden')
+        lamps.append(((side * .57, -.095, .201), (.081, .10, .027), (249, 191, 131), pod))
+    armour = len(enemy.indices)
+    for p, size, color, bone in lamps:
+        enemy.box(p, size, color, weight=bone)
+    enemy.write('warden', armour)
+    # Polished copper over the painted hull. The eye and the lamps keep glowing: they are not metal.
+    document('assets/warden_armour.material.json', dict(version=1, color=[255, 255, 255], reflection='Copper',
+                                                        reflection_strength=.9))
     keys = [[t, 0, y, 0, 0, 0, round(sin(a), 6), round(cos(a), 6), 1, 1, 1]
             for t, y, a in ((0, 0, 0), (.24, .07, .12), (.48, 0, 0), (.72, -.04, -.12), (.96, 0, 0))]
     document('assets/warden.anim3d.json', dict(version=1, clips=[dict(name='stabilize', duration=.96,
@@ -467,7 +484,7 @@ def verify_scene():
                 for i in range(0, len(indices), 3):
                     a, b, c = (verts[index] for index in indices[i:i+3])
                     n = triangle_normal(a, b, c)
-                    assert sum(n[j] * a[3+j] for j in range(3)) > .99, (name, i)
+                    assert sum(n[j] * a[3+j] for j in range(3)) > (.6 if name.startswith('assets/warden') else .99), (name, i)
         if name.endswith('.wav'):
             with wave.open(io.BytesIO(data), 'rb') as wav:
                 assert wav.getnchannels() == 1 and wav.getsampwidth() == 2 and wav.getframerate() == 22050

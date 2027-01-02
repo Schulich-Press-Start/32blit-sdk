@@ -45,6 +45,7 @@ On Linux use the `linux` preset and run `build-linux/game --panel 640x480`. The 
 | Sharp text and HUD over a smaller 3D picture: `output_scale` | `blit-project.json`, and `hud_scale` in `game.cpp` |
 | Two rooms and a doorway: `Zone3D`, `Portal3D`, `ZoneMember3D` | `intake`, `vault` and `transit_portal` in the scene |
 | Shots and line of sight: `raycast_3d` with collision categories | `travel_pulse()` and `advance_warden()` |
+| Polished copper that mirrors a studio, next to lamps that only glow: `reflection` in a material | `assets/warden_armour.material.json`; the Warden's mesh has a second part for its lamps |
 | Scorch marks: `Decal3D` | `mark_surface()` |
 | Sparks where a shot hits: `ParticleEmitter3D` and `Scene3D::burst_particles` | the `sparks_0` to `sparks_2` entities, and `throw_sparks()` |
 | Haze in the distance and the light over the relay: `Fog3D`, `LightBeam3D` | the `haze` and `relay_beam` entities |
