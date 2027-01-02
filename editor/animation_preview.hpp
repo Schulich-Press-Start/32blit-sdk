@@ -1,18 +1,21 @@
 #pragma once
 
 #include "three_d_variant.hpp"
+#include "three_d_view_math.hpp"
 
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 
+struct ImDrawList;
+
 namespace editor {
-  /// @brief Plays the clips of the selected character in a 3D scene view.
+  /// @brief Plays the clips of the selected character in a 3D scene view, and shows its skeleton.
   ///
   /// View state only: it poses the renderer's copy of the character through the runtime's own
   /// sdk::SkeletonPlayer3D and never touches the scene document. Each frame, call update() before the view is
-  /// drawn and draw_controls() below it.
+  /// drawn, the skeleton functions while it is drawn, and draw_controls() below it.
   class AnimationPreview {
   public:
     /// Game time of one step button press, in seconds.
@@ -66,6 +69,31 @@ namespace editor {
     /// @param frames Frames of frame_seconds; negative goes back.
     void step(int frames);
 
+    /// @brief Show the skeleton over the character.
+    void show_skeleton(bool on) { skeleton_ = on; }
+    /// @brief Light up a bone by name at the next update(), also while the skeleton is hidden.
+    /// @param object The object whose field names the bone.
+    /// @param name Bone name.
+    void point_at_bone(uint32_t object, std::string_view name);
+    /// @brief Find the bone under the mouse.
+    /// @param frame Camera and screen rectangle of the view.
+    /// @param mouse Mouse position.
+    /// @param over_view The mouse is free and over the view.
+    void hover(const view3d::Frame &frame, ImVec2 mouse, bool over_view);
+    /// @brief Highlight the bone under the mouse with the bones below it, or none.
+    /// @return True when there was a bone, so the click is used up.
+    bool click() noexcept;
+    /// @brief The bone under the mouse, or -1.
+    int hovered_bone() const noexcept { return hovered_; }
+    /// @brief The highlighted bones, one bit per bone slot.
+    uint32_t highlighted_bones() const noexcept;
+    /// @brief The bones of the upper body, one bit per bone slot.
+    uint32_t upper_bones() const noexcept;
+    /// @brief Draw the skeleton over the view, with the name of the bone under the mouse.
+    /// @param draw Target.
+    /// @param frame Camera and screen rectangle of the view.
+    void draw_skeleton(ImDrawList *draw, const view3d::Frame &frame) const;
+
     /// @brief Height the controls need below the view, including the space above them; 0 without a character.
     float controls_height() const;
     /// @brief Draw the controls at the cursor.
@@ -77,6 +105,8 @@ namespace editor {
     void advance(float seconds);
     void move_to(float seconds);
     void measure();
+    void find_joints(const sdk::Affine3D &root);
+    template<class Visit> void each_segment(const Visit &visit) const;
     std::string_view clip_name() const noexcept;
     std::string_view upper_clip_name() const noexcept;
     bool loops() const noexcept;
@@ -97,7 +127,12 @@ namespace editor {
     // Which clock the slider shows: the upper body's while the body stands still.
     bool upper_leads_ = false;
 
-    int upper_bone_ = -1;
+    bool skeleton_ = false;
+    int hovered_ = -1, highlighted_ = -1, pointed_ = -1, upper_bone_ = -1;
+    std::string pointed_name_;
+    size_t joint_count_ = 0;
+    view3d::Vec joints_[sdk::skeleton3d_max_bones], tips_[sdk::skeleton3d_max_bones];
+    bool leaf_[sdk::skeleton3d_max_bones] = {};
     float height_ = 0;
   };
 }

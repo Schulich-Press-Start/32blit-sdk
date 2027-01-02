@@ -675,6 +675,7 @@ namespace editor {
       }
       draw->ChannelsSetCurrent(0);
       const bool captured=orientation.captured||v.transform_result.captured;
+      v.animation.hover(projection,io.MousePos,hovered&&!captured);
       if(hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {v.left_start=io.MousePos;v.left_dragged=false;}
       if(active && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         const float dx=io.MousePos.x-v.left_start.x,dy=io.MousePos.y-v.left_start.y;
@@ -697,7 +698,7 @@ namespace editor {
           v.navigation.yaw-=io.MouseDelta.x*.008f;v.navigation.pitch=std::clamp(v.navigation.pitch+io.MouseDelta.y*.008f,-1.55f,1.55f);v.image_dirty=true;
         }
       }
-      if(!captured && selection_enabled && hovered && ImGui::IsMouseHoveringRect(top,{top.x+size.x,top.y+size.y}) && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !io.KeyAlt && !io.KeyShift && !ImGui::IsKeyDown(pan_key) && !v.left_dragged) {
+      if(!captured && selection_enabled && hovered && ImGui::IsMouseHoveringRect(top,{top.x+size.x,top.y+size.y}) && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !io.KeyAlt && !io.KeyShift && !ImGui::IsKeyDown(pan_key) && !v.left_dragged && !v.animation.click()) {
         auto camera=v.navigation.camera();camera.aspect_ratio=aspect;
         sdk::ScenePick3D hit;sdk::Error3D error;
         selected=scene(v).pick(camera,io.MousePos.x-top.x,io.MousePos.y-top.y,uint16_t(size.x),uint16_t(size.y),hit,error)?hit.document_index:sdk::scene_end;
@@ -719,6 +720,7 @@ namespace editor {
         v.queued_frame=frame;
       }
       draw_grid3d(draw,{v.navigation.camera(),top,size},v.grid);
+      v.animation.draw_skeleton(draw,{v.navigation.camera(),top,size});
       // Rooms and doors, drawn as the exact boxes the visibility pass tested so the overlay
       // cannot disagree with the renderer. The view's own camera is the question being asked,
       // which is what an author orbiting around a level wants answered.
@@ -890,6 +892,10 @@ namespace editor {
       names.clear();
     }
     return names;
+  }
+
+  void ScenePreview::point_at_bone(uint32_t object,std::string_view name) {
+    if(three_d_context_) three_d_context_->impl_->scenes[this].animation.point_at_bone(object,name);
   }
 
   // Describes the scene a successful prepare just built, so the next draw does not prepare it again.

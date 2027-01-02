@@ -28,6 +28,12 @@ namespace editor {
         for(size_t i = 0; i < rig.skeleton->bones.size(); ++i) if(rig.skeleton->bones[i].name == name) return int(i);
       return -1;
     }
+    float distance_to_segment(ImVec2 p, ImVec2 a, ImVec2 b) {
+      const float x = b.x - a.x, y = b.y - a.y, squared = x * x + y * y;
+      const float t = squared > 0 ? std::clamp(((p.x - a.x) * x + (p.y - a.y) * y) / squared, 0.0f, 1.0f) : 0;
+      return std::hypot(p.x - a.x - t * x, p.y - a.y - t * y);
+    }
+    float ui_scale() { return ImGui::GetFontSize() / 16; }
   }
 
   std::string_view AnimationPreview::clip_name() const noexcept { return state_.clip ? std::string_view(*state_.clip) : rig_.animator->clip; }
@@ -88,6 +94,9 @@ namespace editor {
     bool redraw = false;
     rig_ = {};
     message_ = {};
+    joint_count_ = 0;
+    const auto pointed = std::exchange(pointed_name_, {});
+    pointed_ = -1;
     if(reset_ || object != object_ || stamp != stamp_ || running != running_ || key != key_) {
       if(posed_ && scene && scene->preview_rig(object_, rig_)) {
         upper_bone_ = find_bone(rig_, rig_.animator->upper_bone);
@@ -98,6 +107,7 @@ namespace editor {
       state_ = {};
       seek_.reset();
       steps_ = 0;
+      hovered_ = highlighted_ = -1;
       reset_ = posed_ = changed_ = false;
       object_ = object;
       key_ = key;
@@ -128,6 +138,8 @@ namespace editor {
     if(state_.playing) { advance(std::min(seconds, longest_step_seconds) * state_.speed); changed_ = true; }
     redraw |= std::exchange(changed_, false);
 
+    sdk::Affine3D root;
+    scene->world_transform(object, root);
     sdk::Affine3D palette[sdk::skeleton3d_max_bones];
     if(!pose(state_) || !rig_.player->palette({}, palette)) {
       // The renderer stops a character for good when it meets such a pose, so it never sees it.
@@ -136,7 +148,32 @@ namespace editor {
       pose({});
     }
     posed_ = true;
+    pointed_ = find_bone(rig_, pointed);
+    if(skeleton_ || pointed_ >= 0) find_joints(root);
     return redraw;
+  }
+
+  void AnimationPreview::find_joints(const sdk::Affine3D &root) {
+    sdk::Affine3D palette[sdk::skeleton3d_max_bones], world[sdk::skeleton3d_max_bones];
+    if(!rig_.player->palette(root, palette, world)) return;
+    joint_count_ = rig_.bone_count;
+    for(size_t i = 0; i < joint_count_; ++i) {
+      joints_[i] = {world[i].m[3], world[i].m[7], world[i].m[11]};
+      leaf_[i] = true;
+      const int parent = rig_.bones[i].parent;
+      if(parent < 0) { tips_[i] = joints_[i]; continue; }
+      leaf_[size_t(parent)] = false;
+      // The file does not say how long the last bone of a limb is: draw half the one before it.
+      tips_[i] = view3d::add(joints_[i], view3d::mul(view3d::sub(joints_[i], joints_[size_t(parent)]), .5f));
+    }
+  }
+
+  // A bone reaches from its own joint to the joints of its children.
+  template<class Visit> void AnimationPreview::each_segment(const Visit &visit) const {
+    for(size_t i = 0; i < joint_count_; ++i) {
+      if(const int parent = rig_.bones[i].parent; parent >= 0) visit(parent, joints_[size_t(parent)], joints_[i]);
+      if(leaf_[i]) visit(int(i), joints_[i], tips_[i]);
+    }
   }
 
   void AnimationPreview::choose_clip(std::optional<std::string> name) {
@@ -156,6 +193,72 @@ namespace editor {
     if(backwards ? now > 0 : now < length_) return;
     state_.time = state_.upper_time = 0;
     if(backwards) (upper_leads_ ? state_.upper_time : state_.time) = length_;
+  }
+
+  void AnimationPreview::point_at_bone(uint32_t object, std::string_view name) {
+    if(object == object_) pointed_name_ = name;
+  }
+  uint32_t AnimationPreview::highlighted_bones() const noexcept {
+    return sdk::bone_branch3d(rig_.bones, rig_.bone_count, pointed_ >= 0 ? pointed_ : highlighted_);
+  }
+  uint32_t AnimationPreview::upper_bones() const noexcept { return sdk::bone_branch3d(rig_.bones, rig_.bone_count, upper_bone_); }
+
+  void AnimationPreview::hover(const view3d::Frame &frame, ImVec2 mouse, bool over_view) {
+    hovered_ = -1;
+    if(!skeleton_ || !over_view || !joint_count_) return;
+    const view3d::Projection projection(frame);
+    if(!projection.valid) return;
+    // A joint wins from the bones that meet in it.
+    float nearest = 7 * ui_scale();
+    ImVec2 a, b;
+    for(size_t i = 0; i < joint_count_; ++i)
+      if(projection.project(joints_[i], a))
+        if(const float distance = std::hypot(a.x - mouse.x, a.y - mouse.y); distance < nearest) { nearest = distance; hovered_ = int(i); }
+    if(hovered_ >= 0) return;
+    each_segment([&](int bone, view3d::Vec from, view3d::Vec to) {
+      if(!projection.project(from, a) || !projection.project(to, b)) return;
+      if(const float distance = distance_to_segment(mouse, a, b); distance < nearest) { nearest = distance; hovered_ = bone; }
+    });
+  }
+  bool AnimationPreview::click() noexcept {
+    highlighted_ = hovered_;
+    return hovered_ >= 0;
+  }
+
+  void AnimationPreview::draw_skeleton(ImDrawList *draw, const view3d::Frame &frame) const {
+    if(!joint_count_) return;
+    const view3d::Projection projection(frame);
+    if(!projection.valid) return;
+    const auto lit = highlighted_bones(), upper = upper_bones();
+    const float scale = ui_scale();
+    const auto shown = [&](int bone) { return skeleton_ || (lit >> bone & 1u); };
+    const auto color = [&](int bone) {
+      if(lit >> bone & 1u) return IM_COL32(80, 215, 255, 255);
+      return upper >> bone & 1u ? IM_COL32(255, 165, 60, 255) : IM_COL32(225, 232, 245, 255);
+    };
+    const auto strong = [&](int bone) { return bone == hovered_ || (lit >> bone & 1u); };
+    constexpr ImU32 outline = IM_COL32(15, 20, 30, 220);
+    draw->PushClipRect(frame.top, {frame.top.x + frame.size.x, frame.top.y + frame.size.y}, true);
+    // Every outline first, so none of them cuts through a bone.
+    for(const bool edge : {true, false}) {
+      each_segment([&](int bone, view3d::Vec from, view3d::Vec to) {
+        ImVec2 a, b;
+        if(!shown(bone) || !projection.project(from, a) || !projection.project(to, b)) return;
+        const float width = (strong(bone) ? 4.0f : 2.2f) * scale;
+        draw->AddLine(a, b, edge ? outline : color(bone), edge ? width + 2 * scale : width);
+      });
+      for(size_t i = 0; i < joint_count_; ++i) {
+        ImVec2 at;
+        if(!shown(int(i)) || !projection.project(joints_[i], at)) continue;
+        const float radius = (strong(int(i)) ? 5.0f : 3.5f) * scale;
+        draw->AddCircleFilled(at, edge ? radius + scale : radius, edge ? outline : color(int(i)));
+      }
+    }
+    draw->PopClipRect();
+    if(hovered_ < 0) return;
+    const auto &name = rig_.skeleton->bones[size_t(hovered_)].name;
+    if(name.empty()) ImGui::SetTooltip("Bone %d (no name)", hovered_);
+    else ImGui::SetTooltip("%s", name.c_str());
   }
 
   float AnimationPreview::controls_height() const {
@@ -203,6 +306,16 @@ namespace editor {
     label("Clip", wide, true);
     clip_list("##clip", state_.clip, own_label(animator.clip, rest), rest, animator.clip, [&](auto name) { choose_clip(std::move(name)); });
     item_tooltip("The clip to play here. The scene keeps its own.");
+    toolbar_next("Skeleton", ImGui::GetFrameHeight());
+    ImGui::Checkbox("Skeleton", &skeleton_);
+    item_tooltip("Show the bones through the model. Point at a bone for its name, and click it to light it up with the bones below it.");
+    if(skeleton_ && upper_bone_ >= 0) {
+      const std::string text = std::string("Orange: upper body, from ") + animator.upper_bone;
+      toolbar_next(text.c_str());
+      ImGui::PushStyleColor(ImGuiCol_Text, warning_text_color());
+      ImGui::TextUnformatted(text.c_str());
+      ImGui::PopStyleColor();
+    }
 
     PreviewTimeline timeline;
     timeline.time = upper_leads_ ? state_.upper_time : state_.time;

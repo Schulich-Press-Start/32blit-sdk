@@ -172,6 +172,7 @@ namespace {
     for(int i = 0; i < 6; ++i) view.update(.1f);
     // Each clip runs on its own clock: the body at 0.6, the upper body in its second turn at 0.1.
     CHECK(near(view.leg(), .6f, 1e-3f) && near(view.joint(Hero, Spine).y, 1.2f, 1e-3f) && near(view.joint(Hero, Arm).y, 1.2f, 1e-3f));
+    CHECK(view.preview.upper_bones() == (1u << Spine | 1u << Arm));
     view.preview.seek(.3f);
     view.update();
     CHECK(near(view.leg(), .3f) && near(view.joint(Hero, Spine).y, 1.6f, 1e-3f));
@@ -216,6 +217,43 @@ namespace {
     CHECK(!view.preview.update(nullptr, Hero, "hero", view.stamp, false, .1f) && view.preview.message().empty());
   }
 
+  void the_bone_under_the_mouse_is_found_on_any_character() {
+    View view("clip=walk upper_bone=spine");
+    const ImVec2 size{400, 400};
+    const auto aim_at = [&](uint32_t object, sdk::Vec3D target, sdk::Vec3D eye) {
+      view.selected = object;
+      view.update();
+      editor::view3d::Frame frame;
+      frame.camera.position = eye;
+      frame.camera.target = target;
+      frame.top = {0, 0};
+      frame.size = size;
+      view.preview.hover(frame, {200, 200}, true);
+      return view.preview.hovered_bone();
+    };
+    CHECK(aim_at(Hero, {0, 1, 0}, {0, 1, 8}) == -1);
+    view.preview.show_skeleton(true);
+    CHECK(aim_at(Hero, {0, 1, 0}, {0, 1, 8}) == Spine);
+    CHECK(view.preview.click() && view.preview.highlighted_bones() == (1u << Spine | 1u << Arm));
+    // Between two joints it is the upper one of them, and past the last joint the last bone.
+    CHECK(aim_at(Hero, {.5f, 1, 0}, {.5f, 1, 8}) == Spine);
+    CHECK(aim_at(Hero, {1.3f, 1, 0}, {1.3f, 1, 8}) == Arm);
+    CHECK(aim_at(Hero, {3, 3, 0}, {3, 3, 8}) == -1);
+    CHECK(!view.preview.click() && view.preview.highlighted_bones() == 0);
+    // The twin is twice as large and its parent turns its x to -z: the arm ends at 10, 5, -2.
+    CHECK(aim_at(Twin, {10, 5, -2}, {18, 5, -2}) == Arm);
+    // A name in the inspector lights up once, also without the skeleton, and only on its own entity.
+    view.preview.show_skeleton(false);
+    view.preview.point_at_bone(Hero, "spine");
+    view.update();
+    CHECK(view.preview.highlighted_bones() == 0);
+    view.preview.point_at_bone(Twin, "spine");
+    view.update();
+    CHECK(view.preview.highlighted_bones() == (1u << Spine | 1u << Arm));
+    view.preview.point_at_bone(Twin, "tail");
+    view.update();
+    CHECK(view.preview.highlighted_bones() == 0);
+  }
 }
 
 int main() {
@@ -231,6 +269,7 @@ int main() {
   a_clip_for_another_skeleton_is_refused_and_the_rest_still_works();
   the_upper_body_plays_its_own_clip_over_the_body();
   another_selection_a_new_file_and_a_running_game_start_over();
+  the_bone_under_the_mouse_is_found_on_any_character();
   ImGui::EndFrame();
   ImGui::DestroyContext();
   std::puts("Animation preview tests passed");

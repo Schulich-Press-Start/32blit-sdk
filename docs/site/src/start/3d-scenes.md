@@ -259,7 +259,7 @@ Distance is measured from the frame's camera to the entity, so the component wor
 `Animator3D` deforms the mesh the entity already draws. It sits on the entity that has the
 `MeshRenderer3D` and names the two rig files; the mesh itself has to carry `skin`, one entry per
 vertex. The rig files and their rules are in [3D animation assets](3d-animation-assets.md). To play
-the clips in the editor, see [Preview animations](../editor/three-d.md#preview-animations).
+the clips and see the bones in the editor, see [Preview animations](../editor/three-d.md#preview-animations).
 
 | Field | Default | Meaning |
 | --- | --- | --- |

@@ -106,7 +106,7 @@ Those three files plus a mesh that carries `skin` are what [[sdk::Animator3D]] p
 
 ## Related
 
-- [Preview animations](../editor/three-d.md#preview-animations) - play the clips in the editor.
+- [Preview animations](../editor/three-d.md#preview-animations) - play the clips and see the bones in the editor.
 - [Meshes and model import](../editor/meshes-import.md) - importing models, and what the importer skips today.
 - [Materials and textures](3d-materials.md) - the other mesh streams.
 - [3D scenes](3d-scenes.md) - components, and how scenes load assets.

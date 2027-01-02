@@ -545,7 +545,11 @@ namespace editor {
             const auto member=file-type->fields;
             const char *path=local[member]?local[member]:values[member]?values[member]:"";
             names=rig_names(path,bone_field?"bones":"clips");
-            for(const auto &name:names) option(name);
+            for(const auto &name:names) {
+              option(name);
+              // The list opens with the current bone focused; that only counts once the keyboard is used.
+              if(bone_field && (ImGui::IsItemHovered() || (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible))) point_at_bone(index,name);
+            }
             if(names.empty()) ImGui::TextDisabled("%s",bone_field?"Choose a skeleton file with named bones.":"Choose an animations file to list its clips.");
           },sdk::string_field_size,trailing_width)) {category_value.assign(*chosen);selection=category_value;}
         }
