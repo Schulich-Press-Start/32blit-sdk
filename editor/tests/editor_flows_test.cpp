@@ -317,12 +317,14 @@ namespace editor {
       EditorTestAccess test;
       test.create("New World", true);
       CHECK(test.editor->project_.scenes_3d() == Scenes3D::On && test.editor->project_.render_profile3d().width == 320);
+      CHECK(test.editor->project_.render_settings().mipmaps == true);
       CHECK(test.editor->active_scene_ && test.editor->active_scene_->path() == "scenes/main.scene");
       auto &view = test.open("scenes/main.scene");
       CHECK(view.three_d() && view.refresh_three_d());
       CHECK(has(view, "camera") && has(view, "sun") && has(view, "floor"));
       test.create("Flat World", false);
       CHECK(test.editor->project_.scenes_3d() == Scenes3D::Off && !test.editor->project_.render_profile3d().selected());
+      CHECK(!test.editor->project_.render_settings().mipmaps);
       CHECK(test.open("scenes/main.scene").scene_.objects().empty());
     }
 

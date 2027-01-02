@@ -48,7 +48,7 @@ If you pack several images into one atlas texture, leave padding around each ima
 
 Mipmaps are smaller copies of a texture. With them, a mesh samples the copy that fits its size on screen, so distant ground stops shimmering.
 
-Turn them on in the editor with **File > Project Rendering > Smooth distant textures (mipmaps)**. The 3D view shows the result at once. The game uses it the next time it starts, because the copies are made when the 3D part starts. You need no code for this.
+Turn them on in the editor with **File > Project Rendering > Smooth distant textures (mipmaps)**. The 3D view shows the result at once. The game uses it the next time it starts, because the copies are made when the 3D part starts. You need no code for this. A new 3D project starts with it on.
 
 Code can choose too:
 
