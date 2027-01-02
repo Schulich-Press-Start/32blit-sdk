@@ -2753,6 +2753,10 @@ the light weights, tried on its own, changed the same rooms by -0.04, +0.11 and 
 Treating corners as equal when their light differs by at most 4 of 255 was not built: it covered 15 to 18% more
 pixels in one room, but only 4 to 7% in the other two.
 
+One shared function for the light of a triangle's three corners, instead of three inlined copies, made the mesh function a
+fifth smaller (115 to 92 KB) with the same pictures in 11 benchmark scenes. At 1 GHz, six runs each, the same rooms went from
+23.21 to 23.01, 26.00 to 25.97 and 25.12 to 24.96 ms: too little for a change in code that every mesh runs through.
+
 ### Sky, fog, weather, water and lens flare: one pass at a time
 
 `effects_bench` from commit `ce0e0ef0` on the handheld at 1 GHz: 320x240, NEON, one thread, 300 repeats, median us. "Band"
